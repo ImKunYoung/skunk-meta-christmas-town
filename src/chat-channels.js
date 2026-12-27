@@ -1,0 +1,563 @@
+import {
+  applyReactionDelta as applyReactionDeltaToMap,
+  normalizeReactionsMap,
+} from '../shared/chat-reactions.js';
+import { createTablistController } from './focus.js';
+import { matchesSearchFields, normalizeSearchQuery } from './search.js';
+
+export const CHAT_CHANNEL_TABS = Object.freeze(['all', 'room', 'nearby', 'dm']);
+export const CHAT_CHANNEL_BUFFER_LIMIT = 80;
+
+const VALID_TABS = new Set(CHAT_CHANNEL_TABS);
+
+export function resolveMessageChannel({ dm = false, scope = 'room' } = {}) {
+  if (dm) return 'dm';
+  if (scope === 'nearby') return 'nearby';
+  return 'room';
+}
+
+export function resolveDmPartner(entry, selfId = null) {
+  if (!entry || resolveMessageChannel(entry) !== 'dm') return null;
+  const isOutgoing = Boolean(selfId && entry.id && entry.id === selfId);
+  const id = isOutgoing
+    ? typeof entry.to === 'string' && entry.to
+      ? entry.to
+      : null
+    : typeof entry.id === 'string' && entry.id
+      ? entry.id
+      : null;
+  if (!id) return null;
+  const rawName = isOutgoing ? entry.toName : entry.name;
+  const hasName = typeof rawName === 'string' && rawName.trim().length > 0;
+  return {
+    id,
+    name: hasName ? rawName.trim() : id,
+    hasName,
+    color: !isOutgoing && typeof entry.color === 'string' ? entry.color : '',
+  };
+}
+
+function isValidChatTab(tab) {
+  return typeof tab === 'string' && VALID_TABS.has(tab);
+}
+
+export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {}) {
+  const maxItems = Number.isInteger(limit) && limit > 0 ? limit : CHAT_CHANNEL_BUFFER_LIMIT;
+  const buffers = {
+    room: [],
+    nearby: [],
+    dm: [],
+  };
+  const unread = {
+    room: 0,
+    nearby: 0,
+    dm: 0,
+  };
+  const dmUnreadByPartner = new Map();
+  let dmUnreadFallback = 0;
+  const entriesById = new Map();
+  let activeTab = 'all';
+  let activeDmPartnerId = null;
+  let seq = 0;
+
+  function syncDmUnreadTotal() {
+    let sum = dmUnreadFallback;
+    for (const count of dmUnreadByPartner.values()) {
+      sum += count;
+    }
+    unread.dm = sum;
+    return unread.dm;
+  }
+
+  function getTotalUnread() {
+    return unread.room + unread.nearby + unread.dm;
+  }
+
+  function isChannelVisible(channel, tab = activeTab) {
+    return tab === 'all' || tab === channel;
+  }
+
+  function isEntryVisibleInView(
+    entry,
+    { tab = activeTab, dmPartnerId = activeDmPartnerId, selfId = null } = {},
+  ) {
+    const channel = entry?.channel ?? resolveMessageChannel(entry);
+    if (!isChannelVisible(channel, tab)) return false;
+    if (tab === 'dm' && dmPartnerId) {
+      const partner = resolveDmPartner(entry, selfId);
+      return Boolean(partner && partner.id === dmPartnerId);
+    }
+    return true;
+  }
+
+  function matchesMessage(
+    entry,
+    { tab = activeTab, query = '', dmPartnerId = activeDmPartnerId, selfId = null } = {},
+  ) {
+    if (!entry) return false;
+    if (!isEntryVisibleInView(entry, { tab, dmPartnerId, selfId })) return false;
+    const normalizedQuery = normalizeSearchQuery(query);
+    if (!normalizedQuery) return true;
+    return matchesSearchFields(normalizedQuery, [entry.text, entry.name, entry.toName]);
+  }
+
+  function appendToBuffer(entry) {
+    const channel = resolveMessageChannel(entry);
+    const timestamp = Number.isFinite(entry.timestamp)
+      ? entry.timestamp
+      : Number.isFinite(entry.ts)
+        ? entry.ts
+        : Date.now();
+    const messageId =
+      typeof entry.messageId === 'string' && entry.messageId ? entry.messageId : undefined;
+    const deleted = Boolean(entry.deleted);
+    const deletedByHost = deleted && Boolean(entry.deletedByHost);
+    const editedAt = !deleted && Number.isFinite(entry.editedAt) ? entry.editedAt : undefined;
+    const stored = {
+      ...entry,
+      ...(messageId ? { messageId } : {}),
+      ...(editedAt !== undefined ? { editedAt } : {}),
+      text: deleted ? '' : entry.text,
+      deleted,
+      deletedByHost,
+      reactions: deleted ? {} : normalizeReactionsMap(entry.reactions),
+      timestamp,
+      dm: channel === 'dm',
+      scope: channel === 'nearby' ? 'nearby' : 'room',
+      channel,
+      _seq: ++seq,
+    };
+    const bucket = buffers[channel];
+    bucket.push(stored);
+    if (messageId) {
+      entriesById.set(messageId, stored);
+    }
+    let evicted = false;
+    while (bucket.length > maxItems) {
+      const removed = bucket.shift();
+      if (removed?.messageId && entriesById.get(removed.messageId) === removed) {
+        entriesById.delete(removed.messageId);
+      }
+      evicted = true;
+    }
+    return { channel, entry: stored, evicted };
+  }
+
+  function applyReaction(messageId, reactions) {
+    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
+    if (!entry || entry.deleted) {
+      return {
+        updated: false,
+        entry: null,
+        channel: null,
+        isVisibleInActiveTab: false,
+      };
+    }
+    entry.reactions = normalizeReactionsMap(reactions);
+    return {
+      updated: true,
+      entry,
+      channel: entry.channel,
+      isVisibleInActiveTab: isChannelVisible(entry.channel),
+    };
+  }
+
+  function applyReactionDelta(messageId, delta, { selfId = '', blockedPeers = null } = {}) {
+    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
+    if (!entry || entry.deleted) {
+      return {
+        updated: false,
+        entry: null,
+        channel: null,
+        isVisibleInActiveTab: false,
+      };
+    }
+    const next = applyReactionDeltaToMap(entry.reactions, delta, { selfId, blockedPeers });
+    if (!next.changed) {
+      return {
+        updated: false,
+        entry,
+        channel: entry.channel,
+        isVisibleInActiveTab: isChannelVisible(entry.channel),
+      };
+    }
+    entry.reactions = next.reactions;
+    return {
+      updated: true,
+      entry,
+      channel: entry.channel,
+      isVisibleInActiveTab: isChannelVisible(entry.channel),
+    };
+  }
+
+  function editMessage(messageId, { text, editedAt } = {}) {
+    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
+    if (!entry || entry.deleted) {
+      return {
+        updated: false,
+        entry: null,
+        channel: null,
+        isVisibleInActiveTab: false,
+      };
+    }
+    if (typeof text === 'string') {
+      entry.text = text;
+    }
+    entry.editedAt = Number.isFinite(editedAt) ? editedAt : Date.now();
+    return {
+      updated: true,
+      entry,
+      channel: entry.channel,
+      isVisibleInActiveTab: isChannelVisible(entry.channel),
+    };
+  }
+
+  function deleteMessage(messageId, { deletedByHost = false } = {}) {
+    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
+    if (!entry) {
+      return {
+        updated: false,
+        entry: null,
+        channel: null,
+        isVisibleInActiveTab: false,
+      };
+    }
+    entry.text = '';
+    entry.deleted = true;
+    entry.deletedByHost = Boolean(deletedByHost);
+    entry.reactions = {};
+    delete entry.editedAt;
+    return {
+      updated: true,
+      entry,
+      channel: entry.channel,
+      isVisibleInActiveTab: isChannelVisible(entry.channel),
+    };
+  }
+
+  function getMessageById(messageId) {
+    if (typeof messageId !== 'string' || !messageId) return null;
+    return entriesById.get(messageId) ?? null;
+  }
+
+  function addMessage(entry, { isRemoteLive = false, chatOpen = true, selfId = null } = {}) {
+    const { channel, entry: stored, evicted } = appendToBuffer(entry);
+    const partner = channel === 'dm' ? resolveDmPartner(stored, selfId) : null;
+    const isVisibleInActiveTab = isEntryVisibleInView(stored, {
+      tab: activeTab,
+      dmPartnerId: activeDmPartnerId,
+      selfId,
+    });
+    let unreadIncremented = false;
+    if (isRemoteLive && (!chatOpen || !isVisibleInActiveTab)) {
+      if (channel === 'dm') {
+        if (partner?.id) {
+          dmUnreadByPartner.set(partner.id, (dmUnreadByPartner.get(partner.id) ?? 0) + 1);
+        } else {
+          dmUnreadFallback += 1;
+        }
+        syncDmUnreadTotal();
+      } else {
+        unread[channel] += 1;
+      }
+      unreadIncremented = true;
+    }
+    return {
+      channel,
+      entry: stored,
+      partnerId: partner?.id ?? null,
+      evicted,
+      isVisibleInActiveTab,
+      unreadIncremented,
+      totalUnread: getTotalUnread(),
+    };
+  }
+
+  function addHistoryBatch(entries, { selfId = null } = {}) {
+    if (!Array.isArray(entries) || entries.length === 0) {
+      return { addedCount: 0, addedToActiveView: false };
+    }
+    let addedCount = 0;
+    let addedToActiveView = false;
+    for (const entry of entries) {
+      const { entry: stored } = appendToBuffer(entry);
+      addedCount += 1;
+      if (
+        isEntryVisibleInView(stored, { tab: activeTab, dmPartnerId: activeDmPartnerId, selfId })
+      ) {
+        addedToActiveView = true;
+      }
+    }
+    return { addedCount, addedToActiveView };
+  }
+
+  function getMessages(
+    tab = activeTab,
+    { query = '', dmPartnerId = activeDmPartnerId, selfId = null } = {},
+  ) {
+    let list;
+    if (tab === 'all') {
+      list = [...buffers.room, ...buffers.nearby, ...buffers.dm];
+      list.sort((a, b) => a.timestamp - b.timestamp || a._seq - b._seq);
+    } else if (tab in buffers) {
+      list = buffers[tab].slice();
+    } else {
+      return [];
+    }
+
+    const activePartner = tab === 'dm' && dmPartnerId ? dmPartnerId : null;
+    const normalizedQuery = normalizeSearchQuery(query);
+    if (!activePartner && !normalizedQuery) {
+      return list;
+    }
+
+    return list.filter((entry) => {
+      if (activePartner) {
+        const partner = resolveDmPartner(entry, selfId);
+        if (!partner || partner.id !== activePartner) return false;
+      }
+      if (normalizedQuery) {
+        return matchesSearchFields(normalizedQuery, [entry.text, entry.name, entry.toName]);
+      }
+      return true;
+    });
+  }
+
+  function getDmPartners(selfId = null) {
+    const byId = new Map();
+    for (const entry of buffers.dm) {
+      const partner = resolveDmPartner(entry, selfId);
+      if (!partner) continue;
+      let existing = byId.get(partner.id);
+      if (!existing) {
+        existing = {
+          id: partner.id,
+          name: partner.name,
+          hasName: partner.hasName,
+          color: partner.color,
+          lastTimestamp: entry.timestamp,
+          lastSeq: entry._seq,
+          messageCount: 0,
+        };
+        byId.set(partner.id, existing);
+      }
+      existing.messageCount += 1;
+      if (partner.hasName && (!existing.hasName || entry._seq >= existing.lastSeq)) {
+        existing.name = partner.name;
+        existing.hasName = true;
+      }
+      if (partner.color) {
+        existing.color = partner.color;
+      }
+      if (
+        entry.timestamp > existing.lastTimestamp ||
+        (entry.timestamp === existing.lastTimestamp && entry._seq > existing.lastSeq)
+      ) {
+        existing.lastTimestamp = entry.timestamp;
+        existing.lastSeq = entry._seq;
+      }
+    }
+    const partners = [...byId.values()];
+    partners.sort((a, b) => b.lastTimestamp - a.lastTimestamp || b.lastSeq - a.lastSeq);
+    return partners.map(({ id, name, color, lastTimestamp, messageCount }) => ({
+      id,
+      name,
+      color,
+      lastTimestamp,
+      messageCount,
+      unreadCount: dmUnreadByPartner.get(id) ?? 0,
+    }));
+  }
+
+  function setActiveDmPartner(partnerId, { chatOpen = true } = {}) {
+    const nextId = typeof partnerId === 'string' && partnerId ? partnerId : null;
+    const changed = activeDmPartnerId !== nextId;
+    activeDmPartnerId = nextId;
+    if (chatOpen && activeTab === 'dm') {
+      if (activeDmPartnerId) {
+        dmUnreadByPartner.delete(activeDmPartnerId);
+      } else {
+        dmUnreadByPartner.clear();
+        dmUnreadFallback = 0;
+      }
+      syncDmUnreadTotal();
+    }
+    return {
+      changed,
+      activeDmPartnerId,
+      totalUnread: getTotalUnread(),
+    };
+  }
+
+  function clearUnreadForTab(tab = activeTab) {
+    if (tab === 'all') {
+      unread.room = 0;
+      unread.nearby = 0;
+      dmUnreadByPartner.clear();
+      dmUnreadFallback = 0;
+      syncDmUnreadTotal();
+    } else if (tab === 'dm') {
+      if (activeDmPartnerId) {
+        dmUnreadByPartner.delete(activeDmPartnerId);
+      } else {
+        dmUnreadByPartner.clear();
+        dmUnreadFallback = 0;
+      }
+      syncDmUnreadTotal();
+    } else if (tab in unread) {
+      unread[tab] = 0;
+    }
+    return getTotalUnread();
+  }
+
+  function clearAllUnread() {
+    unread.room = 0;
+    unread.nearby = 0;
+    dmUnreadByPartner.clear();
+    dmUnreadFallback = 0;
+    unread.dm = 0;
+    return 0;
+  }
+
+  function setActiveTab(nextTab, { chatOpen = true } = {}) {
+    if (!isValidChatTab(nextTab)) {
+      return { changed: false, activeTab, totalUnread: getTotalUnread() };
+    }
+    const changed = activeTab !== nextTab;
+    activeTab = nextTab;
+    if (chatOpen) {
+      clearUnreadForTab(activeTab);
+    }
+    return { changed, activeTab, totalUnread: getTotalUnread() };
+  }
+
+  function getUnreadCounts() {
+    return {
+      room: unread.room,
+      nearby: unread.nearby,
+      dm: unread.dm,
+    };
+  }
+
+  function getBufferCounts() {
+    return {
+      room: buffers.room.length,
+      nearby: buffers.nearby.length,
+      dm: buffers.dm.length,
+    };
+  }
+
+  function reset() {
+    buffers.room.length = 0;
+    buffers.nearby.length = 0;
+    buffers.dm.length = 0;
+    unread.room = 0;
+    unread.nearby = 0;
+    unread.dm = 0;
+    dmUnreadByPartner.clear();
+    dmUnreadFallback = 0;
+    entriesById.clear();
+    activeTab = 'all';
+    activeDmPartnerId = null;
+    seq = 0;
+  }
+
+  return {
+    addMessage,
+    addHistoryBatch,
+    applyReaction,
+    applyReactionDelta,
+    editMessage,
+    deleteMessage,
+    getMessageById,
+    getMessages,
+    matchesMessage,
+    getDmPartners,
+    getActiveDmPartnerId() {
+      return activeDmPartnerId;
+    },
+    setActiveDmPartner,
+    getActiveTab() {
+      return activeTab;
+    },
+    setActiveTab,
+    clearUnreadForTab,
+    clearAllUnread,
+    getUnreadCounts,
+    getTotalUnread,
+    getBufferCounts,
+    reset,
+  };
+}
+
+export function formatUnreadBadgeCount(count) {
+  const n = Number(count);
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  return n > 9 ? '9+' : String(Math.floor(n));
+}
+
+export function createChatTabsController({
+  tabs = [],
+  panel = null,
+  initialTab = 'all',
+  onSelect = null,
+} = {}) {
+  const entries = tabs.filter((entry) => entry?.id && entry?.button);
+  function syncPanelLabel(activeId) {
+    if (!panel) return;
+    const activeEntry = entries.find((entry) => entry.id === activeId);
+    if (activeEntry?.button?.id) {
+      panel.setAttribute?.('aria-labelledby', activeEntry.button.id);
+    }
+  }
+  const controller = createTablistController({
+    tabs: entries,
+    initialTab,
+    fallbackTab: 'all',
+    onSelect: (tab, meta) => {
+      syncPanelLabel(tab);
+      onSelect?.(tab, meta);
+    },
+    stopPropagation: true,
+  });
+  syncPanelLabel(controller.getActiveTab());
+
+  function setActiveTab(id, options) {
+    const next = controller.setActiveTab(id, options);
+    syncPanelLabel(next);
+    return next;
+  }
+
+  function syncBadges(unreadCounts = {}, { getTabLabel = null, formatUnreadAria = null } = {}) {
+    const activeId = controller.getActiveTab();
+    for (const entry of entries) {
+      const isSelected = entry.id === activeId;
+      const rawCount = entry.id === 'all' ? 0 : Number(unreadCounts[entry.id] ?? 0);
+      const count = !isSelected && Number.isFinite(rawCount) && rawCount > 0 ? rawCount : 0;
+      if (entry.badge) {
+        if (count > 0) {
+          entry.badge.textContent = formatUnreadBadgeCount(count);
+          entry.badge.hidden = false;
+        } else {
+          entry.badge.textContent = '0';
+          entry.badge.hidden = true;
+        }
+      }
+      if (getTabLabel) {
+        const label = getTabLabel(entry.id);
+        if (count > 0 && formatUnreadAria) {
+          entry.button.setAttribute('aria-label', formatUnreadAria(label, count));
+        } else {
+          entry.button.removeAttribute?.('aria-label');
+        }
+      }
+    }
+  }
+
+  return {
+    getActiveTab: controller.getActiveTab,
+    setActiveTab,
+    syncBadges,
+    destroy: controller.destroy,
+  };
+}

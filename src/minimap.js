@@ -9,8 +9,6 @@ export function createRemotePinCoalescer({
   getPin,
   onMissingPin,
   applyTransform,
-  applyMetadata,
-  formatTransform,
   onFlushPlayer,
 }) {
   const dirtyIds = new Set();
@@ -32,9 +30,7 @@ export function createRemotePinCoalescer({
     const x = player.x.toFixed(2);
     const north = player.north.toFixed(2);
     const modalY = (-player.north).toFixed(2);
-    const transform = formatTransform
-      ? formatTransform(player, x, north)
-      : `translate(${x} ${north})`;
+    const transform = `translate(${x} ${north})`;
     if (entry.lastTransform === transform) return false;
     entry.lastTransform = transform;
     applyTransform(entry, transform, {
@@ -45,24 +41,6 @@ export function createRemotePinCoalescer({
       player,
     });
     return true;
-  }
-
-  function updateMetadata(player, area, entry = getPin(player.id)) {
-    if (!entry) return false;
-    let changed = false;
-    const ariaLabel = `${player.name}, ${area}. Activate to locate.`;
-    if (entry.lastAriaLabel !== ariaLabel) {
-      entry.lastAriaLabel = ariaLabel;
-      applyMetadata(entry, 'aria-label', ariaLabel);
-      changed = true;
-    }
-    const titleText = `${player.name} — ${area}`;
-    if (entry.lastTitle !== titleText) {
-      entry.lastTitle = titleText;
-      applyMetadata(entry, 'title', titleText);
-      changed = true;
-    }
-    return changed;
   }
 
   function flush() {
@@ -87,12 +65,9 @@ export function createRemotePinCoalescer({
   }
 
   return {
-    dirtyIds,
     markDirty,
     remove,
     clear,
-    updateTransform,
-    updateMetadata,
     flush,
   };
 }

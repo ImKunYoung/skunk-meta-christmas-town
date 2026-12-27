@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,16 +7,23 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build, createServer } from 'vite';
-import { GLB_BYTES, getDracoWorkerLimit } from '../src/world.js';
+import { GLB_BYTES, GLB_URL, getDracoWorkerLimit } from '../src/world.js';
 
 const root = new URL('../', import.meta.url);
 const rootDir = fileURLToPath(root);
 const read = (rel) => readFileSync(new URL(rel, root), 'utf8');
 
-function extractGlbUrl(worldSource) {
-  const match = worldSource.match(/GLB_URL\s*=\s*['"]([^'"]+)['"]/);
-  assert.ok(match, 'expected GLB_URL constant in src/world.js');
-  return match[1];
+function getActualGlbMeta(base = '/') {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', root));
+  const bytes = buf.byteLength;
+  const hash = createHash('sha256').update(buf).digest('hex').slice(0, 8);
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return {
+    bytes,
+    hash,
+    url: `${normalizedBase}assets/ciudad.glb?v=${hash}`,
+    megabytesText: `${(bytes / (1024 * 1024)).toFixed(1)} MB`,
+  };
 }
 
 function getPreloadLinks(html) {
@@ -48,10 +56,18 @@ function readEmittedJsChunks(assetsDir, assetFiles) {
 }
 
 function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
-  const districtMatch = jsChunks
-    .map((src) => src.match(/(['"`])([^'"`]*district-client-[0-9a-f]+\.json)\1/))
+  const districtArrivalMatch = jsChunks
+    .map((src) => src.match(/(['"`])([^'"`]*district-arrival-[0-9a-f]+\.json)\1/))
     .find(Boolean);
-  assert.ok(districtMatch, 'expected built JS chunks to reference hashed district-client-*.json');
+  assert.ok(
+    districtArrivalMatch,
+    'expected built JS chunks to reference hashed district-arrival-*.json',
+  );
+
+  const districtNavMatch = jsChunks
+    .map((src) => src.match(/(['"`])([^'"`]*district-nav-[0-9a-f]+\.json)\1/))
+    .find(Boolean);
+  assert.ok(districtNavMatch, 'expected built JS chunks to reference hashed district-nav-*.json');
 
   const gltfConfigMatch = jsChunks
     .map((src) =>
@@ -65,13 +81,18 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
     'expected built JS chunks to reference DRACO_GLTF_CONFIG js and wasm URLs',
   );
 
-  const districtUrl = districtMatch[2];
+  const districtArrivalUrl = districtArrivalMatch[2];
+  const districtNavUrl = districtNavMatch[2];
   const dracoWrapperUrl = gltfConfigMatch[2];
   const dracoWasmUrl = gltfConfigMatch[4];
 
   assert.ok(
-    districtUrl.startsWith(base),
-    `expected district URL ${districtUrl} to start with ${base}`,
+    districtArrivalUrl.startsWith(base),
+    `expected district arrival URL ${districtArrivalUrl} to start with ${base}`,
+  );
+  assert.ok(
+    districtNavUrl.startsWith(base),
+    `expected district nav URL ${districtNavUrl} to start with ${base}`,
   );
   assert.ok(
     dracoWrapperUrl.startsWith(base),
@@ -91,7 +112,8 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
   );
 
   return {
-    districtUrl,
+    districtArrivalUrl,
+    districtNavUrl,
     dracoWasmUrl,
     dracoWrapperUrl,
     nonGltfDracoFiles,
@@ -99,15 +121,32 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
 }
 
 function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') {
-  const glbUrl = extractGlbUrl(read('src/world.js'));
-  const expectedGlbUrl = `${base}${glbUrl.replace(/^\//, '')}`;
-  const { districtUrl, dracoWasmUrl, dracoWrapperUrl, nonGltfDracoFiles } =
+  const actualGlb = getActualGlbMeta(base);
+  const { districtArrivalUrl, districtNavUrl, dracoWasmUrl, dracoWrapperUrl, nonGltfDracoFiles } =
     extractBuiltPreloadTargets(jsChunks, assetFiles, base);
 
-  assertPreloadLink(html, expectedGlbUrl, label);
-  assertPreloadLink(html, districtUrl, label);
+  assertPreloadLink(html, actualGlb.url, label);
+  assert.ok(
+    html.includes(`0% · 0.0 / ${actualGlb.megabytesText}`),
+    `expected ${label} initial progress meta to display 0% · 0.0 / ${actualGlb.megabytesText}`,
+  );
+  assert.ok(
+    jsChunks.some((chunk) => chunk.includes(actualGlb.url)),
+    `expected built JS chunks to embed ${actualGlb.url} from virtual:city-glb-meta`,
+  );
+  assertPreloadLink(html, districtArrivalUrl, label);
   assertPreloadLink(html, dracoWasmUrl, label);
   assertPreloadLink(html, dracoWrapperUrl, label);
+  assert.equal(
+    html.includes(districtNavUrl),
+    false,
+    `${label} must not reference or preload deferred ${districtNavUrl}`,
+  );
+  assert.equal(
+    /district-ko-[0-9a-f]+\.json/.test(html),
+    false,
+    `${label} must not reference or preload deferred district-ko JSON`,
+  );
   const localeModulePreloads = getModulePreloadLinks(html).filter((tag) =>
     /locale-data|i18n-(?:en-hud|ko)/.test(tag),
   );
@@ -131,8 +170,7 @@ function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') 
 }
 
 test('index.html (and built dist/index.html when present) preloads ciudad.glb and built district/glTF Draco assets', () => {
-  const glbUrl = extractGlbUrl(read('src/world.js'));
-  assertPreloadLink(read('index.html'), glbUrl, 'index.html');
+  assertPreloadLink(read('index.html'), '/assets/ciudad.glb', 'index.html');
   const distHtmlUrl = new URL('dist/index.html', root);
   if (existsSync(distHtmlUrl)) {
     const distAssetsDir = fileURLToPath(new URL('dist/assets', root));
@@ -195,7 +233,7 @@ test('vite dev server skips hashed district, Draco, and locale-data preload inje
     const devHtml = await server.transformIndexHtml('/', read('index.html'));
     const preloadTags = [...getPreloadLinks(devHtml), ...getModulePreloadLinks(devHtml)];
     assert.equal(
-      preloadTags.some((tag) => /district-client-|draco_|locale-data-/.test(tag)),
+      preloadTags.some((tag) => /district-(?:arrival|nav|client)-|draco_|locale-data-/.test(tag)),
       false,
       'dev server HTML must not inject hashed district, Draco, or locale-data preload links',
     );
@@ -241,15 +279,36 @@ test('src/world.js warms DRACOLoader with DRACO_GLTF_CONFIG, adaptive worker lim
   assert.match(worldSource, /finally\s*\{[\s\S]*?draco\.dispose\(\)/);
 });
 
-test('GLB_BYTES and index.html initial size text match public/assets/ciudad.glb', () => {
+test('GLB_BYTES, GLB_URL, and Vite-injected index.html metadata match public/assets/ciudad.glb', async () => {
+  const actual = getActualGlbMeta('/');
   const actualBytes = statSync(new URL('public/assets/ciudad.glb', root)).size;
   assert.equal(GLB_BYTES, actualBytes, 'GLB_BYTES must match public/assets/ciudad.glb byte length');
-  const expectedMb = `${(actualBytes / (1024 * 1024)).toFixed(1)} MB`;
-  const html = read('index.html');
-  assert.ok(
-    html.includes(`0% · 0.0 / ${expectedMb}`),
-    `expected index.html initial progress meta to display 0% · 0.0 / ${expectedMb}`,
+  assert.equal(
+    GLB_URL,
+    actual.url,
+    'GLB_URL must include content hash for public/assets/ciudad.glb',
   );
+
+  const server = await createServer({
+    root: rootDir,
+    configFile: path.join(rootDir, 'vite.config.js'),
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+  });
+  try {
+    const devHtml = await server.transformIndexHtml('/', read('index.html'));
+    assertPreloadLink(devHtml, actual.url, 'dev transformed index.html');
+    assert.ok(
+      devHtml.includes(`0% · 0.0 / ${actual.megabytesText}`),
+      `expected dev transformed index.html to display 0% · 0.0 / ${actual.megabytesText}`,
+    );
+    const virtualMeta = await server.ssrLoadModule('virtual:city-glb-meta');
+    assert.equal(virtualMeta.GLB_BYTES, actual.bytes);
+    assert.equal(virtualMeta.GLB_URL, actual.url);
+    assert.equal(virtualMeta.GLB_MB_TEXT, actual.megabytesText);
+  } finally {
+    await server.close();
+  }
 });
 
 test('src/main.js starts city preload before createWorld() and passes it to world.load()', () => {

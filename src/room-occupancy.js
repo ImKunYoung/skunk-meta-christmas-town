@@ -1,4 +1,49 @@
-import { DEFAULT_ROOM_ID, isAutoOverflowRoom, isOverflowRoomId } from '../shared/rooms.js';
+import {
+  applyRoomParam,
+  DEFAULT_ROOM_ID,
+  isAutoOverflowRoom,
+  isOverflowRoomId,
+} from '../shared/rooms.js';
+
+export function syncArrivalPasscodeField(field, hasPasscode) {
+  if (field) {
+    field.hidden = !(field.dataset.required === '1' || Boolean(hasPasscode));
+  }
+}
+
+export function resetArrivalPasscodeField(field, input) {
+  if (field) {
+    field.hidden = true;
+    delete field.dataset.required;
+  }
+  if (input) input.value = '';
+}
+
+export function syncRoomUrl(roomId) {
+  try {
+    window.history.replaceState(null, '', applyRoomParam(window.location.href, roomId));
+  } catch {
+    // Ignore history errors in restricted browsing contexts.
+  }
+}
+
+export function findNextOpenOverflowRoom(summary) {
+  if (!summary) return null;
+  const byId = new Map(summary.rooms.map((r) => [r.id, r]));
+  const maxSearch = (summary.maxRooms ?? 8) + 16;
+  for (let n = 2; n <= maxSearch; n++) {
+    const id = `${DEFAULT_ROOM_ID}-${n}`;
+    const existing = byId.get(id);
+    if (existing) {
+      if (existing.players < existing.capacity) return existing;
+      continue;
+    }
+    if (summary.rooms.length < (summary.maxRooms ?? 8)) {
+      return { id, players: 0, capacity: summary.capacityPerRoom ?? 24, isOverflow: true };
+    }
+  }
+  return null;
+}
 
 export function getRoomDotState(room) {
   if (!room) return 'open';
@@ -71,12 +116,17 @@ export function startEarlyRoomJoin({
   roomId,
   name,
   invite = null,
+  passcode = '',
+  unlisted = false,
   baseHref = window.location.href,
   WebSocketImpl = WebSocket,
 }) {
   const connection = openRoomWebSocket(roomId, { baseHref, WebSocketImpl });
   const openState = connection.OPEN ?? WebSocketImpl.OPEN ?? 1;
-  const payload = invite ? { type: 'join', name, invite } : { type: 'join', name };
+  const payload = { type: 'join', name };
+  if (invite) payload.invite = invite;
+  if (unlisted) payload.unlisted = true;
+  if (passcode) payload.passcode = passcode;
   const bufferedEvents = [];
   let attached = false;
   let disposed = false;

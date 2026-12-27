@@ -1,4 +1,4 @@
-import { restoreFocusBeforeHide } from './focus.js';
+import { createHoverFocusAutoDismiss } from './focus.js';
 
 export const ONBOARDING_STORAGE_KEY = 'coco.onboardingDone';
 
@@ -60,6 +60,8 @@ export function createOnboardingChecklistController({
   titleEl = null,
   progressEl = null,
   completeEl = null,
+  toggleButton = null,
+  bodyEl = null,
   stepElements = {},
   helpButton = null,
   dismissButton = null,
@@ -68,6 +70,7 @@ export function createOnboardingChecklistController({
   t = (key) => key,
   announcer = null,
   isCoarsePointer = () => false,
+  isCompactLayout = null,
   isReducedMotion = () => false,
   doc = typeof document !== 'undefined' ? document : null,
   onRestoreFocus = null,
@@ -77,64 +80,63 @@ export function createOnboardingChecklistController({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
 } = {}) {
+  const readCoarseMode = () =>
+    Boolean(typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer);
+  const readCompactMode = () => {
+    if (typeof isCompactLayout === 'function') return Boolean(isCompactLayout());
+    if (isCompactLayout != null) return Boolean(isCompactLayout);
+    return readCoarseMode();
+  };
+
   let persistedDone = safeReadStorage(readStorage, ONBOARDING_STORAGE_KEY) === '1';
-  let coarseMode = Boolean(
-    typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer,
-  );
+  let coarseMode = readCoarseMode();
+  let compactMode = readCompactMode();
+  let collapsed = compactMode;
+  let userToggledCollapsed = false;
   const completed = new Set();
   let completedAll = false;
-  let hovered = false;
-  let focused = false;
-  let dismissTimer = null;
-
-  function cancelTimer() {
-    if (dismissTimer !== null) {
-      clearTimer(dismissTimer);
-      dismissTimer = null;
-    }
-  }
 
   function persistDone(done) {
     persistedDone = Boolean(done);
     safeWriteStorage(writeStorage, ONBOARDING_STORAGE_KEY, persistedDone ? '1' : '');
   }
 
-  function hideNow() {
-    cancelTimer();
-    if (element && !element.hidden) {
-      restoreFocusBeforeHide(element, {
-        doc,
-        candidates: fallbackTargets,
-        fallback: onRestoreFocus,
-      });
-    }
-    if (element) {
-      element.hidden = true;
-    }
-  }
-
-  function scheduleCompletionDismiss() {
-    cancelTimer();
-    if (!element || element.hidden || !completedAll || hovered || focused) return;
-    const reduced = Boolean(
-      typeof isReducedMotion === 'function' ? isReducedMotion() : isReducedMotion,
-    );
-    const delay = reduced ? reducedMotionAutoDismissMs : autoDismissMs;
-    if (!(delay > 0)) return;
-    dismissTimer = setTimer(() => {
-      dismissTimer = null;
-      if (hovered || focused) return;
-      hideNow();
-    }, delay);
-  }
+  const autoDismiss = createHoverFocusAutoDismiss({
+    element,
+    doc,
+    fallbackTargets,
+    onRestoreFocus,
+    canSchedule: () => completedAll,
+    getDelayMs: () => {
+      const reduced = Boolean(
+        typeof isReducedMotion === 'function' ? isReducedMotion() : isReducedMotion,
+      );
+      return reduced ? reducedMotionAutoDismissMs : autoDismissMs;
+    },
+    setTimer,
+    clearTimer,
+  });
 
   function render() {
     const doneCount = completed.size;
     const total = ONBOARDING_STEPS.length;
+    const isCollapsed = Boolean(collapsed);
 
-    if (element?.dataset) {
-      element.dataset.state = completedAll ? 'complete' : 'active';
-      element.dataset.inputMode = coarseMode ? 'touch' : 'desktop';
+    if (element) {
+      if (element.dataset) {
+        element.dataset.state = completedAll ? 'complete' : 'active';
+        element.dataset.inputMode = coarseMode ? 'touch' : 'desktop';
+        element.dataset.compact = compactMode ? 'true' : 'false';
+        element.dataset.collapsed = isCollapsed ? 'true' : 'false';
+      }
+      element.setAttribute?.('data-compact', compactMode ? 'true' : 'false');
+      element.setAttribute?.('data-collapsed', isCollapsed ? 'true' : 'false');
+    }
+    if (toggleButton) {
+      toggleButton.setAttribute?.('aria-expanded', isCollapsed ? 'false' : 'true');
+    }
+    if (bodyEl) {
+      bodyEl.hidden = isCollapsed;
     }
     if (titleEl) {
       titleEl.textContent = t('onboarding.title');
@@ -162,6 +164,7 @@ export function createOnboardingChecklistController({
       const titleNode = refs.title ?? null;
       const hintNode = refs.hint ?? null;
       const iconUse = refs.iconUse ?? null;
+      const statusNode = refs.status ?? null;
 
       if (itemEl) {
         if (itemEl.dataset) {
@@ -178,34 +181,50 @@ export function createOnboardingChecklistController({
       if (iconUse) {
         iconUse.setAttribute?.('href', done ? '#icon-check' : '#icon-circle');
       }
+      if (statusNode) {
+        statusNode.textContent = t(
+          done ? 'onboarding.stepStatusCompleted' : 'onboarding.stepStatusRemaining',
+        );
+      }
     }
   }
 
-  const onMouseEnter = () => {
-    hovered = true;
-    cancelTimer();
-  };
-  const onMouseLeave = () => {
-    hovered = false;
-    scheduleCompletionDismiss();
-  };
-  const onFocusIn = () => {
-    focused = true;
-    cancelTimer();
-  };
-  const onFocusOut = (event) => {
-    const nextTarget = event?.relatedTarget ?? null;
-    if (nextTarget && typeof element?.contains === 'function' && element.contains(nextTarget)) {
-      return;
+  function restoreFocusOnCollapse() {
+    const active = doc?.activeElement ?? null;
+    if (!active || !toggleButton) return;
+    const focusInBody = Boolean(bodyEl?.contains?.(active));
+    const focusOnHiddenHelp = Boolean(compactMode && helpButton && active === helpButton);
+    if (focusInBody || focusOnHiddenHelp) {
+      toggleButton.focus?.();
     }
-    focused = false;
-    scheduleCompletionDismiss();
-  };
+  }
 
-  element?.addEventListener?.('mouseenter', onMouseEnter);
-  element?.addEventListener?.('mouseleave', onMouseLeave);
-  element?.addEventListener?.('focusin', onFocusIn);
-  element?.addEventListener?.('focusout', onFocusOut);
+  function setCollapsedState(nextCollapsed, { fromUser = false } = {}) {
+    const target = Boolean(nextCollapsed);
+    if (fromUser) {
+      userToggledCollapsed = true;
+    }
+    if (target === collapsed) return !collapsed;
+    if (target) {
+      restoreFocusOnCollapse();
+    }
+    collapsed = target;
+    render();
+    return !collapsed;
+  }
+
+  function resetAndReveal() {
+    completed.clear();
+    completedAll = false;
+    autoDismiss.resetInteraction();
+    autoDismiss.cancelTimer();
+    coarseMode = readCoarseMode();
+    compactMode = readCompactMode();
+    collapsed = compactMode;
+    userToggledCollapsed = false;
+    render();
+    element.hidden = false;
+  }
 
   render();
 
@@ -215,19 +234,10 @@ export function createOnboardingChecklistController({
         return false;
       }
       if (persistedDone) {
-        hideNow();
+        autoDismiss.hideNow();
         return false;
       }
-      completed.clear();
-      completedAll = false;
-      hovered = false;
-      focused = false;
-      cancelTimer();
-      coarseMode = Boolean(
-        typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer,
-      );
-      render();
-      element.hidden = false;
+      resetAndReveal();
       return true;
     },
 
@@ -247,7 +257,7 @@ export function createOnboardingChecklistController({
       if (allDone) {
         persistDone(true);
         announcer?.announcePolite?.(t('onboarding.completeAnnounce'));
-        scheduleCompletionDismiss();
+        autoDismiss.schedule();
       } else {
         const stepTitle = t(STEP_COPY_KEYS[stepId].title);
         announcer?.announcePolite?.(
@@ -265,9 +275,8 @@ export function createOnboardingChecklistController({
       if (persist) {
         persistDone(true);
       }
-      hovered = false;
-      focused = false;
-      hideNow();
+      autoDismiss.resetInteraction();
+      autoDismiss.hideNow();
       if (announce) {
         announcer?.announcePolite?.(t('onboarding.dismissedAnnounce'));
       }
@@ -276,24 +285,14 @@ export function createOnboardingChecklistController({
     replay() {
       if (!element) return false;
       persistDone(false);
-      completed.clear();
-      completedAll = false;
-      hovered = false;
-      focused = false;
-      cancelTimer();
-      coarseMode = Boolean(
-        typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer,
-      );
-      render();
-      element.hidden = false;
+      resetAndReveal();
       announcer?.announcePolite?.(t('onboarding.replayedAnnounce'));
       return true;
     },
 
     hide() {
-      hovered = false;
-      focused = false;
-      hideNow();
+      autoDismiss.resetInteraction();
+      autoDismiss.hideNow();
     },
 
     setInputMode(isCoarse) {
@@ -301,6 +300,24 @@ export function createOnboardingChecklistController({
       if (nextCoarse === coarseMode) return;
       coarseMode = nextCoarse;
       render();
+    },
+
+    setCompactLayout(isCompact) {
+      const nextCompact = Boolean(isCompact);
+      if (nextCompact === compactMode) return;
+      compactMode = nextCompact;
+      if (!compactMode) {
+        collapsed = false;
+        userToggledCollapsed = false;
+      } else if (!userToggledCollapsed) {
+        restoreFocusOnCollapse();
+        collapsed = true;
+      }
+      render();
+    },
+
+    toggleCollapsed() {
+      return setCollapsedState(!collapsed, { fromUser: true });
     },
 
     refreshLocale() {
@@ -319,16 +336,20 @@ export function createOnboardingChecklistController({
       return completedAll;
     },
 
+    isCollapsed() {
+      return Boolean(collapsed);
+    },
+
+    isCompact() {
+      return Boolean(compactMode);
+    },
+
     getCompletedSteps() {
       return [...completed];
     },
 
     destroy() {
-      cancelTimer();
-      element?.removeEventListener?.('mouseenter', onMouseEnter);
-      element?.removeEventListener?.('mouseleave', onMouseLeave);
-      element?.removeEventListener?.('focusin', onFocusIn);
-      element?.removeEventListener?.('focusout', onFocusOut);
+      autoDismiss.destroy();
     },
   };
 }

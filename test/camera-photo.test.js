@@ -3,25 +3,29 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PerspectiveCamera, Scene } from 'three';
 import { createNavigation } from '../shared/navigation-core.js';
-import { createCharacter } from '../src/character.js';
-import { createHudOverlayManager } from '../src/hud-controls.js';
 import {
   clampPhotoFov,
-  clampPhotoZoom,
-  copyOrDownloadPhotoBlob,
-  createPhotoCountdown,
-  formatPhotoFilename,
-  formatPhotoZoom,
-  fovToPhotoZoom,
   PHOTO_FOV_DEFAULT,
   PHOTO_FOV_MAX,
   PHOTO_FOV_MIN,
+} from '../src/camera-settings.js';
+import { createCharacter } from '../src/character.js';
+import { createHudOverlayManager } from '../src/hud-controls.js';
+import {
+  copyOrDownloadPhotoBlob,
+  createPhotoCountdown,
+  formatPhotoFilename,
+} from '../src/photo.js';
+import {
+  clampPhotoZoom,
+  formatPhotoZoom,
+  fovToPhotoZoom,
   PHOTO_ZOOM_DEFAULT,
   PHOTO_ZOOM_MAX,
   PHOTO_ZOOM_MIN,
   PHOTO_ZOOM_STEP,
   photoZoomToFov,
-} from '../src/photo.js';
+} from '../src/photo-zoom.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
 test('clipCameraSegment returns 1 in open space and clamps before box, OBB, and circle obstacles', () => {
@@ -133,7 +137,7 @@ test('photo mode hides .emote-bar, scopes touch controls to :not(.photo-mode-mov
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
   ]);
   const html = `${indexHtml}\n${hudShellJs}`;
 
@@ -298,7 +302,7 @@ test('photoZoomToFov and fovToPhotoZoom map magnification inversely to FOV with 
 
   // Verify markup, session wiring, and mobile ergonomics CSS
   const [hudShellSrc, hudSessionSrc, photoCss] = await Promise.all([
-    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
   ]);
@@ -564,7 +568,7 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   //    routes clicks to cancelPhotoCountdown({ notify: true }), and photoTimerToggle cancels when turned off.
   assert.match(
     hudSrc,
-    /const\s+photoShutterLabel\s*=\s*get\('photo-shutter-label'\)/,
+    /(?:const\s+)?photoShutterLabel\s*=\s*get\('photo-shutter-label'\)/,
     'hud-session.js must query #photo-shutter-label',
   );
   const updatePhotoBlock = hudSrc.match(/function\s+updatePhotoUI\(\)\s*\{[\s\S]*?\n {2}\}/);
@@ -611,7 +615,7 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   );
   assert.match(
     hudSrc,
-    /photoShutter\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if\s*\(photoCountdownTimer\?\.isRunning\(\)\)\s*\{\s*cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\);[\s\S]*?\}\s*else\s*\{\s*void\s+takePhoto\('download'\);/,
+    /photoShutter\??\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if\s*\(photoCountdownTimer\?\.isRunning\(\)\)\s*\{\s*cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\);[\s\S]*?\}\s*else\s*\{\s*void\s+takePhoto\('download'\);/,
     'photoShutter click handler must cancel an active countdown and otherwise trigger download capture',
   );
   assert.match(
@@ -630,8 +634,17 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   assert.ok(setPhotoBlock, 'Expected setPhotoMode in hud-session.js');
   assert.match(
     setPhotoBlock[0],
-    /\.catch\(\([^)]*\)\s*=>\s*\{[\s\S]*?pendingPhotoOpen\s*=\s*null;[\s\S]*?showDeferredLoadError\(\{[\s\S]*?showToast,[\s\S]*?title:\s*t\('photo\.errorLoadTitle'\),[\s\S]*?detail:\s*t\('photo\.errorLoadDetail'\),/,
+    /\.catch\(\([^)]*\)\s*=>\s*\{[\s\S]*?pendingPhotoOpen\s*=\s*null;[\s\S]*?showHudDeferredLoadError\('photo',/,
     'setPhotoMode must clear pendingPhotoOpen and show localized error toast on import failure',
+  );
+  const deferredErrorHelperBlock = hudSrc.match(
+    /function\s+showHudDeferredLoadError\([\s\S]*?\n {2}\}/,
+  );
+  assert.ok(deferredErrorHelperBlock, 'Expected showHudDeferredLoadError in hud-session.js');
+  assert.match(
+    deferredErrorHelperBlock[0],
+    /showDeferredLoadError\(\{[\s\S]*?showToast,[\s\S]*?title:\s*t\(`\$\{prefix\}\.errorLoadTitle`\),[\s\S]*?detail:\s*t\(`\$\{prefix\}\.errorLoadDetail`\),/,
+    'showHudDeferredLoadError must delegate to showDeferredLoadError with localized errorLoadTitle and errorLoadDetail',
   );
   const captureBlock = hudSrc.match(/async\s+function\s+capturePhotoNow\([\s\S]*?\n {2}\}/);
   assert.ok(captureBlock, 'Expected capturePhotoNow in hud-session.js');
@@ -697,7 +710,7 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
   const [css, hudSrc, hudShellJs, enHud, koHud] = await Promise.all([
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/i18n-en-hud.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8'),
   ]);
@@ -809,7 +822,7 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
   }
 });
 
-test('photo mode hides .hud-stack and .meeting-slide-reader and coordinates #photo-tools-drawer through overlayManager', async () => {
+test('photo mode hides non-essential .hud-stack children while preserving #event-toast and #connection-banner, clears interactive toasts, and coordinates #photo-tools-drawer through overlayManager', async () => {
   const [css, hudSrc] = await Promise.all([
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
@@ -821,13 +834,33 @@ test('photo mode hides .hud-stack and .meeting-slide-reader and coordinates #pho
   assert.ok(photoHideBlock, 'Expected Photo Mode display: none !important block in photo-mode.css');
   assert.match(
     photoHideBlock[0],
-    /body\.photo-mode\s+\.hud-stack\b/,
-    'body.photo-mode must hide .hud-stack with display: none !important',
+    /body\.photo-mode\s+\.hud-stack\s*>\s*:not\(#event-toast\):not\(#connection-banner\)/,
+    'body.photo-mode must hide non-essential .hud-stack children while excluding #event-toast and #connection-banner',
+  );
+  assert.doesNotMatch(
+    photoHideBlock[0],
+    /body\.photo-mode\s+\.connection-banner\b/,
+    'body.photo-mode must not hide .connection-banner with display: none !important',
+  );
+  assert.match(
+    css,
+    /body\.photo-mode\s+\.hud-stack\s*\{\s*pointer-events:\s*none;\s*\}/,
+    'body.photo-mode .hud-stack must set pointer-events: none so empty stack space does not block camera drags',
+  );
+  assert.match(
+    photoHideBlock[0],
+    /body\.photo-mode\s+#interactive-toast\b/,
+    'body.photo-mode must hide #interactive-toast with display: none !important',
   );
   assert.match(
     photoHideBlock[0],
     /body\.photo-mode\s+\.meeting-slide-reader\b/,
     'body.photo-mode must hide .meeting-slide-reader with display: none !important',
+  );
+  assert.match(
+    hudSrc,
+    /onStateChange:\s*\(active\)\s*=>\s*\{[\s\S]*?setInteractiveToastsPaused\(true,\s*\{\s*restoreFocus:\s*false\s*\}\);[\s\S]*?if\s*\(!photoMode\)\s*\{\s*setInteractiveToastsPaused\(false\);\s*\}/,
+    'photoModeController.onStateChange must pause interactive toasts without restoring focus on Photo Mode entry and resume them on exit',
   );
 
   const registerBlock = hudSrc.match(

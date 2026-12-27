@@ -18,6 +18,10 @@ const MAX_PICK_DISTANCE = 48;
 const YAW_LERP_RATE = 10;
 const MIN_PICK_DISTANCE = 0.45;
 const DEFAULT_PICK_STEP = 0.35;
+const ADAPTIVE_STEP_GROWTH = 0.16;
+const MAX_ADAPTIVE_STEP = 1.8;
+const DEFAULT_MIN_FLOOR = -6;
+const DEFAULT_MAX_FLOOR = 26;
 const FLOOR_MATCH_TOLERANCE = 0.38;
 const STALL_PROGRESS_EPS = 0.012;
 
@@ -72,6 +76,8 @@ export function pickGroundPoint({
   clipCameraSegment = null,
   maxDistance = MAX_PICK_DISTANCE,
   stepSize = DEFAULT_PICK_STEP,
+  minFloor = DEFAULT_MIN_FLOOR,
+  maxFloor = DEFAULT_MAX_FLOOR,
 }) {
   if (!origin || !direction || typeof floorAt !== 'function' || typeof canStand !== 'function') {
     return null;
@@ -91,22 +97,52 @@ export function pickGroundPoint({
   // Rays aimed significantly upward cannot hit walkable ground from above.
   if (ndy > 0.15) return null;
 
-  if (maxDistance < MIN_PICK_DISTANCE) return null;
+  if (maxDistance < MIN_PICK_DISTANCE || stepSize <= 0) return null;
 
+  const envMin = minFloor - FLOOR_MATCH_TOLERANCE;
+  const envMax = maxFloor + FLOOR_MATCH_TOLERANCE;
+  let effectiveMaxDistance = maxDistance;
+  const startPy = oy + ndy * MIN_PICK_DISTANCE;
+  if (ndy < -1e-6) {
+    if (startPy < envMin) return null;
+    const tExit = (envMin - oy) / ndy;
+    if (tExit < effectiveMaxDistance) effectiveMaxDistance = tExit;
+  } else if (ndy > 1e-6) {
+    if (startPy > envMax) return null;
+    const tExit = (envMax - oy) / ndy;
+    if (tExit < effectiveMaxDistance) effectiveMaxDistance = tExit;
+  } else if (oy < envMin || oy > envMax) {
+    return null;
+  }
+  if (effectiveMaxDistance < MIN_PICK_DISTANCE) return null;
+
+  const maxStep = Math.max(stepSize, MAX_ADAPTIVE_STEP);
   let prevT = MIN_PICK_DISTANCE;
-  let prevPy = oy + ndy * prevT;
+  let prevPy = startPy;
+  let prevF = floorAt(ox + ndx * prevT, -(oz + ndz * prevT), prevPy);
 
-  for (let t = MIN_PICK_DISTANCE + stepSize; t <= maxDistance + 1e-4; t += stepSize) {
-    const sampleT = Math.min(t, maxDistance);
+  while (prevT < effectiveMaxDistance - 1e-4) {
+    const adaptiveStep = Math.min(maxStep, stepSize * (1 + prevT * ADAPTIVE_STEP_GROWTH));
+    const sampleT = Math.min(prevT + adaptiveStep, effectiveMaxDistance);
     const px = ox + ndx * sampleT;
     const py = oy + ndy * sampleT;
     const pn = -(oz + ndz * sampleT);
     const f = floorAt(px, pn, py);
 
-    if (f !== undefined && py <= f + 0.04 && prevPy >= f - 0.12) {
+    const crossingFloor = f !== undefined ? f : prevF;
+    const prevClearFloor =
+      prevF !== undefined && crossingFloor !== undefined && prevF < crossingFloor
+        ? prevF
+        : crossingFloor;
+    if (
+      crossingFloor !== undefined &&
+      py <= crossingFloor + 0.04 &&
+      prevPy >= prevClearFloor - 0.12
+    ) {
       let lo = prevT;
       let hi = sampleT;
-      for (let i = 0; i < 6; i++) {
+      const refineSteps = hi - lo > 0.7 ? 8 : 6;
+      for (let i = 0; i < refineSteps; i++) {
         const mid = (lo + hi) * 0.5;
         const mx = ox + ndx * mid;
         const my = oy + ndy * mid;
@@ -135,6 +171,7 @@ export function pickGroundPoint({
 
     prevT = sampleT;
     prevPy = py;
+    prevF = f;
   }
 
   return null;
@@ -241,10 +278,6 @@ export function createClickToMoveController({
 
   function getWaypoints() {
     return waypoints.slice(waypointIndex).map((wp) => ({ ...wp }));
-  }
-
-  function clearPathCache() {
-    activePathfinder?.clearCache?.();
   }
 
   function advanceIntermediateWaypoints(x, north) {
@@ -370,7 +403,6 @@ export function createClickToMoveController({
     isActive,
     getTarget,
     getWaypoints,
-    clearPathCache,
     step,
   };
 }

@@ -112,7 +112,6 @@ export function createLookController({
     resetPitch,
     syncPitch,
     syncAimMarker,
-    syncLook,
     clearPending,
     reset,
   };

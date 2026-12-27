@@ -1,19 +1,24 @@
 import { spots } from '../shared/navigation.js';
-import { getPrivateVoiceZones, resolvePrivateVoiceZone, voiceVolume } from '../shared/voice.js';
+import {
+  directionalVoiceVolume,
+  getPrivateVoiceZones,
+  getSpotlightVoiceZones,
+  resolvePrivateVoiceZone,
+  resolveSpotlightVoiceZone,
+} from '../shared/voice.js';
 
 export const DEFAULT_PRIVATE_VOICE_ZONES = getPrivateVoiceZones(spots);
-
-export {
-  shouldShowVoiceRangeHalo,
-  VOICE_HALO_FLOOR_OFFSET,
-  VOICE_HALO_INNER_RADIUS,
-  VOICE_HALO_OUTER_RADIUS,
-} from './voice-halo-config.js';
+export const DEFAULT_SPOTLIGHT_VOICE_ZONES = getSpotlightVoiceZones(spots);
 
 export function computePeerVoiceRange(
   self,
   peer,
-  { zones = DEFAULT_PRIVATE_VOICE_ZONES, selfZone = undefined } = {},
+  {
+    zones = DEFAULT_PRIVATE_VOICE_ZONES,
+    selfZone = undefined,
+    spotlightZones = DEFAULT_SPOTLIGHT_VOICE_ZONES,
+    selfSpotlight = undefined,
+  } = {},
 ) {
   if (
     !self ||
@@ -29,8 +34,16 @@ export function computePeerVoiceRange(
       roundedMetres: Number.POSITIVE_INFINITY,
       inRange: false,
       tier: 'out',
+      outboundVolume: 0,
+      outboundInRange: false,
+      outboundTier: 'out',
+      outboundIsSpotlight: false,
       privateZoneId: null,
       samePrivateZone: false,
+      spotlightZoneId: null,
+      peerSpotlightZone: null,
+      selfSpotlightZoneId: null,
+      isSpotlight: false,
     };
   }
   const heightDiff = (peer.floor ?? 0) - (self.floor ?? 0);
@@ -39,21 +52,48 @@ export function computePeerVoiceRange(
   const samePrivateZone = Boolean(
     resolvedSelfZone && peerZone && resolvedSelfZone.id === peerZone.id,
   );
-  const volume = voiceVolume(self, peer, heightDiff, zones, {
-    zoneA: resolvedSelfZone,
-    zoneB: peerZone,
+  const resolvedSelfSpotlight =
+    selfSpotlight !== undefined ? selfSpotlight : resolveSpotlightVoiceZone(self, spotlightZones);
+  const peerSpotlight = resolveSpotlightVoiceZone(peer, spotlightZones);
+  const isSpotlight = Boolean(!resolvedSelfZone && !peerZone && peerSpotlight);
+  const outboundIsSpotlight = Boolean(!resolvedSelfZone && !peerZone && resolvedSelfSpotlight);
+  const volume = directionalVoiceVolume(peer, self, {
+    heightDifference: heightDiff,
+    zones,
+    senderZone: peerZone,
+    listenerZone: resolvedSelfZone,
+    spotlightZones,
+    senderSpotlight: peerSpotlight,
+  });
+  const outboundVolume = directionalVoiceVolume(self, peer, {
+    heightDifference: -heightDiff,
+    zones,
+    senderZone: resolvedSelfZone,
+    listenerZone: peerZone,
+    spotlightZones,
+    senderSpotlight: resolvedSelfSpotlight,
   });
   const distance = Math.hypot(self.x - peer.x, self.north - peer.north, heightDiff);
   const inRange = volume > 0;
   const tier = !inRange ? 'out' : volume === 255 ? 'full' : 'fading';
+  const outboundInRange = outboundVolume > 0;
+  const outboundTier = !outboundInRange ? 'out' : outboundVolume === 255 ? 'full' : 'fading';
   return {
     volume,
     distance,
     roundedMetres: Math.max(0, Math.round(distance)),
     inRange,
     tier,
+    outboundVolume,
+    outboundInRange,
+    outboundTier,
+    outboundIsSpotlight,
     privateZoneId: resolvedSelfZone?.id ?? null,
     samePrivateZone,
+    spotlightZoneId: peerSpotlight?.id ?? null,
+    peerSpotlightZone: peerSpotlight ?? null,
+    selfSpotlightZoneId: resolvedSelfSpotlight?.id ?? null,
+    isSpotlight,
   };
 }
 
@@ -65,12 +105,14 @@ export function countVisitorsInVoiceRange(
     rangeByPeer = null,
     excludeQuiet = false,
     zones = DEFAULT_PRIVATE_VOICE_ZONES,
+    spotlightZones = DEFAULT_SPOTLIGHT_VOICE_ZONES,
   } = {},
 ) {
   if (!self || !others) return 0;
   const iterable = typeof others.values === 'function' ? others.values() : others;
   let count = 0;
   let selfZone;
+  let selfSpotlight;
   let rangeOpts;
   for (const peer of iterable) {
     if (!peer || peer.id === self.id) continue;
@@ -80,11 +122,12 @@ export function countVisitorsInVoiceRange(
     if (!range) {
       if (selfZone === undefined) {
         selfZone = resolvePrivateVoiceZone(self, zones);
-        rangeOpts = { zones, selfZone };
+        selfSpotlight = resolveSpotlightVoiceZone(self, spotlightZones);
+        rangeOpts = { zones, selfZone, spotlightZones, selfSpotlight };
       }
       range = computePeerVoiceRange(self, peer, rangeOpts);
     }
-    if (range.inRange) {
+    if (range.outboundInRange ?? range.inRange) {
       count += 1;
     }
   }
@@ -99,6 +142,7 @@ export function classifyRosterVoiceGroups(
     rangeByPeer = null,
     quantizeMetres = false,
     zones = DEFAULT_PRIVATE_VOICE_ZONES,
+    spotlightZones = DEFAULT_SPOTLIGHT_VOICE_ZONES,
   } = {},
 ) {
   const raisedHands = [];
@@ -107,6 +151,7 @@ export function classifyRosterVoiceGroups(
   if (!others) return { raisedHands, inRange, outOfRange };
   const iterable = typeof others.values === 'function' ? others.values() : others;
   let selfZone;
+  let selfSpotlight;
   let rangeOpts;
   for (const peer of iterable) {
     if (!peer || (self && peer.id === self.id)) continue;
@@ -115,7 +160,8 @@ export function classifyRosterVoiceGroups(
     if (!range) {
       if (selfZone === undefined) {
         selfZone = resolvePrivateVoiceZone(self, zones);
-        rangeOpts = { zones, selfZone };
+        selfSpotlight = resolveSpotlightVoiceZone(self, spotlightZones);
+        rangeOpts = { zones, selfZone, spotlightZones, selfSpotlight };
       }
       range = computePeerVoiceRange(self, peer, rangeOpts);
     }

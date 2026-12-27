@@ -192,6 +192,55 @@ test('createDeferredLoader respects rethrow, callOptions.onRetry, options.onRetr
   assert.equal(load.isLoaded(), true);
 });
 
+test('createDeferredLoader exposes isPending() across idle, in-flight, resolved, failed, and retried states', async () => {
+  const firstAttempt = deferred();
+  const secondAttempt = deferred();
+  let attempts = 0;
+  let pendingDuringError = null;
+
+  const load = createDeferredLoader(
+    () => {
+      attempts += 1;
+      return attempts === 1 ? firstAttempt.promise : secondAttempt.promise;
+    },
+    {
+      onError() {
+        pendingDuringError = load.isPending();
+      },
+    },
+  );
+
+  // Idle before first call
+  assert.equal(load.isPending(), false);
+  assert.equal(load.isLoaded(), false);
+
+  // In-flight during first attempt (including deduplicated concurrent call)
+  const p1 = load();
+  assert.equal(load.isPending(), true);
+  const p2 = load();
+  assert.equal(p1, p2);
+  assert.equal(load.isPending(), true);
+
+  // Failed attempt clears pending immediately (before onError runs)
+  firstAttempt.reject(new Error('network error'));
+  assert.equal(await p1, null);
+  assert.equal(pendingDuringError, false);
+  assert.equal(load.isPending(), false);
+  assert.equal(load.isLoaded(), false);
+
+  // Retry transitions back to pending, then false on resolution
+  const p3 = load();
+  assert.equal(load.isPending(), true);
+  secondAttempt.resolve({ ok: true });
+  assert.deepEqual(await p3, { ok: true });
+  assert.equal(load.isPending(), false);
+  assert.equal(load.isLoaded(), true);
+
+  // Cached fast path remains non-pending
+  assert.deepEqual(await load(), { ok: true });
+  assert.equal(load.isPending(), false);
+});
+
 test('showDeferredLoadError forwards localized title, detail, retry action, and callback to showToast', () => {
   const calls = [];
   let retried = 0;
@@ -241,6 +290,21 @@ test('all deferred chunk error and retry i18n keys exist in EN and KO with prope
     'room.errorLoadTitle',
     'room.errorLoadDetail',
     'room.retryLoadAria',
+    'settings.errorLoadTitle',
+    'settings.errorLoadDetail',
+    'settings.retryLoadAria',
+    'onboarding.errorLoadTitle',
+    'onboarding.errorLoadDetail',
+    'onboarding.retryLoadAria',
+    'navPad.errorLoadTitle',
+    'navPad.errorLoadDetail',
+    'navPad.retryLoadAria',
+    'touch.errorLoadTitle',
+    'touch.errorLoadDetail',
+    'touch.retryLoadAria',
+    'meeting.errorLoadTitle',
+    'meeting.errorLoadDetail',
+    'meeting.retryLoadAria',
   ];
 
   for (const key of keys) {
@@ -283,7 +347,7 @@ test('all six deferred HUD loaders use createDeferredLoader with room form guard
   );
   assert.match(
     hudSrc,
-    /micTestToggle\.addEventListener\('click',\s*async\s*\(\)\s*=>\s*\{[\s\S]*?getVoiceInitPromise\(\) \?\?[\s\S]*?initVoiceForConnection\(/,
+    /micTestToggle\??\.addEventListener\('click',\s*async\s*\(\)\s*=>\s*\{[\s\S]*?getVoiceInitPromise\(\) \?\?[\s\S]*?initVoiceForConnection\(/,
   );
 
   // Pre-join voice failure renders localized error via renderMicTestUI

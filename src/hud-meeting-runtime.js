@@ -1,0 +1,2309 @@
+import {
+  clampMeetingTimerDurationMs,
+  computeMeetingTimerRemainingMs,
+  createEmptyMeetingNotes,
+  createIdleMeetingTimer,
+  formatMeetingNotesMarkdown,
+  formatMeetingTimerClock,
+  MEETING_NOTES_AUTOSAVE_DEBOUNCE_MS,
+  MEETING_POLL_MAX_OPTIONS,
+  MEETING_POLL_MIN_OPTIONS,
+  MEETING_TIMER_DEFAULT_DURATION_MS,
+  normalizeMeetingNoteBody,
+  normalizeMeetingNoteTitle,
+  validateMeetingNotesDraft,
+  validatePollDraft,
+} from '../shared/meeting.js';
+import { spots } from '../shared/navigation.js';
+import {
+  FULL_VOLUME_METRES,
+  resolvePrivateVoiceZone,
+  resolveSpotlightVoiceZone,
+  SILENT_METRES,
+} from '../shared/voice.js';
+import { getLocale, localizeSpot, t } from './i18n-core.js';
+import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
+
+export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
+export const MEETING_PRESENTER_ANNOUNCE_KEY = 'meeting-presenter';
+export const MEETING_POLL_ANNOUNCE_KEY = 'meeting-poll';
+export const MEETING_TIMER_ANNOUNCE_KEY = 'meeting-timer';
+export const MEETING_NOTES_ANNOUNCE_KEY = 'meeting-notes';
+
+export function normalizeMeetingPresenter(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  if (typeof entry.presenterId !== 'string' || !entry.presenterId) return null;
+  const presenterName = typeof entry.presenterName === 'string' ? entry.presenterName.trim() : '';
+  return {
+    presenterId: entry.presenterId,
+    presenterName,
+  };
+}
+
+export function normalizeMeetingPoll(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  if (typeof entry.id !== 'string' || !entry.id) return null;
+  if (typeof entry.question !== 'string' || !entry.question.trim()) return null;
+  if (!Array.isArray(entry.options) || entry.options.length < MEETING_POLL_MIN_OPTIONS) return null;
+  const options = entry.options
+    .slice(0, MEETING_POLL_MAX_OPTIONS)
+    .map((opt, index) => ({
+      id: typeof opt?.id === 'string' && opt.id ? opt.id : `opt-${index}`,
+      label: typeof opt?.label === 'string' ? opt.label.trim() : '',
+      votes: Number.isInteger(opt?.votes) && opt.votes >= 0 ? opt.votes : 0,
+    }))
+    .filter((opt) => opt.label);
+  if (options.length < MEETING_POLL_MIN_OPTIONS) return null;
+  const votesByPlayer = {};
+  if (entry.votesByPlayer && typeof entry.votesByPlayer === 'object') {
+    for (const [playerId, optionIndex] of Object.entries(entry.votesByPlayer)) {
+      if (
+        playerId &&
+        Number.isInteger(optionIndex) &&
+        optionIndex >= 0 &&
+        optionIndex < options.length
+      ) {
+        votesByPlayer[playerId] = optionIndex;
+      }
+    }
+  }
+  const totalVotes =
+    Number.isInteger(entry.totalVotes) && entry.totalVotes >= 0
+      ? entry.totalVotes
+      : options.reduce((sum, opt) => sum + opt.votes, 0);
+  return {
+    id: entry.id,
+    question: entry.question.trim(),
+    options,
+    totalVotes,
+    votesByPlayer,
+    status: entry.status === 'closed' ? 'closed' : 'open',
+    createdById: typeof entry.createdById === 'string' ? entry.createdById : null,
+    createdByName: typeof entry.createdByName === 'string' ? entry.createdByName.trim() : '',
+    createdAt: Number.isFinite(entry.createdAt) ? entry.createdAt : null,
+    closedAt: Number.isFinite(entry.closedAt) ? entry.closedAt : null,
+  };
+}
+
+export function normalizeMeetingTimer(entry, { serverNow = null, localNow = Date.now() } = {}) {
+  if (!entry || typeof entry !== 'object') return createIdleMeetingTimer();
+  const durationMs =
+    clampMeetingTimerDurationMs(entry.durationMs) ?? MEETING_TIMER_DEFAULT_DURATION_MS;
+  const status =
+    entry.status === 'running' || entry.status === 'paused' || entry.status === 'idle'
+      ? entry.status
+      : 'idle';
+  let remainingMs = Number.isFinite(entry.remainingMs)
+    ? Math.max(0, entry.remainingMs)
+    : durationMs;
+  let endsAt = null;
+  if (status === 'running' && Number.isFinite(entry.endsAt)) {
+    if (Number.isFinite(serverNow)) {
+      const serverRemaining = Math.max(0, entry.endsAt - serverNow);
+      remainingMs = serverRemaining;
+      endsAt = localNow + serverRemaining;
+    } else {
+      endsAt = entry.endsAt;
+      remainingMs = Math.max(0, endsAt - localNow);
+    }
+  }
+  return {
+    status,
+    durationMs,
+    remainingMs,
+    endsAt,
+    updatedById: typeof entry.updatedById === 'string' ? entry.updatedById : null,
+    updatedByName: typeof entry.updatedByName === 'string' ? entry.updatedByName.trim() : '',
+  };
+}
+
+export function normalizeMeetingNotes(entry) {
+  if (!entry || typeof entry !== 'object') return createEmptyMeetingNotes();
+  const title = normalizeMeetingNoteTitle(entry.title ?? '');
+  const body = normalizeMeetingNoteBody(entry.body ?? '');
+  const revision = Number.isInteger(entry.revision) && entry.revision >= 0 ? entry.revision : 0;
+  return {
+    title,
+    body,
+    revision,
+    updatedById:
+      typeof entry.updatedById === 'string' && entry.updatedById ? entry.updatedById : null,
+    updatedByName: typeof entry.updatedByName === 'string' ? entry.updatedByName.trim() : '',
+    updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : null,
+  };
+}
+
+function formatMeetingNotesTimestamp(updatedAt, locale = 'en') {
+  if (!Number.isFinite(updatedAt)) return '';
+  const date = new Date(updatedAt);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat(locale === 'ko' ? 'ko-KR' : 'en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date);
+  } catch {
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${hours}:${minutes}`;
+  }
+}
+
+export function formatMeetingSlideAnnouncement(slide, { presenter = '', t: translate = t } = {}) {
+  if (!slide) return '';
+  const current = Number.isInteger(slide.index) ? slide.index + 1 : 1;
+  const total = Number.isInteger(slide.total) && slide.total > 0 ? slide.total : 1;
+  const title = typeof slide.title === 'string' ? slide.title.trim() : '';
+  const subtitle = typeof slide.subtitle === 'string' ? slide.subtitle.trim() : '';
+  const bullets = Array.isArray(slide.bullets)
+    ? slide.bullets.map((line) => String(line ?? '').trim()).filter(Boolean)
+    : [];
+  const details = [subtitle, ...bullets].filter(Boolean).join('. ');
+  const key = presenter ? 'meeting.slideSyncedAnnounce' : 'meeting.slideAnnounce';
+  const raw = translate(key, {
+    presenter,
+    current,
+    total,
+    title,
+    details,
+  });
+  return details ? raw : raw.replace(/\.\s*$/, '');
+}
+
+export function createPrivateZoneHudController({
+  badgeEl = null,
+  labelEl = null,
+  spotlightBadgeEl = null,
+  spotlightLabelEl = null,
+  voiceRangeHintEl = null,
+  slideReaderEl = null,
+  slideToggleEl = null,
+  slideBodyEl = null,
+  slideCounterEl = null,
+  slideSummaryTitleEl = null,
+  slideTitleEl = null,
+  slideSubtitleEl = null,
+  slideBulletsEl = null,
+  slideFooterEl = null,
+  slidePresenterBadgeEl = null,
+  slideLockToggleEl = null,
+  slidePrevEl = null,
+  slideNextEl = null,
+  timerToggleEl = null,
+  timerBodyEl = null,
+  timerDisplayEl = null,
+  timerStatusEl = null,
+  timerStartEl = null,
+  timerPauseEl = null,
+  timerResetEl = null,
+  timerCustomMinEl = null,
+  timerCustomSecEl = null,
+  timerPresetEls = null,
+  pollToggleEl = null,
+  pollBodyEl = null,
+  pollSummaryEl = null,
+  pollActiveEl = null,
+  pollQuestionEl = null,
+  pollStatusBadgeEl = null,
+  pollMetaEl = null,
+  pollOptionsEl = null,
+  pollCloseEl = null,
+  pollClearEl = null,
+  pollNewEl = null,
+  pollFormEl = null,
+  pollOptionRows = null,
+  pollCancelEl = null,
+  pollErrorEl = null,
+  notesToggleEl = null,
+  notesBodyEl = null,
+  notesSummaryEl = null,
+  notesMetaEl = null,
+  notesSaveStateEl = null,
+  notesLockNoticeEl = null,
+  notesTitleInputEl = null,
+  notesBodyInputEl = null,
+  notesSaveEl = null,
+  notesCopyEl = null,
+  notesClearEl = null,
+  getSlide = null,
+  getPresenter = null,
+  getPoll = null,
+  getTimer = null,
+  getNotes = null,
+  getSelfId = null,
+  getIsRoomHost = null,
+  onVoteOption = null,
+  onTimerComplete = null,
+  nowFn = () => Date.now(),
+  setIntervalFn = (fn, ms) => setInterval(fn, ms),
+  clearIntervalFn = (id) => clearInterval(id),
+  announcer = null,
+  t: translate = t,
+  localizeSpot: localize = localizeSpot,
+  getLocaleFn = getLocale,
+  getZones = () => DEFAULT_PRIVATE_VOICE_ZONES,
+  getSpotlightZones = () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
+  onZoneChange = null,
+  onSpotlightZoneChange = null,
+} = {}) {
+  let activeZone = null;
+  let activeSpotlightZone = null;
+  let slideExpanded = false;
+  let timerExpanded = false;
+  let pollExpanded = false;
+  let notesExpanded = false;
+  let pollComposerOpen = false;
+  let notesDirty = false;
+  let notesDraftZoneId = null;
+  let hasRendered = false;
+  let timerTickHandle = null;
+  let timerPendingCompleteKey = null;
+  const timerCompletedKeys = new Set();
+  let selectedDurationMs = MEETING_TIMER_DEFAULT_DURATION_MS;
+  let selectedDurationDirty = false;
+  let lastTimerClock = null;
+  let lastTimerState = null;
+  let lastTimerStatusLabel = null;
+  let lastTimerStartDisabled = null;
+  let lastTimerStartLabelKey = null;
+  let lastTimerPauseDisabled = null;
+  let lastTimerResetDisabled = null;
+
+  function getPresenterLockState(zone) {
+    const lock = zone ? (getPresenter?.(zone.id) ?? null) : null;
+    const selfId = getSelfId?.() ?? null;
+    const isSelfPresenter = Boolean(lock && selfId && lock.presenterId === selfId);
+    const isLockedByOther = Boolean(lock && !isSelfPresenter);
+    const canHostUnlock = Boolean(isLockedByOther && getIsRoomHost?.());
+    return { lock, isSelfPresenter, isLockedByOther, canHostUnlock };
+  }
+
+  function resetTimerRenderCache() {
+    lastTimerClock = null;
+    lastTimerState = null;
+    lastTimerStatusLabel = null;
+    lastTimerStartDisabled = null;
+    lastTimerStartLabelKey = null;
+    lastTimerPauseDisabled = null;
+    lastTimerResetDisabled = null;
+  }
+
+  function stopTimerTick() {
+    if (timerTickHandle !== null) {
+      clearIntervalFn(timerTickHandle);
+      timerTickHandle = null;
+    }
+    timerPendingCompleteKey = null;
+  }
+
+  function syncDisclosurePanel(toggleEl, bodyEl, expanded) {
+    toggleEl?.setAttribute('aria-expanded', String(expanded));
+    if (bodyEl) bodyEl.hidden = !expanded;
+  }
+
+  function setSlideExpanded(expanded) {
+    slideExpanded = Boolean(expanded);
+    syncDisclosurePanel(slideToggleEl, slideBodyEl, slideExpanded);
+  }
+
+  function toggleMeetingAccordionPanel(panel, expanded) {
+    const nextExpanded = Boolean(expanded);
+    if (panel === 'timer') timerExpanded = nextExpanded;
+    else if (panel === 'poll') pollExpanded = nextExpanded;
+    else if (panel === 'notes') notesExpanded = nextExpanded;
+
+    if (nextExpanded) {
+      if (panel !== 'timer' && timerExpanded) toggleMeetingAccordionPanel('timer', false);
+      if (panel !== 'poll' && pollExpanded) toggleMeetingAccordionPanel('poll', false);
+      if (panel !== 'notes' && notesExpanded) toggleMeetingAccordionPanel('notes', false);
+    }
+
+    const toggleEl =
+      panel === 'timer' ? timerToggleEl : panel === 'poll' ? pollToggleEl : notesToggleEl;
+    const bodyEl = panel === 'timer' ? timerBodyEl : panel === 'poll' ? pollBodyEl : notesBodyEl;
+    syncDisclosurePanel(toggleEl, bodyEl, nextExpanded);
+    return nextExpanded;
+  }
+
+  function setTimerExpanded(expanded) {
+    if (toggleMeetingAccordionPanel('timer', expanded) && activeZone) {
+      const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
+      const { isLockedByOther } = getPresenterLockState(activeZone);
+      syncTimerActionButtons(
+        timer,
+        computeMeetingTimerRemainingMs(timer, nowFn()),
+        isLockedByOther,
+      );
+    }
+  }
+
+  function setPollExpanded(expanded) {
+    toggleMeetingAccordionPanel('poll', expanded);
+  }
+
+  function setNotesExpanded(expanded) {
+    toggleMeetingAccordionPanel('notes', expanded);
+  }
+
+  function syncTimerPresetButtons(isLockedByOther = false) {
+    if (!timerPresetEls) return;
+    for (const btn of timerPresetEls) {
+      const presetMs = Number(btn?.dataset?.timerPresetMs);
+      btn.setAttribute('aria-pressed', String(presetMs === selectedDurationMs));
+      if (btn.disabled !== isLockedByOther) {
+        btn.disabled = isLockedByOther;
+      }
+    }
+  }
+
+  function syncTimerCustomInputDisabled(isLockedByOther = false) {
+    if (timerCustomMinEl && timerCustomMinEl.disabled !== isLockedByOther) {
+      timerCustomMinEl.disabled = isLockedByOther;
+    }
+    if (timerCustomSecEl && timerCustomSecEl.disabled !== isLockedByOther) {
+      timerCustomSecEl.disabled = isLockedByOther;
+    }
+  }
+
+  function syncTimerCustomInputs(durationMs) {
+    const totalSeconds = Math.round(durationMs / 1000);
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    if (timerCustomMinEl) timerCustomMinEl.value = String(mins);
+    if (timerCustomSecEl) timerCustomSecEl.value = String(secs);
+  }
+
+  function selectTimerDuration(durationMs, { userInitiated = false } = {}) {
+    const clamped = clampMeetingTimerDurationMs(durationMs);
+    if (clamped === null) return selectedDurationMs;
+    selectedDurationMs = clamped;
+    if (userInitiated) {
+      selectedDurationDirty = true;
+    }
+    const { isLockedByOther } = getPresenterLockState(activeZone);
+    syncTimerPresetButtons(isLockedByOther);
+    if (!userInitiated) {
+      syncTimerCustomInputs(clamped);
+    }
+    if (activeZone && timerExpanded) {
+      const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
+      syncTimerActionButtons(
+        timer,
+        computeMeetingTimerRemainingMs(timer, nowFn()),
+        isLockedByOther,
+      );
+    }
+    return selectedDurationMs;
+  }
+
+  function syncTimerActionButtons(timer, remainingMs, isLockedByOther = false) {
+    if (!timerExpanded) return;
+    const isRunning = timer.status === 'running' && remainingMs > 0;
+    const isPaused = timer.status === 'paused';
+    if (timerStartEl) {
+      const startDisabled = isLockedByOther || isRunning;
+      if (startDisabled !== lastTimerStartDisabled) {
+        timerStartEl.disabled = startDisabled;
+        lastTimerStartDisabled = startDisabled;
+      }
+      const startLabelKey =
+        isPaused && remainingMs > 0 && !selectedDurationDirty
+          ? 'meeting.timerResume'
+          : 'meeting.timerStart';
+      if (startLabelKey !== lastTimerStartLabelKey) {
+        timerStartEl.textContent = translate(startLabelKey);
+        lastTimerStartLabelKey = startLabelKey;
+      }
+    }
+    if (timerPauseEl) {
+      const pauseDisabled = isLockedByOther || !isRunning;
+      if (pauseDisabled !== lastTimerPauseDisabled) {
+        timerPauseEl.disabled = pauseDisabled;
+        lastTimerPauseDisabled = pauseDisabled;
+      }
+    }
+    if (timerResetEl) {
+      const resetDisabled =
+        isLockedByOther || (timer.status === 'idle' && remainingMs === timer.durationMs);
+      if (resetDisabled !== lastTimerResetDisabled) {
+        timerResetEl.disabled = resetDisabled;
+        lastTimerResetDisabled = resetDisabled;
+      }
+    }
+  }
+
+  function updateTimerDisplay(zone, timer, { allowComplete = false } = {}) {
+    const now = nowFn();
+    const remainingMs = computeMeetingTimerRemainingMs(timer, now);
+    const isRunning = timer.status === 'running' && remainingMs > 0;
+    const isDone = timer.status === 'running' && remainingMs <= 0;
+    const isPaused = timer.status === 'paused';
+
+    if (timerDisplayEl) {
+      const clock = formatMeetingTimerClock(remainingMs);
+      if (clock !== lastTimerClock) {
+        timerDisplayEl.textContent = clock;
+        lastTimerClock = clock;
+      }
+    }
+    if (timerStatusEl) {
+      let state = 'idle';
+      let labelKey = 'meeting.timerIdle';
+      if (isRunning) {
+        state = 'running';
+        labelKey = 'meeting.timerRunning';
+      } else if (isDone) {
+        state = 'done';
+        labelKey = 'meeting.timerDone';
+      } else if (isPaused) {
+        state = 'paused';
+        labelKey = 'meeting.timerPaused';
+      }
+      if (state !== lastTimerState) {
+        const statusLabel = translate(labelKey);
+        if (statusLabel !== lastTimerStatusLabel) {
+          timerStatusEl.textContent = statusLabel;
+          lastTimerStatusLabel = statusLabel;
+        }
+        if (timerStatusEl.dataset) timerStatusEl.dataset.state = state;
+        lastTimerState = state;
+      }
+    }
+    const { isLockedByOther } = getPresenterLockState(zone);
+    syncTimerActionButtons(timer, remainingMs, isLockedByOther);
+
+    if (isDone) {
+      const completeKey = `${zone.id}:${timer.endsAt ?? 'done'}`;
+      if (
+        allowComplete &&
+        timerPendingCompleteKey === completeKey &&
+        !timerCompletedKeys.has(completeKey)
+      ) {
+        timerCompletedKeys.add(completeKey);
+        stopTimerTick();
+        onTimerComplete?.(zone, timer);
+      } else {
+        stopTimerTick();
+      }
+    }
+    return { isRunning, isDone, remainingMs };
+  }
+
+  function renderTimer(zone) {
+    stopTimerTick();
+    if (!zone) {
+      setTimerExpanded(false);
+      selectedDurationDirty = false;
+      return null;
+    }
+    const timer = getTimer?.(zone.id) ?? createIdleMeetingTimer();
+    const { isLockedByOther } = getPresenterLockState(zone);
+    if (!selectedDurationDirty && Number.isFinite(timer.durationMs)) {
+      selectedDurationMs = timer.durationMs;
+      syncTimerPresetButtons(isLockedByOther);
+      syncTimerCustomInputs(timer.durationMs);
+    } else {
+      syncTimerPresetButtons(isLockedByOther);
+    }
+    syncTimerCustomInputDisabled(isLockedByOther);
+    const { isRunning, remainingMs } = updateTimerDisplay(zone, timer, { allowComplete: false });
+    if (isRunning && Number.isFinite(timer.endsAt)) {
+      const completeKey = `${zone.id}:${timer.endsAt}`;
+      timerPendingCompleteKey = completeKey;
+      const tickMs = Math.min(1000, Math.max(50, remainingMs));
+      timerTickHandle = setIntervalFn(() => {
+        if (!activeZone || activeZone.id !== zone.id) {
+          stopTimerTick();
+          return;
+        }
+        const liveTimer = getTimer?.(zone.id) ?? timer;
+        updateTimerDisplay(zone, liveTimer, { allowComplete: true });
+      }, tickMs);
+    }
+    return timer;
+  }
+
+  function formatPollVotes(count) {
+    return count === 1
+      ? translate('meeting.pollVoteSingle')
+      : translate('meeting.pollVotesCount', { count });
+  }
+
+  function refreshPollFormLabels() {
+    if (!pollOptionRows) return;
+    pollOptionRows.forEach((row, index) => {
+      const labelEl = row.querySelector?.('label');
+      const inputEl = row.querySelector?.('input');
+      const removeBtn = row.querySelector?.('button[data-remove-option]');
+      const num = index + 1;
+      if (labelEl) labelEl.textContent = translate('meeting.pollOptionLabel', { index: num });
+      if (inputEl) inputEl.placeholder = translate('meeting.pollOptionPlaceholder', { index: num });
+      if (removeBtn) {
+        removeBtn.setAttribute('aria-label', translate('meeting.pollRemoveOption', { index: num }));
+      }
+    });
+  }
+
+  function clearPollOptions() {
+    if (!pollOptionsEl) return;
+    if (typeof pollOptionsEl.replaceChildren === 'function') {
+      pollOptionsEl.replaceChildren();
+    } else if (Array.isArray(pollOptionsEl.children)) {
+      pollOptionsEl.children.length = 0;
+    } else {
+      pollOptionsEl.textContent = '';
+    }
+  }
+
+  function renderPoll(zone) {
+    if (!zone) {
+      setPollExpanded(false);
+      pollComposerOpen = false;
+      if (pollSummaryEl) pollSummaryEl.textContent = translate('meeting.pollSummaryNone');
+      if (pollActiveEl) pollActiveEl.hidden = true;
+      if (pollFormEl) pollFormEl.hidden = true;
+      if (pollErrorEl) {
+        pollErrorEl.hidden = true;
+        pollErrorEl.textContent = '';
+      }
+      clearPollOptions();
+      return null;
+    }
+
+    const poll = getPoll?.(zone.id) ?? null;
+    const { isLockedByOther } = getPresenterLockState(zone);
+    if ((poll && poll.status === 'open') || isLockedByOther) {
+      pollComposerOpen = false;
+    }
+
+    if (pollSummaryEl) {
+      if (!poll) {
+        pollSummaryEl.textContent = translate('meeting.pollSummaryNone');
+      } else {
+        const countLabel = formatPollVotes(poll.totalVotes);
+        pollSummaryEl.textContent = translate(
+          poll.status === 'closed' ? 'meeting.pollSummaryClosed' : 'meeting.pollSummaryOpen',
+          { count: countLabel },
+        );
+      }
+    }
+
+    const showForm = !isLockedByOther && (!poll || (poll.status === 'closed' && pollComposerOpen));
+    if (pollActiveEl) pollActiveEl.hidden = !poll || showForm;
+    if (pollFormEl) pollFormEl.hidden = !showForm;
+    if (pollCancelEl) pollCancelEl.hidden = !(poll && poll.status === 'closed' && showForm);
+    refreshPollFormLabels();
+
+    if (!poll || showForm) {
+      if (!poll) clearPollOptions();
+      return poll;
+    }
+
+    const selfId = getSelfId?.() ?? null;
+    const selfVote =
+      selfId && poll.votesByPlayer && Number.isInteger(poll.votesByPlayer[selfId])
+        ? poll.votesByPlayer[selfId]
+        : -1;
+    const isClosed = poll.status === 'closed';
+
+    if (pollQuestionEl) pollQuestionEl.textContent = poll.question;
+    if (pollStatusBadgeEl) {
+      pollStatusBadgeEl.textContent = translate(
+        isClosed ? 'meeting.pollStatusClosed' : 'meeting.pollStatusOpen',
+      );
+      if (pollStatusBadgeEl.dataset) pollStatusBadgeEl.dataset.status = poll.status;
+    }
+    if (pollMetaEl) {
+      const parts = [formatPollVotes(poll.totalVotes)];
+      if (poll.createdByName) {
+        parts.push(translate('meeting.pollCreatedBy', { name: poll.createdByName }));
+      }
+      pollMetaEl.textContent = parts.join(' · ');
+    }
+    if (pollCloseEl) {
+      pollCloseEl.hidden = isClosed || isLockedByOther;
+      pollCloseEl.disabled = isLockedByOther;
+    }
+    if (pollNewEl) {
+      pollNewEl.hidden = !isClosed || isLockedByOther;
+      pollNewEl.disabled = isLockedByOther;
+    }
+    if (pollClearEl) {
+      pollClearEl.hidden = isLockedByOther;
+      pollClearEl.disabled = isLockedByOther;
+    }
+
+    if (pollOptionsEl) {
+      const doc =
+        pollOptionsEl.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+      if (doc && typeof doc.createElement === 'function') {
+        const nodes = poll.options.map((opt, index) => {
+          const pct = poll.totalVotes > 0 ? Math.round((opt.votes / poll.totalVotes) * 100) : 0;
+          const btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = 'meeting-poll-option-btn target-min reflow-btn';
+          btn.disabled = isClosed;
+          btn.setAttribute('aria-pressed', String(selfVote === index));
+          if (btn.dataset) btn.dataset.optionIndex = String(index);
+
+          const fill = doc.createElement('span');
+          fill.className = 'meeting-poll-option-fill';
+          fill.setAttribute('aria-hidden', 'true');
+          if (fill.style) fill.style.width = `${pct}%`;
+
+          const label = doc.createElement('span');
+          label.className = 'meeting-poll-option-label';
+          label.textContent = opt.label;
+
+          const tally = doc.createElement('span');
+          tally.className = 'meeting-poll-option-tally';
+          tally.textContent = `${opt.votes} (${pct}%)`;
+
+          btn.appendChild?.(fill);
+          btn.appendChild?.(label);
+          btn.appendChild?.(tally);
+          btn.addEventListener?.('click', () => {
+            if (!isClosed) {
+              onVoteOption?.(zone.id, index, poll.id);
+            }
+          });
+          return btn;
+        });
+        if (typeof pollOptionsEl.replaceChildren === 'function') {
+          pollOptionsEl.replaceChildren(...nodes);
+        } else {
+          clearPollOptions();
+          for (const node of nodes) {
+            pollOptionsEl.appendChild?.(node);
+          }
+        }
+      }
+    }
+    return poll;
+  }
+
+  function syncNotesActionButtons(notes, isLockedByOther = false) {
+    const draftTitle = notesTitleInputEl ? notesTitleInputEl.value : notes.title;
+    const draftBody = notesBodyInputEl ? notesBodyInputEl.value : notes.body;
+    const normalizedDraftTitle = normalizeMeetingNoteTitle(draftTitle);
+    const normalizedDraftBody = normalizeMeetingNoteBody(draftBody);
+    const draftEmpty = !normalizedDraftTitle && !normalizedDraftBody;
+    const savedEmpty = !notes.title && !notes.body;
+    const draftChanged = normalizedDraftTitle !== notes.title || normalizedDraftBody !== notes.body;
+
+    if (notesSaveEl) {
+      notesSaveEl.disabled = isLockedByOther || draftEmpty || (!notesDirty && !draftChanged);
+    }
+    if (notesClearEl) {
+      notesClearEl.disabled = isLockedByOther || savedEmpty;
+    }
+    if (notesCopyEl) {
+      notesCopyEl.disabled = draftEmpty && savedEmpty;
+    }
+    if (notesSaveStateEl) {
+      if (notesDirty && draftChanged && !isLockedByOther) {
+        notesSaveStateEl.hidden = false;
+        notesSaveStateEl.textContent = translate('meeting.notesStateUnsaved');
+        if (notesSaveStateEl.dataset) notesSaveStateEl.dataset.state = 'unsaved';
+      } else if (!savedEmpty) {
+        notesSaveStateEl.hidden = false;
+        notesSaveStateEl.textContent = translate('meeting.notesStateSaved');
+        if (notesSaveStateEl.dataset) notesSaveStateEl.dataset.state = 'saved';
+      } else {
+        notesSaveStateEl.hidden = true;
+        notesSaveStateEl.textContent = '';
+        if (notesSaveStateEl.dataset) delete notesSaveStateEl.dataset.state;
+      }
+    }
+  }
+
+  function renderNotes(zone, { forceSync = false } = {}) {
+    if (!zone) {
+      setNotesExpanded(false);
+      notesDirty = false;
+      notesDraftZoneId = null;
+      if (notesSummaryEl) {
+        notesSummaryEl.textContent = translate('meeting.notesSummaryEmpty');
+        if (notesSummaryEl.dataset) notesSummaryEl.dataset.state = 'empty';
+      }
+      if (notesMetaEl) notesMetaEl.textContent = translate('meeting.notesMetaEmpty');
+      if (notesSaveStateEl) {
+        notesSaveStateEl.hidden = true;
+        notesSaveStateEl.textContent = '';
+        if (notesSaveStateEl.dataset) delete notesSaveStateEl.dataset.state;
+      }
+      if (notesLockNoticeEl) {
+        notesLockNoticeEl.hidden = true;
+        notesLockNoticeEl.textContent = '';
+      }
+      if (notesTitleInputEl) {
+        notesTitleInputEl.value = '';
+        notesTitleInputEl.disabled = false;
+      }
+      if (notesBodyInputEl) {
+        notesBodyInputEl.value = '';
+        notesBodyInputEl.disabled = false;
+      }
+      if (notesSaveEl) notesSaveEl.disabled = true;
+      if (notesCopyEl) notesCopyEl.disabled = true;
+      if (notesClearEl) notesClearEl.disabled = true;
+      return null;
+    }
+
+    const notes = getNotes?.(zone.id) ?? createEmptyMeetingNotes();
+    const { lock, isLockedByOther } = getPresenterLockState(zone);
+    const zoneChanged = notesDraftZoneId !== zone.id;
+    if (zoneChanged || forceSync || !notesDirty || isLockedByOther) {
+      notesDraftZoneId = zone.id;
+      notesDirty = false;
+      if (notesTitleInputEl) notesTitleInputEl.value = notes.title;
+      if (notesBodyInputEl) notesBodyInputEl.value = notes.body;
+    }
+
+    const hasNotes = Boolean(notes.title || notes.body);
+    if (notesSummaryEl) {
+      notesSummaryEl.textContent = hasNotes
+        ? notes.title || translate('meeting.notesSummaryPresent')
+        : translate('meeting.notesSummaryEmpty');
+      if (notesSummaryEl.dataset) {
+        notesSummaryEl.dataset.state = hasNotes ? 'present' : 'empty';
+      }
+    }
+
+    if (notesMetaEl) {
+      const formattedTime = formatMeetingNotesTimestamp(notes.updatedAt, getLocaleFn?.());
+      if (notes.updatedByName && formattedTime) {
+        notesMetaEl.textContent = translate('meeting.notesMetaUpdated', {
+          name: notes.updatedByName,
+          time: formattedTime,
+        });
+      } else if (notes.updatedByName) {
+        notesMetaEl.textContent = translate('meeting.notesMetaUpdatedNoTime', {
+          name: notes.updatedByName,
+        });
+      } else if (formattedTime) {
+        notesMetaEl.textContent = translate('meeting.notesMetaUpdatedNoName', {
+          time: formattedTime,
+        });
+      } else {
+        notesMetaEl.textContent = translate('meeting.notesMetaEmpty');
+      }
+    }
+
+    if (notesLockNoticeEl) {
+      if (isLockedByOther) {
+        notesLockNoticeEl.hidden = false;
+        notesLockNoticeEl.textContent = translate('meeting.notesLockedNotice', {
+          name: lock?.presenterName || '',
+        });
+      } else {
+        notesLockNoticeEl.hidden = true;
+        notesLockNoticeEl.textContent = '';
+      }
+    }
+
+    if (notesTitleInputEl) notesTitleInputEl.disabled = isLockedByOther;
+    if (notesBodyInputEl) notesBodyInputEl.disabled = isLockedByOther;
+    syncNotesActionButtons(notes, isLockedByOther);
+    return notes;
+  }
+
+  function clearSlideBullets() {
+    if (!slideBulletsEl) return;
+    if (typeof slideBulletsEl.replaceChildren === 'function') {
+      slideBulletsEl.replaceChildren();
+    } else if (Array.isArray(slideBulletsEl.children)) {
+      slideBulletsEl.children.length = 0;
+    } else {
+      slideBulletsEl.textContent = '';
+    }
+  }
+
+  function renderSlideBullets(bullets) {
+    if (!slideBulletsEl) return;
+    const items = Array.isArray(bullets)
+      ? bullets.map((line) => String(line ?? '').trim()).filter(Boolean)
+      : [];
+    const doc = slideBulletsEl.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (doc && typeof doc.createElement === 'function') {
+      const nodes = items.map((line) => {
+        const li = doc.createElement('li');
+        li.textContent = line;
+        return li;
+      });
+      if (typeof slideBulletsEl.replaceChildren === 'function') {
+        slideBulletsEl.replaceChildren(...nodes);
+      } else {
+        clearSlideBullets();
+        for (const node of nodes) {
+          slideBulletsEl.appendChild?.(node);
+        }
+      }
+      return;
+    }
+    slideBulletsEl.textContent = items.join('\n');
+  }
+
+  function renderSlidePresenter(zone) {
+    if (!zone) {
+      if (slidePresenterBadgeEl) {
+        slidePresenterBadgeEl.hidden = true;
+        slidePresenterBadgeEl.textContent = '';
+        if (slidePresenterBadgeEl.dataset) delete slidePresenterBadgeEl.dataset.state;
+      }
+      if (slideLockToggleEl) {
+        slideLockToggleEl.hidden = true;
+        slideLockToggleEl.disabled = false;
+        slideLockToggleEl.setAttribute('aria-pressed', 'false');
+      }
+      if (slidePrevEl) slidePrevEl.disabled = false;
+      if (slideNextEl) slideNextEl.disabled = false;
+      return;
+    }
+    const { lock, isSelfPresenter, isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
+    if (slidePresenterBadgeEl) {
+      if (isSelfPresenter) {
+        slidePresenterBadgeEl.hidden = false;
+        slidePresenterBadgeEl.textContent = translate('meeting.presenterSelf');
+        if (slidePresenterBadgeEl.dataset) slidePresenterBadgeEl.dataset.state = 'self';
+      } else if (isLockedByOther) {
+        slidePresenterBadgeEl.hidden = false;
+        slidePresenterBadgeEl.textContent = translate('meeting.presenterLockedBy', {
+          name: lock.presenterName || '',
+        });
+        if (slidePresenterBadgeEl.dataset) slidePresenterBadgeEl.dataset.state = 'other';
+      } else {
+        slidePresenterBadgeEl.hidden = true;
+        slidePresenterBadgeEl.textContent = '';
+        if (slidePresenterBadgeEl.dataset) delete slidePresenterBadgeEl.dataset.state;
+      }
+    }
+    if (slideLockToggleEl) {
+      if (isLockedByOther && !canHostUnlock) {
+        slideLockToggleEl.hidden = true;
+        slideLockToggleEl.disabled = true;
+        slideLockToggleEl.setAttribute('aria-pressed', 'false');
+      } else {
+        const canRelease = isSelfPresenter || canHostUnlock;
+        const label = canRelease
+          ? translate('meeting.releasePresenter')
+          : translate('meeting.claimPresenter');
+        slideLockToggleEl.hidden = false;
+        slideLockToggleEl.disabled = false;
+        slideLockToggleEl.textContent = label;
+        slideLockToggleEl.setAttribute('aria-pressed', String(canRelease));
+        slideLockToggleEl.setAttribute('aria-label', label);
+      }
+    }
+    if (slidePrevEl) slidePrevEl.disabled = isLockedByOther;
+    if (slideNextEl) slideNextEl.disabled = isLockedByOther;
+  }
+
+  function renderSlide(zone, slideOverride = null) {
+    if (!slideReaderEl) return null;
+    if (!zone) {
+      slideReaderEl.hidden = true;
+      if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
+      setSlideExpanded(false);
+      if (slideCounterEl) slideCounterEl.textContent = '';
+      if (slideSummaryTitleEl) slideSummaryTitleEl.textContent = '';
+      if (slideTitleEl) slideTitleEl.textContent = '';
+      if (slideSubtitleEl) {
+        slideSubtitleEl.textContent = '';
+        slideSubtitleEl.hidden = true;
+      }
+      clearSlideBullets();
+      if (slideFooterEl) slideFooterEl.textContent = '';
+      renderSlidePresenter(null);
+      return null;
+    }
+    const slide = slideOverride ?? getSlide?.(zone.id) ?? null;
+    if (!slide) {
+      slideReaderEl.hidden = true;
+      if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
+      renderSlidePresenter(null);
+      return null;
+    }
+    slideReaderEl.hidden = false;
+    if (slideReaderEl.dataset) {
+      slideReaderEl.dataset.spotId = slide.spotId || zone.id;
+    }
+    const fallbackCounter =
+      Number.isInteger(slide.index) && Number.isInteger(slide.total)
+        ? `${slide.index + 1} / ${slide.total}`
+        : '';
+    const counterText = slide.footer || fallbackCounter;
+    if (slideCounterEl) slideCounterEl.textContent = counterText;
+    if (slideSummaryTitleEl) slideSummaryTitleEl.textContent = slide.title || '';
+    if (slideTitleEl) slideTitleEl.textContent = slide.title || '';
+    if (slideSubtitleEl) {
+      slideSubtitleEl.textContent = slide.subtitle || '';
+      slideSubtitleEl.hidden = !slide.subtitle;
+    }
+    renderSlideBullets(slide.bullets);
+    if (slideFooterEl) slideFooterEl.textContent = counterText;
+    renderSlidePresenter(zone);
+    return slide;
+  }
+
+  function render(zone, spotlightZone = null) {
+    hasRendered = true;
+    const zoneName = zone ? localize(zone).name : '';
+    const spotlightName = !zone && spotlightZone ? localize(spotlightZone).name : '';
+    if (badgeEl) {
+      badgeEl.hidden = !zone;
+      if (zone) {
+        badgeEl.dataset.zoneId = zone.id;
+      } else {
+        delete badgeEl.dataset.zoneId;
+      }
+    }
+    if (labelEl) {
+      labelEl.textContent = zone ? translate('voice.privateZoneBadge', { name: zoneName }) : '';
+    }
+    if (spotlightBadgeEl) {
+      spotlightBadgeEl.hidden = !(!zone && spotlightZone);
+      if (!zone && spotlightZone) {
+        spotlightBadgeEl.dataset.zoneId = spotlightZone.id;
+      } else {
+        delete spotlightBadgeEl.dataset.zoneId;
+      }
+    }
+    if (spotlightLabelEl) {
+      spotlightLabelEl.textContent =
+        !zone && spotlightZone
+          ? translate('voice.spotlightZoneBadge', { name: spotlightName })
+          : '';
+    }
+    if (voiceRangeHintEl) {
+      voiceRangeHintEl.textContent = zone
+        ? translate('voice.rangeHintPrivate', { name: zoneName })
+        : spotlightZone
+          ? translate('voice.rangeHintSpotlight', { name: spotlightName })
+          : translate('voice.rangeHint', {
+              full: FULL_VOLUME_METRES,
+              silent: SILENT_METRES,
+            });
+    }
+    renderSlide(zone);
+    if (zone) {
+      const activePoll = getPoll?.(zone.id) ?? null;
+      if (activePoll?.status === 'open') {
+        setPollExpanded(true);
+      }
+    }
+    renderTimer(zone);
+    renderPoll(zone);
+    renderNotes(zone);
+  }
+
+  function setActiveZone(nextZone, nextSpotlightZone = null) {
+    activeZone = nextZone ?? null;
+    activeSpotlightZone = nextSpotlightZone ?? null;
+    render(activeZone, activeSpotlightZone);
+  }
+
+  function sync(position, { announce = true } = {}) {
+    const nextZone = position ? resolvePrivateVoiceZone(position, getZones()) : null;
+    const nextSpotlightZone =
+      !nextZone && position ? resolveSpotlightVoiceZone(position, getSpotlightZones()) : null;
+    const prevZone = activeZone;
+    const prevSpotlightZone = activeSpotlightZone;
+    const changed = (nextZone?.id ?? null) !== (prevZone?.id ?? null);
+    const spotlightChanged = (nextSpotlightZone?.id ?? null) !== (prevSpotlightZone?.id ?? null);
+    activeZone = nextZone;
+    activeSpotlightZone = nextSpotlightZone;
+    if (changed || spotlightChanged || !hasRendered) {
+      render(nextZone, nextSpotlightZone);
+    }
+    if (changed) {
+      if (announce && announcer) {
+        if (nextZone) {
+          announcer.announcePolite(
+            translate('voice.privateZoneEntered', { name: localize(nextZone).name }),
+            { dedupeKey: 'private-zone', forceRepeat: true },
+          );
+        } else if (prevZone) {
+          const prevName = localize(prevZone).name;
+          announcer.announcePolite(
+            prevName
+              ? translate('voice.privateZoneLeft', { name: prevName })
+              : translate('voice.privateZoneLeftGeneric'),
+            { dedupeKey: 'private-zone', forceRepeat: true },
+          );
+        }
+      }
+      onZoneChange?.(nextZone, prevZone);
+    }
+    if (spotlightChanged) {
+      if (announce && announcer) {
+        if (nextSpotlightZone) {
+          announcer.announcePolite(
+            translate('voice.spotlightZoneEntered', { name: localize(nextSpotlightZone).name }),
+            { dedupeKey: 'spotlight-zone', forceRepeat: true },
+          );
+        } else if (prevSpotlightZone) {
+          const prevSpotlightName = localize(prevSpotlightZone).name;
+          announcer.announcePolite(
+            prevSpotlightName
+              ? translate('voice.spotlightZoneLeft', { name: prevSpotlightName })
+              : translate('voice.spotlightZoneLeftGeneric'),
+            { dedupeKey: 'spotlight-zone', forceRepeat: true },
+          );
+        }
+      }
+      onSpotlightZoneChange?.(nextSpotlightZone, prevSpotlightZone);
+    }
+    return {
+      zone: nextZone,
+      changed,
+      spotlightZone: nextSpotlightZone,
+      spotlightChanged,
+    };
+  }
+
+  function syncSlide(spotId = activeZone?.id, slideOverride = null) {
+    if (!activeZone) return null;
+    if (spotId && spotId !== activeZone.id) return null;
+    return renderSlide(activeZone, slideOverride);
+  }
+
+  function syncPresenter(spotId = activeZone?.id) {
+    if (!activeZone) return false;
+    if (spotId && spotId !== activeZone.id) return false;
+    renderSlidePresenter(activeZone);
+    const { isLockedByOther } = getPresenterLockState(activeZone);
+    syncTimerPresetButtons(isLockedByOther);
+    syncTimerCustomInputDisabled(isLockedByOther);
+    if (timerExpanded) {
+      const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
+      syncTimerActionButtons(
+        timer,
+        computeMeetingTimerRemainingMs(timer, nowFn()),
+        isLockedByOther,
+      );
+    }
+    renderPoll(activeZone);
+    renderNotes(activeZone);
+    return true;
+  }
+
+  function syncPoll(spotId = activeZone?.id, { autoExpand = false } = {}) {
+    if (!activeZone) return null;
+    if (spotId && spotId !== activeZone.id) return null;
+    const poll = getPoll?.(activeZone.id) ?? null;
+    if (autoExpand && poll?.status === 'open') {
+      setPollExpanded(true);
+    }
+    return renderPoll(activeZone);
+  }
+
+  function syncTimer(spotId = activeZone?.id) {
+    if (!activeZone) return null;
+    if (spotId && spotId !== activeZone.id) return null;
+    selectedDurationDirty = false;
+    return renderTimer(activeZone);
+  }
+
+  function syncNotes(spotId = activeZone?.id, { forceSync = false } = {}) {
+    if (!activeZone) return null;
+    if (spotId && spotId !== activeZone.id) return null;
+    return renderNotes(activeZone, { forceSync });
+  }
+
+  function setNotesDirty(dirty) {
+    notesDirty = Boolean(dirty);
+    if (activeZone) {
+      const notes = getNotes?.(activeZone.id) ?? createEmptyMeetingNotes();
+      const { isLockedByOther } = getPresenterLockState(activeZone);
+      syncNotesActionButtons(notes, isLockedByOther);
+    }
+    return notesDirty;
+  }
+
+  function toggleSlideExpanded() {
+    setSlideExpanded(!slideExpanded);
+    return slideExpanded;
+  }
+
+  function toggleTimerExpanded() {
+    setTimerExpanded(!timerExpanded);
+    return timerExpanded;
+  }
+
+  function togglePollExpanded() {
+    setPollExpanded(!pollExpanded);
+    return pollExpanded;
+  }
+
+  function toggleNotesExpanded() {
+    setNotesExpanded(!notesExpanded);
+    return notesExpanded;
+  }
+
+  function setPollComposerOpen(open) {
+    pollComposerOpen = Boolean(open);
+    if (activeZone) renderPoll(activeZone);
+    return pollComposerOpen;
+  }
+
+  function refreshLocale() {
+    resetTimerRenderCache();
+    render(activeZone, activeSpotlightZone);
+  }
+
+  function reset() {
+    const hadSpotlight = Boolean(activeSpotlightZone || spotlightBadgeEl || spotlightLabelEl);
+    stopTimerTick();
+    resetTimerRenderCache();
+    timerCompletedKeys.clear();
+    selectedDurationDirty = false;
+    pollComposerOpen = false;
+    notesDirty = false;
+    notesDraftZoneId = null;
+    activeZone = null;
+    activeSpotlightZone = null;
+    render(null, null);
+    announcer?.resetKey?.('private-zone');
+    if (hadSpotlight) {
+      announcer?.resetKey?.('spotlight-zone');
+    }
+    if (slideReaderEl) {
+      announcer?.resetKey?.(MEETING_SLIDE_ANNOUNCE_KEY);
+      announcer?.resetKey?.(MEETING_PRESENTER_ANNOUNCE_KEY);
+      announcer?.resetKey?.(MEETING_POLL_ANNOUNCE_KEY);
+      announcer?.resetKey?.(MEETING_TIMER_ANNOUNCE_KEY);
+      announcer?.resetKey?.(MEETING_NOTES_ANNOUNCE_KEY);
+    }
+  }
+
+  function bindMeetingElements(elements = {}) {
+    if (elements.slideReaderEl !== undefined) slideReaderEl = elements.slideReaderEl;
+    if (elements.slideToggleEl !== undefined) slideToggleEl = elements.slideToggleEl;
+    if (elements.slideBodyEl !== undefined) slideBodyEl = elements.slideBodyEl;
+    if (elements.slideCounterEl !== undefined) slideCounterEl = elements.slideCounterEl;
+    if (elements.slideSummaryTitleEl !== undefined) {
+      slideSummaryTitleEl = elements.slideSummaryTitleEl;
+    }
+    if (elements.slideTitleEl !== undefined) slideTitleEl = elements.slideTitleEl;
+    if (elements.slideSubtitleEl !== undefined) slideSubtitleEl = elements.slideSubtitleEl;
+    if (elements.slideBulletsEl !== undefined) slideBulletsEl = elements.slideBulletsEl;
+    if (elements.slideFooterEl !== undefined) slideFooterEl = elements.slideFooterEl;
+    if (elements.slidePresenterBadgeEl !== undefined) {
+      slidePresenterBadgeEl = elements.slidePresenterBadgeEl;
+    }
+    if (elements.slideLockToggleEl !== undefined) slideLockToggleEl = elements.slideLockToggleEl;
+    if (elements.slidePrevEl !== undefined) slidePrevEl = elements.slidePrevEl;
+    if (elements.slideNextEl !== undefined) slideNextEl = elements.slideNextEl;
+    if (elements.timerToggleEl !== undefined) timerToggleEl = elements.timerToggleEl;
+    if (elements.timerBodyEl !== undefined) timerBodyEl = elements.timerBodyEl;
+    if (elements.timerDisplayEl !== undefined) timerDisplayEl = elements.timerDisplayEl;
+    if (elements.timerStatusEl !== undefined) timerStatusEl = elements.timerStatusEl;
+    if (elements.timerStartEl !== undefined) timerStartEl = elements.timerStartEl;
+    if (elements.timerPauseEl !== undefined) timerPauseEl = elements.timerPauseEl;
+    if (elements.timerResetEl !== undefined) timerResetEl = elements.timerResetEl;
+    if (elements.timerCustomMinEl !== undefined) timerCustomMinEl = elements.timerCustomMinEl;
+    if (elements.timerCustomSecEl !== undefined) timerCustomSecEl = elements.timerCustomSecEl;
+    if (elements.timerPresetEls !== undefined) timerPresetEls = elements.timerPresetEls;
+    if (elements.pollToggleEl !== undefined) pollToggleEl = elements.pollToggleEl;
+    if (elements.pollBodyEl !== undefined) pollBodyEl = elements.pollBodyEl;
+    if (elements.pollSummaryEl !== undefined) pollSummaryEl = elements.pollSummaryEl;
+    if (elements.pollActiveEl !== undefined) pollActiveEl = elements.pollActiveEl;
+    if (elements.pollQuestionEl !== undefined) pollQuestionEl = elements.pollQuestionEl;
+    if (elements.pollStatusBadgeEl !== undefined) pollStatusBadgeEl = elements.pollStatusBadgeEl;
+    if (elements.pollMetaEl !== undefined) pollMetaEl = elements.pollMetaEl;
+    if (elements.pollOptionsEl !== undefined) pollOptionsEl = elements.pollOptionsEl;
+    if (elements.pollCloseEl !== undefined) pollCloseEl = elements.pollCloseEl;
+    if (elements.pollClearEl !== undefined) pollClearEl = elements.pollClearEl;
+    if (elements.pollNewEl !== undefined) pollNewEl = elements.pollNewEl;
+    if (elements.pollFormEl !== undefined) pollFormEl = elements.pollFormEl;
+    if (elements.pollOptionRows !== undefined) pollOptionRows = elements.pollOptionRows;
+    if (elements.pollCancelEl !== undefined) pollCancelEl = elements.pollCancelEl;
+    if (elements.pollErrorEl !== undefined) pollErrorEl = elements.pollErrorEl;
+    if (elements.notesToggleEl !== undefined) notesToggleEl = elements.notesToggleEl;
+    if (elements.notesBodyEl !== undefined) notesBodyEl = elements.notesBodyEl;
+    if (elements.notesSummaryEl !== undefined) notesSummaryEl = elements.notesSummaryEl;
+    if (elements.notesMetaEl !== undefined) notesMetaEl = elements.notesMetaEl;
+    if (elements.notesSaveStateEl !== undefined) notesSaveStateEl = elements.notesSaveStateEl;
+    if (elements.notesLockNoticeEl !== undefined) notesLockNoticeEl = elements.notesLockNoticeEl;
+    if (elements.notesTitleInputEl !== undefined) notesTitleInputEl = elements.notesTitleInputEl;
+    if (elements.notesBodyInputEl !== undefined) notesBodyInputEl = elements.notesBodyInputEl;
+    if (elements.notesSaveEl !== undefined) notesSaveEl = elements.notesSaveEl;
+    if (elements.notesCopyEl !== undefined) notesCopyEl = elements.notesCopyEl;
+    if (elements.notesClearEl !== undefined) notesClearEl = elements.notesClearEl;
+    resetTimerRenderCache();
+    setSlideExpanded(slideExpanded);
+    setTimerExpanded(timerExpanded);
+    setPollExpanded(pollExpanded);
+    setNotesExpanded(notesExpanded);
+    render(activeZone, activeSpotlightZone);
+  }
+
+  setSlideExpanded(false);
+  setTimerExpanded(false);
+  setPollExpanded(false);
+  setNotesExpanded(false);
+
+  return {
+    getActiveZone: () => activeZone,
+    getActiveSpotlightZone: () => activeSpotlightZone,
+    setActiveZone,
+    bindMeetingElements,
+    toggleSlideExpanded,
+    toggleTimerExpanded,
+    togglePollExpanded,
+    toggleNotesExpanded,
+    setPollComposerOpen,
+    setNotesDirty,
+    isNotesDirty: () => notesDirty,
+    selectTimerDuration,
+    isSelectedDurationDirty: () => selectedDurationDirty,
+    sync,
+    syncSlide,
+    syncPresenter,
+    syncPoll,
+    syncTimer,
+    syncNotes,
+    refreshLocale,
+    reset,
+  };
+}
+
+export function evaluateMeetingSlideFeedback({
+  self,
+  spot,
+  presenterId = null,
+  blockedPeers = null,
+  quietMode = false,
+}) {
+  const isNearby =
+    Boolean(self && spot) &&
+    Math.hypot(self.x - spot.x, self.north - spot.north) <= spot.radius + 4 &&
+    Math.abs(self.floor - spot.floor) <= 2.4;
+  const isPresenter = Boolean(self && presenterId && presenterId === self.id);
+  const isBlocked = Boolean(presenterId && blockedPeers?.has(presenterId));
+  const shouldPlayEffects = !isBlocked && isNearby && (isPresenter || !quietMode);
+  const shouldShowToast = !isBlocked && (isPresenter || (isNearby && !quietMode));
+  return {
+    isNearby,
+    isPresenter,
+    isBlocked,
+    shouldPlayEffects,
+    shouldShowToast,
+  };
+}
+
+function resolveMeetingSpot(packet, meetingSpots) {
+  if (!packet || typeof packet.spotId !== 'string' || !packet.spotId) return null;
+  return meetingSpots.find((s) => s.id === packet.spotId && s.kind === 'meeting') ?? null;
+}
+
+function resolveMeetingActorName(explicitName, actorId, others, self) {
+  return typeof explicitName === 'string' && explicitName.trim()
+    ? explicitName.trim()
+    : others?.get?.(actorId)?.name || self?.name || '';
+}
+
+function dispatchMeetingToast(title, detail, dedupeKey, { showToast, announcer, announcement }) {
+  if (announcer) {
+    showToast?.(title, detail, { announce: false });
+    announcer.announcePolite(announcement ?? detail, { dedupeKey, forceRepeat: true });
+  } else {
+    showToast?.(title, detail);
+  }
+}
+
+function hydrateMeetingMap(targetMap, rawEntries, normalizeEntry) {
+  targetMap.clear();
+  if (!rawEntries || typeof rawEntries !== 'object') return;
+  for (const [spotId, entry] of Object.entries(rawEntries)) {
+    const normalized = normalizeEntry(entry);
+    if (normalized) targetMap.set(spotId, normalized);
+  }
+}
+
+export function applyMeetingSlidePacket(
+  packet,
+  {
+    spots: meetingSpots = spots,
+    self = null,
+    others = null,
+    blockedPeers = null,
+    quietMode = false,
+    world = null,
+    playBell = null,
+    showToast = null,
+    announcer = null,
+    onSlideUpdated = null,
+    t: translate = t,
+  } = {},
+) {
+  if (!packet || !Number.isInteger(packet.slideIndex)) return false;
+  const spot = resolveMeetingSpot(packet, meetingSpots);
+  if (!spot) return false;
+  const slide = world?.setMeetingSlide?.(spot.id, packet.slideIndex);
+  if (slide) {
+    onSlideUpdated?.(slide, spot);
+  }
+  const { shouldPlayEffects, shouldShowToast } = evaluateMeetingSlideFeedback({
+    self,
+    spot,
+    presenterId: packet.presenterId,
+    blockedPeers,
+    quietMode,
+  });
+  if (shouldPlayEffects) {
+    playBell?.();
+    world?.celebrate?.('meeting_slide', spot.x, spot.north, spot.floor);
+  }
+  if (shouldShowToast && slide) {
+    const presenter = resolveMeetingActorName(
+      packet.presenterName,
+      packet.presenterId,
+      others,
+      self,
+    );
+    const toastTitle = translate('toast.meetingTitle');
+    const toastDetail = translate('toast.meetingSyncedDetail', {
+      presenter,
+      current: slide.index + 1,
+      total: slide.total,
+      title: slide.title,
+    });
+    const announcement = announcer
+      ? formatMeetingSlideAnnouncement(slide, { presenter, t: translate })
+      : undefined;
+    dispatchMeetingToast(toastTitle, toastDetail, MEETING_SLIDE_ANNOUNCE_KEY, {
+      showToast,
+      announcer,
+      announcement,
+    });
+  }
+  return true;
+}
+
+export function applyMeetingPresenterPacket(
+  packet,
+  {
+    spots: meetingSpots = spots,
+    self = null,
+    blockedPeers = null,
+    quietMode = false,
+    meetingPresenters = null,
+    onPresenterUpdated = null,
+    announcer = null,
+    t: translate = t,
+  } = {},
+) {
+  const spot = resolveMeetingSpot(packet, meetingSpots);
+  if (!spot) return false;
+  const lock = normalizeMeetingPresenter(packet);
+  if (meetingPresenters) {
+    if (lock) {
+      meetingPresenters.set(spot.id, lock);
+    } else {
+      meetingPresenters.delete(spot.id);
+    }
+  }
+  onPresenterUpdated?.(lock, spot);
+  if (announcer && self) {
+    const isNearby =
+      Math.hypot(self.x - spot.x, self.north - spot.north) <= spot.radius + 4 &&
+      Math.abs(self.floor - spot.floor) <= 2.4;
+    if (isNearby) {
+      if (lock) {
+        const isSelf = lock.presenterId === self.id;
+        const isBlocked = Boolean(blockedPeers?.has(lock.presenterId));
+        if (!isBlocked && (isSelf || !quietMode)) {
+          announcer.announcePolite(
+            translate('meeting.presenterClaimedAnnounce', { name: lock.presenterName || '' }),
+            { dedupeKey: MEETING_PRESENTER_ANNOUNCE_KEY, forceRepeat: true },
+          );
+        }
+      } else if (!quietMode) {
+        announcer.announcePolite(translate('meeting.presenterReleasedAnnounce'), {
+          dedupeKey: MEETING_PRESENTER_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+      }
+    }
+  }
+  return true;
+}
+
+export function applyMeetingPollPacket(
+  packet,
+  {
+    spots: meetingSpots = spots,
+    self = null,
+    others = null,
+    blockedPeers = null,
+    quietMode = false,
+    meetingPolls = null,
+    onPollUpdated = null,
+    showToast = null,
+    announcer = null,
+    t: translate = t,
+  } = {},
+) {
+  if (!packet) return false;
+  const action = packet.action;
+  if (action !== 'create' && action !== 'vote' && action !== 'close' && action !== 'clear') {
+    return false;
+  }
+  const spot = resolveMeetingSpot(packet, meetingSpots);
+  if (!spot) return false;
+  const poll = action === 'clear' ? null : normalizeMeetingPoll(packet.poll);
+  if (action !== 'clear' && !poll) return false;
+  if (meetingPolls) {
+    if (poll) {
+      meetingPolls.set(spot.id, poll);
+    } else {
+      meetingPolls.delete(spot.id);
+    }
+  }
+  onPollUpdated?.(poll, spot, action);
+  if (action === 'vote') return true;
+
+  const { shouldShowToast } = evaluateMeetingSlideFeedback({
+    self,
+    spot,
+    presenterId: packet.actorId,
+    blockedPeers,
+    quietMode,
+  });
+  if (shouldShowToast) {
+    const actorName = resolveMeetingActorName(packet.actorName, packet.actorId, others, self);
+    const detail =
+      action === 'create'
+        ? translate('meeting.pollCreatedToast', { name: actorName, question: poll.question })
+        : action === 'close'
+          ? translate('meeting.pollClosedToast', { name: actorName })
+          : translate('meeting.pollClearedToast', { name: actorName });
+    dispatchMeetingToast(translate('meeting.pollLabel'), detail, MEETING_POLL_ANNOUNCE_KEY, {
+      showToast,
+      announcer,
+    });
+  }
+  return true;
+}
+
+export function applyMeetingTimerPacket(
+  packet,
+  {
+    spots: meetingSpots = spots,
+    self = null,
+    others = null,
+    blockedPeers = null,
+    quietMode = false,
+    meetingTimers = null,
+    onTimerUpdated = null,
+    showToast = null,
+    announcer = null,
+    nowFn = () => Date.now(),
+    t: translate = t,
+  } = {},
+) {
+  if (!packet) return false;
+  const action = packet.action;
+  if (action !== 'start' && action !== 'pause' && action !== 'reset') return false;
+  const spot = resolveMeetingSpot(packet, meetingSpots);
+  if (!spot) return false;
+  if (!packet.timer || typeof packet.timer !== 'object') return false;
+
+  const localNow = nowFn();
+  const normalized = normalizeMeetingTimer(packet.timer, {
+    serverNow: packet.serverNow,
+    localNow,
+  });
+  meetingTimers?.set(spot.id, normalized);
+  onTimerUpdated?.(normalized, spot, action);
+
+  const { shouldShowToast } = evaluateMeetingSlideFeedback({
+    self,
+    spot,
+    presenterId: packet.actorId,
+    blockedPeers,
+    quietMode,
+  });
+  if (shouldShowToast) {
+    const actorName = resolveMeetingActorName(packet.actorName, packet.actorId, others, self);
+    const clock = formatMeetingTimerClock(computeMeetingTimerRemainingMs(normalized, localNow));
+    const detail =
+      action === 'start'
+        ? translate('meeting.timerStartedToast', { name: actorName, clock })
+        : action === 'pause'
+          ? translate('meeting.timerPausedToast', { name: actorName, clock })
+          : translate('meeting.timerResetToast', { name: actorName });
+    dispatchMeetingToast(translate('meeting.timerLabel'), detail, MEETING_TIMER_ANNOUNCE_KEY, {
+      showToast,
+      announcer,
+    });
+  }
+  return true;
+}
+
+export function applyMeetingNotesPacket(
+  packet,
+  {
+    spots: meetingSpots = spots,
+    self = null,
+    others = null,
+    blockedPeers = null,
+    quietMode = false,
+    meetingNotes = null,
+    onNotesUpdated = null,
+    showToast = null,
+    announcer = null,
+    t: translate = t,
+  } = {},
+) {
+  if (!packet) return false;
+  const action = packet.action;
+  if (action !== 'update' && action !== 'clear' && action !== 'sync') return false;
+  const spot = resolveMeetingSpot(packet, meetingSpots);
+  if (!spot) return false;
+  if (!packet.notes || typeof packet.notes !== 'object') return false;
+
+  const normalized = normalizeMeetingNotes(packet.notes);
+  meetingNotes?.set(spot.id, normalized);
+  const isSelfActor = Boolean(self && packet.actorId && packet.actorId === self.id);
+  const conflict = Boolean(packet.conflict);
+  onNotesUpdated?.(normalized, spot, action, { conflict, isSelfActor });
+
+  if (action === 'sync' && conflict) {
+    dispatchMeetingToast(
+      translate('meeting.notesLabel'),
+      translate('meeting.notesConflictToast'),
+      MEETING_NOTES_ANNOUNCE_KEY,
+      { showToast, announcer },
+    );
+    return true;
+  }
+
+  if (action === 'update' || action === 'clear') {
+    const { shouldShowToast } = evaluateMeetingSlideFeedback({
+      self,
+      spot,
+      presenterId: packet.actorId,
+      blockedPeers,
+      quietMode,
+    });
+    if (shouldShowToast) {
+      const actorName = resolveMeetingActorName(packet.actorName, packet.actorId, others, self);
+      const detail =
+        action === 'clear'
+          ? translate('meeting.notesClearedToast', { name: actorName })
+          : translate('meeting.notesUpdatedToast', { name: actorName });
+      dispatchMeetingToast(translate('meeting.notesLabel'), detail, MEETING_NOTES_ANNOUNCE_KEY, {
+        showToast,
+        announcer,
+      });
+    }
+  }
+  return true;
+}
+
+export function createPrivateMeetingRuntime({
+  mountSlideReader,
+  hudStack = null,
+  getElementById = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null),
+  applyStaticLocale = null,
+  getActiveZone = () => null,
+  getSelf = () => null,
+  getOthers = () => null,
+  getBlockedPeers = () => null,
+  getQuietMode = () => false,
+  getIsRoomHost = () => false,
+  getWorld = () => null,
+  triggerMeetingSlideAction = null,
+  triggerMeetingPollAction = null,
+  triggerMeetingTimerAction = null,
+  triggerMeetingNotesAction = null,
+  clearInput = null,
+  checkInteractions = null,
+  playBell = null,
+  showToast = null,
+  announcer = null,
+  copyText = null,
+  spots: meetingSpots = spots,
+  t: translate = t,
+  localizeSpot: localize = localizeSpot,
+  getLocaleFn = getLocale,
+  nowFn = () => Date.now(),
+  setIntervalFn = (fn, ms) => setInterval(fn, ms),
+  clearIntervalFn = (id) => clearInterval(id),
+  setTimeoutFn = (fn, ms) => setTimeout(fn, ms),
+  clearTimeoutFn = (id) => clearTimeout(id),
+} = {}) {
+  const meetingPresenters = new Map();
+  const meetingPolls = new Map();
+  const meetingTimers = new Map();
+  const meetingNotes = new Map();
+  let notesAutoSaveTimer = null;
+
+  function getMeetingPresenter(spotId) {
+    return spotId ? (meetingPresenters.get(spotId) ?? null) : null;
+  }
+
+  function getMeetingPoll(spotId) {
+    return spotId ? (meetingPolls.get(spotId) ?? null) : null;
+  }
+
+  function getMeetingTimer(spotId) {
+    return spotId
+      ? (meetingTimers.get(spotId) ?? createIdleMeetingTimer())
+      : createIdleMeetingTimer();
+  }
+
+  function getMeetingNotes(spotId) {
+    return spotId
+      ? (meetingNotes.get(spotId) ?? createEmptyMeetingNotes())
+      : createEmptyMeetingNotes();
+  }
+
+  function cancelNotesAutoSave() {
+    if (notesAutoSaveTimer !== null) {
+      clearTimeoutFn(notesAutoSaveTimer);
+      notesAutoSaveTimer = null;
+    }
+  }
+
+  function isSlideLockedByOther(spotId) {
+    const lock = getMeetingPresenter(spotId);
+    const self = getSelf?.() ?? null;
+    return Boolean(lock && (!self || lock.presenterId !== self.id));
+  }
+
+  function hydratePresenters(rawPresenters) {
+    hydrateMeetingMap(meetingPresenters, rawPresenters, normalizeMeetingPresenter);
+  }
+
+  function hydratePolls(rawPolls) {
+    hydrateMeetingMap(meetingPolls, rawPolls, normalizeMeetingPoll);
+  }
+
+  function hydrateTimers(rawTimers, serverNow = null, localNow = nowFn()) {
+    hydrateMeetingMap(meetingTimers, rawTimers, (entry) =>
+      normalizeMeetingTimer(entry, { serverNow, localNow }),
+    );
+  }
+
+  function hydrateNotes(rawNotes) {
+    hydrateMeetingMap(meetingNotes, rawNotes, normalizeMeetingNotes);
+  }
+
+  const slideReaderEl = mountSlideReader ? mountSlideReader(hudStack) : null;
+  if (slideReaderEl && getLocaleFn?.() !== 'en') {
+    applyStaticLocale?.(slideReaderEl);
+  }
+
+  const slideToggleEl = getElementById('meeting-slide-toggle');
+  const slideBodyEl = getElementById('meeting-slide-body');
+  const slideCounterEl = getElementById('meeting-slide-counter');
+  const slideSummaryTitleEl = getElementById('meeting-slide-summary-title');
+  const slideTitleEl = getElementById('meeting-slide-title');
+  const slideSubtitleEl = getElementById('meeting-slide-subtitle');
+  const slideBulletsEl = getElementById('meeting-slide-bullets');
+  const slideFooterEl = getElementById('meeting-slide-footer');
+  const slidePrevEl = getElementById('meeting-slide-prev');
+  const slideNextEl = getElementById('meeting-slide-next');
+  const slidePresenterBadgeEl = getElementById('meeting-slide-presenter-badge');
+  const slideLockToggleEl = getElementById('meeting-slide-lock-toggle');
+  const timerToggleEl = getElementById('meeting-timer-toggle');
+  const timerBodyEl = getElementById('meeting-timer-body');
+  const timerDisplayEl = getElementById('meeting-timer-display');
+  const timerStatusEl = getElementById('meeting-timer-status');
+  const timerStartEl = getElementById('meeting-timer-start');
+  const timerPauseEl = getElementById('meeting-timer-pause');
+  const timerResetEl = getElementById('meeting-timer-reset');
+  const timerCustomMinEl = getElementById('meeting-timer-custom-min');
+  const timerCustomSecEl = getElementById('meeting-timer-custom-sec');
+  const timerPresetEls = Array.from(
+    timerBodyEl?.querySelectorAll?.('[data-timer-preset-ms]') ?? [],
+  );
+  const pollToggleEl = getElementById('meeting-poll-toggle');
+  const pollBodyEl = getElementById('meeting-poll-body');
+  const pollSummaryEl = getElementById('meeting-poll-summary');
+  const pollActiveEl = getElementById('meeting-poll-active');
+  const pollQuestionEl = getElementById('meeting-poll-question');
+  const pollStatusBadgeEl = getElementById('meeting-poll-status-badge');
+  const pollMetaEl = getElementById('meeting-poll-meta');
+  const pollOptionsEl = getElementById('meeting-poll-options');
+  const pollCloseEl = getElementById('meeting-poll-close');
+  const pollClearEl = getElementById('meeting-poll-clear');
+  const pollNewEl = getElementById('meeting-poll-new');
+  const pollFormEl = getElementById('meeting-poll-form');
+  const pollQuestionInputEl = getElementById('meeting-poll-question-input');
+  const pollOptionRows = Array.from(
+    pollFormEl?.querySelectorAll?.('.meeting-poll-option-row') ?? [],
+  );
+  const pollAddOptionEl = getElementById('meeting-poll-add-option');
+  const pollCancelEl = getElementById('meeting-poll-cancel');
+  const pollErrorEl = getElementById('meeting-poll-error');
+  const notesToggleEl = getElementById('meeting-notes-toggle');
+  const notesBodyEl = getElementById('meeting-notes-body');
+  const notesSummaryEl = getElementById('meeting-notes-summary');
+  const notesMetaEl = getElementById('meeting-notes-meta');
+  const notesSaveStateEl = getElementById('meeting-notes-save-state');
+  const notesLockNoticeEl = getElementById('meeting-notes-lock-notice');
+  const notesTitleInputEl = getElementById('meeting-notes-title-input');
+  const notesBodyInputEl = getElementById('meeting-notes-body-input');
+  const notesSaveEl = getElementById('meeting-notes-save');
+  const notesCopyEl = getElementById('meeting-notes-copy');
+  const notesClearEl = getElementById('meeting-notes-clear');
+
+  const controller = createPrivateZoneHudController({
+    slideReaderEl,
+    slideToggleEl,
+    slideBodyEl,
+    slideCounterEl,
+    slideSummaryTitleEl,
+    slideTitleEl,
+    slideSubtitleEl,
+    slideBulletsEl,
+    slideFooterEl,
+    slidePresenterBadgeEl,
+    slideLockToggleEl,
+    slidePrevEl,
+    slideNextEl,
+    timerToggleEl,
+    timerBodyEl,
+    timerDisplayEl,
+    timerStatusEl,
+    timerStartEl,
+    timerPauseEl,
+    timerResetEl,
+    timerCustomMinEl,
+    timerCustomSecEl,
+    timerPresetEls,
+    pollToggleEl,
+    pollBodyEl,
+    pollSummaryEl,
+    pollActiveEl,
+    pollQuestionEl,
+    pollStatusBadgeEl,
+    pollMetaEl,
+    pollOptionsEl,
+    pollCloseEl,
+    pollClearEl,
+    pollNewEl,
+    pollFormEl,
+    pollOptionRows,
+    pollCancelEl,
+    pollErrorEl,
+    notesToggleEl,
+    notesBodyEl,
+    notesSummaryEl,
+    notesMetaEl,
+    notesSaveStateEl,
+    notesLockNoticeEl,
+    notesTitleInputEl,
+    notesBodyInputEl,
+    notesSaveEl,
+    notesCopyEl,
+    notesClearEl,
+    getSlide: (spotId) => getWorld?.()?.getMeetingSlide?.(spotId) ?? null,
+    getPresenter: getMeetingPresenter,
+    getPoll: getMeetingPoll,
+    getTimer: getMeetingTimer,
+    getNotes: getMeetingNotes,
+    getSelfId: () => getSelf?.()?.id ?? null,
+    getIsRoomHost: () => Boolean(getIsRoomHost?.()),
+    onVoteOption: (spotId, optionIndex, pollId) => {
+      triggerMeetingPollAction?.(spotId, { action: 'vote', optionIndex, pollId });
+    },
+    onTimerComplete: (zone, timer) => {
+      if (getQuietMode?.()) return;
+      const blockedPeers = getBlockedPeers?.();
+      if (timer?.updatedById && blockedPeers?.has(timer.updatedById)) return;
+      playBell?.();
+      const zoneName = localize(zone).name;
+      showToast?.(translate('meeting.timerLabel'), translate('meeting.timerFinishedToast'), {
+        announce: false,
+      });
+      announcer?.announcePolite?.(translate('meeting.timerFinishedAnnounce', { zone: zoneName }), {
+        dedupeKey: MEETING_TIMER_ANNOUNCE_KEY,
+        forceRepeat: true,
+      });
+    },
+    nowFn,
+    setIntervalFn,
+    clearIntervalFn,
+    announcer,
+    t: translate,
+    localizeSpot: localize,
+    getLocaleFn,
+  });
+
+  function readCustomTimerDurationMs() {
+    const mins = Number.parseInt(timerCustomMinEl?.value ?? '0', 10);
+    const secs = Number.parseInt(timerCustomSecEl?.value ?? '0', 10);
+    const safeMins = Number.isFinite(mins) ? Math.max(0, Math.min(60, mins)) : 0;
+    const safeSecs = Number.isFinite(secs) ? Math.max(0, Math.min(59, secs)) : 0;
+    return (
+      clampMeetingTimerDurationMs((safeMins * 60 + safeSecs) * 1000) ??
+      MEETING_TIMER_DEFAULT_DURATION_MS
+    );
+  }
+
+  function syncPollOptionRowVisibility() {
+    const visibleCount = pollOptionRows.filter((row) => !row.hidden).length;
+    if (pollAddOptionEl) {
+      pollAddOptionEl.hidden = visibleCount >= MEETING_POLL_MAX_OPTIONS;
+    }
+  }
+
+  function clearPollForm() {
+    if (pollQuestionInputEl) pollQuestionInputEl.value = '';
+    pollOptionRows.forEach((row, index) => {
+      const input = row.querySelector?.('input');
+      if (input) input.value = '';
+      row.hidden = index >= MEETING_POLL_MIN_OPTIONS;
+    });
+    if (pollErrorEl) {
+      pollErrorEl.hidden = true;
+      pollErrorEl.textContent = '';
+    }
+    syncPollOptionRowVisibility();
+  }
+
+  function wireMeetingSlideReaderListeners() {
+    slideToggleEl?.addEventListener('click', () => {
+      controller.toggleSlideExpanded();
+    });
+    slidePrevEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (activeZone) triggerMeetingSlideAction?.(activeZone.id, 'prev');
+    });
+    slideNextEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (activeZone) triggerMeetingSlideAction?.(activeZone.id, 'next');
+    });
+    slideLockToggleEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      const lock = getMeetingPresenter(activeZone.id);
+      const self = getSelf?.() ?? null;
+      const isSelfPresenter = Boolean(lock && self && lock.presenterId === self.id);
+      const canHostUnlock = Boolean(lock && !isSelfPresenter && getIsRoomHost?.());
+      if (isSelfPresenter || canHostUnlock) {
+        triggerMeetingSlideAction?.(activeZone.id, 'release');
+      } else if (!lock) {
+        triggerMeetingSlideAction?.(activeZone.id, 'claim');
+      }
+    });
+    timerToggleEl?.addEventListener('click', () => {
+      controller.toggleTimerExpanded();
+    });
+    pollToggleEl?.addEventListener('click', () => {
+      controller.togglePollExpanded();
+    });
+    notesToggleEl?.addEventListener('click', () => {
+      controller.toggleNotesExpanded();
+    });
+
+    function commitNotesDraft() {
+      cancelNotesAutoSave();
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return false;
+      const current = getMeetingNotes(activeZone.id);
+      const validated = validateMeetingNotesDraft({
+        title: notesTitleInputEl?.value ?? '',
+        body: notesBodyInputEl?.value ?? '',
+      });
+      if (!validated.ok) return false;
+      if (validated.title === current.title && validated.body === current.body) {
+        controller.setNotesDirty(false);
+        return false;
+      }
+      triggerMeetingNotesAction?.(activeZone.id, {
+        action: 'update',
+        title: validated.title,
+        body: validated.body,
+        baseRevision: current.revision,
+      });
+      return true;
+    }
+
+    function scheduleNotesAutoSave() {
+      cancelNotesAutoSave();
+      notesAutoSaveTimer = setTimeoutFn(() => {
+        notesAutoSaveTimer = null;
+        commitNotesDraft();
+      }, MEETING_NOTES_AUTOSAVE_DEBOUNCE_MS);
+    }
+
+    function handleNotesInput() {
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      controller.setNotesDirty(true);
+      scheduleNotesAutoSave();
+    }
+
+    notesTitleInputEl?.addEventListener('focus', () => clearInput?.());
+    notesBodyInputEl?.addEventListener('focus', () => clearInput?.());
+    notesTitleInputEl?.addEventListener('input', handleNotesInput);
+    notesBodyInputEl?.addEventListener('input', handleNotesInput);
+
+    notesSaveEl?.addEventListener('click', () => {
+      commitNotesDraft();
+    });
+
+    notesClearEl?.addEventListener('click', () => {
+      cancelNotesAutoSave();
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      const current = getMeetingNotes(activeZone.id);
+      if (!current.title && !current.body) return;
+      triggerMeetingNotesAction?.(activeZone.id, {
+        action: 'clear',
+        baseRevision: current.revision,
+      });
+    });
+
+    notesCopyEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      const current = getMeetingNotes(activeZone.id);
+      const title = notesTitleInputEl ? notesTitleInputEl.value : current.title;
+      const body = notesBodyInputEl ? notesBodyInputEl.value : current.body;
+      const markdown = formatMeetingNotesMarkdown({
+        spotName: localize(activeZone).name,
+        title,
+        body,
+      });
+      if (!markdown) return;
+      const writeClipboard =
+        copyText ??
+        ((text) =>
+          typeof navigator !== 'undefined' && navigator.clipboard?.writeText
+            ? navigator.clipboard.writeText(text)
+            : Promise.reject(new Error('Clipboard unavailable')));
+      Promise.resolve(writeClipboard(markdown))
+        .then(() => {
+          dispatchMeetingToast(
+            translate('meeting.notesLabel'),
+            translate('meeting.notesCopiedToast'),
+            MEETING_NOTES_ANNOUNCE_KEY,
+            { showToast, announcer },
+          );
+        })
+        .catch(() => {
+          dispatchMeetingToast(
+            translate('meeting.notesLabel'),
+            translate('meeting.notesCopyFailedToast'),
+            MEETING_NOTES_ANNOUNCE_KEY,
+            { showToast, announcer },
+          );
+        });
+    });
+
+    for (const presetBtn of timerPresetEls) {
+      presetBtn.addEventListener('click', () => {
+        const durationMs = Number(presetBtn.dataset?.timerPresetMs);
+        const selected = controller.selectTimerDuration(durationMs, { userInitiated: true });
+        const totalSeconds = Math.round(selected / 1000);
+        if (timerCustomMinEl) {
+          timerCustomMinEl.value = String(Math.floor(totalSeconds / 60));
+        }
+        if (timerCustomSecEl) timerCustomSecEl.value = String(totalSeconds % 60);
+        const activeZone = getActiveZone();
+        if (activeZone && timerStartEl) {
+          timerStartEl.textContent = translate('meeting.timerStart');
+        }
+      });
+    }
+
+    function handleCustomTimerInputChange() {
+      const durationMs = readCustomTimerDurationMs();
+      controller.selectTimerDuration(durationMs, { userInitiated: true });
+      if (timerStartEl) {
+        timerStartEl.textContent = translate('meeting.timerStart');
+      }
+    }
+    timerCustomMinEl?.addEventListener('change', handleCustomTimerInputChange);
+    timerCustomSecEl?.addEventListener('change', handleCustomTimerInputChange);
+    timerCustomMinEl?.addEventListener('focus', () => clearInput?.());
+    timerCustomSecEl?.addEventListener('focus', () => clearInput?.());
+
+    timerStartEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      const currentTimer = getMeetingTimer(activeZone.id);
+      const isResuming =
+        currentTimer.status === 'paused' &&
+        computeMeetingTimerRemainingMs(currentTimer, nowFn()) > 0 &&
+        !controller.isSelectedDurationDirty();
+      if (isResuming) {
+        triggerMeetingTimerAction?.(activeZone.id, { action: 'start' });
+      } else {
+        const durationMs = readCustomTimerDurationMs();
+        triggerMeetingTimerAction?.(activeZone.id, { action: 'start', durationMs });
+      }
+    });
+    timerPauseEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (activeZone) triggerMeetingTimerAction?.(activeZone.id, { action: 'pause' });
+    });
+    timerResetEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      const durationMs = controller.isSelectedDurationDirty()
+        ? readCustomTimerDurationMs()
+        : undefined;
+      triggerMeetingTimerAction?.(
+        activeZone.id,
+        durationMs !== undefined ? { action: 'reset', durationMs } : { action: 'reset' },
+      );
+    });
+
+    pollQuestionInputEl?.addEventListener('focus', () => clearInput?.());
+    for (const row of pollOptionRows) {
+      const input = row.querySelector?.('input');
+      input?.addEventListener('focus', () => clearInput?.());
+      const removeBtn = row.querySelector?.('button[data-remove-option]');
+      removeBtn?.addEventListener('click', () => {
+        if (input) input.value = '';
+        row.hidden = true;
+        syncPollOptionRowVisibility();
+      });
+    }
+    pollAddOptionEl?.addEventListener('click', () => {
+      const hiddenRow = pollOptionRows.find((row) => row.hidden);
+      if (!hiddenRow) return;
+      hiddenRow.hidden = false;
+      syncPollOptionRowVisibility();
+      hiddenRow.querySelector?.('input')?.focus?.();
+    });
+    pollCancelEl?.addEventListener('click', () => {
+      clearPollForm();
+      controller.setPollComposerOpen(false);
+    });
+    pollNewEl?.addEventListener('click', () => {
+      clearPollForm();
+      controller.setPollComposerOpen(true);
+      pollQuestionInputEl?.focus?.();
+    });
+    pollCloseEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (activeZone) triggerMeetingPollAction?.(activeZone.id, { action: 'close' });
+    });
+    pollClearEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (activeZone) {
+        clearPollForm();
+        triggerMeetingPollAction?.(activeZone.id, { action: 'clear' });
+      }
+    });
+    pollFormEl?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      const question = pollQuestionInputEl?.value ?? '';
+      const options = pollOptionRows
+        .filter((row) => !row.hidden)
+        .map((row) => row.querySelector?.('input')?.value ?? '');
+      const validated = validatePollDraft({ question, options });
+      if (!validated.ok) {
+        const errorText =
+          validated.error === 'question_required'
+            ? translate('meeting.pollErrorQuestion')
+            : translate('meeting.pollErrorOptions');
+        if (pollErrorEl) {
+          pollErrorEl.textContent = errorText;
+          pollErrorEl.hidden = false;
+        }
+        announcer?.announceAssertive?.(errorText, {
+          dedupeKey: MEETING_POLL_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+        return;
+      }
+      if (pollErrorEl) {
+        pollErrorEl.hidden = true;
+        pollErrorEl.textContent = '';
+      }
+      triggerMeetingPollAction?.(activeZone.id, {
+        action: 'create',
+        question: validated.question,
+        options: validated.options,
+      });
+      clearPollForm();
+    });
+    syncPollOptionRowVisibility();
+  }
+
+  wireMeetingSlideReaderListeners();
+
+  function hydrateWelcomeSnapshot(snapshot) {
+    if (!snapshot) return;
+    hydratePresenters(snapshot.meetingPresenters);
+    hydratePolls(snapshot.meetingPolls);
+    hydrateTimers(
+      snapshot.meetingTimers,
+      snapshot.serverNow ?? null,
+      Number.isFinite(snapshot.receivedAt) ? snapshot.receivedAt : nowFn(),
+    );
+    hydrateNotes(snapshot.meetingNotes);
+    controller.syncSlide();
+    controller.syncPoll(undefined, { autoExpand: true });
+    controller.syncTimer();
+    controller.syncNotes(undefined, { forceSync: true });
+  }
+
+  function applyPacket(packet, { allowFeedback = true, receivedAt = null } = {}) {
+    if (!packet || typeof packet !== 'object') return false;
+    const self = getSelf?.() ?? null;
+    const others = getOthers?.() ?? null;
+    const blockedPeers = getBlockedPeers?.() ?? null;
+    const quietMode = Boolean(getQuietMode?.());
+    const world = getWorld?.() ?? null;
+    const packetShowToast = allowFeedback ? showToast : null;
+    const packetPlayBell = allowFeedback ? playBell : null;
+    const packetAnnouncer = allowFeedback ? announcer : null;
+    const packetWorld = allowFeedback
+      ? world
+      : world
+        ? { setMeetingSlide: world.setMeetingSlide?.bind(world) }
+        : null;
+
+    switch (packet.type) {
+      case 'meeting_slide':
+        return applyMeetingSlidePacket(packet, {
+          spots: meetingSpots,
+          self,
+          others,
+          blockedPeers,
+          quietMode,
+          world: packetWorld,
+          playBell: packetPlayBell,
+          showToast: packetShowToast,
+          announcer: packetAnnouncer,
+          onSlideUpdated: (slide, spot) => {
+            controller.syncSlide(spot.id, slide);
+          },
+          t: translate,
+        });
+      case 'meeting_presenter':
+        return applyMeetingPresenterPacket(packet, {
+          spots: meetingSpots,
+          self,
+          blockedPeers,
+          quietMode,
+          meetingPresenters,
+          announcer: packetAnnouncer,
+          onPresenterUpdated: (_lock, spot) => {
+            controller.syncPresenter(spot.id);
+            if (self) checkInteractions?.();
+          },
+          t: translate,
+        });
+      case 'meeting_poll':
+        return applyMeetingPollPacket(packet, {
+          spots: meetingSpots,
+          self,
+          others,
+          blockedPeers,
+          quietMode,
+          meetingPolls,
+          showToast: packetShowToast,
+          announcer: packetAnnouncer,
+          onPollUpdated: (_poll, spot, action) => {
+            controller.syncPoll(spot.id, { autoExpand: action === 'create' });
+          },
+          t: translate,
+        });
+      case 'meeting_timer':
+        return applyMeetingTimerPacket(packet, {
+          spots: meetingSpots,
+          self,
+          others,
+          blockedPeers,
+          quietMode,
+          meetingTimers,
+          showToast: packetShowToast,
+          announcer: packetAnnouncer,
+          nowFn: Number.isFinite(receivedAt) ? () => receivedAt : nowFn,
+          t: translate,
+        });
+      case 'meeting_notes':
+        return applyMeetingNotesPacket(packet, {
+          spots: meetingSpots,
+          self,
+          others,
+          blockedPeers,
+          quietMode,
+          meetingNotes,
+          showToast: packetShowToast,
+          announcer: packetAnnouncer,
+          onNotesUpdated: (_notes, spot, action, { conflict, isSelfActor }) => {
+            const forceSync = conflict || action === 'clear' || isSelfActor;
+            if (forceSync) cancelNotesAutoSave();
+            controller.syncNotes(spot.id, { forceSync });
+          },
+          t: translate,
+        });
+      default:
+        return false;
+    }
+  }
+
+  function replayBufferedState({ welcomeSnapshot = null, packets = [] } = {}) {
+    if (welcomeSnapshot) {
+      hydrateWelcomeSnapshot(welcomeSnapshot);
+    }
+    for (const entry of packets) {
+      applyPacket(entry.packet, {
+        allowFeedback: Boolean(entry.allowFeedback),
+        receivedAt: entry.receivedAt,
+      });
+    }
+    const zone = getActiveZone();
+    if (zone) {
+      controller.setActiveZone(zone);
+    }
+  }
+
+  function handleLocalSlideStep(spotId, slide) {
+    if (!slide) return;
+    controller.syncSlide(spotId, slide);
+    announcer?.announcePolite?.(formatMeetingSlideAnnouncement(slide, { t: translate }), {
+      dedupeKey: MEETING_SLIDE_ANNOUNCE_KEY,
+      forceRepeat: true,
+    });
+  }
+
+  function reset() {
+    cancelNotesAutoSave();
+    meetingPresenters.clear();
+    meetingPolls.clear();
+    meetingTimers.clear();
+    meetingNotes.clear();
+    controller.reset();
+  }
+
+  return {
+    controller,
+    getSlideReaderEl: () => slideReaderEl,
+    getSlideBodyEl: () => slideBodyEl,
+    isSlideLockedByOther,
+    setActiveZone: (zone) => {
+      if ((zone?.id ?? null) !== (controller.getActiveZone()?.id ?? null)) {
+        cancelNotesAutoSave();
+      }
+      controller.setActiveZone(zone);
+    },
+    syncSlide: (spotId, slide) => controller.syncSlide(spotId, slide),
+    syncPresenter: (spotId) => controller.syncPresenter(spotId),
+    syncPoll: (spotId, opts) => controller.syncPoll(spotId, opts),
+    syncTimer: (spotId) => controller.syncTimer(spotId),
+    syncNotes: (spotId, opts) => controller.syncNotes(spotId, opts),
+    hydrateWelcomeSnapshot,
+    applyPacket,
+    replayBufferedState,
+    handleLocalSlideStep,
+    refreshLocale: () => controller.refreshLocale(),
+    reset,
+  };
+}

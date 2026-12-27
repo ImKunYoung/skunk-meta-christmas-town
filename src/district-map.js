@@ -4,9 +4,11 @@ import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/
 export { mountDistrictMapModal } from './district-map-modal.js';
 
 import {
+  createBackgroundInertController,
   findAdjacentEntry,
-  getFocusableWithin,
   reconcileChildren,
+  resolveTablistNavigationIndex,
+  syncTabElementState,
   wireFocusTrap,
 } from './focus.js';
 import {
@@ -34,25 +36,6 @@ import {
   resolveJournalEmptyKey,
 } from './search.js';
 import { createSearchFieldController } from './search-field.js';
-
-export function isLiveRegionElement(el) {
-  if (!el) return false;
-  const ariaLive = el.getAttribute?.('aria-live');
-  if (ariaLive && ariaLive !== 'off') return true;
-  const role = el.getAttribute?.('role');
-  return role === 'status' || role === 'alert';
-}
-
-export {
-  matchesEventSearch,
-  matchesSearchFields,
-  matchesSpotSearch,
-  matchesStationSearch,
-  matchesVisitorSearch,
-  normalizeSearchQuery,
-  resolveJournalEmptyKey,
-} from './search.js';
-export { buildMapGeometry, getFocusableWithin, getTransitLabelLayout, renderBaseMapPaths };
 
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
@@ -134,26 +117,17 @@ export function wireTablist(tablistEl, { tabs = null, onSelect = null } = {}) {
 
   function sync(activeTab) {
     for (const tab of tabList) {
-      const selected = tab === activeTab;
-      tab.setAttribute('aria-selected', String(selected));
-      tab.setAttribute('tabindex', selected ? '0' : '-1');
+      syncTabElementState(tab, tab === activeTab, { toggleActiveClass: false });
     }
   }
 
   function onKeyDown(e) {
-    if (e.altKey || e.ctrlKey || e.metaKey || tabList.length === 0) return;
     const target = e.target;
     const currentTab =
       target?.closest?.('[role="tab"]') ?? (tabList.includes(target) ? target : null);
     const idx = tabList.indexOf(currentTab);
-    if (idx === -1) return;
-
-    let nextIdx = -1;
-    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabList.length;
-    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabList.length) % tabList.length;
-    else if (e.key === 'Home') nextIdx = 0;
-    else if (e.key === 'End') nextIdx = tabList.length - 1;
-    else return;
+    const nextIdx = resolveTablistNavigationIndex(e, idx, tabList.length);
+    if (nextIdx === -1) return;
 
     e.preventDefault();
     const nextTab = tabList[nextIdx];
@@ -239,6 +213,7 @@ export function createDistrictMap({
   const detailFollowBtn = get('map-detail-follow');
   const detailWarpBtn = get('map-detail-warp');
   const detailCopyLinkBtn = get('map-detail-copy-link');
+  const detailCopyStatus = get('map-detail-copy-status');
   const detailWaypointBtn = get('map-detail-waypoint');
   const detailCloseBtn = get('map-detail-close');
 
@@ -307,7 +282,7 @@ export function createDistrictMap({
   let lastWaypointModalTransform = '';
   let lastWaypointMiniX = '';
   let lastWaypointMiniY = '';
-  let inertElements = [];
+  const backgroundInert = createBackgroundInertController(modal, { levels: 2 });
 
   const spotPinEls = new Map();
   const transitPinEls = new Map();
@@ -327,35 +302,7 @@ export function createDistrictMap({
   }
 
   function setBackgroundInert(active) {
-    if (active) {
-      if (inertElements.length > 0) return;
-      const targets = [];
-      const hudParent = modal.parentElement;
-      if (hudParent) {
-        for (const sibling of hudParent.children) {
-          if (sibling !== modal && !sibling.inert && !isLiveRegionElement(sibling)) {
-            targets.push(sibling);
-          }
-        }
-        const appParent = hudParent.parentElement;
-        if (appParent) {
-          for (const sibling of appParent.children) {
-            if (sibling !== hudParent && !sibling.inert && !isLiveRegionElement(sibling)) {
-              targets.push(sibling);
-            }
-          }
-        }
-      }
-      for (const el of targets) {
-        el.inert = true;
-      }
-      inertElements = targets;
-      return;
-    }
-    for (const el of inertElements) {
-      el.inert = false;
-    }
-    inertElements = [];
+    backgroundInert.setActive(active);
   }
 
   function initDistrict(nextGeometry = buildMapGeometry()) {
@@ -1226,6 +1173,33 @@ export function createDistrictMap({
     syncDetailCardOffset({ forceMeasure: true });
   }
 
+  let copyStatusRequestId = 0;
+
+  function formatCopyStatusResult(result, pinTitle) {
+    if (!result || typeof result !== 'object') return '';
+    if (typeof result.statusText === 'string' && result.statusText.trim()) {
+      return result.statusText.trim();
+    }
+    if (result.copied) {
+      return `${t('toast.landmarkCopiedTitle')} — ${t('toast.landmarkCopiedDetail', { name: pinTitle })}`;
+    }
+    if (typeof result.url === 'string' && result.url.trim()) {
+      return `${t('toast.landmarkCopyFallbackTitle')}: ${result.url.trim()}`;
+    }
+    return t('toast.landmarkCopyFallbackTitle');
+  }
+
+  function clearDetailCopyStatus({ measure = false } = {}) {
+    copyStatusRequestId += 1;
+    if (!detailCopyStatus) return;
+    const wasVisible = !detailCopyStatus.hidden || detailCopyStatus.textContent !== '';
+    setTextIfChanged(detailCopyStatus, '');
+    detailCopyStatus.hidden = true;
+    if (measure && wasVisible) {
+      syncDetailCardOffset({ forceMeasure: true });
+    }
+  }
+
   function dismissDetailCard({ restoreFocus = true } = {}) {
     const active = document.activeElement;
     const shouldRestore =
@@ -1233,6 +1207,7 @@ export function createDistrictMap({
     const opener = detailReturnFocusTo;
     selectedPin = null;
     detailReturnFocusTo = null;
+    clearDetailCopyStatus();
     updatePinStates();
     renderDetailCard();
     for (const entry of journalItemEls.values()) {
@@ -1257,6 +1232,7 @@ export function createDistrictMap({
       }
     }
     selectedPin = pin;
+    clearDetailCopyStatus();
     if (center) focusCoordinates(pin.x, pin.north, Math.max(zoom, 2.3));
     updatePinStates();
     renderDetailCard();
@@ -1763,11 +1739,6 @@ export function createDistrictMap({
       if (!modal.hidden && entry.modalGroup && entry.lastModalTransform !== coords.modalTransform) {
         entry.lastModalTransform = coords.modalTransform;
         entry.modalGroup.setAttribute('transform', coords.modalTransform);
-      }
-    },
-    applyMetadata: (entry, kind, value) => {
-      if (kind === 'aria-label' && entry.modalGroup) {
-        entry.modalGroup.setAttribute('aria-label', value);
       }
     },
     onFlushPlayer: (player, entry) => {
@@ -2333,6 +2304,7 @@ export function createDistrictMap({
 
   function refreshLocale() {
     localeRevision += 1;
+    clearDetailCopyStatus({ measure: !modal.hidden && Boolean(selectedPin) });
     if (!districtInitialized) {
       syncVisitors();
       return;
@@ -2383,14 +2355,8 @@ export function createDistrictMap({
   function syncTabUI(tab) {
     activeTab = tab;
     const isJournal = tab === 'journal';
-    tabJournalBtn.classList.toggle('is-active', isJournal);
-    tabJournalBtn.setAttribute('aria-selected', String(isJournal));
-    tabJournalBtn.setAttribute('tabindex', isJournal ? '0' : '-1');
-    tabVisitorsBtn.classList.toggle('is-active', !isJournal);
-    tabVisitorsBtn.setAttribute('aria-selected', String(!isJournal));
-    tabVisitorsBtn.setAttribute('tabindex', isJournal ? '-1' : '0');
-    panelJournal.hidden = !isJournal;
-    panelVisitors.hidden = isJournal;
+    syncTabElementState(tabJournalBtn, isJournal, { panel: panelJournal });
+    syncTabElementState(tabVisitorsBtn, !isJournal, { panel: panelVisitors });
   }
 
   function setTab(tab) {
@@ -2415,6 +2381,7 @@ export function createDistrictMap({
       focusVisitorId && !isBlocked(focusVisitorId) ? getOthers().get(focusVisitorId) : null;
     const targetTab = focusTarget ? 'visitors' : (tab ?? activeTab);
     syncTabUI(targetTab);
+    clearDetailCopyStatus();
     syncSelf();
     syncVisitors({ renderSidebar: !focusTarget });
     syncProgress();
@@ -2440,6 +2407,7 @@ export function createDistrictMap({
       mapSearchController.cancel();
     }
     cancelScheduledViewBox();
+    clearDetailCopyStatus();
     panDrag = null;
     cachedMapRect = null;
     cachedSvgRect = null;
@@ -2628,9 +2596,30 @@ export function createDistrictMap({
     }
   });
 
-  detailCopyLinkBtn?.addEventListener('click', () => {
+  detailCopyLinkBtn?.addEventListener('click', async () => {
     if (selectedPin?.kind !== 'spot') return;
-    onCopyLandmarkLink?.({ spotId: selectedPin.id, title: selectedPin.title });
+    const spotId = selectedPin.id;
+    const title = selectedPin.title;
+    const requestId = ++copyStatusRequestId;
+    let result;
+    try {
+      result = await onCopyLandmarkLink?.({ spotId, title });
+    } catch {
+      return;
+    }
+    if (
+      requestId !== copyStatusRequestId ||
+      modal.hidden ||
+      selectedPin?.kind !== 'spot' ||
+      selectedPin.id !== spotId
+    ) {
+      return;
+    }
+    const statusText = formatCopyStatusResult(result, title);
+    if (!detailCopyStatus || !statusText) return;
+    setTextIfChanged(detailCopyStatus, statusText);
+    detailCopyStatus.hidden = false;
+    syncDetailCardOffset({ forceMeasure: true });
   });
 
   detailWaypointBtn.addEventListener('click', () => {

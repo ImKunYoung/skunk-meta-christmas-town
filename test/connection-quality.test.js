@@ -144,7 +144,22 @@ test('#connection-quality declares non-live role="img" and keeps localized aria-
   );
 });
 
-test('responsive CSS hides connection-quality tier and RTT labels with clip-path instead of display: none', () => {
+test('responsive CSS keeps connection-quality tier and RTT labels visible inside popover without display: none and styles #connection-poor-badge', () => {
+  assert.match(
+    hudShellSrc,
+    /<div class="hud-room-popover-head">[\s\S]*?id="connection-quality"/,
+    'expected #connection-quality inside .hud-room-popover-head',
+  );
+  assert.match(
+    hudShellSrc,
+    /<summary id="hud-room-trigger">[\s\S]*?<span id="connection-poor-badge" class="connection-poor-badge" aria-hidden="true" hidden><\/span>/,
+    'expected #connection-poor-badge inside #hud-room-trigger summary',
+  );
+  assert.doesNotMatch(
+    hudShellCss,
+    /#connection-quality[^{]*\{[^}]*\bdisplay:\s*none\b/,
+    'expected #connection-quality not to be hidden with display: none by breakpoints',
+  );
   assert.doesNotMatch(
     hudShellCss,
     /\.connection-quality-tier\s*\{[^}]*\bdisplay:\s*none\b/,
@@ -155,15 +170,9 @@ test('responsive CSS hides connection-quality tier and RTT labels with clip-path
     /\.connection-quality-rtt\s*\{[^}]*\bdisplay:\s*none\b/,
     'expected .connection-quality-rtt not to be hidden with display: none',
   );
-
   assert.match(
     hudShellCss,
-    /\.connection-quality-tier\b[^{]*\{[^}]*\bclip-path:\s*inset\(50%\)/,
-    'expected .connection-quality-tier to use visually hidden clip-path: inset(50%)',
-  );
-  assert.match(
-    hudShellCss,
-    /\.connection-quality-rtt\b[^{]*\{[^}]*\bclip-path:\s*inset\(50%\)/,
-    'expected .connection-quality-rtt to use visually hidden clip-path: inset(50%)',
+    /\.connection-poor-badge\s*\{/,
+    'expected .connection-poor-badge rule in src/hud-shell.css',
   );
 });

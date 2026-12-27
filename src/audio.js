@@ -1,4 +1,5 @@
 import { speakers as speakerDefs } from '../shared/navigation.js';
+import { safeDisconnect } from './audio-node.js';
 import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 
 /**
@@ -18,6 +19,10 @@ import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-ou
 
 // MIDI note number -> Hz
 const midi = (n) => 440 * 2 ** ((n - 69) / 12);
+
+export const VOICE_DUCK_GAIN = 0.22;
+export const VOICE_DUCK_ATTACK_SEC = 0.08;
+export const VOICE_DUCK_RELEASE_SEC = 0.35;
 
 // ============================================================================
 // 8 COCO-INSPIRED THEME-PARK MUSICAL COMPOSITIONS
@@ -417,7 +422,17 @@ const DEFAULT_SPEAKER_REF_DIST = 1.5;
 const SPEAKER_VERTICAL_WEIGHT = 2.0;
 export const NPC_AUDIO_MAX_DIST = 4.5;
 export const NPC_AUDIO_REF_DIST = 0.8;
+const NPC_AUDIO_MAX_DIST_SQ = NPC_AUDIO_MAX_DIST * NPC_AUDIO_MAX_DIST;
 const NPC_VERTICAL_WEIGHT = 2.0;
+const NPC_SCAN_CADENCE_SEC = 0.08;
+
+const THEME_KEYS = Object.keys(THEMES);
+const THEME_INDEX = Object.create(null);
+for (let i = 0; i < THEME_KEYS.length; i++) {
+  THEME_INDEX[THEME_KEYS[i]] = i;
+}
+
+const listenerBasisScratch = { rightX: 1, rightN: 0 };
 
 function powerAttenuation(distance, maxDist, refDist) {
   if (distance >= maxDist) return 0;
@@ -427,22 +442,11 @@ function powerAttenuation(distance, maxDist, refDist) {
   return u ** 2.2;
 }
 
-function listenerRightVector(yaw = 0) {
+function writeListenerRightVector(yaw = 0, out = listenerBasisScratch) {
   const angle = yaw ?? 0;
-  return {
-    rightX: Math.cos(angle),
-    rightN: -Math.sin(angle),
-  };
-}
-
-function projectSpatialSource(listener, source, verticalWeight, basis) {
-  const dx = source.x - listener.x;
-  const dn = source.north - listener.north;
-  const df = (source.floor - listener.floor) * verticalWeight;
-  const distance = Math.hypot(dx, dn, df);
-  const horiz = Math.max(0.01, Math.hypot(dx, dn));
-  const panRatio = (dx * basis.rightX + dn * basis.rightN) / horiz;
-  return { distance, panRatio };
+  out.rightX = Math.cos(angle);
+  out.rightN = -Math.sin(angle);
+  return out;
 }
 
 export function speakerAttenuation(
@@ -461,22 +465,43 @@ export function npcAttenuation(
   return powerAttenuation(distance, maxDist, refDist);
 }
 
-export function evaluateSpeakers(listener, speakers = speakerDefs) {
-  const basis = listenerRightVector(listener.yaw);
+function createSpeakerEvalState() {
+  return {
+    weights: new Float64Array(THEME_KEYS.length),
+    panSums: new Float64Array(THEME_KEYS.length),
+    topIdx0: -1,
+    topWeight0: 0,
+    topIdx1: -1,
+    topWeight1: 0,
+    totalW: 0,
+    presence: 0,
+    activeSpeaker: '',
+    activeTheme: '',
+  };
+}
 
-  const themeWeight = {};
-  const themePanSum = {};
+function evaluateSpeakersInto(listener, speakers, out) {
+  const basis = writeListenerRightVector(listener.yaw, listenerBasisScratch);
+  const { weights, panSums } = out;
+  weights.fill(0);
+  panSums.fill(0);
+
+  const lx = listener.x;
+  const lnorth = listener.north;
+  const lfloor = listener.floor;
   let nearestDist = Infinity;
   let nearestSpk = null;
 
-  for (const spk of speakers) {
-    const { distance: d, panRatio } = projectSpatialSource(
-      listener,
-      spk,
-      SPEAKER_VERTICAL_WEIGHT,
-      basis,
-    );
+  for (let i = 0; i < speakers.length; i++) {
+    const spk = speakers[i];
     const radius = spk.radius ?? DEFAULT_SPEAKER_RADIUS;
+    const dx = spk.x - lx;
+    const dn = spk.north - lnorth;
+    const df = (spk.floor - lfloor) * SPEAKER_VERTICAL_WEIGHT;
+    const distSq = dx * dx + dn * dn + df * df;
+    if (!(distSq < radius * radius)) continue;
+
+    const d = Math.sqrt(distSq);
     const refDist = spk.refDist ?? DEFAULT_SPEAKER_REF_DIST;
     const atten = speakerAttenuation(d, radius, refDist);
     if (atten <= 0) continue;
@@ -486,6 +511,108 @@ export function evaluateSpeakers(listener, speakers = speakerDefs) {
       nearestSpk = spk;
     }
 
+    const themeIdx = THEME_INDEX[spk.theme];
+    if (themeIdx === undefined) continue;
+
+    const horiz = Math.max(0.01, Math.sqrt(dx * dx + dn * dn));
+    const panRatio = (dx * basis.rightX + dn * basis.rightN) / horiz;
+    const w = atten * (spk.volume ?? 1.0);
+    const pan = panRatio * Math.min(0.65, (d / Math.max(0.5, refDist * 1.6)) * 0.65);
+    weights[themeIdx] += w;
+    panSums[themeIdx] += pan * w;
+  }
+
+  let topIdx0 = -1;
+  let topWeight0 = 0;
+  let topIdx1 = -1;
+  let topWeight1 = 0;
+  for (let i = 0; i < weights.length; i++) {
+    const w = weights[i];
+    if (w <= 0) continue;
+    if (w > topWeight0) {
+      topIdx1 = topIdx0;
+      topWeight1 = topWeight0;
+      topIdx0 = i;
+      topWeight0 = w;
+    } else if (w > topWeight1) {
+      topIdx1 = i;
+      topWeight1 = w;
+    }
+  }
+
+  const totalW = topWeight0 + topWeight1;
+  out.topIdx0 = topIdx0;
+  out.topWeight0 = topWeight0;
+  out.topIdx1 = topIdx1;
+  out.topWeight1 = topWeight1;
+  out.totalW = totalW;
+  out.presence = Math.min(1.0, totalW);
+  out.activeSpeaker = nearestSpk?.name ?? '';
+  out.activeTheme = nearestSpk?.theme ?? '';
+  return out;
+}
+
+const evaluateSpeakersScratch = createSpeakerEvalState();
+
+export function evaluateSpeakers(listener, speakers = speakerDefs) {
+  let hasUnknownTheme = false;
+  if (speakers !== speakerDefs) {
+    for (let i = 0; i < speakers.length; i++) {
+      if (THEME_INDEX[speakers[i].theme] === undefined) {
+        hasUnknownTheme = true;
+        break;
+      }
+    }
+  }
+
+  if (!hasUnknownTheme) {
+    const res = evaluateSpeakersInto(listener, speakers, evaluateSpeakersScratch);
+    const top2 = [];
+    if (res.topIdx0 >= 0) top2.push([THEME_KEYS[res.topIdx0], res.topWeight0]);
+    if (res.topIdx1 >= 0) top2.push([THEME_KEYS[res.topIdx1], res.topWeight1]);
+    const themePanSum = {};
+    for (let i = 0; i < THEME_KEYS.length; i++) {
+      if (res.weights[i] > 0) {
+        themePanSum[THEME_KEYS[i]] = res.panSums[i];
+      }
+    }
+    return {
+      top2,
+      totalW: res.totalW,
+      presence: res.presence,
+      themePanSum,
+      activeSpeaker: res.activeSpeaker,
+      activeTheme: res.activeTheme,
+    };
+  }
+
+  const basis = writeListenerRightVector(listener.yaw, listenerBasisScratch);
+  const themeWeight = {};
+  const themePanSum = {};
+  let nearestDist = Infinity;
+  let nearestSpk = null;
+
+  for (let i = 0; i < speakers.length; i++) {
+    const spk = speakers[i];
+    const radius = spk.radius ?? DEFAULT_SPEAKER_RADIUS;
+    const dx = spk.x - listener.x;
+    const dn = spk.north - listener.north;
+    const df = (spk.floor - listener.floor) * SPEAKER_VERTICAL_WEIGHT;
+    const distSq = dx * dx + dn * dn + df * df;
+    if (!(distSq < radius * radius)) continue;
+
+    const d = Math.sqrt(distSq);
+    const refDist = spk.refDist ?? DEFAULT_SPEAKER_REF_DIST;
+    const atten = speakerAttenuation(d, radius, refDist);
+    if (atten <= 0) continue;
+
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearestSpk = spk;
+    }
+
+    const horiz = Math.max(0.01, Math.sqrt(dx * dx + dn * dn));
+    const panRatio = (dx * basis.rightX + dn * basis.rightN) / horiz;
     const w = atten * (spk.volume ?? 1.0);
     const pan = panRatio * Math.min(0.65, (d / Math.max(0.5, refDist * 1.6)) * 0.65);
     themeWeight[spk.theme] = (themeWeight[spk.theme] ?? 0) + w;
@@ -518,12 +645,19 @@ export function createCocoAudio() {
   let sfxReverbSend = null;
   let noiseBuffer = null;
   let muted = false;
+  let voiceDucking = false;
   let lastActive = false;
   const stateListeners = new Set();
+  const npcPhraseListeners = [];
   let musicVolume = 1;
   let sfxVolume = 1;
   let selectedOutputDeviceId = '';
   let appliedOutputDeviceId = '';
+
+  function targetMusicGain() {
+    if (muted) return 0.0;
+    return 0.34 * musicVolume * (voiceDucking ? VOICE_DUCK_GAIN : 1);
+  }
 
   function isActive() {
     return !muted && ctx?.state === 'running';
@@ -542,15 +676,36 @@ export function createCocoAudio() {
     return () => stateListeners.delete(listener);
   }
 
+  function onNpcPhrase(listener) {
+    if (typeof listener !== 'function') return () => {};
+    if (!npcPhraseListeners.includes(listener)) {
+      npcPhraseListeners.push(listener);
+    }
+    return () => {
+      const idx = npcPhraseListeners.indexOf(listener);
+      if (idx >= 0) npcPhraseListeners.splice(idx, 1);
+    };
+  }
+
+  function notifyNpcPhrase(agent, soundKind, gainAmt) {
+    for (let i = 0; i < npcPhraseListeners.length; i++) {
+      npcPhraseListeners[i](agent, soundKind, gainAmt);
+    }
+  }
+
   function clampVolume(level, fallback) {
     const num = Number(level);
     return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : fallback;
   }
 
-  // Per-theme smooth crossfade state (all 8 themes, starting silent until near a speaker)
-  const themeState = {};
-  for (const key of Object.keys(THEMES)) {
-    themeState[key] = {
+  // Per-theme smooth crossfade state (all 8 themes in a fixed-index array, starting silent until near a speaker)
+  const themeEntries = THEME_KEYS.map((key, index) => {
+    const theme = THEMES[key];
+    return {
+      index,
+      key,
+      stepDur: (60 / theme.bpm) * 0.5,
+      steps: theme.steps,
       gain: 0.0,
       targetGain: 0.0,
       pan: 0.0,
@@ -558,7 +713,20 @@ export function createCocoAudio() {
       step: 0,
       nextTime: 0,
     };
-  }
+  });
+
+  // Reusable speaker evaluation buffers and dirty-pose/cadence cache
+  const speakerEval = createSpeakerEvalState();
+  const lastListenerPose = { x: 0, north: 0, floor: 0, yaw: 0 };
+  let listenerPoseValid = false;
+  let npcScanElapsed = 0;
+
+  // Pre-allocated 3 nearest NPC slots for zero-allocation proximity scans
+  const npcNearSlots = [
+    { agent: null, dist: Infinity, pan: 0, atten: 0 },
+    { agent: null, dist: Infinity, pan: 0, atten: 0 },
+    { agent: null, dist: Infinity, pan: 0, atten: 0 },
+  ];
 
   // Per-NPC proximity sound timers
   const npcTimers = new Map();
@@ -573,15 +741,6 @@ export function createCocoAudio() {
   const freePools = new Map();
   const activeLeases = new Set();
   const destLeases = new WeakMap();
-
-  function safeDisconnect(node) {
-    if (!node || typeof node.disconnect !== 'function') return;
-    try {
-      node.disconnect();
-    } catch {
-      // Ignore already-disconnected errors in strict/mocked AudioContexts
-    }
-  }
 
   function releaseLease(lease) {
     if (!lease || !activeLeases.has(lease)) return;
@@ -607,21 +766,26 @@ export function createCocoAudio() {
     }
   }
 
-  function reclaimStaleLeases(now) {
-    if (activeLeases.size === 0) return;
-    for (const lease of Array.from(activeLeases)) {
-      if (!lease.sealed) continue;
-      if (lease.activeSources <= 0) {
+  let reclaimNow = 0;
+  function runLeaseCleanup(cleanup) {
+    cleanup();
+  }
+  function reclaimLeaseIfStale(lease) {
+    if (!lease.sealed) return;
+    if (lease.activeSources <= 0) {
+      releaseLease(lease);
+    } else if (reclaimNow > lease.maxEndTime + FALLBACK_GRACE_SEC) {
+      lease.cleanups.forEach(runLeaseCleanup);
+      if (activeLeases.has(lease)) {
         releaseLease(lease);
-      } else if (now > lease.maxEndTime + FALLBACK_GRACE_SEC) {
-        for (const cleanup of Array.from(lease.cleanups)) {
-          cleanup();
-        }
-        if (activeLeases.has(lease)) {
-          releaseLease(lease);
-        }
       }
     }
+  }
+
+  function reclaimStaleLeases(now) {
+    if (activeLeases.size === 0) return;
+    reclaimNow = now;
+    activeLeases.forEach(reclaimLeaseIfStale);
   }
 
   function resumeContext() {
@@ -675,8 +839,9 @@ export function createCocoAudio() {
       master.gain.value = 0.85;
       master.connect(comp).connect(ctx.destination);
 
+      const initialBgm = targetMusicGain();
       bgmBus = ctx.createGain();
-      bgmBus.gain.value = muted ? 0.0 : 0.34 * musicVolume; // pleasant lush park background music level
+      bgmBus.gain.value = initialBgm; // pleasant lush park background music level
       bgmBus.connect(master);
 
       npcBus = ctx.createGain();
@@ -696,7 +861,7 @@ export function createCocoAudio() {
       convolver.buffer = createParkReverbImpulse(ctx);
       convolver.connect(master);
       bgmReverbSend = ctx.createGain();
-      bgmReverbSend.gain.value = muted ? 0.0 : 0.34 * musicVolume;
+      bgmReverbSend.gain.value = initialBgm;
       bgmReverbSend.connect(convolver);
       sfxReverbSend = ctx.createGain();
       sfxReverbSend.gain.value = 0.34 * sfxVolume;
@@ -704,7 +869,7 @@ export function createCocoAudio() {
 
       noiseBuffer = createNoiseBuffer(ctx, 1.2);
       const now = ctx.currentTime + 0.05;
-      for (const st of Object.values(themeState)) st.nextTime = now;
+      for (let i = 0; i < themeEntries.length; i++) themeEntries[i].nextTime = now;
       if (selectedOutputDeviceId) {
         void applyOutputDevice(ctx);
       }
@@ -1166,6 +1331,7 @@ export function createCocoAudio() {
     const step = st.cursor++;
 
     try {
+      notifyNpcPhrase(agent, soundKind, gainAmt);
       if (soundKind === 'guitar') {
         const riff = NPC_RIFFS.guitar[step % NPC_RIFFS.guitar.length];
         // Lively Mexican acoustic guitar arpeggio + warm strum
@@ -1283,26 +1449,55 @@ export function createCocoAudio() {
 
   function updateNpcs(listener, agents, now) {
     if (!agents?.length) return;
-    const basis = listenerRightVector(listener.yaw);
+    const basis = writeListenerRightVector(listener.yaw, listenerBasisScratch);
+    const lx = listener.x;
+    const lnorth = listener.north;
+    const lfloor = listener.floor;
 
-    // Rank nearby NPCs within a very tight 4.5m proximity bubble
-    const near = [];
-    for (const a of agents) {
-      const { distance: d, panRatio } = projectSpatialSource(
-        listener,
-        a,
-        NPC_VERTICAL_WEIGHT,
-        basis,
-      );
+    // Rank up to 3 nearest NPCs within a very tight 4.5m proximity bubble without per-frame allocations
+    let nearCount = 0;
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      const dx = a.x - lx;
+      const dn = a.north - lnorth;
+      const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
+      const distSq = dx * dx + dn * dn + df * df;
+      if (!(distSq < NPC_AUDIO_MAX_DIST_SQ)) continue;
+
+      const d = Math.sqrt(distSq);
       const atten = npcAttenuation(d);
-      if (atten >= 0.03) {
-        near.push({ a, d, pan: panRatio * 0.78, atten });
+      if (atten < 0.03) continue;
+      if (nearCount === 3 && d >= npcNearSlots[2].dist) continue;
+
+      const horiz = Math.max(0.01, Math.sqrt(dx * dx + dn * dn));
+      const pan = ((dx * basis.rightX + dn * basis.rightN) / horiz) * 0.78;
+
+      let pos = nearCount;
+      while (pos > 0 && d < npcNearSlots[pos - 1].dist) {
+        pos -= 1;
+      }
+      if (pos < 3) {
+        const last = Math.min(nearCount, 2);
+        for (let j = last; j > pos; j--) {
+          const dst = npcNearSlots[j];
+          const src = npcNearSlots[j - 1];
+          dst.agent = src.agent;
+          dst.dist = src.dist;
+          dst.pan = src.pan;
+          dst.atten = src.atten;
+        }
+        const slot = npcNearSlots[pos];
+        slot.agent = a;
+        slot.dist = d;
+        slot.pan = pan;
+        slot.atten = atten;
+        if (nearCount < 3) nearCount += 1;
       }
     }
-    near.sort((u, v) => u.d - v.d);
 
-    for (let i = 0; i < Math.min(3, near.length); i++) {
-      const { a, pan, atten } = near[i];
+    for (let i = 0; i < nearCount; i++) {
+      const slot = npcNearSlots[i];
+      const a = slot.agent;
       let st = npcTimers.get(a.def.id);
       if (!st) {
         st = { next: now + Math.random() * 0.35, cursor: Math.floor(Math.random() * 8) };
@@ -1310,9 +1505,10 @@ export function createCocoAudio() {
       }
       if (now >= st.next) {
         const kind = inferNpcSound(a.def);
-        const interval = triggerNpcPhrase(a, kind, atten, pan, now);
+        const interval = triggerNpcPhrase(a, kind, slot.atten, slot.pan, now);
         st.next = now + interval;
       }
+      slot.agent = null;
     }
   }
 
@@ -1376,46 +1572,75 @@ export function createCocoAudio() {
     const now = ctx.currentTime;
     reclaimStaleLeases(now);
 
-    // 1. Evaluate all 36 INVISIBLE spatial speakers with tight local range (silent outside!)
-    const { top2, totalW, presence, themePanSum, activeSpeaker, activeTheme } = evaluateSpeakers(
-      listener,
-      speakerDefs,
-    );
+    const lx = Number.isFinite(listener.x) ? listener.x : 0;
+    const lnorth = Number.isFinite(listener.north) ? listener.north : 0;
+    const lfloor = Number.isFinite(listener.floor) ? listener.floor : 0;
+    const lyaw = Number.isFinite(listener.yaw) ? listener.yaw : 0;
 
-    activeSpeakerName = activeSpeaker;
-    activeThemeName = activeTheme;
+    const poseChanged =
+      !listenerPoseValid ||
+      lx !== lastListenerPose.x ||
+      lnorth !== lastListenerPose.north ||
+      lfloor !== lastListenerPose.floor ||
+      lyaw !== lastListenerPose.yaw;
+
+    // 1. Evaluate all 36 INVISIBLE spatial speakers only when listener pose changes (speaker coordinates are static)
+    if (poseChanged) {
+      lastListenerPose.x = lx;
+      lastListenerPose.north = lnorth;
+      lastListenerPose.floor = lfloor;
+      lastListenerPose.yaw = lyaw;
+      listenerPoseValid = true;
+
+      evaluateSpeakersInto(lastListenerPose, speakerDefs, speakerEval);
+      activeSpeakerName = speakerEval.activeSpeaker;
+      activeThemeName = speakerEval.activeTheme;
+
+      const { topIdx0, topWeight0, topIdx1, topWeight1, totalW, presence, panSums } = speakerEval;
+      for (let i = 0; i < themeEntries.length; i++) {
+        const st = themeEntries[i];
+        let weight = 0;
+        if (i === topIdx0) weight = topWeight0;
+        else if (i === topIdx1) weight = topWeight1;
+        if (weight > 0 && totalW > 0.001) {
+          st.targetGain = presence * (weight / totalW);
+          st.targetPan = panSums[i] / Math.max(0.001, weight);
+        } else {
+          st.targetGain = 0;
+          st.targetPan = 0;
+        }
+      }
+    }
 
     const musicAudible = !muted && musicVolume > 0;
-    for (const [key, st] of Object.entries(themeState)) {
-      const match = top2.find(([k]) => k === key);
-      if (match && totalW > 0.001) {
-        const share = match[1] / totalW;
-        st.targetGain = presence * share;
-        st.targetPan = (themePanSum[key] ?? 0) / Math.max(0.001, match[1]);
-      } else {
-        st.targetGain = 0;
-        st.targetPan = 0;
-      }
-      const smooth = 1 - Math.exp(-dt * 3.6);
+    const smooth = 1 - Math.exp(-dt * 3.6);
+    for (let i = 0; i < themeEntries.length; i++) {
+      const st = themeEntries[i];
       st.gain += (st.targetGain - st.gain) * smooth;
       if (st.targetGain === 0 && st.gain < 0.005) st.gain = 0;
       st.pan += (st.targetPan - st.pan) * smooth;
 
       // Lookahead note scheduler (~140ms ahead) for zero-jitter theme-park music!
-      const stepDur = (60 / THEMES[key].bpm) * 0.5;
       if (st.nextTime < now - 0.15) st.nextTime = now + 0.04;
       while (st.nextTime < now + 0.14) {
         if (musicAudible) {
-          scheduleThemeStep(key, st, st.nextTime);
+          scheduleThemeStep(st.key, st, st.nextTime);
         }
-        st.step = (st.step + 1) % THEMES[key].steps;
-        st.nextTime += stepDur;
+        st.step = (st.step + 1) % st.steps;
+        st.nextTime += st.stepDur;
       }
     }
 
-    // 2. Update Proximity NPC Instrument & Ambient Character Audio!
+    // 2. Update Proximity NPC Instrument & Ambient Character Audio on pose change or 0.08s cadence!
     if (sfxVolume > 0) {
-      updateNpcs(listener, agents, now);
+      const stepDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+      npcScanElapsed += stepDt;
+      if (poseChanged || npcScanElapsed >= NPC_SCAN_CADENCE_SEC) {
+        npcScanElapsed = 0;
+        updateNpcs(lastListenerPose, agents, now);
+      }
+    } else {
+      npcScanElapsed = NPC_SCAN_CADENCE_SEC;
     }
   }
 
@@ -1442,6 +1667,122 @@ export function createCocoAudio() {
 
   function playBell() {
     playNotes([783.99, 1046.5], 'celesta', 0.13, 0.95);
+  }
+
+  function playNpcTalkChime(soundKind, pan = 0) {
+    if (sfxVolume <= 0) return;
+    const c = ensureContext();
+    if (!c) return;
+    const safePan = Number.isFinite(pan) ? pan : 0;
+    const dest = makePannedDest(sfxBus, safePan, 0.35);
+    if (!dest) return;
+    const now = c.currentTime + 0.01;
+    const kind = soundKind === 'marigold' ? 'maracas' : soundKind;
+
+    try {
+      if (kind === 'guitar') {
+        playNylonGuitar(midi(62), now, 0.72, 0.18, dest);
+        playNylonGuitar(midi(66), now + 0.055, 0.68, 0.16, dest);
+        playNylonGuitar(midi(69), now + 0.11, 0.64, 0.16, dest);
+        playNylonGuitar(midi(74), now + 0.165, 0.85, 0.19, dest);
+      } else if (kind === 'violin') {
+        playViolin(midi(69), now, 0.36, 0.15, dest);
+        playViolin(midi(73), now + 0.11, 0.42, 0.16, dest);
+        playViolin(midi(76), now + 0.22, 0.56, 0.17, dest);
+      } else if (kind === 'trumpet') {
+        playTrumpet(midi(74), now, 0.24, 0.15, dest);
+        playTrumpet(midi(78), now + 0.1, 0.26, 0.15, dest);
+        playTrumpet(midi(81), now + 0.2, 0.48, 0.17, dest);
+        playTrumpet(midi(77), now + 0.21, 0.44, 0.09, dest);
+      } else if (kind === 'accordion') {
+        playAccordion(midi(62), now, 0.52, 0.14, dest);
+        playAccordion(midi(66), now + 0.04, 0.48, 0.12, dest);
+        playAccordion(midi(69), now + 0.08, 0.54, 0.13, dest);
+      } else if (kind === 'singer') {
+        playSingerVoice(midi(69), now, 0.44, 0.16, dest);
+        playSingerVoice(midi(74), now + 0.16, 0.58, 0.17, dest);
+      } else if (kind === 'maracas') {
+        playShaker(now, 0.16, dest, 5400);
+        playShaker(now + 0.09, 0.13, dest, 6400);
+        playCelesta(midi(86), now + 0.05, 0.42, 0.11, dest);
+        playCelesta(midi(90), now + 0.14, 0.48, 0.12, dest);
+      } else if (kind === 'coffee') {
+        if (noiseBuffer) {
+          const src = c.createBufferSource();
+          src.buffer = noiseBuffer;
+          const bp = c.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(2600, now);
+          bp.frequency.linearRampToValueAtTime(1800, now + 0.34);
+          bp.Q.value = 1.8;
+          const g = createGainEnvelope(now, 0.085, 0.06, 0.36);
+          src.connect(bp).connect(g).connect(dest);
+          registerVoice(dest, [src], [bp, g], now + 0.4);
+          src.start(now, Math.random() * 0.4, 0.4);
+        }
+        playCelesta(2680, now + 0.06, 0.18, 0.11, dest);
+        playCelesta(3420, now + 0.14, 0.22, 0.09, dest);
+      } else if (kind === 'conductor') {
+        playCelesta(midi(83), now, 0.62, 0.15, dest);
+        playCelesta(midi(88), now + 0.13, 0.78, 0.15, dest);
+        playAccordion(midi(74), now + 0.04, 0.42, 0.07, dest);
+      } else if (kind === 'market') {
+        playCelesta(midi(84), now, 0.24, 0.14, dest);
+        playCelesta(midi(91), now + 0.09, 0.48, 0.15, dest);
+      } else if (kind === 'crystal') {
+        playCelesta(midi(78), now, 0.85, 0.12, dest);
+        playCelesta(midi(85), now + 0.08, 0.92, 0.12, dest);
+        playCelesta(midi(90), now + 0.16, 1.05, 0.13, dest);
+      } else if (kind === 'lantern') {
+        playMarimba(midi(69), now, 0.42, 0.11, dest);
+        playCelesta(midi(76), now + 0.07, 0.68, 0.12, dest);
+        playCelesta(midi(81), now + 0.15, 0.78, 0.13, dest);
+      } else if (kind === 'coach') {
+        playShaker(now, 0.14, dest, 3400);
+        playCelesta(midi(86), now + 0.05, 0.22, 0.12, dest);
+        playCelesta(midi(91), now + 0.14, 0.34, 0.13, dest);
+      } else {
+        playMarimba(midi(74), now, 0.32, 0.13, dest);
+        playMarimba(midi(78), now + 0.075, 0.34, 0.13, dest);
+        playMarimba(midi(81), now + 0.15, 0.42, 0.14, dest);
+      }
+    } finally {
+      finishPannedDest(dest);
+    }
+  }
+
+  function playAlebrijeSwoop(pan = 0) {
+    if (sfxVolume <= 0) return;
+    const c = ensureContext();
+    if (!c) return;
+    const safePan = Number.isFinite(pan) ? pan : 0;
+    const dest = makePannedDest(sfxBus, safePan, 0.42);
+    if (!dest) return;
+    const now = c.currentTime + 0.01;
+
+    try {
+      if (noiseBuffer) {
+        const src = c.createBufferSource();
+        src.buffer = noiseBuffer;
+        const bp = c.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(420, now);
+        bp.frequency.exponentialRampToValueAtTime(1850, now + 0.26);
+        bp.frequency.exponentialRampToValueAtTime(520, now + 0.64);
+        bp.Q.value = 1.6;
+        const gain = createGainEnvelope(now, 0.14, 0.09, 0.66);
+        src.connect(bp).connect(gain).connect(dest);
+        registerVoice(dest, [src], [bp, gain], now + 0.72);
+        src.start(now, Math.random() * 0.3, 0.72);
+      }
+
+      playCelesta(midi(76), now + 0.04, 0.62, 0.11, dest);
+      playCelesta(midi(83), now + 0.1, 0.68, 0.12, dest);
+      playCelesta(midi(88), now + 0.16, 0.76, 0.12, dest);
+      playCelesta(midi(95), now + 0.22, 0.92, 0.11, dest);
+    } finally {
+      finishPannedDest(dest);
+    }
   }
 
   function playChatAlert(kind = 'dm') {
@@ -1475,6 +1816,17 @@ export function createCocoAudio() {
     notes.forEach((freq, i) => {
       playCelesta(freq, now + i * 0.085, 0.48, 0.11, alertBus);
     });
+    return true;
+  }
+
+  function playPresenceAlert(kind = 'join') {
+    if (ctx?.state !== 'running' || !alertBus) return false;
+    const now = ctx.currentTime + 0.01;
+    if (kind === 'leave') {
+      playCelesta(523.25, now, 0.32, 0.055, alertBus);
+    } else {
+      playCelesta(783.99, now, 0.36, 0.065, alertBus);
+    }
     return true;
   }
 
@@ -1531,7 +1883,7 @@ export function createCocoAudio() {
   function setMuted(nextMuted) {
     muted = Boolean(nextMuted);
     if (ctx) {
-      const targetBgm = muted ? 0.0 : 0.34 * musicVolume;
+      const targetBgm = targetMusicGain();
       bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
       bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
     }
@@ -1542,11 +1894,24 @@ export function createCocoAudio() {
   function setMusicVolume(level) {
     musicVolume = clampVolume(level, musicVolume);
     if (ctx && !muted) {
-      const targetBgm = 0.34 * musicVolume;
+      const targetBgm = targetMusicGain();
       bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
       bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
     }
     return musicVolume;
+  }
+
+  function setVoiceDucking(active) {
+    const next = Boolean(active);
+    if (voiceDucking === next) return voiceDucking;
+    voiceDucking = next;
+    if (ctx && !muted) {
+      const targetBgm = targetMusicGain();
+      const timeConstant = voiceDucking ? VOICE_DUCK_ATTACK_SEC : VOICE_DUCK_RELEASE_SEC;
+      bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, timeConstant);
+      bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, timeConstant);
+    }
+    return voiceDucking;
   }
 
   function setSfxVolume(level) {
@@ -1572,7 +1937,8 @@ export function createCocoAudio() {
   }
 
   function suspend() {
-    for (const st of Object.values(themeState)) {
+    for (let i = 0; i < themeEntries.length; i++) {
+      const st = themeEntries[i];
       st.gain = 0;
       st.targetGain = 0;
       st.pan = 0;
@@ -1582,6 +1948,8 @@ export function createCocoAudio() {
     footstepDist = 0;
     activeSpeakerName = '';
     activeThemeName = '';
+    listenerPoseValid = false;
+    npcScanElapsed = 0;
     if (
       ctx &&
       ctx.state !== 'suspended' &&
@@ -1600,16 +1968,21 @@ export function createCocoAudio() {
     stepMovement,
     playNotes,
     playBell,
+    playNpcTalkChime,
+    playAlebrijeSwoop,
     playChatAlert,
     playRingAlert,
     playHandRaiseAlert,
+    playPresenceAlert,
     playTestTone,
     setOutputDevice,
     setMuted,
     setMusicVolume,
+    setVoiceDucking,
     setSfxVolume,
     toggleMute,
     onStateChange,
+    onNpcPhrase,
     get supportsOutputDevice() {
       return supportsAudioOutputSelection(ctx);
     },
@@ -1621,6 +1994,9 @@ export function createCocoAudio() {
     },
     get muted() {
       return muted;
+    },
+    get voiceDucking() {
+      return voiceDucking;
     },
     get musicVolume() {
       return musicVolume;

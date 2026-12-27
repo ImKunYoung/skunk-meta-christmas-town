@@ -69,6 +69,8 @@ function createHarness() {
 
   let nextTimerId = 1;
   const timers = new Map();
+  let nextIntervalId = 1;
+  const intervals = new Map();
   const controller = createConnectionBannerController({
     bannerEl,
     messageEl,
@@ -84,6 +86,14 @@ function createHarness() {
     },
     unschedule: (id) => {
       timers.delete(id);
+    },
+    scheduleInterval: (fn, ms) => {
+      const id = nextIntervalId++;
+      intervals.set(id, { fn, ms });
+      return id;
+    },
+    unscheduleInterval: (id) => {
+      intervals.delete(id);
     },
   });
 
@@ -101,6 +111,14 @@ function createHarness() {
     }
   }
 
+  function tickIntervals() {
+    for (const [id, { fn }] of [...intervals.entries()]) {
+      if (intervals.has(id)) {
+        fn();
+      }
+    }
+  }
+
   return {
     docState,
     bannerEl,
@@ -113,8 +131,10 @@ function createHarness() {
     politeEl,
     assertiveEl,
     controller,
+    intervals,
     flushFrames,
     flushTimers,
+    tickIntervals,
   };
 }
 
@@ -283,4 +303,92 @@ test('degraded state shows non-blocking polite warning, clears on recovery, and 
   assert.equal(h.bannerEl.dataset.state, 'offline');
   h.flushFrames();
   assert.equal(h.assertiveEl.textContent, 'Unable to reconnect to the district.');
+});
+
+test('countdown ticks update messageEl every second without repeating screen-reader announcements', () => {
+  const h = createHarness();
+  const format = (seconds) => `Connection lost. Reconnecting in ${seconds}s (attempt 2 of 5)…`;
+
+  h.controller.show('reconnecting', format(3), {
+    showActions: true,
+    retryDisabled: false,
+    countdownSeconds: 3,
+    formatCountdown: format,
+  });
+
+  assert.equal(h.messageEl.textContent, format(3));
+  assert.equal(h.intervals.size, 1);
+  assert.equal([...h.intervals.values()][0].ms, 1_000);
+
+  h.flushFrames();
+  assert.equal(h.politeEl.textContent, format(3));
+
+  // Clear live region and verify subsequent ticks only update messageEl
+  h.politeEl.textContent = '';
+
+  h.tickIntervals();
+  h.flushFrames();
+  assert.equal(h.messageEl.textContent, format(2));
+  assert.equal(
+    h.politeEl.textContent,
+    '',
+    'countdown ticks must not re-announce to screen readers',
+  );
+
+  h.tickIntervals();
+  h.flushFrames();
+  assert.equal(h.messageEl.textContent, format(1));
+  assert.equal(h.politeEl.textContent, '');
+
+  h.tickIntervals();
+  h.flushFrames();
+  assert.equal(h.messageEl.textContent, format(0));
+  assert.equal(h.intervals.size, 0, 'countdown interval must clear once it reaches 0');
+});
+
+test('countdown interval is cleared on subsequent show, hide, and destroy', () => {
+  const h = createHarness();
+  const format = (seconds) => `Connection lost. Reconnecting in ${seconds}s…`;
+
+  // 1. Subsequent show() clears active countdown so old timer cannot overwrite new message
+  h.controller.show('reconnecting', format(4), {
+    showActions: true,
+    retryDisabled: false,
+    countdownSeconds: 4,
+    formatCountdown: format,
+  });
+  assert.equal(h.intervals.size, 1);
+
+  // Blocked degraded show() must NOT clear the active waiting countdown
+  assert.equal(h.controller.show('degraded', 'Poor connection'), false);
+  assert.equal(h.intervals.size, 1);
+
+  h.controller.show('reconnecting', 'Reconnecting (attempt 2 of 5)…', {
+    showActions: true,
+    retryDisabled: true,
+  });
+  assert.equal(h.intervals.size, 0, 'subsequent show must clear prior countdown interval');
+  assert.equal(h.messageEl.textContent, 'Reconnecting (attempt 2 of 5)…');
+
+  // 2. hide() clears active countdown
+  h.controller.show('reconnecting', format(8), {
+    showActions: true,
+    retryDisabled: false,
+    countdownSeconds: 8,
+    formatCountdown: format,
+  });
+  assert.equal(h.intervals.size, 1);
+  h.controller.hide();
+  assert.equal(h.intervals.size, 0, 'hide() must clear active countdown interval');
+
+  // 3. destroy() clears active countdown
+  h.controller.show('reconnecting', format(16), {
+    showActions: true,
+    retryDisabled: false,
+    countdownSeconds: 16,
+    formatCountdown: format,
+  });
+  assert.equal(h.intervals.size, 1);
+  h.controller.destroy();
+  assert.equal(h.intervals.size, 0, 'destroy() must clear active countdown interval');
 });

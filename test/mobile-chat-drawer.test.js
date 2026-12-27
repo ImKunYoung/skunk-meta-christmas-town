@@ -1,18 +1,25 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { syncToggleButton } from '../src/audio-check-ui.js';
+import { t } from '../src/i18n.js';
 
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
   '\n' +
-  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-nav-controls.css', import.meta.url), 'utf8');
 const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 function extractNarrowCoarse420Block(css) {
-  const match = css.match(
-    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*420px\)\s*\{([\s\S]*?)\n\}/,
-  );
-  return match ? match[1] : '';
+  return [
+    ...css.matchAll(
+      /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*420px\)\s*\{([\s\S]*?)\n\}/g,
+    ),
+  ]
+    .map((m) => m[1])
+    .join('\n');
 }
 
 test('setChatOpen syncs data-chat-open state attribute on #hud', () => {
@@ -93,17 +100,56 @@ test('setChatOpen releases joystick and closes nav-pad without stealing focus on
   );
 });
 
-test('touch mode toggle switches to localized touch.modeJoystick label when Tap Pad is active', () => {
+test('touch mode toggle keeps static localized touch.modeTapPad label in both states', () => {
   const enHud = fs.readFileSync(new URL('../src/i18n-en-hud.js', import.meta.url), 'utf8');
   const koHud = fs.readFileSync(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8');
-  assert.match(enHud, /'touch\.modeJoystick':\s*'Joystick'/);
-  assert.match(koHud, /'touch\.modeJoystick':\s*'조이스틱'/);
+  assert.match(enHud, /'touch\.modeTapPad':\s*'Tap pad'/);
+  assert.match(koHud, /'touch\.modeTapPad':\s*'탭 패드'/);
 
   const fnMatch = hudSessionJs.match(/function updateTouchModeButton\(\)\s*\{([\s\S]*?)\n {2}\}/);
   assert.ok(fnMatch, 'expected updateTouchModeButton() in src/hud-session.js');
   assert.match(
     fnMatch[1],
-    /label:\s*usingPad\s*\?\s*t\('touch\.modeJoystick'\)\s*:\s*t\('touch\.modeTapPad'\)/,
-    'expected updateTouchModeButton to toggle between touch.modeJoystick and touch.modeTapPad',
+    /label:\s*t\('touch\.modeTapPad'\)/,
+    "expected updateTouchModeButton to always pass label: t('touch.modeTapPad')",
   );
+  assert.doesNotMatch(
+    fnMatch[1],
+    /touch\.modeJoystick/,
+    'updateTouchModeButton must not swap label to touch.modeJoystick while toggling aria-pressed',
+  );
+
+  for (const locale of ['en', 'ko']) {
+    const expectedLabel = t('touch.modeTapPad', null, locale);
+    const attrs = new Map([['aria-label', 'stale']]);
+    const button = {
+      dataset: {},
+      textContent: '',
+      title: '',
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+    };
+
+    for (const usingPad of [false, true]) {
+      syncToggleButton(button, {
+        pressed: usingPad,
+        state: usingPad ? 'on' : 'off',
+        label: expectedLabel,
+        ariaLabel: null,
+      });
+
+      assert.equal(button.getAttribute('aria-pressed'), String(usingPad));
+      assert.equal(button.dataset.state, usingPad ? 'on' : 'off');
+      assert.equal(button.textContent, expectedLabel);
+      assert.equal(button.title, expectedLabel);
+      assert.equal(button.getAttribute('aria-label'), null);
+    }
+  }
 });

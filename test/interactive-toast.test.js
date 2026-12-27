@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { formatToastAnnouncement } from '../src/announcer.js';
+import { createAnnouncer, formatToastAnnouncement } from '../src/announcer.js';
+import { restoreFocusBeforeHide } from '../src/focus.js';
 import { createHudOverlayManager, isEditableTarget } from '../src/hud-controls.js';
+import { createHudToastController, MAX_INTERACTIVE_TOAST_QUEUE } from '../src/hud-toasts.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 
 const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+const toastSrc = readFileSync(new URL('../src/hud-toasts.js', import.meta.url), 'utf8');
+const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 
 function createMockElement(tagName, { id = '', className = '' } = {}) {
   const attrs = new Map();
@@ -78,6 +82,25 @@ function createMockElement(tagName, { id = '', className = '' } = {}) {
         }
       }
     },
+    prepend(...nodes) {
+      const inserted = [];
+      for (const node of nodes) {
+        if (node && typeof node === 'object') {
+          node.parentElement = el;
+          inserted.push(node);
+        } else if (node !== undefined && node !== null) {
+          inserted.push({ textContent: String(node), parentElement: el, children: [] });
+        }
+      }
+      el.children.unshift(...inserted);
+    },
+    remove() {
+      if (el.parentElement && Array.isArray(el.parentElement.children)) {
+        const idx = el.parentElement.children.indexOf(el);
+        if (idx >= 0) el.parentElement.children.splice(idx, 1);
+      }
+      el.parentElement = null;
+    },
     replaceChildren(...nodes) {
       for (const child of el.children) {
         if (child && typeof child === 'object') child.parentElement = null;
@@ -104,6 +127,18 @@ function createMockElement(tagName, { id = '', className = '' } = {}) {
       };
       return walk(el);
     },
+    querySelectorAll(selector) {
+      const targetClass = selector.startsWith('.') ? selector.slice(1) : null;
+      const results = [];
+      const walk = (node) => {
+        for (const child of node.children ?? []) {
+          if (targetClass && child.classList?.contains(targetClass)) results.push(child);
+          walk(child);
+        }
+      };
+      walk(el);
+      return results;
+    },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
@@ -126,6 +161,8 @@ test('interactive toast i18n keys exist in both EN and KO HUD bundles with Label
     'toast.regionAria',
     'toast.dismiss',
     'toast.dismissAria',
+    'toast.queueBadge',
+    'toast.queueBadgeAria',
     'toast.interactiveAnnouncement',
   ];
   for (const key of keys) {
@@ -297,11 +334,953 @@ test('handleExtraShortcutKeyDown dismisses an active interactive toast on Escape
   overlayManager.destroy();
 });
 
-test('src/hud-session.js implements persistent interactive toasts with dismiss button, ARIA region, and focus restoration', () => {
-  assert.match(hudSrc, /if \(!hasAction && hasActiveInteractiveToast\(\)\)/);
-  assert.match(hudSrc, /eventToast\.setAttribute\('role', 'region'\)/);
-  assert.match(hudSrc, /eventToast\.setAttribute\('aria-label', t\('toast\.regionAria'\)\)/);
-  assert.match(hudSrc, /dismissBtn\.className = 'event-toast-dismiss'/);
-  assert.match(hudSrc, /if \(!hasAction\) \{\s*toastTimer = setTimeout/);
-  assert.match(hudSrc, /restoreFocusBeforeHide\(eventToast,/);
+test('src/hud-toasts.js and src/hud-session.js wire split interactive/status slots, ARIA region, focus restoration, and room/session lifecycle scoping', () => {
+  assert.match(toastSrc, /interactiveToast\.setAttribute\('role', 'region'\)/);
+  assert.match(
+    toastSrc,
+    /interactiveToast\.setAttribute\('aria-label', t\('toast\.regionAria'\)\)/,
+  );
+  assert.match(toastSrc, /dismissBtn\.className = 'event-toast-dismiss'/);
+  assert.match(toastSrc, /statusTimer = setTimeoutFn\(/);
+  assert.match(toastSrc, /restoreFocusBeforeHide\(interactiveToast,/);
+  assert.match(hudSrc, /dismissToastsByScope\('room', \{ restoreFocus: false \}\)/);
+  assert.match(hudSrc, /dismissAllToasts\(\{ restoreFocus: false \}\)/);
+  assert.match(
+    hudSrc,
+    /if \(state === 'on' && mutedSpeechToastActive\) \{\s*dismissStatusToast\(\);/,
+  );
+  assert.match(mainSrc, /scope: 'session'/);
+});
+
+test('applyHandRaisedState announces once via showToast when shown and falls back to announcePolite when suppressed', () => {
+  const fnMatch = hudSrc.match(
+    /function applyHandRaisedState\(id, raised, handRaisedAt = null\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(fnMatch, 'Expected applyHandRaisedState in src/hud-session.js');
+
+  setLocale('en');
+
+  const politeEl = { textContent: '' };
+  const frames = [];
+  let cancelCalls = 0;
+  let politeCallCount = 0;
+  const rawAnnouncer = createAnnouncer({
+    politeEl,
+    scheduleFrame(fn) {
+      frames.push(fn);
+      return frames.length;
+    },
+    cancelFrame(id) {
+      cancelCalls += 1;
+      frames[id - 1] = null;
+    },
+  });
+  const announcer = {
+    ...rawAnnouncer,
+    announcePolite(message, options) {
+      politeCallCount += 1;
+      return rawAnnouncer.announcePolite(message, options);
+    },
+  };
+  const flushFrames = () => {
+    for (let i = 0; i < frames.length; i += 1) {
+      const fn = frames[i];
+      if (fn) {
+        frames[i] = null;
+        fn();
+      }
+    }
+  };
+
+  let showToastReturn = true;
+  let currentArea = 'Lantern Street';
+  let quietMode = false;
+  let toastCalls = 0;
+  let soundCalls = 0;
+  const blockedPeers = new Set();
+  const self = { id: 'self-1', name: 'Host', handRaised: false, handRaisedAt: null };
+  const others = new Map([
+    [
+      'peer-1',
+      {
+        id: 'peer-1',
+        name: 'Elena',
+        x: 1,
+        north: 2,
+        floor: 0,
+        handRaised: false,
+        handRaisedAt: null,
+      },
+    ],
+  ]);
+
+  const sandbox = {
+    self,
+    others,
+    blockedPeers,
+    get quietMode() {
+      return quietMode;
+    },
+    chatAlertsEnabled: true,
+    rosterRows: new Map(),
+    presenceCard: { open: false },
+    rosterAreasDirty: false,
+    normalizeHandRaisedAt: (raised, raisedAt) => (raised ? (raisedAt ?? 1000) : null),
+    world: { setLocalHandRaised() {}, setHandRaised() {} },
+    updateRaiseHandUI() {},
+    updatePresenceHandBadge() {},
+    updateRosterRowVoice() {},
+    syncRosterGroups() {},
+    syncOpenVisitorCard() {},
+    districtOf: () => currentArea,
+    localizeRegion: (raw) => ({ location: raw }),
+    locateVisitor() {},
+    t,
+    announcer,
+    cocoAudio: {
+      playHandRaiseAlert() {
+        soundCalls += 1;
+      },
+    },
+    showToast(title, detail, opts = {}) {
+      toastCalls += 1;
+      if (!showToastReturn) return false;
+      const hasAction = Boolean(opts.actionLabel && typeof opts.onAction === 'function');
+      if (opts.announce !== false) {
+        announcer.announcePolite(
+          formatToastAnnouncement({
+            title,
+            detail,
+            actionLabel: hasAction ? opts.actionLabel : null,
+            actionAriaLabel: hasAction ? opts.actionAriaLabel : null,
+            dismissLabel: hasAction ? t('toast.dismiss') : null,
+            t,
+          }),
+        );
+      }
+      return true;
+    },
+  };
+
+  const applyHandRaisedState = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+  // 1. When showToast succeeds, only the single interactive toast announcement is scheduled.
+  applyHandRaisedState('peer-1', true, 1234);
+  assert.equal(toastCalls, 1);
+  assert.equal(politeCallCount, 1, 'must not call announcePolite twice when showToast succeeds');
+  assert.equal(cancelCalls, 0, 'must not cancel the pending toast announcement frame');
+  assert.equal(soundCalls, 1);
+  flushFrames();
+  assert.equal(
+    politeEl.textContent,
+    'Elena raised their hand — In Lantern Street. Locate Elena or Dismiss.',
+  );
+
+  // Reset peer hand state for fallback tests.
+  applyHandRaisedState('peer-1', false, null);
+
+  // 2. When showToast returns false with an area, fall back to handRaise.announceWithArea.
+  showToastReturn = false;
+  politeCallCount = 0;
+  cancelCalls = 0;
+  applyHandRaisedState('peer-1', true, 2345);
+  assert.equal(politeCallCount, 1);
+  assert.equal(cancelCalls, 0);
+  flushFrames();
+  assert.equal(politeEl.textContent, 'Elena raised their hand in Lantern Street');
+
+  // 3. When showToast returns false without an area, fall back to handRaise.announce.
+  applyHandRaisedState('peer-1', false, null);
+  currentArea = '';
+  politeCallCount = 0;
+  applyHandRaisedState('peer-1', true, 3456);
+  assert.equal(politeCallCount, 1);
+  flushFrames();
+  assert.equal(politeEl.textContent, 'Elena raised their hand');
+
+  // 4. Quiet mode and blocked peers still suppress both toast and polite announcement.
+  applyHandRaisedState('peer-1', false, null);
+  showToastReturn = true;
+  quietMode = true;
+  toastCalls = 0;
+  politeCallCount = 0;
+  applyHandRaisedState('peer-1', true, 4567);
+  assert.equal(toastCalls, 0);
+  assert.equal(politeCallCount, 0);
+
+  applyHandRaisedState('peer-1', false, null);
+  quietMode = false;
+  blockedPeers.add('peer-1');
+  applyHandRaisedState('peer-1', true, 5678);
+  assert.equal(toastCalls, 0);
+  assert.equal(politeCallCount, 0);
+
+  // 5. Self hand-raise announcement remains unchanged.
+  applyHandRaisedState('self-1', true, 6789);
+  assert.equal(politeCallCount, 1);
+  flushFrames();
+  assert.equal(politeEl.textContent, t('emote.handRaisedAnnounce'));
+
+  rawAnnouncer.destroy();
+});
+
+function createToastControllerHarness({ maxQueueSize = MAX_INTERACTIVE_TOAST_QUEUE } = {}) {
+  const statusToast = createMockElement('div', {
+    id: 'event-toast',
+    className: 'event-toast plaque',
+  });
+  statusToast.hidden = true;
+  const interactiveToast = createMockElement('div', {
+    id: 'interactive-toast',
+    className: 'event-toast event-toast-interactive plaque',
+  });
+  interactiveToast.hidden = true;
+  const worldCanvas = createMockElement('canvas', { id: 'world' });
+  const inviteBtn = createMockElement('button', { id: 'invite-btn' });
+
+  const doc = {
+    body: { tagName: 'BODY' },
+    documentElement: { tagName: 'HTML' },
+    activeElement: worldCanvas,
+    createElement(tag) {
+      const el = createMockElement(tag);
+      el.focus = () => {
+        doc.activeElement = el;
+      };
+      return el;
+    },
+    contains(node) {
+      return [statusToast, interactiveToast, worldCanvas, inviteBtn].some((root) =>
+        root.contains(node),
+      );
+    },
+  };
+  worldCanvas.focus = () => {
+    doc.activeElement = worldCanvas;
+  };
+  inviteBtn.focus = () => {
+    doc.activeElement = inviteBtn;
+  };
+
+  const announcements = [];
+  const timers = new Map();
+  let nextTimerId = 1;
+  let statusClearedCalls = 0;
+
+  const controller = createHudToastController({
+    statusToast,
+    interactiveToast,
+    doc,
+    announcer: {
+      announcePolite(message) {
+        announcements.push(message);
+      },
+    },
+    t,
+    buildLangNodes: (segments) => segments,
+    segmentText: (text) => [String(text ?? '')],
+    createVoiceIcon: (iconId, className) => createMockElement('svg', { id: iconId, className }),
+    restoreFocusBeforeHide,
+    isTrackableToastReturnFocus: (el) =>
+      Boolean(
+        el &&
+          el !== doc.body &&
+          el !== doc.documentElement &&
+          el !== interactiveToast &&
+          !interactiveToast.contains(el) &&
+          el !== statusToast &&
+          !statusToast.contains(el),
+      ),
+    focusWorld: () => worldCanvas.focus(),
+    maxQueueSize,
+    setTimeoutFn: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeoutFn: (id) => {
+      timers.delete(id);
+    },
+    onStatusCleared: () => {
+      statusClearedCalls += 1;
+    },
+  });
+
+  function readText(el) {
+    const parts = [];
+    const walk = (node) => {
+      if (node.textContent) parts.push(node.textContent);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(el);
+    return parts.join('');
+  }
+
+  function flushTimers() {
+    const entries = [...timers.entries()];
+    timers.clear();
+    for (const [, entry] of entries) {
+      entry.fn();
+    }
+  }
+
+  return {
+    controller,
+    statusToast,
+    interactiveToast,
+    worldCanvas,
+    inviteBtn,
+    doc,
+    announcements,
+    timers,
+    readText,
+    flushTimers,
+    getStatusClearedCalls: () => statusClearedCalls,
+  };
+}
+
+test('non-interactive status toasts render in status slot while interactive alert remains open and auto-dismiss independently', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+
+  // Open an interactive alert (e.g., hand raise)
+  fx.controller.showToast('Mateo raised their hand', 'In Lantern Street', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Mateo',
+    onAction: () => {},
+    key: 'hand-raise:mateo',
+    scope: 'room',
+  });
+  assert.equal(fx.controller.hasActiveInteractive(), true);
+  assert.equal(fx.interactiveToast.hidden, false);
+  assert.equal(fx.statusToast.hidden, true);
+
+  // Trigger a non-interactive confirmation (e.g., invite copied)
+  const shown = fx.controller.showToast('Invite link copied', 'Share it to meet here.');
+  assert.equal(shown, true);
+  assert.equal(fx.statusToast.hidden, false);
+  assert.match(fx.readText(fx.statusToast), /Invite link copied/);
+  // Interactive alert stays visible and untouched
+  assert.equal(fx.interactiveToast.hidden, false);
+  assert.match(fx.readText(fx.interactiveToast), /Mateo raised their hand/);
+
+  // Auto-dismissing status toast clears only status slot
+  fx.flushTimers();
+  assert.equal(fx.statusToast.hidden, true);
+  assert.equal(fx.interactiveToast.hidden, false);
+  assert.equal(fx.controller.hasActiveInteractive(), true);
+
+  // Explicit dismissStatus (e.g. showMic clearing muted-speech warning) clears only status slot
+  fx.controller.showToast('You are muted', 'Press V to speak');
+  assert.equal(fx.statusToast.hidden, false);
+  fx.controller.dismissStatus();
+  assert.equal(fx.statusToast.hidden, true);
+  assert.equal(fx.interactiveToast.hidden, false);
+});
+
+test('interactive alerts queue in FIFO order with count badge, deduplicate by key, and promote on dismissal without broken focus', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+  const actions = [];
+
+  fx.inviteBtn.focus();
+  fx.controller.showToast('Elena raised their hand', 'In Lantern Street', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Elena',
+    onAction: () => actions.push('elena'),
+    key: 'hand-raise:elena',
+  });
+  assert.equal(fx.controller.getQueueLength(), 0);
+  assert.equal(fx.interactiveToast.querySelector('.event-toast-queue-badge'), null);
+
+  // Second alert queues behind first and displays +1 badge
+  fx.controller.showToast('Sol rang you', 'Near Plaza', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Sol',
+    onAction: () => actions.push('sol-1'),
+    key: 'ring:sol',
+  });
+  assert.equal(fx.controller.getQueueLength(), 1);
+  assert.match(fx.readText(fx.interactiveToast), /Elena raised their hand/);
+  const badge = fx.interactiveToast.querySelector('.event-toast-queue-badge');
+  assert.ok(badge, 'expected queue badge when another alert is waiting');
+  assert.equal(badge.querySelector('.event-toast-queue-count')?.textContent, '+1 more');
+
+  // Repeated ring from same visitor updates queued entry in place without growing queue
+  fx.controller.showToast('Sol rang you', 'Near Harbor', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Sol',
+    onAction: () => actions.push('sol-2'),
+    key: 'ring:sol',
+  });
+  assert.equal(fx.controller.getQueueLength(), 1);
+
+  // Focus dismiss button inside first alert and dismiss -> promotes Sol and moves focus cleanly
+  const firstDismiss = fx.interactiveToast.querySelector('.event-toast-dismiss');
+  firstDismiss.focus();
+  fx.controller.dismissToast();
+
+  assert.equal(fx.controller.getQueueLength(), 0);
+  assert.match(fx.readText(fx.interactiveToast), /Sol rang you/);
+  assert.match(fx.readText(fx.interactiveToast), /Near Harbor/);
+  assert.equal(fx.interactiveToast.querySelector('.event-toast-queue-badge'), null);
+  assert.equal(
+    fx.doc.activeElement,
+    fx.interactiveToast.querySelector('.event-toast-action'),
+    'focus must move to promoted alert action button instead of dropping to body',
+  );
+
+  // Dismissing the final alert restores focus to inviteBtn
+  fx.controller.dismissToast();
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.doc.activeElement, fx.inviteBtn);
+});
+
+test('interactive queue caps length and drops oldest unshown room alert before session alerts', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness({ maxQueueSize: 2 });
+
+  // Active alert
+  fx.controller.showToast('Active alert', '', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'active',
+    scope: 'room',
+  });
+  // Fill queue with 1 session alert + 1 room alert
+  fx.controller.showToast('New headset', 'AirPods', {
+    actionLabel: 'Switch',
+    onAction: () => {},
+    key: 'device:airpods',
+    scope: 'session',
+  });
+  fx.controller.showToast('Room ring 1', '', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'ring:1',
+    scope: 'room',
+  });
+  assert.equal(fx.controller.getQueueLength(), 2);
+
+  // Overflow with another room alert -> drops oldest unshown room alert (ring:1), keeps session alert
+  fx.controller.showToast('Room ring 2', '', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'ring:2',
+    scope: 'room',
+  });
+  assert.equal(fx.controller.getQueueLength(), 2);
+
+  fx.controller.dismissToast();
+  assert.match(fx.readText(fx.interactiveToast), /New headset/);
+  fx.controller.dismissToast();
+  assert.match(fx.readText(fx.interactiveToast), /Room ring 2/);
+  fx.controller.dismissToast();
+  assert.equal(fx.interactiveToast.hidden, true);
+});
+
+test('dismissByScope clears room alerts on room switch while keeping session alerts intact, and dismissAll clears every scope', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+
+  // Room-scoped active alert, queued session alert, queued room alert, and room status toast
+  fx.controller.showToast('Mateo rang you', 'Old Room', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'ring:mateo',
+    scope: 'room',
+  });
+  fx.controller.showToast('New audio device', 'Headset connected', {
+    actionLabel: 'Switch',
+    onAction: () => {},
+    key: 'audio-device:headset',
+    scope: 'session',
+  });
+  fx.controller.showToast('Elena raised their hand', 'Old Room', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'hand-raise:elena',
+    scope: 'room',
+  });
+  fx.controller.showToast('Old room status', 'Room feedback', { scope: 'room' });
+
+  // Simulate room switch -> dismissByScope('room', { restoreFocus: false })
+  fx.controller.dismissByScope('room', { restoreFocus: false });
+
+  assert.equal(fx.statusToast.hidden, true);
+  assert.equal(fx.interactiveToast.hidden, false);
+  assert.match(fx.readText(fx.interactiveToast), /New audio device/);
+  assert.equal(fx.controller.getQueueLength(), 0);
+
+  // New room status toast works immediately alongside surviving session alert
+  fx.controller.showToast('Joined Room 2', 'Voice stayed active.');
+  assert.equal(fx.statusToast.hidden, false);
+  assert.match(fx.readText(fx.statusToast), /Joined Room 2/);
+  assert.match(fx.readText(fx.interactiveToast), /New audio device/);
+
+  // Simulate returnToLanding -> dismissAll clears everything including session-scoped alert
+  fx.controller.dismissAll({ restoreFocus: false });
+  assert.equal(fx.statusToast.hidden, true);
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.hasActiveInteractive(), false);
+  assert.equal(fx.controller.getQueueLength(), 0);
+});
+
+test('refreshInteractiveLocale updates dismiss button and queue badge labels across EN and KO', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+  fx.controller.showToast('Alert 1', '', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'a1',
+  });
+  fx.controller.showToast('Alert 2', '', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'a2',
+  });
+
+  setLocale('ko');
+  fx.controller.refreshInteractiveLocale();
+  assert.equal(fx.interactiveToast.getAttribute('aria-label'), t('toast.regionAria'));
+  assert.equal(
+    fx.interactiveToast.querySelector('.event-toast-dismiss')?.textContent,
+    t('toast.dismiss'),
+  );
+  assert.equal(
+    fx.interactiveToast.querySelector('.event-toast-queue-badge')?.getAttribute('title'),
+    t('toast.queueBadgeAria', { count: 1 }),
+  );
+  setLocale('en');
+});
+
+test('formatToastAnnouncement joins multiple actionLabels cleanly before dismiss in EN and KO', () => {
+  setLocale('en');
+  assert.equal(
+    formatToastAnnouncement({
+      title: 'Sol rang you',
+      detail: 'From Lantern Street',
+      actionLabels: ['Jump to Sol', 'Locate Sol'],
+      dismissLabel: t('toast.dismiss'),
+      t,
+    }),
+    'Sol rang you — From Lantern Street. Jump to Sol, Locate Sol or Dismiss.',
+  );
+  assert.equal(
+    formatToastAnnouncement({
+      title: 'Sol rang you',
+      detail: 'From Lantern Street',
+      actionLabels: ['Locate Sol'],
+      dismissLabel: t('toast.dismiss'),
+      t,
+    }),
+    'Sol rang you — From Lantern Street. Locate Sol or Dismiss.',
+  );
+
+  setLocale('ko');
+  assert.equal(
+    formatToastAnnouncement({
+      title: 'Sol님이 호출했습니다',
+      detail: '등불 거리에서 호출',
+      actionLabels: ['이동, Sol', 'Sol 위치 찾기'],
+      dismissLabel: t('toast.dismiss'),
+      t,
+    }),
+    'Sol님이 호출했습니다 — 등불 거리에서 호출. 이동, Sol, Sol 위치 찾기 또는 닫기.',
+  );
+  setLocale('en');
+});
+
+test('createHudToastController renders multiple action buttons with primary/secondary styling, announces all actions, and preserves focus on in-place updates', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+  const invoked = [];
+
+  fx.controller.showToast('Sol rang you', 'From Lantern Street', {
+    iconId: 'icon-bell',
+    actions: [
+      {
+        label: 'Jump to',
+        ariaLabel: 'Jump to Sol',
+        onAction: () => invoked.push('jump'),
+      },
+      {
+        label: 'Locate',
+        ariaLabel: 'Locate Sol',
+        onAction: () => invoked.push('locate'),
+        secondary: true,
+      },
+    ],
+    key: 'ring:sol',
+    scope: 'room',
+  });
+
+  const actionBtns = fx.interactiveToast.querySelectorAll('.event-toast-action');
+  assert.equal(actionBtns.length, 2);
+  assert.equal(actionBtns[0].textContent, 'Jump to');
+  assert.equal(actionBtns[0].getAttribute('aria-label'), 'Jump to Sol');
+  assert.equal(actionBtns[0].classList.contains('event-toast-action-secondary'), false);
+  assert.equal(actionBtns[1].textContent, 'Locate');
+  assert.equal(actionBtns[1].getAttribute('aria-label'), 'Locate Sol');
+  assert.equal(actionBtns[1].classList.contains('event-toast-action-secondary'), true);
+  assert.equal(
+    fx.announcements.at(-1),
+    'Sol rang you — From Lantern Street. Jump to Sol, Locate Sol or Dismiss.',
+  );
+
+  // Focus secondary button, update active toast in place -> keeps focus on secondary button
+  actionBtns[1].focus();
+  fx.controller.showToast('Sol rang you', 'From Harbor', {
+    iconId: 'icon-bell',
+    actions: [
+      {
+        label: 'Jump to',
+        ariaLabel: 'Jump to Sol',
+        onAction: () => invoked.push('jump-2'),
+      },
+      {
+        label: 'Locate',
+        ariaLabel: 'Locate Sol',
+        onAction: () => invoked.push('locate-2'),
+        secondary: true,
+      },
+    ],
+    key: 'ring:sol',
+    scope: 'room',
+  });
+  const updatedBtns = fx.interactiveToast.querySelectorAll('.event-toast-action');
+  assert.equal(fx.doc.activeElement, updatedBtns[1]);
+
+  // Clicking secondary button dismisses toast and runs its callback
+  updatedBtns[1].dispatch('click');
+  assert.deepEqual(invoked, ['locate-2']);
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.doc.activeElement, fx.worldCanvas);
+
+  // Re-show and click primary button -> dismisses toast and runs primary callback
+  fx.controller.showToast('Sol rang you', 'From Plaza', {
+    actions: [
+      {
+        label: 'Jump to',
+        ariaLabel: 'Jump to Sol',
+        onAction: () => invoked.push('jump-3'),
+      },
+      {
+        label: 'Locate',
+        ariaLabel: 'Locate Sol',
+        onAction: () => invoked.push('locate-3'),
+        secondary: true,
+      },
+    ],
+    key: 'ring:sol',
+    scope: 'room',
+  });
+  fx.interactiveToast.querySelectorAll('.event-toast-action')[0].dispatch('click');
+  assert.deepEqual(invoked, ['locate-2', 'jump-3']);
+  assert.equal(fx.interactiveToast.hidden, true);
+});
+
+test('setInteractivePaused hides active alert without promoting or restoring focus, queues silently with room-over-session eviction, and resumes valid alerts on unpause', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness({ maxQueueSize: 2 });
+
+  fx.inviteBtn.focus();
+  fx.controller.showToast('Elena raised their hand', 'In Lantern Street', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Elena',
+    onAction: () => {},
+    key: 'hand-raise:elena',
+    scope: 'room',
+  });
+  fx.controller.showToast('Sol rang you', 'Near Plaza', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Sol',
+    onAction: () => {},
+    key: 'ring:sol',
+    scope: 'room',
+  });
+  fx.controller.showToast('New headset', 'AirPods', {
+    actionLabel: 'Switch',
+    actionAriaLabel: 'Switch to AirPods',
+    onAction: () => {},
+    key: 'audio-device:airpods',
+    scope: 'session',
+  });
+  assert.equal(fx.controller.hasActiveInteractive(), true);
+  assert.equal(fx.controller.getQueueLength(), 2);
+
+  // Move focus into the toast before pausing (simulating Photo Mode managing focus separately).
+  const actionBtn = fx.interactiveToast.querySelector('.event-toast-action');
+  actionBtn.focus();
+  const announcementsBeforePause = fx.announcements.length;
+
+  // Enter Photo Mode -> pause interactive toasts without restoring focus or promoting queued items.
+  fx.controller.setInteractivePaused(true, { restoreFocus: false });
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.hasActiveInteractive(), false);
+  assert.equal(fx.controller.getQueueLength(), 2);
+  assert.equal(fx.announcements.length, announcementsBeforePause);
+  assert.notEqual(
+    fx.doc.activeElement,
+    fx.inviteBtn,
+    'pausing with restoreFocus: false must not restore focus',
+  );
+
+  // Status toasts (#event-toast) still render and announce while interactive toasts are paused.
+  fx.controller.showToast('Photo Mode', 'Press Space to capture.');
+  assert.equal(fx.statusToast.hidden, false);
+  assert.match(fx.readText(fx.statusToast), /Photo Mode/);
+
+  // Incoming interactive toast while paused stays hidden, silent, and evicts oldest room alert before session alert.
+  const announcementsAfterStatus = fx.announcements.length;
+  const shown = fx.controller.showToast('Mateo raised their hand', 'In Harbor', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Mateo',
+    onAction: () => {},
+    key: 'hand-raise:mateo',
+    scope: 'room',
+  });
+  assert.equal(shown, true);
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.hasActiveInteractive(), false);
+  assert.equal(fx.controller.getQueueLength(), 2);
+  assert.equal(
+    fx.announcements.length,
+    announcementsAfterStatus,
+    'incoming interactive alerts must not announce while paused',
+  );
+
+  // Prune the paused active alert (Elena lowered hand) and the newly queued alert (Mateo lowered hand).
+  assert.equal(fx.controller.dismissByKey('hand-raise:elena'), true);
+  assert.equal(fx.controller.dismissByKey('hand-raise:mateo'), true);
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.getQueueLength(), 1);
+  assert.equal(fx.announcements.length, announcementsAfterStatus);
+
+  // Exit Photo Mode -> resumes and announces the surviving session alert (AirPods).
+  fx.controller.setInteractivePaused(false);
+  assert.equal(fx.interactiveToast.hidden, false);
+  assert.equal(fx.controller.hasActiveInteractive(), true);
+  assert.equal(fx.controller.getQueueLength(), 0);
+  assert.match(fx.readText(fx.interactiveToast), /New headset/);
+  assert.equal(fx.announcements.length, announcementsAfterStatus + 1);
+  assert.match(fx.announcements.at(-1), /New headset/);
+});
+
+test('dismissByKey removes active and queued alerts outside Photo Mode with safe focus handling and updates queue badge', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+
+  fx.inviteBtn.focus();
+  fx.controller.showToast('Elena raised their hand', 'In Lantern Street', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Elena',
+    onAction: () => {},
+    key: 'hand-raise:elena',
+  });
+  fx.controller.showToast('Sol rang you', 'Near Plaza', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Sol',
+    onAction: () => {},
+    key: 'ring:sol',
+  });
+  fx.controller.showToast('Mateo raised their hand', 'In Harbor', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Mateo',
+    onAction: () => {},
+    key: 'hand-raise:mateo',
+  });
+  assert.equal(fx.controller.getQueueLength(), 2);
+  assert.equal(
+    fx.interactiveToast.querySelector('.event-toast-queue-count')?.textContent,
+    '+2 more',
+  );
+
+  // Dismissing a queued alert removes it and updates the queue badge without touching active alert.
+  assert.equal(fx.controller.dismissByKey('ring:sol'), true);
+  assert.equal(fx.controller.dismissByKey('ring:unknown'), false);
+  assert.equal(fx.controller.getQueueLength(), 1);
+  assert.match(fx.readText(fx.interactiveToast), /Elena raised their hand/);
+  assert.equal(
+    fx.interactiveToast.querySelector('.event-toast-queue-count')?.textContent,
+    '+1 more',
+  );
+
+  // Focus inside active alert and dismiss it by key -> promotes Mateo and moves focus safely.
+  fx.interactiveToast.querySelector('.event-toast-dismiss').focus();
+  assert.equal(fx.controller.dismissByKey('hand-raise:elena'), true);
+  assert.equal(fx.controller.getQueueLength(), 0);
+  assert.match(fx.readText(fx.interactiveToast), /Mateo raised their hand/);
+  assert.equal(fx.interactiveToast.querySelector('.event-toast-queue-badge'), null);
+  assert.equal(fx.doc.activeElement, fx.interactiveToast.querySelector('.event-toast-action'));
+
+  // Dismissing the final active alert by key hides the toast and restores focus cleanly.
+  assert.equal(fx.controller.dismissByKey('hand-raise:mateo'), true);
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.hasActiveInteractive(), false);
+  assert.equal(fx.doc.activeElement, fx.inviteBtn);
+});
+
+test('clearInteractiveQueue clears queued alerts while preserving status toast and optionally clears active alert', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+
+  fx.controller.showToast('Saved', 'Photo saved.');
+  fx.controller.showToast('Alert 1', '', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'a1',
+  });
+  fx.controller.showToast('Alert 2', '', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'a2',
+  });
+  assert.equal(fx.controller.getQueueLength(), 1);
+
+  fx.controller.clearInteractiveQueue();
+  assert.equal(fx.controller.getQueueLength(), 0);
+  assert.equal(fx.interactiveToast.hidden, false);
+  assert.equal(fx.interactiveToast.querySelector('.event-toast-queue-badge'), null);
+  assert.equal(fx.statusToast.hidden, false);
+
+  fx.controller.clearInteractiveQueue({ includeActive: true });
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.hasActiveInteractive(), false);
+  assert.equal(fx.statusToast.hidden, false);
+});
+
+test('photo-mode.css hides #interactive-toast during Photo Mode while keeping #event-toast and #connection-banner visible', () => {
+  const photoCss = readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
+  const hideRuleMatch = photoCss.match(/([^{}]+)\{\s*\/\*[\s\S]*?display:\s*none\s*!important;/);
+  assert.ok(
+    hideRuleMatch,
+    'Expected Photo Mode display: none !important rule in src/photo-mode.css',
+  );
+  const selectors = hideRuleMatch[1];
+  assert.match(selectors, /body\.photo-mode\s+#interactive-toast\b/);
+  assert.match(selectors, /:not\(#event-toast\):not\(#connection-banner\)/);
+});
+
+test('applyHandRaisedState and handleIncomingRing suppress chimes in photoMode and dismiss hand-raise alert when lowered', () => {
+  const handFnMatch = hudSrc.match(
+    /function applyHandRaisedState\(id, raised, handRaisedAt = null\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  const ringFnMatch = hudSrc.match(/function handleIncomingRing\(packet\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(handFnMatch, 'Expected applyHandRaisedState in src/hud-session.js');
+  assert.ok(ringFnMatch, 'Expected handleIncomingRing in src/hud-session.js');
+
+  setLocale('en');
+  let photoMode = true;
+  let handSoundCalls = 0;
+  let ringSoundCalls = 0;
+  let ringToastCalls = 0;
+  const dismissedKeys = [];
+  const others = new Map([
+    [
+      'peer-1',
+      {
+        id: 'peer-1',
+        name: 'Elena',
+        x: 1,
+        north: 2,
+        floor: 0,
+        handRaised: false,
+        handRaisedAt: null,
+      },
+    ],
+  ]);
+
+  const sandbox = {
+    self: { id: 'self-1', name: 'Host' },
+    others,
+    blockedPeers: new Set(),
+    quietMode: false,
+    get photoMode() {
+      return photoMode;
+    },
+    chatAlertsEnabled: true,
+    rosterRows: new Map(),
+    presenceCard: { open: false },
+    rosterAreasDirty: false,
+    document: { hidden: false },
+    normalizeHandRaisedAt: (raised, raisedAt) => (raised ? (raisedAt ?? 1000) : null),
+    world: { setLocalHandRaised() {}, setHandRaised() {} },
+    updateRaiseHandUI() {},
+    updatePresenceHandBadge() {},
+    updateRosterRowVoice() {},
+    syncRosterGroups() {},
+    syncOpenVisitorCard() {},
+    districtOf: () => 'Lantern Street',
+    localizeRegion: (raw) => ({ location: raw }),
+    locateVisitor() {},
+    t,
+    announcer: { announcePolite() {} },
+    cocoAudio: {
+      playHandRaiseAlert() {
+        handSoundCalls += 1;
+      },
+      playRingAlert() {
+        ringSoundCalls += 1;
+      },
+    },
+    showToast: () => true,
+    showRingToast: () => {
+      ringToastCalls += 1;
+    },
+    dismissToastByKey: (key) => {
+      dismissedKeys.push(key);
+      return true;
+    },
+  };
+
+  const applyHandRaisedState = vm.runInNewContext(`(${handFnMatch[0]})`, sandbox);
+  const handleIncomingRing = vm.runInNewContext(`(${ringFnMatch[0]})`, sandbox);
+
+  // During Photo Mode: chimes are suppressed for both hand-raise and ring.
+  applyHandRaisedState('peer-1', true, 1000);
+  handleIncomingRing({ fromId: 'peer-1', fromName: 'Elena' });
+  assert.equal(handSoundCalls, 0, 'hand-raise chime must be suppressed in Photo Mode');
+  assert.equal(ringSoundCalls, 0, 'ring chime must be suppressed in Photo Mode');
+  assert.equal(ringToastCalls, 1);
+
+  // Lowering hand calls dismissToastByKey('hand-raise:peer-1').
+  applyHandRaisedState('peer-1', false, null);
+  assert.deepEqual(dismissedKeys, ['hand-raise:peer-1']);
+
+  // Outside Photo Mode: chimes play normally.
+  photoMode = false;
+  applyHandRaisedState('peer-1', true, 2000);
+  handleIncomingRing({ fromId: 'peer-1', fromName: 'Elena' });
+  assert.equal(handSoundCalls, 1);
+  assert.equal(ringSoundCalls, 1);
+});
+
+test('hud-session wires Photo Mode toast pause, peer block/leave key dismissal, and arrive() room-ID change cleanup', () => {
+  // Photo Mode pauses/resumes interactive toasts instead of dismissing once.
+  assert.match(hudSrc, /setInteractiveToastsPaused\(true, \{ restoreFocus: false \}\)/);
+  assert.match(hudSrc, /if \(!photoMode\) \{\s*setInteractiveToastsPaused\(false\);\s*\}/);
+
+  // setPeerBlocked and leave handler dismiss both hand-raise:<id> and ring:<id>.
+  const blockFn = hudSrc.match(/function setPeerBlocked\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(blockFn, 'Expected setPeerBlocked in src/hud-session.js');
+  assert.match(blockFn[0], /dismissToastByKey\(`hand-raise:\$\{id\}`\)/);
+  assert.match(blockFn[0], /dismissToastByKey\(`ring:\$\{id\}`\)/);
+
+  const leaveCase = hudSrc.match(/case 'leave':\s*\{[\s\S]*?break;\s*\}/);
+  assert.ok(leaveCase, 'Expected leave packet handler in src/hud-session.js');
+  assert.match(leaveCase[0], /dismissToastByKey\(`hand-raise:\$\{packet\.id\}`\)/);
+  assert.match(leaveCase[0], /dismissToastByKey\(`ring:\$\{packet\.id\}`\)/);
+
+  // arrive() captures previousRoomId before setActiveRoomId and clears room-scoped toasts on room-ID change even when isRoomSwitch is false.
+  const arriveFn = hudSrc.match(/function arrive\(packet, options = false\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(arriveFn, 'Expected arrive() in src/hud-session.js');
+  assert.match(
+    arriveFn[0],
+    /const previousRoomId = getActiveRoomId\(\);[\s\S]*?const roomChanged = Boolean\(\s*previousRoomId && assignedRoomId && previousRoomId !== assignedRoomId,\s*\);[\s\S]*?setActiveRoomId\(assignedRoomId\);/,
+  );
+  assert.match(
+    arriveFn[0],
+    /if \(isRoomSwitch \|\| roomChanged\) \{\s*dismissToastsByScope\('room', \{ restoreFocus: false \}\);\s*\}/,
+  );
 });

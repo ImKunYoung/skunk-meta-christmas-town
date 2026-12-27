@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import { syncToggleButton } from '../src/audio-check-ui.js';
 import { getFocusableWithin } from '../src/focus.js';
 import {
   createHudOverlayManager,
   createPhotoModeController,
+  createPresenceAlertQueue,
   createShortcutDispatcher,
   createSoloBannerController,
   isEditableTarget,
   releaseHudFocusOnClick,
+  syncLazyOverlayTriggers,
   syncNavZoomButtons,
-  syncToggleButton,
 } from '../src/hud-controls.js';
 import { t } from '../src/i18n.js';
 import { createPhotoCountdown } from '../src/photo.js';
@@ -19,6 +21,7 @@ import { createPhotoCountdown } from '../src/photo.js';
 function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
   const listeners = new Map();
   const children = new Set();
+  const attributes = new Map();
   const el = {
     tagName: tagName.toUpperCase(),
     id,
@@ -26,6 +29,15 @@ function createMockElement(tagName = 'div', { id = '', interactive = false } = {
     hidden: false,
     focusCalls: 0,
     parent: null,
+    setAttribute(name, value) {
+      attributes.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attributes.has(name) ? attributes.get(name) : null;
+    },
+    removeAttribute(name) {
+      attributes.delete(name);
+    },
     addChild(child) {
       child.parent = el;
       children.add(child);
@@ -54,8 +66,8 @@ function createMockElement(tagName = 'div', { id = '', interactive = false } = {
     removeEventListener(type, fn) {
       listeners.get(type)?.delete(fn);
     },
-    dispatchEvent(type) {
-      for (const fn of listeners.get(type) ?? []) fn({ type, target: el });
+    dispatchEvent(type, extra = {}) {
+      for (const fn of listeners.get(type) ?? []) fn({ type, target: el, ...extra });
     },
   };
   return el;
@@ -1588,12 +1600,15 @@ test('top-bar Invite pill and solo-room empty-state markup IDs are present in in
     readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
     readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 
-  assert.match(html, /<details id="presence-menu" class="plaque presence-card">/);
+  assert.match(
+    html,
+    /<details id="hud-room-switcher" class="plaque hud-room-switcher presence-card">/,
+  );
   assert.match(
     html,
     /<button id="hud-invite-btn"[^>]*data-i18n-aria-label="hud\.inviteAria"[^>]*>[\s\S]*?<use href="#icon-link"\/>[\s\S]*?<span id="hud-invite-label" data-i18n="hud\.invite">Invite<\/span>/,
   );
-  assert.match(html, /<button id="invite-copy"[^>]*data-i18n-aria-label="hud\.copyInviteAria"/);
+  assert.doesNotMatch(html, /<button[^>]*id="invite-copy"/);
   assert.match(
     html,
     /<div id="roster-solo-empty" class="roster-solo-empty" hidden>[\s\S]*?id="roster-solo-invite"[\s\S]*?id="roster-solo-map"/,
@@ -2240,6 +2255,117 @@ test('chat-alert-toggle uses syncToggleButton with a stable localized aria-label
   }
 });
 
+test('updateRaiseHandUI routes #raise-hand-btn and #photo-raise-hand through syncToggleButton with static EN and KO names', () => {
+  const html =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const raiseBtnMatch = html.match(/<button\b[^>]*id="raise-hand-btn"[^>]*>/);
+  assert.ok(raiseBtnMatch, 'Expected #raise-hand-btn in HUD markup');
+  assert.match(raiseBtnMatch[0], /\baria-label="Raise hand 5"/);
+  assert.match(raiseBtnMatch[0], /\bdata-i18n-aria-label="emote\.raiseHandAria"/);
+
+  const photoRaiseBtnMatch = html.match(/<button\b[^>]*id="photo-raise-hand"[^>]*>/);
+  assert.ok(photoRaiseBtnMatch, 'Expected #photo-raise-hand in HUD markup');
+  assert.match(photoRaiseBtnMatch[0], /\baria-label="Raise hand 5"/);
+  assert.match(photoRaiseBtnMatch[0], /\bdata-i18n-aria-label="emote\.raiseHandAria"/);
+
+  const fnMatch = hudSrc.match(/function updateRaiseHandUI\(\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(fnMatch, 'Expected updateRaiseHandUI in src/hud-session.js');
+  const body = fnMatch[1];
+
+  assert.match(body, /const aria = t\('emote\.raiseHandAria'\);/);
+  assert.match(body, /syncToggleButton\(\s*raiseHandBtn,/);
+  assert.match(body, /label:\s*t\('emote\.raiseHand'\)/);
+  assert.match(body, /syncToggleButton\(\s*photoRaiseHand,/);
+  assert.doesNotMatch(
+    body,
+    /emote\.lowerHand|emote\.lowerHandAria/,
+    'updateRaiseHandUI must not flip labels or aria-label to lowerHand strings while toggling aria-pressed',
+  );
+  assert.doesNotMatch(
+    body,
+    /photoRaiseHand\.setAttribute/,
+    'photoRaiseHand must be updated via syncToggleButton instead of raw setAttribute calls',
+  );
+
+  const photoCallMatch = body.match(/syncToggleButton\(\s*photoRaiseHand,\s*\{([\s\S]*?)\}\s*\)/);
+  assert.ok(photoCallMatch, 'Expected syncToggleButton(photoRaiseHand, {...}) call');
+  assert.doesNotMatch(
+    photoCallMatch[1],
+    /\blabel\s*:/,
+    'Must omit label on photoRaiseHand so inline SVG hand icon markup stays intact',
+  );
+
+  for (const locale of ['en', 'ko']) {
+    const expectedLabel = t('emote.raiseHand', null, locale);
+    const expectedAria = t('emote.raiseHandAria', null, locale);
+    assert.ok(
+      expectedAria.startsWith(expectedLabel),
+      `Expected ${locale} aria-label "${expectedAria}" to begin with visible label "${expectedLabel}" (SC 2.5.3)`,
+    );
+
+    const raiseAttrs = new Map();
+    const raiseLabelEl = { textContent: '' };
+    const raiseBtn = {
+      dataset: {},
+      title: '',
+      setAttribute(name, value) {
+        raiseAttrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return raiseAttrs.has(name) ? raiseAttrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        raiseAttrs.delete(name);
+      },
+    };
+
+    const photoAttrs = new Map();
+    const svgPlaceholder = '<svg><use href="#icon-hand"/></svg>';
+    const photoBtn = {
+      dataset: {},
+      title: '',
+      textContent: svgPlaceholder,
+      setAttribute(name, value) {
+        photoAttrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return photoAttrs.has(name) ? photoAttrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        photoAttrs.delete(name);
+      },
+    };
+
+    for (const raised of [false, true]) {
+      syncToggleButton(raiseBtn, {
+        pressed: raised,
+        label: expectedLabel,
+        labelEl: raiseLabelEl,
+        ariaLabel: expectedAria,
+        title: expectedAria,
+      });
+      assert.equal(raiseBtn.getAttribute('aria-pressed'), String(raised));
+      assert.equal(raiseLabelEl.textContent, expectedLabel);
+      assert.equal(raiseBtn.getAttribute('aria-label'), expectedAria);
+      assert.equal(raiseBtn.title, expectedAria);
+
+      syncToggleButton(photoBtn, {
+        pressed: raised,
+        ariaLabel: expectedAria,
+        title: expectedAria,
+      });
+      assert.equal(photoBtn.getAttribute('aria-pressed'), String(raised));
+      assert.equal(photoBtn.getAttribute('aria-label'), expectedAria);
+      assert.equal(photoBtn.title, expectedAria);
+      assert.equal(photoBtn.textContent, svgPlaceholder);
+    }
+  }
+});
+
 test('handleExtraShortcutKeyDown in src/hud-session.js handles Photo Mode Escape with null and active photoCountdownTimer in overlay -> cancel -> exit order', () => {
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const fnMatch = hudSrc.match(/function handleExtraShortcutKeyDown\(event\)\s*\{[\s\S]*?\n {2}\}/);
@@ -2402,12 +2528,12 @@ test('handleExtraShortcutKeyDown in src/hud-session.js handles Photo Mode Escape
 test('nav-pad resets scrollTop to 0 before focusing #nav-pad-close on keyboard open', () => {
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const navPadRegMatch = hudSessionSrc.match(
-    /overlayManager\.register\('nav-pad',\s*\{([\s\S]*?)\n {2}\}\);/,
+    /function showMountedNavPad\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/,
   );
-  assert.ok(navPadRegMatch, 'Expected overlayManager.register("nav-pad") in src/hud-session.js');
+  assert.ok(navPadRegMatch, 'Expected showMountedNavPad in src/hud-session.js');
   assert.match(
     navPadRegMatch[1],
-    /if\s*\(options\?\.reason === 'keyboard'\)\s*\{\s*navPad\.scrollTop = 0;\s*navPadClose\.focus\(\{\s*preventScroll:\s*true\s*\}\);/,
+    /if\s*\(options\?\.reason === 'keyboard'\)\s*\{\s*navPad\.scrollTop = 0;\s*navPadClose\??\.focus\(\{\s*preventScroll:\s*true\s*\}\);/,
     'Expected navPad.scrollTop = 0 before navPadClose.focus({ preventScroll: true }) on keyboard open',
   );
 
@@ -2459,7 +2585,9 @@ test('nav-pad resets scrollTop to 0 before focusing #nav-pad-close on keyboard o
 });
 
 test('Settings General includes #settings-respawn wired to spawn teleport and Controls Help documents recovery in both tabs', () => {
-  const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudShellSrc =
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-settings-popover.js', import.meta.url), 'utf8');
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const helpModalSrc = readFileSync(
     new URL('../src/controls-help-modal.js', import.meta.url),
@@ -2487,12 +2615,12 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
   // hud-session.js wires #settings-respawn to disabled reconnect/offline state and guarded spawn teleport
   assert.match(
     hudSessionSrc,
-    /const settingsRespawnButton = get\('settings-respawn'\);/,
+    /(?:const\s+)?settingsRespawnButton\s*=\s*get\('settings-respawn'\);/,
     'Expected hud-session.js to look up #settings-respawn',
   );
   assert.match(
     hudSessionSrc,
-    /function setRespawnEnabled\(enabled\)\s*\{\s*if \(settingsRespawnButton\) settingsRespawnButton\.disabled = !enabled;\s*\}/,
+    /function setRespawnEnabled\(enabled\)\s*\{\s*respawnEnabled = Boolean\(enabled\);\s*if \(settingsRespawnButton\) settingsRespawnButton\.disabled = !respawnEnabled;\s*\}/,
     'Expected setRespawnEnabled helper toggling settingsRespawnButton.disabled',
   );
   assert.match(
@@ -2509,6 +2637,38 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
     hudSessionSrc,
     /resumeToken = null;\s*setChatEnabled\(true\);\s*setRespawnEnabled\(true\);/,
     'Expected returnToLanding to re-enable #settings-respawn',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /chatSubmit\.disabled\s*=\s*!enabled/,
+    'Expected setChatEnabled to keep chatSubmit enabled while offline for WCAG 4.1.2 / 2.1.1',
+  );
+  assert.match(
+    hudSessionSrc,
+    /function setChatEnabled\(enabled\)\s*\{[\s\S]*?const labelKey = online \? 'chat\.sendAria' : 'chat\.queueOfflineAria';[\s\S]*?chatSubmit\.disabled = false;[\s\S]*?chatSubmit\.dataset\.i18nAriaLabel = labelKey;[\s\S]*?chatSubmit\.dataset\.i18nTitle = labelKey;[\s\S]*?chatSubmit\.setAttribute\('aria-label', label\);[\s\S]*?chatSubmit\.title = label;[\s\S]*?chatSubmit\.dataset\.offline = 'true';[\s\S]*?\}/,
+    'Expected setChatEnabled to keep chatSubmit enabled and sync offline aria-label, title, and data-offline',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /event\.key === 'Enter' && !event\.shiftKey && chatSubmit\.disabled/,
+    'Expected disabled-button Enter bypass to be removed in favor of native form submission',
+  );
+  assert.match(
+    hudShellSrc,
+    /<button type="submit"[^>]*aria-label="Send message"[^>]*data-i18n-aria-label="chat\.sendAria"[^>]*title="Send message"[^>]*data-i18n-title="chat\.sendAria"/,
+    'Expected #chat-form submit button to declare matching i18n aria-label and title hooks',
+  );
+  const i18nEnHudSrc = readFileSync(new URL('../src/i18n-en-hud.js', import.meta.url), 'utf8');
+  const i18nKoHudSrc = readFileSync(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8');
+  assert.match(
+    i18nEnHudSrc,
+    /'chat\.queueOfflineAria':\s*'Send message \(queues offline\)'/,
+    'Expected EN HUD i18n dictionary to define chat.queueOfflineAria',
+  );
+  assert.match(
+    i18nKoHudSrc,
+    /'chat\.queueOfflineAria':\s*'메시지 보내기 \(오프라인 대기열에 저장\)'/,
+    'Expected KO HUD i18n dictionary to define chat.queueOfflineAria',
   );
   assert.match(
     hudSessionSrc,
@@ -3621,6 +3781,167 @@ test('controls-help-modal supports 3-tab keyboard navigation, non-PII diagnostic
   });
 });
 
+test('controls help modal localizes Diagnostics values for EN and KO and falls back cleanly for unknown or omitted fields', async () => {
+  const { createControlsHelpModal } = await import('../src/controls-help-modal.js');
+  const byId = new Map();
+  const makeNode = (id, extra = {}) => {
+    const listeners = new Map();
+    const node = {
+      id,
+      hidden: false,
+      tabIndex: 0,
+      textContent: '',
+      classList: {
+        set: new Set(),
+        toggle(cls, force) {
+          if (force) this.set.add(cls);
+          else this.set.delete(cls);
+        },
+      },
+      setAttribute() {},
+      removeAttribute() {},
+      focus() {},
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async trigger(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          await fn(event);
+        }
+      },
+      ...extra,
+    };
+    byId.set(id, node);
+    return node;
+  };
+
+  const modal = makeNode('controls-help-modal', { hidden: true });
+  makeNode('controls-help-backdrop');
+  makeNode('controls-help-close');
+  makeNode('controls-tab-keyboard', { tabIndex: 0 });
+  makeNode('controls-tab-touch', { tabIndex: -1 });
+  makeNode('controls-tab-diagnostics', { tabIndex: -1 });
+  makeNode('controls-panel-keyboard', { hidden: false });
+  makeNode('controls-panel-touch', { hidden: true });
+  makeNode('controls-panel-diagnostics', { hidden: true });
+  const copyBtn = makeNode('diagnostics-copy');
+  makeNode('diagnostics-copy-status', { hidden: true });
+  makeNode('diagnostics-reload');
+  for (const id of [
+    'diagnostics-room',
+    'diagnostics-connection',
+    'diagnostics-voice',
+    'diagnostics-mic-permission',
+    'diagnostics-graphics',
+    'diagnostics-renderer',
+    'diagnostics-viewport',
+    'diagnostics-locale',
+  ]) {
+    makeNode(id);
+  }
+
+  let activeLocale = 'en';
+  let currentDiagnostics = {
+    roomId: 'main',
+    connectionState: 'connected',
+    voiceStatus: 'standby',
+    micPermission: 'prompt',
+    graphicsTier: 'balanced',
+    bloom: true,
+    webgl2: false,
+    renderer: 'ANGLE (SwiftShader)',
+    viewport: '390x844 @2x',
+    locale: 'en',
+  };
+  let copiedPayload = '';
+  const controller = createControlsHelpModal({
+    container: { append() {} },
+    doc: { getElementById: (id) => byId.get(id) ?? null },
+    isOpen: () => !modal.hidden,
+    onClose: () => {},
+    t: (key) => t(key, null, activeLocale),
+    getDiagnostics: () => currentDiagnostics,
+    copyText: async (text) => {
+      copiedPayload = text;
+      return true;
+    },
+  });
+
+  // English localization
+  controller.open('diagnostics');
+  assert.equal(byId.get('diagnostics-room').textContent, 'main');
+  assert.equal(byId.get('diagnostics-connection').textContent, 'Connected');
+  assert.equal(byId.get('diagnostics-voice').textContent, 'Standby');
+  assert.equal(byId.get('diagnostics-mic-permission').textContent, 'Prompt');
+  assert.equal(byId.get('diagnostics-graphics').textContent, 'Balanced · Bloom on');
+  assert.equal(byId.get('diagnostics-renderer').textContent, 'ANGLE (SwiftShader) (No WebGL 2)');
+  assert.equal(byId.get('diagnostics-viewport').textContent, '390x844 @2x');
+  assert.equal(byId.get('diagnostics-locale').textContent, 'English');
+
+  // Korean localization updates rows cleanly without mixed English enum literals
+  activeLocale = 'ko';
+  currentDiagnostics = {
+    ...currentDiagnostics,
+    connectionState: 'reconnecting',
+    voiceStatus: 'on',
+    micPermission: 'granted',
+    graphicsTier: 'high',
+    bloom: false,
+    webgl2: true,
+    locale: 'ko',
+  };
+  controller.refreshDiagnostics();
+  assert.equal(byId.get('diagnostics-connection').textContent, '다시 연결 중');
+  assert.equal(byId.get('diagnostics-voice').textContent, '켜짐');
+  assert.equal(byId.get('diagnostics-mic-permission').textContent, '허용됨');
+  assert.equal(byId.get('diagnostics-graphics').textContent, '높음 · 블룸 꺼짐');
+  assert.equal(byId.get('diagnostics-renderer').textContent, 'ANGLE (SwiftShader) (WebGL 2 지원)');
+  assert.equal(byId.get('diagnostics-locale').textContent, '한국어');
+
+  // Copied snapshot stays structured English and non-PII even when UI is Korean
+  await copyBtn.trigger('click');
+  assert.match(copiedPayload, /Connection: reconnecting/);
+  assert.match(copiedPayload, /Voice: on/);
+  assert.match(copiedPayload, /Mic permission: granted/);
+  assert.match(copiedPayload, /Graphics: high \(bloom: off\)/);
+  assert.match(copiedPayload, /WebGL 2: yes/);
+  assert.match(copiedPayload, /Locale: ko/);
+
+  // Unrecognized enums fall back to sanitized raw strings (never raw i18n keys)
+  currentDiagnostics = {
+    roomId: 'custom-room',
+    connectionState: 'custom-link-state',
+    voiceStatus: 'custom-voice',
+    micPermission: 'custom-perm',
+    graphicsTier: 'ultra-custom',
+    bloom: true,
+    webgl2: false,
+    renderer: 'Custom GPU',
+    viewport: '320x568 @1x',
+    locale: 'es',
+  };
+  controller.refreshDiagnostics();
+  assert.equal(byId.get('diagnostics-connection').textContent, 'custom-link-state');
+  assert.equal(byId.get('diagnostics-voice').textContent, 'custom-voice');
+  assert.equal(byId.get('diagnostics-mic-permission').textContent, 'custom-perm');
+  assert.equal(byId.get('diagnostics-graphics').textContent, 'ultra-custom · 블룸 켜짐');
+  assert.equal(byId.get('diagnostics-renderer').textContent, 'Custom GPU (WebGL 2 미지원)');
+  assert.equal(byId.get('diagnostics-locale').textContent, 'es');
+
+  // Omitted fields and null bloom/webgl2 render localized unknown without duplicate separators or trailing spaces
+  currentDiagnostics = {};
+  controller.refreshDiagnostics();
+  assert.equal(byId.get('diagnostics-room').textContent, 'main');
+  assert.equal(byId.get('diagnostics-connection').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-voice').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-mic-permission').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-graphics').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-renderer').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-viewport').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-locale').textContent, '알 수 없음');
+});
+
 test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdown does not dismiss before click', () => {
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const navPadRegMatch = hudSessionSrc.match(
@@ -3629,8 +3950,18 @@ test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdow
   assert.ok(navPadRegMatch, 'Expected overlayManager.register("nav-pad") in src/hud-session.js');
   assert.match(
     navPadRegMatch[1],
-    /triggers:\s*\[\s*navPadToggle,\s*touchModeToggle,\s*chatToggle\s*\]/,
-    'Expected nav-pad triggers to include navPadToggle, touchModeToggle, and chatToggle',
+    /triggers:\s*\[[^\]]*chatToggle[^\]]*\]/,
+    'Expected nav-pad triggers to include chatToggle',
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.attachTrigger\('nav-pad',\s*touchModeToggle\)/,
+    'Expected touchModeToggle to register as nav-pad trigger when touch controls mount',
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.attachTrigger\('nav-pad',\s*navPadToggle,\s*\{\s*primary:\s*true,\s*expanded:\s*true,\s*\}\)/,
+    'Expected navPadToggle to register as nav-pad trigger when settings popover mounts',
   );
 
   const canvas = createMockElement('canvas', { id: 'world' });
@@ -3687,4 +4018,1048 @@ test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdow
   assert.equal(navPad.hidden, true);
 
   manager.destroy();
+});
+
+test('overlay manager auto-dismisses non-modal details popovers only on external focus targets without pulling focus back', async () => {
+  const body = createMockElement('body');
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const presenceMenu = createMockElement('details', { id: 'presence-menu' });
+  const presenceSummary = presenceMenu.addChild(
+    createMockElement('summary', { interactive: true }),
+  );
+  const rosterSearch = presenceMenu.addChild(
+    createMockElement('input', { id: 'roster-search', interactive: true }),
+  );
+  const rosterBtn = presenceMenu.addChild(
+    createMockElement('button', { id: 'roster-locate', interactive: true }),
+  );
+  const roomSwitcher = createMockElement('details', { id: 'hud-room-switcher' });
+  const roomSummary = roomSwitcher.addChild(createMockElement('summary', { interactive: true }));
+  const roomSlugInput = roomSwitcher.addChild(
+    createMockElement('input', { id: 'hud-room-slug-input', interactive: true }),
+  );
+  const roomChip = roomSwitcher.addChild(createMockElement('button', { interactive: true }));
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const audioSlider = audioSettings.addChild(createMockElement('input', { interactive: true }));
+  const wayfindingAction = createMockElement('button', {
+    id: 'wayfinding-action',
+    interactive: true,
+  });
+
+  const doc = {
+    body,
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return [body, canvas, presenceMenu, roomSwitcher, audioSettings, wayfindingAction].some(
+        (root) => root.contains(target),
+      );
+    },
+  };
+
+  let focusWorldCount = 0;
+  const closeReasons = [];
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+  });
+
+  manager.register('presence', {
+    element: presenceMenu,
+    trigger: presenceSummary,
+    isDetails: true,
+    onClose: ({ reason }) => closeReasons.push(`presence:${reason}`),
+  });
+  manager.register('room-switcher', {
+    element: roomSwitcher,
+    trigger: roomSummary,
+    isDetails: true,
+    onClose: ({ reason }) => closeReasons.push(`room:${reason}`),
+  });
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+    onClose: ({ reason }) => closeReasons.push(`audio:${reason}`),
+  });
+
+  // 1. Focus moving inside #presence-menu keeps it open
+  presenceMenu.open = true;
+  presenceMenu.dispatchEvent('toggle');
+  rosterSearch.focus();
+  presenceMenu.dispatchEvent('focusout', { target: rosterSearch, relatedTarget: rosterBtn });
+  assert.equal(presenceMenu.open, true);
+  assert.deepEqual(closeReasons, []);
+
+  // 2. Null or non-DOM-node relatedTarget keeps all three popovers open even when activeElement falls back to body or null
+  for (const { el, target } of [
+    { el: roomSwitcher, target: roomSlugInput },
+    { el: presenceMenu, target: rosterSearch },
+    { el: audioSettings, target: audioSlider },
+  ]) {
+    el.open = true;
+    el.dispatchEvent('toggle');
+    closeReasons.length = 0;
+    target.focus();
+
+    // activeElement falls back to document.body (e.g. clicking static label/button on Safari/Firefox)
+    docState.activeElement = body;
+    el.dispatchEvent('focusout', { target, relatedTarget: null });
+    await Promise.resolve();
+    assert.equal(el.open, true);
+
+    // activeElement falls back to null
+    docState.activeElement = null;
+    el.dispatchEvent('focusout', { target, relatedTarget: null });
+    await Promise.resolve();
+    assert.equal(el.open, true);
+
+    // non-DOM-node relatedTarget is also ignored
+    el.dispatchEvent('focusout', { target, relatedTarget: {} });
+    await Promise.resolve();
+    assert.equal(el.open, true);
+    assert.deepEqual(closeReasons, []);
+  }
+
+  // 3. Tabbing out to an external focusable control closes all three popovers with reason focusout and restoreFocus: false
+  manager.closeAll();
+  closeReasons.length = 0;
+  for (const { el, summary, target, expectedReason } of [
+    {
+      el: presenceMenu,
+      summary: presenceSummary,
+      target: rosterBtn,
+      expectedReason: 'presence:focusout',
+    },
+    {
+      el: roomSwitcher,
+      summary: roomSummary,
+      target: roomChip,
+      expectedReason: 'room:focusout',
+    },
+    {
+      el: audioSettings,
+      summary: audioSummary,
+      target: audioSlider,
+      expectedReason: 'audio:focusout',
+    },
+  ]) {
+    el.open = true;
+    el.dispatchEvent('toggle');
+    const prevSummaryFocus = summary.focusCalls;
+    wayfindingAction.focus();
+    el.dispatchEvent('focusout', { target, relatedTarget: wayfindingAction });
+    assert.equal(el.open, false);
+    assert.equal(docState.activeElement, wayfindingAction);
+    assert.equal(summary.focusCalls, prevSummaryFocus);
+    assert.equal(focusWorldCount, 0);
+    assert.equal(closeReasons.at(-1), expectedReason);
+  }
+  assert.deepEqual(closeReasons, ['presence:focusout', 'room:focusout', 'audio:focusout']);
+
+  // 4. Outside pointerdown events still dismiss all three popovers with existing focus restoration behavior
+  for (const { el, target } of [
+    { el: roomSwitcher, target: roomSlugInput },
+    { el: presenceMenu, target: rosterSearch },
+    { el: audioSettings, target: audioSlider },
+  ]) {
+    el.open = true;
+    el.dispatchEvent('toggle');
+    target.focus();
+    const prevFocusWorld = focusWorldCount;
+    assert.equal(manager.handlePointerDown({ target: canvas }), true);
+    assert.equal(el.open, false);
+    assert.equal(focusWorldCount, prevFocusWorld + 1);
+    assert.equal(docState.activeElement, canvas);
+
+    // Outside pointerdown on an interactive control closes without pulling focus to canvas
+    el.open = true;
+    el.dispatchEvent('toggle');
+    wayfindingAction.focus();
+    const prevFocusWorldInteractive = focusWorldCount;
+    assert.equal(manager.handlePointerDown({ target: wayfindingAction }), true);
+    assert.equal(el.open, false);
+    assert.equal(focusWorldCount, prevFocusWorldInteractive);
+    assert.equal(docState.activeElement, wayfindingAction);
+  }
+
+  // 5. Pressing Escape still closes all three popovers and restores focus to their <summary>
+  for (const { el, summary, target } of [
+    { el: roomSwitcher, summary: roomSummary, target: roomChip },
+    { el: presenceMenu, summary: presenceSummary, target: rosterBtn },
+    { el: audioSettings, summary: audioSummary, target: audioSlider },
+  ]) {
+    el.open = true;
+    el.dispatchEvent('toggle');
+    target.focus();
+    assert.equal(manager.handleEscape(), true);
+    assert.equal(el.open, false);
+    assert.equal(docState.activeElement, summary);
+  }
+
+  manager.destroy();
+});
+
+test('overlay manager keeps details popover open when a pointer click inside releases focus to the world canvas', async () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSettingsSummary = audioSettings.addChild(
+    createMockElement('summary', { interactive: true }),
+  );
+  const cameraToggle = audioSettings.addChild(
+    createMockElement('button', { id: 'settings-camera-toggle', interactive: true }),
+  );
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return [canvas, audioSettings].some((root) => root.contains(target));
+    },
+  };
+  const closeReasons = [];
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSettingsSummary,
+    isDetails: true,
+    onClose: ({ reason }) => closeReasons.push(`audio:${reason}`),
+  });
+
+  // 1. Pointer click on a toggle inside Settings releases focus to #world; the popover must stay open
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  cameraToggle.focus();
+  audioSettings.dispatchEvent('click', { target: cameraToggle, detail: 1 });
+  canvas.focus();
+  audioSettings.dispatchEvent('focusout', { target: cameraToggle, relatedTarget: canvas });
+  assert.equal(audioSettings.open, true);
+  assert.deepEqual(closeReasons, []);
+
+  // 2. After the pointer click settles, keyboard focusout to #world still dismisses the popover
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  cameraToggle.focus();
+  canvas.focus();
+  audioSettings.dispatchEvent('focusout', { target: cameraToggle, relatedTarget: canvas });
+  assert.equal(audioSettings.open, false);
+  assert.deepEqual(closeReasons, ['audio:focusout']);
+
+  manager.destroy();
+});
+
+test('arrival marks #world inert on initial load and toggles arrival background inert across world entry and returnToLanding', () => {
+  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const controlsHelpSrc = readFileSync(
+    new URL('../src/controls-help-modal.js', import.meta.url),
+    'utf8',
+  );
+
+  const worldTag = indexHtml.match(/<canvas\b[^>]*id="world"[^>]*>/);
+  assert.ok(worldTag, 'expected <canvas id="world"> in index.html');
+  assert.match(worldTag[0], /\binert\b/, '<canvas id="world"> must start inert behind #arrival');
+
+  assert.match(
+    hudSessionSrc,
+    /const arrivalBackgroundInert = createBackgroundInertController\(arrival,/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /arrival\.hidden = true;\s*arrivalBackgroundInert\.setActive\(false\);/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /arrival\.hidden = false;\s*arrivalBackgroundInert\.setActive\(true\);/,
+  );
+  assert.match(controlsHelpSrc, /createBackgroundInertController\(modal/);
+});
+
+test('createPresenceAlertQueue coalesces rapid events, cancels transient join/leave pairs, enforces chime cooldown, and resets cleanly', () => {
+  let currentTime = 10_000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const flushes = [];
+
+  const queue = createPresenceAlertQueue({
+    batchWindowMs: 1200,
+    chimeCooldownMs: 3000,
+    now: () => currentTime,
+    setTimer(fn, delay) {
+      const id = nextTimerId++;
+      timers.set(id, { fn, delay });
+      return id;
+    },
+    clearTimer(id) {
+      timers.delete(id);
+    },
+    onFlush(batch) {
+      flushes.push(batch);
+    },
+  });
+
+  // Invalid inputs are ignored without scheduling a timer.
+  assert.equal(queue.enqueue('invalid', { id: 'p1', name: 'Alice' }), false);
+  assert.equal(queue.enqueue('join', { id: '', name: 'Alice' }), false);
+  assert.equal(queue.enqueue('join', { id: 'p1', name: '   ' }), false);
+  assert.equal(timers.size, 0);
+  assert.equal(queue.hasPending(), false);
+
+  // Rapid joins within the 1200ms window coalesce into a single batch with one timer.
+  assert.equal(queue.enqueue('join', { id: 'p1', name: 'Alice' }), true);
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].delay, 1200);
+  assert.equal(queue.enqueue('join', { id: 'p2', name: 'Bob' }), true);
+  assert.equal(timers.size, 1);
+  assert.equal(queue.hasPending(), true);
+
+  // Trigger batch flush at t = 11_200.
+  currentTime += 1200;
+  const [firstTimer] = timers.values();
+  timers.clear();
+  firstTimer.fn();
+
+  assert.equal(flushes.length, 1);
+  assert.deepEqual(flushes[0], {
+    joined: [
+      { id: 'p1', name: 'Alice' },
+      { id: 'p2', name: 'Bob' },
+    ],
+    left: [],
+    chimeKind: 'join',
+    shouldChime: true,
+  });
+  assert.equal(queue.hasPending(), false);
+
+  // Joining and leaving within the same batch window cancels out and clears the timer.
+  assert.equal(queue.enqueue('join', { id: 'p3', name: 'Clara' }), true);
+  assert.equal(timers.size, 1);
+  assert.equal(queue.enqueue('leave', { id: 'p3', name: 'Clara' }), true);
+  assert.equal(timers.size, 0);
+  assert.equal(queue.hasPending(), false);
+
+  // Leaving and rejoining within the same batch window also cancels out.
+  assert.equal(queue.enqueue('leave', { id: 'p1', name: 'Alice' }), true);
+  assert.equal(timers.size, 1);
+  assert.equal(queue.enqueue('join', { id: 'p1', name: 'Alice' }), true);
+  assert.equal(timers.size, 0);
+  assert.equal(queue.hasPending(), false);
+
+  // A flush inside the 3000ms chime cooldown suppresses the chime.
+  currentTime += 1500;
+  queue.enqueue('leave', { id: 'p2', name: 'Bob' });
+  const [secondTimer] = timers.values();
+  timers.clear();
+  secondTimer.fn();
+
+  assert.equal(flushes.length, 2);
+  assert.deepEqual(flushes[1], {
+    joined: [],
+    left: [{ id: 'p2', name: 'Bob' }],
+    chimeKind: 'leave',
+    shouldChime: false,
+  });
+
+  // After the 3000ms cooldown elapses, the next flush chimes again.
+  currentTime += 1600;
+  queue.enqueue('join', { id: 'p4', name: 'Diego' });
+  queue.enqueue('leave', { id: 'p1', name: 'Alice' });
+  const [thirdTimer] = timers.values();
+  timers.clear();
+  thirdTimer.fn();
+
+  assert.equal(flushes.length, 3);
+  assert.deepEqual(flushes[2], {
+    joined: [{ id: 'p4', name: 'Diego' }],
+    left: [{ id: 'p1', name: 'Alice' }],
+    chimeKind: 'join',
+    shouldChime: true,
+  });
+
+  // reset() drops pending timers, clears queued events, and resets cooldown.
+  queue.enqueue('join', { id: 'p5', name: 'Elena' });
+  assert.equal(timers.size, 1);
+  assert.equal(queue.hasPending(), true);
+  queue.reset();
+  assert.equal(timers.size, 0);
+  assert.equal(queue.hasPending(), false);
+  assert.equal(queue.flush(), null);
+});
+
+test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPeers, DM status, and toast-priority guards', () => {
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSessionSrc, /const presenceAlertQueue = createPresenceAlertQueue\(/);
+  assert.match(hudSessionSrc, /presenceAlertQueue\.enqueue\('join'/);
+  assert.match(hudSessionSrc, /presenceAlertQueue\.enqueue\('leave'/);
+  assert.match(hudSessionSrc, /cocoAudio\.playPresenceAlert\(/);
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(
+    mainSrc,
+    /playPresenceAlert\(kind\) \{\s*return engine \? engine\.playPresenceAlert\(kind\) : false;/,
+    'expected the lazy cocoAudio facade in src/main.js to forward playPresenceAlert',
+  );
+  assert.match(
+    mainSrc,
+    /playNpcTalkChime\(soundKind, pan = 0\) \{\s*return engine\?\.playNpcTalkChime\(soundKind, pan\);/,
+    'expected the lazy cocoAudio facade in src/main.js to forward playNpcTalkChime',
+  );
+  assert.match(
+    mainSrc,
+    /playAlebrijeSwoop\(pan = 0\) \{\s*return engine\?\.playAlebrijeSwoop\(pan\);/,
+    'expected the lazy cocoAudio facade in src/main.js to forward playAlebrijeSwoop',
+  );
+  assert.match(
+    mainSrc,
+    /onNpcPhrase\(fn\) \{[\s\S]*?engine\?\.onNpcPhrase\(fn\);/,
+    'expected the lazy cocoAudio facade in src/main.js to forward onNpcPhrase',
+  );
+  assert.match(hudSessionSrc, /cocoAudio\.playNpcTalkChime\(soundKind\);/);
+  assert.match(hudSessionSrc, /cocoAudio\.onNpcPhrase\?\.\(/);
+  assert.match(hudSessionSrc, /durationMs:\s*3600/);
+  assert.match(hudSessionSrc, /if \(!eventToast\.hidden && !presenceToastActive\)/);
+  const resetMatches = hudSessionSrc.match(/presenceAlertQueue\.reset\(\)/g) ?? [];
+  assert.ok(
+    resetMatches.length >= 2,
+    'expected presenceAlertQueue.reset() in both arrive() and returnToLanding()',
+  );
+});
+
+test('overlay manager supports triggerSelector exclusion, mutual exclusion, Escape order, and focus restoration for visitor-action-card', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const roomSwitcher = createMockElement('details', { id: 'room-switcher' });
+  const roomSummary = roomSwitcher.addChild(createMockElement('summary', { interactive: true }));
+  const mapModal = createMockElement('div', { id: 'district-map-modal' });
+  mapModal.hidden = true;
+  const mapToggle = createMockElement('button', { id: 'map-toggle', interactive: true });
+  const visitorCard = createMockElement('section', { id: 'visitor-action-card' });
+  visitorCard.hidden = true;
+  const visitorCardAction = visitorCard.addChild(
+    createMockElement('button', { id: 'visitor-locate', interactive: true }),
+  );
+  const micButton = createMockElement('button', { id: 'mic-toggle', interactive: true });
+  const baseMicClosest = micButton.closest;
+  micButton.closest = (selector) => {
+    if (selector === 'button.avatar-name[data-visitor-id]') return null;
+    return baseMicClosest(selector);
+  };
+
+  const makeNameplate = (visitorId) => {
+    const btn = createMockElement('button', { id: `np-${visitorId}`, interactive: true });
+    btn.dataset = { visitorId };
+    btn.closest = (selector) => {
+      if (selector === 'button.avatar-name[data-visitor-id]' || selector.includes('button')) {
+        return btn;
+      }
+      return null;
+    };
+    const labelSpan = btn.addChild(createMockElement('span'));
+    labelSpan.closest = (selector) => btn.closest(selector);
+    return { btn, labelSpan };
+  };
+
+  const alicePlate = makeNameplate('alice');
+  const bobPlate = makeNameplate('bob');
+  const docRoots = [
+    canvas,
+    roomSwitcher,
+    mapModal,
+    mapToggle,
+    visitorCard,
+    micButton,
+    alicePlate.btn,
+    bobPlate.btn,
+  ];
+  const doc = createMockDoc(docRoots);
+  Object.defineProperty(doc, 'activeElement', {
+    get: () => docState.activeElement,
+    configurable: true,
+  });
+
+  let focusWorldCount = 0;
+  const closeReasons = [];
+  let activeVisitorId = null;
+
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+  });
+
+  manager.register('room-switcher', {
+    element: roomSwitcher,
+    trigger: roomSummary,
+    isDetails: true,
+  });
+  manager.register('district-map', {
+    element: mapModal,
+    trigger: mapToggle,
+    pausesWorldRender: true,
+    isOpen: () => !mapModal.hidden,
+    open: () => {
+      mapModal.hidden = false;
+    },
+    close: () => {
+      mapModal.hidden = true;
+    },
+  });
+  manager.register('visitor-action-card', {
+    element: visitorCard,
+    triggerSelector: 'button.avatar-name[data-visitor-id]',
+    pausesWorldRender: false,
+    isOpen: () => activeVisitorId !== null && !visitorCard.hidden,
+    open: ({ id } = {}) => {
+      activeVisitorId = id;
+      visitorCard.hidden = false;
+      visitorCardAction.focus();
+    },
+    close: ({ reason } = {}) => {
+      closeReasons.push(reason);
+      activeVisitorId = null;
+      visitorCard.hidden = true;
+    },
+  });
+
+  // 1. Opening visitor-action-card closes open <details> popover and does not pause world render.
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  assert.equal(manager.getOpenId(), 'room-switcher');
+
+  manager.open('visitor-action-card', { id: 'alice', opener: alicePlate.btn });
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(manager.getOpenId(), 'visitor-action-card');
+  assert.equal(manager.hasOpenOverlay(), true);
+  assert.equal(manager.hasRenderPausingOverlay(), false);
+  assert.equal(docState.activeElement, visitorCardAction);
+
+  // 2. Clicking a visitor nameplate (or its child span) is excluded from outside-pointer dismissal.
+  assert.equal(manager.handlePointerDown({ target: alicePlate.btn }), false);
+  assert.equal(manager.handlePointerDown({ target: alicePlate.labelSpan }), false);
+  assert.equal(manager.handlePointerDown({ target: bobPlate.btn }), false);
+  assert.equal(manager.getOpenId(), 'visitor-action-card');
+
+  // Switching to Bob updates the opener and keeps the card open.
+  manager.open('visitor-action-card', { id: 'bob', opener: bobPlate.btn });
+  assert.equal(activeVisitorId, 'bob');
+  assert.equal(manager.getOpenId(), 'visitor-action-card');
+
+  // 3. Opening district-map closes visitor-action-card via mutual exclusion without stealing focus,
+  //    and Escape closes district-map on the first press.
+  const worldFocusBeforeMap = focusWorldCount;
+  manager.open('district-map', { opener: mapToggle });
+  assert.equal(visitorCard.hidden, true);
+  assert.equal(activeVisitorId, null);
+  assert.equal(closeReasons.at(-1), 'mutual-exclusion');
+  assert.equal(focusWorldCount, worldFocusBeforeMap);
+  assert.equal(manager.getOpenId(), 'district-map');
+  assert.equal(manager.hasRenderPausingOverlay(), true);
+
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(mapModal.hidden, true);
+  assert.equal(manager.hasOpenOverlay(), false);
+  assert.equal(docState.activeElement, mapToggle);
+
+  // 4. Escape while visitor-action-card is open closes it and restores focus to the opener nameplate.
+  manager.open('visitor-action-card', { id: 'bob', opener: bobPlate.btn });
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(visitorCard.hidden, true);
+  assert.equal(closeReasons.at(-1), 'keyboard');
+  assert.equal(docState.activeElement, bobPlate.btn);
+
+  // 5. Clicking outside on canvas dismisses visitor-action-card and restores focus to #world.
+  manager.open('visitor-action-card', { id: 'alice', opener: alicePlate.btn });
+  const worldFocusBeforeCanvasClick = focusWorldCount;
+  assert.equal(manager.handlePointerDown({ target: canvas }), true);
+  assert.equal(visitorCard.hidden, true);
+  assert.equal(closeReasons.at(-1), 'pointer');
+  assert.equal(focusWorldCount, worldFocusBeforeCanvasClick + 1);
+  assert.equal(docState.activeElement, canvas);
+
+  // 6. Clicking an outside interactive button dismisses visitor-action-card without stealing focus.
+  manager.open('visitor-action-card', { id: 'alice', opener: alicePlate.btn });
+  const worldFocusBeforeHudClick = focusWorldCount;
+  assert.equal(manager.handlePointerDown({ target: micButton }), true);
+  assert.equal(visitorCard.hidden, true);
+  assert.equal(closeReasons.at(-1), 'pointer');
+  assert.equal(focusWorldCount, worldFocusBeforeHudClick);
+
+  // 7. Escape falls back to #world when the opener nameplate is no longer in the document.
+  const detachedPlate = makeNameplate('carol');
+  manager.open('visitor-action-card', { id: 'carol', opener: detachedPlate.btn });
+  const worldFocusBeforeDetachedEsc = focusWorldCount;
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(focusWorldCount, worldFocusBeforeDetachedEsc + 1);
+  assert.equal(docState.activeElement, canvas);
+
+  manager.destroy();
+});
+
+test('copyTextToClipboard restores connected focus after fallback copy and skips detached elements', async () => {
+  const { copyTextToClipboard } = await import('../src/diagnostics.js');
+
+  const events = [];
+  const createProbeDoc = (activeElement, { execThrows = false } = {}) => {
+    const doc = {
+      activeElement,
+      body: {
+        append(node) {
+          events.push(`append:${node.tag}`);
+        },
+      },
+      createElement(tag) {
+        const node = {
+          tag,
+          value: '',
+          style: { cssText: '' },
+          setAttribute() {},
+          select() {
+            events.push('select');
+            doc.activeElement = node;
+          },
+          remove() {
+            events.push('remove');
+            if (doc.activeElement === node) doc.activeElement = doc.body;
+          },
+        };
+        return node;
+      },
+      execCommand(cmd) {
+        events.push(`exec:${cmd}`);
+        if (execThrows) throw new Error('execCommand blocked');
+        return true;
+      },
+    };
+    return doc;
+  };
+
+  // 1. Connected trigger regains focus with preventScroll after probe removal
+  const focusCalls = [];
+  const connectedBtn = {
+    isConnected: true,
+    focus(opts) {
+      events.push('restore-focus');
+      focusCalls.push(opts);
+    },
+  };
+  const doc1 = createProbeDoc(connectedBtn);
+  const copied1 = await copyTextToClipboard('https://example.test/?landmark=plaza', {
+    doc: doc1,
+    nav: {
+      clipboard: {
+        writeText: async () => {
+          throw new Error('denied');
+        },
+      },
+    },
+  });
+  assert.equal(copied1, true);
+  assert.deepEqual(events, ['append:textarea', 'select', 'exec:copy', 'remove', 'restore-focus']);
+  assert.deepEqual(focusCalls, [{ preventScroll: true }]);
+
+  // 2. Focus is still restored even if execCommand throws
+  events.length = 0;
+  focusCalls.length = 0;
+  const doc2 = createProbeDoc(connectedBtn, { execThrows: true });
+  const copied2 = await copyTextToClipboard('https://example.test/?landmark=plaza', {
+    doc: doc2,
+    nav: null,
+  });
+  assert.equal(copied2, false);
+  assert.deepEqual(events, ['append:textarea', 'select', 'exec:copy', 'remove', 'restore-focus']);
+  assert.deepEqual(focusCalls, [{ preventScroll: true }]);
+
+  // 3. Detached trigger (isConnected === false) is not focused
+  events.length = 0;
+  let detachedFocused = false;
+  const detachedBtn = {
+    isConnected: false,
+    focus() {
+      detachedFocused = true;
+    },
+  };
+  const doc3 = createProbeDoc(detachedBtn);
+  const copied3 = await copyTextToClipboard('https://example.test/?landmark=plaza', {
+    doc: doc3,
+    nav: null,
+  });
+  assert.equal(copied3, true);
+  assert.equal(detachedFocused, false);
+  assert.deepEqual(events, ['append:textarea', 'select', 'exec:copy', 'remove']);
+
+  // 4. main.js and hud-session share copyTextToClipboard via bridge and disable toast for inline modal copy
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(mainSrc, /copyTextToClipboard[\s\S]*?from '\.\/diagnostics\.js';/);
+  assert.doesNotMatch(hudSessionSrc, /async function copyTextToClipboard\(/);
+  assert.match(
+    hudSessionSrc,
+    /onCopyLandmarkLink:\s*\(target\)\s*=>\s*copyLandmarkLink\(target,\s*\{\s*showFeedbackToast:\s*false\s*\}\)/,
+  );
+});
+
+test('overlay manager attachTrigger and syncExpandedState reconcile lazy disclosure triggers and ignore null or disconnected nodes', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const helpModal = createMockElement('div', { id: 'controls-help-modal' });
+  helpModal.hidden = true;
+  const onboardingHelpBtn = createMockElement('button', {
+    id: 'onboarding-help-btn',
+    interactive: true,
+  });
+  const controlsHelpToggle = audioSettings.addChild(
+    createMockElement('button', { id: 'controls-help-toggle', interactive: true }),
+  );
+  const detachedToggle = createMockElement('button', {
+    id: 'detached-help-toggle',
+    interactive: true,
+  });
+  detachedToggle.isConnected = false;
+  detachedToggle.setAttribute('aria-expanded', 'false');
+
+  const navPad = createMockElement('section', { id: 'nav-pad' });
+  navPad.hidden = true;
+  const navPadToggle = audioSettings.addChild(
+    createMockElement('button', { id: 'nav-pad-toggle', interactive: true }),
+  );
+
+  const doc = createMockDoc([canvas, audioSettings, helpModal, onboardingHelpBtn, navPad]);
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+
+  const helpEntry = manager.register('controls-help', {
+    element: helpModal,
+    trigger: audioSummary,
+    triggers: [audioSummary],
+    expandedTriggers: [null, detachedToggle],
+    isOpen: () => !helpModal.hidden,
+    open: () => {
+      helpModal.hidden = false;
+    },
+    close: () => {
+      helpModal.hidden = true;
+    },
+  });
+
+  const navPadEntry = manager.register('nav-pad', {
+    element: navPad,
+    trigger: null,
+    triggers: [],
+    fallbackTrigger: audioSummary,
+    isOpen: () => !navPad.hidden,
+    open: () => {
+      navPad.hidden = false;
+    },
+    close: () => {
+      navPad.hidden = true;
+    },
+  });
+
+  // Invalid id / null trigger calls return false safely without throwing
+  assert.equal(manager.attachTrigger('unknown-overlay', controlsHelpToggle), false);
+  assert.equal(manager.attachTrigger('controls-help', null), false);
+  assert.equal(manager.syncExpandedState('unknown-overlay', true), false);
+
+  // Syncing with only disconnected triggers skips disconnected elements without throwing
+  assert.equal(manager.open('controls-help'), true);
+  assert.equal(detachedToggle.getAttribute('aria-expanded'), 'false');
+
+  // Non-disclosure trigger (onboardingHelpBtn) registers for outside-click protection without aria-expanded
+  assert.equal(manager.attachTrigger('controls-help', onboardingHelpBtn), true);
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), null);
+  assert.equal(manager.handlePointerDown({ target: onboardingHelpBtn }), false);
+  assert.equal(helpModal.hidden, false);
+
+  // Lazy-mounting disclosure trigger while overlay is open reconciles aria-expanded to "true"
+  assert.equal(
+    manager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true }),
+    true,
+  );
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(audioSummary.getAttribute('aria-expanded'), null);
+
+  // Attaching the same trigger twice does not duplicate entries
+  assert.equal(
+    manager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true }),
+    true,
+  );
+  assert.equal(helpEntry.triggers.filter((t) => t === controlsHelpToggle).length, 1);
+  assert.equal(helpEntry.expandedTriggers.filter((t) => t === controlsHelpToggle).length, 1);
+
+  // Closing updates disclosure trigger to "false" while leaving non-disclosure triggers untouched
+  assert.equal(manager.close('controls-help', { reason: 'keyboard' }), true);
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), null);
+  assert.equal(audioSummary.getAttribute('aria-expanded'), null);
+
+  // Explicit primary: true sets entry.trigger and reconciles closed state on mount
+  assert.equal(
+    manager.attachTrigger('nav-pad', navPadToggle, { primary: true, expanded: true }),
+    true,
+  );
+  assert.equal(navPadEntry.trigger, navPadToggle);
+  assert.equal(navPadToggle.getAttribute('aria-expanded'), 'false');
+
+  manager.open('nav-pad');
+  assert.equal(navPadToggle.getAttribute('aria-expanded'), 'true');
+  manager.close('nav-pad', { reason: 'programmatic' });
+  assert.equal(navPadToggle.getAttribute('aria-expanded'), 'false');
+
+  manager.destroy();
+});
+
+test('overlay manager handles deferred controls-help open, load failure, and lazy toggle mount without throwing', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const helpModal = createMockElement('div', { id: 'controls-help-modal' });
+  helpModal.hidden = true;
+
+  const doc = createMockDoc([canvas, audioSettings, helpModal]);
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+
+  let pendingControlsHelpOpen = null;
+  let controlsHelpLoaded = false;
+
+  const isControlsHelpOpen = () =>
+    Boolean((controlsHelpLoaded && !helpModal.hidden) || pendingControlsHelpOpen !== null);
+
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+  });
+
+  manager.register('controls-help', {
+    element: helpModal,
+    trigger: audioSummary,
+    triggers: [audioSummary],
+    isOpen: isControlsHelpOpen,
+    open: ({ tab = 'keyboard' } = {}) => {
+      if (controlsHelpLoaded) {
+        helpModal.hidden = false;
+        manager.syncExpandedState('controls-help', true);
+      } else {
+        pendingControlsHelpOpen = { tab };
+        manager.syncExpandedState('controls-help', true);
+      }
+    },
+    close: () => {
+      pendingControlsHelpOpen = null;
+      if (controlsHelpLoaded) helpModal.hidden = true;
+      manager.syncExpandedState('controls-help', false);
+    },
+  });
+
+  // 1. Open controls-help before #audio-settings mounts and simulate deferred chunk failure
+  assert.equal(manager.open('controls-help', { opener: canvas }), true);
+  assert.equal(isControlsHelpOpen(), true);
+
+  // Simulate deferred loader onError: clears pending state and syncs without throwing
+  pendingControlsHelpOpen = null;
+  assert.equal(manager.syncExpandedState('controls-help', false), true);
+  assert.equal(isControlsHelpOpen(), false);
+  assert.equal(manager.hasOpenOverlay(), false);
+
+  // 2. Retry after failure: open succeeds, Escape closes cleanly and restores focus to canvas
+  assert.equal(manager.open('controls-help', { opener: canvas }), true);
+  controlsHelpLoaded = true;
+  pendingControlsHelpOpen = null;
+  helpModal.hidden = false;
+  manager.syncExpandedState('controls-help', true);
+  assert.equal(isControlsHelpOpen(), true);
+
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(isControlsHelpOpen(), false);
+  assert.equal(docState.activeElement, canvas);
+
+  // 3. Now #audio-settings mounts #controls-help-toggle lazily; aria-expanded reconciles to "false"
+  const controlsHelpToggle = audioSettings.addChild(
+    createMockElement('button', { id: 'controls-help-toggle', interactive: true }),
+  );
+  controlsHelpToggle.setAttribute('aria-expanded', 'true');
+  assert.equal(
+    manager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true }),
+    true,
+  );
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'false');
+
+  // Verify hud-session.js uses centralized overlayManager helpers instead of direct toggle writes
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /controlsHelpToggle\.setAttribute\('aria-expanded'/,
+    'Expected controlsHelpToggle aria-expanded writes to go through overlayManager.syncExpandedState',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /navPadToggle\?\.setAttribute\('aria-expanded'/,
+    'Expected navPadToggle aria-expanded writes to go through overlayManager.syncExpandedState',
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.attachTrigger\('controls-help',\s*controlsHelpToggle,\s*\{\s*expanded:\s*true\s*\}\)/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.attachTrigger\('controls-help',\s*onboardingHelpBtn\)/,
+  );
+
+  manager.destroy();
+});
+
+test('overlay manager closeAll isolates throwing overlay handlers and logs errors so other overlays stay operable', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const doc = createMockDoc([canvas]);
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+
+  let brokenOpen = true;
+  let healthyOpen = true;
+  let targetOpen = false;
+
+  manager.register('broken-overlay', {
+    isOpen: () => brokenOpen,
+    open: () => {
+      brokenOpen = true;
+    },
+    close: () => {
+      throw new TypeError('simulated close crash');
+    },
+  });
+  manager.register('healthy-overlay', {
+    isOpen: () => healthyOpen,
+    open: () => {
+      healthyOpen = true;
+    },
+    close: () => {
+      healthyOpen = false;
+    },
+  });
+  manager.register('target-overlay', {
+    isOpen: () => targetOpen,
+    open: () => {
+      targetOpen = true;
+    },
+    close: () => {
+      targetOpen = false;
+    },
+  });
+
+  const loggedErrors = [];
+  const origError = console.error;
+  console.error = (...args) => {
+    loggedErrors.push(args);
+  };
+  try {
+    // Opening target-overlay triggers closeAll(); broken-overlay throws, but healthy-overlay still closes and target-overlay opens
+    assert.equal(manager.open('target-overlay'), true);
+    assert.equal(healthyOpen, false);
+    assert.equal(targetOpen, true);
+    assert.equal(loggedErrors.length, 1);
+    assert.match(String(loggedErrors[0][0]), /broken-overlay/);
+    assert.ok(loggedErrors[0][1] instanceof TypeError);
+  } finally {
+    console.error = origError;
+  }
+
+  manager.destroy();
+});
+
+test('syncLazyOverlayTriggers manages pre-mount omission, post-mount attachment, late-mounted triggers, and load-failure rollback', () => {
+  const mapToggle = createMockElement('button', { id: 'map-toggle', interactive: true });
+  const onboardingHelpBtn = createMockElement('button', {
+    id: 'onboarding-help-btn',
+    interactive: true,
+  });
+  const detachedBtn = createMockElement('button', { id: 'detached-btn', interactive: true });
+  detachedBtn.isConnected = false;
+  detachedBtn.setAttribute('aria-controls', 'stale-id');
+  detachedBtn.setAttribute('aria-expanded', 'true');
+
+  // Pre-mount: omits/removes aria-controls and sets aria-expanded while ignoring null/disconnected
+  mapToggle.setAttribute('aria-controls', 'district-map-modal');
+  syncLazyOverlayTriggers([mapToggle, null, undefined, detachedBtn], {
+    controlsId: 'district-map-modal',
+    mounted: false,
+    expanded: false,
+  });
+  assert.equal(mapToggle.getAttribute('aria-controls'), null);
+  assert.equal(mapToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(detachedBtn.getAttribute('aria-controls'), 'stale-id');
+  assert.equal(detachedBtn.getAttribute('aria-expanded'), 'true');
+
+  // Opening before mount sets aria-expanded="true" without dangling aria-controls
+  syncLazyOverlayTriggers([null, onboardingHelpBtn], {
+    controlsId: 'controls-help-modal',
+    mounted: false,
+    expanded: true,
+  });
+  assert.equal(onboardingHelpBtn.getAttribute('aria-controls'), null);
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), 'true');
+
+  // Load-failure rollback resets aria-expanded="false" and keeps aria-controls omitted
+  syncLazyOverlayTriggers([null, onboardingHelpBtn], {
+    controlsId: 'controls-help-modal',
+    mounted: false,
+    expanded: false,
+  });
+  assert.equal(onboardingHelpBtn.getAttribute('aria-controls'), null);
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), 'false');
+
+  // Post-mount attachment attaches aria-controls and updates aria-expanded
+  syncLazyOverlayTriggers([null, onboardingHelpBtn], {
+    controlsId: 'controls-help-modal',
+    mounted: true,
+    expanded: true,
+  });
+  assert.equal(onboardingHelpBtn.getAttribute('aria-controls'), 'controls-help-modal');
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), 'true');
+
+  // Late-mounted trigger inherits mounted aria-controls and current expanded state
+  const controlsHelpToggle = createMockElement('button', {
+    id: 'controls-help-toggle',
+    interactive: true,
+  });
+  syncLazyOverlayTriggers([controlsHelpToggle, onboardingHelpBtn], {
+    controlsId: 'controls-help-modal',
+    mounted: true,
+    expanded: true,
+  });
+  assert.equal(controlsHelpToggle.getAttribute('aria-controls'), 'controls-help-modal');
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'true');
+
+  // Omitting expanded updates aria-controls without clobbering aria-expanded
+  syncLazyOverlayTriggers([controlsHelpToggle], {
+    controlsId: 'controls-help-modal',
+    mounted: false,
+  });
+  assert.equal(controlsHelpToggle.getAttribute('aria-controls'), null);
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'true');
+
+  // Non-iterable triggers argument is a safe no-op
+  assert.doesNotThrow(() => {
+    syncLazyOverlayTriggers(null, { controlsId: 'nav-pad', mounted: true, expanded: false });
+  });
 });

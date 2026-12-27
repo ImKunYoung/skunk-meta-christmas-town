@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 import { createReconnectController } from '../src/reconnect.js';
+import { createRoomTopicNoticeController } from '../src/room-topic-notice.js';
 
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
@@ -127,16 +128,16 @@ function createMockElement(tag, id = '') {
 
 test('index.html replaces static #hud-room-badge with clickable #hud-room-switcher popover', () => {
   assert.equal(indexHtml.includes('id="hud-room-badge"'), false);
-  assert.match(indexHtml, /<details id="hud-room-switcher" class="plaque hud-room-switcher">/);
+  assert.match(
+    indexHtml,
+    /<details id="hud-room-switcher" class="plaque hud-room-switcher presence-card">/,
+  );
   assert.match(indexHtml, /<summary id="hud-room-trigger">/);
   assert.match(
     indexHtml,
     /<summary id="hud-room-trigger">[\s\S]*?<svg class="hud-room-icon"[^>]*><use href="#icon-door"\/>/,
   );
-  assert.match(
-    indexHtml,
-    /<button id="settings-room-toggle"[^>]*settings-narrow-action[^>]*aria-controls="hud-room-switcher"/,
-  );
+  assert.doesNotMatch(indexHtml, /<button[^>]*id="settings-room-toggle"/);
   assert.match(indexHtml, /id="hud-room-list"/);
   assert.match(indexHtml, /id="hud-room-custom-form"/);
   assert.match(indexHtml, /id="hud-room-slug-input"/);
@@ -169,7 +170,6 @@ test('src/hud-session.js registers room-switcher overlay, src/main.js gates occu
 test('EN and KO locale dictionaries include all HUD room switcher strings', () => {
   const keys = [
     'room.hudPopoverAria',
-    'room.hudTriggerAria',
     'room.switchButton',
     'room.switchingTo',
     'room.switchFailed',
@@ -732,4 +732,425 @@ test('src/hud-session.js wires onSwitchFailed reconnect recovery, preserves stat
     false,
     'arrive() must not re-send stale block_peer packets on room switch',
   );
+});
+
+test('hud-shell markup and EN/KO i18n include room topic controls and pinned chat notice bar', () => {
+  assert.match(indexHtml, /id="hud-room-host-topic-form"/);
+  assert.match(indexHtml, /id="hud-room-host-topic-input"/);
+  assert.match(indexHtml, /id="hud-room-host-topic-save"/);
+  assert.match(indexHtml, /id="hud-room-host-topic-clear"/);
+  assert.match(indexHtml, /id="hud-room-custom-topic"/);
+  assert.match(indexHtml, /id="chat-room-topic"/);
+  assert.match(indexHtml, /id="chat-room-topic-text"/);
+  assert.match(indexHtml, /id="chat-room-topic-dismiss"/);
+
+  const topicKeys = [
+    'room.topicPlaceholder',
+    'room.hostTopicLabel',
+    'room.hostTopicPlaceholder',
+    'room.hostTopicSave',
+    'room.hostTopicClear',
+    'chat.roomTopicAria',
+    'chat.roomTopicLabel',
+    'chat.roomTopicDismissAria',
+  ];
+  for (const key of topicKeys) {
+    assert.ok(MESSAGES.en[key], `Missing en key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing ko key: ${key}`);
+  }
+});
+
+test('createHudRoomSwitcherController binds host topic form and custom room topic option', () => {
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    activeElement: null,
+    createElement: (tag) => createMockElement(tag),
+  };
+  setLocale('en');
+
+  try {
+    const switcherEl = createMockElement('details', 'hud-room-switcher');
+    switcherEl.open = true;
+    const summaryEl = createMockElement('summary', 'hud-room-trigger');
+    const labelEl = createMockElement('span', 'hud-room-label');
+    const titleEl = createMockElement('strong', 'hud-room-popover-title');
+    const formEl = createMockElement('form', 'hud-room-custom-form');
+    const inputEl = createMockElement('input', 'hud-room-slug-input');
+    const customTopicEl = createMockElement('input', 'hud-room-custom-topic');
+    const hostControlsEl = createMockElement('div', 'hud-room-host-controls');
+    const hostTopicFormEl = createMockElement('form', 'hud-room-host-topic-form');
+    const hostTopicInputEl = createMockElement('input', 'hud-room-host-topic-input');
+    const hostTopicClearEl = createMockElement('button', 'hud-room-host-topic-clear');
+    switcherEl.append(
+      summaryEl,
+      labelEl,
+      titleEl,
+      formEl,
+      inputEl,
+      customTopicEl,
+      hostControlsEl,
+      hostTopicFormEl,
+      hostTopicInputEl,
+      hostTopicClearEl,
+    );
+
+    const switched = [];
+    const settingsUpdates = [];
+    const state = {
+      hasSelf: true,
+      sessionName: 'Lucia',
+      activeRoomId: 'fiesta-hall',
+      roomSummary: null,
+      roomFetchFailed: false,
+      roomSettings: {
+        unlisted: false,
+        locked: false,
+        hasPasscode: false,
+        isHost: true,
+        topic: 'Doors open at 7pm',
+      },
+    };
+
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      labelEl,
+      titleEl,
+      formatRoomName: (id) => id,
+      findNextOpenOverflowRoom: () => null,
+      onSwitchRoom: (roomId, opts) => switched.push({ roomId, opts }),
+      onUpdateRoomSettings: (patch) => settingsUpdates.push(patch),
+      getState: () => state,
+    });
+
+    assert.equal(hostControlsEl.hidden, false);
+    assert.equal(hostTopicInputEl.value, 'Doors open at 7pm');
+    assert.equal(hostTopicClearEl.hidden, false);
+
+    // Submitting host topic form sends trimmed topic
+    hostTopicInputEl.value = '  Music starts now!  ';
+    hostTopicFormEl.dispatch('submit');
+    assert.deepEqual(settingsUpdates.at(-1), { topic: 'Music starts now!' });
+
+    // Clicking clear sends empty topic and clears input
+    hostTopicClearEl.click();
+    assert.deepEqual(settingsUpdates.at(-1), { topic: '' });
+    assert.equal(hostTopicInputEl.value, '');
+
+    // Empty topic hides clear button on render
+    state.roomSettings.topic = '';
+    ctrl.render({ announce: false });
+    assert.equal(hostTopicClearEl.hidden, true);
+
+    // Custom room form passes optional topic in switch options
+    inputEl.value = 'music-lounge';
+    customTopicEl.value = '  Acoustic set  ';
+    formEl.dispatch('submit');
+    assert.deepEqual(switched.at(-1), {
+      roomId: 'music-lounge',
+      opts: { topic: 'Acoustic set' },
+    });
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDocument;
+  }
+});
+
+test('createRoomTopicNoticeController renders plain text, hides on overflow/empty rooms, and manages dismiss/reset lifecycle', () => {
+  const bannerEl = createMockElement('div', 'chat-room-topic');
+  bannerEl.hidden = true;
+  const textEl = createMockElement('p', 'chat-room-topic-text');
+  const dismissEl = createMockElement('button', 'chat-room-topic-dismiss');
+
+  const notice = createRoomTopicNoticeController({ bannerEl, textEl, dismissEl });
+
+  // Default/overflow rooms stay hidden even if a topic string is passed
+  notice.sync({ roomId: 'main', topic: 'Ignored in main' });
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(textEl.textContent, '');
+
+  notice.sync({ roomId: 'main-2', topic: 'Ignored in overflow' });
+  assert.equal(bannerEl.hidden, true);
+
+  // Custom room renders plain text (no HTML interpretation)
+  notice.sync({
+    roomId: 'fiesta-hall',
+    topic: '<img src=x onerror=alert(1)> Welcome!',
+    resetDismissed: true,
+  });
+  assert.equal(bannerEl.hidden, false);
+  assert.equal(textEl.textContent, '<img src=x onerror=alert(1)> Welcome!');
+
+  // Dismiss hides banner locally
+  dismissEl.click();
+  assert.equal(bannerEl.hidden, true);
+
+  // Unrelated room_settings update with same topic keeps banner dismissed
+  notice.sync({ roomId: 'fiesta-hall', topic: '<img src=x onerror=alert(1)> Welcome!' });
+  assert.equal(bannerEl.hidden, true);
+
+  // Host updates topic to a new non-empty value -> resets dismissed state and shows banner
+  notice.sync({ roomId: 'fiesta-hall', topic: 'Fireworks at midnight!' });
+  assert.equal(bannerEl.hidden, false);
+  assert.equal(textEl.textContent, 'Fireworks at midnight!');
+
+  // Dismissing then switching rooms resets dismissed state even if topic matches
+  dismissEl.click();
+  assert.equal(bannerEl.hidden, true);
+  notice.sync({
+    roomId: 'other-room',
+    topic: 'Fireworks at midnight!',
+    resetDismissed: true,
+  });
+  assert.equal(bannerEl.hidden, false);
+  assert.equal(textEl.textContent, 'Fireworks at midnight!');
+
+  // Clearing topic hides banner and resets dismissed state
+  dismissEl.click();
+  notice.sync({ roomId: 'other-room', topic: '' });
+  assert.equal(bannerEl.hidden, true);
+  notice.sync({ roomId: 'other-room', topic: 'Fireworks at midnight!' });
+  assert.equal(bannerEl.hidden, false);
+
+  // Disconnect reset hides banner
+  notice.reset();
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(textEl.textContent, '');
+});
+
+test('hud-shell.css constrains room popover grid tracks, prevents desktop trigger wrapping, and keeps narrow top bar single-row', () => {
+  const hudCss =
+    fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+    '\n' +
+    fs.readFileSync(new URL('../src/hud-room-switcher.css', import.meta.url), 'utf8');
+
+  const popoverRule = hudCss.match(/\.hud-room-popover\s*\{([^}]+)\}/);
+  assert.ok(popoverRule, 'expected .hud-room-popover rule');
+  assert.match(popoverRule[1], /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);
+  assert.match(popoverRule[1], /min-width:\s*0\s*;/);
+
+  const tabpanelRule = hudCss.match(/\.room-presence-tabpanel\s*\{([^}]+)\}/);
+  assert.ok(tabpanelRule, 'expected .room-presence-tabpanel rule');
+  assert.match(tabpanelRule[1], /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);
+  assert.match(tabpanelRule[1], /min-width:\s*0\s*;/);
+
+  const titleRule = hudCss.match(/\.hud-room-title\s*\{([^}]+)\}/);
+  assert.ok(titleRule, 'expected .hud-room-title rule');
+  assert.match(titleRule[1], /text-overflow:\s*ellipsis\s*;/);
+  assert.match(titleRule[1], /min-width:\s*0\s*;/);
+
+  const triggerRule = hudCss.match(/\.hud-room-switcher summary\s*\{([^}]+)\}/);
+  assert.ok(triggerRule, 'expected .hud-room-switcher summary rule');
+  assert.match(triggerRule[1], /white-space:\s*nowrap\s*;/);
+
+  const presenceLabelRule = hudCss.match(/#presence-count,\s*#presence-label\s*\{([^}]+)\}/);
+  assert.ok(presenceLabelRule, 'expected #presence-count, #presence-label rule');
+  assert.match(presenceLabelRule[1], /white-space:\s*nowrap\s*;/);
+
+  const roomLabelRule = hudCss.match(/\.hud-room-label\s*\{([^}]+)\}/);
+  assert.ok(roomLabelRule, 'expected .hud-room-label rule');
+  assert.match(roomLabelRule[1], /min-width:\s*0\s*;/);
+  assert.match(roomLabelRule[1], /text-overflow:\s*ellipsis\s*;/);
+
+  const narrowRule = hudCss.match(
+    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*360px\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(narrowRule, 'expected @media (pointer: coarse) and (max-width: 360px) block');
+  assert.match(narrowRule[1], /\.presence\s*\{[^}]*flex-wrap:\s*nowrap\s*;/);
+  assert.match(narrowRule[1], /#leave\s*\{[^}]*min-width:\s*var\(--touch-min\)\s*;/);
+  assert.match(narrowRule[1], /#leave span\s*\{[^}]*clip-path:\s*inset\(50%\)\s*;/);
+  assert.match(narrowRule[1], /#leave svg\s*\{[^}]*display:\s*block\s*;/);
+  assert.doesNotMatch(
+    hudCss,
+    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*340px\)/,
+    'legacy 340px wrapping media block should be replaced by single-row 360px rule',
+  );
+});
+
+test('hud-shell renders visible labels for room passcode inputs, avoids duplicate live regions on host status, and wires room_settings announcements', () => {
+  assert.match(
+    indexHtml,
+    /<label\b[^>]*for="hud-room-host-passcode-input"[^>]*class="eyebrow"[^>]*data-i18n="room\.hostPasscodeLabel"[^>]*>/,
+  );
+  assert.match(
+    indexHtml,
+    /<label\b[^>]*for="hud-room-custom-passcode"[^>]*class="eyebrow"[^>]*data-i18n="room\.customPasscodeLabel"[^>]*>/,
+  );
+  const hostStatusTag = indexHtml.match(/<p\b[^>]*id="hud-room-host-passcode-status"[^>]*>/);
+  assert.ok(hostStatusTag, 'expected #hud-room-host-passcode-status element');
+  assert.match(hostStatusTag[0], /\bhidden\b/);
+  assert.doesNotMatch(hostStatusTag[0], /\brole="(alert|status)"/);
+  assert.doesNotMatch(hostStatusTag[0], /\baria-live=/);
+  assert.match(
+    hudSrc,
+    /case 'room_settings':[\s\S]*?hudRoomController\?\.handleRoomSettingsUpdated\(\);/,
+  );
+
+  const keys = [
+    'room.hostPasscodeLabel',
+    'room.customPasscodeLabel',
+    'room.hostPasscodeSaved',
+    'room.hostPasscodeCleared',
+  ];
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `Missing en key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing ko key: ${key}`);
+  }
+});
+
+test('createHudRoomSwitcherController announces confirmed host passcode saves, changes, and clears politely and restores focus when Clear hides', () => {
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    activeElement: null,
+    createElement: (tag) => createMockElement(tag),
+  };
+  setLocale('en');
+
+  try {
+    const switcherEl = createMockElement('details', 'hud-room-switcher');
+    switcherEl.open = true;
+    const summaryEl = createMockElement('summary', 'hud-room-trigger');
+    const labelEl = createMockElement('span', 'hud-room-label');
+    const titleEl = createMockElement('strong', 'hud-room-popover-title');
+    const statusEl = createMockElement('p', 'hud-room-status');
+    const hostControlsEl = createMockElement('div', 'hud-room-host-controls');
+    const hostPasscodeFormEl = createMockElement('form', 'hud-room-host-passcode-form');
+    const hostPasscodeInputEl = createMockElement('input', 'hud-room-host-passcode-input');
+    const hostPasscodeClearEl = createMockElement('button', 'hud-room-host-passcode-clear');
+    const hostPasscodeStatusEl = createMockElement('p', 'hud-room-host-passcode-status');
+    switcherEl.append(
+      summaryEl,
+      labelEl,
+      titleEl,
+      statusEl,
+      hostControlsEl,
+      hostPasscodeFormEl,
+      hostPasscodeInputEl,
+      hostPasscodeClearEl,
+      hostPasscodeStatusEl,
+    );
+
+    const polite = [];
+    const announcer = {
+      announcePolite(message, options) {
+        polite.push({ message, options });
+        return true;
+      },
+      announceAssertive() {
+        return true;
+      },
+      resetKey() {},
+    };
+
+    const settingsUpdates = [];
+    const state = {
+      hasSelf: true,
+      sessionName: 'Lucia',
+      activeRoomId: 'fiesta-hall',
+      roomSummary: null,
+      roomFetchFailed: false,
+      roomSettings: {
+        unlisted: false,
+        locked: false,
+        hasPasscode: false,
+        isHost: true,
+        topic: '',
+      },
+    };
+
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      labelEl,
+      titleEl,
+      formatRoomName: (id) => id,
+      findNextOpenOverflowRoom: () => null,
+      onUpdateRoomSettings: (patch) => settingsUpdates.push(patch),
+      announcer,
+      getState: () => state,
+    });
+
+    // Initial render stays silent
+    assert.equal(polite.length, 0);
+    assert.equal(hostPasscodeStatusEl.hidden, true);
+    assert.equal(hostPasscodeClearEl.hidden, true);
+
+    // Submitting a new passcode stays silent until server room_settings confirms it
+    hostPasscodeInputEl.value = 'secret-1';
+    hostPasscodeFormEl.dispatch('submit');
+    assert.deepEqual(settingsUpdates.at(-1), { passcode: 'secret-1' });
+    assert.equal(polite.length, 0);
+
+    // Unrelated room_settings update before passcode confirmation stays silent
+    ctrl.handleRoomSettingsUpdated();
+    assert.equal(polite.length, 0);
+
+    // Confirmed save announces once politely and keeps room status silent
+    state.roomSettings.hasPasscode = true;
+    ctrl.handleRoomSettingsUpdated();
+    assert.equal(hostPasscodeStatusEl.hidden, false);
+    assert.equal(hostPasscodeClearEl.hidden, false);
+    assert.equal(polite.length, 1);
+    assert.deepEqual(polite[0], {
+      message: t('room.hostPasscodeSaved'),
+      options: { dedupeKey: 'hud-room-host-passcode', forceRepeat: true },
+    });
+
+    // Locale refresh does not re-announce
+    setLocale('ko');
+    ctrl.render({ announce: false });
+    assert.equal(polite.length, 1);
+
+    // Changing an already-active passcode re-announces with forceRepeat in current locale
+    hostPasscodeInputEl.value = 'secret-2';
+    hostPasscodeFormEl.dispatch('submit');
+    assert.equal(polite.length, 1);
+    ctrl.handleRoomSettingsUpdated();
+    assert.equal(polite.length, 2);
+    assert.deepEqual(polite[1], {
+      message: t('room.hostPasscodeSaved'),
+      options: { dedupeKey: 'hud-room-host-passcode', forceRepeat: true },
+    });
+
+    // Clearing passcode while Clear button holds focus moves focus to passcode input and announces clear
+    setLocale('en');
+    globalThis.document.activeElement = hostPasscodeClearEl;
+    hostPasscodeClearEl.click();
+    assert.deepEqual(settingsUpdates.at(-1), { passcode: null });
+    assert.equal(polite.length, 2);
+    state.roomSettings.hasPasscode = false;
+    ctrl.handleRoomSettingsUpdated();
+    assert.equal(hostPasscodeClearEl.hidden, true);
+    assert.equal(hostPasscodeStatusEl.hidden, true);
+    assert.equal(hostPasscodeInputEl.focusCount, 1);
+    assert.equal(polite.length, 3);
+    assert.deepEqual(polite[2], {
+      message: t('room.hostPasscodeCleared'),
+      options: { dedupeKey: 'hud-room-host-passcode', forceRepeat: true },
+    });
+
+    // Non-host room_settings updates stay silent even if a pending action existed
+    hostPasscodeInputEl.value = 'secret-3';
+    hostPasscodeFormEl.dispatch('submit');
+    state.roomSettings.isHost = false;
+    state.roomSettings.hasPasscode = true;
+    ctrl.handleRoomSettingsUpdated();
+    assert.equal(polite.length, 3);
+
+    // Room switch clears stale pending passcode action
+    state.roomSettings.isHost = true;
+    state.roomSettings.hasPasscode = false;
+    ctrl.render({ announce: false });
+    hostPasscodeInputEl.value = 'secret-4';
+    hostPasscodeFormEl.dispatch('submit');
+    state.activeRoomId = 'other-room';
+    state.roomSettings.hasPasscode = true;
+    ctrl.handleRoomSwitched({ roomId: 'other-room', autoOverflowed: false });
+    const countAfterSwitch = polite.length;
+    ctrl.handleRoomSettingsUpdated();
+    assert.equal(polite.length, countAfterSwitch);
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDocument;
+  }
 });

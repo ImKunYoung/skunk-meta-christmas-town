@@ -1,18 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import {
+  canStand,
+  findStandableOffset,
+  floorAt,
+  isIndexed,
+  moveFloor,
+} from '../shared/navigation.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
 const { createNpcSystem } = await import('../src/npcs.js');
 const { localizeNpc } = await import('../src/i18n.js');
+const { createLocalPathfinder } = await import('../src/pathfinding.js');
 
-test('createNpcSystem batches all 57 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
+test('createNpcSystem batches all 69 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer);
 
-    assert.equal(sys.count, 57, 'expected 57 NPCs');
-    assert.equal(sys.getAgents().length, 57);
+    assert.equal(sys.count, 69, 'expected 69 NPCs');
+    assert.equal(sys.getAgents().length, 69);
     assert.ok(
       sys.getAgents().every((agent) => agent.label.getAttribute('aria-hidden') === 'true'),
       'expected every decorative span.npc-tag to set aria-hidden="true"',
@@ -152,8 +160,8 @@ test('coat instanceColor stays synchronized with packed active instances across 
     camera.updateMatrixWorld();
     sys.update(0.1, 1 / 60, camera, 800, 800);
 
-    // Every NPC has 2 arm sleeves in the box coat bucket, so locate the bucket with capacity === 114
-    const sleeveBucket = colorBatches.find((im) => im.instanceColor.count === 57 * 2);
+    // Every NPC has 2 arm sleeves in the box coat bucket, so locate the bucket with capacity === 138
+    const sleeveBucket = colorBatches.find((im) => im.instanceColor.count === 69 * 2);
     assert.ok(sleeveBucket && sleeveBucket.count >= 2, 'expected active arm sleeves for npcA');
 
     // Find if npcA's color is present in active slots
@@ -282,6 +290,97 @@ test('nearbyNpcs and talk preserve baseline interaction contract', () => {
   });
 });
 
+test('talk selects contextual lines in EN and KO and falls back to baseline rotation', async () => {
+  const { getLocale, setLocale } = await import('../src/i18n.js');
+  const prevLocale = getLocale();
+  try {
+    withMockDom(({ namesContainer }) => {
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, namesContainer);
+      const [a0, a1] = sys.getAgents();
+
+      // Without context: rotates baseline lines in order
+      setLocale('en');
+      const enLoc0 = localizeNpc(a0.def, 'en');
+      assert.equal(sys.talk(a0, a0.x + 1, a0.north + 1).text, enLoc0.lines[0]);
+      assert.equal(sys.talk(a0, a0.x + 1, a0.north + 1).text, enLoc0.lines[1]);
+      assert.equal(sys.talk(a0, a0.x + 1, a0.north + 1).text, enLoc0.lines[2]);
+
+      // With context: selects alebrije -> discovered -> district -> repeat, then baseline
+      const enLoc1 = localizeNpc(a1.def, 'en');
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
+        enLoc1.context.alebrije,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { discoveredSpots: new Set(['cenote-cave']) }).text,
+        enLoc1.context.discovered,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { district: 'Plaza de los Recuerdos' }).text,
+        enLoc1.context.district,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { repeat: true }).text,
+        enLoc1.context.repeat,
+      );
+      // Once all active contextual lines have been seen in EN, falls back to baseline lines
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, {
+          alebrije: true,
+          discovered: true,
+          district: 'Plaza de los Recuerdos',
+          repeat: true,
+        }).text,
+        enLoc1.lines[a1.lineCursor - 1 - 3] ?? enLoc1.lines[4 % enLoc1.lines.length],
+      );
+
+      // Switching to KO serves matching Korean contextual lines with no English leakage
+      setLocale('ko');
+      const koLoc1 = localizeNpc(a1.def, 'ko');
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
+        koLoc1.context.alebrije,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { discoveredCount: 2 }).text,
+        koLoc1.context.discovered,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { district: 'Plaza de los Recuerdos' }).text,
+        koLoc1.context.district,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { repeat: true }).text,
+        koLoc1.context.repeat,
+      );
+
+      // Every NPC across the district cycles through distinct baseline lines in both EN and KO
+      const cycleSys = createNpcSystem(new THREE.Scene(), namesContainer, {
+        isIndexed: () => false,
+      });
+      for (const locale of ['en', 'ko']) {
+        setLocale(locale);
+        for (const agent of cycleSys.getAgents()) {
+          const loc = localizeNpc(agent.def, locale);
+          assert.ok(loc.lines.length >= 2, `expected >= 2 ${locale} lines for ${agent.def.id}`);
+          const seen = new Set();
+          for (let i = 0; i < loc.lines.length; i++) {
+            seen.add(cycleSys.talk(agent, agent.x + 1, agent.north + 1).text);
+          }
+          assert.equal(
+            seen.size,
+            loc.lines.length,
+            `expected ${agent.def.id} to cycle ${loc.lines.length} distinct ${locale} lines`,
+          );
+        }
+      }
+    });
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
 test('musicSparks skips sparkPosAttr uploads on steady reduced-motion ticks after initial upload', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
@@ -326,5 +425,742 @@ test('musicSparks skips sparkPosAttr uploads on steady reduced-motion ticks afte
       afterMoveVersion,
       'steady dt=0 ticks after movement must not increment sparkPosAttr.version',
     );
+  });
+});
+
+test('arrival deferral: when isIndexed() is false, update() performs zero nav queries and uses authored waypoints', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    let canStandCalls = 0;
+    let floorAtCalls = 0;
+    let moveFloorCalls = 0;
+    let snapCalls = 0;
+    let findPathCalls = 0;
+
+    const sys = createNpcSystem(scene, namesContainer, {
+      isIndexed: () => false,
+      canStand: (...args) => {
+        canStandCalls += 1;
+        return canStand(...args);
+      },
+      floorAt: (...args) => {
+        floorAtCalls += 1;
+        return floorAt(...args);
+      },
+      moveFloor: (...args) => {
+        moveFloorCalls += 1;
+        return moveFloor(...args);
+      },
+      findStandableOffset: (...args) => {
+        snapCalls += 1;
+        return findStandableOffset(...args);
+      },
+      pathfinder: {
+        findPath: () => {
+          findPathCalls += 1;
+          return null;
+        },
+      },
+    });
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(-13.4, 8.2, 21.5);
+    camera.lookAt(2.5, 11.4, -56);
+    camera.updateMatrixWorld();
+
+    const mover = sys.getAgents().find((a) => a.def.id === 'npc-customs');
+    assert.ok(mover, 'expected npc-customs');
+    const [p0, p1] = mover.def.path;
+
+    for (let f = 1; f <= 10; f++) {
+      sys.update(f * 0.1, 0.1, camera, 1440, 900);
+    }
+
+    assert.equal(canStandCalls, 0, 'expected 0 canStand calls while unindexed');
+    assert.equal(floorAtCalls, 0, 'expected 0 floorAt calls while unindexed');
+    assert.equal(moveFloorCalls, 0, 'expected 0 moveFloor calls while unindexed');
+    assert.equal(snapCalls, 0, 'expected 0 findStandableOffset calls while unindexed');
+    assert.equal(findPathCalls, 0, 'expected 0 findPath calls while unindexed');
+    assert.equal(sys.isPlanningComplete(), false, 'planning must not start while unindexed');
+
+    // Moving NPC should still linearly interpolate along authored def.path[0] -> def.path[1]
+    assert.ok(
+      Math.hypot(mover.x - p0[0], mover.north - p0[1]) > 0.2,
+      'moving NPC must advance along authored waypoints during arrival',
+    );
+    assert.ok(
+      Math.abs(mover.north - p0[1]) < 1e-6 && Math.abs(mover.north - p1[1]) < 1e-6,
+      'npc-customs should stay on authored linear segment while unindexed',
+    );
+  });
+});
+
+test('indexed NPCs snap all 69 starts to standable floors, update stationary musician sparks, and route all 114 moving segments cleanly', () => {
+  withMockDom(({ namesContainer }) => {
+    // Ensure the district spatial index is built so isIndexed() returns true.
+    assert.notEqual(floorAt(0, 74, 0.9), undefined);
+    assert.equal(isIndexed(), true);
+
+    const scene = new THREE.Scene();
+    let findPathCalls = 0;
+    const basePathfinder = createLocalPathfinder({
+      floorAt,
+      canStand,
+      moveFloor,
+      maxExpansions: 4000,
+      padding: 10,
+    });
+
+    const sys = createNpcSystem(scene, namesContainer, {
+      planBudgetPerFrame: 2,
+      pathfinder: {
+        findPath: (...args) => {
+          findPathCalls += 1;
+          return basePathfinder.findPath(...args);
+        },
+      },
+    });
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(-13.4, 8.2, 21.5);
+    camera.lookAt(2.5, 11.4, -56);
+    camera.updateMatrixWorld();
+
+    // Drain budgeted planning queue across frames
+    let framesToDrain = 0;
+    while (!sys.isPlanningComplete() && framesToDrain < 60) {
+      framesToDrain += 1;
+      sys.update(framesToDrain * (1 / 60), 0, camera, 1440, 900);
+    }
+
+    assert.equal(sys.isPlanningComplete(), true, 'planning queue must drain cleanly');
+    assert.ok(
+      framesToDrain > 1,
+      `expected budgeted planning to spread across multiple frames, drained in ${framesToDrain}`,
+    );
+    const plannedFindPathCalls = findPathCalls;
+    assert.ok(plannedFindPathCalls > 0, 'expected blocked segments to invoke findPath');
+
+    // All 69 NPCs must stand on valid surfaces where canStand returns true
+    const agents = sys.getAgents();
+    assert.equal(agents.length, 69);
+    for (const a of agents) {
+      assert.equal(
+        canStand(a.x, a.north, a.floor),
+        true,
+        `NPC ${a.def.id} must resolve to a standable position, got (${a.x}, ${a.north}, ${a.floor})`,
+      );
+    }
+
+    // Stationary musicians that snapped must have updated spark anchor vertices
+    const sparkPos = sys.musicSparks.geometry.attributes.position.array;
+    const stationaryMusical = agents.filter((a) => a.isMusical && !a.isMoving);
+    for (const id of ['npc-cafe-marigold-gtr', 'npc-panteon-violin']) {
+      const mIdx = stationaryMusical.findIndex((a) => a.def.id === id);
+      assert.ok(mIdx >= 0, `expected stationary musician ${id}`);
+      const agent = stationaryMusical[mIdx];
+      const base = mIdx * 4 * 3;
+      assert.ok(
+        Math.abs(sparkPos[base] - agent.x) < 1e-4 &&
+          Math.abs(sparkPos[base + 1] - agent.floor) < 1e-4 &&
+          Math.abs(sparkPos[base + 2] - -agent.north) < 1e-4,
+        `expected musicSparks anchor for ${id} to match snapped position`,
+      );
+    }
+
+    // Every resolved polyline edge across all 45 moving NPCs (114 segments) must pass moveFloor
+    const movingAgents = agents.filter((a) => a.isMoving);
+    assert.equal(movingAgents.length, 45, 'expected 45 moving NPCs');
+    let totalSegments = 0;
+    for (const a of movingAgents) {
+      assert.ok(Array.isArray(a.segPolylines), `expected cached segPolylines on ${a.def.id}`);
+      assert.equal(a.segPolylines.length, a.snappedPath.length);
+      for (let s = 0; s < a.segPolylines.length; s++) {
+        totalSegments += 1;
+        const poly = a.segPolylines[s];
+        assert.ok(poly && poly.points.length >= 2, `expected polyline for ${a.def.id} seg ${s}`);
+        for (let k = 0; k < poly.points.length - 1; k++) {
+          const e0 = poly.points[k];
+          const e1 = poly.points[k + 1];
+          const nextFloor = moveFloor(e0[0], e0[1], e1[0], e1[1], e0[2]);
+          assert.notEqual(
+            nextFloor,
+            undefined,
+            `expected walkable edge ${k} on ${a.def.id} seg ${s} (${e0} -> ${e1})`,
+          );
+        }
+      }
+    }
+    assert.equal(totalSegments, 114, 'expected 114 moving NPC segments');
+
+    // Verify long bridge route resolved with obstacle-free multi-point polyline
+    const bridgeNpc = movingAgents.find((a) => a.def.id === 'npc-panteon-bridge');
+    assert.ok(bridgeNpc, 'expected npc-panteon-bridge');
+    assert.ok(
+      bridgeNpc.segPolylines[0].points.length > 2 && bridgeNpc.segPolylines[1].points.length > 2,
+      'expected npc-panteon-bridge to resolve multi-point obstacle-free polylines',
+    );
+
+    // Steady-state frames must reuse cached polylines with 0 additional findPath calls
+    // and keep all 57 NPCs on standable surfaces while walking.
+    for (let f = 1; f <= 30; f++) {
+      sys.update((framesToDrain + f) * (1 / 60), 1 / 60, camera, 1440, 900);
+    }
+    assert.equal(
+      findPathCalls,
+      plannedFindPathCalls,
+      'steady-state frames must not rerun A* pathfinding',
+    );
+    for (const a of agents) {
+      assert.equal(
+        canStand(a.x, a.north, a.floor),
+        true,
+        `NPC ${a.def.id} must remain standable while walking at (${a.x}, ${a.north}, ${a.floor})`,
+      );
+    }
+  });
+});
+
+test('moving NPCs blend smoothly when navigation indexes mid-walk and fall back to snapped endpoints when findPath returns null', () => {
+  withMockDom(({ namesContainer }) => {
+    assert.notEqual(floorAt(0, 74, 0.9), undefined);
+
+    const scene = new THREE.Scene();
+    let indexed = false;
+    const sys = createNpcSystem(scene, namesContainer, {
+      isIndexed: () => indexed,
+      planBudgetPerFrame: 2,
+    });
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(0, 10, 0);
+    camera.lookAt(0, 0, -50);
+    camera.updateMatrixWorld();
+
+    // Advance during arrival (unindexed) so moving NPCs are mid-segment
+    for (let f = 1; f <= 60; f++) {
+      sys.update(f * (1 / 60), 1 / 60, camera, 1440, 900);
+    }
+
+    const bridgeNpc = sys.getAgents().find((a) => a.def.id === 'npc-panteon-bridge');
+    assert.ok(bridgeNpc && bridgeNpc.segT > 0, 'expected npc-panteon-bridge mid-segment');
+
+    // Flip navigation to indexed and step smoothly; verify no large single-frame teleport jump
+    indexed = true;
+    let maxStepDist = 0;
+    let prevX = bridgeNpc.x;
+    let prevNorth = bridgeNpc.north;
+    for (let f = 1; f <= 60; f++) {
+      sys.update(1 + f * (1 / 60), 1 / 60, camera, 1440, 900);
+      const stepDist = Math.hypot(bridgeNpc.x - prevX, bridgeNpc.north - prevNorth);
+      if (stepDist > maxStepDist) maxStepDist = stepDist;
+      prevX = bridgeNpc.x;
+      prevNorth = bridgeNpc.north;
+    }
+    assert.equal(sys.isPlanningComplete(), true);
+    assert.ok(
+      maxStepDist < 0.5,
+      `expected smooth blend without teleport jump, got maxStepDist=${maxStepDist.toFixed(3)}m`,
+    );
+    assert.equal(
+      canStand(bridgeNpc.x, bridgeNpc.north, bridgeNpc.floor),
+      true,
+      'expected npc-panteon-bridge to settle on a standable surface after blending',
+    );
+
+    // Verify graceful fallback to snapped endpoints when findPath() returns null
+    const fallbackScene = new THREE.Scene();
+    const fallbackSys = createNpcSystem(fallbackScene, namesContainer, {
+      isIndexed: () => true,
+      pathfinder: { findPath: () => null },
+      planBudgetPerFrame: 10,
+    });
+    for (let f = 1; f <= 10 && !fallbackSys.isPlanningComplete(); f++) {
+      fallbackSys.update(f * (1 / 60), 1 / 60, camera, 1440, 900);
+    }
+    assert.equal(fallbackSys.isPlanningComplete(), true);
+    const fallbackCustoms = fallbackSys.getAgents().find((a) => a.def.id === 'npc-customs');
+    assert.ok(fallbackCustoms.segPolylines[0], 'expected fallback polyline when findPath is null');
+    assert.equal(
+      fallbackCustoms.segPolylines[0].points.length,
+      2,
+      'fallback polyline should connect the two snapped endpoints',
+    );
+    assert.deepEqual(fallbackCustoms.segPolylines[0].points[0], fallbackCustoms.snappedPath[0]);
+    assert.deepEqual(fallbackCustoms.segPolylines[0].points[1], fallbackCustoms.snappedPath[1]);
+  });
+});
+
+function angleDiff(a, b) {
+  const d = a - b;
+  return Math.atan2(Math.sin(d), Math.cos(d));
+}
+
+test('talk() holds stationary NPC facing toward player during talkTimer and blends back smoothly after expiry', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const stationary = sys.getAgents().find((a) => !a.isMoving);
+    assert.ok(stationary, 'expected at least one stationary NPC');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(stationary.x, stationary.floor + 1.6, -stationary.north + 5);
+    camera.lookAt(stationary.x, stationary.floor + 1.1, -stationary.north);
+    camera.updateMatrixWorld();
+
+    // Stand directly east-south of the NPC so player direction is far from sway yaw 0
+    const playerX = stationary.x + 2.5;
+    const playerNorth = stationary.north - 1.5;
+    const expectedYaw = -Math.atan2(playerX - stationary.x, playerNorth - stationary.north);
+
+    sys.talk(stationary, playerX, playerNorth);
+    assert.ok(stationary.talkTimer > 2.6, 'expected talkTimer > waveTimer');
+    assert.equal(stationary.waveTimer, 2.6);
+
+    // Step across the entire talk window; yaw must stay within 0.05 rad of player direction
+    let t = 0;
+    const dt = 1 / 30;
+    for (let f = 0; f < 90; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900);
+      if (stationary.talkTimer > 0) {
+        const err = Math.abs(angleDiff(stationary.yaw, expectedYaw));
+        assert.ok(
+          err < 0.05,
+          `stationary NPC yaw drifted by ${err.toFixed(4)} rad on tick ${f} while talkTimer=${stationary.talkTimer.toFixed(2)}`,
+        );
+      }
+    }
+
+    // Advance until talkTimer expires and verify smooth blend back without a large 1-frame snap
+    while (stationary.talkTimer > 0) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900);
+    }
+    const yawAtExpiry = stationary.yaw;
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900);
+    const firstPostExpiryStep = Math.abs(angleDiff(stationary.yaw, yawAtExpiry));
+    assert.ok(
+      firstPostExpiryStep < 0.5,
+      `expected smooth yaw blend after talkTimer expiry, got 1-frame jump of ${firstPostExpiryStep.toFixed(3)} rad`,
+    );
+  });
+});
+
+test('talk() pauses moving NPC advancement and holds facing until talkTimer expires, then resumes walking', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const mover = sys.getAgents().find((a) => a.isMoving);
+    assert.ok(mover, 'expected at least one moving NPC');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(mover.x, mover.floor + 1.6, -mover.north + 5);
+    camera.lookAt(mover.x, mover.floor + 1.1, -mover.north);
+    camera.updateMatrixWorld();
+
+    // Advance slightly so mover is mid-segment
+    sys.update(0.2, 0.2, camera, 1440, 900);
+    const xBefore = mover.x;
+    const nBefore = mover.north;
+
+    const playerX = mover.x - 2.0;
+    const playerNorth = mover.north + 2.0;
+    const expectedYaw = -Math.atan2(playerX - mover.x, playerNorth - mover.north);
+
+    sys.talk(mover, playerX, playerNorth);
+    assert.ok(mover.talkTimer > 0);
+
+    let t = 0.2;
+    const dt = 0.1;
+    while (mover.talkTimer > dt) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900);
+      assert.equal(mover.x - xBefore, 0, 'moving NPC dx must be 0 during talkTimer');
+      assert.equal(mover.north - nBefore, 0, 'moving NPC dnorth must be 0 during talkTimer');
+      const err = Math.abs(angleDiff(mover.yaw, expectedYaw));
+      assert.ok(err < 0.05, `moving NPC yaw drifted by ${err.toFixed(4)} rad during talkTimer`);
+    }
+
+    // Expire talkTimer and step forward; mover should resume walking
+    for (let f = 0; f < 10; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900);
+    }
+    assert.equal(mover.talkTimer, 0);
+    assert.ok(
+      Math.hypot(mover.x - xBefore, mover.north - nBefore) > 0.2,
+      'moving NPC must resume advancing along its path after talkTimer expires',
+    );
+  });
+});
+
+test('SLOT_HEAD rotates skull/face/hat pieces independently during talkTimer while keeping <= 27 InstancedMeshes', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    let instancedMeshes = 0;
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) {
+        instancedMeshes += 1;
+        batches.push(obj);
+      }
+    });
+    assert.ok(
+      instancedMeshes > 0 && instancedMeshes <= 27,
+      `expected <= 27 InstancedMeshes with SLOT_HEAD, got ${instancedMeshes}`,
+    );
+
+    const npc = sys.getAgents().find((a) => a.def.hat === 'sombrero');
+    assert.ok(npc, 'expected an NPC with a sombrero hat');
+
+    // Skull, jaw, eyes, cheeks, nose (7 pieces) + sombrero (2 pieces) = 9 pieces on SLOT_HEAD (slot 6)
+    const headPieces = npc.pieces.filter((p) => p.slot === 6);
+    assert.equal(
+      headPieces.length,
+      9,
+      'expected 7 head/face pieces + 2 sombrero pieces on SLOT_HEAD',
+    );
+
+    const camera = new THREE.PerspectiveCamera(15, 1, 0.1, 1400);
+    camera.position.set(npc.x, npc.floor + 1.5, -npc.north + 3.0);
+    camera.lookAt(npc.x, npc.floor + 1.4, -npc.north);
+    camera.updateMatrixWorld();
+
+    sys.talk(npc, npc.x + 1.5, npc.north + 2.0);
+    sys.update(0.25, 0.1, camera, 800, 800);
+
+    assert.ok(
+      Math.abs(npc.headPitch) > 1e-3 || Math.abs(npc.headYaw) > 1e-3,
+      `expected non-zero headPitch or headYaw during talkTimer, got pitch=${npc.headPitch}, yaw=${npc.headYaw}`,
+    );
+
+    // Inspect the skull's packed instance matrix to confirm pitch/tilt is reflected on the GPU matrix
+    const skullPiece = headPieces[0];
+    const skullBatch = batches[skullPiece.bucketIndex];
+    assert.ok(skullBatch && skullBatch.count > 0, 'expected active instances in skull bucket');
+    const instMat = new THREE.Matrix4();
+    const up = new THREE.Vector3();
+    let foundTiltedSkull = false;
+    for (let k = 0; k < skullBatch.count; k++) {
+      skullBatch.getMatrixAt(k, instMat);
+      // Extract local Y-axis direction (column 1); pure Y-rotation body keeps up.x=0, up.z=0,
+      // while non-zero headPitch tilts the Y-axis off vertical.
+      up.set(instMat.elements[4], instMat.elements[5], instMat.elements[6]).normalize();
+      if (Math.hypot(up.x, up.z) > 1e-3) {
+        foundTiltedSkull = true;
+        break;
+      }
+    }
+    assert.ok(
+      foundTiltedSkull,
+      'expected skull InstancedMesh matrix to reflect non-zero SLOT_HEAD pitch tilt during talkTimer',
+    );
+  });
+});
+
+test('all 8 co-located musician pairs within 12m start with synchronized stride phases and stay in phase across update() ticks', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const musicians = sys.getAgents().filter((a) => a.isMusical);
+    const pairs = [];
+    for (let i = 0; i < musicians.length; i++) {
+      for (let j = i + 1; j < musicians.length; j++) {
+        const a = musicians[i];
+        const b = musicians[j];
+        if (Math.abs(a.floor - b.floor) <= 1.5 && Math.hypot(a.x - b.x, a.north - b.north) <= 12) {
+          pairs.push([a, b]);
+        }
+      }
+    }
+    assert.equal(
+      pairs.length,
+      8,
+      `expected 8 co-located musician pairs within 12m, got ${pairs.length}`,
+    );
+
+    // All 8 pairs start with synchronized stride phases and shared rhythmTempo
+    for (const [a, b] of pairs) {
+      assert.ok(a.rhythmTempo > 0 && a.rhythmTempo === b.rhythmTempo);
+      assert.equal(
+        a.stride,
+        b.stride,
+        `expected synchronized initial stride for ${a.def.id} and ${b.def.id}`,
+      );
+    }
+
+    // Step across many ticks with camera focused on only one area (so other ensembles are culled)
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(pairs[0][0].x, pairs[0][0].floor + 2, -pairs[0][0].north + 8);
+    camera.lookAt(pairs[0][0].x, pairs[0][0].floor + 1, -pairs[0][0].north);
+    camera.updateMatrixWorld();
+
+    for (let f = 1; f <= 120; f++) {
+      sys.update(f * (1 / 30), 1 / 30, camera, 1440, 900);
+    }
+
+    for (const [a, b] of pairs) {
+      assert.ok(
+        Math.abs(a.stride - b.stride) < 1e-9,
+        `expected ${a.def.id} and ${b.def.id} to stay in phase, got ${a.stride} vs ${b.stride}`,
+      );
+    }
+  });
+});
+
+test('moving NPCs enter a finite waypoint dwell pause with head scanning when segT wraps and resume walking afterward', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const mover = sys.getAgents().find((a) => a.isMoving);
+    assert.ok(mover, 'expected a moving NPC');
+
+    // Place mover right at the end of its first segment so the next tick wraps segT
+    mover.seg = 0;
+    mover.segT = 0.999;
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(mover.x, mover.floor + 2, -mover.north + 6);
+    camera.lookAt(mover.x, mover.floor + 1, -mover.north);
+    camera.updateMatrixWorld();
+
+    let t = 0.1;
+    const dt = 0.1;
+    sys.update(t, dt, camera, 1440, 900);
+
+    assert.equal(mover.seg, 1, 'expected mover to advance to next segment on wrap');
+    assert.equal(mover.segT, 0, 'expected mover to stop cleanly at waypoint segT=0');
+    assert.ok(
+      mover.dwellTimer > 0 && mover.dwellTimer <= 3.0,
+      `expected finite dwellTimer, got ${mover.dwellTimer}`,
+    );
+
+    const dwellX = mover.x;
+    const dwellNorth = mover.north;
+    let maxHeadYawDuringDwell = 0;
+
+    // While dwellTimer > 0, mover stays stationary and scans its head
+    while (mover.dwellTimer > dt) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900);
+      assert.equal(mover.x, dwellX, 'mover must hold x during waypoint dwell');
+      assert.equal(mover.north, dwellNorth, 'mover must hold north during waypoint dwell');
+      maxHeadYawDuringDwell = Math.max(maxHeadYawDuringDwell, Math.abs(mover.headYaw));
+    }
+    assert.ok(
+      maxHeadYawDuringDwell > 0.05,
+      `expected subtle SLOT_HEAD scanning during dwell, got maxHeadYaw=${maxHeadYawDuringDwell}`,
+    );
+
+    // Once dwellTimer reaches zero, mover resumes walking along segment 1
+    for (let f = 0; f < 10; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900);
+    }
+    assert.equal(mover.dwellTimer, 0);
+    assert.ok(
+      Math.hypot(mover.x - dwellX, mover.north - dwellNorth) > 0.1,
+      'mover must resume walking after dwellTimer expires',
+    );
+  });
+});
+
+test('two non-talking NPCs passing within greeting distance on the same floor pause, greet, and respect greetCooldown', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const agents = sys.getAgents();
+    let npcA = null;
+    let npcB = null;
+    for (const a of agents) {
+      if (!a.isMoving) continue;
+      const match = agents.find((b) => !b.isMoving && Math.abs(b.floor - a.floor) < 0.5);
+      if (match) {
+        npcA = a;
+        npcB = match;
+        break;
+      }
+    }
+    assert.ok(npcA && npcB, 'expected a moving and stationary NPC on the same floor');
+
+    // Move npcA within greeting distance of npcB on the same floor
+    npcA.x = npcB.x + 1.5;
+    npcA.north = npcB.north;
+    npcA.floor = npcB.floor;
+    npcA.greetCooldown = 0;
+    npcB.greetCooldown = 0;
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(npcB.x, npcB.floor + 2, -npcB.north + 6);
+    camera.lookAt(npcB.x, npcB.floor + 1, -npcB.north);
+    camera.updateMatrixWorld();
+
+    // First tick triggers mutual greeting
+    let t = 0.1;
+    const dt = 0.1;
+    sys.update(t, dt, camera, 1440, 900);
+
+    assert.ok(
+      npcA.greetTimer > 0 && npcB.greetTimer > 0,
+      'both NPCs should enter greetTimer pause',
+    );
+    assert.ok(npcA.greetCooldown > npcA.greetTimer && npcB.greetCooldown > npcB.greetTimer);
+    assert.ok(
+      npcA.waveTimer > 0 && npcB.waveTimer > 0,
+      'both NPCs should wave during peer greeting',
+    );
+
+    const pausedX = npcA.x;
+    const pausedNorth = npcA.north;
+
+    // While greetTimer > 0, moving npcA stays paused
+    while (npcA.greetTimer > dt) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900);
+      assert.equal(npcA.x, pausedX, 'moving NPC must stay paused during greetTimer');
+      assert.equal(npcA.north, pausedNorth, 'moving NPC must stay paused during greetTimer');
+    }
+
+    // Expire greetTimer while greetCooldown is still active; keep them close and verify NO re-trigger
+    t += dt * 2;
+    sys.update(t, dt * 2, camera, 1440, 900);
+    assert.equal(npcA.greetTimer, 0);
+    assert.ok(npcA.greetCooldown > 0);
+    npcA.x = npcB.x + 1.2;
+    npcA.north = npcB.north;
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900);
+    assert.equal(
+      npcA.greetTimer,
+      0,
+      'NPCs must not re-trigger peer greeting while greetCooldown > 0',
+    );
+
+    // Different-floor NPCs within horizontal greeting distance must not greet
+    const otherFloor = agents.find((a) => Math.abs(a.floor - npcB.floor) > 3.0);
+    assert.ok(otherFloor, 'expected an NPC on a different floor');
+    otherFloor.x = npcB.x + 1.0;
+    otherFloor.north = npcB.north;
+    otherFloor.greetCooldown = 0;
+    npcB.greetCooldown = 0;
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900);
+    assert.equal(otherFloor.greetTimer, 0, 'NPCs on different floors must not peer-greet');
+  });
+});
+
+test('reduced-motion / paused ticks (dt === 0) freeze social timers, movement, and sparkPosAttr uploads', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const posAttr = sys.musicSparks.geometry.attributes.position;
+
+    const mover = sys.getAgents().find((a) => a.isMoving);
+    assert.ok(mover);
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(mover.x, mover.floor + 2, -mover.north + 6);
+    camera.lookAt(mover.x, mover.floor + 1, -mover.north);
+    camera.updateMatrixWorld();
+
+    // Warm up initial upload
+    sys.update(0, 0, camera, 1440, 900);
+    const versionAfterWarmup = posAttr.version;
+
+    sys.talk(mover, mover.x + 2, mover.north);
+    const talkBefore = mover.talkTimer;
+    const waveBefore = mover.waveTimer;
+    const xBefore = mover.x;
+    const northBefore = mover.north;
+
+    for (let f = 0; f < 20; f++) {
+      sys.update(0, 0, camera, 1440, 900);
+    }
+
+    assert.equal(mover.talkTimer, talkBefore, 'dt=0 must not decrement talkTimer');
+    assert.equal(mover.waveTimer, waveBefore, 'dt=0 must not decrement waveTimer');
+    assert.equal(mover.x, xBefore, 'dt=0 must not move NPC x');
+    assert.equal(mover.north, northBefore, 'dt=0 must not move NPC north');
+    assert.equal(posAttr.version, versionAfterWarmup, 'dt=0 must not upload sparkPosAttr');
+  });
+});
+
+test('pulsePhrase sets decaying agent.phrasePulse and boosts musicSparks uSize without touching sparkPosAttr', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const posAttr = sys.musicSparks.geometry.attributes.position;
+    const uSize = sys.musicSparks.material.uniforms.uSize;
+
+    const musician = sys.getAgents().find((a) => a.isMusical && !a.isMoving);
+    assert.ok(musician, 'expected a stationary musical NPC');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(musician.x, musician.floor + 2, -musician.north + 6);
+    camera.lookAt(musician.x, musician.floor + 1, -musician.north);
+    camera.updateMatrixWorld();
+
+    // Warm up initial upload
+    sys.update(0.1, 0, camera, 1440, 900);
+    const baseSize = uSize.value;
+    const posVersionBefore = posAttr.version;
+
+    // Trigger phrase pulse
+    sys.pulsePhrase(musician, 'guitar', 0.9);
+    assert.equal(musician.phrasePulse, 0.9);
+    assert.equal(posAttr.version, posVersionBefore, 'pulsePhrase must not touch sparkPosAttr');
+
+    // Update with dt=0 preserves pulse and boosts uSize immediately
+    sys.update(0.1, 0, camera, 1440, 900);
+    assert.ok(uSize.value > baseSize, `expected uSize ${uSize.value} > base ${baseSize}`);
+    assert.equal(posAttr.version, posVersionBefore);
+
+    // Advance with dt > 0 so pulse decays smoothly back to 0 and uSize returns to base
+    const boostedSize = uSize.value;
+    sys.update(0.2, 0.1, camera, 1440, 900);
+    assert.ok(musician.phrasePulse > 0 && musician.phrasePulse < 0.9, 'phrasePulse should decay');
+    assert.ok(uSize.value < boostedSize && uSize.value > baseSize, 'uSize should decay smoothly');
+
+    for (let f = 0; f < 20; f++) {
+      sys.update(0.3 + f * 0.05, 0.05, camera, 1440, 900);
+    }
+    assert.equal(musician.phrasePulse, 0, 'phrasePulse should settle to 0');
+    assert.ok(Math.abs(uSize.value - baseSize) < 1e-6, 'uSize should return to base size');
+  });
+});
+
+test('createNpcSystem.setDensity scales musicSparks drawRange and toggles visibility cleanly', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const { musicSparks } = sys;
+    const total = musicSparks.geometry.attributes.position.count;
+    assert.equal(total, 140);
+
+    assert.equal(sys.setDensity(0.5), 70);
+    assert.equal(musicSparks.geometry.drawRange.start, 0);
+    assert.equal(musicSparks.geometry.drawRange.count, 70);
+    assert.equal(musicSparks.visible, true);
+
+    assert.equal(sys.setDensity(0.25), 35);
+    assert.equal(musicSparks.geometry.drawRange.count, 35);
+    assert.equal(musicSparks.visible, true);
+
+    assert.equal(sys.setDensity(0), 0);
+    assert.equal(musicSparks.geometry.drawRange.count, 0);
+    assert.equal(musicSparks.visible, false);
+
+    assert.equal(sys.setDensity(1), 140);
+    assert.equal(musicSparks.geometry.drawRange.count, 140);
+    assert.equal(musicSparks.visible, true);
   });
 });

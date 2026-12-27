@@ -202,3 +202,274 @@ export function findAdjacentEntry(previousKeys, focusedKey, nextMap) {
   }
   return null;
 }
+
+export function isLiveRegionElement(el) {
+  if (!el) return false;
+  const ariaLive = el.getAttribute?.('aria-live');
+  if (ariaLive && ariaLive !== 'off') return true;
+  const role = el.getAttribute?.('role');
+  return role === 'status' || role === 'alert';
+}
+
+export function createBackgroundInertController(
+  overlay,
+  { levels = 2, exclude = null, initialTargets = [] } = {},
+) {
+  let inertElements = Array.isArray(initialTargets) ? initialTargets.filter(Boolean) : [];
+
+  function shouldExclude(el) {
+    if (!el || el.inert || isLiveRegionElement(el)) return true;
+    if (typeof exclude === 'function') return Boolean(exclude(el));
+    if (Array.isArray(exclude)) return exclude.includes(el);
+    return false;
+  }
+
+  function setActive(active) {
+    if (active) {
+      if (!overlay || inertElements.length > 0) return;
+      const targets = [];
+      let current = overlay;
+      for (let depth = 0; depth < levels; depth++) {
+        const parent = getParentNode(current);
+        if (!parent?.children) break;
+        for (const sibling of parent.children) {
+          if (sibling !== current && !shouldExclude(sibling)) {
+            targets.push(sibling);
+          }
+        }
+        current = parent;
+      }
+      for (const el of targets) {
+        el.inert = true;
+      }
+      inertElements = targets;
+      return;
+    }
+    for (const el of inertElements) {
+      el.inert = false;
+    }
+    inertElements = [];
+  }
+
+  return {
+    setActive,
+    isActive: () => inertElements.length > 0,
+  };
+}
+
+export function resolveTablistNavigationIndex(event, currentIndex, count) {
+  if (
+    !event ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    count <= 0 ||
+    currentIndex < 0 ||
+    currentIndex >= count
+  ) {
+    return -1;
+  }
+  switch (event.key) {
+    case 'ArrowRight':
+      return (currentIndex + 1) % count;
+    case 'ArrowLeft':
+      return (currentIndex - 1 + count) % count;
+    case 'Home':
+      return 0;
+    case 'End':
+      return count - 1;
+    default:
+      return -1;
+  }
+}
+
+export function syncTabElementState(
+  button,
+  selected,
+  { panel = null, toggleActiveClass = true } = {},
+) {
+  if (!button) return;
+  if (toggleActiveClass) {
+    button.classList?.toggle('is-active', selected);
+  }
+  button.setAttribute?.('aria-selected', String(selected));
+  button.setAttribute?.('tabindex', selected ? '0' : '-1');
+  button.tabIndex = selected ? 0 : -1;
+  if (panel) {
+    panel.hidden = !selected;
+  }
+}
+
+export function createTablistController({
+  tabs = [],
+  initialTab = null,
+  fallbackTab = null,
+  onSelect = null,
+  stopPropagation = false,
+  requirePanel = false,
+} = {}) {
+  const entries = tabs.filter(
+    (entry) => entry?.id && entry?.button && (!requirePanel || entry?.panel),
+  );
+  const cleanupFns = [];
+  let activeId =
+    entries.find((entry) => entry.id === initialTab)?.id ??
+    entries.find((entry) => entry.id === fallbackTab)?.id ??
+    entries[0]?.id ??
+    fallbackTab ??
+    null;
+
+  function applyState(nextId, { focus = false, notify = true, viaKeyboard = false } = {}) {
+    if (!entries.some((entry) => entry.id === nextId)) return activeId;
+    const previousTab = activeId;
+    activeId = nextId;
+    for (const entry of entries) {
+      const selected = entry.id === activeId;
+      syncTabElementState(entry.button, selected, { panel: entry.panel ?? null });
+      if (selected && focus) {
+        entry.button.focus?.({ preventScroll: true });
+      }
+    }
+    if (notify) {
+      onSelect?.(activeId, { previousTab, viaKeyboard });
+    }
+    return activeId;
+  }
+
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    const onClick = (event) => {
+      applyState(entry.id, { focus: false, notify: true, viaKeyboard: event?.detail === 0 });
+    };
+    const onKeyDown = (event) => {
+      const targetIndex = resolveTablistNavigationIndex(event, index, entries.length);
+      if (targetIndex === -1) return;
+      event.preventDefault?.();
+      if (stopPropagation) {
+        event.stopPropagation?.();
+      }
+      applyState(entries[targetIndex].id, { focus: true, notify: true, viaKeyboard: true });
+    };
+    entry.button.addEventListener?.('click', onClick);
+    entry.button.addEventListener?.('keydown', onKeyDown);
+    cleanupFns.push(() => {
+      entry.button.removeEventListener?.('click', onClick);
+      entry.button.removeEventListener?.('keydown', onKeyDown);
+    });
+  }
+
+  if (activeId !== null) {
+    applyState(activeId, { focus: false, notify: false });
+  }
+
+  return {
+    getActiveTab() {
+      return activeId;
+    },
+    setActiveTab(id, options) {
+      return applyState(id, options);
+    },
+    destroy() {
+      for (const fn of cleanupFns.splice(0)) fn();
+    },
+  };
+}
+
+export function createHoverFocusAutoDismiss({
+  element = null,
+  doc = typeof document !== 'undefined' ? document : null,
+  fallbackTargets = [],
+  onRestoreFocus = null,
+  canSchedule = () => true,
+  getDelayMs = () => 0,
+  onAutoDismiss = null,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+} = {}) {
+  let hovered = false;
+  let focused = false;
+  let timer = null;
+
+  function cancelTimer() {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  }
+
+  function hideNow() {
+    cancelTimer();
+    if (element && !element.hidden) {
+      restoreFocusBeforeHide(element, {
+        doc,
+        candidates: fallbackTargets,
+        fallback: onRestoreFocus,
+      });
+    }
+    if (element) {
+      element.hidden = true;
+    }
+  }
+
+  function schedule() {
+    cancelTimer();
+    if (!element || element.hidden || hovered || focused) return;
+    const allowed = typeof canSchedule === 'function' ? canSchedule() : Boolean(canSchedule);
+    if (!allowed) return;
+    const delay = typeof getDelayMs === 'function' ? getDelayMs() : getDelayMs;
+    if (!(delay > 0)) return;
+    timer = setTimer(() => {
+      timer = null;
+      if (hovered || focused) return;
+      onAutoDismiss?.();
+      hideNow();
+    }, delay);
+  }
+
+  function resetInteraction() {
+    hovered = false;
+    focused = false;
+  }
+
+  const onMouseEnter = () => {
+    hovered = true;
+    cancelTimer();
+  };
+  const onMouseLeave = () => {
+    hovered = false;
+    schedule();
+  };
+  const onFocusIn = () => {
+    focused = true;
+    cancelTimer();
+  };
+  const onFocusOut = (event) => {
+    const nextTarget = event?.relatedTarget ?? null;
+    if (nextTarget && typeof element?.contains === 'function' && element.contains(nextTarget)) {
+      return;
+    }
+    focused = false;
+    schedule();
+  };
+
+  element?.addEventListener?.('mouseenter', onMouseEnter);
+  element?.addEventListener?.('mouseleave', onMouseLeave);
+  element?.addEventListener?.('focusin', onFocusIn);
+  element?.addEventListener?.('focusout', onFocusOut);
+
+  function destroy() {
+    cancelTimer();
+    element?.removeEventListener?.('mouseenter', onMouseEnter);
+    element?.removeEventListener?.('mouseleave', onMouseLeave);
+    element?.removeEventListener?.('focusin', onFocusIn);
+    element?.removeEventListener?.('focusout', onFocusOut);
+  }
+
+  return {
+    cancelTimer,
+    hideNow,
+    schedule,
+    resetInteraction,
+    destroy,
+  };
+}

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { clampPhotoFov, PHOTO_FOV_DEFAULT } from '../src/photo.js';
-import { shouldShowVoiceRangeHalo } from '../src/voice-range.js';
+import { clampPhotoFov, PHOTO_FOV_DEFAULT } from '../src/camera-settings.js';
+import { shouldShowVoiceRangeHalo } from '../src/voice-halo-config.js';
 
 const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
@@ -28,18 +28,42 @@ function extractBlock(source, signature) {
 test('arrive() closes open @ mention popover during room-switch cleanup without clearing chat draft text', () => {
   const arriveSrc = extractBlock(hudSessionSrc, 'function arrive(packet, options = false)');
   const roomSwitchBlock = extractBlock(arriveSrc, 'if (isRoomSwitch)');
-
-  const closeMentionIdx = roomSwitchBlock.indexOf('closeMentionPopover();');
-  const closeEmojiIdx = roomSwitchBlock.indexOf('setEmojiPopoverOpen(false);');
-  assert.notEqual(
-    closeMentionIdx,
-    -1,
-    'arrive() room-switch cleanup must call closeMentionPopover()',
+  const returnToLandingSrc = extractBlock(
+    hudSessionSrc,
+    'function returnToLanding(statusKey, { errorCode = null } = {})',
   );
+  const helperStart = hudSessionSrc.indexOf('function resetChatAndRosterState(');
+  assert.notEqual(helperStart, -1, 'Expected to find "function resetChatAndRosterState("');
+  const helperBodyAnchor = hudSessionSrc.indexOf(') {', helperStart);
+  assert.notEqual(helperBodyAnchor, -1, 'Expected body brace for resetChatAndRosterState');
+  const teardownHelperSrc = extractBlock(
+    hudSessionSrc,
+    hudSessionSrc.slice(helperStart, helperBodyAnchor + 1),
+  );
+
+  assert.match(
+    roomSwitchBlock,
+    /resetChatAndRosterState\(\{\s*stopTypingBeforeClearTarget:\s*false,\s*clearWaypoint:\s*true,\s*clearOfflineOutbox:\s*true,?\s*\}\);/,
+    'arrive() room-switch cleanup must delegate to resetChatAndRosterState()',
+  );
+  assert.match(
+    returnToLandingSrc,
+    /resetChatAndRosterState\(\{\s*stopTypingBeforeClearTarget:\s*true,?\s*\}\);/,
+    'returnToLanding() must delegate to resetChatAndRosterState()',
+  );
+  assert.equal(
+    /chatInput\.value\s*=/.test(teardownHelperSrc),
+    false,
+    'resetChatAndRosterState() must not clear or overwrite user-typed draft text in chatInput',
+  );
+
+  const closeMentionIdx = teardownHelperSrc.indexOf('closeMentionPopover();');
+  const closeEmojiIdx = teardownHelperSrc.indexOf('setEmojiPopoverOpen(false);');
+  assert.notEqual(closeMentionIdx, -1, 'resetChatAndRosterState() must call closeMentionPopover()');
   assert.notEqual(
     closeEmojiIdx,
     -1,
-    'arrive() room-switch cleanup must call setEmojiPopoverOpen(false)',
+    'resetChatAndRosterState() must call setEmojiPopoverOpen(false)',
   );
   assert.ok(
     Math.abs(closeMentionIdx - closeEmojiIdx) < 80,

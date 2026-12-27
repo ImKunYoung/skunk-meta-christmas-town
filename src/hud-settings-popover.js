@@ -1,0 +1,234 @@
+import { mountTemplateRoot } from './hud-template-mount.js';
+
+export { createMicLevelRenderer } from './audio-check-ui.js';
+export { clampLookSensitivity, saveCameraSettings } from './camera-settings.js';
+export { saveGraphicsSettings } from './graphics.js';
+export { createSettingsTabsController } from './hud-controls.js';
+
+export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover" role="group" aria-label="Settings menu" data-i18n-aria-label="hud.settingsGroupAria">
+  <div class="settings-tabs" role="tablist" aria-label="Settings sections" data-i18n-aria-label="hud.settingsTabsAria">
+    <button
+      id="settings-tab-general"
+      type="button"
+      class="settings-tab reflow-btn is-active"
+      role="tab"
+      aria-selected="true"
+      aria-controls="settings-panel-general"
+      tabindex="0"
+      data-settings-tab="general"
+      data-i18n="hud.settingsTabGeneral"
+    >General</button>
+    <button
+      id="settings-tab-audio"
+      type="button"
+      class="settings-tab reflow-btn"
+      role="tab"
+      aria-selected="false"
+      aria-controls="settings-panel-audio"
+      tabindex="-1"
+      data-settings-tab="audio"
+      data-i18n="hud.settingsTabAudio"
+    >Audio</button>
+    <button
+      id="settings-tab-display"
+      type="button"
+      class="settings-tab reflow-btn"
+      role="tab"
+      aria-selected="false"
+      aria-controls="settings-panel-display"
+      tabindex="-1"
+      data-settings-tab="display"
+      data-i18n="hud.settingsTabDisplay"
+    >Display</button>
+  </div>
+  <div id="settings-panel-general" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-general">
+    <div id="settings-actions" class="settings-actions">
+      <div class="settings-section-title" data-i18n="hud.settingsSectionWorkspace">Workspace</div>
+      <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item reflow-btn" aria-label="Language EN / KO, switch between English and Korean" data-i18n-aria-label="hud.languageToggleAria">
+        <span class="settings-item-label" data-i18n="hud.language">Language</span>
+        <span class="locale-pills"><span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span></span>
+      </button>
+      <button id="shortcuts-toggle" type="button" class="button-quiet settings-item reflow-btn" data-state="on" aria-pressed="true" title="Keys" data-i18n-title="hud.shortcuts">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-keys"/><path class="shortcuts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <span id="shortcuts-label" data-i18n="hud.shortcuts">Keys</span>
+      </button>
+      <button id="nav-pad-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
+        <span id="nav-pad-label" data-i18n="hud.navPad">Nav pad</span>
+      </button>
+      <div class="settings-divider" role="separator"></div>
+      <div class="settings-section-title" data-i18n="hud.settingsSectionHelpRecovery">Help &amp; recovery</div>
+      <button id="settings-respawn" type="button" class="button-quiet settings-item reflow-btn" title="Return to the arrival bridge if stuck or lost" data-i18n-title="hud.respawnTitle">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-respawn"/></svg>
+        <span id="settings-respawn-label" data-i18n="hud.respawn">Respawn</span>
+      </button>
+      <button id="controls-help-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-haspopup="dialog" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-help"/></svg>
+        <span id="controls-help-label" data-i18n="hud.controlsHelp">Controls &amp; help</span>
+      </button>
+      <button id="onboarding-replay-toggle" type="button" class="button-quiet settings-item reflow-btn">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-check"/></svg>
+        <span id="onboarding-replay-label" data-i18n="hud.onboardingReplay">Quick-start guide</span>
+      </button>
+    </div>
+  </div>
+  <div id="settings-panel-audio" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-audio" hidden>
+    <div class="settings-actions">
+      <button id="settings-audio-toggle" type="button" class="button-quiet settings-item reflow-btn" data-state="off" aria-pressed="false" title="Music" data-i18n-title="hud.music">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <span id="settings-audio-label" data-i18n="hud.music">Music</span>
+      </button>
+      <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle reflow-btn" data-state="off" aria-pressed="false" title="Quiet mode" data-i18n-title="hud.quietMode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
+        <span id="settings-quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
+      </button>
+      <button id="settings-desktop-alerts-toggle" type="button" class="button-quiet settings-item desktop-alerts-toggle reflow-btn" data-state="off" aria-pressed="false" title="Desktop alerts" data-i18n-title="hud.desktopAlerts">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="desktop-alerts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <span id="settings-desktop-alerts-label" data-i18n="hud.desktopAlerts">Desktop alerts</span>
+      </button>
+      <p id="settings-desktop-alerts-status" class="audio-field-note settings-desktop-alerts-status" hidden></p>
+    </div>
+    <div class="settings-divider" role="separator"></div>
+    <div class="settings-mixer">
+      <div class="settings-section-title" data-i18n="hud.audioMixer">Audio mixer</div>
+      <div class="audio-field">
+        <label for="mic-mode" data-i18n="hud.micMode">Mic mode</label>
+        <select id="mic-mode" name="mic-mode">
+          <option value="toggle" data-i18n="hud.micModeToggle">Toggle (V)</option>
+          <option value="ptt" data-i18n="hud.micModePtt">Push-to-talk (Hold B)</option>
+        </select>
+      </div>
+      <div class="audio-field">
+        <label for="mic-device" data-i18n="hud.micDevice">Microphone</label>
+        <select id="mic-device" name="mic-device">
+          <option value="" data-i18n="hud.defaultMic">Default microphone</option>
+        </select>
+        <div class="mic-test-row">
+          <button id="mic-test-toggle" type="button" class="button-quiet audio-action-btn" data-state="off" aria-pressed="false" title="Mic test" data-i18n-title="hud.micTest">
+            <span id="mic-test-label" data-i18n="hud.micTest">Mic test</span>
+          </button>
+          <div
+            id="mic-level-meter"
+            class="mic-meter"
+            role="meter"
+            aria-label="Microphone input level"
+            data-i18n-aria-label="hud.micLevelAria"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div id="mic-level-fill" class="mic-meter-fill"></div>
+          </div>
+        </div>
+        <p id="mic-test-status" class="audio-field-note" hidden></p>
+      </div>
+      <div class="settings-divider" role="separator"></div>
+      <div class="settings-voice-processing" role="group" aria-labelledby="voice-processing-heading">
+        <div id="voice-processing-heading" class="settings-section-title" data-i18n="hud.voiceProcessing">Voice processing</div>
+        <label class="settings-checkbox" for="voice-echo-cancellation">
+          <input id="voice-echo-cancellation" name="voice-echo-cancellation" type="checkbox" checked />
+          <span data-i18n="hud.echoCancellation">Echo cancellation</span>
+        </label>
+        <label class="settings-checkbox" for="voice-noise-suppression">
+          <input id="voice-noise-suppression" name="voice-noise-suppression" type="checkbox" checked />
+          <span data-i18n="hud.noiseSuppression">Noise suppression</span>
+        </label>
+        <label class="settings-checkbox" for="voice-auto-gain-control">
+          <input id="voice-auto-gain-control" name="voice-auto-gain-control" type="checkbox" checked />
+          <span data-i18n="hud.autoGainControl">Auto gain control</span>
+        </label>
+        <p class="audio-field-note" data-i18n="hud.voiceProcessingHint">Recommended on for laptop speakers.</p>
+      </div>
+      <div class="settings-divider" role="separator"></div>
+      <div class="audio-field" id="speaker-field">
+        <div class="audio-field-head">
+          <label for="speaker-device" data-i18n="hud.speakerDevice">Speaker</label>
+          <button id="speaker-test" type="button" class="button-quiet audio-action-btn" data-i18n="hud.speakerTest">Test speaker</button>
+        </div>
+        <select id="speaker-device" name="speaker-device">
+          <option value="" data-i18n="hud.defaultSpeaker">Default speaker</option>
+        </select>
+        <p id="speaker-unsupported" class="audio-field-note" data-i18n="hud.speakerUnsupported" hidden>Speaker selection is not supported in this browser; using system default.</p>
+        <p id="speaker-status" class="audio-field-note" hidden></p>
+      </div>
+      <div class="audio-field">
+        <div class="audio-field-head">
+          <label for="music-volume" data-i18n="hud.musicVolume">Park music</label>
+          <output id="music-volume-value" for="music-volume">100%</output>
+        </div>
+        <input id="music-volume" type="range" min="0" max="100" step="1" value="100" />
+        <p id="music-ducking-status" class="audio-field-note" hidden></p>
+      </div>
+      <label class="settings-checkbox" for="music-ducking">
+        <input id="music-ducking" name="music-ducking" type="checkbox" checked />
+        <span data-i18n="hud.musicDucking">Duck music during voice</span>
+      </label>
+      <div class="audio-field">
+        <div class="audio-field-head">
+          <label for="sfx-volume" data-i18n="hud.sfxVolume">Sound effects</label>
+          <output id="sfx-volume-value" for="sfx-volume">100%</output>
+        </div>
+        <input id="sfx-volume" type="range" min="0" max="100" step="1" value="100" />
+      </div>
+      <div class="audio-field">
+        <div class="audio-field-head">
+          <label for="voice-volume" data-i18n="hud.voiceVolume">Voice chat</label>
+          <output id="voice-volume-value" for="voice-volume">100%</output>
+        </div>
+        <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
+      </div>
+    </div>
+  </div>
+  <div id="settings-panel-display" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-display" hidden>
+    <div id="camera-settings" class="settings-camera" role="group" aria-label="Camera controls" data-i18n-aria-label="hud.cameraGroupAria">
+      <div class="settings-section-title" data-i18n="hud.camera">Camera</div>
+      <div class="settings-actions">
+        <button id="settings-camera-toggle" type="button" class="button-quiet settings-item reflow-btn" data-mode="first-person" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
+          <span id="settings-camera-label" data-i18n="hud.cameraThirdPerson">Third-person view</span>
+        </button>
+        <button id="settings-photo-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-pressed="false" aria-label="Enter photo mode (P)" data-i18n-aria-label="hud.photoModeAria" title="Enter photo mode (P)" data-i18n-title="hud.photoModeAria">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
+          <span id="settings-photo-label" data-i18n="hud.photoMode">Photo</span>
+        </button>
+      </div>
+      <div class="audio-field">
+        <div class="audio-field-head">
+          <label for="look-sensitivity" data-i18n="hud.lookSensitivity">Look sensitivity</label>
+          <output id="look-sensitivity-value" for="look-sensitivity">100%</output>
+        </div>
+        <input id="look-sensitivity" type="range" min="25" max="250" step="5" value="100" />
+      </div>
+      <label class="settings-checkbox" for="invert-y">
+        <input id="invert-y" type="checkbox" />
+        <span data-i18n="hud.invertY">Invert Y-axis</span>
+      </label>
+    </div>
+    <div class="settings-divider" role="separator"></div>
+    <div class="settings-graphics">
+      <div class="settings-section-title" data-i18n="hud.graphics">Graphics</div>
+      <div class="audio-field">
+        <label for="graphics-preset" data-i18n="hud.graphicsQuality">Quality</label>
+        <select id="graphics-preset" name="graphics-preset">
+          <option value="low" data-i18n="hud.graphicsLow">Low</option>
+          <option value="medium" data-i18n="hud.graphicsMedium">Medium</option>
+          <option value="high" data-i18n="hud.graphicsHigh" selected>High</option>
+        </select>
+      </div>
+      <label class="settings-checkbox" for="graphics-bloom">
+        <input id="graphics-bloom" name="graphics-bloom" type="checkbox" checked />
+        <span data-i18n="hud.graphicsBloom">Bloom glow</span>
+      </label>
+    </div>
+  </div>
+</div>`;
+
+export function mountSettingsPopover(audioSettingsEl = null, doc = document) {
+  return mountTemplateRoot({
+    container: audioSettingsEl,
+    containerId: 'audio-settings',
+    existingSelector: '.settings-popover',
+    html: SETTINGS_POPOVER_HTML,
+    doc,
+  });
+}

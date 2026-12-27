@@ -11,7 +11,9 @@ const indexHtml =
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
   '\n' +
-  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-room-switcher.css', import.meta.url), 'utf8');
 const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 function createTimerQueue() {

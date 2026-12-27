@@ -1,0 +1,1426 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { WebSocket } from 'ws';
+import { createCityServer } from '../server/index.js';
+import {
+  clampMeetingTimerDurationMs,
+  computeMeetingTimerRemainingMs,
+  createIdleMeetingTimer,
+  formatMeetingTimerClock,
+  MEETING_POLL_OPTION_MAX_LENGTH,
+  MEETING_POLL_QUESTION_MAX_LENGTH,
+  MEETING_TIMER_DEFAULT_DURATION_MS,
+  MEETING_TIMER_MAX_DURATION_MS,
+  MEETING_TIMER_MIN_DURATION_MS,
+  validatePollDraft,
+} from '../shared/meeting.js';
+import { spots } from '../shared/navigation.js';
+import {
+  applyMeetingPollPacket,
+  applyMeetingTimerPacket,
+  createPrivateZoneHudController,
+  MEETING_POLL_ANNOUNCE_KEY,
+  MEETING_TIMER_ANNOUNCE_KEY,
+} from '../src/hud-meeting-runtime.js';
+import { localizeSpot, setLocale, t } from '../src/i18n.js';
+
+async function startServer(testCtx, options = {}) {
+  const { http, stop } = createCityServer(undefined, {
+    teleportIntervalMs: 0,
+    ...options,
+  });
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  testCtx.after(() => {
+    if (http.listening) return stop();
+  });
+  return { origin: `http://127.0.0.1:${http.address().port}`, stop };
+}
+
+async function connectClient(origin, name, { resumeToken } = {}) {
+  const wire = new WebSocket(`${origin.replace('http:', 'ws:')}/room`, { origin });
+  const inbox = [];
+  wire.on('message', (data, binary) => {
+    if (!binary) inbox.push(JSON.parse(data.toString()));
+  });
+  await once(wire, 'open');
+  const send = (packet) => wire.send(JSON.stringify(packet));
+  async function take(type) {
+    const signal = AbortSignal.timeout(2_000);
+    for (;;) {
+      const idx = inbox.findIndex((p) => p.type === type);
+      if (idx >= 0) return inbox.splice(idx, 1)[0];
+      await once(wire, 'message', { signal });
+    }
+  }
+  const joinPacket = { type: 'join', name };
+  if (resumeToken) joinPacket.resumeToken = resumeToken;
+  send(joinPacket);
+  return { wire, inbox, send, take, welcome: await take('welcome') };
+}
+
+async function teleportToSpot(client, spotId) {
+  client.send({ type: 'teleport', targetType: 'spot', spotId });
+  return client.take('teleport');
+}
+
+function createFakeElement(tag = 'div') {
+  const attrs = new Map();
+  const listeners = new Map();
+  const children = [];
+  const el = {
+    tagName: tag.toUpperCase(),
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    value: '',
+    className: '',
+    dataset: {},
+    style: {},
+    children,
+    ownerDocument: null,
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    appendChild(child) {
+      children.push(child);
+      return child;
+    },
+    replaceChildren(...nodes) {
+      children.splice(0, children.length, ...nodes);
+    },
+    addEventListener(type, fn) {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+    click() {
+      if (el.disabled) return;
+      for (const fn of listeners.get('click') ?? []) fn();
+    },
+  };
+  return el;
+}
+
+test('shared/meeting helpers validate poll drafts, clamp timer bounds, and format clocks', () => {
+  assert.equal(validatePollDraft({ question: '   ', options: ['A', 'B'] }).ok, false);
+  assert.equal(validatePollDraft({ question: 'Best cafe?', options: ['Only one'] }).ok, false);
+  assert.equal(
+    validatePollDraft({ question: 'Best cafe?', options: ['A', 'B', 'C', 'D', 'E'] }).ok,
+    false,
+  );
+
+  const longQuestion = 'Q'.repeat(MEETING_POLL_QUESTION_MAX_LENGTH + 30);
+  const longOption = 'O'.repeat(MEETING_POLL_OPTION_MAX_LENGTH + 20);
+  const valid = validatePollDraft({
+    question: `  ${longQuestion}  `,
+    options: [` ${longOption} `, 'Plaza Bench', '   '],
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.question.length, MEETING_POLL_QUESTION_MAX_LENGTH);
+  assert.equal(valid.options.length, 2);
+  assert.equal(valid.options[0].length, MEETING_POLL_OPTION_MAX_LENGTH);
+  assert.equal(valid.options[1], 'Plaza Bench');
+
+  assert.equal(clampMeetingTimerDurationMs('bad'), null);
+  assert.equal(clampMeetingTimerDurationMs(Number.NaN), null);
+  assert.equal(clampMeetingTimerDurationMs(2_000), MEETING_TIMER_MIN_DURATION_MS);
+  assert.equal(clampMeetingTimerDurationMs(9_999_999), MEETING_TIMER_MAX_DURATION_MS);
+  assert.equal(clampMeetingTimerDurationMs(180_000), 180_000);
+
+  const idle = createIdleMeetingTimer();
+  assert.equal(idle.status, 'idle');
+  assert.equal(idle.durationMs, MEETING_TIMER_DEFAULT_DURATION_MS);
+  assert.equal(computeMeetingTimerRemainingMs(idle, 1000), MEETING_TIMER_DEFAULT_DURATION_MS);
+
+  assert.equal(
+    computeMeetingTimerRemainingMs({ status: 'running', endsAt: 5000, remainingMs: 4000 }, 3500),
+    1500,
+  );
+  assert.equal(
+    computeMeetingTimerRemainingMs({ status: 'running', endsAt: 5000, remainingMs: 4000 }, 6000),
+    0,
+  );
+  assert.equal(formatMeetingTimerClock(0), '00:00');
+  assert.equal(formatMeetingTimerClock(100), '00:01');
+  assert.equal(formatMeetingTimerClock(65_000), '01:05');
+  assert.equal(formatMeetingTimerClock(3_600_000), '60:00');
+});
+
+test('meeting_poll syncs create, vote, vote change, close, replace-closed, clear, proximity, zone isolation, and welcome hydration', async (testCtx) => {
+  const { origin } = await startServer(testCtx);
+  const a = await connectClient(origin, 'Alma');
+  const b = await connectClient(origin, 'Beto');
+
+  assert.deepEqual(a.welcome.meetingPolls, {
+    'meeting-consejo': null,
+    'meeting-mirador': null,
+  });
+
+  // Outside any meeting zone, poll creation is rejected silently.
+  a.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Should fail outside zone',
+    options: ['Yes', 'No'],
+  });
+  await delay(60);
+  assert.equal(b.inbox.filter((m) => m.type === 'meeting_poll').length, 0);
+
+  // Move both Alma and Beto into Casa del Consejo.
+  await teleportToSpot(a, 'meeting-consejo');
+  await teleportToSpot(b, 'meeting-consejo');
+
+  // Invalid poll (only 1 option) is rejected.
+  a.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Best cafe?',
+    options: ['Cafe Marigold'],
+  });
+  await delay(60);
+  assert.equal(b.inbox.filter((m) => m.type === 'meeting_poll').length, 0);
+
+  // Alma creates a valid poll in Casa del Consejo.
+  a.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Best cafe & bench spot?',
+    options: ['Cafe Marigold', 'Plaza Bench', 'Overlook Terrace'],
+  });
+  const createdA = await a.take('meeting_poll');
+  const createdB = await b.take('meeting_poll');
+  assert.equal(createdA.action, 'create');
+  assert.equal(createdA.spotId, 'meeting-consejo');
+  assert.equal(createdA.poll.status, 'open');
+  assert.equal(createdA.poll.totalVotes, 0);
+  assert.deepEqual(createdB.poll, createdA.poll);
+
+  // Replacing an open poll is rejected until closed or cleared.
+  b.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Hijack poll?',
+    options: ['A', 'B'],
+  });
+  await delay(60);
+  assert.equal(a.inbox.filter((m) => m.type === 'meeting_poll').length, 0);
+
+  // Alma votes option 0, Beto votes option 1, then Alma changes vote to option 1 (no double count).
+  a.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 0,
+    pollId: createdA.poll.id,
+  });
+  const vote1A = await a.take('meeting_poll');
+  await b.take('meeting_poll');
+  assert.equal(vote1A.poll.totalVotes, 1);
+  assert.equal(vote1A.poll.options[0].votes, 1);
+  assert.equal(vote1A.poll.votesByPlayer[a.welcome.self.id], 0);
+
+  b.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 1,
+  });
+  await a.take('meeting_poll');
+  const vote2B = await b.take('meeting_poll');
+  assert.equal(vote2B.poll.totalVotes, 2);
+  assert.equal(vote2B.poll.options[0].votes, 1);
+  assert.equal(vote2B.poll.options[1].votes, 1);
+
+  a.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 1,
+  });
+  const vote3A = await a.take('meeting_poll');
+  await b.take('meeting_poll');
+  assert.equal(vote3A.poll.totalVotes, 2);
+  assert.equal(vote3A.poll.options[0].votes, 0);
+  assert.equal(vote3A.poll.options[1].votes, 2);
+  assert.equal(vote3A.poll.votesByPlayer[a.welcome.self.id], 1);
+
+  // Third client joining receives active poll in welcome, while Sala Mirador stays null.
+  const c = await connectClient(origin, 'Clara');
+  assert.equal(c.welcome.meetingPolls['meeting-consejo']?.question, 'Best cafe & bench spot?');
+  assert.equal(c.welcome.meetingPolls['meeting-consejo']?.totalVotes, 2);
+  assert.equal(c.welcome.meetingPolls['meeting-mirador'], null);
+
+  // Closing poll locks further votes while keeping final tallies visible.
+  a.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
+  const closedA = await a.take('meeting_poll');
+  await b.take('meeting_poll');
+  await c.take('meeting_poll');
+  assert.equal(closedA.poll.status, 'closed');
+  assert.equal(closedA.poll.totalVotes, 2);
+
+  b.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 2 });
+  await delay(60);
+  assert.equal(a.inbox.filter((m) => m.type === 'meeting_poll').length, 0);
+
+  // Creating a new poll replaces the closed poll.
+  b.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Next topic?',
+    options: ['Trolley', 'Lanterns'],
+  });
+  const replaced = await a.take('meeting_poll');
+  await b.take('meeting_poll');
+  await c.take('meeting_poll');
+  assert.equal(replaced.poll.status, 'open');
+  assert.equal(replaced.poll.question, 'Next topic?');
+  assert.equal(replaced.poll.totalVotes, 0);
+
+  // Clearing removes the poll (after waiting for token refill).
+  await delay(420);
+  a.send({ type: 'meeting_poll', action: 'clear', spotId: 'meeting-consejo' });
+  const cleared = await b.take('meeting_poll');
+  assert.equal(cleared.action, 'clear');
+  assert.equal(cleared.poll, null);
+});
+
+test('meeting_timer syncs start, pause, resume, reset, bounds, zone isolation, rate limits, and welcome/reconnect hydration', async (testCtx) => {
+  const { origin } = await startServer(testCtx);
+  const a = await connectClient(origin, 'Alma');
+  const b = await connectClient(origin, 'Beto');
+
+  assert.equal(a.welcome.meetingTimers['meeting-consejo'].status, 'idle');
+  assert.equal(a.welcome.meetingTimers['meeting-mirador'].status, 'idle');
+  assert.ok(Number.isFinite(a.welcome.serverNow));
+
+  await teleportToSpot(a, 'meeting-consejo');
+  await teleportToSpot(b, 'meeting-consejo');
+
+  // Clamps sub-minimum duration to 10s.
+  a.send({
+    type: 'meeting_timer',
+    action: 'start',
+    spotId: 'meeting-consejo',
+    durationMs: 2_000,
+  });
+  const startedA = await a.take('meeting_timer');
+  const startedB = await b.take('meeting_timer');
+  assert.equal(startedA.action, 'start');
+  assert.equal(startedA.timer.status, 'running');
+  assert.equal(startedA.timer.durationMs, MEETING_TIMER_MIN_DURATION_MS);
+  assert.ok(startedA.timer.endsAt > startedA.serverNow);
+  assert.equal(startedB.timer.endsAt, startedA.timer.endsAt);
+
+  // Late joiner and reconnecting client receive the running timer in welcome, while Mirador stays idle.
+  const late = await connectClient(origin, 'Diego');
+  assert.equal(late.welcome.meetingTimers['meeting-consejo'].status, 'running');
+  assert.equal(late.welcome.meetingTimers['meeting-consejo'].endsAt, startedA.timer.endsAt);
+  assert.equal(late.welcome.meetingTimers['meeting-mirador'].status, 'idle');
+
+  const bResumeToken = b.welcome.resumeToken;
+  b.wire.close();
+  await once(b.wire, 'close');
+  const reconnectedB = await connectClient(origin, 'Beto', { resumeToken: bResumeToken });
+  assert.equal(reconnectedB.welcome.resumed, true);
+  assert.equal(reconnectedB.welcome.meetingTimers['meeting-consejo'].status, 'running');
+
+  await delay(80);
+  // Pause freezes remainingMs cleanly.
+  a.send({ type: 'meeting_timer', action: 'pause', spotId: 'meeting-consejo' });
+  const paused = await reconnectedB.take('meeting_timer');
+  assert.equal(paused.action, 'pause');
+  assert.equal(paused.timer.status, 'paused');
+  assert.equal(paused.timer.endsAt, null);
+  assert.ok(
+    paused.timer.remainingMs > 0 && paused.timer.remainingMs < MEETING_TIMER_MIN_DURATION_MS,
+  );
+
+  // Resume without durationMs keeps paused remainingMs.
+  a.send({ type: 'meeting_timer', action: 'start', spotId: 'meeting-consejo' });
+  const resumed = await reconnectedB.take('meeting_timer');
+  assert.equal(resumed.action, 'start');
+  assert.equal(resumed.timer.status, 'running');
+  assert.ok(resumed.timer.remainingMs <= paused.timer.remainingMs);
+
+  // Reset returns to idle.
+  a.send({ type: 'meeting_timer', action: 'reset', spotId: 'meeting-consejo' });
+  const reset = await reconnectedB.take('meeting_timer');
+  assert.equal(reset.action, 'reset');
+  assert.equal(reset.timer.status, 'idle');
+  assert.equal(reset.timer.endsAt, null);
+  assert.equal(reset.timer.remainingMs, MEETING_TIMER_MIN_DURATION_MS);
+});
+
+test('applyMeetingPollPacket and applyMeetingTimerPacket follow quietMode and blockedPeers guardrails', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const pollPacket = {
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    actorId: 'peer-1',
+    actorName: 'Mateo',
+    poll: {
+      id: 'poll-1',
+      question: 'Pick a cafe',
+      options: [
+        { id: 'opt-0', label: 'A', votes: 0 },
+        { id: 'opt-1', label: 'B', votes: 0 },
+      ],
+      totalVotes: 0,
+      votesByPlayer: {},
+      status: 'open',
+      createdById: 'peer-1',
+      createdByName: 'Mateo',
+    },
+  };
+
+  // Nearby non-quiet visitor gets toast + polite announcement.
+  const pollsMap = new Map();
+  const toasts = [];
+  const announces = [];
+  assert.equal(
+    applyMeetingPollPacket(pollPacket, {
+      spots: [consejo],
+      self: {
+        id: 'self-1',
+        name: 'Elena',
+        x: consejo.x,
+        north: consejo.north,
+        floor: consejo.floor,
+      },
+      quietMode: false,
+      meetingPolls: pollsMap,
+      showToast: (title, detail, opts) => toasts.push({ title, detail, opts }),
+      announcer: { announcePolite: (msg, opts) => announces.push({ msg, opts }) },
+      t,
+    }),
+    true,
+  );
+  assert.equal(pollsMap.get('meeting-consejo')?.question, 'Pick a cafe');
+  assert.equal(toasts.length, 1);
+  assert.equal(announces.length, 1);
+  assert.equal(announces[0].opts.dedupeKey, MEETING_POLL_ANNOUNCE_KEY);
+
+  // Blocked peer suppresses toast and announcement while still syncing poll state.
+  const blockedToasts = [];
+  const blockedAnnounces = [];
+  applyMeetingPollPacket(pollPacket, {
+    spots: [consejo],
+    self: { id: 'self-1', name: 'Elena', x: consejo.x, north: consejo.north, floor: consejo.floor },
+    blockedPeers: new Set(['peer-1']),
+    quietMode: false,
+    meetingPolls: new Map(),
+    showToast: (...args) => blockedToasts.push(args),
+    announcer: { announcePolite: (...args) => blockedAnnounces.push(args) },
+    t,
+  });
+  assert.equal(blockedToasts.length, 0);
+  assert.equal(blockedAnnounces.length, 0);
+
+  // Timer packet under quietMode suppresses remote toast/announcement while updating map.
+  const timersMap = new Map();
+  const quietTimerToasts = [];
+  assert.equal(
+    applyMeetingTimerPacket(
+      {
+        type: 'meeting_timer',
+        action: 'start',
+        spotId: 'meeting-consejo',
+        actorId: 'peer-1',
+        actorName: 'Mateo',
+        serverNow: 10_000,
+        timer: {
+          status: 'running',
+          durationMs: 60_000,
+          remainingMs: 60_000,
+          endsAt: 70_000,
+          updatedById: 'peer-1',
+          updatedByName: 'Mateo',
+        },
+      },
+      {
+        spots: [consejo],
+        self: {
+          id: 'self-1',
+          name: 'Elena',
+          x: consejo.x,
+          north: consejo.north,
+          floor: consejo.floor,
+        },
+        quietMode: true,
+        meetingTimers: timersMap,
+        showToast: (...args) => quietTimerToasts.push(args),
+        nowFn: () => 20_000,
+        t,
+      },
+    ),
+    true,
+  );
+  assert.equal(timersMap.get('meeting-consejo')?.status, 'running');
+  // Clock-skew adjustment: localNow (20_000) + (endsAt 70_000 - serverNow 10_000) = 80_000
+  assert.equal(timersMap.get('meeting-consejo')?.endsAt, 80_000);
+  assert.equal(quietTimerToasts.length, 0);
+});
+
+test('createPrivateZoneHudController renders polls, ticks countdown locally, chimes once at zero, and localizes EN/KO', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  const mirador = spots.find((s) => s.id === 'meeting-mirador');
+  assert.ok(consejo && mirador);
+
+  const fakeDoc = {
+    createElement(tag) {
+      const node = createFakeElement(tag);
+      node.ownerDocument = fakeDoc;
+      return node;
+    },
+  };
+
+  const slideReaderEl = createFakeElement('div');
+  const timerToggleEl = createFakeElement('button');
+  const timerBodyEl = createFakeElement('div');
+  const timerDisplayEl = createFakeElement('span');
+  const timerStatusEl = createFakeElement('span');
+  const timerStartEl = createFakeElement('button');
+  const timerPauseEl = createFakeElement('button');
+  const timerResetEl = createFakeElement('button');
+  const pollToggleEl = createFakeElement('button');
+  const pollBodyEl = createFakeElement('div');
+  const pollSummaryEl = createFakeElement('span');
+  const pollActiveEl = createFakeElement('div');
+  const pollQuestionEl = createFakeElement('h3');
+  const pollStatusBadgeEl = createFakeElement('span');
+  const pollMetaEl = createFakeElement('p');
+  const pollOptionsEl = createFakeElement('div');
+  pollOptionsEl.ownerDocument = fakeDoc;
+  const pollCloseEl = createFakeElement('button');
+  const pollClearEl = createFakeElement('button');
+  const pollNewEl = createFakeElement('button');
+  const pollFormEl = createFakeElement('form');
+
+  const polls = new Map();
+  const timers = new Map();
+  let now = 1_000;
+  let tickCallback = null;
+  let clearedIntervals = 0;
+  const votes = [];
+  const completedTimers = [];
+  const resetKeys = [];
+
+  polls.set('meeting-consejo', {
+    id: 'poll-1',
+    question: 'Which cafe spot?',
+    options: [
+      { id: 'opt-0', label: 'Cafe Marigold', votes: 1 },
+      { id: 'opt-1', label: 'Plaza Bench', votes: 0 },
+    ],
+    totalVotes: 1,
+    votesByPlayer: { 'self-1': 0 },
+    status: 'open',
+    createdById: 'self-1',
+    createdByName: 'Alma',
+  });
+  timers.set('meeting-consejo', {
+    status: 'running',
+    durationMs: 10_000,
+    remainingMs: 2_000,
+    endsAt: 3_000,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+
+  const controller = createPrivateZoneHudController({
+    slideReaderEl,
+    timerToggleEl,
+    timerBodyEl,
+    timerDisplayEl,
+    timerStatusEl,
+    timerStartEl,
+    timerPauseEl,
+    timerResetEl,
+    pollToggleEl,
+    pollBodyEl,
+    pollSummaryEl,
+    pollActiveEl,
+    pollQuestionEl,
+    pollStatusBadgeEl,
+    pollMetaEl,
+    pollOptionsEl,
+    pollCloseEl,
+    pollClearEl,
+    pollNewEl,
+    pollFormEl,
+    getSlide: (spotId) => ({
+      spotId,
+      index: 0,
+      total: 4,
+      title: 'Slide 1',
+      bullets: [],
+      footer: '1/4',
+    }),
+    getPoll: (spotId) => polls.get(spotId) ?? null,
+    getTimer: (spotId) => timers.get(spotId) ?? createIdleMeetingTimer(),
+    getSelfId: () => 'self-1',
+    onVoteOption: (spotId, optionIndex, pollId) => votes.push({ spotId, optionIndex, pollId }),
+    onTimerComplete: (zone, timer) => completedTimers.push({ zoneId: zone.id, timer }),
+    nowFn: () => now,
+    setIntervalFn: (fn) => {
+      tickCallback = fn;
+      return 42;
+    },
+    clearIntervalFn: () => {
+      clearedIntervals += 1;
+      tickCallback = null;
+    },
+    announcer: {
+      announcePolite() {},
+      resetKey(key) {
+        resetKeys.push(key);
+      },
+    },
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  // Entering Casa del Consejo auto-expands the open poll and starts local countdown tick.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  assert.equal(pollToggleEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(pollActiveEl.hidden, false);
+  assert.equal(pollFormEl.hidden, true);
+  assert.equal(pollQuestionEl.textContent, 'Which cafe spot?');
+  assert.equal(pollOptionsEl.children.length, 2);
+  assert.equal(pollOptionsEl.children[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(pollOptionsEl.children[1].getAttribute('aria-pressed'), 'false');
+
+  // Clicking second option invokes onVoteOption.
+  pollOptionsEl.children[1].click();
+  assert.deepEqual(votes, [{ spotId: 'meeting-consejo', optionIndex: 1, pollId: 'poll-1' }]);
+
+  // Countdown displays 00:02 and ticks down to 00:00, firing onTimerComplete once.
+  assert.equal(timerDisplayEl.textContent, '00:02');
+  assert.equal(timerStatusEl.textContent, 'Running');
+  assert.ok(tickCallback, 'Expected local countdown interval to start');
+
+  now = 2_000;
+  tickCallback();
+  assert.equal(timerDisplayEl.textContent, '00:01');
+  assert.equal(completedTimers.length, 0);
+
+  now = 3_000;
+  tickCallback();
+  assert.equal(timerDisplayEl.textContent, '00:00');
+  assert.equal(timerStatusEl.textContent, "Time's up");
+  assert.equal(completedTimers.length, 1);
+  assert.equal(completedTimers[0].zoneId, 'meeting-consejo');
+  assert.equal(tickCallback, null, 'Interval must stop once timer finishes');
+
+  // Locale refresh updates status labels to Korean.
+  setLocale('ko');
+  controller.refreshLocale();
+  assert.equal(timerStatusEl.textContent, '시간 종료');
+  assert.equal(pollStatusBadgeEl.textContent, '진행 중');
+
+  // Switching to Sala Mirador shows empty poll form and idle 05:00 timer.
+  controller.sync({ x: mirador.x, north: mirador.north, floor: mirador.floor });
+  assert.equal(pollActiveEl.hidden, true);
+  assert.equal(pollFormEl.hidden, false);
+  assert.equal(timerDisplayEl.textContent, '05:00');
+  assert.equal(timerStatusEl.textContent, '대기');
+
+  // Resetting clears keys and cleans up intervals.
+  controller.reset();
+  assert.ok(clearedIntervals > 0);
+  assert.ok(resetKeys.includes(MEETING_POLL_ANNOUNCE_KEY));
+  assert.ok(resetKeys.includes(MEETING_TIMER_ANNOUNCE_KEY));
+  setLocale('en');
+});
+
+test('meeting_poll prunes departed voters on open polls, bounds votes to room capacity, and omits departed UUIDs in welcome', async (testCtx) => {
+  const { origin } = await startServer(testCtx, {
+    joinRateIntervalMs: 0,
+    maxPlayersPerIp: 32,
+  });
+
+  const host = await connectClient(origin, 'Host');
+  await teleportToSpot(host, 'meeting-consejo');
+
+  host.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Evening activity?',
+    options: ['Lantern Walk', 'Trolley Tour'],
+  });
+  const created = await host.take('meeting_poll');
+  assert.equal(created.poll.status, 'open');
+
+  // Host casts a vote that should remain intact across churn cycles.
+  host.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 0,
+    pollId: created.poll.id,
+  });
+  const hostVoted = await host.take('meeting_poll');
+  assert.equal(hostVoted.poll.totalVotes, 1);
+
+  const departedIds = new Set();
+  for (let i = 0; i < 30; i += 1) {
+    const voter = await connectClient(origin, `Voter-${i}`);
+    departedIds.add(voter.welcome.self.id);
+    await teleportToSpot(voter, 'meeting-consejo');
+    voter.send({
+      type: 'meeting_poll',
+      action: 'vote',
+      spotId: 'meeting-consejo',
+      optionIndex: 1,
+      pollId: created.poll.id,
+    });
+    const afterVote = await host.take('meeting_poll');
+    assert.equal(afterVote.poll.totalVotes, 2);
+
+    voter.wire.close();
+    await once(voter.wire, 'close');
+    const afterLeave = await host.take('meeting_poll');
+    assert.equal(afterLeave.poll.totalVotes, 1);
+    assert.equal(afterLeave.poll.options[1].votes, 0);
+    assert.equal(afterLeave.poll.votesByPlayer[voter.welcome.self.id], undefined);
+  }
+
+  const observer = await connectClient(origin, 'Observer');
+  const welcomePoll = observer.welcome.meetingPolls['meeting-consejo'];
+  const votesByPlayerKeys = Object.keys(welcomePoll.votesByPlayer ?? {});
+  assert.ok(welcomePoll.totalVotes <= 24);
+  assert.ok(votesByPlayerKeys.length <= 24);
+  assert.equal(welcomePoll.totalVotes, 1);
+  assert.deepEqual(welcomePoll.votesByPlayer, { [host.welcome.self.id]: 0 });
+  for (const departedId of departedIds) {
+    assert.equal(Object.hasOwn(welcomePoll.votesByPlayer, departedId), false);
+  }
+});
+
+test('meeting_poll preserves closed poll tallies while omitting departed voter UUIDs from votesByPlayer', async (testCtx) => {
+  const { origin } = await startServer(testCtx, { joinRateIntervalMs: 0 });
+  const host = await connectClient(origin, 'Host');
+  const guest = await connectClient(origin, 'Guest');
+
+  await teleportToSpot(host, 'meeting-consejo');
+  await teleportToSpot(guest, 'meeting-consejo');
+
+  host.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Best music?',
+    options: ['Mariachi', 'Guitar'],
+  });
+  await host.take('meeting_poll');
+  await guest.take('meeting_poll');
+
+  host.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 0 });
+  await host.take('meeting_poll');
+  await guest.take('meeting_poll');
+
+  guest.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 1 });
+  await host.take('meeting_poll');
+  await guest.take('meeting_poll');
+
+  host.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
+  const closed = await host.take('meeting_poll');
+  assert.equal(closed.poll.status, 'closed');
+  assert.equal(closed.poll.totalVotes, 2);
+
+  const guestId = guest.welcome.self.id;
+  guest.wire.close();
+  await once(guest.wire, 'close');
+  await host.take('leave');
+
+  const observer = await connectClient(origin, 'Observer');
+  const welcomePoll = observer.welcome.meetingPolls['meeting-consejo'];
+  assert.equal(welcomePoll.status, 'closed');
+  assert.equal(welcomePoll.totalVotes, 2);
+  assert.equal(welcomePoll.options[0].votes, 1);
+  assert.equal(welcomePoll.options[1].votes, 1);
+  assert.equal(welcomePoll.votesByPlayer[host.welcome.self.id], 0);
+  assert.equal(Object.hasOwn(welcomePoll.votesByPlayer, guestId), false);
+});
+
+function createTrackedTimerElements() {
+  const counts = {
+    total: 0,
+    display: 0,
+    status: 0,
+    start: 0,
+    pause: 0,
+    reset: 0,
+  };
+
+  function trackElement(bucket) {
+    let text = '';
+    let disabled = false;
+    let hidden = false;
+    const datasetBacking = {};
+    const dataset = new Proxy(datasetBacking, {
+      set(target, prop, value) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        target[prop] = value;
+        return true;
+      },
+      deleteProperty(target, prop) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        return delete target[prop];
+      },
+    });
+    return {
+      dataset,
+      get textContent() {
+        return text;
+      },
+      set textContent(value) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        text = value;
+      },
+      get disabled() {
+        return disabled;
+      },
+      set disabled(value) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        disabled = value;
+      },
+      get hidden() {
+        return hidden;
+      },
+      set hidden(value) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        hidden = value;
+      },
+    };
+  }
+
+  return {
+    counts,
+    resetCounts() {
+      counts.total = 0;
+      counts.display = 0;
+      counts.status = 0;
+      counts.start = 0;
+      counts.pause = 0;
+      counts.reset = 0;
+    },
+    timerToggleEl: createFakeElement('button'),
+    timerBodyEl: createFakeElement('div'),
+    timerDisplayEl: trackElement('display'),
+    timerStatusEl: trackElement('status'),
+    timerStartEl: trackElement('start'),
+    timerPauseEl: trackElement('pause'),
+    timerResetEl: trackElement('reset'),
+  };
+}
+
+test('createPrivateZoneHudController dirty-checks 1 Hz timer updates, skips hidden buttons while collapsed, and clamps short final ticks', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const tracked = createTrackedTimerElements();
+  const timers = new Map();
+  let now = 10_000;
+  let tickCallback = null;
+  const scheduledIntervals = [];
+  let clearedIntervals = 0;
+  let timerTranslateCalls = 0;
+
+  const countingTranslate = (key, params) => {
+    if (key.startsWith('meeting.timer')) {
+      timerTranslateCalls += 1;
+    }
+    return t(key, params);
+  };
+
+  // Start a 5-minute running timer and step through a 60-second active countdown window.
+  timers.set('meeting-consejo', {
+    status: 'running',
+    durationMs: 300_000,
+    remainingMs: 300_000,
+    endsAt: now + 300_000,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+
+  const controller = createPrivateZoneHudController({
+    timerToggleEl: tracked.timerToggleEl,
+    timerBodyEl: tracked.timerBodyEl,
+    timerDisplayEl: tracked.timerDisplayEl,
+    timerStatusEl: tracked.timerStatusEl,
+    timerStartEl: tracked.timerStartEl,
+    timerPauseEl: tracked.timerPauseEl,
+    timerResetEl: tracked.timerResetEl,
+    getTimer: (spotId) => timers.get(spotId) ?? createIdleMeetingTimer(),
+    nowFn: () => now,
+    setIntervalFn: (fn, ms) => {
+      tickCallback = fn;
+      scheduledIntervals.push(ms);
+      return scheduledIntervals.length;
+    },
+    clearIntervalFn: () => {
+      clearedIntervals += 1;
+      tickCallback = null;
+    },
+    t: countingTranslate,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  // Entering the room starts a 1 Hz interval with the timer drawer collapsed.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  assert.equal(scheduledIntervals.at(-1), 1000);
+  assert.equal(tracked.timerDisplayEl.textContent, '05:00');
+  assert.equal(tracked.timerStatusEl.textContent, 'Running');
+  assert.equal(tracked.timerStatusEl.dataset.state, 'running');
+  assert.equal(tracked.counts.start, 0, 'Hidden Start button must not be written while collapsed');
+  assert.equal(tracked.counts.pause, 0, 'Hidden Pause button must not be written while collapsed');
+  assert.equal(tracked.counts.reset, 0, 'Hidden Reset button must not be written while collapsed');
+
+  // Redundant sub-second ticks within the same whole second cause zero DOM writes and zero translate calls.
+  const writesBeforeSameSecond = tracked.counts.total;
+  const translatesBeforeSameSecond = timerTranslateCalls;
+  now += 250;
+  tickCallback();
+  now += 250;
+  tickCallback();
+  assert.equal(tracked.counts.total, writesBeforeSameSecond);
+  assert.equal(timerTranslateCalls, translatesBeforeSameSecond);
+
+  // Advance across 60 whole seconds (from 05:00 down to 04:00) at 1 Hz.
+  now = 10_000;
+  for (let sec = 1; sec <= 60; sec += 1) {
+    now = 10_000 + sec * 1000;
+    tickCallback();
+  }
+  assert.equal(tracked.timerDisplayEl.textContent, '04:00');
+  assert.ok(
+    tracked.counts.total <= 64,
+    `Expected <= 64 DOM writes over 60s countdown, got ${tracked.counts.total}`,
+  );
+  assert.equal(timerTranslateCalls, 1, 'Expected exactly 1 timer translate() call over 60s');
+  assert.equal(tracked.counts.start + tracked.counts.pause + tracked.counts.reset, 0);
+
+  // Expanding the timer drawer mid-countdown immediately flushes action button states.
+  controller.toggleTimerExpanded();
+  assert.equal(tracked.timerBodyEl.hidden, false);
+  assert.equal(tracked.timerStartEl.disabled, true);
+  assert.equal(tracked.timerStartEl.textContent, 'Start');
+  assert.equal(tracked.timerPauseEl.disabled, false);
+  assert.equal(tracked.timerResetEl.disabled, false);
+
+  // Subsequent ticks while expanded update only the clock text, not buttons or status.
+  tracked.resetCounts();
+  const translatesBeforeExpandedTick = timerTranslateCalls;
+  now += 1000;
+  tickCallback();
+  assert.equal(tracked.timerDisplayEl.textContent, '03:59');
+  assert.equal(tracked.counts.display, 1);
+  assert.equal(tracked.counts.status, 0);
+  assert.equal(tracked.counts.start, 0);
+  assert.equal(tracked.counts.pause, 0);
+  assert.equal(tracked.counts.reset, 0);
+  assert.equal(timerTranslateCalls, translatesBeforeExpandedTick);
+
+  // Pausing shows Resume; changing duration via selectTimerDuration() updates the Start label immediately.
+  timers.set('meeting-consejo', {
+    status: 'paused',
+    durationMs: 300_000,
+    remainingMs: 239_000,
+    endsAt: null,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+  controller.syncTimer('meeting-consejo');
+  assert.equal(tracked.timerStatusEl.textContent, 'Paused');
+  assert.equal(tracked.timerStartEl.disabled, false);
+  assert.equal(tracked.timerStartEl.textContent, 'Resume');
+  assert.equal(tracked.timerPauseEl.disabled, true);
+
+  controller.selectTimerDuration(180_000, { userInitiated: true });
+  assert.equal(tracked.timerStartEl.textContent, 'Start');
+
+  // Short final remaining times clamp tick cadence to Math.min(1000, Math.max(50, remainingMs)).
+  timers.set('meeting-consejo', {
+    status: 'running',
+    durationMs: 10_000,
+    remainingMs: 300,
+    endsAt: now + 300,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+  controller.syncTimer('meeting-consejo');
+  assert.equal(scheduledIntervals.at(-1), 300);
+
+  timers.set('meeting-consejo', {
+    status: 'running',
+    durationMs: 10_000,
+    remainingMs: 10,
+    endsAt: now + 10,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+  controller.syncTimer('meeting-consejo');
+  assert.equal(scheduledIntervals.at(-1), 50);
+
+  // Resetting clears the active interval cleanly.
+  const clearedBeforeReset = clearedIntervals;
+  controller.reset();
+  assert.ok(clearedIntervals > clearedBeforeReset);
+  assert.equal(tickCallback, null);
+});
+
+test('createPrivateZoneHudController invalidates timer cache on collapsed refreshLocale(), late bindMeetingElements(), and dispose() calls privateZoneHud.reset()', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const timers = new Map();
+  const now = 5_000;
+  timers.set('meeting-consejo', {
+    status: 'paused',
+    durationMs: 120_000,
+    remainingMs: 90_000,
+    endsAt: null,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+
+  // Start without timer DOM elements bound to exercise late bindMeetingElements().
+  const controller = createPrivateZoneHudController({
+    getTimer: (spotId) => timers.get(spotId) ?? createIdleMeetingTimer(),
+    nowFn: () => now,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+
+  // Bind fresh timer elements late while collapsed.
+  const tracked = createTrackedTimerElements();
+  controller.bindMeetingElements({
+    timerToggleEl: tracked.timerToggleEl,
+    timerBodyEl: tracked.timerBodyEl,
+    timerDisplayEl: tracked.timerDisplayEl,
+    timerStatusEl: tracked.timerStatusEl,
+    timerStartEl: tracked.timerStartEl,
+    timerPauseEl: tracked.timerPauseEl,
+    timerResetEl: tracked.timerResetEl,
+  });
+  assert.equal(tracked.timerDisplayEl.textContent, '01:30');
+  assert.equal(tracked.timerStatusEl.textContent, 'Paused');
+  assert.equal(tracked.counts.start, 0, 'Buttons remain skipped while collapsed');
+
+  // Switch locale while collapsed: status updates immediately; buttons stay skipped until opened.
+  setLocale('ko');
+  controller.refreshLocale();
+  assert.equal(tracked.timerStatusEl.textContent, '일시정지');
+  assert.equal(tracked.counts.start, 0);
+
+  // Opening the drawer flushes localized button labels.
+  controller.toggleTimerExpanded();
+  assert.equal(tracked.timerStartEl.textContent, '재개');
+  assert.equal(tracked.timerStartEl.disabled, false);
+  assert.equal(tracked.timerPauseEl.disabled, true);
+  assert.equal(tracked.timerResetEl.disabled, false);
+
+  // Re-binding a new set of elements invalidates cached state and populates the new nodes.
+  const rebound = createTrackedTimerElements();
+  controller.bindMeetingElements({
+    timerToggleEl: rebound.timerToggleEl,
+    timerBodyEl: rebound.timerBodyEl,
+    timerDisplayEl: rebound.timerDisplayEl,
+    timerStatusEl: rebound.timerStatusEl,
+    timerStartEl: rebound.timerStartEl,
+    timerPauseEl: rebound.timerPauseEl,
+    timerResetEl: rebound.timerResetEl,
+  });
+  assert.equal(rebound.timerDisplayEl.textContent, '01:30');
+  assert.equal(rebound.timerStatusEl.textContent, '일시정지');
+  assert.equal(rebound.timerStartEl.textContent, '재개');
+
+  // Verify hudSession.dispose() resets privateZoneHud so running timer intervals do not leak.
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const disposeMatch = hudSrc.match(/dispose\(\)\s*\{[\s\S]*?\n\s*\},/);
+  assert.ok(disposeMatch, 'Expected dispose() method in src/hud-session.js');
+  assert.match(disposeMatch[0], /privateZoneHud\.reset\(\);/);
+
+  setLocale('en');
+});
+
+test('presenter lock guards poll management and timer controls while allowing voting, releases on AFK, rejects AFK claims, and supports custom room host override', async (testCtx) => {
+  const { origin } = await startServer(testCtx, { joinRateIntervalMs: 0 });
+
+  async function connectRoomClient(name, room) {
+    const base = `${origin.replace('http:', 'ws:')}/room`;
+    const url = room ? `${base}?room=${encodeURIComponent(room)}` : base;
+    const wire = new WebSocket(url, { origin });
+    const inbox = [];
+    wire.on('message', (data, binary) => {
+      if (!binary) inbox.push(JSON.parse(data.toString()));
+    });
+    await once(wire, 'open');
+    const send = (packet) => wire.send(JSON.stringify(packet));
+    async function take(type) {
+      const signal = AbortSignal.timeout(2_000);
+      for (;;) {
+        const idx = inbox.findIndex((p) => p.type === type);
+        if (idx >= 0) return inbox.splice(idx, 1)[0];
+        await once(wire, 'message', { signal });
+      }
+    }
+    send({ type: 'join', name });
+    const welcome = await take('welcome');
+    testCtx.after(() => {
+      if (wire.readyState === WebSocket.OPEN || wire.readyState === WebSocket.CONNECTING) {
+        wire.terminate();
+      }
+    });
+    return { wire, inbox, send, take, welcome };
+  }
+
+  // Custom room: host joins first (isHost: true), presenter joins second, attendee joins third.
+  const host = await connectRoomClient('Host', 'boardroom');
+  const presenter = await connectRoomClient('Presenter', 'boardroom');
+  const attendee = await connectRoomClient('Attendee', 'boardroom');
+  assert.equal(host.welcome.roomSettings.isHost, true);
+  assert.equal(presenter.welcome.roomSettings.isHost, false);
+  assert.equal(attendee.welcome.roomSettings.isHost, false);
+
+  await teleportToSpot(host, 'meeting-consejo');
+  await teleportToSpot(presenter, 'meeting-consejo');
+  await teleportToSpot(attendee, 'meeting-consejo');
+
+  // Presenter claims lock.
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  const claimed = await attendee.take('meeting_presenter');
+  await host.take('meeting_presenter');
+  await presenter.take('meeting_presenter');
+  assert.equal(claimed.presenterId, presenter.welcome.self.id);
+
+  // Attendee cannot create a poll or start/pause/reset the timer while locked.
+  attendee.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Blocked poll?',
+    options: ['Yes', 'No'],
+  });
+  attendee.send({
+    type: 'meeting_timer',
+    action: 'start',
+    spotId: 'meeting-consejo',
+    durationMs: 60_000,
+  });
+  attendee.send({ type: 'meeting_timer', action: 'reset', spotId: 'meeting-consejo' });
+  await delay(60);
+  assert.equal(presenter.inbox.filter((m) => m.type === 'meeting_poll').length, 0);
+  assert.equal(presenter.inbox.filter((m) => m.type === 'meeting_timer').length, 0);
+
+  // Presenter CAN create a poll and start the timer while holding the lock.
+  presenter.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Next agenda item?',
+    options: ['Demo', 'Q&A'],
+  });
+  const createdPoll = await attendee.take('meeting_poll');
+  await presenter.take('meeting_poll');
+  await host.take('meeting_poll');
+  assert.equal(createdPoll.action, 'create');
+
+  presenter.send({
+    type: 'meeting_timer',
+    action: 'start',
+    spotId: 'meeting-consejo',
+    durationMs: 60_000,
+  });
+  const startedTimer = await attendee.take('meeting_timer');
+  await presenter.take('meeting_timer');
+  await host.take('meeting_timer');
+  assert.equal(startedTimer.action, 'start');
+
+  // Attendee CAN vote and change vote on the open poll while locked.
+  attendee.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 0,
+    pollId: createdPoll.poll.id,
+  });
+  const vote1 = await presenter.take('meeting_poll');
+  await attendee.take('meeting_poll');
+  await host.take('meeting_poll');
+  assert.equal(vote1.poll.options[0].votes, 1);
+
+  attendee.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 1,
+    pollId: createdPoll.poll.id,
+  });
+  const vote2 = await presenter.take('meeting_poll');
+  await attendee.take('meeting_poll');
+  await host.take('meeting_poll');
+  assert.equal(vote2.poll.options[0].votes, 0);
+  assert.equal(vote2.poll.options[1].votes, 1);
+
+  // Attendee CANNOT close or clear the poll or pause/reset the running timer.
+  attendee.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
+  attendee.send({ type: 'meeting_poll', action: 'clear', spotId: 'meeting-consejo' });
+  attendee.send({ type: 'meeting_timer', action: 'pause', spotId: 'meeting-consejo' });
+  attendee.send({ type: 'meeting_timer', action: 'reset', spotId: 'meeting-consejo' });
+  await delay(60);
+  assert.equal(presenter.inbox.filter((m) => m.type === 'meeting_poll').length, 0);
+  assert.equal(presenter.inbox.filter((m) => m.type === 'meeting_timer').length, 0);
+
+  // Presenter goes AFK: lock automatically clears and broadcasts meeting_presenter(null).
+  presenter.send({ type: 'status', afk: true });
+  const afkStatus = await attendee.take('status');
+  assert.equal(afkStatus.afk, true);
+  const afkReleased = await attendee.take('meeting_presenter');
+  await host.take('meeting_presenter');
+  await presenter.take('meeting_presenter');
+  assert.equal(afkReleased.spotId, 'meeting-consejo');
+  assert.equal(afkReleased.presenterId, null);
+  assert.equal(afkReleased.presenterName, null);
+
+  // While AFK, presenter cannot claim the lock.
+  await delay(420);
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  await delay(60);
+  assert.equal(attendee.inbox.filter((m) => m.type === 'meeting_presenter').length, 0);
+
+  // Once active again, presenter can claim the lock; custom room host can override and release it.
+  presenter.send({ type: 'status', afk: false });
+  await attendee.take('status');
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  const reclaimed = await host.take('meeting_presenter');
+  await presenter.take('meeting_presenter');
+  await attendee.take('meeting_presenter');
+  assert.equal(reclaimed.presenterId, presenter.welcome.self.id);
+
+  // Non-host attendee still cannot release presenter's lock.
+  attendee.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
+  await delay(60);
+  assert.equal(host.inbox.filter((m) => m.type === 'meeting_presenter').length, 0);
+
+  // Custom room host CAN release presenter's lock.
+  host.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
+  const hostUnlocked = await attendee.take('meeting_presenter');
+  await presenter.take('meeting_presenter');
+  await host.take('meeting_presenter');
+  assert.equal(hostUnlocked.spotId, 'meeting-consejo');
+  assert.equal(hostUnlocked.presenterId, null);
+  assert.equal(hostUnlocked.presenterName, null);
+
+  // Now that the lock is cleared, attendee can pause the timer and close the poll.
+  attendee.send({ type: 'meeting_timer', action: 'pause', spotId: 'meeting-consejo' });
+  const paused = await presenter.take('meeting_timer');
+  assert.equal(paused.action, 'pause');
+  attendee.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
+  const closed = await presenter.take('meeting_poll');
+  assert.equal(closed.action, 'close');
+});
+
+test('createPrivateZoneHudController locks timer and poll management for non-presenters, keeps voting enabled, and shows unlock for custom room host', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const fakeDoc = {
+    createElement(tag) {
+      const node = createFakeElement(tag);
+      node.ownerDocument = fakeDoc;
+      return node;
+    },
+  };
+
+  const slideReaderEl = createFakeElement('div');
+  const slidePresenterBadgeEl = createFakeElement('span');
+  const slideLockToggleEl = createFakeElement('button');
+  const slidePrevEl = createFakeElement('button');
+  const slideNextEl = createFakeElement('button');
+  const timerToggleEl = createFakeElement('button');
+  const timerBodyEl = createFakeElement('div');
+  const timerDisplayEl = createFakeElement('span');
+  const timerStatusEl = createFakeElement('span');
+  const timerStartEl = createFakeElement('button');
+  const timerPauseEl = createFakeElement('button');
+  const timerResetEl = createFakeElement('button');
+  const timerCustomMinEl = createFakeElement('input');
+  const timerCustomSecEl = createFakeElement('input');
+  const preset1 = createFakeElement('button');
+  preset1.dataset.timerPresetMs = '60000';
+  const preset5 = createFakeElement('button');
+  preset5.dataset.timerPresetMs = '300000';
+  const pollToggleEl = createFakeElement('button');
+  const pollBodyEl = createFakeElement('div');
+  const pollSummaryEl = createFakeElement('span');
+  const pollActiveEl = createFakeElement('div');
+  const pollQuestionEl = createFakeElement('h3');
+  const pollStatusBadgeEl = createFakeElement('span');
+  const pollMetaEl = createFakeElement('p');
+  const pollOptionsEl = createFakeElement('div');
+  pollOptionsEl.ownerDocument = fakeDoc;
+  const pollCloseEl = createFakeElement('button');
+  const pollClearEl = createFakeElement('button');
+  const pollNewEl = createFakeElement('button');
+  const pollFormEl = createFakeElement('form');
+
+  const presenters = new Map();
+  const polls = new Map();
+  const timers = new Map();
+  const votes = [];
+  let isRoomHost = false;
+
+  polls.set('meeting-consejo', {
+    id: 'poll-1',
+    question: 'Pick a topic',
+    options: [
+      { id: 'opt-0', label: 'Slides', votes: 1 },
+      { id: 'opt-1', label: 'Timer', votes: 0 },
+    ],
+    totalVotes: 1,
+    votesByPlayer: { 'other-1': 0 },
+    status: 'open',
+    createdById: 'other-1',
+    createdByName: 'Mateo',
+  });
+  timers.set('meeting-consejo', {
+    status: 'paused',
+    durationMs: 300_000,
+    remainingMs: 120_000,
+    endsAt: null,
+    updatedById: 'other-1',
+    updatedByName: 'Mateo',
+  });
+  presenters.set('meeting-consejo', { presenterId: 'other-1', presenterName: 'Mateo' });
+
+  const controller = createPrivateZoneHudController({
+    slideReaderEl,
+    slidePresenterBadgeEl,
+    slideLockToggleEl,
+    slidePrevEl,
+    slideNextEl,
+    timerToggleEl,
+    timerBodyEl,
+    timerDisplayEl,
+    timerStatusEl,
+    timerStartEl,
+    timerPauseEl,
+    timerResetEl,
+    timerCustomMinEl,
+    timerCustomSecEl,
+    timerPresetEls: [preset1, preset5],
+    pollToggleEl,
+    pollBodyEl,
+    pollSummaryEl,
+    pollActiveEl,
+    pollQuestionEl,
+    pollStatusBadgeEl,
+    pollMetaEl,
+    pollOptionsEl,
+    pollCloseEl,
+    pollClearEl,
+    pollNewEl,
+    pollFormEl,
+    getSlide: (spotId) => ({
+      spotId,
+      index: 0,
+      total: 4,
+      title: 'Slide 1',
+      bullets: [],
+      footer: '1/4',
+    }),
+    getPresenter: (spotId) => presenters.get(spotId) ?? null,
+    getPoll: (spotId) => polls.get(spotId) ?? null,
+    getTimer: (spotId) => timers.get(spotId) ?? createIdleMeetingTimer(),
+    getSelfId: () => 'self-1',
+    getIsRoomHost: () => isRoomHost,
+    onVoteOption: (spotId, optionIndex, pollId) => votes.push({ spotId, optionIndex, pollId }),
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  // Non-host attendee enters locked meeting spot and expands timer.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  controller.toggleTimerExpanded();
+
+  // Slide, timer, and poll management controls are locked/hidden, while poll voting remains active.
+  assert.equal(slideLockToggleEl.hidden, true);
+  assert.equal(slidePrevEl.disabled, true);
+  assert.equal(slideNextEl.disabled, true);
+  assert.equal(preset1.disabled, true);
+  assert.equal(preset5.disabled, true);
+  assert.equal(timerCustomMinEl.disabled, true);
+  assert.equal(timerCustomSecEl.disabled, true);
+  assert.equal(timerStartEl.disabled, true);
+  assert.equal(timerPauseEl.disabled, true);
+  assert.equal(timerResetEl.disabled, true);
+  assert.equal(pollCloseEl.hidden, true);
+  assert.equal(pollCloseEl.disabled, true);
+  assert.equal(pollClearEl.hidden, true);
+  assert.equal(pollClearEl.disabled, true);
+  assert.equal(pollNewEl.hidden, true);
+  assert.equal(pollOptionsEl.children[1].disabled, false);
+  pollOptionsEl.children[1].click();
+  assert.deepEqual(votes, [{ spotId: 'meeting-consejo', optionIndex: 1, pollId: 'poll-1' }]);
+
+  // When no poll exists while locked, poll composer form stays hidden.
+  polls.delete('meeting-consejo');
+  controller.syncPoll('meeting-consejo');
+  assert.equal(pollFormEl.hidden, true);
+
+  // Custom room host sees active unlock button even while another peer holds the lock.
+  isRoomHost = true;
+  controller.syncPresenter('meeting-consejo');
+  assert.equal(slideLockToggleEl.hidden, false);
+  assert.equal(slideLockToggleEl.disabled, false);
+  assert.equal(slideLockToggleEl.textContent, 'Unlock presenter controls');
+  assert.equal(slideLockToggleEl.getAttribute('aria-pressed'), 'true');
+
+  // Releasing the lock re-enables timer, slides, and poll composer form.
+  presenters.delete('meeting-consejo');
+  controller.syncPresenter('meeting-consejo');
+  assert.equal(slideLockToggleEl.textContent, 'Lock presenter controls');
+  assert.equal(slidePrevEl.disabled, false);
+  assert.equal(slideNextEl.disabled, false);
+  assert.equal(preset1.disabled, false);
+  assert.equal(timerCustomMinEl.disabled, false);
+  assert.equal(timerStartEl.disabled, false);
+  assert.equal(timerResetEl.disabled, false);
+  assert.equal(pollFormEl.hidden, false);
+});

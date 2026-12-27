@@ -1,37 +1,45 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { fountains as fountainDefs } from '../shared/navigation.js';
+import { createAlebrijeStardust } from '../src/alebrijes.js';
 import { createNpcSystem } from '../src/npcs.js';
 import {
   buildParticleVertexShader,
-  createAdditivePoints,
+  createFireworks,
   createFountainSparkles,
   createSkyLanterns,
   createWonderlandFireflies,
 } from '../src/particles.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
-test('fireflies, fountainSparkles, and idle lanterns never mark position.needsUpdate during update()', () => {
+test('fireflies, fountainSparkles, idle lanterns, and idle alebrijeStardust never mark position.needsUpdate during update()', () => {
   const fireflies = createWonderlandFireflies();
   const fountainSparkles = createFountainSparkles();
   const lanterns = createSkyLanterns();
+  const stardust = createAlebrijeStardust();
 
   const ffPos = fireflies.points.geometry.attributes.position;
   const fsPos = fountainSparkles.points.geometry.attributes.position;
   const lnPos = lanterns.points.geometry.attributes.position;
   const lnParams = lanterns.points.geometry.attributes.aParams;
+  const sdPos = stardust.points.geometry.attributes.position;
+  const sdTrail = stardust.points.geometry.attributes.aTrail;
 
   const ffVersion0 = ffPos.version;
   const fsVersion0 = fsPos.version;
   const lnVersion0 = lnPos.version;
   const lnParamsVersion0 = lnParams.version;
+  const sdVersion0 = sdPos.version;
+  const sdTrailVersion0 = sdTrail.version;
 
   for (let f = 1; f <= 30; f++) {
     const time = f * (1 / 60);
     fireflies.update(time);
     fountainSparkles.update(time);
     lanterns.update(time);
+    stardust.update(time);
   }
 
   assert.equal(ffPos.version, ffVersion0, 'fireflies must not upload position VBO on update()');
@@ -46,10 +54,17 @@ test('fireflies, fountainSparkles, and idle lanterns never mark position.needsUp
     lnParamsVersion0,
     'idle lanterns must not upload aParams VBO on update()',
   );
+  assert.equal(sdPos.version, sdVersion0, 'idle stardust must not upload position VBO on update()');
+  assert.equal(
+    sdTrail.version,
+    sdTrailVersion0,
+    'idle stardust must not upload aTrail VBO on update()',
+  );
 
   assert.ok(Math.abs(fireflies.points.material.uniforms.uTime.value - 0.5) < 1e-6);
   assert.ok(Math.abs(fountainSparkles.points.material.uniforms.uTime.value - 0.5) < 1e-6);
   assert.ok(Math.abs(lanterns.points.material.uniforms.uTime.value - 0.5) < 1e-6);
+  assert.ok(Math.abs(stardust.points.material.uniforms.uTime.value - 0.5) < 1e-6);
 });
 
 test('lanterns.release uploads only modified ring-buffer slots and splits update ranges on wrap past 240', () => {
@@ -106,7 +121,7 @@ test('lanterns.release uploads only modified ring-buffer slots and splits update
   assert.equal(paramsAttr.array[11 * 4 + 2], 25.0);
 });
 
-test('musicSparks partitions 11 stationary (0..43) and 14 moving (44..99) musical NPCs and uploads only 672 bytes', () => {
+test('musicSparks partitions 11 stationary (0..43) and 24 moving (44..139) musical NPCs and uploads only 1152 bytes', () => {
   withMockDom(() => {
     const scene = new THREE.Scene();
     const namesContainer = { append() {} };
@@ -114,7 +129,7 @@ test('musicSparks partitions 11 stationary (0..43) and 14 moving (44..99) musica
     const { musicSparks } = npcSystem;
     const posAttr = musicSparks.geometry.attributes.position;
 
-    assert.equal(posAttr.count, 100, '25 musical NPCs x 4 sparks = 100 vertices');
+    assert.equal(posAttr.count, 140, '35 musical NPCs x 4 sparks = 140 vertices');
     const stationarySnapshot = Float32Array.from(posAttr.array.subarray(0, 44 * 3));
 
     const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.1, 1000);
@@ -129,9 +144,9 @@ test('musicSparks partitions 11 stationary (0..43) and 14 moving (44..99) musica
     // Stationary musician vertices 0..43 must be untouched
     assert.deepEqual(posAttr.array.subarray(0, 44 * 3), stationarySnapshot);
 
-    // Only indices 44..99 (float offset 132, count 168 = 672 bytes) should be uploaded, with no stale ranges
-    assert.deepEqual(posAttr.updateRanges, [{ start: 132, count: 168 }]);
-    assert.equal(posAttr.updateRanges[0].count * Float32Array.BYTES_PER_ELEMENT, 672);
+    // Only indices 44..139 (float offset 132, count 288 = 1152 bytes) should be uploaded, with no stale ranges
+    assert.deepEqual(posAttr.updateRanges, [{ start: 132, count: 288 }]);
+    assert.equal(posAttr.updateRanges[0].count * Float32Array.BYTES_PER_ELEMENT, 1152);
 
     // Moving musicians' 4 spark vertices must share their anchor position (a.x, a.floor, -a.north)
     const movingSpark0 = [posAttr.array[132], posAttr.array[133], posAttr.array[134]];
@@ -170,8 +185,14 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       {
         name: 'musicSparks',
         points: npcSystem.musicSparks,
-        expectedCount: 100,
+        expectedCount: 140,
         expectedAttribute: 'attribute vec2 aSpark;',
+      },
+      {
+        name: 'alebrijeStardust',
+        points: createAlebrijeStardust().points,
+        expectedCount: 224,
+        expectedAttribute: 'attribute vec4 aOrbit;',
       },
     ];
 
@@ -297,62 +318,298 @@ test('closed-form firefly integral matches fine-step numerical integration', () 
   assert.ok(Math.abs(nz - cz) < 1e-5);
 });
 
-test('createAdditivePoints binds position and color attributes and disables frustum culling', () => {
-  const positions = new Float32Array([1, 2, 3, 4, 5, 6]);
-  const colors = new Float32Array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
-
-  const points = createAdditivePoints(positions, colors, { size: 0.92, opacity: 0.94 });
+test('createFireworks uses GPU ShaderMaterial with fog, additive blending, and HDR bloom colors', () => {
+  const fireworks = createFireworks();
+  const { points } = fireworks;
+  const geo = points.geometry;
+  const mat = points.material;
 
   assert.ok(points instanceof THREE.Points);
   assert.equal(points.frustumCulled, false);
+  assert.equal(geo.attributes.position.count, 448, '8 bursts x 56 particles = 448 vertices');
+  assert.equal(geo.attributes.aVelocity.count, 448);
+  assert.equal(geo.attributes.color.count, 448);
+  assert.equal(geo.attributes.aTiming.count, 448);
+  assert.equal(geo.attributes.aTiming.itemSize, 2);
 
-  const posAttr = points.geometry.attributes.position;
-  const colAttr = points.geometry.attributes.color;
-  assert.ok(posAttr instanceof THREE.BufferAttribute);
-  assert.ok(colAttr instanceof THREE.BufferAttribute);
-  assert.equal(posAttr.array, positions);
-  assert.equal(posAttr.itemSize, 3);
-  assert.equal(posAttr.count, 2);
-  assert.equal(colAttr.array, colors);
-  assert.equal(colAttr.itemSize, 3);
-  assert.equal(colAttr.count, 2);
-
-  const prevVersion = posAttr.version;
-  posAttr.needsUpdate = true;
-  assert.equal(posAttr.version, prevVersion + 1);
-});
-
-test('createAdditivePoints configures additive vertex-colored PointsMaterial options', () => {
-  const positions = new Float32Array(9);
-  const colors = new Float32Array(9);
-
-  const points = createAdditivePoints(positions, colors, { size: 1.25, opacity: 0.96 });
-  const mat = points.material;
-
-  assert.ok(mat instanceof THREE.PointsMaterial);
-  assert.equal(mat.size, 1.25);
-  assert.equal(mat.opacity, 0.96);
-  assert.equal(mat.vertexColors, true);
+  assert.ok(mat instanceof THREE.ShaderMaterial);
+  assert.equal(mat.fog, true);
   assert.equal(mat.transparent, true);
   assert.equal(mat.depthWrite, false);
   assert.equal(mat.blending, THREE.AdditiveBlending);
+  assert.equal(mat.uniforms.uTime.value, 0);
+  assert.equal(mat.uniforms.uSize.value, 1.25);
+  assert.equal(mat.uniforms.uOpacity.value, 0.96);
+  assert.ok('uScale' in mat.uniforms);
+  assert.ok('fogColor' in mat.uniforms && 'fogDensity' in mat.uniforms);
+
+  assert.ok(mat.vertexShader.includes('attribute vec3 aVelocity;'));
+  assert.ok(mat.vertexShader.includes('attribute vec2 aTiming;'));
+  assert.ok(mat.vertexShader.includes('vColor = color * fade;'));
+  assert.match(mat.vertexShader, /^[ \t]*#include <fog_pars_vertex>[ \t]*$/m);
+  assert.match(mat.vertexShader, /^[ \t]*#include <fog_vertex>[ \t]*$/m);
+  assert.ok(mat.fragmentShader.includes('#include <colorspace_fragment>'));
+  assert.ok(mat.fragmentShader.includes('#include <fog_fragment>'));
+
+  // Spawn a burst and verify HDR color channels exceed UnrealBloomPass 1.20 threshold
+  fireworks.spawn(0, 30, -50, 'festive', 1.0);
+  const colArr = geo.attributes.color.array;
+  let maxChannel = 0;
+  for (let i = 0; i < 56 * 3; i++) {
+    if (colArr[i] > maxChannel) maxChannel = colArr[i];
+  }
+  assert.ok(maxChannel > 1.2, `fireworks HDR color max=${maxChannel} must exceed 1.20`);
 });
 
-test('createAdditivePoints creates independent instances per call', () => {
-  const a = createAdditivePoints(new Float32Array(3), new Float32Array(3), {
-    size: 0.24,
-    opacity: 0.88,
-  });
-  const b = createAdditivePoints(new Float32Array(3), new Float32Array(3), {
-    size: 0.34,
-    opacity: 0.85,
-  });
+test('fireworks.spawn uploads only the 56-vertex burst slice and wraps cleanly around 8 ring-buffer slots', () => {
+  const fireworks = createFireworks();
+  const { position, aVelocity, color, aTiming } = fireworks.points.geometry.attributes;
 
-  assert.notEqual(a, b);
-  assert.notEqual(a.geometry, b.geometry);
-  assert.notEqual(a.material, b.material);
-  assert.equal(a.material.size, 0.24);
-  assert.equal(a.material.opacity, 0.88);
-  assert.equal(b.material.size, 0.34);
-  assert.equal(b.material.opacity, 0.85);
+  // Advance clock slightly (below 1.8s ambient trigger)
+  fireworks.update(0.5);
+  const posV0 = position.version;
+  const velV0 = aVelocity.version;
+  const colV0 = color.version;
+  const timV0 = aTiming.version;
+
+  // Slot 0
+  fireworks.spawn(10, 42, -90, 'crystal', 0.65);
+  assert.equal(position.version, posV0 + 1);
+  assert.equal(aVelocity.version, velV0 + 1);
+  assert.equal(color.version, colV0 + 1);
+  assert.equal(aTiming.version, timV0 + 1);
+
+  assert.deepEqual(position.updateRanges, [{ start: 0, count: 56 * 3 }]);
+  assert.deepEqual(aVelocity.updateRanges, [{ start: 0, count: 56 * 3 }]);
+  assert.deepEqual(color.updateRanges, [{ start: 0, count: 56 * 3 }]);
+  assert.deepEqual(aTiming.updateRanges, [{ start: 0, count: 56 * 2 }]);
+
+  const bytesPerBurst =
+    (position.updateRanges[0].count +
+      aVelocity.updateRanges[0].count +
+      color.updateRanges[0].count +
+      aTiming.updateRanges[0].count) *
+    Float32Array.BYTES_PER_ELEMENT;
+  assert.equal(bytesPerBurst, 2464, '56 particles x 11 floats x 4 bytes = 2464 bytes');
+
+  // Verify slot 0 timing and untouched slot 1
+  assert.equal(aTiming.array[0], 0.5, 'spawnTime must match currentTime');
+  assert.ok(aTiming.array[1] >= 2.4 && aTiming.array[1] <= 3.1, 'duration must be 2.4..3.1s');
+  assert.equal(aTiming.array[56 * 2], 0, 'unspawned slot 1 spawnTime remains 0');
+  assert.equal(aTiming.array[56 * 2 + 1], 0, 'unspawned slot 1 duration remains 0');
+
+  // Spawn slots 1..7 then wrap back to slot 0
+  for (let b = 1; b < 8; b++) {
+    fireworks.spawn(b, 20, -40, 'warm', 1.0);
+    assert.deepEqual(position.updateRanges, [{ start: b * 56 * 3, count: 56 * 3 }]);
+    assert.deepEqual(aTiming.updateRanges, [{ start: b * 56 * 2, count: 56 * 2 }]);
+  }
+  fireworks.spawn(99, 50, -120, 'confetti', 1.15);
+  assert.deepEqual(position.updateRanges, [{ start: 0, count: 56 * 3 }]);
+  assert.deepEqual(aVelocity.updateRanges, [{ start: 0, count: 56 * 3 }]);
+  assert.deepEqual(color.updateRanges, [{ start: 0, count: 56 * 3 }]);
+  assert.deepEqual(aTiming.updateRanges, [{ start: 0, count: 56 * 2 }]);
+});
+
+test('fireworks.update never increments attribute versions on steady-state non-spawn frames and pauses when dt === 0', () => {
+  const fireworks = createFireworks();
+  const { position, aVelocity, color, aTiming } = fireworks.points.geometry.attributes;
+  const mat = fireworks.points.material;
+
+  // Spawn an active burst at t = 0
+  fireworks.spawn(0, 35, -80, 'festive', 1.0);
+  const posV = position.version;
+  const velV = aVelocity.version;
+  const colV = color.version;
+  const timV = aTiming.version;
+
+  // Simulate 90 frames at 60 Hz (1.5s < 1.8s initial ambientTimer)
+  const dt = 1 / 60;
+  for (let f = 0; f < 90; f++) {
+    fireworks.update(dt);
+  }
+  assert.equal(position.version, posV, 'position must not upload during steady-state motion');
+  assert.equal(aVelocity.version, velV, 'aVelocity must not upload during steady-state motion');
+  assert.equal(color.version, colV, 'color must not upload during steady-state motion');
+  assert.equal(aTiming.version, timV, 'aTiming must not upload during steady-state motion');
+  assert.ok(Math.abs(mat.uniforms.uTime.value - 1.5) < 1e-5);
+
+  // Reduced-motion pause (dt === 0) must freeze uTime and ambientTimer and trigger no spawns
+  const timeBeforePause = mat.uniforms.uTime.value;
+  for (let f = 0; f < 120; f++) {
+    fireworks.update(0);
+  }
+  assert.equal(mat.uniforms.uTime.value, timeBeforePause);
+  assert.equal(position.version, posV);
+
+  // Advance past initial 1.8s ambient timer (0.35s more -> 1.85s) to confirm ambient spawn fires
+  for (let f = 0; f < 21; f++) {
+    fireworks.update(dt);
+  }
+  assert.equal(position.version, posV + 1, 'ambient burst should spawn once past 1.8s');
+});
+
+test('fireworks.spawn allocates zero THREE.Color instances across all themes including confetti', () => {
+  const fireworks = createFireworks();
+  const originalSet = THREE.Color.prototype.set;
+  let colorSetCalls = 0;
+  THREE.Color.prototype.set = function (...args) {
+    colorSetCalls++;
+    return originalSet.apply(this, args);
+  };
+  try {
+    for (const theme of ['festive', 'warm', 'crystal', 'confetti', 'unknown']) {
+      fireworks.spawn(0, 25, -60, theme, 1.0);
+    }
+  } finally {
+    THREE.Color.prototype.set = originalSet;
+  }
+  assert.equal(
+    colorSetCalls,
+    0,
+    'spawn() must use pre-converted RGB triples with 0 THREE.Color allocations',
+  );
+});
+
+test('closed-form fireworks damped motion matches fine-step numerical integration', () => {
+  const vx0 = 8.4;
+  const vy0 = 11.2;
+  const vz0 = -6.7;
+  const T = 2.1;
+  const steps = 100000;
+  const dt = T / steps;
+
+  let vx = vx0;
+  let vy = vy0;
+  let vz = vz0;
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  for (let s = 0; s < steps; s++) {
+    vx *= 1 - 0.85 * dt;
+    vy = vy * (1 - 0.65 * dt) - 3.6 * dt;
+    vz *= 1 - 0.85 * dt;
+    nx += vx * dt;
+    ny += vy * dt;
+    nz += vz * dt;
+  }
+
+  const horizFactor = (1 - Math.exp(-0.85 * T)) / 0.85;
+  const vertFactor = (1 - Math.exp(-0.65 * T)) / 0.65;
+  const cx = vx0 * horizFactor;
+  const cy = (vy0 + 3.6 / 0.65) * vertFactor - (3.6 / 0.65) * T;
+  const cz = vz0 * horizFactor;
+
+  assert.ok(Math.abs(nx - cx) < 1e-3, `x mismatch: numerical=${nx} closed=${cx}`);
+  assert.ok(Math.abs(ny - cy) < 1e-3, `y mismatch: numerical=${ny} closed=${cy}`);
+  assert.ok(Math.abs(nz - cz) < 1e-3, `z mismatch: numerical=${nz} closed=${cz}`);
+});
+
+test('src/world.js resize() updates fireworks and alebrijes uScale uniform alongside other GPU particle systems', () => {
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const resizeMatch = worldSrc.match(/function resize\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(resizeMatch, 'expected resize() in src/world.js');
+  assert.ok(
+    resizeMatch[0].includes('fireworks.points.material.uniforms.uScale.value = pointScale;'),
+    'resize() must update fireworks.points.material.uniforms.uScale.value',
+  );
+  assert.ok(
+    resizeMatch[0].includes('alebrijes?.setScale(pointScale);'),
+    'resize() must update alebrijes stardust uScale',
+  );
+});
+
+test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-buffer burst uploads', () => {
+  const stardust = createAlebrijeStardust();
+  const { position, color, aOrbit, aTrail } = stardust.points.geometry.attributes;
+
+  const activeLow = stardust.setDensity(0.25);
+  assert.equal(stardust.points.geometry.drawRange.count, activeLow);
+  assert.equal(activeLow, 56);
+
+  stardust.setScale(480);
+  assert.equal(stardust.points.material.uniforms.uScale.value, 480);
+
+  stardust.update(4.0);
+  const posV0 = position.version;
+  const colV0 = color.version;
+  const orbV0 = aOrbit.version;
+  const trlV0 = aTrail.version;
+
+  stardust.burst(10, 22, -78, 0x35fff4, 0xff42cc, 16);
+  assert.equal(position.version, posV0 + 1);
+  assert.equal(color.version, colV0 + 1);
+  assert.equal(aOrbit.version, orbV0 + 1);
+  assert.equal(aTrail.version, trlV0 + 1);
+  assert.deepEqual(position.updateRanges, [{ start: 0, count: 16 * 3 }]);
+  assert.equal(aTrail.array[0], 4.0, 'burst spawnTime must match current time');
+  assert.equal(aTrail.array[3], 1, 'burst particle must set mode=1');
+
+  // Steady ticks at same or advancing time must not re-upload VBOs
+  stardust.update(4.0);
+  stardust.update(4.5);
+  assert.equal(position.version, posV0 + 1);
+});
+
+test('createFireworks.setDensity scales active bursts, drawRange, visibility, and skips spawns at density 0', () => {
+  const fireworks = createFireworks();
+  const { points } = fireworks;
+  const { position, aTiming } = points.geometry.attributes;
+
+  // Low density (0.25) -> 2 of 8 bursts = 112 vertices
+  assert.equal(fireworks.setDensity(0.25), 2);
+  assert.equal(points.geometry.drawRange.start, 0);
+  assert.equal(points.geometry.drawRange.count, 2 * 56);
+  assert.equal(points.visible, true);
+
+  // Spawns wrap strictly within slots 0..1
+  fireworks.spawn(1, 20, -30, 'festive', 1.0);
+  assert.deepEqual(position.updateRanges, [{ start: 0, count: 56 * 3 }]);
+  fireworks.spawn(2, 20, -30, 'warm', 1.0);
+  assert.deepEqual(position.updateRanges, [{ start: 56 * 3, count: 56 * 3 }]);
+  fireworks.spawn(3, 20, -30, 'crystal', 1.0);
+  assert.deepEqual(position.updateRanges, [{ start: 0, count: 56 * 3 }]);
+
+  // Density 0 hides points and skips both manual and ambient spawns without writing ranges
+  assert.equal(fireworks.setDensity(0), 0);
+  assert.equal(points.geometry.drawRange.count, 0);
+  assert.equal(points.visible, false);
+
+  const posVersionAtZero = position.version;
+  const timVersionAtZero = aTiming.version;
+  fireworks.spawn(5, 25, -40, 'confetti', 1.0);
+  assert.equal(position.version, posVersionAtZero, 'manual spawn must be skipped at density 0');
+  assert.equal(aTiming.version, timVersionAtZero);
+
+  // Advance past 1.8s initial ambientTimer -> ambient spawn must also be skipped
+  for (let f = 0; f < 150; f++) {
+    fireworks.update(1 / 60);
+  }
+  assert.equal(position.version, posVersionAtZero, 'ambient spawn must be skipped at density 0');
+
+  // Restoring density 1 restores all 8 bursts and visibility
+  assert.equal(fireworks.setDensity(1), 8);
+  assert.equal(points.geometry.drawRange.count, 8 * 56);
+  assert.equal(points.visible, true);
+});
+
+test('src/world.js wires fireworks and npcSystem into applyParticleDensity() and initDistrict()', () => {
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const densityMatch = worldSrc.match(/function applyParticleDensity\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(densityMatch, 'expected applyParticleDensity() in src/world.js');
+  assert.ok(
+    densityMatch[0].includes('fireworks.setDensity(graphics.particleDensity);'),
+    'applyParticleDensity() must call fireworks.setDensity(graphics.particleDensity)',
+  );
+  assert.ok(
+    densityMatch[0].includes('npcSystem?.setDensity(graphics.particleDensity);'),
+    'applyParticleDensity() must call npcSystem?.setDensity(graphics.particleDensity)',
+  );
+
+  const initMatch = worldSrc.match(/initDistrict\(\)\s*\{[\s\S]*?\n {4}\},/);
+  assert.ok(initMatch, 'expected initDistrict() in src/world.js');
+  assert.ok(
+    initMatch[0].includes('npcSystem.setDensity(graphics.particleDensity);'),
+    'initDistrict() must call npcSystem.setDensity(graphics.particleDensity)',
+  );
 });

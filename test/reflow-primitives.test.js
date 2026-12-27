@@ -2,14 +2,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
+import { readAllHudMarkup, readAllHudStyles } from './helpers/hud-markup.js';
+
 const html =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
-  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
+  readAllHudMarkup() +
   fs.readFileSync(new URL('../src/district-map-modal.js', import.meta.url), 'utf8');
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
   '\n' +
-  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+  readAllHudStyles() +
   '\n' +
   fs.readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8') +
   '\n' +
@@ -168,7 +170,10 @@ test('index.html applies shared reflow classes while preserving all required ele
 });
 
 test('src/hud-shell.css constrains .nav-pad to the viewport, floats it on short viewports, and preserves coarse-pointer docking', () => {
-  const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  const hudShellCss = fs.readFileSync(
+    new URL('../src/hud-nav-controls.css', import.meta.url),
+    'utf8',
+  );
 
   const baseNavPadRule = hudShellCss.match(/\n\.nav-pad\s*\{([^}]*)\}/);
   assert.ok(baseNavPadRule, 'Expected base .nav-pad rule in src/hud-shell.css');
@@ -218,4 +223,73 @@ test('src/hud-shell.css constrains .nav-pad to the viewport, floats it on short 
   assert.match(coarseNavPadRule[1], /inset:\s*auto/);
   assert.match(coarseNavPadRule[1], /grid-row:\s*5/);
   assert.match(coarseNavPadRule[1], /z-index:\s*3/);
+});
+
+test('room switcher popover grids constrain column tracks and wrap custom form rows for 320px reflow', () => {
+  const hudShellCss = fs.readFileSync(
+    new URL('../src/hud-room-switcher.css', import.meta.url),
+    'utf8',
+  );
+  const baseStyleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+
+  for (const selector of [
+    '.hud-room-popover',
+    '.room-presence-tabpanel',
+    '.hud-room-passcode-prompt',
+    '.hud-room-host-controls',
+    '.room-custom-privacy',
+  ]) {
+    const escaped = selector.replace('.', '\\.');
+    const rule = hudShellCss.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(rule, `Expected ${selector} rule in src/hud-shell.css`);
+    assert.match(
+      rule[1],
+      /grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+      `${selector} must constrain grid tracks with minmax(0, 1fr)`,
+    );
+    assert.match(rule[1], /min-width:\s*0/, `${selector} must allow shrinking with min-width: 0`);
+  }
+
+  const popoverHeadRule = hudShellCss.match(/\.hud-room-popover-head\s*\{([^}]*)\}/);
+  assert.ok(popoverHeadRule, 'Expected .hud-room-popover-head rule in src/hud-shell.css');
+  assert.match(popoverHeadRule[1], /min-width:\s*0/);
+  assert.match(popoverHeadRule[1], /flex-wrap:\s*wrap/);
+
+  const secondaryBtnRule = hudShellCss.match(/\.hud-room-secondary-btn\s*\{([^}]*)\}/);
+  assert.ok(secondaryBtnRule, 'Expected .hud-room-secondary-btn rule in src/hud-shell.css');
+  assert.match(secondaryBtnRule[1], /max-width:\s*100%/);
+
+  assert.match(
+    hudShellCss,
+    /html\[lang="ko"\]\s+\.hud-room-status,\s*html\[lang="ko"\]\s+\.hud-room-note\s*\{[^}]*word-break:\s*keep-all[^}]*overflow-wrap:\s*break-word/,
+    'Expected Korean room status and note rules to combine word-break: keep-all with overflow-wrap: break-word',
+  );
+
+  for (const selector of ['.room-switcher-body', '.room-custom-group']) {
+    const escaped = selector.replace('.', '\\.');
+    const rule = baseStyleCss.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(rule, `Expected ${selector} rule in src/style.css`);
+    assert.match(
+      rule[1],
+      /grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+      `${selector} must constrain grid tracks with minmax(0, 1fr)`,
+    );
+    assert.match(rule[1], /min-width:\s*0/, `${selector} must allow shrinking with min-width: 0`);
+  }
+
+  const customRowRule = baseStyleCss.match(/\.room-custom-row\s*\{([^}]*)\}/);
+  assert.ok(customRowRule, 'Expected .room-custom-row rule in src/style.css');
+  assert.match(customRowRule[1], /flex-wrap:\s*wrap/);
+  assert.match(customRowRule[1], /min-width:\s*0/);
+  assert.match(customRowRule[1], /max-width:\s*100%/);
+
+  const customRowInputRule = baseStyleCss.match(/\.room-custom-row input\s*\{([^}]*)\}/);
+  assert.ok(customRowInputRule, 'Expected .room-custom-row input rule in src/style.css');
+  assert.match(customRowInputRule[1], /flex:\s*1 1 10rem/);
+  assert.match(customRowInputRule[1], /min-width:\s*0/);
+  assert.match(customRowInputRule[1], /max-width:\s*100%/);
+
+  const customApplyRule = baseStyleCss.match(/\.room-custom-apply\s*\{([^}]*)\}/);
+  assert.ok(customApplyRule, 'Expected .room-custom-apply rule in src/style.css');
+  assert.match(customApplyRule[1], /max-width:\s*100%/);
 });

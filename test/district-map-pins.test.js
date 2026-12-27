@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { loadDistrict } from '../shared/navigation.js';
-import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { createDistrictMap } from '../src/district-map.js';
 import { applyVoiceStateUpdate } from '../src/hud-controls.js';
 import { setLocale } from '../src/i18n.js';
+import { buildMapGeometry } from '../src/map-geometry.js';
 
 const districtData = JSON.parse(
   fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),

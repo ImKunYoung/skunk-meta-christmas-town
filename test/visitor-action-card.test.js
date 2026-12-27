@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Scene } from 'three';
 import { createCharacter, createCharacterSystem, SIT_BODY_DROP } from '../src/character.js';
+import { bindVisitorControlHandlers } from '../src/hud-session.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
-import { computeVisitorCardPosition, createVisitorCardElement } from '../src/visitor-card.js';
+import {
+  computeVisitorCardPosition,
+  createVisitorActionRows,
+  createVisitorBadges,
+  createVisitorCardElement,
+  createVisitorVolumeRow,
+} from '../src/visitor-card.js';
 import {
   pickVisitorFromRay,
   VISITOR_PICK_HALF_WIDTH,
@@ -18,6 +26,7 @@ function makeMockElement(tagName) {
   const attrs = new Map();
   const children = [];
   const styleProps = new Map();
+  const listeners = new Map();
   const el = {
     tagName: String(tagName).toUpperCase(),
     type: '',
@@ -56,6 +65,16 @@ function makeMockElement(tagName) {
     },
     append(...nodes) {
       children.push(...nodes);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of listeners.get(event.type) ?? []) fn(event);
+    },
+    click() {
+      el.dispatchEvent({ type: 'click', target: el });
     },
     querySelector() {
       return null;
@@ -338,4 +357,392 @@ test('visitorCard localization keys exist in EN and KO HUD catalogs without leak
     assert.ok(!HANGUL.test(MESSAGES_EN_HUD[key]), `Hangul leaked in EN key ${key}`);
     assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO key ${key}`);
   }
+});
+
+test('hud-session registers visitor-action-card in overlayManager without manual Escape or pointerdown dismissal', () => {
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.register\('visitor-action-card',\s*\{[\s\S]*?triggerSelector:\s*'button\.avatar-name\[data-visitor-id\]'[\s\S]*?pausesWorldRender:\s*false[\s\S]*?syncGroundRing\(\{\s*hover:\s*null\s*\}\)/,
+    'expected visitor-action-card overlay registration with nameplate triggerSelector, pausesWorldRender: false, and hover ring clearing',
+  );
+  assert.match(
+    hudSessionSrc,
+    /visitorCardOverlay\.element\s*=\s*visitorCard\.item;/,
+    'expected visitorCardOverlay.element to bind to visitorCard.item',
+  );
+  assert.match(
+    hudSessionSrc,
+    /function openVisitorCard\([\s\S]*?return overlayManager\.open\('visitor-action-card',/,
+    'expected openVisitorCard to route through overlayManager.open',
+  );
+  assert.match(
+    hudSessionSrc,
+    /function closeVisitorCard\([\s\S]*?return overlayManager\.close\('visitor-action-card',/,
+    'expected closeVisitorCard to route through overlayManager.close',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /if\s*\(event\.key\s*===\s*'Escape'\s*&&\s*isVisitorCardOpen\(\)\)/,
+    'expected manual visitor card Escape branch to be removed so overlayManager.handleEscape owns Escape priority',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /closedVisitorCardIdOnPointerDown/,
+    'expected manual visitor card outside-pointer dismissal state to be removed',
+  );
+});
+
+test('hud-shell.css upgrades .visitor-card-close to var(--touch-min) on coarse pointers while keeping desktop fine-pointer sizing', () => {
+  const hudShellCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  const coarseBlocks = [
+    ...hudShellCss.matchAll(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/g),
+  ]
+    .map((m) => m[1])
+    .join('\n');
+  const coarseCloseRule = coarseBlocks.match(/\.visitor-card-close\s*\{([^}]+)\}/);
+  assert.ok(coarseCloseRule, 'expected .visitor-card-close rule inside @media (pointer: coarse)');
+  assert.match(coarseCloseRule[1], /min-width:\s*var\(--touch-min\)\s*;/);
+  assert.match(coarseCloseRule[1], /min-height:\s*var\(--touch-min\)\s*;/);
+
+  const baseCss = hudShellCss.replace(/@media\s+[^{]+\{[\s\S]*?\n\}/g, '');
+  const baseCloseRule = baseCss.match(/(?:^|\n)\.visitor-card-close\s*\{([^}]+)\}/);
+  assert.ok(baseCloseRule, 'expected base .visitor-card-close rule');
+  assert.doesNotMatch(
+    baseCloseRule[1],
+    /--touch-min/,
+    'expected desktop fine-pointer .visitor-card-close to stay at 24x24px via .target-min',
+  );
+});
+
+test('shared visitor control builders support surface CSS classes, range/hand options, and per-player ARIA labels', () => {
+  setLocale('en');
+  withMockDocument(() => {
+    const createVoiceIcon = (id, cls) => {
+      const el = makeMockElement('svg');
+      el.className = cls;
+      el.dataset.icon = id;
+      return el;
+    };
+    const createVoiceIconGroup = () => [makeMockElement('svg')];
+
+    const selfBadges = createVisitorBadges(document, {
+      t,
+      createVoiceIcon,
+      createVoiceIconGroup,
+      includeRange: false,
+      handRaised: true,
+    });
+    assert.equal(selfBadges.rangeBadge, null);
+    assert.equal(selfBadges.handBadge.hidden, false);
+    assert.equal(selfBadges.quietBadge.hidden, true);
+    assert.equal(selfBadges.voiceBadge.className, 'roster-voice');
+
+    const peerBadges = createVisitorBadges(document, {
+      t,
+      createVoiceIcon,
+      createVoiceIconGroup,
+    });
+    assert.ok(peerBadges.rangeBadge);
+    assert.equal(peerBadges.rangeBadge.className, 'roster-range-badge');
+    assert.equal(peerBadges.handBadge.hidden, true);
+
+    const rowActions = createVisitorActionRows(document, {
+      t,
+      createVoiceIcon,
+      playerName: 'Marisol',
+    });
+    assert.equal(rowActions.actions.className, 'roster-actions');
+    assert.equal(rowActions.safetyActionsRow.className, 'roster-actions-safety');
+    assert.equal(
+      rowActions.locateBtn.getAttribute('aria-label'),
+      t('hud.locateAria', { name: 'Marisol' }),
+    );
+    assert.equal(
+      rowActions.followBtn.getAttribute('aria-label'),
+      t('follow.actionAria', { name: 'Marisol' }),
+    );
+    assert.equal(
+      rowActions.jumpBtn.getAttribute('aria-label'),
+      t('teleport.jumpToAria', { name: 'Marisol' }),
+    );
+    assert.equal(
+      rowActions.messageBtn.getAttribute('aria-label'),
+      t('roster.messageAria', { name: 'Marisol' }),
+    );
+    assert.equal(
+      rowActions.ringBtn.getAttribute('aria-label'),
+      t('roster.ringAria', { name: 'Marisol' }),
+    );
+
+    const cardActions = createVisitorActionRows(document, {
+      t,
+      createVoiceIcon,
+      actionsClassName: 'visitor-card-actions',
+      safetyClassName: 'visitor-card-safety',
+    });
+    assert.equal(cardActions.actions.className, 'roster-actions visitor-card-actions');
+    assert.equal(
+      cardActions.safetyActionsRow.className,
+      'roster-actions-safety visitor-card-safety',
+    );
+    assert.equal(cardActions.locateBtn.getAttribute('aria-label'), null);
+    assert.equal(cardActions.ringBtn.getAttribute('aria-label'), null);
+
+    const rowVolume = createVisitorVolumeRow(document, {
+      t,
+      createVoiceIcon,
+      playerName: 'Marisol',
+    });
+    assert.equal(rowVolume.volumeRow.className, 'roster-volume');
+    assert.equal(
+      rowVolume.volumeSlider.getAttribute('aria-label'),
+      t('roster.volumeAria', { name: 'Marisol' }),
+    );
+    assert.equal(
+      rowVolume.volumeReset.getAttribute('aria-label'),
+      t('roster.volumeResetAria', { name: 'Marisol' }),
+    );
+    assert.equal(rowVolume.volumeSlider.getAttribute('aria-valuetext'), '100%');
+    assert.equal(rowVolume.volumeValue.textContent, '100%');
+
+    const cardVolume = createVisitorVolumeRow(document, {
+      t,
+      createVoiceIcon,
+      volumeClassName: 'visitor-card-volume',
+    });
+    assert.equal(cardVolume.volumeRow.className, 'roster-volume visitor-card-volume');
+    assert.equal(cardVolume.volumeSlider.getAttribute('aria-label'), null);
+    assert.equal(cardVolume.volumeReset.getAttribute('aria-label'), null);
+  });
+});
+
+test('createVisitorCardElement exposes exact 30-property shape and hud-session reuses shared builders and handler binder', () => {
+  setLocale('en');
+  withMockDocument(() => {
+    const card = createVisitorCardElement(document, {
+      t,
+      createVoiceIcon: (id, cls) => {
+        const el = makeMockElement('svg');
+        el.className = cls;
+        el.dataset.icon = id;
+        return el;
+      },
+      createVoiceIconGroup: () => [makeMockElement('svg')],
+    });
+    const expectedSharedKeys = [
+      'item',
+      'dot',
+      'nameEl',
+      'presenceBadge',
+      'customStatusEl',
+      'areaEl',
+      'voiceBadge',
+      'rangeBadge',
+      'handBadge',
+      'handBadgeText',
+      'quietBadge',
+      'quietBadgeText',
+      'blockedBadge',
+      'socialActionsRow',
+      'quietNote',
+      'safetyActionsRow',
+      'muteButton',
+      'muteLabel',
+      'blockButton',
+      'hostActionsRow',
+      'hostMuteButton',
+      'hostLowerHandButton',
+      'hostKickButton',
+      'locateBtn',
+      'followBtn',
+      'jumpBtn',
+      'messageBtn',
+      'ringBtn',
+      'ringLabel',
+      'volumeRow',
+      'volumeSlider',
+      'volumeValue',
+      'volumeReset',
+    ];
+    assert.deepEqual(Object.keys(card), [...expectedSharedKeys, 'closeBtn']);
+
+    const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+    const visitorRowMatch = hudSessionSrc.match(
+      /function visitorRow\(player, own\)\s*\{[\s\S]*?\n {2}\}/,
+    );
+    assert.ok(visitorRowMatch, 'expected visitorRow(player, own) in src/hud-session.js');
+    const visitorRowBody = visitorRowMatch[0];
+    assert.match(visitorRowBody, /createVisitorBadges\(/);
+    assert.match(visitorRowBody, /createVisitorActionRows\(/);
+    assert.match(visitorRowBody, /createVisitorVolumeRow\(/);
+    assert.match(visitorRowBody, /bindSessionVisitorControls\(row,/);
+
+    const rowLiteralMatch = visitorRowBody.match(/const row = \{([\s\S]*?)\};/);
+    assert.ok(rowLiteralMatch, 'expected row object literal in visitorRow');
+    const rowKeys = rowLiteralMatch[1]
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    assert.deepEqual(rowKeys, expectedSharedKeys);
+  });
+});
+
+test('bindVisitorControlHandlers preserves availability checks, volume clamping, auto-unmute, and surface close hooks', () => {
+  setLocale('en');
+  withMockDocument(() => {
+    const createVoiceIcon = (id, cls) => {
+      const el = makeMockElement('svg');
+      el.className = cls;
+      el.dataset.icon = id;
+      return el;
+    };
+    const controls = createVisitorCardElement(document, {
+      t,
+      createVoiceIcon,
+      createVoiceIconGroup: () => [makeMockElement('svg')],
+    });
+
+    const eventsLog = [];
+    const peer = { id: 'peer-1', name: 'Marisol', quietMode: false };
+    const others = new Map([[peer.id, peer]]);
+    const blockedPeers = new Set();
+    let activePeerId = peer.id;
+    let following = false;
+    let muted = false;
+    const voice = {
+      togglePeerMuted(id) {
+        muted = !muted;
+        eventsLog.push(['togglePeerMuted', id, muted]);
+      },
+      isPeerMuted() {
+        return muted;
+      },
+      setPeerMuted(id, next) {
+        muted = next;
+        eventsLog.push(['setPeerMuted', id, next]);
+      },
+      setPeerVolume(id, gain) {
+        eventsLog.push(['setPeerVolume', id, gain]);
+      },
+    };
+
+    bindVisitorControlHandlers(controls, {
+      getPeerId: () => activePeerId,
+      others,
+      blockedPeers,
+      getVoice: () => voice,
+      isFollowing: () => following,
+      locateVisitor: (id) => eventsLog.push(['locate', id]),
+      toggleFollowVisitor: (id) => {
+        following = !following;
+        eventsLog.push(['follow', id, following]);
+      },
+      requestTeleport: (payload) => eventsLog.push(['teleport', payload]),
+      startDirectMessage: (id) => eventsLog.push(['message', id]),
+      requestRing: (id) => eventsLog.push(['ring', id]),
+      syncVisitorMute: (id) => eventsLog.push(['syncVisitorMute', id]),
+      setPeerBlocked: (id, next) => {
+        if (next) blockedPeers.add(id);
+        else blockedPeers.delete(id);
+        eventsLog.push(['block', id, next]);
+      },
+      syncVisitorVolume: (id) => eventsLog.push(['syncVisitorVolume', id]),
+      onBeforeJump: (id) => eventsLog.push(['onBeforeJump', id]),
+      onAfterMessage: (id) => eventsLog.push(['onAfterMessage', id]),
+    });
+
+    // Basic actions and surface hook ordering
+    controls.locateBtn.click();
+    controls.followBtn.click();
+    controls.jumpBtn.click();
+    controls.messageBtn.click();
+    controls.ringBtn.click();
+    controls.muteButton.click();
+    assert.deepEqual(eventsLog, [
+      ['locate', 'peer-1'],
+      ['follow', 'peer-1', true],
+      ['onBeforeJump', 'peer-1'],
+      ['teleport', { targetType: 'player', playerId: 'peer-1' }],
+      ['message', 'peer-1'],
+      ['onAfterMessage', 'peer-1'],
+      ['ring', 'peer-1'],
+      ['togglePeerMuted', 'peer-1', true],
+      ['syncVisitorMute', 'peer-1'],
+    ]);
+
+    // Volume slider clamping: 0% while muted stays muted and syncs volume UI
+    eventsLog.length = 0;
+    controls.volumeSlider.value = '-25';
+    controls.volumeSlider.dispatchEvent({ type: 'input' });
+    assert.deepEqual(eventsLog, [
+      ['setPeerVolume', 'peer-1', 0],
+      ['syncVisitorVolume', 'peer-1'],
+    ]);
+    assert.equal(muted, true);
+
+    // Positive volume > 200 clamps to 200% (2.0) and auto-unmutes
+    eventsLog.length = 0;
+    controls.volumeSlider.value = '260';
+    controls.volumeSlider.dispatchEvent({ type: 'input' });
+    assert.deepEqual(eventsLog, [
+      ['setPeerVolume', 'peer-1', 2],
+      ['setPeerMuted', 'peer-1', false],
+      ['syncVisitorMute', 'peer-1'],
+    ]);
+    assert.equal(muted, false);
+
+    // Volume reset while unmuted sets gain=1 and calls syncVisitorVolume
+    eventsLog.length = 0;
+    controls.volumeReset.click();
+    assert.deepEqual(eventsLog, [
+      ['setPeerVolume', 'peer-1', 1],
+      ['syncVisitorVolume', 'peer-1'],
+    ]);
+
+    // Volume reset while muted sets gain=1 and auto-unmutes
+    muted = true;
+    eventsLog.length = 0;
+    controls.volumeReset.click();
+    assert.deepEqual(eventsLog, [
+      ['setPeerVolume', 'peer-1', 1],
+      ['setPeerMuted', 'peer-1', false],
+      ['syncVisitorMute', 'peer-1'],
+    ]);
+
+    // Quiet mode blocks jump and starting a new follow, but still allows stopping an active follow
+    peer.quietMode = true;
+    eventsLog.length = 0;
+    controls.jumpBtn.click();
+    assert.deepEqual(eventsLog, []);
+    // Currently following=true, so clicking follow stops following
+    controls.followBtn.click();
+    assert.deepEqual(eventsLog, [['follow', 'peer-1', false]]);
+    // Now following=false, so clicking follow while quiet is ignored
+    eventsLog.length = 0;
+    controls.followBtn.click();
+    assert.deepEqual(eventsLog, []);
+
+    // Block toggles blockedPeers
+    peer.quietMode = false;
+    eventsLog.length = 0;
+    controls.blockButton.click();
+    assert.deepEqual(eventsLog, [['block', 'peer-1', true]]);
+    assert.equal(blockedPeers.has('peer-1'), true);
+
+    // Null peer ID is a safe no-op across all controls
+    activePeerId = null;
+    eventsLog.length = 0;
+    controls.locateBtn.click();
+    controls.followBtn.click();
+    controls.jumpBtn.click();
+    controls.messageBtn.click();
+    controls.ringBtn.click();
+    controls.muteButton.click();
+    controls.blockButton.click();
+    controls.volumeSlider.value = '150';
+    controls.volumeSlider.dispatchEvent({ type: 'input' });
+    controls.volumeReset.click();
+    assert.deepEqual(eventsLog, []);
+  });
 });

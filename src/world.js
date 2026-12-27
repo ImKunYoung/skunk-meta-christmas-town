@@ -6,13 +6,16 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
-  benches as benchDefs,
+  alebrijes as alebrijeDefs,
+  benchCount,
   canStand,
   clipCameraSegment,
   doorwayCount,
-  events as eventDefs,
+  eventCount,
   floorAt,
+  meetingScreens as meetingScreenDefs,
   npcs as npcDefs,
+  overlays as overlayDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
 import {
@@ -24,6 +27,7 @@ import {
   DEFAULT_LOOK_SENSITIVITY,
   stepCameraZoom,
 } from './camera-settings.js';
+import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
 import { readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { getLocale } from './i18n-core.js';
@@ -31,7 +35,7 @@ import { createSingleFlightLoader } from './lazy-loader.js';
 import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
 import { createNpcSystem } from './npcs.js';
 import {
-  createAdditivePoints,
+  createFireworks,
   createFountainSparkles,
   createSkyLanterns,
   createWonderlandFireflies,
@@ -55,8 +59,9 @@ const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
 const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
-const GLB_URL = '/assets/ciudad.glb?v=20261223-coco-spatial-welded';
-export const GLB_BYTES = 2_285_548;
+
+export { GLB_BYTES, GLB_URL };
+
 const SPATIAL_BATCH_CELL_SIZE = 140;
 const SPATIAL_BATCH_MAX_CELL_SPAN = 180;
 const SPATIAL_BATCH_MIN_MATERIAL_TRIS = 12_000;
@@ -85,6 +90,8 @@ function mergePresenceState(prev, next) {
   return merged;
 }
 
+const LOCAL_VISIBILITY_OPTIONS = Object.freeze({ showNameplate: false });
+
 export function createLazyCharacterController(scene, names, options = {}) {
   const {
     loadModule = () => import('./character.js'),
@@ -97,9 +104,22 @@ export function createLazyCharacterController(scene, names, options = {}) {
   let characterModule = null;
   let actors = null;
   let localAvatar = null;
+  let lastLocalVisible = null;
   let pendingLocal = null;
   const pendingRemotes = new Map();
   let pendingNameplateExpandedId = null;
+
+  function spawnLocalAvatar(player) {
+    localAvatar?.dispose();
+    localAvatar = actors?.createLocalAvatar
+      ? actors.createLocalAvatar(player)
+      : characterModule.createCharacter(scene, names, player);
+  }
+
+  function syncLocalVisible(visible, opts = LOCAL_VISIBILITY_OPTIONS) {
+    lastLocalVisible = Boolean(visible);
+    localAvatar.setVisible(lastLocalVisible, opts);
+  }
 
   function replayBufferedState() {
     if (!characterModule || !actors) return;
@@ -107,24 +127,13 @@ export function createLazyCharacterController(scene, names, options = {}) {
     if (pendingLocal) {
       const local = pendingLocal;
       pendingLocal = null;
-      localAvatar?.dispose();
-      localAvatar = characterModule.createCharacter(scene, names, local.player);
-      if (local.presence) {
-        localAvatar.setPresence?.(local.presence);
-      }
-      if (local.quietMode !== undefined) {
-        localAvatar.setQuietMode?.(local.quietMode);
-      }
-      if (local.handRaised !== undefined) {
-        localAvatar.setHandRaised?.(local.handRaised);
-      }
-      if (local.emote !== null) {
-        localAvatar.triggerEmote?.(local.emote);
-      }
-      if (local.bubble !== null) {
-        localAvatar.showBubble?.(local.bubble.text, local.bubble.kind);
-      }
-      localAvatar.setVisible(getCameraMode() === 'third-person', { showNameplate: false });
+      spawnLocalAvatar(local.player);
+      local.presence && localAvatar.setPresence?.(local.presence);
+      local.quietMode !== undefined && localAvatar.setQuietMode?.(local.quietMode);
+      local.handRaised !== undefined && localAvatar.setHandRaised?.(local.handRaised);
+      local.emote !== null && localAvatar.triggerEmote?.(local.emote);
+      local.bubble !== null && localAvatar.showBubble?.(local.bubble.text, local.bubble.kind);
+      syncLocalVisible(getCameraMode() === 'third-person');
       localAvatar.refreshLocale?.();
     }
 
@@ -169,7 +178,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
         if (!mod) return null;
         characterModule = mod;
         if (!actors) {
-          actors = mod.createCharacterSystem(scene, names);
+          actors = mod.createCharacterSystem(scene, names, options);
         }
         replayBufferedState();
         return mod;
@@ -195,13 +204,13 @@ export function createLazyCharacterController(scene, names, options = {}) {
         pendingLocal = null;
         localAvatar?.dispose();
         localAvatar = null;
+        lastLocalVisible = null;
         return;
       }
       if (characterModule) {
         pendingLocal = null;
-        localAvatar?.dispose();
-        localAvatar = characterModule.createCharacter(scene, names, player);
-        localAvatar.setVisible(getCameraMode() === 'third-person', { showNameplate: false });
+        spawnLocalAvatar(player);
+        syncLocalVisible(getCameraMode() === 'third-person');
         return;
       }
       pendingLocal = {
@@ -215,7 +224,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
       void ensureCharacterModule();
     },
     setLocalVisible(visible, opts) {
-      localAvatar?.setVisible(visible, opts);
+      if (localAvatar) syncLocalVisible(visible, opts);
     },
     updateLocalPendingPosition(player, sitting) {
       if (!pendingLocal || !player) return;
@@ -399,14 +408,17 @@ export function createLazyCharacterController(scene, names, options = {}) {
         }
         return;
       }
-      if (player) {
-        localUpdate.x = player.x;
-        localUpdate.north = player.north;
-        localUpdate.floor = player.floor;
-        localUpdate.angle = player.angle;
-        localAvatar.update(localUpdate);
+      const nextVisible = Boolean(player && showLocal);
+      if (!nextVisible) {
+        if (lastLocalVisible !== false) syncLocalVisible(false);
+        return;
       }
-      localAvatar.setVisible(Boolean(player && showLocal), { showNameplate: false });
+      localUpdate.x = player.x;
+      localUpdate.north = player.north;
+      localUpdate.floor = player.floor;
+      localUpdate.angle = player.angle;
+      localAvatar.update(localUpdate);
+      if (lastLocalVisible !== true) syncLocalVisible(true);
       localAvatar.animate(camera, frameWidth, frameHeight, dt, reducedMotion);
     },
     animateActors(camera, frameWidth, frameHeight, dt, reducedMotion) {
@@ -419,6 +431,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
       actors?.clear();
       localAvatar?.dispose();
       localAvatar = null;
+      lastLocalVisible = null;
     },
   };
 }
@@ -1273,138 +1286,12 @@ export function freezeStaticMatrices(root) {
   });
 }
 
-function createAlebrijeMaterial(emissiveIntensity) {
-  const material = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: 0xffffff,
-    emissiveIntensity,
-    roughness: 0.3,
-  });
-  material.customProgramCacheKey = () => 'alebrije-emissive-vcolor';
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
-    );
-  };
-  return material;
-}
-
-/**
- * 8 Radiant Neon-Winged Alebrijes soaring gracefully through the glowing Coco purple sky!
- */
-export function createSoaringAlebrijes(scene) {
-  const specs = [
-    { cx: 0, cy: 26, cz: -78, rx: 32, rz: 24, speed: 0.24, colA: 0x35fff4, colB: 0xff42cc },
-    { cx: 118, cy: 36, cz: -122, rx: 38, rz: 32, speed: 0.21, colA: 0xc8ff35, colB: 0x45f2ff },
-    { cx: -110, cy: 30, cz: -115, rx: 42, rz: 34, speed: 0.19, colA: 0xff6ee8, colB: 0xffcb3d },
-    { cx: 0, cy: 40, cz: -315, rx: 48, rz: 38, speed: 0.18, colA: 0x5ef7f2, colB: 0xa678ff },
-    { cx: -140, cy: 38, cz: -345, rx: 45, rz: 35, speed: 0.22, colA: 0xff9238, colB: 0xff3dc6 },
-    { cx: 145, cy: 42, cz: -375, rx: 46, rz: 36, speed: 0.2, colA: 0x62ff9e, colB: 0xff48c4 },
-    { cx: 0, cy: 46, cz: -465, rx: 52, rz: 34, speed: 0.23, colA: 0xffd04d, colB: 0x4df2ff },
-    { cx: 48, cy: 24, cz: -28, rx: 44, rz: 22, speed: 0.26, colA: 0xff48c4, colB: 0x6bff4d },
-  ];
-  const count = specs.length;
-
-  const bodyGeo = new THREE.ConeGeometry(0.42, 2.4, 6);
-  bodyGeo.rotateX(Math.PI / 2);
-  const wingGeo = new THREE.BoxGeometry(2.6, 0.08, 1.15);
-  wingGeo.translate(1.3, 0, 0);
-  const tailGeo = new THREE.ConeGeometry(0.18, 2.2, 5);
-  tailGeo.rotateX(-Math.PI / 2);
-  tailGeo.translate(0, 0, -1.9);
-
-  const matA = createAlebrijeMaterial(1.65);
-  const matB = createAlebrijeMaterial(1.85);
-
-  const bodies = new THREE.InstancedMesh(bodyGeo, matA, count);
-  const wings = new THREE.InstancedMesh(wingGeo, matB, count * 2);
-  const tails = new THREE.InstancedMesh(tailGeo, matB, count);
-
-  for (const batch of [bodies, wings, tails]) {
-    batch.frustumCulled = false;
-    batch.matrixAutoUpdate = false;
-    batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  }
-
-  const color = new THREE.Color();
-  const flock = [];
-  for (let i = 0; i < count; i++) {
-    const s = specs[i];
-    bodies.setColorAt(i, color.setHex(s.colA));
-    color.setHex(s.colB);
-    wings.setColorAt(i * 2, color);
-    wings.setColorAt(i * 2 + 1, color);
-    tails.setColorAt(i, color);
-    flock.push({
-      s,
-      phase: i * 1.13,
-      scale: 1.35 + (i % 3) * 0.25,
-    });
-  }
-
-  if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
-  if (wings.instanceColor) wings.instanceColor.needsUpdate = true;
-  if (tails.instanceColor) tails.instanceColor.needsUpdate = true;
-
-  scene.add(bodies, wings, tails);
-
-  const bodyHelper = new THREE.Object3D();
-  const wingHelper = new THREE.Object3D();
-  const wingMatrix = new THREE.Matrix4();
-  let lastTime = Number.NaN;
-
-  function update(time) {
-    if (time === lastTime) return;
-    lastTime = time;
-    for (let i = 0; i < count; i++) {
-      const f = flock[i];
-      const a = time * f.s.speed + f.phase;
-      const x = f.s.cx + Math.cos(a) * f.s.rx;
-      const z = f.s.cz + Math.sin(a) * f.s.rz;
-      const y = f.s.cy + Math.sin(a * 2.0 + f.phase) * 3.8;
-      const dx = -Math.sin(a) * f.s.rx;
-      const dz = Math.cos(a) * f.s.rz;
-
-      bodyHelper.position.set(x, y, z);
-      bodyHelper.rotation.set(0, Math.atan2(dx, dz), 0);
-      bodyHelper.scale.setScalar(f.scale);
-      bodyHelper.updateMatrix();
-
-      bodies.setMatrixAt(i, bodyHelper.matrix);
-      tails.setMatrixAt(i, bodyHelper.matrix);
-
-      const flap = Math.sin(time * 5.2 + f.phase) * 0.58;
-      wingHelper.rotation.set(0, 0, flap);
-      wingHelper.updateMatrix();
-      wingMatrix.multiplyMatrices(bodyHelper.matrix, wingHelper.matrix);
-      wings.setMatrixAt(i * 2, wingMatrix);
-
-      // Mirror right wing with a PI Y-rotation (det > 0) instead of negative X scale.
-      wingHelper.rotation.set(0, Math.PI, flap);
-      wingHelper.updateMatrix();
-      wingMatrix.multiplyMatrices(bodyHelper.matrix, wingHelper.matrix);
-      wings.setMatrixAt(i * 2 + 1, wingMatrix);
-    }
-
-    bodies.instanceMatrix.needsUpdate = true;
-    wings.instanceMatrix.needsUpdate = true;
-    tails.instanceMatrix.needsUpdate = true;
-  }
-
-  update(0);
-
-  return { update };
-}
-
 /**
  * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
  * Pressing [E] cycles live canvas-rendered slides right on the 3D conference room wall!
  */
 function buildPresentationSlides(locale = getLocale()) {
   const npcCount = npcDefs.length;
-  const eventCount = eventDefs.length;
-  const benchCount = benchDefs.length;
   const cafeCount = spotDefs.filter((s) => s.kind === 'cafe').length;
   const entranceCount = doorwayCount;
 
@@ -1524,7 +1411,7 @@ function drawFittedText(ctx, text, x, y, maxWidth, fontSize, weight = '') {
   ctx.fillText(text, x, y, maxWidth);
 }
 
-const MEETING_SCREEN_MOUNTS = [
+const DEFAULT_MEETING_SCREEN_MOUNTS = [
   // Mount right in front of the back-wall screen frames inside BOTH Meeting Rooms!
   // Casa del Consejo: (154, 64, -3.6), d=13.5 -> back wall screen at north = 64 + 6.75 - 0.58 = 70.17, y = -3.6 + 2.55 = -1.05
   { spotId: 'meeting-consejo', x: 154, y: -1.05, north: 70.14 },
@@ -1532,7 +1419,7 @@ const MEETING_SCREEN_MOUNTS = [
   { spotId: 'meeting-mirador', x: 186, y: 10.65, north: 186.64 },
 ];
 
-export function createPresentationScreens(scene) {
+export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
   const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
   const screens = new Map();
 
@@ -1591,21 +1478,27 @@ export function createPresentationScreens(scene) {
     return formatSlidePayload(screen, slides, idx);
   }
 
-  for (const mount of MEETING_SCREEN_MOUNTS) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 768;
-    canvas.height = 384;
-    const ctx = canvas.getContext('2d');
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.MeshBasicMaterial({ map: tex });
-    const mesh = new THREE.Mesh(planeGeo, mat);
-    mesh.position.set(mount.x, mount.y, -mount.north);
-    scene.add(mesh);
-    const screen = { spotId: mount.spotId, canvas, ctx, tex, mat, mesh, slideIdx: 0 };
-    renderScreen(screen);
-    screens.set(mount.spotId, screen);
+  function syncMounts(nextMounts) {
+    const list = nextMounts?.length ? nextMounts : DEFAULT_MEETING_SCREEN_MOUNTS;
+    for (const mount of list) {
+      if (!mount?.spotId || screens.has(mount.spotId)) continue;
+      const canvas = document.createElement('canvas');
+      canvas.width = 768;
+      canvas.height = 384;
+      const ctx = canvas.getContext('2d');
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: tex });
+      const mesh = new THREE.Mesh(planeGeo, mat);
+      mesh.position.set(mount.x, mount.y, -mount.north);
+      scene.add(mesh);
+      const screen = { spotId: mount.spotId, canvas, ctx, tex, mat, mesh, slideIdx: 0 };
+      renderScreen(screen);
+      screens.set(mount.spotId, screen);
+    }
   }
+
+  syncMounts(mounts);
 
   function resolveScreen(spotId) {
     if (spotId === undefined || spotId === null) {
@@ -1652,17 +1545,12 @@ export function createPresentationScreens(scene) {
       screen.slideIdx = normalizeSlideIndex(screen.slideIdx + step, slides.length);
       return renderScreen(screen);
     },
-    nextSlide(spotId) {
-      return this.stepSlide(spotId, 1)?.title ?? '';
-    },
-    prevSlide(spotId) {
-      return this.stepSlide(spotId, -1)?.title ?? '';
-    },
     refreshLocale() {
       for (const screen of screens.values()) {
         renderScreen(screen);
       }
     },
+    syncMounts,
   };
 }
 
@@ -1722,108 +1610,6 @@ function driftingPetals() {
   const group = new THREE.Points(geo, material);
   group.frustumCulled = false;
   return group;
-}
-
-function createFireworks() {
-  const perBurst = 56;
-  const maxBursts = 8;
-  const total = perBurst * maxBursts;
-  const positions = new Float32Array(total * 3);
-  const velocities = new Float32Array(total * 3);
-  const colors = new Float32Array(total * 3);
-  const ages = new Float32Array(maxBursts).fill(99);
-  const durations = new Float32Array(maxBursts).fill(2.5);
-  positions.fill(-9999);
-  const points = createAdditivePoints(positions, colors, { size: 1.25, opacity: 0.96 });
-  let slot = 0;
-  let ambientTimer = 1.8;
-
-  const palettes = {
-    festive: ['#ffcb47', '#ff3cc8', '#4cf5ff', '#b28cff', '#ff6e48'],
-    warm: ['#ffbe42', '#ffe69e', '#ff7b3e', '#ff9d52'],
-    crystal: ['#45fff4', '#9e8bff', '#ff62ec', '#c4ffff'],
-    confetti: ['#ff47b8', '#ffd93d', '#45fff4', '#7bff6b', '#ff6b4a'],
-  };
-
-  function spawn(x, y, z, theme = 'festive', spread = 1.0) {
-    const b = slot++ % maxBursts;
-    ages[b] = 0;
-    durations[b] = 2.4 + Math.random() * 0.7;
-    const cols = palettes[theme] ?? palettes.festive;
-    const baseCol = new THREE.Color(cols[Math.floor(Math.random() * cols.length)]);
-    const accentCol = new THREE.Color(
-      cols[(Math.floor(Math.random() * cols.length) + 1) % cols.length],
-    );
-    for (let k = 0; k < perBurst; k++) {
-      const idx = b * perBurst + k;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      const speed = (6.0 + Math.random() * 9.5) * spread;
-      positions[idx * 3] = x;
-      positions[idx * 3 + 1] = y;
-      positions[idx * 3 + 2] = z;
-      velocities[idx * 3] = Math.sin(phi) * Math.cos(theta) * speed;
-      velocities[idx * 3 + 1] = Math.cos(phi) * speed + 2.4;
-      velocities[idx * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
-      const c =
-        theme === 'confetti'
-          ? new THREE.Color(cols[k % cols.length])
-          : k % 3 === 0
-            ? accentCol
-            : baseCol;
-      colors[idx * 3] = c.r * 1.85;
-      colors[idx * 3 + 1] = c.g * 1.85;
-      colors[idx * 3 + 2] = c.b * 1.85;
-    }
-    points.geometry.attributes.position.needsUpdate = true;
-    points.geometry.attributes.color.needsUpdate = true;
-  }
-
-  return {
-    points,
-    spawn,
-    update(dt) {
-      if (!dt) return;
-      ambientTimer -= dt;
-      if (ambientTimer <= 0) {
-        ambientTimer = 3.2 + Math.random() * 3.0;
-        spawn(
-          (Math.random() - 0.5) * 320,
-          40 + Math.random() * 44,
-          -80 - Math.random() * 360,
-          'festive',
-        );
-      }
-      let active = false;
-      for (let b = 0; b < maxBursts; b++) {
-        if (ages[b] >= durations[b]) continue;
-        active = true;
-        ages[b] += dt;
-        const life = ages[b] / durations[b];
-        const fade = Math.max(0, 1 - life * life);
-        for (let k = 0; k < perBurst; k++) {
-          const idx = b * perBurst + k;
-          if (ages[b] >= durations[b]) {
-            positions[idx * 3 + 1] = -9999;
-          } else {
-            velocities[idx * 3] *= 1 - 0.85 * dt;
-            velocities[idx * 3 + 1] = velocities[idx * 3 + 1] * (1 - 0.65 * dt) - 3.6 * dt;
-            velocities[idx * 3 + 2] *= 1 - 0.85 * dt;
-            positions[idx * 3] += velocities[idx * 3] * dt;
-            positions[idx * 3 + 1] += velocities[idx * 3 + 1] * dt;
-            positions[idx * 3 + 2] += velocities[idx * 3 + 2] * dt;
-            colors[idx * 3] *= 0.985 + 0.015 * fade;
-            colors[idx * 3 + 1] *= 0.985 + 0.015 * fade;
-            colors[idx * 3 + 2] *= 0.985 + 0.015 * fade;
-          }
-        }
-      }
-      if (active) {
-        points.geometry.attributes.position.needsUpdate = true;
-        points.geometry.attributes.color.needsUpdate = true;
-      }
-    },
-  };
 }
 
 export const RENDERER_OPTIONS = Object.freeze({
@@ -1943,7 +1729,6 @@ export function createWorld(canvas, names, initialGraphics) {
   const fireflies = createWonderlandFireflies();
   scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
 
-  const alebrijes = createSoaringAlebrijes(scene);
   const screens = createPresentationScreens(scene);
   let voiceRangeHalo = null;
   let voiceRangeState = {
@@ -1989,6 +1774,34 @@ export function createWorld(canvas, names, initialGraphics) {
       }),
     { fallback: null },
   );
+  function getPointScale() {
+    return height * renderer.getPixelRatio() * 0.5;
+  }
+  let alebrijes = null;
+  const ensureAlebrijes = createSingleFlightLoader(
+    () =>
+      import('./alebrijes.js').then(({ createSoaringAlebrijes: createFlock }) => {
+        const pointScale = getPointScale();
+        alebrijes = createFlock(scene, alebrijeDefs.length ? alebrijeDefs : undefined);
+        alebrijes.setScale(pointScale);
+        alebrijes.setDensity(graphics.particleDensity);
+        return alebrijes;
+      }),
+    { fallback: null },
+  );
+  let expansionOverlays = null;
+  const customOverlayBuilders = new Map();
+  const ensureExpansionOverlays = createSingleFlightLoader(
+    () =>
+      import('./expansion-overlays.js').then((m) => {
+        const reg = m.createExpansionOverlayRegistry();
+        for (const [k, b] of customOverlayBuilders) reg.register(k, b);
+        expansionOverlays = m.buildExpansionOverlays(scene, overlayDefs, reg);
+        m.createRuntimeBenches(scene);
+        return expansionOverlays;
+      }),
+    { fallback: null },
+  );
   let fountainSparkles = null;
   let transitSystem = null;
   let npcSystem = null;
@@ -1999,7 +1812,10 @@ export function createWorld(canvas, names, initialGraphics) {
     petals.geometry.setDrawRange(0, scaleParticleCount(petalCount, graphics.particleDensity));
     lanterns.setDensity(graphics.particleDensity);
     fireflies.setDensity(graphics.particleDensity);
+    fireworks.setDensity(graphics.particleDensity);
     fountainSparkles?.setDensity(graphics.particleDensity);
+    alebrijes?.setDensity(graphics.particleDensity);
+    npcSystem?.setDensity(graphics.particleDensity);
   }
   applyParticleDensity();
 
@@ -2026,6 +1842,67 @@ export function createWorld(canvas, names, initialGraphics) {
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, graphics.drawDistance);
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
+  let cameraMatrixDirty = true;
+  let cameraPoseVersion = 0;
+  let lastCamPosX = Number.NaN;
+  let lastCamPosY = Number.NaN;
+  let lastCamPosZ = Number.NaN;
+  let lastCamQuatX = Number.NaN;
+  let lastCamQuatY = Number.NaN;
+  let lastCamQuatZ = Number.NaN;
+  let lastCamQuatW = Number.NaN;
+  let lastCamFov = Number.NaN;
+  let lastCamAspect = Number.NaN;
+  function syncCameraMatrix() {
+    const pos = camera.position;
+    const quat = camera.quaternion;
+    const poseChanged =
+      pos.x !== lastCamPosX ||
+      pos.y !== lastCamPosY ||
+      pos.z !== lastCamPosZ ||
+      quat.x !== lastCamQuatX ||
+      quat.y !== lastCamQuatY ||
+      quat.z !== lastCamQuatZ ||
+      quat.w !== lastCamQuatW ||
+      camera.fov !== lastCamFov ||
+      camera.aspect !== lastCamAspect;
+    if (poseChanged) {
+      lastCamPosX = pos.x;
+      lastCamPosY = pos.y;
+      lastCamPosZ = pos.z;
+      lastCamQuatX = quat.x;
+      lastCamQuatY = quat.y;
+      lastCamQuatZ = quat.z;
+      lastCamQuatW = quat.w;
+      lastCamFov = camera.fov;
+      lastCamAspect = camera.aspect;
+      cameraPoseVersion += 1;
+      cameraMatrixDirty = true;
+    }
+    if (cameraMatrixDirty || camera.matrixWorldNeedsUpdate) {
+      camera.updateMatrixWorld();
+      cameraMatrixDirty = false;
+    }
+  }
+  function preparePointerRay(clientX, clientY, pickerFn) {
+    if (contextLost) return null;
+    if (!pickerFn) {
+      ensureGroundRing();
+      return null;
+    }
+    const rect = canvasBounds.get();
+    if (!rect.width || !rect.height) return null;
+    pointerNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    if (cameraMatrixDirty || camera.matrixWorldNeedsUpdate) {
+      camera.updateMatrixWorld();
+      cameraMatrixDirty = false;
+    }
+    raycaster.setFromCamera(pointerNdc, camera);
+    return raycaster.ray;
+  }
   let groundRing = null;
   let pickGroundPointFn = null;
   let pickVisitorFromRayFn = null;
@@ -2071,6 +1948,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let postProcessing = null;
   const characters = createLazyCharacterController(scene, names, {
     getCameraMode: () => cameraMode,
+    focusFallback: () => canvas.focus({ preventScroll: true }),
   });
   let width = 1;
   let height = 1;
@@ -2121,11 +1999,18 @@ export function createWorld(canvas, names, initialGraphics) {
     }
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    const pointScale = height * renderer.getPixelRatio() * 0.5;
+    if (camera.aspect !== lastCamAspect) {
+      lastCamAspect = camera.aspect;
+      cameraPoseVersion += 1;
+      cameraMatrixDirty = true;
+    }
+    const pointScale = getPointScale();
     lanterns.points.material.uniforms.uScale.value = pointScale;
+    fireworks.points.material.uniforms.uScale.value = pointScale;
     if (fountainSparkles) fountainSparkles.points.material.uniforms.uScale.value = pointScale;
     fireflies.points.material.uniforms.uScale.value = pointScale;
     npcSystem?.setScale(pointScale);
+    alebrijes?.setScale(pointScale);
   }
 
   resize();
@@ -2185,8 +2070,27 @@ export function createWorld(canvas, names, initialGraphics) {
     get npcs() {
       return npcSystem;
     },
-    getGraphicsQuality() {
-      return { ...graphics };
+    get alebrijes() {
+      return alebrijes;
+    },
+    get overlays() {
+      return expansionOverlays;
+    },
+    registerInstancedOverlay(kind, builder) {
+      customOverlayBuilders.set(kind, builder);
+      expansionOverlays?.registry.register(kind, builder);
+    },
+    syncExpansionOverlays(defs = overlayDefs) {
+      if (expansionOverlays) {
+        expansionOverlays.mount(defs);
+        return Promise.resolve(expansionOverlays);
+      }
+      return defs?.length
+        ? ensureExpansionOverlays().then((ov) => {
+            ov?.mount(defs);
+            return ov;
+          })
+        : Promise.resolve(null);
     },
     getRendererInfo() {
       return readWebglRendererInfo(renderer.getContext?.());
@@ -2217,7 +2121,7 @@ export function createWorld(canvas, names, initialGraphics) {
       if (cameraMode === 'first-person') {
         selfieOrbit = false;
       }
-      characters.setLocalVisible(cameraMode === 'third-person', { showNameplate: false });
+      characters.setLocalVisible(cameraMode === 'third-person', LOCAL_VISIBILITY_OPTIONS);
       return cameraMode;
     },
     toggleCameraMode() {
@@ -2251,7 +2155,7 @@ export function createWorld(canvas, names, initialGraphics) {
         orbitPitch = -0.08;
       }
       selfieOrbit = next;
-      characters.setLocalVisible(cameraMode === 'third-person', { showNameplate: false });
+      characters.setLocalVisible(cameraMode === 'third-person', LOCAL_VISIBILITY_OPTIONS);
       return selfieOrbit;
     },
     toggleSelfieOrbit() {
@@ -2309,26 +2213,14 @@ export function createWorld(canvas, names, initialGraphics) {
       }
       return getVoiceRangeHaloState();
     },
-    getVoiceRangeHaloState,
     pickVisitor(clientX, clientY) {
-      if (contextLost) return null;
-      if (!pickVisitorFromRayFn) {
-        ensureGroundRing();
-        return null;
-      }
-      const rect = canvasBounds.get();
-      if (!rect.width || !rect.height) return null;
-      pointerNdc.set(
-        ((clientX - rect.left) / rect.width) * 2 - 1,
-        -((clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      camera.updateMatrixWorld();
-      raycaster.setFromCamera(pointerNdc, camera);
+      const ray = preparePointerRay(clientX, clientY, pickVisitorFromRayFn);
+      if (!ray) return null;
       const actorMap = characters.getActors();
       if (!actorMap) return null;
       return pickVisitorFromRayFn({
-        origin: raycaster.ray.origin,
-        direction: raycaster.ray.direction,
+        origin: ray.origin,
+        direction: ray.direction,
         actors: actorMap,
         clipCameraSegment,
       });
@@ -2337,26 +2229,18 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.setNameplateExpanded(activeId);
     },
     pickGround(clientX, clientY) {
-      if (contextLost) return null;
-      if (!pickGroundPointFn) {
-        ensureGroundRing();
-        return null;
-      }
-      const rect = canvasBounds.get();
-      if (!rect.width || !rect.height) return null;
-      pointerNdc.set(
-        ((clientX - rect.left) / rect.width) * 2 - 1,
-        -((clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      camera.updateMatrixWorld();
-      raycaster.setFromCamera(pointerNdc, camera);
+      const ray = preparePointerRay(clientX, clientY, pickGroundPointFn);
+      if (!ray) return null;
       return pickGroundPointFn({
-        origin: raycaster.ray.origin,
-        direction: raycaster.ray.direction,
+        origin: ray.origin,
+        direction: ray.direction,
         floorAt,
         canStand,
         clipCameraSegment,
       });
+    },
+    getCameraPoseVersion() {
+      return cameraPoseVersion;
     },
     setGroundRing({ hover, target, blocked, photoMode, reducedMotion } = {}) {
       if (hover !== undefined) groundRingState.hover = cloneRingPoint(hover);
@@ -2372,9 +2256,6 @@ export function createWorld(canvas, names, initialGraphics) {
       } else {
         clearGroundRing();
       }
-      return groundRing ? groundRing.getState() : emptyGroundRingState();
-    },
-    getGroundRingState() {
       return groundRing ? groundRing.getState() : emptyGroundRingState();
     },
     ensureGroundRing,
@@ -2403,24 +2284,24 @@ export function createWorld(canvas, names, initialGraphics) {
     initDistrict() {
       if (districtInitialized) return;
       districtInitialized = true;
-      const pointScale = height * renderer.getPixelRatio() * 0.5;
+      const pointScale = getPointScale();
       fountainSparkles = createFountainSparkles();
       fountainSparkles.points.material.uniforms.uScale.value = pointScale;
       fountainSparkles.setDensity(graphics.particleDensity);
       scene.add(fountainSparkles.points);
+      ensureAlebrijes();
       transitSystem = createTransitSystem(scene);
       npcSystem = createNpcSystem(scene, names);
       npcSystem.setScale(pointScale);
+      npcSystem.setDensity(graphics.particleDensity);
+      screens.syncMounts(meetingScreenDefs);
       screens.refreshLocale();
+      if (overlayDefs.length > 0) {
+        ensureExpansionOverlays();
+      }
     },
     onStationChime(cb) {
       stationChimeCb = cb;
-    },
-    nextMeetingSlide(spotId) {
-      return screens.nextSlide(spotId);
-    },
-    prevMeetingSlide(spotId) {
-      return screens.prevSlide(spotId);
     },
     stepMeetingSlide(spotId, delta = 1) {
       return screens.stepSlide(spotId, delta);
@@ -2433,9 +2314,6 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     getMeetingSlide(spotId) {
       return screens.getSlide(spotId);
-    },
-    getMeetingSlides() {
-      return screens.getSlides();
     },
     refreshLocale() {
       screens.refreshLocale();
@@ -2496,6 +2374,9 @@ export function createWorld(canvas, names, initialGraphics) {
       ) {
         fireworks.spawn(x, floor + 3.5, -north, 'confetti', 0.65);
       } else if (kind === 'concert_finale' || kind === 'alebrije_swoop') {
+        if (kind === 'alebrije_swoop') {
+          alebrijes?.triggerSwoop(x, north, floor);
+        }
         fireworks.spawn(x - 10, floor + 20, -north - 14, 'festive', 1.15);
         fireworks.spawn(x + 12, floor + 24, -north - 18, 'confetti', 1.15);
         lanterns.release(x, north, floor, 24);
@@ -2632,7 +2513,7 @@ export function createWorld(canvas, names, initialGraphics) {
         camera.updateProjectionMatrix();
       }
       this.stepTransit(simTime, simDt, ambientTime);
-      alebrijes.update(ambientTime);
+      alebrijes?.update(ambientTime);
 
       let showLocal = false;
       if (player) {
@@ -2758,7 +2639,7 @@ export function createWorld(canvas, names, initialGraphics) {
       const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
       scene.fog.color.lerp(moodColor, Math.min(1, dt * 3.5));
       scene.fog.density += (moodDensity - scene.fog.density) * Math.min(1, dt * 3.5);
-      camera.updateMatrixWorld();
+      syncCameraMatrix();
 
       sky.position.copy(camera.position);
       sky.material.uniforms.elapsed.value = ambientTime;

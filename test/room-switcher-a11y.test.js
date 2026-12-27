@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import { setFieldErrorState } from '../src/field-error.js';
 import { MESSAGES } from '../src/i18n.js';
-import {
-  createRoomChipReconciler,
-  setFieldErrorState,
-  setRoomSlugErrorState,
-} from '../src/room-switcher.js';
+import { createRoomChipReconciler } from '../src/room-switcher.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -178,7 +175,7 @@ test('src/main.js uses keyed room chip reconciliation and room slug error ARIA w
   );
   assert.match(mainSrc, /createRoomChipReconciler\(/);
   assert.match(mainSrc, /roomChipReconciler\.render\(/);
-  assert.match(mainSrc, /setRoomSlugErrorState\(/);
+  assert.match(mainSrc, /setFieldErrorState\(\s*\{[\s\S]*?input:\s*roomSlugInput/);
   assert.match(mainSrc, /roomSlugInput\.addEventListener\(\s*['"]input['"]/);
 });
 
@@ -309,14 +306,14 @@ test('createRoomChipReconciler moves focus to adjacent chip or summary fallback 
   assert.equal(doc.activeElement, slugInput, 'must not steal focus from outside #room-list');
 });
 
-test('setRoomSlugErrorState toggles aria-invalid, aria-describedby, and hidden state cleanly', () => {
+test('setFieldErrorState toggles aria-invalid, aria-describedby, and hidden state cleanly for room slug errors', () => {
   const { makeEl } = createMockDom();
   const input = makeEl('input', 'room-slug-input');
   const errorEl = makeEl('p', 'room-slug-error');
   errorEl.hidden = true;
 
   // Invalid slug sets ARIA error attributes and unhides alert text.
-  setRoomSlugErrorState({
+  setFieldErrorState({
     input,
     errorEl,
     message: 'Use 1–32 lowercase letters, numbers, or hyphens.',
@@ -327,7 +324,7 @@ test('setRoomSlugErrorState toggles aria-invalid, aria-describedby, and hidden s
   assert.equal(input.getAttribute('aria-describedby'), 'room-slug-error');
 
   // Locale change while visible updates text and preserves ARIA attributes.
-  setRoomSlugErrorState({
+  setFieldErrorState({
     input,
     errorEl,
     message: '영문 소문자, 숫자, 하이픈(-)으로 1~32자까지 입력하세요.',
@@ -338,7 +335,7 @@ test('setRoomSlugErrorState toggles aria-invalid, aria-describedby, and hidden s
   assert.equal(input.getAttribute('aria-describedby'), 'room-slug-error');
 
   // Clearing removes ARIA attributes and hides the alert.
-  setRoomSlugErrorState({ input, errorEl, message: null });
+  setFieldErrorState({ input, errorEl, message: null });
   assert.equal(errorEl.hidden, true);
   assert.equal(errorEl.textContent, '');
   assert.equal(input.getAttribute('aria-invalid'), null);
@@ -485,11 +482,6 @@ test('src/main.js wires setFieldErrorState and input-clear listener for #visitor
 });
 
 test('setFieldErrorState toggles aria-invalid, aria-describedby, and hidden state cleanly', () => {
-  assert.equal(
-    setRoomSlugErrorState,
-    setFieldErrorState,
-    'setRoomSlugErrorState should alias setFieldErrorState',
-  );
   const { makeEl } = createMockDom();
   const input = makeEl('input', 'visitor-name');
   const errorEl = makeEl('p', 'visitor-name-error');

@@ -1,9 +1,8 @@
 import './style.css';
 import districtKoUrl from 'virtual:district-ko-url';
 import { parseInviteSearch } from '../shared/invite.js';
-import { loadDistrict, regionAt, spots } from '../shared/navigation.js';
+import { loadDistrictArrival, loadDistrictNav, regionAt, spots } from '../shared/navigation.js';
 import {
-  applyRoomParam,
   DEFAULT_ROOM_ID,
   isAutoOverflowRoom,
   isOverflowRoomId,
@@ -22,7 +21,7 @@ import {
   formatViewportString,
   probeCanvasWebglInfo,
 } from './diagnostics.js';
-import { setFieldErrorState, setRoomSlugErrorState } from './field-error.js';
+import { setFieldErrorState } from './field-error.js';
 import { loadGraphicsSettings } from './graphics.js';
 import { createHudPrewarmer } from './hud-prewarm.js';
 import {
@@ -43,7 +42,14 @@ import {
 import { renderTextWithLang } from './lang.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { createMotionController, executeTickStep } from './motion.js';
-import { deriveRoomOccupancySnapshot, startEarlyRoomJoin } from './room-occupancy.js';
+import {
+  deriveRoomOccupancySnapshot,
+  findNextOpenOverflowRoom,
+  resetArrivalPasscodeField,
+  startEarlyRoomJoin,
+  syncArrivalPasscodeField,
+  syncRoomUrl,
+} from './room-occupancy.js';
 import { createWebglNoticeController } from './webgl-notice.js';
 import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
@@ -52,7 +58,6 @@ const canvas = get('world');
 const names = get('names');
 const arrival = get('arrival');
 let hud = get('hud');
-let photoBar = get('photo-bar');
 const entryStatus = get('entry-status');
 const entryProgress = get('entry-progress');
 const entryProgressBar = get('entry-progress-bar');
@@ -79,6 +84,8 @@ const roomSlugApply = get('room-slug-apply');
 const roomSlugError = get('room-slug-error');
 const visitorName = get('visitor-name');
 const visitorNameError = get('visitor-name-error');
+const roomPasscodeField = get('room-passcode-field');
+const roomPasscodeInput = get('room-passcode-input');
 const coarsePointer = matchMedia('(pointer: coarse)');
 const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
@@ -112,6 +119,7 @@ function bindLocaleButton(btn) {
     toggleLocale();
     if (hudSession?.hasSelf?.()) hudSession.releaseHudFocus(event);
   });
+  updateLocaleButtons();
 }
 bindLocaleButton(get('arrival-locale-toggle'));
 
@@ -175,7 +183,7 @@ function getLocalStorage() {
 
 function readStorage(key) {
   try {
-    return window.localStorage.getItem(key);
+    return getLocalStorage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -183,27 +191,26 @@ function readStorage(key) {
 
 function writeStorage(key, value) {
   try {
-    window.localStorage.setItem(key, value);
+    getLocalStorage()?.setItem(key, value);
   } catch {
     // Ignore unavailable or quota-limited storage.
   }
 }
 
+function clampUnit(level, fallback = 1) {
+  const num = Number(level);
+  return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : fallback;
+}
+
 function parseSavedVolume(raw) {
-  if (raw === null) return 1;
-  const num = Number(raw);
-  return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 1;
+  return raw === null ? 1 : clampUnit(raw);
 }
 
 function parseSavedMicMode(raw) {
   return raw === 'ptt' ? 'ptt' : 'toggle';
 }
 
-function parseSavedJoinMuted(raw) {
-  return raw !== 'false';
-}
-
-function parseSavedAudioProcessingFlag(raw) {
+function parseSavedFlag(raw) {
   return raw !== 'false';
 }
 
@@ -212,17 +219,14 @@ function createLazyCocoAudio() {
   let musicVolume = 1;
   let sfxVolume = 1;
   let muted = false;
+  let voiceDucking = false;
   let suspended = false;
   let pendingUnlock = false;
   const stateListeners = new Set();
+  const npcPhraseListeners = new Set();
 
   function notify() {
     for (const fn of stateListeners) fn();
-  }
-
-  function clamp(level, fallback) {
-    const num = Number(level);
-    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : fallback;
   }
 
   let selectedOutputDeviceId = '';
@@ -237,7 +241,9 @@ function createLazyCocoAudio() {
           void engine.setOutputDevice(selectedOutputDeviceId);
         }
         engine.setMuted(muted);
+        engine.setVoiceDucking(voiceDucking);
         engine.onStateChange(notify);
+        for (const fn of npcPhraseListeners) engine.onNpcPhrase(fn);
         if (pendingUnlock && !muted && !suspended) {
           engine.unlock();
         }
@@ -254,16 +260,15 @@ function createLazyCocoAudio() {
     },
   );
 
+  function startUnlock() {
+    suspended = false;
+    pendingUnlock = true;
+    if (engine) engine.unlock();
+    else void ensureEngine();
+  }
+
   return {
-    unlock() {
-      suspended = false;
-      pendingUnlock = true;
-      if (engine) {
-        engine.unlock();
-      } else {
-        void ensureEngine();
-      }
-    },
+    unlock: startUnlock,
     suspend() {
       suspended = true;
       pendingUnlock = false;
@@ -283,24 +288,34 @@ function createLazyCocoAudio() {
       engine?.playBell();
     },
     playChatAlert(kind) {
-      return engine ? engine.playChatAlert(kind) : false;
+      return Boolean(engine?.playChatAlert(kind));
     },
     playRingAlert() {
-      return engine ? engine.playRingAlert() : false;
+      return Boolean(engine?.playRingAlert());
     },
     playHandRaiseAlert() {
-      return engine ? engine.playHandRaiseAlert() : false;
+      return Boolean(engine?.playHandRaiseAlert());
+    },
+    playPresenceAlert(kind) {
+      return engine ? engine.playPresenceAlert(kind) : false;
+    },
+    playNpcTalkChime(soundKind, pan = 0) {
+      return engine?.playNpcTalkChime(soundKind, pan);
+    },
+    playAlebrijeSwoop(pan = 0) {
+      return engine?.playAlebrijeSwoop(pan);
+    },
+    onNpcPhrase(fn) {
+      npcPhraseListeners.add(fn);
+      engine?.onNpcPhrase(fn);
+      return () => npcPhraseListeners.delete(fn);
     },
     async playTestTone() {
-      const loaded = await ensureEngine();
-      if (!loaded) return false;
-      return loaded.playTestTone();
+      return Boolean(await (await ensureEngine())?.playTestTone());
     },
     async setOutputDevice(deviceId) {
       selectedOutputDeviceId = typeof deviceId === 'string' ? deviceId : '';
-      if (engine) {
-        return engine.setOutputDevice(selectedOutputDeviceId);
-      }
+      if (engine) return engine.setOutputDevice(selectedOutputDeviceId);
       const supported = supportsAudioOutputSelection();
       return {
         supported,
@@ -310,30 +325,22 @@ function createLazyCocoAudio() {
     },
     setMuted(nextMuted) {
       muted = Boolean(nextMuted);
-      if (engine) {
-        return engine.setMuted(muted);
-      }
-      if (!muted) {
-        suspended = false;
-        pendingUnlock = true;
-        void ensureEngine();
-      }
+      if (engine) return engine.setMuted(muted);
+      if (!muted) startUnlock();
       notify();
       return muted;
     },
     setMusicVolume(level) {
-      musicVolume = clamp(level, musicVolume);
-      if (engine) {
-        return engine.setMusicVolume(musicVolume);
-      }
-      return musicVolume;
+      musicVolume = clampUnit(level, musicVolume);
+      return engine ? engine.setMusicVolume(musicVolume) : musicVolume;
     },
     setSfxVolume(level) {
-      sfxVolume = clamp(level, sfxVolume);
-      if (engine) {
-        return engine.setSfxVolume(sfxVolume);
-      }
-      return sfxVolume;
+      sfxVolume = clampUnit(level, sfxVolume);
+      return engine ? engine.setSfxVolume(sfxVolume) : sfxVolume;
+    },
+    setVoiceDucking(active) {
+      voiceDucking = Boolean(active);
+      return engine ? engine.setVoiceDucking(voiceDucking) : voiceDucking;
     },
     toggleMute() {
       if (engine) {
@@ -341,9 +348,7 @@ function createLazyCocoAudio() {
         return muted;
       }
       muted = false;
-      suspended = false;
-      pendingUnlock = true;
-      void ensureEngine();
+      startUnlock();
       notify();
       return muted;
     },
@@ -361,7 +366,7 @@ function createLazyCocoAudio() {
       return engine ? engine.outputDeviceId : selectedOutputDeviceId;
     },
     get active() {
-      return engine ? engine.active : false;
+      return Boolean(engine?.active);
     },
     get muted() {
       return engine ? engine.muted : muted;
@@ -380,11 +385,11 @@ let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
-let savedJoinMuted = parseSavedJoinMuted(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
+let savedJoinMuted = parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
 let savedAudioProcessing = {
-  echoCancellation: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.echoCancellation)),
-  noiseSuppression: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.noiseSuppression)),
-  autoGainControl: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.autoGainControl)),
+  echoCancellation: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.echoCancellation)),
+  noiseSuppression: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.noiseSuppression)),
+  autoGainControl: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.autoGainControl)),
 };
 let voiceMuted = false;
 let activeVoiceTriggers = [];
@@ -412,6 +417,7 @@ let renderActive = false;
 let renderPaused = false;
 let worldLoaded = false;
 let districtLoaded = false;
+let districtNavLoaded = false;
 let loadingDistrict = false;
 let pendingInvite = parseInviteSearch(window.location.search);
 const initialRoomSearch = parseRoomSearch(window.location.search);
@@ -460,6 +466,13 @@ coarsePointer.addEventListener?.('change', () => {
 let appliedArrivalStaticLocale = 'en';
 let appliedHudStaticLocale = 'en';
 
+function syncRetryLoadLabel() {
+  if (!retryLoadButton) return;
+  const retryKey = retryLoadAction === 'reload' ? 'status.webglReload' : 'arrival.retryLoad';
+  retryLoadButton.dataset.i18n = retryKey;
+  retryLoadButton.textContent = t(retryKey);
+}
+
 function applyStaticLocale(root = document) {
   if (!root) return;
   const apply = (el) => {
@@ -502,7 +515,8 @@ function applyLocale() {
   }
   if (hud && hudStaticLocaleKey !== appliedHudStaticLocale) {
     applyStaticLocale(hud);
-    applyStaticLocale(photoBar);
+    const photoBarEl = get('photo-bar');
+    if (photoBarEl) applyStaticLocale(photoBarEl);
     appliedHudStaticLocale = hudStaticLocaleKey;
   }
   webglNoticeController.refreshLocale();
@@ -523,11 +537,7 @@ function applyLocale() {
   syncMicModeOptionLabel();
   updateLocaleButtons();
   entryStatus.textContent = t(entryStatusKey);
-  if (retryLoadButton) {
-    const retryKey = retryLoadAction === 'reload' ? 'status.webglReload' : 'arrival.retryLoad';
-    retryLoadButton.dataset.i18n = retryKey;
-    retryLoadButton.textContent = t(retryKey);
-  }
+  syncRetryLoadLabel();
   if (entryDiagStatus && entryDiagStatusKey && !entryDiagStatus.hidden) {
     entryDiagStatus.textContent = t(entryDiagStatusKey);
   }
@@ -537,23 +547,15 @@ function applyLocale() {
   updateInvitePreview();
   renderRoomOccupancy({ announce: false });
   if (!roomSlugError.hidden) {
-    setRoomSlugErrorState({
-      input: roomSlugInput,
-      errorEl: roomSlugError,
-      message: t('room.customInvalid'),
-      announcer,
-      announce: false,
-    });
+    showFieldErrorSilently(roomSlugInput, roomSlugError, t('room.customInvalid'));
   }
   if (visitorNameError && !visitorNameError.hidden) {
-    setFieldErrorState({
-      input: visitorName,
-      errorEl: visitorNameError,
-      message: t('arrival.nameRequired'),
-      announcer,
-      announce: false,
-    });
+    showFieldErrorSilently(visitorName, visitorNameError, t('arrival.nameRequired'));
   }
+}
+
+function showFieldErrorSilently(input, errorEl, message) {
+  setFieldErrorState({ input, errorEl, message, announcer, announce: false });
 }
 
 function formatRoomName(roomId) {
@@ -562,32 +564,6 @@ function formatRoomName(roomId) {
     return t('room.overflowName', { index: roomId.slice(5) });
   }
   return t('room.customName', { room: roomId });
-}
-
-function syncRoomUrl(roomId) {
-  try {
-    window.history.replaceState(null, '', applyRoomParam(window.location.href, roomId));
-  } catch {
-    // Ignore history errors in restricted browsing contexts.
-  }
-}
-
-function findNextOpenOverflowRoom(summary) {
-  if (!summary) return null;
-  const byId = new Map(summary.rooms.map((r) => [r.id, r]));
-  const maxSearch = (summary.maxRooms ?? 8) + 16;
-  for (let n = 2; n <= maxSearch; n++) {
-    const id = `${DEFAULT_ROOM_ID}-${n}`;
-    const existing = byId.get(id);
-    if (existing) {
-      if (existing.players < existing.capacity) return existing;
-      continue;
-    }
-    if (summary.rooms.length < (summary.maxRooms ?? 8)) {
-      return { id, players: 0, capacity: summary.capacityPerRoom ?? 24, isOverflow: true };
-    }
-  }
-  return null;
 }
 
 let roomChipReconciler = null;
@@ -602,6 +578,8 @@ const ensureRoomChipReconciler = createSingleFlightLoader(
           onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
           formatRoomName,
           getFullLabel: () => t('room.chipFull'),
+          getLockedLabel: () => t('room.chipLocked'),
+          getPasscodeLabel: () => t('room.chipPasscode'),
         });
       }
       return roomChipReconciler;
@@ -618,10 +596,11 @@ function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
   activeRoomId = nextRoomId;
   invalidRoomUrlNotice = false;
+  resetArrivalPasscodeField(roomPasscodeField, roomPasscodeInput);
   if (clearCustomInput && roomSlugInput) {
     roomSlugInput.value = '';
   }
-  setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null, announcer });
+  setFieldErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null, announcer });
   syncRoomUrl(activeRoomId);
   renderRoomOccupancy();
 }
@@ -658,6 +637,7 @@ function renderRoomOccupancy({ announce = true } = {}) {
     findNextOpenOverflowRoom,
     includeOverflow: !invalidRoomUrlNotice,
   });
+  syncArrivalPasscodeField(roomPasscodeField, current.hasPasscode);
   roomOccupancyCount.textContent = t('room.occupancyOnline', {
     players: current.players,
     capacity: current.capacity,
@@ -772,10 +752,15 @@ function startOccupancyPolling({ immediate = true, initialDelayMs = ROOM_POLL_IN
   }
 }
 
+function hasCoordInvite(invite) {
+  return (
+    Number.isFinite(invite?.x) && Number.isFinite(invite.north) && Number.isFinite(invite.floor)
+  );
+}
+
 function resolveInvitePreview(invite) {
   if (!invite) return null;
-  const hasCoordTarget =
-    Number.isFinite(invite.x) && Number.isFinite(invite.north) && Number.isFinite(invite.floor);
+  const hasCoordTarget = hasCoordInvite(invite);
   if ((invite.spotId || hasCoordTarget) && !hasLocaleData(getLocale())) {
     void loadLocaleData(getLocale())
       .then(() => {
@@ -795,12 +780,7 @@ function resolveInvitePreview(invite) {
       };
     }
   }
-  if (
-    districtLoaded &&
-    Number.isFinite(invite.x) &&
-    Number.isFinite(invite.north) &&
-    Number.isFinite(invite.floor)
-  ) {
+  if (districtNavLoaded && hasCoordTarget) {
     const region = regionAt(invite.x, invite.north, invite.floor);
     if (region?.[0]) {
       return { kind: 'place', label: localizeRegion(region[0]).location };
@@ -864,6 +844,12 @@ function renderMicLevel(level, options) {
   hudSession?.renderMicLevel?.(level, options);
 }
 
+function clearMicTestMessage() {
+  micTestMessage = '';
+  micTestMessageKey = null;
+  renderMicTestUI({ announce: false });
+}
+
 function renderMicTestUI({ announce = true } = {}) {
   const active = micTestState === 'on';
   const pending = micTestState === 'pending';
@@ -878,7 +864,7 @@ function renderMicTestUI({ announce = true } = {}) {
     syncToggleButton(arrivalMicTestToggle, {
       pressed: active,
       state: micTestState,
-      label: active ? t('arrival.stopTest') : t('arrival.testMic'),
+      label: t('arrival.testMic'),
       labelEl: arrivalMicTestLabel,
       ariaLabel: null,
       describedBy: noteText ? 'arrival-mic-test-status' : null,
@@ -1044,6 +1030,8 @@ function showNewAudioDeviceToast(
     actionLabel: t('toast.switchAudioAction'),
     actionAriaLabel: t('toast.switchAudioActionAria', { device: deviceLabel }),
     durationMs: 8000,
+    scope: 'session',
+    key: `audio-device:${candidate.input?.deviceId || ''}:${candidate.output?.deviceId || ''}`,
     onAction: async () => {
       const updates = [];
       if (hasInput) {
@@ -1061,7 +1049,9 @@ function showNewAudioDeviceToast(
       await refreshAudioDevices();
       if (!hudSession?.hasSelf()) return;
       if (hasOutput && outputResult?.fellBack) {
-        hudSession.showToast(t('toast.speakerFallbackTitle'), t('hud.speakerFallback'));
+        hudSession.showToast(t('toast.speakerFallbackTitle'), t('hud.speakerFallback'), {
+          scope: 'session',
+        });
         return;
       }
       const appliedInput = Boolean(hasInput && savedMicDeviceId === candidate.input.deviceId);
@@ -1076,9 +1066,15 @@ function showNewAudioDeviceToast(
       hudSession.showToast(
         t('toast.audioSwitchedTitle'),
         t(confirmDetailKey, { device: deviceLabel }),
+        { scope: 'session' },
       );
     },
   });
+}
+
+function clearMicDeviceSelection() {
+  if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
+  hudSession?.setHudMicDeviceValue('');
 }
 
 async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
@@ -1114,8 +1110,7 @@ async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
   ) {
     savedMicDeviceId = '';
     writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
-    if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
-    hudSession?.setHudMicDeviceValue('');
+    clearMicDeviceSelection();
   }
 
   if (outputDisconnected && supportsOutput) {
@@ -1137,7 +1132,7 @@ async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
       detailKey: toastPlan.detailKey,
     });
   } else {
-    hudSession.showToast(t(toastPlan.titleKey), t(toastPlan.detailKey));
+    hudSession.showToast(t(toastPlan.titleKey), t(toastPlan.detailKey), { scope: 'session' });
   }
 }
 
@@ -1268,9 +1263,7 @@ function initVoiceForConnection(
   if (voiceInitPromise && nextTriggers.length > 0) loadVoiceModule.markBusy(nextTriggers);
   if (voiceInitPromise) return voiceInitPromise;
   if (prejoin && micTestMessageKey === 'voice.loadError') {
-    micTestMessage = '';
-    micTestMessageKey = null;
-    renderMicTestUI({ announce: false });
+    clearMicTestMessage();
   }
   activeVoiceTriggers = nextTriggers;
   const initPromise = Promise.all([loadVoiceModule(), cocoAudio.whenPendingLoad()])
@@ -1287,9 +1280,7 @@ function initVoiceForConnection(
       }
       hudSession?.clearVoiceLoadError?.();
       if (micTestMessageKey === 'voice.loadError') {
-        micTestMessage = '';
-        micTestMessageKey = null;
-        renderMicTestUI({ announce: false });
+        clearMicTestMessage();
       }
       voice = createVoice(activeSocket, (...args) => hudSession?.showMic(...args), {
         onPlaybackBlocked(blocked) {
@@ -1323,11 +1314,12 @@ function initVoiceForConnection(
         onMicFallback() {
           savedMicDeviceId = '';
           writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
-          if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
-          hudSession?.setHudMicDeviceValue('');
+          clearMicDeviceSelection();
           void refreshAudioDevices();
           if (hudSession?.hasSelf()) {
-            hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'));
+            hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'), {
+              scope: 'session',
+            });
           } else {
             announcer.announcePolite(
               `${t('toast.micFallbackTitle')} — ${t('toast.micFallbackDetail')}`,
@@ -1339,9 +1331,7 @@ function initVoiceForConnection(
           void refreshAudioDevices();
           let cleared = Boolean(hudSession?.clearDeniedMicError());
           if (micTestMessageKey === 'voice.denied') {
-            micTestMessage = '';
-            micTestMessageKey = null;
-            renderMicTestUI({ announce: false });
+            clearMicTestMessage();
             cleared = true;
           }
           if (cleared) {
@@ -1418,22 +1408,25 @@ const ensureHudSession = createSingleFlightLoader(
       import('./hud-session.js'),
       import('./hud-shell.js'),
       import('./hud-shell.css'),
+      loadDistrictNav(),
       loadLocaleMessages(activeLocale === 'ko' ? 'ko' : 'en', 'hud'),
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
+      districtNavLoaded = true;
+      void world?.syncExpansionOverlays?.();
       if (!hudSession) {
-        const { hudRoot, photoRoot } = mountHudShell();
+        const { hudRoot } = mountHudShell();
         hud = hudRoot;
-        photoBar = photoRoot;
-        bindLocaleButton(get('hud-locale-toggle'));
         const locale = getLocale();
         if (locale !== 'en') {
           applyStaticLocale(hudRoot);
-          applyStaticLocale(photoRoot);
           appliedHudStaticLocale = hasLocaleMessages(locale, 'hud') ? locale : 'en';
         }
         hudSession = createHudSession({
           get,
           applyStaticLocale,
+          bindLocaleButton,
+          copyTextToClipboard,
+          formatViewportString,
           canvas,
           arrival,
           hud: hudRoot,
@@ -1595,9 +1588,7 @@ get('join-form').addEventListener('submit', async (event) => {
     voice.stopTest();
   }
   if (micTestMessage || micTestMessageKey) {
-    micTestMessage = '';
-    micTestMessageKey = null;
-    renderMicTestUI({ announce: false });
+    clearMicTestMessage();
     hudSession?.renderMicStatus?.();
   }
   cocoAudio.unlock();
@@ -1607,11 +1598,13 @@ get('join-form').addEventListener('submit', async (event) => {
   setEntryStatus('status.openingGate');
   hudPrewarmer.onSubmit();
   let earlyJoin = null;
+  const passcode = roomPasscodeInput?.value.trim() ?? '';
   try {
     earlyJoin = startEarlyRoomJoin({
       roomId: activeRoomId,
       name,
       invite: pendingInvite,
+      passcode,
     });
     if (!hasLocaleData(getLocale())) {
       void loadLocaleData(getLocale()).catch(() => {});
@@ -1752,11 +1745,15 @@ function formatMegabytes(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1);
 }
 
-function updateLoadProgress(progress) {
-  entryStatus.classList.remove('is-error');
+function hideEntryRecoveryButtons() {
   retryLoadButton.hidden = true;
   if (entryCopyDiagnosticsButton) entryCopyDiagnosticsButton.hidden = true;
   if (entryWebglGuide) entryWebglGuide.hidden = true;
+}
+
+function updateLoadProgress(progress) {
+  entryStatus.classList.remove('is-error');
+  hideEntryRecoveryButtons();
   if (entryDiagStatus) entryDiagStatus.hidden = true;
   entryDiagStatusKey = null;
   const showProgress = (pct, statusKey, metaText = `${pct}%`) => {
@@ -1791,6 +1788,17 @@ function updateLoadProgress(progress) {
   }
 }
 
+function preloadInviteNav() {
+  if (!hasCoordInvite(pendingInvite)) return;
+  void loadDistrictNav().then(
+    () => {
+      districtNavLoaded = true;
+      updateInvitePreview();
+    },
+    () => {},
+  );
+}
+
 async function openDistrict() {
   if (loadingDistrict || worldLoaded) return;
   loadingDistrict = true;
@@ -1802,9 +1810,7 @@ async function openDistrict() {
   entryDiagStatusKey = null;
   retryLoadButton.dataset.i18n = 'arrival.retryLoad';
   retryLoadButton.textContent = t('arrival.retryLoad');
-  retryLoadButton.hidden = true;
-  if (entryCopyDiagnosticsButton) entryCopyDiagnosticsButton.hidden = true;
-  if (entryWebglGuide) entryWebglGuide.hidden = true;
+  hideEntryRecoveryButtons();
   if (entryDiagStatus) {
     entryDiagStatus.textContent = '';
     entryDiagStatus.hidden = true;
@@ -1813,7 +1819,8 @@ async function openDistrict() {
   entryStatus.classList.remove('is-error');
   try {
     pendingCity = preloadCity();
-    const districtPromise = loadDistrict();
+    const districtPromise = loadDistrictArrival();
+    preloadInviteNav();
     const activeLocale = getLocale();
     const localeMessagesPromise =
       activeLocale === 'ko' ? loadLocaleMessages('ko', 'startup') : null;
@@ -1865,9 +1872,7 @@ async function openDistrict() {
     entryProgressMeta.hidden = true;
     entryStatus.classList.add('is-error');
     setEntryStatus(classified.statusKey);
-    const retryKey = retryLoadAction === 'reload' ? 'status.webglReload' : 'arrival.retryLoad';
-    retryLoadButton.dataset.i18n = retryKey;
-    retryLoadButton.textContent = t(retryKey);
+    syncRetryLoadLabel();
     retryLoadButton.hidden = !classified.retryable;
     if (entryWebglGuide) {
       if (classified.guideKey) {
@@ -1888,7 +1893,7 @@ async function openDistrict() {
 function applyCustomRoomSlug() {
   const normalized = normalizeRoomId(roomSlugInput.value);
   if (!normalized) {
-    setRoomSlugErrorState({
+    setFieldErrorState({
       input: roomSlugInput,
       errorEl: roomSlugError,
       message: t('room.customInvalid'),
@@ -1904,7 +1909,7 @@ function applyCustomRoomSlug() {
 roomSlugApply.addEventListener('click', applyCustomRoomSlug);
 roomSlugInput.addEventListener('input', () => {
   if (!roomSlugError.hidden || roomSlugInput.hasAttribute('aria-invalid')) {
-    setRoomSlugErrorState({
+    setFieldErrorState({
       input: roomSlugInput,
       errorEl: roomSlugError,
       message: null,

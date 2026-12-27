@@ -2,23 +2,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 
-const indexHtml = [
-  '../index.html',
-  '../src/hud-shell.js',
-  '../src/district-map-modal.js',
-  '../src/controls-help-modal.js',
-]
+import { readAllHudMarkup, readAllHudStyles } from './helpers/hud-markup.js';
+
+const indexHtml = ['../index.html', '../src/district-map-modal.js', '../src/controls-help-modal.js']
   .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .concat(readAllHudMarkup())
   .join('\n');
 const styleCss = [
   '../src/style.css',
-  '../src/hud-shell.css',
   '../src/hud-modal-chrome.css',
   '../src/district-map-modal.css',
   '../src/controls-help-modal.css',
   '../src/photo-mode.css',
 ]
   .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .concat(readAllHudStyles())
   .join('\n');
 
 function hexToRgba(hex) {
@@ -440,9 +438,15 @@ test('roster volume slider track, tick, and muted states meet WCAG 2.2 SC 1.4.11
   assert.ok(mutedValueRule, 'expected muted .roster-volume-value rule in src/style.css');
   assert.match(mutedValueRule[1], /color:\s*var\(--dim\)/);
 
-  const sliderFocusRule = styleCss.match(/\.roster-volume-slider:focus-visible\s*\{([^}]+)\}/);
-  assert.ok(sliderFocusRule, 'expected .roster-volume-slider:focus-visible rule in src/style.css');
-  assert.match(sliderFocusRule[1], /outline:\s*2px solid #ffcf87/);
+  const globalFocusRule = styleCss.match(/(?:^|\n):focus-visible\s*\{([^}]+)\}/);
+  assert.ok(globalFocusRule, 'expected global :focus-visible rule in src/style.css');
+  assert.match(globalFocusRule[1], /outline:\s*2px solid #ffcf87/);
+  assert.match(globalFocusRule[1], /outline-offset:\s*3px/);
+  assert.doesNotMatch(
+    styleCss,
+    /\.roster-volume-slider:focus(?:-visible)?\s*\{[^}]*outline\s*:/,
+    'expected .roster-volume-slider to inherit global :focus-visible outline without overriding it',
+  );
 
   // Contrast checks >= 3:1 against both #1c132b and #2c192f
   const surfaces = [
@@ -506,6 +510,103 @@ test('photo zoom slider track uses --track-border and meets WCAG 2.2 SC 1.4.11 c
       rule,
       /rgba\(\s*255\s*,\s*246\s*,\s*229\s*,\s*0?\.22\s*\)/,
       `expected ${label} to omit low-contrast rgba(255, 246, 229, 0.22)`,
+    );
+  }
+});
+
+test('meeting HUD buttons reuse --control-border and meet WCAG 2.2 SC 1.4.11 contrast', () => {
+  const controlBorder = readRootToken('--control-border');
+  assertOpaqueHex('--control-border', controlBorder);
+
+  const readerRule = styleCss.match(/(?:^|\n)\.meeting-slide-reader\s*\{([^}]+)\}/);
+  assert.ok(readerRule, 'expected .meeting-slide-reader rule in src/hud-shell.css');
+  const readerBg = readerRule[1].match(/background:\s*(#[0-9a-fA-F]{6,8})/)?.[1];
+  assert.ok(readerBg, 'expected background hex on .meeting-slide-reader');
+
+  for (const backdrop of ['#1d142c', '#000000', '#ffffff']) {
+    const compositedSurface = compositeOver(readerBg, backdrop);
+    const ratio = contrastRatio(controlBorder, compositedSurface);
+    assert.ok(
+      ratio >= 3,
+      `expected --control-border (${controlBorder}) vs .meeting-slide-reader (${readerBg} over ${backdrop} -> ${compositedSurface}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  const meetingButtonRules = [
+    {
+      label: '.meeting-slide-lock-btn, .meeting-tool-btn',
+      rule: /(?:^|\n)\.meeting-slide-lock-btn,\s*\.meeting-tool-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-section-toggle',
+      rule: /(?:^|\n)\.meeting-section-toggle\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-timer-preset-btn',
+      rule: /(?:^|\n)\.meeting-timer-preset-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-poll-option-btn',
+      rule: /(?:^|\n)\.meeting-poll-option-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-poll-remove-btn',
+      rule: /(?:^|\n)\.meeting-poll-remove-btn\s*\{([^}]+)\}/,
+    },
+  ];
+
+  for (const { label, rule } of meetingButtonRules) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected CSS rule for ${label} in src/hud-shell.css`);
+    assert.match(
+      match[1],
+      /border:\s*1px solid var\(--control-border\)/,
+      `expected ${label} to use border: 1px solid var(--control-border)`,
+    );
+    const fillHex = match[1].match(/background:\s*(#[0-9a-fA-F]{6,8})/)?.[1];
+    assert.ok(fillHex, `expected background hex on ${label}`);
+    const ratio = contrastRatio(controlBorder, fillHex);
+    assert.ok(
+      ratio >= 3,
+      `expected --control-border (${controlBorder}) vs ${label} fill (${fillHex}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  // Guardrail: .meeting-slide-lock-btn must not reintroduce semi-transparent border-color override
+  const lockBtnRule = styleCss.match(/(?:^|\n)\.meeting-slide-lock-btn\s*\{([^}]+)\}/);
+  assert.ok(lockBtnRule, 'expected .meeting-slide-lock-btn rule in src/hud-shell.css');
+  assert.doesNotMatch(
+    lockBtnRule[1],
+    /border(?:-color)?\s*:/,
+    'expected .meeting-slide-lock-btn not to override border-color from var(--control-border)',
+  );
+
+  // Preserve active #44e2cd state borders on expanded/pressed/primary meeting buttons
+  const activeStateRules = [
+    {
+      label: '.meeting-slide-lock-btn[aria-pressed="true"], .meeting-tool-btn-primary',
+      rule: /(?:^|\n)\.meeting-slide-lock-btn\[aria-pressed="true"\],\s*\.meeting-tool-btn-primary\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-section-toggle[aria-expanded="true"]',
+      rule: /(?:^|\n)\.meeting-section-toggle\[aria-expanded="true"\]\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-timer-preset-btn[aria-pressed="true"]',
+      rule: /(?:^|\n)\.meeting-timer-preset-btn\[aria-pressed="true"\]\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-poll-option-btn[aria-pressed="true"]',
+      rule: /(?:^|\n)\.meeting-poll-option-btn\[aria-pressed="true"\]\s*\{([^}]+)\}/,
+    },
+  ];
+  for (const { label, rule } of activeStateRules) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected active state rule for ${label} in src/hud-shell.css`);
+    assert.match(
+      match[1],
+      /border-color:\s*#44e2cd\s*;/,
+      `expected ${label} to preserve active #44e2cd border-color`,
     );
   }
 });

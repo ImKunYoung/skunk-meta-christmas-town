@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
 import { projectVisitorAvailability } from '../shared/presence.js';
-import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { createDistrictMap } from '../src/district-map.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
+import { buildMapGeometry } from '../src/map-geometry.js';
 
 function createMockElement(tagName, { id = '', ns = null } = {}) {
   const attrs = new Map();
@@ -675,7 +676,9 @@ test('CSS splits touch .roster-actions into social and safety rows with >= 44px 
   const css =
     readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
     '\n' +
-    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+    '\n' +
+    readFileSync(new URL('../src/hud-room-switcher.css', import.meta.url), 'utf8');
   assert.match(css, /\.roster-popover\s*\{[^}]*background:\s*#1c132b;/);
   assert.doesNotMatch(css, /\.roster-popover\s*\{[^}]*background:\s*var\(--glass\)/);
   assert.match(css, /\.roster-actions-social\s*\{/);

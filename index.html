@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#170f29" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preload" href="/assets/ciudad.glb?v=20261223-coco-spatial-welded" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="/assets/ciudad.glb" as="fetch" crossorigin="anonymous" />
     <title>Coco · Land of the Dead</title>
     <script type="module" src="/src/main.js"></script>
   </head>
@@ -31,7 +31,7 @@
     </svg>
 
     <main id="app">
-      <canvas id="world" tabindex="0" aria-label="The three-dimensional Land of the Dead" data-i18n-aria-label="world.ariaLabel"></canvas>
+      <canvas id="world" tabindex="0" inert aria-label="The three-dimensional Land of the Dead" data-i18n-aria-label="world.ariaLabel"></canvas>
       <div id="names"></div>
 
       <section id="arrival" class="arrival" aria-labelledby="entry-title">
@@ -64,6 +64,11 @@
             <button id="join-button" type="submit" disabled><span id="join-button-label" data-i18n="arrival.joinButton">Cross the bridge</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
           </div>
           <p id="visitor-name-error" class="entry-field-error" hidden></p>
+          <div id="room-passcode-field" class="entry-passcode-field" hidden>
+            <label for="room-passcode-input" class="eyebrow" data-i18n="room.passcodeLabel">ROOM PASSCODE</label>
+            <input id="room-passcode-input" name="room-passcode" type="password" maxlength="64" autocomplete="off" placeholder="Enter room passcode" data-i18n-placeholder="room.passcodeInputPlaceholder" />
+            <p id="room-passcode-error" class="entry-field-error" hidden></p>
+          </div>
         </form>
         <div class="entry-loading" id="entry-loading">
           <div class="entry-status-row">

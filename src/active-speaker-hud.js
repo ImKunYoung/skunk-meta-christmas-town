@@ -1,11 +1,24 @@
-import { resolvePrivateVoiceZone } from '../shared/voice.js';
-import { computePeerVoiceRange, DEFAULT_PRIVATE_VOICE_ZONES } from './voice-range.js';
+import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
+import { findAdjacentEntry, restoreFocusBeforeHide } from './focus.js';
+import {
+  computePeerVoiceRange,
+  DEFAULT_PRIVATE_VOICE_ZONES,
+  DEFAULT_SPOTLIGHT_VOICE_ZONES,
+} from './voice-range.js';
 
 export const SPEAKER_HOLD_MS = 600;
 export const DESKTOP_MAX_SPEAKER_CHIPS = 2;
 export const NARROW_MAX_SPEAKER_CHIPS = 1;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const OVERFLOW_BUTTON_KEY = '__overflow__';
+
+function getButtonKey(node) {
+  if (!node) return null;
+  if (node.dataset?.peerId) return `peer:${node.dataset.peerId}`;
+  if (node.classList?.contains?.('active-speaker-overflow')) return OVERFLOW_BUTTON_KEY;
+  return null;
+}
 
 function createSpeakingWaveIcon(doc) {
   const svg = doc.createElementNS(SVG_NS, 'svg');
@@ -32,12 +45,18 @@ export function createActiveSpeakerHudController({
   getVoice = () => null,
   blockedPeers = null,
   isQuietMode = () => false,
+  isVoiceMuted = () => Boolean(getVoice?.()?.muted),
   isNarrowViewport = () => false,
   onLocateVisitor = () => {},
   onOpenRoster = () => {},
+  onActiveSpeakersChange = null,
+  fallbackTargets = [],
+  onRestoreFocus = null,
   t = (key) => key,
   getLocale = () => 'en',
+  localizeSpot = (spot) => ({ name: spot?.name ?? '' }),
   zones = DEFAULT_PRIVATE_VOICE_ZONES,
+  spotlightZones = DEFAULT_SPOTLIGHT_VOICE_ZONES,
   holdMs = SPEAKER_HOLD_MS,
   now = () => Date.now(),
   setTimer = (fn, delay) => setTimeout(fn, delay),
@@ -48,6 +67,16 @@ export function createActiveSpeakerHudController({
   const tracked = new Map();
   let expiryTimer = null;
   let lastRenderKey = '';
+  let focused = false;
+  let restoringFocus = false;
+  let hasActiveSpeakers = false;
+
+  function notifyActiveSpeakersChange(next) {
+    const active = Boolean(next);
+    if (active === hasActiveSpeakers) return;
+    hasActiveSpeakers = active;
+    onActiveSpeakersChange?.(active);
+  }
 
   function cancelExpiryTimer() {
     if (expiryTimer !== null) {
@@ -58,7 +87,7 @@ export function createActiveSpeakerHudController({
 
   function scheduleExpiryTimer(nextExpiryAt, currentNow) {
     cancelExpiryTimer();
-    if (!Number.isFinite(nextExpiryAt)) return;
+    if (focused || !Number.isFinite(nextExpiryAt)) return;
     const delay = Math.max(0, Math.ceil(nextExpiryAt - currentNow));
     expiryTimer = setTimer(() => {
       expiryTimer = null;
@@ -66,8 +95,24 @@ export function createActiveSpeakerHudController({
     }, delay);
   }
 
+  function restoreFocus() {
+    if (!pill) return false;
+    restoringFocus = true;
+    try {
+      return restoreFocusBeforeHide(pill, {
+        doc,
+        candidates: fallbackTargets,
+        fallback: onRestoreFocus,
+      });
+    } finally {
+      restoringFocus = false;
+    }
+  }
+
   function clearRender() {
     if (!pill) return;
+    restoreFocus();
+    focused = false;
     pill.hidden = true;
     if (lastRenderKey !== '') {
       pill.replaceChildren();
@@ -76,15 +121,23 @@ export function createActiveSpeakerHudController({
   }
 
   function buildSpeakerChip(entry) {
-    const { peer } = entry;
+    const { peer, spotlightZone } = entry;
     const btn = doc.createElement('button');
     btn.type = 'button';
     btn.className = 'active-speaker-chip target-min reflow-btn';
     btn.dataset.peerId = peer.id;
     const displayName = String(peer.name ?? '');
-    const locateLabel = t('activeSpeakers.locateAria', { name: displayName });
+    const venueName = spotlightZone ? String(localizeSpot(spotlightZone)?.name ?? '') : '';
+    const spotlightTag = spotlightZone ? t('activeSpeakers.spotlightTag', { name: venueName }) : '';
+    const locateLabel = spotlightZone
+      ? t('activeSpeakers.locateSpotlightAria', { name: displayName, tag: spotlightTag })
+      : t('activeSpeakers.locateAria', { name: displayName });
     btn.setAttribute('aria-label', locateLabel);
     btn.title = locateLabel;
+    if (spotlightZone) {
+      btn.dataset.spotlight = 'true';
+      btn.dataset.spotlightZoneId = spotlightZone.id;
+    }
 
     const dot = doc.createElement('span');
     dot.className = 'active-speaker-dot';
@@ -100,6 +153,12 @@ export function createActiveSpeakerHudController({
     nameEl.textContent = displayName;
 
     btn.append(dot, icon, nameEl);
+    if (spotlightZone) {
+      const stageEl = doc.createElement('span');
+      stageEl.className = 'active-speaker-spotlight';
+      stageEl.textContent = spotlightTag;
+      btn.append(stageEl);
+    }
     btn.addEventListener('click', () => {
       onLocateVisitor(peer.id);
     });
@@ -134,7 +193,10 @@ export function createActiveSpeakerHudController({
 
     const locale = getLocale();
     const renderKey = `${locale}|${overflowCount}|${visible
-      .map((entry) => `${entry.peer.id}:${entry.peer.name ?? ''}:${entry.peer.color ?? ''}`)
+      .map(
+        (entry) =>
+          `${entry.peer.id}:${entry.peer.name ?? ''}:${entry.peer.color ?? ''}:${entry.spotlightZone?.id ?? ''}`,
+      )
       .join(',')}`;
 
     pill.hidden = false;
@@ -143,41 +205,55 @@ export function createActiveSpeakerHudController({
 
     const activeEl = doc.activeElement;
     const hadFocusInPill = Boolean(activeEl && pill.contains?.(activeEl));
-    const focusedPeerId = hadFocusInPill ? (activeEl.dataset?.peerId ?? null) : null;
-    const focusedOverflow = Boolean(
-      hadFocusInPill && activeEl.classList?.contains?.('active-speaker-overflow'),
-    );
+    const focusedKey = hadFocusInPill ? getButtonKey(activeEl) : null;
+    const previousKeys = hadFocusInPill
+      ? Array.from(pill.children ?? [], getButtonKey).filter(Boolean)
+      : [];
 
-    const nodes = visible.map(buildSpeakerChip);
-    let overflowNode = null;
-    if (overflowCount > 0) {
-      overflowNode = buildOverflowButton(overflowCount);
-      nodes.push(overflowNode);
+    const nodes = [];
+    const nextButtonMap = new Map();
+    for (const entry of visible) {
+      const chip = buildSpeakerChip(entry);
+      nodes.push(chip);
+      nextButtonMap.set(`peer:${entry.peer.id}`, chip);
     }
+    if (overflowCount > 0) {
+      const overflowNode = buildOverflowButton(overflowCount);
+      nodes.push(overflowNode);
+      nextButtonMap.set(OVERFLOW_BUTTON_KEY, overflowNode);
+    }
+
+    let refocusTarget = null;
+    if (hadFocusInPill && focusedKey) {
+      refocusTarget =
+        nextButtonMap.get(focusedKey) ?? findAdjacentEntry(previousKeys, focusedKey, nextButtonMap);
+      if (!refocusTarget) {
+        restoreFocus();
+        focused = false;
+      }
+    }
+
     pill.replaceChildren(...nodes);
 
-    if (hadFocusInPill) {
-      if (focusedPeerId) {
-        const match = nodes.find((node) => node.dataset?.peerId === focusedPeerId);
-        match?.focus?.({ preventScroll: true });
-      } else if (focusedOverflow && overflowNode) {
-        overflowNode.focus?.({ preventScroll: true });
-      }
+    if (refocusTarget) {
+      refocusTarget.focus?.({ preventScroll: true });
     }
   }
 
   function sync({ rangeByPeer = null } = {}) {
     const self = getSelf?.() ?? null;
-    if (!self || !others || isQuietMode()) {
+    if (!self || !others || isQuietMode() || isVoiceMuted()) {
       tracked.clear();
       cancelExpiryTimer();
       clearRender();
+      notifyActiveSpeakersChange(false);
       return [];
     }
 
     const voice = getVoice?.() ?? null;
     const currentNow = now();
     let selfZone;
+    let selfSpotlight;
     let rangeOpts;
 
     const getRange = (peer) => {
@@ -185,16 +261,18 @@ export function createActiveSpeakerHudController({
       if (cached) return cached;
       if (selfZone === undefined) {
         selfZone = resolvePrivateVoiceZone(self, zones);
-        rangeOpts = { zones, selfZone };
+        selfSpotlight = resolveSpotlightVoiceZone(self, spotlightZones);
+        rangeOpts = { zones, selfZone, spotlightZones, selfSpotlight };
       }
       return computePeerVoiceRange(self, peer, rangeOpts);
     };
 
-    const isEligibleAudioPeer = (peer) => {
-      if (!peer || peer.id === self.id) return false;
-      if (blockedPeers?.has?.(peer.id)) return false;
-      if (voice?.isPeerMuted?.(peer.id)) return false;
-      return Boolean(getRange(peer).inRange);
+    const getEligibleRange = (peer) => {
+      if (!peer || peer.id === self.id) return null;
+      if (blockedPeers?.has?.(peer.id)) return null;
+      if (voice?.isPeerMuted?.(peer.id)) return null;
+      const range = getRange(peer);
+      return range.inRange ? range : null;
     };
 
     // 1. Update or add actively speaking audible remote peers.
@@ -202,7 +280,7 @@ export function createActiveSpeakerHudController({
       if (!peer || peer.id === self.id) continue;
       const isActivelySpeaking = peer.mic === true && peer.speaking === true;
       if (!isActivelySpeaking) continue;
-      if (!isEligibleAudioPeer(peer)) {
+      if (!getEligibleRange(peer)) {
         tracked.delete(peer.id);
         continue;
       }
@@ -229,16 +307,18 @@ export function createActiveSpeakerHudController({
 
     for (const [id, state] of tracked) {
       const peer = others.get(id);
-      if (!peer || !isEligibleAudioPeer(peer)) {
+      const range = peer ? getEligibleRange(peer) : null;
+      if (!peer || !range) {
         tracked.delete(id);
         continue;
       }
+      const spotlightZone = range.isSpotlight ? range.peerSpotlightZone : null;
 
       const isActivelySpeaking = peer.mic === true && peer.speaking === true;
       if (isActivelySpeaking) {
         state.speaking = true;
         state.holdUntil = null;
-        activeEntries.push({ peer, state });
+        activeEntries.push({ peer, state, spotlightZone });
         continue;
       }
 
@@ -247,14 +327,16 @@ export function createActiveSpeakerHudController({
         state.speaking = false;
         state.holdUntil = currentNow + holdMs;
       }
-      if (currentNow >= state.holdUntil) {
-        tracked.delete(id);
-        continue;
+      if (!focused) {
+        if (currentNow >= state.holdUntil) {
+          tracked.delete(id);
+          continue;
+        }
+        if (state.holdUntil < nextExpiryAt) {
+          nextExpiryAt = state.holdUntil;
+        }
       }
-      if (state.holdUntil < nextExpiryAt) {
-        nextExpiryAt = state.holdUntil;
-      }
-      activeEntries.push({ peer, state });
+      activeEntries.push({ peer, state, spotlightZone });
     }
 
     scheduleExpiryTimer(nextExpiryAt, currentNow);
@@ -269,6 +351,7 @@ export function createActiveSpeakerHudController({
     });
 
     render(activeEntries);
+    notifyActiveSpeakersChange(activeEntries.length > 0);
     return activeEntries.map((entry) => entry.peer);
   }
 
@@ -279,7 +362,7 @@ export function createActiveSpeakerHudController({
   }
 
   function needsRangeSync() {
-    if (isQuietMode()) return false;
+    if (isQuietMode() || isVoiceMuted()) return false;
     if (tracked.size > 0) return true;
     if (!others) return false;
     for (const peer of others.values()) {
@@ -296,10 +379,42 @@ export function createActiveSpeakerHudController({
     sync();
   }
 
+  const onFocusIn = () => {
+    focused = true;
+    cancelExpiryTimer();
+  };
+
+  const onFocusOut = (event) => {
+    const nextTarget = event?.relatedTarget ?? null;
+    if (nextTarget && typeof pill?.contains === 'function' && pill.contains(nextTarget)) {
+      return;
+    }
+    focused = false;
+    if (restoringFocus) return;
+    const currentNow = now();
+    for (const state of tracked.values()) {
+      if (!state.speaking) {
+        state.holdUntil = currentNow + holdMs;
+      }
+    }
+    sync();
+  };
+
+  pill?.addEventListener?.('focusin', onFocusIn);
+  pill?.addEventListener?.('focusout', onFocusOut);
+
   function reset() {
+    focused = false;
     tracked.clear();
     cancelExpiryTimer();
     clearRender();
+    notifyActiveSpeakersChange(false);
+  }
+
+  function destroy() {
+    reset();
+    pill?.removeEventListener?.('focusin', onFocusIn);
+    pill?.removeEventListener?.('focusout', onFocusOut);
   }
 
   return {
@@ -308,6 +423,6 @@ export function createActiveSpeakerHudController({
     needsRangeSync,
     refreshLocale,
     reset,
-    destroy: reset,
+    destroy,
   };
 }

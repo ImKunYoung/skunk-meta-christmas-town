@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { createSoaringAlebrijes } from '../src/world.js';
+import district from '../shared/district.json' with { type: 'json' };
+import { regionAt } from '../shared/navigation.js';
+import { createSoaringAlebrijes } from '../src/alebrijes.js';
 
 function collectBatches(scene) {
   const instancedMeshes = [];
+  const pointsList = [];
   let uninstancedMeshes = 0;
   let groups = 0;
 
@@ -12,6 +16,8 @@ function collectBatches(scene) {
     if (obj === scene) return;
     if (obj.isInstancedMesh) {
       instancedMeshes.push(obj);
+    } else if (obj.isPoints) {
+      pointsList.push(obj);
     } else if (obj.isMesh) {
       uninstancedMeshes += 1;
     } else if (obj.isGroup) {
@@ -19,15 +25,16 @@ function collectBatches(scene) {
     }
   });
 
-  return { instancedMeshes, uninstancedMeshes, groups };
+  return { instancedMeshes, pointsList, uninstancedMeshes, groups };
 }
 
-test('createSoaringAlebrijes builds 3 InstancedMesh batches, 2 shared materials, and 3 geometries', () => {
+test('createSoaringAlebrijes builds 3 InstancedMesh batches, 2 shared materials, 3 geometries, and 1 stardust Points batch', () => {
   const scene = new THREE.Scene();
   createSoaringAlebrijes(scene);
 
-  const { instancedMeshes, uninstancedMeshes, groups } = collectBatches(scene);
+  const { instancedMeshes, pointsList, uninstancedMeshes, groups } = collectBatches(scene);
   assert.equal(instancedMeshes.length, 3, 'expected exactly 3 InstancedMesh batches');
+  assert.equal(pointsList.length, 1, 'expected exactly 1 stardust THREE.Points draw call');
   assert.equal(uninstancedMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
   assert.equal(groups, 0, 'expected 0 THREE.Group objects');
 
@@ -84,7 +91,7 @@ test('shared alebrije materials inject per-instance emissive color hook and cach
   }
 });
 
-test('alebrije instance matrices stay positive-determinant and preserve symmetric wing flapping', () => {
+test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulation, positive determinants, and symmetric local wing flapping', () => {
   const scene = new THREE.Scene();
   const alebrijes = createSoaringAlebrijes(scene);
 
@@ -97,8 +104,16 @@ test('alebrije instance matrices stay positive-determinant and preserve symmetri
   assert.ok(bodies && wings && tails);
 
   const m = new THREE.Matrix4();
+  const mInv = new THREE.Matrix4();
   const mTail = new THREE.Matrix4();
+  const mTailLocal = new THREE.Matrix4();
   const pos = new THREE.Vector3();
+  const tailPos = new THREE.Vector3();
+  const bodyPos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const tailEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   // Setup should invoke update(0), so bodies are immediately placed on their orbits
   bodies.getMatrixAt(0, m);
@@ -107,7 +122,7 @@ test('alebrije instance matrices stay positive-determinant and preserve symmetri
   assert.ok(Math.abs(pos.y - 26) < 1e-4, `expected initial y=26, got ${pos.y}`);
   assert.ok(Math.abs(pos.z - -78) < 1e-4, `expected initial z=-78, got ${pos.z}`);
 
-  // Advance time and verify positive determinants and wing symmetry
+  // Advance time and verify climb pitch, bank roll, positive determinants, tail undulation, and wing symmetry
   const t = 1.75;
   alebrijes.update(t);
 
@@ -116,45 +131,84 @@ test('alebrije instance matrices stay positive-determinant and preserve symmetri
   const tipLocal = new THREE.Vector3(2.6, 0, 0);
   const tipLeft = new THREE.Vector3();
   const tipRight = new THREE.Vector3();
-  const bodyPos = new THREE.Vector3();
+  const localLeft = new THREE.Vector3();
+  const localRight = new THREE.Vector3();
+
+  let sawPitch = false;
+  let sawBank = false;
+  let sawTailUndulation = false;
+  const wingFlapAngles = new Set();
 
   for (let i = 0; i < 8; i++) {
     bodies.getMatrixAt(i, m);
     tails.getMatrixAt(i, mTail);
     assert.ok(m.determinant() > 0, `body[${i}] matrix determinant must be positive`);
     assert.ok(mTail.determinant() > 0, `tail[${i}] matrix determinant must be positive`);
-    assert.deepEqual(m.elements, mTail.elements, `tail[${i}] should share body[${i}] transform`);
+
+    m.decompose(bodyPos, quat, scale);
+    euler.setFromQuaternion(quat, 'YXZ');
+    if (Math.abs(euler.x) > 0.02) sawPitch = true;
+    if (Math.abs(euler.z) > 0.02) sawBank = true;
+    assert.ok(Math.abs(euler.x) <= 0.56, `body[${i}] pitch must be bounded`);
+    assert.ok(Math.abs(euler.z) <= 0.53, `body[${i}] bank roll must be bounded`);
+
+    // Tail shares body origin and applies bounded sinusoidal undulation relative to body matrix
+    tailPos.setFromMatrixPosition(mTail);
+    assert.ok(tailPos.distanceTo(bodyPos) < 1e-4, `tail[${i}] must pivot at body[${i}] position`);
+    mInv.copy(m).invert();
+    mTailLocal.multiplyMatrices(mInv, mTail);
+    mTailLocal.decompose(pos, quat, scale);
+    tailEuler.setFromQuaternion(quat, 'YXZ');
+    assert.ok(Math.abs(tailEuler.x) <= 0.13, `tail[${i}] pitch undulation must be bounded`);
+    assert.ok(Math.abs(tailEuler.y) <= 0.25, `tail[${i}] yaw undulation must be bounded`);
+    if (Math.abs(tailEuler.x) > 0.01 || Math.abs(tailEuler.y) > 0.01) {
+      sawTailUndulation = true;
+    }
 
     wings.getMatrixAt(i * 2, mLeft);
     wings.getMatrixAt(i * 2 + 1, mRight);
     assert.ok(mLeft.determinant() > 0, `left wing[${i}] matrix determinant must be positive`);
     assert.ok(mRight.determinant() > 0, `right wing[${i}] matrix determinant must be positive`);
 
-    // Both wing tips should be equidistant from the body center and at the same Y height
-    bodyPos.setFromMatrixPosition(m);
+    // In body-local space, left and right wing tips must mirror symmetrically around X=0 with identical Y and Z
     tipLeft.copy(tipLocal).applyMatrix4(mLeft);
     tipRight.copy(tipLocal).applyMatrix4(mRight);
+    localLeft.copy(tipLeft).applyMatrix4(mInv);
+    localRight.copy(tipRight).applyMatrix4(mInv);
 
     assert.ok(
-      Math.abs(tipLeft.y - tipRight.y) < 1e-4,
-      `wing tips for alebrije ${i} must flap symmetrically in Y (${tipLeft.y} vs ${tipRight.y})`,
+      Math.abs(localLeft.y - localRight.y) < 1e-4,
+      `wing tips for alebrije ${i} must flap symmetrically in body-local Y (${localLeft.y} vs ${localRight.y})`,
     );
-    const midX = (tipLeft.x + tipRight.x) / 2;
-    const midZ = (tipLeft.z + tipRight.z) / 2;
     assert.ok(
-      Math.abs(midX - bodyPos.x) < 1e-4 && Math.abs(midZ - bodyPos.z) < 1e-4,
-      `wing tips for alebrije ${i} must mirror laterally around body center`,
+      Math.abs(localLeft.x + localRight.x) < 1e-4 && Math.abs(localLeft.z - localRight.z) < 1e-4,
+      `wing tips for alebrije ${i} must mirror laterally in body-local frame`,
     );
+    assert.ok(
+      Math.abs(tipLeft.distanceTo(bodyPos) - tipRight.distanceTo(bodyPos)) < 1e-4,
+      `wing tips for alebrije ${i} must be equidistant from body center`,
+    );
+    wingFlapAngles.add(Math.round(Math.atan2(localLeft.y, localLeft.x) * 1000));
   }
+
+  assert.equal(sawPitch, true, 'expected non-zero climb pitch during elliptical flight');
+  assert.equal(sawBank, true, 'expected non-zero turn bank roll during elliptical flight');
+  assert.equal(sawTailUndulation, true, 'expected bounded sinusoidal tail undulation');
+  assert.ok(
+    wingFlapAngles.size >= 4,
+    'expected per-archetype wing beat rates to produce distinct flap angles',
+  );
 });
 
-test('createSoaringAlebrijes skips instanceMatrix uploads when time is unchanged', () => {
+test('createSoaringAlebrijes skips instanceMatrix and stardust uploads when time is unchanged', () => {
   const scene = new THREE.Scene();
   const alebrijes = createSoaringAlebrijes(scene);
   const { instancedMeshes } = collectBatches(scene);
   assert.equal(instancedMeshes.length, 3);
+  const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
 
   const initialVersions = instancedMeshes.map((m) => m.instanceMatrix.version);
+  const initialStardustVersion = stardustPos.version;
   assert.ok(
     initialVersions.every((v) => v > 0),
     'initial setup update(0) must upload all 3 alebrije batches',
@@ -169,14 +223,24 @@ test('createSoaringAlebrijes skips instanceMatrix uploads when time is unchanged
     initialVersions,
     'steady time=0 ticks must not increment alebrije instanceMatrix.version',
   );
+  assert.equal(
+    stardustPos.version,
+    initialStardustVersion,
+    'steady time=0 ticks must not upload stardust VBO',
+  );
 
-  // Advancing time increments all 3 batches once
+  // Advancing time increments all 3 batches once without uploading stardust VBO
   alebrijes.update(0.5);
   const afterAdvanceVersions = instancedMeshes.map((m) => m.instanceMatrix.version);
   assert.deepEqual(
     afterAdvanceVersions,
     initialVersions.map((v) => v + 1),
     'advancing time must upload all 3 alebrije batches',
+  );
+  assert.equal(
+    stardustPos.version,
+    initialStardustVersion,
+    'steady-state orbit advance must not upload stardust VBO',
   );
 
   // Repeating the new frozen time again skips uploads
@@ -187,5 +251,126 @@ test('createSoaringAlebrijes skips instanceMatrix uploads when time is unchanged
     instancedMeshes.map((m) => m.instanceMatrix.version),
     afterAdvanceVersions,
     'steady time=0.5 ticks must not increment alebrije instanceMatrix.version',
+  );
+});
+
+test('triggerSwoop dives nearest 1-2 alebrijes with stardust burst and returns them to orbit', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const { instancedMeshes } = collectBatches(scene);
+  const bodies = instancedMeshes.find(
+    (m) => m.count === 8 && m.material.emissiveIntensity === 1.65,
+  );
+  const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
+
+  alebrijes.update(1.0);
+  const defs = alebrijes.getDefinitions();
+  assert.equal(defs.length, 8);
+
+  const targetX = 0;
+  const targetNorth = 78;
+  const targetFloor = 0.9;
+  const triggered = alebrijes.triggerSwoop(targetX, targetNorth, targetFloor);
+  assert.ok(
+    triggered.length >= 1 && triggered.length <= 2,
+    'expected 1-2 nearest alebrijes to swoop',
+  );
+
+  const swoopIdx = defs.findIndex((d) => d.id === triggered[0]);
+  assert.ok(swoopIdx >= 0);
+
+  const stardustVersionBefore = stardustPos.version;
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+
+  // Mid-swoop (t = 3.5 -> u ~ 0.48): creature should dive low near target and emit stardust burst
+  alebrijes.update(3.5);
+  bodies.getMatrixAt(swoopIdx, m);
+  pos.setFromMatrixPosition(m);
+  assert.ok(
+    pos.y < defs[swoopIdx].cy - 5,
+    `expected swoop dive below orbit cy=${defs[swoopIdx].cy}, got y=${pos.y}`,
+  );
+  assert.ok(
+    pos.y >= targetFloor + 5,
+    `expected swoop dive to stay safely above ground, got y=${pos.y}`,
+  );
+  assert.ok(
+    Math.hypot(pos.x - targetX, pos.z - -targetNorth) < 20,
+    `expected swooping alebrije near celebration spot, got (${pos.x}, ${pos.z})`,
+  );
+  assert.ok(
+    stardustPos.version > stardustVersionBefore,
+    'expected stardust burst upload during swoop flare',
+  );
+
+  // After swoop finishes (t = 8.0 -> u > 1): creature returns to its normal elliptical orbit
+  alebrijes.update(8.0);
+  bodies.getMatrixAt(swoopIdx, m);
+  pos.setFromMatrixPosition(m);
+  const s = defs[swoopIdx];
+  const a = 8.0 * s.speed + swoopIdx * 1.13;
+  const expectedX = s.cx + Math.cos(a) * s.rx;
+  const expectedY = s.cy + Math.sin(a * 2.0 + swoopIdx * 1.13) * 3.8;
+  const expectedZ = s.cz + Math.sin(a) * s.rz;
+  assert.ok(Math.abs(pos.x - expectedX) < 1e-4, 'expected return to orbit X after swoop');
+  assert.ok(Math.abs(pos.y - expectedY) < 1e-4, 'expected return to orbit Y after swoop');
+  assert.ok(Math.abs(pos.z - expectedZ) < 1e-4, 'expected return to orbit Z after swoop');
+
+  // setDensity and setScale forward to stardust
+  const reduced = alebrijes.setDensity(0.25);
+  assert.equal(alebrijes.stardust.points.geometry.drawRange.count, reduced);
+  assert.ok(reduced > 0 && reduced < alebrijes.stardust.points.geometry.attributes.position.count);
+  alebrijes.setScale(512);
+  assert.equal(alebrijes.stardust.points.material.uniforms.uScale.value, 512);
+});
+
+test('all 8 alebrijes in shared/district.json have unique IDs, distinct archetypes, and valid named districts via regionAt()', () => {
+  assert.equal(Array.isArray(district.alebrijes), true);
+  assert.equal(district.alebrijes.length, 8);
+  const ids = new Set();
+  const archetypes = new Set();
+
+  for (const al of district.alebrijes) {
+    assert.ok(typeof al.id === 'string' && al.id.length > 0);
+    assert.equal(ids.has(al.id), false, `duplicate alebrije id: ${al.id}`);
+    ids.add(al.id);
+    assert.ok(typeof al.archetype === 'string' && al.archetype.length > 0);
+    archetypes.add(al.archetype);
+    assert.ok(typeof al.wingBeatRate === 'number' && al.wingBeatRate > 0);
+    const resolved = regionAt(al.cx, -al.cz);
+    assert.ok(
+      resolved && typeof resolved[0] === 'string' && resolved[0].length > 0,
+      `alebrije ${al.id} orbit center (${al.cx}, ${-al.cz}) must resolve to a named district`,
+    );
+    assert.equal(
+      resolved[0],
+      al.district,
+      `alebrije ${al.id} district "${al.district}" must match regionAt() "${resolved[0]}"`,
+    );
+  }
+  assert.equal(archetypes.size, 8, 'expected 8 distinct alebrije archetypes');
+});
+
+test('src/world.js initializes alebrijes inside initDistrict() and triggers swoops on alebrije_swoop', () => {
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  assert.ok(
+    worldSrc.includes("if (kind === 'alebrije_swoop')") &&
+      worldSrc.includes('alebrijes?.triggerSwoop(x, north, floor)'),
+    'world.celebrate must invoke alebrijes.triggerSwoop on alebrije_swoop',
+  );
+  assert.ok(
+    worldSrc.includes('alebrijes?.setDensity(graphics.particleDensity)'),
+    'applyParticleDensity must update alebrijes stardust density',
+  );
+  assert.ok(
+    worldSrc.includes('alebrijes?.setScale(pointScale)'),
+    'resize must update alebrijes stardust uScale',
+  );
+  const initMatch = worldSrc.match(/initDistrict\(\)\s*\{[\s\S]*?\n {4}\}/);
+  assert.ok(initMatch, 'expected initDistrict() in src/world.js');
+  assert.ok(
+    initMatch[0].includes('ensureAlebrijes()'),
+    'initDistrict() must initialize alebrijes instead of eager boot',
   );
 });

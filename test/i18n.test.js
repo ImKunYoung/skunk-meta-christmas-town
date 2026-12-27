@@ -3,14 +3,17 @@ import { test } from 'node:test';
 import district from '../shared/district.json' with { type: 'json' };
 import { TROLLEY_SPECS } from '../shared/transit.js';
 import {
+  ALEBRIJE_EN,
   BENCH_LABEL_KO,
   BENCH_NAME_EN,
+  BENCH_NAME_KO,
   CABLECAR_LABELS,
   detectLocale,
   EVENT_EN,
   getLocale,
   hasDistrictKoData,
   loadDistrictKo,
+  localizeAlebrije,
   localizeBench,
   localizeCableCar,
   localizeEvent,
@@ -22,6 +25,7 @@ import {
   localizeTrolley,
   MESSAGES,
   NPC_EN,
+  NPC_KO,
   registerDistrictKoData,
   SPOT_EN,
   SPOT_KO,
@@ -36,27 +40,88 @@ import { matchesEventSearch } from '../src/search.js';
 
 const HANGUL = /[가-힣]/;
 
-test('every NPC in shared/district.json has a complete English overlay with zero Hangul', () => {
-  assert.equal(district.npcs.length, 57);
+test('every NPC in shared/district.json has complete EN/KO overlays with baseline and context lines', () => {
+  assert.equal(district.npcs.length, 69);
+  const expectedContextKeys = ['alebrije', 'discovered', 'district', 'repeat'];
   for (const npc of district.npcs) {
     assert.ok(NPC_EN[npc.id], `Missing NPC_EN overlay for ${npc.id}`);
+    assert.ok(NPC_KO[npc.id], `Missing NPC_KO overlay for ${npc.id}`);
     const en = localizeNpc(npc, 'en');
+    const ko = localizeNpc(npc, 'ko');
+
     assert.ok(en.role.trim().length > 0, `Empty English role for ${npc.id}`);
-    assert.equal(en.lines.length, npc.lines.length, `Line count mismatch for ${npc.id}`);
+    assert.ok(ko.role.trim().length > 0, `Empty Korean role for ${npc.id}`);
+    assert.equal(ko.role, npc.role, `Korean role mismatch for ${npc.id}`);
     assert.ok(!HANGUL.test(en.name), `Hangul leaked in EN name for ${npc.id}: ${en.name}`);
     assert.ok(!HANGUL.test(en.role), `Hangul leaked in EN role for ${npc.id}: ${en.role}`);
-    for (const line of en.lines) {
-      assert.ok(line.trim().length > 0, `Empty English line for ${npc.id}`);
-      assert.ok(!HANGUL.test(line), `Hangul leaked in EN dialogue for ${npc.id}: ${line}`);
+    assert.ok(HANGUL.test(ko.role), `Expected Korean role for ${npc.id}: ${ko.role}`);
+
+    assert.ok(
+      Array.isArray(npc.lines) && npc.lines.length >= 2,
+      `Expected >= 2 base KO lines in shared/district.json for ${npc.id}`,
+    );
+    assert.equal(
+      npc.lines.length,
+      en.lines.length,
+      `Base district.json vs EN line count mismatch for ${npc.id}`,
+    );
+    assert.ok(en.lines.length >= 3, `Expected >= 3 EN baseline lines for ${npc.id}`);
+    assert.equal(en.lines.length, ko.lines.length, `EN/KO line count mismatch for ${npc.id}`);
+    const enSeen = new Set();
+    const koSeen = new Set();
+    for (let i = 0; i < en.lines.length; i++) {
+      assert.ok(en.lines[i].trim().length > 0, `Empty EN line[${i}] for ${npc.id}`);
+      assert.ok(
+        !HANGUL.test(en.lines[i]),
+        `Hangul leaked in EN dialogue for ${npc.id}: ${en.lines[i]}`,
+      );
+      assert.ok(ko.lines[i].trim().length > 0, `Empty KO line[${i}] for ${npc.id}`);
+      assert.ok(HANGUL.test(ko.lines[i]), `Expected Korean dialogue for ${npc.id}: ${ko.lines[i]}`);
+      enSeen.add(en.lines[i]);
+      koSeen.add(ko.lines[i]);
     }
-    const ko = localizeNpc(npc, 'ko');
-    assert.equal(ko.role, npc.role);
-    assert.deepEqual(ko.lines, npc.lines);
+
+    assert.ok(en.context && typeof en.context === 'object', `Missing EN context for ${npc.id}`);
+    assert.ok(ko.context && typeof ko.context === 'object', `Missing KO context for ${npc.id}`);
+    assert.deepEqual(
+      Object.keys(en.context).sort(),
+      expectedContextKeys,
+      `Unexpected EN context keys for ${npc.id}`,
+    );
+    assert.deepEqual(
+      Object.keys(ko.context).sort(),
+      expectedContextKeys,
+      `Unexpected KO context keys for ${npc.id}`,
+    );
+    for (const key of expectedContextKeys) {
+      assert.ok(en.context[key].trim().length > 0, `Empty EN context.${key} for ${npc.id}`);
+      assert.ok(
+        !HANGUL.test(en.context[key]),
+        `Hangul leaked in EN context.${key} for ${npc.id}: ${en.context[key]}`,
+      );
+      assert.ok(ko.context[key].trim().length > 0, `Empty KO context.${key} for ${npc.id}`);
+      assert.ok(
+        HANGUL.test(ko.context[key]),
+        `Expected Korean context.${key} for ${npc.id}: ${ko.context[key]}`,
+      );
+      enSeen.add(en.context[key]);
+      koSeen.add(ko.context[key]);
+    }
+    assert.equal(
+      enSeen.size,
+      en.lines.length + expectedContextKeys.length,
+      `Duplicate EN dialogue lines for ${npc.id}`,
+    );
+    assert.equal(
+      koSeen.size,
+      ko.lines.length + expectedContextKeys.length,
+      `Duplicate KO dialogue lines for ${npc.id}`,
+    );
   }
 });
 
 test('every street event in shared/district.json has complete EN and clean KO localization', () => {
-  assert.equal(district.events.length, 71);
+  assert.equal(district.events.length, 88);
   for (const ev of district.events) {
     assert.ok(EVENT_EN[ev.id], `Missing EVENT_EN overlay for ${ev.id}`);
     const en = localizeEvent(ev, 'en');
@@ -78,8 +143,24 @@ test('every street event in shared/district.json has complete EN and clean KO lo
   }
 });
 
+test('every alebrije in shared/district.json has complete EN and KO name and lore', () => {
+  assert.equal(district.alebrijes.length, 8);
+  for (const al of district.alebrijes) {
+    assert.ok(ALEBRIJE_EN[al.id], `Missing ALEBRIJE_EN overlay for ${al.id}`);
+    const en = localizeAlebrije(al, 'en');
+    assert.ok(en.name.trim().length > 0, `Empty EN name for ${al.id}`);
+    assert.ok(en.lore.trim().length > 0, `Empty EN lore for ${al.id}`);
+    assert.ok(!HANGUL.test(en.name), `Hangul leaked in EN alebrije name for ${al.id}: ${en.name}`);
+    assert.ok(!HANGUL.test(en.lore), `Hangul leaked in EN alebrije lore for ${al.id}: ${en.lore}`);
+
+    const ko = localizeAlebrije(al, 'ko');
+    assert.ok(HANGUL.test(ko.name), `Expected Korean alebrije name for ${al.id}, got: ${ko.name}`);
+    assert.ok(HANGUL.test(ko.lore), `Expected Korean alebrije lore for ${al.id}, got: ${ko.lore}`);
+  }
+});
+
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 27);
+  assert.equal(district.spots.length, 43);
   for (const spot of district.spots) {
     assert.ok(SPOT_EN[spot.id], `Missing SPOT_EN overlay for ${spot.id}`);
     assert.ok(SPOT_KO[spot.id], `Missing SPOT_KO overlay for ${spot.id}`);
@@ -101,8 +182,9 @@ test('every interactive spot in shared/district.json has complete EN and KO over
   }
 });
 
-test('every Korean-named bench has an EN overlay and every bench label has a KO translation', () => {
-  assert.equal(district.benches.length, 176);
+test('every bench has complete EN and KO localization with zero untranslated names', () => {
+  assert.equal(district.benches.length, 184);
+  assert.ok(Object.keys(BENCH_NAME_KO).length > 0, 'Expected custom BENCH_NAME_KO entries');
   const koBenches = district.benches.filter((b) => HANGUL.test(b.name));
   assert.equal(koBenches.length, 36);
   for (const bench of koBenches) {
@@ -122,10 +204,32 @@ test('every Korean-named bench has an EN overlay and every bench label has a KO 
     );
     const ko = localizeBench(bench, 'ko');
     assert.ok(HANGUL.test(ko.label), `Expected Korean bench label for ${bench.id}: ${ko.label}`);
+    assert.ok(HANGUL.test(ko.name), `Expected Korean bench name for ${bench.id}, got: ${ko.name}`);
     assert.ok(
       !ko.name.includes(' · '),
       `Mixed concatenation remained in KO bench name for ${bench.id}: ${ko.name}`,
     );
+  }
+
+  // Parametric rules scale automatically for mapped region benches, cafe seats, and numbered bistros.
+  for (const [bench, expectedKo] of [
+    [
+      { id: 'synthetic-region-bench', name: 'Lantern Quarter Bench', label: 'Sit & Rest' },
+      '랜턴 지구 벤치',
+    ],
+    [
+      { id: 'synthetic-cafe-seat', name: 'Café Marigold Window Bistro', label: 'Sit & Rest' },
+      '카페 마리골드 창가 비스트로',
+    ],
+    [
+      { id: 'synthetic-bistro', name: 'Café Plaza Bistro 4', label: 'Sit & Sip Café de Olla' },
+      '추억 광장 카페 비스트로 4',
+    ],
+  ]) {
+    const ko = localizeBench(bench, 'ko');
+    assert.equal(ko.name, expectedKo);
+    assert.ok(HANGUL.test(ko.name));
+    assert.ok(!ko.name.includes(' · '));
   }
 });
 
@@ -164,6 +268,10 @@ test('transit vehicles, stations, cable car lines, and all walk/quad regions loc
     ...district.walks.map((w) => w[0]),
     ...(district.quads ?? []).map((q) => q[0]),
   ]);
+  const intentionalSpanishKoCaptions = new Map([
+    ['Marigold Bridge', 'Puente de Flores'],
+    ['Plaza of Memories', 'Plaza de los Recuerdos'],
+  ]);
   for (const area of regions) {
     const en = localizeRegion(area, 'en');
     assert.ok(
@@ -174,6 +282,42 @@ test('transit vehicles, stations, cable car lines, and all walk/quad regions loc
       !HANGUL.test(en.caption),
       `Hangul leaked in EN region caption for ${area}: ${en.caption}`,
     );
+
+    const ko = localizeRegion(area, 'ko');
+    assert.ok(ko.location.trim().length > 0, `Empty KO region location for ${area}`);
+    assert.ok(ko.caption.trim().length > 0, `Empty KO region caption for ${area}`);
+    assert.ok(
+      HANGUL.test(ko.location),
+      `Expected Hangul in KO region location for ${area}, got: ${ko.location}`,
+    );
+    const expectedSpanishCaption = intentionalSpanishKoCaptions.get(area);
+    if (expectedSpanishCaption) {
+      assert.equal(ko.caption, expectedSpanishCaption);
+    } else {
+      assert.ok(
+        HANGUL.test(ko.caption),
+        `Expected Hangul in KO region caption for ${area}, got: ${ko.caption}`,
+      );
+    }
+  }
+
+  // Pattern-based fallbacks scale automatically for generated terrace and Casa region names.
+  for (const [area, expectedKo, expectedEn] of [
+    ['West Hills · Terrace 9', '서쪽 언덕 · 테라스 9', 'West Hills · Terrace 9'],
+    ['East Hills · Terrace 12', '동쪽 언덕 · 테라스 12', 'East Hills · Terrace 12'],
+    ['West Terrace 7 Casa', '서쪽 테라스 7 카사', 'West Terrace 7 Casa'],
+    ['East Terrace 10 Casa', '동쪽 테라스 10 카사', 'East Terrace 10 Casa'],
+    ['Lantern Quarter Casa', '랜턴 지구 카사', 'Lantern Quarter Casa'],
+    ['Plaza of Memories Casa', '추억 광장 카사', 'Plaza of Memories Casa'],
+  ]) {
+    const ko = localizeRegion(area, 'ko');
+    assert.deepEqual(ko, { location: expectedKo, caption: expectedKo });
+    assert.ok(HANGUL.test(ko.location));
+    assert.ok(HANGUL.test(ko.caption));
+    const en = localizeRegion(area, 'en');
+    assert.deepEqual(en, { location: expectedEn, caption: expectedEn });
+    assert.ok(!HANGUL.test(en.location));
+    assert.ok(!HANGUL.test(en.caption));
   }
 });
 
@@ -325,8 +469,14 @@ test('3D presentation slides use live district.json counts and contain zero Hang
   assert.ok(!worldSrc.includes('108개 휴식'), 'Stale hardcoded 108 bench count must be removed');
   assert.ok(!worldSrc.includes('5개 테마 카페'), 'Stale hardcoded 5 cafe count must be removed');
   assert.ok(worldSrc.includes('npcDefs.length'), 'NPC count must be derived dynamically');
-  assert.ok(worldSrc.includes('eventDefs.length'), 'Event count must be derived dynamically');
-  assert.ok(worldSrc.includes('benchDefs.length'), 'Bench count must be derived dynamically');
+  assert.ok(
+    worldSrc.includes('eventCount'),
+    'Event count must be derived dynamically via eventCount',
+  );
+  assert.ok(
+    worldSrc.includes('benchCount'),
+    'Bench count must be derived dynamically via benchCount',
+  );
   assert.ok(
     worldSrc.includes('doorwayCount'),
     'Entrance count must be derived dynamically via doorwayCount',
@@ -362,19 +512,14 @@ test('detectLocale prefers stored locale, auto-detects ko browser locale without
 
 test('every data-i18n* key in index.html exists in EN and KO catalogs and target HUD controls are bound', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [
-    { DISTRICT_MAP_MODAL_HTML },
-    { CONTROLS_HELP_MODAL_HTML },
-    { HUD_SHELL_HTML, PHOTO_SHELL_HTML },
-  ] = await Promise.all([
+  const { readAllHudMarkup } = await import('./helpers/hud-markup.js');
+  const [{ DISTRICT_MAP_MODAL_HTML }, { CONTROLS_HELP_MODAL_HTML }] = await Promise.all([
     import('../src/district-map-modal.js'),
     import('../src/controls-help-modal.js'),
-    import('../src/hud-shell.js'),
   ]);
   const html = [
     await readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    HUD_SHELL_HTML,
-    PHOTO_SHELL_HTML,
+    readAllHudMarkup(),
     DISTRICT_MAP_MODAL_HTML,
     CONTROLS_HELP_MODAL_HTML,
   ].join('\n');
@@ -409,16 +554,16 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       re: /<span[^>]*id="settings-camera-label"[^>]*data-i18n="hud\.cameraThirdPerson"/,
     },
     {
-      name: '#audio-label',
-      re: /<span[^>]*id="audio-label"[^>]*data-i18n="hud\.music"/,
-    },
-    {
       name: '#settings-audio-label',
       re: /<span[^>]*id="settings-audio-label"[^>]*data-i18n="hud\.music"/,
     },
     {
-      name: '#settings-room-label',
-      re: /<span[^>]*id="settings-room-label"[^>]*data-i18n="room\.switchSummary"/,
+      name: 'hud.settingsSectionWorkspace',
+      re: /<div[^>]*class="settings-section-title"[^>]*data-i18n="hud\.settingsSectionWorkspace"/,
+    },
+    {
+      name: 'hud.settingsSectionHelpRecovery',
+      re: /<div[^>]*class="settings-section-title"[^>]*data-i18n="hud\.settingsSectionHelpRecovery"/,
     },
     {
       name: '#voice-label',
@@ -461,11 +606,6 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       re: /<span[^>]*id="photo-view-label"[^>]*data-i18n="photo\.thirdPerson"/,
     },
     { name: '#nav-pad-label', re: /<span[^>]*id="nav-pad-label"[^>]*data-i18n="hud\.navPad"/ },
-    {
-      name: '#invite-copy',
-      re: /<button[^>]*id="invite-copy"[^>]*data-i18n-aria-label="hud\.copyInviteAria"/,
-    },
-    { name: '#invite-label', re: /<span[^>]*id="invite-label"[^>]*data-i18n="hud\.copyInvite"/ },
     { name: '#emote-bar', re: /<div[^>]*id="emote-bar"[^>]*data-i18n-aria-label="emote\.barAria"/ },
     {
       name: '.emote-btn[wave]',
@@ -575,11 +715,10 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
   }
 
   const { readFile } = await import('node:fs/promises');
-  const { HUD_SHELL_HTML, PHOTO_SHELL_HTML } = await import('../src/hud-shell.js');
+  const { readAllHudMarkup } = await import('./helpers/hud-markup.js');
   const html = [
     await readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    HUD_SHELL_HTML,
-    PHOTO_SHELL_HTML,
+    readAllHudMarkup(),
   ].join('\n');
   assert.match(
     html,
@@ -630,9 +769,7 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
     );
   }
   const toggleIdsWithoutAriaLabelOverride = [
-    'audio-toggle',
     'settings-audio-toggle',
-    'settings-room-toggle',
     'voice-toggle',
     'mic-toggle',
     'shortcuts-toggle',
@@ -682,12 +819,12 @@ function extractVisibleControlText(attrs, innerHtml, messages) {
 
 test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name across EN and KO', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [indexHtml, { HUD_SHELL_HTML, PHOTO_SHELL_HTML }, mainSrc] = await Promise.all([
+  const { readAllHudMarkup } = await import('./helpers/hud-markup.js');
+  const [indexHtml, mainSrc] = await Promise.all([
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    import('../src/hud-shell.js'),
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   ]);
-  const html = [indexHtml, HUD_SHELL_HTML, PHOTO_SHELL_HTML].join('\n');
+  const html = [indexHtml, readAllHudMarkup()].join('\n');
 
   // 1. Verify #settings-quiet-toggle is always-visible in Settings -> General and uses G211 (no aria-label override).
   const settingsQuietMatch = html.match(/<button\b[^>]*\bid="settings-quiet-toggle"[^>]*>/);
@@ -801,6 +938,36 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
       params: { name: 'Mateo' },
       requireStart: true,
     },
+    {
+      name: 'deferred-loader retry toast (photo)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'photo.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (map)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'map.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (help)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'help.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (wayfinding)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'wayfinding.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (room)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'room.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (voice)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'voice.retryLoadAria',
+    },
   ];
 
   for (const locale of ['en', 'ko']) {
@@ -830,7 +997,6 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
         `${messages['hud.language']} EN / KO`,
         messages['hud.languageToggleAria'],
       ],
-      ['#invite-copy', messages['hud.copyInvite'], messages['hud.copyInviteAria']],
       ['#photo-shutter', messages['photo.shutter'], messages['photo.shutterAria']],
       ['#photo-exit', messages['photo.exit'], messages['photo.exitAria']],
     ];
@@ -1273,11 +1439,11 @@ test('compacted spots, NPCs, and events localize cleanly in EN before loadDistri
     assert.equal(attempts, 2);
     assert.equal(cached, koPayload);
 
-    // After loadDistrictKo(): every stripped NPC and event matches full Korean copy.
+    // After loadDistrictKo(): every stripped NPC prefers loaded NPC_KO overlay and every event matches full Korean copy.
     for (let i = 0; i < strippedNpcs.length; i++) {
       const ko = localizeNpc(strippedNpcs[i], 'ko');
-      assert.equal(ko.role, district.npcs[i].role);
-      assert.deepEqual(ko.lines, district.npcs[i].lines);
+      assert.equal(ko.role, NPC_KO[strippedNpcs[i].id].role);
+      assert.deepEqual(ko.lines, NPC_KO[strippedNpcs[i].id].lines);
     }
     for (let i = 0; i < strippedEvents.length; i++) {
       const ko = localizeEvent(strippedEvents[i], 'ko');
@@ -1479,8 +1645,9 @@ function extractTopLevelElements(fragment) {
 
 test('every top-level data-i18n* container in index.html and hud-shell.js is passed to applyStaticLocale() in src/main.js', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [{ HUD_SHELL_HTML, PHOTO_SHELL_HTML }, indexHtml, mainSrc] = await Promise.all([
+  const [{ HUD_SHELL_HTML }, { PHOTO_SHELL_HTML }, indexHtml, mainSrc] = await Promise.all([
     import('../src/hud-shell.js'),
+    import('../src/hud-photo-shell.js'),
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   ]);
@@ -1516,6 +1683,10 @@ test('every top-level data-i18n* container in index.html and hud-shell.js is pas
   const hudAppliedVars = new Set(
     [...hudBranchMatch[1].matchAll(/applyStaticLocale\((\w+)\)/g)].map((m) => m[1]),
   );
+  const hudBranchAppliesPhotoBar =
+    /const photoBarEl = get\('photo-bar'\);\s*if \(photoBarEl\) applyStaticLocale\(photoBarEl\);/.test(
+      hudBranchMatch[1],
+    );
 
   const startupContainers = extractTopLevelElements(mainMatch[1]).filter((el) =>
     i18nAttrRe.test(el.html),
@@ -1547,6 +1718,14 @@ test('every top-level data-i18n* container in index.html and hud-shell.js is pas
     'Expected #hud and #photo-bar as top-level data-i18n* containers in src/hud-shell.js',
   );
   for (const container of hudContainers) {
+    if (container.id === 'photo-bar') {
+      assert.equal(
+        hudBranchAppliesPhotoBar,
+        true,
+        "Post-entry #photo-bar must be passed to applyStaticLocale(get('photo-bar')) in the HUD branch of applyLocale()",
+      );
+      continue;
+    }
     const varName = idToVar.get(container.id);
     assert.ok(
       varName,
@@ -1566,7 +1745,7 @@ test('every top-level data-i18n* container in index.html and hud-shell.js is pas
 
 test('#photo-bar static labels, titles, and ARIA attributes update cleanly when switching between en and ko', async () => {
   const [{ PHOTO_SHELL_HTML }, { MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }] = await Promise.all([
-    import('../src/hud-shell.js'),
+    import('../src/hud-photo-shell.js'),
     import('../src/i18n-en-hud.js'),
     import('../src/i18n-ko-hud.js'),
   ]);
@@ -1833,5 +2012,59 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
     assert.ok(MESSAGES_KO_HUD[key], `Missing KO HUD key ${key}`);
     assert.ok(!HANGUL.test(MESSAGES_EN_HUD[key]), `Hangul leaked in EN HUD key ${key}`);
     assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO HUD key ${key}`);
+  }
+});
+
+test('spotlight stage zone HUD keys have complete EN/KO parity and matching placeholders', () => {
+  const spotlightKeys = [
+    'voice.rangeHintSpotlight',
+    'voice.spotlightZoneBadge',
+    'voice.spotlightZoneEntered',
+    'voice.spotlightZoneLeft',
+    'voice.spotlightZoneLeftGeneric',
+    'voice.micOnSpotlightCount',
+    'voice.pttStandbySpotlightCount',
+    'voice.pttStandbyTouchSpotlightCount',
+    'roster.spotlightBadge',
+    'roster.spotlightAria',
+    'activeSpeakers.spotlightTag',
+    'activeSpeakers.locateSpotlightAria',
+  ];
+  const extractPlaceholders = (str) =>
+    [...str.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+
+  for (const key of spotlightKeys) {
+    assert.ok(MESSAGES.en[key], `Missing EN spotlight key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO spotlight key: ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in EN spotlight key: ${key}`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in KO spotlight key: ${key}`);
+    assert.deepEqual(
+      extractPlaceholders(MESSAGES.en[key]),
+      extractPlaceholders(MESSAGES.ko[key]),
+      `Placeholder mismatch between EN and KO for ${key}`,
+    );
+  }
+});
+
+test('presence alert HUD keys have complete EN/KO parity and matching placeholders', () => {
+  const presenceAlertKeys = [
+    'presence.joinedSingle',
+    'presence.joinedBatch',
+    'presence.leftSingle',
+    'presence.leftBatch',
+  ];
+  const extractPlaceholders = (str) =>
+    [...str.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+
+  for (const key of presenceAlertKeys) {
+    assert.ok(MESSAGES.en[key], `Missing EN presence alert key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO presence alert key: ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in EN presence alert key: ${key}`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in KO presence alert key: ${key}`);
+    assert.deepEqual(
+      extractPlaceholders(MESSAGES.en[key]),
+      extractPlaceholders(MESSAGES.ko[key]),
+      `Placeholder mismatch between EN and KO for ${key}`,
+    );
   }
 });

@@ -96,6 +96,7 @@ export function createDeferredLoader(load, options = {}) {
 
   loader.peek = () => singleFlight.peek();
   loader.isLoaded = () => loaded;
+  loader.isPending = () => Boolean(singleFlight.peek());
   loader.markBusy = (extraTriggers) => {
     if (singleFlight.peek()) {
       markBusy(extraTriggers);
@@ -112,11 +113,15 @@ export function showDeferredLoadError({
   retryLabel,
   retryAriaLabel = null,
   onRetry,
+  scope = 'room',
+  key = null,
 }) {
   if (typeof showToast !== 'function') return false;
   return showToast(title, detail, {
     actionLabel: retryLabel,
     actionAriaLabel: retryAriaLabel ?? retryLabel,
     onAction: onRetry,
+    scope,
+    key: key ?? (title ? `deferred-load:${title}` : null),
   });
 }

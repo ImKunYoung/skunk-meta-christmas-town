@@ -8,6 +8,13 @@ const frameQueue = [];
 let frameQueueLength = 0;
 let batchDepth = 0;
 
+function notifyHide(label, cb) {
+  if (typeof cb !== 'function' || !label) return;
+  const active = (label.ownerDocument ?? (typeof document !== 'undefined' ? document : null))
+    ?.activeElement;
+  if (active && (active === label || label.contains?.(active))) cb(label);
+}
+
 export function invalidateNameplateSize(label) {
   cachedSizes.delete(label);
 }
@@ -36,7 +43,7 @@ function applyNameplateTransform(label, projX, projY, frameW, frameH, margin, wi
   }
 }
 
-function enqueueNameplate(label, onScreen, projX, projY, frameW, frameH, margin) {
+function enqueueNameplate(label, onScreen, projX, projY, frameW, frameH, margin, onFocusFallback) {
   let entry = frameQueue[frameQueueLength];
   if (!entry) {
     entry = {
@@ -49,6 +56,7 @@ function enqueueNameplate(label, onScreen, projX, projY, frameW, frameH, margin)
       margin: EDGE_MARGIN,
       width: 0,
       height: 0,
+      onFocusFallback: null,
     };
     frameQueue[frameQueueLength] = entry;
   }
@@ -59,6 +67,7 @@ function enqueueNameplate(label, onScreen, projX, projY, frameW, frameH, margin)
   entry.frameW = frameW;
   entry.frameH = frameH;
   entry.margin = margin;
+  entry.onFocusFallback = onFocusFallback;
   frameQueueLength += 1;
 }
 
@@ -78,7 +87,10 @@ export function flushNameplateFrame() {
   for (let i = 0; i < count; i++) {
     const entry = frameQueue[i];
     const hidden = !entry.onScreen;
-    if (entry.label.hidden !== hidden) entry.label.hidden = hidden;
+    if (entry.label.hidden !== hidden) {
+      if (hidden) notifyHide(entry.label, entry.onFocusFallback);
+      entry.label.hidden = hidden;
+    }
   }
 
   // Phase 2: read offsetWidth and offsetHeight for uncached visible labels in one contiguous pass
@@ -119,20 +131,31 @@ export function flushNameplateFrame() {
       );
     }
     entry.label = null;
+    entry.onFocusFallback = null;
   }
 
   frameQueueLength = 0;
 }
 
-export function hideNameplate(label) {
+export function hideNameplate(label, onFocusFallback = null) {
   if (batchDepth > 0) {
-    enqueueNameplate(label, false, 0, 0, 0, 0, EDGE_MARGIN);
+    enqueueNameplate(label, false, 0, 0, 0, 0, EDGE_MARGIN, onFocusFallback);
     return;
   }
-  if (!label.hidden) label.hidden = true;
+  if (!label.hidden) {
+    notifyHide(label, onFocusFallback);
+    label.hidden = true;
+  }
 }
 
-export function positionNameplate(label, projected, frameW, frameH, margin = EDGE_MARGIN) {
+export function positionNameplate(
+  label,
+  projected,
+  frameW,
+  frameH,
+  margin = EDGE_MARGIN,
+  onFocusFallback = null,
+) {
   const onScreen =
     projected.z >= -1 &&
     projected.z <= 1 &&
@@ -140,12 +163,24 @@ export function positionNameplate(label, projected, frameW, frameH, margin = EDG
     Math.abs(projected.y) <= 1;
 
   if (batchDepth > 0) {
-    enqueueNameplate(label, onScreen, projected.x, projected.y, frameW, frameH, margin);
+    enqueueNameplate(
+      label,
+      onScreen,
+      projected.x,
+      projected.y,
+      frameW,
+      frameH,
+      margin,
+      onFocusFallback,
+    );
     return onScreen;
   }
 
   const hidden = !onScreen;
-  if (label.hidden !== hidden) label.hidden = hidden;
+  if (label.hidden !== hidden) {
+    if (hidden) notifyHide(label, onFocusFallback);
+    label.hidden = hidden;
+  }
   if (!onScreen) return false;
 
   let width;

@@ -7,11 +7,30 @@ import {
   VOICE_RATE,
   VOICE_SAMPLES,
 } from '../shared/voice.js';
+import { safeDisconnect } from './audio-node.js';
 import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 import { t } from './i18n-core.js';
 import captureUrl from './voice-capture.js?worker&url';
+import playbackUrl from './voice-playback.js?worker&url';
 
 const decoder = new TextDecoder();
+const MAX_PEER_ID_CACHE_ENTRIES = 256;
+
+function hashPeerIdBytes(bytes) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < VOICE_ID_BYTES; i++) {
+    hash ^= bytes[i];
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function peerIdBytesMatch(frame, cached) {
+  for (let i = 0; i < VOICE_ID_BYTES; i++) {
+    if (frame[i] !== cached[i]) return false;
+  }
+  return true;
+}
 const FRAME_SECONDS = VOICE_SAMPLES / VOICE_RATE;
 const START_DELAY = 0.06;
 const MAX_QUEUE = 0.12;
@@ -31,15 +50,6 @@ const BACKPRESSURE_RECOVERY_MS = 3_000;
 
 function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
-}
-
-function safeDisconnect(node) {
-  if (!node || typeof node.disconnect !== 'function') return;
-  try {
-    node.disconnect();
-  } catch {
-    // Ignore already-disconnected errors in strict or mocked AudioContexts.
-  }
 }
 
 function resolveCaptureErrorKey(error, isFallback) {
@@ -111,50 +121,31 @@ function applyPannerCoords(entry, peer, listenerPose) {
   const peerNorth = hasCoords ? peer.north : listenerPose.north;
   const peerFloor = hasCoords ? peer.floor : listenerPose.floor;
 
-  if (entry.kind === 'hrtf') {
-    const px = peerX;
-    const py = peerFloor;
-    const pz = -peerNorth;
-    if (entry.node.positionX && entry.node.positionY && entry.node.positionZ) {
-      if (!entry.synced) {
-        entry.node.positionX.value = px;
-        entry.node.positionY.value = py;
-        entry.node.positionZ.value = pz;
-        entry.x = px;
-        entry.y = py;
-        entry.z = pz;
-        entry.synced = true;
-      } else {
-        if (px !== entry.x) {
-          entry.node.positionX.value = px;
-          entry.x = px;
-        }
-        if (py !== entry.y) {
-          entry.node.positionY.value = py;
-          entry.y = py;
-        }
-        if (pz !== entry.z) {
-          entry.node.positionZ.value = pz;
-          entry.z = pz;
-        }
-      }
-    }
-    return;
-  }
-  if (entry.kind === 'stereo' && entry.node.pan) {
-    const dx = peerX - listenerPose.x;
-    const dn = peerNorth - listenerPose.north;
-    const horiz = Math.hypot(dx, dn);
-    let pan = 0;
-    if (horiz > 1e-4) {
-      const rightX = Math.cos(listenerPose.yaw);
-      const rightN = -Math.sin(listenerPose.yaw);
-      pan = Math.max(-1, Math.min(1, (dx * rightX + dn * rightN) / horiz));
-    }
-    if (!entry.synced || pan !== entry.pan) {
-      entry.node.pan.value = pan;
-      entry.pan = pan;
+  const px = peerX;
+  const py = peerFloor;
+  const pz = -peerNorth;
+  if (entry.node.positionX && entry.node.positionY && entry.node.positionZ) {
+    if (!entry.synced) {
+      entry.node.positionX.value = px;
+      entry.node.positionY.value = py;
+      entry.node.positionZ.value = pz;
+      entry.x = px;
+      entry.y = py;
+      entry.z = pz;
       entry.synced = true;
+    } else {
+      if (px !== entry.x) {
+        entry.node.positionX.value = px;
+        entry.x = px;
+      }
+      if (py !== entry.y) {
+        entry.node.positionY.value = py;
+        entry.y = py;
+      }
+      if (pz !== entry.z) {
+        entry.node.positionZ.value = pz;
+        entry.z = pz;
+      }
     }
   }
 }
@@ -219,6 +210,72 @@ export function createVoice(
   const blockedPeers = new Set();
   const peerGains = new Map();
   const peerGainNodes = new Map();
+  const peerPlaybackNodes = new Map();
+  const peerIdCache = new Map();
+  const peerIdHashById = new Map();
+  let playbackWorkletReady = false;
+  let playbackWorkletFailed = false;
+
+  if (context?.audioWorklet && typeof AudioWorkletNode === 'function') {
+    try {
+      Promise.resolve(context.audioWorklet.addModule(playbackUrl))
+        .then(() => {
+          if (!closed) playbackWorkletReady = true;
+        })
+        .catch(() => {
+          playbackWorkletFailed = true;
+        });
+    } catch {
+      playbackWorkletFailed = true;
+    }
+  }
+
+  function resolvePeerId(headerBytes) {
+    const hash = hashPeerIdBytes(headerBytes);
+    let entry = peerIdCache.get(hash);
+    while (entry) {
+      if (peerIdBytesMatch(headerBytes, entry.bytes)) return entry.id;
+      entry = entry.next;
+    }
+    if (peerIdHashById.size >= MAX_PEER_ID_CACHE_ENTRIES) {
+      peerIdCache.clear();
+      peerIdHashById.clear();
+    }
+    const bytes = new Uint8Array(VOICE_ID_BYTES);
+    bytes.set(headerBytes);
+    const id = decoder.decode(bytes);
+    const nextEntry = { id, bytes, next: peerIdCache.get(hash) ?? null };
+    peerIdCache.set(hash, nextEntry);
+    peerIdHashById.set(id, hash);
+    return id;
+  }
+
+  function removePeerIdCacheEntry(id) {
+    const hash = peerIdHashById.get(id);
+    if (hash === undefined) return;
+    peerIdHashById.delete(id);
+    let prev = null;
+    let entry = peerIdCache.get(hash) ?? null;
+    while (entry) {
+      if (entry.id === id) {
+        if (prev) {
+          prev.next = entry.next;
+        } else if (entry.next) {
+          peerIdCache.set(hash, entry.next);
+        } else {
+          peerIdCache.delete(hash);
+        }
+        return;
+      }
+      prev = entry;
+      entry = entry.next;
+    }
+  }
+
+  function clearPeerIdCache() {
+    peerIdCache.clear();
+    peerIdHashById.clear();
+  }
 
   if (typeof navigator !== 'undefined' && typeof navigator.permissions?.query === 'function') {
     try {
@@ -363,7 +420,46 @@ export function createVoice(
     voiceGain.connect(context.destination);
   }
 
+  function removePeerPlaybackNode(id) {
+    const node = peerPlaybackNodes.get(id);
+    if (!node) return;
+    try {
+      node.port?.postMessage?.(null);
+    } catch {
+      // Ignore errors if the worklet port is already closed.
+    }
+    try {
+      node.port?.close?.();
+    } catch {
+      // Ignore errors if the worklet port is already closed.
+    }
+    safeDisconnect(node);
+    peerPlaybackNodes.delete(id);
+  }
+
+  function getOrCreatePeerPlaybackNode(id, destination) {
+    if (!context || !playbackWorkletReady || playbackWorkletFailed || closed) return null;
+    if (typeof AudioWorkletNode !== 'function') return null;
+    let node = peerPlaybackNodes.get(id);
+    if (!node) {
+      try {
+        node = new AudioWorkletNode(context, 'voice-playback', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+        });
+      } catch {
+        playbackWorkletFailed = true;
+        return null;
+      }
+      node.connect(destination ?? voiceGain ?? context.destination);
+      peerPlaybackNodes.set(id, node);
+    }
+    return node;
+  }
+
   function removePeerPanner(id) {
+    removePeerPlaybackNode(id);
     const entry = peerPanners.get(id);
     if (entry) {
       safeDisconnect(entry.node);
@@ -379,6 +475,9 @@ export function createVoice(
       removePeerPanner(id);
     }
     peerPanners.clear();
+    for (const id of peerPlaybackNodes.keys()) {
+      removePeerPlaybackNode(id);
+    }
     for (const id of peerGainNodes.keys()) {
       removePeerGainNode(id);
     }
@@ -399,14 +498,7 @@ export function createVoice(
       node.panningModel = 'HRTF';
       node.rolloffFactor = 0;
       node.connect(dest);
-      const entry = { kind: 'hrtf', node, synced: false, x: 0, y: 0, z: 0 };
-      peerPanners.set(id, entry);
-      return entry;
-    }
-    if (typeof context.createStereoPanner === 'function') {
-      const node = context.createStereoPanner();
-      node.connect(dest);
-      const entry = { kind: 'stereo', node, synced: false, pan: 0 };
+      const entry = { node, synced: false, x: 0, y: 0, z: 0 };
       peerPanners.set(id, entry);
       return entry;
     }
@@ -439,7 +531,7 @@ export function createVoice(
     if (hasPeersArg) {
       lastPeers = peers;
     }
-    if (peerPanners.size === 0) return;
+    if (peerPanners.size === 0 && peerPlaybackNodes.size === 0) return;
 
     const now = context.currentTime;
     for (const [id, entry] of peerPanners) {
@@ -456,6 +548,21 @@ export function createVoice(
       }
       const peer = lookupPeer(lastPeers, id);
       applyPannerCoords(entry, peer, listenerPose);
+    }
+    if (peerPlaybackNodes.size > 0) {
+      for (const id of peerPlaybackNodes.keys()) {
+        if (peerPanners.has(id)) continue;
+        if (hasPeersArg && !hasPeer(peers, id)) {
+          removePeerPanner(id);
+          scheduled.delete(id);
+          continue;
+        }
+        const endTime = scheduled.get(id);
+        if (endTime === undefined || now >= endTime + IDLE_PANNER_GRACE_SECONDS) {
+          removePeerPanner(id);
+          scheduled.delete(id);
+        }
+      }
     }
   }
 
@@ -677,7 +784,7 @@ export function createVoice(
     if (attempt?.stream) stopTracks(attempt.stream);
   }
 
-  function stop(message = '', messageKey = null) {
+  function stop(message = '', messageKey = null, { notifyServer = true } = {}) {
     const attempt = capture;
     capture = undefined;
     pttActive = false;
@@ -686,7 +793,17 @@ export function createVoice(
     resetMutedSpeech();
     resetBackpressure({ notify: true });
     teardownCaptureAttempt(attempt);
-    if (wasTransmitting) sendMic(false);
+    if (wasTransmitting && notifyServer) sendMic(false);
+    showMic('off', message, messageKey);
+  }
+
+  function stopMic(message = '', messageKey = null, options = {}) {
+    if (capture) {
+      stop(message, messageKey, options);
+      return;
+    }
+    pttActive = false;
+    transmitting = false;
     showMic('off', message, messageKey);
   }
 
@@ -943,7 +1060,7 @@ export function createVoice(
             emitInputLevel(data.level);
           }
           const frame = data?.frame;
-          if (frame && connection?.readyState === WebSocket.OPEN) {
+          if (frame && data?.speaking === true && connection?.readyState === WebSocket.OPEN) {
             if (connection.bufferedAmount < VOICE_BACKLOG) {
               connection.send(frame);
               checkBackpressureRecovery();
@@ -977,6 +1094,7 @@ export function createVoice(
     resetBackpressure({ notify: false });
     scheduled.clear();
     clearPeerPanners();
+    clearPeerIdCache();
     if (wasCapturing) stop(message, messageKey);
   }
 
@@ -985,6 +1103,7 @@ export function createVoice(
     resetBackpressure({ notify: false });
     scheduled.clear();
     clearPeerPanners();
+    clearPeerIdCache();
   }
 
   async function toggle() {
@@ -1069,19 +1188,40 @@ export function createVoice(
 
   function receive(data) {
     if (quietMode) return;
-    if (data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
+    if (!data || data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
     if (context?.state !== 'running') {
       if (context && !muted) setBlocked(true);
       return;
     }
     if (blocked) setBlocked(false);
-    const frame = new Uint8Array(data);
-    const id = decoder.decode(frame.subarray(0, VOICE_ID_BYTES));
+    const header = new Uint8Array(data, 0, VOICE_ID_BYTES);
+    const id = resolvePeerId(header);
     if (mutedPeers.has(id) || blockedPeers.has(id)) return;
     const now = context.currentTime;
     const next = scheduled.get(id) ?? 0;
+    const pannerEntry = getOrCreatePeerPanner(id);
+    if (pannerEntry) {
+      applyPannerCoords(pannerEntry, lookupPeer(lastPeers, id), listenerPose);
+    }
+    // Per-peer volume feeds the spatial panner, which feeds the shared voiceGain.
+    const peerGain = getOrCreatePeerGainNode(id, pannerEntry?.node);
+    const destination = peerGain ?? pannerEntry?.node ?? voiceGain ?? context.destination;
+
+    const playbackNode = getOrCreatePeerPlaybackNode(id, destination);
+    if (playbackNode) {
+      if (data instanceof ArrayBuffer) {
+        playbackNode.port.postMessage(data, [data]);
+      } else {
+        playbackNode.port.postMessage(data);
+      }
+      const at = next > now ? Math.min(next, now + MAX_QUEUE) : now + START_DELAY;
+      scheduled.set(id, at + FRAME_SECONDS);
+      return;
+    }
+
     if (next - now > MAX_QUEUE) return;
     const at = next > now ? next : now + START_DELAY;
+    const frame = new Uint8Array(data);
     const scale = frame[VOICE_ID_BYTES] / 255;
     const buffer = context.createBuffer(1, VOICE_SAMPLES, VOICE_RATE);
     const samples = buffer.getChannelData(0);
@@ -1089,13 +1229,7 @@ export function createVoice(
       samples[i] = decodeSample(frame[VOICE_HEADER_BYTES + i]) * scale;
     const source = context.createBufferSource();
     source.buffer = buffer;
-    const pannerEntry = getOrCreatePeerPanner(id);
-    if (pannerEntry) {
-      applyPannerCoords(pannerEntry, lookupPeer(lastPeers, id), listenerPose);
-    }
-    // Per-peer volume feeds the spatial panner, which feeds the shared voiceGain.
-    const peerGain = getOrCreatePeerGainNode(id, pannerEntry?.node);
-    source.connect(peerGain ?? pannerEntry?.node ?? voiceGain ?? context.destination);
+    source.connect(destination);
     source.start(at);
     scheduled.set(id, at + FRAME_SECONDS);
   }
@@ -1122,6 +1256,7 @@ export function createVoice(
     },
     unlock: resume,
     toggle,
+    stopMic,
     setMode,
     setPushToTalk,
     get mode() {
@@ -1171,6 +1306,7 @@ export function createVoice(
       scheduled.delete(id);
       mutedPeers.delete(id);
       removePeerPanner(id);
+      removePeerIdCacheEntry(id);
       peerGains.delete(id);
     },
     close() {
@@ -1187,6 +1323,7 @@ export function createVoice(
       setBlocked(false);
       scheduled.clear();
       clearPeerPanners();
+      clearPeerIdCache();
       listenerPose.x = 0;
       listenerPose.north = 0;
       listenerPose.floor = 0;

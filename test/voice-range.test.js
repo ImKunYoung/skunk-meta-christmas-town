@@ -9,17 +9,25 @@ import {
   SILENT_METRES,
   voiceVolume,
 } from '../shared/voice.js';
-import { createPrivateZoneHudController } from '../src/hud-session.js';
+import { createPrivateZoneHudController } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, MESSAGES, setLocale, t } from '../src/i18n.js';
+import {
+  countVoiceRangePeers,
+  syncRosterRowRange,
+  syncRosterRowVoiceState,
+} from '../src/roster-perf.js';
+import {
+  shouldShowVoiceRangeHalo,
+  VOICE_HALO_FLOOR_OFFSET,
+  VOICE_HALO_INNER_RADIUS,
+  VOICE_HALO_OUTER_RADIUS,
+} from '../src/voice-halo-config.js';
 import {
   classifyRosterVoiceGroups,
   computePeerVoiceRange,
   countVisitorsInVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
-  shouldShowVoiceRangeHalo,
-  VOICE_HALO_FLOOR_OFFSET,
-  VOICE_HALO_INNER_RADIUS,
-  VOICE_HALO_OUTER_RADIUS,
+  DEFAULT_SPOTLIGHT_VOICE_ZONES,
 } from '../src/voice-range.js';
 import { createVoiceRangeHalo } from '../src/voice-range-halo.js';
 
@@ -762,10 +770,14 @@ test('index.html exposes #private-zone-badge without live-region attributes and 
   assert.ok(badgeMatch, 'expected #private-zone-badge in index.html');
   assert.doesNotMatch(badgeMatch[0], /\brole="status"|\brole="alert"|\baria-live=/);
   assert.match(indexHtml, /id="private-zone-label"/);
-  assert.match(hudSrc, /createPrivateZoneHudController\(/);
+  assert.match(hudSrc, /createVoiceZoneShellController\(/);
   assert.match(hudSrc, /privateZoneHud\.sync\(self/);
   assert.match(hudSrc, /privateZone:\s*privateZoneHud\.getActiveZone\(\)/);
-  assert.match(hudSrc, /onZoneChange:\s*\(\)\s*=>\s*\{[\s\S]*?syncVoiceRangeHalo\(\);/);
+  assert.match(hudSrc, /function refreshVoiceZoneHud\([\s\S]*?syncVoiceRangeHalo\(\);/);
+  assert.match(
+    hudSrc,
+    /onZoneChange:\s*\([^)]*\)\s*=>\s*\{[\s\S]*?refreshVoiceZoneHud\(\{\s*syncDucking:\s*true\s*\}\);/,
+  );
 
   const photoModeCss = readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
   assert.match(photoModeCss, /body\.photo-mode\s+\.private-zone-badge/);
@@ -1141,4 +1153,389 @@ test('createPrivateZoneHudController gates redundant DOM writes during steady-st
   assert.match(hudSrc, /getZones:\s*\(\)\s*=>\s*DEFAULT_PRIVATE_VOICE_ZONES/);
   assert.match(hudSrc, /resolvePrivateVoiceZone\(self,\s*DEFAULT_PRIVATE_VOICE_ZONES\)/);
   assert.doesNotMatch(hudSrc, /resolvePrivateVoiceZone\([^)]*,\s*spots\)/);
+});
+
+test('spotlight stage podiums classify remote speakers as full-volume in-range with roster spotlight badge and HUD badge/announcements', () => {
+  const fiesta = DEFAULT_SPOTLIGHT_VOICE_ZONES.find((z) => z.id === 'fiesta-concert');
+  const summit = DEFAULT_SPOTLIGHT_VOICE_ZONES.find((z) => z.id === 'starlight-summit');
+  assert.ok(fiesta && summit);
+
+  const listener = { id: 'self', x: 0, north: 74, floor: 0.9 };
+  const stageSpeaker = {
+    id: 'host',
+    name: 'Elena',
+    x: fiesta.x + 1.0,
+    north: fiesta.north,
+    floor: fiesta.floor,
+    mic: true,
+    speaking: true,
+  };
+  const plazaAudience = {
+    id: 'audience',
+    name: 'Mateo',
+    x: fiesta.x + 5.0,
+    north: fiesta.north,
+    floor: fiesta.floor,
+    mic: true,
+    speaking: false,
+  };
+
+  // Remote peer on stage podium is full volume & spotlight even > 12 m away on another floor.
+  const stageRange = computePeerVoiceRange(listener, stageSpeaker);
+  assert.equal(stageRange.volume, 255);
+  assert.equal(stageRange.inRange, true);
+  assert.equal(stageRange.tier, 'full');
+  assert.equal(stageRange.isSpotlight, true);
+  assert.equal(stageRange.spotlightZoneId, 'fiesta-concert');
+
+  // Peer in wider plaza outside 2.5 m podium is out of range from listener on another floor.
+  const audienceRange = computePeerVoiceRange(listener, plazaAudience);
+  assert.equal(audienceRange.volume, 0);
+  assert.equal(audienceRange.inRange, false);
+  assert.equal(audienceRange.isSpotlight, false);
+
+  const others = new Map([
+    [stageSpeaker.id, stageSpeaker],
+    [plazaAudience.id, plazaAudience],
+  ]);
+  // Off-stage listener hears the stage speaker inbound, but reaches 0 distant peers outbound.
+  assert.equal(countVisitorsInVoiceRange(listener, others), 0);
+  const groups = classifyRosterVoiceGroups(listener, others);
+  assert.deepEqual(
+    groups.inRange.map((e) => e.player.id),
+    ['host'],
+  );
+  assert.deepEqual(
+    groups.outOfRange.map((e) => e.player.id),
+    ['audience'],
+  );
+
+  // Roster row rendering applies Spotlight badge and dataset.spotlight.
+  setLocale('en');
+  const createEl = () => {
+    const attrs = new Map();
+    return {
+      hidden: false,
+      textContent: '',
+      dataset: {},
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+    };
+  };
+  const row = { item: createEl(), voiceBadge: createEl(), rangeBadge: createEl() };
+  syncRosterRowRange({ row, player: stageSpeaker, self: listener, t, locale: 'en' });
+  const voiceState = syncRosterRowVoiceState({
+    row,
+    player: stageSpeaker,
+    self: listener,
+    t,
+  });
+  assert.equal(voiceState.isSpotlight, true);
+  assert.equal(row.item.dataset.spotlight, 'true');
+  assert.equal(row.rangeBadge.dataset.spotlight, 'true');
+  assert.equal(row.rangeBadge.textContent, t('roster.spotlightBadge'));
+  assert.equal(row.rangeBadge.getAttribute('aria-label'), t('roster.spotlightAria'));
+
+  // Stepping onto/off spotlight podium updates #spotlight-zone-badge, range hint, and polite announcements in EN & KO.
+  const announcements = [];
+  const resetKeys = [];
+  const spotlightChanges = [];
+  const badgeEl = createEl();
+  const labelEl = createEl();
+  const spotlightBadgeEl = createEl();
+  const spotlightLabelEl = createEl();
+  const voiceRangeHintEl = createEl();
+
+  const controller = createPrivateZoneHudController({
+    badgeEl,
+    labelEl,
+    spotlightBadgeEl,
+    spotlightLabelEl,
+    voiceRangeHintEl,
+    announcer: {
+      announcePolite(message, opts) {
+        announcements.push({ message, opts });
+      },
+      resetKey(key) {
+        resetKeys.push(key);
+      },
+    },
+    t,
+    localizeSpot,
+    onSpotlightZoneChange(next, prev) {
+      spotlightChanges.push({ next: next?.id ?? null, prev: prev?.id ?? null });
+    },
+  });
+
+  const entered = controller.sync(
+    { x: fiesta.x, north: fiesta.north, floor: fiesta.floor },
+    { announce: true },
+  );
+  assert.equal(entered.spotlightChanged, true);
+  assert.equal(entered.spotlightZone?.id, 'fiesta-concert');
+  assert.equal(badgeEl.hidden, true);
+  assert.equal(spotlightBadgeEl.hidden, false);
+  assert.equal(spotlightBadgeEl.dataset.zoneId, 'fiesta-concert');
+  assert.match(spotlightLabelEl.textContent, /Spotlight/);
+  assert.match(voiceRangeHintEl.textContent, /Stage spotlight/);
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].opts.dedupeKey, 'spotlight-zone');
+  assert.match(announcements[0].message, /stage spotlight/i);
+
+  // Switch to Korean and verify refreshLocale updates spotlight badge and hint without re-announcing.
+  setLocale('ko');
+  controller.refreshLocale();
+  assert.match(spotlightLabelEl.textContent, /스포트라이트/);
+  assert.match(voiceRangeHintEl.textContent, /무대 스포트라이트/);
+  assert.equal(announcements.length, 1);
+
+  // Step off podium -> hides badge, restores open range hint, announces exit in Korean.
+  const left = controller.sync(
+    { x: fiesta.x + 4.5, north: fiesta.north, floor: fiesta.floor },
+    { announce: true },
+  );
+  assert.equal(left.spotlightChanged, true);
+  assert.equal(left.spotlightZone, null);
+  assert.equal(spotlightBadgeEl.hidden, true);
+  assert.equal('zoneId' in spotlightBadgeEl.dataset, false);
+  assert.equal(voiceRangeHintEl.textContent, '음성 전달 범위 3–12 m');
+  assert.equal(announcements.length, 2);
+  assert.match(announcements[1].message, /무대 스포트라이트에서 내려왔습니다/);
+
+  controller.reset();
+  assert.deepEqual(resetKeys, ['private-zone', 'spotlight-zone']);
+  assert.deepEqual(spotlightChanges, [
+    { next: 'fiesta-concert', prev: null },
+    { next: null, prev: 'fiesta-concert' },
+  ]);
+
+  // Verify #spotlight-zone-badge markup in src/hud-shell.js and hiding in src/photo-mode.css.
+  const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const spotlightMatch = hudShellSrc.match(/<div\b[^>]*id="spotlight-zone-badge"[^>]*>/);
+  assert.ok(spotlightMatch, 'expected #spotlight-zone-badge in src/hud-shell.js');
+  assert.doesNotMatch(spotlightMatch[0], /\brole="status"|\brole="alert"|\baria-live=/);
+  assert.match(hudShellSrc, /id="spotlight-zone-label"/);
+  const photoModeCss = readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
+  assert.match(photoModeCss, /body\.photo-mode\s+\.spotlight-zone-badge/);
+
+  setLocale('en');
+});
+
+test('spotlight presenter sees distant speakers as out-of-range inbound while counting all non-private listeners outbound and refreshing chat target on stage transitions', () => {
+  const fiesta = DEFAULT_SPOTLIGHT_VOICE_ZONES.find((z) => z.id === 'fiesta-concert');
+  const summit = DEFAULT_SPOTLIGHT_VOICE_ZONES.find((z) => z.id === 'starlight-summit');
+  const consejo = DEFAULT_PRIVATE_VOICE_ZONES.find((z) => z.id === 'meeting-consejo');
+  assert.ok(fiesta && summit && consejo);
+
+  const presenter = {
+    id: 'presenter',
+    name: 'Elena',
+    x: fiesta.x,
+    north: fiesta.north,
+    floor: fiesta.floor,
+  };
+  const distantSpeaker = {
+    id: 'distant-audience',
+    name: 'Mateo',
+    x: 0,
+    north: 74,
+    floor: 0.9,
+    mic: true,
+    speaking: true,
+    quietMode: false,
+  };
+  const distantQuiet = {
+    id: 'distant-quiet',
+    name: 'Dante',
+    x: 4,
+    north: 74,
+    floor: 0.9,
+    mic: false,
+    speaking: false,
+    quietMode: true,
+  };
+  const distantBlocked = {
+    id: 'distant-blocked',
+    name: 'Diego',
+    x: 8,
+    north: 74,
+    floor: 0.9,
+    mic: true,
+    speaking: true,
+    quietMode: false,
+  };
+  const privateVisitor = {
+    id: 'private-visitor',
+    name: 'Lucia',
+    x: consejo.x,
+    north: consejo.north,
+    floor: consejo.floor,
+    mic: true,
+    speaking: true,
+    quietMode: false,
+  };
+  const coPresenter = {
+    id: 'co-presenter',
+    name: 'Sofia',
+    x: summit.x,
+    north: summit.north,
+    floor: summit.floor,
+    mic: true,
+    speaking: true,
+    quietMode: false,
+  };
+
+  // Presenter -> distant non-spotlight audience is asymmetric:
+  // inbound (audience -> presenter) is out of range, outbound (presenter -> audience) is full volume.
+  const distantRange = computePeerVoiceRange(presenter, distantSpeaker);
+  assert.equal(distantRange.volume, 0);
+  assert.equal(distantRange.inRange, false);
+  assert.equal(distantRange.tier, 'out');
+  assert.equal(distantRange.isSpotlight, false);
+  assert.equal(distantRange.outboundVolume, 255);
+  assert.equal(distantRange.outboundInRange, true);
+  assert.equal(distantRange.outboundTier, 'full');
+  assert.equal(distantRange.outboundIsSpotlight, true);
+
+  // Audience -> presenter is symmetric in reverse: inbound full spotlight, outbound out of range.
+  const listenerView = computePeerVoiceRange(distantSpeaker, presenter);
+  assert.equal(listenerView.volume, 255);
+  assert.equal(listenerView.inRange, true);
+  assert.equal(listenerView.tier, 'full');
+  assert.equal(listenerView.isSpotlight, true);
+  assert.equal(listenerView.outboundVolume, 0);
+  assert.equal(listenerView.outboundInRange, false);
+  assert.equal(listenerView.outboundTier, 'out');
+  assert.equal(listenerView.outboundIsSpotlight, false);
+
+  // Private meeting zone visitor is isolated in both directions.
+  const privateRange = computePeerVoiceRange(presenter, privateVisitor);
+  assert.equal(privateRange.inRange, false);
+  assert.equal(privateRange.outboundInRange, false);
+  assert.equal(privateRange.isSpotlight, false);
+  assert.equal(privateRange.outboundIsSpotlight, false);
+
+  const others = new Map([
+    [distantSpeaker.id, distantSpeaker],
+    [distantQuiet.id, distantQuiet],
+    [distantBlocked.id, distantBlocked],
+    [privateVisitor.id, privateVisitor],
+    [coPresenter.id, coPresenter],
+  ]);
+  const blockedPeers = new Set([distantBlocked.id]);
+
+  // Inbound roster grouping: only co-presenter on another spotlight stage is inRange; distant audience stays outOfRange.
+  const groups = classifyRosterVoiceGroups(presenter, others, { blockedPeers });
+  assert.deepEqual(
+    groups.inRange.map((entry) => entry.player.id),
+    ['co-presenter'],
+  );
+  assert.deepEqual(groups.outOfRange.map((entry) => entry.player.id).sort(), [
+    'distant-audience',
+    'distant-blocked',
+    'distant-quiet',
+    'private-visitor',
+  ]);
+
+  // Outbound listener counts: presenter reaches distantSpeaker, distantQuiet, and coPresenter (3 total; 2 for nearby chat excluding quietMode).
+  assert.equal(countVisitorsInVoiceRange(presenter, others, { blockedPeers }), 3);
+  assert.equal(
+    countVisitorsInVoiceRange(presenter, others, { blockedPeers, excludeQuiet: true }),
+    2,
+  );
+  assert.deepEqual(countVoiceRangePeers(presenter, others, { blockedPeers }), {
+    inRangeCount: 3,
+    nearbyChatCount: 2,
+  });
+
+  // Roster row rendering for distant non-spotlight speaker from presenter's perspective marks outOfRangeSpeaking: true.
+  setLocale('en');
+  const createEl = () => {
+    const attrs = new Map();
+    return {
+      hidden: false,
+      textContent: '',
+      dataset: {},
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+    };
+  };
+  const row = { item: createEl(), voiceBadge: createEl(), rangeBadge: createEl() };
+  syncRosterRowRange({ row, player: distantSpeaker, self: presenter, t, locale: 'en' });
+  const voiceState = syncRosterRowVoiceState({
+    row,
+    player: distantSpeaker,
+    self: presenter,
+    t,
+  });
+  assert.equal(voiceState.inRange, false);
+  assert.equal(voiceState.isSpotlight, false);
+  assert.equal(voiceState.outOfRangeSpeaking, true);
+  assert.equal(row.item.dataset.outOfRangeSpeaking, 'true');
+  assert.equal(row.item.dataset.speaking, 'false');
+  assert.equal(row.item.dataset.voiceRange, 'out');
+  assert.equal(row.rangeBadge.dataset.spotlight, 'false');
+  assert.equal(row.rangeBadge.textContent, t('roster.outOfRangeBadge'));
+
+  // Stepping onto/off spotlight stage updates Nearby chat target count immediately via onSpotlightZoneChange.
+  const chatCounts = [];
+  const movingSelf = { id: 'self', x: 0, north: 74, floor: 0.9 };
+  const audienceOthers = new Map([
+    [distantSpeaker.id, distantSpeaker],
+    [privateVisitor.id, privateVisitor],
+    [
+      'far-listener',
+      { id: 'far-listener', name: 'Carlos', x: 60, north: 20, floor: 0, quietMode: false },
+    ],
+  ]);
+  const controller = createPrivateZoneHudController({
+    badgeEl: createEl(),
+    labelEl: createEl(),
+    spotlightBadgeEl: createEl(),
+    spotlightLabelEl: createEl(),
+    voiceRangeHintEl: createEl(),
+    t,
+    localizeSpot,
+    onSpotlightZoneChange() {
+      chatCounts.push(
+        countVisitorsInVoiceRange(movingSelf, audienceOthers, { excludeQuiet: true }),
+      );
+    },
+  });
+  controller.sync(movingSelf);
+  assert.deepEqual(chatCounts, []);
+
+  // Step onto spotlight stage -> Nearby chat count jumps to 2 (distantSpeaker + far-listener; excludes privateVisitor).
+  movingSelf.x = fiesta.x;
+  movingSelf.north = fiesta.north;
+  movingSelf.floor = fiesta.floor;
+  controller.sync(movingSelf);
+  assert.deepEqual(chatCounts, [2]);
+
+  // Step off spotlight stage -> Nearby chat count reverts to 0 (all audience peers are > 12 m away).
+  movingSelf.x = fiesta.x + 5;
+  controller.sync(movingSelf);
+  assert.deepEqual(chatCounts, [2, 0]);
+
+  // Verify src/hud-session.js refreshes chat target and voice halo via refreshVoiceZoneHud() inside onSpotlightZoneChange.
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSrc,
+    /function refreshVoiceZoneHud\([\s\S]*?renderChatTarget\(\);[\s\S]*?syncVoiceRangeHalo\(\);/,
+  );
+  assert.match(hudSrc, /onSpotlightZoneChange:\s*\(\)\s*=>\s*\{\s*refreshVoiceZoneHud\(\);/);
 });

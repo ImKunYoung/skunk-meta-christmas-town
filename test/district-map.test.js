@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
-import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { createDistrictMap } from '../src/district-map.js';
 import { localizeEvent, localizeSpot, localizeStation, setLocale, t } from '../src/i18n.js';
+import { buildMapGeometry } from '../src/map-geometry.js';
 
 function createMockElement(tagName, { id = '', ns = null } = {}) {
   const attrs = new Map();
@@ -226,6 +227,10 @@ function setupDistrictMapHarness({
   register('button', 'map-detail-warp');
   const detailCopyLink = register('button', 'map-detail-copy-link');
   detailCopyLink.hidden = true;
+  const detailCopyStatus = register('p', 'map-detail-copy-status');
+  detailCopyStatus.hidden = true;
+  detailCopyStatus.setAttribute('role', 'status');
+  detailCopyStatus.setAttribute('aria-live', 'polite');
   register('button', 'map-detail-waypoint');
   register('button', 'map-detail-close');
 
@@ -1062,6 +1067,152 @@ test('detail card shows Copy link only for spot pins and invokes onCopyLandmarkL
     // Selecting a transit pin also hides Copy link
     transitPins[0].dispatchEvent({ type: 'click' });
     assert.equal(copyBtn.hidden, true, 'Copy link must be hidden for transit pins');
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('District Map renders inline copy status, clears on navigation/close, and ignores stale async results', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { DISTRICT_MAP_MODAL_HTML } = await import('../src/district-map-modal.js');
+  const cssSrc = readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8');
+
+  // Verify markup places #map-detail-copy-status inside #map-detail-card and outside .map-detail-text
+  const cardStart = DISTRICT_MAP_MODAL_HTML.indexOf('id="map-detail-card"');
+  const textEnd = DISTRICT_MAP_MODAL_HTML.indexOf('<div class="map-detail-actions', cardStart);
+  const statusIdx = DISTRICT_MAP_MODAL_HTML.indexOf('id="map-detail-copy-status"', cardStart);
+  assert.ok(cardStart !== -1 && textEnd !== -1 && statusIdx > textEnd);
+  assert.match(
+    DISTRICT_MAP_MODAL_HTML,
+    /<p id="map-detail-copy-status"[^>]*role="status"[^>]*aria-live="polite"[^>]*hidden><\/p>/,
+  );
+  assert.match(
+    cssSrc,
+    /\.map-copy-link-btn\s*\{[^}]*border:\s*1px solid var\(--control-border\);/,
+    '.map-copy-link-btn must use var(--control-border) for >= 3:1 contrast',
+  );
+  assert.match(
+    cssSrc,
+    /\.map-detail-copy-status\s*\{[^}]*color:\s*#ffc174;[^}]*overflow-wrap:\s*anywhere;/,
+    '.map-detail-copy-status must use #ffc174 and overflow-wrap: anywhere',
+  );
+
+  let nextResult = null;
+  let pendingResolve = null;
+  const harness = setupDistrictMapHarness({
+    onCopyLandmarkLink: () => {
+      if (nextResult === 'defer') {
+        return new Promise((resolve) => {
+          pendingResolve = resolve;
+        });
+      }
+      return Promise.resolve(nextResult);
+    },
+  });
+  const { map, byId } = harness;
+
+  try {
+    map.open();
+    const copyBtn = byId.get('map-detail-copy-link');
+    const copyStatus = byId.get('map-detail-copy-status');
+    const detailClose = byId.get('map-detail-close');
+    const landmarkPins = byId.get('modal-map-landmarks').children;
+    assert.ok(landmarkPins.length >= 2, 'expected at least 2 landmark pins');
+
+    // 1. Copy confirmation renders inline
+    landmarkPins[0].dispatchEvent({ type: 'click' });
+    assert.equal(copyStatus.hidden, true);
+    nextResult = {
+      copied: true,
+      url: 'https://example.test/?landmark=plaza',
+      statusText: 'Landmark link copied — Share this link to meet at Plaza.',
+    };
+    copyBtn.dispatchEvent({ type: 'click' });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(copyStatus.hidden, false);
+    assert.equal(copyStatus.textContent, nextResult.statusText);
+
+    // 2. Fallback URL renders inline when clipboard fails
+    nextResult = {
+      copied: false,
+      url: 'https://example.test/?room=main&landmark=plaza',
+      statusText: 'Copy landmark URL: https://example.test/?room=main&landmark=plaza',
+    };
+    copyBtn.dispatchEvent({ type: 'click' });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(copyStatus.hidden, false);
+    assert.equal(copyStatus.textContent, nextResult.statusText);
+
+    // 3. Switching pins clears inline status
+    landmarkPins[1].dispatchEvent({ type: 'click' });
+    assert.equal(copyStatus.hidden, true);
+    assert.equal(copyStatus.textContent, '');
+
+    // 4. Refreshing locale clears inline status
+    nextResult = {
+      copied: true,
+      url: 'https://example.test/?landmark=other',
+      statusText: 'Landmark link copied',
+    };
+    copyBtn.dispatchEvent({ type: 'click' });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(copyStatus.hidden, false);
+    setLocale('ko');
+    map.refreshLocale();
+    assert.equal(copyStatus.hidden, true);
+    assert.equal(copyStatus.textContent, '');
+    setLocale('en');
+    map.refreshLocale();
+
+    // 5. Dismissing detail card clears inline status
+    copyBtn.dispatchEvent({ type: 'click' });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(copyStatus.hidden, false);
+    detailClose.dispatchEvent({ type: 'click' });
+    assert.equal(copyStatus.hidden, true);
+    assert.equal(copyStatus.textContent, '');
+
+    // 6. Stale async copy result is ignored after switching pins
+    landmarkPins[0].dispatchEvent({ type: 'click' });
+    nextResult = 'defer';
+    copyBtn.dispatchEvent({ type: 'click' });
+    assert.equal(typeof pendingResolve, 'function');
+    const resolvePin0 = pendingResolve;
+    pendingResolve = null;
+
+    landmarkPins[1].dispatchEvent({ type: 'click' });
+    resolvePin0({
+      copied: true,
+      url: 'https://example.test/?landmark=pin0',
+      statusText: 'Stale pin 0 status',
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(copyStatus.hidden, true);
+    assert.equal(copyStatus.textContent, '');
+
+    // 7. Stale async copy result is ignored after closing modal
+    nextResult = 'defer';
+    copyBtn.dispatchEvent({ type: 'click' });
+    assert.equal(typeof pendingResolve, 'function');
+    const resolveBeforeClose = pendingResolve;
+    pendingResolve = null;
+
+    map.close({ restoreFocus: false });
+    resolveBeforeClose({
+      copied: true,
+      url: 'https://example.test/?landmark=pin1',
+      statusText: 'Stale closed modal status',
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(copyStatus.hidden, true);
+    assert.equal(copyStatus.textContent, '');
   } finally {
     setLocale('en');
     harness.cleanup();

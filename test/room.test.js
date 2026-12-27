@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
@@ -6,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
 import { canStand, floorAt, moveFloor, spawns, spots } from '../shared/navigation.js';
+import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   getTransitVehicle,
@@ -663,9 +665,9 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
     rider.send({ type: 'transit', mode: 'ride', x: cx, north: cn, floor: cabinFloor, angle: 0.25 });
     const moved = await observer.takeMove(rider.welcome.self.id);
     assert.equal(moved.id, rider.welcome.self.id);
-    assert.ok(Math.abs(moved.x - cx) < 1e-6);
-    assert.ok(Math.abs(moved.north - cn) < 1e-6);
-    assert.ok(Math.abs(moved.floor - cabinFloor) < 1e-6);
+    assert.equal(moved.x, quantizeMoveCoord(cx));
+    assert.equal(moved.north, quantizeMoveCoord(cn));
+    assert.equal(moved.floor, quantizeMoveCoord(cabinFloor));
   }
 
   // Disembark cleanly at the start station.
@@ -776,9 +778,9 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
     });
     const moved = await observer.takeMove(rider.welcome.self.id);
     assert.equal(moved.id, rider.welcome.self.id);
-    assert.ok(Math.abs(moved.x - rx) < 1e-6);
-    assert.ok(Math.abs(moved.north - rn) < 1e-6);
-    assert.ok(Math.abs(moved.floor - cabinFloor) < 1e-6);
+    assert.equal(moved.x, quantizeMoveCoord(rx));
+    assert.equal(moved.north, quantizeMoveCoord(rn));
+    assert.equal(moved.floor, quantizeMoveCoord(cabinFloor));
     lastX = rx;
     lastN = rn;
     lastF = cabinFloor;
@@ -817,9 +819,9 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
   const rideBurstBatch = await observer.take('moves');
   const [expectedX, expectedN, expectedF] = cable.sampler.getPointAt(0.005 + 3 * 0.0002);
   assert.equal(rideBurstBatch.moves.length, 1);
-  assert.ok(Math.abs(rideBurstBatch.moves[0].x - expectedX) < 1e-6);
-  assert.ok(Math.abs(rideBurstBatch.moves[0].north - expectedN) < 1e-6);
-  assert.ok(Math.abs(rideBurstBatch.moves[0].floor - (expectedF + CABLE_CABIN_OFFSET_Y)) < 1e-6);
+  assert.equal(rideBurstBatch.moves[0].x, quantizeMoveCoord(expectedX));
+  assert.equal(rideBurstBatch.moves[0].north, quantizeMoveCoord(expectedN));
+  assert.equal(rideBurstBatch.moves[0].floor, quantizeMoveCoord(expectedF + CABLE_CABIN_OFFSET_Y));
 });
 
 test('a backpressured victim stays connected during a sender burst', async (t) => {
@@ -1535,8 +1537,8 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
   const rideFloodBatch = await observer.take('moves');
   const [expectedRideX, expectedRideN] = cable.sampler.getPointAt(0.001 + 3 * 0.0002);
   assert.equal(rideFloodBatch.moves.length, 1);
-  assert.ok(Math.abs(rideFloodBatch.moves[0].x - expectedRideX) < 1e-6);
-  assert.ok(Math.abs(rideFloodBatch.moves[0].north - expectedRideN) < 1e-6);
+  assert.equal(rideFloodBatch.moves[0].x, quantizeMoveCoord(expectedRideX));
+  assert.equal(rideFloodBatch.moves[0].north, quantizeMoveCoord(expectedRideN));
 
   // 3. Speed-credit-violating teleport ride frames reject before isPositionOnVehicleRoute and cap corrections to MOVE_BURST (3).
   routeChecks = 0;
@@ -1620,9 +1622,9 @@ test('landmark teleport validates spotId, resolves standable offsets, ignores cl
 
   const moved = await b.take('move');
   assert.equal(moved.id, a.welcome.self.id);
-  assert.equal(moved.x, arrival.x);
-  assert.equal(moved.north, arrival.north);
-  assert.equal(moved.floor, arrival.floor);
+  assert.equal(moved.x, quantizeMoveCoord(arrival.x));
+  assert.equal(moved.north, quantizeMoveCoord(arrival.north));
+  assert.equal(moved.floor, quantizeMoveCoord(arrival.floor));
 
   // Rapid second teleport within cooldown is rejected and leaves coordinates unchanged
   a.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
@@ -1768,7 +1770,7 @@ test('teleporting while riding transit clears riding state cleanly and teleporti
   const riderArrival = await rider.take('teleport');
   assert.equal(canStand(riderArrival.x, riderArrival.north, riderArrival.floor), true);
   const teleportMove = await friend.take('move');
-  assert.equal(teleportMove.x, riderArrival.x);
+  assert.equal(teleportMove.x, quantizeMoveCoord(riderArrival.x));
 
   // Wait a beat and send a small valid walk step; confirm friend receives move and rider gets no position snap-back
   await delay(60);
@@ -1779,7 +1781,7 @@ test('teleporting while riding transit clears riding state cleanly and teleporti
     rider.send({ type: 'move', x: stepX, north: stepN, angle: 0.5 });
     const walked = await friend.takeMove(rider.welcome.self.id);
     assert.equal(walked.id, rider.welcome.self.id);
-    assert.equal(walked.x, stepX);
+    assert.equal(walked.x, quantizeMoveCoord(stepX));
     assert.equal(
       rider.inbox.filter((m) => m.type === 'position').length,
       0,
@@ -2188,8 +2190,8 @@ test('invite deep links spawn guests beside live hosts, at nearest transit platf
   );
 });
 
-test('all 27 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
-  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 40, maxPlayersPerIp: 40 });
+test('all 43 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
+  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 50, maxPlayersPerIp: 50 });
   const centerBlockedIds = new Set([
     'cafe-plaza-terrace',
     'cafe-gallery-west',
@@ -2198,7 +2200,7 @@ test('all 27 district spots including center-blocked spots spawn guests safely o
     'guitar-bazaar',
     'cafe-cantina-musica',
   ]);
-  assert.equal(spots.length, 27);
+  assert.equal(spots.length, 43);
 
   for (const spot of spots) {
     const client = await connect(origin, 'SpotGuest', undefined, undefined, { spotId: spot.id });
@@ -2282,7 +2284,15 @@ test('GET /api/rooms reports live room occupancy without PII and disables cachin
   assert.equal(initialRes.headers.get('cache-control'), 'no-store');
   const initialBody = await initialRes.json();
   assert.deepEqual(initialBody.rooms, [
-    { id: 'main', players: 0, capacity: spawns.length, isOverflow: false },
+    {
+      id: 'main',
+      players: 0,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: [],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
   assert.equal(initialBody.totalPlayers, 0);
   assert.equal(initialBody.capacityPerRoom, spawns.length);
@@ -2294,16 +2304,30 @@ test('GET /api/rooms reports live room occupancy without PII and disables cachin
 
   const liveRes = await fetch(`${origin}/api/rooms`);
   const liveText = await liveRes.text();
-  assert.equal(liveText.includes('SecretNameA'), false, 'must not leak visitor names');
-  assert.equal(liveText.includes('SecretNameB'), false, 'must not leak visitor names');
   assert.equal(liveText.includes(a.welcome.resumeToken), false, 'must not leak resumeToken');
   assert.equal(liveText.includes('127.0.0.1'), false, 'must not leak client IP');
 
   const liveBody = JSON.parse(liveText);
   assert.equal(liveBody.totalPlayers, 2);
   assert.deepEqual(liveBody.rooms, [
-    { id: 'main', players: 1, capacity: spawns.length, isOverflow: false },
-    { id: 'party-1', players: 1, capacity: spawns.length, isOverflow: false },
+    {
+      id: 'main',
+      players: 1,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: ['SecretNameA'],
+      locked: false,
+      hasPasscode: false,
+    },
+    {
+      id: 'party-1',
+      players: 1,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: ['SecretNameB'],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
 
   a.wire.terminate();
@@ -2337,8 +2361,24 @@ test('25th visitor to main automatically overflows into main-2 with roomId in we
   const body = await res.json();
   assert.equal(body.totalPlayers, 25);
   assert.deepEqual(body.rooms, [
-    { id: 'main', players: 24, capacity: spawns.length, isOverflow: false },
-    { id: 'main-2', players: 1, capacity: spawns.length, isOverflow: true },
+    {
+      id: 'main',
+      players: 24,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: ['Visitor-1', 'Visitor-2', 'Visitor-3', 'Visitor-4'],
+      locked: false,
+      hasPasscode: false,
+    },
+    {
+      id: 'main-2',
+      players: 1,
+      capacity: spawns.length,
+      isOverflow: true,
+      occupantPreview: ['Visitor-25'],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
 
   for (const p of joined) p.wire.terminate();
@@ -2453,7 +2493,15 @@ test('empty custom and overflow rooms are reclaimed after resumeSessions expire 
   await delay(180);
   const afterReclaim = await (await fetch(`${origin}/api/rooms`)).json();
   assert.deepEqual(afterReclaim.rooms, [
-    { id: 'main', players: 0, capacity: spawns.length, isOverflow: false },
+    {
+      id: 'main',
+      players: 0,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: [],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
 
   // Now that temp-room was reclaimed, creating third-room succeeds!
@@ -2474,7 +2522,15 @@ test('empty custom and overflow rooms are reclaimed after resumeSessions expire 
   await delay(90);
   const afterLeave = await (await fetch(`${origin}/api/rooms`)).json();
   assert.deepEqual(afterLeave.rooms, [
-    { id: 'main', players: 0, capacity: spawns.length, isOverflow: false },
+    {
+      id: 'main',
+      players: 0,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: [],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
 });
 
@@ -4308,6 +4364,152 @@ test('meeting_slide enforces per-peer token-bucket rate limiting without droppin
   listener.wire.terminate();
 });
 
+test('meeting_slide presenter lock supports claim, release, non-presenter rejection, welcome hydration, and auto-release', async (t) => {
+  let fakeNow = 120_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const a = await connect(origin, 'Luna');
+  const b = await connect(origin, 'Mateo');
+  await a.take('join');
+
+  // Welcome includes per-spot meetingPresenters initialized to null.
+  assert.deepEqual(a.welcome.meetingPresenters, {
+    'meeting-consejo': null,
+    'meeting-mirador': null,
+  });
+  assert.deepEqual(b.welcome.meetingPresenters, {
+    'meeting-consejo': null,
+    'meeting-mirador': null,
+  });
+
+  // Out-of-range claim at spawn is ignored.
+  a.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: false });
+  await a.take('block_peer');
+  assert.equal(b.inbox.filter((m) => m.type === 'meeting_presenter').length, 0);
+
+  // Teleport both Luna and Mateo to Casa del Consejo.
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await a.take('teleport');
+  b.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await b.take('teleport');
+
+  // Luna claims presenter lock on meeting-consejo.
+  a.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  const claimedForA = await a.take('meeting_presenter');
+  const claimedForB = await b.take('meeting_presenter');
+  const expectedClaim = {
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: a.welcome.self.id,
+    presenterName: 'Luna',
+  };
+  assert.deepEqual(claimedForA, expectedClaim);
+  assert.deepEqual(claimedForB, expectedClaim);
+
+  // Non-presenter Mateo cannot advance, rewind, steal claim, or release Luna's lock.
+  fakeNow += 1000;
+  b.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  b.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
+  b.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  b.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
+  b.send({ type: 'block_peer', targetId: a.welcome.self.id, blocked: false });
+  await b.take('block_peer');
+  assert.equal(a.inbox.filter((m) => m.type === 'meeting_slide').length, 0);
+  assert.equal(a.inbox.filter((m) => m.type === 'meeting_presenter').length, 0);
+
+  // Active presenter Luna can still advance slides while locked.
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 1);
+  assert.equal((await b.take('meeting_slide')).slideIndex, 1);
+
+  // Late joiner in the same room receives active presenter lock; separate room stays unlocked.
+  const late = await connect(origin, 'Sofia');
+  assert.deepEqual(late.welcome.meetingPresenters, {
+    'meeting-consejo': { presenterId: a.welcome.self.id, presenterName: 'Luna' },
+    'meeting-mirador': null,
+  });
+  const otherRoom = await connect(origin, 'Diego', undefined, undefined, undefined, 'studio');
+  assert.deepEqual(otherRoom.welcome.meetingPresenters, {
+    'meeting-consejo': null,
+    'meeting-mirador': null,
+  });
+  otherRoom.wire.terminate();
+
+  // Luna explicitly releases the lock; Mateo can now change slides again.
+  fakeNow += 1000;
+  a.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
+  const expectedUnlock = {
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: null,
+    presenterName: null,
+  };
+  assert.deepEqual(await a.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await b.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await late.take('meeting_presenter'), expectedUnlock);
+
+  b.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 2);
+  assert.equal((await b.take('meeting_slide')).slideIndex, 2);
+
+  // Mateo claims the lock, then disconnects: lock auto-releases immediately without waiting for resume expiry.
+  fakeNow += 1000;
+  b.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_presenter')).presenterId, b.welcome.self.id);
+  assert.equal((await b.take('meeting_presenter')).presenterId, b.welcome.self.id);
+  assert.equal((await late.take('meeting_presenter')).presenterId, b.welcome.self.id);
+
+  const resumeToken = b.welcome.resumeToken;
+  const bClosed = once(b.wire, 'close');
+  b.wire.close(1000);
+  await bClosed;
+  assert.deepEqual(await a.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await late.take('meeting_presenter'), expectedUnlock);
+
+  const reconnectedB = await connect(origin, 'Mateo', undefined, resumeToken);
+  assert.equal(reconnectedB.welcome.resumed, true);
+  assert.deepEqual(reconnectedB.welcome.meetingPresenters, {
+    'meeting-consejo': null,
+    'meeting-mirador': null,
+  });
+
+  // Luna claims meeting-consejo, then teleports away to meeting-mirador: lock auto-releases.
+  fakeNow += 1000;
+  a.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_presenter')).presenterId, a.welcome.self.id);
+  assert.equal((await late.take('meeting_presenter')).presenterId, a.welcome.self.id);
+
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-mirador' });
+  await a.take('teleport');
+  assert.deepEqual(await a.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await late.take('meeting_presenter'), expectedUnlock);
+
+  // Luna teleports back to meeting-consejo, claims lock, and walks outside the zone via move: lock auto-releases.
+  fakeNow += 1000;
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  const consejoPose = await a.take('teleport');
+  a.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_presenter')).presenterId, a.welcome.self.id);
+  assert.equal((await late.take('meeting_presenter')).presenterId, a.welcome.self.id);
+
+  let walkX = consejoPose.x;
+  for (let i = 0; i < 7; i++) {
+    fakeNow += 2000;
+    walkX += 1.0;
+    a.send({ type: 'move', x: walkX, north: consejoPose.north, angle: 0, sitting: false });
+    a.send({ type: 'ping', ts: i });
+    await a.take('pong');
+  }
+  assert.deepEqual(await a.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await late.take('meeting_presenter'), expectedUnlock);
+
+  a.wire.terminate();
+  late.wire.terminate();
+  reconnectedB.wire.terminate();
+});
+
 test('transit platform warp allows valid same-line platform jumps and rejects off-platform or invalid targets', async (t) => {
   const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
   const traveler = await connect(origin, 'Traveler');
@@ -4712,4 +4914,361 @@ test('pre-encoded room and nearby broadcasts arrive as UTF-8 text frames while v
   for (const client of [sender, observer, third]) {
     client.wire.terminate();
   }
+});
+
+test('spotlight stage podium delivers volume 255 voice room-wide, reverts to proximity off-podium, and respects Quiet Mode, block, and private meeting isolation', async (t) => {
+  const { origin } = await start(t, 0, undefined, {
+    teleportIntervalMs: 50,
+    maxPlayersPerIp: 6,
+    maxConnectionsPerIp: 8,
+  });
+  const speaker = await connect(origin, 'Host');
+  const listenerFar = await connect(origin, 'ListenerFar');
+  const listenerQuiet = await connect(origin, 'ListenerQuiet');
+  const listenerBlocked = await connect(origin, 'ListenerBlocked');
+  const listenerMeeting = await connect(origin, 'ListenerMeeting');
+
+  // Drain initial join messages.
+  await speaker.take('join');
+  await speaker.take('join');
+  await speaker.take('join');
+  await speaker.take('join');
+
+  // Configure listener safety controls and private meeting location.
+  listenerQuiet.send({ type: 'quiet_mode', enabled: true });
+  await speaker.take('quiet_mode');
+
+  listenerBlocked.send({ type: 'block_peer', targetId: speaker.welcome.self.id, blocked: true });
+  await listenerBlocked.take('block_peer');
+
+  listenerMeeting.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await listenerMeeting.take('teleport');
+  await speaker.take('move');
+  await listenerFar.take('move');
+
+  // Speaker teleports directly onto fiesta-concert spotlight podium (x: 118, north: 400.5, floor: 12.8).
+  speaker.send({ type: 'teleport', targetType: 'spot', spotId: 'fiesta-concert' });
+  const stageArrival = await speaker.take('teleport');
+  assert.equal(stageArrival.spotId, 'fiesta-concert');
+  await listenerFar.take('move');
+
+  // Confirm listenerFar is more than 12 m away and on another floor.
+  const farDist = Math.hypot(
+    stageArrival.x - listenerFar.welcome.self.x,
+    stageArrival.north - listenerFar.welcome.self.north,
+    stageArrival.floor - listenerFar.welcome.self.floor,
+  );
+  assert.ok(farDist > 12, `expected listenerFar > 12 m away, got ${farDist}`);
+  assert.ok(Math.abs(stageArrival.floor - listenerFar.welcome.self.floor) > 2.4);
+
+  // Turn on speaker mic and send a voice frame from the spotlight podium.
+  speaker.send({ type: 'mic', enabled: true });
+  await listenerFar.take('voice');
+  const frameOnStage = Buffer.alloc(VOICE_SAMPLES, 0x6b);
+  speaker.wire.send(frameOnStage);
+
+  // Barrier chat message ensures all eligible binary frames arrived before asserting.
+  speaker.send({ type: 'chat', text: 'spotlight-on-stage' });
+  await listenerFar.take('chat');
+  await listenerQuiet.take('chat');
+  await listenerMeeting.take('chat');
+  await delay(60);
+
+  assert.equal(listenerFar.voiceFrames.length, 1);
+  assert.equal(listenerFar.voiceFrames[0][VOICE_ID_BYTES], 255);
+  assert.equal(
+    listenerQuiet.voiceFrames.length,
+    0,
+    'Quiet Mode listener must receive zero spotlight frames',
+  );
+  assert.equal(
+    listenerBlocked.voiceFrames.length,
+    0,
+    'Blocked listener must receive zero spotlight frames',
+  );
+  assert.equal(
+    listenerMeeting.voiceFrames.length,
+    0,
+    'Private meeting listener must stay isolated from spotlight',
+  );
+
+  // Speaker walks off the 2.5 m podium (to x + 3.0 m, still inside the wider 8.5 m plaza) via valid speed steps.
+  let curX = stageArrival.x;
+  let curN = stageArrival.north;
+  for (let step = 1; step <= 6; step += 1) {
+    const nx = curX + 0.55;
+    await delay(110);
+    speaker.send({ type: 'move', x: nx, north: curN, angle: 0 });
+    const mv = await listenerFar.takeMove(speaker.welcome.self.id);
+    curX = mv.x;
+    curN = mv.north;
+  }
+  const distFromStageCenter = Math.hypot(curX - stageArrival.x, curN - stageArrival.north);
+  assert.ok(
+    distFromStageCenter > 2.5 && distFromStageCenter < 8.5,
+    `expected speaker off 2.5 m podium inside 8.5 m plaza, got ${distFromStageCenter}`,
+  );
+
+  // Send another voice frame after stepping off the podium -> far listener must receive 0 new frames.
+  await delay(VOICE_FRAME_MS + 15);
+  speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x7c));
+  await delay(440);
+  speaker.send({ type: 'chat', text: 'spotlight-off-stage' });
+  await listenerFar.take('chat');
+
+  assert.equal(
+    listenerFar.voiceFrames.length,
+    1,
+    'far listener must receive zero frames after speaker steps off spotlight podium',
+  );
+
+  for (const client of [speaker, listenerFar, listenerQuiet, listenerBlocked, listenerMeeting]) {
+    client.wire.terminate();
+  }
+});
+
+test('block_peer rejects oversized and non-UUID targetIds without echoing or bloating resumed welcome', async (t) => {
+  const { origin } = await start(t);
+  const client = await connect(origin, 'Marisol');
+  const resumeToken = client.welcome.resumeToken;
+
+  for (let i = 0; i < 80; i++) {
+    const prefix = `marker-${String(i).padStart(3, '0')}-`;
+    const targetId = prefix + 'a'.repeat(1900 - prefix.length);
+    client.send({ type: 'block_peer', blocked: true, targetId });
+  }
+  client.send({ type: 'block_peer', blocked: true, targetId: 'not-a-uuid' });
+  client.send({ type: 'block_peer', blocked: true, targetId: client.welcome.self.id });
+  client.send({ type: 'ping', ts: Date.now() });
+  await client.take('pong');
+
+  const echoed = client.inbox.filter((m) => m.type === 'block_peer');
+  assert.equal(echoed.length, 0, 'malformed or oversized block_peer targetIds must not echo');
+
+  const closed = once(client.wire, 'close');
+  client.wire.terminate();
+  await closed;
+
+  const resumed = await connect(origin, 'Marisol', undefined, resumeToken);
+  assert.equal(resumed.welcome.resumed, true);
+  assert.deepEqual(resumed.welcome.blockedIds, []);
+  const welcomeBytes = Buffer.byteLength(JSON.stringify(resumed.welcome));
+  assert.ok(
+    welcomeBytes <= 65536,
+    `expected resumed welcome payload <= 65536 bytes, got ${welcomeBytes}`,
+  );
+  resumed.wire.terminate();
+});
+
+test('block_peer throttles rapid bursts of valid UUIDs and allows unblocking offline peers', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Marisol');
+  const b = await connect(origin, 'Elena');
+  await a.take('join');
+
+  // Burst 12 valid UUIDs at once; only the initial burst (4) should be accepted and echoed.
+  const targetIds = [b.welcome.self.id, ...Array.from({ length: 11 }, () => randomUUID())];
+  for (const targetId of targetIds) {
+    a.send({ type: 'block_peer', blocked: true, targetId });
+  }
+  a.send({ type: 'ping', ts: Date.now() });
+  await a.take('pong');
+
+  const burstAcks = a.inbox.filter((m) => m.type === 'block_peer');
+  assert.equal(burstAcks.length, 4, 'block_peer burst must be throttled to token bucket burst');
+  assert.deepEqual(
+    burstAcks.map((m) => m.targetId),
+    targetIds.slice(0, 4),
+  );
+  a.inbox.length = 0;
+
+  // Elena leaves the room; after token refill, Marisol can still unblock Elena's UUID.
+  b.send({ type: 'leave' });
+  await a.take('leave');
+  await delay(300);
+
+  a.send({ type: 'block_peer', blocked: false, targetId: b.welcome.self.id });
+  const unblockAck = await a.take('block_peer');
+  assert.deepEqual(unblockAck, {
+    type: 'block_peer',
+    targetId: b.welcome.self.id,
+    blocked: false,
+  });
+
+  // Reconnect and verify only the remaining 3 valid UUIDs persisted.
+  const resumeToken = a.welcome.resumeToken;
+  const closed = once(a.wire, 'close');
+  a.wire.terminate();
+  await closed;
+
+  const resumed = await connect(origin, 'Marisol', undefined, resumeToken);
+  assert.equal(resumed.welcome.resumed, true);
+  assert.deepEqual(resumed.welcome.blockedIds, targetIds.slice(1, 4));
+  resumed.wire.terminate();
+});
+
+test('move broadcasts quantize coordinates to 3 decimals, normalize -0, and preserve full-precision server state', async (t) => {
+  assert.equal(quantizeMoveCoord(1.23456), 1.235);
+  assert.equal(quantizeMoveCoord(-1.23456), -1.235);
+  assert.equal(quantizeMoveCoord(0.1234), 0.123);
+  assert.ok(Object.is(quantizeMoveCoord(-0), 0));
+  assert.ok(Object.is(quantizeMoveCoord(-0.0001), 0));
+  assert.ok(Object.is(quantizeMoveCoord(-0.0004), 0));
+
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 10 });
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  const rawMoveFrames = [];
+  b.wire.on('message', (data, binary) => {
+    if (binary) return;
+    const text = data.toString('utf8');
+    if (text.includes('"type":"moves"') || text.includes('"type":"move"')) {
+      rawMoveFrames.push(text);
+    }
+  });
+
+  const aSelf = a.welcome.self;
+  const fullX = aSelf.x + 0.123456789123456;
+  const fullNorth = aSelf.north + 0.234567891234567;
+  const tinyNegativeAngle = -0.000123456789123;
+
+  a.send({ type: 'move', x: fullX, north: fullNorth, angle: tinyNegativeAngle, sitting: false });
+  const moved = await b.takeMove(aSelf.id);
+  assert.equal(moved.x, quantizeMoveCoord(fullX));
+  assert.equal(moved.north, quantizeMoveCoord(fullNorth));
+  assert.equal(moved.floor, quantizeMoveCoord(aSelf.floor));
+  assert.ok(Object.is(moved.angle, 0), 'tiny negative angle must normalize to +0');
+  assert.ok(rawMoveFrames.length >= 1);
+  const lastMoveFrame = JSON.parse(rawMoveFrames.at(-1));
+  const wireMoves = Array.isArray(lastMoveFrame.moves) ? lastMoveFrame.moves : [lastMoveFrame];
+  const selfWireMove = wireMoves.find((move) => move.id === aSelf.id);
+  assert.ok(selfWireMove, 'expected broadcast move for the moving peer');
+  for (const key of ['x', 'north', 'floor', 'angle']) {
+    assert.ok(
+      !Object.is(selfWireMove[key], -0),
+      `wire JSON must not emit -0 for ${key}, got ${String(selfWireMove[key])}`,
+    );
+  }
+
+  // An invalid move triggers a position correction using the server's full-precision state.
+  a.send({ type: 'move', x: 0, north: 81, angle: 0 });
+  const corrected = await a.take('position');
+  assert.equal(corrected.x, fullX, 'server retains full-precision x for collision state');
+  assert.equal(
+    corrected.north,
+    fullNorth,
+    'server retains full-precision north for collision state',
+  );
+  assert.equal(corrected.floor, aSelf.floor);
+
+  // Teleport single-move broadcast also quantizes coordinates to 3 decimals.
+  const targetSpot = spots.find((spot) => spot.id);
+  assert.ok(targetSpot, 'expected at least one teleport spot');
+  a.send({ type: 'teleport', targetType: 'spot', spotId: targetSpot.id });
+  const teleportReply = await a.take('teleport');
+  const teleportMove = await b.take('move');
+  assert.equal(teleportMove.id, aSelf.id);
+  assert.equal(teleportMove.x, quantizeMoveCoord(teleportReply.x));
+  assert.equal(teleportMove.north, quantizeMoveCoord(teleportReply.north));
+  assert.equal(teleportMove.floor, quantizeMoveCoord(teleportReply.floor));
+  assert.equal(teleportMove.angle, quantizeMoveCoord(teleportReply.angle));
+});
+
+test('multiple moves in one MOVE_INTERVAL window reuse peer moveSnapshot and shrink payload bytes', async (t) => {
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 80 });
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  const aSelf = a.welcome.self;
+  const queuedSnapshots = [];
+  const origMapSet = Map.prototype.set;
+  t.mock.method(Map.prototype, 'set', function (key, value) {
+    if (
+      value &&
+      typeof value === 'object' &&
+      value.id === aSelf.id &&
+      Object.hasOwn(value, 'sitting')
+    ) {
+      queuedSnapshots.push(value);
+    }
+    return origMapSet.call(this, key, value);
+  });
+
+  const rawMovesBytes = [];
+  b.wire.on('message', (data, binary) => {
+    if (binary) return;
+    const text = data.toString('utf8');
+    if (text.includes('"type":"moves"')) {
+      rawMovesBytes.push(Buffer.byteLength(text, 'utf8'));
+    }
+  });
+
+  const move1 = {
+    x: aSelf.x + 0.11111111111111,
+    north: aSelf.north + 0.12345678912345,
+    angle: 0.98765432198765,
+  };
+  const move2 = {
+    x: aSelf.x + 0.22222222222222,
+    north: aSelf.north + 0.23456789123456,
+    angle: 1.23456789123456,
+  };
+
+  // Send two moves within the same MOVE_INTERVAL flush window.
+  a.send({ type: 'move', ...move1, sitting: false });
+  a.send({ type: 'move', ...move2, sitting: false });
+
+  const firstFlushed = await b.takeMove(aSelf.id);
+  assert.equal(queuedSnapshots.length, 2, 'both moves in the window should queue a snapshot');
+  assert.strictEqual(
+    queuedSnapshots[0],
+    queuedSnapshots[1],
+    'moves within one MOVE_INTERVAL window must reuse the same snapshot object',
+  );
+  assert.equal(firstFlushed.x, quantizeMoveCoord(move2.x));
+  assert.equal(firstFlushed.north, quantizeMoveCoord(move2.north));
+  assert.equal(firstFlushed.angle, quantizeMoveCoord(move2.angle));
+
+  const unroundedBytes = Buffer.byteLength(
+    JSON.stringify({
+      type: 'moves',
+      moves: [
+        {
+          id: aSelf.id,
+          x: move2.x,
+          north: move2.north,
+          floor: aSelf.floor,
+          angle: move2.angle,
+          sitting: false,
+        },
+      ],
+    }),
+    'utf8',
+  );
+  const quantizedBytes = rawMovesBytes[0];
+  assert.ok(
+    quantizedBytes < unroundedBytes,
+    `expected quantized moves payload (${quantizedBytes} B) to be smaller than unrounded (${unroundedBytes} B)`,
+  );
+
+  // A move in the next flush window reuses the exact same peer snapshot object.
+  const move3 = {
+    x: aSelf.x + 0.3333333333333333,
+    north: aSelf.north + 0.3456789123456789,
+    angle: -1.543210987654321,
+  };
+  a.send({ type: 'move', ...move3, sitting: false });
+  const secondFlushed = await b.takeMove(aSelf.id);
+  assert.equal(queuedSnapshots.length, 3);
+  assert.strictEqual(
+    queuedSnapshots[2],
+    queuedSnapshots[0],
+    'subsequent flush windows must keep reusing the same peer snapshot object',
+  );
+  assert.equal(secondFlushed.x, quantizeMoveCoord(move3.x));
+  assert.equal(secondFlushed.north, quantizeMoveCoord(move3.north));
+  assert.equal(secondFlushed.angle, quantizeMoveCoord(move3.angle));
 });

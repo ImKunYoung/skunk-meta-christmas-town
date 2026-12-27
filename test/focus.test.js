@@ -1,12 +1,29 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { PerspectiveCamera, Scene, Vector3 } from 'three';
+import { projectNameplate } from '../src/calavera.js';
+import { createCharacterSystem } from '../src/character.js';
 import {
+  createBackgroundInertController,
+  createHoverFocusAutoDismiss,
+  createTablistController,
   findAdjacentEntry,
   isFocusableElement,
+  isLiveRegionElement,
   reconcileChildren,
+  resolveTablistNavigationIndex,
   restoreFocusBeforeHide,
+  syncTabElementState,
   wireFocusTrap,
 } from '../src/focus.js';
+import {
+  beginNameplateFrame,
+  flushNameplateFrame,
+  hideNameplate,
+  positionNameplate,
+} from '../src/nameplate.js';
+import { createLazyCharacterController } from '../src/world.js';
 
 function createFocusTrapHarness(elementIds = ['first', 'middle', 'last']) {
   const listeners = new Map();
@@ -653,4 +670,934 @@ test('restoreFocusBeforeHide guards contained focus, excludes <details> summary,
     true,
   );
   assert.equal(fallbackCalls, 1);
+});
+
+function createTypedDom() {
+  const { doc, makeEl } = createMockDom();
+  doc.contains = (node) => doc.body.contains(node);
+  const makeTyped = (tagName, id) => {
+    const el = makeEl(id);
+    el.tagName = tagName.toUpperCase();
+    el.isConnected = true;
+    el.hidden = false;
+    el.disabled = false;
+    el.inert = false;
+    el.open = true;
+    el.parentElement = null;
+    el.ownerDocument = doc;
+    const origInsert = el.insertBefore;
+    el.insertBefore = (node, ref) => {
+      const result = origInsert(node, ref);
+      node.parentElement = el;
+      return result;
+    };
+    return el;
+  };
+  return { doc, makeTyped };
+}
+
+test('restoreFocusBeforeHide handles custom status clear, custom status input exit, and visitor card close/DM handoff', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const canvas = makeTyped('canvas', 'world');
+  const focusWorld = () => canvas.focus({ preventScroll: true });
+
+  // 1. Custom status clear button -> moves focus to #custom-status-input before hiding
+  const presenceMenu = makeTyped('details', 'presence-menu');
+  const presenceSummary = makeTyped('summary', 'presence-summary');
+  const customStatusEmoji = makeTyped('select', 'custom-status-emoji');
+  const customStatusInput = makeTyped('input', 'custom-status-input');
+  const customStatusClear = makeTyped('button', 'custom-status-clear');
+  presenceMenu.insertBefore(presenceSummary, null);
+  presenceMenu.insertBefore(customStatusEmoji, null);
+  presenceMenu.insertBefore(customStatusInput, null);
+  presenceMenu.insertBefore(customStatusClear, null);
+  doc.body.insertBefore(canvas, null);
+  doc.body.insertBefore(presenceMenu, null);
+
+  customStatusClear.focus();
+  assert.equal(
+    restoreFocusBeforeHide(customStatusClear, {
+      doc,
+      candidates: [customStatusInput],
+      fallback: focusWorld,
+    }),
+    true,
+  );
+  customStatusClear.hidden = true;
+  assert.equal(doc.activeElement, customStatusInput);
+  assert.deepEqual(customStatusInput.lastFocusOptions, { preventScroll: true });
+
+  // 2. Confirming/canceling #custom-status-input moves focus to a visible control inside #presence-menu
+  customStatusInput.focus();
+  assert.equal(
+    restoreFocusBeforeHide(customStatusInput, {
+      doc,
+      candidates: [presenceSummary, customStatusEmoji],
+      fallback: focusWorld,
+    }),
+    true,
+  );
+  assert.equal(doc.activeElement, presenceSummary);
+  assert.equal(presenceMenu.contains(doc.activeElement), true);
+  assert.notEqual(doc.activeElement, doc.body);
+
+  // 3. Visitor action card close restores focus to visible opener or falls back to canvas
+  const opener = makeTyped('button', 'visitor-nameplate');
+  const visitorCard = makeTyped('section', 'visitor-action-card');
+  const jumpBtn = makeTyped('button', 'visitor-jump');
+  const chatInput = makeTyped('input', 'chat-input');
+  visitorCard.insertBefore(jumpBtn, null);
+  doc.body.insertBefore(opener, null);
+  doc.body.insertBefore(visitorCard, null);
+  doc.body.insertBefore(chatInput, null);
+
+  // Opener visible -> moves focus to opener before hiding
+  jumpBtn.focus();
+  assert.equal(
+    restoreFocusBeforeHide(visitorCard, { doc, candidates: [opener], fallback: focusWorld }),
+    true,
+  );
+  visitorCard.hidden = true;
+  assert.equal(doc.activeElement, opener);
+
+  // Opener hidden (e.g., peer disconnected) -> falls back to canvas
+  visitorCard.hidden = false;
+  opener.hidden = true;
+  jumpBtn.focus();
+  assert.equal(
+    restoreFocusBeforeHide(visitorCard, { doc, candidates: [opener], fallback: focusWorld }),
+    true,
+  );
+  visitorCard.hidden = true;
+  assert.equal(doc.activeElement, canvas);
+
+  // DM handoff: chatInput focused before closing card -> restoreFocusBeforeHide is a no-op
+  visitorCard.hidden = false;
+  canvas.focusCount = 0;
+  chatInput.focus();
+  assert.equal(
+    restoreFocusBeforeHide(visitorCard, { doc, candidates: [opener], fallback: focusWorld }),
+    false,
+  );
+  visitorCard.hidden = true;
+  assert.equal(doc.activeElement, chatInput);
+  assert.equal(canvas.focusCount, 0);
+});
+
+test('nameplate hideNameplate, positionNameplate, and projectNameplate restore focus before hiding in both unbatched and batched modes', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const canvas = makeTyped('canvas', 'world');
+  doc.body.insertBefore(canvas, null);
+
+  const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+  camera.position.set(0, 1.64, 0);
+  camera.lookAt(0, 1.64, -10);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+  const scratch = new Vector3();
+
+  function makeLabel(id) {
+    const events = [];
+    const el = makeTyped('button', id);
+    el.style = { transform: '' };
+    let hidden = false;
+    Object.defineProperty(el, 'hidden', {
+      get: () => hidden,
+      set: (value) => {
+        events.push(`hidden=${Boolean(value)}`);
+        hidden = Boolean(value);
+      },
+      configurable: true,
+    });
+    doc.body.insertBefore(el, null);
+    const onFocusFallback = () => {
+      events.push('fallback');
+      canvas.focus({ preventScroll: true });
+    };
+    return { el, events, onFocusFallback };
+  }
+
+  // 1. Unbatched hideNameplate restores focus before setting hidden = true
+  const unbatched = makeLabel('lbl-unbatched');
+  unbatched.el.focus();
+  hideNameplate(unbatched.el, unbatched.onFocusFallback);
+  assert.equal(doc.activeElement, canvas);
+  assert.equal(unbatched.el.hidden, true);
+  assert.deepEqual(unbatched.events, ['fallback', 'hidden=true']);
+
+  // 2. Unbatched positionNameplate offscreen restores focus before setting hidden = true
+  const offscreen = makeLabel('lbl-offscreen');
+  offscreen.el.focus();
+  positionNameplate(
+    offscreen.el,
+    { x: 2, y: 0, z: 0 },
+    1280,
+    720,
+    undefined,
+    offscreen.onFocusFallback,
+  );
+  assert.equal(doc.activeElement, canvas);
+  assert.equal(offscreen.el.hidden, true);
+  assert.deepEqual(offscreen.events, ['fallback', 'hidden=true']);
+
+  // 3. Unbatched projectNameplate distance culling restores focus before setting hidden = true
+  const tooFar = makeLabel('lbl-too-far');
+  tooFar.el.focus();
+  projectNameplate(
+    tooFar.el,
+    0,
+    1.64,
+    -50,
+    camera,
+    1280,
+    720,
+    15 ** 2,
+    scratch,
+    tooFar.onFocusFallback,
+  );
+  assert.equal(doc.activeElement, canvas);
+  assert.equal(tooFar.el.hidden, true);
+  assert.deepEqual(tooFar.events, ['fallback', 'hidden=true']);
+
+  // 4. Batched flushNameplateFrame restores focus before setting hidden = true
+  const batched = makeLabel('lbl-batched');
+  batched.el.focus();
+  beginNameplateFrame();
+  projectNameplate(
+    batched.el,
+    0,
+    1.64,
+    5,
+    camera,
+    1280,
+    720,
+    30 ** 2,
+    scratch,
+    batched.onFocusFallback,
+  );
+  assert.equal(batched.el.hidden, false);
+  flushNameplateFrame();
+  assert.equal(doc.activeElement, canvas);
+  assert.equal(batched.el.hidden, true);
+  assert.deepEqual(batched.events, ['fallback', 'hidden=true']);
+
+  // 5. Unfocused label hiding never invokes onFocusFallback
+  const idle = makeLabel('lbl-idle');
+  canvas.focus();
+  hideNameplate(idle.el, idle.onFocusFallback);
+  assert.equal(idle.el.hidden, true);
+  assert.deepEqual(idle.events, ['hidden=true']);
+});
+
+test('createCharacterSystem restores focus before removing or culling focused visitor nameplates', () => {
+  const events = [];
+  const doc = {
+    activeElement: null,
+    body: null,
+    createElement(tag) {
+      let hidden = false;
+      const attrs = new Map();
+      const children = [];
+      const el = {
+        tagName: String(tag).toUpperCase(),
+        className: '',
+        textContent: '',
+        type: '',
+        dataset: {},
+        style: {
+          transform: '',
+          setProperty(k, v) {
+            this[k] = v;
+          },
+        },
+        children,
+        ownerDocument: doc,
+        get hidden() {
+          return hidden;
+        },
+        set hidden(v) {
+          if (el.tagName === 'BUTTON') events.push(`hidden=${Boolean(v)}`);
+          hidden = Boolean(v);
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+        },
+        getAttribute(k) {
+          return attrs.get(k) ?? null;
+        },
+        removeAttribute(k) {
+          attrs.delete(k);
+        },
+        append(...nodes) {
+          for (const n of nodes) {
+            if (n && typeof n === 'object') {
+              n.parentNode = el;
+              children.push(n);
+            }
+          }
+        },
+        appendChild(node) {
+          node.parentNode = el;
+          children.push(node);
+          return node;
+        },
+        contains(target) {
+          if (target === el) return true;
+          return children.some((child) => child.contains?.(target));
+        },
+        focus() {
+          doc.activeElement = el;
+        },
+        remove() {
+          if (el.tagName === 'BUTTON') events.push('remove');
+          if (doc.activeElement && el.contains(doc.activeElement)) {
+            doc.activeElement = doc.body;
+          }
+        },
+      };
+      return el;
+    },
+    createElementNS(_ns, tag) {
+      return doc.createElement(tag);
+    },
+  };
+  doc.body = doc.createElement('body');
+  const canvas = doc.createElement('canvas');
+  doc.activeElement = doc.body;
+
+  const hadOwnDocument = Object.hasOwn(globalThis, 'document');
+  const prevDocument = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const names = doc.createElement('div');
+    const scene = new Scene();
+    const onFocusFallback = () => {
+      events.push('fallback');
+      canvas.focus({ preventScroll: true });
+    };
+    const sys = createCharacterSystem(scene, names, { initialCapacity: 4, onFocusFallback });
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+    camera.position.set(0, 1.64, 0);
+    camera.lookAt(0, 1.64, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    // 1. remove(id) while nameplate is focused -> fallback runs before remove()
+    const a1 = sys.add({
+      id: 'p1',
+      name: 'Alice',
+      color: '#ff66aa',
+      x: 0,
+      north: 5,
+      floor: 0,
+      angle: 0,
+    });
+    a1.label.focus();
+    events.length = 0;
+    sys.remove('p1');
+    assert.equal(doc.activeElement, canvas);
+    assert.deepEqual(events, ['fallback', 'remove']);
+
+    // 2. clear() while nameplate is focused -> fallback runs before remove()
+    const a2 = sys.add({
+      id: 'p2',
+      name: 'Bob',
+      color: '#44ccff',
+      x: 0,
+      north: 5,
+      floor: 0,
+      angle: 0,
+    });
+    a2.label.focus();
+    events.length = 0;
+    sys.clear();
+    assert.equal(doc.activeElement, canvas);
+    assert.deepEqual(events, ['fallback', 'remove']);
+
+    // 3. Frustum culling in animate() while nameplate is focused -> fallback runs before hidden = true
+    const a3 = sys.add({
+      id: 'p3',
+      name: 'Cara',
+      color: '#ffaa33',
+      x: 0,
+      north: 5,
+      floor: 0,
+      angle: 0,
+    });
+    sys.animate(camera, 1280, 720, 0.016);
+    assert.equal(a3.label.hidden, false);
+    a3.label.focus();
+    events.length = 0;
+    // Move actor behind camera beyond frustum
+    a3.x = 0;
+    a3.z = 50;
+    sys.animate(camera, 1280, 720, 0.016);
+    assert.equal(a3.label.hidden, true);
+    assert.equal(doc.activeElement, canvas);
+    assert.deepEqual(events, ['fallback', 'hidden=true']);
+
+    sys.dispose();
+  } finally {
+    if (hadOwnDocument) globalThis.document = prevDocument;
+    else delete globalThis.document;
+  }
+});
+
+test('createLazyCharacterController forwards focusFallback to createCharacterSystem', async () => {
+  let receivedOptions = null;
+  const fallback = () => {};
+  const controller = createLazyCharacterController(null, null, {
+    focusFallback: fallback,
+    loadModule: async () => ({
+      createCharacterSystem(_scene, _names, options) {
+        receivedOptions = options;
+        return {
+          add() {},
+          remove() {},
+          clear() {},
+          animate() {},
+          dispose() {},
+          setPresence() {},
+          setQuietMode() {},
+          setHandRaised() {},
+          setVoice() {},
+          triggerEmote() {},
+          showBubble() {},
+          setNameplateExpanded() {},
+          refreshLocale() {},
+        };
+      },
+      createCharacter() {
+        return { setVisible() {}, dispose() {} };
+      },
+    }),
+  });
+
+  controller.add({ id: 'peer-1', name: 'Peer', color: '#fff', x: 0, north: 0, floor: 0, angle: 0 });
+  await controller.whenPendingLoad();
+  assert.equal(receivedOptions?.focusFallback, fallback);
+});
+
+test('src/hud-session.js wires restoreFocusBeforeHide across custom status and visitor card hide paths', () => {
+  const source = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /customStatusInput\.blur\s*\(/);
+  assert.match(source, /restoreFocusBeforeHide\(customStatusClear,/);
+  assert.match(source, /restoreFocusBeforeHide\(customStatusInput,/);
+  assert.match(source, /restoreFocusBeforeHide\(visitorCard\.item,/);
+  assert.match(
+    source,
+    /controls\.messageBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?startDirectMessage\(id\);\s*onAfterMessage\?\.\(id\);/,
+  );
+  assert.match(
+    source,
+    /bindSessionVisitorControls\(visitorCard,\s*\{[\s\S]*?onAfterMessage:\s*\(\)\s*=>\s*\{\s*closeVisitorCard\(\{\s*restoreFocus:\s*false,\s*announce:\s*false\s*\}\);\s*\}/,
+  );
+});
+
+test('createBackgroundInertController marks ancestor siblings inert while preserving live regions, exclusions, and pre-existing inert state', () => {
+  function makeEl(id, { attrs = {}, inert = false } = {}) {
+    const el = {
+      id,
+      inert,
+      parentElement: null,
+      children: [],
+      getAttribute: (name) => (name in attrs ? attrs[name] : null),
+      appendChild(child) {
+        child.parentElement = el;
+        el.children.push(child);
+        return child;
+      },
+    };
+    return el;
+  }
+
+  const app = makeEl('app');
+  const world = app.appendChild(makeEl('world', { inert: true }));
+  const names = app.appendChild(makeEl('names'));
+  const arrival = app.appendChild(makeEl('arrival'));
+  const hud = app.appendChild(makeEl('hud'));
+  const topbar = hud.appendChild(makeEl('topbar'));
+  const helpModal = hud.appendChild(makeEl('controls-help-modal'));
+  const webglNotice = app.appendChild(makeEl('webgl-notice'));
+  const livePolite = app.appendChild(
+    makeEl('hud-live-polite', { attrs: { role: 'status', 'aria-live': 'polite' } }),
+  );
+  const liveAssertive = app.appendChild(
+    makeEl('hud-live-assertive', { attrs: { role: 'alert', 'aria-live': 'assertive' } }),
+  );
+
+  assert.equal(isLiveRegionElement(livePolite), true);
+  assert.equal(isLiveRegionElement(liveAssertive), true);
+  assert.equal(isLiveRegionElement(world), false);
+
+  // Arrival controller adopts pre-existing inert #world and excludes #webgl-notice
+  const arrivalInert = createBackgroundInertController(arrival, {
+    levels: 1,
+    initialTargets: [world],
+    exclude: (el) => el.id === 'webgl-notice',
+  });
+  assert.equal(arrivalInert.isActive(), true);
+  arrivalInert.setActive(false);
+  assert.equal(world.inert, false);
+  assert.equal(arrivalInert.isActive(), false);
+
+  // Return to arrival marks #world, #names, #hud inert while sparing live regions and #webgl-notice
+  arrivalInert.setActive(true);
+  assert.equal(world.inert, true);
+  assert.equal(names.inert, true);
+  assert.equal(hud.inert, true);
+  assert.equal(arrival.inert, false);
+  assert.equal(webglNotice.inert, false);
+  assert.equal(livePolite.inert, false);
+  assert.equal(liveAssertive.inert, false);
+
+  // Entering world again restores all arrival-marked targets
+  arrivalInert.setActive(false);
+  assert.equal(world.inert, false);
+  assert.equal(names.inert, false);
+  assert.equal(hud.inert, false);
+
+  // Modal controller (2 levels) marks #hud siblings and #app siblings without touching live regions
+  const modalInert = createBackgroundInertController(helpModal, { levels: 2 });
+  modalInert.setActive(true);
+  assert.equal(topbar.inert, true);
+  assert.equal(world.inert, true);
+  assert.equal(arrival.inert, true);
+  assert.equal(helpModal.inert, false);
+  assert.equal(hud.inert, false);
+  assert.equal(livePolite.inert, false);
+  assert.equal(liveAssertive.inert, false);
+
+  // Idempotent repeat activation does not lose tracked targets
+  modalInert.setActive(true);
+  modalInert.setActive(false);
+  assert.equal(topbar.inert, false);
+  assert.equal(world.inert, false);
+  assert.equal(arrival.inert, false);
+});
+
+function createMockTabButtonForFocusTest(id) {
+  const listeners = new Map();
+  const attrs = new Map();
+  const classes = new Set();
+  const focusCalls = [];
+  return {
+    id,
+    tabIndex: -1,
+    focusCalls,
+    classList: {
+      toggle(name, force) {
+        if (force === undefined) {
+          if (classes.has(name)) {
+            classes.delete(name);
+            return false;
+          }
+          classes.add(name);
+          return true;
+        }
+        if (force) classes.add(name);
+        else classes.delete(name);
+        return Boolean(force);
+      },
+      contains(name) {
+        return classes.has(name);
+      },
+    },
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    focus(opts) {
+      focusCalls.push(opts ?? null);
+    },
+    listenerCount(type) {
+      return listeners.get(type)?.size ?? 0;
+    },
+    dispatch(type, overrides = {}) {
+      const event = {
+        defaultPrevented: false,
+        propagationStopped: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          this.propagationStopped = true;
+        },
+        ...overrides,
+      };
+      for (const fn of [...(listeners.get(type) ?? [])]) {
+        fn(event);
+      }
+      return event;
+    },
+  };
+}
+
+test('resolveTablistNavigationIndex and syncTabElementState handle wrap-around, modifiers, and ARIA state', () => {
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight' }, 0, 3), 1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight' }, 2, 3), 0);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowLeft' }, 0, 3), 2);
+  assert.equal(resolveTablistNavigationIndex({ key: 'Home' }, 2, 3), 0);
+  assert.equal(resolveTablistNavigationIndex({ key: 'End' }, 0, 3), 2);
+  assert.equal(resolveTablistNavigationIndex({ key: 'Escape' }, 0, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight', altKey: true }, 0, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight', ctrlKey: true }, 0, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight', metaKey: true }, 0, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight' }, -1, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight' }, 0, 0), -1);
+
+  const btn = createMockTabButtonForFocusTest('tab-a');
+  const panel = { hidden: true };
+  syncTabElementState(btn, true, { panel });
+  assert.equal(btn.classList.contains('is-active'), true);
+  assert.equal(btn.getAttribute('aria-selected'), 'true');
+  assert.equal(btn.getAttribute('tabindex'), '0');
+  assert.equal(btn.tabIndex, 0);
+  assert.equal(panel.hidden, false);
+
+  syncTabElementState(btn, false, { panel, toggleActiveClass: false });
+  assert.equal(btn.classList.contains('is-active'), true);
+  assert.equal(btn.getAttribute('aria-selected'), 'false');
+  assert.equal(btn.getAttribute('tabindex'), '-1');
+  assert.equal(btn.tabIndex, -1);
+  assert.equal(panel.hidden, true);
+});
+
+test('createTablistController manages click selection, keyboard wrap-around, modifier bypass, onSelect, and destroy', () => {
+  const btnA = createMockTabButtonForFocusTest('tab-a');
+  const btnB = createMockTabButtonForFocusTest('tab-b');
+  const btnC = createMockTabButtonForFocusTest('tab-c');
+  const panelA = { hidden: true };
+  const panelB = { hidden: false };
+  const panelC = { hidden: false };
+  const selections = [];
+
+  const controller = createTablistController({
+    tabs: [
+      { id: 'a', button: btnA, panel: panelA },
+      { id: 'b', button: btnB, panel: panelB },
+      { id: 'c', button: btnC, panel: panelC },
+    ],
+    initialTab: 'a',
+    onSelect: (tab, meta) => selections.push({ tab, ...meta }),
+    stopPropagation: true,
+  });
+
+  // Initial state applies silently (notify: false)
+  assert.equal(controller.getActiveTab(), 'a');
+  assert.equal(selections.length, 0);
+  assert.equal(btnA.classList.contains('is-active'), true);
+  assert.equal(btnA.getAttribute('aria-selected'), 'true');
+  assert.equal(btnA.getAttribute('tabindex'), '0');
+  assert.equal(btnA.tabIndex, 0);
+  assert.equal(panelA.hidden, false);
+  assert.equal(btnB.getAttribute('aria-selected'), 'false');
+  assert.equal(btnB.getAttribute('tabindex'), '-1');
+  assert.equal(btnB.tabIndex, -1);
+  assert.equal(panelB.hidden, true);
+
+  // Pointer click selects tab without focusing and reports viaKeyboard: false
+  btnB.dispatch('click', { detail: 1 });
+  assert.equal(controller.getActiveTab(), 'b');
+  assert.equal(btnB.focusCalls.length, 0);
+  assert.deepEqual(selections.at(-1), { tab: 'b', previousTab: 'a', viaKeyboard: false });
+
+  // Keyboard-activated click (detail === 0) reports viaKeyboard: true
+  btnC.dispatch('click', { detail: 0 });
+  assert.equal(controller.getActiveTab(), 'c');
+  assert.deepEqual(selections.at(-1), { tab: 'c', previousTab: 'b', viaKeyboard: true });
+
+  // ArrowRight wraps c -> a, focuses with preventScroll, prevents default, and stops propagation
+  const wrapRight = btnC.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(wrapRight.defaultPrevented, true);
+  assert.equal(wrapRight.propagationStopped, true);
+  assert.equal(controller.getActiveTab(), 'a');
+  assert.deepEqual(btnA.focusCalls.at(-1), { preventScroll: true });
+  assert.deepEqual(selections.at(-1), { tab: 'a', previousTab: 'c', viaKeyboard: true });
+
+  // ArrowLeft wraps a -> c
+  const wrapLeft = btnA.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(wrapLeft.defaultPrevented, true);
+  assert.equal(controller.getActiveTab(), 'c');
+  assert.deepEqual(btnC.focusCalls.at(-1), { preventScroll: true });
+
+  // Home -> a, End -> c
+  btnC.dispatch('keydown', { key: 'Home' });
+  assert.equal(controller.getActiveTab(), 'a');
+  btnA.dispatch('keydown', { key: 'End' });
+  assert.equal(controller.getActiveTab(), 'c');
+
+  // Modifier keys and unrelated keys are bypassed without preventing default
+  for (const mod of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+    const modEvent = btnC.dispatch('keydown', { key: 'ArrowRight', ...mod });
+    assert.equal(modEvent.defaultPrevented, false);
+    assert.equal(modEvent.propagationStopped, false);
+    assert.equal(controller.getActiveTab(), 'c');
+  }
+  const escEvent = btnC.dispatch('keydown', { key: 'Escape' });
+  assert.equal(escEvent.defaultPrevented, false);
+  assert.equal(controller.getActiveTab(), 'c');
+
+  // Programmatic setActiveTab ignores unknown IDs and respects notify: false
+  const countBefore = selections.length;
+  assert.equal(controller.setActiveTab('nonexistent'), 'c');
+  assert.equal(controller.setActiveTab('b', { notify: false }), 'b');
+  assert.equal(selections.length, countBefore);
+  assert.equal(panelB.hidden, false);
+  assert.equal(panelC.hidden, true);
+
+  // destroy() removes all click and keydown listeners
+  controller.destroy();
+  assert.equal(btnA.listenerCount('click'), 0);
+  assert.equal(btnA.listenerCount('keydown'), 0);
+  btnA.dispatch('click', { detail: 1 });
+  assert.equal(controller.getActiveTab(), 'b');
+});
+
+test('createTablistController supports optional panels, requirePanel filtering, stopPropagation: false, and fallbackTab', () => {
+  const btnOne = createMockTabButtonForFocusTest('one');
+  const btnTwo = createMockTabButtonForFocusTest('two');
+  const panelOne = { hidden: true };
+
+  // Optional panels allowed by default (requirePanel: false)
+  const optionalCtrl = createTablistController({
+    tabs: [
+      { id: 'one', button: btnOne, panel: panelOne },
+      { id: 'two', button: btnTwo },
+    ],
+    initialTab: 'missing',
+    fallbackTab: 'two',
+  });
+  assert.equal(optionalCtrl.getActiveTab(), 'two');
+  assert.equal(panelOne.hidden, true);
+  assert.equal(btnTwo.getAttribute('aria-selected'), 'true');
+
+  const keyEvent = btnTwo.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(keyEvent.defaultPrevented, true);
+  assert.equal(keyEvent.propagationStopped, false);
+  assert.equal(optionalCtrl.getActiveTab(), 'one');
+  assert.equal(panelOne.hidden, false);
+  optionalCtrl.destroy();
+
+  // requirePanel: true drops entries lacking a panel
+  const strictCtrl = createTablistController({
+    tabs: [
+      { id: 'one', button: btnOne, panel: panelOne },
+      { id: 'two', button: btnTwo },
+    ],
+    initialTab: 'two',
+    requirePanel: true,
+  });
+  assert.equal(strictCtrl.getActiveTab(), 'one');
+  assert.equal(strictCtrl.setActiveTab('two'), 'one');
+  strictCtrl.destroy();
+});
+
+function createAutoDismissHarness() {
+  const { doc, makeTyped } = createTypedDom();
+  const listeners = new Map();
+  const card = makeTyped('section', 'dismissible-card');
+  const firstBtn = makeTyped('button', 'card-first-btn');
+  const secondBtn = makeTyped('button', 'card-second-btn');
+  const fallbackBtn = makeTyped('button', 'fallback-btn');
+  const outsideBtn = makeTyped('button', 'outside-btn');
+
+  card.addEventListener = (type, fn) => {
+    if (!listeners.has(type)) listeners.set(type, new Set());
+    listeners.get(type).add(fn);
+  };
+  card.removeEventListener = (type, fn) => {
+    listeners.get(type)?.delete(fn);
+  };
+  card.emit = (type, event = {}) => {
+    for (const fn of [...(listeners.get(type) ?? [])]) {
+      fn({ type, target: card, ...event });
+    }
+  };
+  card.listenerCount = (type) => listeners.get(type)?.size ?? 0;
+
+  card.insertBefore(firstBtn, null);
+  card.insertBefore(secondBtn, null);
+  doc.body.insertBefore(card, null);
+  doc.body.insertBefore(fallbackBtn, null);
+  doc.body.insertBefore(outsideBtn, null);
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  const setTimer = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  const clearTimer = (id) => {
+    timers.delete(id);
+  };
+  const flushTimers = () => {
+    const pending = [...timers.entries()];
+    timers.clear();
+    for (const [, entry] of pending) entry.fn();
+  };
+
+  return {
+    doc,
+    card,
+    firstBtn,
+    secondBtn,
+    fallbackBtn,
+    outsideBtn,
+    timers,
+    setTimer,
+    clearTimer,
+    flushTimers,
+  };
+}
+
+test('createHoverFocusAutoDismiss pauses on hover and focus, guards internal focusout, and resolves dynamic delays', () => {
+  const fx = createAutoDismissHarness();
+  let delayMs = 2600;
+  let allowed = true;
+  let autoDismissCalls = 0;
+
+  const helper = createHoverFocusAutoDismiss({
+    element: fx.card,
+    doc: fx.doc,
+    fallbackTargets: [fx.fallbackBtn],
+    canSchedule: () => allowed,
+    getDelayMs: () => delayMs,
+    onAutoDismiss: () => {
+      autoDismissCalls += 1;
+    },
+    setTimer: fx.setTimer,
+    clearTimer: fx.clearTimer,
+  });
+
+  // Schedules with dynamic delay
+  helper.schedule();
+  assert.equal(fx.timers.size, 1);
+  assert.equal([...fx.timers.values()][0].ms, 2600);
+
+  // Hovering pauses timer; mouseleave resumes with updated delay
+  delayMs = 3600;
+  fx.card.emit('mouseenter');
+  assert.equal(fx.timers.size, 0);
+  fx.card.emit('mouseleave');
+  assert.equal(fx.timers.size, 1);
+  assert.equal([...fx.timers.values()][0].ms, 3600);
+
+  // Focus inside pauses timer; focusout moving to another child inside element keeps timer paused
+  fx.card.emit('focusin', { target: fx.firstBtn });
+  assert.equal(fx.timers.size, 0);
+  fx.card.emit('focusout', { target: fx.firstBtn, relatedTarget: fx.secondBtn });
+  assert.equal(fx.timers.size, 0);
+
+  // Focus moving outside resumes timer
+  fx.card.emit('focusout', { target: fx.secondBtn, relatedTarget: fx.outsideBtn });
+  assert.equal(fx.timers.size, 1);
+
+  // Combined hover + focus requires both to end before rescheduling
+  fx.card.emit('mouseenter');
+  fx.card.emit('focusin', { target: fx.firstBtn });
+  assert.equal(fx.timers.size, 0);
+  fx.card.emit('mouseleave');
+  assert.equal(fx.timers.size, 0);
+  fx.card.emit('focusout', { target: fx.firstBtn, relatedTarget: fx.outsideBtn });
+  assert.equal(fx.timers.size, 1);
+
+  // resetInteraction clears stuck hover/focus state so schedule works again
+  fx.card.emit('mouseenter');
+  fx.card.emit('focusin', { target: fx.firstBtn });
+  assert.equal(fx.timers.size, 0);
+  helper.resetInteraction();
+  helper.schedule();
+  assert.equal(fx.timers.size, 1);
+
+  // Non-positive delay or canSchedule() === false skips timer scheduling
+  allowed = false;
+  helper.schedule();
+  assert.equal(fx.timers.size, 0);
+  allowed = true;
+  delayMs = 0;
+  helper.schedule();
+  assert.equal(fx.timers.size, 0);
+
+  // Firing timer invokes onAutoDismiss and hides element
+  delayMs = 1500;
+  helper.schedule();
+  assert.equal(fx.timers.size, 1);
+  fx.flushTimers();
+  assert.equal(autoDismissCalls, 1);
+  assert.equal(fx.card.hidden, true);
+
+  helper.destroy();
+});
+
+test('createHoverFocusAutoDismiss restores focus before hiding and cleans up all four listeners on destroy', () => {
+  const fx = createAutoDismissHarness();
+  const restoreLog = [];
+
+  const helper = createHoverFocusAutoDismiss({
+    element: fx.card,
+    doc: fx.doc,
+    fallbackTargets: [fx.fallbackBtn],
+    onRestoreFocus: () => {
+      restoreLog.push(`fallback:hidden=${fx.card.hidden}`);
+    },
+    getDelayMs: () => 5000,
+    setTimer: fx.setTimer,
+    clearTimer: fx.clearTimer,
+  });
+
+  // 1. Focus inside visible card -> moves focus to fallback target before hiding
+  fx.firstBtn.focus();
+  assert.equal(fx.doc.activeElement, fx.firstBtn);
+  const origFocus = fx.fallbackBtn.focus;
+  fx.fallbackBtn.focus = (opts) => {
+    restoreLog.push(`candidate:hidden=${fx.card.hidden}`);
+    origFocus(opts);
+  };
+
+  helper.hideNow();
+  assert.equal(fx.card.hidden, true);
+  assert.equal(fx.doc.activeElement, fx.fallbackBtn);
+  assert.deepEqual(restoreLog, ['candidate:hidden=false']);
+
+  // 2. Calling hideNow when already hidden does not re-run focus restoration
+  restoreLog.length = 0;
+  fx.fallbackBtn.disabled = true;
+  fx.doc.activeElement = fx.firstBtn;
+  helper.hideNow();
+  assert.deepEqual(restoreLog, []);
+
+  // 3. When visible with no focusable candidates, calls onRestoreFocus before hiding
+  fx.card.hidden = false;
+  fx.firstBtn.focus();
+  helper.hideNow();
+  assert.equal(fx.card.hidden, true);
+  assert.deepEqual(restoreLog, ['fallback:hidden=false']);
+
+  // 4. destroy() cancels active timer and removes all four listeners
+  fx.card.hidden = false;
+  helper.schedule();
+  assert.equal(fx.timers.size, 1);
+  assert.equal(fx.card.listenerCount('mouseenter'), 1);
+  assert.equal(fx.card.listenerCount('mouseleave'), 1);
+  assert.equal(fx.card.listenerCount('focusin'), 1);
+  assert.equal(fx.card.listenerCount('focusout'), 1);
+
+  helper.destroy();
+  assert.equal(fx.timers.size, 0);
+  assert.equal(fx.card.listenerCount('mouseenter'), 0);
+  assert.equal(fx.card.listenerCount('mouseleave'), 0);
+  assert.equal(fx.card.listenerCount('focusin'), 0);
+  assert.equal(fx.card.listenerCount('focusout'), 0);
 });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import { createDeferredLoader } from '../src/deferred-loader.js';
 import { createSoloBannerController } from '../src/hud-controls.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 import {
@@ -10,7 +11,18 @@ import {
 } from '../src/onboarding-checklist.js';
 
 const hudShellJs = fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
-const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+const hudOnboardingJs = fs.readFileSync(
+  new URL('../src/hud-onboarding.js', import.meta.url),
+  'utf8',
+);
+const hudSettingsJs = fs.readFileSync(
+  new URL('../src/hud-settings-popover.js', import.meta.url),
+  'utf8',
+);
+const hudShellCss =
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-onboarding.css', import.meta.url), 'utf8');
 const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 const HANGUL = /[가-힣]/;
@@ -69,6 +81,7 @@ function createChecklistFixture({
   storage = new Map(),
   throwingStorage = false,
   coarse = false,
+  compact = null,
   reducedMotion = false,
   autoDismissMs = 2600,
   reducedMotionAutoDismissMs = 3600,
@@ -81,11 +94,19 @@ function createChecklistFixture({
   element._doc = doc;
   element.hidden = true;
 
-  const titleEl = element.addChild(createMockElement('h2', { id: 'onboarding-checklist-title' }));
-  const progressEl = element.addChild(
+  const toggleButton = element.addChild(
+    createMockElement('button', { id: 'onboarding-toggle-btn', interactive: true }),
+  );
+  toggleButton._doc = doc;
+  const titleEl = toggleButton.addChild(
+    createMockElement('span', { id: 'onboarding-checklist-title' }),
+  );
+  const progressEl = toggleButton.addChild(
     createMockElement('span', { id: 'onboarding-checklist-progress' }),
   );
-  const completeEl = element.addChild(createMockElement('p', { id: 'onboarding-complete-msg' }));
+  const bodyEl = element.addChild(createMockElement('div', { id: 'onboarding-checklist-body' }));
+  bodyEl._doc = doc;
+  const completeEl = bodyEl.addChild(createMockElement('p', { id: 'onboarding-complete-msg' }));
   completeEl.hidden = true;
 
   const helpButton = element.addChild(
@@ -99,7 +120,7 @@ function createChecklistFixture({
 
   const stepElements = {};
   for (const stepId of ONBOARDING_STEPS) {
-    const item = element.addChild(createMockElement('li', { id: `onboarding-step-${stepId}` }));
+    const item = bodyEl.addChild(createMockElement('li', { id: `onboarding-step-${stepId}` }));
     const title = item.addChild(
       createMockElement('span', { id: `onboarding-step-${stepId}-title` }),
     );
@@ -107,7 +128,10 @@ function createChecklistFixture({
     const iconUse = item.addChild(
       createMockElement('use', { id: `onboarding-step-${stepId}-icon` }),
     );
-    stepElements[stepId] = { item, title, hint, iconUse };
+    const status = item.addChild(
+      createMockElement('span', { id: `onboarding-step-${stepId}-status` }),
+    );
+    stepElements[stepId] = { item, title, hint, iconUse, status };
   }
 
   const announcements = [];
@@ -134,6 +158,7 @@ function createChecklistFixture({
   };
 
   let isCoarse = coarse;
+  let isCompact = compact == null ? coarse : compact;
   let isReduced = reducedMotion;
   let focusRestoredCount = 0;
 
@@ -151,6 +176,8 @@ function createChecklistFixture({
     titleEl,
     progressEl,
     completeEl,
+    toggleButton,
+    bodyEl,
     stepElements,
     helpButton,
     dismissButton,
@@ -159,6 +186,7 @@ function createChecklistFixture({
     t,
     announcer,
     isCoarsePointer: () => isCoarse,
+    isCompactLayout: () => isCompact,
     isReducedMotion: () => isReduced,
     doc,
     onRestoreFocus: () => {
@@ -177,6 +205,8 @@ function createChecklistFixture({
     titleEl,
     progressEl,
     completeEl,
+    toggleButton,
+    bodyEl,
     helpButton,
     dismissButton,
     stepElements,
@@ -189,6 +219,9 @@ function createChecklistFixture({
     setCoarse(next) {
       isCoarse = next;
     },
+    setCompact(next) {
+      isCompact = next;
+    },
     setReduced(next) {
       isReduced = next;
     },
@@ -200,15 +233,27 @@ function createChecklistFixture({
 
 test('HUD shell markup, CSS rules, and hud-session wiring satisfy onboarding checklist guardrails', () => {
   assert.match(
-    hudShellJs,
+    hudOnboardingJs,
     /<section id="onboarding-checklist" class="onboarding-checklist plaque"[^>]*hidden>[\s\S]*?id="onboarding-help-btn"[\s\S]*?id="onboarding-dismiss-btn"[\s\S]*?id="onboarding-step-move"[\s\S]*?id="onboarding-step-map"[\s\S]*?id="onboarding-step-communicate"[\s\S]*?id="onboarding-step-emote"[\s\S]*?id="onboarding-complete-msg"/,
   );
+  for (const stepId of ONBOARDING_STEPS) {
+    assert.match(
+      hudOnboardingJs,
+      new RegExp(`<span id="onboarding-step-${stepId}-status" class="sr-only"><\\/span>`),
+      `expected .sr-only status span without data-i18n for step ${stepId}`,
+    );
+    assert.match(
+      hudSessionJs,
+      new RegExp(`status:\\s*get\\('onboarding-step-${stepId}-status'\\)`),
+      `expected hud-session.js status binding for step ${stepId}`,
+    );
+  }
   assert.match(
-    hudShellJs,
+    hudSettingsJs,
     /<button id="controls-help-toggle"[\s\S]*?<button id="onboarding-replay-toggle"[^>]*class="button-quiet settings-item reflow-btn"[^>]*>[\s\S]*?data-i18n="hud\.onboardingReplay"/,
   );
-  assert.match(hudShellJs, /<button id="onboarding-help-btn"[^>]*target-min/);
-  assert.match(hudShellJs, /<button id="onboarding-dismiss-btn"[^>]*target-min/);
+  assert.match(hudOnboardingJs, /<button id="onboarding-help-btn"[^>]*target-min/);
+  assert.match(hudOnboardingJs, /<button id="onboarding-dismiss-btn"[^>]*target-min/);
   assert.match(hudShellCss, /#hud \.onboarding-checklist/);
   assert.match(
     hudShellCss,
@@ -216,15 +261,27 @@ test('HUD shell markup, CSS rules, and hud-session wiring satisfy onboarding che
   );
 
   // Verify live action hooks in hud-session.js
-  assert.match(hudSessionJs, /onboardingChecklist\.showOnArrival\(/);
-  assert.match(hudSessionJs, /onboardingChecklist\.completeStep\('move'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.completeStep\('map'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.completeStep\('communicate'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.completeStep\('emote'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.setInputMode\(coarsePointer\.matches\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.refreshLocale\(\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.replay\(\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.hide\(\)/);
+  assert.match(hudSessionJs, /(?:onboardingChecklist\??|ctrl)\.showOnArrival\(/);
+  assert.match(
+    hudSessionJs,
+    /(?:onboardingChecklist\??\.completeStep|completeOnboardingStep)\('move'\)/,
+  );
+  assert.match(
+    hudSessionJs,
+    /(?:onboardingChecklist\??\.completeStep|completeOnboardingStep)\('map'\)/,
+  );
+  assert.match(
+    hudSessionJs,
+    /(?:onboardingChecklist\??\.completeStep|completeOnboardingStep)\('communicate'\)/,
+  );
+  assert.match(
+    hudSessionJs,
+    /(?:onboardingChecklist\??\.completeStep|completeOnboardingStep)\('emote'\)/,
+  );
+  assert.match(hudSessionJs, /onboardingChecklist\??\.setInputMode\(coarsePointer\.matches\)/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.refreshLocale\(\)/);
+  assert.match(hudSessionJs, /(?:onboardingChecklist\??|ctrl)\.replay\(\)/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.hide\(\)/);
 });
 
 test('controller shows on first arrival, ignores reconnect/room-switch, completes all four steps, persists, and auto-dismisses', () => {
@@ -244,6 +301,9 @@ test('controller shows on first arrival, ignores reconnect/room-switch, complete
   assert.equal(fx.progressEl.textContent, '0 / 4');
   assert.equal(fx.element.dataset.state, 'active');
   assert.equal(fx.element.dataset.inputMode, 'desktop');
+  for (const stepId of ONBOARDING_STEPS) {
+    assert.equal(fx.stepElements[stepId].status.textContent, t('onboarding.stepStatusRemaining'));
+  }
 
   // Unknown step is ignored
   assert.equal(fx.controller.completeStep('unknown'), false);
@@ -253,6 +313,8 @@ test('controller shows on first arrival, ignores reconnect/room-switch, complete
   assert.equal(fx.controller.completeStep('move'), false); // idempotent
   assert.equal(fx.stepElements.move.item.dataset.done, 'true');
   assert.equal(fx.stepElements.move.iconUse.getAttribute('href'), '#icon-check');
+  assert.equal(fx.stepElements.move.status.textContent, t('onboarding.stepStatusCompleted'));
+  assert.equal(fx.stepElements.map.status.textContent, t('onboarding.stepStatusRemaining'));
   assert.equal(fx.progressEl.textContent, '1 / 4');
   assert.equal(fx.announcements.at(-1), 'Completed: Move around (1 of 4)');
 
@@ -264,6 +326,9 @@ test('controller shows on first arrival, ignores reconnect/room-switch, complete
   // Completing 4th step enters complete state, persists immediately, and schedules auto-dismiss
   assert.equal(fx.controller.completeStep('emote'), true);
   assert.equal(fx.progressEl.textContent, '4 / 4');
+  for (const stepId of ONBOARDING_STEPS) {
+    assert.equal(fx.stepElements[stepId].status.textContent, t('onboarding.stepStatusCompleted'));
+  }
   assert.equal(fx.element.dataset.state, 'complete');
   assert.equal(fx.completeEl.hidden, false);
   assert.equal(fx.controller.isComplete(), true);
@@ -365,17 +430,25 @@ test('adapts hints dynamically for desktop vs touch input and refreshes on EN/KO
   assert.equal(fx.element.dataset.inputMode, 'touch');
 
   setLocale('ko');
+  fx.controller.completeStep('move');
   fx.controller.refreshLocale();
   assert.equal(fx.titleEl.textContent, t('onboarding.title'));
   assert.equal(fx.stepElements.move.hint.textContent, t('onboarding.stepMoveTouch'));
+  assert.equal(fx.stepElements.move.status.textContent, t('onboarding.stepStatusCompleted'));
+  assert.equal(fx.stepElements.map.status.textContent, t('onboarding.stepStatusRemaining'));
   assert.ok(HANGUL.test(fx.titleEl.textContent));
   assert.ok(HANGUL.test(fx.stepElements.move.hint.textContent));
+  assert.ok(HANGUL.test(fx.stepElements.move.status.textContent));
+  assert.ok(HANGUL.test(fx.stepElements.map.status.textContent));
 
   fx.controller.setInputMode(false);
   assert.equal(fx.stepElements.move.hint.textContent, t('onboarding.stepMoveDesktop'));
   assert.ok(HANGUL.test(fx.stepElements.move.hint.textContent));
 
   setLocale('en');
+  fx.controller.refreshLocale();
+  assert.equal(fx.stepElements.move.status.textContent, t('onboarding.stepStatusCompleted'));
+  assert.equal(fx.stepElements.map.status.textContent, t('onboarding.stepStatusRemaining'));
   fx.controller.destroy();
 });
 
@@ -395,6 +468,9 @@ test('replay resets progress, clears persistence, announces politely, and respec
   assert.equal(fx.storage.get(ONBOARDING_STORAGE_KEY), '');
   assert.deepEqual(fx.controller.getCompletedSteps(), []);
   assert.equal(fx.progressEl.textContent, '0 / 4');
+  for (const stepId of ONBOARDING_STEPS) {
+    assert.equal(fx.stepElements[stepId].status.textContent, t('onboarding.stepStatusRemaining'));
+  }
   assert.equal(fx.announcements.at(-1), t('onboarding.replayedAnnounce'));
 
   // Completing all 4 under reduced motion uses reducedMotionAutoDismissMs
@@ -428,6 +504,26 @@ test('degrades gracefully when localStorage throws errors', () => {
   fx.controller.destroy();
 });
 
+test('handles stepElements entries that omit status node without throwing', () => {
+  setLocale('en');
+  const element = createMockElement('section', { id: 'onboarding-checklist' });
+  element.hidden = true;
+  const moveItem = element.addChild(createMockElement('li', { id: 'onboarding-step-move' }));
+  const controller = createOnboardingChecklistController({
+    element,
+    stepElements: {
+      move: { item: moveItem },
+    },
+    t,
+  });
+
+  assert.equal(controller.showOnArrival(), true);
+  assert.equal(controller.completeStep('move'), true);
+  assert.equal(moveItem.dataset.done, 'true');
+  controller.refreshLocale();
+  controller.destroy();
+});
+
 test('EN and KO onboarding i18n keys have full parity, matching placeholders, and proper scripts', () => {
   const keys = Object.keys(MESSAGES.en).filter(
     (k) => k === 'hud.onboardingReplay' || k.startsWith('onboarding.'),
@@ -448,4 +544,152 @@ test('EN and KO onboarding i18n keys have full parity, matching placeholders, an
     const koPlaceholders = [...ko.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
     assert.deepEqual(koPlaceholders, enPlaceholders, `placeholder mismatch for ${key}`);
   }
+});
+
+test('compact and touch viewports default to collapsed onboarding pill, toggle aria-expanded cleanly, and restore focus on collapse', () => {
+  setLocale('en');
+  const fx = createChecklistFixture({ coarse: true, compact: true });
+
+  assert.equal(fx.controller.showOnArrival(), true);
+  assert.equal(fx.controller.isCollapsed(), true);
+  assert.equal(fx.controller.isCompact(), true);
+  assert.equal(fx.element.dataset.collapsed, 'true');
+  assert.equal(fx.toggleButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(fx.bodyEl.hidden, true);
+
+  // Live step progress still updates while collapsed
+  assert.equal(fx.controller.completeStep('move'), true);
+  assert.equal(fx.progressEl.textContent, '1 / 4');
+  assert.equal(fx.controller.isCollapsed(), true);
+
+  // Expanding reveals the body and updates aria-expanded
+  assert.equal(fx.controller.toggleCollapsed(), true);
+  assert.equal(fx.controller.isCollapsed(), false);
+  assert.equal(fx.element.dataset.collapsed, 'false');
+  assert.equal(fx.toggleButton.getAttribute('aria-expanded'), 'true');
+  assert.equal(fx.bodyEl.hidden, false);
+
+  // Collapsing while focus is on helpButton restores focus to toggleButton
+  fx.helpButton.focus();
+  assert.equal(fx.doc.activeElement, fx.helpButton);
+  assert.equal(fx.controller.toggleCollapsed(), false);
+  assert.equal(fx.controller.isCollapsed(), true);
+  assert.equal(fx.toggleButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(fx.bodyEl.hidden, true);
+  assert.equal(fx.doc.activeElement, fx.toggleButton);
+
+  // Switching to desktop viewport restores expanded 2x2 card layout
+  fx.setCompact(false);
+  fx.controller.setCompactLayout(false);
+  assert.equal(fx.controller.isCollapsed(), false);
+  assert.equal(fx.toggleButton.getAttribute('aria-expanded'), 'true');
+  assert.equal(fx.bodyEl.hidden, false);
+
+  fx.controller.destroy();
+});
+
+test('hoists #event-toast into dedicated non-clipping #hud-toast-slot outside #hud-stack', () => {
+  const hudStackSection = hudShellJs.match(
+    /<div id="hud-stack"[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*\n\s*<div id="hud-toast-slot"/,
+  );
+  assert.ok(hudStackSection, 'expected #hud-toast-slot immediately after .hud-top in hud-shell.js');
+  assert.doesNotMatch(
+    hudStackSection[1],
+    /id="(event|interactive)-toast"/,
+    '#event-toast and #interactive-toast must not remain inside scrollable #hud-stack',
+  );
+  assert.match(
+    hudShellJs,
+    /<div id="hud-toast-slot" class="hud-toast-slot">\s*<div id="interactive-toast" class="event-toast event-toast-interactive plaque" hidden><\/div>\s*<div id="event-toast" class="event-toast plaque" hidden><\/div>\s*<\/div>/,
+    'expected #interactive-toast and #event-toast inside #hud-toast-slot',
+  );
+  assert.match(
+    hudShellCss,
+    /\.hud-toast-slot\s*\{[\s\S]*?flex-shrink:\s*0;[\s\S]*?pointer-events:\s*none;/,
+    'expected .hud-toast-slot to set flex-shrink: 0 and pointer-events: none',
+  );
+  assert.match(
+    hudOnboardingJs,
+    /<button id="onboarding-toggle-btn"[^>]*aria-expanded="true"[^>]*aria-controls="onboarding-checklist-body"/,
+    'expected #onboarding-toggle-btn with aria-expanded and aria-controls',
+  );
+});
+
+test('completeOnboardingStep is a safe no-op when deferred loader is idle and buffers steps only while load is in flight', async () => {
+  setLocale('en');
+  const fx = createChecklistFixture();
+  const pendingOnboardingSteps = new Set();
+  let onboardingChecklist = null;
+
+  let resolveLoad;
+  const loadPromise = new Promise((resolve) => {
+    resolveLoad = resolve;
+  });
+
+  const ensureOnboardingChecklist = createDeferredLoader(
+    () =>
+      loadPromise.then(() => {
+        onboardingChecklist = fx.controller;
+        return onboardingChecklist;
+      }),
+    {
+      fallback: null,
+      onError() {
+        pendingOnboardingSteps.clear();
+      },
+    },
+  );
+
+  function completeOnboardingStep(stepId) {
+    if (onboardingChecklist) {
+      onboardingChecklist.completeStep(stepId);
+    } else if (ensureOnboardingChecklist.isPending()) {
+      pendingOnboardingSteps.add(stepId);
+    }
+  }
+
+  function flushPendingOnboardingSteps() {
+    if (!onboardingChecklist || pendingOnboardingSteps.size === 0) return;
+    for (const stepId of pendingOnboardingSteps) {
+      onboardingChecklist.completeStep(stepId);
+    }
+    pendingOnboardingSteps.clear();
+  }
+
+  // Returning visitor / idle loader: no TypeError and no buffering
+  assert.equal(ensureOnboardingChecklist.isPending(), false);
+  assert.doesNotThrow(() => {
+    completeOnboardingStep('map');
+    completeOnboardingStep('move');
+    completeOnboardingStep('emote');
+    completeOnboardingStep('communicate');
+  });
+  assert.equal(pendingOnboardingSteps.size, 0);
+
+  // In-flight load: steps buffer until checklist loads and shows on arrival
+  const loading = ensureOnboardingChecklist();
+  assert.equal(ensureOnboardingChecklist.isPending(), true);
+  completeOnboardingStep('map');
+  completeOnboardingStep('move');
+  assert.deepEqual([...pendingOnboardingSteps], ['map', 'move']);
+
+  resolveLoad();
+  const ctrl = await loading;
+  assert.equal(ensureOnboardingChecklist.isPending(), false);
+  assert.equal(ctrl, fx.controller);
+
+  const shown = ctrl.showOnArrival({ isReconnect: false, isRoomSwitch: false });
+  assert.equal(shown, true);
+  flushPendingOnboardingSteps();
+  assert.equal(pendingOnboardingSteps.size, 0);
+  assert.deepEqual(ctrl.getCompletedSteps().sort(), ['map', 'move']);
+
+  // Source wiring clears pendingOnboardingSteps when showOnArrival returns false
+  assert.match(
+    hudSessionJs,
+    /if\s*\(shownOnboarding\)\s*\{\s*flushPendingOnboardingSteps\(\);\s*\}\s*else\s*\{\s*pendingOnboardingSteps\.clear\(\);/,
+    'expected hud-session.js to clear pendingOnboardingSteps when showOnArrival returns false',
+  );
+
+  fx.controller.destroy();
 });

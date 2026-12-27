@@ -22,7 +22,6 @@ export const MESSAGES_KO_STARTUP = {
   'arrival.joinMutedBadge': '음소거 입장',
   'arrival.micOnBadge': '마이크 켜짐',
   'arrival.testMic': '마이크 테스트',
-  'arrival.stopTest': '테스트 중지',
   'locale.toggleAria': 'EN / KO, 언어 전환 (영어 / 한국어)',
   'status.loading': '도시에 불을 밝히는 중…',
   'status.downloading': '도시 데이터를 불러오는 중…',
@@ -88,7 +87,7 @@ export const MESSAGES_KO_STARTUP = {
   'voice.loadError': '음성 기능을 불러올 수 없습니다. 연결을 확인하고 다시 시도해 주세요.',
   'voice.errorLoadTitle': '음성 기능을 불러올 수 없습니다',
   'voice.errorLoadDetail': '음성 모듈을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
-  'voice.retryLoadAria': '음성 기능 다시 불러오기',
+  'voice.retryLoadAria': '음성 기능 다시 시도',
   'voice.deniedGuide':
     '브라우저 주소창의 자물쇠 또는 사이트 설정 아이콘을 눌러 마이크 권한을 허용으로 바꾼 뒤 다시 시도하세요.',
   'voice.noDeviceGuide': '마이크를 연결하거나 시스템 오디오 입력 설정을 확인한 뒤 다시 시도하세요.',
@@ -141,6 +140,10 @@ export const MESSAGES_KO_STARTUP = {
   'room.customHint': '방 주소를 입력하면 입장할 때 자동으로 적용됩니다.',
   'room.customInvalid': '영문 소문자, 숫자, 하이픈(-)으로 1~32자까지 입력하세요.',
   'room.chipFull': '만석',
+  'room.chipLocked': '잠금',
+  'room.chipPasscode': '비밀번호',
+  'room.passcodeLabel': '방 비밀번호',
+  'room.passcodeInputPlaceholder': '방 비밀번호 입력',
 };
 
 export default MESSAGES_KO_STARTUP;

@@ -1,4 +1,9 @@
-import { isFocusableElement, restoreFocusBeforeHide } from './focus.js';
+import {
+  createHoverFocusAutoDismiss,
+  createTablistController,
+  isFocusableElement,
+  restoreFocusBeforeHide,
+} from './focus.js';
 
 const INTERACTIVE_SELECTOR =
   'summary, button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
@@ -54,6 +59,7 @@ export function releaseHudFocusOnClick(
 }
 
 function isNode(value) {
+  if (typeof Node !== 'undefined') return value instanceof Node;
   return Boolean(value && typeof value.contains === 'function');
 }
 
@@ -73,6 +79,33 @@ function isInteractiveOutsideTarget(target, canvas) {
 }
 
 /**
+ * Synchronizes `aria-controls` and `aria-expanded` on lazy overlay trigger buttons so
+ * `aria-controls` only references an overlay ID after its subtree mounts in the DOM.
+ */
+export function syncLazyOverlayTriggers(
+  triggers,
+  { controlsId = '', mounted = false, expanded } = {},
+) {
+  if (!triggers || typeof triggers[Symbol.iterator] !== 'function') return;
+  const hasControlsId = Boolean(mounted && controlsId);
+  const hasExpanded = typeof expanded === 'boolean';
+  const expandedValue = hasExpanded ? String(expanded) : null;
+  for (const trigger of triggers) {
+    if (!trigger || trigger.isConnected === false || typeof trigger.setAttribute !== 'function') {
+      continue;
+    }
+    if (hasControlsId) {
+      trigger.setAttribute('aria-controls', controlsId);
+    } else if (typeof trigger.removeAttribute === 'function') {
+      trigger.removeAttribute('aria-controls');
+    }
+    if (hasExpanded) {
+      trigger.setAttribute('aria-expanded', expandedValue);
+    }
+  }
+}
+
+/**
  * Centralized coordinator for HUD popovers and modal overlays.
  * Enforces mutual exclusion, outside-pointer dismissal, Escape dismissal,
  * pointer-lock/pad cleanup, and predictable focus restoration.
@@ -85,6 +118,30 @@ export function createHudOverlayManager({
 } = {}) {
   const overlays = new Map();
   const cleanupFns = [];
+  let destroyed = false;
+
+  function matchesTrigger(entry, target) {
+    if (!target) return false;
+    for (const trigger of entry.triggers) {
+      if (containsTarget(trigger, target)) return true;
+    }
+    if (entry.triggerSelector) {
+      const selectorTarget = typeof target.closest === 'function' ? target : getParentNode(target);
+      if (
+        typeof selectorTarget?.closest === 'function' &&
+        selectorTarget.closest(entry.triggerSelector)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isContainedInOverlay(entry, target) {
+    if (!target) return false;
+    if (containsTarget(entry.element, target)) return true;
+    return matchesTrigger(entry, target);
+  }
 
   function isOverlayOpen(entry) {
     if (entry.isDetails) return Boolean(entry.element?.open);
@@ -131,13 +188,49 @@ export function createHudOverlayManager({
     }
   }
 
+  function syncExpandedState(id, expanded) {
+    const entry = overlays.get(id);
+    if (!entry) return false;
+    const isExpanded = expanded === undefined ? isOverlayOpen(entry) : Boolean(expanded);
+    const value = String(isExpanded);
+    for (const trigger of entry.expandedTriggers) {
+      if (!trigger || trigger.isConnected === false || typeof trigger.setAttribute !== 'function') {
+        continue;
+      }
+      trigger.setAttribute('aria-expanded', value);
+    }
+    return true;
+  }
+
+  function attachTrigger(id, trigger, { primary = false, expanded = false } = {}) {
+    const entry = overlays.get(id);
+    if (!entry || !trigger) return false;
+    if (!entry.triggers.includes(trigger)) {
+      entry.triggers.push(trigger);
+    }
+    if (primary) {
+      entry.trigger = trigger;
+    }
+    if (expanded) {
+      if (!entry.expandedTriggers.includes(trigger)) {
+        entry.expandedTriggers.push(trigger);
+      }
+      syncExpandedState(id);
+    }
+    return true;
+  }
+
   function closeAll({ reason = 'programmatic', exceptId = null, restoreFocus = false } = {}) {
     let closedAny = false;
     for (const [id, entry] of overlays) {
       if (id === exceptId) continue;
-      if (!isOverlayOpen(entry)) continue;
-      close(id, { reason, restoreFocus });
-      closedAny = true;
+      try {
+        if (!isOverlayOpen(entry)) continue;
+        close(id, { reason, restoreFocus });
+        closedAny = true;
+      } catch (error) {
+        console.error(`[hud-overlay] Failed to close overlay "${id}":`, error);
+      }
     }
     return closedAny;
   }
@@ -157,6 +250,7 @@ export function createHudOverlayManager({
       entry.open?.(options);
       entry.onOpen?.(options);
     }
+    syncExpandedState(id);
     return true;
   }
 
@@ -180,6 +274,7 @@ export function createHudOverlayManager({
       entry.close?.({ reason, restoreFocus: false });
       entry.onClose?.({ reason });
     }
+    syncExpandedState(id);
     if (reason === 'pointer') {
       releaseLook();
     }
@@ -208,13 +303,25 @@ export function createHudOverlayManager({
         if (t && !triggers.includes(t)) triggers.push(t);
       }
     }
+    const expandedTriggers = [];
+    if (Array.isArray(config.expandedTriggers)) {
+      for (const t of config.expandedTriggers) {
+        if (t && !expandedTriggers.includes(t)) {
+          expandedTriggers.push(t);
+          if (!triggers.includes(t)) triggers.push(t);
+        }
+      }
+    }
     const entry = {
       id,
       element: config.element ?? null,
       trigger: triggers[0] ?? null,
       fallbackTrigger: config.fallbackTrigger ?? null,
       triggers,
+      expandedTriggers,
+      triggerSelector: config.triggerSelector ?? null,
       isDetails: Boolean(config.isDetails),
+      closeOnFocusOut: config.closeOnFocusOut ?? Boolean(config.isDetails),
       pausesWorldRender: Boolean(config.pausesWorldRender),
       isOpen: config.isOpen ?? null,
       open: config.open ?? null,
@@ -224,6 +331,9 @@ export function createHudOverlayManager({
       lastOpener: null,
     };
     overlays.set(id, entry);
+    if (expandedTriggers.length > 0) {
+      syncExpandedState(id);
+    }
 
     if (entry.isDetails && entry.element && typeof entry.element.addEventListener === 'function') {
       const handleToggle = () => {
@@ -235,9 +345,45 @@ export function createHudOverlayManager({
           entry.lastOpener = null;
           entry.onClose?.({ reason: 'native' });
         }
+        syncExpandedState(id);
       };
       entry.element.addEventListener('toggle', handleToggle);
       cleanupFns.push(() => entry.element.removeEventListener('toggle', handleToggle));
+    }
+
+    if (
+      entry.closeOnFocusOut &&
+      entry.element &&
+      typeof entry.element.addEventListener === 'function'
+    ) {
+      let pointerReleasePending = false;
+      let pointerReleaseTimer = null;
+      const isPointerWorldRelease = (target) =>
+        pointerReleasePending && Boolean(canvas) && target === canvas;
+      const handleClickCapture = (event) => {
+        if (destroyed || !isOverlayOpen(entry) || !event || !(event.detail > 0)) return;
+        pointerReleasePending = true;
+        if (pointerReleaseTimer !== null) clearTimeout(pointerReleaseTimer);
+        pointerReleaseTimer = setTimeout(() => {
+          pointerReleasePending = false;
+          pointerReleaseTimer = null;
+        }, 0);
+      };
+      const handleFocusOut = (event) => {
+        if (destroyed || !isOverlayOpen(entry)) return;
+        const nextTarget = event?.relatedTarget ?? null;
+        if (!isNode(nextTarget)) return;
+        if (isContainedInOverlay(entry, nextTarget)) return;
+        if (isPointerWorldRelease(nextTarget)) return;
+        close(id, { reason: 'focusout', restoreFocus: false });
+      };
+      entry.element.addEventListener('click', handleClickCapture, true);
+      entry.element.addEventListener('focusout', handleFocusOut);
+      cleanupFns.push(() => {
+        entry.element.removeEventListener('click', handleClickCapture, true);
+        entry.element.removeEventListener('focusout', handleFocusOut);
+        if (pointerReleaseTimer !== null) clearTimeout(pointerReleaseTimer);
+      });
     }
 
     return entry;
@@ -254,10 +400,7 @@ export function createHudOverlayManager({
     const active = getOpenEntry();
     if (!active) return false;
     const target = event?.target ?? null;
-    if (containsTarget(active.element, target)) return false;
-    for (const trigger of active.triggers) {
-      if (containsTarget(trigger, target)) return false;
-    }
+    if (isContainedInOverlay(active, target)) return false;
     const interactiveOutside = isInteractiveOutsideTarget(target, canvas);
     close(active.id, {
       reason: 'pointer',
@@ -267,6 +410,7 @@ export function createHudOverlayManager({
   }
 
   function destroy() {
+    destroyed = true;
     for (const fn of cleanupFns) fn();
     cleanupFns.length = 0;
     overlays.clear();
@@ -274,6 +418,8 @@ export function createHudOverlayManager({
 
   return {
     register,
+    attachTrigger,
+    syncExpandedState,
     open,
     close,
     toggle,
@@ -296,9 +442,9 @@ export function createPhotoModeController({
   doc = typeof document !== 'undefined' ? document : null,
   canvas = null,
   trigger = null,
-  photoBar = null,
-  primaryFocus = null,
-  fallbackFocus = [],
+  photoBar: initialPhotoBar = null,
+  primaryFocus: initialPrimaryFocus = null,
+  fallbackFocus: initialFallbackFocus = [],
   overlayManager = null,
   canEnter = () => true,
   focusWorld = () => {},
@@ -306,8 +452,21 @@ export function createPhotoModeController({
   onStateChange = () => {},
   onAnnounce = () => {},
 } = {}) {
+  let photoBar = initialPhotoBar;
+  let primaryFocus = initialPrimaryFocus;
+  let fallbackFocus = initialFallbackFocus;
   let active = false;
   let lastOpener = null;
+
+  function setElements({
+    photoBar: nextPhotoBar = photoBar,
+    primaryFocus: nextPrimaryFocus = primaryFocus,
+    fallbackFocus: nextFallbackFocus = fallbackFocus,
+  } = {}) {
+    photoBar = nextPhotoBar;
+    primaryFocus = nextPrimaryFocus;
+    fallbackFocus = nextFallbackFocus;
+  }
 
   function canFocus(el) {
     if (
@@ -426,6 +585,7 @@ export function createPhotoModeController({
     isActive,
     setActive,
     toggle,
+    setElements,
   };
 }
 
@@ -713,79 +873,13 @@ export function applyVoiceStateUpdate({
   return true;
 }
 
-export { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
-
 /**
  * Coordinates an ARIA tablist inside the Settings popover.
  * Supports click selection, ArrowLeft / ArrowRight / Home / End keyboard
  * navigation with wrap-around, and preserves the active tab across the session.
  */
 export function createSettingsTabsController({ tabs = [], initialTab = null } = {}) {
-  const entries = tabs.filter((entry) => entry?.id && entry?.button && entry?.panel);
-  const cleanupFns = [];
-  let activeId = entries.find((entry) => entry.id === initialTab)?.id ?? entries[0]?.id ?? null;
-
-  function applyState(nextId, { focus = false } = {}) {
-    if (!entries.some((entry) => entry.id === nextId)) return activeId;
-    activeId = nextId;
-    for (const entry of entries) {
-      const selected = entry.id === activeId;
-      entry.button.classList?.toggle('is-active', selected);
-      entry.button.setAttribute('aria-selected', String(selected));
-      entry.button.tabIndex = selected ? 0 : -1;
-      entry.panel.hidden = !selected;
-      if (selected && focus) {
-        entry.button.focus?.({ preventScroll: true });
-      }
-    }
-    return activeId;
-  }
-
-  for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index];
-    const onClick = () => {
-      applyState(entry.id);
-    };
-    const onKeyDown = (event) => {
-      if (entries.length === 0) return;
-      let targetIndex = -1;
-      if (event.key === 'ArrowRight') {
-        targetIndex = (index + 1) % entries.length;
-      } else if (event.key === 'ArrowLeft') {
-        targetIndex = (index - 1 + entries.length) % entries.length;
-      } else if (event.key === 'Home') {
-        targetIndex = 0;
-      } else if (event.key === 'End') {
-        targetIndex = entries.length - 1;
-      } else {
-        return;
-      }
-      event.preventDefault();
-      applyState(entries[targetIndex].id, { focus: true });
-    };
-    entry.button.addEventListener?.('click', onClick);
-    entry.button.addEventListener?.('keydown', onKeyDown);
-    cleanupFns.push(() => {
-      entry.button.removeEventListener?.('click', onClick);
-      entry.button.removeEventListener?.('keydown', onKeyDown);
-    });
-  }
-
-  if (activeId) {
-    applyState(activeId);
-  }
-
-  return {
-    getActiveTab() {
-      return activeId;
-    },
-    setActiveTab(id, options) {
-      return applyState(id, options);
-    },
-    destroy() {
-      for (const fn of cleanupFns.splice(0)) fn();
-    },
-  };
+  return createTablistController({ tabs, initialTab, requirePanel: true });
 }
 
 /**
@@ -804,93 +898,44 @@ export function createSoloBannerController({
   clearTimer = clearTimeout,
 } = {}) {
   let dismissed = false;
-  let hovered = false;
-  let focused = false;
-  let timer = null;
-
-  function cancelTimer() {
-    if (timer !== null) {
-      clearTimer(timer);
-      timer = null;
-    }
-  }
-
-  function scheduleAutoDismiss() {
-    cancelTimer();
-    if (!element || element.hidden || dismissed || hovered || focused) return;
-    if (!(autoDismissMs > 0)) return;
-    timer = setTimer(() => {
-      timer = null;
-      if (hovered || focused) return;
+  const autoDismiss = createHoverFocusAutoDismiss({
+    element,
+    doc,
+    fallbackTargets,
+    onRestoreFocus,
+    canSchedule: () => !dismissed,
+    getDelayMs: () => autoDismissMs,
+    onAutoDismiss: () => {
       dismissed = true;
-      hideNow();
-    }, autoDismissMs);
-  }
-
-  function hideNow() {
-    cancelTimer();
-    if (element && !element.hidden) {
-      restoreFocusBeforeHide(element, {
-        doc,
-        candidates: fallbackTargets,
-        fallback: onRestoreFocus,
-      });
-    }
-    if (element) element.hidden = true;
-  }
-
-  const onMouseEnter = () => {
-    hovered = true;
-    cancelTimer();
-  };
-  const onMouseLeave = () => {
-    hovered = false;
-    scheduleAutoDismiss();
-  };
-  const onFocusIn = () => {
-    focused = true;
-    cancelTimer();
-  };
-  const onFocusOut = (event) => {
-    const nextTarget = event?.relatedTarget ?? null;
-    if (nextTarget && typeof element?.contains === 'function' && element.contains(nextTarget)) {
-      return;
-    }
-    focused = false;
-    scheduleAutoDismiss();
-  };
-
-  element?.addEventListener?.('mouseenter', onMouseEnter);
-  element?.addEventListener?.('mouseleave', onMouseLeave);
-  element?.addEventListener?.('focusin', onFocusIn);
-  element?.addEventListener?.('focusout', onFocusOut);
+    },
+    setTimer,
+    clearTimer,
+  });
 
   return {
     show({ hasOthers = false, isReconnect = false } = {}) {
       if (!element || isReconnect || hasOthers || dismissed) {
-        hideNow();
+        autoDismiss.hideNow();
         return false;
       }
       element.hidden = false;
-      scheduleAutoDismiss();
+      autoDismiss.schedule();
       return true;
     },
     dismiss() {
       dismissed = true;
-      hovered = false;
-      focused = false;
-      hideNow();
+      autoDismiss.resetInteraction();
+      autoDismiss.hideNow();
     },
     syncPresence(otherCount = 0) {
       if (otherCount > 0) {
-        hideNow();
+        autoDismiss.hideNow();
       }
     },
     reset() {
       dismissed = false;
-      hovered = false;
-      focused = false;
-      hideNow();
+      autoDismiss.resetInteraction();
+      autoDismiss.hideNow();
     },
     isDismissed() {
       return dismissed;
@@ -899,11 +944,100 @@ export function createSoloBannerController({
       return Boolean(element && !element.hidden);
     },
     destroy() {
+      autoDismiss.destroy();
+    },
+  };
+}
+
+/**
+ * Coalesces rapid join and leave presence events into a brief batch window,
+ * cancels out visitors who both join and leave (or leave and rejoin) inside
+ * the same window, and rate-limits alert chimes via a cooldown.
+ */
+export function createPresenceAlertQueue({
+  batchWindowMs = 1200,
+  chimeCooldownMs = 3000,
+  onFlush = null,
+  now = () => Date.now(),
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+} = {}) {
+  const pendingJoins = new Map();
+  const pendingLeaves = new Map();
+  let timer = null;
+  let lastChimeAt = -Infinity;
+
+  function cancelTimer() {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  }
+
+  function flush() {
+    cancelTimer();
+    if (pendingJoins.size === 0 && pendingLeaves.size === 0) return null;
+    const joined = Array.from(pendingJoins, ([id, name]) => ({ id, name }));
+    const left = Array.from(pendingLeaves, ([id, name]) => ({ id, name }));
+    pendingJoins.clear();
+    pendingLeaves.clear();
+
+    const currentTime = now();
+    const shouldChime = currentTime - lastChimeAt >= chimeCooldownMs;
+    if (shouldChime) {
+      lastChimeAt = currentTime;
+    }
+    const chimeKind = joined.length > 0 ? 'join' : 'leave';
+    const batch = { joined, left, chimeKind, shouldChime };
+    onFlush?.(batch);
+    return batch;
+  }
+
+  function enqueue(kind, visitor) {
+    if (kind !== 'join' && kind !== 'leave') return false;
+    const id = typeof visitor?.id === 'string' ? visitor.id.trim() : '';
+    const name = typeof visitor?.name === 'string' ? visitor.name.trim() : '';
+    if (!id || !name) return false;
+
+    if (kind === 'join') {
+      if (pendingLeaves.has(id)) {
+        pendingLeaves.delete(id);
+      } else {
+        pendingJoins.set(id, name);
+      }
+    } else if (pendingJoins.has(id)) {
+      pendingJoins.delete(id);
+    } else {
+      pendingLeaves.set(id, name);
+    }
+
+    if (pendingJoins.size === 0 && pendingLeaves.size === 0) {
       cancelTimer();
-      element?.removeEventListener?.('mouseenter', onMouseEnter);
-      element?.removeEventListener?.('mouseleave', onMouseLeave);
-      element?.removeEventListener?.('focusin', onFocusIn);
-      element?.removeEventListener?.('focusout', onFocusOut);
+      return true;
+    }
+
+    if (timer === null) {
+      timer = setTimer(() => {
+        timer = null;
+        flush();
+      }, batchWindowMs);
+    }
+    return true;
+  }
+
+  function reset() {
+    cancelTimer();
+    pendingJoins.clear();
+    pendingLeaves.clear();
+    lastChimeAt = -Infinity;
+  }
+
+  return {
+    enqueue,
+    flush,
+    reset,
+    hasPending() {
+      return pendingJoins.size > 0 || pendingLeaves.size > 0;
     },
   };
 }

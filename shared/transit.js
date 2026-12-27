@@ -7,7 +7,7 @@ export const CABLE_CYCLE = 52.0; // seconds one-way + dwell
 export const TROLLEY_DECK_OFFSET_Y = 0.85;
 export const CABLE_CABIN_OFFSET_Y = -4.05;
 
-export const TROLLEY_SPECS = [
+const DEFAULT_TROLLEY_SPECS = [
   {
     id: 'trolley-red',
     name: 'Tranvía Rojo (빨간 전망 트램)',
@@ -33,6 +33,43 @@ export const TROLLEY_SPECS = [
     offset: 0.667,
   },
 ];
+
+export function parseColorHex(v, fallback) {
+  if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 0xffffff) return v | 0;
+  if (typeof v === 'string') {
+    const s = v.trim();
+    const m = s.match(/^(?:#|0x)([0-9a-f]{6})$/i);
+    if (m) return Number.parseInt(m[1], 16);
+    const m3 = s.match(/^#([0-9a-f]{3})$/i);
+    if (m3) return Number.parseInt(m3[1].replace(/./g, '$&$&'), 16);
+  }
+  return fallback;
+}
+
+export function normalizeTrolleySpecs(rawSpecs) {
+  const src = Array.isArray(rawSpecs) && rawSpecs.length ? rawSpecs : DEFAULT_TROLLEY_SPECS;
+  const n = src.length;
+  return src.map((e, i) => {
+    const fb = DEFAULT_TROLLEY_SPECS[i % DEFAULT_TROLLEY_SPECS.length];
+    return {
+      id: typeof e?.id === 'string' && e.id ? e.id : `trolley-${i}`,
+      name: typeof e?.name === 'string' && e.name ? e.name : fb.name,
+      body: parseColorHex(e?.body, fb.body),
+      trim: parseColorHex(e?.trim, fb.trim),
+      stripe: parseColorHex(e?.stripe, fb.stripe),
+      offset:
+        typeof e?.offset === 'number' && Number.isFinite(e.offset)
+          ? ((e.offset % 1) + 1) % 1
+          : i / n,
+    };
+  });
+}
+
+export function getTrolleySpecs(trolleyData = transit.trolley) {
+  return normalizeTrolleySpecs(trolleyData?.vehicles);
+}
+
+export const TROLLEY_SPECS = getTrolleySpecs();
 
 const ARC_DIVISIONS = 200;
 const GRID_CELL_SIZE = 8;
@@ -397,7 +434,7 @@ function ensureVehicles() {
       north: st.platform[1],
       floor: st.platform[2],
     }));
-    for (const spec of TROLLEY_SPECS) {
+    for (const spec of getTrolleySpecs(transit.trolley)) {
       vehicles.set(spec.id, {
         id: spec.id,
         kind: 'trolley',

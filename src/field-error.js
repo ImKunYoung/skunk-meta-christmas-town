@@ -35,5 +35,3 @@ export function setFieldErrorState({
     announcer.resetKey(dedupeKey);
   }
 }
-
-export const setRoomSlugErrorState = setFieldErrorState;

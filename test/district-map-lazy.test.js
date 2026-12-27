@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isIndexed } from '../shared/navigation.js';
-import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { createDistrictMap } from '../src/district-map.js';
+import { buildMapGeometry } from '../src/map-geometry.js';
 
 function createFakeElement(tag = 'div', id = '') {
   const attrs = new Map();
@@ -314,10 +315,10 @@ test('arrival boot keeps spatial index unbuilt and defers modal paths/pins until
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,
-      27,
-      'expected all 27 landmark spots',
+      43,
+      'expected all 43 landmark spots',
     );
-    assert.equal(byId.get('journal-event-count').textContent, '0 / 71', 'expected all 71 events');
+    assert.equal(byId.get('journal-event-count').textContent, '0 / 88', 'expected all 88 events');
 
     // Second open() must NOT rebuild base paths or static pins
     const regionsBuildsAfterFirstOpen = byId.get('modal-map-regions').replaceChildrenCalls;
@@ -500,7 +501,7 @@ test('createDistrictMap reuses pre-built cached geometry without mutating it and
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,
-      27,
+      43,
       'passing cached geometry must populate all landmark pins',
     );
 

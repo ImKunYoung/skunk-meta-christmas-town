@@ -3,23 +3,9 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { createAnnouncer } from '../src/announcer.js';
-import {
-  buildMapGeometry,
-  createDistrictMap,
-  getFocusableWithin,
-  getTransitLabelLayout,
-  isLiveRegionElement,
-  matchesEventSearch,
-  matchesSearchFields,
-  matchesSpotSearch,
-  matchesStationSearch,
-  matchesVisitorSearch,
-  normalizeSearchQuery,
-  resolveJournalEmptyKey,
-  resolveReturnFocusTarget,
-  wireTablist,
-} from '../src/district-map.js';
+import { createDistrictMap, resolveReturnFocusTarget, wireTablist } from '../src/district-map.js';
 import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
+import { getFocusableWithin, isLiveRegionElement } from '../src/focus.js';
 import { HUD_SHELL_HTML, HUD_SVG_SYMBOLS_HTML } from '../src/hud-shell.js';
 import {
   getLocale,
@@ -31,6 +17,16 @@ import {
   setLocale,
 } from '../src/i18n.js';
 import { districtOf } from '../src/journal.js';
+import { buildMapGeometry, getTransitLabelLayout } from '../src/map-geometry.js';
+import {
+  matchesEventSearch,
+  matchesSearchFields,
+  matchesSpotSearch,
+  matchesStationSearch,
+  matchesVisitorSearch,
+  normalizeSearchQuery,
+  resolveJournalEmptyKey,
+} from '../src/search.js';
 
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
@@ -73,7 +69,12 @@ test('district map markup avoids nested-interactive violations and provides dial
   const mapToggleMatch = indexHtml.match(/<button\b[^>]*id="map-toggle"[^>]*>/);
   assert.ok(mapToggleMatch, 'expected #map-toggle in index.html');
   assert.match(mapToggleMatch[0], /\baria-haspopup="dialog"/);
-  assert.match(mapToggleMatch[0], /\baria-controls="district-map-modal"/);
+  assert.match(mapToggleMatch[0], /\baria-expanded="false"/);
+  assert.doesNotMatch(
+    mapToggleMatch[0],
+    /\baria-controls=/,
+    '#map-toggle must omit static aria-controls until #district-map-modal mounts',
+  );
 
   const modalMatch = indexHtml.match(/<div\b[^>]*id="district-map-modal"[^>]*>/);
   assert.ok(modalMatch, 'expected #district-map-modal in index.html');

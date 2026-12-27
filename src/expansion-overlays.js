@@ -1,0 +1,405 @@
+import * as THREE from 'three';
+import { benches as districtBenches } from '../shared/navigation.js';
+
+const DEFAULT_ACCENT = 0xffc845;
+const DEFAULT_SECONDARY = 0x45fff4;
+const MAX_LANTERN_COUNT = 24;
+
+function parseHexColor(value, fallback) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 0xffffff) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const match = trimmed.match(/^(?:#|0x)([0-9a-f]{6})$/i);
+    if (match) return Number.parseInt(match[1], 16);
+  }
+  return fallback;
+}
+
+function createSharedMaterialPool() {
+  const pool = new Map();
+  return {
+    get(key, options) {
+      let mat = pool.get(key);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial(options);
+        pool.set(key, mat);
+      }
+      return mat;
+    },
+    size() {
+      return pool.size;
+    },
+    dispose() {
+      for (const mat of pool.values()) {
+        mat.dispose();
+      }
+      pool.clear();
+    },
+  };
+}
+
+function createSharedGeometryPool() {
+  const pool = new Map();
+  return {
+    get(key, factory) {
+      let geo = pool.get(key);
+      if (!geo) {
+        geo = factory();
+        pool.set(key, geo);
+      }
+      return geo;
+    },
+    size() {
+      return pool.size;
+    },
+    dispose() {
+      for (const geo of pool.values()) {
+        geo.dispose();
+      }
+      pool.clear();
+    },
+  };
+}
+
+function makeStaticInstancedMesh(geometry, material, count) {
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.matrixAutoUpdate = false;
+  mesh.frustumCulled = true;
+  return mesh;
+}
+
+function buildLanternPavilion(def, { geometries, materials }) {
+  const x = Number.isFinite(def.x) ? def.x : 0;
+  const north = Number.isFinite(def.north) ? def.north : 0;
+  const floor = Number.isFinite(def.floor) ? def.floor : 0;
+  const radius = Number.isFinite(def.radius) && def.radius > 0 ? def.radius : 4.0;
+  const lanternCount = Math.max(4, Math.min(MAX_LANTERN_COUNT, Math.trunc(def.lanternCount ?? 8)));
+  const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
+  const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
+  const z = -north;
+
+  const pillarGeo = geometries.get('pillar', () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8));
+  const beamGeo = geometries.get('beam', () => new THREE.BoxGeometry(1.0, 0.16, 0.18));
+  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+  const plinthGeo = geometries.get('plinth', () => new THREE.CylinderGeometry(0.55, 0.65, 0.4, 8));
+
+  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
+  const trimMat = materials.get('trim', {
+    color: 0xffffff,
+    emissive: 0x3a2040,
+    emissiveIntensity: 0.25,
+    roughness: 0.45,
+  });
+  const lanternMat = materials.get('lantern-glow', {
+    color: 0xffffff,
+    emissive: 0xffd27a,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+
+  const pillarCount = 4;
+  const pillars = makeStaticInstancedMesh(pillarGeo, stoneMat, pillarCount);
+  const beams = makeStaticInstancedMesh(beamGeo, trimMat, pillarCount);
+  const plinths = makeStaticInstancedMesh(plinthGeo, stoneMat, pillarCount);
+  const lanterns = makeStaticInstancedMesh(lanternGeo, lanternMat, lanternCount);
+
+  const helper = new THREE.Object3D();
+  const color = new THREE.Color();
+  const span = radius * Math.SQRT2;
+
+  for (let i = 0; i < pillarCount; i++) {
+    const angle = (i * Math.PI) / 2 + Math.PI / 4;
+    const px = x + Math.cos(angle) * radius;
+    const pz = z + Math.sin(angle) * radius;
+
+    helper.position.set(px, floor + 1.8, pz);
+    helper.rotation.set(0, 0, 0);
+    helper.scale.set(1, 1, 1);
+    helper.updateMatrix();
+    pillars.setMatrixAt(i, helper.matrix);
+
+    helper.position.set(px, floor + 0.2, pz);
+    helper.updateMatrix();
+    plinths.setMatrixAt(i, helper.matrix);
+
+    const nextAngle = ((i + 1) * Math.PI) / 2 + Math.PI / 4;
+    const nx = x + Math.cos(nextAngle) * radius;
+    const nz = z + Math.sin(nextAngle) * radius;
+    helper.position.set((px + nx) * 0.5, floor + 3.55, (pz + nz) * 0.5);
+    helper.rotation.set(0, -Math.atan2(nz - pz, nx - px), 0);
+    helper.scale.set(span, 1, 1);
+    helper.updateMatrix();
+    beams.setMatrixAt(i, helper.matrix);
+    beams.setColorAt(i, color.setHex(i % 2 === 0 ? accent : secondary));
+  }
+
+  for (let i = 0; i < lanternCount; i++) {
+    const angle = (i / lanternCount) * Math.PI * 2;
+    const lr = radius * 0.88;
+    helper.position.set(x + Math.cos(angle) * lr, floor + 3.15, z + Math.sin(angle) * lr);
+    helper.rotation.set(0, 0, 0);
+    helper.scale.set(1, 1.25, 1);
+    helper.updateMatrix();
+    lanterns.setMatrixAt(i, helper.matrix);
+    lanterns.setColorAt(i, color.setHex(i % 2 === 0 ? accent : secondary));
+  }
+
+  for (const mesh of [pillars, beams, plinths, lanterns]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }
+
+  return {
+    id: def.id ?? 'lantern-pavilion',
+    meshes: [pillars, beams, plinths, lanterns],
+    instanceCount: pillarCount * 3 + lanternCount,
+  };
+}
+
+function buildPlazaKiosk(def, { geometries, materials }) {
+  const x = Number.isFinite(def.x) ? def.x : 0;
+  const north = Number.isFinite(def.north) ? def.north : 0;
+  const floor = Number.isFinite(def.floor) ? def.floor : 0;
+  const z = -north;
+  const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
+
+  const baseGeo = geometries.get('kiosk-base', () => new THREE.BoxGeometry(2.6, 1.1, 1.8));
+  const roofGeo = geometries.get('kiosk-roof', () => new THREE.ConeGeometry(2.2, 1.2, 4));
+  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
+  const trimMat = materials.get('trim', {
+    color: 0xffffff,
+    emissive: 0x3a2040,
+    emissiveIntensity: 0.25,
+    roughness: 0.45,
+  });
+
+  const base = makeStaticInstancedMesh(baseGeo, stoneMat, 1);
+  const roof = makeStaticInstancedMesh(roofGeo, trimMat, 1);
+  const helper = new THREE.Object3D();
+  const color = new THREE.Color();
+
+  helper.position.set(x, floor + 0.55, z);
+  helper.rotation.set(0, Number.isFinite(def.yaw) ? def.yaw : 0, 0);
+  helper.scale.set(1, 1, 1);
+  helper.updateMatrix();
+  base.setMatrixAt(0, helper.matrix);
+
+  helper.position.set(x, floor + 2.6, z);
+  helper.rotation.set(0, (Number.isFinite(def.yaw) ? def.yaw : 0) + Math.PI / 4, 0);
+  helper.updateMatrix();
+  roof.setMatrixAt(0, helper.matrix);
+  roof.setColorAt(0, color.setHex(accent));
+
+  for (const mesh of [base, roof]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }
+
+  return {
+    id: def.id ?? 'plaza-kiosk',
+    meshes: [base, roof],
+    instanceCount: 2,
+  };
+}
+
+export function createExpansionOverlayRegistry() {
+  const builders = new Map([
+    ['lantern-pavilion', buildLanternPavilion],
+    ['plaza-kiosk', buildPlazaKiosk],
+  ]);
+
+  return {
+    register(kind, builder) {
+      if (typeof kind !== 'string' || !kind || typeof builder !== 'function') {
+        throw new TypeError('Overlay registration requires a non-empty kind and builder function');
+      }
+      builders.set(kind, builder);
+    },
+    has(kind) {
+      return builders.has(kind);
+    },
+    get(kind) {
+      return builders.get(kind) ?? null;
+    },
+    kinds() {
+      return [...builders.keys()];
+    },
+  };
+}
+
+export function buildExpansionOverlays(
+  scene,
+  overlayDefs = [],
+  registry = createExpansionOverlayRegistry(),
+) {
+  const geometries = createSharedGeometryPool();
+  const materials = createSharedMaterialPool();
+  const group = new THREE.Group();
+  group.name = 'ExpansionOverlays';
+  group.matrixAutoUpdate = false;
+
+  const builtIds = new Set();
+  const entries = [];
+  let drawCalls = 0;
+  let totalInstances = 0;
+
+  function mount(defs) {
+    if (!Array.isArray(defs) || defs.length === 0) return entries.length;
+    for (const def of defs) {
+      if (!def || typeof def !== 'object') continue;
+      const id = def.id ?? `${def.kind ?? 'overlay'}-${entries.length}`;
+      if (builtIds.has(id)) continue;
+      const builder = registry.get(def.kind);
+      if (!builder) continue;
+      const built = builder(def, { geometries, materials });
+      if (!built || !Array.isArray(built.meshes)) continue;
+      builtIds.add(id);
+      for (const mesh of built.meshes) {
+        group.add(mesh);
+        drawCalls += 1;
+      }
+      totalInstances += built.instanceCount ?? 0;
+      entries.push({ id, kind: def.kind, drawCalls: built.meshes.length });
+    }
+    return entries.length;
+  }
+
+  mount(overlayDefs);
+  scene.add(group);
+
+  return {
+    group,
+    registry,
+    mount,
+    getStats() {
+      return {
+        overlays: entries.length,
+        drawCalls,
+        totalInstances,
+        sharedGeometries: geometries.size(),
+        sharedMaterials: materials.size(),
+      };
+    },
+    dispose() {
+      scene.remove(group);
+      for (const child of [...group.children]) {
+        child.dispose?.();
+        group.remove(child);
+      }
+      geometries.dispose();
+      materials.dispose();
+      builtIds.clear();
+      entries.length = 0;
+      drawCalls = 0;
+      totalInstances = 0;
+    },
+  };
+}
+
+const RUNTIME_BENCH_PARTS = [
+  // Seat, plush wine cushion, carved backrest, and gold crest (local -Z faces forward)
+  [0, 0.46, 0, 1.95, 0.08, 0.56, 0x4b2a1e],
+  [0, 0.52, -0.02, 1.74, 0.05, 0.46, 0x7b2242],
+  [0, 0.84, 0.24, 1.95, 0.48, 0.08, 0x4b2a1e],
+  [0, 1.09, 0.24, 2.02, 0.06, 0.1, 0xe8b954],
+  // Wrought-iron legs
+  [-0.86, 0.23, -0.2, 0.08, 0.46, 0.09, 0x262936],
+  [0, 0.23, -0.2, 0.08, 0.46, 0.09, 0x262936],
+  [0.86, 0.23, -0.2, 0.08, 0.46, 0.09, 0x262936],
+  [-0.86, 0.46, 0.22, 0.08, 0.92, 0.09, 0x262936],
+  [0, 0.46, 0.22, 0.08, 0.92, 0.09, 0x262936],
+  [0.86, 0.46, 0.22, 0.08, 0.92, 0.09, 0x262936],
+  // Bronze armrests
+  [-0.95, 0.65, 0.02, 0.08, 0.07, 0.56, 0xb07c45],
+  [0.95, 0.65, 0.02, 0.08, 0.07, 0.56, 0xb07c45],
+  // Side lantern post, glowing amber glass, and bronze cap
+  [-1.12, 0.42, 0.1, 0.12, 0.84, 0.12, 0x262936],
+  [-1.12, 0.92, 0.1, 0.18, 0.26, 0.18, 0xffbe55],
+  [-1.12, 1.09, 0.1, 0.24, 0.08, 0.24, 0xb07c45],
+];
+
+function buildRuntimeBenchGeometry() {
+  const partCount = RUNTIME_BENCH_PARTS.length;
+  const vertsPerBox = 24;
+  const indicesPerBox = 36;
+  const positions = new Float32Array(partCount * vertsPerBox * 3);
+  const normals = new Float32Array(partCount * vertsPerBox * 3);
+  const colors = new Float32Array(partCount * vertsPerBox * 3);
+  const indices = new Uint16Array(partCount * indicesPerBox);
+  const color = new THREE.Color();
+
+  for (let p = 0; p < partCount; p++) {
+    const [cx, cy, cz, sx, sy, sz, hex] = RUNTIME_BENCH_PARTS[p];
+    const box = new THREE.BoxGeometry(sx, sy, sz);
+    const posAttr = box.attributes.position;
+    const normAttr = box.attributes.normal;
+    const idxAttr = box.index;
+    const vOff = p * vertsPerBox;
+    color.setHex(hex);
+    for (let v = 0; v < vertsPerBox; v++) {
+      const dst = (vOff + v) * 3;
+      positions[dst] = posAttr.getX(v) + cx;
+      positions[dst + 1] = posAttr.getY(v) + cy;
+      positions[dst + 2] = posAttr.getZ(v) + cz;
+      normals[dst] = normAttr.getX(v);
+      normals[dst + 1] = normAttr.getY(v);
+      normals[dst + 2] = normAttr.getZ(v);
+      colors[dst] = color.r;
+      colors[dst + 1] = color.g;
+      colors[dst + 2] = color.b;
+    }
+    const iOff = p * indicesPerBox;
+    for (let i = 0; i < indicesPerBox; i++) {
+      indices[iOff + i] = idxAttr.getX(i) + vOff;
+    }
+    box.dispose();
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+export function createRuntimeBenches(scene, defs = districtBenches) {
+  const runtimeDefs = (defs ?? []).filter((b) => b?.runtime);
+  if (runtimeDefs.length === 0) return null;
+  const geo = buildRuntimeBenchGeometry();
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.62,
+    metalness: 0.14,
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, runtimeDefs.length);
+  mesh.name = 'runtime-hillside-benches';
+  mesh.frustumCulled = false;
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < runtimeDefs.length; i++) {
+    const b = runtimeDefs[i];
+    dummy.position.set(b.x, b.floor, -b.north);
+    dummy.rotation.set(0, -(b.yaw ?? 0), 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+  scene.add(mesh);
+  return {
+    mesh,
+    count: runtimeDefs.length,
+    dispose() {
+      scene.remove(mesh);
+      geo.dispose();
+      mat.dispose();
+    },
+  };
+}

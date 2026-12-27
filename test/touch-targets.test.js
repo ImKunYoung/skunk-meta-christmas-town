@@ -2,22 +2,25 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
+import { readAllHudStyles } from './helpers/hud-markup.js';
+
 const mainStyleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
   fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
 const chatFormatJs = fs.readFileSync(new URL('../src/chat-format.js', import.meta.url), 'utf8');
 const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+const visitorCardJs = fs.readFileSync(new URL('../src/visitor-card.js', import.meta.url), 'utf8');
 
 const styleCss = [
   '../src/style.css',
-  '../src/hud-shell.css',
   '../src/hud-modal-chrome.css',
   '../src/district-map-modal.css',
   '../src/controls-help-modal.css',
   '../src/photo-mode.css',
 ]
   .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .concat(readAllHudStyles())
   .join('\n');
 
 function extractCoarseBlocks(css) {
@@ -140,10 +143,10 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
   assert.match(chatFormatJs, /replyBtn\.className\s*=\s*'chat-reply-btn target-min'/);
   assert.match(chatFormatJs, /authorBtn\.className\s*=\s*'chat-author-btn'/);
   assert.match(hudSessionJs, /btn\.className\s*=\s*'roster-btn target-min'/);
-  assert.match(hudSessionJs, /volumeReset\.className\s*=\s*'roster-volume-reset target-min'/);
+  assert.match(visitorCardJs, /volumeReset\.className\s*=\s*'roster-volume-reset target-min'/);
 });
 
-test('src/style.css defines --touch-min: 44px and reusable coarse-pointer utility classes', () => {
+test('src/style.css defines --touch-min: 44px, --touch-gap: 8px, and coarse-pointer media blocks', () => {
   const rootMatch = styleCss.match(/:root\s*\{([^}]+)\}/);
   assert.ok(rootMatch, 'expected :root rule in src/style.css');
   assert.match(rootMatch[1], /--touch-min:\s*44px\s*;/);
@@ -151,20 +154,6 @@ test('src/style.css defines --touch-min: 44px and reusable coarse-pointer utilit
 
   const coarseCss = extractCoarseBlocks(styleCss);
   assert.ok(coarseCss.length > 0, 'expected @media (pointer: coarse) blocks in src/style.css');
-
-  for (const utility of [
-    '.touch-target',
-    '.touch-icon-btn',
-    '.touch-chip',
-    '.touch-tab',
-    '.touch-switch',
-    '.touch-range',
-  ]) {
-    assert.ok(
-      coarseCss.includes(`${utility} {`),
-      `expected reusable coarse-pointer utility ${utility} in @media (pointer: coarse)`,
-    );
-  }
 });
 
 test('src/style.css applies 44px coarse-pointer overrides across all seven surfaces and preserves #hud-invite-btn', () => {
@@ -196,6 +185,7 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
     '.map-zoom-action',
     '.map-zoom-reset',
     '.help-tab-btn',
+    '.help-diag-btn',
     '.photo-zoom-slider',
   ]) {
     assert.ok(
@@ -203,6 +193,15 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
       `expected coarse-pointer touch target rule for ${selector}`,
     );
   }
+
+  const coarseHelpDiagBtn = coarseCss.match(/\.help-diag-btn\s*\{([^}]+)\}/);
+  assert.ok(coarseHelpDiagBtn, 'expected coarse-pointer .help-diag-btn rule');
+  assert.match(coarseHelpDiagBtn[1], /min-height:\s*var\(--touch-min\)\s*;/);
+  assert.match(coarseHelpDiagBtn[1], /min-width:\s*var\(--touch-min\)\s*;/);
+
+  const coarseHelpTabs = coarseCss.match(/\.help-tabs\s*\{([^}]+)\}/);
+  assert.ok(coarseHelpTabs, 'expected coarse-pointer .help-tabs rule');
+  assert.match(coarseHelpTabs[1], /flex-wrap:\s*nowrap\s*;/);
 
   const coarsePhotoSlider = coarseCss.match(/\.photo-zoom-slider\s*\{([^}]+)\}/);
   assert.ok(coarsePhotoSlider, 'expected coarse-pointer .photo-zoom-slider rule');
@@ -234,12 +233,13 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
     '#hud-invite-btn must not shrink below 44px on coarse pointers',
   );
 
-  // Narrow 340px block must wrap rather than forcing nowrap overflow
-  const narrow340 = styleCss.match(
-    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*340px\)\s*\{([\s\S]*?)\n\}/,
+  // Narrow 360px block keeps all six >= 44x44px top-bar controls on a single row down to 320px
+  const narrow360 = styleCss.match(
+    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*360px\)\s*\{([\s\S]*?)\n\}/,
   );
-  assert.ok(narrow340, 'expected @media (pointer: coarse) and (max-width: 340px) block');
-  assert.doesNotMatch(narrow340[1], /flex-wrap:\s*nowrap/);
+  assert.ok(narrow360, 'expected @media (pointer: coarse) and (max-width: 360px) block');
+  assert.match(narrow360[1], /\.presence\s*\{[^}]*flex-wrap:\s*nowrap/);
+  assert.match(narrow360[1], /#leave\s*\{[^}]*min-width:\s*var\(--touch-min\)/);
 });
 
 test('src/style.css keeps desktop fine-pointer map pan controls and compact sizing intact', () => {

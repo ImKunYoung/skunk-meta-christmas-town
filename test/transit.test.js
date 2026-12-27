@@ -6,6 +6,7 @@ import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
   getTransitVehicle,
+  getTrolleySpecs,
   isPositionOnVehicleRoute,
   TROLLEY_DECK_OFFSET_Y,
   TROLLEY_SPECS,
@@ -17,7 +18,14 @@ function countGeometryTriangles(geom) {
   return geom.index ? geom.index.count / 3 : geom.attributes.position.count / 3;
 }
 
-test('createTransitSystem instances shared vehicle parts into 14 InstancedMeshes + 3 stripe meshes (17 draw calls, 14 geometries, 17 materials)', () => {
+test('createTransitSystem instances shared vehicle parts proportionally to configured trolleys and cable car lines', () => {
+  const trolleySpecs = getTrolleySpecs(transit.trolley);
+  const trolleyCount = transit.trolley?.points?.length >= 4 ? trolleySpecs.length : 0;
+  const cableLineCount = (transit.cablecars ?? []).filter(
+    (line) => line.points && line.points.length >= 2,
+  ).length;
+  const totalCableCars = cableLineCount * 2;
+
   const originalDispose = THREE.BufferGeometry.prototype.dispose;
   let disposedTempCount = 0;
   THREE.BufferGeometry.prototype.dispose = function patchedDispose(...args) {
@@ -33,15 +41,20 @@ test('createTransitSystem instances shared vehicle parts into 14 InstancedMeshes
     THREE.BufferGeometry.prototype.dispose = originalDispose;
   }
 
-  // 60 temporary trolley primitives + 14 temporary gondola primitives must be disposed
+  // Temporary primitive geometries must be disposed after merging template buckets
+  const expectedDisposed = (trolleyCount > 0 ? 60 : 0) + (cableLineCount > 0 ? 14 : 0);
   assert.equal(
     disposedTempCount,
-    74,
-    'expected all 74 temporary primitive geometries to be disposed',
+    expectedDisposed,
+    `expected all ${expectedDisposed} temporary primitive geometries to be disposed`,
   );
 
   const trolleyGroups = scene.children.filter((obj) => obj.isGroup);
-  assert.equal(trolleyGroups.length, 3, 'expected 3 trolley groups (stripe children only)');
+  assert.equal(
+    trolleyGroups.length,
+    trolleyCount,
+    `expected ${trolleyCount} trolley groups (stripe children only)`,
+  );
 
   const allMeshes = [];
   const instancedMeshes = [];
@@ -68,35 +81,66 @@ test('createTransitSystem instances shared vehicle parts into 14 InstancedMeshes
     assert.ok(obj.geometry.attributes.position.count > 0, 'merged geometry must retain vertices');
   });
 
+  const expectedTrolleyInstanced = trolleyCount > 0 ? 8 : 0;
+  const expectedGondolaShared = cableLineCount > 0 ? 4 : 0;
+  const expectedGondolaAccent = cableLineCount;
+  const expectedInstanced =
+    expectedTrolleyInstanced + expectedGondolaShared + expectedGondolaAccent;
+  const expectedGeometries = (trolleyCount > 0 ? 9 : 0) + (cableLineCount > 0 ? 5 : 0);
+  const expectedMaterials =
+    expectedTrolleyInstanced + trolleyCount + expectedGondolaShared + expectedGondolaAccent;
+
   assert.equal(
     instancedMeshes.length,
-    14,
-    'expected 14 InstancedMesh objects (8 trolley + 6 gondola)',
+    expectedInstanced,
+    `expected ${expectedInstanced} InstancedMesh objects (${expectedTrolleyInstanced} trolley + ${expectedGondolaShared + expectedGondolaAccent} gondola)`,
   );
-  assert.equal(regularMeshes.length, 3, 'expected 3 non-instanced trolley stripe meshes');
-  assert.equal(allMeshes.length, 17, 'expected 17 total draw calls (14 InstancedMesh + 3 stripe)');
-  assert.equal(uniqueGeometries.size, 14, 'expected 14 unique shared BufferGeometry templates');
-  assert.equal(uniqueMaterials.size, 17, 'expected 17 unique MeshStandardMaterial instances');
+  assert.equal(
+    regularMeshes.length,
+    trolleyCount,
+    `expected ${trolleyCount} non-instanced trolley stripe meshes`,
+  );
+  assert.equal(
+    allMeshes.length,
+    expectedInstanced + trolleyCount,
+    `expected ${expectedInstanced + trolleyCount} total draw calls`,
+  );
+  assert.equal(
+    uniqueGeometries.size,
+    expectedGeometries,
+    `expected ${expectedGeometries} unique shared BufferGeometry templates`,
+  );
+  assert.equal(
+    uniqueMaterials.size,
+    expectedMaterials,
+    `expected ${expectedMaterials} unique MeshStandardMaterial instances`,
+  );
 
-  // Partition InstancedMeshes by instance count: 8 trolley (3), 4 shared gondola (4), 2 line accent (2)
-  const trolleyInstanced = instancedMeshes.filter((im) => im.count === 3);
-  const gondolaSharedInstanced = instancedMeshes.filter((im) => im.count === 4);
-  const gondolaAccentInstanced = instancedMeshes.filter((im) => im.count === 2);
-  assert.equal(trolleyInstanced.length, 8, 'expected 8 trolley InstancedMesh buckets (count 3)');
-  assert.equal(
-    gondolaSharedInstanced.length,
-    4,
-    'expected 4 shared gondola InstancedMesh buckets (count 4)',
+  // Partition InstancedMeshes by role using count / geometry
+  const trolleyInstanced = instancedMeshes.slice(0, expectedTrolleyInstanced);
+  const gondolaSharedInstanced = instancedMeshes.slice(
+    expectedTrolleyInstanced,
+    expectedTrolleyInstanced + expectedGondolaShared,
   );
-  assert.equal(
-    gondolaAccentInstanced.length,
-    2,
-    'expected 2 per-line gondola accent InstancedMesh buckets (count 2)',
+  const gondolaAccentInstanced = instancedMeshes.slice(
+    expectedTrolleyInstanced + expectedGondolaShared,
   );
+  assert.equal(trolleyInstanced.length, expectedTrolleyInstanced);
+  for (const im of trolleyInstanced) {
+    assert.equal(im.count, trolleyCount);
+  }
+  assert.equal(gondolaSharedInstanced.length, expectedGondolaShared);
+  for (const im of gondolaSharedInstanced) {
+    assert.equal(im.count, totalCableCars);
+  }
+  assert.equal(gondolaAccentInstanced.length, expectedGondolaAccent);
+  for (const im of gondolaAccentInstanced) {
+    assert.equal(im.count, 2);
+  }
 
   // Verify each trolley group has only the emissive stripe mesh sharing the same stripe geometry
   const stripeGeo = trolleyGroups[0].children[0].geometry;
-  for (let i = 0; i < TROLLEY_SPECS.length; i++) {
+  for (let i = 0; i < trolleySpecs.length; i++) {
     assert.equal(
       trolleyGroups[i].children.length,
       1,
@@ -108,8 +152,8 @@ test('createTransitSystem instances shared vehicle parts into 14 InstancedMeshes
       stripeGeo,
       'all trolleys must share the stripe template geometry',
     );
-    assert.equal(stripeMesh.material.color.getHex(), TROLLEY_SPECS[i].stripe);
-    assert.equal(stripeMesh.material.emissive.getHex(), TROLLEY_SPECS[i].stripe);
+    assert.equal(stripeMesh.material.color.getHex(), trolleySpecs[i].stripe);
+    assert.equal(stripeMesh.material.emissive.getHex(), trolleySpecs[i].stripe);
     assert.equal(stripeMesh.material.emissiveIntensity, 0.65);
     assert.equal(stripeMesh.material.roughness, 0.35);
   }
@@ -129,11 +173,11 @@ test('createTransitSystem instances shared vehicle parts into 14 InstancedMeshes
   assert.equal(trimInstanced.material.color.getHex(), 0xffffff);
 
   const tmpColor = new THREE.Color();
-  for (let i = 0; i < TROLLEY_SPECS.length; i++) {
+  for (let i = 0; i < trolleySpecs.length; i++) {
     bodyInstanced.getColorAt(i, tmpColor);
-    assert.equal(tmpColor.getHex(), TROLLEY_SPECS[i].body);
+    assert.equal(tmpColor.getHex(), trolleySpecs[i].body);
     trimInstanced.getColorAt(i, tmpColor);
-    assert.equal(tmpColor.getHex(), TROLLEY_SPECS[i].trim);
+    assert.equal(tmpColor.getHex(), trolleySpecs[i].trim);
   }
 
   // Verify exact per-trolley triangle count (8 instanced buckets + 1 stripe bucket = 1,244)
@@ -146,16 +190,18 @@ test('createTransitSystem instances shared vehicle parts into 14 InstancedMeshes
   assert.equal(trolleyTris, 1244, 'each trolley must preserve exact 1,244 triangle count');
 
   // Verify gondola accent buckets share template geometry with distinct per-line materials
-  assert.equal(
-    gondolaAccentInstanced[0].geometry,
-    gondolaAccentInstanced[1].geometry,
-    'both cable lines must share the gondola accent template geometry',
-  );
-  assert.notEqual(
-    gondolaAccentInstanced[0].material,
-    gondolaAccentInstanced[1].material,
-    'each cable line must have its own emissive accent material',
-  );
+  for (let i = 1; i < gondolaAccentInstanced.length; i++) {
+    assert.equal(
+      gondolaAccentInstanced[i].geometry,
+      gondolaAccentInstanced[0].geometry,
+      'all cable lines must share the gondola accent template geometry',
+    );
+    assert.notEqual(
+      gondolaAccentInstanced[i].material,
+      gondolaAccentInstanced[0].material,
+      'each cable line must have its own emissive accent material',
+    );
+  }
 
   // Verify exact per-gondola triangle count (4 shared instanced buckets + 1 accent bucket = 236)
   const gondolaGeometries = new Set([

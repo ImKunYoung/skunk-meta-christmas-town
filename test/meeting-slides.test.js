@@ -112,6 +112,10 @@ test('createPresentationScreens isolates canvas, texture, material, and slide st
 
 test('hud-session delegates meeting_slide handling to applyMeetingSlidePacket and exposes bidirectional slide prompt actions', async () => {
   const hudSrc = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const meetingRuntimeSrc = await readFile(
+    new URL('../src/hud-meeting-runtime.js', import.meta.url),
+    'utf8',
+  );
 
   assert.match(
     hudSrc,
@@ -125,8 +129,13 @@ test('hud-session delegates meeting_slide handling to applyMeetingSlidePacket an
   );
   assert.match(
     hudSrc,
+    /case 'meeting_slide':[\s\S]*?handleMeetingPacket\(packet\);/,
+    'Expected meeting_slide handler in hud-session to route through handleMeetingPacket',
+  );
+  assert.match(
+    meetingRuntimeSrc,
     /case 'meeting_slide':[\s\S]*?applyMeetingSlidePacket\(packet,/,
-    'Expected meeting_slide handler to delegate to applyMeetingSlidePacket',
+    'Expected meeting_slide handler in hud-meeting-runtime to delegate to applyMeetingSlidePacket',
   );
 });
 
@@ -218,7 +227,7 @@ test.before(async () => {
     evaluateMeetingSlideFeedback,
     formatMeetingSlideAnnouncement,
     MEETING_SLIDE_ANNOUNCE_KEY,
-  } = await import('../src/hud-session.js'));
+  } = await import('../src/hud-meeting-runtime.js'));
 });
 
 test('meeting_slide updates 3D board silently for distant visitors without toast, bell, celebration, or announcement', () => {
@@ -822,7 +831,7 @@ test('applyMeetingSlidePacket updates transcript silently under quietMode and bl
 });
 
 test('hud-shell.js exposes #meeting-slide-reader region with disclosure and slide navigation controls', async () => {
-  const hudShell = await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudShell = await readFile(new URL('../src/hud-meeting-reader.js', import.meta.url), 'utf8');
   const readerTag = hudShell.match(/<div\b[^>]*id="meeting-slide-reader"[^>]*>/);
   assert.ok(readerTag, 'Expected #meeting-slide-reader in src/hud-shell.js');
   assert.match(readerTag[0], /\brole="region"/);
@@ -1041,10 +1050,13 @@ test('createPrivateZoneHudController avoids slide DOM writes and preserves <li> 
 });
 
 test('hud-shell.js and hud-shell.css make #meeting-slide-body and #hud-stack keyboard-focusable scrollable regions', async () => {
-  const [hudShell, hudCss] = await Promise.all([
+  const [hudShellBase, meetingReader, hudCss, meetingCss] = await Promise.all([
     readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-meeting-reader.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-shell.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8'),
   ]);
+  const hudShell = `${hudShellBase}\n${meetingReader}`;
 
   const slideBodyTag = hudShell.match(/<div\b[^>]*id="meeting-slide-body"[^>]*>/);
   assert.ok(slideBodyTag, 'Expected #meeting-slide-body in src/hud-shell.js');
@@ -1066,9 +1078,14 @@ test('hud-shell.js and hud-shell.css make #meeting-slide-body and #hud-stack key
   );
 
   assert.match(
+    meetingCss,
+    /#meeting-slide-body:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;/,
+    'Expected :focus-visible outline rule for #meeting-slide-body in src/hud-meeting-reader.css',
+  );
+  assert.match(
     hudCss,
-    /#meeting-slide-body:focus-visible,\s*#hud-stack:focus-visible,\s*#chat-log:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;/,
-    'Expected shared :focus-visible outline rule for #chat-log, #meeting-slide-body, and #hud-stack',
+    /#hud-stack:focus-visible,\s*#chat-log:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;/,
+    'Expected shared :focus-visible outline rule for #hud-stack and #chat-log in src/hud-shell.css',
   );
 
   const { setLocale, t } = await import('../src/i18n.js');
@@ -1153,15 +1170,99 @@ test('shouldIgnoreWorldWheelTarget excludes #meeting-slide-body and overflowing 
   );
 });
 
-test('observeScrollableFocusability toggles tabindex on overflow and preserves focus until blur (WCAG F55)', async () => {
+test('shouldIgnoreWorldWheelTarget reuses cached isHudStackScrollable without reading layout geometry', async () => {
+  const { shouldIgnoreWorldWheelTarget } = await import('../src/hud-session.js');
+
+  const stackChild = { id: 'stack-child' };
+  const outsideNode = { id: 'canvas' };
+  let scrollHeightReads = 0;
+  let clientHeightReads = 0;
+  let scrollHeight = 240;
+  const clientHeight = 160;
+  const hudStack = {
+    get scrollHeight() {
+      scrollHeightReads += 1;
+      return scrollHeight;
+    },
+    get clientHeight() {
+      clientHeightReads += 1;
+      return clientHeight;
+    },
+    contains: (node) => node === hudStack || node === stackChild,
+  };
+
+  let cachedScrollable = false;
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      hudStack,
+      isHudStackScrollable: () => cachedScrollable,
+    }),
+    false,
+    'Cached non-scrollable getter should allow world zoom without reading layout',
+  );
+  cachedScrollable = true;
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      hudStack,
+      isHudStackScrollable: () => cachedScrollable,
+    }),
+    true,
+    'Cached scrollable getter should suppress world zoom without reading layout',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      hudStack,
+      isHudStackScrollable: true,
+    }),
+    true,
+    'Boolean true isHudStackScrollable should suppress world zoom without reading layout',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      hudStack,
+      isHudStackScrollable: false,
+    }),
+    false,
+    'Boolean false isHudStackScrollable should allow world zoom without reading layout',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(outsideNode, {
+      hudStack,
+      isHudStackScrollable: () => true,
+    }),
+    false,
+  );
+  assert.equal(scrollHeightReads, 0, 'Expected zero scrollHeight reads when cached state is given');
+  assert.equal(clientHeightReads, 0, 'Expected zero clientHeight reads when cached state is given');
+
+  // Omitting isHudStackScrollable falls back to direct geometry check.
+  scrollHeight = 240;
+  assert.equal(shouldIgnoreWorldWheelTarget(stackChild, { hudStack }), true);
+  assert.equal(scrollHeightReads, 1);
+  assert.equal(clientHeightReads, 1);
+});
+
+test('observeScrollableFocusability uses ResizeObserver + rAF coalescing, caches scrollability, preserves focus until blur (WCAG F55), and cleans up', async () => {
   const { observeScrollableFocusability } = await import('../src/hud-session.js');
 
   const attrs = new Map();
   const listeners = new Map();
   const fakeDoc = { activeElement: null };
+  const childA = { id: 'wayfinding-pill' };
+  const childB = { id: 'active-speaker-pill' };
+  let scrollHeight = 120;
+  let clientHeight = 120;
+  let layoutReadCount = 0;
   const fakeStack = {
-    scrollHeight: 120,
-    clientHeight: 120,
+    children: [childA, childB],
+    get scrollHeight() {
+      layoutReadCount += 1;
+      return scrollHeight;
+    },
+    get clientHeight() {
+      layoutReadCount += 1;
+      return clientHeight;
+    },
     ownerDocument: fakeDoc,
     getAttribute(name) {
       return attrs.has(name) ? attrs.get(name) : null;
@@ -1184,79 +1285,355 @@ test('observeScrollableFocusability toggles tabindex on overflow and preserves f
   };
 
   let resizeCb = null;
+  const observedTargets = [];
   let resizeDisconnected = false;
   class FakeResizeObserver {
     constructor(cb) {
       resizeCb = cb;
     }
-    observe() {}
+    observe(target) {
+      observedTargets.push(target);
+    }
     disconnect() {
       resizeDisconnected = true;
     }
   }
 
-  let mutationCb = null;
-  let mutationOpts = null;
-  let mutationDisconnected = false;
-  class FakeMutationObserver {
-    constructor(cb) {
-      mutationCb = cb;
-    }
-    observe(_target, opts) {
-      mutationOpts = opts;
-    }
-    disconnect() {
-      mutationDisconnected = true;
-    }
-  }
+  let nextFrameId = 1;
+  const queuedFrames = new Map();
+  const cancelledFrames = [];
+  const fakeRaf = (cb) => {
+    const id = nextFrameId++;
+    queuedFrames.set(id, cb);
+    return id;
+  };
+  const fakeCancelRaf = (id) => {
+    cancelledFrames.push(id);
+    queuedFrames.delete(id);
+  };
+  const flushFrames = () => {
+    const callbacks = Array.from(queuedFrames.values());
+    queuedFrames.clear();
+    for (const cb of callbacks) cb();
+  };
 
   const observer = observeScrollableFocusability(fakeStack, {
     doc: fakeDoc,
     ResizeObserverCtor: FakeResizeObserver,
-    MutationObserverCtor: FakeMutationObserver,
+    requestAnimationFrameFn: fakeRaf,
+    cancelAnimationFrameFn: fakeCancelRaf,
   });
 
-  // Initial non-overflowing state has no tabindex.
+  // Observes #hud-stack and its direct child widgets.
+  assert.deepEqual(observedTargets, [fakeStack, childA, childB]);
+
+  // Initial non-overflowing state has no tabindex and cached isScrollable() is false.
   assert.equal(fakeStack.hasAttribute('tabindex'), false);
-  assert.ok(Array.isArray(mutationOpts?.attributeFilter));
-  assert.equal(
-    mutationOpts.attributeFilter.includes('tabindex'),
-    false,
-    'MutationObserver must not watch tabindex to avoid feedback loops',
-  );
+  assert.equal(observer.isScrollable(), false);
+  assert.equal(layoutReadCount, 2, 'Expected exactly one initial scrollHeight/clientHeight read');
 
-  // Overflow via resize adds tabindex="0".
-  fakeStack.scrollHeight = 220;
-  fakeStack.clientHeight = 140;
+  // Burst of ResizeObserver notifications coalesces into a single rAF callback.
+  layoutReadCount = 0;
+  scrollHeight = 220;
+  clientHeight = 140;
   resizeCb();
+  resizeCb();
+  resizeCb();
+  assert.equal(queuedFrames.size, 1, 'Expected multiple resize events to coalesce into one rAF');
+  assert.equal(layoutReadCount, 0, 'Expected no synchronous layout reads before animation frame');
+  flushFrames();
+  assert.equal(layoutReadCount, 2, 'Expected a single sync read when the coalesced frame runs');
   assert.equal(fakeStack.getAttribute('tabindex'), '0');
+  assert.equal(observer.isScrollable(), true);
 
-  // If overflow shrinks while #hud-stack has focus, keep tabindex="0" until blur.
+  // If overflow shrinks while #hud-stack has focus, keep tabindex="0" until blur while updating cached state.
   fakeDoc.activeElement = fakeStack;
-  fakeStack.scrollHeight = 140;
-  mutationCb();
+  scrollHeight = 140;
+  resizeCb();
+  flushFrames();
   assert.equal(
     fakeStack.getAttribute('tabindex'),
     '0',
     'Must not strip tabindex while #hud-stack holds focus',
   );
+  assert.equal(observer.isScrollable(), false);
 
   // Once focus leaves (#hud-stack blurs), tabindex is removed.
   fakeDoc.activeElement = null;
   listeners.get('blur')();
   assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  assert.equal(observer.isScrollable(), false);
 
-  // Overflow again via DOM mutation re-adds tabindex="0", then shrinking unfocused removes it immediately.
-  fakeStack.scrollHeight = 260;
-  mutationCb();
-  assert.equal(fakeStack.getAttribute('tabindex'), '0');
-
-  fakeStack.scrollHeight = 141; // exactly clientHeight + 1 (not > clientHeight + 1)
+  // Overflow again re-adds tabindex="0", then shrinking unfocused removes it immediately on frame flush.
+  scrollHeight = 260;
   resizeCb();
-  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  flushFrames();
+  assert.equal(fakeStack.getAttribute('tabindex'), '0');
+  assert.equal(observer.isScrollable(), true);
 
+  scrollHeight = 141; // exactly clientHeight + 1 (not > clientHeight + 1)
+  resizeCb();
+  flushFrames();
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  assert.equal(observer.isScrollable(), false);
+
+  // Pending animation frame is cancelled on disconnect(), and observer/listeners are torn down.
+  scrollHeight = 260;
+  resizeCb();
+  assert.equal(queuedFrames.size, 1);
+  const pendingId = Array.from(queuedFrames.keys())[0];
   observer.disconnect();
+  assert.deepEqual(cancelledFrames, [pendingId]);
+  assert.equal(queuedFrames.size, 0);
   assert.equal(resizeDisconnected, true);
-  assert.equal(mutationDisconnected, true);
   assert.equal(listeners.has('blur'), false);
+
+  // Fallback when ResizeObserver and requestAnimationFrame are unavailable works synchronously without throwing.
+  scrollHeight = 260;
+  const fallbackObserver = observeScrollableFocusability(fakeStack, {
+    doc: fakeDoc,
+    ResizeObserverCtor: null,
+    requestAnimationFrameFn: null,
+    cancelAnimationFrameFn: null,
+  });
+  assert.equal(fallbackObserver.isScrollable(), true);
+  assert.equal(fakeStack.getAttribute('tabindex'), '0');
+  scrollHeight = 120;
+  assert.equal(fallbackObserver.sync(), false);
+  assert.equal(fallbackObserver.isScrollable(), false);
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  fallbackObserver.disconnect();
+});
+
+test('hud-session.js wires hudStackScrollObserver cached scrollability and pagehide/dispose teardown', async () => {
+  const hudSession = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSession,
+    /const hudStackScrollObserver = observeScrollableFocusability\(hudStack\);/,
+  );
+  assert.match(
+    hudSession,
+    /window\.addEventListener\('pagehide',\s*cleanupHudStackScrollObserver\)/,
+  );
+  assert.match(
+    hudSession,
+    /shouldIgnoreWorldWheelTarget\(event\.target,\s*\{\s*meetingSlideBody:\s*meetingRuntime\?\.getSlideBodyEl\?\.\(\)\s*\?\?\s*null,\s*hudStack,\s*isHudStackScrollable:\s*hudStackScrollObserver\.isScrollable,\s*\}\)/,
+  );
+  assert.match(hudSession, /dispose\(\)\s*\{[^}]*cleanupHudStackScrollObserver\(\);[^}]*\}/);
+  assert.doesNotMatch(
+    hudSession,
+    /function observeScrollableFocusability[\s\S]*?MutationObserver/,
+    'observeScrollableFocusability must not attach a MutationObserver',
+  );
+});
+
+test('hud-shell.js and hud-session.js wire presenter lock controls, welcome hydration, and E-prompt gating', async () => {
+  const hudShell = await readFile(new URL('../src/hud-meeting-reader.js', import.meta.url), 'utf8');
+  const hudSession = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const meetingRuntime = await readFile(
+    new URL('../src/hud-meeting-runtime.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(hudShell, /id="meeting-slide-presenter-badge"[^>]*hidden/);
+  assert.match(hudShell, /id="meeting-slide-lock-toggle"[^>]*aria-pressed="false"/);
+  assert.match(hudSession, /meetingPresenters:\s*packet\.meetingPresenters/);
+  assert.match(meetingRuntime, /hydratePresenters\(snapshot\.meetingPresenters\)/);
+  assert.match(
+    meetingRuntime,
+    /case 'meeting_presenter':[\s\S]*?applyMeetingPresenterPacket\(packet,/,
+  );
+  assert.match(hudSession, /if \(isMeetingSlideLockedByOther\(spot\.id\)\) continue;/);
+  assert.match(hudSession, /if \(isMeetingSlideLockedByOther\(spotId\)\) return;/);
+});
+
+test('createPrivateZoneHudController renders presenter badge, lock toggle, disabled nav buttons, and locale refresh', async () => {
+  const { spots } = await import('../shared/navigation.js');
+  const { localizeSpot, setLocale, t } = await import('../src/i18n.js');
+  const { MEETING_PRESENTER_ANNOUNCE_KEY } = await import('../src/hud-meeting-runtime.js');
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const dom = createFakeSlideReaderDom();
+  const lockAttrs = new Map();
+  const presenterBadgeEl = { hidden: true, textContent: '', dataset: {} };
+  const lockToggleEl = {
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    setAttribute(name, value) {
+      lockAttrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return lockAttrs.get(name) ?? null;
+    },
+  };
+  const prevEl = { disabled: false };
+  const nextEl = { disabled: false };
+
+  const presenterMap = new Map();
+  const resetKeys = [];
+  const announcer = {
+    announcePolite() {},
+    resetKey(key) {
+      resetKeys.push(key);
+    },
+  };
+
+  setLocale('en');
+  const controller = createPrivateZoneHudController({
+    slideReaderEl: dom.readerEl,
+    slideToggleEl: dom.toggleEl,
+    slideBodyEl: dom.bodyEl,
+    slideCounterEl: dom.counterEl,
+    slideSummaryTitleEl: dom.summaryTitleEl,
+    slideTitleEl: dom.titleEl,
+    slideSubtitleEl: dom.subtitleEl,
+    slideBulletsEl: dom.bulletsEl,
+    slideFooterEl: dom.footerEl,
+    slidePresenterBadgeEl: presenterBadgeEl,
+    slideLockToggleEl: lockToggleEl,
+    slidePrevEl: prevEl,
+    slideNextEl: nextEl,
+    getSlide: (spotId) =>
+      spotId === 'meeting-consejo'
+        ? {
+            spotId: 'meeting-consejo',
+            index: 0,
+            total: 4,
+            title: 'CITY OVERVIEW',
+            subtitle: 'Masterplan',
+            bullets: ['Item one'],
+            footer: 'SLIDE 1 / 4',
+          }
+        : null,
+    getPresenter: (spotId) => presenterMap.get(spotId) ?? null,
+    getSelfId: () => 'self-1',
+    announcer,
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  // Entering unlocked meeting room: badge hidden, claim toggle visible, prev/next enabled.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  assert.equal(presenterBadgeEl.hidden, true);
+  assert.equal(lockToggleEl.hidden, false);
+  assert.equal(lockToggleEl.disabled, false);
+  assert.equal(lockToggleEl.textContent, 'Lock presenter controls');
+  assert.equal(lockToggleEl.getAttribute('aria-pressed'), 'false');
+  assert.equal(prevEl.disabled, false);
+  assert.equal(nextEl.disabled, false);
+  const initialBullets = [...dom.bulletsEl.children];
+
+  // Syncing presenter for another room is a no-op.
+  assert.equal(controller.syncPresenter('meeting-mirador'), false);
+
+  // Locking by self shows self badge, switches toggle to Unlock presenter controls, keeps prev/next enabled, preserves bullet nodes.
+  presenterMap.set('meeting-consejo', { presenterId: 'self-1', presenterName: 'Luna' });
+  assert.equal(controller.syncPresenter('meeting-consejo'), true);
+  assert.equal(presenterBadgeEl.hidden, false);
+  assert.equal(presenterBadgeEl.textContent, 'You are presenting');
+  assert.equal(presenterBadgeEl.dataset.state, 'self');
+  assert.equal(lockToggleEl.hidden, false);
+  assert.equal(lockToggleEl.textContent, 'Unlock presenter controls');
+  assert.equal(lockToggleEl.getAttribute('aria-pressed'), 'true');
+  assert.equal(prevEl.disabled, false);
+  assert.equal(nextEl.disabled, false);
+  assert.strictEqual(dom.bulletsEl.children[0], initialBullets[0]);
+
+  // Locking by another visitor shows presenter name badge, hides lock toggle, and disables prev/next.
+  presenterMap.set('meeting-consejo', { presenterId: 'other-2', presenterName: 'Mateo' });
+  assert.equal(controller.syncPresenter('meeting-consejo'), true);
+  assert.equal(presenterBadgeEl.hidden, false);
+  assert.equal(presenterBadgeEl.textContent, 'Presenter: Mateo');
+  assert.equal(presenterBadgeEl.dataset.state, 'other');
+  assert.equal(lockToggleEl.hidden, true);
+  assert.equal(lockToggleEl.disabled, true);
+  assert.equal(prevEl.disabled, true);
+  assert.equal(nextEl.disabled, true);
+
+  // Locale refresh updates badge to Korean.
+  setLocale('ko');
+  controller.refreshLocale();
+  assert.equal(presenterBadgeEl.textContent, '발표자: Mateo');
+
+  // Releasing lock re-enables prev/next and shows Korean claim button.
+  presenterMap.delete('meeting-consejo');
+  controller.syncPresenter('meeting-consejo');
+  assert.equal(presenterBadgeEl.hidden, true);
+  assert.equal(lockToggleEl.hidden, false);
+  assert.equal(lockToggleEl.textContent, '발표자 제어 잠금');
+  assert.equal(prevEl.disabled, false);
+  assert.equal(nextEl.disabled, false);
+
+  // Reset clears presenter UI and resets presenter announcement key.
+  controller.reset();
+  assert.equal(presenterBadgeEl.hidden, true);
+  assert.equal(lockToggleEl.hidden, true);
+  assert.ok(resetKeys.includes(MEETING_PRESENTER_ANNOUNCE_KEY));
+  setLocale('en');
+});
+
+test('applyMeetingPresenterPacket updates presenter map, invokes callback, and announces nearby lock changes', async () => {
+  const { spots } = await import('../shared/navigation.js');
+  const { setLocale, t } = await import('../src/i18n.js');
+  const { applyMeetingPresenterPacket } = await import('../src/hud-meeting-runtime.js');
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  setLocale('en');
+  const meetingPresenters = new Map();
+  const announcements = [];
+  const updates = [];
+  const announcer = {
+    announcePolite(message, opts) {
+      announcements.push({ message, opts });
+    },
+  };
+
+  // Invalid or non-meeting spotId is ignored.
+  assert.equal(
+    applyMeetingPresenterPacket({ spotId: 'unknown' }, { spots, meetingPresenters }),
+    false,
+  );
+  assert.equal(meetingPresenters.size, 0);
+
+  // Claim packet updates map, invokes callback, and announces to nearby non-quiet visitor.
+  const applied = applyMeetingPresenterPacket(
+    { spotId: 'meeting-consejo', presenterId: 'p-2', presenterName: 'Mateo' },
+    {
+      spots,
+      self: { id: 'p-1', x: consejo.x, north: consejo.north, floor: consejo.floor },
+      meetingPresenters,
+      announcer,
+      onPresenterUpdated: (lock, spot) => updates.push({ lock, spotId: spot.id }),
+      t,
+    },
+  );
+  assert.equal(applied, true);
+  assert.deepEqual(meetingPresenters.get('meeting-consejo'), {
+    presenterId: 'p-2',
+    presenterName: 'Mateo',
+  });
+  assert.equal(updates.length, 1);
+  assert.equal(announcements.length, 1);
+  assert.match(announcements[0].message, /Mateo locked presenter controls/);
+
+  // Release packet clears map and announces unlocked state.
+  applyMeetingPresenterPacket(
+    { spotId: 'meeting-consejo', presenterId: null, presenterName: null },
+    {
+      spots,
+      self: { id: 'p-1', x: consejo.x, north: consejo.north, floor: consejo.floor },
+      meetingPresenters,
+      announcer,
+      onPresenterUpdated: (lock, spot) => updates.push({ lock, spotId: spot.id }),
+      t,
+    },
+  );
+  assert.equal(meetingPresenters.has('meeting-consejo'), false);
+  assert.equal(updates.length, 2);
+  assert.equal(updates[1].lock, null);
+  assert.equal(announcements.length, 2);
+  assert.match(announcements[1].message, /open to everyone/);
 });

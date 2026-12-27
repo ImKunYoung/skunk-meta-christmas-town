@@ -1,8 +1,18 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
+import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
+import { CHAT_EDIT_WINDOW_MS, isValidChatReactionEmoji } from '../shared/chat-reactions.js';
 import { sanitizeInvitePayload } from '../shared/invite.js';
+import {
+  clampMeetingTimerDurationMs,
+  computeMeetingTimerRemainingMs,
+  createEmptyMeetingNotes,
+  createIdleMeetingTimer,
+  validateMeetingNotesDraft,
+  validatePollDraft,
+} from '../shared/meeting.js';
 import {
   canStand,
   findStandableOffset,
@@ -12,6 +22,7 @@ import {
   spawns,
   spots,
 } from '../shared/navigation.js';
+import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CUSTOM_STATUS_TEXT_MAX,
   isValidCustomStatusEmoji,
@@ -33,20 +44,30 @@ import {
   TROLLEY_SPECS,
 } from '../shared/transit.js';
 import {
+  directionalVoiceVolume,
   getPrivateVoiceZones,
+  getSpotlightVoiceZones,
   PRIVATE_ZONE_FLOOR_TOLERANCE,
   resolvePrivateVoiceZone,
+  resolveSpotlightVoiceZone,
   VOICE_BACKLOG,
   VOICE_FRAME_MS,
   VOICE_HEADER_BYTES,
   VOICE_ID_BYTES,
   VOICE_SAMPLES,
-  voiceVolume,
 } from '../shared/voice.js';
 import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
 const CHAT_HISTORY_LIMIT = 30;
+const CHAT_REACT_INTERVAL = 250;
+const CHAT_REACT_BURST = 6;
+const CHAT_EDIT_INTERVAL = 500;
+const CHAT_EDIT_BURST = 4;
+const CHAT_DELETE_INTERVAL = 500;
+const CHAT_DELETE_BURST = 4;
+const RECENT_SCOPED_CHAT_LIMIT = 60;
+const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
 const RESPAWN_INTERVAL = 1000;
@@ -54,9 +75,24 @@ const SPOT_TELEPORT_RADII = [0, 1.0, 1.5, 2.2, 3.0];
 const PLAYER_TELEPORT_RADII = [1.5, 2.2, 3.0, 1.0, 0];
 const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
 const MEETING_SPOTS = getPrivateVoiceZones(spots);
+const SPOTLIGHT_SPOTS = getSpotlightVoiceZones(spots);
+const NEARBY_LISTENER_VOLUME_OPTS = {
+  heightDifference: 0,
+  zones: MEETING_SPOTS,
+  senderZone: null,
+  listenerZone: undefined,
+  spotlightZones: SPOTLIGHT_SPOTS,
+  senderSpotlight: null,
+};
 const MEETING_SLIDE_COUNT = 4;
 const MEETING_SLIDE_INTERVAL = 500;
 const MEETING_SLIDE_BURST = 3;
+const MEETING_POLL_INTERVAL = 400;
+const MEETING_POLL_BURST = 4;
+const MEETING_TIMER_INTERVAL = 400;
+const MEETING_TIMER_BURST = 4;
+const MEETING_NOTES_INTERVAL = 600;
+const MEETING_NOTES_BURST = 4;
 const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
@@ -69,6 +105,8 @@ const STATUS_INTERVAL = 400;
 const STATUS_BURST = 4;
 const QUIET_INTERVAL = 250;
 const QUIET_BURST = 4;
+const BLOCK_PEER_INTERVAL = 250;
+const BLOCK_PEER_BURST = 4;
 const RAISE_HAND_INTERVAL = 250;
 const RAISE_HAND_BURST = 4;
 const RING_GLOBAL_COOLDOWN_MS = 5_000;
@@ -78,7 +116,20 @@ const TYPING_INTERVAL = 400;
 const TYPING_BURST = 4;
 const PING_INTERVAL = 2_000;
 const PING_BURST = 3;
+const ROOM_SETTINGS_INTERVAL = 500;
+const ROOM_SETTINGS_BURST = 4;
+const HOST_MODERATION_INTERVAL = 400;
+const HOST_MODERATION_BURST = 6;
+const KICK_COOLDOWN_MS = 5 * 60_000;
+const MAX_KICKED_IPS = 128;
+const PASSCODE_UPDATE_INTERVAL = 2_000;
+const PASSCODE_UPDATE_BURST = 2;
+const MAX_CONCURRENT_SCRYPT = 2;
+const PASSCODE_MAX_LENGTH = 64;
+const ROOM_TOPIC_MAX_LENGTH = 160;
+const OCCUPANT_PREVIEW_LIMIT = 4;
 const MAX_BLOCKED_PEERS = 64;
+const PEER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const POSE_EPSILON = 1e-4;
 const SIT_MOVE_TOLERANCE = 0.05;
 const MOVE_BACKLOG = 16 * 1024;
@@ -153,6 +204,55 @@ function text(value, max) {
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
 }
 
+function sanitizePasscode(value) {
+  if (typeof value !== 'string' || value.length > PASSCODE_MAX_LENGTH) return '';
+  return value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
+}
+
+function isValidNullableString(value, maxLength) {
+  return value === null || (typeof value === 'string' && value.length <= maxLength);
+}
+
+function createJoinRejection(errorCode, error, closeCode) {
+  return closeCode === undefined
+    ? { room: null, errorCode, error }
+    : { room: null, closeCode, errorCode, error };
+}
+
+async function runJoinScrypt(work) {
+  try {
+    return { ok: true, value: await work() };
+  } catch (err) {
+    if (err?.code === 'SCRYPT_RATE_LIMITED') {
+      return {
+        ok: false,
+        rejection: createJoinRejection(
+          'join_rate_limited',
+          'Too many join attempts right now. Try again shortly.',
+          1013,
+        ),
+      };
+    }
+    throw err;
+  }
+}
+
+const scryptAsync = promisify(scrypt);
+
+export async function hashPasscode(passcode, salt = randomBytes(16).toString('hex')) {
+  const hash = await scryptAsync(passcode, salt, 32);
+  return {
+    salt,
+    hash,
+  };
+}
+
+export async function verifyPasscodeHash(passcode, salt, expectedHash) {
+  if (!passcode || !salt || !expectedHash) return false;
+  const derived = await scryptAsync(passcode, salt, 32);
+  return derived.length === expectedHash.length && timingSafeEqual(derived, expectedHash);
+}
+
 function normalizeIp(value) {
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
@@ -189,6 +289,10 @@ function decrement(map, key) {
   else map.delete(key);
 }
 
+function isValidPeerId(value) {
+  return typeof value === 'string' && value.length === 36 && PEER_ID_RE.test(value);
+}
+
 function isPeerAvailableTo(targetPeer, senderId) {
   return !targetPeer.player.quietMode && !targetPeer.blockedIds.has(senderId);
 }
@@ -215,12 +319,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
   const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
   const roomIdleTtlMs = options.roomIdleTtlMs ?? ROOM_IDLE_TTL_MS;
+  const chatEditWindowMs = options.chatEditWindowMs ?? CHAT_EDIT_WINDOW_MS;
   const teleportIntervalMs = options.teleportIntervalMs ?? TELEPORT_INTERVAL;
   const respawnIntervalMs =
     options.respawnIntervalMs ?? Math.min(RESPAWN_INTERVAL, teleportIntervalMs);
   const ringGlobalCooldownMs = options.ringGlobalCooldownMs ?? RING_GLOBAL_COOLDOWN_MS;
   const ringTargetCooldownMs = options.ringTargetCooldownMs ?? RING_TARGET_COOLDOWN_MS;
   const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
+  const passcodeUpdateIntervalMs = options.passcodeUpdateIntervalMs ?? PASSCODE_UPDATE_INTERVAL;
+  const passcodeUpdateBurst = Math.max(1, options.passcodeUpdateBurst ?? PASSCODE_UPDATE_BURST);
+  const kickCooldownMs = Math.max(0, options.kickCooldownMs ?? KICK_COOLDOWN_MS);
+  const maxConcurrentScrypt = Math.max(1, options.maxConcurrentScrypt ?? MAX_CONCURRENT_SCRYPT);
+  const hashPasscodeFn = options.hashPasscode ?? hashPasscode;
+  const verifyPasscodeHashFn = options.verifyPasscodeHash ?? verifyPasscodeHash;
   const forwardedIpHeader = (
     options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
   ).toLowerCase();
@@ -237,6 +348,35 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const preJoinTimers = new Map();
   const missedPongs = new WeakMap();
   let emptyRoomSeq = 0;
+  let activeScryptOps = 0;
+  let closed = false;
+
+  function createScryptRateLimitError() {
+    const err = new Error('Too many concurrent passcode operations.');
+    err.code = 'SCRYPT_RATE_LIMITED';
+    return err;
+  }
+
+  async function runBoundedScrypt(fn) {
+    if (activeScryptOps >= maxConcurrentScrypt) {
+      throw createScryptRateLimitError();
+    }
+    activeScryptOps += 1;
+    try {
+      return await fn();
+    } finally {
+      activeScryptOps -= 1;
+    }
+  }
+
+  function hashPasscodeBounded(passcode, salt) {
+    return runBoundedScrypt(() => hashPasscodeFn(passcode, salt));
+  }
+
+  function verifyPasscodeHashBounded(passcode, salt, expectedHash) {
+    if (!passcode || !salt || !expectedHash) return Promise.resolve(false);
+    return runBoundedScrypt(() => verifyPasscodeHashFn(passcode, salt, expectedHash));
+  }
 
   function send(socket, data) {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -459,6 +599,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return true;
   }
 
+  function hasReclaimableEmptyRoom() {
+    for (const [roomId, roomInstance] of rooms) {
+      if (roomId === DEFAULT_ROOM_ID) continue;
+      if (roomInstance.players.size === 0) return true;
+    }
+    return false;
+  }
+
   function reclaimOldestEmptyRoom() {
     let oldestId = null;
     let oldestRoom = null;
@@ -479,16 +627,409 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return true;
   }
 
-  function createRoomInstance(id) {
+  function disposeRoomIfEmpty(room) {
+    if (
+      !room ||
+      room.players.size > 0 ||
+      room.resumeSessions.size > 0 ||
+      rooms.get(room.id) !== room
+    ) {
+      return false;
+    }
+    room.dispose();
+    rooms.delete(room.id);
+    return true;
+  }
+
+  function createRoomInstance(id, options = {}) {
     const players = new Map();
     const chatHistory = [];
+    const roomChatById = new Map();
+    const scopedChatById = new Map();
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
+
+    function toggleReaction(reactionsMap, emoji, peerId) {
+      let bucket = reactionsMap.get(emoji);
+      if (bucket?.active.has(peerId)) {
+        bucket.active.delete(peerId);
+        if (bucket.active.size === 0 && bucket.departed === 0) {
+          reactionsMap.delete(emoji);
+        }
+        return false;
+      }
+      if (!bucket) {
+        bucket = { active: new Set(), departed: 0 };
+        reactionsMap.set(emoji, bucket);
+      }
+      bucket.active.add(peerId);
+      return true;
+    }
+
+    function pruneReactionsForPeer(peerId) {
+      if (!peerId) return;
+      for (const map of [roomChatById, scopedChatById]) {
+        for (const record of map.values()) {
+          for (const bucket of record.reactions.values()) {
+            if (bucket.active.delete(peerId)) {
+              bucket.departed += 1;
+            }
+          }
+        }
+      }
+    }
+
+    function projectReactionMap(reactionsMap, { viewerId = '', blockedIds = null } = {}) {
+      const projected = {};
+      if (!reactionsMap) return projected;
+      for (const [emoji, bucket] of reactionsMap) {
+        let count = bucket.departed;
+        let selfReacted = false;
+        for (const peerId of bucket.active) {
+          if (blockedIds?.has(peerId)) continue;
+          count += 1;
+          if (viewerId && peerId === viewerId) {
+            selfReacted = true;
+          }
+        }
+        if (count > 0) {
+          projected[emoji] = selfReacted ? { count, selfReacted: true } : { count };
+        }
+      }
+      return projected;
+    }
+
+    function hasActiveReactor(reactionsMap, targetId) {
+      if (!reactionsMap || !targetId) return false;
+      for (const bucket of reactionsMap.values()) {
+        if (bucket.active.has(targetId)) return true;
+      }
+      return false;
+    }
+
+    function collectBlockedReactionUpdates(peer, targetId) {
+      const updates = {};
+      let hasUpdates = false;
+      const viewerId = peer.player.id;
+      const blockedIds = peer.blockedIds;
+      for (const [messageId, record] of roomChatById) {
+        if (record.deleted || !hasActiveReactor(record.reactions, targetId)) continue;
+        updates[messageId] = projectReactionMap(record.reactions, { viewerId, blockedIds });
+        hasUpdates = true;
+      }
+      for (const [messageId, record] of scopedChatById) {
+        if (record.deleted || !record.audienceIds?.has(viewerId)) continue;
+        if (!hasActiveReactor(record.reactions, targetId)) continue;
+        updates[messageId] = projectReactionMap(record.reactions, { viewerId, blockedIds });
+        hasUpdates = true;
+      }
+      return hasUpdates ? updates : null;
+    }
+
+    function serializeChatHistory(viewerId = '', blockedIds = null) {
+      return chatHistory.map((entry) => ({
+        ...entry,
+        reactions: projectReactionMap(roomChatById.get(entry.messageId)?.reactions, {
+          viewerId,
+          blockedIds,
+        }),
+      }));
+    }
+
+    function rememberScopedChat(messageId, record) {
+      scopedChatById.set(messageId, record);
+      while (scopedChatById.size > RECENT_SCOPED_CHAT_LIMIT) {
+        const oldestId = scopedChatById.keys().next().value;
+        if (oldestId === undefined) break;
+        scopedChatById.delete(oldestId);
+      }
+    }
     const isOverflow = isOverflowRoomId(id);
+    const isCustomRoom = !isAutoOverflowRoom(id);
     const meetingSlides = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, 0]));
+    const meetingPresenters = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
+    const meetingPolls = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
+    const meetingTimers = Object.fromEntries(
+      MEETING_SPOTS.map((spot) => [spot.id, createIdleMeetingTimer()]),
+    );
+    const meetingNotes = Object.fromEntries(
+      MEETING_SPOTS.map((spot) => [spot.id, createEmptyMeetingNotes()]),
+    );
+
+    function serializeMeetingPoll(poll) {
+      if (!poll) return null;
+      const counts = new Array(poll.options.length).fill(0);
+      const votesByPlayer = {};
+      const activePlayerIds = new Set();
+      for (const activePeer of players.values()) {
+        activePlayerIds.add(activePeer.player.id);
+      }
+      let totalVotes = 0;
+      for (const [voterId, optionIndex] of poll.votes.entries()) {
+        if (Number.isInteger(optionIndex) && optionIndex >= 0 && optionIndex < counts.length) {
+          counts[optionIndex] += 1;
+          totalVotes += 1;
+          if (activePlayerIds.has(voterId)) {
+            votesByPlayer[voterId] = optionIndex;
+          }
+        }
+      }
+      return {
+        id: poll.id,
+        question: poll.question,
+        options: poll.options.map((opt, index) => ({
+          id: opt.id,
+          label: opt.label,
+          votes: counts[index],
+        })),
+        totalVotes,
+        votesByPlayer,
+        status: poll.status,
+        createdById: poll.createdById,
+        createdByName: poll.createdByName,
+        createdAt: poll.createdAt,
+        closedAt: poll.closedAt,
+      };
+    }
+
+    function serializeMeetingSpotMap(serializeSpot) {
+      const snapshot = {};
+      for (const spot of MEETING_SPOTS) {
+        snapshot[spot.id] = serializeSpot(spot.id);
+      }
+      return snapshot;
+    }
+
+    function serializeMeetingPolls() {
+      return serializeMeetingSpotMap((spotId) => serializeMeetingPoll(meetingPolls[spotId]));
+    }
+
+    function serializeMeetingTimer(timer, nowMs = Date.now()) {
+      const current = timer ?? createIdleMeetingTimer();
+      const remainingMs = computeMeetingTimerRemainingMs(current, nowMs);
+      return {
+        status: current.status,
+        durationMs: current.durationMs,
+        remainingMs,
+        endsAt: current.status === 'running' ? current.endsAt : null,
+        updatedById: current.updatedById ?? null,
+        updatedByName: current.updatedByName ?? '',
+      };
+    }
+
+    function serializeMeetingTimers(nowMs = Date.now()) {
+      return serializeMeetingSpotMap((spotId) =>
+        serializeMeetingTimer(meetingTimers[spotId], nowMs),
+      );
+    }
+
+    function serializeMeetingNote(note) {
+      const current = note ?? createEmptyMeetingNotes();
+      return {
+        title: current.title ?? '',
+        body: current.body ?? '',
+        revision:
+          Number.isInteger(current.revision) && current.revision >= 0 ? current.revision : 0,
+        updatedById: current.updatedById ?? null,
+        updatedByName: current.updatedByName ?? '',
+        updatedAt: Number.isFinite(current.updatedAt) ? current.updatedAt : null,
+      };
+    }
+
+    function serializeMeetingNotes() {
+      return serializeMeetingSpotMap((spotId) => serializeMeetingNote(meetingNotes[spotId]));
+    }
+
+    function serializeMeetingPresenters() {
+      return serializeMeetingSpotMap((spotId) => {
+        const lock = meetingPresenters[spotId];
+        return lock ? { presenterId: lock.presenterId, presenterName: lock.presenterName } : null;
+      });
+    }
+
+    function broadcastMeetingPresenter(spotId) {
+      const lock = meetingPresenters[spotId] ?? null;
+      broadcast({
+        type: 'meeting_presenter',
+        spotId,
+        presenterId: lock?.presenterId ?? null,
+        presenterName: lock?.presenterName ?? null,
+      });
+    }
+
+    function broadcastMeetingPoll(action, spotId, peer, poll) {
+      broadcast({
+        type: 'meeting_poll',
+        action,
+        spotId,
+        actorId: peer.player.id,
+        actorName: peer.player.name,
+        poll: serializeMeetingPoll(poll),
+      });
+    }
+
+    function commitMeetingTimer(action, spotId, peer, nowMs, nextState) {
+      const nextTimer = {
+        ...nextState,
+        updatedById: peer.player.id,
+        updatedByName: peer.player.name,
+      };
+      meetingTimers[spotId] = nextTimer;
+      broadcast({
+        type: 'meeting_timer',
+        action,
+        spotId,
+        actorId: peer.player.id,
+        actorName: peer.player.name,
+        timer: serializeMeetingTimer(nextTimer, nowMs),
+        serverNow: nowMs,
+      });
+    }
+
+    function broadcastMeetingNotes(action, spotId, peer, note) {
+      broadcast({
+        type: 'meeting_notes',
+        action,
+        spotId,
+        actorId: peer.player.id,
+        actorName: peer.player.name,
+        notes: serializeMeetingNote(note),
+      });
+    }
+
+    function releasePresenterLocksForPeer(peer, { onlyIfOutsideZone = false } = {}) {
+      const peerId = peer?.player?.id;
+      if (!peerId) return;
+      for (const spot of MEETING_SPOTS) {
+        const lock = meetingPresenters[spot.id];
+        if (!lock || lock.presenterId !== peerId) continue;
+        if (onlyIfOutsideZone && !peer.riding && meetingSpotDistance(peer.player, spot) !== null) {
+          continue;
+        }
+        meetingPresenters[spot.id] = null;
+        broadcastMeetingPresenter(spot.id);
+      }
+    }
+
+    function prunePollVotesForPeer(peer) {
+      const peerId = peer?.player?.id;
+      if (!peerId) return;
+      for (const spot of MEETING_SPOTS) {
+        const poll = meetingPolls[spot.id];
+        if (poll?.status !== 'open') continue;
+        if (!poll.votes.delete(peerId)) continue;
+        if (players.size > 0) {
+          broadcastMeetingPoll('vote', spot.id, peer, poll);
+        }
+      }
+    }
+    let unlisted = isCustomRoom ? Boolean(options.unlisted) : false;
+    let locked = false;
+    let topic = isCustomRoom ? text(options.topic, ROOM_TOPIC_MAX_LENGTH) : '';
+    let passcodeSalt =
+      isCustomRoom && typeof options.passcodeSalt === 'string' && options.passcodeSalt
+        ? options.passcodeSalt
+        : null;
+    let passcodeHash =
+      isCustomRoom && passcodeSalt && Buffer.isBuffer(options.passcodeHash)
+        ? options.passcodeHash
+        : null;
+    if (!passcodeHash) passcodeSalt = null;
+    let passcodeGeneration = 0;
+    let disposed = false;
+    let hostId = null;
+    const kickedByIp = new Map();
     let moveFlushTimer = null;
     let idleTimer = null;
     let emptyOrder = ++emptyRoomSeq;
+
+    function isRoomHost(peer) {
+      return isCustomRoom && Boolean(hostId) && peer?.player?.id === hostId;
+    }
+
+    function pruneExpiredKicks(nowMs = Date.now()) {
+      for (const [kickedIp, expiresAt] of kickedByIp) {
+        if (expiresAt <= nowMs) kickedByIp.delete(kickedIp);
+      }
+    }
+
+    function recordKickCooldown(ip, nowMs = Date.now()) {
+      if (kickCooldownMs <= 0 || !ip || ip === 'unknown') return;
+      pruneExpiredKicks(nowMs);
+      kickedByIp.delete(ip);
+      while (kickedByIp.size >= MAX_KICKED_IPS) {
+        const oldestIp = kickedByIp.keys().next().value;
+        if (oldestIp === undefined) break;
+        kickedByIp.delete(oldestIp);
+      }
+      kickedByIp.set(ip, nowMs + kickCooldownMs);
+    }
+
+    function isIpKicked(ip, nowMs = Date.now()) {
+      if (kickCooldownMs <= 0 || !ip || ip === 'unknown') return false;
+      const expiresAt = kickedByIp.get(ip);
+      if (expiresAt === undefined) return false;
+      if (expiresAt <= nowMs) {
+        kickedByIp.delete(ip);
+        return false;
+      }
+      return true;
+    }
+
+    function getRoomSettingsFor(playerId) {
+      return {
+        unlisted,
+        locked,
+        hasPasscode: Boolean(passcodeHash),
+        isHost: isCustomRoom && Boolean(hostId && playerId === hostId),
+        topic,
+      };
+    }
+
+    function broadcastRoomSettings() {
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        send(
+          targetSocket,
+          JSON.stringify({
+            type: 'room_settings',
+            roomSettings: getRoomSettingsFor(targetPeer.player.id),
+          }),
+        );
+      }
+    }
+
+    function sendRoomSettingsRateLimited(socket) {
+      send(socket, JSON.stringify({ type: 'room_settings_rejected', reason: 'rate_limited' }));
+    }
+
+    function applyRoomSettingsFields({ nextUnlisted, nextLocked, nextTopic }) {
+      let changed = false;
+      if (nextUnlisted !== undefined && unlisted !== nextUnlisted) {
+        unlisted = nextUnlisted;
+        changed = true;
+      }
+      if (nextLocked !== undefined && locked !== nextLocked) {
+        locked = nextLocked;
+        changed = true;
+      }
+      if (nextTopic !== undefined && topic !== nextTopic) {
+        topic = nextTopic;
+        changed = true;
+      }
+      return changed;
+    }
+
+    function getOccupantPreview() {
+      if (locked || passcodeHash) return [];
+      const names = [];
+      for (const peer of players.values()) {
+        if (peer.player.quietMode) continue;
+        names.push(peer.player.name);
+        if (names.length >= OCCUPANT_PREVIEW_LIMIT) break;
+      }
+      return names;
+    }
 
     function clearMoveFlushTimer() {
       if (!moveFlushTimer) return;
@@ -526,15 +1067,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function queueMove(socket, player) {
-      dirtyMoves.set(socket, {
-        id: player.id,
-        x: player.x,
-        north: player.north,
-        floor: player.floor,
-        angle: player.angle,
-        sitting: Boolean(player.sitting),
-      });
+    function queueMove(socket, peer) {
+      const { player, moveSnapshot } = peer;
+      moveSnapshot.x = quantizeMoveCoord(player.x);
+      moveSnapshot.north = quantizeMoveCoord(player.north);
+      moveSnapshot.floor = quantizeMoveCoord(player.floor);
+      moveSnapshot.angle = quantizeMoveCoord(player.angle);
+      moveSnapshot.sitting = Boolean(player.sitting);
+      dirtyMoves.set(socket, moveSnapshot);
       if (!moveFlushTimer) {
         moveFlushTimer = setTimeout(flushMoves, moveFlushIntervalMs);
         moveFlushTimer.unref?.();
@@ -706,6 +1246,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function forEachNearbyListener(socket, peer, callback, { maxBacklog = Infinity } = {}) {
       let senderZone;
+      let senderSpotlight;
       for (const [target, listener] of players) {
         if (
           target === socket ||
@@ -717,13 +1258,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         if (senderZone === undefined) {
           senderZone = resolvePrivateVoiceZone(peer.player, MEETING_SPOTS);
+          senderSpotlight = senderZone
+            ? null
+            : resolveSpotlightVoiceZone(peer.player, SPOTLIGHT_SPOTS);
         }
-        const volume = voiceVolume(
+        NEARBY_LISTENER_VOLUME_OPTS.heightDifference = peer.player.floor - listener.player.floor;
+        NEARBY_LISTENER_VOLUME_OPTS.senderZone = senderZone;
+        NEARBY_LISTENER_VOLUME_OPTS.senderSpotlight = senderSpotlight;
+        const volume = directionalVoiceVolume(
           peer.player,
           listener.player,
-          peer.player.floor - listener.player.floor,
-          MEETING_SPOTS,
-          { zoneA: senderZone },
+          NEARBY_LISTENER_VOLUME_OPTS,
         );
         if (volume <= 0) continue;
         callback(target, listener, volume);
@@ -736,12 +1281,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!peer) return;
       clearPeerTyping(socket, peer);
       players.delete(socket);
+      const wasHost = isCustomRoom && hostId === peer.player.id;
+      if (wasHost) {
+        const nextPeer = players.values().next().value ?? null;
+        hostId = nextPeer ? nextPeer.player.id : null;
+      }
       if (players.size === 0) emptyOrder = ++emptyRoomSeq;
       socketToRoom.delete(socket);
       decrement(playersByIp, peer.ip);
       if (explicitLeave) clearResumeSession(peer.resumeToken);
       else storeResumeSession(peer);
+      releasePresenterLocksForPeer(peer);
+      prunePollVotesForPeer(peer);
+      pruneReactionsForPeer(peer.player.id);
       broadcast({ type: 'leave', id: peer.player.id });
+      if (wasHost && players.size > 0) {
+        broadcastRoomSettings();
+      }
       scheduleIdleReclaim();
     }
 
@@ -779,7 +1335,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           handRaised && Number.isFinite(record.handRaisedAt) ? record.handRaisedAt : null;
         if (Array.isArray(record.blockedIds)) {
           for (const blockedId of record.blockedIds) {
-            if (typeof blockedId === 'string' && blockedId && blockedId !== playerId) {
+            if (blockedIds.size >= MAX_BLOCKED_PEERS) break;
+            if (isValidPeerId(blockedId) && blockedId !== playerId) {
               blockedIds.add(blockedId);
             }
           }
@@ -815,6 +1372,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const now = performance.now();
       players.set(socket, {
         player,
+        moveSnapshot: {
+          id: player.id,
+          x: quantizeMoveCoord(player.x),
+          north: quantizeMoveCoord(player.north),
+          floor: quantizeMoveCoord(player.floor),
+          angle: quantizeMoveCoord(player.angle),
+          sitting: Boolean(player.sitting),
+        },
         idBytes,
         ip,
         resumeToken: nextResumeToken,
@@ -833,10 +1398,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
           status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
+          blockPeer: createTokenBucket(BLOCK_PEER_BURST, BLOCK_PEER_INTERVAL, now),
           raiseHand: createTokenBucket(RAISE_HAND_BURST, RAISE_HAND_INTERVAL, now),
           typing: createTokenBucket(TYPING_BURST, TYPING_INTERVAL, now),
+          chatReact: createTokenBucket(CHAT_REACT_BURST, CHAT_REACT_INTERVAL, now),
+          chatEdit: createTokenBucket(CHAT_EDIT_BURST, CHAT_EDIT_INTERVAL, now),
+          chatDelete: createTokenBucket(CHAT_DELETE_BURST, CHAT_DELETE_INTERVAL, now),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
+          roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
+          hostModeration: createTokenBucket(HOST_MODERATION_BURST, HOST_MODERATION_INTERVAL, now),
+          passcodeUpdate: createTokenBucket(passcodeUpdateBurst, passcodeUpdateIntervalMs, now),
           meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
+          meetingPoll: createTokenBucket(MEETING_POLL_BURST, MEETING_POLL_INTERVAL, now),
+          meetingTimer: createTokenBucket(MEETING_TIMER_BURST, MEETING_TIMER_INTERVAL, now),
+          meetingNotes: createTokenBucket(MEETING_NOTES_BURST, MEETING_NOTES_INTERVAL, now),
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
         blockedIds,
@@ -845,9 +1420,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
         typingTo: null,
         typingScope: 'room',
         riding: null,
+        passcodeUpdateInFlight: false,
       });
       socketToRoom.set(socket, instance);
       increment(playersByIp, ip);
+      if (isCustomRoom && !hostId) {
+        hostId = player.id;
+      }
+      const welcomeNow = Date.now();
       send(
         socket,
         JSON.stringify({
@@ -856,8 +1436,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
           self: player,
           players: existing,
           blockedIds: [...blockedIds],
-          history: chatHistory,
+          history: serializeChatHistory(player.id, blockedIds),
           meetingSlides: { ...meetingSlides },
+          meetingPresenters: serializeMeetingPresenters(),
+          meetingPolls: serializeMeetingPolls(),
+          meetingTimers: serializeMeetingTimers(welcomeNow),
+          meetingNotes: serializeMeetingNotes(),
+          serverNow: welcomeNow,
+          roomSettings: getRoomSettingsFor(player.id),
           resumeToken: nextResumeToken,
           resumed,
         }),
@@ -911,7 +1497,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.floor = floor;
       player.angle = nextAngle;
       player.sitting = nextSitting;
-      queueMove(socket, player);
+      releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
+      queueMove(socket, peer);
     }
 
     function handleTransit(socket, peer, msg) {
@@ -935,7 +1522,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           credit: vehicle.boardCredit,
           started: false,
         };
-        if (wasSitting) queueMove(socket, player);
+        releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
+        if (wasSitting) queueMove(socket, peer);
         return;
       }
       if (mode === 'ride') {
@@ -983,7 +1571,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.north = north;
         player.floor = floor;
         player.angle = nextAngle;
-        queueMove(socket, player);
+        releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
+        queueMove(socket, peer);
         return;
       }
       if (mode === 'warp') {
@@ -1024,9 +1613,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.floor = destPlat.floor;
         player.angle = nextAngle;
         player.sitting = false;
+        releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
         sendPosition(socket, player);
         if (changed) {
-          queueMove(socket, player);
+          queueMove(socket, peer);
         }
         return;
       }
@@ -1058,9 +1648,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
           player.north = dest.north;
           player.floor = dest.floor;
           player.angle = nextAngle;
+          releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
           sendPosition(socket, player);
           if (changed) {
-            queueMove(socket, player);
+            queueMove(socket, peer);
           }
         }
       }
@@ -1188,6 +1779,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.floor = pose.floor;
       player.angle = angle;
       player.sitting = false;
+      releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
 
       const response = {
         type: 'teleport',
@@ -1209,10 +1801,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         {
           type: 'move',
           id: player.id,
-          x: player.x,
-          north: player.north,
-          floor: player.floor,
-          angle: player.angle,
+          x: quantizeMoveCoord(player.x),
+          north: quantizeMoveCoord(player.north),
+          floor: quantizeMoveCoord(player.floor),
+          angle: quantizeMoveCoord(player.angle),
           sitting: false,
         },
         socket,
@@ -1267,12 +1859,64 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return closest;
     }
 
+    function isMeetingSpotLockedByOther(spotId, peerId) {
+      const existingLock = meetingPresenters[spotId];
+      return Boolean(existingLock && existingLock.presenterId !== peerId);
+    }
+
     function handleMeetingSlide(peer, message) {
-      const delta = message.action === 'next' ? 1 : message.action === 'prev' ? -1 : 0;
+      const action = message.action;
+      if (action === 'claim') {
+        if (peer.riding || peer.player.afk) return;
+        const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+        if (!spot) return;
+        const existingLock = meetingPresenters[spot.id];
+        if (existingLock) return;
+        if (!consumeToken(peer.rateLimits.meetingSlide)) return;
+        meetingPresenters[spot.id] = {
+          presenterId: peer.player.id,
+          presenterName: peer.player.name,
+        };
+        broadcastMeetingPresenter(spot.id);
+        return;
+      }
+      if (action === 'release') {
+        const isRoomHost = isCustomRoom && peer.player.id === hostId;
+        let spotId = null;
+        if (message.spotId !== undefined) {
+          if (typeof message.spotId !== 'string' || !message.spotId) return;
+          const spot = SPOTS_BY_ID.get(message.spotId);
+          if (spot?.kind !== 'meeting') return;
+          spotId = spot.id;
+        } else {
+          for (const spot of MEETING_SPOTS) {
+            if (meetingPresenters[spot.id]?.presenterId === peer.player.id) {
+              spotId = spot.id;
+              break;
+            }
+          }
+          if (!spotId && isRoomHost) {
+            const nearbySpot = resolveNearbyMeetingSpot(peer.player);
+            if (nearbySpot && meetingPresenters[nearbySpot.id]) {
+              spotId = nearbySpot.id;
+            }
+          }
+        }
+        if (!spotId) return;
+        const existingLock = meetingPresenters[spotId];
+        if (!existingLock) return;
+        if (existingLock.presenterId !== peer.player.id && !isRoomHost) return;
+        if (!consumeToken(peer.rateLimits.meetingSlide)) return;
+        meetingPresenters[spotId] = null;
+        broadcastMeetingPresenter(spotId);
+        return;
+      }
+      const delta = action === 'next' ? 1 : action === 'prev' ? -1 : 0;
       if (!delta) return;
       if (peer.riding) return;
       const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
       if (!spot) return;
+      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
       if (!consumeToken(peer.rateLimits.meetingSlide)) return;
       const current = meetingSlides[spot.id] ?? 0;
       const nextIndex = (current + delta + MEETING_SLIDE_COUNT) % MEETING_SLIDE_COUNT;
@@ -1286,11 +1930,222 @@ export function attachRoom(http, publicOrigin, options = {}) {
       });
     }
 
+    function handleMeetingPoll(peer, message) {
+      if (peer.riding) return;
+      const action = message.action;
+      if (action !== 'create' && action !== 'vote' && action !== 'close' && action !== 'clear') {
+        return;
+      }
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+      if (action !== 'vote' && isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
+
+      const current = meetingPolls[spot.id] ?? null;
+      if (action === 'create') {
+        if (current && current.status === 'open') return;
+        const validated = validatePollDraft({
+          question: message.question,
+          options: message.options,
+        });
+        if (!validated.ok) return;
+        if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+        const nextPoll = {
+          id: randomUUID(),
+          question: validated.question,
+          options: validated.options.map((label, index) => ({
+            id: `opt-${index}`,
+            label,
+          })),
+          votes: new Map(),
+          status: 'open',
+          createdById: peer.player.id,
+          createdByName: peer.player.name,
+          createdAt: Date.now(),
+          closedAt: null,
+        };
+        meetingPolls[spot.id] = nextPoll;
+        broadcastMeetingPoll('create', spot.id, peer, nextPoll);
+        return;
+      }
+
+      if (action === 'vote') {
+        if (current?.status !== 'open') return;
+        if (
+          message.pollId !== undefined &&
+          (typeof message.pollId !== 'string' || message.pollId !== current.id)
+        ) {
+          return;
+        }
+        const optionIndex = message.optionIndex;
+        if (
+          !Number.isInteger(optionIndex) ||
+          optionIndex < 0 ||
+          optionIndex >= current.options.length
+        ) {
+          return;
+        }
+        if (current.votes.get(peer.player.id) === optionIndex) return;
+        if (!current.votes.has(peer.player.id) && current.votes.size >= ROOM_CAPACITY) return;
+        if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+        current.votes.set(peer.player.id, optionIndex);
+        broadcastMeetingPoll('vote', spot.id, peer, current);
+        return;
+      }
+
+      if (action === 'close') {
+        if (current?.status !== 'open') return;
+        if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+        current.status = 'closed';
+        current.closedAt = Date.now();
+        broadcastMeetingPoll('close', spot.id, peer, current);
+        return;
+      }
+
+      if (action === 'clear') {
+        if (!current) return;
+        if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+        meetingPolls[spot.id] = null;
+        broadcastMeetingPoll('clear', spot.id, peer, null);
+      }
+    }
+
+    function handleMeetingTimer(peer, message) {
+      if (peer.riding) return;
+      const action = message.action;
+      if (action !== 'start' && action !== 'pause' && action !== 'reset') return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
+
+      const current = meetingTimers[spot.id] ?? createIdleMeetingTimer();
+      const nowMs = Date.now();
+      let requestedDurationMs = null;
+      if (message.durationMs !== undefined) {
+        requestedDurationMs = clampMeetingTimerDurationMs(message.durationMs);
+        if (requestedDurationMs === null) return;
+      }
+
+      if (action === 'start') {
+        const currentRemaining = computeMeetingTimerRemainingMs(current, nowMs);
+        let nextDurationMs = requestedDurationMs ?? current.durationMs;
+        let nextRemainingMs;
+        if (requestedDurationMs !== null) {
+          nextDurationMs = requestedDurationMs;
+          nextRemainingMs = requestedDurationMs;
+        } else if (current.status === 'paused' && currentRemaining > 0) {
+          nextRemainingMs = currentRemaining;
+        } else if (current.status === 'running' && currentRemaining > 0) {
+          return;
+        } else {
+          nextRemainingMs = nextDurationMs;
+        }
+        if (!consumeToken(peer.rateLimits.meetingTimer)) return;
+        commitMeetingTimer('start', spot.id, peer, nowMs, {
+          status: 'running',
+          durationMs: nextDurationMs,
+          remainingMs: nextRemainingMs,
+          endsAt: nowMs + nextRemainingMs,
+        });
+        return;
+      }
+
+      if (action === 'pause') {
+        if (current.status !== 'running') return;
+        const remainingMs = computeMeetingTimerRemainingMs(current, nowMs);
+        if (!consumeToken(peer.rateLimits.meetingTimer)) return;
+        commitMeetingTimer('pause', spot.id, peer, nowMs, {
+          status: 'paused',
+          durationMs: current.durationMs,
+          remainingMs,
+          endsAt: null,
+        });
+        return;
+      }
+
+      if (action === 'reset') {
+        const nextDurationMs = requestedDurationMs ?? current.durationMs;
+        if (!consumeToken(peer.rateLimits.meetingTimer)) return;
+        commitMeetingTimer('reset', spot.id, peer, nowMs, {
+          status: 'idle',
+          durationMs: nextDurationMs,
+          remainingMs: nextDurationMs,
+          endsAt: null,
+        });
+      }
+    }
+
+    function handleMeetingNotes(socket, peer, message) {
+      if (peer.riding) return;
+      const action = message.action;
+      if (action !== 'update' && action !== 'clear') return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
+
+      const current = meetingNotes[spot.id] ?? createEmptyMeetingNotes();
+      if (message.baseRevision !== undefined) {
+        if (!Number.isInteger(message.baseRevision) || message.baseRevision < 0) return;
+        if (message.baseRevision !== current.revision) {
+          if (!consumeToken(peer.rateLimits.meetingNotes)) return;
+          send(
+            socket,
+            JSON.stringify({
+              type: 'meeting_notes',
+              action: 'sync',
+              spotId: spot.id,
+              conflict: true,
+              notes: serializeMeetingNote(current),
+            }),
+          );
+          return;
+        }
+      }
+
+      if (action === 'update') {
+        const validated = validateMeetingNotesDraft({
+          title: message.title,
+          body: message.body,
+        });
+        if (!validated.ok) return;
+        if (validated.title === current.title && validated.body === current.body) return;
+        if (!consumeToken(peer.rateLimits.meetingNotes)) return;
+        const nextNote = {
+          title: validated.title,
+          body: validated.body,
+          revision: current.revision + 1,
+          updatedById: peer.player.id,
+          updatedByName: peer.player.name,
+          updatedAt: Date.now(),
+        };
+        meetingNotes[spot.id] = nextNote;
+        broadcastMeetingNotes('update', spot.id, peer, nextNote);
+        return;
+      }
+
+      if (action === 'clear') {
+        if (!current.title && !current.body) return;
+        if (!consumeToken(peer.rateLimits.meetingNotes)) return;
+        const nextNote = {
+          title: '',
+          body: '',
+          revision: current.revision + 1,
+          updatedById: peer.player.id,
+          updatedByName: peer.player.name,
+          updatedAt: Date.now(),
+        };
+        meetingNotes[spot.id] = nextNote;
+        broadcastMeetingNotes('clear', spot.id, peer, nextNote);
+      }
+    }
+
     function handleMessage(socket, peer, message) {
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
       if (message.type === 'teleport') handleTeleport(socket, peer, message);
       if (message.type === 'meeting_slide') handleMeetingSlide(peer, message);
+      if (message.type === 'meeting_poll') handleMeetingPoll(peer, message);
+      if (message.type === 'meeting_timer') handleMeetingTimer(peer, message);
+      if (message.type === 'meeting_notes') handleMeetingNotes(socket, peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
         const nextSpeaking = nextMic ? peer.player.speaking : false;
@@ -1338,24 +2193,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'block_peer' && typeof message.blocked === 'boolean') {
+        if (!consumeToken(peer.rateLimits.blockPeer)) return;
         const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
-        if (targetId && targetId !== peer.player.id) {
-          if (message.blocked) {
-            if (peer.blockedIds.has(targetId) || peer.blockedIds.size < MAX_BLOCKED_PEERS) {
-              peer.blockedIds.add(targetId);
-            }
-          } else {
-            peer.blockedIds.delete(targetId);
-          }
-          send(
-            socket,
-            JSON.stringify({
-              type: 'block_peer',
-              targetId,
-              blocked: peer.blockedIds.has(targetId),
-            }),
-          );
+        if (!isValidPeerId(targetId) || targetId === peer.player.id) return;
+        if (message.blocked) {
+          if (!peer.blockedIds.has(targetId) && peer.blockedIds.size >= MAX_BLOCKED_PEERS) return;
+          peer.blockedIds.add(targetId);
+        } else {
+          peer.blockedIds.delete(targetId);
         }
+        const reactionUpdates = collectBlockedReactionUpdates(peer, targetId);
+        const blockReply = {
+          type: 'block_peer',
+          targetId,
+          blocked: peer.blockedIds.has(targetId),
+        };
+        if (reactionUpdates) {
+          blockReply.reactionUpdates = reactionUpdates;
+        }
+        send(socket, JSON.stringify(blockReply));
       }
       if (message.type === 'leave') {
         remove(socket, { explicitLeave: true });
@@ -1405,13 +2261,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }
           peer.chatAt = now;
           clearPeerTyping(socket, peer);
+          const messageId = randomUUID();
+          const ts = Date.now();
+          rememberScopedChat(messageId, {
+            scope: 'dm',
+            id: peer.player.id,
+            ts,
+            deleted: false,
+            deletedByHost: false,
+            audienceIds: new Set([peer.player.id, target.peer.player.id]),
+            reactions: new Map(),
+          });
           const payload = JSON.stringify({
             type: 'chat',
+            messageId,
             id: peer.player.id,
             name: peer.player.name,
             color: peer.player.color,
             text: line,
-            ts: Date.now(),
+            ts,
             dm: true,
             to: target.peer.player.id,
             toName: target.peer.player.name,
@@ -1423,7 +2291,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.chatAt = now;
         clearPeerTyping(socket, peer);
         const scope = message.scope === 'nearby' ? 'nearby' : 'room';
+        const messageId = randomUUID();
         const entry = {
+          messageId,
           id: peer.player.id,
           name: peer.player.name,
           color: peer.player.color,
@@ -1435,17 +2305,246 @@ export function attachRoom(http, publicOrigin, options = {}) {
             JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' }),
             'utf8',
           );
+          const audienceIds = new Set([peer.player.id]);
           send(socket, payload);
-          forEachNearbyListener(socket, peer, (target) => {
+          forEachNearbyListener(socket, peer, (target, listener) => {
+            audienceIds.add(listener.player.id);
             send(target, payload);
+          });
+          rememberScopedChat(messageId, {
+            scope: 'nearby',
+            id: peer.player.id,
+            ts: entry.ts,
+            deleted: false,
+            deletedByHost: false,
+            audienceIds,
+            reactions: new Map(),
           });
           return;
         }
         chatHistory.push(entry);
+        roomChatById.set(messageId, {
+          scope: 'room',
+          id: peer.player.id,
+          ts: entry.ts,
+          entry,
+          deleted: false,
+          deletedByHost: false,
+          reactions: new Map(),
+        });
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
-          chatHistory.shift();
+          const evicted = chatHistory.shift();
+          if (evicted?.messageId) {
+            roomChatById.delete(evicted.messageId);
+          }
         }
         broadcast({ type: 'chat', ...entry });
+      }
+      if (message.type === 'chat_react') {
+        if (!consumeToken(peer.rateLimits.chatReact)) return;
+        const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
+        if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
+        const emoji = message.emoji;
+        if (!isValidChatReactionEmoji(emoji)) return;
+
+        const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
+        if (!record || record.deleted) return;
+
+        if (record.scope === 'dm') {
+          if (!record.audienceIds.has(peer.player.id)) return;
+          let otherId = null;
+          for (const participantId of record.audienceIds) {
+            if (participantId !== peer.player.id) {
+              otherId = participantId;
+              break;
+            }
+          }
+          if (!otherId) return;
+          if (peer.blockedIds.has(otherId)) return;
+          const otherTarget = findPeerById(otherId);
+          if (otherTarget?.peer.blockedIds.has(peer.player.id)) return;
+
+          const active = toggleReaction(record.reactions, emoji, peer.player.id);
+          const payload = JSON.stringify({
+            type: 'chat_react',
+            messageId,
+            emoji,
+            id: peer.player.id,
+            active,
+          });
+          send(socket, payload);
+          if (
+            otherTarget &&
+            otherTarget.socket.readyState === WebSocket.OPEN &&
+            isPeerAvailableTo(otherTarget.peer, peer.player.id)
+          ) {
+            send(otherTarget.socket, payload);
+          }
+          return;
+        }
+
+        if (record.scope === 'nearby') {
+          if (!record.audienceIds.has(peer.player.id)) return;
+        }
+
+        const active = toggleReaction(record.reactions, emoji, peer.player.id);
+        const payload = Buffer.from(
+          JSON.stringify({
+            type: 'chat_react',
+            messageId,
+            emoji,
+            id: peer.player.id,
+            active,
+          }),
+          'utf8',
+        );
+        if (record.scope === 'nearby') {
+          for (const [targetSocket, listener] of players) {
+            if (targetSocket.readyState !== WebSocket.OPEN) continue;
+            if (!record.audienceIds.has(listener.player.id)) continue;
+            if (targetSocket !== socket && !isPeerAvailableTo(listener, peer.player.id)) continue;
+            send(targetSocket, payload);
+          }
+          return;
+        }
+        for (const [targetSocket, listener] of players) {
+          if (targetSocket.readyState !== WebSocket.OPEN) continue;
+          if (targetSocket !== socket && listener.blockedIds.has(peer.player.id)) continue;
+          send(targetSocket, payload);
+        }
+      }
+      if (message.type === 'chat_edit') {
+        if (!consumeToken(peer.rateLimits.chatEdit)) return;
+        const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
+        if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
+        const line = text(message.text, 280);
+        if (!line) return;
+
+        const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
+        if (!record || record.deleted || record.id !== peer.player.id) return;
+
+        const nowMs = Date.now();
+        if (nowMs - record.ts > chatEditWindowMs) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'chat_error',
+              code: 'edit_window_expired',
+              messageId,
+              message: 'Messages can only be edited within 15 minutes of sending.',
+            }),
+          );
+          return;
+        }
+
+        record.editedAt = nowMs;
+        if (record.scope === 'room' && record.entry) {
+          record.entry.text = line;
+          record.entry.editedAt = nowMs;
+        }
+
+        const payload = Buffer.from(
+          JSON.stringify({
+            type: 'chat_edit',
+            messageId,
+            id: record.id,
+            text: line,
+            editedAt: nowMs,
+          }),
+          'utf8',
+        );
+        if (record.scope === 'dm') {
+          send(socket, payload);
+          for (const participantId of record.audienceIds) {
+            if (participantId === peer.player.id) continue;
+            if (peer.blockedIds.has(participantId)) continue;
+            const otherTarget = findPeerById(participantId);
+            if (
+              otherTarget &&
+              otherTarget.socket.readyState === WebSocket.OPEN &&
+              isPeerAvailableTo(otherTarget.peer, peer.player.id)
+            ) {
+              send(otherTarget.socket, payload);
+            }
+          }
+          return;
+        }
+        if (record.scope === 'nearby') {
+          for (const [targetSocket, listener] of players) {
+            if (targetSocket.readyState !== WebSocket.OPEN) continue;
+            if (!record.audienceIds.has(listener.player.id)) continue;
+            if (targetSocket !== socket && !isPeerAvailableTo(listener, peer.player.id)) continue;
+            send(targetSocket, payload);
+          }
+          return;
+        }
+        for (const [targetSocket, listener] of players) {
+          if (targetSocket.readyState !== WebSocket.OPEN) continue;
+          if (targetSocket !== socket && listener.blockedIds.has(peer.player.id)) continue;
+          send(targetSocket, payload);
+        }
+      }
+      if (message.type === 'chat_delete') {
+        if (!consumeToken(peer.rateLimits.chatDelete)) return;
+        const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
+        if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
+
+        const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
+        if (!record || record.deleted) return;
+
+        const isAuthor = record.id === peer.player.id;
+        const isRoomHostModerator =
+          !isAuthor && record.scope === 'room' && isCustomRoom && peer.player.id === hostId;
+        if (!isAuthor && !isRoomHostModerator) return;
+
+        record.deleted = true;
+        record.deletedByHost = isRoomHostModerator;
+        record.reactions.clear();
+        if (record.scope === 'room' && record.entry) {
+          record.entry.text = '';
+          record.entry.deleted = true;
+          record.entry.deletedByHost = isRoomHostModerator;
+          delete record.entry.editedAt;
+        }
+
+        const payload = Buffer.from(
+          JSON.stringify({
+            type: 'chat_delete',
+            messageId,
+            id: record.id,
+            deletedByHost: isRoomHostModerator,
+          }),
+          'utf8',
+        );
+        if (record.scope === 'dm') {
+          send(socket, payload);
+          for (const participantId of record.audienceIds) {
+            if (participantId === peer.player.id) continue;
+            if (peer.blockedIds.has(participantId)) continue;
+            const otherTarget = findPeerById(participantId);
+            if (
+              otherTarget &&
+              otherTarget.socket.readyState === WebSocket.OPEN &&
+              isPeerAvailableTo(otherTarget.peer, peer.player.id)
+            ) {
+              send(otherTarget.socket, payload);
+            }
+          }
+          return;
+        }
+        if (record.scope === 'nearby') {
+          for (const [targetSocket, listener] of players) {
+            if (targetSocket.readyState !== WebSocket.OPEN) continue;
+            if (!record.audienceIds.has(listener.player.id)) continue;
+            if (targetSocket !== socket && !isPeerAvailableTo(listener, peer.player.id)) continue;
+            send(targetSocket, payload);
+          }
+          return;
+        }
+        for (const [targetSocket] of players) {
+          if (targetSocket.readyState !== WebSocket.OPEN) continue;
+          send(targetSocket, payload);
+        }
       }
       if (message.type === 'typing' && typeof message.typing === 'boolean') {
         if (!consumeToken(peer.rateLimits.typing)) return;
@@ -1614,6 +2713,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (!consumeToken(peer.rateLimits.status)) return;
+        const becameAfk = !peer.player.afk && nextAfk;
         peer.player.status = nextStatus;
         peer.player.afk = nextAfk;
         peer.player.statusText = nextStatusText;
@@ -1626,6 +2726,271 @@ export function attachRoom(http, publicOrigin, options = {}) {
           statusText: peer.player.statusText,
           statusEmoji: peer.player.statusEmoji,
         });
+        if (becameAfk) {
+          releasePresenterLocksForPeer(peer);
+        }
+      }
+      if (message.type === 'room_settings') {
+        if (!isCustomRoom || peer.player.id !== hostId) return;
+        const hasUnlisted =
+          Object.hasOwn(message, 'unlisted') && typeof message.unlisted === 'boolean';
+        const hasLocked = Object.hasOwn(message, 'locked') && typeof message.locked === 'boolean';
+        const hasPasscodeUpdate = Object.hasOwn(message, 'passcode');
+        const hasTopicUpdate = Object.hasOwn(message, 'topic');
+        if (!hasUnlisted && !hasLocked && !hasPasscodeUpdate && !hasTopicUpdate) return;
+        if (hasPasscodeUpdate && !isValidNullableString(message.passcode, PASSCODE_MAX_LENGTH)) {
+          return;
+        }
+        if (hasTopicUpdate && !isValidNullableString(message.topic, ROOM_TOPIC_MAX_LENGTH)) {
+          return;
+        }
+        const nextPasscode = hasPasscodeUpdate
+          ? message.passcode === null
+            ? ''
+            : sanitizePasscode(message.passcode)
+          : '';
+        const nextTopic = hasTopicUpdate
+          ? message.topic === null
+            ? ''
+            : text(message.topic, ROOM_TOPIC_MAX_LENGTH)
+          : '';
+        const settingsUpdate = {
+          nextUnlisted: hasUnlisted ? message.unlisted : undefined,
+          nextLocked: hasLocked ? message.locked : undefined,
+          nextTopic: hasTopicUpdate ? nextTopic : undefined,
+        };
+        const needsPasscodeHash = hasPasscodeUpdate && Boolean(nextPasscode);
+        if (needsPasscodeHash) {
+          if (peer.passcodeUpdateInFlight) {
+            sendRoomSettingsRateLimited(socket);
+            return;
+          }
+          if (!consumeToken(peer.rateLimits.roomSettings)) return;
+          if (!consumeToken(peer.rateLimits.passcodeUpdate)) {
+            sendRoomSettingsRateLimited(socket);
+            return;
+          }
+          peer.passcodeUpdateInFlight = true;
+          const expectedHostId = peer.player.id;
+          const expectedGeneration = passcodeGeneration;
+          void (async () => {
+            try {
+              const hashed = await hashPasscodeBounded(nextPasscode);
+              if (
+                closed ||
+                disposed ||
+                rooms.get(id) !== instance ||
+                socket.readyState !== WebSocket.OPEN ||
+                players.get(socket) !== peer ||
+                hostId !== expectedHostId ||
+                passcodeGeneration !== expectedGeneration
+              ) {
+                return;
+              }
+              applyRoomSettingsFields(settingsUpdate);
+              passcodeSalt = hashed.salt;
+              passcodeHash = hashed.hash;
+              passcodeGeneration += 1;
+              broadcastRoomSettings();
+            } catch (err) {
+              if (
+                err?.code === 'SCRYPT_RATE_LIMITED' &&
+                !closed &&
+                !disposed &&
+                rooms.get(id) === instance &&
+                socket.readyState === WebSocket.OPEN &&
+                players.get(socket) === peer
+              ) {
+                sendRoomSettingsRateLimited(socket);
+              }
+            } finally {
+              peer.passcodeUpdateInFlight = false;
+            }
+          })();
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.roomSettings)) return;
+        let changed = applyRoomSettingsFields(settingsUpdate);
+        if (hasPasscodeUpdate && (passcodeHash !== null || passcodeSalt !== null)) {
+          passcodeSalt = null;
+          passcodeHash = null;
+          passcodeGeneration += 1;
+          changed = true;
+        }
+        if (changed) {
+          broadcastRoomSettings();
+        }
+      }
+      if (message.type === 'mute_peer') {
+        if (!isRoomHost(peer)) return;
+        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (!isValidPeerId(targetId) || targetId === peer.player.id) return;
+        const target = findPeerById(targetId);
+        if (!target) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        target.peer.player.mic = false;
+        target.peer.player.speaking = false;
+        broadcast({
+          type: 'voice',
+          id: target.peer.player.id,
+          mic: false,
+          speaking: false,
+        });
+        send(
+          target.socket,
+          JSON.stringify({
+            type: 'host_moderation',
+            action: 'muted',
+            byName: peer.player.name,
+          }),
+        );
+        send(
+          socket,
+          JSON.stringify({
+            type: 'host_moderation_result',
+            action: 'mute_peer',
+            targetId: target.peer.player.id,
+            targetName: target.peer.player.name,
+          }),
+        );
+      }
+      if (message.type === 'mute_all') {
+        if (!isRoomHost(peer)) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        let mutedCount = 0;
+        for (const [targetSocket, targetPeer] of players) {
+          if (targetSocket === socket || targetPeer.player.id === peer.player.id) continue;
+          if (!targetPeer.player.mic && !targetPeer.player.speaking) continue;
+          targetPeer.player.mic = false;
+          targetPeer.player.speaking = false;
+          mutedCount += 1;
+          broadcast({
+            type: 'voice',
+            id: targetPeer.player.id,
+            mic: false,
+            speaking: false,
+          });
+          send(
+            targetSocket,
+            JSON.stringify({
+              type: 'host_moderation',
+              action: 'muted',
+              all: true,
+              byName: peer.player.name,
+            }),
+          );
+        }
+        send(
+          socket,
+          JSON.stringify({
+            type: 'host_moderation_result',
+            action: 'mute_all',
+            count: mutedCount,
+          }),
+        );
+      }
+      if (message.type === 'lower_hand') {
+        if (!isRoomHost(peer)) return;
+        if (message.all === true) {
+          if (!consumeToken(peer.rateLimits.hostModeration)) return;
+          let loweredCount = 0;
+          for (const [targetSocket, targetPeer] of players) {
+            if (!targetPeer.player.handRaised) continue;
+            targetPeer.player.handRaised = false;
+            targetPeer.player.handRaisedAt = null;
+            loweredCount += 1;
+            broadcast({
+              type: 'raise_hand',
+              id: targetPeer.player.id,
+              raised: false,
+              handRaisedAt: null,
+            });
+            if (targetSocket !== socket) {
+              send(
+                targetSocket,
+                JSON.stringify({
+                  type: 'host_moderation',
+                  action: 'hand_lowered',
+                  all: true,
+                  byName: peer.player.name,
+                }),
+              );
+            }
+          }
+          send(
+            socket,
+            JSON.stringify({
+              type: 'host_moderation_result',
+              action: 'lower_all_hands',
+              count: loweredCount,
+            }),
+          );
+          return;
+        }
+        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (!isValidPeerId(targetId)) return;
+        const target = findPeerById(targetId);
+        if (!target) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        if (!target.peer.player.handRaised) return;
+        target.peer.player.handRaised = false;
+        target.peer.player.handRaisedAt = null;
+        broadcast({
+          type: 'raise_hand',
+          id: target.peer.player.id,
+          raised: false,
+          handRaisedAt: null,
+        });
+        if (target.socket !== socket) {
+          send(
+            target.socket,
+            JSON.stringify({
+              type: 'host_moderation',
+              action: 'hand_lowered',
+              byName: peer.player.name,
+            }),
+          );
+        }
+        send(
+          socket,
+          JSON.stringify({
+            type: 'host_moderation_result',
+            action: 'lower_hand',
+            targetId: target.peer.player.id,
+            targetName: target.peer.player.name,
+          }),
+        );
+      }
+      if (message.type === 'kick') {
+        if (!isRoomHost(peer)) return;
+        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (!isValidPeerId(targetId) || targetId === peer.player.id) return;
+        const target = findPeerById(targetId);
+        if (!target) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        const targetName = target.peer.player.name;
+        recordKickCooldown(target.peer.ip);
+        remove(target.socket, { explicitLeave: true });
+        send(
+          target.socket,
+          JSON.stringify({
+            type: 'error',
+            code: 'kicked_by_host',
+            message: 'You were removed from this room by the host.',
+          }),
+        );
+        if (target.socket.readyState === WebSocket.OPEN) {
+          target.socket.close(1008, 'Removed by host');
+        }
+        send(
+          socket,
+          JSON.stringify({
+            type: 'host_moderation_result',
+            action: 'kick',
+            targetId,
+            targetName,
+          }),
+        );
       }
       if (message.type === 'ping') {
         if (typeof message.ts !== 'number' || !Number.isFinite(message.ts)) return;
@@ -1635,9 +3000,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function dispose() {
+      disposed = true;
       cancelIdleReclaim();
       clearMoveFlushTimer();
       dirtyMoves.clear();
+      roomChatById.clear();
+      scopedChatById.clear();
+      unlisted = false;
+      locked = false;
+      topic = '';
+      passcodeSalt = null;
+      passcodeHash = null;
+      passcodeGeneration += 1;
+      hostId = null;
+      kickedByIp.clear();
       for (const [token, record] of resumeSessions) {
         clearTimeout(record.timer);
         globalResumeSessions.delete(token);
@@ -1654,6 +3030,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
       isOverflow,
       players,
       resumeSessions,
+      isUnlisted: () => unlisted,
+      isLocked: () => locked,
+      hasPasscode: () => Boolean(passcodeHash),
+      isIpKicked: (ip) => isIpKicked(ip),
+      getPublicTopic: () => (locked || passcodeHash ? '' : topic),
+      verifyPasscode: (passcode) => {
+        if (!passcode || !passcodeSalt || !passcodeHash) return Promise.resolve(false);
+        const salt = passcodeSalt;
+        const hash = passcodeHash;
+        return verifyPasscodeHashBounded(passcode, salt, hash);
+      },
+      getOccupantPreview,
       clearResumeSession,
       scheduleIdleReclaim,
       getEmptyOrder,
@@ -1669,7 +3057,60 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
   createRoomInstance(DEFAULT_ROOM_ID);
 
-  function resolveTargetRoom(requestedRoomId) {
+  async function validateExistingCustomRoom(existing, requestedRoomId, joinOptions, isSocketOpen) {
+    if (existing.isIpKicked(joinOptions.ip)) {
+      return createJoinRejection(
+        'kicked_by_host',
+        'You were removed from this room by the host. Try again later.',
+        1008,
+      );
+    }
+    const hasValidResume = Boolean(
+      joinOptions.resumeToken && existing.resumeSessions.has(joinOptions.resumeToken),
+    );
+    if (!hasValidResume) {
+      if (existing.isLocked()) {
+        return createJoinRejection('room_locked', 'This room is locked by the host.', 1008);
+      }
+      if (existing.hasPasscode()) {
+        if (!joinOptions.passcode) {
+          return createJoinRejection('passcode_required', 'This room requires a passcode.', 1008);
+        }
+        const verified = await runJoinScrypt(() => existing.verifyPasscode(joinOptions.passcode));
+        if (!verified.ok) return verified.rejection;
+        const validPasscode = verified.value;
+        if (closed || !isSocketOpen()) {
+          return { room: null, aborted: true };
+        }
+        if (rooms.get(requestedRoomId) !== existing) {
+          return createJoinRejection(
+            'join_rate_limited',
+            'Room state changed. Try again shortly.',
+            1013,
+          );
+        }
+        if (existing.isIpKicked(joinOptions.ip)) {
+          return createJoinRejection(
+            'kicked_by_host',
+            'You were removed from this room by the host. Try again later.',
+            1008,
+          );
+        }
+        if (!validPasscode) {
+          return createJoinRejection('invalid_passcode', 'Incorrect room passcode.', 1008);
+        }
+        if (existing.isLocked()) {
+          return createJoinRejection('room_locked', 'This room is locked by the host.', 1008);
+        }
+      }
+    }
+    if (existing.players.size >= ROOM_CAPACITY) {
+      return createJoinRejection('room_full', 'This room is full. Try again shortly.');
+    }
+    return { room: existing };
+  }
+
+  async function resolveTargetRoom(requestedRoomId, joinOptions = {}, isSocketOpen = () => true) {
     if (isAutoOverflowRoom(requestedRoomId)) {
       const requested = rooms.get(requestedRoomId);
       if (requested) {
@@ -1695,32 +3136,48 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (firstMissingId && reclaimOldestEmptyRoom()) {
         return { room: createRoomInstance(firstMissingId) };
       }
-      return {
-        room: null,
-        errorCode: 'district_full',
-        error: 'The district is full. Try again shortly.',
-      };
+      return createJoinRejection('district_full', 'The district is full. Try again shortly.');
     }
 
-    const existing = rooms.get(requestedRoomId);
+    let existing = rooms.get(requestedRoomId);
+    if (disposeRoomIfEmpty(existing)) {
+      existing = undefined;
+    }
     if (existing) {
-      if (existing.players.size >= ROOM_CAPACITY) {
-        return {
-          room: null,
-          errorCode: 'room_full',
-          error: 'This room is full. Try again shortly.',
-        };
+      return validateExistingCustomRoom(existing, requestedRoomId, joinOptions, isSocketOpen);
+    }
+    if (rooms.size >= maxRooms && !hasReclaimableEmptyRoom()) {
+      return createJoinRejection('district_full', 'The district is full. Try again shortly.');
+    }
+    let hashedPasscode = null;
+    if (joinOptions.passcode) {
+      const hashed = await runJoinScrypt(() => hashPasscodeBounded(joinOptions.passcode));
+      if (!hashed.ok) return hashed.rejection;
+      hashedPasscode = hashed.value;
+      if (closed || !isSocketOpen()) {
+        return { room: null, aborted: true };
       }
-      return { room: existing };
+      // Re-check room existence after awaiting async scrypt in case a concurrent join created it.
+      let racedRoom = rooms.get(requestedRoomId);
+      if (disposeRoomIfEmpty(racedRoom)) {
+        racedRoom = undefined;
+      }
+      if (racedRoom) {
+        return validateExistingCustomRoom(racedRoom, requestedRoomId, joinOptions, isSocketOpen);
+      }
     }
     if (rooms.size >= maxRooms && !reclaimOldestEmptyRoom()) {
-      return {
-        room: null,
-        errorCode: 'district_full',
-        error: 'The district is full. Try again shortly.',
-      };
+      return createJoinRejection('district_full', 'The district is full. Try again shortly.');
     }
-    return { room: createRoomInstance(requestedRoomId) };
+    return {
+      room: createRoomInstance(requestedRoomId, {
+        unlisted: Boolean(joinOptions.unlisted),
+        topic: joinOptions.topic,
+        passcodeSalt: hashedPasscode?.salt ?? null,
+        passcodeHash: hashedPasscode?.hash ?? null,
+      }),
+      created: true,
+    };
   }
 
   function compareRoomIds(a, b) {
@@ -1735,12 +3192,22 @@ export function attachRoom(http, publicOrigin, options = {}) {
   }
 
   function getRoomsSummary() {
-    const list = [...rooms.values()].sort(compareRoomIds).map((r) => ({
-      id: r.id,
-      players: r.players.size,
-      capacity: ROOM_CAPACITY,
-      isOverflow: r.isOverflow,
-    }));
+    const list = [...rooms.values()]
+      .filter((r) => !r.isUnlisted())
+      .sort(compareRoomIds)
+      .map((r) => {
+        const publicTopic = r.getPublicTopic();
+        return {
+          id: r.id,
+          players: r.players.size,
+          capacity: ROOM_CAPACITY,
+          isOverflow: r.isOverflow,
+          occupantPreview: r.getOccupantPreview(),
+          locked: r.isLocked(),
+          hasPasscode: r.hasPasscode(),
+          ...(publicTopic ? { topic: publicTopic } : {}),
+        };
+      });
     const totalPlayers = list.reduce((sum, r) => sum + r.players, 0);
     return {
       rooms: list,
@@ -1753,6 +3220,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   wss.on('connection', (socket, ip = 'unknown', requestedRoomId = DEFAULT_ROOM_ID) => {
     increment(connectionsByIp, ip);
     let released = false;
+    let joinInFlight = false;
     function release() {
       if (released) return;
       released = true;
@@ -1790,6 +3258,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!message || typeof message !== 'object') return;
       if (!peer) {
         if (message.type === 'join') {
+          if (joinInFlight) return;
           const name = text(message.name, 24);
           if (!name) {
             rejectJoin(socket, 1008, 'invalid_name', 'Enter a name from 1 to 24 characters.');
@@ -1813,14 +3282,57 @@ export function attachRoom(http, publicOrigin, options = {}) {
             );
             return;
           }
-          const { room: targetRoom, errorCode, error } = resolveTargetRoom(requestedRoomId);
-          if (!targetRoom) {
-            rejectJoin(socket, 1013, errorCode, error);
-            return;
-          }
           const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
+          const unlisted = message.unlisted === true;
+          const passcode = sanitizePasscode(message.passcode);
+          const topic = text(message.topic, ROOM_TOPIC_MAX_LENGTH);
           const invite = sanitizeInvitePayload(message.invite);
-          targetRoom.join(socket, name, ip, token, invite);
+          joinInFlight = true;
+          void (async () => {
+            try {
+              const result = await resolveTargetRoom(
+                requestedRoomId,
+                { unlisted, passcode, topic, resumeToken: token, ip },
+                () => !released && socket.readyState === WebSocket.OPEN,
+              );
+              const { room: targetRoom, closeCode, errorCode, error, aborted, created } = result;
+              if (closed || aborted || released || socket.readyState !== WebSocket.OPEN) {
+                if (created) disposeRoomIfEmpty(targetRoom);
+                return;
+              }
+              if (socketToRoom.has(socket)) return;
+              if (!targetRoom) {
+                rejectJoin(socket, closeCode ?? 1013, errorCode, error);
+                return;
+              }
+              if ((playersByIp.get(ip) ?? 0) >= maxPlayersPerIp) {
+                if (created) disposeRoomIfEmpty(targetRoom);
+                rejectJoin(
+                  socket,
+                  1013,
+                  'ip_connection_limit',
+                  'Too many visitors are already connected from your network.',
+                );
+                return;
+              }
+              if (rooms.get(targetRoom.id) !== targetRoom) {
+                rejectJoin(
+                  socket,
+                  1013,
+                  'join_rate_limited',
+                  'Room state changed. Try again shortly.',
+                );
+                return;
+              }
+              targetRoom.join(socket, name, ip, token, invite);
+            } catch {
+              if (!closed && !released && socket.readyState === WebSocket.OPEN) {
+                rejectJoin(socket, 1011, 'server_error', 'Unable to join right now.');
+              }
+            } finally {
+              joinInFlight = false;
+            }
+          })();
         }
         return;
       }
@@ -1880,6 +3392,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   });
 
   function close() {
+    closed = true;
     clearInterval(heartbeat);
     joinRateByIp.clear();
     for (const timer of preJoinTimers.values()) clearTimeout(timer);

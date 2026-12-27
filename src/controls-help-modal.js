@@ -3,6 +3,7 @@ import {
   formatDiagnosticsSnapshot,
   sanitizeDiagnosticsSnapshot,
 } from './diagnostics.js';
+import { createBackgroundInertController, createTablistController } from './focus.js';
 
 export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="help-modal" role="dialog" aria-modal="true" aria-labelledby="controls-help-title" hidden>
   <div id="controls-help-backdrop" class="help-modal-backdrop"></div>
@@ -313,6 +314,47 @@ export function mountControlsHelpModal(container, doc = document) {
 
 const HELP_TAB_ORDER = ['keyboard', 'touch', 'diagnostics'];
 
+const DIAGNOSTIC_CONNECTION_KEYS = Object.freeze({
+  connected: 'help.diagnosticsConnectionConnected',
+  connecting: 'help.diagnosticsConnectionConnecting',
+  reconnecting: 'help.diagnosticsConnectionReconnecting',
+  reconnected: 'help.diagnosticsConnectionReconnected',
+  degraded: 'help.diagnosticsConnectionDegraded',
+  offline: 'help.diagnosticsConnectionOffline',
+  disconnected: 'help.diagnosticsConnectionDisconnected',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
+const DIAGNOSTIC_VOICE_KEYS = Object.freeze({
+  on: 'help.diagnosticsVoiceOn',
+  standby: 'help.diagnosticsVoiceStandby',
+  pending: 'help.diagnosticsVoicePending',
+  off: 'help.diagnosticsVoiceOff',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
+const DIAGNOSTIC_MIC_PERMISSION_KEYS = Object.freeze({
+  granted: 'help.diagnosticsMicGranted',
+  denied: 'help.diagnosticsMicDenied',
+  prompt: 'help.diagnosticsMicPrompt',
+  unsupported: 'help.diagnosticsMicUnsupported',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
+const DIAGNOSTIC_GRAPHICS_KEYS = Object.freeze({
+  low: 'help.diagnosticsGraphicsLow',
+  medium: 'help.diagnosticsGraphicsMedium',
+  high: 'help.diagnosticsGraphicsHigh',
+  balanced: 'help.diagnosticsGraphicsBalanced',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
+const DIAGNOSTIC_LOCALE_KEYS = Object.freeze({
+  en: 'help.diagnosticsLocaleEn',
+  ko: 'help.diagnosticsLocaleKo',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
 export function createControlsHelpModal({
   container,
   doc = document,
@@ -353,43 +395,93 @@ export function createControlsHelpModal({
     touch: { btn: tabTouch, panel: panelTouch },
     diagnostics: { btn: tabDiagnostics, panel: panelDiagnostics },
   };
-  let activeTab = 'keyboard';
   let copyStatusKey = null;
+
+  function translateDiagnostic(key, fallback) {
+    if (!key) return fallback;
+    const translated = t(key);
+    return translated && translated !== key ? translated : fallback;
+  }
+
+  function localizeEnum(value, keyMap) {
+    const normalized = String(value ?? '').toLowerCase();
+    const key = Object.hasOwn(keyMap, normalized) ? keyMap[normalized] : null;
+    return translateDiagnostic(key, value);
+  }
+
+  function localizeUnknown(value) {
+    return String(value ?? '').toLowerCase() === 'unknown'
+      ? translateDiagnostic('help.diagnosticsValueUnknown', 'unknown')
+      : value;
+  }
 
   function refreshDiagnostics() {
     const snapshot = sanitizeDiagnosticsSnapshot(getDiagnostics?.() ?? {});
+    const unknownLabel = translateDiagnostic('help.diagnosticsValueUnknown', 'unknown');
+    const graphicsTierLabel = localizeEnum(snapshot.graphicsTier, DIAGNOSTIC_GRAPHICS_KEYS);
     const bloomLabel =
-      snapshot.bloom === null ? 'unknown' : snapshot.bloom ? 'bloom on' : 'bloom off';
+      snapshot.bloom === null
+        ? unknownLabel
+        : snapshot.bloom
+          ? translateDiagnostic('help.diagnosticsBloomOn', 'bloom on')
+          : translateDiagnostic('help.diagnosticsBloomOff', 'bloom off');
+    const graphicsDisplay =
+      snapshot.bloom === null && snapshot.graphicsTier.toLowerCase() === 'unknown'
+        ? unknownLabel
+        : `${graphicsTierLabel} · ${bloomLabel}`;
+    const rendererBase = localizeUnknown(snapshot.renderer);
     const webglLabel =
-      snapshot.webgl2 === null ? '' : snapshot.webgl2 ? ' (WebGL 2)' : ' (No WebGL 2)';
-    if (diagEls.room) diagEls.room.textContent = snapshot.roomId;
-    if (diagEls.connection) diagEls.connection.textContent = snapshot.connectionState;
-    if (diagEls.voice) diagEls.voice.textContent = snapshot.voiceStatus;
-    if (diagEls.micPermission) diagEls.micPermission.textContent = snapshot.micPermission;
-    if (diagEls.graphics) diagEls.graphics.textContent = `${snapshot.graphicsTier} · ${bloomLabel}`;
-    if (diagEls.renderer) diagEls.renderer.textContent = `${snapshot.renderer}${webglLabel}`;
-    if (diagEls.viewport) diagEls.viewport.textContent = snapshot.viewport;
-    if (diagEls.locale) diagEls.locale.textContent = snapshot.locale;
+      snapshot.webgl2 === null
+        ? ''
+        : snapshot.webgl2
+          ? ` (${translateDiagnostic('help.diagnosticsWebgl2', 'WebGL 2')})`
+          : ` (${translateDiagnostic('help.diagnosticsNoWebgl2', 'No WebGL 2')})`;
+    if (diagEls.room) diagEls.room.textContent = localizeUnknown(snapshot.roomId);
+    if (diagEls.connection) {
+      diagEls.connection.textContent = localizeEnum(
+        snapshot.connectionState,
+        DIAGNOSTIC_CONNECTION_KEYS,
+      );
+    }
+    if (diagEls.voice) {
+      diagEls.voice.textContent = localizeEnum(snapshot.voiceStatus, DIAGNOSTIC_VOICE_KEYS);
+    }
+    if (diagEls.micPermission) {
+      diagEls.micPermission.textContent = localizeEnum(
+        snapshot.micPermission,
+        DIAGNOSTIC_MIC_PERMISSION_KEYS,
+      );
+    }
+    if (diagEls.graphics) diagEls.graphics.textContent = graphicsDisplay;
+    if (diagEls.renderer) diagEls.renderer.textContent = `${rendererBase}${webglLabel}`;
+    if (diagEls.viewport) diagEls.viewport.textContent = localizeUnknown(snapshot.viewport);
+    if (diagEls.locale) {
+      diagEls.locale.textContent = localizeEnum(snapshot.locale, DIAGNOSTIC_LOCALE_KEYS);
+    }
     if (copyStatusEl && copyStatusKey) {
       copyStatusEl.textContent = t(copyStatusKey);
     }
     return snapshot;
   }
 
+  const tablist = createTablistController({
+    tabs: HELP_TAB_ORDER.map((id) => ({
+      id,
+      button: tabMap[id].btn,
+      panel: tabMap[id].panel,
+    })),
+    initialTab: 'keyboard',
+    fallbackTab: 'keyboard',
+    onSelect(tab) {
+      if (tab === 'diagnostics') {
+        refreshDiagnostics();
+      }
+    },
+  });
+
   function setTab(tab) {
     const resolved = HELP_TAB_ORDER.includes(tab) ? tab : 'keyboard';
-    activeTab = resolved;
-    for (const id of HELP_TAB_ORDER) {
-      const entry = tabMap[id];
-      const active = id === resolved;
-      entry.btn?.classList.toggle('is-active', active);
-      entry.btn?.setAttribute('aria-selected', String(active));
-      if (entry.btn) entry.btn.tabIndex = active ? 0 : -1;
-      if (entry.panel) entry.panel.hidden = !active;
-    }
-    if (resolved === 'diagnostics') {
-      refreshDiagnostics();
-    }
+    return tablist.setActiveTab(resolved);
   }
 
   closeBtn.addEventListener('click', (event) => {
@@ -399,29 +491,6 @@ export function createControlsHelpModal({
   backdrop.addEventListener('click', () => {
     onClose('pointer');
   });
-  for (const id of HELP_TAB_ORDER) {
-    const tabBtn = tabMap[id].btn;
-    if (!tabBtn) continue;
-    tabBtn.addEventListener('click', () => setTab(id));
-    tabBtn.addEventListener('keydown', (event) => {
-      const currentIdx = HELP_TAB_ORDER.indexOf(id);
-      let nextIdx = -1;
-      if (event.key === 'ArrowRight') {
-        nextIdx = (currentIdx + 1) % HELP_TAB_ORDER.length;
-      } else if (event.key === 'ArrowLeft') {
-        nextIdx = (currentIdx + HELP_TAB_ORDER.length - 1) % HELP_TAB_ORDER.length;
-      } else if (event.key === 'Home') {
-        nextIdx = 0;
-      } else if (event.key === 'End') {
-        nextIdx = HELP_TAB_ORDER.length - 1;
-      }
-      if (nextIdx < 0) return;
-      event.preventDefault();
-      const nextTab = HELP_TAB_ORDER[nextIdx];
-      setTab(nextTab);
-      tabMap[nextTab].btn?.focus({ preventScroll: true });
-    });
-  }
   copyBtn?.addEventListener('click', async () => {
     const snapshot = refreshDiagnostics();
     const formatted = formatDiagnosticsSnapshot(snapshot);
@@ -440,11 +509,12 @@ export function createControlsHelpModal({
     reload();
   });
   wireFocusTrap?.(modal, { isOpen });
+  const backgroundInert = createBackgroundInertController(modal, { levels: 2 });
 
   return {
     modal,
     setTab,
-    getActiveTab: () => activeTab,
+    getActiveTab: () => tablist.getActiveTab(),
     refreshDiagnostics,
     open(tab) {
       copyStatusKey = null;
@@ -454,9 +524,11 @@ export function createControlsHelpModal({
       }
       setTab(tab);
       modal.hidden = false;
+      backgroundInert.setActive(true);
       closeBtn.focus({ preventScroll: true });
     },
     close() {
+      backgroundInert.setActive(false);
       modal.hidden = true;
     },
   };

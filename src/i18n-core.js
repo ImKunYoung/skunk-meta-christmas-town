@@ -19,10 +19,23 @@ function detectLocaleDataParts(data) {
   if (data.REGION_LABELS || data.STATION_LABELS || data.CABLECAR_LABELS || data.TROLLEY_LABELS) {
     loadedLocaleDataParts.add('shared');
   }
-  if (data.EVENT_EN || data.NPC_EN || data.SPOT_EN || data.BENCH_NAME_EN || data.BENCH_LABEL_EN) {
+  if (
+    data.EVENT_EN ||
+    data.NPC_EN ||
+    data.SPOT_EN ||
+    data.BENCH_NAME_EN ||
+    data.BENCH_LABEL_EN ||
+    data.ALEBRIJE_EN
+  ) {
     loadedLocaleDataParts.add('en');
   }
-  if (data.SPOT_KO || data.BENCH_LABEL_KO || data.EVENT_KO_TITLE) {
+  if (
+    data.NPC_KO ||
+    data.SPOT_KO ||
+    data.BENCH_LABEL_KO ||
+    data.BENCH_NAME_KO ||
+    data.EVENT_KO_TITLE
+  ) {
     loadedLocaleDataParts.add('ko');
   }
 }
@@ -218,7 +231,6 @@ export const MESSAGES_EN_STARTUP = {
   'arrival.joinMutedBadge': 'Join muted',
   'arrival.micOnBadge': 'Mic on',
   'arrival.testMic': 'Test mic',
-  'arrival.stopTest': 'Stop test',
   'locale.toggleAria': 'EN / KO, switch language between English and Korean',
   'status.loading': 'Lighting the city…',
   'status.downloading': 'Downloading city…',
@@ -339,6 +351,10 @@ export const MESSAGES_EN_STARTUP = {
   'room.customHint': 'Typing a room URL also applies automatically when you join.',
   'room.customInvalid': 'Use 1–32 lowercase letters, numbers, or hyphens.',
   'room.chipFull': 'Full',
+  'room.chipLocked': 'Locked',
+  'room.chipPasscode': 'Passcode',
+  'room.passcodeLabel': 'ROOM PASSCODE',
+  'room.passcodeInputPlaceholder': 'Enter room passcode',
 };
 
 export const MESSAGES = {
@@ -643,12 +659,38 @@ function stripKoreanSuffix(text) {
     .trim();
 }
 
+const HILLS_TERRACE_RE = /^(West|East) Hills · Terrace (\d+)$/;
+const TERRACE_CASA_RE = /^(West|East) Terrace (\d+) Casa$/;
+const DERIVED_CASA_RE = /^(.+) Casa$/;
+
 export function localizeRegion(area, locale = currentLocale) {
   if (!area) return { location: '', caption: '' };
   const entry = localeData?.REGION_LABELS?.[area];
   if (entry) {
     const pair = entry[locale] ?? entry.en;
     return { location: pair[0], caption: pair[1] };
+  }
+  const patterns = localeData?.REGION_PATTERN_LABELS;
+  if (patterns) {
+    const pick = (m) => m[locale] ?? m.en;
+    const hillsMatch = HILLS_TERRACE_RE.exec(area);
+    if (hillsMatch) {
+      const label = `${pick(patterns.directions[hillsMatch[1]])} ${pick(patterns.hills)} · ${pick(patterns.terrace)} ${hillsMatch[2]}`;
+      return { location: label, caption: label };
+    }
+    const terraceCasaMatch = TERRACE_CASA_RE.exec(area);
+    if (terraceCasaMatch) {
+      const label = `${pick(patterns.directions[terraceCasaMatch[1]])} ${pick(patterns.terrace)} ${terraceCasaMatch[2]} ${pick(patterns.casa)}`;
+      return { location: label, caption: label };
+    }
+    const casaMatch = DERIVED_CASA_RE.exec(area);
+    if (casaMatch) {
+      const baseEntry = localeData.REGION_LABELS?.[casaMatch[1]];
+      if (baseEntry) {
+        const label = `${pick(baseEntry)[0]} ${pick(patterns.casa)}`;
+        return { location: label, caption: label };
+      }
+    }
   }
   if (area === 'Marigold Bridge') {
     return { location: 'Marigold Bridge', caption: 'Puente de Flores' };
@@ -661,16 +703,18 @@ export function localizeRegion(area, locale = currentLocale) {
 }
 
 export function localizeNpc(def, locale = currentLocale) {
-  if (locale === 'en') {
-    const overlay = localeData?.NPC_EN?.[def.id];
-    if (overlay) {
-      return { name: def.name, role: overlay.role, lines: overlay.lines };
-    }
+  const id = def.id;
+  const en = localeData?.NPC_EN?.[id];
+  const overlay = locale === 'en' ? en : localeData?.NPC_KO?.[id];
+  if (overlay) {
+    return { name: def.name, role: overlay.role, lines: overlay.lines, context: overlay.context };
   }
-  const ko = districtKoData?.npcs?.[def.id];
-  const role = ko?.role ?? def.role ?? localeData?.NPC_EN?.[def.id]?.role ?? '';
-  const lines = ko?.lines ?? def.lines ?? localeData?.NPC_EN?.[def.id]?.lines ?? [];
-  return { name: def.name, role, lines };
+  const ko = districtKoData?.npcs?.[id];
+  return {
+    name: def.name,
+    role: ko?.role ?? def.role ?? en?.role ?? '',
+    lines: ko?.lines ?? def.lines ?? en?.lines ?? [],
+  };
 }
 
 export function localizeEvent(ev, locale = currentLocale) {
@@ -695,44 +739,14 @@ export function localizeEvent(ev, locale = currentLocale) {
 }
 
 export function localizeSpot(spot, locale = currentLocale) {
-  if (locale === 'en') {
-    const overlay = localeData?.SPOT_EN?.[spot.id];
-    if (overlay) return overlay;
-    return {
-      name: stripKoreanSuffix(spot.name ?? ''),
-      subtitle: spot.subtitle ?? '',
-      action: spot.action ?? '',
-    };
-  }
-  const overlay = localeData?.SPOT_KO?.[spot.id];
+  const overlay = (locale === 'en' ? localeData?.SPOT_EN : localeData?.SPOT_KO)?.[spot.id];
   if (overlay) return overlay;
+  const name = spot.name ?? '';
   return {
-    name: spot.name ?? '',
+    name: locale === 'en' ? stripKoreanSuffix(name) : name,
     subtitle: spot.subtitle ?? '',
     action: spot.action ?? '',
   };
-}
-
-const KO_SEAT_SUFFIXES = [
-  ['Patio Bistro West', '서쪽 테라스'],
-  ['Patio Bistro East', '동쪽 테라스'],
-  ['Window Bistro', '창가 비스트로'],
-  ['Indoor Seat', '실내 좌석'],
-  ['Bench', '벤치'],
-  ['Seat', '좌석'],
-];
-
-function cleanKoBenchName(name) {
-  if (!/[가-힣]/.test(name)) return name;
-  const parts = name.split(' · ');
-  let koPart = parts.length > 1 ? parts[parts.length - 1].trim() : name;
-  for (const [enSuffix, koSuffix] of KO_SEAT_SUFFIXES) {
-    if (koPart.endsWith(` ${enSuffix}`)) {
-      koPart = `${koPart.slice(0, -enSuffix.length - 1)} ${koSuffix}`;
-      break;
-    }
-  }
-  return koPart;
 }
 
 export function localizeBench(bench, locale = currentLocale) {
@@ -743,22 +757,31 @@ export function localizeBench(bench, locale = currentLocale) {
     };
   }
   return {
-    name: cleanKoBenchName(bench.name),
+    name:
+      localeData?.BENCH_NAME_KO?.[bench.id] ??
+      localeData?.localizeKoBenchName?.(bench.name, localeData.REGION_LABELS) ??
+      bench.name,
     label: localeData?.BENCH_LABEL_KO?.[bench.label] ?? bench.label,
   };
 }
 
-export function localizeTrolley(vehicleOrId, locale = currentLocale) {
-  const id = typeof vehicleOrId === 'string' ? vehicleOrId : vehicleOrId?.id;
-  const fallback = typeof vehicleOrId === 'string' ? vehicleOrId : (vehicleOrId?.name ?? '');
-  const entry = localeData?.TROLLEY_LABELS?.[id];
+function localizeTransit(table, item, locale, useLineId) {
+  const isStr = typeof item === 'string';
+  const id = isStr ? item : useLineId ? (item?.lineId ?? item?.id) : item?.id;
+  const entry = localeData?.[table]?.[id];
   if (entry) return entry[locale] ?? entry.en;
-  return locale === 'en' ? stripKoreanSuffix(fallback) : fallback;
+  const fb = isStr ? item : (item?.name ?? '');
+  return locale === 'en' ? stripKoreanSuffix(fb) : fb;
+}
+
+export function localizeTrolley(vehicleOrId, locale = currentLocale) {
+  return localizeTransit('TROLLEY_LABELS', vehicleOrId, locale, false);
 }
 
 export function localizeStation(stationOrId, locale = currentLocale) {
-  const id = typeof stationOrId === 'string' ? stationOrId : stationOrId?.id;
-  const fallback = typeof stationOrId === 'string' ? stationOrId : (stationOrId?.name ?? '');
+  const isStr = typeof stationOrId === 'string';
+  const id = isStr ? stationOrId : stationOrId?.id;
+  const fallback = isStr ? stationOrId : (stationOrId?.name ?? '');
   if (id && localeData?.STATION_LABELS?.[id]) {
     return localeData.STATION_LABELS[id][locale] ?? localeData.STATION_LABELS[id].en;
   }
@@ -773,15 +796,22 @@ export function localizeStation(stationOrId, locale = currentLocale) {
 }
 
 export function localizeCableCar(lineOrId, locale = currentLocale) {
-  const id = typeof lineOrId === 'string' ? lineOrId : (lineOrId?.lineId ?? lineOrId?.id);
-  const fallback = typeof lineOrId === 'string' ? lineOrId : (lineOrId?.name ?? '');
-  const entry = localeData?.CABLECAR_LABELS?.[id];
-  if (entry) return entry[locale] ?? entry.en;
-  return locale === 'en' ? stripKoreanSuffix(fallback) : fallback;
+  return localizeTransit('CABLECAR_LABELS', lineOrId, locale, true);
 }
 
 export function localizeTerminal(lineId, endKey, fallbackName = '', locale = currentLocale) {
   const entry = localeData?.CABLECAR_LABELS?.[lineId]?.[endKey];
   if (entry) return entry[locale] ?? entry.en;
   return localizeStation(fallbackName, locale);
+}
+
+export function localizeAlebrije(al, locale = currentLocale) {
+  const id = al?.id;
+  const en = localeData?.ALEBRIJE_EN?.[id];
+  if (locale === 'en' && en) return en;
+  const ko = districtKoData?.alebrijes?.[id];
+  return {
+    name: ko?.name ?? al?.name ?? en?.name ?? '',
+    lore: ko?.lore ?? al?.lore ?? en?.lore ?? '',
+  };
 }
