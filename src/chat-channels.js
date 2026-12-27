@@ -1,12 +1,13 @@
 import {
   applyReactionDelta as applyReactionDeltaToMap,
+  CHAT_REACTION_RETENTION_LIMIT,
   normalizeReactionsMap,
 } from '../shared/chat-reactions.js';
 import { createTablistController } from './focus.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 
 export const CHAT_CHANNEL_TABS = Object.freeze(['all', 'room', 'nearby', 'dm']);
-export const CHAT_CHANNEL_BUFFER_LIMIT = 80;
+export const CHAT_CHANNEL_BUFFER_LIMIT = CHAT_REACTION_RETENTION_LIMIT;
 
 const VALID_TABS = new Set(CHAT_CHANNEL_TABS);
 

@@ -3,7 +3,11 @@ import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
-import { CHAT_EDIT_WINDOW_MS, isValidChatReactionEmoji } from '../shared/chat-reactions.js';
+import {
+  CHAT_EDIT_WINDOW_MS,
+  CHAT_REACTION_RETENTION_LIMIT,
+  isValidChatReactionEmoji,
+} from '../shared/chat-reactions.js';
 import { sanitizeInvitePayload } from '../shared/invite.js';
 import {
   clampMeetingTimerDurationMs,
@@ -67,7 +71,6 @@ const CHAT_EDIT_INTERVAL = 500;
 const CHAT_EDIT_BURST = 4;
 const CHAT_DELETE_INTERVAL = 500;
 const CHAT_DELETE_BURST = 4;
-const RECENT_SCOPED_CHAT_LIMIT = 60;
 const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
@@ -649,9 +652,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const players = new Map();
     const chatHistory = [];
     const roomChatById = new Map();
-    const scopedChatById = new Map();
+    const nearbyChatById = new Map();
+    const dmChatById = new Map();
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
+
+    function getChatRecordById(messageId) {
+      return (
+        roomChatById.get(messageId) ?? nearbyChatById.get(messageId) ?? dmChatById.get(messageId)
+      );
+    }
 
     function toggleReaction(reactionsMap, emoji, peerId) {
       let bucket = reactionsMap.get(emoji);
@@ -672,7 +682,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function pruneReactionsForPeer(peerId) {
       if (!peerId) return;
-      for (const map of [roomChatById, scopedChatById]) {
+      for (const map of [roomChatById, nearbyChatById, dmChatById]) {
         for (const record of map.values()) {
           for (const bucket of record.reactions.values()) {
             if (bucket.active.delete(peerId)) {
@@ -721,11 +731,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
         updates[messageId] = projectReactionMap(record.reactions, { viewerId, blockedIds });
         hasUpdates = true;
       }
-      for (const [messageId, record] of scopedChatById) {
-        if (record.deleted || !record.audienceIds?.has(viewerId)) continue;
-        if (!hasActiveReactor(record.reactions, targetId)) continue;
-        updates[messageId] = projectReactionMap(record.reactions, { viewerId, blockedIds });
-        hasUpdates = true;
+      for (const scopedMap of [nearbyChatById, dmChatById]) {
+        for (const [messageId, record] of scopedMap) {
+          if (record.deleted || !record.audienceIds?.has(viewerId)) continue;
+          if (!hasActiveReactor(record.reactions, targetId)) continue;
+          updates[messageId] = projectReactionMap(record.reactions, { viewerId, blockedIds });
+          hasUpdates = true;
+        }
       }
       return hasUpdates ? updates : null;
     }
@@ -741,11 +753,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function rememberScopedChat(messageId, record) {
-      scopedChatById.set(messageId, record);
-      while (scopedChatById.size > RECENT_SCOPED_CHAT_LIMIT) {
-        const oldestId = scopedChatById.keys().next().value;
+      const targetMap = record.scope === 'dm' ? dmChatById : nearbyChatById;
+      targetMap.set(messageId, record);
+      while (targetMap.size > CHAT_REACTION_RETENTION_LIMIT) {
+        const oldestId = targetMap.keys().next().value;
         if (oldestId === undefined) break;
-        scopedChatById.delete(oldestId);
+        targetMap.delete(oldestId);
       }
     }
     const isOverflow = isOverflowRoomId(id);
@@ -2364,22 +2377,44 @@ export function attachRoom(http, publicOrigin, options = {}) {
           reactions: new Map(),
         });
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
-          const evicted = chatHistory.shift();
-          if (evicted?.messageId) {
-            roomChatById.delete(evicted.messageId);
-          }
+          chatHistory.shift();
+        }
+        while (roomChatById.size > CHAT_REACTION_RETENTION_LIMIT) {
+          const oldestId = roomChatById.keys().next().value;
+          if (oldestId === undefined) break;
+          roomChatById.delete(oldestId);
         }
         broadcast({ type: 'chat', ...entry });
       }
       if (message.type === 'chat_react') {
-        if (!consumeToken(peer.rateLimits.chatReact)) return;
+        if (!consumeToken(peer.rateLimits.chatReact)) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'chat_error',
+              code: 'reaction_rate_limited',
+              message: 'Please wait a moment before adding more reactions.',
+            }),
+          );
+          return;
+        }
         const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
         if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
         const emoji = message.emoji;
         if (!isValidChatReactionEmoji(emoji)) return;
 
-        const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
-        if (!record || record.deleted) return;
+        const record = getChatRecordById(messageId);
+        if (!record || record.deleted) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'chat_error',
+              code: 'reaction_expired',
+              message: 'That message is no longer available for reactions.',
+            }),
+          );
+          return;
+        }
 
         if (record.scope === 'dm') {
           if (!record.audienceIds.has(peer.player.id)) return;
@@ -2391,9 +2426,29 @@ export function attachRoom(http, publicOrigin, options = {}) {
             }
           }
           if (!otherId) return;
-          if (peer.blockedIds.has(otherId)) return;
+          if (peer.blockedIds.has(otherId)) {
+            send(
+              socket,
+              JSON.stringify({
+                type: 'chat_error',
+                code: 'reaction_blocked',
+                message: 'Reactions are unavailable for this direct message.',
+              }),
+            );
+            return;
+          }
           const otherTarget = findPeerById(otherId);
-          if (otherTarget?.peer.blockedIds.has(peer.player.id)) return;
+          if (otherTarget?.peer.blockedIds.has(peer.player.id)) {
+            send(
+              socket,
+              JSON.stringify({
+                type: 'chat_error',
+                code: 'reaction_blocked',
+                message: 'Reactions are unavailable for this direct message.',
+              }),
+            );
+            return;
+          }
 
           const active = toggleReaction(record.reactions, emoji, peer.player.id);
           const payload = JSON.stringify({
@@ -2451,7 +2506,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const line = text(message.text, 280);
         if (!line) return;
 
-        const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
+        const record = getChatRecordById(messageId);
         if (!record || record.deleted || record.id !== peer.player.id) return;
 
         const nowMs = Date.now();
@@ -2520,7 +2575,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
         if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
 
-        const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
+        const record = getChatRecordById(messageId);
         if (!record || record.deleted) return;
 
         const isAuthor = record.id === peer.player.id;
@@ -3036,7 +3091,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       clearMoveFlushTimer();
       dirtyMoves.clear();
       roomChatById.clear();
-      scopedChatById.clear();
+      nearbyChatById.clear();
+      dmChatById.clear();
       unlisted = false;
       locked = false;
       topic = '';

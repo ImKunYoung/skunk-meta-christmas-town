@@ -15,6 +15,7 @@ export const CHAT_REACTION_EMOJIS = Object.freeze([
 
 export const QUICK_REACTION_EMOJIS = Object.freeze(['❤️', '😂', '👏', '🎉', '🔥']);
 export const CHAT_EDIT_WINDOW_MS = 900_000;
+export const CHAT_REACTION_RETENTION_LIMIT = 80;
 
 const ALLOWED_EMOJI_SET = new Set(CHAT_REACTION_EMOJIS.map((item) => item.emoji));
 const LABEL_KEY_BY_EMOJI = new Map(CHAT_REACTION_EMOJIS.map((item) => [item.emoji, item.labelKey]));
@@ -27,6 +28,21 @@ export function getChatReactionLabelKey(emoji) {
   return LABEL_KEY_BY_EMOJI.get(emoji) ?? '';
 }
 
+function normalizePeerIds(rawPeerIds, blockedPeers = null) {
+  if (!Array.isArray(rawPeerIds) || rawPeerIds.length === 0) return [];
+  const seen = new Set();
+  const peerIds = [];
+  for (const rawId of rawPeerIds) {
+    if (typeof rawId !== 'string') continue;
+    const peerId = rawId.trim();
+    if (!peerId || seen.has(peerId)) continue;
+    if (blockedPeers?.has(peerId)) continue;
+    seen.add(peerId);
+    peerIds.push(peerId);
+  }
+  return peerIds;
+}
+
 export function normalizeReactionsMap(raw) {
   const normalized = {};
   if (!raw || typeof raw !== 'object') return normalized;
@@ -36,17 +52,25 @@ export function normalizeReactionsMap(raw) {
       const rawCount = Number(rawValue.count);
       const count = Number.isFinite(rawCount) ? Math.floor(rawCount) : 0;
       if (count > 0) {
-        normalized[emoji] = {
-          count,
-          selfReacted: Boolean(rawValue.selfReacted),
-        };
+        const peerIds = normalizePeerIds(rawValue.peerIds);
+        normalized[emoji] =
+          peerIds.length > 0
+            ? {
+                count,
+                selfReacted: Boolean(rawValue.selfReacted),
+                peerIds,
+              }
+            : {
+                count,
+                selfReacted: Boolean(rawValue.selfReacted),
+              };
       }
     }
   }
   return normalized;
 }
 
-export function summarizeVisibleReactions(reactions) {
+export function summarizeVisibleReactions(reactions, { blockedPeers = null } = {}) {
   if (!reactions || typeof reactions !== 'object') return [];
   const summary = [];
   for (const [emoji, value] of Object.entries(reactions)) {
@@ -59,6 +83,7 @@ export function summarizeVisibleReactions(reactions) {
           emoji,
           count,
           selfReacted: Boolean(value.selfReacted),
+          peerIds: normalizePeerIds(value.peerIds, blockedPeers),
         });
       }
     }
@@ -80,8 +105,9 @@ export function applyReactionDelta(reactions, delta, { selfId = '', blockedPeers
       changed: false,
     };
   }
-  const isSelf = Boolean(selfId && typeof id === 'string' && id && id === selfId);
-  if (!isSelf && typeof id === 'string' && id && blockedPeers?.has(id)) {
+  const reactorId = typeof id === 'string' ? id.trim() : '';
+  const isSelf = Boolean(selfId && reactorId && reactorId === selfId);
+  if (!isSelf && reactorId && blockedPeers?.has(reactorId)) {
     return {
       reactions: reactions && typeof reactions === 'object' ? reactions : {},
       changed: false,
@@ -92,18 +118,37 @@ export function applyReactionDelta(reactions, delta, { selfId = '', blockedPeers
   const existing = next[emoji];
   let prevCount = 0;
   let prevSelf = false;
+  let prevPeerIds = [];
   if (existing && typeof existing === 'object') {
     const rawCount = Number(existing.count);
     prevCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
     prevSelf = Boolean(existing.selfReacted);
+    prevPeerIds = normalizePeerIds(existing.peerIds);
   }
 
   const nextCount = active ? prevCount + 1 : Math.max(0, prevCount - 1);
   if (nextCount > 0) {
-    next[emoji] = {
-      count: nextCount,
-      selfReacted: isSelf ? active : prevSelf,
-    };
+    let nextPeerIds = prevPeerIds;
+    if (reactorId) {
+      if (active) {
+        if (!prevPeerIds.includes(reactorId)) {
+          nextPeerIds = [...prevPeerIds, reactorId];
+        }
+      } else {
+        nextPeerIds = prevPeerIds.filter((peerId) => peerId !== reactorId);
+      }
+    }
+    next[emoji] =
+      nextPeerIds.length > 0
+        ? {
+            count: nextCount,
+            selfReacted: isSelf ? active : prevSelf,
+            peerIds: nextPeerIds,
+          }
+        : {
+            count: nextCount,
+            selfReacted: isSelf ? active : prevSelf,
+          };
   } else {
     delete next[emoji];
   }
