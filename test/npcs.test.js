@@ -290,6 +290,76 @@ test('nearbyNpcs and talk preserve baseline interaction contract', () => {
   });
 });
 
+test('talk selects contextual lines in EN and KO and falls back to baseline rotation', async () => {
+  const { getLocale, setLocale } = await import('../src/i18n.js');
+  const prevLocale = getLocale();
+  try {
+    withMockDom(({ namesContainer }) => {
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, namesContainer);
+      const [a0, a1] = sys.getAgents();
+
+      // Without context: rotates baseline lines in order
+      setLocale('en');
+      const enLoc0 = localizeNpc(a0.def, 'en');
+      assert.equal(sys.talk(a0, a0.x + 1, a0.north + 1).text, enLoc0.lines[0]);
+      assert.equal(sys.talk(a0, a0.x + 1, a0.north + 1).text, enLoc0.lines[1]);
+      assert.equal(sys.talk(a0, a0.x + 1, a0.north + 1).text, enLoc0.lines[2]);
+
+      // With context: selects alebrije -> discovered -> district -> repeat, then baseline
+      const enLoc1 = localizeNpc(a1.def, 'en');
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
+        enLoc1.context.alebrije,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { discoveredSpots: new Set(['cenote-cave']) }).text,
+        enLoc1.context.discovered,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { district: 'Plaza de los Recuerdos' }).text,
+        enLoc1.context.district,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { repeat: true }).text,
+        enLoc1.context.repeat,
+      );
+      // Once all active contextual lines have been seen in EN, falls back to baseline lines
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, {
+          alebrije: true,
+          discovered: true,
+          district: 'Plaza de los Recuerdos',
+          repeat: true,
+        }).text,
+        enLoc1.lines[a1.lineCursor - 1 - 3] ?? enLoc1.lines[4 % enLoc1.lines.length],
+      );
+
+      // Switching to KO serves matching Korean contextual lines with no English leakage
+      setLocale('ko');
+      const koLoc1 = localizeNpc(a1.def, 'ko');
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
+        koLoc1.context.alebrije,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { discoveredCount: 2 }).text,
+        koLoc1.context.discovered,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { district: 'Plaza de los Recuerdos' }).text,
+        koLoc1.context.district,
+      );
+      assert.equal(
+        sys.talk(a1, a1.x + 1, a1.north + 1, { repeat: true }).text,
+        koLoc1.context.repeat,
+      );
+    });
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
 test('musicSparks skips sparkPosAttr uploads on steady reduced-motion ticks after initial upload', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();

@@ -9,299 +9,935 @@ export const NPC_EN = {
     lines: [
       '¡Hola amigo! Welcome across the Marigold Bridge to the Land of the Dead!',
       'Hear my guitar when you get close? You can ride that red trolley up above from Estación Central too!',
+      'Follow the glowing cempasúchil petals north and every plaza will open up with music.',
     ],
+    context: {
+      repeat: 'Back for another chord, amigo? Keep wandering—every staircase hides a new melody!',
+      district:
+        'Puente de Flores glows brightest when visitors pause to hear the first guitar notes.',
+      discovered:
+        'You’ve already found some landmarks! Wait until you hear the mariachi up at Fiesta Plaza.',
+      alebrije:
+        'Look up! An Alebrije is gliding right over Puente de Flores—watch its neon wings shimmer!',
+    },
   },
   'npc-customs': {
     role: 'Arrival Officer',
     lines: [
       'Welcome! Feel free to step inside both Arrival Checkpoint buildings on either side.',
       'Rest at the cafés and benches across the city and enjoy the music!',
+      'Your entry stamp never expires here, so take your time exploring every terrace.',
     ],
+    context: {
+      repeat:
+        'Passing through Arrival Checkpoint again? Everything is stamped and cleared for your stroll!',
+      district:
+        'Here at the gateway beyond Puente de Flores, every bridge and balcony leads deeper into town.',
+      discovered:
+        'Quite the explorer already! Your travel ledger is filling up with city landmarks.',
+      alebrije: 'Even the soaring Alebrije passes inspection above our lantern arches tonight!',
+    },
   },
   'npc-bridge-dancer': {
     role: 'Maracas Petal Dancer',
-    lines: ['The marigold petals are dancing right along with the rhythm!'],
+    lines: [
+      'The marigold petals are dancing right along with the rhythm!',
+      'Shake along with the maracas—every footstep across the bridge keeps the beat alive.',
+      'When the evening breeze sweeps in, golden petals spiral all the way into the plaza.',
+    ],
+    context: {
+      repeat: 'You came back for an encore! Tap your feet to the maracas with me!',
+      district:
+        'Right at the edge of Puente de Flores, the lantern light makes every petal sparkle.',
+      discovered:
+        'You’ve been dancing all over the district! Every spot you visit adds to the celebration.',
+      alebrije: 'Look overhead—an Alebrije is swirling in time with my maracas!',
+    },
   },
   'npc-mariachi-1': {
     role: 'Mariachi Guitarist',
     lines: [
       '♪ Remember Me~ Listen to the guitar melody echoing across the plaza!',
       'I’m playing together with the mariachi trumpeter and singer right beside me!',
+      'Stand near the central ofrenda and you’ll hear all three parts blend into one warm chord.',
     ],
+    context: {
+      repeat: 'Back for another verse, friend? Our strings never tire on a night like this!',
+      district:
+        'Plaza de los Recuerdos was built for acoustics—every archway carries our guitar refrain.',
+      discovered:
+        'A seasoned traveler! Have you compared our plaza sound with the Fiesta concert stage yet?',
+      alebrije: 'Even an Alebrije swoops lower whenever our mariachi trio strikes up a chorus!',
+    },
   },
   'npc-mariachi-2': {
     role: 'Mariachi Singer',
-    lines: ['♪ La la la~ Singing to the radiant night in Plaza de los Recuerdos!'],
+    lines: [
+      '♪ La la la~ Singing to the radiant night in Plaza de los Recuerdos!',
+      'Every lantern around the square glows a little brighter when visitors sing along.',
+      'Wait for the trumpet cue—our harmony lifts straight toward the Palacio balconies!',
+    ],
+    context: {
+      repeat: 'Welcome back to the front row! Shall we sing another serenade together?',
+      district: 'Nothing matches the golden warmth of Plaza de los Recuerdos at the heart of town.',
+      discovered:
+        'You’ve visited so many corners of the city—carry our plaza song with you wherever you go!',
+      alebrije: 'Did you see that Alebrije glide past? Its wings always shimmer on the high notes!',
+    },
   },
   'npc-mariachi-trumpet': {
     role: 'Mariachi Trumpeter',
-    lines: ['♪ Ta-da-da-daa! Hear the festive trumpet fanfare of our celebration!'],
+    lines: [
+      '♪ Ta-da-da-daa! Hear the festive trumpet fanfare of our celebration!',
+      'Brass carries all the way up to Belfry Walk when the air is crisp and clear.',
+      'Stick around for the next chorus—we’re saving our brightest flourish for the plaza crowd!',
+    ],
+    context: {
+      repeat: 'Still craving more brass? Here comes another triumphant fanfare just for you!',
+      district: 'Plaza de los Recuerdos rings like an amphitheater whenever I lift this trumpet.',
+      discovered:
+        'Look at you touring the whole town! A proper trumpet salute to your discoveries!',
+      alebrije: 'Whoa—an Alebrije just banked overhead! I’ll play a fanfare to match its flight!',
+    },
   },
   'npc-plaza-cafe-barista': {
     role: 'Plaza Café Barista',
-    lines: ['Welcome to the open-air plaza café! Grab a warm Café de Olla and relax on a bench.'],
+    lines: [
+      'Welcome to the open-air plaza café! Grab a warm Café de Olla and relax on a bench.',
+      'We steep cinnamon and piloncillo slowly so the aroma drifts right across the square.',
+      'Pair your cup with a warm churro while the mariachi trio plays nearby.',
+    ],
+    context: {
+      repeat: 'Ready for a refill of Café de Olla? I always keep a fresh clay pot brewing!',
+      district:
+        'From this Plaza de los Recuerdos terrace, you get front-row views of the music and lanterns.',
+      discovered: 'All that landmark exploring works up an appetite—rest your feet right here!',
+      alebrije: 'Careful not to spill your coffee while watching that Alebrije soar overhead!',
+    },
   },
   'npc-plaza-walker-1': {
     role: 'Plaza Stroller',
     lines: [
       'Sitting on a plaza bench watching the alebrijes glide across the night sky feels like a dream.',
+      'I love listening to the fountain murmur between mariachi songs.',
+      'Every time I walk a loop around the square, I notice a new Papel Picado banner overhead.',
     ],
+    context: {
+      repeat: 'Fancy meeting you on another lap around the square! The night air never gets old.',
+      district:
+        'Plaza de los Recuerdos is my favorite crossroads—every stairway leads somewhere lively.',
+      discovered:
+        'You’ve been exploring way farther than my usual stroll! Which spot was your favorite?',
+      alebrije: 'There goes an Alebrije right above us—see its stardust trail?',
+    },
   },
   'npc-plaza-walker-2': {
     role: 'Lantern Street Florist',
     lines: [
       'Freshly picked marigold bouquets! Every shop along this street is open to walk inside.',
+      'Cempasúchil petals guide every traveler safely from the bridge to the upper terraces.',
+      'Step beneath the hanging lanterns and breathe in the scent of marigolds and cinnamon.',
     ],
+    context: {
+      repeat: 'Back for another marigold sprig? Tuck one in your lapel for good luck tonight!',
+      district:
+        'Lantern Street stays golden all evening thanks to the shopfronts and flower stalls.',
+      discovered:
+        'You’ve already uncovered hidden corners of the city—my petals must be guiding you well!',
+      alebrije:
+        'An Alebrije just drifted over the lantern roofs—its colors rival my brightest bouquets!',
+    },
   },
   'npc-alebrije-guide': {
     role: 'Alebrije Researcher',
     lines: [
       'Have you seen the neon alebrijes soaring overhead? Be sure to visit the Cenote Crystal Cave too!',
+      'Each Alebrije follows its own high-altitude loop between the plazas and cliffside overlooks.',
+      'I sketch their wing patterns every night—no two spirit guides glow quite the same way.',
     ],
+    context: {
+      repeat: 'Back to compare field notes? Keep your eyes on the rooftops for sudden swoops!',
+      district:
+        'Plaza de los Recuerdos is one of the best vantage points for tracking Alebrije flight paths.',
+      discovered:
+        'Your landmark discoveries match my survey map! Every glowing site seems to attract them.',
+      alebrije:
+        'Look right now—an Alebrije is passing nearby! Notice how its wingbeats scatter stardust!',
+    },
   },
   'npc-palacio-host': {
     role: 'Palace Accordionist',
     lines: [
       'Welcome inside Palacio de los Recuerdos! Rest a while and listen to an accordion waltz.',
+      'Candlelight flickers softly across the portrait gallery and grand ofrenda hall.',
+      'Climb the side staircases if you’d like a sweeping balcony view over the square.',
     ],
+    context: {
+      repeat: 'Returning to the hall? Let me play a gentler waltz while you catch your breath.',
+      district:
+        'Inside Palacio de los Recuerdos, every portrait tells a story remembered with music.',
+      discovered:
+        'You’ve traveled across the town’s landmarks—this palace honors every memory you gather.',
+      alebrije:
+        'Even beyond the palace arches, you can spot an Alebrije circling in the night sky!',
+    },
   },
   'npc-belfry-stroll': {
     role: 'Belfry Violinist',
-    lines: ['Nothing beats playing the violin along Belfry Walk while taking in the city lights!'],
+    lines: [
+      'Nothing beats playing the violin along Belfry Walk while taking in the city lights!',
+      'Up here the evening breeze carries the sound of bells and distant mariachi.',
+      'Pause by the stone railing—you can trace the whole marigold path back to the bridge.',
+    ],
+    context: {
+      repeat: 'Back along Belfry Walk? My bow still has plenty of moonlight melodies left!',
+      district: 'Belfry Walk links the upper palace terraces with panoramic lantern views.',
+      discovered:
+        'From up here you can probably point out the very landmarks you’ve already discovered!',
+      alebrije: 'An Alebrije is gliding at eye level past the belfry—what a sight for a violinist!',
+    },
   },
   'npc-lq-merchant': {
     role: 'Lantern Artisan',
     lines: [
       'The fairy lights on every roof and the fountain cafés in both galleries are truly magical!',
+      'I hand-fold every Papel Picado and paper lantern in this quarter to match the warm marigold glow.',
+      'Wander both the west and east galleries—each fountain has its own cozy café corner.',
     ],
+    context: {
+      repeat:
+        'Stopped by my lantern workshop again? Let me know which roofline glow caught your eye!',
+      district: 'Lantern Quarter is the glowing heart between the palace and Crown Overlook.',
+      discovered:
+        'Exploring so many spots already! You must have seen my lanterns hanging all over town.',
+      alebrije:
+        'When an Alebrije glides over Lantern Quarter, its neon glow outshines even my best lamps!',
+    },
   },
   'npc-gallery-cafe-w': {
     role: 'West Gallery Chocolatier',
     lines: [
       'Fresh churros and rich Mexican hot chocolate are ready! Pull up a chair by the fountain.',
+      'We dust every churro with cinnamon sugar the moment it leaves the kettle.',
+      'The sound of the west fountain pairs wonderfully with a steaming mug of cocoa.',
     ],
+    context: {
+      repeat:
+        'Craving another round of hot chocolate and churros? Your fountain-side seat is waiting!',
+      district:
+        'West Gallery stays cozy and aromatic all night long—just follow the cinnamon breeze.',
+      discovered:
+        'You’ve earned a sweet treat after discovering so many sights across the district!',
+      alebrije:
+        'Look past the west arches—an Alebrije is soaring right above our fountain courtyard!',
+    },
   },
   'npc-gallery-cafe-e': {
     role: 'East Gallery Café Host',
     lines: [
       'Welcome to Café de las Luces on East Gallery! Unwind beside the glowing pink fountain.',
+      'Our cinnamon espresso keeps night owls energized for the climb to Crown Overlook.',
+      'Sit under the string lights and watch the reflection of Papel Picado shimmer in the water.',
     ],
+    context: {
+      repeat: 'Welcome back to Café de las Luces! Same cinnamon espresso by the pink fountain?',
+      district:
+        'East Gallery offers the calmest starlit terrace before heading toward Estación Central.',
+      discovered: 'Sounds like you’ve been charting the whole town—take a breather at our terrace!',
+      alebrije:
+        'See that shimmer above the fountain? An Alebrije is gliding right over East Gallery!',
+    },
   },
   'npc-crown-musician': {
     role: 'Crown Overlook Guitarist',
-    lines: ['A starlit serenade for you from Crown Overlook, where lanterns meet the night sky!'],
+    lines: [
+      'A starlit serenade for you from Crown Overlook, where lanterns meet the night sky!',
+      'Up on this terrace, guitar harmonics drift all the way out toward the cliffside.',
+      'Stay a moment by the railing and watch the cable cars glide past the glowing towers.',
+    ],
+    context: {
+      repeat: 'Back at Crown Overlook for another song? The view looks even finer the second time!',
+      district:
+        'Crown Overlook sits right where the skybridges, cable cars, and upper plazas converge.',
+      discovered:
+        'You’ve seen so much of the city already—now enjoy the skyline from Crown Overlook!',
+      alebrije: 'Look up! An Alebrije is sweeping right past Crown Overlook in a shower of sparks!',
+    },
   },
   'npc-crown-guide': {
     role: 'Cable Car Attendant',
     lines: [
       'You can board the sky cable car (Teleférico) right here at the west platform!',
       'Cross the south skybridge to head straight to the Cenote Crystal Cave!',
+      'The Teleférico climbs all the way to Mirador de las Estrellas for the highest view in town.',
     ],
+    context: {
+      repeat: 'Ready for another sky ride? The Teleférico cabins run on a steady, scenic loop!',
+      district:
+        'Crown Overlook is our central sky-transit hub—every major vista connects from here.',
+      discovered:
+        'Impressive travel log! Hop aboard the Teleférico to reach the summit landmarks next.',
+      alebrije: 'Watch out the platform—an Alebrije is flying alongside the Teleférico cables!',
+    },
   },
   'npc-conductor': {
     role: 'Central Station Conductor',
     lines: [
       '¡Todos a bordo! Press E on the platform to board the red trolley!',
       'Head up the north skywalk to reach East Rest Lounge directly!',
+      'Our loop links Estación Central, Estación Oeste, and Estación Norte without a single detour.',
     ],
+    context: {
+      repeat: 'All aboard again! You’re practically a regular on the red trolley line now.',
+      district:
+        'Estación Central hums day and night—listen for the brass bell before each departure!',
+      discovered:
+        'You’ve been covering serious ground! Let the trolley carry you to the farthest stations.',
+      alebrije: 'Even an Alebrije swoops past the Estación Central clock tower to greet the train!',
+    },
   },
   'npc-station-commuter-1': {
     role: 'Central Station Passenger',
-    lines: ['The checkered marble concourse and violet glass dome feel straight out of a film!'],
+    lines: [
+      'The checkered marble concourse and violet glass dome feel straight out of a film!',
+      'I always arrive a few minutes early just to listen to the station musicians under the clock.',
+      'Even if you miss one trolley, another glides around the bend in no time.',
+    ],
+    context: {
+      repeat: 'Waiting for the next trolley too? This concourse is too gorgeous to rush through.',
+      district: 'Estación Central is the grandest crossroads in the eastern quarter.',
+      discovered: 'You’ve visited more stops than I have! Any hidden cafés I should ride to next?',
+      alebrije: 'Look through the violet dome—an Alebrije is circling right above the station!',
+    },
   },
   'npc-station-commuter-2': {
     role: 'Trolley Traveler',
-    lines: ['I love sitting at the east platform espresso tables watching the trolleys glide in.'],
+    lines: [
+      'I love sitting at the east platform espresso tables watching the trolleys glide in.',
+      'Riding the full loop once gives you the best mental map of every neighborhood.',
+      'The rhythmic clatter of the wheels feels like another instrument in the city’s orchestra.',
+    ],
+    context: {
+      repeat: 'Back on the platform? Save me a window seat on the next red trolley!',
+      district:
+        'From Estación Central, you can reach the northern sanctuary or western market effortlessly.',
+      discovered: 'Sounds like you’ve been collecting landmarks at every stop along the route!',
+      alebrije:
+        'An Alebrije just darted above the trolley tracks—beats any commuter view I’ve ever seen!',
+    },
   },
   'npc-station-violinist': {
     role: 'Station Violinist',
-    lines: ['♪ A violin echoing beneath the Central Station clock bridge is pure enchantment!'],
+    lines: [
+      '♪ A violin echoing beneath the Central Station clock bridge is pure enchantment!',
+      'The vaulted glass dome gives every sustained note a warm, concert-hall shimmer.',
+      'Travelers slow their footsteps whenever my bow catches the golden lamplight.',
+    ],
+    context: {
+      repeat:
+        'Back to hear another phrase under the clock bridge? Let me play my favorite nocturne.',
+      district: 'Estación Central has the finest natural reverb in the entire eastern district.',
+      discovered: 'A true wanderer returns! May this melody accompany you to the next landmark.',
+      alebrije: 'Look above the glass arches—an Alebrije is gliding right in time with my vibrato!',
+    },
   },
   'npc-station-accordion': {
     role: 'Concourse Accordionist',
-    lines: ['♪ Playing a lively accordion march to welcome every arriving train!'],
+    lines: [
+      '♪ Playing a lively accordion march to welcome every arriving train!',
+      'Nothing lifts a traveler’s spirits faster than a brisk polka echoing across marble tiles.',
+      'Step onto the platform with a spring in your step—adventure is one trolley bell away!',
+    ],
+    context: {
+      repeat: 'Returning for another cheerful march? My bellows are warmed up and ready!',
+      district:
+        'Estación Central feels like a grand festival hall whenever the trains roll through.',
+      discovered: 'You’ve been exploring far and wide—here’s a celebratory march for your journey!',
+      alebrije:
+        'Haha, look up! An Alebrije is banking over the station dome to the beat of my accordion!',
+    },
   },
   'npc-super-cashier': {
     role: 'Supermarket Manager',
     lines: [
       'Welcome to Supermercado Cempasúchil! We’re stocked with warm Pan de Muerto and fresh fruit!',
+      'Every aisle is stacked with marigolds, candles, and spices straight from the neighborhood ovens.',
+      'Feel free to sample a slice of Pan de Muerto at the counter before heading back out!',
     ],
+    context: {
+      repeat: 'Welcome back to Supermercado Cempasúchil! Need another basket of Pan de Muerto?',
+      district:
+        'Our central market keeps the lower plazas supplied with candles, flowers, and fresh bread.',
+      discovered:
+        'You’ve been sightseeing all across town—fuel up with some sweet fruit and bread!',
+      alebrije:
+        'Did you see that Alebrije flying outside? Even spirit guides love the scent of our bakery!',
+    },
   },
   'npc-super-shopper-1': {
     role: 'Local Shopper',
     lines: [
       'Picking out marigolds and candles for the ofrenda! The wide aisles make shopping a breeze.',
+      'The Pan de Muerto here still smells warm from the oven—impossible to walk past without grabbing one.',
+      'After checkout, I’m taking the east walkway straight toward Estación Central.',
     ],
+    context: {
+      repeat: 'Running into you in the aisles again! Don’t forget to grab extra marigolds.',
+      district:
+        'Supermercado Cempasúchil is right in the lively lower hub beneath the main plazas.',
+      discovered:
+        'You’ve been all over the map! Let me know if you spotted any rare candle stalls.',
+      alebrije: 'Just outside the market entrance, an Alebrije glided right over the fruit crates!',
+    },
   },
   'npc-west-super-clerk': {
     role: 'West Market Clerk',
     lines: [
       'Welcome to Mercado Express in the west district! The east ramp now connects straight to the west trolley station!',
+      'We keep fresh Pan de Muerto, citrus, and marigold bundles stocked for cliffside travelers.',
+      'Stop by Panadería Abuelita right nearby if you want cocoa to go with your snacks!',
     ],
+    context: {
+      repeat: 'Back at Mercado Express? Always happy to see a familiar face in the west quarter!',
+      district:
+        'Our west market sits right between Panadería Abuelita and the Estación Oeste ramp.',
+      discovered:
+        'You’ve explored plenty of landmarks already—grab a quick provision before the cliff climb!',
+      alebrije: 'Peek outside the awning—an Alebrije is cruising over the west district rooftops!',
+    },
   },
   'npc-meeting-host': {
     role: 'City Planning Facilitator',
     lines: [
       'Welcome to the Casa del Consejo conference hall! Take a seat around the meeting table.',
       'Press E to flip slides on the big presentation screen and hold a voice-chat meeting!',
+      'We mapped every bridge, ramp, and skywalk right here on these very slides.',
     ],
+    context: {
+      repeat: 'Back at Casa del Consejo? Pull up a chair and flip through the next slide deck!',
+      district: 'Casa del Consejo anchors the lower east plaza right beside the central market.',
+      discovered: 'You’ve already field-tested the landmarks we designed on these blueprints!',
+      alebrije:
+        'Even an Alebrije occasionally glides past the hall’s skylights during our sessions!',
+    },
   },
   'npc-meeting-member': {
     role: 'Festival Director',
     lines: [
       'Today’s agenda was linking every walkway and filling the whole city with music and cafés!',
+      'We wanted visitors to wander from Puente de Flores to Mirador de las Estrellas without a dead end.',
+      'Every firework, lantern arch, and mariachi corner was planned right at this table.',
     ],
+    context: {
+      repeat:
+        'Checking back in on festival planning? Tonight’s celebration is running right on schedule!',
+      district:
+        'Here in Casa del Consejo, we coordinate every street event across all four quarters.',
+      discovered:
+        'Hearing that you’ve discovered our city spots is the best review a festival director could ask for!',
+      alebrije:
+        'We didn’t even have to schedule the Alebrije flyover—they just love our lantern routes!',
+    },
   },
   'npc-sky-meeting-host': {
     role: 'Sky Conference Host',
     lines: [
       'Welcome to the scenic Sala Mirador sky conference room! You can hop on the cable car right outside.',
+      'Our glass-framed terrace turns every slide presentation into a panoramic night-sky gathering.',
+      'Step out to the east cliff overlook afterward—the entire city sparkles below.',
     ],
+    context: {
+      repeat: 'Welcome back to Sala Mirador! Ready for another sky-high briefing?',
+      district: 'Sala Mirador perches above the eastern cliffs right beside East Overlook Station.',
+      discovered:
+        'From this altitude you can spot almost every landmark you’ve already discovered!',
+      alebrije:
+        'Look right past the terrace railing—an Alebrije is soaring at our exact elevation!',
+    },
   },
   'npc-cafe-marigold': {
     role: 'Café Marigold Barista',
-    lines: ['Welcome to Café Marigold! Would you like a cinnamon-spiced cup of Café de Olla?'],
+    lines: [
+      'Welcome to Café Marigold! Would you like a cinnamon-spiced cup of Café de Olla?',
+      'We bake fresh Pan de Muerto every hour so the terrace always smells like a celebration.',
+      'Grab a patio table and let the gentle bolero guitar unwind your evening.',
+    ],
+    context: {
+      repeat: 'Back at Café Marigold so soon? Your usual spiced Café de Olla is coming right up!',
+      district:
+        'Café Marigold is the coziest stop on the western promenade overlooking the lower streets.',
+      discovered:
+        'After discovering so many city spots, you deserve a quiet cup on our marigold terrace.',
+      alebrije: 'Look up past the pergola—an Alebrije is drifting right over Café Marigold!',
+    },
   },
   'npc-cafe-marigold-gtr': {
     role: 'Café Marigold Guitarist',
-    lines: ['♪ Sip a warm coffee and enjoy a gentle bolero guitar melody.'],
+    lines: [
+      '♪ Sip a warm coffee and enjoy a gentle bolero guitar melody.',
+      'Soft nylon strings sound best beside clinking ceramic mugs and flickering candle jars.',
+      'Take a seat on the terrace—I’ll play a slow sunset chord progression for you.',
+    ],
+    context: {
+      repeat: 'Returning for another bolero? Sit back and let the strings carry the evening.',
+      district: 'Here on the Café Marigold terrace, the lantern light softens every note I play.',
+      discovered:
+        'You’ve wandered far tonight—let this gentle melody be a rest stop between discoveries.',
+      alebrije: 'An Alebrije just floated overhead—its neon wings match the rhythm of my bolero!',
+    },
   },
   'npc-cafe-estacion': {
     role: 'Station Café Barista',
-    lines: ['How about a hot espresso before your train? The pergola terrace view is unbeatable!'],
+    lines: [
+      'How about a hot espresso before your train? The pergola terrace view is unbeatable!',
+      'We pour Café de Olla and espresso fast enough that you’ll never miss the trolley bell.',
+      'Watch the glowing tracks curve past the eastern skyline while you sip.',
+    ],
+    context: {
+      repeat: 'Back for another quick espresso before boarding? I’ve got the kettle steaming!',
+      district: 'Our Estación Central terrace overlooks the busiest tracks and eastern skyline.',
+      discovered: 'A busy traveler! Recharge with a warm cup before your next landmark stop.',
+      alebrije: 'Look over the pergola—an Alebrije is racing the trolley along the skyline!',
+    },
   },
   'npc-cafe-abuelita': {
     role: 'Bakery Grandmother',
     lines: [
       'Welcome, dear! Have some warm Pan de Muerto and cocoa, then rest on the flower gazebo bench.',
+      'No one leaves Panadería Abuelita hungry—take a sweet roll for the road too!',
+      'Listen to the fountain in our courtyard while the cinnamon bread cools on the sill.',
     ],
+    context: {
+      repeat:
+        'Back to see your Abuelita already? Come sit—I saved the warmest Pan de Muerto for you!',
+      district:
+        'Plaza Abuelita is the heart of the west quarter, full of ovens, guitars, and kind neighbors.',
+      discovered:
+        'My, look how many places you’ve discovered! Still, always come back for warm cocoa.',
+      alebrije: 'Oh, look up, dear! A bright Alebrije is circling right above our flower gazebo!',
+    },
   },
   'npc-cafe-mirador': {
     role: 'Cliffside Café Host',
     lines: [
       'Welcome to Café del Mirador on the west cliff! The north ridge path now connects straight to the Artist Quarter!',
+      'Sip a steaming Café de Olla while watching the lantern lights ripple down the canyon.',
+      'The sunset breeze along this western rim carries music all the way from the plaza.',
     ],
+    context: {
+      repeat:
+        'Back for another cliffside view? The night sky over the west canyon never disappoints.',
+      district:
+        'Café del Mirador crowns the western cliff path linking the market to the Artist Quarter.',
+      discovered:
+        'You’ve charted quite a route already—pause here and admire how far you’ve climbed!',
+      alebrije: 'An Alebrije just soared right up from the canyon beneath Café del Mirador!',
+    },
   },
   'npc-cafe-acantilado': {
     role: 'Cliff Chocolatier',
     lines: [
       'Welcome to Chocolatería del Acantilado! Warm up with a rich cup of Mexican hot chocolate.',
+      'We whisk dark cocoa with a hint of chili and cinnamon until it foams like clouds.',
+      'Step out to the cliff gazebo with your mug—the starlight feels close enough to touch.',
     ],
+    context: {
+      repeat:
+        'Back for a second mug of spiced hot chocolate? That cliff breeze makes it irresistible!',
+      district:
+        'Chocolatería del Acantilado perches high on the northwest ridge on the way to the artists’ square.',
+      discovered:
+        'Look at all the spots you’ve discovered—treat yourself to our richest cocoa blend!',
+      alebrije:
+        'Look out over the cliff edge—an Alebrije is gliding right through the canyon breeze!',
+    },
   },
   'npc-cafe-estrella': {
     role: 'Starlight Café Barista',
     lines: [
       'Welcome to Café Estrella in the northern Artist Quarter! Rest by the fountain gazebo before climbing to the summit.',
+      'Painters and violinists gather here every night over cups of spiced Café de Olla.',
+      'Take the upper stairways north whenever you’re ready to ascend to Mirador de las Estrellas.',
     ],
+    context: {
+      repeat: 'Back under the stars at Café Estrella? Pull up a chair beside the fountain!',
+      district: 'The northern Artist Quarter glows with studio lanterns, music, and warm coffee.',
+      discovered:
+        'You’ve already discovered so many landmarks—the summit observatory is just ahead!',
+      alebrije:
+        'Look above the fountain gazebo—an Alebrije is painting streaks of light across the sky!',
+    },
   },
   'npc-cafe-velas': {
     role: 'Candle Sanctuary Café Host',
     lines: [
       'Welcome to Café de las Velas, aglow with hundreds of candles. Warm your spirit with herbal tea.',
+      'Our quiet terrace looks out over the golden candlelight of Gran Panteón.',
+      'Breathe deeply—chamomile, marigolds, and warm beeswax fill the evening air here.',
     ],
+    context: {
+      repeat:
+        'Returning to our quiet candlelit terrace? I’ll steep another warm pot of herbal tea.',
+      district:
+        'Café de las Velas sits peacefully right beside the glowing avenues of Gran Panteón.',
+      discovered:
+        'After touring the lively plazas, this sanctuary café is the gentlest place to reflect.',
+      alebrije:
+        'Even an Alebrije glides softly when it passes over the candlelight of Café de las Velas.',
+    },
   },
   'npc-cafe-summit': {
     role: 'Summit Café Host',
-    lines: ['You made it to the highest café in the city! Care for coffee beneath the Milky Way?'],
+    lines: [
+      'You made it to the highest café in the city! Care for coffee beneath the Milky Way?',
+      'From up here, every lantern street below looks like a river of liquid gold.',
+      'Warm your hands on a Café de Olla before setting off the summit fireworks!',
+    ],
+    context: {
+      repeat: 'Back at the top of the world! Nothing beats a second cup beneath the Milky Way.',
+      district:
+        'Mirador de las Estrellas is the crowning peak above every plaza, bridge, and cliff.',
+      discovered:
+        'What a journey—you’ve discovered landmarks all the way from the bridge to the stars!',
+      alebrije:
+        'Look how close that Alebrije is flying—up at the summit, you practically share the sky!',
+    },
   },
   'npc-panteon-keeper': {
     role: 'Candle Sanctuary Keeper',
     lines: [
       'This is Gran Panteón, lit by hundreds of candles. Step inside the mausoleum to light one in remembrance.',
+      'Every flame here represents a story, a song, and someone cherished across generations.',
+      'Walk the garden benches slowly—the golden glow brings calm to even the busiest night.',
     ],
+    context: {
+      repeat: 'Welcome back to Gran Panteón. The candles burn steadily whenever you wish to pause.',
+      district:
+        'Gran Panteón crowns the northern ridge with quiet candlelight and tender violin music.',
+      discovered:
+        'You’ve walked far across the city—lighting a candle here honors every memory along your path.',
+      alebrije:
+        'Look upward—an Alebrije is keeping quiet watch over the golden domes of Gran Panteón.',
+    },
   },
   'npc-panteon-violin': {
     role: 'Sanctuary Violinist',
-    lines: ['♪ Playing a tender violin serenade in memory of everyone we love.'],
+    lines: [
+      '♪ Playing a tender violin serenade in memory of everyone we love.',
+      'Between the candle flames, even the softest violin note carries across the sanctuary garden.',
+      'Pause on a bench nearby and let the melody wrap around you like candlelight.',
+    ],
+    context: {
+      repeat: 'Thank you for returning to listen. I’ll play another gentle phrase for you.',
+      district: 'Here in Gran Panteón, music softens into a luminous tribute under the stars.',
+      discovered:
+        'You’ve seen the city’s joyful squares—now rest a moment in this peaceful sanctuary.',
+      alebrije:
+        'See that glowing Alebrije above the mausoleum? Its stardust drifts down like candle sparks.',
+    },
   },
   'npc-panteon-visitor': {
     role: 'Sanctuary Visitor',
-    lines: ['The warm golden candlelight inside the mausoleum brings such peace.'],
+    lines: [
+      'The warm golden candlelight inside the mausoleum brings such peace.',
+      'I brought a fresh marigold blossom to place beside the altar.',
+      'Listening to the sanctuary violin while the candles flicker makes time stand still.',
+    ],
+    context: {
+      repeat: 'We meet again in this quiet garden. Isn’t the candlelight even warmer up close?',
+      district:
+        'Gran Panteón feels worlds away from the bustling plazas, yet just a short walk north.',
+      discovered:
+        'You’ve been exploring so many landmarks! I’m glad you found your way to this peaceful spot too.',
+      alebrije: 'Look up between the cypress lanterns—an Alebrije is gliding silently overhead!',
+    },
   },
   'npc-fiesta-star': {
     role: 'Fiesta Lead Vocal & Guitar',
-    lines: ['¡Viva la Música! Welcome to the live mariachi stage at the northeast Fiesta Plaza!'],
+    lines: [
+      '¡Viva la Música! Welcome to the live mariachi stage at the northeast Fiesta Plaza!',
+      'Step up to the stage spotlight to launch an encore and burst fireworks across the sky!',
+      'Our whole band plays at full volume so every café table around Plaza de la Música can dance!',
+    ],
+    context: {
+      repeat: 'Back for an encore?! Let’s turn the volume up and light up Plaza de la Música!',
+      district:
+        'Plaza de la Música is the loudest, brightest stage in the entire northeast quarter!',
+      discovered:
+        'A true VIP traveler! You’ve toured the city—now celebrate with our grand mariachi finale!',
+      alebrije: 'Look above the stage lights—an Alebrije is swooping right into our spotlight!',
+    },
   },
   'npc-fiesta-trumpet': {
     role: 'Fiesta Trumpeter',
     lines: [
       '♪ A dazzling mariachi trumpet solo! You can hear us clearly from the cantina patio out front!',
+      'Wait for the fireworks—my high notes always race the golden sparks into the night!',
+      'Grab a bench in front of the stage and clap along with the brass section!',
     ],
+    context: {
+      repeat: 'Ready for another blazing solo? Hold onto your hat—this one’s even higher!',
+      district: 'Plaza de la Música echoes with trumpet fanfares all the way to Estación Norte!',
+      discovered:
+        'You’ve explored half the city—let our brass section give your journey a grand salute!',
+      alebrije:
+        'Check the sky above the stage—an Alebrije is diving straight through our trumpet echoes!',
+    },
   },
   'npc-fiesta-accordion': {
     role: 'Fiesta Accordionist',
-    lines: ['♪ Let yourself move to the festive Mexican rhythm!'],
+    lines: [
+      '♪ Let yourself move to the festive Mexican rhythm!',
+      'Between the trumpet and guitar, the accordion keeps every foot in Fiesta Plaza tapping.',
+      'Don’t be shy—dance right in front of the lanterns whenever the chorus drops!',
+    ],
+    context: {
+      repeat: 'Back on the dance floor already? I knew this rhythm would pull you right back!',
+      district: 'Here in Plaza de la Música, the festival never slows down for a single second.',
+      discovered:
+        'All that exploring proves you’ve got stamina—now save some energy for our finale!',
+      alebrije: 'Even an Alebrije is bobbing its wings to our Fiesta accordion groove!',
+    },
   },
   'npc-fiesta-dancer': {
     role: 'Festival Maracas Dancer',
-    lines: ['Lively music and fireworks! Every moment in this city is a celebration!'],
+    lines: [
+      'Lively music and fireworks! Every moment in this city is a celebration!',
+      'Follow the maracas beat and spin beneath the Papel Picado banners!',
+      'Grab a drink at the cantina terrace if you need a breather between songs!',
+    ],
+    context: {
+      repeat: 'Round two on the dance floor! Let’s shake those maracas even faster!',
+      district:
+        'Plaza de la Música shines brightest when visitors gather around the stage together.',
+      discovered:
+        'You’ve been everywhere tonight—this fiesta is the perfect way to celebrate your discoveries!',
+      alebrije: 'Look up! An Alebrije is dancing across the sky right above the fireworks!',
+    },
   },
   'npc-cenote-explorer': {
     role: 'Crystal Cave Explorer',
     lines: [
       'Can you hear the turquoise crystals in the Cenote cave resonating like a mystical harp?',
+      'Step right up to the glowing formations to chime the crystal cavern!',
+      'The cool turquoise shimmer down here is a breathtaking contrast to the golden plazas above.',
     ],
+    context: {
+      repeat:
+        'Drawn back to the Cenote crystals? Their turquoise hum has a way of calling explorers back.',
+      district:
+        'The Cenote Crystal Cave hides right beneath the western skybridge from Crown Overlook.',
+      discovered:
+        'A dedicated explorer! Finding the Cenote is one of the town’s most magical discoveries.',
+      alebrije:
+        'Even above the cave entrance, an Alebrije loves hovering near the crystal resonance!',
+    },
   },
   'npc-gym-coach': {
     role: 'Outdoor Fitness Coach',
     lines: [
       'Strong bones keep you dancing all night! Take the north ramp up to reach the Marigold Vault Tunnel!',
+      'Knock out a quick set here at Plaza Fit before climbing all those cliffside staircases!',
+      'Good posture, deep breath, and keep those calavera joints moving to the mariachi beat!',
     ],
+    context: {
+      repeat:
+        'Back for another set?! That’s the spirit—one more rep and you’ll sprint up to the summit!',
+      district:
+        'Plaza Fit sits right along the east terrace between Estación Central and the Marigold Tunnel.',
+      discovered:
+        'Look at all the ground you’ve covered—your landmark tour counts as serious cardio!',
+      alebrije:
+        'Check out that Alebrije overhead—now THAT is what I call upper-body wing strength!',
+    },
   },
   'npc-summit-stargazer': {
     role: 'Summit Astronomer',
     lines: [
       'You reached Mirador de las Estrellas! Take in the Milky Way from the summit café!',
       'You can also ride the cable car back down to Crown Overlook!',
+      'Trigger the summit finale whenever you’re ready to paint the constellations with fireworks.',
     ],
+    context: {
+      repeat:
+        'Back at the observatory dome? The constellations look even clearer once your eyes adjust.',
+      district:
+        'Mirador de las Estrellas is the highest overlook in town—every glowing district spreads out below.',
+      discovered:
+        'You’ve mapped landmarks across the whole city; now let’s map the stars above it!',
+      alebrije:
+        'Look right beside the observatory—an Alebrije is gliding right across the Milky Way!',
+    },
   },
   'npc-north-station': {
     role: 'North Station Attendant',
-    lines: ['Welcome to Estación Norte! A trolley is arriving soon—press E to hop aboard!'],
+    lines: [
+      'Welcome to Estación Norte! A trolley is arriving soon—press E to hop aboard!',
+      'From here it’s just a short stroll east to Fiesta Plaza or west to Gran Panteón.',
+      'Check the platform signs anytime you want a fast loop back toward Estación Central.',
+    ],
+    context: {
+      repeat:
+        'Back at Estación Norte? The next red trolley is rounding the bend right on schedule!',
+      district:
+        'Estación Norte connects the peaceful northern sanctuary with the lively Fiesta music stage.',
+      discovered:
+        'Quite the itinerary you’ve built! Our north platform puts the summit and fiesta within reach.',
+      alebrije:
+        'Look above the station canopy—an Alebrije is gliding straight toward Fiesta Plaza!',
+    },
   },
   'npc-west-station': {
     role: 'West Station Attendant',
-    lines: ['Welcome to Estación Oeste! The north ramp links directly to the west market!'],
+    lines: [
+      'Welcome to Estación Oeste! The north ramp links directly to the west market!',
+      'Wait on the platform to catch the red trolley east toward Estación Central.',
+      'You can smell Panadería Abuelita’s cinnamon ovens right from this boarding platform!',
+    ],
+    context: {
+      repeat: 'Catching another ride from Estación Oeste? Step right up when the bell rings!',
+      district:
+        'Estación Oeste links the cozy west bakeries and markets to the citywide trolley loop.',
+      discovered:
+        'You’ve been uncovering spots all over town—take the west ramp for cliffside vistas next!',
+      alebrije: 'Look past the platform lanterns—an Alebrije is banking over the western cliffs!',
+    },
   },
   'npc-east-station': {
     role: 'East Station Attendant',
     lines: [
       'Welcome to the East Overlook Station! The sky conference room and cliffside alley are right next door.',
+      'Step out to the railing for a sweeping panorama of Estación Central’s glass dome below.',
+      'The eastern walkways connect smoothly to both the sky lounge and the Teleférico.',
     ],
+    context: {
+      repeat:
+        'Returning to East Overlook Station? The cliffside breeze is extra refreshing tonight.',
+      district:
+        'East Overlook Station bridges the upper sky lounge, Sala Mirador, and eastern cliff paths.',
+      discovered:
+        'You’ve discovered so many corners of the city—this eastern perch gives you a view of them all!',
+      alebrije: 'Look out over the eastern ridge—an Alebrije is soaring right past our station!',
+    },
   },
   'npc-alley-w1': {
     role: 'Guitar Alley Musician',
-    lines: ['Improvising a tune along the cobblestone twists of Guitar Alley!'],
+    lines: [
+      'Improvising a tune along the cobblestone twists of Guitar Alley!',
+      'Every wooden doorway in Mercado de Guitarras echoes back a different warm chord.',
+      'Follow the glowing marigold garlands west and you’ll reach Panadería Abuelita.',
+    ],
+    context: {
+      repeat: 'Back in Guitar Alley? Let me improvise a brand-new riff just for your return!',
+      district:
+        'Guitar Alley winds between the lantern plazas and the artisan workshops of the west.',
+      discovered:
+        'You’ve got an explorer’s ear! Have you played the golden guitar at Mercado de Guitarras yet?',
+      alebrije: 'Look between the crooked rooftops—an Alebrije just flashed past Guitar Alley!',
+    },
   },
   'npc-alley-e1': {
     role: 'Strolling Painter',
-    lines: ['Aren’t the colors of this city as vivid as a dream?'],
+    lines: [
+      'Aren’t the colors of this city as vivid as a dream?',
+      'Magenta bougainvillea, marigold gold, and violet moonlight—my palette can barely keep up!',
+      'Every alley corner looks like a postcard waiting to be framed.',
+    ],
+    context: {
+      repeat: 'Crossing paths again! I’ve already added two new lantern rooftops to my sketchbook.',
+      district:
+        'These eastern alleys glow with warm ochre walls and violet shadows from the station dome.',
+      discovered:
+        'You’ve visited so many picturesque spots—no wonder you’re glowing with inspiration!',
+      alebrije:
+        'Quick, look up! An Alebrije’s neon stripes are the brightest pigment in the whole night sky!',
+    },
   },
   'npc-lower-stroll-1': {
     role: 'Lower Gallery Trumpeter',
-    lines: ['Follow the west corridor to reach Panadería Abuelita and the west market!'],
+    lines: [
+      'Follow the west corridor to reach Panadería Abuelita and the west market!',
+      'My trumpet echoes right through these stone arches—makes every shortcut feel like a parade!',
+      'Keep an eye out for hidden benches tucked beneath the lower lantern balconies.',
+    ],
+    context: {
+      repeat:
+        'Passing through the west corridor again? Here’s a quick trumpet riff to speed your steps!',
+      district:
+        'The lower west corridor is the quickest lantern-lit passage toward the bakeries and market.',
+      discovered:
+        'You know these lower routes like a local now—keep discovering what’s around the next arch!',
+      alebrije:
+        'Look up through the open courtyard—an Alebrije is swooping above the lower galleries!',
+    },
   },
   'npc-lower-stroll-2': {
     role: 'Lower Gallery Merchant',
     lines: [
       'From the east corridor you can walk right up the Central Station ramp or toward the northern sanctuary!',
+      'Travelers pass through here all night carrying fresh Pan de Muerto and marigold bundles.',
+      'If you hear train bells echoing ahead, you’re only steps from Estación Central.',
     ],
+    context: {
+      repeat: 'Back along the east corridor? Every road down here leads to music or a warm café!',
+      district: 'Our lower east gallery connects the central market directly to the transit ramps.',
+      discovered:
+        'You’ve explored so many districts already—this corridor is the best hub between them!',
+      alebrije:
+        'Catch a glimpse above the eastern arches—an Alebrije is streaking past the skyline!',
+    },
   },
   'npc-panteon-bridge': {
     role: 'Candle Hill Guitarist',
     lines: [
       'Just over this candlelit hill lie the golden mausoleum sanctuary and Café de las Velas!',
+      'I strum softer chords here to welcome travelers stepping from the plazas into the quiet ridge.',
+      'Pause on the crest and look back—the entire lower city twinkles like a sea of marigolds.',
     ],
+    context: {
+      repeat: 'Climbing Candle Hill again? Let my guitar light your steps toward the sanctuary.',
+      district:
+        'Candle Hill is the glowing threshold between Crown Overlook and peaceful Gran Panteón.',
+      discovered:
+        'You’ve discovered so much down in the plazas—wait until you see the candles ahead!',
+      alebrije:
+        'Look up over the hill crest—an Alebrije is gliding silently above the candle path!',
+    },
   },
   'npc-artist-stroll': {
     role: 'Artist Quarter Violinist',
     lines: [
       'In the northwest Artist Quarter, every winding alley hides music and a festive surprise!',
+      'Follow the painted murals and hanging Papel Picado straight toward Café Estrella.',
+      'My violin loves the stone courtyards here—every turn sends back a bright harmony.',
     ],
+    context: {
+      repeat:
+        'Wandering the Artist Quarter again? Let’s see what new melody waits around the next bend!',
+      district:
+        'The northwest Artist Quarter blends cliffside views, starlight cafés, and lively street art.',
+      discovered:
+        'A true patron of the arts—you’ve already discovered so many landmarks across town!',
+      alebrije:
+        'Look above the studio roofs—an Alebrije is posing like a living masterpiece in the sky!',
+    },
   },
   'npc-balcony-musician': {
     role: 'Skybridge Serenader',
-    lines: ['Serenading the night from the Lantern Skybridge overlooking Marigold Bridge!'],
+    lines: [
+      'Serenading the night from the Lantern Skybridge overlooking Marigold Bridge!',
+      'From up here you can watch every new visitor cross Puente de Flores in a trail of petals.',
+      'Lean by the lantern rail and listen—the bridge music and plaza mariachi blend right beneath us.',
+    ],
+    context: {
+      repeat:
+        'Back up on the Lantern Skybridge? Pull up beside the rail for another twilight serenade!',
+      district:
+        'Lantern Skybridge frames the finest elevated view of Puente de Flores and the arrival plaza.',
+      discovered:
+        'After exploring so far across the city, doesn’t Puente de Flores look magical from up here?',
+      alebrije: 'Look right above the skybridge—an Alebrije is gliding across the moonlit bridge!',
+    },
   },
 };
 
