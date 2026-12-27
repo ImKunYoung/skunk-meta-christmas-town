@@ -161,13 +161,49 @@ export function createHudOverlayManager({
     }
   }
 
+  function syncExpandedState(id, expanded) {
+    const entry = overlays.get(id);
+    if (!entry) return false;
+    const isExpanded = expanded === undefined ? isOverlayOpen(entry) : Boolean(expanded);
+    const value = String(isExpanded);
+    for (const trigger of entry.expandedTriggers) {
+      if (!trigger || trigger.isConnected === false || typeof trigger.setAttribute !== 'function') {
+        continue;
+      }
+      trigger.setAttribute('aria-expanded', value);
+    }
+    return true;
+  }
+
+  function attachTrigger(id, trigger, { primary = false, expanded = false } = {}) {
+    const entry = overlays.get(id);
+    if (!entry || !trigger) return false;
+    if (!entry.triggers.includes(trigger)) {
+      entry.triggers.push(trigger);
+    }
+    if (primary) {
+      entry.trigger = trigger;
+    }
+    if (expanded) {
+      if (!entry.expandedTriggers.includes(trigger)) {
+        entry.expandedTriggers.push(trigger);
+      }
+      syncExpandedState(id);
+    }
+    return true;
+  }
+
   function closeAll({ reason = 'programmatic', exceptId = null, restoreFocus = false } = {}) {
     let closedAny = false;
     for (const [id, entry] of overlays) {
       if (id === exceptId) continue;
-      if (!isOverlayOpen(entry)) continue;
-      close(id, { reason, restoreFocus });
-      closedAny = true;
+      try {
+        if (!isOverlayOpen(entry)) continue;
+        close(id, { reason, restoreFocus });
+        closedAny = true;
+      } catch (error) {
+        console.error(`[hud-overlay] Failed to close overlay "${id}":`, error);
+      }
     }
     return closedAny;
   }
@@ -187,6 +223,7 @@ export function createHudOverlayManager({
       entry.open?.(options);
       entry.onOpen?.(options);
     }
+    syncExpandedState(id);
     return true;
   }
 
@@ -210,6 +247,7 @@ export function createHudOverlayManager({
       entry.close?.({ reason, restoreFocus: false });
       entry.onClose?.({ reason });
     }
+    syncExpandedState(id);
     if (reason === 'pointer') {
       releaseLook();
     }
@@ -238,12 +276,22 @@ export function createHudOverlayManager({
         if (t && !triggers.includes(t)) triggers.push(t);
       }
     }
+    const expandedTriggers = [];
+    if (Array.isArray(config.expandedTriggers)) {
+      for (const t of config.expandedTriggers) {
+        if (t && !expandedTriggers.includes(t)) {
+          expandedTriggers.push(t);
+          if (!triggers.includes(t)) triggers.push(t);
+        }
+      }
+    }
     const entry = {
       id,
       element: config.element ?? null,
       trigger: triggers[0] ?? null,
       fallbackTrigger: config.fallbackTrigger ?? null,
       triggers,
+      expandedTriggers,
       triggerSelector: config.triggerSelector ?? null,
       isDetails: Boolean(config.isDetails),
       closeOnFocusOut: config.closeOnFocusOut ?? Boolean(config.isDetails),
@@ -256,6 +304,9 @@ export function createHudOverlayManager({
       lastOpener: null,
     };
     overlays.set(id, entry);
+    if (expandedTriggers.length > 0) {
+      syncExpandedState(id);
+    }
 
     if (entry.isDetails && entry.element && typeof entry.element.addEventListener === 'function') {
       const handleToggle = () => {
@@ -267,6 +318,7 @@ export function createHudOverlayManager({
           entry.lastOpener = null;
           entry.onClose?.({ reason: 'native' });
         }
+        syncExpandedState(id);
       };
       entry.element.addEventListener('toggle', handleToggle);
       cleanupFns.push(() => entry.element.removeEventListener('toggle', handleToggle));
@@ -339,6 +391,8 @@ export function createHudOverlayManager({
 
   return {
     register,
+    attachTrigger,
+    syncExpandedState,
     open,
     close,
     toggle,

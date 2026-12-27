@@ -5821,9 +5821,7 @@ export function createHudSession(bridge) {
               onboardingChecklist?.dismiss();
               releaseHudFocus(event);
             });
-            if (onboardingHelpBtn && !controlsHelpOverlay.triggers.includes(onboardingHelpBtn)) {
-              controlsHelpOverlay.triggers.push(onboardingHelpBtn);
-            }
+            overlayManager.attachTrigger('controls-help', onboardingHelpBtn);
           }
           return onboardingChecklist;
         },
@@ -5927,15 +5925,12 @@ export function createHudSession(bridge) {
           if (self) {
             settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
           }
-          if (controlsHelpToggle && !controlsHelpOverlay.triggers.includes(controlsHelpToggle)) {
-            controlsHelpOverlay.triggers.push(controlsHelpToggle);
-          }
+          overlayManager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true });
           if (navPadToggle) {
-            navPadOverlay.trigger = navPadToggle;
-            if (!navPadOverlay.triggers.includes(navPadToggle)) {
-              navPadOverlay.triggers.push(navPadToggle);
-            }
-            navPadToggle.setAttribute('aria-expanded', String(Boolean(navPad && !navPad.hidden)));
+            overlayManager.attachTrigger('nav-pad', navPadToggle, {
+              primary: true,
+              expanded: true,
+            });
             navPadToggle.addEventListener('click', (event) => {
               const reason = event.detail > 0 ? 'pointer' : 'keyboard';
               if (!navPad || navPad.hidden) {
@@ -6020,7 +6015,7 @@ export function createHudSession(bridge) {
   function showMountedNavPad(options = {}) {
     if (!navPad) return;
     navPad.hidden = false;
-    navPadToggle?.setAttribute('aria-expanded', 'true');
+    overlayManager.syncExpandedState('nav-pad', true);
     if (options?.reason === 'keyboard') {
       navPad.scrollTop = 0;
       navPadClose?.focus({ preventScroll: true });
@@ -6054,6 +6049,7 @@ export function createHudSession(bridge) {
       onError() {
         const failedOptions = pendingNavPadOpen;
         pendingNavPadOpen = null;
+        overlayManager.syncExpandedState('nav-pad', false);
         if (coarsePointer.matches && navInput.touchMode === 'pad') {
           syncTouchModeUI('joystick');
         }
@@ -6085,9 +6081,7 @@ export function createHudSession(bridge) {
           touchPttButton = get('touch-ptt');
           touchPttLabel = get('touch-ptt-label');
           touchModeToggle = get('touch-mode-toggle');
-          if (touchModeToggle && !navPadOverlay.triggers.includes(touchModeToggle)) {
-            navPadOverlay.triggers.push(touchModeToggle);
-          }
+          overlayManager.attachTrigger('nav-pad', touchModeToggle);
           wireTouchControlsListeners();
           syncTouchModeUI(navInput.touchMode);
           syncTouchPttUI();
@@ -6117,6 +6111,7 @@ export function createHudSession(bridge) {
     element: navPad,
     trigger: navPadToggle,
     triggers: [navPadToggle, chatToggle].filter(Boolean),
+    expandedTriggers: [navPadToggle].filter(Boolean),
     fallbackTrigger: audioSettingsSummary,
     isOpen: () => Boolean((navPad && !navPad.hidden) || pendingNavPadOpen !== null),
     open: (options) => {
@@ -6137,7 +6132,7 @@ export function createHudSession(bridge) {
     close: () => {
       pendingNavPadOpen = null;
       if (navPad) navPad.hidden = true;
-      navPadToggle?.setAttribute('aria-expanded', 'false');
+      overlayManager.syncExpandedState('nav-pad', false);
       releasePadHolds();
       if (coarsePointer.matches && navInput.touchMode === 'pad') {
         syncTouchModeUI('joystick');
@@ -6242,7 +6237,7 @@ export function createHudSession(bridge) {
           const { tab } = pendingControlsHelpOpen;
           pendingControlsHelpOpen = null;
           controlsHelp.open(tab);
-          controlsHelpToggle.setAttribute('aria-expanded', 'true');
+          overlayManager.syncExpandedState('controls-help', true);
         }
         return controlsHelp;
       }),
@@ -6253,7 +6248,7 @@ export function createHudSession(bridge) {
       onError() {
         const failedOptions = pendingControlsHelpOpen;
         pendingControlsHelpOpen = null;
-        controlsHelpToggle.setAttribute('aria-expanded', 'false');
+        overlayManager.syncExpandedState('controls-help', false);
         if (self) {
           showDeferredLoadError({
             showToast,
@@ -6279,6 +6274,7 @@ export function createHudSession(bridge) {
     element: null,
     trigger: audioSettingsSummary,
     triggers: [audioSettingsSummary, controlsHelpToggle, onboardingHelpBtn].filter(Boolean),
+    expandedTriggers: [controlsHelpToggle].filter(Boolean),
     pausesWorldRender: true,
     isOpen: isControlsHelpOpen,
     open: ({ tab } = {}) => {
@@ -6286,17 +6282,17 @@ export function createHudSession(bridge) {
       const resolvedTab = tab ?? (coarsePointer.matches ? 'touch' : 'keyboard');
       if (controlsHelp) {
         controlsHelp.open(resolvedTab);
-        controlsHelpToggle.setAttribute('aria-expanded', 'true');
+        overlayManager.syncExpandedState('controls-help', true);
       } else {
         pendingControlsHelpOpen = { tab: resolvedTab };
-        controlsHelpToggle.setAttribute('aria-expanded', 'true');
+        overlayManager.syncExpandedState('controls-help', true);
         void ensureControlsHelp();
       }
     },
     close: () => {
       pendingControlsHelpOpen = null;
       if (controlsHelp) controlsHelp.close();
-      controlsHelpToggle.setAttribute('aria-expanded', 'false');
+      overlayManager.syncExpandedState('controls-help', false);
     },
   });
 

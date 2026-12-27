@@ -20,6 +20,7 @@ import { createPhotoCountdown } from '../src/photo.js';
 function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
   const listeners = new Map();
   const children = new Set();
+  const attributes = new Map();
   const el = {
     tagName: tagName.toUpperCase(),
     id,
@@ -27,6 +28,12 @@ function createMockElement(tagName = 'div', { id = '', interactive = false } = {
     hidden: false,
     focusCalls: 0,
     parent: null,
+    setAttribute(name, value) {
+      attributes.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attributes.has(name) ? attributes.get(name) : null;
+    },
     addChild(child) {
       child.parent = el;
       children.add(child);
@@ -3912,12 +3919,12 @@ test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdow
   );
   assert.match(
     hudSessionSrc,
-    /navPadOverlay\.triggers\.push\(touchModeToggle\)/,
+    /overlayManager\.attachTrigger\('nav-pad',\s*touchModeToggle\)/,
     'Expected touchModeToggle to register as nav-pad trigger when touch controls mount',
   );
   assert.match(
     hudSessionSrc,
-    /navPadOverlay\.triggers\.push\(navPadToggle\)/,
+    /overlayManager\.attachTrigger\('nav-pad',\s*navPadToggle,\s*\{\s*primary:\s*true,\s*expanded:\s*true,\s*\}\)/,
     'Expected navPadToggle to register as nav-pad trigger when settings popover mounts',
   );
 
@@ -4646,4 +4653,283 @@ test('copyTextToClipboard restores connected focus after fallback copy and skips
     hudSessionSrc,
     /onCopyLandmarkLink:\s*\(target\)\s*=>\s*copyLandmarkLink\(target,\s*\{\s*showFeedbackToast:\s*false\s*\}\)/,
   );
+});
+
+test('overlay manager attachTrigger and syncExpandedState reconcile lazy disclosure triggers and ignore null or disconnected nodes', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const helpModal = createMockElement('div', { id: 'controls-help-modal' });
+  helpModal.hidden = true;
+  const onboardingHelpBtn = createMockElement('button', {
+    id: 'onboarding-help-btn',
+    interactive: true,
+  });
+  const controlsHelpToggle = audioSettings.addChild(
+    createMockElement('button', { id: 'controls-help-toggle', interactive: true }),
+  );
+  const detachedToggle = createMockElement('button', {
+    id: 'detached-help-toggle',
+    interactive: true,
+  });
+  detachedToggle.isConnected = false;
+  detachedToggle.setAttribute('aria-expanded', 'false');
+
+  const navPad = createMockElement('section', { id: 'nav-pad' });
+  navPad.hidden = true;
+  const navPadToggle = audioSettings.addChild(
+    createMockElement('button', { id: 'nav-pad-toggle', interactive: true }),
+  );
+
+  const doc = createMockDoc([canvas, audioSettings, helpModal, onboardingHelpBtn, navPad]);
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+
+  const helpEntry = manager.register('controls-help', {
+    element: helpModal,
+    trigger: audioSummary,
+    triggers: [audioSummary],
+    expandedTriggers: [null, detachedToggle],
+    isOpen: () => !helpModal.hidden,
+    open: () => {
+      helpModal.hidden = false;
+    },
+    close: () => {
+      helpModal.hidden = true;
+    },
+  });
+
+  const navPadEntry = manager.register('nav-pad', {
+    element: navPad,
+    trigger: null,
+    triggers: [],
+    fallbackTrigger: audioSummary,
+    isOpen: () => !navPad.hidden,
+    open: () => {
+      navPad.hidden = false;
+    },
+    close: () => {
+      navPad.hidden = true;
+    },
+  });
+
+  // Invalid id / null trigger calls return false safely without throwing
+  assert.equal(manager.attachTrigger('unknown-overlay', controlsHelpToggle), false);
+  assert.equal(manager.attachTrigger('controls-help', null), false);
+  assert.equal(manager.syncExpandedState('unknown-overlay', true), false);
+
+  // Syncing with only disconnected triggers skips disconnected elements without throwing
+  assert.equal(manager.open('controls-help'), true);
+  assert.equal(detachedToggle.getAttribute('aria-expanded'), 'false');
+
+  // Non-disclosure trigger (onboardingHelpBtn) registers for outside-click protection without aria-expanded
+  assert.equal(manager.attachTrigger('controls-help', onboardingHelpBtn), true);
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), null);
+  assert.equal(manager.handlePointerDown({ target: onboardingHelpBtn }), false);
+  assert.equal(helpModal.hidden, false);
+
+  // Lazy-mounting disclosure trigger while overlay is open reconciles aria-expanded to "true"
+  assert.equal(
+    manager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true }),
+    true,
+  );
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(audioSummary.getAttribute('aria-expanded'), null);
+
+  // Attaching the same trigger twice does not duplicate entries
+  assert.equal(
+    manager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true }),
+    true,
+  );
+  assert.equal(helpEntry.triggers.filter((t) => t === controlsHelpToggle).length, 1);
+  assert.equal(helpEntry.expandedTriggers.filter((t) => t === controlsHelpToggle).length, 1);
+
+  // Closing updates disclosure trigger to "false" while leaving non-disclosure triggers untouched
+  assert.equal(manager.close('controls-help', { reason: 'keyboard' }), true);
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), null);
+  assert.equal(audioSummary.getAttribute('aria-expanded'), null);
+
+  // Explicit primary: true sets entry.trigger and reconciles closed state on mount
+  assert.equal(
+    manager.attachTrigger('nav-pad', navPadToggle, { primary: true, expanded: true }),
+    true,
+  );
+  assert.equal(navPadEntry.trigger, navPadToggle);
+  assert.equal(navPadToggle.getAttribute('aria-expanded'), 'false');
+
+  manager.open('nav-pad');
+  assert.equal(navPadToggle.getAttribute('aria-expanded'), 'true');
+  manager.close('nav-pad', { reason: 'programmatic' });
+  assert.equal(navPadToggle.getAttribute('aria-expanded'), 'false');
+
+  manager.destroy();
+});
+
+test('overlay manager handles deferred controls-help open, load failure, and lazy toggle mount without throwing', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const helpModal = createMockElement('div', { id: 'controls-help-modal' });
+  helpModal.hidden = true;
+
+  const doc = createMockDoc([canvas, audioSettings, helpModal]);
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+
+  let pendingControlsHelpOpen = null;
+  let controlsHelpLoaded = false;
+
+  const isControlsHelpOpen = () =>
+    Boolean((controlsHelpLoaded && !helpModal.hidden) || pendingControlsHelpOpen !== null);
+
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+  });
+
+  manager.register('controls-help', {
+    element: helpModal,
+    trigger: audioSummary,
+    triggers: [audioSummary],
+    isOpen: isControlsHelpOpen,
+    open: ({ tab = 'keyboard' } = {}) => {
+      if (controlsHelpLoaded) {
+        helpModal.hidden = false;
+        manager.syncExpandedState('controls-help', true);
+      } else {
+        pendingControlsHelpOpen = { tab };
+        manager.syncExpandedState('controls-help', true);
+      }
+    },
+    close: () => {
+      pendingControlsHelpOpen = null;
+      if (controlsHelpLoaded) helpModal.hidden = true;
+      manager.syncExpandedState('controls-help', false);
+    },
+  });
+
+  // 1. Open controls-help before #audio-settings mounts and simulate deferred chunk failure
+  assert.equal(manager.open('controls-help', { opener: canvas }), true);
+  assert.equal(isControlsHelpOpen(), true);
+
+  // Simulate deferred loader onError: clears pending state and syncs without throwing
+  pendingControlsHelpOpen = null;
+  assert.equal(manager.syncExpandedState('controls-help', false), true);
+  assert.equal(isControlsHelpOpen(), false);
+  assert.equal(manager.hasOpenOverlay(), false);
+
+  // 2. Retry after failure: open succeeds, Escape closes cleanly and restores focus to canvas
+  assert.equal(manager.open('controls-help', { opener: canvas }), true);
+  controlsHelpLoaded = true;
+  pendingControlsHelpOpen = null;
+  helpModal.hidden = false;
+  manager.syncExpandedState('controls-help', true);
+  assert.equal(isControlsHelpOpen(), true);
+
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(isControlsHelpOpen(), false);
+  assert.equal(docState.activeElement, canvas);
+
+  // 3. Now #audio-settings mounts #controls-help-toggle lazily; aria-expanded reconciles to "false"
+  const controlsHelpToggle = audioSettings.addChild(
+    createMockElement('button', { id: 'controls-help-toggle', interactive: true }),
+  );
+  controlsHelpToggle.setAttribute('aria-expanded', 'true');
+  assert.equal(
+    manager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true }),
+    true,
+  );
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'false');
+
+  // Verify hud-session.js uses centralized overlayManager helpers instead of direct toggle writes
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /controlsHelpToggle\.setAttribute\('aria-expanded'/,
+    'Expected controlsHelpToggle aria-expanded writes to go through overlayManager.syncExpandedState',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /navPadToggle\?\.setAttribute\('aria-expanded'/,
+    'Expected navPadToggle aria-expanded writes to go through overlayManager.syncExpandedState',
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.attachTrigger\('controls-help',\s*controlsHelpToggle,\s*\{\s*expanded:\s*true\s*\}\)/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.attachTrigger\('controls-help',\s*onboardingHelpBtn\)/,
+  );
+
+  manager.destroy();
+});
+
+test('overlay manager closeAll isolates throwing overlay handlers and logs errors so other overlays stay operable', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const doc = createMockDoc([canvas]);
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+
+  let brokenOpen = true;
+  let healthyOpen = true;
+  let targetOpen = false;
+
+  manager.register('broken-overlay', {
+    isOpen: () => brokenOpen,
+    open: () => {
+      brokenOpen = true;
+    },
+    close: () => {
+      throw new TypeError('simulated close crash');
+    },
+  });
+  manager.register('healthy-overlay', {
+    isOpen: () => healthyOpen,
+    open: () => {
+      healthyOpen = true;
+    },
+    close: () => {
+      healthyOpen = false;
+    },
+  });
+  manager.register('target-overlay', {
+    isOpen: () => targetOpen,
+    open: () => {
+      targetOpen = true;
+    },
+    close: () => {
+      targetOpen = false;
+    },
+  });
+
+  const loggedErrors = [];
+  const origError = console.error;
+  console.error = (...args) => {
+    loggedErrors.push(args);
+  };
+  try {
+    // Opening target-overlay triggers closeAll(); broken-overlay throws, but healthy-overlay still closes and target-overlay opens
+    assert.equal(manager.open('target-overlay'), true);
+    assert.equal(healthyOpen, false);
+    assert.equal(targetOpen, true);
+    assert.equal(loggedErrors.length, 1);
+    assert.match(String(loggedErrors[0][0]), /broken-overlay/);
+    assert.ok(loggedErrors[0][1] instanceof TypeError);
+  } finally {
+    console.error = origError;
+  }
+
+  manager.destroy();
 });
