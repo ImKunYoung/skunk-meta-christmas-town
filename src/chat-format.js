@@ -1,4 +1,5 @@
 import {
+  CHAT_EDIT_WINDOW_MS,
   getChatReactionLabelKey,
   QUICK_REACTION_EMOJIS,
   summarizeVisibleReactions,
@@ -326,6 +327,9 @@ export function populateChatLine(line, payload, ctx) {
     toName,
     scope = 'room',
     reactions = null,
+    editedAt = null,
+    deleted = false,
+    deletedByHost = false,
     isRemoteLive = false,
   } = payload;
   const {
@@ -334,12 +338,17 @@ export function populateChatLine(line, payload, ctx) {
     others,
     mentionNames = null,
     blockedPeers,
+    isHost = false,
+    now = Date.now(),
+    editWindowMs = CHAT_EDIT_WINDOW_MS,
     t,
     formatChatTime,
     onReply,
     onReplyUnavailable,
     onFeedback,
     onReact,
+    onEdit,
+    onDelete,
     doc = document,
   } = ctx;
 
@@ -348,6 +357,9 @@ export function populateChatLine(line, payload, ctx) {
   delete line.dataset.dm;
   delete line.dataset.to;
   delete line.dataset.scope;
+  delete line.dataset.deleted;
+  delete line.dataset.deletedByHost;
+  delete line.dataset.editing;
   if (typeof messageId === 'string' && messageId) {
     line.dataset.messageId = messageId;
   } else {
@@ -360,6 +372,43 @@ export function populateChatLine(line, payload, ctx) {
   timeEl.dateTime = new Date(timestamp).toISOString();
   timeEl.dataset.ts = String(timestamp);
   timeEl.textContent = formatChatTime(timestamp);
+
+  if (deleted) {
+    line.classList.add('chat-deleted');
+    if (deletedByHost) line.classList.add('chat-deleted-host');
+    line.dataset.deleted = 'true';
+    line.dataset.deletedByHost = String(Boolean(deletedByHost));
+    line.append(timeEl);
+    if (dm) {
+      line.classList.add('chat-dm');
+      line.dataset.dm = 'true';
+      if (to) line.dataset.to = String(to);
+      const badge = doc.createElement('span');
+      badge.className = 'chat-dm-badge';
+      if (selfId && id === selfId) {
+        badge.dataset.dmDir = 'out';
+        badge.dataset.dmPeer = toName ?? '';
+        badge.textContent = t('chat.dmBadgeTo', { name: toName ?? '' });
+      } else {
+        badge.dataset.dmDir = 'in';
+        badge.textContent = t('chat.dmBadgeFrom');
+      }
+      line.append(badge);
+    } else if (scope === 'nearby') {
+      line.classList.add('chat-nearby');
+      line.dataset.scope = 'nearby';
+      const badge = doc.createElement('span');
+      badge.className = 'chat-nearby-badge';
+      badge.textContent = t('chat.nearbyBadge');
+      line.append(badge);
+    }
+    const tombstone = doc.createElement('span');
+    tombstone.className = 'chat-tombstone';
+    tombstone.dataset.deletedByHost = String(Boolean(deletedByHost));
+    tombstone.textContent = t(deletedByHost ? 'chat.deletedByHost' : 'chat.deletedByAuthor');
+    line.append(tombstone);
+    return { tokens: [], hasSelfMention: false, hasMention: false, hasLink: false };
+  }
 
   const isIncomingDm = Boolean(dm && (!selfId || id !== selfId));
   const contentContainer = isIncomingDm ? doc.createElement('div') : line;
@@ -429,6 +478,13 @@ export function populateChatLine(line, payload, ctx) {
       : tokenizeChatText(input);
   contentContainer.append(renderChatTokens(formatted.tokens, doc));
 
+  if (Number.isFinite(editedAt)) {
+    const editedBadge = doc.createElement('span');
+    editedBadge.className = 'chat-edited-badge';
+    editedBadge.textContent = t('chat.editedBadge');
+    contentContainer.append(doc.createTextNode(' '), editedBadge);
+  }
+
   if (isIncomingDm) {
     const replyBtn = doc.createElement('button');
     replyBtn.type = 'button';
@@ -442,6 +498,15 @@ export function populateChatLine(line, payload, ctx) {
   }
 
   if (typeof messageId === 'string' && messageId) {
+    const isAuthor = Boolean(selfId && id && id === selfId);
+    const isRoomChannel = !dm && scope !== 'nearby';
+    const withinEditWindow = Number.isFinite(timestamp) && now - timestamp <= editWindowMs;
+    const canEdit = Boolean(isAuthor && withinEditWindow && typeof onEdit === 'function');
+    const canDelete = Boolean(
+      (isAuthor || (isHost && isRoomChannel)) && typeof onDelete === 'function',
+    );
+    const isHostModeration = !isAuthor && isHost && isRoomChannel;
+
     const reactBar = doc.createElement('div');
     reactBar.className = 'chat-react-bar';
     reactBar.setAttribute('role', 'group');
@@ -463,6 +528,155 @@ export function populateChatLine(line, payload, ctx) {
       });
       reactBar.append(btn);
     }
+
+    if (canEdit || canDelete) {
+      const sep = doc.createElement('span');
+      sep.className = 'chat-action-sep';
+      sep.setAttribute('aria-hidden', 'true');
+      reactBar.append(sep);
+    }
+
+    if (canEdit) {
+      const editBtn = doc.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'chat-edit-btn target-min';
+      editBtn.textContent = t('chat.edit');
+      editBtn.setAttribute('aria-label', t('chat.editAria'));
+      editBtn.addEventListener('click', (event) => {
+        event?.stopPropagation?.();
+        line.dataset.editing = 'true';
+        line.classList.add('is-editing');
+        const editForm = doc.createElement('form');
+        editForm.className = 'chat-edit-form';
+
+        const editInput = doc.createElement('input');
+        editInput.type = 'text';
+        editInput.className = 'chat-edit-input';
+        editInput.maxLength = CHAT_MAX_LENGTH;
+        editInput.value = input;
+        editInput.setAttribute('aria-label', t('chat.editInputAria'));
+
+        const saveBtn = doc.createElement('button');
+        saveBtn.type = 'submit';
+        saveBtn.className = 'chat-edit-save target-min';
+        saveBtn.textContent = t('chat.editSave');
+
+        const cancelBtn = doc.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'chat-edit-cancel target-min';
+        cancelBtn.textContent = t('chat.editCancel');
+
+        const restoreLine = ({ focusEdit = false } = {}) => {
+          delete line.dataset.editing;
+          populateChatLine(line, { ...payload, isRemoteLive: false }, ctx);
+          if (focusEdit) {
+            const restoredEditBtn = line.querySelectorAll?.('.chat-edit-btn')?.[0];
+            restoredEditBtn?.focus?.();
+          }
+        };
+
+        const submitEdit = () => {
+          const nextText = typeof editInput.value === 'string' ? editInput.value.trim() : '';
+          if (!nextText) {
+            editInput.focus?.();
+            return;
+          }
+          if (nextText === input.trim()) {
+            restoreLine({ focusEdit: true });
+            return;
+          }
+          delete line.dataset.editing;
+          onEdit(messageId, nextText);
+        };
+
+        editForm.addEventListener('submit', (submitEvent) => {
+          submitEvent?.preventDefault?.();
+          submitEvent?.stopPropagation?.();
+          submitEdit();
+        });
+        editInput.addEventListener('keydown', (keyEvent) => {
+          keyEvent?.stopPropagation?.();
+          if (keyEvent?.key === 'Escape') {
+            keyEvent?.preventDefault?.();
+            restoreLine({ focusEdit: true });
+          } else if (keyEvent?.key === 'Enter' && !keyEvent?.isComposing) {
+            keyEvent?.preventDefault?.();
+            submitEdit();
+          }
+        });
+        cancelBtn.addEventListener('click', (cancelEvent) => {
+          cancelEvent?.stopPropagation?.();
+          restoreLine({ focusEdit: true });
+        });
+
+        editForm.append(editInput, saveBtn, cancelBtn);
+        line.replaceChildren(editForm);
+        editInput.focus?.();
+        editInput.select?.();
+      });
+      reactBar.append(editBtn);
+    }
+
+    if (canDelete) {
+      const deleteBtn = doc.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'chat-delete-btn target-min';
+      deleteBtn.dataset.hostMod = String(isHostModeration);
+      deleteBtn.textContent = t('chat.delete');
+      deleteBtn.setAttribute(
+        'aria-label',
+        t(isHostModeration ? 'chat.deleteHostAria' : 'chat.deleteAria'),
+      );
+      deleteBtn.addEventListener('click', (event) => {
+        event?.stopPropagation?.();
+        const existingConfirm = findDirectChildByClass(line, 'chat-delete-confirm');
+        if (existingConfirm) {
+          existingConfirm.remove();
+          deleteBtn.focus?.();
+          return;
+        }
+        const confirmBar = doc.createElement('div');
+        confirmBar.className = 'chat-delete-confirm';
+        confirmBar.setAttribute('role', 'group');
+
+        const confirmBtn = doc.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.className = 'chat-delete-confirm-btn target-min';
+        confirmBtn.textContent = t('chat.deleteConfirm');
+        confirmBtn.setAttribute('aria-label', t('chat.deleteConfirmAria'));
+        confirmBtn.addEventListener('click', (confirmEvent) => {
+          confirmEvent?.stopPropagation?.();
+          confirmBar.remove();
+          onDelete(messageId);
+        });
+
+        const cancelBtn = doc.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'chat-delete-cancel-btn target-min';
+        cancelBtn.textContent = t('chat.deleteCancel');
+        const cancelConfirm = (cancelEvent) => {
+          cancelEvent?.stopPropagation?.();
+          confirmBar.remove();
+          deleteBtn.focus?.();
+        };
+        cancelBtn.addEventListener('click', cancelConfirm);
+
+        const handleConfirmKeydown = (keyEvent) => {
+          if (keyEvent?.key === 'Escape') {
+            keyEvent?.preventDefault?.();
+            cancelConfirm(keyEvent);
+          }
+        };
+        confirmBtn.addEventListener('keydown', handleConfirmKeydown);
+        cancelBtn.addEventListener('keydown', handleConfirmKeydown);
+
+        confirmBar.append(confirmBtn, cancelBtn);
+        line.append(confirmBar);
+        confirmBtn.focus?.();
+      });
+      reactBar.append(deleteBtn);
+    }
+
     const pillsEl = doc.createElement('div');
     pillsEl.className = 'chat-reactions';
     pillsEl.hidden = true;
@@ -536,6 +750,38 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
         count,
       }),
     );
+  }
+  for (const tombstone of chatLog.querySelectorAll('.chat-tombstone')) {
+    const byHost = tombstone.dataset?.deletedByHost === 'true';
+    tombstone.textContent = t(byHost ? 'chat.deletedByHost' : 'chat.deletedByAuthor');
+  }
+  for (const badge of chatLog.querySelectorAll('.chat-edited-badge')) {
+    badge.textContent = t('chat.editedBadge');
+  }
+  for (const editBtn of chatLog.querySelectorAll('.chat-edit-btn')) {
+    editBtn.textContent = t('chat.edit');
+    editBtn.setAttribute('aria-label', t('chat.editAria'));
+  }
+  for (const deleteBtn of chatLog.querySelectorAll('.chat-delete-btn')) {
+    const isHostMod = deleteBtn.dataset?.hostMod === 'true';
+    deleteBtn.textContent = t('chat.delete');
+    deleteBtn.setAttribute('aria-label', t(isHostMod ? 'chat.deleteHostAria' : 'chat.deleteAria'));
+  }
+  for (const editInput of chatLog.querySelectorAll('.chat-edit-input')) {
+    editInput.setAttribute('aria-label', t('chat.editInputAria'));
+  }
+  for (const saveBtn of chatLog.querySelectorAll('.chat-edit-save')) {
+    saveBtn.textContent = t('chat.editSave');
+  }
+  for (const cancelBtn of chatLog.querySelectorAll('.chat-edit-cancel')) {
+    cancelBtn.textContent = t('chat.editCancel');
+  }
+  for (const confirmBtn of chatLog.querySelectorAll('.chat-delete-confirm-btn')) {
+    confirmBtn.textContent = t('chat.deleteConfirm');
+    confirmBtn.setAttribute('aria-label', t('chat.deleteConfirmAria'));
+  }
+  for (const cancelBtn of chatLog.querySelectorAll('.chat-delete-cancel-btn')) {
+    cancelBtn.textContent = t('chat.deleteCancel');
   }
 }
 

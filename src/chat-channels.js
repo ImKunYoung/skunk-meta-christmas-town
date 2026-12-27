@@ -110,10 +110,17 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
         : Date.now();
     const messageId =
       typeof entry.messageId === 'string' && entry.messageId ? entry.messageId : undefined;
+    const deleted = Boolean(entry.deleted);
+    const deletedByHost = deleted && Boolean(entry.deletedByHost);
+    const editedAt = !deleted && Number.isFinite(entry.editedAt) ? entry.editedAt : undefined;
     const stored = {
       ...entry,
       ...(messageId ? { messageId } : {}),
-      reactions: normalizeReactionsMap(entry.reactions),
+      ...(editedAt !== undefined ? { editedAt } : {}),
+      text: deleted ? '' : entry.text,
+      deleted,
+      deletedByHost,
+      reactions: deleted ? {} : normalizeReactionsMap(entry.reactions),
       timestamp,
       dm: channel === 'dm',
       scope: channel === 'nearby' ? 'nearby' : 'room',
@@ -138,7 +145,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
 
   function applyReaction(messageId, reactions) {
     const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
-    if (!entry) {
+    if (!entry || entry.deleted) {
       return {
         updated: false,
         entry: null,
@@ -157,7 +164,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
 
   function applyReactionDelta(messageId, delta, { selfId = '', blockedPeers = null } = {}) {
     const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
-    if (!entry) {
+    if (!entry || entry.deleted) {
       return {
         updated: false,
         entry: null,
@@ -175,6 +182,51 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
       };
     }
     entry.reactions = next.reactions;
+    return {
+      updated: true,
+      entry,
+      channel: entry.channel,
+      isVisibleInActiveTab: isChannelVisible(entry.channel),
+    };
+  }
+
+  function editMessage(messageId, { text, editedAt } = {}) {
+    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
+    if (!entry || entry.deleted) {
+      return {
+        updated: false,
+        entry: null,
+        channel: null,
+        isVisibleInActiveTab: false,
+      };
+    }
+    if (typeof text === 'string') {
+      entry.text = text;
+    }
+    entry.editedAt = Number.isFinite(editedAt) ? editedAt : Date.now();
+    return {
+      updated: true,
+      entry,
+      channel: entry.channel,
+      isVisibleInActiveTab: isChannelVisible(entry.channel),
+    };
+  }
+
+  function deleteMessage(messageId, { deletedByHost = false } = {}) {
+    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
+    if (!entry) {
+      return {
+        updated: false,
+        entry: null,
+        channel: null,
+        isVisibleInActiveTab: false,
+      };
+    }
+    entry.text = '';
+    entry.deleted = true;
+    entry.deletedByHost = Boolean(deletedByHost);
+    entry.reactions = {};
+    delete entry.editedAt;
     return {
       updated: true,
       entry,
@@ -415,6 +467,8 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     addHistoryBatch,
     applyReaction,
     applyReactionDelta,
+    editMessage,
+    deleteMessage,
     getMessageById,
     getMessages,
     matchesMessage,

@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
-import { isValidChatReactionEmoji } from '../shared/chat-reactions.js';
+import { CHAT_EDIT_WINDOW_MS, isValidChatReactionEmoji } from '../shared/chat-reactions.js';
 import { sanitizeInvitePayload } from '../shared/invite.js';
 import {
   clampMeetingTimerDurationMs,
@@ -60,6 +60,10 @@ const CHAT_INTERVAL = 420;
 const CHAT_HISTORY_LIMIT = 30;
 const CHAT_REACT_INTERVAL = 250;
 const CHAT_REACT_BURST = 6;
+const CHAT_EDIT_INTERVAL = 500;
+const CHAT_EDIT_BURST = 4;
+const CHAT_DELETE_INTERVAL = 500;
+const CHAT_DELETE_BURST = 4;
 const RECENT_SCOPED_CHAT_LIMIT = 60;
 const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
@@ -307,6 +311,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
   const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
   const roomIdleTtlMs = options.roomIdleTtlMs ?? ROOM_IDLE_TTL_MS;
+  const chatEditWindowMs = options.chatEditWindowMs ?? CHAT_EDIT_WINDOW_MS;
   const teleportIntervalMs = options.teleportIntervalMs ?? TELEPORT_INTERVAL;
   const respawnIntervalMs =
     options.respawnIntervalMs ?? Math.min(RESPAWN_INTERVAL, teleportIntervalMs);
@@ -699,12 +704,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const viewerId = peer.player.id;
       const blockedIds = peer.blockedIds;
       for (const [messageId, record] of roomChatById) {
-        if (!hasActiveReactor(record.reactions, targetId)) continue;
+        if (record.deleted || !hasActiveReactor(record.reactions, targetId)) continue;
         updates[messageId] = projectReactionMap(record.reactions, { viewerId, blockedIds });
         hasUpdates = true;
       }
       for (const [messageId, record] of scopedChatById) {
-        if (!record.audienceIds?.has(viewerId)) continue;
+        if (record.deleted || !record.audienceIds?.has(viewerId)) continue;
         if (!hasActiveReactor(record.reactions, targetId)) continue;
         updates[messageId] = projectReactionMap(record.reactions, { viewerId, blockedIds });
         hasUpdates = true;
@@ -1323,6 +1328,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           raiseHand: createTokenBucket(RAISE_HAND_BURST, RAISE_HAND_INTERVAL, now),
           typing: createTokenBucket(TYPING_BURST, TYPING_INTERVAL, now),
           chatReact: createTokenBucket(CHAT_REACT_BURST, CHAT_REACT_INTERVAL, now),
+          chatEdit: createTokenBucket(CHAT_EDIT_BURST, CHAT_EDIT_INTERVAL, now),
+          chatDelete: createTokenBucket(CHAT_DELETE_BURST, CHAT_DELETE_INTERVAL, now),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
           passcodeUpdate: createTokenBucket(passcodeUpdateBurst, passcodeUpdateIntervalMs, now),
@@ -2113,8 +2120,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
           peer.chatAt = now;
           clearPeerTyping(socket, peer);
           const messageId = randomUUID();
+          const ts = Date.now();
           rememberScopedChat(messageId, {
             scope: 'dm',
+            id: peer.player.id,
+            ts,
+            deleted: false,
+            deletedByHost: false,
             audienceIds: new Set([peer.player.id, target.peer.player.id]),
             reactions: new Map(),
           });
@@ -2125,7 +2137,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             name: peer.player.name,
             color: peer.player.color,
             text: line,
-            ts: Date.now(),
+            ts,
             dm: true,
             to: target.peer.player.id,
             toName: target.peer.player.name,
@@ -2159,6 +2171,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
           });
           rememberScopedChat(messageId, {
             scope: 'nearby',
+            id: peer.player.id,
+            ts: entry.ts,
+            deleted: false,
+            deletedByHost: false,
             audienceIds,
             reactions: new Map(),
           });
@@ -2167,6 +2183,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
         chatHistory.push(entry);
         roomChatById.set(messageId, {
           scope: 'room',
+          id: peer.player.id,
+          ts: entry.ts,
+          entry,
+          deleted: false,
+          deletedByHost: false,
           reactions: new Map(),
         });
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
@@ -2185,7 +2206,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!isValidChatReactionEmoji(emoji)) return;
 
         const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
-        if (!record) return;
+        if (!record || record.deleted) return;
 
         if (record.scope === 'dm') {
           if (!record.audienceIds.has(peer.player.id)) return;
@@ -2247,6 +2268,139 @@ export function attachRoom(http, publicOrigin, options = {}) {
         for (const [targetSocket, listener] of players) {
           if (targetSocket.readyState !== WebSocket.OPEN) continue;
           if (targetSocket !== socket && listener.blockedIds.has(peer.player.id)) continue;
+          send(targetSocket, payload);
+        }
+      }
+      if (message.type === 'chat_edit') {
+        if (!consumeToken(peer.rateLimits.chatEdit)) return;
+        const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
+        if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
+        const line = text(message.text, 280);
+        if (!line) return;
+
+        const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
+        if (!record || record.deleted || record.id !== peer.player.id) return;
+
+        const nowMs = Date.now();
+        if (nowMs - record.ts > chatEditWindowMs) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'chat_error',
+              code: 'edit_window_expired',
+              messageId,
+              message: 'Messages can only be edited within 15 minutes of sending.',
+            }),
+          );
+          return;
+        }
+
+        record.editedAt = nowMs;
+        if (record.scope === 'room' && record.entry) {
+          record.entry.text = line;
+          record.entry.editedAt = nowMs;
+        }
+
+        const payload = Buffer.from(
+          JSON.stringify({
+            type: 'chat_edit',
+            messageId,
+            id: record.id,
+            text: line,
+            editedAt: nowMs,
+          }),
+          'utf8',
+        );
+        if (record.scope === 'dm') {
+          send(socket, payload);
+          for (const participantId of record.audienceIds) {
+            if (participantId === peer.player.id) continue;
+            if (peer.blockedIds.has(participantId)) continue;
+            const otherTarget = findPeerById(participantId);
+            if (
+              otherTarget &&
+              otherTarget.socket.readyState === WebSocket.OPEN &&
+              isPeerAvailableTo(otherTarget.peer, peer.player.id)
+            ) {
+              send(otherTarget.socket, payload);
+            }
+          }
+          return;
+        }
+        if (record.scope === 'nearby') {
+          for (const [targetSocket, listener] of players) {
+            if (targetSocket.readyState !== WebSocket.OPEN) continue;
+            if (!record.audienceIds.has(listener.player.id)) continue;
+            if (targetSocket !== socket && !isPeerAvailableTo(listener, peer.player.id)) continue;
+            send(targetSocket, payload);
+          }
+          return;
+        }
+        for (const [targetSocket, listener] of players) {
+          if (targetSocket.readyState !== WebSocket.OPEN) continue;
+          if (targetSocket !== socket && listener.blockedIds.has(peer.player.id)) continue;
+          send(targetSocket, payload);
+        }
+      }
+      if (message.type === 'chat_delete') {
+        if (!consumeToken(peer.rateLimits.chatDelete)) return;
+        const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
+        if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
+
+        const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
+        if (!record || record.deleted) return;
+
+        const isAuthor = record.id === peer.player.id;
+        const isRoomHostModerator =
+          !isAuthor && record.scope === 'room' && isCustomRoom && peer.player.id === hostId;
+        if (!isAuthor && !isRoomHostModerator) return;
+
+        record.deleted = true;
+        record.deletedByHost = isRoomHostModerator;
+        record.reactions.clear();
+        if (record.scope === 'room' && record.entry) {
+          record.entry.text = '';
+          record.entry.deleted = true;
+          record.entry.deletedByHost = isRoomHostModerator;
+          delete record.entry.editedAt;
+        }
+
+        const payload = Buffer.from(
+          JSON.stringify({
+            type: 'chat_delete',
+            messageId,
+            id: record.id,
+            deletedByHost: isRoomHostModerator,
+          }),
+          'utf8',
+        );
+        if (record.scope === 'dm') {
+          send(socket, payload);
+          for (const participantId of record.audienceIds) {
+            if (participantId === peer.player.id) continue;
+            if (peer.blockedIds.has(participantId)) continue;
+            const otherTarget = findPeerById(participantId);
+            if (
+              otherTarget &&
+              otherTarget.socket.readyState === WebSocket.OPEN &&
+              isPeerAvailableTo(otherTarget.peer, peer.player.id)
+            ) {
+              send(otherTarget.socket, payload);
+            }
+          }
+          return;
+        }
+        if (record.scope === 'nearby') {
+          for (const [targetSocket, listener] of players) {
+            if (targetSocket.readyState !== WebSocket.OPEN) continue;
+            if (!record.audienceIds.has(listener.player.id)) continue;
+            if (targetSocket !== socket && !isPeerAvailableTo(listener, peer.player.id)) continue;
+            send(targetSocket, payload);
+          }
+          return;
+        }
+        for (const [targetSocket] of players) {
+          if (targetSocket.readyState !== WebSocket.OPEN) continue;
           send(targetSocket, payload);
         }
       }
