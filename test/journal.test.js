@@ -72,7 +72,7 @@ test('loadProgress handles corrupt JSON gracefully', () => {
 
 test('spotCategory maps every district landmark kind to a valid filter category', () => {
   const allowed = new Set(['transit', 'cafes', 'shrines', 'shops']);
-  assert.equal(spots.length, 37);
+  assert.equal(spots.length, 43);
   for (const spot of spots) {
     const cat = spotCategory(spot.kind);
     assert.ok(allowed.has(cat), `Unexpected category ${cat} for spot kind ${spot.kind}`);
@@ -100,7 +100,17 @@ test('districtOf, nearestTransitPlatform, and groupByDistrict work across all sp
   );
   assert.ok(near && typeof near.name === 'string' && near.distance >= 0);
 
+  const plazaOfrenda = spots.find((s) => s.id === 'plaza-ofrenda');
+  assert.ok(plazaOfrenda, 'expected plaza-ofrenda shrine spot');
+  assert.equal(plazaOfrenda.kind, 'shrine');
+  assert.equal(plazaOfrenda.event, 'shrine_lanterns');
+  assert.equal(spotCategory(plazaOfrenda.kind), 'shrines');
+  assert.equal(
+    districtOf(plazaOfrenda.x, plazaOfrenda.north, plazaOfrenda.floor),
+    'Plaza of Memories',
+  );
+
   const grouped = groupByDistrict(spots, (s) => districtOf(s.x, s.north, s.floor));
   const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
-  assert.equal(total, 37);
+  assert.equal(total, 43);
 });

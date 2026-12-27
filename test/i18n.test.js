@@ -56,6 +56,15 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
     assert.ok(!HANGUL.test(en.role), `Hangul leaked in EN role for ${npc.id}: ${en.role}`);
     assert.ok(HANGUL.test(ko.role), `Expected Korean role for ${npc.id}: ${ko.role}`);
 
+    assert.ok(
+      Array.isArray(npc.lines) && npc.lines.length >= 2,
+      `Expected >= 2 base KO lines in shared/district.json for ${npc.id}`,
+    );
+    assert.equal(
+      npc.lines.length,
+      en.lines.length,
+      `Base district.json vs EN line count mismatch for ${npc.id}`,
+    );
     assert.ok(en.lines.length >= 3, `Expected >= 3 EN baseline lines for ${npc.id}`);
     assert.equal(en.lines.length, ko.lines.length, `EN/KO line count mismatch for ${npc.id}`);
     const enSeen = new Set();
@@ -112,7 +121,7 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
 });
 
 test('every street event in shared/district.json has complete EN and clean KO localization', () => {
-  assert.equal(district.events.length, 82);
+  assert.equal(district.events.length, 88);
   for (const ev of district.events) {
     assert.ok(EVENT_EN[ev.id], `Missing EVENT_EN overlay for ${ev.id}`);
     const en = localizeEvent(ev, 'en');
@@ -151,7 +160,7 @@ test('every alebrije in shared/district.json has complete EN and KO name and lor
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 37);
+  assert.equal(district.spots.length, 43);
   for (const spot of district.spots) {
     assert.ok(SPOT_EN[spot.id], `Missing SPOT_EN overlay for ${spot.id}`);
     assert.ok(SPOT_KO[spot.id], `Missing SPOT_KO overlay for ${spot.id}`);

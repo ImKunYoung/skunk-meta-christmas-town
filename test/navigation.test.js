@@ -1939,3 +1939,55 @@ test('grid-accelerated clipCameraSegment skips empty cells and height levels ins
   );
   assert.ok(blockedActual < 1, 'expected segment through building box to clip');
 });
+
+test('Plaza ofrenda shrine and curated indoor spots/events lie on standable surfaces in their target regions', () => {
+  const expectedSpots = [
+    ['plaza-ofrenda', 'Plaza of Memories', 'shrine', 'shrine_lanterns'],
+    ['arrival-checkpoint', 'Arrival Checkpoint', 'rest', 'lanterns'],
+    ['lantern-street-atelier', 'Lantern Street Shop', 'shop', 'confetti_swirl'],
+    ['lantern-street-florist', 'Lantern Street Shop', 'shop', 'petal_whirl'],
+    ['crown-tower-gallery', 'Crown Tower', 'shrine', 'lanterns'],
+    ['west-terrace-casa-altar', 'West Terrace 1 Casa', 'shrine', 'shrine_lanterns'],
+    ['east-terrace-casa-parlor', 'East Terrace 3 Casa', 'rest', 'guitar_serenade'],
+  ];
+  for (const [id, expectedRegion, expectedKind, expectedEvent] of expectedSpots) {
+    const spot = spots.find((s) => s.id === id);
+    assert.ok(spot, `Missing curated spot ${id}`);
+    assert.equal(spot.kind, expectedKind, `Unexpected kind for ${id}`);
+    assert.equal(spot.event, expectedEvent, `Unexpected event for ${id}`);
+    assert.equal(
+      canStand(spot.x, spot.north, spot.floor),
+      true,
+      `Spot ${id} must be standable at (${spot.x}, ${spot.north}, ${spot.floor})`,
+    );
+    assert.equal(
+      regionAt(spot.x, spot.north, spot.floor)?.[0],
+      expectedRegion,
+      `Spot ${id} must lie inside ${expectedRegion}`,
+    );
+  }
+
+  const expectedEvents = [
+    ['evt-arrival-checkpoint', 'Arrival Checkpoint'],
+    ['evt-lantern-shop-west', 'Lantern Street Shop'],
+    ['evt-lantern-shop-east', 'Lantern Street Shop'],
+    ['evt-crown-tower-east', 'Crown Tower'],
+    ['evt-west-casa-hearth', 'West Terrace 3 Casa'],
+    ['evt-east-casa-balcony', 'East Terrace 1 Casa'],
+    ['evt-lantern-quarter-casa', 'Lantern Quarter Casa'],
+  ];
+  for (const [id, expectedRegion] of expectedEvents) {
+    const ev = district.events.find((e) => e.id === id);
+    assert.ok(ev, `Missing curated indoor event ${id}`);
+    assert.equal(
+      canStand(ev.x, ev.north, ev.floor),
+      true,
+      `Event ${id} must be standable at (${ev.x}, ${ev.north}, ${ev.floor})`,
+    );
+    assert.equal(
+      regionAt(ev.x, ev.north, ev.floor)?.[0],
+      expectedRegion,
+      `Event ${id} must lie inside ${expectedRegion}`,
+    );
+  }
+});

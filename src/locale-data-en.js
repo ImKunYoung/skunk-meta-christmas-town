@@ -1466,6 +1466,30 @@ export const EVENT_EN = {
     title: 'East Hills Summit Overlook',
     detail: 'Starlight finale fireworks burst above the highest East Hills terrace!',
   },
+  'evt-lantern-shop-west': {
+    title: 'Paper Lantern Workshop',
+    detail: 'Rows of handmade paper lanterns sway with warm marigold light as you step inside!',
+  },
+  'evt-lantern-shop-east': {
+    title: 'Fiesta Mask & Ribbon Shop',
+    detail: 'Colorful carnival masks and ribbons flutter in a swirl of festive confetti!',
+  },
+  'evt-crown-tower-east': {
+    title: 'Crown Tower Chime Chamber',
+    detail: 'Silvery chimes and shimmering stardust echo beneath the eastern Crown Tower vault!',
+  },
+  'evt-west-casa-hearth': {
+    title: 'West Terrace Marigold Hearth',
+    detail: 'A hillside breeze carries glowing marigold petals through this cozy western casa!',
+  },
+  'evt-east-casa-balcony': {
+    title: 'East Terrace Candle Parlor',
+    detail: 'Tabletop remembrance candles greet visitors with a warm burst of golden sparks!',
+  },
+  'evt-lantern-quarter-casa': {
+    title: 'Lantern Quarter Weaver’s Room',
+    detail: 'Warm lantern light drifts across woven papel picado banners inside this artisan home!',
+  },
 };
 
 // Korean event title overrides for the 4 events that had English-only titles in district.json
@@ -1655,6 +1679,36 @@ export const SPOT_EN = {
     name: 'East Hills Summit Terrace',
     subtitle: 'High East Skyline Shrine · 6th-Tier Panorama',
     action: 'Celebrate at the East Hills Summit',
+  },
+  'plaza-ofrenda': {
+    name: 'Plaza of Memories Ofrenda',
+    subtitle: 'Central Remembrance Altar · Marigold Candle Shrine',
+    action: 'Light a Remembrance Candle',
+  },
+  'lantern-street-atelier': {
+    name: 'Papel Picado Atelier',
+    subtitle: 'Lantern Street Craft Shop · Cut-Paper Banners & Lanterns',
+    action: 'Craft a Papel Picado Banner',
+  },
+  'lantern-street-florist': {
+    name: 'Florería Cempasúchil',
+    subtitle: 'Lantern Street Florist · Fresh Marigold Petals',
+    action: 'Gather Fresh Marigold Petals',
+  },
+  'crown-tower-gallery': {
+    name: 'Crown Tower Lantern Gallery',
+    subtitle: 'West Crown Tower Interior · Elevated Beacon Shrine',
+    action: 'Light the Crown Tower Beacon',
+  },
+  'west-terrace-casa-altar': {
+    name: 'West Terrace Family Ofrenda',
+    subtitle: 'Hillside Casa Interior · Intimate Remembrance Altar',
+    action: 'Light a Family Remembrance Candle',
+  },
+  'east-terrace-casa-parlor': {
+    name: 'East Terrace Guitar Parlor',
+    subtitle: 'Hillside Casa Music Room · Acoustic Serenade Corner',
+    action: 'Strum the Parlor Guitar',
   },
 };
 

@@ -354,6 +354,27 @@ test('talk selects contextual lines in EN and KO and falls back to baseline rota
         sys.talk(a1, a1.x + 1, a1.north + 1, { repeat: true }).text,
         koLoc1.context.repeat,
       );
+
+      // Every NPC across the district cycles through distinct baseline lines in both EN and KO
+      const cycleSys = createNpcSystem(new THREE.Scene(), namesContainer, {
+        isIndexed: () => false,
+      });
+      for (const locale of ['en', 'ko']) {
+        setLocale(locale);
+        for (const agent of cycleSys.getAgents()) {
+          const loc = localizeNpc(agent.def, locale);
+          assert.ok(loc.lines.length >= 2, `expected >= 2 ${locale} lines for ${agent.def.id}`);
+          const seen = new Set();
+          for (let i = 0; i < loc.lines.length; i++) {
+            seen.add(cycleSys.talk(agent, agent.x + 1, agent.north + 1).text);
+          }
+          assert.equal(
+            seen.size,
+            loc.lines.length,
+            `expected ${agent.def.id} to cycle ${loc.lines.length} distinct ${locale} lines`,
+          );
+        }
+      }
     });
   } finally {
     setLocale(prevLocale);
