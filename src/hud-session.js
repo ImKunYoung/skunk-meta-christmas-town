@@ -27,6 +27,7 @@ import {
   WALK_SPEED,
   walks,
 } from '../shared/navigation.js';
+import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CUSTOM_STATUS_PRESETS,
   formatCustomStatus,
@@ -11652,7 +11653,15 @@ export function createHudSession(bridge) {
     }
     if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
       const { x, north, angle } = self;
-      socket.send(JSON.stringify({ type: 'move', x, north, angle, sitting }));
+      socket.send(
+        JSON.stringify({
+          type: 'move',
+          x: quantizeMoveCoord(x),
+          north: quantizeMoveCoord(north),
+          angle: quantizeMoveCoord(angle),
+          sitting,
+        }),
+      );
       dirty = false;
       lastMove = time;
       if (positionDirty) {

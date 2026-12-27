@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
 import { canStand, floorAt, moveFloor, spawns, spots } from '../shared/navigation.js';
+import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   getTransitVehicle,
@@ -664,9 +665,9 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
     rider.send({ type: 'transit', mode: 'ride', x: cx, north: cn, floor: cabinFloor, angle: 0.25 });
     const moved = await observer.takeMove(rider.welcome.self.id);
     assert.equal(moved.id, rider.welcome.self.id);
-    assert.ok(Math.abs(moved.x - cx) < 1e-6);
-    assert.ok(Math.abs(moved.north - cn) < 1e-6);
-    assert.ok(Math.abs(moved.floor - cabinFloor) < 1e-6);
+    assert.equal(moved.x, quantizeMoveCoord(cx));
+    assert.equal(moved.north, quantizeMoveCoord(cn));
+    assert.equal(moved.floor, quantizeMoveCoord(cabinFloor));
   }
 
   // Disembark cleanly at the start station.
@@ -777,9 +778,9 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
     });
     const moved = await observer.takeMove(rider.welcome.self.id);
     assert.equal(moved.id, rider.welcome.self.id);
-    assert.ok(Math.abs(moved.x - rx) < 1e-6);
-    assert.ok(Math.abs(moved.north - rn) < 1e-6);
-    assert.ok(Math.abs(moved.floor - cabinFloor) < 1e-6);
+    assert.equal(moved.x, quantizeMoveCoord(rx));
+    assert.equal(moved.north, quantizeMoveCoord(rn));
+    assert.equal(moved.floor, quantizeMoveCoord(cabinFloor));
     lastX = rx;
     lastN = rn;
     lastF = cabinFloor;
@@ -818,9 +819,9 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
   const rideBurstBatch = await observer.take('moves');
   const [expectedX, expectedN, expectedF] = cable.sampler.getPointAt(0.005 + 3 * 0.0002);
   assert.equal(rideBurstBatch.moves.length, 1);
-  assert.ok(Math.abs(rideBurstBatch.moves[0].x - expectedX) < 1e-6);
-  assert.ok(Math.abs(rideBurstBatch.moves[0].north - expectedN) < 1e-6);
-  assert.ok(Math.abs(rideBurstBatch.moves[0].floor - (expectedF + CABLE_CABIN_OFFSET_Y)) < 1e-6);
+  assert.equal(rideBurstBatch.moves[0].x, quantizeMoveCoord(expectedX));
+  assert.equal(rideBurstBatch.moves[0].north, quantizeMoveCoord(expectedN));
+  assert.equal(rideBurstBatch.moves[0].floor, quantizeMoveCoord(expectedF + CABLE_CABIN_OFFSET_Y));
 });
 
 test('a backpressured victim stays connected during a sender burst', async (t) => {
@@ -1536,8 +1537,8 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
   const rideFloodBatch = await observer.take('moves');
   const [expectedRideX, expectedRideN] = cable.sampler.getPointAt(0.001 + 3 * 0.0002);
   assert.equal(rideFloodBatch.moves.length, 1);
-  assert.ok(Math.abs(rideFloodBatch.moves[0].x - expectedRideX) < 1e-6);
-  assert.ok(Math.abs(rideFloodBatch.moves[0].north - expectedRideN) < 1e-6);
+  assert.equal(rideFloodBatch.moves[0].x, quantizeMoveCoord(expectedRideX));
+  assert.equal(rideFloodBatch.moves[0].north, quantizeMoveCoord(expectedRideN));
 
   // 3. Speed-credit-violating teleport ride frames reject before isPositionOnVehicleRoute and cap corrections to MOVE_BURST (3).
   routeChecks = 0;
@@ -1621,9 +1622,9 @@ test('landmark teleport validates spotId, resolves standable offsets, ignores cl
 
   const moved = await b.take('move');
   assert.equal(moved.id, a.welcome.self.id);
-  assert.equal(moved.x, arrival.x);
-  assert.equal(moved.north, arrival.north);
-  assert.equal(moved.floor, arrival.floor);
+  assert.equal(moved.x, quantizeMoveCoord(arrival.x));
+  assert.equal(moved.north, quantizeMoveCoord(arrival.north));
+  assert.equal(moved.floor, quantizeMoveCoord(arrival.floor));
 
   // Rapid second teleport within cooldown is rejected and leaves coordinates unchanged
   a.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
@@ -1769,7 +1770,7 @@ test('teleporting while riding transit clears riding state cleanly and teleporti
   const riderArrival = await rider.take('teleport');
   assert.equal(canStand(riderArrival.x, riderArrival.north, riderArrival.floor), true);
   const teleportMove = await friend.take('move');
-  assert.equal(teleportMove.x, riderArrival.x);
+  assert.equal(teleportMove.x, quantizeMoveCoord(riderArrival.x));
 
   // Wait a beat and send a small valid walk step; confirm friend receives move and rider gets no position snap-back
   await delay(60);
@@ -1780,7 +1781,7 @@ test('teleporting while riding transit clears riding state cleanly and teleporti
     rider.send({ type: 'move', x: stepX, north: stepN, angle: 0.5 });
     const walked = await friend.takeMove(rider.welcome.self.id);
     assert.equal(walked.id, rider.welcome.self.id);
-    assert.equal(walked.x, stepX);
+    assert.equal(walked.x, quantizeMoveCoord(stepX));
     assert.equal(
       rider.inbox.filter((m) => m.type === 'position').length,
       0,
@@ -5104,4 +5105,161 @@ test('block_peer throttles rapid bursts of valid UUIDs and allows unblocking off
   assert.equal(resumed.welcome.resumed, true);
   assert.deepEqual(resumed.welcome.blockedIds, targetIds.slice(1, 4));
   resumed.wire.terminate();
+});
+
+test('move broadcasts quantize coordinates to 3 decimals, normalize -0, and preserve full-precision server state', async (t) => {
+  assert.equal(quantizeMoveCoord(1.23456), 1.235);
+  assert.equal(quantizeMoveCoord(-1.23456), -1.235);
+  assert.equal(quantizeMoveCoord(0.1234), 0.123);
+  assert.ok(Object.is(quantizeMoveCoord(-0), 0));
+  assert.ok(Object.is(quantizeMoveCoord(-0.0001), 0));
+  assert.ok(Object.is(quantizeMoveCoord(-0.0004), 0));
+
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 10 });
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  const rawMoveFrames = [];
+  b.wire.on('message', (data, binary) => {
+    if (binary) return;
+    const text = data.toString('utf8');
+    if (text.includes('"type":"moves"') || text.includes('"type":"move"')) {
+      rawMoveFrames.push(text);
+    }
+  });
+
+  const aSelf = a.welcome.self;
+  const fullX = aSelf.x + 0.123456789123456;
+  const fullNorth = aSelf.north + 0.234567891234567;
+  const tinyNegativeAngle = -0.000123456789123;
+
+  a.send({ type: 'move', x: fullX, north: fullNorth, angle: tinyNegativeAngle, sitting: false });
+  const moved = await b.takeMove(aSelf.id);
+  assert.equal(moved.x, quantizeMoveCoord(fullX));
+  assert.equal(moved.north, quantizeMoveCoord(fullNorth));
+  assert.equal(moved.floor, quantizeMoveCoord(aSelf.floor));
+  assert.ok(Object.is(moved.angle, 0), 'tiny negative angle must normalize to +0');
+  assert.ok(rawMoveFrames.length >= 1);
+  assert.ok(!rawMoveFrames.at(-1).includes('-0'), 'wire JSON must not emit -0');
+
+  // An invalid move triggers a position correction using the server's full-precision state.
+  a.send({ type: 'move', x: 0, north: 81, angle: 0 });
+  const corrected = await a.take('position');
+  assert.equal(corrected.x, fullX, 'server retains full-precision x for collision state');
+  assert.equal(
+    corrected.north,
+    fullNorth,
+    'server retains full-precision north for collision state',
+  );
+  assert.equal(corrected.floor, aSelf.floor);
+
+  // Teleport single-move broadcast also quantizes coordinates to 3 decimals.
+  const targetSpot = spots.find((spot) => spot.id);
+  assert.ok(targetSpot, 'expected at least one teleport spot');
+  a.send({ type: 'teleport', targetType: 'spot', spotId: targetSpot.id });
+  const teleportReply = await a.take('teleport');
+  const teleportMove = await b.take('move');
+  assert.equal(teleportMove.id, aSelf.id);
+  assert.equal(teleportMove.x, quantizeMoveCoord(teleportReply.x));
+  assert.equal(teleportMove.north, quantizeMoveCoord(teleportReply.north));
+  assert.equal(teleportMove.floor, quantizeMoveCoord(teleportReply.floor));
+  assert.equal(teleportMove.angle, quantizeMoveCoord(teleportReply.angle));
+});
+
+test('multiple moves in one MOVE_INTERVAL window reuse peer moveSnapshot and shrink payload bytes', async (t) => {
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 80 });
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  const aSelf = a.welcome.self;
+  const queuedSnapshots = [];
+  const origMapSet = Map.prototype.set;
+  t.mock.method(Map.prototype, 'set', function (key, value) {
+    if (
+      value &&
+      typeof value === 'object' &&
+      value.id === aSelf.id &&
+      Object.hasOwn(value, 'sitting')
+    ) {
+      queuedSnapshots.push(value);
+    }
+    return origMapSet.call(this, key, value);
+  });
+
+  const rawMovesBytes = [];
+  b.wire.on('message', (data, binary) => {
+    if (binary) return;
+    const text = data.toString('utf8');
+    if (text.includes('"type":"moves"')) {
+      rawMovesBytes.push(Buffer.byteLength(text, 'utf8'));
+    }
+  });
+
+  const move1 = {
+    x: aSelf.x + 0.11111111111111,
+    north: aSelf.north + 0.12345678912345,
+    angle: 0.98765432198765,
+  };
+  const move2 = {
+    x: aSelf.x + 0.22222222222222,
+    north: aSelf.north + 0.23456789123456,
+    angle: 1.23456789123456,
+  };
+
+  // Send two moves within the same MOVE_INTERVAL flush window.
+  a.send({ type: 'move', ...move1, sitting: false });
+  a.send({ type: 'move', ...move2, sitting: false });
+
+  const firstFlushed = await b.takeMove(aSelf.id);
+  assert.equal(queuedSnapshots.length, 2, 'both moves in the window should queue a snapshot');
+  assert.strictEqual(
+    queuedSnapshots[0],
+    queuedSnapshots[1],
+    'moves within one MOVE_INTERVAL window must reuse the same snapshot object',
+  );
+  assert.equal(firstFlushed.x, quantizeMoveCoord(move2.x));
+  assert.equal(firstFlushed.north, quantizeMoveCoord(move2.north));
+  assert.equal(firstFlushed.angle, quantizeMoveCoord(move2.angle));
+
+  const unroundedBytes = Buffer.byteLength(
+    JSON.stringify({
+      type: 'moves',
+      moves: [
+        {
+          id: aSelf.id,
+          x: move2.x,
+          north: move2.north,
+          floor: aSelf.floor,
+          angle: move2.angle,
+          sitting: false,
+        },
+      ],
+    }),
+    'utf8',
+  );
+  const quantizedBytes = rawMovesBytes[0];
+  assert.ok(
+    quantizedBytes < unroundedBytes,
+    `expected quantized moves payload (${quantizedBytes} B) to be smaller than unrounded (${unroundedBytes} B)`,
+  );
+
+  // A move in the next flush window reuses the exact same peer snapshot object.
+  const move3 = {
+    x: aSelf.x + 0.3333333333333333,
+    north: aSelf.north + 0.3456789123456789,
+    angle: -1.543210987654321,
+  };
+  a.send({ type: 'move', ...move3, sitting: false });
+  const secondFlushed = await b.takeMove(aSelf.id);
+  assert.equal(queuedSnapshots.length, 3);
+  assert.strictEqual(
+    queuedSnapshots[2],
+    queuedSnapshots[0],
+    'subsequent flush windows must keep reusing the same peer snapshot object',
+  );
+  assert.equal(secondFlushed.x, quantizeMoveCoord(move3.x));
+  assert.equal(secondFlushed.north, quantizeMoveCoord(move3.north));
+  assert.equal(secondFlushed.angle, quantizeMoveCoord(move3.angle));
 });
