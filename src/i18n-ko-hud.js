@@ -489,6 +489,7 @@ export const MESSAGES_KO_HUD = {
   'meeting.slideAnnounce': '슬라이드 {current} / {total}: {title}. {details}',
   'meeting.slideSyncedAnnounce':
     '{presenter}님이 슬라이드 {current} / {total}(으)로 전환했습니다: {title}. {details}',
+  'meeting.offlineDetail': '회의 도구를 동기화하려면 방에 다시 연결해 주세요.',
   'meeting.timerLabel': '타이머',
   'meeting.timerRegionAria': '공유 회의 타이머',
   'meeting.timerIdle': '대기',

@@ -21,10 +21,12 @@ import { spots } from '../shared/navigation.js';
 import {
   applyMeetingPollPacket,
   applyMeetingTimerPacket,
+  createPrivateMeetingRuntime,
   createPrivateZoneHudController,
   MEETING_POLL_ANNOUNCE_KEY,
   MEETING_TIMER_ANNOUNCE_KEY,
 } from '../src/hud-meeting-runtime.js';
+import { dispatchMeetingActionPacket } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 
 async function startServer(testCtx, options = {}) {
@@ -1423,4 +1425,525 @@ test('createPrivateZoneHudController locks timer and poll management for non-pre
   assert.equal(timerStartEl.disabled, false);
   assert.equal(timerResetEl.disabled, false);
   assert.equal(pollFormEl.hidden, false);
+});
+
+function createRuntimeTestDom() {
+  const byId = new Map();
+  const doc = {
+    createElement(tag) {
+      const node = createFakeElement(tag);
+      node.ownerDocument = doc;
+      return node;
+    },
+  };
+  const register = (id, tag = 'div') => {
+    const el = createFakeElement(tag);
+    el.id = id;
+    el.ownerDocument = doc;
+    const listeners = new Map();
+    el.addEventListener = (type, fn) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    };
+    el.dispatchEvent = (event) => {
+      const list = listeners.get(event.type) ?? [];
+      for (const fn of list) fn(event);
+    };
+    el.click = () => {
+      if (el.disabled) return;
+      el.dispatchEvent({ type: 'click', preventDefault() {} });
+    };
+    el.focus = () => {};
+    el.querySelector = () => null;
+    el.querySelectorAll = () => [];
+    byId.set(id, el);
+    return el;
+  };
+
+  const ids = [
+    'meeting-slide-reader',
+    'meeting-slide-toggle',
+    'meeting-slide-body',
+    'meeting-slide-counter',
+    'meeting-slide-summary-title',
+    'meeting-slide-title',
+    'meeting-slide-subtitle',
+    'meeting-slide-bullets',
+    'meeting-slide-footer',
+    'meeting-slide-prev',
+    'meeting-slide-next',
+    'meeting-slide-presenter-badge',
+    'meeting-slide-lock-toggle',
+    'meeting-timer-toggle',
+    'meeting-timer-body',
+    'meeting-timer-display',
+    'meeting-timer-status',
+    'meeting-timer-start',
+    'meeting-timer-pause',
+    'meeting-timer-reset',
+    'meeting-timer-custom-min',
+    'meeting-timer-custom-sec',
+    'meeting-poll-toggle',
+    'meeting-poll-body',
+    'meeting-poll-summary',
+    'meeting-poll-active',
+    'meeting-poll-question',
+    'meeting-poll-status-badge',
+    'meeting-poll-meta',
+    'meeting-poll-options',
+    'meeting-poll-close',
+    'meeting-poll-clear',
+    'meeting-poll-new',
+    'meeting-poll-form',
+    'meeting-poll-question-input',
+    'meeting-poll-add-option',
+    'meeting-poll-cancel',
+    'meeting-poll-error',
+    'meeting-notes-toggle',
+    'meeting-notes-body',
+    'meeting-notes-summary',
+    'meeting-notes-meta',
+    'meeting-notes-save-state',
+    'meeting-notes-lock-notice',
+    'meeting-notes-title-input',
+    'meeting-notes-body-input',
+    'meeting-notes-save',
+    'meeting-notes-copy',
+    'meeting-notes-clear',
+  ];
+  for (const id of ids) register(id);
+
+  const optionInputs = [0, 1, 2, 3].map((idx) => {
+    const row = register(`meeting-poll-option-row-${idx}`, 'div');
+    const input = register(`meeting-poll-option-${idx}`, 'input');
+    const removeBtn = register(`meeting-poll-remove-${idx}`, 'button');
+    row.hidden = idx >= 2;
+    row.querySelector = (selector) => {
+      if (selector === 'input') return input;
+      if (selector === 'button[data-remove-option]') return removeBtn;
+      return null;
+    };
+    return { row, input, removeBtn };
+  });
+
+  const pollFormEl = byId.get('meeting-poll-form');
+  pollFormEl.querySelectorAll = (selector) =>
+    selector === '.meeting-poll-option-row' ? optionInputs.map((o) => o.row) : [];
+  byId.get('meeting-poll-error').hidden = true;
+
+  return {
+    byId,
+    optionInputs,
+    getElementById: (id) => byId.get(id) ?? null,
+  };
+}
+
+test('dispatchMeetingActionPacket returns send status, surfaces localized offline notices, and stays quiet when presenter-locked', () => {
+  setLocale('en');
+  const sentPackets = [];
+  const toasts = [];
+  const announcements = [];
+  const openSocket = {
+    readyState: 1,
+    send: (raw) => sentPackets.push(JSON.parse(raw)),
+  };
+  const closedSocket = {
+    readyState: 3,
+    send: () => {
+      throw new Error('Should not send when disconnected');
+    },
+  };
+
+  // Connected socket sends packet and returns true with no offline notice.
+  assert.equal(
+    dispatchMeetingActionPacket({
+      type: 'meeting_poll',
+      spotId: 'meeting-consejo',
+      payload: { action: 'create', question: 'Next?', options: ['A', 'B'] },
+      socket: openSocket,
+      openReadyState: 1,
+      offlineTitleKey: 'meeting.pollLabel',
+      offlineDedupeKey: MEETING_POLL_ANNOUNCE_KEY,
+      showToast: (...args) => toasts.push(args),
+      announcer: { announcePolite: (...args) => announcements.push(args) },
+      t,
+    }),
+    true,
+  );
+  assert.equal(sentPackets.length, 1);
+  assert.equal(sentPackets[0].type, 'meeting_poll');
+  assert.equal(toasts.length, 0);
+  assert.equal(announcements.length, 0);
+
+  // Disconnected socket returns false and shows localized offline toast + polite announcement.
+  assert.equal(
+    dispatchMeetingActionPacket({
+      type: 'meeting_timer',
+      spotId: 'meeting-consejo',
+      payload: { action: 'start', durationMs: 60_000 },
+      socket: closedSocket,
+      openReadyState: 1,
+      offlineTitleKey: 'meeting.timerLabel',
+      offlineDedupeKey: MEETING_TIMER_ANNOUNCE_KEY,
+      showToast: (...args) => toasts.push(args),
+      announcer: { announcePolite: (...args) => announcements.push(args) },
+      t,
+    }),
+    false,
+  );
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0][0], t('meeting.timerLabel'));
+  assert.equal(toasts[0][1], t('meeting.offlineDetail'));
+  assert.deepEqual(toasts[0][2], { announce: false });
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0][0], t('meeting.offlineDetail'));
+  assert.equal(announcements[0][1].dedupeKey, MEETING_TIMER_ANNOUNCE_KEY);
+
+  // Korean locale uses localized Korean offline notice.
+  setLocale('ko');
+  assert.equal(
+    dispatchMeetingActionPacket({
+      type: 'meeting_poll',
+      spotId: 'meeting-consejo',
+      payload: { action: 'clear' },
+      socket: null,
+      openReadyState: 1,
+      offlineTitleKey: 'meeting.pollLabel',
+      offlineDedupeKey: MEETING_POLL_ANNOUNCE_KEY,
+      showToast: (...args) => toasts.push(args),
+      announcer: { announcePolite: (...args) => announcements.push(args) },
+      t,
+    }),
+    false,
+  );
+  assert.match(toasts[1][1], /[가-힣]/);
+  assert.equal(toasts[1][1], t('meeting.offlineDetail'));
+
+  // Presenter lock returns false without showing an offline notice.
+  const lockedToastCount = toasts.length;
+  assert.equal(
+    dispatchMeetingActionPacket({
+      type: 'meeting_poll',
+      spotId: 'meeting-consejo',
+      payload: { action: 'clear' },
+      allowWhenLocked: false,
+      isLockedByOther: true,
+      socket: closedSocket,
+      openReadyState: 1,
+      offlineTitleKey: 'meeting.pollLabel',
+      showToast: (...args) => toasts.push(args),
+      announcer: { announcePolite: (...args) => announcements.push(args) },
+      t,
+    }),
+    false,
+  );
+  assert.equal(toasts.length, lockedToastCount);
+  setLocale('en');
+});
+
+test('createPrivateMeetingRuntime preserves poll drafts on offline submit and clear without duplicate announcements', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { byId, optionInputs, getElementById } = createRuntimeTestDom();
+  const sentPackets = [];
+  const toasts = [];
+  const politeAnnouncements = [];
+  const assertiveAnnouncements = [];
+  let socketReadyState = 3; // CLOSED
+  const fakeSocket = {
+    get readyState() {
+      return socketReadyState;
+    },
+    send: (raw) => sentPackets.push(JSON.parse(raw)),
+  };
+
+  const announcer = {
+    announcePolite: (text, opts) => politeAnnouncements.push({ text, opts }),
+    announceAssertive: (text, opts) => assertiveAnnouncements.push({ text, opts }),
+    resetKey: () => {},
+  };
+  const showToast = (title, detail, opts) => toasts.push({ title, detail, opts });
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Elena',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    triggerMeetingPollAction: (spotId, payload) =>
+      dispatchMeetingActionPacket({
+        type: 'meeting_poll',
+        spotId,
+        payload,
+        allowWhenLocked: payload?.action === 'vote',
+        socket: fakeSocket,
+        openReadyState: 1,
+        offlineTitleKey: 'meeting.pollLabel',
+        offlineDedupeKey: MEETING_POLL_ANNOUNCE_KEY,
+        showToast,
+        announcer,
+        t,
+      }),
+    showToast,
+    announcer,
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // Fill out a valid poll draft and submit while offline.
+  byId.get('meeting-poll-question-input').value = 'Which plaza next?';
+  optionInputs[0].input.value = 'Zocalo';
+  optionInputs[1].input.value = 'Mirador';
+  byId.get('meeting-poll-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+
+  // Draft inputs remain intact, inline error shows offline detail, and only one announcement fires.
+  assert.equal(sentPackets.length, 0);
+  assert.equal(byId.get('meeting-poll-question-input').value, 'Which plaza next?');
+  assert.equal(optionInputs[0].input.value, 'Zocalo');
+  assert.equal(optionInputs[1].input.value, 'Mirador');
+  assert.equal(byId.get('meeting-poll-error').hidden, false);
+  assert.equal(byId.get('meeting-poll-error').textContent, t('meeting.offlineDetail'));
+  assert.equal(toasts.length, 1);
+  assert.equal(politeAnnouncements.length, 1);
+  assert.equal(assertiveAnnouncements.length, 0);
+
+  // Clicking Clear while offline also preserves the draft.
+  byId.get('meeting-poll-clear').click();
+  assert.equal(byId.get('meeting-poll-question-input').value, 'Which plaza next?');
+  assert.equal(optionInputs[0].input.value, 'Zocalo');
+
+  // Reconnecting and submitting sends the packet and clears the form + error.
+  socketReadyState = 1; // OPEN
+  byId.get('meeting-poll-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(sentPackets.length, 1);
+  assert.equal(sentPackets[0].action, 'create');
+  assert.equal(byId.get('meeting-poll-question-input').value, '');
+  assert.equal(optionInputs[0].input.value, '');
+  assert.equal(optionInputs[1].input.value, '');
+  assert.equal(byId.get('meeting-poll-error').hidden, true);
+
+  // Clicking Clear while online sends the packet and clears the form.
+  byId.get('meeting-poll-question-input').value = 'Temp draft';
+  byId.get('meeting-poll-clear').click();
+  assert.equal(sentPackets.length, 2);
+  assert.equal(sentPackets[1].action, 'clear');
+  assert.equal(byId.get('meeting-poll-question-input').value, '');
+});
+
+test('createPrivateMeetingRuntime switches Resume to Start on custom timer input without overwriting mid-keystroke and clamps on change', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { byId, getElementById } = createRuntimeTestDom();
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Elena',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-timer-toggle').click();
+  runtime.applyPacket({
+    type: 'meeting_timer',
+    action: 'pause',
+    spotId: consejo.id,
+    actorId: 'self-1',
+    actorName: 'Elena',
+    serverNow: 10_000,
+    timer: {
+      status: 'paused',
+      durationMs: 300_000,
+      remainingMs: 120_000,
+      endsAt: null,
+      updatedById: 'self-1',
+      updatedByName: 'Elena',
+    },
+  });
+
+  const minInput = byId.get('meeting-timer-custom-min');
+  const secInput = byId.get('meeting-timer-custom-sec');
+  const startBtn = byId.get('meeting-timer-start');
+  assert.equal(startBtn.textContent, 'Resume');
+
+  // Clearing a field during `input` switches Resume -> Start without overwriting the empty field.
+  minInput.value = '';
+  secInput.value = '';
+  minInput.dispatchEvent({ type: 'input' });
+  assert.equal(startBtn.textContent, 'Start');
+  assert.equal(minInput.value, '');
+  assert.equal(secInput.value, '');
+
+  // Committing 0m 0s on `change` snaps inputs to the minimum clamped duration (0m 10s).
+  minInput.value = '0';
+  secInput.value = '0';
+  secInput.dispatchEvent({ type: 'change' });
+  assert.equal(minInput.value, '0');
+  assert.equal(secInput.value, '10');
+
+  // Typing 60m 30s preserves raw text on `input`, then snaps to 60m 0s on `change`.
+  minInput.value = '60';
+  secInput.value = '30';
+  secInput.dispatchEvent({ type: 'input' });
+  assert.equal(minInput.value, '60');
+  assert.equal(secInput.value, '30');
+
+  secInput.dispatchEvent({ type: 'change' });
+  assert.equal(minInput.value, '60');
+  assert.equal(secInput.value, '0');
+});
+
+test('createPrivateMeetingRuntime delivers Quiet Mode timer completion alerts for self-started timers while suppressing peer-started and blocked-peer timers', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { byId, getElementById } = createRuntimeTestDom();
+  let now = 1_000;
+  let tickCallback = null;
+  let quietMode = true;
+  const blockedPeers = new Set();
+  let bellCalls = 0;
+  const toasts = [];
+  const announcements = [];
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Elena',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    getQuietMode: () => quietMode,
+    getBlockedPeers: () => blockedPeers,
+    playBell: () => {
+      bellCalls += 1;
+    },
+    showToast: (title, detail, opts) => toasts.push({ title, detail, opts }),
+    announcer: {
+      announcePolite: (text, opts) => announcements.push({ text, opts }),
+      resetKey: () => {},
+    },
+    nowFn: () => now,
+    setIntervalFn: (fn) => {
+      tickCallback = fn;
+      return 1;
+    },
+    clearIntervalFn: () => {
+      tickCallback = null;
+    },
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // Self-started timer completes in Quiet Mode -> bell, toast, and announcement fire.
+  runtime.applyPacket(
+    {
+      type: 'meeting_timer',
+      action: 'start',
+      spotId: consejo.id,
+      actorId: 'self-1',
+      actorName: 'Elena',
+      serverNow: 1_000,
+      timer: {
+        status: 'running',
+        durationMs: 10_000,
+        remainingMs: 2_000,
+        endsAt: 3_000,
+        updatedById: 'self-1',
+        updatedByName: 'Elena',
+      },
+    },
+    { allowFeedback: false },
+  );
+  assert.ok(tickCallback);
+  now = 3_000;
+  tickCallback();
+  assert.equal(bellCalls, 1);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].detail, t('meeting.timerFinishedToast'));
+  assert.equal(announcements.length, 1);
+
+  // Peer-started timer completes in Quiet Mode -> silent.
+  now = 10_000;
+  runtime.applyPacket(
+    {
+      type: 'meeting_timer',
+      action: 'start',
+      spotId: consejo.id,
+      actorId: 'peer-2',
+      actorName: 'Mateo',
+      serverNow: 10_000,
+      timer: {
+        status: 'running',
+        durationMs: 10_000,
+        remainingMs: 2_000,
+        endsAt: 12_000,
+        updatedById: 'peer-2',
+        updatedByName: 'Mateo',
+      },
+    },
+    { allowFeedback: false },
+  );
+  assert.ok(tickCallback);
+  now = 12_000;
+  tickCallback();
+  assert.equal(bellCalls, 1);
+  assert.equal(toasts.length, 1);
+  assert.equal(announcements.length, 1);
+
+  // Blocked peer timer completes with Quiet Mode off -> still silent.
+  quietMode = false;
+  blockedPeers.add('peer-3');
+  now = 20_000;
+  runtime.applyPacket(
+    {
+      type: 'meeting_timer',
+      action: 'start',
+      spotId: consejo.id,
+      actorId: 'peer-3',
+      actorName: 'Diego',
+      serverNow: 20_000,
+      timer: {
+        status: 'running',
+        durationMs: 10_000,
+        remainingMs: 2_000,
+        endsAt: 22_000,
+        updatedById: 'peer-3',
+        updatedByName: 'Diego',
+      },
+    },
+    { allowFeedback: false },
+  );
+  assert.ok(tickCallback);
+  now = 22_000;
+  tickCallback();
+  assert.equal(bellCalls, 1);
+  assert.equal(toasts.length, 1);
+  assert.equal(announcements.length, 1);
 });

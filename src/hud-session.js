@@ -318,6 +318,37 @@ export function createVoiceZoneShellController({
   };
 }
 
+export function dispatchMeetingActionPacket({
+  type,
+  spotId,
+  payload,
+  allowWhenLocked = false,
+  isLockedByOther = false,
+  socket = null,
+  openReadyState = typeof WebSocket !== 'undefined' ? WebSocket.OPEN : 1,
+  offlineTitleKey = null,
+  offlineDedupeKey = null,
+  showToast = null,
+  announcer = null,
+  t: translate = t,
+} = {}) {
+  if (!spotId || !payload?.action) return false;
+  if (!allowWhenLocked && isLockedByOther) return false;
+  if (socket?.readyState === openReadyState) {
+    socket.send(JSON.stringify({ type, spotId, ...payload }));
+    return true;
+  }
+  if (offlineTitleKey) {
+    const detail = translate('meeting.offlineDetail');
+    showToast?.(translate(offlineTitleKey), detail, { announce: false });
+    announcer?.announcePolite?.(detail, {
+      dedupeKey: offlineDedupeKey ?? `meeting-offline-${type}`,
+      forceRepeat: true,
+    });
+  }
+  return false;
+}
+
 export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
   let welcomeSnapshot = null;
   const queuedPackets = [];
@@ -3648,24 +3679,44 @@ export function createHudSession(bridge) {
     }
   }
 
-  function sendMeetingActionPacket(type, spotId, payload, allowWhenLocked = false) {
-    if (!spotId || !payload?.action) return;
-    if (!allowWhenLocked && isMeetingSlideLockedByOther(spotId)) return;
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type, spotId, ...payload }));
-    }
+  function sendMeetingActionPacket(
+    type,
+    spotId,
+    payload,
+    { allowWhenLocked = false, offlineTitleKey = null, offlineDedupeKey = null } = {},
+  ) {
+    return dispatchMeetingActionPacket({
+      type,
+      spotId,
+      payload,
+      allowWhenLocked,
+      isLockedByOther: !allowWhenLocked && Boolean(spotId) && isMeetingSlideLockedByOther(spotId),
+      socket,
+      offlineTitleKey,
+      offlineDedupeKey,
+      showToast,
+      announcer,
+      t,
+    });
   }
 
   function triggerMeetingPollAction(spotId, payload) {
-    sendMeetingActionPacket('meeting_poll', spotId, payload, payload?.action === 'vote');
+    return sendMeetingActionPacket('meeting_poll', spotId, payload, {
+      allowWhenLocked: payload?.action === 'vote',
+      offlineTitleKey: 'meeting.pollLabel',
+      offlineDedupeKey: 'meeting-poll',
+    });
   }
 
   function triggerMeetingTimerAction(spotId, payload) {
-    sendMeetingActionPacket('meeting_timer', spotId, payload);
+    return sendMeetingActionPacket('meeting_timer', spotId, payload, {
+      offlineTitleKey: 'meeting.timerLabel',
+      offlineDedupeKey: 'meeting-timer',
+    });
   }
 
   function triggerMeetingNotesAction(spotId, payload) {
-    sendMeetingActionPacket('meeting_notes', spotId, payload);
+    return sendMeetingActionPacket('meeting_notes', spotId, payload);
   }
 
   function showMutedSpeechWarning(mode) {

@@ -489,6 +489,7 @@ export const MESSAGES_EN_HUD = {
   'meeting.slideAnnounce': 'Slide {current} of {total}: {title}. {details}',
   'meeting.slideSyncedAnnounce':
     '{presenter} switched to slide {current} of {total}: {title}. {details}',
+  'meeting.offlineDetail': 'Reconnect to the room to sync meeting controls.',
   'meeting.timerLabel': 'Timer',
   'meeting.timerRegionAria': 'Shared meeting timer',
   'meeting.timerIdle': 'Ready',

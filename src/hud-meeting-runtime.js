@@ -373,7 +373,10 @@ export function createPrivateZoneHudController({
     if (timerCustomSecEl) timerCustomSecEl.value = String(secs);
   }
 
-  function selectTimerDuration(durationMs, { userInitiated = false } = {}) {
+  function selectTimerDuration(
+    durationMs,
+    { userInitiated = false, syncInputs = !userInitiated } = {},
+  ) {
     const clamped = clampMeetingTimerDurationMs(durationMs);
     if (clamped === null) return selectedDurationMs;
     selectedDurationMs = clamped;
@@ -382,7 +385,7 @@ export function createPrivateZoneHudController({
     }
     const { isLockedByOther } = getPresenterLockState(activeZone);
     syncTimerPresetButtons(isLockedByOther);
-    if (!userInitiated) {
+    if (syncInputs) {
       syncTimerCustomInputs(clamped);
     }
     if (activeZone && timerExpanded) {
@@ -1814,7 +1817,9 @@ export function createPrivateMeetingRuntime({
       triggerMeetingPollAction?.(spotId, { action: 'vote', optionIndex, pollId });
     },
     onTimerComplete: (zone, timer) => {
-      if (getQuietMode?.()) return;
+      const self = getSelf?.() ?? null;
+      const isSelfTimer = Boolean(self && timer?.updatedById && timer.updatedById === self.id);
+      if (getQuietMode?.() && !isSelfTimer) return;
       const blockedPeers = getBlockedPeers?.();
       if (timer?.updatedById && blockedPeers?.has(timer.updatedById)) return;
       playBell?.();
@@ -2002,12 +2007,7 @@ export function createPrivateMeetingRuntime({
     for (const presetBtn of timerPresetEls) {
       presetBtn.addEventListener('click', () => {
         const durationMs = Number(presetBtn.dataset?.timerPresetMs);
-        const selected = controller.selectTimerDuration(durationMs, { userInitiated: true });
-        const totalSeconds = Math.round(selected / 1000);
-        if (timerCustomMinEl) {
-          timerCustomMinEl.value = String(Math.floor(totalSeconds / 60));
-        }
-        if (timerCustomSecEl) timerCustomSecEl.value = String(totalSeconds % 60);
+        controller.selectTimerDuration(durationMs, { userInitiated: true, syncInputs: true });
         const activeZone = getActiveZone();
         if (activeZone && timerStartEl) {
           timerStartEl.textContent = translate('meeting.timerStart');
@@ -2015,13 +2015,22 @@ export function createPrivateMeetingRuntime({
       });
     }
 
-    function handleCustomTimerInputChange() {
+    function handleCustomTimerInput() {
       const durationMs = readCustomTimerDurationMs();
-      controller.selectTimerDuration(durationMs, { userInitiated: true });
+      controller.selectTimerDuration(durationMs, { userInitiated: true, syncInputs: false });
       if (timerStartEl) {
         timerStartEl.textContent = translate('meeting.timerStart');
       }
     }
+    function handleCustomTimerInputChange() {
+      const durationMs = readCustomTimerDurationMs();
+      controller.selectTimerDuration(durationMs, { userInitiated: true, syncInputs: true });
+      if (timerStartEl) {
+        timerStartEl.textContent = translate('meeting.timerStart');
+      }
+    }
+    timerCustomMinEl?.addEventListener('input', handleCustomTimerInput);
+    timerCustomSecEl?.addEventListener('input', handleCustomTimerInput);
     timerCustomMinEl?.addEventListener('change', handleCustomTimerInputChange);
     timerCustomSecEl?.addEventListener('change', handleCustomTimerInputChange);
     timerCustomMinEl?.addEventListener('focus', () => clearInput?.());
@@ -2091,9 +2100,10 @@ export function createPrivateMeetingRuntime({
     });
     pollClearEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
-      if (activeZone) {
+      if (!activeZone) return;
+      const sent = triggerMeetingPollAction?.(activeZone.id, { action: 'clear' });
+      if (sent !== false) {
         clearPollForm();
-        triggerMeetingPollAction?.(activeZone.id, { action: 'clear' });
       }
     });
     pollFormEl?.addEventListener('submit', (event) => {
@@ -2124,11 +2134,18 @@ export function createPrivateMeetingRuntime({
         pollErrorEl.hidden = true;
         pollErrorEl.textContent = '';
       }
-      triggerMeetingPollAction?.(activeZone.id, {
+      const sent = triggerMeetingPollAction?.(activeZone.id, {
         action: 'create',
         question: validated.question,
         options: validated.options,
       });
+      if (sent === false) {
+        if (pollErrorEl) {
+          pollErrorEl.textContent = translate('meeting.offlineDetail');
+          pollErrorEl.hidden = false;
+        }
+        return;
+      }
       clearPollForm();
     });
     syncPollOptionRowVisibility();
@@ -2224,6 +2241,9 @@ export function createPrivateMeetingRuntime({
           meetingTimers,
           showToast: packetShowToast,
           announcer: packetAnnouncer,
+          onTimerUpdated: (_timer, spot) => {
+            controller.syncTimer(spot.id);
+          },
           nowFn: Number.isFinite(receivedAt) ? () => receivedAt : nowFn,
           t: translate,
         });
