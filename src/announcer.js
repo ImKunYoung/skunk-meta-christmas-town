@@ -146,6 +146,7 @@ export function formatToastAnnouncement({
   detail = '',
   actionLabel = null,
   actionAriaLabel = null,
+  actionLabels = null,
   dismissLabel = null,
   t = null,
 } = {}) {
@@ -156,7 +157,11 @@ export function formatToastAnnouncement({
       ? `${cleanTitle} — ${cleanDetail}`
       : cleanDetail
     : cleanTitle;
-  const action = String(actionAriaLabel || actionLabel || '').trim();
+  const actions = Array.isArray(actionLabels)
+    ? actionLabels.map((item) => String(item ?? '').trim()).filter(Boolean)
+    : [];
+  const fallbackAction = String(actionAriaLabel || actionLabel || '').trim();
+  const action = actions.length > 0 ? actions.join(', ') : fallbackAction;
   if (!action) return message;
   const dismiss = String(dismissLabel || '').trim();
   if (dismiss && typeof t === 'function') {
