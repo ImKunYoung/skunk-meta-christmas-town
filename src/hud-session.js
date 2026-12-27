@@ -8297,14 +8297,36 @@ export function createHudSession(bridge) {
 
   function showRingToast({ fromId = '', fromName = '', rawArea = '' }) {
     const area = rawArea ? localizeRegion(rawArea).location : '';
+    const live = fromId ? others.get(fromId) : null;
+    const canJump = Boolean(live && projectVisitorAvailability(live, { blockedPeers }).canJump);
+    const actions = [];
+    if (fromId && canJump) {
+      actions.push({
+        label: t('teleport.jumpTo'),
+        ariaLabel: t('teleport.jumpToAria', { name: fromName }),
+        onAction: () => {
+          const current = others.get(fromId);
+          if (!current || !projectVisitorAvailability(current, { blockedPeers }).canJump) {
+            return;
+          }
+          requestTeleport({ targetType: 'player', playerId: fromId });
+        },
+      });
+    }
+    if (fromId) {
+      actions.push({
+        label: t('ring.locate'),
+        ariaLabel: t('ring.locateAria', { name: fromName }),
+        onAction: () => locateVisitor(fromId),
+        secondary: canJump,
+      });
+    }
     showToast(
       t('ring.incomingTitle', { name: fromName }),
       area ? t('ring.incomingDetail', { area }) : '',
       {
         iconId: 'icon-bell',
-        actionLabel: fromId ? t('ring.locate') : null,
-        actionAriaLabel: fromId ? t('ring.locateAria', { name: fromName }) : null,
-        onAction: fromId ? () => locateVisitor(fromId) : null,
+        actions: actions.length > 0 ? actions : null,
         durationMs: 7000,
         key: fromId ? `ring:${fromId}` : null,
         scope: 'room',

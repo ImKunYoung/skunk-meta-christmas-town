@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import vm from 'node:vm';
 import { PerspectiveCamera, Scene } from 'three';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
+import { projectVisitorAvailability } from '../shared/presence.js';
 import { createCocoAudio } from '../src/audio.js';
 import { createCharacter } from '../src/character.js';
 import { createShortcutDispatcher } from '../src/hud-controls.js';
+import { setLocale, t } from '../src/i18n.js';
 
 async function start(t, options) {
   const { http, stop } = createCityServer(undefined, options);
@@ -471,4 +475,89 @@ test('Digit5 shortcut invokes toggleRaiseHand including in photo mode and ignore
   shortcutsAllowed = false;
   assert.equal(dispatch(makeEvt()), false);
   assert.equal(toggles, 2);
+});
+
+test('showRingToast includes primary Jump to beside secondary Locate for available callers and guards against disconnect, Quiet mode, or block', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(
+    /function showRingToast\(\{ fromId = '', fromName = '', rawArea = '' \}\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(fnMatch, 'Expected showRingToast in src/hud-session.js');
+
+  setLocale('en');
+  const others = new Map();
+  const blockedPeers = new Set();
+  const teleportCalls = [];
+  const locateCalls = [];
+  const toastCalls = [];
+
+  const sandbox = {
+    others,
+    blockedPeers,
+    projectVisitorAvailability,
+    localizeRegion: (raw) => ({ location: raw }),
+    t,
+    requestTeleport: (payload) => teleportCalls.push({ ...payload }),
+    locateVisitor: (id) => locateCalls.push(id),
+    showToast: (title, detail, opts) => toastCalls.push({ title, detail, opts }),
+  };
+
+  const showRingToast = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+  // 1. Live available caller -> primary Jump to + secondary Locate, clicking Jump to dispatches teleport
+  others.set('peer-sol', { id: 'peer-sol', name: 'Sol', quietMode: false });
+  showRingToast({ fromId: 'peer-sol', fromName: 'Sol', rawArea: 'Lantern Street' });
+
+  assert.equal(toastCalls.length, 1);
+  const firstCall = toastCalls[0];
+  assert.equal(firstCall.title, 'Sol rang you');
+  assert.equal(firstCall.detail, 'From Lantern Street');
+  assert.equal(firstCall.opts.actions.length, 2);
+  assert.equal(firstCall.opts.actions[0].label, t('teleport.jumpTo'));
+  assert.equal(firstCall.opts.actions[0].ariaLabel, t('teleport.jumpToAria', { name: 'Sol' }));
+  assert.equal(Boolean(firstCall.opts.actions[0].secondary), false);
+  assert.equal(firstCall.opts.actions[1].label, t('ring.locate'));
+  assert.equal(firstCall.opts.actions[1].ariaLabel, t('ring.locateAria', { name: 'Sol' }));
+  assert.equal(firstCall.opts.actions[1].secondary, true);
+
+  firstCall.opts.actions[0].onAction();
+  assert.deepEqual(teleportCalls, [{ targetType: 'player', playerId: 'peer-sol' }]);
+  firstCall.opts.actions[1].onAction();
+  assert.deepEqual(locateCalls, ['peer-sol']);
+
+  // 2. Caller enters Quiet mode AFTER toast renders -> clicking Jump to is a no-op
+  others.get('peer-sol').quietMode = true;
+  firstCall.opts.actions[0].onAction();
+  assert.equal(teleportCalls.length, 1, 'must not teleport when caller entered Quiet mode');
+
+  // 3. Caller is blocked AFTER toast renders -> clicking Jump to is a no-op
+  others.get('peer-sol').quietMode = false;
+  blockedPeers.add('peer-sol');
+  firstCall.opts.actions[0].onAction();
+  assert.equal(teleportCalls.length, 1, 'must not teleport when caller was blocked');
+  blockedPeers.delete('peer-sol');
+
+  // 4. Caller disconnects AFTER toast renders -> clicking Jump to is a no-op
+  others.delete('peer-sol');
+  firstCall.opts.actions[0].onAction();
+  assert.equal(teleportCalls.length, 1, 'must not teleport when caller disconnected');
+
+  // 5. Caller already disconnected at render time (e.g. background replay) -> omits Jump to, Locate is primary
+  showRingToast({ fromId: 'peer-sol', fromName: 'Sol', rawArea: 'Lantern Street' });
+  const offlineCall = toastCalls.at(-1);
+  assert.equal(offlineCall.opts.actions.length, 1);
+  assert.equal(offlineCall.opts.actions[0].label, t('ring.locate'));
+  assert.equal(offlineCall.opts.actions[0].secondary, false);
+
+  // 6. Caller already in Quiet mode at render time -> omits Jump to, Locate is primary
+  others.set('peer-quiet', { id: 'peer-quiet', name: 'Elena', quietMode: true });
+  showRingToast({ fromId: 'peer-quiet', fromName: 'Elena', rawArea: 'Plaza' });
+  const quietCall = toastCalls.at(-1);
+  assert.equal(quietCall.opts.actions.length, 1);
+  assert.equal(quietCall.opts.actions[0].label, t('ring.locate'));
+  assert.equal(quietCall.opts.actions[0].secondary, false);
+
+  // 7. Empty fromId -> non-interactive status toast (actions: null)
+  showRingToast({ fromId: '', fromName: 'Mystery', rawArea: '' });
+  assert.equal(toastCalls.at(-1).opts.actions, null);
 });

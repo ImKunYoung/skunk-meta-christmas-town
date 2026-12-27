@@ -4662,6 +4662,7 @@ html[lang="ko"] .onboarding-checklist {
   cursor: pointer;
   transition:
     background 0.15s,
+    border-color 0.15s,
     transform 0.12s;
 }
 .event-toast-action:hover {
@@ -4669,6 +4670,17 @@ html[lang="ko"] .onboarding-checklist {
 }
 .event-toast-action:active {
   transform: scale(0.96);
+}
+.event-toast-action-secondary {
+  background: #2b1d42;
+  border-color: #f6ba70aa;
+  color: #ffebd0;
+  font-weight: 600;
+}
+.event-toast-action-secondary:hover {
+  background: #3a2757;
+  border-color: #ffd57a;
+  color: #fff6e5;
 }
 .event-toast-dismiss {
   display: inline-flex;
