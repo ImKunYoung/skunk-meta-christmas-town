@@ -224,8 +224,16 @@ function findDirectChildByClass(parent, className) {
   if (!parent?.children) return null;
   for (let i = 0; i < parent.children.length; i += 1) {
     const child = parent.children[i];
-    const classes = (child?.className || '').split(/\s+/).filter(Boolean);
-    if (classes.includes(className)) return child;
+    if (!child) continue;
+    if (child.className === className) return child;
+    if (typeof child.classList?.contains === 'function') {
+      if (child.classList.contains(className)) return child;
+    } else if (
+      typeof child.className === 'string' &&
+      ` ${child.className} `.includes(` ${className} `)
+    ) {
+      return child;
+    }
   }
   return null;
 }
@@ -354,15 +362,24 @@ export function syncChatLineReactions(line, reactions, ctx = {}) {
       const emoji = btn.dataset?.reactEmoji ?? '';
       if (!emoji) continue;
       const active = selfReactedSet.has(emoji);
-      btn.setAttribute('aria-pressed', String(active));
-      btn.className = active ? 'chat-react-btn target-min is-self' : 'chat-react-btn target-min';
+      const pressed = String(active);
+      if (btn.getAttribute?.('aria-pressed') !== pressed) {
+        btn.setAttribute('aria-pressed', pressed);
+      }
+      const nextClassName = active
+        ? 'chat-react-btn target-min is-self'
+        : 'chat-react-btn target-min';
+      if (btn.className !== nextClassName) {
+        btn.className = nextClassName;
+      }
       const emojiLabel = resolveEmojiLabel(emoji, t);
-      btn.setAttribute(
-        'aria-label',
+      const nextAriaLabel =
         typeof t === 'function'
           ? t(active ? 'chat.reactRemoveAria' : 'chat.reactAddAria', { emoji: emojiLabel })
-          : emoji,
-      );
+          : emoji;
+      if (btn.getAttribute?.('aria-label') !== nextAriaLabel) {
+        btn.setAttribute('aria-label', nextAriaLabel);
+      }
     }
   }
 
@@ -399,12 +416,18 @@ export function syncChatLineReactions(line, reactions, ctx = {}) {
       const fallback = findReactionFallbackTarget(line, reactBar, focusedEmoji, doc);
       fallback?.focus?.({ preventScroll: true });
     }
-    reconcileChildren(pillsEl, [], doc);
-    pillsEl.hidden = true;
+    if (currentChildren.length > 0) {
+      reconcileChildren(pillsEl, [], doc);
+    }
+    if (!pillsEl.hidden) {
+      pillsEl.hidden = true;
+    }
     return;
   }
 
-  pillsEl.hidden = false;
+  if (pillsEl.hidden) {
+    pillsEl.hidden = false;
+  }
   const desiredPills = [];
   const nextMap = new Map();
   for (const { emoji, count, selfReacted, peerIds } of summary) {
@@ -444,22 +467,33 @@ export function syncChatLineReactions(line, reactions, ctx = {}) {
     }
 
     pillReactHandlers.set(pill, { messageId, emoji, onReact });
-    pill.className = selfReacted
+    const nextPillClass = selfReacted
       ? 'chat-reaction-pill target-min is-self'
       : 'chat-reaction-pill target-min';
-    pill.dataset.reactCount = countText;
-    pill.setAttribute('aria-pressed', String(selfReacted));
-    pill.setAttribute('aria-label', formatReactionPillAria(emoji, count, selfReacted, t));
+    if (pill.className !== nextPillClass) {
+      pill.className = nextPillClass;
+    }
+    if (pill.dataset.reactCount !== countText) {
+      pill.dataset.reactCount = countText;
+    }
+    const pressed = String(selfReacted);
+    if (pill.getAttribute?.('aria-pressed') !== pressed) {
+      pill.setAttribute('aria-pressed', pressed);
+    }
+    const nextPillAria = formatReactionPillAria(emoji, count, selfReacted, t);
+    if (pill.getAttribute?.('aria-label') !== nextPillAria) {
+      pill.setAttribute('aria-label', nextPillAria);
+    }
     const tooltip = formatReactionTooltip(
       { count, selfReacted, peerIds },
       { selfId, selfName, others, t },
     );
     if (tooltip) {
-      pill.title = tooltip;
-      pill.setAttribute?.('title', tooltip);
+      if (pill.title !== tooltip) pill.title = tooltip;
+      if (pill.getAttribute?.('title') !== tooltip) pill.setAttribute?.('title', tooltip);
     } else {
-      pill.title = '';
-      pill.removeAttribute?.('title');
+      if (pill.title) pill.title = '';
+      if (pill.getAttribute?.('title') != null) pill.removeAttribute?.('title');
     }
 
     desiredPills.push(pill);
