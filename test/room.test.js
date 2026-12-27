@@ -5141,7 +5141,16 @@ test('move broadcasts quantize coordinates to 3 decimals, normalize -0, and pres
   assert.equal(moved.floor, quantizeMoveCoord(aSelf.floor));
   assert.ok(Object.is(moved.angle, 0), 'tiny negative angle must normalize to +0');
   assert.ok(rawMoveFrames.length >= 1);
-  assert.ok(!rawMoveFrames.at(-1).includes('-0'), 'wire JSON must not emit -0');
+  const lastMoveFrame = JSON.parse(rawMoveFrames.at(-1));
+  const wireMoves = Array.isArray(lastMoveFrame.moves) ? lastMoveFrame.moves : [lastMoveFrame];
+  const selfWireMove = wireMoves.find((move) => move.id === aSelf.id);
+  assert.ok(selfWireMove, 'expected broadcast move for the moving peer');
+  for (const key of ['x', 'north', 'floor', 'angle']) {
+    assert.ok(
+      !Object.is(selfWireMove[key], -0),
+      `wire JSON must not emit -0 for ${key}, got ${String(selfWireMove[key])}`,
+    );
+  }
 
   // An invalid move triggers a position correction using the server's full-precision state.
   a.send({ type: 'move', x: 0, north: 81, angle: 0 });
