@@ -68,7 +68,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
       });
     });
     await page.addInitScript(() => {
-      window.voiceProbe = { tracks: [], audibleChunks: 0 };
+      window.voiceProbe = { tracks: [], audibleChunks: 0, workletPlaybackNodes: 0 };
       const probe = window.voiceProbe;
       const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = async (constraints) => {
@@ -76,6 +76,36 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
         probe.tracks.push(...stream.getAudioTracks());
         return stream;
       };
+      const decodeMulaw = (byte) => {
+        const code = byte ^ 255;
+        const pcm = (((code & 15) * 8 + 132) << ((code >> 4) & 7)) - 132;
+        return pcm / (code & 128 ? -32_768 : 32_768);
+      };
+      const OrigWorkletNode = window.AudioWorkletNode;
+      if (typeof OrigWorkletNode === 'function') {
+        window.AudioWorkletNode = class extends OrigWorkletNode {
+          constructor(ctx, name, options) {
+            super(ctx, name, options);
+            if (name === 'voice-playback' && this.port) {
+              probe.workletPlaybackNodes++;
+              const origPostMessage = this.port.postMessage.bind(this.port);
+              this.port.postMessage = (data, transfer) => {
+                if (data instanceof ArrayBuffer && data.byteLength === 357) {
+                  const frame = new Uint8Array(data);
+                  const scale = frame[36] / 255;
+                  for (let i = 37; i < 357; i++) {
+                    if (Math.abs(decodeMulaw(frame[i]) * scale) > 0.01) {
+                      probe.audibleChunks++;
+                      break;
+                    }
+                  }
+                }
+                return origPostMessage(data, transfer);
+              };
+            }
+          }
+        };
+      }
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args) {
         start.apply(this, args);
