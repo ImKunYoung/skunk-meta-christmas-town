@@ -13,7 +13,9 @@ import {
   doorwayCount,
   eventCount,
   floorAt,
+  meetingScreens as meetingScreenDefs,
   npcs as npcDefs,
+  overlays as overlayDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
 import {
@@ -25,6 +27,7 @@ import {
   DEFAULT_LOOK_SENSITIVITY,
   stepCameraZoom,
 } from './camera-settings.js';
+import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
 import { readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { getLocale } from './i18n-core.js';
@@ -56,8 +59,9 @@ const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
 const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
-const GLB_URL = '/assets/ciudad.glb?v=20261223-coco-spatial-welded';
-export const GLB_BYTES = 2_297_652;
+
+export { GLB_BYTES, GLB_URL };
+
 const SPATIAL_BATCH_CELL_SIZE = 140;
 const SPATIAL_BATCH_MAX_CELL_SPAN = 180;
 const SPATIAL_BATCH_MIN_MATERIAL_TRIS = 12_000;
@@ -1407,7 +1411,7 @@ function drawFittedText(ctx, text, x, y, maxWidth, fontSize, weight = '') {
   ctx.fillText(text, x, y, maxWidth);
 }
 
-const MEETING_SCREEN_MOUNTS = [
+const DEFAULT_MEETING_SCREEN_MOUNTS = [
   // Mount right in front of the back-wall screen frames inside BOTH Meeting Rooms!
   // Casa del Consejo: (154, 64, -3.6), d=13.5 -> back wall screen at north = 64 + 6.75 - 0.58 = 70.17, y = -3.6 + 2.55 = -1.05
   { spotId: 'meeting-consejo', x: 154, y: -1.05, north: 70.14 },
@@ -1415,7 +1419,7 @@ const MEETING_SCREEN_MOUNTS = [
   { spotId: 'meeting-mirador', x: 186, y: 10.65, north: 186.64 },
 ];
 
-export function createPresentationScreens(scene) {
+export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
   const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
   const screens = new Map();
 
@@ -1474,21 +1478,27 @@ export function createPresentationScreens(scene) {
     return formatSlidePayload(screen, slides, idx);
   }
 
-  for (const mount of MEETING_SCREEN_MOUNTS) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 768;
-    canvas.height = 384;
-    const ctx = canvas.getContext('2d');
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.MeshBasicMaterial({ map: tex });
-    const mesh = new THREE.Mesh(planeGeo, mat);
-    mesh.position.set(mount.x, mount.y, -mount.north);
-    scene.add(mesh);
-    const screen = { spotId: mount.spotId, canvas, ctx, tex, mat, mesh, slideIdx: 0 };
-    renderScreen(screen);
-    screens.set(mount.spotId, screen);
+  function syncMounts(nextMounts) {
+    const list = nextMounts?.length ? nextMounts : DEFAULT_MEETING_SCREEN_MOUNTS;
+    for (const mount of list) {
+      if (!mount?.spotId || screens.has(mount.spotId)) continue;
+      const canvas = document.createElement('canvas');
+      canvas.width = 768;
+      canvas.height = 384;
+      const ctx = canvas.getContext('2d');
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: tex });
+      const mesh = new THREE.Mesh(planeGeo, mat);
+      mesh.position.set(mount.x, mount.y, -mount.north);
+      scene.add(mesh);
+      const screen = { spotId: mount.spotId, canvas, ctx, tex, mat, mesh, slideIdx: 0 };
+      renderScreen(screen);
+      screens.set(mount.spotId, screen);
+    }
   }
+
+  syncMounts(mounts);
 
   function resolveScreen(spotId) {
     if (spotId === undefined || spotId === null) {
@@ -1540,6 +1550,7 @@ export function createPresentationScreens(scene) {
         renderScreen(screen);
       }
     },
+    syncMounts,
   };
 }
 
@@ -1772,6 +1783,18 @@ export function createWorld(canvas, names, initialGraphics) {
         alebrijes.setScale(pointScale);
         alebrijes.setDensity(graphics.particleDensity);
         return alebrijes;
+      }),
+    { fallback: null },
+  );
+  let expansionOverlays = null;
+  const customOverlayBuilders = new Map();
+  const ensureExpansionOverlays = createSingleFlightLoader(
+    () =>
+      import('./expansion-overlays.js').then((m) => {
+        const reg = m.createExpansionOverlayRegistry();
+        for (const [k, b] of customOverlayBuilders) reg.register(k, b);
+        expansionOverlays = m.buildExpansionOverlays(scene, overlayDefs, reg);
+        return expansionOverlays;
       }),
     { fallback: null },
   );
@@ -2046,6 +2069,25 @@ export function createWorld(canvas, names, initialGraphics) {
     get alebrijes() {
       return alebrijes;
     },
+    get overlays() {
+      return expansionOverlays;
+    },
+    registerInstancedOverlay(kind, builder) {
+      customOverlayBuilders.set(kind, builder);
+      expansionOverlays?.registry.register(kind, builder);
+    },
+    syncExpansionOverlays(defs = overlayDefs) {
+      if (expansionOverlays) {
+        expansionOverlays.mount(defs);
+        return Promise.resolve(expansionOverlays);
+      }
+      return defs?.length
+        ? ensureExpansionOverlays().then((ov) => {
+            ov?.mount(defs);
+            return ov;
+          })
+        : Promise.resolve(null);
+    },
     getRendererInfo() {
       return readWebglRendererInfo(renderer.getContext?.());
     },
@@ -2248,7 +2290,11 @@ export function createWorld(canvas, names, initialGraphics) {
       npcSystem = createNpcSystem(scene, names);
       npcSystem.setScale(pointScale);
       npcSystem.setDensity(graphics.particleDensity);
+      screens.syncMounts(meetingScreenDefs);
       screens.refreshLocale();
+      if (overlayDefs.length > 0) {
+        ensureExpansionOverlays();
+      }
     },
     onStationChime(cb) {
       stationChimeCb = cb;

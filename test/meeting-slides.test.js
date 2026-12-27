@@ -112,6 +112,10 @@ test('createPresentationScreens isolates canvas, texture, material, and slide st
 
 test('hud-session delegates meeting_slide handling to applyMeetingSlidePacket and exposes bidirectional slide prompt actions', async () => {
   const hudSrc = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const meetingRuntimeSrc = await readFile(
+    new URL('../src/hud-meeting-runtime.js', import.meta.url),
+    'utf8',
+  );
 
   assert.match(
     hudSrc,
@@ -125,8 +129,13 @@ test('hud-session delegates meeting_slide handling to applyMeetingSlidePacket an
   );
   assert.match(
     hudSrc,
+    /case 'meeting_slide':[\s\S]*?handleMeetingPacket\(packet\);/,
+    'Expected meeting_slide handler in hud-session to route through handleMeetingPacket',
+  );
+  assert.match(
+    meetingRuntimeSrc,
     /case 'meeting_slide':[\s\S]*?applyMeetingSlidePacket\(packet,/,
-    'Expected meeting_slide handler to delegate to applyMeetingSlidePacket',
+    'Expected meeting_slide handler in hud-meeting-runtime to delegate to applyMeetingSlidePacket',
   );
 });
 
@@ -218,7 +227,7 @@ test.before(async () => {
     evaluateMeetingSlideFeedback,
     formatMeetingSlideAnnouncement,
     MEETING_SLIDE_ANNOUNCE_KEY,
-  } = await import('../src/hud-session.js'));
+  } = await import('../src/hud-meeting-runtime.js'));
 });
 
 test('meeting_slide updates 3D board silently for distant visitors without toast, bell, celebration, or announcement', () => {
@@ -1402,7 +1411,7 @@ test('hud-session.js wires hudStackScrollObserver cached scrollability and pageh
   );
   assert.match(
     hudSession,
-    /shouldIgnoreWorldWheelTarget\(event\.target,\s*\{\s*meetingSlideBody,\s*hudStack,\s*isHudStackScrollable:\s*hudStackScrollObserver\.isScrollable,\s*\}\)/,
+    /shouldIgnoreWorldWheelTarget\(event\.target,\s*\{\s*meetingSlideBody:\s*meetingRuntime\?\.getSlideBodyEl\?\.\(\)\s*\?\?\s*null,\s*hudStack,\s*isHudStackScrollable:\s*hudStackScrollObserver\.isScrollable,\s*\}\)/,
   );
   assert.match(hudSession, /dispose\(\)\s*\{[^}]*cleanupHudStackScrollObserver\(\);[^}]*\}/);
   assert.doesNotMatch(
@@ -1415,10 +1424,18 @@ test('hud-session.js wires hudStackScrollObserver cached scrollability and pageh
 test('hud-shell.js and hud-session.js wire presenter lock controls, welcome hydration, and E-prompt gating', async () => {
   const hudShell = await readFile(new URL('../src/hud-meeting-reader.js', import.meta.url), 'utf8');
   const hudSession = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const meetingRuntime = await readFile(
+    new URL('../src/hud-meeting-runtime.js', import.meta.url),
+    'utf8',
+  );
   assert.match(hudShell, /id="meeting-slide-presenter-badge"[^>]*hidden/);
   assert.match(hudShell, /id="meeting-slide-lock-toggle"[^>]*aria-pressed="false"/);
-  assert.match(hudSession, /hydrateMeetingPresenters\(packet\.meetingPresenters\)/);
-  assert.match(hudSession, /case 'meeting_presenter':[\s\S]*?applyMeetingPresenterPacket\(packet,/);
+  assert.match(hudSession, /meetingPresenters:\s*packet\.meetingPresenters/);
+  assert.match(meetingRuntime, /hydratePresenters\(snapshot\.meetingPresenters\)/);
+  assert.match(
+    meetingRuntime,
+    /case 'meeting_presenter':[\s\S]*?applyMeetingPresenterPacket\(packet,/,
+  );
   assert.match(hudSession, /if \(isMeetingSlideLockedByOther\(spot\.id\)\) continue;/);
   assert.match(hudSession, /if \(isMeetingSlideLockedByOther\(spotId\)\) return;/);
 });
@@ -1426,7 +1443,7 @@ test('hud-shell.js and hud-session.js wire presenter lock controls, welcome hydr
 test('createPrivateZoneHudController renders presenter badge, lock toggle, disabled nav buttons, and locale refresh', async () => {
   const { spots } = await import('../shared/navigation.js');
   const { localizeSpot, setLocale, t } = await import('../src/i18n.js');
-  const { MEETING_PRESENTER_ANNOUNCE_KEY } = await import('../src/hud-session.js');
+  const { MEETING_PRESENTER_ANNOUNCE_KEY } = await import('../src/hud-meeting-runtime.js');
   const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
   assert.ok(consejo);
 
@@ -1554,7 +1571,7 @@ test('createPrivateZoneHudController renders presenter badge, lock toggle, disab
 test('applyMeetingPresenterPacket updates presenter map, invokes callback, and announces nearby lock changes', async () => {
   const { spots } = await import('../shared/navigation.js');
   const { setLocale, t } = await import('../src/i18n.js');
-  const { applyMeetingPresenterPacket } = await import('../src/hud-session.js');
+  const { applyMeetingPresenterPacket } = await import('../src/hud-meeting-runtime.js');
   const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
   assert.ok(consejo);
 

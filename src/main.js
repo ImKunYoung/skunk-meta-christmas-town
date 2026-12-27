@@ -1404,6 +1404,7 @@ const ensureHudSession = createSingleFlightLoader(
       loadLocaleMessages(activeLocale === 'ko' ? 'ko' : 'en', 'hud'),
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
       districtNavLoaded = true;
+      void world?.syncExpansionOverlays?.();
       if (!hudSession) {
         const { hudRoot } = mountHudShell();
         hud = hudRoot;

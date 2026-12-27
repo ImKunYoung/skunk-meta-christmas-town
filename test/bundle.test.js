@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
-import { createNavigation } from '../shared/navigation-core.js';
+import { createNavigation, expandDistrictNav } from '../shared/navigation-core.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const DEAD_CLIENT_KEYS = ['entrances', 'interiors', 'spawns'];
@@ -15,6 +15,7 @@ const EXPECTED_ARRIVAL_KEYS = [
   'spots',
   'npcs',
   'fountains',
+  'meetingScreens',
   'transit',
   'doorwayCount',
   'benchCount',
@@ -27,10 +28,12 @@ const EXPECTED_NAV_KEYS = [
   'obbs',
   'circles',
   'benches',
+  'benchLabels',
   'events',
   'speakers',
   'regions',
   'alebrijes',
+  'overlays',
 ];
 
 test('production build emits a pruned district JSON asset and excludes district.json and dead keys from index bundle', async () => {
@@ -88,6 +91,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'hud-session',
       'hud-shell',
       'navigation-core',
+      'expansion-overlays',
     ]) {
       const dynamicChunk = assetFiles.find((name) =>
         new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
@@ -135,11 +139,11 @@ test('production build emits a pruned district JSON asset and excludes district.
       `district-arrival JSON (${arrivalBytes} bytes) exceeds 25 KiB (25,600 B) raw budget`,
     );
 
-    // Deferred nav district JSON must stay under the 300 KB raw budget and never be preloaded in index.html.
+    // Deferred nav district JSON must stay under 85% of the 300 KB raw budget (255,000 B) and never be preloaded in index.html.
     const navBytes = Buffer.byteLength(districtNavJsonText, 'utf8');
     assert.ok(
-      navBytes < 300_000,
-      `district-nav JSON (${navBytes} bytes) exceeds 300,000 B raw budget`,
+      navBytes < 255_000,
+      `district-nav JSON (${navBytes} bytes) exceeds 85% of 300,000 B budget (255,000 B)`,
     );
     assert.equal(
       indexHtml.includes(districtNavAssetName),
@@ -170,6 +174,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'locale-data-en-',
       'locale-data-ko-',
       'hud-shell-',
+      'expansion-overlays-',
     ]) {
       assert.equal(
         indexHtml.includes(prefix),
@@ -295,14 +300,19 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.equal(parsedArrival.eventCount, district.events.length);
     assert.equal(parsedArrival.npcs.length, district.npcs.length);
     assert.equal(parsedArrival.fountains.length, district.fountains.length);
+    assert.equal(parsedArrival.meetingScreens.length, district.meetingScreens.length);
     assert.equal(parsedNav.walks.length, district.walks.length);
-    assert.equal(parsedNav.quads.length, district.quads.length);
+    assert.equal(typeof parsedNav.quads, 'string', 'expected compacted base64 quads table');
+    assert.equal(typeof parsedNav.boxes, 'string', 'expected compacted base64 boxes table');
+    assert.equal(typeof parsedNav.obbs, 'string', 'expected compacted base64 obbs table');
+    assert.equal(typeof parsedNav.circles, 'string', 'expected compacted base64 circles table');
     assert.equal(parsedNav.benches.length, district.benches.length);
     assert.equal(parsedNav.events.length, district.events.length);
     assert.equal(parsedNav.speakers.length, district.speakers.length);
     assert.equal(parsedNav.alebrijes.length, district.alebrijes.length);
+    assert.equal(parsedNav.overlays.length, district.overlays.length);
 
-    // Interned region table: walks[i][0] and quads[q][0] store integer indices into parsedNav.regions.
+    // Interned region table: walks[i][0] stores integer indices into parsedNav.regions before expansion.
     assert.ok(
       Array.isArray(parsedNav.regions) && parsedNav.regions.length > 0,
       'expected top-level regions string table in compacted nav JSON',
@@ -312,10 +322,18 @@ test('production build emits a pruned district JSON asset and excludes district.
       assert.equal(Number.isInteger(idx), true, `walks[${i}][0] must be an integer region index`);
       assert.equal(parsedNav.regions[idx], district.walks[i][0]);
     }
-    for (let q = 0; q < parsedNav.quads.length; q++) {
-      const idx = parsedNav.quads[q][0];
-      assert.equal(Number.isInteger(idx), true, `quads[${q}][0] must be an integer region index`);
-      assert.equal(parsedNav.regions[idx], district.quads[q][0]);
+
+    const expandedNavData = expandDistrictNav(structuredClone(parsedNav));
+    assert.equal(expandedNavData.quads.length, district.quads.length);
+    assert.equal(expandedNavData.boxes.length, district.boxes.length);
+    assert.equal(expandedNavData.obbs.length, district.obbs.length);
+    assert.equal(expandedNavData.circles.length, district.circles.length);
+    for (let q = 0; q < expandedNavData.quads.length; q++) {
+      assert.equal(expandedNavData.quads[q][0], district.quads[q][0]);
+    }
+    for (let b = 0; b < expandedNavData.benches.length; b++) {
+      assert.equal(expandedNavData.benches[b].id, district.benches[b].id);
+      assert.equal(expandedNavData.benches[b].label, district.benches[b].label);
     }
 
     // Inline copy is omitted from spots, npcs, and events in client JSON and moved to district-ko-*.json.
@@ -349,9 +367,9 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // OBB rotation cos/sin (indices 4 and 5) keep 4-decimal precision while coordinates round to 2 decimals.
     let sawFourDecimalObb = false;
-    for (let i = 0; i < parsedNav.obbs.length; i++) {
+    for (let i = 0; i < expandedNavData.obbs.length; i++) {
       const orig = district.obbs[i];
-      const comp = parsedNav.obbs[i];
+      const comp = expandedNavData.obbs[i];
       assert.equal(comp[4], Math.round(orig[4] * 10_000) / 10_000);
       assert.equal(comp[5], Math.round(orig[5] * 10_000) / 10_000);
       if (
@@ -366,12 +384,10 @@ test('production build emits a pruned district JSON asset and excludes district.
     }
     assert.equal(sawFourDecimalObb, true, 'expected 4-decimal OBB cos/sin values to be preserved');
 
-    // Expanding interned regions and merging arrival transit restores full navigation behavior.
+    // Expanding compacted nav data and merging arrival transit restores full navigation behavior.
     const expanded = {
       ...parsedArrival,
-      ...parsedNav,
-      walks: parsedNav.walks.map((w) => [parsedNav.regions[w[0]], ...w.slice(1)]),
-      quads: parsedNav.quads.map((q) => [parsedNav.regions[q[0]], ...q.slice(1)]),
+      ...expandedNavData,
     };
     const expandedNav = createNavigation(expanded);
     assert.equal(expandedNav.regionAt(0, 74, 0.9)?.[0], 'Plaza of Memories');
