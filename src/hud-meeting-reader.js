@@ -91,21 +91,21 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </label>
       <div id="meeting-poll-option-inputs" class="meeting-poll-option-inputs">
         <div class="meeting-poll-option-row" data-option-slot="0">
-          <label for="meeting-poll-option-0" class="sr-only">Option 1</label>
-          <input id="meeting-poll-option-0" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Choice 1" />
+          <label for="meeting-poll-option-0" class="meeting-poll-field-label">Option 1</label>
+          <input id="meeting-poll-option-0" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Option 1" />
         </div>
         <div class="meeting-poll-option-row" data-option-slot="1">
-          <label for="meeting-poll-option-1" class="sr-only">Option 2</label>
-          <input id="meeting-poll-option-1" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Choice 2" />
+          <label for="meeting-poll-option-1" class="meeting-poll-field-label">Option 2</label>
+          <input id="meeting-poll-option-1" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Option 2" />
         </div>
         <div class="meeting-poll-option-row" data-option-slot="2" hidden>
-          <label for="meeting-poll-option-2" class="sr-only">Option 3</label>
-          <input id="meeting-poll-option-2" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Choice 3" />
+          <label for="meeting-poll-option-2" class="meeting-poll-field-label">Option 3</label>
+          <input id="meeting-poll-option-2" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Option 3" />
           <button type="button" class="meeting-poll-remove-btn target-min reflow-btn" data-remove-option="2" aria-label="Remove option 3" data-i18n-aria-label="meeting.pollRemoveOption3">×</button>
         </div>
         <div class="meeting-poll-option-row" data-option-slot="3" hidden>
-          <label for="meeting-poll-option-3" class="sr-only">Option 4</label>
-          <input id="meeting-poll-option-3" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Choice 4" />
+          <label for="meeting-poll-option-3" class="meeting-poll-field-label">Option 4</label>
+          <input id="meeting-poll-option-3" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Option 4" />
           <button type="button" class="meeting-poll-remove-btn target-min reflow-btn" data-remove-option="3" aria-label="Remove option 4" data-i18n-aria-label="meeting.pollRemoveOption4">×</button>
         </div>
       </div>

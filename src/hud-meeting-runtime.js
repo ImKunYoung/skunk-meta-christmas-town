@@ -21,6 +21,7 @@ import {
   resolveSpotlightVoiceZone,
   SILENT_METRES,
 } from '../shared/voice.js';
+import { setFieldErrorState } from './field-error.js';
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
 
@@ -1859,6 +1860,56 @@ export function createPrivateMeetingRuntime({
     }
   }
 
+  function getPollFormInputs() {
+    const inputs = [];
+    if (pollQuestionInputEl) inputs.push(pollQuestionInputEl);
+    for (const row of pollOptionRows) {
+      const input = row.querySelector?.('input');
+      if (input) inputs.push(input);
+    }
+    return inputs;
+  }
+
+  function clearPollFieldErrors({ announce = false } = {}) {
+    const inputs = getPollFormInputs();
+    if (inputs.length === 0) {
+      setFieldErrorState({
+        input: null,
+        errorEl: pollErrorEl,
+        message: null,
+        announcer,
+        dedupeKey: MEETING_POLL_ANNOUNCE_KEY,
+        announce,
+      });
+      return;
+    }
+    for (const input of inputs) {
+      setFieldErrorState({
+        input,
+        errorEl: pollErrorEl,
+        message: null,
+        announcer,
+        dedupeKey: MEETING_POLL_ANNOUNCE_KEY,
+        announce,
+      });
+    }
+  }
+
+  function setPollFieldError(input, message, { announce = true, focus = false } = {}) {
+    clearPollFieldErrors();
+    setFieldErrorState({
+      input,
+      errorEl: pollErrorEl,
+      message,
+      announcer,
+      dedupeKey: MEETING_POLL_ANNOUNCE_KEY,
+      announce,
+    });
+    if (focus) {
+      input?.focus?.();
+    }
+  }
+
   function clearPollForm() {
     if (pollQuestionInputEl) pollQuestionInputEl.value = '';
     pollOptionRows.forEach((row, index) => {
@@ -1866,10 +1917,7 @@ export function createPrivateMeetingRuntime({
       if (input) input.value = '';
       row.hidden = index >= MEETING_POLL_MIN_OPTIONS;
     });
-    if (pollErrorEl) {
-      pollErrorEl.hidden = true;
-      pollErrorEl.textContent = '';
-    }
+    clearPollFieldErrors();
     syncPollOptionRowVisibility();
   }
 
@@ -2068,13 +2116,16 @@ export function createPrivateMeetingRuntime({
     });
 
     pollQuestionInputEl?.addEventListener('focus', () => clearInput?.());
+    pollQuestionInputEl?.addEventListener('input', () => clearPollFieldErrors());
     for (const row of pollOptionRows) {
       const input = row.querySelector?.('input');
       input?.addEventListener('focus', () => clearInput?.());
+      input?.addEventListener('input', () => clearPollFieldErrors());
       const removeBtn = row.querySelector?.('button[data-remove-option]');
       removeBtn?.addEventListener('click', () => {
         if (input) input.value = '';
         row.hidden = true;
+        clearPollFieldErrors();
         syncPollOptionRowVisibility();
       });
     }
@@ -2116,34 +2167,37 @@ export function createPrivateMeetingRuntime({
         .map((row) => row.querySelector?.('input')?.value ?? '');
       const validated = validatePollDraft({ question, options });
       if (!validated.ok) {
-        const errorText =
-          validated.error === 'question_required'
-            ? translate('meeting.pollErrorQuestion')
-            : translate('meeting.pollErrorOptions');
-        if (pollErrorEl) {
-          pollErrorEl.textContent = errorText;
-          pollErrorEl.hidden = false;
-        }
-        announcer?.announceAssertive?.(errorText, {
-          dedupeKey: MEETING_POLL_ANNOUNCE_KEY,
-          forceRepeat: true,
-        });
+        const isQuestionError = validated.error === 'question_required';
+        const errorText = isQuestionError
+          ? translate('meeting.pollErrorQuestion')
+          : translate('meeting.pollErrorOptions');
+        const visibleOptionInputs = pollOptionRows
+          .filter((row) => !row.hidden)
+          .map((row) => row.querySelector?.('input'))
+          .filter(Boolean);
+        const targetInput = isQuestionError
+          ? pollQuestionInputEl
+          : (visibleOptionInputs.find((input) => !(input.value ?? '').trim()) ??
+            visibleOptionInputs[0] ??
+            pollQuestionInputEl);
+        setPollFieldError(targetInput, errorText, { announce: true, focus: true });
         return;
       }
-      if (pollErrorEl) {
-        pollErrorEl.hidden = true;
-        pollErrorEl.textContent = '';
-      }
+      clearPollFieldErrors();
       const sent = triggerMeetingPollAction?.(activeZone.id, {
         action: 'create',
         question: validated.question,
         options: validated.options,
       });
       if (sent === false) {
-        if (pollErrorEl) {
-          pollErrorEl.textContent = translate('meeting.offlineDetail');
-          pollErrorEl.hidden = false;
-        }
+        setFieldErrorState({
+          input: null,
+          errorEl: pollErrorEl,
+          message: translate('meeting.offlineDetail'),
+          announcer,
+          dedupeKey: MEETING_POLL_ANNOUNCE_KEY,
+          announce: false,
+        });
         return;
       }
       clearPollForm();
