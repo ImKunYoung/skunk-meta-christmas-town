@@ -47,6 +47,7 @@ export function findNextOpenOverflowRoom(summary) {
 
 export function getRoomDotState(room) {
   if (!room) return 'open';
+  if (room.locked) return 'locked';
   if (room.players >= room.capacity) return 'full';
   if (room.players >= Math.ceil(room.capacity * 0.75)) return 'busy';
   return 'open';
@@ -57,23 +58,48 @@ export function deriveRoomOccupancySnapshot({
   activeRoomId,
   findNextOpenOverflowRoom = null,
   includeOverflow = true,
+  localOccupancy = null,
+  roomSettings = null,
 }) {
   const capacity = roomSummary.capacityPerRoom ?? 24;
   const rooms = roomSummary.rooms;
   const byId = new Map(rooms.map((r) => [r.id, r]));
-  const current = byId.get(activeRoomId) ?? {
+  const summaryCurrent = byId.get(activeRoomId);
+  const baseCurrent = summaryCurrent ?? {
     id: activeRoomId,
     players: 0,
     capacity,
     isOverflow: isOverflowRoomId(activeRoomId),
   };
+  const current =
+    localOccupancy || roomSettings
+      ? {
+          ...baseCurrent,
+          ...(Number.isFinite(localOccupancy?.players) && localOccupancy.players >= 0
+            ? { players: localOccupancy.players }
+            : null),
+          ...(localOccupancy?.occupantPreview?.length
+            ? { occupantPreview: localOccupancy.occupantPreview }
+            : null),
+          ...(roomSettings
+            ? {
+                locked: Boolean(roomSettings.locked),
+                hasPasscode: Boolean(roomSettings.hasPasscode),
+                unlisted: Boolean(roomSettings.unlisted),
+              }
+            : null),
+        }
+      : baseCurrent;
   const isFull = current.players >= current.capacity;
   const dotState = getRoomDotState(current);
   const nextOverflow =
     includeOverflow && isFull && isAutoOverflowRoom(activeRoomId)
       ? (findNextOpenOverflowRoom?.(roomSummary) ?? null)
       : null;
-  const chipRooms = [...rooms];
+  const chipRooms =
+    summaryCurrent && current !== summaryCurrent
+      ? rooms.map((r) => (r.id === activeRoomId ? current : r))
+      : [...rooms];
   if (!byId.has(activeRoomId)) {
     chipRooms.push(current);
   }

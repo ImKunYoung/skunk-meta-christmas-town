@@ -580,6 +580,7 @@ const ensureRoomChipReconciler = createSingleFlightLoader(
           getFullLabel: () => t('room.chipFull'),
           getLockedLabel: () => t('room.chipLocked'),
           getPasscodeLabel: () => t('room.chipPasscode'),
+          getUnlistedLabel: () => t('room.chipUnlisted'),
         });
       }
       return roomChipReconciler;
@@ -648,6 +649,11 @@ function renderRoomOccupancy({ announce = true } = {}) {
   let noticeWarning = false;
   if (invalidRoomUrlNotice) {
     noticeText = t('room.invalidUrlNotice');
+    noticeWarning = true;
+  } else if (current.locked) {
+    noticeText = t('room.lockedNotice', {
+      room: formatRoomName(activeRoomId),
+    });
     noticeWarning = true;
   } else if (isFull) {
     if (isAutoOverflowRoom(activeRoomId)) {

@@ -8,6 +8,7 @@ export function createRoomChipReconciler({
   getFullLabel,
   getLockedLabel = () => 'Locked',
   getPasscodeLabel = () => 'Passcode required',
+  getUnlistedLabel = () => 'Unlisted',
   doc = typeof document !== 'undefined' ? document : null,
 }) {
   const chipMap = new Map();
@@ -51,28 +52,51 @@ export function createRoomChipReconciler({
         headSpan.className = 'room-chip-head';
         const labelSpan = doc.createElement('span');
         labelSpan.className = 'room-chip-label';
-        const badgeSpan = doc.createElement('span');
-        badgeSpan.className = 'room-chip-badge';
-        badgeSpan.hidden = true;
+        const unlistedBadgeSpan = doc.createElement('span');
+        unlistedBadgeSpan.className = 'room-chip-badge is-unlisted';
+        unlistedBadgeSpan.hidden = true;
+        const lockedBadgeSpan = doc.createElement('span');
+        lockedBadgeSpan.className = 'room-chip-badge is-locked';
+        lockedBadgeSpan.hidden = true;
+        const passcodeBadgeSpan = doc.createElement('span');
+        passcodeBadgeSpan.className = 'room-chip-badge is-passcode';
+        passcodeBadgeSpan.hidden = true;
         const countSpan = doc.createElement('span');
         countSpan.className = 'room-chip-count';
-        headSpan.append(labelSpan, badgeSpan, countSpan);
+        headSpan.append(
+          labelSpan,
+          unlistedBadgeSpan,
+          lockedBadgeSpan,
+          passcodeBadgeSpan,
+          countSpan,
+        );
         const previewSpan = doc.createElement('span');
         previewSpan.className = 'room-chip-preview';
         previewSpan.hidden = true;
         chip.append(headSpan, previewSpan);
         const roomId = r.id;
         chip.addEventListener('click', () => onSelect?.(roomId));
-        entry = { chip, headSpan, labelSpan, badgeSpan, countSpan, previewSpan };
+        entry = {
+          chip,
+          headSpan,
+          labelSpan,
+          unlistedBadgeSpan,
+          lockedBadgeSpan,
+          passcodeBadgeSpan,
+          countSpan,
+          previewSpan,
+        };
         chipMap.set(r.id, entry);
       }
 
       const isActive = r.id === activeRoomId;
       const isFull = r.players >= r.capacity;
+      const isUnlisted = Boolean(r.unlisted);
       const isLocked = Boolean(r.locked);
       const hasPasscode = Boolean(r.hasPasscode);
       entry.chip.classList.toggle('is-active', isActive);
       entry.chip.classList.toggle('is-full', isFull);
+      entry.chip.classList.toggle('is-unlisted', isUnlisted);
       entry.chip.classList.toggle('is-locked', isLocked);
       entry.chip.classList.toggle('is-passcode', hasPasscode);
       const pressed = String(isActive);
@@ -85,21 +109,23 @@ export function createRoomChipReconciler({
         entry.labelSpan.textContent = labelText;
       }
 
-      if (isLocked || hasPasscode) {
-        const badgeText = isLocked ? `🔒 ${getLockedLabel()}` : `🔑 ${getPasscodeLabel()}`;
-        if (entry.badgeSpan.textContent !== badgeText) {
-          entry.badgeSpan.textContent = badgeText;
-        }
-        entry.badgeSpan.classList.toggle('is-locked', isLocked);
-        entry.badgeSpan.classList.toggle('is-passcode', !isLocked && hasPasscode);
-        entry.badgeSpan.hidden = false;
-      } else {
-        if (entry.badgeSpan.textContent !== '') {
-          entry.badgeSpan.textContent = '';
-        }
-        entry.badgeSpan.classList.remove('is-locked', 'is-passcode');
-        entry.badgeSpan.hidden = true;
+      const unlistedText = isUnlisted ? getUnlistedLabel() : '';
+      if (entry.unlistedBadgeSpan.textContent !== unlistedText) {
+        entry.unlistedBadgeSpan.textContent = unlistedText;
       }
+      entry.unlistedBadgeSpan.hidden = !isUnlisted;
+
+      const lockedText = isLocked ? `🔒 ${getLockedLabel()}` : '';
+      if (entry.lockedBadgeSpan.textContent !== lockedText) {
+        entry.lockedBadgeSpan.textContent = lockedText;
+      }
+      entry.lockedBadgeSpan.hidden = !isLocked;
+
+      const passcodeText = hasPasscode ? `🔑 ${getPasscodeLabel()}` : '';
+      if (entry.passcodeBadgeSpan.textContent !== passcodeText) {
+        entry.passcodeBadgeSpan.textContent = passcodeText;
+      }
+      entry.passcodeBadgeSpan.hidden = !hasPasscode;
 
       const countText = isFull
         ? `${r.players}/${r.capacity} · ${getFullLabel()}`
