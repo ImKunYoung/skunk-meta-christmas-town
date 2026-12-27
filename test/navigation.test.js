@@ -1757,3 +1757,54 @@ test('CSR spatial index cold build indexes accurately and keeps retained heap de
     `expected CSR spatial index heapUsed delta (${(heapDeltaBytes / 1024 / 1024).toFixed(2)}MB) to stay well under the 8MB nested-object baseline`,
   );
 });
+
+test('grid-accelerated clipCameraSegment skips empty cells and height levels instead of regressing to fixed 0.12m stepping', () => {
+  const cameraLosStats = { cellsVisited: 0, cellsSkipped: 0, blockedChecks: 0 };
+  const nav = createNavigation(district, { cameraLosStats });
+  const ref = createReferenceNavigation(district);
+
+  // 46m open sightline along Marigold Bridge -> Central Plaza.
+  const openSeg = [0, 0, 2.2, 0, 46, 0.6, 0.12];
+  const openActual = nav.clipCameraSegment(...openSeg);
+  const openExpected = ref.clipCameraSegment(...openSeg);
+  assert.equal(openActual, openExpected);
+  assert.equal(openActual, 1);
+  assert.ok(
+    cameraLosStats.cellsSkipped > 0,
+    'expected 4m grid DDA to skip obstacle-free cells along open sightline',
+  );
+  assert.ok(
+    cameraLosStats.blockedChecks < 40,
+    `expected grid-accelerated LOS to avoid fixed 0.12m stepping (384 checks), got ${cameraLosStats.blockedChecks}`,
+  );
+
+  // High-altitude sightline above lower obstacles skips 2m height levels with no obstacle buckets.
+  cameraLosStats.cellsVisited = 0;
+  cameraLosStats.cellsSkipped = 0;
+  cameraLosStats.blockedChecks = 0;
+  const highSeg = [-10, 60, 18, 10, 96, 18, 0.12];
+  const highActual = nav.clipCameraSegment(...highSeg);
+  const highExpected = ref.clipCameraSegment(...highSeg);
+  assert.ok(Math.abs(highActual - highExpected) < 1e-9);
+  assert.ok(
+    cameraLosStats.blockedChecks < 20,
+    `expected high-altitude sightline to skip lower obstacle buckets, got ${cameraLosStats.blockedChecks} blocked checks`,
+  );
+
+  // Occluded sightline through a building box returns the exact same clip fraction as reference.
+  cameraLosStats.cellsVisited = 0;
+  cameraLosStats.cellsSkipped = 0;
+  cameraLosStats.blockedChecks = 0;
+  const box = district.boxes[0];
+  const bx = (box[0] + box[1]) * 0.5;
+  const bn = (box[2] + box[3]) * 0.5;
+  const by = (box[4] + box[5]) * 0.5;
+  const blockedSeg = [bx - 8, bn, by, bx + 8, bn, by, 0.12];
+  const blockedActual = nav.clipCameraSegment(...blockedSeg);
+  const blockedExpected = ref.clipCameraSegment(...blockedSeg);
+  assert.ok(
+    Math.abs(blockedActual - blockedExpected) < 1e-9,
+    `occluded clipCameraSegment mismatch: ${blockedActual} vs ${blockedExpected}`,
+  );
+  assert.ok(blockedActual < 1, 'expected segment through building box to clip');
+});
