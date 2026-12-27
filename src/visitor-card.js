@@ -178,7 +178,43 @@ export function createVisitorActionRows(
   blockButton.className = 'roster-action roster-block';
 
   safetyActionsRow.append(muteButton, blockButton);
-  actions.append(socialActionsRow, quietNote, safetyActionsRow);
+
+  const hostActionsRow = doc.createElement('div');
+  hostActionsRow.className = 'roster-actions-host';
+  hostActionsRow.setAttribute('role', 'group');
+  hostActionsRow.setAttribute('aria-label', t('moderation.hostControlsAria'));
+  hostActionsRow.hidden = true;
+
+  const hostMuteButton = doc.createElement('button');
+  hostMuteButton.type = 'button';
+  hostMuteButton.className = 'roster-action roster-host-mute';
+  hostMuteButton.textContent = t('moderation.muteMic');
+  if (playerName != null) {
+    hostMuteButton.setAttribute('aria-label', t('moderation.muteMicAria', { name: playerName }));
+  }
+
+  const hostLowerHandButton = doc.createElement('button');
+  hostLowerHandButton.type = 'button';
+  hostLowerHandButton.className = 'roster-action roster-host-lower-hand';
+  hostLowerHandButton.textContent = t('moderation.lowerHand');
+  hostLowerHandButton.hidden = true;
+  if (playerName != null) {
+    hostLowerHandButton.setAttribute(
+      'aria-label',
+      t('moderation.lowerHandAria', { name: playerName }),
+    );
+  }
+
+  const hostKickButton = doc.createElement('button');
+  hostKickButton.type = 'button';
+  hostKickButton.className = 'roster-action roster-host-kick';
+  hostKickButton.textContent = t('moderation.kick');
+  if (playerName != null) {
+    hostKickButton.setAttribute('aria-label', t('moderation.kickAria', { name: playerName }));
+  }
+
+  hostActionsRow.append(hostMuteButton, hostLowerHandButton, hostKickButton);
+  actions.append(socialActionsRow, quietNote, safetyActionsRow, hostActionsRow);
 
   return {
     actions,
@@ -188,6 +224,10 @@ export function createVisitorActionRows(
     muteButton,
     muteLabel,
     blockButton,
+    hostActionsRow,
+    hostMuteButton,
+    hostLowerHandButton,
+    hostKickButton,
     locateBtn,
     followBtn,
     jumpBtn,
@@ -322,6 +362,10 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     muteButton,
     muteLabel,
     blockButton,
+    hostActionsRow,
+    hostMuteButton,
+    hostLowerHandButton,
+    hostKickButton,
     locateBtn,
     followBtn,
     jumpBtn,
@@ -363,6 +407,10 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     muteButton,
     muteLabel,
     blockButton,
+    hostActionsRow,
+    hostMuteButton,
+    hostLowerHandButton,
+    hostKickButton,
     locateBtn,
     followBtn,
     jumpBtn,

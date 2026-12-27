@@ -585,7 +585,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
             <button type="button" class="chat-emoji-item" data-emoji="☕" aria-label="Coffee" data-i18n-aria-label="chat.emojiCoffeeAria">☕</button>
           </div>
         </div>
-        <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+        <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria" title="Send message" data-i18n-title="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
       </form>
       <p id="chat-status" role="status" aria-live="polite"></p>
     </div>
@@ -640,6 +640,16 @@ function mountHudIcons(doc = document) {
   }
   return true;
 }
+
+export const HOST_MODERATION_CONTROLS_HTML = `
+<div id="hud-room-host-moderation-section" class="hud-room-host-moderation-section">
+  <div id="hud-room-host-moderation-label" class="room-list-label eyebrow" data-i18n="room.hostModerationLabel">Host moderation</div>
+  <div class="hud-room-host-moderation">
+    <button id="hud-room-mute-all" type="button" class="hud-room-secondary-btn" data-i18n="room.hostMuteAll">Mute all</button>
+    <button id="hud-room-lower-all-hands" type="button" class="hud-room-secondary-btn" data-i18n="room.hostLowerAllHands">Lower all hands</button>
+  </div>
+</div>
+`;
 
 export const HOST_TOPIC_CONTROLS_HTML = `
 <form id="hud-room-host-topic-form" class="room-custom-group" novalidate>

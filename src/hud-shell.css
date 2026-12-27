@@ -1122,6 +1122,57 @@ html[lang="ko"] .wayfinding-text {
   padding-left: 8px;
   border-left: 1px solid #e9b28629;
 }
+.roster-actions-host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 0 100%;
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px solid #e9b28629;
+}
+.roster-actions-host[hidden] {
+  display: none;
+}
+.roster-host-mute,
+.roster-host-lower-hand,
+.roster-host-kick {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--control-border);
+  background: #221635e6;
+  color: var(--cream);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.roster-host-mute:hover:not(:disabled),
+.roster-host-lower-hand:hover:not(:disabled) {
+  border-color: #f6ba70a6;
+  background: #2f1f48;
+}
+.roster-host-mute:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.roster-host-lower-hand[hidden] {
+  display: none;
+}
+.roster-host-kick {
+  border-color: #f28b8275;
+  background: #401824e6;
+  color: #ffd8d4;
+}
+.roster-host-kick:hover {
+  border-color: #f28b82c4;
+  background: #592030;
+}
+.roster-host-kick[data-confirm="true"] {
+  border-color: #ff9c94;
+  background: #8c2432;
+  color: #fff3f1;
+}
 #roster li[data-blocked="true"] .roster-actions-safety {
   padding-left: 0;
   border-left: 0;
@@ -2831,6 +2882,9 @@ html[lang="ko"] .wayfinding-text {
 }
 #chat-form button:disabled {
   cursor: not-allowed;
+}
+#chat-form button[data-offline="true"] {
+  border-style: dashed;
 }
 #chat-form button svg {
   width: 17px;

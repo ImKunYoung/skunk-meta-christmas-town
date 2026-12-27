@@ -191,10 +191,17 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await pageA.waitForTimeout(150);
   await pageA.keyboard.up('KeyW');
   await pageA.getByRole('textbox', { name: 'Message' }).fill('Draft while offline');
-  await clickFast(pageA.getByRole('button', { name: 'Send message' }));
+  // The Send button stays enabled offline and queues the draft for delivery on reconnect.
+  await clickFast(pageA.getByRole('button', { name: 'Send message (queues offline)' }));
+  await pageA.waitForFunction(
+    () => (document.querySelector('#chat-status')?.textContent ?? '').includes('(1/5)'),
+    null,
+    { polling: 100, timeout: 10_000 },
+  );
   assert.equal(
     await pageA.getByRole('textbox', { name: 'Message' }).inputValue(),
-    'Draft while offline',
+    '',
+    'offline Send queues the draft and clears the chat input',
   );
 
   // Restart server -> automatic reconnect succeeds
@@ -243,8 +250,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   // Banner auto-dismisses
   await waitForBannerHidden(pageA, 15_000);
 
-  // Draft chat sends cleanly on rebound connection
-  await clickFast(pageA.getByRole('button', { name: 'Send message' }));
+  // Draft chat queued offline flushes to the chat log on the rebound connection
   await pageA
     .locator('#chat-log li')
     .filter({ hasText: 'Draft while offline' })
@@ -682,6 +688,25 @@ test('offline chat outbox queues up to 5 messages with live retry countdown and 
     readyTimeout: 20_000,
   });
 
+  const chatInput = page.getByRole('textbox', { name: 'Message' });
+  const chatSubmit = page.locator('#chat-form button[type="submit"]');
+  const readChatSubmitState = async () =>
+    chatSubmit.evaluate((btn) => ({
+      disabled: btn.disabled,
+      ariaLabel: btn.getAttribute('aria-label'),
+      title: btn.getAttribute('title'),
+      i18nAriaLabel: btn.dataset.i18nAriaLabel ?? null,
+      i18nTitle: btn.dataset.i18nTitle ?? null,
+      offline: btn.dataset.offline ?? null,
+    }));
+
+  // Online baseline: Send button is enabled with standard accessible name
+  const onlineSubmitState = await readChatSubmitState();
+  assert.equal(onlineSubmitState.disabled, false);
+  assert.equal(onlineSubmitState.ariaLabel, 'Send message');
+  assert.equal(onlineSubmitState.title, 'Send message');
+  assert.equal(onlineSubmitState.offline, null);
+
   // Disconnect server and verify waiting banner shows a live retry countdown
   const port = server.port;
   await server.stop();
@@ -692,23 +717,75 @@ test('offline chat outbox queues up to 5 messages with live retry countdown and 
     { polling: 100, timeout: 15_000 },
   );
 
-  // Queue 5 messages via Enter while offline
-  const chatInput = page.getByRole('textbox', { name: 'Message' });
-  const submitOfflineAndRead = async (text) =>
+  // Offline state: Send button remains enabled, updates its accessible name, and stays in Tab order
+  const offlineSubmitState = await readChatSubmitState();
+  assert.equal(offlineSubmitState.disabled, false, 'chat submit button must stay enabled offline');
+  assert.equal(offlineSubmitState.ariaLabel, 'Send message (queues offline)');
+  assert.equal(offlineSubmitState.title, 'Send message (queues offline)');
+  assert.equal(offlineSubmitState.i18nAriaLabel, 'chat.queueOfflineAria');
+  assert.equal(offlineSubmitState.i18nTitle, 'chat.queueOfflineAria');
+  assert.equal(offlineSubmitState.offline, 'true');
+
+  await chatInput.evaluate((el) => el.focus());
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  const submitFocusedByTab = await chatSubmit.evaluate((btn) => document.activeElement === btn);
+  assert.equal(
+    submitFocusedByTab,
+    true,
+    'chat submit button must remain reachable via Tab while offline',
+  );
+
+  // Queue 5 messages while offline:
+  // - Message 1 via real browser Enter keypress (native HTML form submission, no disabled bypass)
+  // - Message 2 via accessible-name button locator + native btn.click() (no-op if disabled)
+  // - Messages 3-5 & 6 (overflow) via native submit button .click()
+  const submitOfflineViaEnter = async (text) => {
+    await page.evaluate((msg) => {
+      const input = document.querySelector('#chat-input');
+      const status = document.querySelector('#chat-status');
+      window.__pendingChatStatus = new Promise((resolve) => {
+        const observer = new MutationObserver(() => {
+          const next = status?.textContent?.trim() ?? '';
+          if (next) {
+            observer.disconnect();
+            resolve(next);
+          }
+        });
+        observer.observe(status, { childList: true, characterData: true, subtree: true });
+        setTimeout(() => {
+          observer.disconnect();
+          resolve(status?.textContent?.trim() ?? '');
+        }, 15_000);
+      });
+      input.focus();
+      input.value = msg;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, text);
+    await page.keyboard.press('Enter');
+    return page.evaluate(async () => {
+      const statusText = await window.__pendingChatStatus;
+      delete window.__pendingChatStatus;
+      return {
+        inputValue: document.querySelector('#chat-input')?.value ?? '',
+        statusText,
+      };
+    });
+  };
+
+  await page
+    .getByRole('button', { name: 'Send message (queues offline)' })
+    .waitFor({ state: 'visible', timeout: 10_000 });
+
+  const submitOfflineViaNativeClick = async (text) =>
     page.evaluate((msg) => {
       const input = document.querySelector('#chat-input');
+      const submit = document.querySelector('#chat-form button[type="submit"]');
       const status = document.querySelector('#chat-status');
       input.focus();
       input.value = msg;
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Enter',
-          code: 'Enter',
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      submit.click();
       return {
         inputValue: input.value,
         statusText: status?.textContent ?? '',
@@ -716,7 +793,10 @@ test('offline chat outbox queues up to 5 messages with live retry countdown and 
     }, text);
 
   for (let i = 1; i <= 5; i += 1) {
-    const result = await submitOfflineAndRead(`Queued ${i}`);
+    const result =
+      i === 1
+        ? await submitOfflineViaEnter(`Queued ${i}`)
+        : await submitOfflineViaNativeClick(`Queued ${i}`);
     assert.equal(result.inputValue, '', `chatInput must clear after queuing offline message ${i}`);
     assert.match(
       result.statusText,
@@ -732,8 +812,8 @@ test('offline chat outbox queues up to 5 messages with live retry countdown and 
     }
   }
 
-  // 6th message keeps draft in chatInput and shows queue-full notice
-  const overflowResult = await submitOfflineAndRead('Queued 6 overflow');
+  // 6th message keeps draft in chatInput and shows queue-full notice via button click
+  const overflowResult = await submitOfflineViaNativeClick('Queued 6 overflow');
   assert.equal(
     overflowResult.inputValue,
     'Queued 6 overflow',
@@ -756,6 +836,14 @@ test('offline chat outbox queues up to 5 messages with live retry countdown and 
     await clickFast(page.getByRole('button', { name: 'Retry now' }));
   }
   await waitForBannerState(page, 'reconnected', 30_000);
+
+  const reconnectedSubmitState = await readChatSubmitState();
+  assert.equal(reconnectedSubmitState.disabled, false);
+  assert.equal(reconnectedSubmitState.ariaLabel, 'Send message');
+  assert.equal(reconnectedSubmitState.title, 'Send message');
+  assert.equal(reconnectedSubmitState.i18nAriaLabel, 'chat.sendAria');
+  assert.equal(reconnectedSubmitState.i18nTitle, 'chat.sendAria');
+  assert.equal(reconnectedSubmitState.offline, null);
 
   await page.locator('#chat-log li').filter({ hasText: 'Queued 5' }).waitFor({ timeout: 20_000 });
 

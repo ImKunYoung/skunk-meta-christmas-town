@@ -2638,6 +2638,38 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
     /resumeToken = null;\s*setChatEnabled\(true\);\s*setRespawnEnabled\(true\);/,
     'Expected returnToLanding to re-enable #settings-respawn',
   );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /chatSubmit\.disabled\s*=\s*!enabled/,
+    'Expected setChatEnabled to keep chatSubmit enabled while offline for WCAG 4.1.2 / 2.1.1',
+  );
+  assert.match(
+    hudSessionSrc,
+    /function setChatEnabled\(enabled\)\s*\{[\s\S]*?const labelKey = online \? 'chat\.sendAria' : 'chat\.queueOfflineAria';[\s\S]*?chatSubmit\.disabled = false;[\s\S]*?chatSubmit\.dataset\.i18nAriaLabel = labelKey;[\s\S]*?chatSubmit\.dataset\.i18nTitle = labelKey;[\s\S]*?chatSubmit\.setAttribute\('aria-label', label\);[\s\S]*?chatSubmit\.title = label;[\s\S]*?chatSubmit\.dataset\.offline = 'true';[\s\S]*?\}/,
+    'Expected setChatEnabled to keep chatSubmit enabled and sync offline aria-label, title, and data-offline',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /event\.key === 'Enter' && !event\.shiftKey && chatSubmit\.disabled/,
+    'Expected disabled-button Enter bypass to be removed in favor of native form submission',
+  );
+  assert.match(
+    hudShellSrc,
+    /<button type="submit"[^>]*aria-label="Send message"[^>]*data-i18n-aria-label="chat\.sendAria"[^>]*title="Send message"[^>]*data-i18n-title="chat\.sendAria"/,
+    'Expected #chat-form submit button to declare matching i18n aria-label and title hooks',
+  );
+  const i18nEnHudSrc = readFileSync(new URL('../src/i18n-en-hud.js', import.meta.url), 'utf8');
+  const i18nKoHudSrc = readFileSync(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8');
+  assert.match(
+    i18nEnHudSrc,
+    /'chat\.queueOfflineAria':\s*'Send message \(queues offline\)'/,
+    'Expected EN HUD i18n dictionary to define chat.queueOfflineAria',
+  );
+  assert.match(
+    i18nKoHudSrc,
+    /'chat\.queueOfflineAria':\s*'메시지 보내기 \(오프라인 대기열에 저장\)'/,
+    'Expected KO HUD i18n dictionary to define chat.queueOfflineAria',
+  );
   assert.match(
     hudSessionSrc,
     /function requestTeleport\(payload\)\s*\{\s*if \(!self \|\| socket\?\.readyState !== WebSocket\.OPEN\)\s*\{\s*showToast\(t\('teleport\.rejectedTitle'\),\s*t\('teleport\.offlineDetail'\)\);\s*return false;\s*\}[\s\S]*?return true;\s*\}/,

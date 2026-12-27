@@ -849,13 +849,18 @@ test('photo mode hides non-essential .hud-stack children while preserving #event
   );
   assert.match(
     photoHideBlock[0],
+    /body\.photo-mode\s+#interactive-toast\b/,
+    'body.photo-mode must hide #interactive-toast with display: none !important',
+  );
+  assert.match(
+    photoHideBlock[0],
     /body\.photo-mode\s+\.meeting-slide-reader\b/,
     'body.photo-mode must hide .meeting-slide-reader with display: none !important',
   );
   assert.match(
     hudSrc,
-    /onStateChange:\s*\(active\)\s*=>\s*\{[\s\S]*?if\s*\(hasActiveInteractiveToast\(\)\)\s*\{\s*dismissToast\(\{\s*restoreFocus:\s*false\s*\}\);\s*\}/,
-    'photoModeController.onStateChange must dismiss active interactive toasts without restoring focus on Photo Mode entry',
+    /onStateChange:\s*\(active\)\s*=>\s*\{[\s\S]*?setInteractiveToastsPaused\(true,\s*\{\s*restoreFocus:\s*false\s*\}\);[\s\S]*?if\s*\(!photoMode\)\s*\{\s*setInteractiveToastsPaused\(false\);\s*\}/,
+    'photoModeController.onStateChange must pause interactive toasts without restoring focus on Photo Mode entry and resume them on exit',
   );
 
   const registerBlock = hudSrc.match(
