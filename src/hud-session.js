@@ -2645,18 +2645,10 @@ export function createHudSession(bridge) {
       triggers: () => [privateZoneBadge].filter(Boolean),
       logLabel: 'meeting slide reader',
       onError() {
-        if (!self) return;
-        showDeferredLoadError({
-          showToast,
-          title: t('meeting.errorLoadTitle'),
-          detail: t('meeting.errorLoadDetail'),
-          retryLabel: t('toast.retryAction'),
-          retryAriaLabel: t('meeting.retryLoadAria'),
-          onRetry: () => {
-            if (self && privateZoneHud.getActiveZone()) {
-              void ensureMeetingSlideReader();
-            }
-          },
+        showHudDeferredLoadError('meeting', () => {
+          if (privateZoneHud.getActiveZone()) {
+            void ensureMeetingSlideReader();
+          }
         });
       },
     },
@@ -3804,18 +3796,9 @@ export function createHudSession(bridge) {
         if (hudRoomSwitcher?.open) {
           overlayManager.close('room-switcher', { reason: 'programmatic' });
         }
-        if (self) {
-          showDeferredLoadError({
-            showToast,
-            title: t('room.errorLoadTitle'),
-            detail: t('room.errorLoadDetail'),
-            retryLabel: t('toast.retryAction'),
-            retryAriaLabel: t('room.retryLoadAria'),
-            onRetry: () => {
-              if (self) overlayManager.open('room-switcher', { opener: hudRoomSummary });
-            },
-          });
-        }
+        showHudDeferredLoadError('room', () => {
+          overlayManager.open('room-switcher', { opener: hudRoomSummary });
+        });
       },
     },
   );
@@ -4632,16 +4615,9 @@ export function createHudSession(bridge) {
         const failedOptions = pendingPhotoOpen;
         const wasPending = failedOptions !== null;
         pendingPhotoOpen = null;
-        if (wasPending && self) {
-          showDeferredLoadError({
-            showToast,
-            title: t('photo.errorLoadTitle'),
-            detail: t('photo.errorLoadDetail'),
-            retryLabel: t('toast.retryAction'),
-            retryAriaLabel: t('photo.retryLoadAria'),
-            onRetry: () => {
-              if (self) setPhotoMode(true, failedOptions);
-            },
+        if (wasPending) {
+          showHudDeferredLoadError('photo', () => {
+            setPhotoMode(true, failedOptions);
           });
         }
       });
@@ -4861,6 +4837,20 @@ export function createHudSession(bridge) {
 
   function showToast(title, detail, options) {
     return toastController.showToast(title, detail, options);
+  }
+
+  function showHudDeferredLoadError(prefix, onRetry) {
+    if (!self) return false;
+    return showDeferredLoadError({
+      showToast,
+      title: t(`${prefix}.errorLoadTitle`),
+      detail: t(`${prefix}.errorLoadDetail`),
+      retryLabel: t('toast.retryAction'),
+      retryAriaLabel: t(`${prefix}.retryLoadAria`),
+      onRetry: () => {
+        if (self) onRetry();
+      },
+    });
   }
 
   function triggerMeetingSlideAction(spotId, action) {
@@ -5683,23 +5673,12 @@ export function createHudSession(bridge) {
           if (districtMapModal) districtMapModal.hidden = true;
         }
         syncDistrictMapTriggers(false);
-        if (self) {
-          showDeferredLoadError({
-            showToast,
-            title: t('map.errorLoadTitle'),
-            detail: t('map.errorLoadDetail'),
-            retryLabel: t('toast.retryAction'),
-            retryAriaLabel: t('map.retryLoadAria'),
-            onRetry: () => {
-              if (self) {
-                overlayManager.open('district-map', {
-                  ...(failedOptions ?? {}),
-                  opener: failedOptions?.opener ?? mapToggle,
-                });
-              }
-            },
+        showHudDeferredLoadError('map', () => {
+          overlayManager.open('district-map', {
+            ...(failedOptions ?? {}),
+            opener: failedOptions?.opener ?? mapToggle,
           });
-        }
+        });
       },
     },
   );
@@ -6006,19 +5985,10 @@ export function createHudSession(bridge) {
       logLabel: 'onboarding checklist',
       onError() {
         pendingOnboardingSteps.clear();
-        if (!self) return;
-        showDeferredLoadError({
-          showToast,
-          title: t('onboarding.errorLoadTitle'),
-          detail: t('onboarding.errorLoadDetail'),
-          retryLabel: t('toast.retryAction'),
-          retryAriaLabel: t('onboarding.retryLoadAria'),
-          onRetry: () => {
-            if (!self) return;
-            void ensureOnboardingChecklist().then((ctrl) => {
-              if (ctrl && self) ctrl.replay();
-            });
-          },
+        showHudDeferredLoadError('onboarding', () => {
+          void ensureOnboardingChecklist().then((ctrl) => {
+            if (ctrl && self) ctrl.replay();
+          });
         });
       },
     },
@@ -6157,16 +6127,8 @@ export function createHudSession(bridge) {
         if (audioSettings?.open) {
           overlayManager.close('audio-settings', { reason: 'programmatic' });
         }
-        if (!self) return;
-        showDeferredLoadError({
-          showToast,
-          title: t('settings.errorLoadTitle'),
-          detail: t('settings.errorLoadDetail'),
-          retryLabel: t('toast.retryAction'),
-          retryAriaLabel: t('settings.retryLoadAria'),
-          onRetry: () => {
-            if (self) overlayManager.open('audio-settings', { opener: audioSettingsSummary });
-          },
+        showHudDeferredLoadError('settings', () => {
+          overlayManager.open('audio-settings', { opener: audioSettingsSummary });
         });
       },
     },
@@ -6243,16 +6205,8 @@ export function createHudSession(bridge) {
         if (coarsePointer.matches && navInput.touchMode === 'pad') {
           syncTouchModeUI('joystick');
         }
-        if (!self) return;
-        showDeferredLoadError({
-          showToast,
-          title: t('navPad.errorLoadTitle'),
-          detail: t('navPad.errorLoadDetail'),
-          retryLabel: t('toast.retryAction'),
-          retryAriaLabel: t('navPad.retryLoadAria'),
-          onRetry: () => {
-            if (self) overlayManager.open('nav-pad', failedOptions ?? {});
-          },
+        showHudDeferredLoadError('navPad', () => {
+          overlayManager.open('nav-pad', failedOptions ?? {});
         });
       },
     },
@@ -6282,16 +6236,8 @@ export function createHudSession(bridge) {
       fallback: null,
       logLabel: 'touch controls',
       onError() {
-        if (!self) return;
-        showDeferredLoadError({
-          showToast,
-          title: t('touch.errorLoadTitle'),
-          detail: t('touch.errorLoadDetail'),
-          retryLabel: t('toast.retryAction'),
-          retryAriaLabel: t('touch.retryLoadAria'),
-          onRetry: () => {
-            if (self && coarsePointer.matches) void ensureTouchControls();
-          },
+        showHudDeferredLoadError('touch', () => {
+          if (coarsePointer.matches) void ensureTouchControls();
         });
       },
     },
@@ -6455,23 +6401,12 @@ export function createHudSession(bridge) {
         pendingControlsHelpOpen = null;
         overlayManager.syncExpandedState('controls-help', false);
         syncControlsHelpTriggers(false);
-        if (self) {
-          showDeferredLoadError({
-            showToast,
-            title: t('help.errorLoadTitle'),
-            detail: t('help.errorLoadDetail'),
-            retryLabel: t('toast.retryAction'),
-            retryAriaLabel: t('help.retryLoadAria'),
-            onRetry: () => {
-              if (self) {
-                overlayManager.open('controls-help', {
-                  ...(failedOptions ?? {}),
-                  opener: audioSettingsSummary,
-                });
-              }
-            },
+        showHudDeferredLoadError('help', () => {
+          overlayManager.open('controls-help', {
+            ...(failedOptions ?? {}),
+            opener: audioSettingsSummary,
           });
-        }
+        });
       },
     },
   );
@@ -6623,20 +6558,10 @@ export function createHudSession(bridge) {
       onError() {
         const retryAction = pendingWayfindingRetry;
         pendingWayfindingRetry = null;
-        if (self) {
-          showDeferredLoadError({
-            showToast,
-            title: t('wayfinding.errorLoadTitle'),
-            detail: t('wayfinding.errorLoadDetail'),
-            retryLabel: t('toast.retryAction'),
-            retryAriaLabel: t('wayfinding.retryLoadAria'),
-            onRetry: () => {
-              if (!self) return;
-              if (retryAction) retryAction();
-              else void ensureWayfinding();
-            },
-          });
-        }
+        showHudDeferredLoadError('wayfinding', () => {
+          if (retryAction) retryAction();
+          else void ensureWayfinding();
+        });
       },
     },
   );
@@ -9444,20 +9369,12 @@ export function createHudSession(bridge) {
   }
 
   function showVoiceLoadErrorToast(onRetry) {
-    showDeferredLoadError({
-      showToast,
-      title: t('voice.errorLoadTitle'),
-      detail: t('voice.errorLoadDetail'),
-      retryLabel: t('toast.retryAction'),
-      retryAriaLabel: t('voice.retryLoadAria'),
-      onRetry: () => {
-        if (!self) return;
-        if (typeof onRetry === 'function') {
-          onRetry();
-        } else {
-          void initVoiceForConnection(socket, { trigger: micButton });
-        }
-      },
+    showHudDeferredLoadError('voice', () => {
+      if (typeof onRetry === 'function') {
+        onRetry();
+      } else {
+        void initVoiceForConnection(socket, { trigger: micButton });
+      }
     });
   }
 

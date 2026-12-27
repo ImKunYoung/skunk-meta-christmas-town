@@ -634,8 +634,17 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   assert.ok(setPhotoBlock, 'Expected setPhotoMode in hud-session.js');
   assert.match(
     setPhotoBlock[0],
-    /\.catch\(\([^)]*\)\s*=>\s*\{[\s\S]*?pendingPhotoOpen\s*=\s*null;[\s\S]*?showDeferredLoadError\(\{[\s\S]*?showToast,[\s\S]*?title:\s*t\('photo\.errorLoadTitle'\),[\s\S]*?detail:\s*t\('photo\.errorLoadDetail'\),/,
+    /\.catch\(\([^)]*\)\s*=>\s*\{[\s\S]*?pendingPhotoOpen\s*=\s*null;[\s\S]*?showHudDeferredLoadError\('photo',/,
     'setPhotoMode must clear pendingPhotoOpen and show localized error toast on import failure',
+  );
+  const deferredErrorHelperBlock = hudSrc.match(
+    /function\s+showHudDeferredLoadError\([\s\S]*?\n {2}\}/,
+  );
+  assert.ok(deferredErrorHelperBlock, 'Expected showHudDeferredLoadError in hud-session.js');
+  assert.match(
+    deferredErrorHelperBlock[0],
+    /showDeferredLoadError\(\{[\s\S]*?showToast,[\s\S]*?title:\s*t\(`\$\{prefix\}\.errorLoadTitle`\),[\s\S]*?detail:\s*t\(`\$\{prefix\}\.errorLoadDetail`\),/,
+    'showHudDeferredLoadError must delegate to showDeferredLoadError with localized errorLoadTitle and errorLoadDetail',
   );
   const captureBlock = hudSrc.match(/async\s+function\s+capturePhotoNow\([\s\S]*?\n {2}\}/);
   assert.ok(captureBlock, 'Expected capturePhotoNow in hud-session.js');
