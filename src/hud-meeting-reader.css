@@ -581,11 +581,20 @@
 }
 .meeting-poll-option-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 4px 6px;
 }
 .meeting-poll-option-row[hidden] {
   display: none;
+}
+.meeting-poll-option-row .meeting-poll-field-label {
+  flex: 0 0 auto;
+  min-width: 3.5rem;
+  white-space: nowrap;
+}
+.meeting-poll-option-row .meeting-poll-input {
+  flex: 1 1 120px;
 }
 .meeting-poll-input {
   flex: 1 1 auto;
@@ -597,6 +606,9 @@
   background: #110b1f;
   color: #f4ecff;
   font-size: 12px;
+}
+.meeting-poll-input[aria-invalid="true"] {
+  border-color: #ffb9a8;
 }
 .meeting-poll-input::placeholder {
   color: #b7a4d4;
