@@ -892,11 +892,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         );
       }
       // Finalize phrase pulse scalar for musicSparks size boost
-      if (dt > 0) {
-        sparkPulseLevel = max(maxPhrasePulse, decTimer(sparkPulseLevel, dt * 2.2));
-      } else if (maxPhrasePulse > sparkPulseLevel) {
-        sparkPulseLevel = maxPhrasePulse;
-      }
+      if (dt > 0) sparkPulseLevel = decTimer(sparkPulseLevel, dt * 2.2);
+      sparkPulseLevel = max(sparkPulseLevel, maxPhrasePulse);
     } finally {
       flushNameplateFrame();
     }
@@ -976,12 +973,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   }
 
   function setDensity(density) {
-    if (!orderedMusical.length) {
-      sparkGeo.setDrawRange(0, 0);
-      musicSparks.visible = false;
-      return 0;
-    }
-    const activeCount = scaleParticleCount(sparkCount, density);
+    const activeCount = orderedMusical.length ? scaleParticleCount(sparkCount, density) : 0;
     sparkGeo.setDrawRange(0, activeCount);
     musicSparks.visible = activeCount > 0;
     return activeCount;

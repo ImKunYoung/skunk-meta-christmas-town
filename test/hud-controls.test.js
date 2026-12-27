@@ -4375,6 +4375,23 @@ test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPee
     /playPresenceAlert\(kind\) \{\s*return engine \? engine\.playPresenceAlert\(kind\) : false;/,
     'expected the lazy cocoAudio facade in src/main.js to forward playPresenceAlert',
   );
+  assert.match(
+    mainSrc,
+    /playNpcTalkChime\(soundKind, pan = 0\) \{\s*return engine\?\.playNpcTalkChime\(soundKind, pan\);/,
+    'expected the lazy cocoAudio facade in src/main.js to forward playNpcTalkChime',
+  );
+  assert.match(
+    mainSrc,
+    /playAlebrijeSwoop\(pan = 0\) \{\s*return engine\?\.playAlebrijeSwoop\(pan\);/,
+    'expected the lazy cocoAudio facade in src/main.js to forward playAlebrijeSwoop',
+  );
+  assert.match(
+    mainSrc,
+    /onNpcPhrase\(fn\) \{[\s\S]*?engine\?\.onNpcPhrase\(fn\);/,
+    'expected the lazy cocoAudio facade in src/main.js to forward onNpcPhrase',
+  );
+  assert.match(hudSessionSrc, /cocoAudio\.playNpcTalkChime\(soundKind\);/);
+  assert.match(hudSessionSrc, /cocoAudio\.onNpcPhrase\?\.\(/);
   assert.match(hudSessionSrc, /durationMs:\s*3600/);
   assert.match(hudSessionSrc, /if \(!eventToast\.hidden && !presenceToastActive\)/);
   const resetMatches = hudSessionSrc.match(/presenceAlertQueue\.reset\(\)/g) ?? [];

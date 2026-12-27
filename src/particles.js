@@ -70,6 +70,19 @@ export function updateRingRange(attr, stride, start, written, limit) {
   attr.needsUpdate = true;
 }
 
+function createParticlePoints(geo, mat) {
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  return points;
+}
+
+function createSeededRandom(seed) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+}
+
 export function createSkyLanterns() {
   const count = 240;
   const positions = new Float32Array(count * 3);
@@ -83,11 +96,7 @@ export function createSkyLanterns() {
     new THREE.Color('#ff5ae8'),
     new THREE.Color('#4cf5ff'),
   ];
-  let seed = 41731;
-  const rnd = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 0x100000000;
-  };
+  const rnd = createSeededRandom(41731);
   for (let i = 0; i < count; i++) {
     positions[i * 3] = (rnd() - 0.5) * 480;
     positions[i * 3 + 1] = 3 + rnd() * 92;
@@ -140,8 +149,7 @@ export function createSkyLanterns() {
     }),
   });
 
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
+  const points = createParticlePoints(geo, mat);
   let activeCount = count;
   let burstCursor = 0;
   let currentTime = 0;
@@ -239,8 +247,7 @@ export function createFountainSparkles() {
     }),
   });
 
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
+  const points = createParticlePoints(geo, mat);
   points.visible = fountainDefs.length > 0;
 
   return {
@@ -276,11 +283,7 @@ export function createWonderlandFireflies() {
     new THREE.Color('#c2ff6b'),
     new THREE.Color('#b696ff'),
   ];
-  let seed = 88217;
-  const rnd = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 0x100000000;
-  };
+  const rnd = createSeededRandom(88217);
   for (let i = 0; i < count; i++) {
     const core = i < 240;
     positions[i * 3] = core ? (rnd() - 0.5) * 95 : (rnd() - 0.5) * 440;
@@ -313,8 +316,7 @@ export function createWonderlandFireflies() {
     }),
   });
 
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
+  const points = createParticlePoints(geo, mat);
 
   return {
     points,
@@ -395,8 +397,7 @@ export function createFireworks() {
     }),
   });
 
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
+  const points = createParticlePoints(geo, mat);
 
   let activeBursts = maxBursts;
   let slot = 0;
@@ -469,14 +470,12 @@ export function createFireworks() {
       ambientTimer -= dt;
       if (ambientTimer <= 0) {
         ambientTimer = 3.2 + Math.random() * 3.0;
-        if (activeBursts > 0) {
-          spawn(
-            (Math.random() - 0.5) * 320,
-            40 + Math.random() * 44,
-            -80 - Math.random() * 360,
-            'festive',
-          );
-        }
+        spawn(
+          (Math.random() - 0.5) * 320,
+          40 + Math.random() * 44,
+          -80 - Math.random() * 360,
+          'festive',
+        );
       }
     },
   };

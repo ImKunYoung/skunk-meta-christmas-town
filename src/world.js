@@ -1774,11 +1774,14 @@ export function createWorld(canvas, names, initialGraphics) {
       }),
     { fallback: null },
   );
+  function getPointScale() {
+    return height * renderer.getPixelRatio() * 0.5;
+  }
   let alebrijes = null;
   const ensureAlebrijes = createSingleFlightLoader(
     () =>
       import('./alebrijes.js').then(({ createSoaringAlebrijes: createFlock }) => {
-        const pointScale = height * renderer.getPixelRatio() * 0.5;
+        const pointScale = getPointScale();
         alebrijes = createFlock(scene, alebrijeDefs.length ? alebrijeDefs : undefined);
         alebrijes.setScale(pointScale);
         alebrijes.setDensity(graphics.particleDensity);
@@ -2000,7 +2003,7 @@ export function createWorld(canvas, names, initialGraphics) {
       cameraPoseVersion += 1;
       cameraMatrixDirty = true;
     }
-    const pointScale = height * renderer.getPixelRatio() * 0.5;
+    const pointScale = getPointScale();
     lanterns.points.material.uniforms.uScale.value = pointScale;
     fireworks.points.material.uniforms.uScale.value = pointScale;
     if (fountainSparkles) fountainSparkles.points.material.uniforms.uScale.value = pointScale;
@@ -2280,7 +2283,7 @@ export function createWorld(canvas, names, initialGraphics) {
     initDistrict() {
       if (districtInitialized) return;
       districtInitialized = true;
-      const pointScale = height * renderer.getPixelRatio() * 0.5;
+      const pointScale = getPointScale();
       fountainSparkles = createFountainSparkles();
       fountainSparkles.points.material.uniforms.uScale.value = pointScale;
       fountainSparkles.setDensity(graphics.particleDensity);

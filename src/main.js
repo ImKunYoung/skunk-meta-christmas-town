@@ -223,6 +223,7 @@ function createLazyCocoAudio() {
   let suspended = false;
   let pendingUnlock = false;
   const stateListeners = new Set();
+  const npcPhraseListeners = new Set();
 
   function notify() {
     for (const fn of stateListeners) fn();
@@ -242,6 +243,7 @@ function createLazyCocoAudio() {
         engine.setMuted(muted);
         engine.setVoiceDucking(voiceDucking);
         engine.onStateChange(notify);
+        for (const fn of npcPhraseListeners) engine.onNpcPhrase(fn);
         if (pendingUnlock && !muted && !suspended) {
           engine.unlock();
         }
@@ -296,6 +298,17 @@ function createLazyCocoAudio() {
     },
     playPresenceAlert(kind) {
       return engine ? engine.playPresenceAlert(kind) : false;
+    },
+    playNpcTalkChime(soundKind, pan = 0) {
+      return engine?.playNpcTalkChime(soundKind, pan);
+    },
+    playAlebrijeSwoop(pan = 0) {
+      return engine?.playAlebrijeSwoop(pan);
+    },
+    onNpcPhrase(fn) {
+      npcPhraseListeners.add(fn);
+      engine?.onNpcPhrase(fn);
+      return () => npcPhraseListeners.delete(fn);
     },
     async playTestTone() {
       return Boolean(await (await ensureEngine())?.playTestTone());
@@ -534,23 +547,15 @@ function applyLocale() {
   updateInvitePreview();
   renderRoomOccupancy({ announce: false });
   if (!roomSlugError.hidden) {
-    setFieldErrorState({
-      input: roomSlugInput,
-      errorEl: roomSlugError,
-      message: t('room.customInvalid'),
-      announcer,
-      announce: false,
-    });
+    showFieldErrorSilently(roomSlugInput, roomSlugError, t('room.customInvalid'));
   }
   if (visitorNameError && !visitorNameError.hidden) {
-    setFieldErrorState({
-      input: visitorName,
-      errorEl: visitorNameError,
-      message: t('arrival.nameRequired'),
-      announcer,
-      announce: false,
-    });
+    showFieldErrorSilently(visitorName, visitorNameError, t('arrival.nameRequired'));
   }
+}
+
+function showFieldErrorSilently(input, errorEl, message) {
+  setFieldErrorState({ input, errorEl, message, announcer, announce: false });
 }
 
 function formatRoomName(roomId) {
@@ -839,6 +844,12 @@ function renderMicLevel(level, options) {
   hudSession?.renderMicLevel?.(level, options);
 }
 
+function clearMicTestMessage() {
+  micTestMessage = '';
+  micTestMessageKey = null;
+  renderMicTestUI({ announce: false });
+}
+
 function renderMicTestUI({ announce = true } = {}) {
   const active = micTestState === 'on';
   const pending = micTestState === 'pending';
@@ -1061,6 +1072,11 @@ function showNewAudioDeviceToast(
   });
 }
 
+function clearMicDeviceSelection() {
+  if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
+  hudSession?.setHudMicDeviceValue('');
+}
+
 async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
   const activeVoice = voice;
   const [inputs, outputInfo, monitor] = await Promise.all([
@@ -1094,8 +1110,7 @@ async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
   ) {
     savedMicDeviceId = '';
     writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
-    if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
-    hudSession?.setHudMicDeviceValue('');
+    clearMicDeviceSelection();
   }
 
   if (outputDisconnected && supportsOutput) {
@@ -1248,9 +1263,7 @@ function initVoiceForConnection(
   if (voiceInitPromise && nextTriggers.length > 0) loadVoiceModule.markBusy(nextTriggers);
   if (voiceInitPromise) return voiceInitPromise;
   if (prejoin && micTestMessageKey === 'voice.loadError') {
-    micTestMessage = '';
-    micTestMessageKey = null;
-    renderMicTestUI({ announce: false });
+    clearMicTestMessage();
   }
   activeVoiceTriggers = nextTriggers;
   const initPromise = Promise.all([loadVoiceModule(), cocoAudio.whenPendingLoad()])
@@ -1267,9 +1280,7 @@ function initVoiceForConnection(
       }
       hudSession?.clearVoiceLoadError?.();
       if (micTestMessageKey === 'voice.loadError') {
-        micTestMessage = '';
-        micTestMessageKey = null;
-        renderMicTestUI({ announce: false });
+        clearMicTestMessage();
       }
       voice = createVoice(activeSocket, (...args) => hudSession?.showMic(...args), {
         onPlaybackBlocked(blocked) {
@@ -1303,8 +1314,7 @@ function initVoiceForConnection(
         onMicFallback() {
           savedMicDeviceId = '';
           writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
-          if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
-          hudSession?.setHudMicDeviceValue('');
+          clearMicDeviceSelection();
           void refreshAudioDevices();
           if (hudSession?.hasSelf()) {
             hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'), {
@@ -1321,9 +1331,7 @@ function initVoiceForConnection(
           void refreshAudioDevices();
           let cleared = Boolean(hudSession?.clearDeniedMicError());
           if (micTestMessageKey === 'voice.denied') {
-            micTestMessage = '';
-            micTestMessageKey = null;
-            renderMicTestUI({ announce: false });
+            clearMicTestMessage();
             cleared = true;
           }
           if (cleared) {
@@ -1580,9 +1588,7 @@ get('join-form').addEventListener('submit', async (event) => {
     voice.stopTest();
   }
   if (micTestMessage || micTestMessageKey) {
-    micTestMessage = '';
-    micTestMessageKey = null;
-    renderMicTestUI({ announce: false });
+    clearMicTestMessage();
     hudSession?.renderMicStatus?.();
   }
   cocoAudio.unlock();
@@ -1739,11 +1745,15 @@ function formatMegabytes(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1);
 }
 
-function updateLoadProgress(progress) {
-  entryStatus.classList.remove('is-error');
+function hideEntryRecoveryButtons() {
   retryLoadButton.hidden = true;
   if (entryCopyDiagnosticsButton) entryCopyDiagnosticsButton.hidden = true;
   if (entryWebglGuide) entryWebglGuide.hidden = true;
+}
+
+function updateLoadProgress(progress) {
+  entryStatus.classList.remove('is-error');
+  hideEntryRecoveryButtons();
   if (entryDiagStatus) entryDiagStatus.hidden = true;
   entryDiagStatusKey = null;
   const showProgress = (pct, statusKey, metaText = `${pct}%`) => {
@@ -1800,9 +1810,7 @@ async function openDistrict() {
   entryDiagStatusKey = null;
   retryLoadButton.dataset.i18n = 'arrival.retryLoad';
   retryLoadButton.textContent = t('arrival.retryLoad');
-  retryLoadButton.hidden = true;
-  if (entryCopyDiagnosticsButton) entryCopyDiagnosticsButton.hidden = true;
-  if (entryWebglGuide) entryWebglGuide.hidden = true;
+  hideEntryRecoveryButtons();
   if (entryDiagStatus) {
     entryDiagStatus.textContent = '';
     entryDiagStatus.hidden = true;
