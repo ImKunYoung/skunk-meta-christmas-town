@@ -654,12 +654,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
       };
     }
 
-    function serializeMeetingPolls() {
+    function serializeMeetingSpotMap(serializeSpot) {
       const snapshot = {};
       for (const spot of MEETING_SPOTS) {
-        snapshot[spot.id] = serializeMeetingPoll(meetingPolls[spot.id]);
+        snapshot[spot.id] = serializeSpot(spot.id);
       }
       return snapshot;
+    }
+
+    function serializeMeetingPolls() {
+      return serializeMeetingSpotMap((spotId) => serializeMeetingPoll(meetingPolls[spotId]));
     }
 
     function serializeMeetingTimer(timer, nowMs = Date.now()) {
@@ -676,22 +680,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function serializeMeetingTimers(nowMs = Date.now()) {
-      const snapshot = {};
-      for (const spot of MEETING_SPOTS) {
-        snapshot[spot.id] = serializeMeetingTimer(meetingTimers[spot.id], nowMs);
-      }
-      return snapshot;
+      return serializeMeetingSpotMap((spotId) =>
+        serializeMeetingTimer(meetingTimers[spotId], nowMs),
+      );
     }
 
     function serializeMeetingPresenters() {
-      const snapshot = {};
-      for (const spot of MEETING_SPOTS) {
-        const lock = meetingPresenters[spot.id];
-        snapshot[spot.id] = lock
-          ? { presenterId: lock.presenterId, presenterName: lock.presenterName }
-          : null;
-      }
-      return snapshot;
+      return serializeMeetingSpotMap((spotId) => {
+        const lock = meetingPresenters[spotId];
+        return lock ? { presenterId: lock.presenterId, presenterName: lock.presenterName } : null;
+      });
     }
 
     function broadcastMeetingPresenter(spotId) {
@@ -701,6 +699,35 @@ export function attachRoom(http, publicOrigin, options = {}) {
         spotId,
         presenterId: lock?.presenterId ?? null,
         presenterName: lock?.presenterName ?? null,
+      });
+    }
+
+    function broadcastMeetingPoll(action, spotId, peer, poll) {
+      broadcast({
+        type: 'meeting_poll',
+        action,
+        spotId,
+        actorId: peer.player.id,
+        actorName: peer.player.name,
+        poll: serializeMeetingPoll(poll),
+      });
+    }
+
+    function commitMeetingTimer(action, spotId, peer, nowMs, nextState) {
+      const nextTimer = {
+        ...nextState,
+        updatedById: peer.player.id,
+        updatedByName: peer.player.name,
+      };
+      meetingTimers[spotId] = nextTimer;
+      broadcast({
+        type: 'meeting_timer',
+        action,
+        spotId,
+        actorId: peer.player.id,
+        actorName: peer.player.name,
+        timer: serializeMeetingTimer(nextTimer, nowMs),
+        serverNow: nowMs,
       });
     }
 
@@ -1674,14 +1701,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           closedAt: null,
         };
         meetingPolls[spot.id] = nextPoll;
-        broadcast({
-          type: 'meeting_poll',
-          action: 'create',
-          spotId: spot.id,
-          actorId: peer.player.id,
-          actorName: peer.player.name,
-          poll: serializeMeetingPoll(nextPoll),
-        });
+        broadcastMeetingPoll('create', spot.id, peer, nextPoll);
         return;
       }
 
@@ -1704,14 +1724,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (current.votes.get(peer.player.id) === optionIndex) return;
         if (!consumeToken(peer.rateLimits.meetingPoll)) return;
         current.votes.set(peer.player.id, optionIndex);
-        broadcast({
-          type: 'meeting_poll',
-          action: 'vote',
-          spotId: spot.id,
-          actorId: peer.player.id,
-          actorName: peer.player.name,
-          poll: serializeMeetingPoll(current),
-        });
+        broadcastMeetingPoll('vote', spot.id, peer, current);
         return;
       }
 
@@ -1720,14 +1733,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!consumeToken(peer.rateLimits.meetingPoll)) return;
         current.status = 'closed';
         current.closedAt = Date.now();
-        broadcast({
-          type: 'meeting_poll',
-          action: 'close',
-          spotId: spot.id,
-          actorId: peer.player.id,
-          actorName: peer.player.name,
-          poll: serializeMeetingPoll(current),
-        });
+        broadcastMeetingPoll('close', spot.id, peer, current);
         return;
       }
 
@@ -1735,14 +1741,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!current) return;
         if (!consumeToken(peer.rateLimits.meetingPoll)) return;
         meetingPolls[spot.id] = null;
-        broadcast({
-          type: 'meeting_poll',
-          action: 'clear',
-          spotId: spot.id,
-          actorId: peer.player.id,
-          actorName: peer.player.name,
-          poll: null,
-        });
+        broadcastMeetingPoll('clear', spot.id, peer, null);
       }
     }
 
@@ -1776,23 +1775,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           nextRemainingMs = nextDurationMs;
         }
         if (!consumeToken(peer.rateLimits.meetingTimer)) return;
-        const nextTimer = {
+        commitMeetingTimer('start', spot.id, peer, nowMs, {
           status: 'running',
           durationMs: nextDurationMs,
           remainingMs: nextRemainingMs,
           endsAt: nowMs + nextRemainingMs,
-          updatedById: peer.player.id,
-          updatedByName: peer.player.name,
-        };
-        meetingTimers[spot.id] = nextTimer;
-        broadcast({
-          type: 'meeting_timer',
-          action: 'start',
-          spotId: spot.id,
-          actorId: peer.player.id,
-          actorName: peer.player.name,
-          timer: serializeMeetingTimer(nextTimer, nowMs),
-          serverNow: nowMs,
         });
         return;
       }
@@ -1801,23 +1788,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (current.status !== 'running') return;
         const remainingMs = computeMeetingTimerRemainingMs(current, nowMs);
         if (!consumeToken(peer.rateLimits.meetingTimer)) return;
-        const nextTimer = {
+        commitMeetingTimer('pause', spot.id, peer, nowMs, {
           status: 'paused',
           durationMs: current.durationMs,
           remainingMs,
           endsAt: null,
-          updatedById: peer.player.id,
-          updatedByName: peer.player.name,
-        };
-        meetingTimers[spot.id] = nextTimer;
-        broadcast({
-          type: 'meeting_timer',
-          action: 'pause',
-          spotId: spot.id,
-          actorId: peer.player.id,
-          actorName: peer.player.name,
-          timer: serializeMeetingTimer(nextTimer, nowMs),
-          serverNow: nowMs,
         });
         return;
       }
@@ -1825,23 +1800,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (action === 'reset') {
         const nextDurationMs = requestedDurationMs ?? current.durationMs;
         if (!consumeToken(peer.rateLimits.meetingTimer)) return;
-        const nextTimer = {
+        commitMeetingTimer('reset', spot.id, peer, nowMs, {
           status: 'idle',
           durationMs: nextDurationMs,
           remainingMs: nextDurationMs,
           endsAt: null,
-          updatedById: peer.player.id,
-          updatedByName: peer.player.name,
-        };
-        meetingTimers[spot.id] = nextTimer;
-        broadcast({
-          type: 'meeting_timer',
-          action: 'reset',
-          spotId: spot.id,
-          actorId: peer.player.id,
-          actorName: peer.player.name,
-          timer: serializeMeetingTimer(nextTimer, nowMs),
-          serverNow: nowMs,
         });
       }
     }
