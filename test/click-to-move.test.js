@@ -1176,3 +1176,244 @@ test('pathfinder caches symmetric reverse edges on bidirectional corridors and e
   assert.equal(upperPath[upperPath.length - 1].floor, 4);
   assert.ok(boundedPf.getCacheStats().tileCount <= 8);
 });
+
+test('adaptive pickGroundPoint and grid-accelerated LOS match baseline on bridges, plazas, curbs, and behind buildings with >70% fewer queries', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const cameraLosStats = { cellsVisited: 0, cellsSkipped: 0, blockedChecks: 0 };
+  const nav = createNavigation(district, { cameraLosStats });
+
+  // Reference fixed-step (0.35m march + 0.12m LOS) ground picker for parity comparison.
+  function referencePickGround({ origin, direction }) {
+    const { x: ox, y: oy, z: oz } = origin;
+    const { x: dx, y: dy, z: dz } = direction;
+    const dirLen = Math.hypot(dx, dy, dz);
+    if (dirLen < 1e-6) return null;
+    const ndx = dx / dirLen;
+    const ndy = dy / dirLen;
+    const ndz = dz / dirLen;
+    if (ndy > 0.15) return null;
+    let prevT = 0.45;
+    let prevPy = oy + ndy * prevT;
+    let queries = 0;
+    for (let t = 0.45 + 0.35; t <= 48 + 1e-4; t += 0.35) {
+      const sampleT = Math.min(t, 48);
+      const px = ox + ndx * sampleT;
+      const py = oy + ndy * sampleT;
+      const pn = -(oz + ndz * sampleT);
+      queries += 1;
+      const f = nav.floorAt(px, pn, py);
+      if (f !== undefined && py <= f + 0.04 && prevPy >= f - 0.12) {
+        let lo = prevT;
+        let hi = sampleT;
+        for (let i = 0; i < 6; i++) {
+          const mid = (lo + hi) * 0.5;
+          queries += 1;
+          const mf = nav.floorAt(ox + ndx * mid, -(oz + ndz * mid), oy + ndy * mid);
+          if (mf !== undefined && oy + ndy * mid <= mf) hi = mid;
+          else lo = mid;
+        }
+        const hx = ox + ndx * hi;
+        const hy = oy + ndy * hi;
+        const hn = -(oz + ndz * hi);
+        queries += 1;
+        const hf = nav.floorAt(hx, hn, hy);
+        if (hf !== undefined && Math.abs(hy - hf) <= 0.38 && nav.canStand(hx, hn, hf)) {
+          queries += 1;
+          const segDist = Math.hypot(hx - ox, hn - -oz, hf + 0.22 - oy);
+          const fixedLosSteps = Math.max(1, Math.ceil(segDist / 0.12));
+          const clearT = nav.clipCameraSegment(ox, -oz, oy, hx, hn, hf + 0.22, 0.12);
+          queries +=
+            clearT < 1
+              ? Math.min(fixedLosSteps, Math.round(clearT * fixedLosSteps) + 1)
+              : fixedLosSteps;
+          if (clearT < 0.96) return { hit: null, queries };
+          return { hit: { x: hx, north: hn, floor: hf }, queries };
+        }
+      }
+      prevT = sampleT;
+      prevPy = py;
+    }
+    return { hit: null, queries };
+  }
+
+  // Test across Marigold Bridge, distant plaza sightline, uphill stairs, and building-occluded ground.
+  const scenarios = [
+    {
+      label: 'Marigold Bridge near',
+      origin: { x: 0, y: 1.64, z: 0 },
+      direction: { x: 0, y: -0.22, z: -1 },
+      expectHit: true,
+    },
+    {
+      label: 'Distant plaza approach (~34m uphill stairs)',
+      origin: { x: 0, y: 2.2, z: -20 },
+      direction: { x: 0, y: -0.049, z: -1 },
+      expectHit: true,
+    },
+    {
+      label: 'Distant Marigold Bridge (~41m open sightline)',
+      origin: { x: 0, y: 1.64, z: 0 },
+      direction: { x: 0, y: -0.04, z: -1 },
+      expectHit: true,
+    },
+    {
+      label: 'Distant Central Plaza (~33m open sightline)',
+      origin: { x: -6, y: 2.54, z: -60 },
+      direction: { x: 0, y: -0.05, z: -1 },
+      expectHit: true,
+    },
+    {
+      label: 'Occluded behind building wall',
+      origin: { x: -16, y: 2.54, z: -70 },
+      direction: { x: -0.75, y: -0.09, z: -0.65 },
+      expectHit: false,
+    },
+  ];
+
+  let totalBaselineQueries = 0;
+  let totalAdaptiveQueries = 0;
+
+  for (const scenario of scenarios) {
+    const baseline = referencePickGround(scenario);
+    let floorCalls = 0;
+    let canStandCalls = 0;
+    const prevBlocked = cameraLosStats.blockedChecks;
+    const actual = pickGroundPoint({
+      origin: scenario.origin,
+      direction: scenario.direction,
+      floorAt: (x, n, y) => {
+        floorCalls += 1;
+        return nav.floorAt(x, n, y);
+      },
+      canStand: (x, n, f) => {
+        canStandCalls += 1;
+        return nav.canStand(x, n, f);
+      },
+      clipCameraSegment: nav.clipCameraSegment,
+    });
+    const blockedChecks = cameraLosStats.blockedChecks - prevBlocked;
+    const adaptiveQueries = floorCalls + canStandCalls + blockedChecks;
+    totalBaselineQueries += baseline.queries;
+    totalAdaptiveQueries += adaptiveQueries;
+
+    assert.equal(Boolean(actual), scenario.expectHit, `Unexpected hit state for ${scenario.label}`);
+    assert.equal(
+      Boolean(actual),
+      Boolean(baseline.hit),
+      `Adaptive hit/miss must match baseline for ${scenario.label}`,
+    );
+    if (actual && baseline.hit) {
+      const dirLen = Math.hypot(scenario.direction.x, scenario.direction.y, scenario.direction.z);
+      const maxRayProjectionErr = Math.max(0.25, 0.045 / Math.abs(scenario.direction.y / dirLen));
+      const err = Math.hypot(
+        actual.x - baseline.hit.x,
+        actual.north - baseline.hit.north,
+        actual.floor - baseline.hit.floor,
+      );
+      assert.ok(
+        err <= maxRayProjectionErr,
+        `Adaptive hit differed from baseline by ${err.toFixed(3)}m (limit ${maxRayProjectionErr.toFixed(3)}m) on ${scenario.label}`,
+      );
+      assert.ok(
+        Math.abs(actual.floor - nav.floorAt(actual.x, actual.north, actual.floor)) < 0.02,
+        `Adaptive hit floor mismatch on ${scenario.label}`,
+      );
+      assert.equal(nav.canStand(actual.x, actual.north, actual.floor), true);
+    }
+  }
+
+  assert.ok(
+    totalAdaptiveQueries < totalBaselineQueries * 0.3,
+    `Expected >70% spatial query reduction across scenarios (${totalAdaptiveQueries} vs ${totalBaselineQueries})`,
+  );
+
+  // Shallow horizon misses (0.01 <= ndy <= 0.15) perform far fewer than 135 floorAt calls.
+  let horizonFloorCalls = 0;
+  const horizonHit = pickGroundPoint({
+    origin: { x: 0, y: 1.64, z: 0 },
+    direction: { x: 0, y: 0.05, z: -1 },
+    floorAt: (x, n, y) => {
+      horizonFloorCalls += 1;
+      return nav.floorAt(x, n, y);
+    },
+    canStand: nav.canStand,
+    clipCameraSegment: nav.clipCameraSegment,
+  });
+  assert.equal(horizonHit, null);
+  assert.ok(
+    horizonFloorCalls < 50,
+    `Expected shallow horizon miss to use <50 floorAt calls, got ${horizonFloorCalls}`,
+  );
+
+  // Rays starting above maxFloor and aiming upward exit immediately with zero floorAt calls.
+  let aboveEnvelopeCalls = 0;
+  const aboveHit = pickGroundPoint({
+    origin: { x: 0, y: 28, z: 0 },
+    direction: { x: 0, y: 0.05, z: -1 },
+    floorAt: () => {
+      aboveEnvelopeCalls += 1;
+      return 0;
+    },
+    canStand: () => true,
+  });
+  assert.equal(aboveHit, null);
+  assert.equal(aboveEnvelopeCalls, 0);
+
+  // Narrow walkable curb (0.9m deep) and elevated bridge are hit without being stepped over.
+  const curbNav = createNavigation({
+    walks: [
+      ['Plaza', -10, 10, 0, 12, 0],
+      ['Narrow Curb', -4, 4, 12, 12.9, 0.25],
+      ['Upper Deck', -10, 10, 12.9, 25, 0.25],
+    ],
+    quads: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+  });
+  const curbHit = pickGroundPoint({
+    origin: { x: 0, y: 1.8, z: -6 },
+    direction: { x: 0, y: -0.24, z: -1 },
+    floorAt: curbNav.floorAt,
+    canStand: curbNav.canStand,
+    clipCameraSegment: curbNav.clipCameraSegment,
+  });
+  assert.ok(curbHit, 'Expected hit on narrow curb');
+  assert.ok(
+    curbHit.north >= 11.9 && curbHit.north <= 13.0,
+    `Expected curb hit near north=12.4, got ${curbHit.north}`,
+  );
+  assert.equal(curbHit.floor, 0.25);
+});
+
+test('preparePointerRay skips redundant camera.updateMatrixWorld() and hud-session skips duplicate hover picks when pose is unchanged', () => {
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const preparePointerRayMatch = worldSrc.match(
+    /function preparePointerRay\([^)]*\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(preparePointerRayMatch, 'Expected preparePointerRay() in src/world.js');
+  assert.match(
+    preparePointerRayMatch[0],
+    /if\s*\(\s*cameraMatrixDirty\s*\|\|\s*camera\.matrixWorldNeedsUpdate\s*\)\s*\{[\s\S]*?camera\.updateMatrixWorld\(\)/,
+    'preparePointerRay() must only call camera.updateMatrixWorld() when the camera matrix is dirty',
+  );
+  assert.match(
+    worldSrc,
+    /getCameraPoseVersion\(\)\s*\{\s*return cameraPoseVersion;\s*\}/,
+    'world.js must expose getCameraPoseVersion() for hover pick deduplication',
+  );
+
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSrc,
+    /event\.clientX === lastHoverPickX &&[\s\S]*?event\.clientY === lastHoverPickY &&[\s\S]*?hoverPoseVersion === lastHoverPoseVersion/,
+    'hud-session.js pointermove must skip duplicate hover picks when pointer coordinates and camera pose are unchanged',
+  );
+  assert.match(
+    hudSrc,
+    /canvas\.addEventListener\('pointerleave',\s*\(\)\s*=>\s*\{\s*resetHoverPickCache\(\);/,
+    'hud-session.js pointerleave must reset cached hover pick coordinates',
+  );
+});

@@ -2977,8 +2977,17 @@ export function createHudSession(bridge) {
   let clickToMove = null;
   let lastGroundClick = null;
   let lastHoverPickAt = 0;
+  let lastHoverPickX = Number.NaN;
+  let lastHoverPickY = Number.NaN;
+  let lastHoverPoseVersion = -1;
   let pendingGroundClickToken = 0;
   let hasPendingGroundClick = false;
+
+  function resetHoverPickCache() {
+    lastHoverPickX = Number.NaN;
+    lastHoverPickY = Number.NaN;
+    lastHoverPoseVersion = -1;
+  }
 
   function cancelPendingGroundClick() {
     if (!hasPendingGroundClick) return false;
@@ -11433,6 +11442,7 @@ export function createHudSession(bridge) {
         const movedPx = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
         if (movedPx <= thresholdPx) return;
         drag.dragged = true;
+        resetHoverPickCache();
         syncGroundRing({ hover: null });
       }
       lookController.queuePointerLook(event.clientX - drag.x, event.clientY - drag.y);
@@ -11450,13 +11460,28 @@ export function createHudSession(bridge) {
     ) {
       return;
     }
+    const hoverPoseVersion = world?.getCameraPoseVersion?.();
+    if (
+      event.clientX === lastHoverPickX &&
+      event.clientY === lastHoverPickY &&
+      hoverPoseVersion !== undefined &&
+      hoverPoseVersion === lastHoverPoseVersion
+    ) {
+      return;
+    }
     const now = performance.now();
     if (now - lastHoverPickAt < 28) return;
     lastHoverPickAt = now;
     const hit = world?.pickGround?.(event.clientX, event.clientY) ?? null;
+    if (world?.isGroundRingReady?.() !== false) {
+      lastHoverPickX = event.clientX;
+      lastHoverPickY = event.clientY;
+      lastHoverPoseVersion = hoverPoseVersion ?? -1;
+    }
     syncGroundRing({ hover: hit });
   });
   canvas.addEventListener('pointerleave', () => {
+    resetHoverPickCache();
     if (!drag) syncGroundRing({ hover: null });
   });
   canvas.addEventListener('pointerup', (event) => {

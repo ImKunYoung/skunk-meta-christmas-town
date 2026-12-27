@@ -163,6 +163,7 @@ function containsPoint(desc, x, north) {
 
 const EMPTY_INT32 = new Int32Array(0);
 const EMPTY_UINT32 = new Uint32Array(0);
+const EMPTY_UINT8 = new Uint8Array(0);
 
 function buildOffsets(offsets) {
   let total = 0;
@@ -568,9 +569,31 @@ function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
     activeBucketCount,
   );
 
+  const cellHasObstacle = new Uint8Array(activeCellCount);
+  const bucketHasObstacle = new Uint8Array(activeBucketCount);
+  for (let activeCell = 0; activeCell < activeCellCount; activeCell++) {
+    const levelBase = activeCell * levelCount;
+    let cellBlocked = 0;
+    for (let h = 0; h < levelCount; h++) {
+      const bucket = levelToBucket[levelBase + h];
+      if (bucket < 0) continue;
+      if (
+        levelBoxOffsets[bucket] < levelBoxOffsets[bucket + 1] ||
+        levelObbOffsets[bucket] < levelObbOffsets[bucket + 1] ||
+        levelCircleOffsets[bucket] < levelCircleOffsets[bucket + 1]
+      ) {
+        bucketHasObstacle[bucket] = 1;
+        cellBlocked = 1;
+      }
+    }
+    if (cellBlocked) cellHasObstacle[activeCell] = 1;
+  }
+
   return {
     cellToActive,
     levelToBucket,
+    cellHasObstacle,
+    bucketHasObstacle,
     cellSurfaceOffsets,
     cellSurfaceItems,
     levelSurfaceOffsets,
@@ -593,10 +616,13 @@ function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
 
 export function createNavigation(initialDistrict = null, options = null) {
   const footingStats = options?.footingStats ?? null;
+  const cameraLosStats = options?.cameraLosStats ?? null;
   let district = initialDistrict;
   let districtVersion = 0;
   let cellToActive = EMPTY_INT32;
   let levelToBucket = EMPTY_INT32;
+  let cellHasObstacle = EMPTY_UINT8;
+  let bucketHasObstacle = EMPTY_UINT8;
   let cellSurfaceOffsets = EMPTY_UINT32;
   let cellSurfaceItems = EMPTY_UINT32;
   let levelSurfaceOffsets = EMPTY_UINT32;
@@ -628,6 +654,8 @@ export function createNavigation(initialDistrict = null, options = null) {
   function resetSpatialGrid() {
     cellToActive = EMPTY_INT32;
     levelToBucket = EMPTY_INT32;
+    cellHasObstacle = EMPTY_UINT8;
+    bucketHasObstacle = EMPTY_UINT8;
     cellSurfaceOffsets = EMPTY_UINT32;
     cellSurfaceItems = EMPTY_UINT32;
     levelSurfaceOffsets = EMPTY_UINT32;
@@ -724,6 +752,8 @@ export function createNavigation(initialDistrict = null, options = null) {
 
     cellToActive = grid.cellToActive;
     levelToBucket = grid.levelToBucket;
+    cellHasObstacle = grid.cellHasObstacle;
+    bucketHasObstacle = grid.bucketHasObstacle;
     cellSurfaceOffsets = grid.cellSurfaceOffsets;
     cellSurfaceItems = grid.cellSurfaceItems;
     levelSurfaceOffsets = grid.levelSurfaceOffsets;
@@ -950,8 +980,9 @@ export function createNavigation(initialDistrict = null, options = null) {
 
   function isCameraBlocked(x, north, y, radius = 0.24) {
     ensureSpatialIndex();
+    if (cameraLosStats) cameraLosStats.blockedChecks += 1;
     const activeCell = cellAt(x, north);
-    if (activeCell < 0) return false;
+    if (activeCell < 0 || !cellHasObstacle[activeCell]) return false;
     const rSq = radius * radius;
     const yLow = y - radius;
     const yHigh = y + radius;
@@ -960,7 +991,58 @@ export function createNavigation(initialDistrict = null, options = null) {
     const levelBase = activeCell * levelCount;
     for (let h = low; h <= high; h++) {
       const bucket = levelToBucket[levelBase + h - minH];
-      if (levelBlocksCylinder(bucket, x, north, yLow, yHigh, radius, rSq)) return true;
+      if (
+        bucket >= 0 &&
+        bucketHasObstacle[bucket] &&
+        levelBlocksCylinder(bucket, x, north, yLow, yHigh, radius, rSq)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function bucketOverlapsAabb(bucket, minX, maxX, minN, maxN, minY, maxY) {
+    const boxStart = levelBoxOffsets[bucket];
+    const boxEnd = levelBoxOffsets[bucket + 1];
+    for (let i = boxStart; i < boxEnd; i++) {
+      const box = boxes[levelBoxItems[i]];
+      if (
+        box[5] > minY &&
+        box[4] < maxY &&
+        box[1] > minX &&
+        box[0] < maxX &&
+        box[3] > minN &&
+        box[2] < maxN
+      ) {
+        return true;
+      }
+    }
+    const obbStart = levelObbOffsets[bucket];
+    const obbEnd = levelObbOffsets[bucket + 1];
+    for (let i = obbStart; i < obbEnd; i++) {
+      const obb = obbs[levelObbItems[i]];
+      if (obb[7] <= minY || obb[6] >= maxY) continue;
+      const ex = Math.abs(obb[4]) * obb[2] + Math.abs(obb[5]) * obb[3];
+      const en = Math.abs(obb[5]) * obb[2] + Math.abs(obb[4]) * obb[3];
+      if (obb[0] + ex > minX && obb[0] - ex < maxX && obb[1] + en > minN && obb[1] - en < maxN) {
+        return true;
+      }
+    }
+    const circleStart = levelCircleOffsets[bucket];
+    const circleEnd = levelCircleOffsets[bucket + 1];
+    for (let i = circleStart; i < circleEnd; i++) {
+      const circle = circles[levelCircleItems[i]];
+      if (circle[4] <= minY || circle[3] >= maxY) continue;
+      const r = circle[2];
+      if (
+        circle[0] + r > minX &&
+        circle[0] - r < maxX &&
+        circle[1] + r > minN &&
+        circle[1] - r < maxN
+      ) {
+        return true;
+      }
     }
     return false;
   }
@@ -971,11 +1053,128 @@ export function createNavigation(initialDistrict = null, options = null) {
     const dy = y1 - y0;
     const dist = Math.hypot(dx, dn, dy);
     if (dist < 1e-4) return 1;
+    ensureSpatialIndex();
+    if (gridWidth === 0 || gridHeight === 0) return 1;
+
+    const segMinY = Math.min(y0, y1) - radius - STEP_HEIGHT;
+    const segMaxY = Math.max(y0, y1) + radius;
+    if (levelAt(segMaxY) < minH || levelAt(segMinY) > maxH) return 1;
+
+    const minX = minCx * CELL_SIZE;
+    const maxX = (minCx + gridWidth) * CELL_SIZE;
+    const minN = minCn * CELL_SIZE;
+    const maxN = (minCn + gridHeight) * CELL_SIZE;
+
+    let tMin = 0;
+    let tMax = 1;
+    if (Math.abs(dx) < 1e-12) {
+      if (x0 < minX || x0 >= maxX) return 1;
+    } else {
+      const tx0 = (minX - x0) / dx;
+      const tx1 = (maxX - x0) / dx;
+      const enterX = Math.min(tx0, tx1);
+      const exitX = Math.max(tx0, tx1);
+      if (enterX > tMin) tMin = enterX;
+      if (exitX < tMax) tMax = exitX;
+      if (tMin > tMax) return 1;
+    }
+    if (Math.abs(dn) < 1e-12) {
+      if (n0 < minN || n0 >= maxN) return 1;
+    } else {
+      const tn0 = (minN - n0) / dn;
+      const tn1 = (maxN - n0) / dn;
+      const enterN = Math.min(tn0, tn1);
+      const exitN = Math.max(tn0, tn1);
+      if (enterN > tMin) tMin = enterN;
+      if (exitN < tMax) tMax = exitN;
+      if (tMin > tMax) return 1;
+    }
+
     const steps = Math.max(1, Math.ceil(dist / 0.12));
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      if (isCameraBlocked(x0 + dx * t, n0 + dn * t, y0 + dy * t, radius)) {
-        return Math.max(0, (i - 1) / steps);
+    const sx = x0 + dx * tMin;
+    const sn = n0 + dn * tMin;
+    let cx = Math.floor(sx / CELL_SIZE) - minCx;
+    let cn = Math.floor(sn / CELL_SIZE) - minCn;
+    if (cx < 0) cx = 0;
+    else if (cx >= gridWidth) cx = gridWidth - 1;
+    if (cn < 0) cn = 0;
+    else if (cn >= gridHeight) cn = gridHeight - 1;
+
+    const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    const stepN = dn > 0 ? 1 : dn < 0 ? -1 : 0;
+    const tDeltaX = stepX !== 0 ? Math.abs(CELL_SIZE / dx) : Infinity;
+    const tDeltaN = stepN !== 0 ? Math.abs(CELL_SIZE / dn) : Infinity;
+    let tMaxX =
+      stepX > 0
+        ? ((cx + minCx + 1) * CELL_SIZE - x0) / dx
+        : stepX < 0
+          ? ((cx + minCx) * CELL_SIZE - x0) / dx
+          : Infinity;
+    let tMaxN =
+      stepN > 0
+        ? ((cn + minCn + 1) * CELL_SIZE - n0) / dn
+        : stepN < 0
+          ? ((cn + minCn) * CELL_SIZE - n0) / dn
+          : Infinity;
+
+    let tCur = tMin;
+    let lastTestedI = 0;
+    while (cx >= 0 && cx < gridWidth && cn >= 0 && cn < gridHeight && tCur <= tMax) {
+      const tNext = Math.min(tMax, tMaxX, tMaxN);
+      if (cameraLosStats) cameraLosStats.cellsVisited += 1;
+      const activeCell = cellToActive[cx + cn * gridWidth];
+      const iStart = Math.max(lastTestedI + 1, Math.floor(tCur * steps));
+      const iEnd = Math.min(steps, Math.ceil(tNext * steps));
+      let hasObstacleInSpan = false;
+      if (activeCell >= 0 && cellHasObstacle[activeCell] && iStart <= iEnd) {
+        const tA = iStart / steps;
+        const tB = iEnd / steps;
+        const xA = x0 + dx * tA;
+        const xB = x0 + dx * tB;
+        const nA = n0 + dn * tA;
+        const nB = n0 + dn * tB;
+        const yA = y0 + dy * tA;
+        const yB = y0 + dy * tB;
+        const spanMinX = Math.min(xA, xB) - radius;
+        const spanMaxX = Math.max(xA, xB) + radius;
+        const spanMinN = Math.min(nA, nB) - radius;
+        const spanMaxN = Math.max(nA, nB) + radius;
+        const spanMinY = Math.min(yA, yB) - radius;
+        const spanMaxY = Math.max(yA, yB) + radius;
+        const low = Math.max(minH, levelAt(spanMinY - STEP_HEIGHT));
+        const high = Math.min(maxH, levelAt(spanMaxY));
+        const levelBase = activeCell * levelCount - minH;
+        for (let h = low; h <= high; h++) {
+          const bucket = levelToBucket[levelBase + h];
+          if (
+            bucket >= 0 &&
+            bucketHasObstacle[bucket] &&
+            bucketOverlapsAabb(bucket, spanMinX, spanMaxX, spanMinN, spanMaxN, spanMinY, spanMaxY)
+          ) {
+            hasObstacleInSpan = true;
+            break;
+          }
+        }
+      }
+      if (!hasObstacleInSpan) {
+        if (cameraLosStats) cameraLosStats.cellsSkipped += 1;
+      } else {
+        for (let i = iStart; i <= iEnd; i++) {
+          const t = i / steps;
+          if (isCameraBlocked(x0 + dx * t, n0 + dn * t, y0 + dy * t, radius)) {
+            return Math.max(0, (i - 1) / steps);
+          }
+        }
+        lastTestedI = iEnd;
+      }
+      if (tNext >= tMax) break;
+      tCur = tNext;
+      if (tMaxX <= tMaxN) {
+        tMaxX += tDeltaX;
+        cx += stepX;
+      } else {
+        tMaxN += tDeltaN;
+        cn += stepN;
       }
     }
     return 1;

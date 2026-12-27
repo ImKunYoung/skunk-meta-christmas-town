@@ -1924,6 +1924,48 @@ export function createWorld(canvas, names, initialGraphics) {
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, graphics.drawDistance);
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
+  let cameraMatrixDirty = true;
+  let cameraPoseVersion = 0;
+  let lastCamPosX = Number.NaN;
+  let lastCamPosY = Number.NaN;
+  let lastCamPosZ = Number.NaN;
+  let lastCamQuatX = Number.NaN;
+  let lastCamQuatY = Number.NaN;
+  let lastCamQuatZ = Number.NaN;
+  let lastCamQuatW = Number.NaN;
+  let lastCamFov = Number.NaN;
+  let lastCamAspect = Number.NaN;
+  function syncCameraMatrix() {
+    const pos = camera.position;
+    const quat = camera.quaternion;
+    const poseChanged =
+      pos.x !== lastCamPosX ||
+      pos.y !== lastCamPosY ||
+      pos.z !== lastCamPosZ ||
+      quat.x !== lastCamQuatX ||
+      quat.y !== lastCamQuatY ||
+      quat.z !== lastCamQuatZ ||
+      quat.w !== lastCamQuatW ||
+      camera.fov !== lastCamFov ||
+      camera.aspect !== lastCamAspect;
+    if (poseChanged) {
+      lastCamPosX = pos.x;
+      lastCamPosY = pos.y;
+      lastCamPosZ = pos.z;
+      lastCamQuatX = quat.x;
+      lastCamQuatY = quat.y;
+      lastCamQuatZ = quat.z;
+      lastCamQuatW = quat.w;
+      lastCamFov = camera.fov;
+      lastCamAspect = camera.aspect;
+      cameraPoseVersion += 1;
+      cameraMatrixDirty = true;
+    }
+    if (cameraMatrixDirty || camera.matrixWorldNeedsUpdate) {
+      camera.updateMatrixWorld();
+      cameraMatrixDirty = false;
+    }
+  }
   function preparePointerRay(clientX, clientY, pickerFn) {
     if (contextLost) return null;
     if (!pickerFn) {
@@ -1936,7 +1978,10 @@ export function createWorld(canvas, names, initialGraphics) {
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
-    camera.updateMatrixWorld();
+    if (cameraMatrixDirty || camera.matrixWorldNeedsUpdate) {
+      camera.updateMatrixWorld();
+      cameraMatrixDirty = false;
+    }
     raycaster.setFromCamera(pointerNdc, camera);
     return raycaster.ray;
   }
@@ -2036,6 +2081,11 @@ export function createWorld(canvas, names, initialGraphics) {
     }
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    if (camera.aspect !== lastCamAspect) {
+      lastCamAspect = camera.aspect;
+      cameraPoseVersion += 1;
+      cameraMatrixDirty = true;
+    }
     const pointScale = height * renderer.getPixelRatio() * 0.5;
     lanterns.points.material.uniforms.uScale.value = pointScale;
     fireworks.points.material.uniforms.uScale.value = pointScale;
@@ -2247,6 +2297,9 @@ export function createWorld(canvas, names, initialGraphics) {
         canStand,
         clipCameraSegment,
       });
+    },
+    getCameraPoseVersion() {
+      return cameraPoseVersion;
     },
     setGroundRing({ hover, target, blocked, photoMode, reducedMotion } = {}) {
       if (hover !== undefined) groundRingState.hover = cloneRingPoint(hover);
@@ -2636,7 +2689,7 @@ export function createWorld(canvas, names, initialGraphics) {
       const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
       scene.fog.color.lerp(moodColor, Math.min(1, dt * 3.5));
       scene.fog.density += (moodDensity - scene.fog.density) * Math.min(1, dt * 3.5);
-      camera.updateMatrixWorld();
+      syncCameraMatrix();
 
       sky.position.copy(camera.position);
       sky.material.uniforms.elapsed.value = ambientTime;
