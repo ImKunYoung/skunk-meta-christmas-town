@@ -630,10 +630,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!poll) return null;
       const counts = new Array(poll.options.length).fill(0);
       const votesByPlayer = {};
+      const activePlayerIds = new Set();
+      for (const activePeer of players.values()) {
+        activePlayerIds.add(activePeer.player.id);
+      }
+      let totalVotes = 0;
       for (const [voterId, optionIndex] of poll.votes.entries()) {
         if (Number.isInteger(optionIndex) && optionIndex >= 0 && optionIndex < counts.length) {
           counts[optionIndex] += 1;
-          votesByPlayer[voterId] = optionIndex;
+          totalVotes += 1;
+          if (activePlayerIds.has(voterId)) {
+            votesByPlayer[voterId] = optionIndex;
+          }
         }
       }
       return {
@@ -644,7 +652,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           label: opt.label,
           votes: counts[index],
         })),
-        totalVotes: poll.votes.size,
+        totalVotes,
         votesByPlayer,
         status: poll.status,
         createdById: poll.createdById,
@@ -742,6 +750,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         meetingPresenters[spot.id] = null;
         broadcastMeetingPresenter(spot.id);
+      }
+    }
+
+    function prunePollVotesForPeer(peer) {
+      const peerId = peer?.player?.id;
+      if (!peerId) return;
+      for (const spot of MEETING_SPOTS) {
+        const poll = meetingPolls[spot.id];
+        if (poll?.status !== 'open') continue;
+        if (!poll.votes.delete(peerId)) continue;
+        if (players.size > 0) {
+          broadcastMeetingPoll('vote', spot.id, peer, poll);
+        }
       }
     }
     let unlisted = isCustomRoom ? Boolean(options.unlisted) : false;
@@ -1057,6 +1078,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (explicitLeave) clearResumeSession(peer.resumeToken);
       else storeResumeSession(peer);
       releasePresenterLocksForPeer(peer);
+      prunePollVotesForPeer(peer);
       broadcast({ type: 'leave', id: peer.player.id });
       if (wasHost && players.size > 0) {
         broadcastRoomSettings();
@@ -1722,6 +1744,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (current.votes.get(peer.player.id) === optionIndex) return;
+        if (!current.votes.has(peer.player.id) && current.votes.size >= ROOM_CAPACITY) return;
         if (!consumeToken(peer.rateLimits.meetingPoll)) return;
         current.votes.set(peer.player.id, optionIndex);
         broadcastMeetingPoll('vote', spot.id, peer, current);

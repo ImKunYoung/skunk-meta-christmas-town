@@ -649,3 +649,114 @@ test('createPrivateZoneHudController renders polls, ticks countdown locally, chi
   assert.ok(resetKeys.includes(MEETING_TIMER_ANNOUNCE_KEY));
   setLocale('en');
 });
+
+test('meeting_poll prunes departed voters on open polls, bounds votes to room capacity, and omits departed UUIDs in welcome', async (testCtx) => {
+  const { origin } = await startServer(testCtx, {
+    joinRateIntervalMs: 0,
+    maxPlayersPerIp: 32,
+  });
+
+  const host = await connectClient(origin, 'Host');
+  await teleportToSpot(host, 'meeting-consejo');
+
+  host.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Evening activity?',
+    options: ['Lantern Walk', 'Trolley Tour'],
+  });
+  const created = await host.take('meeting_poll');
+  assert.equal(created.poll.status, 'open');
+
+  // Host casts a vote that should remain intact across churn cycles.
+  host.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 0,
+    pollId: created.poll.id,
+  });
+  const hostVoted = await host.take('meeting_poll');
+  assert.equal(hostVoted.poll.totalVotes, 1);
+
+  const departedIds = new Set();
+  for (let i = 0; i < 30; i += 1) {
+    const voter = await connectClient(origin, `Voter-${i}`);
+    departedIds.add(voter.welcome.self.id);
+    await teleportToSpot(voter, 'meeting-consejo');
+    voter.send({
+      type: 'meeting_poll',
+      action: 'vote',
+      spotId: 'meeting-consejo',
+      optionIndex: 1,
+      pollId: created.poll.id,
+    });
+    const afterVote = await host.take('meeting_poll');
+    assert.equal(afterVote.poll.totalVotes, 2);
+
+    voter.wire.close();
+    await once(voter.wire, 'close');
+    const afterLeave = await host.take('meeting_poll');
+    assert.equal(afterLeave.poll.totalVotes, 1);
+    assert.equal(afterLeave.poll.options[1].votes, 0);
+    assert.equal(afterLeave.poll.votesByPlayer[voter.welcome.self.id], undefined);
+  }
+
+  const observer = await connectClient(origin, 'Observer');
+  const welcomePoll = observer.welcome.meetingPolls['meeting-consejo'];
+  const votesByPlayerKeys = Object.keys(welcomePoll.votesByPlayer ?? {});
+  assert.ok(welcomePoll.totalVotes <= 24);
+  assert.ok(votesByPlayerKeys.length <= 24);
+  assert.equal(welcomePoll.totalVotes, 1);
+  assert.deepEqual(welcomePoll.votesByPlayer, { [host.welcome.self.id]: 0 });
+  for (const departedId of departedIds) {
+    assert.equal(Object.hasOwn(welcomePoll.votesByPlayer, departedId), false);
+  }
+});
+
+test('meeting_poll preserves closed poll tallies while omitting departed voter UUIDs from votesByPlayer', async (testCtx) => {
+  const { origin } = await startServer(testCtx, { joinRateIntervalMs: 0 });
+  const host = await connectClient(origin, 'Host');
+  const guest = await connectClient(origin, 'Guest');
+
+  await teleportToSpot(host, 'meeting-consejo');
+  await teleportToSpot(guest, 'meeting-consejo');
+
+  host.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Best music?',
+    options: ['Mariachi', 'Guitar'],
+  });
+  await host.take('meeting_poll');
+  await guest.take('meeting_poll');
+
+  host.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 0 });
+  await host.take('meeting_poll');
+  await guest.take('meeting_poll');
+
+  guest.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 1 });
+  await host.take('meeting_poll');
+  await guest.take('meeting_poll');
+
+  host.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
+  const closed = await host.take('meeting_poll');
+  assert.equal(closed.poll.status, 'closed');
+  assert.equal(closed.poll.totalVotes, 2);
+
+  const guestId = guest.welcome.self.id;
+  guest.wire.close();
+  await once(guest.wire, 'close');
+  await host.take('leave');
+
+  const observer = await connectClient(origin, 'Observer');
+  const welcomePoll = observer.welcome.meetingPolls['meeting-consejo'];
+  assert.equal(welcomePoll.status, 'closed');
+  assert.equal(welcomePoll.totalVotes, 2);
+  assert.equal(welcomePoll.options[0].votes, 1);
+  assert.equal(welcomePoll.options[1].votes, 1);
+  assert.equal(welcomePoll.votesByPlayer[host.welcome.self.id], 0);
+  assert.equal(Object.hasOwn(welcomePoll.votesByPlayer, guestId), false);
+});
