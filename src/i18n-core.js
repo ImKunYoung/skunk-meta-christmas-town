@@ -22,7 +22,7 @@ function detectLocaleDataParts(data) {
   if (data.EVENT_EN || data.NPC_EN || data.SPOT_EN || data.BENCH_NAME_EN || data.BENCH_LABEL_EN) {
     loadedLocaleDataParts.add('en');
   }
-  if (data.SPOT_KO || data.BENCH_LABEL_KO || data.EVENT_KO_TITLE) {
+  if (data.SPOT_KO || data.BENCH_LABEL_KO || data.BENCH_NAME_KO || data.EVENT_KO_TITLE) {
     loadedLocaleDataParts.add('ko');
   }
 }
@@ -744,28 +744,6 @@ export function localizeSpot(spot, locale = currentLocale) {
   };
 }
 
-const KO_SEAT_SUFFIXES = [
-  ['Patio Bistro West', '서쪽 테라스'],
-  ['Patio Bistro East', '동쪽 테라스'],
-  ['Window Bistro', '창가 비스트로'],
-  ['Indoor Seat', '실내 좌석'],
-  ['Bench', '벤치'],
-  ['Seat', '좌석'],
-];
-
-function cleanKoBenchName(name) {
-  if (!/[가-힣]/.test(name)) return name;
-  const parts = name.split(' · ');
-  let koPart = parts.length > 1 ? parts[parts.length - 1].trim() : name;
-  for (const [enSuffix, koSuffix] of KO_SEAT_SUFFIXES) {
-    if (koPart.endsWith(` ${enSuffix}`)) {
-      koPart = `${koPart.slice(0, -enSuffix.length - 1)} ${koSuffix}`;
-      break;
-    }
-  }
-  return koPart;
-}
-
 export function localizeBench(bench, locale = currentLocale) {
   if (locale === 'en') {
     return {
@@ -774,7 +752,10 @@ export function localizeBench(bench, locale = currentLocale) {
     };
   }
   return {
-    name: cleanKoBenchName(bench.name),
+    name:
+      localeData?.BENCH_NAME_KO?.[bench.id] ??
+      localeData?.localizeKoBenchName?.(bench.name, localeData.REGION_LABELS) ??
+      bench.name,
     label: localeData?.BENCH_LABEL_KO?.[bench.label] ?? bench.label,
   };
 }

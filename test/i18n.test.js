@@ -5,6 +5,7 @@ import { TROLLEY_SPECS } from '../shared/transit.js';
 import {
   BENCH_LABEL_KO,
   BENCH_NAME_EN,
+  BENCH_NAME_KO,
   CABLECAR_LABELS,
   detectLocale,
   EVENT_EN,
@@ -101,8 +102,9 @@ test('every interactive spot in shared/district.json has complete EN and KO over
   }
 });
 
-test('every Korean-named bench has an EN overlay and every bench label has a KO translation', () => {
+test('every bench has complete EN and KO localization with zero untranslated names', () => {
   assert.equal(district.benches.length, 176);
+  assert.ok(Object.keys(BENCH_NAME_KO).length > 0, 'Expected custom BENCH_NAME_KO entries');
   const koBenches = district.benches.filter((b) => HANGUL.test(b.name));
   assert.equal(koBenches.length, 36);
   for (const bench of koBenches) {
@@ -122,10 +124,32 @@ test('every Korean-named bench has an EN overlay and every bench label has a KO 
     );
     const ko = localizeBench(bench, 'ko');
     assert.ok(HANGUL.test(ko.label), `Expected Korean bench label for ${bench.id}: ${ko.label}`);
+    assert.ok(HANGUL.test(ko.name), `Expected Korean bench name for ${bench.id}, got: ${ko.name}`);
     assert.ok(
       !ko.name.includes(' · '),
       `Mixed concatenation remained in KO bench name for ${bench.id}: ${ko.name}`,
     );
+  }
+
+  // Parametric rules scale automatically for mapped region benches, cafe seats, and numbered bistros.
+  for (const [bench, expectedKo] of [
+    [
+      { id: 'synthetic-region-bench', name: 'Lantern Quarter Bench', label: 'Sit & Rest' },
+      '랜턴 지구 벤치',
+    ],
+    [
+      { id: 'synthetic-cafe-seat', name: 'Café Marigold Window Bistro', label: 'Sit & Rest' },
+      '카페 마리골드 창가 비스트로',
+    ],
+    [
+      { id: 'synthetic-bistro', name: 'Café Plaza Bistro 4', label: 'Sit & Sip Café de Olla' },
+      '추억 광장 카페 비스트로 4',
+    ],
+  ]) {
+    const ko = localizeBench(bench, 'ko');
+    assert.equal(ko.name, expectedKo);
+    assert.ok(HANGUL.test(ko.name));
+    assert.ok(!ko.name.includes(' · '));
   }
 });
 

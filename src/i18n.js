@@ -15,5 +15,5 @@ registerLocaleData(localeDataKo, 'ko');
 
 export * from './i18n-core.js';
 export { BENCH_NAME_EN, EVENT_EN, NPC_EN, SPOT_EN } from './locale-data-en.js';
-export { BENCH_LABEL_KO, SPOT_KO } from './locale-data-ko.js';
+export { BENCH_LABEL_KO, BENCH_NAME_KO, SPOT_KO } from './locale-data-ko.js';
 export { CABLECAR_LABELS, STATION_LABELS } from './locale-data-shared.js';
