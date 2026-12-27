@@ -1,6 +1,11 @@
 export const WALK_SPEED = 3.25;
 export const RUN_SPEED = 5.1;
 
+export function quantizeMoveCoord(value) {
+  const rounded = Math.round(value * 1000) / 1000;
+  return rounded === 0 ? 0 : rounded;
+}
+
 export const EMPTY_TRANSIT = { trolley: null, cablecars: [] };
 
 export function collectTransitPlatforms(transit) {

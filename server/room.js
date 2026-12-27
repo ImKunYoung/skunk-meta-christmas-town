@@ -20,6 +20,7 @@ import {
   spawns,
   spots,
 } from '../shared/navigation.js';
+import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CUSTOM_STATUS_TEXT_MAX,
   isValidCustomStatusEmoji,
@@ -924,15 +925,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function queueMove(socket, player) {
-      dirtyMoves.set(socket, {
-        id: player.id,
-        x: player.x,
-        north: player.north,
-        floor: player.floor,
-        angle: player.angle,
-        sitting: Boolean(player.sitting),
-      });
+    function queueMove(socket, peer) {
+      const { player, moveSnapshot } = peer;
+      moveSnapshot.x = quantizeMoveCoord(player.x);
+      moveSnapshot.north = quantizeMoveCoord(player.north);
+      moveSnapshot.floor = quantizeMoveCoord(player.floor);
+      moveSnapshot.angle = quantizeMoveCoord(player.angle);
+      moveSnapshot.sitting = Boolean(player.sitting);
+      dirtyMoves.set(socket, moveSnapshot);
       if (!moveFlushTimer) {
         moveFlushTimer = setTimeout(flushMoves, moveFlushIntervalMs);
         moveFlushTimer.unref?.();
@@ -1230,6 +1230,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const now = performance.now();
       players.set(socket, {
         player,
+        moveSnapshot: {
+          id: player.id,
+          x: quantizeMoveCoord(player.x),
+          north: quantizeMoveCoord(player.north),
+          floor: quantizeMoveCoord(player.floor),
+          angle: quantizeMoveCoord(player.angle),
+          sitting: Boolean(player.sitting),
+        },
         idBytes,
         ip,
         resumeToken: nextResumeToken,
@@ -1343,7 +1351,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.angle = nextAngle;
       player.sitting = nextSitting;
       releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
-      queueMove(socket, player);
+      queueMove(socket, peer);
     }
 
     function handleTransit(socket, peer, msg) {
@@ -1368,7 +1376,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           started: false,
         };
         releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
-        if (wasSitting) queueMove(socket, player);
+        if (wasSitting) queueMove(socket, peer);
         return;
       }
       if (mode === 'ride') {
@@ -1417,7 +1425,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.floor = floor;
         player.angle = nextAngle;
         releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
-        queueMove(socket, player);
+        queueMove(socket, peer);
         return;
       }
       if (mode === 'warp') {
@@ -1461,7 +1469,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
         sendPosition(socket, player);
         if (changed) {
-          queueMove(socket, player);
+          queueMove(socket, peer);
         }
         return;
       }
@@ -1496,7 +1504,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
           sendPosition(socket, player);
           if (changed) {
-            queueMove(socket, player);
+            queueMove(socket, peer);
           }
         }
       }
@@ -1646,10 +1654,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         {
           type: 'move',
           id: player.id,
-          x: player.x,
-          north: player.north,
-          floor: player.floor,
-          angle: player.angle,
+          x: quantizeMoveCoord(player.x),
+          north: quantizeMoveCoord(player.north),
+          floor: quantizeMoveCoord(player.floor),
+          angle: quantizeMoveCoord(player.angle),
           sitting: false,
         },
         socket,
