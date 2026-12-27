@@ -4251,7 +4251,6 @@ export function createHudSession(bridge) {
       socket.send(JSON.stringify({ type: 'block_peer', targetId: id, blocked }));
     }
     if (self) {
-      if (changed) refreshVisibleChatReactions();
       updatePresenceHandBadge();
       if (presenceCard?.open) syncRosterGroups();
       else rosterAreasDirty = true;
@@ -8700,22 +8699,6 @@ export function createHudSession(bridge) {
       }
     }
     return updatedCount;
-  }
-
-  function refreshVisibleChatReactions() {
-    if (chatBody.hidden) {
-      chatLogDirty = true;
-      return;
-    }
-    const ctx = makeChatCtx();
-    for (const child of chatLog.children) {
-      const messageId = child?.dataset?.messageId;
-      if (!messageId) continue;
-      const entry = chatChannels.getMessageById(messageId);
-      if (entry) {
-        syncChatLineReactions(child, entry.reactions, ctx);
-      }
-    }
   }
 
   function makeChatCtx() {

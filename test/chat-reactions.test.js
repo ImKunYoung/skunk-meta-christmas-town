@@ -180,24 +180,12 @@ test('shared/chat-reactions.js allowlist matches every emoji in the chat picker 
   assert.equal(isValidChatReactionEmoji('custom'), false);
   assert.equal(isValidChatReactionEmoji(''), false);
 
-  const normalized = normalizeReactionsMap({
-    '❤️': ['p1', 'p2', 'p1', ''],
-    '💩': ['p1'],
-    '🔥': [],
-  });
-  assert.deepEqual(normalized, { '❤️': ['p1', 'p2'] });
-
-  const visible = summarizeVisibleReactions(normalized, {
-    selfId: 'p1',
-    blockedPeers: new Set(['p2']),
-  });
-  assert.deepEqual(visible, [{ emoji: '❤️', count: 1, selfReacted: true }]);
-
   const normalizedSummary = normalizeReactionsMap({
     '❤️': { count: 3, selfReacted: true },
     '👏': { count: 2 },
     '🔥': { count: 0 },
     '💩': { count: 5 },
+    '👋': ['p1', 'p2'],
   });
   assert.deepEqual(normalizedSummary, {
     '❤️': { count: 3, selfReacted: true },
@@ -207,6 +195,7 @@ test('shared/chat-reactions.js allowlist matches every emoji in the chat picker 
     { emoji: '❤️', count: 3, selfReacted: true },
     { emoji: '👏', count: 2, selfReacted: false },
   ]);
+  assert.deepEqual(summarizeVisibleReactions({ '👋': ['p1', 'p2'] }), []);
 
   const d1 = applyReactionDelta(
     {},
@@ -490,7 +479,7 @@ test('createChatChannelStore.applyReaction updates buffered messages in place wi
   );
 });
 
-test('populateChatLine and syncChatLineReactions render accessible controls, filter blocked peers, and refresh locale', () => {
+test('populateChatLine and syncChatLineReactions render accessible controls, omit zero counts, and refresh locale', () => {
   const prevLocale = getLocale();
   try {
     setLocale('en');
@@ -499,7 +488,6 @@ test('populateChatLine and syncChatLineReactions render accessible controls, fil
     const line = doc.createElement('li');
     chatLog.append(line);
     const clicked = [];
-    const blockedPeers = new Set(['peer-blocked']);
 
     populateChatLine(
       line,
@@ -511,15 +499,14 @@ test('populateChatLine and syncChatLineReactions render accessible controls, fil
         text: 'Welcome!',
         timestamp: 1_700_000_000_000,
         reactions: {
-          '❤️': ['self-1', 'peer-2', 'peer-blocked'],
-          '🔥': ['peer-blocked'],
+          '❤️': { count: 2, selfReacted: true },
+          '🔥': { count: 0 },
         },
       },
       {
         selfId: 'self-1',
         selfName: 'Alex',
         others: new Map(),
-        blockedPeers,
         t: realT,
         formatChatTime: () => '1:00 PM',
         onReact: (messageId, emoji) => clicked.push({ messageId, emoji }),
@@ -535,7 +522,7 @@ test('populateChatLine and syncChatLineReactions render accessible controls, fil
     assert.match(heartQuick.className, /\btarget-min\b/);
     assert.match(heartQuick.getAttribute('aria-label'), /Remove Red heart reaction/);
 
-    // Only ❤️ pill is visible with count 2 (peer-blocked hidden), 🔥 pill is hidden completely
+    // Only ❤️ pill is visible with count 2; zero-count 🔥 pill is omitted
     const pills = line.querySelectorAll('.chat-reaction-pill');
     assert.equal(pills.length, 1);
     assert.equal(pills[0].dataset.reactEmoji, '❤️');
@@ -562,8 +549,6 @@ test('populateChatLine and syncChatLineReactions render accessible controls, fil
       line,
       {},
       {
-        selfId: 'self-1',
-        blockedPeers,
         t: realT,
         onReact: (messageId, emoji) => clicked.push({ messageId, emoji }),
         doc,

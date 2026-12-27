@@ -32,19 +32,6 @@ export function normalizeReactionsMap(raw) {
   if (!raw || typeof raw !== 'object') return normalized;
   for (const [emoji, rawValue] of Object.entries(raw)) {
     if (!isValidChatReactionEmoji(emoji)) continue;
-    if (Array.isArray(rawValue)) {
-      const seen = new Set();
-      const peers = [];
-      for (const peerId of rawValue) {
-        if (typeof peerId !== 'string' || !peerId || seen.has(peerId)) continue;
-        seen.add(peerId);
-        peers.push(peerId);
-      }
-      if (peers.length > 0) {
-        normalized[emoji] = peers;
-      }
-      continue;
-    }
     if (rawValue && typeof rawValue === 'object') {
       const rawCount = Number(rawValue.count);
       const count = Number.isFinite(rawCount) ? Math.floor(rawCount) : 0;
@@ -59,25 +46,11 @@ export function normalizeReactionsMap(raw) {
   return normalized;
 }
 
-export function summarizeVisibleReactions(reactions, { selfId = '', blockedPeers = null } = {}) {
+export function summarizeVisibleReactions(reactions) {
   if (!reactions || typeof reactions !== 'object') return [];
   const summary = [];
   for (const [emoji, value] of Object.entries(reactions)) {
     if (!isValidChatReactionEmoji(emoji)) continue;
-    if (Array.isArray(value)) {
-      let count = 0;
-      let selfReacted = false;
-      for (const peerId of value) {
-        if (typeof peerId !== 'string' || !peerId) continue;
-        if (blockedPeers?.has(peerId)) continue;
-        count += 1;
-        if (selfId && peerId === selfId) selfReacted = true;
-      }
-      if (count > 0) {
-        summary.push({ emoji, count, selfReacted });
-      }
-      continue;
-    }
     if (value && typeof value === 'object') {
       const rawCount = Number(value.count);
       const count = Number.isFinite(rawCount) ? Math.floor(rawCount) : 0;
@@ -119,13 +92,7 @@ export function applyReactionDelta(reactions, delta, { selfId = '', blockedPeers
   const existing = next[emoji];
   let prevCount = 0;
   let prevSelf = false;
-  if (Array.isArray(existing)) {
-    const legacy = summarizeVisibleReactions({ [emoji]: existing }, { selfId, blockedPeers })[0];
-    if (legacy) {
-      prevCount = legacy.count;
-      prevSelf = legacy.selfReacted;
-    }
-  } else if (existing && typeof existing === 'object') {
+  if (existing && typeof existing === 'object') {
     const rawCount = Number(existing.count);
     prevCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
     prevSelf = Boolean(existing.selfReacted);
