@@ -4617,5 +4617,7 @@ html[lang="ko"] .route-waypoint {
 }
 
 :where(.hud-room-popover) {
-  display: none;
+  position: absolute;
+  visibility: hidden;
+  opacity: 0;
 }
