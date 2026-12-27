@@ -1680,3 +1680,299 @@ test('hud-shell.css keeps .chat-react-trigger visible and focusable on coarse po
   assert.match(coarseBlockMatch[1], /pointer-events:\s*auto/);
   assert.doesNotMatch(coarseBlockMatch[1], /display:\s*none/);
 });
+
+test('createChatChannelStore.applyReaction diffs incoming reaction maps and returns updated: false when unchanged', () => {
+  const store = createChatChannelStore({ limit: 5 });
+  store.addMessage({
+    messageId: 'm-diff-1',
+    id: 'p1',
+    name: 'Alma',
+    text: 'Diff test',
+    timestamp: 100,
+    scope: 'room',
+  });
+
+  // Empty map against empty map is a no-op
+  const emptyRes = store.applyReaction('m-diff-1', {});
+  assert.equal(emptyRes.updated, false);
+  assert.equal(emptyRes.channel, 'room');
+  assert.equal(emptyRes.entry, store.getMessageById('m-diff-1'));
+
+  // Initial reaction map updates
+  const firstRes = store.applyReaction('m-diff-1', {
+    '❤️': { count: 2, selfReacted: false, peerIds: ['p1', 'p2'] },
+  });
+  assert.equal(firstRes.updated, true);
+
+  // Identical or canonically equivalent map returns updated: false
+  assert.equal(
+    store.applyReaction('m-diff-1', {
+      '❤️': { count: 2, selfReacted: false, peerIds: ['p1', 'p2'] },
+    }).updated,
+    false,
+  );
+  assert.equal(
+    store.applyReaction('m-diff-1', {
+      '❤️': { count: 2, peerIds: ['p1', 'p2', 'p1', ''] },
+    }).updated,
+    false,
+  );
+
+  // Changing selfReacted, peerIds, count, or emoji keys returns updated: true
+  assert.equal(
+    store.applyReaction('m-diff-1', {
+      '❤️': { count: 2, selfReacted: true, peerIds: ['p1', 'p2'] },
+    }).updated,
+    true,
+  );
+  assert.equal(
+    store.applyReaction('m-diff-1', {
+      '❤️': { count: 2, selfReacted: true, peerIds: ['p1', 'p3'] },
+    }).updated,
+    true,
+  );
+  assert.equal(
+    store.applyReaction('m-diff-1', {
+      '❤️': { count: 3, selfReacted: true, peerIds: ['p1', 'p3'] },
+    }).updated,
+    true,
+  );
+  assert.equal(
+    store.applyReaction('m-diff-1', {
+      '❤️': { count: 3, selfReacted: true, peerIds: ['p1', 'p3'] },
+      '🔥': { count: 1 },
+    }).updated,
+    true,
+  );
+});
+
+test('syncChatLineReactions skips attribute writes on unchanged controls and avoids DOM node allocations', () => {
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    const doc = createFakeDom();
+    let createElementCalls = 0;
+    let createTextNodeCalls = 0;
+    const rawCreateElement = doc.createElement;
+    const rawCreateTextNode = doc.createTextNode;
+    doc.createElement = (tag) => {
+      createElementCalls += 1;
+      return rawCreateElement(tag);
+    };
+    doc.createTextNode = (val) => {
+      createTextNodeCalls += 1;
+      return rawCreateTextNode(val);
+    };
+
+    const line = doc.createElement('li');
+    const ctx = {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others: new Map([['p1', { id: 'p1', name: 'Elena' }]]),
+      t: realT,
+      formatChatTime: () => '1:00 PM',
+      doc,
+    };
+    populateChatLine(
+      line,
+      {
+        messageId: 'm-dirty-1',
+        id: 'p1',
+        name: 'Elena',
+        color: '#ff9900',
+        text: 'Hello!',
+        timestamp: 1_700_000_000_000,
+        reactions: {
+          '❤️': { count: 1, selfReacted: true, peerIds: ['self-1'] },
+          '🔥': { count: 1, selfReacted: false, peerIds: ['p1'] },
+        },
+      },
+      ctx,
+    );
+
+    const quickBtns = line.querySelectorAll('.chat-react-btn');
+    const pills = line.querySelectorAll('.chat-reaction-pill');
+    const heartPill = pills.find((p) => p.dataset.reactEmoji === '❤️');
+    const firePill = pills.find((p) => p.dataset.reactEmoji === '🔥');
+    assert.ok(heartPill && firePill);
+
+    let quickSetAttrCalls = 0;
+    for (const btn of quickBtns) {
+      const orig = btn.setAttribute.bind(btn);
+      btn.setAttribute = (name, val) => {
+        quickSetAttrCalls += 1;
+        return orig(name, val);
+      };
+    }
+    let heartSetAttrCalls = 0;
+    const origHeartSetAttr = heartPill.setAttribute.bind(heartPill);
+    heartPill.setAttribute = (name, val) => {
+      heartSetAttrCalls += 1;
+      return origHeartSetAttr(name, val);
+    };
+
+    // Unchanged sync: zero node allocations and zero attribute writes
+    createElementCalls = 0;
+    createTextNodeCalls = 0;
+    syncChatLineReactions(
+      line,
+      {
+        '❤️': { count: 1, selfReacted: true, peerIds: ['self-1'] },
+        '🔥': { count: 1, selfReacted: false, peerIds: ['p1'] },
+      },
+      ctx,
+    );
+    assert.equal(createElementCalls, 0);
+    assert.equal(createTextNodeCalls, 0);
+    assert.equal(quickSetAttrCalls, 0);
+    assert.equal(heartSetAttrCalls, 0);
+
+    // Updating only 🔥 count: zero node allocations, zero writes on quick buttons or ❤️ pill
+    syncChatLineReactions(
+      line,
+      {
+        '❤️': { count: 1, selfReacted: true, peerIds: ['self-1'] },
+        '🔥': { count: 2, selfReacted: false, peerIds: ['p1', 'p2'] },
+      },
+      ctx,
+    );
+    assert.equal(createElementCalls, 0);
+    assert.equal(createTextNodeCalls, 0);
+    assert.equal(quickSetAttrCalls, 0);
+    assert.equal(heartSetAttrCalls, 0);
+    assert.equal(line.querySelectorAll('.chat-reaction-pill')[1], firePill);
+    assert.equal(firePill.dataset.reactCount, '2');
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('applyChatReactionPacket and unchanged replayChatHistory skip getMentionNames and allocate zero DOM nodes', () => {
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    function extractFunction(name) {
+      const re = new RegExp(`function ${name}\\([\\s\\S]*?\\n {2}\\}`);
+      const match = hudSessionJs.match(re);
+      assert.ok(match, `expected function ${name}() in src/hud-session.js`);
+      return match[0];
+    }
+
+    const doc = createFakeDom();
+    let createElementCalls = 0;
+    let createTextNodeCalls = 0;
+    const rawCreateElement = doc.createElement;
+    const rawCreateTextNode = doc.createTextNode;
+    doc.createElement = (tag) => {
+      createElementCalls += 1;
+      return rawCreateElement(tag);
+    };
+    doc.createTextNode = (val) => {
+      createTextNodeCalls += 1;
+      return rawCreateTextNode(val);
+    };
+
+    const chatLog = doc.createElement('ol');
+    Object.defineProperty(chatLog, 'childElementCount', { get: () => chatLog.children.length });
+    Object.defineProperty(chatLog, 'scrollHeight', { get: () => 400 });
+    chatLog.scrollTop = 300;
+    chatLog.clientHeight = 100;
+
+    const chatChannels = createChatChannelStore();
+    let mentionNameCalls = 0;
+
+    const src = [
+      'let scrolledUpUnreadCount = 0;',
+      'let chatLogDirty = false;',
+      'let chatScrollRafId = null;',
+      'const renderedChatLinesByChannel = { room: [], nearby: [], dm: [] };',
+      'const renderedChatLinesById = new Map();',
+      extractFunction('chatMessageKey'),
+      extractFunction('clearRenderedChatLines'),
+      extractFunction('rebuildRenderedChatLines'),
+      extractFunction('findRenderedChatLineById'),
+      extractFunction('applyChatReactionPacket'),
+      extractFunction('makeChatCtx'),
+      extractFunction('replayChatHistory'),
+    ].join('\n');
+
+    const sandbox = {
+      document: doc,
+      chatLog,
+      chatBody: { hidden: false },
+      chatEmpty: { hidden: false, textContent: '' },
+      chatChannels,
+      renderedChatKeys: new Set(),
+      blockedPeers: new Set(),
+      others: new Map([
+        ['p1', { id: 'p1', name: 'Elena' }],
+        ['p2', { id: 'p2', name: 'Mateo' }],
+      ]),
+      self: { id: 'self-1', name: 'Alex' },
+      t: realT,
+      formatChatTime: () => '1:00 PM',
+      getMentionNames: () => {
+        mentionNameCalls += 1;
+        return buildMentionNames('Alex', []);
+      },
+      startDirectMessage() {},
+      reportUnavailableDm() {},
+      scheduleChatScrollToBottom() {},
+      isChatLogNearBottom: () => true,
+      populateChatLine: (line, payload, ctx) => populateChatLine(line, payload, { ...ctx, doc }),
+      renderChatHistoryFragment: (entries, ctx) =>
+        renderChatHistoryFragment(entries, { ...ctx, doc }),
+      syncChatLineReactions: (line, reactions, ctx) =>
+        syncChatLineReactions(line, reactions, { ...ctx, doc }),
+    };
+
+    vm.runInNewContext(src, sandbox);
+
+    const history = Array.from({ length: 30 }, (_, idx) => ({
+      messageId: `m-hist-${idx}`,
+      id: 'p1',
+      name: 'Elena',
+      color: '#ff9900',
+      text: `History message ${idx}`,
+      ts: 1000 + idx,
+      reactions: {
+        '❤️': { count: 2, selfReacted: false },
+        '🎉': { count: 1, selfReacted: false },
+      },
+    }));
+
+    // Initial history render
+    sandbox.replayChatHistory(history);
+    assert.equal(chatLog.children.length, 30);
+    const firstHeartPill = chatLog.children[0].querySelectorAll('.chat-reaction-pill')[0];
+    assert.ok(firstHeartPill);
+
+    // Reconnect replay of identical 30 history entries -> 0 getMentionNames calls, 0 DOM allocations
+    mentionNameCalls = 0;
+    createElementCalls = 0;
+    createTextNodeCalls = 0;
+    sandbox.replayChatHistory(history);
+    assert.equal(mentionNameCalls, 0, 'unchanged reconnect replay must not call getMentionNames()');
+    assert.equal(createElementCalls, 0, 'unchanged reconnect replay must allocate 0 elements');
+    assert.equal(createTextNodeCalls, 0, 'unchanged reconnect replay must allocate 0 text nodes');
+
+    // Live chat_react delta updating existing pill -> 0 getMentionNames calls, 0 DOM allocations, same pill node
+    const patched = sandbox.applyChatReactionPacket({
+      type: 'chat_react',
+      messageId: 'm-hist-0',
+      emoji: '❤️',
+      id: 'p2',
+      active: true,
+    });
+    assert.equal(patched, true);
+    assert.equal(mentionNameCalls, 0, 'applyChatReactionPacket must not call getMentionNames()');
+    assert.equal(createElementCalls, 0, 'live pill count update must allocate 0 elements');
+    assert.equal(createTextNodeCalls, 0, 'live pill count update must allocate 0 text nodes');
+    const updatedHeartPill = chatLog.children[0].querySelectorAll('.chat-reaction-pill')[0];
+    assert.equal(updatedHeartPill, firstHeartPill, 'existing pill node must be reused in place');
+    assert.equal(updatedHeartPill.dataset.reactCount, '3');
+    assert.equal(updatedHeartPill.title, 'Mateo and 2 others');
+  } finally {
+    setLocale(prevLocale);
+  }
+});

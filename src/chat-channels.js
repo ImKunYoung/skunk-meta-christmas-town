@@ -42,6 +42,33 @@ function isValidChatTab(tab) {
   return typeof tab === 'string' && VALID_TABS.has(tab);
 }
 
+function reactionsMapsEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i];
+    if (key !== bKeys[i]) return false;
+    const av = a[key];
+    const bv = b[key];
+    if (!av || !bv) return false;
+    if (av.count !== bv.count || Boolean(av.selfReacted) !== Boolean(bv.selfReacted)) {
+      return false;
+    }
+    const aPeers = av.peerIds;
+    const bPeers = bv.peerIds;
+    const aLen = Array.isArray(aPeers) ? aPeers.length : 0;
+    const bLen = Array.isArray(bPeers) ? bPeers.length : 0;
+    if (aLen !== bLen) return false;
+    for (let j = 0; j < aLen; j += 1) {
+      if (aPeers[j] !== bPeers[j]) return false;
+    }
+  }
+  return true;
+}
+
 export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {}) {
   const maxItems = Number.isInteger(limit) && limit > 0 ? limit : CHAT_CHANNEL_BUFFER_LIMIT;
   const buffers = {
@@ -154,7 +181,16 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
         isVisibleInActiveTab: false,
       };
     }
-    entry.reactions = normalizeReactionsMap(reactions);
+    const nextReactions = normalizeReactionsMap(reactions);
+    if (reactionsMapsEqual(entry.reactions, nextReactions)) {
+      return {
+        updated: false,
+        entry,
+        channel: entry.channel,
+        isVisibleInActiveTab: isChannelVisible(entry.channel),
+      };
+    }
+    entry.reactions = nextReactions;
     return {
       updated: true,
       entry,

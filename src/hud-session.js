@@ -7652,7 +7652,14 @@ export function createHudSession(bridge) {
         null;
       const wasHidden = pillsBefore ? Boolean(pillsBefore.hidden) : true;
       const prevScrollHeight = chatLog.scrollHeight;
-      syncChatLineReactions(line, result.entry.reactions, makeChatCtx());
+      syncChatLineReactions(line, result.entry.reactions, {
+        selfId: self?.id,
+        selfName: self?.name ?? '',
+        others,
+        blockedPeers,
+        t,
+        onReact: typeof sendChatReaction === 'function' ? sendChatReaction : undefined,
+      });
       if (wasNearBottom) {
         const pillsAfter =
           line.querySelector?.('.chat-reactions') ??
