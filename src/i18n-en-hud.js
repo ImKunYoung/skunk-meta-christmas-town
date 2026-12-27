@@ -100,6 +100,7 @@ export const MESSAGES_EN_HUD = {
   'hud.voiceProcessingHint': 'Recommended on for laptop speakers.',
   'hud.musicVolume': 'Park music',
   'hud.musicDucking': 'Duck music during voice',
+  'hud.musicDuckingActive': 'Lowered while voice is active',
   'hud.sfxVolume': 'Sound effects',
   'hud.voiceVolume': 'Voice chat',
   'hud.graphics': 'Graphics',
