@@ -6,6 +6,7 @@ import {
 } from '../shared/chat-reactions.js';
 import { parseInviteSearch } from '../shared/invite.js';
 import { parseRoomSearch } from '../shared/rooms.js';
+import { findAdjacentEntry, isFocusableElement, reconcileChildren } from './focus.js';
 
 const URL_RE = /https?:\/\/[^\s<>]+/gi;
 const MENTION_COLLATOR =
@@ -292,6 +293,43 @@ function formatReactionTooltip(
   return names.join(', ');
 }
 
+const pillReactHandlers = new WeakMap();
+
+function findMatchingQuickReactBtn(reactBar, emoji) {
+  if (!reactBar?.children || !emoji) return null;
+  for (const btn of reactBar.children) {
+    if (btn?.dataset?.reactEmoji === emoji) return btn;
+  }
+  return null;
+}
+
+function findReactionFallbackTarget(line, reactBar, emoji, doc) {
+  const isReactOpen = Boolean(line?.classList?.contains?.('is-react-open'));
+  const matchingQuickBtn = findMatchingQuickReactBtn(reactBar, emoji);
+  const trigger =
+    line?.querySelector?.('.chat-react-trigger') ??
+    line?.querySelectorAll?.('.chat-react-trigger')?.[0] ??
+    null;
+  const candidates = isReactOpen
+    ? [matchingQuickBtn, trigger, line?.parentNode ?? null]
+    : [trigger, matchingQuickBtn, line?.parentNode ?? null];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate.focus !== 'function') continue;
+    if (candidate === matchingQuickBtn && !isReactOpen) {
+      // Avoid focusing a hidden quick-react button when the bar is closed in a real browser
+      const view = doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+      if (typeof view?.getComputedStyle === 'function' && !isFocusableElement(candidate, doc)) {
+        continue;
+      }
+      if (trigger && typeof trigger.focus === 'function') continue;
+    }
+    if (isFocusableElement(candidate, doc)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 export function syncChatLineReactions(line, reactions, ctx = {}) {
   const messageId = line?.dataset?.messageId ?? '';
   if (!messageId) return;
@@ -334,20 +372,82 @@ export function syncChatLineReactions(line, reactions, ctx = {}) {
     pillsEl.className = 'chat-reactions';
     line.append(pillsEl);
   }
-  pillsEl.replaceChildren();
+
+  const existingPills = new Map();
+  const previousKeys = [];
+  const currentChildren = pillsEl.children ?? pillsEl.childNodes ?? [];
+  for (const child of currentChildren) {
+    const emoji = child?.dataset?.reactEmoji ?? '';
+    if (!emoji || existingPills.has(emoji)) continue;
+    existingPills.set(emoji, child);
+    previousKeys.push(emoji);
+  }
+
+  const activeEl = doc?.activeElement ?? null;
+  let focusedEmoji = null;
+  if (activeEl) {
+    for (const [emoji, pill] of existingPills) {
+      if (activeEl === pill || (typeof pill.contains === 'function' && pill.contains(activeEl))) {
+        focusedEmoji = emoji;
+        break;
+      }
+    }
+  }
+
   if (summary.length === 0) {
+    if (focusedEmoji !== null) {
+      const fallback = findReactionFallbackTarget(line, reactBar, focusedEmoji, doc);
+      fallback?.focus?.({ preventScroll: true });
+    }
+    reconcileChildren(pillsEl, [], doc);
     pillsEl.hidden = true;
     return;
   }
+
   pillsEl.hidden = false;
+  const desiredPills = [];
+  const nextMap = new Map();
   for (const { emoji, count, selfReacted, peerIds } of summary) {
-    const pill = doc.createElement('button');
-    pill.type = 'button';
+    const countText = String(count);
+    let pill = existingPills.get(emoji) ?? null;
+    if (!pill) {
+      pill = doc.createElement('button');
+      pill.type = 'button';
+      pill.dataset.reactEmoji = emoji;
+
+      const emojiSpan = doc.createElement('span');
+      emojiSpan.className = 'chat-reaction-emoji';
+      emojiSpan.setAttribute('aria-hidden', 'true');
+      emojiSpan.append(doc.createTextNode(emoji));
+
+      const countSpan = doc.createElement('span');
+      countSpan.className = 'chat-reaction-count';
+      countSpan.append(doc.createTextNode(countText));
+
+      pill.append(emojiSpan, countSpan);
+      pill.addEventListener('click', (event) => {
+        event?.stopPropagation?.();
+        const handler = pillReactHandlers.get(pill);
+        handler?.onReact?.(handler.messageId, handler.emoji);
+      });
+    } else {
+      const countSpan = findDirectChildByClass(pill, 'chat-reaction-count');
+      if (countSpan) {
+        if (countSpan.textContent !== countText) {
+          countSpan.textContent = countText;
+        }
+        if (countSpan.children?.[0]?.nodeType === 3) {
+          countSpan.children[0].text = countText;
+          countSpan.children[0].textContent = countText;
+        }
+      }
+    }
+
+    pillReactHandlers.set(pill, { messageId, emoji, onReact });
     pill.className = selfReacted
       ? 'chat-reaction-pill target-min is-self'
       : 'chat-reaction-pill target-min';
-    pill.dataset.reactEmoji = emoji;
-    pill.dataset.reactCount = String(count);
+    pill.dataset.reactCount = countText;
     pill.setAttribute('aria-pressed', String(selfReacted));
     pill.setAttribute('aria-label', formatReactionPillAria(emoji, count, selfReacted, t));
     const tooltip = formatReactionTooltip(
@@ -357,23 +457,28 @@ export function syncChatLineReactions(line, reactions, ctx = {}) {
     if (tooltip) {
       pill.title = tooltip;
       pill.setAttribute?.('title', tooltip);
+    } else {
+      pill.title = '';
+      pill.removeAttribute?.('title');
     }
 
-    const emojiSpan = doc.createElement('span');
-    emojiSpan.className = 'chat-reaction-emoji';
-    emojiSpan.setAttribute('aria-hidden', 'true');
-    emojiSpan.append(doc.createTextNode(emoji));
+    desiredPills.push(pill);
+    nextMap.set(emoji, pill);
+  }
 
-    const countSpan = doc.createElement('span');
-    countSpan.className = 'chat-reaction-count';
-    countSpan.append(doc.createTextNode(String(count)));
+  reconcileChildren(pillsEl, desiredPills, doc);
 
-    pill.append(emojiSpan, countSpan);
-    pill.addEventListener('click', (event) => {
-      event?.stopPropagation?.();
-      onReact?.(messageId, emoji);
-    });
-    pillsEl.append(pill);
+  if (focusedEmoji !== null) {
+    const keptPill = nextMap.get(focusedEmoji) ?? null;
+    if (keptPill) {
+      if (doc?.activeElement !== keptPill && typeof keptPill.focus === 'function') {
+        keptPill.focus({ preventScroll: true });
+      }
+    } else {
+      const adjacentPill = findAdjacentEntry(previousKeys, focusedEmoji, nextMap);
+      const target = adjacentPill ?? findReactionFallbackTarget(line, reactBar, focusedEmoji, doc);
+      target?.focus?.({ preventScroll: true });
+    }
   }
 }
 

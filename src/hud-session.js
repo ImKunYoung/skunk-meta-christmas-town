@@ -9641,13 +9641,14 @@ export function createHudSession(bridge) {
       if (child === except || !child.classList.contains('is-react-open')) continue;
       const trigger = child.querySelector('.chat-react-trigger');
       const reactBar = child.querySelector('.chat-react-bar');
-      const hadFocusInside =
-        restoreFocus &&
-        document.activeElement instanceof Node &&
-        Boolean(reactBar?.contains(document.activeElement));
+      if (restoreFocus && reactBar) {
+        restoreFocusBeforeHide(reactBar, {
+          doc: document,
+          candidates: [trigger, child.querySelector('.chat-reaction-pill'), chatLog],
+        });
+      }
       child.classList.remove('is-react-open');
       trigger?.setAttribute('aria-expanded', 'false');
-      if (hadFocusInside) trigger?.focus();
       closed = true;
     }
     return closed;
