@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
@@ -759,4 +760,319 @@ test('meeting_poll preserves closed poll tallies while omitting departed voter U
   assert.equal(welcomePoll.options[1].votes, 1);
   assert.equal(welcomePoll.votesByPlayer[host.welcome.self.id], 0);
   assert.equal(Object.hasOwn(welcomePoll.votesByPlayer, guestId), false);
+});
+
+function createTrackedTimerElements() {
+  const counts = {
+    total: 0,
+    display: 0,
+    status: 0,
+    start: 0,
+    pause: 0,
+    reset: 0,
+  };
+
+  function trackElement(bucket) {
+    let text = '';
+    let disabled = false;
+    let hidden = false;
+    const datasetBacking = {};
+    const dataset = new Proxy(datasetBacking, {
+      set(target, prop, value) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        target[prop] = value;
+        return true;
+      },
+      deleteProperty(target, prop) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        return delete target[prop];
+      },
+    });
+    return {
+      dataset,
+      get textContent() {
+        return text;
+      },
+      set textContent(value) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        text = value;
+      },
+      get disabled() {
+        return disabled;
+      },
+      set disabled(value) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        disabled = value;
+      },
+      get hidden() {
+        return hidden;
+      },
+      set hidden(value) {
+        counts.total += 1;
+        counts[bucket] += 1;
+        hidden = value;
+      },
+    };
+  }
+
+  return {
+    counts,
+    resetCounts() {
+      counts.total = 0;
+      counts.display = 0;
+      counts.status = 0;
+      counts.start = 0;
+      counts.pause = 0;
+      counts.reset = 0;
+    },
+    timerToggleEl: createFakeElement('button'),
+    timerBodyEl: createFakeElement('div'),
+    timerDisplayEl: trackElement('display'),
+    timerStatusEl: trackElement('status'),
+    timerStartEl: trackElement('start'),
+    timerPauseEl: trackElement('pause'),
+    timerResetEl: trackElement('reset'),
+  };
+}
+
+test('createPrivateZoneHudController dirty-checks 1 Hz timer updates, skips hidden buttons while collapsed, and clamps short final ticks', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const tracked = createTrackedTimerElements();
+  const timers = new Map();
+  let now = 10_000;
+  let tickCallback = null;
+  const scheduledIntervals = [];
+  let clearedIntervals = 0;
+  let timerTranslateCalls = 0;
+
+  const countingTranslate = (key, params) => {
+    if (key.startsWith('meeting.timer')) {
+      timerTranslateCalls += 1;
+    }
+    return t(key, params);
+  };
+
+  // Start a 5-minute running timer and step through a 60-second active countdown window.
+  timers.set('meeting-consejo', {
+    status: 'running',
+    durationMs: 300_000,
+    remainingMs: 300_000,
+    endsAt: now + 300_000,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+
+  const controller = createPrivateZoneHudController({
+    timerToggleEl: tracked.timerToggleEl,
+    timerBodyEl: tracked.timerBodyEl,
+    timerDisplayEl: tracked.timerDisplayEl,
+    timerStatusEl: tracked.timerStatusEl,
+    timerStartEl: tracked.timerStartEl,
+    timerPauseEl: tracked.timerPauseEl,
+    timerResetEl: tracked.timerResetEl,
+    getTimer: (spotId) => timers.get(spotId) ?? createIdleMeetingTimer(),
+    nowFn: () => now,
+    setIntervalFn: (fn, ms) => {
+      tickCallback = fn;
+      scheduledIntervals.push(ms);
+      return scheduledIntervals.length;
+    },
+    clearIntervalFn: () => {
+      clearedIntervals += 1;
+      tickCallback = null;
+    },
+    t: countingTranslate,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  // Entering the room starts a 1 Hz interval with the timer drawer collapsed.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  assert.equal(scheduledIntervals.at(-1), 1000);
+  assert.equal(tracked.timerDisplayEl.textContent, '05:00');
+  assert.equal(tracked.timerStatusEl.textContent, 'Running');
+  assert.equal(tracked.timerStatusEl.dataset.state, 'running');
+  assert.equal(tracked.counts.start, 0, 'Hidden Start button must not be written while collapsed');
+  assert.equal(tracked.counts.pause, 0, 'Hidden Pause button must not be written while collapsed');
+  assert.equal(tracked.counts.reset, 0, 'Hidden Reset button must not be written while collapsed');
+
+  // Redundant sub-second ticks within the same whole second cause zero DOM writes and zero translate calls.
+  const writesBeforeSameSecond = tracked.counts.total;
+  const translatesBeforeSameSecond = timerTranslateCalls;
+  now += 250;
+  tickCallback();
+  now += 250;
+  tickCallback();
+  assert.equal(tracked.counts.total, writesBeforeSameSecond);
+  assert.equal(timerTranslateCalls, translatesBeforeSameSecond);
+
+  // Advance across 60 whole seconds (from 05:00 down to 04:00) at 1 Hz.
+  now = 10_000;
+  for (let sec = 1; sec <= 60; sec += 1) {
+    now = 10_000 + sec * 1000;
+    tickCallback();
+  }
+  assert.equal(tracked.timerDisplayEl.textContent, '04:00');
+  assert.ok(
+    tracked.counts.total <= 64,
+    `Expected <= 64 DOM writes over 60s countdown, got ${tracked.counts.total}`,
+  );
+  assert.equal(timerTranslateCalls, 1, 'Expected exactly 1 timer translate() call over 60s');
+  assert.equal(tracked.counts.start + tracked.counts.pause + tracked.counts.reset, 0);
+
+  // Expanding the timer drawer mid-countdown immediately flushes action button states.
+  controller.toggleTimerExpanded();
+  assert.equal(tracked.timerBodyEl.hidden, false);
+  assert.equal(tracked.timerStartEl.disabled, true);
+  assert.equal(tracked.timerStartEl.textContent, 'Start');
+  assert.equal(tracked.timerPauseEl.disabled, false);
+  assert.equal(tracked.timerResetEl.disabled, false);
+
+  // Subsequent ticks while expanded update only the clock text, not buttons or status.
+  tracked.resetCounts();
+  const translatesBeforeExpandedTick = timerTranslateCalls;
+  now += 1000;
+  tickCallback();
+  assert.equal(tracked.timerDisplayEl.textContent, '03:59');
+  assert.equal(tracked.counts.display, 1);
+  assert.equal(tracked.counts.status, 0);
+  assert.equal(tracked.counts.start, 0);
+  assert.equal(tracked.counts.pause, 0);
+  assert.equal(tracked.counts.reset, 0);
+  assert.equal(timerTranslateCalls, translatesBeforeExpandedTick);
+
+  // Pausing shows Resume; changing duration via selectTimerDuration() updates the Start label immediately.
+  timers.set('meeting-consejo', {
+    status: 'paused',
+    durationMs: 300_000,
+    remainingMs: 239_000,
+    endsAt: null,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+  controller.syncTimer('meeting-consejo');
+  assert.equal(tracked.timerStatusEl.textContent, 'Paused');
+  assert.equal(tracked.timerStartEl.disabled, false);
+  assert.equal(tracked.timerStartEl.textContent, 'Resume');
+  assert.equal(tracked.timerPauseEl.disabled, true);
+
+  controller.selectTimerDuration(180_000, { userInitiated: true });
+  assert.equal(tracked.timerStartEl.textContent, 'Start');
+
+  // Short final remaining times clamp tick cadence to Math.min(1000, Math.max(50, remainingMs)).
+  timers.set('meeting-consejo', {
+    status: 'running',
+    durationMs: 10_000,
+    remainingMs: 300,
+    endsAt: now + 300,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+  controller.syncTimer('meeting-consejo');
+  assert.equal(scheduledIntervals.at(-1), 300);
+
+  timers.set('meeting-consejo', {
+    status: 'running',
+    durationMs: 10_000,
+    remainingMs: 10,
+    endsAt: now + 10,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+  controller.syncTimer('meeting-consejo');
+  assert.equal(scheduledIntervals.at(-1), 50);
+
+  // Resetting clears the active interval cleanly.
+  const clearedBeforeReset = clearedIntervals;
+  controller.reset();
+  assert.ok(clearedIntervals > clearedBeforeReset);
+  assert.equal(tickCallback, null);
+});
+
+test('createPrivateZoneHudController invalidates timer cache on collapsed refreshLocale(), late bindMeetingElements(), and dispose() calls privateZoneHud.reset()', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const timers = new Map();
+  const now = 5_000;
+  timers.set('meeting-consejo', {
+    status: 'paused',
+    durationMs: 120_000,
+    remainingMs: 90_000,
+    endsAt: null,
+    updatedById: 'self-1',
+    updatedByName: 'Alma',
+  });
+
+  // Start without timer DOM elements bound to exercise late bindMeetingElements().
+  const controller = createPrivateZoneHudController({
+    getTimer: (spotId) => timers.get(spotId) ?? createIdleMeetingTimer(),
+    nowFn: () => now,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+
+  // Bind fresh timer elements late while collapsed.
+  const tracked = createTrackedTimerElements();
+  controller.bindMeetingElements({
+    timerToggleEl: tracked.timerToggleEl,
+    timerBodyEl: tracked.timerBodyEl,
+    timerDisplayEl: tracked.timerDisplayEl,
+    timerStatusEl: tracked.timerStatusEl,
+    timerStartEl: tracked.timerStartEl,
+    timerPauseEl: tracked.timerPauseEl,
+    timerResetEl: tracked.timerResetEl,
+  });
+  assert.equal(tracked.timerDisplayEl.textContent, '01:30');
+  assert.equal(tracked.timerStatusEl.textContent, 'Paused');
+  assert.equal(tracked.counts.start, 0, 'Buttons remain skipped while collapsed');
+
+  // Switch locale while collapsed: status updates immediately; buttons stay skipped until opened.
+  setLocale('ko');
+  controller.refreshLocale();
+  assert.equal(tracked.timerStatusEl.textContent, '일시정지');
+  assert.equal(tracked.counts.start, 0);
+
+  // Opening the drawer flushes localized button labels.
+  controller.toggleTimerExpanded();
+  assert.equal(tracked.timerStartEl.textContent, '재개');
+  assert.equal(tracked.timerStartEl.disabled, false);
+  assert.equal(tracked.timerPauseEl.disabled, true);
+  assert.equal(tracked.timerResetEl.disabled, false);
+
+  // Re-binding a new set of elements invalidates cached state and populates the new nodes.
+  const rebound = createTrackedTimerElements();
+  controller.bindMeetingElements({
+    timerToggleEl: rebound.timerToggleEl,
+    timerBodyEl: rebound.timerBodyEl,
+    timerDisplayEl: rebound.timerDisplayEl,
+    timerStatusEl: rebound.timerStatusEl,
+    timerStartEl: rebound.timerStartEl,
+    timerPauseEl: rebound.timerPauseEl,
+    timerResetEl: rebound.timerResetEl,
+  });
+  assert.equal(rebound.timerDisplayEl.textContent, '01:30');
+  assert.equal(rebound.timerStatusEl.textContent, '일시정지');
+  assert.equal(rebound.timerStartEl.textContent, '재개');
+
+  // Verify hudSession.dispose() resets privateZoneHud so running timer intervals do not leak.
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const disposeMatch = hudSrc.match(/dispose\(\)\s*\{[\s\S]*?\n\s*\},/);
+  assert.ok(disposeMatch, 'Expected dispose() method in src/hud-session.js');
+  assert.match(disposeMatch[0], /privateZoneHud\.reset\(\);/);
+
+  setLocale('en');
 });

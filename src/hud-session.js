@@ -358,6 +358,23 @@ export function createPrivateZoneHudController({
   const timerCompletedKeys = new Set();
   let selectedDurationMs = MEETING_TIMER_DEFAULT_DURATION_MS;
   let selectedDurationDirty = false;
+  let lastTimerClock = null;
+  let lastTimerState = null;
+  let lastTimerStatusLabel = null;
+  let lastTimerStartDisabled = null;
+  let lastTimerStartLabelKey = null;
+  let lastTimerPauseDisabled = null;
+  let lastTimerResetDisabled = null;
+
+  function resetTimerRenderCache() {
+    lastTimerClock = null;
+    lastTimerState = null;
+    lastTimerStatusLabel = null;
+    lastTimerStartDisabled = null;
+    lastTimerStartLabelKey = null;
+    lastTimerPauseDisabled = null;
+    lastTimerResetDisabled = null;
+  }
 
   function stopTimerTick() {
     if (timerTickHandle !== null) {
@@ -387,6 +404,10 @@ export function createPrivateZoneHudController({
     }
     if (timerBodyEl) {
       timerBodyEl.hidden = !timerExpanded;
+    }
+    if (timerExpanded && activeZone) {
+      const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
+      syncTimerActionButtons(timer, computeMeetingTimerRemainingMs(timer, nowFn()));
     }
   }
 
@@ -430,7 +451,45 @@ export function createPrivateZoneHudController({
     if (!userInitiated) {
       syncTimerCustomInputs(clamped);
     }
+    if (activeZone && timerExpanded) {
+      const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
+      syncTimerActionButtons(timer, computeMeetingTimerRemainingMs(timer, nowFn()));
+    }
     return selectedDurationMs;
+  }
+
+  function syncTimerActionButtons(timer, remainingMs) {
+    if (!timerExpanded) return;
+    const isRunning = timer.status === 'running' && remainingMs > 0;
+    const isPaused = timer.status === 'paused';
+    if (timerStartEl) {
+      if (isRunning !== lastTimerStartDisabled) {
+        timerStartEl.disabled = isRunning;
+        lastTimerStartDisabled = isRunning;
+      }
+      const startLabelKey =
+        isPaused && remainingMs > 0 && !selectedDurationDirty
+          ? 'meeting.timerResume'
+          : 'meeting.timerStart';
+      if (startLabelKey !== lastTimerStartLabelKey) {
+        timerStartEl.textContent = translate(startLabelKey);
+        lastTimerStartLabelKey = startLabelKey;
+      }
+    }
+    if (timerPauseEl) {
+      const pauseDisabled = !isRunning;
+      if (pauseDisabled !== lastTimerPauseDisabled) {
+        timerPauseEl.disabled = pauseDisabled;
+        lastTimerPauseDisabled = pauseDisabled;
+      }
+    }
+    if (timerResetEl) {
+      const resetDisabled = timer.status === 'idle' && remainingMs === timer.durationMs;
+      if (resetDisabled !== lastTimerResetDisabled) {
+        timerResetEl.disabled = resetDisabled;
+        lastTimerResetDisabled = resetDisabled;
+      }
+    }
   }
 
   function updateTimerDisplay(zone, timer, { allowComplete = false } = {}) {
@@ -441,7 +500,11 @@ export function createPrivateZoneHudController({
     const isPaused = timer.status === 'paused';
 
     if (timerDisplayEl) {
-      timerDisplayEl.textContent = formatMeetingTimerClock(remainingMs);
+      const clock = formatMeetingTimerClock(remainingMs);
+      if (clock !== lastTimerClock) {
+        timerDisplayEl.textContent = clock;
+        lastTimerClock = clock;
+      }
     }
     if (timerStatusEl) {
       let state = 'idle';
@@ -456,22 +519,17 @@ export function createPrivateZoneHudController({
         state = 'paused';
         labelKey = 'meeting.timerPaused';
       }
-      timerStatusEl.textContent = translate(labelKey);
-      if (timerStatusEl.dataset) timerStatusEl.dataset.state = state;
+      if (state !== lastTimerState) {
+        const statusLabel = translate(labelKey);
+        if (statusLabel !== lastTimerStatusLabel) {
+          timerStatusEl.textContent = statusLabel;
+          lastTimerStatusLabel = statusLabel;
+        }
+        if (timerStatusEl.dataset) timerStatusEl.dataset.state = state;
+        lastTimerState = state;
+      }
     }
-    if (timerStartEl) {
-      timerStartEl.disabled = isRunning;
-      timerStartEl.textContent =
-        isPaused && remainingMs > 0 && !selectedDurationDirty
-          ? translate('meeting.timerResume')
-          : translate('meeting.timerStart');
-    }
-    if (timerPauseEl) {
-      timerPauseEl.disabled = !isRunning;
-    }
-    if (timerResetEl) {
-      timerResetEl.disabled = timer.status === 'idle' && remainingMs === timer.durationMs;
-    }
+    syncTimerActionButtons(timer, remainingMs);
 
     if (isDone) {
       const completeKey = `${zone.id}:${timer.endsAt ?? 'done'}`;
@@ -505,10 +563,11 @@ export function createPrivateZoneHudController({
     } else {
       syncTimerPresetButtons();
     }
-    const { isRunning } = updateTimerDisplay(zone, timer, { allowComplete: false });
+    const { isRunning, remainingMs } = updateTimerDisplay(zone, timer, { allowComplete: false });
     if (isRunning && Number.isFinite(timer.endsAt)) {
       const completeKey = `${zone.id}:${timer.endsAt}`;
       timerPendingCompleteKey = completeKey;
+      const tickMs = Math.min(1000, Math.max(50, remainingMs));
       timerTickHandle = setIntervalFn(() => {
         if (!activeZone || activeZone.id !== zone.id) {
           stopTimerTick();
@@ -516,7 +575,7 @@ export function createPrivateZoneHudController({
         }
         const liveTimer = getTimer?.(zone.id) ?? timer;
         updateTimerDisplay(zone, liveTimer, { allowComplete: true });
-      }, 250);
+      }, tickMs);
     }
     return timer;
   }
@@ -971,12 +1030,14 @@ export function createPrivateZoneHudController({
   }
 
   function refreshLocale() {
+    resetTimerRenderCache();
     render(activeZone, activeSpotlightZone);
   }
 
   function reset() {
     const hadSpotlight = Boolean(activeSpotlightZone || spotlightBadgeEl || spotlightLabelEl);
     stopTimerTick();
+    resetTimerRenderCache();
     timerCompletedKeys.clear();
     selectedDurationDirty = false;
     pollComposerOpen = false;
@@ -1038,6 +1099,7 @@ export function createPrivateZoneHudController({
     if (elements.pollOptionRows !== undefined) pollOptionRows = elements.pollOptionRows;
     if (elements.pollCancelEl !== undefined) pollCancelEl = elements.pollCancelEl;
     if (elements.pollErrorEl !== undefined) pollErrorEl = elements.pollErrorEl;
+    resetTimerRenderCache();
     setSlideExpanded(slideExpanded);
     setTimerExpanded(timerExpanded);
     setPollExpanded(pollExpanded);
@@ -11945,6 +12007,7 @@ export function createHudSession(bridge) {
     refreshDistrictLocale: refreshHudDistrictLocale,
     onVoiceDrop: handleVoiceBackpressure,
     dispose() {
+      privateZoneHud.reset();
       chatLogLiveRegion.destroy();
       cleanupHudStackScrollObserver();
     },
