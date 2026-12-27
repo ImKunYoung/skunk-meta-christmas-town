@@ -1,5 +1,6 @@
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
 import { setFieldErrorState } from './field-error.js';
+import { HOST_TOPIC_CONTROLS_HTML } from './hud-shell.js';
 import { t } from './i18n-core.js';
 import {
   closeRoomSocketGracefully,
@@ -36,6 +37,7 @@ export function createHudRoomSwitcherController({
   const formEl = byIdEl('hud-room-custom-form');
   const inputEl = byIdEl('hud-room-slug-input');
   const applyEl = byIdEl('hud-room-slug-apply');
+  const customTopicEl = byIdEl('hud-room-custom-topic');
   const customPasscodeEl = byIdEl('hud-room-custom-passcode');
   const customUnlistedEl = byIdEl('hud-room-custom-unlisted');
   const passcodePromptEl = byIdEl('hud-room-passcode-prompt');
@@ -50,6 +52,18 @@ export function createHudRoomSwitcherController({
   const hostPasscodeInputEl = byIdEl('hud-room-host-passcode-input');
   const hostPasscodeClearEl = byIdEl('hud-room-host-passcode-clear');
   const hostPasscodeStatusEl = byIdEl('hud-room-host-passcode-status');
+  if (
+    hostControlsEl &&
+    !byIdEl('hud-room-host-topic-form') &&
+    typeof hostControlsEl.insertAdjacentHTML === 'function'
+  ) {
+    hostControlsEl.insertAdjacentHTML('beforeend', HOST_TOPIC_CONTROLS_HTML);
+  }
+  const hostTopicFormEl = byIdEl('hud-room-host-topic-form');
+  const hostTopicLabelEl = byIdEl('hud-room-host-topic-label');
+  const hostTopicInputEl = byIdEl('hud-room-host-topic-input');
+  const hostTopicSaveEl = byIdEl('hud-room-host-topic-save');
+  const hostTopicClearEl = byIdEl('hud-room-host-topic-clear');
   let errorState = null;
   let pendingSwitch = null;
   let promptTargetRoomId = null;
@@ -122,6 +136,7 @@ export function createHudRoomSwitcherController({
 
   function clearInput() {
     if (inputEl) inputEl.value = '';
+    if (customTopicEl) customTopicEl.value = '';
     if (customPasscodeEl) customPasscodeEl.value = '';
     if (customUnlistedEl) customUnlistedEl.checked = false;
     if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
@@ -146,7 +161,7 @@ export function createHudRoomSwitcherController({
   }
 
   function switchRoom(nextRoomId, options = {}) {
-    const { clearCustomInput = false, unlisted = false, passcode = '' } = options;
+    const { clearCustomInput = false, unlisted = false, passcode = '', topic = '' } = options;
     if (onSwitchRoom) {
       onSwitchRoom(nextRoomId, options);
       return true;
@@ -221,6 +236,7 @@ export function createHudRoomSwitcherController({
       const joinPayload = { type: 'join', name: sessionName };
       if (unlisted) joinPayload.unlisted = true;
       if (passcode) joinPayload.passcode = passcode;
+      if (topic) joinPayload.topic = topic;
       connection.send(JSON.stringify(joinPayload));
     };
     const onClose = () => {
@@ -282,6 +298,7 @@ export function createHudRoomSwitcherController({
     const isUnlisted = Boolean(roomSettings?.unlisted);
     const isLocked = Boolean(roomSettings?.locked);
     const hasPasscode = Boolean(roomSettings?.hasPasscode);
+    const currentTopic = typeof roomSettings?.topic === 'string' ? roomSettings.topic : '';
     if (unlistedToggleEl) {
       unlistedToggleEl.setAttribute('aria-pressed', String(isUnlisted));
       unlistedToggleEl.classList.toggle('is-active', isUnlisted);
@@ -295,6 +312,22 @@ export function createHudRoomSwitcherController({
     }
     if (hostPasscodeStatusEl) {
       hostPasscodeStatusEl.hidden = !hasPasscode;
+    }
+    if (hostTopicLabelEl) {
+      hostTopicLabelEl.textContent = t('room.hostTopicLabel');
+    }
+    if (hostTopicInputEl) {
+      hostTopicInputEl.placeholder = t('room.hostTopicPlaceholder');
+      if (globalThis.document?.activeElement !== hostTopicInputEl) {
+        hostTopicInputEl.value = currentTopic;
+      }
+    }
+    if (hostTopicSaveEl) {
+      hostTopicSaveEl.textContent = t('room.hostTopicSave');
+    }
+    if (hostTopicClearEl) {
+      hostTopicClearEl.textContent = t('room.hostTopicClear');
+      hostTopicClearEl.hidden = !currentTopic;
     }
   }
 
@@ -400,9 +433,11 @@ export function createHudRoomSwitcherController({
     inputEl.value = normalized;
     const unlisted = Boolean(customUnlistedEl?.checked);
     const passcode = customPasscodeEl?.value?.trim() ?? '';
+    const topic = customTopicEl?.value?.trim() ?? '';
     const switchOpts = {};
     if (unlisted) switchOpts.unlisted = true;
     if (passcode) switchOpts.passcode = passcode;
+    if (topic) switchOpts.topic = topic;
     switchRoom(normalized, switchOpts);
   });
 
@@ -450,6 +485,17 @@ export function createHudRoomSwitcherController({
   hostPasscodeClearEl?.addEventListener('click', () => {
     onUpdateRoomSettings?.({ passcode: null });
     if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
+  });
+
+  hostTopicFormEl?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const topic = hostTopicInputEl?.value?.trim() ?? '';
+    onUpdateRoomSettings?.({ topic });
+  });
+
+  hostTopicClearEl?.addEventListener('click', () => {
+    onUpdateRoomSettings?.({ topic: '' });
+    if (hostTopicInputEl) hostTopicInputEl.value = '';
   });
 
   inputEl?.addEventListener('input', () => {

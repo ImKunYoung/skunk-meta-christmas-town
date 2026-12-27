@@ -1399,7 +1399,8 @@ html[lang="ko"] .wayfinding-text {
   gap: 6px;
   margin-top: 2px;
 }
-.room-custom-privacy input[type="password"] {
+.room-custom-privacy input[type="password"],
+.room-custom-privacy input[type="text"] {
   width: 100%;
   box-sizing: border-box;
   padding: 6px 10px;
@@ -3689,6 +3690,68 @@ html[lang="ko"] .onboarding-checklist {
 .chat-tab-badge[hidden] {
   display: none;
 }
+.chat-room-topic {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: #271b36;
+  border: 1px solid #f6ba7088;
+  color: #fff3d6;
+}
+.chat-room-topic[hidden] {
+  display: none;
+}
+.chat-room-topic-label {
+  flex: none;
+  margin-top: 2px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f6ba7024;
+  border: 1px solid #f6ba7066;
+  color: #ffda9e;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.3;
+}
+.chat-room-topic-text {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: #fff3d6;
+  overflow-wrap: anywhere;
+}
+.chat-room-topic-dismiss {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  height: auto;
+  background: none;
+  border: 0;
+  color: #ffda9e;
+  font-size: 14px;
+  line-height: 1;
+  padding: 1px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.chat-room-topic-dismiss:hover {
+  background: #f6ba702e;
+  color: var(--cream);
+}
+.chat-room-topic-dismiss:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: -2px;
+}
 .chat-search {
   margin: 0 0 6px;
 }
@@ -5427,10 +5490,14 @@ html[lang="ko"] .route-waypoint {
   }
   #hud-room-slug-input,
   #hud-room-slug-apply,
+  #hud-room-custom-topic,
   #hud-room-custom-passcode,
   #hud-room-passcode-prompt-input,
   #hud-room-passcode-prompt-submit,
   #hud-room-passcode-prompt-cancel,
+  #hud-room-host-topic-input,
+  #hud-room-host-topic-save,
+  #hud-room-host-topic-clear,
   #hud-room-host-passcode-input,
   #hud-room-host-passcode-save,
   #hud-room-host-passcode-clear,
@@ -5624,6 +5691,7 @@ html[lang="ko"] .route-waypoint {
   }
   .chat-reply-btn,
   .chat-target-clear,
+  .chat-room-topic-dismiss,
   .chat-jump-latest {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
@@ -5659,7 +5727,8 @@ html[lang="ko"] .route-waypoint {
     gap: var(--touch-gap);
     margin-top: 6px;
   }
-  .chat-target-clear {
+  .chat-target-clear,
+  .chat-room-topic-dismiss {
     padding: 0;
     font-size: 18px;
   }

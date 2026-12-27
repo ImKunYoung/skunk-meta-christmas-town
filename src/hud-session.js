@@ -136,6 +136,7 @@ import {
 } from './presence.js';
 import { createReconnectController } from './reconnect.js';
 import { closeRoomSocketGracefully, openRoomWebSocket } from './room-occupancy.js';
+import { createRoomTopicNoticeController } from './room-topic-notice.js';
 import {
   applyRosterFilterState,
   applySinglePeerPresenceUpdate,
@@ -1870,6 +1871,14 @@ export function createHudSession(bridge) {
   const chatSubmit = chatForm.querySelector('button[type="submit"]');
   const chatStatus = get('chat-status');
   const chatBody = get('chat-body');
+  const chatRoomTopic = get('chat-room-topic');
+  const chatRoomTopicText = get('chat-room-topic-text');
+  const chatRoomTopicDismiss = get('chat-room-topic-dismiss');
+  const roomTopicNotice = createRoomTopicNoticeController({
+    bannerEl: chatRoomTopic,
+    textEl: chatRoomTopicText,
+    dismissEl: chatRoomTopicDismiss,
+  });
   const chatToggle = get('chat-toggle');
   const chatAlertToggle = get('chat-alert-toggle');
   const chatUnread = get('chat-unread');
@@ -3574,6 +3583,7 @@ export function createHudSession(bridge) {
     locked: false,
     hasPasscode: false,
     isHost: false,
+    topic: '',
   };
   let roomSettings = { ...DEFAULT_ROOM_SETTINGS };
 
@@ -3584,6 +3594,7 @@ export function createHudSession(bridge) {
       locked: Boolean(raw.locked),
       hasPasscode: Boolean(raw.hasPasscode),
       isHost: Boolean(raw.isHost),
+      topic: typeof raw.topic === 'string' ? raw.topic.trim() : '',
     };
   }
 
@@ -8968,6 +8979,11 @@ export function createHudSession(bridge) {
       getRequestedRoomOnJoin() !== assignedRoomId &&
       isOverflowRoomId(assignedRoomId);
     setActiveRoomId(assignedRoomId);
+    roomTopicNotice.sync({
+      roomId: assignedRoomId,
+      topic: roomSettings.topic,
+      resetDismissed: !isReconnect || isRoomSwitch,
+    });
     syncRoomUrl(assignedRoomId);
     setChatEnabled(true);
     setRespawnEnabled(true);
@@ -9303,6 +9319,7 @@ export function createHudSession(bridge) {
   function returnToLanding(statusKey, { errorCode = null } = {}) {
     photoMoveEnabled = false;
     roomSettings = { ...DEFAULT_ROOM_SETTINGS };
+    roomTopicNotice.reset();
     overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
     photoToolsOpen = false;
     document.body.classList.remove('photo-mode-move');
@@ -9596,6 +9613,7 @@ export function createHudSession(bridge) {
           break;
         case 'room_settings':
           roomSettings = normalizeRoomSettings(packet.roomSettings);
+          roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
           hudRoomController?.render({ announce: false });
           break;
         case 'join': {

@@ -113,6 +113,7 @@ const PASSCODE_UPDATE_INTERVAL = 2_000;
 const PASSCODE_UPDATE_BURST = 2;
 const MAX_CONCURRENT_SCRYPT = 2;
 const PASSCODE_MAX_LENGTH = 64;
+const ROOM_TOPIC_MAX_LENGTH = 160;
 const OCCUPANT_PREVIEW_LIMIT = 4;
 const MAX_BLOCKED_PEERS = 64;
 const PEER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -767,6 +768,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
     let unlisted = isCustomRoom ? Boolean(options.unlisted) : false;
     let locked = false;
+    let topic = isCustomRoom ? text(options.topic, ROOM_TOPIC_MAX_LENGTH) : '';
     let passcodeSalt =
       isCustomRoom && typeof options.passcodeSalt === 'string' && options.passcodeSalt
         ? options.passcodeSalt
@@ -789,6 +791,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         locked,
         hasPasscode: Boolean(passcodeHash),
         isHost: isCustomRoom && Boolean(hostId && playerId === hostId),
+        topic,
       };
     }
 
@@ -2302,7 +2305,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           Object.hasOwn(message, 'unlisted') && typeof message.unlisted === 'boolean';
         const hasLocked = Object.hasOwn(message, 'locked') && typeof message.locked === 'boolean';
         const hasPasscodeUpdate = Object.hasOwn(message, 'passcode');
-        if (!hasUnlisted && !hasLocked && !hasPasscodeUpdate) return;
+        const hasTopicUpdate = Object.hasOwn(message, 'topic');
+        if (!hasUnlisted && !hasLocked && !hasPasscodeUpdate && !hasTopicUpdate) return;
         if (
           hasPasscodeUpdate &&
           message.passcode !== null &&
@@ -2317,10 +2321,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
         ) {
           return;
         }
+        if (hasTopicUpdate && message.topic !== null && typeof message.topic !== 'string') {
+          return;
+        }
+        if (
+          hasTopicUpdate &&
+          typeof message.topic === 'string' &&
+          message.topic.length > ROOM_TOPIC_MAX_LENGTH
+        ) {
+          return;
+        }
         const nextPasscode = hasPasscodeUpdate
           ? message.passcode === null
             ? ''
             : sanitizePasscode(message.passcode)
+          : '';
+        const nextTopic = hasTopicUpdate
+          ? message.topic === null
+            ? ''
+            : text(message.topic, ROOM_TOPIC_MAX_LENGTH)
           : '';
         const needsPasscodeHash = hasPasscodeUpdate && Boolean(nextPasscode);
         if (needsPasscodeHash) {
@@ -2344,6 +2363,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const expectedGeneration = passcodeGeneration;
           const nextUnlisted = hasUnlisted ? message.unlisted : undefined;
           const nextLocked = hasLocked ? message.locked : undefined;
+          const nextTopicValue = hasTopicUpdate ? nextTopic : undefined;
           void (async () => {
             try {
               const hashed = await hashPasscodeBounded(nextPasscode);
@@ -2363,6 +2383,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
               }
               if (nextLocked !== undefined && locked !== nextLocked) {
                 locked = nextLocked;
+              }
+              if (nextTopicValue !== undefined && topic !== nextTopicValue) {
+                topic = nextTopicValue;
               }
               passcodeSalt = hashed.salt;
               passcodeHash = hashed.hash;
@@ -2398,6 +2421,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
           locked = message.locked;
           changed = true;
         }
+        if (hasTopicUpdate && topic !== nextTopic) {
+          topic = nextTopic;
+          changed = true;
+        }
         if (hasPasscodeUpdate && (passcodeHash !== null || passcodeSalt !== null)) {
           passcodeSalt = null;
           passcodeHash = null;
@@ -2424,6 +2451,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       scopedChatById.clear();
       unlisted = false;
       locked = false;
+      topic = '';
       passcodeSalt = null;
       passcodeHash = null;
       passcodeGeneration += 1;
@@ -2447,6 +2475,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       isUnlisted: () => unlisted,
       isLocked: () => locked,
       hasPasscode: () => Boolean(passcodeHash),
+      getPublicTopic: () => (locked || passcodeHash ? '' : topic),
       verifyPasscode: (passcode) => {
         if (!passcode || !passcodeSalt || !passcodeHash) return Promise.resolve(false);
         const salt = passcodeSalt;
@@ -2632,6 +2661,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return {
       room: createRoomInstance(requestedRoomId, {
         unlisted: Boolean(joinOptions.unlisted),
+        topic: joinOptions.topic,
         passcodeSalt: hashedPasscode?.salt ?? null,
         passcodeHash: hashedPasscode?.hash ?? null,
       }),
@@ -2654,15 +2684,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const list = [...rooms.values()]
       .filter((r) => !r.isUnlisted())
       .sort(compareRoomIds)
-      .map((r) => ({
-        id: r.id,
-        players: r.players.size,
-        capacity: ROOM_CAPACITY,
-        isOverflow: r.isOverflow,
-        occupantPreview: r.getOccupantPreview(),
-        locked: r.isLocked(),
-        hasPasscode: r.hasPasscode(),
-      }));
+      .map((r) => {
+        const publicTopic = r.getPublicTopic();
+        return {
+          id: r.id,
+          players: r.players.size,
+          capacity: ROOM_CAPACITY,
+          isOverflow: r.isOverflow,
+          occupantPreview: r.getOccupantPreview(),
+          locked: r.isLocked(),
+          hasPasscode: r.hasPasscode(),
+          ...(publicTopic ? { topic: publicTopic } : {}),
+        };
+      });
     const totalPlayers = list.reduce((sum, r) => sum + r.players, 0);
     return {
       rooms: list,
@@ -2740,13 +2774,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
           const unlisted = message.unlisted === true;
           const passcode = sanitizePasscode(message.passcode);
+          const topic = text(message.topic, ROOM_TOPIC_MAX_LENGTH);
           const invite = sanitizeInvitePayload(message.invite);
           joinInFlight = true;
           void (async () => {
             try {
               const result = await resolveTargetRoom(
                 requestedRoomId,
-                { unlisted, passcode, resumeToken: token },
+                { unlisted, passcode, topic, resumeToken: token },
                 () => !released && socket.readyState === WebSocket.OPEN,
               );
               const { room: targetRoom, closeCode, errorCode, error, aborted, created } = result;

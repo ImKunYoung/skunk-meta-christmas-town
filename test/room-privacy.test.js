@@ -105,6 +105,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     locked: false,
     hasPasscode: false,
     isHost: false,
+    topic: '',
   });
 
   // Auto-overflow rooms ignore unlisted/passcode options
@@ -123,6 +124,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     locked: false,
     hasPasscode: false,
     isHost: false,
+    topic: '',
   });
 
   // Unlisted custom room
@@ -137,6 +139,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     locked: false,
     hasPasscode: false,
     isHost: true,
+    topic: '',
   });
 
   // Invited guest joins unlisted room directly by slug
@@ -151,6 +154,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     locked: false,
     hasPasscode: false,
     isHost: false,
+    topic: '',
   });
 
   const summary = await (await fetch(`${srv.origin}/api/rooms`)).json();
@@ -275,12 +279,14 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     locked: true,
     hasPasscode: false,
     isHost: true,
+    topic: '',
   });
   assert.deepEqual(guestLocked.roomSettings, {
     unlisted: false,
     locked: true,
     hasPasscode: false,
     isHost: false,
+    topic: '',
   });
 
   const lockedSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
@@ -323,6 +329,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     locked: true,
     hasPasscode: true,
     isHost: true,
+    topic: '',
   });
   const bothRestrictedSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
   const bothRestrictedClub = bothRestrictedSummary.rooms.find((r) => r.id === 'club-noche');
@@ -340,6 +347,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     locked: false,
     hasPasscode: true,
     isHost: true,
+    topic: '',
   });
   const passcodeOnlySummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
   const passcodeOnlyClub = passcodeOnlySummary.rooms.find((r) => r.id === 'club-noche');
@@ -357,6 +365,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     locked: false,
     hasPasscode: false,
     isHost: true,
+    topic: '',
   });
   const quietVisitor = connectClient(srv.wsOrigin, srv.origin, 'club-noche');
   t.after(() => quietVisitor.close(true));
@@ -426,6 +435,7 @@ test('reclaiming an empty custom room resets unlisted, locked, and passcode stat
     locked: false,
     hasPasscode: false,
     isHost: true,
+    topic: '',
   });
 
   const summary = await (await fetch(`${srv.origin}/api/rooms`)).json();
@@ -911,4 +921,106 @@ test('createHudRoomSwitcherController handles custom privacy options, passcode p
     globalThis.window = prevWindow;
     globalThis.WebSocket = prevWebSocket;
   }
+});
+
+test('custom room topic supports initial join, host-only live updates, control-char sanitization, length/type rejection, /api/rooms suppression, and reclaim reset', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  // Default overflow room ignores topic on join
+  const mainClient = connectClient(srv.wsOrigin, srv.origin, 'main');
+  t.after(() => mainClient.close(true));
+  await mainClient.ready();
+  mainClient.send({ type: 'join', name: 'MainVisitor', topic: 'Should be ignored' });
+  const mainWelcome = await mainClient.nextPacket((p) => p.type === 'welcome');
+  assert.equal(mainWelcome.roomSettings.topic, '');
+
+  // Host creates custom room with initial topic containing control chars
+  const host = connectClient(srv.wsOrigin, srv.origin, 'topic-plaza');
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'HostLucia', topic: '  Fiesta\nstarts\tat 8pm!\u0007  ' });
+  const hostWelcome = await host.nextPacket((p) => p.type === 'welcome');
+  assert.equal(hostWelcome.roomSettings.isHost, true);
+  assert.equal(hostWelcome.roomSettings.topic, 'Fiesta starts at 8pm!');
+
+  // Guest receives initial topic in welcome
+  const guest = connectClient(srv.wsOrigin, srv.origin, 'topic-plaza');
+  t.after(() => guest.close(true));
+  await guest.ready();
+  guest.send({ type: 'join', name: 'GuestDiego' });
+  const guestWelcome = await guest.nextPacket((p) => p.type === 'welcome');
+  assert.equal(guestWelcome.roomSettings.isHost, false);
+  assert.equal(guestWelcome.roomSettings.topic, 'Fiesta starts at 8pm!');
+
+  // Public custom room exposes topic in GET /api/rooms
+  let summary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  let topicRoom = summary.rooms.find((r) => r.id === 'topic-plaza');
+  assert.ok(topicRoom);
+  assert.equal(topicRoom.topic, 'Fiesta starts at 8pm!');
+
+  // Non-host update, non-string topic, and over-length topic (>160 chars) are ignored
+  guest.send({ type: 'room_settings', topic: 'Hijacked by guest' });
+  host.send({ type: 'room_settings', topic: 12345 });
+  host.send({ type: 'room_settings', topic: 'x'.repeat(161) });
+
+  // Valid host update sanitizes control chars and syncs to both host and guest
+  host.send({ type: 'room_settings', topic: '  Meet at\r\nMarigold Bridge  ' });
+  const hostUpdated = await host.nextPacket((p) => p.type === 'room_settings');
+  const guestUpdated = await guest.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(hostUpdated.roomSettings.topic, 'Meet at  Marigold Bridge');
+  assert.equal(guestUpdated.roomSettings.topic, 'Meet at  Marigold Bridge');
+
+  // Locking room suppresses topic in GET /api/rooms
+  host.send({ type: 'room_settings', locked: true });
+  await host.nextPacket((p) => p.type === 'room_settings');
+  await guest.nextPacket((p) => p.type === 'room_settings');
+  summary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  topicRoom = summary.rooms.find((r) => r.id === 'topic-plaza');
+  assert.equal(topicRoom.locked, true);
+  assert.equal(Object.hasOwn(topicRoom, 'topic'), false);
+
+  // Unlocking + setting passcode still suppresses topic in GET /api/rooms
+  host.send({ type: 'room_settings', locked: false, passcode: 'marigold-key' });
+  const passUpdated = await host.nextPacket((p) => p.type === 'room_settings');
+  await guest.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(passUpdated.roomSettings.hasPasscode, true);
+  assert.equal(passUpdated.roomSettings.topic, 'Meet at  Marigold Bridge');
+  summary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  topicRoom = summary.rooms.find((r) => r.id === 'topic-plaza');
+  assert.equal(topicRoom.hasPasscode, true);
+  assert.equal(Object.hasOwn(topicRoom, 'topic'), false);
+
+  // Clearing passcode restores public topic in GET /api/rooms
+  host.send({ type: 'room_settings', passcode: null });
+  await host.nextPacket((p) => p.type === 'room_settings');
+  await guest.nextPacket((p) => p.type === 'room_settings');
+  summary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  topicRoom = summary.rooms.find((r) => r.id === 'topic-plaza');
+  assert.equal(topicRoom.topic, 'Meet at  Marigold Bridge');
+
+  // Wait for room_settings token bucket refill (burst=4, interval=500ms)
+  await new Promise((resolve) => setTimeout(resolve, 600));
+
+  // Host clears topic with null
+  host.send({ type: 'room_settings', topic: null });
+  const hostCleared = await host.nextPacket((p) => p.type === 'room_settings');
+  const guestCleared = await guest.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(hostCleared.roomSettings.topic, '');
+  assert.equal(guestCleared.roomSettings.topic, '');
+
+  // Wait for token refill before setting topic again and testing reclaim reset
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  host.send({ type: 'room_settings', topic: 'Before reclaim' });
+  await host.nextPacket((p) => p.type === 'room_settings');
+  await guest.nextPacket((p) => p.type === 'room_settings');
+  await host.close(true);
+  await guest.close(true);
+
+  const freshHost = connectClient(srv.wsOrigin, srv.origin, 'topic-plaza');
+  t.after(() => freshHost.close(true));
+  await freshHost.ready();
+  freshHost.send({ type: 'join', name: 'FreshHost' });
+  const freshWelcome = await freshHost.nextPacket((p) => p.type === 'welcome');
+  assert.equal(freshWelcome.roomSettings.topic, '');
 });
