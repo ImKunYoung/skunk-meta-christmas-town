@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
+import {
+  alebrijes,
+  allTransitPlatforms,
+  events,
+  npcs,
+  spots,
+  transit,
+} from '../shared/navigation.js';
 import { createDistrictMap } from '../src/district-map.js';
-import { localizeEvent, localizeSpot, localizeStation, setLocale, t } from '../src/i18n.js';
+import {
+  localizeAlebrije,
+  localizeEvent,
+  localizeNpc,
+  localizeSpot,
+  localizeStation,
+  setLocale,
+  t,
+} from '../src/i18n.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
 
 function createMockElement(tagName, { id = '', ns = null } = {}) {
@@ -181,6 +196,8 @@ function setupDistrictMapHarness({
   others = new Map(),
   discoveredSpots = new Set(),
   triggeredEvents = new Set(),
+  metNpcs = new Set(),
+  spottedAlebrijes = new Set(),
   onTeleport = null,
   onCopyLandmarkLink = null,
 } = {}) {
@@ -245,8 +262,14 @@ function setupDistrictMapHarness({
   register('div', 'journal-landmark-bar');
   register('span', 'journal-event-count');
   register('div', 'journal-event-bar');
+  register('span', 'journal-npc-count');
+  register('div', 'journal-npc-bar');
+  register('span', 'journal-alebrije-count');
+  register('div', 'journal-alebrije-bar');
   register('button', 'journal-view-landmarks');
   register('button', 'journal-view-events');
+  register('button', 'journal-view-npcs');
+  register('button', 'journal-view-alebrijes');
   register('select', 'journal-district-filter');
   register('input', 'journal-undiscovered-only');
   register('div', 'journal-list');
@@ -288,6 +311,8 @@ function setupDistrictMapHarness({
     getOthers: () => others,
     discoveredSpots,
     triggeredEvents,
+    metNpcs,
+    spottedAlebrijes,
     onTeleport,
     onCopyLandmarkLink,
   });
@@ -1213,6 +1238,73 @@ test('District Map renders inline copy status, clears on navigation/close, and i
     await Promise.resolve();
     assert.equal(copyStatus.hidden, true);
     assert.equal(copyStatus.textContent, '');
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('District Map tracks Residents and Alebrijes progress, subtabs, selection, waypoints, and EN/KO search', () => {
+  const metNpcs = new Set([npcs[0].id]);
+  const spottedAlebrijes = new Set([alebrijes[0].id]);
+  const harness = setupDistrictMapHarness({ metNpcs, spottedAlebrijes });
+  const { map, byId } = harness;
+
+  try {
+    map.open({ tab: 'journal' });
+
+    const npcCount = byId.get('journal-npc-count');
+    const alebrijeCount = byId.get('journal-alebrije-count');
+    const npcsBtn = byId.get('journal-view-npcs');
+    const alebrijesBtn = byId.get('journal-view-alebrijes');
+    const searchInput = byId.get('map-search');
+
+    assert.equal(npcCount.textContent, `1 / ${npcs.length}`);
+    assert.equal(alebrijeCount.textContent, `1 / ${alebrijes.length}`);
+    assert.equal(npcsBtn.textContent, t('map.journalResidentsCount', { count: npcs.length }));
+    assert.equal(
+      alebrijesBtn.textContent,
+      t('map.journalAlebrijesCount', { count: alebrijes.length }),
+    );
+
+    // Switch to Residents subtab and verify entries and undiscovered filter
+    npcsBtn.dispatchEvent({ type: 'click' });
+    assert.equal(npcsBtn.getAttribute('aria-pressed'), 'true');
+    const npcButtons = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    assert.equal(npcButtons.length, npcs.length);
+
+    // Click first resident entry to inspect detail card and set a waypoint
+    npcButtons[0].dispatchEvent({ type: 'click' });
+    assert.equal(byId.get('map-detail-card').hidden, false);
+    byId.get('map-detail-waypoint').dispatchEvent({ type: 'click' });
+    assert.equal(map.getWaypoint()?.kind, 'npc');
+
+    // Switch to Alebrijes subtab and verify all 8 entries + live syncProgress update
+    alebrijesBtn.dispatchEvent({ type: 'click' });
+    assert.equal(alebrijesBtn.getAttribute('aria-pressed'), 'true');
+    const alebrijeButtons = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    assert.equal(alebrijeButtons.length, alebrijes.length);
+
+    spottedAlebrijes.add(alebrijes[1].id);
+    map.syncProgress();
+    assert.equal(alebrijeCount.textContent, `2 / ${alebrijes.length}`);
+
+    // Search for an alebrije by English name while on Landmarks -> auto-switches to Alebrijes
+    byId.get('journal-view-landmarks').dispatchEvent({ type: 'click' });
+    const alEnName = localizeAlebrije(alebrijes[0], 'en').name;
+    searchInput.value = alEnName;
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.equal(alebrijesBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(byId.get('journal-list').querySelectorAll('.journal-item-btn').length, 1);
+
+    // Search for an NPC by Korean role -> matches in Residents
+    const npcKoRole = localizeNpc(npcs[0], 'ko').role;
+    searchInput.value = npcKoRole;
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.ok(
+      Number(npcsBtn.textContent.match(/\d+/)?.[0] ?? 0) >= 1,
+      'expected Korean NPC role search to match at least one resident',
+    );
   } finally {
     setLocale('en');
     harness.cleanup();

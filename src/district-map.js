@@ -1,4 +1,4 @@
-import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
+import { alebrijes, allTransitPlatforms, events, npcs, spots } from '../shared/navigation.js';
 import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/presence.js';
 
 export { mountDistrictMapModal } from './district-map-modal.js';
@@ -16,7 +16,9 @@ import {
   hasLocaleData,
   loadAllLocaleData,
   loadDistrictKo,
+  localizeAlebrije,
   localizeEvent,
+  localizeNpc,
   localizeRegion,
   localizeSpot,
   localizeStation,
@@ -28,7 +30,9 @@ import { createRemotePinCoalescer } from './minimap.js';
 import { formatMinimapWaypointLabel } from './navigation-helpers.js';
 import { syncPresenceBadge } from './presence.js';
 import {
+  matchesAlebrijeSearch,
   matchesEventSearch,
+  matchesNpcSearch,
   matchesSpotSearch,
   matchesStationSearch,
   matchesVisitorSearch,
@@ -168,6 +172,8 @@ export function createDistrictMap({
   blockedPeers = null,
   discoveredSpots,
   triggeredEvents,
+  metNpcs = new Set(),
+  spottedAlebrijes = new Set(),
   onOpen,
   onClose,
   onWaypointReached,
@@ -227,8 +233,14 @@ export function createDistrictMap({
   const landmarkBarEl = get('journal-landmark-bar');
   const eventCountEl = get('journal-event-count');
   const eventBarEl = get('journal-event-bar');
+  const npcCountEl = get('journal-npc-count');
+  const npcBarEl = get('journal-npc-bar');
+  const alebrijeCountEl = get('journal-alebrije-count');
+  const alebrijeBarEl = get('journal-alebrije-bar');
   const journalViewLandmarksBtn = get('journal-view-landmarks');
   const journalViewEventsBtn = get('journal-view-events');
+  const journalViewNpcsBtn = get('journal-view-npcs');
+  const journalViewAlebrijesBtn = get('journal-view-alebrijes');
   const journalDistrictSelect = get('journal-district-filter');
   const journalUndiscoveredToggle = get('journal-undiscovered-only');
   const journalList = get('journal-list');
@@ -247,6 +259,8 @@ export function createDistrictMap({
   let platforms = [];
   let enrichedSpots = [];
   let enrichedEvents = [];
+  let enrichedNpcs = [];
+  let enrichedAlebrijes = [];
 
   let activeFilter = 'all';
   let activeTab = 'journal';
@@ -340,6 +354,35 @@ export function createDistrictMap({
       vx: e.x,
       vy: -e.north,
     }));
+    enrichedNpcs = npcs.map((n) => {
+      const home = n.path?.[0] ?? [0, 0, n.floor ?? 0];
+      const x = home[0] ?? 0;
+      const north = home[1] ?? 0;
+      const floor = n.floor ?? home[2] ?? 0;
+      return {
+        ...n,
+        x,
+        north,
+        floor,
+        district: districtOf(x, north, floor),
+        vx: x,
+        vy: -north,
+      };
+    });
+    enrichedAlebrijes = alebrijes.map((a) => {
+      const x = a.cx ?? 0;
+      const north = -(a.cz ?? 0);
+      const floor = a.cy ?? 0;
+      return {
+        ...a,
+        x,
+        north,
+        floor,
+        district: a.district || districtOf(x, north, 0),
+        vx: x,
+        vy: -north,
+      };
+    });
     districtInitialized = true;
     renderBaseMapPaths(modalRegions, nextGeometry);
     renderStaticPins();
@@ -353,9 +396,16 @@ export function createDistrictMap({
     initDistrict(geometry || buildMapGeometry());
   }
 
+  function getJournalSource(view = journalView) {
+    if (view === 'landmarks') return enrichedSpots;
+    if (view === 'events') return enrichedEvents;
+    if (view === 'npcs') return enrichedNpcs;
+    return enrichedAlebrijes;
+  }
+
   // Build district filter dropdown options
   function populateDistrictOptions() {
-    const items = journalView === 'landmarks' ? enrichedSpots : enrichedEvents;
+    const items = getJournalSource();
     const districts = Array.from(new Set(items.map((i) => i.district))).sort((a, b) =>
       localizedDistrict(a).localeCompare(localizedDistrict(b)),
     );
@@ -1305,6 +1355,68 @@ export function createDistrictMap({
     }
   }
 
+  function selectNpc(
+    npc,
+    { center = true, setAsWaypoint = false, trigger = null, preserveTrigger = false } = {},
+  ) {
+    const locNpc = localizeNpc(npc);
+    selectPin(
+      {
+        kind: 'npc',
+        id: npc.id,
+        title: locNpc.name,
+        district: localizedDistrict(npc.district),
+        floor: npc.floor,
+        x: npc.x,
+        north: npc.north,
+        ...discoveryStatus(metNpcs.has(npc.id)),
+        extra: formatNearestTransit(npc.x, npc.north, npc.floor, locNpc.role),
+      },
+      { center, trigger, preserveTrigger },
+    );
+    if (setAsWaypoint) {
+      setWaypoint({
+        kind: 'npc',
+        id: npc.id,
+        title: locNpc.name,
+        x: npc.x,
+        north: npc.north,
+        floor: npc.floor,
+      });
+    }
+  }
+
+  function selectAlebrije(
+    al,
+    { center = true, setAsWaypoint = false, trigger = null, preserveTrigger = false } = {},
+  ) {
+    const locAl = localizeAlebrije(al);
+    selectPin(
+      {
+        kind: 'alebrije',
+        id: al.id,
+        title: locAl.name,
+        district: localizedDistrict(al.district),
+        floor: al.floor,
+        x: al.x,
+        north: al.north,
+        ...discoveryStatus(spottedAlebrijes.has(al.id)),
+        extra: locAl.lore,
+      },
+      { center, trigger, preserveTrigger },
+    );
+    if (setAsWaypoint) {
+      setWaypoint({
+        kind: 'alebrije',
+        id: al.id,
+        title: locAl.name,
+        x: al.x,
+        north: al.north,
+        floor: al.floor,
+      });
+    }
+  }
+
   function selectVisitor(player, { center = true, trigger = null, preserveTrigger = false } = {}) {
     if (!player || isBlocked(player.id)) return;
     const dist = localizedDistrict(districtOf(player.x, player.north, player.floor));
@@ -2166,40 +2278,86 @@ export function createDistrictMap({
     return summary;
   }
 
+  function isJournalItemFound(view, id) {
+    if (view === 'landmarks') return discoveredSpots.has(id);
+    if (view === 'events') return triggeredEvents.has(id);
+    if (view === 'npcs') return metNpcs.has(id);
+    return spottedAlebrijes.has(id);
+  }
+
+  function matchesJournalItemSearch(view, item, query) {
+    if (view === 'landmarks') return matchesSpotSearch(item, query);
+    if (view === 'events') return matchesEventSearch(item, query);
+    if (view === 'npcs') return matchesNpcSearch(item, query);
+    return matchesAlebrijeSearch(item, query);
+  }
+
+  function journalItemTitle(view, item) {
+    if (view === 'landmarks') return localizeSpot(item).name;
+    if (view === 'events') return localizeEvent(item).title;
+    if (view === 'npcs') {
+      const loc = localizeNpc(item);
+      return loc.role ? `${loc.name} · ${loc.role}` : loc.name;
+    }
+    return localizeAlebrije(item).name;
+  }
+
+  function journalViewToPinKind(view) {
+    if (view === 'landmarks') return 'spot';
+    if (view === 'events') return 'event';
+    if (view === 'npcs') return 'npc';
+    return 'alebrije';
+  }
+
   function renderJournalSidebar(searchCounts = null) {
     const foundSpots = discoveredSpots.size;
     const totalSpots = enrichedSpots.length;
     const foundEvents = triggeredEvents.size;
     const totalEvents = enrichedEvents.length;
+    const foundNpcs = metNpcs.size;
+    const totalNpcs = enrichedNpcs.length;
+    const foundAlebrijes = spottedAlebrijes.size;
+    const totalAlebrijes = enrichedAlebrijes.length;
 
     setTextIfChanged(landmarkCountEl, `${foundSpots} / ${totalSpots}`);
     landmarkBarEl.style.width = `${totalSpots ? Math.round((foundSpots / totalSpots) * 100) : 0}%`;
     setTextIfChanged(eventCountEl, `${foundEvents} / ${totalEvents}`);
     eventBarEl.style.width = `${totalEvents ? Math.round((foundEvents / totalEvents) * 100) : 0}%`;
+    if (npcCountEl) setTextIfChanged(npcCountEl, `${foundNpcs} / ${totalNpcs}`);
+    if (npcBarEl) {
+      npcBarEl.style.width = `${totalNpcs ? Math.round((foundNpcs / totalNpcs) * 100) : 0}%`;
+    }
+    if (alebrijeCountEl) setTextIfChanged(alebrijeCountEl, `${foundAlebrijes} / ${totalAlebrijes}`);
+    if (alebrijeBarEl) {
+      alebrijeBarEl.style.width = `${totalAlebrijes ? Math.round((foundAlebrijes / totalAlebrijes) * 100) : 0}%`;
+    }
 
-    const isLandmarks = journalView === 'landmarks';
     const counts = searchCounts ?? computeSearchCounts();
     updateSearchTabCounts(counts);
-    journalViewLandmarksBtn.classList.toggle('is-active', isLandmarks);
-    setAttrIfChanged(journalViewLandmarksBtn, 'aria-pressed', isLandmarks);
-    journalViewEventsBtn.classList.toggle('is-active', !isLandmarks);
-    setAttrIfChanged(journalViewEventsBtn, 'aria-pressed', !isLandmarks);
+    const subtabs = [
+      [journalViewLandmarksBtn, journalView === 'landmarks'],
+      [journalViewEventsBtn, journalView === 'events'],
+      [journalViewNpcsBtn, journalView === 'npcs'],
+      [journalViewAlebrijesBtn, journalView === 'alebrijes'],
+    ];
+    for (const [btn, active] of subtabs) {
+      if (!btn) continue;
+      btn.classList.toggle('is-active', active);
+      setAttrIfChanged(btn, 'aria-pressed', active);
+    }
 
     const activeEl = document.activeElement;
     const wasFocusedInJournal = Boolean(activeEl && journalList.contains(activeEl));
 
-    const source = isLandmarks ? enrichedSpots : enrichedEvents;
+    const source = getJournalSource();
     const filtered = source.filter((item) => {
       if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter)
         return false;
-      if (undiscoveredOnly) {
-        const found = isLandmarks ? discoveredSpots.has(item.id) : triggeredEvents.has(item.id);
-        if (found) return false;
+      if (undiscoveredOnly && isJournalItemFound(journalView, item.id)) {
+        return false;
       }
       if (searchQuery) {
-        return isLandmarks
-          ? matchesSpotSearch(item, searchQuery)
-          : matchesEventSearch(item, searchQuery);
+        return matchesJournalItemSearch(journalView, item, searchQuery);
       }
       return true;
     });
@@ -2224,6 +2382,7 @@ export function createDistrictMap({
       return summary;
     }
 
+    const pinKind = journalViewToPinKind(journalView);
     renderDistrictSidebarGroups({
       container: journalList,
       items: filtered,
@@ -2232,10 +2391,9 @@ export function createDistrictMap({
       itemMap: journalItemEls,
       getKey: (item) => `${journalView}:${item.id}`,
       syncItem: (item, _key, existing) => {
-        const found = isLandmarks ? discoveredSpots.has(item.id) : triggeredEvents.has(item.id);
-        const isSelected =
-          selectedPin?.kind === (isLandmarks ? 'spot' : 'event') && selectedPin.id === item.id;
-        const titleText = isLandmarks ? localizeSpot(item).name : localizeEvent(item).title;
+        const found = isJournalItemFound(journalView, item.id);
+        const isSelected = selectedPin?.kind === pinKind && selectedPin.id === item.id;
+        const titleText = journalItemTitle(journalView, item);
         const statusText = `, ${found ? t('map.discovered') : t('map.undiscovered')}`;
         const iconHref = found ? '#icon-check' : '#icon-circle';
 
@@ -2265,8 +2423,12 @@ export function createDistrictMap({
               if (activeFilter !== 'all' && activeFilter !== itemEntry.item.category)
                 setFilter('all');
               selectSpot(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
-            } else {
+            } else if (itemEntry.view === 'events') {
               selectEvent(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
+            } else if (itemEntry.view === 'npcs') {
+              selectNpc(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
+            } else {
+              selectAlebrije(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
             }
             renderJournalSidebar();
           });
@@ -2291,11 +2453,20 @@ export function createDistrictMap({
   function syncProgress() {
     if (!districtInitialized || modal.hidden) return;
     updatePinStates();
-    if (selectedPin?.kind === 'spot' || selectedPin?.kind === 'event') {
+    if (
+      selectedPin?.kind === 'spot' ||
+      selectedPin?.kind === 'event' ||
+      selectedPin?.kind === 'npc' ||
+      selectedPin?.kind === 'alebrije'
+    ) {
       const found =
         selectedPin.kind === 'spot'
           ? discoveredSpots.has(selectedPin.id)
-          : triggeredEvents.has(selectedPin.id);
+          : selectedPin.kind === 'event'
+            ? triggeredEvents.has(selectedPin.id)
+            : selectedPin.kind === 'npc'
+              ? metNpcs.has(selectedPin.id)
+              : spottedAlebrijes.has(selectedPin.id);
       Object.assign(selectedPin, discoveryStatus(found));
       renderDetailCard();
     }
@@ -2320,6 +2491,12 @@ export function createDistrictMap({
       } else if (waypoint.kind === 'event') {
         const ev = enrichedEvents.find((e) => e.id === waypoint.id);
         if (ev) waypoint.title = localizeEvent(ev).title;
+      } else if (waypoint.kind === 'npc') {
+        const npc = enrichedNpcs.find((n) => n.id === waypoint.id);
+        if (npc) waypoint.title = localizeNpc(npc).name;
+      } else if (waypoint.kind === 'alebrije') {
+        const al = enrichedAlebrijes.find((a) => a.id === waypoint.id);
+        if (al) waypoint.title = localizeAlebrije(al).name;
       } else if (waypoint.kind === 'transit') {
         const p = platforms.find((item) => item.id === waypoint.id);
         if (p) waypoint.title = localizeStation(p);
@@ -2333,6 +2510,12 @@ export function createDistrictMap({
       } else if (selectedPin.kind === 'event') {
         const ev = enrichedEvents.find((e) => e.id === selectedPin.id);
         if (ev) selectEvent(ev, { center: false, preserveTrigger: true });
+      } else if (selectedPin.kind === 'npc') {
+        const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
+        if (npc) selectNpc(npc, { center: false, preserveTrigger: true });
+      } else if (selectedPin.kind === 'alebrije') {
+        const al = enrichedAlebrijes.find((a) => a.id === selectedPin.id);
+        if (al) selectAlebrije(al, { center: false, preserveTrigger: true });
       } else if (selectedPin.kind === 'transit') {
         const p = platforms.find((item) => item.id === selectedPin.id);
         if (p) selectTransitPlatform(p, { center: false, preserveTrigger: true });
@@ -2661,17 +2844,25 @@ export function createDistrictMap({
     const totalVisitors = (self ? 1 : 0) + visibleOthersCount;
     const totalLandmarks = enrichedSpots.length;
     const totalEvents = enrichedEvents.length;
+    const totalNpcs = enrichedNpcs.length;
+    const totalAlebrijes = enrichedAlebrijes.length;
 
     if (!searchQuery) {
       return {
         landmarks: totalLandmarks,
         events: totalEvents,
+        npcs: totalNpcs,
+        alebrijes: totalAlebrijes,
         visitors: totalVisitors,
         transit: platforms.length,
         unfilteredLandmarks: totalLandmarks,
         unfilteredEvents: totalEvents,
+        unfilteredNpcs: totalNpcs,
+        unfilteredAlebrijes: totalAlebrijes,
         totalLandmarks,
         totalEvents,
+        totalNpcs,
+        totalAlebrijes,
         totalVisitors,
       };
     }
@@ -2694,6 +2885,26 @@ export function createDistrictMap({
       if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
       if (undiscoveredOnly && triggeredEvents.has(item.id)) continue;
       eventsCount += 1;
+    }
+
+    let npcsCount = 0;
+    let unfilteredNpcs = 0;
+    for (const item of enrichedNpcs) {
+      if (!matchesNpcSearch(item, searchQuery)) continue;
+      unfilteredNpcs += 1;
+      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
+      if (undiscoveredOnly && metNpcs.has(item.id)) continue;
+      npcsCount += 1;
+    }
+
+    let alebrijesCount = 0;
+    let unfilteredAlebrijes = 0;
+    for (const item of enrichedAlebrijes) {
+      if (!matchesAlebrijeSearch(item, searchQuery)) continue;
+      unfilteredAlebrijes += 1;
+      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
+      if (undiscoveredOnly && spottedAlebrijes.has(item.id)) continue;
+      alebrijesCount += 1;
     }
 
     let visitors = 0;
@@ -2719,12 +2930,18 @@ export function createDistrictMap({
     return {
       landmarks,
       events: eventsCount,
+      npcs: npcsCount,
+      alebrijes: alebrijesCount,
       visitors,
       transit: transitCount,
       unfilteredLandmarks,
       unfilteredEvents,
+      unfilteredNpcs,
+      unfilteredAlebrijes,
       totalLandmarks,
       totalEvents,
+      totalNpcs,
+      totalAlebrijes,
       totalVisitors,
     };
   }
@@ -2745,6 +2962,20 @@ export function createDistrictMap({
       journalViewEventsBtn,
       t('map.journalEventsCount', { count: hasSearch ? counts.events : counts.totalEvents }),
     );
+    if (journalViewNpcsBtn) {
+      setTextIfChanged(
+        journalViewNpcsBtn,
+        t('map.journalResidentsCount', { count: hasSearch ? counts.npcs : counts.totalNpcs }),
+      );
+    }
+    if (journalViewAlebrijesBtn) {
+      setTextIfChanged(
+        journalViewAlebrijesBtn,
+        t('map.journalAlebrijesCount', {
+          count: hasSearch ? counts.alebrijes : counts.totalAlebrijes,
+        }),
+      );
+    }
   }
 
   function formatSearchEmptyMessage(view, counts = computeSearchCounts()) {
@@ -2754,6 +2985,12 @@ export function createDistrictMap({
     }
     if (view !== 'events' && counts.events > 0) {
       targets.push(t('map.journalEventsCount', { count: counts.events }));
+    }
+    if (view !== 'npcs' && counts.npcs > 0) {
+      targets.push(t('map.journalResidentsCount', { count: counts.npcs }));
+    }
+    if (view !== 'alebrijes' && counts.alebrijes > 0) {
+      targets.push(t('map.journalAlebrijesCount', { count: counts.alebrijes }));
     }
     if (view !== 'visitors' && counts.visitors > 0) {
       targets.push(t('map.tabVisitors', { count: counts.visitors }));
@@ -2772,7 +3009,11 @@ export function createDistrictMap({
         : t('map.searchNoMatchesOther', { targets: joined });
     }
     const hiddenJournalMatches =
-      counts.unfilteredLandmarks - counts.landmarks + (counts.unfilteredEvents - counts.events);
+      counts.unfilteredLandmarks -
+      counts.landmarks +
+      (counts.unfilteredEvents - counts.events) +
+      (counts.unfilteredNpcs - counts.npcs) +
+      (counts.unfilteredAlebrijes - counts.alebrijes);
     if (view !== 'visitors' && hiddenJournalMatches > 0) {
       return hiddenJournalMatches === 1
         ? t('map.searchNoMatchesFilteredSingular')
@@ -2810,29 +3051,22 @@ export function createDistrictMap({
 
     const counts = computeSearchCounts();
     if (searchQuery) {
+      const journalOrder = ['landmarks', 'events', 'npcs', 'alebrijes'];
       if (activeTab === 'journal') {
-        const activeCount = journalView === 'landmarks' ? counts.landmarks : counts.events;
-        if (activeCount === 0) {
-          if (journalView === 'landmarks' && counts.events > 0) {
-            journalView = 'events';
-            populateDistrictOptions();
-          } else if (journalView === 'events' && counts.landmarks > 0) {
-            journalView = 'landmarks';
+        if ((counts[journalView] ?? 0) === 0) {
+          const nextView = journalOrder.find((v) => v !== journalView && (counts[v] ?? 0) > 0);
+          if (nextView) {
+            journalView = nextView;
             populateDistrictOptions();
           } else if (counts.visitors > 0) {
             syncTabUI('visitors');
           }
         }
       } else if (counts.visitors === 0) {
-        if (counts.landmarks > 0) {
-          if (journalView !== 'landmarks') {
-            journalView = 'landmarks';
-            populateDistrictOptions();
-          }
-          syncTabUI('journal');
-        } else if (counts.events > 0) {
-          if (journalView !== 'events') {
-            journalView = 'events';
+        const nextView = journalOrder.find((v) => (counts[v] ?? 0) > 0);
+        if (nextView) {
+          if (journalView !== nextView) {
+            journalView = nextView;
             populateDistrictOptions();
           }
           syncTabUI('journal');
@@ -2886,18 +3120,17 @@ export function createDistrictMap({
     },
   });
 
-  journalViewLandmarksBtn.addEventListener('click', () => {
-    if (journalView === 'landmarks') return;
-    journalView = 'landmarks';
+  function setJournalView(nextView) {
+    if (journalView === nextView) return;
+    journalView = nextView;
     populateDistrictOptions();
     renderJournalSidebar();
-  });
-  journalViewEventsBtn.addEventListener('click', () => {
-    if (journalView === 'events') return;
-    journalView = 'events';
-    populateDistrictOptions();
-    renderJournalSidebar();
-  });
+  }
+
+  journalViewLandmarksBtn.addEventListener('click', () => setJournalView('landmarks'));
+  journalViewEventsBtn.addEventListener('click', () => setJournalView('events'));
+  journalViewNpcsBtn?.addEventListener('click', () => setJournalView('npcs'));
+  journalViewAlebrijesBtn?.addEventListener('click', () => setJournalView('alebrijes'));
   journalDistrictSelect.addEventListener('change', () => {
     selectedDistrictFilter = journalDistrictSelect.value;
     renderJournalSidebar();

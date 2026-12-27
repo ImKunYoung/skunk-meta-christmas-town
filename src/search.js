@@ -1,4 +1,11 @@
-import { localizeEvent, localizeRegion, localizeSpot, localizeStation } from './i18n-core.js';
+import {
+  localizeAlebrije,
+  localizeEvent,
+  localizeNpc,
+  localizeRegion,
+  localizeSpot,
+  localizeStation,
+} from './i18n-core.js';
 
 export function normalizeSearchQuery(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -43,6 +50,35 @@ export function matchesEventSearch(ev, query) {
     en?.title,
     ko?.title,
     ...districtSearchFields(ev?.district),
+  ]);
+}
+
+export function matchesNpcSearch(npc, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  const en = localizeNpc(npc, 'en');
+  const ko = localizeNpc(npc, 'ko');
+  return matchesSearchFields(query, [
+    npc?.name,
+    en?.name,
+    en?.role,
+    ko?.name,
+    ko?.role,
+    ...districtSearchFields(npc?.district),
+  ]);
+}
+
+export function matchesAlebrijeSearch(alebrije, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  const en = localizeAlebrije(alebrije, 'en');
+  const ko = localizeAlebrije(alebrije, 'ko');
+  return matchesSearchFields(query, [
+    alebrije?.name,
+    alebrije?.archetype,
+    en?.name,
+    en?.lore,
+    ko?.name,
+    ko?.lore,
+    ...districtSearchFields(alebrije?.district),
   ]);
 }
 

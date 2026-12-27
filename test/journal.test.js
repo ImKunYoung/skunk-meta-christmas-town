@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
+import { alebrijes, allTransitPlatforms, events, npcs, spots } from '../shared/navigation.js';
 import {
   districtOf,
   groupByDistrict,
@@ -103,4 +103,60 @@ test('districtOf, nearestTransitPlatform, and groupByDistrict work across all sp
   const grouped = groupByDistrict(spots, (s) => districtOf(s.x, s.north, s.floor));
   const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
   assert.equal(total, 37);
+});
+
+test('loadProgress and saveProgress persist NPC and alebrije discoveries while keeping legacy payloads compatible', () => {
+  const storage = createMemoryStorage();
+  const validSpots = new Set(spots.map((s) => s.id));
+  const validEvents = new Set(events.map((e) => e.id));
+  const validNpcs = new Set(npcs.map((n) => n.id));
+  const validAlebrijes = new Set(alebrijes.map((a) => a.id));
+
+  // Legacy { spots, events } payload loads cleanly and defaults npcs/alebrijes to empty sets
+  const sampleSpot = spots[0].id;
+  const sampleEvent = events[0].id;
+  storage.setItem(STORAGE_KEY, JSON.stringify({ spots: [sampleSpot], events: [sampleEvent] }));
+  const legacyLoaded = loadProgress(validSpots, validEvents, storage, {
+    validNpcIds: validNpcs,
+    validAlebrijeIds: validAlebrijes,
+  });
+  assert.deepEqual([...legacyLoaded.spots], [sampleSpot]);
+  assert.deepEqual([...legacyLoaded.events], [sampleEvent]);
+  assert.equal(legacyLoaded.npcs.size, 0);
+  assert.equal(legacyLoaded.alebrijes.size, 0);
+
+  // Saving only NPC and alebrije progress writes coco.exploration.v1
+  storage.clear();
+  const sampleNpc = npcs[0].id;
+  const sampleAlebrije = alebrijes[0].id;
+  saveProgress(new Set(), new Set(), storage, {
+    metNpcs: new Set([sampleNpc]),
+    spottedAlebrijes: new Set([sampleAlebrije]),
+  });
+  assert.equal(storage.length, 1);
+  assert.deepEqual(JSON.parse(storage.getItem(STORAGE_KEY)), {
+    spots: [],
+    events: [],
+    npcs: [sampleNpc],
+    alebrijes: [sampleAlebrije],
+  });
+
+  // Unknown NPC and alebrije IDs are filtered out on load
+  storage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({
+      spots: [sampleSpot],
+      events: [sampleEvent],
+      npcs: [sampleNpc, 'nonexistent-npc', 42],
+      alebrijes: [sampleAlebrije, 'nonexistent-alebrije', null],
+    }),
+  );
+  const loaded = loadProgress(validSpots, validEvents, storage, {
+    validNpcIds: validNpcs,
+    validAlebrijeIds: validAlebrijes,
+  });
+  assert.deepEqual([...loaded.spots], [sampleSpot]);
+  assert.deepEqual([...loaded.events], [sampleEvent]);
+  assert.deepEqual([...loaded.npcs], [sampleNpc]);
+  assert.deepEqual([...loaded.alebrijes], [sampleAlebrije]);
 });

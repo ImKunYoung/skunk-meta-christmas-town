@@ -245,12 +245,69 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
     return false;
   }
 
+  function querySighting({
+    x,
+    north,
+    floor = 0,
+    yaw = null,
+    pitch = null,
+    spottedIds = null,
+    maxHorizDist = 85,
+    overheadDist = 36,
+    minCosAngle = 0.68,
+  } = {}) {
+    if (!Number.isFinite(x) || !Number.isFinite(north)) return null;
+    const eyeY = (Number.isFinite(floor) ? floor : 0) + 1.65;
+    const tz = -north;
+    const hasLook = Number.isFinite(yaw) && Number.isFinite(pitch);
+    const cosPitch = hasLook ? Math.cos(pitch) : 0;
+    const fx = hasLook ? Math.sin(yaw) * cosPitch : 0;
+    const fy = hasLook ? Math.sin(pitch) : 0;
+    const fz = hasLook ? -Math.cos(yaw) * cosPitch : 0;
+
+    let best = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < flock.length; i++) {
+      const f = flock[i];
+      const id = f.s.id;
+      if (!id || spottedIds?.has?.(id)) continue;
+      const dx = f.x - x;
+      const dy = f.y - eyeY;
+      const dz = f.z - tz;
+      const horiz = Math.hypot(dx, dz);
+      if (horiz > maxHorizDist && !f.swoop) continue;
+      const dist = Math.hypot(dx, dy, dz) || 1e-4;
+      const isOverhead = horiz <= overheadDist || Boolean(f.swoop && horiz <= maxHorizDist);
+      let isLookedAt = false;
+      if (!isOverhead && hasLook) {
+        const dot = (dx * fx + dy * fy + dz * fz) / dist;
+        isLookedAt = dot >= minCosAngle;
+      }
+      if (!isOverhead && !isLookedAt) continue;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = {
+          id,
+          def: f.s,
+          x: f.x,
+          y: f.y,
+          z: f.z,
+          north: -f.z,
+          distance: dist,
+          horizontalDistance: horiz,
+        };
+      }
+    }
+    return best;
+  }
+
   update(0);
 
   return {
     update,
     triggerSwoop,
     hasNearby,
+    querySighting,
     setDensity: (density) => stardust.setDensity(density),
     setScale: (scale) => stardust.setScale(scale),
     getDefinitions: () => specs.slice(),

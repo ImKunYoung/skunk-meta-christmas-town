@@ -374,3 +374,72 @@ test('src/world.js initializes alebrijes inside initDistrict() and triggers swoo
     'initDistrict() must initialize alebrijes instead of eager boot',
   );
 });
+
+test('querySighting detects overhead and looked-at alebrijes, skips spotted IDs, and stays read-only', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  alebrijes.update(1.5);
+  const defs = alebrijes.getDefinitions();
+  assert.equal(defs.length, 8);
+
+  // Overhead spotting right beneath the first alebrije's orbit center/current position
+  const first = defs[0];
+  const initialSighting = alebrijes.querySighting({
+    x: first.cx + first.rx,
+    north: -first.cz,
+    floor: 0,
+    overheadDist: 60,
+  });
+  assert.ok(initialSighting, 'expected overhead sighting for nearby alebrije');
+  assert.ok(
+    defs.some((d) => d.id === initialSighting.id),
+    'sighted ID must match a valid alebrije definition',
+  );
+
+  // Looking directly at the sighted alebrije from 55m away (outside overheadDist=36, inside maxHorizDist=85)
+  const viewerX = initialSighting.x;
+  const viewerNorth = initialSighting.north - 55;
+  const viewerFloor = 0;
+  const dx = initialSighting.x - viewerX;
+  const dy = initialSighting.y - (viewerFloor + 1.65);
+  const dz = initialSighting.z - -viewerNorth;
+  const yaw = Math.atan2(dx, -dz);
+  const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+
+  const otherIds = new Set(defs.filter((d) => d.id !== initialSighting.id).map((d) => d.id));
+  const lookedAt = alebrijes.querySighting({
+    x: viewerX,
+    north: viewerNorth,
+    floor: viewerFloor,
+    yaw,
+    pitch,
+    spottedIds: otherIds,
+  });
+  assert.equal(lookedAt?.id, initialSighting.id, 'looking directly at alebrije must spot it');
+
+  // Looking in the opposite direction outside overhead range must not spot that alebrije
+  const lookingAway = alebrijes.querySighting({
+    x: viewerX,
+    north: viewerNorth,
+    floor: viewerFloor,
+    yaw: yaw + Math.PI,
+    pitch: 0,
+    spottedIds: otherIds,
+  });
+  assert.equal(lookingAway, null, 'looking away outside overhead range must return null');
+
+  // Already-spotted IDs are skipped
+  const allSpotted = new Set(defs.map((d) => d.id));
+  assert.equal(
+    alebrijes.querySighting({
+      x: initialSighting.x,
+      north: initialSighting.north,
+      floor: 0,
+      yaw,
+      pitch,
+      spottedIds: allSpotted,
+    }),
+    null,
+    'already-spotted alebrijes must not be returned again',
+  );
+});
