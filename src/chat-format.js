@@ -236,11 +236,75 @@ function isPressedAttr(el) {
   return el?.attributes?.['aria-pressed'] === 'true';
 }
 
+function formatReactionPillAria(emoji, count, selfReacted, t) {
+  if (typeof t !== 'function') return `${emoji} ${count}`;
+  const emojiLabel = resolveEmojiLabel(emoji, t);
+  const key =
+    count === 1
+      ? selfReacted
+        ? 'chat.reactPillSingleActiveAria'
+        : 'chat.reactPillSingleAria'
+      : selfReacted
+        ? 'chat.reactPillActiveAria'
+        : 'chat.reactPillAria';
+  return t(key, { emoji: emojiLabel, count });
+}
+
+function formatReactionTooltip(
+  { count, selfReacted, peerIds = [] },
+  { selfId, selfName, others, t },
+) {
+  const unknownVisitor = typeof t === 'function' ? t('chat.reactionUnknownVisitor') : 'Visitor';
+  const trimmedSelfName = typeof selfName === 'string' ? selfName.trim() : '';
+  const names = [];
+  const seenIds = new Set();
+  for (const peerId of peerIds) {
+    if (typeof peerId !== 'string' || !peerId || seenIds.has(peerId)) continue;
+    seenIds.add(peerId);
+    if (selfId && peerId === selfId) {
+      names.push(trimmedSelfName || unknownVisitor);
+    } else {
+      const peer = others instanceof Map ? others.get(peerId) : others?.[peerId];
+      const peerName = typeof peer?.name === 'string' ? peer.name.trim() : '';
+      names.push(peerName || unknownVisitor);
+    }
+  }
+  if (names.length === 0 && selfReacted) {
+    names.push(trimmedSelfName || unknownVisitor);
+  }
+  const remaining = Math.max(0, count - names.length);
+  if (remaining > 0) {
+    if (names.length === 0) {
+      if (remaining === 1) return unknownVisitor;
+      return typeof t === 'function'
+        ? t('chat.reactionVisitorsCount', { count: remaining })
+        : `${remaining} visitors`;
+    }
+    const joined = names.join(', ');
+    if (typeof t === 'function') {
+      return t(
+        remaining === 1 ? 'chat.reactionTooltipMoreSingle' : 'chat.reactionTooltipMorePlural',
+        { names: joined, count: remaining },
+      );
+    }
+    return `${joined} +${remaining}`;
+  }
+  return names.join(', ');
+}
+
 export function syncChatLineReactions(line, reactions, ctx = {}) {
   const messageId = line?.dataset?.messageId ?? '';
   if (!messageId) return;
-  const { t, onReact, doc = document } = ctx;
-  const summary = summarizeVisibleReactions(reactions);
+  const {
+    t,
+    onReact,
+    selfId = '',
+    selfName = '',
+    others = null,
+    blockedPeers = null,
+    doc = document,
+  } = ctx;
+  const summary = summarizeVisibleReactions(reactions, { blockedPeers });
   const selfReactedSet = new Set();
   for (const item of summary) {
     if (item.selfReacted) selfReactedSet.add(item.emoji);
@@ -276,7 +340,7 @@ export function syncChatLineReactions(line, reactions, ctx = {}) {
     return;
   }
   pillsEl.hidden = false;
-  for (const { emoji, count, selfReacted } of summary) {
+  for (const { emoji, count, selfReacted, peerIds } of summary) {
     const pill = doc.createElement('button');
     pill.type = 'button';
     pill.className = selfReacted
@@ -285,16 +349,15 @@ export function syncChatLineReactions(line, reactions, ctx = {}) {
     pill.dataset.reactEmoji = emoji;
     pill.dataset.reactCount = String(count);
     pill.setAttribute('aria-pressed', String(selfReacted));
-    const emojiLabel = resolveEmojiLabel(emoji, t);
-    pill.setAttribute(
-      'aria-label',
-      typeof t === 'function'
-        ? t(selfReacted ? 'chat.reactPillActiveAria' : 'chat.reactPillAria', {
-            emoji: emojiLabel,
-            count,
-          })
-        : `${emoji} ${count}`,
+    pill.setAttribute('aria-label', formatReactionPillAria(emoji, count, selfReacted, t));
+    const tooltip = formatReactionTooltip(
+      { count, selfReacted, peerIds },
+      { selfId, selfName, others, t },
     );
+    if (tooltip) {
+      pill.title = tooltip;
+      pill.setAttribute?.('title', tooltip);
+    }
 
     const emojiSpan = doc.createElement('span');
     emojiSpan.className = 'chat-reaction-emoji';
@@ -810,15 +873,8 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const pill of chatLog.querySelectorAll('.chat-reaction-pill')) {
     const emoji = pill.dataset.reactEmoji ?? '';
     const count = Number(pill.dataset.reactCount ?? 0);
-    const emojiLabel = resolveEmojiLabel(emoji, t);
     const active = isPressedAttr(pill);
-    pill.setAttribute(
-      'aria-label',
-      t(active ? 'chat.reactPillActiveAria' : 'chat.reactPillAria', {
-        emoji: emojiLabel,
-        count,
-      }),
-    );
+    pill.setAttribute('aria-label', formatReactionPillAria(emoji, count, active, t));
   }
   for (const tombstone of chatLog.querySelectorAll('.chat-tombstone')) {
     const byHost = tombstone.dataset?.deletedByHost === 'true';

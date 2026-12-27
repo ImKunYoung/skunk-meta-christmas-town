@@ -7589,7 +7589,10 @@ export function createHudSession(bridge) {
 
   function sendChatReaction(messageId, emoji) {
     if (typeof messageId !== 'string' || !messageId || typeof emoji !== 'string' || !emoji) return;
-    if (socket?.readyState !== WebSocket.OPEN) return;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      showChatStatus(t('chat.reactionOffline'));
+      return;
+    }
     socket.send(JSON.stringify({ type: 'chat_react', messageId, emoji }));
   }
 
@@ -9345,6 +9348,12 @@ export function createHudSession(bridge) {
                 populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
               }
             }
+          } else if (packet.code === 'reaction_rate_limited') {
+            showChatStatus(t('chat.reactionRateLimited'));
+          } else if (packet.code === 'reaction_expired') {
+            showChatStatus(t('chat.reactionExpired'));
+          } else if (packet.code === 'reaction_blocked') {
+            showChatStatus(t('chat.reactionBlocked'));
           } else {
             if (typeof offlineChatOutbox !== 'undefined') {
               offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });

@@ -10,13 +10,14 @@ import { createCityServer } from '../server/index.js';
 import {
   applyReactionDelta,
   CHAT_REACTION_EMOJIS,
+  CHAT_REACTION_RETENTION_LIMIT,
   isValidChatReactionEmoji,
   normalizeReactionsMap,
   QUICK_REACTION_EMOJIS,
   summarizeVisibleReactions,
 } from '../shared/chat-reactions.js';
 import { resolveChatBubbleTarget } from '../src/chat-bubble.js';
-import { createChatChannelStore } from '../src/chat-channels.js';
+import { CHAT_CHANNEL_BUFFER_LIMIT, createChatChannelStore } from '../src/chat-channels.js';
 import {
   buildMentionNames,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
@@ -187,21 +188,27 @@ test('shared/chat-reactions.js allowlist matches every emoji in the chat picker 
   assert.equal(isValidChatReactionEmoji('custom'), false);
   assert.equal(isValidChatReactionEmoji(''), false);
 
+  assert.equal(CHAT_REACTION_RETENTION_LIMIT, 80);
+  assert.equal(CHAT_CHANNEL_BUFFER_LIMIT, CHAT_REACTION_RETENTION_LIMIT);
+
   const normalizedSummary = normalizeReactionsMap({
-    '❤️': { count: 3, selfReacted: true },
+    '❤️': { count: 3, selfReacted: true, peerIds: ['p1', 'p2', 'p1', ''] },
     '👏': { count: 2 },
     '🔥': { count: 0 },
     '💩': { count: 5 },
     '👋': ['p1', 'p2'],
   });
   assert.deepEqual(normalizedSummary, {
-    '❤️': { count: 3, selfReacted: true },
+    '❤️': { count: 3, selfReacted: true, peerIds: ['p1', 'p2'] },
     '👏': { count: 2, selfReacted: false },
   });
-  assert.deepEqual(summarizeVisibleReactions(normalizedSummary), [
-    { emoji: '❤️', count: 3, selfReacted: true },
-    { emoji: '👏', count: 2, selfReacted: false },
-  ]);
+  assert.deepEqual(
+    summarizeVisibleReactions(normalizedSummary, { blockedPeers: new Set(['p2']) }),
+    [
+      { emoji: '❤️', count: 3, selfReacted: true, peerIds: ['p1'] },
+      { emoji: '👏', count: 2, selfReacted: false, peerIds: [] },
+    ],
+  );
   assert.deepEqual(summarizeVisibleReactions({ '👋': ['p1', 'p2'] }), []);
 
   const d1 = applyReactionDelta(
@@ -210,7 +217,7 @@ test('shared/chat-reactions.js allowlist matches every emoji in the chat picker 
     { selfId: 'p1', blockedPeers: new Set(['p-blocked']) },
   );
   assert.equal(d1.changed, true);
-  assert.deepEqual(d1.reactions, { '🎉': { count: 1, selfReacted: true } });
+  assert.deepEqual(d1.reactions, { '🎉': { count: 1, selfReacted: true, peerIds: ['p1'] } });
 
   const dBlocked = applyReactionDelta(
     d1.reactions,
@@ -224,14 +231,14 @@ test('shared/chat-reactions.js allowlist matches every emoji in the chat picker 
     { emoji: '🎉', id: 'p2', active: true },
     { selfId: 'p1' },
   );
-  assert.deepEqual(d2.reactions, { '🎉': { count: 2, selfReacted: true } });
+  assert.deepEqual(d2.reactions, { '🎉': { count: 2, selfReacted: true, peerIds: ['p1', 'p2'] } });
 
   const d3 = applyReactionDelta(
     d2.reactions,
     { emoji: '🎉', id: 'p1', active: false },
     { selfId: 'p1' },
   );
-  assert.deepEqual(d3.reactions, { '🎉': { count: 1, selfReacted: false } });
+  assert.deepEqual(d3.reactions, { '🎉': { count: 1, selfReacted: false, peerIds: ['p2'] } });
 
   const d4 = applyReactionDelta(
     d3.reactions,
@@ -383,12 +390,16 @@ test('server enforces DM/nearby audience isolation, block rejection, emoji allow
     'third-party visitor must not receive DM chat_react',
   );
 
-  // Blocking rejects DM reactions in both directions
+  // Blocking rejects DM reactions in both directions with chat_error: reaction_blocked
   beto.send({ type: 'block_peer', targetId: alma.welcome.self.id, blocked: true });
   await beto.take('block_peer');
   fakeNow += 300;
   alma.send({ type: 'chat_react', messageId: dm.messageId, emoji: '🔥' });
   beto.send({ type: 'chat_react', messageId: dm.messageId, emoji: '🔥' });
+  const almaBlockErr = await alma.take('chat_error');
+  const betoBlockErr = await beto.take('chat_error');
+  assert.equal(almaBlockErr.code, 'reaction_blocked');
+  assert.equal(betoBlockErr.code, 'reaction_blocked');
   await delay(40);
   assert.equal(
     alma.inbox.some((p) => p.type === 'chat_react'),
@@ -401,25 +412,46 @@ test('server enforces DM/nearby audience isolation, block rejection, emoji allow
     'DM reaction must be rejected when sender blocked recipient',
   );
 
-  // Evicting past CHAT_HISTORY_LIMIT (30) cleans up server reaction state
+  // Room reaction tracking keeps 80 messages while welcome.history stays capped at 30
   let firstMessageId = '';
-  for (let i = 1; i <= 31; i += 1) {
+  let secondMessageId = '';
+  for (let i = 1; i <= 80; i += 1) {
     fakeNow += 500;
     carla.send({ type: 'chat', text: `Room #${i}` });
     const msg = await carla.take('chat');
     if (i === 1) firstMessageId = msg.messageId;
+    if (i === 2) secondMessageId = msg.messageId;
   }
+  const historyWatcher = await connectClient(origin, 'Watcher');
+  assert.equal(
+    historyWatcher.welcome.history.length,
+    30,
+    'welcome.history must remain capped at 30 messages',
+  );
+  historyWatcher.wire.close();
+
+  // Message #1 is still reactable at 80 messages (even though evicted from 30-message welcome.history)
   fakeNow += 500;
   carla.send({ type: 'chat_react', messageId: firstMessageId, emoji: '👏' });
-  await delay(40);
-  assert.equal(
-    carla.inbox.some((p) => p.type === 'chat_react' && p.messageId === firstMessageId),
-    false,
-    'evicted room message must not accept reactions',
-  );
+  const reactAt80 = await carla.take('chat_react');
+  assert.equal(reactAt80.messageId, firstMessageId);
+  assert.equal(reactAt80.active, true);
 
-  // Rate-limiting burst on chat_react
+  // 81st room message evicts message #1 -> returns chat_error: reaction_expired; message #2 stays reactable
   fakeNow += 500;
+  carla.send({ type: 'chat', text: 'Room #81' });
+  await carla.take('chat');
+  fakeNow += 500;
+  carla.send({ type: 'chat_react', messageId: firstMessageId, emoji: '👏' });
+  const expiredErr = await carla.take('chat_error');
+  assert.equal(expiredErr.code, 'reaction_expired');
+  fakeNow += 500;
+  carla.send({ type: 'chat_react', messageId: secondMessageId, emoji: '🔥' });
+  const secondReact = await carla.take('chat_react');
+  assert.equal(secondReact.messageId, secondMessageId);
+
+  // Rate-limiting burst on chat_react emits chat_error: reaction_rate_limited
+  fakeNow += 2_000;
   carla.send({ type: 'chat', text: 'Rate limit target' });
   const targetMsg = await carla.take('chat');
   const emojis = ['👋', '👏', '🎉', '❤️', '😊', '😂', '🔥', '✨'];
@@ -430,7 +462,11 @@ test('server enforces DM/nearby audience isolation, block rejection, emoji allow
   const receivedReacts = carla.inbox.filter(
     (p) => p.type === 'chat_react' && p.messageId === targetMsg.messageId,
   );
+  const rateLimitErrors = carla.inbox.filter(
+    (p) => p.type === 'chat_error' && p.code === 'reaction_rate_limited',
+  );
   assert.equal(receivedReacts.length, 6, 'chat_react token bucket must cap burst at 6');
+  assert.equal(rateLimitErrors.length, 2, 'rate-limited reactions must emit chat_error packets');
 });
 
 test('createChatChannelStore.applyReaction updates buffered messages in place without incrementing unread', () => {
@@ -461,7 +497,7 @@ test('createChatChannelStore.applyReaction updates buffered messages in place wi
   assert.equal(deltaAdd.updated, true);
   assert.equal(store.getTotalUnread(), 1, 'applyReactionDelta must never increment unread');
   assert.deepEqual(store.getMessageById('m1').reactions, {
-    '❤️': { count: 3, selfReacted: true },
+    '❤️': { count: 3, selfReacted: true, peerIds: ['self-1'] },
   });
 
   const deltaRemoveSelf = store.applyReactionDelta(
@@ -696,7 +732,7 @@ test('hud-session chat_react patches DOM in place and never increments unread, s
   });
   assert.equal(sandbox.getState().chatLogDirty, true);
   assert.deepEqual(chatChannels.getMessageById('m-live-1').reactions, {
-    '🎉': { count: 2, selfReacted: true },
+    '🎉': { count: 2, selfReacted: true, peerIds: ['p1', 'self-1'] },
   });
   assert.equal(chatChannels.getTotalUnread(), initialUnread);
   assert.equal(audioAlerts.length, initialAudioCount);
@@ -1160,4 +1196,190 @@ test('hud-shell.css renders .chat-react-bar in normal flow without top: -14px cl
     hudShellCss,
     /#chat-log li:hover \.chat-react-trigger,\s*#chat-log li:focus-within \.chat-react-trigger,\s*#chat-log li\.is-react-open \.chat-react-trigger/,
   );
+});
+
+test('server tracks 80 nearby and 80 DM messages independently for reactions', async (t) => {
+  let fakeNow = 500_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await startServer(t);
+  const alma = await connectClient(origin, 'Alma');
+  const beto = await connectClient(origin, 'Beto');
+
+  let firstNearbyId = '';
+  for (let i = 1; i <= 80; i += 1) {
+    fakeNow += 500;
+    alma.send({ type: 'chat', text: `Nearby #${i}`, scope: 'nearby' });
+    const msg = await alma.take('chat');
+    if (i === 1) firstNearbyId = msg.messageId;
+  }
+
+  let firstDmId = '';
+  for (let i = 1; i <= 80; i += 1) {
+    fakeNow += 500;
+    alma.send({ type: 'chat', text: `DM #${i}`, to: beto.welcome.self.id });
+    const msg = await alma.take('chat');
+    if (i === 1) firstDmId = msg.messageId;
+  }
+
+  // 80 DMs must not evict nearby message #1, and DM #1 must remain reactable
+  fakeNow += 1_000;
+  alma.send({ type: 'chat_react', messageId: firstNearbyId, emoji: '👋' });
+  const nearbyReact = await alma.take('chat_react');
+  assert.equal(nearbyReact.messageId, firstNearbyId);
+
+  fakeNow += 500;
+  alma.send({ type: 'chat_react', messageId: firstDmId, emoji: '❤️' });
+  const dmReact = await alma.take('chat_react');
+  assert.equal(dmReact.messageId, firstDmId);
+
+  // 81st nearby and 81st DM each evict their respective #1 message
+  fakeNow += 500;
+  alma.send({ type: 'chat', text: 'Nearby #81', scope: 'nearby' });
+  await alma.take('chat');
+  fakeNow += 500;
+  alma.send({ type: 'chat_react', messageId: firstNearbyId, emoji: '👋' });
+  const nearbyExpired = await alma.take('chat_error');
+  assert.equal(nearbyExpired.code, 'reaction_expired');
+
+  fakeNow += 500;
+  alma.send({ type: 'chat', text: 'DM #81', to: beto.welcome.self.id });
+  await alma.take('chat');
+  fakeNow += 500;
+  alma.send({ type: 'chat_react', messageId: firstDmId, emoji: '❤️' });
+  const dmExpired = await alma.take('chat_error');
+  assert.equal(dmExpired.code, 'reaction_expired');
+});
+
+test('reaction pills render singular ARIA copy and reactor-name tooltips with departed visitor fallback', () => {
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    const doc = createFakeDom();
+    const chatLog = doc.createElement('ol');
+    const line = doc.createElement('li');
+    chatLog.append(line);
+
+    populateChatLine(
+      line,
+      {
+        messageId: 'msg-tooltip-1',
+        id: 'peer-1',
+        name: 'Elena',
+        color: '#ff9900',
+        text: 'Tooltip check!',
+        timestamp: 1_700_000_000_000,
+        reactions: {
+          '❤️': { count: 1, selfReacted: true, peerIds: ['self-1'] },
+          '🔥': { count: 1, selfReacted: false, peerIds: ['peer-1'] },
+          '🎉': { count: 3, selfReacted: true, peerIds: ['self-1', 'peer-1', 'peer-departed'] },
+        },
+      },
+      {
+        selfId: 'self-1',
+        selfName: 'Alex',
+        others: new Map([['peer-1', { id: 'peer-1', name: 'Elena' }]]),
+        t: realT,
+        formatChatTime: () => '1:00 PM',
+        doc,
+      },
+    );
+
+    const pills = line.querySelectorAll('.chat-reaction-pill');
+    assert.equal(pills.length, 3);
+
+    const heartPill = pills.find((p) => p.dataset.reactEmoji === '❤️');
+    assert.equal(heartPill.getAttribute('aria-label'), 'Red heart, 1 reaction, selected');
+    assert.equal(heartPill.title, 'Alex');
+
+    const firePill = pills.find((p) => p.dataset.reactEmoji === '🔥');
+    assert.equal(firePill.getAttribute('aria-label'), 'Fire, 1 reaction');
+    assert.equal(firePill.title, 'Elena');
+
+    const partyPill = pills.find((p) => p.dataset.reactEmoji === '🎉');
+    assert.equal(partyPill.getAttribute('aria-label'), 'Party popper, 3 reactions, selected');
+    assert.equal(partyPill.title, 'Alex, Elena, Visitor');
+
+    // Switching to Korean updates singular and plural pill ARIA labels cleanly
+    setLocale('ko');
+    refreshChatLogLocale(chatLog, {
+      t: realT,
+      formatChatTime: () => '오후 1:00',
+      locale: 'ko',
+    });
+    assert.equal(heartPill.getAttribute('aria-label'), '빨간 하트, 반응 1개, 선택됨');
+    assert.equal(firePill.getAttribute('aria-label'), '불꽃, 반응 1개');
+    assert.equal(partyPill.getAttribute('aria-label'), '축하 폭죽, 반응 3개, 선택됨');
+
+    // Syncing in Korean uses Korean generic visitor label for departed reactors
+    syncChatLineReactions(
+      line,
+      {
+        '🎉': { count: 2, selfReacted: false, peerIds: ['peer-1', 'peer-departed'] },
+      },
+      {
+        selfId: 'self-1',
+        selfName: 'Alex',
+        others: new Map([['peer-1', { id: 'peer-1', name: 'Elena' }]]),
+        t: realT,
+        doc,
+      },
+    );
+    const koPartyPill = line.querySelectorAll('.chat-reaction-pill')[0];
+    assert.equal(koPartyPill.title, 'Elena, 방문자');
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('hud-session sendChatReaction shows offline status and chat_error maps reaction error codes', () => {
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    const sendFnMatch = hudSessionJs.match(/function sendChatReaction\([\s\S]*?\n {2}\}/);
+    assert.ok(sendFnMatch, 'expected sendChatReaction() in src/hud-session.js');
+
+    const statuses = [];
+    const sent = [];
+    const sandbox = {
+      WebSocket: { OPEN: 1, CLOSED: 3 },
+      socket: {
+        readyState: 3,
+        send(payload) {
+          sent.push(payload);
+        },
+      },
+      showChatStatus(msg) {
+        statuses.push(msg);
+      },
+      t: realT,
+    };
+
+    vm.runInNewContext(sendFnMatch[0], sandbox);
+    sandbox.sendChatReaction('msg-1', '❤️');
+    assert.equal(sent.length, 0);
+    assert.deepEqual(statuses, [realT('chat.reactionOffline')]);
+
+    // When connected, sends chat_react without showing offline status
+    sandbox.socket.readyState = 1;
+    sandbox.sendChatReaction('msg-1', '❤️');
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0]), { type: 'chat_react', messageId: 'msg-1', emoji: '❤️' });
+
+    // Verify chat_error switch maps all three reaction error codes to localized status messages
+    assert.match(
+      hudSessionJs,
+      /packet\.code === 'reaction_rate_limited'[\s\S]*?showChatStatus\(t\('chat\.reactionRateLimited'\)\)/,
+    );
+    assert.match(
+      hudSessionJs,
+      /packet\.code === 'reaction_expired'[\s\S]*?showChatStatus\(t\('chat\.reactionExpired'\)\)/,
+    );
+    assert.match(
+      hudSessionJs,
+      /packet\.code === 'reaction_blocked'[\s\S]*?showChatStatus\(t\('chat\.reactionBlocked'\)\)/,
+    );
+  } finally {
+    setLocale(prevLocale);
+  }
 });
