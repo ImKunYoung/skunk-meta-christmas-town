@@ -6,6 +6,8 @@ import { defineConfig } from 'vite';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const districtJsonPath = path.resolve(rootDir, 'shared/district.json');
+const cityGlbPath = path.resolve(rootDir, 'public/assets/ciudad.glb');
+const cityGlbMetaPath = path.resolve(rootDir, 'src/city-glb-meta.js');
 const navigationNodePath = path.resolve(rootDir, 'shared/navigation.js');
 const navigationClientPath = path.resolve(rootDir, 'shared/navigation-client.js');
 
@@ -18,6 +20,8 @@ const DEV_DISTRICT_NAV_PATH = '/assets/district-nav.json';
 const VIRTUAL_DISTRICT_KO_URL_ID = 'virtual:district-ko-url';
 const RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID = '\0virtual:district-ko-url';
 const DEV_DISTRICT_KO_PATH = '/assets/district-ko.json';
+const VIRTUAL_CITY_GLB_META_ID = 'virtual:city-glb-meta';
+const RESOLVED_VIRTUAL_CITY_GLB_META_ID = '\0virtual:city-glb-meta';
 const NPC_PROP_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'coffee']);
 const GLTF_DRACO_SUFFIXES = [
   'libs/draco/gltf/draco_decoder.wasm',
@@ -74,6 +78,36 @@ function findGltfDracoAssetFileNames(bundle) {
   }
   return GLTF_DRACO_SUFFIXES.map((suffix) => found.get(suffix)).filter(Boolean);
 }
+
+function readCityGlbMetadata(base = '/') {
+  const glbBuffer = readFileSync(cityGlbPath);
+  const bytes = glbBuffer.byteLength;
+  const hash = createHash('sha256').update(glbBuffer).digest('hex').slice(0, 8);
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return {
+    bytes,
+    hash,
+    url: `${normalizedBase}assets/ciudad.glb?v=${hash}`,
+    megabytesText: `${(bytes / (1024 * 1024)).toFixed(1)} MB`,
+  };
+}
+
+function packInt32Table(rows, stride, scales) {
+  const ints = new Int32Array(rows.length * stride);
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    const base = r * stride;
+    for (let c = 0; c < stride; c++) {
+      ints[base + c] = Math.round((row[c] ?? 0) * scales[c]);
+    }
+  }
+  return Buffer.from(ints.buffer).toString('base64');
+}
+
+const QUAD_SCALES = [1, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100];
+const BOX_SCALES = [100, 100, 100, 100, 100, 100];
+const OBB_SCALES = [100, 100, 100, 100, 10_000, 10_000, 100, 100];
+const CIRCLE_SCALES = [100, 100, 100, 100, 100];
 
 function buildPrunedDistrictAsset() {
   const data = JSON.parse(readFileSync(districtJsonPath, 'utf8'));
@@ -174,14 +208,45 @@ function buildPrunedDistrictAsset() {
   if (Array.isArray(data.fountains)) {
     data.fountains = roundNumbersDeep(data.fountains, 2);
   }
+  if (Array.isArray(data.meetingScreens)) {
+    data.meetingScreens = roundNumbersDeep(data.meetingScreens, 2);
+  }
+  if (Array.isArray(data.overlays)) {
+    data.overlays = roundNumbersDeep(data.overlays, 2);
+  }
   if (data.transit) {
     data.transit = roundNumbersDeep(data.transit, 2);
   }
+
+  const benchLabels = [];
+  const benchLabelIndex = new Map();
+  const internBenchLabel = (label) => {
+    if (typeof label !== 'string') return label;
+    let idx = benchLabelIndex.get(label);
+    if (idx === undefined) {
+      idx = benchLabels.length;
+      benchLabels.push(label);
+      benchLabelIndex.set(label, idx);
+    }
+    return idx;
+  };
+  const compactBenches = Array.isArray(data.benches)
+    ? data.benches.map((b) => [
+        b.id,
+        b.name,
+        b.x,
+        b.north,
+        b.floor,
+        b.yaw,
+        internBenchLabel(b.label),
+      ])
+    : [];
 
   const arrivalData = {
     spots: data.spots ?? [],
     npcs: data.npcs ?? [],
     fountains: data.fountains ?? [],
+    meetingScreens: data.meetingScreens ?? [],
     transit: data.transit ?? { trolley: null, cablecars: [] },
     doorwayCount,
     benchCount: Array.isArray(data.benches) ? data.benches.length : 0,
@@ -193,15 +258,17 @@ function buildPrunedDistrictAsset() {
 
   const navData = {
     walks: data.walks ?? [],
-    quads: data.quads ?? [],
-    boxes: data.boxes ?? [],
-    obbs: data.obbs ?? [],
-    circles: data.circles ?? [],
-    benches: data.benches ?? [],
+    quads: packInt32Table(data.quads ?? [], 11, QUAD_SCALES),
+    boxes: packInt32Table(data.boxes ?? [], 6, BOX_SCALES),
+    obbs: packInt32Table(data.obbs ?? [], 8, OBB_SCALES),
+    circles: packInt32Table(data.circles ?? [], 5, CIRCLE_SCALES),
+    benches: compactBenches,
+    benchLabels,
     events: data.events ?? [],
     speakers: data.speakers ?? [],
     regions: data.regions ?? [],
     alebrijes: data.alebrijes ?? [],
+    overlays: data.overlays ?? [],
   };
   const navSource = JSON.stringify(navData);
   const navHash = createHash('sha256').update(navSource).digest('hex').slice(0, 8);
@@ -266,6 +333,9 @@ function districtClientPlugin() {
   let command = 'serve';
   let base = '/';
   let emittedAsset = null;
+  let glbMeta = null;
+
+  const getGlbMeta = () => glbMeta ?? readCityGlbMetadata(base);
 
   return {
     name: 'district-client-asset',
@@ -273,8 +343,10 @@ function districtClientPlugin() {
     configResolved(config) {
       command = config.command;
       base = config.base.endsWith('/') ? config.base : `${config.base}/`;
+      glbMeta = readCityGlbMetadata(base);
     },
     buildStart() {
+      glbMeta = readCityGlbMetadata(base);
       if (command === 'build') {
         emittedAsset = buildPrunedDistrictAsset();
         this.emitFile({
@@ -304,15 +376,36 @@ function districtClientPlugin() {
       if (source === VIRTUAL_DISTRICT_KO_URL_ID) {
         return RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID;
       }
-      if (importer && !importer.startsWith('\0') && source.includes('navigation.js')) {
-        const resolved = path.resolve(path.dirname(importer), source);
-        if (resolved === navigationNodePath) {
-          return navigationClientPath;
+      if (source === VIRTUAL_CITY_GLB_META_ID) {
+        return RESOLVED_VIRTUAL_CITY_GLB_META_ID;
+      }
+      if (importer && !importer.startsWith('\0')) {
+        if (source.includes('navigation.js')) {
+          const resolved = path.resolve(path.dirname(importer), source);
+          if (resolved === navigationNodePath) {
+            return navigationClientPath;
+          }
+        }
+        if (source.includes('city-glb-meta.js')) {
+          const resolved = path.resolve(path.dirname(importer), source);
+          if (resolved === cityGlbMetaPath) {
+            return RESOLVED_VIRTUAL_CITY_GLB_META_ID;
+          }
         }
       }
       return null;
     },
     load(id) {
+      if (id === RESOLVED_VIRTUAL_CITY_GLB_META_ID) {
+        const meta = command === 'build' ? getGlbMeta() : readCityGlbMetadata(base);
+        return [
+          `export const GLB_URL = ${JSON.stringify(meta.url)};`,
+          `export const GLB_BYTES = ${meta.bytes};`,
+          `export const GLB_HASH = ${JSON.stringify(meta.hash)};`,
+          `export const GLB_MB_TEXT = ${JSON.stringify(meta.megabytesText)};`,
+          `export default ${JSON.stringify(meta)};`,
+        ].join('\n');
+      }
       if (id === RESOLVED_VIRTUAL_DISTRICT_ARRIVAL_URL_ID) {
         const url =
           command === 'build' && emittedAsset
@@ -362,8 +455,18 @@ function districtClientPlugin() {
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {
+        const meta = command === 'build' ? getGlbMeta() : readCityGlbMetadata(base);
+        let transformed = html
+          .replace(
+            /(<link\b[^>]*\brel=["']preload["'][^>]*\bhref=["'])[^"']*ciudad\.glb[^"']*(["'][^>]*>)/i,
+            `$1${meta.url}$2`,
+          )
+          .replace(
+            /(id=["']entry-progress-meta["'][^>]*>)0%\s*·\s*0\.0\s*\/\s*[\d.]+\s*MB(<\/span>)/i,
+            `$10% · 0.0 / ${meta.megabytesText}$2`,
+          );
         if (command !== 'build' || !ctx?.bundle) {
-          return html;
+          return transformed;
         }
         const preloadFileNames = [
           emittedAsset?.arrival?.fileName,
@@ -373,8 +476,8 @@ function districtClientPlugin() {
           (fileName) =>
             `<link rel="preload" href="${base}${fileName}" as="fetch" crossorigin="anonymous">`,
         );
-        const withPreloads = html.replace('</head>', `${headLinks.join('')}</head>`);
-        return minifyHtml(withPreloads);
+        transformed = transformed.replace('</head>', `${headLinks.join('')}</head>`);
+        return minifyHtml(transformed);
       },
     },
   };
