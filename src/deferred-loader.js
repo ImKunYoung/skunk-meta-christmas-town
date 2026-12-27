@@ -96,6 +96,7 @@ export function createDeferredLoader(load, options = {}) {
 
   loader.peek = () => singleFlight.peek();
   loader.isLoaded = () => loaded;
+  loader.isPending = () => Boolean(singleFlight.peek());
   loader.markBusy = (extraTriggers) => {
     if (singleFlight.peek()) {
       markBusy(extraTriggers);
