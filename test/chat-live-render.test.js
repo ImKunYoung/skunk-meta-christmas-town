@@ -500,12 +500,24 @@ test('scrolled-up user is not auto-scrolled on remote messages and still increme
 });
 
 test('room switch and session reset paths cancel scheduled scroll, clear dirty flag, and clear line queues', () => {
-  const resetMatches = hudSrc.match(
-    /cancelScheduledChatScroll\(\);\s*chatLogDirty = false;\s*chatLogLiveRegion\.runSilentUpdate\(\(\) => \{\s*chatLog\.replaceChildren\(\);\s*\}\);\s*clearRenderedChatLines\(\);/g,
+  const helperMatch = hudSrc.match(/function resetChatAndRosterState\([\s\S]*?\n {2}\}\n/);
+  assert.ok(helperMatch, 'expected function resetChatAndRosterState() in src/hud-session.js');
+  const helperSrc = helperMatch[0];
+  assert.match(
+    helperSrc,
+    /cancelScheduledChatScroll\(\);\s*chatLogDirty = false;\s*chatLogLiveRegion\.runSilentUpdate\(\(\) => \{\s*chatLog\.replaceChildren\(\);\s*\}\);\s*clearRenderedChatLines\(\);/,
+    'expected resetChatAndRosterState in src/hud-session.js to cancel scroll, clear chatLogDirty, and clear renderedChatLinesByChannel',
   );
-  assert.equal(
-    resetMatches?.length,
-    2,
-    'expected both room switch and session reset in src/hud-session.js to cancel scroll, clear chatLogDirty, and clear renderedChatLinesByChannel',
+  const arriveSrc = extractFunction('arrive');
+  const returnToLandingSrc = extractFunction('returnToLanding');
+  assert.match(
+    arriveSrc,
+    /if \(isRoomSwitch\) \{[\s\S]*?resetChatAndRosterState\(/,
+    'expected arrive() room-switch cleanup to call resetChatAndRosterState()',
+  );
+  assert.match(
+    returnToLandingSrc,
+    /resetChatAndRosterState\(/,
+    'expected returnToLanding() to call resetChatAndRosterState()',
   );
 });
