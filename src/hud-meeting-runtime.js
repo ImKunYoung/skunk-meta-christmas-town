@@ -1,11 +1,17 @@
 import {
   clampMeetingTimerDurationMs,
   computeMeetingTimerRemainingMs,
+  createEmptyMeetingNotes,
   createIdleMeetingTimer,
+  formatMeetingNotesMarkdown,
   formatMeetingTimerClock,
+  MEETING_NOTES_AUTOSAVE_DEBOUNCE_MS,
   MEETING_POLL_MAX_OPTIONS,
   MEETING_POLL_MIN_OPTIONS,
   MEETING_TIMER_DEFAULT_DURATION_MS,
+  normalizeMeetingNoteBody,
+  normalizeMeetingNoteTitle,
+  validateMeetingNotesDraft,
   validatePollDraft,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
@@ -22,6 +28,7 @@ export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
 export const MEETING_PRESENTER_ANNOUNCE_KEY = 'meeting-presenter';
 export const MEETING_POLL_ANNOUNCE_KEY = 'meeting-poll';
 export const MEETING_TIMER_ANNOUNCE_KEY = 'meeting-timer';
+export const MEETING_NOTES_ANNOUNCE_KEY = 'meeting-notes';
 
 export function normalizeMeetingPresenter(entry) {
   if (!entry || typeof entry !== 'object') return null;
@@ -110,6 +117,38 @@ export function normalizeMeetingTimer(entry, { serverNow = null, localNow = Date
   };
 }
 
+export function normalizeMeetingNotes(entry) {
+  if (!entry || typeof entry !== 'object') return createEmptyMeetingNotes();
+  const title = normalizeMeetingNoteTitle(entry.title ?? '');
+  const body = normalizeMeetingNoteBody(entry.body ?? '');
+  const revision = Number.isInteger(entry.revision) && entry.revision >= 0 ? entry.revision : 0;
+  return {
+    title,
+    body,
+    revision,
+    updatedById:
+      typeof entry.updatedById === 'string' && entry.updatedById ? entry.updatedById : null,
+    updatedByName: typeof entry.updatedByName === 'string' ? entry.updatedByName.trim() : '',
+    updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : null,
+  };
+}
+
+function formatMeetingNotesTimestamp(updatedAt, locale = 'en') {
+  if (!Number.isFinite(updatedAt)) return '';
+  const date = new Date(updatedAt);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat(locale === 'ko' ? 'ko-KR' : 'en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date);
+  } catch {
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${hours}:${minutes}`;
+  }
+}
+
 export function formatMeetingSlideAnnouncement(slide, { presenter = '', t: translate = t } = {}) {
   if (!slide) return '';
   const current = Number.isInteger(slide.index) ? slide.index + 1 : 1;
@@ -175,10 +214,22 @@ export function createPrivateZoneHudController({
   pollOptionRows = null,
   pollCancelEl = null,
   pollErrorEl = null,
+  notesToggleEl = null,
+  notesBodyEl = null,
+  notesSummaryEl = null,
+  notesMetaEl = null,
+  notesSaveStateEl = null,
+  notesLockNoticeEl = null,
+  notesTitleInputEl = null,
+  notesBodyInputEl = null,
+  notesSaveEl = null,
+  notesCopyEl = null,
+  notesClearEl = null,
   getSlide = null,
   getPresenter = null,
   getPoll = null,
   getTimer = null,
+  getNotes = null,
   getSelfId = null,
   getIsRoomHost = null,
   onVoteOption = null,
@@ -189,6 +240,7 @@ export function createPrivateZoneHudController({
   announcer = null,
   t: translate = t,
   localizeSpot: localize = localizeSpot,
+  getLocaleFn = getLocale,
   getZones = () => DEFAULT_PRIVATE_VOICE_ZONES,
   getSpotlightZones = () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
   onZoneChange = null,
@@ -199,7 +251,10 @@ export function createPrivateZoneHudController({
   let slideExpanded = false;
   let timerExpanded = false;
   let pollExpanded = false;
+  let notesExpanded = false;
   let pollComposerOpen = false;
+  let notesDirty = false;
+  let notesDraftZoneId = null;
   let hasRendered = false;
   let timerTickHandle = null;
   let timerPendingCompleteKey = null;
@@ -253,17 +308,20 @@ export function createPrivateZoneHudController({
 
   function toggleMeetingAccordionPanel(panel, expanded) {
     const nextExpanded = Boolean(expanded);
-    const isTimer = panel === 'timer';
-    if (isTimer) timerExpanded = nextExpanded;
-    else pollExpanded = nextExpanded;
-    if (nextExpanded && (isTimer ? pollExpanded : timerExpanded)) {
-      toggleMeetingAccordionPanel(isTimer ? 'poll' : 'timer', false);
+    if (panel === 'timer') timerExpanded = nextExpanded;
+    else if (panel === 'poll') pollExpanded = nextExpanded;
+    else if (panel === 'notes') notesExpanded = nextExpanded;
+
+    if (nextExpanded) {
+      if (panel !== 'timer' && timerExpanded) toggleMeetingAccordionPanel('timer', false);
+      if (panel !== 'poll' && pollExpanded) toggleMeetingAccordionPanel('poll', false);
+      if (panel !== 'notes' && notesExpanded) toggleMeetingAccordionPanel('notes', false);
     }
-    syncDisclosurePanel(
-      isTimer ? timerToggleEl : pollToggleEl,
-      isTimer ? timerBodyEl : pollBodyEl,
-      nextExpanded,
-    );
+
+    const toggleEl =
+      panel === 'timer' ? timerToggleEl : panel === 'poll' ? pollToggleEl : notesToggleEl;
+    const bodyEl = panel === 'timer' ? timerBodyEl : panel === 'poll' ? pollBodyEl : notesBodyEl;
+    syncDisclosurePanel(toggleEl, bodyEl, nextExpanded);
     return nextExpanded;
   }
 
@@ -281,6 +339,10 @@ export function createPrivateZoneHudController({
 
   function setPollExpanded(expanded) {
     toggleMeetingAccordionPanel('poll', expanded);
+  }
+
+  function setNotesExpanded(expanded) {
+    toggleMeetingAccordionPanel('notes', expanded);
   }
 
   function syncTimerPresetButtons(isLockedByOther = false) {
@@ -620,6 +682,132 @@ export function createPrivateZoneHudController({
     return poll;
   }
 
+  function syncNotesActionButtons(notes, isLockedByOther = false) {
+    const draftTitle = notesTitleInputEl ? notesTitleInputEl.value : notes.title;
+    const draftBody = notesBodyInputEl ? notesBodyInputEl.value : notes.body;
+    const normalizedDraftTitle = normalizeMeetingNoteTitle(draftTitle);
+    const normalizedDraftBody = normalizeMeetingNoteBody(draftBody);
+    const draftEmpty = !normalizedDraftTitle && !normalizedDraftBody;
+    const savedEmpty = !notes.title && !notes.body;
+    const draftChanged = normalizedDraftTitle !== notes.title || normalizedDraftBody !== notes.body;
+
+    if (notesSaveEl) {
+      notesSaveEl.disabled = isLockedByOther || draftEmpty || (!notesDirty && !draftChanged);
+    }
+    if (notesClearEl) {
+      notesClearEl.disabled = isLockedByOther || savedEmpty;
+    }
+    if (notesCopyEl) {
+      notesCopyEl.disabled = draftEmpty && savedEmpty;
+    }
+    if (notesSaveStateEl) {
+      if (notesDirty && draftChanged && !isLockedByOther) {
+        notesSaveStateEl.hidden = false;
+        notesSaveStateEl.textContent = translate('meeting.notesStateUnsaved');
+        if (notesSaveStateEl.dataset) notesSaveStateEl.dataset.state = 'unsaved';
+      } else if (!savedEmpty) {
+        notesSaveStateEl.hidden = false;
+        notesSaveStateEl.textContent = translate('meeting.notesStateSaved');
+        if (notesSaveStateEl.dataset) notesSaveStateEl.dataset.state = 'saved';
+      } else {
+        notesSaveStateEl.hidden = true;
+        notesSaveStateEl.textContent = '';
+        if (notesSaveStateEl.dataset) delete notesSaveStateEl.dataset.state;
+      }
+    }
+  }
+
+  function renderNotes(zone, { forceSync = false } = {}) {
+    if (!zone) {
+      setNotesExpanded(false);
+      notesDirty = false;
+      notesDraftZoneId = null;
+      if (notesSummaryEl) {
+        notesSummaryEl.textContent = translate('meeting.notesSummaryEmpty');
+        if (notesSummaryEl.dataset) notesSummaryEl.dataset.state = 'empty';
+      }
+      if (notesMetaEl) notesMetaEl.textContent = translate('meeting.notesMetaEmpty');
+      if (notesSaveStateEl) {
+        notesSaveStateEl.hidden = true;
+        notesSaveStateEl.textContent = '';
+        if (notesSaveStateEl.dataset) delete notesSaveStateEl.dataset.state;
+      }
+      if (notesLockNoticeEl) {
+        notesLockNoticeEl.hidden = true;
+        notesLockNoticeEl.textContent = '';
+      }
+      if (notesTitleInputEl) {
+        notesTitleInputEl.value = '';
+        notesTitleInputEl.disabled = false;
+      }
+      if (notesBodyInputEl) {
+        notesBodyInputEl.value = '';
+        notesBodyInputEl.disabled = false;
+      }
+      if (notesSaveEl) notesSaveEl.disabled = true;
+      if (notesCopyEl) notesCopyEl.disabled = true;
+      if (notesClearEl) notesClearEl.disabled = true;
+      return null;
+    }
+
+    const notes = getNotes?.(zone.id) ?? createEmptyMeetingNotes();
+    const { lock, isLockedByOther } = getPresenterLockState(zone);
+    const zoneChanged = notesDraftZoneId !== zone.id;
+    if (zoneChanged || forceSync || !notesDirty || isLockedByOther) {
+      notesDraftZoneId = zone.id;
+      notesDirty = false;
+      if (notesTitleInputEl) notesTitleInputEl.value = notes.title;
+      if (notesBodyInputEl) notesBodyInputEl.value = notes.body;
+    }
+
+    const hasNotes = Boolean(notes.title || notes.body);
+    if (notesSummaryEl) {
+      notesSummaryEl.textContent = hasNotes
+        ? notes.title || translate('meeting.notesSummaryPresent')
+        : translate('meeting.notesSummaryEmpty');
+      if (notesSummaryEl.dataset) {
+        notesSummaryEl.dataset.state = hasNotes ? 'present' : 'empty';
+      }
+    }
+
+    if (notesMetaEl) {
+      const formattedTime = formatMeetingNotesTimestamp(notes.updatedAt, getLocaleFn?.());
+      if (notes.updatedByName && formattedTime) {
+        notesMetaEl.textContent = translate('meeting.notesMetaUpdated', {
+          name: notes.updatedByName,
+          time: formattedTime,
+        });
+      } else if (notes.updatedByName) {
+        notesMetaEl.textContent = translate('meeting.notesMetaUpdatedNoTime', {
+          name: notes.updatedByName,
+        });
+      } else if (formattedTime) {
+        notesMetaEl.textContent = translate('meeting.notesMetaUpdatedNoName', {
+          time: formattedTime,
+        });
+      } else {
+        notesMetaEl.textContent = translate('meeting.notesMetaEmpty');
+      }
+    }
+
+    if (notesLockNoticeEl) {
+      if (isLockedByOther) {
+        notesLockNoticeEl.hidden = false;
+        notesLockNoticeEl.textContent = translate('meeting.notesLockedNotice', {
+          name: lock?.presenterName || '',
+        });
+      } else {
+        notesLockNoticeEl.hidden = true;
+        notesLockNoticeEl.textContent = '';
+      }
+    }
+
+    if (notesTitleInputEl) notesTitleInputEl.disabled = isLockedByOther;
+    if (notesBodyInputEl) notesBodyInputEl.disabled = isLockedByOther;
+    syncNotesActionButtons(notes, isLockedByOther);
+    return notes;
+  }
+
   function clearSlideBullets() {
     if (!slideBulletsEl) return;
     if (typeof slideBulletsEl.replaceChildren === 'function') {
@@ -806,6 +994,7 @@ export function createPrivateZoneHudController({
     }
     renderTimer(zone);
     renderPoll(zone);
+    renderNotes(zone);
   }
 
   function setActiveZone(nextZone, nextSpotlightZone = null) {
@@ -895,6 +1084,7 @@ export function createPrivateZoneHudController({
       );
     }
     renderPoll(activeZone);
+    renderNotes(activeZone);
     return true;
   }
 
@@ -915,6 +1105,22 @@ export function createPrivateZoneHudController({
     return renderTimer(activeZone);
   }
 
+  function syncNotes(spotId = activeZone?.id, { forceSync = false } = {}) {
+    if (!activeZone) return null;
+    if (spotId && spotId !== activeZone.id) return null;
+    return renderNotes(activeZone, { forceSync });
+  }
+
+  function setNotesDirty(dirty) {
+    notesDirty = Boolean(dirty);
+    if (activeZone) {
+      const notes = getNotes?.(activeZone.id) ?? createEmptyMeetingNotes();
+      const { isLockedByOther } = getPresenterLockState(activeZone);
+      syncNotesActionButtons(notes, isLockedByOther);
+    }
+    return notesDirty;
+  }
+
   function toggleSlideExpanded() {
     setSlideExpanded(!slideExpanded);
     return slideExpanded;
@@ -928,6 +1134,11 @@ export function createPrivateZoneHudController({
   function togglePollExpanded() {
     setPollExpanded(!pollExpanded);
     return pollExpanded;
+  }
+
+  function toggleNotesExpanded() {
+    setNotesExpanded(!notesExpanded);
+    return notesExpanded;
   }
 
   function setPollComposerOpen(open) {
@@ -948,6 +1159,8 @@ export function createPrivateZoneHudController({
     timerCompletedKeys.clear();
     selectedDurationDirty = false;
     pollComposerOpen = false;
+    notesDirty = false;
+    notesDraftZoneId = null;
     activeZone = null;
     activeSpotlightZone = null;
     render(null, null);
@@ -960,6 +1173,7 @@ export function createPrivateZoneHudController({
       announcer?.resetKey?.(MEETING_PRESENTER_ANNOUNCE_KEY);
       announcer?.resetKey?.(MEETING_POLL_ANNOUNCE_KEY);
       announcer?.resetKey?.(MEETING_TIMER_ANNOUNCE_KEY);
+      announcer?.resetKey?.(MEETING_NOTES_ANNOUNCE_KEY);
     }
   }
 
@@ -1006,16 +1220,29 @@ export function createPrivateZoneHudController({
     if (elements.pollOptionRows !== undefined) pollOptionRows = elements.pollOptionRows;
     if (elements.pollCancelEl !== undefined) pollCancelEl = elements.pollCancelEl;
     if (elements.pollErrorEl !== undefined) pollErrorEl = elements.pollErrorEl;
+    if (elements.notesToggleEl !== undefined) notesToggleEl = elements.notesToggleEl;
+    if (elements.notesBodyEl !== undefined) notesBodyEl = elements.notesBodyEl;
+    if (elements.notesSummaryEl !== undefined) notesSummaryEl = elements.notesSummaryEl;
+    if (elements.notesMetaEl !== undefined) notesMetaEl = elements.notesMetaEl;
+    if (elements.notesSaveStateEl !== undefined) notesSaveStateEl = elements.notesSaveStateEl;
+    if (elements.notesLockNoticeEl !== undefined) notesLockNoticeEl = elements.notesLockNoticeEl;
+    if (elements.notesTitleInputEl !== undefined) notesTitleInputEl = elements.notesTitleInputEl;
+    if (elements.notesBodyInputEl !== undefined) notesBodyInputEl = elements.notesBodyInputEl;
+    if (elements.notesSaveEl !== undefined) notesSaveEl = elements.notesSaveEl;
+    if (elements.notesCopyEl !== undefined) notesCopyEl = elements.notesCopyEl;
+    if (elements.notesClearEl !== undefined) notesClearEl = elements.notesClearEl;
     resetTimerRenderCache();
     setSlideExpanded(slideExpanded);
     setTimerExpanded(timerExpanded);
     setPollExpanded(pollExpanded);
+    setNotesExpanded(notesExpanded);
     render(activeZone, activeSpotlightZone);
   }
 
   setSlideExpanded(false);
   setTimerExpanded(false);
   setPollExpanded(false);
+  setNotesExpanded(false);
 
   return {
     getActiveZone: () => activeZone,
@@ -1025,7 +1252,10 @@ export function createPrivateZoneHudController({
     toggleSlideExpanded,
     toggleTimerExpanded,
     togglePollExpanded,
+    toggleNotesExpanded,
     setPollComposerOpen,
+    setNotesDirty,
+    isNotesDirty: () => notesDirty,
     selectTimerDuration,
     isSelectedDurationDirty: () => selectedDurationDirty,
     sync,
@@ -1033,6 +1263,7 @@ export function createPrivateZoneHudController({
     syncPresenter,
     syncPoll,
     syncTimer,
+    syncNotes,
     refreshLocale,
     reset,
   };
@@ -1312,6 +1543,67 @@ export function applyMeetingTimerPacket(
   return true;
 }
 
+export function applyMeetingNotesPacket(
+  packet,
+  {
+    spots: meetingSpots = spots,
+    self = null,
+    others = null,
+    blockedPeers = null,
+    quietMode = false,
+    meetingNotes = null,
+    onNotesUpdated = null,
+    showToast = null,
+    announcer = null,
+    t: translate = t,
+  } = {},
+) {
+  if (!packet) return false;
+  const action = packet.action;
+  if (action !== 'update' && action !== 'clear' && action !== 'sync') return false;
+  const spot = resolveMeetingSpot(packet, meetingSpots);
+  if (!spot) return false;
+  if (!packet.notes || typeof packet.notes !== 'object') return false;
+
+  const normalized = normalizeMeetingNotes(packet.notes);
+  meetingNotes?.set(spot.id, normalized);
+  const isSelfActor = Boolean(self && packet.actorId && packet.actorId === self.id);
+  const conflict = Boolean(packet.conflict);
+  onNotesUpdated?.(normalized, spot, action, { conflict, isSelfActor });
+
+  if (action === 'sync' && conflict) {
+    dispatchMeetingToast(
+      translate('meeting.notesLabel'),
+      translate('meeting.notesConflictToast'),
+      MEETING_NOTES_ANNOUNCE_KEY,
+      { showToast, announcer },
+    );
+    return true;
+  }
+
+  if (action === 'update' || action === 'clear') {
+    const { shouldShowToast } = evaluateMeetingSlideFeedback({
+      self,
+      spot,
+      presenterId: packet.actorId,
+      blockedPeers,
+      quietMode,
+    });
+    if (shouldShowToast) {
+      const actorName = resolveMeetingActorName(packet.actorName, packet.actorId, others, self);
+      const detail =
+        action === 'clear'
+          ? translate('meeting.notesClearedToast', { name: actorName })
+          : translate('meeting.notesUpdatedToast', { name: actorName });
+      dispatchMeetingToast(translate('meeting.notesLabel'), detail, MEETING_NOTES_ANNOUNCE_KEY, {
+        showToast,
+        announcer,
+      });
+    }
+  }
+  return true;
+}
+
 export function createPrivateMeetingRuntime({
   mountSlideReader,
   hudStack = null,
@@ -1327,11 +1619,13 @@ export function createPrivateMeetingRuntime({
   triggerMeetingSlideAction = null,
   triggerMeetingPollAction = null,
   triggerMeetingTimerAction = null,
+  triggerMeetingNotesAction = null,
   clearInput = null,
   checkInteractions = null,
   playBell = null,
   showToast = null,
   announcer = null,
+  copyText = null,
   spots: meetingSpots = spots,
   t: translate = t,
   localizeSpot: localize = localizeSpot,
@@ -1339,10 +1633,14 @@ export function createPrivateMeetingRuntime({
   nowFn = () => Date.now(),
   setIntervalFn = (fn, ms) => setInterval(fn, ms),
   clearIntervalFn = (id) => clearInterval(id),
+  setTimeoutFn = (fn, ms) => setTimeout(fn, ms),
+  clearTimeoutFn = (id) => clearTimeout(id),
 } = {}) {
   const meetingPresenters = new Map();
   const meetingPolls = new Map();
   const meetingTimers = new Map();
+  const meetingNotes = new Map();
+  let notesAutoSaveTimer = null;
 
   function getMeetingPresenter(spotId) {
     return spotId ? (meetingPresenters.get(spotId) ?? null) : null;
@@ -1356,6 +1654,19 @@ export function createPrivateMeetingRuntime({
     return spotId
       ? (meetingTimers.get(spotId) ?? createIdleMeetingTimer())
       : createIdleMeetingTimer();
+  }
+
+  function getMeetingNotes(spotId) {
+    return spotId
+      ? (meetingNotes.get(spotId) ?? createEmptyMeetingNotes())
+      : createEmptyMeetingNotes();
+  }
+
+  function cancelNotesAutoSave() {
+    if (notesAutoSaveTimer !== null) {
+      clearTimeoutFn(notesAutoSaveTimer);
+      notesAutoSaveTimer = null;
+    }
   }
 
   function isSlideLockedByOther(spotId) {
@@ -1376,6 +1687,10 @@ export function createPrivateMeetingRuntime({
     hydrateMeetingMap(meetingTimers, rawTimers, (entry) =>
       normalizeMeetingTimer(entry, { serverNow, localNow }),
     );
+  }
+
+  function hydrateNotes(rawNotes) {
+    hydrateMeetingMap(meetingNotes, rawNotes, normalizeMeetingNotes);
   }
 
   const slideReaderEl = mountSlideReader ? mountSlideReader(hudStack) : null;
@@ -1426,6 +1741,17 @@ export function createPrivateMeetingRuntime({
   const pollAddOptionEl = getElementById('meeting-poll-add-option');
   const pollCancelEl = getElementById('meeting-poll-cancel');
   const pollErrorEl = getElementById('meeting-poll-error');
+  const notesToggleEl = getElementById('meeting-notes-toggle');
+  const notesBodyEl = getElementById('meeting-notes-body');
+  const notesSummaryEl = getElementById('meeting-notes-summary');
+  const notesMetaEl = getElementById('meeting-notes-meta');
+  const notesSaveStateEl = getElementById('meeting-notes-save-state');
+  const notesLockNoticeEl = getElementById('meeting-notes-lock-notice');
+  const notesTitleInputEl = getElementById('meeting-notes-title-input');
+  const notesBodyInputEl = getElementById('meeting-notes-body-input');
+  const notesSaveEl = getElementById('meeting-notes-save');
+  const notesCopyEl = getElementById('meeting-notes-copy');
+  const notesClearEl = getElementById('meeting-notes-clear');
 
   const controller = createPrivateZoneHudController({
     slideReaderEl,
@@ -1466,10 +1792,22 @@ export function createPrivateMeetingRuntime({
     pollOptionRows,
     pollCancelEl,
     pollErrorEl,
+    notesToggleEl,
+    notesBodyEl,
+    notesSummaryEl,
+    notesMetaEl,
+    notesSaveStateEl,
+    notesLockNoticeEl,
+    notesTitleInputEl,
+    notesBodyInputEl,
+    notesSaveEl,
+    notesCopyEl,
+    notesClearEl,
     getSlide: (spotId) => getWorld?.()?.getMeetingSlide?.(spotId) ?? null,
     getPresenter: getMeetingPresenter,
     getPoll: getMeetingPoll,
     getTimer: getMeetingTimer,
+    getNotes: getMeetingNotes,
     getSelfId: () => getSelf?.()?.id ?? null,
     getIsRoomHost: () => Boolean(getIsRoomHost?.()),
     onVoteOption: (spotId, optionIndex, pollId) => {
@@ -1495,6 +1833,7 @@ export function createPrivateMeetingRuntime({
     announcer,
     t: translate,
     localizeSpot: localize,
+    getLocaleFn,
   });
 
   function readCustomTimerDurationMs() {
@@ -1559,6 +1898,105 @@ export function createPrivateMeetingRuntime({
     });
     pollToggleEl?.addEventListener('click', () => {
       controller.togglePollExpanded();
+    });
+    notesToggleEl?.addEventListener('click', () => {
+      controller.toggleNotesExpanded();
+    });
+
+    function commitNotesDraft() {
+      cancelNotesAutoSave();
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return false;
+      const current = getMeetingNotes(activeZone.id);
+      const validated = validateMeetingNotesDraft({
+        title: notesTitleInputEl?.value ?? '',
+        body: notesBodyInputEl?.value ?? '',
+      });
+      if (!validated.ok) return false;
+      if (validated.title === current.title && validated.body === current.body) {
+        controller.setNotesDirty(false);
+        return false;
+      }
+      triggerMeetingNotesAction?.(activeZone.id, {
+        action: 'update',
+        title: validated.title,
+        body: validated.body,
+        baseRevision: current.revision,
+      });
+      return true;
+    }
+
+    function scheduleNotesAutoSave() {
+      cancelNotesAutoSave();
+      notesAutoSaveTimer = setTimeoutFn(() => {
+        notesAutoSaveTimer = null;
+        commitNotesDraft();
+      }, MEETING_NOTES_AUTOSAVE_DEBOUNCE_MS);
+    }
+
+    function handleNotesInput() {
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      controller.setNotesDirty(true);
+      scheduleNotesAutoSave();
+    }
+
+    notesTitleInputEl?.addEventListener('focus', () => clearInput?.());
+    notesBodyInputEl?.addEventListener('focus', () => clearInput?.());
+    notesTitleInputEl?.addEventListener('input', handleNotesInput);
+    notesBodyInputEl?.addEventListener('input', handleNotesInput);
+
+    notesSaveEl?.addEventListener('click', () => {
+      commitNotesDraft();
+    });
+
+    notesClearEl?.addEventListener('click', () => {
+      cancelNotesAutoSave();
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      const current = getMeetingNotes(activeZone.id);
+      if (!current.title && !current.body) return;
+      triggerMeetingNotesAction?.(activeZone.id, {
+        action: 'clear',
+        baseRevision: current.revision,
+      });
+    });
+
+    notesCopyEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      const current = getMeetingNotes(activeZone.id);
+      const title = notesTitleInputEl ? notesTitleInputEl.value : current.title;
+      const body = notesBodyInputEl ? notesBodyInputEl.value : current.body;
+      const markdown = formatMeetingNotesMarkdown({
+        spotName: localize(activeZone).name,
+        title,
+        body,
+      });
+      if (!markdown) return;
+      const writeClipboard =
+        copyText ??
+        ((text) =>
+          typeof navigator !== 'undefined' && navigator.clipboard?.writeText
+            ? navigator.clipboard.writeText(text)
+            : Promise.reject(new Error('Clipboard unavailable')));
+      Promise.resolve(writeClipboard(markdown))
+        .then(() => {
+          dispatchMeetingToast(
+            translate('meeting.notesLabel'),
+            translate('meeting.notesCopiedToast'),
+            MEETING_NOTES_ANNOUNCE_KEY,
+            { showToast, announcer },
+          );
+        })
+        .catch(() => {
+          dispatchMeetingToast(
+            translate('meeting.notesLabel'),
+            translate('meeting.notesCopyFailedToast'),
+            MEETING_NOTES_ANNOUNCE_KEY,
+            { showToast, announcer },
+          );
+        });
     });
 
     for (const presetBtn of timerPresetEls) {
@@ -1707,9 +2145,11 @@ export function createPrivateMeetingRuntime({
       snapshot.serverNow ?? null,
       Number.isFinite(snapshot.receivedAt) ? snapshot.receivedAt : nowFn(),
     );
+    hydrateNotes(snapshot.meetingNotes);
     controller.syncSlide();
     controller.syncPoll(undefined, { autoExpand: true });
     controller.syncTimer();
+    controller.syncNotes(undefined, { forceSync: true });
   }
 
   function applyPacket(packet, { allowFeedback = true, receivedAt = null } = {}) {
@@ -1787,6 +2227,23 @@ export function createPrivateMeetingRuntime({
           nowFn: Number.isFinite(receivedAt) ? () => receivedAt : nowFn,
           t: translate,
         });
+      case 'meeting_notes':
+        return applyMeetingNotesPacket(packet, {
+          spots: meetingSpots,
+          self,
+          others,
+          blockedPeers,
+          quietMode,
+          meetingNotes,
+          showToast: packetShowToast,
+          announcer: packetAnnouncer,
+          onNotesUpdated: (_notes, spot, action, { conflict, isSelfActor }) => {
+            const forceSync = conflict || action === 'clear' || isSelfActor;
+            if (forceSync) cancelNotesAutoSave();
+            controller.syncNotes(spot.id, { forceSync });
+          },
+          t: translate,
+        });
       default:
         return false;
     }
@@ -1818,9 +2275,11 @@ export function createPrivateMeetingRuntime({
   }
 
   function reset() {
+    cancelNotesAutoSave();
     meetingPresenters.clear();
     meetingPolls.clear();
     meetingTimers.clear();
+    meetingNotes.clear();
     controller.reset();
   }
 
@@ -1829,11 +2288,17 @@ export function createPrivateMeetingRuntime({
     getSlideReaderEl: () => slideReaderEl,
     getSlideBodyEl: () => slideBodyEl,
     isSlideLockedByOther,
-    setActiveZone: (zone) => controller.setActiveZone(zone),
+    setActiveZone: (zone) => {
+      if ((zone?.id ?? null) !== (controller.getActiveZone()?.id ?? null)) {
+        cancelNotesAutoSave();
+      }
+      controller.setActiveZone(zone);
+    },
     syncSlide: (spotId, slide) => controller.syncSlide(spotId, slide),
     syncPresenter: (spotId) => controller.syncPresenter(spotId),
     syncPoll: (spotId, opts) => controller.syncPoll(spotId, opts),
     syncTimer: (spotId) => controller.syncTimer(spotId),
+    syncNotes: (spotId, opts) => controller.syncNotes(spotId, opts),
     hydrateWelcomeSnapshot,
     applyPacket,
     replayBufferedState,
