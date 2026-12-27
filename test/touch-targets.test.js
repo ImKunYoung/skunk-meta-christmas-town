@@ -62,6 +62,7 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
     '.collapse',
     '.chat-jump-latest',
     '.chat-reply-btn',
+    '.chat-react-trigger',
     '.chat-target-clear',
     '.map-toggle',
     '.event-toast-action',
@@ -141,6 +142,7 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
     );
   }
   assert.match(chatFormatJs, /replyBtn\.className\s*=\s*'chat-reply-btn target-min'/);
+  assert.match(chatFormatJs, /reactTrigger\.className\s*=\s*'chat-react-trigger target-min'/);
   assert.match(chatFormatJs, /authorBtn\.className\s*=\s*'chat-author-btn'/);
   assert.match(hudSessionJs, /btn\.className\s*=\s*'roster-btn target-min'/);
   assert.match(visitorCardJs, /volumeReset\.className\s*=\s*'roster-volume-reset target-min'/);
@@ -172,6 +174,7 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
     '.roster-volume-slider',
     '.roster-volume-reset',
     '.chat-reply-btn',
+    '.chat-react-trigger',
     '.chat-target-clear',
     '.emote-btn',
     '.solo-btn-primary',

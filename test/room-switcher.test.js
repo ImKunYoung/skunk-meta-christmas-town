@@ -273,3 +273,66 @@ test('closeRoomSocketGracefully respects readyState and sendLeave across all Web
   closeRoomSocketGracefully(closed, true);
   assert.deepEqual(closed.events, []);
 });
+
+test('getRoomDotState returns locked when room.locked is true', () => {
+  assert.equal(getRoomDotState({ players: 2, capacity: 24, locked: true }), 'locked');
+  assert.equal(getRoomDotState({ players: 24, capacity: 24, locked: true }), 'locked');
+  assert.equal(getRoomDotState({ players: 2, capacity: 24, locked: false }), 'open');
+});
+
+test('deriveRoomOccupancySnapshot merges localOccupancy and roomSettings for unlisted and listed active rooms without mutating roomSummary', () => {
+  const roomSummary = {
+    rooms: [{ id: 'main', players: 1, capacity: 24, isOverflow: false }],
+    totalPlayers: 1,
+    capacityPerRoom: 24,
+  };
+
+  const unlistedSnap = deriveRoomOccupancySnapshot({
+    roomSummary,
+    activeRoomId: 'team-fiesta',
+    localOccupancy: {
+      players: 3,
+      occupantPreview: ['Maya', 'Mateo', 'Sofia'],
+    },
+    roomSettings: {
+      unlisted: true,
+      locked: true,
+      hasPasscode: false,
+      isHost: false,
+    },
+  });
+  assert.equal(unlistedSnap.current.players, 3);
+  assert.deepEqual(unlistedSnap.current.occupantPreview, ['Maya', 'Mateo', 'Sofia']);
+  assert.equal(unlistedSnap.current.unlisted, true);
+  assert.equal(unlistedSnap.current.locked, true);
+  assert.equal(unlistedSnap.current.hasPasscode, false);
+  assert.equal(unlistedSnap.dotState, 'locked');
+  assert.deepEqual(
+    unlistedSnap.chipRooms.map((r) => r.id),
+    ['main', 'team-fiesta'],
+  );
+  assert.equal(unlistedSnap.chipRooms[1].players, 3);
+  assert.equal(roomSummary.rooms.length, 1);
+
+  const listedSnap = deriveRoomOccupancySnapshot({
+    roomSummary,
+    activeRoomId: 'main',
+    localOccupancy: {
+      players: 4,
+      occupantPreview: ['Maya', 'Mateo', 'Sofia', 'Diego'],
+    },
+    roomSettings: {
+      unlisted: false,
+      locked: false,
+      hasPasscode: true,
+      isHost: true,
+    },
+  });
+  assert.equal(listedSnap.current.players, 4);
+  assert.equal(listedSnap.current.hasPasscode, true);
+  assert.equal(listedSnap.chipRooms[0].players, 4);
+  assert.equal(listedSnap.chipRooms[0].hasPasscode, true);
+  // Original summary entry remains unmutated
+  assert.equal(roomSummary.rooms[0].players, 1);
+  assert.equal(roomSummary.rooms[0].hasPasscode, undefined);
+});

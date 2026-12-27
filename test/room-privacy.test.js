@@ -1064,3 +1064,325 @@ test('custom room topic supports initial join, host-only live updates, control-c
   const freshWelcome = await freshHost.nextPacket((p) => p.type === 'welcome');
   assert.equal(freshWelcome.roomSettings.topic, '');
 });
+
+test('createRoomChipReconciler renders Unlisted, Locked, and Passcode badges together and updates cleanly', () => {
+  const doc = { activeElement: null };
+  function makeEl(tag) {
+    const attrs = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      type: '',
+      hidden: false,
+      parentNode: null,
+      childNodes: [],
+      _text: '',
+      get textContent() {
+        return this.childNodes.length
+          ? this.childNodes
+              .filter((c) => !c.hidden)
+              .map((c) => c.textContent)
+              .join(' ')
+          : this._text;
+      },
+      set textContent(v) {
+        this._text = String(v);
+      },
+      get className() {
+        return Array.from(classes).join(' ');
+      },
+      set className(v) {
+        classes.clear();
+        for (const cls of String(v).split(/\s+/).filter(Boolean)) classes.add(cls);
+      },
+      classList: {
+        add: (...names) => {
+          for (const n of names) classes.add(n);
+        },
+        remove: (...names) => {
+          for (const n of names) classes.delete(n);
+        },
+        toggle: (name, force) => {
+          const next = force === undefined ? !classes.has(name) : Boolean(force);
+          if (next) classes.add(name);
+          else classes.delete(name);
+          return next;
+        },
+        contains: (name) => classes.has(name),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      addEventListener: () => {},
+      contains: (node) => node === el || el.childNodes.some((c) => c.contains(node)),
+      removeChild: (child) => {
+        const idx = el.childNodes.indexOf(child);
+        if (idx !== -1) {
+          el.childNodes.splice(idx, 1);
+          child.parentNode = null;
+        }
+        return child;
+      },
+      insertBefore: (node, ref) => {
+        if (node.parentNode) node.parentNode.removeChild(node);
+        node.parentNode = el;
+        const idx = ref ? el.childNodes.indexOf(ref) : -1;
+        if (idx === -1) el.childNodes.push(node);
+        else el.childNodes.splice(idx, 0, node);
+        return node;
+      },
+      remove: () => {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      },
+      append: (...nodes) => {
+        for (const n of nodes) el.insertBefore(n, null);
+      },
+    };
+    return el;
+  }
+  doc.createElement = (tag) => makeEl(tag);
+
+  const roomList = makeEl('div');
+  const reconciler = createRoomChipReconciler({
+    roomList,
+    onSelect: () => {},
+    formatRoomName: (id) => (id === 'main' ? 'Main District' : `Room ${id}`),
+    getFullLabel: () => 'Full',
+    getLockedLabel: () => 'Locked',
+    getPasscodeLabel: () => 'Passcode',
+    getUnlistedLabel: () => 'Unlisted',
+    doc,
+  });
+
+  reconciler.render(
+    [
+      {
+        id: 'team-fiesta',
+        players: 3,
+        capacity: 24,
+        occupantPreview: ['Maya', 'Mateo', 'Sofia'],
+        unlisted: true,
+        locked: true,
+        hasPasscode: true,
+      },
+    ],
+    'team-fiesta',
+  );
+
+  const [chip] = roomList.childNodes;
+  assert.equal(chip.classList.contains('is-unlisted'), true);
+  assert.equal(chip.classList.contains('is-locked'), true);
+  assert.equal(chip.classList.contains('is-passcode'), true);
+  assert.match(chip.textContent, /Unlisted/);
+  assert.match(chip.textContent, /Locked/);
+  assert.match(chip.textContent, /Passcode/);
+  assert.match(chip.textContent, /3\/24/);
+  assert.match(chip.textContent, /Maya, Mateo, Sofia/);
+});
+
+test('createHudRoomSwitcherController shows live occupancy/badges for non-hosts in unlisted rooms and blocks locked switches before opening a WebSocket', () => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const prevWebSocket = globalThis.WebSocket;
+
+  function makeEl(tag, id = '') {
+    const attrs = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      type: '',
+      value: '',
+      disabled: false,
+      hidden: false,
+      open: false,
+      dataset: {},
+      parentNode: null,
+      childNodes: [],
+      _text: '',
+      get textContent() {
+        return this.childNodes.length
+          ? this.childNodes
+              .filter((c) => !c.hidden)
+              .map((c) => c.textContent)
+              .join(' ')
+          : this._text;
+      },
+      set textContent(v) {
+        this._text = String(v);
+      },
+      get className() {
+        return Array.from(classes).join(' ');
+      },
+      set className(v) {
+        classes.clear();
+        for (const cls of String(v).split(/\s+/).filter(Boolean)) classes.add(cls);
+      },
+      classList: {
+        add: (...names) => {
+          for (const n of names) classes.add(n);
+        },
+        remove: (...names) => {
+          for (const n of names) classes.delete(n);
+        },
+        toggle: (name, force) => {
+          const next = force === undefined ? !classes.has(name) : Boolean(force);
+          if (next) classes.add(name);
+          else classes.delete(name);
+          return next;
+        },
+        contains: (name) => classes.has(name),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      hasAttribute: (k) => attrs.has(k),
+      removeAttribute: (k) => attrs.delete(k),
+      addEventListener: (type, fn) => {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      click: () => {
+        for (const fn of listeners.get('click') ?? []) fn({ target: el });
+      },
+      contains: (node) => node === el || el.childNodes.some((c) => c.contains(node)),
+      removeChild: (child) => {
+        const idx = el.childNodes.indexOf(child);
+        if (idx !== -1) {
+          el.childNodes.splice(idx, 1);
+          child.parentNode = null;
+        }
+        return child;
+      },
+      insertBefore: (node, ref) => {
+        if (node.parentNode) node.parentNode.removeChild(node);
+        node.parentNode = el;
+        const idx = ref ? el.childNodes.indexOf(ref) : -1;
+        if (idx === -1) el.childNodes.push(node);
+        else el.childNodes.splice(idx, 0, node);
+        return node;
+      },
+      remove: () => {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      },
+      append: (...nodes) => {
+        for (const n of nodes) el.insertBefore(n, null);
+      },
+      querySelector: (selector) => {
+        if (!selector.startsWith('#')) return null;
+        const targetId = selector.slice(1);
+        const visit = (node) => {
+          if (node.id === targetId) return node;
+          for (const c of node.childNodes) {
+            const found = visit(c);
+            if (found) return found;
+          }
+          return null;
+        };
+        return visit(el);
+      },
+    };
+    return el;
+  }
+
+  let wsOpens = 0;
+  class CountingWebSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    constructor() {
+      wsOpens += 1;
+    }
+  }
+
+  globalThis.document = { activeElement: null, createElement: (tag) => makeEl(tag) };
+  globalThis.window = { location: { href: 'http://127.0.0.1:4173/' } };
+  globalThis.WebSocket = CountingWebSocket;
+  setLocale('en');
+
+  try {
+    const switcherEl = makeEl('details', 'hud-room-switcher');
+    switcherEl.open = true;
+    const summaryEl = makeEl('summary', 'hud-room-trigger');
+    const dotEl = makeEl('span', 'hud-room-dot');
+    const labelEl = makeEl('span', 'hud-room-label');
+    const titleEl = makeEl('strong', 'hud-room-popover-title');
+    const totalMetaEl = makeEl('span', 'hud-room-total-meta');
+    const listEl = makeEl('div', 'hud-room-list');
+    const statusEl = makeEl('p', 'hud-room-status');
+    const errorEl = makeEl('p', 'hud-room-error');
+    const inputEl = makeEl('input', 'hud-room-slug-input');
+    switcherEl.append(
+      summaryEl,
+      dotEl,
+      labelEl,
+      titleEl,
+      totalMetaEl,
+      listEl,
+      statusEl,
+      errorEl,
+      inputEl,
+    );
+
+    const state = {
+      hasSelf: true,
+      sessionName: 'Mateo',
+      activeRoomId: 'team-fiesta',
+      roomSummary: {
+        rooms: [
+          { id: 'main', players: 0, capacity: 24, isOverflow: false },
+          { id: 'vip-locked', players: 2, capacity: 24, isOverflow: false, locked: true },
+        ],
+        totalPlayers: 2,
+        capacityPerRoom: 24,
+        maxRooms: 8,
+      },
+      roomFetchFailed: false,
+      roomSettings: {
+        unlisted: true,
+        locked: true,
+        hasPasscode: false,
+        isHost: false,
+        topic: '',
+      },
+      localOccupancy: {
+        players: 3,
+        occupantPreview: ['Maya', 'Mateo', 'Sofia'],
+      },
+    };
+
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      labelEl,
+      titleEl,
+      formatRoomName: (id) => (id === 'main' ? 'Main District' : `Room ${id}`),
+      findNextOpenOverflowRoom: () => null,
+      getState: () => state,
+    });
+
+    // Non-host in unlisted+locked room sees live 3/24 count, Unlisted + Locked badges, and locked dot
+    assert.equal(dotEl.dataset.state, 'locked');
+    assert.equal(totalMetaEl.textContent, '5 online across 3 rooms');
+    const activeChip = listEl.childNodes.find((c) => c.classList.contains('is-active'));
+    assert.ok(activeChip, 'expected active chip for unlisted room');
+    assert.match(activeChip.textContent, /Unlisted/);
+    assert.match(activeChip.textContent, /Locked/);
+    assert.match(activeChip.textContent, /3\/24/);
+    assert.match(activeChip.textContent, /Maya, Mateo, Sofia/);
+
+    // Clicking locked room chip pre-checks target.locked and shows room.lockedError without opening WebSocket
+    const lockedChip = listEl.childNodes.find(
+      (c) => !c.classList.contains('is-active') && c.classList.contains('is-locked'),
+    );
+    assert.ok(lockedChip, 'expected locked room chip');
+    lockedChip.click();
+    assert.equal(wsOpens, 0);
+    assert.equal(errorEl.hidden, false);
+    assert.equal(errorEl.textContent, 'This room is locked by the host.');
+    assert.equal(ctrl.isSwitching(), false);
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+    globalThis.WebSocket = prevWebSocket;
+  }
+});

@@ -131,6 +131,8 @@ export const MESSAGES_KO_STARTUP = {
     '현재 모든 방이 가득 찼습니다 (총 {total}명 접속 중). 잠시 후 다시 시도해 주세요.',
   'room.customFullNotice':
     '{room} 정원이 가득 찼습니다 ({players} / {capacity}). 열려 있는 방을 선택하거나 다른 방 이름을 입력하세요.',
+  'room.lockedNotice':
+    '호스트가 {room}을(를) 잠갔습니다. 열려 있는 방을 선택하거나 다른 방 이름을 입력하세요.',
   'room.invalidUrlNotice': 'URL의 방 이름이 올바르지 않아 메인 광장으로 전환했습니다.',
   'room.switchSummary': '방 변경',
   'room.activeRoomsLabel': '열려 있는 방',
@@ -142,6 +144,7 @@ export const MESSAGES_KO_STARTUP = {
   'room.chipFull': '만석',
   'room.chipLocked': '잠금',
   'room.chipPasscode': '비밀번호',
+  'room.chipUnlisted': '비공개',
   'room.passcodeLabel': '방 비밀번호',
   'room.passcodeInputPlaceholder': '방 비밀번호 입력',
 };

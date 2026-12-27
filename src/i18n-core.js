@@ -331,6 +331,8 @@ export const MESSAGES_EN_STARTUP = {
     'All districts are currently full ({total} visitors online). Try again shortly.',
   'room.customFullNotice':
     '{room} is full ({players} / {capacity}). Choose an open room or enter another room name.',
+  'room.lockedNotice':
+    '{room} is currently locked by the host. Choose an open room or enter another room name.',
   'room.invalidUrlNotice': 'Invalid room name in URL. Showing Main District instead.',
   'room.switchSummary': 'Switch room',
   'room.activeRoomsLabel': 'Active rooms',
@@ -342,6 +344,7 @@ export const MESSAGES_EN_STARTUP = {
   'room.chipFull': 'Full',
   'room.chipLocked': 'Locked',
   'room.chipPasscode': 'Passcode',
+  'room.chipUnlisted': 'Unlisted',
   'room.passcodeLabel': 'ROOM PASSCODE',
   'room.passcodeInputPlaceholder': 'Enter room passcode',
 };

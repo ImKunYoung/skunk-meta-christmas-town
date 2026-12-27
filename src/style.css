@@ -573,6 +573,10 @@ html[lang="ko"] .entry-copy {
   background: #f07b6e;
   box-shadow: 0 0 8px #f07b6e99;
 }
+.room-dot[data-state="locked"] {
+  background: #f07b6e;
+  box-shadow: 0 0 8px #f07b6e99;
+}
 .room-current-label {
   color: var(--cream);
   font-weight: 700;
@@ -688,6 +692,13 @@ html[lang="ko"] .room-overflow-notice {
   background: #f6ba7024;
   color: #ffda9e;
   border: 1px solid #f6ba7055;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.room-chip-badge.is-unlisted {
+  background: #140e20cc;
+  color: #d8c3ad;
+  border-color: #a08e7a66;
 }
 .room-chip-badge.is-locked {
   background: #f07b6e24;

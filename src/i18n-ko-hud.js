@@ -242,6 +242,7 @@ export const MESSAGES_KO_HUD = {
   'chat.emojiTacoAria': '타코',
   'chat.emojiCoffeeAria': '커피',
   'chat.reactBarAria': '빠른 반응',
+  'chat.reactTriggerAria': '반응 추가',
   'chat.reactAddAria': '{emoji} 반응 추가',
   'chat.reactRemoveAria': '{emoji} 반응 취소',
   'chat.reactPillAria': '{emoji}, 반응 {count}개',
@@ -650,6 +651,11 @@ export const MESSAGES_KO_HUD = {
   'camera.toastSelfieOffDetail': '카메라가 아바타 뒤로 돌아왔습니다.',
   'toast.inviteCopiedTitle': '초대 링크가 복사되었습니다',
   'toast.inviteCopiedDetail': '이 링크를 공유하면 친구가 현재 위치로 바로 합류합니다.',
+  'toast.inviteCopiedLockedNote':
+    '참고: 이 방은 잠겨 있습니다. 게스트가 입장하려면 잠금을 해제하세요.',
+  'toast.inviteCopiedPasscodeNote': '참고: 게스트가 입장하려면 방 비밀번호가 필요합니다.',
+  'toast.inviteCopiedLockedPasscodeNote':
+    '참고: 이 방은 잠겨 있고 비밀번호가 필요합니다. 게스트가 입장하려면 잠금을 해제하고 비밀번호를 공유하세요.',
   'toast.inviteCopyFallbackTitle': '초대 URL 복사',
   'toast.landmarkCopiedTitle': '명소 링크가 복사되었습니다',
   'toast.landmarkCopiedDetail': '이 링크를 공유하면 {name}에서 바로 만날 수 있습니다.',
@@ -790,6 +796,7 @@ export const MESSAGES_KO_HUD = {
   'room.hostPasscodeActive': '비밀번호 사용 중',
   'room.hostPasscodeSaved': '방 비밀번호가 저장되었습니다.',
   'room.hostPasscodeCleared': '방 비밀번호가 해제되었습니다.',
+  'room.hostPasscodeRateLimited': '비밀번호 변경 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
   'room.hostTopicLabel': '방 주제 또는 고정 공지',
   'room.hostTopicPlaceholder': '방 주제 또는 고정 공지 입력',
   'room.hostTopicSave': '저장',
@@ -803,6 +810,8 @@ export const MESSAGES_KO_HUD = {
   'toast.overflowJoinedTitle': '{room}에 입장했습니다',
   'toast.overflowJoinedDetail':
     '메인 광장이 가득 차서 열려 있는 보조 광장으로 자동 안내되었습니다.',
+  'toast.hostTransferredTitle': '이제 방 호스트입니다',
+  'toast.hostTransferredDetail': '방 잠금, 비공개 목록, 비밀번호 설정을 관리할 수 있습니다.',
   'toast.regionAria': '알림',
   'toast.dismiss': '닫기',
   'toast.dismissAria': '{title} 닫기',

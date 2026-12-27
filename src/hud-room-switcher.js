@@ -54,6 +54,7 @@ export function createHudRoomSwitcherController({
   const hostPasscodeInputEl = byIdEl('hud-room-host-passcode-input');
   const hostPasscodeClearEl = byIdEl('hud-room-host-passcode-clear');
   const hostPasscodeStatusEl = byIdEl('hud-room-host-passcode-status');
+  const hostPasscodeErrorEl = byIdEl('hud-room-host-passcode-error');
   if (
     hostControlsEl &&
     !byIdEl('hud-room-mute-all') &&
@@ -77,6 +78,7 @@ export function createHudRoomSwitcherController({
   const hostTopicSaveEl = byIdEl('hud-room-host-topic-save');
   const hostTopicClearEl = byIdEl('hud-room-host-topic-clear');
   let errorState = null;
+  let hostPasscodeErrorState = null;
   let pendingSwitch = null;
   let promptTargetRoomId = null;
   let pendingHostPasscodeAction = null;
@@ -92,6 +94,7 @@ export function createHudRoomSwitcherController({
     getFullLabel: () => t('room.chipFull'),
     getLockedLabel: () => t('room.chipLocked'),
     getPasscodeLabel: () => t('room.chipPasscode'),
+    getUnlistedLabel: () => t('room.chipUnlisted'),
   });
 
   function resolveErrorMessage(state) {
@@ -115,6 +118,41 @@ export function createHudRoomSwitcherController({
     });
   }
 
+  function setHostPasscodeError({
+    key = null,
+    vars = null,
+    rawMessage = null,
+    announce = true,
+  } = {}) {
+    hostPasscodeErrorState = key || rawMessage ? { key, vars, rawMessage } : null;
+    if (hostPasscodeErrorEl) {
+      setFieldErrorState({
+        input: hostPasscodeInputEl,
+        errorEl: hostPasscodeErrorEl,
+        message: resolveErrorMessage(hostPasscodeErrorState),
+        announcer,
+        dedupeKey: 'hud-room-host-passcode-error',
+        announce,
+      });
+    } else if (hostPasscodeErrorState) {
+      setError({ ...hostPasscodeErrorState, announce });
+    }
+  }
+
+  function clearHostPasscodeError() {
+    hostPasscodeErrorState = null;
+    if (hostPasscodeErrorEl) {
+      setFieldErrorState({
+        input: hostPasscodeInputEl,
+        errorEl: hostPasscodeErrorEl,
+        message: null,
+        announcer,
+        dedupeKey: 'hud-room-host-passcode-error',
+        announce: false,
+      });
+    }
+  }
+
   function clearError() {
     if (passcodePromptInputEl && passcodePromptInputEl !== inputEl) {
       setFieldErrorState({
@@ -126,6 +164,7 @@ export function createHudRoomSwitcherController({
         announce: false,
       });
     }
+    clearHostPasscodeError();
     setError();
   }
 
@@ -149,6 +188,7 @@ export function createHudRoomSwitcherController({
 
   function clearInput() {
     pendingHostPasscodeAction = null;
+    clearHostPasscodeError();
     if (inputEl) inputEl.value = '';
     if (customTopicEl) customTopicEl.value = '';
     if (customPasscodeEl) customPasscodeEl.value = '';
@@ -199,6 +239,10 @@ export function createHudRoomSwitcherController({
     }
     if (roomSummary && !isAutoOverflowRoom(normalized)) {
       const target = roomSummary.rooms.find((r) => r.id === normalized);
+      if (target?.locked) {
+        setError({ key: 'room.lockedError' });
+        return false;
+      }
       if (target && target.players >= target.capacity) {
         setError({
           key: 'room.customFullNotice',
@@ -312,6 +356,7 @@ export function createHudRoomSwitcherController({
     hostControlsEl.hidden = !isHostInCustom;
     if (!isHostInCustom) {
       pendingHostPasscodeAction = null;
+      clearHostPasscodeError();
       return;
     }
     const isUnlisted = Boolean(roomSettings?.unlisted);
@@ -339,12 +384,16 @@ export function createHudRoomSwitcherController({
     if (announceHostPasscode && pendingHostPasscodeAction) {
       if (pendingHostPasscodeAction === 'save' && hasPasscode) {
         pendingHostPasscodeAction = null;
+        clearHostPasscodeError();
+        if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
         announcer?.announcePolite(t('room.hostPasscodeSaved'), {
           dedupeKey: 'hud-room-host-passcode',
           forceRepeat: true,
         });
       } else if (pendingHostPasscodeAction === 'clear' && !hasPasscode) {
         pendingHostPasscodeAction = null;
+        clearHostPasscodeError();
+        if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
         announcer?.announcePolite(t('room.hostPasscodeCleared'), {
           dedupeKey: 'hud-room-host-passcode',
           forceRepeat: true,
@@ -408,7 +457,7 @@ export function createHudRoomSwitcherController({
   }
 
   function render({ announce = true, announceHostPasscode = false } = {}) {
-    const { activeRoomId, roomSummary, roomFetchFailed, roomSettings } = getState();
+    const { activeRoomId, roomSummary, roomFetchFailed, roomSettings, localOccupancy } = getState();
     const label = formatRoomName(activeRoomId);
     if (labelEl) labelEl.textContent = label;
     if (titleEl) titleEl.textContent = label;
@@ -425,11 +474,17 @@ export function createHudRoomSwitcherController({
             activeRoomId,
             findNextOpenOverflowRoom,
             includeOverflow: Boolean(listEl),
+            localOccupancy: localOccupancy ?? null,
+            roomSettings: roomSettings ?? null,
           })
         : null;
     if (dotEl) {
       if (!roomSummary) {
-        dotEl.dataset.state = roomFetchFailed && switcherEl?.open ? 'offline' : 'open';
+        dotEl.dataset.state = roomSettings?.locked
+          ? 'locked'
+          : roomFetchFailed && switcherEl?.open
+            ? 'offline'
+            : 'open';
       } else {
         dotEl.dataset.state = snapshot.dotState;
       }
@@ -447,18 +502,33 @@ export function createHudRoomSwitcherController({
         announce: false,
       });
     }
+    if (hostPasscodeErrorState && hostPasscodeErrorEl) {
+      setFieldErrorState({
+        input: hostPasscodeInputEl,
+        errorEl: hostPasscodeErrorEl,
+        message: resolveErrorMessage(hostPasscodeErrorState),
+        announcer,
+        dedupeKey: 'hud-room-host-passcode-error',
+        announce: false,
+      });
+    }
     if (!listEl) return;
     if (!snapshot) {
       if (totalMetaEl) totalMetaEl.hidden = true;
       return;
     }
-    const { current, chipRooms } = snapshot;
+    const { byId, current, chipRooms } = snapshot;
     if (totalMetaEl) {
+      const summaryCurrent = byId.get(activeRoomId) ?? null;
+      const totalRooms = roomSummary.rooms.length + (summaryCurrent ? 0 : 1);
+      const totalPlayers =
+        roomSummary.totalPlayers +
+        (summaryCurrent ? current.players - summaryCurrent.players : current.players);
       totalMetaEl.textContent =
-        roomSummary.rooms.length > 1
+        totalRooms > 1
           ? t('room.totalOnline', {
-              total: roomSummary.totalPlayers,
-              rooms: roomSummary.rooms.length,
+              total: Math.max(0, totalPlayers),
+              rooms: totalRooms,
             })
           : t('room.occupancyOnline', {
               players: current.players,
@@ -533,12 +603,19 @@ export function createHudRoomSwitcherController({
     event.preventDefault();
     const passcode = hostPasscodeInputEl?.value?.trim() ?? '';
     if (!passcode) return;
+    clearHostPasscodeError();
     pendingHostPasscodeAction = 'save';
     onUpdateRoomSettings?.({ passcode });
-    if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
+  });
+
+  hostPasscodeInputEl?.addEventListener('input', () => {
+    if (!hostPasscodeErrorEl?.hidden || hostPasscodeInputEl.hasAttribute('aria-invalid')) {
+      clearHostPasscodeError();
+    }
   });
 
   hostPasscodeClearEl?.addEventListener('click', () => {
+    clearHostPasscodeError();
     pendingHostPasscodeAction = 'clear';
     onUpdateRoomSettings?.({ passcode: null });
     if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
@@ -565,6 +642,15 @@ export function createHudRoomSwitcherController({
     render({ announce: false, announceHostPasscode: true });
   }
 
+  function handleRoomSettingsRejected(packet = null) {
+    pendingHostPasscodeAction = null;
+    const key =
+      packet?.reason === 'rate_limited'
+        ? 'room.hostPasscodeRateLimited'
+        : 'room.hostPasscodeRateLimited';
+    setHostPasscodeError({ key });
+  }
+
   render({ announce: false });
 
   return {
@@ -577,5 +663,6 @@ export function createHudRoomSwitcherController({
     isSwitching,
     handleRoomSwitched,
     handleRoomSettingsUpdated,
+    handleRoomSettingsRejected,
   };
 }
