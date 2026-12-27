@@ -95,7 +95,28 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
       assert.equal(mod.doorwayCount, district.entrances.length);
       assert.equal(mod.benchCount, district.benches.length);
       assert.equal(mod.eventCount, district.events.length);
+      const navCorePath = path.join(rootDir, 'shared', 'navigation-core.js');
+      const isNavCoreEvaluated = () =>
+        [...(server.moduleGraph.getModulesByFile(navCorePath) ?? [])].some((m) =>
+          Boolean(m.ssrModule),
+        );
+
       assert.ok(mod.allTransitPlatforms().length >= 8, 'allTransitPlatforms works after arrival');
+      assert.equal(
+        isNavCoreEvaluated(),
+        false,
+        'loadDistrictArrival must not evaluate shared/navigation-core.js',
+      );
+
+      // Spatial query proxies must return exact empty-district defaults before loadDistrictNav().
+      assert.equal(mod.isIndexed(), false);
+      assert.equal(mod.canStand(0, 74, 0.9), false);
+      assert.equal(mod.regionAt(0, 74, 0.9), undefined);
+      assert.equal(mod.floorAt(0, 74, 0.9), undefined);
+      assert.equal(mod.moveFloor(0, 74, 0, 75, 0.9), undefined);
+      assert.equal(mod.resolveSlidingStep(0, 74, 0.9, 0, 1), null);
+      assert.equal(mod.findStandableOffset(0, 74, 0.9), null);
+      assert.equal(mod.clipCameraSegment(0, 74, 2.5, 0, 70, 2.5), 1);
 
       // Navigation arrays must remain empty before loadDistrictNav() runs.
       assert.equal(mod.walks.length, 0, 'walks must remain empty after loadDistrictArrival()');
@@ -114,6 +135,16 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
         '/assets/district-arrival.json',
         '/assets/district-nav.json',
       ]);
+      assert.equal(
+        isNavCoreEvaluated(),
+        true,
+        'loadDistrictNav must dynamically evaluate shared/navigation-core.js',
+      );
+      assert.equal(
+        mod.isIndexed(),
+        false,
+        'spatial index must stay lazy immediately after loadDistrictNav()',
+      );
 
       assert.equal(mod.walks.length, district.walks.length);
       assert.equal(mod.quads.length, district.quads.length);
@@ -121,6 +152,7 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
       assert.equal(mod.events.length, district.events.length);
       assert.equal(mod.speakers.length, district.speakers.length);
       assert.equal(mod.regionAt(0, 74, 0.9)?.[0], 'Plaza of Memories');
+      assert.equal(mod.isIndexed(), true, 'first spatial query must build the spatial index');
       assert.equal(mod.floorAt(0, 74, 0.9), 0.9);
       assert.equal(mod.canStand(0, 74, 0.9), true);
       assert.ok(

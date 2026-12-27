@@ -1,10 +1,13 @@
 import districtArrivalUrl from 'virtual:district-arrival-url';
 import districtNavUrl from 'virtual:district-nav-url';
-import { createNavigation, RUN_SPEED, WALK_SPEED } from './navigation-core.js';
+import {
+  collectTransitPlatforms,
+  EMPTY_TRANSIT,
+  RUN_SPEED,
+  WALK_SPEED,
+} from './navigation-shared.js';
 
 export { RUN_SPEED, WALK_SPEED };
-
-const EMPTY_TRANSIT = { trolley: null, cablecars: [] };
 
 export let walks = [];
 export let quads = [];
@@ -19,7 +22,22 @@ export let doorwayCount = 0;
 export let benchCount = 0;
 export let eventCount = 0;
 
-const navigation = createNavigation();
+let navigationEngine = null;
+
+const navigation = {
+  allTransitPlatforms: () => collectTransitPlatforms(transit),
+  canStand: (...args) => (navigationEngine ? navigationEngine.canStand(...args) : false),
+  clipCameraSegment: (...args) =>
+    navigationEngine ? navigationEngine.clipCameraSegment(...args) : 1,
+  findStandableOffset: (...args) =>
+    navigationEngine ? navigationEngine.findStandableOffset(...args) : null,
+  floorAt: (...args) => (navigationEngine ? navigationEngine.floorAt(...args) : undefined),
+  isIndexed: () => (navigationEngine ? navigationEngine.isIndexed() : false),
+  moveFloor: (...args) => (navigationEngine ? navigationEngine.moveFloor(...args) : undefined),
+  regionAt: (...args) => (navigationEngine ? navigationEngine.regionAt(...args) : undefined),
+  resolveSlidingStep: (...args) =>
+    navigationEngine ? navigationEngine.resolveSlidingStep(...args) : null,
+};
 
 export const {
   allTransitPlatforms,
@@ -49,46 +67,61 @@ function expandDistrictRegions(district) {
   return district;
 }
 
-function createJsonLoader(url, hydrate) {
-  let promise = null;
-  return () =>
-    (promise ??= fetch(url)
-      .then((res) => {
-        if (!res.ok) throw new Error(`Failed to fetch district data (${res.status})`);
-        return res.json();
-      })
-      .then(hydrate)
-      .catch((error) => {
-        promise = null;
-        throw error;
-      }));
+function fetchJson(url) {
+  return fetch(url).then((res) => {
+    if (!res.ok) throw new Error(`Failed to fetch district data (${res.status})`);
+    return res.json();
+  });
 }
 
-const syncDistrict = () => navigation.setDistrict({ ...navData, transit });
+function createCachedLoader(load) {
+  let promise = null;
+  return () =>
+    (promise ??= load().catch((error) => {
+      promise = null;
+      throw error;
+    }));
+}
 
-export const loadDistrictArrival = createJsonLoader(districtArrivalUrl, (arrival) => {
-  ({
-    spots = [],
-    npcs = [],
-    fountains = [],
-    transit = EMPTY_TRANSIT,
-    doorwayCount = 0,
-    benchCount = 0,
-    eventCount = 0,
-  } = arrival);
-  syncDistrict();
-  return arrival;
-});
+const syncDistrict = () => {
+  if (navigationEngine) {
+    navigationEngine.setDistrict({ ...navData, transit });
+  }
+};
 
-export const loadDistrictNav = createJsonLoader(districtNavUrl, (nav) => {
-  expandDistrictRegions(nav);
-  navData = nav;
-  ({ walks = [], quads = [], benches = [], events = [], speakers = [] } = nav);
-  benchCount ||= benches.length;
-  eventCount ||= events.length;
-  syncDistrict();
-  return nav;
-});
+export const loadDistrictArrival = createCachedLoader(() =>
+  fetchJson(districtArrivalUrl).then((arrival) => {
+    ({
+      spots = [],
+      npcs = [],
+      fountains = [],
+      transit = EMPTY_TRANSIT,
+      doorwayCount = 0,
+      benchCount = 0,
+      eventCount = 0,
+    } = arrival);
+    syncDistrict();
+    return arrival;
+  }),
+);
+
+export const loadDistrictNav = createCachedLoader(() =>
+  Promise.all([fetchJson(districtNavUrl), import('./navigation-core.js')]).then(
+    ([nav, { createNavigation }]) => {
+      expandDistrictRegions(nav);
+      navData = nav;
+      ({ walks = [], quads = [], benches = [], events = [], speakers = [] } = nav);
+      benchCount ||= benches.length;
+      eventCount ||= events.length;
+      if (navigationEngine) {
+        navigationEngine.setDistrict({ ...navData, transit });
+      } else {
+        navigationEngine = createNavigation({ ...navData, transit });
+      }
+      return nav;
+    },
+  ),
+);
 
 export function loadDistrict() {
   return Promise.all([loadDistrictArrival(), loadDistrictNav()]).then(([arrival, nav]) => ({

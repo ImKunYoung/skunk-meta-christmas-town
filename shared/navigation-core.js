@@ -1,5 +1,7 @@
-export const WALK_SPEED = 3.25;
-export const RUN_SPEED = 5.1;
+import { collectTransitPlatforms, RUN_SPEED, WALK_SPEED } from './navigation-shared.js';
+
+export { RUN_SPEED, WALK_SPEED };
+
 const PLAYER_RADIUS = 0.33;
 const PLAYER_RADIUS_SQ = PLAYER_RADIUS * PLAYER_RADIUS;
 
@@ -939,36 +941,7 @@ export function createNavigation(initialDistrict = null) {
   }
 
   function allTransitPlatforms() {
-    const transit = district?.transit ?? { trolley: null, cablecars: [] };
-    const list = [];
-    if (transit.trolley?.stations) {
-      for (const st of transit.trolley.stations) {
-        list.push({
-          id: `trolley:${st.id}`,
-          name: st.name,
-          x: st.platform[0],
-          north: st.platform[1],
-          floor: st.platform[2],
-        });
-      }
-    }
-    for (const line of transit.cablecars ?? []) {
-      list.push({
-        id: `${line.id}:start`,
-        name: line.start.name,
-        x: line.start.platform[0],
-        north: line.start.platform[1],
-        floor: line.start.platform[2],
-      });
-      list.push({
-        id: `${line.id}:end`,
-        name: line.end.name,
-        x: line.end.platform[0],
-        north: line.end.platform[1],
-        floor: line.end.platform[2],
-      });
-    }
-    return list;
+    return collectTransitPlatforms(district?.transit);
   }
 
   function isCameraBlocked(x, north, y, radius = 0.24) {
