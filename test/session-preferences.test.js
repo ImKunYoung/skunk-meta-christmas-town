@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { CUSTOM_STATUS_TEXT_MAX } from '../shared/presence.js';
+import {
+  DEFAULT_PRESENCE_STATUS,
+  DEFAULT_QUIET_MODE,
+  DEFAULT_STATUS_EMOJI,
+  DEFAULT_STATUS_TEXT,
+  DEFAULT_TOUCH_MODE,
+  loadSessionPreferences,
+  parseSavedPresenceStatus,
+  parseSavedQuietMode,
+  parseSavedStatusEmoji,
+  parseSavedStatusText,
+  parseSavedTouchMode,
+  SESSION_PREFERENCE_STORAGE_KEYS,
+  saveSessionPreferences,
+} from '../src/session-preferences.js';
+
+const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+function extractBlock(source, signature) {
+  const start = source.indexOf(signature);
+  assert.notEqual(start, -1, `Expected to find "${signature}"`);
+  const braceStart = source.indexOf('{', start + signature.length);
+  assert.notEqual(braceStart, -1, `Expected opening brace for "${signature}"`);
+  let depth = 0;
+  for (let i = braceStart; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(start, i + 1);
+      }
+    }
+  }
+  throw new Error(`Unbalanced braces for "${signature}"`);
+}
+
+test('session preference parsers validate values and fall back safely on invalid input', () => {
+  assert.equal(parseSavedQuietMode('true'), true);
+  assert.equal(parseSavedQuietMode(true), true);
+  for (const falsy of [null, undefined, '', 'false', '1', 'yes', 'TRUE', false, 1, 0]) {
+    assert.equal(parseSavedQuietMode(falsy), DEFAULT_QUIET_MODE);
+  }
+
+  assert.equal(parseSavedPresenceStatus('active'), 'active');
+  assert.equal(parseSavedPresenceStatus('busy'), 'busy');
+  assert.equal(parseSavedPresenceStatus('away'), 'away');
+  for (const invalid of [null, undefined, '', 'afk', 'BUSY', 'offline', 123, true]) {
+    assert.equal(parseSavedPresenceStatus(invalid), DEFAULT_PRESENCE_STATUS);
+  }
+
+  assert.equal(parseSavedStatusText('  In a\tmeeting  '), 'In a meeting');
+  const overlong = 'a'.repeat(CUSTOM_STATUS_TEXT_MAX + 25);
+  assert.equal(parseSavedStatusText(overlong).length, CUSTOM_STATUS_TEXT_MAX);
+  for (const invalid of [null, undefined, 42, false, {}]) {
+    assert.equal(parseSavedStatusText(invalid), DEFAULT_STATUS_TEXT);
+  }
+
+  assert.equal(parseSavedStatusEmoji('☕'), '☕');
+  assert.equal(parseSavedStatusEmoji(' 🎯 '), '🎯');
+  for (const invalid of [null, undefined, '', '🤖', 'not-an-emoji', 123]) {
+    assert.equal(parseSavedStatusEmoji(invalid), DEFAULT_STATUS_EMOJI);
+  }
+
+  assert.equal(parseSavedTouchMode('pad'), 'pad');
+  assert.equal(parseSavedTouchMode('joystick'), 'joystick');
+  for (const invalid of [null, undefined, '', 'PAD', 'touch', 1, true]) {
+    assert.equal(parseSavedTouchMode(invalid), DEFAULT_TOUCH_MODE);
+  }
+});
+
+test('loadSessionPreferences and saveSessionPreferences round-trip safely and ignore afk and storage errors', () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+
+  assert.deepEqual(loadSessionPreferences(storage), {
+    quietMode: DEFAULT_QUIET_MODE,
+    status: DEFAULT_PRESENCE_STATUS,
+    statusText: DEFAULT_STATUS_TEXT,
+    statusEmoji: DEFAULT_STATUS_EMOJI,
+    touchMode: DEFAULT_TOUCH_MODE,
+  });
+
+  saveSessionPreferences(storage, {
+    quietMode: true,
+    status: 'busy',
+    statusText: '  Reviewing\tnotes  ',
+    statusEmoji: '🎯',
+    touchMode: 'pad',
+    afk: true,
+  });
+
+  assert.equal(store.get(SESSION_PREFERENCE_STORAGE_KEYS.quietMode), 'true');
+  assert.equal(store.get(SESSION_PREFERENCE_STORAGE_KEYS.status), 'busy');
+  assert.equal(store.get(SESSION_PREFERENCE_STORAGE_KEYS.statusText), 'Reviewing notes');
+  assert.equal(store.get(SESSION_PREFERENCE_STORAGE_KEYS.statusEmoji), '🎯');
+  assert.equal(store.get(SESSION_PREFERENCE_STORAGE_KEYS.touchMode), 'pad');
+  assert.equal(store.size, 5, 'Must never persist transient afk key');
+
+  const loaded = loadSessionPreferences(storage);
+  assert.deepEqual(loaded, {
+    quietMode: true,
+    status: 'busy',
+    statusText: 'Reviewing notes',
+    statusEmoji: '🎯',
+    touchMode: 'pad',
+  });
+  assert.equal('afk' in loaded, false, 'Loaded preferences must never contain afk');
+
+  // Partial update preserves untouched keys.
+  saveSessionPreferences(storage, { quietMode: false });
+  assert.deepEqual(loadSessionPreferences(storage), {
+    quietMode: false,
+    status: 'busy',
+    statusText: 'Reviewing notes',
+    statusEmoji: '🎯',
+    touchMode: 'pad',
+  });
+
+  // Corrupt values fall back cleanly to defaults.
+  store.set(SESSION_PREFERENCE_STORAGE_KEYS.quietMode, 'corrupt');
+  store.set(SESSION_PREFERENCE_STORAGE_KEYS.status, 'afk');
+  store.set(SESSION_PREFERENCE_STORAGE_KEYS.statusEmoji, '🤖');
+  store.set(SESSION_PREFERENCE_STORAGE_KEYS.touchMode, 'invalid-mode');
+  assert.deepEqual(loadSessionPreferences(storage), {
+    quietMode: DEFAULT_QUIET_MODE,
+    status: DEFAULT_PRESENCE_STATUS,
+    statusText: 'Reviewing notes',
+    statusEmoji: DEFAULT_STATUS_EMOJI,
+    touchMode: DEFAULT_TOUCH_MODE,
+  });
+
+  // Null / unavailable storage falls back cleanly.
+  assert.deepEqual(loadSessionPreferences(null), {
+    quietMode: DEFAULT_QUIET_MODE,
+    status: DEFAULT_PRESENCE_STATUS,
+    statusText: DEFAULT_STATUS_TEXT,
+    statusEmoji: DEFAULT_STATUS_EMOJI,
+    touchMode: DEFAULT_TOUCH_MODE,
+  });
+  assert.doesNotThrow(() =>
+    saveSessionPreferences(null, { quietMode: true, status: 'away', touchMode: 'pad' }),
+  );
+
+  // Storage throwing SecurityError / QuotaExceededError never throws.
+  const brokenStorage = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+  };
+  assert.deepEqual(loadSessionPreferences(brokenStorage), {
+    quietMode: DEFAULT_QUIET_MODE,
+    status: DEFAULT_PRESENCE_STATUS,
+    statusText: DEFAULT_STATUS_TEXT,
+    statusEmoji: DEFAULT_STATUS_EMOJI,
+    touchMode: DEFAULT_TOUCH_MODE,
+  });
+  assert.doesNotThrow(() =>
+    saveSessionPreferences(brokenStorage, {
+      quietMode: true,
+      status: 'busy',
+      statusText: 'Focus',
+      statusEmoji: '🎯',
+      touchMode: 'pad',
+    }),
+  );
+});
+
+test('hud-session.js hydrates saved preferences on fresh welcome without restoring stale afk or overwriting on disconnect/server updates', () => {
+  assert.match(
+    hudSessionSrc,
+    /const initialSessionPreferences = loadSessionPreferences\(getLocalStorage\(\)\);\s*let quietMode = initialSessionPreferences\.quietMode;/,
+    'Expected quietMode to hydrate from loadSessionPreferences',
+  );
+  assert.match(
+    hudSessionSrc,
+    /touchMode:\s*initialSessionPreferences\.touchMode/,
+    'Expected navInput.touchMode to hydrate from loadSessionPreferences',
+  );
+
+  // setQuietMode defaults persist to syncServer so server-forced updates do not overwrite saved preferences.
+  const setQuietSrc = extractBlock(
+    hudSessionSrc,
+    'function setQuietMode(next, { syncServer = true, notify = true, persist = syncServer } = {})',
+  );
+  assert.match(
+    setQuietSrc,
+    /if \(persist\)\s*\{\s*saveSessionPreferences\(getLocalStorage\(\),\s*\{\s*quietMode:\s*enabled\s*\}\);\s*\}/,
+  );
+  const applyQuietSrc = extractBlock(hudSessionSrc, 'function applyQuietState(id, enabled)');
+  assert.match(
+    applyQuietSrc,
+    /setQuietMode\(nextQuiet,\s*\{\s*syncServer:\s*false,\s*notify:\s*false\s*\}\);/,
+  );
+
+  // sendPresenceStatus persists status/statusText/statusEmoji (never afk), and AFK transitions pass persist: false.
+  const sendPresenceStart = hudSessionSrc.indexOf('function sendPresenceStatus(');
+  assert.notEqual(sendPresenceStart, -1);
+  const sendPresenceSrc = extractBlock(
+    hudSessionSrc,
+    hudSessionSrc.slice(sendPresenceStart, hudSessionSrc.indexOf(') {', sendPresenceStart) + 1),
+  );
+  assert.match(
+    sendPresenceSrc,
+    /if \(persist\)\s*\{\s*saveSessionPreferences\(getLocalStorage\(\),\s*\{\s*status,\s*statusText:\s*nextStatusText,\s*statusEmoji:\s*nextStatusEmoji,?\s*\}\);\s*\}/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /onAfkChange\(nextAfk\)\s*\{[\s\S]*?sendPresenceStatus\(self\.status,\s*nextAfk,\s*\{\s*persist:\s*false\s*\}\);/,
+  );
+
+  // setTouchMode persists only when persist is true; disconnect resets pass persist: false.
+  const setTouchSrc = extractBlock(
+    hudSessionSrc,
+    'function setTouchMode(mode, { persist = true } = {})',
+  );
+  assert.match(
+    setTouchSrc,
+    /if \(persist\)\s*\{\s*saveSessionPreferences\(getLocalStorage\(\),\s*\{\s*touchMode:\s*next\s*\}\);\s*\}/,
+  );
+  const resetSrc = extractBlock(
+    hudSessionSrc,
+    'function resetSessionState({ preserveCameraMode = false } = {})',
+  );
+  assert.match(resetSrc, /setTouchMode\('joystick',\s*\{\s*persist:\s*false\s*\}\);/);
+  const returnToLandingSrc = extractBlock(
+    hudSessionSrc,
+    'function returnToLanding(statusKey, { errorCode = null } = {})',
+  );
+  assert.match(returnToLandingSrc, /setTouchMode\('joystick',\s*\{\s*persist:\s*false\s*\}\);/);
+
+  // arrive() hydrates saved preferences on fresh arrival with afk: false and syncs quiet_mode & status packets.
+  const arriveSrc = extractBlock(hudSessionSrc, 'function arrive(packet, options = false)');
+  assert.match(arriveSrc, /const isFreshArrival = !isReconnect && !isRoomSwitch;/);
+  assert.match(
+    arriveSrc,
+    /const savedSessionPrefs = isFreshArrival \? loadSessionPreferences\(getLocalStorage\(\)\) : null;/,
+  );
+  assert.match(
+    arriveSrc,
+    /if \(isFreshArrival && savedSessionPrefs\)\s*\{[\s\S]*?self\.afk = false;[\s\S]*?\}/,
+  );
+  assert.match(
+    arriveSrc,
+    /if \(isFreshArrival && savedSessionPrefs && socket\?\.readyState === WebSocket\.OPEN\)\s*\{[\s\S]*?type:\s*'quiet_mode',\s*enabled:\s*true[\s\S]*?type:\s*'status',[\s\S]*?afk:\s*false/,
+  );
+});

@@ -1843,6 +1843,10 @@ async function openDistrict() {
     if (!world) {
       world = createWorld(canvas, names, graphicsSettings);
       world.setLookConfig({ sensitivity: lookSensitivity, invertY });
+      world.setCameraPreferences?.({
+        cameraMode: savedCameraSettings.cameraMode,
+        zoomDistance: savedCameraSettings.zoomDistance,
+      });
       world.setContextHandlers({
         onContextLost: pauseRenderLoop,
         onContextRestored: resumeRenderLoop,
