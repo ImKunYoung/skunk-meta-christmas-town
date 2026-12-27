@@ -27,7 +27,7 @@ import {
   MEETING_POLL_ANNOUNCE_KEY,
   MEETING_TIMER_ANNOUNCE_KEY,
 } from '../src/hud-meeting-runtime.js';
-import { dispatchMeetingActionPacket } from '../src/hud-session.js';
+import { dispatchMeetingActionPacket, shouldIgnoreWorldWheelTarget } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 
 async function startServer(testCtx, options = {}) {
@@ -2096,4 +2096,137 @@ test('createPrivateMeetingRuntime links poll validation errors via setFieldError
   assert.equal(questionInput.getAttribute('aria-invalid'), null);
   assert.equal(optionInputs[1].input.getAttribute('aria-invalid'), null);
   assert.equal(optionInputs[1].input.getAttribute('aria-describedby'), null);
+});
+
+test('shouldIgnoreWorldWheelTarget guards visible #meeting-timer-body and #meeting-poll-body drawers and ignores hidden or null ones', () => {
+  const timerChild = { id: 'timer-preset' };
+  const pollChild = { id: 'poll-option' };
+  const outsideNode = { id: 'canvas' };
+
+  const meetingTimerBody = {
+    hidden: false,
+    contains: (node) => node === meetingTimerBody || node === timerChild,
+  };
+  const meetingPollBody = {
+    hidden: false,
+    contains: (node) => node === meetingPollBody || node === pollChild,
+  };
+  const hudStack = {
+    scrollHeight: 160,
+    clientHeight: 160,
+    contains: (node) =>
+      node === hudStack ||
+      node === meetingTimerBody ||
+      node === timerChild ||
+      node === meetingPollBody ||
+      node === pollChild,
+  };
+
+  // Visible drawers isolate wheel scrolling even when #hud-stack is not overflowing.
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(timerChild, { meetingTimerBody, meetingPollBody, hudStack }),
+    true,
+    'Wheel inside visible #meeting-timer-body must not trigger world zoom',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(pollChild, { meetingTimerBody, meetingPollBody, hudStack }),
+    true,
+    'Wheel inside visible #meeting-poll-body must not trigger world zoom',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(outsideNode, { meetingTimerBody, meetingPollBody, hudStack }),
+    false,
+  );
+
+  // Hidden drawers fall through to normal world wheel handling.
+  meetingTimerBody.hidden = true;
+  meetingPollBody.hidden = true;
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(timerChild, { meetingTimerBody, meetingPollBody, hudStack }),
+    false,
+    'Wheel inside hidden #meeting-timer-body must fall through',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(pollChild, { meetingTimerBody, meetingPollBody, hudStack }),
+    false,
+    'Wheel inside hidden #meeting-poll-body must fall through',
+  );
+
+  // Null drawers before runtime mount fall through safely.
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(timerChild, {
+      meetingTimerBody: null,
+      meetingPollBody: null,
+      hudStack,
+    }),
+    false,
+  );
+
+  // createPrivateMeetingRuntime exposes getTimerBodyEl() and getPollBodyEl().
+  const { byId, getElementById } = createRuntimeTestDom();
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    t,
+    localizeSpot,
+  });
+  assert.equal(runtime.getTimerBodyEl(), byId.get('meeting-timer-body'));
+  assert.equal(runtime.getPollBodyEl(), byId.get('meeting-poll-body'));
+});
+
+test('src/hud-meeting-reader.css upgrades all timer and poll controls to 44px touch targets on coarse pointers', () => {
+  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  const coarseBlockMatch = css.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(
+    coarseBlockMatch,
+    'Expected @media (pointer: coarse) block in src/hud-meeting-reader.css',
+  );
+  const coarseCss = coarseBlockMatch[1];
+
+  const touchMinRule = coarseCss.match(
+    /([^{}]+)\{\s*min-width:\s*var\(--touch-min\);\s*min-height:\s*var\(--touch-min\);\s*\}/,
+  );
+  assert.ok(touchMinRule, 'Expected var(--touch-min) rule inside @media (pointer: coarse)');
+  const touchMinSelectors = touchMinRule[1]
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const selector of [
+    '.meeting-section-toggle',
+    '.meeting-timer-preset-btn',
+    '.meeting-timer-input',
+    '.meeting-tool-btn',
+    '.meeting-poll-option-btn',
+    '.meeting-poll-input',
+    '.meeting-poll-remove-btn',
+  ]) {
+    assert.ok(
+      touchMinSelectors.includes(selector),
+      `Expected ${selector} in @media (pointer: coarse) var(--touch-min) rule`,
+    );
+  }
+
+  const touchGapRule = coarseCss.match(/([^{}]+)\{\s*gap:\s*var\(--touch-gap\);\s*\}/);
+  assert.ok(touchGapRule, 'Expected var(--touch-gap) rule inside @media (pointer: coarse)');
+  const touchGapSelectors = touchGapRule[1]
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const selector of [
+    '.meeting-tools-bar',
+    '.meeting-timer-presets',
+    '.meeting-timer-actions',
+    '.meeting-poll-manage',
+    '.meeting-poll-form-actions',
+    '.meeting-poll-options',
+    '.meeting-poll-option-inputs',
+    '.meeting-poll-option-row',
+  ]) {
+    assert.ok(
+      touchGapSelectors.includes(selector),
+      `Expected ${selector} in @media (pointer: coarse) var(--touch-gap) rule`,
+    );
+  }
 });

@@ -1417,7 +1417,7 @@ test('hud-session.js wires hudStackScrollObserver cached scrollability and pageh
   );
   assert.match(
     hudSession,
-    /shouldIgnoreWorldWheelTarget\(event\.target,\s*\{\s*meetingSlideBody:\s*meetingRuntime\?\.getSlideBodyEl\?\.\(\)\s*\?\?\s*null,\s*hudStack,\s*isHudStackScrollable:\s*hudStackScrollObserver\.isScrollable,\s*\}\)/,
+    /shouldIgnoreWorldWheelTarget\(event\.target,\s*\{\s*meetingSlideBody:\s*meetingRuntime\?\.getSlideBodyEl\?\.\(\)\s*\?\?\s*null,\s*meetingTimerBody:\s*meetingRuntime\?\.getTimerBodyEl\?\.\(\)\s*\?\?\s*null,\s*meetingPollBody:\s*meetingRuntime\?\.getPollBodyEl\?\.\(\)\s*\?\?\s*null,\s*hudStack,\s*isHudStackScrollable:\s*hudStackScrollObserver\.isScrollable,\s*\}\)/,
   );
   assert.match(hudSession, /dispose\(\)\s*\{[^}]*cleanupHudStackScrollObserver\(\);[^}]*\}/);
   assert.doesNotMatch(
