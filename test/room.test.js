@@ -2190,7 +2190,7 @@ test('invite deep links spawn guests beside live hosts, at nearest transit platf
   );
 });
 
-test('all 27 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
+test('all 29 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
   const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 40, maxPlayersPerIp: 40 });
   const centerBlockedIds = new Set([
     'cafe-plaza-terrace',
@@ -2200,7 +2200,7 @@ test('all 27 district spots including center-blocked spots spawn guests safely o
     'guitar-bazaar',
     'cafe-cantina-musica',
   ]);
-  assert.equal(spots.length, 27);
+  assert.equal(spots.length, 29);
 
   for (const spot of spots) {
     const client = await connect(origin, 'SpotGuest', undefined, undefined, { spotId: spot.id });
@@ -4946,7 +4946,7 @@ test('spotlight stage podium delivers volume 255 voice room-wide, reverts to pro
   await speaker.take('move');
   await listenerFar.take('move');
 
-  // Speaker teleports directly onto fiesta-concert spotlight podium (x: 118, north: 390, floor: 11.7).
+  // Speaker teleports directly onto fiesta-concert spotlight podium (x: 118, north: 400.5, floor: 12.8).
   speaker.send({ type: 'teleport', targetType: 'spot', spotId: 'fiesta-concert' });
   const stageArrival = await speaker.take('teleport');
   assert.equal(stageArrival.spotId, 'fiesta-concert');
@@ -5003,7 +5003,7 @@ test('spotlight stage podium delivers volume 255 voice room-wide, reverts to pro
     curX = mv.x;
     curN = mv.north;
   }
-  const distFromStageCenter = Math.hypot(curX - 118, curN - 390);
+  const distFromStageCenter = Math.hypot(curX - stageArrival.x, curN - stageArrival.north);
   assert.ok(
     distFromStageCenter > 2.5 && distFromStageCenter < 8.5,
     `expected speaker off 2.5 m podium inside 8.5 m plaza, got ${distFromStageCenter}`,

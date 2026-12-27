@@ -114,6 +114,12 @@ def arrival(mesh, collection, inst_col, materials, archetypes):
         mesh.box(x, cy + d / 2 - 0.72, 0.98, 2.28, 0.68, 0.08, 'gold')
         mesh.box(x + 0.55, cy + d / 2 - 0.72, 1.24, 0.24, 0.24, 0.32, 'aqua')
         mesh.drum(x, cy, story - 0.56, 0.24, 0.24, 0.28, 'amber', 6, 1.1)
+        if side < 0:
+            mesh.layout.add_spot(
+                'arrival-checkpoint', 'Arrival Checkpoint',
+                '입국 검문소 세관 카운터 · Customs Hall & Stamp Desk',
+                x, cy - 0.2, 0.0, 2.6, 'rest', 'Stamp Your Land of the Dead Pass', False, 'lanterns',
+            )
 
         # Upper checkpoint tower tiers (3.05m to 10.6m)
         mesh.box(x, cy, 5.15, 3.93, 3.50, 4.20, 'verdigris')
@@ -499,6 +505,11 @@ def district(mesh, collection, inst_col, materials, archetypes):
         portrait(mesh, px + bx, py + pd / 2 - 0.42, pz + 1.45, 0.72, 0.92, 'indigo')
     place_bench(inst_col, mesh.layout, archetypes, 'palacio-in-w', 'Palacio Gallery Bench West', px - 3.8, py + 0.8, pz, 0.0)
     place_bench(inst_col, mesh.layout, archetypes, 'palacio-in-e', 'Palacio Gallery Bench East', px + 3.8, py + 0.8, pz, 0.0)
+    mesh.layout.add_spot(
+        'palacio-recuerdos', 'Palacio de los Recuerdos',
+        '추억의 궁전 조상 제단 · Ancestor Altar & Portrait Gallery',
+        px, py + 0.25, pz, 4.2, 'shrine', 'Light a Remembrance Candle at the Altar', False, 'shrine_lanterns',
+    )
 
     # Upper cornice, sign, twin bell towers, and giant calavera crown
     mesh.box(px, py, pz + 5.33, 13.3, 6.83, 0.41, 'neon-gold')
@@ -1219,7 +1230,14 @@ def marigold_tunnel(mesh, cx=56.0, cy=120.0, z=5.4):
 
 def fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=118.0, cy=388.0, z=11.7):
     """Grand North-East Fiesta Musical Stage & Dancing Plaza!"""
-    deck(mesh, 'Plaza de la Música', cx - 22.0, cx + 22.0, cy - 20.0, cy + 20.0, z, pave=True)
+    slab(mesh, cx - 22.0, cx + 22.0, cy - 20.0, cy + 20.0, z, pave=True)
+    for x0, x1, y0, y1 in (
+        (cx - 22.0, cx + 22.0, cy - 20.0, cy + 8.7),
+        (cx - 22.0, cx + 22.0, cy + 10.9, cy + 20.0),
+        (cx - 22.0, cx - 10.8, cy + 8.7, cy + 10.9),
+        (cx + 10.8, cx + 22.0, cy + 8.7, cy + 10.9),
+    ):
+        mesh.layout.walks.append(('Plaza de la Música', x0, x1, y0, y1, z))
     deck_rails(
         mesh, cx - 22.0, cx + 22.0, cy - 20.0, cy + 20.0, z,
         openings={
@@ -1228,13 +1246,22 @@ def fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=1
         },
         lamp_color='fuchsia', sparse=True,
     )
-    # Raised illuminated concert stage
+    # Raised illuminated concert stage (walkable deck at z + 1.1 with symmetric side stairs)
+    stage_z = z + 1.1
     mesh.box(cx, cy + 12.5, z + 0.55, 16.0, 8.0, 1.1, 'wine')
     mesh.box(cx, cy + 8.5, z + 1.12, 16.2, 0.25, 0.14, 'neon-gold')
-    arch(mesh, frame(cx, cy + 13.0, 0), 0, z + 1.1, 7.6, 6.8, 0.85, 3.8, 'indigo', segs=14)
-    arch(mesh, frame(cx, cy + 11.1, 0), 0, z + 1.1, 7.6, 6.8, 0.16, 0.22, 'fuchsia', segs=14)
-    arch(mesh, frame(cx, cy + 11.1, 0), 0, z + 1.1, 6.9, 6.1, 0.14, 0.20, 'aqua', segs=14)
-    mesh.layout.block(cx, cy + 12.5, z, 16.0, 8.0, 4.5)
+    arch(mesh, frame(cx, cy + 13.0, 0), 0, stage_z, 7.6, 6.8, 0.85, 3.8, 'indigo', segs=14)
+    arch(mesh, frame(cx, cy + 11.1, 0), 0, stage_z, 7.6, 6.8, 0.16, 0.22, 'fuchsia', segs=14)
+    arch(mesh, frame(cx, cy + 11.1, 0), 0, stage_z, 6.9, 6.1, 0.14, 0.20, 'aqua', segs=14)
+    mesh.layout.walks.append(('Plaza de la Música', cx - 8.0, cx + 8.0, cy + 8.5, cy + 16.5, stage_z))
+    # Collision bounds along stage base perimeter (below stage_z) and rear stage arch pillars/backdrop
+    mesh.layout.block(cx, cy + 12.5, z, 16.0, 8.0, 1.05)
+    for side in (-1, 1):
+        mesh.layout.block(cx + side * 8.025, cy + 13.0, stage_z, 0.85, 3.8, 4.5)
+    mesh.layout.block(cx, cy + 16.35, stage_z, 16.0, 0.30, 1.2)
+    # Symmetric side stairways connecting Plaza de la Música (z) to stage top (stage_z)
+    stairway(mesh, 'Plaza de la Música', cx - 10.8, cx - 8.0, cy + 8.7, cy + 10.9, z, stage_z, 'x')
+    stairway(mesh, 'Plaza de la Música', cx + 8.0, cx + 10.8, cy + 8.7, cy + 10.9, stage_z, z, 'x')
     sign(collection, materials, 'FIESTA DE LA MUSICA', cx, cy + 10.9, z + 8.4, 0.65, 'neon-gold')
     bunting(mesh, cx - 18, cy + 2, cx + 18, cy + 2, z + 6.5, 1.3)
     bunting(mesh, cx - 18, cy - 8, cx + 18, cy - 8, z + 6.5, 1.3)
@@ -1257,5 +1284,5 @@ def fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=1
     mesh.layout.add_spot(
         'fiesta-concert', 'Plaza de la Música',
         '피에스타 야외 음악당 · Live Mariachi Stage',
-        cx, cy + 2.0, z, 8.5, 'concert', 'Encore Mariachi Finale & Fireworks', False, 'concert_finale',
+        cx, cy + 12.5, stage_z, 8.5, 'concert', 'Encore Mariachi Finale & Fireworks', False, 'concert_finale',
     )

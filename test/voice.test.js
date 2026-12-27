@@ -2159,6 +2159,15 @@ test('shared/voice.js spotlight podium zones broadcast room-wide inside 2.5 m po
   const meetingZones = getPrivateVoiceZones(spots);
   const consejo = meetingZones.find((z) => z.id === 'meeting-consejo');
   assert.ok(fiesta && summit && consejo);
+  assert.equal(fiesta.x, 118);
+  assert.equal(fiesta.north, 400.5);
+  assert.equal(fiesta.floor, 12.8);
+
+  // Standing on the wider plaza deck off-stage stays in proximity mode (null).
+  assert.equal(
+    resolveSpotlightVoiceZone({ x: 118, north: 390, floor: 11.7 }, spotlightZones),
+    null,
+  );
 
   // Inside podium radius and floor tolerance -> resolves spotlight zone.
   const onFiestaPodium = { x: fiesta.x + 2.4, north: fiesta.north, floor: fiesta.floor };

@@ -530,7 +530,7 @@ test('optimizeInstancingAsync yields across multiple slices, reports progress, a
   );
   assert.equal(drawCallObjects, batchedMeshes.length);
   assert.equal(totalNodes, batchedMeshes.length + 1);
-  assert.equal(totalInstances, 17_118);
+  assert.equal(totalInstances, 17_119);
   assert.ok(
     totalPooledVertices > 0 && totalPooledVertices <= 1_300_000,
     `expected bounded pooled vertex count <= 1,300,000, got ${totalPooledVertices}`,
@@ -600,8 +600,8 @@ test('optimizeInstancingAsync transforms each Box3 once on ciudad.glb with bound
 
   assert.equal(
     applyMatrix4Calls,
-    17_118,
-    `expected 17,118 Box3.applyMatrix4 calls, got ${applyMatrix4Calls}`,
+    17_119,
+    `expected 17,119 Box3.applyMatrix4 calls, got ${applyMatrix4Calls}`,
   );
   assert.ok(
     batches.length <= 331,
