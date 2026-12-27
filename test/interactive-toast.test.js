@@ -127,6 +127,18 @@ function createMockElement(tagName, { id = '', className = '' } = {}) {
       };
       return walk(el);
     },
+    querySelectorAll(selector) {
+      const targetClass = selector.startsWith('.') ? selector.slice(1) : null;
+      const results = [];
+      const walk = (node) => {
+        for (const child of node.children ?? []) {
+          if (targetClass && child.classList?.contains(targetClass)) results.push(child);
+          walk(child);
+        }
+      };
+      walk(el);
+      return results;
+    },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
@@ -840,4 +852,130 @@ test('refreshInteractiveLocale updates dismiss button and queue badge labels acr
     t('toast.queueBadgeAria', { count: 1 }),
   );
   setLocale('en');
+});
+
+test('formatToastAnnouncement joins multiple actionLabels cleanly before dismiss in EN and KO', () => {
+  setLocale('en');
+  assert.equal(
+    formatToastAnnouncement({
+      title: 'Sol rang you',
+      detail: 'From Lantern Street',
+      actionLabels: ['Jump to Sol', 'Locate Sol'],
+      dismissLabel: t('toast.dismiss'),
+      t,
+    }),
+    'Sol rang you — From Lantern Street. Jump to Sol, Locate Sol or Dismiss.',
+  );
+  assert.equal(
+    formatToastAnnouncement({
+      title: 'Sol rang you',
+      detail: 'From Lantern Street',
+      actionLabels: ['Locate Sol'],
+      dismissLabel: t('toast.dismiss'),
+      t,
+    }),
+    'Sol rang you — From Lantern Street. Locate Sol or Dismiss.',
+  );
+
+  setLocale('ko');
+  assert.equal(
+    formatToastAnnouncement({
+      title: 'Sol님이 호출했습니다',
+      detail: '등불 거리에서 호출',
+      actionLabels: ['이동, Sol', 'Sol 위치 찾기'],
+      dismissLabel: t('toast.dismiss'),
+      t,
+    }),
+    'Sol님이 호출했습니다 — 등불 거리에서 호출. 이동, Sol, Sol 위치 찾기 또는 닫기.',
+  );
+  setLocale('en');
+});
+
+test('createHudToastController renders multiple action buttons with primary/secondary styling, announces all actions, and preserves focus on in-place updates', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+  const invoked = [];
+
+  fx.controller.showToast('Sol rang you', 'From Lantern Street', {
+    iconId: 'icon-bell',
+    actions: [
+      {
+        label: 'Jump to',
+        ariaLabel: 'Jump to Sol',
+        onAction: () => invoked.push('jump'),
+      },
+      {
+        label: 'Locate',
+        ariaLabel: 'Locate Sol',
+        onAction: () => invoked.push('locate'),
+        secondary: true,
+      },
+    ],
+    key: 'ring:sol',
+    scope: 'room',
+  });
+
+  const actionBtns = fx.interactiveToast.querySelectorAll('.event-toast-action');
+  assert.equal(actionBtns.length, 2);
+  assert.equal(actionBtns[0].textContent, 'Jump to');
+  assert.equal(actionBtns[0].getAttribute('aria-label'), 'Jump to Sol');
+  assert.equal(actionBtns[0].classList.contains('event-toast-action-secondary'), false);
+  assert.equal(actionBtns[1].textContent, 'Locate');
+  assert.equal(actionBtns[1].getAttribute('aria-label'), 'Locate Sol');
+  assert.equal(actionBtns[1].classList.contains('event-toast-action-secondary'), true);
+  assert.equal(
+    fx.announcements.at(-1),
+    'Sol rang you — From Lantern Street. Jump to Sol, Locate Sol or Dismiss.',
+  );
+
+  // Focus secondary button, update active toast in place -> keeps focus on secondary button
+  actionBtns[1].focus();
+  fx.controller.showToast('Sol rang you', 'From Harbor', {
+    iconId: 'icon-bell',
+    actions: [
+      {
+        label: 'Jump to',
+        ariaLabel: 'Jump to Sol',
+        onAction: () => invoked.push('jump-2'),
+      },
+      {
+        label: 'Locate',
+        ariaLabel: 'Locate Sol',
+        onAction: () => invoked.push('locate-2'),
+        secondary: true,
+      },
+    ],
+    key: 'ring:sol',
+    scope: 'room',
+  });
+  const updatedBtns = fx.interactiveToast.querySelectorAll('.event-toast-action');
+  assert.equal(fx.doc.activeElement, updatedBtns[1]);
+
+  // Clicking secondary button dismisses toast and runs its callback
+  updatedBtns[1].dispatch('click');
+  assert.deepEqual(invoked, ['locate-2']);
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.doc.activeElement, fx.worldCanvas);
+
+  // Re-show and click primary button -> dismisses toast and runs primary callback
+  fx.controller.showToast('Sol rang you', 'From Plaza', {
+    actions: [
+      {
+        label: 'Jump to',
+        ariaLabel: 'Jump to Sol',
+        onAction: () => invoked.push('jump-3'),
+      },
+      {
+        label: 'Locate',
+        ariaLabel: 'Locate Sol',
+        onAction: () => invoked.push('locate-3'),
+        secondary: true,
+      },
+    ],
+    key: 'ring:sol',
+    scope: 'room',
+  });
+  fx.interactiveToast.querySelectorAll('.event-toast-action')[0].dispatch('click');
+  assert.deepEqual(invoked, ['locate-2', 'jump-3']);
+  assert.equal(fx.interactiveToast.hidden, true);
 });

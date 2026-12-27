@@ -11,6 +11,35 @@ function normalizeKey(key, dedupeKey) {
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
 }
 
+function normalizeActions({
+  actions = null,
+  actionLabel = null,
+  actionAriaLabel = null,
+  onAction = null,
+}) {
+  if (Array.isArray(actions) && actions.length > 0) {
+    return actions
+      .filter((item) => item?.label && typeof item.onAction === 'function')
+      .map((item) => ({
+        label: item.label,
+        ariaLabel: item.ariaLabel ?? null,
+        onAction: item.onAction,
+        secondary: Boolean(item.secondary),
+      }));
+  }
+  if (actionLabel && typeof onAction === 'function') {
+    return [
+      {
+        label: actionLabel,
+        ariaLabel: actionAriaLabel ?? null,
+        onAction,
+        secondary: false,
+      },
+    ];
+  }
+  return [];
+}
+
 export function createHudToastController({
   statusToast,
   interactiveToast,
@@ -135,12 +164,17 @@ export function createHudToastController({
 
   function announceEntry(entry, { interactive }) {
     if (entry.announce === false) return;
+    const actionLabels =
+      interactive && Array.isArray(entry.actions)
+        ? entry.actions.map((item) => item.ariaLabel || item.label).filter(Boolean)
+        : null;
     announcer?.announcePolite?.(
       formatToastAnnouncement({
         title: entry.title,
         detail: entry.detail,
         actionLabel: interactive ? entry.actionLabel : null,
         actionAriaLabel: interactive ? entry.actionAriaLabel : null,
+        actionLabels,
         dismissLabel: interactive ? t('toast.dismiss') : null,
         t,
       }),
@@ -150,8 +184,15 @@ export function createHudToastController({
   function renderActiveInteractive({ preserveFocus = false } = {}) {
     if (!interactiveToast || !activeInteractive) return;
     const entry = activeInteractive;
-    const wasActionFocused =
-      preserveFocus && doc.activeElement?.classList?.contains?.('event-toast-action');
+    let focusedActionIndex = -1;
+    if (preserveFocus && doc.activeElement?.classList?.contains?.('event-toast-action')) {
+      const existingActionBtns =
+        typeof interactiveToast.querySelectorAll === 'function'
+          ? [...interactiveToast.querySelectorAll('.event-toast-action')]
+          : [];
+      focusedActionIndex = existingActionBtns.indexOf(doc.activeElement);
+      if (focusedActionIndex < 0) focusedActionIndex = 0;
+    }
     const wasDismissFocused =
       preserveFocus && doc.activeElement?.classList?.contains?.('event-toast-dismiss');
 
@@ -175,18 +216,24 @@ export function createHudToastController({
     const actions = doc.createElement('div');
     actions.className = 'event-toast-actions';
 
-    const actionBtn = doc.createElement('button');
-    actionBtn.type = 'button';
-    actionBtn.className = 'event-toast-action';
-    actionBtn.textContent = entry.actionLabel;
-    if (entry.actionAriaLabel) {
-      actionBtn.setAttribute('aria-label', entry.actionAriaLabel);
+    const renderedActionBtns = [];
+    for (const action of entry.actions) {
+      const actionBtn = doc.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.className = action.secondary
+        ? 'event-toast-action event-toast-action-secondary'
+        : 'event-toast-action';
+      actionBtn.textContent = action.label;
+      if (action.ariaLabel) {
+        actionBtn.setAttribute('aria-label', action.ariaLabel);
+      }
+      actionBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        dismissInteractive({ returnToWorld: true });
+        action.onAction();
+      });
+      renderedActionBtns.push(actionBtn);
     }
-    actionBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      dismissInteractive({ returnToWorld: true });
-      entry.onAction();
-    });
 
     const dismissBtn = doc.createElement('button');
     dismissBtn.type = 'button';
@@ -198,13 +245,15 @@ export function createHudToastController({
       dismissInteractive();
     });
 
-    actions.append(actionBtn, dismissBtn);
+    actions.append(...renderedActionBtns, dismissBtn);
     interactiveToast.append(copy, actions);
     interactiveToast.hidden = false;
     updateQueueBadge();
 
-    if (wasActionFocused) {
-      actionBtn.focus?.({ preventScroll: true });
+    if (focusedActionIndex >= 0 && renderedActionBtns.length > 0) {
+      const targetBtn =
+        renderedActionBtns[Math.min(focusedActionIndex, renderedActionBtns.length - 1)];
+      targetBtn.focus?.({ preventScroll: true });
     } else if (wasDismissFocused) {
       dismissBtn.focus?.({ preventScroll: true });
     }
@@ -303,6 +352,7 @@ export function createHudToastController({
       actionLabel = null,
       actionAriaLabel = null,
       onAction = null,
+      actions = null,
       durationMs = 4800,
       announce = true,
       scope = 'room',
@@ -310,7 +360,8 @@ export function createHudToastController({
       dedupeKey = null,
     } = {},
   ) {
-    const hasAction = Boolean(actionLabel && typeof onAction === 'function');
+    const normalizedActions = normalizeActions({ actions, actionLabel, actionAriaLabel, onAction });
+    const hasAction = normalizedActions.length > 0;
     const normalizedScope = normalizeScope(scope);
     const normalizedKey = normalizeKey(key, dedupeKey);
 
@@ -320,9 +371,10 @@ export function createHudToastController({
         titleText: String(title ?? ''),
         detail,
         iconId,
-        actionLabel,
-        actionAriaLabel,
-        onAction,
+        actionLabel: normalizedActions[0].label,
+        actionAriaLabel: normalizedActions[0].ariaLabel,
+        onAction: normalizedActions[0].onAction,
+        actions: normalizedActions,
         announce,
         scope: normalizedScope,
         key: normalizedKey,
