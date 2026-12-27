@@ -205,6 +205,22 @@ export const MESSAGES_KO_HUD = {
     '오프라인 상태 — 메시지가 대기열에 저장되었습니다 ({count}/{max}). 재연결 시 전송됩니다.',
   'chat.offlineQueueFull':
     '오프라인 대기열이 가득 찼습니다 ({max}개). 재연결된 뒤에 다시 보내 주세요.',
+  'chat.outboxAria': '오프라인 대기열',
+  'chat.outboxQueuedCount': '대기 중 ({count}/{max})',
+  'chat.outboxPreviewDm': '귓속말 → {name}: {text}',
+  'chat.outboxClear': '지우기',
+  'chat.outboxClearAria': '대기 중인 오프라인 메시지 지우기',
+  'chat.outboxCleared': '대기 중인 오프라인 메시지를 지웠습니다.',
+  'chat.outboxRoomChanged': '{room} 방으로 변경됨 (대기 {count}개)',
+  'chat.outboxRoomChangedAnnounce':
+    '{room} 방으로 재연결되었습니다. 대기 중인 메시지 {count}개가 일시 중지되었습니다. 그래도 보내기 또는 지우기를 선택하세요.',
+  'chat.outboxSendAnyway': '그래도 보내기',
+  'chat.outboxSendAnywayAria': '{room}에 그래도 보내기',
+  'chat.outboxDmPrunedSingular': '{name}님에게 보낼 수 없어 대기 중인 귓속말 1개를 삭제했습니다.',
+  'chat.outboxDmPrunedPlural':
+    '받는 사람에게 보낼 수 없어 대기 중인 귓속말 {count}개를 삭제했습니다.',
+  'chat.outboxRetryQueued':
+    '전송이 일시 중지되었습니다 — 메시지가 대기열에 남아 있습니다 ({count}/{max}).',
   'chat.scopeAria': '채팅 대상',
   'chat.scopeLabel': '보낼 곳',
   'chat.scopeRoom': '전체',

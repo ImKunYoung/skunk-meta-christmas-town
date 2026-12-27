@@ -124,6 +124,11 @@ import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
 import {
+  createOfflineChatOutboxController,
+  MAX_OFFLINE_CHAT_OUTBOX,
+  OFFLINE_CHAT_FLUSH_INTERVAL_MS,
+} from './offline-chat-outbox.js';
+import {
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
   syncPresenceBadge,
@@ -985,6 +990,7 @@ export function createHudSession(bridge) {
   const chatScopeStatusSr = get('chat-scope-status-sr');
   const chatScopeRoomBtn = get('chat-scope-room');
   const chatScopeNearbyBtn = get('chat-scope-nearby');
+  const chatOutboxBar = get('chat-outbox');
   const chatForm = get('chat-form');
   const chatInput = get('chat-input');
   const chatMentionPopover = get('chat-mention-popover');
@@ -2401,6 +2407,9 @@ export function createHudSession(bridge) {
     syncChatTabBadges();
     updateChatJumpLatest();
     renderChatTyping({ announce: false });
+    if (typeof offlineChatOutbox !== 'undefined') {
+      offlineChatOutbox.render();
+    }
   }
 
   const DEFAULT_ROOM_SETTINGS = {
@@ -2986,6 +2995,9 @@ export function createHudSession(bridge) {
         const targetName = peer?.name ?? chatTarget.name;
         clearChatTarget();
         showChatStatus(t('chat.recipientBlocked', { name: targetName }));
+      }
+      if (typeof offlineChatOutbox !== 'undefined') {
+        offlineChatOutbox.pruneInvalidDirectMessages({ others, blockedPeers, announce: true });
       }
     }
     if (peer) syncVisitorMute(id);
@@ -7906,45 +7918,38 @@ export function createHudSession(bridge) {
     if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
   }
 
-  const MAX_OFFLINE_CHAT_OUTBOX = 5;
-  const OFFLINE_CHAT_FLUSH_INTERVAL_MS = 450;
-  const offlineChatOutbox = [];
-  let offlineChatFlushTimer = null;
+  const offlineChatOutbox = createOfflineChatOutboxController({
+    outboxEl: chatOutboxBar,
+    chatInput,
+    getSocket: () => socket,
+    isSocketOpen: () => socket?.readyState === WebSocket.OPEN,
+    sendPayload: (payload) => {
+      socket.send(JSON.stringify(payload));
+    },
+    getOthers: () => others,
+    getBlockedPeers: () => blockedPeers,
+    getActiveRoomId: () => getActiveRoomId(),
+    formatRoomName,
+    getLastMessageTime: () => lastMessage,
+    setLastMessageTime: (ts) => {
+      lastMessage = ts;
+    },
+    t,
+    showChatStatus,
+    announcer,
+    onSent: () => {
+      completeOnboardingStep('communicate');
+    },
+    maxOutbox: MAX_OFFLINE_CHAT_OUTBOX,
+    flushIntervalMs: OFFLINE_CHAT_FLUSH_INTERVAL_MS,
+  });
 
   function stopOfflineChatFlush() {
-    if (offlineChatFlushTimer !== null) {
-      clearTimeout(offlineChatFlushTimer);
-      offlineChatFlushTimer = null;
-    }
+    offlineChatOutbox.stopFlush();
   }
 
   function clearOfflineChatOutbox() {
-    stopOfflineChatFlush();
-    offlineChatOutbox.length = 0;
-  }
-
-  function flushOfflineChatOutbox() {
-    stopOfflineChatFlush();
-    if (offlineChatOutbox.length === 0 || socket?.readyState !== WebSocket.OPEN) return;
-    const now = performance.now();
-    const waitMs = Math.max(0, OFFLINE_CHAT_FLUSH_INTERVAL_MS - (now - lastMessage));
-    if (waitMs > 0) {
-      offlineChatFlushTimer = setTimeout(() => {
-        offlineChatFlushTimer = null;
-        flushOfflineChatOutbox();
-      }, waitMs);
-      return;
-    }
-    const payload = offlineChatOutbox.shift();
-    lastMessage = now;
-    socket.send(JSON.stringify(payload));
-    completeOnboardingStep('communicate');
-    if (offlineChatOutbox.length > 0) {
-      offlineChatFlushTimer = setTimeout(() => {
-        offlineChatFlushTimer = null;
-        flushOfflineChatOutbox();
-      }, OFFLINE_CHAT_FLUSH_INTERVAL_MS);
-    }
+    offlineChatOutbox.clear();
   }
 
   function setChatEnabled(enabled) {
@@ -8444,7 +8449,12 @@ export function createHudSession(bridge) {
     }
     rttProbe.start({ reset: true });
     if (isReconnect) {
-      flushOfflineChatOutbox();
+      offlineChatOutbox.handleReconnect({
+        previousRoomId,
+        assignedRoomId,
+        others,
+        blockedPeers,
+      });
     }
   }
 
@@ -9188,13 +9198,22 @@ export function createHudSession(bridge) {
           handleMeetingPacket(packet);
           break;
         case 'chat_rate_limited':
+          if (typeof offlineChatOutbox !== 'undefined') {
+            offlineChatOutbox.handleServerChatError({ type: 'chat_rate_limited' });
+          }
           showChatStatus(t('chat.rateLimited'));
           break;
         case 'chat_error':
           if (packet.code === 'recipient_offline') {
+            if (typeof offlineChatOutbox !== 'undefined') {
+              offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+            }
             clearChatTarget();
             showChatStatus(t('chat.recipientOffline'));
           } else if (packet.code === 'recipient_unavailable') {
+            if (typeof offlineChatOutbox !== 'undefined') {
+              offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+            }
             showChatStatus(t('chat.recipientUnavailable'));
           } else if (packet.code === 'edit_window_expired') {
             showChatStatus(t('chat.editWindowExpired'));
@@ -9206,6 +9225,9 @@ export function createHudSession(bridge) {
               }
             }
           } else {
+            if (typeof offlineChatOutbox !== 'undefined') {
+              offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+            }
             showChatStatus(t('chat.errorGeneric'));
           }
           break;
@@ -9658,7 +9680,18 @@ export function createHudSession(bridge) {
       : { type: 'chat', text, scope: chatScope };
     if (socket?.readyState !== WebSocket.OPEN) {
       if (!self) return;
-      if (offlineChatOutbox.length >= MAX_OFFLINE_CHAT_OUTBOX) {
+      const targetLabel = chatTarget
+        ? chatTarget.name
+        : chatScope === 'nearby'
+          ? t('chat.nearbyBadge')
+          : t('chat.scopeRoom');
+      const queued = offlineChatOutbox.enqueue({
+        roomId: getActiveRoomId(),
+        to: chatTarget ? chatTarget.id : null,
+        targetLabel,
+        payload,
+      });
+      if (!queued.queued) {
         const fullNotice = t('chat.offlineQueueFull', { max: MAX_OFFLINE_CHAT_OUTBOX });
         showChatStatus(fullNotice);
         announcer.announcePolite(fullNotice, {
@@ -9667,13 +9700,12 @@ export function createHudSession(bridge) {
         });
         return;
       }
-      offlineChatOutbox.push(payload);
       closeMentionPopover();
       setEmojiPopoverOpen(false);
       stopLocalTyping({ send: false });
       chatInput.value = '';
       const queuedNotice = t('chat.offlineQueued', {
-        count: offlineChatOutbox.length,
+        count: queued.count,
         max: MAX_OFFLINE_CHAT_OUTBOX,
       });
       showChatStatus(queuedNotice);
@@ -9689,6 +9721,7 @@ export function createHudSession(bridge) {
       return;
     }
     lastMessage = now;
+    offlineChatOutbox.clearLastFlushed();
     markLocalActivity();
     clearChatStatus();
     closeMentionPopover();

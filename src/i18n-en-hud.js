@@ -205,6 +205,22 @@ export const MESSAGES_EN_HUD = {
   'chat.offlineQueued': 'Offline — message queued ({count}/{max}). Will send when reconnected.',
   'chat.offlineQueueFull':
     'Offline outbox is full ({max} messages). Wait to reconnect before sending more.',
+  'chat.outboxAria': 'Offline outbox',
+  'chat.outboxQueuedCount': 'Queued ({count}/{max})',
+  'chat.outboxPreviewDm': 'DM → {name}: {text}',
+  'chat.outboxClear': 'Clear',
+  'chat.outboxClearAria': 'Clear queued offline messages',
+  'chat.outboxCleared': 'Cleared queued offline messages.',
+  'chat.outboxRoomChanged': 'Room changed to {room} ({count} queued)',
+  'chat.outboxRoomChangedAnnounce':
+    'Reconnected to {room}. {count} queued messages paused. Send anyway or clear.',
+  'chat.outboxSendAnyway': 'Send anyway',
+  'chat.outboxSendAnywayAria': 'Send anyway to {room}',
+  'chat.outboxDmPrunedSingular':
+    'Removed 1 queued direct message because {name} is no longer available.',
+  'chat.outboxDmPrunedPlural':
+    'Removed {count} queued direct messages because recipients are no longer available.',
+  'chat.outboxRetryQueued': 'Delivery paused — message kept in outbox ({count}/{max}).',
   'chat.scopeAria': 'Chat audience',
   'chat.scopeLabel': 'Send to',
   'chat.scopeRoom': 'Room',
