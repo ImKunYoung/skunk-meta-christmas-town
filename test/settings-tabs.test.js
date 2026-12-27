@@ -11,7 +11,9 @@ const indexHtml =
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
   '\n' +
-  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-settings-popover.css', import.meta.url), 'utf8');
 
 function createMockClassList(initial = []) {
   const set = new Set(initial);
@@ -327,10 +329,12 @@ test('Settings CSS clamps desktop popover height above bottom HUD, pins sticky t
   assert.match(audioFadeRule[1], /bottom:\s*0\b/);
   assert.match(audioFadeRule[1], /pointer-events:\s*none/);
 
-  const mobileBlock = styleCss.match(/@media \(max-width: 520px\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(mobileBlock, 'Expected @media (max-width: 520px) block in src/style.css');
+  const mobileBlocks = [...styleCss.matchAll(/@media \(max-width: 520px\)\s*\{([\s\S]*?)\n\}/g)]
+    .map((m) => m[1])
+    .join('\n');
+  assert.ok(mobileBlocks.length > 0, 'Expected @media (max-width: 520px) block in HUD CSS');
   assert.match(
-    mobileBlock[1],
+    mobileBlocks,
     /\.audio-popover\s*\{[^}]*max-height:\s*calc\(100dvh - 124px\)/,
     'Mobile @media (max-width: 520px) .audio-popover must keep calc(100dvh - 124px) max-height',
   );

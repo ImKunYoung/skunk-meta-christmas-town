@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
+import { readAllHudStyles } from './helpers/hud-markup.js';
+
 const mainStyleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
@@ -12,13 +14,13 @@ const visitorCardJs = fs.readFileSync(new URL('../src/visitor-card.js', import.m
 
 const styleCss = [
   '../src/style.css',
-  '../src/hud-shell.css',
   '../src/hud-modal-chrome.css',
   '../src/district-map-modal.css',
   '../src/controls-help-modal.css',
   '../src/photo-mode.css',
 ]
   .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .concat(readAllHudStyles())
   .join('\n');
 
 function extractCoarseBlocks(css) {
