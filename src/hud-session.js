@@ -1861,6 +1861,8 @@ export function createHudSession(bridge) {
   const chatScopeBar = get('chat-scope');
   const chatScopePills = get('chat-scope-pills');
   const chatScopeStatus = get('chat-scope-status');
+  const chatScopeStatusText = get('chat-scope-status-text');
+  const chatScopeStatusSr = get('chat-scope-status-sr');
   const chatScopeRoomBtn = get('chat-scope-room');
   const chatScopeNearbyBtn = get('chat-scope-nearby');
   const chatForm = get('chat-form');
@@ -3324,6 +3326,8 @@ export function createHudSession(bridge) {
       chatScopeBar,
       chatScopePills,
       chatScopeStatus,
+      chatScopeStatusText,
+      chatScopeStatusSr,
       chatScopeRoomBtn,
       chatScopeNearbyBtn,
       chatTabNearbyLabel,

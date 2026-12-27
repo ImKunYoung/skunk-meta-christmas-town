@@ -115,11 +115,12 @@ test('HUD_SHELL_HTML excludes all 5 lazy HUD subtrees while deferred modules own
     );
   }
 
-  // Eager HUD_SHELL_HTML opening tag count dropped from 651 (HUD + Photo) to ~385 elements.
+  // Eager HUD_SHELL_HTML opening tag count dropped from 651 (HUD + Photo) to ~385 elements
+  // (currently ~401 after chat search, room topic, and #chat-scope-status sr-only spans).
   const eagerTagCount = (HUD_SHELL_HTML.match(/<[a-zA-Z][\w-]*/g) ?? []).length;
   assert.ok(
-    eagerTagCount <= 400,
-    `Expected eager HUD_SHELL_HTML to have <= 400 elements, got ${eagerTagCount}`,
+    eagerTagCount <= 405,
+    `Expected eager HUD_SHELL_HTML to have <= 405 elements, got ${eagerTagCount}`,
   );
 });
 

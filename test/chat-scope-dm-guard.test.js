@@ -50,6 +50,8 @@ test('syncChatScopeControls keeps Nearby tab label and compact status pill live 
   const chatScopeBar = createMockElement();
   const chatScopePills = createMockElement();
   const chatScopeStatus = createMockElement();
+  const chatScopeStatusText = createMockElement();
+  const chatScopeStatusSr = createMockElement();
   const chatScopeRoomBtn = createMockElement();
   const chatScopeNearbyBtn = createMockElement();
   const chatTabNearbyLabel = createMockElement();
@@ -64,6 +66,8 @@ test('syncChatScopeControls keeps Nearby tab label and compact status pill live 
       chatScopeBar,
       chatScopePills,
       chatScopeStatus,
+      chatScopeStatusText,
+      chatScopeStatusSr,
       chatScopeRoomBtn,
       chatScopeNearbyBtn,
       chatTabNearbyLabel,
@@ -84,17 +88,26 @@ test('syncChatScopeControls keeps Nearby tab label and compact status pill live 
   assert.equal(chatScopeBar.hidden, false);
   assert.equal(chatScopePills.hidden, false);
   assert.equal(chatScopeStatus.hidden, true);
+  assert.equal(chatScopeStatus.getAttribute('aria-label'), null);
   assert.equal(chatTabNearbyLabel.textContent, 'Nearby (2)');
   assert.equal(chatScopeNearbyBtn.textContent, 'Nearby (2)');
+  assert.equal(
+    chatScopeNearbyBtn.getAttribute('aria-label'),
+    'Nearby (2), visitors within 26 metres',
+  );
+  assert.ok(
+    chatScopeNearbyBtn.getAttribute('aria-label').startsWith(chatScopeNearbyBtn.textContent),
+  );
 
   // Switching to Nearby tab keeps #chat-scope visible in compact status-pill mode.
   assert.equal(sync({ activeTab: 'nearby', isNearby: true, nearbyCount: 4 }), true);
   assert.equal(chatScopeBar.hidden, false);
   assert.equal(chatScopePills.hidden, true);
   assert.equal(chatScopeStatus.hidden, false);
-  assert.equal(chatScopeStatus.textContent, 'Nearby (4)');
+  assert.equal(chatScopeStatus.getAttribute('aria-label'), null);
+  assert.equal(chatScopeStatusText.textContent, 'Nearby (4)');
   assert.equal(
-    chatScopeStatus.getAttribute('aria-label'),
+    chatScopeStatusSr.textContent,
     realT('chat.scopeNearbyAria', { count: 4, metres: 26 }),
   );
   assert.equal(chatTabNearbyLabel.textContent, 'Nearby (4)');
@@ -106,9 +119,10 @@ test('syncChatScopeControls keeps Nearby tab label and compact status pill live 
   );
   assert.equal(chatScopeBar.hidden, false);
   assert.equal(chatScopeStatus.hidden, false);
-  assert.equal(chatScopeStatus.textContent, `Private · ${consejo.name} (3)`);
+  assert.equal(chatScopeStatus.getAttribute('aria-label'), null);
+  assert.equal(chatScopeStatusText.textContent, `Private · ${consejo.name} (3)`);
   assert.equal(
-    chatScopeStatus.getAttribute('aria-label'),
+    chatScopeStatusSr.textContent,
     realT('chat.scopePrivateAria', { count: 3, name: consejo.name }),
   );
   assert.equal(chatTabNearbyLabel.textContent, 'Private (3)');
@@ -118,6 +132,8 @@ test('syncChatScopeControls keeps Nearby tab label and compact status pill live 
     chatScopeBar,
     chatScopePills,
     chatScopeStatus,
+    chatScopeStatusText,
+    chatScopeStatusSr,
     chatScopeRoomBtn,
     chatScopeNearbyBtn,
     chatTabNearbyLabel,
@@ -130,6 +146,8 @@ test('syncChatScopeControls keeps Nearby tab label and compact status pill live 
   );
   assert.equal(chatScopeBar.writes, 0);
   assert.equal(chatScopeStatus.writes, 0);
+  assert.equal(chatScopeStatusText.writes, 0);
+  assert.equal(chatScopeStatusSr.writes, 0);
   assert.equal(chatTabNearbyLabel.writes, 0);
 
   // Room and DM tabs hide #chat-scope while keeping Nearby tab count fresh.
@@ -157,9 +175,39 @@ test('syncChatScopeControls keeps Nearby tab label and compact status pill live 
     true,
   );
   assert.equal(chatScopeBar.hidden, false);
-  assert.equal(chatScopeStatus.textContent, `비공개 · ${consejo.name} (2)`);
+  assert.equal(chatScopeStatus.getAttribute('aria-label'), null);
+  assert.equal(chatScopeStatusText.textContent, `비공개 · ${consejo.name} (2)`);
+  assert.equal(
+    chatScopeStatusSr.textContent,
+    realT('chat.scopePrivateAria', { count: 2, name: consejo.name }),
+  );
   assert.equal(chatTabNearbyLabel.textContent, '비공개 (2)');
   setLocale('en');
+
+  // Fallback when child status spans are omitted writes nearbyAriaText to textContent without aria-label.
+  const fallbackStatus = createMockElement();
+  const fallbackState = createChatScopeRenderState();
+  assert.equal(
+    syncChatScopeControls({
+      state: fallbackState,
+      chatBodyHidden: false,
+      chatScopeBar: createMockElement(),
+      chatScopePills: createMockElement(),
+      chatScopeStatus: fallbackStatus,
+      activeTab: 'nearby',
+      dmActive: false,
+      isNearby: true,
+      nearbyCount: 2,
+      privateZone: null,
+      localizeSpot: (spot) => ({ name: spot.name }),
+      locale: 'en:1:1',
+      t: realT,
+      silentMetres: 26,
+    }),
+    true,
+  );
+  assert.equal(fallbackStatus.getAttribute('aria-label'), null);
+  assert.equal(fallbackStatus.textContent, realT('chat.scopeNearbyAria', { count: 2, metres: 26 }));
 });
 
 test('hud-session.js guards blocked DM typing, tab switches, submit, and clearChatTarget announcements', () => {
@@ -203,7 +251,7 @@ test('hud-session.js guards blocked DM typing, tab switches, submit, and clearCh
 test('hud-shell markup, mobile CSS order, and EN/KO i18n keys anchor labeled #chat-scope above #chat-form', () => {
   assert.match(
     hudShellJs,
-    /<div id="chat-scope"[\s\S]*?id="chat-scope-label"[^>]*data-i18n="chat\.scopeLabel"[\s\S]*?id="chat-scope-pills"[\s\S]*?id="chat-scope-status"[\s\S]*?<\/div>\s*<form id="chat-form"/,
+    /<div id="chat-scope"[\s\S]*?id="chat-scope-label"[^>]*data-i18n="chat\.scopeLabel"[\s\S]*?id="chat-scope-pills"[\s\S]*?<span id="chat-scope-status" class="chat-scope-status" hidden><span id="chat-scope-status-text" aria-hidden="true"><\/span><span id="chat-scope-status-sr" class="sr-only"><\/span><\/span>[\s\S]*?<\/div>\s*<form id="chat-form"/,
   );
   assert.match(hudShellJs, /id="chat-tab-nearby"[\s\S]*?id="chat-tab-nearby-label"/);
 
@@ -231,4 +279,22 @@ test('hud-shell markup, mobile CSS order, and EN/KO i18n keys anchor labeled #ch
     assert.ok(MESSAGES.ko[key], `Missing KO message for ${key}`);
     assert.ok(/[가-힣]/.test(MESSAGES.ko[key]), `Expected Hangul in KO message for ${key}`);
   }
+
+  for (const locale of ['en', 'ko']) {
+    setLocale(locale);
+    const nearbyVisible = realT('chat.scopeNearby', { count: 3 });
+    const nearbyAria = realT('chat.scopeNearbyAria', { count: 3, metres: 26 });
+    assert.ok(
+      nearbyAria.startsWith(nearbyVisible),
+      `chat.scopeNearbyAria (${locale}) must start with visible chat.scopeNearby ("${nearbyVisible}"): "${nearbyAria}"`,
+    );
+
+    const privateVisible = realT('chat.scopePrivate', { count: 2 });
+    const privateAria = realT('chat.scopePrivateAria', { count: 2, name: 'El Consejo' });
+    assert.ok(
+      privateAria.startsWith(privateVisible),
+      `chat.scopePrivateAria (${locale}) must start with visible chat.scopePrivate ("${privateVisible}"): "${privateAria}"`,
+    );
+  }
+  setLocale('en');
 });

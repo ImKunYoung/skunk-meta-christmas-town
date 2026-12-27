@@ -358,6 +358,8 @@ export function syncChatScopeControls({
   chatScopeBar,
   chatScopePills = null,
   chatScopeStatus = null,
+  chatScopeStatusText = null,
+  chatScopeStatusSr = null,
   chatScopeRoomBtn = null,
   chatScopeNearbyBtn = null,
   chatTabNearbyLabel = null,
@@ -423,7 +425,14 @@ export function syncChatScopeControls({
   let nearbyShortText = null;
   let nearbyAriaText = null;
   let privateZoneName = '';
-  if (nearbyLabelChanged && (chatScopeNearbyBtn || chatScopeStatus || chatTabNearbyLabel)) {
+  if (
+    nearbyLabelChanged &&
+    (chatScopeNearbyBtn ||
+      chatScopeStatus ||
+      chatScopeStatusText ||
+      chatScopeStatusSr ||
+      chatTabNearbyLabel)
+  ) {
     if (privateZone) {
       privateZoneName = localizeSpot ? localizeSpot(privateZone).name : (privateZone.name ?? '');
       nearbyShortText = t('chat.scopePrivate', { count: nextNearbyCount });
@@ -452,12 +461,22 @@ export function syncChatScopeControls({
     }
   }
 
-  if (chatScopeStatus && nearbyLabelChanged) {
-    chatScopeStatus.textContent = privateZone
-      ? t('chat.scopePrivateStatus', { name: privateZoneName, count: nextNearbyCount })
-      : nearbyShortText;
-    chatScopeStatus.setAttribute('aria-label', nearbyAriaText);
-    wrote = true;
+  if (nearbyLabelChanged && (chatScopeStatus || chatScopeStatusText || chatScopeStatusSr)) {
+    if (chatScopeStatusText || chatScopeStatusSr) {
+      if (chatScopeStatusText) {
+        chatScopeStatusText.textContent = privateZone
+          ? t('chat.scopePrivateStatus', { name: privateZoneName, count: nextNearbyCount })
+          : nearbyShortText;
+        wrote = true;
+      }
+      if (chatScopeStatusSr) {
+        chatScopeStatusSr.textContent = nearbyAriaText;
+        wrote = true;
+      }
+    } else if (chatScopeStatus) {
+      chatScopeStatus.textContent = nearbyAriaText;
+      wrote = true;
+    }
   }
 
   if (chatTabNearbyLabel && nearbyLabelChanged) {
