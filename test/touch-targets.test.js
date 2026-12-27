@@ -231,12 +231,13 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
     '#hud-invite-btn must not shrink below 44px on coarse pointers',
   );
 
-  // Narrow 340px block must wrap rather than forcing nowrap overflow
-  const narrow340 = styleCss.match(
-    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*340px\)\s*\{([\s\S]*?)\n\}/,
+  // Narrow 360px block keeps all six >= 44x44px top-bar controls on a single row down to 320px
+  const narrow360 = styleCss.match(
+    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*360px\)\s*\{([\s\S]*?)\n\}/,
   );
-  assert.ok(narrow340, 'expected @media (pointer: coarse) and (max-width: 340px) block');
-  assert.doesNotMatch(narrow340[1], /flex-wrap:\s*nowrap/);
+  assert.ok(narrow360, 'expected @media (pointer: coarse) and (max-width: 360px) block');
+  assert.match(narrow360[1], /\.presence\s*\{[^}]*flex-wrap:\s*nowrap/);
+  assert.match(narrow360[1], /#leave\s*\{[^}]*min-width:\s*var\(--touch-min\)/);
 });
 
 test('src/style.css keeps desktop fine-pointer map pan controls and compact sizing intact', () => {
