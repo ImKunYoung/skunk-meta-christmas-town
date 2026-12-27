@@ -1420,41 +1420,47 @@ test('sloped walks and convex quads achieve interior fast-path parity with flat 
   const slopedSamples = buildSamples(slopedWalks, count);
   const quadSamples = buildSamples(quads, count);
 
+  // Measure per-process CPU time rather than wall-clock time so OS scheduler
+  // preemption from parallel `node --test` workers on shared CI runners cannot
+  // inflate a ~1.3ms measurement window.
   const runOnce = (samples) => {
-    const t0 = performance.now();
+    const start = process.cpuUsage();
     for (let i = 0; i < samples.length; i++) {
       const [x0, n0, x1, n1, f] = samples[i];
       moveFloor(x0, n0, x1, n1, f);
     }
-    return performance.now() - t0;
+    const diff = process.cpuUsage(start);
+    return (diff.user + diff.system) / 1000;
   };
 
-  // Warm up all three surface branches before timing so V8's tiered JIT optimizes
-  // flat, sloped, and quad paths equally prior to measurement.
-  for (let w = 0; w < 5; w++) {
+  // Warm up all three surface branches before timing so V8's concurrent
+  // Maglev/TurboFan threads finish optimizing flat, sloped, and quad paths
+  // equally prior to measurement even under heavy CI CPU contention.
+  for (let w = 0; w < 12; w++) {
     runOnce(flatSamples);
     runOnce(slopedSamples);
     runOnce(quadSamples);
   }
 
-  // Interleave measurement rounds so transient CPU contention from parallel test
-  // workers affects all three surface categories evenly.
+  // Interleave measurement rounds and take the lower quartile so transient
+  // background GC or JIT spikes under parallel test load do not distort parity,
+  // while any genuine fast-path regression slows all rounds equally.
   const flatRuns = [];
   const slopedRuns = [];
   const quadRuns = [];
-  for (let r = 0; r < 7; r++) {
+  for (let r = 0; r < 11; r++) {
     flatRuns.push(runOnce(flatSamples));
     slopedRuns.push(runOnce(slopedSamples));
     quadRuns.push(runOnce(quadSamples));
   }
-  const median = (arr) => {
+  const lowerQuartile = (arr) => {
     arr.sort((a, b) => a - b);
-    return arr[Math.floor(arr.length / 2)];
+    return arr[Math.floor(arr.length / 4)];
   };
 
-  const flatMs = median(flatRuns);
-  const slopedMs = median(slopedRuns);
-  const quadMs = median(quadRuns);
+  const flatMs = lowerQuartile(flatRuns);
+  const slopedMs = lowerQuartile(slopedRuns);
+  const quadMs = lowerQuartile(quadRuns);
 
   assert.ok(
     slopedMs <= flatMs * 1.75,
