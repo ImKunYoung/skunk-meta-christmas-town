@@ -38,9 +38,6 @@ export function createRoomTopicNoticeController({ bannerEl, textEl, dismissEl } 
 
   return {
     sync,
-    dismiss,
     reset,
-    isVisible: () => Boolean(bannerEl && !bannerEl.hidden),
-    getTopic: () => activeTopic,
   };
 }

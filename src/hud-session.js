@@ -1765,7 +1765,6 @@ export function createChatLogLiveRegionController(
   return {
     runSilentUpdate,
     restoreNow,
-    cancelPendingRestore,
     destroy,
   };
 }
