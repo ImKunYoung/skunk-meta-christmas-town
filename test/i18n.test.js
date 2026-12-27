@@ -160,7 +160,7 @@ test('every alebrije in shared/district.json has complete EN and KO name and lor
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 43);
+  assert.equal(district.spots.length, 49);
   for (const spot of district.spots) {
     assert.ok(SPOT_EN[spot.id], `Missing SPOT_EN overlay for ${spot.id}`);
     assert.ok(SPOT_KO[spot.id], `Missing SPOT_KO overlay for ${spot.id}`);
@@ -383,6 +383,8 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(t('teleport.jumpTo'), '이동');
     assert.equal(t('teleport.warpHere'), '여기로 이동');
     assert.ok(t('teleport.arrivedSpotTitle', { name: 'Plaza' }).includes('Plaza'));
+    assert.ok(t('teleport.arrivedTransitTitle', { name: '북쪽 성소역' }).includes('북쪽 성소역'));
+    assert.ok(HANGUL.test(t('teleport.arrivedTransitDetail')));
     assert.equal(t('hud.respawn'), '처음 위치로');
     assert.ok(HANGUL.test(t('hud.respawnTitle')));
     assert.equal(t('teleport.respawnedTitle'), '입장 위치로 복귀');
@@ -437,6 +439,8 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     );
     assert.equal(t('teleport.jumpTo'), 'Jump to');
     assert.equal(t('teleport.warpHere'), 'Warp here');
+    assert.ok(t('teleport.arrivedTransitTitle', { name: 'Crown Hub' }).includes('Crown Hub'));
+    assert.ok(t('teleport.arrivedTransitDetail').length > 0);
     assert.ok(t('teleport.arrivedPlayerTitle', { name: 'Luna' }).includes('Luna'));
     assert.equal(t('hud.respawn'), 'Respawn');
     assert.ok(t('hud.respawnTitle').length > 0);

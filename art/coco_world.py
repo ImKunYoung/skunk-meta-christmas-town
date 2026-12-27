@@ -1980,6 +1980,25 @@ def populate_npcs_and_path_events(layout):
         ('east-terrace-casa-parlor', 'East Terrace Guitar Parlor',
          '동쪽 테라스 기타 살롱 · Hillside Casa Music Room',
          47.11, 46.56, 7.2, 2.2, 'rest', 'Strum the Parlor Guitar', False, 'guitar_serenade'),
+        # Transit Terminal Stations (6 remaining unique physical hubs; Estación Central is registered in grand_central_station)
+        ('station-mirador-este', 'Estación Mirador Este',
+         '동쪽 전망역 · East Lookout Trolley Station',
+         204.5, 218.0, 8.1, 6.5, 'station', 'Ring Departure Bell & Board Trolley', False, 'station_bell'),
+        ('station-panteon-norte', 'Estación Panteón Norte',
+         '북쪽 성소역 · North Sanctuary Trolley Station',
+         84.0, 345.0, 11.7, 6.5, 'station', 'Ring Departure Bell & Board Trolley', False, 'station_bell'),
+        ('station-mercado-oeste', 'Estación Mercado Oeste',
+         '서쪽 시장역 · West Market Trolley Station',
+         -144.5, 122.0, 2.7, 6.5, 'station', 'Ring Departure Bell & Board Trolley', False, 'station_bell'),
+        ('station-crown-hub', 'Crown Hub',
+         '크라운 승강장 · Teleférico Twin Cable-Car Terminal',
+         -24.0, 158.0, 8.1, 6.0, 'station', 'Check Cable Car Departures', False, 'station_bell'),
+        ('station-mirador-estrellas', 'Estación Mirador de las Estrellas',
+         '별빛 정상 승강장 · Starlight Summit Cable-Car Terminal',
+         0.0, 464.0, 18.9, 6.0, 'station', 'Check Summit Cable Car Departures', False, 'station_bell'),
+        ('station-sala-mirador', 'Estación Sala Mirador',
+         '스카이 회의실 승강장 · East Cable-Car Terminal',
+         166.0, 182.0, 8.1, 6.0, 'station', 'Check East Cable Car Departures', False, 'station_bell'),
     ]
     for rec in outdoor_spots:
         layout.add_spot(*rec)

@@ -1710,6 +1710,36 @@ export const SPOT_EN = {
     subtitle: 'Hillside Casa Music Room · Acoustic Serenade Corner',
     action: 'Strum the Parlor Guitar',
   },
+  'station-mirador-este': {
+    name: 'Estación Mirador Este',
+    subtitle: 'East Lookout Trolley Station · Cliffside Platform',
+    action: 'Ring Departure Bell & Board Trolley',
+  },
+  'station-panteon-norte': {
+    name: 'Estación Panteón Norte',
+    subtitle: 'North Sanctuary Trolley Station · Upper Terrace Platform',
+    action: 'Ring Departure Bell & Board Trolley',
+  },
+  'station-mercado-oeste': {
+    name: 'Estación Mercado Oeste',
+    subtitle: 'West Market Trolley Station · Mercado Platform',
+    action: 'Ring Departure Bell & Board Trolley',
+  },
+  'station-crown-hub': {
+    name: 'Crown Hub',
+    subtitle: 'Teleférico Twin Cable-Car Terminal · Crown Overlook',
+    action: 'Check Cable Car Departures',
+  },
+  'station-mirador-estrellas': {
+    name: 'Estación Mirador de las Estrellas',
+    subtitle: 'Starlight Summit Cable-Car Terminal · North Peak',
+    action: 'Check Summit Cable Car Departures',
+  },
+  'station-sala-mirador': {
+    name: 'Estación Sala Mirador',
+    subtitle: 'East Cable-Car Terminal · Sky Terrace Platform',
+    action: 'Check East Cable Car Departures',
+  },
 };
 
 export const BENCH_NAME_EN = {

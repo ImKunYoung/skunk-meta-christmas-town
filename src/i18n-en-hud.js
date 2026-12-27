@@ -152,6 +152,8 @@ export const MESSAGES_EN_HUD = {
   'teleport.warpToAria': 'Warp here, {name}',
   'teleport.arrivedSpotTitle': 'Warped to {name}',
   'teleport.arrivedSpotDetail': 'You arrived near the landmark.',
+  'teleport.arrivedTransitTitle': 'Warped to {name}',
+  'teleport.arrivedTransitDetail': 'You arrived at the transit platform.',
   'teleport.arrivedPlayerTitle': 'Jumped to {name}',
   'teleport.arrivedPlayerDetail': 'You are now in proximity voice range.',
   'teleport.respawnedTitle': 'Returned to arrival',

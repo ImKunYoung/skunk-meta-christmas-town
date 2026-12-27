@@ -151,6 +151,8 @@ export const MESSAGES_KO_HUD = {
   'teleport.warpToAria': '여기로 이동, {name}',
   'teleport.arrivedSpotTitle': '{name} 도착',
   'teleport.arrivedSpotDetail': '명소 근처로 바로 이동했습니다.',
+  'teleport.arrivedTransitTitle': '{name} 도착',
+  'teleport.arrivedTransitDetail': '승강장으로 바로 이동했습니다.',
   'teleport.arrivedPlayerTitle': '{name} 근처로 이동',
   'teleport.arrivedPlayerDetail': '이제 근거리 음성 대화가 가능합니다.',
   'teleport.respawnedTitle': '입장 위치로 복귀',

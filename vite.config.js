@@ -161,6 +161,7 @@ function buildPrunedDistrictAsset() {
   if (Array.isArray(data.spots)) {
     data.spots = data.spots.map((spot) => {
       const { name: _name, subtitle: _subtitle, action: _action, ...rest } = spot;
+      if (rest.sit === false) delete rest.sit;
       return roundNumbersDeep(rest, 2);
     });
   }
@@ -180,7 +181,9 @@ function buildPrunedDistrictAsset() {
   if (Array.isArray(data.npcs)) {
     data.npcs = data.npcs.map((npc) => {
       const { role, lines, ...rest } = npc;
-      if (!rest.sound && !NPC_PROP_SOUNDS.has(rest.prop)) {
+      if (rest.sound && rest.sound === rest.prop && NPC_PROP_SOUNDS.has(rest.prop)) {
+        delete rest.sound;
+      } else if (!rest.sound && !NPC_PROP_SOUNDS.has(rest.prop)) {
         const inferred = inferNpcRoleSound(role);
         if (inferred) rest.sound = inferred;
       }

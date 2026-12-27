@@ -1242,6 +1242,36 @@ export const SPOT_KO = {
     subtitle: '동쪽 언덕 카사 실내 · 어쿠스틱 세레나데 음악방',
     action: '살롱 기타 연주하기',
   },
+  'station-mirador-este': {
+    name: 'Estación Mirador Este 동쪽 전망역',
+    subtitle: '동쪽 전망대 순환 트램 승강장',
+    action: '출발 종 울리고 트램 탑승 준비',
+  },
+  'station-panteon-norte': {
+    name: 'Estación Panteón Norte 북쪽 성소역',
+    subtitle: '북쪽 성소 순환 트램 승강장',
+    action: '출발 종 울리고 트램 탑승 준비',
+  },
+  'station-mercado-oeste': {
+    name: 'Estación Mercado Oeste 서쪽 시장역',
+    subtitle: '서쪽 시장 순환 트램 승강장',
+    action: '출발 종 울리고 트램 탑승 준비',
+  },
+  'station-crown-hub': {
+    name: 'Crown Hub 크라운 승강장',
+    subtitle: '왕관 전망대 쌍둥이 케이블카 환승 승강장',
+    action: '케이블카 출발 안내 확인하기',
+  },
+  'station-mirador-estrellas': {
+    name: '별빛 정상 케이블카 승강장',
+    subtitle: 'Mirador de las Estrellas 정상 케이블카 종점 승강장',
+    action: '정상 케이블카 출발 안내 확인하기',
+  },
+  'station-sala-mirador': {
+    name: 'Sala Mirador 케이블카 승강장',
+    subtitle: '동쪽 스카이 회의실 케이블카 종점 승강장',
+    action: '동쪽 케이블카 출발 안내 확인하기',
+  },
 };
 
 export const BENCH_LABEL_KO = {
