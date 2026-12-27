@@ -124,6 +124,7 @@ The shipped scene was built in Blender 5.3.1 via the registered `uvx blender-mcp
 ## Verification
 
 - `npm test`: routes from the bridge to every doorstep, navigation at overlapping elevations, and the room protocol.
+- `npm run test:bench`: opt-in serial wall-clock benchmarks (`test/bench/*.bench.test.js`) for navigation, city batching, district map updates, and room passcode hashing.
 - `npm run test:browser`: two isolated installed Chrome sessions; first-person mouse and touchscreen look, chat focus, a continuous walk from the bridge to Crown Overlook, and same-origin restart. Set `BROWSER_CHANNEL=msedge` to use Edge.
 - `npm run test:voice`: two browser sessions with a simulated microphone cover permission, capture release, nearby playback with the listener's mic off, and walking out of range and back.
 - `npm run test:reconnect`: desktop and mobile auto-reconnect, offline retry, Leave/Return teardown, and transit ETA restoration.

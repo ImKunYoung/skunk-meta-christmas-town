@@ -53,6 +53,7 @@ In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `
 
 ## Additional Local Checks
 
+- `npm run test:bench`: Runs the opt-in wall-clock performance benchmarks serially (`node --test --test-concurrency=1 "test/bench/*.bench.test.js"`) covering navigation fast-path parity, CSR spatial index cold build time, city batching frame timings, district map steady-state flush timing, and room passcode burst latency. These benchmarks are kept out of `npm test` to avoid shared-runner timing jitter in CI.
 - `npm run check:fix`: Applies safe Biome linting, formatting, and assist fixes (`biome check --write`).
 - `npm run format`: Auto-formats JavaScript, JSON, and CSS files across all paths configured in `biome.json` (`src/`, `server/`, `shared/`, `scripts/`, `test/`, `vite.config.js`, `package.json`, and `biome.json`) with Biome (`biome format --write`).
 

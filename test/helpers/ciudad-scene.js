@@ -1,0 +1,112 @@
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+
+const rootDir = new URL('../../', import.meta.url);
+
+/**
+ * Reconstructs the static scene graph of public/assets/ciudad.glb directly from
+ * its GLB JSON chunk (preserving exact node hierarchy, transforms, unique
+ * primitives, vertex/index counts, and unique materials).
+ */
+export function reconstructCiudadScene() {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const jsonLen = buf.readUInt32LE(12);
+  const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+
+  const materials = (gltf.materials ?? []).map((matDef, i) => {
+    const pbr = matDef.pbrMetallicRoughness ?? {};
+    const baseColor = pbr.baseColorFactor ?? [1, 1, 1, 1];
+    const emissiveFactor = matDef.emissiveFactor;
+    const emissiveStrength = matDef.extensions?.KHR_materials_emissive_strength?.emissiveStrength;
+    const mat = new THREE.MeshStandardMaterial({
+      name: matDef.name || `mat_${i}`,
+      color: new THREE.Color().setRGB(baseColor[0], baseColor[1], baseColor[2]),
+      roughness: pbr.roughnessFactor ?? 1,
+      metalness: pbr.metalnessFactor ?? 1,
+      side: matDef.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+      transparent: matDef.alphaMode === 'BLEND',
+      alphaTest: matDef.alphaMode === 'MASK' ? (matDef.alphaCutoff ?? 0.5) : 0,
+    });
+    if (emissiveFactor) {
+      mat.emissive.setRGB(emissiveFactor[0], emissiveFactor[1], emissiveFactor[2]);
+      if (emissiveStrength !== undefined) {
+        mat.emissiveIntensity = emissiveStrength;
+      }
+    }
+    return mat;
+  });
+
+  const meshPrimitives = (gltf.meshes ?? []).map((meshDef) =>
+    (meshDef.primitives ?? []).map((prim) => {
+      const posAcc = gltf.accessors[prim.attributes.POSITION];
+      const normAcc = gltf.accessors[prim.attributes.NORMAL];
+      const idxAcc = gltf.accessors[prim.indices];
+
+      const geo = new THREE.BufferGeometry();
+      const posArr = new Float32Array(posAcc.count * 3);
+      const min = posAcc.min ?? [0, 0, 0];
+      const max = posAcc.max ?? [1, 1, 1];
+      for (let i = 0; i < posAcc.count; i++) {
+        const src = i === 1 ? max : min;
+        posArr[i * 3] = src[0];
+        posArr[i * 3 + 1] = src[1];
+        posArr[i * 3 + 2] = src[2];
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+
+      if (normAcc) {
+        const normArr = new Float32Array(normAcc.count * 3);
+        for (let i = 0; i < normAcc.count; i++) normArr[i * 3 + 1] = 1;
+        geo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+      }
+
+      if (idxAcc) {
+        const IndexCtor = posAcc.count > 65535 ? Uint32Array : Uint16Array;
+        const idxArr = new IndexCtor(idxAcc.count);
+        for (let i = 0; i < idxAcc.count; i++) idxArr[i] = i % Math.max(1, posAcc.count);
+        geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
+      }
+
+      const material = materials[prim.material] ?? materials[0];
+      return { geometry: geo, material };
+    }),
+  );
+
+  function buildNode(nodeIndex) {
+    const def = gltf.nodes[nodeIndex];
+    let obj;
+    if (def.mesh !== undefined) {
+      const prims = meshPrimitives[def.mesh];
+      if (prims.length === 1) {
+        obj = new THREE.Mesh(prims[0].geometry, prims[0].material);
+      } else {
+        obj = new THREE.Group();
+        for (const prim of prims) {
+          obj.add(new THREE.Mesh(prim.geometry, prim.material));
+        }
+      }
+    } else {
+      obj = new THREE.Object3D();
+    }
+    if (def.name) obj.name = def.name;
+    if (def.matrix) {
+      obj.applyMatrix4(new THREE.Matrix4().fromArray(def.matrix));
+    } else {
+      if (def.translation) obj.position.fromArray(def.translation);
+      if (def.rotation) obj.quaternion.fromArray(def.rotation);
+      if (def.scale) obj.scale.fromArray(def.scale);
+    }
+    for (const childIdx of def.children ?? []) {
+      obj.add(buildNode(childIdx));
+    }
+    return obj;
+  }
+
+  const city = new THREE.Group();
+  city.name = 'Scene';
+  const sceneDef = gltf.scenes[gltf.scene ?? 0];
+  for (const nodeIdx of sceneDef.nodes ?? []) {
+    city.add(buildNode(nodeIdx));
+  }
+  return { city, gltf };
+}
