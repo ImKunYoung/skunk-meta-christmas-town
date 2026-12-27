@@ -9188,6 +9188,7 @@ export function createHudSession(bridge) {
           if (shownOnboarding) {
             flushPendingOnboardingSteps();
           } else {
+            pendingOnboardingSteps.clear();
             soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
           }
         });
