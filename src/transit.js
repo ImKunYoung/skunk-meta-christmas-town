@@ -5,9 +5,10 @@ import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
   getTransitVehicle,
+  getTrolleySpecs,
+  parseColorHex,
   STATION_DWELL,
   TROLLEY_DECK_OFFSET_Y,
-  TROLLEY_SPECS,
   TROLLEY_SPEED,
 } from '../shared/transit.js';
 import {
@@ -17,6 +18,27 @@ import {
   localizeTrolley,
   t,
 } from './i18n-core.js';
+
+export const CABLE_CAR_ACCENT_PALETTE = Object.freeze({
+  aqua: 0x45fff4,
+  cyan: 0x45fff4,
+  fuchsia: 0xff36c8,
+  magenta: 0xff36c8,
+  gold: 0xffc845,
+  marigold: 0xffa62b,
+  amber: 0xffb347,
+  violet: 0xa678ff,
+  emerald: 0x45ff9e,
+  coral: 0xff6b6b,
+});
+
+export function resolveCableCarAccentColor(color, fallback = CABLE_CAR_ACCENT_PALETTE.fuchsia) {
+  if (typeof color === 'string') {
+    const key = color.trim().toLowerCase();
+    if (Object.hasOwn(CABLE_CAR_ACCENT_PALETTE, key)) return CABLE_CAR_ACCENT_PALETTE[key];
+  }
+  return parseColorHex(color, fallback);
+}
 
 const TROLLEY_DOCK_DISTANCE = 7.0;
 export const CABLE_DOCK_THRESHOLD = 0.05;
@@ -255,7 +277,7 @@ export function createTransitSystem(scene) {
 
   if (transit.trolley?.points?.length >= 4) {
     const activeSpecs = [];
-    for (const s of TROLLEY_SPECS) {
+    for (const s of getTrolleySpecs(transit.trolley)) {
       const meta = getTransitVehicle(s.id);
       if (meta) activeSpecs.push({ spec: s, meta });
     }
@@ -353,7 +375,7 @@ export function createTransitSystem(scene) {
 
       let sharedIndex = 0;
       for (const { line, cars } of lineEntries) {
-        const accentHex = line.color === 'aqua' ? 0x45fff4 : 0xff36c8;
+        const accentHex = resolveCableCarAccentColor(line.color);
         const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
         const accentMesh = makeInstancedMesh(gondolaTemplates.accent, accentMat, cars.length);
         const accentIndex = gondolaAccentInstancedMeshes.length;

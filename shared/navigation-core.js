@@ -1273,3 +1273,79 @@ export function resolveSlidingStep(x, north, floor, angle, distance, moveFloor) 
     moved: Math.hypot(x1 - x, n1 - north),
   };
 }
+
+function decodeBase64Int32(encoded) {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Int32Array(bytes.buffer);
+}
+
+function unpackInt32Table(encoded, stride, scales) {
+  const ints = decodeBase64Int32(encoded);
+  const rowCount = Math.floor(ints.length / stride);
+  const out = new Array(rowCount);
+  for (let r = 0; r < rowCount; r++) {
+    const base = r * stride;
+    const row = new Array(stride);
+    for (let c = 0; c < stride; c++) {
+      const scale = scales[c];
+      row[c] = scale === 1 ? ints[base + c] : ints[base + c] / scale;
+    }
+    out[r] = row;
+  }
+  return out;
+}
+
+const QUAD_SCALES = [1, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100];
+const BOX_SCALES = [100, 100, 100, 100, 100, 100];
+const OBB_SCALES = [100, 100, 100, 100, 10_000, 10_000, 100, 100];
+const CIRCLE_SCALES = [100, 100, 100, 100, 100];
+
+export function expandDistrictNav(district) {
+  if (!district || typeof district !== 'object') return district;
+
+  if (typeof district.quads === 'string') {
+    district.quads = unpackInt32Table(district.quads, 11, QUAD_SCALES);
+  }
+  if (typeof district.boxes === 'string') {
+    district.boxes = unpackInt32Table(district.boxes, 6, BOX_SCALES);
+  }
+  if (typeof district.obbs === 'string') {
+    district.obbs = unpackInt32Table(district.obbs, 8, OBB_SCALES);
+  }
+  if (typeof district.circles === 'string') {
+    district.circles = unpackInt32Table(district.circles, 5, CIRCLE_SCALES);
+  }
+
+  if (Array.isArray(district.benches) && Array.isArray(district.benchLabels)) {
+    const labels = district.benchLabels;
+    district.benches = district.benches.map((entry) =>
+      Array.isArray(entry)
+        ? {
+            id: entry[0],
+            name: entry[1],
+            x: entry[2],
+            north: entry[3],
+            floor: entry[4],
+            yaw: entry[5],
+            label: typeof entry[6] === 'number' ? labels[entry[6]] : entry[6],
+          }
+        : entry,
+    );
+  }
+
+  const regions = district.regions;
+  if (Array.isArray(regions)) {
+    for (const list of [district.walks, district.quads]) {
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (typeof item[0] === 'number') item[0] = regions[item[0]];
+        }
+      }
+    }
+  }
+  return district;
+}
