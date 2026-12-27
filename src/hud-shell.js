@@ -641,6 +641,16 @@ function mountHudIcons(doc = document) {
   return true;
 }
 
+export const HOST_MODERATION_CONTROLS_HTML = `
+<div id="hud-room-host-moderation-section" class="hud-room-host-moderation-section">
+  <div id="hud-room-host-moderation-label" class="room-list-label eyebrow" data-i18n="room.hostModerationLabel">Host moderation</div>
+  <div class="hud-room-host-moderation">
+    <button id="hud-room-mute-all" type="button" class="hud-room-secondary-btn" data-i18n="room.hostMuteAll">Mute all</button>
+    <button id="hud-room-lower-all-hands" type="button" class="hud-room-secondary-btn" data-i18n="room.hostLowerAllHands">Lower all hands</button>
+  </div>
+</div>
+`;
+
 export const HOST_TOPIC_CONTROLS_HTML = `
 <form id="hud-room-host-topic-form" class="room-custom-group" novalidate>
   <label id="hud-room-host-topic-label" for="hud-room-host-topic-input" class="eyebrow" data-i18n="room.hostTopicLabel">Room topic or pinned notice</label>

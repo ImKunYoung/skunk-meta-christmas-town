@@ -28,7 +28,7 @@ import {
   projectVisitorAvailability,
   resolveEffectivePresence,
 } from '../shared/presence.js';
-import { isOverflowRoomId } from '../shared/rooms.js';
+import { isAutoOverflowRoom, isOverflowRoomId } from '../shared/rooms.js';
 import {
   FULL_VOLUME_METRES,
   resolvePrivateVoiceZone,
@@ -554,8 +554,14 @@ export function bindVisitorControlHandlers(
     syncVisitorMute,
     setPeerBlocked,
     syncVisitorVolume,
+    requestHostMutePeer = null,
+    requestHostLowerHand = null,
+    requestHostKickPeer = null,
     onBeforeJump,
     onAfterMessage,
+    onBeforeKick = null,
+    translate = null,
+    announcer = null,
   },
 ) {
   controls.locateBtn.addEventListener('click', () => {
@@ -602,6 +608,63 @@ export function bindVisitorControlHandlers(
     const id = getPeerId();
     if (!id) return;
     setPeerBlocked(id, !blockedPeers.has(id));
+  });
+  let kickConfirmTimer = null;
+  function clearKickConfirm() {
+    if (kickConfirmTimer !== null) {
+      clearTimeout(kickConfirmTimer);
+      kickConfirmTimer = null;
+    }
+    if (!controls.hostKickButton) return;
+    delete controls.hostKickButton.dataset.confirm;
+    delete controls.hostKickButton.dataset.confirmId;
+    const id = getPeerId();
+    const live = id ? others.get(id) : null;
+    if (translate) {
+      controls.hostKickButton.textContent = translate('moderation.kick');
+      if (live?.name) {
+        controls.hostKickButton.setAttribute(
+          'aria-label',
+          translate('moderation.kickAria', { name: live.name }),
+        );
+      }
+    }
+  }
+  controls.hostMuteButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (id) requestHostMutePeer?.(id);
+  });
+  controls.hostLowerHandButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (id) requestHostLowerHand?.(id);
+  });
+  controls.hostKickButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const btn = controls.hostKickButton;
+    if (btn.dataset.confirm === 'true' && btn.dataset.confirmId === id) {
+      clearKickConfirm();
+      onBeforeKick?.(id);
+      requestHostKickPeer?.(id);
+      return;
+    }
+    if (kickConfirmTimer !== null) {
+      clearTimeout(kickConfirmTimer);
+      kickConfirmTimer = null;
+    }
+    const live = others.get(id);
+    btn.dataset.confirm = 'true';
+    btn.dataset.confirmId = id;
+    if (translate) {
+      btn.textContent = translate('moderation.kickConfirm');
+      const aria = translate('moderation.kickConfirmAria', { name: live?.name ?? '' });
+      btn.setAttribute('aria-label', aria);
+      announcer?.announcePolite?.(aria, { dedupeKey: 'host-kick-confirm', forceRepeat: true });
+    }
+    kickConfirmTimer = setTimeout(() => {
+      kickConfirmTimer = null;
+      clearKickConfirm();
+    }, 4000);
   });
   controls.volumeSlider.addEventListener('input', () => {
     const id = getPeerId();
@@ -2339,6 +2402,43 @@ export function createHudSession(bridge) {
     };
   }
 
+  function isHostInCustomRoom() {
+    return !isAutoOverflowRoom(getActiveRoomId()) && Boolean(roomSettings.isHost);
+  }
+
+  function requestHostMutePeer(targetId) {
+    if (!isHostInCustomRoom() || !targetId || socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'mute_peer', targetId }));
+  }
+
+  function requestHostMuteAll() {
+    if (!isHostInCustomRoom() || socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'mute_all' }));
+  }
+
+  function requestHostLowerHand(targetId) {
+    if (!isHostInCustomRoom() || !targetId || socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'lower_hand', targetId }));
+  }
+
+  function requestHostLowerAllHands() {
+    if (!isHostInCustomRoom() || socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'lower_hand', all: true }));
+  }
+
+  function requestHostKickPeer(targetId) {
+    if (!isHostInCustomRoom() || !targetId || socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'kick', targetId }));
+  }
+
+  function refreshHostModerationUI() {
+    for (const [id, row] of rosterRows) {
+      const peer = others.get(id);
+      if (peer) updateRosterRowVoice(row, peer);
+    }
+    syncOpenVisitorCard();
+  }
+
   const ensureHudRoomSwitcher = createDeferredLoader(
     () =>
       import('./hud-room-switcher.js').then(({ createHudRoomSwitcherController }) => {
@@ -2363,6 +2463,8 @@ export function createHudSession(bridge) {
               socket.send(JSON.stringify({ type: 'room_settings', ...patch }));
             }
           },
+          onMuteAll: requestHostMuteAll,
+          onLowerAllHands: requestHostLowerAllHands,
           onShowToast: showToast,
           onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
           announcer,
@@ -5401,6 +5503,45 @@ export function createHudSession(bridge) {
         title: blockAria,
       });
     }
+    if (row.hostActionsRow) {
+      const showHostActions = !own && isHostInCustomRoom();
+      row.hostActionsRow.hidden = !showHostActions;
+      if (showHostActions) {
+        if (refreshStatic) {
+          row.hostActionsRow.setAttribute('aria-label', t('moderation.hostControlsAria'));
+        }
+        if (row.hostMuteButton) {
+          row.hostMuteButton.disabled = !player.mic;
+          const hostMuteAria = t('moderation.muteMicAria', { name: player.name });
+          row.hostMuteButton.textContent = t('moderation.muteMic');
+          row.hostMuteButton.setAttribute('aria-label', hostMuteAria);
+          row.hostMuteButton.title = hostMuteAria;
+        }
+        if (row.hostLowerHandButton) {
+          row.hostLowerHandButton.hidden = !player.handRaised;
+          const lowerAria = t('moderation.lowerHandAria', { name: player.name });
+          row.hostLowerHandButton.textContent = t('moderation.lowerHand');
+          row.hostLowerHandButton.setAttribute('aria-label', lowerAria);
+          row.hostLowerHandButton.title = lowerAria;
+        }
+        if (row.hostKickButton) {
+          const confirmingSamePeer =
+            row.hostKickButton.dataset.confirm === 'true' &&
+            row.hostKickButton.dataset.confirmId === player.id;
+          if (!confirmingSamePeer) {
+            delete row.hostKickButton.dataset.confirm;
+            delete row.hostKickButton.dataset.confirmId;
+            const kickAria = t('moderation.kickAria', { name: player.name });
+            row.hostKickButton.textContent = t('moderation.kick');
+            row.hostKickButton.setAttribute('aria-label', kickAria);
+            row.hostKickButton.title = kickAria;
+          }
+        }
+      } else if (row.hostKickButton) {
+        delete row.hostKickButton.dataset.confirm;
+        delete row.hostKickButton.dataset.confirmId;
+      }
+    }
     if (row.locateBtn) {
       row.locateBtn.hidden = !canLocate;
       if (refreshStatic) {
@@ -5576,6 +5717,10 @@ export function createHudSession(bridge) {
   }
 
   function closeVisitorCard({ reason, restoreFocus = false, announce = false } = {}) {
+    if (visitorCard.hostKickButton) {
+      delete visitorCard.hostKickButton.dataset.confirm;
+      delete visitorCard.hostKickButton.dataset.confirmId;
+    }
     if (!isVisitorCardOpen()) {
       activeVisitorCardId = null;
       activeVisitorCardAnchor = null;
@@ -5609,7 +5754,7 @@ export function createHudSession(bridge) {
 
   function bindSessionVisitorControls(
     controls,
-    { getPeerId, onBeforeJump, onAfterMessage, row = null, fallbackPeer = null },
+    { getPeerId, onBeforeJump, onAfterMessage, onBeforeKick, row = null, fallbackPeer = null },
   ) {
     bindVisitorControlHandlers(controls, {
       getPeerId,
@@ -5631,8 +5776,14 @@ export function createHudSession(bridge) {
         if (targetRow) updateRosterRowVoice(targetRow, peer);
         syncOpenVisitorCard(id);
       },
+      requestHostMutePeer,
+      requestHostLowerHand,
+      requestHostKickPeer,
       onBeforeJump,
       onAfterMessage,
+      onBeforeKick,
+      translate: t,
+      announcer,
     });
   }
 
@@ -5645,6 +5796,9 @@ export function createHudSession(bridge) {
       closeVisitorCard({ restoreFocus: false, announce: false });
     },
     onAfterMessage: () => {
+      closeVisitorCard({ restoreFocus: false, announce: false });
+    },
+    onBeforeKick: () => {
       closeVisitorCard({ restoreFocus: false, announce: false });
     },
   });
@@ -5755,6 +5909,10 @@ export function createHudSession(bridge) {
     let muteButton = null;
     let muteLabel = null;
     let blockButton = null;
+    let hostActionsRow = null;
+    let hostMuteButton = null;
+    let hostLowerHandButton = null;
+    let hostKickButton = null;
     let locateBtn = null;
     let followBtn = null;
     let jumpBtn = null;
@@ -5778,6 +5936,10 @@ export function createHudSession(bridge) {
         muteButton,
         muteLabel,
         blockButton,
+        hostActionsRow,
+        hostMuteButton,
+        hostLowerHandButton,
+        hostKickButton,
         locateBtn,
         followBtn,
         jumpBtn,
@@ -5814,6 +5976,10 @@ export function createHudSession(bridge) {
       muteButton,
       muteLabel,
       blockButton,
+      hostActionsRow,
+      hostMuteButton,
+      hostLowerHandButton,
+      hostKickButton,
       locateBtn,
       followBtn,
       jumpBtn,
@@ -7669,6 +7835,7 @@ export function createHudSession(bridge) {
     join_rate_limited: 'status.joinRateLimited',
     room_full: 'status.roomFull',
     room_locked: 'status.roomLocked',
+    kicked_by_host: 'status.kickedByHost',
     passcode_required: 'status.passcodeRequired',
     invalid_passcode: 'status.invalidPasscode',
     district_full: 'status.districtFull',
@@ -8475,6 +8642,9 @@ export function createHudSession(bridge) {
         case 'error':
           socket = undefined;
           connection.close();
+          if (packet.code === 'kicked_by_host') {
+            resumeToken = null;
+          }
           if (!self) {
             returnToLanding(resolveErrorKey(packet.code, 'status.unreachable'), {
               errorCode: packet.code ?? null,
@@ -8484,6 +8654,63 @@ export function createHudSession(bridge) {
             reconnect.fail(resolveErrorKey(packet.code, 'connection.error'));
           }
           break;
+        case 'host_moderation': {
+          if (packet.action === 'muted') {
+            const activeVoice = getVoice();
+            if (activeVoice?.stopMic) {
+              activeVoice.stopMic('', null, { notifyServer: false });
+            } else {
+              showMic('off');
+            }
+            const title = t('moderation.mutedByHostTitle');
+            const detail = t('moderation.mutedByHostDetail');
+            showToast(title, detail, {
+              iconId: 'icon-mic-muted',
+              key: 'host-muted',
+              scope: 'room',
+            });
+            announcer.announcePolite(detail, { dedupeKey: 'host-moderation', forceRepeat: true });
+          } else if (packet.action === 'hand_lowered') {
+            showToast(
+              t('moderation.handLoweredByHostTitle'),
+              t('moderation.handLoweredByHostDetail'),
+              {
+                iconId: 'icon-hand',
+                key: 'host-lowered-hand',
+                scope: 'room',
+              },
+            );
+          }
+          break;
+        }
+        case 'host_moderation_result': {
+          let message = '';
+          if (packet.action === 'mute_peer') {
+            message = t('moderation.hostMutedPeer', { name: packet.targetName || '' });
+          } else if (packet.action === 'mute_all') {
+            message =
+              packet.count > 0
+                ? t('moderation.hostMutedAll', { count: packet.count })
+                : t('moderation.hostMutedAllNone');
+          } else if (packet.action === 'lower_hand') {
+            message = t('moderation.hostLoweredHand', { name: packet.targetName || '' });
+          } else if (packet.action === 'lower_all_hands') {
+            message =
+              packet.count > 0
+                ? t('moderation.hostLoweredAllHands', { count: packet.count })
+                : t('moderation.hostLoweredAllHandsNone');
+          } else if (packet.action === 'kick') {
+            message = t('moderation.hostKickedPeer', { name: packet.targetName || '' });
+          }
+          if (message) {
+            showToast(message, '', { key: `host-mod-result:${packet.action}`, scope: 'room' });
+            announcer.announcePolite(message, {
+              dedupeKey: 'host-moderation-result',
+              forceRepeat: true,
+            });
+          }
+          break;
+        }
         case 'room_settings': {
           const prevIsHost = Boolean(roomSettings.isHost);
           roomSettings = normalizeRoomSettings(packet.roomSettings);
@@ -8492,6 +8719,7 @@ export function createHudSession(bridge) {
           meetingRuntime?.syncPresenter();
           if (prevIsHost !== Boolean(roomSettings.isHost)) {
             refreshVisibleChatControls();
+            refreshHostModerationUI();
           }
           break;
         }
