@@ -128,6 +128,11 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
         0,
         'speakers must remain empty after loadDistrictArrival()',
       );
+      assert.equal(
+        mod.alebrijes.length,
+        0,
+        'alebrijes must remain empty after loadDistrictArrival()',
+      );
 
       const [n1, n2] = await Promise.all([mod.loadDistrictNav(), mod.loadDistrictNav()]);
       assert.equal(n1, n2, 'loadDistrictNav must deduplicate concurrent calls');
@@ -151,6 +156,7 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
       assert.equal(mod.benches.length, district.benches.length);
       assert.equal(mod.events.length, district.events.length);
       assert.equal(mod.speakers.length, district.speakers.length);
+      assert.equal(mod.alebrijes.length, district.alebrijes.length);
       assert.equal(mod.regionAt(0, 74, 0.9)?.[0], 'Plaza of Memories');
       assert.equal(mod.isIndexed(), true, 'first spatial query must build the spatial index');
       assert.equal(mod.floorAt(0, 74, 0.9), 0.9);

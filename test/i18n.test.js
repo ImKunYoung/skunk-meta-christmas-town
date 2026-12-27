@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import district from '../shared/district.json' with { type: 'json' };
 import { TROLLEY_SPECS } from '../shared/transit.js';
 import {
+  ALEBRIJE_EN,
   BENCH_LABEL_KO,
   BENCH_NAME_EN,
   CABLECAR_LABELS,
@@ -11,6 +12,7 @@ import {
   getLocale,
   hasDistrictKoData,
   loadDistrictKo,
+  localizeAlebrije,
   localizeBench,
   localizeCableCar,
   localizeEvent,
@@ -75,6 +77,22 @@ test('every street event in shared/district.json has complete EN and clean KO lo
       `Mixed concatenation remained in KO event title for ${ev.id}: ${ko.title}`,
     );
     assert.ok(HANGUL.test(ko.detail), `Expected Korean event detail for ${ev.id}`);
+  }
+});
+
+test('every alebrije in shared/district.json has complete EN and KO name and lore', () => {
+  assert.equal(district.alebrijes.length, 8);
+  for (const al of district.alebrijes) {
+    assert.ok(ALEBRIJE_EN[al.id], `Missing ALEBRIJE_EN overlay for ${al.id}`);
+    const en = localizeAlebrije(al, 'en');
+    assert.ok(en.name.trim().length > 0, `Empty EN name for ${al.id}`);
+    assert.ok(en.lore.trim().length > 0, `Empty EN lore for ${al.id}`);
+    assert.ok(!HANGUL.test(en.name), `Hangul leaked in EN alebrije name for ${al.id}: ${en.name}`);
+    assert.ok(!HANGUL.test(en.lore), `Hangul leaked in EN alebrije lore for ${al.id}: ${en.lore}`);
+
+    const ko = localizeAlebrije(al, 'ko');
+    assert.ok(HANGUL.test(ko.name), `Expected Korean alebrije name for ${al.id}, got: ${ko.name}`);
+    assert.ok(HANGUL.test(ko.lore), `Expected Korean alebrije lore for ${al.id}, got: ${ko.lore}`);
   }
 });
 
