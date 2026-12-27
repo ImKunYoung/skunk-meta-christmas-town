@@ -174,7 +174,7 @@ export const MEETING_PRESENTER_ANNOUNCE_KEY = 'meeting-presenter';
 export const MEETING_POLL_ANNOUNCE_KEY = 'meeting-poll';
 export const MEETING_TIMER_ANNOUNCE_KEY = 'meeting-timer';
 
-export function normalizeMeetingPresenter(entry) {
+function normalizeMeetingPresenter(entry) {
   if (!entry || typeof entry !== 'object') return null;
   if (typeof entry.presenterId !== 'string' || !entry.presenterId) return null;
   const presenterName = typeof entry.presenterName === 'string' ? entry.presenterName.trim() : '';
@@ -184,7 +184,7 @@ export function normalizeMeetingPresenter(entry) {
   };
 }
 
-export function normalizeMeetingPoll(entry) {
+function normalizeMeetingPoll(entry) {
   if (!entry || typeof entry !== 'object') return null;
   if (typeof entry.id !== 'string' || !entry.id) return null;
   if (typeof entry.question !== 'string' || !entry.question.trim()) return null;
@@ -229,7 +229,7 @@ export function normalizeMeetingPoll(entry) {
   };
 }
 
-export function normalizeMeetingTimer(entry, { serverNow = null, localNow = Date.now() } = {}) {
+function normalizeMeetingTimer(entry, { serverNow = null, localNow = Date.now() } = {}) {
   if (!entry || typeof entry !== 'object') return createIdleMeetingTimer();
   const durationMs =
     clampMeetingTimerDurationMs(entry.durationMs) ?? MEETING_TIMER_DEFAULT_DURATION_MS;
