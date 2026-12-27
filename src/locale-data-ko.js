@@ -1212,6 +1212,36 @@ export const SPOT_KO = {
     subtitle: '동쪽 언덕 6층 최상단 파노라마 성소',
     action: '동쪽 언덕 정상에서 축제 불꽃 터뜨리기',
   },
+  'plaza-ofrenda': {
+    name: '추억 광장 오프렌다',
+    subtitle: '추억 광장 중앙 추모 제단 · 마리골드 촛불 성소',
+    action: '추억의 촛불 밝히기',
+  },
+  'lantern-street-atelier': {
+    name: '파펠 피카도 공방',
+    subtitle: '등불 거리 종이 공방 · 종이 등불과 축제 깃발',
+    action: '파펠 피카도 깃발 만들기',
+  },
+  'lantern-street-florist': {
+    name: '마리골드 꽃가게',
+    subtitle: '등불 거리 꽃 상점 · 싱그러운 메리골드 꽃잎',
+    action: '싱그러운 메리골드 꽃잎 모으기',
+  },
+  'crown-tower-gallery': {
+    name: '왕관탑 등불 갤러리',
+    subtitle: '서쪽 왕관탑 실내 · 하늘 위 등불 성소',
+    action: '왕관탑 등불 봉화 밝히기',
+  },
+  'west-terrace-casa-altar': {
+    name: '서쪽 테라스 가족 오프렌다',
+    subtitle: '서쪽 언덕 카사 실내 · 아늑한 가족 추모 제단',
+    action: '가족 추모 촛불 밝히기',
+  },
+  'east-terrace-casa-parlor': {
+    name: '동쪽 테라스 기타 살롱',
+    subtitle: '동쪽 언덕 카사 실내 · 어쿠스틱 세레나데 음악방',
+    action: '살롱 기타 연주하기',
+  },
 };
 
 export const BENCH_LABEL_KO = {
