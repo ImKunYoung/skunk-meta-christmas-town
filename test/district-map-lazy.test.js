@@ -315,10 +315,10 @@ test('arrival boot keeps spatial index unbuilt and defers modal paths/pins until
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,
-      29,
-      'expected all 29 landmark spots',
+      37,
+      'expected all 37 landmark spots',
     );
-    assert.equal(byId.get('journal-event-count').textContent, '0 / 73', 'expected all 73 events');
+    assert.equal(byId.get('journal-event-count').textContent, '0 / 82', 'expected all 82 events');
 
     // Second open() must NOT rebuild base paths or static pins
     const regionsBuildsAfterFirstOpen = byId.get('modal-map-regions').replaceChildrenCalls;
@@ -501,7 +501,7 @@ test('createDistrictMap reuses pre-built cached geometry without mutating it and
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,
-      29,
+      37,
       'passing cached geometry must populate all landmark pins',
     );
 

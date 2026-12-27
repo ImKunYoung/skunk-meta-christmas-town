@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 
-import { readAllHudMarkup } from './helpers/hud-markup.js';
+import { readAllHudMarkup, readAllHudStyles } from './helpers/hud-markup.js';
 
 const indexHtml = ['../index.html', '../src/district-map-modal.js', '../src/controls-help-modal.js']
   .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
@@ -10,13 +10,13 @@ const indexHtml = ['../index.html', '../src/district-map-modal.js', '../src/cont
   .join('\n');
 const styleCss = [
   '../src/style.css',
-  '../src/hud-shell.css',
   '../src/hud-modal-chrome.css',
   '../src/district-map-modal.css',
   '../src/controls-help-modal.css',
   '../src/photo-mode.css',
 ]
   .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .concat(readAllHudStyles())
   .join('\n');
 
 function hexToRgba(hex) {

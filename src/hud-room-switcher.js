@@ -1,6 +1,6 @@
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
 import { setFieldErrorState } from './field-error.js';
-import { HOST_TOPIC_CONTROLS_HTML } from './hud-shell.js';
+import { HOST_MODERATION_CONTROLS_HTML, HOST_TOPIC_CONTROLS_HTML } from './hud-shell.js';
 import { t } from './i18n-core.js';
 import {
   closeRoomSocketGracefully,
@@ -23,6 +23,8 @@ export function createHudRoomSwitcherController({
   onPromoteSocket = null,
   onFetchRoomOccupancy = null,
   onUpdateRoomSettings = null,
+  onMuteAll = null,
+  onLowerAllHands = null,
   onShowToast = null,
   onAnnounce = null,
   announcer = null,
@@ -52,6 +54,16 @@ export function createHudRoomSwitcherController({
   const hostPasscodeInputEl = byIdEl('hud-room-host-passcode-input');
   const hostPasscodeClearEl = byIdEl('hud-room-host-passcode-clear');
   const hostPasscodeStatusEl = byIdEl('hud-room-host-passcode-status');
+  if (
+    hostControlsEl &&
+    !byIdEl('hud-room-mute-all') &&
+    typeof hostControlsEl.insertAdjacentHTML === 'function'
+  ) {
+    hostControlsEl.insertAdjacentHTML('beforeend', HOST_MODERATION_CONTROLS_HTML);
+  }
+  const hostModerationLabelEl = byIdEl('hud-room-host-moderation-label');
+  const muteAllEl = byIdEl('hud-room-mute-all');
+  const lowerAllHandsEl = byIdEl('hud-room-lower-all-hands');
   if (
     hostControlsEl &&
     !byIdEl('hud-room-host-topic-form') &&
@@ -267,6 +279,8 @@ export function createHudRoomSwitcherController({
           });
         } else if (packet.code === 'room_locked') {
           fail({ key: 'room.lockedError' });
+        } else if (packet.code === 'kicked_by_host') {
+          fail({ key: 'room.kickedError' });
         } else {
           fail({ rawMessage: packet.message || null });
         }
@@ -352,6 +366,15 @@ export function createHudRoomSwitcherController({
     if (hostTopicClearEl) {
       hostTopicClearEl.textContent = t('room.hostTopicClear');
       hostTopicClearEl.hidden = !currentTopic;
+    }
+    if (hostModerationLabelEl) {
+      hostModerationLabelEl.textContent = t('room.hostModerationLabel');
+    }
+    if (muteAllEl) {
+      muteAllEl.textContent = t('room.hostMuteAll');
+    }
+    if (lowerAllHandsEl) {
+      lowerAllHandsEl.textContent = t('room.hostLowerAllHands');
     }
   }
 
@@ -496,6 +519,14 @@ export function createHudRoomSwitcherController({
   lockToggleEl?.addEventListener('click', () => {
     const current = Boolean(getState()?.roomSettings?.locked);
     onUpdateRoomSettings?.({ locked: !current });
+  });
+
+  muteAllEl?.addEventListener('click', () => {
+    onMuteAll?.();
+  });
+
+  lowerAllHandsEl?.addEventListener('click', () => {
+    onLowerAllHands?.();
   });
 
   hostPasscodeFormEl?.addEventListener('submit', (event) => {

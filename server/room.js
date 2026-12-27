@@ -114,6 +114,10 @@ const PING_INTERVAL = 2_000;
 const PING_BURST = 3;
 const ROOM_SETTINGS_INTERVAL = 500;
 const ROOM_SETTINGS_BURST = 4;
+const HOST_MODERATION_INTERVAL = 400;
+const HOST_MODERATION_BURST = 6;
+const KICK_COOLDOWN_MS = 5 * 60_000;
+const MAX_KICKED_IPS = 128;
 const PASSCODE_UPDATE_INTERVAL = 2_000;
 const PASSCODE_UPDATE_BURST = 2;
 const MAX_CONCURRENT_SCRYPT = 2;
@@ -320,6 +324,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
   const passcodeUpdateIntervalMs = options.passcodeUpdateIntervalMs ?? PASSCODE_UPDATE_INTERVAL;
   const passcodeUpdateBurst = Math.max(1, options.passcodeUpdateBurst ?? PASSCODE_UPDATE_BURST);
+  const kickCooldownMs = Math.max(0, options.kickCooldownMs ?? KICK_COOLDOWN_MS);
   const maxConcurrentScrypt = Math.max(1, options.maxConcurrentScrypt ?? MAX_CONCURRENT_SCRYPT);
   const hashPasscodeFn = options.hashPasscode ?? hashPasscode;
   const verifyPasscodeHashFn = options.verifyPasscodeHash ?? verifyPasscodeHash;
@@ -898,9 +903,43 @@ export function attachRoom(http, publicOrigin, options = {}) {
     let passcodeGeneration = 0;
     let disposed = false;
     let hostId = null;
+    const kickedByIp = new Map();
     let moveFlushTimer = null;
     let idleTimer = null;
     let emptyOrder = ++emptyRoomSeq;
+
+    function isRoomHost(peer) {
+      return isCustomRoom && Boolean(hostId) && peer?.player?.id === hostId;
+    }
+
+    function pruneExpiredKicks(nowMs = Date.now()) {
+      for (const [kickedIp, expiresAt] of kickedByIp) {
+        if (expiresAt <= nowMs) kickedByIp.delete(kickedIp);
+      }
+    }
+
+    function recordKickCooldown(ip, nowMs = Date.now()) {
+      if (kickCooldownMs <= 0 || !ip || ip === 'unknown') return;
+      pruneExpiredKicks(nowMs);
+      kickedByIp.delete(ip);
+      while (kickedByIp.size >= MAX_KICKED_IPS) {
+        const oldestIp = kickedByIp.keys().next().value;
+        if (oldestIp === undefined) break;
+        kickedByIp.delete(oldestIp);
+      }
+      kickedByIp.set(ip, nowMs + kickCooldownMs);
+    }
+
+    function isIpKicked(ip, nowMs = Date.now()) {
+      if (kickCooldownMs <= 0 || !ip || ip === 'unknown') return false;
+      const expiresAt = kickedByIp.get(ip);
+      if (expiresAt === undefined) return false;
+      if (expiresAt <= nowMs) {
+        kickedByIp.delete(ip);
+        return false;
+      }
+      return true;
+    }
 
     function getRoomSettingsFor(playerId) {
       return {
@@ -1332,6 +1371,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           chatDelete: createTokenBucket(CHAT_DELETE_BURST, CHAT_DELETE_INTERVAL, now),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
+          hostModeration: createTokenBucket(HOST_MODERATION_BURST, HOST_MODERATION_INTERVAL, now),
           passcodeUpdate: createTokenBucket(passcodeUpdateBurst, passcodeUpdateIntervalMs, now),
           meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
           meetingPoll: createTokenBucket(MEETING_POLL_BURST, MEETING_POLL_INTERVAL, now),
@@ -2679,6 +2719,177 @@ export function attachRoom(http, publicOrigin, options = {}) {
           broadcastRoomSettings();
         }
       }
+      if (message.type === 'mute_peer') {
+        if (!isRoomHost(peer)) return;
+        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (!isValidPeerId(targetId) || targetId === peer.player.id) return;
+        const target = findPeerById(targetId);
+        if (!target) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        target.peer.player.mic = false;
+        target.peer.player.speaking = false;
+        broadcast({
+          type: 'voice',
+          id: target.peer.player.id,
+          mic: false,
+          speaking: false,
+        });
+        send(
+          target.socket,
+          JSON.stringify({
+            type: 'host_moderation',
+            action: 'muted',
+            byName: peer.player.name,
+          }),
+        );
+        send(
+          socket,
+          JSON.stringify({
+            type: 'host_moderation_result',
+            action: 'mute_peer',
+            targetId: target.peer.player.id,
+            targetName: target.peer.player.name,
+          }),
+        );
+      }
+      if (message.type === 'mute_all') {
+        if (!isRoomHost(peer)) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        let mutedCount = 0;
+        for (const [targetSocket, targetPeer] of players) {
+          if (targetSocket === socket || targetPeer.player.id === peer.player.id) continue;
+          if (!targetPeer.player.mic && !targetPeer.player.speaking) continue;
+          targetPeer.player.mic = false;
+          targetPeer.player.speaking = false;
+          mutedCount += 1;
+          broadcast({
+            type: 'voice',
+            id: targetPeer.player.id,
+            mic: false,
+            speaking: false,
+          });
+          send(
+            targetSocket,
+            JSON.stringify({
+              type: 'host_moderation',
+              action: 'muted',
+              all: true,
+              byName: peer.player.name,
+            }),
+          );
+        }
+        send(
+          socket,
+          JSON.stringify({
+            type: 'host_moderation_result',
+            action: 'mute_all',
+            count: mutedCount,
+          }),
+        );
+      }
+      if (message.type === 'lower_hand') {
+        if (!isRoomHost(peer)) return;
+        if (message.all === true) {
+          if (!consumeToken(peer.rateLimits.hostModeration)) return;
+          let loweredCount = 0;
+          for (const [targetSocket, targetPeer] of players) {
+            if (!targetPeer.player.handRaised) continue;
+            targetPeer.player.handRaised = false;
+            targetPeer.player.handRaisedAt = null;
+            loweredCount += 1;
+            broadcast({
+              type: 'raise_hand',
+              id: targetPeer.player.id,
+              raised: false,
+              handRaisedAt: null,
+            });
+            if (targetSocket !== socket) {
+              send(
+                targetSocket,
+                JSON.stringify({
+                  type: 'host_moderation',
+                  action: 'hand_lowered',
+                  all: true,
+                  byName: peer.player.name,
+                }),
+              );
+            }
+          }
+          send(
+            socket,
+            JSON.stringify({
+              type: 'host_moderation_result',
+              action: 'lower_all_hands',
+              count: loweredCount,
+            }),
+          );
+          return;
+        }
+        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (!isValidPeerId(targetId)) return;
+        const target = findPeerById(targetId);
+        if (!target) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        if (!target.peer.player.handRaised) return;
+        target.peer.player.handRaised = false;
+        target.peer.player.handRaisedAt = null;
+        broadcast({
+          type: 'raise_hand',
+          id: target.peer.player.id,
+          raised: false,
+          handRaisedAt: null,
+        });
+        if (target.socket !== socket) {
+          send(
+            target.socket,
+            JSON.stringify({
+              type: 'host_moderation',
+              action: 'hand_lowered',
+              byName: peer.player.name,
+            }),
+          );
+        }
+        send(
+          socket,
+          JSON.stringify({
+            type: 'host_moderation_result',
+            action: 'lower_hand',
+            targetId: target.peer.player.id,
+            targetName: target.peer.player.name,
+          }),
+        );
+      }
+      if (message.type === 'kick') {
+        if (!isRoomHost(peer)) return;
+        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (!isValidPeerId(targetId) || targetId === peer.player.id) return;
+        const target = findPeerById(targetId);
+        if (!target) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        const targetName = target.peer.player.name;
+        recordKickCooldown(target.peer.ip);
+        remove(target.socket, { explicitLeave: true });
+        send(
+          target.socket,
+          JSON.stringify({
+            type: 'error',
+            code: 'kicked_by_host',
+            message: 'You were removed from this room by the host.',
+          }),
+        );
+        if (target.socket.readyState === WebSocket.OPEN) {
+          target.socket.close(1008, 'Removed by host');
+        }
+        send(
+          socket,
+          JSON.stringify({
+            type: 'host_moderation_result',
+            action: 'kick',
+            targetId,
+            targetName,
+          }),
+        );
+      }
       if (message.type === 'ping') {
         if (typeof message.ts !== 'number' || !Number.isFinite(message.ts)) return;
         if (!consumeToken(peer.rateLimits.ping)) return;
@@ -2700,6 +2911,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       passcodeHash = null;
       passcodeGeneration += 1;
       hostId = null;
+      kickedByIp.clear();
       for (const [token, record] of resumeSessions) {
         clearTimeout(record.timer);
         globalResumeSessions.delete(token);
@@ -2719,6 +2931,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       isUnlisted: () => unlisted,
       isLocked: () => locked,
       hasPasscode: () => Boolean(passcodeHash),
+      isIpKicked: (ip) => isIpKicked(ip),
       getPublicTopic: () => (locked || passcodeHash ? '' : topic),
       verifyPasscode: (passcode) => {
         if (!passcode || !passcodeSalt || !passcodeHash) return Promise.resolve(false);
@@ -2743,6 +2956,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
   createRoomInstance(DEFAULT_ROOM_ID);
 
   async function validateExistingCustomRoom(existing, requestedRoomId, joinOptions, isSocketOpen) {
+    if (existing.isIpKicked(joinOptions.ip)) {
+      return createJoinRejection(
+        'kicked_by_host',
+        'You were removed from this room by the host. Try again later.',
+        1008,
+      );
+    }
     const hasValidResume = Boolean(
       joinOptions.resumeToken && existing.resumeSessions.has(joinOptions.resumeToken),
     );
@@ -2765,6 +2985,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
             'join_rate_limited',
             'Room state changed. Try again shortly.',
             1013,
+          );
+        }
+        if (existing.isIpKicked(joinOptions.ip)) {
+          return createJoinRejection(
+            'kicked_by_host',
+            'You were removed from this room by the host. Try again later.',
+            1008,
           );
         }
         if (!validPasscode) {
@@ -2963,7 +3190,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             try {
               const result = await resolveTargetRoom(
                 requestedRoomId,
-                { unlisted, passcode, topic, resumeToken: token },
+                { unlisted, passcode, topic, resumeToken: token, ip },
                 () => !released && socket.readyState === WebSocket.OPEN,
               );
               const { room: targetRoom, closeCode, errorCode, error, aborted, created } = result;

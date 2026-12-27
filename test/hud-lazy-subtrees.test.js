@@ -250,6 +250,59 @@ test('production build splits all 6 deferred HUD subtree chunks and shrinks hud-
     brotliBytes < 10_000,
     `Expected ${hudShellJsName} brotli size (${brotliBytes} B) to stay under 10,000 B`,
   );
+
+  // All 5 co-located lazy HUD CSS chunks and their pre-compressed .br assets must be emitted separately.
+  for (const prefix of [
+    'hud-meeting-reader',
+    'hud-onboarding',
+    'hud-nav-controls',
+    'hud-settings-popover',
+    'hud-room-switcher',
+  ]) {
+    const cssChunk = assetFiles.find((name) => new RegExp(`^${prefix}-.*\\.css$`).test(name));
+    assert.ok(cssChunk, `expected async CSS chunk ${prefix}-*.css in dist/assets`);
+    assert.ok(
+      assetFiles.includes(`${cssChunk}.br`),
+      `expected pre-compressed ${cssChunk}.br in dist/assets`,
+    );
+  }
+
+  const hudShellCssName = assetFiles.find((name) => /^hud-shell-.*\.css$/.test(name));
+  assert.ok(hudShellCssName, 'expected dist/assets/hud-shell-*.css');
+  const hudShellCssBuf = readFileSync(path.join(distAssetsDir, hudShellCssName));
+  const hudShellCssRawBytes = hudShellCssBuf.length;
+  const hudShellCssBrBytes = brotliCompressSync(hudShellCssBuf).length;
+  assert.ok(
+    hudShellCssRawBytes < 76_000,
+    `Expected ${hudShellCssName} raw size (${hudShellCssRawBytes} B) to stay under 76,000 B`,
+  );
+  assert.ok(
+    hudShellCssBrBytes < 12_000,
+    `Expected ${hudShellCssName} brotli size (${hudShellCssBrBytes} B) to stay under 12,000 B`,
+  );
+});
+
+test('src/hud-session.js co-locates dynamic CSS imports in Promise.all with all five lazy HUD loaders', () => {
+  const hudSessionSrc = readFileSync(new URL('src/hud-session.js', root), 'utf8');
+  const loaderCssPairs = [
+    ['ensureMeetingSlideReader', './hud-meeting-reader.css', './hud-meeting-reader.js'],
+    ['ensureHudRoomSwitcher', './hud-room-switcher.css', './hud-room-switcher.js'],
+    ['ensureOnboardingChecklist', './hud-onboarding.css', './hud-onboarding.js'],
+    ['ensureSettingsPopover', './hud-settings-popover.css', './hud-settings-popover.js'],
+    ['ensureNavPad', './hud-nav-controls.css', './hud-nav-pad.js'],
+    ['ensureTouchControls', './hud-nav-controls.css', './hud-touch-controls.js'],
+  ];
+  for (const [loaderName, cssPath, jsPath] of loaderCssPairs) {
+    const escapedCss = cssPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedJs = jsPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      hudSessionSrc,
+      new RegExp(
+        `const ${loaderName} = createDeferredLoader\\([\\s\\S]*?Promise\\.all\\(\\[\\s*import\\('${escapedCss}'\\),\\s*import\\('${escapedJs}'\\),?\\s*\\]\\)`,
+      ),
+      `Expected ${loaderName} to load ${cssPath} and ${jsPath} in parallel via Promise.all`,
+    );
+  }
 });
 
 test('lazy overlay triggers omit dangling static aria-controls and declare aria-expanded="false"', () => {

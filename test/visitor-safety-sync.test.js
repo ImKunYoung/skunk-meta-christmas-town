@@ -676,7 +676,9 @@ test('CSS splits touch .roster-actions into social and safety rows with >= 44px 
   const css =
     readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
     '\n' +
-    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+    '\n' +
+    readFileSync(new URL('../src/hud-room-switcher.css', import.meta.url), 'utf8');
   assert.match(css, /\.roster-popover\s*\{[^}]*background:\s*#1c132b;/);
   assert.doesNotMatch(css, /\.roster-popover\s*\{[^}]*background:\s*var\(--glass\)/);
   assert.match(css, /\.roster-actions-social\s*\{/);

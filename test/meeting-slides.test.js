@@ -1050,10 +1050,11 @@ test('createPrivateZoneHudController avoids slide DOM writes and preserves <li> 
 });
 
 test('hud-shell.js and hud-shell.css make #meeting-slide-body and #hud-stack keyboard-focusable scrollable regions', async () => {
-  const [hudShellBase, meetingReader, hudCss] = await Promise.all([
+  const [hudShellBase, meetingReader, hudCss, meetingCss] = await Promise.all([
     readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-meeting-reader.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-shell.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8'),
   ]);
   const hudShell = `${hudShellBase}\n${meetingReader}`;
 
@@ -1077,9 +1078,14 @@ test('hud-shell.js and hud-shell.css make #meeting-slide-body and #hud-stack key
   );
 
   assert.match(
+    meetingCss,
+    /#meeting-slide-body:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;/,
+    'Expected :focus-visible outline rule for #meeting-slide-body in src/hud-meeting-reader.css',
+  );
+  assert.match(
     hudCss,
-    /#meeting-slide-body:focus-visible,\s*#hud-stack:focus-visible,\s*#chat-log:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;/,
-    'Expected shared :focus-visible outline rule for #chat-log, #meeting-slide-body, and #hud-stack',
+    /#hud-stack:focus-visible,\s*#chat-log:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;/,
+    'Expected shared :focus-visible outline rule for #hud-stack and #chat-log in src/hud-shell.css',
   );
 
   const { setLocale, t } = await import('../src/i18n.js');
