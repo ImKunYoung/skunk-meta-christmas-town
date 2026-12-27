@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { readAllHudMarkup } from './helpers/hud-markup.js';
+import { readAllHudMarkup, readAllHudStyles } from './helpers/hud-markup.js';
 
 const html =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
@@ -11,7 +11,7 @@ const html =
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
   '\n' +
-  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+  readAllHudStyles() +
   '\n' +
   fs.readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8') +
   '\n' +
@@ -170,7 +170,10 @@ test('index.html applies shared reflow classes while preserving all required ele
 });
 
 test('src/hud-shell.css constrains .nav-pad to the viewport, floats it on short viewports, and preserves coarse-pointer docking', () => {
-  const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  const hudShellCss = fs.readFileSync(
+    new URL('../src/hud-nav-controls.css', import.meta.url),
+    'utf8',
+  );
 
   const baseNavPadRule = hudShellCss.match(/\n\.nav-pad\s*\{([^}]*)\}/);
   assert.ok(baseNavPadRule, 'Expected base .nav-pad rule in src/hud-shell.css');
@@ -223,7 +226,10 @@ test('src/hud-shell.css constrains .nav-pad to the viewport, floats it on short 
 });
 
 test('room switcher popover grids constrain column tracks and wrap custom form rows for 320px reflow', () => {
-  const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  const hudShellCss = fs.readFileSync(
+    new URL('../src/hud-room-switcher.css', import.meta.url),
+    'utf8',
+  );
   const baseStyleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 
   for (const selector of [

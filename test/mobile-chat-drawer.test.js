@@ -7,14 +7,19 @@ import { t } from '../src/i18n.js';
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
   '\n' +
-  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-nav-controls.css', import.meta.url), 'utf8');
 const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 function extractNarrowCoarse420Block(css) {
-  const match = css.match(
-    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*420px\)\s*\{([\s\S]*?)\n\}/,
-  );
-  return match ? match[1] : '';
+  return [
+    ...css.matchAll(
+      /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*420px\)\s*\{([\s\S]*?)\n\}/g,
+    ),
+  ]
+    .map((m) => m[1])
+    .join('\n');
 }
 
 test('setChatOpen syncs data-chat-open state attribute on #hud', () => {

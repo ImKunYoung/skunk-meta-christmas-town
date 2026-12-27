@@ -2355,6 +2355,19 @@ async function districtTour({ includeExtras = true } = {}) {
   await a.page.evaluate(() => {
     document.querySelector('.presence-card > summary')?.click();
   });
+  // The first open lazily fetches the room switcher CSS chunk; wait for the roster popover
+  // controls to gain layout before reading their visibility.
+  await a.page.waitForFunction(
+    () => {
+      const muteBtn = document.querySelector(
+        '#roster li:not([data-own="true"]):not(.roster-group-header) .roster-mute',
+      );
+      const rect = muteBtn?.getBoundingClientRect();
+      return Boolean(rect && rect.width > 0 && rect.height > 0);
+    },
+    null,
+    { timeout },
+  );
   const initial = await readRosterState();
   const { muteAfterFirst, muteAfterSecond, koLocale } = await a.page.evaluate(() => {
     const muteBtn = document.querySelector(

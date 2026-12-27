@@ -919,7 +919,10 @@ test('createRoomTopicNoticeController renders plain text, hides on overflow/empt
 });
 
 test('hud-shell.css constrains room popover grid tracks, prevents desktop trigger wrapping, and keeps narrow top bar single-row', () => {
-  const hudCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  const hudCss =
+    fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+    '\n' +
+    fs.readFileSync(new URL('../src/hud-room-switcher.css', import.meta.url), 'utf8');
 
   const popoverRule = hudCss.match(/\.hud-room-popover\s*\{([^}]+)\}/);
   assert.ok(popoverRule, 'expected .hud-room-popover rule');
