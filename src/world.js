@@ -19,6 +19,7 @@ import {
   spots as spotDefs,
 } from '../shared/navigation.js';
 import {
+  clampCameraZoomDistance,
   clampLookSensitivity,
   clampPhotoFov,
   computeLookDelta,
@@ -2123,6 +2124,25 @@ export function createWorld(canvas, names, initialGraphics) {
       }
       characters.setLocalVisible(cameraMode === 'third-person', LOCAL_VISIBILITY_OPTIONS);
       return cameraMode;
+    },
+    setCameraPreferences({ cameraMode: nextMode, zoomDistance: nextZoomDistance } = {}) {
+      if (nextMode !== undefined) {
+        cameraMode = nextMode === 'third-person' ? 'third-person' : 'first-person';
+        cameraBlend = cameraMode === 'third-person' ? 1 : 0;
+        if (cameraMode === 'first-person') {
+          selfieOrbit = false;
+        }
+        characters.setLocalVisible(cameraMode === 'third-person', LOCAL_VISIBILITY_OPTIONS);
+      }
+      if (nextZoomDistance !== undefined) {
+        const clamped = clampCameraZoomDistance(nextZoomDistance);
+        targetZoomDistance = clamped;
+        zoomDistance = clamped;
+      }
+      return {
+        cameraMode,
+        zoomDistance: targetZoomDistance,
+      };
     },
     toggleCameraMode() {
       return this.setCameraMode(cameraMode === 'third-person' ? 'first-person' : 'third-person');

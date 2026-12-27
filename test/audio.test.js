@@ -1880,8 +1880,9 @@ test('update() preserves stationary crossfade smoothing, stereo pan, moving-NPC 
 });
 
 test('600 stationary update() frames with activeLeases and 57 NPCs allocate near-zero steady-state heap bytes', () => {
-  // Run in an isolated --expose-gc subprocess so GC is deterministic and earlier mock-AudioContext
-  // tests do not pollute V8 inline caches across 20+ distinct mock classes.
+  // Run in an isolated --expose-gc --no-concurrent-recompilation subprocess so GC and V8 JIT
+  // compilation are deterministic and earlier mock-AudioContext tests do not pollute V8 inline
+  // caches across 20+ distinct mock classes.
   const audioUrl = new URL('../src/audio.js', import.meta.url).href;
   const script = `
     import { createCocoAudio } from ${JSON.stringify(audioUrl)};
@@ -1977,7 +1978,7 @@ test('600 stationary update() frames with activeLeases and 57 NPCs allocate near
 
   const output = execFileSync(
     process.execPath,
-    ['--expose-gc', '--input-type=module', '-e', script],
+    ['--expose-gc', '--no-concurrent-recompilation', '--input-type=module', '-e', script],
     {
       encoding: 'utf8',
     },
@@ -2393,7 +2394,7 @@ test('onNpcPhrase fires with (agent, soundKind, gainAmt), supports unsubscribe, 
 
   const output = execFileSync(
     process.execPath,
-    ['--expose-gc', '--input-type=module', '-e', script],
+    ['--expose-gc', '--no-concurrent-recompilation', '--input-type=module', '-e', script],
     { encoding: 'utf8' },
   );
   const heapDelta = Number(output.trim());

@@ -8,6 +8,7 @@ import {
   clampCameraZoomDistance,
   clampLookSensitivity,
   computeLookDelta,
+  DEFAULT_CAMERA_MODE,
   DEFAULT_CAMERA_ZOOM_DISTANCE,
   DEFAULT_INVERT_Y,
   DEFAULT_LOOK_SENSITIVITY,
@@ -21,6 +22,8 @@ import {
   MIN_LOOK_SENSITIVITY,
   normalizeWheelDelta,
   PINCH_ZOOM_DELTA_SCALE,
+  parseSavedCameraMode,
+  parseSavedCameraZoomDistance,
   parseSavedInvertY,
   parseSavedLookSensitivity,
   pinchSpanDeltaToZoomDeltaY,
@@ -115,35 +118,76 @@ test('loadCameraSettings and saveCameraSettings persist safely and ignore storag
   assert.deepEqual(loadCameraSettings(storage), {
     sensitivity: DEFAULT_LOOK_SENSITIVITY,
     invertY: DEFAULT_INVERT_Y,
+    cameraMode: DEFAULT_CAMERA_MODE,
+    zoomDistance: DEFAULT_CAMERA_ZOOM_DISTANCE,
   });
 
-  saveCameraSettings(storage, { sensitivity: 1.8, invertY: true });
+  saveCameraSettings(storage, {
+    sensitivity: 1.8,
+    invertY: true,
+    cameraMode: 'third-person',
+    zoomDistance: 5.25,
+  });
   assert.equal(store.get(CAMERA_STORAGE_KEYS.lookSensitivity), '1.8');
   assert.equal(store.get(CAMERA_STORAGE_KEYS.invertY), 'true');
-  assert.deepEqual(loadCameraSettings(storage), { sensitivity: 1.8, invertY: true });
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.cameraMode), 'third-person');
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.zoomDistance), '5.25');
+  assert.deepEqual(loadCameraSettings(storage), {
+    sensitivity: 1.8,
+    invertY: true,
+    cameraMode: 'third-person',
+    zoomDistance: 5.25,
+  });
 
   saveCameraSettings(storage, { sensitivity: 1.25 });
   assert.equal(store.get(CAMERA_STORAGE_KEYS.lookSensitivity), '1.25');
   assert.equal(store.get(CAMERA_STORAGE_KEYS.invertY), 'true');
-  assert.deepEqual(loadCameraSettings(storage), { sensitivity: 1.25, invertY: true });
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.cameraMode), 'third-person');
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.zoomDistance), '5.25');
+  assert.deepEqual(loadCameraSettings(storage), {
+    sensitivity: 1.25,
+    invertY: true,
+    cameraMode: 'third-person',
+    zoomDistance: 5.25,
+  });
 
-  saveCameraSettings(storage, { invertY: false });
+  saveCameraSettings(storage, { invertY: false, cameraMode: 'first-person', zoomDistance: 99 });
   assert.equal(store.get(CAMERA_STORAGE_KEYS.lookSensitivity), '1.25');
   assert.equal(store.get(CAMERA_STORAGE_KEYS.invertY), 'false');
-  assert.deepEqual(loadCameraSettings(storage), { sensitivity: 1.25, invertY: false });
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.cameraMode), 'first-person');
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.zoomDistance), String(MAX_CAMERA_ZOOM_DISTANCE));
+  assert.deepEqual(loadCameraSettings(storage), {
+    sensitivity: 1.25,
+    invertY: false,
+    cameraMode: 'first-person',
+    zoomDistance: MAX_CAMERA_ZOOM_DISTANCE,
+  });
 
   store.set(CAMERA_STORAGE_KEYS.lookSensitivity, 'corrupt');
   store.set(CAMERA_STORAGE_KEYS.invertY, 'nope');
+  store.set(CAMERA_STORAGE_KEYS.cameraMode, 'orbit-invalid');
+  store.set(CAMERA_STORAGE_KEYS.zoomDistance, 'not-a-number');
   assert.deepEqual(loadCameraSettings(storage), {
     sensitivity: DEFAULT_LOOK_SENSITIVITY,
     invertY: DEFAULT_INVERT_Y,
+    cameraMode: DEFAULT_CAMERA_MODE,
+    zoomDistance: DEFAULT_CAMERA_ZOOM_DISTANCE,
   });
 
   assert.deepEqual(loadCameraSettings(null), {
     sensitivity: DEFAULT_LOOK_SENSITIVITY,
     invertY: DEFAULT_INVERT_Y,
+    cameraMode: DEFAULT_CAMERA_MODE,
+    zoomDistance: DEFAULT_CAMERA_ZOOM_DISTANCE,
   });
-  assert.doesNotThrow(() => saveCameraSettings(null, { sensitivity: 1.5, invertY: true }));
+  assert.doesNotThrow(() =>
+    saveCameraSettings(null, {
+      sensitivity: 1.5,
+      invertY: true,
+      cameraMode: 'third-person',
+      zoomDistance: 4,
+    }),
+  );
 
   const brokenStorage = {
     getItem() {
@@ -156,8 +200,77 @@ test('loadCameraSettings and saveCameraSettings persist safely and ignore storag
   assert.deepEqual(loadCameraSettings(brokenStorage), {
     sensitivity: DEFAULT_LOOK_SENSITIVITY,
     invertY: DEFAULT_INVERT_Y,
+    cameraMode: DEFAULT_CAMERA_MODE,
+    zoomDistance: DEFAULT_CAMERA_ZOOM_DISTANCE,
   });
-  assert.doesNotThrow(() => saveCameraSettings(brokenStorage, { sensitivity: 2, invertY: true }));
+  assert.doesNotThrow(() =>
+    saveCameraSettings(brokenStorage, {
+      sensitivity: 2,
+      invertY: true,
+      cameraMode: 'third-person',
+      zoomDistance: 6,
+    }),
+  );
+});
+
+test('parseSavedCameraMode and parseSavedCameraZoomDistance validate and clamp stored values', () => {
+  assert.equal(parseSavedCameraMode('third-person'), 'third-person');
+  assert.equal(parseSavedCameraMode('first-person'), 'first-person');
+  for (const invalid of [null, undefined, '', 'THIRD-PERSON', 'free', 123, true]) {
+    assert.equal(
+      parseSavedCameraMode(invalid),
+      DEFAULT_CAMERA_MODE,
+      `Expected default cameraMode for ${String(invalid)}`,
+    );
+  }
+
+  assert.equal(parseSavedCameraZoomDistance('4.75'), 4.75);
+  assert.equal(parseSavedCameraZoomDistance(0.2), MIN_CAMERA_ZOOM_DISTANCE);
+  assert.equal(parseSavedCameraZoomDistance(42), MAX_CAMERA_ZOOM_DISTANCE);
+  for (const invalid of [null, undefined, '', '   ', 'NaN', 'abc', Infinity, true, false]) {
+    assert.equal(
+      parseSavedCameraZoomDistance(invalid),
+      DEFAULT_CAMERA_ZOOM_DISTANCE,
+      `Expected default zoomDistance for ${String(invalid)}`,
+    );
+  }
+});
+
+test('world.js, main.js, and hud-session.js hydrate and persist cameraMode and zoomDistance', async () => {
+  const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
+  const mainSrc = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+  const hudSrc = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  assert.match(
+    worldSrc,
+    /setCameraPreferences\(\{\s*cameraMode:\s*nextMode,\s*zoomDistance:\s*nextZoomDistance\s*\}\s*=\s*\{\}\)/,
+    'Expected world.setCameraPreferences setter in src/world.js',
+  );
+  assert.match(
+    mainSrc,
+    /world = createWorld\(canvas, names, graphicsSettings\);[\s\S]*?world\.setCameraPreferences\?\.\(\{\s*cameraMode:\s*savedCameraSettings\.cameraMode,\s*zoomDistance:\s*savedCameraSettings\.zoomDistance,?\s*\}\);/,
+    'Expected src/main.js to hydrate cameraMode and zoomDistance right after createWorld',
+  );
+  assert.match(
+    hudSrc,
+    /function toggleCameraView\(\)[\s\S]*?saveCameraSettings\(getLocalStorage\(\),\s*\{\s*cameraMode:\s*mode\s*\}\);/,
+    'Expected toggleCameraView to persist cameraMode',
+  );
+  assert.match(
+    hudSrc,
+    /function stepWorldZoom\(direction\)[\s\S]*?saveCameraSettings\(getLocalStorage\(\),\s*\{\s*cameraMode:\s*zoomResult\.cameraMode,\s*zoomDistance:\s*zoomResult\.zoomDistance,?\s*\}\);/,
+    'Expected stepWorldZoom to persist cameraMode and zoomDistance',
+  );
+  assert.match(
+    hudSrc,
+    /world\.adjustCameraZoom\(event\.deltaY,\s*event\.deltaMode\);[\s\S]*?saveCameraSettings\(getLocalStorage\(\),\s*\{\s*cameraMode:\s*zoomResult\.cameraMode,\s*zoomDistance:\s*zoomResult\.zoomDistance,?\s*\}\);/,
+    'Expected wheel zoom handler to persist cameraMode and zoomDistance',
+  );
+  assert.match(
+    hudSrc,
+    /world\.adjustCameraZoom\(deltaY,\s*0\);[\s\S]*?saveCameraSettings\(getLocalStorage\(\),\s*\{\s*cameraMode:\s*zoomResult\.cameraMode,\s*zoomDistance:\s*zoomResult\.zoomDistance,?\s*\}\);/,
+    'Expected pinch zoom handler to persist cameraMode and zoomDistance',
+  );
 });
 
 test('camera settings controls exist in index.html and have EN/KO localization parity', async () => {

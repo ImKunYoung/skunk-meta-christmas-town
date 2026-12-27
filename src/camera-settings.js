@@ -1,7 +1,11 @@
 export const CAMERA_STORAGE_KEYS = {
   lookSensitivity: 'coco.lookSensitivity',
   invertY: 'coco.invertY',
+  cameraMode: 'coco.cameraMode',
+  zoomDistance: 'coco.zoomDistance',
 };
+
+export const DEFAULT_CAMERA_MODE = 'first-person';
 
 export const MIN_LOOK_SENSITIVITY = 0.25;
 export const MAX_LOOK_SENSITIVITY = 2.5;
@@ -135,6 +139,14 @@ export function parseSavedInvertY(raw) {
   return raw === 'true' || raw === true;
 }
 
+export function parseSavedCameraMode(raw) {
+  return raw === 'third-person' ? 'third-person' : DEFAULT_CAMERA_MODE;
+}
+
+export function parseSavedCameraZoomDistance(raw) {
+  return clampCameraZoomDistance(raw);
+}
+
 export function computeLookDelta(
   dx,
   dy,
@@ -151,22 +163,33 @@ export function computeLookDelta(
 export function loadCameraSettings(storage) {
   let rawSensitivity = null;
   let rawInvertY = null;
+  let rawCameraMode = null;
+  let rawZoomDistance = null;
   try {
     rawSensitivity = storage?.getItem?.(CAMERA_STORAGE_KEYS.lookSensitivity) ?? null;
     rawInvertY = storage?.getItem?.(CAMERA_STORAGE_KEYS.invertY) ?? null;
+    rawCameraMode = storage?.getItem?.(CAMERA_STORAGE_KEYS.cameraMode) ?? null;
+    rawZoomDistance = storage?.getItem?.(CAMERA_STORAGE_KEYS.zoomDistance) ?? null;
   } catch {
     return {
       sensitivity: DEFAULT_LOOK_SENSITIVITY,
       invertY: DEFAULT_INVERT_Y,
+      cameraMode: DEFAULT_CAMERA_MODE,
+      zoomDistance: DEFAULT_CAMERA_ZOOM_DISTANCE,
     };
   }
   return {
     sensitivity: parseSavedLookSensitivity(rawSensitivity),
     invertY: parseSavedInvertY(rawInvertY),
+    cameraMode: parseSavedCameraMode(rawCameraMode),
+    zoomDistance: parseSavedCameraZoomDistance(rawZoomDistance),
   };
 }
 
-export function saveCameraSettings(storage, { sensitivity, invertY } = {}) {
+export function saveCameraSettings(
+  storage,
+  { sensitivity, invertY, cameraMode, zoomDistance } = {},
+) {
   try {
     if (sensitivity !== undefined) {
       storage?.setItem?.(
@@ -176,6 +199,15 @@ export function saveCameraSettings(storage, { sensitivity, invertY } = {}) {
     }
     if (invertY !== undefined) {
       storage?.setItem?.(CAMERA_STORAGE_KEYS.invertY, String(Boolean(invertY)));
+    }
+    if (cameraMode !== undefined) {
+      storage?.setItem?.(CAMERA_STORAGE_KEYS.cameraMode, parseSavedCameraMode(cameraMode));
+    }
+    if (zoomDistance !== undefined) {
+      storage?.setItem?.(
+        CAMERA_STORAGE_KEYS.zoomDistance,
+        String(clampCameraZoomDistance(zoomDistance)),
+      );
     }
   } catch {
     // Ignore unavailable or quota-limited storage.

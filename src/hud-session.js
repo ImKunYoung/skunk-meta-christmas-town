@@ -44,9 +44,11 @@ import { createBackgroundAlertController } from './background-alerts.js';
 import {
   CAMERA_ZOOM_BUTTON_DELTA_Y,
   clampPhotoFov,
+  loadCameraSettings,
   MAX_CAMERA_ZOOM_DISTANCE,
   PHOTO_FOV_DEFAULT,
   pinchSpanDeltaToZoomDeltaY,
+  saveCameraSettings,
 } from './camera-settings.js';
 import { resolveChatBubbleTarget } from './chat-bubble.js';
 import {
@@ -150,6 +152,7 @@ import {
   syncRosterRowVoiceState,
 } from './roster-perf.js';
 import { createSearchFieldController } from './search-field.js';
+import { loadSessionPreferences, saveSessionPreferences } from './session-preferences.js';
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
@@ -1359,7 +1362,8 @@ export function createHudSession(bridge) {
   const others = new Map();
   const rosterRows = new Map();
   const blockedPeers = new Set();
-  let quietMode = false;
+  const initialSessionPreferences = loadSessionPreferences(getLocalStorage());
+  let quietMode = initialSessionPreferences.quietMode;
   const narrowActiveSpeakerQuery = window.matchMedia?.('(max-width: 650px)') ?? null;
   const activeSpeakerHud = createActiveSpeakerHudController({
     pill: activeSpeakerPill,
@@ -1429,7 +1433,7 @@ export function createHudSession(bridge) {
     padRun: false,
     pendingWalk: null,
     suppressClickButton: null,
-    touchMode: 'joystick',
+    touchMode: initialSessionPreferences.touchMode,
   };
   const EMOTE_KEYS = {
     Digit1: 'wave',
@@ -2949,10 +2953,13 @@ export function createHudSession(bridge) {
     }
   }
 
-  function setQuietMode(next, { syncServer = true, notify = true } = {}) {
+  function setQuietMode(next, { syncServer = true, notify = true, persist = syncServer } = {}) {
     const enabled = Boolean(next);
     const changed = quietMode !== enabled;
     quietMode = enabled;
+    if (persist) {
+      saveSessionPreferences(getLocalStorage(), { quietMode: enabled });
+    }
     if (enabled) {
       backgroundAlerts.clearPendingMissedRing();
     }
@@ -3280,6 +3287,12 @@ export function createHudSession(bridge) {
   function stepWorldZoom(direction) {
     if (!self || !world || (direction !== -1 && direction !== 1)) return null;
     const zoomResult = world.adjustCameraZoom(direction * CAMERA_ZOOM_BUTTON_DELTA_Y, 0);
+    if (zoomResult) {
+      saveCameraSettings(getLocalStorage(), {
+        cameraMode: zoomResult.cameraMode,
+        zoomDistance: zoomResult.zoomDistance,
+      });
+    }
     updateCameraUI();
     if (!zoomResult) return null;
     const announcement =
@@ -3412,6 +3425,7 @@ export function createHudSession(bridge) {
   function toggleCameraView() {
     if (!self || !world) return;
     const mode = world.toggleCameraMode();
+    saveCameraSettings(getLocalStorage(), { cameraMode: mode });
     updateCameraUI();
     if (mode === 'third-person') {
       showToast(t('camera.toastThirdTitle'), t('camera.toastThirdDetail'));
@@ -6664,7 +6678,11 @@ export function createHudSession(bridge) {
     }
   }
 
-  function sendPresenceStatus(nextStatus, nextAfk, { statusText, statusEmoji } = {}) {
+  function sendPresenceStatus(
+    nextStatus,
+    nextAfk,
+    { statusText, statusEmoji, persist = true } = {},
+  ) {
     if (!self) return;
     const status = normalizePresenceStatus(nextStatus);
     const afk = Boolean(nextAfk);
@@ -6683,6 +6701,13 @@ export function createHudSession(bridge) {
     self.afk = afk;
     self.statusText = nextStatusText;
     self.statusEmoji = nextStatusEmoji;
+    if (persist) {
+      saveSessionPreferences(getLocalStorage(), {
+        status,
+        statusText: nextStatusText,
+        statusEmoji: nextStatusEmoji,
+      });
+    }
     world.setLocalPresence(self);
     updateStatusPickerUI();
     const row = rosterRows.get(self.id);
@@ -6712,7 +6737,7 @@ export function createHudSession(bridge) {
     onAfkChange(nextAfk) {
       if (!self) return;
       const prevEffective = resolveEffectivePresence(self.status, self.afk);
-      sendPresenceStatus(self.status, nextAfk);
+      sendPresenceStatus(self.status, nextAfk, { persist: false });
       const nextEffective = resolveEffectivePresence(self.status, self.afk);
       if (nextEffective !== prevEffective) announcePresenceStatus(nextEffective);
     },
@@ -7541,9 +7566,12 @@ export function createHudSession(bridge) {
     else overlayManager.close('nav-pad', { reason });
   }
 
-  function setTouchMode(mode) {
+  function setTouchMode(mode, { persist = true } = {}) {
     const next = mode === 'pad' ? 'pad' : 'joystick';
     syncTouchModeUI(next);
+    if (persist) {
+      saveSessionPreferences(getLocalStorage(), { touchMode: next });
+    }
     if (next === 'pad') {
       releaseStick();
       if (!chatBody.hidden && window.innerHeight < 920) setChatOpen(false);
@@ -8192,7 +8220,7 @@ export function createHudSession(bridge) {
     syncMusicDucking();
     setTransitEta('');
     setPadRun(false);
-    setTouchMode('joystick');
+    setTouchMode('joystick', { persist: false });
     setNavPadOpen(false);
   }
 
@@ -8291,6 +8319,10 @@ export function createHudSession(bridge) {
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
     const preservedStatusText = isRoomSwitch ? normalizeCustomStatusText(self?.statusText) : '';
     const preservedStatusEmoji = isRoomSwitch ? normalizeCustomStatusEmoji(self?.statusEmoji) : '';
+    const isFreshArrival = !isReconnect && !isRoomSwitch;
+    const savedSessionPrefs = isFreshArrival ? loadSessionPreferences(getLocalStorage()) : null;
+    const targetTouchMode =
+      isRoomSwitch || isReconnect ? navInput.touchMode : savedSessionPrefs.touchMode;
     if (isReconnect || isRoomSwitch) {
       resetSessionState({ preserveCameraMode: true });
       if (
@@ -8301,8 +8333,13 @@ export function createHudSession(bridge) {
         showMic('off', '', null);
       }
     } else {
+      const savedCamera = loadCameraSettings(getLocalStorage());
+      world.setCameraPreferences?.({
+        cameraMode: savedCamera.cameraMode,
+        zoomDistance: savedCamera.zoomDistance,
+      });
       setPadRun(false);
-      setTouchMode('joystick');
+      setTouchMode('joystick', { persist: false });
       setNavPadOpen(false);
     }
     if (isRoomSwitch) {
@@ -8339,11 +8376,38 @@ export function createHudSession(bridge) {
       self.quietMode = preservedQuietMode;
       if (preservedMicActive) self.mic = true;
     }
+    if (isFreshArrival && savedSessionPrefs) {
+      quietMode = savedSessionPrefs.quietMode;
+      self.quietMode = savedSessionPrefs.quietMode;
+      self.status = savedSessionPrefs.status;
+      self.afk = false;
+      self.statusText = savedSessionPrefs.statusText;
+      self.statusEmoji = savedSessionPrefs.statusEmoji;
+    }
+    if (targetTouchMode === 'pad') {
+      setTouchMode('pad', { persist: false });
+    }
     if (Array.isArray(packet.blockedIds)) {
       for (const blockedId of packet.blockedIds) {
         if (typeof blockedId === 'string' && blockedId && blockedId !== self.id) {
           blockedPeers.add(blockedId);
         }
+      }
+    }
+    if (isFreshArrival && savedSessionPrefs && socket?.readyState === WebSocket.OPEN) {
+      if (quietMode) {
+        socket.send(JSON.stringify({ type: 'quiet_mode', enabled: true }));
+      }
+      if (self.status !== 'active' || self.statusText || self.statusEmoji) {
+        socket.send(
+          JSON.stringify({
+            type: 'status',
+            status: self.status,
+            afk: false,
+            statusText: self.statusText,
+            statusEmoji: self.statusEmoji,
+          }),
+        );
       }
     }
     if (isRoomSwitch && socket?.readyState === WebSocket.OPEN) {
@@ -8622,7 +8686,7 @@ export function createHudSession(bridge) {
     hudRoomController?.clearError();
     hudRoomController?.clearInput();
     setPadRun(false);
-    setTouchMode('joystick');
+    setTouchMode('joystick', { persist: false });
     resumeToken = null;
     setChatEnabled(true);
     setRespawnEnabled(true);
@@ -9876,6 +9940,10 @@ export function createHudSession(bridge) {
       if (!world) return;
       const zoomResult = world.adjustCameraZoom(event.deltaY, event.deltaMode);
       if (zoomResult) {
+        saveCameraSettings(getLocalStorage(), {
+          cameraMode: zoomResult.cameraMode,
+          zoomDistance: zoomResult.zoomDistance,
+        });
         updateCameraUI();
       }
     },
@@ -10686,6 +10754,10 @@ export function createHudSession(bridge) {
           if (deltaY !== 0) {
             const zoomResult = world.adjustCameraZoom(deltaY, 0);
             if (zoomResult) {
+              saveCameraSettings(getLocalStorage(), {
+                cameraMode: zoomResult.cameraMode,
+                zoomDistance: zoomResult.zoomDistance,
+              });
               updateCameraUI();
             }
           }
