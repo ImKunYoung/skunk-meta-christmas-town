@@ -1076,3 +1076,351 @@ test('createPrivateZoneHudController invalidates timer cache on collapsed refres
 
   setLocale('en');
 });
+
+test('presenter lock guards poll management and timer controls while allowing voting, releases on AFK, rejects AFK claims, and supports custom room host override', async (testCtx) => {
+  const { origin } = await startServer(testCtx, { joinRateIntervalMs: 0 });
+
+  async function connectRoomClient(name, room) {
+    const base = `${origin.replace('http:', 'ws:')}/room`;
+    const url = room ? `${base}?room=${encodeURIComponent(room)}` : base;
+    const wire = new WebSocket(url, { origin });
+    const inbox = [];
+    wire.on('message', (data, binary) => {
+      if (!binary) inbox.push(JSON.parse(data.toString()));
+    });
+    await once(wire, 'open');
+    const send = (packet) => wire.send(JSON.stringify(packet));
+    async function take(type) {
+      const signal = AbortSignal.timeout(2_000);
+      for (;;) {
+        const idx = inbox.findIndex((p) => p.type === type);
+        if (idx >= 0) return inbox.splice(idx, 1)[0];
+        await once(wire, 'message', { signal });
+      }
+    }
+    send({ type: 'join', name });
+    const welcome = await take('welcome');
+    testCtx.after(() => {
+      if (wire.readyState === WebSocket.OPEN || wire.readyState === WebSocket.CONNECTING) {
+        wire.terminate();
+      }
+    });
+    return { wire, inbox, send, take, welcome };
+  }
+
+  // Custom room: host joins first (isHost: true), presenter joins second, attendee joins third.
+  const host = await connectRoomClient('Host', 'boardroom');
+  const presenter = await connectRoomClient('Presenter', 'boardroom');
+  const attendee = await connectRoomClient('Attendee', 'boardroom');
+  assert.equal(host.welcome.roomSettings.isHost, true);
+  assert.equal(presenter.welcome.roomSettings.isHost, false);
+  assert.equal(attendee.welcome.roomSettings.isHost, false);
+
+  await teleportToSpot(host, 'meeting-consejo');
+  await teleportToSpot(presenter, 'meeting-consejo');
+  await teleportToSpot(attendee, 'meeting-consejo');
+
+  // Presenter claims lock.
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  const claimed = await attendee.take('meeting_presenter');
+  await host.take('meeting_presenter');
+  await presenter.take('meeting_presenter');
+  assert.equal(claimed.presenterId, presenter.welcome.self.id);
+
+  // Attendee cannot create a poll or start/pause/reset the timer while locked.
+  attendee.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Blocked poll?',
+    options: ['Yes', 'No'],
+  });
+  attendee.send({
+    type: 'meeting_timer',
+    action: 'start',
+    spotId: 'meeting-consejo',
+    durationMs: 60_000,
+  });
+  attendee.send({ type: 'meeting_timer', action: 'reset', spotId: 'meeting-consejo' });
+  await delay(60);
+  assert.equal(presenter.inbox.filter((m) => m.type === 'meeting_poll').length, 0);
+  assert.equal(presenter.inbox.filter((m) => m.type === 'meeting_timer').length, 0);
+
+  // Presenter CAN create a poll and start the timer while holding the lock.
+  presenter.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Next agenda item?',
+    options: ['Demo', 'Q&A'],
+  });
+  const createdPoll = await attendee.take('meeting_poll');
+  await presenter.take('meeting_poll');
+  await host.take('meeting_poll');
+  assert.equal(createdPoll.action, 'create');
+
+  presenter.send({
+    type: 'meeting_timer',
+    action: 'start',
+    spotId: 'meeting-consejo',
+    durationMs: 60_000,
+  });
+  const startedTimer = await attendee.take('meeting_timer');
+  await presenter.take('meeting_timer');
+  await host.take('meeting_timer');
+  assert.equal(startedTimer.action, 'start');
+
+  // Attendee CAN vote and change vote on the open poll while locked.
+  attendee.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 0,
+    pollId: createdPoll.poll.id,
+  });
+  const vote1 = await presenter.take('meeting_poll');
+  await attendee.take('meeting_poll');
+  await host.take('meeting_poll');
+  assert.equal(vote1.poll.options[0].votes, 1);
+
+  attendee.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 1,
+    pollId: createdPoll.poll.id,
+  });
+  const vote2 = await presenter.take('meeting_poll');
+  await attendee.take('meeting_poll');
+  await host.take('meeting_poll');
+  assert.equal(vote2.poll.options[0].votes, 0);
+  assert.equal(vote2.poll.options[1].votes, 1);
+
+  // Attendee CANNOT close or clear the poll or pause/reset the running timer.
+  attendee.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
+  attendee.send({ type: 'meeting_poll', action: 'clear', spotId: 'meeting-consejo' });
+  attendee.send({ type: 'meeting_timer', action: 'pause', spotId: 'meeting-consejo' });
+  attendee.send({ type: 'meeting_timer', action: 'reset', spotId: 'meeting-consejo' });
+  await delay(60);
+  assert.equal(presenter.inbox.filter((m) => m.type === 'meeting_poll').length, 0);
+  assert.equal(presenter.inbox.filter((m) => m.type === 'meeting_timer').length, 0);
+
+  // Presenter goes AFK: lock automatically clears and broadcasts meeting_presenter(null).
+  presenter.send({ type: 'status', afk: true });
+  const afkStatus = await attendee.take('status');
+  assert.equal(afkStatus.afk, true);
+  const afkReleased = await attendee.take('meeting_presenter');
+  await host.take('meeting_presenter');
+  await presenter.take('meeting_presenter');
+  assert.equal(afkReleased.spotId, 'meeting-consejo');
+  assert.equal(afkReleased.presenterId, null);
+  assert.equal(afkReleased.presenterName, null);
+
+  // While AFK, presenter cannot claim the lock.
+  await delay(420);
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  await delay(60);
+  assert.equal(attendee.inbox.filter((m) => m.type === 'meeting_presenter').length, 0);
+
+  // Once active again, presenter can claim the lock; custom room host can override and release it.
+  presenter.send({ type: 'status', afk: false });
+  await attendee.take('status');
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  const reclaimed = await host.take('meeting_presenter');
+  await presenter.take('meeting_presenter');
+  await attendee.take('meeting_presenter');
+  assert.equal(reclaimed.presenterId, presenter.welcome.self.id);
+
+  // Non-host attendee still cannot release presenter's lock.
+  attendee.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
+  await delay(60);
+  assert.equal(host.inbox.filter((m) => m.type === 'meeting_presenter').length, 0);
+
+  // Custom room host CAN release presenter's lock.
+  host.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
+  const hostUnlocked = await attendee.take('meeting_presenter');
+  await presenter.take('meeting_presenter');
+  await host.take('meeting_presenter');
+  assert.equal(hostUnlocked.spotId, 'meeting-consejo');
+  assert.equal(hostUnlocked.presenterId, null);
+  assert.equal(hostUnlocked.presenterName, null);
+
+  // Now that the lock is cleared, attendee can pause the timer and close the poll.
+  attendee.send({ type: 'meeting_timer', action: 'pause', spotId: 'meeting-consejo' });
+  const paused = await presenter.take('meeting_timer');
+  assert.equal(paused.action, 'pause');
+  attendee.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
+  const closed = await presenter.take('meeting_poll');
+  assert.equal(closed.action, 'close');
+});
+
+test('createPrivateZoneHudController locks timer and poll management for non-presenters, keeps voting enabled, and shows unlock for custom room host', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const fakeDoc = {
+    createElement(tag) {
+      const node = createFakeElement(tag);
+      node.ownerDocument = fakeDoc;
+      return node;
+    },
+  };
+
+  const slideReaderEl = createFakeElement('div');
+  const slidePresenterBadgeEl = createFakeElement('span');
+  const slideLockToggleEl = createFakeElement('button');
+  const slidePrevEl = createFakeElement('button');
+  const slideNextEl = createFakeElement('button');
+  const timerToggleEl = createFakeElement('button');
+  const timerBodyEl = createFakeElement('div');
+  const timerDisplayEl = createFakeElement('span');
+  const timerStatusEl = createFakeElement('span');
+  const timerStartEl = createFakeElement('button');
+  const timerPauseEl = createFakeElement('button');
+  const timerResetEl = createFakeElement('button');
+  const timerCustomMinEl = createFakeElement('input');
+  const timerCustomSecEl = createFakeElement('input');
+  const preset1 = createFakeElement('button');
+  preset1.dataset.timerPresetMs = '60000';
+  const preset5 = createFakeElement('button');
+  preset5.dataset.timerPresetMs = '300000';
+  const pollToggleEl = createFakeElement('button');
+  const pollBodyEl = createFakeElement('div');
+  const pollSummaryEl = createFakeElement('span');
+  const pollActiveEl = createFakeElement('div');
+  const pollQuestionEl = createFakeElement('h3');
+  const pollStatusBadgeEl = createFakeElement('span');
+  const pollMetaEl = createFakeElement('p');
+  const pollOptionsEl = createFakeElement('div');
+  pollOptionsEl.ownerDocument = fakeDoc;
+  const pollCloseEl = createFakeElement('button');
+  const pollClearEl = createFakeElement('button');
+  const pollNewEl = createFakeElement('button');
+  const pollFormEl = createFakeElement('form');
+
+  const presenters = new Map();
+  const polls = new Map();
+  const timers = new Map();
+  const votes = [];
+  let isRoomHost = false;
+
+  polls.set('meeting-consejo', {
+    id: 'poll-1',
+    question: 'Pick a topic',
+    options: [
+      { id: 'opt-0', label: 'Slides', votes: 1 },
+      { id: 'opt-1', label: 'Timer', votes: 0 },
+    ],
+    totalVotes: 1,
+    votesByPlayer: { 'other-1': 0 },
+    status: 'open',
+    createdById: 'other-1',
+    createdByName: 'Mateo',
+  });
+  timers.set('meeting-consejo', {
+    status: 'paused',
+    durationMs: 300_000,
+    remainingMs: 120_000,
+    endsAt: null,
+    updatedById: 'other-1',
+    updatedByName: 'Mateo',
+  });
+  presenters.set('meeting-consejo', { presenterId: 'other-1', presenterName: 'Mateo' });
+
+  const controller = createPrivateZoneHudController({
+    slideReaderEl,
+    slidePresenterBadgeEl,
+    slideLockToggleEl,
+    slidePrevEl,
+    slideNextEl,
+    timerToggleEl,
+    timerBodyEl,
+    timerDisplayEl,
+    timerStatusEl,
+    timerStartEl,
+    timerPauseEl,
+    timerResetEl,
+    timerCustomMinEl,
+    timerCustomSecEl,
+    timerPresetEls: [preset1, preset5],
+    pollToggleEl,
+    pollBodyEl,
+    pollSummaryEl,
+    pollActiveEl,
+    pollQuestionEl,
+    pollStatusBadgeEl,
+    pollMetaEl,
+    pollOptionsEl,
+    pollCloseEl,
+    pollClearEl,
+    pollNewEl,
+    pollFormEl,
+    getSlide: (spotId) => ({
+      spotId,
+      index: 0,
+      total: 4,
+      title: 'Slide 1',
+      bullets: [],
+      footer: '1/4',
+    }),
+    getPresenter: (spotId) => presenters.get(spotId) ?? null,
+    getPoll: (spotId) => polls.get(spotId) ?? null,
+    getTimer: (spotId) => timers.get(spotId) ?? createIdleMeetingTimer(),
+    getSelfId: () => 'self-1',
+    getIsRoomHost: () => isRoomHost,
+    onVoteOption: (spotId, optionIndex, pollId) => votes.push({ spotId, optionIndex, pollId }),
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  // Non-host attendee enters locked meeting spot and expands timer.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  controller.toggleTimerExpanded();
+
+  // Slide, timer, and poll management controls are locked/hidden, while poll voting remains active.
+  assert.equal(slideLockToggleEl.hidden, true);
+  assert.equal(slidePrevEl.disabled, true);
+  assert.equal(slideNextEl.disabled, true);
+  assert.equal(preset1.disabled, true);
+  assert.equal(preset5.disabled, true);
+  assert.equal(timerCustomMinEl.disabled, true);
+  assert.equal(timerCustomSecEl.disabled, true);
+  assert.equal(timerStartEl.disabled, true);
+  assert.equal(timerPauseEl.disabled, true);
+  assert.equal(timerResetEl.disabled, true);
+  assert.equal(pollCloseEl.hidden, true);
+  assert.equal(pollCloseEl.disabled, true);
+  assert.equal(pollClearEl.hidden, true);
+  assert.equal(pollClearEl.disabled, true);
+  assert.equal(pollNewEl.hidden, true);
+  assert.equal(pollOptionsEl.children[1].disabled, false);
+  pollOptionsEl.children[1].click();
+  assert.deepEqual(votes, [{ spotId: 'meeting-consejo', optionIndex: 1, pollId: 'poll-1' }]);
+
+  // When no poll exists while locked, poll composer form stays hidden.
+  polls.delete('meeting-consejo');
+  controller.syncPoll('meeting-consejo');
+  assert.equal(pollFormEl.hidden, true);
+
+  // Custom room host sees active unlock button even while another peer holds the lock.
+  isRoomHost = true;
+  controller.syncPresenter('meeting-consejo');
+  assert.equal(slideLockToggleEl.hidden, false);
+  assert.equal(slideLockToggleEl.disabled, false);
+  assert.equal(slideLockToggleEl.textContent, 'Unlock presenter controls');
+  assert.equal(slideLockToggleEl.getAttribute('aria-pressed'), 'true');
+
+  // Releasing the lock re-enables timer, slides, and poll composer form.
+  presenters.delete('meeting-consejo');
+  controller.syncPresenter('meeting-consejo');
+  assert.equal(slideLockToggleEl.textContent, 'Lock presenter controls');
+  assert.equal(slidePrevEl.disabled, false);
+  assert.equal(slideNextEl.disabled, false);
+  assert.equal(preset1.disabled, false);
+  assert.equal(timerCustomMinEl.disabled, false);
+  assert.equal(timerStartEl.disabled, false);
+  assert.equal(timerResetEl.disabled, false);
+  assert.equal(pollFormEl.hidden, false);
+});

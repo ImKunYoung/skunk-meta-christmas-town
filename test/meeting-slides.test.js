@@ -1496,7 +1496,7 @@ test('createPrivateZoneHudController renders presenter badge, lock toggle, disab
   assert.equal(presenterBadgeEl.hidden, true);
   assert.equal(lockToggleEl.hidden, false);
   assert.equal(lockToggleEl.disabled, false);
-  assert.equal(lockToggleEl.textContent, 'Lock slides');
+  assert.equal(lockToggleEl.textContent, 'Lock presenter controls');
   assert.equal(lockToggleEl.getAttribute('aria-pressed'), 'false');
   assert.equal(prevEl.disabled, false);
   assert.equal(nextEl.disabled, false);
@@ -1505,14 +1505,14 @@ test('createPrivateZoneHudController renders presenter badge, lock toggle, disab
   // Syncing presenter for another room is a no-op.
   assert.equal(controller.syncPresenter('meeting-mirador'), false);
 
-  // Locking by self shows self badge, switches toggle to Unlock slides, keeps prev/next enabled, preserves bullet nodes.
+  // Locking by self shows self badge, switches toggle to Unlock presenter controls, keeps prev/next enabled, preserves bullet nodes.
   presenterMap.set('meeting-consejo', { presenterId: 'self-1', presenterName: 'Luna' });
   assert.equal(controller.syncPresenter('meeting-consejo'), true);
   assert.equal(presenterBadgeEl.hidden, false);
   assert.equal(presenterBadgeEl.textContent, 'You are presenting');
   assert.equal(presenterBadgeEl.dataset.state, 'self');
   assert.equal(lockToggleEl.hidden, false);
-  assert.equal(lockToggleEl.textContent, 'Unlock slides');
+  assert.equal(lockToggleEl.textContent, 'Unlock presenter controls');
   assert.equal(lockToggleEl.getAttribute('aria-pressed'), 'true');
   assert.equal(prevEl.disabled, false);
   assert.equal(nextEl.disabled, false);
@@ -1539,7 +1539,7 @@ test('createPrivateZoneHudController renders presenter badge, lock toggle, disab
   controller.syncPresenter('meeting-consejo');
   assert.equal(presenterBadgeEl.hidden, true);
   assert.equal(lockToggleEl.hidden, false);
-  assert.equal(lockToggleEl.textContent, '슬라이드 잠금');
+  assert.equal(lockToggleEl.textContent, '발표자 제어 잠금');
   assert.equal(prevEl.disabled, false);
   assert.equal(nextEl.disabled, false);
 
@@ -1594,7 +1594,7 @@ test('applyMeetingPresenterPacket updates presenter map, invokes callback, and a
   });
   assert.equal(updates.length, 1);
   assert.equal(announcements.length, 1);
-  assert.match(announcements[0].message, /Mateo locked the presentation slides/);
+  assert.match(announcements[0].message, /Mateo locked presenter controls/);
 
   // Release packet clears map and announces unlocked state.
   applyMeetingPresenterPacket(
