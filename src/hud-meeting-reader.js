@@ -1,3 +1,5 @@
+import { mountTemplateRoot } from './hud-template-mount.js';
+
 export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="meeting-slide-reader plaque" role="region" aria-label="Meeting presentation slide" data-i18n-aria-label="meeting.readerRegionAria" hidden>
   <div class="meeting-slide-head reflow-row">
     <button id="meeting-slide-toggle" type="button" class="meeting-slide-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-slide-body">
@@ -113,19 +115,12 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
 </div>`;
 
 export function mountMeetingSlideReader(hudStack = null, doc = document) {
-  const target = hudStack ?? doc.getElementById('hud-stack');
-  if (!target) return null;
-  let root = doc.getElementById('meeting-slide-reader');
-  if (!root) {
-    const tpl = doc.createElement('template');
-    tpl.innerHTML = MEETING_SLIDE_READER_HTML;
-    root = tpl.content.firstElementChild;
-    const anchor = doc.getElementById('wayfinding-pill');
-    if (anchor && anchor.parentNode === target && typeof target.insertBefore === 'function') {
-      target.insertBefore(root, anchor);
-    } else {
-      target.append(root);
-    }
-  }
-  return root;
+  return mountTemplateRoot({
+    container: hudStack,
+    containerId: 'hud-stack',
+    existingId: 'meeting-slide-reader',
+    html: MEETING_SLIDE_READER_HTML,
+    anchorId: 'wayfinding-pill',
+    doc,
+  });
 }

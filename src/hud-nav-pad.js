@@ -1,3 +1,5 @@
+import { mountTemplateRoot } from './hud-template-mount.js';
+
 export const NAV_PAD_HTML = `<section id="nav-pad" class="nav-pad plaque" aria-label="Navigation pad" data-i18n-aria-label="navPad.ariaLabel" hidden>
   <header class="nav-pad-header">
     <span class="eyebrow" data-i18n="navPad.title">NAVIGATION PAD</span>
@@ -39,19 +41,12 @@ export const NAV_PAD_HTML = `<section id="nav-pad" class="nav-pad plaque" aria-l
 </section>`;
 
 export function mountNavPad(hudRoot = null, doc = document) {
-  const target = hudRoot ?? doc.getElementById('hud');
-  if (!target) return null;
-  let root = doc.getElementById('nav-pad');
-  if (!root) {
-    const tpl = doc.createElement('template');
-    tpl.innerHTML = NAV_PAD_HTML;
-    root = tpl.content.firstElementChild;
-    const anchor = doc.getElementById('touch-controls');
-    if (anchor && anchor.parentNode === target && typeof target.insertBefore === 'function') {
-      target.insertBefore(root, anchor);
-    } else {
-      target.append(root);
-    }
-  }
-  return root;
+  return mountTemplateRoot({
+    container: hudRoot,
+    containerId: 'hud',
+    existingId: 'nav-pad',
+    html: NAV_PAD_HTML,
+    anchorId: 'touch-controls',
+    doc,
+  });
 }

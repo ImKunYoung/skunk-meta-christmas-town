@@ -520,7 +520,7 @@ test('localizes active-speaker strings in EN and KO and places #active-speaker-p
   );
   assert.match(
     meetingReaderSrc,
-    /wayfinding-pill[\s\S]*insertBefore\(root,\s*anchor\)/,
+    /mountTemplateRoot\([\s\S]*anchorId:\s*'wayfinding-pill'/,
     'Expected lazy #meeting-slide-reader to mount before #wayfinding-pill inside .hud-stack',
   );
 
