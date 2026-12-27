@@ -1,3 +1,5 @@
+import { mountTemplateRoot } from './hud-template-mount.js';
+
 export {
   createOnboardingChecklistController,
   ONBOARDING_STORAGE_KEY,
@@ -57,19 +59,12 @@ export const ONBOARDING_CHECKLIST_HTML = `<section id="onboarding-checklist" cla
 </section>`;
 
 export function mountOnboardingChecklist(hudStack = null, doc = document) {
-  const target = hudStack ?? doc.getElementById('hud-stack');
-  if (!target) return null;
-  let root = doc.getElementById('onboarding-checklist');
-  if (!root) {
-    const tpl = doc.createElement('template');
-    tpl.innerHTML = ONBOARDING_CHECKLIST_HTML;
-    root = tpl.content.firstElementChild;
-    const anchor = doc.getElementById('mic-status');
-    if (anchor && anchor.parentNode === target && typeof target.insertBefore === 'function') {
-      target.insertBefore(root, anchor);
-    } else {
-      target.append(root);
-    }
-  }
-  return root;
+  return mountTemplateRoot({
+    container: hudStack,
+    containerId: 'hud-stack',
+    existingId: 'onboarding-checklist',
+    html: ONBOARDING_CHECKLIST_HTML,
+    anchorId: 'mic-status',
+    doc,
+  });
 }

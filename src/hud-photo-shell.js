@@ -1,3 +1,5 @@
+import { mountTemplateNodes } from './hud-template-mount.js';
+
 export {
   clampPhotoZoom,
   formatPhotoZoom,
@@ -58,29 +60,16 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
 <div id="photo-countdown" class="photo-countdown" hidden></div>
 <div id="photo-flash" class="photo-flash" aria-hidden="true"></div>`;
 
-function insertBeforeNotice(container, node, doc) {
-  const anchor = doc.getElementById('webgl-notice');
-  if (anchor && anchor.parentNode === container && typeof container.insertBefore === 'function') {
-    container.insertBefore(node, anchor);
-  } else {
-    container.append(node);
-  }
-}
-
 export function mountPhotoShell(container = null, doc = document) {
-  const target = container ?? doc.getElementById('app') ?? doc.body;
-  let photoRoot = doc.getElementById('photo-bar');
-  if (!photoRoot) {
-    const tpl = doc.createElement('template');
-    tpl.innerHTML = PHOTO_SHELL_HTML;
-    const nodes = tpl.content.children
-      ? Array.from(tpl.content.children)
-      : [tpl.content.firstElementChild].filter(Boolean);
-    for (const node of nodes) {
-      insertBeforeNotice(target, node, doc);
-    }
-    photoRoot = nodes[0] ?? doc.getElementById('photo-bar');
-  }
+  const photoRoot = mountTemplateNodes({
+    container,
+    containerId: 'app',
+    fallbackToBody: true,
+    existingId: 'photo-bar',
+    html: PHOTO_SHELL_HTML,
+    anchorId: 'webgl-notice',
+    doc,
+  });
   return {
     photoRoot,
     photoCountdown: doc.getElementById('photo-countdown'),

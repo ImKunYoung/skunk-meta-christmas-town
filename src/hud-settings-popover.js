@@ -1,3 +1,5 @@
+import { mountTemplateRoot } from './hud-template-mount.js';
+
 export { createMicLevelRenderer } from './audio-check-ui.js';
 export { clampLookSensitivity, saveCameraSettings } from './camera-settings.js';
 export { saveGraphicsSettings } from './graphics.js';
@@ -222,14 +224,11 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
 </div>`;
 
 export function mountSettingsPopover(audioSettingsEl = null, doc = document) {
-  const target = audioSettingsEl ?? doc.getElementById('audio-settings');
-  if (!target) return null;
-  let popover = target.querySelector?.('.settings-popover') ?? null;
-  if (!popover) {
-    const tpl = doc.createElement('template');
-    tpl.innerHTML = SETTINGS_POPOVER_HTML;
-    popover = tpl.content.firstElementChild;
-    target.append(popover);
-  }
-  return popover;
+  return mountTemplateRoot({
+    container: audioSettingsEl,
+    containerId: 'audio-settings',
+    existingSelector: '.settings-popover',
+    html: SETTINGS_POPOVER_HTML,
+    doc,
+  });
 }

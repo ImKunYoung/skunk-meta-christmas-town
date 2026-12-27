@@ -1,3 +1,5 @@
+import { mountTemplateRoot } from './hud-template-mount.js';
+
 export const HUD_SVG_SYMBOLS_HTML = `<symbol id="icon-chat" viewBox="0 0 24 24">
   <path d="M3 4h18v12H9l-6 4Zm4 5h10M7 12h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
@@ -637,15 +639,6 @@ function mountHudIcons(doc = document) {
   return true;
 }
 
-function insertBeforeNotice(container, node, doc) {
-  const anchor = doc.getElementById('webgl-notice');
-  if (anchor && anchor.parentNode === container && typeof container.insertBefore === 'function') {
-    container.insertBefore(node, anchor);
-  } else {
-    container.append(node);
-  }
-}
-
 export const HOST_TOPIC_CONTROLS_HTML = `
 <form id="hud-room-host-topic-form" class="room-custom-group" novalidate>
   <label id="hud-room-host-topic-label" for="hud-room-host-topic-input" class="eyebrow" data-i18n="room.hostTopicLabel">Room topic or pinned notice</label>
@@ -658,16 +651,17 @@ export const HOST_TOPIC_CONTROLS_HTML = `
 `;
 
 export function mountHudShell(container = null, doc = document) {
-  const target = container ?? doc.getElementById('app') ?? doc.body;
   mountHudIcons(doc);
 
-  let hudRoot = doc.getElementById('hud');
-  if (!hudRoot) {
-    const tpl = doc.createElement('template');
-    tpl.innerHTML = HUD_SHELL_HTML;
-    hudRoot = tpl.content.firstElementChild;
-    insertBeforeNotice(target, hudRoot, doc);
-  }
+  const hudRoot = mountTemplateRoot({
+    container,
+    containerId: 'app',
+    fallbackToBody: true,
+    existingId: 'hud',
+    html: HUD_SHELL_HTML,
+    anchorId: 'webgl-notice',
+    doc,
+  });
 
   return { hudRoot };
 }
