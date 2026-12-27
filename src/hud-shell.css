@@ -4222,6 +4222,11 @@ html[lang="ko"] .onboarding-checklist {
 .chat-scope-status[hidden] {
   display: none;
 }
+#chat-scope-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .chat-scope-btn {
   flex: 0 1 auto;
   min-width: 0;

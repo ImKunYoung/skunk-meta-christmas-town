@@ -1147,6 +1147,10 @@ test('syncChatScopeControls skips redundant DOM writes on unchanged ticks, guard
     chatScopeNearbyBtn._rawAttrs.get('aria-label'),
     realT('chat.scopeNearbyAria', { count: 2, metres: 26 }),
   );
+  assert.ok(
+    chatScopeNearbyBtn._rawAttrs.get('aria-label').startsWith(chatScopeNearbyBtn.textContent),
+    'EN Nearby aria-label must start with its exact visible label',
+  );
 
   // Unchanged steady-state movement ticks perform 0 DOM writes and 0 t() calls.
   stats.writes = 0;
@@ -1198,6 +1202,10 @@ test('syncChatScopeControls skips redundant DOM writes on unchanged ticks, guard
     chatScopeNearbyBtn._rawAttrs.get('aria-label'),
     realT('chat.scopePrivateAria', { count: 3, name: consejo.name }),
   );
+  assert.ok(
+    chatScopeNearbyBtn._rawAttrs.get('aria-label').startsWith(chatScopeNearbyBtn.textContent),
+    'EN Private aria-label must start with its exact visible label',
+  );
 
   // Locale change refreshes room label and nearby/private labels.
   stats.writes = 0;
@@ -1215,6 +1223,10 @@ test('syncChatScopeControls skips redundant DOM writes on unchanged ticks, guard
   );
   assert.equal(stats.writes, 3); // room textContent + nearby textContent + nearby aria-label
   assert.equal(chatScopeRoomBtn.textContent, realT('chat.scopeRoom'));
+  assert.ok(
+    chatScopeNearbyBtn._rawAttrs.get('aria-label').startsWith(chatScopeNearbyBtn.textContent),
+    'KO Private aria-label must start with its exact visible label',
+  );
   setLocale('en');
 
   // While chat is hidden, calls perform 0 DOM writes, 0 t() calls, and skip lazy count evaluation.

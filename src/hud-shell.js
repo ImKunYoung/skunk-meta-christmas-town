@@ -559,7 +559,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <button type="button" id="chat-scope-room" class="chat-scope-btn reflow-btn" data-chat-scope="room" aria-pressed="true" data-i18n="chat.scopeRoom">Room</button>
           <button type="button" id="chat-scope-nearby" class="chat-scope-btn reflow-btn" data-chat-scope="nearby" aria-pressed="false">Nearby (0)</button>
         </div>
-        <span id="chat-scope-status" class="chat-scope-status" hidden></span>
+        <span id="chat-scope-status" class="chat-scope-status" hidden><span id="chat-scope-status-text" aria-hidden="true"></span><span id="chat-scope-status-sr" class="sr-only"></span></span>
       </div>
       <form id="chat-form" autocomplete="off">
         <div id="chat-mention-popover" class="chat-mention-popover" role="listbox" aria-label="Mention a visitor" data-i18n-aria-label="chat.mentionSuggestionsAria" hidden></div>
