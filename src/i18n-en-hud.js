@@ -25,6 +25,8 @@ export const MESSAGES_EN_HUD = {
   'presence.presetFocusing': 'Focusing',
   'presence.presetCoffee': 'Coffee break',
   'presence.presetListening': 'Listening',
+  'presence.busyNotice':
+    'Busy pauses incoming rings, DMs, teleports, and alerts. Voice controls stay active.',
   'hud.navPad': 'Nav pad',
   'hud.respawn': 'Respawn',
   'hud.respawnTitle': 'Return to the arrival bridge if stuck or lost',

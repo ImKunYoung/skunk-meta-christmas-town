@@ -99,6 +99,7 @@ export function createBackgroundAlertController({
     dm = false,
     hasSelfMention = false,
     quietMode = false,
+    status = 'active',
     chatAlertsEnabled = true,
     isBlocked = false,
   } = {}) {
@@ -106,7 +107,8 @@ export function createBackgroundAlertController({
     backgroundChatCount += 1;
     syncDocumentTitle();
 
-    if (!quietMode && chatAlertsEnabled && (dm || hasSelfMention)) {
+    const doNotDisturb = Boolean(quietMode) || status === 'busy';
+    if (!doNotDisturb && chatAlertsEnabled && (dm || hasSelfMention)) {
       const senderKey = id || name || 'unknown';
       const kind = dm ? 'dm' : 'mention';
       const title = t(dm ? 'notify.dmTitle' : 'notify.mentionTitle', { name });
@@ -133,9 +135,11 @@ export function createBackgroundAlertController({
     north,
     floor,
     quietMode = false,
+    status = 'active',
     isBlocked = false,
   } = {}) {
-    if (!doc?.hidden || quietMode || isBlocked) return false;
+    const doNotDisturb = Boolean(quietMode) || status === 'busy';
+    if (!doc?.hidden || doNotDisturb || isBlocked) return false;
     backgroundRingCount += 1;
     pendingMissedRing = { fromId, fromName, rawArea, x, north, floor };
     syncDocumentTitle();
@@ -161,6 +165,7 @@ export function createBackgroundAlertController({
     hidden = Boolean(doc?.hidden),
     chatOpen = false,
     quietMode = false,
+    status = 'active',
     isBlocked = () => false,
   } = {}) {
     if (hidden) return { replayedRing: false };
@@ -168,7 +173,8 @@ export function createBackgroundAlertController({
     const missed = pendingMissedRing;
     pendingMissedRing = null;
     let replayedRing = false;
-    if (missed && !quietMode && !(missed.fromId && isBlocked(missed.fromId))) {
+    const doNotDisturb = Boolean(quietMode) || status === 'busy';
+    if (missed && !doNotDisturb && !(missed.fromId && isBlocked(missed.fromId))) {
       onReplayRing(missed);
       replayedRing = true;
     }
