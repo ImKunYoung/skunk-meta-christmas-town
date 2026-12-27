@@ -398,12 +398,22 @@ export function createFireworks() {
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
 
+  let activeBursts = maxBursts;
   let slot = 0;
   let currentTime = 0;
   let ambientTimer = 1.8;
 
+  function setDensity(density) {
+    activeBursts = scaleParticleCount(maxBursts, density);
+    geo.setDrawRange(0, activeBursts * perBurst);
+    points.visible = activeBursts > 0;
+    slot = activeBursts > 0 ? slot % activeBursts : 0;
+    return activeBursts;
+  }
+
   function spawn(x, y, z, theme = 'festive', spread = 1.0) {
-    const b = slot++ % maxBursts;
+    if (activeBursts <= 0) return;
+    const b = slot++ % activeBursts;
     const startVertex = b * perBurst;
     const duration = 2.4 + Math.random() * 0.7;
     const spawnTime = currentTime;
@@ -450,6 +460,7 @@ export function createFireworks() {
 
   return {
     points,
+    setDensity,
     spawn,
     update(dt) {
       if (!dt) return;
@@ -458,12 +469,14 @@ export function createFireworks() {
       ambientTimer -= dt;
       if (ambientTimer <= 0) {
         ambientTimer = 3.2 + Math.random() * 3.0;
-        spawn(
-          (Math.random() - 0.5) * 320,
-          40 + Math.random() * 44,
-          -80 - Math.random() * 360,
-          'festive',
-        );
+        if (activeBursts > 0) {
+          spawn(
+            (Math.random() - 0.5) * 320,
+            40 + Math.random() * 44,
+            -80 - Math.random() * 360,
+            'festive',
+          );
+        }
       }
     },
   };

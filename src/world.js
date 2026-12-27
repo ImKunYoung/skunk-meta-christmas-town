@@ -1785,8 +1785,10 @@ export function createWorld(canvas, names, initialGraphics) {
     petals.geometry.setDrawRange(0, scaleParticleCount(petalCount, graphics.particleDensity));
     lanterns.setDensity(graphics.particleDensity);
     fireflies.setDensity(graphics.particleDensity);
+    fireworks.setDensity(graphics.particleDensity);
     fountainSparkles?.setDensity(graphics.particleDensity);
     alebrijes?.setDensity(graphics.particleDensity);
+    npcSystem?.setDensity(graphics.particleDensity);
   }
   applyParticleDensity();
 
@@ -2245,6 +2247,7 @@ export function createWorld(canvas, names, initialGraphics) {
       transitSystem = createTransitSystem(scene);
       npcSystem = createNpcSystem(scene, names);
       npcSystem.setScale(pointScale);
+      npcSystem.setDensity(graphics.particleDensity);
       screens.refreshLocale();
     },
     onStationChime(cb) {

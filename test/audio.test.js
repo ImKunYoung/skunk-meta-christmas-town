@@ -2088,3 +2088,318 @@ test('setVoiceDucking respects setMuted, setMusicVolume, zero volume, and pre-un
     assert.equal(bgmReverbSend.gain.value, 0);
   });
 });
+
+test('playNpcTalkChime synthesizes all 13 NPC sound kinds and releases pooled panners cleanly on ended', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  const allKinds = [
+    'guitar',
+    'violin',
+    'trumpet',
+    'accordion',
+    'singer',
+    'maracas',
+    'coffee',
+    'conductor',
+    'market',
+    'crystal',
+    'lantern',
+    'coach',
+    'meeting',
+  ];
+
+  withMockWindow(({ nodes, panners, scheduled, advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    let t = 0;
+
+    const signatures = new Map();
+    for (const kind of allKinds) {
+      const nodesBefore = nodes.length;
+      const scheduledBefore = scheduled.length;
+      audio.playNpcTalkChime(kind, 0.25);
+
+      const addedSources = scheduled.slice(scheduledBefore);
+      assert.ok(addedSources.length > 0, `expected audio sources scheduled for ${kind}`);
+
+      const addedNodes = nodes.slice(nodesBefore);
+      const oscTypes = addedNodes
+        .filter((n) => n.kind === 'OscillatorNode')
+        .map((n) => `${n.type}@${Math.round(n.frequency.events[0]?.value ?? n.frequency.value)}`);
+      const bufCount = addedNodes.filter((n) => n.kind === 'AudioBufferSourceNode').length;
+      signatures.set(kind, `${bufCount}:${oscTypes.join(',')}`);
+
+      // Advance past voice duration so onended disconnects and returns the panner to the pool
+      t += 2.5;
+      advanceTo(t, { fireEnded: true });
+      for (const src of addedSources) {
+        assert.equal(src.disconnectCalls, 1, `expected ${kind} source to disconnect on ended`);
+      }
+    }
+
+    // All 13 kinds should produce distinct synthesis signatures
+    assert.equal(
+      new Set(signatures.values()).size,
+      allKinds.length,
+      `expected 13 distinct talk chime signatures, got: ${JSON.stringify([...signatures.entries()])}`,
+    );
+    // Pooled panner reuse: sequential chimes should reuse a single panner
+    assert.equal(panners.length, 1, 'sequential talk chimes must reuse the pooled sfx panner');
+  });
+});
+
+test('playAlebrijeSwoop pans wing sweep + celesta glide and cleans up nodes on ended', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ nodes, panners, scheduled, pannerUsageEvents, advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const nodesBefore = nodes.length;
+    const scheduledBefore = scheduled.length;
+    audio.playAlebrijeSwoop(-0.62);
+
+    const addedNodes = nodes.slice(nodesBefore);
+    const addedSources = scheduled.slice(scheduledBefore);
+    const bufferSources = addedNodes.filter((n) => n.kind === 'AudioBufferSourceNode');
+    const oscillators = addedNodes.filter((n) => n.kind === 'OscillatorNode');
+    const filters = addedNodes.filter((n) => n.kind === 'BiquadFilterNode');
+
+    assert.equal(bufferSources.length, 1, 'expected filtered noise wing sweep');
+    assert.equal(filters.length, 1, 'expected bandpass filter on wing sweep');
+    assert.equal(filters[0].type, 'bandpass');
+    assert.ok(oscillators.length >= 4, 'expected bright celesta glide oscillators');
+    assert.equal(panners.length, 1);
+    assert.ok(
+      Math.abs(pannerUsageEvents.at(-1).pan - -0.62) < 1e-6,
+      'expected panner to receive requested stereo pan',
+    );
+
+    advanceTo(2.0, { fireEnded: true });
+    for (const src of addedSources) {
+      assert.equal(src.disconnectCalls, 1, 'expected swoop source to disconnect on ended');
+    }
+
+    // Subsequent swoop reuses the released panner with clamped pan
+    audio.playAlebrijeSwoop(1.5);
+    assert.equal(panners.length, 1, 'expected pooled panner reuse after cleanup');
+    assert.ok(Math.abs(pannerUsageEvents.at(-1).pan - 0.85) < 1e-6, 'expected pan clamped to 0.85');
+  });
+});
+
+test('playNpcTalkChime and playAlebrijeSwoop respect sfxVolume independently of BGM muted and handle locked AudioContext or null noiseBuffer', () => {
+  // Locked / unavailable AudioContext must return cleanly without throwing
+  const prevWindow = globalThis.window;
+  globalThis.window = {};
+  try {
+    const lockedAudio = createCocoAudio();
+    assert.doesNotThrow(() => lockedAudio.playNpcTalkChime('guitar', 0.2));
+    assert.doesNotThrow(() => lockedAudio.playAlebrijeSwoop(-0.4));
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ scheduled, advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    // BGM muted = true must NOT block SFX when sfxVolume > 0
+    audio.setMuted(true);
+    const beforeMuted = scheduled.length;
+    audio.playNpcTalkChime('trumpet');
+    audio.playAlebrijeSwoop(0.3);
+    assert.ok(
+      scheduled.length > beforeMuted,
+      'SFX chimes and swoops must still play when BGM is muted and sfxVolume > 0',
+    );
+    advanceTo(3.0, { fireEnded: true });
+
+    // sfxVolume = 0 must silence both even when BGM is unmuted
+    audio.setMuted(false);
+    audio.setSfxVolume(0);
+    const beforeZeroSfx = scheduled.length;
+    audio.playNpcTalkChime('guitar');
+    audio.playAlebrijeSwoop(0.3);
+    assert.equal(scheduled.length, beforeZeroSfx, 'sfxVolume=0 must suppress talk chime and swoop');
+  });
+
+  // Null noiseBuffer (mono noise createBuffer returns null) must not throw or leak panner leases
+  const envNullNoise = createMockAudioEnv();
+  envNullNoise.withMockWindow((env) => {
+    const origCreateBuffer = globalThis.window.AudioContext.prototype.createBuffer;
+    globalThis.window.AudioContext.prototype.createBuffer = function (channels, length, rate) {
+      if (channels === 1) return null;
+      return origCreateBuffer.call(this, channels, length, rate);
+    };
+    try {
+      const audio = createCocoAudio();
+      audio.unlock();
+      assert.doesNotThrow(() => audio.playNpcTalkChime('coffee'));
+      assert.doesNotThrow(() => audio.playNpcTalkChime('maracas'));
+      assert.doesNotThrow(() => audio.playNpcTalkChime('coach'));
+      assert.doesNotThrow(() => audio.playAlebrijeSwoop(-0.2));
+      assert.ok(
+        env.scheduled.length > 0,
+        'celesta fallback should still play when noiseBuffer is null',
+      );
+      env.advanceTo(3.0, { fireEnded: true });
+      // Verify panner was released and can be reused cleanly
+      const pannerCountBefore = env.panners.length;
+      audio.playAlebrijeSwoop(0.2);
+      assert.equal(
+        env.panners.length,
+        pannerCountBefore,
+        'panner lease must not leak when noiseBuffer is null',
+      );
+      assert.ok(env.ctx);
+    } finally {
+      globalThis.window.AudioContext.prototype.createBuffer = origCreateBuffer;
+    }
+  });
+});
+
+test('onNpcPhrase fires with (agent, soundKind, gainAmt), supports unsubscribe, and preserves zero steady-state allocations', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const received = [];
+    const unsubscribe = audio.onNpcPhrase((agent, kind, gain) => {
+      received.push({ id: agent.def.id, kind, gain });
+    });
+
+    const npc = {
+      def: { id: 'npc-phrase-1', sound: 'violin', prop: 'violin' },
+      x: 999.5,
+      north: 999,
+      floor: 0,
+    };
+    const listener = { x: 999, north: 999, floor: 0, yaw: 0 };
+    advanceTo(1.0);
+    audio.update(0.1, listener, [npc]);
+    advanceTo(2.0);
+    audio.update(0.1, listener, [npc]);
+
+    assert.ok(received.length >= 1, 'expected onNpcPhrase callback to fire for nearby NPC');
+    assert.equal(received[0].id, 'npc-phrase-1');
+    assert.equal(received[0].kind, 'violin');
+    assert.ok(received[0].gain > 0.5 && received[0].gain <= 1);
+
+    const countBeforeUnsub = received.length;
+    unsubscribe();
+    advanceTo(4.0);
+    audio.update(0.1, listener, [npc]);
+    assert.equal(received.length, countBeforeUnsub, 'unsubscribed listener must not fire');
+  });
+
+  // Verify near-zero steady-state heap allocations with onNpcPhrase attached
+  const audioUrl = new URL('../src/audio.js', import.meta.url).href;
+  const script = `
+    import { createCocoAudio } from ${JSON.stringify(audioUrl)};
+
+    function makeParam(initial = 0) {
+      let val = initial;
+      return {
+        get value() { return val; },
+        set value(v) { val = v; },
+        setValueAtTime(v) { val = v; },
+        linearRampToValueAtTime(v) { val = v; },
+        exponentialRampToValueAtTime(v) { val = v; },
+        setTargetAtTime(v) { val = v; },
+      };
+    }
+    class MockNode {
+      connect(dest) { return dest; }
+      disconnect() {}
+    }
+    let ctxRef = null;
+    class MockAudioContext {
+      constructor() {
+        this.currentTime = 0;
+        this.sampleRate = 48000;
+        this.state = 'running';
+        this.destination = new MockNode();
+        ctxRef = this;
+      }
+      addEventListener() {}
+      resume() { this.state = 'running'; return Promise.resolve(); }
+      suspend() { this.state = 'suspended'; return Promise.resolve(); }
+      createBuffer(channels, length, rate) {
+        const data = Array.from({ length: channels }, () => new Float32Array(length));
+        return { numberOfChannels: channels, length, sampleRate: rate, getChannelData: (ch) => data[ch] };
+      }
+      createDynamicsCompressor() {
+        const n = new MockNode();
+        n.threshold = makeParam(-24); n.knee = makeParam(30); n.ratio = makeParam(12);
+        n.attack = makeParam(0.003); n.release = makeParam(0.25);
+        return n;
+      }
+      createConvolver() { const n = new MockNode(); n.buffer = null; return n; }
+      createGain() { const n = new MockNode(); n.gain = makeParam(1); return n; }
+      createBiquadFilter() {
+        const n = new MockNode();
+        n.type = 'lowpass'; n.frequency = makeParam(350); n.Q = makeParam(1); n.gain = makeParam(0);
+        return n;
+      }
+      createOscillator() {
+        const n = new MockNode();
+        n.type = 'sine'; n.frequency = makeParam(440); n.detune = makeParam(0);
+        n.onended = null; n.start = () => {}; n.stop = () => {};
+        return n;
+      }
+      createBufferSource() {
+        const n = new MockNode();
+        n.buffer = null; n.playbackRate = makeParam(1);
+        n.onended = null; n.start = () => {}; n.stop = () => {};
+        return n;
+      }
+      createStereoPanner() { const n = new MockNode(); n.pan = makeParam(0); return n; }
+    }
+    globalThis.window = { AudioContext: MockAudioContext };
+
+    const audio = createCocoAudio();
+    audio.unlock();
+    let pulses = 0;
+    audio.onNpcPhrase((agent, _kind, gain) => {
+      agent.phrasePulse = gain;
+      pulses += 1;
+    });
+
+    const agents = Array.from({ length: 57 }, (_, i) => ({
+      def: { id: 'npc-bench-' + i, prop: i % 2 === 0 ? 'guitar' : 'coffee', role: 'villager' },
+      x: 500 + i * 3,
+      north: 500 + (i % 7) * 4,
+      floor: 0,
+      phrasePulse: 0,
+    }));
+    const listener = { x: 999, north: 999, floor: 0, yaw: 0 };
+    const dt = 1 / 60;
+
+    for (let i = 0; i < 6000; i++) {
+      ctxRef.currentTime += dt;
+      audio.update(dt, listener, agents);
+    }
+
+    globalThis.gc();
+    const heapBefore = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 600; i++) {
+      ctxRef.currentTime += dt;
+      audio.update(dt, listener, agents);
+    }
+    const heapAfter = process.memoryUsage().heapUsed;
+    process.stdout.write(String(heapAfter - heapBefore + pulses * 0));
+  `;
+
+  const output = execFileSync(
+    process.execPath,
+    ['--expose-gc', '--input-type=module', '-e', script],
+    { encoding: 'utf8' },
+  );
+  const heapDelta = Number(output.trim());
+  assert.ok(Number.isFinite(heapDelta), `expected finite heap delta, got ${output}`);
+  assert.ok(
+    heapDelta < 256 * 1024,
+    `expected near-zero steady-state heap churn with onNpcPhrase attached (< 256 KB), got ${heapDelta} B`,
+  );
+});

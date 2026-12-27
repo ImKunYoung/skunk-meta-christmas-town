@@ -648,6 +648,7 @@ export function createCocoAudio() {
   let voiceDucking = false;
   let lastActive = false;
   const stateListeners = new Set();
+  const npcPhraseListeners = [];
   let musicVolume = 1;
   let sfxVolume = 1;
   let selectedOutputDeviceId = '';
@@ -673,6 +674,23 @@ export function createCocoAudio() {
     if (typeof listener !== 'function') return () => {};
     stateListeners.add(listener);
     return () => stateListeners.delete(listener);
+  }
+
+  function onNpcPhrase(listener) {
+    if (typeof listener !== 'function') return () => {};
+    if (!npcPhraseListeners.includes(listener)) {
+      npcPhraseListeners.push(listener);
+    }
+    return () => {
+      const idx = npcPhraseListeners.indexOf(listener);
+      if (idx >= 0) npcPhraseListeners.splice(idx, 1);
+    };
+  }
+
+  function notifyNpcPhrase(agent, soundKind, gainAmt) {
+    for (let i = 0; i < npcPhraseListeners.length; i++) {
+      npcPhraseListeners[i](agent, soundKind, gainAmt);
+    }
   }
 
   function clampVolume(level, fallback) {
@@ -1313,6 +1331,7 @@ export function createCocoAudio() {
     const step = st.cursor++;
 
     try {
+      notifyNpcPhrase(agent, soundKind, gainAmt);
       if (soundKind === 'guitar') {
         const riff = NPC_RIFFS.guitar[step % NPC_RIFFS.guitar.length];
         // Lively Mexican acoustic guitar arpeggio + warm strum
@@ -1650,6 +1669,122 @@ export function createCocoAudio() {
     playNotes([783.99, 1046.5], 'celesta', 0.13, 0.95);
   }
 
+  function playNpcTalkChime(soundKind, pan = 0) {
+    if (sfxVolume <= 0) return;
+    const c = ensureContext();
+    if (!c) return;
+    const safePan = Number.isFinite(pan) ? pan : 0;
+    const dest = makePannedDest(sfxBus, safePan, 0.35);
+    if (!dest) return;
+    const now = c.currentTime + 0.01;
+    const kind = soundKind === 'marigold' ? 'maracas' : soundKind;
+
+    try {
+      if (kind === 'guitar') {
+        playNylonGuitar(midi(62), now, 0.72, 0.18, dest);
+        playNylonGuitar(midi(66), now + 0.055, 0.68, 0.16, dest);
+        playNylonGuitar(midi(69), now + 0.11, 0.64, 0.16, dest);
+        playNylonGuitar(midi(74), now + 0.165, 0.85, 0.19, dest);
+      } else if (kind === 'violin') {
+        playViolin(midi(69), now, 0.36, 0.15, dest);
+        playViolin(midi(73), now + 0.11, 0.42, 0.16, dest);
+        playViolin(midi(76), now + 0.22, 0.56, 0.17, dest);
+      } else if (kind === 'trumpet') {
+        playTrumpet(midi(74), now, 0.24, 0.15, dest);
+        playTrumpet(midi(78), now + 0.1, 0.26, 0.15, dest);
+        playTrumpet(midi(81), now + 0.2, 0.48, 0.17, dest);
+        playTrumpet(midi(77), now + 0.21, 0.44, 0.09, dest);
+      } else if (kind === 'accordion') {
+        playAccordion(midi(62), now, 0.52, 0.14, dest);
+        playAccordion(midi(66), now + 0.04, 0.48, 0.12, dest);
+        playAccordion(midi(69), now + 0.08, 0.54, 0.13, dest);
+      } else if (kind === 'singer') {
+        playSingerVoice(midi(69), now, 0.44, 0.16, dest);
+        playSingerVoice(midi(74), now + 0.16, 0.58, 0.17, dest);
+      } else if (kind === 'maracas') {
+        playShaker(now, 0.16, dest, 5400);
+        playShaker(now + 0.09, 0.13, dest, 6400);
+        playCelesta(midi(86), now + 0.05, 0.42, 0.11, dest);
+        playCelesta(midi(90), now + 0.14, 0.48, 0.12, dest);
+      } else if (kind === 'coffee') {
+        if (noiseBuffer) {
+          const src = c.createBufferSource();
+          src.buffer = noiseBuffer;
+          const bp = c.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(2600, now);
+          bp.frequency.linearRampToValueAtTime(1800, now + 0.34);
+          bp.Q.value = 1.8;
+          const g = createGainEnvelope(now, 0.085, 0.06, 0.36);
+          src.connect(bp).connect(g).connect(dest);
+          registerVoice(dest, [src], [bp, g], now + 0.4);
+          src.start(now, Math.random() * 0.4, 0.4);
+        }
+        playCelesta(2680, now + 0.06, 0.18, 0.11, dest);
+        playCelesta(3420, now + 0.14, 0.22, 0.09, dest);
+      } else if (kind === 'conductor') {
+        playCelesta(midi(83), now, 0.62, 0.15, dest);
+        playCelesta(midi(88), now + 0.13, 0.78, 0.15, dest);
+        playAccordion(midi(74), now + 0.04, 0.42, 0.07, dest);
+      } else if (kind === 'market') {
+        playCelesta(midi(84), now, 0.24, 0.14, dest);
+        playCelesta(midi(91), now + 0.09, 0.48, 0.15, dest);
+      } else if (kind === 'crystal') {
+        playCelesta(midi(78), now, 0.85, 0.12, dest);
+        playCelesta(midi(85), now + 0.08, 0.92, 0.12, dest);
+        playCelesta(midi(90), now + 0.16, 1.05, 0.13, dest);
+      } else if (kind === 'lantern') {
+        playMarimba(midi(69), now, 0.42, 0.11, dest);
+        playCelesta(midi(76), now + 0.07, 0.68, 0.12, dest);
+        playCelesta(midi(81), now + 0.15, 0.78, 0.13, dest);
+      } else if (kind === 'coach') {
+        playShaker(now, 0.14, dest, 3400);
+        playCelesta(midi(86), now + 0.05, 0.22, 0.12, dest);
+        playCelesta(midi(91), now + 0.14, 0.34, 0.13, dest);
+      } else {
+        playMarimba(midi(74), now, 0.32, 0.13, dest);
+        playMarimba(midi(78), now + 0.075, 0.34, 0.13, dest);
+        playMarimba(midi(81), now + 0.15, 0.42, 0.14, dest);
+      }
+    } finally {
+      finishPannedDest(dest);
+    }
+  }
+
+  function playAlebrijeSwoop(pan = 0) {
+    if (sfxVolume <= 0) return;
+    const c = ensureContext();
+    if (!c) return;
+    const safePan = Number.isFinite(pan) ? pan : 0;
+    const dest = makePannedDest(sfxBus, safePan, 0.42);
+    if (!dest) return;
+    const now = c.currentTime + 0.01;
+
+    try {
+      if (noiseBuffer) {
+        const src = c.createBufferSource();
+        src.buffer = noiseBuffer;
+        const bp = c.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(420, now);
+        bp.frequency.exponentialRampToValueAtTime(1850, now + 0.26);
+        bp.frequency.exponentialRampToValueAtTime(520, now + 0.64);
+        bp.Q.value = 1.6;
+        const gain = createGainEnvelope(now, 0.14, 0.09, 0.66);
+        src.connect(bp).connect(gain).connect(dest);
+        registerVoice(dest, [src], [bp, gain], now + 0.72);
+        src.start(now, Math.random() * 0.3, 0.72);
+      }
+
+      playCelesta(midi(76), now + 0.04, 0.62, 0.11, dest);
+      playCelesta(midi(83), now + 0.1, 0.68, 0.12, dest);
+      playCelesta(midi(88), now + 0.16, 0.76, 0.12, dest);
+      playCelesta(midi(95), now + 0.22, 0.92, 0.11, dest);
+    } finally {
+      finishPannedDest(dest);
+    }
+  }
+
   function playChatAlert(kind = 'dm') {
     if (ctx?.state !== 'running' || !alertBus) return false;
     const now = ctx.currentTime + 0.01;
@@ -1833,6 +1968,8 @@ export function createCocoAudio() {
     stepMovement,
     playNotes,
     playBell,
+    playNpcTalkChime,
+    playAlebrijeSwoop,
     playChatAlert,
     playRingAlert,
     playHandRaiseAlert,
@@ -1845,6 +1982,7 @@ export function createCocoAudio() {
     setSfxVolume,
     toggleMute,
     onStateChange,
+    onNpcPhrase,
     get supportsOutputDevice() {
       return supportsAudioOutputSelection(ctx);
     },

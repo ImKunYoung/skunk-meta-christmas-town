@@ -550,3 +550,66 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
   stardust.update(4.5);
   assert.equal(position.version, posV0 + 1);
 });
+
+test('createFireworks.setDensity scales active bursts, drawRange, visibility, and skips spawns at density 0', () => {
+  const fireworks = createFireworks();
+  const { points } = fireworks;
+  const { position, aTiming } = points.geometry.attributes;
+
+  // Low density (0.25) -> 2 of 8 bursts = 112 vertices
+  assert.equal(fireworks.setDensity(0.25), 2);
+  assert.equal(points.geometry.drawRange.start, 0);
+  assert.equal(points.geometry.drawRange.count, 2 * 56);
+  assert.equal(points.visible, true);
+
+  // Spawns wrap strictly within slots 0..1
+  fireworks.spawn(1, 20, -30, 'festive', 1.0);
+  assert.deepEqual(position.updateRanges, [{ start: 0, count: 56 * 3 }]);
+  fireworks.spawn(2, 20, -30, 'warm', 1.0);
+  assert.deepEqual(position.updateRanges, [{ start: 56 * 3, count: 56 * 3 }]);
+  fireworks.spawn(3, 20, -30, 'crystal', 1.0);
+  assert.deepEqual(position.updateRanges, [{ start: 0, count: 56 * 3 }]);
+
+  // Density 0 hides points and skips both manual and ambient spawns without writing ranges
+  assert.equal(fireworks.setDensity(0), 0);
+  assert.equal(points.geometry.drawRange.count, 0);
+  assert.equal(points.visible, false);
+
+  const posVersionAtZero = position.version;
+  const timVersionAtZero = aTiming.version;
+  fireworks.spawn(5, 25, -40, 'confetti', 1.0);
+  assert.equal(position.version, posVersionAtZero, 'manual spawn must be skipped at density 0');
+  assert.equal(aTiming.version, timVersionAtZero);
+
+  // Advance past 1.8s initial ambientTimer -> ambient spawn must also be skipped
+  for (let f = 0; f < 150; f++) {
+    fireworks.update(1 / 60);
+  }
+  assert.equal(position.version, posVersionAtZero, 'ambient spawn must be skipped at density 0');
+
+  // Restoring density 1 restores all 8 bursts and visibility
+  assert.equal(fireworks.setDensity(1), 8);
+  assert.equal(points.geometry.drawRange.count, 8 * 56);
+  assert.equal(points.visible, true);
+});
+
+test('src/world.js wires fireworks and npcSystem into applyParticleDensity() and initDistrict()', () => {
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const densityMatch = worldSrc.match(/function applyParticleDensity\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(densityMatch, 'expected applyParticleDensity() in src/world.js');
+  assert.ok(
+    densityMatch[0].includes('fireworks.setDensity(graphics.particleDensity);'),
+    'applyParticleDensity() must call fireworks.setDensity(graphics.particleDensity)',
+  );
+  assert.ok(
+    densityMatch[0].includes('npcSystem?.setDensity(graphics.particleDensity);'),
+    'applyParticleDensity() must call npcSystem?.setDensity(graphics.particleDensity)',
+  );
+
+  const initMatch = worldSrc.match(/initDistrict\(\)\s*\{[\s\S]*?\n {4}\},/);
+  assert.ok(initMatch, 'expected initDistrict() in src/world.js');
+  assert.ok(
+    initMatch[0].includes('npcSystem.setDensity(graphics.particleDensity);'),
+    'initDistrict() must call npcSystem.setDensity(graphics.particleDensity)',
+  );
+});

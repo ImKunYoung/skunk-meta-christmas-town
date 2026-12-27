@@ -1002,3 +1002,74 @@ test('reduced-motion / paused ticks (dt === 0) freeze social timers, movement, a
     assert.equal(posAttr.version, versionAfterWarmup, 'dt=0 must not upload sparkPosAttr');
   });
 });
+
+test('pulsePhrase sets decaying agent.phrasePulse and boosts musicSparks uSize without touching sparkPosAttr', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const posAttr = sys.musicSparks.geometry.attributes.position;
+    const uSize = sys.musicSparks.material.uniforms.uSize;
+
+    const musician = sys.getAgents().find((a) => a.isMusical && !a.isMoving);
+    assert.ok(musician, 'expected a stationary musical NPC');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(musician.x, musician.floor + 2, -musician.north + 6);
+    camera.lookAt(musician.x, musician.floor + 1, -musician.north);
+    camera.updateMatrixWorld();
+
+    // Warm up initial upload
+    sys.update(0.1, 0, camera, 1440, 900);
+    const baseSize = uSize.value;
+    const posVersionBefore = posAttr.version;
+
+    // Trigger phrase pulse
+    sys.pulsePhrase(musician, 'guitar', 0.9);
+    assert.equal(musician.phrasePulse, 0.9);
+    assert.equal(posAttr.version, posVersionBefore, 'pulsePhrase must not touch sparkPosAttr');
+
+    // Update with dt=0 preserves pulse and boosts uSize immediately
+    sys.update(0.1, 0, camera, 1440, 900);
+    assert.ok(uSize.value > baseSize, `expected uSize ${uSize.value} > base ${baseSize}`);
+    assert.equal(posAttr.version, posVersionBefore);
+
+    // Advance with dt > 0 so pulse decays smoothly back to 0 and uSize returns to base
+    const boostedSize = uSize.value;
+    sys.update(0.2, 0.1, camera, 1440, 900);
+    assert.ok(musician.phrasePulse > 0 && musician.phrasePulse < 0.9, 'phrasePulse should decay');
+    assert.ok(uSize.value < boostedSize && uSize.value > baseSize, 'uSize should decay smoothly');
+
+    for (let f = 0; f < 20; f++) {
+      sys.update(0.3 + f * 0.05, 0.05, camera, 1440, 900);
+    }
+    assert.equal(musician.phrasePulse, 0, 'phrasePulse should settle to 0');
+    assert.ok(Math.abs(uSize.value - baseSize) < 1e-6, 'uSize should return to base size');
+  });
+});
+
+test('createNpcSystem.setDensity scales musicSparks drawRange and toggles visibility cleanly', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const { musicSparks } = sys;
+    const total = musicSparks.geometry.attributes.position.count;
+    assert.equal(total, 100);
+
+    assert.equal(sys.setDensity(0.5), 50);
+    assert.equal(musicSparks.geometry.drawRange.start, 0);
+    assert.equal(musicSparks.geometry.drawRange.count, 50);
+    assert.equal(musicSparks.visible, true);
+
+    assert.equal(sys.setDensity(0.25), 25);
+    assert.equal(musicSparks.geometry.drawRange.count, 25);
+    assert.equal(musicSparks.visible, true);
+
+    assert.equal(sys.setDensity(0), 0);
+    assert.equal(musicSparks.geometry.drawRange.count, 0);
+    assert.equal(musicSparks.visible, false);
+
+    assert.equal(sys.setDensity(1), 100);
+    assert.equal(musicSparks.geometry.drawRange.count, 100);
+    assert.equal(musicSparks.visible, true);
+  });
+});
