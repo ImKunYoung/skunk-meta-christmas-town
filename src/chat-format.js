@@ -239,8 +239,8 @@ function isPressedAttr(el) {
 export function syncChatLineReactions(line, reactions, ctx = {}) {
   const messageId = line?.dataset?.messageId ?? '';
   if (!messageId) return;
-  const { selfId = '', blockedPeers = null, t, onReact, doc = document } = ctx;
-  const summary = summarizeVisibleReactions(reactions, { selfId, blockedPeers });
+  const { t, onReact, doc = document } = ctx;
+  const summary = summarizeVisibleReactions(reactions);
   const selfReactedSet = new Set();
   for (const item of summary) {
     if (item.selfReacted) selfReactedSet.add(item.emoji);
