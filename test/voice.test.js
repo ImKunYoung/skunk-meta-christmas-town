@@ -27,7 +27,10 @@ register(
   `data:text/javascript,${encodeURIComponent(
     `export async function load(url, context, nextLoad) {
       if (url.includes('?worker&url')) {
-        return { format: 'module', shortCircuit: true, source: 'export default "mock-voice-capture.js";' };
+        const mockUrl = url.includes('voice-playback')
+          ? 'mock-voice-playback.js'
+          : 'mock-voice-capture.js';
+        return { format: 'module', shortCircuit: true, source: 'export default ' + JSON.stringify(mockUrl) + ';' };
       }
       return nextLoad(url, context);
     }`,
@@ -38,6 +41,8 @@ function createVoiceTestEnv({
   supportSetSinkId = true,
   failSinkIds = new Set(),
   pannerMode = 'hrtf', // 'hrtf' | 'none'
+  supportAudioWorklet = true,
+  supportAudioWorkletNode = true,
 } = {}) {
   const sinkCalls = [];
   const gumConstraints = [];
@@ -45,9 +50,11 @@ function createVoiceTestEnv({
   const createdGains = [];
   const createdDelays = [];
   const createdPanners = [];
+  const createdBuffers = [];
   const createdSources = [];
   const createdBufferSources = createdSources;
   const workletNodes = [];
+  const addModuleCalls = [];
   let ctxInstance = null;
 
   class MockNode {
@@ -87,11 +94,14 @@ function createVoiceTestEnv({
       this.destination = { kind: 'AudioDestinationNode' };
       this.listener = createMockListener();
       this.closed = false;
-      this.audioWorklet = {
-        addModule: async (url) => {
-          if (addModuleHook) return addModuleHook(url);
-        },
-      };
+      this.audioWorklet = supportAudioWorklet
+        ? {
+            addModule: async (url) => {
+              addModuleCalls.push(url);
+              if (addModuleHook) return addModuleHook(url);
+            },
+          }
+        : undefined;
       ctxInstance = this;
     }
     addEventListener() {}
@@ -117,7 +127,7 @@ function createVoiceTestEnv({
     }
     createBuffer(channels, length, sampleRate) {
       const data = Array.from({ length: channels }, () => new Float32Array(length));
-      return {
+      const buffer = {
         numberOfChannels: channels,
         length,
         sampleRate,
@@ -125,6 +135,8 @@ function createVoiceTestEnv({
           return data[index];
         },
       };
+      createdBuffers.push(buffer);
+      return buffer;
     }
     createBufferSource() {
       const node = new MockNode('AudioBufferSourceNode');
@@ -179,11 +191,17 @@ function createVoiceTestEnv({
   }
 
   class MockAudioWorkletNode extends MockNode {
-    constructor(_ctx, name) {
+    constructor(_ctx, name, options) {
       super(`AudioWorkletNode:${name}`);
+      this.name = name;
+      this.options = options;
       this.portClosed = false;
+      this.postedMessages = [];
       this.port = {
         onmessage: null,
+        postMessage: (data, transfer) => {
+          this.postedMessages.push({ data, transfer });
+        },
         close: () => {
           this.portClosed = true;
         },
@@ -225,7 +243,7 @@ function createVoiceTestEnv({
   let enumerateDevicesError = null;
 
   globalThis.AudioContext = MockAudioContext;
-  globalThis.AudioWorkletNode = MockAudioWorkletNode;
+  globalThis.AudioWorkletNode = supportAudioWorkletNode ? MockAudioWorkletNode : undefined;
   globalThis.WebSocket = { OPEN: 1 };
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
@@ -270,9 +288,11 @@ function createVoiceTestEnv({
     createdGains,
     createdDelays,
     createdPanners,
+    createdBuffers,
     createdSources,
     createdBufferSources,
     workletNodes,
+    addModuleCalls,
     setDevices(next) {
       mockDevices = next;
     },
@@ -2543,5 +2563,395 @@ test('createVoice reclaims idle HRTF panners when silent open-mic peers stop tra
     voice.close();
   } finally {
     env.restore();
+  }
+});
+
+test('voice-playback processor mu-law lookup table matches decodeSample(byte) * scale across all 256 byte values', async () => {
+  const prevProcessor = globalThis.AudioWorkletProcessor;
+  const prevRegister = globalThis.registerProcessor;
+  const prevSampleRate = globalThis.sampleRate;
+  let RegisteredCtor = null;
+  globalThis.AudioWorkletProcessor = class {
+    constructor() {
+      this.port = { onmessage: null };
+    }
+  };
+  globalThis.registerProcessor = (name, ctor) => {
+    if (name === 'voice-playback') RegisteredCtor = ctor;
+  };
+  globalThis.sampleRate = VOICE_RATE;
+
+  try {
+    await import(`../src/voice-playback.js?lut=${Date.now()}`);
+    assert.ok(RegisteredCtor, 'expected voice-playback processor to register');
+    const processor = new RegisteredCtor();
+
+    const scaleByte = 191;
+    const scale = scaleByte / 255;
+
+    const frame1 = new Uint8Array(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+    frame1[VOICE_ID_BYTES] = scaleByte;
+    for (let i = 0; i < 256; i++) {
+      frame1[VOICE_HEADER_BYTES + i] = i;
+    }
+    for (let i = 256; i < VOICE_SAMPLES; i++) {
+      frame1[VOICE_HEADER_BYTES + i] = 0xff;
+    }
+
+    const frame2 = new Uint8Array(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+    frame2[VOICE_ID_BYTES] = scaleByte;
+    frame2.fill(0xff, VOICE_HEADER_BYTES);
+
+    // Enqueue 2 frames (640 samples >= 480-sample 60 ms pre-buffer).
+    processor.port.onmessage({ data: frame1.buffer });
+    processor.port.onmessage({ data: frame2.buffer });
+
+    const out = new Float32Array(256);
+    assert.equal(processor.process([], [[out]]), true);
+
+    for (let byte = 0; byte < 256; byte++) {
+      const expected = Math.fround(decodeSample(byte) * scale);
+      assert.ok(
+        Math.abs(out[byte] - expected) <= 1e-6,
+        `byte ${byte}: expected ${expected}, got ${out[byte]}`,
+      );
+    }
+  } finally {
+    globalThis.AudioWorkletProcessor = prevProcessor;
+    globalThis.registerProcessor = prevRegister;
+    globalThis.sampleRate = prevSampleRate;
+  }
+});
+
+test('voice-playback processor enforces 60 ms pre-buffer, drops packets beyond 120 ms cap, outputs silence on underrun, and resamples cleanly at 44.1 kHz and 48 kHz', async () => {
+  const prevProcessor = globalThis.AudioWorkletProcessor;
+  const prevRegister = globalThis.registerProcessor;
+  const prevSampleRate = globalThis.sampleRate;
+  let RegisteredCtor = null;
+  globalThis.AudioWorkletProcessor = class {
+    constructor() {
+      this.port = { onmessage: null };
+    }
+  };
+  globalThis.registerProcessor = (name, ctor) => {
+    if (name === 'voice-playback') RegisteredCtor = ctor;
+  };
+
+  function makeTonePacket(phaseStart, scaleByte = 255) {
+    const bytes = new Uint8Array(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+    bytes[VOICE_ID_BYTES] = scaleByte;
+    for (let i = 0; i < VOICE_SAMPLES; i++) {
+      const sample = 0.5 * Math.sin((2 * Math.PI * 400 * (phaseStart + i)) / VOICE_RATE);
+      bytes[VOICE_HEADER_BYTES + i] = encodeSample(sample);
+    }
+    return bytes.buffer;
+  }
+
+  try {
+    await import(`../src/voice-playback.js?jitter=${Date.now()}`);
+    assert.ok(RegisteredCtor, 'expected voice-playback processor to register');
+
+    for (const rate of [44_100, 48_000]) {
+      globalThis.sampleRate = rate;
+      const processor = new RegisteredCtor();
+
+      // 1 packet = 320 samples (40 ms) < 480 samples (60 ms pre-buffer) -> silence.
+      processor.port.onmessage({ data: makeTonePacket(0) });
+      assert.equal(processor.buffered, 320);
+      const preOut = new Float32Array(128);
+      assert.equal(processor.process([], [[preOut]]), true);
+      assert.equal(
+        preOut.every((s) => s === 0),
+        true,
+        `expected silence during 60 ms pre-buffer at ${rate} Hz`,
+      );
+      assert.equal(processor.buffered, 320, 'pre-buffer must not consume samples before 60 ms');
+
+      // 2nd and 3rd packets bring queue to 960 samples (120 ms cap); 4th packet is dropped.
+      processor.port.onmessage({ data: makeTonePacket(320) });
+      processor.port.onmessage({ data: makeTonePacket(640) });
+      assert.equal(processor.buffered, 960);
+      processor.port.onmessage({ data: makeTonePacket(960) });
+      assert.equal(
+        processor.buffered,
+        960,
+        `4th packet exceeding 120 ms cap must be dropped at ${rate} Hz`,
+      );
+
+      // Drain all 960 samples (120 ms) plus extra quanta into underrun.
+      const totalQuanta = Math.ceil((0.16 * rate) / 128);
+      const rendered = [];
+      let nonZeroCount = 0;
+      for (let q = 0; q < totalQuanta; q++) {
+        const chunk = new Float32Array(128);
+        assert.equal(processor.process([], [[chunk]]), true);
+        for (let i = 0; i < chunk.length; i++) {
+          assert.equal(Number.isFinite(chunk[i]), true);
+          assert.ok(Math.abs(chunk[i]) <= 1, 'resampled output must stay within [-1, 1]');
+          if (Math.abs(chunk[i]) > 1e-4) nonZeroCount++;
+          rendered.push(chunk[i]);
+        }
+      }
+      const expectedSamples = Math.round(0.12 * rate);
+      assert.ok(
+        nonZeroCount > expectedSamples * 0.7,
+        `expected audible resampled audio (~${expectedSamples} samples) at ${rate} Hz, got ${nonZeroCount}`,
+      );
+
+      // Tail after underrun must be pure silence and re-arm the 60 ms pre-buffer.
+      const tail = rendered.slice(-128);
+      assert.equal(
+        tail.every((s) => s === 0),
+        true,
+        `expected silence after underrun at ${rate} Hz`,
+      );
+      assert.equal(processor.playing, false);
+      assert.equal(processor.buffered, 0);
+
+      // New talkspurt after underrun waits for 60 ms pre-buffer again.
+      processor.port.onmessage({ data: makeTonePacket(0) });
+      const postUnderrun = new Float32Array(128);
+      processor.process([], [[postUnderrun]]);
+      assert.equal(
+        postUnderrun.every((s) => s === 0),
+        true,
+        `expected pre-buffer silence on new talkspurt at ${rate} Hz`,
+      );
+
+      // Stop signal (null) terminates the processor cleanly.
+      processor.port.onmessage({ data: null });
+      assert.equal(processor.process([], [[new Float32Array(128)]]), false);
+    }
+  } finally {
+    globalThis.AudioWorkletProcessor = prevProcessor;
+    globalThis.registerProcessor = prevRegister;
+    globalThis.sampleRate = prevSampleRate;
+  }
+});
+
+test('createVoice streams peer voice through persistent AudioWorkletNodes with zero per-packet Web Audio allocations and byte-level peer ID caching', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf' });
+  const origDecode = TextDecoder.prototype.decode;
+  let decodeCalls = 0;
+  TextDecoder.prototype.decode = function (...args) {
+    decodeCalls++;
+    return origDecode.apply(this, args);
+  };
+
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    // Let the non-blocking playback worklet module load resolve.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.ok(
+      env.addModuleCalls.includes('mock-voice-playback.js'),
+      'expected playback worklet module to load once per AudioContext',
+    );
+
+    const peerIds = [
+      '00000000-0000-4000-8000-000000000101',
+      '00000000-0000-4000-8000-000000000102',
+      '00000000-0000-4000-8000-000000000103',
+      '00000000-0000-4000-8000-000000000104',
+    ];
+    const peers = new Map(peerIds.map((id, i) => [id, { x: i * 2, north: 3, floor: 0 }]));
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+
+    // Send 25 packets per peer (100 packets total).
+    for (let tick = 0; tick < 25; tick++) {
+      env.ctx.currentTime = 1.0 + tick * 0.04;
+      for (const id of peerIds) {
+        const frame = makeVoiceFrame(id);
+        voice.receive(frame.buffer);
+      }
+    }
+
+    const playbackNodes = env.workletNodes.filter((n) => n.name === 'voice-playback');
+    assert.equal(playbackNodes.length, 4, 'at most one persistent AudioWorkletNode per peer');
+    assert.equal(env.createdBuffers.length, 0, 'zero AudioBuffer allocations in worklet mode');
+    assert.equal(
+      env.createdBufferSources.length,
+      0,
+      'zero AudioBufferSourceNode allocations in worklet mode',
+    );
+    assert.equal(
+      decodeCalls,
+      4,
+      'TextDecoder.decode must be called only once per unseen peer (0 steady-state calls)',
+    );
+
+    // Verify AudioWorkletNode -> per-peer GainNode -> HRTF PannerNode -> voiceGain chain and ArrayBuffer transfer.
+    const voiceGain = env.createdGains[0];
+    for (const node of playbackNodes) {
+      assert.equal(node.postedMessages.length, 25);
+      for (const msg of node.postedMessages) {
+        assert.ok(msg.data instanceof ArrayBuffer);
+        assert.deepEqual(msg.transfer, [msg.data]);
+      }
+      const [peerGain] = [...node.connections];
+      assert.equal(peerGain.kind, 'GainNode');
+      const [panner] = [...peerGain.connections];
+      assert.equal(panner.kind, 'PannerNode');
+      assert.ok(panner.connections.has(voiceGain));
+    }
+
+    // Forgetting a peer evicts its cached ID so a later packet decodes once again.
+    voice.forget(peerIds[0]);
+    voice.receive(makeVoiceFrame(peerIds[0]).buffer);
+    assert.equal(decodeCalls, 5);
+
+    voice.close();
+  } finally {
+    TextDecoder.prototype.decode = origDecode;
+    env.restore();
+  }
+});
+
+test('createVoice disconnects and closes playback AudioWorkletNodes across all lifecycle cleanup paths', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const peerA = '00000000-0000-4000-8000-000000000201';
+    const peerB = '00000000-0000-4000-8000-000000000202';
+    const peers = new Map([
+      [peerA, { x: 2, north: 1, floor: 0 }],
+      [peerB, { x: -2, north: 1, floor: 0 }],
+    ]);
+    env.ctx.currentTime = 1.0;
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+
+    const latestPlaybackNode = () =>
+      env.workletNodes.filter((n) => n.name === 'voice-playback').at(-1);
+
+    // 1. setPeerMuted
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    const nodeMute = latestPlaybackNode();
+    voice.setPeerMuted(peerA, true);
+    assert.equal(nodeMute.disconnected, true);
+    assert.equal(nodeMute.portClosed, true);
+    assert.equal(nodeMute.postedMessages.at(-1).data, null);
+    voice.setPeerMuted(peerA, false);
+
+    // 2. setPeerBlocked
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    const nodeBlock = latestPlaybackNode();
+    voice.setPeerBlocked(peerA, true);
+    assert.equal(nodeBlock.disconnected, true);
+    assert.equal(nodeBlock.portClosed, true);
+    voice.setPeerBlocked(peerA, false);
+
+    // 3. setBlockedPeers
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    const nodeBlockedList = latestPlaybackNode();
+    voice.setBlockedPeers([peerA]);
+    assert.equal(nodeBlockedList.disconnected, true);
+    assert.equal(nodeBlockedList.portClosed, true);
+    voice.setBlockedPeers([]);
+
+    // 4. setQuietMode
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    const nodeQuiet = latestPlaybackNode();
+    voice.setQuietMode(true);
+    assert.equal(nodeQuiet.disconnected, true);
+    assert.equal(nodeQuiet.portClosed, true);
+    voice.setQuietMode(false);
+
+    // 5. forget
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    const nodeForget = latestPlaybackNode();
+    voice.forget(peerA);
+    assert.equal(nodeForget.disconnected, true);
+    assert.equal(nodeForget.portClosed, true);
+
+    // 6. updateSpatial idle timeout (IDLE_PANNER_GRACE_SECONDS = 1.5 s)
+    env.ctx.currentTime = 10.0;
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    const nodeIdle = latestPlaybackNode();
+    env.ctx.currentTime = 11.0;
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    assert.equal(nodeIdle.disconnected, false);
+    env.ctx.currentTime = 12.0;
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    assert.equal(nodeIdle.disconnected, true);
+    assert.equal(nodeIdle.portClosed, true);
+
+    // 7. disconnect
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    const nodeDisconnect = latestPlaybackNode();
+    voice.disconnect();
+    assert.equal(nodeDisconnect.disconnected, true);
+    assert.equal(nodeDisconnect.portClosed, true);
+
+    // 8. rebind
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    const nodeRebind = latestPlaybackNode();
+    voice.rebind(null);
+    assert.equal(nodeRebind.disconnected, true);
+    assert.equal(nodeRebind.portClosed, true);
+
+    // 9. close
+    voice.receive(makeVoiceFrame(peerB).buffer);
+    const nodeClose = latestPlaybackNode();
+    voice.close();
+    assert.equal(nodeClose.disconnected, true);
+    assert.equal(nodeClose.portClosed, true);
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice falls back to AudioBufferSourceNode when audioWorklet is missing, AudioWorkletNode is missing, or addModule fails', async () => {
+  const peerId = '00000000-0000-4000-8000-000000000301';
+  const { createVoice } = await import('../src/voice.js');
+
+  // 1. Missing context.audioWorklet
+  const noWorkletEnv = createVoiceTestEnv({ supportAudioWorklet: false });
+  try {
+    const voice = createVoice(null, () => {});
+    await Promise.resolve();
+    voice.receive(makeVoiceFrame(peerId).buffer);
+    assert.equal(noWorkletEnv.workletNodes.length, 0);
+    assert.equal(noWorkletEnv.createdBufferSources.length, 1);
+    voice.close();
+  } finally {
+    noWorkletEnv.restore();
+  }
+
+  // 2. Missing global AudioWorkletNode
+  const noNodeEnv = createVoiceTestEnv({ supportAudioWorkletNode: false });
+  try {
+    const voice = createVoice(null, () => {});
+    await Promise.resolve();
+    voice.receive(makeVoiceFrame(peerId).buffer);
+    assert.equal(noNodeEnv.workletNodes.length, 0);
+    assert.equal(noNodeEnv.createdBufferSources.length, 1);
+    voice.close();
+  } finally {
+    noNodeEnv.restore();
+  }
+
+  // 3. addModule rejects for playback worklet
+  const failModuleEnv = createVoiceTestEnv();
+  try {
+    failModuleEnv.setAddModuleHook(async (url) => {
+      if (url === 'mock-voice-playback.js') {
+        throw new Error('worklet load failed');
+      }
+    });
+    const voice = createVoice(null, () => {});
+    await Promise.resolve();
+    await Promise.resolve();
+    voice.receive(makeVoiceFrame(peerId).buffer);
+    assert.equal(failModuleEnv.workletNodes.length, 0);
+    assert.equal(failModuleEnv.createdBufferSources.length, 1);
+    voice.close();
+  } finally {
+    failModuleEnv.restore();
   }
 });
