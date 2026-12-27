@@ -18,6 +18,7 @@ import {
   validatePollDraft,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
+import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import {
   applyMeetingPollPacket,
   applyMeetingTimerPacket,
@@ -89,6 +90,9 @@ function createFakeElement(tag = 'div') {
     },
     getAttribute(name) {
       return attrs.get(name) ?? null;
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
     },
     appendChild(child) {
       children.push(child);
@@ -1429,6 +1433,7 @@ test('createPrivateZoneHudController locks timer and poll management for non-pre
 
 function createRuntimeTestDom() {
   const byId = new Map();
+  const state = { focusedEl: null };
   const doc = {
     createElement(tag) {
       const node = createFakeElement(tag);
@@ -1454,7 +1459,9 @@ function createRuntimeTestDom() {
       if (el.disabled) return;
       el.dispatchEvent({ type: 'click', preventDefault() {} });
     };
-    el.focus = () => {};
+    el.focus = () => {
+      state.focusedEl = el;
+    };
     el.querySelector = () => null;
     el.querySelectorAll = () => [];
     byId.set(id, el);
@@ -1516,15 +1523,17 @@ function createRuntimeTestDom() {
 
   const optionInputs = [0, 1, 2, 3].map((idx) => {
     const row = register(`meeting-poll-option-row-${idx}`, 'div');
+    const label = register(`meeting-poll-option-label-${idx}`, 'label');
     const input = register(`meeting-poll-option-${idx}`, 'input');
     const removeBtn = register(`meeting-poll-remove-${idx}`, 'button');
     row.hidden = idx >= 2;
     row.querySelector = (selector) => {
+      if (selector === 'label') return label;
       if (selector === 'input') return input;
       if (selector === 'button[data-remove-option]') return removeBtn;
       return null;
     };
-    return { row, input, removeBtn };
+    return { row, label, input, removeBtn };
   });
 
   const pollFormEl = byId.get('meeting-poll-form');
@@ -1535,6 +1544,7 @@ function createRuntimeTestDom() {
   return {
     byId,
     optionInputs,
+    state,
     getElementById: (id) => byId.get(id) ?? null,
   };
 }
@@ -1946,4 +1956,144 @@ test('createPrivateMeetingRuntime delivers Quiet Mode timer completion alerts fo
   assert.equal(bellCalls, 1);
   assert.equal(toasts.length, 1);
   assert.equal(announcements.length, 1);
+});
+
+test('poll option labels are visible, aligned across EN/KO strings, and styled for invalid state', () => {
+  for (let idx = 0; idx < 4; idx += 1) {
+    const num = idx + 1;
+    assert.match(
+      MEETING_SLIDE_READER_HTML,
+      new RegExp(
+        `<label for="meeting-poll-option-${idx}" class="meeting-poll-field-label">Option ${num}</label>`,
+      ),
+    );
+    assert.match(
+      MEETING_SLIDE_READER_HTML,
+      new RegExp(`<input id="meeting-poll-option-${idx}"[^>]*placeholder="Option ${num}"`),
+    );
+  }
+  assert.doesNotMatch(MEETING_SLIDE_READER_HTML, /for="meeting-poll-option-\d"[^>]*sr-only/);
+  assert.doesNotMatch(MEETING_SLIDE_READER_HTML, /placeholder="Choice \d"/);
+
+  setLocale('en');
+  assert.equal(t('meeting.pollOptionLabel', { index: 1 }), 'Option 1');
+  assert.equal(t('meeting.pollOptionPlaceholder', { index: 1 }), 'Option 1');
+
+  setLocale('ko');
+  assert.equal(t('meeting.pollOptionLabel', { index: 1 }), '선택지 1');
+  assert.equal(t('meeting.pollOptionPlaceholder', { index: 1 }), '선택지 1');
+  setLocale('en');
+
+  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  assert.match(css, /\.meeting-poll-input\[aria-invalid="true"\]\s*\{[^}]*border-color:/);
+});
+
+test('createPrivateMeetingRuntime links poll validation errors via setFieldErrorState, moves focus, and clears on edit, remove, and reset', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { byId, optionInputs, state, getElementById } = createRuntimeTestDom();
+  const assertiveAnnouncements = [];
+  const resetKeys = [];
+  const announcer = {
+    announcePolite: () => {},
+    announceAssertive: (text, opts) => assertiveAnnouncements.push({ text, opts }),
+    resetKey: (key) => resetKeys.push(key),
+  };
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Elena',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    triggerMeetingPollAction: () => true,
+    announcer,
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+
+  const formEl = byId.get('meeting-poll-form');
+  const questionInput = byId.get('meeting-poll-question-input');
+  const errorEl = byId.get('meeting-poll-error');
+  const cancelBtn = byId.get('meeting-poll-cancel');
+  const addOptionBtn = byId.get('meeting-poll-add-option');
+
+  // 1. Submitting empty question marks #meeting-poll-question-input invalid, links error, announces, and focuses it.
+  formEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(errorEl.hidden, false);
+  assert.equal(errorEl.textContent, t('meeting.pollErrorQuestion'));
+  assert.equal(questionInput.getAttribute('aria-invalid'), 'true');
+  assert.equal(questionInput.getAttribute('aria-describedby'), 'meeting-poll-error');
+  assert.equal(state.focusedEl, questionInput);
+  assert.equal(assertiveAnnouncements.length, 1);
+  assert.equal(assertiveAnnouncements[0].text, t('meeting.pollErrorQuestion'));
+  assert.equal(assertiveAnnouncements[0].opts.dedupeKey, MEETING_POLL_ANNOUNCE_KEY);
+
+  // 2. Typing into the question input clears the error and ARIA attributes.
+  questionInput.value = 'Which plaza next?';
+  questionInput.dispatchEvent({ type: 'input' });
+  assert.equal(errorEl.hidden, true);
+  assert.equal(errorEl.textContent, '');
+  assert.equal(questionInput.getAttribute('aria-invalid'), null);
+  assert.equal(questionInput.getAttribute('aria-describedby'), null);
+  assert.ok(resetKeys.includes(MEETING_POLL_ANNOUNCE_KEY));
+
+  // 3. Re-trigger question error, then fill question without firing input and submit with only 1 option:
+  // stale ARIA on question input is cleared and focus moves to the first empty visible option (slot 1, not hidden slot 2).
+  questionInput.value = '';
+  formEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(questionInput.getAttribute('aria-invalid'), 'true');
+
+  questionInput.value = 'Which plaza next?';
+  optionInputs[0].input.value = 'Zocalo';
+  optionInputs[1].input.value = '';
+  formEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(questionInput.getAttribute('aria-invalid'), null);
+  assert.equal(questionInput.getAttribute('aria-describedby'), null);
+  assert.equal(optionInputs[0].input.getAttribute('aria-invalid'), null);
+  assert.equal(optionInputs[1].input.getAttribute('aria-invalid'), 'true');
+  assert.equal(optionInputs[1].input.getAttribute('aria-describedby'), 'meeting-poll-error');
+  assert.equal(optionInputs[2].input.getAttribute('aria-invalid'), null);
+  assert.equal(optionInputs[3].input.getAttribute('aria-invalid'), null);
+  assert.equal(state.focusedEl, optionInputs[1].input);
+  assert.equal(errorEl.hidden, false);
+  assert.equal(errorEl.textContent, t('meeting.pollErrorOptions'));
+
+  // 4. Editing an option input clears the active option error.
+  optionInputs[1].input.value = 'Mirador';
+  optionInputs[1].input.dispatchEvent({ type: 'input' });
+  assert.equal(errorEl.hidden, true);
+  assert.equal(optionInputs[1].input.getAttribute('aria-invalid'), null);
+  assert.equal(optionInputs[1].input.getAttribute('aria-describedby'), null);
+
+  // 5. Removing an extra option clears active field errors.
+  addOptionBtn.click();
+  assert.equal(optionInputs[2].row.hidden, false);
+  optionInputs[1].input.value = '';
+  formEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(optionInputs[1].input.getAttribute('aria-invalid'), 'true');
+  optionInputs[2].removeBtn.click();
+  assert.equal(optionInputs[2].row.hidden, true);
+  assert.equal(errorEl.hidden, true);
+  assert.equal(optionInputs[1].input.getAttribute('aria-invalid'), null);
+  assert.equal(optionInputs[1].input.getAttribute('aria-describedby'), null);
+
+  // 6. Cancelling / resetting the poll form clears ARIA error attributes and error text.
+  formEl.dispatchEvent({ type: 'submit', preventDefault() {} });
+  assert.equal(optionInputs[1].input.getAttribute('aria-invalid'), 'true');
+  cancelBtn.click();
+  assert.equal(errorEl.hidden, true);
+  assert.equal(errorEl.textContent, '');
+  assert.equal(questionInput.getAttribute('aria-invalid'), null);
+  assert.equal(optionInputs[1].input.getAttribute('aria-invalid'), null);
+  assert.equal(optionInputs[1].input.getAttribute('aria-describedby'), null);
 });

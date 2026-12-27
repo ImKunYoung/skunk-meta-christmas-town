@@ -530,7 +530,7 @@ export const MESSAGES_EN_HUD = {
   'meeting.pollQuestionLabel': 'Question',
   'meeting.pollQuestionPlaceholder': 'e.g. Which cafe spot next?',
   'meeting.pollOptionLabel': 'Option {index}',
-  'meeting.pollOptionPlaceholder': 'Choice {index}',
+  'meeting.pollOptionPlaceholder': 'Option {index}',
   'meeting.pollAddOption': '+ Add option',
   'meeting.pollRemoveOption': 'Remove option {index}',
   'meeting.pollRemoveOption3': 'Remove option 3',
