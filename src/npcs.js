@@ -20,7 +20,7 @@ import {
   torsoGeo,
 } from './calavera.js';
 import { scaleParticleCount } from './graphics.js';
-import { localizeNpc } from './i18n-core.js';
+import { getLocale, localizeNpc } from './i18n-core.js';
 import {
   beginNameplateFrame,
   flushNameplateFrame,
@@ -38,43 +38,14 @@ const crownGeo = new THREE.TorusGeometry(0.2, 0.055, 6, 12);
 const { abs, atan2, cos, hypot, max, min, sin } = Math;
 
 const stdMat = (opts) => new THREE.MeshStandardMaterial(opts);
-const goldMat = stdMat({
-  color: 0xf4b252,
-  emissive: 0xd98e38,
-  emissiveIntensity: 0.45,
-  roughness: 0.38,
-});
-const brassMat = stdMat({
-  color: 0xffd268,
-  emissive: 0xffa724,
-  emissiveIntensity: 0.65,
-  roughness: 0.28,
-  metalness: 0.4,
-});
-const petalMat = stdMat({
-  color: 0xff9d24,
-  emissive: 0xff7b14,
-  emissiveIntensity: 0.95,
-  roughness: 0.4,
-});
-const fuchsiaMat = stdMat({
-  color: 0xff40c8,
-  emissive: 0xff2eb8,
-  emissiveIntensity: 0.9,
-  roughness: 0.35,
-});
-const aquaMat = stdMat({
-  color: 0x45fff4,
-  emissive: 0x22e8e0,
-  emissiveIntensity: 0.9,
-  roughness: 0.35,
-});
-const lanternGlow = stdMat({
-  color: 0xffe094,
-  emissive: 0xffba42,
-  emissiveIntensity: 2.2,
-  roughness: 0.25,
-});
+const emMat = (color, emissive, emissiveIntensity, roughness, metalness = 0) =>
+  stdMat({ color, emissive, emissiveIntensity, roughness, metalness });
+const goldMat = emMat(0xf4b252, 0xd98e38, 0.45, 0.38);
+const brassMat = emMat(0xffd268, 0xffa724, 0.65, 0.28, 0.4);
+const petalMat = emMat(0xff9d24, 0xff7b14, 0.95, 0.4);
+const fuchsiaMat = emMat(0xff40c8, 0xff2eb8, 0.9, 0.35);
+const aquaMat = emMat(0x45fff4, 0x22e8e0, 0.9, 0.35);
+const lanternGlow = emMat(0xffe094, 0xffba42, 2.2, 0.25);
 const woodMat = stdMat({ color: 0x8c4b2b, roughness: 0.65 });
 const paperMat = stdMat({ color: 0xf5eadc, roughness: 0.7 });
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
@@ -934,7 +905,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     return found;
   }
 
-  function talk(agent, playerX, playerNorth) {
+  function talk(agent, playerX, playerNorth, context) {
     const targetYaw = -atan2(playerX - agent.x, playerNorth - agent.north);
     agent.waveTimer = 2.6;
     agent.talkTimer = TALK_PAUSE_DURATION;
@@ -944,7 +915,30 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     agent.dwellTimer = 0;
     const loc = localizeNpc(agent.def);
     const lines = loc.lines;
-    const text = lines[agent.lineCursor % lines.length];
+    const ctxMap = context && loc.context;
+    let text;
+    if (ctxMap) {
+      if (!agent.seenCtx) agent.seenCtx = new Set();
+      const locKey = getLocale();
+      const hits = {
+        alebrije: context.alebrije,
+        discovered:
+          context.discovered ||
+          context.discoveredCount > 0 ||
+          (context.discoveredSpots?.size ?? context.discoveredSpots?.length ?? 0) > 0,
+        district: context.district || context.area,
+        repeat: context.repeat ?? agent.lineCursor > 0,
+      };
+      for (const k in hits) {
+        const tag = `${locKey}:${k}`;
+        if (hits[k] && ctxMap[k] && !agent.seenCtx.has(tag)) {
+          agent.seenCtx.add(tag);
+          text = ctxMap[k];
+          break;
+        }
+      }
+    }
+    if (!text) text = lines.length ? lines[agent.lineCursor % lines.length] : '';
     agent.lineCursor += 1;
     return { name: loc.name, role: loc.role, text, prop: agent.def.prop, sound: agent.def.sound };
   }

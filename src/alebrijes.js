@@ -236,11 +236,21 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
     return triggered;
   }
 
+  function hasNearby(x, north, maxDist = 52) {
+    const tz = -north;
+    for (let i = 0; i < flock.length; i++) {
+      const f = flock[i];
+      if (f.swoop || Math.hypot(f.x - x, f.z - tz) <= maxDist) return true;
+    }
+    return false;
+  }
+
   update(0);
 
   return {
     update,
     triggerSwoop,
+    hasNearby,
     setDensity: (density) => stardust.setDensity(density),
     setScale: (scale) => stardust.setScale(scale),
     getDefinitions: () => specs.slice(),

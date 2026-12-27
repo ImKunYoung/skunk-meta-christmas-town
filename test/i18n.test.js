@@ -25,6 +25,7 @@ import {
   localizeTrolley,
   MESSAGES,
   NPC_EN,
+  NPC_KO,
   registerDistrictKoData,
   SPOT_EN,
   SPOT_KO,
@@ -39,22 +40,74 @@ import { matchesEventSearch } from '../src/search.js';
 
 const HANGUL = /[가-힣]/;
 
-test('every NPC in shared/district.json has a complete English overlay with zero Hangul', () => {
+test('every NPC in shared/district.json has complete EN/KO overlays with baseline and context lines', () => {
   assert.equal(district.npcs.length, 57);
+  const expectedContextKeys = ['alebrije', 'discovered', 'district', 'repeat'];
   for (const npc of district.npcs) {
     assert.ok(NPC_EN[npc.id], `Missing NPC_EN overlay for ${npc.id}`);
+    assert.ok(NPC_KO[npc.id], `Missing NPC_KO overlay for ${npc.id}`);
     const en = localizeNpc(npc, 'en');
+    const ko = localizeNpc(npc, 'ko');
+
     assert.ok(en.role.trim().length > 0, `Empty English role for ${npc.id}`);
-    assert.equal(en.lines.length, npc.lines.length, `Line count mismatch for ${npc.id}`);
+    assert.ok(ko.role.trim().length > 0, `Empty Korean role for ${npc.id}`);
+    assert.equal(ko.role, npc.role, `Korean role mismatch for ${npc.id}`);
     assert.ok(!HANGUL.test(en.name), `Hangul leaked in EN name for ${npc.id}: ${en.name}`);
     assert.ok(!HANGUL.test(en.role), `Hangul leaked in EN role for ${npc.id}: ${en.role}`);
-    for (const line of en.lines) {
-      assert.ok(line.trim().length > 0, `Empty English line for ${npc.id}`);
-      assert.ok(!HANGUL.test(line), `Hangul leaked in EN dialogue for ${npc.id}: ${line}`);
+    assert.ok(HANGUL.test(ko.role), `Expected Korean role for ${npc.id}: ${ko.role}`);
+
+    assert.ok(en.lines.length >= 3, `Expected >= 3 EN baseline lines for ${npc.id}`);
+    assert.equal(en.lines.length, ko.lines.length, `EN/KO line count mismatch for ${npc.id}`);
+    const enSeen = new Set();
+    const koSeen = new Set();
+    for (let i = 0; i < en.lines.length; i++) {
+      assert.ok(en.lines[i].trim().length > 0, `Empty EN line[${i}] for ${npc.id}`);
+      assert.ok(
+        !HANGUL.test(en.lines[i]),
+        `Hangul leaked in EN dialogue for ${npc.id}: ${en.lines[i]}`,
+      );
+      assert.ok(ko.lines[i].trim().length > 0, `Empty KO line[${i}] for ${npc.id}`);
+      assert.ok(HANGUL.test(ko.lines[i]), `Expected Korean dialogue for ${npc.id}: ${ko.lines[i]}`);
+      enSeen.add(en.lines[i]);
+      koSeen.add(ko.lines[i]);
     }
-    const ko = localizeNpc(npc, 'ko');
-    assert.equal(ko.role, npc.role);
-    assert.deepEqual(ko.lines, npc.lines);
+
+    assert.ok(en.context && typeof en.context === 'object', `Missing EN context for ${npc.id}`);
+    assert.ok(ko.context && typeof ko.context === 'object', `Missing KO context for ${npc.id}`);
+    assert.deepEqual(
+      Object.keys(en.context).sort(),
+      expectedContextKeys,
+      `Unexpected EN context keys for ${npc.id}`,
+    );
+    assert.deepEqual(
+      Object.keys(ko.context).sort(),
+      expectedContextKeys,
+      `Unexpected KO context keys for ${npc.id}`,
+    );
+    for (const key of expectedContextKeys) {
+      assert.ok(en.context[key].trim().length > 0, `Empty EN context.${key} for ${npc.id}`);
+      assert.ok(
+        !HANGUL.test(en.context[key]),
+        `Hangul leaked in EN context.${key} for ${npc.id}: ${en.context[key]}`,
+      );
+      assert.ok(ko.context[key].trim().length > 0, `Empty KO context.${key} for ${npc.id}`);
+      assert.ok(
+        HANGUL.test(ko.context[key]),
+        `Expected Korean context.${key} for ${npc.id}: ${ko.context[key]}`,
+      );
+      enSeen.add(en.context[key]);
+      koSeen.add(ko.context[key]);
+    }
+    assert.equal(
+      enSeen.size,
+      en.lines.length + expectedContextKeys.length,
+      `Duplicate EN dialogue lines for ${npc.id}`,
+    );
+    assert.equal(
+      koSeen.size,
+      ko.lines.length + expectedContextKeys.length,
+      `Duplicate KO dialogue lines for ${npc.id}`,
+    );
   }
 });
 
@@ -1377,11 +1430,11 @@ test('compacted spots, NPCs, and events localize cleanly in EN before loadDistri
     assert.equal(attempts, 2);
     assert.equal(cached, koPayload);
 
-    // After loadDistrictKo(): every stripped NPC and event matches full Korean copy.
+    // After loadDistrictKo(): every stripped NPC prefers loaded NPC_KO overlay and every event matches full Korean copy.
     for (let i = 0; i < strippedNpcs.length; i++) {
       const ko = localizeNpc(strippedNpcs[i], 'ko');
-      assert.equal(ko.role, district.npcs[i].role);
-      assert.deepEqual(ko.lines, district.npcs[i].lines);
+      assert.equal(ko.role, NPC_KO[strippedNpcs[i].id].role);
+      assert.deepEqual(ko.lines, NPC_KO[strippedNpcs[i].id].lines);
     }
     for (let i = 0; i < strippedEvents.length; i++) {
       const ko = localizeEvent(strippedEvents[i], 'ko');

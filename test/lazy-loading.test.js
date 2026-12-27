@@ -11,8 +11,10 @@ import {
   loadAllLocaleData,
   loadLocaleData,
   loadLocaleMessages,
+  localizeNpc,
   localizeRegion,
   localizeSpot,
+  registerDistrictKoData,
   registerLocaleData,
   registerLocaleMessages,
   setLocale,
@@ -871,4 +873,33 @@ test('every key passed to createHudSession in src/main.js is read in src/hud-ses
     [],
     `createHudSession reads keys not passed by src/main.js: ${missingKeys.join(', ')}`,
   );
+});
+
+test('detectLocaleDataParts registers NPC_KO and localizeNpc falls back cleanly before locale-data-ko loads', () => {
+  const npc = district.npcs[0];
+  const strippedNpc = { id: npc.id, name: npc.name };
+  registerLocaleData(null);
+  registerDistrictKoData(null);
+  try {
+    // Fallback to def.lines when neither NPC_KO nor districtKoData is loaded
+    assert.deepEqual(localizeNpc(npc, 'ko').lines, npc.lines);
+
+    // Fallback to districtKoData.npcs while locale-data-ko is still unloaded
+    registerDistrictKoData({ npcs: { [npc.id]: { role: npc.role, lines: ['임시 대사'] } } });
+    assert.deepEqual(localizeNpc(strippedNpc, 'ko').lines, ['임시 대사']);
+
+    // Registering NPC_KO alone detects the 'ko' locale data part and takes precedence
+    registerLocaleData({ NPC_KO: realLocaleDataKo.NPC_KO });
+    registerLocaleData(realLocaleDataShared, 'shared');
+    assert.equal(hasLocaleData('ko'), true);
+    const localized = localizeNpc(strippedNpc, 'ko');
+    assert.deepEqual(localized.lines, realLocaleDataKo.NPC_KO[npc.id].lines);
+    assert.deepEqual(localized.context, realLocaleDataKo.NPC_KO[npc.id].context);
+  } finally {
+    registerDistrictKoData(null);
+    registerLocaleData(null);
+    registerLocaleData(realLocaleDataShared, 'shared');
+    registerLocaleData(realLocaleDataEn, 'en');
+    registerLocaleData(realLocaleDataKo, 'ko');
+  }
 });

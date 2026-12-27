@@ -4098,7 +4098,13 @@ export function createHudSession(bridge) {
     }
 
     if (act.type === 'npc') {
-      const speech = world.npcs.talk(act.npc, self.x, self.north);
+      const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
+      const speech = world.npcs.talk(act.npc, self.x, self.north, {
+        alebrije: Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
+        discoveredSpots,
+        district: act.npc.lineCursor > 0 ? currentArea : '',
+        repeat: act.npc.lineCursor > 0,
+      });
       const soundKind = speech.sound ?? speech.prop;
       cocoAudio.playNpcTalkChime(soundKind);
       world.celebrate(
