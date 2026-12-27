@@ -164,6 +164,10 @@ test('transit vehicles, stations, cable car lines, and all walk/quad regions loc
     ...district.walks.map((w) => w[0]),
     ...(district.quads ?? []).map((q) => q[0]),
   ]);
+  const intentionalSpanishKoCaptions = new Map([
+    ['Marigold Bridge', 'Puente de Flores'],
+    ['Plaza of Memories', 'Plaza de los Recuerdos'],
+  ]);
   for (const area of regions) {
     const en = localizeRegion(area, 'en');
     assert.ok(
@@ -174,6 +178,42 @@ test('transit vehicles, stations, cable car lines, and all walk/quad regions loc
       !HANGUL.test(en.caption),
       `Hangul leaked in EN region caption for ${area}: ${en.caption}`,
     );
+
+    const ko = localizeRegion(area, 'ko');
+    assert.ok(ko.location.trim().length > 0, `Empty KO region location for ${area}`);
+    assert.ok(ko.caption.trim().length > 0, `Empty KO region caption for ${area}`);
+    assert.ok(
+      HANGUL.test(ko.location),
+      `Expected Hangul in KO region location for ${area}, got: ${ko.location}`,
+    );
+    const expectedSpanishCaption = intentionalSpanishKoCaptions.get(area);
+    if (expectedSpanishCaption) {
+      assert.equal(ko.caption, expectedSpanishCaption);
+    } else {
+      assert.ok(
+        HANGUL.test(ko.caption),
+        `Expected Hangul in KO region caption for ${area}, got: ${ko.caption}`,
+      );
+    }
+  }
+
+  // Pattern-based fallbacks scale automatically for generated terrace and Casa region names.
+  for (const [area, expectedKo, expectedEn] of [
+    ['West Hills · Terrace 9', '서쪽 언덕 · 테라스 9', 'West Hills · Terrace 9'],
+    ['East Hills · Terrace 12', '동쪽 언덕 · 테라스 12', 'East Hills · Terrace 12'],
+    ['West Terrace 7 Casa', '서쪽 테라스 7 카사', 'West Terrace 7 Casa'],
+    ['East Terrace 10 Casa', '동쪽 테라스 10 카사', 'East Terrace 10 Casa'],
+    ['Lantern Quarter Casa', '랜턴 지구 카사', 'Lantern Quarter Casa'],
+    ['Plaza of Memories Casa', '추억 광장 카사', 'Plaza of Memories Casa'],
+  ]) {
+    const ko = localizeRegion(area, 'ko');
+    assert.deepEqual(ko, { location: expectedKo, caption: expectedKo });
+    assert.ok(HANGUL.test(ko.location));
+    assert.ok(HANGUL.test(ko.caption));
+    const en = localizeRegion(area, 'en');
+    assert.deepEqual(en, { location: expectedEn, caption: expectedEn });
+    assert.ok(!HANGUL.test(en.location));
+    assert.ok(!HANGUL.test(en.caption));
   }
 });
 
