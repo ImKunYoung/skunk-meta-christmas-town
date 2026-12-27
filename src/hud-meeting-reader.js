@@ -19,7 +19,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   </div>
   <div class="meeting-slide-presenter-bar reflow-row">
     <span id="meeting-slide-presenter-badge" class="meeting-slide-presenter-badge" hidden></span>
-    <button id="meeting-slide-lock-toggle" type="button" class="meeting-slide-lock-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.claimPresenter">Lock slides</button>
+    <button id="meeting-slide-lock-toggle" type="button" class="meeting-slide-lock-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.claimPresenter">Lock presenter controls</button>
   </div>
   <div id="meeting-slide-body" class="meeting-slide-body" role="region" aria-label="Slide transcript" data-i18n-aria-label="meeting.readerLabel" tabindex="0" hidden>
     <h2 id="meeting-slide-title" class="meeting-slide-title"></h2>

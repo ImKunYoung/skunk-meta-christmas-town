@@ -1712,10 +1712,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return closest;
     }
 
+    function isMeetingSpotLockedByOther(spotId, peerId) {
+      const existingLock = meetingPresenters[spotId];
+      return Boolean(existingLock && existingLock.presenterId !== peerId);
+    }
+
     function handleMeetingSlide(peer, message) {
       const action = message.action;
       if (action === 'claim') {
-        if (peer.riding) return;
+        if (peer.riding || peer.player.afk) return;
         const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
         if (!spot) return;
         const existingLock = meetingPresenters[spot.id];
@@ -1729,6 +1734,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
       if (action === 'release') {
+        const isRoomHost = isCustomRoom && peer.player.id === hostId;
         let spotId = null;
         if (message.spotId !== undefined) {
           if (typeof message.spotId !== 'string' || !message.spotId) return;
@@ -1742,10 +1748,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
               break;
             }
           }
+          if (!spotId && isRoomHost) {
+            const nearbySpot = resolveNearbyMeetingSpot(peer.player);
+            if (nearbySpot && meetingPresenters[nearbySpot.id]) {
+              spotId = nearbySpot.id;
+            }
+          }
         }
         if (!spotId) return;
         const existingLock = meetingPresenters[spotId];
-        if (!existingLock || existingLock.presenterId !== peer.player.id) return;
+        if (!existingLock) return;
+        if (existingLock.presenterId !== peer.player.id && !isRoomHost) return;
         if (!consumeToken(peer.rateLimits.meetingSlide)) return;
         meetingPresenters[spotId] = null;
         broadcastMeetingPresenter(spotId);
@@ -1756,8 +1769,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (peer.riding) return;
       const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
       if (!spot) return;
-      const existingLock = meetingPresenters[spot.id];
-      if (existingLock && existingLock.presenterId !== peer.player.id) return;
+      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
       if (!consumeToken(peer.rateLimits.meetingSlide)) return;
       const current = meetingSlides[spot.id] ?? 0;
       const nextIndex = (current + delta + MEETING_SLIDE_COUNT) % MEETING_SLIDE_COUNT;
@@ -1779,6 +1791,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
       if (!spot) return;
+      if (action !== 'vote' && isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
 
       const current = meetingPolls[spot.id] ?? null;
       if (action === 'create') {
@@ -1855,6 +1868,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (action !== 'start' && action !== 'pause' && action !== 'reset') return;
       const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
       if (!spot) return;
+      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
 
       const current = meetingTimers[spot.id] ?? createIdleMeetingTimer();
       const nowMs = Date.now();
@@ -2340,6 +2354,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (!consumeToken(peer.rateLimits.status)) return;
+        const becameAfk = !peer.player.afk && nextAfk;
         peer.player.status = nextStatus;
         peer.player.afk = nextAfk;
         peer.player.statusText = nextStatusText;
@@ -2352,6 +2367,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
           statusText: peer.player.statusText,
           statusEmoji: peer.player.statusEmoji,
         });
+        if (becameAfk) {
+          releasePresenterLocksForPeer(peer);
+        }
       }
       if (message.type === 'room_settings') {
         if (!isCustomRoom || peer.player.id !== hostId) return;

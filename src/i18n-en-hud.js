@@ -444,12 +444,13 @@ export const MESSAGES_EN_HUD = {
   'meeting.controlsAria': 'Presentation slide controls',
   'meeting.prevShort': 'Previous',
   'meeting.nextShort': 'Next',
-  'meeting.claimPresenter': 'Lock slides',
-  'meeting.releasePresenter': 'Unlock slides',
+  'meeting.claimPresenter': 'Lock presenter controls',
+  'meeting.releasePresenter': 'Unlock presenter controls',
   'meeting.presenterLockedBy': 'Presenter: {name}',
   'meeting.presenterSelf': 'You are presenting',
-  'meeting.presenterClaimedAnnounce': '{name} locked the presentation slides.',
-  'meeting.presenterReleasedAnnounce': 'Presentation slides are now open to everyone.',
+  'meeting.presenterClaimedAnnounce':
+    '{name} locked presenter controls for slides, polls, and timer.',
+  'meeting.presenterReleasedAnnounce': 'Presenter controls are now open to everyone.',
   'meeting.slideAnnounce': 'Slide {current} of {total}: {title}. {details}',
   'meeting.slideSyncedAnnounce':
     '{presenter} switched to slide {current} of {total}: {title}. {details}',

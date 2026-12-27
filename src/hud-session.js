@@ -333,6 +333,7 @@ export function createPrivateZoneHudController({
   getPoll = null,
   getTimer = null,
   getSelfId = null,
+  getIsRoomHost = null,
   onVoteOption = null,
   onTimerComplete = null,
   nowFn = () => Date.now(),
@@ -365,6 +366,15 @@ export function createPrivateZoneHudController({
   let lastTimerStartLabelKey = null;
   let lastTimerPauseDisabled = null;
   let lastTimerResetDisabled = null;
+
+  function getPresenterLockState(zone) {
+    const lock = zone ? (getPresenter?.(zone.id) ?? null) : null;
+    const selfId = getSelfId?.() ?? null;
+    const isSelfPresenter = Boolean(lock && selfId && lock.presenterId === selfId);
+    const isLockedByOther = Boolean(lock && !isSelfPresenter);
+    const canHostUnlock = Boolean(isLockedByOther && getIsRoomHost?.());
+    return { lock, isSelfPresenter, isLockedByOther, canHostUnlock };
+  }
 
   function resetTimerRenderCache() {
     lastTimerClock = null;
@@ -407,7 +417,12 @@ export function createPrivateZoneHudController({
     }
     if (timerExpanded && activeZone) {
       const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
-      syncTimerActionButtons(timer, computeMeetingTimerRemainingMs(timer, nowFn()));
+      const { isLockedByOther } = getPresenterLockState(activeZone);
+      syncTimerActionButtons(
+        timer,
+        computeMeetingTimerRemainingMs(timer, nowFn()),
+        isLockedByOther,
+      );
     }
   }
 
@@ -424,11 +439,23 @@ export function createPrivateZoneHudController({
     }
   }
 
-  function syncTimerPresetButtons() {
+  function syncTimerPresetButtons(isLockedByOther = false) {
     if (!timerPresetEls) return;
     for (const btn of timerPresetEls) {
       const presetMs = Number(btn?.dataset?.timerPresetMs);
       btn.setAttribute('aria-pressed', String(presetMs === selectedDurationMs));
+      if (btn.disabled !== isLockedByOther) {
+        btn.disabled = isLockedByOther;
+      }
+    }
+  }
+
+  function syncTimerCustomInputDisabled(isLockedByOther = false) {
+    if (timerCustomMinEl && timerCustomMinEl.disabled !== isLockedByOther) {
+      timerCustomMinEl.disabled = isLockedByOther;
+    }
+    if (timerCustomSecEl && timerCustomSecEl.disabled !== isLockedByOther) {
+      timerCustomSecEl.disabled = isLockedByOther;
     }
   }
 
@@ -447,25 +474,31 @@ export function createPrivateZoneHudController({
     if (userInitiated) {
       selectedDurationDirty = true;
     }
-    syncTimerPresetButtons();
+    const { isLockedByOther } = getPresenterLockState(activeZone);
+    syncTimerPresetButtons(isLockedByOther);
     if (!userInitiated) {
       syncTimerCustomInputs(clamped);
     }
     if (activeZone && timerExpanded) {
       const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
-      syncTimerActionButtons(timer, computeMeetingTimerRemainingMs(timer, nowFn()));
+      syncTimerActionButtons(
+        timer,
+        computeMeetingTimerRemainingMs(timer, nowFn()),
+        isLockedByOther,
+      );
     }
     return selectedDurationMs;
   }
 
-  function syncTimerActionButtons(timer, remainingMs) {
+  function syncTimerActionButtons(timer, remainingMs, isLockedByOther = false) {
     if (!timerExpanded) return;
     const isRunning = timer.status === 'running' && remainingMs > 0;
     const isPaused = timer.status === 'paused';
     if (timerStartEl) {
-      if (isRunning !== lastTimerStartDisabled) {
-        timerStartEl.disabled = isRunning;
-        lastTimerStartDisabled = isRunning;
+      const startDisabled = isLockedByOther || isRunning;
+      if (startDisabled !== lastTimerStartDisabled) {
+        timerStartEl.disabled = startDisabled;
+        lastTimerStartDisabled = startDisabled;
       }
       const startLabelKey =
         isPaused && remainingMs > 0 && !selectedDurationDirty
@@ -477,14 +510,15 @@ export function createPrivateZoneHudController({
       }
     }
     if (timerPauseEl) {
-      const pauseDisabled = !isRunning;
+      const pauseDisabled = isLockedByOther || !isRunning;
       if (pauseDisabled !== lastTimerPauseDisabled) {
         timerPauseEl.disabled = pauseDisabled;
         lastTimerPauseDisabled = pauseDisabled;
       }
     }
     if (timerResetEl) {
-      const resetDisabled = timer.status === 'idle' && remainingMs === timer.durationMs;
+      const resetDisabled =
+        isLockedByOther || (timer.status === 'idle' && remainingMs === timer.durationMs);
       if (resetDisabled !== lastTimerResetDisabled) {
         timerResetEl.disabled = resetDisabled;
         lastTimerResetDisabled = resetDisabled;
@@ -529,7 +563,8 @@ export function createPrivateZoneHudController({
         lastTimerState = state;
       }
     }
-    syncTimerActionButtons(timer, remainingMs);
+    const { isLockedByOther } = getPresenterLockState(zone);
+    syncTimerActionButtons(timer, remainingMs, isLockedByOther);
 
     if (isDone) {
       const completeKey = `${zone.id}:${timer.endsAt ?? 'done'}`;
@@ -556,13 +591,15 @@ export function createPrivateZoneHudController({
       return null;
     }
     const timer = getTimer?.(zone.id) ?? createIdleMeetingTimer();
+    const { isLockedByOther } = getPresenterLockState(zone);
     if (!selectedDurationDirty && Number.isFinite(timer.durationMs)) {
       selectedDurationMs = timer.durationMs;
-      syncTimerPresetButtons();
+      syncTimerPresetButtons(isLockedByOther);
       syncTimerCustomInputs(timer.durationMs);
     } else {
-      syncTimerPresetButtons();
+      syncTimerPresetButtons(isLockedByOther);
     }
+    syncTimerCustomInputDisabled(isLockedByOther);
     const { isRunning, remainingMs } = updateTimerDisplay(zone, timer, { allowComplete: false });
     if (isRunning && Number.isFinite(timer.endsAt)) {
       const completeKey = `${zone.id}:${timer.endsAt}`;
@@ -628,7 +665,8 @@ export function createPrivateZoneHudController({
     }
 
     const poll = getPoll?.(zone.id) ?? null;
-    if (poll && poll.status === 'open') {
+    const { isLockedByOther } = getPresenterLockState(zone);
+    if ((poll && poll.status === 'open') || isLockedByOther) {
       pollComposerOpen = false;
     }
 
@@ -644,7 +682,7 @@ export function createPrivateZoneHudController({
       }
     }
 
-    const showForm = !poll || (poll.status === 'closed' && pollComposerOpen);
+    const showForm = !isLockedByOther && (!poll || (poll.status === 'closed' && pollComposerOpen));
     if (pollActiveEl) pollActiveEl.hidden = !poll || showForm;
     if (pollFormEl) pollFormEl.hidden = !showForm;
     if (pollCancelEl) pollCancelEl.hidden = !(poll && poll.status === 'closed' && showForm);
@@ -676,9 +714,18 @@ export function createPrivateZoneHudController({
       }
       pollMetaEl.textContent = parts.join(' · ');
     }
-    if (pollCloseEl) pollCloseEl.hidden = isClosed;
-    if (pollNewEl) pollNewEl.hidden = !isClosed;
-    if (pollClearEl) pollClearEl.hidden = false;
+    if (pollCloseEl) {
+      pollCloseEl.hidden = isClosed || isLockedByOther;
+      pollCloseEl.disabled = isLockedByOther;
+    }
+    if (pollNewEl) {
+      pollNewEl.hidden = !isClosed || isLockedByOther;
+      pollNewEl.disabled = isLockedByOther;
+    }
+    if (pollClearEl) {
+      pollClearEl.hidden = isLockedByOther;
+      pollClearEl.disabled = isLockedByOther;
+    }
 
     if (pollOptionsEl) {
       const doc =
@@ -781,10 +828,7 @@ export function createPrivateZoneHudController({
       if (slideNextEl) slideNextEl.disabled = false;
       return;
     }
-    const lock = getPresenter?.(zone.id) ?? null;
-    const selfId = getSelfId?.() ?? null;
-    const isSelfPresenter = Boolean(lock && selfId && lock.presenterId === selfId);
-    const isLockedByOther = Boolean(lock && !isSelfPresenter);
+    const { lock, isSelfPresenter, isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
     if (slidePresenterBadgeEl) {
       if (isSelfPresenter) {
         slidePresenterBadgeEl.hidden = false;
@@ -803,18 +847,19 @@ export function createPrivateZoneHudController({
       }
     }
     if (slideLockToggleEl) {
-      if (isLockedByOther) {
+      if (isLockedByOther && !canHostUnlock) {
         slideLockToggleEl.hidden = true;
         slideLockToggleEl.disabled = true;
         slideLockToggleEl.setAttribute('aria-pressed', 'false');
       } else {
-        const label = isSelfPresenter
+        const canRelease = isSelfPresenter || canHostUnlock;
+        const label = canRelease
           ? translate('meeting.releasePresenter')
           : translate('meeting.claimPresenter');
         slideLockToggleEl.hidden = false;
         slideLockToggleEl.disabled = false;
         slideLockToggleEl.textContent = label;
-        slideLockToggleEl.setAttribute('aria-pressed', String(isSelfPresenter));
+        slideLockToggleEl.setAttribute('aria-pressed', String(canRelease));
         slideLockToggleEl.setAttribute('aria-label', label);
       }
     }
@@ -988,6 +1033,18 @@ export function createPrivateZoneHudController({
     if (!activeZone) return false;
     if (spotId && spotId !== activeZone.id) return false;
     renderSlidePresenter(activeZone);
+    const { isLockedByOther } = getPresenterLockState(activeZone);
+    syncTimerPresetButtons(isLockedByOther);
+    syncTimerCustomInputDisabled(isLockedByOther);
+    if (timerExpanded) {
+      const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
+      syncTimerActionButtons(
+        timer,
+        computeMeetingTimerRemainingMs(timer, nowFn()),
+        isLockedByOther,
+      );
+    }
+    renderPoll(activeZone);
     return true;
   }
 
@@ -2239,6 +2296,7 @@ export function createHudSession(bridge) {
     getPoll: getMeetingPoll,
     getTimer: getMeetingTimer,
     getSelfId: () => self?.id ?? null,
+    getIsRoomHost: () => Boolean(roomSettings.isHost),
     onVoteOption: (spotId, optionIndex, pollId) => {
       triggerMeetingPollAction(spotId, { action: 'vote', optionIndex, pollId });
     },
@@ -2338,7 +2396,8 @@ export function createHudSession(bridge) {
       if (!activeZone) return;
       const lock = getMeetingPresenter(activeZone.id);
       const isSelfPresenter = Boolean(lock && self && lock.presenterId === self.id);
-      if (isSelfPresenter) {
+      const canHostUnlock = Boolean(lock && !isSelfPresenter && roomSettings.isHost);
+      if (isSelfPresenter || canHostUnlock) {
         triggerMeetingSlideAction(activeZone.id, 'release');
       } else if (!lock) {
         triggerMeetingSlideAction(activeZone.id, 'claim');
@@ -4836,6 +4895,7 @@ export function createHudSession(bridge) {
 
   function triggerMeetingPollAction(spotId, payload) {
     if (!spotId || !payload?.action) return;
+    if (payload.action !== 'vote' && isMeetingSlideLockedByOther(spotId)) return;
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'meeting_poll', spotId, ...payload }));
     }
@@ -4843,6 +4903,7 @@ export function createHudSession(bridge) {
 
   function triggerMeetingTimerAction(spotId, payload) {
     if (!spotId || !payload?.action) return;
+    if (isMeetingSlideLockedByOther(spotId)) return;
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'meeting_timer', spotId, ...payload }));
     }
@@ -9732,6 +9793,7 @@ export function createHudSession(bridge) {
           roomSettings = normalizeRoomSettings(packet.roomSettings);
           roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
           hudRoomController?.render({ announce: false });
+          privateZoneHud.syncPresenter();
           break;
         case 'join': {
           const joinedPlayer = {
