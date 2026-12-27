@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { fountains as fountainDefs } from '../shared/navigation.js';
+import { createAlebrijeStardust } from '../src/alebrijes.js';
 import { createNpcSystem } from '../src/npcs.js';
 import {
   buildParticleVertexShader,
-  createAlebrijeStardust,
   createFireworks,
   createFountainSparkles,
   createSkyLanterns,
