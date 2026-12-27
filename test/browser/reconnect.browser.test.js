@@ -191,10 +191,17 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await pageA.waitForTimeout(150);
   await pageA.keyboard.up('KeyW');
   await pageA.getByRole('textbox', { name: 'Message' }).fill('Draft while offline');
-  await clickFast(pageA.getByRole('button', { name: 'Send message' }));
+  // The Send button stays enabled offline and queues the draft for delivery on reconnect.
+  await clickFast(pageA.getByRole('button', { name: 'Send message (queues offline)' }));
+  await pageA.waitForFunction(
+    () => (document.querySelector('#chat-status')?.textContent ?? '').includes('(1/5)'),
+    null,
+    { polling: 100, timeout: 10_000 },
+  );
   assert.equal(
     await pageA.getByRole('textbox', { name: 'Message' }).inputValue(),
-    'Draft while offline',
+    '',
+    'offline Send queues the draft and clears the chat input',
   );
 
   // Restart server -> automatic reconnect succeeds
@@ -243,8 +250,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   // Banner auto-dismisses
   await waitForBannerHidden(pageA, 15_000);
 
-  // Draft chat sends cleanly on rebound connection
-  await clickFast(pageA.getByRole('button', { name: 'Send message' }));
+  // Draft chat queued offline flushes to the chat log on the rebound connection
   await pageA
     .locator('#chat-log li')
     .filter({ hasText: 'Draft while offline' })
