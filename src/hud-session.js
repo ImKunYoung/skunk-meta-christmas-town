@@ -2497,6 +2497,14 @@ export function createHudSession(bridge) {
               roomSummary: getRoomSummary(),
               roomFetchFailed: getRoomFetchFailed(),
               roomSettings,
+              localOccupancy: self
+                ? {
+                    players: 1 + others.size,
+                    occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
+                      .filter((name) => typeof name === 'string' && name.trim())
+                      .slice(0, 4),
+                  }
+                : null,
             }),
           });
           return hudRoomController;
@@ -6529,7 +6537,15 @@ export function createHudSession(bridge) {
       : window.location.href;
     const copied = await copyTextToClipboard(url);
     if (copied) {
-      showToast(t('toast.inviteCopiedTitle'), t('toast.inviteCopiedDetail'));
+      let detail = t('toast.inviteCopiedDetail');
+      if (roomSettings.locked && roomSettings.hasPasscode) {
+        detail = `${detail} ${t('toast.inviteCopiedLockedPasscodeNote')}`;
+      } else if (roomSettings.locked) {
+        detail = `${detail} ${t('toast.inviteCopiedLockedNote')}`;
+      } else if (roomSettings.hasPasscode) {
+        detail = `${detail} ${t('toast.inviteCopiedPasscodeNote')}`;
+      }
+      showToast(t('toast.inviteCopiedTitle'), detail);
     } else {
       showToast(t('toast.inviteCopyFallbackTitle'), url);
     }
@@ -8849,7 +8865,17 @@ export function createHudSession(bridge) {
           if (prevIsHost !== Boolean(roomSettings.isHost)) {
             refreshVisibleChatControls();
             refreshHostModerationUI();
+            if (!prevIsHost && roomSettings.isHost) {
+              showToast(t('toast.hostTransferredTitle'), t('toast.hostTransferredDetail'), {
+                key: 'host-transferred',
+                scope: 'room',
+              });
+            }
           }
+          break;
+        }
+        case 'room_settings_rejected': {
+          hudRoomController?.handleRoomSettingsRejected?.(packet);
           break;
         }
         case 'join': {
@@ -8877,6 +8903,9 @@ export function createHudSession(bridge) {
             });
           }
           updatePresence();
+          if (hudRoomSwitcher?.open) {
+            hudRoomController?.render({ announce: false });
+          }
           if (
             self &&
             !quietMode &&
@@ -8997,6 +9026,9 @@ export function createHudSession(bridge) {
             handledByDmStatus = true;
           }
           updatePresence();
+          if (hudRoomSwitcher?.open) {
+            hudRoomController?.render({ announce: false });
+          }
           if (
             !handledByDmStatus &&
             departed &&

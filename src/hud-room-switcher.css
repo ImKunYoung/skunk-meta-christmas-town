@@ -145,7 +145,8 @@
 .hud-room-popover .room-chip.is-active .room-chip-head::before {
   background: #f6ba70;
 }
-.hud-room-popover .room-chip.is-full .room-chip-head::before {
+.hud-room-popover .room-chip.is-full .room-chip-head::before,
+.hud-room-popover .room-chip.is-locked .room-chip-head::before {
   background: #f07b6e;
 }
 .hud-room-passcode-prompt {

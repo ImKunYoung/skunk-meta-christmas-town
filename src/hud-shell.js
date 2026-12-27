@@ -362,6 +362,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
                   <button id="hud-room-host-passcode-clear" type="button" class="hud-room-secondary-btn" data-i18n="room.hostPasscodeClear" hidden>Clear</button>
                 </div>
                 <p id="hud-room-host-passcode-status" class="hud-room-note" data-i18n="room.hostPasscodeActive" hidden>Passcode enabled</p>
+                <p id="hud-room-host-passcode-error" class="room-slug-error" hidden></p>
               </form>
             </div>
             <div class="hud-room-divider" aria-hidden="true"></div>

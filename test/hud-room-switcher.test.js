@@ -1154,3 +1154,147 @@ test('createHudRoomSwitcherController announces confirmed host passcode saves, c
     globalThis.document = prevDocument;
   }
 });
+
+test('hud-shell, main.js, hud-session.js, and EN/KO i18n wire locked arrival, invite warnings, host transfer, and passcode rejection', () => {
+  const hostErrorTag = indexHtml.match(/<p\b[^>]*id="hud-room-host-passcode-error"[^>]*>/);
+  assert.ok(hostErrorTag, 'expected #hud-room-host-passcode-error element');
+  assert.match(hostErrorTag[0], /\bhidden\b/);
+  assert.doesNotMatch(hostErrorTag[0], /\brole="(alert|status)"/);
+  assert.doesNotMatch(hostErrorTag[0], /\baria-live=/);
+
+  assert.match(mainSrc, /else if \(current\.locked\)/);
+  assert.match(mainSrc, /t\('room\.lockedNotice'/);
+  assert.match(hudSrc, /case 'room_settings_rejected':/);
+  assert.match(hudSrc, /toast\.hostTransferredTitle/);
+  assert.match(hudSrc, /toast\.inviteCopiedLockedNote/);
+  assert.match(hudSrc, /toast\.inviteCopiedPasscodeNote/);
+  assert.match(hudSrc, /toast\.inviteCopiedLockedPasscodeNote/);
+
+  const keys = [
+    'room.chipUnlisted',
+    'room.lockedNotice',
+    'room.hostPasscodeRateLimited',
+    'toast.inviteCopiedLockedNote',
+    'toast.inviteCopiedPasscodeNote',
+    'toast.inviteCopiedLockedPasscodeNote',
+    'toast.hostTransferredTitle',
+    'toast.hostTransferredDetail',
+  ];
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `Missing en key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing ko key: ${key}`);
+  }
+});
+
+test('createHudRoomSwitcherController preserves host passcode input on rate-limit rejection and clears on confirmation', () => {
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    activeElement: null,
+    createElement: (tag) => createMockElement(tag),
+  };
+  setLocale('en');
+
+  try {
+    const switcherEl = createMockElement('details', 'hud-room-switcher');
+    switcherEl.open = true;
+    const summaryEl = createMockElement('summary', 'hud-room-trigger');
+    const labelEl = createMockElement('span', 'hud-room-label');
+    const titleEl = createMockElement('strong', 'hud-room-popover-title');
+    const statusEl = createMockElement('p', 'hud-room-status');
+    const hostControlsEl = createMockElement('div', 'hud-room-host-controls');
+    const hostPasscodeFormEl = createMockElement('form', 'hud-room-host-passcode-form');
+    const hostPasscodeInputEl = createMockElement('input', 'hud-room-host-passcode-input');
+    const hostPasscodeClearEl = createMockElement('button', 'hud-room-host-passcode-clear');
+    const hostPasscodeStatusEl = createMockElement('p', 'hud-room-host-passcode-status');
+    const hostPasscodeErrorEl = createMockElement('p', 'hud-room-host-passcode-error');
+    hostPasscodeErrorEl.hidden = true;
+    switcherEl.append(
+      summaryEl,
+      labelEl,
+      titleEl,
+      statusEl,
+      hostControlsEl,
+      hostPasscodeFormEl,
+      hostPasscodeInputEl,
+      hostPasscodeClearEl,
+      hostPasscodeStatusEl,
+      hostPasscodeErrorEl,
+    );
+
+    const assertive = [];
+    const announcer = {
+      announcePolite() {
+        return true;
+      },
+      announceAssertive(message, options) {
+        assertive.push({ message, options });
+        return true;
+      },
+      resetKey() {},
+    };
+
+    const state = {
+      hasSelf: true,
+      sessionName: 'Lucia',
+      activeRoomId: 'team-fiesta',
+      roomSummary: null,
+      roomFetchFailed: false,
+      roomSettings: {
+        unlisted: true,
+        locked: false,
+        hasPasscode: false,
+        isHost: true,
+        topic: '',
+      },
+    };
+
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      labelEl,
+      titleEl,
+      formatRoomName: (id) => `Room ${id}`,
+      findNextOpenOverflowRoom: () => null,
+      onUpdateRoomSettings: () => {},
+      announcer,
+      getState: () => state,
+    });
+
+    // Submitting keeps the typed passcode until server confirms
+    hostPasscodeInputEl.value = 'fiesta2026';
+    hostPasscodeFormEl.dispatch('submit');
+    assert.equal(hostPasscodeInputEl.value, 'fiesta2026');
+    assert.equal(hostPasscodeErrorEl.hidden, true);
+
+    // Rate-limit rejection keeps the typed passcode and displays localized error
+    ctrl.handleRoomSettingsRejected({ type: 'room_settings_rejected', reason: 'rate_limited' });
+    assert.equal(hostPasscodeInputEl.value, 'fiesta2026');
+    assert.equal(hostPasscodeErrorEl.hidden, false);
+    assert.equal(hostPasscodeErrorEl.textContent, t('room.hostPasscodeRateLimited'));
+    assert.equal(hostPasscodeInputEl.getAttribute('aria-invalid'), 'true');
+    assert.equal(assertive.length, 1);
+
+    // Locale switch re-translates active inline error without re-announcing
+    setLocale('ko');
+    ctrl.render({ announce: false });
+    assert.equal(hostPasscodeErrorEl.textContent, t('room.hostPasscodeRateLimited'));
+    assert.equal(assertive.length, 1);
+
+    // Editing input clears error
+    hostPasscodeInputEl.dispatch('input');
+    assert.equal(hostPasscodeErrorEl.hidden, true);
+    assert.equal(hostPasscodeInputEl.hasAttribute('aria-invalid'), false);
+
+    // Confirmed save clears the input value
+    setLocale('en');
+    hostPasscodeInputEl.value = 'fiesta2027';
+    hostPasscodeFormEl.dispatch('submit');
+    assert.equal(hostPasscodeInputEl.value, 'fiesta2027');
+    state.roomSettings.hasPasscode = true;
+    ctrl.handleRoomSettingsUpdated();
+    assert.equal(hostPasscodeInputEl.value, '');
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDocument;
+  }
+});
