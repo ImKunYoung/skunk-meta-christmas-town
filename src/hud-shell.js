@@ -495,23 +495,23 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
     </header>
     <div id="chat-body">
       <div id="chat-tabs" class="chat-tabs" role="tablist" aria-label="Chat channels" data-i18n-aria-label="chat.tabsAria">
-        <button type="button" id="chat-tab-all" class="chat-tab is-active" role="tab" aria-selected="true" aria-controls="chat-log" tabindex="0" data-chat-tab="all">
+        <button type="button" id="chat-tab-all" class="chat-tab is-active" role="tab" aria-selected="true" aria-controls="chat-tabpanel" tabindex="0" data-chat-tab="all">
           <span class="chat-tab-label" data-i18n="chat.tabAll">All</span>
         </button>
-        <button type="button" id="chat-tab-room" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-log" tabindex="-1" data-chat-tab="room">
+        <button type="button" id="chat-tab-room" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="room">
           <span class="chat-tab-label" data-i18n="chat.tabRoom">Room</span>
           <span id="chat-tab-room-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
         </button>
-        <button type="button" id="chat-tab-nearby" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-log" tabindex="-1" data-chat-tab="nearby">
+        <button type="button" id="chat-tab-nearby" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="nearby">
           <span id="chat-tab-nearby-label" class="chat-tab-label" data-i18n="chat.tabNearby">Nearby</span>
           <span id="chat-tab-nearby-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
         </button>
-        <button type="button" id="chat-tab-dm" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-log" tabindex="-1" data-chat-tab="dm">
+        <button type="button" id="chat-tab-dm" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-tabpanel" tabindex="-1" data-chat-tab="dm">
           <span class="chat-tab-label" data-i18n="chat.tabDm">DMs</span>
           <span id="chat-tab-dm-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
         </button>
       </div>
-      <div class="chat-log-wrap">
+      <div id="chat-tabpanel" class="chat-log-wrap" role="tabpanel" aria-labelledby="chat-tab-all">
         <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
         <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
         <button type="button" id="chat-jump-latest" class="chat-jump-latest target-min" hidden></button>
