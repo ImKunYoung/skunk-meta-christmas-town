@@ -24,7 +24,7 @@ import {
   createPrivateZoneHudController,
   MEETING_POLL_ANNOUNCE_KEY,
   MEETING_TIMER_ANNOUNCE_KEY,
-} from '../src/hud-session.js';
+} from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 
 async function startServer(testCtx, options = {}) {

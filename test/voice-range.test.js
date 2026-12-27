@@ -9,7 +9,7 @@ import {
   SILENT_METRES,
   voiceVolume,
 } from '../shared/voice.js';
-import { createPrivateZoneHudController } from '../src/hud-session.js';
+import { createPrivateZoneHudController } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, MESSAGES, setLocale, t } from '../src/i18n.js';
 import {
   countVoiceRangePeers,
@@ -770,7 +770,7 @@ test('index.html exposes #private-zone-badge without live-region attributes and 
   assert.ok(badgeMatch, 'expected #private-zone-badge in index.html');
   assert.doesNotMatch(badgeMatch[0], /\brole="status"|\brole="alert"|\baria-live=/);
   assert.match(indexHtml, /id="private-zone-label"/);
-  assert.match(hudSrc, /createPrivateZoneHudController\(/);
+  assert.match(hudSrc, /createVoiceZoneShellController\(/);
   assert.match(hudSrc, /privateZoneHud\.sync\(self/);
   assert.match(hudSrc, /privateZone:\s*privateZoneHud\.getActiveZone\(\)/);
   assert.match(hudSrc, /onZoneChange:\s*\([^)]*\)\s*=>\s*\{[\s\S]*?syncVoiceRangeHalo\(\);/);
