@@ -56,6 +56,20 @@ export function createParticleShaderMaterial({ size, opacity, vertexShader }) {
   });
 }
 
+export function updateRingRange(attr, stride, start, written, limit) {
+  attr.clearUpdateRanges();
+  if (written >= limit) {
+    attr.addUpdateRange(0, limit * stride);
+  } else if (start + written <= limit) {
+    attr.addUpdateRange(start * stride, written * stride);
+  } else {
+    const first = limit - start;
+    attr.addUpdateRange(start * stride, first * stride);
+    attr.addUpdateRange(0, (written - first) * stride);
+  }
+  attr.needsUpdate = true;
+}
+
 export function createSkyLanterns() {
   const count = 240;
   const positions = new Float32Array(count * 3);
@@ -154,24 +168,8 @@ export function createSkyLanterns() {
       }
 
       const written = Math.min(amount, limit);
-      posAttr.clearUpdateRanges();
-      paramsAttr.clearUpdateRanges();
-      if (written >= limit) {
-        posAttr.addUpdateRange(0, limit * 3);
-        paramsAttr.addUpdateRange(0, limit * 4);
-      } else if (start + written <= limit) {
-        posAttr.addUpdateRange(start * 3, written * 3);
-        paramsAttr.addUpdateRange(start * 4, written * 4);
-      } else {
-        const first = limit - start;
-        const second = written - first;
-        posAttr.addUpdateRange(start * 3, first * 3);
-        posAttr.addUpdateRange(0, second * 3);
-        paramsAttr.addUpdateRange(start * 4, first * 4);
-        paramsAttr.addUpdateRange(0, second * 4);
-      }
-      posAttr.needsUpdate = true;
-      paramsAttr.needsUpdate = true;
+      updateRingRange(posAttr, 3, start, written, limit);
+      updateRingRange(paramsAttr, 4, start, written, limit);
     },
     update(time) {
       currentTime = time;

@@ -800,3 +800,38 @@ export const BENCH_NAME_EN = {
 export const BENCH_LABEL_EN = {
   'Sit & Gaze Over the 4x City': 'Sit & Gaze Over the City',
 };
+
+export const ALEBRIJE_EN = {
+  'alebrije-plaza-jaguar': {
+    name: 'Turquoise Jaguar Guardian',
+    lore: 'A winged jaguar alebrije circling above the Plaza of Memories, scattering trails of marigold stardust.',
+  },
+  'alebrije-station-owl': {
+    name: 'Lime-Winged Station Owl',
+    lore: 'An owl alebrije gliding above the clock tower of Estación Central, lighting the night for trolley travelers.',
+  },
+  'alebrije-terrace-hummingbird': {
+    name: 'Rose-Gold Hummingbird Spirit',
+    lore: 'A swift hummingbird alebrije darting above the western terraces, stirring up swirling marigold breezes.',
+  },
+  'alebrije-panteon-serpent': {
+    name: 'Amethyst Feathered Serpent',
+    lore: 'A feathered serpent alebrije undulating gently across the sky above Gran Panteón de las Velas.',
+  },
+  'alebrije-artistas-dragonfly': {
+    name: 'Sunset Dragonfly Muse',
+    lore: 'A dragonfly alebrije shimmering over Barrio de los Artistas, dusting the cafés and fountain with glowing inspiration.',
+  },
+  'alebrije-linternas-moth': {
+    name: 'Jade Luna Moth Spirit',
+    lore: 'A luna moth alebrije dancing alongside the drifting amber lanterns along Camino de las Linternas.',
+  },
+  'alebrije-summit-eagle': {
+    name: 'Gilded Starlight Eagle',
+    lore: 'A golden eagle alebrije soaring over Mirador de las Estrellas, watching over the entire illuminated city.',
+  },
+  'alebrije-lower-quetzal': {
+    name: 'Magenta Quetzal Herald',
+    lore: 'A quetzal alebrije swooping between Lower City and the arrival bridge to welcome newly arrived visitors.',
+  },
+};

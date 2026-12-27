@@ -6,6 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
+  alebrijes as alebrijeDefs,
   benchCount,
   canStand,
   clipCameraSegment,
@@ -1281,130 +1282,6 @@ export function freezeStaticMatrices(root) {
   });
 }
 
-function createAlebrijeMaterial(emissiveIntensity) {
-  const material = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: 0xffffff,
-    emissiveIntensity,
-    roughness: 0.3,
-  });
-  material.customProgramCacheKey = () => 'alebrije-emissive-vcolor';
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
-    );
-  };
-  return material;
-}
-
-/**
- * 8 Radiant Neon-Winged Alebrijes soaring gracefully through the glowing Coco purple sky!
- */
-export function createSoaringAlebrijes(scene) {
-  const specs = [
-    { cx: 0, cy: 26, cz: -78, rx: 32, rz: 24, speed: 0.24, colA: 0x35fff4, colB: 0xff42cc },
-    { cx: 118, cy: 36, cz: -122, rx: 38, rz: 32, speed: 0.21, colA: 0xc8ff35, colB: 0x45f2ff },
-    { cx: -110, cy: 30, cz: -115, rx: 42, rz: 34, speed: 0.19, colA: 0xff6ee8, colB: 0xffcb3d },
-    { cx: 0, cy: 40, cz: -315, rx: 48, rz: 38, speed: 0.18, colA: 0x5ef7f2, colB: 0xa678ff },
-    { cx: -140, cy: 38, cz: -345, rx: 45, rz: 35, speed: 0.22, colA: 0xff9238, colB: 0xff3dc6 },
-    { cx: 145, cy: 42, cz: -375, rx: 46, rz: 36, speed: 0.2, colA: 0x62ff9e, colB: 0xff48c4 },
-    { cx: 0, cy: 46, cz: -465, rx: 52, rz: 34, speed: 0.23, colA: 0xffd04d, colB: 0x4df2ff },
-    { cx: 48, cy: 24, cz: -28, rx: 44, rz: 22, speed: 0.26, colA: 0xff48c4, colB: 0x6bff4d },
-  ];
-  const count = specs.length;
-
-  const bodyGeo = new THREE.ConeGeometry(0.42, 2.4, 6);
-  bodyGeo.rotateX(Math.PI / 2);
-  const wingGeo = new THREE.BoxGeometry(2.6, 0.08, 1.15);
-  wingGeo.translate(1.3, 0, 0);
-  const tailGeo = new THREE.ConeGeometry(0.18, 2.2, 5);
-  tailGeo.rotateX(-Math.PI / 2);
-  tailGeo.translate(0, 0, -1.9);
-
-  const matA = createAlebrijeMaterial(1.65);
-  const matB = createAlebrijeMaterial(1.85);
-
-  const bodies = new THREE.InstancedMesh(bodyGeo, matA, count);
-  const wings = new THREE.InstancedMesh(wingGeo, matB, count * 2);
-  const tails = new THREE.InstancedMesh(tailGeo, matB, count);
-
-  for (const batch of [bodies, wings, tails]) {
-    batch.frustumCulled = false;
-    batch.matrixAutoUpdate = false;
-    batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  }
-
-  const color = new THREE.Color();
-  const flock = [];
-  for (let i = 0; i < count; i++) {
-    const s = specs[i];
-    bodies.setColorAt(i, color.setHex(s.colA));
-    color.setHex(s.colB);
-    wings.setColorAt(i * 2, color);
-    wings.setColorAt(i * 2 + 1, color);
-    tails.setColorAt(i, color);
-    flock.push({
-      s,
-      phase: i * 1.13,
-      scale: 1.35 + (i % 3) * 0.25,
-    });
-  }
-
-  if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
-  if (wings.instanceColor) wings.instanceColor.needsUpdate = true;
-  if (tails.instanceColor) tails.instanceColor.needsUpdate = true;
-
-  scene.add(bodies, wings, tails);
-
-  const bodyHelper = new THREE.Object3D();
-  const wingHelper = new THREE.Object3D();
-  const wingMatrix = new THREE.Matrix4();
-  let lastTime = Number.NaN;
-
-  function update(time) {
-    if (time === lastTime) return;
-    lastTime = time;
-    for (let i = 0; i < count; i++) {
-      const f = flock[i];
-      const a = time * f.s.speed + f.phase;
-      const x = f.s.cx + Math.cos(a) * f.s.rx;
-      const z = f.s.cz + Math.sin(a) * f.s.rz;
-      const y = f.s.cy + Math.sin(a * 2.0 + f.phase) * 3.8;
-      const dx = -Math.sin(a) * f.s.rx;
-      const dz = Math.cos(a) * f.s.rz;
-
-      bodyHelper.position.set(x, y, z);
-      bodyHelper.rotation.set(0, Math.atan2(dx, dz), 0);
-      bodyHelper.scale.setScalar(f.scale);
-      bodyHelper.updateMatrix();
-
-      bodies.setMatrixAt(i, bodyHelper.matrix);
-      tails.setMatrixAt(i, bodyHelper.matrix);
-
-      const flap = Math.sin(time * 5.2 + f.phase) * 0.58;
-      wingHelper.rotation.set(0, 0, flap);
-      wingHelper.updateMatrix();
-      wingMatrix.multiplyMatrices(bodyHelper.matrix, wingHelper.matrix);
-      wings.setMatrixAt(i * 2, wingMatrix);
-
-      // Mirror right wing with a PI Y-rotation (det > 0) instead of negative X scale.
-      wingHelper.rotation.set(0, Math.PI, flap);
-      wingHelper.updateMatrix();
-      wingMatrix.multiplyMatrices(bodyHelper.matrix, wingHelper.matrix);
-      wings.setMatrixAt(i * 2 + 1, wingMatrix);
-    }
-
-    bodies.instanceMatrix.needsUpdate = true;
-    wings.instanceMatrix.needsUpdate = true;
-    tails.instanceMatrix.needsUpdate = true;
-  }
-
-  update(0);
-
-  return { update };
-}
-
 /**
  * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
  * Pressing [E] cycles live canvas-rendered slides right on the 3D conference room wall!
@@ -1841,7 +1718,6 @@ export function createWorld(canvas, names, initialGraphics) {
   const fireflies = createWonderlandFireflies();
   scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
 
-  const alebrijes = createSoaringAlebrijes(scene);
   const screens = createPresentationScreens(scene);
   let voiceRangeHalo = null;
   let voiceRangeState = {
@@ -1887,6 +1763,18 @@ export function createWorld(canvas, names, initialGraphics) {
       }),
     { fallback: null },
   );
+  let alebrijes = null;
+  const ensureAlebrijes = createSingleFlightLoader(
+    () =>
+      import('./alebrijes.js').then(({ createSoaringAlebrijes: createFlock }) => {
+        const pointScale = height * renderer.getPixelRatio() * 0.5;
+        alebrijes = createFlock(scene, alebrijeDefs.length ? alebrijeDefs : undefined);
+        alebrijes.setScale(pointScale);
+        alebrijes.setDensity(graphics.particleDensity);
+        return alebrijes;
+      }),
+    { fallback: null },
+  );
   let fountainSparkles = null;
   let transitSystem = null;
   let npcSystem = null;
@@ -1898,6 +1786,7 @@ export function createWorld(canvas, names, initialGraphics) {
     lanterns.setDensity(graphics.particleDensity);
     fireflies.setDensity(graphics.particleDensity);
     fountainSparkles?.setDensity(graphics.particleDensity);
+    alebrijes?.setDensity(graphics.particleDensity);
   }
   applyParticleDensity();
 
@@ -2092,6 +1981,7 @@ export function createWorld(canvas, names, initialGraphics) {
     if (fountainSparkles) fountainSparkles.points.material.uniforms.uScale.value = pointScale;
     fireflies.points.material.uniforms.uScale.value = pointScale;
     npcSystem?.setScale(pointScale);
+    alebrijes?.setScale(pointScale);
   }
 
   resize();
@@ -2150,6 +2040,9 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     get npcs() {
       return npcSystem;
+    },
+    get alebrijes() {
+      return alebrijes;
     },
     getRendererInfo() {
       return readWebglRendererInfo(renderer.getContext?.());
@@ -2348,6 +2241,7 @@ export function createWorld(canvas, names, initialGraphics) {
       fountainSparkles.points.material.uniforms.uScale.value = pointScale;
       fountainSparkles.setDensity(graphics.particleDensity);
       scene.add(fountainSparkles.points);
+      ensureAlebrijes();
       transitSystem = createTransitSystem(scene);
       npcSystem = createNpcSystem(scene, names);
       npcSystem.setScale(pointScale);
@@ -2427,6 +2321,9 @@ export function createWorld(canvas, names, initialGraphics) {
       ) {
         fireworks.spawn(x, floor + 3.5, -north, 'confetti', 0.65);
       } else if (kind === 'concert_finale' || kind === 'alebrije_swoop') {
+        if (kind === 'alebrije_swoop') {
+          alebrijes?.triggerSwoop(x, north, floor);
+        }
         fireworks.spawn(x - 10, floor + 20, -north - 14, 'festive', 1.15);
         fireworks.spawn(x + 12, floor + 24, -north - 18, 'confetti', 1.15);
         lanterns.release(x, north, floor, 24);
@@ -2563,7 +2460,7 @@ export function createWorld(canvas, names, initialGraphics) {
         camera.updateProjectionMatrix();
       }
       this.stepTransit(simTime, simDt, ambientTime);
-      alebrijes.update(ambientTime);
+      alebrijes?.update(ambientTime);
 
       let showLocal = false;
       if (player) {

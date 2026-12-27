@@ -30,6 +30,7 @@ const EXPECTED_NAV_KEYS = [
   'events',
   'speakers',
   'regions',
+  'alebrijes',
 ];
 
 test('production build emits a pruned district JSON asset and excludes district.json and dead keys from index bundle', async () => {
@@ -299,6 +300,7 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.equal(parsedNav.benches.length, district.benches.length);
     assert.equal(parsedNav.events.length, district.events.length);
     assert.equal(parsedNav.speakers.length, district.speakers.length);
+    assert.equal(parsedNav.alebrijes.length, district.alebrijes.length);
 
     // Interned region table: walks[i][0] and quads[q][0] store integer indices into parsedNav.regions.
     assert.ok(
@@ -338,6 +340,12 @@ test('production build emits a pruned district JSON asset and excludes district.
       assert.ok(parsedKo.events[ev.id], `district-ko must include event ${ev.id}`);
     }
     assert.equal(Object.keys(parsedKo.events).length, district.events.length);
+    for (const al of parsedNav.alebrijes) {
+      assert.equal(Object.hasOwn(al, 'name'), false, `alebrije ${al.id} must omit inline name`);
+      assert.equal(Object.hasOwn(al, 'lore'), false, `alebrije ${al.id} must omit inline lore`);
+      assert.ok(parsedKo.alebrijes[al.id], `district-ko must include alebrije ${al.id}`);
+    }
+    assert.equal(Object.keys(parsedKo.alebrijes).length, district.alebrijes.length);
 
     // OBB rotation cos/sin (indices 4 and 5) keep 4-decimal precision while coordinates round to 2 decimals.
     let sawFourDecimalObb = false;

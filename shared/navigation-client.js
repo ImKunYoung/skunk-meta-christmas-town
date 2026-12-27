@@ -17,6 +17,7 @@ export let events = [];
 export let npcs = [];
 export let speakers = [];
 export let fountains = [];
+export let alebrijes = [];
 export let transit = EMPTY_TRANSIT;
 export let doorwayCount = 0;
 export let benchCount = 0;
@@ -110,7 +111,7 @@ export const loadDistrictNav = createCachedLoader(() =>
     ([nav, { createNavigation }]) => {
       expandDistrictRegions(nav);
       navData = nav;
-      ({ walks = [], quads = [], benches = [], events = [], speakers = [] } = nav);
+      ({ walks = [], quads = [], benches = [], events = [], speakers = [], alebrijes = [] } = nav);
       benchCount ||= benches.length;
       eventCount ||= events.length;
       if (navigationEngine) {
