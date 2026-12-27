@@ -6,6 +6,7 @@ import { fountains as fountainDefs } from '../shared/navigation.js';
 import { createNpcSystem } from '../src/npcs.js';
 import {
   buildParticleVertexShader,
+  createAlebrijeStardust,
   createFireworks,
   createFountainSparkles,
   createSkyLanterns,
@@ -13,26 +14,32 @@ import {
 } from '../src/particles.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
-test('fireflies, fountainSparkles, and idle lanterns never mark position.needsUpdate during update()', () => {
+test('fireflies, fountainSparkles, idle lanterns, and idle alebrijeStardust never mark position.needsUpdate during update()', () => {
   const fireflies = createWonderlandFireflies();
   const fountainSparkles = createFountainSparkles();
   const lanterns = createSkyLanterns();
+  const stardust = createAlebrijeStardust();
 
   const ffPos = fireflies.points.geometry.attributes.position;
   const fsPos = fountainSparkles.points.geometry.attributes.position;
   const lnPos = lanterns.points.geometry.attributes.position;
   const lnParams = lanterns.points.geometry.attributes.aParams;
+  const sdPos = stardust.points.geometry.attributes.position;
+  const sdTrail = stardust.points.geometry.attributes.aTrail;
 
   const ffVersion0 = ffPos.version;
   const fsVersion0 = fsPos.version;
   const lnVersion0 = lnPos.version;
   const lnParamsVersion0 = lnParams.version;
+  const sdVersion0 = sdPos.version;
+  const sdTrailVersion0 = sdTrail.version;
 
   for (let f = 1; f <= 30; f++) {
     const time = f * (1 / 60);
     fireflies.update(time);
     fountainSparkles.update(time);
     lanterns.update(time);
+    stardust.update(time);
   }
 
   assert.equal(ffPos.version, ffVersion0, 'fireflies must not upload position VBO on update()');
@@ -47,10 +54,17 @@ test('fireflies, fountainSparkles, and idle lanterns never mark position.needsUp
     lnParamsVersion0,
     'idle lanterns must not upload aParams VBO on update()',
   );
+  assert.equal(sdPos.version, sdVersion0, 'idle stardust must not upload position VBO on update()');
+  assert.equal(
+    sdTrail.version,
+    sdTrailVersion0,
+    'idle stardust must not upload aTrail VBO on update()',
+  );
 
   assert.ok(Math.abs(fireflies.points.material.uniforms.uTime.value - 0.5) < 1e-6);
   assert.ok(Math.abs(fountainSparkles.points.material.uniforms.uTime.value - 0.5) < 1e-6);
   assert.ok(Math.abs(lanterns.points.material.uniforms.uTime.value - 0.5) < 1e-6);
+  assert.ok(Math.abs(stardust.points.material.uniforms.uTime.value - 0.5) < 1e-6);
 });
 
 test('lanterns.release uploads only modified ring-buffer slots and splits update ranges on wrap past 240', () => {
@@ -173,6 +187,12 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
         points: npcSystem.musicSparks,
         expectedCount: 100,
         expectedAttribute: 'attribute vec2 aSpark;',
+      },
+      {
+        name: 'alebrijeStardust',
+        points: createAlebrijeStardust().points,
+        expectedCount: 224,
+        expectedAttribute: 'attribute vec4 aOrbit;',
       },
     ];
 
@@ -485,7 +505,7 @@ test('closed-form fireworks damped motion matches fine-step numerical integratio
   assert.ok(Math.abs(nz - cz) < 1e-3, `z mismatch: numerical=${nz} closed=${cz}`);
 });
 
-test('src/world.js resize() updates fireworks uScale uniform alongside other GPU particle systems', () => {
+test('src/world.js resize() updates fireworks and alebrijes uScale uniform alongside other GPU particle systems', () => {
   const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
   const resizeMatch = worldSrc.match(/function resize\(\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(resizeMatch, 'expected resize() in src/world.js');
@@ -493,4 +513,40 @@ test('src/world.js resize() updates fireworks uScale uniform alongside other GPU
     resizeMatch[0].includes('fireworks.points.material.uniforms.uScale.value = pointScale;'),
     'resize() must update fireworks.points.material.uniforms.uScale.value',
   );
+  assert.ok(
+    resizeMatch[0].includes('alebrijes?.setScale(pointScale);'),
+    'resize() must update alebrijes stardust uScale',
+  );
+});
+
+test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-buffer burst uploads', () => {
+  const stardust = createAlebrijeStardust();
+  const { position, color, aOrbit, aTrail } = stardust.points.geometry.attributes;
+
+  const activeLow = stardust.setDensity(0.25);
+  assert.equal(stardust.points.geometry.drawRange.count, activeLow);
+  assert.equal(activeLow, 56);
+
+  stardust.setScale(480);
+  assert.equal(stardust.points.material.uniforms.uScale.value, 480);
+
+  stardust.update(4.0);
+  const posV0 = position.version;
+  const colV0 = color.version;
+  const orbV0 = aOrbit.version;
+  const trlV0 = aTrail.version;
+
+  stardust.burst(10, 22, -78, 0x35fff4, 0xff42cc, 16);
+  assert.equal(position.version, posV0 + 1);
+  assert.equal(color.version, colV0 + 1);
+  assert.equal(aOrbit.version, orbV0 + 1);
+  assert.equal(aTrail.version, trlV0 + 1);
+  assert.deepEqual(position.updateRanges, [{ start: 0, count: 16 * 3 }]);
+  assert.equal(aTrail.array[0], 4.0, 'burst spawnTime must match current time');
+  assert.equal(aTrail.array[3], 1, 'burst particle must set mode=1');
+
+  // Steady ticks at same or advancing time must not re-upload VBOs
+  stardust.update(4.0);
+  stardust.update(4.5);
+  assert.equal(position.version, posV0 + 1);
 });

@@ -157,6 +157,17 @@ function buildPrunedDistrictAsset() {
     });
   }
 
+  const koAlebrijes = {};
+  if (Array.isArray(data.alebrijes)) {
+    data.alebrijes = data.alebrijes.map((al) => {
+      const { name, lore, ...rest } = al;
+      if (al.id !== undefined) {
+        koAlebrijes[al.id] = { name, lore };
+      }
+      return roundNumbersDeep(rest, 2);
+    });
+  }
+
   if (Array.isArray(data.speakers)) {
     data.speakers = roundNumbersDeep(data.speakers, 2);
   }
@@ -190,12 +201,13 @@ function buildPrunedDistrictAsset() {
     events: data.events ?? [],
     speakers: data.speakers ?? [],
     regions: data.regions ?? [],
+    alebrijes: data.alebrijes ?? [],
   };
   const navSource = JSON.stringify(navData);
   const navHash = createHash('sha256').update(navSource).digest('hex').slice(0, 8);
   const navFileName = `assets/district-nav-${navHash}.json`;
 
-  const koSource = JSON.stringify({ npcs: koNpcs, events: koEvents });
+  const koSource = JSON.stringify({ npcs: koNpcs, events: koEvents, alebrijes: koAlebrijes });
   const koHash = createHash('sha256').update(koSource).digest('hex').slice(0, 8);
   const koFileName = `assets/district-ko-${koHash}.json`;
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { fountains as fountainDefs } from '../shared/navigation.js';
+import { alebrijes as alebrijeDefs, fountains as fountainDefs } from '../shared/navigation.js';
 import { scaleParticleCount } from './graphics.js';
 
 const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
@@ -54,6 +54,20 @@ export function createParticleShaderMaterial({ size, opacity, vertexShader }) {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
+}
+
+function updateRingRange(attr, stride, start, written, limit) {
+  attr.clearUpdateRanges();
+  if (written >= limit) {
+    attr.addUpdateRange(0, limit * stride);
+  } else if (start + written <= limit) {
+    attr.addUpdateRange(start * stride, written * stride);
+  } else {
+    const first = limit - start;
+    attr.addUpdateRange(start * stride, first * stride);
+    attr.addUpdateRange(0, (written - first) * stride);
+  }
+  attr.needsUpdate = true;
 }
 
 export function createSkyLanterns() {
@@ -154,24 +168,8 @@ export function createSkyLanterns() {
       }
 
       const written = Math.min(amount, limit);
-      posAttr.clearUpdateRanges();
-      paramsAttr.clearUpdateRanges();
-      if (written >= limit) {
-        posAttr.addUpdateRange(0, limit * 3);
-        paramsAttr.addUpdateRange(0, limit * 4);
-      } else if (start + written <= limit) {
-        posAttr.addUpdateRange(start * 3, written * 3);
-        paramsAttr.addUpdateRange(start * 4, written * 4);
-      } else {
-        const first = limit - start;
-        const second = written - first;
-        posAttr.addUpdateRange(start * 3, first * 3);
-        posAttr.addUpdateRange(0, second * 3);
-        paramsAttr.addUpdateRange(start * 4, first * 4);
-        paramsAttr.addUpdateRange(0, second * 4);
-      }
-      posAttr.needsUpdate = true;
-      paramsAttr.needsUpdate = true;
+      updateRingRange(posAttr, 3, start, written, limit);
+      updateRingRange(paramsAttr, 4, start, written, limit);
     },
     update(time) {
       currentTime = time;
@@ -467,6 +465,140 @@ export function createFireworks() {
           'festive',
         );
       }
+    },
+  };
+}
+
+function writeHdrHex(out, offset, hex, gain) {
+  const r = ((hex >> 16) & 255) / 255;
+  const g = ((hex >> 8) & 255) / 255;
+  const b = (hex & 255) / 255;
+  out[offset] = r * r * gain;
+  out[offset + 1] = g * g * gain;
+  out[offset + 2] = b * b * gain;
+}
+
+export function createAlebrijeStardust(defs = alebrijeDefs) {
+  const list =
+    Array.isArray(defs) && defs.length > 0
+      ? defs
+      : [{ cx: 0, cy: 26, cz: -78, rx: 32, rz: 24, speed: 0.24, colA: 0x35fff4, colB: 0xff42cc }];
+  const burstCount = 32;
+  const perBird = 24;
+  const total = burstCount + list.length * perBird;
+  const positions = new Float32Array(total * 3);
+  const colors = new Float32Array(total * 3);
+  const orbits = new Float32Array(total * 4);
+  const trails = new Float32Array(total * 4);
+
+  for (let i = 0; i < burstCount; i++) {
+    trails[i * 4 + 3] = 1;
+    writeHdrHex(colors, i * 3, 0xffd04d, 1.85);
+  }
+
+  for (let b = 0; b < list.length; b++) {
+    const s = list[b];
+    const phase = b * 1.13;
+    for (let k = 0; k < perBird; k++) {
+      const idx = burstCount + k * list.length + b;
+      const i3 = idx * 3;
+      const i4 = idx * 4;
+      positions[i3] = s.cx;
+      positions[i3 + 1] = s.cy;
+      positions[i3 + 2] = s.cz;
+      orbits[i4] = s.rx;
+      orbits[i4 + 1] = s.rz;
+      orbits[i4 + 2] = s.speed;
+      orbits[i4 + 3] = phase;
+      trails[i4] = 0.08 + (k / perBird) * 2.1;
+      trails[i4 + 1] = ((b * 29 + k * 7) % 97) / 97;
+      writeHdrHex(colors, i3, k % 2 === 0 ? s.colA : s.colB, 1.75);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  const colAttr = new THREE.BufferAttribute(colors, 3);
+  const orbitAttr = new THREE.BufferAttribute(orbits, 4);
+  const trailAttr = new THREE.BufferAttribute(trails, 4);
+  geo.setAttribute('position', posAttr);
+  geo.setAttribute('color', colAttr);
+  geo.setAttribute('aOrbit', orbitAttr);
+  geo.setAttribute('aTrail', trailAttr);
+
+  const mat = createParticleShaderMaterial({
+    size: 0.42,
+    opacity: 0.92,
+    vertexShader: buildParticleVertexShader({
+      attributes: 'attribute vec4 aOrbit;\nattribute vec4 aTrail;',
+      colorExpression: 'color * fade',
+      body:
+        'vec3 p;float fade;' +
+        'if(aTrail.w>0.5){float age=uTime-aTrail.x,dur=aTrail.y;' +
+        'if(age<0.0||age>=dur){vColor=vec3(0.0);gl_Position=vec4(2.0,2.0,2.0,1.0);gl_PointSize=0.0;return;}' +
+        'float l=age/dur;fade=max(0.0,1.0-l*l);' +
+        'p=position+aOrbit.xyz*((1.0-exp(-0.9*age))/0.9)+vec3(0.0,-0.55*age*age,0.0);' +
+        '}else{float lag=aTrail.x,sd=aTrail.y,a=(uTime-lag)*aOrbit.z+aOrbit.w,sp=0.35+lag*0.45;' +
+        'p=vec3(position.x+cos(a)*aOrbit.x+sin(sd*17.3+uTime*1.4)*sp,' +
+        'position.y+sin(a*2.0+aOrbit.w)*3.8+cos(sd*13.7+uTime*1.1)*0.35-lag*0.55,' +
+        'position.z+sin(a)*aOrbit.y+cos(sd*19.1+uTime*1.3)*sp);' +
+        'fade=(1.0-clamp(lag/2.2,0.0,1.0))*(0.7+0.3*sin(uTime*6.0+sd*31.4));}',
+    }),
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+
+  let activeCount = total;
+  let burstCursor = 0;
+  let lastTime = Number.NaN;
+
+  return {
+    points,
+    setDensity(density) {
+      activeCount = scaleParticleCount(total, density);
+      geo.setDrawRange(0, activeCount);
+      const limit = Math.min(burstCount, activeCount);
+      burstCursor = limit > 0 ? burstCursor % limit : 0;
+      return activeCount;
+    },
+    setScale(scale) {
+      mat.uniforms.uScale.value = scale;
+    },
+    burst(x, y, z, colA = 0x35fff4, colB = 0xff42cc, amount = 24) {
+      const limit = Math.min(burstCount, activeCount);
+      if (amount <= 0 || limit <= 0) return;
+      const start = burstCursor % limit;
+      const now = Number.isFinite(lastTime) ? lastTime : 0;
+      for (let k = 0; k < amount; k++) {
+        const i = burstCursor++ % limit;
+        const i3 = i * 3;
+        const i4 = i * 4;
+        const theta = (k / amount) * Math.PI * 2 + now * 0.7;
+        const speed = 2.8 + ((k * 13) % 11) * 0.45;
+        positions[i3] = x;
+        positions[i3 + 1] = y;
+        positions[i3 + 2] = z;
+        orbits[i4] = Math.cos(theta) * speed;
+        orbits[i4 + 1] = 1.6 + ((k * 7) % 9) * 0.35;
+        orbits[i4 + 2] = Math.sin(theta) * speed;
+        orbits[i4 + 3] = 0;
+        trails[i4] = now;
+        trails[i4 + 1] = 1.9 + (k % 5) * 0.2;
+        trails[i4 + 2] = k / amount;
+        trails[i4 + 3] = 1;
+        writeHdrHex(colors, i3, k % 2 === 0 ? colA : colB, 1.85);
+      }
+      const written = Math.min(amount, limit);
+      updateRingRange(posAttr, 3, start, written, limit);
+      updateRingRange(colAttr, 3, start, written, limit);
+      updateRingRange(orbitAttr, 4, start, written, limit);
+      updateRingRange(trailAttr, 4, start, written, limit);
+    },
+    update(time) {
+      if (time === lastTime) return;
+      lastTime = time;
+      mat.uniforms.uTime.value = time;
     },
   };
 }
