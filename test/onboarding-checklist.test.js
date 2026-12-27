@@ -19,7 +19,10 @@ const hudSettingsJs = fs.readFileSync(
   new URL('../src/hud-settings-popover.js', import.meta.url),
   'utf8',
 );
-const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+const hudShellCss =
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-onboarding.css', import.meta.url), 'utf8');
 const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 const HANGUL = /[가-힣]/;

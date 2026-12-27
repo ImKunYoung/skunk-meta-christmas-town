@@ -1223,18 +1223,24 @@ export function createHudSession(bridge) {
   }
   privateZoneHud.refreshLocale();
 
-  const ensureMeetingSlideReader = createDeferredLoader(() => import('./hud-meeting-reader.js'), {
-    fallback: null,
-    triggers: () => [privateZoneBadge].filter(Boolean),
-    logLabel: 'meeting slide reader',
-    onError() {
-      showHudDeferredLoadError('meeting', () => {
-        if (privateZoneHud.getActiveZone()) {
-          void ensureMeetingRuntime();
-        }
-      });
+  const ensureMeetingSlideReader = createDeferredLoader(
+    () =>
+      Promise.all([import('./hud-meeting-reader.css'), import('./hud-meeting-reader.js')]).then(
+        ([, mod]) => mod,
+      ),
+    {
+      fallback: null,
+      triggers: () => [privateZoneBadge].filter(Boolean),
+      logLabel: 'meeting slide reader',
+      onError() {
+        showHudDeferredLoadError('meeting', () => {
+          if (privateZoneHud.getActiveZone()) {
+            void ensureMeetingRuntime();
+          }
+        });
+      },
     },
-  });
+  );
 
   function ensureMeetingRuntime() {
     if (meetingRuntime) {
@@ -2441,44 +2447,46 @@ export function createHudSession(bridge) {
 
   const ensureHudRoomSwitcher = createDeferredLoader(
     () =>
-      import('./hud-room-switcher.js').then(({ createHudRoomSwitcherController }) => {
-        hudRoomController = createHudRoomSwitcherController({
-          switcherEl: hudRoomSwitcher,
-          summaryEl: hudRoomSummary,
-          labelEl: hudRoomLabel,
-          titleEl: hudRoomPopoverTitle,
-          formatRoomName,
-          findNextOpenOverflowRoom,
-          onCancelReconnect: () => reconnect.cancel(),
-          onSwitchFailed: () => {
-            if (self && (!socket || socket.readyState !== WebSocket.OPEN)) {
-              reconnect.handleDisconnect();
-            }
-          },
-          onClosePopover: () => overlayManager.close('room-switcher', { reason: 'programmatic' }),
-          onPromoteSocket: promoteRoomSocket,
-          onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
-          onUpdateRoomSettings: (patch) => {
-            if (socket?.readyState === WebSocket.OPEN && patch && typeof patch === 'object') {
-              socket.send(JSON.stringify({ type: 'room_settings', ...patch }));
-            }
-          },
-          onMuteAll: requestHostMuteAll,
-          onLowerAllHands: requestHostLowerAllHands,
-          onShowToast: showToast,
-          onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
-          announcer,
-          getState: () => ({
-            hasSelf: Boolean(self),
-            sessionName,
-            activeRoomId: getActiveRoomId(),
-            roomSummary: getRoomSummary(),
-            roomFetchFailed: getRoomFetchFailed(),
-            roomSettings,
-          }),
-        });
-        return hudRoomController;
-      }),
+      Promise.all([import('./hud-room-switcher.css'), import('./hud-room-switcher.js')]).then(
+        ([, { createHudRoomSwitcherController }]) => {
+          hudRoomController = createHudRoomSwitcherController({
+            switcherEl: hudRoomSwitcher,
+            summaryEl: hudRoomSummary,
+            labelEl: hudRoomLabel,
+            titleEl: hudRoomPopoverTitle,
+            formatRoomName,
+            findNextOpenOverflowRoom,
+            onCancelReconnect: () => reconnect.cancel(),
+            onSwitchFailed: () => {
+              if (self && (!socket || socket.readyState !== WebSocket.OPEN)) {
+                reconnect.handleDisconnect();
+              }
+            },
+            onClosePopover: () => overlayManager.close('room-switcher', { reason: 'programmatic' }),
+            onPromoteSocket: promoteRoomSocket,
+            onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
+            onUpdateRoomSettings: (patch) => {
+              if (socket?.readyState === WebSocket.OPEN && patch && typeof patch === 'object') {
+                socket.send(JSON.stringify({ type: 'room_settings', ...patch }));
+              }
+            },
+            onMuteAll: requestHostMuteAll,
+            onLowerAllHands: requestHostLowerAllHands,
+            onShowToast: showToast,
+            onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
+            announcer,
+            getState: () => ({
+              hasSelf: Boolean(self),
+              sessionName,
+              activeRoomId: getActiveRoomId(),
+              roomSummary: getRoomSummary(),
+              roomFetchFailed: getRoomFetchFailed(),
+              roomSettings,
+            }),
+          });
+          return hudRoomController;
+        },
+      ),
     {
       fallback: null,
       triggers: () => [hudRoomSummary].filter(Boolean),
@@ -4621,8 +4629,8 @@ export function createHudSession(bridge) {
 
   const ensureOnboardingChecklist = createDeferredLoader(
     () =>
-      import('./hud-onboarding.js').then(
-        ({ createOnboardingChecklistController, mountOnboardingChecklist }) => {
+      Promise.all([import('./hud-onboarding.css'), import('./hud-onboarding.js')]).then(
+        ([, { createOnboardingChecklistController, mountOnboardingChecklist }]) => {
           if (!onboardingChecklist) {
             onboardingChecklistEl = mountOnboardingChecklist(hudStack);
             if (onboardingChecklistEl && getLocale() !== 'en') {
@@ -4725,127 +4733,129 @@ export function createHudSession(bridge) {
 
   const ensureSettingsPopover = createDeferredLoader(
     () =>
-      import('./hud-settings-popover.js').then((mod) => {
-        if (!settingsPopoverMounted) {
-          const popoverEl = mod.mountSettingsPopover(audioSettings);
-          if (popoverEl && getLocale() !== 'en') {
-            applyStaticLocale(popoverEl);
-          }
-          settingsTabGeneral = get('settings-tab-general');
-          settingsTabAudio = get('settings-tab-audio');
-          settingsTabDisplay = get('settings-tab-display');
-          settingsPanelGeneral = get('settings-panel-general');
-          settingsDesktopAlertsButton = get('settings-desktop-alerts-toggle');
-          settingsDesktopAlertsLabel = get('settings-desktop-alerts-label');
-          settingsDesktopAlertsStatus = get('settings-desktop-alerts-status');
-          settingsPanelAudio = get('settings-panel-audio');
-          settingsPanelDisplay = get('settings-panel-display');
-          settingsRespawnButton = get('settings-respawn');
-          navPadToggle = get('nav-pad-toggle');
-          controlsHelpToggle = get('controls-help-toggle');
-          onboardingReplayToggle = get('onboarding-replay-toggle');
-          settingsCameraButton = get('settings-camera-toggle');
-          settingsCameraLabel = get('settings-camera-label');
-          settingsPhotoButton = get('settings-photo-toggle');
-          settingsPhotoLabel = get('settings-photo-label');
-          settingsAudioButton = get('settings-audio-toggle');
-          settingsAudioLabel = get('settings-audio-label');
-          settingsQuietButton = get('settings-quiet-toggle');
-          settingsQuietLabel = get('settings-quiet-label');
-          shortcutsButton = get('shortcuts-toggle');
-          shortcutsLabel = get('shortcuts-label');
-          micModeSelect = get('mic-mode');
-          micDeviceSelect = get('mic-device');
-          micTestToggle = get('mic-test-toggle');
-          micTestLabel = get('mic-test-label');
-          micLevelMeter = get('mic-level-meter');
-          micLevelFill = get('mic-level-fill');
-          micTestStatus = get('mic-test-status');
-          voiceEchoCancellationInput = get('voice-echo-cancellation');
-          voiceNoiseSuppressionInput = get('voice-noise-suppression');
-          voiceAutoGainControlInput = get('voice-auto-gain-control');
-          speakerDeviceSelect = get('speaker-device');
-          speakerTestButton = get('speaker-test');
-          speakerUnsupported = get('speaker-unsupported');
-          speakerStatus = get('speaker-status');
-          musicVolumeInput = get('music-volume');
-          musicVolumeValue = get('music-volume-value');
-          musicDuckingInput = get('music-ducking');
-          musicDuckingStatus = get('music-ducking-status');
-          sfxVolumeInput = get('sfx-volume');
-          sfxVolumeValue = get('sfx-volume-value');
-          voiceVolumeInput = get('voice-volume');
-          voiceVolumeValue = get('voice-volume-value');
-          lookSensitivityInput = get('look-sensitivity');
-          lookSensitivityValue = get('look-sensitivity-value');
-          invertYInput = get('invert-y');
-          graphicsPresetSelect = get('graphics-preset');
-          graphicsBloomInput = get('graphics-bloom');
+      Promise.all([import('./hud-settings-popover.css'), import('./hud-settings-popover.js')]).then(
+        ([, mod]) => {
+          if (!settingsPopoverMounted) {
+            const popoverEl = mod.mountSettingsPopover(audioSettings);
+            if (popoverEl && getLocale() !== 'en') {
+              applyStaticLocale(popoverEl);
+            }
+            settingsTabGeneral = get('settings-tab-general');
+            settingsTabAudio = get('settings-tab-audio');
+            settingsTabDisplay = get('settings-tab-display');
+            settingsPanelGeneral = get('settings-panel-general');
+            settingsDesktopAlertsButton = get('settings-desktop-alerts-toggle');
+            settingsDesktopAlertsLabel = get('settings-desktop-alerts-label');
+            settingsDesktopAlertsStatus = get('settings-desktop-alerts-status');
+            settingsPanelAudio = get('settings-panel-audio');
+            settingsPanelDisplay = get('settings-panel-display');
+            settingsRespawnButton = get('settings-respawn');
+            navPadToggle = get('nav-pad-toggle');
+            controlsHelpToggle = get('controls-help-toggle');
+            onboardingReplayToggle = get('onboarding-replay-toggle');
+            settingsCameraButton = get('settings-camera-toggle');
+            settingsCameraLabel = get('settings-camera-label');
+            settingsPhotoButton = get('settings-photo-toggle');
+            settingsPhotoLabel = get('settings-photo-label');
+            settingsAudioButton = get('settings-audio-toggle');
+            settingsAudioLabel = get('settings-audio-label');
+            settingsQuietButton = get('settings-quiet-toggle');
+            settingsQuietLabel = get('settings-quiet-label');
+            shortcutsButton = get('shortcuts-toggle');
+            shortcutsLabel = get('shortcuts-label');
+            micModeSelect = get('mic-mode');
+            micDeviceSelect = get('mic-device');
+            micTestToggle = get('mic-test-toggle');
+            micTestLabel = get('mic-test-label');
+            micLevelMeter = get('mic-level-meter');
+            micLevelFill = get('mic-level-fill');
+            micTestStatus = get('mic-test-status');
+            voiceEchoCancellationInput = get('voice-echo-cancellation');
+            voiceNoiseSuppressionInput = get('voice-noise-suppression');
+            voiceAutoGainControlInput = get('voice-auto-gain-control');
+            speakerDeviceSelect = get('speaker-device');
+            speakerTestButton = get('speaker-test');
+            speakerUnsupported = get('speaker-unsupported');
+            speakerStatus = get('speaker-status');
+            musicVolumeInput = get('music-volume');
+            musicVolumeValue = get('music-volume-value');
+            musicDuckingInput = get('music-ducking');
+            musicDuckingStatus = get('music-ducking-status');
+            sfxVolumeInput = get('sfx-volume');
+            sfxVolumeValue = get('sfx-volume-value');
+            voiceVolumeInput = get('voice-volume');
+            voiceVolumeValue = get('voice-volume-value');
+            lookSensitivityInput = get('look-sensitivity');
+            lookSensitivityValue = get('look-sensitivity-value');
+            invertYInput = get('invert-y');
+            graphicsPresetSelect = get('graphics-preset');
+            graphicsBloomInput = get('graphics-bloom');
 
-          bindLocaleButton?.(get('hud-locale-toggle'));
-          hudMicLevelRenderer = mod.createMicLevelRenderer([
-            { container: audioSettings, fill: micLevelFill, meter: micLevelMeter },
-          ]);
-          mod.createSettingsTabsController({
-            initialTab: 'general',
-            tabs: [
-              { id: 'general', button: settingsTabGeneral, panel: settingsPanelGeneral },
-              { id: 'audio', button: settingsTabAudio, panel: settingsPanelAudio },
-              { id: 'display', button: settingsTabDisplay, panel: settingsPanelDisplay },
-            ],
-          });
-          if (self) {
-            settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
-          }
-          overlayManager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true });
-          syncControlsHelpTriggers();
-          if (navPadToggle) {
-            overlayManager.attachTrigger('nav-pad', navPadToggle, {
-              primary: true,
-              expanded: true,
+            bindLocaleButton?.(get('hud-locale-toggle'));
+            hudMicLevelRenderer = mod.createMicLevelRenderer([
+              { container: audioSettings, fill: micLevelFill, meter: micLevelMeter },
+            ]);
+            mod.createSettingsTabsController({
+              initialTab: 'general',
+              tabs: [
+                { id: 'general', button: settingsTabGeneral, panel: settingsPanelGeneral },
+                { id: 'audio', button: settingsTabAudio, panel: settingsPanelAudio },
+                { id: 'display', button: settingsTabDisplay, panel: settingsPanelDisplay },
+              ],
             });
-            syncNavPadTriggers();
-            navPadToggle.addEventListener('click', (event) => {
-              const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-              if (!navPad || navPad.hidden) {
-                overlayManager.open('nav-pad', { reason });
-                releaseHudFocus(event);
-              } else {
-                overlayManager.close('nav-pad', { reason });
-              }
-            });
-          }
-          wireSettingsPopoverListeners(mod);
-          settingsPopoverMounted = true;
+            if (self) {
+              settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
+            }
+            overlayManager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true });
+            syncControlsHelpTriggers();
+            if (navPadToggle) {
+              overlayManager.attachTrigger('nav-pad', navPadToggle, {
+                primary: true,
+                expanded: true,
+              });
+              syncNavPadTriggers();
+              navPadToggle.addEventListener('click', (event) => {
+                const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+                if (!navPad || navPad.hidden) {
+                  overlayManager.open('nav-pad', { reason });
+                  releaseHudFocus(event);
+                } else {
+                  overlayManager.close('nav-pad', { reason });
+                }
+              });
+            }
+            wireSettingsPopoverListeners(mod);
+            settingsPopoverMounted = true;
 
-          syncVolumeControls();
-          syncCameraControls();
-          syncGraphicsControls();
-          syncAudioProcessingControls();
-          syncHudMicModeOptionLabel();
-          updateAudioButton();
-          updateQuietModeUI();
-          updateDesktopAlertsUI();
-          updateShortcutsUI();
-          updateCameraUI();
-          updatePhotoUI();
-          if (settingsRespawnButton) settingsRespawnButton.disabled = !respawnEnabled;
-          if (speakerDeviceSelect && speakerUnsupported) {
-            const supported = Boolean(cocoAudio.supportsOutputDevice);
-            speakerDeviceSelect.hidden = !supported;
-            speakerUnsupported.hidden = supported;
+            syncVolumeControls();
+            syncCameraControls();
+            syncGraphicsControls();
+            syncAudioProcessingControls();
+            syncHudMicModeOptionLabel();
+            updateAudioButton();
+            updateQuietModeUI();
+            updateDesktopAlertsUI();
+            updateShortcutsUI();
+            updateCameraUI();
+            updatePhotoUI();
+            if (settingsRespawnButton) settingsRespawnButton.disabled = !respawnEnabled;
+            if (speakerDeviceSelect && speakerUnsupported) {
+              const supported = Boolean(cocoAudio.supportsOutputDevice);
+              speakerDeviceSelect.hidden = !supported;
+              speakerUnsupported.hidden = supported;
+            }
+            if (speakerTestButton) {
+              speakerTestButton.textContent =
+                speakerTestButton.dataset.state === 'playing'
+                  ? t('hud.speakerTestPlaying')
+                  : t('hud.speakerTest');
+            }
+            renderMicTestUI({ announce: false });
+            renderSpeakerStatus({ announce: false });
           }
-          if (speakerTestButton) {
-            speakerTestButton.textContent =
-              speakerTestButton.dataset.state === 'playing'
-                ? t('hud.speakerTestPlaying')
-                : t('hud.speakerTest');
-          }
-          renderMicTestUI({ announce: false });
-          renderSpeakerStatus({ announce: false });
-        }
-        return mod;
-      }),
+          return mod;
+        },
+      ),
     {
       fallback: null,
       triggers: () => [audioSettingsSummary].filter(Boolean),
@@ -4901,25 +4911,27 @@ export function createHudSession(bridge) {
 
   const ensureNavPad = createDeferredLoader(
     () =>
-      import('./hud-nav-pad.js').then(({ mountNavPad }) => {
-        if (!navPad) {
-          navPad = mountNavPad(hud);
-          if (navPad && getLocale() !== 'en') {
-            applyStaticLocale(navPad);
+      Promise.all([import('./hud-nav-controls.css'), import('./hud-nav-pad.js')]).then(
+        ([, { mountNavPad }]) => {
+          if (!navPad) {
+            navPad = mountNavPad(hud);
+            if (navPad && getLocale() !== 'en') {
+              applyStaticLocale(navPad);
+            }
+            navPadClose = get('nav-pad-close');
+            navRunToggle = get('nav-run-toggle');
+            navZoomIn = get('nav-zoom-in');
+            navZoomOut = get('nav-zoom-out');
+            navPadButtons = Array.from(navPad.querySelectorAll('[data-nav-action]'));
+            navPadOverlay.element = navPad;
+            syncNavPadTriggers();
+            wireNavPadListeners();
+            setPadRun(navInput.padRun);
+            updateCameraUI();
           }
-          navPadClose = get('nav-pad-close');
-          navRunToggle = get('nav-run-toggle');
-          navZoomIn = get('nav-zoom-in');
-          navZoomOut = get('nav-zoom-out');
-          navPadButtons = Array.from(navPad.querySelectorAll('[data-nav-action]'));
-          navPadOverlay.element = navPad;
-          syncNavPadTriggers();
-          wireNavPadListeners();
-          setPadRun(navInput.padRun);
-          updateCameraUI();
-        }
-        return navPad;
-      }),
+          return navPad;
+        },
+      ),
     {
       fallback: null,
       triggers: () => [navPadToggle, touchModeToggle].filter(Boolean),
@@ -4941,24 +4953,26 @@ export function createHudSession(bridge) {
 
   const ensureTouchControls = createDeferredLoader(
     () =>
-      import('./hud-touch-controls.js').then(({ mountTouchControls }) => {
-        if (!touchControls) {
-          touchControls = mountTouchControls(hud);
-          if (touchControls && getLocale() !== 'en') {
-            applyStaticLocale(touchControls);
+      Promise.all([import('./hud-nav-controls.css'), import('./hud-touch-controls.js')]).then(
+        ([, { mountTouchControls }]) => {
+          if (!touchControls) {
+            touchControls = mountTouchControls(hud);
+            if (touchControls && getLocale() !== 'en') {
+              applyStaticLocale(touchControls);
+            }
+            joystick = get('joystick');
+            joystickThumb = get('joystick-thumb');
+            touchPttButton = get('touch-ptt');
+            touchPttLabel = get('touch-ptt-label');
+            touchModeToggle = get('touch-mode-toggle');
+            overlayManager.attachTrigger('nav-pad', touchModeToggle);
+            wireTouchControlsListeners();
+            syncTouchModeUI(navInput.touchMode);
+            syncTouchPttUI();
           }
-          joystick = get('joystick');
-          joystickThumb = get('joystick-thumb');
-          touchPttButton = get('touch-ptt');
-          touchPttLabel = get('touch-ptt-label');
-          touchModeToggle = get('touch-mode-toggle');
-          overlayManager.attachTrigger('nav-pad', touchModeToggle);
-          wireTouchControlsListeners();
-          syncTouchModeUI(navInput.touchMode);
-          syncTouchPttUI();
-        }
-        return touchControls;
-      }),
+          return touchControls;
+        },
+      ),
     {
       fallback: null,
       logLabel: 'touch controls',

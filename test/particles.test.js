@@ -121,7 +121,7 @@ test('lanterns.release uploads only modified ring-buffer slots and splits update
   assert.equal(paramsAttr.array[11 * 4 + 2], 25.0);
 });
 
-test('musicSparks partitions 11 stationary (0..43) and 14 moving (44..99) musical NPCs and uploads only 672 bytes', () => {
+test('musicSparks partitions 11 stationary (0..43) and 24 moving (44..139) musical NPCs and uploads only 1152 bytes', () => {
   withMockDom(() => {
     const scene = new THREE.Scene();
     const namesContainer = { append() {} };
@@ -129,7 +129,7 @@ test('musicSparks partitions 11 stationary (0..43) and 14 moving (44..99) musica
     const { musicSparks } = npcSystem;
     const posAttr = musicSparks.geometry.attributes.position;
 
-    assert.equal(posAttr.count, 100, '25 musical NPCs x 4 sparks = 100 vertices');
+    assert.equal(posAttr.count, 140, '35 musical NPCs x 4 sparks = 140 vertices');
     const stationarySnapshot = Float32Array.from(posAttr.array.subarray(0, 44 * 3));
 
     const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.1, 1000);
@@ -144,9 +144,9 @@ test('musicSparks partitions 11 stationary (0..43) and 14 moving (44..99) musica
     // Stationary musician vertices 0..43 must be untouched
     assert.deepEqual(posAttr.array.subarray(0, 44 * 3), stationarySnapshot);
 
-    // Only indices 44..99 (float offset 132, count 168 = 672 bytes) should be uploaded, with no stale ranges
-    assert.deepEqual(posAttr.updateRanges, [{ start: 132, count: 168 }]);
-    assert.equal(posAttr.updateRanges[0].count * Float32Array.BYTES_PER_ELEMENT, 672);
+    // Only indices 44..139 (float offset 132, count 288 = 1152 bytes) should be uploaded, with no stale ranges
+    assert.deepEqual(posAttr.updateRanges, [{ start: 132, count: 288 }]);
+    assert.equal(posAttr.updateRanges[0].count * Float32Array.BYTES_PER_ELEMENT, 1152);
 
     // Moving musicians' 4 spark vertices must share their anchor position (a.x, a.floor, -a.north)
     const movingSpark0 = [posAttr.array[132], posAttr.array[133], posAttr.array[134]];
@@ -185,7 +185,7 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       {
         name: 'musicSparks',
         points: npcSystem.musicSparks,
-        expectedCount: 100,
+        expectedCount: 140,
         expectedAttribute: 'attribute vec2 aSpark;',
       },
       {
