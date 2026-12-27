@@ -606,7 +606,7 @@ test('createPrivateZoneHudController renders polls, ticks countdown locally, chi
 
   // Entering Casa del Consejo auto-expands the open poll and starts local countdown tick.
   controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
-  assert.equal(pollToggleEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(pollToggleEl.getAttribute('aria-selected'), 'true');
   assert.equal(pollActiveEl.hidden, false);
   assert.equal(pollFormEl.hidden, true);
   assert.equal(pollQuestionEl.textContent, 'Which cafe spot?');
@@ -1415,13 +1415,15 @@ test('createPrivateZoneHudController locks timer and poll management for non-pre
   controller.syncPresenter('meeting-consejo');
   assert.equal(slideLockToggleEl.hidden, false);
   assert.equal(slideLockToggleEl.disabled, false);
-  assert.equal(slideLockToggleEl.textContent, 'Unlock presenter controls');
+  assert.equal(slideLockToggleEl.textContent, 'Unlock');
+  assert.equal(slideLockToggleEl.getAttribute('aria-label'), 'Unlock presenter controls');
   assert.equal(slideLockToggleEl.getAttribute('aria-pressed'), 'true');
 
   // Releasing the lock re-enables timer, slides, and poll composer form.
   presenters.delete('meeting-consejo');
   controller.syncPresenter('meeting-consejo');
-  assert.equal(slideLockToggleEl.textContent, 'Lock presenter controls');
+  assert.equal(slideLockToggleEl.textContent, 'Lock');
+  assert.equal(slideLockToggleEl.getAttribute('aria-label'), 'Lock presenter controls');
   assert.equal(slidePrevEl.disabled, false);
   assert.equal(slideNextEl.disabled, false);
   assert.equal(preset1.disabled, false);

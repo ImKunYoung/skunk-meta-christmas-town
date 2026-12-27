@@ -588,8 +588,8 @@ test('meeting HUD buttons reuse --control-border and meet WCAG 2.2 SC 1.4.11 con
       rule: /(?:^|\n)\.meeting-slide-lock-btn\[aria-pressed="true"\],\s*\.meeting-tool-btn-primary\s*\{([^}]+)\}/,
     },
     {
-      label: '.meeting-section-toggle[aria-expanded="true"]',
-      rule: /(?:^|\n)\.meeting-section-toggle\[aria-expanded="true"\]\s*\{([^}]+)\}/,
+      label: '.meeting-section-toggle[aria-selected="true"]',
+      rule: /(?:^|\n)\.meeting-section-toggle\[aria-selected="true"\]\s*\{([^}]+)\}/,
     },
     {
       label: '.meeting-timer-preset-btn[aria-pressed="true"]',

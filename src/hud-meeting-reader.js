@@ -2,12 +2,13 @@ import { mountTemplateRoot } from './hud-template-mount.js';
 
 export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="meeting-slide-reader plaque" role="region" aria-label="Meeting presentation slide" data-i18n-aria-label="meeting.readerRegionAria" hidden>
   <div class="meeting-slide-head reflow-row">
-    <button id="meeting-slide-toggle" type="button" class="meeting-slide-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-slide-body">
-      <span class="meeting-slide-toggle-label" data-i18n="meeting.readerLabel">Slide transcript</span>
-      <span id="meeting-slide-counter" class="meeting-slide-counter"></span>
-      <span id="meeting-slide-summary-title" class="meeting-slide-summary-title"></span>
-      <span class="meeting-slide-chevron" aria-hidden="true">⌄</span>
-    </button>
+    <span id="meeting-slide-counter" class="meeting-slide-counter"></span>
+    <span id="meeting-slide-summary-title" class="meeting-slide-summary-title" hidden></span>
+    <div id="meeting-presenter-inline" class="meeting-presenter-inline" data-presenter-state="none">
+      <span id="meeting-slide-presenter-badge" class="meeting-slide-presenter-badge" hidden></span>
+      <span class="meeting-presenter-sep" aria-hidden="true">|</span>
+      <button id="meeting-slide-lock-toggle" type="button" class="meeting-slide-lock-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.claimPresenter" aria-label="Lock presenter controls" data-i18n-aria-label="meeting.claimPresenterAria">Lock</button>
+    </div>
     <div class="meeting-slide-controls" role="group" aria-label="Presentation slide controls" data-i18n-aria-label="meeting.controlsAria">
       <button id="meeting-slide-prev" type="button" class="meeting-slide-nav-btn target-min reflow-btn" aria-label="Previous presentation slide" data-i18n-aria-label="prompt.prevSlide" title="Previous presentation slide" data-i18n-title="prompt.prevSlide">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-left"/></svg>
@@ -19,40 +20,37 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </button>
     </div>
   </div>
-  <div class="meeting-slide-presenter-bar reflow-row">
-    <span id="meeting-slide-presenter-badge" class="meeting-slide-presenter-badge" hidden></span>
-    <button id="meeting-slide-lock-toggle" type="button" class="meeting-slide-lock-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.claimPresenter">Lock presenter controls</button>
+  <div id="meeting-drawer-tabs" class="meeting-tools-bar reflow-row" role="tablist" aria-label="Meeting tools" data-i18n-aria-label="meeting.tabsAria">
+    <button id="meeting-slide-toggle" type="button" class="meeting-section-toggle meeting-slide-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-slide-body" tabindex="0">
+      <span class="meeting-section-toggle-label meeting-slide-toggle-label" data-i18n="meeting.slidesTabLabel">Slides</span>
+    </button>
+    <button id="meeting-timer-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-timer-body" tabindex="-1">
+      <span class="meeting-section-toggle-label" data-i18n="meeting.timerLabel">Timer</span>
+      <span id="meeting-timer-display" class="meeting-timer-display">05:00</span>
+    </button>
+    <button id="meeting-poll-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-poll-body" tabindex="-1">
+      <span class="meeting-section-toggle-label" data-i18n="meeting.pollTabLabel">Poll</span>
+      <span id="meeting-poll-summary" class="meeting-poll-summary" hidden></span>
+    </button>
+    <button id="meeting-notes-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-notes-body" tabindex="-1">
+      <span class="meeting-section-toggle-label" data-i18n="meeting.notesTabLabel">Notes</span>
+      <span id="meeting-notes-summary" class="meeting-notes-summary sr-only" data-state="empty" data-i18n="meeting.notesSummaryEmpty">Empty</span>
+    </button>
   </div>
-  <div id="meeting-slide-body" class="meeting-slide-body" role="region" aria-label="Slide transcript" data-i18n-aria-label="meeting.readerLabel" tabindex="0" hidden>
+  <div id="meeting-slide-body" class="meeting-slide-body" role="tabpanel" aria-labelledby="meeting-slide-toggle" tabindex="0" hidden>
     <h2 id="meeting-slide-title" class="meeting-slide-title"></h2>
     <p id="meeting-slide-subtitle" class="meeting-slide-subtitle"></p>
     <ul id="meeting-slide-bullets" class="meeting-slide-bullets"></ul>
     <p id="meeting-slide-footer" class="meeting-slide-footer"></p>
   </div>
-  <div class="meeting-tools-bar reflow-row">
-    <button id="meeting-timer-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-timer-body">
-      <span class="meeting-section-toggle-label" data-i18n="meeting.timerLabel">Timer</span>
-      <span id="meeting-timer-display" class="meeting-timer-display">05:00</span>
-      <span id="meeting-timer-status" class="meeting-timer-status" data-state="idle">Ready</span>
-      <span class="meeting-slide-chevron" aria-hidden="true">⌄</span>
-    </button>
-    <button id="meeting-poll-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-poll-body">
-      <span class="meeting-section-toggle-label" data-i18n="meeting.pollLabel">Quick poll</span>
-      <span id="meeting-poll-summary" class="meeting-poll-summary">None</span>
-      <span class="meeting-slide-chevron" aria-hidden="true">⌄</span>
-    </button>
-    <button id="meeting-notes-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-notes-body">
-      <span class="meeting-section-toggle-label" data-i18n="meeting.notesLabel">Notes</span>
-      <span id="meeting-notes-summary" class="meeting-notes-summary" data-state="empty" data-i18n="meeting.notesSummaryEmpty">Empty</span>
-      <span class="meeting-slide-chevron" aria-hidden="true">⌄</span>
-    </button>
-  </div>
-  <div id="meeting-timer-body" class="meeting-timer-body" role="region" aria-label="Shared meeting timer" data-i18n-aria-label="meeting.timerRegionAria" hidden>
+  <div id="meeting-timer-body" class="meeting-timer-body" role="tabpanel" aria-labelledby="meeting-timer-toggle" hidden>
     <div class="meeting-timer-presets reflow-row" role="group" aria-label="Timer presets" data-i18n-aria-label="meeting.timerPresetsAria">
       <button type="button" class="meeting-timer-preset-btn target-min reflow-btn" data-timer-preset-ms="60000" aria-pressed="false" data-i18n="meeting.timerPreset1m">1m</button>
       <button type="button" class="meeting-timer-preset-btn target-min reflow-btn" data-timer-preset-ms="180000" aria-pressed="false" data-i18n="meeting.timerPreset3m">3m</button>
       <button type="button" class="meeting-timer-preset-btn target-min reflow-btn" data-timer-preset-ms="300000" aria-pressed="true" data-i18n="meeting.timerPreset5m">5m</button>
       <button type="button" class="meeting-timer-preset-btn target-min reflow-btn" data-timer-preset-ms="600000" aria-pressed="false" data-i18n="meeting.timerPreset10m">10m</button>
+    </div>
+    <div class="meeting-timer-custom-row reflow-row">
       <div class="meeting-timer-custom">
         <label for="meeting-timer-custom-min" class="meeting-timer-custom-field">
           <span data-i18n="meeting.timerCustomMinLabel">Min</span>
@@ -63,6 +61,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
           <input id="meeting-timer-custom-sec" class="meeting-timer-input" type="number" min="0" max="59" step="5" value="0" inputmode="numeric" />
         </label>
       </div>
+      <span id="meeting-timer-status" class="meeting-timer-status" data-state="idle">Ready</span>
     </div>
     <div class="meeting-timer-actions reflow-row">
       <button id="meeting-timer-start" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.timerStart">Start</button>
@@ -70,7 +69,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <button id="meeting-timer-reset" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.timerReset">Reset</button>
     </div>
   </div>
-  <div id="meeting-poll-body" class="meeting-poll-body" role="region" aria-label="Meeting quick poll" data-i18n-aria-label="meeting.pollRegionAria" hidden>
+  <div id="meeting-poll-body" class="meeting-poll-body" role="tabpanel" aria-labelledby="meeting-poll-toggle" hidden>
     <div id="meeting-poll-active" class="meeting-poll-active" hidden>
       <div class="meeting-poll-header reflow-row">
         <h3 id="meeting-poll-question" class="meeting-poll-question"></h3>
@@ -117,7 +116,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
     </form>
   </div>
-  <div id="meeting-notes-body" class="meeting-notes-body" role="region" aria-label="Shared meeting notes" data-i18n-aria-label="meeting.notesRegionAria" hidden>
+  <div id="meeting-notes-body" class="meeting-notes-body" role="tabpanel" aria-labelledby="meeting-notes-toggle" hidden>
     <div class="meeting-notes-header reflow-row">
       <p id="meeting-notes-meta" class="meeting-notes-meta"></p>
       <span id="meeting-notes-save-state" class="meeting-notes-save-state" hidden></span>
