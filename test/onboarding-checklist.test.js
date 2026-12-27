@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import { createDeferredLoader } from '../src/deferred-loader.js';
 import { createSoloBannerController } from '../src/hud-controls.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 import {
@@ -609,4 +610,83 @@ test('hoists #event-toast into dedicated non-clipping #hud-toast-slot outside #h
     /<button id="onboarding-toggle-btn"[^>]*aria-expanded="true"[^>]*aria-controls="onboarding-checklist-body"/,
     'expected #onboarding-toggle-btn with aria-expanded and aria-controls',
   );
+});
+
+test('completeOnboardingStep is a safe no-op when deferred loader is idle and buffers steps only while load is in flight', async () => {
+  setLocale('en');
+  const fx = createChecklistFixture();
+  const pendingOnboardingSteps = new Set();
+  let onboardingChecklist = null;
+
+  let resolveLoad;
+  const loadPromise = new Promise((resolve) => {
+    resolveLoad = resolve;
+  });
+
+  const ensureOnboardingChecklist = createDeferredLoader(
+    () =>
+      loadPromise.then(() => {
+        onboardingChecklist = fx.controller;
+        return onboardingChecklist;
+      }),
+    {
+      fallback: null,
+      onError() {
+        pendingOnboardingSteps.clear();
+      },
+    },
+  );
+
+  function completeOnboardingStep(stepId) {
+    if (onboardingChecklist) {
+      onboardingChecklist.completeStep(stepId);
+    } else if (ensureOnboardingChecklist.isPending()) {
+      pendingOnboardingSteps.add(stepId);
+    }
+  }
+
+  function flushPendingOnboardingSteps() {
+    if (!onboardingChecklist || pendingOnboardingSteps.size === 0) return;
+    for (const stepId of pendingOnboardingSteps) {
+      onboardingChecklist.completeStep(stepId);
+    }
+    pendingOnboardingSteps.clear();
+  }
+
+  // Returning visitor / idle loader: no TypeError and no buffering
+  assert.equal(ensureOnboardingChecklist.isPending(), false);
+  assert.doesNotThrow(() => {
+    completeOnboardingStep('map');
+    completeOnboardingStep('move');
+    completeOnboardingStep('emote');
+    completeOnboardingStep('communicate');
+  });
+  assert.equal(pendingOnboardingSteps.size, 0);
+
+  // In-flight load: steps buffer until checklist loads and shows on arrival
+  const loading = ensureOnboardingChecklist();
+  assert.equal(ensureOnboardingChecklist.isPending(), true);
+  completeOnboardingStep('map');
+  completeOnboardingStep('move');
+  assert.deepEqual([...pendingOnboardingSteps], ['map', 'move']);
+
+  resolveLoad();
+  const ctrl = await loading;
+  assert.equal(ensureOnboardingChecklist.isPending(), false);
+  assert.equal(ctrl, fx.controller);
+
+  const shown = ctrl.showOnArrival({ isReconnect: false, isRoomSwitch: false });
+  assert.equal(shown, true);
+  flushPendingOnboardingSteps();
+  assert.equal(pendingOnboardingSteps.size, 0);
+  assert.deepEqual(ctrl.getCompletedSteps().sort(), ['map', 'move']);
+
+  // Source wiring clears pendingOnboardingSteps when showOnArrival returns false
+  assert.match(
+    hudSessionJs,
+    /if\s*\(shownOnboarding\)\s*\{\s*flushPendingOnboardingSteps\(\);\s*\}\s*else\s*\{\s*pendingOnboardingSteps\.clear\(\);/,
+    'expected hud-session.js to clear pendingOnboardingSteps when showOnArrival returns false',
+  );
+
+  fx.controller.destroy();
 });

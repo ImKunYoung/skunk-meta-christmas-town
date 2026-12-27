@@ -555,7 +555,7 @@
   padding: 3px 10px;
   border-radius: 999px;
   background: #271a40;
-  border: 1px solid #f5a62377;
+  border: 1px solid var(--control-border);
   color: #ffe5b0;
   font-size: 11px;
   font-weight: 700;
@@ -565,7 +565,6 @@
 }
 .meeting-slide-lock-btn {
   margin-left: auto;
-  border-color: #f5a62388;
 }
 .meeting-slide-lock-btn:hover,
 .meeting-tool-btn:hover {
@@ -660,7 +659,7 @@
   gap: 6px;
   padding: 3px 8px;
   border-radius: 10px;
-  border: 1px solid #44e2cd44;
+  border: 1px solid var(--control-border);
   background: #1f1536;
   color: #f4ecff;
   font-size: 11.5px;
@@ -754,7 +753,7 @@
   padding: 3px 9px;
   border-radius: 999px;
   background: #23183d;
-  border: 1px solid #44e2cd55;
+  border: 1px solid var(--control-border);
   color: #e9dcff;
   font-size: 11px;
   font-weight: 700;
@@ -860,7 +859,7 @@
   padding: 6px 10px;
   border-radius: 10px;
   background: #211639;
-  border: 1px solid #44e2cd55;
+  border: 1px solid var(--control-border);
   color: #f4ecff;
   font-size: 12px;
   font-weight: 600;
@@ -954,7 +953,7 @@
   height: auto;
   padding: 2px 6px;
   border-radius: 8px;
-  border: 1px solid #f5a62377;
+  border: 1px solid var(--control-border);
   background: #271a40;
   color: #ffe5b0;
   font-size: 13px;
