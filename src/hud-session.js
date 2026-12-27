@@ -5,11 +5,13 @@ import {
   stripInviteParams,
 } from '../shared/invite.js';
 import {
+  alebrijes,
   benches,
   canStand,
   events,
   floorAt,
   moveFloor,
+  npcs,
   RUN_SPEED,
   regionAt,
   resolveSlidingStep,
@@ -102,6 +104,7 @@ import {
   hasLocaleData,
   hasLocaleMessages,
   loadLocaleData,
+  localizeAlebrije,
   localizeBench,
   localizeCableCar,
   localizeEvent,
@@ -1354,7 +1357,17 @@ export function createHudSession(bridge) {
   });
   const discoveredSpots = new Set();
   const triggeredEvents = new Set();
+  const metNpcs = new Set();
+  const spottedAlebrijes = new Set();
   const eventCooldowns = new Map();
+  let lastAlebrijeSpotCheckAt = -Infinity;
+
+  function persistJournalProgress() {
+    saveProgress(discoveredSpots, triggeredEvents, undefined, {
+      metNpcs,
+      spottedAlebrijes,
+    });
+  }
   const characterWalkKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
   const navigationKeys = new Set([
     'ArrowUp',
@@ -3850,7 +3863,7 @@ export function createHudSession(bridge) {
         const lastAt = eventCooldowns.get(ev.id) ?? -Infinity;
         if (firstTime) {
           triggeredEvents.add(ev.id);
-          saveProgress(discoveredSpots, triggeredEvents);
+          persistJournalProgress();
           districtMap?.syncProgress();
           eventCooldowns.set(ev.id, nowMs);
           world.celebrate(ev.effect, x, north, floor);
@@ -3893,7 +3906,7 @@ export function createHudSession(bridge) {
     }
     if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
       discoveredSpots.add(nearestSpot.id);
-      saveProgress(discoveredSpots, triggeredEvents);
+      persistJournalProgress();
       districtMap?.syncProgress();
       world.celebrate(nearestSpot.event, x, north, floor);
       if (
@@ -3904,6 +3917,46 @@ export function createHudSession(bridge) {
         playNotes();
       const locSpot = localizeSpot(nearestSpot);
       showToast(`${locSpot.name} (${discoveredSpots.size}/${spots.length})`, locSpot.subtitle);
+    }
+
+    // 3b. Throttled sky sighting check for soaring alebrijes
+    if (
+      nowMs - lastAlebrijeSpotCheckAt >= 450 &&
+      spottedAlebrijes.size < alebrijes.length &&
+      typeof world.alebrijes?.querySighting === 'function'
+    ) {
+      lastAlebrijeSpotCheckAt = nowMs;
+      const sighting = world.alebrijes.querySighting({
+        x,
+        north,
+        floor,
+        yaw: world.yaw,
+        pitch: world.pitch,
+        spottedIds: spottedAlebrijes,
+      });
+      if (sighting && !spottedAlebrijes.has(sighting.id)) {
+        spottedAlebrijes.add(sighting.id);
+        persistJournalProgress();
+        districtMap?.syncProgress();
+        playNotes([523.25, 659.25, 783.99, 1046.5], 'sine', 0.06, 0.7);
+        const locAl = localizeAlebrije(sighting.def);
+        const total = alebrijes.length;
+        showToast(
+          t('toast.alebrijeSpottedTitle', {
+            name: locAl.name,
+            count: spottedAlebrijes.size,
+            total,
+          }),
+          locAl.lore,
+        );
+        announcer.announcePolite(
+          t('announce.alebrijeSpotted', {
+            name: locAl.name,
+            count: spottedAlebrijes.size,
+            total,
+          }),
+        );
+      }
     }
 
     // Atmospheric mood for Cave & Tunnel
@@ -4230,6 +4283,12 @@ export function createHudSession(bridge) {
         district: act.npc.lineCursor > 0 ? currentArea : '',
         repeat: act.npc.lineCursor > 0,
       });
+      const firstTime = Boolean(act.npc?.id) && !metNpcs.has(act.npc.id);
+      if (firstTime) {
+        metNpcs.add(act.npc.id);
+        persistJournalProgress();
+        districtMap?.syncProgress();
+      }
       const soundKind = speech.sound ?? speech.prop;
       cocoAudio.playNpcTalkChime(soundKind);
       world.celebrate(
@@ -4238,7 +4297,17 @@ export function createHudSession(bridge) {
         act.npc.north,
         act.npc.floor,
       );
-      showToast(`${speech.name} (${speech.role})`, speech.text);
+      showToast(
+        firstTime
+          ? t('toast.npcMetTitle', {
+              name: speech.name,
+              role: speech.role,
+              count: metNpcs.size,
+              total: npcs.length,
+            })
+          : `${speech.name} (${speech.role})`,
+        speech.text,
+      );
       return;
     }
 
@@ -4370,6 +4439,8 @@ export function createHudSession(bridge) {
           isPeerBlocked: (id) => blockedPeers.has(id),
           discoveredSpots,
           triggeredEvents,
+          metNpcs,
+          spottedAlebrijes,
           onOpen: () => {
             clearInput();
             syncDistrictMapTriggers(true);
@@ -10850,9 +10921,19 @@ export function createHudSession(bridge) {
   }
 
   // Initialize post-entry progress, minimap, and HUD controls before joining.
-  const saved = loadProgress(new Set(spots.map((s) => s.id)), new Set(events.map((e) => e.id)));
+  const saved = loadProgress(
+    new Set(spots.map((s) => s.id)),
+    new Set(events.map((e) => e.id)),
+    undefined,
+    {
+      validNpcIds: new Set(npcs.map((n) => n.id)),
+      validAlebrijeIds: new Set(alebrijes.map((a) => a.id)),
+    },
+  );
   for (const id of saved.spots) discoveredSpots.add(id);
   for (const id of saved.events) triggeredEvents.add(id);
+  for (const id of saved.npcs) metNpcs.add(id);
+  for (const id of saved.alebrijes) spottedAlebrijes.add(id);
   drawMap();
   syncVolumeControls();
   syncCameraControls();

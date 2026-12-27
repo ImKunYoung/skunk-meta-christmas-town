@@ -169,7 +169,7 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
               id="map-search"
               type="search"
               class="search-field-input"
-              placeholder="Search landmarks, events, visitors…"
+              placeholder="Search landmarks, events, residents, alebrijes…"
               data-i18n-placeholder="map.searchPlaceholder"
               aria-label="Search map and sidebar"
               data-i18n-aria-label="map.searchAria"
@@ -201,16 +201,32 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
             <div class="progress-row">
               <div class="progress-labels">
                 <span data-i18n="map.journalEvents">Walking Events</span>
-                <span id="journal-event-count" class="progress-value-teal">0 / 71</span>
+                <span id="journal-event-count" class="progress-value-teal">0 / 82</span>
               </div>
               <div class="progress-track"><div id="journal-event-bar" class="progress-fill-teal"></div></div>
+            </div>
+            <div class="progress-row">
+              <div class="progress-labels">
+                <span data-i18n="map.journalResidents">Residents</span>
+                <span id="journal-npc-count" class="progress-value-rose">0 / 69</span>
+              </div>
+              <div class="progress-track"><div id="journal-npc-bar" class="progress-fill-rose"></div></div>
+            </div>
+            <div class="progress-row">
+              <div class="progress-labels">
+                <span data-i18n="map.journalAlebrijes">Alebrijes</span>
+                <span id="journal-alebrije-count" class="progress-value-violet">0 / 8</span>
+              </div>
+              <div class="progress-track"><div id="journal-alebrije-bar" class="progress-fill-violet"></div></div>
             </div>
           </div>
 
           <div class="journal-controls">
             <div class="journal-subtabs" role="group" aria-label="Journal entry type" data-i18n-aria-label="map.journalTypeAria">
-              <button id="journal-view-landmarks" type="button" class="journal-subtab is-active" aria-pressed="true">Landmarks (27)</button>
-              <button id="journal-view-events" type="button" class="journal-subtab" aria-pressed="false">Events (71)</button>
+              <button id="journal-view-landmarks" type="button" class="journal-subtab is-active" aria-pressed="true">Landmarks (37)</button>
+              <button id="journal-view-events" type="button" class="journal-subtab" aria-pressed="false">Events (82)</button>
+              <button id="journal-view-npcs" type="button" class="journal-subtab" aria-pressed="false">Residents (69)</button>
+              <button id="journal-view-alebrijes" type="button" class="journal-subtab" aria-pressed="false">Alebrijes (8)</button>
             </div>
             <div class="journal-filter-row reflow-row">
               <select id="journal-district-filter" class="journal-select" aria-label="Filter by district" data-i18n-aria-label="map.journalDistrictFilterAria"></select>

@@ -58,45 +58,54 @@ export function groupByDistrict(items, getDistrict = (item) => item.district) {
     .map(([district, entries]) => ({ district, entries }));
 }
 
-export function loadProgress(validSpotIds, validEventIds, storage = globalThis.localStorage) {
-  const spots = new Set();
-  const events = new Set();
-  if (!storage) return { spots, events };
-  try {
-    const raw = storage.getItem(STORAGE_KEY);
-    if (!raw) return { spots, events };
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed?.spots)) {
-      for (const id of parsed.spots) {
-        if (typeof id === 'string' && (!validSpotIds || validSpotIds.has(id))) {
-          spots.add(id);
-        }
-      }
+function readIds(list, valid) {
+  const out = new Set();
+  if (Array.isArray(list)) {
+    for (const id of list) {
+      if (typeof id === 'string' && (!valid || valid.has(id))) out.add(id);
     }
-    if (Array.isArray(parsed?.events)) {
-      for (const id of parsed.events) {
-        if (typeof id === 'string' && (!validEventIds || validEventIds.has(id))) {
-          events.add(id);
-        }
-      }
-    }
-  } catch {
-    // Ignore corrupt or unavailable storage.
   }
-  return { spots, events };
+  return out;
 }
 
-export function saveProgress(discoveredSpots, triggeredEvents, storage = globalThis.localStorage) {
+export function loadProgress(
+  validSpotIds,
+  validEventIds,
+  storage = globalThis.localStorage,
+  { validNpcIds = null, validAlebrijeIds = null } = {},
+) {
+  let parsed = null;
+  if (storage) {
+    try {
+      const raw = storage.getItem(STORAGE_KEY);
+      if (raw) parsed = JSON.parse(raw);
+    } catch {
+      // Ignore corrupt or unavailable storage.
+    }
+  }
+  return {
+    spots: readIds(parsed?.spots, validSpotIds),
+    events: readIds(parsed?.events, validEventIds),
+    npcs: readIds(parsed?.npcs, validNpcIds),
+    alebrijes: readIds(parsed?.alebrijes, validAlebrijeIds),
+  };
+}
+
+export function saveProgress(
+  discoveredSpots,
+  triggeredEvents,
+  storage = globalThis.localStorage,
+  { metNpcs = null, spottedAlebrijes = null } = {},
+) {
   if (!storage) return;
-  if (discoveredSpots.size === 0 && triggeredEvents.size === 0) return;
+  const hasNpcs = Boolean(metNpcs?.size);
+  const hasAlebrijes = Boolean(spottedAlebrijes?.size);
+  if (!discoveredSpots.size && !triggeredEvents.size && !hasNpcs && !hasAlebrijes) return;
+  const payload = { spots: Array.from(discoveredSpots), events: Array.from(triggeredEvents) };
+  if (hasNpcs) payload.npcs = Array.from(metNpcs);
+  if (hasAlebrijes) payload.alebrijes = Array.from(spottedAlebrijes);
   try {
-    storage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        spots: Array.from(discoveredSpots),
-        events: Array.from(triggeredEvents),
-      }),
-    );
+    storage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore quota or private-mode errors.
   }

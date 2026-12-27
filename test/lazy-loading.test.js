@@ -11,6 +11,7 @@ import {
   loadAllLocaleData,
   loadLocaleData,
   loadLocaleMessages,
+  localizeAlebrije,
   localizeNpc,
   localizeRegion,
   localizeSpot,
@@ -29,7 +30,9 @@ import * as realLocaleDataEn from '../src/locale-data-en.js';
 import * as realLocaleDataKo from '../src/locale-data-ko.js';
 import * as realLocaleDataShared from '../src/locale-data-shared.js';
 import {
+  matchesAlebrijeSearch,
   matchesEventSearch,
+  matchesNpcSearch,
   matchesSpotSearch,
   matchesStationSearch,
   matchesVisitorSearch,
@@ -462,6 +465,20 @@ test('bilingual search matches both EN and KO after loadAllLocaleData and openDi
     matchesVisitorSearch({ name: 'Elena', district: 'Plaza of Memories' }, koRegion.location),
     true,
   );
+
+  const npc = district.npcs[0];
+  const enNpc = localizeNpc(npc, 'en');
+  const koNpc = localizeNpc(npc, 'ko');
+  assert.equal(matchesNpcSearch(npc, npc.name), true);
+  assert.equal(matchesNpcSearch(npc, enNpc.role), true);
+  assert.equal(matchesNpcSearch(npc, koNpc.role), true);
+
+  const al = district.alebrijes[0];
+  const enAl = localizeAlebrije(al, 'en');
+  const koAl = localizeAlebrije(al, 'ko');
+  assert.equal(matchesAlebrijeSearch(al, enAl.name), true);
+  assert.equal(matchesAlebrijeSearch(al, koAl.name), true);
+  assert.equal(matchesAlebrijeSearch(al, localizeRegion(al.district, 'ko').location), true);
 
   // Verify openDistrict() does not block entryButton on unconditional loadLocaleData(),
   // only awaits districtPromise (and loadLocaleMessages('ko') when Korean), and loads all overlays on map open/search.

@@ -58,16 +58,9 @@ export function registerLocaleData(data, part = null) {
 }
 
 export function hasLocaleData(locale) {
-  if (locale === 'en' || locale === 'ko') {
-    return loadedLocaleDataParts.has('shared') && loadedLocaleDataParts.has(locale);
-  }
-  if (locale === 'all') {
-    return (
-      loadedLocaleDataParts.has('shared') &&
-      loadedLocaleDataParts.has('en') &&
-      loadedLocaleDataParts.has('ko')
-    );
-  }
+  const has = (p) => loadedLocaleDataParts.has(p);
+  if (locale === 'en' || locale === 'ko') return has('shared') && has(locale);
+  if (locale === 'all') return has('shared') && has('en') && has('ko');
   return localeData !== null;
 }
 
@@ -146,14 +139,10 @@ export function loadLocaleData(localeOrLoader = currentLocale, loader = null) {
 }
 
 export function loadAllLocaleData() {
-  if (hasLocaleData('all')) {
-    return Promise.resolve(localeData);
-  }
-  return Promise.all([
-    loadLocaleDataPart('shared', DEFAULT_LOCALE_DATA_LOADERS.shared),
-    loadLocaleDataPart('en', DEFAULT_LOCALE_DATA_LOADERS.en),
-    loadLocaleDataPart('ko', DEFAULT_LOCALE_DATA_LOADERS.ko),
-  ]).then(() => localeData);
+  if (hasLocaleData('all')) return Promise.resolve(localeData);
+  return Promise.all(
+    ['shared', 'en', 'ko'].map((p) => loadLocaleDataPart(p, DEFAULT_LOCALE_DATA_LOADERS[p])),
+  ).then(() => localeData);
 }
 
 export function registerDistrictKoUrl(url) {
@@ -600,13 +589,6 @@ export function setLocale(next) {
     } else if (!hasLocaleMessages('ko', 'startup') && !localeMessagesPromises.has('ko:all')) {
       void loadLocaleMessages('ko', 'startup').catch(() => {});
     }
-    if (!hasLocaleData('ko')) {
-      void loadLocaleData('ko')
-        .then(() => {
-          if (currentLocale === 'ko') notifyListeners();
-        })
-        .catch(() => {});
-    }
     if (!districtKoData) {
       void loadDistrictKo()
         .then((data) => {
@@ -616,17 +598,15 @@ export function setLocale(next) {
         })
         .catch(() => {});
     }
-  } else if (next === 'en') {
-    if (isHudScopeActive() && !hasLocaleMessages('en', 'hud')) {
-      void loadLocaleMessages('en', 'hud').catch(() => {});
-    }
-    if (!hasLocaleData('en')) {
-      void loadLocaleData('en')
-        .then(() => {
-          if (currentLocale === 'en') notifyListeners();
-        })
-        .catch(() => {});
-    }
+  } else if (isHudScopeActive() && !hasLocaleMessages('en', 'hud')) {
+    void loadLocaleMessages('en', 'hud').catch(() => {});
+  }
+  if (!hasLocaleData(next)) {
+    void loadLocaleData(next)
+      .then(() => {
+        if (currentLocale === next) notifyListeners();
+      })
+      .catch(() => {});
   }
   return currentLocale;
 }
@@ -673,33 +653,30 @@ export function localizeRegion(area, locale = currentLocale) {
   const patterns = localeData?.REGION_PATTERN_LABELS;
   if (patterns) {
     const pick = (m) => m[locale] ?? m.en;
+    const same = (label) => ({ location: label, caption: label });
     const hillsMatch = HILLS_TERRACE_RE.exec(area);
     if (hillsMatch) {
-      const label = `${pick(patterns.directions[hillsMatch[1]])} ${pick(patterns.hills)} · ${pick(patterns.terrace)} ${hillsMatch[2]}`;
-      return { location: label, caption: label };
+      return same(
+        `${pick(patterns.directions[hillsMatch[1]])} ${pick(patterns.hills)} · ${pick(patterns.terrace)} ${hillsMatch[2]}`,
+      );
     }
     const terraceCasaMatch = TERRACE_CASA_RE.exec(area);
     if (terraceCasaMatch) {
-      const label = `${pick(patterns.directions[terraceCasaMatch[1]])} ${pick(patterns.terrace)} ${terraceCasaMatch[2]} ${pick(patterns.casa)}`;
-      return { location: label, caption: label };
+      return same(
+        `${pick(patterns.directions[terraceCasaMatch[1]])} ${pick(patterns.terrace)} ${terraceCasaMatch[2]} ${pick(patterns.casa)}`,
+      );
     }
     const casaMatch = DERIVED_CASA_RE.exec(area);
-    if (casaMatch) {
-      const baseEntry = localeData.REGION_LABELS?.[casaMatch[1]];
-      if (baseEntry) {
-        const label = `${pick(baseEntry)[0]} ${pick(patterns.casa)}`;
-        return { location: label, caption: label };
-      }
+    const baseEntry = casaMatch && localeData.REGION_LABELS?.[casaMatch[1]];
+    if (baseEntry) {
+      return same(`${pick(baseEntry)[0]} ${pick(patterns.casa)}`);
     }
   }
   if (area === 'Marigold Bridge') {
     return { location: 'Marigold Bridge', caption: 'Puente de Flores' };
   }
-  if (locale === 'en') {
-    const clean = stripKoreanSuffix(area);
-    return { location: clean, caption: clean };
-  }
-  return { location: area, caption: area };
+  const resolved = locale === 'en' ? stripKoreanSuffix(area) : area;
+  return { location: resolved, caption: resolved };
 }
 
 export function localizeNpc(def, locale = currentLocale) {
