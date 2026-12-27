@@ -155,6 +155,7 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
           <output id="music-volume-value" for="music-volume">100%</output>
         </div>
         <input id="music-volume" type="range" min="0" max="100" step="1" value="100" />
+        <p id="music-ducking-status" class="audio-field-note" hidden></p>
       </div>
       <label class="settings-checkbox" for="music-ducking">
         <input id="music-ducking" name="music-ducking" type="checkbox" checked />

@@ -2008,6 +2008,7 @@ export function createHudSession(bridge) {
   let musicVolumeInput = null;
   let musicVolumeValue = null;
   let musicDuckingInput = null;
+  let musicDuckingStatus = null;
   let sfxVolumeInput = null;
   let sfxVolumeValue = null;
   let voiceVolumeInput = null;
@@ -2038,15 +2039,38 @@ export function createHudSession(bridge) {
 
   const MUSIC_DUCKING_STORAGE_KEY = 'coco.musicDucking';
   let musicDuckingEnabled = readStorage(MUSIC_DUCKING_STORAGE_KEY) !== 'false';
+  let musicDuckingActive = false;
   let localVoiceSpeaking = false;
   let hasAudibleRemoteSpeakers = false;
 
+  function isIncomingVoiceAudible() {
+    const activeVoice = getVoice();
+    const muted = activeVoice ? activeVoice.muted : getVoiceMuted();
+    return !muted && getVoiceVolume() > 0;
+  }
+
+  function renderMusicDuckingStatus() {
+    if (!musicDuckingStatus) return;
+    musicDuckingStatus.hidden = !musicDuckingActive;
+    musicDuckingStatus.textContent = musicDuckingActive ? t('hud.musicDuckingActive') : '';
+    if (musicDuckingActive) {
+      musicDuckingStatus.dataset.tone = 'active';
+    } else {
+      delete musicDuckingStatus.dataset.tone;
+    }
+  }
+
   function syncMusicDucking() {
+    const incomingVoiceAudible = isIncomingVoiceAudible();
     const shouldDuck =
       musicDuckingEnabled &&
       !quietMode &&
-      (localVoiceSpeaking || hasAudibleRemoteSpeakers || Boolean(privateZoneHud.getActiveZone()));
-    cocoAudio.setVoiceDucking?.(shouldDuck);
+      (localVoiceSpeaking ||
+        (incomingVoiceAudible &&
+          (hasAudibleRemoteSpeakers || Boolean(privateZoneHud.getActiveZone()))));
+    musicDuckingActive = Boolean(shouldDuck);
+    cocoAudio.setVoiceDucking?.(musicDuckingActive);
+    renderMusicDuckingStatus();
   }
 
   const meetingPresenters = new Map();
@@ -2530,6 +2554,7 @@ export function createHudSession(bridge) {
     getVoice: () => getVoice(),
     blockedPeers,
     isQuietMode: () => quietMode,
+    isVoiceMuted: () => !isIncomingVoiceAudible(),
     isNarrowViewport: () => Boolean(narrowActiveSpeakerQuery?.matches),
     onLocateVisitor: (id) => locateVisitor(id),
     onOpenRoster: (opener) => {
@@ -3784,6 +3809,7 @@ export function createHudSession(bridge) {
     if (musicVolumeInput) musicVolumeInput.value = String(musicPct);
     if (musicVolumeValue) musicVolumeValue.textContent = `${musicPct}%`;
     if (musicDuckingInput) musicDuckingInput.checked = musicDuckingEnabled;
+    renderMusicDuckingStatus();
     const sfxPct = Math.round(cocoAudio.sfxVolume * 100);
     if (sfxVolumeInput) sfxVolumeInput.value = String(sfxPct);
     if (sfxVolumeValue) sfxVolumeValue.textContent = `${sfxPct}%`;
@@ -5900,6 +5926,7 @@ export function createHudSession(bridge) {
           musicVolumeInput = get('music-volume');
           musicVolumeValue = get('music-volume-value');
           musicDuckingInput = get('music-ducking');
+          musicDuckingStatus = get('music-ducking-status');
           sfxVolumeInput = get('sfx-volume');
           sfxVolumeValue = get('sfx-volume-value');
           voiceVolumeInput = get('voice-volume');
@@ -10029,6 +10056,8 @@ export function createHudSession(bridge) {
       setVoiceMuted(!getVoiceMuted());
     }
     updateVoiceButton();
+    activeSpeakerHud.sync();
+    syncMusicDucking();
     releaseHudFocus(event);
   });
   updateQuietModeUI();
@@ -10096,6 +10125,8 @@ export function createHudSession(bridge) {
       const pct = Math.round(nextVolume * 100);
       if (voiceVolumeValue) voiceVolumeValue.textContent = `${pct}%`;
       writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(nextVolume));
+      activeSpeakerHud.sync();
+      syncMusicDucking();
     });
     lookSensitivityInput?.addEventListener('input', () => {
       const nextSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);
@@ -11676,6 +11707,7 @@ export function createHudSession(bridge) {
     lookHint.textContent = t(lookHintKey);
     updateAudioButton();
     updateVoiceButton();
+    renderMusicDuckingStatus();
     updateQuietModeUI();
     updateDesktopAlertsUI();
     backgroundAlerts.syncDocumentTitle();

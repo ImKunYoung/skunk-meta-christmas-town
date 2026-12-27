@@ -45,6 +45,7 @@ export function createActiveSpeakerHudController({
   getVoice = () => null,
   blockedPeers = null,
   isQuietMode = () => false,
+  isVoiceMuted = () => Boolean(getVoice?.()?.muted),
   isNarrowViewport = () => false,
   onLocateVisitor = () => {},
   onOpenRoster = () => {},
@@ -241,7 +242,7 @@ export function createActiveSpeakerHudController({
 
   function sync({ rangeByPeer = null } = {}) {
     const self = getSelf?.() ?? null;
-    if (!self || !others || isQuietMode()) {
+    if (!self || !others || isQuietMode() || isVoiceMuted()) {
       tracked.clear();
       cancelExpiryTimer();
       clearRender();
@@ -361,7 +362,7 @@ export function createActiveSpeakerHudController({
   }
 
   function needsRangeSync() {
-    if (isQuietMode()) return false;
+    if (isQuietMode() || isVoiceMuted()) return false;
     if (tracked.size > 0) return true;
     if (!others) return false;
     for (const peer of others.values()) {

@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import {
   createActiveSpeakerHudController,
   DESKTOP_MAX_SPEAKER_CHIPS,
   NARROW_MAX_SPEAKER_CHIPS,
   SPEAKER_HOLD_MS,
 } from '../src/active-speaker-hud.js';
+import { SETTINGS_POPOVER_HTML } from '../src/hud-settings-popover.js';
 import { HUD_SHELL_HTML } from '../src/hud-shell.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 
@@ -990,4 +992,248 @@ test('onActiveSpeakersChange emits boolean transitions across SPEAKER_HOLD_MS, Q
   assert.deepEqual(transitions, [true, false, true, false, true, false]);
 
   controller.destroy();
+});
+
+test('global incoming voice mute clears active speakers, emits onActiveSpeakersChange(false), and restores on unmute', () => {
+  setLocale('en');
+  const doc = createFakeDoc();
+  const pill = doc.createElement('div');
+  pill.hidden = true;
+  const clock = createFakeClock(3000);
+  const self = { id: 'self', x: 0, north: 74, floor: 0.9 };
+  const mateo = makePeer('p1', 'Mateo', { speaking: true });
+  const others = new Map([[mateo.id, mateo]]);
+  let globalVoiceMuted = false;
+  const transitions = [];
+
+  const controller = createActiveSpeakerHudController({
+    pill,
+    getSelf: () => self,
+    others,
+    isVoiceMuted: () => globalVoiceMuted,
+    onActiveSpeakersChange: (active) => transitions.push(active),
+    t,
+    getLocale: () => 'en',
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    doc,
+  });
+
+  // Unmuted -> speaker is tracked and emits true.
+  assert.equal(controller.sync().length, 1);
+  assert.equal(pill.hidden, false);
+  assert.equal(controller.needsRangeSync(), true);
+  assert.deepEqual(transitions, [true]);
+
+  // Global voice mute -> clears tracked speakers, hides pill, emits false.
+  globalVoiceMuted = true;
+  assert.deepEqual(controller.sync(), []);
+  assert.equal(pill.hidden, true);
+  assert.equal(pill.children.length, 0);
+  assert.equal(controller.needsRangeSync(), false);
+  assert.deepEqual(transitions, [true, false]);
+
+  // Unmute while peer still speaking -> restores speaker and emits true.
+  globalVoiceMuted = false;
+  const restored = controller.sync();
+  assert.deepEqual(
+    restored.map((p) => p.id),
+    ['p1'],
+  );
+  assert.equal(pill.hidden, false);
+  assert.equal(controller.needsRangeSync(), true);
+  assert.deepEqual(transitions, [true, false, true]);
+  controller.destroy();
+
+  // Default isVoiceMuted falls back to getVoice()?.muted when omitted.
+  const voiceState = { muted: false, isPeerMuted: () => false };
+  const defaultTransitions = [];
+  const defaultController = createActiveSpeakerHudController({
+    pill,
+    getSelf: () => self,
+    others,
+    getVoice: () => voiceState,
+    onActiveSpeakersChange: (active) => defaultTransitions.push(active),
+    t,
+    getLocale: () => 'en',
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    doc,
+  });
+
+  assert.equal(defaultController.sync().length, 1);
+  assert.deepEqual(defaultTransitions, [true]);
+  voiceState.muted = true;
+  assert.deepEqual(defaultController.sync(), []);
+  assert.equal(pill.hidden, true);
+  assert.deepEqual(defaultTransitions, [true, false]);
+  voiceState.muted = false;
+  assert.equal(defaultController.sync().length, 1);
+  assert.deepEqual(defaultTransitions, [true, false, true]);
+  defaultController.destroy();
+});
+
+test('hud-session gates music ducking on incoming voice audibility, keeps local speech ducking, and toggles #music-ducking-status', () => {
+  assert.ok(MESSAGES.en['hud.musicDuckingActive'], 'Missing EN key hud.musicDuckingActive');
+  assert.ok(MESSAGES.ko['hud.musicDuckingActive'], 'Missing KO key hud.musicDuckingActive');
+  assert.match(
+    SETTINGS_POPOVER_HTML,
+    /<input id="music-volume"[^>]*>\s*<p id="music-ducking-status" class="audio-field-note" hidden><\/p>/,
+    'Expected hidden #music-ducking-status note under #music-volume in SETTINGS_POPOVER_HTML',
+  );
+
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  // Verify wiring in createActiveSpeakerHudController, voiceButton, and voiceVolumeInput.
+  assert.match(
+    hudSrc,
+    /createActiveSpeakerHudController\(\{[\s\S]*?isVoiceMuted:\s*\(\)\s*=>\s*!isIncomingVoiceAudible\(\)/,
+    'Expected createActiveSpeakerHudController to receive isVoiceMuted',
+  );
+  const voiceBtnMatch = hudSrc.match(/voiceButton\.addEventListener\('click',[\s\S]*?\n\s*\}\);/);
+  assert.ok(voiceBtnMatch, 'Expected voiceButton click handler in src/hud-session.js');
+  assert.match(voiceBtnMatch[0], /activeSpeakerHud\.sync\(\);/);
+  assert.match(voiceBtnMatch[0], /syncMusicDucking\(\);/);
+
+  const voiceVolMatch = hudSrc.match(
+    /voiceVolumeInput\?\.addEventListener\('input',[\s\S]*?\n\s*\}\);/,
+  );
+  assert.ok(voiceVolMatch, 'Expected voiceVolumeInput input handler in src/hud-session.js');
+  assert.match(voiceVolMatch[0], /activeSpeakerHud\.sync\(\);/);
+  assert.match(voiceVolMatch[0], /syncMusicDucking\(\);/);
+
+  // Extract and execute the real ducking helpers from src/hud-session.js.
+  const duckingBlockMatch = hudSrc.match(
+    /function isIncomingVoiceAudible\(\) \{[\s\S]*?function syncMusicDucking\(\) \{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(duckingBlockMatch, 'Expected ducking helpers in src/hud-session.js');
+  const syncVolMatch = hudSrc.match(/function syncVolumeControls\(\) \{[\s\S]*?\n {2}\}/);
+  assert.ok(syncVolMatch, 'Expected syncVolumeControls in src/hud-session.js');
+
+  const duckingCalls = [];
+  const state = {
+    voice: null,
+    voiceMuted: false,
+    voiceVolume: 1,
+    musicDuckingEnabled: true,
+    musicDuckingActive: false,
+    quietMode: false,
+    localVoiceSpeaking: false,
+    hasAudibleRemoteSpeakers: false,
+    activeZone: null,
+    musicDuckingStatus: null,
+  };
+
+  const sandbox = {
+    getVoice: () => state.voice,
+    getVoiceMuted: () => state.voiceMuted,
+    getVoiceVolume: () => state.voiceVolume,
+    getSavedMicMode: () => 'toggle',
+    privateZoneHud: { getActiveZone: () => state.activeZone },
+    cocoAudio: {
+      musicVolume: 0.8,
+      sfxVolume: 1,
+      setVoiceDucking: (active) => {
+        duckingCalls.push(active);
+      },
+    },
+    t,
+    musicVolumeInput: null,
+    musicVolumeValue: null,
+    musicDuckingInput: null,
+    sfxVolumeInput: null,
+    sfxVolumeValue: null,
+    voiceVolumeInput: null,
+    voiceVolumeValue: null,
+    micModeSelect: null,
+  };
+  for (const prop of [
+    'musicDuckingEnabled',
+    'musicDuckingActive',
+    'quietMode',
+    'localVoiceSpeaking',
+    'hasAudibleRemoteSpeakers',
+    'musicDuckingStatus',
+  ]) {
+    Object.defineProperty(sandbox, prop, {
+      get: () => state[prop],
+      set: (value) => {
+        state[prop] = value;
+      },
+      enumerable: true,
+    });
+  }
+
+  vm.createContext(sandbox);
+  vm.runInContext(`${duckingBlockMatch[0]}\n${syncVolMatch[0]}`, sandbox);
+
+  setLocale('en');
+  try {
+    // 1. Before voice initializes (getVoice() === null), fallback to getVoiceMuted() blocks remote/zone ducking.
+    state.voice = null;
+    state.voiceMuted = true;
+    state.hasAudibleRemoteSpeakers = true;
+    state.activeZone = { id: 'meeting-room' };
+    sandbox.syncMusicDucking();
+    assert.equal(state.musicDuckingActive, false);
+    assert.equal(duckingCalls.at(-1), false);
+
+    // 2. Voice initialized and muted -> still no ducking for remote speakers or private zone.
+    state.voice = { muted: true };
+    state.voiceMuted = false;
+    sandbox.syncMusicDucking();
+    assert.equal(state.musicDuckingActive, false);
+    assert.equal(duckingCalls.at(-1), false);
+
+    // 3. Incoming voice unmuted but volume at 0% -> still no ducking for remote speakers or private zone.
+    state.voice = { muted: false };
+    state.voiceVolume = 0;
+    sandbox.syncMusicDucking();
+    assert.equal(state.musicDuckingActive, false);
+    assert.equal(duckingCalls.at(-1), false);
+
+    // 4. Local microphone speech still ducks music even when incoming voice is muted or 0% (and safely handles unmounted popover).
+    state.voice = { muted: true };
+    state.localVoiceSpeaking = true;
+    sandbox.syncMusicDucking();
+    assert.equal(state.musicDuckingActive, true);
+    assert.equal(duckingCalls.at(-1), true);
+
+    // 5. Mounting settings popover later syncs #music-ducking-status via syncVolumeControls().
+    const statusEl = createFakeElement('p');
+    statusEl.hidden = true;
+    state.musicDuckingStatus = statusEl;
+    sandbox.syncVolumeControls();
+    assert.equal(statusEl.hidden, false);
+    assert.equal(statusEl.textContent, MESSAGES.en['hud.musicDuckingActive']);
+    assert.equal(statusEl.dataset.tone, 'active');
+
+    // 6. Locale switch updates #music-ducking-status text.
+    setLocale('ko');
+    sandbox.renderMusicDuckingStatus();
+    assert.equal(statusEl.hidden, false);
+    assert.equal(statusEl.textContent, MESSAGES.ko['hud.musicDuckingActive']);
+    setLocale('en');
+
+    // 7. Local speech stops while muted -> ducking turns off and hides #music-ducking-status.
+    state.localVoiceSpeaking = false;
+    sandbox.syncMusicDucking();
+    assert.equal(state.musicDuckingActive, false);
+    assert.equal(statusEl.hidden, true);
+    assert.equal(statusEl.textContent, '');
+    assert.equal(statusEl.dataset.tone, undefined);
+
+    // 8. Unmuting with non-zero volume re-enables ducking and shows #music-ducking-status.
+    state.voice = { muted: false };
+    state.voiceVolume = 0.75;
+    sandbox.syncMusicDucking();
+    assert.equal(state.musicDuckingActive, true);
+    assert.equal(statusEl.hidden, false);
+    assert.equal(statusEl.textContent, MESSAGES.en['hud.musicDuckingActive']);
+    assert.equal(statusEl.dataset.tone, 'active');
+  } finally {
+    setLocale('en');
+  }
 });
