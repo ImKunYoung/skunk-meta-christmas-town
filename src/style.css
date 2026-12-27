@@ -628,6 +628,8 @@ html[lang="ko"] .room-overflow-notice {
 }
 .room-switcher-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 8px;
   margin-top: 8px;
   max-height: clamp(110px, 22dvh, 172px);
@@ -744,6 +746,8 @@ html[lang="ko"] .room-overflow-notice {
 }
 .room-custom-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 5px;
 }
 .room-custom-group label {
@@ -751,11 +755,15 @@ html[lang="ko"] .room-overflow-notice {
 }
 .room-custom-row {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 6px;
 }
 .room-custom-row input {
-  flex: 1 1 auto;
+  flex: 1 1 10rem;
   min-width: 0;
+  max-width: 100%;
   padding: 6px 10px;
   border-radius: 5px;
   border: 1px solid var(--input-border);
@@ -765,6 +773,7 @@ html[lang="ko"] .room-overflow-notice {
 }
 .room-custom-apply {
   flex: none;
+  max-width: 100%;
   padding: 6px 12px;
   border-radius: 5px;
   border: 1px solid #ffcf8f;
