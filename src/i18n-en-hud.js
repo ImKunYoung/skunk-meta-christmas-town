@@ -240,6 +240,7 @@ export const MESSAGES_EN_HUD = {
   'chat.emojiTacoAria': 'Taco',
   'chat.emojiCoffeeAria': 'Coffee',
   'chat.reactBarAria': 'Quick reactions',
+  'chat.reactTriggerAria': 'Add reaction',
   'chat.reactAddAria': 'React with {emoji}',
   'chat.reactRemoveAria': 'Remove {emoji} reaction',
   'chat.reactPillAria': '{emoji}, {count} reactions',

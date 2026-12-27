@@ -314,6 +314,47 @@ export function syncChatLineReactions(line, reactions, ctx = {}) {
   }
 }
 
+function createReactTriggerIcon(doc) {
+  if (typeof doc?.createElementNS !== 'function') {
+    return doc.createTextNode('+');
+  }
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svg = doc.createElementNS(svgNs, 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.7');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const face = doc.createElementNS(svgNs, 'path');
+  face.setAttribute('d', 'M17.2 10.8a7.4 7.4 0 1 1-8-8');
+  const smile = doc.createElementNS(svgNs, 'path');
+  smile.setAttribute('d', 'M7.2 11.8a3.2 3.2 0 0 0 5.4 0');
+  const leftEye = doc.createElementNS(svgNs, 'circle');
+  leftEye.setAttribute('cx', '7.6');
+  leftEye.setAttribute('cy', '8.6');
+  leftEye.setAttribute('r', '0.75');
+  leftEye.setAttribute('fill', 'currentColor');
+  leftEye.setAttribute('stroke', 'none');
+  const rightEye = doc.createElementNS(svgNs, 'circle');
+  rightEye.setAttribute('cx', '12.2');
+  rightEye.setAttribute('cy', '8.6');
+  rightEye.setAttribute('r', '0.75');
+  rightEye.setAttribute('fill', 'currentColor');
+  rightEye.setAttribute('stroke', 'none');
+  const plusV = doc.createElementNS(svgNs, 'path');
+  plusV.setAttribute('d', 'M15.2 2.4v4.4');
+  const plusH = doc.createElementNS(svgNs, 'path');
+  plusH.setAttribute('d', 'M13 4.6h4.4');
+
+  svg.append(face, smile, leftEye, rightEye, plusV, plusH);
+  return svg;
+}
+
 export function populateChatLine(line, payload, ctx) {
   const {
     messageId,
@@ -411,8 +452,10 @@ export function populateChatLine(line, payload, ctx) {
   }
 
   const isIncomingDm = Boolean(dm && (!selfId || id !== selfId));
-  const contentContainer = isIncomingDm ? doc.createElement('div') : line;
-  if (isIncomingDm) contentContainer.className = 'chat-line-body';
+  const hasMessageId = typeof messageId === 'string' && Boolean(messageId);
+  const useInlineRow = isIncomingDm || hasMessageId;
+  const contentContainer = useInlineRow ? doc.createElement('div') : line;
+  if (useInlineRow) contentContainer.className = 'chat-line-body';
   contentContainer.append(timeEl);
 
   if (dm) {
@@ -485,19 +528,36 @@ export function populateChatLine(line, payload, ctx) {
     contentContainer.append(doc.createTextNode(' '), editedBadge);
   }
 
-  if (isIncomingDm) {
-    const replyBtn = doc.createElement('button');
-    replyBtn.type = 'button';
-    replyBtn.className = 'chat-reply-btn target-min';
-    replyBtn.dataset.dmSenderId = id ?? '';
-    replyBtn.dataset.dmSenderName = name ?? '';
-    replyBtn.textContent = t('chat.reply');
-    replyBtn.setAttribute('aria-label', t('chat.replyAria', { name: name ?? '' }));
-    replyBtn.addEventListener('click', handleIncomingDmReply);
-    line.append(contentContainer, replyBtn);
+  let reactTrigger = null;
+  if (useInlineRow) {
+    const actionsContainer = doc.createElement('div');
+    actionsContainer.className = 'chat-line-actions';
+    if (isIncomingDm) {
+      const replyBtn = doc.createElement('button');
+      replyBtn.type = 'button';
+      replyBtn.className = 'chat-reply-btn target-min';
+      replyBtn.dataset.dmSenderId = id ?? '';
+      replyBtn.dataset.dmSenderName = name ?? '';
+      replyBtn.textContent = t('chat.reply');
+      replyBtn.setAttribute('aria-label', t('chat.replyAria', { name: name ?? '' }));
+      replyBtn.addEventListener('click', handleIncomingDmReply);
+      actionsContainer.append(replyBtn);
+    }
+    if (hasMessageId) {
+      reactTrigger = doc.createElement('button');
+      reactTrigger.type = 'button';
+      reactTrigger.className = 'chat-react-trigger target-min';
+      reactTrigger.setAttribute('aria-expanded', 'false');
+      const triggerLabel = typeof t === 'function' ? t('chat.reactTriggerAria') : 'Add reaction';
+      reactTrigger.setAttribute('aria-label', triggerLabel);
+      reactTrigger.setAttribute('title', triggerLabel);
+      reactTrigger.append(createReactTriggerIcon(doc));
+      actionsContainer.append(reactTrigger);
+    }
+    line.append(contentContainer, actionsContainer);
   }
 
-  if (typeof messageId === 'string' && messageId) {
+  if (hasMessageId) {
     const isAuthor = Boolean(selfId && id && id === selfId);
     const isRoomChannel = !dm && scope !== 'nearby';
     const withinEditWindow = Number.isFinite(timestamp) && now - timestamp <= editWindowMs;
@@ -525,6 +585,9 @@ export function populateChatLine(line, payload, ctx) {
         event?.stopPropagation?.();
         if (event?.detail > 0) btn.blur?.();
         onReact?.(messageId, emoji);
+        line.classList?.remove?.('is-react-open');
+        reactTrigger?.setAttribute('aria-expanded', 'false');
+        if (event?.detail === 0) reactTrigger?.focus?.();
       });
       reactBar.append(btn);
     }
@@ -544,6 +607,7 @@ export function populateChatLine(line, payload, ctx) {
       editBtn.setAttribute('aria-label', t('chat.editAria'));
       editBtn.addEventListener('click', (event) => {
         event?.stopPropagation?.();
+        line.classList?.remove?.('is-react-open');
         line.dataset.editing = 'true';
         line.classList.add('is-editing');
         const editForm = doc.createElement('form');
@@ -725,6 +789,11 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const authorBtn of chatLog.querySelectorAll('.chat-author-btn')) {
     const peerName = authorBtn.dataset.dmSenderName ?? '';
     authorBtn.setAttribute('aria-label', t('chat.replyAria', { name: peerName }));
+  }
+  for (const reactTrigger of chatLog.querySelectorAll('.chat-react-trigger')) {
+    const triggerLabel = t('chat.reactTriggerAria');
+    reactTrigger.setAttribute('aria-label', triggerLabel);
+    reactTrigger.setAttribute('title', triggerLabel);
   }
   for (const reactBar of chatLog.querySelectorAll('.chat-react-bar')) {
     reactBar.setAttribute('aria-label', t('chat.reactBarAria'));
