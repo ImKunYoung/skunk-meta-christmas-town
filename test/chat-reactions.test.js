@@ -29,6 +29,7 @@ import {
   syncChatLineReactions,
   tokenizeChatText,
 } from '../src/chat-format.js';
+import { restoreFocusBeforeHide } from '../src/focus.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
 
 const hudShellJs = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
@@ -1382,4 +1383,300 @@ test('hud-session sendChatReaction shows offline status and chat_error maps reac
   } finally {
     setLocale(prevLocale);
   }
+});
+
+test('syncChatLineReactions reconciles pills in place, preserves focus, updates onReact handler, and falls back deterministically', () => {
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+
+    // Fake DOM supporting childNodes, insertBefore, contains, focus, and doc.activeElement
+    const doc = createFakeDom();
+    doc.activeElement = null;
+    const rawCreateElement = doc.createElement;
+    const rawCreateTextNode = doc.createTextNode;
+    function enhanceNode(node) {
+      node.listenersList = {};
+      Object.defineProperty(node, 'childNodes', {
+        get() {
+          return this.children;
+        },
+      });
+      Object.defineProperty(node, 'parentElement', {
+        get() {
+          return this.parentNode;
+        },
+      });
+      node.isConnected = true;
+      node.addEventListener = function addEventListener(type, fn) {
+        this.listeners[type] = fn;
+        if (!this.listenersList[type]) this.listenersList[type] = [];
+        this.listenersList[type].push(fn);
+      };
+      node.contains = function contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentNode ?? null;
+        }
+        return false;
+      };
+      node.insertBefore = function insertBefore(child, referenceNode) {
+        if (!child) return child;
+        if (child.parentNode) child.remove();
+        child.parentNode = this;
+        const idx = referenceNode ? this.children.indexOf(referenceNode) : -1;
+        if (idx === -1) this.children.push(child);
+        else this.children.splice(idx, 0, child);
+        return child;
+      };
+      node.removeChild = function removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx !== -1) this.children.splice(idx, 1);
+        child.parentNode = null;
+        return child;
+      };
+      node.focus = function focus() {
+        doc.activeElement = this;
+      };
+      node.querySelector = function querySelector(selector) {
+        return this.querySelectorAll(selector)[0] ?? null;
+      };
+      return node;
+    }
+    doc.createElement = (tag) => enhanceNode(rawCreateElement(tag));
+    doc.createTextNode = (val) => enhanceNode(rawCreateTextNode(val));
+
+    const chatLog = doc.createElement('ol');
+    const line = doc.createElement('li');
+    chatLog.append(line);
+
+    const calls1 = [];
+    const calls2 = [];
+    populateChatLine(
+      line,
+      {
+        messageId: 'msg-focus-1',
+        id: 'peer-1',
+        name: 'Elena',
+        color: '#ff9900',
+        text: 'Focus check',
+        timestamp: 1_700_000_000_000,
+        reactions: {
+          '❤️': { count: 2, selfReacted: true, peerIds: ['self-1', 'peer-1'] },
+          '🔥': { count: 1, selfReacted: false, peerIds: ['peer-1'] },
+          '🎉': { count: 1, selfReacted: false, peerIds: ['peer-1'] },
+        },
+      },
+      {
+        selfId: 'self-1',
+        selfName: 'Alex',
+        others: new Map([['peer-1', { id: 'peer-1', name: 'Elena' }]]),
+        t: realT,
+        formatChatTime: () => '1:00 PM',
+        onReact: (messageId, emoji) => calls1.push({ messageId, emoji }),
+        doc,
+      },
+    );
+
+    const initialPills = line.querySelectorAll('.chat-reaction-pill');
+    assert.equal(initialPills.length, 3);
+    const heartPill = initialPills.find((p) => p.dataset.reactEmoji === '❤️');
+    const firePill = initialPills.find((p) => p.dataset.reactEmoji === '🔥');
+    const partyPill = initialPills.find((p) => p.dataset.reactEmoji === '🎉');
+    assert.ok(heartPill && firePill && partyPill);
+
+    // Focus ❤️ pill, then update its count with a new onReact closure -> same DOM node, focus kept, latest handler called once
+    heartPill.focus();
+    assert.equal(doc.activeElement, heartPill);
+
+    syncChatLineReactions(
+      line,
+      {
+        '❤️': { count: 1, selfReacted: false, peerIds: ['peer-1'] },
+        '🔥': { count: 1, selfReacted: false, peerIds: ['peer-1'] },
+        '🎉': { count: 1, selfReacted: false, peerIds: ['peer-1'] },
+      },
+      {
+        selfId: 'self-1',
+        selfName: 'Alex',
+        others: new Map([['peer-1', { id: 'peer-1', name: 'Elena' }]]),
+        t: realT,
+        onReact: (messageId, emoji) => calls2.push({ messageId, emoji }),
+        doc,
+      },
+    );
+
+    const updatedPills = line.querySelectorAll('.chat-reaction-pill');
+    assert.equal(updatedPills[0], heartPill, 'existing pill node must be reused in place');
+    assert.equal(doc.activeElement, heartPill, 'focus must stay on updated pill');
+    assert.equal(heartPill.dataset.reactCount, '1');
+    assert.equal(heartPill.getAttribute('aria-pressed'), 'false');
+    assert.equal(
+      heartPill.listenersList.click.length,
+      1,
+      'must not attach duplicate click listeners',
+    );
+
+    heartPill.listeners.click({ stopPropagation() {} });
+    assert.equal(calls1.length, 0, 'stale onReact closure must not be invoked');
+    assert.deepEqual(calls2, [{ messageId: 'msg-focus-1', emoji: '❤️' }]);
+
+    // Focus middle pill 🔥, then remove 🔥 -> focus moves to next adjacent pill 🎉
+    firePill.focus();
+    syncChatLineReactions(
+      line,
+      {
+        '❤️': { count: 1, selfReacted: false, peerIds: ['peer-1'] },
+        '🎉': { count: 1, selfReacted: false, peerIds: ['peer-1'] },
+      },
+      {
+        selfId: 'self-1',
+        selfName: 'Alex',
+        others: new Map([['peer-1', { id: 'peer-1', name: 'Elena' }]]),
+        t: realT,
+        onReact: (messageId, emoji) => calls2.push({ messageId, emoji }),
+        doc,
+      },
+    );
+    assert.equal(doc.activeElement, partyPill, 'focus must move to next adjacent pill');
+
+    // Remove last pill 🎉 while focused -> focus falls back to previous pill ❤️
+    syncChatLineReactions(
+      line,
+      {
+        '❤️': { count: 1, selfReacted: false, peerIds: ['peer-1'] },
+      },
+      {
+        selfId: 'self-1',
+        selfName: 'Alex',
+        others: new Map([['peer-1', { id: 'peer-1', name: 'Elena' }]]),
+        t: realT,
+        onReact: (messageId, emoji) => calls2.push({ messageId, emoji }),
+        doc,
+      },
+    );
+    assert.equal(doc.activeElement, heartPill, 'focus must fall back to previous adjacent pill');
+
+    // Remove final remaining pill ❤️ while bar is closed -> focus falls back to .chat-react-trigger
+    const trigger = line.querySelector('.chat-react-trigger');
+    assert.ok(trigger);
+    syncChatLineReactions(line, {}, { t: realT, doc });
+    assert.equal(
+      doc.activeElement,
+      trigger,
+      'focus must fall back to .chat-react-trigger when bar is closed',
+    );
+
+    // Re-add ❤️, open react bar, focus ❤️ pill, then remove ❤️ -> focus falls back to matching .chat-react-btn
+    syncChatLineReactions(
+      line,
+      { '❤️': { count: 1, selfReacted: true, peerIds: ['self-1'] } },
+      { selfId: 'self-1', selfName: 'Alex', t: realT, doc },
+    );
+    const readdedHeart = line.querySelector('.chat-reaction-pill');
+    line.classList.add('is-react-open');
+    readdedHeart.focus();
+    syncChatLineReactions(line, {}, { t: realT, doc });
+    const heartQuickBtn = line
+      .querySelectorAll('.chat-react-btn')
+      .find((btn) => btn.dataset.reactEmoji === '❤️');
+    assert.equal(
+      doc.activeElement,
+      heartQuickBtn,
+      'focus must fall back to matching .chat-react-btn when react bar is open',
+    );
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('closeOpenChatReactBars restores focus before hiding and preserves unrelated focus on Escape', () => {
+  const closeMatch = hudSessionJs.match(/function closeOpenChatReactBars\([\s\S]*?\n {2}\}/);
+  const hasOpenMatch = hudSessionJs.match(/function hasOpenChatReactBar\([\s\S]*?\n {2}\}/);
+  assert.ok(closeMatch, 'expected closeOpenChatReactBars() in src/hud-session.js');
+  assert.ok(hasOpenMatch, 'expected hasOpenChatReactBar() in src/hud-session.js');
+
+  const doc = createFakeDom();
+  doc.activeElement = null;
+  function makeNode(tag) {
+    const node = doc.createElement(tag);
+    node.isConnected = true;
+    Object.defineProperty(node, 'parentElement', {
+      get() {
+        return this.parentNode;
+      },
+    });
+    node.contains = function contains(target) {
+      let cur = target;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode ?? null;
+      }
+      return false;
+    };
+    node.querySelector = function querySelector(selector) {
+      return this.querySelectorAll(selector)[0] ?? null;
+    };
+    node.focus = function focus() {
+      doc.activeElement = this;
+    };
+    return node;
+  }
+
+  const chatLog = makeNode('ol');
+  const line = makeNode('li');
+  line.classList.add('is-react-open');
+  const trigger = makeNode('button');
+  trigger.className = 'chat-react-trigger';
+  trigger.setAttribute('aria-expanded', 'true');
+  const reactBar = makeNode('div');
+  reactBar.className = 'chat-react-bar';
+  const reactBtn = makeNode('button');
+  reactBtn.className = 'chat-react-btn';
+  reactBar.append(reactBtn);
+  line.append(trigger, reactBar);
+  chatLog.append(line);
+
+  const chatInput = makeNode('input');
+
+  const sandbox = {
+    document: doc,
+    chatLog,
+    restoreFocusBeforeHide,
+  };
+  vm.runInNewContext(`${hasOpenMatch[0]}\n${closeMatch[0]}`, sandbox);
+
+  // Case 1: Focus inside .chat-react-bar -> Escape restores focus to .chat-react-trigger before hiding
+  reactBtn.focus();
+  let wasOpenWhenFocused = false;
+  trigger.focus = () => {
+    wasOpenWhenFocused = line.classList.contains('is-react-open');
+    doc.activeElement = trigger;
+  };
+  assert.equal(sandbox.hasOpenChatReactBar(), true);
+  assert.equal(sandbox.closeOpenChatReactBars({ restoreFocus: true }), true);
+  assert.equal(wasOpenWhenFocused, true, 'focus must be restored before removing .is-react-open');
+  assert.equal(doc.activeElement, trigger);
+  assert.equal(line.classList.contains('is-react-open'), false);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+
+  // Case 2: Unrelated focus on chatInput -> closing open react bar preserves chatInput focus
+  line.classList.add('is-react-open');
+  trigger.setAttribute('aria-expanded', 'true');
+  chatInput.focus();
+  assert.equal(sandbox.closeOpenChatReactBars({ restoreFocus: true }), true);
+  assert.equal(doc.activeElement, chatInput, 'unrelated focus must not be stolen');
+  assert.equal(line.classList.contains('is-react-open'), false);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+});
+
+test('hud-shell.css keeps .chat-react-trigger visible and focusable on coarse pointers without hiding it', () => {
+  const coarseBlockMatch = hudShellCss.match(
+    /@media \(pointer: coarse\)\s*\{[\s\S]*?\.chat-react-trigger\s*\{([^}]+)\}/,
+  );
+  assert.ok(coarseBlockMatch, 'expected .chat-react-trigger rule inside @media (pointer: coarse)');
+  assert.match(coarseBlockMatch[1], /opacity:\s*1/);
+  assert.match(coarseBlockMatch[1], /pointer-events:\s*auto/);
+  assert.doesNotMatch(coarseBlockMatch[1], /display:\s*none/);
 });
