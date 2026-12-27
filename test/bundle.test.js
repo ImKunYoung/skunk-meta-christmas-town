@@ -86,6 +86,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'room-switcher',
       'hud-session',
       'hud-shell',
+      'navigation-core',
     ]) {
       const dynamicChunk = assetFiles.find((name) =>
         new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
