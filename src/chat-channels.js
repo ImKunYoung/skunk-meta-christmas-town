@@ -1,4 +1,7 @@
-import { normalizeReactionsMap } from '../shared/chat-reactions.js';
+import {
+  applyReactionDelta as applyReactionDeltaToMap,
+  normalizeReactionsMap,
+} from '../shared/chat-reactions.js';
 import { createTablistController } from './focus.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 
@@ -144,6 +147,34 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
       };
     }
     entry.reactions = normalizeReactionsMap(reactions);
+    return {
+      updated: true,
+      entry,
+      channel: entry.channel,
+      isVisibleInActiveTab: isChannelVisible(entry.channel),
+    };
+  }
+
+  function applyReactionDelta(messageId, delta, { selfId = '', blockedPeers = null } = {}) {
+    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
+    if (!entry) {
+      return {
+        updated: false,
+        entry: null,
+        channel: null,
+        isVisibleInActiveTab: false,
+      };
+    }
+    const next = applyReactionDeltaToMap(entry.reactions, delta, { selfId, blockedPeers });
+    if (!next.changed) {
+      return {
+        updated: false,
+        entry,
+        channel: entry.channel,
+        isVisibleInActiveTab: isChannelVisible(entry.channel),
+      };
+    }
+    entry.reactions = next.reactions;
     return {
       updated: true,
       entry,
@@ -383,6 +414,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     addMessage,
     addHistoryBatch,
     applyReaction,
+    applyReactionDelta,
     getMessageById,
     getMessages,
     matchesMessage,
