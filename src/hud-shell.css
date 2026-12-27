@@ -1291,6 +1291,7 @@ html[lang="ko"] .wayfinding-text {
 }
 .hud-room-popover-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1354,6 +1355,8 @@ html[lang="ko"] .wayfinding-text {
 }
 .hud-room-passcode-prompt {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 6px;
   padding: 8px;
   border-radius: 8px;
@@ -1362,6 +1365,8 @@ html[lang="ko"] .wayfinding-text {
 }
 .hud-room-host-controls {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 8px;
 }
 .hud-room-host-toggles {
@@ -1391,6 +1396,7 @@ html[lang="ko"] .wayfinding-text {
 }
 .hud-room-secondary-btn {
   flex: none;
+  max-width: 100%;
   padding: 6px 10px;
   border-radius: 5px;
   border: 1px solid var(--control-border);
@@ -1406,6 +1412,8 @@ html[lang="ko"] .wayfinding-text {
 }
 .room-custom-privacy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 6px;
   margin-top: 2px;
 }
@@ -1450,6 +1458,7 @@ html[lang="ko"] .wayfinding-text {
 html[lang="ko"] .hud-room-status,
 html[lang="ko"] .hud-room-note {
   word-break: keep-all;
+  overflow-wrap: break-word;
 }
 .presence-card {
   position: relative;
