@@ -14,6 +14,7 @@ export const CHAT_REACTION_EMOJIS = Object.freeze([
 ]);
 
 export const QUICK_REACTION_EMOJIS = Object.freeze(['❤️', '😂', '👏', '🎉', '🔥']);
+export const CHAT_EDIT_WINDOW_MS = 900_000;
 
 const ALLOWED_EMOJI_SET = new Set(CHAT_REACTION_EMOJIS.map((item) => item.emoji));
 const LABEL_KEY_BY_EMOJI = new Map(CHAT_REACTION_EMOJIS.map((item) => [item.emoji, item.labelKey]));

@@ -8579,6 +8579,20 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'chat_react', messageId, emoji }));
   }
 
+  function sendChatEdit(messageId, text) {
+    if (typeof messageId !== 'string' || !messageId || typeof text !== 'string') return;
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'chat_edit', messageId, text: trimmed }));
+  }
+
+  function sendChatDelete(messageId) {
+    if (typeof messageId !== 'string' || !messageId) return;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'chat_delete', messageId }));
+  }
+
   function findRenderedChatLineById(messageId) {
     if (typeof messageId !== 'string' || !messageId) return null;
     if (typeof renderedChatLinesById !== 'undefined') {
@@ -8618,6 +8632,65 @@ export function createHudSession(bridge) {
     return true;
   }
 
+  function applyChatEditPacket(packet) {
+    if (!packet || typeof packet.messageId !== 'string' || !packet.messageId) return false;
+    const result = chatChannels.editMessage(packet.messageId, {
+      text: packet.text,
+      editedAt: packet.editedAt,
+    });
+    if (!result.updated) return false;
+    if (chatBody.hidden) {
+      if (result.isVisibleInActiveTab) chatLogDirty = true;
+      return true;
+    }
+    if (!result.isVisibleInActiveTab) return true;
+    const activeQuery = typeof chatQuery === 'string' ? chatQuery.trim() : '';
+    if (activeQuery) {
+      renderChatLogForActiveTab();
+      return true;
+    }
+    const line = findRenderedChatLineById(packet.messageId);
+    if (line) {
+      populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+    }
+    return true;
+  }
+
+  function applyChatDeletePacket(packet) {
+    if (!packet || typeof packet.messageId !== 'string' || !packet.messageId) return false;
+    const result = chatChannels.deleteMessage(packet.messageId, {
+      deletedByHost: Boolean(packet.deletedByHost),
+    });
+    if (!result.updated) return false;
+    if (chatBody.hidden) {
+      if (result.isVisibleInActiveTab) chatLogDirty = true;
+      return true;
+    }
+    if (!result.isVisibleInActiveTab) return true;
+    const line = findRenderedChatLineById(packet.messageId);
+    if (line) {
+      populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+    }
+    return true;
+  }
+
+  function refreshVisibleChatControls() {
+    if (chatBody.hidden) {
+      chatLogDirty = true;
+      return;
+    }
+    const ctx = makeChatCtx();
+    for (const child of chatLog.children) {
+      if (child?.dataset?.editing === 'true') continue;
+      const messageId = child?.dataset?.messageId;
+      if (!messageId) continue;
+      const entry = chatChannels.getMessageById(messageId);
+      if (entry && entry.channel === 'room' && !entry.deleted) {
+        populateChatLine(child, { ...entry, isRemoteLive: false }, ctx);
+      }
+    }
+  }
+
   function applyChatReactionUpdates(reactionUpdates) {
     if (!reactionUpdates || typeof reactionUpdates !== 'object') return 0;
     let updatedCount = 0;
@@ -8652,16 +8725,34 @@ export function createHudSession(bridge) {
       others,
       mentionNames: getMentionNames(),
       blockedPeers,
+      isHost: typeof roomSettings !== 'undefined' && Boolean(roomSettings?.isHost),
       t,
       formatChatTime,
       onReply: startDirectMessage,
       onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? ''),
       onReact: typeof sendChatReaction === 'function' ? sendChatReaction : undefined,
+      onEdit: typeof sendChatEdit === 'function' ? sendChatEdit : undefined,
+      onDelete: typeof sendChatDelete === 'function' ? sendChatDelete : undefined,
     };
   }
 
   function say(
-    { messageId, id, name, color, text, ts, dm = false, to, toName, scope, reactions },
+    {
+      messageId,
+      id,
+      name,
+      color,
+      text,
+      ts,
+      dm = false,
+      to,
+      toName,
+      scope,
+      reactions,
+      editedAt,
+      deleted = false,
+      deletedByHost = false,
+    },
     { fromHistory = false } = {},
   ) {
     const timestamp = Number.isFinite(ts) ? ts : Date.now();
@@ -8669,7 +8760,7 @@ export function createHudSession(bridge) {
     if (!dm && normalizedScope !== 'nearby') {
       renderedChatKeys.add(chatMessageKey({ messageId, id, text, ts: timestamp }));
     }
-    const isRemoteLive = Boolean(!fromHistory && id && self && id !== self.id);
+    const isRemoteLive = Boolean(!fromHistory && !deleted && id && self && id !== self.id);
     const payload = {
       messageId,
       id,
@@ -8682,6 +8773,9 @@ export function createHudSession(bridge) {
       toName,
       scope: normalizedScope,
       reactions,
+      editedAt,
+      deleted,
+      deletedByHost,
       isRemoteLive,
     };
     const storeResult = chatChannels.addMessage(payload, {
@@ -8815,8 +8909,24 @@ export function createHudSession(bridge) {
       const scope = !dm && e.scope === 'nearby' ? 'nearby' : 'room';
       const key = chatMessageKey(e);
       if (renderedChatKeys.has(key)) {
-        if (e.messageId && e.reactions && typeof applyChatReactionPacket === 'function') {
-          applyChatReactionPacket({ messageId: e.messageId, reactions: e.reactions });
+        if (e.messageId) {
+          if (e.deleted && typeof applyChatDeletePacket === 'function') {
+            applyChatDeletePacket({
+              messageId: e.messageId,
+              deletedByHost: Boolean(e.deletedByHost),
+            });
+          } else {
+            if (Number.isFinite(e.editedAt) && typeof applyChatEditPacket === 'function') {
+              applyChatEditPacket({
+                messageId: e.messageId,
+                text: e.text,
+                editedAt: e.editedAt,
+              });
+            }
+            if (e.reactions && typeof applyChatReactionPacket === 'function') {
+              applyChatReactionPacket({ messageId: e.messageId, reactions: e.reactions });
+            }
+          }
         }
         continue;
       }
@@ -9755,12 +9865,17 @@ export function createHudSession(bridge) {
             reconnect.fail(resolveErrorKey(packet.code, 'connection.error'));
           }
           break;
-        case 'room_settings':
+        case 'room_settings': {
+          const prevIsHost = Boolean(roomSettings.isHost);
           roomSettings = normalizeRoomSettings(packet.roomSettings);
           roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
           hudRoomController?.render({ announce: false });
           privateZoneHud.syncPresenter();
+          if (prevIsHost !== Boolean(roomSettings.isHost)) {
+            refreshVisibleChatControls();
+          }
           break;
+        }
         case 'join': {
           const joinedPlayer = {
             ...packet.player,
@@ -10002,6 +10117,12 @@ export function createHudSession(bridge) {
         case 'chat_react':
           applyChatReactionPacket(packet);
           break;
+        case 'chat_edit':
+          applyChatEditPacket(packet);
+          break;
+        case 'chat_delete':
+          applyChatDeletePacket(packet);
+          break;
         case 'typing':
           if (!packet.id || (self && packet.id === self.id) || blockedPeers.has(packet.id)) break;
           if (packet.typing) {
@@ -10096,6 +10217,15 @@ export function createHudSession(bridge) {
             showChatStatus(t('chat.recipientOffline'));
           } else if (packet.code === 'recipient_unavailable') {
             showChatStatus(t('chat.recipientUnavailable'));
+          } else if (packet.code === 'edit_window_expired') {
+            showChatStatus(t('chat.editWindowExpired'));
+            if (packet.messageId) {
+              const entry = chatChannels.getMessageById(packet.messageId);
+              const line = findRenderedChatLineById(packet.messageId);
+              if (entry && line) {
+                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
+              }
+            }
           } else {
             showChatStatus(t('chat.errorGeneric'));
           }
@@ -10382,7 +10512,7 @@ export function createHudSession(bridge) {
     }
     const rawTarget = event.target;
     const targetEl = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
-    if (targetEl?.closest?.('button, a')) return;
+    if (targetEl?.closest?.('button, a, input, form')) return;
     const line = targetEl?.closest?.('li[data-message-id]');
     for (const child of chatLog.children) {
       if (child !== line) child.classList.remove('is-react-open');
