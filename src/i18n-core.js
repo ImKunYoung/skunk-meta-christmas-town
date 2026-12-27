@@ -19,7 +19,14 @@ function detectLocaleDataParts(data) {
   if (data.REGION_LABELS || data.STATION_LABELS || data.CABLECAR_LABELS || data.TROLLEY_LABELS) {
     loadedLocaleDataParts.add('shared');
   }
-  if (data.EVENT_EN || data.NPC_EN || data.SPOT_EN || data.BENCH_NAME_EN || data.BENCH_LABEL_EN) {
+  if (
+    data.EVENT_EN ||
+    data.NPC_EN ||
+    data.SPOT_EN ||
+    data.BENCH_NAME_EN ||
+    data.BENCH_LABEL_EN ||
+    data.ALEBRIJE_EN
+  ) {
     loadedLocaleDataParts.add('en');
   }
   if (data.SPOT_KO || data.BENCH_LABEL_KO || data.EVENT_KO_TITLE) {
@@ -815,4 +822,17 @@ export function localizeTerminal(lineId, endKey, fallbackName = '', locale = cur
   const entry = localeData?.CABLECAR_LABELS?.[lineId]?.[endKey];
   if (entry) return entry[locale] ?? entry.en;
   return localizeStation(fallbackName, locale);
+}
+
+export function localizeAlebrije(al, locale = currentLocale) {
+  const id = al?.id;
+  if (locale === 'en') {
+    const en = localeData?.ALEBRIJE_EN?.[id];
+    if (en) return en;
+  }
+  const ko = districtKoData?.alebrijes?.[id];
+  return {
+    name: ko?.name ?? al?.name ?? localeData?.ALEBRIJE_EN?.[id]?.name ?? '',
+    lore: ko?.lore ?? al?.lore ?? localeData?.ALEBRIJE_EN?.[id]?.lore ?? '',
+  };
 }

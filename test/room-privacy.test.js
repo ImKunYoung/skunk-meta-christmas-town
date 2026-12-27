@@ -843,6 +843,17 @@ test('createHudRoomSwitcherController handles custom privacy options, passcode p
     );
 
     const settingsUpdates = [];
+    const politeAnnouncements = [];
+    const announcer = {
+      announcePolite(message, options) {
+        politeAnnouncements.push({ message, options });
+        return true;
+      },
+      announceAssertive() {
+        return true;
+      },
+      resetKey() {},
+    };
     const state = {
       hasSelf: true,
       sessionName: 'Marisol',
@@ -860,6 +871,7 @@ test('createHudRoomSwitcherController handles custom privacy options, passcode p
       formatRoomName: (id) => (id === 'main' ? 'Main District' : `Room ${id}`),
       findNextOpenOverflowRoom: () => null,
       onUpdateRoomSettings: (patch) => settingsUpdates.push(patch),
+      announcer,
       getState: () => state,
     });
 
@@ -912,9 +924,37 @@ test('createHudRoomSwitcherController handles custom privacy options, passcode p
     lockToggleEl.click();
     assert.deepEqual(settingsUpdates.at(-1), { locked: true });
 
-    // Clearing passcode sends { passcode: null }
+    // Clearing passcode sends { passcode: null } and announces once server confirms
+    const countBeforeClear = politeAnnouncements.length;
+    globalThis.document.activeElement = hostPasscodeClearEl;
     hostPasscodeClearEl.click();
     assert.deepEqual(settingsUpdates.at(-1), { passcode: null });
+    assert.equal(politeAnnouncements.length, countBeforeClear);
+    state.roomSettings = { ...state.roomSettings, hasPasscode: false };
+    ctrl.handleRoomSettingsUpdated();
+    assert.equal(hostPasscodeClearEl.hidden, true);
+    assert.equal(hostPasscodeStatusEl.hidden, true);
+    assert.equal(hostPasscodeInputEl.focusCount, 1);
+    assert.equal(politeAnnouncements.length, countBeforeClear + 1);
+    assert.deepEqual(politeAnnouncements.at(-1), {
+      message: 'Room passcode cleared.',
+      options: { dedupeKey: 'hud-room-host-passcode', forceRepeat: true },
+    });
+
+    // Saving a passcode announces once server confirms
+    hostPasscodeInputEl.value = 'new-pass';
+    hostPasscodeFormEl.dispatch('submit');
+    assert.deepEqual(settingsUpdates.at(-1), { passcode: 'new-pass' });
+    assert.equal(politeAnnouncements.length, countBeforeClear + 1);
+    state.roomSettings = { ...state.roomSettings, hasPasscode: true };
+    ctrl.handleRoomSettingsUpdated();
+    assert.equal(hostPasscodeClearEl.hidden, false);
+    assert.equal(hostPasscodeStatusEl.hidden, false);
+    assert.equal(politeAnnouncements.length, countBeforeClear + 2);
+    assert.deepEqual(politeAnnouncements.at(-1), {
+      message: 'Room passcode saved.',
+      options: { dedupeKey: 'hud-room-host-passcode', forceRepeat: true },
+    });
   } finally {
     setLocale('en');
     globalThis.document = prevDocument;
