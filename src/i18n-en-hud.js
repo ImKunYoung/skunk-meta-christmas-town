@@ -177,6 +177,7 @@ export const MESSAGES_EN_HUD = {
   'chat.inputAria': 'Message',
   'chat.inputPlaceholder': 'Write a message…',
   'chat.sendAria': 'Send message',
+  'chat.queueOfflineAria': 'Send message (queues offline)',
   'chat.rateLimited': 'Please wait a moment before sending another message.',
   'chat.dmTarget': 'Direct message to {name}',
   'chat.dmInputPlaceholder': 'Message {name}…',

@@ -7819,7 +7819,19 @@ export function createHudSession(bridge) {
   }
 
   function setChatEnabled(enabled) {
-    chatSubmit.disabled = !enabled;
+    const online = Boolean(enabled);
+    const labelKey = online ? 'chat.sendAria' : 'chat.queueOfflineAria';
+    const label = t(labelKey);
+    chatSubmit.disabled = false;
+    chatSubmit.dataset.i18nAriaLabel = labelKey;
+    chatSubmit.dataset.i18nTitle = labelKey;
+    chatSubmit.setAttribute('aria-label', label);
+    chatSubmit.title = label;
+    if (online) {
+      delete chatSubmit.dataset.offline;
+    } else {
+      chatSubmit.dataset.offline = 'true';
+    }
   }
 
   function setRespawnEnabled(enabled) {
@@ -9361,13 +9373,7 @@ export function createHudSession(bridge) {
   });
   chatInput.addEventListener('keydown', (event) => {
     if (chatInputComposing || event.isComposing || event.keyCode === 229) return;
-    if (!isMentionPopoverOpen()) {
-      if (event.key === 'Enter' && !event.shiftKey && chatSubmit.disabled) {
-        event.preventDefault();
-        chatForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      }
-      return;
-    }
+    if (!isMentionPopoverOpen()) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       event.stopPropagation();
