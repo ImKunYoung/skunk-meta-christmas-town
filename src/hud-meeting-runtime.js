@@ -2361,6 +2361,8 @@ export function createPrivateMeetingRuntime({
     controller,
     getSlideReaderEl: () => slideReaderEl,
     getSlideBodyEl: () => slideBodyEl,
+    getTimerBodyEl: () => timerBodyEl,
+    getPollBodyEl: () => pollBodyEl,
     isSlideLockedByOther,
     setActiveZone: (zone) => {
       if ((zone?.id ?? null) !== (controller.getActiveZone()?.id ?? null)) {

@@ -554,6 +554,8 @@ export function shouldIgnoreWorldWheelTarget(
     chatLog = null,
     chatMentionPopover = null,
     meetingSlideBody = null,
+    meetingTimerBody = null,
+    meetingPollBody = null,
     hudStack = null,
     isHudStackScrollable = undefined,
   } = {},
@@ -564,7 +566,11 @@ export function shouldIgnoreWorldWheelTarget(
   if (chatLog?.contains?.(target) || chatMentionPopover?.contains?.(target)) {
     return true;
   }
-  if (meetingSlideBody && !meetingSlideBody.hidden && meetingSlideBody.contains?.(target)) {
+  if (
+    (meetingSlideBody && !meetingSlideBody.hidden && meetingSlideBody.contains?.(target)) ||
+    (meetingTimerBody && !meetingTimerBody.hidden && meetingTimerBody.contains?.(target)) ||
+    (meetingPollBody && !meetingPollBody.hidden && meetingPollBody.contains?.(target))
+  ) {
     return true;
   }
   if (hudStack?.contains?.(target)) {
@@ -9924,6 +9930,8 @@ export function createHudSession(bridge) {
           chatMentionPopover?.contains(event.target) ||
           shouldIgnoreWorldWheelTarget(event.target, {
             meetingSlideBody: meetingRuntime?.getSlideBodyEl?.() ?? null,
+            meetingTimerBody: meetingRuntime?.getTimerBodyEl?.() ?? null,
+            meetingPollBody: meetingRuntime?.getPollBodyEl?.() ?? null,
             hudStack,
             isHudStackScrollable: hudStackScrollObserver.isScrollable,
           }))

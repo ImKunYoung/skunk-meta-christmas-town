@@ -794,11 +794,26 @@ html[lang="ko"] .meeting-slide-reader {
 @media (pointer: coarse) {
   .meeting-slide-toggle,
   .meeting-slide-nav-btn,
-  .meeting-slide-lock-btn {
+  .meeting-slide-lock-btn,
+  .meeting-section-toggle,
+  .meeting-timer-preset-btn,
+  .meeting-timer-input,
+  .meeting-tool-btn,
+  .meeting-poll-option-btn,
+  .meeting-poll-input,
+  .meeting-poll-remove-btn {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
   }
-  .meeting-slide-controls {
+  .meeting-slide-controls,
+  .meeting-tools-bar,
+  .meeting-timer-presets,
+  .meeting-timer-actions,
+  .meeting-poll-manage,
+  .meeting-poll-form-actions,
+  .meeting-poll-options,
+  .meeting-poll-option-inputs,
+  .meeting-poll-option-row {
     gap: var(--touch-gap);
   }
 }
