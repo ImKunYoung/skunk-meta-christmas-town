@@ -240,6 +240,7 @@ export const MESSAGES_KO_HUD = {
   'chat.emojiTacoAria': '타코',
   'chat.emojiCoffeeAria': '커피',
   'chat.reactBarAria': '빠른 반응',
+  'chat.reactTriggerAria': '반응 추가',
   'chat.reactAddAria': '{emoji} 반응 추가',
   'chat.reactRemoveAria': '{emoji} 반응 취소',
   'chat.reactPillAria': '{emoji}, 반응 {count}개',

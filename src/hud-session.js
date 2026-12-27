@@ -7528,7 +7528,24 @@ export function createHudSession(bridge) {
     if (!result.isVisibleInActiveTab) return true;
     const line = findRenderedChatLineById(packet.messageId);
     if (line) {
+      const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
+      const pillsBefore =
+        line.querySelector?.('.chat-reactions') ??
+        line.querySelectorAll?.('.chat-reactions')?.[0] ??
+        null;
+      const wasHidden = pillsBefore ? Boolean(pillsBefore.hidden) : true;
+      const prevScrollHeight = chatLog.scrollHeight;
       syncChatLineReactions(line, result.entry.reactions, makeChatCtx());
+      if (wasNearBottom) {
+        const pillsAfter =
+          line.querySelector?.('.chat-reactions') ??
+          line.querySelectorAll?.('.chat-reactions')?.[0] ??
+          null;
+        const becameVisible = wasHidden && Boolean(pillsAfter && !pillsAfter.hidden);
+        if (becameVisible || chatLog.scrollHeight !== prevScrollHeight) {
+          scheduleChatScrollToBottom();
+        }
+      }
     }
     return true;
   }
@@ -9419,6 +9436,29 @@ export function createHudSession(bridge) {
     },
     { passive: true },
   );
+  function hasOpenChatReactBar() {
+    for (const child of chatLog.children) {
+      if (child.classList.contains('is-react-open')) return true;
+    }
+    return false;
+  }
+  function closeOpenChatReactBars({ except = null, restoreFocus = false } = {}) {
+    let closed = false;
+    for (const child of chatLog.children) {
+      if (child === except || !child.classList.contains('is-react-open')) continue;
+      const trigger = child.querySelector('.chat-react-trigger');
+      const reactBar = child.querySelector('.chat-react-bar');
+      const hadFocusInside =
+        restoreFocus &&
+        document.activeElement instanceof Node &&
+        Boolean(reactBar?.contains(document.activeElement));
+      child.classList.remove('is-react-open');
+      trigger?.setAttribute('aria-expanded', 'false');
+      if (hadFocusInside) trigger?.focus();
+      closed = true;
+    }
+    return closed;
+  }
   chatLog.addEventListener('click', (event) => {
     const warp = resolveChatLandmarkWarp(event, {
       origin: window.location.origin,
@@ -9433,13 +9473,17 @@ export function createHudSession(bridge) {
     }
     const rawTarget = event.target;
     const targetEl = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
-    if (targetEl?.closest?.('button, a, input, form')) return;
-    const line = targetEl?.closest?.('li[data-message-id]');
-    for (const child of chatLog.children) {
-      if (child !== line) child.classList.remove('is-react-open');
-    }
-    if (line) {
-      line.classList.toggle('is-react-open');
+    const reactTrigger = targetEl?.closest?.('.chat-react-trigger');
+    if (!reactTrigger) return;
+    const line = reactTrigger.closest('li[data-message-id]');
+    if (!line) return;
+    const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
+    const willOpen = !line.classList.contains('is-react-open');
+    closeOpenChatReactBars({ except: line });
+    line.classList.toggle('is-react-open', willOpen);
+    reactTrigger.setAttribute('aria-expanded', String(willOpen));
+    if (willOpen && wasNearBottom) {
+      scheduleChatScrollToBottom();
     }
   });
   chatJumpLatest?.addEventListener('click', (event) => {
@@ -9546,6 +9590,14 @@ export function createHudSession(bridge) {
       !chatInput.contains(event.target)
     ) {
       closeMentionPopover();
+    }
+    if (hasOpenChatReactBar() && event.target instanceof Node) {
+      const targetEl = event.target.nodeType === 3 ? event.target.parentElement : event.target;
+      const inReactControl = targetEl?.closest?.(
+        '.chat-react-trigger, .chat-react-bar, .chat-delete-confirm',
+      );
+      const keepLine = inReactControl?.closest?.('li.is-react-open') ?? null;
+      closeOpenChatReactBars({ except: keepLine });
     }
   });
   chatForm.addEventListener('submit', (event) => {
@@ -9796,6 +9848,15 @@ export function createHudSession(bridge) {
     if (event.key === 'Escape' && isMentionPopoverOpen()) {
       event.preventDefault();
       closeMentionPopover();
+      return true;
+    }
+    if (
+      event.key === 'Escape' &&
+      typeof hasOpenChatReactBar === 'function' &&
+      hasOpenChatReactBar()
+    ) {
+      event.preventDefault();
+      closeOpenChatReactBars({ restoreFocus: true });
       return true;
     }
     if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {

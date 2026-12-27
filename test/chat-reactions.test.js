@@ -31,6 +31,7 @@ import {
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
 
 const hudShellJs = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+const hudShellCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 const hudSessionJs = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 async function startServer(t) {
@@ -89,6 +90,12 @@ function createFakeDom() {
           for (const c of cls) set.add(c);
           this.className = [...set].join(' ');
         },
+        remove: (...cls) => {
+          const set = new Set(this.className.split(/\s+/).filter(Boolean));
+          for (const c of cls) set.delete(c);
+          this.className = [...set].join(' ');
+        },
+        contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
       };
       this.textContent = '';
     }
@@ -924,4 +931,233 @@ test('block_peer returns projected reactionUpdates for room and eligible scoped 
     '❤️': { count: 2 },
   });
   resumedWire.close();
+});
+
+test('populateChatLine renders inline action row with .chat-react-trigger beside .chat-reply-btn, auto-closes on click, and refreshes locale', () => {
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    const doc = createFakeDom();
+    const chatLog = doc.createElement('ol');
+    const dmLine = doc.createElement('li');
+    chatLog.append(dmLine);
+    const reacted = [];
+
+    populateChatLine(
+      dmLine,
+      {
+        messageId: 'dm-1',
+        id: 'peer-2',
+        name: 'Elena',
+        color: '#ff9900',
+        text: 'Meet at the fountain?',
+        timestamp: 1_700_000_000_000,
+        dm: true,
+      },
+      {
+        selfId: 'self-1',
+        selfName: 'Alex',
+        others: new Map([['peer-2', { id: 'peer-2', name: 'Elena' }]]),
+        t: realT,
+        formatChatTime: () => '1:00 PM',
+        onReact: (messageId, emoji) => reacted.push({ messageId, emoji }),
+        doc,
+      },
+    );
+
+    const body = dmLine.querySelectorAll('.chat-line-body')[0];
+    const actions = dmLine.querySelectorAll('.chat-line-actions')[0];
+    assert.ok(body, 'expected .chat-line-body on message row');
+    assert.ok(actions, 'expected .chat-line-actions beside .chat-line-body');
+    assert.equal(actions.children.length, 2);
+    assert.match(actions.children[0].className, /\bchat-reply-btn\b/);
+    assert.match(actions.children[1].className, /\bchat-react-trigger\b/);
+
+    const trigger = actions.children[1];
+    assert.match(trigger.className, /\btarget-min\b/);
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(trigger.getAttribute('aria-label'), 'Add reaction');
+
+    // Simulate opening the reaction picker and clicking a quick reaction button
+    dmLine.classList.add('is-react-open');
+    trigger.setAttribute('aria-expanded', 'true');
+    const heartBtn = dmLine
+      .querySelectorAll('.chat-react-btn')
+      .find((btn) => btn.dataset.reactEmoji === '❤️');
+    assert.ok(heartBtn, 'expected heart quick reaction button');
+    let blurred = false;
+    heartBtn.blur = () => {
+      blurred = true;
+    };
+    heartBtn.listeners.click({ detail: 1, stopPropagation() {} });
+    assert.deepEqual(reacted, [{ messageId: 'dm-1', emoji: '❤️' }]);
+    assert.equal(blurred, true);
+    assert.equal(dmLine.classList.contains('is-react-open'), false);
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+
+    // Locale refresh updates trigger aria-label and title to Korean
+    setLocale('ko');
+    refreshChatLogLocale(chatLog, {
+      t: realT,
+      formatChatTime: () => '오후 1:00',
+      locale: 'ko',
+    });
+    assert.equal(trigger.getAttribute('aria-label'), '반응 추가');
+    assert.equal(trigger.getAttribute('title'), '반응 추가');
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('applyChatReactionPacket scrolls #chat-log to bottom when near bottom and pills unhide, but never when scrolled up', () => {
+  function extractFunction(name) {
+    const re = new RegExp(`function ${name}\\([\\s\\S]*?\\n {2}\\}`);
+    const match = hudSessionJs.match(re);
+    assert.ok(match, `expected function ${name}() in src/hud-session.js`);
+    return match[0];
+  }
+
+  const doc = createFakeDom();
+  const chatLog = doc.createElement('ol');
+  Object.defineProperty(chatLog, 'childElementCount', { get: () => chatLog.children.length });
+  let fakeScrollHeight = 200;
+  Object.defineProperty(chatLog, 'scrollHeight', { get: () => fakeScrollHeight });
+  chatLog.clientHeight = 100;
+  chatLog.scrollTop = 100; // pinned at bottom
+
+  const chatBody = { hidden: false };
+  const chatEmpty = { hidden: false, textContent: '' };
+  const chatChannels = createChatChannelStore();
+  let scrollCalls = 0;
+
+  const src = [
+    'let scrolledUpUnreadCount = 0;',
+    'let chatLogDirty = false;',
+    'let chatScrollRafId = null;',
+    'const renderedChatLinesByChannel = { room: [], nearby: [], dm: [] };',
+    'const renderedChatLinesById = new Map();',
+    extractFunction('chatMessageKey'),
+    extractFunction('clearRenderedChatLines'),
+    extractFunction('rebuildRenderedChatLines'),
+    extractFunction('findRenderedChatLineById'),
+    extractFunction('applyChatReactionPacket'),
+    extractFunction('makeChatCtx'),
+    extractFunction('say'),
+  ].join('\n');
+
+  const sandbox = {
+    document: doc,
+    chatLog,
+    chatBody,
+    chatEmpty,
+    chatChannels,
+    renderedChatKeys: new Set(),
+    blockedPeers: new Set(),
+    others: new Map([['p1', { id: 'p1', name: 'Elena' }]]),
+    self: { id: 'self-1', name: 'Alex' },
+    chatAlertsEnabled: false,
+    quietMode: false,
+    cocoAudio: { playChatAlert() {} },
+    backgroundAlerts: { recordBackgroundChat() {} },
+    world: { showBubble() {}, showLocalBubble() {} },
+    announcer: { announcePolite() {} },
+    t: realT,
+    formatChatTime: () => '1:00 PM',
+    getMentionNames: () => buildMentionNames('Alex', []),
+    startDirectMessage() {},
+    reportUnavailableDm() {},
+    updateUnread() {},
+    updateChatJumpLatest() {},
+    resetScrolledUpUnread() {},
+    scheduleChatScrollToBottom: () => {
+      scrollCalls += 1;
+    },
+    isChatLogNearBottom: () => isChatNearBottom(chatLog, CHAT_SCROLL_BOTTOM_THRESHOLD),
+    renderChatLogForActiveTab() {},
+    populateChatLine: (line, payload, ctx) => populateChatLine(line, payload, { ...ctx, doc }),
+    syncChatLineReactions: (line, reactions, ctx) =>
+      syncChatLineReactions(line, reactions, { ...ctx, doc }),
+    shouldAutoScrollChat,
+    tokenizeChatText,
+    resolveChatBubbleTarget,
+  };
+
+  vm.runInNewContext(src, sandbox);
+
+  sandbox.say({
+    messageId: 'm-scroll-1',
+    id: 'p1',
+    name: 'Elena',
+    color: '#ff9900',
+    text: 'Latest message',
+    ts: 1000,
+  });
+  scrollCalls = 0;
+
+  // Near bottom: first reaction unhides .chat-reactions -> schedules scroll to bottom
+  sandbox.applyChatReactionPacket({
+    type: 'chat_react',
+    messageId: 'm-scroll-1',
+    emoji: '❤️',
+    id: 'p1',
+    active: true,
+  });
+  assert.equal(
+    scrollCalls,
+    1,
+    'should scroll to bottom when first reaction unhides pills near bottom',
+  );
+
+  // Near bottom: second reaction changes scrollHeight -> schedules scroll to bottom
+  fakeScrollHeight = 228;
+  sandbox.applyChatReactionPacket({
+    type: 'chat_react',
+    messageId: 'm-scroll-1',
+    emoji: '🔥',
+    id: 'p1',
+    active: true,
+  });
+  assert.equal(scrollCalls, 1, 'unchanged scrollHeight during sync does not re-scroll');
+
+  // Simulate scrolled up (not near bottom): even unhiding pills must NOT auto-scroll
+  sandbox.say({
+    messageId: 'm-scroll-2',
+    id: 'p1',
+    name: 'Elena',
+    color: '#ff9900',
+    text: 'Another message',
+    ts: 2000,
+  });
+  chatLog.scrollTop = 0; // scrolled far above bottom
+  scrollCalls = 0;
+  sandbox.applyChatReactionPacket({
+    type: 'chat_react',
+    messageId: 'm-scroll-2',
+    emoji: '🎉',
+    id: 'p1',
+    active: true,
+  });
+  assert.equal(scrollCalls, 0, 'must not auto-scroll when user scrolled up');
+});
+
+test('hud-shell.css renders .chat-react-bar in normal flow without top: -14px clipping and exposes .chat-react-trigger', () => {
+  assert.doesNotMatch(
+    hudShellCss,
+    /#chat-log li:first-child\s*\{[^}]*margin-top:\s*14px/,
+    'first-child margin-top workaround should be removed',
+  );
+  const reactBarRule = hudShellCss.match(/(?:^|\n)\.chat-react-bar\s*\{([^}]+)\}/);
+  assert.ok(reactBarRule, 'expected .chat-react-bar rule in src/hud-shell.css');
+  assert.doesNotMatch(reactBarRule[1], /position:\s*absolute/);
+  assert.doesNotMatch(reactBarRule[1], /top:\s*-14px/);
+  assert.match(reactBarRule[1], /grid-column:\s*1 \/ -1/);
+  assert.match(reactBarRule[1], /display:\s*none/);
+  assert.match(
+    hudShellCss,
+    /#chat-log li\.is-react-open \.chat-react-bar\s*\{[^}]*display:\s*inline-flex/,
+  );
+  assert.match(
+    hudShellCss,
+    /#chat-log li:hover \.chat-react-trigger,\s*#chat-log li:focus-within \.chat-react-trigger,\s*#chat-log li\.is-react-open \.chat-react-trigger/,
+  );
 });
