@@ -591,7 +591,8 @@ function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
   };
 }
 
-export function createNavigation(initialDistrict = null) {
+export function createNavigation(initialDistrict = null, options = null) {
+  const footingStats = options?.footingStats ?? null;
   let district = initialDistrict;
   let districtVersion = 0;
   let cellToActive = EMPTY_INT32;
@@ -876,6 +877,7 @@ export function createNavigation(initialDistrict = null) {
           north >= desc.insetN0 &&
           north <= desc.insetN1
         ) {
+          if (footingStats) footingStats.fastInterior += 1;
           return true;
         }
       } else {
@@ -886,10 +888,12 @@ export function createNavigation(initialDistrict = null) {
           (desc.e3x * (north - desc.cy) - desc.e3y * (x - desc.cx)) * w >= desc.inset3 &&
           (desc.e4x * (north - desc.dy) - desc.e4y * (x - desc.dx)) * w >= desc.inset4
         ) {
+          if (footingStats) footingStats.fastInterior += 1;
           return true;
         }
       }
     }
+    if (footingStats) footingStats.boundaryFallback += 1;
     for (let i = 0; i < 8; i++) {
       const px = x + OFFSET_X[i];
       const pn = north + OFFSET_N[i];

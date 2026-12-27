@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import WebSocket from 'ws';
 import { createCityServer } from '../server/index.js';
@@ -343,10 +342,28 @@ test('simultaneous joins creating the same new custom room ID create only one ro
   assert.equal(raceRooms[0].hasPasscode, true);
 });
 
-test('concurrent GET /api/rooms stays responsive (<150ms) during a 4-host x 4-update room_settings passcode burst', async (t) => {
+test('concurrent GET /api/rooms requests complete and interleave while a 4-host x 4-update room_settings passcode burst is in flight', async (t) => {
+  const gate = createDeferred();
+  let inFlight = 0;
+  let completedHashes = 0;
+  const allStarted = createDeferred();
+
   const srv = await startTestServer({
     maxConnectionsPerIp: 16,
     maxPlayersPerIp: 4,
+    maxConcurrentScrypt: 4,
+    hashPasscode: async (passcode, salt) => {
+      inFlight += 1;
+      if (inFlight === 4) allStarted.resolve();
+      try {
+        await gate.promise;
+        const result = await hashPasscode(passcode, salt);
+        completedHashes += 1;
+        return result;
+      } finally {
+        inFlight -= 1;
+      }
+    },
   });
   t.after(() => srv.stop());
 
@@ -360,34 +377,60 @@ test('concurrent GET /api/rooms stays responsive (<150ms) during a 4-host x 4-up
     hosts.push(client);
   }
 
-  // Probe GET /api/rooms every 10ms while firing 16 room_settings passcode updates
-  const latencies = [];
-  let probing = true;
-  const probeLoop = (async () => {
-    while (probing) {
-      const start = performance.now();
-      const res = await fetch(`${srv.origin}/api/rooms`);
-      assert.equal(res.status, 200);
-      await res.json();
-      latencies.push(performance.now() - start);
-      await new Promise((r) => setTimeout(r, 10));
-    }
-  })();
-
+  // Fire 16 room_settings passcode updates (4 hosts x 4 updates)
   for (const host of hosts) {
     for (let j = 0; j < 4; j++) {
       host.send({ type: 'room_settings', passcode: `inert-marker-${j}` });
     }
   }
 
-  await new Promise((r) => setTimeout(r, 400));
-  probing = false;
-  await probeLoop;
-
-  assert.ok(latencies.length > 0, 'expected at least one GET /api/rooms probe');
-  const maxLatencyMs = Math.max(...latencies);
-  assert.ok(
-    maxLatencyMs < 150,
-    `expected max GET /api/rooms latency under 150ms during passcode burst, got ${maxLatencyMs.toFixed(1)}ms`,
+  // Wait until all 4 hosts have an asynchronous passcode hash in flight
+  await allStarted.promise;
+  assert.equal(inFlight, 4, 'expected 4 concurrent in-flight passcode hashes');
+  assert.equal(
+    completedHashes,
+    0,
+    'expected passcode hashes to remain pending before gate release',
   );
+
+  // Verify concurrent GET /api/rooms requests complete and interleave while hashes are in flight
+  const probes = await Promise.all(
+    Array.from({ length: 6 }, async () => {
+      const res = await fetch(`${srv.origin}/api/rooms`);
+      assert.equal(res.status, 200);
+      return res.json();
+    }),
+  );
+  assert.equal(
+    inFlight,
+    4,
+    'GET /api/rooms must complete while passcode hashes are still in flight',
+  );
+  assert.equal(
+    completedHashes,
+    0,
+    'GET /api/rooms must interleave before in-flight passcode hashes resolve',
+  );
+  for (const summary of probes) {
+    const burstRooms = summary.rooms.filter((r) => r.id.startsWith('burst-room-'));
+    assert.equal(burstRooms.length, 4, 'expected all 4 burst rooms in /api/rooms snapshot');
+  }
+
+  // Release the in-flight hashes and verify all 4 hosts apply their passcodes cleanly
+  gate.resolve();
+  const applied = await Promise.all(
+    hosts.map((host) => host.nextPacket((p) => p.type === 'room_settings')),
+  );
+  for (const packet of applied) {
+    assert.equal(packet.roomSettings.hasPasscode, true);
+  }
+  assert.equal(completedHashes, 4, 'expected all 4 accepted passcode hashes to complete');
+  assert.equal(inFlight, 0, 'expected zero in-flight passcode hashes after completion');
+
+  const finalSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  const finalBurstRooms = finalSummary.rooms.filter((r) => r.id.startsWith('burst-room-'));
+  assert.equal(finalBurstRooms.length, 4);
+  for (const room of finalBurstRooms) {
+    assert.equal(room.hasPasscode, true);
+  }
 });

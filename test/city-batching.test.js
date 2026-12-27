@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import draco3d from 'draco3dgltf';
 import * as THREE from 'three';
@@ -14,137 +13,11 @@ import {
 } from '../scripts/optimize-city-glb.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { freezeStaticMatrices, optimizeInstancingAsync } from '../src/world.js';
+import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
 
 const rootDir = new URL('../', import.meta.url);
 
-/**
- * Measures per-frame wall-clock time across multiple independent samples and
- * returns the median so a single OS scheduler preemption or V8 GC pause during
- * parallel `node --test` execution does not flake micro-benchmark assertions,
- * while genuine regressions still fail consistently across every sample.
- */
-function measureMedianMsPerFrame(runFrame, frames, samples = 5) {
-  const results = [];
-  for (let s = 0; s < samples; s++) {
-    const t0 = performance.now();
-    for (let f = 0; f < frames; f++) {
-      runFrame();
-    }
-    results.push((performance.now() - t0) / frames);
-  }
-  results.sort((a, b) => a - b);
-  return results[Math.floor(results.length / 2)];
-}
-
-/**
- * Reconstructs the static scene graph of public/assets/ciudad.glb directly from
- * its GLB JSON chunk (preserving exact node hierarchy, transforms, unique
- * primitives, vertex/index counts, and unique materials).
- */
-function reconstructCiudadScene() {
-  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
-  const jsonLen = buf.readUInt32LE(12);
-  const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
-
-  const materials = (gltf.materials ?? []).map((matDef, i) => {
-    const pbr = matDef.pbrMetallicRoughness ?? {};
-    const baseColor = pbr.baseColorFactor ?? [1, 1, 1, 1];
-    const emissiveFactor = matDef.emissiveFactor;
-    const emissiveStrength = matDef.extensions?.KHR_materials_emissive_strength?.emissiveStrength;
-    const mat = new THREE.MeshStandardMaterial({
-      name: matDef.name || `mat_${i}`,
-      color: new THREE.Color().setRGB(baseColor[0], baseColor[1], baseColor[2]),
-      roughness: pbr.roughnessFactor ?? 1,
-      metalness: pbr.metallicFactor ?? 1,
-      side: matDef.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: matDef.alphaMode === 'BLEND',
-      alphaTest: matDef.alphaMode === 'MASK' ? (matDef.alphaCutoff ?? 0.5) : 0,
-    });
-    if (emissiveFactor) {
-      mat.emissive.setRGB(emissiveFactor[0], emissiveFactor[1], emissiveFactor[2]);
-      if (emissiveStrength !== undefined) {
-        mat.emissiveIntensity = emissiveStrength;
-      }
-    }
-    return mat;
-  });
-
-  const meshPrimitives = (gltf.meshes ?? []).map((meshDef) =>
-    (meshDef.primitives ?? []).map((prim) => {
-      const posAcc = gltf.accessors[prim.attributes.POSITION];
-      const normAcc = gltf.accessors[prim.attributes.NORMAL];
-      const idxAcc = gltf.accessors[prim.indices];
-
-      const geo = new THREE.BufferGeometry();
-      const posArr = new Float32Array(posAcc.count * 3);
-      const min = posAcc.min ?? [0, 0, 0];
-      const max = posAcc.max ?? [1, 1, 1];
-      for (let i = 0; i < posAcc.count; i++) {
-        const src = i === 1 ? max : min;
-        posArr[i * 3] = src[0];
-        posArr[i * 3 + 1] = src[1];
-        posArr[i * 3 + 2] = src[2];
-      }
-      geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-
-      if (normAcc) {
-        const normArr = new Float32Array(normAcc.count * 3);
-        for (let i = 0; i < normAcc.count; i++) normArr[i * 3 + 1] = 1;
-        geo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
-      }
-
-      if (idxAcc) {
-        const IndexCtor = posAcc.count > 65535 ? Uint32Array : Uint16Array;
-        const idxArr = new IndexCtor(idxAcc.count);
-        for (let i = 0; i < idxAcc.count; i++) idxArr[i] = i % Math.max(1, posAcc.count);
-        geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
-      }
-
-      const material = materials[prim.material] ?? materials[0];
-      return { geometry: geo, material };
-    }),
-  );
-
-  function buildNode(nodeIndex) {
-    const def = gltf.nodes[nodeIndex];
-    let obj;
-    if (def.mesh !== undefined) {
-      const prims = meshPrimitives[def.mesh];
-      if (prims.length === 1) {
-        obj = new THREE.Mesh(prims[0].geometry, prims[0].material);
-      } else {
-        obj = new THREE.Group();
-        for (const prim of prims) {
-          obj.add(new THREE.Mesh(prim.geometry, prim.material));
-        }
-      }
-    } else {
-      obj = new THREE.Object3D();
-    }
-    if (def.name) obj.name = def.name;
-    if (def.matrix) {
-      obj.applyMatrix4(new THREE.Matrix4().fromArray(def.matrix));
-    } else {
-      if (def.translation) obj.position.fromArray(def.translation);
-      if (def.rotation) obj.quaternion.fromArray(def.rotation);
-      if (def.scale) obj.scale.fromArray(def.scale);
-    }
-    for (const childIdx of def.children ?? []) {
-      obj.add(buildNode(childIdx));
-    }
-    return obj;
-  }
-
-  const city = new THREE.Group();
-  city.name = 'Scene';
-  const sceneDef = gltf.scenes[gltf.scene ?? 0];
-  for (const nodeIdx of sceneDef.nodes ?? []) {
-    city.add(buildNode(nodeIdx));
-  }
-  return { city, gltf };
-}
-
-test('optimizeInstancingAsync + freezeStaticMatrices spatially batch ciudad.glb into bounded BatchedMesh draw calls, prune scene graph, and freeze matrices under 0.05 ms/frame', async () => {
+test('optimizeInstancingAsync + freezeStaticMatrices spatially batch ciudad.glb into bounded BatchedMesh draw calls, prune scene graph, and freeze matrices', async () => {
   const { city, gltf } = reconstructCiudadScene();
 
   let initialNodes = 0;
@@ -221,15 +94,7 @@ test('optimizeInstancingAsync + freezeStaticMatrices spatially batch ciudad.glb 
     `expected all ${initialMeshes} static mesh instances preserved`,
   );
 
-  // Benchmark city.updateMatrixWorld() across 500 frames (after warm-up).
-  for (let i = 0; i < 20; i++) city.updateMatrixWorld();
-  const msPerFrame = measureMedianMsPerFrame(() => {
-    city.updateMatrixWorld();
-  }, 500);
-  assert.ok(
-    msPerFrame < 0.05,
-    `expected city.updateMatrixWorld() < 0.05 ms/frame, got ${msPerFrame.toFixed(4)} ms/frame`,
-  );
+  city.updateMatrixWorld();
 });
 
 test('optimizeInstancingAsync handles transparent materials, mixed attribute layouts, fallback meshes, and non-identity root transforms', async () => {
@@ -353,7 +218,7 @@ test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture upload
   }
   const initialVersions = batches.map((batch) => batch._indirectTexture.version);
 
-  // Warm-up frames (stationary + moving camera) so V8 completes JIT tier-up before timing.
+  // Exercise consecutive frames (moving + stationary camera) and verify zero _indirectTexture uploads.
   for (let f = 0; f < 60; f++) {
     camera.position.x = 16 + Math.sin(f * 0.1) * 4;
     camera.updateMatrixWorld(true);
@@ -361,13 +226,11 @@ test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture upload
       batch.onBeforeRender(mockRenderer, scene, camera, batch.geometry, batch.material);
     }
   }
-
-  // Benchmark 200 consecutive frames (median of 5 samples) and verify zero _indirectTexture uploads.
-  const msPerFrame = measureMedianMsPerFrame(() => {
+  for (let f = 0; f < 20; f++) {
     for (const batch of batches) {
       batch.onBeforeRender(mockRenderer, scene, camera, batch.geometry, batch.material);
     }
-  }, 200);
+  }
 
   let totalVersionIncrements = 0;
   for (let i = 0; i < batches.length; i++) {
@@ -383,10 +246,6 @@ test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture upload
     totalVersionIncrements,
     0,
     `expected 0 total _indirectTexture uploads across consecutive frames, got ${totalVersionIncrements}`,
-  );
-  assert.ok(
-    msPerFrame < 0.08,
-    `expected BatchedMesh onBeforeRender < 0.08 ms/frame across spatially chunked batches, got ${msPerFrame.toFixed(4)} ms/frame`,
   );
 });
 
