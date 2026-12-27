@@ -19,6 +19,7 @@ import {
   shoeMat,
   torsoGeo,
 } from './calavera.js';
+import { scaleParticleCount } from './graphics.js';
 import { localizeNpc } from './i18n-core.js';
 import {
   beginNameplateFrame,
@@ -326,6 +327,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       greetTimer: 0,
       greetCooldown: 0,
       greetYaw: 0,
+      phrasePulse: 0,
       headYaw: 0,
       headPitch: 0,
       lineCursor: 0,
@@ -423,8 +425,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   sparkGeo.setAttribute('position', sparkPosAttr);
   sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
   sparkGeo.setAttribute('aSpark', new THREE.BufferAttribute(sparkParams, 2));
+  const BASE_SPARK_SIZE = 0.24;
   const sparkMat = createParticleShaderMaterial({
-    size: 0.24,
+    size: BASE_SPARK_SIZE,
     opacity: 0.88,
     vertexShader: buildParticleVertexShader({
       attributes: 'attribute vec2 aSpark;',
@@ -447,6 +450,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const movingFloatCount = movingMusical.length * sparksPerMusician * 3;
   let sparkPosUploaded = false;
   let stationaryMusicalDirty = false;
+  let sparkPulseLevel = 0;
 
   // Lazy navigation state (stays dormant while isIndexed() === false)
   let navInitialized = false;
@@ -610,6 +614,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
     try {
       // Phase 1: Advance timers, movement, waypoint dwells, and synchronized stride phases
+      let maxPhrasePulse = 0;
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i];
         let moving = 0;
@@ -618,7 +623,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           for (const key of ['talkTimer', 'waveTimer', 'greetTimer', 'greetCooldown']) {
             a[key] = decTimer(a[key], dt);
           }
+          a.phrasePulse = decTimer(a.phrasePulse, dt * 2.2);
         }
+        if (a.phrasePulse > maxPhrasePulse) maxPhrasePulse = a.phrasePulse;
 
         // Always advance unpaused moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
         if (canMoveDef(a.def) && a.talkTimer <= 0 && a.greetTimer <= 0) {
@@ -795,7 +802,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           continue;
         }
 
-        const bodyY = abs(sin(a.stride)) * (moving ? 0.032 : a.isMusical ? 0.02 : 0.012);
+        const bodyY =
+          abs(sin(a.stride)) * (moving ? 0.032 : a.isMusical ? 0.02 : 0.012) +
+          a.phrasePulse * 0.024;
 
         // Compose body world matrix = root(pos, yaw) * translate(0, bodyY, 0)
         const bodyMat = slotMats[SLOT_BODY];
@@ -882,6 +891,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           projected,
         );
       }
+      // Finalize phrase pulse scalar for musicSparks size boost
+      if (dt > 0) sparkPulseLevel = decTimer(sparkPulseLevel, dt * 2.2);
+      sparkPulseLevel = max(sparkPulseLevel, maxPhrasePulse);
     } finally {
       flushNameplateFrame();
     }
@@ -892,6 +904,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     // Animate rising glowing musical sparkle motes on GPU; copy only moving musician anchors
     // (plus stationary musician anchors once if nav snapping shifts a stationary musician).
     sparkMat.uniforms.uTime.value = time;
+    sparkMat.uniforms.uSize.value = BASE_SPARK_SIZE * (1 + sparkPulseLevel * 0.55);
     const uploadMoving = movingFloatCount > 0 && (!sparkPosUploaded || movingMusicalMoved);
     if (stationaryMusicalDirty || uploadMoving) {
       if (stationaryMusicalDirty) syncSparkAnchors(stationaryMusical, 0);
@@ -948,8 +961,22 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     return agents;
   }
 
+  function pulsePhrase(agent, _soundKind, gainAmt) {
+    if (!agent) return;
+    const strength = clamp(Number.isFinite(gainAmt) ? gainAmt : 0.6, 0.15, 1);
+    agent.phrasePulse = max(agent.phrasePulse ?? 0, strength);
+    sparkPulseLevel = max(sparkPulseLevel, strength);
+  }
+
   function setScale(scale) {
     sparkMat.uniforms.uScale.value = scale;
+  }
+
+  function setDensity(density) {
+    const activeCount = orderedMusical.length ? scaleParticleCount(sparkCount, density) : 0;
+    sparkGeo.setDrawRange(0, activeCount);
+    musicSparks.visible = activeCount > 0;
+    return activeCount;
   }
 
   function isPlanningComplete() {
@@ -960,11 +987,13 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     update,
     nearbyNpcs,
     talk,
+    pulsePhrase,
     refreshLocale,
     getAgents,
     isPlanningComplete,
     count: agents.length,
     setScale,
+    setDensity,
     musicSparks,
   };
 }

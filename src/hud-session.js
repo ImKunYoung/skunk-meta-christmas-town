@@ -2473,6 +2473,22 @@ export function createHudSession(bridge) {
     updateShortcutsUI();
   }
 
+  const NPC_TALK_CELEBRATE = {
+    crystal: 'crystal_shimmer',
+    lantern: 'lanterns',
+    conductor: 'station_bell',
+    market: 'supermarket_chime',
+    meeting: 'meeting_slide',
+    coach: 'confetti_swirl',
+    coffee: 'tunnel_glow',
+    trumpet: 'firework_warm',
+    singer: 'firework_warm',
+    guitar: 'petal_whirl',
+    violin: 'petal_whirl',
+    accordion: 'petal_whirl',
+    maracas: 'petal_whirl',
+  };
+
   function playNotes(
     notes = [293.66, 369.99, 440.0, 587.33],
     wave = 'celesta',
@@ -2508,6 +2524,7 @@ export function createHudSession(bridge) {
     });
   }
   cocoAudio.onStateChange(updateAudioButton);
+  cocoAudio.onNpcPhrase?.((agent, kind, gain) => world.npcs?.pulsePhrase(agent, kind, gain));
   updateAudioButton();
 
   function syncVolumeControls() {
@@ -3714,6 +3731,15 @@ export function createHudSession(bridge) {
           world.celebrate(ev.effect, x, north, floor);
           if (ev.notes) playNotes(ev.notes);
           else if (ev.effect === 'station_bell') playBell();
+          else if (ev.effect === 'alebrije_swoop') {
+            const dx = ev.x - x;
+            const dn = ev.north - north;
+            const horiz = Math.hypot(dx, dn);
+            const rightX = Math.cos(world.yaw);
+            const rightN = -Math.sin(world.yaw);
+            const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
+            cocoAudio.playAlebrijeSwoop?.(pan);
+          }
           const locEv = localizeEvent(ev);
           showToast(`${locEv.title} (${triggeredEvents.size}/${events.length})`, locEv.detail);
           break;
@@ -4073,12 +4099,14 @@ export function createHudSession(bridge) {
 
     if (act.type === 'npc') {
       const speech = world.npcs.talk(act.npc, self.x, self.north);
-      if (speech.prop === 'guitar' || speech.sound === 'guitar')
-        playNotes([293.66, 369.99, 440.0, 587.33], 'guitar', 0.055, 0.9);
-      else if (speech.prop === 'violin' || speech.prop === 'trumpet' || speech.prop === 'accordion')
-        playNotes([392.0, 493.88, 587.33, 783.99], 'celesta', 0.06, 0.75);
-      else playNotes([440.0, 554.37, 659.25], 'celesta', 0.06, 0.45);
-      world.celebrate('petal_whirl', act.npc.x, act.npc.north, act.npc.floor);
+      const soundKind = speech.sound ?? speech.prop;
+      cocoAudio.playNpcTalkChime(soundKind);
+      world.celebrate(
+        NPC_TALK_CELEBRATE[soundKind] ?? 'petal_whirl',
+        act.npc.x,
+        act.npc.north,
+        act.npc.floor,
+      );
       showToast(`${speech.name} (${speech.role})`, speech.text);
       return;
     }
