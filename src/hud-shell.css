@@ -3689,6 +3689,78 @@ html[lang="ko"] .onboarding-checklist {
 .chat-tab-badge[hidden] {
   display: none;
 }
+.chat-search {
+  margin: 0 0 6px;
+}
+.chat-search .search-field-input {
+  padding: 5px 32px 5px 28px;
+  font-size: 11.5px;
+}
+.chat-dm-threads {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.chat-dm-threads[hidden] {
+  display: none;
+}
+.chat-dm-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  max-width: 140px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #8a739644;
+  background: #161024;
+  color: #cbbcd6;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.chat-dm-chip:hover {
+  background: #24193a;
+  color: var(--cream);
+}
+.chat-dm-chip:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: -2px;
+}
+.chat-dm-chip[aria-pressed="true"] {
+  background: #2c1e47;
+  color: #e9dcff;
+  border-color: #b89af5;
+}
+.chat-dm-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.chat-dm-chip-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: #f6ba70;
+  color: #24122d;
+  border: 1px solid #ffe4b0;
+}
 .chat-dm-prompt {
   margin: 0 0 6px;
   padding: 5px 8px;
@@ -5589,6 +5661,11 @@ html[lang="ko"] .route-waypoint {
     padding: 6px 6px;
     font-size: 12px;
   }
+  .chat-dm-chip {
+    min-height: var(--touch-min);
+    padding: 6px 10px;
+    font-size: 12px;
+  }
   .chat-scope {
     gap: var(--touch-gap);
   }
@@ -5630,7 +5707,8 @@ html[lang="ko"] .route-waypoint {
     height: 16px;
   }
   .search-field-input,
-  .roster-search .search-field-input {
+  .roster-search .search-field-input,
+  .chat-search .search-field-input {
     min-height: 44px;
     padding-right: 48px;
   }
@@ -6376,6 +6454,11 @@ html[lang="ko"] .route-waypoint {
   #hud[data-chat-open="true"] .chat-tab {
     min-height: var(--touch-min);
     padding: 8px 6px;
+    font-size: 12px;
+  }
+  #hud[data-chat-open="true"] .chat-dm-chip {
+    min-height: var(--touch-min);
+    padding: 6px 10px;
     font-size: 12px;
   }
   #hud[data-chat-open="true"] .chat-scope {

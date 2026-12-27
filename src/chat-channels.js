@@ -1,5 +1,6 @@
 import { normalizeReactionsMap } from '../shared/chat-reactions.js';
 import { createTablistController } from './focus.js';
+import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 
 export const CHAT_CHANNEL_TABS = Object.freeze(['all', 'room', 'nearby', 'dm']);
 export const CHAT_CHANNEL_BUFFER_LIMIT = 80;
@@ -10,6 +11,27 @@ export function resolveMessageChannel({ dm = false, scope = 'room' } = {}) {
   if (dm) return 'dm';
   if (scope === 'nearby') return 'nearby';
   return 'room';
+}
+
+export function resolveDmPartner(entry, selfId = null) {
+  if (!entry || resolveMessageChannel(entry) !== 'dm') return null;
+  const isOutgoing = Boolean(selfId && entry.id && entry.id === selfId);
+  const id = isOutgoing
+    ? typeof entry.to === 'string' && entry.to
+      ? entry.to
+      : null
+    : typeof entry.id === 'string' && entry.id
+      ? entry.id
+      : null;
+  if (!id) return null;
+  const rawName = isOutgoing ? entry.toName : entry.name;
+  const hasName = typeof rawName === 'string' && rawName.trim().length > 0;
+  return {
+    id,
+    name: hasName ? rawName.trim() : id,
+    hasName,
+    color: !isOutgoing && typeof entry.color === 'string' ? entry.color : '',
+  };
 }
 
 function isValidChatTab(tab) {
@@ -28,9 +50,21 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     nearby: 0,
     dm: 0,
   };
+  const dmUnreadByPartner = new Map();
+  let dmUnreadFallback = 0;
   const entriesById = new Map();
   let activeTab = 'all';
+  let activeDmPartnerId = null;
   let seq = 0;
+
+  function syncDmUnreadTotal() {
+    let sum = dmUnreadFallback;
+    for (const count of dmUnreadByPartner.values()) {
+      sum += count;
+    }
+    unread.dm = sum;
+    return unread.dm;
+  }
 
   function getTotalUnread() {
     return unread.room + unread.nearby + unread.dm;
@@ -38,6 +72,30 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
 
   function isChannelVisible(channel, tab = activeTab) {
     return tab === 'all' || tab === channel;
+  }
+
+  function isEntryVisibleInView(
+    entry,
+    { tab = activeTab, dmPartnerId = activeDmPartnerId, selfId = null } = {},
+  ) {
+    const channel = entry?.channel ?? resolveMessageChannel(entry);
+    if (!isChannelVisible(channel, tab)) return false;
+    if (tab === 'dm' && dmPartnerId) {
+      const partner = resolveDmPartner(entry, selfId);
+      return Boolean(partner && partner.id === dmPartnerId);
+    }
+    return true;
+  }
+
+  function matchesMessage(
+    entry,
+    { tab = activeTab, query = '', dmPartnerId = activeDmPartnerId, selfId = null } = {},
+  ) {
+    if (!entry) return false;
+    if (!isEntryVisibleInView(entry, { tab, dmPartnerId, selfId })) return false;
+    const normalizedQuery = normalizeSearchQuery(query);
+    if (!normalizedQuery) return true;
+    return matchesSearchFields(normalizedQuery, [entry.text, entry.name, entry.toName]);
   }
 
   function appendToBuffer(entry) {
@@ -99,17 +157,32 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     return entriesById.get(messageId) ?? null;
   }
 
-  function addMessage(entry, { isRemoteLive = false, chatOpen = true } = {}) {
+  function addMessage(entry, { isRemoteLive = false, chatOpen = true, selfId = null } = {}) {
     const { channel, entry: stored, evicted } = appendToBuffer(entry);
-    const isVisibleInActiveTab = isChannelVisible(channel);
+    const partner = channel === 'dm' ? resolveDmPartner(stored, selfId) : null;
+    const isVisibleInActiveTab = isEntryVisibleInView(stored, {
+      tab: activeTab,
+      dmPartnerId: activeDmPartnerId,
+      selfId,
+    });
     let unreadIncremented = false;
     if (isRemoteLive && (!chatOpen || !isVisibleInActiveTab)) {
-      unread[channel] += 1;
+      if (channel === 'dm') {
+        if (partner?.id) {
+          dmUnreadByPartner.set(partner.id, (dmUnreadByPartner.get(partner.id) ?? 0) + 1);
+        } else {
+          dmUnreadFallback += 1;
+        }
+        syncDmUnreadTotal();
+      } else {
+        unread[channel] += 1;
+      }
       unreadIncremented = true;
     }
     return {
       channel,
       entry: stored,
+      partnerId: partner?.id ?? null,
       evicted,
       isVisibleInActiveTab,
       unreadIncremented,
@@ -117,39 +190,137 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     };
   }
 
-  function addHistoryBatch(entries) {
+  function addHistoryBatch(entries, { selfId = null } = {}) {
     if (!Array.isArray(entries) || entries.length === 0) {
       return { addedCount: 0, addedToActiveView: false };
     }
     let addedCount = 0;
     let addedToActiveView = false;
     for (const entry of entries) {
-      const { channel } = appendToBuffer(entry);
+      const { entry: stored } = appendToBuffer(entry);
       addedCount += 1;
-      if (isChannelVisible(channel)) {
+      if (
+        isEntryVisibleInView(stored, { tab: activeTab, dmPartnerId: activeDmPartnerId, selfId })
+      ) {
         addedToActiveView = true;
       }
     }
     return { addedCount, addedToActiveView };
   }
 
-  function getMessages(tab = activeTab) {
+  function getMessages(
+    tab = activeTab,
+    { query = '', dmPartnerId = activeDmPartnerId, selfId = null } = {},
+  ) {
+    let list;
     if (tab === 'all') {
-      const merged = [...buffers.room, ...buffers.nearby, ...buffers.dm];
-      merged.sort((a, b) => a.timestamp - b.timestamp || a._seq - b._seq);
-      return merged;
+      list = [...buffers.room, ...buffers.nearby, ...buffers.dm];
+      list.sort((a, b) => a.timestamp - b.timestamp || a._seq - b._seq);
+    } else if (tab in buffers) {
+      list = buffers[tab].slice();
+    } else {
+      return [];
     }
-    if (tab in buffers) {
-      return buffers[tab].slice();
+
+    const activePartner = tab === 'dm' && dmPartnerId ? dmPartnerId : null;
+    const normalizedQuery = normalizeSearchQuery(query);
+    if (!activePartner && !normalizedQuery) {
+      return list;
     }
-    return [];
+
+    return list.filter((entry) => {
+      if (activePartner) {
+        const partner = resolveDmPartner(entry, selfId);
+        if (!partner || partner.id !== activePartner) return false;
+      }
+      if (normalizedQuery) {
+        return matchesSearchFields(normalizedQuery, [entry.text, entry.name, entry.toName]);
+      }
+      return true;
+    });
+  }
+
+  function getDmPartners(selfId = null) {
+    const byId = new Map();
+    for (const entry of buffers.dm) {
+      const partner = resolveDmPartner(entry, selfId);
+      if (!partner) continue;
+      let existing = byId.get(partner.id);
+      if (!existing) {
+        existing = {
+          id: partner.id,
+          name: partner.name,
+          hasName: partner.hasName,
+          color: partner.color,
+          lastTimestamp: entry.timestamp,
+          lastSeq: entry._seq,
+          messageCount: 0,
+        };
+        byId.set(partner.id, existing);
+      }
+      existing.messageCount += 1;
+      if (partner.hasName && (!existing.hasName || entry._seq >= existing.lastSeq)) {
+        existing.name = partner.name;
+        existing.hasName = true;
+      }
+      if (partner.color) {
+        existing.color = partner.color;
+      }
+      if (
+        entry.timestamp > existing.lastTimestamp ||
+        (entry.timestamp === existing.lastTimestamp && entry._seq > existing.lastSeq)
+      ) {
+        existing.lastTimestamp = entry.timestamp;
+        existing.lastSeq = entry._seq;
+      }
+    }
+    const partners = [...byId.values()];
+    partners.sort((a, b) => b.lastTimestamp - a.lastTimestamp || b.lastSeq - a.lastSeq);
+    return partners.map(({ id, name, color, lastTimestamp, messageCount }) => ({
+      id,
+      name,
+      color,
+      lastTimestamp,
+      messageCount,
+      unreadCount: dmUnreadByPartner.get(id) ?? 0,
+    }));
+  }
+
+  function setActiveDmPartner(partnerId, { chatOpen = true } = {}) {
+    const nextId = typeof partnerId === 'string' && partnerId ? partnerId : null;
+    const changed = activeDmPartnerId !== nextId;
+    activeDmPartnerId = nextId;
+    if (chatOpen && activeTab === 'dm') {
+      if (activeDmPartnerId) {
+        dmUnreadByPartner.delete(activeDmPartnerId);
+      } else {
+        dmUnreadByPartner.clear();
+        dmUnreadFallback = 0;
+      }
+      syncDmUnreadTotal();
+    }
+    return {
+      changed,
+      activeDmPartnerId,
+      totalUnread: getTotalUnread(),
+    };
   }
 
   function clearUnreadForTab(tab = activeTab) {
     if (tab === 'all') {
       unread.room = 0;
       unread.nearby = 0;
-      unread.dm = 0;
+      dmUnreadByPartner.clear();
+      dmUnreadFallback = 0;
+      syncDmUnreadTotal();
+    } else if (tab === 'dm') {
+      if (activeDmPartnerId) {
+        dmUnreadByPartner.delete(activeDmPartnerId);
+      } else {
+        dmUnreadByPartner.clear();
+        dmUnreadFallback = 0;
+      }
+      syncDmUnreadTotal();
     } else if (tab in unread) {
       unread[tab] = 0;
     }
@@ -159,6 +330,8 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
   function clearAllUnread() {
     unread.room = 0;
     unread.nearby = 0;
+    dmUnreadByPartner.clear();
+    dmUnreadFallback = 0;
     unread.dm = 0;
     return 0;
   }
@@ -198,8 +371,11 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     unread.room = 0;
     unread.nearby = 0;
     unread.dm = 0;
+    dmUnreadByPartner.clear();
+    dmUnreadFallback = 0;
     entriesById.clear();
     activeTab = 'all';
+    activeDmPartnerId = null;
     seq = 0;
   }
 
@@ -209,6 +385,12 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     applyReaction,
     getMessageById,
     getMessages,
+    matchesMessage,
+    getDmPartners,
+    getActiveDmPartnerId() {
+      return activeDmPartnerId;
+    },
+    setActiveDmPartner,
     getActiveTab() {
       return activeTab;
     },

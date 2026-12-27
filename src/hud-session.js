@@ -1851,6 +1851,9 @@ export function createHudSession(bridge) {
   const chatTabRoomBadge = get('chat-tab-room-badge');
   const chatTabNearbyBadge = get('chat-tab-nearby-badge');
   const chatTabDmBadge = get('chat-tab-dm-badge');
+  const chatSearchInput = get('chat-search');
+  const chatSearchClear = get('chat-search-clear');
+  const chatDmThreads = get('chat-dm-threads');
   const chatTargetBar = get('chat-target');
   const chatTargetLabel = get('chat-target-label');
   const chatTargetClear = get('chat-target-clear');
@@ -2652,6 +2655,7 @@ export function createHudSession(bridge) {
   let lastAnnouncedUnreadCount = 0;
   let chatTarget = null;
   let chatScope = 'room';
+  let chatQuery = '';
   const renderedChatKeys = new Set();
   const chatTimeFormatters = new Map();
   let selfEmoteTimer;
@@ -3003,8 +3007,10 @@ export function createHudSession(bridge) {
   function updateChatEmptyState() {
     if (!chatEmpty) return;
     const tab = chatChannels.getActiveTab();
-    const key =
-      tab === 'room'
+    const hasQuery = typeof chatQuery === 'string' && chatQuery.trim().length > 0;
+    const key = hasQuery
+      ? 'chat.searchNoMatches'
+      : tab === 'room'
         ? 'chat.emptyRoom'
         : tab === 'nearby'
           ? 'chat.emptyNearby'
@@ -3040,7 +3046,16 @@ export function createHudSession(bridge) {
 
   function renderChatLogForActiveTab() {
     chatLogDirty = false;
-    const entries = chatChannels.getMessages();
+    const query = typeof chatQuery === 'string' ? chatQuery : '';
+    const dmPartnerId =
+      typeof chatChannels.getActiveDmPartnerId === 'function'
+        ? chatChannels.getActiveDmPartnerId()
+        : null;
+    const entries = chatChannels.getMessages(undefined, {
+      query,
+      dmPartnerId,
+      selfId: self?.id,
+    });
     if (entries.length === 0) {
       if (typeof chatLogLiveRegion !== 'undefined') {
         chatLogLiveRegion.runSilentUpdate(() => {
@@ -3064,9 +3079,13 @@ export function createHudSession(bridge) {
       }
       rebuildRenderedChatLines();
     }
+    if (typeof renderChatDmThreads === 'function') {
+      renderChatDmThreads();
+    }
     updateChatEmptyState();
     scheduleChatScrollToBottom();
     if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
+    return { count: entries.length, total: entries.length };
   }
 
   function syncChatTabBadges() {
@@ -3086,15 +3105,23 @@ export function createHudSession(bridge) {
     });
     if (activeTab === 'room') {
       if (chatTarget) clearChatTarget({ announce: false });
+      else chatChannels.setActiveDmPartner?.(null, { chatOpen: !chatBody.hidden });
       setChatScope('room', { announce: false });
     } else if (activeTab === 'nearby') {
       if (chatTarget) clearChatTarget({ announce: false });
+      else chatChannels.setActiveDmPartner?.(null, { chatOpen: !chatBody.hidden });
       setChatScope('nearby', { announce: false });
     } else {
+      if (activeTab === 'dm' && chatTarget) {
+        chatChannels.setActiveDmPartner?.(chatTarget.id, { chatOpen: !chatBody.hidden });
+      }
       if (isChatComposerBlocked()) {
         stopLocalTyping({ send: true });
       }
       renderChatTarget();
+    }
+    if (typeof renderChatDmThreads === 'function') {
+      renderChatDmThreads();
     }
     if (chatBody.hidden) {
       chatLogDirty = true;
@@ -3122,6 +3149,162 @@ export function createHudSession(bridge) {
     onSelect: (tab) => {
       applyChatTabSelection(tab, { announce: true });
     },
+  });
+
+  const chatSearchController = createSearchFieldController({
+    input: chatSearchInput,
+    clearBtn: chatSearchClear,
+    announcer,
+    dedupeKey: 'chat-search',
+    onFocus: clearInput,
+    onQueryChange: (nextValue) => {
+      chatQuery = nextValue;
+      return renderChatLogForActiveTab();
+    },
+    formatStatus: ({ count, cleared }) => {
+      if (cleared) {
+        return count === 1
+          ? t('chat.searchClearedSingular')
+          : t('chat.searchClearedPlural', { count });
+      }
+      if (count === 0) return t('chat.searchNoMatches');
+      return count === 1
+        ? t('chat.searchResultsSingular')
+        : t('chat.searchResultsPlural', { count });
+    },
+  });
+
+  function clearChatSearch() {
+    chatSearchController.clear({ focusInput: false, announce: false });
+  }
+
+  function renderChatDmThreads() {
+    if (!chatDmThreads) return;
+    if (chatChannels.getActiveTab() !== 'dm') {
+      chatDmThreads.hidden = true;
+      chatDmThreads.replaceChildren();
+      return;
+    }
+    const partners = chatChannels.getDmPartners(self?.id);
+    if (partners.length === 0) {
+      chatDmThreads.hidden = true;
+      chatDmThreads.replaceChildren();
+      return;
+    }
+    const activePartnerId = chatChannels.getActiveDmPartnerId();
+    const frag = document.createDocumentFragment();
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'chat-dm-chip';
+    allBtn.dataset.dmPartner = '';
+    allBtn.setAttribute('aria-pressed', String(activePartnerId === null));
+    const allLabel = document.createElement('span');
+    allLabel.className = 'chat-dm-chip-label';
+    allLabel.textContent = t('chat.dmThreadAll');
+    allBtn.append(allLabel);
+    frag.append(allBtn);
+
+    for (const partner of partners) {
+      const livePeer = others.get(partner.id);
+      const displayName = livePeer?.name || partner.name;
+      const isSelected = activePartnerId === partner.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chat-dm-chip';
+      btn.dataset.dmPartner = partner.id;
+      btn.setAttribute('aria-pressed', String(isSelected));
+      const label = document.createElement('span');
+      label.className = 'chat-dm-chip-label';
+      label.textContent = displayName;
+      btn.append(label);
+      if (partner.unreadCount > 0 && !isSelected) {
+        const badge = document.createElement('span');
+        badge.className = 'chat-dm-chip-badge';
+        badge.setAttribute('aria-hidden', 'true');
+        badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
+        btn.append(badge);
+        btn.setAttribute(
+          'aria-label',
+          t('chat.dmThreadUnreadAria', { name: displayName, count: partner.unreadCount }),
+        );
+      }
+      frag.append(btn);
+    }
+
+    chatDmThreads.replaceChildren(frag);
+    chatDmThreads.hidden = false;
+  }
+
+  function selectDmPartnerChip(partnerId) {
+    const normalizedId = typeof partnerId === 'string' && partnerId ? partnerId : null;
+    if (!normalizedId) {
+      if (chatTarget) {
+        clearChatTarget({ announce: false });
+      }
+      chatChannels.setActiveDmPartner(null, { chatOpen: !chatBody.hidden });
+      renderChatTarget();
+      renderChatDmThreads();
+      renderChatLogForActiveTab();
+      updateUnread();
+      announcer.announcePolite(t('chat.dmThreadAllAnnounce'), {
+        dedupeKey: 'chat-dm-thread',
+        forceRepeat: true,
+      });
+      return;
+    }
+
+    const target = others.get(normalizedId);
+    let canReply = false;
+    let unavailableReason = null;
+    let unavailableName = '';
+    if (target) {
+      const availability = projectVisitorAvailability(target, { blockedPeers });
+      if (availability.canMessage) {
+        canReply = true;
+      } else {
+        unavailableReason = availability.blocked
+          ? 'blocked'
+          : availability.quiet
+            ? 'quiet'
+            : 'unavailable';
+        unavailableName = target.name;
+      }
+    } else {
+      unavailableReason = 'offline';
+    }
+
+    if (canReply) {
+      setChatTarget(target, { announce: false });
+    } else {
+      if (chatTarget) {
+        clearChatTarget({ announce: false });
+      }
+      chatChannels.setActiveDmPartner(normalizedId, { chatOpen: !chatBody.hidden });
+      renderChatTarget();
+    }
+    renderChatDmThreads();
+    renderChatLogForActiveTab();
+    updateUnread();
+
+    if (unavailableReason) {
+      reportUnavailableDm(unavailableReason, unavailableName);
+    } else {
+      const partnerName =
+        target?.name ||
+        chatChannels.getDmPartners(self?.id).find((p) => p.id === normalizedId)?.name ||
+        normalizedId;
+      announcer.announcePolite(t('chat.dmThreadSelectedAnnounce', { name: partnerName }), {
+        dedupeKey: 'chat-dm-thread',
+        forceRepeat: true,
+      });
+    }
+  }
+
+  chatDmThreads?.addEventListener('click', (event) => {
+    const chip = event.target?.closest?.('.chat-dm-chip');
+    if (!chip || !chatDmThreads.contains(chip)) return;
+    selectDmPartnerChip(chip.dataset.dmPartner ?? '');
   });
 
   function renderChatScope({ nearbyCount = undefined } = {}) {
@@ -3224,12 +3407,26 @@ export function createHudSession(bridge) {
       stopLocalTyping();
     }
     chatTarget = { id: player.id, name: player.name, color: player.color };
+    const partnerResult = chatChannels.setActiveDmPartner?.(player.id, {
+      chatOpen: !chatBody.hidden,
+    });
     const currentTab = chatChannels.getActiveTab();
     if (currentTab === 'room' || currentTab === 'nearby') {
       chatTabsController.setActiveTab('dm', { focus: false, notify: false });
       applyChatTabSelection('dm', { announce: false });
     } else {
       renderChatTarget();
+      if (currentTab === 'dm') {
+        renderChatDmThreads();
+        if (partnerResult?.changed) {
+          if (chatBody.hidden) {
+            chatLogDirty = true;
+          } else {
+            renderChatLogForActiveTab();
+          }
+        }
+        updateUnread();
+      }
     }
     if (announce) {
       announcer.announcePolite(t('chat.dmTarget', { name: chatTarget.name }), {
@@ -3245,6 +3442,18 @@ export function createHudSession(bridge) {
       stopLocalTyping();
     }
     chatTarget = null;
+    const partnerResult = chatChannels.setActiveDmPartner?.(null, {
+      chatOpen: !chatBody.hidden,
+    });
+    if (partnerResult?.changed && chatChannels.getActiveTab() === 'dm') {
+      renderChatDmThreads();
+      if (chatBody.hidden) {
+        chatLogDirty = true;
+      } else {
+        renderChatLogForActiveTab();
+      }
+      updateUnread();
+    }
     renderChatTarget();
     if (announce && hadTarget) {
       if (isChatComposerBlocked()) {
@@ -3351,6 +3560,9 @@ export function createHudSession(bridge) {
     }
     updateChatAlertButton();
     renderChatTarget();
+    if (typeof renderChatDmThreads === 'function') {
+      renderChatDmThreads();
+    }
     updateChatEmptyState();
     syncChatTabBadges();
     updateChatJumpLatest();
@@ -8135,6 +8347,9 @@ export function createHudSession(bridge) {
       }
       chatChannels.clearUnreadForTab();
       updateUnread();
+      if (typeof renderChatDmThreads === 'function') {
+        renderChatDmThreads();
+      }
       renderChatScope();
       if (chatLogDirty) {
         renderChatLogForActiveTab();
@@ -8288,6 +8503,7 @@ export function createHudSession(bridge) {
     const storeResult = chatChannels.addMessage(payload, {
       isRemoteLive,
       chatOpen: !chatBody.hidden,
+      selfId: self?.id,
     });
     let messageHasSelfMention = false;
     const handleLiveFeedback = (hasSelfMention) => {
@@ -8302,7 +8518,17 @@ export function createHudSession(bridge) {
         if (kind) cocoAudio.playChatAlert(kind);
       }
     };
-    if (storeResult.isVisibleInActiveTab && !chatBody.hidden) {
+    const activeQuery = typeof chatQuery === 'string' ? chatQuery : '';
+    const hasActiveQuery = activeQuery.trim().length > 0;
+    const matchesActiveSearch =
+      !hasActiveQuery ||
+      (typeof chatChannels.matchesMessage === 'function'
+        ? chatChannels.matchesMessage(storeResult.entry, {
+            query: activeQuery,
+            selfId: self?.id,
+          })
+        : true);
+    if (storeResult.isVisibleInActiveTab && matchesActiveSearch && !chatBody.hidden) {
       const ctx = {
         ...makeChatCtx(),
         onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? name),
@@ -8322,15 +8548,24 @@ export function createHudSession(bridge) {
       const channelQueue = renderedChatLinesByChannel[storeResult.channel];
       if (channelQueue) channelQueue.push(line);
       if (storeResult.evicted) {
-        const evictedLine = channelQueue?.shift();
-        if (
-          evictedLine?.dataset?.messageId &&
-          typeof renderedChatLinesById !== 'undefined' &&
-          renderedChatLinesById.get(evictedLine.dataset.messageId) === evictedLine
-        ) {
-          renderedChatLinesById.delete(evictedLine.dataset.messageId);
+        const isFilteredView =
+          hasActiveQuery ||
+          (storeResult.channel === 'dm' &&
+            chatChannels.getActiveTab() === 'dm' &&
+            Boolean(chatChannels.getActiveDmPartnerId?.()));
+        if (isFilteredView) {
+          renderChatLogForActiveTab();
+        } else {
+          const evictedLine = channelQueue?.shift();
+          if (
+            evictedLine?.dataset?.messageId &&
+            typeof renderedChatLinesById !== 'undefined' &&
+            renderedChatLinesById.get(evictedLine.dataset.messageId) === evictedLine
+          ) {
+            renderedChatLinesById.delete(evictedLine.dataset.messageId);
+          }
+          evictedLine?.remove();
         }
-        evictedLine?.remove();
       }
       chatEmpty.hidden = true;
       const isSelfMsg = Boolean(self && id === self.id);
@@ -8347,7 +8582,7 @@ export function createHudSession(bridge) {
         updateChatJumpLatest();
       }
     } else {
-      if (storeResult.isVisibleInActiveTab && chatBody.hidden) {
+      if (storeResult.isVisibleInActiveTab && matchesActiveSearch && chatBody.hidden) {
         chatLogDirty = true;
       }
       if (isRemoteLive) {
@@ -8357,6 +8592,10 @@ export function createHudSession(bridge) {
           : { hasSelfMention: false };
         handleLiveFeedback(formatted.hasSelfMention);
       }
+    }
+
+    if (storeResult.channel === 'dm' && typeof renderChatDmThreads === 'function') {
+      renderChatDmThreads();
     }
 
     const bubbleTarget = resolveChatBubbleTarget({ id, selfId: self?.id, dm, fromHistory });
@@ -8409,14 +8648,24 @@ export function createHudSession(bridge) {
 
     const isChatHidden = typeof chatBody !== 'undefined' ? Boolean(chatBody?.hidden) : false;
     if (typeof chatChannels !== 'undefined') {
-      const { addedToActiveView } = chatChannels.addHistoryBatch(pending);
+      const { addedToActiveView } = chatChannels.addHistoryBatch(pending, { selfId: self?.id });
+      if (typeof renderChatDmThreads === 'function') {
+        renderChatDmThreads();
+      }
       if (!addedToActiveView) return;
       if (isChatHidden) {
         chatLogDirty = true;
         return;
       }
+      const hasActiveQuery = typeof chatQuery === 'string' && chatQuery.trim().length > 0;
+      const hasActiveDmPartner =
+        chatChannels.getActiveTab() === 'dm' && Boolean(chatChannels.getActiveDmPartnerId?.());
       const counts = chatChannels.getBufferCounts();
-      if (chatChannels.getActiveTab() === 'all' && (counts.dm > 0 || counts.nearby > 0)) {
+      if (
+        hasActiveQuery ||
+        hasActiveDmPartner ||
+        (chatChannels.getActiveTab() === 'all' && (counts.dm > 0 || counts.nearby > 0))
+      ) {
         renderChatLogForActiveTab();
         return;
       }
@@ -8725,7 +8974,9 @@ export function createHudSession(bridge) {
       clearRosterContainers();
       clearChatTarget();
       chatChannels.reset();
+      clearChatSearch();
       chatTabsController.setActiveTab('all', { focus: false, notify: false });
+      renderChatDmThreads();
       renderedChatKeys.clear();
       clearOfflineChatOutbox();
       clearChatStatus();
@@ -9114,7 +9365,9 @@ export function createHudSession(bridge) {
     chatInput.value = '';
     chatScope = 'room';
     chatChannels.reset();
+    clearChatSearch();
     chatTabsController.setActiveTab('all', { focus: false, notify: false });
+    renderChatDmThreads();
     clearChatTarget();
     renderedChatKeys.clear();
     clearChatStatus();

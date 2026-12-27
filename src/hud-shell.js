@@ -511,6 +511,31 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <span id="chat-tab-dm-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
         </button>
       </div>
+      <div class="search-field chat-search">
+        <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+        <input
+          id="chat-search"
+          type="search"
+          class="search-field-input"
+          placeholder="Search messages…"
+          data-i18n-placeholder="chat.searchPlaceholder"
+          aria-label="Search messages"
+          data-i18n-aria-label="chat.searchAria"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button
+          id="chat-search-clear"
+          type="button"
+          class="search-field-clear"
+          aria-label="Clear message search"
+          data-i18n-aria-label="chat.searchClearAria"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+        </button>
+      </div>
+      <div id="chat-dm-threads" class="chat-dm-threads" role="group" aria-label="Direct message threads" data-i18n-aria-label="chat.dmThreadsAria" hidden></div>
       <div id="chat-tabpanel" class="chat-log-wrap" role="tabpanel" aria-labelledby="chat-tab-all">
         <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
         <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
