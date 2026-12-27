@@ -193,4 +193,198 @@ export const REGION_LABELS = {
     en: ['East Rest Lounge', 'East Rest Lounge'],
     ko: ['동쪽 휴식 라운지', '동쪽 휴식 라운지'],
   },
+  'Acceso Túnel': {
+    en: ['Acceso Túnel', 'Tunnel Access'],
+    ko: ['터널 진입로', '터널 진입로'],
+  },
+  'Arco de las Estrellas Este': {
+    en: ['Arco de las Estrellas Este', 'East Starlight Arch'],
+    ko: ['동쪽 별빛 아치', '동쪽 별빛 아치'],
+  },
+  'Arco de las Estrellas Oeste': {
+    en: ['Arco de las Estrellas Oeste', 'West Starlight Arch'],
+    ko: ['서쪽 별빛 아치', '서쪽 별빛 아치'],
+  },
+  'Avenida de la Estación': {
+    en: ['Avenida de la Estación', 'Station Avenue'],
+    ko: ['중앙역 대로', '중앙역 대로'],
+  },
+  'Avenida del Mercado': {
+    en: ['Avenida del Mercado', 'Market Avenue'],
+    ko: ['시장 대로', '시장 대로'],
+  },
+  'Barrio de los Artistas': {
+    en: ['Barrio de los Artistas', 'Artists Quarter'],
+    ko: ['예술가 지구', '예술가 지구'],
+  },
+  'Callejón de la Panadería': {
+    en: ['Callejón de la Panadería', 'Bakery Alley'],
+    ko: ['빵집 골목', '빵집 골목'],
+  },
+  'Callejón de los Artistas': {
+    en: ['Callejón de los Artistas', 'Artists Alley'],
+    ko: ['예술가 골목', '예술가 골목'],
+  },
+  'Callejón de los Sueños': {
+    en: ['Callejón de los Sueños', 'Alley of Dreams'],
+    ko: ['꿈의 골목', '꿈의 골목'],
+  },
+  'Callejón del Farol Oeste': {
+    en: ['Callejón del Farol Oeste', 'West Lantern Alley'],
+    ko: ['서쪽 등불 골목', '서쪽 등불 골목'],
+  },
+  'Callejón del Reloj': {
+    en: ['Callejón del Reloj', 'Clocktower Alley'],
+    ko: ['시계탑 골목', '시계탑 골목'],
+  },
+  'Camino de las Linternas': {
+    en: ['Camino de las Linternas', 'Lantern Path'],
+    ko: ['등불 산책로', '등불 산책로'],
+  },
+  'Camino del Panteón': {
+    en: ['Camino del Panteón', 'Sanctuary Path'],
+    ko: ['촛불 성소 길', '촛불 성소 길'],
+  },
+  'Crown Tower': {
+    en: ['Crown Tower', 'Torre de la Corona'],
+    ko: ['왕관 탑', '왕관 탑'],
+  },
+  'Cuesta de las Flores': {
+    en: ['Cuesta de las Flores', 'Flower Slope'],
+    ko: ['꽃길 오르막', '꽃길 오르막'],
+  },
+  'Cuesta del Consejo': {
+    en: ['Cuesta del Consejo', 'Council Slope'],
+    ko: ['회의실 언덕길', '회의실 언덕길'],
+  },
+  'Gallery Balcony Casa': {
+    en: ['Gallery Balcony Casa', 'Gallery Balcony Casa'],
+    ko: ['회랑 발코니 카사', '회랑 발코니 카사'],
+  },
+  'Gallery Casa': {
+    en: ['Gallery Casa', 'Gallery Casa'],
+    ko: ['회랑 카사', '회랑 카사'],
+  },
+  'Lantern Street Shop': {
+    en: ['Lantern Street Shop', 'Tienda de las Luces'],
+    ko: ['등불 거리 상점', '등불 거리 상점'],
+  },
+  'Mercado de Guitarras': {
+    en: ['Mercado de Guitarras', 'Guitar Market'],
+    ko: ['기타 시장', '기타 시장'],
+  },
+  'Mirador del Acantilado Norte': {
+    en: ['Mirador del Acantilado Norte', 'North Cliff Overlook'],
+    ko: ['북쪽 절벽 전망대', '북쪽 절벽 전망대'],
+  },
+  'Mirador del Acantilado Sur': {
+    en: ['Mirador del Acantilado Sur', 'South Cliff Overlook'],
+    ko: ['남쪽 절벽 전망대', '남쪽 절벽 전망대'],
+  },
+  'Mirador del Café Oeste': {
+    en: ['Mirador del Café Oeste', 'West Café Overlook'],
+    ko: ['서쪽 카페 전망대', '서쪽 카페 전망대'],
+  },
+  'Mirador del Consejo': {
+    en: ['Mirador del Consejo', 'Council Overlook'],
+    ko: ['대회의실 전망대', '대회의실 전망대'],
+  },
+  'Pasarela Norte Estación': {
+    en: ['Pasarela Norte Estación', 'North Station Walkway'],
+    ko: ['중앙역 북쪽 보행교', '중앙역 북쪽 보행교'],
+  },
+  'Paseo de la Música': {
+    en: ['Paseo de la Música', 'Music Promenade'],
+    ko: ['음악 산책로', '음악 산책로'],
+  },
+  'Paseo de las Velas': {
+    en: ['Paseo de las Velas', 'Candle Promenade'],
+    ko: ['촛불 산책로', '촛불 산책로'],
+  },
+  'Paseo del Comercio': {
+    en: ['Paseo del Comercio', 'Commerce Promenade'],
+    ko: ['상업 거리', '상업 거리'],
+  },
+  'Paseo del Gimnasio': {
+    en: ['Paseo del Gimnasio', 'Fitness Promenade'],
+    ko: ['피트니스 산책로', '피트니스 산책로'],
+  },
+  'Plaza Abuelita': {
+    en: ['Plaza Abuelita', 'Abuelita Plaza'],
+    ko: ['할머니 광장', '할머니 광장'],
+  },
+  'Plaza Casa': {
+    en: ['Plaza Casa', 'Plaza Casa'],
+    ko: ['광장 카사', '광장 카사'],
+  },
+  'Plaza Mercado Oeste': {
+    en: ['Plaza Mercado Oeste', 'West Market Plaza'],
+    ko: ['서쪽 시장 광장', '서쪽 시장 광장'],
+  },
+  'Plaza Supermercado': {
+    en: ['Plaza Supermercado', 'Supermarket Plaza'],
+    ko: ['슈퍼마켓 광장', '슈퍼마켓 광장'],
+  },
+  'Plaza del Consejo': {
+    en: ['Plaza del Consejo', 'Council Plaza'],
+    ko: ['대회의실 광장', '대회의실 광장'],
+  },
+  'Puente de Cristal': {
+    en: ['Puente de Cristal', 'Crystal Bridge'],
+    ko: ['수정 전망교', '수정 전망교'],
+  },
+  'Puente del Ocaso': {
+    en: ['Puente del Ocaso', 'Sunset Bridge'],
+    ko: ['노을빛 다리', '노을빛 다리'],
+  },
+  'Puente del Teleférico': {
+    en: ['Puente del Teleférico', 'Cable Car Bridge'],
+    ko: ['케이블카 하늘다리', '케이블카 하늘다리'],
+  },
+  'Rampa Estación Oeste': {
+    en: ['Rampa Estación Oeste', 'West Station Ramp'],
+    ko: ['서쪽 역 경사로', '서쪽 역 경사로'],
+  },
+  'Rampa Mercado Oeste': {
+    en: ['Rampa Mercado Oeste', 'West Market Ramp'],
+    ko: ['서쪽 시장 경사로', '서쪽 시장 경사로'],
+  },
+  'Rampa de la Ciudad Baja': {
+    en: ['Rampa de la Ciudad Baja', 'Lower City Ramp'],
+    ko: ['아래 도시 경사로', '아래 도시 경사로'],
+  },
+  'Rampa del Túnel Sur': {
+    en: ['Rampa del Túnel Sur', 'South Tunnel Ramp'],
+    ko: ['남쪽 터널 경사로', '남쪽 터널 경사로'],
+  },
+  'Sendero de los Alebrijes': {
+    en: ['Sendero de los Alebrijes', 'Alebrije Trail'],
+    ko: ['알레브리헤 산책로', '알레브리헤 산책로'],
+  },
+  'Sendero de los Arcos': {
+    en: ['Sendero de los Arcos', 'Arch Trail'],
+    ko: ['아치 산책로', '아치 산책로'],
+  },
+  'Sendero del Cenote': {
+    en: ['Sendero del Cenote', 'Cenote Trail'],
+    ko: ['세노테 산책로', '세노테 산책로'],
+  },
+  'Subida de los Artistas': {
+    en: ['Subida de los Artistas', 'Artists Ascent'],
+    ko: ['예술가 언덕길', '예술가 언덕길'],
+  },
+  'Subida del Panteón Este': {
+    en: ['Subida del Panteón Este', 'East Sanctuary Ascent'],
+    ko: ['동쪽 성소 오르막길', '동쪽 성소 오르막길'],
+  },
+};
+
+export const REGION_PATTERN_LABELS = {
+  directions: {
+    West: { en: 'West', ko: '서쪽' },
+    East: { en: 'East', ko: '동쪽' },
+  },
+  hills: { en: 'Hills', ko: '언덕' },
+  terrace: { en: 'Terrace', ko: '테라스' },
+  casa: { en: 'Casa', ko: '카사' },
 };

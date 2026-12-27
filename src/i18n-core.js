@@ -646,12 +646,40 @@ function stripKoreanSuffix(text) {
     .trim();
 }
 
+const HILLS_TERRACE_RE = /^(West|East) Hills · Terrace (\d+)$/;
+const TERRACE_CASA_RE = /^(West|East) Terrace (\d+) Casa$/;
+const DERIVED_CASA_RE = /^(.+) Casa$/;
+
 export function localizeRegion(area, locale = currentLocale) {
   if (!area) return { location: '', caption: '' };
   const entry = localeData?.REGION_LABELS?.[area];
   if (entry) {
     const pair = entry[locale] ?? entry.en;
     return { location: pair[0], caption: pair[1] };
+  }
+  const patterns = localeData?.REGION_PATTERN_LABELS;
+  if (patterns) {
+    const hillsMatch = HILLS_TERRACE_RE.exec(area);
+    if (hillsMatch) {
+      const dir = patterns.directions[hillsMatch[1]];
+      const label = `${dir[locale] ?? dir.en} ${patterns.hills[locale] ?? patterns.hills.en} · ${patterns.terrace[locale] ?? patterns.terrace.en} ${hillsMatch[2]}`;
+      return { location: label, caption: label };
+    }
+    const terraceCasaMatch = TERRACE_CASA_RE.exec(area);
+    if (terraceCasaMatch) {
+      const dir = patterns.directions[terraceCasaMatch[1]];
+      const label = `${dir[locale] ?? dir.en} ${patterns.terrace[locale] ?? patterns.terrace.en} ${terraceCasaMatch[2]} ${patterns.casa[locale] ?? patterns.casa.en}`;
+      return { location: label, caption: label };
+    }
+    const casaMatch = DERIVED_CASA_RE.exec(area);
+    if (casaMatch) {
+      const baseEntry = localeData.REGION_LABELS?.[casaMatch[1]];
+      if (baseEntry) {
+        const pair = baseEntry[locale] ?? baseEntry.en;
+        const label = `${pair[0]} ${patterns.casa[locale] ?? patterns.casa.en}`;
+        return { location: label, caption: label };
+      }
+    }
   }
   if (area === 'Marigold Bridge') {
     return { location: 'Marigold Bridge', caption: 'Puente de Flores' };
