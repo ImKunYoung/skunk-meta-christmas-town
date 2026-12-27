@@ -2,6 +2,7 @@
 body.photo-mode #names,
 body.photo-mode .top-bar,
 body.photo-mode .hud-stack > :not(#event-toast):not(#connection-banner),
+body.photo-mode #interactive-toast,
 body.photo-mode .location,
 body.photo-mode .meeting-slide-reader,
 body.photo-mode .wayfinding-pill,

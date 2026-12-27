@@ -979,3 +979,308 @@ test('createHudToastController renders multiple action buttons with primary/seco
   assert.deepEqual(invoked, ['locate-2', 'jump-3']);
   assert.equal(fx.interactiveToast.hidden, true);
 });
+
+test('setInteractivePaused hides active alert without promoting or restoring focus, queues silently with room-over-session eviction, and resumes valid alerts on unpause', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness({ maxQueueSize: 2 });
+
+  fx.inviteBtn.focus();
+  fx.controller.showToast('Elena raised their hand', 'In Lantern Street', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Elena',
+    onAction: () => {},
+    key: 'hand-raise:elena',
+    scope: 'room',
+  });
+  fx.controller.showToast('Sol rang you', 'Near Plaza', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Sol',
+    onAction: () => {},
+    key: 'ring:sol',
+    scope: 'room',
+  });
+  fx.controller.showToast('New headset', 'AirPods', {
+    actionLabel: 'Switch',
+    actionAriaLabel: 'Switch to AirPods',
+    onAction: () => {},
+    key: 'audio-device:airpods',
+    scope: 'session',
+  });
+  assert.equal(fx.controller.hasActiveInteractive(), true);
+  assert.equal(fx.controller.getQueueLength(), 2);
+
+  // Move focus into the toast before pausing (simulating Photo Mode managing focus separately).
+  const actionBtn = fx.interactiveToast.querySelector('.event-toast-action');
+  actionBtn.focus();
+  const announcementsBeforePause = fx.announcements.length;
+
+  // Enter Photo Mode -> pause interactive toasts without restoring focus or promoting queued items.
+  fx.controller.setInteractivePaused(true, { restoreFocus: false });
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.hasActiveInteractive(), false);
+  assert.equal(fx.controller.getQueueLength(), 2);
+  assert.equal(fx.announcements.length, announcementsBeforePause);
+  assert.notEqual(
+    fx.doc.activeElement,
+    fx.inviteBtn,
+    'pausing with restoreFocus: false must not restore focus',
+  );
+
+  // Status toasts (#event-toast) still render and announce while interactive toasts are paused.
+  fx.controller.showToast('Photo Mode', 'Press Space to capture.');
+  assert.equal(fx.statusToast.hidden, false);
+  assert.match(fx.readText(fx.statusToast), /Photo Mode/);
+
+  // Incoming interactive toast while paused stays hidden, silent, and evicts oldest room alert before session alert.
+  const announcementsAfterStatus = fx.announcements.length;
+  const shown = fx.controller.showToast('Mateo raised their hand', 'In Harbor', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Mateo',
+    onAction: () => {},
+    key: 'hand-raise:mateo',
+    scope: 'room',
+  });
+  assert.equal(shown, true);
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.hasActiveInteractive(), false);
+  assert.equal(fx.controller.getQueueLength(), 2);
+  assert.equal(
+    fx.announcements.length,
+    announcementsAfterStatus,
+    'incoming interactive alerts must not announce while paused',
+  );
+
+  // Prune the paused active alert (Elena lowered hand) and the newly queued alert (Mateo lowered hand).
+  assert.equal(fx.controller.dismissByKey('hand-raise:elena'), true);
+  assert.equal(fx.controller.dismissByKey('hand-raise:mateo'), true);
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.getQueueLength(), 1);
+  assert.equal(fx.announcements.length, announcementsAfterStatus);
+
+  // Exit Photo Mode -> resumes and announces the surviving session alert (AirPods).
+  fx.controller.setInteractivePaused(false);
+  assert.equal(fx.interactiveToast.hidden, false);
+  assert.equal(fx.controller.hasActiveInteractive(), true);
+  assert.equal(fx.controller.getQueueLength(), 0);
+  assert.match(fx.readText(fx.interactiveToast), /New headset/);
+  assert.equal(fx.announcements.length, announcementsAfterStatus + 1);
+  assert.match(fx.announcements.at(-1), /New headset/);
+});
+
+test('dismissByKey removes active and queued alerts outside Photo Mode with safe focus handling and updates queue badge', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+
+  fx.inviteBtn.focus();
+  fx.controller.showToast('Elena raised their hand', 'In Lantern Street', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Elena',
+    onAction: () => {},
+    key: 'hand-raise:elena',
+  });
+  fx.controller.showToast('Sol rang you', 'Near Plaza', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Sol',
+    onAction: () => {},
+    key: 'ring:sol',
+  });
+  fx.controller.showToast('Mateo raised their hand', 'In Harbor', {
+    actionLabel: 'Locate',
+    actionAriaLabel: 'Locate Mateo',
+    onAction: () => {},
+    key: 'hand-raise:mateo',
+  });
+  assert.equal(fx.controller.getQueueLength(), 2);
+  assert.equal(
+    fx.interactiveToast.querySelector('.event-toast-queue-count')?.textContent,
+    '+2 more',
+  );
+
+  // Dismissing a queued alert removes it and updates the queue badge without touching active alert.
+  assert.equal(fx.controller.dismissByKey('ring:sol'), true);
+  assert.equal(fx.controller.dismissByKey('ring:unknown'), false);
+  assert.equal(fx.controller.getQueueLength(), 1);
+  assert.match(fx.readText(fx.interactiveToast), /Elena raised their hand/);
+  assert.equal(
+    fx.interactiveToast.querySelector('.event-toast-queue-count')?.textContent,
+    '+1 more',
+  );
+
+  // Focus inside active alert and dismiss it by key -> promotes Mateo and moves focus safely.
+  fx.interactiveToast.querySelector('.event-toast-dismiss').focus();
+  assert.equal(fx.controller.dismissByKey('hand-raise:elena'), true);
+  assert.equal(fx.controller.getQueueLength(), 0);
+  assert.match(fx.readText(fx.interactiveToast), /Mateo raised their hand/);
+  assert.equal(fx.interactiveToast.querySelector('.event-toast-queue-badge'), null);
+  assert.equal(fx.doc.activeElement, fx.interactiveToast.querySelector('.event-toast-action'));
+
+  // Dismissing the final active alert by key hides the toast and restores focus cleanly.
+  assert.equal(fx.controller.dismissByKey('hand-raise:mateo'), true);
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.hasActiveInteractive(), false);
+  assert.equal(fx.doc.activeElement, fx.inviteBtn);
+});
+
+test('clearInteractiveQueue clears queued alerts while preserving status toast and optionally clears active alert', () => {
+  setLocale('en');
+  const fx = createToastControllerHarness();
+
+  fx.controller.showToast('Saved', 'Photo saved.');
+  fx.controller.showToast('Alert 1', '', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'a1',
+  });
+  fx.controller.showToast('Alert 2', '', {
+    actionLabel: 'Locate',
+    onAction: () => {},
+    key: 'a2',
+  });
+  assert.equal(fx.controller.getQueueLength(), 1);
+
+  fx.controller.clearInteractiveQueue();
+  assert.equal(fx.controller.getQueueLength(), 0);
+  assert.equal(fx.interactiveToast.hidden, false);
+  assert.equal(fx.interactiveToast.querySelector('.event-toast-queue-badge'), null);
+  assert.equal(fx.statusToast.hidden, false);
+
+  fx.controller.clearInteractiveQueue({ includeActive: true });
+  assert.equal(fx.interactiveToast.hidden, true);
+  assert.equal(fx.controller.hasActiveInteractive(), false);
+  assert.equal(fx.statusToast.hidden, false);
+});
+
+test('photo-mode.css hides #interactive-toast during Photo Mode while keeping #event-toast and #connection-banner visible', () => {
+  const photoCss = readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
+  const hideRuleMatch = photoCss.match(/([^{}]+)\{\s*\/\*[\s\S]*?display:\s*none\s*!important;/);
+  assert.ok(
+    hideRuleMatch,
+    'Expected Photo Mode display: none !important rule in src/photo-mode.css',
+  );
+  const selectors = hideRuleMatch[1];
+  assert.match(selectors, /body\.photo-mode\s+#interactive-toast\b/);
+  assert.match(selectors, /:not\(#event-toast\):not\(#connection-banner\)/);
+});
+
+test('applyHandRaisedState and handleIncomingRing suppress chimes in photoMode and dismiss hand-raise alert when lowered', () => {
+  const handFnMatch = hudSrc.match(
+    /function applyHandRaisedState\(id, raised, handRaisedAt = null\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  const ringFnMatch = hudSrc.match(/function handleIncomingRing\(packet\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(handFnMatch, 'Expected applyHandRaisedState in src/hud-session.js');
+  assert.ok(ringFnMatch, 'Expected handleIncomingRing in src/hud-session.js');
+
+  setLocale('en');
+  let photoMode = true;
+  let handSoundCalls = 0;
+  let ringSoundCalls = 0;
+  let ringToastCalls = 0;
+  const dismissedKeys = [];
+  const others = new Map([
+    [
+      'peer-1',
+      {
+        id: 'peer-1',
+        name: 'Elena',
+        x: 1,
+        north: 2,
+        floor: 0,
+        handRaised: false,
+        handRaisedAt: null,
+      },
+    ],
+  ]);
+
+  const sandbox = {
+    self: { id: 'self-1', name: 'Host' },
+    others,
+    blockedPeers: new Set(),
+    quietMode: false,
+    get photoMode() {
+      return photoMode;
+    },
+    chatAlertsEnabled: true,
+    rosterRows: new Map(),
+    presenceCard: { open: false },
+    rosterAreasDirty: false,
+    document: { hidden: false },
+    normalizeHandRaisedAt: (raised, raisedAt) => (raised ? (raisedAt ?? 1000) : null),
+    world: { setLocalHandRaised() {}, setHandRaised() {} },
+    updateRaiseHandUI() {},
+    updatePresenceHandBadge() {},
+    updateRosterRowVoice() {},
+    syncRosterGroups() {},
+    syncOpenVisitorCard() {},
+    districtOf: () => 'Lantern Street',
+    localizeRegion: (raw) => ({ location: raw }),
+    locateVisitor() {},
+    t,
+    announcer: { announcePolite() {} },
+    cocoAudio: {
+      playHandRaiseAlert() {
+        handSoundCalls += 1;
+      },
+      playRingAlert() {
+        ringSoundCalls += 1;
+      },
+    },
+    showToast: () => true,
+    showRingToast: () => {
+      ringToastCalls += 1;
+    },
+    dismissToastByKey: (key) => {
+      dismissedKeys.push(key);
+      return true;
+    },
+  };
+
+  const applyHandRaisedState = vm.runInNewContext(`(${handFnMatch[0]})`, sandbox);
+  const handleIncomingRing = vm.runInNewContext(`(${ringFnMatch[0]})`, sandbox);
+
+  // During Photo Mode: chimes are suppressed for both hand-raise and ring.
+  applyHandRaisedState('peer-1', true, 1000);
+  handleIncomingRing({ fromId: 'peer-1', fromName: 'Elena' });
+  assert.equal(handSoundCalls, 0, 'hand-raise chime must be suppressed in Photo Mode');
+  assert.equal(ringSoundCalls, 0, 'ring chime must be suppressed in Photo Mode');
+  assert.equal(ringToastCalls, 1);
+
+  // Lowering hand calls dismissToastByKey('hand-raise:peer-1').
+  applyHandRaisedState('peer-1', false, null);
+  assert.deepEqual(dismissedKeys, ['hand-raise:peer-1']);
+
+  // Outside Photo Mode: chimes play normally.
+  photoMode = false;
+  applyHandRaisedState('peer-1', true, 2000);
+  handleIncomingRing({ fromId: 'peer-1', fromName: 'Elena' });
+  assert.equal(handSoundCalls, 1);
+  assert.equal(ringSoundCalls, 1);
+});
+
+test('hud-session wires Photo Mode toast pause, peer block/leave key dismissal, and arrive() room-ID change cleanup', () => {
+  // Photo Mode pauses/resumes interactive toasts instead of dismissing once.
+  assert.match(hudSrc, /setInteractiveToastsPaused\(true, \{ restoreFocus: false \}\)/);
+  assert.match(hudSrc, /if \(!photoMode\) \{\s*setInteractiveToastsPaused\(false\);\s*\}/);
+
+  // setPeerBlocked and leave handler dismiss both hand-raise:<id> and ring:<id>.
+  const blockFn = hudSrc.match(/function setPeerBlocked\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(blockFn, 'Expected setPeerBlocked in src/hud-session.js');
+  assert.match(blockFn[0], /dismissToastByKey\(`hand-raise:\$\{id\}`\)/);
+  assert.match(blockFn[0], /dismissToastByKey\(`ring:\$\{id\}`\)/);
+
+  const leaveCase = hudSrc.match(/case 'leave':\s*\{[\s\S]*?break;\s*\}/);
+  assert.ok(leaveCase, 'Expected leave packet handler in src/hud-session.js');
+  assert.match(leaveCase[0], /dismissToastByKey\(`hand-raise:\$\{packet\.id\}`\)/);
+  assert.match(leaveCase[0], /dismissToastByKey\(`ring:\$\{packet\.id\}`\)/);
+
+  // arrive() captures previousRoomId before setActiveRoomId and clears room-scoped toasts on room-ID change even when isRoomSwitch is false.
+  const arriveFn = hudSrc.match(/function arrive\(packet, options = false\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(arriveFn, 'Expected arrive() in src/hud-session.js');
+  assert.match(
+    arriveFn[0],
+    /const previousRoomId = getActiveRoomId\(\);[\s\S]*?const roomChanged = Boolean\(\s*previousRoomId && assignedRoomId && previousRoomId !== assignedRoomId,\s*\);[\s\S]*?setActiveRoomId\(assignedRoomId\);/,
+  );
+  assert.match(
+    arriveFn[0],
+    /if \(isRoomSwitch \|\| roomChanged\) \{\s*dismissToastsByScope\('room', \{ restoreFocus: false \}\);\s*\}/,
+  );
+});

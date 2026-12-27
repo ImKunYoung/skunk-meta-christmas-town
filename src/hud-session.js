@@ -2955,6 +2955,10 @@ export function createHudSession(bridge) {
       world.clearBubble?.(id);
       wayfinding?.handlePeerBlocked(id);
       clearRemotePeerTyping(id);
+      if (typeof dismissToastByKey === 'function') {
+        dismissToastByKey(`hand-raise:${id}`);
+        dismissToastByKey(`ring:${id}`);
+      }
       if (chatTarget && chatTarget.id === id) {
         const targetName = peer?.name ?? chatTarget.name;
         clearChatTarget();
@@ -3536,6 +3540,14 @@ export function createHudSession(bridge) {
 
   function dismissToast(options) {
     toastController.dismissToast(options);
+  }
+
+  function dismissToastByKey(key, options) {
+    return toastController.dismissByKey(key, options);
+  }
+
+  function setInteractiveToastsPaused(paused, options) {
+    toastController.setInteractivePaused(paused, options);
   }
 
   function dismissStatusToast() {
@@ -4489,13 +4501,14 @@ export function createHudSession(bridge) {
       } else {
         closeVisitorCard({ restoreFocus: false, announce: false });
         cancelClickToMove({ clearHover: true });
-        if (hasActiveInteractiveToast()) {
-          dismissToast({ restoreFocus: false });
-        }
+        setInteractiveToastsPaused(true, { restoreFocus: false });
         void loadPhotoModule().catch(() => {});
       }
       document.body.classList.toggle('photo-mode', photoMode);
       document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
+      if (!photoMode) {
+        setInteractiveToastsPaused(false);
+      }
       wayfinding?.setPhotoMode?.(photoMode);
       syncVoiceRangeHalo();
       updatePhotoUI();
@@ -7199,7 +7212,11 @@ export function createHudSession(bridge) {
     if (presenceCard?.open) syncRosterGroups();
     else rosterAreasDirty = true;
     syncOpenVisitorCard(id);
-    if (!wasRaised && nextRaised && !quietMode && !blockedPeers.has(id)) {
+    if (!nextRaised) {
+      if (typeof dismissToastByKey === 'function') {
+        dismissToastByKey(`hand-raise:${id}`);
+      }
+    } else if (!wasRaised && !quietMode && !blockedPeers.has(id)) {
       const rawArea = districtOf(peer.x, peer.north, peer.floor);
       const area = rawArea ? localizeRegion(rawArea).location : '';
       const title = t('handRaise.toastTitle', { name: peer.name });
@@ -7220,7 +7237,8 @@ export function createHudSession(bridge) {
             : t('handRaise.announce', { name: peer.name }),
         );
       }
-      if (chatAlertsEnabled) {
+      const inPhotoMode = typeof photoMode !== 'undefined' && photoMode;
+      if (chatAlertsEnabled && !inPhotoMode) {
         cocoAudio.playHandRaiseAlert();
       }
     }
@@ -7277,7 +7295,8 @@ export function createHudSession(bridge) {
     if (!self || quietMode) return;
     const fromId = typeof packet.fromId === 'string' ? packet.fromId : '';
     if (fromId && blockedPeers.has(fromId)) return;
-    if (chatAlertsEnabled && !quietMode) {
+    const inPhotoMode = typeof photoMode !== 'undefined' && photoMode;
+    if (chatAlertsEnabled && !quietMode && !inPhotoMode) {
       cocoAudio.playRingAlert();
     }
     const sender = fromId ? others.get(fromId) : null;
@@ -8082,8 +8101,12 @@ export function createHudSession(bridge) {
         announcer,
       });
     }
+    const previousRoomId = getActiveRoomId();
     const assignedRoomId =
-      typeof packet.roomId === 'string' && packet.roomId ? packet.roomId : getActiveRoomId();
+      typeof packet.roomId === 'string' && packet.roomId ? packet.roomId : previousRoomId;
+    const roomChanged = Boolean(
+      previousRoomId && assignedRoomId && previousRoomId !== assignedRoomId,
+    );
     const autoOverflowed =
       !isReconnect &&
       getRequestedRoomOnJoin() !== assignedRoomId &&
@@ -8122,6 +8145,8 @@ export function createHudSession(bridge) {
         clearWaypoint: true,
         clearOfflineOutbox: true,
       });
+    }
+    if (isRoomSwitch || roomChanged) {
       dismissToastsByScope('room', { restoreFocus: false });
     }
     self = {
@@ -8884,6 +8909,8 @@ export function createHudSession(bridge) {
           wayfinding?.handlePeerLeft(packet.id);
           activeSpeakerHud.handlePeerLeft(packet.id);
           clearRemotePeerTyping(packet.id);
+          dismissToastByKey(`hand-raise:${packet.id}`);
+          dismissToastByKey(`ring:${packet.id}`);
           let handledByDmStatus = false;
           if (chatTarget && chatTarget.id === packet.id) {
             const departedName = departed?.name ?? chatTarget.name;

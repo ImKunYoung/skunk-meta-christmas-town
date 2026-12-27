@@ -62,6 +62,7 @@ export function createHudToastController({
   let activeInteractive = null;
   let interactiveQueue = [];
   let toastReturnFocus = null;
+  let interactivePaused = false;
 
   interactiveToast?.addEventListener?.('focusin', (event) => {
     if (isTrackableToastReturnFocus?.(event.relatedTarget)) {
@@ -255,19 +256,22 @@ export function createHudToastController({
     }
   }
 
+  function hideInteractiveElement() {
+    if (!interactiveToast) return;
+    interactiveToast.hidden = true;
+    interactiveToast.classList.remove('has-action');
+    interactiveToast.removeAttribute('role');
+    interactiveToast.removeAttribute('aria-label');
+    interactiveToast.replaceChildren();
+  }
+
   function clearInteractiveSlot({ restoreFocus = true, returnToWorld = false } = {}) {
     if (restoreFocus && interactiveToast && !interactiveToast.hidden) {
       restoreInteractiveFocus({ returnToWorld });
     }
     activeInteractive = null;
     toastReturnFocus = null;
-    if (interactiveToast) {
-      interactiveToast.hidden = true;
-      interactiveToast.classList.remove('has-action');
-      interactiveToast.removeAttribute('role');
-      interactiveToast.removeAttribute('aria-label');
-      interactiveToast.replaceChildren();
-    }
+    hideInteractiveElement();
   }
 
   function promoteNextInteractive({ hadFocus = false, returnToWorld = false } = {}) {
@@ -289,6 +293,7 @@ export function createHudToastController({
   }
 
   function dismissInteractive({ restoreFocus = true, returnToWorld = false } = {}) {
+    if (interactivePaused) return;
     if (!activeInteractive && (!interactiveToast || interactiveToast.hidden)) {
       return;
     }
@@ -300,6 +305,67 @@ export function createHudToastController({
     clearInteractiveSlot({ restoreFocus, returnToWorld });
   }
 
+  function dismissByKey(key, { restoreFocus = true, returnToWorld = false } = {}) {
+    const normalizedKey = normalizeKey(key, null);
+    if (!normalizedKey) return false;
+    let removed = false;
+    if (interactiveQueue.length > 0) {
+      const prevLen = interactiveQueue.length;
+      interactiveQueue = interactiveQueue.filter((entry) => entry.key !== normalizedKey);
+      if (interactiveQueue.length !== prevLen) removed = true;
+    }
+    if (activeInteractive?.key === normalizedKey) {
+      removed = true;
+      if (interactivePaused) {
+        activeInteractive = null;
+      } else {
+        const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
+        if (interactiveQueue.length > 0) {
+          promoteNextInteractive({ hadFocus: restoreFocus && hadFocus, returnToWorld });
+        } else {
+          clearInteractiveSlot({ restoreFocus, returnToWorld });
+        }
+      }
+    } else if (removed && activeInteractive && !interactivePaused) {
+      updateQueueBadge();
+    }
+    return removed;
+  }
+
+  function clearInteractiveQueue({ includeActive = false, restoreFocus = false } = {}) {
+    interactiveQueue = [];
+    if (includeActive) {
+      if (interactivePaused) {
+        activeInteractive = null;
+        toastReturnFocus = null;
+      } else {
+        clearInteractiveSlot({ restoreFocus, returnToWorld: false });
+      }
+    } else if (activeInteractive && !interactivePaused) {
+      updateQueueBadge();
+    }
+  }
+
+  function setInteractivePaused(paused, { restoreFocus = false } = {}) {
+    const nextPaused = Boolean(paused);
+    if (nextPaused === interactivePaused) return;
+    interactivePaused = nextPaused;
+    if (interactivePaused) {
+      if (restoreFocus && interactiveToast && !interactiveToast.hidden) {
+        restoreInteractiveFocus({ returnToWorld: false });
+      }
+      toastReturnFocus = null;
+      hideInteractiveElement();
+      return;
+    }
+    if (activeInteractive) {
+      renderActiveInteractive();
+      announceEntry(activeInteractive, { interactive: true });
+    } else if (interactiveQueue.length > 0) {
+      promoteNextInteractive({ hadFocus: false, returnToWorld: false });
+    }
+  }
+
   function dismissByScope(scope, { restoreFocus = false } = {}) {
     const targetScope = normalizeScope(scope);
     if (statusScope === targetScope) {
@@ -309,13 +375,17 @@ export function createHudToastController({
       interactiveQueue = interactiveQueue.filter((entry) => entry.scope !== targetScope);
     }
     if (activeInteractive?.scope === targetScope) {
-      const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
-      if (interactiveQueue.length > 0) {
-        promoteNextInteractive({ hadFocus: restoreFocus && hadFocus, returnToWorld: false });
+      if (interactivePaused) {
+        activeInteractive = null;
       } else {
-        clearInteractiveSlot({ restoreFocus, returnToWorld: false });
+        const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
+        if (interactiveQueue.length > 0) {
+          promoteNextInteractive({ hadFocus: restoreFocus && hadFocus, returnToWorld: false });
+        } else {
+          clearInteractiveSlot({ restoreFocus, returnToWorld: false });
+        }
       }
-    } else if (activeInteractive) {
+    } else if (activeInteractive && !interactivePaused) {
       updateQueueBadge();
     }
   }
@@ -375,6 +445,30 @@ export function createHudToastController({
         scope: normalizedScope,
         key: normalizedKey,
       };
+
+      if (interactivePaused) {
+        if (normalizedKey && activeInteractive?.key === normalizedKey) {
+          activeInteractive = entry;
+          return true;
+        }
+        if (normalizedKey) {
+          const existingIdx = interactiveQueue.findIndex((item) => item.key === normalizedKey);
+          if (existingIdx >= 0) {
+            interactiveQueue[existingIdx] = entry;
+            return true;
+          }
+        }
+        if (interactiveQueue.length >= maxQueueSize) {
+          const oldestRoomIdx = interactiveQueue.findIndex((item) => item.scope === 'room');
+          if (oldestRoomIdx >= 0) {
+            interactiveQueue.splice(oldestRoomIdx, 1);
+          } else {
+            interactiveQueue.shift();
+          }
+        }
+        interactiveQueue.push(entry);
+        return true;
+      }
 
       if (!activeInteractive) {
         activeInteractive = entry;
@@ -446,6 +540,9 @@ export function createHudToastController({
   return {
     showToast,
     dismissToast: dismissInteractive,
+    dismissByKey,
+    clearInteractiveQueue,
+    setInteractivePaused,
     dismissStatus,
     dismissByScope,
     dismissAll,
