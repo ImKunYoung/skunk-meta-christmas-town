@@ -73,10 +73,6 @@ export function createHudToastController({
     return Boolean(activeInteractive && interactiveToast && !interactiveToast.hidden);
   }
 
-  function isStatusVisible() {
-    return Boolean(statusToast && !statusToast.hidden);
-  }
-
   function getQueueLength() {
     return interactiveQueue.length;
   }
@@ -450,12 +446,10 @@ export function createHudToastController({
   return {
     showToast,
     dismissToast: dismissInteractive,
-    dismissInteractive,
     dismissStatus,
     dismissByScope,
     dismissAll,
     hasActiveInteractive,
-    isStatusVisible,
     getQueueLength,
     refreshInteractiveLocale,
   };
