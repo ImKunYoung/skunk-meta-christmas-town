@@ -118,6 +118,7 @@ const RAISE_HAND_INTERVAL = 250;
 const RAISE_HAND_BURST = 4;
 const RING_GLOBAL_COOLDOWN_MS = 5_000;
 const RING_TARGET_COOLDOWN_MS = 15_000;
+const GATHER_ALL_COOLDOWN_MS = 30_000;
 const MAX_RING_TARGET_TRACKED = 64;
 const TYPING_INTERVAL = 400;
 const TYPING_BURST = 4;
@@ -336,6 +337,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     options.respawnIntervalMs ?? Math.min(RESPAWN_INTERVAL, teleportIntervalMs);
   const ringGlobalCooldownMs = options.ringGlobalCooldownMs ?? RING_GLOBAL_COOLDOWN_MS;
   const ringTargetCooldownMs = options.ringTargetCooldownMs ?? RING_TARGET_COOLDOWN_MS;
+  const gatherAllCooldownMs = Math.max(0, options.gatherAllCooldownMs ?? GATHER_ALL_COOLDOWN_MS);
   const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
   const passcodeUpdateIntervalMs = options.passcodeUpdateIntervalMs ?? PASSCODE_UPDATE_INTERVAL;
   const passcodeUpdateBurst = Math.max(1, options.passcodeUpdateBurst ?? PASSCODE_UPDATE_BURST);
@@ -960,6 +962,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     let disposed = false;
     let hostId = null;
     const kickedByIp = new Map();
+    let lastGatherAllAt = -Infinity;
     let moveFlushTimer = null;
     let idleTimer = null;
     let emptyOrder = ++emptyRoomSeq;
@@ -2770,6 +2773,69 @@ export function attachRoom(http, publicOrigin, options = {}) {
             type: 'ring_sent',
             targetId: target.peer.player.id,
             targetName: target.peer.player.name,
+          }),
+        );
+      }
+      if (message.type === 'gather_all') {
+        if (!isRoomHost(peer)) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'gather_rejected',
+              reason: 'not_host',
+            }),
+          );
+          return;
+        }
+        const now = performance.now();
+        const remaining = gatherAllCooldownMs - (now - lastGatherAllAt);
+        if (remaining > 0) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'gather_rejected',
+              reason: 'cooldown',
+              retryAfterMs: Math.ceil(remaining),
+            }),
+          );
+          return;
+        }
+        lastGatherAllAt = now;
+        const meetingSpot = peer.riding ? null : resolveNearbyMeetingSpot(peer.player);
+        const spotId = meetingSpot?.id ?? null;
+        const invitePayload = {
+          type: 'gather_invite',
+          hostId: peer.player.id,
+          hostName: peer.player.name,
+          hostColor: peer.player.color,
+          x: peer.player.x,
+          north: peer.player.north,
+          floor: peer.player.floor,
+        };
+        if (spotId) invitePayload.spotId = spotId;
+        const serializedInvite = JSON.stringify(invitePayload);
+        let invitedCount = 0;
+        let skippedCount = 0;
+        for (const [targetSocket, targetPeer] of players) {
+          if (targetSocket === socket || targetPeer.player.id === peer.player.id) continue;
+          if (targetSocket.readyState !== WebSocket.OPEN) continue;
+          if (
+            !isPeerAvailableTo(targetPeer, peer.player.id) ||
+            peer.blockedIds.has(targetPeer.player.id)
+          ) {
+            skippedCount += 1;
+            continue;
+          }
+          send(targetSocket, serializedInvite);
+          invitedCount += 1;
+        }
+        send(
+          socket,
+          JSON.stringify({
+            type: 'gather_sent',
+            invitedCount,
+            skippedCount,
+            cooldownMs: gatherAllCooldownMs,
           }),
         );
       }

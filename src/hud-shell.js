@@ -647,9 +647,11 @@ export const HOST_MODERATION_CONTROLS_HTML = `
 <div id="hud-room-host-moderation-section" class="hud-room-host-moderation-section">
   <div id="hud-room-host-moderation-label" class="room-list-label eyebrow" data-i18n="room.hostModerationLabel">Host moderation</div>
   <div class="hud-room-host-moderation">
+    <button id="hud-room-gather-all" type="button" class="hud-room-secondary-btn hud-room-gather-btn" data-i18n="room.hostGatherAll">Gather everyone here</button>
     <button id="hud-room-mute-all" type="button" class="hud-room-secondary-btn" data-i18n="room.hostMuteAll">Mute all</button>
     <button id="hud-room-lower-all-hands" type="button" class="hud-room-secondary-btn" data-i18n="room.hostLowerAllHands">Lower all hands</button>
   </div>
+  <p id="hud-room-gather-status" class="hud-room-note" hidden></p>
 </div>
 `;
 
