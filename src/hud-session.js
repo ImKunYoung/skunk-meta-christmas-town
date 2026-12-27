@@ -1326,6 +1326,7 @@ export function createHudSession(bridge) {
           playBell,
           showToast,
           announcer,
+          focusWorld,
           spots,
           t,
           localizeSpot,

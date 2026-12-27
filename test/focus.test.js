@@ -13,6 +13,7 @@ import {
   isLiveRegionElement,
   reconcileChildren,
   resolveTablistNavigationIndex,
+  restoreFocusBeforeDisable,
   restoreFocusBeforeHide,
   syncTabElementState,
   wireFocusTrap,
@@ -1600,4 +1601,98 @@ test('createHoverFocusAutoDismiss restores focus before hiding and cleans up all
   assert.equal(fx.card.listenerCount('mouseleave'), 0);
   assert.equal(fx.card.listenerCount('focusin'), 0);
   assert.equal(fx.card.listenerCount('focusout'), 0);
+});
+
+test('restoreFocusBeforeDisable handles matching active elements, non-matching active elements, unfocusable candidates, and fallback callbacks', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const control = makeTyped('button', 'start-btn');
+  const innerSpan = makeTyped('span', 'start-label');
+  control.insertBefore(innerSpan, null);
+  const disabledCandidate = makeTyped('button', 'pause-btn');
+  disabledCandidate.disabled = true;
+  const hiddenCandidate = makeTyped('button', 'reset-btn');
+  hiddenCandidate.hidden = true;
+  const focusableCandidate = makeTyped('button', 'toggle-btn');
+  const outsideBtn = makeTyped('button', 'outside-btn');
+
+  doc.body.insertBefore(control, null);
+  doc.body.insertBefore(disabledCandidate, null);
+  doc.body.insertBefore(hiddenCandidate, null);
+  doc.body.insertBefore(focusableCandidate, null);
+  doc.body.insertBefore(outsideBtn, null);
+
+  let fallbackCalls = 0;
+  const fallback = () => {
+    fallbackCalls += 1;
+    outsideBtn.focus({ preventScroll: true });
+  };
+
+  // 1. Null control returns false safely
+  assert.equal(restoreFocusBeforeDisable(null, { doc, candidates: [focusableCandidate] }), false);
+
+  // 2. Non-matching active element is a no-op
+  outsideBtn.focus();
+  assert.equal(
+    restoreFocusBeforeDisable(control, {
+      doc,
+      candidates: [focusableCandidate],
+      fallback,
+    }),
+    false,
+  );
+  assert.equal(doc.activeElement, outsideBtn);
+  assert.equal(fallbackCalls, 0);
+
+  // 3. Matching active element skips null, self, disabled, and hidden candidates and focuses first focusable candidate
+  control.focus();
+  assert.equal(
+    restoreFocusBeforeDisable(control, {
+      doc,
+      candidates: [null, control, disabledCandidate, hiddenCandidate, focusableCandidate],
+      fallback,
+    }),
+    true,
+  );
+  control.disabled = true;
+  assert.equal(doc.activeElement, focusableCandidate);
+  assert.deepEqual(focusableCandidate.lastFocusOptions, { preventScroll: true });
+  assert.equal(fallbackCalls, 0);
+
+  // 4. Matching descendant active element also transfers focus cleanly
+  control.disabled = false;
+  innerSpan.focus();
+  assert.equal(
+    restoreFocusBeforeDisable(control, {
+      doc,
+      candidates: [innerSpan, focusableCandidate],
+      fallback,
+    }),
+    true,
+  );
+  assert.equal(doc.activeElement, focusableCandidate);
+  assert.equal(fallbackCalls, 0);
+
+  // 5. No focusable candidates invokes fallback callback
+  focusableCandidate.disabled = true;
+  control.focus();
+  assert.equal(
+    restoreFocusBeforeDisable(control, {
+      doc,
+      candidates: [disabledCandidate, hiddenCandidate, focusableCandidate],
+      fallback,
+    }),
+    true,
+  );
+  assert.equal(fallbackCalls, 1);
+  assert.equal(doc.activeElement, outsideBtn);
+
+  // 6. No focusable candidates and no fallback returns false
+  control.focus();
+  assert.equal(
+    restoreFocusBeforeDisable(control, {
+      doc,
+      candidates: [disabledCandidate, hiddenCandidate],
+    }),
+    false,
+  );
 });

@@ -24,12 +24,13 @@ function isDirectDetailsSummary(details, target) {
   return false;
 }
 
+function isTargetOrDescendant(target, node) {
+  if (!target || !node) return false;
+  return node === target || (typeof target.contains === 'function' && target.contains(node));
+}
+
 function isHiddenByContainer(container, target, excludeSummary) {
-  if (!container || !target) return false;
-  const inside =
-    target === container ||
-    (typeof container.contains === 'function' && container.contains(target));
-  if (!inside) return false;
+  if (!isTargetOrDescendant(container, target)) return false;
   if (excludeSummary && isDirectDetailsSummary(container, target)) return false;
   return true;
 }
@@ -91,6 +92,38 @@ export function restoreFocusBeforeHide(
   for (const candidate of candidates) {
     if (!candidate) continue;
     if (isHiddenByContainer(container, candidate, excludeSummary)) continue;
+    if (isFocusableElement(candidate, targetDoc)) {
+      candidate.focus({ preventScroll: true });
+      return true;
+    }
+  }
+
+  if (typeof fallback === 'function') {
+    fallback();
+    return true;
+  }
+  return false;
+}
+
+export function restoreFocusBeforeDisable(
+  control,
+  {
+    doc = typeof document !== 'undefined' ? document : null,
+    candidates = [],
+    fallback = null,
+  } = {},
+) {
+  if (!control) return false;
+  const targetDoc =
+    doc ?? control.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const active = targetDoc?.activeElement ?? null;
+  if (!isTargetOrDescendant(control, active)) {
+    return false;
+  }
+
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (isTargetOrDescendant(control, candidate)) continue;
     if (isFocusableElement(candidate, targetDoc)) {
       candidate.focus({ preventScroll: true });
       return true;

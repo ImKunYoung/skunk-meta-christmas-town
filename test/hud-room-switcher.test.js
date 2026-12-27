@@ -1298,3 +1298,194 @@ test('createHudRoomSwitcherController preserves host passcode input on rate-limi
     globalThis.document = prevDocument;
   }
 });
+
+test('createHudRoomSwitcherController restores focus across passcode prompt cancel, host passcode clear, host demotion, and switching disable states', () => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const prevWebSocket = globalThis.WebSocket;
+  const { FakeWebSocket, created } = createFakeWebSocketClass({ syncClose: true });
+
+  const makeTrackedEl = (tag, id = '') => {
+    const el = createMockElement(tag, id);
+    el.isConnected = true;
+    el.inert = false;
+    el.parentElement = null;
+    const origInsert = el.insertBefore;
+    el.insertBefore = (node, ref) => {
+      const res = origInsert(node, ref);
+      node.parentElement = el;
+      return res;
+    };
+    const origRemoveChild = el.removeChild;
+    el.removeChild = (child) => {
+      const res = origRemoveChild(child);
+      child.parentElement = null;
+      return res;
+    };
+    el.focus = () => {
+      el.focusCount += 1;
+      globalThis.document.activeElement = el;
+    };
+    return el;
+  };
+
+  const body = makeTrackedEl('body', 'body');
+  globalThis.document = {
+    body,
+    activeElement: body,
+    contains: (node) => body.contains(node),
+    createElement: (tag) => makeTrackedEl(tag),
+  };
+  globalThis.window = { location: { href: 'http://127.0.0.1:4173/' } };
+  globalThis.WebSocket = FakeWebSocket;
+  setLocale('en');
+
+  try {
+    const switcherEl = makeTrackedEl('details', 'hud-room-switcher');
+    switcherEl.open = true;
+    const summaryEl = makeTrackedEl('summary', 'hud-room-trigger');
+    const labelEl = makeTrackedEl('span', 'hud-room-label');
+    const titleEl = makeTrackedEl('strong', 'hud-room-popover-title');
+    const listEl = makeTrackedEl('div', 'hud-room-list');
+    const statusEl = makeTrackedEl('p', 'hud-room-status');
+    const errorEl = makeTrackedEl('p', 'hud-room-error');
+    const formEl = makeTrackedEl('form', 'hud-room-custom-form');
+    const inputEl = makeTrackedEl('input', 'hud-room-slug-input');
+    const applyEl = makeTrackedEl('button', 'hud-room-slug-apply');
+    const passcodePromptEl = makeTrackedEl('form', 'hud-room-passcode-prompt');
+    passcodePromptEl.hidden = true;
+    const passcodePromptLabelEl = makeTrackedEl('label', 'hud-room-passcode-prompt-label');
+    const passcodePromptInputEl = makeTrackedEl('input', 'hud-room-passcode-prompt-input');
+    const passcodePromptSubmitEl = makeTrackedEl('button', 'hud-room-passcode-prompt-submit');
+    const passcodePromptCancelEl = makeTrackedEl('button', 'hud-room-passcode-prompt-cancel');
+    passcodePromptEl.append(
+      passcodePromptLabelEl,
+      passcodePromptInputEl,
+      passcodePromptSubmitEl,
+      passcodePromptCancelEl,
+    );
+
+    const hostControlsEl = makeTrackedEl('div', 'hud-room-host-controls');
+    const lockToggleEl = makeTrackedEl('button', 'hud-room-lock-toggle');
+    const hostPasscodeFormEl = makeTrackedEl('form', 'hud-room-host-passcode-form');
+    const hostPasscodeInputEl = makeTrackedEl('input', 'hud-room-host-passcode-input');
+    const hostPasscodeClearEl = makeTrackedEl('button', 'hud-room-host-passcode-clear');
+    const hostPasscodeStatusEl = makeTrackedEl('p', 'hud-room-host-passcode-status');
+    hostControlsEl.append(
+      lockToggleEl,
+      hostPasscodeFormEl,
+      hostPasscodeInputEl,
+      hostPasscodeClearEl,
+      hostPasscodeStatusEl,
+    );
+
+    switcherEl.append(
+      summaryEl,
+      labelEl,
+      titleEl,
+      listEl,
+      statusEl,
+      errorEl,
+      formEl,
+      inputEl,
+      applyEl,
+      passcodePromptEl,
+      hostControlsEl,
+    );
+    body.append(switcherEl);
+
+    const state = {
+      hasSelf: true,
+      sessionName: 'Lucia',
+      activeRoomId: 'fiesta-hall',
+      roomSummary: {
+        rooms: [
+          { id: 'fiesta-hall', players: 2, capacity: 24, isOverflow: false },
+          { id: 'secret-room', players: 1, capacity: 24, isOverflow: false, hasPasscode: true },
+        ],
+        totalPlayers: 3,
+        capacityPerRoom: 24,
+        maxRooms: 8,
+      },
+      roomFetchFailed: false,
+      pendingTargetRoomId: null,
+      roomSettings: {
+        unlisted: false,
+        locked: false,
+        hasPasscode: true,
+        isHost: true,
+        topic: '',
+      },
+    };
+
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      labelEl,
+      titleEl,
+      formatRoomName: (id) => id,
+      findNextOpenOverflowRoom: () => null,
+      getState: () => state,
+    });
+
+    // 1. Clicking a passcode-protected room chip opens the prompt and canceling restores focus to that chip
+    const secretChip = listEl.childNodes[1];
+    assert.ok(secretChip);
+    secretChip.focus();
+    secretChip.click();
+    created.at(-1).emit('message', {
+      data: JSON.stringify({ type: 'error', code: 'passcode_required' }),
+    });
+    assert.equal(passcodePromptEl.hidden, false);
+    assert.equal(globalThis.document.activeElement, passcodePromptInputEl);
+
+    // 2. Submitting the passcode prompt disables #hud-room-passcode-prompt-submit -> moves focus to Cancel
+    passcodePromptInputEl.value = 'wrong';
+    passcodePromptSubmitEl.focus();
+    passcodePromptEl.dispatch('submit');
+    assert.equal(passcodePromptSubmitEl.disabled, true);
+    assert.equal(globalThis.document.activeElement, passcodePromptCancelEl);
+
+    // Invalid passcode error re-shows prompt without losing the original room chip opener
+    created.at(-1).emit('message', {
+      data: JSON.stringify({ type: 'error', code: 'invalid_passcode' }),
+    });
+    assert.equal(passcodePromptEl.hidden, false);
+
+    // Canceling prompt restores focus to the triggering room chip
+    passcodePromptCancelEl.focus();
+    passcodePromptCancelEl.click();
+    assert.equal(passcodePromptEl.hidden, true);
+    assert.equal(globalThis.document.activeElement, secretChip);
+
+    // 3. Switching status disabling #hud-room-slug-apply moves focus to #hud-room-slug-input
+    applyEl.focus();
+    state.pendingTargetRoomId = 'main';
+    ctrl.renderStatus();
+    assert.equal(applyEl.disabled, true);
+    assert.equal(globalThis.document.activeElement, inputEl);
+    state.pendingTargetRoomId = null;
+    ctrl.renderStatus();
+
+    // 4. Clearing host passcode when input is disabled falls back to #hud-room-lock-toggle
+    hostPasscodeInputEl.disabled = true;
+    hostPasscodeClearEl.focus();
+    state.roomSettings.hasPasscode = false;
+    ctrl.render({ announce: false });
+    assert.equal(hostPasscodeClearEl.hidden, true);
+    assert.equal(globalThis.document.activeElement, lockToggleEl);
+    hostPasscodeInputEl.disabled = false;
+
+    // 5. Host demotion hiding #hud-room-host-controls moves focus to #hud-room-slug-input
+    lockToggleEl.focus();
+    state.roomSettings.isHost = false;
+    ctrl.render({ announce: false });
+    assert.equal(hostControlsEl.hidden, true);
+    assert.equal(globalThis.document.activeElement, inputEl);
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+    globalThis.WebSocket = prevWebSocket;
+  }
+});

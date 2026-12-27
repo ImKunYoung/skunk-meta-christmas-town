@@ -22,6 +22,12 @@ import {
   SILENT_METRES,
 } from '../shared/voice.js';
 import { setFieldErrorState } from './field-error.js';
+import {
+  findAdjacentEntry,
+  reconcileChildren,
+  restoreFocusBeforeDisable,
+  restoreFocusBeforeHide,
+} from './focus.js';
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
 
@@ -212,6 +218,7 @@ export function createPrivateZoneHudController({
   pollClearEl = null,
   pollNewEl = null,
   pollFormEl = null,
+  pollQuestionInputEl = null,
   pollOptionRows = null,
   pollCancelEl = null,
   pollErrorEl = null,
@@ -239,6 +246,7 @@ export function createPrivateZoneHudController({
   setIntervalFn = (fn, ms) => setInterval(fn, ms),
   clearIntervalFn = (id) => clearInterval(id),
   announcer = null,
+  focusWorld = null,
   t: translate = t,
   localizeSpot: localize = localizeSpot,
   getLocaleFn = getLocale,
@@ -269,6 +277,24 @@ export function createPrivateZoneHudController({
   let lastTimerStartLabelKey = null;
   let lastTimerPauseDisabled = null;
   let lastTimerResetDisabled = null;
+  const pollOptionMap = new Map();
+  let previousPollOptionKeys = [];
+
+  function resolveDoc(...elements) {
+    for (const el of elements) {
+      if (el?.ownerDocument) return el.ownerDocument;
+    }
+    return typeof document !== 'undefined' ? document : null;
+  }
+
+  function resolvePollQuestionInput() {
+    return (
+      pollQuestionInputEl ??
+      pollFormEl?.querySelector?.('#meeting-poll-question-input') ??
+      pollFormEl?.querySelector?.('input') ??
+      null
+    );
+  }
 
   function getPresenterLockState(zone) {
     const lock = zone ? (getPresenter?.(zone.id) ?? null) : null;
@@ -299,7 +325,16 @@ export function createPrivateZoneHudController({
 
   function syncDisclosurePanel(toggleEl, bodyEl, expanded) {
     toggleEl?.setAttribute('aria-expanded', String(expanded));
-    if (bodyEl) bodyEl.hidden = !expanded;
+    if (bodyEl) {
+      if (!expanded && !bodyEl.hidden) {
+        restoreFocusBeforeHide(bodyEl, {
+          doc: resolveDoc(bodyEl, toggleEl),
+          candidates: [toggleEl],
+          fallback: focusWorld,
+        });
+      }
+      bodyEl.hidden = !expanded;
+    }
   }
 
   function setSlideExpanded(expanded) {
@@ -352,6 +387,13 @@ export function createPrivateZoneHudController({
       const presetMs = Number(btn?.dataset?.timerPresetMs);
       btn.setAttribute('aria-pressed', String(presetMs === selectedDurationMs));
       if (btn.disabled !== isLockedByOther) {
+        if (isLockedByOther) {
+          restoreFocusBeforeDisable(btn, {
+            doc: resolveDoc(btn, timerToggleEl),
+            candidates: [timerToggleEl],
+            fallback: focusWorld,
+          });
+        }
         btn.disabled = isLockedByOther;
       }
     }
@@ -359,9 +401,23 @@ export function createPrivateZoneHudController({
 
   function syncTimerCustomInputDisabled(isLockedByOther = false) {
     if (timerCustomMinEl && timerCustomMinEl.disabled !== isLockedByOther) {
+      if (isLockedByOther) {
+        restoreFocusBeforeDisable(timerCustomMinEl, {
+          doc: resolveDoc(timerCustomMinEl, timerToggleEl),
+          candidates: [timerToggleEl],
+          fallback: focusWorld,
+        });
+      }
       timerCustomMinEl.disabled = isLockedByOther;
     }
     if (timerCustomSecEl && timerCustomSecEl.disabled !== isLockedByOther) {
+      if (isLockedByOther) {
+        restoreFocusBeforeDisable(timerCustomSecEl, {
+          doc: resolveDoc(timerCustomSecEl, timerToggleEl),
+          candidates: [timerToggleEl],
+          fallback: focusWorld,
+        });
+      }
       timerCustomSecEl.disabled = isLockedByOther;
     }
   }
@@ -404,11 +460,34 @@ export function createPrivateZoneHudController({
     if (!timerExpanded) return;
     const isRunning = timer.status === 'running' && remainingMs > 0;
     const isPaused = timer.status === 'paused';
+    const startDisabled = isLockedByOther || isRunning;
+    const pauseDisabled = isLockedByOther || !isRunning;
+    const resetDisabled =
+      isLockedByOther || (timer.status === 'idle' && remainingMs === timer.durationMs);
+
+    // Enable controls first so they are focusable candidates before disabling siblings.
+    if (timerStartEl && !startDisabled && startDisabled !== lastTimerStartDisabled) {
+      timerStartEl.disabled = false;
+      lastTimerStartDisabled = false;
+    }
+    if (timerPauseEl && !pauseDisabled && pauseDisabled !== lastTimerPauseDisabled) {
+      timerPauseEl.disabled = false;
+      lastTimerPauseDisabled = false;
+    }
+    if (timerResetEl && !resetDisabled && resetDisabled !== lastTimerResetDisabled) {
+      timerResetEl.disabled = false;
+      lastTimerResetDisabled = false;
+    }
+
     if (timerStartEl) {
-      const startDisabled = isLockedByOther || isRunning;
-      if (startDisabled !== lastTimerStartDisabled) {
-        timerStartEl.disabled = startDisabled;
-        lastTimerStartDisabled = startDisabled;
+      if (startDisabled && startDisabled !== lastTimerStartDisabled) {
+        restoreFocusBeforeDisable(timerStartEl, {
+          doc: resolveDoc(timerStartEl, timerPauseEl, timerResetEl, timerToggleEl),
+          candidates: [timerPauseEl, timerResetEl, timerToggleEl],
+          fallback: focusWorld,
+        });
+        timerStartEl.disabled = true;
+        lastTimerStartDisabled = true;
       }
       const startLabelKey =
         isPaused && remainingMs > 0 && !selectedDurationDirty
@@ -419,20 +498,23 @@ export function createPrivateZoneHudController({
         lastTimerStartLabelKey = startLabelKey;
       }
     }
-    if (timerPauseEl) {
-      const pauseDisabled = isLockedByOther || !isRunning;
-      if (pauseDisabled !== lastTimerPauseDisabled) {
-        timerPauseEl.disabled = pauseDisabled;
-        lastTimerPauseDisabled = pauseDisabled;
-      }
+    if (timerPauseEl && pauseDisabled && pauseDisabled !== lastTimerPauseDisabled) {
+      restoreFocusBeforeDisable(timerPauseEl, {
+        doc: resolveDoc(timerPauseEl, timerStartEl, timerResetEl, timerToggleEl),
+        candidates: [timerStartEl, timerResetEl, timerToggleEl],
+        fallback: focusWorld,
+      });
+      timerPauseEl.disabled = true;
+      lastTimerPauseDisabled = true;
     }
-    if (timerResetEl) {
-      const resetDisabled =
-        isLockedByOther || (timer.status === 'idle' && remainingMs === timer.durationMs);
-      if (resetDisabled !== lastTimerResetDisabled) {
-        timerResetEl.disabled = resetDisabled;
-        lastTimerResetDisabled = resetDisabled;
-      }
+    if (timerResetEl && resetDisabled && resetDisabled !== lastTimerResetDisabled) {
+      restoreFocusBeforeDisable(timerResetEl, {
+        doc: resolveDoc(timerResetEl, timerStartEl, timerPauseEl, timerToggleEl),
+        candidates: [timerStartEl, timerPauseEl, timerToggleEl],
+        fallback: focusWorld,
+      });
+      timerResetEl.disabled = true;
+      lastTimerResetDisabled = true;
     }
   }
 
@@ -549,6 +631,8 @@ export function createPrivateZoneHudController({
   }
 
   function clearPollOptions() {
+    pollOptionMap.clear();
+    previousPollOptionKeys = [];
     if (!pollOptionsEl) return;
     if (typeof pollOptionsEl.replaceChildren === 'function') {
       pollOptionsEl.replaceChildren();
@@ -560,12 +644,33 @@ export function createPrivateZoneHudController({
   }
 
   function renderPoll(zone) {
+    const pollDoc = resolveDoc(pollOptionsEl, pollActiveEl, pollFormEl, pollToggleEl);
+    const pollQuestionInput = resolvePollQuestionInput();
+
     if (!zone) {
       setPollExpanded(false);
       pollComposerOpen = false;
       if (pollSummaryEl) pollSummaryEl.textContent = translate('meeting.pollSummaryNone');
-      if (pollActiveEl) pollActiveEl.hidden = true;
-      if (pollFormEl) pollFormEl.hidden = true;
+      if (pollActiveEl) {
+        if (!pollActiveEl.hidden) {
+          restoreFocusBeforeHide(pollActiveEl, {
+            doc: pollDoc,
+            candidates: [pollToggleEl],
+            fallback: focusWorld,
+          });
+        }
+        pollActiveEl.hidden = true;
+      }
+      if (pollFormEl) {
+        if (!pollFormEl.hidden) {
+          restoreFocusBeforeHide(pollFormEl, {
+            doc: pollDoc,
+            candidates: [pollToggleEl],
+            fallback: focusWorld,
+          });
+        }
+        pollFormEl.hidden = true;
+      }
       if (pollErrorEl) {
         pollErrorEl.hidden = true;
         pollErrorEl.textContent = '';
@@ -593,12 +698,64 @@ export function createPrivateZoneHudController({
     }
 
     const showForm = !isLockedByOther && (!poll || (poll.status === 'closed' && pollComposerOpen));
-    if (pollActiveEl) pollActiveEl.hidden = !poll || showForm;
-    if (pollFormEl) pollFormEl.hidden = !showForm;
-    if (pollCancelEl) pollCancelEl.hidden = !(poll && poll.status === 'closed' && showForm);
+    const showCancel = Boolean(poll && poll.status === 'closed' && showForm);
     refreshPollFormLabels();
 
     if (!poll || showForm) {
+      if (showForm) {
+        if (pollFormEl) pollFormEl.hidden = false;
+        if (pollCancelEl) {
+          if (!showCancel && !pollCancelEl.hidden) {
+            restoreFocusBeforeHide(pollCancelEl, {
+              doc: pollDoc,
+              candidates: [pollNewEl, pollToggleEl],
+              fallback: focusWorld,
+            });
+          }
+          pollCancelEl.hidden = !showCancel;
+        }
+        if (pollActiveEl) {
+          if (!pollActiveEl.hidden) {
+            restoreFocusBeforeHide(pollActiveEl, {
+              doc: pollDoc,
+              candidates: [pollQuestionInput, pollToggleEl],
+              fallback: focusWorld,
+            });
+          }
+          pollActiveEl.hidden = true;
+        }
+      } else {
+        if (pollCancelEl) {
+          if (!pollCancelEl.hidden) {
+            restoreFocusBeforeHide(pollCancelEl, {
+              doc: pollDoc,
+              candidates: [pollNewEl, pollToggleEl],
+              fallback: focusWorld,
+            });
+          }
+          pollCancelEl.hidden = true;
+        }
+        if (pollFormEl) {
+          if (!pollFormEl.hidden) {
+            restoreFocusBeforeHide(pollFormEl, {
+              doc: pollDoc,
+              candidates: [pollCloseEl, pollNewEl, pollToggleEl],
+              fallback: focusWorld,
+            });
+          }
+          pollFormEl.hidden = true;
+        }
+        if (pollActiveEl) {
+          if (!pollActiveEl.hidden) {
+            restoreFocusBeforeHide(pollActiveEl, {
+              doc: pollDoc,
+              candidates: [pollQuestionInput, pollToggleEl],
+              fallback: focusWorld,
+            });
+          }
+          pollActiveEl.hidden = true;
+        }
+      }
       if (!poll) clearPollOptions();
       return poll;
     }
@@ -610,6 +767,8 @@ export function createPrivateZoneHudController({
         : -1;
     const isClosed = poll.status === 'closed';
 
+    // Unhide active poll container and any newly visible/enabled controls first so they are focusable candidates.
+    if (pollActiveEl) pollActiveEl.hidden = false;
     if (pollQuestionEl) pollQuestionEl.textContent = poll.question;
     if (pollStatusBadgeEl) {
       pollStatusBadgeEl.textContent = translate(
@@ -624,64 +783,238 @@ export function createPrivateZoneHudController({
       }
       pollMetaEl.textContent = parts.join(' · ');
     }
-    if (pollCloseEl) {
-      pollCloseEl.hidden = isClosed || isLockedByOther;
-      pollCloseEl.disabled = isLockedByOther;
-    }
-    if (pollNewEl) {
-      pollNewEl.hidden = !isClosed || isLockedByOther;
-      pollNewEl.disabled = isLockedByOther;
-    }
-    if (pollClearEl) {
-      pollClearEl.hidden = isLockedByOther;
-      pollClearEl.disabled = isLockedByOther;
-    }
 
+    const closeHidden = isClosed || isLockedByOther;
+    const closeDisabled = isLockedByOther;
+    const newHidden = !isClosed || isLockedByOther;
+    const newDisabled = isLockedByOther;
+    const clearHidden = isLockedByOther;
+    const clearDisabled = isLockedByOther;
+
+    if (pollCloseEl && !closeHidden) pollCloseEl.hidden = false;
+    if (pollCloseEl && !closeDisabled) pollCloseEl.disabled = false;
+    if (pollNewEl && !newHidden) pollNewEl.hidden = false;
+    if (pollNewEl && !newDisabled) pollNewEl.disabled = false;
+    if (pollClearEl && !clearHidden) pollClearEl.hidden = false;
+    if (pollClearEl && !clearDisabled) pollClearEl.disabled = false;
+
+    let firstEnabledOptionBtn = null;
     if (pollOptionsEl) {
-      const doc =
-        pollOptionsEl.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+      const doc = resolveDoc(pollOptionsEl, pollActiveEl, pollFormEl, pollToggleEl);
       if (doc && typeof doc.createElement === 'function') {
-        const nodes = poll.options.map((opt, index) => {
-          const pct = poll.totalVotes > 0 ? Math.round((opt.votes / poll.totalVotes) * 100) : 0;
-          const btn = doc.createElement('button');
-          btn.type = 'button';
-          btn.className = 'meeting-poll-option-btn target-min reflow-btn';
-          btn.disabled = isClosed;
-          btn.setAttribute('aria-pressed', String(selfVote === index));
-          if (btn.dataset) btn.dataset.optionIndex = String(index);
-
-          const fill = doc.createElement('span');
-          fill.className = 'meeting-poll-option-fill';
-          fill.setAttribute('aria-hidden', 'true');
-          if (fill.style) fill.style.width = `${pct}%`;
-
-          const label = doc.createElement('span');
-          label.className = 'meeting-poll-option-label';
-          label.textContent = opt.label;
-
-          const tally = doc.createElement('span');
-          tally.className = 'meeting-poll-option-tally';
-          tally.textContent = `${opt.votes} (${pct}%)`;
-
-          btn.appendChild?.(fill);
-          btn.appendChild?.(label);
-          btn.appendChild?.(tally);
-          btn.addEventListener?.('click', () => {
-            if (!isClosed) {
-              onVoteOption?.(zone.id, index, poll.id);
+        const activeEl = doc.activeElement ?? null;
+        const wasFocusedInOptions = Boolean(
+          activeEl &&
+            (pollOptionsEl === activeEl ||
+              (typeof pollOptionsEl.contains === 'function' && pollOptionsEl.contains(activeEl)) ||
+              Array.from(pollOptionMap.values()).some((entry) => entry.btn === activeEl)),
+        );
+        let focusedKey = null;
+        if (wasFocusedInOptions) {
+          for (const [key, entry] of pollOptionMap) {
+            if (
+              entry.btn === activeEl ||
+              (typeof entry.btn.contains === 'function' && entry.btn.contains(activeEl))
+            ) {
+              focusedKey = key;
+              break;
             }
-          });
-          return btn;
-        });
-        if (typeof pollOptionsEl.replaceChildren === 'function') {
-          pollOptionsEl.replaceChildren(...nodes);
-        } else {
-          clearPollOptions();
-          for (const node of nodes) {
-            pollOptionsEl.appendChild?.(node);
           }
         }
+
+        const nextKeys = new Set();
+        const nextOrder = [];
+        const desiredNodes = [];
+
+        for (let index = 0; index < poll.options.length; index += 1) {
+          const opt = poll.options[index];
+          const key = `${poll.id}:${opt.id ?? index}`;
+          if (nextKeys.has(key)) continue;
+          nextKeys.add(key);
+          nextOrder.push(key);
+
+          let entry = pollOptionMap.get(key);
+          if (!entry) {
+            const btn = doc.createElement('button');
+            btn.type = 'button';
+            btn.className = 'meeting-poll-option-btn target-min reflow-btn';
+
+            const fill = doc.createElement('span');
+            fill.className = 'meeting-poll-option-fill';
+            fill.setAttribute('aria-hidden', 'true');
+
+            const label = doc.createElement('span');
+            label.className = 'meeting-poll-option-label';
+
+            const tally = doc.createElement('span');
+            tally.className = 'meeting-poll-option-tally';
+
+            btn.appendChild?.(fill);
+            btn.appendChild?.(label);
+            btn.appendChild?.(tally);
+
+            const createdEntry = {
+              btn,
+              fill,
+              label,
+              tally,
+              zoneId: zone.id,
+              index,
+              pollId: poll.id,
+              isClosed,
+            };
+            btn.addEventListener?.('click', () => {
+              if (!createdEntry.isClosed) {
+                onVoteOption?.(createdEntry.zoneId, createdEntry.index, createdEntry.pollId);
+              }
+            });
+            entry = createdEntry;
+            pollOptionMap.set(key, entry);
+          }
+
+          entry.zoneId = zone.id;
+          entry.index = index;
+          entry.pollId = poll.id;
+          entry.isClosed = isClosed;
+
+          const pct = poll.totalVotes > 0 ? Math.round((opt.votes / poll.totalVotes) * 100) : 0;
+          if (isClosed && !entry.btn.disabled) {
+            restoreFocusBeforeDisable(entry.btn, {
+              doc,
+              candidates: [pollNewEl, pollClearEl, pollToggleEl],
+              fallback: focusWorld,
+            });
+          }
+          entry.btn.disabled = isClosed;
+          const pressed = String(selfVote === index);
+          if (entry.btn.getAttribute?.('aria-pressed') !== pressed) {
+            entry.btn.setAttribute('aria-pressed', pressed);
+          }
+          if (entry.btn.dataset) entry.btn.dataset.optionIndex = String(index);
+
+          const widthValue = `${pct}%`;
+          if (entry.fill.style && entry.fill.style.width !== widthValue) {
+            entry.fill.style.width = widthValue;
+          }
+          if (entry.label.textContent !== opt.label) {
+            entry.label.textContent = opt.label;
+          }
+          const tallyText = `${opt.votes} (${pct}%)`;
+          if (entry.tally.textContent !== tallyText) {
+            entry.tally.textContent = tallyText;
+          }
+
+          if (!firstEnabledOptionBtn && !entry.btn.disabled && !entry.btn.hidden) {
+            firstEnabledOptionBtn = entry.btn;
+          }
+          desiredNodes.push(entry.btn);
+        }
+
+        reconcileChildren(pollOptionsEl, desiredNodes, doc);
+
+        for (const [key] of pollOptionMap) {
+          if (!nextKeys.has(key)) pollOptionMap.delete(key);
+        }
+
+        if (wasFocusedInOptions) {
+          if (focusedKey !== null && pollOptionMap.has(focusedKey) && !isClosed) {
+            if (doc.activeElement !== activeEl && typeof activeEl.focus === 'function') {
+              activeEl.focus({ preventScroll: true });
+            }
+          } else if (!isClosed) {
+            const adjacentBtn =
+              (focusedKey !== null
+                ? findAdjacentEntry(previousPollOptionKeys, focusedKey, pollOptionMap)?.btn
+                : null) ??
+              pollOptionMap.values().next().value?.btn ??
+              null;
+            const target = adjacentBtn ?? pollCloseEl ?? pollNewEl ?? pollClearEl ?? pollToggleEl;
+            if (target && typeof target.focus === 'function') {
+              target.focus({ preventScroll: true });
+            } else {
+              focusWorld?.();
+            }
+          }
+        }
+
+        previousPollOptionKeys = nextOrder;
       }
+    }
+
+    if (pollCancelEl) {
+      if (!pollCancelEl.hidden) {
+        restoreFocusBeforeHide(pollCancelEl, {
+          doc: pollDoc,
+          candidates: [pollNewEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      pollCancelEl.hidden = true;
+    }
+    if (pollFormEl) {
+      if (!pollFormEl.hidden) {
+        restoreFocusBeforeHide(pollFormEl, {
+          doc: pollDoc,
+          candidates: [firstEnabledOptionBtn, pollCloseEl, pollNewEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      pollFormEl.hidden = true;
+    }
+
+    if (pollCloseEl) {
+      if (closeHidden && !pollCloseEl.hidden) {
+        restoreFocusBeforeHide(pollCloseEl, {
+          doc: pollDoc,
+          candidates: [pollNewEl, pollClearEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      pollCloseEl.hidden = closeHidden;
+      if (closeDisabled && !pollCloseEl.disabled) {
+        restoreFocusBeforeDisable(pollCloseEl, {
+          doc: pollDoc,
+          candidates: [pollNewEl, pollClearEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      pollCloseEl.disabled = closeDisabled;
+    }
+    if (pollNewEl) {
+      if (newHidden && !pollNewEl.hidden) {
+        restoreFocusBeforeHide(pollNewEl, {
+          doc: pollDoc,
+          candidates: [pollCloseEl, pollClearEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      pollNewEl.hidden = newHidden;
+      if (newDisabled && !pollNewEl.disabled) {
+        restoreFocusBeforeDisable(pollNewEl, {
+          doc: pollDoc,
+          candidates: [pollCloseEl, pollClearEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      pollNewEl.disabled = newDisabled;
+    }
+    if (pollClearEl) {
+      if (clearHidden && !pollClearEl.hidden) {
+        restoreFocusBeforeHide(pollClearEl, {
+          doc: pollDoc,
+          candidates: [pollNewEl, pollCloseEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      pollClearEl.hidden = clearHidden;
+      if (clearDisabled && !pollClearEl.disabled) {
+        restoreFocusBeforeDisable(pollClearEl, {
+          doc: pollDoc,
+          candidates: [pollNewEl, pollCloseEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      pollClearEl.disabled = clearDisabled;
     }
     return poll;
   }
@@ -849,6 +1182,7 @@ export function createPrivateZoneHudController({
   }
 
   function renderSlidePresenter(zone) {
+    const slideDoc = resolveDoc(slideLockToggleEl, slidePrevEl, slideNextEl, slideToggleEl);
     if (!zone) {
       if (slidePresenterBadgeEl) {
         slidePresenterBadgeEl.hidden = true;
@@ -856,6 +1190,13 @@ export function createPrivateZoneHudController({
         if (slidePresenterBadgeEl.dataset) delete slidePresenterBadgeEl.dataset.state;
       }
       if (slideLockToggleEl) {
+        if (!slideLockToggleEl.hidden) {
+          restoreFocusBeforeHide(slideLockToggleEl, {
+            doc: slideDoc,
+            candidates: [slideToggleEl, slideBodyEl],
+            fallback: focusWorld,
+          });
+        }
         slideLockToggleEl.hidden = true;
         slideLockToggleEl.disabled = false;
         slideLockToggleEl.setAttribute('aria-pressed', 'false');
@@ -884,6 +1225,20 @@ export function createPrivateZoneHudController({
     }
     if (slideLockToggleEl) {
       if (isLockedByOther && !canHostUnlock) {
+        if (!slideLockToggleEl.hidden) {
+          restoreFocusBeforeHide(slideLockToggleEl, {
+            doc: slideDoc,
+            candidates: [slideToggleEl, slideBodyEl],
+            fallback: focusWorld,
+          });
+        }
+        if (!slideLockToggleEl.disabled) {
+          restoreFocusBeforeDisable(slideLockToggleEl, {
+            doc: slideDoc,
+            candidates: [slideToggleEl, slideBodyEl],
+            fallback: focusWorld,
+          });
+        }
         slideLockToggleEl.hidden = true;
         slideLockToggleEl.disabled = true;
         slideLockToggleEl.setAttribute('aria-pressed', 'false');
@@ -899,13 +1254,38 @@ export function createPrivateZoneHudController({
         slideLockToggleEl.setAttribute('aria-label', label);
       }
     }
-    if (slidePrevEl) slidePrevEl.disabled = isLockedByOther;
-    if (slideNextEl) slideNextEl.disabled = isLockedByOther;
+    if (slidePrevEl) {
+      if (isLockedByOther && !slidePrevEl.disabled) {
+        restoreFocusBeforeDisable(slidePrevEl, {
+          doc: slideDoc,
+          candidates: [slideToggleEl, slideBodyEl],
+          fallback: focusWorld,
+        });
+      }
+      slidePrevEl.disabled = isLockedByOther;
+    }
+    if (slideNextEl) {
+      if (isLockedByOther && !slideNextEl.disabled) {
+        restoreFocusBeforeDisable(slideNextEl, {
+          doc: slideDoc,
+          candidates: [slideToggleEl, slideBodyEl],
+          fallback: focusWorld,
+        });
+      }
+      slideNextEl.disabled = isLockedByOther;
+    }
   }
 
   function renderSlide(zone, slideOverride = null) {
     if (!slideReaderEl) return null;
     if (!zone) {
+      if (!slideReaderEl.hidden) {
+        restoreFocusBeforeHide(slideReaderEl, {
+          doc: resolveDoc(slideReaderEl),
+          candidates: [],
+          fallback: focusWorld,
+        });
+      }
       slideReaderEl.hidden = true;
       if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
       setSlideExpanded(false);
@@ -923,6 +1303,13 @@ export function createPrivateZoneHudController({
     }
     const slide = slideOverride ?? getSlide?.(zone.id) ?? null;
     if (!slide) {
+      if (!slideReaderEl.hidden) {
+        restoreFocusBeforeHide(slideReaderEl, {
+          doc: resolveDoc(slideReaderEl),
+          candidates: [],
+          fallback: focusWorld,
+        });
+      }
       slideReaderEl.hidden = true;
       if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
       renderSlidePresenter(null);
@@ -1216,11 +1603,18 @@ export function createPrivateZoneHudController({
     if (elements.pollQuestionEl !== undefined) pollQuestionEl = elements.pollQuestionEl;
     if (elements.pollStatusBadgeEl !== undefined) pollStatusBadgeEl = elements.pollStatusBadgeEl;
     if (elements.pollMetaEl !== undefined) pollMetaEl = elements.pollMetaEl;
-    if (elements.pollOptionsEl !== undefined) pollOptionsEl = elements.pollOptionsEl;
+    if (elements.pollOptionsEl !== undefined && elements.pollOptionsEl !== pollOptionsEl) {
+      pollOptionMap.clear();
+      previousPollOptionKeys = [];
+      pollOptionsEl = elements.pollOptionsEl;
+    }
     if (elements.pollCloseEl !== undefined) pollCloseEl = elements.pollCloseEl;
     if (elements.pollClearEl !== undefined) pollClearEl = elements.pollClearEl;
     if (elements.pollNewEl !== undefined) pollNewEl = elements.pollNewEl;
     if (elements.pollFormEl !== undefined) pollFormEl = elements.pollFormEl;
+    if (elements.pollQuestionInputEl !== undefined) {
+      pollQuestionInputEl = elements.pollQuestionInputEl;
+    }
     if (elements.pollOptionRows !== undefined) pollOptionRows = elements.pollOptionRows;
     if (elements.pollCancelEl !== undefined) pollCancelEl = elements.pollCancelEl;
     if (elements.pollErrorEl !== undefined) pollErrorEl = elements.pollErrorEl;
@@ -1629,6 +2023,7 @@ export function createPrivateMeetingRuntime({
   playBell = null,
   showToast = null,
   announcer = null,
+  focusWorld = null,
   copyText = null,
   spots: meetingSpots = spots,
   t: translate = t,
@@ -1744,6 +2139,7 @@ export function createPrivateMeetingRuntime({
   );
   const pollAddOptionEl = getElementById('meeting-poll-add-option');
   const pollCancelEl = getElementById('meeting-poll-cancel');
+  const pollSubmitEl = getElementById('meeting-poll-submit');
   const pollErrorEl = getElementById('meeting-poll-error');
   const notesToggleEl = getElementById('meeting-notes-toggle');
   const notesBodyEl = getElementById('meeting-notes-body');
@@ -1793,6 +2189,7 @@ export function createPrivateMeetingRuntime({
     pollClearEl,
     pollNewEl,
     pollFormEl,
+    pollQuestionInputEl,
     pollOptionRows,
     pollCancelEl,
     pollErrorEl,
@@ -1837,6 +2234,7 @@ export function createPrivateMeetingRuntime({
     setIntervalFn,
     clearIntervalFn,
     announcer,
+    focusWorld,
     t: translate,
     localizeSpot: localize,
     getLocaleFn,
@@ -1853,10 +2251,25 @@ export function createPrivateMeetingRuntime({
     );
   }
 
+  function resolveRuntimeDoc(...elements) {
+    for (const el of elements) {
+      if (el?.ownerDocument) return el.ownerDocument;
+    }
+    return typeof document !== 'undefined' ? document : null;
+  }
+
   function syncPollOptionRowVisibility() {
     const visibleCount = pollOptionRows.filter((row) => !row.hidden).length;
     if (pollAddOptionEl) {
-      pollAddOptionEl.hidden = visibleCount >= MEETING_POLL_MAX_OPTIONS;
+      const shouldHide = visibleCount >= MEETING_POLL_MAX_OPTIONS;
+      if (shouldHide && !pollAddOptionEl.hidden) {
+        restoreFocusBeforeHide(pollAddOptionEl, {
+          doc: resolveRuntimeDoc(pollAddOptionEl, pollSubmitEl, pollQuestionInputEl, pollToggleEl),
+          candidates: [pollSubmitEl, pollQuestionInputEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      pollAddOptionEl.hidden = shouldHide;
     }
   }
 
@@ -1915,6 +2328,13 @@ export function createPrivateMeetingRuntime({
     pollOptionRows.forEach((row, index) => {
       const input = row.querySelector?.('input');
       if (input) input.value = '';
+      if (index >= MEETING_POLL_MIN_OPTIONS && !row.hidden) {
+        restoreFocusBeforeHide(row, {
+          doc: resolveRuntimeDoc(row, pollQuestionInputEl, pollAddOptionEl, pollSubmitEl),
+          candidates: [pollQuestionInputEl, pollAddOptionEl, pollSubmitEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+      }
       row.hidden = index >= MEETING_POLL_MIN_OPTIONS;
     });
     clearPollFieldErrors();
@@ -2117,18 +2537,31 @@ export function createPrivateMeetingRuntime({
 
     pollQuestionInputEl?.addEventListener('focus', () => clearInput?.());
     pollQuestionInputEl?.addEventListener('input', () => clearPollFieldErrors());
-    for (const row of pollOptionRows) {
+    pollOptionRows.forEach((row, rowIndex) => {
       const input = row.querySelector?.('input');
       input?.addEventListener('focus', () => clearInput?.());
       input?.addEventListener('input', () => clearPollFieldErrors());
       const removeBtn = row.querySelector?.('button[data-remove-option]');
       removeBtn?.addEventListener('click', () => {
         if (input) input.value = '';
+        let prevVisibleInput = null;
+        for (let i = rowIndex - 1; i >= 0; i -= 1) {
+          if (!pollOptionRows[i].hidden) {
+            prevVisibleInput = pollOptionRows[i].querySelector?.('input') ?? null;
+            if (prevVisibleInput) break;
+          }
+        }
+        if (pollAddOptionEl) pollAddOptionEl.hidden = false;
+        restoreFocusBeforeHide(row, {
+          doc: resolveRuntimeDoc(row, prevVisibleInput, pollAddOptionEl, pollSubmitEl),
+          candidates: [prevVisibleInput, pollAddOptionEl, pollSubmitEl, pollToggleEl],
+          fallback: focusWorld,
+        });
         row.hidden = true;
         clearPollFieldErrors();
         syncPollOptionRowVisibility();
       });
-    }
+    });
     pollAddOptionEl?.addEventListener('click', () => {
       const hiddenRow = pollOptionRows.find((row) => row.hidden);
       if (!hiddenRow) return;
