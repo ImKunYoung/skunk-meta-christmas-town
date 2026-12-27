@@ -6417,11 +6417,15 @@ html[lang="ko"] .route-waypoint {
     align-items: stretch;
     width: 100%;
     max-width: 100%;
-    max-height: calc(100dvh - 96px);
+    /* Leave room for the top bar plus bottom inset; its height grows to two rows at <=380px. */
+    max-height: calc(100dvh - 116px);
     overflow: visible;
     z-index: 6;
   }
   #hud[data-chat-open="true"] .chat {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 116px);
     width: 100%;
     max-width: 100%;
     padding: 0 10px 10px;
@@ -6442,9 +6446,17 @@ html[lang="ko"] .route-waypoint {
   #hud[data-chat-open="true"] #chat-body {
     display: flex;
     flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
   }
   #hud[data-chat-open="true"] #chat-body[hidden] {
     display: none;
+  }
+  #hud[data-chat-open="true"] .chat-log-wrap {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
   }
   #hud[data-chat-open="true"] .chat-tabs {
     gap: 4px;
@@ -6513,6 +6525,8 @@ html[lang="ko"] .route-waypoint {
     color: #9cf5eb;
   }
   #hud[data-chat-open="true"] #chat-log {
+    flex: 1 1 auto;
+    min-height: 0;
     height: min(224px, 35dvh);
   }
   #hud[data-chat-open="true"] #chat-form {
