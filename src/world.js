@@ -31,7 +31,7 @@ import { createSingleFlightLoader } from './lazy-loader.js';
 import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
 import { createNpcSystem } from './npcs.js';
 import {
-  createAdditivePoints,
+  createFireworks,
   createFountainSparkles,
   createSkyLanterns,
   createWonderlandFireflies,
@@ -1724,108 +1724,6 @@ function driftingPetals() {
   return group;
 }
 
-function createFireworks() {
-  const perBurst = 56;
-  const maxBursts = 8;
-  const total = perBurst * maxBursts;
-  const positions = new Float32Array(total * 3);
-  const velocities = new Float32Array(total * 3);
-  const colors = new Float32Array(total * 3);
-  const ages = new Float32Array(maxBursts).fill(99);
-  const durations = new Float32Array(maxBursts).fill(2.5);
-  positions.fill(-9999);
-  const points = createAdditivePoints(positions, colors, { size: 1.25, opacity: 0.96 });
-  let slot = 0;
-  let ambientTimer = 1.8;
-
-  const palettes = {
-    festive: ['#ffcb47', '#ff3cc8', '#4cf5ff', '#b28cff', '#ff6e48'],
-    warm: ['#ffbe42', '#ffe69e', '#ff7b3e', '#ff9d52'],
-    crystal: ['#45fff4', '#9e8bff', '#ff62ec', '#c4ffff'],
-    confetti: ['#ff47b8', '#ffd93d', '#45fff4', '#7bff6b', '#ff6b4a'],
-  };
-
-  function spawn(x, y, z, theme = 'festive', spread = 1.0) {
-    const b = slot++ % maxBursts;
-    ages[b] = 0;
-    durations[b] = 2.4 + Math.random() * 0.7;
-    const cols = palettes[theme] ?? palettes.festive;
-    const baseCol = new THREE.Color(cols[Math.floor(Math.random() * cols.length)]);
-    const accentCol = new THREE.Color(
-      cols[(Math.floor(Math.random() * cols.length) + 1) % cols.length],
-    );
-    for (let k = 0; k < perBurst; k++) {
-      const idx = b * perBurst + k;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      const speed = (6.0 + Math.random() * 9.5) * spread;
-      positions[idx * 3] = x;
-      positions[idx * 3 + 1] = y;
-      positions[idx * 3 + 2] = z;
-      velocities[idx * 3] = Math.sin(phi) * Math.cos(theta) * speed;
-      velocities[idx * 3 + 1] = Math.cos(phi) * speed + 2.4;
-      velocities[idx * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
-      const c =
-        theme === 'confetti'
-          ? new THREE.Color(cols[k % cols.length])
-          : k % 3 === 0
-            ? accentCol
-            : baseCol;
-      colors[idx * 3] = c.r * 1.85;
-      colors[idx * 3 + 1] = c.g * 1.85;
-      colors[idx * 3 + 2] = c.b * 1.85;
-    }
-    points.geometry.attributes.position.needsUpdate = true;
-    points.geometry.attributes.color.needsUpdate = true;
-  }
-
-  return {
-    points,
-    spawn,
-    update(dt) {
-      if (!dt) return;
-      ambientTimer -= dt;
-      if (ambientTimer <= 0) {
-        ambientTimer = 3.2 + Math.random() * 3.0;
-        spawn(
-          (Math.random() - 0.5) * 320,
-          40 + Math.random() * 44,
-          -80 - Math.random() * 360,
-          'festive',
-        );
-      }
-      let active = false;
-      for (let b = 0; b < maxBursts; b++) {
-        if (ages[b] >= durations[b]) continue;
-        active = true;
-        ages[b] += dt;
-        const life = ages[b] / durations[b];
-        const fade = Math.max(0, 1 - life * life);
-        for (let k = 0; k < perBurst; k++) {
-          const idx = b * perBurst + k;
-          if (ages[b] >= durations[b]) {
-            positions[idx * 3 + 1] = -9999;
-          } else {
-            velocities[idx * 3] *= 1 - 0.85 * dt;
-            velocities[idx * 3 + 1] = velocities[idx * 3 + 1] * (1 - 0.65 * dt) - 3.6 * dt;
-            velocities[idx * 3 + 2] *= 1 - 0.85 * dt;
-            positions[idx * 3] += velocities[idx * 3] * dt;
-            positions[idx * 3 + 1] += velocities[idx * 3 + 1] * dt;
-            positions[idx * 3 + 2] += velocities[idx * 3 + 2] * dt;
-            colors[idx * 3] *= 0.985 + 0.015 * fade;
-            colors[idx * 3 + 1] *= 0.985 + 0.015 * fade;
-            colors[idx * 3 + 2] *= 0.985 + 0.015 * fade;
-          }
-        }
-      }
-      if (active) {
-        points.geometry.attributes.position.needsUpdate = true;
-        points.geometry.attributes.color.needsUpdate = true;
-      }
-    },
-  };
-}
-
 export const RENDERER_OPTIONS = Object.freeze({
   antialias: false,
   powerPreference: 'high-performance',
@@ -2140,6 +2038,7 @@ export function createWorld(canvas, names, initialGraphics) {
     camera.updateProjectionMatrix();
     const pointScale = height * renderer.getPixelRatio() * 0.5;
     lanterns.points.material.uniforms.uScale.value = pointScale;
+    fireworks.points.material.uniforms.uScale.value = pointScale;
     if (fountainSparkles) fountainSparkles.points.material.uniforms.uScale.value = pointScale;
     fireflies.points.material.uniforms.uScale.value = pointScale;
     npcSystem?.setScale(pointScale);

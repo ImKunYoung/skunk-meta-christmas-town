@@ -15,7 +15,7 @@ void main() {
 }
 `;
 
-export function buildParticleVertexShader({ attributes = '', body }) {
+export function buildParticleVertexShader({ attributes = '', body, colorExpression = 'color' }) {
   const customAttributes = attributes.trim();
   return /* glsl */ `
 uniform float uTime;
@@ -27,7 +27,7 @@ ${customAttributes ? `${customAttributes}\n` : ''}varying vec3 vColor;
 
 void main() {
 ${body}
-  vColor = color;
+  vColor = ${colorExpression};
   vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));
@@ -327,6 +327,146 @@ export function createWonderlandFireflies() {
     },
     update(time) {
       mat.uniforms.uTime.value = time;
+    },
+  };
+}
+
+const FIREWORK_PALETTE_HEX = {
+  festive: ['#ffcb47', '#ff3cc8', '#4cf5ff', '#b28cff', '#ff6e48'],
+  warm: ['#ffbe42', '#ffe69e', '#ff7b3e', '#ff9d52'],
+  crystal: ['#45fff4', '#9e8bff', '#ff62ec', '#c4ffff'],
+  confetti: ['#ff47b8', '#ffd93d', '#45fff4', '#7bff6b', '#ff6b4a'],
+};
+
+const FIREWORK_PALETTES = Object.fromEntries(
+  Object.entries(FIREWORK_PALETTE_HEX).map(([theme, hexList]) => [
+    theme,
+    hexList.map((hex) => {
+      const c = new THREE.Color(hex);
+      return [c.r * 1.85, c.g * 1.85, c.b * 1.85];
+    }),
+  ]),
+);
+
+export function createFireworks() {
+  const perBurst = 56;
+  const maxBursts = 8;
+  const total = perBurst * maxBursts;
+  const positions = new Float32Array(total * 3);
+  const velocities = new Float32Array(total * 3);
+  const colors = new Float32Array(total * 3);
+  // aTiming: x = spawnTime, y = duration (initialized to 0 so unspawned vertices are hidden)
+  const timings = new Float32Array(total * 2);
+
+  const geo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  const velAttr = new THREE.BufferAttribute(velocities, 3);
+  const colAttr = new THREE.BufferAttribute(colors, 3);
+  const timingAttr = new THREE.BufferAttribute(timings, 2);
+  geo.setAttribute('position', posAttr);
+  geo.setAttribute('aVelocity', velAttr);
+  geo.setAttribute('color', colAttr);
+  geo.setAttribute('aTiming', timingAttr);
+
+  const mat = createParticleShaderMaterial({
+    size: 1.25,
+    opacity: 0.96,
+    vertexShader: buildParticleVertexShader({
+      attributes: 'attribute vec3 aVelocity;\nattribute vec2 aTiming;',
+      colorExpression: 'color * fade',
+      body: /* glsl */ `
+        float age = uTime - aTiming.x;
+        float duration = aTiming.y;
+        if (age < 0.0 || age >= duration) {
+          vColor = vec3(0.0);
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          gl_PointSize = 0.0;
+          return;
+        }
+        float life = age / duration;
+        float fade = max(0.0, 1.0 - life * life);
+        // Closed-form damped motion: horizontal drag 0.85/s, vertical drag 0.65/s, gravity -3.6/s^2
+        float horizFactor = (1.0 - exp(-0.85 * age)) / 0.85;
+        float vertFactor = (1.0 - exp(-0.65 * age)) / 0.65;
+        vec3 p = vec3(
+          position.x + aVelocity.x * horizFactor,
+          position.y + (aVelocity.y + 3.6 / 0.65) * vertFactor - (3.6 / 0.65) * age,
+          position.z + aVelocity.z * horizFactor
+        );
+      `,
+    }),
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+
+  let slot = 0;
+  let currentTime = 0;
+  let ambientTimer = 1.8;
+
+  function spawn(x, y, z, theme = 'festive', spread = 1.0) {
+    const b = slot++ % maxBursts;
+    const startVertex = b * perBurst;
+    const duration = 2.4 + Math.random() * 0.7;
+    const spawnTime = currentTime;
+    const cols = FIREWORK_PALETTES[theme] ?? FIREWORK_PALETTES.festive;
+    const baseCol = cols[Math.floor(Math.random() * cols.length)];
+    const accentCol = cols[(Math.floor(Math.random() * cols.length) + 1) % cols.length];
+
+    for (let k = 0; k < perBurst; k++) {
+      const idx = startVertex + k;
+      const i3 = idx * 3;
+      const i2 = idx * 2;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const speed = (6.0 + Math.random() * 9.5) * spread;
+      positions[i3] = x;
+      positions[i3 + 1] = y;
+      positions[i3 + 2] = z;
+      velocities[i3] = Math.sin(phi) * Math.cos(theta) * speed;
+      velocities[i3 + 1] = Math.cos(phi) * speed + 2.4;
+      velocities[i3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
+      const c = theme === 'confetti' ? cols[k % cols.length] : k % 3 === 0 ? accentCol : baseCol;
+      colors[i3] = c[0];
+      colors[i3 + 1] = c[1];
+      colors[i3 + 2] = c[2];
+      timings[i2] = spawnTime;
+      timings[i2 + 1] = duration;
+    }
+
+    posAttr.clearUpdateRanges();
+    velAttr.clearUpdateRanges();
+    colAttr.clearUpdateRanges();
+    timingAttr.clearUpdateRanges();
+
+    posAttr.addUpdateRange(startVertex * 3, perBurst * 3);
+    velAttr.addUpdateRange(startVertex * 3, perBurst * 3);
+    colAttr.addUpdateRange(startVertex * 3, perBurst * 3);
+    timingAttr.addUpdateRange(startVertex * 2, perBurst * 2);
+
+    posAttr.needsUpdate = true;
+    velAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+    timingAttr.needsUpdate = true;
+  }
+
+  return {
+    points,
+    spawn,
+    update(dt) {
+      if (!dt) return;
+      currentTime += dt;
+      mat.uniforms.uTime.value = currentTime;
+      ambientTimer -= dt;
+      if (ambientTimer <= 0) {
+        ambientTimer = 3.2 + Math.random() * 3.0;
+        spawn(
+          (Math.random() - 0.5) * 320,
+          40 + Math.random() * 44,
+          -80 - Math.random() * 360,
+          'festive',
+        );
+      }
     },
   };
 }
