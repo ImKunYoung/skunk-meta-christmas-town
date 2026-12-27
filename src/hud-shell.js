@@ -355,6 +355,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
                 <button id="hud-room-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostLockToggle">Lock room</button>
               </div>
               <form id="hud-room-host-passcode-form" class="room-custom-group" novalidate>
+                <label for="hud-room-host-passcode-input" class="eyebrow" data-i18n="room.hostPasscodeLabel">Room passcode</label>
                 <div class="room-custom-row">
                   <input id="hud-room-host-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Set or change passcode" data-i18n-placeholder="room.hostPasscodePlaceholder" />
                   <button id="hud-room-host-passcode-save" type="submit" class="room-custom-apply" data-i18n="room.hostPasscodeSave">Save</button>
@@ -372,6 +373,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
               </div>
               <div class="room-custom-privacy">
                 <input id="hud-room-custom-topic" type="text" maxlength="160" autocomplete="off" placeholder="Optional room topic or notice" data-i18n-placeholder="room.topicPlaceholder" aria-label="Optional room topic or notice" data-i18n-aria-label="room.topicPlaceholder" />
+                <label for="hud-room-custom-passcode" class="eyebrow" data-i18n="room.customPasscodeLabel">Room passcode (optional)</label>
                 <input id="hud-room-custom-passcode" type="password" maxlength="64" autocomplete="off" placeholder="Optional passcode" data-i18n-placeholder="room.passcodePlaceholder" />
                 <label class="room-custom-checkbox">
                   <input id="hud-room-custom-unlisted" type="checkbox" />
