@@ -454,6 +454,11 @@ export const EVENT_EN = {
     title: 'Puerta de Llegada',
     detail: 'Welcome to the Land of the Dead! Step inside the Arrival Checkpoint buildings too.',
   },
+  'evt-arrival-checkpoint': {
+    title: 'Puesto de Llegada',
+    detail:
+      'Golden lanterns glow above the customs counter inside the Arrival Checkpoint hall to welcome you!',
+  },
   'evt-lantern-street': {
     title: 'Calle de las Luces',
     detail: 'Every colorful shop and home along both sides of the street is open to explore!',
@@ -486,6 +491,11 @@ export const EVENT_EN = {
     title: 'Paseo del Campanario',
     detail:
       'Step inside Palacio de los Recuerdos to admire the murals or unwind on a lookout bench!',
+  },
+  'evt-belfry-court': {
+    title: 'Patio del Campanario',
+    detail:
+      'Swirling marigold petals welcome you across Belfry Court before the grand portal of Palacio de los Recuerdos!',
   },
   'evt-balcony-skybridge': {
     title: 'Puente de los Faroles',
@@ -601,10 +611,20 @@ export const EVENT_EN = {
 // Korean event title overrides for the 4 events that had English-only titles in district.json
 
 export const SPOT_EN = {
+  'arrival-checkpoint': {
+    name: 'Arrival Customs Hall',
+    subtitle: 'Arrival Checkpoint · Entry Stamp Desk & Lantern Counter',
+    action: 'Stamp Your Land of the Dead Pass',
+  },
   'cafe-plaza-terrace': {
     name: 'Café Plaza de los Recuerdos',
     subtitle: 'Open-Air Plaza Bistro & Churros',
     action: 'Sit & Enjoy Plaza Café de Olla',
+  },
+  'palacio-recuerdos': {
+    name: 'Palacio de los Recuerdos',
+    subtitle: 'Grand Hall · Ancestor Altar & Portrait Gallery',
+    action: 'Light a Remembrance Candle at the Altar',
   },
   'cafe-gallery-west': {
     name: 'Chocolatería de la Galería',

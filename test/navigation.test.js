@@ -756,8 +756,8 @@ test('navigation-core preserves parity on surface seams, sloped ramps, curved qu
   );
 });
 
-test('findStandableOffset resolves a valid standable pose for all 27 landmark spots', () => {
-  assert.equal(spots.length, 27);
+test('findStandableOffset resolves a valid standable pose for all 29 landmark spots', () => {
+  assert.equal(spots.length, 29);
   const offsetRequired = [];
   for (const spot of spots) {
     if (!canStand(spot.x, spot.north, spot.floor)) {
@@ -791,6 +791,103 @@ test('findStandableOffset resolves a valid standable pose for all 27 landmark sp
   // Out-of-bounds and non-finite inputs return null safely
   assert.equal(findStandableOffset(-1e6, -1e6, 0), null);
   assert.equal(findStandableOffset(NaN, 0, 0), null);
+});
+
+test('Plaza de la Música concert stage is walkable via both side stairways and exposes fiesta-concert on stage', () => {
+  const fiesta = spots.find((s) => s.id === 'fiesta-concert');
+  assert.ok(fiesta, 'expected fiesta-concert spot');
+  assert.equal(fiesta.x, 118);
+  assert.equal(fiesta.north, 400.5);
+  assert.equal(fiesta.floor, 12.8);
+  assert.equal(canStand(118, 400.5, 12.8), true, 'stage center at z=12.8 must be standable');
+
+  // Plaza deck cannot clip directly into the solid stage base at z=11.7.
+  assert.equal(canStand(118, 398.0, 11.7), false, 'solid stage base must block plaza-level entry');
+
+  // Climb from the Plaza de la Música deck (z=11.7) up the west side stairs onto the stage (z=12.8).
+  let westFloor = 11.7;
+  const westPath = [
+    [106.5, 397.8],
+    [107.6, 397.8],
+    [108.6, 397.8],
+    [109.6, 397.8],
+    [110.6, 397.8],
+    [114.0, 399.0],
+    [118.0, 400.5],
+  ];
+  for (let i = 1; i < westPath.length; i++) {
+    const [x0, n0] = westPath[i - 1];
+    const [x1, n1] = westPath[i];
+    const next = moveFloor(x0, n0, x1, n1, westFloor);
+    assert.notEqual(next, undefined, `west stage climb failed at segment ${i}`);
+    westFloor = next;
+  }
+  assertFloor(westFloor, 12.8, 'west side stairs must reach stage top at z=12.8');
+
+  // Climb from the Plaza de la Música deck (z=11.7) up the east side stairs onto the stage (z=12.8).
+  let eastFloor = 11.7;
+  const eastPath = [
+    [129.5, 397.8],
+    [128.4, 397.8],
+    [127.4, 397.8],
+    [126.4, 397.8],
+    [125.4, 397.8],
+    [122.0, 399.0],
+    [118.0, 400.5],
+  ];
+  for (let i = 1; i < eastPath.length; i++) {
+    const [x0, n0] = eastPath[i - 1];
+    const [x1, n1] = eastPath[i];
+    const next = moveFloor(x0, n0, x1, n1, eastFloor);
+    assert.notEqual(next, undefined, `east stage climb failed at segment ${i}`);
+    eastFloor = next;
+  }
+  assertFloor(eastFloor, 12.8, 'east side stairs must reach stage top at z=12.8');
+});
+
+test('Arrival Checkpoint, Belfry Court, and Palacio de los Recuerdos expose standable, reachable spots and events', () => {
+  const arrivalSpot = spots.find((s) => s.id === 'arrival-checkpoint');
+  const palacioSpot = spots.find((s) => s.id === 'palacio-recuerdos');
+  const arrivalEvent = district.events.find((e) => e.id === 'evt-arrival-checkpoint');
+  const belfryCourtEvent = district.events.find((e) => e.id === 'evt-belfry-court');
+
+  assert.ok(arrivalSpot, 'expected arrival-checkpoint spot');
+  assert.ok(palacioSpot, 'expected palacio-recuerdos spot');
+  assert.ok(arrivalEvent, 'expected evt-arrival-checkpoint event');
+  assert.ok(belfryCourtEvent, 'expected evt-belfry-court event');
+
+  assert.equal(canStand(arrivalSpot.x, arrivalSpot.north, arrivalSpot.floor), true);
+  assert.equal(canStand(palacioSpot.x, palacioSpot.north, palacioSpot.floor), true);
+  assert.equal(canStand(arrivalEvent.x, arrivalEvent.north, arrivalEvent.floor), true);
+  assert.equal(canStand(belfryCourtEvent.x, belfryCourtEvent.north, belfryCourtEvent.floor), true);
+
+  assert.equal(
+    regionAt(arrivalSpot.x, arrivalSpot.north, arrivalSpot.floor)?.[0],
+    'Arrival Checkpoint',
+  );
+  assert.equal(
+    regionAt(arrivalEvent.x, arrivalEvent.north, arrivalEvent.floor)?.[0],
+    'Arrival Checkpoint',
+  );
+  assert.equal(
+    regionAt(belfryCourtEvent.x, belfryCourtEvent.north, belfryCourtEvent.floor)?.[0],
+    'Belfry Court',
+  );
+  assert.equal(
+    regionAt(palacioSpot.x, palacioSpot.north, palacioSpot.floor)?.[0],
+    'Palacio de los Recuerdos',
+  );
+
+  // Walk from outside doorway into West Arrival Checkpoint spot and East Arrival Checkpoint event.
+  assertFloor(moveFloor(-6.0, 39.6, arrivalSpot.x, arrivalSpot.north, 0), 0);
+  assertFloor(moveFloor(6.0, 39.6, arrivalEvent.x, arrivalEvent.north, 0), 0);
+
+  // Walk across Belfry Court event and through Palacio de los Recuerdos doorway to the altar spot.
+  assertFloor(moveFloor(0.0, 99.0, belfryCourtEvent.x, belfryCourtEvent.north, 2.7), 2.7);
+  assertFloor(
+    moveFloor(belfryCourtEvent.x, belfryCourtEvent.north, palacioSpot.x, palacioSpot.north, 2.7),
+    2.7,
+  );
 });
 
 test('obstacle collision respects exact-radius edges and vertical clearance for boxes, OBBs, and circles', () => {

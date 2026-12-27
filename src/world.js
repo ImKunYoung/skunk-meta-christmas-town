@@ -56,7 +56,7 @@ const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
 const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
 const GLB_URL = '/assets/ciudad.glb?v=20261223-coco-spatial-welded';
-export const GLB_BYTES = 2_285_548;
+export const GLB_BYTES = 2_297_652;
 const SPATIAL_BATCH_CELL_SIZE = 140;
 const SPATIAL_BATCH_MAX_CELL_SPAN = 180;
 const SPATIAL_BATCH_MIN_MATERIAL_TRIS = 12_000;

@@ -542,8 +542,8 @@ test('active speaker HUD displays stage spotlight venue indicator for remote pod
     name: 'Carmen',
     color: '#ffbe3d',
     x: 118,
-    north: 390,
-    floor: 11.7,
+    north: 400.5,
+    floor: 12.8,
     mic: true,
     speaking: true,
   };
@@ -637,7 +637,7 @@ test('active speaker HUD hides distant non-spotlight speakers when local visitor
   const pill = createFakeElement('div');
   const clock = createFakeClock(2000);
   // Local visitor is standing on the fiesta-concert spotlight stage podium.
-  const presenterSelf = { id: 'self', x: 118, north: 390, floor: 11.7 };
+  const presenterSelf = { id: 'self', x: 118, north: 400.5, floor: 12.8 };
   const distantAudience = {
     id: 'audience',
     name: 'Mateo',
@@ -653,8 +653,8 @@ test('active speaker HUD hides distant non-spotlight speakers when local visitor
     name: 'Elena',
     color: '#ffbe3d',
     x: 120,
-    north: 390,
-    floor: 11.7,
+    north: 400.5,
+    floor: 12.8,
     mic: true,
     speaking: false,
   };

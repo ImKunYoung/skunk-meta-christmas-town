@@ -56,7 +56,7 @@ test('every NPC in shared/district.json has a complete English overlay with zero
 });
 
 test('every street event in shared/district.json has complete EN and clean KO localization', () => {
-  assert.equal(district.events.length, 71);
+  assert.equal(district.events.length, 73);
   for (const ev of district.events) {
     assert.ok(EVENT_EN[ev.id], `Missing EVENT_EN overlay for ${ev.id}`);
     const en = localizeEvent(ev, 'en');
@@ -79,7 +79,7 @@ test('every street event in shared/district.json has complete EN and clean KO lo
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 27);
+  assert.equal(district.spots.length, 29);
   for (const spot of district.spots) {
     assert.ok(SPOT_EN[spot.id], `Missing SPOT_EN overlay for ${spot.id}`);
     assert.ok(SPOT_KO[spot.id], `Missing SPOT_KO overlay for ${spot.id}`);

@@ -11,10 +11,20 @@ export const EVENT_KO_TITLE = {
 };
 
 export const SPOT_KO = {
+  'arrival-checkpoint': {
+    name: '입국 검문소',
+    subtitle: '세관 데스크와 황금 등불이 반겨주는 입국 대합실',
+    action: '환상의 도시 입국 도장 받기',
+  },
   'cafe-plaza-terrace': {
     name: '추억 광장 노천 카페',
     subtitle: '추억 광장 노천 비스트로 & 츄러스',
     action: '앉아서 Café de Olla 즐기기',
+  },
+  'palacio-recuerdos': {
+    name: '추억의 궁전',
+    subtitle: '조상 제단과 초상화 갤러리가 있는 대강당',
+    action: '제단에 추억의 촛불 밝히기',
   },
   'cafe-gallery-west': {
     name: '서쪽 회랑 초콜릿 카페',
