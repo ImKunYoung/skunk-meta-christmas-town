@@ -320,6 +320,7 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
           meetingPresenters: snapshot.meetingPresenters ?? null,
           meetingPolls: snapshot.meetingPolls ?? null,
           meetingTimers: snapshot.meetingTimers ?? null,
+          meetingNotes: snapshot.meetingNotes ?? null,
           serverNow: snapshot.serverNow ?? null,
           receivedAt,
         }
@@ -1270,6 +1271,7 @@ export function createHudSession(bridge) {
           triggerMeetingSlideAction,
           triggerMeetingPollAction,
           triggerMeetingTimerAction,
+          triggerMeetingNotesAction,
           clearInput,
           checkInteractions,
           playBell,
@@ -3615,6 +3617,10 @@ export function createHudSession(bridge) {
 
   function triggerMeetingTimerAction(spotId, payload) {
     sendMeetingActionPacket('meeting_timer', spotId, payload);
+  }
+
+  function triggerMeetingNotesAction(spotId, payload) {
+    sendMeetingActionPacket('meeting_notes', spotId, payload);
   }
 
   function showMutedSpeechWarning(mode) {
@@ -8185,6 +8191,7 @@ export function createHudSession(bridge) {
       meetingPresenters: packet.meetingPresenters,
       meetingPolls: packet.meetingPolls,
       meetingTimers: packet.meetingTimers,
+      meetingNotes: packet.meetingNotes,
       serverNow: packet.serverNow,
       receivedAt: Date.now(),
     };
@@ -9021,6 +9028,7 @@ export function createHudSession(bridge) {
         case 'meeting_presenter':
         case 'meeting_poll':
         case 'meeting_timer':
+        case 'meeting_notes':
           handleMeetingPacket(packet);
           break;
         case 'chat_rate_limited':

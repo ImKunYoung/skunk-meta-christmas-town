@@ -41,6 +41,11 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <span id="meeting-poll-summary" class="meeting-poll-summary">None</span>
       <span class="meeting-slide-chevron" aria-hidden="true">⌄</span>
     </button>
+    <button id="meeting-notes-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-notes-body">
+      <span class="meeting-section-toggle-label" data-i18n="meeting.notesLabel">Notes</span>
+      <span id="meeting-notes-summary" class="meeting-notes-summary" data-state="empty" data-i18n="meeting.notesSummaryEmpty">Empty</span>
+      <span class="meeting-slide-chevron" aria-hidden="true">⌄</span>
+    </button>
   </div>
   <div id="meeting-timer-body" class="meeting-timer-body" role="region" aria-label="Shared meeting timer" data-i18n-aria-label="meeting.timerRegionAria" hidden>
     <div class="meeting-timer-presets reflow-row" role="group" aria-label="Timer presets" data-i18n-aria-label="meeting.timerPresetsAria">
@@ -111,6 +116,26 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-poll-submit" type="submit" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.pollLaunch">Launch poll</button>
       </div>
     </form>
+  </div>
+  <div id="meeting-notes-body" class="meeting-notes-body" role="region" aria-label="Shared meeting notes" data-i18n-aria-label="meeting.notesRegionAria" hidden>
+    <div class="meeting-notes-header reflow-row">
+      <p id="meeting-notes-meta" class="meeting-notes-meta"></p>
+      <span id="meeting-notes-save-state" class="meeting-notes-save-state" hidden></span>
+    </div>
+    <p id="meeting-notes-lock-notice" class="meeting-notes-lock-notice" hidden></p>
+    <label for="meeting-notes-title-input" class="meeting-notes-field">
+      <span class="meeting-notes-field-label" data-i18n="meeting.notesTitleLabel">Title</span>
+      <input id="meeting-notes-title-input" class="meeting-notes-input" type="text" maxlength="100" autocomplete="off" placeholder="Agenda or meeting topic" data-i18n-placeholder="meeting.notesTitlePlaceholder" />
+    </label>
+    <label for="meeting-notes-body-input" class="meeting-notes-field">
+      <span class="meeting-notes-field-label" data-i18n="meeting.notesBodyLabel">Notes</span>
+      <textarea id="meeting-notes-body-input" class="meeting-notes-textarea" rows="3" maxlength="2000" placeholder="Capture agenda items, decisions, and next steps..." data-i18n-placeholder="meeting.notesBodyPlaceholder"></textarea>
+    </label>
+    <div class="meeting-notes-actions reflow-row">
+      <button id="meeting-notes-save" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.notesSave">Save</button>
+      <button id="meeting-notes-copy" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.notesCopyMarkdown">Copy Markdown</button>
+      <button id="meeting-notes-clear" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.notesClear">Clear</button>
+    </div>
   </div>
 </div>`;
 

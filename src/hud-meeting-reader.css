@@ -294,7 +294,7 @@
   min-width: 0;
 }
 .meeting-section-toggle {
-  flex: 1 1 180px;
+  flex: 1 1 150px;
   min-width: var(--target-min);
   min-height: var(--target-min);
   height: auto;
@@ -351,7 +351,8 @@
   color: #ffb8b8;
   font-weight: 700;
 }
-.meeting-poll-summary {
+.meeting-poll-summary,
+.meeting-notes-summary {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -361,8 +362,15 @@
   font-size: 11px;
   font-weight: 600;
 }
+.meeting-notes-summary[data-state="empty"] {
+  color: #d6c4ec;
+}
+.meeting-notes-summary[data-state="present"] {
+  color: #8bf7e8;
+}
 .meeting-timer-body,
-.meeting-poll-body {
+.meeting-poll-body,
+.meeting-notes-body {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -374,14 +382,19 @@
   scrollbar-width: thin;
   scrollbar-color: #44e2cd66 transparent;
 }
+.meeting-notes-body {
+  max-height: min(46dvh, 300px);
+}
 .meeting-timer-body[hidden],
-.meeting-poll-body[hidden] {
+.meeting-poll-body[hidden],
+.meeting-notes-body[hidden] {
   display: none;
 }
 .meeting-timer-presets,
 .meeting-timer-actions,
 .meeting-poll-manage,
-.meeting-poll-form-actions {
+.meeting-poll-form-actions,
+.meeting-notes-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -618,6 +631,94 @@
 .meeting-poll-error[hidden] {
   display: none;
 }
+.meeting-notes-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.meeting-notes-meta {
+  margin: 0;
+  color: #d6c4ec;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.meeting-notes-save-state {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #122629;
+  border: 1px solid #44e2cd70;
+  color: #dcfff9;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.meeting-notes-save-state[data-state="unsaved"] {
+  background: #2b1a3b;
+  border-color: #f5a62388;
+  color: #ffda98;
+}
+.meeting-notes-save-state[hidden] {
+  display: none;
+}
+.meeting-notes-lock-notice {
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: #271a40;
+  border: 1px solid #f5a62377;
+  color: #ffda98;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.meeting-notes-lock-notice[hidden] {
+  display: none;
+}
+.meeting-notes-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.meeting-notes-field-label {
+  color: #8bf7e8;
+  font-size: 11px;
+  font-weight: 700;
+}
+.meeting-notes-input,
+.meeting-notes-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid #44e2cd70;
+  background: #110b1f;
+  color: #f4ecff;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.meeting-notes-input {
+  min-height: var(--target-min);
+}
+.meeting-notes-textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+.meeting-notes-input::placeholder,
+.meeting-notes-textarea::placeholder {
+  color: #b7a4d4;
+}
+.meeting-notes-input:disabled,
+.meeting-notes-textarea:disabled {
+  opacity: 0.72;
+  background: #18102b;
+  cursor: not-allowed;
+}
 html[lang="ko"] .meeting-slide-reader {
   word-break: keep-all;
   overflow-wrap: break-word;
@@ -664,7 +765,8 @@ html[lang="ko"] .meeting-slide-reader {
     font-size: 11px;
   }
   .meeting-timer-body,
-  .meeting-poll-body {
+  .meeting-poll-body,
+  .meeting-notes-body {
     max-height: min(26dvh, 200px);
     padding: 6px 6px 5px;
   }
