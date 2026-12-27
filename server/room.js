@@ -592,21 +592,90 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
 
-    function serializeReactionMap(reactionsMap) {
-      const serialized = {};
-      if (!reactionsMap) return serialized;
-      for (const [emoji, peerIds] of reactionsMap) {
-        if (peerIds.size > 0) {
-          serialized[emoji] = [...peerIds];
+    function toggleReaction(reactionsMap, emoji, peerId) {
+      let bucket = reactionsMap.get(emoji);
+      if (bucket?.active.has(peerId)) {
+        bucket.active.delete(peerId);
+        if (bucket.active.size === 0 && bucket.departed === 0) {
+          reactionsMap.delete(emoji);
         }
+        return false;
       }
-      return serialized;
+      if (!bucket) {
+        bucket = { active: new Set(), departed: 0 };
+        reactionsMap.set(emoji, bucket);
+      }
+      bucket.active.add(peerId);
+      return true;
     }
 
-    function serializeChatHistory() {
+    function pruneReactionsForPeer(peerId) {
+      if (!peerId) return;
+      for (const map of [roomChatById, scopedChatById]) {
+        for (const record of map.values()) {
+          for (const bucket of record.reactions.values()) {
+            if (bucket.active.delete(peerId)) {
+              bucket.departed += 1;
+            }
+          }
+        }
+      }
+    }
+
+    function projectReactionMap(reactionsMap, { viewerId = '', blockedIds = null } = {}) {
+      const projected = {};
+      if (!reactionsMap) return projected;
+      for (const [emoji, bucket] of reactionsMap) {
+        let count = bucket.departed;
+        let selfReacted = false;
+        for (const peerId of bucket.active) {
+          if (blockedIds?.has(peerId)) continue;
+          count += 1;
+          if (viewerId && peerId === viewerId) {
+            selfReacted = true;
+          }
+        }
+        if (count > 0) {
+          projected[emoji] = selfReacted ? { count, selfReacted: true } : { count };
+        }
+      }
+      return projected;
+    }
+
+    function hasActiveReactor(reactionsMap, targetId) {
+      if (!reactionsMap || !targetId) return false;
+      for (const bucket of reactionsMap.values()) {
+        if (bucket.active.has(targetId)) return true;
+      }
+      return false;
+    }
+
+    function collectBlockedReactionUpdates(peer, targetId) {
+      const updates = {};
+      let hasUpdates = false;
+      const viewerId = peer.player.id;
+      const blockedIds = peer.blockedIds;
+      for (const [messageId, record] of roomChatById) {
+        if (!hasActiveReactor(record.reactions, targetId)) continue;
+        updates[messageId] = projectReactionMap(record.reactions, { viewerId, blockedIds });
+        hasUpdates = true;
+      }
+      for (const [messageId, record] of scopedChatById) {
+        if (!record.audienceIds?.has(viewerId)) continue;
+        if (!hasActiveReactor(record.reactions, targetId)) continue;
+        updates[messageId] = projectReactionMap(record.reactions, { viewerId, blockedIds });
+        hasUpdates = true;
+      }
+      return hasUpdates ? updates : null;
+    }
+
+    function serializeChatHistory(viewerId = '', blockedIds = null) {
       return chatHistory.map((entry) => ({
         ...entry,
-        reactions: serializeReactionMap(roomChatById.get(entry.messageId)?.reactions),
+        reactions: projectReactionMap(roomChatById.get(entry.messageId)?.reactions, {
+          viewerId,
+          blockedIds,
+        }),
       }));
     }
 
@@ -1082,6 +1151,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       else storeResumeSession(peer);
       releasePresenterLocksForPeer(peer);
       prunePollVotesForPeer(peer);
+      pruneReactionsForPeer(peer.player.id);
       broadcast({ type: 'leave', id: peer.player.id });
       if (wasHost && players.size > 0) {
         broadcastRoomSettings();
@@ -1212,7 +1282,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           self: player,
           players: existing,
           blockedIds: [...blockedIds],
-          history: serializeChatHistory(),
+          history: serializeChatHistory(player.id, blockedIds),
           meetingSlides: { ...meetingSlides },
           meetingPresenters: serializeMeetingPresenters(),
           meetingPolls: serializeMeetingPolls(),
@@ -1898,14 +1968,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
         } else {
           peer.blockedIds.delete(targetId);
         }
-        send(
-          socket,
-          JSON.stringify({
-            type: 'block_peer',
-            targetId,
-            blocked: peer.blockedIds.has(targetId),
-          }),
-        );
+        const reactionUpdates = collectBlockedReactionUpdates(peer, targetId);
+        const blockReply = {
+          type: 'block_peer',
+          targetId,
+          blocked: peer.blockedIds.has(targetId),
+        };
+        if (reactionUpdates) {
+          blockReply.reactionUpdates = reactionUpdates;
+        }
+        send(socket, JSON.stringify(blockReply));
       }
       if (message.type === 'leave') {
         remove(socket, { explicitLeave: true });
@@ -2044,26 +2116,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const otherTarget = findPeerById(otherId);
           if (otherTarget?.peer.blockedIds.has(peer.player.id)) return;
 
-          let reactors = record.reactions.get(emoji);
-          let active = false;
-          if (reactors?.has(peer.player.id)) {
-            reactors.delete(peer.player.id);
-            if (reactors.size === 0) record.reactions.delete(emoji);
-          } else {
-            if (!reactors) {
-              reactors = new Set();
-              record.reactions.set(emoji, reactors);
-            }
-            reactors.add(peer.player.id);
-            active = true;
-          }
+          const active = toggleReaction(record.reactions, emoji, peer.player.id);
           const payload = JSON.stringify({
             type: 'chat_react',
             messageId,
             emoji,
             id: peer.player.id,
             active,
-            reactions: serializeReactionMap(record.reactions),
           });
           send(socket, payload);
           if (
@@ -2080,19 +2139,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           if (!record.audienceIds.has(peer.player.id)) return;
         }
 
-        let reactors = record.reactions.get(emoji);
-        let active = false;
-        if (reactors?.has(peer.player.id)) {
-          reactors.delete(peer.player.id);
-          if (reactors.size === 0) record.reactions.delete(emoji);
-        } else {
-          if (!reactors) {
-            reactors = new Set();
-            record.reactions.set(emoji, reactors);
-          }
-          reactors.add(peer.player.id);
-          active = true;
-        }
+        const active = toggleReaction(record.reactions, emoji, peer.player.id);
         const payload = Buffer.from(
           JSON.stringify({
             type: 'chat_react',
@@ -2100,7 +2147,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
             emoji,
             id: peer.player.id,
             active,
-            reactions: serializeReactionMap(record.reactions),
           }),
           'utf8',
         );

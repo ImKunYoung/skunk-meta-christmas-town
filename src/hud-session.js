@@ -8464,7 +8464,13 @@ export function createHudSession(bridge) {
 
   function applyChatReactionPacket(packet) {
     if (!packet || typeof packet.messageId !== 'string' || !packet.messageId) return false;
-    const result = chatChannels.applyReaction(packet.messageId, packet.reactions);
+    const isDelta = typeof packet.emoji === 'string' && typeof packet.active === 'boolean';
+    const result = isDelta
+      ? chatChannels.applyReactionDelta(packet.messageId, packet, {
+          selfId: self?.id ?? '',
+          blockedPeers,
+        })
+      : chatChannels.applyReaction(packet.messageId, packet.reactions);
     if (!result.updated) return false;
     if (chatBody.hidden) {
       if (result.isVisibleInActiveTab) chatLogDirty = true;
@@ -8476,6 +8482,17 @@ export function createHudSession(bridge) {
       syncChatLineReactions(line, result.entry.reactions, makeChatCtx());
     }
     return true;
+  }
+
+  function applyChatReactionUpdates(reactionUpdates) {
+    if (!reactionUpdates || typeof reactionUpdates !== 'object') return 0;
+    let updatedCount = 0;
+    for (const [messageId, reactions] of Object.entries(reactionUpdates)) {
+      if (applyChatReactionPacket({ messageId, reactions })) {
+        updatedCount += 1;
+      }
+    }
+    return updatedCount;
   }
 
   function refreshVisibleChatReactions() {
@@ -9734,6 +9751,9 @@ export function createHudSession(bridge) {
         case 'block_peer':
           if (typeof packet.targetId === 'string' && typeof packet.blocked === 'boolean') {
             setPeerBlocked(packet.targetId, packet.blocked, { syncServer: false, notify: false });
+            if (packet.reactionUpdates && typeof packet.reactionUpdates === 'object') {
+              applyChatReactionUpdates(packet.reactionUpdates);
+            }
           }
           break;
         case 'leave': {
