@@ -401,7 +401,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <span class="audio-settings-label" data-i18n="hud.settings">Settings</span>
         </summary>
       </details>
-      <button id="leave" type="button" class="plaque button-quiet"><span data-i18n="hud.leave">Leave</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+      <button id="leave" type="button" class="plaque button-quiet" title="Leave" data-i18n-title="hud.leave"><span data-i18n="hud.leave">Leave</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
     </div>
   </header>
 

@@ -917,3 +917,49 @@ test('createRoomTopicNoticeController renders plain text, hides on overflow/empt
   assert.equal(bannerEl.hidden, true);
   assert.equal(textEl.textContent, '');
 });
+
+test('hud-shell.css constrains room popover grid tracks, prevents desktop trigger wrapping, and keeps narrow top bar single-row', () => {
+  const hudCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+
+  const popoverRule = hudCss.match(/\.hud-room-popover\s*\{([^}]+)\}/);
+  assert.ok(popoverRule, 'expected .hud-room-popover rule');
+  assert.match(popoverRule[1], /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);
+  assert.match(popoverRule[1], /min-width:\s*0\s*;/);
+
+  const tabpanelRule = hudCss.match(/\.room-presence-tabpanel\s*\{([^}]+)\}/);
+  assert.ok(tabpanelRule, 'expected .room-presence-tabpanel rule');
+  assert.match(tabpanelRule[1], /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);
+  assert.match(tabpanelRule[1], /min-width:\s*0\s*;/);
+
+  const titleRule = hudCss.match(/\.hud-room-title\s*\{([^}]+)\}/);
+  assert.ok(titleRule, 'expected .hud-room-title rule');
+  assert.match(titleRule[1], /text-overflow:\s*ellipsis\s*;/);
+  assert.match(titleRule[1], /min-width:\s*0\s*;/);
+
+  const triggerRule = hudCss.match(/\.hud-room-switcher summary\s*\{([^}]+)\}/);
+  assert.ok(triggerRule, 'expected .hud-room-switcher summary rule');
+  assert.match(triggerRule[1], /white-space:\s*nowrap\s*;/);
+
+  const presenceLabelRule = hudCss.match(/#presence-count,\s*#presence-label\s*\{([^}]+)\}/);
+  assert.ok(presenceLabelRule, 'expected #presence-count, #presence-label rule');
+  assert.match(presenceLabelRule[1], /white-space:\s*nowrap\s*;/);
+
+  const roomLabelRule = hudCss.match(/\.hud-room-label\s*\{([^}]+)\}/);
+  assert.ok(roomLabelRule, 'expected .hud-room-label rule');
+  assert.match(roomLabelRule[1], /min-width:\s*0\s*;/);
+  assert.match(roomLabelRule[1], /text-overflow:\s*ellipsis\s*;/);
+
+  const narrowRule = hudCss.match(
+    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*360px\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(narrowRule, 'expected @media (pointer: coarse) and (max-width: 360px) block');
+  assert.match(narrowRule[1], /\.presence\s*\{[^}]*flex-wrap:\s*nowrap\s*;/);
+  assert.match(narrowRule[1], /#leave\s*\{[^}]*min-width:\s*var\(--touch-min\)\s*;/);
+  assert.match(narrowRule[1], /#leave span\s*\{[^}]*clip-path:\s*inset\(50%\)\s*;/);
+  assert.match(narrowRule[1], /#leave svg\s*\{[^}]*display:\s*block\s*;/);
+  assert.doesNotMatch(
+    hudCss,
+    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*340px\)/,
+    'legacy 340px wrapping media block should be replaced by single-row 360px rule',
+  );
+});
