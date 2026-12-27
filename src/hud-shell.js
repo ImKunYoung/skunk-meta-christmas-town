@@ -585,7 +585,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
             <button type="button" class="chat-emoji-item" data-emoji="☕" aria-label="Coffee" data-i18n-aria-label="chat.emojiCoffeeAria">☕</button>
           </div>
         </div>
-        <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+        <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria" title="Send message" data-i18n-title="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
       </form>
       <p id="chat-status" role="status" aria-live="polite"></p>
     </div>

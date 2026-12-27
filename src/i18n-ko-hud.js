@@ -176,6 +176,7 @@ export const MESSAGES_KO_HUD = {
   'chat.inputAria': '메시지',
   'chat.inputPlaceholder': '메시지를 입력하세요…',
   'chat.sendAria': '메시지 보내기',
+  'chat.queueOfflineAria': '메시지 보내기 (오프라인 대기열에 저장)',
   'chat.rateLimited': '잠시 후에 다시 메시지를 보내 주세요.',
   'chat.dmTarget': '{name}에게 귓속말',
   'chat.dmInputPlaceholder': '{name}에게 메시지 입력…',
