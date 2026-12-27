@@ -784,7 +784,7 @@ export function createVoice(
     if (attempt?.stream) stopTracks(attempt.stream);
   }
 
-  function stop(message = '', messageKey = null) {
+  function stop(message = '', messageKey = null, { notifyServer = true } = {}) {
     const attempt = capture;
     capture = undefined;
     pttActive = false;
@@ -793,7 +793,17 @@ export function createVoice(
     resetMutedSpeech();
     resetBackpressure({ notify: true });
     teardownCaptureAttempt(attempt);
-    if (wasTransmitting) sendMic(false);
+    if (wasTransmitting && notifyServer) sendMic(false);
+    showMic('off', message, messageKey);
+  }
+
+  function stopMic(message = '', messageKey = null, options = {}) {
+    if (capture) {
+      stop(message, messageKey, options);
+      return;
+    }
+    pttActive = false;
+    transmitting = false;
     showMic('off', message, messageKey);
   }
 
@@ -1246,6 +1256,7 @@ export function createVoice(
     },
     unlock: resume,
     toggle,
+    stopMic,
     setMode,
     setPushToTalk,
     get mode() {

@@ -164,9 +164,16 @@
   min-width: 0;
   gap: 8px;
 }
-.hud-room-host-toggles {
+.hud-room-host-toggles,
+.hud-room-host-moderation {
   display: flex;
   flex-wrap: wrap;
+  gap: 6px;
+}
+.hud-room-host-moderation-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 6px;
 }
 .hud-room-toggle-btn {
@@ -204,6 +211,10 @@
 .hud-room-secondary-btn:hover {
   border-color: #f6ba70a6;
   background: #2f1f48;
+}
+.hud-room-host-moderation > button {
+  flex: 1 1 auto;
+  max-width: 100%;
 }
 .room-custom-privacy {
   display: grid;
