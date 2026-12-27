@@ -513,3 +513,100 @@ test('photo zoom slider track uses --track-border and meets WCAG 2.2 SC 1.4.11 c
     );
   }
 });
+
+test('meeting HUD buttons reuse --control-border and meet WCAG 2.2 SC 1.4.11 contrast', () => {
+  const controlBorder = readRootToken('--control-border');
+  assertOpaqueHex('--control-border', controlBorder);
+
+  const readerRule = styleCss.match(/(?:^|\n)\.meeting-slide-reader\s*\{([^}]+)\}/);
+  assert.ok(readerRule, 'expected .meeting-slide-reader rule in src/hud-shell.css');
+  const readerBg = readerRule[1].match(/background:\s*(#[0-9a-fA-F]{6,8})/)?.[1];
+  assert.ok(readerBg, 'expected background hex on .meeting-slide-reader');
+
+  for (const backdrop of ['#1d142c', '#000000', '#ffffff']) {
+    const compositedSurface = compositeOver(readerBg, backdrop);
+    const ratio = contrastRatio(controlBorder, compositedSurface);
+    assert.ok(
+      ratio >= 3,
+      `expected --control-border (${controlBorder}) vs .meeting-slide-reader (${readerBg} over ${backdrop} -> ${compositedSurface}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  const meetingButtonRules = [
+    {
+      label: '.meeting-slide-lock-btn, .meeting-tool-btn',
+      rule: /(?:^|\n)\.meeting-slide-lock-btn,\s*\.meeting-tool-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-section-toggle',
+      rule: /(?:^|\n)\.meeting-section-toggle\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-timer-preset-btn',
+      rule: /(?:^|\n)\.meeting-timer-preset-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-poll-option-btn',
+      rule: /(?:^|\n)\.meeting-poll-option-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-poll-remove-btn',
+      rule: /(?:^|\n)\.meeting-poll-remove-btn\s*\{([^}]+)\}/,
+    },
+  ];
+
+  for (const { label, rule } of meetingButtonRules) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected CSS rule for ${label} in src/hud-shell.css`);
+    assert.match(
+      match[1],
+      /border:\s*1px solid var\(--control-border\)/,
+      `expected ${label} to use border: 1px solid var(--control-border)`,
+    );
+    const fillHex = match[1].match(/background:\s*(#[0-9a-fA-F]{6,8})/)?.[1];
+    assert.ok(fillHex, `expected background hex on ${label}`);
+    const ratio = contrastRatio(controlBorder, fillHex);
+    assert.ok(
+      ratio >= 3,
+      `expected --control-border (${controlBorder}) vs ${label} fill (${fillHex}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  // Guardrail: .meeting-slide-lock-btn must not reintroduce semi-transparent border-color override
+  const lockBtnRule = styleCss.match(/(?:^|\n)\.meeting-slide-lock-btn\s*\{([^}]+)\}/);
+  assert.ok(lockBtnRule, 'expected .meeting-slide-lock-btn rule in src/hud-shell.css');
+  assert.doesNotMatch(
+    lockBtnRule[1],
+    /border(?:-color)?\s*:/,
+    'expected .meeting-slide-lock-btn not to override border-color from var(--control-border)',
+  );
+
+  // Preserve active #44e2cd state borders on expanded/pressed/primary meeting buttons
+  const activeStateRules = [
+    {
+      label: '.meeting-slide-lock-btn[aria-pressed="true"], .meeting-tool-btn-primary',
+      rule: /(?:^|\n)\.meeting-slide-lock-btn\[aria-pressed="true"\],\s*\.meeting-tool-btn-primary\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-section-toggle[aria-expanded="true"]',
+      rule: /(?:^|\n)\.meeting-section-toggle\[aria-expanded="true"\]\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-timer-preset-btn[aria-pressed="true"]',
+      rule: /(?:^|\n)\.meeting-timer-preset-btn\[aria-pressed="true"\]\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.meeting-poll-option-btn[aria-pressed="true"]',
+      rule: /(?:^|\n)\.meeting-poll-option-btn\[aria-pressed="true"\]\s*\{([^}]+)\}/,
+    },
+  ];
+  for (const { label, rule } of activeStateRules) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected active state rule for ${label} in src/hud-shell.css`);
+    assert.match(
+      match[1],
+      /border-color:\s*#44e2cd\s*;/,
+      `expected ${label} to preserve active #44e2cd border-color`,
+    );
+  }
+});
