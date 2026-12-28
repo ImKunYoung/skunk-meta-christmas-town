@@ -802,3 +802,131 @@ test('src/world.js and src/main.js wire syncAlebrijes after loadDistrictNav()', 
     'preloadInviteNav() must call world?.syncAlebrijes?.() after loadDistrictNav()',
   );
 });
+
+test('stardust syncs active swoop uniforms with zero VBO uploads and matches CPU samplePos dive/flare math', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const { instancedMeshes } = collectBatches(scene);
+  const bodies = instancedMeshes.find(
+    (m) => m.count === 10 && m.material.emissiveIntensity === 1.65,
+  );
+  const { geometry, material } = alebrijes.stardust.points;
+  const { position, aOrbit, aTrail } = geometry.attributes;
+  const { uSwoop0Target, uSwoop0Meta, uSwoop1Meta } = material.uniforms;
+
+  assert.equal(uSwoop0Meta.value.x, -1, 'swoop slot 0 should be inactive initially');
+  assert.equal(uSwoop1Meta.value.x, -1, 'swoop slot 1 should be inactive initially');
+
+  alebrijes.update(1.0);
+  const defs = alebrijes.getDefinitions();
+  const triggered = alebrijes.triggerSwoop(0, 78, 0.9);
+  assert.ok(triggered.length >= 1 && triggered.length <= 2);
+
+  const swoopIdx = defs.findIndex((d) => d.id === triggered[0]);
+  assert.equal(uSwoop0Meta.value.x, swoopIdx, 'uSwoop0Meta.x must hold swooping bird index');
+  assert.equal(uSwoop0Meta.value.y, 1.0, 'uSwoop0Meta.y must hold swoop startTime');
+  assert.ok(uSwoop0Meta.value.z > 0, 'uSwoop0Meta.z must hold positive swoop duration');
+
+  // Advance mid-swoop (before u=0.42 burst) and confirm zero VBO uploads
+  const posVBefore = position.version;
+  const trailVBefore = aTrail.version;
+  const tSample = 2.0;
+  alebrijes.update(tSample);
+  assert.equal(position.version, posVBefore, 'swoop trail tracking must not upload position VBO');
+  assert.equal(aTrail.version, trailVBefore, 'swoop trail tracking must not upload aTrail VBO');
+
+  // Find a trail vertex belonging to swoopIdx and evaluate the exact vertex shader swoop math at tLag = tSample
+  let trailVertex = -1;
+  for (let i = 0; i < aTrail.count; i++) {
+    if (aTrail.array[i * 4 + 3] < 0.5 && aTrail.array[i * 4 + 2] === swoopIdx) {
+      trailVertex = i;
+      break;
+    }
+  }
+  assert.ok(trailVertex >= 0, 'expected trail vertex tagged with swooping bird index');
+
+  const cx = position.array[trailVertex * 3];
+  const cy = position.array[trailVertex * 3 + 1];
+  const cz = position.array[trailVertex * 3 + 2];
+  const rx = aOrbit.array[trailVertex * 4];
+  const rz = aOrbit.array[trailVertex * 4 + 1];
+  const speed = aOrbit.array[trailVertex * 4 + 2];
+  const phase = aOrbit.array[trailVertex * 4 + 3];
+  const a = tSample * speed + phase;
+  let gx = cx + Math.cos(a) * rx;
+  let gy = cy + Math.sin(a * 2.0 + phase) * 3.8;
+  let gz = cz + Math.sin(a) * rz;
+  const swTarget = uSwoop0Target.value;
+  const swMeta = uSwoop0Meta.value;
+  const u = THREE.MathUtils.clamp((tSample - swMeta.y) / swMeta.z, 0, 1);
+  const w = Math.sin(Math.PI * u);
+  const blend = w * w;
+  const flare = u > 0.45 ? Math.sin(((u - 0.45) / 0.55) * Math.PI) * 4.5 : 0;
+  gx += (swTarget.x - gx) * blend;
+  gz += (swTarget.z - gz) * blend;
+  gy += (swTarget.y - gy) * blend + flare * blend + swTarget.w * w;
+
+  const m = new THREE.Matrix4();
+  const cpuPos = new THREE.Vector3();
+  bodies.getMatrixAt(swoopIdx, m);
+  cpuPos.setFromMatrixPosition(m);
+  assert.ok(Math.abs(gx - cpuPos.x) < 1e-4, `GPU swoop X (${gx}) must match CPU (${cpuPos.x})`);
+  assert.ok(Math.abs(gy - cpuPos.y) < 1e-4, `GPU swoop Y (${gy}) must match CPU (${cpuPos.y})`);
+  assert.ok(Math.abs(gz - cpuPos.z) < 1e-4, `GPU swoop Z (${gz}) must match CPU (${cpuPos.z})`);
+
+  // After swoop finishes, uniforms reset to inactive (-1)
+  alebrijes.update(18.0);
+  assert.equal(uSwoop0Meta.value.x, -1, 'uSwoop0Meta.x must reset after swoop finishes');
+  assert.equal(uSwoop1Meta.value.x, -1, 'uSwoop1Meta.x must reset after swoop finishes');
+});
+
+test('hasNearby scopes to actual distance and paused reduced-motion expires active swoops via realDt without idle uploads', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const { instancedMeshes } = collectBatches(scene);
+  const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
+  const { uSwoop0Meta, uSwoop1Meta } = alebrijes.stardust.points.material.uniforms;
+
+  // Trigger a swoop while ambientTime is paused at 0
+  const triggered = alebrijes.triggerSwoop(0, 78, 0);
+  assert.ok(triggered.length >= 1);
+  assert.ok(uSwoop0Meta.value.x >= 0);
+
+  // hasNearby is true near the swoop target, false across the city
+  assert.equal(alebrijes.hasNearby(0, 78, 52), true);
+  assert.equal(alebrijes.hasNearby(2000, 2000, 52), false);
+
+  // Advance realDt while ambientTime stays frozen at 0 until swoops expire
+  const versionsBeforePause = instancedMeshes.map((m) => m.instanceMatrix.version);
+  alebrijes.update(0, 0.5);
+  assert.deepEqual(
+    instancedMeshes.map((m) => m.instanceMatrix.version),
+    versionsBeforePause,
+    'paused reduced-motion ticks before swoop expiry must not upload instance matrices',
+  );
+
+  for (let step = 0; step < 30; step++) {
+    alebrijes.update(0, 0.5);
+  }
+  assert.equal(uSwoop0Meta.value.x, -1, 'swoop slot 0 must expire under paused reduced-motion');
+  assert.equal(uSwoop1Meta.value.x, -1, 'swoop slot 1 must expire under paused reduced-motion');
+  assert.equal(alebrijes.hasNearby(2000, 2000, 52), false);
+
+  // Once expired, repeated update(0) and update(0, 0.016) perform zero uploads
+  const versionsAfterExpiry = instancedMeshes.map((m) => m.instanceMatrix.version);
+  const stardustVersionAfterExpiry = stardustPos.version;
+  for (let step = 0; step < 20; step++) {
+    alebrijes.update(0);
+    alebrijes.update(0, 0.016);
+  }
+  assert.deepEqual(
+    instancedMeshes.map((m) => m.instanceMatrix.version),
+    versionsAfterExpiry,
+    'idle paused ticks with no active swoop must perform zero instanceMatrix uploads',
+  );
+  assert.equal(
+    stardustPos.version,
+    stardustVersionAfterExpiry,
+    'idle paused ticks with no active swoop must perform zero stardust VBO uploads',
+  );
+});

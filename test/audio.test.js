@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
+import district from '../shared/district.json' with { type: 'json' };
 import { canStand, floorAt, speakers } from '../shared/navigation.js';
 import {
   createCocoAudio,
@@ -15,6 +18,7 @@ import {
   VOICE_DUCK_GAIN,
   VOICE_DUCK_RELEASE_SEC,
 } from '../src/audio.js';
+import { playFeedbackAudio, resolveStreetEventFeedback } from '../src/spot-feedback.js';
 
 function evalSpeakers(listener, speakerList) {
   const res = evaluateSpeakersInto(listener, speakerList, createSpeakerEvalState());
@@ -2429,4 +2433,262 @@ test('onNpcPhrase fires with (agent, soundKind, gainAmt), supports unsubscribe, 
     heapDelta < 256 * 1024,
     `expected near-zero steady-state heap churn with onNpcPhrase attached (< 256 KB), got ${heapDelta} B`,
   );
+});
+
+test('checkInteractions decouples station_bell and alebrije_swoop from ev.notes, replays cues after 42s, and pans sky sightings', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function checkInteractions\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'expected checkInteractions() in src/hud-session.js');
+
+  const swoopEvents = district.events.filter((ev) => ev.effect === 'alebrije_swoop');
+  const bellEvents = district.events.filter((ev) => ev.effect === 'station_bell');
+  assert.equal(swoopEvents.length, 7);
+  assert.equal(bellEvents.length, 4);
+
+  let nowMs = 1000;
+  const triggeredEvents = new Set();
+  const eventCooldowns = new Map();
+  const discoveredSpots = new Set();
+  const spottedAlebrijes = new Set();
+  const celebrations = [];
+  const notesCalls = [];
+  let bellCalls = 0;
+  const swoopCalls = [];
+  let nextSighting = null;
+
+  const sandbox = {
+    self: { x: 0, north: 0, floor: 0 },
+    riding: null,
+    sitting: false,
+    place: 'Plaza of Memories',
+    events: district.events,
+    spots: [],
+    alebrijes: district.alebrijes,
+    triggeredEvents,
+    eventCooldowns,
+    discoveredSpots,
+    spottedAlebrijes,
+    lastAlebrijeSpotCheckAt: -Infinity,
+    manualSelectionOrigin: null,
+    manualSelectionId: null,
+    performance: { now: () => nowMs },
+    regionAt: () => ['Plaza of Memories', 'Central plaza'],
+    localizeEvent: (ev) => ({ title: ev.id, detail: ev.id }),
+    localizeAlebrije: (def) => ({ name: def.name ?? def.id, lore: def.lore ?? '' }),
+    persistJournalProgress: () => {},
+    districtMap: { syncProgress: () => {} },
+    world: {
+      yaw: 0,
+      pitch: 0,
+      celebrate: (...args) => celebrations.push(args),
+      setMood: () => {},
+      alebrijes: {
+        querySighting: () => nextSighting,
+      },
+      transit: { nearestBoardable: () => [] },
+      npcs: { nearest: () => null, getAgents: () => [] },
+    },
+    playNotes: (...args) => notesCalls.push(args),
+    playBell: () => {
+      bellCalls += 1;
+    },
+    resolveStreetEventFeedback,
+    playFeedbackAudio,
+    cocoAudio: {
+      playNotes: (...args) => notesCalls.push(args),
+      playBell: () => {
+        bellCalls += 1;
+      },
+      playAlebrijeSwoop: (pan) => swoopCalls.push(pan),
+    },
+    showToast: () => {},
+    announcer: { announcePolite: () => {} },
+    t: (k) => k,
+    nearestBench: () => null,
+    setPrompt: () => {},
+    benches: [],
+    updatePlaceBadge: () => {},
+    Math,
+    Number,
+    Set,
+    Map,
+    Infinity,
+  };
+
+  // Run only up to the end of section 3b (before candidate collection) by wrapping or running full function
+  // Provide minimal stubs for section 4 candidate collection
+  sandbox.world.npcs.nearestInRange = () => [];
+  sandbox.world.npcs.getInRange = () => [];
+  sandbox.benchesInRange = () => [];
+  sandbox.findBenchesInRange = () => [];
+  sandbox.getPlatformWarpCandidates = () => [];
+  sandbox.syncActiveAction = () => {};
+  sandbox.hudEl = {};
+  sandbox.el = () => null;
+
+  // Extract sections 2 and 3b by running checkInteractions with a short-circuit before section 4
+  const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
+  assert.ok(idxSection4 > 0, 'expected section 4 marker in checkInteractions');
+  const trimmedFn = `${fnMatch[0].slice(0, idxSection4)}\n  }`;
+  const checkInteractions = vm.runInNewContext(`(${trimmedFn})`, sandbox);
+
+  // Trigger all 7 alebrije_swoop events on first visit (including the 3 with ev.notes)
+  for (const ev of swoopEvents) {
+    const swoopsBefore = swoopCalls.length;
+    const notesBefore = notesCalls.length;
+    sandbox.self.x = ev.x - 1;
+    sandbox.self.north = ev.north;
+    sandbox.self.floor = ev.floor;
+    nowMs += 100;
+    checkInteractions();
+    assert.equal(
+      swoopCalls.length,
+      swoopsBefore + 1,
+      `first visit to ${ev.id} must invoke playAlebrijeSwoop(pan)`,
+    );
+    assert.ok(
+      Number.isFinite(swoopCalls.at(-1)) && Math.abs(swoopCalls.at(-1)) <= 0.85,
+      `expected bounded pan for ${ev.id}`,
+    );
+    if (ev.notes) {
+      assert.equal(notesCalls.length, notesBefore + 1, `${ev.id} should still play ev.notes`);
+    }
+  }
+
+  // Trigger all 4 station_bell events on first visit (all 4 define ev.notes)
+  for (const ev of bellEvents) {
+    const bellsBefore = bellCalls;
+    const notesBefore = notesCalls.length;
+    sandbox.self.x = ev.x;
+    sandbox.self.north = ev.north;
+    sandbox.self.floor = ev.floor;
+    nowMs += 100;
+    checkInteractions();
+    assert.equal(bellsBefore + 1, bellCalls, `first visit to ${ev.id} must invoke playBell()`);
+    assert.equal(notesCalls.length, notesBefore + 1, `${ev.id} should still play ev.notes`);
+  }
+
+  // Re-trigger one alebrije_swoop (with notes) and one station_bell after > 42s cooldown
+  nowMs += 43_000;
+  const revisitSwoop = swoopEvents.find((e) => e.id === 'evt-cuesta-flores');
+  assert.ok(revisitSwoop);
+  const celebBeforeSwoop = celebrations.length;
+  const swoopsBeforeRevisit = swoopCalls.length;
+  sandbox.self.x = revisitSwoop.x - 1;
+  sandbox.self.north = revisitSwoop.north;
+  sandbox.self.floor = revisitSwoop.floor;
+  checkInteractions();
+  assert.equal(celebrations.length, celebBeforeSwoop + 1, 'revisit swoop must celebrate');
+  assert.equal(
+    swoopCalls.length,
+    swoopsBeforeRevisit + 1,
+    'revisit swoop after 42s must replay playAlebrijeSwoop(pan)',
+  );
+
+  const revisitBell = bellEvents[0];
+  const celebBeforeBell = celebrations.length;
+  const bellsBeforeRevisit = bellCalls;
+  sandbox.self.x = revisitBell.x;
+  sandbox.self.north = revisitBell.north;
+  sandbox.self.floor = revisitBell.floor;
+  checkInteractions();
+  assert.equal(celebrations.length, celebBeforeBell + 1, 'revisit bell must celebrate');
+  assert.equal(bellsBeforeRevisit + 1, bellCalls, 'revisit bell after 42s must replay playBell()');
+
+  // Sky sighting plays panned playAlebrijeSwoop instead of generic sine playNotes
+  const notesBeforeSighting = notesCalls.length;
+  const swoopsBeforeSighting = swoopCalls.length;
+  sandbox.self.x = 5000;
+  sandbox.self.north = 5000;
+  sandbox.self.floor = 0;
+  nextSighting = {
+    id: district.alebrijes[0].id,
+    def: district.alebrijes[0],
+    x: 5010,
+    north: 5000,
+    y: 30,
+    z: -5000,
+  };
+  nowMs += 500;
+  checkInteractions();
+  assert.equal(notesCalls.length, notesBeforeSighting, 'sky sighting must not play generic notes');
+  assert.equal(
+    swoopCalls.length,
+    swoopsBeforeSighting + 1,
+    'sky sighting must play panned alebrije cue',
+  );
+  assert.ok(swoopCalls.at(-1) > 0, 'sky sighting to the east at yaw=0 must pan right (> 0)');
+});
+
+test('createLazyCocoAudio forwards onNpcPhrase unsubscribes to the loaded audio engine before and after load', async () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const fnMatch = mainSrc.match(/function createLazyCocoAudio\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(fnMatch, 'expected createLazyCocoAudio() in src/main.js');
+
+  const engineListeners = new Set();
+  const fakeEngine = {
+    setMusicVolume() {},
+    setSfxVolume() {},
+    setOutputDevice: async () => ({ supported: false, deviceId: '', fallback: false }),
+    setMuted() {},
+    setVoiceDucking() {},
+    onStateChange() {},
+    unlock() {},
+    suspend() {},
+    onNpcPhrase(fn) {
+      engineListeners.add(fn);
+      return () => engineListeners.delete(fn);
+    },
+  };
+
+  let resolveLoad;
+  const loadPromise = new Promise((resolve) => {
+    resolveLoad = resolve;
+  });
+
+  const rewritten = fnMatch[0].replace("import('./audio.js')", 'mockImportAudio()');
+  const createLazyCocoAudio = vm.runInNewContext(`(${rewritten})`, {
+    createSingleFlightLoader(loader) {
+      let pending = null;
+      const fn = () => {
+        if (!pending) pending = loader();
+        return pending;
+      };
+      fn.peek = () => pending;
+      return fn;
+    },
+    mockImportAudio: () => loadPromise.then(() => ({ createCocoAudio: () => fakeEngine })),
+    clampUnit: (v, fb = 1) => (Number.isFinite(Number(v)) ? Number(v) : fb),
+    supportsAudioOutputSelection: () => false,
+    console,
+    Map,
+    Set,
+    Promise,
+  });
+
+  const lazy = createLazyCocoAudio();
+  const preLoadUnsubBefore = () => {};
+  const preLoadUnsubAfter = () => {};
+  const postLoadListener = () => {};
+
+  const unsub1 = lazy.onNpcPhrase(preLoadUnsubBefore);
+  const unsub2 = lazy.onNpcPhrase(preLoadUnsubAfter);
+  unsub1(); // unsubscribed before engine loads
+
+  lazy.unlock();
+  resolveLoad();
+  await lazy.whenPendingLoad();
+
+  assert.equal(engineListeners.has(preLoadUnsubBefore), false);
+  assert.equal(engineListeners.has(preLoadUnsubAfter), true);
+
+  // Unsubscribing a listener registered before load must remove it from the loaded engine
+  unsub2();
+  assert.equal(engineListeners.has(preLoadUnsubAfter), false);
+
+  // Subscribing and unsubscribing after load must also forward to the loaded engine
+  const unsub3 = lazy.onNpcPhrase(postLoadListener);
+  assert.equal(engineListeners.has(postLoadListener), true);
+  unsub3();
+  assert.equal(engineListeners.has(postLoadListener), false);
 });
