@@ -1865,6 +1865,70 @@ async function reflowAndTextSpacing() {
         );
         await page.locator('#wayfinding-action').dispatchEvent('click');
         await page.locator('#wayfinding-pill').waitFor({ state: 'hidden', timeout });
+
+        // Top-bar room switcher trigger & label across 320x700, 1024x800, and 1280x800
+        // with default and long custom room names under WCAG 1.4.12 text spacing.
+        const longCustomRoomName =
+          locale === 'ko'
+            ? '마리골드축제광장아주긴사용자정의방이름2026'
+            : 'Marigold Plaza SuperLongUnbrokenCustomRoomName2026';
+        for (const [vpW, vpH] of [
+          [width, height],
+          [1024, 800],
+          [1280, 800],
+        ]) {
+          await page.setViewportSize({ width: vpW, height: vpH });
+          await page.evaluate(
+            () =>
+              new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+          );
+          await assertReflowControls(page, '.brand, #hud-room-trigger', {
+            label: `Room trigger ${vpW}px (${suffix})`,
+            viewportWidth: vpW,
+            checkVerticalClip: true,
+          });
+          await assertReflowControls(page, '#hud-room-label', {
+            label: `Room label ${vpW}px (${suffix})`,
+            viewportWidth: vpW,
+            checkVerticalClip: true,
+          });
+          if (spacing && (vpW === 1280 || vpW === 320)) {
+            await maybeCapture(page, `reflow-room-label-${vpW}-${suffix}`);
+          }
+
+          const originalRoomName = await page.evaluate((customName) => {
+            const labelEl = document.getElementById('hud-room-label');
+            const prev = labelEl ? labelEl.textContent : '';
+            if (labelEl) labelEl.textContent = customName;
+            return prev;
+          }, longCustomRoomName);
+          await page.evaluate(
+            () =>
+              new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+          );
+          await assertReflowControls(page, '.brand, #hud-room-trigger', {
+            label: `Room trigger long custom ${vpW}px (${suffix})`,
+            viewportWidth: vpW,
+            checkVerticalClip: true,
+          });
+          await assertReflowControls(page, '#hud-room-label', {
+            label: `Room label long custom ${vpW}px (${suffix})`,
+            viewportWidth: vpW,
+            checkVerticalClip: true,
+          });
+          if (spacing && (vpW === 1280 || vpW === 320)) {
+            await maybeCapture(page, `reflow-room-label-long-${vpW}-${suffix}`);
+          }
+          await page.evaluate((prev) => {
+            const labelEl = document.getElementById('hud-room-label');
+            if (labelEl) labelEl.textContent = prev;
+          }, originalRoomName);
+        }
+        await page.setViewportSize({ width, height });
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
       }
       await setWcagTextSpacing(page, false);
     }
