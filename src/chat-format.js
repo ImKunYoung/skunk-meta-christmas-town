@@ -6,7 +6,12 @@ import {
 } from '../shared/chat-reactions.js';
 import { parseInviteSearch } from '../shared/invite.js';
 import { parseRoomSearch } from '../shared/rooms.js';
-import { findAdjacentEntry, isFocusableElement, reconcileChildren } from './focus.js';
+import {
+  findAdjacentEntry,
+  isFocusableElement,
+  reconcileChildren,
+  restoreFocusBeforeHide,
+} from './focus.js';
 
 const URL_RE = /https?:\/\/[^\s<>]+/gi;
 const MENTION_COLLATOR =
@@ -836,8 +841,15 @@ export function populateChatLine(line, payload, ctx) {
           delete line.dataset.editing;
           populateChatLine(line, { ...payload, isRemoteLive: false }, ctx);
           if (focusEdit) {
-            const restoredEditBtn = line.querySelectorAll?.('.chat-edit-btn')?.[0];
-            restoredEditBtn?.focus?.();
+            const restoredTrigger = line.querySelectorAll?.('.chat-react-trigger')?.[0] ?? null;
+            const restoredEditBtn = line.querySelectorAll?.('.chat-edit-btn')?.[0] ?? null;
+            line.classList?.add?.('is-react-open');
+            restoredTrigger?.setAttribute?.('aria-expanded', 'true');
+            if (restoredEditBtn && isFocusableElement(restoredEditBtn, doc)) {
+              restoredEditBtn.focus({ preventScroll: true });
+            } else if (restoredTrigger && isFocusableElement(restoredTrigger, doc)) {
+              restoredTrigger.focus({ preventScroll: true });
+            }
           }
         };
 
@@ -912,6 +924,16 @@ export function populateChatLine(line, payload, ctx) {
         confirmBtn.setAttribute('aria-label', t('chat.deleteConfirmAria'));
         confirmBtn.addEventListener('click', (confirmEvent) => {
           confirmEvent?.stopPropagation?.();
+          const chatLog =
+            line.closest?.('#chat-log') ??
+            line.parentElement ??
+            line.parentNode ??
+            doc.getElementById?.('chat-log') ??
+            null;
+          restoreFocusBeforeHide(confirmBar, {
+            doc,
+            candidates: [deleteBtn, reactTrigger, chatLog],
+          });
           confirmBar.remove();
           onDelete(messageId);
         });
@@ -952,6 +974,80 @@ export function populateChatLine(line, payload, ctx) {
 
   if (isRemoteLive) onFeedback?.(formatted.hasSelfMention);
   return formatted;
+}
+
+export function findFocusableChatLineControl(
+  line,
+  doc = typeof document !== 'undefined' ? document : null,
+) {
+  if (!line) return null;
+  const selectors = [
+    '.chat-react-trigger',
+    '.chat-reply-btn',
+    '.chat-author-btn',
+    '.chat-reaction-pill',
+  ];
+  for (const selector of selectors) {
+    const candidate = line.querySelector?.(selector) ?? line.querySelectorAll?.(selector)?.[0];
+    if (candidate && isFocusableElement(candidate, doc)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export function findAdjacentChatLineControl(
+  chatLog,
+  {
+    referenceLine = null,
+    previousMessageIds = null,
+    focusedIndex = -1,
+    doc = typeof document !== 'undefined' ? document : null,
+  } = {},
+) {
+  if (!chatLog?.children) return null;
+  const children = Array.from(chatLog.children);
+  if (children.length === 0) return null;
+
+  if (referenceLine) {
+    const idx = children.indexOf(referenceLine);
+    if (idx !== -1) {
+      for (let i = idx + 1; i < children.length; i += 1) {
+        const control = findFocusableChatLineControl(children[i], doc);
+        if (control) return control;
+      }
+      for (let i = idx - 1; i >= 0; i -= 1) {
+        const control = findFocusableChatLineControl(children[i], doc);
+        if (control) return control;
+      }
+      return null;
+    }
+  }
+
+  if (Array.isArray(previousMessageIds) && focusedIndex >= 0) {
+    const nextById = new Map();
+    for (const child of children) {
+      const id = child?.dataset?.messageId;
+      if (id) nextById.set(id, child);
+    }
+    for (let i = focusedIndex + 1; i < previousMessageIds.length; i += 1) {
+      const line = previousMessageIds[i] ? nextById.get(previousMessageIds[i]) : null;
+      const control = findFocusableChatLineControl(line, doc);
+      if (control) return control;
+    }
+    for (let i = focusedIndex - 1; i >= 0; i -= 1) {
+      const line = previousMessageIds[i] ? nextById.get(previousMessageIds[i]) : null;
+      const control = findFocusableChatLineControl(line, doc);
+      if (control) return control;
+    }
+  }
+
+  for (const child of children) {
+    if (child === referenceLine) continue;
+    const control = findFocusableChatLineControl(child, doc);
+    if (control) return control;
+  }
+  return null;
 }
 
 export function renderChatHistoryFragment(entries, ctx) {

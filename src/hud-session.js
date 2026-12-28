@@ -63,6 +63,8 @@ import {
   CHAT_MAX_LENGTH,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
   filterMentionCandidates,
+  findAdjacentChatLineControl,
+  findFocusableChatLineControl,
   findMentionQuery,
   formatTypingIndicator,
   insertEmojiAtCursor,
@@ -84,6 +86,7 @@ import { setFieldErrorState } from './field-error.js';
 import {
   createBackgroundInertController,
   getFocusableWithin,
+  preserveFocusAcrossUpdate,
   reconcileChildren,
   restoreFocusBeforeHide,
   setElementDisabled,
@@ -1016,6 +1019,14 @@ export function createHudSession(bridge) {
     bannerEl: chatRoomTopic,
     textEl: chatRoomTopicText,
     dismissEl: chatRoomTopicDismiss,
+    doc: document,
+    fallbackCandidates: () => [
+      [chatTabAll, chatTabRoom, chatTabNearby, chatTabDm].find(
+        (tab) => tab?.getAttribute?.('aria-selected') === 'true',
+      ) ?? chatTabAll,
+      chatSearchInput,
+      chatLog,
+    ],
   });
   const chatToggle = get('chat-toggle');
   const chatAlertToggle = get('chat-alert-toggle');
@@ -2034,60 +2045,88 @@ export function createHudSession(bridge) {
 
   function renderChatDmThreads() {
     if (!chatDmThreads) return;
-    if (chatChannels.getActiveTab() !== 'dm') {
-      chatDmThreads.hidden = true;
-      chatDmThreads.replaceChildren();
-      return;
-    }
-    const partners = chatChannels.getDmPartners(self?.id);
-    if (partners.length === 0) {
-      chatDmThreads.hidden = true;
-      chatDmThreads.replaceChildren();
-      return;
-    }
-    const activePartnerId = chatChannels.getActiveDmPartnerId();
-    const frag = document.createDocumentFragment();
+    preserveFocusAcrossUpdate(
+      chatDmThreads,
+      () => {
+        if (chatChannels.getActiveTab() !== 'dm') {
+          chatDmThreads.hidden = true;
+          chatDmThreads.replaceChildren();
+          return;
+        }
+        const partners = chatChannels.getDmPartners(self?.id);
+        if (partners.length === 0) {
+          chatDmThreads.hidden = true;
+          chatDmThreads.replaceChildren();
+          return;
+        }
+        const activePartnerId = chatChannels.getActiveDmPartnerId();
+        const frag = document.createDocumentFragment();
 
-    const allBtn = document.createElement('button');
-    allBtn.type = 'button';
-    allBtn.className = 'chat-dm-chip';
-    allBtn.dataset.dmPartner = '';
-    allBtn.setAttribute('aria-pressed', String(activePartnerId === null));
-    const allLabel = document.createElement('span');
-    allLabel.className = 'chat-dm-chip-label';
-    allLabel.textContent = t('chat.dmThreadAll');
-    allBtn.append(allLabel);
-    frag.append(allBtn);
+        const allBtn = document.createElement('button');
+        allBtn.type = 'button';
+        allBtn.className = 'chat-dm-chip';
+        allBtn.dataset.dmPartner = '';
+        allBtn.setAttribute('aria-pressed', String(activePartnerId === null));
+        const allLabel = document.createElement('span');
+        allLabel.className = 'chat-dm-chip-label';
+        allLabel.textContent = t('chat.dmThreadAll');
+        allBtn.append(allLabel);
+        frag.append(allBtn);
 
-    for (const partner of partners) {
-      const livePeer = others.get(partner.id);
-      const displayName = livePeer?.name || partner.name;
-      const isSelected = activePartnerId === partner.id;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'chat-dm-chip';
-      btn.dataset.dmPartner = partner.id;
-      btn.setAttribute('aria-pressed', String(isSelected));
-      const label = document.createElement('span');
-      label.className = 'chat-dm-chip-label';
-      label.textContent = displayName;
-      btn.append(label);
-      if (partner.unreadCount > 0 && !isSelected) {
-        const badge = document.createElement('span');
-        badge.className = 'chat-dm-chip-badge';
-        badge.setAttribute('aria-hidden', 'true');
-        badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
-        btn.append(badge);
-        btn.setAttribute(
-          'aria-label',
-          t('chat.dmThreadUnreadAria', { name: displayName, count: partner.unreadCount }),
-        );
-      }
-      frag.append(btn);
-    }
+        for (const partner of partners) {
+          const livePeer = others.get(partner.id);
+          const displayName = livePeer?.name || partner.name;
+          const isSelected = activePartnerId === partner.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'chat-dm-chip';
+          btn.dataset.dmPartner = partner.id;
+          btn.setAttribute('aria-pressed', String(isSelected));
+          const label = document.createElement('span');
+          label.className = 'chat-dm-chip-label';
+          label.textContent = displayName;
+          btn.append(label);
+          if (partner.unreadCount > 0 && !isSelected) {
+            const badge = document.createElement('span');
+            badge.className = 'chat-dm-chip-badge';
+            badge.setAttribute('aria-hidden', 'true');
+            badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
+            btn.append(badge);
+            btn.setAttribute(
+              'aria-label',
+              t('chat.dmThreadUnreadAria', { name: displayName, count: partner.unreadCount }),
+            );
+          }
+          frag.append(btn);
+        }
 
-    chatDmThreads.replaceChildren(frag);
-    chatDmThreads.hidden = false;
+        chatDmThreads.replaceChildren(frag);
+        chatDmThreads.hidden = false;
+      },
+      {
+        doc: document,
+        capture: (active) => {
+          const chip =
+            active?.closest?.('.chat-dm-chip') ??
+            (active?.classList?.contains?.('chat-dm-chip') ? active : null);
+          return chip && typeof chip.dataset?.dmPartner === 'string'
+            ? chip.dataset.dmPartner
+            : null;
+        },
+        resolveTarget: (partnerId) => {
+          if (partnerId === null || chatDmThreads.hidden) return null;
+          for (const chip of chatDmThreads.querySelectorAll('.chat-dm-chip')) {
+            if (chip.dataset.dmPartner === partnerId) return chip;
+          }
+          return null;
+        },
+        candidates: () => [
+          chatDmThreads.hidden ? null : chatDmThreads.querySelector?.('.chat-dm-chip'),
+          chatTabDm,
+          chatLog,
+        ],
+      },
+    );
   }
 
   function selectDmPartnerChip(partnerId) {
@@ -7726,12 +7765,55 @@ export function createHudSession(bridge) {
     if (!result.isVisibleInActiveTab) return true;
     const activeQuery = typeof chatQuery === 'string' ? chatQuery.trim() : '';
     if (activeQuery) {
-      renderChatLogForActiveTab();
-      return true;
+      return preserveFocusAcrossUpdate(
+        chatLog,
+        () => {
+          renderChatLogForActiveTab();
+          return true;
+        },
+        {
+          doc: document,
+          capture: (active) => {
+            const focusedLine = active?.closest?.('li') ?? null;
+            const children = Array.from(chatLog.children);
+            return {
+              focusedMessageId: focusedLine?.dataset?.messageId ?? packet.messageId,
+              focusedIndex: focusedLine ? children.indexOf(focusedLine) : -1,
+              previousMessageIds: children.map((child) => child?.dataset?.messageId ?? null),
+            };
+          },
+          resolveTarget: (state) => {
+            const updatedLine = state?.focusedMessageId
+              ? findRenderedChatLineById(state.focusedMessageId)
+              : null;
+            return (
+              findFocusableChatLineControl(updatedLine, document) ??
+              findAdjacentChatLineControl(chatLog, {
+                previousMessageIds: state?.previousMessageIds,
+                focusedIndex: state?.focusedIndex ?? -1,
+                doc: document,
+              })
+            );
+          },
+          candidates: [chatLog],
+        },
+      );
     }
     const line = findRenderedChatLineById(packet.messageId);
     if (line) {
-      populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+      preserveFocusAcrossUpdate(
+        line,
+        () => {
+          populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+        },
+        {
+          doc: document,
+          resolveTarget: () =>
+            findFocusableChatLineControl(line, document) ??
+            findAdjacentChatLineControl(chatLog, { referenceLine: line, doc: document }),
+          candidates: [chatLog],
+        },
+      );
     }
     return true;
   }
@@ -7749,7 +7831,18 @@ export function createHudSession(bridge) {
     if (!result.isVisibleInActiveTab) return true;
     const line = findRenderedChatLineById(packet.messageId);
     if (line) {
-      populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+      preserveFocusAcrossUpdate(
+        line,
+        () => {
+          populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+        },
+        {
+          doc: document,
+          resolveTarget: () =>
+            findAdjacentChatLineControl(chatLog, { referenceLine: line, doc: document }),
+          candidates: [chatLog],
+        },
+      );
     }
     return true;
   }
@@ -7766,7 +7859,19 @@ export function createHudSession(bridge) {
       if (!messageId) continue;
       const entry = chatChannels.getMessageById(messageId);
       if (entry && entry.channel === 'room' && !entry.deleted) {
-        populateChatLine(child, { ...entry, isRemoteLive: false }, ctx);
+        preserveFocusAcrossUpdate(
+          child,
+          () => {
+            populateChatLine(child, { ...entry, isRemoteLive: false }, ctx);
+          },
+          {
+            doc: document,
+            resolveTarget: () =>
+              findFocusableChatLineControl(child, document) ??
+              findAdjacentChatLineControl(chatLog, { referenceLine: child, doc: document }),
+            candidates: [chatLog],
+          },
+        );
       }
     }
   }

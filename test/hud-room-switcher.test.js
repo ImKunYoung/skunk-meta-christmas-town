@@ -918,6 +918,79 @@ test('createRoomTopicNoticeController renders plain text, hides on overflow/empt
   assert.equal(textEl.textContent, '');
 });
 
+test('createRoomTopicNoticeController moves focus before hiding on dismiss, sync clear, and reset without stealing outside focus', () => {
+  const doc = { activeElement: null };
+  const makeFocusable = (tag, id) => {
+    const el = createMockElement(tag, id);
+    el.focus = (opts) => {
+      el.lastFocusOptions = opts;
+      doc.activeElement = el;
+    };
+    return el;
+  };
+
+  const bannerEl = makeFocusable('div', 'chat-room-topic');
+  bannerEl.hidden = true;
+  const textEl = makeFocusable('p', 'chat-room-topic-text');
+  const dismissEl = makeFocusable('button', 'chat-room-topic-dismiss');
+  bannerEl.append(textEl, dismissEl);
+  bannerEl.contains = (target) => target === bannerEl || target === textEl || target === dismissEl;
+
+  const activeTab = makeFocusable('button', 'chat-tab-all');
+  const chatSearch = makeFocusable('input', 'chat-search');
+  const chatLog = makeFocusable('ol', 'chat-log');
+  const chatInput = makeFocusable('input', 'chat-input');
+
+  const notice = createRoomTopicNoticeController({
+    bannerEl,
+    textEl,
+    dismissEl,
+    doc,
+    fallbackCandidates: () => [activeTab, chatSearch, chatLog],
+  });
+
+  // 1. Dismiss moves focus from dismiss button to active chat tab before hiding
+  notice.sync({ roomId: 'fiesta-hall', topic: 'Welcome!', resetDismissed: true });
+  dismissEl.focus();
+  let hiddenDuringFocus = null;
+  const origFocus = activeTab.focus;
+  activeTab.focus = (opts) => {
+    hiddenDuringFocus = bannerEl.hidden;
+    origFocus(opts);
+  };
+  dismissEl.click();
+  assert.equal(hiddenDuringFocus, false);
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(doc.activeElement, activeTab);
+  assert.deepEqual(activeTab.lastFocusOptions, { preventScroll: true });
+  activeTab.focus = origFocus;
+
+  // 2. Host clearing topic via sync() moves focus to next focusable fallback (#chat-search) when tab is hidden
+  notice.sync({ roomId: 'fiesta-hall', topic: 'Second notice', resetDismissed: true });
+  activeTab.hidden = true;
+  dismissEl.focus();
+  notice.sync({ roomId: 'fiesta-hall', topic: '' });
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(doc.activeElement, chatSearch);
+
+  // 3. reset() moves focus to #chat-log when tab and search are hidden
+  notice.sync({ roomId: 'fiesta-hall', topic: 'Third notice', resetDismissed: true });
+  chatSearch.hidden = true;
+  dismissEl.focus();
+  notice.reset();
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(doc.activeElement, chatLog);
+
+  // 4. Clearing topic while focus is outside #chat-room-topic never steals focus
+  activeTab.hidden = false;
+  chatSearch.hidden = false;
+  notice.sync({ roomId: 'fiesta-hall', topic: 'Background clear', resetDismissed: true });
+  chatInput.focus();
+  notice.sync({ roomId: 'fiesta-hall', topic: '' });
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(doc.activeElement, chatInput);
+});
+
 test('hud-shell.css constrains room popover grid tracks, prevents desktop trigger wrapping, and keeps narrow top bar single-row', () => {
   const hudCss =
     fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +

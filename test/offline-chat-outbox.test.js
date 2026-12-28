@@ -519,3 +519,72 @@ test('HUD_SHELL_HTML mounts #chat-outbox above #chat-form and hud-shell.css enfo
   assert.match(btnRule[1], /min-width:\s*var\(--touch-min\)\s*;/);
   assert.match(btnRule[1], /min-height:\s*var\(--touch-min\)\s*;/);
 });
+
+test('Send anyway, flush, and DM prune restore focus from hiding outbox controls without stealing outside focus', () => {
+  const others = new Map([['peer-dm', { id: 'peer-dm', name: 'Lucia' }]]);
+  const h = createHarness({ roomId: 'main', others, socketOpen: false });
+  const outsideEl = h.doc.createElement('button');
+  outsideEl.id = 'outside-btn';
+
+  h.controller.enqueue({
+    roomId: 'main',
+    to: null,
+    targetLabel: 'Room',
+    payload: { type: 'chat', text: 'Queued 1', scope: 'room' },
+  });
+  h.controller.enqueue({
+    roomId: 'main',
+    to: null,
+    targetLabel: 'Room',
+    payload: { type: 'chat', text: 'Queued 2', scope: 'room' },
+  });
+
+  // Pause for room change so #chat-outbox-send is shown
+  h.setActiveRoomId('main-2');
+  h.setSocketOpen(true);
+  h.controller.handleReconnect({ previousRoomId: 'main', assignedRoomId: 'main-2' });
+
+  const sendBtn = h.outboxEl.findById('chat-outbox-send');
+  const clearBtn = h.outboxEl.findById('chat-outbox-clear');
+  assert.equal(sendBtn.hidden, false);
+
+  // Focusing Send anyway and activating it moves focus to Clear before hiding Send anyway
+  sendBtn.focus();
+  assert.equal(h.doc.activeElement, sendBtn);
+  sendBtn.click();
+  assert.equal(sendBtn.hidden, true);
+  assert.equal(h.outboxEl.hidden, false);
+  assert.equal(h.doc.activeElement, clearBtn);
+
+  // Automatic flush of the last entry moves focus from Clear to #chat-input before hiding outbox
+  h.advanceTime(OFFLINE_CHAT_FLUSH_INTERVAL_MS);
+  assert.equal(h.outboxEl.hidden, true);
+  assert.equal(h.doc.activeElement, h.chatInput);
+
+  // DM prune that empties the outbox while focused inside moves focus to #chat-input
+  h.setSocketOpen(false);
+  h.controller.enqueue({
+    roomId: 'main-2',
+    to: 'peer-dm',
+    targetLabel: 'Lucia',
+    payload: { type: 'chat', text: 'DM offline', to: 'peer-dm' },
+  });
+  clearBtn.focus();
+  h.controller.pruneInvalidDirectMessages({ others: new Map(), blockedPeers: new Set() });
+  assert.equal(h.outboxEl.hidden, true);
+  assert.equal(h.doc.activeElement, h.chatInput);
+
+  // Background flush never steals focus from an element outside #chat-outbox
+  h.controller.enqueue({
+    roomId: 'main-2',
+    to: null,
+    targetLabel: 'Room',
+    payload: { type: 'chat', text: 'Background flush', scope: 'room' },
+  });
+  outsideEl.focus();
+  h.setSocketOpen(true);
+  h.advanceTime(OFFLINE_CHAT_FLUSH_INTERVAL_MS);
+  h.controller.flush();
+  assert.equal(h.outboxEl.hidden, true);
+  assert.equal(h.doc.activeElement, outsideEl);
+});
