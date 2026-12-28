@@ -686,6 +686,55 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return true;
     }
 
+    function deliverScopedChatUpdate(
+      record,
+      senderSocket,
+      senderPeer,
+      payload,
+      { skipBlockedInRoom = true } = {},
+    ) {
+      const encoded = Buffer.from(JSON.stringify(payload), 'utf8');
+      if (record.scope === 'dm') {
+        send(senderSocket, encoded);
+        for (const participantId of record.audienceIds) {
+          if (participantId === senderPeer.player.id) continue;
+          if (senderPeer.blockedIds.has(participantId)) continue;
+          const otherTarget = findPeerById(participantId);
+          if (
+            otherTarget &&
+            otherTarget.socket.readyState === WebSocket.OPEN &&
+            isPeerAvailableTo(otherTarget.peer, senderPeer.player.id)
+          ) {
+            send(otherTarget.socket, encoded);
+          }
+        }
+        return;
+      }
+      if (record.scope === 'nearby') {
+        for (const [targetSocket, listener] of players) {
+          if (targetSocket.readyState !== WebSocket.OPEN) continue;
+          if (!record.audienceIds.has(listener.player.id)) continue;
+          if (
+            targetSocket !== senderSocket &&
+            !isPeerVoiceAvailableTo(listener, senderPeer.player.id)
+          )
+            continue;
+          send(targetSocket, encoded);
+        }
+        return;
+      }
+      for (const [targetSocket, listener] of players) {
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        if (
+          skipBlockedInRoom &&
+          targetSocket !== senderSocket &&
+          listener.blockedIds.has(senderPeer.player.id)
+        )
+          continue;
+        send(targetSocket, encoded);
+      }
+    }
+
     function pruneReactionsForPeer(peerId) {
       if (!peerId) return;
       for (const map of [roomChatById, nearbyChatById, dmChatById]) {
@@ -2456,56 +2505,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
             );
             return;
           }
-
-          const active = toggleReaction(record.reactions, emoji, peer.player.id);
-          const payload = JSON.stringify({
-            type: 'chat_react',
-            messageId,
-            emoji,
-            id: peer.player.id,
-            active,
-          });
-          send(socket, payload);
-          if (
-            otherTarget &&
-            otherTarget.socket.readyState === WebSocket.OPEN &&
-            isPeerAvailableTo(otherTarget.peer, peer.player.id)
-          ) {
-            send(otherTarget.socket, payload);
-          }
-          return;
-        }
-
-        if (record.scope === 'nearby') {
+        } else if (record.scope === 'nearby') {
           if (!record.audienceIds.has(peer.player.id)) return;
         }
 
         const active = toggleReaction(record.reactions, emoji, peer.player.id);
-        const payload = Buffer.from(
-          JSON.stringify({
-            type: 'chat_react',
-            messageId,
-            emoji,
-            id: peer.player.id,
-            active,
-          }),
-          'utf8',
-        );
-        if (record.scope === 'nearby') {
-          for (const [targetSocket, listener] of players) {
-            if (targetSocket.readyState !== WebSocket.OPEN) continue;
-            if (!record.audienceIds.has(listener.player.id)) continue;
-            if (targetSocket !== socket && !isPeerVoiceAvailableTo(listener, peer.player.id))
-              continue;
-            send(targetSocket, payload);
-          }
-          return;
-        }
-        for (const [targetSocket, listener] of players) {
-          if (targetSocket.readyState !== WebSocket.OPEN) continue;
-          if (targetSocket !== socket && listener.blockedIds.has(peer.player.id)) continue;
-          send(targetSocket, payload);
-        }
+        deliverScopedChatUpdate(record, socket, peer, {
+          type: 'chat_react',
+          messageId,
+          emoji,
+          id: peer.player.id,
+          active,
+        });
       }
       if (message.type === 'chat_edit') {
         if (!consumeToken(peer.rateLimits.chatEdit)) return;
@@ -2537,47 +2548,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
           record.entry.editedAt = nowMs;
         }
 
-        const payload = Buffer.from(
-          JSON.stringify({
-            type: 'chat_edit',
-            messageId,
-            id: record.id,
-            text: line,
-            editedAt: nowMs,
-          }),
-          'utf8',
-        );
-        if (record.scope === 'dm') {
-          send(socket, payload);
-          for (const participantId of record.audienceIds) {
-            if (participantId === peer.player.id) continue;
-            if (peer.blockedIds.has(participantId)) continue;
-            const otherTarget = findPeerById(participantId);
-            if (
-              otherTarget &&
-              otherTarget.socket.readyState === WebSocket.OPEN &&
-              isPeerAvailableTo(otherTarget.peer, peer.player.id)
-            ) {
-              send(otherTarget.socket, payload);
-            }
-          }
-          return;
-        }
-        if (record.scope === 'nearby') {
-          for (const [targetSocket, listener] of players) {
-            if (targetSocket.readyState !== WebSocket.OPEN) continue;
-            if (!record.audienceIds.has(listener.player.id)) continue;
-            if (targetSocket !== socket && !isPeerVoiceAvailableTo(listener, peer.player.id))
-              continue;
-            send(targetSocket, payload);
-          }
-          return;
-        }
-        for (const [targetSocket, listener] of players) {
-          if (targetSocket.readyState !== WebSocket.OPEN) continue;
-          if (targetSocket !== socket && listener.blockedIds.has(peer.player.id)) continue;
-          send(targetSocket, payload);
-        }
+        const payload = {
+          type: 'chat_edit',
+          messageId,
+          id: record.id,
+          text: line,
+          editedAt: nowMs,
+        };
+        deliverScopedChatUpdate(record, socket, peer, payload);
       }
       if (message.type === 'chat_delete') {
         if (!consumeToken(peer.rateLimits.chatDelete)) return;
@@ -2602,45 +2580,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
           delete record.entry.editedAt;
         }
 
-        const payload = Buffer.from(
-          JSON.stringify({
-            type: 'chat_delete',
-            messageId,
-            id: record.id,
-            deletedByHost: isRoomHostModerator,
-          }),
-          'utf8',
-        );
-        if (record.scope === 'dm') {
-          send(socket, payload);
-          for (const participantId of record.audienceIds) {
-            if (participantId === peer.player.id) continue;
-            if (peer.blockedIds.has(participantId)) continue;
-            const otherTarget = findPeerById(participantId);
-            if (
-              otherTarget &&
-              otherTarget.socket.readyState === WebSocket.OPEN &&
-              isPeerAvailableTo(otherTarget.peer, peer.player.id)
-            ) {
-              send(otherTarget.socket, payload);
-            }
-          }
-          return;
-        }
-        if (record.scope === 'nearby') {
-          for (const [targetSocket, listener] of players) {
-            if (targetSocket.readyState !== WebSocket.OPEN) continue;
-            if (!record.audienceIds.has(listener.player.id)) continue;
-            if (targetSocket !== socket && !isPeerVoiceAvailableTo(listener, peer.player.id))
-              continue;
-            send(targetSocket, payload);
-          }
-          return;
-        }
-        for (const [targetSocket] of players) {
-          if (targetSocket.readyState !== WebSocket.OPEN) continue;
-          send(targetSocket, payload);
-        }
+        const payload = {
+          type: 'chat_delete',
+          messageId,
+          id: record.id,
+          deletedByHost: isRoomHostModerator,
+        };
+        deliverScopedChatUpdate(record, socket, peer, payload, { skipBlockedInRoom: false });
       }
       if (message.type === 'typing' && typeof message.typing === 'boolean') {
         if (!consumeToken(peer.rateLimits.typing)) return;
