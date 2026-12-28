@@ -864,53 +864,128 @@ test('SLOT_HEAD rotates skull/face/hat pieces independently during talkTimer whi
   });
 });
 
-test('all 8 co-located musician pairs within 12m start with synchronized stride phases and stay in phase across update() ticks', () => {
+test('co-located musician ensembles cluster by path centroid, share rhythmPhase, and keep 7.5 walking stride', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
 
-    const musicians = sys.getAgents().filter((a) => a.isMusical);
-    const pairs = [];
+    const agents = sys.getAgents();
+    const musicians = agents.filter((a) => a.isMusical);
+    const byId = new Map(musicians.map((a) => [a.def.id, a]));
+
+    const centroidOf = (a) => {
+      const path = a.def.path;
+      let sx = 0;
+      let sn = 0;
+      let sf = 0;
+      for (const p of path) {
+        sx += p[0];
+        sn += p[1];
+        sf += p[2];
+      }
+      return [sx / path.length, sn / path.length, sf / path.length];
+    };
+
+    const centroids = musicians.map(centroidOf);
+    const visited = new Uint8Array(musicians.length);
+    const clusters = [];
     for (let i = 0; i < musicians.length; i++) {
-      for (let j = i + 1; j < musicians.length; j++) {
-        const a = musicians[i];
-        const b = musicians[j];
-        if (Math.abs(a.floor - b.floor) <= 1.5 && Math.hypot(a.x - b.x, a.north - b.north) <= 12) {
-          pairs.push([a, b]);
+      if (visited[i]) continue;
+      visited[i] = 1;
+      const cluster = [i];
+      for (let head = 0; head < cluster.length; head++) {
+        const c0 = centroids[cluster[head]];
+        for (let j = 0; j < musicians.length; j++) {
+          if (visited[j]) continue;
+          const c1 = centroids[j];
+          if (Math.abs(c0[2] - c1[2]) <= 1.5 && Math.hypot(c0[0] - c1[0], c0[1] - c1[1]) <= 12) {
+            visited[j] = 1;
+            cluster.push(j);
+          }
         }
       }
+      if (cluster.length >= 2) clusters.push(cluster.map((idx) => musicians[idx]));
     }
+
     assert.equal(
-      pairs.length,
-      8,
-      `expected 8 co-located musician pairs within 12m, got ${pairs.length}`,
+      clusters.length,
+      4,
+      `expected 4 centroid ensemble clusters, got ${clusters.length}`,
     );
 
-    // All 8 pairs start with synchronized stride phases and shared rhythmTempo
-    for (const [a, b] of pairs) {
-      assert.ok(a.rhythmTempo > 0 && a.rhythmTempo === b.rhythmTempo);
-      assert.equal(
-        a.stride,
-        b.stride,
-        `expected synchronized initial stride for ${a.def.id} and ${b.def.id}`,
-      );
+    // Plaza de la Musica ensemble must include npc-fiesta-dancer alongside the band
+    const fiestaBand = clusters.find((c) => c.some((a) => a.def.id === 'npc-fiesta-star'));
+    assert.ok(fiestaBand, 'expected Plaza de la Musica ensemble');
+    const fiestaIds = new Set(fiestaBand.map((a) => a.def.id));
+    for (const id of [
+      'npc-fiesta-star',
+      'npc-fiesta-trumpet',
+      'npc-fiesta-accordion',
+      'npc-fiesta-dancer',
+    ]) {
+      assert.ok(fiestaIds.has(id), `expected ${id} in Plaza de la Musica ensemble`);
     }
 
-    // Step across many ticks with camera focused on only one area (so other ensembles are culled)
+    // Unrelated patrol routes must not merge by spawn proximity
+    const lowerStroll2 = byId.get('npc-lower-stroll-2');
+    const plazaSuper = byId.get('npc-plaza-super-musician');
+    assert.ok(lowerStroll2 && plazaSuper);
+    assert.equal(lowerStroll2.rhythmTempo, 0, 'npc-lower-stroll-2 should not be in an ensemble');
+    assert.equal(
+      plazaSuper.rhythmTempo,
+      0,
+      'npc-plaza-super-musician should not be in an ensemble',
+    );
+
+    // All cluster members start with synchronized rhythmPhase and shared rhythmTempo
+    for (const cluster of clusters) {
+      const basePhase = cluster[0].rhythmPhase;
+      for (const member of cluster) {
+        assert.equal(member.rhythmTempo, 4.8);
+        assert.equal(
+          member.rhythmPhase,
+          basePhase,
+          `expected synchronized initial rhythmPhase for ${member.def.id}`,
+        );
+      }
+    }
+
+    // Moving ensemble member must walk at 7.5 stride rate while rhythmPhase advances at 4.8
+    const fiestaStar = byId.get('npc-fiesta-star');
+    const fiestaDancer = byId.get('npc-fiesta-dancer');
+    assert.ok(fiestaStar.isMoving && fiestaDancer.isMoving);
+    const starStride0 = fiestaStar.stride;
+    const starRhythm0 = fiestaStar.rhythmPhase;
+
     const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
-    camera.position.set(pairs[0][0].x, pairs[0][0].floor + 2, -pairs[0][0].north + 8);
-    camera.lookAt(pairs[0][0].x, pairs[0][0].floor + 1, -pairs[0][0].north);
+    camera.position.set(fiestaStar.x, fiestaStar.floor + 2, -fiestaStar.north + 8);
+    camera.lookAt(fiestaStar.x, fiestaStar.floor + 1, -fiestaStar.north);
     camera.updateMatrixWorld();
 
-    for (let f = 1; f <= 120; f++) {
-      sys.update(f * (1 / 30), 1 / 30, camera, 1440, 900);
+    const stepDt = 1 / 30;
+    sys.update(stepDt, stepDt, camera, 1440, 900);
+    assert.ok(
+      Math.abs(fiestaStar.stride - starStride0 - stepDt * 7.5) < 1e-9,
+      `expected moving musician stride delta ${stepDt * 7.5}, got ${fiestaStar.stride - starStride0}`,
+    );
+    assert.ok(
+      Math.abs(fiestaStar.rhythmPhase - starRhythm0 - stepDt * 4.8) < 1e-9,
+      `expected rhythmPhase delta ${stepDt * 4.8}, got ${fiestaStar.rhythmPhase - starRhythm0}`,
+    );
+
+    // Step across many ticks with camera focused on only one area (so other ensembles are culled)
+    for (let f = 2; f <= 120; f++) {
+      sys.update(f * stepDt, stepDt, camera, 1440, 900);
     }
 
-    for (const [a, b] of pairs) {
-      assert.ok(
-        Math.abs(a.stride - b.stride) < 1e-9,
-        `expected ${a.def.id} and ${b.def.id} to stay in phase, got ${a.stride} vs ${b.stride}`,
-      );
+    for (const cluster of clusters) {
+      const basePhase = cluster[0].rhythmPhase;
+      for (const member of cluster) {
+        assert.ok(
+          Math.abs(member.rhythmPhase - basePhase) < 1e-9,
+          `expected ${member.def.id} to stay in rhythmPhase sync, got ${member.rhythmPhase} vs ${basePhase}`,
+        );
+      }
     }
   });
 });
@@ -1138,7 +1213,7 @@ test('pulsePhrase sets decaying agent.phrasePulse and boosts musicSparks uSize w
   });
 });
 
-test('createNpcSystem.setDensity scales musicSparks drawRange and toggles visibility cleanly', () => {
+test('createNpcSystem.setDensity scales musicSparks drawRange evenly across all 35 musicians via layer-major index buffer', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
@@ -1146,14 +1221,35 @@ test('createNpcSystem.setDensity scales musicSparks drawRange and toggles visibi
     const total = musicSparks.geometry.attributes.position.count;
     assert.equal(total, 140);
 
+    const indexAttr = musicSparks.geometry.getIndex();
+    assert.ok(indexAttr, 'expected layer-major index buffer on musicSparks geometry');
+    assert.equal(indexAttr.count, 140);
+
+    const countMusicianCoverage = (activeCount) => {
+      const counts = new Uint8Array(35);
+      for (let i = 0; i < activeCount; i++) {
+        const vertexIdx = indexAttr.array[i];
+        counts[Math.floor(vertexIdx / 4)] += 1;
+      }
+      return counts;
+    };
+
     assert.equal(sys.setDensity(0.5), 70);
     assert.equal(musicSparks.geometry.drawRange.start, 0);
     assert.equal(musicSparks.geometry.drawRange.count, 70);
     assert.equal(musicSparks.visible, true);
+    const halfCounts = countMusicianCoverage(70);
+    for (let m = 0; m < 35; m++) {
+      assert.equal(halfCounts[m], 2, `musician ${m} should have 2 sparks at 0.5 density`);
+    }
 
     assert.equal(sys.setDensity(0.25), 35);
     assert.equal(musicSparks.geometry.drawRange.count, 35);
     assert.equal(musicSparks.visible, true);
+    const quarterCounts = countMusicianCoverage(35);
+    for (let m = 0; m < 35; m++) {
+      assert.equal(quarterCounts[m], 1, `musician ${m} should have 1 spark at 0.25 density`);
+    }
 
     assert.equal(sys.setDensity(0), 0);
     assert.equal(musicSparks.geometry.drawRange.count, 0);
@@ -1162,5 +1258,131 @@ test('createNpcSystem.setDensity scales musicSparks drawRange and toggles visibi
     assert.equal(sys.setDensity(1), 140);
     assert.equal(musicSparks.geometry.drawRange.count, 140);
     assert.equal(musicSparks.visible, true);
+    const fullCounts = countMusicianCoverage(140);
+    for (let m = 0; m < 35; m++) {
+      assert.equal(fullCounts[m], 4, `musician ${m} should have 4 sparks at 1.0 density`);
+    }
+  });
+});
+
+test('moving guitar, accordion, and violin musicians keep both arms posed for instruments while legs swing and waves override right arm', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    assert.ok(batches.length > 0 && batches.length <= 27, `expected <= 27 InstancedMeshes`);
+
+    const agents = sys.getAgents();
+    const extractSlotEuler = (agent, slot, expectedLocalPos) => {
+      const piece = agent.pieces.find((p) => p.slot === slot);
+      assert.ok(piece, `expected piece on slot ${slot} for ${agent.def.id}`);
+      const batch = batches[piece.bucketIndex];
+      const invPiece = piece.localMatrix.clone().invert();
+      const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
+      const bodyY = Math.abs(Math.sin(agent.stride)) * 0.032 + agent.phrasePulse * 0.024;
+      bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
+      const invBody = bodyMat.clone().invert();
+
+      const instMat = new THREE.Matrix4();
+      const slotMat = new THREE.Matrix4();
+      const localMat = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+      for (let k = 0; k < batch.count; k++) {
+        batch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        pos.setFromMatrixPosition(localMat);
+        if (pos.distanceTo(expectedLocalPos) < 1e-3) {
+          euler.setFromRotationMatrix(localMat, 'XYZ');
+          return euler;
+        }
+      }
+      assert.fail(`could not locate packed slot ${slot} matrix for ${agent.def.id}`);
+    };
+
+    const leftArmPos = new THREE.Vector3(-0.23, 1.22, 0);
+    const rightArmPos = new THREE.Vector3(0.23, 1.22, 0);
+    const leftLegPos = new THREE.Vector3(-0.105, 0.74, 0);
+    const rightLegPos = new THREE.Vector3(0.105, 0.74, 0);
+
+    for (const prop of ['guitar', 'accordion', 'violin']) {
+      const npc = agents.find((a) => a.isMoving && a.def.prop === prop);
+      assert.ok(npc, `expected a moving musician with prop=${prop}`);
+
+      // Choose a stride phase with large sin(stride) so leg swing is clearly non-zero
+      npc.stride = 1.0;
+      npc.dwellTimer = 0;
+      npc.talkTimer = 0;
+      npc.greetTimer = 0;
+      npc.waveTimer = 0;
+      // Suppress peer greeting during the tick
+      npc.greetCooldown = 10;
+
+      const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 1400);
+      camera.position.set(npc.x, npc.floor + 1.5, -npc.north + 4.0);
+      camera.lookAt(npc.x, npc.floor + 1.1, -npc.north);
+      camera.updateMatrixWorld();
+
+      const time = 0.5;
+      sys.update(time, 0.05, camera, 1280, 720);
+
+      const leftArm = extractSlotEuler(npc, 3, leftArmPos);
+      const rightArm = extractSlotEuler(npc, 4, rightArmPos);
+      const leftLeg = extractSlotEuler(npc, 1, leftLegPos);
+      const rightLeg = extractSlotEuler(npc, 2, rightLegPos);
+
+      // Legs must still swing opposite each other with legRx = sin(stride) * side * 0.55
+      const expectedLeg = Math.sin(npc.stride) * 0.55;
+      assert.ok(
+        Math.abs(leftLeg.x - -expectedLeg) < 1e-3 && Math.abs(rightLeg.x - expectedLeg) < 1e-3,
+        `expected walking legs to swing for ${prop}, got L=${leftLeg.x} R=${rightLeg.x}`,
+      );
+
+      if (prop === 'guitar') {
+        assert.ok(
+          Math.abs(leftArm.x - -0.95) < 1e-3,
+          `moving guitarist left arm must hold neck (-0.95), got ${leftArm.x}`,
+        );
+        assert.ok(
+          rightArm.x <= -0.5 && rightArm.x >= -1.0,
+          `moving guitarist right arm must strum (-0.75 +/- 0.22), got ${rightArm.x}`,
+        );
+      } else if (prop === 'accordion') {
+        assert.ok(
+          Math.abs(leftArm.x - -0.82) < 1e-3 && Math.abs(rightArm.x - -0.82) < 1e-3,
+          `moving accordionist arms must hold accordion (-0.82), got L=${leftArm.x} R=${rightArm.x}`,
+        );
+        const expectedRz = 0.2 + Math.sin(time * 5.6 + npc.rhythmPhase) * 0.12;
+        assert.ok(
+          Math.abs(leftArm.z - -expectedRz) < 1e-3 && Math.abs(rightArm.z - expectedRz) < 1e-3,
+          `moving accordionist armRz must track SLOT_ACCORDION (${expectedRz}), got L=${leftArm.z} R=${rightArm.z}`,
+        );
+      } else if (prop === 'violin') {
+        assert.ok(
+          Math.abs(leftArm.x - -1.15) < 1e-3,
+          `moving violinist left arm must hold violin neck (-1.15), got ${leftArm.x}`,
+        );
+        assert.ok(
+          rightArm.x <= -0.85 && rightArm.x >= -1.65,
+          `moving violinist right arm must bow (-1.25 +/- 0.36), got ${rightArm.x}`,
+        );
+      }
+
+      // waveTimer > 0 must still override right arm while left arm keeps instrument pose
+      npc.waveTimer = 1.5;
+      sys.update(time + 0.05, 0.05, camera, 1280, 720);
+      const wavedRightArm = extractSlotEuler(npc, 4, rightArmPos);
+      assert.ok(
+        wavedRightArm.x < -1.9,
+        `expected waveTimer > 0 to override right arm for moving ${prop}, got ${wavedRightArm.x}`,
+      );
+      npc.waveTimer = 0;
+    }
   });
 });
