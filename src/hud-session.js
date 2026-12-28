@@ -3778,7 +3778,10 @@ export function createHudSession(bridge) {
   }
 
   function triggerMeetingNotesAction(spotId, payload) {
-    return sendMeetingActionPacket('meeting_notes', spotId, payload);
+    return sendMeetingActionPacket('meeting_notes', spotId, payload, {
+      offlineTitleKey: 'meeting.notesLabel',
+      offlineDedupeKey: 'meeting-notes',
+    });
   }
 
   function showMutedSpeechWarning(mode) {
