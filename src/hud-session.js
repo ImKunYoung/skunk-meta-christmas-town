@@ -7581,27 +7581,28 @@ export function createHudSession(bridge) {
     );
   }
 
-  function handleIncomingRing(packet) {
+  function handleIncomingAlert(packet, options) {
+    const { senderIdField, senderNameField, resolveArea, recordBackground, showVisible } = options;
     const doNotDisturb = Boolean(quietMode) || self?.status === 'busy';
     if (!self || doNotDisturb) return;
-    const fromId = typeof packet.fromId === 'string' ? packet.fromId : '';
-    if (fromId && blockedPeers.has(fromId)) return;
+    const senderId = typeof packet[senderIdField] === 'string' ? packet[senderIdField] : '';
+    if (senderId && blockedPeers.has(senderId)) return;
     const inPhotoMode = typeof photoMode !== 'undefined' && photoMode;
     if (chatAlertsEnabled && !doNotDisturb && !inPhotoMode) {
       cocoAudio.playRingAlert();
     }
-    const sender = fromId ? others.get(fromId) : null;
-    const fromName = packet.fromName || sender?.name || '';
+    const sender = senderId ? others.get(senderId) : null;
+    const senderName = packet[senderNameField] || sender?.name || '';
     const rawArea = sender
       ? districtOf(sender.x, sender.north, sender.floor)
       : Number.isFinite(packet.x) && Number.isFinite(packet.north) && Number.isFinite(packet.floor)
         ? districtOf(packet.x, packet.north, packet.floor)
         : '';
     if (document.hidden) {
-      const area = rawArea ? localizeRegion(rawArea).location : '';
-      backgroundAlerts.recordBackgroundRing({
-        fromId,
-        fromName,
+      const area = resolveArea(rawArea);
+      recordBackground({
+        senderId,
+        senderName,
         rawArea,
         area,
         x: packet.x,
@@ -7609,11 +7610,23 @@ export function createHudSession(bridge) {
         floor: packet.floor,
         quietMode: doNotDisturb,
         status: self.status,
-        isBlocked: Boolean(fromId && blockedPeers.has(fromId)),
+        isBlocked: Boolean(senderId && blockedPeers.has(senderId)),
       });
       return;
     }
-    showRingToast({ fromId, fromName, rawArea });
+    showVisible({ senderId, senderName, rawArea });
+  }
+
+  function handleIncomingRing(packet) {
+    handleIncomingAlert(packet, {
+      senderIdField: 'fromId',
+      senderNameField: 'fromName',
+      resolveArea: (rawArea) => (rawArea ? localizeRegion(rawArea).location : ''),
+      recordBackground: ({ senderId, senderName, ...rest }) =>
+        backgroundAlerts.recordBackgroundRing({ fromId: senderId, fromName: senderName, ...rest }),
+      showVisible: ({ senderId, senderName, rawArea }) =>
+        showRingToast({ fromId: senderId, fromName: senderName, rawArea }),
+    });
   }
 
   function resolveGatherAreaLabel({ spotId = null, rawArea = '' } = {}) {
@@ -7651,40 +7664,21 @@ export function createHudSession(bridge) {
   }
 
   function handleIncomingGatherInvite(packet) {
-    const doNotDisturb = Boolean(quietMode) || self?.status === 'busy';
-    if (!self || doNotDisturb) return;
-    const hostId = typeof packet.hostId === 'string' ? packet.hostId : '';
-    if (hostId && blockedPeers.has(hostId)) return;
-    const inPhotoMode = typeof photoMode !== 'undefined' && photoMode;
-    if (chatAlertsEnabled && !doNotDisturb && !inPhotoMode) {
-      cocoAudio.playRingAlert();
-    }
-    const sender = hostId ? others.get(hostId) : null;
-    const hostName = packet.hostName || sender?.name || '';
-    const spotId = typeof packet.spotId === 'string' && packet.spotId ? packet.spotId : null;
-    const rawArea = sender
-      ? districtOf(sender.x, sender.north, sender.floor)
-      : Number.isFinite(packet.x) && Number.isFinite(packet.north) && Number.isFinite(packet.floor)
-        ? districtOf(packet.x, packet.north, packet.floor)
-        : '';
-    if (document.hidden) {
-      const area = resolveGatherAreaLabel({ spotId, rawArea });
-      backgroundAlerts.recordBackgroundGather({
-        hostId,
-        hostName,
-        spotId,
-        rawArea,
-        area,
-        x: packet.x,
-        north: packet.north,
-        floor: packet.floor,
-        quietMode: doNotDisturb,
-        status: self.status,
-        isBlocked: Boolean(hostId && blockedPeers.has(hostId)),
-      });
-      return;
-    }
-    showGatherInviteToast({ hostId, hostName, spotId, rawArea });
+    const spotId = typeof packet?.spotId === 'string' && packet.spotId ? packet.spotId : null;
+    handleIncomingAlert(packet, {
+      senderIdField: 'hostId',
+      senderNameField: 'hostName',
+      resolveArea: (rawArea) => resolveGatherAreaLabel({ spotId, rawArea }),
+      recordBackground: ({ senderId, senderName, ...rest }) =>
+        backgroundAlerts.recordBackgroundGather({
+          hostId: senderId,
+          hostName: senderName,
+          spotId,
+          ...rest,
+        }),
+      showVisible: ({ senderId, senderName, rawArea }) =>
+        showGatherInviteToast({ hostId: senderId, hostName: senderName, spotId, rawArea }),
+    });
   }
 
   function setChatOpen(open) {

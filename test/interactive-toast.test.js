@@ -1162,19 +1162,26 @@ test('photo-mode.css hides #interactive-toast during Photo Mode while keeping #e
   assert.match(selectors, /:not\(#event-toast\):not\(#connection-banner\)/);
 });
 
-test('applyHandRaisedState and handleIncomingRing suppress chimes in photoMode and dismiss hand-raise alert when lowered', () => {
+test('applyHandRaisedState, handleIncomingRing, and handleIncomingGatherInvite suppress chimes in photoMode and dismiss hand-raise alert when lowered', () => {
   const handFnMatch = hudSrc.match(
     /function applyHandRaisedState\(id, raised, handRaisedAt = null\)\s*\{[\s\S]*?\n {2}\}/,
   );
+  const alertFnMatch = hudSrc.match(/function handleIncomingAlert\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
   const ringFnMatch = hudSrc.match(/function handleIncomingRing\(packet\)\s*\{[\s\S]*?\n {2}\}/);
+  const gatherFnMatch = hudSrc.match(
+    /function handleIncomingGatherInvite\(packet\)\s*\{[\s\S]*?\n {2}\}/,
+  );
   assert.ok(handFnMatch, 'Expected applyHandRaisedState in src/hud-session.js');
+  assert.ok(alertFnMatch, 'Expected handleIncomingAlert in src/hud-session.js');
   assert.ok(ringFnMatch, 'Expected handleIncomingRing in src/hud-session.js');
+  assert.ok(gatherFnMatch, 'Expected handleIncomingGatherInvite in src/hud-session.js');
 
   setLocale('en');
   let photoMode = true;
   let handSoundCalls = 0;
   let ringSoundCalls = 0;
   let ringToastCalls = 0;
+  let gatherToastCalls = 0;
   const dismissedKeys = [];
   const others = new Map([
     [
@@ -1213,6 +1220,7 @@ test('applyHandRaisedState and handleIncomingRing suppress chimes in photoMode a
     syncOpenVisitorCard() {},
     districtOf: () => 'Lantern Street',
     localizeRegion: (raw) => ({ location: raw }),
+    resolveGatherAreaLabel: ({ rawArea }) => rawArea,
     locateVisitor() {},
     t,
     announcer: { announcePolite() {} },
@@ -1228,6 +1236,9 @@ test('applyHandRaisedState and handleIncomingRing suppress chimes in photoMode a
     showRingToast: () => {
       ringToastCalls += 1;
     },
+    showGatherInviteToast: () => {
+      gatherToastCalls += 1;
+    },
     dismissToastByKey: (key) => {
       dismissedKeys.push(key);
       return true;
@@ -1235,14 +1246,19 @@ test('applyHandRaisedState and handleIncomingRing suppress chimes in photoMode a
   };
 
   const applyHandRaisedState = vm.runInNewContext(`(${handFnMatch[0]})`, sandbox);
-  const handleIncomingRing = vm.runInNewContext(`(${ringFnMatch[0]})`, sandbox);
+  const { handleIncomingRing, handleIncomingGatherInvite } = vm.runInNewContext(
+    `${alertFnMatch[0]}\n${ringFnMatch[0]}\n${gatherFnMatch[0]}\n({ handleIncomingRing, handleIncomingGatherInvite })`,
+    sandbox,
+  );
 
-  // During Photo Mode: chimes are suppressed for both hand-raise and ring.
+  // During Photo Mode: chimes are suppressed for hand-raise, ring, and gather invite.
   applyHandRaisedState('peer-1', true, 1000);
   handleIncomingRing({ fromId: 'peer-1', fromName: 'Elena' });
+  handleIncomingGatherInvite({ hostId: 'peer-1', hostName: 'Elena' });
   assert.equal(handSoundCalls, 0, 'hand-raise chime must be suppressed in Photo Mode');
-  assert.equal(ringSoundCalls, 0, 'ring chime must be suppressed in Photo Mode');
+  assert.equal(ringSoundCalls, 0, 'ring and gather chimes must be suppressed in Photo Mode');
   assert.equal(ringToastCalls, 1);
+  assert.equal(gatherToastCalls, 1);
 
   // Lowering hand calls dismissToastByKey('hand-raise:peer-1').
   applyHandRaisedState('peer-1', false, null);
@@ -1254,6 +1270,9 @@ test('applyHandRaisedState and handleIncomingRing suppress chimes in photoMode a
   handleIncomingRing({ fromId: 'peer-1', fromName: 'Elena' });
   assert.equal(handSoundCalls, 1);
   assert.equal(ringSoundCalls, 1);
+  handleIncomingGatherInvite({ hostId: 'peer-1', hostName: 'Elena' });
+  assert.equal(ringSoundCalls, 2);
+  assert.equal(gatherToastCalls, 2);
 });
 
 test('hud-session wires Photo Mode toast pause, peer block/leave key dismissal, and arrive() room-ID change cleanup', () => {

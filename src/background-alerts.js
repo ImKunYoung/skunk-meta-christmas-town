@@ -128,76 +128,62 @@ export function createBackgroundAlertController({
     return true;
   }
 
-  function recordBackgroundRing({
-    fromId = '',
-    fromName = '',
-    rawArea = '',
-    area = '',
-    x,
-    north,
-    floor,
-    quietMode = false,
-    status = 'active',
-    isBlocked = false,
-  } = {}) {
+  function recordBackgroundAlert(
+    { quietMode = false, status = 'active', isBlocked = false, area = '' } = {},
+    { senderId = '', senderName = '', kind, titleKey, detailKey, fallbackKey, missed, onClick },
+  ) {
     const doNotDisturb = Boolean(quietMode) || status === 'busy';
     if (!doc?.hidden || doNotDisturb || isBlocked) return false;
     backgroundRingCount += 1;
-    pendingMissedRing = { fromId, fromName, rawArea, x, north, floor };
+    if (kind === 'ring') pendingMissedRing = missed;
+    else pendingMissedGather = missed;
     syncDocumentTitle();
 
-    const senderKey = fromId || fromName || 'unknown';
-    const title = t('ring.incomingTitle', { name: fromName });
-    const body = area ? t('ring.incomingDetail', { area }) : t('notify.ringBodyFallback');
+    const senderKey = senderId || senderName || 'unknown';
     dispatchNotification({
-      title,
-      body,
-      tag: `coco-ring-${senderKey}`,
+      title: t(titleKey, { name: senderName }),
+      body: area ? t(detailKey, { area }) : t(fallbackKey),
+      tag: `coco-${kind}-${senderKey}`,
       onClick: () => {
-        pendingMissedRing = null;
+        if (kind === 'ring') pendingMissedRing = null;
+        else pendingMissedGather = null;
         backgroundRingCount = 0;
         syncDocumentTitle();
-        if (fromId) onLocateVisitor(fromId);
+        onClick();
       },
     });
     return true;
   }
 
-  function recordBackgroundGather({
-    hostId = '',
-    hostName = '',
-    spotId = null,
-    rawArea = '',
-    area = '',
-    x,
-    north,
-    floor,
-    quietMode = false,
-    status = 'active',
-    isBlocked = false,
-  } = {}) {
-    const doNotDisturb = Boolean(quietMode) || status === 'busy';
-    if (!doc?.hidden || doNotDisturb || isBlocked) return false;
-    backgroundRingCount += 1;
-    const missed = { hostId, hostName, spotId, rawArea, x, north, floor };
-    pendingMissedGather = missed;
-    syncDocumentTitle();
-
-    const senderKey = hostId || hostName || 'unknown';
-    const title = t('gather.inviteTitle', { name: hostName });
-    const body = area ? t('gather.inviteDetail', { area }) : t('gather.inviteDetailFallback');
-    dispatchNotification({
-      title,
-      body,
-      tag: `coco-gather-${senderKey}`,
+  function recordBackgroundRing(opts = {}) {
+    const { fromId = '', fromName = '', rawArea = '', x, north, floor } = opts;
+    return recordBackgroundAlert(opts, {
+      senderId: fromId,
+      senderName: fromName,
+      kind: 'ring',
+      titleKey: 'ring.incomingTitle',
+      detailKey: 'ring.incomingDetail',
+      fallbackKey: 'notify.ringBodyFallback',
+      missed: { fromId, fromName, rawArea, x, north, floor },
       onClick: () => {
-        pendingMissedGather = null;
-        backgroundRingCount = 0;
-        syncDocumentTitle();
-        onReplayGather(missed);
+        if (fromId) onLocateVisitor(fromId);
       },
     });
-    return true;
+  }
+
+  function recordBackgroundGather(opts = {}) {
+    const { hostId = '', hostName = '', spotId = null, rawArea = '', x, north, floor } = opts;
+    const missed = { hostId, hostName, spotId, rawArea, x, north, floor };
+    return recordBackgroundAlert(opts, {
+      senderId: hostId,
+      senderName: hostName,
+      kind: 'gather',
+      titleKey: 'gather.inviteTitle',
+      detailKey: 'gather.inviteDetail',
+      fallbackKey: 'gather.inviteDetailFallback',
+      missed,
+      onClick: () => onReplayGather(missed),
+    });
   }
 
   function handleVisibilityChange({

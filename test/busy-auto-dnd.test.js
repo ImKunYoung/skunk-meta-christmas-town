@@ -282,10 +282,16 @@ test('background alerts suppress desktop notifications and missed-ring replays w
   assert.equal(replayedRings[0].fromId, 'peer-5');
 });
 
-test('client handleIncomingRing, applyHandRaisedState, and updatePresenceDndNotice honor busy status without toggling quietMode', () => {
+test('client handleIncomingRing, handleIncomingGatherInvite, applyHandRaisedState, and updatePresenceDndNotice honor busy status without toggling quietMode', () => {
   setLocale('en');
+  const alertFnMatch = hudSessionSrc.match(
+    /function handleIncomingAlert\([^)]*\)\s*\{[\s\S]*?\n {2}\}/,
+  );
   const ringFnMatch = hudSessionSrc.match(
     /function handleIncomingRing\(packet\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  const gatherFnMatch = hudSessionSrc.match(
+    /function handleIncomingGatherInvite\(packet\)\s*\{[\s\S]*?\n {2}\}/,
   );
   const handFnMatch = hudSessionSrc.match(
     /function applyHandRaisedState\(id, raised, handRaisedAt = null\)\s*\{[\s\S]*?\n {2}\}/,
@@ -293,12 +299,15 @@ test('client handleIncomingRing, applyHandRaisedState, and updatePresenceDndNoti
   const noticeFnMatch = hudSessionSrc.match(
     /function updatePresenceDndNotice\(\)\s*\{[\s\S]*?\n {2}\}/,
   );
+  assert.ok(alertFnMatch, 'Expected handleIncomingAlert in src/hud-session.js');
   assert.ok(ringFnMatch, 'Expected handleIncomingRing in src/hud-session.js');
+  assert.ok(gatherFnMatch, 'Expected handleIncomingGatherInvite in src/hud-session.js');
   assert.ok(handFnMatch, 'Expected applyHandRaisedState in src/hud-session.js');
   assert.ok(noticeFnMatch, 'Expected updatePresenceDndNotice in src/hud-session.js');
 
   let ringSounds = 0;
   let ringToasts = 0;
+  let gatherToasts = 0;
   let handSounds = 0;
   let handToasts = 0;
   const quietRosterHint = { hidden: true, dataset: {}, textContent: '' };
@@ -335,6 +344,7 @@ test('client handleIncomingRing, applyHandRaisedState, and updatePresenceDndNoti
     syncOpenVisitorCard() {},
     districtOf: () => 'Lantern Street',
     localizeRegion: (raw) => ({ location: raw }),
+    resolveGatherAreaLabel: ({ rawArea }) => rawArea,
     locateVisitor() {},
     t,
     announcer: { announcePolite() {} },
@@ -353,18 +363,26 @@ test('client handleIncomingRing, applyHandRaisedState, and updatePresenceDndNoti
     showRingToast: () => {
       ringToasts += 1;
     },
+    showGatherInviteToast: () => {
+      gatherToasts += 1;
+    },
     dismissToastByKey: () => true,
   };
 
-  const handleIncomingRing = vm.runInNewContext(`(${ringFnMatch[0]})`, sandbox);
+  const { handleIncomingRing, handleIncomingGatherInvite } = vm.runInNewContext(
+    `${alertFnMatch[0]}\n${ringFnMatch[0]}\n${gatherFnMatch[0]}\n({ handleIncomingRing, handleIncomingGatherInvite })`,
+    sandbox,
+  );
   const applyHandRaisedState = vm.runInNewContext(`(${handFnMatch[0]})`, sandbox);
   const updatePresenceDndNotice = vm.runInNewContext(`(${noticeFnMatch[0]})`, sandbox);
 
-  // While busy (quietMode: false): ring and hand-raise chimes/toasts are suppressed
+  // While busy (quietMode: false): ring, gather invite, and hand-raise chimes/toasts are suppressed
   handleIncomingRing({ fromId: 'peer-1', fromName: 'Elena' });
+  handleIncomingGatherInvite({ hostId: 'peer-1', hostName: 'Elena' });
   applyHandRaisedState('peer-1', true, 1000);
   assert.equal(ringSounds, 0);
   assert.equal(ringToasts, 0);
+  assert.equal(gatherToasts, 0);
   assert.equal(handSounds, 0);
   assert.equal(handToasts, 0);
 
@@ -379,16 +397,19 @@ test('client handleIncomingRing, applyHandRaisedState, and updatePresenceDndNoti
   updatePresenceDndNotice();
   assert.equal(quietRosterHint.hidden, true);
 
-  // Switching to active hides the notice and restores ring/hand-raise alerts
+  // Switching to active hides the notice and restores ring, gather invite, and hand-raise alerts
   self.status = 'active';
   peer.handRaised = false;
   updatePresenceDndNotice();
   assert.equal(quietRosterHint.hidden, true);
 
   handleIncomingRing({ fromId: 'peer-1', fromName: 'Elena' });
-  applyHandRaisedState('peer-1', true, 2000);
   assert.equal(ringSounds, 1);
   assert.equal(ringToasts, 1);
+  handleIncomingGatherInvite({ hostId: 'peer-1', hostName: 'Elena' });
+  assert.equal(ringSounds, 2);
+  assert.equal(gatherToasts, 1);
+  applyHandRaisedState('peer-1', true, 2000);
   assert.equal(handSounds, 1);
   assert.equal(handToasts, 1);
 
