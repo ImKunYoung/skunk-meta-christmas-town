@@ -1,5 +1,5 @@
-/* Shared HUD Modal Chrome (District Map & Controls Help) */
-:where(.map-modal, .help-modal) {
+/* Shared HUD Modal Chrome (District Map, Controls Help & Invite Share) */
+:where(.map-modal, .help-modal, .invite-modal) {
   position: fixed;
   inset: 0;
   display: flex;
@@ -8,12 +8,12 @@
   padding: 20px;
   pointer-events: auto;
 }
-:where(.map-modal-backdrop, .help-modal-backdrop) {
+:where(.map-modal-backdrop, .help-modal-backdrop, .invite-modal-backdrop) {
   position: absolute;
   inset: 0;
   background: #120b1ad9;
 }
-:where(.map-modal-shell, .help-modal-shell) {
+:where(.map-modal-shell, .help-modal-shell, .invite-modal-shell) {
   position: relative;
   z-index: 1;
   display: flex;
@@ -24,19 +24,19 @@
   box-shadow: 0 24px 64px #090514b8;
   color: #ebdef4;
 }
-:where(.map-modal-header, .help-modal-header) {
+:where(.map-modal-header, .help-modal-header, .invite-modal-header) {
   display: flex;
   justify-content: space-between;
   gap: 12px;
   flex: none;
 }
-:where(.map-modal-actions, .help-modal-actions) {
+:where(.map-modal-actions, .help-modal-actions, .invite-modal-actions) {
   display: flex;
   align-items: center;
   gap: 10px;
   flex: none;
 }
-:where(.map-shortcut-pill, .help-shortcut-pill) {
+:where(.map-shortcut-pill, .help-shortcut-pill, .invite-shortcut-pill) {
   font-size: 11px;
   color: #d8c3ad;
   background: #120b1acc;
@@ -65,7 +65,7 @@
 }
 
 @media (pointer: coarse) {
-  :where(.map-shortcut-pill, .help-shortcut-pill) {
+  :where(.map-shortcut-pill, .help-shortcut-pill, .invite-shortcut-pill) {
     display: none;
   }
   .map-icon-btn {

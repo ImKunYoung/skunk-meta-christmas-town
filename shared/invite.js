@@ -59,29 +59,32 @@ export function buildInviteUrl({
   floor,
   angle,
   spotId,
+  includeLocation = true,
 }) {
   const url = new URL(pathname || '/', origin);
   const params = new URLSearchParams();
   if (isValidRoomId(roomId) && roomId !== DEFAULT_ROOM_ID) {
     params.set('room', roomId);
   }
-  const validHost = parseUuid(hostId);
-  if (validHost) params.set('host', validHost);
-  const validSpot = parseSpotId(spotId);
-  if (validSpot) params.set('spot', validSpot);
-  if (
-    Number.isFinite(x) &&
-    Number.isFinite(north) &&
-    Number.isFinite(floor) &&
-    Math.abs(x) <= MAX_COORD &&
-    Math.abs(north) <= MAX_COORD &&
-    Math.abs(floor) <= MAX_FLOOR
-  ) {
-    params.set('x', String(roundCoord(x)));
-    params.set('z', String(roundCoord(north)));
-    params.set('floor', String(roundCoord(floor)));
-    const yaw = Number.isFinite(angle) ? roundCoord(angle) : 0;
-    params.set('yaw', String(yaw));
+  if (includeLocation) {
+    const validHost = parseUuid(hostId);
+    if (validHost) params.set('host', validHost);
+    const validSpot = parseSpotId(spotId);
+    if (validSpot) params.set('spot', validSpot);
+    if (
+      Number.isFinite(x) &&
+      Number.isFinite(north) &&
+      Number.isFinite(floor) &&
+      Math.abs(x) <= MAX_COORD &&
+      Math.abs(north) <= MAX_COORD &&
+      Math.abs(floor) <= MAX_FLOOR
+    ) {
+      params.set('x', String(roundCoord(x)));
+      params.set('z', String(roundCoord(north)));
+      params.set('floor', String(roundCoord(floor)));
+      const yaw = Number.isFinite(angle) ? roundCoord(angle) : 0;
+      params.set('yaw', String(yaw));
+    }
   }
   const query = params.toString();
   url.search = query ? `?${query}` : '';
