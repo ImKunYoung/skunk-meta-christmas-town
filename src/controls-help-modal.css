@@ -189,7 +189,7 @@
 .help-diag-btn {
   padding: 8px 14px;
   border-radius: 7px;
-  border: 1px solid #534434b8;
+  border: 1px solid var(--control-border);
   background: #281c38;
   color: #ebdef4;
   font-size: 12.5px;

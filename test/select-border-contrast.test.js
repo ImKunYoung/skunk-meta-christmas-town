@@ -791,3 +791,219 @@ test('Plaza Chat and Host Moderation buttons use --control-border and --control-
     assert.match(match[1], expected, `expected ${label} to preserve its state border color`);
   }
 });
+
+test('remaining 13 button selectors and custom status preset hover meet WCAG 2.2 SC 1.4.11 contrast', () => {
+  const controlBorder = readRootToken('--control-border');
+  const glass = readRootToken('--glass');
+  const cream = readRootToken('--cream');
+  assertOpaqueHex('--control-border', controlBorder);
+
+  const glassOnRoot = compositeOver(glass, '#1d142c');
+  const activeSpeakerPillBg = compositeOver('#170f27eb', '#1d142c');
+  const mapSidebarOnModal = compositeOver('#20182870', '#241c2c');
+  const arrivalDesktopBg = compositeOver('#1c112af9', '#1d142c');
+
+  const photoBtnFill = compositeOver('#26183ccc', glassOnRoot);
+  const darkPillFill = compositeOver('#140e20cc', glassOnRoot);
+  const journalCardFill = compositeOver('#241c2c88', mapSidebarOnModal);
+  const mobileZoomBtnFill = compositeOver('#1b1722eb', '#120b1a');
+
+  // WCAG 2.2 SC 1.4.11 Non-text Contrast (>= 3:1 against all 13 button fills and parent surfaces)
+  const auditedSurfaces = [
+    { label: '--glass composited (#1c132b)', hex: glassOnRoot },
+    { label: '.photo-btn fill', hex: photoBtnFill },
+    { label: '.active-speaker-pill parent', hex: activeSpeakerPillBg },
+    { label: '.active-speaker-chip fill', hex: '#221638' },
+    { label: '.active-speaker-overflow fill', hex: '#271a40' },
+    { label: '.wayfinding-action fill', hex: '#2e263f' },
+    {
+      label: '.solo-btn-secondary / .mic-dismiss / .connection-return / .custom-status-preset fill',
+      hex: darkPillFill,
+    },
+    { label: '.onboarding-help-btn fill', hex: '#24193d' },
+    { label: '.help-diag-btn / .entry-diag-copy fill', hex: '#281c38' },
+    { label: '.map-sidebar composited parent', hex: mapSidebarOnModal },
+    { label: '.journal-item-btn / .visitor-card-btn fill', hex: journalCardFill },
+    { label: 'mobile .map-zoom-action / .map-zoom-reset fill', hex: mobileZoomBtnFill },
+    { label: 'desktop .arrival parent', hex: arrivalDesktopBg },
+  ];
+  for (const { label, hex } of auditedSurfaces) {
+    const ratio = contrastRatio(controlBorder, hex);
+    assert.ok(
+      ratio >= 3,
+      `expected --control-border (${controlBorder}) vs ${label} (${hex}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  // All 13 audited button selectors declare var(--control-border)
+  const auditedButtonRules = [
+    {
+      label: '.photo-btn',
+      rule: /(?:^|\n)\.photo-btn\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.active-speaker-chip, .active-speaker-overflow',
+      rule: /(?:^|\n)\.active-speaker-chip,\s*\.active-speaker-overflow\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.wayfinding-action',
+      rule: /(?:^|\n)\.wayfinding-action\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.solo-btn-secondary',
+      rule: /\}\n\.solo-btn-secondary\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.mic-dismiss',
+      rule: /(?:^|\n)\.mic-dismiss\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.connection-return',
+      rule: /(?:^|\n)\.connection-return\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.custom-status-preset',
+      rule: /(?:^|\n)\.custom-status-preset\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.onboarding-help-btn',
+      rule: /(?:^|\n)\.onboarding-help-btn\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.help-diag-btn',
+      rule: /(?:^|\n)\.help-diag-btn\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.journal-item-btn, .visitor-card-btn',
+      rule: /(?:^|\n)\.journal-item-btn,\s*\.visitor-card-btn\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: 'mobile .map-zoom-action, .map-zoom-reset',
+      rule: /\n\s+\.map-zoom-action,\s*\.map-zoom-reset\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.entry-diag-copy',
+      rule: /(?:^|\n)\.entry-diag-copy\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+  ];
+  for (const { label, rule, decl } of auditedButtonRules) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected CSS rule for ${label}`);
+    assert.match(match[1], decl, `expected ${label} to declare var(--control-border)`);
+    assert.doesNotMatch(
+      match[1],
+      /border(?:-color)?:\s*[^;]*var\(--edge\)/,
+      `expected ${label} not to use decorative var(--edge)`,
+    );
+    assert.doesNotMatch(
+      match[1],
+      /border(?:-color)?:\s*[^;]*#[0-9a-fA-F]{8}/,
+      `expected ${label} not to use a low-alpha hex border`,
+    );
+  }
+
+  // Guardrail: .active-speaker-overflow inherits border: 1px solid var(--control-border)
+  // from the shared .active-speaker-chip, .active-speaker-overflow rule without overriding it
+  const speakerOverflowRule = styleCss.match(/\}\n\.active-speaker-overflow\s*\{([^}]+)\}/);
+  assert.ok(speakerOverflowRule, 'expected .active-speaker-overflow rule in src/hud-shell.css');
+  assert.doesNotMatch(
+    speakerOverflowRule[1],
+    /border(?:-color)?\s*:/,
+    'expected .active-speaker-overflow not to override border-color from shared var(--control-border)',
+  );
+
+  // .custom-status-preset:hover uses an opaque border color >= 3:1 against #2c2337 and #1c132b
+  const presetHoverRule = styleCss.match(/(?:^|\n)\.custom-status-preset:hover\s*\{([^}]+)\}/);
+  assert.ok(
+    presetHoverRule,
+    'expected .custom-status-preset:hover rule in src/hud-room-switcher.css',
+  );
+  assert.doesNotMatch(
+    presetHoverRule[1],
+    /border(?:-color)?:\s*[^;]*#[0-9a-fA-F]{8}/,
+    'expected .custom-status-preset:hover not to use a low-alpha hex border',
+  );
+  const hoverBorderTokenMatch = presetHoverRule[1].match(
+    /border-color:\s*(#[0-9a-fA-F]{6}|var\(--[a-z0-9-]+\))\s*;/,
+  );
+  assert.ok(
+    hoverBorderTokenMatch,
+    'expected opaque hex or CSS custom property border-color on .custom-status-preset:hover',
+  );
+  const hoverBorderHex = hoverBorderTokenMatch[1].startsWith('var(')
+    ? readRootToken(hoverBorderTokenMatch[1].slice(4, -1))
+    : hoverBorderTokenMatch[1];
+  assertOpaqueHex('.custom-status-preset:hover border-color', hoverBorderHex);
+
+  const presetHoverFill = compositeOver('#3a314288', '#1c132b');
+  assert.equal(
+    presetHoverFill,
+    '#2c2337',
+    'expected .custom-status-preset:hover fill over #1c132b to composite to #2c2337',
+  );
+  for (const [label, bg] of [
+    ['composited hover fill (#2c2337)', presetHoverFill],
+    ['--glass parent (#1c132b)', '#1c132b'],
+  ]) {
+    const ratio = contrastRatio(hoverBorderHex, bg);
+    assert.ok(
+      ratio >= 3,
+      `expected .custom-status-preset:hover (${hoverBorderHex}) vs ${label} >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  // Preserve compliant active, selected, spotlight, and primary button states
+  const preservedButtonStates = [
+    {
+      label: '.photo-btn[aria-pressed="true"]',
+      rule: /(?:^|\n)\.photo-btn\[aria-pressed="true"\],\s*\.photo-btn\[aria-expanded="true"\],\s*\.photo-emote-btn\[data-active="true"\]\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#ffcf87\s*;/,
+    },
+    {
+      label: '.active-speaker-chip[data-spotlight="true"]',
+      rule: /(?:^|\n)\.active-speaker-chip\[data-spotlight="true"\]\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#f7be4f99\s*;/,
+    },
+    {
+      label: '.journal-item-btn.is-selected',
+      rule: /(?:^|\n)\.journal-item-btn\.is-selected\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#f59e0b\s*;/,
+    },
+    {
+      label: '.help-diag-btn-primary',
+      rule: /(?:^|\n)\.help-diag-btn-primary\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#ffcf8f\s*;/,
+    },
+  ];
+  for (const { label, rule, expected } of preservedButtonStates) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected preserved state rule for ${label}`);
+    assert.match(match[1], expected, `expected ${label} to preserve its state border color`);
+  }
+
+  // Guardrail: icon glyphs inside .photo-btn, .solo-btn-secondary, and .map-zoom-action stay >= 3:1 (WCAG G207)
+  assert.ok(
+    contrastRatio(cream, photoBtnFill) >= 3,
+    'expected .photo-btn icon (--cream) >= 3:1 contrast',
+  );
+  assert.ok(
+    contrastRatio(cream, darkPillFill) >= 3,
+    'expected .solo-btn-secondary icon (--cream) >= 3:1 contrast',
+  );
+  assert.ok(
+    contrastRatio('#ebdef4', mobileZoomBtnFill) >= 3,
+    'expected mobile .map-zoom-action icon (#ebdef4) >= 3:1 contrast',
+  );
+});

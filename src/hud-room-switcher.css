@@ -488,7 +488,7 @@ html[lang="ko"] .hud-room-note {
   height: auto;
   padding: 3px 8px;
   border-radius: 999px;
-  border: 1px solid #e9b28633;
+  border: 1px solid var(--control-border);
   background: #140e20cc;
   color: var(--cream);
   font-size: 10.5px;
@@ -503,7 +503,7 @@ html[lang="ko"] .hud-room-note {
 }
 .custom-status-preset:hover {
   background: #3a314288;
-  border-color: #e9b28666;
+  border-color: #ffcf87;
 }
 .custom-status-preset:focus-visible {
   outline-offset: 1px;

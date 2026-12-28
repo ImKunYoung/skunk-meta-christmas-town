@@ -140,7 +140,7 @@
 }
 .onboarding-help-btn {
   background: #24193d;
-  border: 1px solid #f6ba7066;
+  border: 1px solid var(--control-border);
   color: #ffda9e;
 }
 .onboarding-help-btn:hover {

@@ -54,7 +54,7 @@ body.photo-mode .hud-stack {
   height: auto;
   padding: 8px 14px;
   border-radius: 999px;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--control-border);
   background: #26183ccc;
   color: var(--cream);
   font-size: 13px;

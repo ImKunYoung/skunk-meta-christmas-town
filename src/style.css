@@ -1078,7 +1078,7 @@ input::placeholder {
 .entry-diag-copy {
   padding: 7px 12px;
   border-radius: 5px;
-  border: 1px solid #6b5645;
+  border: 1px solid var(--control-border);
   background: #281c38;
   color: #ebdef4;
   font-size: 0.75rem;
