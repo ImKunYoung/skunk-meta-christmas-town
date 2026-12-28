@@ -230,13 +230,13 @@ test('getTransitLabelLayout anchors eastern edge labels inward and clears shared
 test('journal sidebar clicks preview entries without overwriting the active waypoint', () => {
   assert.match(
     districtMapSrc,
-    /selectSpot\(itemEntry\.item,\s*\{\s*center:\s*true,\s*setAsWaypoint:\s*false,\s*trigger:\s*btn\s*\}\)/,
-    'landmark journal clicks must pass setAsWaypoint: false',
+    /selectJournalEntity\(\s*journalViewToPinKind\(itemEntry\.view\),\s*itemEntry\.item,\s*\{\s*center:\s*true,\s*setAsWaypoint:\s*false,\s*trigger:\s*btn,?\s*\}\s*,?\s*\)/,
+    'journal clicks must route through selectJournalEntity with setAsWaypoint: false',
   );
   assert.match(
     districtMapSrc,
-    /selectEvent\(itemEntry\.item,\s*\{\s*center:\s*true,\s*setAsWaypoint:\s*false,\s*trigger:\s*btn\s*\}\)/,
-    'event journal clicks must pass setAsWaypoint: false',
+    /function\s+journalViewToPinKind\(view\)\s*\{[\s\S]*?'landmarks'[\s\S]*?'spot'[\s\S]*?'events'[\s\S]*?'event'[\s\S]*?'npcs'[\s\S]*?'npc'[\s\S]*?'alebrije'/,
+    'journalViewToPinKind must map all four journal views to their pin kinds',
   );
 });
 

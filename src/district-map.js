@@ -869,7 +869,7 @@ export function createDistrictMap({
           }),
           label,
         ],
-        onActivate: (el) => selectSpot(s, { center: false, trigger: el }),
+        onActivate: (el) => selectJournalEntity('spot', s, { center: false, trigger: el }),
       });
       modalLandmarksLayer.append(g);
       spotPinEls.set(s.id, g);
@@ -1288,131 +1288,84 @@ export function createDistrictMap({
     renderDetailCard();
   }
 
-  function selectSpot(
-    spot,
-    { center = true, setAsWaypoint = false, trigger = null, preserveTrigger = false } = {},
-  ) {
-    const locSpot = localizeSpot(spot);
-    selectPin(
-      {
-        kind: 'spot',
-        id: spot.id,
-        title: locSpot.name,
-        district: localizedDistrict(spot.district),
-        floor: spot.floor,
-        x: spot.x,
-        north: spot.north,
-        ...discoveryStatus(discoveredSpots.has(spot.id)),
-        extra: formatNearestTransit(
-          spot.x,
-          spot.north,
-          spot.floor,
-          localizedCategoryLabel(spot.category),
-        ),
+  const JOURNAL_ENTITY_DESCRIPTORS = {
+    spot: {
+      discoveredSet: discoveredSpots,
+      resolve(spot) {
+        const loc = localizeSpot(spot);
+        return {
+          title: loc.name,
+          extra: formatNearestTransit(
+            spot.x,
+            spot.north,
+            spot.floor,
+            localizedCategoryLabel(spot.category),
+          ),
+        };
       },
-      { center, trigger, preserveTrigger },
-    );
-    if (setAsWaypoint) {
-      setWaypoint({
-        kind: 'spot',
-        id: spot.id,
-        title: locSpot.name,
-        x: spot.x,
-        north: spot.north,
-        floor: spot.floor,
-      });
-    }
-  }
+    },
+    event: {
+      discoveredSet: triggeredEvents,
+      resolve(ev) {
+        const loc = localizeEvent(ev);
+        return {
+          title: loc.title,
+          extra: loc.detail,
+        };
+      },
+    },
+    npc: {
+      discoveredSet: metNpcs,
+      resolve(npc) {
+        const loc = localizeNpc(npc);
+        return {
+          title: loc.name,
+          extra: formatNearestTransit(npc.x, npc.north, npc.floor, loc.role),
+        };
+      },
+    },
+    alebrije: {
+      discoveredSet: spottedAlebrijes,
+      resolve(al) {
+        const loc = localizeAlebrije(al);
+        return {
+          title: loc.name,
+          extra: loc.lore,
+        };
+      },
+    },
+  };
 
-  function selectEvent(
-    ev,
+  function selectJournalEntity(
+    kind,
+    entity,
     { center = true, setAsWaypoint = false, trigger = null, preserveTrigger = false } = {},
   ) {
-    const locEv = localizeEvent(ev);
+    const descriptor = JOURNAL_ENTITY_DESCRIPTORS[kind];
+    if (!descriptor || !entity) return;
+    const { title, extra } = descriptor.resolve(entity);
     selectPin(
       {
-        kind: 'event',
-        id: ev.id,
-        title: locEv.title,
-        district: localizedDistrict(ev.district),
-        floor: ev.floor,
-        x: ev.x,
-        north: ev.north,
-        ...discoveryStatus(triggeredEvents.has(ev.id)),
-        extra: locEv.detail,
+        kind,
+        id: entity.id,
+        title,
+        district: localizedDistrict(entity.district),
+        floor: entity.floor,
+        x: entity.x,
+        north: entity.north,
+        ...discoveryStatus(descriptor.discoveredSet.has(entity.id)),
+        extra,
       },
       { center, trigger, preserveTrigger },
     );
     if (setAsWaypoint) {
       setWaypoint({
-        kind: 'event',
-        id: ev.id,
-        title: locEv.title,
-        x: ev.x,
-        north: ev.north,
-        floor: ev.floor,
-      });
-    }
-  }
-
-  function selectNpc(
-    npc,
-    { center = true, setAsWaypoint = false, trigger = null, preserveTrigger = false } = {},
-  ) {
-    const locNpc = localizeNpc(npc);
-    selectPin(
-      {
-        kind: 'npc',
-        id: npc.id,
-        title: locNpc.name,
-        district: localizedDistrict(npc.district),
-        floor: npc.floor,
-        x: npc.x,
-        north: npc.north,
-        ...discoveryStatus(metNpcs.has(npc.id)),
-        extra: formatNearestTransit(npc.x, npc.north, npc.floor, locNpc.role),
-      },
-      { center, trigger, preserveTrigger },
-    );
-    if (setAsWaypoint) {
-      setWaypoint({
-        kind: 'npc',
-        id: npc.id,
-        title: locNpc.name,
-        x: npc.x,
-        north: npc.north,
-        floor: npc.floor,
-      });
-    }
-  }
-
-  function selectAlebrije(
-    al,
-    { center = true, setAsWaypoint = false, trigger = null, preserveTrigger = false } = {},
-  ) {
-    const locAl = localizeAlebrije(al);
-    selectPin(
-      {
-        kind: 'alebrije',
-        id: al.id,
-        title: locAl.name,
-        district: localizedDistrict(al.district),
-        floor: al.floor,
-        x: al.x,
-        north: al.north,
-        ...discoveryStatus(spottedAlebrijes.has(al.id)),
-        extra: locAl.lore,
-      },
-      { center, trigger, preserveTrigger },
-    );
-    if (setAsWaypoint) {
-      setWaypoint({
-        kind: 'alebrije',
-        id: al.id,
-        title: locAl.name,
-        x: al.x,
-        north: al.north,
-        floor: al.floor,
+        kind,
+        id: entity.id,
+        title,
+        x: entity.x,
+        north: entity.north,
+        floor: entity.floor,
       });
     }
   }
@@ -2419,17 +2372,18 @@ export function createDistrictMap({
           btn.append(titleSpan, statusSpan, iconSvg);
           itemEntry = { li, btn, titleSpan, statusSpan, iconSvg, iconUse, item, view: journalView };
           btn.addEventListener('click', () => {
-            if (itemEntry.view === 'landmarks') {
-              if (activeFilter !== 'all' && activeFilter !== itemEntry.item.category)
-                setFilter('all');
-              selectSpot(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
-            } else if (itemEntry.view === 'events') {
-              selectEvent(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
-            } else if (itemEntry.view === 'npcs') {
-              selectNpc(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
-            } else {
-              selectAlebrije(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
+            if (
+              itemEntry.view === 'landmarks' &&
+              activeFilter !== 'all' &&
+              activeFilter !== itemEntry.item.category
+            ) {
+              setFilter('all');
             }
+            selectJournalEntity(journalViewToPinKind(itemEntry.view), itemEntry.item, {
+              center: true,
+              setAsWaypoint: false,
+              trigger: btn,
+            });
             renderJournalSidebar();
           });
           li.append(btn);
@@ -2506,16 +2460,16 @@ export function createDistrictMap({
     if (selectedPin && selectedPin.kind !== 'visitor') {
       if (selectedPin.kind === 'spot') {
         const spot = enrichedSpots.find((s) => s.id === selectedPin.id);
-        if (spot) selectSpot(spot, { center: false, preserveTrigger: true });
+        if (spot) selectJournalEntity('spot', spot, { center: false, preserveTrigger: true });
       } else if (selectedPin.kind === 'event') {
         const ev = enrichedEvents.find((e) => e.id === selectedPin.id);
-        if (ev) selectEvent(ev, { center: false, preserveTrigger: true });
+        if (ev) selectJournalEntity('event', ev, { center: false, preserveTrigger: true });
       } else if (selectedPin.kind === 'npc') {
         const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
-        if (npc) selectNpc(npc, { center: false, preserveTrigger: true });
+        if (npc) selectJournalEntity('npc', npc, { center: false, preserveTrigger: true });
       } else if (selectedPin.kind === 'alebrije') {
         const al = enrichedAlebrijes.find((a) => a.id === selectedPin.id);
-        if (al) selectAlebrije(al, { center: false, preserveTrigger: true });
+        if (al) selectJournalEntity('alebrije', al, { center: false, preserveTrigger: true });
       } else if (selectedPin.kind === 'transit') {
         const p = platforms.find((item) => item.id === selectedPin.id);
         if (p) selectTransitPlatform(p, { center: false, preserveTrigger: true });
