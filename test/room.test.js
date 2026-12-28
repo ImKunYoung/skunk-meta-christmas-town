@@ -1653,7 +1653,7 @@ test('landmark teleport validates spotId, resolves standable offsets, ignores cl
   assert.equal(canStand(second.x, second.north, second.floor), true);
 });
 
-test('transit teleport validates platformId across all 8 platforms, rejects unknown_transit, and enforces cooldown', async (t) => {
+test('transit teleport validates platformId across all 10 platforms, rejects unknown_transit, and enforces cooldown', async (t) => {
   let fakeNow = 100_000;
   t.mock.method(performance, 'now', () => fakeNow);
 
@@ -1670,7 +1670,7 @@ test('transit teleport validates platformId across all 8 platforms, rejects unkn
   assert.equal((await a.take('teleport_rejected')).reason, 'unknown_transit');
 
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 8);
+  assert.equal(platforms.length, 10);
 
   // Every platform returned by allTransitPlatforms() (including both Crown Hub IDs) lands safely
   for (let i = 0; i < platforms.length; i += 1) {

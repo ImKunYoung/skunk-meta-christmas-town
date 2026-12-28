@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { transit } from '../shared/navigation.js';
+import { canStand, moveFloor, regionAt, transit } from '../shared/navigation.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
+  findVehiclePlatform,
   getTransitVehicle,
   getTrolleySpecs,
   isPositionOnVehicleRoute,
@@ -931,10 +932,14 @@ test('nearestBoardable suppresses countdown ETAs and exposes instant station war
   sys.update(CABLE_CYCLE * 0.5, 0.016, null, 0);
   scene.updateMatrixWorld(true);
 
-  const central = transit.trolley.stations[0];
-  const east = transit.trolley.stations[1];
-  const north = transit.trolley.stations[2];
-  const west = transit.trolley.stations[3];
+  const stations = transit.trolley.stations;
+  const central = stations.find((s) => s.id === 'central');
+  assert.ok(central, 'expected central station');
+  assert.equal(
+    stations.length,
+    6,
+    'expected 6 trolley stations including NW and south infill stops',
+  );
 
   // Unpaused at Estación Central still returns a numeric ETA countdown
   const unpausedCentral = sys.nearestBoardable(
@@ -949,12 +954,7 @@ test('nearestBoardable suppresses countdown ETAs and exposes instant station war
   assert.match(unpausedCentral[0].label, /\d+s/);
 
   // Paused at every trolley station without a docked trolley suppresses countdowns and targets the next station in loop order
-  const expectedNext = [
-    [central, east],
-    [east, north],
-    [north, west],
-    [west, central],
-  ];
+  const expectedNext = stations.map((st, idx) => [st, stations[(idx + 1) % stations.length]]);
   for (const [current, next] of expectedNext) {
     const matches = sys.nearestBoardable(
       current.platform[0],
@@ -1165,6 +1165,251 @@ test('createTransitSystem dirty-gates instanceMatrix uploads during reduced moti
     trolleyVersionsBefore,
     'steady trolley tick must not increment trolley instanceMatrix.version',
   );
+});
+
+test('trolley wraparound across t = 0.0 moves smoothly (<= 0.65 m per 0.05 s step) and docks at Estación Central only at st.t = 0.0197', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  const central = transit.trolley.stations.find((s) => s.id === 'central');
+  assert.ok(central, 'expected central station');
+
+  // Obtain trolley-red reference once it docks at central for the first time, then simulate a full lap through t = 0.0
+  let trolleyRed = null;
+  let simTime = 0;
+  const dt = 0.05;
+  for (let i = 0; i < 200 && !trolleyRed; i++) {
+    simTime += dt;
+    sys.update(simTime, dt, (tr, st) => {
+      if (tr.id === 'trolley-red' && st.id === 'central') {
+        trolleyRed = tr;
+      }
+    });
+  }
+  assert.ok(trolleyRed, 'expected trolley-red to dock at central on initial run');
+
+  // Step through the rest of the loop until trolley-red wraps past t = 0.0 and docks at central again
+  const prevPos = trolleyRed.pos.clone();
+  let prevT = trolleyRed.t;
+  let crossedZero = false;
+  let maxStepAcrossZero = 0;
+  let dockedAtCentralAfterWrap = false;
+
+  for (let step = 0; step < 4000 && !dockedAtCentralAfterWrap; step++) {
+    simTime += dt;
+    let chimedAtCentral = false;
+    sys.update(simTime, dt, (tr, st) => {
+      if (tr.id === 'trolley-red' && st.id === 'central') {
+        chimedAtCentral = true;
+      }
+    });
+
+    const stepDist = trolleyRed.pos.distanceTo(prevPos);
+    assert.ok(
+      stepDist <= 0.65,
+      `trolley-red moved ${stepDist.toFixed(3)} m in one 0.05 s step (t: ${prevT.toFixed(5)} -> ${trolleyRed.t.toFixed(5)}), exceeding 0.65 m`,
+    );
+
+    if (prevT > 0.99 && trolleyRed.t < 0.01) {
+      crossedZero = true;
+      assert.equal(
+        trolleyRed.stoppedAt,
+        null,
+        'trolley-red must not prematurely dock at central when crossing t = 0.0',
+      );
+      assert.equal(
+        chimedAtCentral,
+        false,
+        'central chime must not fire when crossing t = 0.0 before reaching st.t = 0.0197',
+      );
+    }
+    if (crossedZero) {
+      if (stepDist > maxStepAcrossZero) maxStepAcrossZero = stepDist;
+      if (chimedAtCentral) {
+        assert.equal(trolleyRed.t, central.t, 'trolley-red must dock at exact central.t');
+        dockedAtCentralAfterWrap = true;
+      }
+    }
+
+    prevPos.copy(trolleyRed.pos);
+    prevT = trolleyRed.t;
+  }
+
+  assert.equal(crossedZero, true, 'expected trolley-red to wrap smoothly across t = 0.0');
+  assert.equal(
+    dockedAtCentralAfterWrap,
+    true,
+    'expected trolley-red to dock at Estación Central after wrapping past t = 0.0',
+  );
+  assert.ok(
+    maxStepAcrossZero <= 0.65,
+    `max single-frame displacement after wraparound was ${maxStepAcrossZero.toFixed(3)} m`,
+  );
+});
+
+test('large frame delta crossing multiple trolley stations docks at the earliest crossed station by smallest deltaToStation', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  const chimes = [];
+
+  // Advance by a huge dt (60s => 720m => ~0.547 of the loop) from initial offsets (0.0, 0.333, 0.667)
+  // trolley-red starts at t=0.0 -> crosses central (0.0197), east (0.1675), north (0.3202), northwest (0.512) -> must pick central
+  // trolley-pink starts at t=0.333 -> crosses northwest (0.512), west (0.7044), south (0.869) -> must pick northwest
+  // trolley-gold starts at t=0.667 -> crosses west (0.7044), south (0.869), central (0.0197), east (0.1675) -> must pick west
+  sys.update(60, 60, (tr, st) => {
+    chimes.push([tr.id, st.id]);
+  });
+
+  const byVehicle = Object.fromEntries(chimes);
+  assert.equal(byVehicle['trolley-red'], 'central');
+  assert.equal(byVehicle['trolley-pink'], 'northwest');
+  assert.equal(byVehicle['trolley-gold'], 'west');
+});
+
+test('all six trolley stations support standability, platform matching, boarding, disembarking, ETA, and infill stair walking', () => {
+  const stations = transit.trolley.stations;
+  assert.equal(stations.length, 6, 'expected 6 trolley stations');
+  const trolleyMeta = getTransitVehicle('trolley-red');
+  assert.ok(trolleyMeta, 'expected trolley-red metadata');
+  assert.equal(trolleyMeta.platforms.length, 6, 'server vehicle metadata must sync all 6 stations');
+
+  // Verify max nonstop leg length is strictly below 275 m
+  const loopLen = trolleyMeta.sampler.length;
+  let maxLeg = 0;
+  for (let i = 0; i < stations.length; i++) {
+    const a = stations[i];
+    const b = stations[(i + 1) % stations.length];
+    const dt = (((b.t - a.t) % 1) + 1) % 1;
+    const leg = dt * loopLen;
+    if (leg > maxLeg) maxLeg = leg;
+  }
+  assert.ok(maxLeg < 275, `expected max nonstop leg < 275 m, got ${maxLeg.toFixed(1)} m`);
+
+  // Verify canStand and findVehiclePlatform tolerances for every station
+  for (const st of stations) {
+    assert.equal(
+      canStand(st.platform[0], st.platform[1], st.platform[2]),
+      true,
+      `platform for ${st.id} must pass canStand`,
+    );
+    const platMatch = findVehiclePlatform(
+      'trolley-red',
+      st.platform[0],
+      st.platform[1],
+      st.platform[2],
+    );
+    assert.equal(platMatch?.id, `trolley:${st.id}`, `findVehiclePlatform must match ${st.id}`);
+    const trackMatch = findVehiclePlatform('trolley-red', st.track[0], st.track[1], st.track[2]);
+    assert.equal(
+      trackMatch?.id,
+      `trolley:${st.id}`,
+      `findVehiclePlatform from track must match ${st.id}`,
+    );
+  }
+
+  // Simulate full lap and confirm boarding, disembarking, and waiting ETA at all 6 stations
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  const boardedIds = new Set();
+  const waitedIds = new Set();
+  const disembarkedIds = new Set();
+
+  let simTime = 0;
+  for (let step = 0; step < 1200 && (boardedIds.size < 6 || waitedIds.size < 6); step++) {
+    simTime += 0.25;
+    sys.update(simTime, 0.25);
+    scene.updateMatrixWorld(true);
+    for (const st of stations) {
+      const m = sys
+        .nearestBoardable(st.platform[0], st.platform[1], st.platform[2])
+        .find((x) => x.kind === 'trolley');
+      assert.ok(m, `expected trolley prompt at ${st.id}`);
+      if (m.boardable) {
+        boardedIds.add(st.id);
+        const dest = sys.getDisembarkPlatform({ kind: 'trolley', vehicle: m.vehicle });
+        assert.ok(dest, `expected disembark platform at ${st.id}`);
+        assert.equal(dest.id, st.id);
+        disembarkedIds.add(st.id);
+      } else {
+        assert.ok(
+          Number.isFinite(m.etaSeconds) && m.etaSeconds > 0,
+          `expected positive waiting ETA at ${st.id}`,
+        );
+        waitedIds.add(st.id);
+      }
+    }
+  }
+
+  assert.equal(boardedIds.size, 6, 'expected boarding at all 6 trolley stations');
+  assert.equal(disembarkedIds.size, 6, 'expected disembarking at all 6 trolley stations');
+  assert.equal(waitedIds.size, 6, 'expected waiting ETAs at all 6 trolley stations');
+
+  // Verify continuous walking down both infill stair towers from platform to street level
+  const walkTo = (start, waypoints) => {
+    let [x, n, f] = start;
+    for (const [tx, tn] of waypoints) {
+      for (let step = 0; step < 500; step++) {
+        const dx = tx - x;
+        const dn = tn - n;
+        const dist = Math.hypot(dx, dn);
+        if (dist < 0.12) break;
+        const stride = Math.min(0.25, dist);
+        const nx = x + (dx / dist) * stride;
+        const nn = n + (dn / dist) * stride;
+        const nf = moveFloor(x, n, nx, nn, f);
+        assert.ok(
+          Number.isFinite(nf),
+          `stair walk blocked at (${x.toFixed(2)}, ${n.toFixed(2)}, f=${f.toFixed(2)})`,
+        );
+        x = nx;
+        n = nn;
+        f = nf;
+      }
+    }
+    return { x, north: n, floor: f, region: regionAt(x, n, f) };
+  };
+
+  const nwBottom = walkTo(
+    [-120.5, 350, 25.16],
+    [
+      [-118.9, 349.55],
+      [-110.9, 349.55],
+      [-110.9, 346.85],
+      [-118.9, 346.85],
+      [-118.9, 349.55],
+      [-110.9, 349.55],
+      [-110.9, 346.85],
+      [-118.9, 346.85],
+      [-118.9, 349.55],
+      [-105.0, 349.55],
+    ],
+  );
+  assert.ok(Math.abs(nwBottom.floor - 11.7) < 0.05);
+  assert.equal(nwBottom.region?.[0], 'Barrio de los Artistas');
+
+  const southBottom = walkTo(
+    [0, 18, 19.2],
+    [
+      [5.0, 18.4],
+      [7.85, 18.4],
+      [7.85, 27.0],
+      [5.35, 27.0],
+      [5.35, 18.4],
+      [7.85, 18.4],
+      [7.85, 27.0],
+      [5.35, 27.0],
+      [5.35, 18.4],
+      [7.85, 18.4],
+      [7.85, 27.0],
+      [5.35, 27.0],
+      [5.35, 18.4],
+      [7.85, 18.4],
+      [7.85, 27.0],
+      [0.0, 27.0],
+      [0.0, 42.0],
+    ],
+  );
+  assert.ok(Math.abs(southBottom.floor - 0) < 0.05);
+  assert.equal(southBottom.region?.[0], 'Arrival Gate');
 });
 
 test('riding a trolley or cable car into an undiscovered station discovers it and keeps disembark prompt intact', async () => {

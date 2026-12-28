@@ -51,13 +51,14 @@ test('resolveCableCarAccentColor supports palette names, numeric hex, hex string
 
 test('shared/district.json provides meetingScreens and expansion overlay metadata across plazas and Lower City', () => {
   assert.ok(meetingScreens.length >= 2, 'expected meetingScreens in shared/district.json');
-  assert.equal(overlays.length, 26, 'expected 26 expansion overlays in shared/district.json');
+  assert.equal(overlays.length, 28, 'expected 28 expansion overlays in shared/district.json');
   const kinds = new Set(overlays.map((o) => o.kind));
   assert.ok(kinds.has('lantern-pavilion'), 'expected lantern-pavilion overlay');
   assert.ok(kinds.has('plaza-kiosk'), 'expected plaza-kiosk overlay');
   assert.ok(kinds.has('cafe-terrace'), 'expected cafe-terrace overlay');
   assert.ok(kinds.has('station-stair'), 'expected station-stair overlay');
   assert.ok(kinds.has('terrace-bridge'), 'expected terrace-bridge overlay');
+  assert.ok(kinds.has('trolley-infill-station'), 'expected trolley-infill-station overlay');
 });
 
 test('buildExpansionOverlays builds instanced meshes with shared MeshStandardMaterial pools and bounded draw calls', () => {
@@ -296,6 +297,29 @@ test('station-stair and terrace-bridge overlays pool into bounded draw calls wit
   built.dispose();
   assert.equal(built.getStats().overlays, 0);
   assert.equal(built.group.children.length, 0);
+});
+
+test('trolley-infill-station overlays build pooled instanced station decks, canopies, and stairs for both infill stops', () => {
+  const infillDefs = overlays.filter((o) => o.kind === 'trolley-infill-station');
+  assert.equal(infillDefs.length, 2, 'expected 2 trolley-infill-station overlays in district.json');
+
+  const scene = new THREE.Scene();
+  const built = buildExpansionOverlays(scene, infillDefs);
+  const stats = built.getStats();
+  assert.equal(stats.overlays, 2);
+  assert.ok(stats.totalInstances >= 40, 'expected decks, canopies, lanterns, piers, and stairs');
+  assert.ok(
+    stats.drawCalls > 0 && stats.drawCalls <= 6,
+    `expected <= 6 pooled draw calls, got ${stats.drawCalls}`,
+  );
+  assert.ok(
+    stats.sharedMaterials <= 4,
+    `expected sharedMaterials <= 4, got ${stats.sharedMaterials}`,
+  );
+
+  built.dispose();
+  assert.equal(built.getStats().overlays, 0);
+  assert.equal(built.getStats().drawCalls, 0);
 });
 
 test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-kiosk in <= 7 draw calls and <= 3 shared materials', () => {

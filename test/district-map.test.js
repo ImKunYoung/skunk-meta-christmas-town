@@ -1337,10 +1337,10 @@ test('District Map tracks Residents and Alebrijes progress, subtabs, selection, 
   }
 });
 
-test('District Map enables Warp button on all 8 transit pins and invokes onTeleport with targetType transit', async () => {
+test('District Map enables Warp button on all 10 transit pins and invokes onTeleport with targetType transit', async () => {
   const { allTransitPlatforms } = await import('../shared/navigation.js');
   const expectedPlatforms = allTransitPlatforms();
-  assert.equal(expectedPlatforms.length, 8);
+  assert.equal(expectedPlatforms.length, 10);
 
   const teleports = [];
   const harness = setupDistrictMapHarness({
@@ -1356,20 +1356,23 @@ test('District Map enables Warp button on all 8 transit pins and invokes onTelep
     const copyBtn = byId.get('map-detail-copy-link');
     const transitPins = byId.get('modal-map-transit').children;
     assert.equal(transitPins.length, expectedPlatforms.length);
+    // Infill trolley stops (northwest/south) are runtime platforms without a linked station spot.
+    const unlinkedPlatformIds = new Set(['trolley:northwest', 'trolley:south']);
 
     for (const pin of transitPins) {
+      const platformId = pin.getAttribute('data-pin-id');
       pin.dispatchEvent({ type: 'click' });
-      assert.equal(warpBtn.hidden, false, `Warp button must be visible for ${pin.dataset.pinId}`);
-      assert.equal(warpBtn.disabled, false, `Warp button must be enabled for ${pin.dataset.pinId}`);
+      assert.equal(warpBtn.hidden, false, `Warp button must be visible for ${platformId}`);
+      assert.equal(warpBtn.disabled, false, `Warp button must be enabled for ${platformId}`);
       assert.equal(warpBtn.textContent, t('teleport.warpHere'));
       assert.ok(
         warpBtn.getAttribute('aria-label').startsWith(warpBtn.textContent),
-        `Warp aria-label must start with visible label for ${pin.dataset.pinId} in EN`,
+        `Warp aria-label must start with visible label for ${platformId} in EN`,
       );
       assert.equal(
         copyBtn.hidden,
-        false,
-        `Copy link must be visible for unified transit hub pin ${pin.dataset.pinId}`,
+        unlinkedPlatformIds.has(platformId),
+        `Copy link visibility for transit pin ${platformId} must follow linked station spot presence`,
       );
       warpBtn.dispatchEvent({ type: 'click' });
     }
@@ -1530,9 +1533,9 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const landmarkPins = byId.get('modal-map-landmarks').children;
     const transitPins = byId.get('modal-map-transit').children;
     assert.equal(landmarkPins.length, 55);
-    assert.equal(transitPins.length, 8);
+    assert.equal(transitPins.length, 10);
 
-    // Transit filter dims all 55 non-station landmarks and leaves all 8 transit hub pins unobstructed
+    // Transit filter dims all 55 non-station landmarks and leaves all 10 transit hub pins unobstructed
     const filterBar = byId.get('map-filter-bar');
     const transitChip = filterBar
       .querySelectorAll('.map-filter-chip')
@@ -1547,10 +1550,10 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     assert.equal(
       transitPins.every((pin) => !pin.classList.contains('is-dimmed')),
       true,
-      'Transit filter must keep all 8 transit hub pins visible and unobstructed',
+      'Transit filter must keep all 10 transit hub pins visible and unobstructed',
     );
 
-    // Clicking each of the 8 transit pins shows station type, discovery status, Warp, Waypoint, and Copy link
+    // Clicking each of the 10 transit pins shows station type, discovery status, Warp, Waypoint, and Copy link
     const expectedStationByPlatform = {
       'trolley:central': 'grand-central-station',
       'trolley:east': 'station-mirador-este',
@@ -1567,25 +1570,36 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const detailMeta = byId.get('map-detail-meta');
     const detailExtra = byId.get('map-detail-extra');
 
+    const stationTypeLabels = new Set([t('map.trolleyStation'), t('map.cableCarTerminal')]);
     for (const pin of transitPins) {
       const platformId = pin.getAttribute('data-pin-id');
+      const linkedStationId = expectedStationByPlatform[platformId];
       pin.dispatchEvent({ type: 'click' });
       assert.equal(byId.get('map-detail-card').hidden, false);
       assert.equal(warpBtn.hidden, false);
-      assert.equal(copyBtn.hidden, false);
       assert.equal(waypointBtn.hidden, false);
-      assert.ok(detailMeta.children.some((c) => c.textContent === t('map.undiscovered')));
-      assert.ok(
-        detailExtra.textContent === t('map.trolleyStation') ||
-          detailExtra.textContent === t('map.cableCarTerminal'),
-        `expected station type in detailExtra, got: ${detailExtra.textContent}`,
-      );
-      copyBtn.dispatchEvent({ type: 'click' });
-      assert.equal(
-        copiedLinks.at(-1)?.spotId,
-        expectedStationByPlatform[platformId],
-        `Copy link for ${platformId} must use linked station spotId`,
-      );
+      if (linkedStationId) {
+        assert.equal(copyBtn.hidden, false);
+        assert.ok(detailMeta.children.some((c) => c.textContent === t('map.undiscovered')));
+        assert.ok(
+          detailExtra.textContent === t('map.trolleyStation') ||
+            detailExtra.textContent === t('map.cableCarTerminal'),
+          `expected station type in detailExtra, got: ${detailExtra.textContent}`,
+        );
+        copyBtn.dispatchEvent({ type: 'click' });
+        assert.equal(
+          copiedLinks.at(-1)?.spotId,
+          linkedStationId,
+          `Copy link for ${platformId} must use linked station spotId`,
+        );
+      } else {
+        // Unlinked infill platform: station type is shown as the status, and no Copy link.
+        assert.equal(copyBtn.hidden, true);
+        assert.ok(
+          detailMeta.children.some((c) => stationTypeLabels.has(c.textContent)),
+          `expected station type in detail meta for ${platformId}`,
+        );
+      }
     }
 
     // Discovering the currently selected hub updates both detail card and .transit-pin state

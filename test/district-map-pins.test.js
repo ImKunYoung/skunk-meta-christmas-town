@@ -1140,7 +1140,7 @@ test('src/hud-session.js arrive() syncs visitors once via updatePresence on room
   );
 });
 
-test('unified transit hub pins render 55 non-station landmarks + 8 transit pins and reflect station discovery state', () => {
+test('unified transit hub pins render 55 non-station landmarks + 10 transit pins and reflect station discovery state', () => {
   const { doc, byId } = createMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
@@ -1166,7 +1166,7 @@ test('unified transit hub pins render 55 non-station landmarks + 8 transit pins 
     );
     assert.equal(stationSpotIds.size, 7);
     assert.equal(landmarkPins.length, 55, 'modalLandmarksLayer must contain 55 non-station pins');
-    assert.equal(transitPins.length, 8, 'modalTransitLayer must contain 8 transit hub pins');
+    assert.equal(transitPins.length, 10, 'modalTransitLayer must contain 10 transit hub pins');
     for (const pin of landmarkPins) {
       assert.equal(
         stationSpotIds.has(pin.getAttribute('data-pin-id')),
@@ -1175,11 +1175,18 @@ test('unified transit hub pins render 55 non-station landmarks + 8 transit pins 
       );
     }
 
-    // All 8 transit pins start undiscovered and include station type + Undiscovered in aria-label
+    // All 8 spot-linked transit pins start undiscovered and include station type + Undiscovered
+    // in aria-label; the 2 runtime infill stops (northwest/south) have no linked station spot.
+    const unlinkedPlatformIds = new Set(['trolley:northwest', 'trolley:south']);
     for (const pin of transitPins) {
       assert.equal(pin.classList.contains('is-discovered'), false);
       const label = pin.getAttribute('aria-label') ?? '';
-      assert.ok(label.includes('Undiscovered'), `expected Undiscovered in aria-label: ${label}`);
+      if (unlinkedPlatformIds.has(pin.getAttribute('data-pin-id'))) {
+        assert.equal(label.includes('Undiscovered'), false);
+        assert.ok(label.includes('Trolley Station'), `expected Trolley Station in: ${label}`);
+      } else {
+        assert.ok(label.includes('Undiscovered'), `expected Undiscovered in aria-label: ${label}`);
+      }
     }
     assert.equal(byId.get('journal-landmark-count').textContent, '0 / 62');
 
