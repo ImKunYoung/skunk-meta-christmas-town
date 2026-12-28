@@ -280,18 +280,14 @@ function buildPrunedDistrictAsset() {
     });
   }
 
-  const koNpcs = {};
   if (Array.isArray(data.npcs)) {
     data.npcs = data.npcs.map((npc) => {
-      const { role, lines, ...rest } = npc;
+      const { role, lines: _lines, ...rest } = npc;
       if (rest.sound && rest.sound === rest.prop && NPC_PROP_SOUNDS.has(rest.prop)) {
         delete rest.sound;
       } else if (!rest.sound && !NPC_PROP_SOUNDS.has(rest.prop)) {
         const inferred = inferNpcRoleSound(role);
         if (inferred) rest.sound = inferred;
-      }
-      if (npc.id !== undefined) {
-        koNpcs[npc.id] = { role, lines };
       }
       return roundNumbersDeep(rest, 2);
     });
@@ -401,10 +397,7 @@ function buildPrunedDistrictAsset() {
     arrival: createDistrictAsset('arrival', JSON.stringify(arrivalData)),
     nav: createDistrictAsset('nav', JSON.stringify(navData)),
     navBin: createDistrictAsset('navBin', navBinSource),
-    ko: createDistrictAsset(
-      'ko',
-      JSON.stringify({ npcs: koNpcs, events: koEvents, alebrijes: koAlebrijes }),
-    ),
+    ko: createDistrictAsset('ko', JSON.stringify({ events: koEvents, alebrijes: koAlebrijes })),
   };
 }
 
