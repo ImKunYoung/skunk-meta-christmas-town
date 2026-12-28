@@ -7,6 +7,7 @@ import { createCharacterSystem } from '../src/character.js';
 import {
   createBackgroundInertController,
   createHoverFocusAutoDismiss,
+  createModalDialogShell,
   createTablistController,
   findAdjacentEntry,
   isFocusableElement,
@@ -2007,4 +2008,148 @@ test('src/hud-session.js wires shared focus helpers across Plaza chat dynamic fl
     source,
     /createRoomTopicNoticeController\(\{[\s\S]*?fallbackCandidates:\s*\(\)\s*=>/,
   );
+});
+
+test('createModalDialogShell coordinates open/close ordering, close reasons, backdrop clicks, focus target fallback, and 2-level inert toggling', () => {
+  const events = [];
+
+  function makeNode(id, { ariaLive = null } = {}) {
+    let hiddenVal = true;
+    let inertVal = false;
+    const listeners = new Map();
+    const node = {
+      id,
+      parentElement: null,
+      children: [],
+      focusCalls: [],
+      get hidden() {
+        return hiddenVal;
+      },
+      set hidden(value) {
+        hiddenVal = Boolean(value);
+        events.push(`${id}.hidden=${hiddenVal}`);
+      },
+      get inert() {
+        return inertVal;
+      },
+      set inert(value) {
+        inertVal = Boolean(value);
+        events.push(`${id}.inert=${inertVal}`);
+      },
+      getAttribute(name) {
+        if (name === 'aria-live') return ariaLive;
+        return null;
+      },
+      append(...children) {
+        for (const child of children) {
+          child.parentElement = node;
+          node.children.push(child);
+        }
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn(event);
+        }
+      },
+      focus(opts) {
+        node.focusCalls.push(opts);
+        events.push(`${id}.focus`);
+      },
+    };
+    return node;
+  }
+
+  // 2-level hierarchy: body -> [app -> [world, liveRegion, modal], outerSibling]
+  const body = makeNode('body');
+  const app = makeNode('app');
+  const world = makeNode('world');
+  const liveRegion = makeNode('live', { ariaLive: 'polite' });
+  const modal = makeNode('dialog-modal');
+  const outerSibling = makeNode('outer-sibling');
+  app.append(world, liveRegion, modal);
+  body.append(app, outerSibling);
+
+  const backdrop = makeNode('backdrop');
+  const closeBtn = makeNode('close-btn');
+  const primaryBtn = makeNode('primary-btn');
+
+  const closeReasons = [];
+  const trapCalls = [];
+  const isOpen = () => !modal.hidden;
+
+  const shell = createModalDialogShell({
+    modal,
+    backdrop,
+    closeBtn,
+    initialFocusEl: primaryBtn,
+    isOpen,
+    onClose: (reason) => closeReasons.push(reason),
+    wireFocusTrap: (targetModal, opts) => {
+      trapCalls.push({ targetModal, isOpen: opts?.isOpen });
+    },
+  });
+
+  // Focus trap registered with (modal, { isOpen })
+  assert.equal(trapCalls.length, 1);
+  assert.equal(trapCalls[0].targetModal, modal);
+  assert.equal(trapCalls[0].isOpen, isOpen);
+
+  // Open sets modal.hidden = false BEFORE 2-level inerting, then focuses initialFocusEl with preventScroll
+  events.length = 0;
+  shell.open();
+  assert.equal(modal.hidden, false);
+  assert.equal(world.inert, true);
+  assert.equal(outerSibling.inert, true);
+  assert.equal(liveRegion.inert, false);
+  assert.deepEqual(primaryBtn.focusCalls, [{ preventScroll: true }]);
+  assert.deepEqual(closeBtn.focusCalls, []);
+  assert.deepEqual(events, [
+    'dialog-modal.hidden=false',
+    'world.inert=true',
+    'outer-sibling.inert=true',
+    'primary-btn.focus',
+  ]);
+
+  // Close button detects pointer (detail > 0) vs keyboard (detail === 0), backdrop always emits pointer
+  closeBtn.dispatch('click', { detail: 1 });
+  closeBtn.dispatch('click', { detail: 0 });
+  backdrop.dispatch('click');
+  assert.deepEqual(closeReasons, ['pointer', 'keyboard', 'pointer']);
+
+  // Close deactivates 2-level inerting BEFORE setting modal.hidden = true
+  events.length = 0;
+  shell.close();
+  assert.equal(world.inert, false);
+  assert.equal(outerSibling.inert, false);
+  assert.equal(modal.hidden, true);
+  assert.deepEqual(events, [
+    'world.inert=false',
+    'outer-sibling.inert=false',
+    'dialog-modal.hidden=true',
+  ]);
+
+  // Falls back to closeBtn when initialFocusEl is omitted
+  const fallbackShell = createModalDialogShell({
+    modal,
+    closeBtn,
+    isOpen,
+    onClose: () => {},
+  });
+  fallbackShell.open();
+  assert.deepEqual(closeBtn.focusCalls, [{ preventScroll: true }]);
+  fallbackShell.close();
+
+  // Minimal mock without optional backdrop, closeBtn, initialFocusEl, or wireFocusTrap does not throw
+  const minimalModal = { hidden: true };
+  const minimalShell = createModalDialogShell({ modal: minimalModal });
+  assert.doesNotThrow(() => {
+    minimalShell.open();
+    assert.equal(minimalModal.hidden, false);
+    minimalShell.close();
+    assert.equal(minimalModal.hidden, true);
+  });
 });

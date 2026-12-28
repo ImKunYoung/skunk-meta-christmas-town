@@ -85,7 +85,7 @@ function createMockDoc({ withBody = true, templateChildren = true } = {}) {
   return { doc, makeNode, getTemplateCount: () => templateCount };
 }
 
-test('src/hud-template-mount.js stays dependency-free and all 7 HUD modules delegate to it', () => {
+test('src/hud-template-mount.js stays dependency-free and all 10 HUD and modal modules delegate to it', () => {
   const helperSrc = readFileSync(new URL('src/hud-template-mount.js', root), 'utf8');
   assert.equal(
     /^\s*import\s/m.test(helperSrc),
@@ -106,6 +106,9 @@ test('src/hud-template-mount.js stays dependency-free and all 7 HUD modules dele
     'src/hud-onboarding.js',
     'src/hud-settings-popover.js',
     'src/hud-touch-controls.js',
+    'src/invite-share-modal.js',
+    'src/controls-help-modal.js',
+    'src/district-map-modal.js',
   ];
 
   for (const relPath of hudModules) {
