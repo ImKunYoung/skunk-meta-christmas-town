@@ -328,6 +328,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     namesContainer.append(label);
 
     const agent = {
+      id: def.id,
       def,
       pieces,
       hasAccordion,
