@@ -60,11 +60,13 @@ function createMiddlewareFetcher(server) {
         }
       });
     });
-    const text = Buffer.concat(chunks).toString('utf8');
+    const body = Buffer.concat(chunks);
     return {
       ok: status >= 200 && status < 300,
       status,
-      json: async () => JSON.parse(text),
+      json: async () => JSON.parse(body.toString('utf8')),
+      arrayBuffer: async () =>
+        body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
     };
   };
 }
@@ -90,7 +92,14 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
       assert.deepEqual(requestedUrls, ['/assets/district-arrival.json']);
 
       assert.equal(mod.spots.length, district.spots.length);
+      assert.equal(mod.spots[0].id, district.spots[0].id);
+      assert.equal(mod.spots[0].kind, district.spots[0].kind);
+      assert.equal(mod.spots[0].event, district.spots[0].event);
       assert.equal(mod.npcs.length, district.npcs.length);
+      assert.equal(mod.npcs[0].id, district.npcs[0].id);
+      assert.equal(mod.npcs[0].hat, district.npcs[0].hat);
+      assert.equal(mod.npcs[0].prop, district.npcs[0].prop);
+      assert.ok(Array.isArray(mod.npcs[0].path[0]), 'expected expanded 3D NPC path points');
       assert.equal(mod.fountains.length, district.fountains.length);
       assert.equal(mod.doorwayCount, district.entrances.length);
       assert.equal(mod.benchCount, district.benches.length);
@@ -139,6 +148,7 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
       assert.deepEqual(requestedUrls, [
         '/assets/district-arrival.json',
         '/assets/district-nav.json',
+        '/assets/district-nav.bin',
       ]);
       assert.equal(
         isNavCoreEvaluated(),
@@ -168,7 +178,7 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
 
       // loadDistrict() reuses cached arrival and nav promises without extra fetches.
       const combined = await mod.loadDistrict();
-      assert.equal(requestedUrls.length, 2);
+      assert.equal(requestedUrls.length, 3);
       assert.equal(combined.spots.length, district.spots.length);
       assert.equal(combined.walks.length, district.walks.length);
     } finally {

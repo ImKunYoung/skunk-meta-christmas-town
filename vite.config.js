@@ -17,6 +17,9 @@ const DEV_DISTRICT_ARRIVAL_PATH = '/assets/district-arrival.json';
 const VIRTUAL_DISTRICT_NAV_URL_ID = 'virtual:district-nav-url';
 const RESOLVED_VIRTUAL_DISTRICT_NAV_URL_ID = '\0virtual:district-nav-url';
 const DEV_DISTRICT_NAV_PATH = '/assets/district-nav.json';
+const VIRTUAL_DISTRICT_NAV_BIN_URL_ID = 'virtual:district-nav-bin-url';
+const RESOLVED_VIRTUAL_DISTRICT_NAV_BIN_URL_ID = '\0virtual:district-nav-bin-url';
+const DEV_DISTRICT_NAV_BIN_PATH = '/assets/district-nav.bin';
 const VIRTUAL_DISTRICT_KO_URL_ID = 'virtual:district-ko-url';
 const RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID = '\0virtual:district-ko-url';
 const DEV_DISTRICT_KO_PATH = '/assets/district-ko.json';
@@ -92,16 +95,70 @@ function readCityGlbMetadata(base = '/') {
   };
 }
 
-function packInt32Table(rows, stride, scales) {
-  const ints = new Int32Array(rows.length * stride);
-  for (let r = 0; r < rows.length; r++) {
-    const row = rows[r];
-    const base = r * stride;
-    for (let c = 0; c < stride; c++) {
-      ints[base + c] = Math.round((row[c] ?? 0) * scales[c]);
+const NAV_BINARY_MAGIC = 0x31564e43; // 'CNV1' little-endian
+const NAV_BINARY_HEADER_BYTES = 24;
+const WALK_AXIS_FLAGS = new Map([
+  ['y', 1],
+  ['x', 2],
+]);
+
+function pushZigzagVarint(out, n) {
+  let u = ((n << 1) ^ (n >> 31)) >>> 0;
+  while (u >= 0x80) {
+    out.push((u & 0x7f) | 0x80);
+    u >>>= 7;
+  }
+  out.push(u);
+}
+
+function packNavBinaryTables({ walks, quads, boxes, obbs, circles }) {
+  const body = [];
+  for (let r = 0; r < walks.length; r++) {
+    const row = walks[r];
+    pushZigzagVarint(body, Math.round(row[0] ?? 0) | 0);
+    pushZigzagVarint(body, Math.round((row[1] ?? 0) * 100) | 0);
+    pushZigzagVarint(body, Math.round((row[2] ?? 0) * 100) | 0);
+    pushZigzagVarint(body, Math.round((row[3] ?? 0) * 100) | 0);
+    pushZigzagVarint(body, Math.round((row[4] ?? 0) * 100) | 0);
+    pushZigzagVarint(body, Math.round((row[5] ?? 0) * 100) | 0);
+    if (row.length >= 8 && row[7] !== undefined && row[7] !== null) {
+      const axisFlag = WALK_AXIS_FLAGS.get(row[7]);
+      if (!axisFlag) {
+        throw new Error(`Unsupported walk slope axis "${row[7]}" at walk index ${r}`);
+      }
+      pushZigzagVarint(body, axisFlag);
+      pushZigzagVarint(body, Math.round((row[6] ?? 0) * 100) | 0);
+    } else {
+      pushZigzagVarint(body, 0);
     }
   }
-  return Buffer.from(ints.buffer).toString('base64');
+
+  const writeTable = (rows, scales) => {
+    const stride = scales.length;
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      for (let c = 0; c < stride; c++) {
+        pushZigzagVarint(body, Math.round((row[c] ?? 0) * scales[c]) | 0);
+      }
+    }
+  };
+
+  writeTable(quads, QUAD_SCALES);
+  writeTable(boxes, BOX_SCALES);
+  writeTable(obbs, OBB_SCALES);
+  writeTable(circles, CIRCLE_SCALES);
+
+  const buffer = Buffer.allocUnsafe(NAV_BINARY_HEADER_BYTES + body.length);
+  buffer.writeUInt32LE(NAV_BINARY_MAGIC, 0);
+  buffer.writeUInt32LE(walks.length, 4);
+  buffer.writeUInt32LE(quads.length, 8);
+  buffer.writeUInt32LE(boxes.length, 12);
+  buffer.writeUInt32LE(obbs.length, 16);
+  buffer.writeUInt32LE(circles.length, 20);
+  for (let i = 0; i < body.length; i++) {
+    buffer[NAV_BINARY_HEADER_BYTES + i] = body[i];
+  }
+  return buffer;
 }
 
 const QUAD_SCALES = [1, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100];
@@ -241,9 +298,56 @@ function buildPrunedDistrictAsset() {
       })
     : [];
 
+  const arrivalStrings = [];
+  const arrivalStringIndex = new Map();
+  const internArrivalString = (value) => {
+    if (typeof value !== 'string') return value;
+    let idx = arrivalStringIndex.get(value);
+    if (idx === undefined) {
+      idx = arrivalStrings.length;
+      arrivalStrings.push(value);
+      arrivalStringIndex.set(value, idx);
+    }
+    return idx;
+  };
+
+  const compactSpots = Array.isArray(data.spots)
+    ? data.spots.map((spot) => {
+        const tuple = [
+          spot.id,
+          spot.x,
+          spot.north,
+          spot.floor,
+          spot.radius,
+          internArrivalString(spot.kind),
+          internArrivalString(spot.event),
+        ];
+        if (spot.sit) tuple.push(1);
+        return tuple;
+      })
+    : [];
+
+  const compactNpcs = Array.isArray(data.npcs)
+    ? data.npcs.map((npc) => {
+        const tuple = [
+          npc.id,
+          npc.name,
+          internArrivalString(npc.color),
+          internArrivalString(npc.hat),
+          internArrivalString(npc.prop),
+          Array.isArray(npc.path) ? npc.path : [],
+          npc.floor,
+          npc.speed,
+        ];
+        if (npc.sound !== undefined) tuple.push(internArrivalString(npc.sound));
+        return tuple;
+      })
+    : [];
+
   const arrivalData = {
-    spots: data.spots ?? [],
-    npcs: data.npcs ?? [],
+    strings: arrivalStrings,
+    spots: compactSpots,
+    npcs: compactNpcs,
     fountains: data.fountains ?? [],
     meetingScreens: data.meetingScreens ?? [],
     transit: data.transit ?? { trolley: null, cablecars: [] },
@@ -255,12 +359,17 @@ function buildPrunedDistrictAsset() {
   const arrivalHash = createHash('sha256').update(arrivalSource).digest('hex').slice(0, 8);
   const arrivalFileName = `assets/district-arrival-${arrivalHash}.json`;
 
-  const navData = {
+  const navBinSource = packNavBinaryTables({
     walks: data.walks ?? [],
-    quads: packInt32Table(data.quads ?? [], 11, QUAD_SCALES),
-    boxes: packInt32Table(data.boxes ?? [], 6, BOX_SCALES),
-    obbs: packInt32Table(data.obbs ?? [], 8, OBB_SCALES),
-    circles: packInt32Table(data.circles ?? [], 5, CIRCLE_SCALES),
+    quads: data.quads ?? [],
+    boxes: data.boxes ?? [],
+    obbs: data.obbs ?? [],
+    circles: data.circles ?? [],
+  });
+  const navBinHash = createHash('sha256').update(navBinSource).digest('hex').slice(0, 8);
+  const navBinFileName = `assets/district-nav-${navBinHash}.bin`;
+
+  const navData = {
     benches: compactBenches,
     benchLabels,
     events: data.events ?? [],
@@ -280,6 +389,7 @@ function buildPrunedDistrictAsset() {
   return {
     arrival: { source: arrivalSource, hash: arrivalHash, fileName: arrivalFileName },
     nav: { source: navSource, hash: navHash, fileName: navFileName },
+    navBin: { source: navBinSource, hash: navBinHash, fileName: navBinFileName },
     ko: { source: koSource, hash: koHash, fileName: koFileName },
   };
 }
@@ -360,6 +470,11 @@ function districtClientPlugin() {
         });
         this.emitFile({
           type: 'asset',
+          fileName: emittedAsset.navBin.fileName,
+          source: emittedAsset.navBin.source,
+        });
+        this.emitFile({
+          type: 'asset',
           fileName: emittedAsset.ko.fileName,
           source: emittedAsset.ko.source,
         });
@@ -371,6 +486,9 @@ function districtClientPlugin() {
       }
       if (source === VIRTUAL_DISTRICT_NAV_URL_ID) {
         return RESOLVED_VIRTUAL_DISTRICT_NAV_URL_ID;
+      }
+      if (source === VIRTUAL_DISTRICT_NAV_BIN_URL_ID) {
+        return RESOLVED_VIRTUAL_DISTRICT_NAV_BIN_URL_ID;
       }
       if (source === VIRTUAL_DISTRICT_KO_URL_ID) {
         return RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID;
@@ -418,6 +536,13 @@ function districtClientPlugin() {
             : DEV_DISTRICT_NAV_PATH;
         return `export default ${JSON.stringify(url)};`;
       }
+      if (id === RESOLVED_VIRTUAL_DISTRICT_NAV_BIN_URL_ID) {
+        const url =
+          command === 'build' && emittedAsset
+            ? `${base}${emittedAsset.navBin.fileName}`
+            : DEV_DISTRICT_NAV_BIN_PATH;
+        return `export default ${JSON.stringify(url)};`;
+      }
       if (id === RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID) {
         const url =
           command === 'build' && emittedAsset
@@ -441,6 +566,13 @@ function districtClientPlugin() {
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
         res.end(nav.source);
+      });
+      server.middlewares.use(DEV_DISTRICT_NAV_BIN_PATH, (_req, res) => {
+        const { navBin } = buildPrunedDistrictAsset();
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(navBin.source);
       });
       server.middlewares.use(DEV_DISTRICT_KO_PATH, (_req, res) => {
         const { ko } = buildPrunedDistrictAsset();

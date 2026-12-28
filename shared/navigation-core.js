@@ -1274,6 +1274,10 @@ export function resolveSlidingStep(x, north, floor, angle, distance, moveFloor) 
   };
 }
 
+const NAV_BINARY_MAGIC = 0x31564e43; // 'CNV1' little-endian
+const NAV_BINARY_HEADER_BYTES = 24;
+const WALK_AXES = [null, 'y', 'x'];
+
 function decodeBase64Int32(encoded) {
   const binary = atob(encoded);
   const bytes = new Uint8Array(binary.length);
@@ -1299,25 +1303,119 @@ function unpackInt32Table(encoded, stride, scales) {
   return out;
 }
 
+function createVarintReader(bytes, startOffset) {
+  let offset = startOffset;
+  return () => {
+    let shift = 0;
+    let value = 0;
+    while (offset < bytes.length) {
+      const byte = bytes[offset++];
+      value |= (byte & 0x7f) << shift;
+      if ((byte & 0x80) === 0) {
+        return (value >>> 1) ^ -(value & 1);
+      }
+      shift += 7;
+    }
+    throw new Error('Unexpected end of binary navigation table');
+  };
+}
+
+function readVarintTable(readInt, rowCount, scales) {
+  const stride = scales.length;
+  const out = new Array(rowCount);
+  for (let r = 0; r < rowCount; r++) {
+    const row = new Array(stride);
+    for (let c = 0; c < stride; c++) {
+      const n = readInt();
+      const scale = scales[c];
+      row[c] = scale === 1 ? n : n / scale;
+    }
+    out[r] = row;
+  }
+  return out;
+}
+
+function readVarintWalks(readInt, rowCount) {
+  const out = new Array(rowCount);
+  for (let r = 0; r < rowCount; r++) {
+    const regionIdx = readInt();
+    const x0 = readInt() / 100;
+    const x1 = readInt() / 100;
+    const n0 = readInt() / 100;
+    const n1 = readInt() / 100;
+    const floor0 = readInt() / 100;
+    const axisFlag = readInt();
+    if (axisFlag === 0) {
+      out[r] = [regionIdx, x0, x1, n0, n1, floor0];
+    } else {
+      const floor1 = readInt() / 100;
+      const axis = WALK_AXES[axisFlag];
+      if (!axis) throw new Error(`Unknown binary walk axis flag: ${axisFlag}`);
+      out[r] = [regionIdx, x0, x1, n0, n1, floor0, floor1, axis];
+    }
+  }
+  return out;
+}
+
+export function decodeDistrictNavBinary(navBinary) {
+  const bytes =
+    navBinary instanceof ArrayBuffer
+      ? new Uint8Array(navBinary)
+      : ArrayBuffer.isView(navBinary)
+        ? new Uint8Array(navBinary.buffer, navBinary.byteOffset, navBinary.byteLength)
+        : null;
+  if (!bytes || bytes.byteLength < NAV_BINARY_HEADER_BYTES) {
+    throw new Error('Invalid binary navigation table buffer');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = view.getUint32(0, true);
+  if (magic !== NAV_BINARY_MAGIC) {
+    throw new Error(`Unexpected binary navigation header magic: 0x${magic.toString(16)}`);
+  }
+  const walkCount = view.getUint32(4, true);
+  const quadCount = view.getUint32(8, true);
+  const boxCount = view.getUint32(12, true);
+  const obbCount = view.getUint32(16, true);
+  const circleCount = view.getUint32(20, true);
+
+  const readInt = createVarintReader(bytes, NAV_BINARY_HEADER_BYTES);
+  return {
+    walks: readVarintWalks(readInt, walkCount),
+    quads: readVarintTable(readInt, quadCount, QUAD_SCALES),
+    boxes: readVarintTable(readInt, boxCount, BOX_SCALES),
+    obbs: readVarintTable(readInt, obbCount, OBB_SCALES),
+    circles: readVarintTable(readInt, circleCount, CIRCLE_SCALES),
+  };
+}
+
 const QUAD_SCALES = [1, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100];
 const BOX_SCALES = [100, 100, 100, 100, 100, 100];
 const OBB_SCALES = [100, 100, 100, 100, 10_000, 10_000, 100, 100];
 const CIRCLE_SCALES = [100, 100, 100, 100, 100];
 
-export function expandDistrictNav(district) {
+export function expandDistrictNav(district, navBinary = null) {
   if (!district || typeof district !== 'object') return district;
 
-  if (typeof district.quads === 'string') {
-    district.quads = unpackInt32Table(district.quads, 11, QUAD_SCALES);
-  }
-  if (typeof district.boxes === 'string') {
-    district.boxes = unpackInt32Table(district.boxes, 6, BOX_SCALES);
-  }
-  if (typeof district.obbs === 'string') {
-    district.obbs = unpackInt32Table(district.obbs, 8, OBB_SCALES);
-  }
-  if (typeof district.circles === 'string') {
-    district.circles = unpackInt32Table(district.circles, 5, CIRCLE_SCALES);
+  if (navBinary) {
+    const tables = decodeDistrictNavBinary(navBinary);
+    district.walks = tables.walks;
+    district.quads = tables.quads;
+    district.boxes = tables.boxes;
+    district.obbs = tables.obbs;
+    district.circles = tables.circles;
+  } else {
+    if (typeof district.quads === 'string') {
+      district.quads = unpackInt32Table(district.quads, 11, QUAD_SCALES);
+    }
+    if (typeof district.boxes === 'string') {
+      district.boxes = unpackInt32Table(district.boxes, 6, BOX_SCALES);
+    }
+    if (typeof district.obbs === 'string') {
+      district.obbs = unpackInt32Table(district.obbs, 8, OBB_SCALES);
+    }
+    if (typeof district.circles === 'string') {
+      district.circles = unpackInt32Table(district.circles, 5, CIRCLE_SCALES);
+    }
   }
 
   if (Array.isArray(district.benches) && Array.isArray(district.benchLabels)) {

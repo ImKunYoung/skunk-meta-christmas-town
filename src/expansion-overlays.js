@@ -100,13 +100,8 @@ function buildLanternPavilion(def, { geometries, materials }) {
   });
 
   const pillarCount = 4;
-  const pillars = makeStaticInstancedMesh(pillarGeo, stoneMat, pillarCount);
-  const beams = makeStaticInstancedMesh(beamGeo, trimMat, pillarCount);
-  const plinths = makeStaticInstancedMesh(plinthGeo, stoneMat, pillarCount);
-  const lanterns = makeStaticInstancedMesh(lanternGeo, lanternMat, lanternCount);
-
+  const instances = [];
   const helper = new THREE.Object3D();
-  const color = new THREE.Color();
   const span = radius * Math.SQRT2;
 
   for (let i = 0; i < pillarCount; i++) {
@@ -118,11 +113,19 @@ function buildLanternPavilion(def, { geometries, materials }) {
     helper.rotation.set(0, 0, 0);
     helper.scale.set(1, 1, 1);
     helper.updateMatrix();
-    pillars.setMatrixAt(i, helper.matrix);
+    instances.push({
+      geometry: pillarGeo,
+      material: stoneMat,
+      matrix: helper.matrix.clone(),
+    });
 
     helper.position.set(px, floor + 0.2, pz);
     helper.updateMatrix();
-    plinths.setMatrixAt(i, helper.matrix);
+    instances.push({
+      geometry: plinthGeo,
+      material: stoneMat,
+      matrix: helper.matrix.clone(),
+    });
 
     const nextAngle = ((i + 1) * Math.PI) / 2 + Math.PI / 4;
     const nx = x + Math.cos(nextAngle) * radius;
@@ -131,8 +134,12 @@ function buildLanternPavilion(def, { geometries, materials }) {
     helper.rotation.set(0, -Math.atan2(nz - pz, nx - px), 0);
     helper.scale.set(span, 1, 1);
     helper.updateMatrix();
-    beams.setMatrixAt(i, helper.matrix);
-    beams.setColorAt(i, color.setHex(i % 2 === 0 ? accent : secondary));
+    instances.push({
+      geometry: beamGeo,
+      material: trimMat,
+      matrix: helper.matrix.clone(),
+      color: i % 2 === 0 ? accent : secondary,
+    });
   }
 
   for (let i = 0; i < lanternCount; i++) {
@@ -142,20 +149,18 @@ function buildLanternPavilion(def, { geometries, materials }) {
     helper.rotation.set(0, 0, 0);
     helper.scale.set(1, 1.25, 1);
     helper.updateMatrix();
-    lanterns.setMatrixAt(i, helper.matrix);
-    lanterns.setColorAt(i, color.setHex(i % 2 === 0 ? accent : secondary));
-  }
-
-  for (const mesh of [pillars, beams, plinths, lanterns]) {
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
+    instances.push({
+      geometry: lanternGeo,
+      material: lanternMat,
+      matrix: helper.matrix.clone(),
+      color: i % 2 === 0 ? accent : secondary,
+    });
   }
 
   return {
     id: def.id ?? 'lantern-pavilion',
-    meshes: [pillars, beams, plinths, lanterns],
-    instanceCount: pillarCount * 3 + lanternCount,
+    instances,
+    instanceCount: instances.length,
   };
 }
 
@@ -164,6 +169,7 @@ function buildPlazaKiosk(def, { geometries, materials }) {
   const north = Number.isFinite(def.north) ? def.north : 0;
   const floor = Number.isFinite(def.floor) ? def.floor : 0;
   const z = -north;
+  const yaw = Number.isFinite(def.yaw) ? def.yaw : 0;
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
 
   const baseGeo = geometries.get('kiosk-base', () => new THREE.BoxGeometry(2.6, 1.1, 1.8));
@@ -176,33 +182,33 @@ function buildPlazaKiosk(def, { geometries, materials }) {
     roughness: 0.45,
   });
 
-  const base = makeStaticInstancedMesh(baseGeo, stoneMat, 1);
-  const roof = makeStaticInstancedMesh(roofGeo, trimMat, 1);
   const helper = new THREE.Object3D();
-  const color = new THREE.Color();
+  const instances = [];
 
   helper.position.set(x, floor + 0.55, z);
-  helper.rotation.set(0, Number.isFinite(def.yaw) ? def.yaw : 0, 0);
+  helper.rotation.set(0, yaw, 0);
   helper.scale.set(1, 1, 1);
   helper.updateMatrix();
-  base.setMatrixAt(0, helper.matrix);
+  instances.push({
+    geometry: baseGeo,
+    material: stoneMat,
+    matrix: helper.matrix.clone(),
+  });
 
   helper.position.set(x, floor + 2.6, z);
-  helper.rotation.set(0, (Number.isFinite(def.yaw) ? def.yaw : 0) + Math.PI / 4, 0);
+  helper.rotation.set(0, yaw + Math.PI / 4, 0);
   helper.updateMatrix();
-  roof.setMatrixAt(0, helper.matrix);
-  roof.setColorAt(0, color.setHex(accent));
-
-  for (const mesh of [base, roof]) {
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }
+  instances.push({
+    geometry: roofGeo,
+    material: trimMat,
+    matrix: helper.matrix.clone(),
+    color: accent,
+  });
 
   return {
     id: def.id ?? 'plaza-kiosk',
-    meshes: [base, roof],
-    instanceCount: 2,
+    instances,
+    instanceCount: instances.length,
   };
 }
 
@@ -244,11 +250,64 @@ export function buildExpansionOverlays(
 
   const builtIds = new Set();
   const entries = [];
+  const buckets = new Map();
+  const directMeshes = [];
   let drawCalls = 0;
   let totalInstances = 0;
 
+  const tempColor = new THREE.Color();
+
+  function getOrCreateBucket(geometry, material) {
+    const key = `${geometry.uuid}:${material.uuid}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        geometry,
+        material,
+        matrices: [],
+        colors: [],
+        hasColor: false,
+        mesh: null,
+      };
+      buckets.set(key, bucket);
+    }
+    return bucket;
+  }
+
+  function rebuildBucket(bucket) {
+    if (bucket.mesh) {
+      group.remove(bucket.mesh);
+      bucket.mesh.dispose();
+      bucket.mesh = null;
+    }
+    const count = bucket.matrices.length;
+    if (count === 0) return;
+    const mesh = makeStaticInstancedMesh(bucket.geometry, bucket.material, count);
+    for (let i = 0; i < count; i++) {
+      mesh.setMatrixAt(i, bucket.matrices[i]);
+      if (bucket.hasColor) {
+        const c = bucket.colors[i];
+        if (c instanceof THREE.Color) {
+          mesh.setColorAt(i, c);
+        } else if (typeof c === 'number' && Number.isFinite(c)) {
+          mesh.setColorAt(i, tempColor.setHex(c));
+        } else if (typeof c === 'string') {
+          mesh.setColorAt(i, tempColor.set(c));
+        } else {
+          mesh.setColorAt(i, tempColor.setHex(0xffffff));
+        }
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    bucket.mesh = mesh;
+    group.add(mesh);
+  }
+
   function mount(defs) {
     if (!Array.isArray(defs) || defs.length === 0) return entries.length;
+    const dirtyBuckets = new Set();
     for (const def of defs) {
       if (!def || typeof def !== 'object') continue;
       const id = def.id ?? `${def.kind ?? 'overlay'}-${entries.length}`;
@@ -256,15 +315,46 @@ export function buildExpansionOverlays(
       const builder = registry.get(def.kind);
       if (!builder) continue;
       const built = builder(def, { geometries, materials });
-      if (!built || !Array.isArray(built.meshes)) continue;
+      if (!built) continue;
+      const hasInstances = Array.isArray(built.instances);
+      const hasMeshes = Array.isArray(built.meshes);
+      if (!hasInstances && !hasMeshes) continue;
+
       builtIds.add(id);
-      for (const mesh of built.meshes) {
-        group.add(mesh);
-        drawCalls += 1;
+      let addedInstances = 0;
+
+      if (hasInstances) {
+        for (const inst of built.instances) {
+          if (!inst?.geometry || !inst?.material || !inst?.matrix) continue;
+          const bucket = getOrCreateBucket(inst.geometry, inst.material);
+          bucket.matrices.push(inst.matrix.clone());
+          if (inst.color !== undefined && inst.color !== null) {
+            bucket.hasColor = true;
+            bucket.colors.push(inst.color instanceof THREE.Color ? inst.color.clone() : inst.color);
+          } else {
+            bucket.colors.push(null);
+          }
+          dirtyBuckets.add(bucket);
+          addedInstances += 1;
+        }
       }
-      totalInstances += built.instanceCount ?? 0;
-      entries.push({ id, kind: def.kind, drawCalls: built.meshes.length });
+
+      if (hasMeshes) {
+        for (const mesh of built.meshes) {
+          group.add(mesh);
+          directMeshes.push(mesh);
+        }
+        addedInstances += built.instanceCount ?? 0;
+      }
+
+      totalInstances += addedInstances;
+      entries.push({ id, kind: def.kind });
     }
+
+    for (const bucket of dirtyBuckets) {
+      rebuildBucket(bucket);
+    }
+    drawCalls = buckets.size + directMeshes.length;
     return entries.length;
   }
 
@@ -286,6 +376,19 @@ export function buildExpansionOverlays(
     },
     dispose() {
       scene.remove(group);
+      for (const bucket of buckets.values()) {
+        if (bucket.mesh) {
+          bucket.mesh.dispose();
+          group.remove(bucket.mesh);
+          bucket.mesh = null;
+        }
+      }
+      buckets.clear();
+      for (const mesh of directMeshes) {
+        mesh.dispose?.();
+        group.remove(mesh);
+      }
+      directMeshes.length = 0;
       for (const child of [...group.children]) {
         child.dispose?.();
         group.remove(child);

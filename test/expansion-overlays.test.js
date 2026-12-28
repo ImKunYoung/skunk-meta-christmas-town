@@ -104,3 +104,154 @@ test('buildExpansionOverlays builds instanced meshes with shared MeshStandardMat
   assert.equal(built.getStats().overlays, 0);
   assert.equal(scene.children.includes(built.group), false);
 });
+
+test('buildExpansionOverlays pools lantern-pavilion and plaza-kiosk instances with constant draw calls (<= 6) across 1, 5, and 20 overlays', () => {
+  for (const pairs of [1, 5, 20]) {
+    const scene = new THREE.Scene();
+    const defs = [];
+    for (let i = 0; i < pairs; i++) {
+      defs.push({
+        id: `pav-${i}`,
+        kind: 'lantern-pavilion',
+        x: i * 12,
+        north: 60 + i * 4,
+        floor: 0.9,
+        lanternCount: 8,
+        accent: i % 2 === 0 ? '#ffc845' : '#ff5e8a',
+        secondary: '#45fff4',
+      });
+      defs.push({
+        id: `kiosk-${i}`,
+        kind: 'plaza-kiosk',
+        x: i * 12 + 5,
+        north: 65 + i * 4,
+        floor: 0.9,
+        yaw: i * 0.25,
+        accent: i % 2 === 0 ? '#45fff4' : '#a8ff60',
+      });
+    }
+
+    const built = buildExpansionOverlays(scene, defs);
+    const stats = built.getStats();
+    assert.equal(stats.overlays, pairs * 2);
+    assert.equal(
+      stats.drawCalls,
+      6,
+      `expected exactly 6 pooled draw calls for ${pairs} pavilions + ${pairs} kiosks, got ${stats.drawCalls}`,
+    );
+    assert.equal(stats.totalInstances, pairs * (4 * 3 + 8 + 2));
+    assert.equal(built.group.children.length, 6);
+
+    built.dispose();
+    assert.equal(built.getStats().drawCalls, 0);
+    assert.equal(built.getStats().totalInstances, 0);
+    assert.equal(built.group.children.length, 0);
+  }
+});
+
+test('buildExpansionOverlays supports incremental mount rebuilding, per-instance color attributes, and pooled custom builders', () => {
+  const scene = new THREE.Scene();
+  const registry = createExpansionOverlayRegistry();
+  const built = buildExpansionOverlays(
+    scene,
+    [
+      {
+        id: 'kiosk-a',
+        kind: 'plaza-kiosk',
+        x: 0,
+        north: 10,
+        floor: 0,
+        accent: '#ff0000',
+      },
+    ],
+    registry,
+  );
+
+  assert.equal(built.getStats().drawCalls, 2);
+  const initialMeshes = [...built.group.children];
+
+  // Incremental mount of a second kiosk rebuilds the 2 kiosk buckets in-place without increasing draw calls
+  built.mount([
+    {
+      id: 'kiosk-b',
+      kind: 'plaza-kiosk',
+      x: 10,
+      north: 20,
+      floor: 0,
+      accent: '#00ff00',
+    },
+  ]);
+
+  assert.equal(built.getStats().overlays, 2);
+  assert.equal(built.getStats().drawCalls, 2);
+  assert.equal(built.getStats().totalInstances, 4);
+  assert.equal(built.group.children.length, 2);
+  for (const oldMesh of initialMeshes) {
+    assert.equal(
+      built.group.children.includes(oldMesh),
+      false,
+      'old bucket InstancedMesh must be removed on rebuild',
+    );
+  }
+
+  // Verify per-instance color attribute on the kiosk roof bucket (hasColor = true)
+  const coloredMesh = built.group.children.find((m) => m.instanceColor !== null);
+  assert.ok(coloredMesh, 'expected colored InstancedMesh for kiosk roofs');
+  assert.equal(coloredMesh.count, 2);
+  const colorA = new THREE.Color();
+  const colorB = new THREE.Color();
+  coloredMesh.getColorAt(0, colorA);
+  coloredMesh.getColorAt(1, colorB);
+  assert.equal(colorA.getHex(), 0xff0000);
+  assert.equal(colorB.getHex(), 0x00ff00);
+
+  // Mounting a lantern-pavilion adds 4 pavilion buckets without disturbing the 2 kiosk meshes
+  const kioskMeshesBeforePavilion = [...built.group.children];
+  built.mount([
+    {
+      id: 'pav-a',
+      kind: 'lantern-pavilion',
+      x: -10,
+      north: 30,
+      floor: 0.9,
+      lanternCount: 6,
+      accent: '#ffc845',
+      secondary: '#45fff4',
+    },
+  ]);
+  assert.equal(built.getStats().drawCalls, 6);
+  for (const km of kioskMeshesBeforePavilion) {
+    assert.equal(
+      built.group.children.includes(km),
+      true,
+      'unaffected kiosk buckets should not be unnecessarily rebuilt when mounting a pavilion',
+    );
+  }
+
+  // Custom pooled builder shares a single bucket across multiple mounted overlays
+  registry.register('pooled-banner', (def, { geometries, materials }) => {
+    const geo = geometries.get('banner-geo', () => new THREE.BoxGeometry(0.4, 2.0, 0.1));
+    const mat = materials.get('trim', { color: 0xffffff, roughness: 0.45 });
+    const dummy = new THREE.Object3D();
+    dummy.position.set(def.x ?? 0, 1, -(def.north ?? 0));
+    dummy.updateMatrix();
+    return {
+      id: def.id,
+      instances: [{ geometry: geo, material: mat, matrix: dummy.matrix.clone(), color: def.color }],
+    };
+  });
+
+  built.mount([
+    { id: 'banner-1', kind: 'pooled-banner', x: 1, north: 2, color: '#112233' },
+    { id: 'banner-2', kind: 'pooled-banner', x: 3, north: 4, color: '#445566' },
+  ]);
+  assert.equal(built.getStats().drawCalls, 7);
+  assert.equal(built.getStats().overlays, 5);
+
+  built.dispose();
+  assert.equal(built.getStats().overlays, 0);
+  assert.equal(built.getStats().drawCalls, 0);
+  assert.equal(built.getStats().sharedGeometries, 0);
+  assert.equal(built.getStats().sharedMaterials, 0);
+  assert.equal(built.group.children.length, 0);
+});
