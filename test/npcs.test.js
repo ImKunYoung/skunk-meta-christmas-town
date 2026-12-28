@@ -1386,3 +1386,267 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
     }
   });
 });
+
+test('stationary NPCs derive initial spot baseYaw while unindexed and resolve open/venue baseYaw after indexing', () => {
+  withMockDom(({ namesContainer }) => {
+    assert.notEqual(floorAt(0, 74, 0.9), undefined);
+
+    let indexed = false;
+    let navCalls = 0;
+    const sys = createNpcSystem(new THREE.Scene(), namesContainer, {
+      isIndexed: () => indexed,
+      canStand: (...args) => {
+        navCalls += 1;
+        return canStand(...args);
+      },
+      floorAt: (...args) => {
+        navCalls += 1;
+        return floorAt(...args);
+      },
+      moveFloor: (...args) => {
+        navCalls += 1;
+        return moveFloor(...args);
+      },
+      findStandableOffset: (...args) => {
+        navCalls += 1;
+        return findStandableOffset(...args);
+      },
+    });
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(0, 10, 0);
+    camera.lookAt(0, 0, -50);
+    camera.updateMatrixWorld();
+
+    const stationary = sys.getAgents().filter((a) => !a.isMoving);
+    assert.equal(stationary.length, 24, 'expected 24 stationary NPCs');
+
+    // Before indexing: zero nav queries, and venue NPCs already orient toward their nearest same-floor spot
+    const mariachi1 = stationary.find((a) => a.def.id === 'npc-mariachi-1');
+    const cafeSummit = stationary.find((a) => a.def.id === 'npc-cafe-summit');
+    assert.ok(mariachi1 && cafeSummit);
+    assert.ok(
+      Math.abs(mariachi1.baseYaw) > 0.5,
+      `expected npc-mariachi-1 initial baseYaw toward plaza-ofrenda, got ${mariachi1.baseYaw}`,
+    );
+    assert.equal(mariachi1.yaw, mariachi1.baseYaw, 'stationary yaw should initialize to baseYaw');
+    assert.ok(
+      Math.abs(angleDiff(cafeSummit.baseYaw, Math.PI)) < 0.2,
+      `expected npc-cafe-summit to face south toward summit cafe, got ${cafeSummit.baseYaw}`,
+    );
+
+    sys.update(0.1, 0.05, camera, 1440, 900);
+    assert.equal(navCalls, 0, 'expected zero nav queries while isIndexed() is false');
+
+    // Verify spots closer than 0.35m are skipped during initial spot-based facing
+    const tooCloseSys = createNpcSystem(new THREE.Scene(), namesContainer, {
+      isIndexed: () => false,
+      spots: [
+        { id: 'too-close', x: mariachi1.x + 0.1, north: mariachi1.north, floor: mariachi1.floor },
+        { id: 'valid-east', x: mariachi1.x + 4.0, north: mariachi1.north, floor: mariachi1.floor },
+      ],
+    });
+    const tooCloseMariachi = tooCloseSys.getAgents().find((a) => a.def.id === 'npc-mariachi-1');
+    assert.ok(
+      Math.abs(angleDiff(tooCloseMariachi.baseYaw, -Math.PI / 2)) < 0.05,
+      `expected spot < 0.35m to be skipped in favor of valid-east (-PI/2), got ${tooCloseMariachi.baseYaw}`,
+    );
+
+    // Flip navigation to indexed and trigger initNavigationPaths()
+    indexed = true;
+    sys.update(0.2, 0.05, camera, 1440, 900);
+    assert.ok(navCalls > 0, 'expected nav clearance queries once indexed');
+
+    // Every stationary NPC must face an unobstructed direction (>= 1.5m clearance)
+    for (const a of stationary) {
+      const ux = -Math.sin(a.baseYaw);
+      const un = Math.cos(a.baseYaw);
+      const tx = a.x + ux * 1.5;
+      const tn = a.north + un * 1.5;
+      const mf = moveFloor(a.x, a.north, tx, tn, a.floor);
+      assert.ok(
+        mf !== undefined && Math.abs(mf - a.floor) <= 1.2 && canStand(tx, tn, mf),
+        `stationary NPC ${a.def.id} baseYaw=${a.baseYaw.toFixed(2)} is blocked within 1.5m`,
+      );
+    }
+
+    // Specifically verify npc-panteon-violin rotated away from the blocked north wall (yaw=0)
+    const panteonViolin = stationary.find((a) => a.def.id === 'npc-panteon-violin');
+    assert.ok(panteonViolin, 'expected npc-panteon-violin');
+    assert.ok(
+      Math.abs(angleDiff(panteonViolin.baseYaw, 0)) > 0.5,
+      `expected npc-panteon-violin to rotate away from blocked north wall, got ${panteonViolin.baseYaw}`,
+    );
+
+    // Idle sway stays centered around baseYaw rather than pulling back toward 0
+    for (let f = 1; f <= 60; f++) {
+      sys.update(0.2 + f * 0.05, 0.05, camera, 1440, 900);
+    }
+    assert.ok(
+      Math.abs(angleDiff(panteonViolin.yaw, panteonViolin.baseYaw)) <= 0.3,
+      `expected npc-panteon-violin idle sway around baseYaw=${panteonViolin.baseYaw.toFixed(2)}, got yaw=${panteonViolin.yaw.toFixed(2)}`,
+    );
+
+    // Talking turns toward player, then smoothly blends back toward baseYaw after talkTimer expires
+    const talkX = panteonViolin.x + 2.0;
+    const talkNorth = panteonViolin.north + 2.0;
+    sys.talk(panteonViolin, talkX, talkNorth);
+    let t = 4.0;
+    while (panteonViolin.talkTimer > 0) {
+      t += 0.1;
+      sys.update(t, 0.1, camera, 1440, 900);
+    }
+    for (let f = 0; f < 40; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900);
+    }
+    assert.ok(
+      Math.abs(angleDiff(panteonViolin.yaw, panteonViolin.baseYaw)) <= 0.3,
+      `expected npc-panteon-violin to blend back to baseYaw after talkTimer, got ${panteonViolin.yaw.toFixed(2)} vs ${panteonViolin.baseYaw.toFixed(2)}`,
+    );
+  });
+});
+
+test('passive head tracking glances toward nearby same-floor player, respects bounds/priority, and freezes at dt === 0', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    let instancedMeshes = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) instancedMeshes += 1;
+    });
+    assert.ok(
+      instancedMeshes > 0 && instancedMeshes <= 27,
+      `expected <= 27 InstancedMeshes, got ${instancedMeshes}`,
+    );
+
+    const npc = sys.getAgents().find((a) => !a.isMoving && !a.isMusical);
+    assert.ok(npc, 'expected a stationary non-musical NPC');
+    npc.baseYaw = 0;
+    npc.yaw = 0;
+    npc.headYaw = 0;
+    npc.headPitch = 0;
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(npc.x, npc.floor + 1.6, -npc.north + 5);
+    camera.lookAt(npc.x, npc.floor + 1.2, -npc.north);
+    camera.updateMatrixWorld();
+
+    // Place player 3m ahead and slightly to the NPC's right (east -> negative relYaw ~ -0.46 rad)
+    const nearbyPlayer = { x: npc.x + 1.5, north: npc.north + 3.0, floor: npc.floor };
+    const expectedRelYaw = angleDiff(
+      -Math.atan2(nearbyPlayer.x - npc.x, nearbyPlayer.north - npc.north),
+      npc.yaw,
+    );
+    let t = 0;
+    for (let f = 0; f < 30; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, nearbyPlayer);
+    }
+    assert.ok(
+      Math.sign(npc.headYaw) === Math.sign(expectedRelYaw) && Math.abs(npc.headYaw) > 0.2,
+      `expected headYaw to track nearby player (${expectedRelYaw.toFixed(2)}), got ${npc.headYaw.toFixed(2)}`,
+    );
+    assert.ok(
+      Math.abs(npc.headYaw) <= 0.65 + 1e-6,
+      `expected headYaw within +/-0.65 rad clamp, got ${npc.headYaw}`,
+    );
+    assert.ok(
+      npc.headPitch > 0.01 && npc.headPitch <= 0.28 + 1e-6,
+      `expected subtle positive headPitch toward player eyes, got ${npc.headPitch}`,
+    );
+
+    // Player at steep side angle (inside FOV ~1.2 rad) must clamp headYaw to +/-0.65 rad
+    const steepPlayer = { x: npc.x - 2.8, north: npc.north + 1.0, floor: npc.floor };
+    for (let f = 0; f < 40; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, steepPlayer);
+    }
+    assert.ok(
+      npc.headYaw > 0.5 && npc.headYaw <= 0.65 + 1e-6,
+      `expected clamped positive headYaw near +0.65, got ${npc.headYaw}`,
+    );
+
+    // dt === 0 must freeze passive head tracking even when player moves to opposite side
+    const frozenHeadYaw = npc.headYaw;
+    const frozenHeadPitch = npc.headPitch;
+    const frozenYaw = npc.yaw;
+    const oppositePlayer = { x: npc.x + 2.5, north: npc.north + 1.5, floor: npc.floor };
+    for (let f = 0; f < 10; f++) {
+      sys.update(t, 0, camera, 1440, 900, oppositePlayer);
+    }
+    assert.equal(npc.headYaw, frozenHeadYaw, 'dt === 0 must freeze passive headYaw');
+    assert.equal(npc.headPitch, frozenHeadPitch, 'dt === 0 must freeze passive headPitch');
+    assert.equal(npc.yaw, frozenYaw, 'dt === 0 must freeze yaw');
+
+    // Player on a different floor (> 1.6m away) is ignored and head lerps back toward idle
+    const otherFloorPlayer = { x: npc.x - 2.8, north: npc.north + 1.0, floor: npc.floor + 3.0 };
+    for (let f = 0; f < 40; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, otherFloorPlayer);
+    }
+    assert.ok(
+      Math.abs(npc.headYaw) < 0.12,
+      `expected headYaw to return to idle when player is on another floor, got ${npc.headYaw}`,
+    );
+
+    // Track again, then move player out of range (> 6.5m) -> returns to idle
+    for (let f = 0; f < 30; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, steepPlayer);
+    }
+    assert.ok(npc.headYaw > 0.45);
+    const farPlayer = { x: npc.x - 8.0, north: npc.north + 4.0, floor: npc.floor };
+    for (let f = 0; f < 40; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, farPlayer);
+    }
+    assert.ok(
+      Math.abs(npc.headYaw) < 0.12,
+      `expected headYaw to return to idle when player moves out of range, got ${npc.headYaw}`,
+    );
+
+    // Track again, then move player behind NPC -> returns to idle
+    for (let f = 0; f < 30; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, steepPlayer);
+    }
+    assert.ok(npc.headYaw > 0.45);
+    const behindPlayer = { x: npc.x, north: npc.north - 3.0, floor: npc.floor };
+    for (let f = 0; f < 40; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, behindPlayer);
+    }
+    assert.ok(
+      Math.abs(npc.headYaw) < 0.12,
+      `expected headYaw to return to idle when player moves behind NPC, got ${npc.headYaw}`,
+    );
+
+    // talkTimer takes priority over passive head tracking toward another player position
+    sys.talk(npc, npc.x, npc.north + 3.0);
+    const sidePlayer = { x: npc.x + 2.8, north: npc.north + 1.0, floor: npc.floor };
+    for (let f = 0; f < 15; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, sidePlayer);
+    }
+    assert.ok(
+      Math.abs(npc.headYaw) < 0.2,
+      `expected talkTimer to override passive glance toward sidePlayer, got headYaw=${npc.headYaw}`,
+    );
+    npc.talkTimer = 0;
+
+    // greetTimer takes priority over passive head tracking
+    npc.greetTimer = 1.5;
+    npc.greetYaw = 0;
+    npc.yaw = 0;
+    for (let f = 0; f < 15; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, sidePlayer);
+    }
+    assert.ok(
+      Math.abs(npc.headYaw) < 0.1,
+      `expected greetTimer to override passive glance toward sidePlayer, got headYaw=${npc.headYaw}`,
+    );
+  });
+});

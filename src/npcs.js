@@ -5,6 +5,7 @@ import {
   floorAt as defaultFloorAt,
   isIndexed as defaultIsIndexed,
   moveFloor as defaultMoveFloor,
+  spots as defaultSpots,
   npcs as npcDefs,
 } from '../shared/navigation.js';
 import {
@@ -35,7 +36,7 @@ const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
 const brimGeo = new THREE.CylinderGeometry(0.46, 0.48, 0.055, 12);
 const crownGeo = new THREE.TorusGeometry(0.2, 0.055, 6, 12);
 
-const { abs, atan2, cos, hypot, max, min, sin } = Math;
+const { PI, abs, atan2, cos, hypot, max, min, sin, sqrt } = Math;
 
 const stdMat = (opts) => new THREE.MeshStandardMaterial(opts);
 const emMat = (color, emissive, emissiveIntensity, roughness, metalness = 0) =>
@@ -199,7 +200,7 @@ function buildNpcDescriptors(def, getBucketIndex) {
     addPiece(SLOT_HEAD, brimGeo, goldMat, 0, 0.34, 0, 1.05, 1, 1.05);
     addPiece(SLOT_HEAD, torsoGeo, coatMat, 0, 0.46, 0, 0.85, 0.42, 0.85);
   } else if (hat === 'crown') {
-    addPiece(SLOT_HEAD, crownGeo, petalMat, 0, 0.35, 0, 1, 1, 1, null, Math.PI / 2, 0, 0);
+    addPiece(SLOT_HEAD, crownGeo, petalMat, 0, 0.35, 0, 1, 1, 1, null, PI / 2, 0, 0);
   } else if (hat === 'tophat') {
     addPiece(SLOT_HEAD, brimGeo, pantsMat, 0, 0.34, 0, 0.65, 1, 0.65);
     addPiece(SLOT_HEAD, torsoGeo, pantsMat, 0, 0.52, 0, 0.72, 0.65, 0.72);
@@ -235,7 +236,7 @@ function buildNpcDescriptors(def, getBucketIndex) {
     // Violin bow in right hand!
     addPiece(SLOT_ARM_R, boxGeo, paperMat, -0.14, -0.46, -0.14, 0.48, 0.018, 0.018);
   } else if (prop === 'trumpet') {
-    const trMat = makePieceMatrix(0.0, 1.4, -0.34, 1, 1, 1, Math.PI / 2 - 0.18, 0, 0);
+    const trMat = makePieceMatrix(0.0, 1.4, -0.34, 1, 1, 1, PI / 2 - 0.18, 0, 0);
     addPiece(SLOT_BODY, torsoGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14, trMat);
     addPiece(SLOT_BODY, coneGeo, brassMat, 0, -0.26, 0, 1, 1, 1, trMat);
   } else if (prop === 'accordion') {
@@ -268,6 +269,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     floorAt = defaultFloorAt,
     moveFloor = defaultMoveFloor,
     findStandableOffset = defaultFindStandableOffset,
+    spots: providedSpots = null,
     pathfinder: providedPathfinder = null,
     pathfinderOptions = DEFAULT_PATHFINDER_OPTIONS,
     planBudgetPerFrame = DEFAULT_PLAN_BUDGET_PER_FRAME,
@@ -278,11 +280,28 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const batcher = createInstancedBatcher(scene, { colorMaterial: coatMat });
   const getBucketIndex = (geo, mat) => batcher.registerBucket(geo, mat);
 
+  function findNearestSpotYaw(x, north, floor) {
+    let bestYaw = null;
+    let bestDistSq = 400;
+    for (const s of providedSpots ?? defaultSpots) {
+      if (abs((s.floor ?? 0) - floor) > 1.6) continue;
+      const dx = s.x - x;
+      const dn = s.north - north;
+      const dSq = dx * dx + dn * dn;
+      if (dSq >= 0.1225 && dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        bestYaw = -atan2(dx, dn);
+      }
+    }
+    return bestYaw;
+  }
+
   for (let i = 0; i < npcDefs.length; i++) {
     const def = npcDefs[i];
     const { pieces, hasAccordion } = buildNpcDescriptors(def, getBucketIndex);
     const start = def.path[0] ?? [0, 0, def.floor];
     const isMoving = canMoveDef(def);
+    const initialBaseYaw = isMoving ? 0 : (findNearestSpotYaw(start[0], start[1], start[2]) ?? 0);
 
     const label = document.createElement('span');
     label.className = 'npc-tag';
@@ -321,7 +340,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       x: start[0],
       north: start[1],
       floor: start[2],
-      yaw: 0,
+      baseYaw: initialBaseYaw,
+      yaw: initialBaseYaw,
       snappedPath: null,
       segPolylines: null,
       blendT: 1,
@@ -463,6 +483,20 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const polySample = { x: 0, north: 0, floor: 0, dirX: 0, dirNorth: 0 };
   const slotMats = Array.from({ length: SLOT_HEAD + 1 }, () => new THREE.Matrix4());
 
+  function dirClearance(x, north, floor, yaw) {
+    const ux = -sin(yaw);
+    const un = cos(yaw);
+    let clear = 0;
+    for (let d = 1.5; d <= 5; d += 1.75) {
+      const tx = x + ux * d;
+      const tn = north + un * d;
+      const mf = moveFloor(x, north, tx, tn, floor);
+      if (mf === undefined || abs(mf - floor) > 1.2 || !canStand(tx, tn, mf)) break;
+      clear = d;
+    }
+    return clear;
+  }
+
   function initNavigationPaths() {
     navInitialized = true;
     if (!pathfinder) {
@@ -504,7 +538,27 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         a.floor = sp0[2];
         if (!a.isMoving && a.isMusical) stationaryMusicalDirty = true;
       }
-      if (!a.isMoving) continue;
+      if (!a.isMoving) {
+        const { x, north, floor } = a;
+        const spotYaw = findNearestSpotYaw(x, north, floor);
+        let bestYaw = spotYaw ?? 0;
+        if (spotYaw === null || dirClearance(x, north, floor, spotYaw) < 1.5) {
+          let bestScore = -Infinity;
+          for (let k = 0; k < 16; k++) {
+            const yaw = (k * PI) / 8;
+            const clr = dirClearance(x, north, floor, yaw);
+            if (clr < 1.5) continue;
+            const score = clr + (spotYaw !== null ? cos(shortestAngleDiff(yaw, spotYaw)) * 0.5 : 0);
+            if (score > bestScore) {
+              bestScore = score;
+              bestYaw = yaw;
+            }
+          }
+        }
+        a.baseYaw = shortestAngleDiff(bestYaw, 0);
+        if (a.talkTimer <= 0 && a.greetTimer <= 0) a.yaw = a.baseYaw;
+        continue;
+      }
 
       a.segPolylines = new Array(snapped.length).fill(null);
 
@@ -597,10 +651,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     }
   }
 
-  function update(time, dt, camera, frameW, frameH) {
+  function update(time, dt, camera, frameW, frameH, player = null) {
     batcher.beginFrame(camera);
     beginNameplateFrame();
     let movingMusicalMoved = false;
+    const hasPlayer = Number.isFinite(player?.x + player?.north + player?.floor);
 
     if (!navInitialized && isIndexed()) {
       initNavigationPaths();
@@ -777,18 +832,40 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             targetHeadPitch = sin(time * 6.0 + a.stride) * 0.12 + 0.04;
           } else {
             if (!canMove) {
-              // Stationary lively musician / barista / host sways warmly to the music!
+              // Stationary lively musician / barista / host sways warmly around derived baseYaw!
               const swayPhase = a.isMusical ? a.rhythmPhase : a.stride;
-              a.yaw += shortestAngleDiff(sin(time * 0.9 + swayPhase) * 0.24, a.yaw) * idleYawLerp;
+              a.yaw +=
+                shortestAngleDiff(a.baseYaw + sin(time * 0.9 + swayPhase) * 0.24, a.yaw) *
+                idleYawLerp;
             }
-            if (dwellT > 0) {
-              targetHeadYaw = sin(dwellT * 2.2 + a.stride) * 0.38;
-              targetHeadPitch = sin(dwellT * 1.4 + a.stride) * 0.06;
-            } else if (a.isMusical) {
-              targetHeadYaw = sin(a.rhythmPhase * 0.5) * 0.08;
-              targetHeadPitch = sin(a.rhythmPhase) * 0.12;
-            } else {
-              targetHeadYaw = sin(time * 0.8 + a.stride) * 0.06;
+            let trackedPlayer = false;
+            if (hasPlayer && abs(player.floor - a.floor) <= 1.6) {
+              const pdx = player.x - a.x;
+              const pdn = player.north - a.north;
+              const pdSq = pdx * pdx + pdn * pdn;
+              if (pdSq >= 0.04 && pdSq <= 42.25) {
+                const relYaw = shortestAngleDiff(-atan2(pdx, pdn), a.yaw);
+                if (abs(relYaw) <= 1.57) {
+                  targetHeadYaw = clamp(relYaw, -0.65, 0.65);
+                  targetHeadPitch = clamp(
+                    atan2(player.floor - a.floor + 0.26, sqrt(pdSq)),
+                    -0.25,
+                    0.28,
+                  );
+                  trackedPlayer = true;
+                }
+              }
+            }
+            if (!trackedPlayer) {
+              if (dwellT > 0) {
+                targetHeadYaw = sin(dwellT * 2.2 + a.stride) * 0.38;
+                targetHeadPitch = sin(dwellT * 1.4 + a.stride) * 0.06;
+              } else if (a.isMusical) {
+                targetHeadYaw = sin(a.rhythmPhase * 0.5) * 0.08;
+                targetHeadPitch = sin(a.rhythmPhase) * 0.12;
+              } else {
+                targetHeadYaw = sin(time * 0.8 + a.stride) * 0.06;
+              }
             }
           }
 
