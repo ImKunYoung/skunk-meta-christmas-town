@@ -2550,7 +2550,7 @@ export function createWorld(canvas, names, initialGraphics) {
         camera.updateProjectionMatrix();
       }
       this.stepTransit(simTime, simDt, ambientTime);
-      alebrijes?.update(ambientTime);
+      alebrijes?.update(ambientTime, dt);
 
       let showLocal = false;
       if (player) {

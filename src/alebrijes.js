@@ -1,11 +1,7 @@
 import * as THREE from 'three';
 import { alebrijes as alebrijeDefs, clipCameraSegment } from '../shared/navigation.js';
 import { scaleParticleCount } from './graphics.js';
-import {
-  buildParticleVertexShader,
-  createParticleShaderMaterial,
-  updateRingRange,
-} from './particles.js';
+import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 
 export const ARCHETYPE_PROFILES = Object.freeze({
   eagle: Object.freeze({
@@ -304,8 +300,22 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     }
   }
 
-  function update(time) {
-    if (time === lastTime) return;
+  function update(time, realDt = 0) {
+    const dtReal = Number.isFinite(realDt) && realDt > 0 ? realDt : 0;
+    if (time === lastTime) {
+      if (dtReal <= 0) return;
+      let expiredAny = false;
+      for (let i = 0; i < count; i++) {
+        const sw = flock[i].swoop;
+        if (!sw) continue;
+        sw.elapsedReal += dtReal;
+        if (sw.elapsedReal >= sw.duration) {
+          flock[i].swoop = null;
+          expiredAny = true;
+        }
+      }
+      if (!expiredAny) return;
+    }
     lastTime = time;
     const eps = 0.05;
 
@@ -313,7 +323,13 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       const f = flock[i];
       let swoopBoost = 0;
       if (f.swoop) {
-        const u = (time - f.swoop.startTime) / f.swoop.duration;
+        const elapsed = time - f.swoop.startTime;
+        const u = elapsed / f.swoop.duration;
+        if (dtReal > 0) {
+          f.swoop.elapsedReal = Math.max(f.swoop.elapsedReal + dtReal, Math.max(0, elapsed));
+        } else if (elapsed > 0) {
+          f.swoop.elapsedReal = Math.max(f.swoop.elapsedReal, elapsed);
+        }
         if (u >= 1) {
           f.swoop = null;
         } else if (u >= 0) {
@@ -382,6 +398,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     bodies.instanceMatrix.needsUpdate = true;
     wings.instanceMatrix.needsUpdate = true;
     tails.instanceMatrix.needsUpdate = true;
+    stardust.syncSwoops(flock);
     stardust.update(time);
   }
 
@@ -403,6 +420,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       f.swoop = {
         startTime,
         duration,
+        elapsedReal: 0,
         tx: x + (k === 0 ? -3.5 : 3.5),
         ty: ty + k * 2.2,
         tz: tz + (k === 0 ? -2.5 : 2.5),
@@ -414,6 +432,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       ensureSwoopSpeedLimit(f);
       triggered.push(f.s.id ?? idx);
     }
+    stardust.syncSwoops(flock);
     return triggered;
   }
 
@@ -421,7 +440,9 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     const tz = -north;
     for (let i = 0; i < flock.length; i++) {
       const f = flock[i];
-      if (f.swoop || Math.hypot(f.x - x, f.z - tz) <= maxDist) return true;
+      if (Math.hypot(f.x - x, f.z - tz) <= maxDist) return true;
+      const sw = f.swoop;
+      if (sw && Math.hypot(sw.tx - x, sw.tz - tz) <= maxDist) return true;
     }
     return false;
   }
@@ -553,37 +574,53 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
     Array.isArray(defs) && defs.length > 0
       ? defs
       : [{ cx: 0, cy: 26, cz: -78, rx: 32, rz: 24, speed: 0.24, colA: 0x35fff4, colB: 0xff42cc }];
-  const burstCount = 32;
-  const perBird = 24;
-  const total = burstCount + list.length * perBird;
+  const burstTiers = 8;
+  const burstsPerTier = 4;
+  const trailsPerBirdPerTier = 3;
+  const burstCount = burstTiers * burstsPerTier;
+  const perBird = burstTiers * trailsPerBirdPerTier;
+  const tierSize = burstsPerTier + list.length * trailsPerBirdPerTier;
+  const total = burstTiers * tierSize;
   const positions = new Float32Array(total * 3);
   const colors = new Float32Array(total * 3);
   const orbits = new Float32Array(total * 4);
   const trails = new Float32Array(total * 4);
+  const burstIndices = new Uint16Array(burstCount);
 
-  for (let i = 0; i < burstCount; i++) {
-    trails[i * 4 + 3] = 1;
-    writeHdrHex(colors, i * 3, 0xffd04d, 1.85);
+  for (let tier = 0; tier < burstTiers; tier++) {
+    const base = tier * tierSize;
+    for (let j = 0; j < burstsPerTier; j++) {
+      const idx = base + j;
+      burstIndices[tier * burstsPerTier + j] = idx;
+      trails[idx * 4 + 3] = 1;
+      writeHdrHex(colors, idx * 3, 0xffd04d, 1.85);
+    }
   }
 
   function populateTrailAttributes(nextList) {
-    for (let b = 0; b < nextList.length; b++) {
-      const s = nextList[b];
-      const phase = b * 1.13;
-      for (let k = 0; k < perBird; k++) {
-        const idx = burstCount + k * nextList.length + b;
-        const i3 = idx * 3;
-        const i4 = idx * 4;
-        positions[i3] = s.cx;
-        positions[i3 + 1] = s.cy;
-        positions[i3 + 2] = s.cz;
-        orbits[i4] = s.rx;
-        orbits[i4 + 1] = s.rz;
-        orbits[i4 + 2] = s.speed;
-        orbits[i4 + 3] = phase;
-        trails[i4] = 0.08 + (k / perBird) * 2.1;
-        trails[i4 + 1] = ((b * 29 + k * 7) % 97) / 97;
-        writeHdrHex(colors, i3, k % 2 === 0 ? s.colA : s.colB, 1.75);
+    for (let tier = 0; tier < burstTiers; tier++) {
+      const trailBase = tier * tierSize + burstsPerTier;
+      for (let m = 0; m < trailsPerBirdPerTier; m++) {
+        const k = m * burstTiers + tier;
+        for (let b = 0; b < nextList.length; b++) {
+          const s = nextList[b];
+          const phase = b * 1.13;
+          const idx = trailBase + m * nextList.length + b;
+          const i3 = idx * 3;
+          const i4 = idx * 4;
+          positions[i3] = s.cx;
+          positions[i3 + 1] = s.cy;
+          positions[i3 + 2] = s.cz;
+          orbits[i4] = s.rx;
+          orbits[i4 + 1] = s.rz;
+          orbits[i4 + 2] = s.speed;
+          orbits[i4 + 3] = phase;
+          trails[i4] = 0.08 + (k / perBird) * 2.1;
+          trails[i4 + 1] = ((b * 29 + k * 7) % 97) / 97;
+          trails[i4 + 2] = b;
+          trails[i4 + 3] = 0;
+          writeHdrHex(colors, i3, k % 2 === 0 ? s.colA : s.colB, 1.75);
+        }
       }
     }
   }
@@ -604,7 +641,8 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
     size: 0.42,
     opacity: 0.92,
     vertexShader: buildParticleVertexShader({
-      attributes: 'attribute vec4 aOrbit;\nattribute vec4 aTrail;',
+      attributes:
+        'uniform vec4 uSwoop0Target;\nuniform vec4 uSwoop0Meta;\nuniform vec4 uSwoop1Target;\nuniform vec4 uSwoop1Meta;\nattribute vec4 aOrbit;\nattribute vec4 aTrail;',
       colorExpression: 'color * fade',
       body:
         'vec3 p;float fade;' +
@@ -612,42 +650,125 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
         'if(age<0.0||age>=dur){vColor=vec3(0.0);gl_Position=vec4(2.0,2.0,2.0,1.0);gl_PointSize=0.0;return;}' +
         'float l=age/dur;fade=max(0.0,1.0-l*l);' +
         'p=position+aOrbit.xyz*((1.0-exp(-0.9*age))/0.9)+vec3(0.0,-0.55*age*age,0.0);' +
-        '}else{float lag=aTrail.x,sd=aTrail.y,a=(uTime-lag)*aOrbit.z+aOrbit.w,sp=0.35+lag*0.45;' +
-        'p=vec3(position.x+cos(a)*aOrbit.x+sin(sd*17.3+uTime*1.4)*sp,' +
-        'position.y+sin(a*2.0+aOrbit.w)*3.8+cos(sd*13.7+uTime*1.1)*0.35-lag*0.55,' +
-        'position.z+sin(a)*aOrbit.y+cos(sd*19.1+uTime*1.3)*sp);' +
+        '}else{float lag=aTrail.x,sd=aTrail.y,tLag=uTime-lag,a=tLag*aOrbit.z+aOrbit.w,sp=0.35+lag*0.45;' +
+        'vec3 basePos=vec3(position.x+cos(a)*aOrbit.x,position.y+sin(a*2.0+aOrbit.w)*3.8,position.z+sin(a)*aOrbit.y);' +
+        'vec4 swTarget=vec4(0.0);vec4 swMeta=vec4(-1.0,0.0,1.0,0.0);' +
+        'if(abs(aTrail.z-uSwoop0Meta.x)<0.25){swTarget=uSwoop0Target;swMeta=uSwoop0Meta;}' +
+        'else if(abs(aTrail.z-uSwoop1Meta.x)<0.25){swTarget=uSwoop1Target;swMeta=uSwoop1Meta;}' +
+        'if(swMeta.x>=-0.5&&swMeta.z>0.0){' +
+        'float u=clamp((tLag-swMeta.y)/swMeta.z,0.0,1.0);' +
+        'float w=sin(3.14159265*u);float blend=w*w;' +
+        'float flare=u>0.45?sin(((u-0.45)/0.55)*3.14159265)*4.5:0.0;' +
+        'basePos.x+=(swTarget.x-basePos.x)*blend;' +
+        'basePos.z+=(swTarget.z-basePos.z)*blend;' +
+        'basePos.y+=(swTarget.y-basePos.y)*blend+flare*blend+swTarget.w*w;}' +
+        'p=basePos+vec3(sin(sd*17.3+uTime*1.4)*sp,cos(sd*13.7+uTime*1.1)*0.35-lag*0.55,cos(sd*19.1+uTime*1.3)*sp);' +
         'fade=(1.0-clamp(lag/2.2,0.0,1.0))*(0.7+0.3*sin(uTime*6.0+sd*31.4));}',
     }),
   });
+
+  const swoop0Target = new THREE.Vector4(0, 0, 0, 0);
+  const swoop0Meta = new THREE.Vector4(-1, 0, 1, 0);
+  const swoop1Target = new THREE.Vector4(0, 0, 0, 0);
+  const swoop1Meta = new THREE.Vector4(-1, 0, 1, 0);
+  mat.uniforms.uSwoop0Target = { value: swoop0Target };
+  mat.uniforms.uSwoop0Meta = { value: swoop0Meta };
+  mat.uniforms.uSwoop1Target = { value: swoop1Target };
+  mat.uniforms.uSwoop1Meta = { value: swoop1Meta };
 
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
 
   let activeCount = total;
+  let activeBursts = burstCount;
   let burstCursor = 0;
   let lastTime = Number.NaN;
+
+  function countActiveBursts(limitVertices) {
+    if (limitVertices <= 0) return 0;
+    const fullTiers = Math.floor(limitVertices / tierSize);
+    const rem = limitVertices % tierSize;
+    return Math.min(burstCount, fullTiers * burstsPerTier + Math.min(burstsPerTier, rem));
+  }
+
+  function addBurstUpdateRanges(attr, stride, start, written, limit) {
+    attr.clearUpdateRanges();
+    const tierLimit = Math.ceil(limit / burstsPerTier);
+    const wrappedEnd = start + written > limit ? start + written - limit : 0;
+    const firstEnd = Math.min(limit, start + written);
+    for (let t = 0; t < tierLimit; t++) {
+      const tierStart = t * burstsPerTier;
+      const tierEnd = Math.min(limit, tierStart + burstsPerTier);
+      const vertexBase = t * tierSize;
+      if (written >= limit) {
+        attr.addUpdateRange(vertexBase * stride, (tierEnd - tierStart) * stride);
+        continue;
+      }
+      if (wrappedEnd > 0) {
+        const a0 = Math.max(tierStart, 0);
+        const b0 = Math.min(tierEnd, wrappedEnd);
+        if (b0 > a0) {
+          attr.addUpdateRange((vertexBase + (a0 - tierStart)) * stride, (b0 - a0) * stride);
+        }
+      }
+      const a1 = Math.max(tierStart, start);
+      const b1 = Math.min(tierEnd, firstEnd);
+      if (b1 > a1) {
+        attr.addUpdateRange((vertexBase + (a1 - tierStart)) * stride, (b1 - a1) * stride);
+      }
+    }
+    attr.needsUpdate = true;
+  }
+
+  function syncSwoops(flockList) {
+    let slot = 0;
+    if (Array.isArray(flockList)) {
+      for (let i = 0; i < flockList.length && slot < 2; i++) {
+        const sw = flockList[i]?.swoop;
+        if (!sw || sw.duration <= 0) continue;
+        if (slot === 0) {
+          swoop0Target.set(sw.tx, sw.ty, sw.tz, sw.clearanceLift || 0);
+          swoop0Meta.set(i, sw.startTime, sw.duration, 0);
+        } else {
+          swoop1Target.set(sw.tx, sw.ty, sw.tz, sw.clearanceLift || 0);
+          swoop1Meta.set(i, sw.startTime, sw.duration, 0);
+        }
+        slot += 1;
+      }
+    }
+    if (slot < 1) {
+      swoop0Target.set(0, 0, 0, 0);
+      swoop0Meta.set(-1, 0, 1, 0);
+    }
+    if (slot < 2) {
+      swoop1Target.set(0, 0, 0, 0);
+      swoop1Meta.set(-1, 0, 1, 0);
+    }
+  }
 
   return {
     points,
     setDensity(density) {
       activeCount = scaleParticleCount(total, density);
       geo.setDrawRange(0, activeCount);
-      const limit = Math.min(burstCount, activeCount);
-      burstCursor = limit > 0 ? burstCursor % limit : 0;
+      activeBursts = countActiveBursts(activeCount);
+      burstCursor = activeBursts > 0 ? burstCursor % activeBursts : 0;
       return activeCount;
     },
     setScale(scale) {
       mat.uniforms.uScale.value = scale;
     },
+    syncSwoops,
     burst(x, y, z, colA = 0x35fff4, colB = 0xff42cc, amount = 24) {
-      const limit = Math.min(burstCount, activeCount);
+      const limit = activeBursts;
       if (amount <= 0 || limit <= 0) return;
       const start = burstCursor % limit;
       const now = Number.isFinite(lastTime) ? lastTime : 0;
       for (let k = 0; k < amount; k++) {
-        const i = burstCursor++ % limit;
-        const i3 = i * 3;
-        const i4 = i * 4;
+        const slot = burstCursor++ % limit;
+        const idx = burstIndices[slot];
+        const i3 = idx * 3;
+        const i4 = idx * 4;
         const theta = (k / amount) * Math.PI * 2 + now * 0.7;
         const speed = 2.8 + ((k * 13) % 11) * 0.45;
         positions[i3] = x;
@@ -664,10 +785,10 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
         writeHdrHex(colors, i3, k % 2 === 0 ? colA : colB, 1.85);
       }
       const written = Math.min(amount, limit);
-      updateRingRange(posAttr, 3, start, written, limit);
-      updateRingRange(colAttr, 3, start, written, limit);
-      updateRingRange(orbitAttr, 4, start, written, limit);
-      updateRingRange(trailAttr, 4, start, written, limit);
+      addBurstUpdateRanges(posAttr, 3, start, written, limit);
+      addBurstUpdateRanges(colAttr, 3, start, written, limit);
+      addBurstUpdateRanges(orbitAttr, 4, start, written, limit);
+      addBurstUpdateRanges(trailAttr, 4, start, written, limit);
     },
     update(time) {
       if (time === lastTime) return;
