@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import WebSocket from 'ws';
 import { createCityServer } from '../server/index.js';
@@ -340,6 +341,59 @@ test('server gather_all enforces authorization (non-host and auto-overflow rooms
   }
 });
 
+test('server gather_all rejects Busy or Quiet hosts with host_unavailable without consuming cooldown', async () => {
+  const server = await startTestServer({ gatherAllCooldownMs: 30_000 });
+  const host = connectClient(server.wsOrigin, server.origin, 'unavailable-host-room');
+  const guest = connectClient(server.wsOrigin, server.origin, 'unavailable-host-room');
+  try {
+    await Promise.all([host.ready(), guest.ready()]);
+    host.send({ type: 'join', name: 'HostBusy' });
+    const hostWelcome = await host.nextPacket((p) => p.type === 'welcome');
+    assert.equal(hostWelcome.roomSettings.isHost, true);
+
+    guest.send({ type: 'join', name: 'GuestVisitor' });
+    await guest.nextPacket((p) => p.type === 'welcome');
+
+    // Host switches to Busy
+    host.send({ type: 'status', status: 'busy' });
+    await guest.nextPacket((p) => p.type === 'status' && p.status === 'busy');
+
+    host.send({ type: 'gather_all' });
+    const busyRejected = await host.nextPacket((p) => p.type === 'gather_rejected');
+    assert.equal(busyRejected.reason, 'host_unavailable');
+    await guest.expectNoPacket((p) => p.type === 'gather_invite');
+
+    // Host returns to Active, then enables Quiet mode
+    host.send({ type: 'status', status: 'active' });
+    await guest.nextPacket((p) => p.type === 'status' && p.status === 'active');
+    host.send({ type: 'quiet_mode', enabled: true });
+    await guest.nextPacket((p) => p.type === 'quiet_mode' && p.enabled === true);
+
+    host.send({ type: 'gather_all' });
+    const quietRejected = await host.nextPacket((p) => p.type === 'gather_rejected');
+    assert.equal(quietRejected.reason, 'host_unavailable');
+    await guest.expectNoPacket((p) => p.type === 'gather_invite');
+
+    // Host disables Quiet mode: cooldown was never consumed, so gather_all succeeds immediately
+    host.send({ type: 'quiet_mode', enabled: false });
+    await guest.nextPacket((p) => p.type === 'quiet_mode' && p.enabled === false);
+
+    host.send({ type: 'gather_all' });
+    const sent = await host.nextPacket((p) => p.type === 'gather_sent');
+    assert.equal(sent.invitedCount, 1);
+    const invite = await guest.nextPacket((p) => p.type === 'gather_invite');
+    assert.equal(invite.hostId, hostWelcome.self.id);
+
+    // Visitor accepting a player teleport to the available host succeeds (not target_unavailable)
+    guest.send({ type: 'teleport', targetType: 'player', playerId: invite.hostId });
+    const guestTp = await guest.nextPacket((p) => p.type === 'teleport');
+    assert.equal(guestTp.type, 'teleport');
+  } finally {
+    await Promise.all([host.close(true), guest.close(true)]);
+    await server.stop();
+  }
+});
+
 test('hud-room-switcher renders gather-all button only for custom-room host and manages cooldown + focus restoration', () => {
   setLocale('en');
   const doc = { activeElement: null };
@@ -442,6 +496,107 @@ test('hud-room-switcher renders gather-all button only for custom-room host and 
   setLocale('en');
 });
 
+test('hud-room-switcher disables gather-all with localized hint and restores focus when host is Busy or in Quiet mode', () => {
+  setLocale('en');
+  const doc = { activeElement: null };
+  const switcherEl = makeMockElement('details', 'hud-room-switcher');
+  const summaryEl = makeMockElement('summary', 'hud-room-summary');
+  const hostControlsEl = makeMockElement('div', 'hud-room-host-controls');
+  const gatherAllEl = makeMockElement('button', 'hud-room-gather-all');
+  const gatherStatusEl = makeMockElement('p', 'hud-room-gather-status');
+  const muteAllEl = makeMockElement('button', 'hud-room-mute-all');
+  const lowerAllHandsEl = makeMockElement('button', 'hud-room-lower-all-hands');
+  for (const el of [
+    switcherEl,
+    summaryEl,
+    hostControlsEl,
+    gatherAllEl,
+    gatherStatusEl,
+    muteAllEl,
+    lowerAllHandsEl,
+  ]) {
+    el.ownerDocument = doc;
+  }
+  hostControlsEl.append(gatherAllEl, gatherStatusEl, muteAllEl, lowerAllHandsEl);
+  switcherEl.append(summaryEl, hostControlsEl);
+
+  let nowMs = 10_000;
+  let gatherClicks = 0;
+  let state = {
+    hasSelf: true,
+    sessionName: 'Elena',
+    activeRoomId: 'team-tour',
+    roomSummary: null,
+    roomFetchFailed: false,
+    roomSettings: { unlisted: false, locked: false, hasPasscode: false, isHost: true, topic: '' },
+    quietMode: false,
+    selfStatus: 'active',
+  };
+
+  const controller = createHudRoomSwitcherController({
+    switcherEl,
+    summaryEl,
+    formatRoomName: (id) => id,
+    findNextOpenOverflowRoom: () => 'main',
+    onGatherAll: () => {
+      gatherClicks += 1;
+    },
+    now: () => nowMs,
+    getState: () => state,
+  });
+
+  // Focus Gather All while available, then enter Busy status
+  gatherAllEl.focus();
+  assert.equal(doc.activeElement, gatherAllEl);
+  state = { ...state, selfStatus: 'busy' };
+  controller.render({ announce: false });
+  assert.equal(gatherAllEl.disabled, true);
+  assert.equal(doc.activeElement, muteAllEl);
+  assert.equal(gatherStatusEl.hidden, false);
+  assert.equal(gatherStatusEl.textContent, MESSAGES_EN_HUD['room.hostGatherUnavailable']);
+
+  // Click while Busy is ignored
+  gatherAllEl.click();
+  assert.equal(gatherClicks, 0);
+
+  // Switch to Korean and verify localized hint
+  setLocale('ko');
+  controller.render({ announce: false });
+  assert.equal(gatherStatusEl.textContent, MESSAGES_KO_HUD['room.hostGatherUnavailable']);
+  assert.ok(HANGUL.test(gatherStatusEl.textContent));
+
+  // Switch back to Active + Quiet mode: still disabled
+  setLocale('en');
+  state = { ...state, selfStatus: 'active', quietMode: true };
+  controller.render({ announce: false });
+  assert.equal(gatherAllEl.disabled, true);
+  assert.equal(gatherStatusEl.hidden, false);
+  assert.equal(gatherStatusEl.textContent, MESSAGES_EN_HUD['room.hostGatherUnavailable']);
+  gatherAllEl.click();
+  assert.equal(gatherClicks, 0);
+
+  // Leave Quiet mode (Away is still available): re-enables button and hides hint
+  state = { ...state, selfStatus: 'away', quietMode: false };
+  controller.render({ announce: false });
+  assert.equal(gatherAllEl.disabled, false);
+  assert.equal(gatherStatusEl.hidden, true);
+  assert.equal(gatherStatusEl.textContent, '');
+  gatherAllEl.click();
+  assert.equal(gatherClicks, 1);
+
+  // Entering Busy during active cooldown keeps disabled with unavailable hint, then shows cooldown when available
+  controller.handleGatherCooldown(10_000);
+  state = { ...state, selfStatus: 'busy' };
+  controller.render({ announce: false });
+  assert.equal(gatherAllEl.disabled, true);
+  assert.equal(gatherStatusEl.textContent, MESSAGES_EN_HUD['room.hostGatherUnavailable']);
+  nowMs += 2_000;
+  state = { ...state, selfStatus: 'active' };
+  controller.render({ announce: false });
+  assert.equal(gatherAllEl.disabled, true);
+  assert.equal(gatherStatusEl.textContent, 'Gather available in 8s');
+});
+
 test('background-alerts records gather invite while hidden and replays on visibility restore', () => {
   const doc = { hidden: true, title: 'District' };
   const replayed = [];
@@ -492,6 +647,7 @@ test('gather-all EN and KO localization keys are complete and well-formed', () =
   const keys = [
     'room.hostGatherAll',
     'room.hostGatherCooldown',
+    'room.hostGatherUnavailable',
     'gather.inviteTitle',
     'gather.inviteDetail',
     'gather.inviteDetailFallback',
@@ -505,6 +661,8 @@ test('gather-all EN and KO localization keys are complete and well-formed', () =
     'gather.sentNoneDetail',
     'gather.cooldownTitle',
     'gather.cooldownDetail',
+    'gather.hostUnavailableTitle',
+    'gather.hostUnavailableDetail',
     'gather.notHostTitle',
     'gather.notHostDetail',
   ];
@@ -519,4 +677,23 @@ test('gather-all EN and KO localization keys are complete and well-formed', () =
   setLocale('ko');
   assert.equal(t('gather.joinAction'), '호스트에게 이동');
   setLocale('en');
+});
+
+test('hud-session gates requestHostGatherAll, handles gather_rejected host_unavailable, and dismisses gather-invite on block', () => {
+  const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const reqFn = hudSrc.match(/function requestHostGatherAll\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(reqFn, 'Expected requestHostGatherAll in src/hud-session.js');
+  assert.match(reqFn[0], /isLocalHostUnavailableForGather\(\)/);
+  assert.match(reqFn[0], /gather\.hostUnavailableTitle/);
+
+  const rejectCase = hudSrc.match(/case 'gather_rejected':\s*\{[\s\S]*?break;\s*\}/);
+  assert.ok(rejectCase, 'Expected gather_rejected case in src/hud-session.js');
+  assert.match(rejectCase[0], /packet\.reason === 'host_unavailable'/);
+  assert.match(rejectCase[0], /gather\.hostUnavailableTitle/);
+  assert.match(rejectCase[0], /gather\.hostUnavailableDetail/);
+
+  const blockFn = hudSrc.match(/function setPeerBlocked\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(blockFn, 'Expected setPeerBlocked in src/hud-session.js');
+  assert.match(blockFn[0], /dismissToastByKey\(`gather-invite:\$\{id\}`\)/);
 });
