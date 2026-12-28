@@ -225,14 +225,8 @@ export function createExpansionOverlayRegistry() {
       }
       builders.set(kind, builder);
     },
-    has(kind) {
-      return builders.has(kind);
-    },
     get(kind) {
       return builders.get(kind) ?? null;
-    },
-    kinds() {
-      return [...builders.keys()];
     },
   };
 }
@@ -363,7 +357,6 @@ export function buildExpansionOverlays(
 
   return {
     group,
-    registry,
     mount,
     getStats() {
       return {
