@@ -1160,7 +1160,7 @@ html[lang="ko"] .wayfinding-text {
   display: none;
 }
 .roster-host-kick {
-  border-color: #f28b8275;
+  border-color: var(--control-border-danger);
   background: #401824e6;
   color: #ffd8d4;
 }
@@ -2275,7 +2275,7 @@ html[lang="ko"] .wayfinding-text {
   max-width: 140px;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid #8a739644;
+  border: 1px solid var(--control-border);
   background: #161024;
   color: #cbbcd6;
   font-size: 11px;
@@ -2436,7 +2436,7 @@ html[lang="ko"] .wayfinding-text {
   line-height: 1.4;
   background: #29203d;
   color: #e2d4ff;
-  border: 1px solid #b89af566;
+  border: 1px solid var(--control-border);
   cursor: pointer;
 }
 .chat-reply-btn:hover {
@@ -2455,7 +2455,7 @@ html[lang="ko"] .wayfinding-text {
   height: auto;
   padding: 2px 5px;
   border-radius: 999px;
-  border: 1px solid #b89af555;
+  border: 1px solid var(--control-border);
   background: #29203d;
   color: #e2d4ff;
   font-size: 12px;
@@ -2546,7 +2546,7 @@ html[lang="ko"] .wayfinding-text {
   height: auto;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid #b89af555;
+  border: 1px solid var(--control-border);
   background: #29203d;
   color: #e2d4ff;
   font-size: 10px;
@@ -2561,7 +2561,7 @@ html[lang="ko"] .wayfinding-text {
   border-color: #d1bcff;
 }
 .chat-delete-btn {
-  border-color: #ff8f8f55;
+  border-color: var(--control-border-danger);
   color: #ffd1d1;
 }
 .chat-delete-btn:hover,
@@ -2638,7 +2638,7 @@ html[lang="ko"] .wayfinding-text {
 }
 .chat-edit-cancel,
 .chat-delete-cancel-btn {
-  border: 1px solid #b89af555;
+  border: 1px solid var(--control-border);
   background: #29203d;
   color: #e2d4ff;
 }
@@ -2687,7 +2687,7 @@ html[lang="ko"] .wayfinding-text {
   height: auto;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid #b89af566;
+  border: 1px solid var(--control-border);
   background: #29203d;
   color: #e2d4ff;
   font-size: 11px;
