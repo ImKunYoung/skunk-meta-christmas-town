@@ -525,11 +525,7 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
 
 export function createCharacterSystem(scene, names, options = {}) {
   const onFocusFallback =
-    typeof options.focusFallback === 'function'
-      ? options.focusFallback
-      : typeof options.onFocusFallback === 'function'
-        ? options.onFocusFallback
-        : null;
+    typeof options.focusFallback === 'function' ? options.focusFallback : null;
   const actors = new Map();
   let localActor = null;
   const batcher = createInstancedBatcher(scene, { colorMaterial: sharedCoatMat });

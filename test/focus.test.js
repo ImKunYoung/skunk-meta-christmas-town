@@ -974,11 +974,11 @@ test('createCharacterSystem restores focus before removing or culling focused vi
   try {
     const names = doc.createElement('div');
     const scene = new Scene();
-    const onFocusFallback = () => {
+    const focusFallback = () => {
       events.push('fallback');
       canvas.focus({ preventScroll: true });
     };
-    const sys = createCharacterSystem(scene, names, { initialCapacity: 4, onFocusFallback });
+    const sys = createCharacterSystem(scene, names, { initialCapacity: 4, focusFallback });
 
     const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
     camera.position.set(0, 1.64, 0);
