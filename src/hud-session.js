@@ -2503,8 +2503,19 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'mute_all' }));
   }
 
+  function isLocalHostUnavailableForGather() {
+    return Boolean(quietMode || self?.quietMode || self?.status === 'busy');
+  }
+
   function requestHostGatherAll() {
     if (!isHostInCustomRoom() || socket?.readyState !== WebSocket.OPEN) return;
+    if (isLocalHostUnavailableForGather()) {
+      showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
+        key: 'gather-rejected',
+        scope: 'room',
+      });
+      return;
+    }
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'gather_all' }));
   }
@@ -2570,6 +2581,8 @@ export function createHudSession(bridge) {
               roomSummary: getRoomSummary(),
               roomFetchFailed: getRoomFetchFailed(),
               roomSettings,
+              quietMode: Boolean(quietMode || self?.quietMode),
+              selfStatus: self?.status ?? 'active',
               localOccupancy: self
                 ? {
                     players: 1 + others.size,
@@ -3021,6 +3034,7 @@ export function createHudSession(bridge) {
     getVoice()?.setQuietMode?.(enabled);
     world.setLocalQuietMode?.(enabled);
     updateQuietModeUI();
+    hudRoomController?.render({ announce: false });
     activeSpeakerHud.sync();
     syncMusicDucking();
     if (self) {
@@ -3076,6 +3090,7 @@ export function createHudSession(bridge) {
       if (typeof dismissToastByKey === 'function') {
         dismissToastByKey(`hand-raise:${id}`);
         dismissToastByKey(`ring:${id}`);
+        dismissToastByKey(`gather-invite:${id}`);
       }
       if (chatTarget && chatTarget.id === id) {
         const targetName = peer?.name ?? chatTarget.name;
@@ -6826,6 +6841,9 @@ export function createHudSession(bridge) {
         if (isBusy) wayfinding?.handlePeerQuiet?.(id, true);
       }
     }
+    if (self && id === self.id) {
+      hudRoomController?.render({ announce: false });
+    }
     syncOpenVisitorCard(id);
   }
 
@@ -6870,6 +6888,7 @@ export function createHudSession(bridge) {
     }
     world.setLocalPresence(self);
     updateStatusPickerUI();
+    hudRoomController?.render({ announce: false });
     const row = rosterRows.get(self.id);
     if (row) updateRosterRowPresence(row, self);
     if (districtMap?.isOpen()) districtMap.syncVisitors();
@@ -9494,6 +9513,11 @@ export function createHudSession(bridge) {
             const seconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
             hudRoomController?.handleGatherCooldown?.(retryAfterMs);
             showToast(t('gather.cooldownTitle'), t('gather.cooldownDetail', { seconds }), {
+              key: 'gather-rejected',
+              scope: 'room',
+            });
+          } else if (packet.reason === 'host_unavailable') {
+            showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
               key: 'gather-rejected',
               scope: 'room',
             });
