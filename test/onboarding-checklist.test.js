@@ -693,3 +693,188 @@ test('completeOnboardingStep is a safe no-op when deferred loader is idle and bu
 
   fx.controller.destroy();
 });
+
+test('defers onboarding checklist inside a private meeting zone, buffers steps, and reveals on zone exit', async () => {
+  setLocale('en');
+  const storage = new Map();
+  const soloEl = createMockElement('div', { id: 'solo-welcome-banner' });
+  soloEl.hidden = true;
+  const soloBanner = createSoloBannerController({ element: soloEl, autoDismissMs: 0 });
+  const fx = createChecklistFixture({ storage });
+
+  const { createVoiceZoneShellController } = await import('../src/voice-zone-shell.js');
+  const { DEFAULT_PRIVATE_VOICE_ZONES } = await import('../src/voice-range.js');
+  const meetingZone = DEFAULT_PRIVATE_VOICE_ZONES.find((z) => z.id === 'meeting-consejo');
+  assert.ok(meetingZone, 'expected meeting-consejo private voice zone');
+
+  let onboardingChecklist = null;
+  const pendingOnboardingSteps = new Set();
+  let onboardingDeferredInMeetingZone = false;
+  let onboardingArrivalGeneration = 0;
+  let self = { id: 'self-1', x: meetingZone.x, north: meetingZone.north, floor: meetingZone.floor };
+
+  const ensureOnboardingChecklist = createDeferredLoader(
+    () =>
+      Promise.resolve().then(() => {
+        onboardingChecklist = fx.controller;
+        return onboardingChecklist;
+      }),
+    { fallback: null },
+  );
+
+  function clearDeferredOnboarding() {
+    onboardingDeferredInMeetingZone = false;
+    onboardingArrivalGeneration += 1;
+    pendingOnboardingSteps.clear();
+  }
+
+  function completeOnboardingStep(stepId) {
+    if (onboardingDeferredInMeetingZone) {
+      pendingOnboardingSteps.add(stepId);
+    } else if (onboardingChecklist) {
+      onboardingChecklist.completeStep(stepId);
+    } else if (ensureOnboardingChecklist.isPending()) {
+      pendingOnboardingSteps.add(stepId);
+    }
+  }
+
+  function flushPendingOnboardingSteps() {
+    if (!onboardingChecklist || pendingOnboardingSteps.size === 0) return;
+    for (const stepId of pendingOnboardingSteps) {
+      onboardingChecklist.completeStep(stepId);
+    }
+    pendingOnboardingSteps.clear();
+  }
+
+  let arrivalPromise = null;
+  function showArrivalOnboardingChecklist() {
+    const gen = onboardingArrivalGeneration;
+    arrivalPromise = ensureOnboardingChecklist().then((ctrl) => {
+      if (!ctrl || !self || gen !== onboardingArrivalGeneration) return;
+      const shownOnboarding = ctrl.showOnArrival({ isReconnect: false, isRoomSwitch: false });
+      if (shownOnboarding) {
+        flushPendingOnboardingSteps();
+      } else {
+        pendingOnboardingSteps.clear();
+        soloBanner.show({ hasOthers: false, isReconnect: false });
+      }
+    });
+  }
+
+  const privateZoneHud = createVoiceZoneShellController({
+    getZones: () => [meetingZone],
+    getSpotlightZones: () => [],
+    onZoneChange: (nextZone) => {
+      if (!nextZone && onboardingDeferredInMeetingZone && self) {
+        onboardingDeferredInMeetingZone = false;
+        showArrivalOnboardingChecklist();
+      }
+    },
+  });
+
+  // 1. Arrive inside meeting-consejo with empty localStorage
+  privateZoneHud.sync(self, { announce: false });
+  assert.equal(privateZoneHud.getActiveZone()?.id, 'meeting-consejo');
+  soloBanner.reset();
+  if (privateZoneHud.getActiveZone()) {
+    onboardingDeferredInMeetingZone = true;
+  } else {
+    onboardingDeferredInMeetingZone = false;
+    showArrivalOnboardingChecklist();
+  }
+
+  assert.equal(onboardingDeferredInMeetingZone, true);
+  assert.equal(onboardingChecklist, null);
+  assert.equal(fx.controller.isVisible(), false);
+  assert.equal(soloBanner.isVisible(), false);
+  assert.equal(storage.has(ONBOARDING_STORAGE_KEY), false);
+
+  // 2. Complete steps during the meeting -> buffered without revealing checklist
+  completeOnboardingStep('communicate');
+  completeOnboardingStep('emote');
+  assert.deepEqual([...pendingOnboardingSteps].sort(), ['communicate', 'emote']);
+  assert.equal(fx.controller.isVisible(), false);
+
+  // 3. Walk out of meeting-consejo -> reveals checklist once and flushes buffered steps
+  self = { id: 'self-1', x: 0, north: 0, floor: 0 };
+  privateZoneHud.sync(self, { announce: false });
+  assert.equal(privateZoneHud.getActiveZone(), null);
+  assert.equal(onboardingDeferredInMeetingZone, false);
+  await arrivalPromise;
+
+  assert.equal(fx.controller.isVisible(), true);
+  assert.equal(soloBanner.isVisible(), false);
+  assert.equal(pendingOnboardingSteps.size, 0);
+  assert.deepEqual(fx.controller.getCompletedSteps().sort(), ['communicate', 'emote']);
+  assert.equal(fx.progressEl.textContent, '2 / 4');
+
+  // 4. Re-entering and leaving the meeting zone does not re-trigger showOnArrival or reset progress
+  self = { id: 'self-1', x: meetingZone.x, north: meetingZone.north, floor: meetingZone.floor };
+  privateZoneHud.sync(self, { announce: false });
+  self = { id: 'self-1', x: 0, north: 0, floor: 0 };
+  privateZoneHud.sync(self, { announce: false });
+  assert.deepEqual(fx.controller.getCompletedSteps().sort(), ['communicate', 'emote']);
+
+  // 5. Explicit replay inside meeting zone cancels deferral and room switch/teardown clears state
+  fx.controller.hide();
+  self = { id: 'self-1', x: meetingZone.x, north: meetingZone.north, floor: meetingZone.floor };
+  privateZoneHud.sync(self, { announce: false });
+  onboardingDeferredInMeetingZone = true;
+  completeOnboardingStep('move');
+  assert.equal(pendingOnboardingSteps.has('move'), true);
+
+  // Replay cancels deferral and clears buffered steps
+  clearDeferredOnboarding();
+  assert.equal(onboardingDeferredInMeetingZone, false);
+  assert.equal(pendingOnboardingSteps.size, 0);
+  const replayedCtrl = await ensureOnboardingChecklist();
+  assert.equal(replayedCtrl.replay(), true);
+  assert.equal(fx.controller.isVisible(), true);
+
+  // Leaving the meeting zone after replay + dismiss does not re-trigger deferred onboarding
+  fx.controller.dismiss();
+  self = { id: 'self-1', x: 0, north: 0, floor: 0 };
+  privateZoneHud.sync(self, { announce: false });
+  assert.equal(fx.controller.isVisible(), false);
+
+  fx.controller.destroy();
+  soloBanner.destroy();
+});
+
+test('hud-session.js wires meeting-zone onboarding deferral, zone-exit reveal, replay cancel, and teardown cleanup', () => {
+  assert.match(
+    hudSessionJs,
+    /let onboardingDeferredInMeetingZone = false;/,
+    'expected onboardingDeferredInMeetingZone flag in hud-session.js',
+  );
+  assert.match(
+    hudSessionJs,
+    /if\s*\(privateZoneHud\.getActiveZone\(\)\)\s*\{\s*onboardingDeferredInMeetingZone = true;/,
+    'expected first-join arrival flow to check privateZoneHud.getActiveZone() and defer onboarding',
+  );
+  assert.match(
+    hudSessionJs,
+    /onZoneChange:\s*\(nextZone\)\s*=>\s*\{[\s\S]*?else if\s*\(onboardingDeferredInMeetingZone && self\)\s*\{\s*onboardingDeferredInMeetingZone = false;\s*showArrivalOnboardingChecklist\(\);/,
+    'expected privateZoneHud.onZoneChange to reveal deferred onboarding when leaving a meeting zone',
+  );
+  assert.match(
+    hudSessionJs,
+    /function completeOnboardingStep\(stepId\)\s*\{\s*if\s*\(onboardingDeferredInMeetingZone\)\s*\{\s*pendingOnboardingSteps\.add\(stepId\);/,
+    'expected completeOnboardingStep to buffer steps while deferred in a meeting zone',
+  );
+  assert.match(
+    hudSessionJs,
+    /onboardingReplayToggle\?\.addEventListener\('click',[\s\S]*?clearDeferredOnboarding\(\);[\s\S]*?ensureOnboardingChecklist\(/,
+    'expected Settings replay button to cancel deferred onboarding before replaying',
+  );
+  assert.match(
+    hudSessionJs,
+    /if\s*\(isRoomSwitch\)\s*\{\s*clearDeferredOnboarding\(\);/,
+    'expected room switch to clear deferred onboarding state',
+  );
+  assert.match(
+    hudSessionJs,
+    /onboardingChecklist\?\.hide\(\);\s*clearDeferredOnboarding\(\);/,
+    'expected returnToLanding teardown to clear deferred onboarding state',
+  );
+});

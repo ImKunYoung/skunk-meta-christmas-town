@@ -892,6 +892,8 @@ export function createHudSession(bridge) {
   let onboardingStepElements = null;
   let onboardingChecklist = null;
   const pendingOnboardingSteps = new Set();
+  let onboardingDeferredInMeetingZone = false;
+  let onboardingArrivalGeneration = 0;
   const presence = get('presence-count');
   const presenceLabel = get('presence-label');
   const presenceDot = get('presence-dot');
@@ -1198,6 +1200,9 @@ export function createHudSession(bridge) {
     onZoneChange: (nextZone) => {
       if (nextZone) {
         void ensureMeetingRuntime();
+      } else if (onboardingDeferredInMeetingZone && self) {
+        onboardingDeferredInMeetingZone = false;
+        showArrivalOnboardingChecklist();
       }
       refreshVoiceZoneHud({ syncDucking: true });
     },
@@ -4771,8 +4776,16 @@ export function createHudSession(bridge) {
     onFlush: handlePresenceAlertFlush,
   });
 
+  function clearDeferredOnboarding() {
+    onboardingDeferredInMeetingZone = false;
+    onboardingArrivalGeneration += 1;
+    pendingOnboardingSteps.clear();
+  }
+
   function completeOnboardingStep(stepId) {
-    if (onboardingChecklist) {
+    if (onboardingDeferredInMeetingZone) {
+      pendingOnboardingSteps.add(stepId);
+    } else if (onboardingChecklist) {
       onboardingChecklist.completeStep(stepId);
     } else if (ensureOnboardingChecklist.isPending()) {
       pendingOnboardingSteps.add(stepId);
@@ -4785,6 +4798,23 @@ export function createHudSession(bridge) {
       onboardingChecklist.completeStep(stepId);
     }
     pendingOnboardingSteps.clear();
+  }
+
+  function showArrivalOnboardingChecklist() {
+    const gen = onboardingArrivalGeneration;
+    void ensureOnboardingChecklist().then((ctrl) => {
+      if (!ctrl || !self || gen !== onboardingArrivalGeneration) return;
+      const shownOnboarding = ctrl.showOnArrival({
+        isReconnect: false,
+        isRoomSwitch: false,
+      });
+      if (shownOnboarding) {
+        flushPendingOnboardingSteps();
+      } else {
+        pendingOnboardingSteps.clear();
+        soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
+      }
+    });
   }
 
   const ensureOnboardingChecklist = createDeferredLoader(
@@ -8385,6 +8415,7 @@ export function createHudSession(bridge) {
       setNavPadOpen(false);
     }
     if (isRoomSwitch) {
+      clearDeferredOnboarding();
       resetChatAndRosterState({
         stopTypingBeforeClearTarget: false,
         clearWaypoint: true,
@@ -8569,22 +8600,16 @@ export function createHudSession(bridge) {
       hideConnectionBanner();
       const onboardingDone = readStorage(ONBOARDING_STORAGE_KEY) === '1';
       if (onboardingDone) {
+        clearDeferredOnboarding();
         soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
       } else {
         soloBannerController.reset();
-        void ensureOnboardingChecklist().then((ctrl) => {
-          if (!ctrl || !self) return;
-          const shownOnboarding = ctrl.showOnArrival({
-            isReconnect: false,
-            isRoomSwitch: false,
-          });
-          if (shownOnboarding) {
-            flushPendingOnboardingSteps();
-          } else {
-            pendingOnboardingSteps.clear();
-            soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
-          }
-        });
+        if (privateZoneHud.getActiveZone()) {
+          onboardingDeferredInMeetingZone = true;
+        } else {
+          onboardingDeferredInMeetingZone = false;
+          showArrivalOnboardingChecklist();
+        }
       }
       hudTitle.focus({ preventScroll: true });
       const savedJoinMuted = getSavedJoinMuted();
@@ -8775,7 +8800,7 @@ export function createHudSession(bridge) {
     updateRaiseHandUI();
     soloBannerController.reset();
     onboardingChecklist?.hide();
-    pendingOnboardingSteps.clear();
+    clearDeferredOnboarding();
     if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
     lastMessage = -Infinity;
     lastEmote = -Infinity;
@@ -9666,6 +9691,7 @@ export function createHudSession(bridge) {
       const reason = event.detail > 0 ? 'pointer' : 'keyboard';
       overlayManager.close('audio-settings', { reason });
       soloBannerController.dismiss();
+      clearDeferredOnboarding();
       void ensureOnboardingChecklist({ trigger: audioSettingsSummary }).then((ctrl) => {
         if (ctrl && self) ctrl.replay();
       });
@@ -11478,6 +11504,7 @@ export function createHudSession(bridge) {
     dispose() {
       meetingSessionGeneration += 1;
       meetingBuffer.clear();
+      clearDeferredOnboarding();
       privateZoneHud.reset();
       chatLogLiveRegion.destroy();
       cleanupHudStackScrollObserver();
