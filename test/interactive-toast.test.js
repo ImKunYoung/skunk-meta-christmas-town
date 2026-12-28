@@ -1280,16 +1280,18 @@ test('hud-session wires Photo Mode toast pause, peer block/leave key dismissal, 
   assert.match(hudSrc, /setInteractiveToastsPaused\(true, \{ restoreFocus: false \}\)/);
   assert.match(hudSrc, /if \(!photoMode\) \{\s*setInteractiveToastsPaused\(false\);\s*\}/);
 
-  // setPeerBlocked and leave handler dismiss both hand-raise:<id> and ring:<id>.
+  // setPeerBlocked and leave handler dismiss hand-raise:<id>, ring:<id>, and gather-invite:<id>.
   const blockFn = hudSrc.match(/function setPeerBlocked\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(blockFn, 'Expected setPeerBlocked in src/hud-session.js');
   assert.match(blockFn[0], /dismissToastByKey\(`hand-raise:\$\{id\}`\)/);
   assert.match(blockFn[0], /dismissToastByKey\(`ring:\$\{id\}`\)/);
+  assert.match(blockFn[0], /dismissToastByKey\(`gather-invite:\$\{id\}`\)/);
 
   const leaveCase = hudSrc.match(/case 'leave':\s*\{[\s\S]*?break;\s*\}/);
   assert.ok(leaveCase, 'Expected leave packet handler in src/hud-session.js');
   assert.match(leaveCase[0], /dismissToastByKey\(`hand-raise:\$\{packet\.id\}`\)/);
   assert.match(leaveCase[0], /dismissToastByKey\(`ring:\$\{packet\.id\}`\)/);
+  assert.match(leaveCase[0], /dismissToastByKey\(`gather-invite:\$\{packet\.id\}`\)/);
 
   // arrive() captures previousRoomId before setActiveRoomId and clears room-scoped toasts on room-ID change even when isRoomSwitch is false.
   const arriveFn = hudSrc.match(/function arrive\(packet, options = false\)\s*\{[\s\S]*?\n {2}\}/);

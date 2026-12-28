@@ -202,12 +202,28 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
     'Conductora Inés',
     'Arquitecto Luis',
     'Maestro Víctor',
+    'Doña Valeria',
+    'Don Ramiro',
+    'Luciana',
+    'Trovador Mateo',
+    'Abuela Beatriz',
+    'Artesano Lorenzo',
+    'Poeta Clara',
+    'Astrónoma Elena',
   ];
   const keySpotIds = [
     'grand-central-station',
     'sky-rest-east',
     'meeting-consejo',
     'meeting-mirador',
+    'plaza-acantilado',
+    'plaza-estacion',
+    'plaza-mirador-w',
+    'lower-city-rest',
+    'casa-plaza',
+    'casa-belfry',
+    'casa-balcony',
+    'casa-arco-w',
   ];
 
   const allNpcs = district.npcs.map((def) => ({
