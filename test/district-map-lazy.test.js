@@ -310,8 +310,8 @@ test('arrival boot keeps spatial index unbuilt and defers modal paths/pins until
     );
     assert.equal(
       byId.get('modal-map-transit').children.length,
-      8,
-      'expected all 8 transit platforms',
+      10,
+      'expected all 10 transit platforms',
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,

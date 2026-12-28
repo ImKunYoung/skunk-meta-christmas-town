@@ -255,3 +255,26 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
   assert.equal(built.getStats().sharedMaterials, 0);
   assert.equal(built.group.children.length, 0);
 });
+
+test('trolley-infill-station overlays build pooled instanced station decks, canopies, and stairs for both infill stops', () => {
+  const infillDefs = overlays.filter((o) => o.kind === 'trolley-infill-station');
+  assert.equal(infillDefs.length, 2, 'expected 2 trolley-infill-station overlays in district.json');
+
+  const scene = new THREE.Scene();
+  const built = buildExpansionOverlays(scene, infillDefs);
+  const stats = built.getStats();
+  assert.equal(stats.overlays, 2);
+  assert.ok(stats.totalInstances >= 40, 'expected decks, canopies, lanterns, piers, and stairs');
+  assert.ok(
+    stats.drawCalls > 0 && stats.drawCalls <= 6,
+    `expected <= 6 pooled draw calls, got ${stats.drawCalls}`,
+  );
+  assert.ok(
+    stats.sharedMaterials <= 4,
+    `expected sharedMaterials <= 4, got ${stats.sharedMaterials}`,
+  );
+
+  built.dispose();
+  assert.equal(built.getStats().overlays, 0);
+  assert.equal(built.getStats().drawCalls, 0);
+});

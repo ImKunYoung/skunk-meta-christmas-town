@@ -431,19 +431,26 @@ export function createTransitSystem(scene) {
         const prevT = tr.t;
         const stepT = (TROLLEY_SPEED * dt) / tr.sampler.length;
         tr.t = (tr.t + stepT) % 1;
-        // Check station arrival crossing
+        // Check station arrival crossing using modular forward-arc distance,
+        // picking the earliest crossed station if a large dt spans multiple stops.
+        let crossedIdx = -1;
+        let crossedDelta = Infinity;
         for (let i = 0; i < trolleyStations.length; i++) {
+          if (tr.lastStationIdx === i) continue;
           const st = trolleyStations[i];
-          const crossed =
-            (prevT < st.t && tr.t >= st.t) || (prevT > 0.95 && tr.t < 0.05 && st.t < 0.05);
-          if (crossed && tr.lastStationIdx !== i) {
-            tr.t = st.t;
-            tr.dwell = STATION_DWELL;
-            tr.lastStationIdx = i;
-            tr.stoppedAt = st;
-            onStationChime?.(tr, st);
-            break;
+          const deltaToStation = (((st.t - prevT) % 1) + 1) % 1;
+          if (deltaToStation > 0 && deltaToStation <= stepT && deltaToStation < crossedDelta) {
+            crossedDelta = deltaToStation;
+            crossedIdx = i;
           }
+        }
+        if (crossedIdx >= 0) {
+          const st = trolleyStations[crossedIdx];
+          tr.t = st.t;
+          tr.dwell = STATION_DWELL;
+          tr.lastStationIdx = crossedIdx;
+          tr.stoppedAt = st;
+          onStationChime?.(tr, st);
         }
       }
       if (tr.t !== tr.lastPoseT) {
@@ -552,7 +559,7 @@ export function createTransitSystem(scene) {
   function nearestBoardable(x, north, floor, { motionPaused = false } = {}) {
     const matches = [];
 
-    // 1. Check Trolley Stations (4 stations around the 4x city!)
+    // 1. Check Trolley Stations around the city loop
     for (const st of trolleyStations) {
       const d = Math.hypot(x - st.platform[0], north - st.platform[1]);
       if (d <= 12.0 && Math.abs(floor - st.platform[2]) <= 3.5) {

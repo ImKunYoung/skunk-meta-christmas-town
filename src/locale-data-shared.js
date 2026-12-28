@@ -13,7 +13,9 @@ export const STATION_LABELS = {
   central: { en: 'Estación Central', ko: '중앙역' },
   east: { en: 'Estación Mirador Este', ko: '동쪽 전망역' },
   north: { en: 'Estación Panteón Norte', ko: '북쪽 성소역' },
+  northwest: { en: 'Estación Acantilado Noroeste', ko: '북서쪽 절벽역' },
   west: { en: 'Estación Mercado Oeste', ko: '서쪽 시장역' },
+  south: { en: 'Estación Puerta Sur', ko: '남쪽 관문역' },
 };
 
 export const CABLECAR_LABELS = {
@@ -100,6 +102,14 @@ export const REGION_LABELS = {
   'Estación Panteón Norte': {
     en: ['Estación Panteón Norte', 'North Sanctuary Station'],
     ko: ['북쪽 성소역', '북쪽 성소역'],
+  },
+  'Estación Acantilado Noroeste': {
+    en: ['Estación Acantilado Noroeste', 'Northwest Cliff Station'],
+    ko: ['북서쪽 절벽역', '북서쪽 절벽역'],
+  },
+  'Estación Puerta Sur': {
+    en: ['Estación Puerta Sur', 'South Gate Station'],
+    ko: ['남쪽 관문역', '남쪽 관문역'],
   },
   'Teleférico Corona': {
     en: ['Teleférico Corona', 'Sky Cable Car Hub'],

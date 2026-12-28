@@ -1315,10 +1315,10 @@ test('District Map tracks Residents and Alebrijes progress, subtabs, selection, 
   }
 });
 
-test('District Map enables Warp button on all 8 transit pins and invokes onTeleport with targetType transit', async () => {
+test('District Map enables Warp button on all 10 transit pins and invokes onTeleport with targetType transit', async () => {
   const { allTransitPlatforms } = await import('../shared/navigation.js');
   const expectedPlatforms = allTransitPlatforms();
-  assert.equal(expectedPlatforms.length, 8);
+  assert.equal(expectedPlatforms.length, 10);
 
   const teleports = [];
   const harness = setupDistrictMapHarness({

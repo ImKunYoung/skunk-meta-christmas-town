@@ -212,10 +212,180 @@ function buildPlazaKiosk(def, { geometries, materials }) {
   };
 }
 
+function buildTrolleyInfillStation(def, { geometries, materials }) {
+  const deck = def.deck;
+  if (!deck) return null;
+  const x0 = Number.isFinite(deck.x0) ? deck.x0 : 0;
+  const x1 = Number.isFinite(deck.x1) ? deck.x1 : x0 + 8;
+  const n0 = Number.isFinite(deck.n0) ? deck.n0 : 0;
+  const n1 = Number.isFinite(deck.n1) ? deck.n1 : n0 + 6;
+  const floor = Number.isFinite(def.floor) ? def.floor : 0;
+  const groundFloor = Number.isFinite(def.groundFloor) ? def.groundFloor : floor - 6;
+  const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
+  const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
+
+  const boxGeo = geometries.get('unit-box', () => new THREE.BoxGeometry(1, 1, 1));
+  const pillarGeo = geometries.get('pillar', () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8));
+  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+
+  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
+  const trimMat = materials.get('trim', {
+    color: 0xffffff,
+    emissive: 0x3a2040,
+    emissiveIntensity: 0.25,
+    roughness: 0.45,
+  });
+  const lanternMat = materials.get('lantern-glow', {
+    color: 0xffffff,
+    emissive: 0xffd27a,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+
+  const instances = [];
+  const helper = new THREE.Object3D();
+
+  const pushBox = (cx, cy, cz, sx, sy, sz, mat, color = null, rx = 0, ry = 0, rz = 0) => {
+    helper.position.set(cx, cy, cz);
+    helper.rotation.set(rx, ry, rz);
+    helper.scale.set(sx, sy, sz);
+    helper.updateMatrix();
+    instances.push({
+      geometry: boxGeo,
+      material: mat,
+      matrix: helper.matrix.clone(),
+      ...(color !== null ? { color } : {}),
+    });
+  };
+
+  const pushPillar = (cx, yBottom, yTop, cz, radiusScale = 1) => {
+    const height = Math.max(0.4, yTop - yBottom);
+    helper.position.set(cx, yBottom + height * 0.5, cz);
+    helper.rotation.set(0, 0, 0);
+    helper.scale.set(radiusScale, height / 3.6, radiusScale);
+    helper.updateMatrix();
+    instances.push({
+      geometry: pillarGeo,
+      material: stoneMat,
+      matrix: helper.matrix.clone(),
+    });
+  };
+
+  const pushLantern = (cx, cy, cz, color) => {
+    helper.position.set(cx, cy, cz);
+    helper.rotation.set(0, 0, 0);
+    helper.scale.set(1, 1.2, 1);
+    helper.updateMatrix();
+    instances.push({
+      geometry: lanternGeo,
+      material: lanternMat,
+      matrix: helper.matrix.clone(),
+      color,
+    });
+  };
+
+  const deckW = Math.max(1, x1 - x0);
+  const deckD = Math.max(1, n1 - n0);
+  const deckCx = (x0 + x1) * 0.5;
+  const deckCz = -((n0 + n1) * 0.5);
+
+  // Platform deck slab + luminous gold safety curb
+  pushBox(deckCx, floor - 0.22, deckCz, deckW, 0.44, deckD, stoneMat);
+  pushBox(deckCx, floor - 0.04, deckCz, deckW + 0.18, 0.1, deckD + 0.18, trimMat, accent);
+
+  // Canopy columns, fascia roof, and hanging station lanterns
+  const canopyH = 3.6;
+  const insetX = Math.min(0.6, deckW * 0.12);
+  const insetN = Math.min(0.6, deckD * 0.12);
+  const px0 = x0 + insetX;
+  const px1 = x1 - insetX;
+  const pz0 = -(n0 + insetN);
+  const pz1 = -(n1 - insetN);
+  for (const px of [px0, px1]) {
+    for (const pz of [pz0, pz1]) {
+      pushPillar(px, floor, floor + canopyH, pz, 1.0);
+      // Structural viaduct piers extending from platform down to street level
+      pushPillar(px, groundFloor, floor - 0.4, pz, 1.6);
+      pushLantern(px, floor + canopyH - 0.42, pz, accent);
+    }
+  }
+  pushBox(deckCx, floor + canopyH + 0.12, deckCz, deckW + 0.4, 0.24, deckD + 0.4, stoneMat);
+  pushBox(
+    deckCx,
+    floor + canopyH - 0.02,
+    deckCz,
+    deckW + 0.52,
+    0.12,
+    deckD + 0.52,
+    trimMat,
+    secondary,
+  );
+  pushLantern(deckCx, floor + canopyH - 0.36, pz0, secondary);
+  pushLantern(deckCx, floor + canopyH - 0.36, pz1, secondary);
+
+  // Switchback stair tower landings, sloped flights, and corner posts
+  const landings = Array.isArray(def.landings) ? def.landings : [];
+  for (const l of landings) {
+    const lw = Math.max(0.5, l[1] - l[0]);
+    const ld = Math.max(0.5, l[3] - l[2]);
+    const lcx = (l[0] + l[1]) * 0.5;
+    const lcz = -((l[2] + l[3]) * 0.5);
+    const ly = l[4];
+    pushBox(lcx, ly - 0.16, lcz, lw, 0.32, ld, stoneMat);
+    pushBox(lcx, ly - 0.04, lcz, lw + 0.1, 0.08, ld + 0.1, trimMat, secondary);
+  }
+
+  const flights = Array.isArray(def.flights) ? def.flights : [];
+  for (const f of flights) {
+    const fw = Math.max(0.5, f[1] - f[0]);
+    const runN = Math.max(0.5, f[3] - f[2]);
+    const hStart = f[4];
+    const hEnd = f[5];
+    const axis = f[6] === 'x' ? 'x' : 'y';
+    const dh = hEnd - hStart;
+    const fcx = (f[0] + f[1]) * 0.5;
+    const fcy = (hStart + hEnd) * 0.5 - 0.16;
+    const fcz = -((f[2] + f[3]) * 0.5);
+    if (axis === 'x') {
+      const slopeLen = Math.hypot(fw, dh);
+      const pitch = Math.atan2(dh, fw);
+      // Rotating around +Z by +pitch raises the +X end when dh > 0
+      pushBox(fcx, fcy, fcz, slopeLen, 0.3, runN, stoneMat, null, 0, 0, pitch);
+      for (const rn of [f[2] + 0.08, f[3] - 0.08]) {
+        pushBox(fcx, fcy + 0.92, -rn, slopeLen, 0.09, 0.09, trimMat, accent, 0, 0, pitch);
+      }
+    } else {
+      const slopeLen = Math.hypot(runN, dh);
+      const pitch = Math.atan2(dh, runN);
+      // In Three.js (-Z = north), rotating around +X by +pitch raises the -Z (north) end when dh > 0
+      pushBox(fcx, fcy, fcz, fw, 0.3, slopeLen, stoneMat, null, pitch, 0, 0);
+      for (const rx of [f[0] + 0.08, f[1] - 0.08]) {
+        pushBox(rx, fcy + 0.92, fcz, 0.09, 0.09, slopeLen, trimMat, accent, pitch, 0, 0);
+      }
+    }
+  }
+
+  if (def.towerBounds) {
+    const [tx0, tx1, tn0, tn1] = def.towerBounds;
+    for (const tx of [tx0 + 0.16, tx1 - 0.16]) {
+      for (const tz of [-(tn0 + 0.16), -(tn1 - 0.16)]) {
+        pushPillar(tx, groundFloor, floor + 0.9, tz, 1.0);
+      }
+    }
+  }
+
+  return {
+    id: def.id ?? 'trolley-infill-station',
+    instances,
+    instanceCount: instances.length,
+  };
+}
+
 export function createExpansionOverlayRegistry() {
   const builders = new Map([
     ['lantern-pavilion', buildLanternPavilion],
     ['plaza-kiosk', buildPlazaKiosk],
+    ['trolley-infill-station', buildTrolleyInfillStation],
   ]);
 
   return {

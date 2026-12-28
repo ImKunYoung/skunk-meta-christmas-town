@@ -108,7 +108,7 @@ test('spotCategory maps every district landmark kind to a valid filter category'
 
 test('districtOf, nearestTransitPlatform, and groupByDistrict work across all spots and platforms', () => {
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 8);
+  assert.equal(platforms.length, 10);
 
   const cafeMarigold = spots.find((s) => s.id === 'cafe-marigold');
   assert.ok(cafeMarigold);
