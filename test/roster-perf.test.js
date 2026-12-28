@@ -1009,10 +1009,14 @@ test('src/hud-session.js uses single-pass rangeByPeer snapshots, in-place reconc
     'expected only one finally { activeVoiceRangeSnapshot = null; } guard in src/hud-session.js',
   );
 
+  const closedSyncFn = mainSrc.match(/function syncClosedRosterVoiceRange\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(closedSyncFn, 'expected syncClosedRosterVoiceRange in src/hud-session.js');
+  assert.match(closedSyncFn[1], /renderMicStatus\(\{ announce: false, inRangeCount \}\);/);
+
   const refreshFn = mainSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(refreshFn, 'expected refreshRosterAreas in src/hud-session.js');
+  assert.match(refreshFn[1], /syncClosedRosterVoiceRange\(\);/);
   assert.match(refreshFn[1], /syncRosterVoiceRangeSnapshot\(/);
-  assert.match(refreshFn[1], /renderMicStatus\(\{ announce: false, inRangeCount \}\);/);
 
   const micFn = mainSrc.match(
     /function renderMicStatus\(\{ announce = true, inRangeCount = undefined \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
@@ -1312,10 +1316,18 @@ test('src/hud-session.js dirty-checks renderChatScope and reuses single-pass voi
   assert.match(syncSnapshotFn[1], /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
   assert.doesNotMatch(syncSnapshotFn[1], /renderChatScope\(\)/);
 
+  const closedSyncFn = hudSrc.match(/function syncClosedRosterVoiceRange\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(closedSyncFn, 'expected syncClosedRosterVoiceRange in src/hud-session.js');
+  assert.match(
+    closedSyncFn[1],
+    /countVoiceRangePeers\(self,\s*others,\s*\{\s*blockedPeers,?\s*\}\)/,
+  );
+  assert.match(closedSyncFn[1], /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
+  assert.doesNotMatch(closedSyncFn[1], /renderChatScope\(\)/);
+
   const refreshFn = hudSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(refreshFn, 'expected refreshRosterAreas in src/hud-session.js');
-  assert.match(refreshFn[1], /countVoiceRangePeers\(self,\s*others,\s*\{\s*blockedPeers,?\s*\}\)/);
-  assert.match(refreshFn[1], /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
+  assert.match(refreshFn[1], /syncClosedRosterVoiceRange\(\);/);
   assert.match(refreshFn[1], /syncRosterVoiceRangeSnapshot\(/);
   assert.doesNotMatch(refreshFn[1], /renderChatScope\(\)/);
 
@@ -1323,6 +1335,7 @@ test('src/hud-session.js dirty-checks renderChatScope and reuses single-pass voi
     /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
   );
   assert.ok(updatePresenceFn, 'expected updatePresence in src/hud-session.js');
+  assert.match(updatePresenceFn[1], /syncClosedRosterVoiceRange\(\);/);
   assert.match(updatePresenceFn[1], /syncRosterVoiceRangeSnapshot\(/);
   assert.doesNotMatch(updatePresenceFn[1], /renderChatScope\(\)/);
 
@@ -1554,6 +1567,17 @@ test('src/hud-session.js gates updatePresence roster DOM rebuilds behind presenc
     'expected !presenceCard?.open early return before lastRosterLocale, rosterRows mutations, and syncRosterVoiceRangeSnapshot',
   );
 
+  const closedSyncFn = hudSrc.match(
+    /function syncClosedRosterVoiceRange\(\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(closedSyncFn, 'expected syncClosedRosterVoiceRange in src/hud-session.js');
+  assert.match(
+    closedSyncFn[1],
+    /countVoiceRangePeers\(self,\s*others,\s*\{\s*blockedPeers,?\s*\}\)/,
+  );
+  assert.match(closedSyncFn[1], /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
+  assert.match(closedSyncFn[1], /renderMicStatus\(\{\s*announce:\s*false,\s*inRangeCount\s*\}\)/);
+
   const fastPathBlock = body.slice(fastPathIdx, lastLocaleIdx);
   assert.match(fastPathBlock, /rosterPresenceDirty = true;/);
   assert.match(
@@ -1561,9 +1585,7 @@ test('src/hud-session.js gates updatePresence roster DOM rebuilds behind presenc
     /rosterRefreshExistingDirty = rosterRefreshExistingDirty \|\| refreshExisting;/,
   );
   assert.match(fastPathBlock, /soloBannerController\.syncPresence\(others\.size\);/);
-  assert.match(fastPathBlock, /countVoiceRangePeers\(self,\s*others,\s*\{\s*blockedPeers,?\s*\}\)/);
-  assert.match(fastPathBlock, /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
-  assert.match(fastPathBlock, /renderMicStatus\(\{\s*announce:\s*false,\s*inRangeCount\s*\}\)/);
+  assert.match(fastPathBlock, /syncClosedRosterVoiceRange\(\);/);
   assert.match(fastPathBlock, /if \(isMentionPopoverOpen\(\)\) updateMentionAutocomplete\(\);/);
   assert.match(fastPathBlock, /syncOpenVisitorCard\(\);/);
   assert.match(
@@ -1576,12 +1598,16 @@ test('src/hud-session.js gates updatePresence roster DOM rebuilds behind presenc
 
 test('updatePresence closed-drawer fast path skips hidden DOM work and flushes membership, reconnect, movement, and locale changes on open', () => {
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const closedSyncMatch = hudSrc.match(
+    /function syncClosedRosterVoiceRange\(\)\s*\{[\s\S]*?\n {2}\}/,
+  );
   const updatePresenceMatch = hudSrc.match(
     /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{[\s\S]*?\n {2}\}/,
   );
   const onOpenMatch = hudSrc.match(
     /overlayManager\.register\('room-switcher',\s*\{[\s\S]*?onOpen:\s*(\(\)\s*=>\s*\{[\s\S]*?\n {4}\}),/,
   );
+  assert.ok(closedSyncMatch, 'expected syncClosedRosterVoiceRange source');
   assert.ok(updatePresenceMatch, 'expected updatePresence source');
   assert.ok(onOpenMatch, 'expected room-switcher onOpen source');
 
@@ -1701,7 +1727,8 @@ test('updatePresence closed-drawer fast path skips hidden DOM work and flushes m
       };
       let micState = getMicState();
       const syncEnv = () => { micState = getMicState(); };
-      ${updatePresenceMatch[0].replace('countVoiceRangePeers(', 'trackedCountVoiceRangePeers(')}
+      ${closedSyncMatch[0].replace('countVoiceRangePeers(', 'trackedCountVoiceRangePeers(')}
+      ${updatePresenceMatch[0]}
       const onOpen = ${onOpenMatch[1]};
       return {
         updatePresence: (opts) => { syncEnv(); return updatePresence(opts); },
