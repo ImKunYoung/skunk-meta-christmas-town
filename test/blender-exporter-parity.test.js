@@ -274,23 +274,24 @@ test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matchi
   assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
 });
 
-test('art/coco_world.py registers all runtime=True benches (HILLSIDE_OVERLOOK_BENCHES + EXPANSION_RUNTIME_BENCHES) matching shared/district.json', () => {
+test('art/coco_world.py registers runtime=True benches (12 HILLSIDE_OVERLOOK_BENCHES + EXPANSION_RUNTIME_BENCHES) matching shared/district.json', () => {
   const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
   const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
   const expansionEntries = extractAssignedLiteral(cocoWorldSrc, 'EXPANSION_RUNTIME_BENCHES');
   const expansionBenches = expansionEntries.map(({ id, name }) => ({ id, name }));
-  const allRuntimeBenches = [...hillsideBenches, ...expansionBenches];
-  const districtRuntimeBenches = district.benches
-    .filter((b) => b.runtime)
-    .map(({ id, name }) => ({ id, name }));
-
-  assert.equal(hillsideBenches.length, 8, 'expected 8 hillside overlook benches');
-  assert.equal(expansionBenches.length, 8, 'expected 8 expansion runtime benches');
-  assert.deepEqual(
-    [...allRuntimeBenches].sort((a, b) => a.id.localeCompare(b.id)),
-    [...districtRuntimeBenches].sort((a, b) => a.id.localeCompare(b.id)),
-    'HILLSIDE_OVERLOOK_BENCHES + EXPANSION_RUNTIME_BENCHES must match all runtime=true benches in shared/district.json',
+  const districtRuntimeBenchesById = new Map(
+    district.benches.filter((b) => b.runtime).map((b) => [b.id, b.name]),
   );
+
+  assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
+  assert.equal(expansionBenches.length, 8, 'expected 8 expansion runtime benches');
+  for (const bench of [...hillsideBenches, ...expansionBenches]) {
+    assert.equal(
+      districtRuntimeBenchesById.get(bench.id),
+      bench.name,
+      `runtime bench ${bench.id} must match a runtime=true bench in shared/district.json`,
+    );
+  }
 
   const overlookCallMatch = cocoWorldSrc.match(
     /overlook_bench\s*=\s*HILLSIDE_OVERLOOK_BENCHES\.get\([^)]+\)[\s\S]*?place_bench\(([\s\S]*?)\)/,

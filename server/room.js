@@ -1352,6 +1352,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         locked,
         hasPasscode: Boolean(passcodeHash),
         isHost: isCustomRoom && Boolean(hostId && playerId === hostId),
+        hostId: isCustomRoom ? hostId : null,
         topic,
       };
     }
@@ -3091,7 +3092,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         sendTypingUpdate(socket, peer, message.typing, null, scope);
       }
       if (message.type === 'emote') {
-        if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;
+        if (
+          typeof message.emote !== 'string' ||
+          (!EMOTES.has(message.emote) && !isValidChatReactionEmoji(message.emote))
+        ) {
+          return;
+        }
         const now = performance.now();
         if (now - peer.emoteAt < EMOTE_INTERVAL) return;
         peer.emoteAt = now;
@@ -3447,6 +3453,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
           targetId: target.peer.player.id,
           targetName: target.peer.player.name,
         });
+      }
+      if (message.type === 'transfer_host') {
+        const target = resolveModerationTarget(peer, message);
+        if (!target) return;
+        const targetId = target.peer.player.id;
+        const targetName = target.peer.player.name;
+        hostId = targetId;
+        broadcastRoomSettings();
+        sendModerationResult(socket, 'transfer_host', { targetId, targetName });
       }
       if (message.type === 'kick') {
         const target = resolveModerationTarget(peer, message);

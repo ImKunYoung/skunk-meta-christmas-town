@@ -4,8 +4,10 @@ import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { PerspectiveCamera, Scene } from 'three';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
+import { CHAT_REACTION_EMOJIS } from '../shared/chat-reactions.js';
 import {
   allTransitPlatforms,
   canStand,
@@ -32,6 +34,7 @@ import {
   VOICE_SAMPLES,
   voiceVolume,
 } from '../shared/voice.js';
+import { createCharacter, createCharacterSystem } from '../src/character.js';
 
 async function start(t, port = 0, publicOrigin, options) {
   const { http, stop } = createCityServer(publicOrigin, options);
@@ -2268,7 +2271,7 @@ test('all 57 district spots including center-blocked spots spawn guests safely o
     'guitar-bazaar',
     'cafe-cantina-musica',
   ]);
-  assert.equal(spots.length, 57);
+  assert.equal(spots.length, 62);
 
   for (const spot of spots) {
     const client = await connect(origin, 'SpotGuest', undefined, undefined, { spotId: spot.id });
@@ -5929,5 +5932,212 @@ test('relayVoice shares one immutable 357-byte Buffer per quantized attenuated v
 
   for (const client of [speaker, listenerA, listenerB, listenerC]) {
     client.wire.terminate();
+  }
+});
+
+test('emote handler broadcasts curated chat reaction emojis, rejects unapproved strings, and enforces 1000 ms cooldown', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  // Unapproved emojis, unknown strings, empty strings, and non-strings are dropped.
+  a.send({ type: 'emote', emote: '🦄' });
+  a.send({ type: 'emote', emote: 'unknown-emote' });
+  a.send({ type: 'emote', emote: '' });
+  a.send({ type: 'emote', emote: 123 });
+
+  // Curated emoji from CHAT_REACTION_EMOJIS is accepted and broadcast.
+  const firstEmoji = CHAT_REACTION_EMOJIS.find((item) => item.emoji === '🔥')?.emoji ?? '🔥';
+  a.send({ type: 'emote', emote: firstEmoji });
+  const emojiA = await a.take('emote');
+  const emojiB = await b.take('emote');
+  assert.deepEqual(emojiA, { type: 'emote', id: a.welcome.self.id, emote: firstEmoji });
+  assert.deepEqual(emojiB, { type: 'emote', id: a.welcome.self.id, emote: firstEmoji });
+
+  // Rapid follow-up within EMOTE_INTERVAL (1000 ms) is rate-limited for both emojis and named emotes.
+  a.send({ type: 'emote', emote: '🌮' });
+  a.send({ type: 'emote', emote: 'wave' });
+  b.send({ type: 'emote', emote: '✨' });
+  const peerEmojiA = await a.take('emote');
+  const peerEmojiB = await b.take('emote');
+  assert.deepEqual(peerEmojiA, { type: 'emote', id: b.welcome.self.id, emote: '✨' });
+  assert.deepEqual(peerEmojiB, { type: 'emote', id: b.welcome.self.id, emote: '✨' });
+  assert.equal(
+    b.inbox.filter((packet) => packet.type === 'emote').length,
+    0,
+    'rate-limited emoji and named emotes must not be broadcast',
+  );
+
+  // After 1000 ms cooldown, the original peer can send another curated emoji.
+  await delay(1050);
+  a.send({ type: 'emote', emote: '🌮' });
+  const nextEmojiB = await b.take('emote');
+  assert.deepEqual(nextEmojiB, { type: 'emote', id: a.welcome.self.id, emote: '🌮' });
+});
+
+test('overhead emoji reactions render in .avatar-reaction above active chat bubbles without overwriting chat text', () => {
+  const previousDocument = globalThis.document;
+  const appended = [];
+  const createMockElement = (tag) => {
+    const attrs = new Map();
+    const styles = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      hidden: false,
+      offsetHeight: 36,
+      dataset: {},
+      style: {
+        transform: '',
+        opacity: '',
+        setProperty(name, value) {
+          styles.set(name, String(value));
+        },
+        getPropertyValue(name) {
+          return styles.get(name) ?? '';
+        },
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      append(...nodes) {
+        children.push(...nodes);
+      },
+      remove() {
+        el.removed = true;
+      },
+      removed: false,
+      children,
+    };
+    return el;
+  };
+
+  globalThis.document = {
+    createElement: createMockElement,
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+
+  const namesContainer = {
+    append(...nodes) {
+      appended.push(...nodes);
+    },
+  };
+
+  const parseTranslateY = (transform) => {
+    const match = /translate3d\(-?\d+px,(-?\d+)px,0\)/.exec(transform);
+    return match ? Number(match[1]) : NaN;
+  };
+
+  try {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+    camera.position.set(0, 2.0, -4);
+    camera.lookAt(0, 1.5, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    const sys = createCharacterSystem(scene, namesContainer, { initialCapacity: 2 });
+    const actor = sys.add({
+      id: 'peer-1',
+      name: 'Alma',
+      color: '#ff9238',
+      x: 0,
+      north: 10,
+      floor: 0,
+      angle: 0,
+    });
+
+    // Show a chat bubble, then trigger a curated emoji reaction.
+    sys.showBubble('peer-1', 'Meet at the plaza!');
+    sys.triggerEmote('peer-1', '🔥');
+
+    // Curated emoji must not overwrite chat bubble text or trigger a named body animation.
+    assert.equal(actor.bubble.textContent, 'Meet at the plaza!');
+    assert.equal(actor.bubble.className, 'avatar-bubble');
+    assert.equal(actor.activeEmote, null);
+    assert.ok(actor.reaction, 'expected dedicated .avatar-reaction element');
+    assert.equal(actor.reaction.className, 'avatar-reaction');
+    assert.equal(actor.reaction.textContent, '🔥');
+
+    sys.animate(camera, 1280, 720, 0.016, false);
+    assert.equal(actor.bubble.hidden, false);
+    assert.equal(actor.reaction.hidden, false);
+
+    const bubbleY = parseTranslateY(actor.bubble.style.transform);
+    const reactionY = parseTranslateY(actor.reaction.style.transform);
+    assert.ok(Number.isFinite(bubbleY), `expected finite bubbleY, got ${bubbleY}`);
+    assert.ok(Number.isFinite(reactionY), `expected finite reactionY, got ${reactionY}`);
+    assert.ok(
+      reactionY < bubbleY,
+      `expected .avatar-reaction (${reactionY}) to float strictly above .avatar-bubble (${bubbleY})`,
+    );
+
+    // Reduced motion keeps the reaction anchored above the chat bubble without float-up drift.
+    actor.reactionStartedAt = performance.now() - 1500;
+    sys.animate(camera, 1280, 720, 0.016, true);
+    const reducedY = parseTranslateY(actor.reaction.style.transform);
+    sys.animate(camera, 1280, 720, 0.016, false);
+    const floatedY = parseTranslateY(actor.reaction.style.transform);
+    assert.ok(
+      floatedY < reducedY,
+      `expected animated reaction (${floatedY}) to float higher than reducedMotion (${reducedY})`,
+    );
+
+    // Named emotes trigger body animations while still preserving the chat bubble.
+    sys.triggerEmote('peer-1', 'wave');
+    assert.equal(actor.activeEmote, 'wave');
+    assert.equal(actor.bubble.textContent, 'Meet at the plaza!');
+    assert.equal(actor.reaction.textContent, '👋');
+
+    // Off-screen / culled avatar hides .avatar-reaction.
+    camera.position.set(0, 2.0, -4);
+    camera.lookAt(0, 1.5, 20);
+    camera.updateMatrixWorld();
+    sys.animate(camera, 1280, 720, 0.016, false);
+    assert.equal(actor.reaction.hidden, true);
+
+    // remove() cleans up .avatar-reaction.
+    const reactionEl = actor.reaction;
+    sys.remove('peer-1');
+    assert.equal(reactionEl.removed, true);
+
+    // Standalone createCharacter also preserves chat bubble beside .avatar-reaction and cleans up on dispose().
+    camera.lookAt(0, 1.5, -10);
+    camera.updateMatrixWorld();
+    const localChar = createCharacter(scene, namesContainer, {
+      id: 'local-1',
+      name: 'Miguel',
+      color: '#44aaff',
+      x: 0,
+      north: 10,
+      floor: 0,
+      angle: 0,
+    });
+    localChar.showBubble('Hola!');
+    localChar.triggerEmote('🌮');
+    localChar.animate(camera, 1280, 720, 0.016, false);
+    const localBubble = appended.findLast((el) => el.className === 'avatar-bubble');
+    const localReaction = appended.findLast((el) => el.className === 'avatar-reaction');
+    assert.equal(localBubble?.textContent, 'Hola!');
+    assert.equal(localReaction?.textContent, '🌮');
+    assert.equal(localReaction?.hidden, false);
+    assert.ok(
+      parseTranslateY(localReaction.style.transform) < parseTranslateY(localBubble.style.transform),
+    );
+    localChar.dispose();
+    assert.equal(localReaction.removed, true);
+    sys.dispose();
+  } finally {
+    if (previousDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = previousDocument;
+    }
   }
 });

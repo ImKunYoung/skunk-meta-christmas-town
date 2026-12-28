@@ -727,14 +727,46 @@ def grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=
     """
     hw, hd = 20.0, 24.0
     name = 'Estación Central'
-    # Main station deck (completely walkable across both platforms, north & south concourse decks!)
-    # West platform & Checkered Lobby (x: cx-20 .. cx-4.2)
-    deck(mesh, name, cx - hw, cx - 4.0, cy - hd, cy + hd, z, pave=False)
-    # East platform (x: cx+4.0 .. cx+20)
-    deck(mesh, name, cx + 4.0, cx + hw, cy - hd, cy + hd, z, pave=False)
+    # Main station deck (completely walkable across both platforms, north & south concourse decks,
+    # with clean cutouts at the foot of the West & East iron balcony stairways!)
+    # West platform & Checkered Lobby (x: cx-20 .. cx-4.0, cutout around x ∈ [cx-17.0, cx-15.2], y ∈ [cy-21.0, cy-13.0])
+    deck(mesh, name, cx - hw, cx - 17.0, cy - hd, cy + hd, z, pave=False)
+    deck(mesh, name, cx - 15.2, cx - 4.0, cy - hd, cy + hd, z, pave=False)
+    deck(mesh, name, cx - 17.0, cx - 15.2, cy - hd, cy - 21.0, z, pave=False)
+    deck(mesh, name, cx - 17.0, cx - 15.2, cy - 13.0, cy + hd, z, pave=False)
+    # East platform (x: cx+4.0 .. cx+20, cutout around x ∈ [cx+15.2, cx+17.0], y ∈ [cy-14.6, cy-6.6])
+    deck(mesh, name, cx + 4.0, cx + 15.2, cy - hd, cy + hd, z, pave=False)
+    deck(mesh, name, cx + 17.0, cx + hw, cy - hd, cy + hd, z, pave=False)
+    deck(mesh, name, cx + 15.2, cx + 17.0, cy - hd, cy - 14.6, z, pave=False)
+    deck(mesh, name, cx + 15.2, cx + 17.0, cy - 6.6, cy + hd, z, pave=False)
     # Track bed (slightly recessed -0.25m, also bridge-crossable at south & north ends + overhead footbridge!)
     deck(mesh, name, cx - 4.2, cx + 4.2, cy - hd, cy - hd + 6.5, z, pave=False)
     deck(mesh, name, cx - 4.2, cx + 4.2, cy + hd - 6.5, cy + hd, z, pave=False)
+    # Walkable wrought-iron side balconies (z+4.4 = 7.1, z+8.4 = 11.1) and clock footbridge (z+5.8 = 8.5)
+    deck(mesh, name, cx - 19.4, cx - 17.0, cy - 22.0, cy - 4.4, z + 4.4, pave=False)
+    deck(mesh, name, cx - 19.4, cx - 17.0, cy + 4.4, cy + 22.0, z + 4.4, pave=False)
+    deck(mesh, name, cx + 17.0, cx + 19.4, cy - 22.0, cy - 4.4, z + 4.4, pave=False)
+    deck(mesh, name, cx + 17.0, cx + 19.4, cy + 4.4, cy + 22.0, z + 4.4, pave=False)
+    deck(mesh, name, cx - 19.4, cx + 19.4, cy - 1.6, cy + 1.6, z + 5.8, pave=False)
+    deck(mesh, name, cx - 19.4, cx - 17.0, cy - 22.0, cy + 22.0, z + 8.4, pave=False)
+    deck(mesh, name, cx + 17.0, cx + 19.4, cy - 22.0, cy + 22.0, z + 8.4, pave=False)
+    # Sloped iron stair flights & landings connecting z=2.7 <-> 7.1 <-> 8.5 <-> 11.1
+    mesh.layout.walks.extend([
+        (name, cx - 17.0, cx - 15.2, cy - 21.0, cy - 13.0, z, z + 4.4, 'y'),
+        (name, cx - 17.4, cx - 15.2, cy - 13.0, cy - 11.0, z + 4.4),
+        (name, cx + 15.2, cx + 17.0, cy - 14.6, cy - 6.6, z, z + 4.4, 'y'),
+        (name, cx + 15.2, cx + 17.4, cy - 6.6, cy - 4.6, z + 4.4),
+        (name, cx - 19.2, cx - 17.0, cy - 4.4, cy - 1.6, z + 4.4, z + 5.8, 'y'),
+        (name, cx - 19.2, cx - 17.0, cy + 1.6, cy + 4.4, z + 5.8, z + 4.4, 'y'),
+        (name, cx + 17.0, cx + 19.2, cy - 4.4, cy - 1.6, z + 4.4, z + 5.8, 'y'),
+        (name, cx + 17.0, cx + 19.2, cy + 1.6, cy + 4.4, z + 5.8, z + 4.4, 'y'),
+        (name, cx - 17.4, cx - 15.2, cy + 10.0, cy + 12.0, z + 4.4),
+        (name, cx - 17.0, cx - 15.2, cy + 12.0, cy + 19.5, z + 4.4, z + 8.4, 'y'),
+        (name, cx - 17.4, cx - 15.2, cy + 19.5, cy + 21.5, z + 8.4),
+        (name, cx + 15.2, cx + 17.4, cy + 10.0, cy + 12.0, z + 4.4),
+        (name, cx + 15.2, cx + 17.0, cy + 12.0, cy + 19.5, z + 4.4, z + 8.4, 'y'),
+        (name, cx + 15.2, cx + 17.4, cy + 19.5, cy + 21.5, z + 8.4),
+    ])
     # Subtle track bed slab underneath
     mesh.box(cx, cy, z - 0.38, 8.6, hd * 2, 0.35, 'basalt')
     # Steel rails running all the way through the station (North-South)
@@ -852,6 +884,21 @@ def grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=
         'grand-central-station', 'Estación Central de los Muertos',
         '중앙 기차·트램역 · Grand Central Trolley Hall',
         cx - 7.5, cy, z, 8.5, 'station', 'Ring Departure Bell & Board Trolley', False, 'station_bell',
+    )
+    place_bench(
+        inst_col, mesh.layout, archetypes,
+        'station-clock-bridge-bench', 'Estación Central Clock Bridge Bench',
+        cx + 4.5, cy + 1.0, z + 5.8, pi, 'Sit & Rest',
+    )
+    mesh.layout.add_spot(
+        'spot-station-clock-footbridge', 'Estación Central Clock Footbridge',
+        '중앙역 황금 시계 구름다리 · Golden Clock Overpass',
+        cx, cy, z + 5.8, 2.6, 'rest', 'Ring the Golden Clock Chime', False, 'crystal_shimmer',
+    )
+    mesh.layout.add_event(
+        'evt-station-clock-footbridge', '중앙역 황금 시계 구름다리',
+        '선로 위 황금 시계 구름다리에서 중앙역 대합실과 양쪽 2층 발코니가 한눈에 펼쳐집니다!',
+        cx, cy, z + 5.8, 6.5, 'crystal_shimmer', [523.25, 659.25, 783.99, 1046.5],
     )
 
 

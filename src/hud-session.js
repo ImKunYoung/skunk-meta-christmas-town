@@ -1,4 +1,9 @@
 import {
+  CHAT_REACTION_EMOJIS,
+  getChatReactionLabelKey,
+  isValidChatReactionEmoji,
+} from '../shared/chat-reactions.js';
+import {
   buildInviteUrl,
   buildLandmarkUrl,
   findNearestSpot,
@@ -508,6 +513,7 @@ export function syncVisitorHostActions(
           candidates: [
             row.hostLowerHandButton,
             row.hostKickButton,
+            row.hostTransferButton,
             row.blockButton,
             row.muteButton,
             row.closeBtn,
@@ -526,6 +532,7 @@ export function syncVisitorHostActions(
           doc: rowDoc,
           candidates: [
             row.hostKickButton,
+            row.hostTransferButton,
             row.hostMuteButton,
             row.blockButton,
             row.muteButton,
@@ -538,6 +545,19 @@ export function syncVisitorHostActions(
       row.hostLowerHandButton.textContent = translate('moderation.lowerHand');
       row.hostLowerHandButton.setAttribute('aria-label', lowerAria);
       row.hostLowerHandButton.title = lowerAria;
+    }
+    if (row.hostTransferButton) {
+      const confirmingSamePeer =
+        row.hostTransferButton.dataset.confirm === 'true' &&
+        row.hostTransferButton.dataset.confirmId === player.id;
+      if (!confirmingSamePeer) {
+        delete row.hostTransferButton.dataset.confirm;
+        delete row.hostTransferButton.dataset.confirmId;
+        const transferAria = translate('moderation.makeHostAria', { name: player.name });
+        row.hostTransferButton.textContent = translate('moderation.makeHost');
+        row.hostTransferButton.setAttribute('aria-label', transferAria);
+        row.hostTransferButton.title = transferAria;
+      }
     }
     if (row.hostKickButton) {
       const confirmingSamePeer =
@@ -552,9 +572,15 @@ export function syncVisitorHostActions(
         row.hostKickButton.title = kickAria;
       }
     }
-  } else if (row.hostKickButton) {
-    delete row.hostKickButton.dataset.confirm;
-    delete row.hostKickButton.dataset.confirmId;
+  } else {
+    if (row.hostTransferButton) {
+      delete row.hostTransferButton.dataset.confirm;
+      delete row.hostTransferButton.dataset.confirmId;
+    }
+    if (row.hostKickButton) {
+      delete row.hostKickButton.dataset.confirm;
+      delete row.hostKickButton.dataset.confirmId;
+    }
   }
 }
 
@@ -576,9 +602,11 @@ export function bindVisitorControlHandlers(
     syncVisitorVolume,
     requestHostMutePeer = null,
     requestHostLowerHand = null,
+    requestHostTransfer = null,
     requestHostKickPeer = null,
     onBeforeJump,
     onAfterMessage,
+    onBeforeTransferHost = null,
     onBeforeKick = null,
     translate = null,
     announcer = null,
@@ -629,6 +657,27 @@ export function bindVisitorControlHandlers(
     if (!id) return;
     setPeerBlocked(id, !blockedPeers.has(id));
   });
+  let transferConfirmTimer = null;
+  function clearTransferConfirm() {
+    if (transferConfirmTimer !== null) {
+      clearTimeout(transferConfirmTimer);
+      transferConfirmTimer = null;
+    }
+    if (!controls.hostTransferButton) return;
+    delete controls.hostTransferButton.dataset.confirm;
+    delete controls.hostTransferButton.dataset.confirmId;
+    const id = getPeerId();
+    const live = id ? others.get(id) : null;
+    if (translate) {
+      controls.hostTransferButton.textContent = translate('moderation.makeHost');
+      if (live?.name) {
+        controls.hostTransferButton.setAttribute(
+          'aria-label',
+          translate('moderation.makeHostAria', { name: live.name }),
+        );
+      }
+    }
+  }
   let kickConfirmTimer = null;
   function clearKickConfirm() {
     if (kickConfirmTimer !== null) {
@@ -657,6 +706,34 @@ export function bindVisitorControlHandlers(
   controls.hostLowerHandButton?.addEventListener('click', () => {
     const id = getPeerId();
     if (id) requestHostLowerHand?.(id);
+  });
+  controls.hostTransferButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const btn = controls.hostTransferButton;
+    if (btn.dataset.confirm === 'true' && btn.dataset.confirmId === id) {
+      clearTransferConfirm();
+      onBeforeTransferHost?.(id);
+      requestHostTransfer?.(id);
+      return;
+    }
+    if (transferConfirmTimer !== null) {
+      clearTimeout(transferConfirmTimer);
+      transferConfirmTimer = null;
+    }
+    const live = others.get(id);
+    btn.dataset.confirm = 'true';
+    btn.dataset.confirmId = id;
+    if (translate) {
+      btn.textContent = translate('moderation.makeHostConfirm');
+      const aria = translate('moderation.makeHostConfirmAria', { name: live?.name ?? '' });
+      btn.setAttribute('aria-label', aria);
+      announcer?.announcePolite?.(aria, { dedupeKey: 'host-transfer-confirm', forceRepeat: true });
+    }
+    transferConfirmTimer = setTimeout(() => {
+      transferConfirmTimer = null;
+      clearTransferConfirm();
+    }, 4000);
   });
   controls.hostKickButton?.addEventListener('click', () => {
     const id = getPeerId();
@@ -1032,6 +1109,8 @@ export function createHudSession(bridge) {
   const chatAlertToggle = get('chat-alert-toggle');
   const chatUnread = get('chat-unread');
   const emoteBar = get('emote-bar');
+  const emotePickerToggle = get('emote-picker-toggle');
+  const emotePickerPopover = get('emote-picker-popover');
   const raiseHandBtn = get('raise-hand-btn');
   const raiseHandLabel = get('raise-hand-label');
   const emoteSelfBadge = get('emote-self-badge');
@@ -2485,19 +2564,31 @@ export function createHudSession(bridge) {
     locked: false,
     hasPasscode: false,
     isHost: false,
+    hostId: null,
     topic: '',
   };
   let roomSettings = { ...DEFAULT_ROOM_SETTINGS };
 
   function normalizeRoomSettings(raw) {
     if (!raw || typeof raw !== 'object') return { ...DEFAULT_ROOM_SETTINGS };
+    const hostId = typeof raw.hostId === 'string' && raw.hostId.trim() ? raw.hostId.trim() : null;
     return {
       unlisted: Boolean(raw.unlisted),
       locked: Boolean(raw.locked),
       hasPasscode: Boolean(raw.hasPasscode),
       isHost: Boolean(raw.isHost),
+      hostId,
       topic: typeof raw.topic === 'string' ? raw.topic.trim() : '',
     };
+  }
+
+  function getActiveRoomHostId() {
+    return !isAutoOverflowRoom(getActiveRoomId()) ? roomSettings.hostId : null;
+  }
+
+  function isPlayerRoomHost(playerId) {
+    const activeHostId = getActiveRoomHostId();
+    return Boolean(activeHostId && playerId && playerId === activeHostId);
   }
 
   function isHostInCustomRoom() {
@@ -2541,17 +2632,36 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'lower_hand', all: true }));
   }
 
+  function requestHostTransfer(targetId) {
+    if (!isHostInCustomRoom() || !targetId || socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'transfer_host', targetId }));
+  }
+
   function requestHostKickPeer(targetId) {
     if (!isHostInCustomRoom() || !targetId || socket?.readyState !== WebSocket.OPEN) return;
     socket.send(JSON.stringify({ type: 'kick', targetId }));
   }
 
+  function syncHostNameplates() {
+    if (self) {
+      world.setLocalHost?.(isPlayerRoomHost(self.id));
+    }
+    for (const id of others.keys()) {
+      world.setHost?.(id, isPlayerRoomHost(id));
+    }
+  }
+
   function refreshHostModerationUI() {
+    if (self) {
+      const selfRow = rosterRows.get(self.id);
+      if (selfRow) updateRosterRowVoice(selfRow, self);
+    }
     for (const [id, row] of rosterRows) {
       const peer = others.get(id);
       if (peer) updateRosterRowVoice(row, peer);
     }
     syncOpenVisitorCard();
+    syncHostNameplates();
   }
 
   const ensureHudRoomSwitcher = createDeferredLoader(
@@ -4771,6 +4881,10 @@ export function createHudSession(bridge) {
           updateCameraUI();
         }
       } else {
+        overlayManager.close('emote-picker-popover', {
+          reason: 'programmatic',
+          restoreFocus: false,
+        });
         closeVisitorCard({ restoreFocus: false, announce: false });
         cancelClickToMove({ clearHover: true });
         setInteractiveToastsPaused(true, { restoreFocus: false });
@@ -5342,6 +5456,18 @@ export function createHudSession(bridge) {
     },
   });
 
+  overlayManager.register('emote-picker-popover', {
+    element: emotePickerPopover,
+    trigger: emotePickerToggle,
+    isOpen: () => Boolean(emotePickerPopover && !emotePickerPopover.hidden),
+    open: () => {
+      applyEmotePickerState(true);
+    },
+    close: () => {
+      applyEmotePickerState(false);
+    },
+  });
+
   const districtMapOverlay = overlayManager.register('district-map', {
     element: null,
     trigger: mapToggle,
@@ -5896,6 +6022,16 @@ export function createHudSession(bridge) {
       row.quietBadge.hidden = !quiet || blocked;
       if (refreshStatic && row.quietBadgeText) row.quietBadgeText.textContent = t('hud.quietBadge');
     }
+    const isPeerHost = isPlayerRoomHost(player.id);
+    const hostStr = String(isPeerHost);
+    if (row.item.dataset.host !== hostStr) row.item.dataset.host = hostStr;
+    if (row.hostBadge) {
+      row.hostBadge.hidden = !isPeerHost;
+      if (refreshStatic) {
+        row.hostBadge.textContent = t('roster.hostBadge');
+        row.hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
+      }
+    }
     if (row.blockedBadge) {
       row.blockedBadge.hidden = !blocked;
       if (refreshStatic) row.blockedBadge.textContent = t('roster.blockedBadge');
@@ -6109,6 +6245,10 @@ export function createHudSession(bridge) {
   }
 
   function closeVisitorCard({ reason, restoreFocus = false, announce = false } = {}) {
+    if (visitorCard.hostTransferButton) {
+      delete visitorCard.hostTransferButton.dataset.confirm;
+      delete visitorCard.hostTransferButton.dataset.confirmId;
+    }
     if (visitorCard.hostKickButton) {
       delete visitorCard.hostKickButton.dataset.confirm;
       delete visitorCard.hostKickButton.dataset.confirmId;
@@ -6170,6 +6310,7 @@ export function createHudSession(bridge) {
       },
       requestHostMutePeer,
       requestHostLowerHand,
+      requestHostTransfer,
       requestHostKickPeer,
       onBeforeJump,
       onAfterMessage,
@@ -6251,10 +6392,15 @@ export function createHudSession(bridge) {
     const nameEl = document.createElement('span');
     nameEl.className = 'roster-name';
     nameEl.textContent = `${player.name}${own ? t('hud.youSuffix') : ''}`;
+    const hostBadge = document.createElement('span');
+    hostBadge.className = 'roster-host-badge';
+    hostBadge.textContent = t('roster.hostBadge');
+    hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
+    hostBadge.hidden = true;
     const presenceBadge = document.createElement('span');
     presenceBadge.className = 'presence-badge';
     presenceBadge.hidden = true;
-    nameRow.append(nameEl, presenceBadge);
+    nameRow.append(nameEl, hostBadge, presenceBadge);
 
     let blockedBadge = null;
     if (!own) {
@@ -6305,6 +6451,7 @@ export function createHudSession(bridge) {
     let hostActionsRow = null;
     let hostMuteButton = null;
     let hostLowerHandButton = null;
+    let hostTransferButton = null;
     let hostKickButton = null;
     let locateBtn = null;
     let followBtn = null;
@@ -6332,6 +6479,7 @@ export function createHudSession(bridge) {
         hostActionsRow,
         hostMuteButton,
         hostLowerHandButton,
+        hostTransferButton,
         hostKickButton,
         locateBtn,
         followBtn,
@@ -6353,6 +6501,7 @@ export function createHudSession(bridge) {
       item,
       dot,
       nameEl,
+      hostBadge,
       presenceBadge,
       customStatusEl,
       areaEl,
@@ -6372,6 +6521,7 @@ export function createHudSession(bridge) {
       hostActionsRow,
       hostMuteButton,
       hostLowerHandButton,
+      hostTransferButton,
       hostKickButton,
       locateBtn,
       followBtn,
@@ -7464,21 +7614,87 @@ export function createHudSession(bridge) {
     renderChatTyping();
   }
 
+  function ensureEmotePickerGrid() {
+    if (!emotePickerPopover || emotePickerPopover.childElementCount > 0) return;
+    const grid = document.createElement('div');
+    grid.className = 'emote-picker-grid';
+    for (const { emoji, labelKey } of CHAT_REACTION_EMOJIS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'emote-picker-item';
+      btn.dataset.emoteReaction = emoji;
+      btn.dataset.i18nAriaLabel = labelKey;
+      btn.dataset.i18nTitle = labelKey;
+      const label = t(labelKey);
+      btn.setAttribute('aria-label', label);
+      btn.title = label;
+      btn.textContent = emoji;
+      grid.append(btn);
+    }
+    emotePickerPopover.append(grid);
+  }
+
+  function applyEmotePickerState(open) {
+    if (!emotePickerPopover || !emotePickerToggle) return;
+    const next = Boolean(open);
+    if (next) ensureEmotePickerGrid();
+    emotePickerPopover.hidden = !next;
+    emotePickerToggle.setAttribute('aria-expanded', String(next));
+    emotePickerToggle.dataset.open = next ? 'true' : 'false';
+    if (emoteBar) {
+      if (next) emoteBar.dataset.pickerOpen = 'true';
+      else delete emoteBar.dataset.pickerOpen;
+    }
+    if (next) {
+      const [firstItem] = getFocusableWithin(emotePickerPopover);
+      firstItem?.focus({ preventScroll: true });
+    }
+  }
+
+  function isSupportedEmote(emote) {
+    return (
+      typeof emote === 'string' &&
+      (Object.hasOwn(EMOTE_LABEL_KEYS, emote) || isValidChatReactionEmoji(emote))
+    );
+  }
+
+  function formatEmoteLabel(emote) {
+    if (typeof emote !== 'string') return '';
+    if (Object.hasOwn(EMOTE_LABEL_KEYS, emote)) {
+      return t(EMOTE_LABEL_KEYS[emote]);
+    }
+    if (isValidChatReactionEmoji(emote)) {
+      const labelKey = getChatReactionLabelKey(emote);
+      const description = labelKey ? t(labelKey) : '';
+      return description ? `${emote} ${description}` : emote;
+    }
+    return '';
+  }
+
   function highlightEmoteButton(emote) {
-    for (const container of [emoteBar, photoPoseGroup]) {
-      const activeBtn = container?.querySelector(`[data-emote="${emote}"]`);
-      if (activeBtn) {
-        activeBtn.dataset.active = 'true';
-        setTimeout(() => {
-          delete activeBtn.dataset.active;
-        }, 350);
+    if (Object.hasOwn(EMOTE_LABEL_KEYS, emote)) {
+      for (const container of [emoteBar, photoPoseGroup]) {
+        const activeBtn = container?.querySelector(`[data-emote="${emote}"]`);
+        if (activeBtn) {
+          activeBtn.dataset.active = 'true';
+          setTimeout(() => {
+            delete activeBtn.dataset.active;
+          }, 350);
+        }
       }
+      return;
+    }
+    if (isValidChatReactionEmoji(emote) && emotePickerToggle) {
+      emotePickerToggle.dataset.active = 'true';
+      setTimeout(() => {
+        delete emotePickerToggle.dataset.active;
+      }, 350);
     }
   }
 
   function syncEmoteSelfBadge() {
-    if (activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
-      emoteSelfBadge.textContent = t(EMOTE_LABEL_KEYS[activeSelfEmote]);
+    if (activeSelfEmote && isSupportedEmote(activeSelfEmote)) {
+      emoteSelfBadge.textContent = formatEmoteLabel(activeSelfEmote);
       delete emoteSelfBadge.dataset.handRaised;
       emoteSelfBadge.hidden = false;
       return;
@@ -7516,9 +7732,8 @@ export function createHudSession(bridge) {
   }
 
   function showSelfEmote(emote) {
-    const key = EMOTE_LABEL_KEYS[emote];
-    if (!key) return;
-    const label = t(key);
+    const label = formatEmoteLabel(emote);
+    if (!label) return;
     activeSelfEmote = emote;
     syncEmoteSelfBadge();
     announcer.announcePolite(label);
@@ -7531,7 +7746,7 @@ export function createHudSession(bridge) {
   }
 
   function sendEmote(emote) {
-    if (!self || !EMOTE_LABEL_KEYS[emote] || socket?.readyState !== WebSocket.OPEN) return;
+    if (!self || !isSupportedEmote(emote) || socket?.readyState !== WebSocket.OPEN) return;
     const now = performance.now();
     if (now - lastEmote < EMOTE_COOLDOWN) return;
     lastEmote = now;
@@ -8824,6 +9039,7 @@ export function createHudSession(bridge) {
     world.setLocalPresence(self);
     world.setLocalQuietMode?.(quietMode);
     world.setLocalHandRaised?.(self.handRaised);
+    world.setLocalHost?.(isPlayerRoomHost(self.id));
     const welcomeMeetingSlides =
       packet.meetingSlides && typeof packet.meetingSlides === 'object' ? packet.meetingSlides : {};
     const welcomeMeetingDecks =
@@ -8871,6 +9087,7 @@ export function createHudSession(bridge) {
       world.add(normalizedPlayer);
       world.setQuietMode?.(normalizedPlayer.id, Boolean(normalizedPlayer.quietMode));
       world.setHandRaised?.(normalizedPlayer.id, Boolean(normalizedPlayer.handRaised));
+      world.setHost?.(normalizedPlayer.id, isPlayerRoomHost(normalizedPlayer.id));
       if (blockedPeers.has(normalizedPlayer.id)) {
         world.setVoice(normalizedPlayer.id, {
           mic: Boolean(normalizedPlayer.mic),
@@ -9381,6 +9598,8 @@ export function createHudSession(bridge) {
                 : t('moderation.hostLoweredAllHandsNone');
           } else if (packet.action === 'kick') {
             message = t('moderation.hostKickedPeer', { name: packet.targetName || '' });
+          } else if (packet.action === 'transfer_host') {
+            message = t('moderation.hostTransferredPeer', { name: packet.targetName || '' });
           }
           if (message) {
             showToast(message, '', { key: `host-mod-result:${packet.action}`, scope: 'room' });
@@ -9393,17 +9612,27 @@ export function createHudSession(bridge) {
         }
         case 'room_settings': {
           const prevIsHost = Boolean(roomSettings.isHost);
+          const prevHostId = roomSettings.hostId ?? null;
           roomSettings = normalizeRoomSettings(packet.roomSettings);
           roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
           hudRoomController?.handleRoomSettingsUpdated();
           meetingRuntime?.syncPresenter();
-          if (prevIsHost !== Boolean(roomSettings.isHost)) {
+          const hostChanged =
+            prevIsHost !== Boolean(roomSettings.isHost) ||
+            prevHostId !== (roomSettings.hostId ?? null);
+          if (hostChanged) {
             refreshVisibleChatControls();
             refreshHostModerationUI();
             if (!prevIsHost && roomSettings.isHost) {
-              showToast(t('toast.hostTransferredTitle'), t('toast.hostTransferredDetail'), {
+              const title = t('toast.hostTransferredTitle');
+              const detail = t('toast.hostTransferredDetail');
+              showToast(title, detail, {
                 key: 'host-transferred',
                 scope: 'room',
+              });
+              announcer.announcePolite(`${title}. ${detail}`, {
+                dedupeKey: 'host-transferred',
+                forceRepeat: true,
               });
             }
           }
@@ -9430,6 +9659,7 @@ export function createHudSession(bridge) {
           world.add(joinedPlayer);
           world.setQuietMode?.(joinedPlayer.id, Boolean(joinedPlayer.quietMode));
           world.setHandRaised?.(joinedPlayer.id, Boolean(joinedPlayer.handRaised));
+          world.setHost?.(joinedPlayer.id, isPlayerRoomHost(joinedPlayer.id));
           if (blockedPeers.has(joinedPlayer.id)) {
             world.setVoice(joinedPlayer.id, {
               mic: Boolean(joinedPlayer.mic),
@@ -10321,6 +10551,29 @@ export function createHudSession(bridge) {
     releaseHudFocus(event);
   });
   function handleEmoteActionClick(event) {
+    const pickerToggle = event.target.closest('#emote-picker-toggle');
+    if (pickerToggle) {
+      event.stopPropagation();
+      overlayManager.toggle('emote-picker-popover', {
+        opener: emotePickerToggle,
+        reason: event.detail === 0 ? 'keyboard' : 'programmatic',
+      });
+      return;
+    }
+    const reactionBtn = event.target.closest('[data-emote-reaction]');
+    if (reactionBtn) {
+      const emoji = reactionBtn.dataset.emoteReaction;
+      overlayManager.close('emote-picker-popover', {
+        reason: 'programmatic',
+        restoreFocus: false,
+      });
+      sendEmote(emoji);
+      releaseHudFocus(event);
+      return;
+    }
+    if (event.target.closest('#emote-picker-popover')) {
+      return;
+    }
     const handBtn = event.target.closest('[data-action="raise-hand"]');
     if (handBtn) {
       toggleRaiseHand();
@@ -10331,6 +10584,15 @@ export function createHudSession(bridge) {
     if (btn) sendEmote(btn.dataset.emote);
     releaseHudFocus(event);
   }
+  const handleEmotePickerFocusOut = (event) => {
+    if (!emotePickerPopover || emotePickerPopover.hidden) return;
+    const next = event.relatedTarget;
+    if (!(next instanceof Node)) return;
+    if (emotePickerPopover.contains(next) || emotePickerToggle?.contains(next)) return;
+    overlayManager.close('emote-picker-popover', { reason: 'programmatic', restoreFocus: false });
+  };
+  emotePickerPopover?.addEventListener('focusout', handleEmotePickerFocusOut);
+  emotePickerToggle?.addEventListener('focusout', handleEmotePickerFocusOut);
   emoteBar.addEventListener('click', handleEmoteActionClick);
   spotAction.addEventListener('click', (event) => {
     triggerInteraction();
