@@ -3,12 +3,14 @@ import { test } from 'node:test';
 import {
   alebrijes,
   allTransitPlatforms,
+  canStand,
   events,
+  floorAt,
   npcs,
   spots,
   transit,
 } from '../shared/navigation.js';
-import { createDistrictMap } from '../src/district-map.js';
+import { createDistrictMap, resolveAlebrijeGroundPoint } from '../src/district-map.js';
 import {
   localizeAlebrije,
   localizeEvent,
@@ -200,6 +202,8 @@ function setupDistrictMapHarness({
   spottedAlebrijes = new Set(),
   onTeleport = null,
   onCopyLandmarkLink = null,
+  onWaypointReached = null,
+  onWaypointChange = null,
 } = {}) {
   const byId = new Map();
   const register = (tag, id, ns = null) => {
@@ -315,6 +319,8 @@ function setupDistrictMapHarness({
     spottedAlebrijes,
     onTeleport,
     onCopyLandmarkLink,
+    onWaypointReached,
+    onWaypointChange,
   });
 
   return {
@@ -1360,6 +1366,117 @@ test('District Map enables Warp button on all 8 transit pins and invokes onTelep
       warpBtn.getAttribute('aria-label').startsWith(warpBtn.textContent),
       'Warp aria-label must start with visible label for transit pin in KO',
     );
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('all alebrije waypoints resolve to standable ground with orbitFloor preserved and complete on arrival', () => {
+  const reached = [];
+  const harness = setupDistrictMapHarness({
+    onWaypointReached: (target) => reached.push(target),
+  });
+  const { map, byId } = harness;
+
+  try {
+    setLocale('en');
+    map.open();
+
+    // Verify helper resolves every alebrije to standable ground within 2m of orbit center
+    // while keeping orbit altitude in orbitFloor.
+    for (const al of alebrijes) {
+      const resolved = resolveAlebrijeGroundPoint(al);
+      assert.equal(
+        resolved.orbitFloor,
+        al.cy ?? 0,
+        `${al.id} must preserve orbit altitude in orbitFloor`,
+      );
+      assert.equal(
+        canStand(resolved.x, resolved.north, resolved.floor),
+        true,
+        `${al.id} must resolve to standable ground`,
+      );
+      const ground = floorAt(resolved.x, resolved.north, resolved.floor);
+      assert.ok(
+        Math.abs(resolved.floor - ground) <= 3.2,
+        `${al.id} floor ${resolved.floor} must stay within 3.2m of floorAt (${ground})`,
+      );
+      const offsetDist = Math.hypot(resolved.x - (al.cx ?? 0), resolved.north - -(al.cz ?? 0));
+      assert.ok(
+        offsetDist <= 2.0,
+        `${al.id} standable offset ${offsetDist.toFixed(2)}m must stay within 2m of orbit center`,
+      );
+    }
+
+    // Specifically verify the 3 unwalkable orbit centers snap cleanly onto standable terrain
+    for (const unwalkableId of [
+      'alebrije-plaza-jaguar',
+      'alebrije-station-owl',
+      'alebrije-terrace-hummingbird',
+    ]) {
+      const al = alebrijes.find((entry) => entry.id === unwalkableId);
+      assert.ok(al, `expected ${unwalkableId} in district alebrijes`);
+      const resolved = resolveAlebrijeGroundPoint(al);
+      assert.equal(canStand(resolved.x, resolved.north, resolved.floor), true);
+      assert.ok(
+        Math.hypot(resolved.x - al.cx, resolved.north - -al.cz) <= 2.0,
+        `expected ${unwalkableId} to snap within 2m of orbit center`,
+      );
+    }
+
+    // Track every alebrije via the journal UI, verify ground coordinates, and complete arrival
+    byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
+    const buttons = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    assert.equal(buttons.length, alebrijes.length);
+
+    const waypointBtn = byId.get('map-detail-waypoint');
+    for (const btn of buttons) {
+      // Move player far away before tracking so waypoint isn't immediately cleared
+      harness.setSelf({
+        id: 'self',
+        name: 'Miguel',
+        color: '#ffd166',
+        x: -999,
+        north: -999,
+        floor: 0,
+        angle: 0,
+      });
+      btn.dispatchEvent({ type: 'click' });
+      waypointBtn.dispatchEvent({ type: 'click' });
+
+      const wp = map.getWaypoint();
+      assert.equal(wp?.kind, 'alebrije');
+      assert.equal(
+        canStand(wp.x, wp.north, wp.floor),
+        true,
+        `active waypoint for ${wp.id} must be standable`,
+      );
+      const ground = floorAt(wp.x, wp.north, wp.floor);
+      assert.ok(
+        Math.abs(wp.floor - ground) <= 3.2,
+        `active waypoint for ${wp.id} must be at ground floor, got ${wp.floor} vs ${ground}`,
+      );
+
+      // Stand at the resolved ground waypoint -> checkWaypointReached clears and fires callback
+      harness.setSelf({
+        id: 'self',
+        name: 'Miguel',
+        color: '#ffd166',
+        x: wp.x,
+        north: wp.north,
+        floor: wp.floor,
+        angle: 0,
+      });
+      assert.equal(
+        map.checkWaypointReached(),
+        true,
+        `standing at ${wp.id} waypoint must complete arrival`,
+      );
+      assert.equal(map.getWaypoint(), null, `${wp.id} waypoint must clear on arrival`);
+    }
+
+    assert.equal(reached.length, alebrijes.length);
   } finally {
     setLocale('en');
     harness.cleanup();

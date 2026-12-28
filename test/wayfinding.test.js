@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import * as THREE from 'three';
-import { RUN_SPEED, resolveSlidingStep, WALK_SPEED } from '../shared/navigation.js';
-import { createDistrictMap } from '../src/district-map.js';
+import {
+  alebrijes,
+  floorAt,
+  RUN_SPEED,
+  resolveSlidingStep,
+  WALK_SPEED,
+} from '../shared/navigation.js';
+import { createSoaringAlebrijes } from '../src/alebrijes.js';
+import { createDistrictMap, resolveAlebrijeGroundPoint } from '../src/district-map.js';
 import { setLocale, t } from '../src/i18n.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
 import { createMotionController } from '../src/motion.js';
@@ -1442,4 +1450,174 @@ test('syncWayfindingPill moves focus to #world before hiding #wayfinding-pill, m
   assert.equal(pill.hidden, false);
   assert.equal(fakeDoc.activeElement, actionBtn);
   assert.deepEqual(focusOrder, ['focus:wayfinding-action:pillHidden=false:jumpHidden=false']);
+});
+
+test('alebrije waypoint anchors 3D beacon on resolved ground floor and auto-clears only on matching sighting', () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 200);
+  camera.position.set(0, 2, 10);
+  camera.lookAt(0, 0, -10);
+  camera.updateMatrixWorld();
+
+  const targetAlebrije = alebrijes[0];
+  const otherAlebrije = alebrijes[1];
+  const resolved = resolveAlebrijeGroundPoint(targetAlebrije);
+  const ground = floorAt(resolved.x, resolved.north, resolved.floor);
+
+  // Place player >5.5m away from the waypoint so arrival cannot trigger
+  const self = {
+    id: 'self',
+    name: 'You',
+    x: resolved.x + 20,
+    north: resolved.north,
+    floor: resolved.floor,
+    angle: 0,
+  };
+  const others = new Map();
+  const h = createHudWayfindingHarness({ self, others, scene, camera });
+
+  let activeWaypoint = {
+    kind: 'alebrije',
+    id: targetAlebrije.id,
+    title: targetAlebrije.name,
+    x: resolved.x,
+    north: resolved.north,
+    floor: resolved.floor,
+  };
+  const mockDistrictMap = {
+    getWaypoint: () => activeWaypoint,
+    clearWaypoint: () => {
+      if (!activeWaypoint) return;
+      activeWaypoint = null;
+      h.controller.handleWaypointChange(null);
+    },
+  };
+
+  h.controller.handleWaypointChange(activeWaypoint);
+  h.controller.syncFrame(0.5);
+
+  const beaconGroup = scene.getObjectByName('waypoint-beacon');
+  assert.ok(beaconGroup, 'expected 3D waypoint-beacon group in scene');
+  assert.equal(beaconGroup.visible, true);
+  assert.equal(beaconGroup.position.x, resolved.x);
+  assert.equal(beaconGroup.position.y, resolved.floor);
+  assert.equal(beaconGroup.position.z, -resolved.north);
+  assert.ok(
+    Math.abs(beaconGroup.position.y - ground) <= 3.2,
+    `beacon Y (${beaconGroup.position.y}) must sit on ground floor (${ground}), not orbit altitude (${targetAlebrije.cy})`,
+  );
+  assert.ok(
+    beaconGroup.position.y < resolved.orbitFloor - 10,
+    'beacon Y must not be placed at soaring orbit altitude',
+  );
+  const ring = beaconGroup.children[2];
+  assert.equal(ring.position.y, 0.06, 'ground ring must sit at y = 0.06 above walkable terrain');
+
+  // Exercise the real checkInteractions() sighting block from src/hud-session.js
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function checkInteractions\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'expected checkInteractions() in src/hud-session.js');
+  const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
+  assert.ok(idxSection4 > 0, 'expected section 4 marker in checkInteractions');
+  const trimmedFn = `${fnMatch[0].slice(0, idxSection4)}\n  }`;
+
+  const soaring = createSoaringAlebrijes(new THREE.Scene(), [targetAlebrije, otherAlebrije]);
+  soaring.update(1.0);
+  const spottedAlebrijes = new Set();
+  let nowMs = 1000;
+  let nextSighting = null;
+
+  const sandbox = {
+    self,
+    riding: null,
+    sitting: false,
+    photoMode: false,
+    place: 'Plaza of Memories',
+    events: [],
+    spots: [],
+    alebrijes,
+    triggeredEvents: new Set(),
+    eventCooldowns: new Map(),
+    discoveredSpots: new Set(),
+    spottedAlebrijes,
+    lastAlebrijeSpotCheckAt: -Infinity,
+    manualSelectionOrigin: null,
+    manualSelectionId: null,
+    performance: { now: () => nowMs },
+    regionAt: () => ['Plaza of Memories'],
+    localizeAlebrije: (def) => ({ name: def?.name ?? def?.id ?? '', lore: def?.lore ?? '' }),
+    persistJournalProgress: () => {},
+    districtMap: {
+      syncProgress: () => {},
+      getWaypoint: mockDistrictMap.getWaypoint,
+      clearWaypoint: mockDistrictMap.clearWaypoint,
+    },
+    world: {
+      yaw: 0,
+      pitch: 0.4,
+      setMood: () => {},
+      alebrijes: {
+        querySighting: (params) => nextSighting ?? soaring.querySighting(params),
+      },
+    },
+    cocoAudio: { playAlebrijeSwoop: () => {} },
+    showToast: () => {},
+    announcer: { announcePolite: () => {} },
+    t: (k) => k,
+    updatePlaceBadge: () => {},
+    Math,
+    Number,
+    Set,
+    Map,
+    Infinity,
+  };
+  const checkInteractions = vm.runInNewContext(`(${trimmedFn})`, sandbox);
+
+  // Spotting an untracked alebrije must leave the active waypoint and beacon unchanged
+  nextSighting = {
+    id: otherAlebrije.id,
+    x: otherAlebrije.cx,
+    north: -otherAlebrije.cz,
+    def: otherAlebrije,
+  };
+  checkInteractions();
+  assert.equal(spottedAlebrijes.has(otherAlebrije.id), true);
+  assert.equal(activeWaypoint?.id, targetAlebrije.id);
+  assert.equal(beaconGroup.visible, true);
+
+  // Spotting the tracked alebrije via querySighting from >5.5m away clears the waypoint and hides the beacon
+  assert.ok(
+    Math.hypot(self.x - resolved.x, self.north - resolved.north) > 5.5,
+    'player must be more than 5.5m away to verify sighting auto-clear',
+  );
+  nextSighting = null;
+  nowMs += 500;
+  checkInteractions();
+  assert.equal(spottedAlebrijes.has(targetAlebrije.id), true);
+  assert.equal(activeWaypoint, null);
+  assert.equal(beaconGroup.visible, false);
+
+  // Spotting an alebrije must never clear a non-alebrije waypoint (e.g. landmark spot)
+  const thirdAlebrije = alebrijes[2];
+  activeWaypoint = {
+    kind: 'spot',
+    id: thirdAlebrije.id,
+    title: 'Landmark',
+    x: 0,
+    north: 0,
+    floor: 0,
+  };
+  h.controller.handleWaypointChange(activeWaypoint);
+  nextSighting = {
+    id: thirdAlebrije.id,
+    x: thirdAlebrije.cx,
+    north: -thirdAlebrije.cz,
+    def: thirdAlebrije,
+  };
+  nowMs += 500;
+  checkInteractions();
+  assert.equal(spottedAlebrijes.has(thirdAlebrije.id), true);
+  assert.equal(activeWaypoint?.kind, 'spot');
+
+  soaring.dispose();
 });
