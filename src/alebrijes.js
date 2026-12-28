@@ -1,11 +1,104 @@
 import * as THREE from 'three';
-import { alebrijes as alebrijeDefs } from '../shared/navigation.js';
+import { alebrijes as alebrijeDefs, clipCameraSegment } from '../shared/navigation.js';
 import { scaleParticleCount } from './graphics.js';
 import {
   buildParticleVertexShader,
   createParticleShaderMaterial,
   updateRingRange,
 } from './particles.js';
+
+export const ARCHETYPE_PROFILES = Object.freeze({
+  eagle: Object.freeze({
+    scale: 1.92,
+    body: Object.freeze([1.05, 0.98, 1.12]),
+    wing: Object.freeze([1.45, 1.0, 1.08]),
+    wingSweep: 0.16,
+    tail: Object.freeze([1.35, 0.85, 0.78]),
+  }),
+  jaguar: Object.freeze({
+    scale: 1.85,
+    body: Object.freeze([1.18, 1.12, 1.24]),
+    wing: Object.freeze([1.18, 1.05, 1.15]),
+    wingSweep: 0.12,
+    tail: Object.freeze([0.92, 0.92, 1.38]),
+  }),
+  serpent: Object.freeze({
+    scale: 1.78,
+    body: Object.freeze([0.76, 0.76, 1.72]),
+    wing: Object.freeze([0.95, 0.9, 0.88]),
+    wingSweep: 0.28,
+    tail: Object.freeze([0.85, 0.85, 1.85]),
+  }),
+  xolo: Object.freeze({
+    scale: 1.62,
+    body: Object.freeze([1.06, 1.04, 1.18]),
+    wing: Object.freeze([1.12, 1.0, 0.98]),
+    wingSweep: 0.2,
+    tail: Object.freeze([0.78, 0.78, 1.22]),
+  }),
+  owl: Object.freeze({
+    scale: 1.54,
+    body: Object.freeze([1.22, 1.18, 0.94]),
+    wing: Object.freeze([1.22, 1.05, 1.28]),
+    wingSweep: 0.04,
+    tail: Object.freeze([1.15, 0.9, 0.62]),
+  }),
+  falcon: Object.freeze({
+    scale: 1.48,
+    body: Object.freeze([0.88, 0.88, 1.16]),
+    wing: Object.freeze([1.32, 0.95, 0.74]),
+    wingSweep: 0.36,
+    tail: Object.freeze([0.82, 0.8, 1.12]),
+  }),
+  quetzal: Object.freeze({
+    scale: 1.38,
+    body: Object.freeze([0.86, 0.86, 0.98]),
+    wing: Object.freeze([1.08, 0.95, 0.92]),
+    wingSweep: 0.14,
+    tail: Object.freeze([0.68, 0.68, 2.15]),
+  }),
+  moth: Object.freeze({
+    scale: 1.18,
+    body: Object.freeze([1.02, 0.96, 0.76]),
+    wing: Object.freeze([1.38, 0.9, 1.62]),
+    wingSweep: -0.06,
+    tail: Object.freeze([0.55, 0.55, 0.42]),
+  }),
+  dragonfly: Object.freeze({
+    scale: 1.02,
+    body: Object.freeze([0.62, 0.62, 1.34]),
+    wing: Object.freeze([1.42, 0.85, 0.46]),
+    wingSweep: 0.02,
+    tail: Object.freeze([0.46, 0.46, 1.68]),
+  }),
+  hummingbird: Object.freeze({
+    scale: 0.86,
+    body: Object.freeze([0.82, 0.82, 0.84]),
+    wing: Object.freeze([0.88, 0.85, 0.62]),
+    wingSweep: 0.4,
+    tail: Object.freeze([0.62, 0.62, 0.74]),
+  }),
+});
+
+const DEFAULT_ARCHETYPE_PROFILE = Object.freeze({
+  scale: 1.35,
+  body: Object.freeze([1, 1, 1]),
+  wing: Object.freeze([1, 1, 1]),
+  wingSweep: 0.1,
+  tail: Object.freeze([1, 1, 1]),
+});
+
+function getArchetypeProfile(archetype) {
+  return ARCHETYPE_PROFILES[archetype] ?? DEFAULT_ARCHETYPE_PROFILE;
+}
+
+const MAX_SWOOP_RANGE = 135;
+const TARGET_SWOOP_SPEED = 24;
+const MAX_SWOOP_SPEED = 32;
+const SWOOP_CLEARANCE_RADIUS = 1.2;
+const SWOOP_CLEARANCE_MARGIN = 1.5;
+const SWOOP_ARC_SAMPLES = 36;
+const MAX_CLEARANCE_STEPS = 20;
 
 function createAlebrijeMaterial(emissiveIntensity) {
   const material = new THREE.MeshStandardMaterial({
@@ -25,26 +118,31 @@ function createAlebrijeMaterial(emissiveIntensity) {
 }
 
 const FALLBACK_ALEBRIJE_ORBITS = [
-  [0, 26, -78, 32, 24, 0.24, 4.6, 0x35fff4, 0xff42cc],
-  [118, 36, -122, 38, 32, 0.21, 4.2, 0xc8ff35, 0x45f2ff],
-  [-110, 30, -115, 42, 34, 0.19, 7.4, 0xff6ee8, 0xffcb3d],
-  [0, 40, -315, 48, 38, 0.18, 3.8, 0x5ef7f2, 0xa678ff],
-  [-92, 38, -342, 45, 35, 0.22, 6.8, 0xff9238, 0xff3dc6],
-  [145, 42, -375, 46, 36, 0.2, 5.8, 0x62ff9e, 0xff48c4],
-  [0, 46, -465, 52, 34, 0.23, 3.5, 0xffd04d, 0x4df2ff],
-  [48, 24, -34, 44, 22, 0.26, 6.2, 0xff48c4, 0x6bff4d],
+  ['jaguar', 0, 26, -78, 32, 24, 0.24, 4.6, 0x35fff4, 0xff42cc],
+  ['owl', 118, 36, -122, 38, 32, 0.21, 4.2, 0xc8ff35, 0x45f2ff],
+  ['hummingbird', -110, 30, -115, 42, 34, 0.19, 7.4, 0xff6ee8, 0xffcb3d],
+  ['serpent', 0, 40, -315, 48, 38, 0.18, 3.8, 0x5ef7f2, 0xa678ff],
+  ['dragonfly', -92, 38, -342, 45, 35, 0.22, 6.8, 0xff9238, 0xff3dc6],
+  ['moth', 145, 42, -375, 46, 36, 0.2, 5.8, 0x62ff9e, 0xff48c4],
+  ['eagle', 0, 46, -465, 52, 34, 0.23, 3.5, 0xffd04d, 0x4df2ff],
+  ['quetzal', 48, 24, -34, 44, 22, 0.26, 6.2, 0xff48c4, 0x6bff4d],
+  ['falcon', -196, 34, -216, 42, 36, 0.23, 5.4, 0x3da5ff, 0xff8c42],
+  ['xolo', 184, 35, -212, 40, 34, 0.21, 4.9, 0xff5ca8, 0x45ffcb],
 ];
 
 /**
- * 8 Radiant Neon-Winged Alebrijes soaring gracefully through the glowing Coco purple sky!
+ * Radiant Neon-Winged Alebrijes soaring gracefully through the glowing Coco purple sky!
  */
-export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
+export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {}) {
+  const clipSegment =
+    typeof options?.clipSegment === 'function' ? options.clipSegment : clipCameraSegment;
   const specs =
     Array.isArray(defs) && defs.length > 0
       ? defs
       : FALLBACK_ALEBRIJE_ORBITS.map(
-          ([cx, cy, cz, rx, rz, speed, wingBeatRate, colA, colB], i) => ({
+          ([archetype, cx, cy, cz, rx, rz, speed, wingBeatRate, colA, colB], i) => ({
             id: `alebrije-${i}`,
+            archetype,
             cx,
             cy,
             cz,
@@ -83,6 +181,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
   const flock = [];
   for (let i = 0; i < count; i++) {
     const s = specs[i];
+    const profile = getArchetypeProfile(s.archetype);
     bodies.setColorAt(i, color.setHex(s.colA));
     color.setHex(s.colB);
     wings.setColorAt(i * 2, color);
@@ -91,7 +190,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
     flock.push({
       s,
       phase: i * 1.13,
-      scale: 1.35 + (i % 3) * 0.25,
+      profile,
+      scale: profile.scale,
       x: s.cx + s.rx,
       y: s.cy,
       z: s.cz,
@@ -114,6 +214,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
   const pPrev = new THREE.Vector3();
   const pNow = new THREE.Vector3();
   const pNext = new THREE.Vector3();
+  const pArcA = new THREE.Vector3();
+  const pArcB = new THREE.Vector3();
   let lastTime = Number.NaN;
 
   function samplePos(f, t, out) {
@@ -128,11 +230,78 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
       const w = Math.sin(Math.PI * u);
       const blend = w * w;
       const flare = u > 0.45 ? Math.sin(((u - 0.45) / 0.55) * Math.PI) * 4.5 : 0;
+      const clearanceLift = sw.clearanceLift ? sw.clearanceLift * w : 0;
       x += (sw.tx - x) * blend;
       z += (sw.tz - z) * blend;
-      y += (sw.ty - y) * blend + flare * blend;
+      y += (sw.ty - y) * blend + flare * blend + clearanceLift;
     }
     return out.set(x, y, z);
+  }
+
+  function measurePeakSwoopSpeed(f) {
+    const sw = f.swoop;
+    if (!sw || sw.duration <= 0) return 0;
+    const dt = sw.duration / SWOOP_ARC_SAMPLES;
+    let peak = 0;
+    samplePos(f, sw.startTime, pArcA);
+    for (let step = 1; step <= SWOOP_ARC_SAMPLES; step++) {
+      samplePos(f, sw.startTime + step * dt, pArcB);
+      const speed = pArcB.distanceTo(pArcA) / dt;
+      if (speed > peak) peak = speed;
+      pArcA.copy(pArcB);
+    }
+    return peak;
+  }
+
+  function ensureSwoopSpeedLimit(f) {
+    const sw = f.swoop;
+    if (!sw) return;
+    for (let pass = 0; pass < 4; pass++) {
+      const peak = measurePeakSwoopSpeed(f);
+      if (peak <= MAX_SWOOP_SPEED) break;
+      sw.duration *= peak / (MAX_SWOOP_SPEED * 0.92);
+    }
+  }
+
+  function ensureSwoopClearance(f) {
+    const sw = f.swoop;
+    if (!sw) return;
+    let lifted = false;
+    for (let iter = 0; iter < MAX_CLEARANCE_STEPS; iter++) {
+      const dt = sw.duration / SWOOP_ARC_SAMPLES;
+      let hitU = -1;
+      samplePos(f, sw.startTime, pArcA);
+      for (let step = 1; step <= SWOOP_ARC_SAMPLES; step++) {
+        samplePos(f, sw.startTime + step * dt, pArcB);
+        const frac = clipSegment(
+          pArcA.x,
+          -pArcA.z,
+          pArcA.y,
+          pArcB.x,
+          -pArcB.z,
+          pArcB.y,
+          SWOOP_CLEARANCE_RADIUS,
+        );
+        if (frac < 1) {
+          hitU = (step - 1 + frac) / SWOOP_ARC_SAMPLES;
+          break;
+        }
+        pArcA.copy(pArcB);
+      }
+      if (hitU < 0) break;
+      lifted = true;
+      const w = Math.sin(Math.PI * hitU);
+      const blend = w * w;
+      if (blend >= 0.45) {
+        sw.ty += 2.2;
+      } else {
+        sw.ty += 1.4;
+        sw.clearanceLift += 2.4;
+      }
+    }
+    if (lifted) {
+      sw.ty += SWOOP_CLEARANCE_MARGIN;
+    }
   }
 
   function update(time) {
@@ -177,9 +346,11 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
         0.52,
       );
 
+      const { scale, body, wing, wingSweep, tail } = f.profile;
+
       bodyHelper.position.copy(pNow);
       bodyHelper.rotation.set(pitch, Math.atan2(vx, vz), bank);
-      bodyHelper.scale.setScalar(f.scale);
+      bodyHelper.scale.set(scale * body[0], scale * body[1], scale * body[2]);
       bodyHelper.updateMatrix();
       bodies.setMatrixAt(i, bodyHelper.matrix);
 
@@ -188,19 +359,21 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
         Math.sin(time * 4.4 + f.phase) * 0.24,
         0,
       );
+      tailHelper.scale.set(tail[0], tail[1], tail[2]);
       tailHelper.updateMatrix();
       childMatrix.multiplyMatrices(bodyHelper.matrix, tailHelper.matrix);
       tails.setMatrixAt(i, childMatrix);
 
       const flapRate = (f.s.wingBeatRate ?? 5.2) * (1 + swoopBoost * 0.45);
       const flap = Math.sin(time * flapRate + f.phase) * (0.58 + swoopBoost * 0.14);
-      wingHelper.rotation.set(0, 0, flap);
+      wingHelper.scale.set(wing[0], wing[1], wing[2]);
+      wingHelper.rotation.set(0, wingSweep, flap);
       wingHelper.updateMatrix();
       childMatrix.multiplyMatrices(bodyHelper.matrix, wingHelper.matrix);
       wings.setMatrixAt(i * 2, childMatrix);
 
-      // Mirror right wing with a PI Y-rotation (det > 0) instead of negative X scale.
-      wingHelper.rotation.set(0, Math.PI, flap);
+      // Mirror right wing with a (PI - wingSweep) Y-rotation (det > 0) instead of negative X scale.
+      wingHelper.rotation.set(0, Math.PI - wingSweep, flap);
       wingHelper.updateMatrix();
       childMatrix.multiplyMatrices(bodyHelper.matrix, wingHelper.matrix);
       wings.setMatrixAt(i * 2 + 1, childMatrix);
@@ -218,20 +391,28 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs) {
     const ranked = flock
       .map((f, idx) => ({ idx, dist: Math.hypot(f.x - x, f.z - tz) }))
       .sort((a, b) => a.dist - b.dist);
-    const pickCount = Math.min(2, ranked.length);
+    const inRange = ranked.filter((r) => r.dist <= MAX_SWOOP_RANGE);
+    const chosen = inRange.length > 0 ? inRange.slice(0, 2) : ranked.slice(0, 1);
     const startTime = Number.isFinite(lastTime) ? lastTime : 0;
     const triggered = [];
-    for (let k = 0; k < pickCount; k++) {
-      const f = flock[ranked[k].idx];
+    for (let k = 0; k < chosen.length; k++) {
+      const { idx, dist } = chosen[k];
+      const f = flock[idx];
+      const minDuration = 5.2 + k * 0.6;
+      const duration = Math.max(minDuration, (Math.PI * dist) / TARGET_SWOOP_SPEED + k * 0.6);
       f.swoop = {
         startTime,
-        duration: 5.2 + k * 0.6,
+        duration,
         tx: x + (k === 0 ? -3.5 : 3.5),
         ty: ty + k * 2.2,
         tz: tz + (k === 0 ? -2.5 : 2.5),
+        clearanceLift: 0,
         burstEmitted: false,
       };
-      triggered.push(f.s.id ?? ranked[k].idx);
+      ensureSwoopSpeedLimit(f);
+      ensureSwoopClearance(f);
+      ensureSwoopSpeedLimit(f);
+      triggered.push(f.s.id ?? idx);
     }
     return triggered;
   }

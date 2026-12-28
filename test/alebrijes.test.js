@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
-import { regionAt } from '../shared/navigation.js';
-import { createSoaringAlebrijes } from '../src/alebrijes.js';
+import { clipCameraSegment, regionAt } from '../shared/navigation.js';
+import { ARCHETYPE_PROFILES, createSoaringAlebrijes } from '../src/alebrijes.js';
 
 function collectBatches(scene) {
   const instancedMeshes = [];
@@ -39,7 +39,7 @@ test('createSoaringAlebrijes builds 3 InstancedMesh batches, 2 shared materials,
   assert.equal(groups, 0, 'expected 0 THREE.Group objects');
 
   const counts = instancedMeshes.map((m) => m.count).sort((a, b) => a - b);
-  assert.deepEqual(counts, [8, 8, 16], 'expected 8 bodies, 8 tails, and 16 wings');
+  assert.deepEqual(counts, [10, 10, 20], 'expected 10 bodies, 10 tails, and 20 wings');
 
   const uniqueGeometries = new Set(instancedMeshes.map((m) => m.geometry));
   const uniqueMaterials = new Set(instancedMeshes.map((m) => m.material));
@@ -96,11 +96,13 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
   const alebrijes = createSoaringAlebrijes(scene);
 
   const { instancedMeshes } = collectBatches(scene);
-  const wings = instancedMeshes.find((m) => m.count === 16);
+  const wings = instancedMeshes.find((m) => m.count === 20);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 8 && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === 10 && m.material.emissiveIntensity === 1.65,
   );
-  const tails = instancedMeshes.find((m) => m.count === 8 && m.material.emissiveIntensity === 1.85);
+  const tails = instancedMeshes.find(
+    (m) => m.count === 10 && m.material.emissiveIntensity === 1.85,
+  );
   assert.ok(bodies && wings && tails);
 
   const m = new THREE.Matrix4();
@@ -139,7 +141,7 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
   let sawTailUndulation = false;
   const wingFlapAngles = new Set();
 
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     bodies.getMatrixAt(i, m);
     tails.getMatrixAt(i, mTail);
     assert.ok(m.determinant() > 0, `body[${i}] matrix determinant must be positive`);
@@ -259,13 +261,13 @@ test('triggerSwoop dives nearest 1-2 alebrijes with stardust burst and returns t
   const alebrijes = createSoaringAlebrijes(scene);
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 8 && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === 10 && m.material.emissiveIntensity === 1.65,
   );
   const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
 
   alebrijes.update(1.0);
   const defs = alebrijes.getDefinitions();
-  assert.equal(defs.length, 8);
+  assert.equal(defs.length, 10);
 
   const targetX = 0;
   const targetNorth = 78;
@@ -325,9 +327,9 @@ test('triggerSwoop dives nearest 1-2 alebrijes with stardust burst and returns t
   assert.equal(alebrijes.stardust.points.material.uniforms.uScale.value, 512);
 });
 
-test('all 8 alebrijes in shared/district.json have unique IDs, distinct archetypes, and valid named districts via regionAt()', () => {
+test('all 10 alebrijes in shared/district.json have unique IDs, distinct archetypes, and valid named districts via regionAt()', () => {
   assert.equal(Array.isArray(district.alebrijes), true);
-  assert.equal(district.alebrijes.length, 8);
+  assert.equal(district.alebrijes.length, 10);
   const ids = new Set();
   const archetypes = new Set();
 
@@ -336,6 +338,10 @@ test('all 8 alebrijes in shared/district.json have unique IDs, distinct archetyp
     assert.equal(ids.has(al.id), false, `duplicate alebrije id: ${al.id}`);
     ids.add(al.id);
     assert.ok(typeof al.archetype === 'string' && al.archetype.length > 0);
+    assert.ok(
+      ARCHETYPE_PROFILES[al.archetype],
+      `missing ARCHETYPE_PROFILES entry for ${al.archetype}`,
+    );
     archetypes.add(al.archetype);
     assert.ok(typeof al.wingBeatRate === 'number' && al.wingBeatRate > 0);
     const resolved = regionAt(al.cx, -al.cz);
@@ -349,7 +355,7 @@ test('all 8 alebrijes in shared/district.json have unique IDs, distinct archetyp
       `alebrije ${al.id} district "${al.district}" must match regionAt() "${resolved[0]}"`,
     );
   }
-  assert.equal(archetypes.size, 8, 'expected 8 distinct alebrije archetypes');
+  assert.equal(archetypes.size, 10, 'expected 10 distinct alebrije archetypes');
 });
 
 test('src/world.js initializes alebrijes inside initDistrict() and triggers swoops on alebrije_swoop', () => {
@@ -380,7 +386,7 @@ test('querySighting detects overhead and looked-at alebrijes, skips spotted IDs,
   const alebrijes = createSoaringAlebrijes(scene);
   alebrijes.update(1.5);
   const defs = alebrijes.getDefinitions();
-  assert.equal(defs.length, 8);
+  assert.equal(defs.length, 10);
 
   // Overhead spotting right beneath the first alebrije's orbit center/current position
   const first = defs[0];
@@ -441,5 +447,243 @@ test('querySighting detects overhead and looked-at alebrijes, skips spotted IDs,
     }),
     null,
     'already-spotted alebrijes must not be returned again',
+  );
+});
+
+test('archetype silhouette transforms scale large species above small species and give every archetype a distinct proportion signature', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  alebrijes.update(0.75);
+
+  const defs = alebrijes.getDefinitions();
+  const { instancedMeshes } = collectBatches(scene);
+  const bodies = instancedMeshes.find(
+    (m) => m.count === defs.length && m.material.emissiveIntensity === 1.65,
+  );
+  const tails = instancedMeshes.find(
+    (m) => m.count === defs.length && m.material.emissiveIntensity === 1.85,
+  );
+  const wings = instancedMeshes.find((m) => m.count === defs.length * 2);
+  assert.ok(bodies && tails && wings);
+
+  const mBody = new THREE.Matrix4();
+  const mBodyInv = new THREE.Matrix4();
+  const mWing = new THREE.Matrix4();
+  const mTail = new THREE.Matrix4();
+  const mLocal = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const bodyScale = new THREE.Vector3();
+  const wingScale = new THREE.Vector3();
+  const tailScale = new THREE.Vector3();
+
+  const metricsByArchetype = new Map();
+  const ratioSignatures = new Set();
+
+  for (let i = 0; i < defs.length; i++) {
+    bodies.getMatrixAt(i, mBody);
+    wings.getMatrixAt(i * 2, mWing);
+    tails.getMatrixAt(i, mTail);
+    assert.ok(mBody.determinant() > 0);
+    assert.ok(mWing.determinant() > 0);
+    assert.ok(mTail.determinant() > 0);
+
+    mBody.decompose(pos, quat, bodyScale);
+    mBodyInv.copy(mBody).invert();
+
+    mLocal.multiplyMatrices(mBodyInv, mWing);
+    mLocal.decompose(pos, quat, wingScale);
+
+    mLocal.multiplyMatrices(mBodyInv, mTail);
+    mLocal.decompose(pos, quat, tailScale);
+
+    const worldBodyLen = bodyScale.z;
+    const worldWingSpan = bodyScale.x * wingScale.x;
+    const worldTailLen = bodyScale.z * tailScale.z;
+    const bodyVolume = bodyScale.x * bodyScale.y * bodyScale.z;
+
+    metricsByArchetype.set(defs[i].archetype, {
+      bodyScale: bodyScale.clone(),
+      wingScale: wingScale.clone(),
+      tailScale: tailScale.clone(),
+      worldBodyLen,
+      worldWingSpan,
+      worldTailLen,
+      bodyVolume,
+    });
+
+    const sig = [
+      (bodyScale.z / bodyScale.x).toFixed(2),
+      (wingScale.x / wingScale.z).toFixed(2),
+      (tailScale.z / tailScale.x).toFixed(2),
+    ].join('|');
+    ratioSignatures.add(sig);
+  }
+
+  assert.equal(
+    ratioSignatures.size,
+    defs.length,
+    'expected every archetype to have a distinct body/wing/tail proportion ratio',
+  );
+
+  for (const large of ['eagle', 'jaguar', 'serpent']) {
+    for (const small of ['hummingbird', 'dragonfly']) {
+      const largeM = metricsByArchetype.get(large);
+      const smallM = metricsByArchetype.get(small);
+      assert.ok(largeM && smallM, `missing metrics for ${large} or ${small}`);
+      assert.ok(
+        largeM.bodyVolume > smallM.bodyVolume * 2,
+        `expected ${large} volume (${largeM.bodyVolume.toFixed(2)}) to be measurably larger than ${small} (${smallM.bodyVolume.toFixed(2)})`,
+      );
+      assert.ok(
+        largeM.worldBodyLen > smallM.worldBodyLen,
+        `expected ${large} body length (${largeM.worldBodyLen.toFixed(2)}) > ${small} (${smallM.worldBodyLen.toFixed(2)})`,
+      );
+    }
+  }
+});
+
+test('every landmark spot in shared/district.json lies within 85m of the nearest alebrije orbit edge', () => {
+  function minDistToOrbitEdge(sx, sn, al) {
+    const sz = -sn;
+    let best = Infinity;
+    for (let step = 0; step < 360; step++) {
+      const angle = (step / 360) * Math.PI * 2;
+      const ox = al.cx + Math.cos(angle) * al.rx;
+      const oz = al.cz + Math.sin(angle) * al.rz;
+      const dist = Math.hypot(ox - sx, oz - sz);
+      if (dist < best) best = dist;
+    }
+    return best;
+  }
+
+  for (const spot of district.spots) {
+    let nearest = Infinity;
+    for (const al of district.alebrijes) {
+      const d = minDistToOrbitEdge(spot.x, spot.north, al);
+      if (d < nearest) nearest = d;
+    }
+    assert.ok(
+      nearest <= 85,
+      `spot ${spot.id} at (${spot.x}, ${spot.north}) is ${nearest.toFixed(1)}m from nearest orbit edge (must be <= 85m)`,
+    );
+  }
+});
+
+test('all 7 alebrije_swoop events clamp peak flight speed <= 35 m/s and produce zero obstacle clips', () => {
+  const swoopEvents = district.events.filter((ev) => ev.effect === 'alebrije_swoop');
+  assert.equal(swoopEvents.length, 7);
+
+  for (const ev of swoopEvents) {
+    const scene = new THREE.Scene();
+    const alebrijes = createSoaringAlebrijes(scene);
+    const defs = alebrijes.getDefinitions();
+    const { instancedMeshes } = collectBatches(scene);
+    const bodies = instancedMeshes.find(
+      (m) => m.count === defs.length && m.material.emissiveIntensity === 1.65,
+    );
+
+    alebrijes.update(1.0);
+    const triggered = alebrijes.triggerSwoop(ev.x, ev.north, ev.floor);
+    assert.ok(triggered.length >= 1 && triggered.length <= 2);
+
+    let peakSpeed = 0;
+    let clipCount = 0;
+    const dt = 0.05;
+    const m = new THREE.Matrix4();
+    const prevById = new Map();
+
+    for (let t = 1.0; t <= 24.0; t += dt) {
+      alebrijes.update(t);
+      for (const id of triggered) {
+        const idx = defs.findIndex((d) => d.id === id);
+        bodies.getMatrixAt(idx, m);
+        const pos = new THREE.Vector3().setFromMatrixPosition(m);
+        if (prevById.has(id)) {
+          const prev = prevById.get(id);
+          const speed = pos.distanceTo(prev) / dt;
+          if (speed > peakSpeed) peakSpeed = speed;
+          const frac = clipCameraSegment(prev.x, -prev.z, prev.y, pos.x, -pos.z, pos.y, 0.5);
+          if (frac < 1) clipCount += 1;
+        }
+        prevById.set(id, pos);
+      }
+    }
+
+    assert.ok(
+      peakSpeed <= 35,
+      `${ev.id} peak swoop speed ${peakSpeed.toFixed(1)} m/s exceeds 35 m/s ceiling`,
+    );
+    assert.equal(clipCount, 0, `${ev.id} produced ${clipCount} obstacle box clips during swoop`);
+  }
+});
+
+test('triggerSwoop ignores out-of-range secondary creatures and lifts swoop arc over injected obstacles', () => {
+  const customDefs = [
+    {
+      id: 'near-falcon',
+      archetype: 'falcon',
+      cx: 0,
+      cy: 30,
+      cz: -100,
+      rx: 20,
+      rz: 20,
+      speed: 0.2,
+      wingBeatRate: 5.4,
+      colA: 0x3da5ff,
+      colB: 0xff8c42,
+    },
+    {
+      id: 'far-eagle',
+      archetype: 'eagle',
+      cx: 300,
+      cy: 42,
+      cz: -100,
+      rx: 20,
+      rz: 20,
+      speed: 0.2,
+      wingBeatRate: 3.5,
+      colA: 0xffd04d,
+      colB: 0x4df2ff,
+    },
+  ];
+
+  // Synthetic roof obstacle blocking y <= 18 near the target (0, 100)
+  const obstacleCeiling = 18;
+  const clipSegment = (x0, n0, y0, x1, n1, y1, radius) => {
+    const minY = Math.min(y0, y1) - radius;
+    const minDist = Math.min(Math.hypot(x0, n0 - 100), Math.hypot(x1, n1 - 100));
+    return minDist < 18 && minY < obstacleCeiling ? 0.5 : 1;
+  };
+
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene, customDefs, { clipSegment });
+  const { instancedMeshes } = collectBatches(scene);
+  const bodies = instancedMeshes.find(
+    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.65,
+  );
+
+  alebrijes.update(0.5);
+  const triggered = alebrijes.triggerSwoop(0, 100, 0);
+  assert.deepEqual(
+    triggered,
+    ['near-falcon'],
+    'expected out-of-range secondary creature to be ignored when a closer creature is available',
+  );
+
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  let minYNearTarget = Infinity;
+  for (let t = 0.5; t <= 12.0; t += 0.05) {
+    alebrijes.update(t);
+    bodies.getMatrixAt(0, m);
+    pos.setFromMatrixPosition(m);
+    if (Math.hypot(pos.x, -pos.z - 100) < 18) {
+      if (pos.y < minYNearTarget) minYNearTarget = pos.y;
+    }
+  }
+  assert.ok(
+    minYNearTarget >= obstacleCeiling + 1.0,
+    `expected lifted swoop arc to clear obstacle ceiling ${obstacleCeiling}m with safety margin, got minY=${minYNearTarget.toFixed(2)}m`,
   );
 });
