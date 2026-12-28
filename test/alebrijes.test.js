@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
 import { clipCameraSegment, regionAt } from '../shared/navigation.js';
 import { ARCHETYPE_PROFILES, createSoaringAlebrijes } from '../src/alebrijes.js';
+import { localizeAlebrije } from '../src/i18n-core.js';
 
 function collectBatches(scene) {
   const instancedMeshes = [];
@@ -685,5 +686,119 @@ test('triggerSwoop ignores out-of-range secondary creatures and lifts swoop arc 
   assert.ok(
     minYNearTarget >= obstacleCeiling + 1.0,
     `expected lifted swoop arc to clear obstacle ceiling ${obstacleCeiling}m with safety margin, got minY=${minYNearTarget.toFixed(2)}m`,
+  );
+});
+
+test('syncDefinitions upgrades fallback flock to real district definitions, refreshes colors/stardust, and preserves dispose on count mismatch', () => {
+  const scene = new THREE.Scene();
+  // Simulate split production arrival before district-nav loads (empty defs -> fallback orbits)
+  const alebrijes = createSoaringAlebrijes(scene, []);
+  alebrijes.update(1.25);
+
+  const fallbackDefs = alebrijes.getDefinitions();
+  assert.equal(fallbackDefs.length, district.alebrijes.length);
+  assert.equal(fallbackDefs[0].id, 'alebrije-0');
+  assert.equal(fallbackDefs[0].name, undefined);
+
+  const { instancedMeshes } = collectBatches(scene);
+  const bodies = instancedMeshes.find(
+    (m) => m.count === fallbackDefs.length && m.material.emissiveIntensity === 1.65,
+  );
+  const wings = instancedMeshes.find((m) => m.count === fallbackDefs.length * 2);
+  const tails = instancedMeshes.find(
+    (m) => m.count === fallbackDefs.length && m.material.emissiveIntensity === 1.85,
+  );
+  assert.ok(bodies && wings && tails);
+
+  // Trigger a swoop burst before syncing to verify syncDefinitions clears partial updateRanges
+  alebrijes.stardust.burst(0, 20, -50, 0x35fff4, 0xff42cc, 8);
+  const stardustGeo = alebrijes.stardust.points.geometry;
+  const posVerBefore = stardustGeo.attributes.position.version;
+  const colVerBefore = stardustGeo.attributes.color.version;
+  const orbitVerBefore = stardustGeo.attributes.aOrbit.version;
+  const trailVerBefore = stardustGeo.attributes.aTrail.version;
+  const bodyColorVerBefore = bodies.instanceColor.version;
+  const wingColorVerBefore = wings.instanceColor.version;
+  const tailColorVerBefore = tails.instanceColor.version;
+
+  // Sync with real district.alebrijes definitions
+  assert.equal(alebrijes.syncDefinitions(district.alebrijes), true);
+
+  const syncedDefs = alebrijes.getDefinitions();
+  assert.deepEqual(
+    syncedDefs.map((d) => d.id),
+    district.alebrijes.map((d) => d.id),
+    'syncDefinitions must replace fallback IDs with real district.json IDs',
+  );
+  assert.ok(bodies.instanceColor.version > bodyColorVerBefore);
+  assert.ok(wings.instanceColor.version > wingColorVerBefore);
+  assert.ok(tails.instanceColor.version > tailColorVerBefore);
+  assert.ok(stardustGeo.attributes.position.version > posVerBefore);
+  assert.ok(stardustGeo.attributes.color.version > colVerBefore);
+  assert.ok(stardustGeo.attributes.aOrbit.version > orbitVerBefore);
+  assert.ok(stardustGeo.attributes.aTrail.version > trailVerBefore);
+  assert.deepEqual(stardustGeo.attributes.position.updateRanges, []);
+
+  // Querying a sighting after sync must emit a real ID with name, lore, and non-empty localization
+  const firstReal = district.alebrijes[0];
+  const sighting = alebrijes.querySighting({
+    x: firstReal.cx + firstReal.rx,
+    north: -firstReal.cz,
+    floor: 0,
+    overheadDist: 60,
+  });
+  assert.ok(sighting, 'expected overhead sighting after syncDefinitions');
+  assert.ok(
+    district.alebrijes.some((d) => d.id === sighting.id),
+    `expected real alebrije ID, got ${sighting.id}`,
+  );
+  assert.ok(typeof sighting.def.name === 'string' && sighting.def.name.length > 0);
+  assert.ok(typeof sighting.def.lore === 'string' && sighting.def.lore.length > 0);
+  const localized = localizeAlebrije(sighting.def, 'en');
+  assert.equal(localized.name, sighting.def.name);
+  assert.equal(localized.lore, sighting.def.lore);
+
+  // Count mismatch or empty definitions must return false without mutating existing defs
+  assert.equal(alebrijes.syncDefinitions([]), false);
+  assert.equal(alebrijes.syncDefinitions(null), false);
+  assert.equal(alebrijes.syncDefinitions(district.alebrijes.slice(0, 3)), false);
+  assert.equal(alebrijes.getDefinitions().length, district.alebrijes.length);
+
+  // dispose() must remove all meshes and stardust points from scene
+  alebrijes.dispose();
+  const afterDispose = collectBatches(scene);
+  assert.equal(afterDispose.instancedMeshes.length, 0);
+  assert.equal(afterDispose.pointsList.length, 0);
+  assert.equal(scene.children.length, 0);
+});
+
+test('src/world.js and src/main.js wire syncAlebrijes after loadDistrictNav()', () => {
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+
+  assert.ok(
+    worldSrc.includes('syncAlebrijes(defs = alebrijeDefs)'),
+    'src/world.js must expose syncAlebrijes(defs = alebrijeDefs)',
+  );
+  assert.ok(
+    worldSrc.includes('alebrijes?.syncDefinitions(defs)') &&
+      worldSrc.includes('alebrijes?.dispose()'),
+    'src/world.js must sync in-place and dispose/recreate on count mismatch',
+  );
+
+  const hudSessionMatch = mainSrc.match(
+    /const ensureHudSession = createSingleFlightLoader\([\s\S]*?createHudSession\(/,
+  );
+  assert.ok(hudSessionMatch, 'expected ensureHudSession in src/main.js');
+  assert.ok(
+    hudSessionMatch[0].includes('world?.syncAlebrijes?.()'),
+    'ensureHudSession() must call world?.syncAlebrijes?.() before createHudSession()',
+  );
+
+  const inviteMatch = mainSrc.match(/function preloadInviteNav\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(inviteMatch, 'expected preloadInviteNav() in src/main.js');
+  assert.ok(
+    inviteMatch[0].includes('world?.syncAlebrijes?.()'),
+    'preloadInviteNav() must call world?.syncAlebrijes?.() after loadDistrictNav()',
   );
 });

@@ -1419,6 +1419,7 @@ const ensureHudSession = createSingleFlightLoader(
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
       districtNavLoaded = true;
       void world?.syncExpansionOverlays?.();
+      void world?.syncAlebrijes?.();
       if (!hudSession) {
         const { hudRoot } = mountHudShell();
         hud = hudRoot;
@@ -1799,6 +1800,7 @@ function preloadInviteNav() {
   void loadDistrictNav().then(
     () => {
       districtNavLoaded = true;
+      void world?.syncAlebrijes?.();
       updateInvitePreview();
     },
     () => {},
