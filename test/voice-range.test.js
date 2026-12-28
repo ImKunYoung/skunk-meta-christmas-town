@@ -1147,9 +1147,14 @@ test('createPrivateZoneHudController gates redundant DOM writes during steady-st
     'meeting-consejo',
   );
 
-  // Verify src/hud-session.js uses DEFAULT_PRIVATE_VOICE_ZONES instead of scanning all 27 spots.
+  // Verify src/voice-zone-shell.js and src/hud-session.js use DEFAULT_PRIVATE_VOICE_ZONES instead of scanning all 27 spots.
+  const voiceZoneShellSrc = readFileSync(
+    new URL('../src/voice-zone-shell.js', import.meta.url),
+    'utf8',
+  );
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-  assert.match(hudSrc, /getZones\s*=\s*\(\)\s*=>\s*DEFAULT_PRIVATE_VOICE_ZONES/);
+  assert.match(voiceZoneShellSrc, /getZones\s*=\s*\(\)\s*=>\s*DEFAULT_PRIVATE_VOICE_ZONES/);
+  assert.doesNotMatch(voiceZoneShellSrc, /resolvePrivateVoiceZone\([^)]*,\s*spots\)/);
   assert.match(hudSrc, /getZones:\s*\(\)\s*=>\s*DEFAULT_PRIVATE_VOICE_ZONES/);
   assert.match(hudSrc, /resolvePrivateVoiceZone\(self,\s*DEFAULT_PRIVATE_VOICE_ZONES\)/);
   assert.doesNotMatch(hudSrc, /resolvePrivateVoiceZone\([^)]*,\s*spots\)/);
