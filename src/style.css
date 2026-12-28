@@ -313,6 +313,57 @@ button.avatar-name[aria-expanded="true"] {
   display: block;
   color: #f28b82;
 }
+.avatar-host-badge {
+  display: none;
+  align-items: center;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f59e0b38;
+  border: 1px solid #ffc32dbb;
+  color: #ffe299;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.avatar-name[data-host="true"] .avatar-host-badge {
+  display: inline-flex;
+}
+.roster-host-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f59e0b2e;
+  border: 1px solid #ffc32daa;
+  color: #ffe299;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.roster-host-badge[hidden] {
+  display: none;
+}
+.roster-host-transfer {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--control-border);
+  background: #362216e6;
+  color: #ffe4b5;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.roster-host-transfer:hover {
+  border-color: #ffc32dcc;
+  background: #4d2f18;
+}
+.roster-host-transfer[data-confirm="true"] {
+  border-color: #ffd57a;
+  background: #7c4712;
+  color: #fff7e6;
+}
 .avatar-quiet-badge {
   display: none;
   align-items: center;

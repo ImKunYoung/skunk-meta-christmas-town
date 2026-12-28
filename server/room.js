@@ -1352,6 +1352,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         locked,
         hasPasscode: Boolean(passcodeHash),
         isHost: isCustomRoom && Boolean(hostId && playerId === hostId),
+        hostId: isCustomRoom ? hostId : null,
         topic,
       };
     }
@@ -3452,6 +3453,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
           targetId: target.peer.player.id,
           targetName: target.peer.player.name,
         });
+      }
+      if (message.type === 'transfer_host') {
+        const target = resolveModerationTarget(peer, message);
+        if (!target) return;
+        const targetId = target.peer.player.id;
+        const targetName = target.peer.player.name;
+        hostId = targetId;
+        broadcastRoomSettings();
+        sendModerationResult(socket, 'transfer_host', { targetId, targetName });
       }
       if (message.type === 'kick') {
         const target = resolveModerationTarget(peer, message);
