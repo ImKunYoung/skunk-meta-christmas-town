@@ -234,15 +234,11 @@ function buildPrunedDistrictAsset() {
     return idx;
   };
   const compactBenches = Array.isArray(data.benches)
-    ? data.benches.map((b) => [
-        b.id,
-        b.name,
-        b.x,
-        b.north,
-        b.floor,
-        b.yaw,
-        internBenchLabel(b.label),
-      ])
+    ? data.benches.map((b) => {
+        const tuple = [b.id, b.name, b.x, b.north, b.floor, b.yaw, internBenchLabel(b.label)];
+        if (b.runtime) tuple.push(1);
+        return tuple;
+      })
     : [];
 
   const arrivalData = {

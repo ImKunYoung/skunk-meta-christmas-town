@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { benches } from '../shared/navigation.js';
+import { expandDistrictNav } from '../shared/navigation-core.js';
 import { createRuntimeBenches } from '../src/expansion-overlays.js';
 
 test('createRuntimeBenches renders all runtime hillside benches in one shared InstancedMesh', () => {
@@ -31,4 +32,60 @@ test('createRuntimeBenches renders all runtime hillside benches in one shared In
 
   handle.dispose();
   assert.equal(scene.children.length, 0, 'dispose must remove runtime benches from scene');
+});
+
+test('createRuntimeBenches renders all 8 instances after Vite bench tuple compaction and expansion', () => {
+  const benchLabels = [];
+  const labelIndex = new Map();
+  const internLabel = (label) => {
+    if (typeof label !== 'string') return label;
+    let idx = labelIndex.get(label);
+    if (idx === undefined) {
+      idx = benchLabels.length;
+      benchLabels.push(label);
+      labelIndex.set(label, idx);
+    }
+    return idx;
+  };
+
+  const compactBenches = benches.map((b) => {
+    const tuple = [b.id, b.name, b.x, b.north, b.floor, b.yaw, internLabel(b.label)];
+    if (b.runtime) tuple.push(1);
+    return tuple;
+  });
+
+  const expanded = expandDistrictNav({ benches: compactBenches, benchLabels });
+  const runtimeDefs = expanded.benches.filter((b) => b.runtime);
+  assert.equal(runtimeDefs.length, 8, 'expected 8 runtime benches after expansion');
+
+  for (let i = 0; i < benches.length; i++) {
+    if (benches[i].runtime) {
+      assert.equal(expanded.benches[i].runtime, true);
+    } else {
+      assert.equal(Object.hasOwn(expanded.benches[i], 'runtime'), false);
+    }
+  }
+
+  const scene = new THREE.Scene();
+  const handle = createRuntimeBenches(scene, expanded.benches);
+  assert.ok(handle, 'expected runtime bench handle from expanded benches');
+  assert.equal(handle.count, 8);
+  assert.equal(handle.mesh.count, 8);
+  assert.equal(scene.children.length, 1);
+
+  handle.dispose();
+  assert.equal(scene.children.length, 0, 'dispose must remove expanded runtime benches from scene');
+});
+
+test('expandDistrictNav handles legacy 7-element bench tuples and createRuntimeBenches returns null when none are runtime', () => {
+  const expanded = expandDistrictNav({
+    benches: [['legacy-1', 'Legacy Bench', 1, 2, 0, 0, 0]],
+    benchLabels: ['Sit & Rest'],
+  });
+  assert.equal(expanded.benches.length, 1);
+  assert.equal(Object.hasOwn(expanded.benches[0], 'runtime'), false);
+
+  const scene = new THREE.Scene();
+  assert.equal(createRuntimeBenches(scene, expanded.benches), null);
+  assert.equal(scene.children.length, 0);
 });
