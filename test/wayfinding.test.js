@@ -1621,3 +1621,77 @@ test('alebrije waypoint anchors 3D beacon on resolved ground floor and auto-clea
 
   soaring.dispose();
 });
+
+test('computeWaypointMetrics and wayfinding HUD label aerial targets as overhead sky altitude in EN/KO while anchoring beacon on ground floor', () => {
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0.9, angle: 0 };
+  const aerialTarget = {
+    kind: 'alebrije',
+    id: 'alebrije-plaza-jaguar',
+    title: 'Turquoise Jaguar Guardian',
+    x: 0,
+    north: 78,
+    floor: 0.9,
+    orbitFloor: 26,
+  };
+
+  const metrics = computeWaypointMetrics(self, aerialTarget);
+  assert.equal(metrics.distanceMeters, 78);
+  assert.equal(metrics.elevationKind, 'sky');
+  assert.equal(metrics.elevationMeters, '26.0');
+  assert.equal(metrics.skyAltitudeMeters, '26.0');
+
+  // Ground targets keep standard above/below/same elevation bands
+  const groundMetrics = computeWaypointMetrics(self, {
+    kind: 'spot',
+    id: 'crown',
+    x: 0,
+    north: 78,
+    floor: 8.1,
+  });
+  assert.equal(groundMetrics.elevationKind, 'above');
+  assert.equal(groundMetrics.elevationMeters, '7.2');
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 200);
+  camera.position.set(0, 2.5, 0);
+  camera.lookAt(0, 2.5, 10); // Looking south while target is north -> off-screen arrow visible
+  camera.updateMatrixWorld();
+
+  const h = createHudWayfindingHarness({ self, others: new Map(), scene, camera });
+  try {
+    setLocale('en');
+    h.controller.handleWaypointChange(aerialTarget);
+    h.controller.syncFrame(0.5);
+
+    const pillTextEn = h.byId.get('wayfinding-text').textContent;
+    assert.ok(
+      pillTextEn.includes('overhead · 26.0m sky'),
+      `expected English overhead sky cue in wayfinding pill, got: ${pillTextEn}`,
+    );
+    assert.ok(
+      !pillTextEn.includes('above'),
+      `wayfinding pill must not report sky altitude as climbable elevation above, got: ${pillTextEn}`,
+    );
+
+    setLocale('ko');
+    h.controller.refreshLocale();
+    const pillTextKo = h.byId.get('wayfinding-text').textContent;
+    assert.ok(
+      pillTextKo.includes('하늘 상공 26.0m'),
+      `expected Korean overhead sky cue in wayfinding pill, got: ${pillTextKo}`,
+    );
+
+    const beaconGroup = scene.getObjectByName('waypoint-beacon');
+    assert.ok(beaconGroup);
+    assert.equal(beaconGroup.visible, true);
+    assert.equal(beaconGroup.position.y, 0.9, '3D beacon must stay anchored on ground floor');
+    assert.equal(h.byId.get('waypoint-edge-arrow').hidden, false);
+
+    // Updating orbitFloor invalidates metrics & pill caches immediately
+    h.controller.handleWaypointChange({ ...aerialTarget, orbitFloor: 42.5 });
+    h.controller.syncFrame(0.6);
+    assert.ok(h.byId.get('wayfinding-text').textContent.includes('하늘 상공 42.5m'));
+  } finally {
+    setLocale('en');
+  }
+});
