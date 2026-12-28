@@ -1,18 +1,62 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import district from '../shared/district.json' with { type: 'json' };
 import {
   canStand,
   findStandableOffset,
   floorAt,
   isIndexed,
   moveFloor,
+  npcs,
 } from '../shared/navigation.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
 const { createNpcSystem } = await import('../src/npcs.js');
 const { localizeNpc } = await import('../src/i18n.js');
 const { createLocalPathfinder } = await import('../src/pathfinding.js');
+
+function withSyntheticNpcs(defs, fn) {
+  const saved = npcs.splice(0, npcs.length, ...defs);
+  try {
+    return fn();
+  } finally {
+    npcs.splice(0, npcs.length, ...saved);
+  }
+}
+
+function cloneNpcWithPath(id, path) {
+  const base = district.npcs.find((n) => n.id === id);
+  assert.ok(base, `expected base NPC ${id} in shared/district.json`);
+  return { ...base, path };
+}
+
+function makeSyntheticBlockedNpcs() {
+  return [
+    cloneNpcWithPath('npc-cafe-marigold-gtr', [[-46, 67.5, 2.7]]),
+    cloneNpcWithPath('npc-panteon-violin', [[3.8, 328, 11.7]]),
+    cloneNpcWithPath('npc-customs', [
+      [-3.5, 42.5, 0],
+      [3.5, 42.5, 0],
+    ]),
+    cloneNpcWithPath('npc-alebrije-guide', [
+      [6.2, 85, 0.9],
+      [12.2, 85, 0.9],
+    ]),
+    cloneNpcWithPath('npc-west-station', [
+      [-144.5, 116, 2.7],
+      [-144.5, 130, 2.7],
+    ]),
+    cloneNpcWithPath('npc-panteon-bridge', [
+      [-3.2, 195, 9.2],
+      [1, 265, 10.9],
+    ]),
+    cloneNpcWithPath('npc-artist-stroll', [
+      [-104, 330, 11.7],
+      [-80, 352, 11.7],
+    ]),
+  ];
+}
 
 test('createNpcSystem batches all 85 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
   withMockDom(({ namesContainer }) => {
@@ -589,7 +633,45 @@ test('arrival deferral: when isIndexed() is false, update() performs zero nav qu
   });
 });
 
-test('indexed NPCs snap all 85 starts to standable floors, update stationary musician sparks, and route all 146 moving segments cleanly', () => {
+test('authored shared/district.json NPC waypoints pass canStand() and directed patrol segments pass direct moveFloor()', () => {
+  const FLOOR_MATCH_TOLERANCE = 0.35;
+  assert.ok(Array.isArray(district.npcs) && district.npcs.length > 0, 'expected district.npcs');
+
+  for (const npc of district.npcs) {
+    assert.ok(
+      Array.isArray(npc.path) && npc.path.length > 0,
+      `expected non-empty authored path for ${npc.id}`,
+    );
+    for (let i = 0; i < npc.path.length; i++) {
+      const [x, north, floor] = npc.path[i];
+      assert.equal(
+        canStand(x, north, floor),
+        true,
+        `authored waypoint ${npc.id} path[${i}] (${x}, ${north}, ${floor}) failed canStand()`,
+      );
+    }
+
+    const isMoving = npc.path.length >= 2 && (npc.speed ?? 0) > 0.05;
+    if (!isMoving) continue;
+
+    for (let s = 0; s < npc.path.length; s++) {
+      const p0 = npc.path[s];
+      const p1 = npc.path[(s + 1) % npc.path.length];
+      const nextFloor = moveFloor(p0[0], p0[1], p1[0], p1[1], p0[2]);
+      assert.notEqual(
+        nextFloor,
+        undefined,
+        `authored patrol segment ${npc.id} seg ${s} (${p0.join(', ')}) -> (${p1.join(', ')}) failed direct moveFloor()`,
+      );
+      assert.ok(
+        Math.abs(nextFloor - p1[2]) <= FLOOR_MATCH_TOLERANCE,
+        `authored patrol segment ${npc.id} seg ${s} landed at floor ${nextFloor}, expected ${p1[2]} (±${FLOOR_MATCH_TOLERANCE})`,
+      );
+    }
+  }
+});
+
+test('indexed live NPCs resolve all 85 starts and 152 moving segments directly with zero A* detours, while synthetic blocked paths use budgeted A* and spark snapping', () => {
   withMockDom(({ namesContainer }) => {
     // Ensure the district spatial index is built so isIndexed() returns true.
     assert.notEqual(floorAt(0, 74, 0.9), undefined);
@@ -620,20 +702,19 @@ test('indexed NPCs snap all 85 starts to standable floors, update stationary mus
     camera.lookAt(2.5, 11.4, -56);
     camera.updateMatrixWorld();
 
-    // Drain budgeted planning queue across frames
+    // Drain planning queue across frames on live district data
     let framesToDrain = 0;
     while (!sys.isPlanningComplete() && framesToDrain < 60) {
       framesToDrain += 1;
       sys.update(framesToDrain * (1 / 60), 0, camera, 1440, 900);
     }
 
-    assert.equal(sys.isPlanningComplete(), true, 'planning queue must drain cleanly');
-    assert.ok(
-      framesToDrain > 1,
-      `expected budgeted planning to spread across multiple frames, drained in ${framesToDrain}`,
+    assert.equal(sys.isPlanningComplete(), true, 'live planning queue must drain cleanly');
+    assert.equal(
+      findPathCalls,
+      0,
+      `expected 0 runtime A* findPath calls on directly walkable live district data, got ${findPathCalls}`,
     );
-    const plannedFindPathCalls = findPathCalls;
-    assert.ok(plannedFindPathCalls > 0, 'expected blocked segments to invoke findPath');
 
     // All 85 NPCs must stand on valid surfaces where canStand returns true
     const agents = sys.getAgents();
@@ -646,23 +727,7 @@ test('indexed NPCs snap all 85 starts to standable floors, update stationary mus
       );
     }
 
-    // Stationary musicians that snapped must have updated spark anchor vertices
-    const sparkPos = sys.musicSparks.geometry.attributes.position.array;
-    const stationaryMusical = agents.filter((a) => a.isMusical && !a.isMoving);
-    for (const id of ['npc-cafe-marigold-gtr', 'npc-panteon-violin']) {
-      const mIdx = stationaryMusical.findIndex((a) => a.def.id === id);
-      assert.ok(mIdx >= 0, `expected stationary musician ${id}`);
-      const agent = stationaryMusical[mIdx];
-      const base = mIdx * 4 * 3;
-      assert.ok(
-        Math.abs(sparkPos[base] - agent.x) < 1e-4 &&
-          Math.abs(sparkPos[base + 1] - agent.floor) < 1e-4 &&
-          Math.abs(sparkPos[base + 2] - -agent.north) < 1e-4,
-        `expected musicSparks anchor for ${id} to match snapped position`,
-      );
-    }
-
-    // Every resolved polyline edge across all 53 moving NPCs (146 segments) must pass moveFloor
+    // Every resolved polyline edge across all 53 moving NPCs (152 segments) must be direct and pass moveFloor
     const movingAgents = agents.filter((a) => a.isMoving);
     assert.equal(movingAgents.length, 53, 'expected 53 moving NPCs');
     let totalSegments = 0;
@@ -672,20 +737,20 @@ test('indexed NPCs snap all 85 starts to standable floors, update stationary mus
       for (let s = 0; s < a.segPolylines.length; s++) {
         totalSegments += 1;
         const poly = a.segPolylines[s];
-        assert.ok(poly && poly.points.length >= 2, `expected polyline for ${a.def.id} seg ${s}`);
-        for (let k = 0; k < poly.points.length - 1; k++) {
-          const e0 = poly.points[k];
-          const e1 = poly.points[k + 1];
-          const nextFloor = moveFloor(e0[0], e0[1], e1[0], e1[1], e0[2]);
-          assert.notEqual(
-            nextFloor,
-            undefined,
-            `expected walkable edge ${k} on ${a.def.id} seg ${s} (${e0} -> ${e1})`,
-          );
-        }
+        assert.ok(
+          poly && poly.points.length === 2,
+          `expected direct 2-point polyline for ${a.def.id} seg ${s}`,
+        );
+        const [e0, e1] = poly.points;
+        const nextFloor = moveFloor(e0[0], e0[1], e1[0], e1[1], e0[2]);
+        assert.notEqual(
+          nextFloor,
+          undefined,
+          `expected walkable edge on ${a.def.id} seg ${s} (${e0} -> ${e1})`,
+        );
       }
     }
-    assert.equal(totalSegments, 146, 'expected 146 moving NPC segments');
+    assert.equal(totalSegments, 152, 'expected 152 moving NPC segments');
 
     // Verify all 8 curved scenic corridor patrollers planned 4-segment out-and-back routes
     for (const corridorId of [
@@ -707,24 +772,12 @@ test('indexed NPCs snap all 85 starts to standable floors, update stationary mus
       );
     }
 
-    // Verify long bridge route resolved with obstacle-free multi-point polyline
-    const bridgeNpc = movingAgents.find((a) => a.def.id === 'npc-panteon-bridge');
-    assert.ok(bridgeNpc, 'expected npc-panteon-bridge');
-    assert.ok(
-      bridgeNpc.segPolylines[0].points.length > 2 && bridgeNpc.segPolylines[1].points.length > 2,
-      'expected npc-panteon-bridge to resolve multi-point obstacle-free polylines',
-    );
-
     // Steady-state frames must reuse cached polylines with 0 additional findPath calls
-    // and keep all 57 NPCs on standable surfaces while walking.
+    // and keep all 85 NPCs on standable surfaces while walking.
     for (let f = 1; f <= 30; f++) {
       sys.update((framesToDrain + f) * (1 / 60), 1 / 60, camera, 1440, 900);
     }
-    assert.equal(
-      findPathCalls,
-      plannedFindPathCalls,
-      'steady-state frames must not rerun A* pathfinding',
-    );
+    assert.equal(findPathCalls, 0, 'steady-state frames must not run A* pathfinding');
     for (const a of agents) {
       assert.equal(
         canStand(a.x, a.north, a.floor),
@@ -732,6 +785,73 @@ test('indexed NPCs snap all 85 starts to standable floors, update stationary mus
         `NPC ${a.def.id} must remain standable while walking at (${a.x}, ${a.north}, ${a.floor})`,
       );
     }
+
+    // Exercise runtime snapping, stationary musician spark updates, budgeted multi-frame A* drain,
+    // and multi-point detours using synthetic blocked-path NPC definitions.
+    withSyntheticNpcs(makeSyntheticBlockedNpcs(), () => {
+      let synthFindPathCalls = 0;
+      const synthSys = createNpcSystem(new THREE.Scene(), namesContainer, {
+        planBudgetPerFrame: 2,
+        pathfinder: {
+          findPath: (...args) => {
+            synthFindPathCalls += 1;
+            return basePathfinder.findPath(...args);
+          },
+        },
+      });
+
+      let synthFrames = 0;
+      while (!synthSys.isPlanningComplete() && synthFrames < 60) {
+        synthFrames += 1;
+        synthSys.update(synthFrames * (1 / 60), 0, camera, 1440, 900);
+      }
+
+      assert.equal(
+        synthSys.isPlanningComplete(),
+        true,
+        'synthetic planning queue must drain cleanly',
+      );
+      assert.ok(
+        synthFrames > 1,
+        `expected budgeted planning to spread across multiple frames, drained in ${synthFrames}`,
+      );
+      const plannedSynthCalls = synthFindPathCalls;
+      assert.ok(plannedSynthCalls > 0, 'expected synthetic blocked segments to invoke findPath');
+
+      const synthAgents = synthSys.getAgents();
+      const sparkPos = synthSys.musicSparks.geometry.attributes.position.array;
+      const stationaryMusical = synthAgents.filter((a) => a.isMusical && !a.isMoving);
+      for (const id of ['npc-cafe-marigold-gtr', 'npc-panteon-violin']) {
+        const mIdx = stationaryMusical.findIndex((a) => a.def.id === id);
+        assert.ok(mIdx >= 0, `expected synthetic stationary musician ${id}`);
+        const agent = stationaryMusical[mIdx];
+        assert.equal(canStand(agent.x, agent.north, agent.floor), true);
+        const base = mIdx * 4 * 3;
+        assert.ok(
+          Math.abs(sparkPos[base] - agent.x) < 1e-4 &&
+            Math.abs(sparkPos[base + 1] - agent.floor) < 1e-4 &&
+            Math.abs(sparkPos[base + 2] - -agent.north) < 1e-4,
+          `expected musicSparks anchor for ${id} to match snapped position`,
+        );
+      }
+
+      const synthBridge = synthAgents.find((a) => a.def.id === 'npc-panteon-bridge');
+      assert.ok(synthBridge, 'expected synthetic npc-panteon-bridge');
+      assert.ok(
+        synthBridge.segPolylines[0].points.length > 2 &&
+          synthBridge.segPolylines[1].points.length > 2,
+        'expected synthetic blocked bridge route to resolve multi-point obstacle-free polylines',
+      );
+
+      for (let f = 1; f <= 15; f++) {
+        synthSys.update((synthFrames + f) * (1 / 60), 1 / 60, camera, 1440, 900);
+      }
+      assert.equal(
+        synthFindPathCalls,
+        plannedSynthCalls,
+        'steady-state frames must reuse cached synthetic A* polylines',
+      );
+    });
   });
 });
 
@@ -782,26 +902,46 @@ test('moving NPCs blend smoothly when navigation indexes mid-walk and fall back 
       'expected npc-panteon-bridge to settle on a standable surface after blending',
     );
 
-    // Verify graceful fallback to snapped endpoints when findPath() returns null
-    const fallbackScene = new THREE.Scene();
-    const fallbackSys = createNpcSystem(fallbackScene, namesContainer, {
-      isIndexed: () => true,
-      pathfinder: { findPath: () => null },
-      planBudgetPerFrame: 10,
-    });
-    for (let f = 1; f <= 10 && !fallbackSys.isPlanningComplete(); f++) {
-      fallbackSys.update(f * (1 / 60), 1 / 60, camera, 1440, 900);
-    }
-    assert.equal(fallbackSys.isPlanningComplete(), true);
-    const fallbackCustoms = fallbackSys.getAgents().find((a) => a.def.id === 'npc-customs');
-    assert.ok(fallbackCustoms.segPolylines[0], 'expected fallback polyline when findPath is null');
-    assert.equal(
-      fallbackCustoms.segPolylines[0].points.length,
-      2,
-      'fallback polyline should connect the two snapped endpoints',
+    // Verify graceful fallback to snapped endpoints when findPath() returns null on a synthetic blocked path
+    withSyntheticNpcs(
+      [
+        cloneNpcWithPath('npc-customs', [
+          [-3.5, 42.5, 0],
+          [3.5, 42.5, 0],
+        ]),
+      ],
+      () => {
+        let nullFindPathCalls = 0;
+        const fallbackScene = new THREE.Scene();
+        const fallbackSys = createNpcSystem(fallbackScene, namesContainer, {
+          isIndexed: () => true,
+          pathfinder: {
+            findPath: () => {
+              nullFindPathCalls += 1;
+              return null;
+            },
+          },
+          planBudgetPerFrame: 10,
+        });
+        for (let f = 1; f <= 10 && !fallbackSys.isPlanningComplete(); f++) {
+          fallbackSys.update(f * (1 / 60), 1 / 60, camera, 1440, 900);
+        }
+        assert.equal(fallbackSys.isPlanningComplete(), true);
+        assert.ok(nullFindPathCalls > 0, 'expected blocked synthetic segment to invoke findPath');
+        const fallbackCustoms = fallbackSys.getAgents().find((a) => a.def.id === 'npc-customs');
+        assert.ok(
+          fallbackCustoms.segPolylines[0],
+          'expected fallback polyline when findPath is null',
+        );
+        assert.equal(
+          fallbackCustoms.segPolylines[0].points.length,
+          2,
+          'fallback polyline should connect the two snapped endpoints',
+        );
+        assert.deepEqual(fallbackCustoms.segPolylines[0].points[0], fallbackCustoms.snappedPath[0]);
+        assert.deepEqual(fallbackCustoms.segPolylines[0].points[1], fallbackCustoms.snappedPath[1]);
+      },
     );
-    assert.deepEqual(fallbackCustoms.segPolylines[0].points[0], fallbackCustoms.snappedPath[0]);
-    assert.deepEqual(fallbackCustoms.segPolylines[0].points[1], fallbackCustoms.snappedPath[1]);
   });
 });
 
@@ -1770,156 +1910,158 @@ test('resumable A* yields across frames under tight planTimeBudgetMs, matches sy
     assert.notEqual(floorAt(0, 74, 0.9), undefined);
     assert.equal(isIndexed(), true);
 
-    const refPathfinder = createLocalPathfinder({
-      floorAt,
-      canStand,
-      moveFloor,
-      maxExpansions: 4000,
-      padding: 10,
-    });
+    withSyntheticNpcs(makeSyntheticBlockedNpcs(), () => {
+      const refPathfinder = createLocalPathfinder({
+        floorAt,
+        canStand,
+        moveFloor,
+        maxExpansions: 4000,
+        padding: 10,
+      });
 
-    const basePathfinder = createLocalPathfinder({
-      floorAt,
-      canStand,
-      moveFloor,
-      maxExpansions: 4000,
-      padding: 10,
-    });
+      const basePathfinder = createLocalPathfinder({
+        floorAt,
+        canStand,
+        moveFloor,
+        maxExpansions: 4000,
+        padding: 10,
+      });
 
-    let findPathCalls = 0;
-    let createPathSearchCalls = 0;
-    let skipDirectCheckCalls = 0;
-    let stepCalls = 0;
-    let yieldCount = 0;
+      let findPathCalls = 0;
+      let createPathSearchCalls = 0;
+      let skipDirectCheckCalls = 0;
+      let stepCalls = 0;
+      let yieldCount = 0;
 
-    const scene = new THREE.Scene();
-    const sys = createNpcSystem(scene, namesContainer, {
-      planBudgetPerFrame: 2,
-      planTimeBudgetMs: 0.1,
-      pathfinder: {
-        findPath: (...args) => {
-          findPathCalls += 1;
-          return basePathfinder.findPath(...args);
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, namesContainer, {
+        planBudgetPerFrame: 2,
+        planTimeBudgetMs: 0.1,
+        pathfinder: {
+          findPath: (...args) => {
+            findPathCalls += 1;
+            return basePathfinder.findPath(...args);
+          },
+          createPathSearch: (start, goal, opts) => {
+            createPathSearchCalls += 1;
+            if (opts?.skipDirectCheck) skipDirectCheckCalls += 1;
+            const search = basePathfinder.createPathSearch(start, goal, opts);
+            return {
+              step: (deadlineMs) => {
+                stepCalls += 1;
+                const res = search.step(deadlineMs);
+                if (!res.done) yieldCount += 1;
+                return res;
+              },
+              cancel: () => search.cancel(),
+              isDone: () => search.isDone(),
+            };
+          },
         },
-        createPathSearch: (start, goal, opts) => {
-          createPathSearchCalls += 1;
-          if (opts?.skipDirectCheck) skipDirectCheckCalls += 1;
-          const search = basePathfinder.createPathSearch(start, goal, opts);
-          return {
-            step: (deadlineMs) => {
-              stepCalls += 1;
-              const res = search.step(deadlineMs);
-              if (!res.done) yieldCount += 1;
-              return res;
-            },
-            cancel: () => search.cancel(),
-            isDone: () => search.isDone(),
-          };
-        },
-      },
-    });
+      });
 
-    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
-    camera.position.set(-13.4, 8.2, 21.5);
-    camera.lookAt(2.5, 11.4, -56);
-    camera.updateMatrixWorld();
+      const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+      camera.position.set(-13.4, 8.2, 21.5);
+      camera.lookAt(2.5, 11.4, -56);
+      camera.updateMatrixWorld();
 
-    // Frame 1 runs initNavigationPaths() only and defers processPlanQueue() to frame 2+.
-    sys.update(1 / 60, 0, camera, 1440, 900);
-    assert.equal(sys.isPlanningComplete(), false, 'frame 1 must defer queue planning');
-    assert.equal(createPathSearchCalls, 0, 'frame 1 must not start A* searches');
-    assert.equal(stepCalls, 0, 'frame 1 must not step A* searches');
+      // Frame 1 runs initNavigationPaths() only and defers processPlanQueue() to frame 2+.
+      sys.update(1 / 60, 0, camera, 1440, 900);
+      assert.equal(sys.isPlanningComplete(), false, 'frame 1 must defer queue planning');
+      assert.equal(createPathSearchCalls, 0, 'frame 1 must not start A* searches');
+      assert.equal(stepCalls, 0, 'frame 1 must not step A* searches');
 
-    const bridgeNpc = sys.getAgents().find((a) => a.def.id === 'npc-panteon-bridge');
-    assert.ok(bridgeNpc?.snappedPath, 'frame 1 must snap NPC waypoints');
+      const bridgeNpc = sys.getAgents().find((a) => a.def.id === 'npc-panteon-bridge');
+      assert.ok(bridgeNpc?.snappedPath, 'frame 1 must snap NPC waypoints');
 
-    let framesToDrain = 1;
-    while (!sys.isPlanningComplete() && framesToDrain < 500) {
-      framesToDrain += 1;
-      sys.update(framesToDrain * (1 / 60), 0, camera, 1440, 900);
-    }
+      let framesToDrain = 1;
+      while (!sys.isPlanningComplete() && framesToDrain < 500) {
+        framesToDrain += 1;
+        sys.update(framesToDrain * (1 / 60), 0, camera, 1440, 900);
+      }
 
-    assert.equal(sys.isPlanningComplete(), true, 'time-sliced queue must drain cleanly');
-    assert.equal(
-      findPathCalls,
-      0,
-      'resumable pathfinder should use createPathSearch, not findPath',
-    );
-    assert.equal(
-      skipDirectCheckCalls,
-      createPathSearchCalls,
-      'every blocked search must pass skipDirectCheck: true',
-    );
-    assert.ok(
-      yieldCount > 0,
-      `expected long blocked searches to yield across frames under 0.1ms budget, got ${yieldCount} yields`,
-    );
-    assert.equal(
-      createPathSearchCalls,
-      12,
-      `expected 12 unique blocked A* searches (reusing 5 reversed 2-waypoint segments), got ${createPathSearchCalls}`,
-    );
-
-    // Resumed smoothed polyline for npc-panteon-bridge:0 must match synchronous findPath() identically.
-    const [p0, p1] = bridgeNpc.snappedPath;
-    const syncPath = refPathfinder.findPath(
-      { x: p0[0], north: p0[1], floor: p0[2] },
-      { x: p1[0], north: p1[1], floor: p1[2] },
-      { skipDirectCheck: true },
-    );
-    assert.ok(syncPath && syncPath.length > 1, 'expected multi-point sync reference path');
-    const seg0Pts = bridgeNpc.segPolylines[0].points;
-    assert.equal(seg0Pts.length, syncPath.length + 1);
-    assert.deepEqual(seg0Pts[0], p0);
-    for (let k = 0; k < syncPath.length; k++) {
-      assert.deepEqual(seg0Pts[k + 1], [syncPath[k].x, syncPath[k].north, syncPath[k].floor]);
-    }
-
-    // Segment 1 of npc-panteon-bridge must be the verified reverse of segment 0.
-    const seg1Pts = bridgeNpc.segPolylines[1].points;
-    assert.equal(seg1Pts.length, seg0Pts.length);
-    for (let k = 0; k < seg0Pts.length; k++) {
-      const fwd = seg0Pts[seg0Pts.length - 1 - k];
-      const rev = seg1Pts[k];
-      assert.equal(rev[0], fwd[0]);
-      assert.equal(rev[1], fwd[1]);
-      assert.ok(Math.abs(rev[2] - fwd[2]) <= 0.35);
-    }
-    for (let k = 0; k < seg1Pts.length - 1; k++) {
-      const e0 = seg1Pts[k];
-      const e1 = seg1Pts[k + 1];
-      assert.notEqual(
-        moveFloor(e0[0], e0[1], e1[0], e1[1], e0[2]),
-        undefined,
-        `reversed edge ${k} on npc-panteon-bridge:1 must be walkable`,
+      assert.equal(sys.isPlanningComplete(), true, 'time-sliced queue must drain cleanly');
+      assert.equal(
+        findPathCalls,
+        0,
+        'resumable pathfinder should use createPathSearch, not findPath',
       );
-    }
+      assert.equal(
+        skipDirectCheckCalls,
+        createPathSearchCalls,
+        'every blocked search must pass skipDirectCheck: true',
+      );
+      assert.ok(
+        yieldCount > 0,
+        `expected long blocked searches to yield across frames under 0.1ms budget, got ${yieldCount} yields`,
+      );
+      assert.equal(
+        createPathSearchCalls,
+        5,
+        `expected 5 unique blocked A* searches (reusing 5 reversed 2-waypoint segments), got ${createPathSearchCalls}`,
+      );
 
-    // Verify district version change mid-search resets cleanly without corrupting scratch buffers.
-    let version = 1;
-    const versionedPf = createLocalPathfinder({
-      floorAt,
-      canStand,
-      moveFloor,
-      getDistrictVersion: () => version,
-      maxExpansions: 4000,
-      padding: 10,
+      // Resumed smoothed polyline for npc-panteon-bridge:0 must match synchronous findPath() identically.
+      const [p0, p1] = bridgeNpc.snappedPath;
+      const syncPath = refPathfinder.findPath(
+        { x: p0[0], north: p0[1], floor: p0[2] },
+        { x: p1[0], north: p1[1], floor: p1[2] },
+        { skipDirectCheck: true },
+      );
+      assert.ok(syncPath && syncPath.length > 1, 'expected multi-point sync reference path');
+      const seg0Pts = bridgeNpc.segPolylines[0].points;
+      assert.equal(seg0Pts.length, syncPath.length + 1);
+      assert.deepEqual(seg0Pts[0], p0);
+      for (let k = 0; k < syncPath.length; k++) {
+        assert.deepEqual(seg0Pts[k + 1], [syncPath[k].x, syncPath[k].north, syncPath[k].floor]);
+      }
+
+      // Segment 1 of npc-panteon-bridge must be the verified reverse of segment 0.
+      const seg1Pts = bridgeNpc.segPolylines[1].points;
+      assert.equal(seg1Pts.length, seg0Pts.length);
+      for (let k = 0; k < seg0Pts.length; k++) {
+        const fwd = seg0Pts[seg0Pts.length - 1 - k];
+        const rev = seg1Pts[k];
+        assert.equal(rev[0], fwd[0]);
+        assert.equal(rev[1], fwd[1]);
+        assert.ok(Math.abs(rev[2] - fwd[2]) <= 0.35);
+      }
+      for (let k = 0; k < seg1Pts.length - 1; k++) {
+        const e0 = seg1Pts[k];
+        const e1 = seg1Pts[k + 1];
+        assert.notEqual(
+          moveFloor(e0[0], e0[1], e1[0], e1[1], e0[2]),
+          undefined,
+          `reversed edge ${k} on npc-panteon-bridge:1 must be walkable`,
+        );
+      }
+
+      // Verify district version change mid-search resets cleanly without corrupting scratch buffers.
+      let version = 1;
+      const versionedPf = createLocalPathfinder({
+        floorAt,
+        canStand,
+        moveFloor,
+        getDistrictVersion: () => version,
+        maxExpansions: 4000,
+        padding: 10,
+      });
+      const search = versionedPf.createPathSearch(
+        { x: p0[0], north: p0[1], floor: p0[2] },
+        { x: p1[0], north: p1[1], floor: p1[2] },
+        { skipDirectCheck: true },
+      );
+      const firstSlice = search.step(performance.now());
+      assert.equal(firstSlice.done, false, 'immediate deadline must suspend long search');
+      version = 2;
+      const resumed = search.step(Infinity);
+      assert.equal(
+        resumed.done,
+        true,
+        'search must reset and complete after district version change',
+      );
+      assert.deepEqual(resumed.path, syncPath);
     });
-    const search = versionedPf.createPathSearch(
-      { x: p0[0], north: p0[1], floor: p0[2] },
-      { x: p1[0], north: p1[1], floor: p1[2] },
-      { skipDirectCheck: true },
-    );
-    const firstSlice = search.step(performance.now());
-    assert.equal(firstSlice.done, false, 'immediate deadline must suspend long search');
-    version = 2;
-    const resumed = search.step(Infinity);
-    assert.equal(
-      resumed.done,
-      true,
-      'search must reset and complete after district version change',
-    );
-    assert.deepEqual(resumed.path, syncPath);
   });
 });
 
@@ -1928,72 +2070,83 @@ test('2-waypoint NPC queues segment 1 for A* fallback when reversed polyline edg
     assert.notEqual(floorAt(0, 74, 0.9), undefined);
     assert.equal(isIndexed(), true);
 
-    const basePathfinder = createLocalPathfinder({
-      floorAt,
-      canStand,
-      moveFloor,
-      maxExpansions: 4000,
-      padding: 10,
-    });
+    withSyntheticNpcs(
+      [
+        cloneNpcWithPath('npc-customs', [
+          [-3.5, 42.5, 0],
+          [3.5, 42.5, 0],
+        ]),
+      ],
+      () => {
+        const basePathfinder = createLocalPathfinder({
+          floorAt,
+          canStand,
+          moveFloor,
+          maxExpansions: 4000,
+          padding: 10,
+        });
 
-    const searchedSegments = [];
-    let blockedReverseOnce = false;
-    const scene = new THREE.Scene();
+        const searchedSegments = [];
+        let blockedReverseOnce = false;
+        const scene = new THREE.Scene();
 
-    // First snap npc-customs endpoints so we can intercept its reverse verification edge.
-    const customsRaw = createNpcSystem(new THREE.Scene(), namesContainer, {
-      isIndexed: () => false,
-    })
-      .getAgents()
-      .find((a) => a.def.id === 'npc-customs');
-    const customsP1 = customsRaw.def.path[1];
-    const snappedP1 = canStand(customsP1[0], customsP1[1], customsP1[2])
-      ? customsP1
-      : (() => {
-          const off = findStandableOffset(customsP1[0], customsP1[1], customsP1[2]);
-          return off ? [off.x, off.north, off.floor] : customsP1;
-        })();
+        // First snap synthetic npc-customs endpoints so we can intercept its reverse verification edge.
+        const customsRaw = createNpcSystem(new THREE.Scene(), namesContainer, {
+          isIndexed: () => false,
+        })
+          .getAgents()
+          .find((a) => a.def.id === 'npc-customs');
+        const customsP1 = customsRaw.def.path[1];
+        const snappedP1 = canStand(customsP1[0], customsP1[1], customsP1[2])
+          ? customsP1
+          : (() => {
+              const off = findStandableOffset(customsP1[0], customsP1[1], customsP1[2]);
+              return off ? [off.x, off.north, off.floor] : customsP1;
+            })();
 
-    const sys = createNpcSystem(scene, namesContainer, {
-      planBudgetPerFrame: 4,
-      planTimeBudgetMs: 10,
-      moveFloor: (x0, n0, x1, n1, f0) => {
-        // Force reverse-edge verification starting at npc-customs snappedP1 to fail once.
-        if (
-          !blockedReverseOnce &&
-          Math.abs(x0 - snappedP1[0]) < 1e-4 &&
-          Math.abs(n0 - snappedP1[1]) < 1e-4
-        ) {
-          blockedReverseOnce = true;
-          return undefined;
+        const sys = createNpcSystem(scene, namesContainer, {
+          planBudgetPerFrame: 4,
+          planTimeBudgetMs: 10,
+          moveFloor: (x0, n0, x1, n1, f0) => {
+            // Force reverse-edge verification starting at npc-customs snappedP1 to fail once.
+            if (
+              !blockedReverseOnce &&
+              Math.abs(x0 - snappedP1[0]) < 1e-4 &&
+              Math.abs(n0 - snappedP1[1]) < 1e-4
+            ) {
+              blockedReverseOnce = true;
+              return undefined;
+            }
+            return moveFloor(x0, n0, x1, n1, f0);
+          },
+          pathfinder: {
+            findPath: (start, goal, opts) => {
+              searchedSegments.push({ start, goal });
+              return basePathfinder.findPath(start, goal, opts);
+            },
+          },
+        });
+
+        const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+        camera.position.set(0, 10, 0);
+        camera.lookAt(0, 0, -50);
+        camera.updateMatrixWorld();
+
+        for (let f = 1; f <= 60 && !sys.isPlanningComplete(); f++) {
+          sys.update(f * (1 / 60), 0, camera, 1440, 900);
         }
-        return moveFloor(x0, n0, x1, n1, f0);
+        assert.equal(sys.isPlanningComplete(), true);
+        assert.equal(blockedReverseOnce, true, 'expected reverse edge check to be intercepted');
+        const customsRevSearch = searchedSegments.find(
+          (s) =>
+            Math.abs(s.start.x - snappedP1[0]) < 1e-4 &&
+            Math.abs(s.start.north - snappedP1[1]) < 1e-4,
+        );
+        assert.ok(
+          customsRevSearch,
+          'expected npc-customs segment 1 to fall back to A* when reversed edge failed moveFloor',
+        );
       },
-      pathfinder: {
-        findPath: (start, goal, opts) => {
-          searchedSegments.push({ start, goal });
-          return basePathfinder.findPath(start, goal, opts);
-        },
-      },
-    });
-
-    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
-    camera.position.set(0, 10, 0);
-    camera.lookAt(0, 0, -50);
-    camera.updateMatrixWorld();
-
-    for (let f = 1; f <= 60 && !sys.isPlanningComplete(); f++) {
-      sys.update(f * (1 / 60), 0, camera, 1440, 900);
-    }
-    assert.equal(sys.isPlanningComplete(), true);
-    assert.equal(blockedReverseOnce, true, 'expected reverse edge check to be intercepted');
-    const customsRevSearch = searchedSegments.find(
-      (s) =>
-        Math.abs(s.start.x - snappedP1[0]) < 1e-4 && Math.abs(s.start.north - snappedP1[1]) < 1e-4,
-    );
-    assert.ok(
-      customsRevSearch,
-      'expected npc-customs segment 1 to fall back to A* when reversed edge failed moveFloor',
     );
   });
 });
