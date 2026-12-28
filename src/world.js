@@ -255,9 +255,6 @@ export function createLazyCharacterController(scene, names, options = {}) {
     get loaded() {
       return Boolean(characterModule && actors);
     },
-    get actors() {
-      return actors;
-    },
     get localAvatar() {
       return localAvatar;
     },
@@ -2136,6 +2133,15 @@ export function createWorld(canvas, names, initialGraphics) {
     contextHandlers.onContextRestored?.();
   });
 
+  function setCameraMode(mode) {
+    cameraMode = mode === 'third-person' ? 'third-person' : 'first-person';
+    if (cameraMode === 'first-person') {
+      selfieOrbit = false;
+    }
+    characters.setLocalVisible(cameraMode === 'third-person', LOCAL_VISIBILITY_OPTIONS);
+    return cameraMode;
+  }
+
   return {
     get yaw() {
       return yaw;
@@ -2146,12 +2152,6 @@ export function createWorld(canvas, names, initialGraphics) {
     get pitch() {
       return pitch;
     },
-    get lookSensitivity() {
-      return lookSensitivity;
-    },
-    get invertY() {
-      return invertY;
-    },
     get cameraMode() {
       return cameraMode;
     },
@@ -2160,9 +2160,6 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     get selfieOrbit() {
       return selfieOrbit;
-    },
-    get photoFov() {
-      return photoFov;
     },
     get transit() {
       return transitSystem;
@@ -2215,17 +2212,9 @@ export function createWorld(canvas, names, initialGraphics) {
       resize();
       return { ...graphics };
     },
-    setCameraMode(mode) {
-      cameraMode = mode === 'third-person' ? 'third-person' : 'first-person';
-      if (cameraMode === 'first-person') {
-        selfieOrbit = false;
-      }
-      characters.setLocalVisible(cameraMode === 'third-person', LOCAL_VISIBILITY_OPTIONS);
-      return cameraMode;
-    },
     setCameraPreferences({ cameraMode: nextMode, zoomDistance: nextZoomDistance } = {}) {
       if (nextMode !== undefined) {
-        this.setCameraMode(nextMode);
+        setCameraMode(nextMode);
         cameraBlend = cameraMode === 'third-person' ? 1 : 0;
       }
       if (nextZoomDistance !== undefined) {
@@ -2239,7 +2228,7 @@ export function createWorld(canvas, names, initialGraphics) {
       };
     },
     toggleCameraMode() {
-      return this.setCameraMode(cameraMode === 'third-person' ? 'first-person' : 'third-person');
+      return setCameraMode(cameraMode === 'third-person' ? 'first-person' : 'third-person');
     },
     adjustCameraZoom(deltaY, deltaMode = 0) {
       const result = stepCameraZoom({
@@ -2253,7 +2242,7 @@ export function createWorld(canvas, names, initialGraphics) {
         if (result.mode === 'third-person') {
           zoomDistance = result.distance;
         }
-        this.setCameraMode(result.mode);
+        setCameraMode(result.mode);
       }
       return {
         cameraMode,
