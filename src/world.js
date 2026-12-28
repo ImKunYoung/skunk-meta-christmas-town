@@ -138,8 +138,6 @@ export function createDistrictSystemsLoader(
     get npcs() {
       return npcSystem;
     },
-    ensureTransitSystem,
-    ensureNpcSystem,
     init() {
       if (initPromise) return initPromise;
       const pending = Promise.all([ensureTransitSystem(), ensureNpcSystem()]).then(
@@ -184,6 +182,15 @@ export function createLazyCharacterController(scene, names, options = {}) {
   function syncLocalVisible(visible, opts = LOCAL_VISIBILITY_OPTIONS) {
     lastLocalVisible = Boolean(visible);
     localAvatar.setVisible(lastLocalVisible, opts);
+  }
+
+  function updateLocalPendingPosition(player, sitting) {
+    if (!pendingLocal || !player) return;
+    pendingLocal.player.x = player.x;
+    pendingLocal.player.north = player.north;
+    pendingLocal.player.floor = player.floor;
+    pendingLocal.player.angle = player.angle;
+    pendingLocal.player.sitting = Boolean(sitting);
   }
 
   function replayBufferedState() {
@@ -291,14 +298,6 @@ export function createLazyCharacterController(scene, names, options = {}) {
     },
     setLocalVisible(visible, opts) {
       if (localAvatar) syncLocalVisible(visible, opts);
-    },
-    updateLocalPendingPosition(player, sitting) {
-      if (!pendingLocal || !player) return;
-      pendingLocal.player.x = player.x;
-      pendingLocal.player.north = player.north;
-      pendingLocal.player.floor = player.floor;
-      pendingLocal.player.angle = player.angle;
-      pendingLocal.player.sitting = Boolean(sitting);
     },
     triggerLocalEmote(emote) {
       if (localAvatar) {
@@ -487,7 +486,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
     ) {
       if (!localAvatar) {
         if (player) {
-          this.updateLocalPendingPosition(player, localUpdate.sitting);
+          updateLocalPendingPosition(player, localUpdate.sitting);
         }
         return;
       }
