@@ -400,7 +400,6 @@ function districtClientPlugin() {
         return [
           `export const GLB_URL = ${JSON.stringify(meta.url)};`,
           `export const GLB_BYTES = ${meta.bytes};`,
-          `export const GLB_HASH = ${JSON.stringify(meta.hash)};`,
           `export const GLB_MB_TEXT = ${JSON.stringify(meta.megabytesText)};`,
           `export default ${JSON.stringify(meta)};`,
         ].join('\n');

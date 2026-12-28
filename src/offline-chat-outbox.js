@@ -1,6 +1,6 @@
 export const MAX_OFFLINE_CHAT_OUTBOX = 5;
 export const OFFLINE_CHAT_FLUSH_INTERVAL_MS = 450;
-export const RECENT_FLUSH_RECOVERY_MS = 2_000;
+const RECENT_FLUSH_RECOVERY_MS = 2_000;
 
 function trimPreviewText(text, maxLen = 64) {
   const normalized = String(text ?? '')
