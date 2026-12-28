@@ -2692,3 +2692,89 @@ test('createLazyCocoAudio forwards onNpcPhrase unsubscribes to the loaded audio 
   unsub3();
   assert.equal(engineListeners.has(postLoadListener), false);
 });
+
+test('updateNpcs skips talking NPCs, frees npcNearSlots for non-talking neighbors, and resumes once talkTimer expires', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const phrases = [];
+    const unsub = audio.onNpcPhrase((agent, kind, gain) => {
+      phrases.push({ id: agent.def.id, kind, gain });
+    });
+
+    const listener = { x: 500, north: 500, floor: 0, yaw: 0 };
+    const talkingGuitarist = {
+      def: { id: 'npc-talk-guitar', prop: 'guitar', role: 'guitarist' },
+      x: 500.5,
+      north: 500,
+      floor: 0,
+      talkTimer: 5.0,
+    };
+    const neighbor1 = {
+      def: { id: 'npc-near-1', prop: 'violin', role: 'violinist' },
+      x: 501.0,
+      north: 500,
+      floor: 0,
+      talkTimer: 0,
+    };
+    const neighbor2 = {
+      def: { id: 'npc-near-2', prop: 'trumpet', role: 'trumpeter' },
+      x: 501.5,
+      north: 500,
+      floor: 0,
+      // Intentionally omit talkTimer to verify missing talkTimer is treated as non-talking
+    };
+    const neighbor3 = {
+      def: { id: 'npc-near-3', prop: 'accordion', role: 'accordionist' },
+      x: 502.0,
+      north: 500,
+      floor: 0,
+      talkTimer: 0,
+    };
+    const agents = [talkingGuitarist, neighbor1, neighbor2, neighbor3];
+
+    // Step across a 3.0s window while talkingGuitarist has talkTimer > 0
+    const dt = 0.05;
+    let t = 0;
+    for (let f = 0; f < 60; f++) {
+      t += dt;
+      env.advanceTo(t);
+      audio.update(dt, listener, agents);
+      env.trackStartedSources();
+    }
+
+    const heardIdsWhileTalking = new Set(phrases.map((p) => p.id));
+    assert.equal(
+      heardIdsWhileTalking.has(talkingGuitarist.def.id),
+      false,
+      'talking NPC (talkTimer > 0) must not trigger proximity phrases',
+    );
+    assert.equal(
+      heardIdsWhileTalking.has(neighbor1.def.id) &&
+        heardIdsWhileTalking.has(neighbor2.def.id) &&
+        heardIdsWhileTalking.has(neighbor3.def.id),
+      true,
+      'skipping talking NPC must free all 3 npcNearSlots for nearby non-talking NPCs',
+    );
+
+    // Expire talkTimer and step forward; talkingGuitarist (nearest at 0.5m) must resume playing
+    talkingGuitarist.talkTimer = 0;
+    const phrasesBeforeResume = phrases.length;
+    for (let f = 0; f < 30; f++) {
+      t += dt;
+      env.advanceTo(t);
+      audio.update(dt, listener, agents);
+      env.trackStartedSources();
+    }
+    const resumedIds = new Set(phrases.slice(phrasesBeforeResume).map((p) => p.id));
+    assert.equal(
+      resumedIds.has(talkingGuitarist.def.id),
+      true,
+      'proximity phrases must resume automatically once talkTimer reaches 0',
+    );
+
+    unsub();
+  });
+});

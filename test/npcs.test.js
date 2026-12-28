@@ -2026,3 +2026,205 @@ test('every runtime NPC agent and nearbyNpcs() result exposes top-level id match
     }
   });
 });
+
+test('musicians relax instrument arm poses and hold accordion bellows steady during talkTimer, then resume after expiry', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    assert.ok(batches.length > 0 && batches.length <= 27, 'expected <= 27 InstancedMeshes');
+
+    const agents = sys.getAgents();
+    const extractSlotTransform = (agent, slot, expectedLocalPos) => {
+      const piece = agent.pieces.find((p) => p.slot === slot);
+      assert.ok(piece, `expected piece on slot ${slot} for ${agent.def.id}`);
+      const batch = batches[piece.bucketIndex];
+      const invPiece = piece.localMatrix.clone().invert();
+      const moving =
+        agent.def.path.length >= 2 &&
+        agent.def.speed > 0.05 &&
+        agent.talkTimer <= 0 &&
+        agent.greetTimer <= 0 &&
+        agent.dwellTimer <= 0
+          ? 1
+          : 0;
+      const rPhase = agent.isMusical ? agent.rhythmPhase : agent.stride;
+      const bodyY =
+        Math.abs(Math.sin(moving ? agent.stride : rPhase)) *
+          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) +
+        agent.phrasePulse * 0.024;
+      const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
+      bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
+      const invBody = bodyMat.clone().invert();
+
+      const instMat = new THREE.Matrix4();
+      const slotMat = new THREE.Matrix4();
+      const localMat = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+      for (let k = 0; k < batch.count; k++) {
+        batch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        localMat.decompose(pos, quat, scale);
+        if (pos.distanceTo(expectedLocalPos) < 1e-3) {
+          euler.setFromRotationMatrix(localMat, 'XYZ');
+          return { euler, scale };
+        }
+      }
+      assert.fail(`could not locate packed slot ${slot} matrix for ${agent.def.id}`);
+    };
+
+    const leftArmPos = new THREE.Vector3(-0.23, 1.22, 0);
+    const rightArmPos = new THREE.Vector3(0.23, 1.22, 0);
+    const accordionPos = new THREE.Vector3(0, 1.04, -0.26);
+
+    for (const prop of ['guitar', 'violin', 'trumpet', 'accordion', 'maracas']) {
+      const npc = agents.find((a) => a.def.prop === prop);
+      assert.ok(npc, `expected an NPC with prop=${prop}`);
+
+      npc.dwellTimer = 0;
+      npc.greetTimer = 0;
+      npc.greetCooldown = 20;
+      npc.rhythmPhase = 0.7;
+
+      const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 1400);
+      camera.position.set(npc.x, npc.floor + 1.5, -npc.north + 4.0);
+      camera.lookAt(npc.x, npc.floor + 1.1, -npc.north);
+      camera.updateMatrixWorld();
+
+      // Start conversation: talkTimer = 5.0, waveTimer = 2.6
+      sys.talk(npc, npc.x, npc.north + 2.0);
+      assert.ok(npc.talkTimer > 0 && npc.waveTimer > 0);
+
+      // Phase A: waveTimer > 0 during talkTimer -> left arm relaxed, right arm waving
+      const tWave = 0.25;
+      sys.update(tWave, 0.05, camera, 1280, 720);
+      const waveLeft = extractSlotTransform(npc, 3, leftArmPos).euler;
+      const waveRight = extractSlotTransform(npc, 4, rightArmPos).euler;
+      const expectedIdleRx = Math.sin(tWave * 2.2 + npc.stride) * 0.08;
+      assert.ok(
+        Math.abs(waveLeft.x - expectedIdleRx) < 1e-3 && Math.abs(waveLeft.z - -0.12) < 1e-3,
+        `talking ${prop} left arm must relax to idle sway during wave, got rx=${waveLeft.x} rz=${waveLeft.z}`,
+      );
+      assert.ok(
+        waveRight.x < -1.9,
+        `talking ${prop} right arm must keep waving while waveTimer > 0, got rx=${waveRight.x}`,
+      );
+
+      // Phase B: waveTimer expired while talkTimer > 0 -> both arms relaxed, accordion bellows held at 1.0
+      npc.waveTimer = 0;
+      const tTalk = 0.6;
+      sys.update(tTalk, 0.05, camera, 1280, 720);
+      const talkLeft = extractSlotTransform(npc, 3, leftArmPos).euler;
+      const talkRight = extractSlotTransform(npc, 4, rightArmPos).euler;
+      const expectedTalkIdleRx = Math.sin(tTalk * 2.2 + npc.stride) * 0.08;
+      assert.ok(
+        Math.abs(talkLeft.x - expectedTalkIdleRx) < 1e-3 && Math.abs(talkLeft.z - -0.12) < 1e-3,
+        `talking ${prop} left arm must stay relaxed after waveTimer expires, got rx=${talkLeft.x} rz=${talkLeft.z}`,
+      );
+      assert.ok(
+        Math.abs(talkRight.x - expectedTalkIdleRx) < 1e-3 && Math.abs(talkRight.z - 0.12) < 1e-3,
+        `talking ${prop} right arm must relax after waveTimer expires, got rx=${talkRight.x} rz=${talkRight.z}`,
+      );
+      if (prop === 'accordion') {
+        const acc = extractSlotTransform(npc, 5, accordionPos);
+        assert.ok(
+          Math.abs(acc.scale.x - 1.0) < 1e-4,
+          `accordion bellows must hold scaleX=1.0 during talkTimer, got ${acc.scale.x}`,
+        );
+      }
+
+      // Phase C: reduced-motion tick (dt=0) keeps talkTimer and relaxed pose frozen
+      const talkTimerBeforeFreeze = npc.talkTimer;
+      sys.update(tTalk, 0, camera, 1280, 720);
+      assert.equal(npc.talkTimer, talkTimerBeforeFreeze, 'dt=0 must keep talkTimer frozen');
+      const frozenLeft = extractSlotTransform(npc, 3, leftArmPos).euler;
+      assert.ok(
+        Math.abs(frozenLeft.x - talkLeft.x) < 1e-6,
+        `dt=0 must keep talking ${prop} pose frozen`,
+      );
+
+      // Phase D: once talkTimer expires, instrument arm poses and accordion bellows resume automatically
+      npc.talkTimer = 0;
+      npc.rhythmPhase = 0.4;
+      const tResume = 0.2;
+      sys.update(tResume, 0, camera, 1280, 720);
+      const resumeLeft = extractSlotTransform(npc, 3, leftArmPos).euler;
+      assert.ok(
+        resumeLeft.x < -0.5,
+        `${prop} must resume instrument pose once talkTimer reaches 0, got left rx=${resumeLeft.x}`,
+      );
+      if (prop === 'accordion') {
+        const accResumed = extractSlotTransform(npc, 5, accordionPos);
+        const expectedScaleX = 1.0 + Math.sin(tResume * 5.6 + npc.rhythmPhase) * 0.24;
+        assert.ok(
+          Math.abs(accResumed.scale.x - expectedScaleX) < 1e-3,
+          `accordion bellows must resume oscillating after talkTimer expires, got ${accResumed.scale.x} vs ${expectedScaleX}`,
+        );
+      }
+    }
+  });
+});
+
+test('non-musical pulsePhrase updates agent.phrasePulse without swelling musicSparks uSize', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const uSize = sys.musicSparks.material.uniforms.uSize;
+    const posAttr = sys.musicSparks.geometry.attributes.position;
+
+    const nonMusical = sys.getAgents().find((a) => !a.isMusical);
+    const musical = sys.getAgents().find((a) => a.isMusical);
+    assert.ok(nonMusical, 'expected a non-musical NPC');
+    assert.ok(musical, 'expected a musical NPC');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(nonMusical.x, nonMusical.floor + 2, -nonMusical.north + 6);
+    camera.lookAt(nonMusical.x, nonMusical.floor + 1, -nonMusical.north);
+    camera.updateMatrixWorld();
+
+    // Warm up initial upload
+    sys.update(0.1, 0, camera, 1440, 900);
+    const baseSize = uSize.value;
+    const posVersionBefore = posAttr.version;
+
+    // Triggering pulsePhrase on a non-musical NPC must bounce agent.phrasePulse locally but leave musicSparks uSize unchanged
+    sys.pulsePhrase(nonMusical, 'coffee', 0.95);
+    assert.equal(nonMusical.phrasePulse, 0.95);
+    assert.equal(posAttr.version, posVersionBefore, 'pulsePhrase must not touch sparkPosAttr');
+
+    sys.update(0.1, 0, camera, 1440, 900);
+    assert.equal(
+      uSize.value,
+      baseSize,
+      `non-musical pulsePhrase must not change musicSparks uSize (got ${uSize.value} vs base ${baseSize})`,
+    );
+
+    sys.update(0.2, 0.1, camera, 1440, 900);
+    assert.ok(
+      nonMusical.phrasePulse > 0 && nonMusical.phrasePulse < 0.95,
+      'non-musical phrasePulse should still decay smoothly',
+    );
+    assert.equal(
+      uSize.value,
+      baseSize,
+      'non-musical phrasePulse decay must keep musicSparks uSize at base size',
+    );
+
+    // Musical NPC pulsePhrase must still boost musicSparks uSize
+    sys.pulsePhrase(musical, 'guitar', 0.9);
+    sys.update(0.2, 0, camera, 1440, 900);
+    assert.ok(
+      uSize.value > baseSize,
+      `musical pulsePhrase must still boost musicSparks uSize (got ${uSize.value} vs base ${baseSize})`,
+    );
+  });
+});
