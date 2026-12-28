@@ -1699,6 +1699,29 @@ test('restoreFocusBeforeDisable handles matching active elements, non-matching a
   );
 });
 
+test('restoreFocusBeforeDisable moves focus out of a direct <summary> child inside <details>', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const details = makeTyped('details', 'hud-room-switcher');
+  const summary = makeTyped('summary', 'hud-room-trigger');
+  const outsideBtn = makeTyped('button', 'outside-btn');
+
+  details.insertBefore(summary, null);
+  doc.body.insertBefore(details, null);
+  doc.body.insertBefore(outsideBtn, null);
+
+  summary.focus();
+  assert.equal(
+    restoreFocusBeforeDisable(details, {
+      doc,
+      candidates: [summary, outsideBtn],
+      excludeSummary: true,
+    }),
+    true,
+  );
+  assert.equal(doc.activeElement, outsideBtn);
+  assert.deepEqual(outsideBtn.lastFocusOptions, { preventScroll: true });
+});
+
 test('setElementDisabled restores focus only on enabled-to-disabled transition before mutating .disabled', () => {
   const { doc, makeTyped } = createTypedDom();
   const control = makeTyped('button', 'save-btn');
