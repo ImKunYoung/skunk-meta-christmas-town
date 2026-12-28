@@ -786,7 +786,8 @@ function normalizeStaticCityMaterialSide(material) {
     !material.transparent &&
     !(material.alphaTest > 0) &&
     material.side === THREE.DoubleSide &&
-    !OPEN_SHEET_CITY_MATERIALS.has(material.name)
+    !OPEN_SHEET_CITY_MATERIALS.has(material.name) &&
+    material.userData?.openSheet !== true
   ) {
     material.side = THREE.FrontSide;
   }
@@ -820,18 +821,62 @@ function quantizePbrScalar(value) {
   return Math.round((Number.isFinite(value) ? value : 0) * 10_000);
 }
 
+const WHITE_COLOR = new THREE.Color(0xffffff);
+
+function applyEmissiveVColorShader(material) {
+  if (material.userData?.emissiveVColorShaderApplied) return material;
+  material.customProgramCacheKey = () => 'city-batch-emissive-vcolor';
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )\n  totalEmissiveRadiance *= vColor.rgb * vColor.a;\n#endif',
+    );
+  };
+  material.userData = { ...material.userData, emissiveVColorShaderApplied: true };
+  return material;
+}
+
+function isOfflineVertexColorEmissiveMaterial(material) {
+  if (!material.isMeshStandardMaterial || !material.vertexColors) return false;
+  const emissive = material.emissive;
+  const emissiveIntensity = material.emissiveIntensity ?? 1;
+  if (
+    !emissive ||
+    (emissive.r === 0 && emissive.g === 0 && emissive.b === 0) ||
+    !(emissiveIntensity > 0)
+  ) {
+    return false;
+  }
+  return (
+    material.userData?.emissiveVColor === true ||
+    (material.color?.r === 1 && material.color?.g === 1 && material.color?.b === 1)
+  );
+}
+
 function classifyStaticMaterial(material, materialCache) {
   let info = materialCache.get(material.uuid);
   if (info !== undefined) return info;
 
   const side = normalizeStaticCityMaterialSide(material);
+  const isOfflineEmissiveVColor = isOfflineVertexColorEmissiveMaterial(material);
+  if (isOfflineEmissiveVColor) {
+    applyEmissiveVColorShader(material);
+  }
+
   const fallback = {
     mergeable: false,
     key: `uuid:${material.uuid}`,
     side,
-    emissiveMode: 'none',
-    effectiveEmissiveIntensity: 0,
+    emissiveMode: isOfflineEmissiveVColor ? 'vcolor' : 'none',
+    effectiveEmissiveIntensity: isOfflineEmissiveVColor ? (material.emissiveIntensity ?? 1) : 0,
   };
+
+  const allowVertexColors = Boolean(
+    material.vertexColors &&
+      (material.userData?.offlineVertexColor === true || isOfflineEmissiveVColor),
+  );
+  const hasExternalCustomShader =
+    hasCustomMaterialShader(material) && !material.userData?.emissiveVColorShaderApplied;
 
   if (
     !material.isMeshStandardMaterial ||
@@ -839,13 +884,13 @@ function classifyStaticMaterial(material, materialCache) {
     material.transparent ||
     material.opacity !== 1 ||
     material.alphaTest > 0 ||
-    material.vertexColors ||
+    (material.vertexColors && !allowVertexColors) ||
     material.depthWrite !== true ||
     material.depthTest !== true ||
     material.blending !== THREE.NormalBlending ||
     material.toneMapped !== true ||
     hasMaterialTextures(material) ||
-    hasCustomMaterialShader(material)
+    hasExternalCustomShader
   ) {
     materialCache.set(material.uuid, fallback);
     return fallback;
@@ -888,6 +933,7 @@ function classifyStaticMaterial(material, materialCache) {
     `r:${quantizePbrScalar(material.roughness)}`,
     `m:${quantizePbrScalar(material.metalness)}`,
     `f:${material.flatShading ? 1 : 0}`,
+    `v:${material.vertexColors ? 1 : 0}`,
     `t:${material.transparent ? 1 : 0}`,
     `a:${quantizePbrScalar(material.alphaTest)}`,
     `e:${emissiveMode}`,
@@ -915,19 +961,14 @@ function createMergedBatchMaterial(template, info) {
     roughness: template.roughness,
     metalness: template.metalness,
     flatShading: template.flatShading,
+    vertexColors: Boolean(template.vertexColors),
     side: info.side,
     transparent: false,
     alphaTest: 0,
     ...(isEmissive ? { emissive: 0xffffff, emissiveIntensity: 1 } : {}),
   });
   if (isEmissive) {
-    material.customProgramCacheKey = () => 'city-batch-emissive-vcolor';
-    material.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )\n  totalEmissiveRadiance *= vColor.rgb * vColor.a;\n#endif',
-      );
-    };
+    applyEmissiveVColorShader(material);
   }
   return material;
 }
@@ -1225,13 +1266,19 @@ function buildMaterialBatch(bucket, root, state) {
       const srcMat = mesh.material;
       if (isEmissiveMerged) {
         const info = materialCache.get(srcMat.uuid);
-        tempColor4.set(
-          srcMat.color.r,
-          srcMat.color.g,
-          srcMat.color.b,
-          info.effectiveEmissiveIntensity,
-        );
+        if (srcMat.vertexColors) {
+          tempColor4.set(1, 1, 1, info.effectiveEmissiveIntensity);
+        } else {
+          tempColor4.set(
+            srcMat.color.r,
+            srcMat.color.g,
+            srcMat.color.b,
+            info.effectiveEmissiveIntensity,
+          );
+        }
         batch.setColorAt(instanceId, tempColor4);
+      } else if (srcMat.vertexColors) {
+        batch.setColorAt(instanceId, WHITE_COLOR);
       } else {
         batch.setColorAt(instanceId, srcMat.color);
       }
@@ -2189,6 +2236,21 @@ export function createWorld(canvas, names, initialGraphics) {
   let invertY = DEFAULT_INVERT_Y;
   let stationChimeCb = null;
 
+  function handleStationChime(tr, st) {
+    const platform = st?.platform;
+    if (platform) {
+      npcSystem?.reactToTransitArrival?.('trolley', platform[0], platform[1], platform[2]);
+    }
+    stationChimeCb?.(tr, st);
+  }
+
+  function handleCableCarArrival(_cc, terminal) {
+    const platform = terminal?.platform;
+    if (platform) {
+      npcSystem?.reactToTransitArrival?.('cablecar', platform[0], platform[1], platform[2]);
+    }
+  }
+
   function ensurePostProcessing() {
     if (!postProcessing) {
       postProcessing = createPostProcessing(renderer, scene, camera);
@@ -2413,8 +2475,11 @@ export function createWorld(canvas, names, initialGraphics) {
     setLocalPlayer(player) {
       characters.setLocalPlayer(player);
     },
-    triggerLocalEmote(emote) {
+    triggerLocalEmote(emote, origin = null) {
       characters.triggerLocalEmote(emote);
+      if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
+        npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
+      }
     },
     showLocalBubble(text, kind = 'chat') {
       characters.showLocalBubble(text, kind);
@@ -2623,6 +2688,7 @@ export function createWorld(canvas, names, initialGraphics) {
       } else {
         fireworks.spawn(x, floor + 24, -north - 18, 'festive', 1.05);
       }
+      npcSystem?.reactToCelebration?.(kind, x, north, floor);
     },
     add(player) {
       characters.add(player);
@@ -2654,8 +2720,11 @@ export function createWorld(canvas, names, initialGraphics) {
     showBubble(id, text, kind = 'chat') {
       characters.showBubble(id, text, kind);
     },
-    triggerEmote(id, emote) {
+    triggerEmote(id, emote, origin = null) {
       characters.triggerEmote(id, emote);
+      if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
+        npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
+      }
     },
     remove(id) {
       characters.remove(id);
@@ -2741,7 +2810,14 @@ export function createWorld(canvas, names, initialGraphics) {
       return yaw;
     },
     stepTransit(simTime, simDt, ambientTime = simTime, syncInstances = true) {
-      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime, syncInstances);
+      transitSystem?.update(
+        simTime,
+        simDt,
+        handleStationChime,
+        ambientTime,
+        syncInstances,
+        handleCableCarArrival,
+      );
     },
     resetRenderInfo() {
       renderer.info.reset();

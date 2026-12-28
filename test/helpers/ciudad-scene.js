@@ -33,13 +33,31 @@ export function reconstructCiudadScene() {
         mat.emissiveIntensity = emissiveStrength;
       }
     }
+    if (matDef.extras) {
+      mat.userData = { ...matDef.extras };
+    }
     return mat;
   });
+
+  const clonedMaterials = new Map();
+  function assignFinalMaterial(material, hasColor, hasNormal) {
+    if (!hasColor && hasNormal) return material;
+    const key = `${material.uuid}|c:${hasColor ? 1 : 0}|f:${hasNormal ? 0 : 1}`;
+    let cached = clonedMaterials.get(key);
+    if (!cached) {
+      cached = material.clone();
+      if (hasColor) cached.vertexColors = true;
+      if (!hasNormal) cached.flatShading = true;
+      clonedMaterials.set(key, cached);
+    }
+    return cached;
+  }
 
   const meshPrimitives = (gltf.meshes ?? []).map((meshDef) =>
     (meshDef.primitives ?? []).map((prim) => {
       const posAcc = gltf.accessors[prim.attributes.POSITION];
       const normAcc = gltf.accessors[prim.attributes.NORMAL];
+      const colorAcc = gltf.accessors[prim.attributes.COLOR_0];
       const idxAcc = gltf.accessors[prim.indices];
 
       const geo = new THREE.BufferGeometry();
@@ -60,6 +78,20 @@ export function reconstructCiudadScene() {
         geo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
       }
 
+      if (colorAcc) {
+        const itemSize = colorAcc.type === 'VEC3' ? 3 : 4;
+        const isUint16 = colorAcc.componentType === 5123;
+        const isUint8 = colorAcc.componentType === 5121;
+        const ColorCtor = isUint16 ? Uint16Array : isUint8 ? Uint8Array : Float32Array;
+        const fillVal = isUint16 ? 65535 : isUint8 ? 255 : 1;
+        const colorArr = new ColorCtor(colorAcc.count * itemSize);
+        colorArr.fill(fillVal);
+        geo.setAttribute(
+          'color',
+          new THREE.BufferAttribute(colorArr, itemSize, Boolean(colorAcc.normalized)),
+        );
+      }
+
       if (idxAcc) {
         const IndexCtor = posAcc.count > 65535 ? Uint32Array : Uint16Array;
         const idxArr = new IndexCtor(idxAcc.count);
@@ -67,7 +99,8 @@ export function reconstructCiudadScene() {
         geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
       }
 
-      const material = materials[prim.material] ?? materials[0];
+      const baseMaterial = materials[prim.material] ?? materials[0];
+      const material = assignFinalMaterial(baseMaterial, Boolean(colorAcc), Boolean(normAcc));
       return { geometry: geo, material };
     }),
   );

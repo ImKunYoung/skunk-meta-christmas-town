@@ -104,7 +104,6 @@ export function createWebglNoticeController({
     hide,
     refreshLocale,
     getState: () => state,
-    isHidden: () => Boolean(noticeEl?.hidden),
     destroy,
   };
 }

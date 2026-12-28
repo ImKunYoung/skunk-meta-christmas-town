@@ -405,6 +405,7 @@ export function createTransitSystem(scene) {
             lastPoseSwayTime: Number.NaN,
             lastUploadedU: Number.NaN,
             lastUploadedSwayTime: Number.NaN,
+            terminalHold: -1,
             pos: new THREE.Vector3(),
           });
         }
@@ -420,7 +421,14 @@ export function createTransitSystem(scene) {
   const tmpRiderPos = new THREE.Vector3();
   const gondolaAccentDirty = new Uint8Array(gondolaAccentInstancedMeshes.length);
 
-  function update(time, dt, onStationChime, swayTime = time, syncInstances = true) {
+  function update(
+    time,
+    dt,
+    onStationChime,
+    swayTime = time,
+    syncInstances = true,
+    onCableCarArrival = null,
+  ) {
     // Update all 3 circulating Vintage Trolleys
     let trolleysDirty = false;
     for (const tr of trolleys) {
@@ -491,6 +499,15 @@ export function createTransitSystem(scene) {
       // Hold softly at both ends (first/last 8% of half-cycle)
       const u = THREE.MathUtils.clamp((raw - 0.08) / 0.84, 0, 1);
       cc.u = u * u * (3 - 2 * u);
+      const holdState = u <= 0 ? 1 : u >= 1 ? 2 : 0;
+      if (cc.terminalHold === -1) {
+        cc.terminalHold = holdState;
+      } else if (holdState !== cc.terminalHold) {
+        cc.terminalHold = holdState;
+        if (dt > 0 && holdState !== 0) {
+          onCableCarArrival?.(cc, holdState === 1 ? cc.start : cc.end);
+        }
+      }
       const uChanged = cc.u !== cc.lastPoseU;
       if (uChanged) {
         cc.sampler.getPointAtInto(cc.u, tmpPt);
