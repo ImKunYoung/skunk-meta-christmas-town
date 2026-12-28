@@ -899,18 +899,23 @@ test('detectLocaleDataParts registers NPC_KO and localizeNpc falls back cleanly 
   registerLocaleData(null);
   registerDistrictKoData(null);
   try {
-    // Fallback to def.lines when neither NPC_KO nor districtKoData is loaded
+    // Fallback to def.lines when NPC_KO is not loaded
     assert.deepEqual(localizeNpc(npc, 'ko').lines, npc.lines);
 
-    // Fallback to districtKoData.npcs while locale-data-ko is still unloaded
-    registerDistrictKoData({ npcs: { [npc.id]: { role: npc.role, lines: ['임시 대사'] } } });
-    assert.deepEqual(localizeNpc(strippedNpc, 'ko').lines, ['임시 대사']);
+    // Safe fallback for stripped NPC before locale-data-ko loads (district-ko omits npcs)
+    registerDistrictKoData({ events: {}, alebrijes: {} });
+    assert.deepEqual(localizeNpc(strippedNpc, 'ko'), {
+      name: npc.name,
+      role: '',
+      lines: [],
+    });
 
     // Registering NPC_KO alone detects the 'ko' locale data part and takes precedence
     registerLocaleData({ NPC_KO: realLocaleDataKo.NPC_KO });
     registerLocaleData(realLocaleDataShared, 'shared');
     assert.equal(hasLocaleData('ko'), true);
     const localized = localizeNpc(strippedNpc, 'ko');
+    assert.equal(localized.role, realLocaleDataKo.NPC_KO[npc.id].role);
     assert.deepEqual(localized.lines, realLocaleDataKo.NPC_KO[npc.id].lines);
     assert.deepEqual(localized.context, realLocaleDataKo.NPC_KO[npc.id].context);
   } finally {
