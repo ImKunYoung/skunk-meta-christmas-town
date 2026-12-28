@@ -56,7 +56,7 @@ export function createParticleShaderMaterial({ size, opacity, vertexShader }) {
   });
 }
 
-export function updateRingRange(attr, stride, start, written, limit) {
+function updateRingRange(attr, stride, start, written, limit) {
   attr.clearUpdateRanges();
   if (written >= limit) {
     attr.addUpdateRange(0, limit * stride);
