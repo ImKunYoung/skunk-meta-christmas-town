@@ -395,6 +395,125 @@ test('server: chat_edit and chat_delete enforce dedicated token-bucket rate limi
   assert.equal(edits.length, 4, `expected 4 edits within burst, got ${edits.length}`);
 });
 
+test('server: chat_edit and chat_delete respect block lists across DM, Nearby, and Room scopes', async (t) => {
+  const { origin } = await startServer(t);
+  const alice = await connectClient(origin, 'Alice');
+  const bob = await connectClient(origin, 'Bob');
+  const carol = await connectClient(origin, 'Carol');
+  t.after(() => {
+    alice.wire.close();
+    bob.wire.close();
+    carol.wire.close();
+  });
+
+  // Send one message in each scope before any blocks are applied
+  alice.send({ type: 'chat', text: 'Room initial' });
+  const roomMsg = await alice.take('chat');
+  await bob.take('chat');
+  await carol.take('chat');
+
+  await delay(450);
+  alice.send({ type: 'chat', scope: 'nearby', text: 'Nearby initial' });
+  const nearbyMsg = await alice.take('chat');
+  await bob.take('chat');
+  await carol.take('chat');
+
+  await delay(450);
+  alice.send({ type: 'chat', to: bob.welcome.self.id, text: 'DM initial' });
+  const dmMsg = await alice.take('chat');
+  await bob.take('chat');
+
+  await delay(450);
+  alice.send({ type: 'chat', to: carol.welcome.self.id, text: 'DM for Carol' });
+  const dmCarolMsg = await alice.take('chat');
+  await carol.take('chat');
+
+  // Bob blocks Alice (recipient blocks sender)
+  bob.send({ type: 'block_peer', targetId: alice.welcome.self.id, blocked: true });
+  await bob.take('block_peer');
+
+  // Room edit: Carol receives it, blocked Bob is skipped
+  alice.send({ type: 'chat_edit', messageId: roomMsg.messageId, text: 'Room edited' });
+  const aliceRoomEdit = await alice.take(
+    'chat_edit',
+    2_000,
+    (p) => p.messageId === roomMsg.messageId,
+  );
+  const carolRoomEdit = await carol.take(
+    'chat_edit',
+    2_000,
+    (p) => p.messageId === roomMsg.messageId,
+  );
+  assert.equal(aliceRoomEdit.text, 'Room edited');
+  assert.equal(carolRoomEdit.text, 'Room edited');
+  await bob.expectNone('chat_edit', 120, (p) => p.messageId === roomMsg.messageId);
+
+  // Room delete: tombstone STILL reaches blocked Bob as well as Carol
+  alice.send({ type: 'chat_delete', messageId: roomMsg.messageId });
+  const aliceRoomDel = await alice.take(
+    'chat_delete',
+    2_000,
+    (p) => p.messageId === roomMsg.messageId,
+  );
+  const carolRoomDel = await carol.take(
+    'chat_delete',
+    2_000,
+    (p) => p.messageId === roomMsg.messageId,
+  );
+  const bobRoomDel = await bob.take('chat_delete', 2_000, (p) => p.messageId === roomMsg.messageId);
+  assert.equal(aliceRoomDel.deletedByHost, false);
+  assert.equal(carolRoomDel.deletedByHost, false);
+  assert.equal(bobRoomDel.deletedByHost, false);
+
+  // Nearby edit & delete: Carol receives both, blocked Bob is skipped for both
+  alice.send({ type: 'chat_edit', messageId: nearbyMsg.messageId, text: 'Nearby edited' });
+  const aliceNearbyEdit = await alice.take(
+    'chat_edit',
+    2_000,
+    (p) => p.messageId === nearbyMsg.messageId,
+  );
+  const carolNearbyEdit = await carol.take(
+    'chat_edit',
+    2_000,
+    (p) => p.messageId === nearbyMsg.messageId,
+  );
+  assert.equal(aliceNearbyEdit.text, 'Nearby edited');
+  assert.equal(carolNearbyEdit.text, 'Nearby edited');
+  await bob.expectNone('chat_edit', 120, (p) => p.messageId === nearbyMsg.messageId);
+
+  alice.send({ type: 'chat_delete', messageId: nearbyMsg.messageId });
+  await alice.take('chat_delete', 2_000, (p) => p.messageId === nearbyMsg.messageId);
+  await carol.take('chat_delete', 2_000, (p) => p.messageId === nearbyMsg.messageId);
+  await bob.expectNone('chat_delete', 120, (p) => p.messageId === nearbyMsg.messageId);
+
+  // DM edit & delete when recipient blocked sender: Alice receives both, Bob is skipped
+  alice.send({ type: 'chat_edit', messageId: dmMsg.messageId, text: 'DM edited' });
+  const aliceDmEdit = await alice.take('chat_edit', 2_000, (p) => p.messageId === dmMsg.messageId);
+  assert.equal(aliceDmEdit.text, 'DM edited');
+  await bob.expectNone('chat_edit', 120, (p) => p.messageId === dmMsg.messageId);
+
+  alice.send({ type: 'chat_delete', messageId: dmMsg.messageId });
+  await alice.take('chat_delete', 2_000, (p) => p.messageId === dmMsg.messageId);
+  await bob.expectNone('chat_delete', 120, (p) => p.messageId === dmMsg.messageId);
+
+  // DM edit & delete when sender blocked recipient: Alice receives both, Carol is skipped
+  alice.send({ type: 'block_peer', targetId: carol.welcome.self.id, blocked: true });
+  await alice.take('block_peer');
+
+  alice.send({ type: 'chat_edit', messageId: dmCarolMsg.messageId, text: 'DM Carol edited' });
+  const aliceDmCarolEdit = await alice.take(
+    'chat_edit',
+    2_000,
+    (p) => p.messageId === dmCarolMsg.messageId,
+  );
+  assert.equal(aliceDmCarolEdit.text, 'DM Carol edited');
+  await carol.expectNone('chat_edit', 120, (p) => p.messageId === dmCarolMsg.messageId);
+
+  alice.send({ type: 'chat_delete', messageId: dmCarolMsg.messageId });
+  await alice.take('chat_delete', 2_000, (p) => p.messageId === dmCarolMsg.messageId);
+  await carol.expectNone('chat_delete', 120, (p) => p.messageId === dmCarolMsg.messageId);
+});
+
 test('createChatChannelStore editMessage and deleteMessage preserve fields and guard deleted entries', () => {
   const store = createChatChannelStore();
   store.addMessage({
