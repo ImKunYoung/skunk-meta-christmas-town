@@ -1108,9 +1108,16 @@ test('detail card shows Copy link only for spot pins and invokes onCopyLandmarkL
     copyBtn.dispatchEvent({ type: 'click' });
     assert.equal(copiedTargets.length, 1, 'clicking hidden Copy link on visitor must not fire');
 
-    // Selecting a transit pin also hides Copy link
+    // Selecting a transit hub pin shows Copy link linked to its co-located station spotId
     transitPins[0].dispatchEvent({ type: 'click' });
-    assert.equal(copyBtn.hidden, true, 'Copy link must be hidden for transit pins');
+    assert.equal(copyBtn.hidden, false, 'Copy link must be visible for unified transit hub pins');
+    copyBtn.dispatchEvent({ type: 'click' });
+    assert.equal(copiedTargets.length, 2, 'clicking Copy link on transit hub pin must fire');
+    assert.equal(
+      copiedTargets[1].spotId,
+      'grand-central-station',
+      'transit hub pin Copy link must use the linked station spotId',
+    );
   } finally {
     setLocale('en');
     harness.cleanup();
@@ -1359,7 +1366,11 @@ test('District Map enables Warp button on all 8 transit pins and invokes onTelep
         warpBtn.getAttribute('aria-label').startsWith(warpBtn.textContent),
         `Warp aria-label must start with visible label for ${pin.dataset.pinId} in EN`,
       );
-      assert.equal(copyBtn.hidden, true, 'Copy link must stay hidden for transit pins');
+      assert.equal(
+        copyBtn.hidden,
+        false,
+        `Copy link must be visible for unified transit hub pin ${pin.dataset.pinId}`,
+      );
       warpBtn.dispatchEvent({ type: 'click' });
     }
 
@@ -1492,6 +1503,129 @@ test('all alebrije waypoints resolve to standable ground with orbitFloor preserv
     }
 
     assert.equal(reached.length, alebrijes.length);
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('unified transit hub pins show discovery status, station type, Warp, Waypoint, Copy link, and route Exploration Journal station clicks', () => {
+  const teleports = [];
+  const copiedLinks = [];
+  const discoveredSpots = new Set();
+  const harness = setupDistrictMapHarness({
+    discoveredSpots,
+    onTeleport: (payload) => teleports.push(payload),
+    onCopyLandmarkLink: (payload) => {
+      copiedLinks.push(payload);
+      return { copied: true, url: `https://example.test/?landmark=${payload.spotId}` };
+    },
+  });
+  const { map, byId } = harness;
+
+  try {
+    setLocale('en');
+    map.open();
+
+    const landmarkPins = byId.get('modal-map-landmarks').children;
+    const transitPins = byId.get('modal-map-transit').children;
+    assert.equal(landmarkPins.length, 50);
+    assert.equal(transitPins.length, 8);
+
+    // Transit filter dims all 50 non-station landmarks and leaves all 8 transit hub pins unobstructed
+    const filterBar = byId.get('map-filter-bar');
+    const transitChip = filterBar
+      .querySelectorAll('.map-filter-chip')
+      .find((btn) => btn.getAttribute('data-filter') === 'transit');
+    assert.ok(transitChip);
+    filterBar.dispatchEvent({ type: 'click', target: transitChip });
+    assert.equal(
+      landmarkPins.every((pin) => pin.classList.contains('is-dimmed')),
+      true,
+      'Transit filter must dim all 50 non-station landmark pins',
+    );
+    assert.equal(
+      transitPins.every((pin) => !pin.classList.contains('is-dimmed')),
+      true,
+      'Transit filter must keep all 8 transit hub pins visible and unobstructed',
+    );
+
+    // Clicking each of the 8 transit pins shows station type, discovery status, Warp, Waypoint, and Copy link
+    const expectedStationByPlatform = {
+      'trolley:central': 'grand-central-station',
+      'trolley:east': 'station-mirador-este',
+      'trolley:north': 'station-panteon-norte',
+      'trolley:west': 'station-mercado-oeste',
+      'teleferico-norte:start': 'station-crown-hub',
+      'teleferico-norte:end': 'station-mirador-estrellas',
+      'teleferico-este:start': 'station-crown-hub',
+      'teleferico-este:end': 'station-sala-mirador',
+    };
+    const warpBtn = byId.get('map-detail-warp');
+    const copyBtn = byId.get('map-detail-copy-link');
+    const waypointBtn = byId.get('map-detail-waypoint');
+    const detailMeta = byId.get('map-detail-meta');
+    const detailExtra = byId.get('map-detail-extra');
+
+    for (const pin of transitPins) {
+      const platformId = pin.getAttribute('data-pin-id');
+      pin.dispatchEvent({ type: 'click' });
+      assert.equal(byId.get('map-detail-card').hidden, false);
+      assert.equal(warpBtn.hidden, false);
+      assert.equal(copyBtn.hidden, false);
+      assert.equal(waypointBtn.hidden, false);
+      assert.ok(detailMeta.children.some((c) => c.textContent === t('map.undiscovered')));
+      assert.ok(
+        detailExtra.textContent === t('map.trolleyStation') ||
+          detailExtra.textContent === t('map.cableCarTerminal'),
+        `expected station type in detailExtra, got: ${detailExtra.textContent}`,
+      );
+      copyBtn.dispatchEvent({ type: 'click' });
+      assert.equal(
+        copiedLinks.at(-1)?.spotId,
+        expectedStationByPlatform[platformId],
+        `Copy link for ${platformId} must use linked station spotId`,
+      );
+    }
+
+    // Discovering the currently selected hub updates both detail card and .transit-pin state
+    const crownPin = transitPins.find(
+      (pin) => pin.getAttribute('data-pin-id') === 'teleferico-norte:start',
+    );
+    crownPin.dispatchEvent({ type: 'click' });
+    discoveredSpots.add('station-crown-hub');
+    map.syncProgress();
+    assert.ok(detailMeta.children.some((c) => c.textContent === t('map.discovered')));
+    assert.equal(crownPin.classList.contains('is-discovered'), true);
+
+    // Clicking a kind === "station" row in the Exploration Journal selects and highlights the linked .transit-pin
+    const crownSpot = spots.find((s) => s.id === 'station-crown-hub');
+    const crownTitle = localizeSpot(crownSpot).name;
+    const journalBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    assert.equal(journalBtns.length, 57, 'Exploration Journal must keep all 57 landmarks');
+    const crownJournalBtn = journalBtns.find(
+      (btn) => btn.querySelector('.journal-item-title')?.textContent === crownTitle,
+    );
+    assert.ok(crownJournalBtn, 'expected Crown Hub row in Exploration Journal');
+
+    // Deselect first by selecting a non-station pin, then click the journal station row
+    landmarkPins[0].dispatchEvent({ type: 'click' });
+    assert.equal(crownPin.classList.contains('is-selected'), false);
+
+    crownJournalBtn.dispatchEvent({ type: 'click' });
+    assert.equal(
+      crownPin.classList.contains('is-selected'),
+      true,
+      'clicking a station row in Exploration Journal must highlight its linked .transit-pin',
+    );
+    assert.equal(crownJournalBtn.classList.contains('is-selected'), true);
+    assert.equal(warpBtn.hidden, false);
+    assert.equal(copyBtn.hidden, false);
+    warpBtn.dispatchEvent({ type: 'click' });
+    assert.deepEqual(teleports.at(-1), {
+      targetType: 'transit',
+      platformId: 'teleferico-norte:start',
+    });
   } finally {
     setLocale('en');
     harness.cleanup();

@@ -351,14 +351,25 @@ export function createDistrictMap({
     ({ vbX, vbY, vbW, vbH } = nextGeometry.bounds);
     centerX = vbX + vbW / 2;
     centerY = vbY + vbH / 2;
+    enrichedSpots = spots.map((s) => ({
+      ...s,
+      category: spotCategory(s.kind),
+      district: districtOf(s.x, s.north, s.floor),
+      vx: s.x,
+      vy: -s.north,
+    }));
+    const stationSpots = enrichedSpots.filter((s) => s.kind === 'station');
     platforms = allTransitPlatforms().map((p, idx, all) => {
       const sameSpotCount = all
         .slice(0, idx)
         .filter((o) => o.x === p.x && o.north === p.north).length;
       const totalSame = all.filter((o) => o.x === p.x && o.north === p.north).length;
       const visualOffsetX = totalSame > 1 ? (sameSpotCount === 0 ? -4.5 : 4.5) : 0;
+      const linkedSpot =
+        stationSpots.find((s) => Math.hypot(s.x - p.x, s.north - p.north) <= 0.01) ?? null;
       return {
         ...p,
+        spotId: linkedSpot?.id ?? null,
         isCable: !p.id.startsWith('trolley:'),
         district: districtOf(p.x, p.north, p.floor),
         vx: p.x + visualOffsetX,
@@ -367,13 +378,6 @@ export function createDistrictMap({
         showLabel: sameSpotCount === 0,
       };
     });
-    enrichedSpots = spots.map((s) => ({
-      ...s,
-      category: spotCategory(s.kind),
-      district: districtOf(s.x, s.north, s.floor),
-      vx: s.x,
-      vy: -s.north,
-    }));
     enrichedEvents = events.map((e) => ({
       ...e,
       district: districtOf(e.x, e.north, e.floor),
@@ -877,10 +881,27 @@ export function createDistrictMap({
     }
   }
 
+  function isPlatformDiscovered(p) {
+    return Boolean(p?.spotId && discoveredSpots.has(p.spotId));
+  }
+
+  function findPlatformForStationSpot(spotId) {
+    if (!spotId) return null;
+    return (
+      platforms.find((p) => p.spotId === spotId && p.showLabel) ??
+      platforms.find((p) => p.spotId === spotId) ??
+      null
+    );
+  }
+
   function transitPinAriaLabel(p) {
     const locName = localizeStation(p);
     const locDistrict = localizedDistrict(p.district);
     const stationType = p.isCable ? t('map.cableCarTerminal') : t('map.trolleyStation');
+    if (p.spotId) {
+      const status = isPlatformDiscovered(p) ? t('map.discovered') : t('map.undiscovered');
+      return `${locName}, ${stationType}, ${status}, ${locDistrict}`;
+    }
     return `${locName}, ${stationType}, ${locDistrict}`;
   }
 
@@ -1001,7 +1022,7 @@ export function createDistrictMap({
         children.push(label);
       }
       const g = createInteractivePin({
-        className: `map-pin transit-pin ${p.isCable ? 'cable-pin' : 'trolley-pin'}`,
+        className: `map-pin transit-pin ${p.isCable ? 'cable-pin' : 'trolley-pin'}${isPlatformDiscovered(p) ? ' is-discovered' : ''}`,
         x: p.vx,
         y: p.vy,
         category: 'transit',
@@ -1019,6 +1040,7 @@ export function createDistrictMap({
     modalLandmarksLayer.replaceChildren();
     spotPinEls.clear();
     for (const s of enrichedSpots) {
+      if (s.kind === 'station') continue;
       const locSpot = localizeSpot(s);
       const isDiscovered = discoveredSpots.has(s.id);
       const label = svgEl('text', { class: 'pin-label', x: '8', y: '3' });
@@ -1054,7 +1076,7 @@ export function createDistrictMap({
   function updateStaticPinLabels() {
     if (
       (platforms.length > 0 && transitPinEls.size === 0) ||
-      (enrichedSpots.length > 0 && spotPinEls.size === 0)
+      (enrichedSpots.some((s) => s.kind !== 'station') && spotPinEls.size === 0)
     ) {
       renderStaticPins();
       updatePinStates();
@@ -1154,6 +1176,8 @@ export function createDistrictMap({
     for (const p of platforms) {
       const el = transitPinEls.get(p.id);
       if (!el) continue;
+      el.classList.toggle('is-discovered', isPlatformDiscovered(p));
+      setAttrIfChanged(el, 'aria-label', transitPinAriaLabel(p));
       el.classList.toggle(
         'is-selected',
         selectedPin?.kind === 'transit' && selectedPin.id === p.id,
@@ -1259,17 +1283,27 @@ export function createDistrictMap({
     p,
     { center = false, trigger = null, preserveTrigger = false } = {},
   ) {
+    const stationType = p.isCable ? t('map.cableCarTerminal') : t('map.trolleyStation');
+    const hasLinkedSpot = Boolean(p.spotId);
     selectPin(
       {
         kind: 'transit',
         id: p.id,
+        spotId: p.spotId ?? null,
         title: localizeStation(p),
         district: localizedDistrict(p.district),
         floor: p.floor,
         x: p.x,
         north: p.north,
-        status: p.isCable ? t('map.cableCarTerminal') : t('map.trolleyStation'),
-        statusTone: 'transit',
+        ...(hasLinkedSpot
+          ? {
+              ...discoveryStatus(isPlatformDiscovered(p)),
+              extra: stationType,
+            }
+          : {
+              status: stationType,
+              statusTone: 'transit',
+            }),
       },
       { center, trigger, preserveTrigger },
     );
@@ -1378,7 +1412,13 @@ export function createDistrictMap({
           : ''
       : '';
 
-    const copyLinkVisible = Boolean(detailCopyLinkBtn && selectedPin.kind === 'spot');
+    const copyLinkSpotId =
+      selectedPin.kind === 'spot'
+        ? selectedPin.id
+        : selectedPin.kind === 'transit'
+          ? (selectedPin.spotId ?? null)
+          : null;
+    const copyLinkVisible = Boolean(detailCopyLinkBtn && copyLinkSpotId);
     const copyLinkBtnText = copyLinkVisible ? t('map.copyLink') : '';
     const copyLinkBtnAria = copyLinkVisible
       ? t('map.copyLinkAria', { name: selectedPin.title })
@@ -2605,7 +2645,9 @@ export function createDistrictMap({
       getKey: (item) => `${journalView}:${item.id}`,
       syncItem: (item, _key, existing) => {
         const found = isJournalItemFound(journalView, item.id);
-        const isSelected = selectedPin?.kind === pinKind && selectedPin.id === item.id;
+        const isSelected =
+          (selectedPin?.kind === pinKind && selectedPin.id === item.id) ||
+          (pinKind === 'spot' && selectedPin?.kind === 'transit' && selectedPin.spotId === item.id);
         const titleText = journalItemTitle(journalView, item);
         const statusText = `, ${found ? t('map.discovered') : t('map.undiscovered')}`;
         const iconHref = found ? '#icon-check' : '#icon-circle';
@@ -2639,11 +2681,19 @@ export function createDistrictMap({
             ) {
               setFilter('all');
             }
-            selectJournalEntity(journalViewToPinKind(itemEntry.view), itemEntry.item, {
-              center: true,
-              setAsWaypoint: false,
-              trigger: btn,
-            });
+            const linkedPlatform =
+              itemEntry.view === 'landmarks' && itemEntry.item.kind === 'station'
+                ? findPlatformForStationSpot(itemEntry.item.id)
+                : null;
+            if (linkedPlatform) {
+              selectTransitPlatform(linkedPlatform, { center: true, trigger: btn });
+            } else {
+              selectJournalEntity(journalViewToPinKind(itemEntry.view), itemEntry.item, {
+                center: true,
+                setAsWaypoint: false,
+                trigger: btn,
+              });
+            }
             renderJournalSidebar();
           });
           li.append(btn);
@@ -2671,16 +2721,19 @@ export function createDistrictMap({
       selectedPin?.kind === 'spot' ||
       selectedPin?.kind === 'event' ||
       selectedPin?.kind === 'npc' ||
-      selectedPin?.kind === 'alebrije'
+      selectedPin?.kind === 'alebrije' ||
+      (selectedPin?.kind === 'transit' && selectedPin.spotId)
     ) {
       const found =
         selectedPin.kind === 'spot'
           ? discoveredSpots.has(selectedPin.id)
-          : selectedPin.kind === 'event'
-            ? triggeredEvents.has(selectedPin.id)
-            : selectedPin.kind === 'npc'
-              ? metNpcs.has(selectedPin.id)
-              : spottedAlebrijes.has(selectedPin.id);
+          : selectedPin.kind === 'transit'
+            ? discoveredSpots.has(selectedPin.spotId)
+            : selectedPin.kind === 'event'
+              ? triggeredEvents.has(selectedPin.id)
+              : selectedPin.kind === 'npc'
+                ? metNpcs.has(selectedPin.id)
+                : spottedAlebrijes.has(selectedPin.id);
       Object.assign(selectedPin, discoveryStatus(found));
       renderDetailCard();
     }
@@ -3027,8 +3080,15 @@ export function createDistrictMap({
   });
 
   detailCopyLinkBtn?.addEventListener('click', async () => {
-    if (selectedPin?.kind !== 'spot') return;
-    const spotId = selectedPin.id;
+    const spotId =
+      selectedPin?.kind === 'spot'
+        ? selectedPin.id
+        : selectedPin?.kind === 'transit'
+          ? (selectedPin.spotId ?? null)
+          : null;
+    if (!spotId) return;
+    const selectedKind = selectedPin.kind;
+    const selectedId = selectedPin.id;
     const title = selectedPin.title;
     const requestId = ++copyStatusRequestId;
     let result;
@@ -3040,8 +3100,8 @@ export function createDistrictMap({
     if (
       requestId !== copyStatusRequestId ||
       modal.hidden ||
-      selectedPin?.kind !== 'spot' ||
-      selectedPin.id !== spotId
+      selectedPin?.kind !== selectedKind ||
+      selectedPin.id !== selectedId
     ) {
       return;
     }
