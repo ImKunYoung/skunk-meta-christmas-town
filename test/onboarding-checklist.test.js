@@ -878,3 +878,36 @@ test('hud-session.js wires meeting-zone onboarding deferral, zone-exit reveal, r
     'expected returnToLanding teardown to clear deferred onboarding state',
   );
 });
+
+test('makes #onboarding-checklist-body a keyboard-focusable scrollable region with a visible focus ring', () => {
+  const bodyTag = hudOnboardingJs.match(/<div\b[^>]*id="onboarding-checklist-body"[^>]*>/);
+  assert.ok(bodyTag, 'expected #onboarding-checklist-body in src/hud-onboarding.js');
+  assert.match(bodyTag[0], /\btabindex="0"/);
+  assert.match(bodyTag[0], /\brole="region"/);
+  assert.match(bodyTag[0], /\baria-labelledby="onboarding-checklist-title"/);
+
+  assert.match(
+    hudShellCss,
+    /#onboarding-checklist-body:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;[^}]*border-radius:\s*10px;/,
+    'expected :focus-visible outline rule for #onboarding-checklist-body in src/hud-onboarding.css',
+  );
+});
+
+test('collapsing onboarding checklist while #onboarding-checklist-body is focused restores focus to #onboarding-toggle-btn', () => {
+  setLocale('en');
+  const fx = createChecklistFixture({ coarse: true, compact: true });
+
+  assert.equal(fx.controller.showOnArrival(), true);
+  assert.equal(fx.controller.toggleCollapsed(), true);
+  assert.equal(fx.bodyEl.hidden, false);
+
+  fx.bodyEl.focus();
+  assert.equal(fx.doc.activeElement, fx.bodyEl);
+
+  assert.equal(fx.controller.toggleCollapsed(), false);
+  assert.equal(fx.controller.isCollapsed(), true);
+  assert.equal(fx.bodyEl.hidden, true);
+  assert.equal(fx.doc.activeElement, fx.toggleButton);
+
+  fx.controller.destroy();
+});
