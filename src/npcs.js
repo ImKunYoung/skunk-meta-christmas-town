@@ -735,7 +735,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           }
           a.phrasePulse = decTimer(a.phrasePulse, dt * 2.2);
         }
-        if (a.phrasePulse > maxPhrasePulse) maxPhrasePulse = a.phrasePulse;
+        if (a.isMusical && a.phrasePulse > maxPhrasePulse) maxPhrasePulse = a.phrasePulse;
 
         // Always advance unpaused moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
         if (canMoveDef(a.def) && a.talkTimer <= 0 && a.greetTimer <= 0) {
@@ -950,7 +950,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
         // Optional accordion transform
         if (a.hasAccordion) {
-          const accScaleX = 1.0 + sin(time * 5.6 + rPhase) * 0.24;
+          const accScaleX = talkT > 0 ? 1.0 : 1.0 + sin(time * 5.6 + rPhase) * 0.24;
           tmpLocalMat.makeScale(accScaleX, 1, 1);
           tmpLocalMat.setPosition(0, 1.04, -0.26);
           slotMats[SLOT_ACCORDION].multiplyMatrices(bodyMat, tmpLocalMat);
@@ -965,21 +965,21 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           let armRx = 0;
           let armRz = side * 0.12;
 
-          if (prop === 'guitar') {
+          if (talkT <= 0 && prop === 'guitar') {
             if (side > 0) {
               armRx = -0.75 + sin(time * 9 + rPhase) * 0.22;
             } else {
               armRx = -0.95;
               armRz = 0.16;
             }
-          } else if (prop === 'violin') {
+          } else if (talkT <= 0 && prop === 'violin') {
             armRx = side > 0 ? -1.25 + sin(time * 7.8 + rPhase) * 0.36 : -1.15;
-          } else if (prop === 'trumpet') {
+          } else if (talkT <= 0 && prop === 'trumpet') {
             armRx = -1.52 + sin(time * 3.5 + rPhase) * 0.08;
-          } else if (prop === 'accordion') {
+          } else if (talkT <= 0 && prop === 'accordion') {
             armRx = -0.82;
             armRz = side * (0.2 + sin(time * 5.6 + rPhase) * 0.12);
-          } else if (prop === 'maracas') {
+          } else if (talkT <= 0 && prop === 'maracas') {
             armRx = -1.15 + sin(time * 12 + rPhase + side * 1.4) * 0.42;
           } else if (moving) {
             armRx = -sw * 0.42;
@@ -1132,7 +1132,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     if (!agent) return;
     const strength = clamp(Number.isFinite(gainAmt) ? gainAmt : 0.6, 0.15, 1);
     agent.phrasePulse = max(agent.phrasePulse ?? 0, strength);
-    sparkPulseLevel = max(sparkPulseLevel, strength);
+    if (agent.isMusical) sparkPulseLevel = max(sparkPulseLevel, strength);
   }
 
   function setScale(scale) {

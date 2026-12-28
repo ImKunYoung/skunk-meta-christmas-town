@@ -1376,6 +1376,7 @@ export function createCocoAudio() {
     let nearCount = 0;
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
+      if (a.talkTimer > 0) continue;
       const dx = a.x - lx;
       const dn = a.north - lnorth;
       const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
