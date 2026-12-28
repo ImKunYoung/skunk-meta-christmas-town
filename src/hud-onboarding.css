@@ -88,6 +88,11 @@
 .onboarding-body[hidden] {
   display: none;
 }
+#onboarding-checklist-body:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: -2px;
+  border-radius: 10px;
+}
 .onboarding-title {
   margin: 0;
   font-size: 13px;
