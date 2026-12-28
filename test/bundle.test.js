@@ -8,10 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
 import { createNavigation, expandDistrictNav } from '../shared/navigation-core.js';
+import { expandDistrictArrival } from '../shared/navigation-shared.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const DEAD_CLIENT_KEYS = ['entrances', 'interiors', 'spawns'];
 const EXPECTED_ARRIVAL_KEYS = [
+  'strings',
   'spots',
   'npcs',
   'fountains',
@@ -22,11 +24,6 @@ const EXPECTED_ARRIVAL_KEYS = [
   'eventCount',
 ];
 const EXPECTED_NAV_KEYS = [
-  'walks',
-  'quads',
-  'boxes',
-  'obbs',
-  'circles',
   'benches',
   'benchLabels',
   'events',
@@ -117,6 +114,14 @@ test('production build emits a pruned district JSON asset and excludes district.
     );
     assert.ok(districtNavAssetName, `expected hashed district-nav-*.json asset in ${assetsDir}`);
 
+    const districtNavBinAssetName = assetFiles.find((name) =>
+      /^district-nav-[0-9a-f]+\.bin$/.test(name),
+    );
+    assert.ok(
+      districtNavBinAssetName,
+      `expected hashed district-nav-*.bin binary sidecar in ${assetsDir}`,
+    );
+
     const districtKoAssetName = assetFiles.find((name) =>
       /^district-ko-[0-9a-f]+\.json$/.test(name),
     );
@@ -130,25 +135,40 @@ test('production build emits a pruned district JSON asset and excludes district.
       'utf8',
     );
     const districtNavJsonText = await readFile(path.join(assetsDir, districtNavAssetName), 'utf8');
+    const districtNavBinBytes = await readFile(path.join(assetsDir, districtNavBinAssetName));
     const districtKoJsonText = await readFile(path.join(assetsDir, districtKoAssetName), 'utf8');
 
-    // Arrival district JSON must stay under the 25 KiB raw budget.
+    // Arrival district JSON must stay under the 25 KiB raw budget with >= 25% free headroom.
     const arrivalBytes = Buffer.byteLength(districtArrivalJsonText, 'utf8');
     assert.ok(
       arrivalBytes < 25 * 1024,
       `district-arrival JSON (${arrivalBytes} bytes) exceeds 25 KiB (25,600 B) raw budget`,
     );
+    assert.ok(
+      arrivalBytes <= Math.floor(25 * 1024 * 0.75),
+      `district-arrival JSON (${arrivalBytes} bytes) must keep at least 25% free headroom below 25,600 B`,
+    );
 
-    // Deferred nav district JSON must stay under 85% of the 300 KB raw budget (255,000 B) and never be preloaded in index.html.
-    const navBytes = Buffer.byteLength(districtNavJsonText, 'utf8');
+    // Deferred nav district JSON + binary table sidecar must stay under 85% of the 300 KB raw budget (255,000 B) with >= 25% free headroom, and never be preloaded in index.html.
+    const navJsonBytes = Buffer.byteLength(districtNavJsonText, 'utf8');
+    const navBytes = navJsonBytes + districtNavBinBytes.byteLength;
     assert.ok(
       navBytes < 255_000,
-      `district-nav JSON (${navBytes} bytes) exceeds 85% of 300,000 B budget (255,000 B)`,
+      `district-nav JSON + binary (${navBytes} bytes) exceeds 85% of 300,000 B budget (255,000 B)`,
+    );
+    assert.ok(
+      navBytes <= Math.floor(255_000 * 0.75),
+      `district-nav JSON + binary (${navBytes} bytes) must keep at least 25% free headroom below 255,000 B`,
     );
     assert.equal(
       indexHtml.includes(districtNavAssetName),
       false,
       `index.html must not preload deferred ${districtNavAssetName}`,
+    );
+    assert.equal(
+      indexHtml.includes(districtNavBinAssetName),
+      false,
+      `index.html must not preload deferred ${districtNavBinAssetName}`,
     );
 
     // district-ko-*.json must be referenced by index bundle for lazy loading, never preloaded in index.html.
@@ -254,6 +274,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       indexJs.includes(districtNavAssetName),
       `expected index bundle to reference emitted ${districtNavAssetName}`,
     );
+    assert.ok(
+      indexJs.includes(districtNavBinAssetName),
+      `expected index bundle to reference emitted ${districtNavBinAssetName}`,
+    );
 
     // Neither the main JS bundle nor the emitted client JSONs may contain client-dead keys
     for (const key of DEAD_CLIENT_KEYS) {
@@ -298,38 +322,104 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.equal(parsedArrival.doorwayCount, district.entrances.length);
     assert.equal(parsedArrival.benchCount, district.benches.length);
     assert.equal(parsedArrival.eventCount, district.events.length);
+    assert.ok(
+      Array.isArray(parsedArrival.strings) && parsedArrival.strings.length > 0,
+      'expected interned strings table in compacted arrival JSON',
+    );
+    assert.equal(parsedArrival.spots.length, district.spots.length);
     assert.equal(parsedArrival.npcs.length, district.npcs.length);
     assert.equal(parsedArrival.fountains.length, district.fountains.length);
     assert.equal(parsedArrival.meetingScreens.length, district.meetingScreens.length);
-    assert.equal(parsedNav.walks.length, district.walks.length);
-    assert.equal(typeof parsedNav.quads, 'string', 'expected compacted base64 quads table');
-    assert.equal(typeof parsedNav.boxes, 'string', 'expected compacted base64 boxes table');
-    assert.equal(typeof parsedNav.obbs, 'string', 'expected compacted base64 obbs table');
-    assert.equal(typeof parsedNav.circles, 'string', 'expected compacted base64 circles table');
+    assert.ok(
+      parsedArrival.spots.every((s) => Array.isArray(s)),
+      'expected compacted positional tuple spots in arrival JSON',
+    );
+    assert.ok(
+      parsedArrival.npcs.every((n) => Array.isArray(n)),
+      'expected compacted positional tuple npcs in arrival JSON',
+    );
     assert.equal(parsedNav.benches.length, district.benches.length);
     assert.equal(parsedNav.events.length, district.events.length);
     assert.equal(parsedNav.speakers.length, district.speakers.length);
     assert.equal(parsedNav.alebrijes.length, district.alebrijes.length);
     assert.equal(parsedNav.overlays.length, district.overlays.length);
 
-    // Interned region table: walks[i][0] stores integer indices into parsedNav.regions before expansion.
+    // Interned region table is emitted in nav JSON; geometry tables are packed in the binary sidecar.
     assert.ok(
       Array.isArray(parsedNav.regions) && parsedNav.regions.length > 0,
       'expected top-level regions string table in compacted nav JSON',
     );
-    for (let i = 0; i < parsedNav.walks.length; i++) {
-      const idx = parsedNav.walks[i][0];
-      assert.equal(Number.isInteger(idx), true, `walks[${i}][0] must be an integer region index`);
-      assert.equal(parsedNav.regions[idx], district.walks[i][0]);
+
+    const expandedArrivalData = expandDistrictArrival(structuredClone(parsedArrival));
+    assert.equal(Object.hasOwn(expandedArrivalData, 'strings'), false);
+    assert.equal(expandedArrivalData.spots.length, district.spots.length);
+    assert.equal(expandedArrivalData.npcs.length, district.npcs.length);
+
+    const round2 = (v) => {
+      const r = Math.round(v * 100) / 100;
+      return Object.is(r, -0) ? 0 : r;
+    };
+
+    for (let i = 0; i < expandedArrivalData.spots.length; i++) {
+      const orig = district.spots[i];
+      const spot = expandedArrivalData.spots[i];
+      assert.equal(spot.id, orig.id);
+      assert.equal(spot.x, round2(orig.x));
+      assert.equal(spot.north, round2(orig.north));
+      assert.equal(spot.floor, round2(orig.floor));
+      assert.equal(spot.radius, round2(orig.radius));
+      assert.equal(spot.kind, orig.kind);
+      assert.equal(spot.event, orig.event);
+      assert.equal(Boolean(spot.sit), Boolean(orig.sit));
+      assert.equal(Object.hasOwn(spot, 'name'), false, `spot ${spot.id} must omit inline name`);
+      assert.equal(
+        Object.hasOwn(spot, 'subtitle'),
+        false,
+        `spot ${spot.id} must omit inline subtitle`,
+      );
+      assert.equal(Object.hasOwn(spot, 'action'), false, `spot ${spot.id} must omit inline action`);
     }
 
-    const expandedNavData = expandDistrictNav(structuredClone(parsedNav));
+    for (let i = 0; i < expandedArrivalData.npcs.length; i++) {
+      const orig = district.npcs[i];
+      const npc = expandedArrivalData.npcs[i];
+      assert.equal(npc.id, orig.id);
+      assert.equal(npc.name, orig.name);
+      assert.equal(npc.color, orig.color);
+      assert.equal(npc.hat, orig.hat);
+      assert.equal(npc.prop, orig.prop);
+      assert.equal(npc.floor, round2(orig.floor));
+      assert.equal(npc.speed, round2(orig.speed));
+      assert.deepEqual(
+        npc.path,
+        orig.path.map((pt) => pt.map((v) => round2(v))),
+      );
+      assert.equal(Object.hasOwn(npc, 'role'), false, `npc ${npc.id} must omit inline role`);
+      assert.equal(Object.hasOwn(npc, 'lines'), false, `npc ${npc.id} must omit inline lines`);
+      assert.ok(parsedKo.npcs[npc.id], `district-ko must include NPC ${npc.id}`);
+    }
+    assert.equal(Object.keys(parsedKo.npcs).length, district.npcs.length);
+
+    const expandedNavData = expandDistrictNav(structuredClone(parsedNav), districtNavBinBytes);
+    assert.equal(expandedNavData.walks.length, district.walks.length);
     assert.equal(expandedNavData.quads.length, district.quads.length);
     assert.equal(expandedNavData.boxes.length, district.boxes.length);
     assert.equal(expandedNavData.obbs.length, district.obbs.length);
     assert.equal(expandedNavData.circles.length, district.circles.length);
+    for (let w = 0; w < expandedNavData.walks.length; w++) {
+      const orig = district.walks[w];
+      const comp = expandedNavData.walks[w];
+      assert.equal(comp.length, orig.length);
+      assert.equal(comp[0], orig[0]);
+      for (let c = 1; c < orig.length; c++) {
+        assert.equal(comp[c], typeof orig[c] === 'number' ? round2(orig[c]) : orig[c]);
+      }
+    }
     for (let q = 0; q < expandedNavData.quads.length; q++) {
       assert.equal(expandedNavData.quads[q][0], district.quads[q][0]);
+      for (let c = 1; c < district.quads[q].length; c++) {
+        assert.equal(expandedNavData.quads[q][c], round2(district.quads[q][c]));
+      }
     }
     for (let b = 0; b < expandedNavData.benches.length; b++) {
       const expectedRuntime = Boolean(district.benches[b].runtime);
@@ -346,22 +436,6 @@ test('production build emits a pruned district JSON asset and excludes district.
       }
     }
 
-    // Inline copy is omitted from spots, npcs, and events in client JSON and moved to district-ko-*.json.
-    for (const spot of parsedArrival.spots) {
-      assert.equal(Object.hasOwn(spot, 'name'), false, `spot ${spot.id} must omit inline name`);
-      assert.equal(
-        Object.hasOwn(spot, 'subtitle'),
-        false,
-        `spot ${spot.id} must omit inline subtitle`,
-      );
-      assert.equal(Object.hasOwn(spot, 'action'), false, `spot ${spot.id} must omit inline action`);
-    }
-    for (const npc of parsedArrival.npcs) {
-      assert.equal(Object.hasOwn(npc, 'role'), false, `npc ${npc.id} must omit inline role`);
-      assert.equal(Object.hasOwn(npc, 'lines'), false, `npc ${npc.id} must omit inline lines`);
-      assert.ok(parsedKo.npcs[npc.id], `district-ko must include NPC ${npc.id}`);
-    }
-    assert.equal(Object.keys(parsedKo.npcs).length, district.npcs.length);
     for (const ev of parsedNav.events) {
       assert.equal(Object.hasOwn(ev, 'title'), false, `event ${ev.id} must omit inline title`);
       assert.equal(Object.hasOwn(ev, 'detail'), false, `event ${ev.id} must omit inline detail`);
@@ -396,7 +470,7 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Expanding compacted nav data and merging arrival transit restores full navigation behavior.
     const expanded = {
-      ...parsedArrival,
+      ...expandedArrivalData,
       ...expandedNavData,
     };
     const expandedNav = createNavigation(expanded);
