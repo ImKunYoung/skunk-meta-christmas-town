@@ -928,6 +928,10 @@ test('hud-shell.css constrains room popover grid tracks, prevents desktop trigge
   assert.ok(popoverRule, 'expected .hud-room-popover rule');
   assert.match(popoverRule[1], /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);
   assert.match(popoverRule[1], /min-width:\s*0\s*;/);
+  assert.match(popoverRule[1], /max-height:\s*calc\(100dvh\s*-\s*124px\)\s*;/);
+  assert.match(popoverRule[1], /overflow-y:\s*auto\s*;/);
+  assert.match(popoverRule[1], /overscroll-behavior:\s*contain\s*;/);
+  assert.match(popoverRule[1], /scrollbar-gutter:\s*stable\s*;/);
 
   const tabpanelRule = hudCss.match(/\.room-presence-tabpanel\s*\{([^}]+)\}/);
   assert.ok(tabpanelRule, 'expected .room-presence-tabpanel rule');
