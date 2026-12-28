@@ -266,7 +266,7 @@
   min-height: var(--target-min);
   padding: 3px 10px 3px 8px;
   border-radius: 999px;
-  border: 1px solid #45dfa455;
+  border: 1px solid var(--control-border);
   background: #221638;
   color: #f4ecff;
   font-size: 12px;
@@ -337,7 +337,6 @@
 }
 .active-speaker-overflow {
   padding: 3px 9px;
-  border-color: var(--edge);
   background: #271a40;
   color: #ffda98;
   font-variant-numeric: tabular-nums;
@@ -440,11 +439,10 @@ html[lang="ko"] .wayfinding-text {
   font-weight: 700;
   letter-spacing: 0.03em;
   line-height: 1.3;
-  cursor: pointer;
 }
 .wayfinding-action {
   background: #2e263f;
-  border: 1px solid #f5a62355;
+  border: 1px solid var(--control-border);
   color: #f0dfd0;
 }
 .wayfinding-action:hover {
@@ -835,7 +833,7 @@ html[lang="ko"] .wayfinding-text {
   transform: scale(0.97);
 }
 .solo-btn-secondary {
-  border: 1px solid #f6ba7055;
+  border: 1px solid var(--control-border);
   background: #140e20cc;
   color: var(--cream);
   font-weight: 650;
@@ -1880,7 +1878,7 @@ html[lang="ko"] .wayfinding-text {
 }
 .mic-dismiss {
   padding: 7px 11px;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--control-border);
   border-radius: 7px;
   background: #140e20cc;
   color: var(--cream);
@@ -2013,7 +2011,7 @@ html[lang="ko"] .wayfinding-text {
 }
 .connection-return {
   padding: 6px 10px;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   background: #140e20cc;
   white-space: nowrap;
