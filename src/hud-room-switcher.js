@@ -101,22 +101,33 @@ export function createHudRoomSwitcherController({
     }
   }
 
+  function isHostUnavailableForGather() {
+    const state = getState?.();
+    return Boolean(state?.quietMode) || state?.selfStatus === 'busy';
+  }
+
+  function disableGatherAllButton() {
+    if (!gatherAllEl) return;
+    if (!gatherAllEl.disabled) {
+      restoreFocusBeforeDisable(gatherAllEl, {
+        doc: getDoc(),
+        candidates: [muteAllEl, lowerAllHandsEl, unlistedToggleEl, summaryEl],
+      });
+    }
+    gatherAllEl.disabled = true;
+  }
+
   function syncGatherCooldownUI() {
     clearGatherCooldownTimer();
     const remainingMs = Math.max(0, gatherCooldownUntil - now());
+    const unavailable = isHostUnavailableForGather();
     if (remainingMs > 0) {
       const seconds = Math.max(1, Math.ceil(remainingMs / 1000));
-      if (gatherAllEl) {
-        if (!gatherAllEl.disabled) {
-          restoreFocusBeforeDisable(gatherAllEl, {
-            doc: getDoc(),
-            candidates: [muteAllEl, lowerAllHandsEl, unlistedToggleEl, summaryEl],
-          });
-        }
-        gatherAllEl.disabled = true;
-      }
+      disableGatherAllButton();
       if (gatherStatusEl) {
-        gatherStatusEl.textContent = t('room.hostGatherCooldown', { seconds });
+        gatherStatusEl.textContent = unavailable
+          ? t('room.hostGatherUnavailable')
+          : t('room.hostGatherCooldown', { seconds });
         gatherStatusEl.hidden = false;
       }
       const delayMs = remainingMs % 1000 || 1000;
@@ -128,6 +139,14 @@ export function createHudRoomSwitcherController({
       return;
     }
     gatherCooldownUntil = 0;
+    if (unavailable) {
+      disableGatherAllButton();
+      if (gatherStatusEl) {
+        gatherStatusEl.textContent = t('room.hostGatherUnavailable');
+        gatherStatusEl.hidden = false;
+      }
+      return;
+    }
     if (gatherAllEl) {
       gatherAllEl.disabled = false;
     }
@@ -717,7 +736,7 @@ export function createHudRoomSwitcherController({
   });
 
   gatherAllEl?.addEventListener('click', () => {
-    if (gatherCooldownUntil > now()) return;
+    if (gatherCooldownUntil > now() || isHostUnavailableForGather()) return;
     onGatherAll?.();
   });
 

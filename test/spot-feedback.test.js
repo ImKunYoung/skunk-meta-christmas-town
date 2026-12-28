@@ -92,7 +92,7 @@ test('every street event in shared/district.json has a valid visual effect, firs
 });
 
 test('every spot in shared/district.json has a valid authored effect, discovery audio, and non-sit interaction feedback', () => {
-  assert.equal(district.spots.length, 54);
+  assert.equal(district.spots.length, 62);
   for (const spot of district.spots) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(spot.event),
@@ -204,7 +204,7 @@ test('summit and beacon shrines trigger authored effects without forcing shrine_
     'crown-tower-gallery',
   ]);
   const shrines = district.spots.filter((s) => s.kind === 'shrine');
-  assert.equal(shrines.length, 9);
+  assert.equal(shrines.length, 11);
 
   let candleCount = 0;
   let summitCount = 0;
@@ -232,7 +232,7 @@ test('summit and beacon shrines trigger authored effects without forcing shrine_
     }
   }
   assert.equal(summitCount, 4);
-  assert.equal(candleCount, 5);
+  assert.equal(candleCount, 7);
 });
 
 test('cable-car terminals show localized cable-car boarding copy while trolley stations keep trolley copy', () => {

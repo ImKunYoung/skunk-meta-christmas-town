@@ -1127,6 +1127,282 @@ export const NPC_EN = {
       alebrije: 'Look right beside the peak—an Alebrije is saluting our summit fanfare!',
     },
   },
+  'npc-acantilado-host': {
+    role: 'Cliff Terrace Host',
+    lines: [
+      'Welcome to the open-air cliff terrace! The aroma of warm hot chocolate drifts on the night breeze.',
+      'Before stepping inside the café, take in the western canyon view beneath our lantern pergola.',
+      'Rest on a terrace bench and watch the city lanterns sparkle like constellations below.',
+    ],
+    context: {
+      repeat: 'Back for another cup on the cliffside? The cocoa pot is always steaming out here!',
+      district:
+        'Chocolatería del Acantilado sits right on the western rim where warm drinks meet canyon breezes.',
+      discovered:
+        'You have explored so many corners of town—this outer cliff terrace is a favorite reward!',
+      alebrije:
+        'Look out over the cliff—an Alebrije is banking right past our glowing terrace pergola!',
+    },
+  },
+  'npc-estacion-host': {
+    role: 'Station Plaza Barista',
+    lines: [
+      'Care for a bold espresso from our open-air kiosk while waiting for the next trolley?',
+      'Café de la Estación Plaza is where the eastern hillside trails meet the grand station concourse.',
+      'Take your cup to the plaza bench and listen for the red trolley bell rolling past.',
+    ],
+    context: {
+      repeat: 'Ready for a second espresso shot? Nothing pairs better with a breezy trolley ride!',
+      district:
+        'Right here on Café de la Estación Plaza, travelers gather between station departures and hillside strolls.',
+      discovered: 'With all those landmarks logged, you deserve a quick espresso pause right here!',
+      alebrije:
+        'Watch above the kiosk roof—an Alebrije just glided across the station clock tower!',
+    },
+  },
+  'npc-mirador-w-host': {
+    role: 'West Overlook Terrace Guide',
+    lines: [
+      'From Mirador del Café Oeste Terrace, the sunset canyon and Marigold Bridge stretch out together.',
+      'Pull up a seat beneath the glowing pergola and sip a slow-brewed Café de Olla.',
+      'Travelers crossing Puente del Ocaso always love stopping at this open-air overlook.',
+    ],
+    context: {
+      repeat:
+        'Returning to the west overlook? The canyon lanterns shine even brighter on a second visit!',
+      district:
+        'Mirador del Café Oeste anchors the western cliff promenade with open views and warm hospitality.',
+      discovered: 'You have mapped out half the city—few vistas rival this breezy western terrace!',
+      alebrije:
+        'Look up across the western sky—an Alebrije is tracing neon ribbons over the overlook!',
+    },
+  },
+  'npc-lower-musician': {
+    role: 'Lower City Pavilion Guitarist',
+    lines: [
+      '♪ Listen to these acoustic guitar chords echoing beneath the Lower City lantern pavilion!',
+      'Festival melodies from the upper plazas drift gently down under these grand arches.',
+      'Take a seat on the pavilion bench to catch your breath before climbing the next stairs.',
+    ],
+    context: {
+      repeat:
+        'Back for another Lower City tune? My guitar rings extra warm beneath these lanterns!',
+      district:
+        'Lower City links every outer avenue together, and this lantern pavilion gives walkers a bright hub.',
+      discovered:
+        'You have roamed from the highest peaks to Lower City—let this melody celebrate your journey!',
+      alebrije:
+        'Look between the tall arches—an Alebrije just swooped low past our lantern pavilion!',
+    },
+  },
+  'npc-arco-w': {
+    role: 'West Starlight Arch Patroller',
+    lines: [
+      'I patrol the curving walkway of Arco de las Estrellas Oeste, checking every lantern up to the summit.',
+      'Along this high curved corridor, every neon rooftop in the city unfolds in a grand panorama.',
+      'Slow your pace for a moment and feel the starlight breeze sweeping across the arch.',
+    ],
+    context: {
+      repeat:
+        'Meeting again along the western arch? Every lantern on this curve is shining bright!',
+      district:
+        'Arco de las Estrellas Oeste sweeps high above the western cliffs straight toward the summit.',
+      discovered:
+        'A true explorer of the high corridors! You have seen landmarks few visitors reach.',
+      alebrije:
+        'Look just past the railing—an Alebrije is soaring wing-to-wing with the western arch!',
+    },
+  },
+  'npc-arco-e': {
+    role: 'East Starlight Arch Lantern Keeper',
+    lines: [
+      'I walk back and forth along Arco de las Estrellas Este to keep every high-altitude lantern glowing.',
+      'Follow this curving path westward and you will arrive right at Mirador de las Estrellas!',
+      'On clear nights, the distant cable car lights look like shooting stars gliding across the sky.',
+    ],
+    context: {
+      repeat:
+        'Crossing paths again on the eastern arch? The summit breeze is crisp and clear tonight!',
+      district:
+        'Arco de las Estrellas Este curves gracefully above the eastern ridge toward the starlight peak.',
+      discovered:
+        'You have toured the whole district—walking this lofty eastern curve caps it off nicely!',
+      alebrije:
+        'See that shimmer overhead? An Alebrije loves riding the updrafts along the eastern arch!',
+    },
+  },
+  'npc-linternas': {
+    role: 'Lantern Way Guide',
+    lines: [
+      'Camino de las Linternas ripples with warm amber lantern light all night long.',
+      'Follow this winding corridor and you will flow seamlessly from the eastern overlook to the Starlight Arch.',
+      'Every hanging lantern carries a family memory, so take your time strolling the curve.',
+    ],
+    context: {
+      repeat:
+        'Back on Camino de las Linternas? The amber glow feels warmer every time you walk it!',
+      district:
+        'Camino de las Linternas is the most luminous winding promenade on the eastern side of town.',
+      discovered:
+        'You have discovered so many glowing avenues—this lantern curve belongs at the top of your list!',
+      alebrije:
+        'Look above the lantern string—an Alebrije is dancing right alongside the floating lights!',
+    },
+  },
+  'npc-reloj': {
+    role: 'Clock Alley Timekeeper',
+    lines: [
+      'I walk Callejón del Reloj calibrating the clocktower chimes and streetlamp timers along the curve.',
+      'It is the most atmospheric winding route from Estación Central up to the eastern sky terrace.',
+      'On the hour, a clear bell chime echoes all the way down this curved alley.',
+    ],
+    context: {
+      repeat:
+        'Right on schedule again! Every lantern and chime along Clock Alley is keeping perfect time.',
+      district:
+        'Callejón del Reloj winds steadily uphill between the station plaza and the eastern overlook.',
+      discovered:
+        'You certainly make great time across the city—so many landmarks checked off already!',
+      alebrije:
+        'Even that Alebrije above Clock Alley seems to beat its wings in steady clockwork rhythm!',
+    },
+  },
+  'npc-alebrijes': {
+    role: 'Alebrije Trail Watcher',
+    lines: [
+      'Sendero de los Alebrijes is the winding trail where neon-winged spirit guides glide closest.',
+      'Carry a marigold petal as you stroll and an Alebrije may scatter stardust overhead in greeting.',
+      'Follow the curving hillside north and this trail meets the grand approach to the Starlight Arch.',
+    ],
+    context: {
+      repeat:
+        'Back on the Alebrije trail? Keep your eyes on the sky—tonight is full of glowing wings!',
+      district:
+        'Sendero de los Alebrijes snakes up the western hillside beneath the brightest spirit flight paths.',
+      discovered:
+        'An observant traveler! Walking these curved trails reveals wonders hidden from the main squares.',
+      alebrije: 'There it goes! An Alebrije just banked right over Sendero de los Alebrijes!',
+    },
+  },
+  'npc-panteon': {
+    role: 'Panteón Promenade Violinist',
+    lines: [
+      '♪ I fill the winding path from Crown Overlook to Gran Panteón de las Velas with gentle violin notes.',
+      'Walking Camino del Panteón makes every footstep feel like a quiet evening waltz.',
+      'Stroll slowly with me until the golden sea of sanctuary candles comes into view.',
+    ],
+    context: {
+      repeat:
+        'Returning for another violin reprise? This hillside path was made for slow melodies.',
+      district:
+        'Camino del Panteón gently curves north from the central terraces straight to the candlelit sanctuary.',
+      discovered:
+        'You have heard music across every plaza—thank you for pausing along our quiet promenade too.',
+      alebrije:
+        'Listen—an Alebrije is gliding softly above the violin strings along Camino del Panteón!',
+    },
+  },
+  'npc-flores': {
+    role: 'Flower Slope Marigold Gardener',
+    lines: [
+      'I scatter fresh cempasúchil petals along every bend of Cuesta de las Flores.',
+      'This fragrant curving climb connects the lower western market straight up to the cliffside café.',
+      'Follow the marigold scent bend by bend and the wide sunset overlook will open right before you!',
+    ],
+    context: {
+      repeat: 'Climbing Cuesta de las Flores again? The fresh petals make every step feel lighter!',
+      district:
+        'Cuesta de las Flores winds gracefully up the western slope from Lower City to Mirador del Café Oeste.',
+      discovered:
+        'You have explored high and low—few routes smell as sweet as this marigold-lined slope!',
+      alebrije:
+        'Watch the petals swirl—an Alebrije just stirred up a golden breeze above the slope!',
+    },
+  },
+  'npc-ocaso': {
+    role: 'Sunset Bridge Stroller',
+    lines: [
+      'From Puente del Ocaso, you can admire the western horizon and canyon lanterns shining together.',
+      'Whenever I strum my guitar across this curved bridge, the breeze carries every chord.',
+      'The far end opens straight onto Mirador del Café Oeste Terrace—be sure to stop for a drink!',
+    ],
+    context: {
+      repeat: 'Crossing Puente del Ocaso again? The sunset glow never gets old from this span!',
+      district:
+        'Puente del Ocaso arches gracefully across the western ravine toward the cliffside café plaza.',
+      discovered:
+        'You have walked so many bridges and plazas—this western crossing is a true hidden gem!',
+      alebrije: 'Look out over the bridge arch—an Alebrije is gliding through the twilight sky!',
+    },
+  },
+  'npc-casa-plaza': {
+    role: 'Plaza Casa Hostess',
+    lines: [
+      'Welcome inside our Plaza Casa! Would you like to light a candle at our family ofrenda?',
+      'Through the doorway, the mariachi melodies of Plaza de los Recuerdos drift softly indoors.',
+      'Rest on our hearth bench and admire the ancestor portraits and marigold garlands.',
+    ],
+    context: {
+      repeat:
+        'Welcome back to our cozy Plaza Casa! The candles on our ofrenda are glowing warmly for you.',
+      district:
+        'Our Plaza Casa sits right beside Plaza de los Recuerdos, offering a quiet indoor sanctuary.',
+      discovered:
+        'What a grand tour you are on—step inside anytime you need a peaceful indoor pause.',
+      alebrije:
+        'Even indoors we can glimpse the neon glow of an Alebrije passing outside the Plaza Casa door!',
+    },
+  },
+  'npc-casa-belfry': {
+    role: 'Belfry Court Casa Artisan',
+    lines: [
+      'Welcome to our Belfry Court Casa workshop! Here we hand-cut festive Papel Picado banners.',
+      'Whenever the belfry chimes ring outside, the colored tissue banners flutter gently above the table.',
+      'Take a closer look at our craft table and rest on the workshop bench whenever you like.',
+    ],
+    context: {
+      repeat: 'Stopped by the workshop again? I just finished cutting a fresh marigold pattern!',
+      district:
+        'Belfry Court Casa is tucked right under the bell tower where artisans craft festive decorations.',
+      discovered:
+        'You have seen our banners fluttering in every plaza—this little Casa is where they begin!',
+      alebrije: 'I sketched that soaring Alebrije outside for our next Papel Picado design!',
+    },
+  },
+  'npc-casa-balcony': {
+    role: 'Lantern Balcony Casa Poet',
+    lines: [
+      'Welcome to this quiet reading salon high up in Lantern Balcony Casa! I collect verses and festival songbooks.',
+      'Reading a stanza while the cool night breeze drifts across the upper balcony feels magical.',
+      'Have a seat on the reading bench and browse our city’s oldest serenades.',
+    ],
+    context: {
+      repeat: 'Back for another poem? I saved a new stanza inspired by the lantern-lit skyline!',
+      district:
+        'Lantern Balcony Casa perches high above Lantern Street with peaceful views and warm indoor light.',
+      discovered:
+        'With all the places you have visited, you could write a whole verse book of your own!',
+      alebrije:
+        'Just outside our balcony door, an Alebrije’s wings lit up every page in the salon!',
+    },
+  },
+  'npc-casa-arco-w': {
+    role: 'Starlight Arch Casa Stargazer',
+    lines: [
+      'You climbed all the way to our Arco de las Estrellas Casa shrine! Rest a moment in the warm glow.',
+      'Travelers crossing the Starlight Arch leave glowing marigold wishes on this little altar.',
+      'Catch your breath on the bench, then follow the curved arch onward to the summit overlook.',
+    ],
+    context: {
+      repeat:
+        'Visiting our high-altitude Casa again? The starlight shrine shines brighter with every guest!',
+      district:
+        'Arco de las Estrellas Oeste Casa shelters travelers along the high western ridge beneath the stars.',
+      discovered: 'Only the most dedicated explorers discover this lofty Casa shrine—well done!',
+      alebrije:
+        'Step to the doorway and look up—an Alebrije is circling right above the Starlight Arch!',
+    },
+  },
 };
 
 export const EVENT_EN = {
@@ -1764,6 +2040,46 @@ export const SPOT_EN = {
     subtitle: 'East Cable-Car Terminal · Sky Terrace Platform',
     action: 'Check East Cable Car Departures',
   },
+  'plaza-acantilado': {
+    name: 'Chocolatería del Acantilado Terrace',
+    subtitle: 'Cliffside Open-Air Cocoa Terrace & Lantern Pergola',
+    action: 'Sip Hot Chocolate on the Cliff Terrace',
+  },
+  'plaza-estacion': {
+    name: 'Café de la Estación Plaza Kiosk',
+    subtitle: 'Open-Air Station Espresso Kiosk & Trolley Plaza',
+    action: 'Order Espresso at the Station Kiosk',
+  },
+  'plaza-mirador-w': {
+    name: 'Mirador del Café Oeste Terrace',
+    subtitle: 'Western Sunset Overlook Café Pergola & Bistro',
+    action: 'Relax at the West Overlook Café Terrace',
+  },
+  'lower-city-rest': {
+    name: 'Lower City Lantern Pavilion',
+    subtitle: 'Lower City Illuminated Promenade Pavilion & Rest',
+    action: 'Rest Beneath the Lower City Lanterns',
+  },
+  'casa-plaza': {
+    name: 'Plaza Casa Ofrenda',
+    subtitle: 'Candlelit Plaza Casa Family Shrine & Portraits',
+    action: 'Light a Candle at the Plaza Casa Shrine',
+  },
+  'casa-belfry': {
+    name: 'Belfry Court Casa Workshop',
+    subtitle: 'Belfry Court Casa Papel Picado & Lantern Craft Table',
+    action: 'Admire the Papel Picado Craft Table',
+  },
+  'casa-balcony': {
+    name: 'Lantern Balcony Casa Salon',
+    subtitle: 'Lantern Balcony Casa Quiet Reading Nook & Songbooks',
+    action: 'Browse the Lantern Balcony Songbooks',
+  },
+  'casa-arco-w': {
+    name: 'Arco de las Estrellas Casa Shrine',
+    subtitle: 'Starlight Arch Casa Candle Altar & Keepsakes',
+    action: 'Offer a Marigold at the Starlight Casa Shrine',
+  },
   'spot-station-clock-footbridge': {
     name: 'Estación Central Clock Footbridge',
     subtitle: 'Golden Clock Overpass · Upper Station Galleries',
@@ -1828,6 +2144,14 @@ export const BENCH_NAME_EN = {
   'cafe-estrellas-summit-in2': 'Café Mirador de las Estrellas Window Bistro',
   'cafe-estrellas-summit-patio1': 'Café Mirador de las Estrellas Patio Bistro West',
   'cafe-estrellas-summit-patio2': 'Café Mirador de las Estrellas Patio Bistro East',
+  'acantilado-terrace-bench': 'Chocolatería Cliff Terrace Bench',
+  'estacion-plaza-bench': 'Café de la Estación Plaza Bench',
+  'mirador-west-terrace-bench': 'Mirador West Terrace Bench',
+  'lower-city-pavilion-bench': 'Lower City Pavilion Bench',
+  'casa-plaza-bench': 'Plaza Casa Hearth Bench',
+  'casa-belfry-bench': 'Belfry Court Casa Bench',
+  'casa-balcony-bench': 'Lantern Balcony Casa Reading Bench',
+  'casa-arco-oeste-bench': 'Arco de las Estrellas Casa Bench',
 };
 
 export const BENCH_LABEL_EN = {

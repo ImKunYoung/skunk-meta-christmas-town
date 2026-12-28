@@ -14,13 +14,13 @@ const { createNpcSystem } = await import('../src/npcs.js');
 const { localizeNpc } = await import('../src/i18n.js');
 const { createLocalPathfinder } = await import('../src/pathfinding.js');
 
-test('createNpcSystem batches all 69 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
+test('createNpcSystem batches all 85 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer);
 
-    assert.equal(sys.count, 69, 'expected 69 NPCs');
-    assert.equal(sys.getAgents().length, 69);
+    assert.equal(sys.count, 85, 'expected 85 NPCs');
+    assert.equal(sys.getAgents().length, 85);
     assert.ok(
       sys.getAgents().every((agent) => agent.label.getAttribute('aria-hidden') === 'true'),
       'expected every decorative span.npc-tag to set aria-hidden="true"',
@@ -160,8 +160,8 @@ test('coat instanceColor stays synchronized with packed active instances across 
     camera.updateMatrixWorld();
     sys.update(0.1, 1 / 60, camera, 800, 800);
 
-    // Every NPC has 2 arm sleeves in the box coat bucket, so locate the bucket with capacity === 138
-    const sleeveBucket = colorBatches.find((im) => im.instanceColor.count === 69 * 2);
+    // Every NPC has 2 arm sleeves in the box coat bucket, so locate the bucket with capacity === 170
+    const sleeveBucket = colorBatches.find((im) => im.instanceColor.count === 85 * 2);
     assert.ok(sleeveBucket && sleeveBucket.count >= 2, 'expected active arm sleeves for npcA');
 
     // Find if npcA's color is present in active slots
@@ -290,14 +290,14 @@ test('nearbyNpcs and talk preserve baseline interaction contract', () => {
   });
 });
 
-test('talk selects contextual lines in EN and KO and falls back to baseline rotation', async () => {
+test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after Talk 1 without skipping base lines', async () => {
   const { getLocale, setLocale } = await import('../src/i18n.js');
   const prevLocale = getLocale();
   try {
     withMockDom(({ namesContainer }) => {
       const scene = new THREE.Scene();
       const sys = createNpcSystem(scene, namesContainer);
-      const [a0, a1] = sys.getAgents();
+      const [a0, a1, a2] = sys.getAgents();
 
       // Without context: rotates baseline lines in order
       setLocale('en');
@@ -306,25 +306,40 @@ test('talk selects contextual lines in EN and KO and falls back to baseline rota
       assert.equal(sys.talk(a0, a0.x + 1, a0.north + 1).text, enLoc0.lines[1]);
       assert.equal(sys.talk(a0, a0.x + 1, a0.north + 1).text, enLoc0.lines[2]);
 
-      // With context: selects alebrije -> discovered -> district -> repeat, then baseline
+      // Talk 1 returns lines[0] in EN even when all contextual flags are active
+      const fullCtx = {
+        alebrije: true,
+        discoveredSpots: new Set(['cenote-cave']),
+        district: 'Plaza de los Recuerdos',
+        repeat: true,
+      };
       const enLoc1 = localizeNpc(a1.def, 'en');
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.lines[0]);
+      assert.equal(a1.lineCursor, 1);
+
+      // After Talk 1, selects alebrije -> discovered -> district -> repeat without advancing lineCursor
       assert.equal(
         sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
         enLoc1.context.alebrije,
       );
+      assert.equal(a1.lineCursor, 1);
       assert.equal(
         sys.talk(a1, a1.x + 1, a1.north + 1, { discoveredSpots: new Set(['cenote-cave']) }).text,
         enLoc1.context.discovered,
       );
+      assert.equal(a1.lineCursor, 1);
       assert.equal(
         sys.talk(a1, a1.x + 1, a1.north + 1, { district: 'Plaza de los Recuerdos' }).text,
         enLoc1.context.district,
       );
+      assert.equal(a1.lineCursor, 1);
       assert.equal(
         sys.talk(a1, a1.x + 1, a1.north + 1, { repeat: true }).text,
         enLoc1.context.repeat,
       );
-      // Once all active contextual lines have been seen in EN, falls back to baseline lines
+      assert.equal(a1.lineCursor, 1);
+
+      // Once all active contextual lines have been seen in EN, continues at lines[1] then lines[2]
       assert.equal(
         sys.talk(a1, a1.x + 1, a1.north + 1, {
           alebrije: true,
@@ -332,11 +347,19 @@ test('talk selects contextual lines in EN and KO and falls back to baseline rota
           district: 'Plaza de los Recuerdos',
           repeat: true,
         }).text,
-        enLoc1.lines[a1.lineCursor - 1 - 3] ?? enLoc1.lines[4 % enLoc1.lines.length],
+        enLoc1.lines[1],
       );
+      assert.equal(a1.lineCursor, 2);
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1).text, enLoc1.lines[2]);
+      assert.equal(a1.lineCursor, 3);
 
-      // Switching to KO serves matching Korean contextual lines with no English leakage
+      // Talk 1 returns lines[0] in KO even when all contextual flags are active
       setLocale('ko');
+      const koLoc2 = localizeNpc(a2.def, 'ko');
+      assert.equal(sys.talk(a2, a2.x + 1, a2.north + 1, fullCtx).text, koLoc2.lines[0]);
+      assert.equal(a2.lineCursor, 1);
+
+      // Switching to KO on a1 (already past Talk 1) serves matching Korean contextual lines without advancing lineCursor
       const koLoc1 = localizeNpc(a1.def, 'ko');
       assert.equal(
         sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
@@ -354,31 +377,102 @@ test('talk selects contextual lines in EN and KO and falls back to baseline rota
         sys.talk(a1, a1.x + 1, a1.north + 1, { repeat: true }).text,
         koLoc1.context.repeat,
       );
+      assert.equal(a1.lineCursor, 3);
 
-      // Every NPC across the district cycles through distinct baseline lines in both EN and KO
-      const cycleSys = createNpcSystem(new THREE.Scene(), namesContainer, {
-        isIndexed: () => false,
-      });
+      // Across all 85 residents in both EN and KO: Talk 1 serves lines[0] even with context,
+      // Talk 2 serves contextual overlay if present, and subsequent turns deliver lines[1] and lines[2] without skipping
       for (const locale of ['en', 'ko']) {
         setLocale(locale);
+        const cycleSys = createNpcSystem(new THREE.Scene(), namesContainer, {
+          isIndexed: () => false,
+        });
+        assert.equal(cycleSys.getAgents().length, 85);
         for (const agent of cycleSys.getAgents()) {
           const loc = localizeNpc(agent.def, locale);
           assert.ok(loc.lines.length >= 2, `expected >= 2 ${locale} lines for ${agent.def.id}`);
-          const seen = new Set();
-          for (let i = 0; i < loc.lines.length; i++) {
-            seen.add(cycleSys.talk(agent, agent.x + 1, agent.north + 1).text);
+          assert.equal(
+            cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text,
+            loc.lines[0],
+            `expected ${agent.def.id} Talk 1 to return ${locale} lines[0] even with context`,
+          );
+          assert.equal(agent.lineCursor, 1);
+          if (loc.context?.discovered) {
+            assert.equal(
+              cycleSys.talk(agent, agent.x + 1, agent.north + 1, {
+                discoveredSpots: new Set(['cenote-cave']),
+              }).text,
+              loc.context.discovered,
+              `expected ${agent.def.id} Talk 2 to return ${locale} contextual line`,
+            );
+            assert.equal(agent.lineCursor, 1);
           }
           assert.equal(
-            seen.size,
-            loc.lines.length,
-            `expected ${agent.def.id} to cycle ${loc.lines.length} distinct ${locale} lines`,
+            cycleSys.talk(agent, agent.x + 1, agent.north + 1).text,
+            loc.lines[1],
+            `expected ${agent.def.id} to deliver ${locale} lines[1] without skipping`,
           );
+          if (loc.lines.length >= 3) {
+            assert.equal(
+              cycleSys.talk(agent, agent.x + 1, agent.north + 1).text,
+              loc.lines[2],
+              `expected ${agent.def.id} to deliver ${locale} lines[2] without skipping`,
+            );
+          }
         }
       }
     });
   } finally {
     setLocale(prevLocale);
   }
+});
+
+test('syncMetNpcs toggles data-met on .npc-tag elements without redundant label.hidden writes or removing aria-hidden', () => {
+  withMockDom((dom) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, dom.namesContainer);
+    const agents = sys.getAgents();
+    const [first, second] = agents;
+
+    // Initial state: every nameplate is unmet and decorative (aria-hidden="true")
+    assert.ok(
+      agents.every(
+        (a) =>
+          a.label.getAttribute('data-met') === 'false' &&
+          a.label.getAttribute('aria-hidden') === 'true',
+      ),
+      'expected every .npc-tag to start with data-met="false" and aria-hidden="true"',
+    );
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(first.x, first.floor + 1.6, -first.north + 5);
+    camera.lookAt(first.x, first.floor + 1.8, -first.north);
+    camera.updateMatrixWorld();
+    sys.update(0.1, 1 / 60, camera, 1440, 900);
+
+    dom.resetHiddenWrites();
+
+    // Mark first resident met via Set
+    sys.syncMetNpcs(new Set([first.id]));
+    assert.equal(first.label.getAttribute('data-met'), 'true');
+    assert.equal(second.label.getAttribute('data-met'), 'false');
+    assert.equal(first.label.getAttribute('aria-hidden'), 'true');
+    assert.equal(dom.getHiddenWrites(), 0, 'syncMetNpcs must not write label.hidden');
+
+    // Steady frame after syncMetNpcs produces 0 redundant label.hidden writes
+    sys.update(0.116, 1 / 60, camera, 1440, 900);
+    assert.equal(
+      dom.getHiddenWrites(),
+      0,
+      'steady frame after syncMetNpcs must produce 0 redundant label.hidden writes',
+    );
+
+    // Syncing with Array updates both met and unmet states cleanly
+    sys.syncMetNpcs([second.id]);
+    assert.equal(first.label.getAttribute('data-met'), 'false');
+    assert.equal(second.label.getAttribute('data-met'), 'true');
+    assert.equal(second.label.getAttribute('aria-hidden'), 'true');
+    assert.equal(dom.getHiddenWrites(), 0, 'repeated syncMetNpcs must not write label.hidden');
+  });
 });
 
 test('musicSparks skips sparkPosAttr uploads on steady reduced-motion ticks after initial upload', () => {
@@ -495,7 +589,7 @@ test('arrival deferral: when isIndexed() is false, update() performs zero nav qu
   });
 });
 
-test('indexed NPCs snap all 69 starts to standable floors, update stationary musician sparks, and route all 114 moving segments cleanly', () => {
+test('indexed NPCs snap all 85 starts to standable floors, update stationary musician sparks, and route all 146 moving segments cleanly', () => {
   withMockDom(({ namesContainer }) => {
     // Ensure the district spatial index is built so isIndexed() returns true.
     assert.notEqual(floorAt(0, 74, 0.9), undefined);
@@ -541,9 +635,9 @@ test('indexed NPCs snap all 69 starts to standable floors, update stationary mus
     const plannedFindPathCalls = findPathCalls;
     assert.ok(plannedFindPathCalls > 0, 'expected blocked segments to invoke findPath');
 
-    // All 69 NPCs must stand on valid surfaces where canStand returns true
+    // All 85 NPCs must stand on valid surfaces where canStand returns true
     const agents = sys.getAgents();
-    assert.equal(agents.length, 69);
+    assert.equal(agents.length, 85);
     for (const a of agents) {
       assert.equal(
         canStand(a.x, a.north, a.floor),
@@ -568,9 +662,9 @@ test('indexed NPCs snap all 69 starts to standable floors, update stationary mus
       );
     }
 
-    // Every resolved polyline edge across all 45 moving NPCs (114 segments) must pass moveFloor
+    // Every resolved polyline edge across all 53 moving NPCs (146 segments) must pass moveFloor
     const movingAgents = agents.filter((a) => a.isMoving);
-    assert.equal(movingAgents.length, 45, 'expected 45 moving NPCs');
+    assert.equal(movingAgents.length, 53, 'expected 53 moving NPCs');
     let totalSegments = 0;
     for (const a of movingAgents) {
       assert.ok(Array.isArray(a.segPolylines), `expected cached segPolylines on ${a.def.id}`);
@@ -591,7 +685,27 @@ test('indexed NPCs snap all 69 starts to standable floors, update stationary mus
         }
       }
     }
-    assert.equal(totalSegments, 114, 'expected 114 moving NPC segments');
+    assert.equal(totalSegments, 146, 'expected 146 moving NPC segments');
+
+    // Verify all 8 curved scenic corridor patrollers planned 4-segment out-and-back routes
+    for (const corridorId of [
+      'npc-arco-w',
+      'npc-arco-e',
+      'npc-linternas',
+      'npc-reloj',
+      'npc-alebrijes',
+      'npc-panteon',
+      'npc-flores',
+      'npc-ocaso',
+    ]) {
+      const patroller = movingAgents.find((a) => a.def.id === corridorId);
+      assert.ok(patroller, `expected curved corridor patroller ${corridorId}`);
+      assert.equal(
+        patroller.segPolylines.length,
+        4,
+        `expected 4 planned segments on ${corridorId}`,
+      );
+    }
 
     // Verify long bridge route resolved with obstacle-free multi-point polyline
     const bridgeNpc = movingAgents.find((a) => a.def.id === 'npc-panteon-bridge');
@@ -909,8 +1023,8 @@ test('co-located musician ensembles cluster by path centroid, share rhythmPhase,
 
     assert.equal(
       clusters.length,
-      4,
-      `expected 4 centroid ensemble clusters, got ${clusters.length}`,
+      5,
+      `expected 5 centroid ensemble clusters, got ${clusters.length}`,
     );
 
     // Plaza de la Musica ensemble must include npc-fiesta-dancer alongside the band
@@ -1213,20 +1327,20 @@ test('pulsePhrase sets decaying agent.phrasePulse and boosts musicSparks uSize w
   });
 });
 
-test('createNpcSystem.setDensity scales musicSparks drawRange evenly across all 35 musicians via layer-major index buffer', () => {
+test('createNpcSystem.setDensity scales musicSparks drawRange evenly across all 41 musicians via layer-major index buffer', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
     const { musicSparks } = sys;
     const total = musicSparks.geometry.attributes.position.count;
-    assert.equal(total, 140);
+    assert.equal(total, 164);
 
     const indexAttr = musicSparks.geometry.getIndex();
     assert.ok(indexAttr, 'expected layer-major index buffer on musicSparks geometry');
-    assert.equal(indexAttr.count, 140);
+    assert.equal(indexAttr.count, 164);
 
     const countMusicianCoverage = (activeCount) => {
-      const counts = new Uint8Array(35);
+      const counts = new Uint8Array(41);
       for (let i = 0; i < activeCount; i++) {
         const vertexIdx = indexAttr.array[i];
         counts[Math.floor(vertexIdx / 4)] += 1;
@@ -1234,20 +1348,20 @@ test('createNpcSystem.setDensity scales musicSparks drawRange evenly across all 
       return counts;
     };
 
-    assert.equal(sys.setDensity(0.5), 70);
+    assert.equal(sys.setDensity(0.5), 82);
     assert.equal(musicSparks.geometry.drawRange.start, 0);
-    assert.equal(musicSparks.geometry.drawRange.count, 70);
+    assert.equal(musicSparks.geometry.drawRange.count, 82);
     assert.equal(musicSparks.visible, true);
-    const halfCounts = countMusicianCoverage(70);
-    for (let m = 0; m < 35; m++) {
+    const halfCounts = countMusicianCoverage(82);
+    for (let m = 0; m < 41; m++) {
       assert.equal(halfCounts[m], 2, `musician ${m} should have 2 sparks at 0.5 density`);
     }
 
-    assert.equal(sys.setDensity(0.25), 35);
-    assert.equal(musicSparks.geometry.drawRange.count, 35);
+    assert.equal(sys.setDensity(0.25), 41);
+    assert.equal(musicSparks.geometry.drawRange.count, 41);
     assert.equal(musicSparks.visible, true);
-    const quarterCounts = countMusicianCoverage(35);
-    for (let m = 0; m < 35; m++) {
+    const quarterCounts = countMusicianCoverage(41);
+    for (let m = 0; m < 41; m++) {
       assert.equal(quarterCounts[m], 1, `musician ${m} should have 1 spark at 0.25 density`);
     }
 
@@ -1255,11 +1369,11 @@ test('createNpcSystem.setDensity scales musicSparks drawRange evenly across all 
     assert.equal(musicSparks.geometry.drawRange.count, 0);
     assert.equal(musicSparks.visible, false);
 
-    assert.equal(sys.setDensity(1), 140);
-    assert.equal(musicSparks.geometry.drawRange.count, 140);
+    assert.equal(sys.setDensity(1), 164);
+    assert.equal(musicSparks.geometry.drawRange.count, 164);
     assert.equal(musicSparks.visible, true);
-    const fullCounts = countMusicianCoverage(140);
-    for (let m = 0; m < 35; m++) {
+    const fullCounts = countMusicianCoverage(164);
+    for (let m = 0; m < 41; m++) {
       assert.equal(fullCounts[m], 4, `musician ${m} should have 4 sparks at 1.0 density`);
     }
   });
@@ -1419,7 +1533,7 @@ test('stationary NPCs derive initial spot baseYaw while unindexed and resolve op
     camera.updateMatrixWorld();
 
     const stationary = sys.getAgents().filter((a) => !a.isMoving);
-    assert.equal(stationary.length, 24, 'expected 24 stationary NPCs');
+    assert.equal(stationary.length, 32, 'expected 32 stationary NPCs');
 
     // Before indexing: zero nav queries, and venue NPCs already orient toward their nearest same-floor spot
     const mariachi1 = stationary.find((a) => a.def.id === 'npc-mariachi-1');
@@ -1890,7 +2004,7 @@ test('every runtime NPC agent and nearbyNpcs() result exposes top-level id match
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
     const agents = sys.getAgents();
 
-    assert.equal(agents.length, 69, 'expected 69 runtime NPC agents');
+    assert.equal(agents.length, 85, 'expected 85 runtime NPC agents');
     for (const agent of agents) {
       assert.equal(typeof agent.id, 'string', `expected string id on ${agent.def.id}`);
       assert.ok(agent.id.length > 0, `expected non-empty id on ${agent.def.id}`);

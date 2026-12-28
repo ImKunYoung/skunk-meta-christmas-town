@@ -2929,6 +2929,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
           );
           return;
         }
+        if (!isPeerInviteAvailable(peer)) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'gather_rejected',
+              reason: 'host_unavailable',
+            }),
+          );
+          return;
+        }
         const now = performance.now();
         const remaining = gatherAllCooldownMs - (now - lastGatherAllAt);
         if (remaining > 0) {

@@ -315,8 +315,8 @@ test('arrival boot keeps spatial index unbuilt and defers modal paths/pins until
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,
-      54,
-      'expected all 54 landmark spots',
+      62,
+      'expected all 62 landmark spots',
     );
     assert.equal(byId.get('journal-event-count').textContent, '0 / 93', 'expected all 93 events');
 
@@ -501,7 +501,7 @@ test('createDistrictMap reuses pre-built cached geometry without mutating it and
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,
-      54,
+      62,
       'passing cached geometry must populate all landmark pins',
     );
 

@@ -450,10 +450,154 @@ function buildTerraceBridge(def, { geometries, materials }) {
   };
 }
 
+function buildCafeTerrace(def, { geometries, materials }) {
+  const x = Number.isFinite(def.x) ? def.x : 0;
+  const north = Number.isFinite(def.north) ? def.north : 0;
+  const floor = Number.isFinite(def.floor) ? def.floor : 0;
+  const z = -north;
+  const yaw = Number.isFinite(def.yaw) ? def.yaw : 0;
+  const width = Number.isFinite(def.width) && def.width > 0 ? def.width : 4.8;
+  const depth = Number.isFinite(def.depth) && def.depth > 0 ? def.depth : 3.6;
+  const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
+  const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
+
+  const pillarGeo = geometries.get('pillar', () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8));
+  const plinthGeo = geometries.get('plinth', () => new THREE.CylinderGeometry(0.55, 0.65, 0.4, 8));
+  const beamGeo = geometries.get('beam', () => new THREE.BoxGeometry(1.0, 0.16, 0.18));
+  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+  const tableGeo = geometries.get(
+    'cafe-table',
+    () => new THREE.CylinderGeometry(0.68, 0.68, 0.08, 12),
+  );
+
+  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
+  const trimMat = materials.get('trim', {
+    color: 0xffffff,
+    emissive: 0x3a2040,
+    emissiveIntensity: 0.25,
+    roughness: 0.45,
+  });
+  const lanternMat = materials.get('lantern-glow', {
+    color: 0xffffff,
+    emissive: 0xffd27a,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const toWorld = (lx, lz) => [x + lx * cosY + lz * sinY, z - lx * sinY + lz * cosY];
+
+  const hw = width * 0.5;
+  const hd = depth * 0.5;
+  const corners = [
+    [-hw, -hd],
+    [hw, -hd],
+    [hw, hd],
+    [-hw, hd],
+  ];
+
+  const helper = new THREE.Object3D();
+  const instances = [];
+
+  for (let i = 0; i < corners.length; i++) {
+    const [cx, cz] = toWorld(corners[i][0], corners[i][1]);
+
+    helper.position.set(cx, floor + 1.5, cz);
+    helper.rotation.set(0, yaw, 0);
+    helper.scale.set(0.85, 0.84, 0.85);
+    helper.updateMatrix();
+    instances.push({
+      geometry: pillarGeo,
+      material: stoneMat,
+      matrix: helper.matrix.clone(),
+    });
+
+    helper.position.set(cx, floor + 0.18, cz);
+    helper.scale.set(0.62, 0.9, 0.62);
+    helper.updateMatrix();
+    instances.push({
+      geometry: plinthGeo,
+      material: stoneMat,
+      matrix: helper.matrix.clone(),
+    });
+
+    const next = corners[(i + 1) % corners.length];
+    const [nx, nz] = toWorld(next[0], next[1]);
+    const span = Math.hypot(nx - cx, nz - cz);
+    helper.position.set((cx + nx) * 0.5, floor + 3.02, (cz + nz) * 0.5);
+    helper.rotation.set(0, -Math.atan2(nz - cz, nx - cx), 0);
+    helper.scale.set(span, 1, 1);
+    helper.updateMatrix();
+    instances.push({
+      geometry: beamGeo,
+      material: trimMat,
+      matrix: helper.matrix.clone(),
+      color: i % 2 === 0 ? accent : secondary,
+    });
+  }
+
+  // Hanging terrace lanterns along the perimeter beams
+  const lanternCoords = [
+    [-hw * 0.5, -hd],
+    [hw * 0.5, -hd],
+    [hw, 0],
+    [hw * 0.5, hd],
+    [-hw * 0.5, hd],
+    [-hw, 0],
+  ];
+  for (let i = 0; i < lanternCoords.length; i++) {
+    const [lx, lz] = toWorld(lanternCoords[i][0], lanternCoords[i][1]);
+    helper.position.set(lx, floor + 2.68, lz);
+    helper.rotation.set(0, 0, 0);
+    helper.scale.set(0.85, 1.1, 0.85);
+    helper.updateMatrix();
+    instances.push({
+      geometry: lanternGeo,
+      material: lanternMat,
+      matrix: helper.matrix.clone(),
+      color: i % 2 === 0 ? accent : secondary,
+    });
+  }
+
+  // Two bistro cafe tables inside the pergola
+  for (let i = 0; i < 2; i++) {
+    const offset = (i === 0 ? -1 : 1) * width * 0.24;
+    const [tx, tz] = toWorld(offset, 0);
+    helper.position.set(tx, floor + 0.36, tz);
+    helper.rotation.set(0, yaw, 0);
+    helper.scale.set(0.32, 1.8, 0.32);
+    helper.updateMatrix();
+    instances.push({
+      geometry: plinthGeo,
+      material: stoneMat,
+      matrix: helper.matrix.clone(),
+    });
+
+    helper.position.set(tx, floor + 0.78, tz);
+    helper.rotation.set(0, yaw, 0);
+    helper.scale.set(1, 1, 1);
+    helper.updateMatrix();
+    instances.push({
+      geometry: tableGeo,
+      material: trimMat,
+      matrix: helper.matrix.clone(),
+      color: i === 0 ? accent : secondary,
+    });
+  }
+
+  return {
+    id: def.id ?? 'cafe-terrace',
+    instances,
+    instanceCount: instances.length,
+  };
+}
+
 export function createExpansionOverlayRegistry() {
   const builders = new Map([
     ['lantern-pavilion', buildLanternPavilion],
     ['plaza-kiosk', buildPlazaKiosk],
+    ['cafe-terrace', buildCafeTerrace],
     ['station-stair', buildStationStair],
     ['terrace-bridge', buildTerraceBridge],
   ]);
