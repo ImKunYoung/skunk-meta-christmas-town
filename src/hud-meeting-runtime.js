@@ -1989,6 +1989,7 @@ export function applyMeetingNotesPacket(
     blockedPeers = null,
     quietMode = false,
     meetingNotes = null,
+    committedDraft = null,
     onNotesUpdated = null,
     showToast = null,
     announcer = null,
@@ -2000,9 +2001,32 @@ export function applyMeetingNotesPacket(
   if (action !== 'update' && action !== 'clear' && action !== 'sync') return false;
   const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
-  if (!packet.notes || typeof packet.notes !== 'object') return false;
+  const hasNotesObject = Boolean(packet.notes && typeof packet.notes === 'object');
+  const isFlatCompactAck =
+    !hasNotesObject &&
+    action === 'update' &&
+    Number.isInteger(packet.revision) &&
+    packet.revision >= 0;
+  if (!hasNotesObject && !isFlatCompactAck) return false;
 
-  const normalized = normalizeMeetingNotes(packet.notes);
+  const rawNotes = hasNotesObject ? packet.notes : packet;
+  const isCompactAck =
+    action === 'update' && rawNotes.title === undefined && rawNotes.body === undefined;
+  const fallbackNotes = isCompactAck
+    ? (committedDraft ?? meetingNotes?.get(spot.id) ?? null)
+    : null;
+  const normalized = normalizeMeetingNotes(
+    isCompactAck
+      ? {
+          title: fallbackNotes?.title ?? '',
+          body: fallbackNotes?.body ?? '',
+          revision: rawNotes.revision,
+          updatedById: rawNotes.updatedById,
+          updatedByName: rawNotes.updatedByName,
+          updatedAt: rawNotes.updatedAt,
+        }
+      : rawNotes,
+  );
   meetingNotes?.set(spot.id, normalized);
   const isSelfActor = Boolean(self && packet.actorId && packet.actorId === self.id);
   const conflict = Boolean(packet.conflict);
@@ -2078,6 +2102,7 @@ export function createPrivateMeetingRuntime({
   const meetingPolls = new Map();
   const meetingTimers = new Map();
   const meetingNotes = new Map();
+  const pendingNotesCommits = new Map();
   let notesAutoSaveTimer = null;
 
   function getMeetingPresenter(spotId) {
@@ -2449,12 +2474,20 @@ export function createPrivateMeetingRuntime({
         controller.setNotesDirty(false);
         return false;
       }
-      triggerMeetingNotesAction?.(activeZone.id, {
+      pendingNotesCommits.set(activeZone.id, {
+        title: validated.title,
+        body: validated.body,
+      });
+      const sent = triggerMeetingNotesAction?.(activeZone.id, {
         action: 'update',
         title: validated.title,
         body: validated.body,
         baseRevision: current.revision,
       });
+      if (sent === false) {
+        pendingNotesCommits.delete(activeZone.id);
+        return false;
+      }
       return true;
     }
 
@@ -2793,7 +2826,11 @@ export function createPrivateMeetingRuntime({
           nowFn: Number.isFinite(receivedAt) ? () => receivedAt : nowFn,
           t: translate,
         });
-      case 'meeting_notes':
+      case 'meeting_notes': {
+        const committedDraft =
+          typeof packet.spotId === 'string'
+            ? (pendingNotesCommits.get(packet.spotId) ?? null)
+            : null;
         return applyMeetingNotesPacket(packet, {
           spots: meetingSpots,
           self,
@@ -2801,15 +2838,20 @@ export function createPrivateMeetingRuntime({
           blockedPeers,
           quietMode,
           meetingNotes,
+          committedDraft,
           showToast: packetShowToast,
           announcer: packetAnnouncer,
           onNotesUpdated: (_notes, spot, action, { conflict, isSelfActor }) => {
+            if (isSelfActor || conflict || action === 'clear' || action === 'sync') {
+              pendingNotesCommits.delete(spot.id);
+            }
             const forceSync = conflict || action === 'clear' || isSelfActor;
             if (forceSync) cancelNotesAutoSave();
             controller.syncNotes(spot.id, { forceSync });
           },
           t: translate,
         });
+      }
       default:
         return false;
     }
@@ -2846,6 +2888,7 @@ export function createPrivateMeetingRuntime({
     meetingPolls.clear();
     meetingTimers.clear();
     meetingNotes.clear();
+    pendingNotesCommits.clear();
     controller.reset();
   }
 

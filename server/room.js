@@ -103,6 +103,7 @@ const MEETING_TIMER_INTERVAL = 400;
 const MEETING_TIMER_BURST = 4;
 const MEETING_NOTES_INTERVAL = 600;
 const MEETING_NOTES_BURST = 4;
+const MEETING_NOTES_FEEDBACK_HALO = 4;
 const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
@@ -388,6 +389,14 @@ function meetingSpotDistance(player, spot) {
   if (Math.abs(player.floor - spot.floor) > MEETING_SPOT_FLOOR_TOLERANCE) return null;
   const distance = Math.hypot(player.x - spot.x, player.north - spot.north);
   return distance <= spot.radius ? distance : null;
+}
+
+function isPlayerInMeetingNoteRadius(player, spot) {
+  if (Math.abs(player.floor - spot.floor) > MEETING_SPOT_FLOOR_TOLERANCE) return false;
+  const dx = player.x - spot.x;
+  const dn = player.north - spot.north;
+  const maxRadius = spot.radius + MEETING_NOTES_FEEDBACK_HALO;
+  return dx * dx + dn * dn <= maxRadius * maxRadius;
 }
 
 export function attachRoom(http, publicOrigin, options = {}) {
@@ -1044,15 +1053,79 @@ export function attachRoom(http, publicOrigin, options = {}) {
       });
     }
 
-    function broadcastMeetingNotes(action, spotId, peer, note) {
-      broadcast({
-        type: 'meeting_notes',
-        action,
-        spotId,
-        actorId: peer.player.id,
-        actorName: peer.player.name,
-        notes: serializeMeetingNote(note),
-      });
+    function broadcastMeetingNotes(action, spot, authorSocket, peer, note) {
+      const serialized = serializeMeetingNote(note);
+      let fullData = null;
+      const getFullData = () => {
+        if (fullData === null) {
+          fullData = Buffer.from(
+            JSON.stringify({
+              type: 'meeting_notes',
+              action,
+              spotId: spot.id,
+              actorId: peer.player.id,
+              actorName: peer.player.name,
+              notes: serialized,
+            }),
+            'utf8',
+          );
+        }
+        return fullData;
+      };
+
+      if (authorSocket && authorSocket.readyState === WebSocket.OPEN) {
+        if (action === 'update') {
+          send(
+            authorSocket,
+            JSON.stringify({
+              type: 'meeting_notes',
+              action,
+              spotId: spot.id,
+              actorId: peer.player.id,
+              actorName: peer.player.name,
+              notes: {
+                revision: serialized.revision,
+                updatedById: serialized.updatedById,
+                updatedByName: serialized.updatedByName,
+                updatedAt: serialized.updatedAt,
+              },
+            }),
+          );
+        } else {
+          send(authorSocket, getFullData());
+        }
+        peer.syncedNoteRevisions[spot.id] = serialized.revision;
+      }
+
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket === authorSocket) continue;
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        if (!isPlayerInMeetingNoteRadius(targetPeer.player, spot)) continue;
+        send(targetSocket, getFullData());
+        targetPeer.syncedNoteRevisions[spot.id] = serialized.revision;
+      }
+    }
+
+    function syncMeetingNotesForPeer(socket, peer) {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      const { player, syncedNoteRevisions } = peer;
+      for (let i = 0; i < MEETING_SPOTS.length; i += 1) {
+        const spot = MEETING_SPOTS[i];
+        const current = meetingNotes[spot.id];
+        if (!current || syncedNoteRevisions[spot.id] === current.revision) continue;
+        if (!isPlayerInMeetingNoteRadius(player, spot)) continue;
+        send(
+          socket,
+          JSON.stringify({
+            type: 'meeting_notes',
+            action: 'sync',
+            spotId: spot.id,
+            conflict: false,
+            notes: serializeMeetingNote(current),
+          }),
+        );
+        syncedNoteRevisions[spot.id] = current.revision;
+      }
     }
 
     function releasePresenterLocksForPeer(peer, { onlyIfOutsideZone = false } = {}) {
@@ -1554,6 +1627,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         riding: null,
         privateVoiceZone: null,
         spotlightVoiceZone: null,
+        syncedNoteRevisions: Object.fromEntries(
+          MEETING_SPOTS.map((spot) => [spot.id, meetingNotes[spot.id]?.revision ?? 0]),
+        ),
         passcodeUpdateInFlight: false,
       };
       refreshPeerVoiceZones(peer);
@@ -1634,6 +1710,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.angle = nextAngle;
       player.sitting = nextSitting;
       refreshPeerVoiceZones(peer);
+      syncMeetingNotesForPeer(socket, peer);
       releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
       queueMove(socket, peer);
     }
@@ -1709,6 +1786,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.floor = floor;
         player.angle = nextAngle;
         refreshPeerVoiceZones(peer);
+        syncMeetingNotesForPeer(socket, peer);
         releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
         queueMove(socket, peer);
         return;
@@ -1752,6 +1830,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.angle = nextAngle;
         player.sitting = false;
         refreshPeerVoiceZones(peer);
+        syncMeetingNotesForPeer(socket, peer);
         releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
         sendPosition(socket, player);
         if (changed) {
@@ -1788,6 +1867,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           player.floor = dest.floor;
           player.angle = nextAngle;
           refreshPeerVoiceZones(peer);
+          syncMeetingNotesForPeer(socket, peer);
           releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
           sendPosition(socket, player);
           if (changed) {
@@ -1964,6 +2044,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (playerId) response.playerId = playerId;
 
       clearDirtyMove(socket);
+      syncMeetingNotesForPeer(socket, peer);
       send(socket, JSON.stringify(response));
       broadcast(
         {
@@ -2242,6 +2323,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
               notes: serializeMeetingNote(current),
             }),
           );
+          peer.syncedNoteRevisions[spot.id] = current.revision;
           return;
         }
       }
@@ -2263,7 +2345,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           updatedAt: Date.now(),
         };
         meetingNotes[spot.id] = nextNote;
-        broadcastMeetingNotes('update', spot.id, peer, nextNote);
+        broadcastMeetingNotes('update', spot, socket, peer, nextNote);
         return;
       }
 
@@ -2279,7 +2361,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           updatedAt: Date.now(),
         };
         meetingNotes[spot.id] = nextNote;
-        broadcastMeetingNotes('clear', spot.id, peer, nextNote);
+        broadcastMeetingNotes('clear', spot, socket, peer, nextNote);
       }
     }
 
