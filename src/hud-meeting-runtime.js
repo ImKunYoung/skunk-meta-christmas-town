@@ -15,12 +15,6 @@ import {
   validatePollDraft,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
-import {
-  FULL_VOLUME_METRES,
-  resolvePrivateVoiceZone,
-  resolveSpotlightVoiceZone,
-  SILENT_METRES,
-} from '../shared/voice.js';
 import { setFieldErrorState } from './field-error.js';
 import {
   findAdjacentEntry,
@@ -32,6 +26,7 @@ import {
 } from './focus.js';
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
+import { createVoiceZoneShellController } from './voice-zone-shell.js';
 
 export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
 export const MEETING_PRESENTER_ANNOUNCE_KEY = 'meeting-presenter';
@@ -258,8 +253,6 @@ export function createPrivateZoneHudController({
   onZoneChange = null,
   onSpotlightZoneChange = null,
 } = {}) {
-  let activeZone = null;
-  let activeSpotlightZone = null;
   let slideExpanded = false;
   let timerExpanded = false;
   let pollExpanded = false;
@@ -267,7 +260,6 @@ export function createPrivateZoneHudController({
   let pollComposerOpen = false;
   let notesDirty = false;
   let notesDraftZoneId = null;
-  let hasRendered = false;
   let timerTickHandle = null;
   let timerPendingCompleteKey = null;
   const timerCompletedKeys = new Set();
@@ -402,14 +394,17 @@ export function createPrivateZoneHudController({
   }
 
   function setTimerExpanded(expanded) {
-    if (toggleMeetingAccordionPanel('timer', expanded) && activeZone) {
-      const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
-      const { isLockedByOther } = getPresenterLockState(activeZone);
-      syncTimerActionButtons(
-        timer,
-        computeMeetingTimerRemainingMs(timer, nowFn()),
-        isLockedByOther,
-      );
+    if (toggleMeetingAccordionPanel('timer', expanded)) {
+      const activeZone = shell.getActiveZone();
+      if (activeZone) {
+        const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
+        const { isLockedByOther } = getPresenterLockState(activeZone);
+        syncTimerActionButtons(
+          timer,
+          computeMeetingTimerRemainingMs(timer, nowFn()),
+          isLockedByOther,
+        );
+      }
     }
   }
 
@@ -480,6 +475,7 @@ export function createPrivateZoneHudController({
     if (userInitiated) {
       selectedDurationDirty = true;
     }
+    const activeZone = shell.getActiveZone();
     const { isLockedByOther } = getPresenterLockState(activeZone);
     syncTimerPresetButtons(isLockedByOther);
     if (syncInputs) {
@@ -639,6 +635,7 @@ export function createPrivateZoneHudController({
       timerPendingCompleteKey = completeKey;
       const tickMs = Math.min(1000, Math.max(50, remainingMs));
       timerTickHandle = setIntervalFn(() => {
+        const activeZone = shell.getActiveZone();
         if (!activeZone || activeZone.id !== zone.id) {
           stopTimerTick();
           return;
@@ -1462,45 +1459,7 @@ export function createPrivateZoneHudController({
     return slide;
   }
 
-  function render(zone, spotlightZone = null) {
-    hasRendered = true;
-    const zoneName = zone ? localize(zone).name : '';
-    const spotlightName = !zone && spotlightZone ? localize(spotlightZone).name : '';
-    if (badgeEl) {
-      badgeEl.hidden = !zone;
-      if (zone) {
-        badgeEl.dataset.zoneId = zone.id;
-      } else {
-        delete badgeEl.dataset.zoneId;
-      }
-    }
-    if (labelEl) {
-      labelEl.textContent = zone ? translate('voice.privateZoneBadge', { name: zoneName }) : '';
-    }
-    if (spotlightBadgeEl) {
-      spotlightBadgeEl.hidden = !(!zone && spotlightZone);
-      if (!zone && spotlightZone) {
-        spotlightBadgeEl.dataset.zoneId = spotlightZone.id;
-      } else {
-        delete spotlightBadgeEl.dataset.zoneId;
-      }
-    }
-    if (spotlightLabelEl) {
-      spotlightLabelEl.textContent =
-        !zone && spotlightZone
-          ? translate('voice.spotlightZoneBadge', { name: spotlightName })
-          : '';
-    }
-    if (voiceRangeHintEl) {
-      voiceRangeHintEl.textContent = zone
-        ? translate('voice.rangeHintPrivate', { name: zoneName })
-        : spotlightZone
-          ? translate('voice.rangeHintSpotlight', { name: spotlightName })
-          : translate('voice.rangeHint', {
-              full: FULL_VOLUME_METRES,
-              silent: SILENT_METRES,
-            });
-    }
+  function renderMeetingPanels(zone) {
     renderSlide(zone);
     if (zone) {
       const activePoll = getPoll?.(zone.id) ?? null;
@@ -1513,78 +1472,50 @@ export function createPrivateZoneHudController({
     renderNotes(zone);
   }
 
-  function setActiveZone(nextZone, nextSpotlightZone = null) {
-    activeZone = nextZone ?? null;
-    activeSpotlightZone = nextSpotlightZone ?? null;
-    render(activeZone, activeSpotlightZone);
-  }
-
-  function sync(position, { announce = true } = {}) {
-    const nextZone = position ? resolvePrivateVoiceZone(position, getZones()) : null;
-    const nextSpotlightZone =
-      !nextZone && position ? resolveSpotlightVoiceZone(position, getSpotlightZones()) : null;
-    const prevZone = activeZone;
-    const prevSpotlightZone = activeSpotlightZone;
-    const changed = (nextZone?.id ?? null) !== (prevZone?.id ?? null);
-    const spotlightChanged = (nextSpotlightZone?.id ?? null) !== (prevSpotlightZone?.id ?? null);
-    activeZone = nextZone;
-    activeSpotlightZone = nextSpotlightZone;
-    if (changed || spotlightChanged || !hasRendered) {
-      render(nextZone, nextSpotlightZone);
-    }
-    if (changed) {
-      if (announce && announcer) {
-        if (nextZone) {
-          announcer.announcePolite(
-            translate('voice.privateZoneEntered', { name: localize(nextZone).name }),
-            { dedupeKey: 'private-zone', forceRepeat: true },
-          );
-        } else if (prevZone) {
-          const prevName = localize(prevZone).name;
-          announcer.announcePolite(
-            prevName
-              ? translate('voice.privateZoneLeft', { name: prevName })
-              : translate('voice.privateZoneLeftGeneric'),
-            { dedupeKey: 'private-zone', forceRepeat: true },
-          );
-        }
+  const shell = createVoiceZoneShellController({
+    badgeEl,
+    labelEl,
+    spotlightBadgeEl,
+    spotlightLabelEl,
+    voiceRangeHintEl,
+    announcer,
+    t: translate,
+    localizeSpot: localize,
+    getZones,
+    getSpotlightZones,
+    onZoneChange,
+    onSpotlightZoneChange,
+    onRender: renderMeetingPanels,
+    onRefreshLocale: resetTimerRenderCache,
+    onBeforeReset: () => {
+      stopTimerTick();
+      resetTimerRenderCache();
+      timerCompletedKeys.clear();
+      selectedDurationDirty = false;
+      pollComposerOpen = false;
+      notesDirty = false;
+      notesDraftZoneId = null;
+    },
+    onReset: () => {
+      if (slideReaderEl) {
+        announcer?.resetKey?.(MEETING_SLIDE_ANNOUNCE_KEY);
+        announcer?.resetKey?.(MEETING_PRESENTER_ANNOUNCE_KEY);
+        announcer?.resetKey?.(MEETING_POLL_ANNOUNCE_KEY);
+        announcer?.resetKey?.(MEETING_TIMER_ANNOUNCE_KEY);
+        announcer?.resetKey?.(MEETING_NOTES_ANNOUNCE_KEY);
       }
-      onZoneChange?.(nextZone, prevZone);
-    }
-    if (spotlightChanged) {
-      if (announce && announcer) {
-        if (nextSpotlightZone) {
-          announcer.announcePolite(
-            translate('voice.spotlightZoneEntered', { name: localize(nextSpotlightZone).name }),
-            { dedupeKey: 'spotlight-zone', forceRepeat: true },
-          );
-        } else if (prevSpotlightZone) {
-          const prevSpotlightName = localize(prevSpotlightZone).name;
-          announcer.announcePolite(
-            prevSpotlightName
-              ? translate('voice.spotlightZoneLeft', { name: prevSpotlightName })
-              : translate('voice.spotlightZoneLeftGeneric'),
-            { dedupeKey: 'spotlight-zone', forceRepeat: true },
-          );
-        }
-      }
-      onSpotlightZoneChange?.(nextSpotlightZone, prevSpotlightZone);
-    }
-    return {
-      zone: nextZone,
-      changed,
-      spotlightZone: nextSpotlightZone,
-      spotlightChanged,
-    };
-  }
+    },
+  });
 
-  function syncSlide(spotId = activeZone?.id, slideOverride = null) {
+  function syncSlide(spotId = shell.getActiveZone()?.id, slideOverride = null) {
+    const activeZone = shell.getActiveZone();
     if (!activeZone) return null;
     if (spotId && spotId !== activeZone.id) return null;
     return renderSlide(activeZone, slideOverride);
   }
 
-  function syncPresenter(spotId = activeZone?.id) {
+  function syncPresenter(spotId = shell.getActiveZone()?.id) {
+    const activeZone = shell.getActiveZone();
     if (!activeZone) return false;
     if (spotId && spotId !== activeZone.id) return false;
     renderSlidePresenter(activeZone);
@@ -1604,7 +1535,8 @@ export function createPrivateZoneHudController({
     return true;
   }
 
-  function syncPoll(spotId = activeZone?.id, { autoExpand = false } = {}) {
+  function syncPoll(spotId = shell.getActiveZone()?.id, { autoExpand = false } = {}) {
+    const activeZone = shell.getActiveZone();
     if (!activeZone) return null;
     if (spotId && spotId !== activeZone.id) return null;
     const poll = getPoll?.(activeZone.id) ?? null;
@@ -1614,14 +1546,16 @@ export function createPrivateZoneHudController({
     return renderPoll(activeZone);
   }
 
-  function syncTimer(spotId = activeZone?.id) {
+  function syncTimer(spotId = shell.getActiveZone()?.id) {
+    const activeZone = shell.getActiveZone();
     if (!activeZone) return null;
     if (spotId && spotId !== activeZone.id) return null;
     selectedDurationDirty = false;
     return renderTimer(activeZone);
   }
 
-  function syncNotes(spotId = activeZone?.id, { forceSync = false } = {}) {
+  function syncNotes(spotId = shell.getActiveZone()?.id, { forceSync = false } = {}) {
+    const activeZone = shell.getActiveZone();
     if (!activeZone) return null;
     if (spotId && spotId !== activeZone.id) return null;
     return renderNotes(activeZone, { forceSync });
@@ -1629,6 +1563,7 @@ export function createPrivateZoneHudController({
 
   function setNotesDirty(dirty) {
     notesDirty = Boolean(dirty);
+    const activeZone = shell.getActiveZone();
     if (activeZone) {
       const notes = getNotes?.(activeZone.id) ?? createEmptyMeetingNotes();
       const { isLockedByOther } = getPresenterLockState(activeZone);
@@ -1659,38 +1594,9 @@ export function createPrivateZoneHudController({
 
   function setPollComposerOpen(open) {
     pollComposerOpen = Boolean(open);
+    const activeZone = shell.getActiveZone();
     if (activeZone) renderPoll(activeZone);
     return pollComposerOpen;
-  }
-
-  function refreshLocale() {
-    resetTimerRenderCache();
-    render(activeZone, activeSpotlightZone);
-  }
-
-  function reset() {
-    const hadSpotlight = Boolean(activeSpotlightZone || spotlightBadgeEl || spotlightLabelEl);
-    stopTimerTick();
-    resetTimerRenderCache();
-    timerCompletedKeys.clear();
-    selectedDurationDirty = false;
-    pollComposerOpen = false;
-    notesDirty = false;
-    notesDraftZoneId = null;
-    activeZone = null;
-    activeSpotlightZone = null;
-    render(null, null);
-    announcer?.resetKey?.('private-zone');
-    if (hadSpotlight) {
-      announcer?.resetKey?.('spotlight-zone');
-    }
-    if (slideReaderEl) {
-      announcer?.resetKey?.(MEETING_SLIDE_ANNOUNCE_KEY);
-      announcer?.resetKey?.(MEETING_PRESENTER_ANNOUNCE_KEY);
-      announcer?.resetKey?.(MEETING_POLL_ANNOUNCE_KEY);
-      announcer?.resetKey?.(MEETING_TIMER_ANNOUNCE_KEY);
-      announcer?.resetKey?.(MEETING_NOTES_ANNOUNCE_KEY);
-    }
   }
 
   function bindMeetingElements(elements = {}) {
@@ -1763,7 +1669,7 @@ export function createPrivateZoneHudController({
     syncDisclosurePanel(pollToggleEl, pollBodyEl, pollExpanded);
     syncDisclosurePanel(notesToggleEl, notesBodyEl, notesExpanded);
     syncTabRovingState();
-    render(activeZone, activeSpotlightZone);
+    shell.render();
   }
 
   setSlideExpanded(false);
@@ -1772,9 +1678,9 @@ export function createPrivateZoneHudController({
   setNotesExpanded(false);
 
   return {
-    getActiveZone: () => activeZone,
-    getActiveSpotlightZone: () => activeSpotlightZone,
-    setActiveZone,
+    getActiveZone: shell.getActiveZone,
+    getActiveSpotlightZone: shell.getActiveSpotlightZone,
+    setActiveZone: shell.setActiveZone,
     bindMeetingElements,
     setSlideExpanded,
     setTimerExpanded,
@@ -1789,14 +1695,14 @@ export function createPrivateZoneHudController({
     isNotesDirty: () => notesDirty,
     selectTimerDuration,
     isSelectedDurationDirty: () => selectedDurationDirty,
-    sync,
+    sync: shell.sync,
     syncSlide,
     syncPresenter,
     syncPoll,
     syncTimer,
     syncNotes,
-    refreshLocale,
-    reset,
+    refreshLocale: shell.refreshLocale,
+    reset: shell.reset,
   };
 }
 

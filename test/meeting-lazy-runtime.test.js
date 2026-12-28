@@ -446,6 +446,8 @@ test('createPrivateMeetingRuntime replays buffered welcome snapshot and live pac
 
 test('src/hud-session.js and production dist/assets/hud-session-*.js exclude shared/meeting.js and meeting runtime code', () => {
   const hudSessionSrc = readFileSync(new URL('src/hud-session.js', root), 'utf8');
+  const voiceZoneShellSrc = readFileSync(new URL('src/voice-zone-shell.js', root), 'utf8');
+  const meetingRuntimeSrc = readFileSync(new URL('src/hud-meeting-runtime.js', root), 'utf8');
 
   assert.doesNotMatch(
     hudSessionSrc,
@@ -461,6 +463,26 @@ test('src/hud-session.js and production dist/assets/hud-session-*.js exclude sha
     hudSessionSrc,
     /createPrivateZoneHudController/,
     'src/hud-session.js must not bundle createPrivateZoneHudController',
+  );
+  assert.doesNotMatch(
+    voiceZoneShellSrc,
+    /from '\.\.\/shared\/meeting\.js'|from '\.\/hud-meeting-runtime\.js'/,
+    'src/voice-zone-shell.js must stay free of meeting dependencies',
+  );
+  assert.doesNotMatch(
+    meetingRuntimeSrc,
+    /from '\.\/hud-session\.js'/,
+    'src/hud-meeting-runtime.js must not import src/hud-session.js',
+  );
+  assert.match(
+    meetingRuntimeSrc,
+    /from '\.\/voice-zone-shell\.js'/,
+    'src/hud-meeting-runtime.js must reuse src/voice-zone-shell.js',
+  );
+  assert.doesNotMatch(
+    meetingRuntimeSrc,
+    /voice\.privateZoneBadge|voice\.rangeHintPrivate|resolvePrivateVoiceZone/,
+    'src/hud-meeting-runtime.js must delegate voice-zone badge and sync logic to src/voice-zone-shell.js',
   );
 
   const distAssetsDir = path.join(rootDir, 'dist', 'assets');
