@@ -562,6 +562,32 @@ function createReactTriggerIcon(doc) {
   return svg;
 }
 
+function appendChatChannelBadge(line, container, { dm, scope, to, toName, id, selfId, t, doc }) {
+  if (dm) {
+    line.classList.add('chat-dm');
+    line.dataset.dm = 'true';
+    if (to) line.dataset.to = String(to);
+    const badge = doc.createElement('span');
+    badge.className = 'chat-dm-badge';
+    if (selfId && id === selfId) {
+      badge.dataset.dmDir = 'out';
+      badge.dataset.dmPeer = toName ?? '';
+      badge.textContent = t('chat.dmBadgeTo', { name: toName ?? '' });
+    } else {
+      badge.dataset.dmDir = 'in';
+      badge.textContent = t('chat.dmBadgeFrom');
+    }
+    container.append(badge);
+  } else if (scope === 'nearby') {
+    line.classList.add('chat-nearby');
+    line.dataset.scope = 'nearby';
+    const badge = doc.createElement('span');
+    badge.className = 'chat-nearby-badge';
+    badge.textContent = t('chat.nearbyBadge');
+    container.append(badge);
+  }
+}
+
 export function populateChatLine(line, payload, ctx) {
   const {
     messageId,
@@ -627,29 +653,7 @@ export function populateChatLine(line, payload, ctx) {
     line.dataset.deleted = 'true';
     line.dataset.deletedByHost = String(Boolean(deletedByHost));
     line.append(timeEl);
-    if (dm) {
-      line.classList.add('chat-dm');
-      line.dataset.dm = 'true';
-      if (to) line.dataset.to = String(to);
-      const badge = doc.createElement('span');
-      badge.className = 'chat-dm-badge';
-      if (selfId && id === selfId) {
-        badge.dataset.dmDir = 'out';
-        badge.dataset.dmPeer = toName ?? '';
-        badge.textContent = t('chat.dmBadgeTo', { name: toName ?? '' });
-      } else {
-        badge.dataset.dmDir = 'in';
-        badge.textContent = t('chat.dmBadgeFrom');
-      }
-      line.append(badge);
-    } else if (scope === 'nearby') {
-      line.classList.add('chat-nearby');
-      line.dataset.scope = 'nearby';
-      const badge = doc.createElement('span');
-      badge.className = 'chat-nearby-badge';
-      badge.textContent = t('chat.nearbyBadge');
-      line.append(badge);
-    }
+    appendChatChannelBadge(line, line, { dm, scope, to, toName, id, selfId, t, doc });
     const tombstone = doc.createElement('span');
     tombstone.className = 'chat-tombstone';
     tombstone.dataset.deletedByHost = String(Boolean(deletedByHost));
@@ -664,30 +668,7 @@ export function populateChatLine(line, payload, ctx) {
   const contentContainer = useInlineRow ? doc.createElement('div') : line;
   if (useInlineRow) contentContainer.className = 'chat-line-body';
   contentContainer.append(timeEl);
-
-  if (dm) {
-    line.classList.add('chat-dm');
-    line.dataset.dm = 'true';
-    if (to) line.dataset.to = String(to);
-    const badge = doc.createElement('span');
-    badge.className = 'chat-dm-badge';
-    if (selfId && id === selfId) {
-      badge.dataset.dmDir = 'out';
-      badge.dataset.dmPeer = toName ?? '';
-      badge.textContent = t('chat.dmBadgeTo', { name: toName ?? '' });
-    } else {
-      badge.dataset.dmDir = 'in';
-      badge.textContent = t('chat.dmBadgeFrom');
-    }
-    contentContainer.append(badge);
-  } else if (scope === 'nearby') {
-    line.classList.add('chat-nearby');
-    line.dataset.scope = 'nearby';
-    const badge = doc.createElement('span');
-    badge.className = 'chat-nearby-badge';
-    badge.textContent = t('chat.nearbyBadge');
-    contentContainer.append(badge);
-  }
+  appendChatChannelBadge(line, contentContainer, { dm, scope, to, toName, id, selfId, t, doc });
 
   const handleIncomingDmReply = () => {
     if (id && blockedPeers?.has(id)) {
