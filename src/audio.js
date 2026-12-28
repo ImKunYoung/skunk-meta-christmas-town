@@ -1,4 +1,8 @@
-import { speakers as speakerDefs } from '../shared/navigation.js';
+import {
+  overlays as overlayDefs,
+  speakers as speakerDefs,
+  spots as spotDefs,
+} from '../shared/navigation.js';
 import { safeDisconnect } from './audio-node.js';
 import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 
@@ -419,7 +423,30 @@ const FOOTSTEP_SURFACES = {
 
 const DEFAULT_SPEAKER_RADIUS = 7.0;
 const DEFAULT_SPEAKER_REF_DIST = 1.5;
+const DERIVED_SPEAKER_RADIUS = 6.0;
+const DERIVED_SPEAKER_REF_DIST = 1.4;
+const DERIVED_SPEAKER_VOLUME = 0.85;
 const SPEAKER_VERTICAL_WEIGHT = 2.0;
+
+const SPOT_KIND_THEME = {
+  cafe: 'cafe_bolero',
+  cave: 'cenote_mystic',
+  concert: 'carnival_mercado',
+  fitness: 'plaza_fiesta',
+  meeting: 'station_promenade',
+  rest: 'sky_carousel',
+  shop: 'carnival_mercado',
+  shrine: 'panteon_serenade',
+  station: 'station_promenade',
+  supermarket: 'carnival_mercado',
+  tunnel: 'cenote_mystic',
+};
+
+const OVERLAY_KIND_THEME = {
+  'cafe-terrace': 'cafe_bolero',
+  'lantern-pavilion': 'sky_carousel',
+  'plaza-kiosk': 'plaza_fiesta',
+};
 export const NPC_AUDIO_MAX_DIST = 4.5;
 export const NPC_AUDIO_REF_DIST = 0.8;
 const NPC_AUDIO_MAX_DIST_SQ = NPC_AUDIO_MAX_DIST * NPC_AUDIO_MAX_DIST;
@@ -552,6 +579,91 @@ export function evaluateSpeakersInto(listener, speakers, out) {
   return out;
 }
 
+export function resolveLandmarkTheme(kind, isOverlay = false) {
+  if (isOverlay) {
+    return Object.hasOwn(OVERLAY_KIND_THEME, kind) ? OVERLAY_KIND_THEME[kind] : null;
+  }
+  return Object.hasOwn(SPOT_KIND_THEME, kind) ? SPOT_KIND_THEME[kind] : 'plaza_fiesta';
+}
+
+export function mergeDistrictSpeakers(explicitSpeakers = [], spotList = [], overlayList = []) {
+  const explicit = Array.isArray(explicitSpeakers) ? explicitSpeakers : [];
+  const merged = explicit.slice();
+  const evalState = createSpeakerEvalState();
+  const probe = { x: 0, north: 0, floor: 0, yaw: 0 };
+
+  if (Array.isArray(spotList)) {
+    for (let i = 0; i < spotList.length; i++) {
+      const spot = spotList[i];
+      if (
+        !spot ||
+        !Number.isFinite(spot.x) ||
+        !Number.isFinite(spot.north) ||
+        !Number.isFinite(spot.floor)
+      ) {
+        continue;
+      }
+      probe.x = spot.x;
+      probe.north = spot.north;
+      probe.floor = spot.floor;
+      evaluateSpeakersInto(probe, explicit, evalState);
+      if (evalState.presence > 0) continue;
+
+      const theme = resolveLandmarkTheme(spot.kind, false);
+      if (!theme || THEME_INDEX[theme] === undefined) continue;
+      const id = spot.id ?? `spot-${i}`;
+      merged.push({
+        id: `derived-${id}`,
+        name: spot.name || id,
+        theme,
+        x: spot.x,
+        north: spot.north,
+        floor: spot.floor,
+        radius: DERIVED_SPEAKER_RADIUS,
+        refDist: DERIVED_SPEAKER_REF_DIST,
+        volume: DERIVED_SPEAKER_VOLUME,
+      });
+    }
+  }
+
+  if (Array.isArray(overlayList)) {
+    for (let i = 0; i < overlayList.length; i++) {
+      const overlay = overlayList[i];
+      if (
+        !overlay ||
+        !Number.isFinite(overlay.x) ||
+        !Number.isFinite(overlay.north) ||
+        !Number.isFinite(overlay.floor)
+      ) {
+        continue;
+      }
+      const theme = resolveLandmarkTheme(overlay.kind, true);
+      if (!theme || THEME_INDEX[theme] === undefined) continue;
+
+      probe.x = overlay.x;
+      probe.north = overlay.north;
+      probe.floor = overlay.floor;
+      evaluateSpeakersInto(probe, merged, evalState);
+      if (evalState.presence > 0) continue;
+
+      const id = overlay.id ?? `overlay-${i}`;
+      merged.push({
+        id: `derived-${id}`,
+        name: overlay.name || id,
+        theme,
+        x: overlay.x,
+        north: overlay.north,
+        floor: overlay.floor,
+        radius: DERIVED_SPEAKER_RADIUS,
+        refDist: DERIVED_SPEAKER_REF_DIST,
+        volume: DERIVED_SPEAKER_VOLUME,
+      });
+    }
+  }
+
+  return merged;
+}
+
 export function createCocoAudio() {
   let ctx = null;
   let master = null;
@@ -637,7 +749,29 @@ export function createCocoAudio() {
   const speakerEval = createSpeakerEvalState();
   const lastListenerPose = { x: 0, north: 0, floor: 0, yaw: 0 };
   let listenerPoseValid = false;
+  let cachedSpeakerDefs = null;
+  let cachedSpotDefs = null;
+  let cachedOverlayDefs = null;
+  let mergedSpeakerDefs = [];
   let npcScanElapsed = 0;
+
+  function getActiveSpeakers() {
+    if (
+      speakerDefs !== cachedSpeakerDefs ||
+      spotDefs !== cachedSpotDefs ||
+      overlayDefs !== cachedOverlayDefs
+    ) {
+      cachedSpeakerDefs = speakerDefs;
+      cachedSpotDefs = spotDefs;
+      cachedOverlayDefs = overlayDefs;
+      mergedSpeakerDefs =
+        speakerDefs.length > 0
+          ? mergeDistrictSpeakers(speakerDefs, spotDefs, overlayDefs)
+          : speakerDefs;
+      listenerPoseValid = false;
+    }
+    return mergedSpeakerDefs;
+  }
 
   // Pre-allocated 3 nearest NPC slots for zero-allocation proximity scans
   const npcNearSlots = [
@@ -1496,6 +1630,8 @@ export function createCocoAudio() {
     const lfloor = Number.isFinite(listener.floor) ? listener.floor : 0;
     const lyaw = Number.isFinite(listener.yaw) ? listener.yaw : 0;
 
+    const activeSpeakers = getActiveSpeakers();
+
     const poseChanged =
       !listenerPoseValid ||
       lx !== lastListenerPose.x ||
@@ -1503,7 +1639,7 @@ export function createCocoAudio() {
       lfloor !== lastListenerPose.floor ||
       lyaw !== lastListenerPose.yaw;
 
-    // 1. Evaluate all 36 INVISIBLE spatial speakers only when listener pose changes (speaker coordinates are static)
+    // 1. Evaluate invisible spatial speakers only when listener pose or district speaker data changes
     if (poseChanged) {
       lastListenerPose.x = lx;
       lastListenerPose.north = lnorth;
@@ -1511,7 +1647,7 @@ export function createCocoAudio() {
       lastListenerPose.yaw = lyaw;
       listenerPoseValid = true;
 
-      evaluateSpeakersInto(lastListenerPose, speakerDefs, speakerEval);
+      evaluateSpeakersInto(lastListenerPose, activeSpeakers, speakerEval);
       activeSpeakerName = speakerEval.activeSpeaker;
       activeThemeName = speakerEval.activeTheme;
 
