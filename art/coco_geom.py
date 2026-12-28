@@ -187,6 +187,9 @@ class Layout:
         self.speakers = []
         self.fountains = []
         self.transit = {'trolley': None, 'cablecars': []}
+        self.alebrijes = []
+        self.meetingScreens = []
+        self.overlays = []
 
     def block(self, x, y, z, width, depth, height):
         self.boxes.append((x - width / 2, x + width / 2, y - depth / 2, y + depth / 2, z, z + height))
@@ -258,8 +261,8 @@ class Layout:
             ix, iy, _ = pt(0, -0.15, z)
             self.interiors.append((ix, iy, z))
 
-    def add_bench(self, bench_id, name, x, y, z, yaw, seat_label='Sit & Rest'):
-        self.benches.append({
+    def add_bench(self, bench_id, name, x, y, z, yaw, seat_label='Sit & Rest', runtime=False):
+        rec = {
             'id': bench_id,
             'name': name,
             'x': round(x, 3),
@@ -267,7 +270,10 @@ class Layout:
             'floor': round(z, 3),
             'yaw': round(yaw, 4),
             'label': seat_label,
-        })
+        }
+        if runtime:
+            rec['runtime'] = True
+        self.benches.append(rec)
 
     def add_spot(self, spot_id, name, subtitle, x, y, z, radius, kind, action, sit=False, event='festive'):
         self.spots.append({
@@ -1544,9 +1550,14 @@ def _place_seat(collection, layout, datablock, obj_name, seat_id, name, x, y, z,
     layout.add_bench(seat_id, name, x, y, z, facing_yaw(angle), seat_label)
 
 
-def place_bench(collection, layout, archetypes, bench_id, name, x, y, z, angle=0.0, seat_label='Sit & Rest'):
-    """Places an ornate sit-able bench; local bench faces -Y so seated player looks along angle + pi."""
-    _place_seat(collection, layout, archetypes.bench, f'Bench_{bench_id}', bench_id, name, x, y, z, angle, seat_label)
+def place_bench(collection, layout, archetypes, bench_id, name, x, y, z, angle=0.0, seat_label='Sit & Rest', runtime=False):
+    """Places an ornate sit-able bench; local bench faces -Y so seated player looks along angle + pi.
+    When runtime=True, registers bench metadata and collision bounds without spawning a static Blender mesh instance.
+    """
+    if runtime:
+        layout.add_bench(bench_id, name, x, y, z, facing_yaw(angle), seat_label, runtime=True)
+    else:
+        _place_seat(collection, layout, archetypes.bench, f'Bench_{bench_id}', bench_id, name, x, y, z, angle, seat_label)
     layout.block_obb(x, y, 0.86, 0.22, angle, z, z + 0.95)
 
 
