@@ -37,6 +37,7 @@ import {
   matchesStationSearch,
   matchesVisitorSearch,
 } from '../src/search.js';
+import { createDistrictSystemsLoader } from '../src/world.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -919,4 +920,151 @@ test('detectLocaleDataParts registers NPC_KO and localizeNpc falls back cleanly 
     registerLocaleData(realLocaleDataEn, 'en');
     registerLocaleData(realLocaleDataKo, 'ko');
   }
+});
+
+test('createDistrictSystemsLoader loads transit and npcs in parallel, applies latest scale/density/locale, reuses instances, and recovers from rejections', async () => {
+  const scene = { id: 'scene' };
+  const names = { id: 'names' };
+  let pointScale = 360;
+  let particleDensity = 1;
+  let transitCalls = 0;
+  let npcCalls = 0;
+  let resolveTransit;
+  let resolveNpcs;
+  const transitInstances = [];
+  const npcInstances = [];
+  const npcEvents = [];
+
+  const loader = createDistrictSystemsLoader(scene, names, {
+    getPointScale: () => pointScale,
+    getParticleDensity: () => particleDensity,
+    loadTransit: () => {
+      transitCalls += 1;
+      return new Promise((resolve) => {
+        resolveTransit = resolve;
+      });
+    },
+    loadNpcs: () => {
+      npcCalls += 1;
+      return new Promise((resolve) => {
+        resolveNpcs = resolve;
+      });
+    },
+  });
+
+  assert.equal(loader.transit, null);
+  assert.equal(loader.npcs, null);
+
+  // Trigger init() twice concurrently -> both loaders run once in parallel
+  const p1 = loader.init();
+  const p2 = loader.init();
+  assert.equal(p2, p1, 'concurrent init() calls must share the same promise');
+  assert.equal(transitCalls, 1);
+  assert.equal(npcCalls, 1);
+
+  // Simulate resize and quality change while dynamic imports are in flight
+  pointScale = 540;
+  particleDensity = 0.5;
+
+  resolveTransit({
+    createTransitSystem(s) {
+      const inst = { kind: 'transit', scene: s };
+      transitInstances.push(inst);
+      return inst;
+    },
+  });
+  resolveNpcs({
+    createNpcSystem(s, n) {
+      const inst = {
+        kind: 'npcs',
+        scene: s,
+        names: n,
+        setScale(v) {
+          npcEvents.push(['setScale', v]);
+        },
+        setDensity(v) {
+          npcEvents.push(['setDensity', v]);
+        },
+        refreshLocale() {
+          npcEvents.push(['refreshLocale']);
+        },
+      };
+      npcInstances.push(inst);
+      return inst;
+    },
+  });
+
+  const result = await p1;
+  assert.equal(result.transit, transitInstances[0]);
+  assert.equal(result.npcs, npcInstances[0]);
+  assert.equal(loader.transit, transitInstances[0]);
+  assert.equal(loader.npcs, npcInstances[0]);
+  assert.deepEqual(npcEvents, [['setScale', 540], ['setDensity', 0.5], ['refreshLocale']]);
+
+  // Repeated init() calls reuse the same instances without re-invoking loaders
+  const repeated = await loader.init();
+  assert.equal(repeated.transit, transitInstances[0]);
+  assert.equal(repeated.npcs, npcInstances[0]);
+  assert.equal(transitCalls, 1);
+  assert.equal(npcCalls, 1);
+
+  // Simulated rejection of either dynamic import clears pending state so retry succeeds cleanly
+  let failTransitOnce = true;
+  let retryTransitCalls = 0;
+  let retryNpcCalls = 0;
+  const retryLoader = createDistrictSystemsLoader(scene, names, {
+    loadTransit: async () => {
+      retryTransitCalls += 1;
+      if (failTransitOnce) {
+        failTransitOnce = false;
+        throw new Error('simulated transit chunk failure');
+      }
+      return {
+        createTransitSystem: () => ({ kind: 'transit-retry' }),
+      };
+    },
+    loadNpcs: async () => {
+      retryNpcCalls += 1;
+      return {
+        createNpcSystem: () => ({
+          kind: 'npcs-retry',
+          setScale() {},
+          setDensity() {},
+          refreshLocale() {},
+        }),
+      };
+    },
+  });
+
+  await assert.rejects(() => retryLoader.init(), /simulated transit chunk failure/);
+  assert.equal(retryLoader.transit, null);
+  assert.ok(retryLoader.npcs, 'sibling npcSystem that succeeded remains available');
+  assert.equal(retryTransitCalls, 1);
+  assert.equal(retryNpcCalls, 1);
+
+  const recovered = await retryLoader.init();
+  assert.equal(recovered.transit.kind, 'transit-retry');
+  assert.equal(recovered.npcs.kind, 'npcs-retry');
+  assert.equal(retryTransitCalls, 2, 'failed transit loader must retry cleanly');
+  assert.equal(retryNpcCalls, 1, 'already-loaded npcSystem must not be re-instantiated on retry');
+
+  // Verify src/world.js has no static imports of npcs.js or transit.js and src/main.js awaits world.initDistrict()
+  const [worldJs, mainJs] = await Promise.all([
+    readFile(path.join(rootDir, 'src/world.js'), 'utf8'),
+    readFile(path.join(rootDir, 'src/main.js'), 'utf8'),
+  ]);
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/npcs\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically import ./npcs.js',
+  );
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/transit\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically import ./transit.js',
+  );
+  assert.ok(
+    mainJs.includes('await world.initDistrict();'),
+    'src/main.js openDistrict() must await world.initDistrict() before enabling entry',
+  );
 });
