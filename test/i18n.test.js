@@ -2110,3 +2110,106 @@ test('presence alert HUD keys have complete EN/KO parity and matching placeholde
     );
   }
 });
+
+test('interactive HUD aria-label strings satisfy WCAG 2.2 SC 2.5.3 Label in Name in EN and KO', async () => {
+  const [{ MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }] = await Promise.all([
+    import('../src/i18n-en-hud.js'),
+    import('../src/i18n-ko-hud.js'),
+  ]);
+
+  // Non-interactive elements whose <key> and <key>Aria strings do not label a UI control.
+  const NON_INTERACTIVE_KEYS = new Set(['toast.queueBadge']);
+
+  // Interactive button pairs whose aria key does not follow the `<labelKey>Aria` naming pattern.
+  const EXTRA_LABEL_ARIA_PAIRS = [['chat.delete', 'chat.deleteHostAria']];
+
+  const normalizeForLabelInName = (str) =>
+    str
+      // Replace {placeholder} tokens with a non-punctuation sentinel so placeholders inserted
+      // between visible label words break the match and catch split labels.
+      .replace(/\{[a-zA-Z0-9_]+\}/g, ' \uE000 ')
+      .replace(/[\p{P}\p{S}]+/gu, ' ')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const allKeys = new Set([...Object.keys(MESSAGES_EN_HUD), ...Object.keys(MESSAGES_KO_HUD)]);
+  const pairs = [];
+  for (const key of allKeys) {
+    if (!key.endsWith('Aria')) continue;
+    const baseKey = key.slice(0, -4);
+    if (NON_INTERACTIVE_KEYS.has(baseKey)) continue;
+    if (baseKey in MESSAGES_EN_HUD || baseKey in MESSAGES_KO_HUD) {
+      pairs.push([baseKey, key]);
+    }
+  }
+  for (const pair of EXTRA_LABEL_ARIA_PAIRS) {
+    pairs.push(pair);
+  }
+
+  assert.ok(
+    pairs.length >= 40,
+    `Expected at least 40 interactive HUD label-to-aria pairs, found ${pairs.length}`,
+  );
+
+  const locales = [
+    ['en', MESSAGES_EN_HUD],
+    ['ko', MESSAGES_KO_HUD],
+  ];
+
+  const failures = [];
+  for (const [locale, dict] of locales) {
+    for (const [labelKey, ariaKey] of pairs) {
+      const label = dict[labelKey];
+      const aria = dict[ariaKey];
+      assert.equal(typeof label, 'string', `Missing ${locale} label key ${labelKey}`);
+      assert.equal(typeof aria, 'string', `Missing ${locale} aria key ${ariaKey}`);
+
+      const normalizedLabel = normalizeForLabelInName(label);
+      const normalizedAria = normalizeForLabelInName(aria);
+      assert.ok(normalizedLabel.length > 0, `Empty normalized ${locale} label for ${labelKey}`);
+
+      if (!normalizedAria.includes(normalizedLabel)) {
+        failures.push(
+          `[${locale}] ${ariaKey} (${JSON.stringify(aria)}) does not contain ${labelKey} (${JSON.stringify(label)})`,
+        );
+      }
+    }
+  }
+
+  assert.deepEqual(
+    failures,
+    [],
+    `WCAG 2.2 SC 2.5.3 Label in Name mismatches:\n${failures.join('\n')}`,
+  );
+
+  // Verify fixed moderation, chat deletion, and gather-all pairs start verbatim with their visible label (Technique G208).
+  const g208PrefixPairs = {
+    en: [
+      ['chat.delete', 'chat.deleteHostAria'],
+      ['chat.deleteConfirm', 'chat.deleteConfirmAria'],
+      ['gather.joinAction', 'gather.joinActionAria'],
+      ['moderation.muteMic', 'moderation.muteMicAria'],
+      ['moderation.lowerHand', 'moderation.lowerHandAria'],
+      ['moderation.kick', 'moderation.kickAria'],
+      ['moderation.kickConfirm', 'moderation.kickConfirmAria'],
+    ],
+    ko: [
+      ['gather.joinAction', 'gather.joinActionAria'],
+      ['moderation.muteMic', 'moderation.muteMicAria'],
+    ],
+  };
+
+  for (const [labelKey, ariaKey] of g208PrefixPairs.en) {
+    assert.ok(
+      MESSAGES_EN_HUD[ariaKey].startsWith(MESSAGES_EN_HUD[labelKey]),
+      `Expected EN ${ariaKey} (${JSON.stringify(MESSAGES_EN_HUD[ariaKey])}) to start with ${labelKey} (${JSON.stringify(MESSAGES_EN_HUD[labelKey])})`,
+    );
+  }
+  for (const [labelKey, ariaKey] of g208PrefixPairs.ko) {
+    assert.ok(
+      MESSAGES_KO_HUD[ariaKey].startsWith(MESSAGES_KO_HUD[labelKey]),
+      `Expected KO ${ariaKey} (${JSON.stringify(MESSAGES_KO_HUD[ariaKey])}) to start with ${labelKey} (${JSON.stringify(MESSAGES_KO_HUD[labelKey])})`,
+    );
+  }
+});
