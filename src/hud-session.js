@@ -4055,6 +4055,7 @@ export function createHudSession(bridge) {
 
     // 3b. Throttled sky sighting check for soaring alebrijes
     if (
+      !photoMode &&
       nowMs - lastAlebrijeSpotCheckAt >= 450 &&
       spottedAlebrijes.size < alebrijes.length &&
       typeof world.alebrijes?.querySighting === 'function'
