@@ -231,6 +231,16 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
     if (!packet || typeof packet !== 'object') return false;
     const spotId =
       typeof packet.spotId === 'string' && packet.spotId ? packet.spotId : '__unknown__';
+    if (packet.type === 'meeting_notes') {
+      for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
+        if (
+          queuedPackets[i].spotId === spotId &&
+          queuedPackets[i].packet?.type === 'meeting_notes'
+        ) {
+          queuedPackets.splice(i, 1);
+        }
+      }
+    }
     let spotCount = 0;
     let oldestIndex = -1;
     for (let i = 0; i < queuedPackets.length; i += 1) {
