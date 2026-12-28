@@ -21,7 +21,10 @@ import {
   isPositionOnVehicleRoute,
 } from '../shared/transit.js';
 import {
+  directionalVoiceVolume,
   FULL_VOLUME_METRES,
+  resolvePrivateVoiceZone,
+  resolveSpotlightVoiceZone,
   SILENT_METRES,
   VOICE_FRAME_MS,
   VOICE_HEADER_BYTES,
@@ -5512,4 +5515,419 @@ test('multiple moves in one MOVE_INTERVAL window reuse peer moveSnapshot and shr
   assert.equal(secondFlushed.x, quantizeMoveCoord(move3.x));
   assert.equal(secondFlushed.north, quantizeMoveCoord(move3.north));
   assert.equal(secondFlushed.angle, quantizeMoveCoord(move3.angle));
+});
+
+test('stationary relayVoice, nearby chat, and nearby typing perform zero voice zone lookups per frame', async (t) => {
+  let fakeNow = 700_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  let privateZoneCalls = 0;
+  let spotlightZoneCalls = 0;
+  let directionalCalls = 0;
+  let undefinedZoneArgCalls = 0;
+
+  const { origin } = await start(t, 0, null, {
+    maxPlayersPerIp: 6,
+    maxConnectionsPerIp: 8,
+    resolvePrivateVoiceZone: (player, zones) => {
+      privateZoneCalls += 1;
+      return resolvePrivateVoiceZone(player, zones);
+    },
+    resolveSpotlightVoiceZone: (player, zones) => {
+      spotlightZoneCalls += 1;
+      return resolveSpotlightVoiceZone(player, zones);
+    },
+    directionalVoiceVolume: (sender, listener, opts) => {
+      directionalCalls += 1;
+      if (
+        opts.senderZone === undefined ||
+        opts.listenerZone === undefined ||
+        opts.senderSpotlight === undefined
+      ) {
+        undefinedZoneArgCalls += 1;
+      }
+      return directionalVoiceVolume(sender, listener, opts);
+    },
+  });
+
+  const speaker = await connect(origin, 'Sol');
+  const listenerA = await connect(origin, 'Luna');
+  const listenerB = await connect(origin, 'Milo');
+  await speaker.take('join');
+  await speaker.take('join');
+
+  // Joining resolves each peer's cached zones once.
+  assert.ok(privateZoneCalls >= 3, 'expected join to populate cached privateVoiceZone');
+  assert.ok(spotlightZoneCalls >= 3, 'expected join to populate cached spotlightVoiceZone');
+
+  speaker.send({ type: 'mic', enabled: true });
+  await listenerA.take('voice');
+  await listenerB.take('voice');
+
+  // Reset counters before stationary voice, nearby chat, and nearby typing traffic.
+  privateZoneCalls = 0;
+  spotlightZoneCalls = 0;
+  directionalCalls = 0;
+  undefinedZoneArgCalls = 0;
+
+  for (let i = 0; i < 3; i += 1) {
+    fakeNow += VOICE_FRAME_MS;
+    speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x30 + i));
+  }
+  fakeNow += 500;
+  speaker.send({ type: 'typing', typing: true, scope: 'nearby' });
+  fakeNow += 500;
+  speaker.send({ type: 'chat', text: 'Stationary nearby check', scope: 'nearby' });
+
+  await listenerA.take('typing');
+  await listenerB.take('typing');
+  await listenerA.take('chat');
+  await listenerB.take('chat');
+
+  assert.equal(listenerA.voiceFrames.length, 3);
+  assert.equal(listenerB.voiceFrames.length, 3);
+  assert.ok(
+    directionalCalls >= 10,
+    `expected >= 10 directional evaluations, got ${directionalCalls}`,
+  );
+  assert.equal(
+    privateZoneCalls,
+    0,
+    'stationary voice, nearby chat, and nearby typing must perform zero resolvePrivateVoiceZone calls',
+  );
+  assert.equal(
+    spotlightZoneCalls,
+    0,
+    'stationary voice, nearby chat, and nearby typing must perform zero resolveSpotlightVoiceZone calls',
+  );
+  assert.equal(
+    undefinedZoneArgCalls,
+    0,
+    'directionalVoiceVolume must always receive cached non-undefined senderZone, listenerZone, and senderSpotlight',
+  );
+
+  for (const client of [speaker, listenerA, listenerB]) {
+    client.wire.terminate();
+  }
+});
+
+test('moving, sitting, transit ride/warp/disembark, respawning, and teleporting immediately refresh cached voice zones', async (t) => {
+  let fakeNow = 800_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  let privateZoneCalls = 0;
+  let spotlightZoneCalls = 0;
+  const observedSenderZones = [];
+  const observedSenderSpotlights = [];
+
+  const { origin } = await start(t, 0, null, {
+    maxPlayersPerIp: 6,
+    maxConnectionsPerIp: 8,
+    teleportIntervalMs: 10,
+    respawnIntervalMs: 10,
+    resolvePrivateVoiceZone: (player, zones) => {
+      privateZoneCalls += 1;
+      return resolvePrivateVoiceZone(player, zones);
+    },
+    resolveSpotlightVoiceZone: (player, zones) => {
+      spotlightZoneCalls += 1;
+      return resolveSpotlightVoiceZone(player, zones);
+    },
+    directionalVoiceVolume: (sender, listener, opts) => {
+      observedSenderZones.push(opts.senderZone?.id ?? null);
+      observedSenderSpotlights.push(opts.senderSpotlight?.id ?? null);
+      return directionalVoiceVolume(sender, listener, opts);
+    },
+  });
+
+  const speaker = await connect(origin, 'Mover');
+  const listener = await connect(origin, 'Observer');
+  await speaker.take('join');
+
+  speaker.send({ type: 'mic', enabled: true });
+  await listener.take('voice');
+
+  let barrierSeq = 0;
+  async function sendVoiceAndSync() {
+    barrierSeq += 1;
+    fakeNow += 500;
+    speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x40 + barrierSeq));
+    speaker.send({ type: 'chat', text: `barrier-${barrierSeq}` });
+    await listener.take('chat');
+  }
+
+  // 1. Teleport to private meeting spot immediately caches meeting-consejo.
+  privateZoneCalls = 0;
+  observedSenderZones.length = 0;
+  fakeNow += 50;
+  speaker.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  const meetingTp = await speaker.take('teleport');
+  await listener.take('move');
+  assert.equal(privateZoneCalls, 1, 'teleport must refresh cached voice zones');
+  await sendVoiceAndSync();
+  assert.equal(observedSenderZones.at(-1), 'meeting-consejo');
+  assert.equal(listener.voiceFrames.length, 0, 'outside observer must stay isolated from meeting');
+
+  // 2. Sitting in place via move refreshes cached zones while keeping meeting-consejo.
+  privateZoneCalls = 0;
+  fakeNow += 250;
+  speaker.send({
+    type: 'move',
+    x: meetingTp.x,
+    north: meetingTp.north,
+    angle: 0.25,
+    sitting: true,
+  });
+  await listener.takeMove(speaker.welcome.self.id);
+  assert.equal(privateZoneCalls, 1, 'sitting must refresh cached voice zones');
+
+  // 3. Walking (move) out of meeting-consejo refreshes cached privateVoiceZone to null.
+  const startX = meetingTp.x;
+  const startN = meetingTp.north;
+  const targetOutX = 161.2;
+  const targetOutN = 61.2;
+  const walkDist = Math.hypot(targetOutX - startX, targetOutN - startN);
+  const steps = Math.max(1, Math.ceil(walkDist / 0.9));
+  privateZoneCalls = 0;
+  for (let i = 1; i <= steps; i += 1) {
+    const nx = i === steps ? targetOutX : startX + ((targetOutX - startX) * i) / steps;
+    const nn = i === steps ? targetOutN : startN + ((targetOutN - startN) * i) / steps;
+    fakeNow += 250;
+    speaker.send({ type: 'move', x: nx, north: nn, angle: 0 });
+    await listener.takeMove(speaker.welcome.self.id);
+  }
+  assert.equal(privateZoneCalls, steps, 'each accepted move must refresh cached voice zones');
+  observedSenderZones.length = 0;
+  await sendVoiceAndSync();
+  assert.equal(observedSenderZones.at(-1), null, 'walking out of meeting must clear private zone');
+
+  // 4. Teleport to fiesta-concert spotlight podium immediately caches spotlightVoiceZone.
+  spotlightZoneCalls = 0;
+  observedSenderSpotlights.length = 0;
+  fakeNow += 50;
+  speaker.send({ type: 'teleport', targetType: 'spot', spotId: 'fiesta-concert' });
+  await speaker.take('teleport');
+  await listener.take('move');
+  assert.equal(spotlightZoneCalls, 1, 'spotlight teleport must refresh spotlightVoiceZone');
+  await sendVoiceAndSync();
+  assert.equal(observedSenderSpotlights.at(-1), 'fiesta-concert');
+  assert.equal(listener.voiceFrames.length, 1, 'spotlight podium must reach distant observer');
+
+  // 5. Respawn (targetType: 'spawn') immediately clears spotlightVoiceZone.
+  spotlightZoneCalls = 0;
+  observedSenderSpotlights.length = 0;
+  fakeNow += 50;
+  speaker.send({ type: 'teleport', targetType: 'spawn' });
+  await speaker.take('teleport');
+  await listener.take('move');
+  assert.equal(spotlightZoneCalls, 1, 'respawn must refresh spotlightVoiceZone');
+  await sendVoiceAndSync();
+  assert.equal(observedSenderSpotlights.at(-1), null, 'respawn must clear spotlightVoiceZone');
+
+  // 6. Transit warp, ride, and disembark each refresh cached voice zones.
+  const trolley = getTransitVehicle('trolley-red');
+  assert.ok(trolley && trolley.platforms.length >= 2, 'expected trolley with >= 2 platforms');
+  const [platA, platB] = trolley.platforms;
+
+  fakeNow += 50;
+  speaker.send({ type: 'teleport', targetType: 'transit', platformId: platA.id });
+  await speaker.take('teleport');
+  await listener.take('move');
+
+  privateZoneCalls = 0;
+  fakeNow += 250;
+  speaker.send({
+    type: 'transit',
+    mode: 'warp',
+    lineId: 'trolley',
+    x: platB.x,
+    north: platB.north,
+    floor: platB.floor,
+    angle: 0,
+  });
+  await speaker.take('position');
+  await listener.takeMove(speaker.welcome.self.id);
+  assert.equal(privateZoneCalls, 1, 'transit warp must refresh cached voice zones');
+
+  const cable = getTransitVehicle('teleferico-norte-0');
+  assert.ok(cable && cable.platforms.length >= 1, 'expected teleferico-norte-0 with platform');
+  const cableStart = cable.platforms[0];
+  fakeNow += 50;
+  speaker.send({ type: 'teleport', targetType: 'transit', platformId: cableStart.id });
+  await speaker.take('teleport');
+  await listener.take('move');
+
+  fakeNow += 250;
+  speaker.send({ type: 'transit', mode: 'board', vehicle: cable.id });
+  privateZoneCalls = 0;
+  fakeNow += 250;
+  const [rx, rn, rf] = cable.sampler.getPointAt(0.003);
+  speaker.send({
+    type: 'transit',
+    mode: 'ride',
+    x: rx,
+    north: rn,
+    floor: rf + CABLE_CABIN_OFFSET_Y,
+    angle: 0.25,
+  });
+  await listener.takeMove(speaker.welcome.self.id);
+  assert.equal(privateZoneCalls, 1, 'transit ride must refresh cached voice zones');
+
+  privateZoneCalls = 0;
+  fakeNow += 250;
+  speaker.send({
+    type: 'transit',
+    mode: 'disembark',
+    x: cableStart.x,
+    north: cableStart.north,
+    floor: cableStart.floor,
+    angle: 0,
+  });
+  await speaker.take('position');
+  await listener.takeMove(speaker.welcome.self.id);
+  assert.equal(privateZoneCalls, 1, 'transit disembark must refresh cached voice zones');
+
+  speaker.wire.terminate();
+  listener.wire.terminate();
+});
+
+test('relayVoice shares one immutable 357-byte Buffer per quantized attenuated volume and clears cache across frames', async (t) => {
+  let fakeNow = 900_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const sentVoiceBuffers = [];
+  const origSend = WebSocket.prototype.send;
+  t.mock.method(WebSocket.prototype, 'send', function mockSend(data, ...rest) {
+    if (Buffer.isBuffer(data) && data.length === VOICE_HEADER_BYTES + VOICE_SAMPLES) {
+      sentVoiceBuffers.push({ socket: this, buffer: data, volume: data[VOICE_ID_BYTES] });
+    }
+    return origSend.call(this, data, ...rest);
+  });
+
+  const { origin } = await start(t, 0, null, {
+    maxPlayersPerIp: 6,
+    maxConnectionsPerIp: 8,
+  });
+
+  const speaker = await connect(origin, 'Sol');
+  const listenerA = await connect(origin, 'Luna');
+  const listenerB = await connect(origin, 'Milo');
+  const listenerC = await connect(origin, 'Nora');
+  await speaker.take('join');
+  await speaker.take('join');
+  await speaker.take('join');
+
+  // Walk speaker, listenerA, listenerB, listenerC to deterministic positions on the main plaza:
+  // listenerA and listenerB share the exact same attenuated distance (6.0 m), while listenerC is at 9.0 m.
+  const poses = new Map([
+    [speaker, { ...speaker.welcome.self }],
+    [listenerA, { ...listenerA.welcome.self }],
+    [listenerB, { ...listenerB.welcome.self }],
+    [listenerC, { ...listenerC.welcome.self }],
+  ]);
+  const walkTo = async (client, observer, targetX, targetNorth) => {
+    const cur = poses.get(client);
+    const dist = Math.hypot(targetX - cur.x, targetNorth - cur.north);
+    const steps = Math.max(1, Math.ceil(dist / 0.9));
+    for (let i = 1; i <= steps; i += 1) {
+      const nx = i === steps ? targetX : cur.x + ((targetX - cur.x) * i) / steps;
+      const nn = i === steps ? targetNorth : cur.north + ((targetNorth - cur.north) * i) / steps;
+      fakeNow += 250;
+      client.send({ type: 'move', x: nx, north: nn, angle: 0 });
+      const mv = await observer.takeMove(client.welcome.self.id);
+      poses.set(client, { x: mv.x, north: mv.north, floor: mv.floor });
+    }
+  };
+
+  const base = speaker.welcome.self;
+  await walkTo(listenerA, speaker, base.x, base.north + 6.0);
+  await walkTo(listenerB, speaker, base.x, base.north - 6.0);
+  await walkTo(listenerC, speaker, base.x, base.north + 9.0);
+
+  const volShared = voiceVolume(
+    poses.get(speaker),
+    poses.get(listenerA),
+    poses.get(speaker).floor - poses.get(listenerA).floor,
+  );
+  const volB = voiceVolume(
+    poses.get(speaker),
+    poses.get(listenerB),
+    poses.get(speaker).floor - poses.get(listenerB).floor,
+  );
+  const volDistinct = voiceVolume(
+    poses.get(speaker),
+    poses.get(listenerC),
+    poses.get(speaker).floor - poses.get(listenerC).floor,
+  );
+  assert.ok(
+    volShared > 0 && volShared < 255,
+    `expected attenuated shared volume, got ${volShared}`,
+  );
+  assert.equal(volB, volShared, 'listenerA and listenerB must share the same quantized volume');
+  assert.ok(
+    volDistinct > 0 && volDistinct < 255 && volDistinct !== volShared,
+    `expected distinct attenuated volume for listenerC, got ${volDistinct} vs ${volShared}`,
+  );
+
+  fakeNow += 300;
+  speaker.send({ type: 'mic', enabled: true });
+  await listenerA.take('voice');
+
+  // Frame 1: two listeners at volShared must receive the exact same Buffer instance.
+  sentVoiceBuffers.length = 0;
+  const payload1 = Buffer.alloc(VOICE_SAMPLES, 0x41);
+  fakeNow += VOICE_FRAME_MS;
+  speaker.wire.send(payload1);
+  fakeNow += 500;
+  speaker.send({ type: 'chat', text: 'frame-1-barrier' });
+  await Promise.all([listenerA.take('chat'), listenerB.take('chat'), listenerC.take('chat')]);
+
+  assert.equal(sentVoiceBuffers.length, 3, 'expected 3 listener deliveries for frame 1');
+  const frame1Shared = sentVoiceBuffers.filter((e) => e.volume === volShared);
+  const frame1Distinct = sentVoiceBuffers.filter((e) => e.volume === volDistinct);
+  assert.equal(frame1Shared.length, 2);
+  assert.equal(frame1Distinct.length, 1);
+  assert.strictEqual(
+    frame1Shared[0].buffer,
+    frame1Shared[1].buffer,
+    'attenuated listeners with the same quantized volume must share one 357-byte Buffer',
+  );
+  assert.notStrictEqual(
+    frame1Shared[0].buffer,
+    frame1Distinct[0].buffer,
+    'listeners with different quantized volumes must receive distinct Buffers',
+  );
+  const frame1Buf = frame1Shared[0].buffer;
+
+  // Frame 2: cache must be cleared between frames so a new immutable Buffer is allocated.
+  sentVoiceBuffers.length = 0;
+  const payload2 = Buffer.alloc(VOICE_SAMPLES, 0x52);
+  fakeNow += VOICE_FRAME_MS;
+  speaker.wire.send(payload2);
+  fakeNow += 500;
+  speaker.send({ type: 'chat', text: 'frame-2-barrier' });
+  await Promise.all([listenerA.take('chat'), listenerB.take('chat'), listenerC.take('chat')]);
+
+  const frame2Shared = sentVoiceBuffers.filter((e) => e.volume === volShared);
+  assert.equal(frame2Shared.length, 2);
+  assert.strictEqual(
+    frame2Shared[0].buffer,
+    frame2Shared[1].buffer,
+    'frame 2 listeners with the same volume must share one Buffer',
+  );
+  assert.notStrictEqual(
+    frame2Shared[0].buffer,
+    frame1Buf,
+    'frame 2 must allocate a new Buffer rather than reusing or mutating frame 1',
+  );
+  assert.equal(
+    frame1Buf[VOICE_HEADER_BYTES],
+    0x41,
+    'frame 1 Buffer must remain immutable after subsequent frames',
+  );
+  assert.equal(frame2Shared[0].buffer[VOICE_HEADER_BYTES], 0x52);
+
+  for (const client of [speaker, listenerA, listenerB, listenerC]) {
+    client.wire.terminate();
+  }
 });

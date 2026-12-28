@@ -87,10 +87,13 @@ const NEARBY_LISTENER_VOLUME_OPTS = {
   heightDifference: 0,
   zones: MEETING_SPOTS,
   senderZone: null,
-  listenerZone: undefined,
+  listenerZone: null,
   spotlightZones: SPOTLIGHT_SPOTS,
   senderSpotlight: null,
 };
+const VOICE_FRAME_BYTES = VOICE_HEADER_BYTES + VOICE_SAMPLES;
+const VOICE_FRAMES_BY_VOLUME = new Array(256).fill(null);
+const TOUCHED_VOICE_VOLUMES = new Uint8Array(256);
 const MEETING_SLIDE_COUNT = 4;
 const MEETING_SLIDE_INTERVAL = 500;
 const MEETING_SLIDE_BURST = 3;
@@ -144,7 +147,6 @@ const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
 const MAX_CREDIT = 1.15;
 const VOICE_BURST = 5;
-const VOICE_LISTENER_OPTIONS = { maxBacklog: VOICE_BACKLOG };
 const TEXT_FRAME_OPTIONS = { binary: false };
 const MAX_ROOMS = 8;
 const ROOM_CAPACITY = spawns.length;
@@ -309,6 +311,75 @@ function isPeerVoiceAvailableTo(targetPeer, senderId) {
   return !targetPeer.player.quietMode && !targetPeer.blockedIds.has(senderId);
 }
 
+export function forEachNearbyPeer(
+  players,
+  socket,
+  peer,
+  callback,
+  maxBacklog = Infinity,
+  directionalVolume = directionalVoiceVolume,
+) {
+  NEARBY_LISTENER_VOLUME_OPTS.senderZone = peer.privateVoiceZone ?? null;
+  NEARBY_LISTENER_VOLUME_OPTS.senderSpotlight = peer.spotlightVoiceZone ?? null;
+  for (const [target, listener] of players) {
+    if (
+      target === socket ||
+      target.readyState !== WebSocket.OPEN ||
+      target.bufferedAmount >= maxBacklog ||
+      !isPeerVoiceAvailableTo(listener, peer.player.id)
+    ) {
+      continue;
+    }
+    NEARBY_LISTENER_VOLUME_OPTS.heightDifference = peer.player.floor - listener.player.floor;
+    NEARBY_LISTENER_VOLUME_OPTS.listenerZone = listener.privateVoiceZone ?? null;
+    const volume = directionalVolume(peer.player, listener.player, NEARBY_LISTENER_VOLUME_OPTS);
+    if (volume <= 0) continue;
+    callback(target, listener, volume);
+  }
+}
+
+export function relayVoiceFrame(
+  players,
+  socket,
+  peer,
+  data,
+  directionalVolume = directionalVoiceVolume,
+) {
+  let touchedCount = 0;
+  NEARBY_LISTENER_VOLUME_OPTS.senderZone = peer.privateVoiceZone ?? null;
+  NEARBY_LISTENER_VOLUME_OPTS.senderSpotlight = peer.spotlightVoiceZone ?? null;
+  try {
+    for (const [target, listener] of players) {
+      if (
+        target === socket ||
+        target.readyState !== WebSocket.OPEN ||
+        target.bufferedAmount >= VOICE_BACKLOG ||
+        !isPeerVoiceAvailableTo(listener, peer.player.id)
+      ) {
+        continue;
+      }
+      NEARBY_LISTENER_VOLUME_OPTS.heightDifference = peer.player.floor - listener.player.floor;
+      NEARBY_LISTENER_VOLUME_OPTS.listenerZone = listener.privateVoiceZone ?? null;
+      const volume = directionalVolume(peer.player, listener.player, NEARBY_LISTENER_VOLUME_OPTS);
+      if (volume <= 0) continue;
+      let frame = VOICE_FRAMES_BY_VOLUME[volume];
+      if (!frame) {
+        frame = Buffer.allocUnsafe(VOICE_FRAME_BYTES);
+        peer.idBytes.copy(frame, 0);
+        frame[VOICE_ID_BYTES] = volume;
+        data.copy(frame, VOICE_HEADER_BYTES);
+        VOICE_FRAMES_BY_VOLUME[volume] = frame;
+        TOUCHED_VOICE_VOLUMES[touchedCount++] = volume;
+      }
+      target.send(frame);
+    }
+  } finally {
+    for (let i = 0; i < touchedCount; i += 1) {
+      VOICE_FRAMES_BY_VOLUME[TOUCHED_VOICE_VOLUMES[i]] = null;
+    }
+  }
+}
+
 function isPeerAvailableTo(targetPeer, senderId) {
   return isPeerInviteAvailable(targetPeer) && !targetPeer.blockedIds.has(senderId);
 }
@@ -354,6 +425,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
   ).toLowerCase();
   const resolveMoveFloor = options.moveFloor ?? moveFloor;
   const checkVehicleRoute = options.isPositionOnVehicleRoute ?? isPositionOnVehicleRoute;
+  const resolvePrivateZone = options.resolvePrivateVoiceZone ?? resolvePrivateVoiceZone;
+  const resolveSpotlightZone = options.resolveSpotlightVoiceZone ?? resolveSpotlightVoiceZone;
+  const computeDirectionalVoiceVolume = options.directionalVoiceVolume ?? directionalVoiceVolume;
+
+  function refreshPeerVoiceZones(peer) {
+    const privateVoiceZone = resolvePrivateZone(peer.player, MEETING_SPOTS);
+    peer.privateVoiceZone = privateVoiceZone;
+    peer.spotlightVoiceZone = privateVoiceZone
+      ? null
+      : resolveSpotlightZone(peer.player, SPOTLIGHT_SPOTS);
+  }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const rooms = new Map();
@@ -1321,35 +1403,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       sendTypingUpdate(socket, peer, false, null, prevScope);
     }
 
-    function forEachNearbyListener(socket, peer, callback, { maxBacklog = Infinity } = {}) {
-      let senderZone;
-      let senderSpotlight;
-      for (const [target, listener] of players) {
-        if (
-          target === socket ||
-          target.readyState !== WebSocket.OPEN ||
-          target.bufferedAmount >= maxBacklog ||
-          !isPeerVoiceAvailableTo(listener, peer.player.id)
-        ) {
-          continue;
-        }
-        if (senderZone === undefined) {
-          senderZone = resolvePrivateVoiceZone(peer.player, MEETING_SPOTS);
-          senderSpotlight = senderZone
-            ? null
-            : resolveSpotlightVoiceZone(peer.player, SPOTLIGHT_SPOTS);
-        }
-        NEARBY_LISTENER_VOLUME_OPTS.heightDifference = peer.player.floor - listener.player.floor;
-        NEARBY_LISTENER_VOLUME_OPTS.senderZone = senderZone;
-        NEARBY_LISTENER_VOLUME_OPTS.senderSpotlight = senderSpotlight;
-        const volume = directionalVoiceVolume(
-          peer.player,
-          listener.player,
-          NEARBY_LISTENER_VOLUME_OPTS,
-        );
-        if (volume <= 0) continue;
-        callback(target, listener, volume);
-      }
+    function forEachNearbyListener(socket, peer, callback, maxBacklog = Infinity) {
+      forEachNearbyPeer(players, socket, peer, callback, maxBacklog, computeDirectionalVoiceVolume);
     }
 
     function remove(socket, { explicitLeave = false } = {}) {
@@ -1447,7 +1502,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const idBytes = Buffer.from(player.id, 'ascii');
       const nextResumeToken = randomUUID();
       const now = performance.now();
-      players.set(socket, {
+      const peer = {
         player,
         moveSnapshot: {
           id: player.id,
@@ -1497,8 +1552,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         typingTo: null,
         typingScope: 'room',
         riding: null,
+        privateVoiceZone: null,
+        spotlightVoiceZone: null,
         passcodeUpdateInFlight: false,
-      });
+      };
+      refreshPeerVoiceZones(peer);
+      players.set(socket, peer);
       socketToRoom.set(socket, instance);
       increment(playersByIp, ip);
       if (isCustomRoom && !hostId) {
@@ -1574,6 +1633,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.floor = floor;
       player.angle = nextAngle;
       player.sitting = nextSitting;
+      refreshPeerVoiceZones(peer);
       releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
       queueMove(socket, peer);
     }
@@ -1648,6 +1708,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.north = north;
         player.floor = floor;
         player.angle = nextAngle;
+        refreshPeerVoiceZones(peer);
         releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
         queueMove(socket, peer);
         return;
@@ -1690,6 +1751,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.floor = destPlat.floor;
         player.angle = nextAngle;
         player.sitting = false;
+        refreshPeerVoiceZones(peer);
         releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
         sendPosition(socket, player);
         if (changed) {
@@ -1725,6 +1787,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           player.north = dest.north;
           player.floor = dest.floor;
           player.angle = nextAngle;
+          refreshPeerVoiceZones(peer);
           releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
           sendPosition(socket, player);
           if (changed) {
@@ -1882,6 +1945,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.floor = pose.floor;
       player.angle = angle;
       player.sitting = false;
+      refreshPeerVoiceZones(peer);
       releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
 
       const response = {
@@ -1918,30 +1982,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function relayVoice(socket, peer, data) {
       if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
       if (!consumeToken(peer.rateLimits.voice)) return;
-
-      let fullFrame = null;
-      forEachNearbyListener(
-        socket,
-        peer,
-        (target, _listener, volume) => {
-          if (volume === 255) {
-            if (!fullFrame) {
-              fullFrame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
-              peer.idBytes.copy(fullFrame, 0);
-              fullFrame[VOICE_ID_BYTES] = 255;
-              data.copy(fullFrame, VOICE_HEADER_BYTES);
-            }
-            target.send(fullFrame);
-            return;
-          }
-          const frame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
-          peer.idBytes.copy(frame, 0);
-          frame[VOICE_ID_BYTES] = volume;
-          data.copy(frame, VOICE_HEADER_BYTES);
-          target.send(frame);
-        },
-        VOICE_LISTENER_OPTIONS,
-      );
+      relayVoiceFrame(players, socket, peer, data, computeDirectionalVoiceVolume);
     }
 
     function resolveNearbyMeetingSpot(player, requestedSpotId) {
