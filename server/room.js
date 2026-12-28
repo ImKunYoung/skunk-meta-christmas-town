@@ -3139,6 +3139,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       isUnlisted: () => unlisted,
       isLocked: () => locked,
       hasPasscode: () => Boolean(passcodeHash),
+      getPasscodeGeneration: () => passcodeGeneration,
       isIpKicked: (ip) => isIpKicked(ip),
       getPublicTopic: () => (locked || passcodeHash ? '' : topic),
       verifyPasscode: (passcode) => {
@@ -3182,6 +3183,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!joinOptions.passcode) {
           return createJoinRejection('passcode_required', 'This room requires a passcode.', 1008);
         }
+        const expectedPasscodeGeneration = existing.getPasscodeGeneration();
         const verified = await runJoinScrypt(() => existing.verifyPasscode(joinOptions.passcode));
         if (!verified.ok) return verified.rejection;
         const validPasscode = verified.value;
@@ -3203,6 +3205,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           );
         }
         if (!validPasscode) {
+          return createJoinRejection('invalid_passcode', 'Incorrect room passcode.', 1008);
+        }
+        if (
+          existing.getPasscodeGeneration() !== expectedPasscodeGeneration &&
+          existing.hasPasscode()
+        ) {
           return createJoinRejection('invalid_passcode', 'Incorrect room passcode.', 1008);
         }
         if (existing.isLocked()) {
