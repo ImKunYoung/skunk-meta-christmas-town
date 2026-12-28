@@ -140,6 +140,13 @@ export const HUD_SVG_SYMBOLS_HTML = `<symbol id="icon-chat" viewBox="0 0 24 24">
 <symbol id="map-pin-visitor" viewBox="-10 -10 20 20">
   <circle cx="0" cy="0" r="6.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.9"/>
   <circle cx="0" cy="0" r="3.6" fill="currentColor"/>
+</symbol>
+<symbol id="map-pin-npc" viewBox="-10 -10 20 20">
+  <circle cx="0" cy="-3.2" r="2.6"/>
+  <path d="M-5.2 6.2 C-5.2 2.4 -2.8 0.8 0 0.8 C2.8 0.8 5.2 2.4 5.2 6.2 Z"/>
+</symbol>
+<symbol id="map-pin-alebrije" viewBox="-10 -10 20 20">
+  <path d="M0 -7.2 L2.2 -2.2 L7.6 -3.4 L3.4 0.8 L5.6 6.4 L0 3.2 L-5.6 6.4 L-3.4 0.8 L-7.6 -3.4 L-2.2 -2.2 Z"/>
 </symbol>`;
 
 export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hidden>

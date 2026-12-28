@@ -357,7 +357,7 @@ test('mountHudShell is idempotent and mounts post-entry icons and #hud without o
   const postEntrySymbols = [...HUD_SVG_SYMBOLS_HTML.matchAll(/<symbol\s+id="([^"]+)"/g)].map(
     (m) => m[1],
   );
-  assert.equal(postEntrySymbols.length, 37, 'expected 37 post-entry SVG symbols in hud-shell.js');
+  assert.equal(postEntrySymbols.length, 39, 'expected 39 post-entry SVG symbols in hud-shell.js');
 
   const mounted = new Map();
   const iconLibrary = {
@@ -411,8 +411,8 @@ test('mountHudShell is idempotent and mounts post-entry icons and #hud without o
   assert.equal(iconLibrary.dataset.hudIconsMounted, 'true');
   assert.equal(
     iconLibrary.children.length,
-    38,
-    'expected 37 symbols + 1 defs appended to .icon-library',
+    40,
+    'expected 39 symbols + 1 defs appended to .icon-library',
   );
 });
 

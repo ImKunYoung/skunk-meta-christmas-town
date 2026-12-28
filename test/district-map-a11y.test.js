@@ -1667,6 +1667,8 @@ test('index.html defines shared SVG symbol and pattern primitives for the Distri
     { id: 'map-pin-landmark-undiscovered', shape: /<circle\b/ },
     { id: 'map-pin-landmark-discovered', shape: /<path\b/ },
     { id: 'map-pin-visitor', shape: /<circle\b[\s\S]*<circle\b/ },
+    { id: 'map-pin-npc', shape: /<circle\b[\s\S]*<path\b/ },
+    { id: 'map-pin-alebrije', shape: /<path\b/ },
   ];
   for (const { id, shape } of requiredSymbols) {
     const symMatch = libraryBody.match(
@@ -1737,7 +1739,7 @@ test('District Map legend renders inline aria-hidden SVG swatches matching map p
   const swatchSvgs = Array.from(
     legendHtml.matchAll(/<svg\b[^>]*class="[^"]*\blegend-swatch\b[^"]*"[^>]*>/g),
   );
-  assert.equal(swatchSvgs.length, 9, 'expected 9 inline SVG legend swatches');
+  assert.equal(swatchSvgs.length, 11, 'expected 11 inline SVG legend swatches');
   for (const [tag] of swatchSvgs) {
     assert.match(tag, /\baria-hidden="true"/, `legend SVG swatch must be aria-hidden: ${tag}`);
   }
@@ -1758,6 +1760,8 @@ test('District Map legend renders inline aria-hidden SVG swatches matching map p
     '#map-pin-landmark-undiscovered',
     '#map-pin-landmark-discovered',
     '#map-pin-visitor',
+    '#map-pin-npc',
+    '#map-pin-alebrije',
   ];
   for (const href of expectedLegendUses) {
     assert.ok(
@@ -1777,6 +1781,8 @@ test('District Map legend renders inline aria-hidden SVG swatches matching map p
     'map.legendLandmarkUndiscovered',
     'map.legendLandmarkDiscovered',
     'map.legendVisitors',
+    'map.legendResidents',
+    'map.legendAlebrijes',
   ]) {
     assert.ok(legendHtml.includes(`data-i18n="${key}"`), `expected legend label bound to ${key}`);
     assert.ok(MESSAGES.en[key], `expected EN copy for ${key}`);

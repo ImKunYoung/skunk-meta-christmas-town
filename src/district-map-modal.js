@@ -22,6 +22,8 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
           <button type="button" class="map-filter-chip" data-filter="cafes" aria-pressed="false" data-i18n="map.filterCafes">Cafes</button>
           <button type="button" class="map-filter-chip" data-filter="shrines" aria-pressed="false" data-i18n="map.filterShrines">Shrines &amp; Culture</button>
           <button type="button" class="map-filter-chip" data-filter="shops" aria-pressed="false" data-i18n="map.filterShops">Shops &amp; Markets</button>
+          <button type="button" class="map-filter-chip" data-filter="npcs" aria-pressed="false" data-i18n="map.filterResidents">Residents</button>
+          <button type="button" class="map-filter-chip" data-filter="alebrijes" aria-pressed="false" data-i18n="map.filterAlebrijes">Alebrijes</button>
           <button type="button" class="map-filter-chip" data-filter="visitors" aria-pressed="false" data-i18n="map.filterVisitors">Visitors</button>
         </div>
 
@@ -38,6 +40,8 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
             </g>
             <g id="modal-map-transit"></g>
             <g id="modal-map-landmarks"></g>
+            <g id="modal-map-npcs"></g>
+            <g id="modal-map-alebrijes"></g>
             <g id="modal-map-visitors"></g>
             <g id="modal-map-waypoint"></g>
             <g id="modal-map-self" class="map-self-marker">
@@ -150,6 +154,18 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
                 <use class="visitor-dot" href="#map-pin-visitor" x="-10" y="-10" width="20" height="20"/>
               </svg>
               <span data-i18n="map.legendVisitors">Visitors</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-pin npc-pin is-discovered" viewBox="-10 -10 20 20" aria-hidden="true">
+                <use class="pin-shape" href="#map-pin-npc" x="-10" y="-10" width="20" height="20"/>
+              </svg>
+              <span data-i18n="map.legendResidents">Residents</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-pin alebrije-pin is-discovered" viewBox="-10 -10 20 20" aria-hidden="true">
+                <use class="pin-shape" href="#map-pin-alebrije" x="-10" y="-10" width="20" height="20"/>
+              </svg>
+              <span data-i18n="map.legendAlebrijes">Alebrijes</span>
             </span>
           </div>
           <span id="map-legend-hint" class="map-legend-hint" data-i18n="map.legendHint">Drag, arrows, or buttons to pan · Click pin to inspect</span>
