@@ -2024,6 +2024,22 @@ export function attachRoom(http, publicOrigin, options = {}) {
       send(socket, JSON.stringify(payload));
     }
 
+    function sendChatError(socket, code, message, extra) {
+      send(socket, JSON.stringify({ type: 'chat_error', code, ...extra, message }));
+    }
+
+    function sendRingRejected(socket, targetId, reason, retryAfterMs) {
+      const payload = { type: 'ring_rejected', targetId, reason };
+      if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
+      send(socket, JSON.stringify(payload));
+    }
+
+    function sendGatherRejected(socket, reason, retryAfterMs) {
+      const payload = { type: 'gather_rejected', reason };
+      if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
+      send(socket, JSON.stringify(payload));
+    }
+
     function handleTeleport(socket, peer, message) {
       const { targetType } = message;
       if (
@@ -2808,24 +2824,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const targetId = typeof message.to === 'string' ? message.to.trim() : '';
           const target = targetId && targetId !== peer.player.id ? findPeerById(targetId) : null;
           if (!target || target.socket.readyState !== WebSocket.OPEN) {
-            send(
+            sendChatError(
               socket,
-              JSON.stringify({
-                type: 'chat_error',
-                code: 'recipient_offline',
-                message: 'That visitor is no longer in the district.',
-              }),
+              'recipient_offline',
+              'That visitor is no longer in the district.',
             );
             return;
           }
           if (!isPeerAvailableTo(target.peer, peer.player.id)) {
-            send(
+            sendChatError(
               socket,
-              JSON.stringify({
-                type: 'chat_error',
-                code: 'recipient_unavailable',
-                message: 'That visitor is not available for direct messages right now.',
-              }),
+              'recipient_unavailable',
+              'That visitor is not available for direct messages right now.',
             );
             return;
           }
@@ -2914,13 +2924,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'chat_react') {
         if (!consumeToken(peer.rateLimits.chatReact)) {
-          send(
+          sendChatError(
             socket,
-            JSON.stringify({
-              type: 'chat_error',
-              code: 'reaction_rate_limited',
-              message: 'Please wait a moment before adding more reactions.',
-            }),
+            'reaction_rate_limited',
+            'Please wait a moment before adding more reactions.',
           );
           return;
         }
@@ -2931,13 +2938,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
         const record = getChatRecordById(messageId);
         if (!record || record.deleted) {
-          send(
+          sendChatError(
             socket,
-            JSON.stringify({
-              type: 'chat_error',
-              code: 'reaction_expired',
-              message: 'That message is no longer available for reactions.',
-            }),
+            'reaction_expired',
+            'That message is no longer available for reactions.',
           );
           return;
         }
@@ -2952,26 +2956,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
             }
           }
           if (!otherId) return;
-          if (peer.blockedIds.has(otherId)) {
-            send(
+          if (
+            peer.blockedIds.has(otherId) ||
+            findPeerById(otherId)?.peer.blockedIds.has(peer.player.id)
+          ) {
+            sendChatError(
               socket,
-              JSON.stringify({
-                type: 'chat_error',
-                code: 'reaction_blocked',
-                message: 'Reactions are unavailable for this direct message.',
-              }),
-            );
-            return;
-          }
-          const otherTarget = findPeerById(otherId);
-          if (otherTarget?.peer.blockedIds.has(peer.player.id)) {
-            send(
-              socket,
-              JSON.stringify({
-                type: 'chat_error',
-                code: 'reaction_blocked',
-                message: 'Reactions are unavailable for this direct message.',
-              }),
+              'reaction_blocked',
+              'Reactions are unavailable for this direct message.',
             );
             return;
           }
@@ -3000,14 +2992,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
         const nowMs = Date.now();
         if (nowMs - record.ts > chatEditWindowMs) {
-          send(
+          sendChatError(
             socket,
-            JSON.stringify({
-              type: 'chat_error',
-              code: 'edit_window_expired',
-              messageId,
-              message: 'Messages can only be edited within 15 minutes of sending.',
-            }),
+            'edit_window_expired',
+            'Messages can only be edited within 15 minutes of sending.',
+            { messageId },
           );
           return;
         }
@@ -3119,37 +3108,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'ring') {
         const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
         if (!targetId || targetId === peer.player.id) {
-          send(
-            socket,
-            JSON.stringify({
-              type: 'ring_rejected',
-              targetId,
-              reason: 'invalid_target',
-            }),
-          );
+          sendRingRejected(socket, targetId, 'invalid_target');
           return;
         }
         const target = findPeerById(targetId);
         if (!target || target.socket.readyState !== WebSocket.OPEN) {
-          send(
-            socket,
-            JSON.stringify({
-              type: 'ring_rejected',
-              targetId,
-              reason: 'player_not_found',
-            }),
-          );
+          sendRingRejected(socket, targetId, 'player_not_found');
           return;
         }
         if (!isPeerAvailableTo(target.peer, peer.player.id) || peer.blockedIds.has(targetId)) {
-          send(
-            socket,
-            JSON.stringify({
-              type: 'ring_rejected',
-              targetId,
-              reason: 'target_unavailable',
-            }),
-          );
+          sendRingRejected(socket, targetId, 'target_unavailable');
           return;
         }
         const now = performance.now();
@@ -3158,15 +3126,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const globalRemaining = ringGlobalCooldownMs - (now - peer.ringGlobalAt);
         const remaining = Math.max(targetRemaining, globalRemaining);
         if (remaining > 0) {
-          send(
-            socket,
-            JSON.stringify({
-              type: 'ring_rejected',
-              targetId,
-              reason: 'cooldown',
-              retryAfterMs: Math.ceil(remaining),
-            }),
-          );
+          sendRingRejected(socket, targetId, 'cooldown', Math.ceil(remaining));
           return;
         }
         peer.ringGlobalAt = now;
@@ -3199,36 +3159,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'gather_all') {
         if (!isRoomHost(peer)) {
-          send(
-            socket,
-            JSON.stringify({
-              type: 'gather_rejected',
-              reason: 'not_host',
-            }),
-          );
+          sendGatherRejected(socket, 'not_host');
           return;
         }
         if (!isPeerInviteAvailable(peer)) {
-          send(
-            socket,
-            JSON.stringify({
-              type: 'gather_rejected',
-              reason: 'host_unavailable',
-            }),
-          );
+          sendGatherRejected(socket, 'host_unavailable');
           return;
         }
         const now = performance.now();
         const remaining = gatherAllCooldownMs - (now - lastGatherAllAt);
         if (remaining > 0) {
-          send(
-            socket,
-            JSON.stringify({
-              type: 'gather_rejected',
-              reason: 'cooldown',
-              retryAfterMs: Math.ceil(remaining),
-            }),
-          );
+          sendGatherRejected(socket, 'cooldown', Math.ceil(remaining));
           return;
         }
         lastGatherAllAt = now;
