@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
@@ -22,7 +23,7 @@ import {
   MEETING_NOTES_ANNOUNCE_KEY,
   normalizeMeetingNotes,
 } from '../src/hud-meeting-runtime.js';
-import { createMeetingPacketBuffer } from '../src/hud-session.js';
+import { createMeetingPacketBuffer, dispatchMeetingActionPacket } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 
 async function startServer(testCtx, options = {}) {
@@ -1197,6 +1198,569 @@ test('Meeting Notes preserves keyboard focus on save, clear, presenter lock, and
   });
   assert.equal(focusWorldCalls, 1);
   assert.equal(doc.activeElement, worldCanvas);
+
+  runtime.reset();
+});
+
+test('Meeting Notes tracks draft baseRevision for concurrent conflict detection, pauses autosave on conflict, and advances baseRevision only on explicit save', async (testCtx) => {
+  setLocale('en');
+  const { origin } = await startServer(testCtx);
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const userA = await connectClient(origin, 'Alma');
+  const userB = await connectClient(origin, 'Beto');
+  await teleportToSpot(userA, 'meeting-consejo');
+  await teleportToSpot(userB, 'meeting-consejo');
+
+  const { byId, getElementById } = createFakeMeetingDom();
+  const toasts = [];
+  const announcements = [];
+  const sentPayloads = [];
+  let nextTimerId = 1;
+  const timers = new Map();
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: userA.welcome.self.id,
+      name: 'Alma',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    triggerMeetingNotesAction: (spotId, payload) => {
+      sentPayloads.push({ spotId, payload });
+      userA.send({ type: 'meeting_notes', spotId, ...payload });
+      return true;
+    },
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    announcer: {
+      announcePolite: (text, opts) => announcements.push({ text, opts }),
+      resetKey: () => {},
+    },
+    t,
+    localizeSpot,
+    setTimeoutFn: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeoutFn: (id) => timers.delete(id),
+  });
+
+  runtime.hydrateWelcomeSnapshot(userA.welcome);
+  runtime.setActiveZone(consejo);
+
+  // User A starts editing at revision 0.
+  byId.get('meeting-notes-title-input').value = 'Alma Draft';
+  byId.get('meeting-notes-title-input').dispatchEvent({ type: 'input' });
+  byId.get('meeting-notes-body-input').value = 'Alma local edits';
+  byId.get('meeting-notes-body-input').dispatchEvent({ type: 'input' });
+  assert.equal(timers.size, 1);
+
+  // User B saves revision 1 concurrently -> User A receives the remote update packet.
+  userB.send({
+    type: 'meeting_notes',
+    action: 'update',
+    spotId: 'meeting-consejo',
+    title: 'Beto Saved',
+    body: 'Beto server text',
+    baseRevision: 0,
+  });
+  await userB.take('meeting_notes');
+  const remoteUpdateForA = await userA.take('meeting_notes');
+  assert.equal(remoteUpdateForA.notes.revision, 1);
+
+  runtime.applyPacket(remoteUpdateForA);
+
+  // Remote update must NOT overwrite User A's dirty inputs.
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Alma Draft');
+  assert.equal(byId.get('meeting-notes-body-input').value, 'Alma local edits');
+  assert.equal(runtime.controller.isNotesDirty(), true);
+
+  // User A's autosave fires -> sends captured baseRevision: 0 (NOT overwritten cache revision 1).
+  const [autosaveTimer] = [...timers.values()];
+  timers.clear();
+  autosaveTimer.fn();
+  assert.equal(sentPayloads.length, 1);
+  assert.equal(sentPayloads[0].payload.baseRevision, 0);
+
+  // Server detects revision mismatch (0 !== 1) and sends conflict sync without overwriting User B.
+  const conflictPacket = await userA.take('meeting_notes');
+  assert.equal(conflictPacket.action, 'sync');
+  assert.equal(conflictPacket.conflict, true);
+  assert.equal(conflictPacket.notes.revision, 1);
+  assert.equal(conflictPacket.notes.title, 'Beto Saved');
+
+  runtime.applyPacket(conflictPacket);
+
+  // Local inputs stay intact, unsaved indicator and conflict toast show, autosave stays paused.
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Alma Draft');
+  assert.equal(byId.get('meeting-notes-body-input').value, 'Alma local edits');
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+  assert.equal(byId.get('meeting-notes-save').disabled, false);
+  assert.equal(toasts.at(-1).detail, t('meeting.notesConflictToast'));
+  assert.equal(announcements.at(-1).opts.dedupeKey, MEETING_NOTES_ANNOUNCE_KEY);
+  assert.equal(timers.size, 0);
+
+  // Further typing during conflict keeps autosave paused.
+  byId.get('meeting-notes-body-input').value = 'Alma merged edits';
+  byId.get('meeting-notes-body-input').dispatchEvent({ type: 'input' });
+  assert.equal(timers.size, 0);
+
+  // Explicit Save advances baseRevision to 1 and succeeds.
+  byId.get('meeting-notes-save').click();
+  assert.equal(sentPayloads.length, 2);
+  assert.equal(sentPayloads[1].payload.baseRevision, 1);
+  assert.equal(sentPayloads[1].payload.body, 'Alma merged edits');
+
+  const ackForA = await userA.take('meeting_notes');
+  const updateForB = await userB.take('meeting_notes');
+  assert.equal(ackForA.action, 'update');
+  assert.equal(ackForA.notes.revision, 2);
+  assert.equal(updateForB.notes.body, 'Alma merged edits');
+
+  runtime.applyPacket(ackForA);
+  assert.equal(runtime.controller.isNotesDirty(), false);
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'saved');
+
+  userA.wire.close();
+  userB.wire.close();
+  runtime.reset();
+});
+
+test('Meeting Notes preserves characters typed while autosave is in flight and schedules one follow-up autosave', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { byId, getElementById } = createFakeMeetingDom();
+  const actions = [];
+  let nextTimerId = 1;
+  const timers = new Map();
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'p-self',
+      name: 'Alma',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    triggerMeetingNotesAction: (spotId, payload) => {
+      actions.push({ spotId, payload });
+      return true;
+    },
+    t,
+    localizeSpot,
+    setTimeoutFn: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeoutFn: (id) => timers.delete(id),
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // Type initial text and let autosave fire.
+  byId.get('meeting-notes-title-input').value = 'Sprint';
+  byId.get('meeting-notes-title-input').dispatchEvent({ type: 'input' });
+  byId.get('meeting-notes-body-input').value = 'Line 1';
+  byId.get('meeting-notes-body-input').dispatchEvent({ type: 'input' });
+  assert.equal(timers.size, 1);
+
+  const [firstTimer] = [...timers.values()];
+  timers.clear();
+  firstTimer.fn();
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].payload.baseRevision, 0);
+  assert.equal(actions[0].payload.title, 'Sprint');
+
+  // While autosave #1 is in flight, user continues typing extra characters.
+  byId.get('meeting-notes-title-input').value = 'Sprint Plan';
+  byId.get('meeting-notes-title-input').dispatchEvent({ type: 'input' });
+  byId.get('meeting-notes-body-input').value = 'Line 1\nLine 2';
+  byId.get('meeting-notes-body-input').dispatchEvent({ type: 'input' });
+
+  // Self-echo compact ack for autosave #1 arrives.
+  runtime.applyPacket({
+    type: 'meeting_notes',
+    action: 'update',
+    spotId: 'meeting-consejo',
+    actorId: 'p-self',
+    actorName: 'Alma',
+    notes: {
+      revision: 1,
+      updatedById: 'p-self',
+      updatedByName: 'Alma',
+      updatedAt: Date.UTC(2026, 11, 27, 15, 0),
+    },
+  });
+
+  // Extra characters remain untouched, dirty stays true, and exactly one follow-up autosave is scheduled.
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Sprint Plan');
+  assert.equal(byId.get('meeting-notes-body-input').value, 'Line 1\nLine 2');
+  assert.equal(runtime.controller.isNotesDirty(), true);
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+  assert.equal(timers.size, 1);
+
+  // Follow-up autosave uses advanced baseRevision: 1.
+  const [followUpTimer] = [...timers.values()];
+  timers.clear();
+  followUpTimer.fn();
+  assert.equal(actions.length, 2);
+  assert.equal(actions[1].payload.baseRevision, 1);
+  assert.equal(actions[1].payload.title, 'Sprint Plan');
+  assert.equal(actions[1].payload.body, 'Line 1\nLine 2');
+
+  // Ack for follow-up autosave clears dirty state because inputs now match.
+  runtime.applyPacket({
+    type: 'meeting_notes',
+    action: 'update',
+    spotId: 'meeting-consejo',
+    actorId: 'p-self',
+    actorName: 'Alma',
+    notes: {
+      revision: 2,
+      updatedById: 'p-self',
+      updatedByName: 'Alma',
+      updatedAt: Date.UTC(2026, 11, 27, 15, 1),
+    },
+  });
+  assert.equal(runtime.controller.isNotesDirty(), false);
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'saved');
+  assert.equal(timers.size, 0);
+
+  runtime.reset();
+});
+
+test('Meeting Notes surfaces offline toast/announcer and preserves unsaved state when WebSocket is closed', () => {
+  setLocale('en');
+  const hudSessionSource = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSessionSource,
+    /function triggerMeetingNotesAction\(spotId, payload\) \{\s*return sendMeetingActionPacket\('meeting_notes', spotId, payload, \{\s*offlineTitleKey: 'meeting\.notesLabel',\s*offlineDedupeKey: 'meeting-notes',\s*\}\);\s*\}/,
+  );
+
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { byId, getElementById } = createFakeMeetingDom();
+  const sentPackets = [];
+  const toasts = [];
+  const announcements = [];
+  const closedSocket = {
+    readyState: 3, // CLOSED
+    send: (raw) => sentPackets.push(JSON.parse(raw)),
+  };
+  const showToast = (title, detail, opts) => toasts.push({ title, detail, opts });
+  const announcer = {
+    announcePolite: (text, opts) => announcements.push({ text, opts }),
+    resetKey: () => {},
+  };
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'p-self',
+      name: 'Alma',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    triggerMeetingNotesAction: (spotId, payload) =>
+      dispatchMeetingActionPacket({
+        type: 'meeting_notes',
+        spotId,
+        payload,
+        socket: closedSocket,
+        openReadyState: 1,
+        offlineTitleKey: 'meeting.notesLabel',
+        offlineDedupeKey: MEETING_NOTES_ANNOUNCE_KEY,
+        showToast,
+        announcer,
+        t,
+      }),
+    showToast,
+    announcer,
+    t,
+    localizeSpot,
+    setTimeoutFn: () => 1,
+    clearTimeoutFn: () => {},
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-notes-title-input').value = 'Offline Title';
+  byId.get('meeting-notes-title-input').dispatchEvent({ type: 'input' });
+  byId.get('meeting-notes-body-input').value = 'Offline Body';
+  byId.get('meeting-notes-body-input').dispatchEvent({ type: 'input' });
+
+  byId.get('meeting-notes-save').click();
+
+  assert.equal(sentPackets.length, 0);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].title, t('meeting.notesLabel'));
+  assert.equal(toasts[0].detail, t('meeting.offlineDetail'));
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].text, t('meeting.offlineDetail'));
+  assert.equal(announcements[0].opts.dedupeKey, MEETING_NOTES_ANNOUNCE_KEY);
+  assert.equal(runtime.controller.isNotesDirty(), true);
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Offline Title');
+  assert.equal(byId.get('meeting-notes-body-input').value, 'Offline Body');
+
+  runtime.reset();
+});
+
+test('Meeting Notes preserves offline drafts across hydrateWelcomeSnapshot, replays on matching revision, and alerts on revision conflict', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { byId, getElementById } = createFakeMeetingDom();
+  let online = false;
+  const actions = [];
+  const toasts = [];
+  const announcements = [];
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'p-self',
+      name: 'Alma',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    triggerMeetingNotesAction: (spotId, payload) => {
+      if (!online) return false;
+      actions.push({ spotId, payload });
+      return true;
+    },
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    announcer: {
+      announcePolite: (text, opts) => announcements.push({ text, opts }),
+      resetKey: () => {},
+    },
+    t,
+    localizeSpot,
+    setTimeoutFn: () => 1,
+    clearTimeoutFn: () => {},
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // Edit and attempt save while offline at baseRevision 0.
+  byId.get('meeting-notes-title-input').value = 'Reconnect Draft';
+  byId.get('meeting-notes-title-input').dispatchEvent({ type: 'input' });
+  byId.get('meeting-notes-save').click();
+  assert.equal(actions.length, 0);
+
+  // Reconnect with matching server revision (0) -> preserves draft and replays automatically.
+  online = true;
+  runtime.hydrateWelcomeSnapshot({
+    meetingPresenters: {},
+    meetingPolls: {},
+    meetingTimers: {},
+    meetingNotes: {
+      'meeting-consejo': createEmptyMeetingNotes(),
+    },
+  });
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Reconnect Draft');
+  assert.equal(actions.length, 1);
+  assert.deepEqual(actions[0], {
+    spotId: 'meeting-consejo',
+    payload: {
+      action: 'update',
+      title: 'Reconnect Draft',
+      body: '',
+      baseRevision: 0,
+    },
+  });
+
+  // Acknowledge that save so revision becomes 1.
+  runtime.applyPacket({
+    type: 'meeting_notes',
+    action: 'update',
+    spotId: 'meeting-consejo',
+    actorId: 'p-self',
+    notes: {
+      revision: 1,
+      updatedById: 'p-self',
+      updatedByName: 'Alma',
+      updatedAt: Date.UTC(2026, 11, 27, 15, 5),
+    },
+  });
+  assert.equal(runtime.controller.isNotesDirty(), false);
+
+  // Edit again offline at baseRevision 1.
+  online = false;
+  byId.get('meeting-notes-title-input').value = 'Offline Conflict Draft';
+  byId.get('meeting-notes-title-input').dispatchEvent({ type: 'input' });
+  byId.get('meeting-notes-save').click();
+  assert.equal(actions.length, 1);
+
+  // Reconnect with advanced server revision (2) -> preserves draft, does NOT auto-overwrite, alerts conflict.
+  online = true;
+  runtime.hydrateWelcomeSnapshot({
+    meetingPresenters: {},
+    meetingPolls: {},
+    meetingTimers: {},
+    meetingNotes: {
+      'meeting-consejo': {
+        title: 'Remote Updated While Offline',
+        body: 'Server text',
+        revision: 2,
+        updatedById: 'p-other',
+        updatedByName: 'Beto',
+        updatedAt: Date.UTC(2026, 11, 27, 15, 6),
+      },
+    },
+  });
+
+  assert.equal(actions.length, 1);
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Offline Conflict Draft');
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+  assert.equal(toasts.at(-1).detail, t('meeting.notesConflictToast'));
+  assert.equal(announcements.at(-1).opts.dedupeKey, MEETING_NOTES_ANNOUNCE_KEY);
+
+  // Explicit Save advances baseRevision to 2 and sends.
+  byId.get('meeting-notes-save').click();
+  assert.equal(actions.length, 2);
+  assert.equal(actions[1].payload.baseRevision, 2);
+  assert.equal(actions[1].payload.title, 'Offline Conflict Draft');
+
+  runtime.reset();
+});
+
+test('Meeting Notes flushes immediately on spot switch when online, restores offline drafts on return, and preserves dirty drafts across presenter lock toggles', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  const mirador = spots.find((s) => s.id === 'meeting-mirador');
+  assert.ok(consejo && mirador);
+
+  const { byId, getElementById } = createFakeMeetingDom();
+  let activeZone = consejo;
+  let online = true;
+  const actions = [];
+  const timers = new Map();
+  let nextTimerId = 1;
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => activeZone,
+    getSelf: () => ({
+      id: 'p-self',
+      name: 'Alma',
+      x: (activeZone ?? consejo).x,
+      north: (activeZone ?? consejo).north,
+      floor: (activeZone ?? consejo).floor,
+    }),
+    triggerMeetingNotesAction: (spotId, payload) => {
+      if (!online) return false;
+      actions.push({ spotId, payload });
+      return true;
+    },
+    t,
+    localizeSpot,
+    setTimeoutFn: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeoutFn: (id) => timers.delete(id),
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // Type and leave spot within 800ms while online -> flushes immediately without waiting for timer.
+  byId.get('meeting-notes-title-input').value = 'Quick Exit Note';
+  byId.get('meeting-notes-title-input').dispatchEvent({ type: 'input' });
+  assert.equal(timers.size, 1);
+  assert.equal(actions.length, 0);
+
+  activeZone = null;
+  runtime.setActiveZone(null);
+  assert.equal(timers.size, 0);
+  assert.equal(actions.length, 1);
+  assert.deepEqual(actions[0], {
+    spotId: 'meeting-consejo',
+    payload: {
+      action: 'update',
+      title: 'Quick Exit Note',
+      body: '',
+      baseRevision: 0,
+    },
+  });
+
+  // Ack arrives after leaving.
+  runtime.applyPacket({
+    type: 'meeting_notes',
+    action: 'update',
+    spotId: 'meeting-consejo',
+    actorId: 'p-self',
+    notes: {
+      revision: 1,
+      updatedById: 'p-self',
+      updatedByName: 'Alma',
+      updatedAt: Date.UTC(2026, 11, 27, 15, 10),
+    },
+  });
+
+  // Enter mirador while offline, type a draft, switch back to consejo, then return to mirador.
+  online = false;
+  activeZone = mirador;
+  runtime.setActiveZone(mirador);
+  byId.get('meeting-notes-title-input').value = 'Mirador Offline Draft';
+  byId.get('meeting-notes-title-input').dispatchEvent({ type: 'input' });
+  byId.get('meeting-notes-body-input').value = 'Keep me safe';
+  byId.get('meeting-notes-body-input').dispatchEvent({ type: 'input' });
+
+  activeZone = consejo;
+  runtime.setActiveZone(consejo);
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Quick Exit Note');
+  assert.equal(runtime.controller.isNotesDirty(), false);
+
+  // Return to mirador -> offline draft is restored intact.
+  activeZone = mirador;
+  runtime.setActiveZone(mirador);
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Mirador Offline Draft');
+  assert.equal(byId.get('meeting-notes-body-input').value, 'Keep me safe');
+  assert.equal(runtime.controller.isNotesDirty(), true);
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+
+  // Presenter lock toggled on and off while draft is dirty -> must NOT overwrite dirty inputs.
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: 'meeting-mirador',
+    presenterId: 'p-other',
+    presenterName: 'Beto',
+  });
+  assert.equal(byId.get('meeting-notes-title-input').disabled, true);
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Mirador Offline Draft');
+
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: 'meeting-mirador',
+    presenterId: null,
+    presenterName: '',
+  });
+  assert.equal(byId.get('meeting-notes-title-input').disabled, false);
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Mirador Offline Draft');
+  assert.equal(byId.get('meeting-notes-body-input').value, 'Keep me safe');
+  assert.equal(runtime.controller.isNotesDirty(), true);
 
   runtime.reset();
 });
