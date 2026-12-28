@@ -2745,7 +2745,10 @@ async function districtTour({ includeExtras = true } = {}) {
   assert.equal(gateLangs.routeSpanText, gateLangs.routeText);
   await runTo(a.page, 'ArrowUp', 'cy', 60);
   await query(a.page, '#location', 'Lantern Street');
-  await runTo(a.page, 'ArrowUp', 'cy', 69.2);
+  // Approach the stationary mariachi (north=69.2, radius=3.6) at walking speed and stop
+  // short of the Plaza of Memories Ofrenda (north=74.5, radius=3.2 -> starts at 71.3)
+  // so slow SwiftShader frames cannot overshoot past the NPC into the shrine prompt.
+  await runTo(a.page, 'ArrowUp', 'cy', 67.5, { sprint: false });
   // In the English locale the NPC prompt and dialogue are fully localized to English,
   // while route names stay in Spanish with their own lang tag.
   const npcPrompt = await a.page
