@@ -7693,7 +7693,7 @@ export function createHudSession(bridge) {
     return null;
   }
 
-  function applyChatReactionPacket(packet) {
+  function applyChatReactionPacket(packet, options = null) {
     if (!packet || typeof packet.messageId !== 'string' || !packet.messageId) return false;
     const isDelta = typeof packet.emoji === 'string' && typeof packet.active === 'boolean';
     const result = isDelta
@@ -7710,13 +7710,13 @@ export function createHudSession(bridge) {
     if (!result.isVisibleInActiveTab) return true;
     const line = findRenderedChatLineById(packet.messageId);
     if (line) {
-      const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
-      const pillsBefore =
-        line.querySelector?.('.chat-reactions') ??
-        line.querySelectorAll?.('.chat-reactions')?.[0] ??
-        null;
-      const wasHidden = pillsBefore ? Boolean(pillsBefore.hidden) : true;
-      const prevScrollHeight = chatLog.scrollHeight;
+      let wasNearBottom;
+      if (typeof options?.wasNearBottom === 'boolean') {
+        wasNearBottom = options.wasNearBottom;
+      } else {
+        wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
+        if (options) options.wasNearBottom = wasNearBottom;
+      }
       syncChatLineReactions(line, result.entry.reactions, {
         selfId: self?.id,
         selfName: self?.name ?? '',
@@ -7725,15 +7725,10 @@ export function createHudSession(bridge) {
         t,
         onReact: typeof sendChatReaction === 'function' ? sendChatReaction : undefined,
       });
-      if (wasNearBottom) {
-        const pillsAfter =
-          line.querySelector?.('.chat-reactions') ??
-          line.querySelectorAll?.('.chat-reactions')?.[0] ??
-          null;
-        const becameVisible = wasHidden && Boolean(pillsAfter && !pillsAfter.hidden);
-        if (becameVisible || chatLog.scrollHeight !== prevScrollHeight) {
-          scheduleChatScrollToBottom();
-        }
+      if (options?.deferScroll) {
+        options.visibleUpdated = true;
+      } else if (wasNearBottom) {
+        scheduleChatScrollToBottom();
       }
     }
     return true;
@@ -7800,11 +7795,17 @@ export function createHudSession(bridge) {
 
   function applyChatReactionUpdates(reactionUpdates) {
     if (!reactionUpdates || typeof reactionUpdates !== 'object') return 0;
+    const batchOptions = chatBody.hidden
+      ? null
+      : { wasNearBottom: null, deferScroll: true, visibleUpdated: false };
     let updatedCount = 0;
     for (const [messageId, reactions] of Object.entries(reactionUpdates)) {
-      if (applyChatReactionPacket({ messageId, reactions })) {
+      if (applyChatReactionPacket({ messageId, reactions }, batchOptions)) {
         updatedCount += 1;
       }
+    }
+    if (batchOptions?.visibleUpdated && batchOptions.wasNearBottom) {
+      scheduleChatScrollToBottom();
     }
     return updatedCount;
   }
@@ -7993,6 +7994,10 @@ export function createHudSession(bridge) {
 
   function replayChatHistory(history) {
     if (!Array.isArray(history) || !history.length) return;
+    const isChatHidden = typeof chatBody !== 'undefined' ? Boolean(chatBody?.hidden) : false;
+    const reactionBatch = isChatHidden
+      ? null
+      : { wasNearBottom: null, deferScroll: true, visibleUpdated: false };
     const pending = [];
     for (const e of history) {
       if (e.id && blockedPeers.has(e.id)) continue;
@@ -8016,7 +8021,10 @@ export function createHudSession(bridge) {
               });
             }
             if (e.reactions && typeof applyChatReactionPacket === 'function') {
-              applyChatReactionPacket({ messageId: e.messageId, reactions: e.reactions });
+              applyChatReactionPacket(
+                { messageId: e.messageId, reactions: e.reactions },
+                reactionBatch,
+              );
             }
           }
         }
@@ -8030,15 +8038,32 @@ export function createHudSession(bridge) {
       }
       pending.push({ ...e, timestamp, dm, to: e.to, scope, isRemoteLive: false });
     }
-    if (!pending.length) return;
+    if (!pending.length) {
+      if (
+        reactionBatch?.visibleUpdated &&
+        reactionBatch.wasNearBottom &&
+        typeof scheduleChatScrollToBottom === 'function'
+      ) {
+        scheduleChatScrollToBottom();
+      }
+      return;
+    }
 
-    const isChatHidden = typeof chatBody !== 'undefined' ? Boolean(chatBody?.hidden) : false;
     if (typeof chatChannels !== 'undefined') {
       const { addedToActiveView } = chatChannels.addHistoryBatch(pending, { selfId: self?.id });
       if (typeof renderChatDmThreads === 'function') {
         renderChatDmThreads();
       }
-      if (!addedToActiveView) return;
+      if (!addedToActiveView) {
+        if (
+          reactionBatch?.visibleUpdated &&
+          reactionBatch.wasNearBottom &&
+          typeof scheduleChatScrollToBottom === 'function'
+        ) {
+          scheduleChatScrollToBottom();
+        }
+        return;
+      }
       if (isChatHidden) {
         chatLogDirty = true;
         return;
