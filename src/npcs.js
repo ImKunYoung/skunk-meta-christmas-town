@@ -56,6 +56,7 @@ const MUSICAL_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'mar
 
 const LABEL_DIST_SQ = 15 * 15;
 const DEFAULT_PLAN_BUDGET_PER_FRAME = 2;
+const DEFAULT_PLAN_TIME_BUDGET_MS = 2.5;
 const FLOOR_MATCH_TOLERANCE = 0.35;
 const BLEND_THRESHOLD = 0.02;
 const MIN_BLEND_DURATION = 0.15;
@@ -112,41 +113,41 @@ function clamp(v, lo, hi) {
 
 function buildPolyline(points) {
   const count = points.length;
-  const cumDist = new Float64Array(count);
+  const c = new Float64Array(count);
   let total = 0;
   for (let i = 1; i < count; i++) {
     const prev = points[i - 1];
     const curr = points[i];
     total += hypot(curr[0] - prev[0], curr[1] - prev[1]);
-    cumDist[i] = total;
+    c[i] = total;
   }
   return {
     points,
-    cumDist,
-    totalDist: max(0.01, total),
+    c,
+    d: max(0.01, total),
   };
 }
 
 function samplePolyline(poly, t, out) {
-  const { points, cumDist, totalDist } = poly;
+  const { points, c, d } = poly;
   const lastEdge = points.length - 2;
-  const distAlong = t * totalDist;
+  const distAlong = t * d;
   let edge = 0;
-  while (edge < lastEdge && cumDist[edge + 1] < distAlong) {
+  while (edge < lastEdge && c[edge + 1] < distAlong) {
     edge += 1;
   }
   const e0 = points[edge];
   const e1 = points[edge + 1];
-  const edgeStart = cumDist[edge];
-  const edgeLen = cumDist[edge + 1] - edgeStart;
+  const edgeStart = c[edge];
+  const edgeLen = c[edge + 1] - edgeStart;
   const u = edgeLen > 1e-6 ? min(1, max(0, (distAlong - edgeStart) / edgeLen)) : 0;
   const dx = e1[0] - e0[0];
   const dn = e1[1] - e0[1];
   out.x = e0[0] + dx * u;
-  out.north = e0[1] + dn * u;
-  out.floor = e0[2] + (e1[2] - e0[2]) * u;
-  out.dirX = dx;
-  out.dirNorth = dn;
+  out.n = e0[1] + dn * u;
+  out.f = e0[2] + (e1[2] - e0[2]) * u;
+  out.dx = dx;
+  out.dn = dn;
 }
 
 // Transform slot indices per NPC
@@ -157,6 +158,44 @@ const SLOT_ARM_L = 3;
 const SLOT_ARM_R = 4;
 const SLOT_ACCORDION = 5;
 const SLOT_HEAD = 6;
+
+const HAT_PIECES = {
+  sombrero: [
+    [brimGeo, goldMat, 0, 0.34, 0, 1.05, 1, 1.05],
+    [torsoGeo, coatMat, 0, 0.46, 0, 0.85, 0.42, 0.85],
+  ],
+  crown: [[crownGeo, petalMat, 0, 0.35, 0, 1, 1, 1, null, PI / 2]],
+  tophat: [
+    [brimGeo, pantsMat, 0, 0.34, 0, 0.65, 1, 0.65],
+    [torsoGeo, pantsMat, 0, 0.52, 0, 0.72, 0.65, 0.72],
+    [torsoGeo, goldMat, 0, 0.4, 0, 0.75, 0.12, 0.75],
+  ],
+  cap: [
+    [torsoGeo, coatMat, 0, 0.36, 0, 0.82, 0.25, 0.82],
+    [boxGeo, goldMat, 0, 0.32, -0.18, 0.26, 0.04, 0.18],
+  ],
+  fedora: [
+    [brimGeo, coatMat, 0, 0.34, 0, 0.74, 1, 0.74],
+    [torsoGeo, coatMat, 0, 0.44, 0, 0.72, 0.35, 0.72],
+  ],
+};
+
+const ARM_R_PROPS = {
+  lantern: [boxGeo, lanternGlow, 0.04, -0.66, -0.06, 0.16, 0.24, 0.16],
+  marigold: [headGeo, petalMat, 0.03, -0.56, -0.1, 0.14, 0.14, 0.14],
+  coffee: [torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32],
+  briefcase: [boxGeo, woodMat, 0.06, -0.64, 0, 0.1, 0.28, 0.38],
+  clipboard: [boxGeo, paperMat, 0.04, -0.52, -0.1, 0.22, 0.28, 0.03],
+};
+
+const BASE_PIECES = [
+  [SLOT_BODY, torsoGeo, coatMat, 0, 1.02, 0, 1, 1, 0.74],
+  [SLOT_BODY, boxGeo, pantsMat, 0, 0.78, 0, 0.34, 0.17, 0.24],
+  [SLOT_BODY, boxGeo, boneMat, 0, 1.32, 0, 0.09, 0.15, 0.08],
+  [SLOT_HEAD, headGeo, boneMat, 0, 0.16, 0, 0.2, 0.22, 0.16],
+  [SLOT_HEAD, headGeo, boneMat, 0, 0.03, -0.025, 0.13, 0.1, 0.12],
+  [SLOT_HEAD, headGeo, eyeMat, 0, 0.11, -0.156, 0.026, 0.032, 0.018],
+];
 
 function buildNpcDescriptors(def, getBucketIndex) {
   const pieces = [];
@@ -183,34 +222,16 @@ function buildNpcDescriptors(def, getBucketIndex) {
     pieces.push({ bucketIndex, slot, localMatrix });
   }
   // Calavera torso, waist, neck & festive skull head (head pieces pivot on SLOT_HEAD at HEAD_PIVOT_Y)
-  addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.02, 0, 1, 1, 0.74);
-  addPiece(SLOT_BODY, boxGeo, pantsMat, 0, 0.78, 0, 0.34, 0.17, 0.24);
-  addPiece(SLOT_BODY, boxGeo, boneMat, 0, 1.32, 0, 0.09, 0.15, 0.08);
-  addPiece(SLOT_HEAD, headGeo, boneMat, 0, 0.16, 0, 0.2, 0.22, 0.16);
-  addPiece(SLOT_HEAD, headGeo, boneMat, 0, 0.03, -0.025, 0.13, 0.1, 0.12);
+  for (const p of BASE_PIECES) addPiece(...p);
   for (const s of [-1, 1]) {
     addPiece(SLOT_HEAD, headGeo, eyeMat, s * 0.088, 0.17, -0.142, 0.062, 0.072, 0.032);
     addPiece(SLOT_HEAD, headGeo, goldMat, s * 0.125, 0.09, -0.126, 0.036, 0.032, 0.018);
   }
-  addPiece(SLOT_HEAD, headGeo, eyeMat, 0, 0.11, -0.156, 0.026, 0.032, 0.018);
 
   // Distinctive Coco Hat / Headpiece
   const { hat, prop } = def;
-  if (hat === 'sombrero') {
-    addPiece(SLOT_HEAD, brimGeo, goldMat, 0, 0.34, 0, 1.05, 1, 1.05);
-    addPiece(SLOT_HEAD, torsoGeo, coatMat, 0, 0.46, 0, 0.85, 0.42, 0.85);
-  } else if (hat === 'crown') {
-    addPiece(SLOT_HEAD, crownGeo, petalMat, 0, 0.35, 0, 1, 1, 1, null, PI / 2, 0, 0);
-  } else if (hat === 'tophat') {
-    addPiece(SLOT_HEAD, brimGeo, pantsMat, 0, 0.34, 0, 0.65, 1, 0.65);
-    addPiece(SLOT_HEAD, torsoGeo, pantsMat, 0, 0.52, 0, 0.72, 0.65, 0.72);
-    addPiece(SLOT_HEAD, torsoGeo, goldMat, 0, 0.4, 0, 0.75, 0.12, 0.75);
-  } else if (hat === 'cap') {
-    addPiece(SLOT_HEAD, torsoGeo, coatMat, 0, 0.36, 0, 0.82, 0.25, 0.82);
-    addPiece(SLOT_HEAD, boxGeo, goldMat, 0, 0.32, -0.18, 0.26, 0.04, 0.18);
-  } else if (hat === 'fedora') {
-    addPiece(SLOT_HEAD, brimGeo, coatMat, 0, 0.34, 0, 0.74, 1, 0.74);
-    addPiece(SLOT_HEAD, torsoGeo, coatMat, 0, 0.44, 0, 0.72, 0.35, 0.72);
+  if (HAT_PIECES[hat]) {
+    for (const p of HAT_PIECES[hat]) addPiece(SLOT_HEAD, ...p);
   }
 
   // Animated legs & arms
@@ -247,16 +268,8 @@ function buildNpcDescriptors(def, getBucketIndex) {
   } else if (prop === 'maracas') {
     addPiece(SLOT_ARM_L, headGeo, fuchsiaMat, -0.02, -0.58, -0.1, 0.09, 0.11, 0.09);
     addPiece(SLOT_ARM_R, headGeo, aquaMat, 0.02, -0.58, -0.1, 0.09, 0.11, 0.09);
-  } else if (prop === 'lantern') {
-    addPiece(SLOT_ARM_R, boxGeo, lanternGlow, 0.04, -0.66, -0.06, 0.16, 0.24, 0.16);
-  } else if (prop === 'marigold') {
-    addPiece(SLOT_ARM_R, headGeo, petalMat, 0.03, -0.56, -0.1, 0.14, 0.14, 0.14);
-  } else if (prop === 'coffee') {
-    addPiece(SLOT_ARM_R, torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32);
-  } else if (prop === 'briefcase') {
-    addPiece(SLOT_ARM_R, boxGeo, woodMat, 0.06, -0.64, 0, 0.1, 0.28, 0.38);
-  } else if (prop === 'clipboard') {
-    addPiece(SLOT_ARM_R, boxGeo, paperMat, 0.04, -0.52, -0.1, 0.22, 0.28, 0.03);
+  } else if (ARM_R_PROPS[prop]) {
+    addPiece(SLOT_ARM_R, ...ARM_R_PROPS[prop]);
   }
 
   return { pieces, hasAccordion };
@@ -273,6 +286,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     pathfinder: providedPathfinder = null,
     pathfinderOptions = DEFAULT_PATHFINDER_OPTIONS,
     planBudgetPerFrame = DEFAULT_PLAN_BUDGET_PER_FRAME,
+    planTimeBudgetMs = DEFAULT_PLAN_TIME_BUDGET_MS,
   } = options;
 
   const agents = [];
@@ -328,7 +342,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       rhythmTempo: 0,
       waveTimer: 0,
       talkTimer: 0,
-      talkYaw: 0,
+      tY: 0,
       dwellTimer: 0,
       greetTimer: 0,
       greetCooldown: 0,
@@ -345,10 +359,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       snappedPath: null,
       segPolylines: null,
       blendT: 1,
-      blendDuration: 0.3,
-      blendFromX: 0,
-      blendFromNorth: 0,
-      blendFromFloor: 0,
+      bDur: 0.3,
+      bX: 0,
+      bN: 0,
+      bF: 0,
     };
     agents.push(agent);
     if (isMusical) musicalAgents.push(agent);
@@ -407,23 +421,17 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const sparkCol = new Float32Array(sparkCount * 3);
   // aSpark: x = phaseOffset, y = angleOffset
   const sparkParams = new Float32Array(sparkCount * 2);
-  const sparkPalette = [
-    new THREE.Color('#ffd452'),
-    new THREE.Color('#ff5ae8'),
-    new THREE.Color('#45fff4'),
-    new THREE.Color('#ff9d42'),
-  ];
-  if (!orderedMusical.length) {
-    sparkPos[1] = -9999;
-  }
+  const sparkPalette = [0xffd452, 0xff5ae8, 0x45fff4, 0xff9d42].map((c) => new THREE.Color(c));
+  if (!orderedMusical.length) sparkPos[1] = -9999;
   syncSparkAnchors(orderedMusical, 0);
   for (let m = 0; m < orderedMusical.length; m++) {
     for (let k = 0; k < sparksPerMusician; k++) {
       const idx = m * sparksPerMusician + k;
-      const c = sparkPalette[idx % sparkPalette.length];
-      sparkCol[idx * 3] = c.r * 1.7;
-      sparkCol[idx * 3 + 1] = c.g * 1.7;
-      sparkCol[idx * 3 + 2] = c.b * 1.7;
+      const c = sparkPalette[idx & 3];
+      const o = idx * 3;
+      sparkCol[o] = c.r * 1.7;
+      sparkCol[o + 1] = c.g * 1.7;
+      sparkCol[o + 2] = c.b * 1.7;
       sparkParams[idx * 2] = m * 0.43 + k / sparksPerMusician;
       sparkParams[idx * 2 + 1] = k * 1.7;
     }
@@ -448,13 +456,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     opacity: 0.88,
     vertexShader: buildParticleVertexShader({
       attributes: 'attribute vec2 aSpark;',
-      body: /* glsl */ `
-        float phase = fract(uTime * 0.65 + aSpark.x);
-        float angle = phase * 10.995574287564276 + aSpark.y;
-        float rad = 0.25 + phase * 0.42;
-
-        vec3 p = position + vec3(cos(angle) * rad, 1.45 + phase * 1.35, sin(angle) * rad);
-      `,
+      body: /* glsl */ `float phase=fract(uTime*0.65+aSpark.x);float angle=phase*10.995574287564276+aSpark.y;float rad=0.25+phase*0.42;vec3 p=position+vec3(cos(angle)*rad,1.45+phase*1.35,sin(angle)*rad);`,
     }),
   });
   const musicSparks = new THREE.Points(sparkGeo, sparkMat);
@@ -474,25 +476,36 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   let pathfinder = providedPathfinder;
   const planQueue = [];
   let planQueueCursor = 0;
+  let activeSearch = null;
   const planBudget = max(1, Math.floor(planBudgetPerFrame));
+  const planTimeBudget =
+    Number.isFinite(planTimeBudgetMs) && planTimeBudgetMs > 0
+      ? planTimeBudgetMs
+      : DEFAULT_PLAN_TIME_BUDGET_MS;
 
   // Reusable scratch objects (zero per-frame heap allocations inside update)
   const projected = new THREE.Vector3();
   const tmpLocalMat = new THREE.Matrix4();
   const tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
-  const polySample = { x: 0, north: 0, floor: 0, dirX: 0, dirNorth: 0 };
+  const polySample = { x: 0, n: 0, f: 0, dx: 0, dn: 0 };
   const slotMats = Array.from({ length: SLOT_HEAD + 1 }, () => new THREE.Matrix4());
 
-  function dirClearance(x, north, floor, yaw) {
+  function dirClearance(x, north, floor, yaw, maxDist = 5) {
     const ux = -sin(yaw);
     const un = cos(yaw);
     let clear = 0;
-    for (let d = 1.5; d <= 5; d += 1.75) {
+    let prevX = x;
+    let prevNorth = north;
+    let prevFloor = floor;
+    for (let d = 1.5; d <= maxDist; d += 1.75) {
       const tx = x + ux * d;
       const tn = north + un * d;
-      const mf = moveFloor(x, north, tx, tn, floor);
+      const mf = moveFloor(prevX, prevNorth, tx, tn, prevFloor);
       if (mf === undefined || abs(mf - floor) > 1.2 || !canStand(tx, tn, mf)) break;
       clear = d;
+      prevX = tx;
+      prevNorth = tn;
+      prevFloor = mf;
     }
     return clear;
   }
@@ -512,43 +525,39 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       const rawPath = a.def.path.length > 0 ? a.def.path : [[0, 0, a.def.floor]];
-      const snapped = new Array(rawPath.length);
-      for (let w = 0; w < rawPath.length; w++) {
-        const wp = rawPath[w];
-        if (canStand(wp[0], wp[1], wp[2])) {
-          snapped[w] = [wp[0], wp[1], wp[2]];
-        } else {
-          const offset = findStandableOffset(wp[0], wp[1], wp[2]);
-          snapped[w] = offset ? [offset.x, offset.north, offset.floor] : [wp[0], wp[1], wp[2]];
-        }
-      }
+      const snapped = rawPath.map((wp) => {
+        const [x, n, f] = wp;
+        if (canStand(x, n, f)) return [x, n, f];
+        const o = findStandableOffset(x, n, f);
+        return o ? [o.x, o.north, o.floor] : [x, n, f];
+      });
       a.snappedPath = snapped;
 
       const raw0 = rawPath[0];
       const sp0 = snapped[0];
       if (
-        (!a.isMoving || (a.seg === 0 && a.segT === 0)) &&
+        (!a.isMoving || !(a.seg || a.segT)) &&
         a.x === raw0[0] &&
         a.north === raw0[1] &&
         a.floor === raw0[2] &&
         (sp0[0] !== a.x || sp0[1] !== a.north || sp0[2] !== a.floor)
       ) {
-        a.x = sp0[0];
-        a.north = sp0[1];
-        a.floor = sp0[2];
+        [a.x, a.north, a.floor] = sp0;
         if (!a.isMoving && a.isMusical) stationaryMusicalDirty = true;
       }
       if (!a.isMoving) {
         const { x, north, floor } = a;
         const spotYaw = findNearestSpotYaw(x, north, floor);
         let bestYaw = spotYaw ?? 0;
-        if (spotYaw === null || dirClearance(x, north, floor, spotYaw) < 1.5) {
+        if (spotYaw === null || dirClearance(x, north, floor, spotYaw, 1.5) < 1.5) {
           let bestScore = -Infinity;
           for (let k = 0; k < 16; k++) {
             const yaw = (k * PI) / 8;
+            const bonus = spotYaw !== null ? cos(shortestAngleDiff(yaw, spotYaw)) * 0.5 : 0;
+            if (5 + bonus <= bestScore) continue;
             const clr = dirClearance(x, north, floor, yaw);
             if (clr < 1.5) continue;
-            const score = clr + (spotYaw !== null ? cos(shortestAngleDiff(yaw, spotYaw)) * 0.5 : 0);
+            const score = clr + bonus;
             if (score > bestScore) {
               bestScore = score;
               bestYaw = yaw;
@@ -563,11 +572,13 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       a.segPolylines = new Array(snapped.length).fill(null);
 
       // Prioritize each moving agent's active segment first, then queue remaining segments.
+      // For 2-waypoint back-and-forth NPCs, defer segment 1 until segment 0 resolves so it can
+      // reuse the verified reversed polyline without running a duplicate A* search.
       const activeSeg = a.seg % snapped.length;
-      planQueue.push({ agent: a, seg: activeSeg });
-      for (let s = 0; s < snapped.length; s++) {
-        if (s !== activeSeg) {
-          deferredSegments.push({ agent: a, seg: s });
+      planQueue.push([a, activeSeg]);
+      if (snapped.length > 2) {
+        for (let s = 0; s < snapped.length; s++) {
+          if (s !== activeSeg) deferredSegments.push([a, s]);
         }
       }
     }
@@ -577,62 +588,107 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     }
   }
 
+  function toPolyline(p0, p1, found) {
+    return buildPolyline(
+      found?.length ? [p0, ...found.map((pt) => [pt.x, pt.north, pt.floor])] : [p0, p1],
+    );
+  }
+
+  function reverseVerifiedPolyline(poly) {
+    const src = poly.points;
+    const len = src.length;
+    const rev = [src[len - 1]];
+    for (let k = 1; k < len; k++) {
+      const prev = rev[k - 1];
+      const target = src[len - 1 - k];
+      const nextFloor = moveFloor(prev[0], prev[1], target[0], target[1], prev[2]);
+      if (nextFloor === undefined || abs(nextFloor - target[2]) > FLOOR_MATCH_TOLERANCE) {
+        return null;
+      }
+      rev.push(k === len - 1 ? target : [target[0], target[1], nextFloor]);
+    }
+    return buildPolyline(rev);
+  }
+
+  function applyPoly(a, seg, poly) {
+    a.segPolylines[seg] = poly;
+    if (a.seg % a.snappedPath.length !== seg) return;
+    samplePolyline(poly, a.segT, polySample);
+    const dist = hypot(polySample.x - a.x, polySample.n - a.north);
+    if (dist > BLEND_THRESHOLD || abs(polySample.f - a.floor) > BLEND_THRESHOLD) {
+      a.bX = a.x;
+      a.bN = a.north;
+      a.bF = a.floor;
+      a.blendT = 0;
+      a.bDur = clamp(dist / max(0.5, a.def.speed), MIN_BLEND_DURATION, MAX_BLEND_DURATION);
+    }
+  }
+
+  function finalizeSeg(a, seg, poly) {
+    applyPoly(a, seg, poly);
+    if (a.snappedPath.length === 2) {
+      const other = 1 - seg;
+      if (a.segPolylines[other] === null) {
+        const rev = reverseVerifiedPolyline(poly);
+        if (rev) applyPoly(a, other, rev);
+        else planQueue.push([a, other]);
+      }
+    }
+  }
+
   function processPlanQueue() {
+    const deadline = performance.now() + planTimeBudget;
     let blockedPlanned = 0;
-    while (planQueueCursor < planQueue.length && blockedPlanned < planBudget) {
-      const task = planQueue[planQueueCursor];
-      planQueueCursor += 1;
-      const { agent: a, seg } = task;
+    let didWork = false;
+
+    if (activeSearch !== null) {
+      didWork = true;
+      const res = activeSearch[4].step(deadline);
+      if (!res.done) return;
+      const [a, seg, p0, p1] = activeSearch;
+      activeSearch = null;
+      blockedPlanned += 1;
+      finalizeSeg(a, seg, toPolyline(p0, p1, res.path));
+    }
+
+    while (
+      planQueueCursor < planQueue.length &&
+      blockedPlanned < planBudget &&
+      (!didWork || performance.now() < deadline)
+    ) {
+      const [a, seg] = planQueue[planQueueCursor++];
+      if (a.segPolylines[seg] !== null) continue;
+      didWork = true;
+
       const snapped = a.snappedPath;
       const p0 = snapped[seg];
       const p1 = snapped[(seg + 1) % snapped.length];
       const directFloor = moveFloor(p0[0], p0[1], p1[0], p1[1], p0[2]);
-      let poly;
-
       if (directFloor !== undefined && abs(directFloor - p1[2]) <= FLOOR_MATCH_TOLERANCE) {
-        poly = buildPolyline([p0, p1]);
+        finalizeSeg(a, seg, buildPolyline([p0, p1]));
+        continue;
+      }
+
+      const startPt = { x: p0[0], north: p0[1], floor: p0[2] };
+      const goalPt = { x: p1[0], north: p1[1], floor: p1[2] };
+      const opts = { skipDirectCheck: true };
+      let found;
+      if (typeof pathfinder.createPathSearch === 'function') {
+        const search = pathfinder.createPathSearch(startPt, goalPt, opts);
+        const res = search.step(deadline);
+        if (!res.done) {
+          activeSearch = [a, seg, p0, p1, search];
+          return;
+        }
+        found = res.path;
       } else {
-        blockedPlanned += 1;
-        const found = pathfinder.findPath(
-          { x: p0[0], north: p0[1], floor: p0[2] },
-          { x: p1[0], north: p1[1], floor: p1[2] },
-        );
-        if (found && found.length > 0) {
-          const pts = new Array(found.length + 1);
-          pts[0] = p0;
-          for (let k = 0; k < found.length; k++) {
-            const pt = found[k];
-            pts[k + 1] = [pt.x, pt.north, pt.floor];
-          }
-          poly = buildPolyline(pts);
-        } else {
-          poly = buildPolyline([p0, p1]);
-        }
+        found = pathfinder.findPath(startPt, goalPt, opts);
       }
-
-      a.segPolylines[seg] = poly;
-
-      // Smoothly blend the agent onto its newly resolved polyline if it is currently traversing this segment.
-      if (a.seg % snapped.length === seg) {
-        samplePolyline(poly, a.segT, polySample);
-        const dx = polySample.x - a.x;
-        const dn = polySample.north - a.north;
-        const df = polySample.floor - a.floor;
-        const dist = hypot(dx, dn);
-        if (dist > BLEND_THRESHOLD || abs(df) > BLEND_THRESHOLD) {
-          a.blendFromX = a.x;
-          a.blendFromNorth = a.north;
-          a.blendFromFloor = a.floor;
-          a.blendT = 0;
-          a.blendDuration = min(
-            MAX_BLEND_DURATION,
-            max(MIN_BLEND_DURATION, dist / max(0.5, a.def.speed)),
-          );
-        }
-      }
+      blockedPlanned += 1;
+      finalizeSeg(a, seg, toPolyline(p0, p1, found));
     }
 
-    if (planQueueCursor >= planQueue.length && planQueue.length > 0) {
+    if (activeSearch === null && planQueueCursor >= planQueue.length && planQueue.length > 0) {
       planQueue.length = 0;
       planQueueCursor = 0;
     }
@@ -659,8 +715,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
     if (!navInitialized && isIndexed()) {
       initNavigationPaths();
-    }
-    if (navInitialized && planQueueCursor < planQueue.length) {
+    } else if (navInitialized && (activeSearch !== null || planQueueCursor < planQueue.length)) {
       processPlanQueue();
     }
 
@@ -694,7 +749,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             let curPoly = polylines ? polylines[a.seg % segCount] : null;
             let segDist;
             if (curPoly) {
-              segDist = curPoly.totalDist;
+              segDist = curPoly.d;
             } else {
               const p0 = activePath[a.seg % segCount];
               const p1 = activePath[(a.seg + 1) % segCount];
@@ -719,11 +774,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
             if (curPoly) {
               samplePolyline(curPoly, a.segT, polySample);
-              targetX = polySample.x;
-              targetNorth = polySample.north;
-              targetFloor = polySample.floor;
-              dirX = polySample.dirX;
-              dirNorth = polySample.dirNorth;
+              ({ x: targetX, n: targetNorth, f: targetFloor, dx: dirX, dn: dirNorth } = polySample);
             } else {
               const q0 = activePath[a.seg % segCount];
               const q1 = activePath[(a.seg + 1) % segCount];
@@ -735,11 +786,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             }
 
             if (a.blendT < 1) {
-              a.blendT = min(1, a.blendT + dt / a.blendDuration);
+              a.blendT = min(1, a.blendT + dt / a.bDur);
               const s = a.blendT * a.blendT * (3 - 2 * a.blendT);
-              a.x = a.blendFromX + (targetX - a.blendFromX) * s;
-              a.north = a.blendFromNorth + (targetNorth - a.blendFromNorth) * s;
-              a.floor = a.blendFromFloor + (targetFloor - a.blendFromFloor) * s;
+              a.x = a.bX + (targetX - a.bX) * s;
+              a.north = a.bN + (targetNorth - a.bN) * s;
+              a.floor = a.bF + (targetFloor - a.bF) * s;
             } else {
               a.x = targetX;
               a.north = targetNorth;
@@ -821,10 +872,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           let targetHeadYaw = 0;
           let targetHeadPitch = 0;
           if (talkT > 0) {
-            a.yaw += shortestAngleDiff(a.talkYaw, a.yaw) * talkYawLerp;
+            a.yaw += shortestAngleDiff(a.tY, a.yaw) * talkYawLerp;
             targetHeadYaw =
-              clamp(shortestAngleDiff(a.talkYaw, a.yaw), -0.5, 0.5) +
-              cos(time * 2.1 + a.stride) * 0.07;
+              clamp(shortestAngleDiff(a.tY, a.yaw), -0.5, 0.5) + cos(time * 2.1 + a.stride) * 0.07;
             targetHeadPitch = sin(time * 5.2 + a.stride + 0.4) * 0.11 + 0.06;
           } else if (greetT > 0) {
             a.yaw += shortestAngleDiff(a.greetYaw, a.yaw) * idleYawLerp;
@@ -985,13 +1035,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       if (stationaryMusicalDirty) syncSparkAnchors(stationaryMusical, 0);
       if (uploadMoving) syncSparkAnchors(movingMusical, movingStartFloat);
       sparkPosAttr.clearUpdateRanges();
-      if (stationaryMusicalDirty && uploadMoving) {
-        sparkPosAttr.addUpdateRange(0, movingStartFloat + movingFloatCount);
-      } else if (stationaryMusicalDirty) {
-        sparkPosAttr.addUpdateRange(0, movingStartFloat);
-      } else {
-        sparkPosAttr.addUpdateRange(movingStartFloat, movingFloatCount);
-      }
+      sparkPosAttr.addUpdateRange(
+        stationaryMusicalDirty ? 0 : movingStartFloat,
+        (stationaryMusicalDirty ? movingStartFloat : 0) + (uploadMoving ? movingFloatCount : 0),
+      );
       sparkPosAttr.needsUpdate = true;
       stationaryMusicalDirty = false;
       if (uploadMoving) sparkPosUploaded = true;
@@ -1013,7 +1060,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     const targetYaw = -atan2(playerX - agent.x, playerNorth - agent.north);
     agent.waveTimer = 2.6;
     agent.talkTimer = TALK_PAUSE_DURATION;
-    agent.talkYaw = targetYaw;
+    agent.tY = targetYaw;
     agent.yaw = targetYaw;
     agent.greetTimer = 0;
     agent.dwellTimer = 0;
@@ -1022,7 +1069,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     const ctxMap = context && loc.context;
     let text;
     if (ctxMap) {
-      if (!agent.seenCtx) agent.seenCtx = new Set();
+      if (!agent._sc) agent._sc = new Set();
       const locKey = getLocale();
       const hits = {
         alebrije: context.alebrije,
@@ -1035,8 +1082,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       };
       for (const k in hits) {
         const tag = `${locKey}:${k}`;
-        if (hits[k] && ctxMap[k] && !agent.seenCtx.has(tag)) {
-          agent.seenCtx.add(tag);
+        if (hits[k] && ctxMap[k] && !agent._sc.has(tag)) {
+          agent._sc.add(tag);
           text = ctxMap[k];
           break;
         }
@@ -1078,7 +1125,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   }
 
   function isPlanningComplete() {
-    return navInitialized && planQueueCursor >= planQueue.length;
+    return navInitialized && activeSearch === null && planQueueCursor >= planQueue.length;
   }
 
   return {

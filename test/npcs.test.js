@@ -1650,3 +1650,236 @@ test('passive head tracking glances toward nearby same-floor player, respects bo
     );
   });
 });
+
+test('resumable A* yields across frames under tight planTimeBudgetMs, matches synchronous findPath, and reuses reversed polylines for 2-waypoint NPCs', () => {
+  withMockDom(({ namesContainer }) => {
+    assert.notEqual(floorAt(0, 74, 0.9), undefined);
+    assert.equal(isIndexed(), true);
+
+    const refPathfinder = createLocalPathfinder({
+      floorAt,
+      canStand,
+      moveFloor,
+      maxExpansions: 4000,
+      padding: 10,
+    });
+
+    const basePathfinder = createLocalPathfinder({
+      floorAt,
+      canStand,
+      moveFloor,
+      maxExpansions: 4000,
+      padding: 10,
+    });
+
+    let findPathCalls = 0;
+    let createPathSearchCalls = 0;
+    let skipDirectCheckCalls = 0;
+    let stepCalls = 0;
+    let yieldCount = 0;
+
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, {
+      planBudgetPerFrame: 2,
+      planTimeBudgetMs: 0.1,
+      pathfinder: {
+        findPath: (...args) => {
+          findPathCalls += 1;
+          return basePathfinder.findPath(...args);
+        },
+        createPathSearch: (start, goal, opts) => {
+          createPathSearchCalls += 1;
+          if (opts?.skipDirectCheck) skipDirectCheckCalls += 1;
+          const search = basePathfinder.createPathSearch(start, goal, opts);
+          return {
+            step: (deadlineMs) => {
+              stepCalls += 1;
+              const res = search.step(deadlineMs);
+              if (!res.done) yieldCount += 1;
+              return res;
+            },
+            cancel: () => search.cancel(),
+            isDone: () => search.isDone(),
+          };
+        },
+      },
+    });
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(-13.4, 8.2, 21.5);
+    camera.lookAt(2.5, 11.4, -56);
+    camera.updateMatrixWorld();
+
+    // Frame 1 runs initNavigationPaths() only and defers processPlanQueue() to frame 2+.
+    sys.update(1 / 60, 0, camera, 1440, 900);
+    assert.equal(sys.isPlanningComplete(), false, 'frame 1 must defer queue planning');
+    assert.equal(createPathSearchCalls, 0, 'frame 1 must not start A* searches');
+    assert.equal(stepCalls, 0, 'frame 1 must not step A* searches');
+
+    const bridgeNpc = sys.getAgents().find((a) => a.def.id === 'npc-panteon-bridge');
+    assert.ok(bridgeNpc?.snappedPath, 'frame 1 must snap NPC waypoints');
+
+    let framesToDrain = 1;
+    while (!sys.isPlanningComplete() && framesToDrain < 500) {
+      framesToDrain += 1;
+      sys.update(framesToDrain * (1 / 60), 0, camera, 1440, 900);
+    }
+
+    assert.equal(sys.isPlanningComplete(), true, 'time-sliced queue must drain cleanly');
+    assert.equal(
+      findPathCalls,
+      0,
+      'resumable pathfinder should use createPathSearch, not findPath',
+    );
+    assert.equal(
+      skipDirectCheckCalls,
+      createPathSearchCalls,
+      'every blocked search must pass skipDirectCheck: true',
+    );
+    assert.ok(
+      yieldCount > 0,
+      `expected long blocked searches to yield across frames under 0.1ms budget, got ${yieldCount} yields`,
+    );
+    assert.equal(
+      createPathSearchCalls,
+      12,
+      `expected 12 unique blocked A* searches (reusing 5 reversed 2-waypoint segments), got ${createPathSearchCalls}`,
+    );
+
+    // Resumed smoothed polyline for npc-panteon-bridge:0 must match synchronous findPath() identically.
+    const [p0, p1] = bridgeNpc.snappedPath;
+    const syncPath = refPathfinder.findPath(
+      { x: p0[0], north: p0[1], floor: p0[2] },
+      { x: p1[0], north: p1[1], floor: p1[2] },
+      { skipDirectCheck: true },
+    );
+    assert.ok(syncPath && syncPath.length > 1, 'expected multi-point sync reference path');
+    const seg0Pts = bridgeNpc.segPolylines[0].points;
+    assert.equal(seg0Pts.length, syncPath.length + 1);
+    assert.deepEqual(seg0Pts[0], p0);
+    for (let k = 0; k < syncPath.length; k++) {
+      assert.deepEqual(seg0Pts[k + 1], [syncPath[k].x, syncPath[k].north, syncPath[k].floor]);
+    }
+
+    // Segment 1 of npc-panteon-bridge must be the verified reverse of segment 0.
+    const seg1Pts = bridgeNpc.segPolylines[1].points;
+    assert.equal(seg1Pts.length, seg0Pts.length);
+    for (let k = 0; k < seg0Pts.length; k++) {
+      const fwd = seg0Pts[seg0Pts.length - 1 - k];
+      const rev = seg1Pts[k];
+      assert.equal(rev[0], fwd[0]);
+      assert.equal(rev[1], fwd[1]);
+      assert.ok(Math.abs(rev[2] - fwd[2]) <= 0.35);
+    }
+    for (let k = 0; k < seg1Pts.length - 1; k++) {
+      const e0 = seg1Pts[k];
+      const e1 = seg1Pts[k + 1];
+      assert.notEqual(
+        moveFloor(e0[0], e0[1], e1[0], e1[1], e0[2]),
+        undefined,
+        `reversed edge ${k} on npc-panteon-bridge:1 must be walkable`,
+      );
+    }
+
+    // Verify district version change mid-search resets cleanly without corrupting scratch buffers.
+    let version = 1;
+    const versionedPf = createLocalPathfinder({
+      floorAt,
+      canStand,
+      moveFloor,
+      getDistrictVersion: () => version,
+      maxExpansions: 4000,
+      padding: 10,
+    });
+    const search = versionedPf.createPathSearch(
+      { x: p0[0], north: p0[1], floor: p0[2] },
+      { x: p1[0], north: p1[1], floor: p1[2] },
+      { skipDirectCheck: true },
+    );
+    const firstSlice = search.step(performance.now());
+    assert.equal(firstSlice.done, false, 'immediate deadline must suspend long search');
+    version = 2;
+    const resumed = search.step(Infinity);
+    assert.equal(
+      resumed.done,
+      true,
+      'search must reset and complete after district version change',
+    );
+    assert.deepEqual(resumed.path, syncPath);
+  });
+});
+
+test('2-waypoint NPC queues segment 1 for A* fallback when reversed polyline edge is not walkable', () => {
+  withMockDom(({ namesContainer }) => {
+    assert.notEqual(floorAt(0, 74, 0.9), undefined);
+    assert.equal(isIndexed(), true);
+
+    const basePathfinder = createLocalPathfinder({
+      floorAt,
+      canStand,
+      moveFloor,
+      maxExpansions: 4000,
+      padding: 10,
+    });
+
+    const searchedSegments = [];
+    let blockedReverseOnce = false;
+    const scene = new THREE.Scene();
+
+    // First snap npc-customs endpoints so we can intercept its reverse verification edge.
+    const customsRaw = createNpcSystem(new THREE.Scene(), namesContainer, {
+      isIndexed: () => false,
+    })
+      .getAgents()
+      .find((a) => a.def.id === 'npc-customs');
+    const customsP1 = customsRaw.def.path[1];
+    const snappedP1 = canStand(customsP1[0], customsP1[1], customsP1[2])
+      ? customsP1
+      : (() => {
+          const off = findStandableOffset(customsP1[0], customsP1[1], customsP1[2]);
+          return off ? [off.x, off.north, off.floor] : customsP1;
+        })();
+
+    const sys = createNpcSystem(scene, namesContainer, {
+      planBudgetPerFrame: 4,
+      planTimeBudgetMs: 10,
+      moveFloor: (x0, n0, x1, n1, f0) => {
+        // Force reverse-edge verification starting at npc-customs snappedP1 to fail once.
+        if (
+          !blockedReverseOnce &&
+          Math.abs(x0 - snappedP1[0]) < 1e-4 &&
+          Math.abs(n0 - snappedP1[1]) < 1e-4
+        ) {
+          blockedReverseOnce = true;
+          return undefined;
+        }
+        return moveFloor(x0, n0, x1, n1, f0);
+      },
+      pathfinder: {
+        findPath: (start, goal, opts) => {
+          searchedSegments.push({ start, goal });
+          return basePathfinder.findPath(start, goal, opts);
+        },
+      },
+    });
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(0, 10, 0);
+    camera.lookAt(0, 0, -50);
+    camera.updateMatrixWorld();
+
+    for (let f = 1; f <= 60 && !sys.isPlanningComplete(); f++) {
+      sys.update(f * (1 / 60), 0, camera, 1440, 900);
+    }
+    assert.equal(sys.isPlanningComplete(), true);
+    assert.equal(blockedReverseOnce, true, 'expected reverse edge check to be intercepted');
+    const customsRevSearch = searchedSegments.find(
+      (s) =>
+        Math.abs(s.start.x - snappedP1[0]) < 1e-4 && Math.abs(s.start.north - snappedP1[1]) < 1e-4,
+    );
+    assert.ok(
+      customsRevSearch,
+      'expected npc-customs segment 1 to fall back to A* when reversed edge failed moveFloor',
+    );
+  });
+});
