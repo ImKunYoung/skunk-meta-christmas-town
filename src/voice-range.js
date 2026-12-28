@@ -42,7 +42,6 @@ export function computePeerVoiceRange(
       samePrivateZone: false,
       spotlightZoneId: null,
       peerSpotlightZone: null,
-      selfSpotlightZoneId: null,
       isSpotlight: false,
     };
   }
@@ -92,7 +91,6 @@ export function computePeerVoiceRange(
     samePrivateZone,
     spotlightZoneId: peerSpotlight?.id ?? null,
     peerSpotlightZone: peerSpotlight ?? null,
-    selfSpotlightZoneId: resolvedSelfSpotlight?.id ?? null,
     isSpotlight,
   };
 }

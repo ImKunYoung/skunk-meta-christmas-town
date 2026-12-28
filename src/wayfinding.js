@@ -89,9 +89,7 @@ export function computeWaypointMetrics(self, target) {
   return {
     dx,
     dn,
-    exactDistance,
     distanceMeters,
-    deltaFloor,
     elevationMeters: absDeltaFloor.toFixed(1),
     elevationKind,
   };
@@ -175,7 +173,6 @@ export function computeOffscreenIndicator(
     x,
     y,
     angleDeg,
-    inFront,
   };
 }
 
@@ -184,7 +181,7 @@ export function computeOffscreenIndicator(
  */
 export function computeFollowStep({ self, target, dt, walkSpeed, runSpeed, wasMoving = false }) {
   if (!self || !target || !Number.isFinite(dt) || dt <= 0) {
-    return { shouldMove: false, distToTarget: 0 };
+    return { shouldMove: false };
   }
 
   const dx = target.x - self.x;
@@ -195,7 +192,6 @@ export function computeFollowStep({ self, target, dt, walkSpeed, runSpeed, wasMo
   if (distToTarget <= stopThreshold) {
     return {
       shouldMove: false,
-      distToTarget,
       angle: distToTarget > 1e-4 ? Math.atan2(dx, dn) : (self.angle ?? 0),
     };
   }
@@ -226,7 +222,6 @@ export function computeFollowStep({ self, target, dt, walkSpeed, runSpeed, wasMo
   if (distToGoal <= 0.05) {
     return {
       shouldMove: false,
-      distToTarget,
       angle: Math.atan2(dx, dn),
     };
   }
@@ -242,7 +237,6 @@ export function computeFollowStep({ self, target, dt, walkSpeed, runSpeed, wasMo
     speed,
     distance,
     running,
-    distToTarget,
   };
 }
 
