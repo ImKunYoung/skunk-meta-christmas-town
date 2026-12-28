@@ -11,18 +11,49 @@ const cityGlbMetaPath = path.resolve(rootDir, 'src/city-glb-meta.js');
 const navigationNodePath = path.resolve(rootDir, 'shared/navigation.js');
 const navigationClientPath = path.resolve(rootDir, 'shared/navigation-client.js');
 
-const VIRTUAL_DISTRICT_ARRIVAL_URL_ID = 'virtual:district-arrival-url';
-const RESOLVED_VIRTUAL_DISTRICT_ARRIVAL_URL_ID = '\0virtual:district-arrival-url';
-const DEV_DISTRICT_ARRIVAL_PATH = '/assets/district-arrival.json';
-const VIRTUAL_DISTRICT_NAV_URL_ID = 'virtual:district-nav-url';
-const RESOLVED_VIRTUAL_DISTRICT_NAV_URL_ID = '\0virtual:district-nav-url';
-const DEV_DISTRICT_NAV_PATH = '/assets/district-nav.json';
-const VIRTUAL_DISTRICT_NAV_BIN_URL_ID = 'virtual:district-nav-bin-url';
-const RESOLVED_VIRTUAL_DISTRICT_NAV_BIN_URL_ID = '\0virtual:district-nav-bin-url';
-const DEV_DISTRICT_NAV_BIN_PATH = '/assets/district-nav.bin';
-const VIRTUAL_DISTRICT_KO_URL_ID = 'virtual:district-ko-url';
-const RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID = '\0virtual:district-ko-url';
-const DEV_DISTRICT_KO_PATH = '/assets/district-ko.json';
+const JSON_CONTENT_TYPE = 'application/json; charset=utf-8';
+const DISTRICT_ASSETS = [
+  {
+    key: 'arrival',
+    virtualId: 'virtual:district-arrival-url',
+    devPath: '/assets/district-arrival.json',
+    filePrefix: 'district-arrival',
+    ext: 'json',
+    contentType: JSON_CONTENT_TYPE,
+  },
+  {
+    key: 'nav',
+    virtualId: 'virtual:district-nav-url',
+    devPath: '/assets/district-nav.json',
+    filePrefix: 'district-nav',
+    ext: 'json',
+    contentType: JSON_CONTENT_TYPE,
+  },
+  {
+    key: 'navBin',
+    virtualId: 'virtual:district-nav-bin-url',
+    devPath: '/assets/district-nav.bin',
+    filePrefix: 'district-nav',
+    ext: 'bin',
+    contentType: 'application/octet-stream',
+  },
+  {
+    key: 'ko',
+    virtualId: 'virtual:district-ko-url',
+    devPath: '/assets/district-ko.json',
+    filePrefix: 'district-ko',
+    ext: 'json',
+    contentType: JSON_CONTENT_TYPE,
+  },
+].map((asset) => ({ ...asset, resolvedId: `\0${asset.virtualId}` }));
+
+const DISTRICT_ASSET_BY_KEY = new Map(DISTRICT_ASSETS.map((asset) => [asset.key, asset]));
+const DISTRICT_ASSET_BY_VIRTUAL_ID = new Map(
+  DISTRICT_ASSETS.map((asset) => [asset.virtualId, asset]),
+);
+const DISTRICT_ASSET_BY_RESOLVED_ID = new Map(
+  DISTRICT_ASSETS.map((asset) => [asset.resolvedId, asset]),
+);
 const VIRTUAL_CITY_GLB_META_ID = 'virtual:city-glb-meta';
 const RESOLVED_VIRTUAL_CITY_GLB_META_ID = '\0virtual:city-glb-meta';
 const NPC_PROP_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'coffee']);
@@ -166,6 +197,32 @@ const BOX_SCALES = [100, 100, 100, 100, 100, 100];
 const OBB_SCALES = [100, 100, 100, 100, 10_000, 10_000, 100, 100];
 const CIRCLE_SCALES = [100, 100, 100, 100, 100];
 
+function createStringInterner() {
+  const table = [];
+  const index = new Map();
+  const intern = (value) => {
+    if (typeof value !== 'string') return value;
+    let idx = index.get(value);
+    if (idx === undefined) {
+      idx = table.length;
+      table.push(value);
+      index.set(value, idx);
+    }
+    return idx;
+  };
+  return { table, intern };
+}
+
+function createDistrictAsset(key, source) {
+  const { filePrefix, ext } = DISTRICT_ASSET_BY_KEY.get(key);
+  const hash = createHash('sha256').update(source).digest('hex').slice(0, 8);
+  return {
+    source,
+    hash,
+    fileName: `assets/${filePrefix}-${hash}.${ext}`,
+  };
+}
+
 function buildPrunedDistrictAsset() {
   const data = JSON.parse(readFileSync(districtJsonPath, 'utf8'));
   const doorwayCount = Array.isArray(data.entrances) ? data.entrances.length : 0;
@@ -174,18 +231,7 @@ function buildPrunedDistrictAsset() {
   delete data.spawns;
   data.doorwayCount = doorwayCount;
 
-  const regions = [];
-  const regionIndex = new Map();
-  const internRegion = (name) => {
-    if (typeof name !== 'string') return name;
-    let idx = regionIndex.get(name);
-    if (idx === undefined) {
-      idx = regions.length;
-      regions.push(name);
-      regionIndex.set(name, idx);
-    }
-    return idx;
-  };
+  const { table: regions, intern: internRegion } = createStringInterner();
 
   if (Array.isArray(data.walks)) {
     data.walks = data.walks.map((w) => [
@@ -278,18 +324,7 @@ function buildPrunedDistrictAsset() {
     data.transit = roundNumbersDeep(data.transit, 2);
   }
 
-  const benchLabels = [];
-  const benchLabelIndex = new Map();
-  const internBenchLabel = (label) => {
-    if (typeof label !== 'string') return label;
-    let idx = benchLabelIndex.get(label);
-    if (idx === undefined) {
-      idx = benchLabels.length;
-      benchLabels.push(label);
-      benchLabelIndex.set(label, idx);
-    }
-    return idx;
-  };
+  const { table: benchLabels, intern: internBenchLabel } = createStringInterner();
   const compactBenches = Array.isArray(data.benches)
     ? data.benches.map((b) => {
         const tuple = [b.id, b.name, b.x, b.north, b.floor, b.yaw, internBenchLabel(b.label)];
@@ -298,18 +333,7 @@ function buildPrunedDistrictAsset() {
       })
     : [];
 
-  const arrivalStrings = [];
-  const arrivalStringIndex = new Map();
-  const internArrivalString = (value) => {
-    if (typeof value !== 'string') return value;
-    let idx = arrivalStringIndex.get(value);
-    if (idx === undefined) {
-      idx = arrivalStrings.length;
-      arrivalStrings.push(value);
-      arrivalStringIndex.set(value, idx);
-    }
-    return idx;
-  };
+  const { table: arrivalStrings, intern: internArrivalString } = createStringInterner();
 
   const compactSpots = Array.isArray(data.spots)
     ? data.spots.map((spot) => {
@@ -355,10 +379,6 @@ function buildPrunedDistrictAsset() {
     benchCount: Array.isArray(data.benches) ? data.benches.length : 0,
     eventCount: Array.isArray(data.events) ? data.events.length : 0,
   };
-  const arrivalSource = JSON.stringify(arrivalData);
-  const arrivalHash = createHash('sha256').update(arrivalSource).digest('hex').slice(0, 8);
-  const arrivalFileName = `assets/district-arrival-${arrivalHash}.json`;
-
   const navBinSource = packNavBinaryTables({
     walks: data.walks ?? [],
     quads: data.quads ?? [],
@@ -366,8 +386,6 @@ function buildPrunedDistrictAsset() {
     obbs: data.obbs ?? [],
     circles: data.circles ?? [],
   });
-  const navBinHash = createHash('sha256').update(navBinSource).digest('hex').slice(0, 8);
-  const navBinFileName = `assets/district-nav-${navBinHash}.bin`;
 
   const navData = {
     benches: compactBenches,
@@ -378,19 +396,15 @@ function buildPrunedDistrictAsset() {
     alebrijes: data.alebrijes ?? [],
     overlays: data.overlays ?? [],
   };
-  const navSource = JSON.stringify(navData);
-  const navHash = createHash('sha256').update(navSource).digest('hex').slice(0, 8);
-  const navFileName = `assets/district-nav-${navHash}.json`;
-
-  const koSource = JSON.stringify({ npcs: koNpcs, events: koEvents, alebrijes: koAlebrijes });
-  const koHash = createHash('sha256').update(koSource).digest('hex').slice(0, 8);
-  const koFileName = `assets/district-ko-${koHash}.json`;
 
   return {
-    arrival: { source: arrivalSource, hash: arrivalHash, fileName: arrivalFileName },
-    nav: { source: navSource, hash: navHash, fileName: navFileName },
-    navBin: { source: navBinSource, hash: navBinHash, fileName: navBinFileName },
-    ko: { source: koSource, hash: koHash, fileName: koFileName },
+    arrival: createDistrictAsset('arrival', JSON.stringify(arrivalData)),
+    nav: createDistrictAsset('nav', JSON.stringify(navData)),
+    navBin: createDistrictAsset('navBin', navBinSource),
+    ko: createDistrictAsset(
+      'ko',
+      JSON.stringify({ npcs: koNpcs, events: koEvents, alebrijes: koAlebrijes }),
+    ),
   };
 }
 
@@ -458,40 +472,19 @@ function districtClientPlugin() {
       glbMeta = readCityGlbMetadata(base);
       if (command === 'build') {
         emittedAsset = buildPrunedDistrictAsset();
-        this.emitFile({
-          type: 'asset',
-          fileName: emittedAsset.arrival.fileName,
-          source: emittedAsset.arrival.source,
-        });
-        this.emitFile({
-          type: 'asset',
-          fileName: emittedAsset.nav.fileName,
-          source: emittedAsset.nav.source,
-        });
-        this.emitFile({
-          type: 'asset',
-          fileName: emittedAsset.navBin.fileName,
-          source: emittedAsset.navBin.source,
-        });
-        this.emitFile({
-          type: 'asset',
-          fileName: emittedAsset.ko.fileName,
-          source: emittedAsset.ko.source,
-        });
+        for (const { key } of DISTRICT_ASSETS) {
+          this.emitFile({
+            type: 'asset',
+            fileName: emittedAsset[key].fileName,
+            source: emittedAsset[key].source,
+          });
+        }
       }
     },
     resolveId(source, importer) {
-      if (source === VIRTUAL_DISTRICT_ARRIVAL_URL_ID) {
-        return RESOLVED_VIRTUAL_DISTRICT_ARRIVAL_URL_ID;
-      }
-      if (source === VIRTUAL_DISTRICT_NAV_URL_ID) {
-        return RESOLVED_VIRTUAL_DISTRICT_NAV_URL_ID;
-      }
-      if (source === VIRTUAL_DISTRICT_NAV_BIN_URL_ID) {
-        return RESOLVED_VIRTUAL_DISTRICT_NAV_BIN_URL_ID;
-      }
-      if (source === VIRTUAL_DISTRICT_KO_URL_ID) {
-        return RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID;
+      const districtAsset = DISTRICT_ASSET_BY_VIRTUAL_ID.get(source);
+      if (districtAsset) {
+        return districtAsset.resolvedId;
       }
       if (source === VIRTUAL_CITY_GLB_META_ID) {
         return RESOLVED_VIRTUAL_CITY_GLB_META_ID;
@@ -522,65 +515,26 @@ function districtClientPlugin() {
           `export default ${JSON.stringify(meta)};`,
         ].join('\n');
       }
-      if (id === RESOLVED_VIRTUAL_DISTRICT_ARRIVAL_URL_ID) {
+      const districtAsset = DISTRICT_ASSET_BY_RESOLVED_ID.get(id);
+      if (districtAsset) {
         const url =
           command === 'build' && emittedAsset
-            ? `${base}${emittedAsset.arrival.fileName}`
-            : DEV_DISTRICT_ARRIVAL_PATH;
-        return `export default ${JSON.stringify(url)};`;
-      }
-      if (id === RESOLVED_VIRTUAL_DISTRICT_NAV_URL_ID) {
-        const url =
-          command === 'build' && emittedAsset
-            ? `${base}${emittedAsset.nav.fileName}`
-            : DEV_DISTRICT_NAV_PATH;
-        return `export default ${JSON.stringify(url)};`;
-      }
-      if (id === RESOLVED_VIRTUAL_DISTRICT_NAV_BIN_URL_ID) {
-        const url =
-          command === 'build' && emittedAsset
-            ? `${base}${emittedAsset.navBin.fileName}`
-            : DEV_DISTRICT_NAV_BIN_PATH;
-        return `export default ${JSON.stringify(url)};`;
-      }
-      if (id === RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID) {
-        const url =
-          command === 'build' && emittedAsset
-            ? `${base}${emittedAsset.ko.fileName}`
-            : DEV_DISTRICT_KO_PATH;
+            ? `${base}${emittedAsset[districtAsset.key].fileName}`
+            : districtAsset.devPath;
         return `export default ${JSON.stringify(url)};`;
       }
       return null;
     },
     configureServer(server) {
-      server.middlewares.use(DEV_DISTRICT_ARRIVAL_PATH, (_req, res) => {
-        const { arrival } = buildPrunedDistrictAsset();
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-store');
-        res.end(arrival.source);
-      });
-      server.middlewares.use(DEV_DISTRICT_NAV_PATH, (_req, res) => {
-        const { nav } = buildPrunedDistrictAsset();
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-store');
-        res.end(nav.source);
-      });
-      server.middlewares.use(DEV_DISTRICT_NAV_BIN_PATH, (_req, res) => {
-        const { navBin } = buildPrunedDistrictAsset();
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/octet-stream');
-        res.setHeader('Cache-Control', 'no-store');
-        res.end(navBin.source);
-      });
-      server.middlewares.use(DEV_DISTRICT_KO_PATH, (_req, res) => {
-        const { ko } = buildPrunedDistrictAsset();
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-store');
-        res.end(ko.source);
-      });
+      for (const { key, devPath, contentType } of DISTRICT_ASSETS) {
+        server.middlewares.use(devPath, (_req, res) => {
+          const asset = buildPrunedDistrictAsset()[key];
+          res.statusCode = 200;
+          res.setHeader('Content-Type', contentType);
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(asset.source);
+        });
+      }
     },
     transformIndexHtml: {
       order: 'post',
