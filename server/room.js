@@ -1208,6 +1208,75 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return true;
     }
 
+    function resolveModerationTarget(peer, message, { allowSelf = false } = {}) {
+      if (!isRoomHost(peer)) return null;
+      const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+      if (!isValidPeerId(targetId) || (!allowSelf && targetId === peer.player.id)) return null;
+      const target = findPeerById(targetId);
+      if (!target) return null;
+      if (!consumeToken(peer.rateLimits.hostModeration)) return null;
+      return target;
+    }
+
+    function applyHostMute(targetSocket, targetPeer, byName, { all = false } = {}) {
+      targetPeer.player.mic = false;
+      targetPeer.player.speaking = false;
+      broadcast({
+        type: 'voice',
+        id: targetPeer.player.id,
+        mic: false,
+        speaking: false,
+      });
+      send(
+        targetSocket,
+        JSON.stringify({
+          type: 'host_moderation',
+          action: 'muted',
+          ...(all ? { all: true } : null),
+          byName,
+        }),
+      );
+    }
+
+    function applyHostLowerHand(
+      hostSocket,
+      targetSocket,
+      targetPeer,
+      byName,
+      { all = false } = {},
+    ) {
+      targetPeer.player.handRaised = false;
+      targetPeer.player.handRaisedAt = null;
+      broadcast({
+        type: 'raise_hand',
+        id: targetPeer.player.id,
+        raised: false,
+        handRaisedAt: null,
+      });
+      if (targetSocket !== hostSocket) {
+        send(
+          targetSocket,
+          JSON.stringify({
+            type: 'host_moderation',
+            action: 'hand_lowered',
+            ...(all ? { all: true } : null),
+            byName,
+          }),
+        );
+      }
+    }
+
+    function sendModerationResult(socket, action, details) {
+      send(
+        socket,
+        JSON.stringify({
+          type: 'host_moderation_result',
+          action,
+          ...details,
+        }),
+      );
+    }
+
     function getRoomSettingsFor(playerId) {
       return {
         unlisted,
@@ -3054,37 +3123,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'mute_peer') {
-        if (!isRoomHost(peer)) return;
-        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
-        if (!isValidPeerId(targetId) || targetId === peer.player.id) return;
-        const target = findPeerById(targetId);
+        const target = resolveModerationTarget(peer, message);
         if (!target) return;
-        if (!consumeToken(peer.rateLimits.hostModeration)) return;
-        target.peer.player.mic = false;
-        target.peer.player.speaking = false;
-        broadcast({
-          type: 'voice',
-          id: target.peer.player.id,
-          mic: false,
-          speaking: false,
+        applyHostMute(target.socket, target.peer, peer.player.name);
+        sendModerationResult(socket, 'mute_peer', {
+          targetId: target.peer.player.id,
+          targetName: target.peer.player.name,
         });
-        send(
-          target.socket,
-          JSON.stringify({
-            type: 'host_moderation',
-            action: 'muted',
-            byName: peer.player.name,
-          }),
-        );
-        send(
-          socket,
-          JSON.stringify({
-            type: 'host_moderation_result',
-            action: 'mute_peer',
-            targetId: target.peer.player.id,
-            targetName: target.peer.player.name,
-          }),
-        );
       }
       if (message.type === 'mute_all') {
         if (!isRoomHost(peer)) return;
@@ -3093,33 +3138,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         for (const [targetSocket, targetPeer] of players) {
           if (targetSocket === socket || targetPeer.player.id === peer.player.id) continue;
           if (!targetPeer.player.mic && !targetPeer.player.speaking) continue;
-          targetPeer.player.mic = false;
-          targetPeer.player.speaking = false;
           mutedCount += 1;
-          broadcast({
-            type: 'voice',
-            id: targetPeer.player.id,
-            mic: false,
-            speaking: false,
-          });
-          send(
-            targetSocket,
-            JSON.stringify({
-              type: 'host_moderation',
-              action: 'muted',
-              all: true,
-              byName: peer.player.name,
-            }),
-          );
+          applyHostMute(targetSocket, targetPeer, peer.player.name, { all: true });
         }
-        send(
-          socket,
-          JSON.stringify({
-            type: 'host_moderation_result',
-            action: 'mute_all',
-            count: mutedCount,
-          }),
-        );
+        sendModerationResult(socket, 'mute_all', { count: mutedCount });
       }
       if (message.type === 'lower_hand') {
         if (!isRoomHost(peer)) return;
@@ -3128,78 +3150,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
           let loweredCount = 0;
           for (const [targetSocket, targetPeer] of players) {
             if (!targetPeer.player.handRaised) continue;
-            targetPeer.player.handRaised = false;
-            targetPeer.player.handRaisedAt = null;
             loweredCount += 1;
-            broadcast({
-              type: 'raise_hand',
-              id: targetPeer.player.id,
-              raised: false,
-              handRaisedAt: null,
-            });
-            if (targetSocket !== socket) {
-              send(
-                targetSocket,
-                JSON.stringify({
-                  type: 'host_moderation',
-                  action: 'hand_lowered',
-                  all: true,
-                  byName: peer.player.name,
-                }),
-              );
-            }
+            applyHostLowerHand(socket, targetSocket, targetPeer, peer.player.name, { all: true });
           }
-          send(
-            socket,
-            JSON.stringify({
-              type: 'host_moderation_result',
-              action: 'lower_all_hands',
-              count: loweredCount,
-            }),
-          );
+          sendModerationResult(socket, 'lower_all_hands', { count: loweredCount });
           return;
         }
-        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
-        if (!isValidPeerId(targetId)) return;
-        const target = findPeerById(targetId);
+        const target = resolveModerationTarget(peer, message, { allowSelf: true });
         if (!target) return;
-        if (!consumeToken(peer.rateLimits.hostModeration)) return;
         if (!target.peer.player.handRaised) return;
-        target.peer.player.handRaised = false;
-        target.peer.player.handRaisedAt = null;
-        broadcast({
-          type: 'raise_hand',
-          id: target.peer.player.id,
-          raised: false,
-          handRaisedAt: null,
+        applyHostLowerHand(socket, target.socket, target.peer, peer.player.name);
+        sendModerationResult(socket, 'lower_hand', {
+          targetId: target.peer.player.id,
+          targetName: target.peer.player.name,
         });
-        if (target.socket !== socket) {
-          send(
-            target.socket,
-            JSON.stringify({
-              type: 'host_moderation',
-              action: 'hand_lowered',
-              byName: peer.player.name,
-            }),
-          );
-        }
-        send(
-          socket,
-          JSON.stringify({
-            type: 'host_moderation_result',
-            action: 'lower_hand',
-            targetId: target.peer.player.id,
-            targetName: target.peer.player.name,
-          }),
-        );
       }
       if (message.type === 'kick') {
-        if (!isRoomHost(peer)) return;
-        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
-        if (!isValidPeerId(targetId) || targetId === peer.player.id) return;
-        const target = findPeerById(targetId);
+        const target = resolveModerationTarget(peer, message);
         if (!target) return;
-        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        const targetId = target.peer.player.id;
         const targetName = target.peer.player.name;
         recordKickCooldown(target.peer.ip);
         remove(target.socket, { explicitLeave: true });
@@ -3214,15 +3183,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (target.socket.readyState === WebSocket.OPEN) {
           target.socket.close(1008, 'Removed by host');
         }
-        send(
-          socket,
-          JSON.stringify({
-            type: 'host_moderation_result',
-            action: 'kick',
-            targetId,
-            targetName,
-          }),
-        );
+        sendModerationResult(socket, 'kick', { targetId, targetName });
       }
       if (message.type === 'ping') {
         if (typeof message.ts !== 'number' || !Number.isFinite(message.ts)) return;
