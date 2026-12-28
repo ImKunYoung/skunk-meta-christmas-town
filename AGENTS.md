@@ -50,6 +50,7 @@ In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `
 - `test/helpers/browser.js` launches Chrome locally (`channel: 'chrome'`) and Playwright's bundled Chromium in CI. Override with `BROWSER_CHANNEL=msedge` (Edge) or `BROWSER_CHANNEL=` (bundled Chromium, installed via `npx playwright-core install --with-deps chromium`).
 - By default, `test/browser/browser.js` writes screenshots to a temporary directory and cleans it up on exit so tracked `evidence/*.jpg` files stay untouched.
 - To intentionally regenerate tracked screenshots under `evidence/`, pass `--save-evidence` (`node test/browser/browser.js --save-evidence`), or set `EVIDENCE_DIR=/path/to/dir` to save screenshots to a custom directory. Do not commit unintentional modifications to `evidence/*.jpg`.
+- `npm run test:reconnect` writes PNG failure screenshots to `EVIDENCE_DIR` when that environment variable is set (and writes no files when unset).
 
 ## Additional Local Checks
 

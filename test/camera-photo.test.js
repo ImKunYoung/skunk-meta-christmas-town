@@ -890,6 +890,11 @@ test('photo mode hides non-essential .hud-stack children while preserving #event
     /function\s+returnToLanding\([\s\S]*?overlayManager\.close\('photo-tools'/,
     'returnToLanding must close photo-tools via overlayManager',
   );
+  assert.match(
+    hudSrc,
+    /if\s*\(\s*!photoMode\s*&&[\s\S]*?world\.alebrijes\?\.querySighting\s*===\s*'function'/,
+    'alebrije sky sighting check must be guarded with !photoMode so ambient sightings do not overwrite Photo Mode toasts',
+  );
 });
 
 test('overlayManager photo-tools lifecycle enforces Move mutual exclusion, outside-tap dismissal, and Escape focus restoration', () => {

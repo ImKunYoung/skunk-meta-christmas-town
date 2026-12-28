@@ -1,4 +1,6 @@
 import { once } from 'node:events';
+import { mkdir } from 'node:fs/promises';
+import { join as joinPath } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createCityServer } from '../../server/index.js';
 
@@ -136,5 +138,73 @@ export async function joinVisitor(
       ...(readyState ? { state: readyState } : {}),
       timeout: readyTimeout,
     });
+  }
+}
+
+function sanitizeScreenshotName(name) {
+  const sanitized = String(name || 'failure')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120)
+    .replace(/-+$/, '');
+  return sanitized || 'failure';
+}
+
+export async function captureFailureScreenshots(
+  pages,
+  { name = 'failure', evidenceDir = process.env.EVIDENCE_DIR, screenshotOptions } = {},
+) {
+  const dir = typeof evidenceDir === 'string' ? evidenceDir.trim() : '';
+  if (!dir) return [];
+  const pageList = (Array.isArray(pages) ? pages : [pages]).filter(Boolean);
+  if (pageList.length === 0) return [];
+
+  try {
+    await mkdir(dir, { recursive: true });
+  } catch {
+    return [];
+  }
+
+  const baseName = sanitizeScreenshotName(name);
+  const written = [];
+  for (let i = 0; i < pageList.length; i += 1) {
+    const page = pageList[i];
+    if (typeof page?.screenshot !== 'function') continue;
+    if (typeof page.isClosed === 'function' && page.isClosed()) continue;
+    const suffix = pageList.length > 1 ? `-${i + 1}` : '';
+    const filePath = joinPath(dir, `${baseName}${suffix}.png`);
+    try {
+      await page.screenshot({
+        path: filePath,
+        animations: 'disabled',
+        timeout: 15_000,
+        ...screenshotOptions,
+      });
+      written.push(filePath);
+    } catch {
+      // Never mask the original test failure if the page is closed or crashed.
+    }
+  }
+  return written;
+}
+
+export async function withFailureScreenshots(
+  pagesOrGetter,
+  fn,
+  { name = 'failure', evidenceDir = process.env.EVIDENCE_DIR, screenshotOptions } = {},
+) {
+  try {
+    return await fn();
+  } catch (error) {
+    let pages = [];
+    try {
+      pages = typeof pagesOrGetter === 'function' ? pagesOrGetter() : pagesOrGetter;
+    } catch {
+      pages = [];
+    }
+    await captureFailureScreenshots(pages, { name, evidenceDir, screenshotOptions });
+    throw error;
   }
 }
