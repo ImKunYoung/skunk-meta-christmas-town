@@ -4286,7 +4286,7 @@ test('arrival marks #world inert on initial load and toggles arrival background 
     hudSessionSrc,
     /arrival\.hidden = false;\s*arrivalBackgroundInert\.setActive\(true\);/,
   );
-  assert.match(controlsHelpSrc, /createBackgroundInertController\(modal/);
+  assert.match(controlsHelpSrc, /createModalDialogShell\(\{\s*modal\b/);
 });
 
 test('createPresenceAlertQueue coalesces rapid events, cancels transient join/leave pairs, enforces chime cooldown, and resets cleanly', () => {

@@ -3,7 +3,8 @@ import {
   formatDiagnosticsSnapshot,
   sanitizeDiagnosticsSnapshot,
 } from './diagnostics.js';
-import { createBackgroundInertController, createTablistController } from './focus.js';
+import { createModalDialogShell, createTablistController } from './focus.js';
+import { mountTemplateRoot } from './hud-template-mount.js';
 
 export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="help-modal" role="dialog" aria-modal="true" aria-labelledby="controls-help-title" hidden>
   <div id="controls-help-backdrop" class="help-modal-backdrop"></div>
@@ -303,13 +304,12 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
 </div>`;
 
 export function mountControlsHelpModal(container, doc = document) {
-  const existing = doc.getElementById('controls-help-modal');
-  if (existing) return existing;
-  const tpl = doc.createElement('template');
-  tpl.innerHTML = CONTROLS_HELP_MODAL_HTML;
-  const modal = tpl.content.firstElementChild;
-  container.append(modal);
-  return modal;
+  return mountTemplateRoot({
+    container,
+    existingId: 'controls-help-modal',
+    html: CONTROLS_HELP_MODAL_HTML,
+    doc,
+  });
 }
 
 const HELP_TAB_ORDER = ['keyboard', 'touch', 'diagnostics'];
@@ -484,12 +484,14 @@ export function createControlsHelpModal({
     return tablist.setActiveTab(resolved);
   }
 
-  closeBtn.addEventListener('click', (event) => {
-    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-    onClose(reason);
-  });
-  backdrop.addEventListener('click', () => {
-    onClose('pointer');
+  const shell = createModalDialogShell({
+    modal,
+    backdrop,
+    closeBtn,
+    initialFocusEl: closeBtn,
+    isOpen,
+    onClose,
+    wireFocusTrap,
   });
   copyBtn?.addEventListener('click', async () => {
     const snapshot = refreshDiagnostics();
@@ -508,9 +510,6 @@ export function createControlsHelpModal({
   reloadBtn?.addEventListener('click', () => {
     reload();
   });
-  wireFocusTrap?.(modal, { isOpen });
-  const backgroundInert = createBackgroundInertController(modal, { levels: 2 });
-
   return {
     modal,
     getActiveTab: () => tablist.getActiveTab(),
@@ -522,13 +521,10 @@ export function createControlsHelpModal({
         copyStatusEl.hidden = true;
       }
       setTab(tab);
-      modal.hidden = false;
-      backgroundInert.setActive(true);
-      closeBtn.focus({ preventScroll: true });
+      shell.open();
     },
     close() {
-      backgroundInert.setActive(false);
-      modal.hidden = true;
+      shell.close();
     },
   };
 }

@@ -342,6 +342,44 @@ export function createBackgroundInertController(
   };
 }
 
+export function createModalDialogShell({
+  modal = null,
+  backdrop = null,
+  closeBtn = null,
+  initialFocusEl = null,
+  isOpen,
+  onClose = null,
+  wireFocusTrap: registerFocusTrap = null,
+  inertLevels = 2,
+} = {}) {
+  closeBtn?.addEventListener?.('click', (event) => {
+    const reason = event?.detail > 0 ? 'pointer' : 'keyboard';
+    onClose?.(reason);
+  });
+  backdrop?.addEventListener?.('click', () => {
+    onClose?.('pointer');
+  });
+
+  registerFocusTrap?.(modal, { isOpen });
+  const backgroundInert = createBackgroundInertController(modal, { levels: inertLevels });
+
+  return {
+    open() {
+      if (modal) {
+        modal.hidden = false;
+      }
+      backgroundInert.setActive(true);
+      (initialFocusEl ?? closeBtn)?.focus?.({ preventScroll: true });
+    },
+    close() {
+      backgroundInert.setActive(false);
+      if (modal) {
+        modal.hidden = true;
+      }
+    },
+  };
+}
+
 export function resolveTablistNavigationIndex(event, currentIndex, count) {
   if (
     !event ||

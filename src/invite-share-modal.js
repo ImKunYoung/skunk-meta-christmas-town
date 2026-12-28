@@ -1,5 +1,6 @@
 import { renderQrSvg } from '../shared/qr-svg.js';
-import { createBackgroundInertController } from './focus.js';
+import { createModalDialogShell } from './focus.js';
+import { mountTemplateRoot } from './hud-template-mount.js';
 
 export const INVITE_SHARE_MODAL_HTML = `<div id="invite-share-modal" class="invite-modal" role="dialog" aria-modal="true" aria-labelledby="invite-share-title" hidden>
   <div id="invite-share-backdrop" class="invite-modal-backdrop"></div>
@@ -53,13 +54,12 @@ export const INVITE_SHARE_MODAL_HTML = `<div id="invite-share-modal" class="invi
 </div>`;
 
 export function mountInviteShareModal(container, doc = document) {
-  const existing = doc.getElementById('invite-share-modal');
-  if (existing) return existing;
-  const tpl = doc.createElement('template');
-  tpl.innerHTML = INVITE_SHARE_MODAL_HTML;
-  const modal = tpl.content.firstElementChild;
-  container.append(modal);
-  return modal;
+  return mountTemplateRoot({
+    container,
+    existingId: 'invite-share-modal',
+    html: INVITE_SHARE_MODAL_HTML,
+    doc,
+  });
 }
 
 export function createInviteShareModal({
@@ -187,12 +187,14 @@ export function createInviteShareModal({
     urlInput?.select?.();
   }
 
-  closeBtn?.addEventListener('click', (event) => {
-    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-    onClose(reason);
-  });
-  backdrop?.addEventListener('click', () => {
-    onClose('pointer');
+  const shell = createModalDialogShell({
+    modal,
+    backdrop,
+    closeBtn,
+    initialFocusEl: copyBtn ?? closeBtn,
+    isOpen,
+    onClose,
+    wireFocusTrap,
   });
   scopeSpotBtn?.addEventListener('click', () => {
     if (activeScope !== 'spot') setScope('spot');
@@ -236,9 +238,6 @@ export function createInviteShareModal({
     }
   });
 
-  wireFocusTrap?.(modal, { isOpen });
-  const backgroundInert = createBackgroundInertController(modal, { levels: 2 });
-
   return {
     modal,
     getScope: () => activeScope,
@@ -249,13 +248,10 @@ export function createInviteShareModal({
       activeScope = scope === 'room' ? 'room' : 'spot';
       setStatus(null);
       refresh();
-      modal.hidden = false;
-      backgroundInert.setActive(true);
-      (copyBtn ?? closeBtn)?.focus?.({ preventScroll: true });
+      shell.open();
     },
     close() {
-      backgroundInert.setActive(false);
-      modal.hidden = true;
+      shell.close();
     },
   };
 }

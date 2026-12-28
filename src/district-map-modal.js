@@ -1,3 +1,5 @@
+import { mountTemplateRoot } from './hud-template-mount.js';
+
 export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-modal" role="dialog" aria-modal="true" aria-labelledby="district-map-title" hidden>
   <div id="district-map-backdrop" class="map-modal-backdrop"></div>
   <div class="map-modal-shell">
@@ -265,11 +267,10 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
 </div>`;
 
 export function mountDistrictMapModal(container, doc = document) {
-  const existing = doc.getElementById('district-map-modal');
-  if (existing) return existing;
-  const tpl = doc.createElement('template');
-  tpl.innerHTML = DISTRICT_MAP_MODAL_HTML;
-  const modal = tpl.content.firstElementChild;
-  container.append(modal);
-  return modal;
+  return mountTemplateRoot({
+    container,
+    existingId: 'district-map-modal',
+    html: DISTRICT_MAP_MODAL_HTML,
+    doc,
+  });
 }
