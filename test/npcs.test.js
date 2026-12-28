@@ -379,14 +379,14 @@ test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after 
       );
       assert.equal(a1.lineCursor, 3);
 
-      // Across all 69 residents in both EN and KO: Talk 1 serves lines[0] even with context,
+      // Across all 85 residents in both EN and KO: Talk 1 serves lines[0] even with context,
       // Talk 2 serves contextual overlay if present, and subsequent turns deliver lines[1] and lines[2] without skipping
       for (const locale of ['en', 'ko']) {
         setLocale(locale);
         const cycleSys = createNpcSystem(new THREE.Scene(), namesContainer, {
           isIndexed: () => false,
         });
-        assert.equal(cycleSys.getAgents().length, 69);
+        assert.equal(cycleSys.getAgents().length, 85);
         for (const agent of cycleSys.getAgents()) {
           const loc = localizeNpc(agent.def, locale);
           assert.ok(loc.lines.length >= 2, `expected >= 2 ${locale} lines for ${agent.def.id}`);

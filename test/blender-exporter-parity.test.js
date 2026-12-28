@@ -274,18 +274,21 @@ test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matchi
   assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
 });
 
-test('art/coco_world.py registers all 8 HILLSIDE_OVERLOOK_BENCHES with runtime=True matching shared/district.json', () => {
+test('art/coco_world.py registers all 16 runtime benches (HILLSIDE_OVERLOOK_BENCHES + EXPANSION_RUNTIME_BENCHES) matching shared/district.json', () => {
   const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
   const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
+  const expansionEntries = extractAssignedLiteral(cocoWorldSrc, 'EXPANSION_RUNTIME_BENCHES');
+  const expansionBenches = expansionEntries.map(({ id, name }) => ({ id, name }));
   const districtRuntimeBenches = district.benches
     .filter((b) => b.runtime)
     .map(({ id, name }) => ({ id, name }));
 
   assert.equal(hillsideBenches.length, 8, 'expected 8 hillside overlook benches');
+  assert.equal(expansionBenches.length, 8, 'expected 8 expansion runtime benches');
   assert.deepEqual(
-    [...hillsideBenches].sort((a, b) => a.id.localeCompare(b.id)),
+    [...hillsideBenches, ...expansionBenches].sort((a, b) => a.id.localeCompare(b.id)),
     [...districtRuntimeBenches].sort((a, b) => a.id.localeCompare(b.id)),
-    'HILLSIDE_OVERLOOK_BENCHES must match all runtime=true benches in shared/district.json',
+    'HILLSIDE_OVERLOOK_BENCHES + EXPANSION_RUNTIME_BENCHES must match all runtime=true benches in shared/district.json',
   );
 
   const overlookCallMatch = cocoWorldSrc.match(
@@ -296,6 +299,15 @@ test('art/coco_world.py registers all 8 HILLSIDE_OVERLOOK_BENCHES with runtime=T
     overlookCallMatch[1],
     /runtime\s*=\s*True/,
     'hillside() must pass runtime=True when placing HILLSIDE_OVERLOOK_BENCHES',
+  );
+
+  const populateIdx = cocoWorldSrc.indexOf('def populate_npcs_and_path_events(');
+  assert.ok(populateIdx >= 0, 'expected populate_npcs_and_path_events in art/coco_world.py');
+  const populateBody = cocoWorldSrc.slice(populateIdx);
+  assert.match(
+    populateBody,
+    /for\s+\w+\s+in\s+EXPANSION_RUNTIME_BENCHES:[\s\S]*?layout\.add_bench\([\s\S]*?runtime\s*=\s*True/,
+    'populate_npcs_and_path_events() must register EXPANSION_RUNTIME_BENCHES with runtime=True',
   );
 });
 
