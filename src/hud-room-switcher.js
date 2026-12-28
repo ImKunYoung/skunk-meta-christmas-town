@@ -72,6 +72,8 @@ export function createHudRoomSwitcherController({
   const gatherStatusEl = byIdEl('hud-room-gather-status');
   const muteAllEl = byIdEl('hud-room-mute-all');
   const lowerAllHandsEl = byIdEl('hud-room-lower-all-hands');
+  const micsLockToggleEl = byIdEl('hud-room-mics-lock-toggle');
+  const chatPauseToggleEl = byIdEl('hud-room-chat-pause-toggle');
   if (
     hostControlsEl &&
     !byIdEl('hud-room-host-topic-form') &&
@@ -477,6 +479,8 @@ export function createHudRoomSwitcherController({
     }
     const isUnlisted = Boolean(roomSettings?.unlisted);
     const isLocked = Boolean(roomSettings?.locked);
+    const isMicsLocked = Boolean(roomSettings?.micsLocked);
+    const isChatPaused = Boolean(roomSettings?.chatPaused);
     const hasPasscode = Boolean(roomSettings?.hasPasscode);
     const currentTopic = typeof roomSettings?.topic === 'string' ? roomSettings.topic : '';
     if (unlistedToggleEl) {
@@ -551,6 +555,16 @@ export function createHudRoomSwitcherController({
     }
     if (lowerAllHandsEl) {
       lowerAllHandsEl.textContent = t('room.hostLowerAllHands');
+    }
+    if (micsLockToggleEl) {
+      micsLockToggleEl.textContent = t('room.hostMicsLockToggle');
+      micsLockToggleEl.setAttribute('aria-pressed', String(isMicsLocked));
+      micsLockToggleEl.classList.toggle('is-active', isMicsLocked);
+    }
+    if (chatPauseToggleEl) {
+      chatPauseToggleEl.textContent = t('room.hostChatPauseToggle');
+      chatPauseToggleEl.setAttribute('aria-pressed', String(isChatPaused));
+      chatPauseToggleEl.classList.toggle('is-active', isChatPaused);
     }
     syncGatherCooldownUI();
   }
@@ -746,6 +760,16 @@ export function createHudRoomSwitcherController({
 
   lowerAllHandsEl?.addEventListener('click', () => {
     onLowerAllHands?.();
+  });
+
+  micsLockToggleEl?.addEventListener('click', () => {
+    const current = Boolean(getState()?.roomSettings?.micsLocked);
+    onUpdateRoomSettings?.({ micsLocked: !current });
+  });
+
+  chatPauseToggleEl?.addEventListener('click', () => {
+    const current = Boolean(getState()?.roomSettings?.chatPaused);
+    onUpdateRoomSettings?.({ chatPaused: !current });
   });
 
   hostPasscodeFormEl?.addEventListener('submit', (event) => {

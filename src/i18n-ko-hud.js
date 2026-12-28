@@ -202,6 +202,7 @@ export const MESSAGES_KO_HUD = {
   'chat.mentionSuggestionsAria': '방문자 언급 추천',
   'chat.recipientLeft': '{name}님이 도시를 떠났습니다. 광장 채팅으로 전환합니다.',
   'chat.recipientOffline': '해당 방문자는 더 이상 도시에 없습니다.',
+  'chat.pausedByHost': '호스트가 방 채팅을 일시 중지했습니다. 1:1 메시지는 계속 보낼 수 있습니다.',
   'chat.recipientUnavailable': '해당 방문자에게 지금은 귓속말을 보낼 수 없습니다.',
   'chat.recipientBlocked': '{name}님을 차단했습니다. 광장 채팅으로 전환합니다.',
   'chat.errorGeneric': '메시지를 보낼 수 없습니다. 다시 시도해 주세요.',
@@ -858,6 +859,8 @@ export const MESSAGES_KO_HUD = {
   'room.hostGatherUnavailable': '바쁨 상태나 조용한 모드를 해제해야 모두를 모을 수 있습니다',
   'room.hostMuteAll': '모두 음소거',
   'room.hostLowerAllHands': '모든 손 내리기',
+  'room.hostMicsLockToggle': '방문자 마이크 잠금',
+  'room.hostChatPauseToggle': '방 채팅 일시 중지',
   'gather.inviteTitle': '{name}님이 모두를 모으고 있습니다',
   'gather.inviteDetail': '{area}에서 모임',
   'gather.inviteDetailFallback': '호스트 위치로 이동할 수 있습니다',
@@ -891,6 +894,31 @@ export const MESSAGES_KO_HUD = {
   'moderation.mutedByHostTitle': '호스트가 마이크를 껐습니다',
   'moderation.mutedByHostDetail':
     '방 호스트가 내 마이크를 껐습니다. 원할 때 언제든 다시 켤 수 있습니다.',
+  'moderation.mutedAndLockedByHostDetail':
+    '방 호스트가 방문자 마이크를 잠갔습니다. 호스트가 잠금을 해제하면 다시 말할 수 있습니다.',
+  'moderation.micLockedTitle': '방문자 마이크가 잠겨 있습니다',
+  'moderation.micLockedDetail':
+    '방 호스트가 방문자 마이크를 잠갔습니다. 지금은 호스트만 말할 수 있습니다.',
+  'moderation.micsLockedBanner': '호스트가 방문자 마이크를 잠갔습니다',
+  'moderation.chatPausedBanner': '호스트가 방 채팅을 일시 중지했습니다 — 1:1 메시지는 가능',
+  'moderation.micsAndChatBanner': '호스트가 방문자 마이크를 잠그고 방 채팅을 일시 중지했습니다',
+  'moderation.hostMicsLockedBanner': '방문자 마이크 잠금 중 (호스트는 말할 수 있음)',
+  'moderation.hostChatPausedBanner': '방문자 방 채팅 일시 중지 중 (호스트는 공지 가능)',
+  'moderation.hostMicsAndChatBanner': '방문자 마이크 잠금 · 방 채팅 일시 중지 중 (호스트 허용)',
+  'moderation.bannerRegionAria': '방 관리 상태',
+  'moderation.micsLockedToastTitle': '방문자 마이크 잠금됨',
+  'moderation.micsLockedToastDetail': '마이크 잠금이 해제될 때까지 호스트만 말할 수 있습니다.',
+  'moderation.micsUnlockedToastTitle': '방문자 마이크 잠금 해제됨',
+  'moderation.micsUnlockedToastDetail': '방문자가 다시 마이크를 켤 수 있습니다.',
+  'moderation.chatPausedToastTitle': '방 채팅 일시 중지됨',
+  'moderation.chatPausedToastDetail':
+    '호스트가 공개 방 채팅을 일시 중지했습니다. 1:1 메시지는 계속 사용할 수 있습니다.',
+  'moderation.chatResumedToastTitle': '방 채팅 재개됨',
+  'moderation.chatResumedToastDetail': '방문자가 다시 방 채팅에 메시지를 보낼 수 있습니다.',
+  'moderation.chatPausedInline':
+    '호스트가 방 채팅을 일시 중지했습니다. 1:1 메시지는 계속 사용할 수 있습니다.',
+  'moderation.chatPausedHostInline':
+    '방문자의 방 채팅이 일시 중지되었습니다. 호스트는 계속 공지할 수 있습니다.',
   'moderation.handLoweredByHostTitle': '호스트가 손을 내렸습니다',
   'moderation.handLoweredByHostDetail': '방 호스트가 내가 든 손을 내렸습니다.',
   'moderation.hostMutedPeer': '{name}님의 마이크를 껐습니다.',

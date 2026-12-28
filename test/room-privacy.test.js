@@ -107,6 +107,8 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     isHost: false,
     hostId: null,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
 
   // Auto-overflow rooms ignore unlisted/passcode options
@@ -127,6 +129,8 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     isHost: false,
     hostId: null,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
 
   // Unlisted custom room
@@ -143,6 +147,8 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     isHost: true,
     hostId: hostWelcome.self.id,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
 
   // Invited guest joins unlisted room directly by slug
@@ -159,6 +165,8 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     isHost: false,
     hostId: hostWelcome.self.id,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
 
   const summary = await (await fetch(`${srv.origin}/api/rooms`)).json();
@@ -285,6 +293,8 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     isHost: true,
     hostId: hostWelcome.self.id,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
   assert.deepEqual(guestLocked.roomSettings, {
     unlisted: false,
@@ -293,6 +303,8 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     isHost: false,
     hostId: hostWelcome.self.id,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
 
   const lockedSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
@@ -337,6 +349,8 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     isHost: true,
     hostId: resumedWelcome.self.id,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
   const bothRestrictedSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
   const bothRestrictedClub = bothRestrictedSummary.rooms.find((r) => r.id === 'club-noche');
@@ -356,6 +370,8 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     isHost: true,
     hostId: resumedWelcome.self.id,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
   const passcodeOnlySummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
   const passcodeOnlyClub = passcodeOnlySummary.rooms.find((r) => r.id === 'club-noche');
@@ -375,6 +391,8 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     isHost: true,
     hostId: resumedWelcome.self.id,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
   const quietVisitor = connectClient(srv.wsOrigin, srv.origin, 'club-noche');
   t.after(() => quietVisitor.close(true));
@@ -446,6 +464,8 @@ test('reclaiming an empty custom room resets unlisted, locked, and passcode stat
     isHost: true,
     hostId: welcome2.self.id,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   });
 
   const summary = await (await fetch(`${srv.origin}/api/rooms`)).json();

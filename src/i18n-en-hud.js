@@ -203,6 +203,7 @@ export const MESSAGES_EN_HUD = {
   'chat.mentionSuggestionsAria': 'Mention a visitor',
   'chat.recipientLeft': '{name} left the district. Switched to Plaza chat.',
   'chat.recipientOffline': 'That visitor is no longer in the district.',
+  'chat.pausedByHost': 'Room chat is paused by the host. Direct messages are still available.',
   'chat.recipientUnavailable': 'That visitor is not available for direct messages right now.',
   'chat.recipientBlocked': '{name} was blocked. Switched to Plaza chat.',
   'chat.errorGeneric': 'Could not send your message. Try again.',
@@ -852,6 +853,8 @@ export const MESSAGES_EN_HUD = {
   'room.hostGatherUnavailable': 'Leave Busy or Quiet mode to gather everyone',
   'room.hostMuteAll': 'Mute all',
   'room.hostLowerAllHands': 'Lower all hands',
+  'room.hostMicsLockToggle': 'Lock audience mics',
+  'room.hostChatPauseToggle': 'Pause room chat',
   'gather.inviteTitle': '{name} is gathering everyone',
   'gather.inviteDetail': 'At {area}',
   'gather.inviteDetailFallback': 'Join the host in the district',
@@ -885,6 +888,31 @@ export const MESSAGES_EN_HUD = {
   'moderation.mutedByHostTitle': 'Microphone muted by host',
   'moderation.mutedByHostDetail':
     'The room host turned off your microphone. You can unmute yourself anytime.',
+  'moderation.mutedAndLockedByHostDetail':
+    'The room host locked audience microphones. You can speak again when the host unlocks them.',
+  'moderation.micLockedTitle': 'Audience microphones locked',
+  'moderation.micLockedDetail':
+    'The room host locked audience microphones. Only the host can speak right now.',
+  'moderation.micsLockedBanner': 'Audience microphones are locked by the host',
+  'moderation.chatPausedBanner': 'Room chat is paused by the host — direct messages still work',
+  'moderation.micsAndChatBanner': 'Host locked audience microphones and paused room chat',
+  'moderation.hostMicsLockedBanner': 'Audience microphones are locked (you can still speak)',
+  'moderation.hostChatPausedBanner': 'Room chat is paused for visitors (you can still post)',
+  'moderation.hostMicsAndChatBanner':
+    'Audience mics locked · Room chat paused (you can still speak and post)',
+  'moderation.bannerRegionAria': 'Room moderation status',
+  'moderation.micsLockedToastTitle': 'Audience microphones locked',
+  'moderation.micsLockedToastDetail':
+    'Only the room host can speak until microphones are unlocked.',
+  'moderation.micsUnlockedToastTitle': 'Audience microphones unlocked',
+  'moderation.micsUnlockedToastDetail': 'Visitors can unmute their microphones again.',
+  'moderation.chatPausedToastTitle': 'Room chat paused',
+  'moderation.chatPausedToastDetail':
+    'Public room chat is paused by the host. Direct messages still work.',
+  'moderation.chatResumedToastTitle': 'Room chat resumed',
+  'moderation.chatResumedToastDetail': 'Visitors can post in room chat again.',
+  'moderation.chatPausedInline': 'Room chat is paused by the host. Direct messages still work.',
+  'moderation.chatPausedHostInline': 'Room chat is paused for visitors. You can still post.',
   'moderation.handLoweredByHostTitle': 'Hand lowered by host',
   'moderation.handLoweredByHostDetail': 'The room host lowered your raised hand.',
   'moderation.hostMutedPeer': 'Muted {name}’s microphone.',

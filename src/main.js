@@ -1220,6 +1220,10 @@ function collectVoiceTriggers(trigger, triggers) {
 }
 
 function requestMicToggle({ trigger = null } = {}) {
+  if (hudSession?.isMicLocked?.()) {
+    hudSession.notifyMicLocked?.();
+    return;
+  }
   if (voice) {
     void voice.toggle();
     return;
