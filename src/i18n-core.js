@@ -106,11 +106,8 @@ function loadLocaleDataPart(part, loader) {
   });
 }
 
-export function loadLocaleData(localeOrLoader = currentLocale, loader = null) {
-  if (typeof localeOrLoader === 'function') {
-    return loadLocaleData(currentLocale, localeOrLoader);
-  }
-  const targetLocale = localeOrLoader === 'ko' ? 'ko' : 'en';
+export function loadLocaleData(locale = currentLocale, loader = null) {
+  const targetLocale = locale === 'ko' ? 'ko' : 'en';
   if (typeof loader === 'function') {
     if (loadedLocaleDataParts.has(targetLocale)) {
       return Promise.resolve(localeData);
@@ -480,33 +477,23 @@ function loadLocaleMessageScope(locale, scope, loader, { notify = true } = {}) {
   });
 }
 
-export function loadLocaleMessages(
-  locale = currentLocale,
-  scopeOrLoader = 'all',
-  maybeLoader = null,
-) {
+export function loadLocaleMessages(locale = currentLocale, scope = 'all', loader = null) {
   const targetLocale = locale === 'ko' ? 'ko' : 'en';
-  let scope = 'all';
-  let loader = maybeLoader;
-  if (typeof scopeOrLoader === 'function') {
-    loader = scopeOrLoader;
-  } else if (scopeOrLoader === 'startup' || scopeOrLoader === 'hud' || scopeOrLoader === 'all') {
-    scope = scopeOrLoader;
-  }
+  const targetScope = scope === 'startup' || scope === 'hud' || scope === 'all' ? scope : 'all';
 
-  if (targetLocale === 'en' && scope === 'startup') {
+  if (targetLocale === 'en' && targetScope === 'startup') {
     return Promise.resolve(MESSAGES.en);
   }
-  if (hasLocaleMessages(targetLocale, scope)) {
+  if (hasLocaleMessages(targetLocale, targetScope)) {
     return Promise.resolve(MESSAGES[targetLocale]);
   }
   if (typeof loader === 'function') {
-    return loadLocaleMessageScope(targetLocale, scope, loader);
+    return loadLocaleMessageScope(targetLocale, targetScope, loader);
   }
-  if (scope === 'startup' || scope === 'hud') {
-    const defaultLoader = DEFAULT_LOCALE_MESSAGE_LOADERS[targetLocale]?.[scope];
+  if (targetScope === 'startup' || targetScope === 'hud') {
+    const defaultLoader = DEFAULT_LOCALE_MESSAGE_LOADERS[targetLocale]?.[targetScope];
     if (!defaultLoader) return Promise.resolve(MESSAGES[targetLocale]);
-    return loadLocaleMessageScope(targetLocale, scope, defaultLoader);
+    return loadLocaleMessageScope(targetLocale, targetScope, defaultLoader);
   }
   if (targetLocale === 'en') {
     return loadLocaleMessageScope('en', 'hud', DEFAULT_LOCALE_MESSAGE_LOADERS.en.hud);
