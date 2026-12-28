@@ -174,85 +174,6 @@ function buildOffsets(offsets) {
   return total;
 }
 
-function countKindBuckets(
-  primBounds,
-  startPrim,
-  endPrim,
-  minCx,
-  minCn,
-  minH,
-  gridWidth,
-  levelCount,
-  cellToActive,
-  levelToBucket,
-  offsets,
-) {
-  for (let p = startPrim; p < endPrim; p++) {
-    const off = p * 6;
-    const cx0 = primBounds[off];
-    const cx1 = primBounds[off + 1];
-    if (cx0 > cx1) continue;
-    const startX = cx0 - minCx;
-    const endX = cx1 - minCx;
-    const startN = primBounds[off + 2] - minCn;
-    const endN = primBounds[off + 3] - minCn;
-    const low = primBounds[off + 4] - minH;
-    const high = primBounds[off + 5] - minH;
-    for (let cn = startN; cn <= endN; cn++) {
-      const row = cn * gridWidth;
-      for (let cx = startX; cx <= endX; cx++) {
-        const levelBase = cellToActive[row + cx] * levelCount;
-        for (let h = low; h <= high; h++) {
-          offsets[levelToBucket[levelBase + h] + 1]++;
-        }
-      }
-    }
-  }
-}
-
-function fillKindBuckets(
-  primBounds,
-  startPrim,
-  endPrim,
-  minCx,
-  minCn,
-  minH,
-  gridWidth,
-  levelCount,
-  cellToActive,
-  levelToBucket,
-  offsets,
-  items,
-  levelCursor,
-  activeBucketCount,
-) {
-  if (startPrim >= endPrim) return;
-  levelCursor.set(offsets.subarray(0, activeBucketCount));
-  for (let p = startPrim; p < endPrim; p++) {
-    const off = p * 6;
-    const cx0 = primBounds[off];
-    const cx1 = primBounds[off + 1];
-    if (cx0 > cx1) continue;
-    const id = p - startPrim;
-    const startX = cx0 - minCx;
-    const endX = cx1 - minCx;
-    const startN = primBounds[off + 2] - minCn;
-    const endN = primBounds[off + 3] - minCn;
-    const low = primBounds[off + 4] - minH;
-    const high = primBounds[off + 5] - minH;
-    for (let cn = startN; cn <= endN; cn++) {
-      const row = cn * gridWidth;
-      for (let cx = startX; cx <= endX; cx++) {
-        const levelBase = cellToActive[row + cx] * levelCount;
-        for (let h = low; h <= high; h++) {
-          const bucket = levelToBucket[levelBase + h];
-          items[levelCursor[bucket]++] = id;
-        }
-      }
-    }
-  }
-}
-
 function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
   const surfaceCount = walks.length + quads.length;
   const boxStartIdx = surfaceCount;
@@ -295,6 +216,65 @@ function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
     if (cn1 > bMaxCn) bMaxCn = cn1;
     if (low < bMinH) bMinH = low;
     if (high > bMaxH) bMaxH = high;
+  }
+
+  function countKindBuckets(startPrim, endPrim, offsets) {
+    for (let p = startPrim; p < endPrim; p++) {
+      const off = p * 6;
+      const startX = primBounds[off];
+      const endX = primBounds[off + 1];
+      if (startX > endX) continue;
+      const startN = primBounds[off + 2];
+      const endN = primBounds[off + 3];
+      const low = primBounds[off + 4];
+      const high = primBounds[off + 5];
+      for (let cn = startN; cn <= endN; cn++) {
+        const row = cn * gridWidth;
+        for (let cx = startX; cx <= endX; cx++) {
+          const levelBase = cellToActive[row + cx] * levelCount;
+          for (let h = low; h <= high; h++) {
+            offsets[levelToBucket[levelBase + h] + 1]++;
+          }
+        }
+      }
+    }
+  }
+
+  function fillKindBuckets(
+    startPrim,
+    endPrim,
+    offsets,
+    items,
+    cellItems = null,
+    cellCursor = null,
+  ) {
+    if (startPrim >= endPrim) return;
+    levelCursor.set(offsets.subarray(0, activeBucketCount));
+    for (let p = startPrim; p < endPrim; p++) {
+      const off = p * 6;
+      const startX = primBounds[off];
+      const endX = primBounds[off + 1];
+      if (startX > endX) continue;
+      const id = p - startPrim;
+      const startN = primBounds[off + 2];
+      const endN = primBounds[off + 3];
+      const low = primBounds[off + 4];
+      const high = primBounds[off + 5];
+      for (let cn = startN; cn <= endN; cn++) {
+        const row = cn * gridWidth;
+        for (let cx = startX; cx <= endX; cx++) {
+          const activeCell = cellToActive[row + cx];
+          if (cellItems !== null) {
+            cellItems[cellCursor[activeCell]++] = id;
+          }
+          const levelBase = activeCell * levelCount;
+          for (let h = low; h <= high; h++) {
+            const bucket = levelToBucket[levelBase + h];
+            items[levelCursor[bucket]++] = id;
+          }
+        }
+      }
+    }
   }
 
   // Pass 1: compute integer cell bounds and vertical level bounds across all primitives.
@@ -364,19 +344,28 @@ function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
   const maxH = bMaxH;
   const levelCount = bMaxH - bMinH + 1;
 
+  for (let p = 0; p < totalPrimitives; p++) {
+    const off = p * 6;
+    if (primBounds[off] > primBounds[off + 1]) continue;
+    primBounds[off] -= minCx;
+    primBounds[off + 1] -= minCx;
+    primBounds[off + 2] -= minCn;
+    primBounds[off + 3] -= minCn;
+    primBounds[off + 4] -= minH;
+    primBounds[off + 5] -= minH;
+  }
+
   // Pass 2a: discover populated grid cells and assign dense active cell indices.
   const cellToActive = new Int32Array(gridWidth * gridHeight);
   cellToActive.fill(-1);
   let activeCellCount = 0;
   for (let p = 0; p < totalPrimitives; p++) {
     const off = p * 6;
-    const cx0 = primBounds[off];
-    const cx1 = primBounds[off + 1];
-    if (cx0 > cx1) continue;
-    const startX = cx0 - minCx;
-    const endX = cx1 - minCx;
-    const startN = primBounds[off + 2] - minCn;
-    const endN = primBounds[off + 3] - minCn;
+    const startX = primBounds[off];
+    const endX = primBounds[off + 1];
+    if (startX > endX) continue;
+    const startN = primBounds[off + 2];
+    const endN = primBounds[off + 3];
     for (let cn = startN; cn <= endN; cn++) {
       const row = cn * gridWidth;
       for (let cx = startX; cx <= endX; cx++) {
@@ -395,15 +384,13 @@ function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
   let activeBucketCount = 0;
   for (let p = 0; p < totalPrimitives; p++) {
     const off = p * 6;
-    const cx0 = primBounds[off];
-    const cx1 = primBounds[off + 1];
-    if (cx0 > cx1) continue;
-    const startX = cx0 - minCx;
-    const endX = cx1 - minCx;
-    const startN = primBounds[off + 2] - minCn;
-    const endN = primBounds[off + 3] - minCn;
-    const low = primBounds[off + 4] - minH;
-    const high = primBounds[off + 5] - minH;
+    const startX = primBounds[off];
+    const endX = primBounds[off + 1];
+    if (startX > endX) continue;
+    const startN = primBounds[off + 2];
+    const endN = primBounds[off + 3];
+    const low = primBounds[off + 4];
+    const high = primBounds[off + 5];
     const isSurface = p < surfaceCount;
     for (let cn = startN; cn <= endN; cn++) {
       const row = cn * gridWidth;
@@ -427,58 +414,10 @@ function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
   const levelObbOffsets = new Uint32Array(activeBucketCount + 1);
   const levelCircleOffsets = new Uint32Array(activeBucketCount + 1);
 
-  countKindBuckets(
-    primBounds,
-    0,
-    surfaceCount,
-    minCx,
-    minCn,
-    minH,
-    gridWidth,
-    levelCount,
-    cellToActive,
-    levelToBucket,
-    levelSurfaceOffsets,
-  );
-  countKindBuckets(
-    primBounds,
-    boxStartIdx,
-    obbStartIdx,
-    minCx,
-    minCn,
-    minH,
-    gridWidth,
-    levelCount,
-    cellToActive,
-    levelToBucket,
-    levelBoxOffsets,
-  );
-  countKindBuckets(
-    primBounds,
-    obbStartIdx,
-    circleStartIdx,
-    minCx,
-    minCn,
-    minH,
-    gridWidth,
-    levelCount,
-    cellToActive,
-    levelToBucket,
-    levelObbOffsets,
-  );
-  countKindBuckets(
-    primBounds,
-    circleStartIdx,
-    totalPrimitives,
-    minCx,
-    minCn,
-    minH,
-    gridWidth,
-    levelCount,
-    cellToActive,
-    levelToBucket,
-    levelCircleOffsets,
-  );
+  countKindBuckets(0, surfaceCount, levelSurfaceOffsets);
+  countKindBuckets(boxStartIdx, obbStartIdx, levelBoxOffsets);
+  countKindBuckets(obbStartIdx, circleStartIdx, levelObbOffsets);
+  countKindBuckets(circleStartIdx, totalPrimitives, levelCircleOffsets);
 
   // Prefix sums to build CSR offsets and allocate flat primitive-ID buffers.
   const cellSurfaceItems = new Uint32Array(buildOffsets(cellSurfaceOffsets));
@@ -492,82 +431,17 @@ function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
   const cellCursor = cellSurfaceOffsets.slice(0, activeCellCount);
   const levelCursor = new Uint32Array(activeBucketCount);
 
-  if (surfaceCount > 0) {
-    levelCursor.set(levelSurfaceOffsets.subarray(0, activeBucketCount));
-    for (let p = 0; p < surfaceCount; p++) {
-      const off = p * 6;
-      const cx0 = primBounds[off];
-      const cx1 = primBounds[off + 1];
-      if (cx0 > cx1) continue;
-      const startX = cx0 - minCx;
-      const endX = cx1 - minCx;
-      const startN = primBounds[off + 2] - minCn;
-      const endN = primBounds[off + 3] - minCn;
-      const low = primBounds[off + 4] - minH;
-      const high = primBounds[off + 5] - minH;
-      for (let cn = startN; cn <= endN; cn++) {
-        const row = cn * gridWidth;
-        for (let cx = startX; cx <= endX; cx++) {
-          const activeCell = cellToActive[row + cx];
-          cellSurfaceItems[cellCursor[activeCell]++] = p;
-          const levelBase = activeCell * levelCount;
-          for (let h = low; h <= high; h++) {
-            const bucket = levelToBucket[levelBase + h];
-            levelSurfaceItems[levelCursor[bucket]++] = p;
-          }
-        }
-      }
-    }
-  }
-
   fillKindBuckets(
-    primBounds,
-    boxStartIdx,
-    obbStartIdx,
-    minCx,
-    minCn,
-    minH,
-    gridWidth,
-    levelCount,
-    cellToActive,
-    levelToBucket,
-    levelBoxOffsets,
-    levelBoxItems,
-    levelCursor,
-    activeBucketCount,
+    0,
+    surfaceCount,
+    levelSurfaceOffsets,
+    levelSurfaceItems,
+    cellSurfaceItems,
+    cellCursor,
   );
-  fillKindBuckets(
-    primBounds,
-    obbStartIdx,
-    circleStartIdx,
-    minCx,
-    minCn,
-    minH,
-    gridWidth,
-    levelCount,
-    cellToActive,
-    levelToBucket,
-    levelObbOffsets,
-    levelObbItems,
-    levelCursor,
-    activeBucketCount,
-  );
-  fillKindBuckets(
-    primBounds,
-    circleStartIdx,
-    totalPrimitives,
-    minCx,
-    minCn,
-    minH,
-    gridWidth,
-    levelCount,
-    cellToActive,
-    levelToBucket,
-    levelCircleOffsets,
-    levelCircleItems,
-    levelCursor,
-    activeBucketCount,
-  );
+  fillKindBuckets(boxStartIdx, obbStartIdx, levelBoxOffsets, levelBoxItems);
+  fillKindBuckets(obbStartIdx, circleStartIdx, levelObbOffsets, levelObbItems);
+  fillKindBuckets(circleStartIdx, totalPrimitives, levelCircleOffsets, levelCircleItems);
 
   const cellHasObstacle = new Uint8Array(activeCellCount);
   const bucketHasObstacle = new Uint8Array(activeBucketCount);
