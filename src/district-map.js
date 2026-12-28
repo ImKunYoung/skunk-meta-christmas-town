@@ -1,4 +1,12 @@
-import { alebrijes, allTransitPlatforms, events, npcs, spots } from '../shared/navigation.js';
+import {
+  alebrijes,
+  allTransitPlatforms,
+  events,
+  findStandableOffset,
+  floorAt,
+  npcs,
+  spots,
+} from '../shared/navigation.js';
 import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/presence.js';
 
 export { mountDistrictMapModal } from './district-map-modal.js';
@@ -102,6 +110,18 @@ const MIN_PIN_TOUCH_TARGET_PX = 44;
 const MIN_PIN_HIT_RADIUS = 11;
 const WAYPOINT_REACH_DIST = 5.5;
 const WAYPOINT_REACH_FLOOR = 3.2;
+
+export function resolveAlebrijeGroundPoint(alebrije) {
+  const rawX = alebrije?.cx ?? 0;
+  const rawNorth = -(alebrije?.cz ?? 0);
+  const orbitFloor = alebrije?.cy ?? 0;
+  const groundFloor = floorAt(rawX, rawNorth, 0);
+  const standable = findStandableOffset(rawX, rawNorth, groundFloor ?? 0);
+  const x = standable?.x ?? rawX;
+  const north = standable?.north ?? rawNorth;
+  const floor = standable?.floor ?? groundFloor ?? 0;
+  return { x, north, floor, orbitFloor };
+}
 
 export function resolveReturnFocusTarget(opener, activeElement, fallback) {
   const candidates = [opener, activeElement, fallback];
@@ -370,15 +390,14 @@ export function createDistrictMap({
       };
     });
     enrichedAlebrijes = alebrijes.map((a) => {
-      const x = a.cx ?? 0;
-      const north = -(a.cz ?? 0);
-      const floor = a.cy ?? 0;
+      const { x, north, floor, orbitFloor } = resolveAlebrijeGroundPoint(a);
       return {
         ...a,
         x,
         north,
         floor,
-        district: a.district || districtOf(x, north, 0),
+        orbitFloor,
+        district: a.district || districtOf(x, north, floor),
         vx: x,
         vy: -north,
       };

@@ -449,7 +449,6 @@ export function createOfflineChatOutboxController({
     stopFlush,
     flush,
     handleReconnect,
-    sendAnyway,
     pruneInvalidDirectMessages,
     handleServerChatError,
     clearLastFlushed,
