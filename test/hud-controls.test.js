@@ -16,6 +16,11 @@ import {
   syncNavZoomButtons,
 } from '../src/hud-controls.js';
 import { t } from '../src/i18n.js';
+import {
+  createInviteShareModal,
+  INVITE_SHARE_MODAL_HTML,
+  mountInviteShareModal,
+} from '../src/invite-share-modal.js';
 import { createPhotoCountdown } from '../src/photo.js';
 
 function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
@@ -5182,4 +5187,252 @@ test('triggerInteraction in src/hud-session.js records met residents from agent 
   assert.equal(metNpcs.has(''), false);
   assert.equal(persistCalls, 2);
   assert.equal(syncProgressCalls, 2);
+});
+
+test('invite-share modal supports idempotent mount, scope toggle, QR updates, room notices, focus trap, clipboard fallback, and conditional navigator.share', async () => {
+  assert.ok(INVITE_SHARE_MODAL_HTML.includes('id="invite-share-modal"'));
+  assert.ok(INVITE_SHARE_MODAL_HTML.includes('role="dialog"'));
+  assert.ok(INVITE_SHARE_MODAL_HTML.includes('aria-modal="true"'));
+
+  const makeModalHarness = ({
+    nav,
+    copyResult = true,
+    locked = false,
+    hasPasscode = false,
+  } = {}) => {
+    const mounted = new Map();
+    const makeNode = (id = '') => {
+      const listeners = new Map();
+      const attrs = new Map();
+      const classes = new Set();
+      return {
+        id,
+        hidden: true,
+        value: '',
+        textContent: '',
+        innerHTML: '',
+        focused: false,
+        selected: false,
+        classList: {
+          toggle: (name, force) => {
+            if (force) classes.add(name);
+            else classes.delete(name);
+          },
+          contains: (name) => classes.has(name),
+        },
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        getAttribute: (k) => attrs.get(k) ?? null,
+        addEventListener: (type, fn) => {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        dispatch: async (type, event = {}) => {
+          for (const fn of listeners.get(type) ?? []) {
+            await fn(event);
+          }
+        },
+        focus() {
+          this.focused = true;
+        },
+        select() {
+          this.selected = true;
+        },
+      };
+    };
+
+    const container = {
+      appended: [],
+      append(node) {
+        this.appended.push(node);
+        mounted.set(node.id, node);
+      },
+    };
+    const fakeDoc = {
+      getElementById: (id) => mounted.get(id) ?? null,
+      createElement: () => ({
+        set innerHTML(val) {
+          const idMatch = val.match(/id="([^"]+)"/);
+          const node = makeNode(idMatch ? idMatch[1] : '');
+          this.content = { firstElementChild: node };
+        },
+      }),
+    };
+
+    const modalA = mountInviteShareModal(container, fakeDoc);
+    const modalB = mountInviteShareModal(container, fakeDoc);
+    assert.equal(modalA, modalB, 'mountInviteShareModal must be idempotent');
+    assert.equal(container.appended.length, 1);
+
+    for (const id of [
+      'invite-share-backdrop',
+      'invite-share-close',
+      'invite-scope-spot',
+      'invite-scope-room',
+      'invite-scope-hint',
+      'invite-access-notice',
+      'invite-qr-frame',
+      'invite-url-input',
+      'invite-copy-btn',
+      'invite-native-share-btn',
+      'invite-share-status',
+    ]) {
+      mounted.set(id, makeNode(id));
+    }
+
+    const closedReasons = [];
+    const copyCalls = [];
+    const announcements = [];
+    let trapWired = false;
+    const state = { locked, hasPasscode, copyResult };
+
+    const ctrl = createInviteShareModal({
+      container,
+      doc: fakeDoc,
+      nav,
+      isOpen: () => !modalA.hidden,
+      onClose: (reason) => closedReasons.push(reason),
+      wireFocusTrap: () => {
+        trapWired = true;
+      },
+      getInviteContext: () => ({
+        roomId: 'party-1',
+        locked: state.locked,
+        hasPasscode: state.hasPasscode,
+        buildUrl: (includeLocation) =>
+          includeLocation
+            ? 'https://coco.example.com/?room=party-1&host=123e4567-e89b-12d3-a456-426614174000&x=1&z=2&floor=0&yaw=0'
+            : 'https://coco.example.com/?room=party-1',
+      }),
+      onCopy: async (payload) => {
+        copyCalls.push(payload);
+        return { copied: state.copyResult, url: payload.url };
+      },
+      announcer: {
+        announcePolite: (msg) => announcements.push(msg),
+      },
+      t,
+    });
+
+    return {
+      ctrl,
+      modal: modalA,
+      mounted,
+      closedReasons,
+      copyCalls,
+      announcements,
+      trapWired,
+      state,
+    };
+  };
+
+  // 1. Without navigator.share: share button stays hidden, scope toggle updates URL & QR, copy works & fallback selects input
+  const noShare = makeModalHarness({ nav: {}, locked: true, hasPasscode: true });
+  assert.equal(noShare.trapWired, true, 'createInviteShareModal must wire focus trap');
+
+  noShare.ctrl.open();
+  assert.equal(noShare.modal.hidden, false);
+  assert.equal(noShare.mounted.get('invite-native-share-btn').hidden, true);
+  assert.equal(noShare.mounted.get('invite-scope-spot').getAttribute('aria-pressed'), 'true');
+  assert.equal(noShare.mounted.get('invite-scope-room').getAttribute('aria-pressed'), 'false');
+  assert.equal(noShare.mounted.get('invite-access-notice').hidden, false);
+  assert.equal(
+    noShare.mounted.get('invite-access-notice').textContent,
+    t('invite.noticeLockedPasscode'),
+  );
+  const spotUrl = noShare.mounted.get('invite-url-input').value;
+  const spotQr = noShare.mounted.get('invite-qr-frame').innerHTML;
+  assert.ok(spotUrl.includes('host='), 'default spot scope must include location params');
+  assert.ok(spotQr.startsWith('<svg '), 'QR frame must render inline SVG');
+
+  // Switch to room entrance scope
+  await noShare.mounted.get('invite-scope-room').dispatch('click');
+  assert.equal(noShare.ctrl.getScope(), 'room');
+  assert.equal(noShare.mounted.get('invite-scope-spot').getAttribute('aria-pressed'), 'false');
+  assert.equal(noShare.mounted.get('invite-scope-room').getAttribute('aria-pressed'), 'true');
+  const roomUrl = noShare.mounted.get('invite-url-input').value;
+  const roomQr = noShare.mounted.get('invite-qr-frame').innerHTML;
+  assert.equal(roomUrl, 'https://coco.example.com/?room=party-1');
+  assert.notEqual(roomQr, spotQr, 'QR SVG must update when scope toggles');
+
+  // Copy link succeeds
+  await noShare.mounted.get('invite-copy-btn').dispatch('click');
+  assert.deepEqual(noShare.copyCalls[0], { includeLocation: false, url: roomUrl });
+  assert.equal(noShare.mounted.get('invite-share-status').hidden, false);
+  assert.equal(noShare.mounted.get('invite-share-status').textContent, t('invite.copiedStatus'));
+
+  // Copy link failure falls back to focusing & selecting the read-only URL field
+  noShare.state.copyResult = false;
+  await noShare.mounted.get('invite-copy-btn').dispatch('click');
+  assert.equal(noShare.mounted.get('invite-url-input').focused, true);
+  assert.equal(noShare.mounted.get('invite-url-input').selected, true);
+  assert.equal(
+    noShare.mounted.get('invite-share-status').textContent,
+    t('invite.copyFallbackStatus'),
+  );
+
+  // Close actions
+  await noShare.mounted.get('invite-share-backdrop').dispatch('click');
+  await noShare.mounted.get('invite-share-close').dispatch('click', { detail: 0 });
+  assert.deepEqual(noShare.closedReasons, ['pointer', 'keyboard']);
+  noShare.ctrl.close();
+  assert.equal(noShare.modal.hidden, true);
+
+  // 2. With navigator.share: share button is visible and ignores AbortError cleanly
+  const shareCalls = [];
+  let shareError = null;
+  const withShare = makeModalHarness({
+    nav: {
+      share: async (data) => {
+        shareCalls.push(data);
+        if (shareError) throw shareError;
+      },
+    },
+  });
+  withShare.ctrl.open();
+  assert.equal(withShare.mounted.get('invite-native-share-btn').hidden, false);
+  assert.equal(withShare.mounted.get('invite-access-notice').hidden, true);
+
+  // AbortError when user cancels share sheet must be silently ignored
+  shareError = Object.assign(new Error('cancelled'), { name: 'AbortError' });
+  await withShare.mounted.get('invite-native-share-btn').dispatch('click');
+  assert.equal(shareCalls.length, 1);
+  assert.equal(withShare.mounted.get('invite-share-status').hidden, true);
+
+  // Successful native share updates status
+  shareError = null;
+  await withShare.mounted.get('invite-native-share-btn').dispatch('click');
+  assert.equal(shareCalls.length, 2);
+  assert.equal(withShare.mounted.get('invite-share-status').hidden, false);
+  assert.equal(withShare.mounted.get('invite-share-status').textContent, t('invite.sharedStatus'));
+});
+
+test('hud-shell and hud-session wire invite-share dialog trigger, lazy overlay, and deferred localization', () => {
+  const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  assert.match(
+    hudShellSrc,
+    /<button id="hud-invite-btn"[^>]*aria-haspopup="dialog"[^>]*data-i18n-aria-label="hud\.inviteAria"/,
+    '#hud-invite-btn must declare aria-haspopup="dialog" while preserving hud.inviteAria binding',
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.register\('invite-share',/,
+    'src/hud-session.js must register invite-share overlay',
+  );
+  assert.match(
+    hudSessionSrc,
+    /import\('\.\/invite-share-modal\.css'\)[\s\S]*?import\('\.\/invite-share-modal\.js'\)/,
+    'src/hud-session.js must lazy-load invite-share-modal CSS and JS via dynamic import()',
+  );
+  assert.match(
+    hudSessionSrc,
+    /if \(getLocale\(\) !== 'en'\)\s*\{\s*applyStaticLocale\(inviteShare\.modal\);\s*\}/,
+    'ensureInviteShare() must localize #invite-share-modal on first mount when locale is not en',
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.open\('invite-share',\s*\{\s*opener\s*\}\)/,
+    'invite buttons must open the invite-share overlay',
+  );
 });

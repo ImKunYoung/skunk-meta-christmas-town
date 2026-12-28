@@ -1546,6 +1546,8 @@ export function createHudSession(bridge) {
   let photoCaptureToken = 0;
   let controlsHelp = null;
   let pendingControlsHelpOpen = null;
+  let inviteShare = null;
+  let pendingInviteShareOpen = null;
 
   const loadPhotoModule = createDeferredLoader(() => import('./photo.js'), {
     rethrow: true,
@@ -5399,6 +5401,104 @@ export function createHudSession(bridge) {
     },
   });
 
+  function isInviteShareOpen() {
+    return Boolean(
+      (inviteShare?.modal && !inviteShare.modal.hidden) || pendingInviteShareOpen !== null,
+    );
+  }
+
+  function syncInviteShareTriggers(expanded = isInviteShareOpen()) {
+    syncLazyOverlayTriggers([hudInviteButton, rosterSoloInvite, soloWelcomeInvite], {
+      controlsId: 'invite-share-modal',
+      mounted: Boolean(inviteShare?.modal),
+      expanded,
+    });
+  }
+
+  const ensureInviteShare = createDeferredLoader(
+    () =>
+      Promise.all([
+        import('./hud-modal-chrome.css'),
+        import('./invite-share-modal.css'),
+        import('./invite-share-modal.js'),
+      ]).then(([, , { createInviteShareModal }]) => {
+        inviteShare = createInviteShareModal({
+          container: hud,
+          isOpen: isInviteShareOpen,
+          onClose: (reason) => overlayManager.close('invite-share', { reason }),
+          wireFocusTrap,
+          announcer,
+          t,
+          getInviteContext: () => ({
+            roomId: getActiveRoomId(),
+            locked: Boolean(roomSettings.locked),
+            hasPasscode: Boolean(roomSettings.hasPasscode),
+            buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),
+          }),
+          onCopy: ({ includeLocation }) => copyInviteLink({ includeLocation }),
+        });
+        inviteShareOverlay.element = inviteShare.modal;
+        syncInviteShareTriggers();
+        if (getLocale() !== 'en') {
+          applyStaticLocale(inviteShare.modal);
+        }
+        if (pendingInviteShareOpen !== null) {
+          const options = pendingInviteShareOpen;
+          pendingInviteShareOpen = null;
+          inviteShare.open(options);
+          overlayManager.syncExpandedState('invite-share', true);
+          syncInviteShareTriggers(true);
+        }
+        return inviteShare;
+      }),
+    {
+      fallback: null,
+      triggers: () => [hudInviteButton, rosterSoloInvite, soloWelcomeInvite].filter(Boolean),
+      logLabel: 'invite share',
+      onError() {
+        const failedOptions = pendingInviteShareOpen;
+        pendingInviteShareOpen = null;
+        overlayManager.syncExpandedState('invite-share', false);
+        syncInviteShareTriggers(false);
+        showHudDeferredLoadError('invite', () => {
+          overlayManager.open('invite-share', {
+            ...(failedOptions ?? {}),
+            opener: hudInviteButton,
+          });
+        });
+      },
+    },
+  );
+
+  const inviteShareOverlay = overlayManager.register('invite-share', {
+    element: null,
+    trigger: hudInviteButton,
+    triggers: [hudInviteButton, rosterSoloInvite, soloWelcomeInvite].filter(Boolean),
+    expandedTriggers: [hudInviteButton].filter(Boolean),
+    pausesWorldRender: true,
+    isOpen: isInviteShareOpen,
+    open: ({ scope } = {}) => {
+      clearInput();
+      const options = scope ? { scope } : {};
+      if (inviteShare) {
+        inviteShare.open(options);
+        overlayManager.syncExpandedState('invite-share', true);
+        syncInviteShareTriggers(true);
+      } else {
+        pendingInviteShareOpen = options;
+        overlayManager.syncExpandedState('invite-share', true);
+        syncInviteShareTriggers(true);
+        void ensureInviteShare();
+      }
+    },
+    close: () => {
+      pendingInviteShareOpen = null;
+      if (inviteShare) inviteShare.close();
+      overlayManager.syncExpandedState('invite-share', false);
+      syncInviteShareTriggers(false);
+    },
+  });
+
   const visitorCardOverlay = overlayManager.register('visitor-action-card', {
     element: null,
     triggerSelector: 'button.avatar-name[data-visitor-id]',
@@ -6017,6 +6117,7 @@ export function createHudSession(bridge) {
       riding ||
       document.pointerLockElement === canvas ||
       isControlsHelpOpen() ||
+      isInviteShareOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -6609,24 +6710,32 @@ export function createHudSession(bridge) {
 
   const validSpotIds = new Set(spots.map((spot) => spot.id));
 
-  async function copyInviteLink() {
-    const nearestSpot = self ? findNearestSpot(spots, self.x, self.north, self.floor) : null;
-    const url = self
-      ? buildInviteUrl({
-          origin: window.location.origin,
-          pathname: window.location.pathname,
-          roomId: getActiveRoomId(),
-          hostId: self.id,
-          x: self.x,
-          north: self.north,
-          floor: self.floor,
-          angle: self.angle,
-          spotId: nearestSpot?.id,
-        })
-      : window.location.href;
+  function buildCurrentInviteUrl({ includeLocation = true } = {}) {
+    if (!self) return window.location.href;
+    const nearestSpot = includeLocation
+      ? findNearestSpot(spots, self.x, self.north, self.floor)
+      : null;
+    return buildInviteUrl({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      roomId: getActiveRoomId(),
+      hostId: self.id,
+      x: self.x,
+      north: self.north,
+      floor: self.floor,
+      angle: self.angle,
+      spotId: nearestSpot?.id,
+      includeLocation,
+    });
+  }
+
+  async function copyInviteLink({ includeLocation = true } = {}) {
+    const url = buildCurrentInviteUrl({ includeLocation });
     const copied = await copyTextToClipboard(url);
     if (copied) {
-      let detail = t('toast.inviteCopiedDetail');
+      let detail = includeLocation
+        ? t('toast.inviteCopiedDetail')
+        : t('toast.inviteRoomCopiedDetail');
       if (roomSettings.locked && roomSettings.hasPasscode) {
         detail = `${detail} ${t('toast.inviteCopiedLockedPasscodeNote')}`;
       } else if (roomSettings.locked) {
@@ -6638,6 +6747,7 @@ export function createHudSession(bridge) {
     } else {
       showToast(t('toast.inviteCopyFallbackTitle'), url);
     }
+    return { copied, url };
   }
 
   async function copyLandmarkLink({ spotId, title } = {}, { showFeedbackToast = true } = {}) {
@@ -10128,8 +10238,9 @@ export function createHudSession(bridge) {
     releaseHudFocus(event);
   });
   const handleInviteClick = (event) => {
-    void copyInviteLink();
-    releaseHudFocus(event);
+    event.stopPropagation();
+    const opener = event.currentTarget ?? hudInviteButton;
+    overlayManager.open('invite-share', { opener });
   };
   hudInviteButton?.addEventListener('click', handleInviteClick);
   rosterSoloInvite?.addEventListener('click', handleInviteClick);
@@ -10159,6 +10270,7 @@ export function createHudSession(bridge) {
         event.ctrlKey ||
         overlayManager.hasOpenOverlay() ||
         isControlsHelpOpen() ||
+        isInviteShareOpen() ||
         districtMap?.isOpen() ||
         pendingMapOpen !== null
       )
@@ -10338,7 +10450,13 @@ export function createHudSession(bridge) {
       wayfinding.stopFollowing({ reason: 'escape' });
       return true;
     }
-    if (isEditableTarget(event.target) || isControlsHelpOpen()) return false;
+    if (
+      isEditableTarget(event.target) ||
+      isControlsHelpOpen() ||
+      (typeof isInviteShareOpen === 'function' && isInviteShareOpen())
+    ) {
+      return false;
+    }
     if (
       CLICK_CANCEL_KEYS.has(event.code) &&
       (clickToMove?.isActive() ||
@@ -10855,6 +10973,7 @@ export function createHudSession(bridge) {
         document.pointerLockElement !== canvas &&
         !overlayManager.hasOpenOverlay() &&
         !isControlsHelpOpen() &&
+        !isInviteShareOpen() &&
         !districtMap?.isOpen() &&
         pendingMapOpen === null,
     );
@@ -10932,6 +11051,7 @@ export function createHudSession(bridge) {
       document.pointerLockElement === canvas ||
       overlayManager.hasOpenOverlay() ||
       isControlsHelpOpen() ||
+      isInviteShareOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -10995,6 +11115,7 @@ export function createHudSession(bridge) {
           world &&
           !overlayManager.hasOpenOverlay() &&
           !isControlsHelpOpen() &&
+          !isInviteShareOpen() &&
           !districtMap?.isOpen() &&
           pendingMapOpen === null
         ) {
@@ -11412,6 +11533,9 @@ export function createHudSession(bridge) {
     refreshInteractiveToastLocale();
     districtMap?.refreshLocale?.();
     controlsHelp?.refreshDiagnostics?.();
+    if (isInviteShareOpen()) {
+      inviteShare?.refresh?.();
+    }
     updateHudRoomBadge();
     onboardingChecklist?.refreshLocale();
   }

@@ -9,6 +9,7 @@ import {
   stripInviteParams,
 } from '../shared/invite.js';
 import { spots } from '../shared/navigation.js';
+import { encodeQrMatrix, renderQrSvg } from '../shared/qr-svg.js';
 
 const SAMPLE_UUID = '123e4567-e89b-12d3-a456-426614174000';
 
@@ -297,4 +298,124 @@ test('parseInviteSearch treats ?landmark= as an alias for spot and stripInvitePa
 
   const rootStripped = stripInviteParams('https://coco.example.com/?landmark=starlight-summit');
   assert.equal(rootStripped, '/');
+});
+
+test('buildInviteUrl with includeLocation=false produces clean room-root URLs without pose or host params', () => {
+  const defaultRoomRoot = buildInviteUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    roomId: 'main',
+    hostId: SAMPLE_UUID,
+    x: -12.126,
+    north: 474.004,
+    floor: 18.896,
+    angle: 1.574,
+    spotId: 'starlight-summit',
+    includeLocation: false,
+  });
+  assert.equal(defaultRoomRoot, 'https://coco.example.com/');
+
+  const customRoomRoot = buildInviteUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/city',
+    roomId: 'party-1',
+    hostId: SAMPLE_UUID,
+    x: 10,
+    north: 20,
+    floor: 1,
+    angle: 0.5,
+    spotId: 'cafe-plaza-terrace',
+    includeLocation: false,
+  });
+  assert.equal(customRoomRoot, 'https://coco.example.com/city?room=party-1');
+
+  const overflowRoomRoot = buildInviteUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    roomId: 'main-2',
+    hostId: SAMPLE_UUID,
+    x: 1,
+    north: 2,
+    floor: 0,
+    angle: 0,
+    includeLocation: false,
+  });
+  assert.equal(overflowRoomRoot, 'https://coco.example.com/?room=main-2');
+
+  const exactSpotDefault = buildInviteUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    roomId: 'party-1',
+    hostId: SAMPLE_UUID,
+    x: 1,
+    north: 2,
+    floor: 0,
+    angle: 0.25,
+    spotId: 'starlight-summit',
+  });
+  const parsed = new URL(exactSpotDefault);
+  assert.equal(parsed.searchParams.get('room'), 'party-1');
+  assert.equal(parsed.searchParams.get('host'), SAMPLE_UUID);
+  assert.equal(parsed.searchParams.get('spot'), 'starlight-summit');
+  assert.equal(parsed.searchParams.get('x'), '1');
+  assert.equal(parsed.searchParams.get('z'), '2');
+  assert.equal(parsed.searchParams.get('floor'), '0');
+  assert.equal(parsed.searchParams.get('yaw'), '0.25');
+});
+
+test('encodeQrMatrix and renderQrSvg generate deterministic ISO QR matrices and crisp inline SVG', () => {
+  const shortUrl = 'https://coco.example.com/?room=party-1';
+  const longUrl = buildInviteUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    roomId: 'party-1',
+    hostId: SAMPLE_UUID,
+    x: -12.13,
+    north: 474,
+    floor: 18.9,
+    angle: 1.57,
+    spotId: 'starlight-summit',
+  });
+
+  const shortMatrix = encodeQrMatrix(shortUrl);
+  const longMatrix = encodeQrMatrix(longUrl);
+  assert.equal(shortMatrix.size, 17 + shortMatrix.version * 4);
+  assert.equal(longMatrix.size, 17 + longMatrix.version * 4);
+  assert.ok(longMatrix.version >= shortMatrix.version);
+
+  // Verify 7x7 finder patterns in top-left, top-right, and bottom-left corners
+  const checkFinder = (modules, top, left) => {
+    for (let dr = 0; dr < 7; dr++) {
+      for (let dc = 0; dc < 7; dc++) {
+        const expected =
+          dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4)
+            ? 1
+            : 0;
+        assert.equal(modules[top + dr][left + dc], expected);
+      }
+    }
+  };
+  checkFinder(shortMatrix.modules, 0, 0);
+  checkFinder(shortMatrix.modules, 0, shortMatrix.size - 7);
+  checkFinder(shortMatrix.modules, shortMatrix.size - 7, 0);
+
+  // Verify timing patterns on row 6 and col 6
+  for (let i = 8; i < shortMatrix.size - 8; i++) {
+    assert.equal(shortMatrix.modules[6][i], i % 2 === 0 ? 1 : 0);
+    assert.equal(shortMatrix.modules[i][6], i % 2 === 0 ? 1 : 0);
+  }
+
+  const svgA = renderQrSvg(shortUrl, { label: 'QR & "invite" <link>' });
+  const svgB = renderQrSvg(shortUrl, { label: 'QR & "invite" <link>' });
+  const svgLong = renderQrSvg(longUrl);
+  assert.equal(svgA, svgB, 'renderQrSvg must be deterministic');
+  assert.notEqual(svgA, svgLong, 'different URLs must produce different QR SVGs');
+  assert.match(svgA, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+"/);
+  assert.ok(svgA.includes('role="img"'));
+  assert.ok(svgA.includes('shape-rendering="crispEdges"'));
+  assert.ok(svgA.includes('aria-label="QR &amp; &quot;invite&quot; &lt;link&gt;"'));
+  assert.ok(svgA.includes('<rect '));
+  assert.ok(svgA.includes('<path d="M'));
+
+  assert.throws(() => encodeQrMatrix('x'.repeat(400)), RangeError);
 });

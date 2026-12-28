@@ -386,7 +386,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           </div>
         </div>
       </details>
-      <button id="hud-invite-btn" type="button" class="plaque hud-invite-btn" aria-label="Invite — copy link" data-i18n-aria-label="hud.inviteAria" title="Invite — copy link" data-i18n-title="hud.inviteAria">
+      <button id="hud-invite-btn" type="button" class="plaque hud-invite-btn" aria-haspopup="dialog" aria-label="Invite — share link and QR code" data-i18n-aria-label="hud.inviteAria" title="Invite — share link and QR code" data-i18n-title="hud.inviteAria">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
         <span id="hud-invite-label" data-i18n="hud.invite">Invite</span>
       </button>
