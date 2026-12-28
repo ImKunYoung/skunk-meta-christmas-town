@@ -11,6 +11,30 @@ export const MEETING_NOTES_TITLE_MAX_LENGTH = 100;
 export const MEETING_NOTES_BODY_MAX_LENGTH = 2_000;
 export const MEETING_NOTES_AUTOSAVE_DEBOUNCE_MS = 800;
 
+export const MEETING_DEFAULT_SLIDE_COUNT = 4;
+export const MEETING_DECK_MAX_SLIDES = 20;
+export const MEETING_DECK_MAX_TOTAL_BYTES = 5 * 1024 * 1024;
+export const MEETING_DECK_MAX_IMAGE_WIDTH = 1536;
+export const MEETING_DECK_MAX_IMAGE_HEIGHT = 768;
+export const MEETING_DECK_TITLE_MAX_LENGTH = 100;
+export const MEETING_SLIDE_TITLE_MAX_LENGTH = 100;
+export const MEETING_SLIDE_SUBTITLE_MAX_LENGTH = 140;
+export const MEETING_SLIDE_BULLET_MAX_LENGTH = 160;
+export const MEETING_SLIDE_MAX_BULLETS = 6;
+export const MEETING_SLIDE_ALT_MAX_LENGTH = 200;
+export const MEETING_DECK_ALLOWED_IMAGE_MIMES = Object.freeze([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+
+const MEETING_DECK_ALLOWED_IMAGE_MIME_SET = new Set(MEETING_DECK_ALLOWED_IMAGE_MIMES);
+const MARKDOWN_SLIDE_SPLIT_RE = /^\s*(?:---+|\*\*\*+|___+)\s*$/m;
+const MARKDOWN_HEADING_RE = /^(#{1,6})\s+(.*)$/;
+const MARKDOWN_BULLET_RE = /^(?:[-*+]|\d+[.)])\s+(.*)$/;
+const SAFE_DECK_ASSET_URL_RE =
+  /^\/api\/rooms\/[A-Za-z0-9._~%-]+\/meeting-spots\/[A-Za-z0-9._~%-]+\/deck\/[A-Za-z0-9-]+\/assets\/[A-Za-z0-9-]+$/;
+
 const CONTROL_CHARS_RE = /[\p{Cc}\p{Cf}]+/gu;
 const NOTES_DISALLOWED_CONTROL_RE = /(?:(?!\n)[\p{Cc}\p{Cf}])+/gu;
 const MULTI_SPACE_RE = /\s+/g;
@@ -144,4 +168,253 @@ export function formatMeetingTimerClock(ms) {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function isAllowedMeetingDeckImageMime(mimeType) {
+  return typeof mimeType === 'string' && MEETING_DECK_ALLOWED_IMAGE_MIME_SET.has(mimeType);
+}
+
+export function detectImageMimeFromMagicBytes(bytes) {
+  if (!bytes || typeof bytes.length !== 'number' || bytes.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // WebP: "RIFF" .... "WEBP"
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+export function normalizeMeetingDeckTitle(value) {
+  return normalizePollText(value, MEETING_DECK_TITLE_MAX_LENGTH);
+}
+
+export function normalizeMeetingSlideText(value, maxLength) {
+  return normalizePollText(value, maxLength);
+}
+
+function stripInlineMarkdown(value) {
+  return String(value ?? '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/_([^_]+)_/g, '$1');
+}
+
+export function parseMarkdownSlideDeck(markdownText, { deckTitle = '' } = {}) {
+  if (typeof markdownText !== 'string') {
+    return { ok: false, error: 'deck_invalid' };
+  }
+  const normalizedRaw = markdownText.replace(/\r\n?/g, '\n');
+  const rawSections = normalizedRaw
+    .split(MARKDOWN_SLIDE_SPLIT_RE)
+    .map((section) => section.trim())
+    .filter(Boolean);
+  if (rawSections.length === 0) {
+    return { ok: false, error: 'deck_empty' };
+  }
+  if (rawSections.length > MEETING_DECK_MAX_SLIDES) {
+    return { ok: false, error: 'deck_too_many_slides' };
+  }
+  const slides = [];
+  for (let i = 0; i < rawSections.length; i++) {
+    const lines = rawSections[i]
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    let title = '';
+    let subtitle = '';
+    const bullets = [];
+    for (const line of lines) {
+      const headingMatch = MARKDOWN_HEADING_RE.exec(line);
+      if (headingMatch) {
+        const cleaned = normalizeMeetingSlideText(
+          stripInlineMarkdown(headingMatch[2]),
+          title ? MEETING_SLIDE_SUBTITLE_MAX_LENGTH : MEETING_SLIDE_TITLE_MAX_LENGTH,
+        );
+        if (!cleaned) continue;
+        if (!title) {
+          title = cleaned;
+        } else if (!subtitle) {
+          subtitle = cleaned;
+        } else if (bullets.length < MEETING_SLIDE_MAX_BULLETS) {
+          bullets.push(normalizeMeetingSlideText(cleaned, MEETING_SLIDE_BULLET_MAX_LENGTH));
+        }
+        continue;
+      }
+      const bulletMatch = MARKDOWN_BULLET_RE.exec(line);
+      if (bulletMatch) {
+        const cleaned = normalizeMeetingSlideText(
+          stripInlineMarkdown(bulletMatch[1]),
+          MEETING_SLIDE_BULLET_MAX_LENGTH,
+        );
+        if (cleaned && bullets.length < MEETING_SLIDE_MAX_BULLETS) {
+          bullets.push(cleaned);
+        }
+        continue;
+      }
+      const cleaned = normalizeMeetingSlideText(
+        stripInlineMarkdown(line),
+        !title
+          ? MEETING_SLIDE_TITLE_MAX_LENGTH
+          : !subtitle && bullets.length === 0
+            ? MEETING_SLIDE_SUBTITLE_MAX_LENGTH
+            : MEETING_SLIDE_BULLET_MAX_LENGTH,
+      );
+      if (!cleaned) continue;
+      if (!title) {
+        title = cleaned;
+      } else if (!subtitle && bullets.length === 0) {
+        subtitle = cleaned;
+      } else if (bullets.length < MEETING_SLIDE_MAX_BULLETS) {
+        bullets.push(cleaned);
+      }
+    }
+    if (!title && !subtitle && bullets.length === 0) continue;
+    slides.push({
+      kind: 'text',
+      title: title || `Slide ${slides.length + 1}`,
+      subtitle,
+      bullets,
+    });
+  }
+  if (slides.length === 0) {
+    return { ok: false, error: 'deck_empty' };
+  }
+  const title = normalizeMeetingDeckTitle(deckTitle) || slides[0].title;
+  return {
+    ok: true,
+    title,
+    slides,
+  };
+}
+
+export function validateTextSlideDeck({ title = '', slides } = {}) {
+  if (!Array.isArray(slides) || slides.length === 0) {
+    return { ok: false, error: 'deck_empty' };
+  }
+  if (slides.length > MEETING_DECK_MAX_SLIDES) {
+    return { ok: false, error: 'deck_too_many_slides' };
+  }
+  const normalizedSlides = [];
+  for (let i = 0; i < slides.length; i++) {
+    const raw = slides[i];
+    if (!raw || typeof raw !== 'object') {
+      return { ok: false, error: 'deck_invalid' };
+    }
+    const slideTitle = normalizeMeetingSlideText(raw.title ?? '', MEETING_SLIDE_TITLE_MAX_LENGTH);
+    const subtitle = normalizeMeetingSlideText(
+      raw.subtitle ?? '',
+      MEETING_SLIDE_SUBTITLE_MAX_LENGTH,
+    );
+    const rawBullets = Array.isArray(raw.bullets) ? raw.bullets : [];
+    const bullets = [];
+    for (const rawBullet of rawBullets) {
+      if (bullets.length >= MEETING_SLIDE_MAX_BULLETS) break;
+      const cleaned = normalizeMeetingSlideText(rawBullet, MEETING_SLIDE_BULLET_MAX_LENGTH);
+      if (cleaned) bullets.push(cleaned);
+    }
+    if (!slideTitle && !subtitle && bullets.length === 0) {
+      return { ok: false, error: 'deck_invalid' };
+    }
+    normalizedSlides.push({
+      kind: 'text',
+      title: slideTitle || `Slide ${i + 1}`,
+      subtitle,
+      bullets,
+    });
+  }
+  return {
+    ok: true,
+    title: normalizeMeetingDeckTitle(title) || normalizedSlides[0].title,
+    slides: normalizedSlides,
+  };
+}
+
+export function normalizeMeetingDeckMetadata(deck) {
+  if (
+    !deck ||
+    typeof deck !== 'object' ||
+    !Array.isArray(deck.slides) ||
+    deck.slides.length === 0
+  ) {
+    return null;
+  }
+  const id = typeof deck.id === 'string' && deck.id.trim() ? deck.id.trim().slice(0, 64) : '';
+  if (!id) return null;
+  const slides = [];
+  for (let i = 0; i < Math.min(deck.slides.length, MEETING_DECK_MAX_SLIDES); i++) {
+    const raw = deck.slides[i];
+    if (!raw || typeof raw !== 'object') continue;
+    if (raw.kind === 'image') {
+      const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+      if (!SAFE_DECK_ASSET_URL_RE.test(url)) continue;
+      const slideTitle =
+        normalizeMeetingSlideText(raw.title ?? '', MEETING_SLIDE_TITLE_MAX_LENGTH) ||
+        `Slide ${slides.length + 1}`;
+      const alt = normalizeMeetingSlideText(raw.alt ?? '', MEETING_SLIDE_ALT_MAX_LENGTH);
+      slides.push({
+        kind: 'image',
+        title: slideTitle,
+        alt,
+        url,
+      });
+    } else {
+      const slideTitle =
+        normalizeMeetingSlideText(raw.title ?? '', MEETING_SLIDE_TITLE_MAX_LENGTH) ||
+        `Slide ${slides.length + 1}`;
+      const subtitle = normalizeMeetingSlideText(
+        raw.subtitle ?? '',
+        MEETING_SLIDE_SUBTITLE_MAX_LENGTH,
+      );
+      const bullets = Array.isArray(raw.bullets)
+        ? raw.bullets
+            .slice(0, MEETING_SLIDE_MAX_BULLETS)
+            .map((line) => normalizeMeetingSlideText(line, MEETING_SLIDE_BULLET_MAX_LENGTH))
+            .filter(Boolean)
+        : [];
+      slides.push({
+        kind: 'text',
+        title: slideTitle,
+        subtitle,
+        bullets,
+      });
+    }
+  }
+  if (slides.length === 0) return null;
+  return {
+    id,
+    title: normalizeMeetingDeckTitle(deck.title) || slides[0].title,
+    slides,
+    updatedById: typeof deck.updatedById === 'string' ? deck.updatedById : null,
+    updatedByName: typeof deck.updatedByName === 'string' ? deck.updatedByName : '',
+    updatedAt: Number.isFinite(deck.updatedAt) ? deck.updatedAt : null,
+  };
 }

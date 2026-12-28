@@ -38,6 +38,15 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </button>
   </div>
   <div id="meeting-slide-body" class="meeting-slide-body" role="tabpanel" aria-labelledby="meeting-slide-toggle" tabindex="0" hidden>
+    <div class="meeting-slide-deck-actions reflow-row">
+      <input id="meeting-slide-deck-input" class="sr-only" type="file" accept=".md,.markdown,text/markdown,image/png,image/jpeg,image/webp" multiple aria-label="Choose Markdown or image slide deck" data-i18n-aria-label="meeting.deckInputAria" />
+      <button id="meeting-slide-deck-upload" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.deckUpload">Upload deck</button>
+      <button id="meeting-slide-deck-reset" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.deckReset" hidden>Reset deck</button>
+    </div>
+    <p id="meeting-slide-deck-error" class="meeting-slide-deck-error" hidden></p>
+    <figure id="meeting-slide-image-wrap" class="meeting-slide-image-wrap" hidden>
+      <img id="meeting-slide-image" class="meeting-slide-image" alt="" />
+    </figure>
     <h2 id="meeting-slide-title" class="meeting-slide-title"></h2>
     <p id="meeting-slide-subtitle" class="meeting-slide-subtitle"></p>
     <ul id="meeting-slide-bullets" class="meeting-slide-bullets"></ul>
