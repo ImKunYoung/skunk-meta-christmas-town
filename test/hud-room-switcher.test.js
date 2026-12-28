@@ -991,7 +991,7 @@ test('createRoomTopicNoticeController moves focus before hiding on dismiss, sync
   assert.equal(doc.activeElement, chatInput);
 });
 
-test('hud-shell.css constrains room popover grid tracks, prevents desktop trigger wrapping, and keeps narrow top bar single-row', () => {
+test('hud-shell.css constrains room popover grid tracks, allows non-clipping trigger wrapping, and keeps coarse narrow top bar single-row', () => {
   const hudCss =
     fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
     '\n' +
@@ -1016,9 +1016,20 @@ test('hud-shell.css constrains room popover grid tracks, prevents desktop trigge
   assert.match(titleRule[1], /text-overflow:\s*ellipsis\s*;/);
   assert.match(titleRule[1], /min-width:\s*0\s*;/);
 
+  const switcherRule = hudCss.match(/\.hud-room-switcher\s*\{([^}]+)\}/);
+  assert.ok(switcherRule, 'expected .hud-room-switcher rule');
+  assert.match(switcherRule[1], /min-width:\s*0\s*;/);
+  assert.match(switcherRule[1], /max-width:\s*100%\s*;/);
+
   const triggerRule = hudCss.match(/\.hud-room-switcher summary\s*\{([^}]+)\}/);
   assert.ok(triggerRule, 'expected .hud-room-switcher summary rule');
-  assert.match(triggerRule[1], /white-space:\s*nowrap\s*;/);
+  assert.match(triggerRule[1], /max-width:\s*100%\s*;/);
+  assert.match(triggerRule[1], /flex-wrap:\s*wrap\s*;/);
+  assert.match(triggerRule[1], /white-space:\s*normal\s*;/);
+
+  const presenceCardSummaryRule = hudCss.match(/\.presence-card summary\s*\{([^}]+)\}/);
+  assert.ok(presenceCardSummaryRule, 'expected .presence-card summary rule');
+  assert.doesNotMatch(presenceCardSummaryRule[1], /white-space:\s*nowrap\s*;/);
 
   const presenceLabelRule = hudCss.match(/#presence-count,\s*#presence-label\s*\{([^}]+)\}/);
   assert.ok(presenceLabelRule, 'expected #presence-count, #presence-label rule');
@@ -1027,7 +1038,10 @@ test('hud-shell.css constrains room popover grid tracks, prevents desktop trigge
   const roomLabelRule = hudCss.match(/\.hud-room-label\s*\{([^}]+)\}/);
   assert.ok(roomLabelRule, 'expected .hud-room-label rule');
   assert.match(roomLabelRule[1], /min-width:\s*0\s*;/);
-  assert.match(roomLabelRule[1], /text-overflow:\s*ellipsis\s*;/);
+  assert.match(roomLabelRule[1], /overflow:\s*visible\s*;/);
+  assert.match(roomLabelRule[1], /text-overflow:\s*clip\s*;/);
+  assert.match(roomLabelRule[1], /white-space:\s*normal\s*;/);
+  assert.match(roomLabelRule[1], /overflow-wrap:\s*anywhere\s*;/);
 
   const narrowRule = hudCss.match(
     /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*360px\)\s*\{([\s\S]*?)\n\}/,
