@@ -236,6 +236,7 @@ export function createPrivateZoneHudController({
   getPoll = null,
   getTimer = null,
   getNotes = null,
+  getNotesDraft = null,
   getSelfId = null,
   getIsRoomHost = null,
   onVoteOption = null,
@@ -1070,6 +1071,9 @@ export function createPrivateZoneHudController({
       notesBodyInputEl,
       notesToggleEl,
     );
+    const activeZone = shell.getActiveZone();
+    const draft = activeZone ? (getNotesDraft?.(activeZone.id) ?? null) : null;
+    const hasConflict = Boolean(draft?.conflict);
     const draftTitle = notesTitleInputEl ? notesTitleInputEl.value : notes.title;
     const draftBody = notesBodyInputEl ? notesBodyInputEl.value : notes.body;
     const normalizedDraftTitle = normalizeMeetingNoteTitle(draftTitle);
@@ -1078,7 +1082,8 @@ export function createPrivateZoneHudController({
     const savedEmpty = !notes.title && !notes.body;
     const draftChanged = normalizedDraftTitle !== notes.title || normalizedDraftBody !== notes.body;
 
-    const saveDisabled = isLockedByOther || draftEmpty || (!notesDirty && !draftChanged);
+    const saveDisabled =
+      isLockedByOther || draftEmpty || (!notesDirty && !draftChanged && !hasConflict);
     const clearDisabled = isLockedByOther || savedEmpty;
     const copyDisabled = draftEmpty && savedEmpty;
 
@@ -1115,7 +1120,7 @@ export function createPrivateZoneHudController({
       });
     }
     if (notesSaveStateEl) {
-      if (notesDirty && draftChanged && !isLockedByOther) {
+      if (notesDirty && (draftChanged || hasConflict) && !isLockedByOther) {
         notesSaveStateEl.hidden = false;
         notesSaveStateEl.textContent = translate('meeting.notesStateUnsaved');
         if (notesSaveStateEl.dataset) notesSaveStateEl.dataset.state = 'unsaved';
@@ -1186,11 +1191,27 @@ export function createPrivateZoneHudController({
     }
 
     const notes = getNotes?.(zone.id) ?? createEmptyMeetingNotes();
+    const draft = getNotesDraft?.(zone.id) ?? null;
     const { lock, isLockedByOther } = getPresenterLockState(zone);
     const zoneChanged = notesDraftZoneId !== zone.id;
-    if (zoneChanged || forceSync || !notesDirty || isLockedByOther) {
+    if (zoneChanged) {
       notesDraftZoneId = zone.id;
+      if (draft) {
+        notesDirty = true;
+        if (notesTitleInputEl) notesTitleInputEl.value = draft.title;
+        if (notesBodyInputEl) notesBodyInputEl.value = draft.body;
+      } else {
+        notesDirty = false;
+        if (notesTitleInputEl) notesTitleInputEl.value = notes.title;
+        if (notesBodyInputEl) notesBodyInputEl.value = notes.body;
+      }
+    } else if (forceSync) {
       notesDirty = false;
+      if (notesTitleInputEl) notesTitleInputEl.value = notes.title;
+      if (notesBodyInputEl) notesBodyInputEl.value = notes.body;
+    } else if (draft) {
+      notesDirty = true;
+    } else if (!notesDirty) {
       if (notesTitleInputEl) notesTitleInputEl.value = notes.title;
       if (notesBodyInputEl) notesBodyInputEl.value = notes.body;
     }
@@ -2102,7 +2123,7 @@ export function createPrivateMeetingRuntime({
   const meetingPolls = new Map();
   const meetingTimers = new Map();
   const meetingNotes = new Map();
-  const pendingNotesCommits = new Map();
+  const notesDrafts = new Map();
   let notesAutoSaveTimer = null;
 
   function getMeetingPresenter(spotId) {
@@ -2275,6 +2296,7 @@ export function createPrivateMeetingRuntime({
     getPoll: getMeetingPoll,
     getTimer: getMeetingTimer,
     getNotes: getMeetingNotes,
+    getNotesDraft: (spotId) => (spotId ? (notesDrafts.get(spotId) ?? null) : null),
     getSelfId: () => getSelf?.()?.id ?? null,
     getIsRoomHost: () => Boolean(getIsRoomHost?.()),
     onVoteOption: (spotId, optionIndex, pollId) => {
@@ -2460,34 +2482,85 @@ export function createPrivateMeetingRuntime({
       });
     }
 
-    function commitNotesDraft() {
-      cancelNotesAutoSave();
-      const activeZone = getActiveZone();
-      if (!activeZone || isSlideLockedByOther(activeZone.id)) return false;
-      const current = getMeetingNotes(activeZone.id);
+    function upsertNotesDraft(spotId, title, body) {
+      let draft = notesDrafts.get(spotId) ?? null;
+      if (!draft) {
+        draft = {
+          title,
+          body,
+          baseRevision: getMeetingNotes(spotId).revision,
+          inFlight: null,
+          conflict: false,
+          pendingOffline: false,
+        };
+        notesDrafts.set(spotId, draft);
+      } else {
+        draft.title = title;
+        draft.body = body;
+      }
+      return draft;
+    }
+
+    function commitNotesDraft({ spotId = getActiveZone()?.id ?? null, explicit = false } = {}) {
+      const activeZoneId = getActiveZone()?.id ?? null;
+      const isActiveSpot = Boolean(spotId && spotId === activeZoneId);
+      if (isActiveSpot) {
+        cancelNotesAutoSave();
+      }
+      if (!spotId || isSlideLockedByOther(spotId)) return false;
+      const current = getMeetingNotes(spotId);
+      let draft = notesDrafts.get(spotId) ?? null;
+      const rawTitle =
+        isActiveSpot && notesTitleInputEl ? notesTitleInputEl.value : (draft?.title ?? '');
+      const rawBody =
+        isActiveSpot && notesBodyInputEl ? notesBodyInputEl.value : (draft?.body ?? '');
+      if (draft) {
+        draft.title = rawTitle;
+        draft.body = rawBody;
+      }
       const validated = validateMeetingNotesDraft({
-        title: notesTitleInputEl?.value ?? '',
-        body: notesBodyInputEl?.value ?? '',
+        title: rawTitle,
+        body: rawBody,
       });
       if (!validated.ok) return false;
       if (validated.title === current.title && validated.body === current.body) {
-        controller.setNotesDirty(false);
+        notesDrafts.delete(spotId);
+        if (isActiveSpot) {
+          controller.setNotesDirty(false);
+        }
         return false;
       }
-      pendingNotesCommits.set(activeZone.id, {
+      if (draft?.conflict) {
+        if (!explicit) return false;
+        draft.baseRevision = current.revision;
+        draft.conflict = false;
+      }
+      if (!draft) {
+        draft = upsertNotesDraft(spotId, rawTitle, rawBody);
+      }
+      const baseRevision = draft.baseRevision;
+      draft.inFlight = {
         title: validated.title,
         body: validated.body,
-      });
-      const sent = triggerMeetingNotesAction?.(activeZone.id, {
+        rawTitle,
+        rawBody,
+        baseRevision,
+      };
+      const sent = triggerMeetingNotesAction?.(spotId, {
         action: 'update',
         title: validated.title,
         body: validated.body,
-        baseRevision: current.revision,
+        baseRevision,
       });
       if (sent === false) {
-        pendingNotesCommits.delete(activeZone.id);
+        draft.inFlight = null;
+        draft.pendingOffline = true;
+        if (isActiveSpot) {
+          controller.setNotesDirty(true);
+        }
         return false;
       }
+      draft.pendingOffline = false;
       return true;
     }
 
@@ -2502,8 +2575,15 @@ export function createPrivateMeetingRuntime({
     function handleNotesInput() {
       const activeZone = getActiveZone();
       if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      const draft = upsertNotesDraft(
+        activeZone.id,
+        notesTitleInputEl?.value ?? '',
+        notesBodyInputEl?.value ?? '',
+      );
       controller.setNotesDirty(true);
-      scheduleNotesAutoSave();
+      if (!draft.conflict) {
+        scheduleNotesAutoSave();
+      }
     }
 
     notesTitleInputEl?.addEventListener('focus', () => clearInput?.());
@@ -2512,7 +2592,7 @@ export function createPrivateMeetingRuntime({
     notesBodyInputEl?.addEventListener('input', handleNotesInput);
 
     notesSaveEl?.addEventListener('click', () => {
-      commitNotesDraft();
+      commitNotesDraft({ explicit: true });
     });
 
     notesClearEl?.addEventListener('click', () => {
@@ -2728,9 +2808,45 @@ export function createPrivateMeetingRuntime({
       clearPollForm();
     });
     syncPollOptionRowVisibility();
+    return { commitNotesDraft, scheduleNotesAutoSave, upsertNotesDraft };
   }
 
-  wireMeetingSlideReaderListeners();
+  const { commitNotesDraft, scheduleNotesAutoSave, upsertNotesDraft } =
+    wireMeetingSlideReaderListeners();
+
+  function flushNotesDraftForZone(spotId) {
+    cancelNotesAutoSave();
+    if (!spotId) return false;
+    let draft = notesDrafts.get(spotId) ?? null;
+    if (controller.isNotesDirty() && (notesTitleInputEl || notesBodyInputEl)) {
+      draft = upsertNotesDraft(
+        spotId,
+        notesTitleInputEl?.value ?? '',
+        notesBodyInputEl?.value ?? '',
+      );
+    }
+    if (!draft || draft.conflict || isSlideLockedByOther(spotId)) {
+      return false;
+    }
+    const validated = validateMeetingNotesDraft({
+      title: draft.title,
+      body: draft.body,
+    });
+    if (!validated.ok) return false;
+    const current = getMeetingNotes(spotId);
+    if (validated.title === current.title && validated.body === current.body) {
+      notesDrafts.delete(spotId);
+      return false;
+    }
+    if (
+      draft.inFlight &&
+      draft.inFlight.title === validated.title &&
+      draft.inFlight.body === validated.body
+    ) {
+      return false;
+    }
+    return commitNotesDraft({ spotId, explicit: false });
+  }
 
   function hydrateWelcomeSnapshot(snapshot) {
     if (!snapshot) return;
@@ -2745,7 +2861,55 @@ export function createPrivateMeetingRuntime({
     controller.syncSlide();
     controller.syncPoll(undefined, { autoExpand: true });
     controller.syncTimer();
-    controller.syncNotes(undefined, { forceSync: true });
+    controller.syncNotes(undefined, { forceSync: false });
+
+    const activeZoneId = getActiveZone()?.id ?? null;
+    for (const [spotId, draft] of [...notesDrafts.entries()]) {
+      const wasInFlight = Boolean(draft.inFlight);
+      draft.inFlight = null;
+      const serverNote = getMeetingNotes(spotId);
+      const isActiveSpot = spotId === activeZoneId;
+      if (isActiveSpot && (notesTitleInputEl || notesBodyInputEl)) {
+        draft.title = notesTitleInputEl?.value ?? draft.title;
+        draft.body = notesBodyInputEl?.value ?? draft.body;
+      }
+      const validated = validateMeetingNotesDraft({
+        title: draft.title,
+        body: draft.body,
+      });
+      if (
+        validated.ok &&
+        validated.title === serverNote.title &&
+        validated.body === serverNote.body
+      ) {
+        notesDrafts.delete(spotId);
+        if (isActiveSpot) {
+          cancelNotesAutoSave();
+          controller.syncNotes(spotId, { forceSync: true });
+        }
+        continue;
+      }
+      if (serverNote.revision === draft.baseRevision) {
+        if (!draft.conflict && isActiveSpot && (draft.pendingOffline || wasInFlight)) {
+          commitNotesDraft({ spotId, explicit: false });
+        } else if (wasInFlight) {
+          draft.pendingOffline = true;
+        }
+      } else {
+        draft.conflict = true;
+        draft.pendingOffline = false;
+        if (isActiveSpot) {
+          cancelNotesAutoSave();
+          controller.syncNotes(spotId, { forceSync: false });
+        }
+        dispatchMeetingToast(
+          translate('meeting.notesLabel'),
+          translate('meeting.notesConflictToast'),
+          MEETING_NOTES_ANNOUNCE_KEY,
+          { showToast, announcer },
+        );
+      }
+    }
   }
 
   function applyPacket(packet, { allowFeedback = true, receivedAt = null } = {}) {
@@ -2829,7 +2993,7 @@ export function createPrivateMeetingRuntime({
       case 'meeting_notes': {
         const committedDraft =
           typeof packet.spotId === 'string'
-            ? (pendingNotesCommits.get(packet.spotId) ?? null)
+            ? (notesDrafts.get(packet.spotId)?.inFlight ?? null)
             : null;
         return applyMeetingNotesPacket(packet, {
           spots: meetingSpots,
@@ -2841,13 +3005,81 @@ export function createPrivateMeetingRuntime({
           committedDraft,
           showToast: packetShowToast,
           announcer: packetAnnouncer,
-          onNotesUpdated: (_notes, spot, action, { conflict, isSelfActor }) => {
-            if (isSelfActor || conflict || action === 'clear' || action === 'sync') {
-              pendingNotesCommits.delete(spot.id);
+          onNotesUpdated: (normalized, spot, action, { conflict, isSelfActor }) => {
+            const activeZoneId = getActiveZone()?.id ?? null;
+            const isActiveSpot = spot.id === activeZoneId;
+            let draft = notesDrafts.get(spot.id) ?? null;
+
+            if (action === 'sync' && conflict) {
+              if (isActiveSpot) cancelNotesAutoSave();
+              if (!draft && isActiveSpot && (notesTitleInputEl || notesBodyInputEl)) {
+                draft = upsertNotesDraft(
+                  spot.id,
+                  notesTitleInputEl?.value ?? '',
+                  notesBodyInputEl?.value ?? '',
+                );
+              }
+              if (draft) {
+                draft.inFlight = null;
+                draft.conflict = true;
+                draft.pendingOffline = false;
+              }
+              controller.syncNotes(spot.id, { forceSync: false });
+              return;
             }
-            const forceSync = conflict || action === 'clear' || isSelfActor;
-            if (forceSync) cancelNotesAutoSave();
-            controller.syncNotes(spot.id, { forceSync });
+
+            if (action === 'clear') {
+              if (isSelfActor) {
+                notesDrafts.delete(spot.id);
+                if (isActiveSpot) cancelNotesAutoSave();
+                controller.syncNotes(spot.id, { forceSync: true });
+              } else {
+                controller.syncNotes(spot.id, { forceSync: false });
+              }
+              return;
+            }
+
+            if (isSelfActor && action === 'update') {
+              const inFlight = draft?.inFlight ?? null;
+              const rawTitle =
+                isActiveSpot && notesTitleInputEl
+                  ? notesTitleInputEl.value
+                  : (draft?.title ?? normalized.title);
+              const rawBody =
+                isActiveSpot && notesBodyInputEl
+                  ? notesBodyInputEl.value
+                  : (draft?.body ?? normalized.body);
+              const normalizedCurrentTitle = normalizeMeetingNoteTitle(rawTitle);
+              const normalizedCurrentBody = normalizeMeetingNoteBody(rawBody);
+              const matchesEcho = inFlight
+                ? rawTitle === inFlight.rawTitle && rawBody === inFlight.rawBody
+                : normalizedCurrentTitle === normalized.title &&
+                  normalizedCurrentBody === normalized.body;
+
+              if (matchesEcho) {
+                notesDrafts.delete(spot.id);
+                if (isActiveSpot) cancelNotesAutoSave();
+                controller.syncNotes(spot.id, { forceSync: true });
+              } else {
+                if (!draft) {
+                  draft = upsertNotesDraft(spot.id, rawTitle, rawBody);
+                } else {
+                  draft.title = rawTitle;
+                  draft.body = rawBody;
+                }
+                draft.inFlight = null;
+                draft.conflict = false;
+                draft.pendingOffline = false;
+                draft.baseRevision = normalized.revision;
+                controller.syncNotes(spot.id, { forceSync: false });
+                if (isActiveSpot && !isSlideLockedByOther(spot.id)) {
+                  scheduleNotesAutoSave();
+                }
+              }
+              return;
+            }
+
+            controller.syncNotes(spot.id, { forceSync: false });
           },
           t: translate,
         });
@@ -2888,7 +3120,7 @@ export function createPrivateMeetingRuntime({
     meetingPolls.clear();
     meetingTimers.clear();
     meetingNotes.clear();
-    pendingNotesCommits.clear();
+    notesDrafts.clear();
     controller.reset();
   }
 
@@ -2900,8 +3132,14 @@ export function createPrivateMeetingRuntime({
     getPollBodyEl: () => pollBodyEl,
     isSlideLockedByOther,
     setActiveZone: (zone) => {
-      if ((zone?.id ?? null) !== (controller.getActiveZone()?.id ?? null)) {
-        cancelNotesAutoSave();
+      const prevZoneId = controller.getActiveZone()?.id ?? null;
+      const nextZoneId = zone?.id ?? null;
+      if (prevZoneId !== nextZoneId) {
+        if (prevZoneId) {
+          flushNotesDraftForZone(prevZoneId);
+        } else {
+          cancelNotesAutoSave();
+        }
       }
       controller.setActiveZone(zone);
     },
