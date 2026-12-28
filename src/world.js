@@ -2695,7 +2695,7 @@ export function createWorld(canvas, names, initialGraphics) {
       fireflies.update(ambientTime);
       beginNameplateFrame();
       try {
-        npcSystem?.update(ambientTime, ambientDt, camera, width, height);
+        npcSystem?.update(ambientTime, ambientDt, camera, width, height, player);
         const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
         localAvatarUpdate.sitting = sitting;
         characters.animateLocal(
