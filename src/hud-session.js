@@ -16,6 +16,7 @@ import {
   regionAt,
   resolveSlidingStep,
   spots,
+  transit,
   WALK_SPEED,
   walks,
 } from '../shared/navigation.js';
@@ -159,6 +160,13 @@ import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
 } from './shortcuts.js';
+import {
+  isCandleShrine,
+  playFeedbackAudio,
+  resolveSpotDiscoveryFeedback,
+  resolveSpotInteractionFeedback,
+  resolveStreetEventFeedback,
+} from './spot-feedback.js';
 import {
   computeVisitorCardPosition,
   createVisitorActionRows,
@@ -3950,25 +3958,21 @@ export function createHudSession(bridge) {
           persistJournalProgress();
           districtMap?.syncProgress();
           eventCooldowns.set(ev.id, nowMs);
-          world.celebrate(ev.effect, x, north, floor);
-          if (ev.notes) playNotes(ev.notes);
-          else if (ev.effect === 'station_bell') playBell();
-          else if (ev.effect === 'alebrije_swoop') {
-            const dx = ev.x - x;
-            const dn = ev.north - north;
-            const horiz = Math.hypot(dx, dn);
-            const rightX = Math.cos(world.yaw);
-            const rightN = -Math.sin(world.yaw);
-            const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-            cocoAudio.playAlebrijeSwoop?.(pan);
-          }
+          const feedback = resolveStreetEventFeedback(ev, {
+            firstTime: true,
+            player: { x, north },
+            yaw: world.yaw,
+          });
+          world.celebrate(feedback.effect, x, north, floor);
+          playFeedbackAudio(cocoAudio, feedback.audio);
           const locEv = localizeEvent(ev);
           showToast(`${locEv.title} (${triggeredEvents.size}/${events.length})`, locEv.detail);
           break;
         } else if (nowMs - lastAt > 42_000) {
           // Re-visiting any street gently replays its magical visual swirl so every walk stays alive!
           eventCooldowns.set(ev.id, nowMs);
-          world.celebrate(ev.effect, x, north, floor);
+          const feedback = resolveStreetEventFeedback(ev, { firstTime: false });
+          world.celebrate(feedback.effect, x, north, floor);
           break;
         }
       }
@@ -3992,13 +3996,12 @@ export function createHudSession(bridge) {
       discoveredSpots.add(nearestSpot.id);
       persistJournalProgress();
       districtMap?.syncProgress();
-      world.celebrate(nearestSpot.event, x, north, floor);
-      if (
-        nearestSpot.kind === 'shop' ||
-        nearestSpot.kind === 'shrine' ||
-        nearestSpot.kind === 'concert'
-      )
-        playNotes();
+      const feedback = resolveSpotDiscoveryFeedback(nearestSpot, {
+        player: { x, north },
+        yaw: world.yaw,
+      });
+      world.celebrate(feedback.effect, x, north, floor);
+      playFeedbackAudio(cocoAudio, feedback.audio);
       const locSpot = localizeSpot(nearestSpot);
       showToast(`${locSpot.name} (${discoveredSpots.size}/${spots.length})`, locSpot.subtitle);
     }
@@ -4168,7 +4171,7 @@ export function createHudSession(bridge) {
       let label = locSpot.action;
       if (spot.kind === 'fitness' && gymReps > 0)
         label = t('prompt.fitnessReps', { action: locSpot.action, count: gymReps });
-      else if (spot.kind === 'shrine' && candlesLit > 0)
+      else if (isCandleShrine(spot) && candlesLit > 0)
         label = t('prompt.candlesLit', { action: locSpot.action, count: candlesLit });
       else if (spot.kind === 'supermarket' && marketSamples > 0)
         label = t('prompt.marketSamples', { action: locSpot.action, count: marketSamples });
@@ -4423,53 +4426,28 @@ export function createHudSession(bridge) {
         triggerMeetingSlideAction(spot.id, action);
         return;
       }
-      if (spot.kind === 'supermarket') {
-        marketSamples += 1;
-        playNotes([523.25, 659.25, 783.99, 1046.5], 'sine', 0.05, 0.5);
-        world.celebrate('supermarket_chime', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.marketDetail', { count: marketSamples }));
-        checkInteractions();
-        return;
+      const feedback = resolveSpotInteractionFeedback(spot, {
+        locSpot,
+        transit,
+        counters: { gymReps, candlesLit, marketSamples },
+        player: self,
+        yaw: world.yaw,
+      });
+      gymReps = feedback.counters.gymReps;
+      candlesLit = feedback.counters.candlesLit;
+      marketSamples = feedback.counters.marketSamples;
+      playFeedbackAudio(cocoAudio, feedback.audio);
+      if (feedback.effect) {
+        world.celebrate(feedback.effect, self.x, self.north, self.floor);
       }
-      if (spot.kind === 'fitness') {
-        gymReps += 1;
-        const milestone = gymReps % 3 === 0;
-        if (milestone) world.celebrate('concert_finale', self.x, self.north, self.floor);
-        showToast(
-          t('toast.fitnessTitle', { count: gymReps }),
-          milestone ? t('toast.fitnessMilestone') : t('toast.fitnessContinue'),
-        );
-        checkInteractions();
-        return;
-      }
-      if (spot.kind === 'shop' || spot.kind === 'concert') {
-        playNotes([293.66, 369.99, 440.0, 587.33, 739.99]);
-        world.celebrate('concert_finale', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.concertDetail'));
-        return;
-      }
-      if (spot.kind === 'shrine') {
-        candlesLit += 1;
-        playNotes([261.63, 329.63, 392.0, 523.25]);
-        world.celebrate('shrine_lanterns', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.shrineDetail', { count: candlesLit }));
-        checkInteractions();
-        return;
-      }
-      if (spot.kind === 'cave') {
-        playNotes([392.0, 493.88, 587.33, 783.99], 'sine', 0.08, 1.1);
-        world.celebrate('crystal_shimmer', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.caveDetail'));
-        return;
-      }
-      if (spot.kind === 'station') {
-        playBell();
-        world.celebrate('station_bell', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.stationDetail'));
-        return;
-      }
-      world.celebrate(spot.event, self.x, self.north, self.floor);
-      showToast(locSpot.name, locSpot.subtitle);
+      const toastTitle = feedback.toast.titleKey
+        ? t(feedback.toast.titleKey, feedback.toast.titleParams)
+        : feedback.toast.title;
+      const toastDetail = feedback.toast.detailKey
+        ? t(feedback.toast.detailKey, feedback.toast.detailParams)
+        : feedback.toast.detail;
+      showToast(toastTitle, toastDetail);
+      if (feedback.refreshInteractions) checkInteractions();
     }
   }
 
