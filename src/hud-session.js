@@ -3323,6 +3323,40 @@ export function createHudSession(bridge) {
     syncGroundRing(photoMode ? { hover: null } : undefined);
   }
 
+  function renderVoiceRangeMicStatus({
+    tone,
+    privateKey,
+    spotlightKey,
+    rangeKey,
+    announce,
+    inRangeCount,
+  }) {
+    const count =
+      inRangeCount !== undefined
+        ? inRangeCount
+        : countVisitorsInVoiceRange(self, others, { blockedPeers });
+    const privateZone = getActivePrivateZone();
+    const spotlightZone = privateZone ? null : getActiveSpotlightZone();
+    const message = privateZone
+      ? t(privateKey, {
+          count,
+          name: localizeSpot(privateZone).name,
+        })
+      : spotlightZone
+        ? t(spotlightKey, {
+            count,
+            name: localizeSpot(spotlightZone).name,
+          })
+        : t(rangeKey, {
+            count,
+            full: FULL_VOLUME_METRES,
+            silent: SILENT_METRES,
+          });
+    setMicStatusText(tone, message);
+    if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+    syncMicDescribedBy();
+  }
+
   function renderMicStatus({ announce = true, inRangeCount = undefined } = {}) {
     if (getVoiceBlocked()) {
       const message = t('voice.playbackBlocked');
@@ -3351,30 +3385,14 @@ export function createHudSession(bridge) {
     }
     hideMicRecovery();
     if (micState === 'on') {
-      const count =
-        inRangeCount !== undefined
-          ? inRangeCount
-          : countVisitorsInVoiceRange(self, others, { blockedPeers });
-      const privateZone = getActivePrivateZone();
-      const spotlightZone = privateZone ? null : getActiveSpotlightZone();
-      const message = privateZone
-        ? t('voice.micOnPrivateCount', {
-            count,
-            name: localizeSpot(privateZone).name,
-          })
-        : spotlightZone
-          ? t('voice.micOnSpotlightCount', {
-              count,
-              name: localizeSpot(spotlightZone).name,
-            })
-          : t('voice.micOnRangeCount', {
-              count,
-              full: FULL_VOLUME_METRES,
-              silent: SILENT_METRES,
-            });
-      setMicStatusText('active', message);
-      if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
-      syncMicDescribedBy();
+      renderVoiceRangeMicStatus({
+        tone: 'active',
+        privateKey: 'voice.micOnPrivateCount',
+        spotlightKey: 'voice.micOnSpotlightCount',
+        rangeKey: 'voice.micOnRangeCount',
+        announce,
+        inRangeCount,
+      });
       return;
     }
     if (micState === 'pending') {
@@ -3385,40 +3403,19 @@ export function createHudSession(bridge) {
       return;
     }
     if (micState === 'standby') {
-      const count =
-        inRangeCount !== undefined
-          ? inRangeCount
-          : countVisitorsInVoiceRange(self, others, { blockedPeers });
-      const privateZone = getActivePrivateZone();
-      const spotlightZone = privateZone ? null : getActiveSpotlightZone();
-      const message = privateZone
-        ? t(
-            coarsePointer.matches
-              ? 'voice.pttStandbyTouchPrivateCount'
-              : 'voice.pttStandbyPrivateCount',
-            {
-              count,
-              name: localizeSpot(privateZone).name,
-            },
-          )
-        : spotlightZone
-          ? t(
-              coarsePointer.matches
-                ? 'voice.pttStandbyTouchSpotlightCount'
-                : 'voice.pttStandbySpotlightCount',
-              {
-                count,
-                name: localizeSpot(spotlightZone).name,
-              },
-            )
-          : t(coarsePointer.matches ? 'voice.pttStandbyTouchCount' : 'voice.pttStandbyCount', {
-              count,
-              full: FULL_VOLUME_METRES,
-              silent: SILENT_METRES,
-            });
-      setMicStatusText('standby', message);
-      if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
-      syncMicDescribedBy();
+      const isCoarsePointer = coarsePointer.matches;
+      renderVoiceRangeMicStatus({
+        tone: 'standby',
+        privateKey: isCoarsePointer
+          ? 'voice.pttStandbyTouchPrivateCount'
+          : 'voice.pttStandbyPrivateCount',
+        spotlightKey: isCoarsePointer
+          ? 'voice.pttStandbyTouchSpotlightCount'
+          : 'voice.pttStandbySpotlightCount',
+        rangeKey: isCoarsePointer ? 'voice.pttStandbyTouchCount' : 'voice.pttStandbyCount',
+        announce,
+        inRangeCount,
+      });
       return;
     }
     setMicStatusText(null, '');
@@ -6795,6 +6792,17 @@ export function createHudSession(bridge) {
     activeSpeakerHud.sync({ rangeByPeer });
   }
 
+  function syncClosedRosterVoiceRange() {
+    const needChatScope = Boolean(chatScopeBar && !chatBody?.hidden);
+    const needMicStatus = micState === 'on' || micState === 'standby';
+    if (!needChatScope && !needMicStatus) return;
+    const { inRangeCount, nearbyChatCount } = countVoiceRangePeers(self, others, {
+      blockedPeers,
+    });
+    if (needChatScope) renderChatScope({ nearbyCount: nearbyChatCount });
+    if (needMicStatus) renderMicStatus({ announce: false, inRangeCount });
+  }
+
   function refreshRosterAreas() {
     rosterRefreshTimer = null;
     lastRosterRefresh = performance.now();
@@ -6803,15 +6811,7 @@ export function createHudSession(bridge) {
       if (self && isVisitorCardOpen()) {
         syncOpenVisitorCard();
       }
-      const needChatScope = Boolean(chatScopeBar && !chatBody.hidden);
-      const needMicStatus = micState === 'on' || micState === 'standby';
-      if (needChatScope || needMicStatus) {
-        const { inRangeCount, nearbyChatCount } = countVoiceRangePeers(self, others, {
-          blockedPeers,
-        });
-        if (needChatScope) renderChatScope({ nearbyCount: nearbyChatCount });
-        if (needMicStatus) renderMicStatus({ announce: false, inRangeCount });
-      }
+      syncClosedRosterVoiceRange();
       if (self && activeSpeakerHud.needsRangeSync()) {
         activeSpeakerHud.sync();
       }
@@ -6869,15 +6869,7 @@ export function createHudSession(bridge) {
       rosterPresenceDirty = true;
       rosterRefreshExistingDirty = rosterRefreshExistingDirty || refreshExisting;
       soloBannerController.syncPresence(others.size);
-      const needChatScope = Boolean(chatScopeBar && !chatBody?.hidden);
-      const needMicStatus = micState === 'on' || micState === 'standby';
-      if (needChatScope || needMicStatus) {
-        const { inRangeCount, nearbyChatCount } = countVoiceRangePeers(self, others, {
-          blockedPeers,
-        });
-        if (needChatScope) renderChatScope({ nearbyCount: nearbyChatCount });
-        if (needMicStatus) renderMicStatus({ announce: false, inRangeCount });
-      }
+      syncClosedRosterVoiceRange();
       if (isMentionPopoverOpen()) updateMentionAutocomplete();
       syncOpenVisitorCard();
       if (activeSpeakerHud.needsRangeSync()) {
