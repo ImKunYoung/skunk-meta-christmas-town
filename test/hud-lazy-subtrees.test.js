@@ -343,16 +343,24 @@ test('src/hud-session.js wires syncLazyOverlayTriggers across mount, late-mount,
   );
   assert.match(
     hudSessionSrc,
-    /syncLazyOverlayTriggers\(\[controlsHelpToggle,\s*onboardingHelpBtn\],\s*\{\s*controlsId:\s*'controls-help-modal'/,
+    /function registerLazyModalOverlay\([\s\S]*?syncLazyOverlayTriggers\(getSyncTriggers\(\),\s*\{\s*controlsId,/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /const controlsHelpModal = registerLazyModalOverlay\(\{\s*id:\s*'controls-help',\s*controlsId:\s*'controls-help-modal',[\s\S]*?getSyncTriggers:\s*\(\)\s*=>\s*\[controlsHelpToggle,\s*onboardingHelpBtn\]/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /const inviteShareModal = registerLazyModalOverlay\(\{\s*id:\s*'invite-share',\s*controlsId:\s*'invite-share-modal',[\s\S]*?getSyncTriggers:\s*\(\)\s*=>\s*\[hudInviteButton,\s*rosterSoloInvite,\s*soloWelcomeInvite\]/,
   );
   // Late-mounted onboarding and settings triggers inherit mounted overlay state
   assert.match(
     hudSessionSrc,
-    /overlayManager\.attachTrigger\('controls-help',\s*onboardingHelpBtn\);\s*syncControlsHelpTriggers\(\);/,
+    /overlayManager\.attachTrigger\('controls-help',\s*onboardingHelpBtn\);\s*controlsHelpModal\.syncTriggers\(\);/,
   );
   assert.match(
     hudSessionSrc,
-    /overlayManager\.attachTrigger\('controls-help',\s*controlsHelpToggle,\s*\{\s*expanded:\s*true\s*\}\);\s*syncControlsHelpTriggers\(\);/,
+    /overlayManager\.attachTrigger\('controls-help',\s*controlsHelpToggle,\s*\{\s*expanded:\s*true\s*\}\);\s*controlsHelpModal\.syncTriggers\(\);/,
   );
   assert.match(
     hudSessionSrc,

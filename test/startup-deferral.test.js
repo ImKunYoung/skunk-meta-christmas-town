@@ -241,8 +241,13 @@ test('src/main.js scopes static applyLocale() sweeps on default English boot and
   );
   assert.match(
     hudSrc,
-    /if \(getLocale\(\) !== 'en'\)\s*\{\s*applyStaticLocale\(controlsHelp\.modal\);\s*\}/,
-    'ensureControlsHelp() must localize #controls-help-modal on first mount when locale is not en',
+    /function registerLazyModalOverlay\([\s\S]*?if \(getLocale\(\) !== 'en'\)\s*\{\s*applyStaticLocale\(instance\.modal\);\s*\}/,
+    'registerLazyModalOverlay() must localize lazy modals on first mount when locale is not en',
+  );
+  assert.match(
+    hudSrc,
+    /const controlsHelpModal = registerLazyModalOverlay\(\{\s*id:\s*'controls-help',/,
+    'controls-help must be registered via registerLazyModalOverlay()',
   );
 });
 
