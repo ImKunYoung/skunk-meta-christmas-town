@@ -301,12 +301,16 @@ function isValidPeerId(value) {
   return typeof value === 'string' && value.length === 36 && PEER_ID_RE.test(value);
 }
 
+function isPeerInviteAvailable(targetPeer) {
+  return Boolean(targetPeer) && !targetPeer.player.quietMode && targetPeer.player.status !== 'busy';
+}
+
 function isPeerVoiceAvailableTo(targetPeer, senderId) {
   return !targetPeer.player.quietMode && !targetPeer.blockedIds.has(senderId);
 }
 
 function isPeerAvailableTo(targetPeer, senderId) {
-  return isPeerVoiceAvailableTo(targetPeer, senderId) && targetPeer.player.status !== 'busy';
+  return isPeerInviteAvailable(targetPeer) && !targetPeer.blockedIds.has(senderId);
 }
 
 function meetingSpotDistance(player, spot) {
@@ -459,7 +463,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   function resolveInvitePose(invite, existingPeers, existingPlayers) {
     if (invite.hostId) {
       const hostPeer = existingPeers.find((peer) => peer.player.id === invite.hostId);
-      if (hostPeer && !hostPeer.player.quietMode) {
+      if (isPeerInviteAvailable(hostPeer)) {
         if (hostPeer.riding?.vehicle) {
           const plat = findNearestStandablePlatform(
             hostPeer.riding.vehicle,
