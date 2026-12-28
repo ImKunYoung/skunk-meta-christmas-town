@@ -931,6 +931,33 @@ test('hasNearby scopes to actual distance and paused reduced-motion expires acti
   );
 });
 
+test('createSoaringAlebrijes().getPositions() returns live { id, x, north, floor } coordinates for every flock member', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const defs = alebrijes.getDefinitions();
+
+  const initial = alebrijes.getPositions();
+  assert.equal(initial.length, defs.length);
+  for (let i = 0; i < defs.length; i += 1) {
+    assert.equal(initial[i].id, defs[i].id);
+    assert.equal(Number.isFinite(initial[i].x), true);
+    assert.equal(Number.isFinite(initial[i].north), true);
+    assert.equal(Number.isFinite(initial[i].floor), true);
+  }
+
+  alebrijes.update(4.5);
+  const moved = alebrijes.getPositions();
+  assert.equal(moved.length, defs.length);
+  const movedCount = moved.filter(
+    (pos, i) => Math.hypot(pos.x - initial[i].x, pos.north - initial[i].north) > 1,
+  ).length;
+  assert.equal(
+    movedCount,
+    defs.length,
+    'all soaring alebrijes should advance to new live coordinates after update()',
+  );
+});
+
 test('riding a trolley or cable car triggers throttled 450ms alebrije sightings while keeping disembark prompt intact', async () => {
   const vm = await import('node:vm');
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');

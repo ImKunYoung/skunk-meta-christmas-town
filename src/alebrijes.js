@@ -531,6 +531,15 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     return true;
   }
 
+  function getPositions() {
+    return flock.map((f) => ({
+      id: f.s.id,
+      x: f.x,
+      north: -f.z,
+      floor: f.y,
+    }));
+  }
+
   function dispose() {
     scene.remove(bodies, wings, tails, stardust.points);
     bodies.dispose();
@@ -556,6 +565,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     setDensity: (density) => stardust.setDensity(density),
     setScale: (scale) => stardust.setScale(scale),
     getDefinitions: () => specs.slice(),
+    getPositions,
     stardust,
   };
 }

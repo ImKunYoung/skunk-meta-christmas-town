@@ -2496,6 +2496,17 @@ def populate_npcs_and_path_events(layout):
     layout.alebrijes.extend(dict(item) for item in ALEBRIJES)
     layout.meetingScreens.extend(dict(item) for item in MEETING_SCREENS)
     layout.overlays.extend(dict(item) for item in OVERLAYS)
+    for bench in EXPANSION_RUNTIME_BENCHES:
+        layout.add_bench(
+            bench['id'],
+            bench['name'],
+            bench['x'],
+            bench['north'],
+            bench['floor'],
+            bench['yaw'],
+            bench['label'],
+            runtime=True,
+        )
 
 
 TROLLEY_VEHICLES = [
@@ -2951,3 +2962,78 @@ OVERLAYS = [{'id': 'east-overlook-pavilion',
   'floor': 18,
   'accent': 16762949,
   'secondary': 16735882}]
+
+EXPANSION_RUNTIME_BENCHES = [
+    {
+        'id': 'acantilado-terrace-bench',
+        'name': 'Chocolatería Cliff Terrace Bench',
+        'x': -177,
+        'north': 278,
+        'floor': 10.2,
+        'yaw': 1.5708,
+        'label': 'Sit & Drink Hot Chocolate',
+    },
+    {
+        'id': 'estacion-plaza-bench',
+        'name': 'Café de la Estación Plaza Bench',
+        'x': 145,
+        'north': 114,
+        'floor': 2.7,
+        'yaw': -1.5708,
+        'label': 'Sip Espresso Before Boarding',
+    },
+    {
+        'id': 'mirador-west-terrace-bench',
+        'name': 'Mirador West Terrace Bench',
+        'x': -209,
+        'north': 206,
+        'floor': 8.1,
+        'yaw': 1.5708,
+        'label': 'Sit at Café Terrace',
+    },
+    {
+        'id': 'lower-city-pavilion-bench',
+        'name': 'Lower City Pavilion Bench',
+        'x': -43.5,
+        'north': 34,
+        'floor': -3.6,
+        'yaw': 0,
+        'label': 'Sit & Enjoy Lantern Glow',
+    },
+    {
+        'id': 'casa-plaza-bench',
+        'name': 'Plaza Casa Hearth Bench',
+        'x': -17.2,
+        'north': 69.4,
+        'floor': 0.9,
+        'yaw': 0,
+        'label': 'Sit & Rest',
+    },
+    {
+        'id': 'casa-belfry-bench',
+        'name': 'Belfry Court Casa Bench',
+        'x': -8.8,
+        'north': 105,
+        'floor': 2.7,
+        'yaw': 3.1416,
+        'label': 'Sit & Rest',
+    },
+    {
+        'id': 'casa-balcony-bench',
+        'name': 'Lantern Balcony Casa Reading Bench',
+        'x': -15.8,
+        'north': 56.6,
+        'floor': 9,
+        'yaw': 0,
+        'label': 'Sit & Enjoy Lantern Glow',
+    },
+    {
+        'id': 'casa-arco-oeste-bench',
+        'name': 'Arco de las Estrellas Casa Bench',
+        'x': -122.4,
+        'north': 350.9,
+        'floor': 11.9335,
+        'yaw': 0.3,
+        'label': 'Sit & Rest',
+    },
+]

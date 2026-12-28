@@ -196,6 +196,8 @@ function setupDistrictMapHarness({
   withGeometry = true,
   self = { id: 'self', name: 'Miguel', color: '#ffd166', x: 0, north: 0, floor: 0, angle: 0 },
   others = new Map(),
+  getNpcs = null,
+  getAlebrijes = null,
   discoveredSpots = new Set(),
   triggeredEvents = new Set(),
   metNpcs = new Set(),
@@ -223,6 +225,8 @@ function setupDistrictMapHarness({
   register('g', 'modal-map-regions', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-transit', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-landmarks', 'http://www.w3.org/2000/svg');
+  register('g', 'modal-map-npcs', 'http://www.w3.org/2000/svg');
+  register('g', 'modal-map-alebrijes', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-visitors', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-waypoint', 'http://www.w3.org/2000/svg');
   const selfGroup = register('g', 'modal-map-self', 'http://www.w3.org/2000/svg');
@@ -230,7 +234,16 @@ function setupDistrictMapHarness({
   selfGroup.children[0].className = 'self-arrow';
 
   const filterBar = register('div', 'map-filter-bar');
-  for (const filterId of ['all', 'transit', 'cafes', 'shrines', 'shops', 'visitors']) {
+  for (const filterId of [
+    'all',
+    'transit',
+    'cafes',
+    'shrines',
+    'shops',
+    'npcs',
+    'alebrijes',
+    'visitors',
+  ]) {
     const chip = createMockElement('button');
     chip.className = 'map-filter-chip';
     chip.setAttribute('data-filter', filterId);
@@ -313,6 +326,8 @@ function setupDistrictMapHarness({
     geometry: withGeometry ? buildMapGeometry() : null,
     getSelf: () => currentSelf,
     getOthers: () => others,
+    getNpcs,
+    getAlebrijes,
     discoveredSpots,
     triggeredEvents,
     metNpcs,
@@ -1611,6 +1626,195 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
       targetType: 'transit',
       platformId: 'teleferico-norte:start',
     });
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('Resident and Alebrije map pins are opt-in, refresh live snapshot coordinates, and support keyboard/progress/locale sync', () => {
+  const patrollingNpc = npcs.find((n) => n.id === 'npc-lower-stroll-1') ?? npcs[0];
+  const staticStart = patrollingNpc.path?.[0] ?? [0, 0, patrollingNpc.floor ?? 0];
+  let liveNpcPos = {
+    id: patrollingNpc.id,
+    x: staticStart[0] + 62.5,
+    north: staticStart[1] + 44.25,
+    floor: patrollingNpc.floor ?? 0,
+  };
+  let liveAlebrijes = [
+    {
+      id: alebrijes[0].id,
+      x: (alebrijes[0].cx ?? 0) + 28.5,
+      north: -(alebrijes[0].cz ?? 0) + 19.75,
+      floor: (alebrijes[0].cy ?? 26) + 3,
+    },
+  ];
+
+  const metNpcs = new Set();
+  const spottedAlebrijes = new Set();
+  const harness = setupDistrictMapHarness({
+    getNpcs: () => [liveNpcPos],
+    getAlebrijes: () => liveAlebrijes,
+    metNpcs,
+    spottedAlebrijes,
+  });
+  const { map, byId } = harness;
+
+  try {
+    const npcsLayer = byId.get('modal-map-npcs');
+    const alebrijesLayer = byId.get('modal-map-alebrijes');
+    const landmarksLayer = byId.get('modal-map-landmarks');
+    const filterBar = byId.get('map-filter-bar');
+    const filterChips = filterBar.querySelectorAll('.map-filter-chip');
+    const clickFilter = (id) => {
+      const chip = filterChips.find((c) => c.dataset.filter === id);
+      filterBar.dispatchEvent({ type: 'click', target: chip });
+    };
+
+    // Before open(): character layers must remain unhydrated
+    assert.equal(npcsLayer.children.length, 0);
+    assert.equal(alebrijesLayer.children.length, 0);
+
+    // On open() under default All filter with empty search and no selection: 0 character pins clutter the canvas
+    map.open();
+    assert.equal(npcsLayer.children.length, 0);
+    assert.equal(alebrijesLayer.children.length, 0);
+
+    // Activating Residents filter renders all 69 resident pins at live snapshot positions and dims landmarks
+    clickFilter('npcs');
+    assert.equal(npcsLayer.children.length, npcs.length);
+    assert.equal(alebrijesLayer.children.length, 0);
+    assert.equal(landmarksLayer.children[0].classList.contains('is-dimmed'), true);
+
+    const npcPin = npcsLayer.children.find((el) => el.dataset.pinId === patrollingNpc.id);
+    assert.ok(npcPin, 'expected patrolling resident pin');
+    assert.equal(
+      npcPin.getAttribute('transform'),
+      `translate(${liveNpcPos.x.toFixed(2)} ${(-liveNpcPos.north).toFixed(2)})`,
+    );
+    assert.equal(npcPin.querySelector('use')?.getAttribute('href'), '#map-pin-npc');
+    assert.equal(npcPin.classList.contains('is-discovered'), false);
+
+    // Keyboard activation (Enter) opens detail card with live coordinates, nearest transit, and highlights pin
+    npcPin.dispatchEvent({ type: 'keydown', key: 'Enter' });
+    assert.equal(byId.get('map-detail-card').hidden, false);
+    assert.equal(npcPin.classList.contains('is-selected'), true);
+    assert.equal(byId.get('map-detail-title').textContent, localizeNpc(patrollingNpc, 'en').name);
+    assert.match(byId.get('map-detail-extra').textContent, /^Nearest transit: /);
+
+    // Setting waypoint uses live snapshot coordinates rather than static path[0]
+    byId.get('map-detail-waypoint').dispatchEvent({ type: 'click' });
+    assert.equal(map.getWaypoint()?.kind, 'npc');
+    assert.equal(map.getWaypoint()?.x, liveNpcPos.x);
+    assert.equal(map.getWaypoint()?.north, liveNpcPos.north);
+
+    // syncProgress updates met state and aria-label on the resident pin
+    metNpcs.add(patrollingNpc.id);
+    map.syncProgress();
+    assert.equal(npcPin.classList.contains('is-discovered'), true);
+    assert.ok(npcPin.getAttribute('aria-label').includes(t('map.discovered')));
+
+    // Dismissing detail card and returning to All filter clears unselected resident pins
+    byId.get('map-detail-close').dispatchEvent({ type: 'click' });
+    clickFilter('all');
+    assert.equal(npcsLayer.children.length, 0);
+
+    // Selecting patrolling resident from Journal refreshes live position, pans to it, and reveals/highlights its pin
+    liveNpcPos = {
+      id: patrollingNpc.id,
+      x: staticStart[0] + 85.0,
+      north: staticStart[1] - 12.5,
+      floor: patrollingNpc.floor ?? 0,
+    };
+    byId.get('journal-view-npcs').dispatchEvent({ type: 'click' });
+    const npcJournalBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    const targetName = localizeNpc(patrollingNpc, 'en').name;
+    const targetBtn = npcJournalBtns.find((b) =>
+      b.querySelector('.journal-item-title')?.textContent.includes(targetName),
+    );
+    assert.ok(targetBtn, 'expected patrolling resident button in Journal');
+    targetBtn.dispatchEvent({ type: 'click' });
+
+    assert.equal(
+      npcsLayer.children.length,
+      1,
+      'Journal selection under All filter must reveal only the selected resident pin',
+    );
+    const highlightedNpcPin = npcsLayer.children[0];
+    assert.equal(highlightedNpcPin.dataset.pinId, patrollingNpc.id);
+    assert.equal(highlightedNpcPin.classList.contains('is-selected'), true);
+    assert.equal(
+      highlightedNpcPin.getAttribute('transform'),
+      `translate(${liveNpcPos.x.toFixed(2)} ${(-liveNpcPos.north).toFixed(2)})`,
+    );
+
+    // Focus visibility (ensurePinVisible) keeps focused character pin inside viewBox when zoomed in
+    const svg = byId.get('district-map-svg');
+    byId.get('map-zoom-in').dispatchEvent({ type: 'click' });
+    highlightedNpcPin.dispatchEvent({ type: 'focus' });
+    const vbParts = svg.getAttribute('viewBox').split(' ').map(Number);
+    const vbCenterX = vbParts[0] + vbParts[2] / 2;
+    const vbCenterY = vbParts[1] + vbParts[3] / 2;
+    assert.ok(Math.abs(vbCenterX - liveNpcPos.x) < 100);
+    assert.ok(Math.abs(vbCenterY - -liveNpcPos.north) < 100);
+
+    // Activating Alebrijes filter renders all alebrije pins at live positions (and orbit fallback for others)
+    byId.get('map-detail-close').dispatchEvent({ type: 'click' });
+    clickFilter('alebrijes');
+    assert.equal(alebrijesLayer.children.length, alebrijes.length);
+    const liveAlPin = alebrijesLayer.children.find((el) => el.dataset.pinId === alebrijes[0].id);
+    assert.ok(liveAlPin, 'expected live alebrije pin');
+    assert.equal(liveAlPin.querySelector('use')?.getAttribute('href'), '#map-pin-alebrije');
+    assert.equal(
+      liveAlPin.getAttribute('transform'),
+      `translate(${liveAlebrijes[0].x.toFixed(2)} ${(-liveAlebrijes[0].north).toFixed(2)})`,
+    );
+
+    // Spacebar activation + syncProgress spotted update + KO locale refresh
+    liveAlPin.dispatchEvent({ type: 'keydown', key: ' ' });
+    assert.equal(liveAlPin.classList.contains('is-selected'), true);
+    spottedAlebrijes.add(alebrijes[0].id);
+    map.syncProgress();
+    assert.equal(liveAlPin.classList.contains('is-discovered'), true);
+
+    setLocale('ko');
+    map.refreshLocale();
+    assert.ok(liveAlPin.getAttribute('aria-label').includes('알레브리헤'));
+    setLocale('en');
+    map.refreshLocale();
+
+    // Unloaded alebrije fallback: when getAlebrijes returns [], selecting from Journal falls back to orbit center
+    byId.get('map-detail-close').dispatchEvent({ type: 'click' });
+    clickFilter('all');
+    assert.equal(alebrijesLayer.children.length, 0);
+    liveAlebrijes = [];
+    byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
+    const alBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    const firstAlName = localizeAlebrije(alebrijes[0], 'en').name;
+    const firstAlBtn = alBtns.find((b) =>
+      b.querySelector('.journal-item-title')?.textContent.includes(firstAlName),
+    );
+    firstAlBtn.dispatchEvent({ type: 'click' });
+
+    const fallbackPoint = resolveAlebrijeGroundPoint(alebrijes[0]);
+    assert.equal(alebrijesLayer.children.length, 1);
+    assert.equal(alebrijesLayer.children[0].classList.contains('is-selected'), true);
+    assert.equal(
+      alebrijesLayer.children[0].getAttribute('transform'),
+      `translate(${fallbackPoint.x.toFixed(2)} ${(-fallbackPoint.north).toFixed(2)})`,
+    );
+
+    // Search query under All filter reveals matching resident pins with is-search-match
+    byId.get('map-detail-close').dispatchEvent({ type: 'click' });
+    const searchInput = byId.get('map-search');
+    searchInput.value = targetName;
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.ok(
+      npcsLayer.children.some(
+        (el) => el.dataset.pinId === patrollingNpc.id && el.classList.contains('is-search-match'),
+      ),
+      'search match under All filter must reveal matching resident pin with is-search-match',
+    );
   } finally {
     setLocale('en');
     harness.cleanup();

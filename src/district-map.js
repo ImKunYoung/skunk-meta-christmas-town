@@ -188,6 +188,8 @@ export function createDistrictMap({
   geometry = null,
   getSelf,
   getOthers,
+  getNpcs = null,
+  getAlebrijes = null,
   isPeerBlocked = null,
   blockedPeers = null,
   discoveredSpots,
@@ -219,6 +221,8 @@ export function createDistrictMap({
   const modalRegions = get('modal-map-regions');
   const modalTransitLayer = get('modal-map-transit');
   const modalLandmarksLayer = get('modal-map-landmarks');
+  const modalNpcsLayer = get('modal-map-npcs');
+  const modalAlebrijesLayer = get('modal-map-alebrijes');
   const modalVisitorsLayer = get('modal-map-visitors');
   const modalWaypointLayer = get('modal-map-waypoint');
   const modalSelfGroup = get('modal-map-self');
@@ -320,6 +324,8 @@ export function createDistrictMap({
 
   const spotPinEls = new Map();
   const transitPinEls = new Map();
+  const npcPinEls = new Map();
+  const alebrijePinEls = new Map();
   const visitorPins = new Map();
   const visitorGroupEls = new Map();
   const visitorRowEls = new Map();
@@ -380,38 +386,106 @@ export function createDistrictMap({
     }));
     enrichedNpcs = npcs.map((n) => {
       const home = n.path?.[0] ?? [0, 0, n.floor ?? 0];
-      const x = home[0] ?? 0;
-      const north = home[1] ?? 0;
-      const floor = n.floor ?? home[2] ?? 0;
+      const staticX = home[0] ?? 0;
+      const staticNorth = home[1] ?? 0;
+      const staticFloor = n.floor ?? home[2] ?? 0;
       return {
         ...n,
-        x,
-        north,
-        floor,
-        district: districtOf(x, north, floor),
-        vx: x,
-        vy: -north,
+        staticX,
+        staticNorth,
+        staticFloor,
+        x: staticX,
+        north: staticNorth,
+        floor: staticFloor,
+        district: districtOf(staticX, staticNorth, staticFloor),
+        vx: staticX,
+        vy: -staticNorth,
       };
     });
     enrichedAlebrijes = alebrijes.map((a) => {
       const { x, north, floor, orbitFloor } = resolveAlebrijeGroundPoint(a);
+      const staticDistrict = a.district || districtOf(x, north, floor);
       return {
         ...a,
+        staticX: x,
+        staticNorth: north,
+        staticFloor: floor,
+        staticOrbitFloor: orbitFloor,
+        staticDistrict,
         x,
         north,
         floor,
         orbitFloor,
-        district: a.district || districtOf(x, north, floor),
+        district: staticDistrict,
         vx: x,
         vy: -north,
       };
     });
+    npcPinEls.clear();
+    alebrijePinEls.clear();
+    if ((modalNpcsLayer?.children?.length ?? 0) > 0) modalNpcsLayer.replaceChildren();
+    if ((modalAlebrijesLayer?.children?.length ?? 0) > 0) modalAlebrijesLayer.replaceChildren();
     districtInitialized = true;
     renderBaseMapPaths(modalRegions, nextGeometry);
     renderStaticPins();
     applyViewBox();
     updatePinStates();
     syncProgress();
+  }
+
+  function buildLivePositionMap(raw) {
+    const map = new Map();
+    if (!raw || typeof raw[Symbol.iterator] !== 'function') return map;
+    for (const item of raw) {
+      if (!item?.id || !Number.isFinite(item.x) || !Number.isFinite(item.north)) continue;
+      map.set(item.id, item);
+    }
+    return map;
+  }
+
+  function refreshNpcSnapshot() {
+    if (!districtInitialized || enrichedNpcs.length === 0) return;
+    const liveById = typeof getNpcs === 'function' ? buildLivePositionMap(getNpcs()) : null;
+    for (const npc of enrichedNpcs) {
+      const live = liveById?.get(npc.id);
+      if (live) {
+        npc.x = live.x;
+        npc.north = live.north;
+        npc.floor = Number.isFinite(live.floor) ? live.floor : npc.staticFloor;
+      } else {
+        npc.x = npc.staticX;
+        npc.north = npc.staticNorth;
+        npc.floor = npc.staticFloor;
+      }
+      npc.vx = npc.x;
+      npc.vy = -npc.north;
+      npc.district = districtOf(npc.x, npc.north, npc.floor);
+    }
+  }
+
+  function refreshAlebrijeSnapshot() {
+    if (!districtInitialized || enrichedAlebrijes.length === 0) return;
+    const liveById =
+      typeof getAlebrijes === 'function' ? buildLivePositionMap(getAlebrijes()) : null;
+    for (const al of enrichedAlebrijes) {
+      const live = liveById?.get(al.id);
+      if (live) {
+        al.x = live.x;
+        al.north = live.north;
+        const groundFloor = floorAt(live.x, live.north, 0);
+        al.floor = Number.isFinite(groundFloor) ? groundFloor : al.staticFloor;
+        al.orbitFloor = Number.isFinite(live.floor) ? live.floor : al.staticOrbitFloor;
+        al.district = districtOf(al.x, al.north, al.floor);
+      } else {
+        al.x = al.staticX;
+        al.north = al.staticNorth;
+        al.floor = al.staticFloor;
+        al.orbitFloor = al.staticOrbitFloor;
+        al.district = al.staticDistrict;
+      }
+      al.vx = al.x;
+      al.vy = -al.north;
+    }
   }
 
   function ensureDistrictInitialized() {
@@ -838,6 +912,88 @@ export function createDistrictMap({
     return `${locSpot.name}, ${status}, ${locDistrict}`;
   }
 
+  function npcPinAriaLabel(n) {
+    const locNpc = localizeNpc(n);
+    const locDistrict = localizedDistrict(n.district);
+    const status = metNpcs.has(n.id) ? t('map.discovered') : t('map.undiscovered');
+    return t('map.residentPinAria', { name: locNpc.name, status, district: locDistrict });
+  }
+
+  function alebrijePinAriaLabel(a) {
+    const locAl = localizeAlebrije(a);
+    const locDistrict = localizedDistrict(a.district);
+    const status = spottedAlebrijes.has(a.id) ? t('map.discovered') : t('map.undiscovered');
+    return t('map.alebrijePinAria', { name: locAl.name, status, district: locDistrict });
+  }
+
+  function ensureNpcPin(n) {
+    let g = npcPinEls.get(n.id);
+    if (g) return g;
+    const locNpc = localizeNpc(n);
+    const label = svgEl('text', { class: 'pin-label', x: '8', y: '3' });
+    label.textContent = locNpc.name;
+    g = createInteractivePin({
+      className: 'map-pin npc-pin',
+      x: n.vx,
+      y: n.vy,
+      getCoords: () => ({ x: n.vx, y: n.vy }),
+      category: 'npcs',
+      idAttr: 'data-pin-id',
+      idValue: n.id,
+      ariaLabel: npcPinAriaLabel(n),
+      hitRadius: 11,
+      children: [
+        svgEl('circle', { class: 'pin-halo', r: '10', cx: '0', cy: '0' }),
+        svgEl('use', {
+          class: 'pin-shape',
+          href: '#map-pin-npc',
+          x: '-10',
+          y: '-10',
+          width: '20',
+          height: '20',
+        }),
+        label,
+      ],
+      onActivate: (el) => selectJournalEntity('npc', n, { center: false, trigger: el }),
+    });
+    npcPinEls.set(n.id, g);
+    return g;
+  }
+
+  function ensureAlebrijePin(a) {
+    let g = alebrijePinEls.get(a.id);
+    if (g) return g;
+    const locAl = localizeAlebrije(a);
+    const label = svgEl('text', { class: 'pin-label', x: '9', y: '3' });
+    label.textContent = locAl.name;
+    g = createInteractivePin({
+      className: 'map-pin alebrije-pin',
+      x: a.vx,
+      y: a.vy,
+      getCoords: () => ({ x: a.vx, y: a.vy }),
+      category: 'alebrijes',
+      idAttr: 'data-pin-id',
+      idValue: a.id,
+      ariaLabel: alebrijePinAriaLabel(a),
+      hitRadius: 12,
+      children: [
+        svgEl('circle', { class: 'pin-halo', r: '11', cx: '0', cy: '0' }),
+        svgEl('use', {
+          class: 'pin-shape',
+          href: '#map-pin-alebrije',
+          x: '-10',
+          y: '-10',
+          width: '20',
+          height: '20',
+        }),
+        label,
+      ],
+      onActivate: (el) => selectJournalEntity('alebrije', a, { center: false, trigger: el }),
+    });
+    alebrijePinEls.set(a.id, g);
+    return g;
+  }
+
   function renderStaticPins() {
     modalTransitLayer.replaceChildren();
     transitPinEls.clear();
@@ -944,6 +1100,22 @@ export function createDistrictMap({
       const label = g.querySelector('.pin-label');
       if (label) label.textContent = locSpot.name;
     }
+    for (const n of enrichedNpcs) {
+      const g = npcPinEls.get(n.id);
+      if (!g) continue;
+      const locNpc = localizeNpc(n);
+      g.setAttribute('aria-label', npcPinAriaLabel(n));
+      const label = g.querySelector('.pin-label');
+      if (label) label.textContent = locNpc.name;
+    }
+    for (const a of enrichedAlebrijes) {
+      const g = alebrijePinEls.get(a.id);
+      if (!g) continue;
+      const locAl = localizeAlebrije(a);
+      g.setAttribute('aria-label', alebrijePinAriaLabel(a));
+      const label = g.querySelector('.pin-label');
+      if (label) label.textContent = locAl.name;
+    }
   }
 
   function setPinInteractive(el, interactive) {
@@ -1037,6 +1209,73 @@ export function createDistrictMap({
         dimmed: !pinVisible,
         searchMatch: hasSearch && pinVisible,
       });
+    }
+    syncCharacterLayer({
+      layer: modalNpcsLayer,
+      entities: enrichedNpcs,
+      kind: 'npc',
+      filterKey: 'npcs',
+      discoveredSet: metNpcs,
+      matchesSearch: matchesNpcSearch,
+      ensurePin: ensureNpcPin,
+      getAriaLabel: npcPinAriaLabel,
+      getLabelText: (n) => localizeNpc(n).name,
+      hasSearch,
+    });
+    syncCharacterLayer({
+      layer: modalAlebrijesLayer,
+      entities: enrichedAlebrijes,
+      kind: 'alebrije',
+      filterKey: 'alebrijes',
+      discoveredSet: spottedAlebrijes,
+      matchesSearch: matchesAlebrijeSearch,
+      ensurePin: ensureAlebrijePin,
+      getAriaLabel: alebrijePinAriaLabel,
+      getLabelText: (a) => localizeAlebrije(a).name,
+      hasSearch,
+    });
+  }
+
+  function syncCharacterLayer({
+    layer,
+    entities,
+    kind,
+    filterKey,
+    discoveredSet,
+    matchesSearch,
+    ensurePin,
+    getAriaLabel,
+    getLabelText,
+    hasSearch,
+  }) {
+    if (!layer || !districtInitialized || modal.hidden) return;
+    const desiredPins = [];
+    for (const entity of entities) {
+      const isSelected = selectedPin?.kind === kind && selectedPin.id === entity.id;
+      const searchMatch = hasSearch && matchesSearch(entity, searchQuery);
+      const visible =
+        (activeFilter === filterKey && (!hasSearch || searchMatch)) ||
+        (activeFilter === 'all' && searchMatch) ||
+        isSelected;
+      if (!visible) continue;
+      const el = ensurePin(entity);
+      setAttrIfChanged(
+        el,
+        'transform',
+        `translate(${entity.vx.toFixed(2)} ${entity.vy.toFixed(2)})`,
+      );
+      el.classList.toggle('is-discovered', discoveredSet.has(entity.id));
+      el.classList.toggle('is-selected', isSelected);
+      el.classList.toggle('is-dimmed', false);
+      el.classList.toggle('is-search-match', searchMatch);
+      setAttrIfChanged(el, 'aria-label', getAriaLabel(entity));
+      const label = el.querySelector('.pin-label');
+      if (label) setTextIfChanged(label, getLabelText(entity));
+      setPinInteractive(el, true);
+      desiredPins.push(el);
+    }
+    if (desiredPins.length > 0 || (layer.children?.length ?? 0) > 0) {
+      reconcileChildren(layer, desiredPins);
     }
   }
 
@@ -1389,7 +1628,7 @@ export function createDistrictMap({
         const loc = localizeAlebrije(al);
         return {
           title: loc.name,
-          extra: loc.lore,
+          extra: formatNearestTransit(al.x, al.north, al.floor, loc.lore),
         };
       },
     },
@@ -1402,6 +1641,8 @@ export function createDistrictMap({
   ) {
     const descriptor = JOURNAL_ENTITY_DESCRIPTORS[kind];
     if (!descriptor || !entity) return;
+    if (kind === 'npc') refreshNpcSnapshot();
+    else if (kind === 'alebrije') refreshAlebrijeSnapshot();
     const { title, extra } = descriptor.resolve(entity);
     selectPin(
       {
@@ -2553,6 +2794,8 @@ export function createDistrictMap({
 
   function setFilter(filterId) {
     activeFilter = filterId;
+    if (filterId === 'npcs') refreshNpcSnapshot();
+    else if (filterId === 'alebrijes') refreshAlebrijeSnapshot();
     for (const btn of filterBar.querySelectorAll('.map-filter-chip')) {
       const active = btn.dataset.filter === filterId;
       btn.classList.toggle('is-active', active);
@@ -2584,6 +2827,35 @@ export function createDistrictMap({
       setBackgroundInert(true);
     }
     ensureDistrictInitialized();
+    refreshNpcSnapshot();
+    refreshAlebrijeSnapshot();
+    if (selectedPin?.kind === 'npc') {
+      const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
+      if (npc) {
+        const { title, extra } = JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc);
+        Object.assign(selectedPin, {
+          title,
+          district: localizedDistrict(npc.district),
+          floor: npc.floor,
+          x: npc.x,
+          north: npc.north,
+          extra,
+        });
+      }
+    } else if (selectedPin?.kind === 'alebrije') {
+      const al = enrichedAlebrijes.find((a) => a.id === selectedPin.id);
+      if (al) {
+        const { title, extra } = JOURNAL_ENTITY_DESCRIPTORS.alebrije.resolve(al);
+        Object.assign(selectedPin, {
+          title,
+          district: localizedDistrict(al.district),
+          floor: al.floor,
+          x: al.x,
+          north: al.north,
+          extra,
+        });
+      }
+    }
     cachedSvgRect = null;
     populateDistrictOptions();
     const focusTarget =

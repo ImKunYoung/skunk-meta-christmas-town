@@ -4739,6 +4739,8 @@ export function createHudSession(bridge) {
           geometry: mapGeometry,
           getSelf: () => self,
           getOthers: () => others,
+          getNpcs: () => world.npcs?.getAgents() ?? [],
+          getAlebrijes: () => world.alebrijes?.getPositions?.() ?? [],
           isPeerBlocked: (id) => blockedPeers.has(id),
           discoveredSpots,
           triggeredEvents,

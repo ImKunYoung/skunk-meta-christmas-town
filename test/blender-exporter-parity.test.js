@@ -274,19 +274,22 @@ test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matchi
   assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
 });
 
-test('art/coco_world.py registers all 12 HILLSIDE_OVERLOOK_BENCHES with runtime=True matching shared/district.json', () => {
+test('art/coco_world.py registers runtime=True benches (12 HILLSIDE_OVERLOOK_BENCHES + EXPANSION_RUNTIME_BENCHES) matching shared/district.json', () => {
   const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
   const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
+  const expansionEntries = extractAssignedLiteral(cocoWorldSrc, 'EXPANSION_RUNTIME_BENCHES');
+  const expansionBenches = expansionEntries.map(({ id, name }) => ({ id, name }));
   const districtRuntimeBenchesById = new Map(
     district.benches.filter((b) => b.runtime).map((b) => [b.id, b.name]),
   );
 
   assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
-  for (const bench of hillsideBenches) {
+  assert.equal(expansionBenches.length, 8, 'expected 8 expansion runtime benches');
+  for (const bench of [...hillsideBenches, ...expansionBenches]) {
     assert.equal(
       districtRuntimeBenchesById.get(bench.id),
       bench.name,
-      `HILLSIDE_OVERLOOK_BENCHES entry ${bench.id} must match a runtime=true bench in shared/district.json`,
+      `runtime bench ${bench.id} must match a runtime=true bench in shared/district.json`,
     );
   }
 
@@ -298,6 +301,15 @@ test('art/coco_world.py registers all 12 HILLSIDE_OVERLOOK_BENCHES with runtime=
     overlookCallMatch[1],
     /runtime\s*=\s*True/,
     'hillside() must pass runtime=True when placing HILLSIDE_OVERLOOK_BENCHES',
+  );
+
+  const populateIdx = cocoWorldSrc.indexOf('def populate_npcs_and_path_events(');
+  assert.ok(populateIdx >= 0, 'expected populate_npcs_and_path_events in art/coco_world.py');
+  const populateBody = cocoWorldSrc.slice(populateIdx);
+  assert.match(
+    populateBody,
+    /for\s+bench\s+in\s+EXPANSION_RUNTIME_BENCHES:[\s\S]*?layout\.add_bench\([\s\S]*?runtime\s*=\s*True/,
+    'populate_npcs_and_path_events() must register EXPANSION_RUNTIME_BENCHES with runtime=True',
   );
 });
 

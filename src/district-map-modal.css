@@ -232,6 +232,78 @@
   stroke-width: 2.4;
 }
 
+.npc-pin .pin-halo {
+  fill: #e859a8;
+  opacity: 0;
+  transition: opacity 0.18s;
+}
+.npc-pin .pin-shape {
+  fill: #120b1a;
+  stroke: #ff92d0;
+  stroke-width: 1.8;
+}
+.npc-pin.is-discovered .pin-shape {
+  fill: #ff92d0;
+  stroke: #120b1a;
+  stroke-width: 1.4;
+}
+.npc-pin .pin-label {
+  fill: #ffc4e4;
+}
+.npc-pin.is-selected .pin-halo {
+  opacity: 0.28;
+}
+.npc-pin.is-search-match .pin-halo {
+  opacity: 0.24;
+}
+.npc-pin.is-selected .pin-shape {
+  stroke: #fff4dd;
+  stroke-width: 2.3;
+}
+.npc-pin:focus-visible .pin-halo {
+  opacity: 0.42;
+}
+.npc-pin:focus-visible .pin-shape {
+  stroke: #ffcf87;
+  stroke-width: 2.6;
+}
+
+.alebrije-pin .pin-halo {
+  fill: #9c72ff;
+  opacity: 0;
+  transition: opacity 0.18s;
+}
+.alebrije-pin .pin-shape {
+  fill: #120b1a;
+  stroke: #c4a8ff;
+  stroke-width: 1.8;
+}
+.alebrije-pin.is-discovered .pin-shape {
+  fill: #c4a8ff;
+  stroke: #120b1a;
+  stroke-width: 1.4;
+}
+.alebrije-pin .pin-label {
+  fill: #dfd0ff;
+}
+.alebrije-pin.is-selected .pin-halo {
+  opacity: 0.28;
+}
+.alebrije-pin.is-search-match .pin-halo {
+  opacity: 0.24;
+}
+.alebrije-pin.is-selected .pin-shape {
+  stroke: #fff4dd;
+  stroke-width: 2.3;
+}
+.alebrije-pin:focus-visible .pin-halo {
+  opacity: 0.42;
+}
+.alebrije-pin:focus-visible .pin-shape {
+  stroke: #ffcf87;
+  stroke-width: 2.6;
+}
+
 .visitor-pin .visitor-dot {
   stroke: #120b1a;
   stroke-width: 1.4;
