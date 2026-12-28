@@ -1,6 +1,6 @@
 import './style.css';
 import districtKoUrl from 'virtual:district-ko-url';
-import { parseInviteSearch } from '../shared/invite.js';
+import { parseInviteSearch } from '../shared/invite-parse.js';
 import { loadDistrictArrival, loadDistrictNav, regionAt, spots } from '../shared/navigation.js';
 import {
   DEFAULT_ROOM_ID,
