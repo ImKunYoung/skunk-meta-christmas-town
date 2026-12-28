@@ -513,7 +513,6 @@ export function createControlsHelpModal({
 
   return {
     modal,
-    setTab,
     getActiveTab: () => tablist.getActiveTab(),
     refreshDiagnostics,
     open(tab) {
