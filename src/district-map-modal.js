@@ -215,7 +215,7 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
             <div class="progress-row">
               <div class="progress-labels">
                 <span data-i18n="map.journalAlebrijes">Alebrijes</span>
-                <span id="journal-alebrije-count" class="progress-value-violet">0 / 8</span>
+                <span id="journal-alebrije-count" class="progress-value-violet">0 / 10</span>
               </div>
               <div class="progress-track"><div id="journal-alebrije-bar" class="progress-fill-violet"></div></div>
             </div>
@@ -226,7 +226,7 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
               <button id="journal-view-landmarks" type="button" class="journal-subtab is-active" aria-pressed="true">Landmarks (37)</button>
               <button id="journal-view-events" type="button" class="journal-subtab" aria-pressed="false">Events (82)</button>
               <button id="journal-view-npcs" type="button" class="journal-subtab" aria-pressed="false">Residents (69)</button>
-              <button id="journal-view-alebrijes" type="button" class="journal-subtab" aria-pressed="false">Alebrijes (8)</button>
+              <button id="journal-view-alebrijes" type="button" class="journal-subtab" aria-pressed="false">Alebrijes (10)</button>
             </div>
             <div class="journal-filter-row reflow-row">
               <select id="journal-district-filter" class="journal-select" aria-label="Filter by district" data-i18n-aria-label="map.journalDistrictFilterAria"></select>

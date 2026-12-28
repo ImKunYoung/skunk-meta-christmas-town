@@ -1818,4 +1818,12 @@ export const ALEBRIJE_EN = {
     name: 'Magenta Quetzal Herald',
     lore: 'A quetzal alebrije swooping between Lower City and the arrival bridge to welcome newly arrived visitors.',
   },
+  'alebrije-mirador-falcon': {
+    name: 'Cobalt Canyon Falcon',
+    lore: 'A swift falcon alebrije banking above Mirador del Café Oeste and the western cliffs, trailing sunset stardust.',
+  },
+  'alebrije-consejo-xolo': {
+    name: 'Coral Winged Xolo Guide',
+    lore: 'A winged xoloitzcuintli alebrije gliding between Mirador del Consejo and the east lookout station to guide travelers.',
+  },
 };

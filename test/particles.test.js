@@ -191,7 +191,7 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       {
         name: 'alebrijeStardust',
         points: createAlebrijeStardust().points,
-        expectedCount: 224,
+        expectedCount: 272,
         expectedAttribute: 'attribute vec4 aOrbit;',
       },
     ];
@@ -525,7 +525,7 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
 
   const activeLow = stardust.setDensity(0.25);
   assert.equal(stardust.points.geometry.drawRange.count, activeLow);
-  assert.equal(activeLow, 56);
+  assert.equal(activeLow, 68);
 
   stardust.setScale(480);
   assert.equal(stardust.points.material.uniforms.uScale.value, 480);

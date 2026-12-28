@@ -144,7 +144,7 @@ test('every street event in shared/district.json has complete EN and clean KO lo
 });
 
 test('every alebrije in shared/district.json has complete EN and KO name and lore', () => {
-  assert.equal(district.alebrijes.length, 8);
+  assert.equal(district.alebrijes.length, 10);
   for (const al of district.alebrijes) {
     assert.ok(ALEBRIJE_EN[al.id], `Missing ALEBRIJE_EN overlay for ${al.id}`);
     const en = localizeAlebrije(al, 'en');
