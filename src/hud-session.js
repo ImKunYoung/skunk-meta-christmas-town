@@ -85,6 +85,8 @@ import {
   getFocusableWithin,
   reconcileChildren,
   restoreFocusBeforeHide,
+  setElementDisabled,
+  setElementHidden,
   wireFocusTrap,
 } from './focus.js';
 import {
@@ -585,6 +587,99 @@ export function shouldIgnoreWorldWheelTarget(
     }
   }
   return false;
+}
+
+export function syncVisitorHostActions(
+  row,
+  player,
+  {
+    own = false,
+    isHost = false,
+    refreshStatic = false,
+    translate = t,
+    focusWorld = null,
+    doc = null,
+  } = {},
+) {
+  if (!row?.hostActionsRow) return;
+  const rowDoc =
+    doc ?? row.hostActionsRow.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const showHostActions = !own && Boolean(isHost);
+  setElementHidden(row.hostActionsRow, !showHostActions, {
+    doc: rowDoc,
+    candidates: [row.blockButton, row.muteButton, row.closeBtn],
+    fallback: focusWorld,
+  });
+  if (showHostActions) {
+    if (refreshStatic) {
+      row.hostActionsRow.setAttribute('aria-label', translate('moderation.hostControlsAria'));
+    }
+    const muteDisabled = !player?.mic;
+    const lowerHandHidden = !player?.handRaised;
+
+    // Enable or reveal controls first so they are focusable candidates before hiding/disabling siblings.
+    if (row.hostMuteButton && !muteDisabled) {
+      setElementDisabled(row.hostMuteButton, false, { doc: rowDoc });
+    }
+    if (row.hostLowerHandButton && !lowerHandHidden) {
+      setElementHidden(row.hostLowerHandButton, false, { doc: rowDoc });
+    }
+
+    if (row.hostMuteButton) {
+      if (muteDisabled) {
+        setElementDisabled(row.hostMuteButton, true, {
+          doc: rowDoc,
+          candidates: [
+            row.hostLowerHandButton,
+            row.hostKickButton,
+            row.blockButton,
+            row.muteButton,
+            row.closeBtn,
+          ],
+          fallback: focusWorld,
+        });
+      }
+      const hostMuteAria = translate('moderation.muteMicAria', { name: player.name });
+      row.hostMuteButton.textContent = translate('moderation.muteMic');
+      row.hostMuteButton.setAttribute('aria-label', hostMuteAria);
+      row.hostMuteButton.title = hostMuteAria;
+    }
+    if (row.hostLowerHandButton) {
+      if (lowerHandHidden) {
+        setElementHidden(row.hostLowerHandButton, true, {
+          doc: rowDoc,
+          candidates: [
+            row.hostKickButton,
+            row.hostMuteButton,
+            row.blockButton,
+            row.muteButton,
+            row.closeBtn,
+          ],
+          fallback: focusWorld,
+        });
+      }
+      const lowerAria = translate('moderation.lowerHandAria', { name: player.name });
+      row.hostLowerHandButton.textContent = translate('moderation.lowerHand');
+      row.hostLowerHandButton.setAttribute('aria-label', lowerAria);
+      row.hostLowerHandButton.title = lowerAria;
+    }
+    if (row.hostKickButton) {
+      const confirmingSamePeer =
+        row.hostKickButton.dataset.confirm === 'true' &&
+        row.hostKickButton.dataset.confirmId === player.id;
+      if (!confirmingSamePeer) {
+        delete row.hostKickButton.dataset.confirm;
+        delete row.hostKickButton.dataset.confirmId;
+        const kickAria = translate('moderation.kickAria', { name: player.name });
+        row.hostKickButton.textContent = translate('moderation.kick');
+        row.hostKickButton.setAttribute('aria-label', kickAria);
+        row.hostKickButton.title = kickAria;
+      }
+    }
+  } else if (row.hostKickButton) {
+    delete row.hostKickButton.dataset.confirm;
+    delete row.hostKickButton.dataset.confirmId;
+  }
 }
 
 export function bindVisitorControlHandlers(
@@ -5728,45 +5823,13 @@ export function createHudSession(bridge) {
         title: blockAria,
       });
     }
-    if (row.hostActionsRow) {
-      const showHostActions = !own && isHostInCustomRoom();
-      row.hostActionsRow.hidden = !showHostActions;
-      if (showHostActions) {
-        if (refreshStatic) {
-          row.hostActionsRow.setAttribute('aria-label', t('moderation.hostControlsAria'));
-        }
-        if (row.hostMuteButton) {
-          row.hostMuteButton.disabled = !player.mic;
-          const hostMuteAria = t('moderation.muteMicAria', { name: player.name });
-          row.hostMuteButton.textContent = t('moderation.muteMic');
-          row.hostMuteButton.setAttribute('aria-label', hostMuteAria);
-          row.hostMuteButton.title = hostMuteAria;
-        }
-        if (row.hostLowerHandButton) {
-          row.hostLowerHandButton.hidden = !player.handRaised;
-          const lowerAria = t('moderation.lowerHandAria', { name: player.name });
-          row.hostLowerHandButton.textContent = t('moderation.lowerHand');
-          row.hostLowerHandButton.setAttribute('aria-label', lowerAria);
-          row.hostLowerHandButton.title = lowerAria;
-        }
-        if (row.hostKickButton) {
-          const confirmingSamePeer =
-            row.hostKickButton.dataset.confirm === 'true' &&
-            row.hostKickButton.dataset.confirmId === player.id;
-          if (!confirmingSamePeer) {
-            delete row.hostKickButton.dataset.confirm;
-            delete row.hostKickButton.dataset.confirmId;
-            const kickAria = t('moderation.kickAria', { name: player.name });
-            row.hostKickButton.textContent = t('moderation.kick');
-            row.hostKickButton.setAttribute('aria-label', kickAria);
-            row.hostKickButton.title = kickAria;
-          }
-        }
-      } else if (row.hostKickButton) {
-        delete row.hostKickButton.dataset.confirm;
-        delete row.hostKickButton.dataset.confirmId;
-      }
-    }
+    syncVisitorHostActions(row, player, {
+      own,
+      isHost: isHostInCustomRoom(),
+      refreshStatic,
+      translate: t,
+      focusWorld,
+    });
     if (row.locateBtn) {
       row.locateBtn.hidden = !canLocate;
       if (refreshStatic) {
