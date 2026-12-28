@@ -43,6 +43,13 @@ export const MEETING_POLL_ANNOUNCE_KEY = 'meeting-poll';
 export const MEETING_TIMER_ANNOUNCE_KEY = 'meeting-timer';
 export const MEETING_NOTES_ANNOUNCE_KEY = 'meeting-notes';
 
+function resolveDoc(...elements) {
+  for (const el of elements) {
+    if (el?.ownerDocument) return el.ownerDocument;
+  }
+  return typeof document !== 'undefined' ? document : null;
+}
+
 function normalizeMeetingPresenter(entry) {
   if (!entry || typeof entry !== 'object') return null;
   if (typeof entry.presenterId !== 'string' || !entry.presenterId) return null;
@@ -295,13 +302,6 @@ export function createPrivateZoneHudController({
   let lastTimerResetDisabled = null;
   const pollOptionMap = new Map();
   let previousPollOptionKeys = [];
-
-  function resolveDoc(...elements) {
-    for (const el of elements) {
-      if (el?.ownerDocument) return el.ownerDocument;
-    }
-    return typeof document !== 'undefined' ? document : null;
-  }
 
   function resolvePollQuestionInput() {
     return (
@@ -1842,6 +1842,33 @@ function dispatchMeetingToast(title, detail, dedupeKey, { showToast, announcer, 
   }
 }
 
+function dispatchMeetingPacketFeedback(
+  packet,
+  spot,
+  dedupeKey,
+  { self, others, blockedPeers, quietMode, showToast, announcer, canShowToast = true, onEffects },
+  buildToast,
+) {
+  const presenterId = packet.presenterId ?? packet.actorId;
+  const { shouldPlayEffects, shouldShowToast } = evaluateMeetingSlideFeedback({
+    self,
+    spot,
+    presenterId,
+    blockedPeers,
+    quietMode,
+  });
+  if (shouldPlayEffects) onEffects?.();
+  if (!shouldShowToast || !canShowToast) return;
+  const actorName = resolveMeetingActorName(
+    packet.presenterName ?? packet.actorName,
+    presenterId,
+    others,
+    self,
+  );
+  const { title, detail, announcement } = buildToast(actorName);
+  dispatchMeetingToast(title, detail, dedupeKey, { showToast, announcer, announcement });
+}
+
 function hydrateMeetingMap(targetMap, rawEntries, normalizeEntry) {
   targetMap.clear();
   if (!rawEntries || typeof rawEntries !== 'object') return;
@@ -1874,40 +1901,36 @@ export function applyMeetingSlidePacket(
   if (slide) {
     onSlideUpdated?.(slide, spot);
   }
-  const { shouldPlayEffects, shouldShowToast } = evaluateMeetingSlideFeedback({
-    self,
+  dispatchMeetingPacketFeedback(
+    packet,
     spot,
-    presenterId: packet.presenterId,
-    blockedPeers,
-    quietMode,
-  });
-  if (shouldPlayEffects) {
-    playBell?.();
-    world?.celebrate?.('meeting_slide', spot.x, spot.north, spot.floor);
-  }
-  if (shouldShowToast && slide) {
-    const presenter = resolveMeetingActorName(
-      packet.presenterName,
-      packet.presenterId,
-      others,
+    MEETING_SLIDE_ANNOUNCE_KEY,
+    {
       self,
-    );
-    const toastTitle = translate('toast.meetingTitle');
-    const toastDetail = translate('toast.meetingSyncedDetail', {
-      presenter,
-      current: slide.index + 1,
-      total: slide.total,
-      title: slide.title,
-    });
-    const announcement = announcer
-      ? formatMeetingSlideAnnouncement(slide, { presenter, t: translate })
-      : undefined;
-    dispatchMeetingToast(toastTitle, toastDetail, MEETING_SLIDE_ANNOUNCE_KEY, {
+      others,
+      blockedPeers,
+      quietMode,
       showToast,
       announcer,
-      announcement,
-    });
-  }
+      canShowToast: Boolean(slide),
+      onEffects: () => {
+        playBell?.();
+        world?.celebrate?.('meeting_slide', spot.x, spot.north, spot.floor);
+      },
+    },
+    (presenter) => ({
+      title: translate('toast.meetingTitle'),
+      detail: translate('toast.meetingSyncedDetail', {
+        presenter,
+        current: slide.index + 1,
+        total: slide.total,
+        title: slide.title,
+      }),
+      announcement: announcer
+        ? formatMeetingSlideAnnouncement(slide, { presenter, t: translate })
+        : undefined,
+    }),
+  );
   return true;
 }
 
@@ -1936,48 +1959,43 @@ export function applyMeetingDeckPacket(
   const slideIndex = Number.isInteger(packet.slideIndex) ? packet.slideIndex : 0;
   const slide = world?.setMeetingDeck?.(spot.id, normalizedDeck, slideIndex) ?? null;
   onDeckUpdated?.(normalizedDeck, slide, spot, packet.action);
-  const { shouldPlayEffects, shouldShowToast } = evaluateMeetingSlideFeedback({
-    self,
+  dispatchMeetingPacketFeedback(
+    packet,
     spot,
-    presenterId: packet.presenterId,
-    blockedPeers,
-    quietMode,
-  });
-  if (shouldPlayEffects) {
-    playBell?.();
-    world?.celebrate?.('meeting_slide', spot.x, spot.north, spot.floor);
-  }
-  if (shouldShowToast) {
-    const presenter = resolveMeetingActorName(
-      packet.presenterName,
-      packet.presenterId,
-      others,
+    MEETING_DECK_ANNOUNCE_KEY,
+    {
       self,
-    );
-    const toastTitle = translate('toast.meetingTitle');
-    const toastDetail =
-      packet.action === 'reset'
-        ? translate('meeting.deckResetToast', { presenter })
-        : translate('meeting.deckUploadedToast', {
-            presenter,
-            title: normalizedDeck.title,
-            count: normalizedDeck.slides.length,
-          });
-    const announcement =
-      packet.action === 'reset'
-        ? translate('meeting.deckResetAnnounce', { presenter })
-        : translate('meeting.deckUploadedAnnounce', {
-            presenter,
-            title: normalizedDeck.title,
-            count: normalizedDeck.slides.length,
-            slideTitle: slide?.title || normalizedDeck.slides[0]?.title || '',
-          });
-    dispatchMeetingToast(toastTitle, toastDetail, MEETING_DECK_ANNOUNCE_KEY, {
+      others,
+      blockedPeers,
+      quietMode,
       showToast,
       announcer,
-      announcement,
-    });
-  }
+      onEffects: () => {
+        playBell?.();
+        world?.celebrate?.('meeting_slide', spot.x, spot.north, spot.floor);
+      },
+    },
+    (presenter) => ({
+      title: translate('toast.meetingTitle'),
+      detail:
+        packet.action === 'reset'
+          ? translate('meeting.deckResetToast', { presenter })
+          : translate('meeting.deckUploadedToast', {
+              presenter,
+              title: normalizedDeck.title,
+              count: normalizedDeck.slides.length,
+            }),
+      announcement:
+        packet.action === 'reset'
+          ? translate('meeting.deckResetAnnounce', { presenter })
+          : translate('meeting.deckUploadedAnnounce', {
+              presenter,
+              title: normalizedDeck.title,
+              count: normalizedDeck.slides.length,
+              slideTitle: slide?.title || normalizedDeck.slides[0]?.title || '',
+            }),
+    }),
+  );
   return true;
 }
 
@@ -2257,26 +2275,21 @@ export function applyMeetingPollPacket(
   onPollUpdated?.(poll, spot, action);
   if (action === 'vote') return true;
 
-  const { shouldShowToast } = evaluateMeetingSlideFeedback({
-    self,
+  dispatchMeetingPacketFeedback(
+    packet,
     spot,
-    presenterId: packet.actorId,
-    blockedPeers,
-    quietMode,
-  });
-  if (shouldShowToast) {
-    const actorName = resolveMeetingActorName(packet.actorName, packet.actorId, others, self);
-    const detail =
-      action === 'create'
-        ? translate('meeting.pollCreatedToast', { name: actorName, question: poll.question })
-        : action === 'close'
-          ? translate('meeting.pollClosedToast', { name: actorName })
-          : translate('meeting.pollClearedToast', { name: actorName });
-    dispatchMeetingToast(translate('meeting.pollLabel'), detail, MEETING_POLL_ANNOUNCE_KEY, {
-      showToast,
-      announcer,
-    });
-  }
+    MEETING_POLL_ANNOUNCE_KEY,
+    { self, others, blockedPeers, quietMode, showToast, announcer },
+    (actorName) => ({
+      title: translate('meeting.pollLabel'),
+      detail:
+        action === 'create'
+          ? translate('meeting.pollCreatedToast', { name: actorName, question: poll.question })
+          : action === 'close'
+            ? translate('meeting.pollClosedToast', { name: actorName })
+            : translate('meeting.pollClearedToast', { name: actorName }),
+    }),
+  );
   return true;
 }
 
@@ -2311,27 +2324,24 @@ export function applyMeetingTimerPacket(
   meetingTimers?.set(spot.id, normalized);
   onTimerUpdated?.(normalized, spot, action);
 
-  const { shouldShowToast } = evaluateMeetingSlideFeedback({
-    self,
+  dispatchMeetingPacketFeedback(
+    packet,
     spot,
-    presenterId: packet.actorId,
-    blockedPeers,
-    quietMode,
-  });
-  if (shouldShowToast) {
-    const actorName = resolveMeetingActorName(packet.actorName, packet.actorId, others, self);
-    const clock = formatMeetingTimerClock(computeMeetingTimerRemainingMs(normalized, localNow));
-    const detail =
-      action === 'start'
-        ? translate('meeting.timerStartedToast', { name: actorName, clock })
-        : action === 'pause'
-          ? translate('meeting.timerPausedToast', { name: actorName, clock })
-          : translate('meeting.timerResetToast', { name: actorName });
-    dispatchMeetingToast(translate('meeting.timerLabel'), detail, MEETING_TIMER_ANNOUNCE_KEY, {
-      showToast,
-      announcer,
-    });
-  }
+    MEETING_TIMER_ANNOUNCE_KEY,
+    { self, others, blockedPeers, quietMode, showToast, announcer },
+    (actorName) => {
+      const clock = formatMeetingTimerClock(computeMeetingTimerRemainingMs(normalized, localNow));
+      return {
+        title: translate('meeting.timerLabel'),
+        detail:
+          action === 'start'
+            ? translate('meeting.timerStartedToast', { name: actorName, clock })
+            : action === 'pause'
+              ? translate('meeting.timerPausedToast', { name: actorName, clock })
+              : translate('meeting.timerResetToast', { name: actorName }),
+      };
+    },
+  );
   return true;
 }
 
@@ -2398,24 +2408,19 @@ export function applyMeetingNotesPacket(
   }
 
   if (action === 'update' || action === 'clear') {
-    const { shouldShowToast } = evaluateMeetingSlideFeedback({
-      self,
+    dispatchMeetingPacketFeedback(
+      packet,
       spot,
-      presenterId: packet.actorId,
-      blockedPeers,
-      quietMode,
-    });
-    if (shouldShowToast) {
-      const actorName = resolveMeetingActorName(packet.actorName, packet.actorId, others, self);
-      const detail =
-        action === 'clear'
-          ? translate('meeting.notesClearedToast', { name: actorName })
-          : translate('meeting.notesUpdatedToast', { name: actorName });
-      dispatchMeetingToast(translate('meeting.notesLabel'), detail, MEETING_NOTES_ANNOUNCE_KEY, {
-        showToast,
-        announcer,
-      });
-    }
+      MEETING_NOTES_ANNOUNCE_KEY,
+      { self, others, blockedPeers, quietMode, showToast, announcer },
+      (actorName) => ({
+        title: translate('meeting.notesLabel'),
+        detail:
+          action === 'clear'
+            ? translate('meeting.notesClearedToast', { name: actorName })
+            : translate('meeting.notesUpdatedToast', { name: actorName }),
+      }),
+    );
   }
   return true;
 }
@@ -2688,20 +2693,13 @@ export function createPrivateMeetingRuntime({
     );
   }
 
-  function resolveRuntimeDoc(...elements) {
-    for (const el of elements) {
-      if (el?.ownerDocument) return el.ownerDocument;
-    }
-    return typeof document !== 'undefined' ? document : null;
-  }
-
   function syncPollOptionRowVisibility() {
     const visibleCount = pollOptionRows.filter((row) => !row.hidden).length;
     if (pollAddOptionEl) {
       const shouldHide = visibleCount >= MEETING_POLL_MAX_OPTIONS;
       if (shouldHide && !pollAddOptionEl.hidden) {
         restoreFocusBeforeHide(pollAddOptionEl, {
-          doc: resolveRuntimeDoc(pollAddOptionEl, pollSubmitEl, pollQuestionInputEl, pollToggleEl),
+          doc: resolveDoc(pollAddOptionEl, pollSubmitEl, pollQuestionInputEl, pollToggleEl),
           candidates: [pollSubmitEl, pollQuestionInputEl, pollToggleEl],
           fallback: focusWorld,
         });
@@ -2767,7 +2765,7 @@ export function createPrivateMeetingRuntime({
       if (input) input.value = '';
       if (index >= MEETING_POLL_MIN_OPTIONS && !row.hidden) {
         restoreFocusBeforeHide(row, {
-          doc: resolveRuntimeDoc(row, pollQuestionInputEl, pollAddOptionEl, pollSubmitEl),
+          doc: resolveDoc(row, pollQuestionInputEl, pollAddOptionEl, pollSubmitEl),
           candidates: [pollQuestionInputEl, pollAddOptionEl, pollSubmitEl, pollToggleEl],
           fallback: focusWorld,
         });
@@ -3195,7 +3193,7 @@ export function createPrivateMeetingRuntime({
         }
         if (pollAddOptionEl) pollAddOptionEl.hidden = false;
         restoreFocusBeforeHide(row, {
-          doc: resolveRuntimeDoc(row, prevVisibleInput, pollAddOptionEl, pollSubmitEl),
+          doc: resolveDoc(row, prevVisibleInput, pollAddOptionEl, pollSubmitEl),
           candidates: [prevVisibleInput, pollAddOptionEl, pollSubmitEl, pollToggleEl],
           fallback: focusWorld,
         });
