@@ -49,9 +49,14 @@ test('resolveCableCarAccentColor supports palette names, numeric hex, hex string
   assert.equal(resolveCableCarAccentColor('unknown-line'), CABLE_CAR_ACCENT_PALETTE.fuchsia);
 });
 
-test('shared/district.json provides meetingScreens and sample expansion overlay metadata', () => {
+test('shared/district.json provides meetingScreens and expansion overlay metadata across plazas and Lower City', () => {
   assert.ok(meetingScreens.length >= 2, 'expected meetingScreens in shared/district.json');
-  assert.ok(overlays.length >= 1, 'expected at least one sample overlay in shared/district.json');
+  assert.equal(overlays.length, 7, 'expected 7 expansion overlays in shared/district.json');
+  const kinds = new Set(overlays.map((o) => o.kind));
+  assert.ok(kinds.has('lantern-pavilion'), 'expected lantern-pavilion overlay');
+  assert.ok(kinds.has('plaza-kiosk'), 'expected plaza-kiosk overlay');
+  assert.ok(kinds.has('cafe-terrace'), 'expected cafe-terrace overlay');
+  assert.ok(kinds.has('trolley-infill-station'), 'expected trolley-infill-station overlay');
 });
 
 test('buildExpansionOverlays builds instanced meshes with shared MeshStandardMaterial pools and bounded draw calls', () => {
@@ -277,4 +282,54 @@ test('trolley-infill-station overlays build pooled instanced station decks, cano
   built.dispose();
   assert.equal(built.getStats().overlays, 0);
   assert.equal(built.getStats().drawCalls, 0);
+});
+
+test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-kiosk in <= 7 draw calls and <= 3 shared materials', () => {
+  const scene = new THREE.Scene();
+  const defs = [];
+  for (let i = 0; i < 4; i++) {
+    defs.push({
+      id: `terrace-${i}`,
+      kind: 'cafe-terrace',
+      x: i * 14,
+      north: 120 + i * 5,
+      floor: 2.7,
+      width: 4.8,
+      depth: 3.4,
+      yaw: i * 0.2,
+      accent: '#ffc845',
+      secondary: '#45fff4',
+    });
+    defs.push({
+      id: `pav-mix-${i}`,
+      kind: 'lantern-pavilion',
+      x: i * 14 + 6,
+      north: 130 + i * 5,
+      floor: 2.7,
+      lanternCount: 8,
+    });
+    defs.push({
+      id: `kiosk-mix-${i}`,
+      kind: 'plaza-kiosk',
+      x: i * 14 - 6,
+      north: 110 + i * 5,
+      floor: 2.7,
+    });
+  }
+
+  const built = buildExpansionOverlays(scene, defs);
+  const stats = built.getStats();
+  assert.equal(stats.overlays, 12);
+  assert.equal(
+    stats.drawCalls,
+    7,
+    `expected 7 pooled draw calls across all 3 overlay kinds, got ${stats.drawCalls}`,
+  );
+  assert.ok(stats.drawCalls <= stats.overlays * 6);
+  assert.equal(stats.sharedMaterials, 3, 'cafe-terrace must reuse the 3 shared materials');
+  assert.ok(stats.totalInstances > 100);
+
+  built.dispose();
+  assert.equal(built.getStats().drawCalls, 0);
+  assert.equal(built.getStats().overlays, 0);
 });

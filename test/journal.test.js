@@ -78,7 +78,7 @@ test('loadProgress handles corrupt JSON gracefully', () => {
 
 test('spotCategory maps every district landmark kind to a valid filter category', () => {
   const allowed = new Set(['transit', 'cafes', 'shrines', 'shops']);
-  assert.equal(spots.length, 49);
+  assert.equal(spots.length, 57);
   for (const spot of spots) {
     const cat = spotCategory(spot.kind);
     assert.ok(allowed.has(cat), `Unexpected category ${cat} for spot kind ${spot.kind}`);
@@ -134,7 +134,7 @@ test('districtOf, nearestTransitPlatform, and groupByDistrict work across all sp
 
   const grouped = groupByDistrict(spots, (s) => districtOf(s.x, s.north, s.floor));
   const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
-  assert.equal(total, 49);
+  assert.equal(total, 57);
 });
 
 test('loadProgress and saveProgress persist all 7 physical transit terminal spot IDs', () => {
@@ -227,13 +227,14 @@ test('nearbyNpcs() talk round-trips met residents through coco.exploration.v1 an
     const validNpcs = new Set(npcs.map((n) => n.id));
     const validAlebrijes = new Set(alebrijes.map((a) => a.id));
 
-    const discoveredSpots = new Set();
+    const discoveredSpots = new Set(['cenote-cave']);
     const triggeredEvents = new Set();
     const metNpcs = new Set();
     const spottedAlebrijes = new Set();
     const toasts = [];
     let persistCalls = 0;
     let syncProgressCalls = 0;
+    let hasNearbyCalls = 0;
 
     const sandbox = {
       self: { x: target.x + 1, north: target.north, floor: target.floor, angle: 0 },
@@ -246,7 +247,12 @@ test('nearbyNpcs() talk round-trips met residents through coco.exploration.v1 an
       NPC_TALK_CELEBRATE: {},
       world: {
         npcs: npcSystem,
-        alebrijes: { hasNearby: () => false },
+        alebrijes: {
+          hasNearby: () => {
+            hasNearbyCalls += 1;
+            return true;
+          },
+        },
         celebrate: () => {},
       },
       cocoAudio: {
@@ -267,8 +273,13 @@ test('nearbyNpcs() talk round-trips met residents through coco.exploration.v1 an
 
     const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
 
-    // First talk records the resident, persists to coco.exploration.v1, syncs map, and shows npcMetTitle
+    // Before first talk, nameplate is marked unmet
+    assert.equal(nearbyAgent.label.getAttribute('data-met'), 'false');
+
+    // First talk gates context behind lineCursor > 0, records the resident, syncs data-met, persists, and shows npcMetTitle
     triggerInteraction();
+    assert.equal(hasNearbyCalls, 0, 'Talk 1 must not query alebrijes.hasNearby');
+    assert.equal(nearbyAgent.label.getAttribute('data-met'), 'true');
     assert.equal(metNpcs.has(nearbyAgent.id), true);
     assert.equal(metNpcs.size, 1);
     assert.equal(persistCalls, 1);
@@ -285,8 +296,9 @@ test('nearbyNpcs() talk round-trips met residents through coco.exploration.v1 an
     });
     assert.deepEqual([...reloaded.npcs], [nearbyAgent.id]);
 
-    // Repeat talk keeps firstTime false (no duplicate save/sync, standard dialogue title)
+    // Repeat talk keeps firstTime false (no duplicate save/sync, standard dialogue title) and enables contextual checks
     triggerInteraction();
+    assert.equal(hasNearbyCalls, 1, 'Talk 2 must allow alebrijes.hasNearby contextual check');
     assert.equal(metNpcs.size, 1);
     assert.equal(persistCalls, 1);
     assert.equal(syncProgressCalls, 1);

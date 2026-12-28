@@ -7,6 +7,9 @@ Run with Blender 5.x or execute this file and call build()/export() through Blen
 """
 import importlib
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -155,8 +158,34 @@ def _round_deep(val):
     return val
 
 
-def export(layout, root=ROOT):
+def _optimize_city_glb(root, target):
+    """Run scripts/optimize-city-glb.js via Node.js so ciudad.glb meets runtime GLB budgets."""
+    node_bin = shutil.which('node')
+    if not node_bin:
+        raise RuntimeError(
+            "Node.js ('node') was not found on PATH; install Node.js to run "
+            "scripts/optimize-city-glb.js (or pass skip_optimize=True / --skip-optimize / "
+            "SKIP_GLB_OPTIMIZE=1 for offline debugging)."
+        )
+    optimizer = root / 'scripts/optimize-city-glb.js'
+    if not optimizer.is_file():
+        raise FileNotFoundError(f'GLB optimizer script not found: {optimizer}')
+    try:
+        subprocess.run(
+            [node_bin, str(optimizer), '--input', str(target), '--output', str(target)],
+            cwd=str(root),
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(
+            f'GLB optimization failed (exit {exc.returncode}) while running {optimizer}'
+        ) from exc
+
+
+def export(layout, root=ROOT, skip_optimize=None):
     root = Path(root)
+    if skip_optimize is None:
+        skip_optimize = os.environ.get('SKIP_GLB_OPTIMIZE', '').strip().lower() in ('1', 'true', 'yes')
     (root / 'public/assets').mkdir(parents=True, exist_ok=True)
     (root / 'shared').mkdir(parents=True, exist_ok=True)
     (root / 'art').mkdir(parents=True, exist_ok=True)
@@ -203,12 +232,21 @@ def export(layout, root=ROOT):
         'speakers': _round_deep(layout.speakers),
         'fountains': _round_deep(layout.fountains),
         'transit': _round_deep(layout.transit),
+        'alebrijes': _round_deep(layout.alebrijes),
+        'meetingScreens': _round_deep(layout.meetingScreens),
+        'overlays': _round_deep(layout.overlays),
     }
 
     (root / 'shared/district.json').write_text(
         json.dumps(nav, ensure_ascii=False, separators=(',', ':')) + '\n',
         encoding='utf-8',
     )
+
+    if skip_optimize:
+        print('Skipping GLB optimization (skip_optimize enabled).')
+    else:
+        _optimize_city_glb(root, target)
+
     print(
         f'{target.name}: {target.stat().st_size:,} bytes; '
         f'{blend_target.name}: {blend_target.stat().st_size:,} bytes; '
@@ -217,4 +255,4 @@ def export(layout, root=ROOT):
 
 
 if __name__ == '__main__':
-    export(build())
+    export(build(), skip_optimize=True if '--skip-optimize' in sys.argv else None)
