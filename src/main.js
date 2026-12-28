@@ -1869,7 +1869,7 @@ async function openDistrict() {
       if (districtKoPromise) await districtKoPromise;
       districtLoaded = true;
       refreshDistrictLocale();
-      world.initDistrict();
+      await world.initDistrict();
     });
     districtReady.catch(() => {});
     await world.load(pendingCity, updateLoadProgress);

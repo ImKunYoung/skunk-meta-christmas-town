@@ -35,14 +35,12 @@ import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { getLocale } from './i18n-core.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
-import { createNpcSystem } from './npcs.js';
 import {
   createFireworks,
   createFountainSparkles,
   createSkyLanterns,
   createWonderlandFireflies,
 } from './particles.js';
-import { createTransitSystem } from './transit.js';
 import {
   shouldShowVoiceRangeHalo,
   VOICE_HALO_INNER_RADIUS,
@@ -93,6 +91,71 @@ function mergePresenceState(prev, next) {
 }
 
 const LOCAL_VISIBILITY_OPTIONS = Object.freeze({ showNameplate: false });
+
+export function createDistrictSystemsLoader(
+  scene,
+  names,
+  {
+    getPointScale = () => 1,
+    getParticleDensity = () => 1,
+    loadTransit = () => import('./transit.js'),
+    loadNpcs = () => import('./npcs.js'),
+    onTransit = null,
+    onNpcs = null,
+  } = {},
+) {
+  let transitSystem = null;
+  let npcSystem = null;
+  let initPromise = null;
+
+  const ensureTransitSystem = createSingleFlightLoader(
+    () =>
+      Promise.resolve(loadTransit()).then(({ createTransitSystem }) => {
+        transitSystem = createTransitSystem(scene);
+        onTransit?.(transitSystem);
+        return transitSystem;
+      }),
+    { rethrow: true },
+  );
+
+  const ensureNpcSystem = createSingleFlightLoader(
+    () =>
+      Promise.resolve(loadNpcs()).then(({ createNpcSystem }) => {
+        npcSystem = createNpcSystem(scene, names);
+        npcSystem.setScale(getPointScale());
+        npcSystem.setDensity(getParticleDensity());
+        npcSystem.refreshLocale();
+        onNpcs?.(npcSystem);
+        return npcSystem;
+      }),
+    { rethrow: true },
+  );
+
+  return {
+    get transit() {
+      return transitSystem;
+    },
+    get npcs() {
+      return npcSystem;
+    },
+    ensureTransitSystem,
+    ensureNpcSystem,
+    init() {
+      if (initPromise) return initPromise;
+      const pending = Promise.all([ensureTransitSystem(), ensureNpcSystem()]).then(
+        ([transit, npcs]) => ({ transit, npcs }),
+        (error) => {
+          if (initPromise === pending) {
+            initPromise = null;
+          }
+          throw error;
+        },
+      );
+      initPromise = pending;
+      return pending;
+    },
+  };
+}
 
 export function createLazyCharacterController(scene, names, options = {}) {
   const {
@@ -1829,6 +1892,16 @@ export function createWorld(canvas, names, initialGraphics) {
   let fountainSparkles = null;
   let transitSystem = null;
   let npcSystem = null;
+  const districtSystems = createDistrictSystemsLoader(scene, names, {
+    getPointScale,
+    getParticleDensity: () => graphics.particleDensity,
+    onTransit: (system) => {
+      transitSystem = system;
+    },
+    onNpcs: (system) => {
+      npcSystem = system;
+    },
+  });
   let districtInitialized = false;
 
   function applyParticleDensity() {
@@ -2319,23 +2392,21 @@ export function createWorld(canvas, names, initialGraphics) {
       contextHandlers = { ...contextHandlers, ...handlers };
     },
     initDistrict() {
-      if (districtInitialized) return;
-      districtInitialized = true;
-      const pointScale = getPointScale();
-      fountainSparkles = createFountainSparkles();
-      fountainSparkles.points.material.uniforms.uScale.value = pointScale;
-      fountainSparkles.setDensity(graphics.particleDensity);
-      scene.add(fountainSparkles.points);
-      ensureAlebrijes();
-      transitSystem = createTransitSystem(scene);
-      npcSystem = createNpcSystem(scene, names);
-      npcSystem.setScale(pointScale);
-      npcSystem.setDensity(graphics.particleDensity);
-      screens.syncMounts(meetingScreenDefs);
-      screens.refreshLocale();
-      if (overlayDefs.length > 0 || hasRuntimeBenches()) {
-        ensureExpansionOverlays();
+      if (!districtInitialized) {
+        districtInitialized = true;
+        const pointScale = getPointScale();
+        fountainSparkles = createFountainSparkles();
+        fountainSparkles.points.material.uniforms.uScale.value = pointScale;
+        fountainSparkles.setDensity(graphics.particleDensity);
+        scene.add(fountainSparkles.points);
+        ensureAlebrijes();
+        screens.syncMounts(meetingScreenDefs);
+        screens.refreshLocale();
+        if (overlayDefs.length > 0 || hasRuntimeBenches()) {
+          ensureExpansionOverlays();
+        }
       }
+      return districtSystems.init();
     },
     onStationChime(cb) {
       stationChimeCb = cb;
