@@ -98,7 +98,7 @@ test('Full-screen modals (District Map and Controls Help) remove all backdrop-fi
 test('world exposes stepTransit and resetRenderInfo, and main gates ticks on overlayManager.hasRenderPausingOverlay without altering renderPaused', () => {
   assert.match(
     worldSrc,
-    /stepTransit\s*\(\s*simTime\s*,\s*simDt\s*,\s*ambientTime\s*=\s*simTime\s*,\s*syncInstances\s*=\s*true\s*\)\s*\{\s*transitSystem\?\.update\(simTime,\s*simDt,\s*stationChimeCb,\s*ambientTime,\s*syncInstances\);\s*\}/,
+    /stepTransit\s*\(\s*simTime\s*,\s*simDt\s*,\s*ambientTime\s*=\s*simTime\s*,\s*syncInstances\s*=\s*true\s*\)\s*\{\s*transitSystem\?\.update\(\s*simTime,\s*simDt,\s*handleStationChime,\s*ambientTime,\s*syncInstances,\s*handleCableCarArrival,?\s*\);\s*\}/,
     'src/world.js must expose stepTransit(simTime, simDt, ambientTime, syncInstances)',
   );
   assert.match(

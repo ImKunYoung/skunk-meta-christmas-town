@@ -1549,3 +1549,52 @@ test('riding a trolley or cable car into an undiscovered station discovers it an
   assert.ok(toasts[1].title.includes(miradorEsteSpot.name));
   assert.equal(prompts.at(-1)?.type, 'disembark');
 });
+
+test('cable car terminal hold entry fires onCableCarArrival once per arrival at start/end platforms and stays quiet at dt === 0', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  const arrivals = [];
+  const onCableCarArrival = (cc, terminal) => {
+    arrivals.push({
+      id: cc.id,
+      terminalId: terminal.id,
+      platform: terminal.platform,
+      isStart: terminal === cc.start,
+      isEnd: terminal === cc.end,
+    });
+  };
+
+  // Initial ticks (including dt === 0) must not emit spurious startup arrivals
+  sys.update(0, 0, null, 0, true, onCableCarArrival);
+  sys.update(0, 0, null, 0, true, onCableCarArrival);
+  assert.equal(arrivals.length, 0, 'expected 0 arrivals on initial/frozen ticks');
+
+  // Step through one full round trip (2 * CABLE_CYCLE)
+  const dt = 0.5;
+  const totalSteps = Math.ceil((2 * CABLE_CYCLE) / dt);
+  for (let step = 1; step <= totalSteps; step++) {
+    const simTime = step * dt;
+    sys.update(simTime, dt, null, simTime, true, onCableCarArrival);
+  }
+
+  // Each of the 4 cable cars (2 lines x 2 cars) visits both start and end once per full cycle = 8 arrivals
+  assert.equal(
+    arrivals.length,
+    8,
+    `expected 8 terminal hold arrivals across one full cycle, got ${arrivals.length}`,
+  );
+  assert.ok(
+    arrivals.some((a) => a.isStart),
+    'expected start terminal arrivals',
+  );
+  assert.ok(
+    arrivals.some((a) => a.isEnd),
+    'expected end terminal arrivals',
+  );
+  for (const arrival of arrivals) {
+    assert.ok(
+      Array.isArray(arrival.platform) && arrival.platform.length === 3,
+      `expected [x, north, floor] platform coordinates on ${arrival.id}`,
+    );
+  }
+});

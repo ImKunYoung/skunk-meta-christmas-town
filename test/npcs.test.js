@@ -2228,3 +2228,292 @@ test('non-musical pulsePhrase updates agent.phrasePulse without swelling musicSp
     );
   });
 });
+
+test('reactToEmote updates nearby same-floor NPCs within 10m, ignores out-of-range/other-floor NPCs, and enforces reactCooldown', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    let navCalls = 0;
+    const sys = createNpcSystem(scene, namesContainer, {
+      isIndexed: () => false,
+      canStand: () => {
+        navCalls += 1;
+        return true;
+      },
+      floorAt: () => {
+        navCalls += 1;
+        return 0;
+      },
+      moveFloor: () => {
+        navCalls += 1;
+        return 0;
+      },
+      findStandableOffset: () => {
+        navCalls += 1;
+        return null;
+      },
+    });
+
+    const agents = sys.getAgents();
+    const target = agents.find((a) => !a.isMoving);
+    assert.ok(target, 'expected a stationary NPC');
+    const farNpc = agents.find(
+      (a) => Math.hypot(a.x - target.x, a.north - target.north) > 25 && a !== target,
+    );
+    assert.ok(farNpc, 'expected a distant NPC > 25m away');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(target.x, target.floor + 1.6, -target.north + 5);
+    camera.lookAt(target.x, target.floor + 1.2, -target.north);
+    camera.updateMatrixWorld();
+
+    // Different floor (> 1.8m) must be ignored
+    const wrongFloorCount = sys.reactToEmote(
+      'wave',
+      target.x + 2,
+      target.north + 2,
+      target.floor + 2.5,
+    );
+    assert.equal(target.reactTimer, 0, 'different-floor emote must be ignored');
+    assert.equal(target.waveTimer, 0, 'different-floor emote must not set waveTimer');
+    assert.equal(target.phrasePulse, 0, 'different-floor emote must not set phrasePulse');
+    assert.ok(wrongFloorCount >= 0);
+
+    // Same floor within 10m updates waveTimer, phrasePulse, reactTimer, reactCooldown, and target heading
+    const emoteX = target.x + 3.0;
+    const emoteNorth = target.north + 4.0;
+    const expectedYaw = -Math.atan2(emoteX - target.x, emoteNorth - target.north);
+    target.yaw = expectedYaw + Math.PI / 2;
+
+    const reacted = sys.reactToEmote('wave', emoteX, emoteNorth, target.floor);
+    assert.ok(reacted >= 1, 'expected at least target NPC to react to wave emote');
+    assert.ok(target.waveTimer >= 1.5, `expected waveTimer >= 1.5, got ${target.waveTimer}`);
+    assert.ok(target.phrasePulse >= 0.6, `expected phrasePulse >= 0.6, got ${target.phrasePulse}`);
+    assert.ok(target.reactTimer >= 1.5, `expected reactTimer >= 1.5, got ${target.reactTimer}`);
+    assert.ok(
+      target.reactCooldown > target.reactTimer,
+      'expected reactCooldown to exceed reactTimer',
+    );
+    assert.ok(
+      Math.abs(angleDiff(target.reactYaw, expectedYaw)) < 1e-6,
+      'expected reactYaw to point toward emoting player',
+    );
+    assert.equal(farNpc.reactTimer, 0, 'out-of-range NPC (> 10m) must not react to emote');
+    assert.equal(farNpc.waveTimer, 0, 'out-of-range NPC (> 10m) must not wave');
+
+    // Repeated emote from another direction during reactCooldown must not snap reactYaw
+    const oppositeX = target.x - 4.0;
+    const oppositeNorth = target.north - 3.0;
+    sys.reactToEmote('cheer', oppositeX, oppositeNorth, target.floor);
+    assert.ok(
+      Math.abs(angleDiff(target.reactYaw, expectedYaw)) < 1e-6,
+      'reactCooldown must prevent repeated emotes from snapping reactYaw',
+    );
+
+    // dt === 0 freezes reactTimer, reactCooldown, yaw, headYaw, and headPitch
+    const frozenReactT = target.reactTimer;
+    const frozenCooldown = target.reactCooldown;
+    const frozenYaw = target.yaw;
+    const frozenHeadYaw = target.headYaw;
+    const frozenHeadPitch = target.headPitch;
+    sys.update(0.1, 0, camera, 1440, 900);
+    assert.equal(target.reactTimer, frozenReactT, 'dt === 0 must freeze reactTimer');
+    assert.equal(target.reactCooldown, frozenCooldown, 'dt === 0 must freeze reactCooldown');
+    assert.equal(target.yaw, frozenYaw, 'dt === 0 must freeze yaw');
+    assert.equal(target.headYaw, frozenHeadYaw, 'dt === 0 must freeze headYaw');
+    assert.equal(target.headPitch, frozenHeadPitch, 'dt === 0 must freeze headPitch');
+
+    // Stepping with dt > 0 turns stationary NPC smoothly toward reactYaw
+    const initialErr = Math.abs(angleDiff(expectedYaw, target.yaw));
+    let t = 0.1;
+    for (let f = 0; f < 20; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900);
+    }
+    const turnedErr = Math.abs(angleDiff(expectedYaw, target.yaw));
+    assert.ok(
+      turnedErr < initialErr * 0.35,
+      `expected NPC yaw to turn toward emoting player (${initialErr.toFixed(2)} -> ${turnedErr.toFixed(2)})`,
+    );
+
+    // Once reactCooldown expires, another emote is accepted
+    for (let f = 0; f < 50; f++) {
+      t += 0.1;
+      sys.update(t, 0.1, camera, 1440, 900);
+    }
+    assert.equal(target.reactTimer, 0, 'reactTimer must decay to 0');
+    assert.equal(target.reactCooldown, 0, 'reactCooldown must decay to 0');
+    sys.reactToEmote('heart', oppositeX, oppositeNorth, target.floor);
+    const expectedOppYaw = -Math.atan2(oppositeX - target.x, oppositeNorth - target.north);
+    assert.ok(
+      Math.abs(angleDiff(target.reactYaw, expectedOppYaw)) < 1e-6,
+      'after reactCooldown expires, NPC must accept new emote direction',
+    );
+    assert.equal(navCalls, 0, 'reaction hooks must perform 0 nav queries while !isIndexed()');
+  });
+});
+
+test('reactToCelebration pitches nearby NPCs within 18m upward, triggers phrasePulse, and boosts musician sparkPulseLevel', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const uSize = sys.musicSparks.material.uniforms.uSize;
+
+    const agents = sys.getAgents();
+    const musician = agents.find((a) => a.isMusical && !a.isMoving);
+    assert.ok(musician, 'expected a stationary musical NPC');
+    const farNpc = agents.find((a) => Math.hypot(a.x - musician.x, a.north - musician.north) > 30);
+    assert.ok(farNpc, 'expected a distant NPC > 30m away');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(musician.x, musician.floor + 1.6, -musician.north + 5);
+    camera.lookAt(musician.x, musician.floor + 1.2, -musician.north);
+    camera.updateMatrixWorld();
+
+    // Warm up baseline spark size
+    sys.update(0, 0, camera, 1440, 900);
+    const baseSparkSize = uSize.value;
+
+    const reacted = sys.reactToCelebration(
+      'concert_finale',
+      musician.x + 6,
+      musician.north + 8,
+      musician.floor,
+    );
+    assert.ok(reacted >= 1, 'expected nearby musician to react to concert_finale');
+    assert.ok(musician.reactPitch > 0.3, `expected upward reactPitch, got ${musician.reactPitch}`);
+    assert.ok(
+      musician.phrasePulse >= 0.8,
+      `expected strong phrasePulse, got ${musician.phrasePulse}`,
+    );
+    assert.equal(farNpc.reactTimer, 0, 'NPC > 18m away must not react to celebration');
+
+    // Update frames: musicSparks uSize boosts during the burst and headPitch rises above 0
+    let t = 0;
+    let peakSparkSize = baseSparkSize;
+    for (let f = 0; f < 10; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900);
+      if (uSize.value > peakSparkSize) peakSparkSize = uSize.value;
+    }
+    assert.ok(
+      musician.headPitch > 0.2,
+      `expected celebration to pitch nearby NPC head upward, got headPitch=${musician.headPitch}`,
+    );
+    assert.ok(
+      peakSparkSize > baseSparkSize,
+      `expected musician sparkPulseLevel to boost musicSparks uSize (${peakSparkSize} vs ${baseSparkSize})`,
+    );
+  });
+});
+
+test('reactToTransitArrival triggers platform NPCs within 20m and talkTimer keeps highest priority over all reaction hooks', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+
+    // Estación Central trolley platform: [114.5, 122, 2.7] (has npc-conductor & npc-station-violinist within 20m)
+    const conductor = agents.find((a) => a.def.id === 'npc-conductor');
+    const farNpc = agents.find((a) => Math.hypot(a.x - 114.5, a.north - 122) > 40);
+    assert.ok(conductor && farNpc, 'expected npc-conductor and a distant NPC');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(conductor.x, conductor.floor + 1.6, -conductor.north + 5);
+    camera.lookAt(conductor.x, conductor.floor + 1.2, -conductor.north);
+    camera.updateMatrixWorld();
+
+    const arrivedCount = sys.reactToTransitArrival('trolley', 114.5, 122, 2.7);
+    assert.ok(arrivedCount >= 1, 'expected platform NPCs to react to trolley arrival');
+    assert.ok(conductor.reactTimer > 0, 'expected npc-conductor to react to trolley arrival');
+    assert.ok(conductor.waveTimer > 0, 'expected npc-conductor to wave at arriving trolley');
+    assert.equal(farNpc.reactTimer, 0, 'distant NPC must not react to trolley arrival');
+
+    // Starting talk() clears active reaction and gives talkTimer highest priority
+    const talkX = conductor.x - 2.0;
+    const talkNorth = conductor.north - 2.0;
+    const talkYaw = -Math.atan2(talkX - conductor.x, talkNorth - conductor.north);
+    sys.talk(conductor, talkX, talkNorth);
+    assert.equal(conductor.reactTimer, 0, 'talk() must clear active reactTimer');
+    assert.ok(conductor.talkTimer > 0, 'talk() must set talkTimer > 0');
+
+    // Clear cooldown so only talkTimer protects the agent
+    conductor.reactCooldown = 0;
+    const prevWave = conductor.waveTimer;
+    const prevPulse = conductor.phrasePulse;
+
+    sys.reactToEmote('cheer', conductor.x + 2, conductor.north + 2, conductor.floor);
+    sys.reactToCelebration('concert_finale', conductor.x + 2, conductor.north + 2, conductor.floor);
+    sys.reactToTransitArrival('cablecar', conductor.x + 2, conductor.north + 2, conductor.floor);
+
+    assert.equal(conductor.reactTimer, 0, 'talking NPC must ignore all external reaction hooks');
+    assert.equal(
+      conductor.waveTimer,
+      prevWave,
+      'talking NPC waveTimer must not be altered by hooks',
+    );
+    assert.equal(
+      conductor.phrasePulse,
+      prevPulse,
+      'talking NPC phrasePulse must not be altered by hooks',
+    );
+    assert.ok(
+      Math.abs(angleDiff(conductor.tY, talkYaw)) < 1e-6,
+      'talking NPC must keep facing the talking player',
+    );
+
+    // Step update while talking: yaw remains aligned with talkYaw
+    sys.update(0.1, 0.05, camera, 1440, 900);
+    assert.ok(
+      Math.abs(angleDiff(conductor.yaw, talkYaw)) < 1e-3,
+      'talking NPC must keep facing talking player during update',
+    );
+
+    // Once talkTimer reaches 0, reactions work again
+    conductor.talkTimer = 0;
+    conductor.reactCooldown = 0;
+    sys.reactToTransitArrival('cablecar', conductor.x + 4, conductor.north + 4, conductor.floor);
+    assert.ok(
+      conductor.reactTimer > 0,
+      'NPC must accept reaction hooks again once talkTimer reaches 0',
+    );
+  });
+});
+
+test('src/world.js and src/hud-session.js forward emotes, celebrations, and transit arrivals to npcSystem lazily', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const [worldSrc, hudSrc] = await Promise.all([
+    readFile(new URL('../src/world.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(
+    worldSrc,
+    /npcSystem\?\.reactToEmote\?\.\(emote,\s*origin\.x,\s*origin\.north,\s*origin\.floor\)/,
+    'src/world.js must lazily forward emotes to npcSystem?.reactToEmote',
+  );
+  assert.match(
+    worldSrc,
+    /npcSystem\?\.reactToCelebration\?\.\(kind,\s*x,\s*north,\s*floor\)/,
+    'src/world.js must lazily forward celebrations to npcSystem?.reactToCelebration',
+  );
+  assert.match(
+    worldSrc,
+    /npcSystem\?\.reactToTransitArrival\?\.\('trolley',\s*platform\[0\],\s*platform\[1\],\s*platform\[2\]\)/,
+    'src/world.js must lazily forward trolley arrivals to npcSystem?.reactToTransitArrival',
+  );
+  assert.match(
+    worldSrc,
+    /npcSystem\?\.reactToTransitArrival\?\.\('cablecar',\s*platform\[0\],\s*platform\[1\],\s*platform\[2\]\)/,
+    'src/world.js must lazily forward cablecar arrivals to npcSystem?.reactToTransitArrival',
+  );
+  assert.match(
+    hudSrc,
+    /world\.triggerLocalEmote\(packet\.emote,\s*self\)/,
+    'src/hud-session.js must forward self coordinates on local emote',
+  );
+  assert.match(
+    hudSrc,
+    /world\.triggerEmote\(packet\.id,\s*packet\.emote,\s*others\.get\(packet\.id\)\)/,
+    'src/hud-session.js must forward remote peer coordinates on remote emote',
+  );
+});

@@ -2189,6 +2189,21 @@ export function createWorld(canvas, names, initialGraphics) {
   let invertY = DEFAULT_INVERT_Y;
   let stationChimeCb = null;
 
+  function handleStationChime(tr, st) {
+    const platform = st?.platform;
+    if (platform) {
+      npcSystem?.reactToTransitArrival?.('trolley', platform[0], platform[1], platform[2]);
+    }
+    stationChimeCb?.(tr, st);
+  }
+
+  function handleCableCarArrival(_cc, terminal) {
+    const platform = terminal?.platform;
+    if (platform) {
+      npcSystem?.reactToTransitArrival?.('cablecar', platform[0], platform[1], platform[2]);
+    }
+  }
+
   function ensurePostProcessing() {
     if (!postProcessing) {
       postProcessing = createPostProcessing(renderer, scene, camera);
@@ -2413,8 +2428,11 @@ export function createWorld(canvas, names, initialGraphics) {
     setLocalPlayer(player) {
       characters.setLocalPlayer(player);
     },
-    triggerLocalEmote(emote) {
+    triggerLocalEmote(emote, origin = null) {
       characters.triggerLocalEmote(emote);
+      if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
+        npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
+      }
     },
     showLocalBubble(text, kind = 'chat') {
       characters.showLocalBubble(text, kind);
@@ -2623,6 +2641,7 @@ export function createWorld(canvas, names, initialGraphics) {
       } else {
         fireworks.spawn(x, floor + 24, -north - 18, 'festive', 1.05);
       }
+      npcSystem?.reactToCelebration?.(kind, x, north, floor);
     },
     add(player) {
       characters.add(player);
@@ -2654,8 +2673,11 @@ export function createWorld(canvas, names, initialGraphics) {
     showBubble(id, text, kind = 'chat') {
       characters.showBubble(id, text, kind);
     },
-    triggerEmote(id, emote) {
+    triggerEmote(id, emote, origin = null) {
       characters.triggerEmote(id, emote);
+      if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
+        npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
+      }
     },
     remove(id) {
       characters.remove(id);
@@ -2741,7 +2763,14 @@ export function createWorld(canvas, names, initialGraphics) {
       return yaw;
     },
     stepTransit(simTime, simDt, ambientTime = simTime, syncInstances = true) {
-      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime, syncInstances);
+      transitSystem?.update(
+        simTime,
+        simDt,
+        handleStationChime,
+        ambientTime,
+        syncInstances,
+        handleCableCarArrival,
+      );
     },
     resetRenderInfo() {
       renderer.info.reset();

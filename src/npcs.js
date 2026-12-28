@@ -70,6 +70,11 @@ const GREET_DIST_SQ = 2.4 * 2.4;
 const GREET_FLOOR_TOL = 0.8;
 const GREET_DURATION = 1.6;
 const GREET_COOLDOWN = 14.0;
+const EMOTE_REACT_DIST_SQ = 10 * 10;
+const CELEBRATION_REACT_DIST_SQ = 18 * 18;
+const TRANSIT_REACT_DIST_SQ = 20 * 20;
+const REACT_FLOOR_TOL = 1.8;
+const REACT_COOLDOWN_PAD = 0.8;
 const DEFAULT_PATHFINDER_OPTIONS = {
   maxExpansions: 4000,
   padding: 10,
@@ -99,7 +104,9 @@ function decTimer(v, dt) {
 }
 
 function isBusy(agent) {
-  return agent.talkTimer > 0 || agent.greetTimer > 0 || agent.greetCooldown > 0;
+  return (
+    agent.talkTimer > 0 || agent.greetTimer > 0 || agent.greetCooldown > 0 || agent.reactTimer > 0
+  );
 }
 
 function shortestAngleDiff(target, current) {
@@ -350,6 +357,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       greetTimer: 0,
       greetCooldown: 0,
       greetYaw: 0,
+      reactTimer: 0,
+      reactCooldown: 0,
+      reactYaw: 0,
+      reactPitch: 0,
       phrasePulse: 0,
       headYaw: 0,
       headPitch: 0,
@@ -730,9 +741,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         let moving = 0;
 
         if (dt > 0) {
-          for (const key of ['talkTimer', 'waveTimer', 'greetTimer', 'greetCooldown']) {
-            a[key] = decTimer(a[key], dt);
-          }
+          a.talkTimer = decTimer(a.talkTimer, dt);
+          a.waveTimer = decTimer(a.waveTimer, dt);
+          a.greetTimer = decTimer(a.greetTimer, dt);
+          a.greetCooldown = decTimer(a.greetCooldown, dt);
+          a.reactTimer = decTimer(a.reactTimer, dt);
+          a.reactCooldown = decTimer(a.reactCooldown, dt);
           a.phrasePulse = decTimer(a.phrasePulse, dt * 2.2);
         }
         if (a.isMusical && a.phrasePulse > maxPhrasePulse) maxPhrasePulse = a.phrasePulse;
@@ -858,14 +872,14 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       }
 
       // Phase 2: Facing, head pose, culling, rig slot matrices, and nameplates
-      const timeLerp = (rate) => (dt > 0 ? min(1, dt * rate) : 0);
-      const headLerp = timeLerp(10);
-      const talkYawLerp = timeLerp(8);
-      const idleYawLerp = timeLerp(6);
+      const headLerp = dt > 0 ? min(1, dt * 10) : 0;
+      const talkYawLerp = dt > 0 ? min(1, dt * 8) : 0;
+      const idleYawLerp = dt > 0 ? min(1, dt * 6) : 0;
 
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i];
         const talkT = a.talkTimer;
+        const reactT = a.reactTimer;
         const greetT = a.greetTimer;
         const dwellT = a.dwellTimer;
         const canMove = canMoveDef(a.def);
@@ -879,6 +893,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             targetHeadYaw =
               clamp(shortestAngleDiff(a.tY, a.yaw), -0.5, 0.5) + cos(time * 2.1 + a.stride) * 0.07;
             targetHeadPitch = sin(time * 5.2 + a.stride + 0.4) * 0.11 + 0.06;
+          } else if (reactT > 0) {
+            if (!moving) {
+              a.yaw += shortestAngleDiff(a.reactYaw, a.yaw) * idleYawLerp;
+            }
+            targetHeadYaw = clamp(shortestAngleDiff(a.reactYaw, a.yaw), -0.65, 0.65);
+            targetHeadPitch = clamp(a.reactPitch + sin(time * 4.6 + a.stride) * 0.04, -0.35, 0.55);
           } else if (greetT > 0) {
             a.yaw += shortestAngleDiff(a.greetYaw, a.yaw) * idleYawLerp;
             targetHeadYaw = clamp(shortestAngleDiff(a.greetYaw, a.yaw), -0.55, 0.55);
@@ -1066,6 +1086,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     agent.tY = targetYaw;
     agent.yaw = targetYaw;
     agent.greetTimer = 0;
+    agent.reactTimer = 0;
     agent.dwellTimer = 0;
     const loc = localizeNpc(agent.def);
     const lines = loc.lines;
@@ -1128,6 +1149,120 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     return agents;
   }
 
+  function reactToEmote(emote, x, north, floor) {
+    if (!Number.isFinite(x + north + floor)) return 0;
+    let duration = 1.8;
+    let wave = 1.6;
+    let pulse = 0.6;
+    let pitchBonus = 0;
+    if (emote === 'wave') {
+      duration = 2.0;
+      wave = 1.8;
+      pulse = 0.65;
+    } else if (emote === 'cheer') {
+      duration = 2.4;
+      wave = 2.2;
+      pulse = 0.85;
+      pitchBonus = 0.08;
+    } else if (emote === 'clap') {
+      duration = 2.0;
+      wave = 1.6;
+      pulse = 0.75;
+    } else if (emote === 'heart') {
+      duration = 2.2;
+      wave = 1.7;
+      pulse = 0.8;
+    }
+
+    let count = 0;
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
+      if (abs(floor - a.floor) > REACT_FLOOR_TOL) continue;
+      const dx = x - a.x;
+      const dn = north - a.north;
+      const dSq = dx * dx + dn * dn;
+      if (dSq > EMOTE_REACT_DIST_SQ) continue;
+
+      const dist = sqrt(dSq);
+      a.reactYaw = dSq > 1e-6 ? -atan2(dx, dn) : a.yaw;
+      a.reactPitch =
+        (dist > 0.2 ? clamp(atan2(floor - a.floor + 0.26, dist), -0.25, 0.28) : 0.06) + pitchBonus;
+      a.reactTimer = max(a.reactTimer, duration);
+      a.reactCooldown = duration + REACT_COOLDOWN_PAD;
+      a.waveTimer = max(a.waveTimer, wave);
+      a.phrasePulse = max(a.phrasePulse, pulse);
+      if (a.isMusical) sparkPulseLevel = max(sparkPulseLevel, pulse);
+      count += 1;
+    }
+    return count;
+  }
+
+  function reactToCelebration(kind, x, north, floor) {
+    if (!Number.isFinite(x + north + floor)) return 0;
+    const isLocalBurst =
+      kind === 'crystal_shimmer' ||
+      kind === 'tunnel_glow' ||
+      kind === 'petal_whirl' ||
+      kind === 'confetti_swirl' ||
+      kind === 'supermarket_chime' ||
+      kind === 'meeting_slide';
+    const duration = isLocalBurst ? 2.0 : 2.6;
+    const wave = isLocalBurst ? 1.6 : 2.0;
+    const pulse = isLocalBurst ? 0.75 : 0.9;
+    const pitch = isLocalBurst ? 0.28 : 0.42;
+
+    let count = 0;
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
+      if (abs(floor - a.floor) > REACT_FLOOR_TOL) continue;
+      const dx = x - a.x;
+      const dn = north - a.north;
+      const dSq = dx * dx + dn * dn;
+      if (dSq > CELEBRATION_REACT_DIST_SQ) continue;
+
+      a.reactYaw = dSq > 1e-6 ? -atan2(dx, dn) : a.yaw;
+      a.reactPitch = pitch;
+      a.reactTimer = max(a.reactTimer, duration);
+      a.reactCooldown = duration + REACT_COOLDOWN_PAD;
+      a.waveTimer = max(a.waveTimer, wave);
+      a.phrasePulse = max(a.phrasePulse, pulse);
+      if (a.isMusical) sparkPulseLevel = max(sparkPulseLevel, pulse);
+      count += 1;
+    }
+    return count;
+  }
+
+  function reactToTransitArrival(vehicleKind, x, north, floor) {
+    if (!Number.isFinite(x + north + floor)) return 0;
+    const duration = 2.2;
+    const wave = 2.0;
+    const pulse = 0.65;
+    const pitch = vehicleKind === 'cablecar' ? 0.16 : 0.06;
+
+    let count = 0;
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
+      if (abs(floor - a.floor) > REACT_FLOOR_TOL) continue;
+      const dx = x - a.x;
+      const dn = north - a.north;
+      const dSq = dx * dx + dn * dn;
+      if (dSq > TRANSIT_REACT_DIST_SQ) continue;
+
+      a.reactYaw = dSq > 1e-6 ? -atan2(dx, dn) : a.yaw;
+      a.reactPitch = pitch;
+      a.reactTimer = max(a.reactTimer, duration);
+      a.reactCooldown = duration + REACT_COOLDOWN_PAD;
+      a.waveTimer = max(a.waveTimer, wave);
+      a.phrasePulse = max(a.phrasePulse, pulse);
+      if (a.isMusical) sparkPulseLevel = max(sparkPulseLevel, pulse * 0.8);
+      count += 1;
+    }
+    return count;
+  }
+
   function pulsePhrase(agent, _soundKind, gainAmt) {
     if (!agent) return;
     const strength = clamp(Number.isFinite(gainAmt) ? gainAmt : 0.6, 0.15, 1);
@@ -1156,6 +1291,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     talk,
     syncMetNpcs,
     pulsePhrase,
+    reactToEmote,
+    reactToCelebration,
+    reactToTransitArrival,
     refreshLocale,
     getAgents,
     isPlanningComplete,

@@ -9966,14 +9966,14 @@ export function createHudSession(bridge) {
         case 'emote':
           if (packet.id && blockedPeers.has(packet.id)) break;
           if (packet.id && self && packet.id === self.id) {
-            world.triggerLocalEmote(packet.emote);
+            world.triggerLocalEmote(packet.emote, self);
             if (world.cameraMode === 'third-person') {
               highlightEmoteButton(packet.emote);
             } else {
               showSelfEmote(packet.emote);
             }
           } else if (packet.id) {
-            world.triggerEmote(packet.id, packet.emote);
+            world.triggerEmote(packet.id, packet.emote, others.get(packet.id));
           }
           break;
         case 'meeting_slide':
