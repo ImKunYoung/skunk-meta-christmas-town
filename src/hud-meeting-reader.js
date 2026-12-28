@@ -72,7 +72,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   <div id="meeting-poll-body" class="meeting-poll-body" role="tabpanel" aria-labelledby="meeting-poll-toggle" hidden>
     <div id="meeting-poll-active" class="meeting-poll-active" hidden>
       <div class="meeting-poll-header reflow-row">
-        <h3 id="meeting-poll-question" class="meeting-poll-question"></h3>
+        <h2 id="meeting-poll-question" class="meeting-poll-question"></h2>
         <span id="meeting-poll-status-badge" class="meeting-poll-status-badge"></span>
       </div>
       <p id="meeting-poll-meta" class="meeting-poll-meta"></p>

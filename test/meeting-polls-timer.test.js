@@ -1990,6 +1990,14 @@ test('poll option labels are visible, aligned across EN/KO strings, and styled f
   assert.match(css, /\.meeting-poll-input\[aria-invalid="true"\]\s*\{[^}]*border-color:/);
 });
 
+test('meeting poll question uses an h2 heading to match slide title and avoid skipped heading levels', () => {
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /<h2 id="meeting-poll-question" class="meeting-poll-question"><\/h2>/,
+  );
+  assert.doesNotMatch(MEETING_SLIDE_READER_HTML, /<h3\b[^>]*id="meeting-poll-question"/);
+});
+
 test('createPrivateMeetingRuntime links poll validation errors via setFieldErrorState, moves focus, and clears on edit, remove, and reset', () => {
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
@@ -2410,7 +2418,7 @@ test('createPrivateZoneHudController reconciles poll option buttons in place and
   const pollBodyEl = makeEl('div', 'meeting-poll-body');
   const pollSummaryEl = makeEl('span', 'meeting-poll-summary');
   const pollActiveEl = makeEl('div', 'meeting-poll-active');
-  const pollQuestionEl = makeEl('h3', 'meeting-poll-question');
+  const pollQuestionEl = makeEl('h2', 'meeting-poll-question');
   const pollStatusBadgeEl = makeEl('span', 'meeting-poll-status-badge');
   const pollMetaEl = makeEl('p', 'meeting-poll-meta');
   const pollOptionsEl = makeEl('div', 'meeting-poll-options');
