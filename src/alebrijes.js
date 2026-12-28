@@ -136,7 +136,7 @@ const FALLBACK_ALEBRIJE_ORBITS = [
 export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {}) {
   const clipSegment =
     typeof options?.clipSegment === 'function' ? options.clipSegment : clipCameraSegment;
-  const specs =
+  let specs =
     Array.isArray(defs) && defs.length > 0
       ? defs
       : FALLBACK_ALEBRIJE_ORBITS.map(
@@ -482,6 +482,47 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     return best;
   }
 
+  function syncDefinitions(nextDefs) {
+    if (!Array.isArray(nextDefs) || nextDefs.length === 0 || nextDefs.length !== flock.length) {
+      return false;
+    }
+    if (nextDefs === specs) return true;
+    specs = nextDefs;
+    for (let i = 0; i < count; i++) {
+      const s = specs[i];
+      const profile = getArchetypeProfile(s.archetype);
+      flock[i].s = s;
+      flock[i].profile = profile;
+      flock[i].scale = profile.scale;
+      bodies.setColorAt(i, color.setHex(s.colA));
+      color.setHex(s.colB);
+      wings.setColorAt(i * 2, color);
+      wings.setColorAt(i * 2 + 1, color);
+      tails.setColorAt(i, color);
+    }
+    if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+    if (wings.instanceColor) wings.instanceColor.needsUpdate = true;
+    if (tails.instanceColor) tails.instanceColor.needsUpdate = true;
+    stardust.syncDefinitions(specs);
+    const syncTime = Number.isFinite(lastTime) ? lastTime : 0;
+    lastTime = Number.NaN;
+    update(syncTime);
+    return true;
+  }
+
+  function dispose() {
+    scene.remove(bodies, wings, tails, stardust.points);
+    bodies.dispose();
+    wings.dispose();
+    tails.dispose();
+    bodyGeo.dispose();
+    wingGeo.dispose();
+    tailGeo.dispose();
+    matA.dispose();
+    matB.dispose();
+    stardust.dispose();
+  }
+
   update(0);
 
   return {
@@ -489,6 +530,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     triggerSwoop,
     hasNearby,
     querySighting,
+    syncDefinitions,
+    dispose,
     setDensity: (density) => stardust.setDensity(density),
     setScale: (scale) => stardust.setScale(scale),
     getDefinitions: () => specs.slice(),
@@ -523,25 +566,29 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
     writeHdrHex(colors, i * 3, 0xffd04d, 1.85);
   }
 
-  for (let b = 0; b < list.length; b++) {
-    const s = list[b];
-    const phase = b * 1.13;
-    for (let k = 0; k < perBird; k++) {
-      const idx = burstCount + k * list.length + b;
-      const i3 = idx * 3;
-      const i4 = idx * 4;
-      positions[i3] = s.cx;
-      positions[i3 + 1] = s.cy;
-      positions[i3 + 2] = s.cz;
-      orbits[i4] = s.rx;
-      orbits[i4 + 1] = s.rz;
-      orbits[i4 + 2] = s.speed;
-      orbits[i4 + 3] = phase;
-      trails[i4] = 0.08 + (k / perBird) * 2.1;
-      trails[i4 + 1] = ((b * 29 + k * 7) % 97) / 97;
-      writeHdrHex(colors, i3, k % 2 === 0 ? s.colA : s.colB, 1.75);
+  function populateTrailAttributes(nextList) {
+    for (let b = 0; b < nextList.length; b++) {
+      const s = nextList[b];
+      const phase = b * 1.13;
+      for (let k = 0; k < perBird; k++) {
+        const idx = burstCount + k * nextList.length + b;
+        const i3 = idx * 3;
+        const i4 = idx * 4;
+        positions[i3] = s.cx;
+        positions[i3 + 1] = s.cy;
+        positions[i3 + 2] = s.cz;
+        orbits[i4] = s.rx;
+        orbits[i4 + 1] = s.rz;
+        orbits[i4 + 2] = s.speed;
+        orbits[i4 + 3] = phase;
+        trails[i4] = 0.08 + (k / perBird) * 2.1;
+        trails[i4 + 1] = ((b * 29 + k * 7) % 97) / 97;
+        writeHdrHex(colors, i3, k % 2 === 0 ? s.colA : s.colB, 1.75);
+      }
     }
   }
+
+  populateTrailAttributes(list);
 
   const geo = new THREE.BufferGeometry();
   const posAttr = new THREE.BufferAttribute(positions, 3);
@@ -626,6 +673,19 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
       if (time === lastTime) return;
       lastTime = time;
       mat.uniforms.uTime.value = time;
+    },
+    syncDefinitions(nextDefs) {
+      if (!Array.isArray(nextDefs) || nextDefs.length !== list.length) return false;
+      populateTrailAttributes(nextDefs);
+      for (const attr of [posAttr, colAttr, orbitAttr, trailAttr]) {
+        attr.clearUpdateRanges();
+        attr.needsUpdate = true;
+      }
+      return true;
+    },
+    dispose() {
+      geo.dispose();
+      mat.dispose();
     },
   };
 }

@@ -1780,14 +1780,21 @@ export function createWorld(canvas, names, initialGraphics) {
     return height * renderer.getPixelRatio() * 0.5;
   }
   let alebrijes = null;
+  let createAlebrijesFlock = null;
+  const mountAlebrijes = (defs = alebrijeDefs) => {
+    if (!createAlebrijesFlock) return null;
+    if (alebrijes?.syncDefinitions(defs)) return alebrijes;
+    alebrijes?.dispose();
+    alebrijes = createAlebrijesFlock(scene, defs?.length ? defs : undefined);
+    alebrijes.setScale(getPointScale());
+    alebrijes.setDensity(graphics.particleDensity);
+    return alebrijes;
+  };
   const ensureAlebrijes = createSingleFlightLoader(
     () =>
       import('./alebrijes.js').then(({ createSoaringAlebrijes: createFlock }) => {
-        const pointScale = getPointScale();
-        alebrijes = createFlock(scene, alebrijeDefs.length ? alebrijeDefs : undefined);
-        alebrijes.setScale(pointScale);
-        alebrijes.setDensity(graphics.particleDensity);
-        return alebrijes;
+        createAlebrijesFlock = createFlock;
+        return mountAlebrijes(alebrijeDefs);
       }),
     { fallback: null },
   );
@@ -1828,12 +1835,15 @@ export function createWorld(canvas, names, initialGraphics) {
   let districtInitialized = false;
 
   function applyParticleDensity() {
-    const petalCount = petals.geometry.attributes.position.count;
-    petals.geometry.setDrawRange(0, scaleParticleCount(petalCount, graphics.particleDensity));
-    lanterns.setDensity(graphics.particleDensity);
-    fireflies.setDensity(graphics.particleDensity);
+    const d = graphics.particleDensity;
+    petals.geometry.setDrawRange(
+      0,
+      scaleParticleCount(petals.geometry.attributes.position.count, d),
+    );
+    lanterns.setDensity(d);
+    fireflies.setDensity(d);
     fireworks.setDensity(graphics.particleDensity);
-    fountainSparkles?.setDensity(graphics.particleDensity);
+    fountainSparkles?.setDensity(d);
     alebrijes?.setDensity(graphics.particleDensity);
     npcSystem?.setDensity(graphics.particleDensity);
   }
@@ -2025,10 +2035,10 @@ export function createWorld(canvas, names, initialGraphics) {
       cameraMatrixDirty = true;
     }
     const pointScale = getPointScale();
-    lanterns.points.material.uniforms.uScale.value = pointScale;
     fireworks.points.material.uniforms.uScale.value = pointScale;
-    if (fountainSparkles) fountainSparkles.points.material.uniforms.uScale.value = pointScale;
-    fireflies.points.material.uniforms.uScale.value = pointScale;
+    for (const p of [lanterns, fountainSparkles, fireflies]) {
+      if (p) p.points.material.uniforms.uScale.value = pointScale;
+    }
     npcSystem?.setScale(pointScale);
     alebrijes?.setScale(pointScale);
   }
@@ -2100,22 +2110,22 @@ export function createWorld(canvas, names, initialGraphics) {
       customOverlayBuilders.set(kind, builder);
       expansionOverlays?.registry.register(kind, builder);
     },
+    syncAlebrijes(defs = alebrijeDefs) {
+      if (!defs?.length) return Promise.resolve(alebrijes);
+      if (alebrijes) return Promise.resolve(mountAlebrijes(defs));
+      return districtInitialized || ensureAlebrijes.peek()
+        ? ensureAlebrijes().then((f) => (f ? mountAlebrijes(defs) : null))
+        : Promise.resolve(null);
+    },
     syncExpansionOverlays(defs = overlayDefs) {
-      if (expansionOverlays) {
-        expansionOverlays.mount(defs);
-        if (!runtimeBenches && hasRuntimeBenches()) {
-          mountRuntimeBenches();
-        }
-        return Promise.resolve(expansionOverlays);
-      }
+      const apply = (ov) => {
+        ov?.mount(defs);
+        if (!runtimeBenches && hasRuntimeBenches()) mountRuntimeBenches();
+        return ov;
+      };
+      if (expansionOverlays) return Promise.resolve(apply(expansionOverlays));
       return defs?.length > 0 || hasRuntimeBenches()
-        ? ensureExpansionOverlays().then((ov) => {
-            ov?.mount(defs);
-            if (!runtimeBenches && hasRuntimeBenches()) {
-              mountRuntimeBenches();
-            }
-            return ov;
-          })
+        ? ensureExpansionOverlays().then(apply)
         : Promise.resolve(null);
     },
     getRendererInfo() {
@@ -2152,12 +2162,8 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     setCameraPreferences({ cameraMode: nextMode, zoomDistance: nextZoomDistance } = {}) {
       if (nextMode !== undefined) {
-        cameraMode = nextMode === 'third-person' ? 'third-person' : 'first-person';
+        this.setCameraMode(nextMode);
         cameraBlend = cameraMode === 'third-person' ? 1 : 0;
-        if (cameraMode === 'first-person') {
-          selfieOrbit = false;
-        }
-        characters.setLocalVisible(cameraMode === 'third-person', LOCAL_VISIBILITY_OPTIONS);
       }
       if (nextZoomDistance !== undefined) {
         const clamped = clampCameraZoomDistance(nextZoomDistance);
@@ -2240,20 +2246,16 @@ export function createWorld(canvas, names, initialGraphics) {
       if (photoMode !== undefined) voiceRangeState.photoMode = Boolean(photoMode);
       if (reducedMotion !== undefined) voiceRangeState.reducedMotion = Boolean(reducedMotion);
       if (privateZone !== undefined) voiceRangeState.privateZone = privateZone || null;
-      const visible = shouldShowVoiceRangeHalo({
-        micState: voiceRangeState.micState,
-        photoMode: voiceRangeState.photoMode,
-        hasPlayer: hadPlayer,
-      });
-      if (visible) {
+      const { micState: m, photoMode: pm, reducedMotion: rm, privateZone: pz } = voiceRangeState;
+      if (shouldShowVoiceRangeHalo({ micState: m, photoMode: pm, hasPlayer: hadPlayer })) {
         ensureVoiceRangeHalo();
-      } else if (voiceRangeHalo) {
-        voiceRangeHalo.update({
+      } else {
+        voiceRangeHalo?.update({
           player: null,
           visible: false,
-          standby: voiceRangeState.micState === 'standby',
-          reducedMotion: voiceRangeState.reducedMotion,
-          privateZone: voiceRangeState.privateZone,
+          standby: m === 'standby',
+          reducedMotion: rm,
+          privateZone: pz,
         });
       }
       return getVoiceRangeHaloState();
