@@ -434,3 +434,96 @@ test('concurrent GET /api/rooms requests complete and interleave while a 4-host 
     assert.equal(room.hasPasscode, true);
   }
 });
+
+test('in-flight guest join with old passcode is rejected when host rotates passcode during async verification', async (t) => {
+  const verifyStarted = createDeferred();
+  const verifyGate = createDeferred();
+  let pausedOnce = false;
+
+  const srv = await startTestServer({
+    verifyPasscodeHash: async (passcode, salt, expectedHash) => {
+      if (!pausedOnce && passcode === 'pass-old') {
+        pausedOnce = true;
+        verifyStarted.resolve();
+        await verifyGate.promise;
+      }
+      return verifyPasscodeHash(passcode, salt, expectedHash);
+    },
+  });
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'passcode-rotate-race');
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host', passcode: 'pass-old' });
+  const hostWelcome = await host.nextPacket((p) => p.type === 'welcome');
+  assert.equal(hostWelcome.roomSettings.isHost, true);
+  assert.equal(hostWelcome.roomSettings.hasPasscode, true);
+
+  // Guest begins joining with the old passcode; pause its async scrypt verification
+  const staleGuest = connectClient(srv.wsOrigin, srv.origin, 'passcode-rotate-race');
+  t.after(() => staleGuest.close(true));
+  await staleGuest.ready();
+  staleGuest.send({ type: 'join', name: 'StaleGuest', passcode: 'pass-old' });
+  await verifyStarted.promise;
+
+  // Host rotates passcode to pass-new while staleGuest's verification is in flight
+  host.send({ type: 'room_settings', passcode: 'pass-new' });
+  const rotated = await host.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(rotated.roomSettings.hasPasscode, true);
+
+  // Release staleGuest's scrypt verification; it must be rejected because passcodeGeneration changed
+  verifyGate.resolve();
+  const guestErr = await staleGuest.nextPacket((p) => p.type === 'error');
+  assert.equal(guestErr.code, 'invalid_passcode');
+
+  const summaryAfterReject = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  const roomAfterReject = summaryAfterReject.rooms.find((r) => r.id === 'passcode-rotate-race');
+  assert.ok(roomAfterReject);
+  assert.equal(roomAfterReject.players, 1, 'guest with revoked passcode must not be admitted');
+
+  // A new guest joining with the rotated passcode succeeds
+  const validGuest = connectClient(srv.wsOrigin, srv.origin, 'passcode-rotate-race');
+  t.after(() => validGuest.close(true));
+  await validGuest.ready();
+  validGuest.send({ type: 'join', name: 'ValidGuest', passcode: 'pass-new' });
+  const validWelcome = await validGuest.nextPacket((p) => p.type === 'welcome');
+  assert.equal(validWelcome.roomId, 'passcode-rotate-race');
+  assert.equal(validWelcome.roomSettings.hasPasscode, true);
+});
+
+test('in-flight guest join with valid passcode succeeds if host clears passcode during async verification', async (t) => {
+  const verifyStarted = createDeferred();
+  const verifyGate = createDeferred();
+
+  const srv = await startTestServer({
+    verifyPasscodeHash: async (passcode, salt, expectedHash) => {
+      verifyStarted.resolve();
+      await verifyGate.promise;
+      return verifyPasscodeHash(passcode, salt, expectedHash);
+    },
+  });
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'passcode-clear-race');
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host', passcode: 'pass-old' });
+  await host.nextPacket((p) => p.type === 'welcome');
+
+  const guest = connectClient(srv.wsOrigin, srv.origin, 'passcode-clear-race');
+  t.after(() => guest.close(true));
+  await guest.ready();
+  guest.send({ type: 'join', name: 'Guest', passcode: 'pass-old' });
+  await verifyStarted.promise;
+
+  // Host clears the passcode while guest's verification is in flight
+  host.send({ type: 'room_settings', passcode: '' });
+  const cleared = await host.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(cleared.roomSettings.hasPasscode, false);
+
+  verifyGate.resolve();
+  const guestWelcome = await guest.nextPacket((p) => p.type === 'welcome');
+  assert.equal(guestWelcome.roomId, 'passcode-clear-race');
+  assert.equal(guestWelcome.roomSettings.hasPasscode, false);
+});
