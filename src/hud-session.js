@@ -4076,6 +4076,10 @@ export function createHudSession(bridge) {
         spottedAlebrijes.add(sighting.id);
         persistJournalProgress();
         districtMap?.syncProgress();
+        const activeWaypoint = districtMap?.getWaypoint?.();
+        if (activeWaypoint?.kind === 'alebrije' && activeWaypoint.id === sighting.id) {
+          districtMap.clearWaypoint?.();
+        }
         const dx = sighting.x - x;
         const dn = sighting.north - north;
         const horiz = Math.hypot(dx, dn);
