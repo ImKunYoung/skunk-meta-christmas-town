@@ -1490,6 +1490,30 @@ export const EVENT_EN = {
     title: 'Lantern Quarter Weaver’s Room',
     detail: 'Warm lantern light drifts across woven papel picado banners inside this artisan home!',
   },
+  'evt-station-clock-footbridge': {
+    title: 'Estación Central Clock Footbridge',
+    detail:
+      'From the golden clock footbridge above the tracks, both wrought-iron station balconies open beneath the vaulted skylight!',
+  },
+  'evt-hill-west-lower-t1': {
+    title: 'West Hills First Terrace',
+    detail:
+      'Warm amber lanterns glow along the first stone terrace rising above the western streets of Lower City!',
+  },
+  'evt-hill-west-skybridge-t5': {
+    title: 'West Hills Fifth-Tier Skybridge',
+    detail:
+      'Golden marigold petals drift across the lit skybridge linking the high western terrace rows!',
+  },
+  'evt-hill-east-lower-t1': {
+    title: 'East Hills First Terrace',
+    detail:
+      'Soft warm sparks shimmer above the first eastern terrace walkway overlooking the lower avenues!',
+  },
+  'evt-hill-east-step-t2': {
+    title: 'East Hills Second Terrace',
+    detail: 'A gentle acoustic guitar melody echoes along the lantern-lit second eastern terrace!',
+  },
 };
 
 // Korean event title overrides for the 4 events that had English-only titles in district.json
@@ -1739,6 +1763,31 @@ export const SPOT_EN = {
     name: 'Estación Sala Mirador',
     subtitle: 'East Cable-Car Terminal · Sky Terrace Platform',
     action: 'Check East Cable Car Departures',
+  },
+  'spot-station-clock-footbridge': {
+    name: 'Estación Central Clock Footbridge',
+    subtitle: 'Golden Clock Overpass · Upper Station Galleries',
+    action: 'Ring the Golden Clock Chime',
+  },
+  'spot-west-hills-lower-terrace': {
+    name: 'West Hills Lower Terrace',
+    subtitle: 'First-Tier Stone Courtyard · West Switchbacks',
+    action: 'Release a Marigold Courtyard Lantern',
+  },
+  'spot-west-hills-skybridge-terrace': {
+    name: 'West Hills Skybridge Overlook',
+    subtitle: 'Fifth-Tier Skybridge Crossing · West Skyline',
+    action: 'Watch Petals Drift Across the Skybridge',
+  },
+  'spot-east-hills-lower-terrace': {
+    name: 'East Hills Lower Terrace',
+    subtitle: 'First-Tier Lantern Walkway · East Switchbacks',
+    action: 'Light the Lower Terrace Sparklers',
+  },
+  'spot-east-hills-lantern-step': {
+    name: 'East Hills Lantern Step',
+    subtitle: 'Second-Tier Music Porch · East Hillsides',
+    action: 'Listen to the Hillside Guitar Echo',
   },
 };
 

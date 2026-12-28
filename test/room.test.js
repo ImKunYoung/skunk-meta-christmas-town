@@ -2268,7 +2268,7 @@ test('all 49 district spots including center-blocked spots spawn guests safely o
     'guitar-bazaar',
     'cafe-cantina-musica',
   ]);
-  assert.equal(spots.length, 49);
+  assert.equal(spots.length, 54);
 
   for (const spot of spots) {
     const client = await connect(origin, 'SpotGuest', undefined, undefined, { spotId: spot.id });

@@ -121,7 +121,7 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
 });
 
 test('every street event in shared/district.json has complete EN and clean KO localization', () => {
-  assert.equal(district.events.length, 88);
+  assert.equal(district.events.length, 93);
   for (const ev of district.events) {
     assert.ok(EVENT_EN[ev.id], `Missing EVENT_EN overlay for ${ev.id}`);
     const en = localizeEvent(ev, 'en');
@@ -160,7 +160,7 @@ test('every alebrije in shared/district.json has complete EN and KO name and lor
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 49);
+  assert.equal(district.spots.length, 54);
   for (const spot of district.spots) {
     assert.ok(SPOT_EN[spot.id], `Missing SPOT_EN overlay for ${spot.id}`);
     assert.ok(SPOT_KO[spot.id], `Missing SPOT_KO overlay for ${spot.id}`);
@@ -205,7 +205,7 @@ test('all entity locale overlay maps contain zero stale keys absent from shared/
 });
 
 test('every bench has complete EN and KO localization with zero untranslated names', () => {
-  assert.equal(district.benches.length, 184);
+  assert.equal(district.benches.length, 189);
   assert.ok(Object.keys(BENCH_NAME_KO).length > 0, 'Expected custom BENCH_NAME_KO entries');
   const koBenches = district.benches.filter((b) => HANGUL.test(b.name));
   assert.equal(koBenches.length, 36);

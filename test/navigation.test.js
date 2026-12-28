@@ -1991,3 +1991,235 @@ test('Plaza ofrenda shrine and curated indoor spots/events lie on standable surf
     );
   }
 });
+
+test('Estación Central stairways unlock both balcony tiers (z=7.1, z=11.1) and the clock footbridge (z=8.5)', () => {
+  // Climb from West platform (z=2.7) -> West lower balcony (z=7.1) -> Clock Footbridge (z=8.5) -> East lower balcony (z=7.1) -> East upper balcony (z=11.1)
+  const eastUpper = traverse(
+    [
+      [105.9, 100.5],
+      [105.9, 101.0],
+      [105.9, 109.0],
+      [105.9, 110.0],
+      [103.9, 110.0],
+      [103.9, 117.6],
+      [103.9, 120.4],
+      [103.9, 122.0],
+      [122.0, 122.0],
+      [140.1, 122.0],
+      [140.1, 123.6],
+      [140.1, 126.4],
+      [140.1, 133.0],
+      [138.1, 133.0],
+      [138.1, 134.0],
+      [138.1, 141.5],
+      [138.1, 142.5],
+      [140.1, 142.5],
+      [140.1, 110.0],
+    ],
+    2.7,
+  );
+  assertFloor(eastUpper, 11.1, 'Estación Central East upper balcony');
+
+  // Climb from East platform (z=2.7) -> East lower balcony (z=7.1) -> Clock Footbridge (z=8.5) -> West lower balcony (z=7.1) -> West upper balcony (z=11.1)
+  const westUpper = traverse(
+    [
+      [138.1, 107.0],
+      [138.1, 107.4],
+      [138.1, 115.4],
+      [138.1, 116.4],
+      [140.1, 116.4],
+      [140.1, 117.6],
+      [140.1, 120.4],
+      [140.1, 122.0],
+      [122.0, 122.0],
+      [103.9, 122.0],
+      [103.9, 123.6],
+      [103.9, 126.4],
+      [103.9, 133.0],
+      [105.9, 133.0],
+      [105.9, 134.0],
+      [105.9, 141.5],
+      [105.9, 142.5],
+      [103.9, 142.5],
+      [103.9, 110.0],
+    ],
+    2.7,
+  );
+  assertFloor(westUpper, 11.1, 'Estación Central West upper balcony');
+  assertFloor(floorAt(122.0, 122.0, 8.5), 8.5, 'Estación Central clock footbridge');
+  assert.equal(regionAt(122.0, 122.0, 8.5)?.[0], 'Estación Central');
+  assert.equal(canStand(122.0, 122.0, 8.5), true);
+});
+
+test('hillside terrace cross-bridges connect adjacent West Hills and East Hills rows without returning to Lower City', () => {
+  const routes = [
+    [
+      'West Hills y=45 E-W (z=7.2)',
+      [
+        [-63.0, 42.0],
+        [-35.0, 42.0],
+      ],
+      7.2,
+    ],
+    [
+      'West Hills y=123 E-W (z=7.2)',
+      [
+        [-101.0, 120.0],
+        [-73.0, 120.0],
+      ],
+      7.2,
+    ],
+    [
+      'West Hills x=-115 N-S (z=12.6)',
+      [
+        [-113.0, 82.0],
+        [-116.1, 82.0],
+        [-116.1, 121.0],
+        [-113.0, 121.0],
+      ],
+      12.6,
+    ],
+    [
+      'West Hills x=-77 N-S (z=12.6)',
+      [
+        [-75.0, 199.0],
+        [-78.1, 199.0],
+        [-78.1, 238.0],
+        [-75.0, 238.0],
+      ],
+      12.6,
+    ],
+    [
+      'West Hills x=-39 S N-S (z=12.6)',
+      [
+        [-37.0, 160.0],
+        [-40.1, 160.0],
+        [-40.1, 199.0],
+        [-37.0, 199.0],
+      ],
+      12.6,
+    ],
+    [
+      'West Hills x=-39 N N-S (z=18.0)',
+      [
+        [-37.0, 199.0],
+        [-40.1, 199.0],
+        [-40.1, 238.0],
+        [-37.0, 238.0],
+      ],
+      18.0,
+    ],
+    [
+      'West Hills y=201 E-W (z=18.0)',
+      [
+        [-63.0, 198.0],
+        [-35.0, 198.0],
+      ],
+      18.0,
+    ],
+    [
+      'West Hills y=240 E-W (z=12.6)',
+      [
+        [-63.0, 237.0],
+        [-35.0, 237.0],
+      ],
+      12.6,
+    ],
+    [
+      'East Hills x=39 S N-S (z=12.6)',
+      [
+        [41.0, 160.0],
+        [37.9, 160.0],
+        [37.9, 199.0],
+        [41.0, 199.0],
+      ],
+      12.6,
+    ],
+    [
+      'East Hills x=39 N N-S (z=18.0)',
+      [
+        [41.0, 199.0],
+        [37.9, 199.0],
+        [37.9, 238.0],
+        [41.0, 238.0],
+      ],
+      18.0,
+    ],
+    [
+      'East Hills x=77 N-S (z=12.6)',
+      [
+        [79.0, 199.0],
+        [75.9, 199.0],
+        [75.9, 238.0],
+        [79.0, 238.0],
+      ],
+      12.6,
+    ],
+    [
+      'East Hills y=201 E-W (z=12.6)',
+      [
+        [53.0, 198.0],
+        [80.0, 198.0],
+      ],
+      12.6,
+    ],
+    [
+      'East Hills y=240 E-W (z=18.0)',
+      [
+        [53.0, 237.0],
+        [83.0, 237.0],
+      ],
+      18.0,
+    ],
+  ];
+  for (const [label, waypoints, expectedZ] of routes) {
+    const endZ = traverse(waypoints, expectedZ);
+    assertFloor(endZ, expectedZ, label);
+    for (const [x, north] of waypoints) {
+      assert.notEqual(
+        regionAt(x, north, expectedZ)?.[0],
+        'Lower City',
+        `${label} must stay above Lower City at (${x}, ${north})`,
+      );
+    }
+  }
+});
+
+test('all 12 West Hills and East Hills terrace tier regions contain interactive content (zero empty tiers)', () => {
+  const hillWalks = district.walks.filter((w) => /^(West|East) Hills · Terrace \d+$/.test(w[0]));
+  const byRegion = new Map();
+  for (const w of hillWalks) {
+    if (!byRegion.has(w[0])) byRegion.set(w[0], []);
+    byRegion.get(w[0]).push(w);
+  }
+  assert.equal(
+    byRegion.size,
+    12,
+    `expected 12 hillside terrace tier regions, got ${byRegion.size}`,
+  );
+
+  const matchesRegion = (ws, item) =>
+    ws.some(
+      (w) =>
+        item.x >= w[1] - 1 &&
+        item.x <= w[2] + 1 &&
+        item.north >= w[3] - 1 &&
+        item.north <= w[4] + 1 &&
+        Math.abs(item.floor - w[5]) < 0.5,
+    );
+
+  const emptyTiers = [];
+  for (const [region, ws] of byRegion.entries()) {
+    const spotCount = district.spots.filter((s) => matchesRegion(ws, s)).length;
+    const benchCount = district.benches.filter((b) => matchesRegion(ws, b)).length;
+    const eventCount = district.events.filter((e) => matchesRegion(ws, e)).length;
+    if (spotCount + benchCount + eventCount === 0) {
+      emptyTiers.push(region);
+    }
+  }
+  assert.deepEqual(
+    emptyTiers,
+    [],
+    `Expected zero empty hillside tier regions, found: ${emptyTiers.join(', ')}`,
+  );
+});

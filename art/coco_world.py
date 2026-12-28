@@ -516,15 +516,35 @@ def hillside(mesh, inst_col, archetypes, x, y, span, tiers):
 
 
 HILLSIDE_OVERLOOK_BENCHES = {
+    (-77, 45, 0): ('hill-w-south-t1-bench', 'West Hills Lower Terrace Bench'),
     (-39, 45, 1): ('hill-w-south-t2-bench', 'West Hills South Terrace Bench'),
     (-115, 84, 2): ('hill-w-mid-t3-bench', 'West Hills Lantern Terrace Bench'),
     (-39, 162, 3): ('hill-w-central-t4-bench', 'West Hills Central Terrace Bench'),
+    (-39, 201, 4): ('hill-w-north-t5-bench', 'West Hills Skybridge Terrace Bench'),
     (-39, 201, 5): ('hill-w-upper-t6-bench', 'West Hills Summit Overlook Bench'),
+    (39, 45, 0): ('hill-e-south-t1-bench', 'East Hills Lower Terrace Bench'),
+    (39, 162, 1): ('hill-e-central-t2-bench', 'East Hills Lantern Step Bench'),
     (39, 45, 2): ('hill-e-south-t3-bench', 'East Hills South Terrace Bench'),
     (39, 162, 3): ('hill-e-central-t4-bench', 'East Hills Central Terrace Bench'),
     (77, 201, 4): ('hill-e-north-t5-bench', 'East Hills North Terrace Bench'),
     (39, 240, 5): ('hill-e-upper-t6-bench', 'East Hills Summit Overlook Bench'),
 }
+
+HILLSIDE_TERRACE_BRIDGES = (
+    ('West Hills · Terrace 3', -61.16, -39.1, 41.0, 43.1, 7.2),
+    ('West Hills · Terrace 3', -99.16, -77.1, 119.0, 121.1, 7.2),
+    ('West Hills · Terrace 5', -61.16, -39.1, 197.0, 199.1, 18.0),
+    ('West Hills · Terrace 4', -61.16, -39.1, 236.0, 238.1, 12.6),
+    ('West Hills · Terrace 4', -117.2, -115.0, 80.5, 122.6, 12.6),
+    ('West Hills · Terrace 4', -79.2, -77.0, 197.5, 239.6, 12.6),
+    ('West Hills · Terrace 4', -41.2, -39.0, 158.5, 200.6, 12.6),
+    ('West Hills · Terrace 5', -41.2, -39.0, 197.5, 239.6, 18.0),
+    ('East Hills · Terrace 4', 36.8, 39.0, 158.5, 200.6, 12.6),
+    ('East Hills · Terrace 5', 36.8, 39.0, 197.5, 239.6, 18.0),
+    ('East Hills · Terrace 4', 74.8, 77.0, 197.5, 239.6, 12.6),
+    ('East Hills · Terrace 4', 54.84, 76.9, 197.0, 199.1, 12.6),
+    ('East Hills · Terrace 5', 54.84, 82.1, 236.0, 238.1, 18.0),
+)
 
 
 def street_decks(mesh, rectangles, openings):
@@ -641,6 +661,10 @@ def lower_city_and_hills(mesh, collection, inst_col, materials, archetypes):
         for x, span, tiers in plots:
             hillside(terraces, inst_col, archetypes, x, y, span, tiers)
         terraces.finish(collection, materials)
+
+    # Mirror upper hillside cross-bridges linking adjacent West Hills and East Hills terrace rows
+    for region, bx0, bx1, by0, by1, bz in HILLSIDE_TERRACE_BRIDGES:
+        mesh.layout.walks.append((region, bx0, bx1, by0, by1, bz))
 
     # Massive luminous deep-violet abyss plane spanning the entire 4x wonderland!
     mesh.box(0, 220, -20.25, 1100, 1050, 0.5, 'abyss')
@@ -1912,6 +1936,18 @@ def populate_npcs_and_path_events(layout):
         ('evt-hill-east-upper', 'Cumbre del Este · 동쪽 정상 언덕 전망대',
          '동쪽 언덕 최고층 테라스에서 별빛과 함께 축제 피날레 불꽃이 터집니다!',
          47.0, 238.0, 23.4, 6.5, 'concert_finale', [293.66, 369.99, 440.0, 587.33]),
+        ('evt-hill-west-lower-t1', '서쪽 언덕 첫째 테라스',
+         '아래 도시에서 올라온 첫 번째 서쪽 테라스에 따뜻한 주황빛 등불이 켜집니다!',
+         -71.5, 43.0, LOWER_CITY, 6.5, 'lanterns', [261.63, 329.63, 392.0]),
+        ('evt-hill-west-skybridge-t5', '서쪽 언덕 5층 하늘다리',
+         '서쪽 5층 테라스를 잇는 하늘다리 위로 황금빛 마리골드 꽃잎이 흩날립니다!',
+         -33.5, 199.0, 18.0, 6.5, 'petal_whirl', [392.0, 493.88, 587.33]),
+        ('evt-hill-east-lower-t1', '동쪽 언덕 첫째 테라스',
+         '동쪽 언덕 첫째 테라스 돌길 너머로 은은한 축제 불꽃이 밤하늘을 물들입니다!',
+         44.5, 43.0, LOWER_CITY, 6.5, 'firework_warm', [293.66, 369.99, 440.0]),
+        ('evt-hill-east-step-t2', '동쪽 언덕 둘째 테라스',
+         '동쪽 2층 테라스 골목에 잔잔한 어쿠스틱 기타 선율이 울려 퍼집니다!',
+         44.5, 160.0, 1.8, 6.5, 'guitar_serenade', [329.63, 415.30, 493.88]),
         # Curated Interior Walking Events (Lantern Street Shop, Crown Tower, Hillside Casa)
         ('evt-lantern-shop-west', 'Taller de Faroles · 종이 등불 공방',
          '선반 가득 매달린 종이 등불들이 발걸음에 맞춰 황금빛으로 출렁입니다!',
@@ -1961,6 +1997,18 @@ def populate_npcs_and_path_events(layout):
         ('spot-east-hills-summit-terrace', 'East Hills Summit Terrace',
          '동쪽 언덕 정상 테라스 · High East Skyline Shrine',
          47.0, 238.0, 23.4, 2.4, 'shrine', 'Celebrate at the East Hills Summit', False, 'concert_finale'),
+        ('spot-west-hills-lower-terrace', 'West Hills Lower Terrace',
+         '서쪽 언덕 첫째 테라스 · First-Tier Stone Courtyard',
+         -71.5, 43.0, LOWER_CITY, 2.4, 'rest', 'Release a Marigold Courtyard Lantern', False, 'lanterns'),
+        ('spot-west-hills-skybridge-terrace', 'West Hills Skybridge Overlook',
+         '서쪽 언덕 하늘다리 전망대 · Fifth-Tier Skybridge Crossing',
+         -33.5, 199.0, 18.0, 2.4, 'rest', 'Watch Petals Drift Across the Skybridge', False, 'petal_whirl'),
+        ('spot-east-hills-lower-terrace', 'East Hills Lower Terrace',
+         '동쪽 언덕 첫째 테라스 · First-Tier Lantern Walkway',
+         44.5, 43.0, LOWER_CITY, 2.4, 'rest', 'Light the Lower Terrace Sparklers', False, 'firework_warm'),
+        ('spot-east-hills-lantern-step', 'East Hills Lantern Step',
+         '동쪽 언덕 등불 계단 테라스 · Second-Tier Music Porch',
+         44.5, 160.0, 1.8, 2.4, 'rest', 'Listen to the Hillside Guitar Echo', False, 'guitar_serenade'),
         # Plaza of Memories Central Ofrenda Shrine & Curated Interior Spots
         ('plaza-ofrenda', 'Plaza of Memories Ofrenda',
          '추억 광장 중앙 오프렌다 · Central Remembrance Altar',

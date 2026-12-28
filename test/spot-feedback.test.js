@@ -62,7 +62,7 @@ function resolveLocalizedToast(toast, locale) {
 }
 
 test('every street event in shared/district.json has a valid visual effect, first-time audio, and silent cooldown replay', () => {
-  assert.equal(district.events.length, 88);
+  assert.equal(district.events.length, 93);
   for (const ev of district.events) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(ev.effect),
@@ -92,7 +92,7 @@ test('every street event in shared/district.json has a valid visual effect, firs
 });
 
 test('every spot in shared/district.json has a valid authored effect, discovery audio, and non-sit interaction feedback', () => {
-  assert.equal(district.spots.length, 49);
+  assert.equal(district.spots.length, 54);
   for (const spot of district.spots) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(spot.event),
