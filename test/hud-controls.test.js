@@ -4427,7 +4427,7 @@ test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPee
     /onNpcPhrase\(fn\) \{[\s\S]*?engine\?\.onNpcPhrase\(fn\);/,
     'expected the lazy cocoAudio facade in src/main.js to forward onNpcPhrase',
   );
-  assert.match(hudSessionSrc, /cocoAudio\.playNpcTalkChime\(soundKind\);/);
+  assert.match(hudSessionSrc, /cocoAudio\.playNpcTalkChime\(soundKind,\s*pan\);/);
   assert.match(hudSessionSrc, /cocoAudio\.onNpcPhrase\?\.\(/);
   assert.match(hudSessionSrc, /durationMs:\s*3600/);
   assert.match(hudSessionSrc, /if \(!eventToast\.hidden && !presenceToastActive\)/);
@@ -5115,7 +5115,7 @@ test('triggerInteraction in src/hud-session.js records met residents from agent 
       celebrate: (...args) => celebrations.push(args),
     },
     cocoAudio: {
-      playNpcTalkChime: (kind) => chimes.push(kind),
+      playNpcTalkChime: (kind, pan) => chimes.push({ kind, pan }),
     },
     persistJournalProgress: () => {
       persistCalls += 1;
@@ -5138,6 +5138,13 @@ test('triggerInteraction in src/hud-session.js records met residents from agent 
   assert.equal(persistCalls, 1);
   assert.equal(syncProgressCalls, 1);
   assert.equal(chimes.length, 1);
+  assert.equal(chimes[0].kind, 'guitar');
+  assert.equal(typeof chimes[0].pan, 'number');
+  assert.ok(
+    Number.isFinite(chimes[0].pan) && Math.abs(chimes[0].pan) <= 0.85,
+    `expected bounded stereo pan, got ${chimes[0].pan}`,
+  );
+  assert.ok(chimes[0].pan > 0, 'NPC to the east at yaw=0 must pan right (> 0)');
   assert.equal(celebrations.length, 1);
   assert.deepEqual(toasts[0], {
     title: t('toast.npcMetTitle', {

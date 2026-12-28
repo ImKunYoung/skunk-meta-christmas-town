@@ -249,19 +249,30 @@ export function resolveEffectAudio(effect, { notes = null, pan = 0 } = {}) {
   };
 }
 
+const STREET_EVENT_EFFECT_CUE_EFFECTS = new Set(['station_bell', 'alebrije_swoop']);
+
 /**
  * Resolves visual effect and audio cue for a street event.
- * Re-visits after cooldown remain visual-only (`audio: null`).
+ * First visits play the authored notes cue when present, plus the decoupled
+ * bell/swoop effect cue (`extraAudio`). Re-visits after cooldown replay only
+ * the bell/swoop effect cue (`audio` stays null) so other effects remain
+ * visual-only.
  */
 export function resolveStreetEventFeedback(ev, { firstTime = true, player = null, yaw = 0 } = {}) {
   const effect = ev?.effect ?? 'lanterns';
-  if (!firstTime) {
-    return { effect, audio: null };
-  }
   const pan = computeSpatialPan(ev, player, yaw);
+  const effectAudio = STREET_EVENT_EFFECT_CUE_EFFECTS.has(effect)
+    ? resolveEffectAudio(effect, { pan })
+    : null;
+  if (!firstTime) {
+    return { effect, audio: null, extraAudio: effectAudio };
+  }
+  const baseAudio = resolveEffectAudio(effect, { notes: ev?.notes, pan });
+  const extraAudio = effectAudio && !(baseAudio?.type === effectAudio.type) ? effectAudio : null;
   return {
     effect,
-    audio: resolveEffectAudio(effect, { notes: ev?.notes, pan }),
+    audio: baseAudio,
+    extraAudio,
   };
 }
 

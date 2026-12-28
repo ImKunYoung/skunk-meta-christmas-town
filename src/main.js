@@ -223,7 +223,7 @@ function createLazyCocoAudio() {
   let suspended = false;
   let pendingUnlock = false;
   const stateListeners = new Set();
-  const npcPhraseListeners = new Set();
+  const npcPhraseListeners = new Map();
 
   function notify() {
     for (const fn of stateListeners) fn();
@@ -243,7 +243,9 @@ function createLazyCocoAudio() {
         engine.setMuted(muted);
         engine.setVoiceDucking(voiceDucking);
         engine.onStateChange(notify);
-        for (const fn of npcPhraseListeners) engine.onNpcPhrase(fn);
+        for (const fn of npcPhraseListeners.keys()) {
+          npcPhraseListeners.set(fn, engine.onNpcPhrase(fn));
+        }
         if (pendingUnlock && !muted && !suspended) {
           engine.unlock();
         }
@@ -306,9 +308,12 @@ function createLazyCocoAudio() {
       return engine?.playAlebrijeSwoop(pan);
     },
     onNpcPhrase(fn) {
-      npcPhraseListeners.add(fn);
-      engine?.onNpcPhrase(fn);
-      return () => npcPhraseListeners.delete(fn);
+      const off = engine?.onNpcPhrase(fn);
+      npcPhraseListeners.set(fn, off);
+      return () => {
+        npcPhraseListeners.get(fn)?.();
+        npcPhraseListeners.delete(fn);
+      };
     },
     async playTestTone() {
       return Boolean(await (await ensureEngine())?.playTestTone());

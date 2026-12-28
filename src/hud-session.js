@@ -4006,14 +4006,20 @@ export function createHudSession(bridge) {
           });
           world.celebrate(feedback.effect, x, north, floor);
           playFeedbackAudio(cocoAudio, feedback.audio);
+          playFeedbackAudio(cocoAudio, feedback.extraAudio);
           const locEv = localizeEvent(ev);
           showToast(`${locEv.title} (${triggeredEvents.size}/${events.length})`, locEv.detail);
           break;
         } else if (nowMs - lastAt > 42_000) {
           // Re-visiting any street gently replays its magical visual swirl so every walk stays alive!
           eventCooldowns.set(ev.id, nowMs);
-          const feedback = resolveStreetEventFeedback(ev, { firstTime: false });
+          const feedback = resolveStreetEventFeedback(ev, {
+            firstTime: false,
+            player: { x, north },
+            yaw: world.yaw,
+          });
           world.celebrate(feedback.effect, x, north, floor);
+          playFeedbackAudio(cocoAudio, feedback.extraAudio);
           break;
         }
       }
@@ -4066,7 +4072,14 @@ export function createHudSession(bridge) {
         spottedAlebrijes.add(sighting.id);
         persistJournalProgress();
         districtMap?.syncProgress();
-        playNotes([523.25, 659.25, 783.99, 1046.5], 'sine', 0.06, 0.7);
+        const dx = sighting.x - x;
+        const dn = sighting.north - north;
+        const horiz = Math.hypot(dx, dn);
+        const yaw = Number.isFinite(world.yaw) ? world.yaw : 0;
+        const rightX = Math.cos(yaw);
+        const rightN = -Math.sin(yaw);
+        const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
+        cocoAudio.playAlebrijeSwoop?.(pan);
         const locAl = localizeAlebrije(sighting.def);
         const total = alebrijes.length;
         showToast(
@@ -4419,7 +4432,14 @@ export function createHudSession(bridge) {
         districtMap?.syncProgress();
       }
       const soundKind = speech.sound ?? speech.prop;
-      cocoAudio.playNpcTalkChime(soundKind);
+      const dx = act.npc.x - self.x;
+      const dn = act.npc.north - self.north;
+      const horiz = Math.hypot(dx, dn);
+      const yaw = Number.isFinite(world.yaw) ? world.yaw : (self.angle ?? 0);
+      const rightX = Math.cos(yaw);
+      const rightN = -Math.sin(yaw);
+      const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
+      cocoAudio.playNpcTalkChime(soundKind, pan);
       world.celebrate(
         NPC_TALK_CELEBRATE[soundKind] ?? 'petal_whirl',
         act.npc.x,

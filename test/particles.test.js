@@ -541,7 +541,10 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
   assert.equal(color.version, colV0 + 1);
   assert.equal(aOrbit.version, orbV0 + 1);
   assert.equal(aTrail.version, trlV0 + 1);
-  assert.deepEqual(position.updateRanges, [{ start: 0, count: 16 * 3 }]);
+  assert.deepEqual(position.updateRanges, [
+    { start: 0, count: 4 * 3 },
+    { start: 34 * 3, count: 4 * 3 },
+  ]);
   assert.equal(aTrail.array[0], 4.0, 'burst spawnTime must match current time');
   assert.equal(aTrail.array[3], 1, 'burst particle must set mode=1');
 
@@ -549,6 +552,60 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
   stardust.update(4.0);
   stardust.update(4.5);
   assert.equal(position.version, posV0 + 1);
+});
+
+test('createAlebrijeStardust scales burst and trail vertices proportionally at low density without starving trails', () => {
+  const eightBirds = Array.from({ length: 8 }, (_, i) => ({
+    cx: i * 10,
+    cy: 28,
+    cz: -80 - i * 15,
+    rx: 24,
+    rz: 20,
+    speed: 0.22,
+    colA: 0x35fff4,
+    colB: 0xff42cc,
+  }));
+  const stardust8 = createAlebrijeStardust(eightBirds);
+  const trailAttr8 = stardust8.points.geometry.attributes.aTrail;
+  assert.equal(trailAttr8.count, 224, '8 birds x 24 trails + 32 bursts = 224 vertices');
+
+  const countModes = (attr, active) => {
+    let bursts = 0;
+    let trails = 0;
+    const perBirdCounts = new Map();
+    for (let i = 0; i < active; i++) {
+      if (attr.array[i * 4 + 3] > 0.5) {
+        bursts += 1;
+      } else {
+        trails += 1;
+        const bird = attr.array[i * 4 + 2];
+        perBirdCounts.set(bird, (perBirdCounts.get(bird) ?? 0) + 1);
+      }
+    }
+    return { bursts, trails, perBirdCounts };
+  };
+
+  // At density = 0.25 (56 vertices): 8 burst slots (25%) + 48 trail slots (6 per bird across all 8 birds)
+  const active25 = stardust8.setDensity(0.25);
+  assert.equal(active25, 56);
+  const stats25 = countModes(trailAttr8, active25);
+  assert.equal(stats25.bursts, 8);
+  assert.equal(stats25.trails, 48);
+  assert.equal(stats25.perBirdCounts.size, 8);
+  for (let b = 0; b < 8; b++) {
+    assert.equal(
+      stats25.perBirdCounts.get(b),
+      6,
+      `bird ${b} should retain 6 trail vertices at 0.25`,
+    );
+  }
+
+  // At density = 0.14 (31 vertices): trail vertices remain non-zero across all 8 birds
+  const active14 = stardust8.setDensity(0.14);
+  const stats14 = countModes(trailAttr8, active14);
+  assert.ok(stats14.trails > 0, 'trail vertices must remain non-zero at density = 0.14');
+  assert.equal(stats14.perBirdCounts.size, 8, 'all 8 birds must retain trail vertices at 0.14');
+  assert.ok(stats14.bursts > 0, 'burst vertices must remain non-zero at density = 0.14');
 });
 
 test('createFireworks.setDensity scales active bursts, drawRange, visibility, and skips spawns at density 0', () => {
