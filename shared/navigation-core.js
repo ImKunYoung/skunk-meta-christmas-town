@@ -1206,7 +1206,7 @@ function readVarintWalks(readInt, rowCount) {
   return out;
 }
 
-export function decodeDistrictNavBinary(navBinary) {
+function decodeDistrictNavBinary(navBinary) {
   const bytes =
     navBinary instanceof ArrayBuffer
       ? new Uint8Array(navBinary)

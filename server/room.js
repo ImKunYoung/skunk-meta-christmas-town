@@ -312,7 +312,7 @@ function isPeerVoiceAvailableTo(targetPeer, senderId) {
   return !targetPeer.player.quietMode && !targetPeer.blockedIds.has(senderId);
 }
 
-export function forEachNearbyPeer(
+function forEachNearbyPeer(
   players,
   socket,
   peer,
