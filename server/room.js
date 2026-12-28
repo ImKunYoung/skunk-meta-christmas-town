@@ -3091,7 +3091,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         sendTypingUpdate(socket, peer, message.typing, null, scope);
       }
       if (message.type === 'emote') {
-        if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;
+        if (
+          typeof message.emote !== 'string' ||
+          (!EMOTES.has(message.emote) && !isValidChatReactionEmoji(message.emote))
+        ) {
+          return;
+        }
         const now = performance.now();
         if (now - peer.emoteAt < EMOTE_INTERVAL) return;
         peer.emoteAt = now;

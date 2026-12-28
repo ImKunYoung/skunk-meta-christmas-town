@@ -1,4 +1,9 @@
 import {
+  CHAT_REACTION_EMOJIS,
+  getChatReactionLabelKey,
+  isValidChatReactionEmoji,
+} from '../shared/chat-reactions.js';
+import {
   buildInviteUrl,
   buildLandmarkUrl,
   findNearestSpot,
@@ -1032,6 +1037,8 @@ export function createHudSession(bridge) {
   const chatAlertToggle = get('chat-alert-toggle');
   const chatUnread = get('chat-unread');
   const emoteBar = get('emote-bar');
+  const emotePickerToggle = get('emote-picker-toggle');
+  const emotePickerPopover = get('emote-picker-popover');
   const raiseHandBtn = get('raise-hand-btn');
   const raiseHandLabel = get('raise-hand-label');
   const emoteSelfBadge = get('emote-self-badge');
@@ -4769,6 +4776,10 @@ export function createHudSession(bridge) {
           updateCameraUI();
         }
       } else {
+        overlayManager.close('emote-picker-popover', {
+          reason: 'programmatic',
+          restoreFocus: false,
+        });
         closeVisitorCard({ restoreFocus: false, announce: false });
         cancelClickToMove({ clearHover: true });
         setInteractiveToastsPaused(true, { restoreFocus: false });
@@ -5337,6 +5348,18 @@ export function createHudSession(bridge) {
     },
     close: () => {
       applyEmojiPopoverState(false);
+    },
+  });
+
+  overlayManager.register('emote-picker-popover', {
+    element: emotePickerPopover,
+    trigger: emotePickerToggle,
+    isOpen: () => Boolean(emotePickerPopover && !emotePickerPopover.hidden),
+    open: () => {
+      applyEmotePickerState(true);
+    },
+    close: () => {
+      applyEmotePickerState(false);
     },
   });
 
@@ -7462,21 +7485,87 @@ export function createHudSession(bridge) {
     renderChatTyping();
   }
 
+  function ensureEmotePickerGrid() {
+    if (!emotePickerPopover || emotePickerPopover.childElementCount > 0) return;
+    const grid = document.createElement('div');
+    grid.className = 'emote-picker-grid';
+    for (const { emoji, labelKey } of CHAT_REACTION_EMOJIS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'emote-picker-item';
+      btn.dataset.emoteReaction = emoji;
+      btn.dataset.i18nAriaLabel = labelKey;
+      btn.dataset.i18nTitle = labelKey;
+      const label = t(labelKey);
+      btn.setAttribute('aria-label', label);
+      btn.title = label;
+      btn.textContent = emoji;
+      grid.append(btn);
+    }
+    emotePickerPopover.append(grid);
+  }
+
+  function applyEmotePickerState(open) {
+    if (!emotePickerPopover || !emotePickerToggle) return;
+    const next = Boolean(open);
+    if (next) ensureEmotePickerGrid();
+    emotePickerPopover.hidden = !next;
+    emotePickerToggle.setAttribute('aria-expanded', String(next));
+    emotePickerToggle.dataset.open = next ? 'true' : 'false';
+    if (emoteBar) {
+      if (next) emoteBar.dataset.pickerOpen = 'true';
+      else delete emoteBar.dataset.pickerOpen;
+    }
+    if (next) {
+      const [firstItem] = getFocusableWithin(emotePickerPopover);
+      firstItem?.focus({ preventScroll: true });
+    }
+  }
+
+  function isSupportedEmote(emote) {
+    return (
+      typeof emote === 'string' &&
+      (Object.hasOwn(EMOTE_LABEL_KEYS, emote) || isValidChatReactionEmoji(emote))
+    );
+  }
+
+  function formatEmoteLabel(emote) {
+    if (typeof emote !== 'string') return '';
+    if (Object.hasOwn(EMOTE_LABEL_KEYS, emote)) {
+      return t(EMOTE_LABEL_KEYS[emote]);
+    }
+    if (isValidChatReactionEmoji(emote)) {
+      const labelKey = getChatReactionLabelKey(emote);
+      const description = labelKey ? t(labelKey) : '';
+      return description ? `${emote} ${description}` : emote;
+    }
+    return '';
+  }
+
   function highlightEmoteButton(emote) {
-    for (const container of [emoteBar, photoPoseGroup]) {
-      const activeBtn = container?.querySelector(`[data-emote="${emote}"]`);
-      if (activeBtn) {
-        activeBtn.dataset.active = 'true';
-        setTimeout(() => {
-          delete activeBtn.dataset.active;
-        }, 350);
+    if (Object.hasOwn(EMOTE_LABEL_KEYS, emote)) {
+      for (const container of [emoteBar, photoPoseGroup]) {
+        const activeBtn = container?.querySelector(`[data-emote="${emote}"]`);
+        if (activeBtn) {
+          activeBtn.dataset.active = 'true';
+          setTimeout(() => {
+            delete activeBtn.dataset.active;
+          }, 350);
+        }
       }
+      return;
+    }
+    if (isValidChatReactionEmoji(emote) && emotePickerToggle) {
+      emotePickerToggle.dataset.active = 'true';
+      setTimeout(() => {
+        delete emotePickerToggle.dataset.active;
+      }, 350);
     }
   }
 
   function syncEmoteSelfBadge() {
-    if (activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
-      emoteSelfBadge.textContent = t(EMOTE_LABEL_KEYS[activeSelfEmote]);
+    if (activeSelfEmote && isSupportedEmote(activeSelfEmote)) {
+      emoteSelfBadge.textContent = formatEmoteLabel(activeSelfEmote);
       delete emoteSelfBadge.dataset.handRaised;
       emoteSelfBadge.hidden = false;
       return;
@@ -7514,9 +7603,8 @@ export function createHudSession(bridge) {
   }
 
   function showSelfEmote(emote) {
-    const key = EMOTE_LABEL_KEYS[emote];
-    if (!key) return;
-    const label = t(key);
+    const label = formatEmoteLabel(emote);
+    if (!label) return;
     activeSelfEmote = emote;
     syncEmoteSelfBadge();
     announcer.announcePolite(label);
@@ -7529,7 +7617,7 @@ export function createHudSession(bridge) {
   }
 
   function sendEmote(emote) {
-    if (!self || !EMOTE_LABEL_KEYS[emote] || socket?.readyState !== WebSocket.OPEN) return;
+    if (!self || !isSupportedEmote(emote) || socket?.readyState !== WebSocket.OPEN) return;
     const now = performance.now();
     if (now - lastEmote < EMOTE_COOLDOWN) return;
     lastEmote = now;
@@ -10319,6 +10407,29 @@ export function createHudSession(bridge) {
     releaseHudFocus(event);
   });
   function handleEmoteActionClick(event) {
+    const pickerToggle = event.target.closest('#emote-picker-toggle');
+    if (pickerToggle) {
+      event.stopPropagation();
+      overlayManager.toggle('emote-picker-popover', {
+        opener: emotePickerToggle,
+        reason: event.detail === 0 ? 'keyboard' : 'programmatic',
+      });
+      return;
+    }
+    const reactionBtn = event.target.closest('[data-emote-reaction]');
+    if (reactionBtn) {
+      const emoji = reactionBtn.dataset.emoteReaction;
+      overlayManager.close('emote-picker-popover', {
+        reason: 'programmatic',
+        restoreFocus: false,
+      });
+      sendEmote(emoji);
+      releaseHudFocus(event);
+      return;
+    }
+    if (event.target.closest('#emote-picker-popover')) {
+      return;
+    }
     const handBtn = event.target.closest('[data-action="raise-hand"]');
     if (handBtn) {
       toggleRaiseHand();
@@ -10329,6 +10440,15 @@ export function createHudSession(bridge) {
     if (btn) sendEmote(btn.dataset.emote);
     releaseHudFocus(event);
   }
+  const handleEmotePickerFocusOut = (event) => {
+    if (!emotePickerPopover || emotePickerPopover.hidden) return;
+    const next = event.relatedTarget;
+    if (!(next instanceof Node)) return;
+    if (emotePickerPopover.contains(next) || emotePickerToggle?.contains(next)) return;
+    overlayManager.close('emote-picker-popover', { reason: 'programmatic', restoreFocus: false });
+  };
+  emotePickerPopover?.addEventListener('focusout', handleEmotePickerFocusOut);
+  emotePickerToggle?.addEventListener('focusout', handleEmotePickerFocusOut);
   emoteBar.addEventListener('click', handleEmoteActionClick);
   spotAction.addEventListener('click', (event) => {
     triggerInteraction();

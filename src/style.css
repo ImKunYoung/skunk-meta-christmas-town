@@ -421,6 +421,88 @@ button.avatar-name[aria-expanded="true"] {
   border-color: #ffcf82;
   box-shadow: 0 4px 16px #ffba6244;
 }
+.avatar-reaction {
+  position: absolute;
+  inset: 0 auto auto 0;
+  padding: 4px 10px;
+  font-size: 20px;
+  line-height: 1.15;
+  color: #fff6e5;
+  border-radius: 999px;
+  background: #231538f2;
+  border: 1px solid #ffcf82;
+  box-shadow: 0 4px 16px #ffba6244;
+  text-align: center;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+#emote-bar {
+  position: relative;
+}
+#emote-bar[data-picker-open="true"] {
+  overflow: visible;
+}
+#emote-bar .emote-picker-toggle svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+#emote-bar .emote-picker-toggle[data-open="true"] {
+  background: #f5b84133;
+  border-color: #f5b841;
+  color: #ffd99a;
+}
+.emote-picker-popover {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  z-index: 25;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border-radius: 10px;
+  background: #1c132b;
+  border: 1px solid #f6ba7059;
+  box-shadow: 0 8px 24px #0b061fcc;
+}
+.emote-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.emote-picker-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: #261b38;
+  color: var(--cream);
+  font-size: 16px;
+  line-height: 1;
+}
+.emote-picker-item:hover {
+  background: #36274d;
+  border-color: #f6ba7066;
+}
+.emote-picker-item:focus-visible {
+  outline-offset: 2px;
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .emote-picker-grid {
+    gap: var(--touch-gap, 8px);
+  }
+  .emote-picker-item {
+    width: var(--touch-min, 44px);
+    height: var(--touch-min, 44px);
+    min-width: var(--touch-min, 44px);
+    min-height: var(--touch-min, 44px);
+    font-size: 18px;
+  }
+}
 .arrival {
   position: relative;
   z-index: 1;

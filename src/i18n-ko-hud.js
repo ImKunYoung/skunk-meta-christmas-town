@@ -119,6 +119,8 @@ export const MESSAGES_KO_HUD = {
   'emote.clapAria': '박수 2',
   'emote.cheerAria': '환호 3',
   'emote.heartAria': '하트 4',
+  'emote.pickerToggleAria': '반응 더보기',
+  'emote.pickerAria': '이모지 반응',
   'emote.raiseHand': '손 들기',
   'emote.raiseHandAria': '손 들기 5',
   'emote.handRaisedBadge': '✋ 손 드는 중',
