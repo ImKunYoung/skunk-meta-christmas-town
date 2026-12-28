@@ -2745,7 +2745,9 @@ async function districtTour({ includeExtras = true } = {}) {
   assert.equal(gateLangs.routeSpanText, gateLangs.routeText);
   await runTo(a.page, 'ArrowUp', 'cy', 60);
   await query(a.page, '#location', 'Lantern Street');
-  await runTo(a.page, 'ArrowUp', 'cy', 69.2);
+  // Approach Maestro Rodrigo (north 69.2, radius 3.6) at walk speed so slow software frames
+  // cannot overshoot past north 71.3 into the Plaza of Memories Ofrenda prompt radius.
+  await runTo(a.page, 'ArrowUp', 'cy', 67.5, { sprint: false });
   // In the English locale the NPC prompt and dialogue are fully localized to English,
   // while route names stay in Spanish with their own lang tag.
   const npcPrompt = await a.page
