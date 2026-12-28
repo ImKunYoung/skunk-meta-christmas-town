@@ -1152,31 +1152,6 @@ const NAV_BINARY_MAGIC = 0x31564e43; // 'CNV1' little-endian
 const NAV_BINARY_HEADER_BYTES = 24;
 const WALK_AXES = [null, 'y', 'x'];
 
-function decodeBase64Int32(encoded) {
-  const binary = atob(encoded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Int32Array(bytes.buffer);
-}
-
-function unpackInt32Table(encoded, stride, scales) {
-  const ints = decodeBase64Int32(encoded);
-  const rowCount = Math.floor(ints.length / stride);
-  const out = new Array(rowCount);
-  for (let r = 0; r < rowCount; r++) {
-    const base = r * stride;
-    const row = new Array(stride);
-    for (let c = 0; c < stride; c++) {
-      const scale = scales[c];
-      row[c] = scale === 1 ? ints[base + c] : ints[base + c] / scale;
-    }
-    out[r] = row;
-  }
-  return out;
-}
-
 function createVarintReader(bytes, startOffset) {
   let offset = startOffset;
   return () => {
@@ -1277,19 +1252,6 @@ export function expandDistrictNav(district, navBinary = null) {
     district.boxes = tables.boxes;
     district.obbs = tables.obbs;
     district.circles = tables.circles;
-  } else {
-    if (typeof district.quads === 'string') {
-      district.quads = unpackInt32Table(district.quads, 11, QUAD_SCALES);
-    }
-    if (typeof district.boxes === 'string') {
-      district.boxes = unpackInt32Table(district.boxes, 6, BOX_SCALES);
-    }
-    if (typeof district.obbs === 'string') {
-      district.obbs = unpackInt32Table(district.obbs, 8, OBB_SCALES);
-    }
-    if (typeof district.circles === 'string') {
-      district.circles = unpackInt32Table(district.circles, 5, CIRCLE_SCALES);
-    }
   }
 
   if (Array.isArray(district.benches) && Array.isArray(district.benchLabels)) {
