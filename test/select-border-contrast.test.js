@@ -610,3 +610,184 @@ test('meeting HUD buttons reuse --control-border and meet WCAG 2.2 SC 1.4.11 con
     );
   }
 });
+
+test('Plaza Chat and Host Moderation buttons use --control-border and --control-border-danger with WCAG 2.2 SC 1.4.11 contrast', () => {
+  const controlBorder = readRootToken('--control-border');
+  const controlBorderDanger = readRootToken('--control-border-danger');
+  assertOpaqueHex('--control-border', controlBorder);
+  assertOpaqueHex('--control-border-danger', controlBorderDanger);
+
+  const controlSurfaces = [
+    { label: '--glass composited (#1c132b)', hex: '#1c132b' },
+    { label: 'mobile chat panel (#1a1324)', hex: '#1a1324' },
+    { label: '.chat-react-bar (#1e1730)', hex: '#1e1730' },
+    { label: '.chat-dm-chip fill (#161024)', hex: '#161024' },
+    { label: 'Plaza Chat button fill (#29203d)', hex: '#29203d' },
+    { label: 'DM message row (#2d2142)', hex: '#2d2142' },
+    { label: 'Nearby message row (#162332)', hex: '#162332' },
+  ];
+  for (const { label, hex } of controlSurfaces) {
+    const ratio = contrastRatio(controlBorder, hex);
+    assert.ok(
+      ratio >= 3,
+      `expected --control-border (${controlBorder}) vs ${label} (${hex}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  const kickDesktopFill = compositeOver('#401824e6', '#1c132b');
+  const kickMobileFill = compositeOver('#401824e6', '#1a1324');
+  assert.equal(
+    kickDesktopFill,
+    '#3c1825',
+    'expected .roster-host-kick desktop fill to composite to #3c1825',
+  );
+  assert.equal(
+    kickMobileFill,
+    '#3c1824',
+    'expected .roster-host-kick mobile fill to composite to #3c1824',
+  );
+
+  const dangerSurfaces = [
+    { label: '--glass composited (#1c132b)', hex: '#1c132b' },
+    { label: 'mobile panel (#1a1324)', hex: '#1a1324' },
+    { label: '.chat-react-bar (#1e1730)', hex: '#1e1730' },
+    { label: '.chat-delete-btn fill (#29203d)', hex: '#29203d' },
+    { label: '.roster-host-kick desktop fill (#3c1825)', hex: kickDesktopFill },
+    { label: '.roster-host-kick mobile fill (#3c1824)', hex: kickMobileFill },
+  ];
+  for (const { label, hex } of dangerSurfaces) {
+    const ratio = contrastRatio(controlBorderDanger, hex);
+    assert.ok(
+      ratio >= 3,
+      `expected --control-border-danger (${controlBorderDanger}) vs ${label} (${hex}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  // Six non-destructive Plaza Chat button rules -> border: 1px solid var(--control-border)
+  const chatControlRules = [
+    {
+      label: '.chat-dm-chip',
+      rule: /(?:^|\n)\.chat-dm-chip\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.chat-reply-btn',
+      rule: /(?:^|\n)\.chat-reply-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.chat-react-trigger',
+      rule: /(?:^|\n)\.chat-react-trigger\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.chat-edit-btn, .chat-delete-btn',
+      rule: /(?:^|\n)\.chat-edit-btn,\s*\.chat-delete-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.chat-edit-cancel, .chat-delete-cancel-btn',
+      rule: /(?:^|\n)\.chat-edit-cancel,\s*\.chat-delete-cancel-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.chat-reaction-pill',
+      rule: /(?:^|\n)\.chat-reaction-pill\s*\{([^}]+)\}/,
+    },
+  ];
+  for (const { label, rule } of chatControlRules) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected CSS rule for ${label} in src/hud-shell.css`);
+    assert.match(
+      match[1],
+      /border:\s*1px solid var\(--control-border\)\s*;/,
+      `expected ${label} to use border: 1px solid var(--control-border)`,
+    );
+    assert.doesNotMatch(
+      match[1],
+      /border(?:-color)?:\s*[^;]*#[0-9a-fA-F]{8}/,
+      `expected ${label} not to use a low-alpha hex border`,
+    );
+  }
+
+  // Shared host moderation rule sets border: 1px solid var(--control-border)
+  const hostActionRule = styleCss.match(
+    /(?:^|\n)\.roster-host-mute,\s*\.roster-host-lower-hand,\s*\.roster-host-kick\s*\{([^}]+)\}/,
+  );
+  assert.ok(hostActionRule, 'expected shared host moderation button rule in src/hud-shell.css');
+  assert.match(
+    hostActionRule[1],
+    /border:\s*1px solid var\(--control-border\)\s*;/,
+    'expected shared host moderation buttons to use border: 1px solid var(--control-border)',
+  );
+
+  // Two destructive button rules -> border-color: var(--control-border-danger)
+  const dangerRules = [
+    {
+      label: '.chat-delete-btn',
+      rule: /\}\n\.chat-delete-btn\s*\{([^}]+)\}/,
+    },
+    {
+      label: '.roster-host-kick',
+      rule: /\}\n\.roster-host-kick\s*\{([^}]+)\}/,
+    },
+  ];
+  for (const { label, rule } of dangerRules) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected CSS rule for ${label} in src/hud-shell.css`);
+    assert.match(
+      match[1],
+      /border-color:\s*var\(--control-border-danger\)\s*;/,
+      `expected ${label} to use border-color: var(--control-border-danger)`,
+    );
+    assert.doesNotMatch(
+      match[1],
+      /border(?:-color)?:\s*[^;]*#[0-9a-fA-F]{8}/,
+      `expected ${label} not to use a low-alpha hex border`,
+    );
+  }
+
+  // Guardrails: preserve hover, pressed/selected, and destructive confirmation border states (WCAG G209)
+  const preservedStateRules = [
+    {
+      label: '.chat-dm-chip[aria-pressed="true"]',
+      rule: /\.chat-dm-chip\[aria-pressed="true"\]\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#b89af5\s*;/,
+    },
+    {
+      label: '.chat-reply-btn:hover',
+      rule: /(?:^|\n)\.chat-reply-btn:hover\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#d1bcff\s*;/,
+    },
+    {
+      label: '.chat-react-trigger:hover',
+      rule: /\.chat-react-trigger:hover,\s*\.chat-react-trigger:focus-visible,\s*#chat-log li\.is-react-open \.chat-react-trigger\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#d1bcff\s*;/,
+    },
+    {
+      label: '.chat-edit-btn:hover',
+      rule: /\.chat-edit-btn:hover,\s*\.chat-edit-btn:focus-visible\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#d1bcff\s*;/,
+    },
+    {
+      label: '.chat-delete-btn:hover',
+      rule: /\.chat-delete-btn:hover,\s*\.chat-delete-btn:focus-visible\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#ff9a9a\s*;/,
+    },
+    {
+      label: '.chat-reaction-pill:hover',
+      rule: /\.chat-reaction-pill:hover,\s*\.chat-reaction-pill:focus-visible\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#d1bcff\s*;/,
+    },
+    {
+      label: '.chat-reaction-pill.is-self',
+      rule: /(?:^|\n)\.chat-reaction-pill\.is-self\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#f5a623\s*;/,
+    },
+    {
+      label: '.roster-host-kick[data-confirm="true"]',
+      rule: /(?:^|\n)\.roster-host-kick\[data-confirm="true"\]\s*\{([^}]+)\}/,
+      expected: /border-color:\s*#ff9c94\s*;/,
+    },
+  ];
+  for (const { label, rule, expected } of preservedStateRules) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected preserved state rule for ${label} in src/hud-shell.css`);
+    assert.match(match[1], expected, `expected ${label} to preserve its state border color`);
+  }
+});
