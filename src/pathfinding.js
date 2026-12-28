@@ -217,15 +217,6 @@ export function createLocalPathfinder({
     }
   }
 
-  function clearCache() {
-    tileCache.clear();
-    accessTick = 0;
-    activeSearchToken = null;
-    if (typeof getDistrictVersion === 'function') {
-      lastDistrictVersion = getDistrictVersion();
-    }
-  }
-
   function getCacheStats() {
     syncDistrictVersion();
     return {
@@ -746,7 +737,6 @@ export function createLocalPathfinder({
   return {
     findPath,
     createPathSearch,
-    clearCache,
     getCacheStats,
   };
 }

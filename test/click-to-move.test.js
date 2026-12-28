@@ -839,7 +839,6 @@ test('click-to-move attempts one local replan on stall before firing onStalled',
         planCalls += 1;
         return [{ x: goal.x, north: goal.north, floor: goal.floor }];
       },
-      clearCache: () => {},
     },
     walkSpeed: WALK_SPEED,
     runSpeed: RUN_SPEED,
