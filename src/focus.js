@@ -113,28 +113,12 @@ export function restoreFocusBeforeDisable(
     fallback = null,
   } = {},
 ) {
-  if (!control) return false;
-  const targetDoc =
-    doc ?? control.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
-  const active = targetDoc?.activeElement ?? null;
-  if (!isTargetOrDescendant(control, active)) {
-    return false;
-  }
-
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    if (isTargetOrDescendant(control, candidate)) continue;
-    if (isFocusableElement(candidate, targetDoc)) {
-      candidate.focus({ preventScroll: true });
-      return true;
-    }
-  }
-
-  if (typeof fallback === 'function') {
-    fallback();
-    return true;
-  }
-  return false;
+  return restoreFocusBeforeHide(control, {
+    doc,
+    candidates,
+    fallback,
+    excludeSummary: false,
+  });
 }
 
 export function setElementHidden(container, hidden, options) {
