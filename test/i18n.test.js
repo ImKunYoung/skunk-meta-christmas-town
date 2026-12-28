@@ -177,8 +177,30 @@ test('every interactive spot in shared/district.json has complete EN and KO over
     );
 
     const ko = localizeSpot(spot, 'ko');
+    assert.ok(HANGUL.test(ko.name), `Expected Korean spot name for ${spot.id}: ${ko.name}`);
     assert.ok(HANGUL.test(ko.subtitle), `Expected Korean subtitle for ${spot.id}: ${ko.subtitle}`);
     assert.ok(HANGUL.test(ko.action), `Expected Korean action for ${spot.id}: ${ko.action}`);
+  }
+});
+
+test('all entity locale overlay maps contain zero stale keys absent from shared/district.json', () => {
+  const overlayChecks = [
+    ['SPOT_EN', SPOT_EN, new Set(district.spots.map((s) => s.id))],
+    ['SPOT_KO', SPOT_KO, new Set(district.spots.map((s) => s.id))],
+    ['NPC_EN', NPC_EN, new Set(district.npcs.map((n) => n.id))],
+    ['NPC_KO', NPC_KO, new Set(district.npcs.map((n) => n.id))],
+    ['EVENT_EN', EVENT_EN, new Set(district.events.map((e) => e.id))],
+    ['ALEBRIJE_EN', ALEBRIJE_EN, new Set(district.alebrijes.map((a) => a.id))],
+    ['BENCH_NAME_EN', BENCH_NAME_EN, new Set(district.benches.map((b) => b.id))],
+    ['BENCH_NAME_KO', BENCH_NAME_KO, new Set(district.benches.map((b) => b.id))],
+  ];
+  for (const [label, overlay, activeIds] of overlayChecks) {
+    const staleKeys = Object.keys(overlay).filter((id) => !activeIds.has(id));
+    assert.deepEqual(
+      staleKeys,
+      [],
+      `Found stale keys in ${label} absent from shared/district.json: ${staleKeys.join(', ')}`,
+    );
   }
 });
 
@@ -319,6 +341,22 @@ test('transit vehicles, stations, cable car lines, and all walk/quad regions loc
     assert.ok(!HANGUL.test(en.location));
     assert.ok(!HANGUL.test(en.caption));
   }
+
+  // Fallback district returned by districtOf() / groupByDistrict() must localize cleanly.
+  const koFallbackDistrict = localizeRegion('Land of the Dead', 'ko');
+  assert.deepEqual(koFallbackDistrict, {
+    location: MESSAGES.ko['hud.brandTitle'],
+    caption: MESSAGES.ko['hud.brandTitle'],
+  });
+  assert.ok(HANGUL.test(koFallbackDistrict.location));
+  assert.ok(HANGUL.test(koFallbackDistrict.caption));
+  const enFallbackDistrict = localizeRegion('Land of the Dead', 'en');
+  assert.deepEqual(enFallbackDistrict, {
+    location: 'Land of the Dead',
+    caption: 'Land of the Dead',
+  });
+  assert.ok(!HANGUL.test(enFallbackDistrict.location));
+  assert.ok(!HANGUL.test(enFallbackDistrict.caption));
 });
 
 test('UI message catalogs match across EN and KO and locale state notifies subscribers and persists', () => {

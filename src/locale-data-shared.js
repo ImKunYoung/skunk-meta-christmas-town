@@ -377,6 +377,10 @@ export const REGION_LABELS = {
     en: ['Subida del Panteón Este', 'East Sanctuary Ascent'],
     ko: ['동쪽 성소 오르막길', '동쪽 성소 오르막길'],
   },
+  'Land of the Dead': {
+    en: ['Land of the Dead', 'Land of the Dead'],
+    ko: ['죽은 자들의 땅', '죽은 자들의 땅'],
+  },
 };
 
 export const REGION_PATTERN_LABELS = {

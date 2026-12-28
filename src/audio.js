@@ -426,7 +426,7 @@ const NPC_AUDIO_MAX_DIST_SQ = NPC_AUDIO_MAX_DIST * NPC_AUDIO_MAX_DIST;
 const NPC_VERTICAL_WEIGHT = 2.0;
 const NPC_SCAN_CADENCE_SEC = 0.08;
 
-const THEME_KEYS = Object.keys(THEMES);
+export const THEME_KEYS = Object.keys(THEMES);
 const THEME_INDEX = Object.create(null);
 for (let i = 0; i < THEME_KEYS.length; i++) {
   THEME_INDEX[THEME_KEYS[i]] = i;
@@ -465,7 +465,7 @@ export function npcAttenuation(
   return powerAttenuation(distance, maxDist, refDist);
 }
 
-function createSpeakerEvalState() {
+export function createSpeakerEvalState() {
   return {
     weights: new Float64Array(THEME_KEYS.length),
     panSums: new Float64Array(THEME_KEYS.length),
@@ -480,7 +480,7 @@ function createSpeakerEvalState() {
   };
 }
 
-function evaluateSpeakersInto(listener, speakers, out) {
+export function evaluateSpeakersInto(listener, speakers, out) {
   const basis = writeListenerRightVector(listener.yaw, listenerBasisScratch);
   const { weights, panSums } = out;
   weights.fill(0);
@@ -550,88 +550,6 @@ function evaluateSpeakersInto(listener, speakers, out) {
   out.activeSpeaker = nearestSpk?.name ?? '';
   out.activeTheme = nearestSpk?.theme ?? '';
   return out;
-}
-
-const evaluateSpeakersScratch = createSpeakerEvalState();
-
-export function evaluateSpeakers(listener, speakers = speakerDefs) {
-  let hasUnknownTheme = false;
-  if (speakers !== speakerDefs) {
-    for (let i = 0; i < speakers.length; i++) {
-      if (THEME_INDEX[speakers[i].theme] === undefined) {
-        hasUnknownTheme = true;
-        break;
-      }
-    }
-  }
-
-  if (!hasUnknownTheme) {
-    const res = evaluateSpeakersInto(listener, speakers, evaluateSpeakersScratch);
-    const top2 = [];
-    if (res.topIdx0 >= 0) top2.push([THEME_KEYS[res.topIdx0], res.topWeight0]);
-    if (res.topIdx1 >= 0) top2.push([THEME_KEYS[res.topIdx1], res.topWeight1]);
-    const themePanSum = {};
-    for (let i = 0; i < THEME_KEYS.length; i++) {
-      if (res.weights[i] > 0) {
-        themePanSum[THEME_KEYS[i]] = res.panSums[i];
-      }
-    }
-    return {
-      top2,
-      totalW: res.totalW,
-      presence: res.presence,
-      themePanSum,
-      activeSpeaker: res.activeSpeaker,
-      activeTheme: res.activeTheme,
-    };
-  }
-
-  const basis = writeListenerRightVector(listener.yaw, listenerBasisScratch);
-  const themeWeight = {};
-  const themePanSum = {};
-  let nearestDist = Infinity;
-  let nearestSpk = null;
-
-  for (let i = 0; i < speakers.length; i++) {
-    const spk = speakers[i];
-    const radius = spk.radius ?? DEFAULT_SPEAKER_RADIUS;
-    const dx = spk.x - listener.x;
-    const dn = spk.north - listener.north;
-    const df = (spk.floor - listener.floor) * SPEAKER_VERTICAL_WEIGHT;
-    const distSq = dx * dx + dn * dn + df * df;
-    if (!(distSq < radius * radius)) continue;
-
-    const d = Math.sqrt(distSq);
-    const refDist = spk.refDist ?? DEFAULT_SPEAKER_REF_DIST;
-    const atten = speakerAttenuation(d, radius, refDist);
-    if (atten <= 0) continue;
-
-    if (d < nearestDist) {
-      nearestDist = d;
-      nearestSpk = spk;
-    }
-
-    const horiz = Math.max(0.01, Math.sqrt(dx * dx + dn * dn));
-    const panRatio = (dx * basis.rightX + dn * basis.rightN) / horiz;
-    const w = atten * (spk.volume ?? 1.0);
-    const pan = panRatio * Math.min(0.65, (d / Math.max(0.5, refDist * 1.6)) * 0.65);
-    themeWeight[spk.theme] = (themeWeight[spk.theme] ?? 0) + w;
-    themePanSum[spk.theme] = (themePanSum[spk.theme] ?? 0) + pan * w;
-  }
-
-  const ranked = Object.entries(themeWeight).sort((a, b) => b[1] - a[1]);
-  const top2 = ranked.slice(0, 2);
-  const totalW = top2.reduce((acc, [, w]) => acc + w, 0);
-  const presence = Math.min(1.0, totalW);
-
-  return {
-    top2,
-    totalW,
-    presence,
-    themePanSum,
-    activeSpeaker: nearestSpk?.name ?? '',
-    activeTheme: nearestSpk?.theme ?? '',
-  };
 }
 
 export function createCocoAudio() {

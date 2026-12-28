@@ -1053,7 +1053,7 @@ export const SPOT_KO = {
     action: '앉아서 시나몬 에스프레소 마시기',
   },
   'cafe-marigold': {
-    name: 'Café Marigold',
+    name: '카페 마리골드',
     subtitle: '감성 카페 · Café de Olla와 Pan de Muerto',
     action: '앉아서 Café de Olla 마시기',
   },
@@ -1063,12 +1063,12 @@ export const SPOT_KO = {
     action: '촛불 화로 옆에서 쉬어가기',
   },
   'guitar-bazaar': {
-    name: 'Mercado de Guitarras',
+    name: '기타 시장',
     subtitle: '기타 공방과 빵집이 어우러진 장인 거리',
     action: '황금 기타 연주하고 거리 둘러보기',
   },
   'cafe-abuelita': {
-    name: 'Panadería & Café Abuelita',
+    name: '할머니 빵집 카페',
     subtitle: '할머니 빵집 카페 · Café de Olla와 Pan de Muerto',
     action: '앉아서 Café de Olla 마시기',
   },
@@ -1158,7 +1158,7 @@ export const SPOT_KO = {
     action: '앉아서 마리아치 악단에 건배하기',
   },
   'fiesta-concert': {
-    name: 'Plaza de la Música',
+    name: '피에스타 음악당',
     subtitle: '피에스타 야외 음악당 · 라이브 마리아치 무대',
     action: '마리아치 앙코르와 불꽃놀이 시작',
   },
@@ -1168,7 +1168,7 @@ export const SPOT_KO = {
     action: '앉아서 Café de Olla 마시기',
   },
   'starlight-summit': {
-    name: 'Mirador de las Estrellas',
+    name: '별빛 정상',
     subtitle: '별빛 정상 전망대와 케이블카 종점',
     action: '별빛 정상 대불꽃놀이 피날레',
   },

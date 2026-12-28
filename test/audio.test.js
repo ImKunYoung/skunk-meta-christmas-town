@@ -4,15 +4,38 @@ import { test } from 'node:test';
 import { canStand, floorAt, speakers } from '../shared/navigation.js';
 import {
   createCocoAudio,
-  evaluateSpeakers,
+  createSpeakerEvalState,
+  evaluateSpeakersInto,
   NPC_AUDIO_MAX_DIST,
   NPC_AUDIO_REF_DIST,
   npcAttenuation,
   speakerAttenuation,
+  THEME_KEYS,
   VOICE_DUCK_ATTACK_SEC,
   VOICE_DUCK_GAIN,
   VOICE_DUCK_RELEASE_SEC,
 } from '../src/audio.js';
+
+function evalSpeakers(listener, speakerList) {
+  const res = evaluateSpeakersInto(listener, speakerList, createSpeakerEvalState());
+  const top2 = [];
+  if (res.topIdx0 >= 0) top2.push([THEME_KEYS[res.topIdx0], res.topWeight0]);
+  if (res.topIdx1 >= 0) top2.push([THEME_KEYS[res.topIdx1], res.topWeight1]);
+  const themePanSum = {};
+  for (let i = 0; i < THEME_KEYS.length; i++) {
+    if (res.weights[i] > 0) {
+      themePanSum[THEME_KEYS[i]] = res.panSums[i];
+    }
+  }
+  return {
+    top2,
+    totalW: res.totalW,
+    presence: res.presence,
+    themePanSum,
+    activeSpeaker: res.activeSpeaker,
+    activeTheme: res.activeTheme,
+  };
+}
 
 test('all spatial speakers use very narrow radii on standable locations', () => {
   assert.ok(speakers.length >= 30, `expected 30+ speakers, got ${speakers.length}`);
@@ -37,16 +60,19 @@ test('speaker attenuation drops steeply and hits exact silence outside the narro
   assert.equal(speakerAttenuation(12.0, 7.0, 1.5), 0);
 });
 
-test('evaluateSpeakers plays right next to a speaker and goes completely silent once outside range', () => {
+test('evaluateSpeakersInto plays right next to a speaker and goes completely silent once outside range', () => {
   const bridge = speakers.find((s) => s.id === 'spk-bridge-south');
   assert.ok(bridge, 'expected spk-bridge-south');
 
-  const atSpeaker = evaluateSpeakers({
-    x: bridge.x,
-    north: bridge.north,
-    floor: bridge.floor,
-    yaw: 0,
-  });
+  const atSpeaker = evalSpeakers(
+    {
+      x: bridge.x,
+      north: bridge.north,
+      floor: bridge.floor,
+      yaw: 0,
+    },
+    speakers,
+  );
   assert.equal(atSpeaker.activeTheme, bridge.theme);
   assert.equal(atSpeaker.activeSpeaker, bridge.name);
   assert.ok(
@@ -55,12 +81,15 @@ test('evaluateSpeakers plays right next to a speaker and goes completely silent 
   );
 
   // Walking just past the narrow radius along Marigold Bridge must be completely silent (no global echo)
-  const justOutside = evaluateSpeakers({
-    x: bridge.x,
-    north: bridge.north + bridge.radius + 0.5,
-    floor: bridge.floor,
-    yaw: 0,
-  });
+  const justOutside = evalSpeakers(
+    {
+      x: bridge.x,
+      north: bridge.north + bridge.radius + 0.5,
+      floor: bridge.floor,
+      yaw: 0,
+    },
+    speakers,
+  );
   assert.equal(justOutside.presence, 0);
   assert.equal(justOutside.totalW, 0);
   assert.deepEqual(justOutside.top2, []);
@@ -68,12 +97,15 @@ test('evaluateSpeakers plays right next to a speaker and goes completely silent 
   assert.equal(justOutside.activeTheme, '');
 
   // Different vertical terrace above/below must not bleed through
-  const differentFloor = evaluateSpeakers({
-    x: bridge.x,
-    north: bridge.north,
-    floor: bridge.floor + 4.0,
-    yaw: 0,
-  });
+  const differentFloor = evalSpeakers(
+    {
+      x: bridge.x,
+      north: bridge.north,
+      floor: bridge.floor + 4.0,
+      yaw: 0,
+    },
+    speakers,
+  );
   assert.equal(differentFloor.presence, 0);
 });
 
@@ -1623,7 +1655,7 @@ test('playPresenceAlert plays a soft celesta chime on alertBus for join and leav
   });
 });
 
-test('evaluateSpeakers matches reference projection across speaker positions, yaws, floor offsets, and overlapping themes', () => {
+test('evaluateSpeakersInto matches reference projection across speaker positions, yaws, floor offsets, and overlapping themes', () => {
   function referenceEvaluateSpeakers(listener, speakerList) {
     const angle = listener.yaw ?? 0;
     const rightX = Math.cos(angle);
@@ -1717,7 +1749,7 @@ test('evaluateSpeakers matches reference projection across speaker positions, ya
         yaw: off.yaw,
       };
       assertEvalParity(
-        evaluateSpeakers(listener, speakers),
+        evalSpeakers(listener, speakers),
         referenceEvaluateSpeakers(listener, speakers),
         `${spk.id} (${off.dx},${off.dn},${off.df})`,
       );
@@ -1749,37 +1781,31 @@ test('evaluateSpeakers matches reference projection across speaker positions, ya
   ];
   const centerListener = { x: 0, north: 0, floor: 0, yaw: 0.4 };
   assertEvalParity(
-    evaluateSpeakers(centerListener, syntheticKnown),
+    evalSpeakers(centerListener, syntheticKnown),
     referenceEvaluateSpeakers(centerListener, syntheticKnown),
     'overlapping 3 known themes',
   );
 
-  // Test fallback path for custom/unknown theme keys
-  const syntheticCustom = [
+  // Unknown theme keys are ignored for weight/pan accumulation without throwing,
+  // while still reporting the nearest speaker name and theme.
+  const unknownThemeSpeakers = [
     {
-      name: 'Custom 1',
-      theme: 'custom_theme_alpha',
+      name: 'Unknown 1',
+      theme: 'unknown_theme_alpha',
       x: 1.2,
       north: 0.4,
       floor: 0,
       radius: 7,
       refDist: 1.5,
     },
-    {
-      name: 'Custom 2',
-      theme: 'custom_theme_beta',
-      x: -2.4,
-      north: 0.8,
-      floor: 0,
-      radius: 7,
-      refDist: 1.5,
-    },
   ];
-  assertEvalParity(
-    evaluateSpeakers(centerListener, syntheticCustom),
-    referenceEvaluateSpeakers(centerListener, syntheticCustom),
-    'custom unknown themes',
-  );
+  const unknownResult = evalSpeakers(centerListener, unknownThemeSpeakers);
+  assert.deepEqual(unknownResult.top2, []);
+  assert.equal(unknownResult.totalW, 0);
+  assert.equal(unknownResult.presence, 0);
+  assert.deepEqual(unknownResult.themePanSum, {});
+  assert.equal(unknownResult.activeSpeaker, 'Unknown 1');
+  assert.equal(unknownResult.activeTheme, 'unknown_theme_alpha');
 });
 
 test('update() preserves stationary crossfade smoothing, stereo pan, moving-NPC 0.08s cadence, top-3 NPC limit, and post-suspend pose reset', () => {
