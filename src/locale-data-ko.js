@@ -1555,6 +1555,31 @@ export const SPOT_KO = {
     subtitle: 'Arco de las Estrellas Casa 별빛 촛불 제단과 소원 마리골드',
     action: '별빛 카사 제단에 마리골드 바치기',
   },
+  'spot-station-clock-footbridge': {
+    name: '중앙역 황금 시계 구름다리',
+    subtitle: '황금 시계 육교 · 중앙역 상층 회랑',
+    action: '황금 시계탑 종 울리기',
+  },
+  'spot-west-hills-lower-terrace': {
+    name: '서쪽 언덕 첫째 테라스',
+    subtitle: '서쪽 계단 초입 돌마당 · 하단 테라스',
+    action: '마당 등불 띄우기',
+  },
+  'spot-west-hills-skybridge-terrace': {
+    name: '서쪽 언덕 하늘다리 전망대',
+    subtitle: '서쪽 5층 하늘다리 교차로 · 스카이라인',
+    action: '하늘다리 너머 꽃잎 바람 감상하기',
+  },
+  'spot-east-hills-lower-terrace': {
+    name: '동쪽 언덕 첫째 테라스',
+    subtitle: '동쪽 계단 초입 등불 산책로 · 하단 테라스',
+    action: '하단 테라스 불꽃 밝히기',
+  },
+  'spot-east-hills-lantern-step': {
+    name: '동쪽 언덕 등불 계단 테라스',
+    subtitle: '동쪽 2층 음악 테라스 · 언덕 전망길',
+    action: '언덕 기타 선율 감상하기',
+  },
 };
 
 export const BENCH_LABEL_KO = {
@@ -1718,4 +1743,9 @@ export const BENCH_NAME_KO = {
   'casa-belfry-bench': '종탑 안뜰 카사 공방 벤치',
   'casa-balcony-bench': '등불 발코니 카사 독서 벤치',
   'casa-arco-oeste-bench': '별빛 아치 카사 성소 벤치',
+  'hill-w-south-t1-bench': '서쪽 하단 언덕 테라스 벤치',
+  'hill-w-north-t5-bench': '서쪽 하늘다리 테라스 벤치',
+  'hill-e-south-t1-bench': '동쪽 하단 언덕 테라스 벤치',
+  'hill-e-central-t2-bench': '동쪽 등불 계단 테라스 벤치',
+  'station-clock-bridge-bench': '중앙역 시계 구름다리 벤치',
 };

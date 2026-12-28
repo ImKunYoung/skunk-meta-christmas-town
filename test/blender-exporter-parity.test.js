@@ -274,21 +274,21 @@ test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matchi
   assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
 });
 
-test('art/coco_world.py registers all 8 HILLSIDE_OVERLOOK_BENCHES with runtime=True matching shared/district.json', () => {
+test('art/coco_world.py registers all 12 HILLSIDE_OVERLOOK_BENCHES with runtime=True matching shared/district.json', () => {
   const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
   const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
-  // Only hillside overlook benches are registered by the hillside() exporter; runtime benches
-  // added for plazas, corridors, and casas are instantiated from shared/district.json instead.
-  const hillsideRuntimeBenches = district.benches
-    .filter((b) => b.runtime && b.id.startsWith('hill-'))
-    .map(({ id, name }) => ({ id, name }));
-
-  assert.equal(hillsideBenches.length, 8, 'expected 8 hillside overlook benches');
-  assert.deepEqual(
-    [...hillsideBenches].sort((a, b) => a.id.localeCompare(b.id)),
-    [...hillsideRuntimeBenches].sort((a, b) => a.id.localeCompare(b.id)),
-    'HILLSIDE_OVERLOOK_BENCHES must match all hillside runtime=true benches in shared/district.json',
+  const districtRuntimeBenchesById = new Map(
+    district.benches.filter((b) => b.runtime).map((b) => [b.id, b.name]),
   );
+
+  assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
+  for (const bench of hillsideBenches) {
+    assert.equal(
+      districtRuntimeBenchesById.get(bench.id),
+      bench.name,
+      `HILLSIDE_OVERLOOK_BENCHES entry ${bench.id} must match a runtime=true bench in shared/district.json`,
+    );
+  }
 
   const overlookCallMatch = cocoWorldSrc.match(
     /overlook_bench\s*=\s*HILLSIDE_OVERLOOK_BENCHES\.get\([^)]+\)[\s\S]*?place_bench\(([\s\S]*?)\)/,

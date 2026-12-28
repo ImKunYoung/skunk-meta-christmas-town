@@ -212,6 +212,244 @@ function buildPlazaKiosk(def, { geometries, materials }) {
   };
 }
 
+function buildStationStair(def, { geometries, materials }) {
+  const x0 = Number.isFinite(def.x0) ? def.x0 : 0;
+  const x1 = Number.isFinite(def.x1) ? def.x1 : x0 + 1.8;
+  const n0 = Number.isFinite(def.n0) ? def.n0 : 0;
+  const n1 = Number.isFinite(def.n1) ? def.n1 : n0 + 6.0;
+  const z0 = Number.isFinite(def.z0) ? def.z0 : 0;
+  const z1 = Number.isFinite(def.z1) ? def.z1 : z0 + 4.0;
+  const axis = def.axis === 'x' ? 'x' : 'y';
+  const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
+
+  const boxGeo = geometries.get('unit-box', () => new THREE.BoxGeometry(1, 1, 1));
+  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+
+  const ironMat = materials.get('iron', { color: 0x262936, roughness: 0.55, metalness: 0.45 });
+  const trimMat = materials.get('trim', {
+    color: 0xffffff,
+    emissive: 0x3a2040,
+    emissiveIntensity: 0.25,
+    roughness: 0.45,
+  });
+  const lanternMat = materials.get('lantern-glow', {
+    color: 0xffffff,
+    emissive: 0xffd27a,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+
+  const helper = new THREE.Object3D();
+  const instances = [];
+
+  const pushBox = (px, py, pz, sx, sy, sz, rx, ry, rz, material, color) => {
+    helper.position.set(px, py, pz);
+    helper.rotation.set(rx, ry, rz);
+    helper.scale.set(sx, sy, sz);
+    helper.updateMatrix();
+    const inst = { geometry: boxGeo, material, matrix: helper.matrix.clone() };
+    if (color !== undefined) inst.color = color;
+    instances.push(inst);
+  };
+
+  const dx = Math.abs(x1 - x0);
+  const dn = Math.abs(n1 - n0);
+  const run = axis === 'x' ? dx : dn;
+  const width = axis === 'x' ? dn : dx;
+  const rise = z1 - z0;
+  const slopeLen = Math.hypot(run, rise);
+  const steps = Math.max(4, Math.min(32, Math.round(run / 0.38)));
+  const treadRun = run / steps;
+  const treadThick = Math.max(0.08, Math.min(0.2, Math.abs(rise) / steps + 0.04));
+
+  // Stepped iron treads
+  for (let i = 0; i < steps; i++) {
+    const t = (i + 0.5) / steps;
+    const stepY = z0 + t * rise - treadThick * 0.5;
+    if (axis === 'y') {
+      const sn = n0 + t * (n1 - n0);
+      pushBox((x0 + x1) * 0.5, stepY, -sn, width, treadThick, treadRun + 0.04, 0, 0, 0, ironMat);
+    } else {
+      const sx = x0 + t * (x1 - x0);
+      pushBox(sx, stepY, -(n0 + n1) * 0.5, treadRun + 0.04, treadThick, width, 0, 0, 0, ironMat);
+    }
+  }
+
+  // Twin sloped stringers and handrails
+  const midX = (x0 + x1) * 0.5;
+  const midN = (n0 + n1) * 0.5;
+  const midY = (z0 + z1) * 0.5;
+  const halfW = width * 0.5 - 0.06;
+  const pitch = axis === 'y' ? Math.atan2(rise, n1 - n0) : Math.atan2(rise, x1 - x0);
+
+  for (const side of [-1, 1]) {
+    if (axis === 'y') {
+      const sx = midX + side * halfW;
+      pushBox(sx, midY - 0.14, -midN, 0.12, 0.24, slopeLen, pitch, 0, 0, ironMat);
+      pushBox(sx, midY + 0.94, -midN, 0.1, 0.08, slopeLen, pitch, 0, 0, trimMat, accent);
+      pushBox(sx, midY + 0.48, -midN, 0.06, 0.06, slopeLen, pitch, 0, 0, ironMat);
+    } else {
+      const sz = -midN + side * halfW;
+      pushBox(midX, midY - 0.14, sz, slopeLen, 0.24, 0.12, 0, 0, pitch, ironMat);
+      pushBox(midX, midY + 0.94, sz, slopeLen, 0.08, 0.1, 0, 0, pitch, trimMat, accent);
+      pushBox(midX, midY + 0.48, sz, slopeLen, 0.06, 0.06, 0, 0, pitch, ironMat);
+    }
+  }
+
+  // Vertical railing posts and glowing newel lanterns at bottom and top
+  const postCount = Math.max(2, Math.min(8, Math.round(run / 2.0) + 1));
+  for (let i = 0; i < postCount; i++) {
+    const t = i / (postCount - 1);
+    const py = z0 + t * rise;
+    const isEnd = i === 0 || i === postCount - 1;
+    for (const side of [-1, 1]) {
+      const px = axis === 'y' ? midX + side * halfW : x0 + t * (x1 - x0);
+      const pz = axis === 'y' ? -(n0 + t * (n1 - n0)) : -midN + side * halfW;
+      pushBox(px, py + 0.48, pz, 0.08, 0.96, 0.08, 0, 0, 0, ironMat);
+      if (isEnd && def.lanterns !== false) {
+        helper.position.set(px, py + 1.12, pz);
+        helper.rotation.set(0, 0, 0);
+        helper.scale.set(0.65, 0.85, 0.65);
+        helper.updateMatrix();
+        instances.push({
+          geometry: lanternGeo,
+          material: lanternMat,
+          matrix: helper.matrix.clone(),
+          color: accent,
+        });
+      }
+    }
+  }
+
+  // Optional landing slabs (bottom / top)
+  if (Array.isArray(def.landings)) {
+    for (const land of def.landings) {
+      if (!land) continue;
+      const lx0 = Number.isFinite(land.x0) ? land.x0 : x0;
+      const lx1 = Number.isFinite(land.x1) ? land.x1 : x1;
+      const ln0 = Number.isFinite(land.n0) ? land.n0 : n0;
+      const ln1 = Number.isFinite(land.n1) ? land.n1 : n1;
+      const lz = Number.isFinite(land.floor) ? land.floor : z1;
+      pushBox(
+        (lx0 + lx1) * 0.5,
+        lz - 0.12,
+        -(ln0 + ln1) * 0.5,
+        Math.abs(lx1 - lx0),
+        0.24,
+        Math.abs(ln1 - ln0),
+        0,
+        0,
+        0,
+        ironMat,
+      );
+    }
+  }
+
+  return {
+    id: def.id ?? 'station-stair',
+    instances,
+    instanceCount: instances.length,
+  };
+}
+
+function buildTerraceBridge(def, { geometries, materials }) {
+  const x0 = Number.isFinite(def.x0) ? def.x0 : 0;
+  const x1 = Number.isFinite(def.x1) ? def.x1 : x0 + 10;
+  const n0 = Number.isFinite(def.n0) ? def.n0 : 0;
+  const n1 = Number.isFinite(def.n1) ? def.n1 : n0 + 2.1;
+  const floor = Number.isFinite(def.floor) ? def.floor : 0;
+  const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
+  const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
+
+  const boxGeo = geometries.get('unit-box', () => new THREE.BoxGeometry(1, 1, 1));
+  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+
+  const ironMat = materials.get('iron', { color: 0x262936, roughness: 0.55, metalness: 0.45 });
+  const trimMat = materials.get('trim', {
+    color: 0xffffff,
+    emissive: 0x3a2040,
+    emissiveIntensity: 0.25,
+    roughness: 0.45,
+  });
+  const lanternMat = materials.get('lantern-glow', {
+    color: 0xffffff,
+    emissive: 0xffd27a,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+
+  const helper = new THREE.Object3D();
+  const instances = [];
+
+  const pushBox = (px, py, pz, sx, sy, sz, material, color) => {
+    helper.position.set(px, py, pz);
+    helper.rotation.set(0, 0, 0);
+    helper.scale.set(sx, sy, sz);
+    helper.updateMatrix();
+    const inst = { geometry: boxGeo, material, matrix: helper.matrix.clone() };
+    if (color !== undefined) inst.color = color;
+    instances.push(inst);
+  };
+
+  const dx = Math.abs(x1 - x0);
+  const dn = Math.abs(n1 - n0);
+  const cx = (x0 + x1) * 0.5;
+  const cz = -(n0 + n1) * 0.5;
+  const alongX = dx >= dn;
+  const span = alongX ? dx : dn;
+  const width = alongX ? dn : dx;
+
+  // Main iron deck slab and gilded edge trim
+  pushBox(cx, floor - 0.14, cz, dx, 0.28, dn, ironMat);
+
+  const halfW = width * 0.5 - 0.06;
+  for (const side of [-1, 1]) {
+    if (alongX) {
+      const rz = cz + side * halfW;
+      pushBox(cx, floor - 0.02, rz, span, 0.08, 0.12, trimMat, accent);
+      pushBox(cx, floor + 0.96, rz, span, 0.08, 0.1, trimMat, accent);
+      pushBox(cx, floor + 0.5, rz, span, 0.06, 0.06, ironMat);
+    } else {
+      const rx = cx + side * halfW;
+      pushBox(rx, floor - 0.02, cz, 0.12, 0.08, span, trimMat, accent);
+      pushBox(rx, floor + 0.96, cz, 0.1, 0.08, span, trimMat, accent);
+      pushBox(rx, floor + 0.5, cz, 0.06, 0.06, span, ironMat);
+    }
+  }
+
+  // Railing posts & hanging lanterns along the bridge span
+  const postCount = Math.max(3, Math.min(10, Math.round(span / 4.5) + 1));
+  const lanternStride = postCount > 6 ? 2 : 1;
+  for (let i = 0; i < postCount; i++) {
+    const t = i / (postCount - 1);
+    const hasLantern = i === 0 || i === postCount - 1 || i % lanternStride === 0;
+    const lanternColor = i % 2 === 0 ? accent : secondary;
+    for (const side of [-1, 1]) {
+      const px = alongX ? x0 + t * (x1 - x0) : cx + side * halfW;
+      const pz = alongX ? cz + side * halfW : -(n0 + t * (n1 - n0));
+      pushBox(px, floor + 0.52, pz, 0.09, 1.04, 0.09, ironMat);
+      if (hasLantern) {
+        helper.position.set(px, floor + 1.24, pz);
+        helper.rotation.set(0, 0, 0);
+        helper.scale.set(0.7, 0.9, 0.7);
+        helper.updateMatrix();
+        instances.push({
+          geometry: lanternGeo,
+          material: lanternMat,
+          matrix: helper.matrix.clone(),
+          color: lanternColor,
+        });
+      }
+    }
+  }
+
+  return {
+    id: def.id ?? 'terrace-bridge',
+    instances,
+    instanceCount: instances.length,
+  };
+}
+
 function buildCafeTerrace(def, { geometries, materials }) {
   const x = Number.isFinite(def.x) ? def.x : 0;
   const north = Number.isFinite(def.north) ? def.north : 0;
@@ -360,6 +598,8 @@ export function createExpansionOverlayRegistry() {
     ['lantern-pavilion', buildLanternPavilion],
     ['plaza-kiosk', buildPlazaKiosk],
     ['cafe-terrace', buildCafeTerrace],
+    ['station-stair', buildStationStair],
+    ['terrace-bridge', buildTerraceBridge],
   ]);
 
   return {

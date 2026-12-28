@@ -1140,7 +1140,7 @@ test('src/hud-session.js arrive() syncs visitors once via updatePresence on room
   );
 });
 
-test('unified transit hub pins render 50 non-station landmarks + 8 transit pins and reflect station discovery state', () => {
+test('unified transit hub pins render 55 non-station landmarks + 8 transit pins and reflect station discovery state', () => {
   const { doc, byId } = createMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
@@ -1165,7 +1165,7 @@ test('unified transit hub pins render 50 non-station landmarks + 8 transit pins 
       districtData.spots.filter((s) => s.kind === 'station').map((s) => s.id),
     );
     assert.equal(stationSpotIds.size, 7);
-    assert.equal(landmarkPins.length, 50, 'modalLandmarksLayer must contain 50 non-station pins');
+    assert.equal(landmarkPins.length, 55, 'modalLandmarksLayer must contain 55 non-station pins');
     assert.equal(transitPins.length, 8, 'modalTransitLayer must contain 8 transit hub pins');
     for (const pin of landmarkPins) {
       assert.equal(
@@ -1181,7 +1181,7 @@ test('unified transit hub pins render 50 non-station landmarks + 8 transit pins 
       const label = pin.getAttribute('aria-label') ?? '';
       assert.ok(label.includes('Undiscovered'), `expected Undiscovered in aria-label: ${label}`);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 57');
+    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 62');
 
     // Discovering multi-platform station-crown-hub updates both Crown Hub cable-car pins and journal count
     discoveredSpots.add('station-crown-hub');
@@ -1199,7 +1199,7 @@ test('unified transit hub pins render 50 non-station landmarks + 8 transit pins 
       assert.ok(label.includes('Discovered'), `expected Discovered in: ${label}`);
       assert.equal(label.includes('Undiscovered'), false);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 57');
+    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 62');
 
     // Undiscovered stations remain unmarked
     const centralPin = transitPins.find(
