@@ -5896,14 +5896,11 @@ export function createHudSession(bridge) {
       const hasDraft = Boolean(
         statusEmoji || statusText || normalizeCustomStatusText(customStatusInput?.value ?? ''),
       );
-      if (!hasDraft && !customStatusClear.hidden) {
-        restoreFocusBeforeHide(customStatusClear, {
-          doc: document,
-          candidates: [customStatusInput],
-          fallback: focusWorld,
-        });
-      }
-      customStatusClear.hidden = !hasDraft;
+      setElementHidden(customStatusClear, !hasDraft, {
+        doc: document,
+        candidates: [customStatusInput],
+        fallback: focusWorld,
+      });
     }
     for (const btn of customStatusPresetButtons) {
       const preset = customStatusPresetById.get(btn.dataset.presetId);
@@ -10892,14 +10889,11 @@ export function createHudSession(bridge) {
         normalizeCustomStatusEmoji(customStatusEmoji?.value ?? self.statusEmoji) ||
           normalizeCustomStatusText(customStatusInput.value),
       );
-      if (!hasDraft && !customStatusClear.hidden) {
-        restoreFocusBeforeHide(customStatusClear, {
-          doc: document,
-          candidates: [customStatusInput],
-          fallback: focusWorld,
-        });
-      }
-      customStatusClear.hidden = !hasDraft;
+      setElementHidden(customStatusClear, !hasDraft, {
+        doc: document,
+        candidates: [customStatusInput],
+        fallback: focusWorld,
+      });
     }
     clearCustomStatusDebounce();
     customStatusDebounceTimer = setTimeout(() => {

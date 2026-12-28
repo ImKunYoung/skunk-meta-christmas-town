@@ -28,9 +28,8 @@ import {
   findAdjacentEntry,
   reconcileChildren,
   resolveTablistNavigationIndex,
-  restoreFocusBeforeDisable,
-  restoreFocusBeforeHide,
   setElementDisabled,
+  setElementHidden,
 } from './focus.js';
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
@@ -363,16 +362,11 @@ export function createPrivateZoneHudController({
 
   function syncDisclosurePanel(toggleEl, bodyEl, expanded) {
     toggleEl?.setAttribute?.('aria-selected', String(expanded));
-    if (bodyEl) {
-      if (!expanded && !bodyEl.hidden) {
-        restoreFocusBeforeHide(bodyEl, {
-          doc: resolveDoc(bodyEl, toggleEl),
-          candidates: [toggleEl],
-          fallback: focusWorld,
-        });
-      }
-      bodyEl.hidden = !expanded;
-    }
+    setElementHidden(bodyEl, !expanded, {
+      doc: resolveDoc(bodyEl, toggleEl),
+      candidates: [toggleEl],
+      fallback: focusWorld,
+    });
   }
 
   function toggleMeetingAccordionPanel(panel, expanded) {
@@ -442,40 +436,25 @@ export function createPrivateZoneHudController({
     for (const btn of timerPresetEls) {
       const presetMs = Number(btn?.dataset?.timerPresetMs);
       btn.setAttribute('aria-pressed', String(presetMs === selectedDurationMs));
-      if (btn.disabled !== isLockedByOther) {
-        if (isLockedByOther) {
-          restoreFocusBeforeDisable(btn, {
-            doc: resolveDoc(btn, timerToggleEl),
-            candidates: [timerToggleEl],
-            fallback: focusWorld,
-          });
-        }
-        btn.disabled = isLockedByOther;
-      }
+      setElementDisabled(btn, isLockedByOther, {
+        doc: resolveDoc(btn, timerToggleEl),
+        candidates: [timerToggleEl],
+        fallback: focusWorld,
+      });
     }
   }
 
   function syncTimerCustomInputDisabled(isLockedByOther = false) {
-    if (timerCustomMinEl && timerCustomMinEl.disabled !== isLockedByOther) {
-      if (isLockedByOther) {
-        restoreFocusBeforeDisable(timerCustomMinEl, {
-          doc: resolveDoc(timerCustomMinEl, timerToggleEl),
-          candidates: [timerToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      timerCustomMinEl.disabled = isLockedByOther;
-    }
-    if (timerCustomSecEl && timerCustomSecEl.disabled !== isLockedByOther) {
-      if (isLockedByOther) {
-        restoreFocusBeforeDisable(timerCustomSecEl, {
-          doc: resolveDoc(timerCustomSecEl, timerToggleEl),
-          candidates: [timerToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      timerCustomSecEl.disabled = isLockedByOther;
-    }
+    setElementDisabled(timerCustomMinEl, isLockedByOther, {
+      doc: resolveDoc(timerCustomMinEl, timerToggleEl),
+      candidates: [timerToggleEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(timerCustomSecEl, isLockedByOther, {
+      doc: resolveDoc(timerCustomSecEl, timerToggleEl),
+      candidates: [timerToggleEl],
+      fallback: focusWorld,
+    });
   }
 
   function syncTimerCustomInputs(durationMs) {
@@ -538,12 +517,11 @@ export function createPrivateZoneHudController({
 
     if (timerStartEl) {
       if (startDisabled && startDisabled !== lastTimerStartDisabled) {
-        restoreFocusBeforeDisable(timerStartEl, {
+        setElementDisabled(timerStartEl, true, {
           doc: resolveDoc(timerStartEl, timerPauseEl, timerResetEl, timerToggleEl),
           candidates: [timerPauseEl, timerResetEl, timerToggleEl],
           fallback: focusWorld,
         });
-        timerStartEl.disabled = true;
         lastTimerStartDisabled = true;
       }
       const startLabelKey =
@@ -556,21 +534,19 @@ export function createPrivateZoneHudController({
       }
     }
     if (timerPauseEl && pauseDisabled && pauseDisabled !== lastTimerPauseDisabled) {
-      restoreFocusBeforeDisable(timerPauseEl, {
+      setElementDisabled(timerPauseEl, true, {
         doc: resolveDoc(timerPauseEl, timerStartEl, timerResetEl, timerToggleEl),
         candidates: [timerStartEl, timerResetEl, timerToggleEl],
         fallback: focusWorld,
       });
-      timerPauseEl.disabled = true;
       lastTimerPauseDisabled = true;
     }
     if (timerResetEl && resetDisabled && resetDisabled !== lastTimerResetDisabled) {
-      restoreFocusBeforeDisable(timerResetEl, {
+      setElementDisabled(timerResetEl, true, {
         doc: resolveDoc(timerResetEl, timerStartEl, timerPauseEl, timerToggleEl),
         candidates: [timerStartEl, timerPauseEl, timerToggleEl],
         fallback: focusWorld,
       });
-      timerResetEl.disabled = true;
       lastTimerResetDisabled = true;
     }
   }
@@ -714,26 +690,16 @@ export function createPrivateZoneHudController({
         pollSummaryEl.textContent = '';
         if (pollSummaryEl.dataset) delete pollSummaryEl.dataset.state;
       }
-      if (pollActiveEl) {
-        if (!pollActiveEl.hidden) {
-          restoreFocusBeforeHide(pollActiveEl, {
-            doc: pollDoc,
-            candidates: [pollToggleEl],
-            fallback: focusWorld,
-          });
-        }
-        pollActiveEl.hidden = true;
-      }
-      if (pollFormEl) {
-        if (!pollFormEl.hidden) {
-          restoreFocusBeforeHide(pollFormEl, {
-            doc: pollDoc,
-            candidates: [pollToggleEl],
-            fallback: focusWorld,
-          });
-        }
-        pollFormEl.hidden = true;
-      }
+      setElementHidden(pollActiveEl, true, {
+        doc: pollDoc,
+        candidates: [pollToggleEl],
+        fallback: focusWorld,
+      });
+      setElementHidden(pollFormEl, true, {
+        doc: pollDoc,
+        candidates: [pollToggleEl],
+        fallback: focusWorld,
+      });
       if (pollErrorEl) {
         pollErrorEl.hidden = true;
         pollErrorEl.textContent = '';
@@ -767,57 +733,32 @@ export function createPrivateZoneHudController({
     if (!poll || showForm) {
       if (showForm) {
         if (pollFormEl) pollFormEl.hidden = false;
-        if (pollCancelEl) {
-          if (!showCancel && !pollCancelEl.hidden) {
-            restoreFocusBeforeHide(pollCancelEl, {
-              doc: pollDoc,
-              candidates: [pollNewEl, pollToggleEl],
-              fallback: focusWorld,
-            });
-          }
-          pollCancelEl.hidden = !showCancel;
-        }
-        if (pollActiveEl) {
-          if (!pollActiveEl.hidden) {
-            restoreFocusBeforeHide(pollActiveEl, {
-              doc: pollDoc,
-              candidates: [pollQuestionInput, pollToggleEl],
-              fallback: focusWorld,
-            });
-          }
-          pollActiveEl.hidden = true;
-        }
+        setElementHidden(pollCancelEl, !showCancel, {
+          doc: pollDoc,
+          candidates: [pollNewEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+        setElementHidden(pollActiveEl, true, {
+          doc: pollDoc,
+          candidates: [pollQuestionInput, pollToggleEl],
+          fallback: focusWorld,
+        });
       } else {
-        if (pollCancelEl) {
-          if (!pollCancelEl.hidden) {
-            restoreFocusBeforeHide(pollCancelEl, {
-              doc: pollDoc,
-              candidates: [pollNewEl, pollToggleEl],
-              fallback: focusWorld,
-            });
-          }
-          pollCancelEl.hidden = true;
-        }
-        if (pollFormEl) {
-          if (!pollFormEl.hidden) {
-            restoreFocusBeforeHide(pollFormEl, {
-              doc: pollDoc,
-              candidates: [pollCloseEl, pollNewEl, pollToggleEl],
-              fallback: focusWorld,
-            });
-          }
-          pollFormEl.hidden = true;
-        }
-        if (pollActiveEl) {
-          if (!pollActiveEl.hidden) {
-            restoreFocusBeforeHide(pollActiveEl, {
-              doc: pollDoc,
-              candidates: [pollQuestionInput, pollToggleEl],
-              fallback: focusWorld,
-            });
-          }
-          pollActiveEl.hidden = true;
-        }
+        setElementHidden(pollCancelEl, true, {
+          doc: pollDoc,
+          candidates: [pollNewEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+        setElementHidden(pollFormEl, true, {
+          doc: pollDoc,
+          candidates: [pollCloseEl, pollNewEl, pollToggleEl],
+          fallback: focusWorld,
+        });
+        setElementHidden(pollActiveEl, true, {
+          doc: pollDoc,
+          candidates: [pollQuestionInput, pollToggleEl],
+          fallback: focusWorld,
+        });
       }
       if (!poll) clearPollOptions();
       return poll;
@@ -941,14 +882,11 @@ export function createPrivateZoneHudController({
           entry.isClosed = isClosed;
 
           const pct = poll.totalVotes > 0 ? Math.round((opt.votes / poll.totalVotes) * 100) : 0;
-          if (isClosed && !entry.btn.disabled) {
-            restoreFocusBeforeDisable(entry.btn, {
-              doc,
-              candidates: [pollNewEl, pollClearEl, pollToggleEl],
-              fallback: focusWorld,
-            });
-          }
-          entry.btn.disabled = isClosed;
+          setElementDisabled(entry.btn, isClosed, {
+            doc,
+            candidates: [pollNewEl, pollClearEl, pollToggleEl],
+            fallback: focusWorld,
+          });
           const pressed = String(selfVote === index);
           if (entry.btn.getAttribute?.('aria-pressed') !== pressed) {
             entry.btn.setAttribute('aria-pressed', pressed);
@@ -1004,81 +942,47 @@ export function createPrivateZoneHudController({
       }
     }
 
-    if (pollCancelEl) {
-      if (!pollCancelEl.hidden) {
-        restoreFocusBeforeHide(pollCancelEl, {
-          doc: pollDoc,
-          candidates: [pollNewEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      pollCancelEl.hidden = true;
-    }
-    if (pollFormEl) {
-      if (!pollFormEl.hidden) {
-        restoreFocusBeforeHide(pollFormEl, {
-          doc: pollDoc,
-          candidates: [firstEnabledOptionBtn, pollCloseEl, pollNewEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      pollFormEl.hidden = true;
-    }
+    setElementHidden(pollCancelEl, true, {
+      doc: pollDoc,
+      candidates: [pollNewEl, pollToggleEl],
+      fallback: focusWorld,
+    });
+    setElementHidden(pollFormEl, true, {
+      doc: pollDoc,
+      candidates: [firstEnabledOptionBtn, pollCloseEl, pollNewEl, pollToggleEl],
+      fallback: focusWorld,
+    });
 
-    if (pollCloseEl) {
-      if (closeHidden && !pollCloseEl.hidden) {
-        restoreFocusBeforeHide(pollCloseEl, {
-          doc: pollDoc,
-          candidates: [pollNewEl, pollClearEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      pollCloseEl.hidden = closeHidden;
-      if (closeDisabled && !pollCloseEl.disabled) {
-        restoreFocusBeforeDisable(pollCloseEl, {
-          doc: pollDoc,
-          candidates: [pollNewEl, pollClearEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      pollCloseEl.disabled = closeDisabled;
-    }
-    if (pollNewEl) {
-      if (newHidden && !pollNewEl.hidden) {
-        restoreFocusBeforeHide(pollNewEl, {
-          doc: pollDoc,
-          candidates: [pollCloseEl, pollClearEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      pollNewEl.hidden = newHidden;
-      if (newDisabled && !pollNewEl.disabled) {
-        restoreFocusBeforeDisable(pollNewEl, {
-          doc: pollDoc,
-          candidates: [pollCloseEl, pollClearEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      pollNewEl.disabled = newDisabled;
-    }
-    if (pollClearEl) {
-      if (clearHidden && !pollClearEl.hidden) {
-        restoreFocusBeforeHide(pollClearEl, {
-          doc: pollDoc,
-          candidates: [pollNewEl, pollCloseEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      pollClearEl.hidden = clearHidden;
-      if (clearDisabled && !pollClearEl.disabled) {
-        restoreFocusBeforeDisable(pollClearEl, {
-          doc: pollDoc,
-          candidates: [pollNewEl, pollCloseEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      pollClearEl.disabled = clearDisabled;
-    }
+    setElementHidden(pollCloseEl, closeHidden, {
+      doc: pollDoc,
+      candidates: [pollNewEl, pollClearEl, pollToggleEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(pollCloseEl, closeDisabled, {
+      doc: pollDoc,
+      candidates: [pollNewEl, pollClearEl, pollToggleEl],
+      fallback: focusWorld,
+    });
+    setElementHidden(pollNewEl, newHidden, {
+      doc: pollDoc,
+      candidates: [pollCloseEl, pollClearEl, pollToggleEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(pollNewEl, newDisabled, {
+      doc: pollDoc,
+      candidates: [pollCloseEl, pollClearEl, pollToggleEl],
+      fallback: focusWorld,
+    });
+    setElementHidden(pollClearEl, clearHidden, {
+      doc: pollDoc,
+      candidates: [pollNewEl, pollCloseEl, pollToggleEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(pollClearEl, clearDisabled, {
+      doc: pollDoc,
+      candidates: [pollNewEl, pollCloseEl, pollToggleEl],
+      fallback: focusWorld,
+    });
     return poll;
   }
 
@@ -1343,14 +1247,11 @@ export function createPrivateZoneHudController({
         if (slidePresenterBadgeEl.dataset) delete slidePresenterBadgeEl.dataset.state;
       }
       if (slideLockToggleEl) {
-        if (!slideLockToggleEl.hidden) {
-          restoreFocusBeforeHide(slideLockToggleEl, {
-            doc: slideDoc,
-            candidates: [slideToggleEl, slideBodyEl],
-            fallback: focusWorld,
-          });
-        }
-        slideLockToggleEl.hidden = true;
+        setElementHidden(slideLockToggleEl, true, {
+          doc: slideDoc,
+          candidates: [slideToggleEl, slideBodyEl],
+          fallback: focusWorld,
+        });
         slideLockToggleEl.disabled = false;
         slideLockToggleEl.setAttribute('aria-pressed', 'false');
       }
@@ -1390,22 +1291,16 @@ export function createPrivateZoneHudController({
     }
     if (slideLockToggleEl) {
       if (isLockedByOther && !canHostUnlock) {
-        if (!slideLockToggleEl.hidden) {
-          restoreFocusBeforeHide(slideLockToggleEl, {
-            doc: slideDoc,
-            candidates: [slideToggleEl, slideBodyEl],
-            fallback: focusWorld,
-          });
-        }
-        if (!slideLockToggleEl.disabled) {
-          restoreFocusBeforeDisable(slideLockToggleEl, {
-            doc: slideDoc,
-            candidates: [slideToggleEl, slideBodyEl],
-            fallback: focusWorld,
-          });
-        }
-        slideLockToggleEl.hidden = true;
-        slideLockToggleEl.disabled = true;
+        setElementHidden(slideLockToggleEl, true, {
+          doc: slideDoc,
+          candidates: [slideToggleEl, slideBodyEl],
+          fallback: focusWorld,
+        });
+        setElementDisabled(slideLockToggleEl, true, {
+          doc: slideDoc,
+          candidates: [slideToggleEl, slideBodyEl],
+          fallback: focusWorld,
+        });
         slideLockToggleEl.setAttribute('aria-pressed', 'false');
       } else {
         const canRelease = isSelfPresenter || canHostUnlock;
@@ -1422,48 +1317,30 @@ export function createPrivateZoneHudController({
         slideLockToggleEl.setAttribute('aria-label', ariaLabel);
       }
     }
-    if (slidePrevEl) {
-      if (isLockedByOther && !slidePrevEl.disabled) {
-        restoreFocusBeforeDisable(slidePrevEl, {
-          doc: slideDoc,
-          candidates: [slideToggleEl, slideBodyEl],
-          fallback: focusWorld,
-        });
-      }
-      slidePrevEl.disabled = isLockedByOther;
-    }
-    if (slideNextEl) {
-      if (isLockedByOther && !slideNextEl.disabled) {
-        restoreFocusBeforeDisable(slideNextEl, {
-          doc: slideDoc,
-          candidates: [slideToggleEl, slideBodyEl],
-          fallback: focusWorld,
-        });
-      }
-      slideNextEl.disabled = isLockedByOther;
-    }
-    if (slideDeckUploadEl) {
-      if (isLockedByOther && !slideDeckUploadEl.disabled) {
-        restoreFocusBeforeDisable(slideDeckUploadEl, {
-          doc: slideDoc,
-          candidates: [slideToggleEl, slideBodyEl],
-          fallback: focusWorld,
-        });
-      }
-      slideDeckUploadEl.disabled = isLockedByOther;
-    }
+    setElementDisabled(slidePrevEl, isLockedByOther, {
+      doc: slideDoc,
+      candidates: [slideToggleEl, slideBodyEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(slideNextEl, isLockedByOther, {
+      doc: slideDoc,
+      candidates: [slideToggleEl, slideBodyEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(slideDeckUploadEl, isLockedByOther, {
+      doc: slideDoc,
+      candidates: [slideToggleEl, slideBodyEl],
+      fallback: focusWorld,
+    });
     if (slideDeckResetEl) {
       const activeSlide = getSlide?.(zone.id) ?? null;
       const isCustomDeck = Boolean(activeSlide?.isCustomDeck);
       const canReset = isCustomDeck && (!isLockedByOther || canHostUnlock);
-      if (!canReset && !slideDeckResetEl.hidden) {
-        restoreFocusBeforeHide(slideDeckResetEl, {
-          doc: slideDoc,
-          candidates: [slideDeckUploadEl, slideToggleEl, slideBodyEl],
-          fallback: focusWorld,
-        });
-      }
-      slideDeckResetEl.hidden = !canReset;
+      setElementHidden(slideDeckResetEl, !canReset, {
+        doc: slideDoc,
+        candidates: [slideDeckUploadEl, slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
       slideDeckResetEl.disabled = !canReset;
     }
   }
@@ -1471,14 +1348,11 @@ export function createPrivateZoneHudController({
   function renderSlide(zone, slideOverride = null) {
     if (!slideReaderEl) return null;
     if (!zone) {
-      if (!slideReaderEl.hidden) {
-        restoreFocusBeforeHide(slideReaderEl, {
-          doc: resolveDoc(slideReaderEl),
-          candidates: [],
-          fallback: focusWorld,
-        });
-      }
-      slideReaderEl.hidden = true;
+      setElementHidden(slideReaderEl, true, {
+        doc: resolveDoc(slideReaderEl),
+        candidates: [],
+        fallback: focusWorld,
+      });
       if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
       setSlideExpanded(false);
       if (slideCounterEl) slideCounterEl.textContent = '';
@@ -1504,14 +1378,11 @@ export function createPrivateZoneHudController({
     }
     const slide = slideOverride ?? getSlide?.(zone.id) ?? null;
     if (!slide) {
-      if (!slideReaderEl.hidden) {
-        restoreFocusBeforeHide(slideReaderEl, {
-          doc: resolveDoc(slideReaderEl),
-          candidates: [],
-          fallback: focusWorld,
-        });
-      }
-      slideReaderEl.hidden = true;
+      setElementHidden(slideReaderEl, true, {
+        doc: resolveDoc(slideReaderEl),
+        candidates: [],
+        fallback: focusWorld,
+      });
       if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
       renderSlidePresenter(null);
       return null;
@@ -2695,17 +2566,11 @@ export function createPrivateMeetingRuntime({
 
   function syncPollOptionRowVisibility() {
     const visibleCount = pollOptionRows.filter((row) => !row.hidden).length;
-    if (pollAddOptionEl) {
-      const shouldHide = visibleCount >= MEETING_POLL_MAX_OPTIONS;
-      if (shouldHide && !pollAddOptionEl.hidden) {
-        restoreFocusBeforeHide(pollAddOptionEl, {
-          doc: resolveDoc(pollAddOptionEl, pollSubmitEl, pollQuestionInputEl, pollToggleEl),
-          candidates: [pollSubmitEl, pollQuestionInputEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      pollAddOptionEl.hidden = shouldHide;
-    }
+    setElementHidden(pollAddOptionEl, visibleCount >= MEETING_POLL_MAX_OPTIONS, {
+      doc: resolveDoc(pollAddOptionEl, pollSubmitEl, pollQuestionInputEl, pollToggleEl),
+      candidates: [pollSubmitEl, pollQuestionInputEl, pollToggleEl],
+      fallback: focusWorld,
+    });
   }
 
   function getPollFormInputs() {
@@ -2763,14 +2628,11 @@ export function createPrivateMeetingRuntime({
     pollOptionRows.forEach((row, index) => {
       const input = row.querySelector?.('input');
       if (input) input.value = '';
-      if (index >= MEETING_POLL_MIN_OPTIONS && !row.hidden) {
-        restoreFocusBeforeHide(row, {
-          doc: resolveDoc(row, pollQuestionInputEl, pollAddOptionEl, pollSubmitEl),
-          candidates: [pollQuestionInputEl, pollAddOptionEl, pollSubmitEl, pollToggleEl],
-          fallback: focusWorld,
-        });
-      }
-      row.hidden = index >= MEETING_POLL_MIN_OPTIONS;
+      setElementHidden(row, index >= MEETING_POLL_MIN_OPTIONS, {
+        doc: resolveDoc(row, pollQuestionInputEl, pollAddOptionEl, pollSubmitEl),
+        candidates: [pollQuestionInputEl, pollAddOptionEl, pollSubmitEl, pollToggleEl],
+        fallback: focusWorld,
+      });
     });
     clearPollFieldErrors();
     syncPollOptionRowVisibility();
@@ -3192,12 +3054,11 @@ export function createPrivateMeetingRuntime({
           }
         }
         if (pollAddOptionEl) pollAddOptionEl.hidden = false;
-        restoreFocusBeforeHide(row, {
+        setElementHidden(row, true, {
           doc: resolveDoc(row, prevVisibleInput, pollAddOptionEl, pollSubmitEl),
           candidates: [prevVisibleInput, pollAddOptionEl, pollSubmitEl, pollToggleEl],
           fallback: focusWorld,
         });
-        row.hidden = true;
         clearPollFieldErrors();
         syncPollOptionRowVisibility();
       });

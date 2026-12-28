@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { projectVisitorAvailability } from '../shared/presence.js';
-import { restoreFocusBeforeHide } from './focus.js';
+import { setElementHidden } from './focus.js';
 import { getLocale, t } from './i18n-core.js';
 import { formatMinimapWaypointLabel, lerpAngle } from './navigation-helpers.js';
 
@@ -581,13 +581,10 @@ export function createWayfindingController({
       ) {
         return;
       }
-      if (!wayfindingPill.hidden) {
-        restoreFocusBeforeHide(wayfindingPill, {
-          doc,
-          fallback: focusWorld,
-        });
-      }
-      wayfindingPill.hidden = true;
+      setElementHidden(wayfindingPill, true, {
+        doc,
+        fallback: focusWorld,
+      });
       delete wayfindingPill.dataset.mode;
       delete wayfindingPill.dataset.paused;
       lastWayfindingHudKey = '';
@@ -707,14 +704,11 @@ export function createWayfindingController({
         wayfindingAction.setAttribute('aria-label', actionAria);
       }
       if (wayfindingJump) {
-        if (!canJumpPaused && !wayfindingJump.hidden) {
-          restoreFocusBeforeHide(wayfindingJump, {
-            doc,
-            candidates: [wayfindingAction],
-            fallback: focusWorld,
-          });
-        }
-        wayfindingJump.hidden = !canJumpPaused;
+        setElementHidden(wayfindingJump, !canJumpPaused, {
+          doc,
+          candidates: [wayfindingAction],
+          fallback: focusWorld,
+        });
         if (canJumpPaused) {
           wayfindingJump.textContent = t('teleport.jumpTo');
           wayfindingJump.setAttribute('aria-label', jumpAria);
