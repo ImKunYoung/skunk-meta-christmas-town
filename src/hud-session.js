@@ -1301,7 +1301,10 @@ export function createHudSession(bridge) {
           getQuietMode: () => quietMode,
           getIsRoomHost: () => Boolean(roomSettings.isHost),
           getWorld: () => world,
+          getRoomId: () => getActiveRoomId(),
+          getSessionToken: () => resumeToken,
           triggerMeetingSlideAction,
+          triggerMeetingDeckReset,
           triggerMeetingPollAction,
           triggerMeetingTimerAction,
           triggerMeetingNotesAction,
@@ -1334,6 +1337,14 @@ export function createHudSession(bridge) {
       if (typeof packet.spotId === 'string' && packet.spotId) {
         world?.setMeetingSlide?.(packet.spotId, packet.slideIndex);
       }
+    } else if (
+      packet.type === 'meeting_deck' &&
+      typeof packet.spotId === 'string' &&
+      packet.spotId
+    ) {
+      const nextDeck = packet.action === 'upload' ? (packet.deck ?? null) : null;
+      const nextIndex = Number.isInteger(packet.slideIndex) ? packet.slideIndex : 0;
+      world?.setMeetingDeck?.(packet.spotId, nextDeck, nextIndex);
     }
     const needsFeedback = isMeetingPacketNearSelf(packet);
     meetingBuffer.enqueue(packet, {
@@ -3754,6 +3765,19 @@ export function createHudSession(bridge) {
         runtime?.handleLocalSlideStep(spotId, slide);
       });
     }
+  }
+
+  function triggerMeetingDeckReset(spotId) {
+    if (!spotId) return false;
+    void ensureMeetingRuntime();
+    const canResetWhenLocked = Boolean(roomSettings.isHost);
+    if (!canResetWhenLocked && isMeetingSlideLockedByOther(spotId)) return false;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'meeting_deck', action: 'reset', spotId }));
+      return true;
+    }
+    showToast(t('toast.meetingTitle'), t('meeting.deckErrorOffline'));
+    return false;
   }
 
   function sendMeetingActionPacket(
@@ -8798,10 +8822,18 @@ export function createHudSession(bridge) {
     world.setLocalPresence(self);
     world.setLocalQuietMode?.(quietMode);
     world.setLocalHandRaised?.(self.handRaised);
-    world.setMeetingSlides?.(
-      packet.meetingSlides && typeof packet.meetingSlides === 'object' ? packet.meetingSlides : {},
-    );
+    const welcomeMeetingSlides =
+      packet.meetingSlides && typeof packet.meetingSlides === 'object' ? packet.meetingSlides : {};
+    const welcomeMeetingDecks =
+      packet.meetingDecks && typeof packet.meetingDecks === 'object' ? packet.meetingDecks : {};
+    if (typeof world.setMeetingDecks === 'function') {
+      world.setMeetingDecks(welcomeMeetingDecks, welcomeMeetingSlides);
+    } else {
+      world.setMeetingSlides?.(welcomeMeetingSlides);
+    }
     const welcomeMeetingSnapshot = {
+      meetingSlides: welcomeMeetingSlides,
+      meetingDecks: welcomeMeetingDecks,
       meetingPresenters: packet.meetingPresenters,
       meetingPolls: packet.meetingPolls,
       meetingTimers: packet.meetingTimers,
@@ -9721,6 +9753,7 @@ export function createHudSession(bridge) {
           }
           break;
         case 'meeting_slide':
+        case 'meeting_deck':
         case 'meeting_presenter':
         case 'meeting_poll':
         case 'meeting_timer':
