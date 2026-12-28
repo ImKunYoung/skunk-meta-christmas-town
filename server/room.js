@@ -14,8 +14,19 @@ import {
   computeMeetingTimerRemainingMs,
   createEmptyMeetingNotes,
   createIdleMeetingTimer,
+  detectImageMimeFromMagicBytes,
+  isAllowedMeetingDeckImageMime,
+  MEETING_DECK_MAX_SLIDES,
+  MEETING_DECK_MAX_TOTAL_BYTES,
+  MEETING_DEFAULT_SLIDE_COUNT,
+  MEETING_SLIDE_ALT_MAX_LENGTH,
+  MEETING_SLIDE_TITLE_MAX_LENGTH,
+  normalizeMeetingDeckTitle,
+  normalizeMeetingSlideText,
+  parseMarkdownSlideDeck,
   validateMeetingNotesDraft,
   validatePollDraft,
+  validateTextSlideDeck,
 } from '../shared/meeting.js';
 import {
   allTransitPlatforms,
@@ -94,9 +105,10 @@ const NEARBY_LISTENER_VOLUME_OPTS = {
 const VOICE_FRAME_BYTES = VOICE_HEADER_BYTES + VOICE_SAMPLES;
 const VOICE_FRAMES_BY_VOLUME = new Array(256).fill(null);
 const TOUCHED_VOICE_VOLUMES = new Uint8Array(256);
-const MEETING_SLIDE_COUNT = 4;
 const MEETING_SLIDE_INTERVAL = 500;
 const MEETING_SLIDE_BURST = 3;
+const MEETING_DECK_INTERVAL = 1_500;
+const MEETING_DECK_BURST = 3;
 const MEETING_POLL_INTERVAL = 400;
 const MEETING_POLL_BURST = 4;
 const MEETING_TIMER_INTERVAL = 400;
@@ -914,6 +926,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const isOverflow = isOverflowRoomId(id);
     const isCustomRoom = !isAutoOverflowRoom(id);
     const meetingSlides = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, 0]));
+    const meetingDecks = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
     const meetingPresenters = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
     const meetingPolls = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
     const meetingTimers = Object.fromEntries(
@@ -1012,6 +1025,62 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const lock = meetingPresenters[spotId];
         return lock ? { presenterId: lock.presenterId, presenterName: lock.presenterName } : null;
       });
+    }
+
+    function getMeetingSlideCount(spotId) {
+      const deck = meetingDecks[spotId];
+      return deck?.slides?.length ? deck.slides.length : MEETING_DEFAULT_SLIDE_COUNT;
+    }
+
+    function clearMeetingDeck(spotId) {
+      const existing = meetingDecks[spotId];
+      if (existing?.assets) {
+        existing.assets.clear();
+      }
+      meetingDecks[spotId] = null;
+    }
+
+    function serializeMeetingDeck(deck) {
+      if (!deck) return null;
+      return {
+        id: deck.id,
+        title: deck.title,
+        slides: deck.slides,
+        updatedById: deck.updatedById ?? null,
+        updatedByName: deck.updatedByName ?? '',
+        updatedAt: Number.isFinite(deck.updatedAt) ? deck.updatedAt : null,
+      };
+    }
+
+    function serializeMeetingDecks() {
+      return serializeMeetingSpotMap((spotId) => serializeMeetingDeck(meetingDecks[spotId]));
+    }
+
+    function broadcastMeetingDeck(action, spotId, peer, deck, slideIndex = 0) {
+      broadcast({
+        type: 'meeting_deck',
+        action,
+        spotId,
+        slideIndex,
+        presenterId: peer.player.id,
+        presenterName: peer.player.name,
+        deck: serializeMeetingDeck(deck),
+      });
+    }
+
+    function findPeerBySessionToken(token) {
+      if (typeof token !== 'string' || !token) return null;
+      const tokenBuf = Buffer.from(token, 'utf8');
+      for (const [candidateSocket, candidatePeer] of players) {
+        if (candidateSocket.readyState !== WebSocket.OPEN) continue;
+        const candidateToken = candidatePeer.resumeToken;
+        if (typeof candidateToken !== 'string' || !candidateToken) continue;
+        const candidateBuf = Buffer.from(candidateToken, 'utf8');
+        if (candidateBuf.length === tokenBuf.length && timingSafeEqual(candidateBuf, tokenBuf)) {
+          return { socket: candidateSocket, peer: candidatePeer };
+        }
+      }
+      return null;
     }
 
     function broadcastMeetingPresenter(spotId) {
@@ -1683,6 +1752,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           hostModeration: createTokenBucket(HOST_MODERATION_BURST, HOST_MODERATION_INTERVAL, now),
           passcodeUpdate: createTokenBucket(passcodeUpdateBurst, passcodeUpdateIntervalMs, now),
           meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
+          meetingDeck: createTokenBucket(MEETING_DECK_BURST, MEETING_DECK_INTERVAL, now),
           meetingPoll: createTokenBucket(MEETING_POLL_BURST, MEETING_POLL_INTERVAL, now),
           meetingTimer: createTokenBucket(MEETING_TIMER_BURST, MEETING_TIMER_INTERVAL, now),
           meetingNotes: createTokenBucket(MEETING_NOTES_BURST, MEETING_NOTES_INTERVAL, now),
@@ -1719,6 +1789,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           blockedIds: [...blockedIds],
           history: serializeChatHistory(player.id, blockedIds),
           meetingSlides: { ...meetingSlides },
+          meetingDecks: serializeMeetingDecks(),
           meetingPresenters: serializeMeetingPresenters(),
           meetingPolls: serializeMeetingPolls(),
           meetingTimers: serializeMeetingTimers(welcomeNow),
@@ -2213,8 +2284,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!spot) return;
       if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
       if (!consumeToken(peer.rateLimits.meetingSlide)) return;
+      const slideCount = getMeetingSlideCount(spot.id);
       const current = meetingSlides[spot.id] ?? 0;
-      const nextIndex = (current + delta + MEETING_SLIDE_COUNT) % MEETING_SLIDE_COUNT;
+      const nextIndex = (current + delta + slideCount) % slideCount;
       meetingSlides[spot.id] = nextIndex;
       broadcast({
         type: 'meeting_slide',
@@ -2223,6 +2295,206 @@ export function attachRoom(http, publicOrigin, options = {}) {
         presenterName: peer.player.name,
         spotId: spot.id,
       });
+    }
+
+    function canPeerResetMeetingDeck(spotId, peer) {
+      const isRoomHost = isCustomRoom && peer.player.id === hostId;
+      return isRoomHost || !isMeetingSpotLockedByOther(spotId, peer.player.id);
+    }
+
+    function handleMeetingDeck(peer, message) {
+      if (message.action !== 'reset') return;
+      if (peer.riding) return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+      if (!canPeerResetMeetingDeck(spot.id, peer)) return;
+      if (!consumeToken(peer.rateLimits.meetingDeck)) return;
+      clearMeetingDeck(spot.id);
+      meetingSlides[spot.id] = 0;
+      broadcastMeetingDeck('reset', spot.id, peer, null, 0);
+    }
+
+    function uploadMeetingDeck(spotId, sessionToken, body) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { status: 401, error: 'unauthorized' };
+      const { peer } = entry;
+      if (peer.riding) return { status: 403, error: 'not_in_spot' };
+      const spot = resolveNearbyMeetingSpot(peer.player, spotId);
+      if (!spot) return { status: 403, error: 'not_in_spot' };
+      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) {
+        return { status: 403, error: 'presenter_locked' };
+      }
+      if (!consumeToken(peer.rateLimits.meetingDeck)) {
+        return { status: 429, error: 'rate_limited' };
+      }
+      if (!body || typeof body !== 'object') {
+        return { status: 400, error: 'deck_invalid' };
+      }
+
+      const deckId = randomUUID();
+      const assets = new Map();
+      let totalBytes = 0;
+      let normalizedTitle = '';
+      let normalizedSlides = [];
+
+      if (typeof body.markdown === 'string') {
+        const rawBytes = Buffer.byteLength(body.markdown, 'utf8');
+        if (rawBytes > MEETING_DECK_MAX_TOTAL_BYTES) {
+          return { status: 413, error: 'deck_too_large' };
+        }
+        const parsed = parseMarkdownSlideDeck(body.markdown, {
+          deckTitle: typeof body.title === 'string' ? body.title : '',
+        });
+        if (!parsed.ok) {
+          return { status: 400, error: parsed.error };
+        }
+        normalizedTitle = parsed.title;
+        normalizedSlides = parsed.slides;
+        totalBytes = rawBytes;
+      } else if (Array.isArray(body.slides) && body.slides.length > 0) {
+        if (body.slides.length > MEETING_DECK_MAX_SLIDES) {
+          return { status: 400, error: 'deck_too_many_slides' };
+        }
+        const hasImageSlide = body.slides.some((item) => item?.kind === 'image');
+        if (!hasImageSlide) {
+          const validated = validateTextSlideDeck({
+            title: typeof body.title === 'string' ? body.title : '',
+            slides: body.slides,
+          });
+          if (!validated.ok) {
+            return { status: 400, error: validated.error };
+          }
+          normalizedTitle = validated.title;
+          normalizedSlides = validated.slides;
+          totalBytes = Buffer.byteLength(JSON.stringify(validated.slides), 'utf8');
+        } else {
+          const encodedRoomId = encodeURIComponent(id);
+          const encodedSpotId = encodeURIComponent(spot.id);
+          for (let i = 0; i < body.slides.length; i++) {
+            const raw = body.slides[i];
+            if (!raw || typeof raw !== 'object' || raw.kind !== 'image') {
+              assets.clear();
+              return { status: 400, error: 'deck_invalid' };
+            }
+            const declaredMime = typeof raw.mimeType === 'string' ? raw.mimeType.trim() : '';
+            if (declaredMime && !isAllowedMeetingDeckImageMime(declaredMime)) {
+              assets.clear();
+              return { status: 415, error: 'unsupported_media_type' };
+            }
+            if (typeof raw.data !== 'string' || !raw.data.trim()) {
+              assets.clear();
+              return { status: 400, error: 'deck_invalid' };
+            }
+            const rawData = raw.data.trim();
+            const commaIdx = rawData.indexOf(',');
+            const base64Payload =
+              rawData.startsWith('data:') && commaIdx !== -1
+                ? rawData.slice(commaIdx + 1)
+                : rawData;
+            const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
+            if (totalBytes + estimatedBytes > MEETING_DECK_MAX_TOTAL_BYTES + 16) {
+              assets.clear();
+              return { status: 413, error: 'deck_too_large' };
+            }
+            const buffer = Buffer.from(base64Payload, 'base64');
+            if (buffer.length === 0) {
+              assets.clear();
+              return { status: 400, error: 'deck_invalid' };
+            }
+            if (totalBytes + buffer.length > MEETING_DECK_MAX_TOTAL_BYTES) {
+              assets.clear();
+              return { status: 413, error: 'deck_too_large' };
+            }
+            const detectedMime = detectImageMimeFromMagicBytes(buffer);
+            if (!detectedMime || (declaredMime && declaredMime !== detectedMime)) {
+              assets.clear();
+              return { status: 415, error: 'unsupported_media_type' };
+            }
+            const assetId = randomUUID();
+            assets.set(assetId, {
+              buffer,
+              mimeType: detectedMime,
+              bytes: buffer.length,
+            });
+            totalBytes += buffer.length;
+            const slideTitle =
+              normalizeMeetingSlideText(raw.title ?? '', MEETING_SLIDE_TITLE_MAX_LENGTH) ||
+              `Slide ${i + 1}`;
+            const alt = normalizeMeetingSlideText(raw.alt ?? '', MEETING_SLIDE_ALT_MAX_LENGTH);
+            normalizedSlides.push({
+              kind: 'image',
+              title: slideTitle,
+              alt,
+              url: `/api/rooms/${encodedRoomId}/meeting-spots/${encodedSpotId}/deck/${deckId}/assets/${assetId}`,
+            });
+          }
+          normalizedTitle =
+            normalizeMeetingDeckTitle(typeof body.title === 'string' ? body.title : '') ||
+            normalizedSlides[0].title;
+        }
+      } else {
+        return { status: 400, error: 'deck_empty' };
+      }
+
+      clearMeetingDeck(spot.id);
+      const nextDeck = {
+        id: deckId,
+        title: normalizedTitle,
+        slides: normalizedSlides,
+        assets,
+        totalBytes,
+        updatedById: peer.player.id,
+        updatedByName: peer.player.name,
+        updatedAt: Date.now(),
+      };
+      meetingDecks[spot.id] = nextDeck;
+      meetingSlides[spot.id] = 0;
+      broadcastMeetingDeck('upload', spot.id, peer, nextDeck, 0);
+      return {
+        status: 200,
+        deck: serializeMeetingDeck(nextDeck),
+        slideIndex: 0,
+      };
+    }
+
+    function resetMeetingDeckByToken(spotId, sessionToken) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { status: 401, error: 'unauthorized' };
+      const { peer } = entry;
+      if (peer.riding) return { status: 403, error: 'not_in_spot' };
+      const spot = resolveNearbyMeetingSpot(peer.player, spotId);
+      if (!spot) return { status: 403, error: 'not_in_spot' };
+      if (!canPeerResetMeetingDeck(spot.id, peer)) {
+        return { status: 403, error: 'presenter_locked' };
+      }
+      if (!consumeToken(peer.rateLimits.meetingDeck)) {
+        return { status: 429, error: 'rate_limited' };
+      }
+      clearMeetingDeck(spot.id);
+      meetingSlides[spot.id] = 0;
+      broadcastMeetingDeck('reset', spot.id, peer, null, 0);
+      return { status: 200, deck: null, slideIndex: 0 };
+    }
+
+    function getMeetingDeckAsset(spotId, deckId, assetId) {
+      if (typeof spotId !== 'string' || typeof deckId !== 'string' || typeof assetId !== 'string') {
+        return null;
+      }
+      const deck = meetingDecks[spotId];
+      if (!deck || deck.id !== deckId || !deck.assets) return null;
+      return deck.assets.get(assetId) ?? null;
+    }
+
+    function getMeetingDeckTotalBytes() {
+      let sum = 0;
+      for (const spot of MEETING_SPOTS) {
+        const deck = meetingDecks[spot.id];
+        if (!deck?.assets) continue;
+        for (const asset of deck.assets.values()) {
+          sum += asset.bytes;
+        }
+      }
+      return sum;
     }
 
     function handleMeetingPoll(peer, message) {
@@ -2439,6 +2711,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'transit') handleTransit(socket, peer, message);
       if (message.type === 'teleport') handleTeleport(socket, peer, message);
       if (message.type === 'meeting_slide') handleMeetingSlide(peer, message);
+      if (message.type === 'meeting_deck') handleMeetingDeck(peer, message);
       if (message.type === 'meeting_poll') handleMeetingPoll(peer, message);
       if (message.type === 'meeting_timer') handleMeetingTimer(peer, message);
       if (message.type === 'meeting_notes') handleMeetingNotes(socket, peer, message);
@@ -3217,6 +3490,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       passcodeHash = null;
       passcodeGeneration += 1;
       hostId = null;
+      for (const spot of MEETING_SPOTS) {
+        clearMeetingDeck(spot.id);
+      }
       kickedByIp.clear();
       for (const [token, record] of resumeSessions) {
         clearTimeout(record.timer);
@@ -3254,6 +3530,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       remove,
       relayVoice,
       handleMessage,
+      uploadMeetingDeck,
+      resetMeetingDeckByToken,
+      getMeetingDeckAsset,
+      getMeetingDeckTotalBytes,
       dispose,
     };
     rooms.set(id, instance);
@@ -3617,8 +3897,45 @@ export function attachRoom(http, publicOrigin, options = {}) {
     wss.close();
   }
 
+  function uploadMeetingDeck({ roomId, spotId, sessionToken, body }) {
+    if (typeof roomId !== 'string' || !isValidRoomId(roomId)) {
+      return { status: 400, error: 'invalid_room' };
+    }
+    const room = rooms.get(roomId);
+    if (!room) return { status: 404, error: 'room_not_found' };
+    return room.uploadMeetingDeck(spotId, sessionToken, body);
+  }
+
+  function resetMeetingDeck({ roomId, spotId, sessionToken }) {
+    if (typeof roomId !== 'string' || !isValidRoomId(roomId)) {
+      return { status: 400, error: 'invalid_room' };
+    }
+    const room = rooms.get(roomId);
+    if (!room) return { status: 404, error: 'room_not_found' };
+    return room.resetMeetingDeckByToken(spotId, sessionToken);
+  }
+
+  function getMeetingDeckAsset({ roomId, spotId, deckId, assetId }) {
+    if (typeof roomId !== 'string' || !isValidRoomId(roomId)) return null;
+    const room = rooms.get(roomId);
+    if (!room) return null;
+    return room.getMeetingDeckAsset(spotId, deckId, assetId);
+  }
+
+  function getMeetingDeckMemoryBytes() {
+    let total = 0;
+    for (const roomInstance of rooms.values()) {
+      total += roomInstance.getMeetingDeckTotalBytes();
+    }
+    return total;
+  }
+
   return {
     close,
     getRoomsSummary,
+    uploadMeetingDeck,
+    resetMeetingDeck,
+    getMeetingDeckAsset,
+    getMeetingDeckMemoryBytes,
   };
 }

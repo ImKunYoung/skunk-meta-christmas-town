@@ -36,12 +36,23 @@ import {
   t,
   toggleLocale,
 } from '../src/i18n.js';
-import { matchesEventSearch } from '../src/search.js';
+import { matchesAlebrijeSearch, matchesEventSearch } from '../src/search.js';
 
 const HANGUL = /[가-힣]/;
 
 test('every NPC in shared/district.json has complete EN/KO overlays with baseline and context lines', () => {
   assert.equal(district.npcs.length, 85);
+  const npcIds = district.npcs.map((n) => n.id).sort();
+  assert.deepEqual(
+    Object.keys(NPC_EN).sort(),
+    npcIds,
+    'NPC_EN must have no missing or orphan keys',
+  );
+  assert.deepEqual(
+    Object.keys(NPC_KO).sort(),
+    npcIds,
+    'NPC_KO must have no missing or orphan keys',
+  );
   const expectedContextKeys = ['alebrije', 'discovered', 'district', 'repeat'];
   for (const npc of district.npcs) {
     assert.ok(NPC_EN[npc.id], `Missing NPC_EN overlay for ${npc.id}`);
@@ -52,6 +63,7 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
     assert.ok(en.role.trim().length > 0, `Empty English role for ${npc.id}`);
     assert.ok(ko.role.trim().length > 0, `Empty Korean role for ${npc.id}`);
     assert.equal(ko.role, npc.role, `Korean role mismatch for ${npc.id}`);
+    assert.deepEqual(ko.lines, npc.lines, `Korean lines mismatch for ${npc.id}`);
     assert.ok(!HANGUL.test(en.name), `Hangul leaked in EN name for ${npc.id}: ${en.name}`);
     assert.ok(!HANGUL.test(en.role), `Hangul leaked in EN role for ${npc.id}: ${en.role}`);
     assert.ok(HANGUL.test(ko.role), `Expected Korean role for ${npc.id}: ${ko.role}`);
@@ -122,6 +134,11 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
 
 test('every street event in shared/district.json has complete EN and clean KO localization', () => {
   assert.equal(district.events.length, 88);
+  assert.deepEqual(
+    Object.keys(EVENT_EN).sort(),
+    district.events.map((e) => e.id).sort(),
+    'EVENT_EN must have no missing or orphan keys',
+  );
   for (const ev of district.events) {
     assert.ok(EVENT_EN[ev.id], `Missing EVENT_EN overlay for ${ev.id}`);
     const en = localizeEvent(ev, 'en');
@@ -143,8 +160,13 @@ test('every street event in shared/district.json has complete EN and clean KO lo
   }
 });
 
-test('every alebrije in shared/district.json has complete EN and KO name and lore', () => {
+test('every alebrije in shared/district.json has complete EN and KO name, lore, and district region', () => {
   assert.equal(district.alebrijes.length, 10);
+  assert.deepEqual(
+    Object.keys(ALEBRIJE_EN).sort(),
+    district.alebrijes.map((a) => a.id).sort(),
+    'ALEBRIJE_EN must have no missing or orphan keys',
+  );
   for (const al of district.alebrijes) {
     assert.ok(ALEBRIJE_EN[al.id], `Missing ALEBRIJE_EN overlay for ${al.id}`);
     const en = localizeAlebrije(al, 'en');
@@ -156,11 +178,45 @@ test('every alebrije in shared/district.json has complete EN and KO name and lor
     const ko = localizeAlebrije(al, 'ko');
     assert.ok(HANGUL.test(ko.name), `Expected Korean alebrije name for ${al.id}, got: ${ko.name}`);
     assert.ok(HANGUL.test(ko.lore), `Expected Korean alebrije lore for ${al.id}, got: ${ko.lore}`);
+
+    assert.ok(
+      typeof al.district === 'string' && al.district.trim().length > 0,
+      `Missing district for alebrije ${al.id}`,
+    );
+    const enRegion = localizeRegion(al.district, 'en');
+    assert.ok(
+      enRegion.location.trim().length > 0,
+      `Empty EN region location for alebrije ${al.id} (${al.district})`,
+    );
+    assert.ok(
+      !HANGUL.test(enRegion.location),
+      `Hangul leaked in EN region location for alebrije ${al.id}: ${enRegion.location}`,
+    );
+    const koRegion = localizeRegion(al.district, 'ko');
+    assert.ok(
+      koRegion.location.trim().length > 0,
+      `Empty KO region location for alebrije ${al.id} (${al.district})`,
+    );
+    assert.ok(
+      HANGUL.test(koRegion.location),
+      `Expected Korean region location for alebrije ${al.id} (${al.district}), got: ${koRegion.location}`,
+    );
   }
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
   assert.equal(district.spots.length, 57);
+  const spotIds = district.spots.map((s) => s.id).sort();
+  assert.deepEqual(
+    Object.keys(SPOT_EN).sort(),
+    spotIds,
+    'SPOT_EN must have no missing or orphan keys',
+  );
+  assert.deepEqual(
+    Object.keys(SPOT_KO).sort(),
+    spotIds,
+    'SPOT_KO must have no missing or orphan keys',
+  );
   for (const spot of district.spots) {
     assert.ok(SPOT_EN[spot.id], `Missing SPOT_EN overlay for ${spot.id}`);
     assert.ok(SPOT_KO[spot.id], `Missing SPOT_KO overlay for ${spot.id}`);
@@ -1414,11 +1470,13 @@ test('chat DM target, Nearby scope, and returned-to-public status keys have EN a
   }
 });
 
-test('compacted spots, NPCs, and events localize cleanly in EN before loadDistrictKo() and in KO after loadDistrictKo()', async () => {
+test('compacted spots, NPCs, events, and alebrijes localize cleanly in EN before loadDistrictKo() and in KO after loadDistrictKo()', async () => {
   const koPayload = {
-    npcs: Object.fromEntries(district.npcs.map((n) => [n.id, { role: n.role, lines: n.lines }])),
     events: Object.fromEntries(
       district.events.map((e) => [e.id, { title: e.title, detail: e.detail }]),
+    ),
+    alebrijes: Object.fromEntries(
+      district.alebrijes.map((a) => [a.id, { name: a.name, lore: a.lore }]),
     ),
   };
   const strippedSpots = district.spots.map(
@@ -1426,12 +1484,13 @@ test('compacted spots, NPCs, and events localize cleanly in EN before loadDistri
   );
   const strippedNpcs = district.npcs.map(({ role: _r, lines: _l, ...rest }) => rest);
   const strippedEvents = district.events.map(({ title: _t, detail: _d, ...rest }) => rest);
+  const strippedAlebrijes = district.alebrijes.map(({ name: _n, lore: _l, ...rest }) => rest);
 
   registerDistrictKoData(null);
   assert.equal(hasDistrictKoData(), false);
 
   try {
-    // Before Korean district copy loads: EN localization works and KO event/search lookups never throw.
+    // Before Korean district copy loads: EN localization works and KO event/alebrije/search lookups never throw.
     for (const spot of strippedSpots) {
       assert.ok(localizeSpot(spot, 'en').name.length > 0);
       assert.ok(localizeSpot(spot, 'ko').name.length > 0);
@@ -1450,6 +1509,14 @@ test('compacted spots, NPCs, and events localize cleanly in EN before loadDistri
       const koBefore = localizeEvent(ev, 'ko');
       assert.equal(typeof koBefore.title, 'string');
       assert.equal(typeof koBefore.detail, 'string');
+    }
+    for (const al of strippedAlebrijes) {
+      const en = localizeAlebrije(al, 'en');
+      assert.ok(en.name.length > 0 && en.lore.length > 0);
+      assert.equal(matchesAlebrijeSearch(al, en.name), true);
+      const koBefore = localizeAlebrije(al, 'ko');
+      assert.equal(typeof koBefore.name, 'string');
+      assert.equal(typeof koBefore.lore, 'string');
     }
 
     // loadDistrictKo clears failed promise cache so a subsequent retry succeeds.
@@ -1481,7 +1548,7 @@ test('compacted spots, NPCs, and events localize cleanly in EN before loadDistri
     assert.equal(attempts, 2);
     assert.equal(cached, koPayload);
 
-    // After loadDistrictKo(): every stripped NPC prefers loaded NPC_KO overlay and every event matches full Korean copy.
+    // After loadDistrictKo(): every stripped NPC uses loaded NPC_KO overlay and every event/alebrije matches full Korean copy.
     for (let i = 0; i < strippedNpcs.length; i++) {
       const ko = localizeNpc(strippedNpcs[i], 'ko');
       assert.equal(ko.role, NPC_KO[strippedNpcs[i].id].role);
@@ -1492,6 +1559,16 @@ test('compacted spots, NPCs, and events localize cleanly in EN before loadDistri
       assert.ok(HANGUL.test(ko.title), `Expected Korean title for ${strippedEvents[i].id}`);
       assert.equal(ko.detail, district.events[i].detail);
       assert.equal(matchesEventSearch(strippedEvents[i], ko.title), true);
+    }
+    for (let i = 0; i < strippedAlebrijes.length; i++) {
+      const ko = localizeAlebrije(strippedAlebrijes[i], 'ko');
+      assert.ok(
+        HANGUL.test(ko.name),
+        `Expected Korean alebrije name for ${strippedAlebrijes[i].id}`,
+      );
+      assert.equal(ko.name, district.alebrijes[i].name);
+      assert.equal(ko.lore, district.alebrijes[i].lore);
+      assert.equal(matchesAlebrijeSearch(strippedAlebrijes[i], ko.name), true);
     }
   } finally {
     registerDistrictKoData(null);

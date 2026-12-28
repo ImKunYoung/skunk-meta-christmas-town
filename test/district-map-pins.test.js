@@ -1139,3 +1139,85 @@ test('src/hud-session.js arrive() syncs visitors once via updatePresence on room
     `arrive() must not call districtMap.syncVisitors() directly (updatePresence already syncs visitors); found ${directSyncMatches.length}`,
   );
 });
+
+test('unified transit hub pins render 50 non-station landmarks + 10 transit pins and reflect station discovery state', () => {
+  const { doc, byId } = createMockDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    setLocale('en');
+    const self = { id: 'self', name: 'Self', color: '#ffcb47', x: 0, north: 0, floor: 0, angle: 0 };
+    const discoveredSpots = new Set();
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => new Map(),
+      discoveredSpots,
+      triggeredEvents: new Set(),
+    });
+
+    map.open();
+
+    const landmarkPins = byId.get('modal-map-landmarks').children;
+    const transitPins = byId.get('modal-map-transit').children;
+    const stationSpotIds = new Set(
+      districtData.spots.filter((s) => s.kind === 'station').map((s) => s.id),
+    );
+    assert.equal(stationSpotIds.size, 7);
+    assert.equal(landmarkPins.length, 50, 'modalLandmarksLayer must contain 50 non-station pins');
+    assert.equal(transitPins.length, 10, 'modalTransitLayer must contain 10 transit hub pins');
+    for (const pin of landmarkPins) {
+      assert.equal(
+        stationSpotIds.has(pin.getAttribute('data-pin-id')),
+        false,
+        `station spot ${pin.getAttribute('data-pin-id')} must not be rendered in modalLandmarksLayer`,
+      );
+    }
+
+    // All 8 spot-linked transit pins start undiscovered and include station type + Undiscovered
+    // in aria-label; the 2 runtime infill stops (northwest/south) have no linked station spot.
+    const unlinkedPlatformIds = new Set(['trolley:northwest', 'trolley:south']);
+    for (const pin of transitPins) {
+      assert.equal(pin.classList.contains('is-discovered'), false);
+      const label = pin.getAttribute('aria-label') ?? '';
+      if (unlinkedPlatformIds.has(pin.getAttribute('data-pin-id'))) {
+        assert.equal(label.includes('Undiscovered'), false);
+        assert.ok(label.includes('Trolley Station'), `expected Trolley Station in: ${label}`);
+      } else {
+        assert.ok(label.includes('Undiscovered'), `expected Undiscovered in aria-label: ${label}`);
+      }
+    }
+    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 57');
+
+    // Discovering multi-platform station-crown-hub updates both Crown Hub cable-car pins and journal count
+    discoveredSpots.add('station-crown-hub');
+    map.syncProgress();
+
+    const crownPins = transitPins.filter((pin) => {
+      const id = pin.getAttribute('data-pin-id');
+      return id === 'teleferico-norte:start' || id === 'teleferico-este:start';
+    });
+    assert.equal(crownPins.length, 2, 'expected both Crown Hub cable-car line pins');
+    for (const pin of crownPins) {
+      assert.equal(pin.classList.contains('is-discovered'), true);
+      const label = pin.getAttribute('aria-label') ?? '';
+      assert.ok(label.includes('Cable Car Terminal'), `expected station type in: ${label}`);
+      assert.ok(label.includes('Discovered'), `expected Discovered in: ${label}`);
+      assert.equal(label.includes('Undiscovered'), false);
+    }
+    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 57');
+
+    // Undiscovered stations remain unmarked
+    const centralPin = transitPins.find(
+      (pin) => pin.getAttribute('data-pin-id') === 'trolley:central',
+    );
+    assert.ok(centralPin);
+    assert.equal(centralPin.classList.contains('is-discovered'), false);
+    assert.ok((centralPin.getAttribute('aria-label') ?? '').includes('Trolley Station'));
+    assert.ok((centralPin.getAttribute('aria-label') ?? '').includes('Undiscovered'));
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDoc;
+  }
+});
