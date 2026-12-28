@@ -5063,3 +5063,123 @@ test('syncLazyOverlayTriggers manages pre-mount omission, post-mount attachment,
     syncLazyOverlayTriggers(null, { controlsId: 'nav-pad', mounted: true, expanded: false });
   });
 });
+
+test('triggerInteraction in src/hud-session.js records met residents from agent def.id and skips duplicate recording', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
+
+  const metNpcs = new Set();
+  const discoveredSpots = new Set();
+  const toasts = [];
+  const chimes = [];
+  const celebrations = [];
+  let persistCalls = 0;
+  let syncProgressCalls = 0;
+
+  const npcAgent = {
+    def: { id: 'resident-frida' },
+    lineCursor: 0,
+    x: 12,
+    north: -4,
+    floor: 0,
+  };
+
+  const sandbox = {
+    self: { x: 10, north: -4, floor: 0, angle: 0 },
+    activeAction: { type: 'npc', npc: npcAgent },
+    place: 'Plaza of Memories',
+    regionAt: () => ['Café Marigold'],
+    discoveredSpots,
+    metNpcs,
+    npcs: new Array(69).fill(null),
+    NPC_TALK_CELEBRATE: { guitar: 'petal_whirl' },
+    world: {
+      npcs: {
+        talk(agent) {
+          agent.lineCursor += 1;
+          return {
+            name: 'Barista Frida',
+            role: 'Coffee Maker',
+            sound: 'guitar',
+            text: agent.lineCursor === 1 ? 'Welcome!' : 'Back for another cup?',
+          };
+        },
+      },
+      alebrijes: { hasNearby: () => false },
+      celebrate: (...args) => celebrations.push(args),
+    },
+    cocoAudio: {
+      playNpcTalkChime: (kind) => chimes.push(kind),
+    },
+    persistJournalProgress: () => {
+      persistCalls += 1;
+    },
+    districtMap: {
+      syncProgress: () => {
+        syncProgressCalls += 1;
+      },
+    },
+    t,
+    showToast: (title, detail) => toasts.push({ title, detail }),
+  };
+
+  const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+  // First conversation with a live NPC agent (def.id only, no top-level id)
+  triggerInteraction();
+  assert.equal(metNpcs.has('resident-frida'), true);
+  assert.equal(metNpcs.size, 1);
+  assert.equal(persistCalls, 1);
+  assert.equal(syncProgressCalls, 1);
+  assert.equal(chimes.length, 1);
+  assert.equal(celebrations.length, 1);
+  assert.deepEqual(toasts[0], {
+    title: t('toast.npcMetTitle', {
+      name: 'Barista Frida',
+      role: 'Coffee Maker',
+      count: 1,
+      total: 69,
+    }),
+    detail: 'Welcome!',
+  });
+
+  // Second conversation skips duplicate recording and shows standard dialogue toast
+  triggerInteraction();
+  assert.equal(metNpcs.size, 1);
+  assert.equal(persistCalls, 1);
+  assert.equal(syncProgressCalls, 1);
+  assert.equal(chimes.length, 2);
+  assert.deepEqual(toasts[1], {
+    title: 'Barista Frida (Coffee Maker)',
+    detail: 'Back for another cup?',
+  });
+
+  // Fallback compatibility for flat mock NPC objects with top-level id
+  sandbox.activeAction = {
+    type: 'npc',
+    npc: { id: 'flat-mock-npc', lineCursor: 0, x: 5, north: 5, floor: 0 },
+  };
+  triggerInteraction();
+  assert.equal(metNpcs.has('flat-mock-npc'), true);
+  assert.equal(metNpcs.size, 2);
+  assert.equal(persistCalls, 2);
+  assert.equal(syncProgressCalls, 2);
+
+  // Malformed NPC without def.id or id does not record undefined or empty string
+  sandbox.activeAction = {
+    type: 'npc',
+    npc: { def: { id: '' }, lineCursor: 0, x: 0, north: 0, floor: 0 },
+  };
+  triggerInteraction();
+  sandbox.activeAction = {
+    type: 'npc',
+    npc: { lineCursor: 0, x: 0, north: 0, floor: 0 },
+  };
+  triggerInteraction();
+  assert.equal(metNpcs.size, 2);
+  assert.equal(metNpcs.has(undefined), false);
+  assert.equal(metNpcs.has(''), false);
+  assert.equal(persistCalls, 2);
+  assert.equal(syncProgressCalls, 2);
+});

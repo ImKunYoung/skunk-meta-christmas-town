@@ -4367,9 +4367,10 @@ export function createHudSession(bridge) {
         district: act.npc.lineCursor > 0 ? currentArea : '',
         repeat: act.npc.lineCursor > 0,
       });
-      const firstTime = Boolean(act.npc?.id) && !metNpcs.has(act.npc.id);
+      const npcId = act.npc?.def?.id ?? act.npc?.id;
+      const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
       if (firstTime) {
-        metNpcs.add(act.npc.id);
+        metNpcs.add(npcId);
         persistJournalProgress();
         districtMap?.syncProgress();
       }
