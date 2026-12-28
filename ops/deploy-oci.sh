@@ -16,8 +16,19 @@ cleanup() {
   trap - EXIT
   if (( status != 0 )); then
     if (( switched )); then
+      echo 'Deployment failed; capturing coco.service diagnostics before rollback:' >&2
+      systemctl --user status coco.service --no-pager >&2 || true
+      journalctl --user -u coco.service -n 50 --no-pager >&2 || true
       if [[ -n $old ]]; then
-        activate "$old" && systemctl --user restart coco.service || echo 'Rollback failed' >&2
+        if activate "$old" && systemctl --user restart coco.service; then
+          if wait_for_ready; then
+            echo "Rollback verified: restored $old and confirmed http://127.0.0.1:4173/ is ready" >&2
+          else
+            echo 'Rollback health check failed: http://127.0.0.1:4173/ did not become ready' >&2
+          fi
+        else
+          echo 'Rollback failed' >&2
+        fi
       else
         rm -f -- "$root/current"
         systemctl --user stop coco.service || echo 'Failed to stop initial release' >&2
@@ -52,6 +63,21 @@ if [[ ! $keep_releases =~ ^[1-9][0-9]*$ ]]; then
   echo "Invalid KEEP_RELEASES: $keep_releases" >&2
   exit 2
 fi
+health_retry_count=${HEALTH_RETRY_COUNT:-30}
+if [[ ! $health_retry_count =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid HEALTH_RETRY_COUNT: $health_retry_count" >&2
+  exit 2
+fi
+health_retry_delay=${HEALTH_RETRY_DELAY:-1}
+if [[ ! $health_retry_delay =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid HEALTH_RETRY_DELAY: $health_retry_delay" >&2
+  exit 2
+fi
+health_max_time=${HEALTH_MAX_TIME:-3}
+if [[ ! $health_max_time =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid HEALTH_MAX_TIME: $health_max_time" >&2
+  exit 2
+fi
 order_file="$root/current-release-order"
 old_order=''
 if [[ -f $order_file ]]; then
@@ -79,6 +105,16 @@ old=$(readlink "$root/current" || true)
 
 activate() {
   ln -s -- "$1" "$link" && mv -Tf -- "$link" "$root/current"
+}
+
+wait_for_ready() {
+  curl --fail --silent --show-error \
+    --retry "$health_retry_count" \
+    --retry-delay "$health_retry_delay" \
+    --retry-connrefused \
+    --max-time "$health_max_time" \
+    -o /dev/null \
+    http://127.0.0.1:4173/
 }
 
 write_release_order() {
@@ -121,7 +157,7 @@ tar -xzf "$archive" -C "$release"
 activate "$release"
 switched=1
 systemctl --user restart coco.service
-curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused --max-time 3 -o /dev/null http://127.0.0.1:4173/
+wait_for_ready
 if [[ -n $release_order ]]; then
   write_release_order "$release_order"
 fi

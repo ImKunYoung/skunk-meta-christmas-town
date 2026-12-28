@@ -244,7 +244,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: false
       - name: Check release freshness against oci-production
         id: freshness
         shell: bash
@@ -256,6 +257,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
+          if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
+            git fetch --no-tags --unshallow origin main
+          fi
           release_order=$(git rev-list --count "$GITHUB_SHA")
           [[ $release_order =~ ^[1-9][0-9]*$ ]]
           # shellcheck source=ops/lib/ci-release-common.sh

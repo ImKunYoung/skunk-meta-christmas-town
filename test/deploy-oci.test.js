@@ -67,6 +67,7 @@ async function createHarness({ curlScript = 'exit 0', extraStubs = {} } = {}) {
 
   await writeStub(binDir, 'npm', 'exit 0');
   await writeStub(binDir, 'systemctl', 'exit 0');
+  await writeStub(binDir, 'journalctl', 'exit 0');
   await writeStub(binDir, 'curl', curlScript);
 
   for (const [name, script] of Object.entries(extraStubs)) {
@@ -541,6 +542,155 @@ test('fails fast with exit status 2 on invalid release order or ALLOW_ROLLBACK w
   }
 });
 
+test('passes default and custom readiness probe settings to curl', async () => {
+  const curlLog = 'curl.log';
+  const harness = await createHarness({
+    curlScript: `printf '%s\\n' "$*" >> "$HOME/${curlLog}"\nexit 0`,
+  });
+  try {
+    const sha1 = makeSha('1');
+    const { sha256: digest1 } = await createReleaseArchive(harness.homeDir, sha1);
+    const res1 = await harness.run(sha1, digest1);
+    assert.equal(res1.code, 0, res1.stderr);
+
+    const sha2 = makeSha('2');
+    const { sha256: digest2 } = await createReleaseArchive(harness.homeDir, sha2);
+    const res2 = await harness.run(sha2, digest2, {
+      HEALTH_RETRY_COUNT: '12',
+      HEALTH_RETRY_DELAY: '2',
+      HEALTH_MAX_TIME: '5',
+    });
+    assert.equal(res2.code, 0, res2.stderr);
+
+    const invocations = (await readFile(path.join(harness.homeDir, curlLog), 'utf8'))
+      .trim()
+      .split('\n');
+    assert.equal(invocations.length, 2);
+    assert.match(
+      invocations[0],
+      /--retry 30 --retry-delay 1 --retry-connrefused --max-time 3 -o \/dev\/null http:\/\/127\.0\.0\.1:4173\//,
+    );
+    assert.match(
+      invocations[1],
+      /--retry 12 --retry-delay 2 --retry-connrefused --max-time 5 -o \/dev\/null http:\/\/127\.0\.0\.1:4173\//,
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('captures bounded service diagnostics before rollback and verifies post-rollback readiness', async () => {
+  const eventsLog = 'events.log';
+  const newSha = makeSha('a');
+  const harness = await createHarness({
+    curlScript: `target=$(readlink -f "$HOME/coco/current")
+printf 'curl:%s:%s\\n' "$(basename "$target")" "$*" >> "$HOME/${eventsLog}"
+if [[ "$target" == */${newSha}.* ]]; then
+  exit 7
+fi
+exit 0`,
+    extraStubs: {
+      systemctl: `printf 'systemctl:%s\\n' "$*" >> "$HOME/${eventsLog}"
+if [[ "$*" == "--user status coco.service --no-pager" ]]; then
+  echo "coco.service - Active: failed (Result: exit-code)"
+fi
+exit 0`,
+      journalctl: `printf 'journalctl:%s\\n' "$*" >> "$HOME/${eventsLog}"
+echo "Dec 28 12:49:16 coco[1234]: startup failure marker"
+exit 0`,
+    },
+  });
+  try {
+    await mkdir(harness.releasesDir, { recursive: true });
+    const previousName = `${makeSha('1')}.abcd01`;
+    const previousTarget = await seedRelease(harness.releasesDir, previousName, 1_700_000_000);
+    await symlink(previousTarget, harness.currentLink);
+
+    const { sha256: digest } = await createReleaseArchive(harness.homeDir, newSha);
+    const res = await harness.run(newSha, digest);
+    assert.equal(res.code, 7, 'expected original curl exit code 7 to be preserved');
+    assert.match(res.stderr, /coco\.service - Active: failed \(Result: exit-code\)/);
+    assert.match(res.stderr, /startup failure marker/);
+    assert.match(res.stderr, /Rollback verified/);
+
+    assert.equal(await readlink(harness.currentLink), previousTarget);
+    assert.deepEqual(await readdir(harness.releasesDir), [previousName]);
+
+    const events = (await readFile(path.join(harness.homeDir, eventsLog), 'utf8'))
+      .trim()
+      .split('\n');
+    const restart1Idx = events.indexOf('systemctl:--user restart coco.service');
+    const statusIdx = events.indexOf('systemctl:--user status coco.service --no-pager');
+    const journalIdx = events.indexOf('journalctl:--user -u coco.service -n 50 --no-pager');
+    const restart2Idx = events.lastIndexOf('systemctl:--user restart coco.service');
+    const rollbackCurlIdx = events.findIndex((line) => line.startsWith(`curl:${previousName}:`));
+
+    assert.ok(restart1Idx >= 0, 'expected initial restart');
+    assert.ok(statusIdx > restart1Idx, 'expected systemctl status after initial restart');
+    assert.ok(journalIdx > statusIdx, 'expected journalctl after systemctl status');
+    assert.ok(restart2Idx > journalIdx, 'expected rollback restart after diagnostics');
+    assert.ok(
+      rollbackCurlIdx > restart2Idx,
+      'expected post-rollback readiness probe after rollback restart',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('preserves deployment exit code when diagnostics fail and reports rollback health check failure', async () => {
+  const harness = await createHarness({
+    curlScript: 'exit 22',
+    extraStubs: {
+      systemctl: `if [[ "$*" == *" status "* ]]; then
+  echo "systemctl status unavailable" >&2
+  exit 3
+fi
+exit 0`,
+      journalctl: 'echo "journalctl unavailable" >&2\nexit 1',
+    },
+  });
+  try {
+    await mkdir(harness.releasesDir, { recursive: true });
+    const previousName = `${makeSha('1')}.efgh01`;
+    const previousTarget = await seedRelease(harness.releasesDir, previousName, 1_700_000_000);
+    await symlink(previousTarget, harness.currentLink);
+
+    const newSha = makeSha('b');
+    const { sha256: digest } = await createReleaseArchive(harness.homeDir, newSha);
+    const res = await harness.run(newSha, digest);
+
+    assert.equal(res.code, 22, 'expected original curl exit code 22 to be preserved');
+    assert.match(res.stderr, /Rollback health check failed/);
+    assert.equal(await readlink(harness.currentLink), previousTarget);
+    assert.deepEqual(await readdir(harness.releasesDir), [previousName]);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('fails fast with exit status 2 on invalid health probe env vars without modifying host', async () => {
+  const harness = await createHarness();
+  try {
+    const sha = makeSha('8');
+
+    for (const envVar of ['HEALTH_RETRY_COUNT', 'HEALTH_RETRY_DELAY', 'HEALTH_MAX_TIME']) {
+      for (const invalid of ['0', '-1', 'abc', '1.5', '03', ' 2']) {
+        const { sha256: digest } = await createReleaseArchive(harness.homeDir, sha);
+        const res = await harness.run(sha, digest, { [envVar]: invalid });
+        assert.equal(res.code, 2, `expected exit 2 for ${envVar}=${JSON.stringify(invalid)}`);
+        assert.match(res.stderr, new RegExp(`Invalid ${envVar}:`));
+
+        const homeEntries = await readdir(harness.homeDir);
+        assert.equal(homeEntries.includes('coco'), false);
+        assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), false);
+      }
+    }
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('coco.yml deploy-oci enforces commit freshness before artifact download and preserves minimal permissions', async () => {
   const workflow = await readFile(path.join(rootDir, '.github', 'workflows', 'coco.yml'), 'utf8');
   const deployStart = workflow.indexOf('\n  deploy-oci:\n');
@@ -553,7 +703,16 @@ test('coco.yml deploy-oci enforces commit freshness before artifact download and
     deployJob,
     /concurrency:\n\s+group:\s*coco-oci-production\n\s+cancel-in-progress:\s*false/,
   );
-  assert.match(deployJob, /fetch-depth:\s*0/);
+  assert.doesNotMatch(deployJob, /fetch-depth:\s*0/);
+  assert.match(deployJob, /fetch-depth:\s*1\n\s+fetch-tags:\s*false/);
+  assert.match(deployJob, /git rev-parse --is-shallow-repository/);
+  assert.match(deployJob, /git fetch --no-tags --unshallow origin main/);
+  const unshallowIdx = deployJob.indexOf('git fetch --no-tags --unshallow origin main');
+  const revListIdx = deployJob.indexOf('git rev-list --count "$GITHUB_SHA"');
+  assert.ok(
+    unshallowIdx > 0 && revListIdx > unshallowIdx,
+    'Expected main-only unshallow before git rev-list --count',
+  );
   assert.match(deployJob, /git merge-base --is-ancestor "\$GITHUB_SHA" "\$active_sha"/);
   assert.match(deployJob, /GITHUB_STEP_SUMMARY/);
 
