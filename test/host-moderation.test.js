@@ -68,10 +68,6 @@ function connectClient(wsOrigin, origin, roomId = 'main', extraHeaders = {}) {
         resolve(queue.splice(idx, 1)[0]);
         return;
       }
-      const timer = setTimeout(
-        () => reject(new Error('Timed out waiting for WebSocket packet')),
-        timeoutMs,
-      );
       const check = (packet) => {
         if (predicate(packet)) {
           clearTimeout(timer);
@@ -80,6 +76,11 @@ function connectClient(wsOrigin, origin, roomId = 'main', extraHeaders = {}) {
           waiters.push(check);
         }
       };
+      const timer = setTimeout(() => {
+        const waiterIdx = waiters.indexOf(check);
+        if (waiterIdx !== -1) waiters.splice(waiterIdx, 1);
+        reject(new Error('Timed out waiting for WebSocket packet'));
+      }, timeoutMs);
       waiters.push(check);
     });
   }
@@ -251,6 +252,7 @@ test('host mute_peer immediately stops voice relay, broadcasts voice off, notifi
   assert.equal(hostVoiceUpdate.speaking, false);
   assert.equal(guestVoiceUpdate.speaking, false);
   assert.equal(guestNotice.byName, 'HostAna');
+  assert.equal('all' in guestNotice, false);
   assert.equal(hostResult.targetId, guestId);
 
   // Voice frames from guest are no longer relayed
@@ -320,14 +322,16 @@ test('host lower_hand lowers individual raised hand and all raised hands', async
 
   await Promise.all([host.ready(), g1.ready(), g2.ready()]);
   host.send({ type: 'join', name: 'Host' });
-  await host.nextPacket((p) => p.type === 'welcome');
+  const hostW = await host.nextPacket((p) => p.type === 'welcome');
   g1.send({ type: 'join', name: 'Guest1' });
   const g1W = await g1.nextPacket((p) => p.type === 'welcome');
   g2.send({ type: 'join', name: 'Guest2' });
   const g2W = await g2.nextPacket((p) => p.type === 'welcome');
 
+  host.send({ type: 'raise_hand', raised: true });
   g1.send({ type: 'raise_hand', raised: true });
   g2.send({ type: 'raise_hand', raised: true });
+  await host.nextPacket((p) => p.type === 'raise_hand' && p.id === hostW.self.id && p.raised);
   await host.nextPacket((p) => p.type === 'raise_hand' && p.id === g1W.self.id && p.raised);
   await host.nextPacket((p) => p.type === 'raise_hand' && p.id === g2W.self.id && p.raised);
 
@@ -346,6 +350,31 @@ test('host lower_hand lowers individual raised hand and all raised hands', async
   assert.equal(g1Lowered.raised, false);
   assert.equal(g1Lowered.handRaisedAt, null);
   assert.equal(g1Notice.byName, 'Host');
+  assert.equal('all' in g1Notice, false);
+
+  // Host can lower their own raised hand without receiving a self host_moderation notice
+  host.send({ type: 'lower_hand', targetId: hostW.self.id });
+  const [selfLowered, selfLowerResult] = await Promise.all([
+    host.nextPacket(
+      (p) =>
+        p.type === 'raise_hand' &&
+        p.id === hostW.self.id &&
+        p.raised === false &&
+        p.handRaisedAt === null,
+    ),
+    host.nextPacket(
+      (p) =>
+        p.type === 'host_moderation_result' &&
+        p.action === 'lower_hand' &&
+        p.targetId === hostW.self.id,
+    ),
+  ]);
+  assert.equal(selfLowered.raised, false);
+  assert.equal(selfLowerResult.targetName, 'Host');
+  await assert.rejects(
+    () => host.nextPacket((p) => p.type === 'host_moderation', 150),
+    /Timed out/,
+  );
 
   // Lower all remaining hands
   host.send({ type: 'lower_hand', all: true });
@@ -442,13 +471,26 @@ test('non-hosts, overflow/main rooms, and self-kick packets are ignored by serve
   guest.send({ type: 'lower_hand', all: true });
   guest.send({ type: 'kick', targetId: hostW.self.id });
 
-  // Host self-kick must be ignored
+  // Host self-mute and self-kick must be ignored
+  host.send({ type: 'mute_peer', targetId: hostW.self.id });
   host.send({ type: 'kick', targetId: hostW.self.id });
 
-  // Verify host is still connected and unmuted
+  // Verify host is still connected and unmuted (voice frames still relay, no moderation notice)
   host.send({ type: 'ping', ts: 1234 });
   const pong = await host.nextPacket((p) => p.type === 'pong' && p.ts === 1234);
   assert.equal(pong.ts, 1234);
+  const audioFrame = Buffer.alloc(VOICE_SAMPLES, 0x22);
+  host.sendBinary(audioFrame);
+  const relayed = await guest.nextBinary(1000);
+  assert.ok(relayed.length > VOICE_SAMPLES);
+  await assert.rejects(
+    () =>
+      host.nextPacket(
+        (p) => p.type === 'host_moderation' || p.type === 'host_moderation_result',
+        150,
+      ),
+    /Timed out/,
+  );
 
   // 2. Public/overflow room: moderation packets ignored
   const mainA = connectClient(srv.wsOrigin, srv.origin, 'main-2');
