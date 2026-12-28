@@ -3514,6 +3514,182 @@ test('Quiet Mode hosts are skipped by invite.hostId and fall back to spot or def
   );
 });
 
+test('Busy hosts are skipped by invite.hostId and fall back to spot, coordinates, or default spawn until active', async (t) => {
+  let fakeNow = 160_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
+
+  const { origin } = await start(t, 0, null, {
+    maxConnectionsPerIp: 14,
+    maxPlayersPerIp: 14,
+    joinRateIntervalMs: 0,
+    teleportIntervalMs: 0,
+    moveFlushIntervalMs: 1,
+  });
+
+  const isBridgeSpawn = (pose) =>
+    spawns.some(([sx, sn]) => Math.hypot(pose.x - sx, pose.north - sn) < 1e-4);
+
+  const host = await connect(origin, 'BusyHost');
+  const observer = await connect(origin, 'Observer');
+  await host.take('join');
+
+  // Move host away from spawn and set status to busy (quietMode stays false).
+  host.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
+  const hostTp = await host.take('teleport');
+  const hostPose = { x: hostTp.x, north: hostTp.north, floor: hostTp.floor };
+
+  host.send({ type: 'status', status: 'busy', statusEmoji: '📅', statusText: 'In a meeting' });
+  await host.take('status');
+  await observer.take('status');
+
+  // Direct player teleport is rejected while host status is busy.
+  observer.send({ type: 'teleport', targetType: 'player', playerId: host.welcome.self.id });
+  const tpErr = await observer.take('teleport_rejected');
+  assert.equal(tpErr.reason, 'target_unavailable');
+
+  // Joining with invite.hostId only must NOT spawn near the Busy host.
+  const inviteProbe = await connect(origin, 'InviteProbe', undefined, undefined, {
+    hostId: host.welcome.self.id,
+  });
+  const probePose = inviteProbe.welcome.self;
+  assert.ok(canStand(probePose.x, probePose.north, probePose.floor));
+  const probeDist = Math.hypot(probePose.x - hostPose.x, probePose.north - hostPose.north);
+  assert.ok(probeDist > 4.0, `expected InviteProbe > 4.0 m from Busy host, got ${probeDist}`);
+  assert.ok(
+    isBridgeSpawn(probePose),
+    'host-only invite to Busy host should fall back to default bridge spawn',
+  );
+
+  // Joining with invite.hostId + spotId falls back neutrally to spotId.
+  const summitSpot = spots.find((spot) => spot.id === 'starlight-summit');
+  const spotFallback = await connect(origin, 'SpotFallback', undefined, undefined, {
+    hostId: host.welcome.self.id,
+    spotId: 'starlight-summit',
+  });
+  const sfPose = spotFallback.welcome.self;
+  assert.ok(canStand(sfPose.x, sfPose.north, sfPose.floor));
+  assert.ok(
+    Math.hypot(sfPose.x - summitSpot.x, sfPose.north - summitSpot.north) <= 3.6,
+    'invite with Busy hostId + spotId should fall back to spotId',
+  );
+  assert.ok(
+    Math.hypot(sfPose.x - hostPose.x, sfPose.north - hostPose.north) > 4.0,
+    'spot fallback should stay away from Busy host',
+  );
+
+  // Joining with invite.hostId + coordinates falls back neutrally to coordinates.
+  const coordFallback = await connect(origin, 'CoordFallback', undefined, undefined, {
+    hostId: host.welcome.self.id,
+    x: summitSpot.x,
+    north: summitSpot.north,
+    floor: summitSpot.floor,
+  });
+  const cfPose = coordFallback.welcome.self;
+  assert.ok(canStand(cfPose.x, cfPose.north, cfPose.floor));
+  assert.ok(
+    Math.hypot(cfPose.x - summitSpot.x, cfPose.north - summitSpot.north) <= 3.6,
+    'invite with Busy hostId + coordinates should fall back to coordinates',
+  );
+  assert.ok(
+    Math.hypot(cfPose.x - hostPose.x, cfPose.north - hostPose.north) > 4.0,
+    'coordinate fallback should stay away from Busy host',
+  );
+
+  // Away hosts remain available for invite.hostId spawning.
+  host.send({ type: 'status', status: 'away' });
+  await host.take('status');
+  await observer.take('status');
+
+  const awayGuest = await connect(origin, 'AwayGuest', undefined, undefined, {
+    hostId: host.welcome.self.id,
+  });
+  const agPose = awayGuest.welcome.self;
+  assert.ok(canStand(agPose.x, agPose.north, agPose.floor));
+  const awayDist = Math.hypot(agPose.x - hostPose.x, agPose.north - hostPose.north);
+  assert.ok(
+    awayDist > 0.85 && awayDist <= 3.6,
+    `expected guest beside Away host, got ${awayDist} m`,
+  );
+
+  // Returning from Busy to active restores normal invite.hostId spawning beside the host.
+  host.send({ type: 'status', status: 'busy' });
+  await host.take('status');
+  await observer.take('status');
+  host.send({ type: 'status', status: 'active' });
+  await host.take('status');
+  await observer.take('status');
+
+  const normalGuest = await connect(origin, 'NormalGuest', undefined, undefined, {
+    hostId: host.welcome.self.id,
+  });
+  const ngPose = normalGuest.welcome.self;
+  assert.ok(canStand(ngPose.x, ngPose.north, ngPose.floor));
+  const normalDist = Math.hypot(ngPose.x - hostPose.x, ngPose.north - hostPose.north);
+  assert.ok(
+    normalDist > 0.85 && normalDist <= 3.6,
+    `expected guest beside host after returning to active, got ${normalDist} m`,
+  );
+
+  // Host riding transit while Busy must not spawn invited guests at the transit platform.
+  const rider = await connect(origin, 'BusyTransitHost');
+  await walkWaypoints(rider, observer, CROWN_HUB_WAYPOINTS, advanceClock);
+  const cable = getTransitVehicle('teleferico-norte-0');
+  advanceClock(500);
+  rider.send({ type: 'transit', mode: 'board', vehicle: cable.id });
+  const [rx, rn, rf] = cable.sampler.getPointAt(0.05);
+  rider.send({
+    type: 'transit',
+    mode: 'ride',
+    x: rx,
+    north: rn,
+    floor: rf + CABLE_CABIN_OFFSET_Y,
+    angle: 0.2,
+  });
+  await observer.takeMove(rider.welcome.self.id);
+
+  rider.send({ type: 'status', status: 'busy', statusEmoji: '📅', statusText: 'In a meeting' });
+  await rider.take('status');
+  await observer.take('status');
+
+  const busyTransitGuest = await connect(origin, 'BusyTransitGuest', undefined, undefined, {
+    hostId: rider.welcome.self.id,
+  });
+  const btgPose = busyTransitGuest.welcome.self;
+  assert.ok(canStand(btgPose.x, btgPose.north, btgPose.floor));
+  assert.ok(
+    isBridgeSpawn(btgPose),
+    'invite to Busy host riding transit should fall back to default bridge spawn',
+  );
+  const busyMinPlatDist = Math.min(
+    ...cable.platforms.map((p) => Math.hypot(btgPose.x - p.x, btgPose.north - p.north)),
+  );
+  assert.ok(
+    busyMinPlatDist > 4.0,
+    `expected guest far from transit platform while host is Busy, got ${busyMinPlatDist} m`,
+  );
+
+  // Returning to active while riding transit restores spawning at the nearest transit platform.
+  rider.send({ type: 'status', status: 'active' });
+  await rider.take('status');
+  await observer.take('status');
+
+  const activeTransitGuest = await connect(origin, 'ActiveTransitGuest', undefined, undefined, {
+    hostId: rider.welcome.self.id,
+  });
+  const atgPose = activeTransitGuest.welcome.self;
+  assert.ok(canStand(atgPose.x, atgPose.north, atgPose.floor));
+  const activeMinPlatDist = Math.min(
+    ...cable.platforms.map((p) => Math.hypot(atgPose.x - p.x, atgPose.north - p.north)),
+  );
+  assert.ok(
+    activeMinPlatDist <= 3.6,
+    `expected guest at nearest transit platform after returning to active, got ${activeMinPlatDist} m`,
+  );
+});
+
 test('single IP dropping maxRooms - 1 custom rooms enforces global resume cap and evicts empty rooms for new visitors and main-2 overflow', async (t) => {
   const front = new URL('https://district.example:8443');
   const { origin } = await start(t, 0, front);
