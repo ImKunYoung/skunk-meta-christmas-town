@@ -196,12 +196,18 @@
 .private-zone-label,
 .spotlight-zone-label,
 .chat-tab-label,
-.chat-dm-chip-label,
-.hud-room-label {
+.chat-dm-chip-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.hud-room-label {
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .spotlight-zone-badge {
   display: inline-flex;
@@ -526,6 +532,8 @@ html[lang="ko"] .wayfinding-text {
 }
 .hud-room-switcher {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 .hud-room-switcher[open] {
   border-color: #f6ba7099;
@@ -533,6 +541,7 @@ html[lang="ko"] .wayfinding-text {
 }
 .hud-room-switcher summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   padding: 9px 9px;
@@ -541,8 +550,8 @@ html[lang="ko"] .wayfinding-text {
   font-weight: 600;
   color: var(--cream);
   list-style: none;
-  max-width: 280px;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
 }
 #presence-count,
 #presence-label {
@@ -586,7 +595,6 @@ html[lang="ko"] .wayfinding-text {
   padding: 9px 9px;
   cursor: pointer;
   font-size: 12px;
-  white-space: nowrap;
 }
 .presence-card summary::-webkit-details-marker {
   display: none;
@@ -3724,7 +3732,6 @@ html[lang="ko"] .route-waypoint {
   .hud-room-switcher summary {
     padding: 8px 9px;
     gap: 5px;
-    max-width: 210px;
   }
   #hud-invite-label,
   #voice-label,
@@ -3927,7 +3934,7 @@ html[lang="ko"] .route-waypoint {
   }
   .presence {
     gap: 4px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     justify-content: flex-end;
     align-items: center;
   }
@@ -3943,7 +3950,6 @@ html[lang="ko"] .route-waypoint {
     padding: 5px 8px;
     gap: 4px;
     font-size: 11px;
-    max-width: min(168px, calc(100vw - 210px));
   }
   #hud-invite-btn {
     padding: 8px 7px;
