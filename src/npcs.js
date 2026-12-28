@@ -320,6 +320,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     const label = document.createElement('span');
     label.className = 'npc-tag';
     label.setAttribute?.('aria-hidden', 'true');
+    label.setAttribute?.('data-met', 'false');
     const isMusical = MUSICAL_SOUNDS.has(def.sound) || MUSICAL_SOUNDS.has(def.prop);
     const loc = localizeNpc(def);
     label.textContent = `${isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
@@ -334,6 +335,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       hasAccordion,
       coatColor: new THREE.Color(def.color),
       label,
+      met: false,
       isMusical,
       isMoving,
       seg: 0,
@@ -1067,7 +1069,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     agent.dwellTimer = 0;
     const loc = localizeNpc(agent.def);
     const lines = loc.lines;
-    const ctxMap = context && loc.context;
+    const ctxMap = agent.lineCursor > 0 && context && loc.context;
     let text;
     if (ctxMap) {
       if (!agent._sc) agent._sc = new Set();
@@ -1090,9 +1092,28 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         }
       }
     }
-    if (!text) text = lines.length ? lines[agent.lineCursor % lines.length] : '';
-    agent.lineCursor += 1;
+    if (!text) {
+      text = lines.length ? lines[agent.lineCursor % lines.length] : '';
+      agent.lineCursor += 1;
+    }
     return { name: loc.name, role: loc.role, text, prop: agent.def.prop, sound: agent.def.sound };
+  }
+
+  function syncMetNpcs(metIds) {
+    const metSet =
+      metIds instanceof Set
+        ? metIds
+        : Array.isArray(metIds) || metIds?.[Symbol.iterator]
+          ? new Set(metIds)
+          : null;
+    for (const a of agents) {
+      const isMet = Boolean(metSet?.has(a.id));
+      if (a.met !== isMet) {
+        a.met = isMet;
+        a.label.setAttribute?.('data-met', isMet ? 'true' : 'false');
+        invalidateNameplateSize(a.label);
+      }
+    }
   }
 
   function refreshLocale() {
@@ -1133,6 +1154,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     update,
     nearbyNpcs,
     talk,
+    syncMetNpcs,
     pulsePhrase,
     refreshLocale,
     getAgents,
