@@ -28,6 +28,7 @@ import {
   resolveTablistNavigationIndex,
   restoreFocusBeforeDisable,
   restoreFocusBeforeHide,
+  setElementDisabled,
 } from './focus.js';
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
@@ -1064,6 +1065,14 @@ export function createPrivateZoneHudController({
   }
 
   function syncNotesActionButtons(notes, isLockedByOther = false) {
+    const notesDoc = resolveDoc(
+      notesSaveEl,
+      notesClearEl,
+      notesCopyEl,
+      notesTitleInputEl,
+      notesBodyInputEl,
+      notesToggleEl,
+    );
     const draftTitle = notesTitleInputEl ? notesTitleInputEl.value : notes.title;
     const draftBody = notesBodyInputEl ? notesBodyInputEl.value : notes.body;
     const normalizedDraftTitle = normalizeMeetingNoteTitle(draftTitle);
@@ -1072,14 +1081,41 @@ export function createPrivateZoneHudController({
     const savedEmpty = !notes.title && !notes.body;
     const draftChanged = normalizedDraftTitle !== notes.title || normalizedDraftBody !== notes.body;
 
-    if (notesSaveEl) {
-      notesSaveEl.disabled = isLockedByOther || draftEmpty || (!notesDirty && !draftChanged);
+    const saveDisabled = isLockedByOther || draftEmpty || (!notesDirty && !draftChanged);
+    const clearDisabled = isLockedByOther || savedEmpty;
+    const copyDisabled = draftEmpty && savedEmpty;
+
+    // Enable controls first so they are focusable candidates before disabling siblings.
+    if (notesCopyEl && !copyDisabled) {
+      setElementDisabled(notesCopyEl, false, { doc: notesDoc });
     }
-    if (notesClearEl) {
-      notesClearEl.disabled = isLockedByOther || savedEmpty;
+    if (notesClearEl && !clearDisabled) {
+      setElementDisabled(notesClearEl, false, { doc: notesDoc });
     }
-    if (notesCopyEl) {
-      notesCopyEl.disabled = draftEmpty && savedEmpty;
+    if (notesSaveEl && !saveDisabled) {
+      setElementDisabled(notesSaveEl, false, { doc: notesDoc });
+    }
+
+    if (notesCopyEl && copyDisabled) {
+      setElementDisabled(notesCopyEl, true, {
+        doc: notesDoc,
+        candidates: [notesClearEl, notesSaveEl, notesTitleInputEl, notesBodyInputEl, notesToggleEl],
+        fallback: focusWorld,
+      });
+    }
+    if (notesSaveEl && saveDisabled) {
+      setElementDisabled(notesSaveEl, true, {
+        doc: notesDoc,
+        candidates: [notesCopyEl, notesClearEl, notesTitleInputEl, notesBodyInputEl, notesToggleEl],
+        fallback: focusWorld,
+      });
+    }
+    if (notesClearEl && clearDisabled) {
+      setElementDisabled(notesClearEl, true, {
+        doc: notesDoc,
+        candidates: [notesCopyEl, notesSaveEl, notesTitleInputEl, notesBodyInputEl, notesToggleEl],
+        fallback: focusWorld,
+      });
     }
     if (notesSaveStateEl) {
       if (notesDirty && draftChanged && !isLockedByOther) {
@@ -1099,6 +1135,14 @@ export function createPrivateZoneHudController({
   }
 
   function renderNotes(zone, { forceSync = false } = {}) {
+    const notesDoc = resolveDoc(
+      notesTitleInputEl,
+      notesBodyInputEl,
+      notesSaveEl,
+      notesCopyEl,
+      notesClearEl,
+      notesToggleEl,
+    );
     if (!zone) {
       setNotesExpanded(false);
       notesDirty = false;
@@ -1120,15 +1164,27 @@ export function createPrivateZoneHudController({
       }
       if (notesTitleInputEl) {
         notesTitleInputEl.value = '';
-        notesTitleInputEl.disabled = false;
+        setElementDisabled(notesTitleInputEl, false, { doc: notesDoc });
       }
       if (notesBodyInputEl) {
         notesBodyInputEl.value = '';
-        notesBodyInputEl.disabled = false;
+        setElementDisabled(notesBodyInputEl, false, { doc: notesDoc });
       }
-      if (notesSaveEl) notesSaveEl.disabled = true;
-      if (notesCopyEl) notesCopyEl.disabled = true;
-      if (notesClearEl) notesClearEl.disabled = true;
+      setElementDisabled(notesSaveEl, true, {
+        doc: notesDoc,
+        candidates: [notesToggleEl],
+        fallback: focusWorld,
+      });
+      setElementDisabled(notesCopyEl, true, {
+        doc: notesDoc,
+        candidates: [notesToggleEl],
+        fallback: focusWorld,
+      });
+      setElementDisabled(notesClearEl, true, {
+        doc: notesDoc,
+        candidates: [notesToggleEl],
+        fallback: focusWorld,
+      });
       return null;
     }
 
@@ -1187,8 +1243,16 @@ export function createPrivateZoneHudController({
       }
     }
 
-    if (notesTitleInputEl) notesTitleInputEl.disabled = isLockedByOther;
-    if (notesBodyInputEl) notesBodyInputEl.disabled = isLockedByOther;
+    setElementDisabled(notesTitleInputEl, isLockedByOther, {
+      doc: notesDoc,
+      candidates: [notesCopyEl, notesToggleEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(notesBodyInputEl, isLockedByOther, {
+      doc: notesDoc,
+      candidates: [notesCopyEl, notesToggleEl],
+      fallback: focusWorld,
+    });
     syncNotesActionButtons(notes, isLockedByOther);
     return notes;
   }

@@ -5,11 +5,11 @@ import WebSocket from 'ws';
 import { createCityServer } from '../server/index.js';
 import { VOICE_SAMPLES } from '../shared/voice.js';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
-import { bindVisitorControlHandlers } from '../src/hud-session.js';
+import { bindVisitorControlHandlers, syncVisitorHostActions } from '../src/hud-session.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
-import { createVisitorCardElement } from '../src/visitor-card.js';
+import { createVisitorActionRows, createVisitorCardElement } from '../src/visitor-card.js';
 
 const HANGUL = /[가-힣]/;
 
@@ -616,4 +616,178 @@ test('all host moderation i18n keys exist in English and Korean locales', () => 
     assert.ok(typeof ko === 'string' && ko.trim().length > 0, `Missing KO key: ${key}`);
     assert.ok(HANGUL.test(ko), `Expected Korean in KO key ${key}: ${ko}`);
   }
+});
+
+function createFocusableHostModDom() {
+  const doc = {
+    body: null,
+    activeElement: null,
+    contains(node) {
+      return Boolean(node && node.isConnected !== false);
+    },
+    createElement(tag) {
+      return makeEl(tag);
+    },
+  };
+
+  function makeEl(tagName, id = '') {
+    const el = makeMockElement(tagName, id);
+    el.isConnected = true;
+    el.inert = false;
+    el.parentElement = null;
+    el.ownerDocument = doc;
+    el.lastFocusOptions = null;
+    const origAppend = el.append;
+    el.append = (...nodes) => {
+      for (const node of nodes) {
+        if (node) node.parentElement = el;
+      }
+      origAppend(...nodes);
+    };
+    el.contains = (node) => {
+      if (!node) return false;
+      if (node === el) return true;
+      return el.children.some((child) => child.contains?.(node));
+    };
+    el.focus = (opts) => {
+      el.lastFocusOptions = opts ?? null;
+      doc.activeElement = el;
+    };
+    return el;
+  }
+
+  doc.body = makeEl('body', 'body');
+  doc.activeElement = doc.body;
+  const canvas = makeEl('canvas', 'world');
+  doc.body.append(canvas);
+  return { doc, makeEl, canvas };
+}
+
+test('syncVisitorHostActions preserves focus in Roster row on mute disable, lower-hand hide, and host revocation', () => {
+  setLocale('en');
+  const { doc, makeEl, canvas } = createFocusableHostModDom();
+  const createVoiceIcon = (id, cls) => {
+    const el = makeEl('svg');
+    el.className = cls;
+    el.dataset.icon = id;
+    return el;
+  };
+  const row = createVisitorActionRows(doc, { t, createVoiceIcon, playerName: 'Carlos' });
+  doc.body.append(row.actions);
+
+  let focusWorldCalls = 0;
+  const focusWorld = () => {
+    focusWorldCalls += 1;
+    canvas.focus({ preventScroll: true });
+  };
+
+  const peer = { id: 'peer-1', name: 'Carlos', mic: true, handRaised: true };
+  syncVisitorHostActions(row, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  assert.equal(row.hostActionsRow.hidden, false);
+  assert.equal(row.hostMuteButton.disabled, false);
+  assert.equal(row.hostLowerHandButton.hidden, false);
+
+  // 1. Disabling hostMuteButton while focused moves focus to visible hostLowerHandButton
+  row.hostMuteButton.focus();
+  peer.mic = false;
+  syncVisitorHostActions(row, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  assert.equal(row.hostMuteButton.disabled, true);
+  assert.equal(doc.activeElement, row.hostLowerHandButton);
+  assert.notEqual(doc.activeElement, doc.body);
+
+  // 2. Hiding hostLowerHandButton while focused moves focus to hostKickButton
+  peer.handRaised = false;
+  syncVisitorHostActions(row, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  assert.equal(row.hostLowerHandButton.hidden, true);
+  assert.equal(doc.activeElement, row.hostKickButton);
+
+  // 3. Disabling hostMuteButton when hostLowerHandButton is hidden moves focus to hostKickButton
+  peer.mic = true;
+  syncVisitorHostActions(row, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  row.hostMuteButton.focus();
+  peer.mic = false;
+  syncVisitorHostActions(row, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  assert.equal(row.hostMuteButton.disabled, true);
+  assert.equal(doc.activeElement, row.hostKickButton);
+
+  // 4. Hiding hostActionsRow (host revocation) moves focus to blockButton
+  row.hostKickButton.focus();
+  syncVisitorHostActions(row, peer, { own: false, isHost: false, translate: t, focusWorld, doc });
+  assert.equal(row.hostActionsRow.hidden, true);
+  assert.equal(doc.activeElement, row.blockButton);
+
+  // 5. Hiding hostActionsRow when blockButton & muteButton are unavailable falls back to focusWorld
+  syncVisitorHostActions(row, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  row.blockButton.disabled = true;
+  row.muteButton.hidden = true;
+  row.hostKickButton.focus();
+  syncVisitorHostActions(row, peer, { own: false, isHost: false, translate: t, focusWorld, doc });
+  assert.equal(row.hostActionsRow.hidden, true);
+  assert.equal(focusWorldCalls, 1);
+  assert.equal(doc.activeElement, canvas);
+});
+
+test('syncVisitorHostActions keeps focus inside Visitor Action Card using closeBtn ahead of focusWorld', () => {
+  setLocale('en');
+  const { doc, makeEl, canvas } = createFocusableHostModDom();
+  const createVoiceIcon = (id, cls) => {
+    const el = makeEl('svg');
+    el.className = cls;
+    el.dataset.icon = id;
+    return el;
+  };
+  const card = createVisitorCardElement(doc, {
+    t,
+    createVoiceIcon,
+    createVoiceIconGroup: () => [makeEl('svg')],
+  });
+  card.item.hidden = false;
+  doc.body.append(card.item);
+
+  let focusWorldCalls = 0;
+  const focusWorld = () => {
+    focusWorldCalls += 1;
+    canvas.focus({ preventScroll: true });
+  };
+
+  const peer = { id: 'peer-2', name: 'Elena', mic: false, handRaised: true };
+  syncVisitorHostActions(card, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+
+  // 1. Hiding hostLowerHandButton when other row buttons are disabled moves focus to card.closeBtn
+  card.hostKickButton.disabled = true;
+  card.blockButton.disabled = true;
+  card.muteButton.hidden = true;
+  card.hostLowerHandButton.focus();
+  peer.handRaised = false;
+  syncVisitorHostActions(card, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  assert.equal(card.hostLowerHandButton.hidden, true);
+  assert.equal(doc.activeElement, card.closeBtn);
+  assert.equal(focusWorldCalls, 0);
+
+  // 2. Disabling hostMuteButton when other row buttons are disabled moves focus to card.closeBtn
+  peer.mic = true;
+  syncVisitorHostActions(card, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  card.hostMuteButton.focus();
+  peer.mic = false;
+  syncVisitorHostActions(card, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  assert.equal(card.hostMuteButton.disabled, true);
+  assert.equal(doc.activeElement, card.closeBtn);
+  assert.equal(focusWorldCalls, 0);
+
+  // 3. Hiding hostActionsRow when blockButton & muteButton are unavailable moves focus to card.closeBtn
+  card.hostKickButton.disabled = false;
+  card.hostKickButton.focus();
+  syncVisitorHostActions(card, peer, { own: false, isHost: false, translate: t, focusWorld, doc });
+  assert.equal(card.hostActionsRow.hidden, true);
+  assert.equal(doc.activeElement, card.closeBtn);
+  assert.equal(focusWorldCalls, 0);
+
+  // 4. If closeBtn is also unavailable, falls back to focusWorld
+  syncVisitorHostActions(card, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
+  card.closeBtn.disabled = true;
+  card.hostKickButton.focus();
+  syncVisitorHostActions(card, peer, { own: false, isHost: false, translate: t, focusWorld, doc });
+  assert.equal(card.hostActionsRow.hidden, true);
+  assert.equal(focusWorldCalls, 1);
+  assert.equal(doc.activeElement, canvas);
 });

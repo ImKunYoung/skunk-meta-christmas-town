@@ -15,6 +15,8 @@ import {
   resolveTablistNavigationIndex,
   restoreFocusBeforeDisable,
   restoreFocusBeforeHide,
+  setElementDisabled,
+  setElementHidden,
   syncTabElementState,
   wireFocusTrap,
 } from '../src/focus.js';
@@ -1695,4 +1697,168 @@ test('restoreFocusBeforeDisable handles matching active elements, non-matching a
     }),
     false,
   );
+});
+
+test('setElementDisabled restores focus only on enabled-to-disabled transition before mutating .disabled', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const control = makeTyped('button', 'save-btn');
+  const innerSpan = makeTyped('span', 'save-label');
+  control.insertBefore(innerSpan, null);
+  const nextBtn = makeTyped('button', 'copy-btn');
+  const outsideBtn = makeTyped('button', 'outside-btn');
+
+  doc.body.insertBefore(control, null);
+  doc.body.insertBefore(nextBtn, null);
+  doc.body.insertBefore(outsideBtn, null);
+
+  let fallbackCalls = 0;
+  const fallback = () => {
+    fallbackCalls += 1;
+    outsideBtn.focus({ preventScroll: true });
+  };
+
+  // 1. Null control returns false safely
+  assert.equal(setElementDisabled(null, true, { doc, candidates: [nextBtn], fallback }), false);
+
+  // 2. Enabling (false) sets .disabled = false without moving focus
+  control.disabled = true;
+  outsideBtn.focus();
+  assert.equal(setElementDisabled(control, false, { doc, candidates: [nextBtn], fallback }), false);
+  assert.equal(control.disabled, false);
+  assert.equal(doc.activeElement, outsideBtn);
+
+  // 3. Disabling when focus is outside mutates .disabled without moving focus
+  assert.equal(setElementDisabled(control, true, { doc, candidates: [nextBtn], fallback }), false);
+  assert.equal(control.disabled, true);
+  assert.equal(doc.activeElement, outsideBtn);
+
+  // 4. Re-disabling an already-disabled control is a no-op for focus restoration
+  control.focus();
+  assert.equal(setElementDisabled(control, true, { doc, candidates: [nextBtn], fallback }), false);
+  assert.equal(control.disabled, true);
+  assert.equal(doc.activeElement, control);
+  assert.equal(fallbackCalls, 0);
+
+  // 5. Transitioning enabled -> disabled while focused moves focus BEFORE control.disabled becomes true
+  control.disabled = false;
+  let disabledDuringFocus = null;
+  const origNextFocus = nextBtn.focus;
+  nextBtn.focus = (opts) => {
+    disabledDuringFocus = control.disabled;
+    origNextFocus(opts);
+  };
+  control.focus();
+  assert.equal(setElementDisabled(control, true, { doc, candidates: [nextBtn], fallback }), true);
+  assert.equal(disabledDuringFocus, false);
+  assert.equal(control.disabled, true);
+  assert.equal(doc.activeElement, nextBtn);
+  assert.deepEqual(nextBtn.lastFocusOptions, { preventScroll: true });
+  nextBtn.focus = origNextFocus;
+
+  // 6. Descendant focus also restores cleanly
+  control.disabled = false;
+  innerSpan.focus();
+  assert.equal(setElementDisabled(control, true, { doc, candidates: [nextBtn], fallback }), true);
+  assert.equal(control.disabled, true);
+  assert.equal(doc.activeElement, nextBtn);
+
+  // 7. No focusable candidates invokes fallback before disabling
+  control.disabled = false;
+  nextBtn.disabled = true;
+  control.focus();
+  assert.equal(setElementDisabled(control, true, { doc, candidates: [nextBtn], fallback }), true);
+  assert.equal(control.disabled, true);
+  assert.equal(fallbackCalls, 1);
+  assert.equal(doc.activeElement, outsideBtn);
+});
+
+test('setElementHidden restores focus only on visible-to-hidden transition before mutating .hidden', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const container = makeTyped('div', 'host-actions');
+  const innerBtn = makeTyped('button', 'host-mute');
+  container.insertBefore(innerBtn, null);
+  const siblingBtn = makeTyped('button', 'block-btn');
+  const outsideBtn = makeTyped('button', 'outside-btn');
+
+  doc.body.insertBefore(container, null);
+  doc.body.insertBefore(siblingBtn, null);
+  doc.body.insertBefore(outsideBtn, null);
+
+  let fallbackCalls = 0;
+  const fallback = () => {
+    fallbackCalls += 1;
+    outsideBtn.focus({ preventScroll: true });
+  };
+
+  // 1. Null container returns false safely
+  assert.equal(setElementHidden(null, true, { doc, candidates: [siblingBtn], fallback }), false);
+
+  // 2. Showing (false) sets .hidden = false without moving focus
+  container.hidden = true;
+  outsideBtn.focus();
+  assert.equal(
+    setElementHidden(container, false, { doc, candidates: [siblingBtn], fallback }),
+    false,
+  );
+  assert.equal(container.hidden, false);
+  assert.equal(doc.activeElement, outsideBtn);
+
+  // 3. Hiding when focus is outside mutates .hidden without moving focus
+  assert.equal(
+    setElementHidden(container, true, { doc, candidates: [siblingBtn], fallback }),
+    false,
+  );
+  assert.equal(container.hidden, true);
+  assert.equal(doc.activeElement, outsideBtn);
+
+  // 4. Re-hiding an already-hidden container is a no-op for focus restoration
+  innerBtn.focus();
+  assert.equal(
+    setElementHidden(container, true, { doc, candidates: [siblingBtn], fallback }),
+    false,
+  );
+  assert.equal(container.hidden, true);
+  assert.equal(doc.activeElement, innerBtn);
+  assert.equal(fallbackCalls, 0);
+
+  // 5. Transitioning visible -> hidden while descendant focused moves focus BEFORE container.hidden becomes true
+  container.hidden = false;
+  let hiddenDuringFocus = null;
+  const origSiblingFocus = siblingBtn.focus;
+  siblingBtn.focus = (opts) => {
+    hiddenDuringFocus = container.hidden;
+    origSiblingFocus(opts);
+  };
+  innerBtn.focus();
+  assert.equal(
+    setElementHidden(container, true, { doc, candidates: [siblingBtn], fallback }),
+    true,
+  );
+  assert.equal(hiddenDuringFocus, false);
+  assert.equal(container.hidden, true);
+  assert.equal(doc.activeElement, siblingBtn);
+  assert.deepEqual(siblingBtn.lastFocusOptions, { preventScroll: true });
+  siblingBtn.focus = origSiblingFocus;
+
+  // 6. No focusable candidates invokes fallback before hiding
+  container.hidden = false;
+  siblingBtn.disabled = true;
+  innerBtn.focus();
+  assert.equal(
+    setElementHidden(container, true, { doc, candidates: [siblingBtn], fallback }),
+    true,
+  );
+  assert.equal(container.hidden, true);
+  assert.equal(fallbackCalls, 1);
+  assert.equal(doc.activeElement, outsideBtn);
+
+  // 7. Respects <details> summary exclusion via restoreFocusBeforeHide
+  const details = makeTyped('details', 'menu');
+  const summary = makeTyped('summary', 'menu-summary');
+  details.insertBefore(summary, null);
+  doc.body.insertBefore(details, null);
+  summary.focus();
+  assert.equal(setElementHidden(details, true, { doc, candidates: [outsideBtn], fallback }), false);
+  assert.equal(details.hidden, true);
+  assert.equal(doc.activeElement, summary);
 });

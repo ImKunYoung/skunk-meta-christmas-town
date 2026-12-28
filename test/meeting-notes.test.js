@@ -625,3 +625,271 @@ test('createPrivateMeetingRuntime handles notes accordion, presenter lock, debou
 
   runtime.reset();
 });
+
+test('Meeting Notes preserves keyboard focus on save, clear, presenter lock, and fallback', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const byId = new Map();
+  const doc = {
+    body: null,
+    activeElement: null,
+    contains(node) {
+      return Boolean(node && node.isConnected !== false);
+    },
+    createElement(tag) {
+      return register('', tag);
+    },
+    getElementById(id) {
+      return byId.get(id) ?? null;
+    },
+  };
+
+  function register(id, tag = 'div') {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const el = {
+      id,
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      disabled: false,
+      inert: false,
+      isConnected: true,
+      parentElement: null,
+      textContent: '',
+      value: '',
+      className: '',
+      dataset: {},
+      style: {},
+      children,
+      ownerDocument: doc,
+      lastFocusOptions: null,
+      contains(node) {
+        if (!node) return false;
+        if (node === el) return true;
+        return children.some((child) => child.contains(node));
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      appendChild(child) {
+        child.parentElement = el;
+        children.push(child);
+        return child;
+      },
+      replaceChildren(...nodes) {
+        children.splice(0, children.length, ...nodes);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatchEvent(event) {
+        const list = listeners.get(event.type) ?? [];
+        for (const fn of list) fn(event);
+      },
+      click() {
+        if (el.disabled) return;
+        this.dispatchEvent({ type: 'click', preventDefault() {} });
+      },
+      querySelector() {
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      focus(opts) {
+        el.lastFocusOptions = opts ?? null;
+        doc.activeElement = el;
+        this.dispatchEvent({ type: 'focus' });
+      },
+    };
+    if (id) byId.set(id, el);
+    return el;
+  }
+
+  doc.body = register('body', 'body');
+  doc.activeElement = doc.body;
+
+  const reader = register('meeting-slide-reader', 'div');
+  const notesToggle = register('meeting-notes-toggle', 'button');
+  const notesBody = register('meeting-notes-body', 'div');
+  const notesTitle = register('meeting-notes-title-input', 'input');
+  const notesBodyInput = register('meeting-notes-body-input', 'textarea');
+  const notesSave = register('meeting-notes-save', 'button');
+  const notesCopy = register('meeting-notes-copy', 'button');
+  const notesClear = register('meeting-notes-clear', 'button');
+  register('meeting-notes-summary', 'span');
+  register('meeting-notes-meta', 'p');
+  register('meeting-notes-save-state', 'span');
+  register('meeting-notes-lock-notice', 'p');
+  register('meeting-slide-toggle', 'button');
+  register('meeting-slide-body', 'div');
+  register('meeting-timer-toggle', 'button');
+  register('meeting-timer-body', 'div');
+  register('meeting-poll-toggle', 'button');
+  register('meeting-poll-body', 'div');
+
+  reader.appendChild(notesToggle);
+  reader.appendChild(notesBody);
+  notesBody.appendChild(notesTitle);
+  notesBody.appendChild(notesBodyInput);
+  notesBody.appendChild(notesSave);
+  notesBody.appendChild(notesCopy);
+  notesBody.appendChild(notesClear);
+  byId.get('meeting-slide-body').hidden = true;
+  byId.get('meeting-timer-body').hidden = true;
+  byId.get('meeting-poll-body').hidden = true;
+  notesBody.hidden = true;
+
+  let focusWorldCalls = 0;
+  const worldCanvas = register('world-canvas', 'canvas');
+  const focusWorld = () => {
+    focusWorldCalls += 1;
+    worldCanvas.focus({ preventScroll: true });
+  };
+
+  const self = {
+    id: 'p-self',
+    name: 'Clara',
+    x: consejo.x,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => reader,
+    getElementById: (id) => byId.get(id) ?? null,
+    getActiveZone: () => consejo,
+    getSelf: () => self,
+    getWorld: () => ({
+      getMeetingSlide: (spotId) => ({
+        spotId,
+        index: 0,
+        total: 4,
+        title: 'Welcome',
+        subtitle: '',
+        bullets: [],
+        footer: '1 / 4',
+      }),
+    }),
+    focusWorld,
+    t,
+    localizeSpot,
+    setTimeoutFn: () => 1,
+    clearTimeoutFn: () => {},
+  });
+
+  runtime.setActiveZone(consejo);
+  notesToggle.click();
+  assert.equal(notesBody.hidden, false);
+
+  // 1. Save button disables after save completes -> focus moves from Save to Copy Markdown
+  notesTitle.value = 'Sprint Notes';
+  notesTitle.dispatchEvent({ type: 'input' });
+  assert.equal(notesSave.disabled, false);
+  notesSave.focus();
+  assert.equal(doc.activeElement, notesSave);
+
+  runtime.applyPacket({
+    type: 'meeting_notes',
+    action: 'update',
+    spotId: 'meeting-consejo',
+    actorId: 'p-self',
+    notes: {
+      title: 'Sprint Notes',
+      body: '',
+      revision: 1,
+      updatedById: 'p-self',
+      updatedByName: 'Clara',
+      updatedAt: Date.UTC(2026, 11, 27, 15, 0),
+    },
+  });
+  assert.equal(notesSave.disabled, true);
+  assert.equal(notesCopy.disabled, false);
+  assert.equal(notesClear.disabled, false);
+  assert.equal(doc.activeElement, notesCopy);
+  assert.notEqual(doc.activeElement, doc.body);
+
+  // 2. Presenter lock while focused on Title input (with saved notes) -> moves focus to Copy Markdown
+  notesTitle.focus();
+  assert.equal(doc.activeElement, notesTitle);
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: 'p-other',
+    presenterName: 'Alma',
+  });
+  assert.equal(notesTitle.disabled, true);
+  assert.equal(notesBodyInput.disabled, true);
+  assert.equal(notesCopy.disabled, false);
+  assert.equal(doc.activeElement, notesCopy);
+
+  // Release presenter lock so Clara can clear notes
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: null,
+    presenterName: '',
+  });
+  assert.equal(notesTitle.disabled, false);
+  assert.equal(notesClear.disabled, false);
+
+  // 3. Clear button disables after clear completes -> focus moves from Clear to Title input
+  notesClear.focus();
+  assert.equal(doc.activeElement, notesClear);
+  runtime.applyPacket({
+    type: 'meeting_notes',
+    action: 'clear',
+    spotId: 'meeting-consejo',
+    notes: createEmptyMeetingNotes(),
+  });
+  assert.equal(notesClear.disabled, true);
+  assert.equal(notesCopy.disabled, true);
+  assert.equal(notesSave.disabled, true);
+  assert.equal(doc.activeElement, notesTitle);
+  assert.notEqual(doc.activeElement, doc.body);
+
+  // 4. Presenter lock while focused on Body input (with empty notes) -> Copy is disabled, moves focus to notesToggle
+  notesBodyInput.focus();
+  assert.equal(doc.activeElement, notesBodyInput);
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: 'p-other',
+    presenterName: 'Alma',
+  });
+  assert.equal(notesBodyInput.disabled, true);
+  assert.equal(notesCopy.disabled, true);
+  assert.equal(doc.activeElement, notesToggle);
+  assert.notEqual(doc.activeElement, doc.body);
+
+  // 5. Fallback to focusWorld when no in-panel candidates are focusable
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: null,
+    presenterName: '',
+  });
+  notesToggle.disabled = true;
+  notesTitle.focus();
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: 'p-other',
+    presenterName: 'Alma',
+  });
+  assert.equal(focusWorldCalls, 1);
+  assert.equal(doc.activeElement, worldCanvas);
+
+  runtime.reset();
+});

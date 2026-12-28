@@ -137,6 +137,24 @@ export function restoreFocusBeforeDisable(
   return false;
 }
 
+export function setElementHidden(container, hidden, options) {
+  if (!container) return false;
+  const nextHidden = Boolean(hidden);
+  const restored =
+    nextHidden && !container.hidden ? restoreFocusBeforeHide(container, options) : false;
+  container.hidden = nextHidden;
+  return restored;
+}
+
+export function setElementDisabled(control, disabled, options) {
+  if (!control) return false;
+  const nextDisabled = Boolean(disabled);
+  const restored =
+    nextDisabled && !control.disabled ? restoreFocusBeforeDisable(control, options) : false;
+  control.disabled = nextDisabled;
+  return restored;
+}
+
 export function getFocusableWithin(container) {
   if (!container) return [];
   return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
