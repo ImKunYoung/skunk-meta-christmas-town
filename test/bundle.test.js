@@ -332,8 +332,18 @@ test('production build emits a pruned district JSON asset and excludes district.
       assert.equal(expandedNavData.quads[q][0], district.quads[q][0]);
     }
     for (let b = 0; b < expandedNavData.benches.length; b++) {
+      const expectedRuntime = Boolean(district.benches[b].runtime);
       assert.equal(expandedNavData.benches[b].id, district.benches[b].id);
       assert.equal(expandedNavData.benches[b].label, district.benches[b].label);
+      assert.equal(Boolean(expandedNavData.benches[b].runtime), expectedRuntime);
+      if (expectedRuntime) {
+        assert.equal(parsedNav.benches[b].length, 8);
+        assert.equal(parsedNav.benches[b][7], 1);
+        assert.equal(expandedNavData.benches[b].runtime, true);
+      } else {
+        assert.equal(parsedNav.benches[b].length, 7);
+        assert.equal(Object.hasOwn(expandedNavData.benches[b], 'runtime'), false);
+      }
     }
 
     // Inline copy is omitted from spots, npcs, and events in client JSON and moved to district-ko-*.json.

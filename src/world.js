@@ -8,6 +8,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import {
   alebrijes as alebrijeDefs,
   benchCount,
+  benches as benchDefs,
   canStand,
   clipCameraSegment,
   doorwayCount,
@@ -1791,14 +1792,32 @@ export function createWorld(canvas, names, initialGraphics) {
     { fallback: null },
   );
   let expansionOverlays = null;
+  let expansionOverlaysModule = null;
+  let runtimeBenches = null;
   const customOverlayBuilders = new Map();
+  const hasRuntimeBenches = (defs = benchDefs) =>
+    Array.isArray(defs) && defs.some((b) => b?.runtime);
+  const mountRuntimeBenches = (defs = benchDefs) => {
+    if (!expansionOverlaysModule) return null;
+    runtimeBenches?.dispose();
+    runtimeBenches = expansionOverlaysModule.createRuntimeBenches(scene, defs);
+    return runtimeBenches;
+  };
   const ensureExpansionOverlays = createSingleFlightLoader(
     () =>
       import('./expansion-overlays.js').then((m) => {
+        expansionOverlaysModule = m;
         const reg = m.createExpansionOverlayRegistry();
         for (const [k, b] of customOverlayBuilders) reg.register(k, b);
-        expansionOverlays = m.buildExpansionOverlays(scene, overlayDefs, reg);
-        m.createRuntimeBenches(scene);
+        const overlays = m.buildExpansionOverlays(scene, overlayDefs, reg);
+        const disposeOverlays = overlays.dispose.bind(overlays);
+        overlays.dispose = () => {
+          runtimeBenches?.dispose();
+          runtimeBenches = null;
+          disposeOverlays();
+        };
+        expansionOverlays = overlays;
+        mountRuntimeBenches(benchDefs);
         return expansionOverlays;
       }),
     { fallback: null },
@@ -2084,11 +2103,17 @@ export function createWorld(canvas, names, initialGraphics) {
     syncExpansionOverlays(defs = overlayDefs) {
       if (expansionOverlays) {
         expansionOverlays.mount(defs);
+        if (!runtimeBenches && hasRuntimeBenches()) {
+          mountRuntimeBenches();
+        }
         return Promise.resolve(expansionOverlays);
       }
-      return defs?.length
+      return defs?.length > 0 || hasRuntimeBenches()
         ? ensureExpansionOverlays().then((ov) => {
             ov?.mount(defs);
+            if (!runtimeBenches && hasRuntimeBenches()) {
+              mountRuntimeBenches();
+            }
             return ov;
           })
         : Promise.resolve(null);
@@ -2316,7 +2341,7 @@ export function createWorld(canvas, names, initialGraphics) {
       npcSystem.setDensity(graphics.particleDensity);
       screens.syncMounts(meetingScreenDefs);
       screens.refreshLocale();
-      if (overlayDefs.length > 0) {
+      if (overlayDefs.length > 0 || hasRuntimeBenches()) {
         ensureExpansionOverlays();
       }
     },

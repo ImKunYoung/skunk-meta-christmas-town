@@ -1322,19 +1322,20 @@ export function expandDistrictNav(district) {
 
   if (Array.isArray(district.benches) && Array.isArray(district.benchLabels)) {
     const labels = district.benchLabels;
-    district.benches = district.benches.map((entry) =>
-      Array.isArray(entry)
-        ? {
-            id: entry[0],
-            name: entry[1],
-            x: entry[2],
-            north: entry[3],
-            floor: entry[4],
-            yaw: entry[5],
-            label: typeof entry[6] === 'number' ? labels[entry[6]] : entry[6],
-          }
-        : entry,
-    );
+    district.benches = district.benches.map((entry) => {
+      if (!Array.isArray(entry)) return entry;
+      const bench = {
+        id: entry[0],
+        name: entry[1],
+        x: entry[2],
+        north: entry[3],
+        floor: entry[4],
+        yaw: entry[5],
+        label: typeof entry[6] === 'number' ? labels[entry[6]] : entry[6],
+      };
+      if (entry[7]) bench.runtime = true;
+      return bench;
+    });
   }
 
   const regions = district.regions;
