@@ -663,10 +663,23 @@ test('src/world.js wires fireworks and npcSystem into applyParticleDensity() and
     'applyParticleDensity() must call npcSystem?.setDensity(graphics.particleDensity)',
   );
 
+  const ensureNpcMatch = worldSrc.match(
+    /const ensureNpcSystem = createSingleFlightLoader\([\s\S]*?\n {2}\);/,
+  );
+  assert.ok(ensureNpcMatch, 'expected ensureNpcSystem loader in src/world.js');
+  assert.ok(
+    ensureNpcMatch[0].includes('npcSystem.setDensity(getParticleDensity());'),
+    'ensureNpcSystem must apply current particleDensity to npcSystem upon load',
+  );
+
   const initMatch = worldSrc.match(/initDistrict\(\)\s*\{[\s\S]*?\n {4}\},/);
   assert.ok(initMatch, 'expected initDistrict() in src/world.js');
   assert.ok(
-    initMatch[0].includes('npcSystem.setDensity(graphics.particleDensity);'),
-    'initDistrict() must call npcSystem.setDensity(graphics.particleDensity)',
+    initMatch[0].includes('districtSystems.init()'),
+    'initDistrict() must trigger districtSystems.init() to load and configure npcSystem',
+  );
+  assert.ok(
+    worldSrc.includes('getParticleDensity: () => graphics.particleDensity'),
+    'createDistrictSystemsLoader must read live graphics.particleDensity',
   );
 });
