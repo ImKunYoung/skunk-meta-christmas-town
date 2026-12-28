@@ -506,6 +506,26 @@ export const MESSAGES_KO_HUD = {
   'meeting.slideAnnounce': '슬라이드 {current} / {total}: {title}. {details}',
   'meeting.slideSyncedAnnounce':
     '{presenter}님이 슬라이드 {current} / {total}(으)로 전환했습니다: {title}. {details}',
+  'meeting.deckUpload': '덱 업로드',
+  'meeting.deckUploading': '업로드 중…',
+  'meeting.deckReset': '덱 초기화',
+  'meeting.deckInputAria': '마크다운 또는 이미지 슬라이드 덱 선택',
+  'meeting.deckUploadedToast': '{presenter}님이 "{title}" ({count}장) 슬라이드를 공유했습니다.',
+  'meeting.deckResetToast': '{presenter}님이 기본 축제 슬라이드로 초기화했습니다.',
+  'meeting.deckUploadedAnnounce':
+    '{presenter}님이 {count}장 분량의 맞춤 슬라이드 덱 {title}을(를) 공유했습니다. 1번 슬라이드: {slideTitle}.',
+  'meeting.deckResetAnnounce':
+    '{presenter}님이 프레젠테이션을 기본 축제 슬라이드로 초기화했습니다.',
+  'meeting.deckErrorUnsupported':
+    '마크다운(.md) 파일 또는 PNG, JPEG, WebP 이미지만 업로드할 수 있습니다. SVG 및 HTML 파일은 허용되지 않습니다.',
+  'meeting.deckErrorEmpty':
+    '슬라이드를 찾을 수 없습니다. 마크다운은 --- 구분선으로 나누거나 이미지를 선택해 주세요.',
+  'meeting.deckErrorTooMany': '슬라이드 덱은 최대 20장까지 업로드할 수 있습니다.',
+  'meeting.deckErrorTooLarge': '슬라이드 덱 용량이 5 MB 제한을 초과했습니다.',
+  'meeting.deckErrorLocked': '다른 발표자가 슬라이드 제어를 잠갔습니다.',
+  'meeting.deckErrorRateLimited': '잠시 후 다시 슬라이드 덱을 업데이트해 주세요.',
+  'meeting.deckErrorOffline': '슬라이드 덱을 업로드하려면 방에 다시 연결해 주세요.',
+  'meeting.deckErrorFailed': '슬라이드 덱을 업로드하지 못했습니다. 다시 시도해 주세요.',
   'meeting.offlineDetail': '회의 도구를 동기화하려면 방에 다시 연결해 주세요.',
   'meeting.timerLabel': '타이머',
   'meeting.timerIdle': '대기',
@@ -835,6 +855,7 @@ export const MESSAGES_KO_HUD = {
   'room.hostModerationLabel': '호스트 관리',
   'room.hostGatherAll': '모두 여기로 모으기',
   'room.hostGatherCooldown': '{seconds}초 후에 다시 모을 수 있습니다',
+  'room.hostGatherUnavailable': '바쁨 상태나 조용한 모드를 해제해야 모두를 모을 수 있습니다',
   'room.hostMuteAll': '모두 음소거',
   'room.hostLowerAllHands': '모든 손 내리기',
   'gather.inviteTitle': '{name}님이 모두를 모으고 있습니다',
@@ -850,6 +871,8 @@ export const MESSAGES_KO_HUD = {
   'gather.sentNoneDetail': '지금 초대할 수 있는 다른 방문자가 없습니다.',
   'gather.cooldownTitle': '모으기 대기 중',
   'gather.cooldownDetail': '{seconds}초 후에 다시 모두를 모을 수 있습니다.',
+  'gather.hostUnavailableTitle': '지금은 모두를 모을 수 없음',
+  'gather.hostUnavailableDetail': '모두를 모으기 전에 바쁨 상태나 조용한 모드를 해제하세요.',
   'gather.notHostTitle': '호스트 전용',
   'gather.notHostDetail': '사용자 지정 방의 호스트만 모두를 모을 수 있습니다.',
   'moderation.hostControlsAria': '호스트 관리 작업',

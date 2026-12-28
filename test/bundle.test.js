@@ -427,9 +427,17 @@ test('production build emits a pruned district JSON asset and excludes district.
       );
       assert.equal(Object.hasOwn(npc, 'role'), false, `npc ${npc.id} must omit inline role`);
       assert.equal(Object.hasOwn(npc, 'lines'), false, `npc ${npc.id} must omit inline lines`);
-      assert.ok(parsedKo.npcs[npc.id], `district-ko must include NPC ${npc.id}`);
     }
-    assert.equal(Object.keys(parsedKo.npcs).length, district.npcs.length);
+    assert.equal(
+      Object.hasOwn(parsedKo, 'npcs'),
+      false,
+      'district-ko must omit duplicate npcs (served by locale-data-ko)',
+    );
+    assert.deepEqual(
+      Object.keys(parsedKo).sort(),
+      ['alebrijes', 'events'],
+      'district-ko must only contain events and alebrijes',
+    );
 
     const expandedNavData = expandDistrictNav(structuredClone(parsedNav), districtNavBinBytes);
     assert.equal(expandedNavData.walks.length, district.walks.length);

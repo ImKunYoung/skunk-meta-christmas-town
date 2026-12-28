@@ -930,3 +930,153 @@ test('hasNearby scopes to actual distance and paused reduced-motion expires acti
     'idle paused ticks with no active swoop must perform zero stardust VBO uploads',
   );
 });
+
+test('riding a trolley or cable car triggers throttled 450ms alebrije sightings while keeping disembark prompt intact', async () => {
+  const vm = await import('node:vm');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function checkInteractions\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'expected checkInteractions() in src/hud-session.js');
+  const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
+  assert.ok(idxSection4 > 0, 'expected section 4 marker in checkInteractions');
+  const trimmedFn = `${fnMatch[0].slice(0, idxSection4)}\n  }`;
+
+  const scene = new THREE.Scene();
+  const soaring = createSoaringAlebrijes(scene);
+  soaring.update(1.0);
+  const targetDef = soaring.getDefinitions()[0];
+  const spottedAlebrijes = new Set();
+  const toasts = [];
+  const announcements = [];
+  const prompts = [];
+  let queryCalls = 0;
+  let persistCalls = 0;
+  let syncCalls = 0;
+  let nowMs = 1000;
+
+  const sandbox = {
+    self: { x: targetDef.cx, north: -targetDef.cz, floor: 10 },
+    riding: { kind: 'cablecar', vehicle: {}, stopRequested: false },
+    motion: { paused: false },
+    sitting: false,
+    photoMode: false,
+    place: 'Skyway',
+    events: [],
+    spots: [],
+    alebrijes: district.alebrijes,
+    triggeredEvents: new Set(),
+    eventCooldowns: new Map(),
+    discoveredSpots: new Set(),
+    spottedAlebrijes,
+    lastAlebrijeSpotCheckAt: -Infinity,
+    manualSelectionOrigin: null,
+    manualSelectionId: null,
+    actionCandidates: [],
+    performance: { now: () => nowMs },
+    setTransitEta: () => {},
+    localizeStation: (st) => st?.name ?? '',
+    localizeAlebrije: (def) => localizeAlebrije(def),
+    persistJournalProgress: () => {
+      persistCalls += 1;
+    },
+    districtMap: {
+      syncProgress: () => {
+        syncCalls += 1;
+      },
+      getWaypoint: () => null,
+      clearWaypoint: () => {},
+    },
+    world: {
+      yaw: 0,
+      pitch: 1.1,
+      setMood: () => {},
+      transit: {
+        getRiderPose: () => ({
+          x: targetDef.cx,
+          north: -targetDef.cz,
+          floor: 10,
+          nearStation: null,
+          nextStation: { id: 'teleferico-norte:end', name: 'Mirador de las Estrellas' },
+        }),
+      },
+      alebrijes: {
+        querySighting: () => {
+          queryCalls += 1;
+          return {
+            id: targetDef.id,
+            x: targetDef.cx,
+            north: -targetDef.cz,
+            def: targetDef,
+          };
+        },
+      },
+    },
+    cocoAudio: { playAlebrijeSwoop: () => {} },
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    announcer: { announcePolite: (msg) => announcements.push(msg) },
+    setPrompt: (action) => prompts.push(action),
+    t: (k) => k,
+    Math,
+    Number,
+    Set,
+    Map,
+    Infinity,
+  };
+
+  const checkInteractions = vm.runInNewContext(`(${trimmedFn})`, sandbox);
+
+  // First riding tick triggers querySighting, records sighting, emits toast + polite announcement, and keeps disembark prompt
+  checkInteractions();
+  assert.equal(queryCalls, 1);
+  assert.equal(spottedAlebrijes.has(targetDef.id), true);
+  assert.equal(persistCalls, 1);
+  assert.equal(syncCalls, 1);
+  assert.equal(toasts.length, 1);
+  assert.equal(announcements.length, 1);
+  assert.equal(prompts.at(-1)?.type, 'disembark');
+
+  // Tick 200ms later is throttled (below 450ms)
+  nowMs += 200;
+  checkInteractions();
+  assert.equal(queryCalls, 1, 'querySighting while riding must stay throttled at 450ms');
+
+  // Tick 450ms later while motion.paused is true also runs querySighting
+  nowMs += 300;
+  sandbox.motion.paused = true;
+  sandbox.resolveSelectedAction = (candidates) => ({
+    candidates,
+    active: candidates[0] ?? null,
+    index: 0,
+  });
+  checkInteractions();
+  assert.equal(queryCalls, 2, 'querySighting must run after 450ms even when motion.paused is true');
+  assert.equal(prompts.at(-1)?.type, 'disembark-next');
+});
+
+test('hasNearby(400, 400, 52) returns false during a swoop ~256m away and true within maxDist of an alebrije or swoop target', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+
+  // Trigger a swoop at (219, 219) -> hypot(400 - 219, 400 - 219) ~= 256.0m away from (400, 400)
+  const triggered = alebrijes.triggerSwoop(219, 219, 0);
+  assert.ok(triggered.length >= 1, 'expected at least one alebrije to enter swoop');
+
+  assert.equal(
+    alebrijes.hasNearby(400, 400, 52),
+    false,
+    'hasNearby(400, 400, 52) must return false when active swoop is ~256m away',
+  );
+
+  // Within maxDist of the swoop target returns true
+  assert.equal(
+    alebrijes.hasNearby(219, 219, 52),
+    true,
+    'hasNearby must return true within maxDist of active swoop target',
+  );
+
+  // Within maxDist of a soaring alebrije's current position (first alebrije starts at x=32, z=-78 => north=78) returns true
+  assert.equal(
+    alebrijes.hasNearby(32, 78, 52),
+    true,
+    'hasNearby must return true within maxDist of a soaring alebrije current position',
+  );
+});

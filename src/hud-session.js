@@ -1308,7 +1308,10 @@ export function createHudSession(bridge) {
           getQuietMode: () => quietMode,
           getIsRoomHost: () => Boolean(roomSettings.isHost),
           getWorld: () => world,
+          getRoomId: () => getActiveRoomId(),
+          getSessionToken: () => resumeToken,
           triggerMeetingSlideAction,
+          triggerMeetingDeckReset,
           triggerMeetingPollAction,
           triggerMeetingTimerAction,
           triggerMeetingNotesAction,
@@ -1341,6 +1344,14 @@ export function createHudSession(bridge) {
       if (typeof packet.spotId === 'string' && packet.spotId) {
         world?.setMeetingSlide?.(packet.spotId, packet.slideIndex);
       }
+    } else if (
+      packet.type === 'meeting_deck' &&
+      typeof packet.spotId === 'string' &&
+      packet.spotId
+    ) {
+      const nextDeck = packet.action === 'upload' ? (packet.deck ?? null) : null;
+      const nextIndex = Number.isInteger(packet.slideIndex) ? packet.slideIndex : 0;
+      world?.setMeetingDeck?.(packet.spotId, nextDeck, nextIndex);
     }
     const needsFeedback = isMeetingPacketNearSelf(packet);
     meetingBuffer.enqueue(packet, {
@@ -2510,8 +2521,19 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'mute_all' }));
   }
 
+  function isLocalHostUnavailableForGather() {
+    return Boolean(quietMode || self?.quietMode || self?.status === 'busy');
+  }
+
   function requestHostGatherAll() {
     if (!isHostInCustomRoom() || socket?.readyState !== WebSocket.OPEN) return;
+    if (isLocalHostUnavailableForGather()) {
+      showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
+        key: 'gather-rejected',
+        scope: 'room',
+      });
+      return;
+    }
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'gather_all' }));
   }
@@ -2577,6 +2599,8 @@ export function createHudSession(bridge) {
               roomSummary: getRoomSummary(),
               roomFetchFailed: getRoomFetchFailed(),
               roomSettings,
+              quietMode: Boolean(quietMode || self?.quietMode),
+              selfStatus: self?.status ?? 'active',
               localOccupancy: self
                 ? {
                     players: 1 + others.size,
@@ -3028,6 +3052,7 @@ export function createHudSession(bridge) {
     getVoice()?.setQuietMode?.(enabled);
     world.setLocalQuietMode?.(enabled);
     updateQuietModeUI();
+    hudRoomController?.render({ announce: false });
     activeSpeakerHud.sync();
     syncMusicDucking();
     if (self) {
@@ -3083,6 +3108,7 @@ export function createHudSession(bridge) {
       if (typeof dismissToastByKey === 'function') {
         dismissToastByKey(`hand-raise:${id}`);
         dismissToastByKey(`ring:${id}`);
+        dismissToastByKey(`gather-invite:${id}`);
       }
       if (chatTarget && chatTarget.id === id) {
         const targetName = peer?.name ?? chatTarget.name;
@@ -3748,6 +3774,19 @@ export function createHudSession(bridge) {
     }
   }
 
+  function triggerMeetingDeckReset(spotId) {
+    if (!spotId) return false;
+    void ensureMeetingRuntime();
+    const canResetWhenLocked = Boolean(roomSettings.isHost);
+    if (!canResetWhenLocked && isMeetingSlideLockedByOther(spotId)) return false;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'meeting_deck', action: 'reset', spotId }));
+      return true;
+    }
+    showToast(t('toast.meetingTitle'), t('meeting.deckErrorOffline'));
+    return false;
+  }
+
   function sendMeetingActionPacket(
     type,
     spotId,
@@ -3926,12 +3965,107 @@ export function createHudSession(bridge) {
   function checkInteractions() {
     if (!self) return;
     const { x, north, floor } = self;
+    const nowMs = performance.now();
+
+    function checkLandmarkDiscovery(nearStation = null) {
+      const nearSpots = [];
+      let nearestSpot = null;
+      let spotDist = Infinity;
+      for (const s of spots) {
+        const d = Math.hypot(x - s.x, north - s.north);
+        if (d <= s.radius && Math.abs(floor - s.floor) <= 2.4) {
+          nearSpots.push(s);
+          if (d < spotDist) {
+            spotDist = d;
+            nearestSpot = s;
+          }
+        }
+      }
+      if (!nearestSpot && nearStation?.platform) {
+        const [px, pn] = nearStation.platform;
+        for (const s of spots) {
+          if (s.kind === 'station' && Math.hypot(s.x - px, s.north - pn) <= 0.01) {
+            nearestSpot = s;
+            break;
+          }
+        }
+      }
+      if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
+        discoveredSpots.add(nearestSpot.id);
+        persistJournalProgress();
+        districtMap?.syncProgress();
+        const feedback = resolveSpotDiscoveryFeedback(nearestSpot, {
+          player: { x, north },
+          yaw: world.yaw,
+        });
+        world.celebrate(feedback.effect, x, north, floor);
+        playFeedbackAudio(cocoAudio, feedback.audio);
+        const locSpot = localizeSpot(nearestSpot);
+        showToast(`${locSpot.name} (${discoveredSpots.size}/${spots.length})`, locSpot.subtitle);
+      }
+      return { nearSpots, nearestSpot };
+    }
+
+    function checkAlebrijeSighting() {
+      if (
+        !photoMode &&
+        nowMs - lastAlebrijeSpotCheckAt >= 450 &&
+        spottedAlebrijes.size < alebrijes.length &&
+        typeof world.alebrijes?.querySighting === 'function'
+      ) {
+        lastAlebrijeSpotCheckAt = nowMs;
+        const sighting = world.alebrijes.querySighting({
+          x,
+          north,
+          floor,
+          yaw: world.yaw,
+          pitch: world.pitch,
+          spottedIds: spottedAlebrijes,
+        });
+        if (sighting && !spottedAlebrijes.has(sighting.id)) {
+          spottedAlebrijes.add(sighting.id);
+          persistJournalProgress();
+          districtMap?.syncProgress();
+          const activeWaypoint = districtMap?.getWaypoint?.();
+          if (activeWaypoint?.kind === 'alebrije' && activeWaypoint.id === sighting.id) {
+            districtMap.clearWaypoint?.();
+          }
+          const dx = sighting.x - x;
+          const dn = sighting.north - north;
+          const horiz = Math.hypot(dx, dn);
+          const yaw = Number.isFinite(world.yaw) ? world.yaw : 0;
+          const rightX = Math.cos(yaw);
+          const rightN = -Math.sin(yaw);
+          const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
+          cocoAudio.playAlebrijeSwoop?.(pan);
+          const locAl = localizeAlebrije(sighting.def);
+          const total = alebrijes.length;
+          showToast(
+            t('toast.alebrijeSpottedTitle', {
+              name: locAl.name,
+              count: spottedAlebrijes.size,
+              total,
+            }),
+            locAl.lore,
+          );
+          announcer.announcePolite(
+            t('announce.alebrijeSpotted', {
+              name: locAl.name,
+              count: spottedAlebrijes.size,
+              total,
+            }),
+          );
+        }
+      }
+    }
 
     // 1. If currently riding a Trolley or Cable Car!
     if (riding) {
       manualSelectionOrigin = null;
       setTransitEta('');
       const pose = world.transit.getRiderPose(riding);
+      checkLandmarkDiscovery(pose.nearStation);
+      checkAlebrijeSighting();
       if (motion.paused) {
         const ridingCandidates = [];
         const nearAction = pose.nearStation
@@ -3996,7 +4130,6 @@ export function createHudSession(bridge) {
     }
 
     // 2. Check automatic Path Events along EVERY street, terrace, bridge & winding bumpy alley!
-    const nowMs = performance.now();
     for (const ev of events) {
       if (
         Math.hypot(x - ev.x, north - ev.north) <= ev.radius &&
@@ -4036,84 +4169,10 @@ export function createHudSession(bridge) {
     }
 
     // 3. Collect all in-range Landmark Spots (and trigger first-time discovery for nearest)
-    const nearSpots = [];
-    let nearestSpot = null;
-    let spotDist = Infinity;
-    for (const s of spots) {
-      const d = Math.hypot(x - s.x, north - s.north);
-      if (d <= s.radius && Math.abs(floor - s.floor) <= 2.4) {
-        nearSpots.push(s);
-        if (d < spotDist) {
-          spotDist = d;
-          nearestSpot = s;
-        }
-      }
-    }
-    if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
-      discoveredSpots.add(nearestSpot.id);
-      persistJournalProgress();
-      districtMap?.syncProgress();
-      const feedback = resolveSpotDiscoveryFeedback(nearestSpot, {
-        player: { x, north },
-        yaw: world.yaw,
-      });
-      world.celebrate(feedback.effect, x, north, floor);
-      playFeedbackAudio(cocoAudio, feedback.audio);
-      const locSpot = localizeSpot(nearestSpot);
-      showToast(`${locSpot.name} (${discoveredSpots.size}/${spots.length})`, locSpot.subtitle);
-    }
+    const { nearSpots, nearestSpot } = checkLandmarkDiscovery();
 
     // 3b. Throttled sky sighting check for soaring alebrijes
-    if (
-      !photoMode &&
-      nowMs - lastAlebrijeSpotCheckAt >= 450 &&
-      spottedAlebrijes.size < alebrijes.length &&
-      typeof world.alebrijes?.querySighting === 'function'
-    ) {
-      lastAlebrijeSpotCheckAt = nowMs;
-      const sighting = world.alebrijes.querySighting({
-        x,
-        north,
-        floor,
-        yaw: world.yaw,
-        pitch: world.pitch,
-        spottedIds: spottedAlebrijes,
-      });
-      if (sighting && !spottedAlebrijes.has(sighting.id)) {
-        spottedAlebrijes.add(sighting.id);
-        persistJournalProgress();
-        districtMap?.syncProgress();
-        const activeWaypoint = districtMap?.getWaypoint?.();
-        if (activeWaypoint?.kind === 'alebrije' && activeWaypoint.id === sighting.id) {
-          districtMap.clearWaypoint?.();
-        }
-        const dx = sighting.x - x;
-        const dn = sighting.north - north;
-        const horiz = Math.hypot(dx, dn);
-        const yaw = Number.isFinite(world.yaw) ? world.yaw : 0;
-        const rightX = Math.cos(yaw);
-        const rightN = -Math.sin(yaw);
-        const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-        cocoAudio.playAlebrijeSwoop?.(pan);
-        const locAl = localizeAlebrije(sighting.def);
-        const total = alebrijes.length;
-        showToast(
-          t('toast.alebrijeSpottedTitle', {
-            name: locAl.name,
-            count: spottedAlebrijes.size,
-            total,
-          }),
-          locAl.lore,
-        );
-        announcer.announcePolite(
-          t('announce.alebrijeSpotted', {
-            name: locAl.name,
-            count: spottedAlebrijes.size,
-            total,
-          }),
-        );
-      }
-    }
+    checkAlebrijeSighting();
 
     // Atmospheric mood for Cave & Tunnel
     const mood =
@@ -4433,16 +4492,18 @@ export function createHudSession(bridge) {
 
     if (act.type === 'npc') {
       const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
+      const allowContext = act.npc.lineCursor > 0;
       const speech = world.npcs.talk(act.npc, self.x, self.north, {
-        alebrije: Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
-        discoveredSpots,
-        district: act.npc.lineCursor > 0 ? currentArea : '',
-        repeat: act.npc.lineCursor > 0,
+        alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
+        discoveredSpots: allowContext ? discoveredSpots : null,
+        district: allowContext ? currentArea : '',
+        repeat: allowContext,
       });
       const npcId = act.npc?.def?.id ?? act.npc?.id;
       const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
       if (firstTime) {
         metNpcs.add(npcId);
+        world.npcs?.syncMetNpcs?.(metNpcs);
         persistJournalProgress();
         districtMap?.syncProgress();
       }
@@ -6849,6 +6910,9 @@ export function createHudSession(bridge) {
         if (isBusy) wayfinding?.handlePeerQuiet?.(id, true);
       }
     }
+    if (self && id === self.id) {
+      hudRoomController?.render({ announce: false });
+    }
     syncOpenVisitorCard(id);
   }
 
@@ -6893,6 +6957,7 @@ export function createHudSession(bridge) {
     }
     world.setLocalPresence(self);
     updateStatusPickerUI();
+    hudRoomController?.render({ announce: false });
     const row = rosterRows.get(self.id);
     if (row) updateRosterRowPresence(row, self);
     if (districtMap?.isOpen()) districtMap.syncVisitors();
@@ -8845,10 +8910,18 @@ export function createHudSession(bridge) {
     world.setLocalPresence(self);
     world.setLocalQuietMode?.(quietMode);
     world.setLocalHandRaised?.(self.handRaised);
-    world.setMeetingSlides?.(
-      packet.meetingSlides && typeof packet.meetingSlides === 'object' ? packet.meetingSlides : {},
-    );
+    const welcomeMeetingSlides =
+      packet.meetingSlides && typeof packet.meetingSlides === 'object' ? packet.meetingSlides : {};
+    const welcomeMeetingDecks =
+      packet.meetingDecks && typeof packet.meetingDecks === 'object' ? packet.meetingDecks : {};
+    if (typeof world.setMeetingDecks === 'function') {
+      world.setMeetingDecks(welcomeMeetingDecks, welcomeMeetingSlides);
+    } else {
+      world.setMeetingSlides?.(welcomeMeetingSlides);
+    }
     const welcomeMeetingSnapshot = {
+      meetingSlides: welcomeMeetingSlides,
+      meetingDecks: welcomeMeetingDecks,
       meetingPresenters: packet.meetingPresenters,
       meetingPolls: packet.meetingPolls,
       meetingTimers: packet.meetingTimers,
@@ -9585,6 +9658,11 @@ export function createHudSession(bridge) {
               key: 'gather-rejected',
               scope: 'room',
             });
+          } else if (packet.reason === 'host_unavailable') {
+            showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
+              key: 'gather-rejected',
+              scope: 'room',
+            });
           } else {
             showToast(t('gather.notHostTitle'), t('gather.notHostDetail'), {
               key: 'gather-rejected',
@@ -9763,6 +9841,7 @@ export function createHudSession(bridge) {
           }
           break;
         case 'meeting_slide':
+        case 'meeting_deck':
         case 'meeting_presenter':
         case 'meeting_poll':
         case 'meeting_timer':
@@ -11705,6 +11784,7 @@ export function createHudSession(bridge) {
   for (const id of saved.spots) discoveredSpots.add(id);
   for (const id of saved.events) triggeredEvents.add(id);
   for (const id of saved.npcs) metNpcs.add(id);
+  world.npcs?.syncMetNpcs?.(metNpcs);
   for (const id of saved.alebrijes) spottedAlebrijes.add(id);
   drawMap();
   syncVolumeControls();

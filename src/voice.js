@@ -1241,7 +1241,6 @@ export function createVoice(
     get muted() {
       return muted;
     },
-    setMuted,
     toggleMute,
     isPeerMuted,
     setPeerMuted,
@@ -1251,17 +1250,11 @@ export function createVoice(
     setPeerBlocked,
     setBlockedPeers,
     setQuietMode,
-    get quietMode() {
-      return quietMode;
-    },
     unlock: resume,
     toggle,
     stopMic,
     setMode,
     setPushToTalk,
-    get mode() {
-      return mode;
-    },
     receive,
     updateSpatial,
     get activePannerCount() {
