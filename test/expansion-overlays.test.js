@@ -51,11 +51,13 @@ test('resolveCableCarAccentColor supports palette names, numeric hex, hex string
 
 test('shared/district.json provides meetingScreens and expansion overlay metadata across plazas and Lower City', () => {
   assert.ok(meetingScreens.length >= 2, 'expected meetingScreens in shared/district.json');
-  assert.equal(overlays.length, 7, 'expected 7 expansion overlays in shared/district.json');
+  assert.equal(overlays.length, 28, 'expected 28 expansion overlays in shared/district.json');
   const kinds = new Set(overlays.map((o) => o.kind));
   assert.ok(kinds.has('lantern-pavilion'), 'expected lantern-pavilion overlay');
   assert.ok(kinds.has('plaza-kiosk'), 'expected plaza-kiosk overlay');
   assert.ok(kinds.has('cafe-terrace'), 'expected cafe-terrace overlay');
+  assert.ok(kinds.has('station-stair'), 'expected station-stair overlay');
+  assert.ok(kinds.has('terrace-bridge'), 'expected terrace-bridge overlay');
   assert.ok(kinds.has('trolley-infill-station'), 'expected trolley-infill-station overlay');
 });
 
@@ -258,6 +260,42 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
   assert.equal(built.getStats().drawCalls, 0);
   assert.equal(built.getStats().sharedGeometries, 0);
   assert.equal(built.getStats().sharedMaterials, 0);
+  assert.equal(built.group.children.length, 0);
+});
+
+test('station-stair and terrace-bridge overlays pool into bounded draw calls with <= 4 shared materials', () => {
+  const stationStairs = overlays.filter((o) => o.kind === 'station-stair');
+  const terraceBridges = overlays.filter((o) => o.kind === 'terrace-bridge');
+  assert.ok(
+    stationStairs.length >= 8,
+    `expected >= 8 station-stair overlays, got ${stationStairs.length}`,
+  );
+  assert.ok(
+    terraceBridges.length >= 12,
+    `expected >= 12 terrace-bridge overlays, got ${terraceBridges.length}`,
+  );
+
+  const scene = new THREE.Scene();
+  const built = buildExpansionOverlays(scene, overlays);
+  const stats = built.getStats();
+
+  assert.equal(stats.overlays, overlays.length);
+  assert.ok(
+    stats.sharedMaterials <= 4,
+    `expected shared materials <= 4 across all overlays, got ${stats.sharedMaterials}`,
+  );
+  assert.ok(
+    stats.drawCalls > 0 && stats.drawCalls <= 12,
+    `expected tightly pooled draw calls <= 12 for ${overlays.length} overlays, got ${stats.drawCalls}`,
+  );
+  assert.ok(stats.drawCalls <= stats.overlays * 6);
+  assert.ok(
+    stats.totalInstances >= 200,
+    `expected rich instanced stair & bridge geometry, got ${stats.totalInstances}`,
+  );
+
+  built.dispose();
+  assert.equal(built.getStats().overlays, 0);
   assert.equal(built.group.children.length, 0);
 });
 

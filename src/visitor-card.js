@@ -205,6 +205,17 @@ export function createVisitorActionRows(
     );
   }
 
+  const hostTransferButton = doc.createElement('button');
+  hostTransferButton.type = 'button';
+  hostTransferButton.className = 'roster-action roster-host-transfer';
+  hostTransferButton.textContent = t('moderation.makeHost');
+  if (playerName != null) {
+    hostTransferButton.setAttribute(
+      'aria-label',
+      t('moderation.makeHostAria', { name: playerName }),
+    );
+  }
+
   const hostKickButton = doc.createElement('button');
   hostKickButton.type = 'button';
   hostKickButton.className = 'roster-action roster-host-kick';
@@ -213,7 +224,7 @@ export function createVisitorActionRows(
     hostKickButton.setAttribute('aria-label', t('moderation.kickAria', { name: playerName }));
   }
 
-  hostActionsRow.append(hostMuteButton, hostLowerHandButton, hostKickButton);
+  hostActionsRow.append(hostMuteButton, hostLowerHandButton, hostTransferButton, hostKickButton);
   actions.append(socialActionsRow, quietNote, safetyActionsRow, hostActionsRow);
 
   return {
@@ -227,6 +238,7 @@ export function createVisitorActionRows(
     hostActionsRow,
     hostMuteButton,
     hostLowerHandButton,
+    hostTransferButton,
     hostKickButton,
     locateBtn,
     followBtn,
@@ -316,6 +328,12 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   nameEl.id = 'visitor-card-name';
   nameEl.className = 'roster-name';
 
+  const hostBadge = doc.createElement('span');
+  hostBadge.className = 'roster-host-badge';
+  hostBadge.textContent = t('roster.hostBadge');
+  hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
+  hostBadge.hidden = true;
+
   const presenceBadge = doc.createElement('span');
   presenceBadge.className = 'presence-badge';
   presenceBadge.hidden = true;
@@ -325,7 +343,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   blockedBadge.textContent = t('roster.blockedBadge');
   blockedBadge.hidden = true;
 
-  nameRow.append(nameEl, presenceBadge, blockedBadge);
+  nameRow.append(nameEl, hostBadge, presenceBadge, blockedBadge);
 
   const customStatusEl = doc.createElement('span');
   customStatusEl.className = 'roster-custom-status';
@@ -365,6 +383,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     hostActionsRow,
     hostMuteButton,
     hostLowerHandButton,
+    hostTransferButton,
     hostKickButton,
     locateBtn,
     followBtn,
@@ -391,6 +410,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     item: card,
     dot,
     nameEl,
+    hostBadge,
     presenceBadge,
     customStatusEl,
     areaEl,
@@ -410,6 +430,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     hostActionsRow,
     hostMuteButton,
     hostLowerHandButton,
+    hostTransferButton,
     hostKickButton,
     locateBtn,
     followBtn,

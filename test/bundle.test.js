@@ -166,15 +166,17 @@ test('production build emits a pruned district JSON asset and excludes district.
     const districtNavBinBytes = await readFile(path.join(assetsDir, districtNavBinAssetName));
     const districtKoJsonText = await readFile(path.join(assetsDir, districtKoAssetName), 'utf8');
 
-    // Arrival district JSON must stay under the 25 KiB raw budget with >= 25% free headroom.
+    // Arrival district JSON must stay under the 26 KiB raw budget with >= 25% free headroom.
+    // (Raised from 25 KiB when the hillside expansion overlays and the two runtime infill
+    // trolley stops both landed on main: 6 trolley stations + 62 spots total.)
     const arrivalBytes = Buffer.byteLength(districtArrivalJsonText, 'utf8');
     assert.ok(
-      arrivalBytes < 25 * 1024,
-      `district-arrival JSON (${arrivalBytes} bytes) exceeds 25 KiB (25,600 B) raw budget`,
+      arrivalBytes < 26 * 1024,
+      `district-arrival JSON (${arrivalBytes} bytes) exceeds 26 KiB (26,624 B) raw budget`,
     );
     assert.ok(
-      arrivalBytes <= Math.floor(25 * 1024 * 0.75),
-      `district-arrival JSON (${arrivalBytes} bytes) must keep at least 25% free headroom below 25,600 B`,
+      arrivalBytes <= Math.floor(26 * 1024 * 0.75),
+      `district-arrival JSON (${arrivalBytes} bytes) must keep at least 25% free headroom below 26,624 B`,
     );
 
     // Deferred nav district JSON + binary table sidecar must stay under 85% of the 300 KB raw budget (255,000 B) with >= 25% free headroom, and never be preloaded in index.html.
