@@ -120,6 +120,8 @@ export const MESSAGES_EN_HUD = {
   'emote.clapAria': 'Clap 2',
   'emote.cheerAria': 'Cheer 3',
   'emote.heartAria': 'Heart 4',
+  'emote.pickerToggleAria': 'More reactions',
+  'emote.pickerAria': 'Emoji reactions',
   'emote.raiseHand': 'Raise hand',
   'emote.raiseHandAria': 'Raise hand 5',
   'emote.handRaisedBadge': '✋ Hand raised',
