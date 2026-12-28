@@ -1976,3 +1976,365 @@ test('applyChatReactionPacket and unchanged replayChatHistory skip getMentionNam
     setLocale(prevLocale);
   }
 });
+
+test('reaction updates defer scroll pinning to rAF with zero post-write scrollHeight reads across live, batched, and reconnect paths', () => {
+  function extractFunction(name) {
+    const re = new RegExp(`function ${name}\\([\\s\\S]*?\\n {2}\\}`);
+    const match = hudSessionJs.match(re);
+    assert.ok(match, `expected function ${name}() in src/hud-session.js`);
+    return match[0];
+  }
+
+  function createReactionScrollHarness({ onSyncWrite = null } = {}) {
+    const doc = createFakeDom();
+    const chatLog = doc.createElement('ol');
+    Object.defineProperty(chatLog, 'childElementCount', { get: () => chatLog.children.length });
+    Object.defineProperty(chatLog, 'firstElementChild', { get: () => chatLog.children[0] ?? null });
+
+    const counters = {
+      scrollHeightReads: 0,
+      postWriteScrollHeightReads: 0,
+      scrollTopWrites: 0,
+      rafScheduled: 0,
+      syncCalls: 0,
+    };
+
+    let fakeScrollHeight = 400;
+    let scrollTopValue = 300;
+    let syncWriteStarted = false;
+    chatLog.clientHeight = 100;
+
+    Object.defineProperty(chatLog, 'scrollHeight', {
+      get() {
+        counters.scrollHeightReads += 1;
+        if (syncWriteStarted) counters.postWriteScrollHeightReads += 1;
+        return fakeScrollHeight;
+      },
+    });
+    Object.defineProperty(chatLog, 'scrollTop', {
+      get() {
+        return scrollTopValue;
+      },
+      set(val) {
+        counters.scrollTopWrites += 1;
+        scrollTopValue = val;
+      },
+    });
+
+    const rafQueue = new Map();
+    let nextRafId = 1;
+    const requestAnimationFrame = (cb) => {
+      counters.rafScheduled += 1;
+      const id = nextRafId;
+      nextRafId += 1;
+      rafQueue.set(id, cb);
+      return id;
+    };
+    const cancelAnimationFrame = (id) => {
+      rafQueue.delete(id);
+    };
+    const flushAnimationFrames = () => {
+      syncWriteStarted = false;
+      const entries = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, cb] of entries) cb();
+    };
+
+    const chatBody = { hidden: false };
+    const chatEmpty = { hidden: false, textContent: '' };
+    const chatChannels = createChatChannelStore();
+
+    const src = [
+      'let scrolledUpUnreadCount = 0;',
+      'let chatLogDirty = false;',
+      'let chatScrollRafId = null;',
+      'const renderedChatLinesByChannel = { room: [], nearby: [], dm: [] };',
+      'const renderedChatLinesById = new Map();',
+      extractFunction('isChatLogNearBottom'),
+      extractFunction('cancelScheduledChatScroll'),
+      extractFunction('scheduleChatScrollToBottom'),
+      extractFunction('chatMessageKey'),
+      extractFunction('clearRenderedChatLines'),
+      extractFunction('rebuildRenderedChatLines'),
+      extractFunction('findRenderedChatLineById'),
+      extractFunction('applyChatReactionPacket'),
+      extractFunction('applyChatReactionUpdates'),
+      extractFunction('makeChatCtx'),
+      extractFunction('say'),
+      extractFunction('replayChatHistory'),
+      'function getState() { return { chatLogDirty, chatScrollRafId }; }',
+    ].join('\n');
+
+    const sandbox = {
+      document: doc,
+      requestAnimationFrame,
+      cancelAnimationFrame,
+      chatLog,
+      chatBody,
+      chatEmpty,
+      chatChannels,
+      renderedChatKeys: new Set(),
+      blockedPeers: new Set(),
+      others: new Map([
+        ['p1', { id: 'p1', name: 'Elena' }],
+        ['p2', { id: 'p2', name: 'Mateo' }],
+      ]),
+      self: { id: 'self-1', name: 'Alex' },
+      chatAlertsEnabled: false,
+      quietMode: false,
+      cocoAudio: { playChatAlert() {} },
+      backgroundAlerts: { recordBackgroundChat() {} },
+      world: { showBubble() {}, showLocalBubble() {} },
+      announcer: { announcePolite() {} },
+      t: realT,
+      formatChatTime: () => '1:00 PM',
+      getMentionNames: () => buildMentionNames('Alex', []),
+      startDirectMessage() {},
+      reportUnavailableDm() {},
+      updateUnread() {},
+      updateChatJumpLatest() {},
+      resetScrolledUpUnread() {},
+      renderChatLogForActiveTab() {},
+      CHAT_SCROLL_BOTTOM_THRESHOLD,
+      isChatNearBottom,
+      populateChatLine: (line, payload, ctx) => populateChatLine(line, payload, { ...ctx, doc }),
+      renderChatHistoryFragment: (entries, ctx) =>
+        renderChatHistoryFragment(entries, { ...ctx, doc }),
+      syncChatLineReactions: (line, reactions, ctx) => {
+        syncWriteStarted = true;
+        counters.syncCalls += 1;
+        syncChatLineReactions(line, reactions, { ...ctx, doc });
+        if (onSyncWrite) onSyncWrite();
+      },
+      shouldAutoScrollChat,
+      tokenizeChatText,
+      resolveChatBubbleTarget,
+    };
+
+    vm.runInNewContext(src, sandbox);
+
+    const resetCounters = () => {
+      syncWriteStarted = false;
+      counters.scrollHeightReads = 0;
+      counters.postWriteScrollHeightReads = 0;
+      counters.scrollTopWrites = 0;
+      counters.rafScheduled = 0;
+      counters.syncCalls = 0;
+    };
+
+    return {
+      sandbox,
+      chatLog,
+      chatBody,
+      chatChannels,
+      counters,
+      flushAnimationFrames,
+      resetCounters,
+      setScrollHeight(val) {
+        fakeScrollHeight = val;
+      },
+      getScrollHeight() {
+        return fakeScrollHeight;
+      },
+      setScrollTop(val) {
+        scrollTopValue = val;
+      },
+      getScrollTop() {
+        return scrollTopValue;
+      },
+    };
+  }
+
+  // 1. Single-packet applyChatReactionPacket: near-bottom (with pill wrap height growth) & scrolled-up
+  {
+    const h = createReactionScrollHarness({
+      onSyncWrite: () => h.setScrollHeight(h.getScrollHeight() + 28),
+    });
+    h.sandbox.say({
+      messageId: 'm-single-1',
+      id: 'p1',
+      name: 'Elena',
+      color: '#ff9900',
+      text: 'Wrapping pills check',
+      ts: 1000,
+    });
+    h.flushAnimationFrames();
+    h.resetCounters();
+
+    // Near bottom: 1 pre-write scrollHeight read, 0 post-write reads, 1 coalesced rAF pins bottom
+    h.sandbox.applyChatReactionPacket({
+      type: 'chat_react',
+      messageId: 'm-single-1',
+      emoji: '❤️',
+      id: 'p1',
+      active: true,
+    });
+    assert.equal(h.counters.syncCalls, 1);
+    assert.equal(h.counters.scrollHeightReads, 1, 'only 1 pre-write near-bottom read');
+    assert.equal(h.counters.postWriteScrollHeightReads, 0, 'zero post-write scrollHeight reads');
+    assert.equal(h.counters.rafScheduled, 1, 'defers scroll pinning to 1 rAF');
+    assert.equal(h.counters.scrollTopWrites, 0, 'no synchronous scrollTop write');
+
+    // Second reaction while rAF is already pending skips scrollHeight reads altogether
+    h.sandbox.applyChatReactionPacket({
+      type: 'chat_react',
+      messageId: 'm-single-1',
+      emoji: '🔥',
+      id: 'p2',
+      active: true,
+    });
+    assert.equal(h.counters.scrollHeightReads, 1, 'pending rAF skips extra near-bottom read');
+    assert.equal(h.counters.postWriteScrollHeightReads, 0);
+    assert.equal(h.counters.rafScheduled, 1, 'coalesces into the pending rAF');
+
+    h.flushAnimationFrames();
+    assert.equal(h.counters.scrollTopWrites, 1, 'pins scrollTop once in rAF');
+    assert.equal(h.getScrollTop(), h.getScrollHeight(), 'pins to grown scrollHeight after wrap');
+
+    // Scrolled up: 1 pre-write scrollHeight read, 0 post-write reads, never schedules scroll
+    h.setScrollTop(0);
+    h.resetCounters();
+    h.sandbox.applyChatReactionPacket({
+      type: 'chat_react',
+      messageId: 'm-single-1',
+      emoji: '🎉',
+      id: 'p1',
+      active: true,
+    });
+    assert.equal(h.counters.syncCalls, 1);
+    assert.equal(h.counters.scrollHeightReads, 1);
+    assert.equal(h.counters.postWriteScrollHeightReads, 0);
+    assert.equal(h.counters.rafScheduled, 0, 'must not schedule scroll when scrolled up');
+    assert.equal(h.counters.scrollTopWrites, 0);
+    assert.equal(h.getScrollTop(), 0);
+  }
+
+  // 2. Batched applyChatReactionUpdates (80 updates): near-bottom, scrolled-up, hidden, inactive tab
+  {
+    const h = createReactionScrollHarness({
+      onSyncWrite: () => h.setScrollHeight(h.getScrollHeight() + 2),
+    });
+    for (let i = 0; i < 80; i += 1) {
+      h.sandbox.say({
+        messageId: `m-batch-${i}`,
+        id: 'p1',
+        name: 'Elena',
+        color: '#ff9900',
+        text: `Batch message ${i}`,
+        ts: 2000 + i * 100,
+      });
+    }
+    h.flushAnimationFrames();
+    h.setScrollHeight(2000);
+    h.setScrollTop(1900); // pinned at bottom
+    h.resetCounters();
+
+    const makeBatch = (count) => {
+      const updates = {};
+      for (let i = 0; i < 80; i += 1) {
+        updates[`m-batch-${i}`] = { '❤️': { count, selfReacted: false } };
+      }
+      return updates;
+    };
+
+    // Near bottom across 80 updates
+    const updatedNear = h.sandbox.applyChatReactionUpdates(makeBatch(1));
+    assert.equal(updatedNear, 80);
+    assert.equal(h.counters.syncCalls, 80);
+    assert.equal(h.counters.scrollHeightReads, 1, 'hoists near-bottom check to 1 pre-write read');
+    assert.equal(
+      h.counters.postWriteScrollHeightReads,
+      0,
+      'zero post-write scrollHeight reads across 80 updates',
+    );
+    assert.equal(h.counters.rafScheduled, 1, 'schedules 1 scroll rAF for entire 80-update batch');
+    assert.equal(h.counters.scrollTopWrites, 0);
+
+    h.flushAnimationFrames();
+    assert.equal(h.counters.scrollTopWrites, 1);
+    assert.equal(h.getScrollTop(), h.getScrollHeight());
+
+    // Scrolled up across 80 updates
+    h.setScrollTop(100);
+    h.resetCounters();
+    const updatedScrolledUp = h.sandbox.applyChatReactionUpdates(makeBatch(2));
+    assert.equal(updatedScrolledUp, 80);
+    assert.equal(h.counters.syncCalls, 80);
+    assert.equal(h.counters.scrollHeightReads, 1);
+    assert.equal(h.counters.postWriteScrollHeightReads, 0);
+    assert.equal(h.counters.rafScheduled, 0, 'never schedules scroll when scrolled up');
+    assert.equal(h.counters.scrollTopWrites, 0);
+    assert.equal(h.getScrollTop(), 100);
+
+    // Hidden chat drawer skips layout reads and scroll scheduling completely
+    h.chatBody.hidden = true;
+    h.resetCounters();
+    const updatedHidden = h.sandbox.applyChatReactionUpdates(makeBatch(3));
+    assert.equal(updatedHidden, 80);
+    assert.equal(h.counters.syncCalls, 0);
+    assert.equal(h.counters.scrollHeightReads, 0);
+    assert.equal(h.counters.rafScheduled, 0);
+    assert.equal(h.sandbox.getState().chatLogDirty, true);
+
+    // Inactive-tab-only updates skip layout reads and scroll scheduling completely
+    h.chatBody.hidden = false;
+    h.chatChannels.setActiveTab('dm');
+    h.resetCounters();
+    const updatedInactive = h.sandbox.applyChatReactionUpdates(makeBatch(4));
+    assert.equal(updatedInactive, 80);
+    assert.equal(h.counters.syncCalls, 0);
+    assert.equal(h.counters.scrollHeightReads, 0);
+    assert.equal(h.counters.rafScheduled, 0);
+  }
+
+  // 3. Reconnect replayChatHistory (30 already-rendered entries): near-bottom & scrolled-up
+  {
+    const h = createReactionScrollHarness({
+      onSyncWrite: () => h.setScrollHeight(h.getScrollHeight() + 4),
+    });
+    const makeHistory = (count) =>
+      Array.from({ length: 30 }, (_, idx) => ({
+        messageId: `m-replay-${idx}`,
+        id: 'p1',
+        name: 'Elena',
+        color: '#ff9900',
+        text: `Replay message ${idx}`,
+        ts: 10_000 + idx * 100,
+        reactions: { '🎉': { count, selfReacted: false } },
+      }));
+
+    // Initial render
+    h.sandbox.replayChatHistory(makeHistory(1));
+    h.flushAnimationFrames();
+    h.setScrollHeight(900);
+    h.setScrollTop(800); // pinned at bottom
+    h.resetCounters();
+
+    // Near bottom reconnect replay with updated reactions across 30 entries
+    h.sandbox.replayChatHistory(makeHistory(2));
+    assert.equal(h.counters.syncCalls, 30);
+    assert.equal(h.counters.scrollHeightReads, 1, 'hoists near-bottom check to 1 pre-write read');
+    assert.equal(
+      h.counters.postWriteScrollHeightReads,
+      0,
+      'zero post-write scrollHeight reads across 30 replayed entries',
+    );
+    assert.equal(h.counters.rafScheduled, 1, 'schedules 1 scroll rAF for entire replay');
+    assert.equal(h.counters.scrollTopWrites, 0);
+
+    h.flushAnimationFrames();
+    assert.equal(h.counters.scrollTopWrites, 1);
+    assert.equal(h.getScrollTop(), h.getScrollHeight());
+
+    // Scrolled up reconnect replay with updated reactions across 30 entries
+    h.setScrollTop(50);
+    h.resetCounters();
+    h.sandbox.replayChatHistory(makeHistory(3));
+    assert.equal(h.counters.syncCalls, 30);
+    assert.equal(h.counters.scrollHeightReads, 1);
+    assert.equal(h.counters.postWriteScrollHeightReads, 0);
+    assert.equal(h.counters.rafScheduled, 0, 'never schedules scroll when scrolled up');
+    assert.equal(h.counters.scrollTopWrites, 0);
+    assert.equal(h.getScrollTop(), 50);
+  }
+});
