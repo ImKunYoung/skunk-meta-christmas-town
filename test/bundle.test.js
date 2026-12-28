@@ -37,7 +37,7 @@ test('production build emits a pruned district JSON asset and excludes district.
   const outDir = await mkdtemp(path.join(tmpdir(), 'coco-dist-'));
   const buildWarnings = [];
   try {
-    await build({
+    const buildOutput = await build({
       root: rootDir,
       configFile: path.join(rootDir, 'vite.config.js'),
       logLevel: 'silent',
@@ -51,6 +51,9 @@ test('production build emits a pruned district JSON asset and excludes district.
         },
       },
     });
+    const outputItems = (Array.isArray(buildOutput) ? buildOutput : [buildOutput]).flatMap(
+      (result) => result?.output ?? [],
+    );
 
     const ineffectiveWarnings = buildWarnings.filter(
       (warning) =>
@@ -89,6 +92,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'hud-shell',
       'navigation-core',
       'expansion-overlays',
+      'npcs',
+      'transit',
     ]) {
       const dynamicChunk = assetFiles.find((name) =>
         new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
@@ -98,6 +103,29 @@ test('production build emits a pruned district JSON asset and excludes district.
         dynamicChunk,
         indexBundleName,
         `${chunkPrefix} must emit as a separate chunk from ${indexBundleName}`,
+      );
+    }
+
+    const entryChunk = outputItems.find(
+      (item) => item.type === 'chunk' && item.fileName === `assets/${indexBundleName}`,
+    );
+    assert.ok(entryChunk, `expected entry chunk metadata for assets/${indexBundleName}`);
+    const entryModuleIds = new Set(
+      (entryChunk.moduleIds ?? []).map((id) =>
+        path.relative(rootDir, id.split('?', 1)[0]).replaceAll('\\', '/'),
+      ),
+    );
+    for (const deferredModule of [
+      'src/npcs.js',
+      'src/transit.js',
+      'src/pathfinding.js',
+      'shared/transit.js',
+      'src/calavera.js',
+    ]) {
+      assert.equal(
+        entryModuleIds.has(deferredModule),
+        false,
+        `entry chunk ${indexBundleName} must exclude deferred module ${deferredModule}`,
       );
     }
 
@@ -195,6 +223,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'locale-data-ko-',
       'hud-shell-',
       'expansion-overlays-',
+      'npcs-',
+      'transit-',
+      'calavera-',
+      'pathfinding-',
     ]) {
       assert.equal(
         indexHtml.includes(prefix),
@@ -252,12 +284,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'i18n-ko-startup chunk must exclude post-entry map.* Korean strings',
     );
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, and deferred features).
-    // Removing obsolete re-exports allowed Rolldown to inline the small synchronous startup chunks (room-occupancy, nameplate, shared/voice) into index-*.js (~172.6 KB total).
-    // Focused helpers (focus.js, invite share, reaction scroll pinning) added ~1.5 KB to startup; keep 1 KB of headroom while still catching any chunk-merge regression (tens of KB).
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, and deferred features).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 176_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 176,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 136_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 136,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,

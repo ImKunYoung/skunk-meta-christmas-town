@@ -171,9 +171,9 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     return { channel, entry: stored, evicted };
   }
 
-  function applyReaction(messageId, reactions) {
+  function mutateMessageById(messageId, mutate, { allowDeleted = false } = {}) {
     const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
-    if (!entry || entry.deleted) {
+    if (!entry || (!allowDeleted && entry.deleted)) {
       return {
         updated: false,
         entry: null,
@@ -181,95 +181,54 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
         isVisibleInActiveTab: false,
       };
     }
-    const nextReactions = normalizeReactionsMap(reactions);
-    if (reactionsMapsEqual(entry.reactions, nextReactions)) {
-      return {
-        updated: false,
-        entry,
-        channel: entry.channel,
-        isVisibleInActiveTab: isChannelVisible(entry.channel),
-      };
-    }
-    entry.reactions = nextReactions;
+    const updated = mutate(entry) !== false;
     return {
-      updated: true,
+      updated,
       entry,
       channel: entry.channel,
       isVisibleInActiveTab: isChannelVisible(entry.channel),
     };
+  }
+
+  function applyReaction(messageId, reactions) {
+    return mutateMessageById(messageId, (entry) => {
+      const nextReactions = normalizeReactionsMap(reactions);
+      if (reactionsMapsEqual(entry.reactions, nextReactions)) return false;
+      entry.reactions = nextReactions;
+      return true;
+    });
   }
 
   function applyReactionDelta(messageId, delta, { selfId = '', blockedPeers = null } = {}) {
-    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
-    if (!entry || entry.deleted) {
-      return {
-        updated: false,
-        entry: null,
-        channel: null,
-        isVisibleInActiveTab: false,
-      };
-    }
-    const next = applyReactionDeltaToMap(entry.reactions, delta, { selfId, blockedPeers });
-    if (!next.changed) {
-      return {
-        updated: false,
-        entry,
-        channel: entry.channel,
-        isVisibleInActiveTab: isChannelVisible(entry.channel),
-      };
-    }
-    entry.reactions = next.reactions;
-    return {
-      updated: true,
-      entry,
-      channel: entry.channel,
-      isVisibleInActiveTab: isChannelVisible(entry.channel),
-    };
+    return mutateMessageById(messageId, (entry) => {
+      const next = applyReactionDeltaToMap(entry.reactions, delta, { selfId, blockedPeers });
+      if (!next.changed) return false;
+      entry.reactions = next.reactions;
+      return true;
+    });
   }
 
   function editMessage(messageId, { text, editedAt } = {}) {
-    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
-    if (!entry || entry.deleted) {
-      return {
-        updated: false,
-        entry: null,
-        channel: null,
-        isVisibleInActiveTab: false,
-      };
-    }
-    if (typeof text === 'string') {
-      entry.text = text;
-    }
-    entry.editedAt = Number.isFinite(editedAt) ? editedAt : Date.now();
-    return {
-      updated: true,
-      entry,
-      channel: entry.channel,
-      isVisibleInActiveTab: isChannelVisible(entry.channel),
-    };
+    return mutateMessageById(messageId, (entry) => {
+      if (typeof text === 'string') {
+        entry.text = text;
+      }
+      entry.editedAt = Number.isFinite(editedAt) ? editedAt : Date.now();
+    });
   }
 
   function deleteMessage(messageId, { deletedByHost = false } = {}) {
-    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
-    if (!entry) {
-      return {
-        updated: false,
-        entry: null,
-        channel: null,
-        isVisibleInActiveTab: false,
-      };
-    }
-    entry.text = '';
-    entry.deleted = true;
-    entry.deletedByHost = Boolean(deletedByHost);
-    entry.reactions = {};
-    delete entry.editedAt;
-    return {
-      updated: true,
-      entry,
-      channel: entry.channel,
-      isVisibleInActiveTab: isChannelVisible(entry.channel),
-    };
+    return mutateMessageById(
+      messageId,
+      (entry) => {
+        entry.text = '';
+        entry.deleted = true;
+        entry.deletedByHost = Boolean(deletedByHost);
+        entry.reactions = {};
+        delete entry.editedAt;
+      },
+      { allowDeleted: true },
+    );
   }
 
   function getMessageById(messageId) {
