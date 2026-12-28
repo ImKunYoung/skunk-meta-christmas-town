@@ -187,6 +187,13 @@
 .transit-pin.cable-pin .pin-shape {
   fill: #e879f9;
 }
+.transit-pin.is-discovered .pin-shape {
+  stroke: #ffc174;
+  stroke-width: 1.8;
+}
+.transit-pin.cable-pin.is-discovered .pin-shape {
+  stroke: #f5b8ff;
+}
 .transit-pin .pin-label {
   fill: #ffc174;
   font-size: 9.5px;

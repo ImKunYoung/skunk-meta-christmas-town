@@ -3934,12 +3934,107 @@ export function createHudSession(bridge) {
   function checkInteractions() {
     if (!self) return;
     const { x, north, floor } = self;
+    const nowMs = performance.now();
+
+    function checkLandmarkDiscovery(nearStation = null) {
+      const nearSpots = [];
+      let nearestSpot = null;
+      let spotDist = Infinity;
+      for (const s of spots) {
+        const d = Math.hypot(x - s.x, north - s.north);
+        if (d <= s.radius && Math.abs(floor - s.floor) <= 2.4) {
+          nearSpots.push(s);
+          if (d < spotDist) {
+            spotDist = d;
+            nearestSpot = s;
+          }
+        }
+      }
+      if (!nearestSpot && nearStation?.platform) {
+        const [px, pn] = nearStation.platform;
+        for (const s of spots) {
+          if (s.kind === 'station' && Math.hypot(s.x - px, s.north - pn) <= 0.01) {
+            nearestSpot = s;
+            break;
+          }
+        }
+      }
+      if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
+        discoveredSpots.add(nearestSpot.id);
+        persistJournalProgress();
+        districtMap?.syncProgress();
+        const feedback = resolveSpotDiscoveryFeedback(nearestSpot, {
+          player: { x, north },
+          yaw: world.yaw,
+        });
+        world.celebrate(feedback.effect, x, north, floor);
+        playFeedbackAudio(cocoAudio, feedback.audio);
+        const locSpot = localizeSpot(nearestSpot);
+        showToast(`${locSpot.name} (${discoveredSpots.size}/${spots.length})`, locSpot.subtitle);
+      }
+      return { nearSpots, nearestSpot };
+    }
+
+    function checkAlebrijeSighting() {
+      if (
+        !photoMode &&
+        nowMs - lastAlebrijeSpotCheckAt >= 450 &&
+        spottedAlebrijes.size < alebrijes.length &&
+        typeof world.alebrijes?.querySighting === 'function'
+      ) {
+        lastAlebrijeSpotCheckAt = nowMs;
+        const sighting = world.alebrijes.querySighting({
+          x,
+          north,
+          floor,
+          yaw: world.yaw,
+          pitch: world.pitch,
+          spottedIds: spottedAlebrijes,
+        });
+        if (sighting && !spottedAlebrijes.has(sighting.id)) {
+          spottedAlebrijes.add(sighting.id);
+          persistJournalProgress();
+          districtMap?.syncProgress();
+          const activeWaypoint = districtMap?.getWaypoint?.();
+          if (activeWaypoint?.kind === 'alebrije' && activeWaypoint.id === sighting.id) {
+            districtMap.clearWaypoint?.();
+          }
+          const dx = sighting.x - x;
+          const dn = sighting.north - north;
+          const horiz = Math.hypot(dx, dn);
+          const yaw = Number.isFinite(world.yaw) ? world.yaw : 0;
+          const rightX = Math.cos(yaw);
+          const rightN = -Math.sin(yaw);
+          const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
+          cocoAudio.playAlebrijeSwoop?.(pan);
+          const locAl = localizeAlebrije(sighting.def);
+          const total = alebrijes.length;
+          showToast(
+            t('toast.alebrijeSpottedTitle', {
+              name: locAl.name,
+              count: spottedAlebrijes.size,
+              total,
+            }),
+            locAl.lore,
+          );
+          announcer.announcePolite(
+            t('announce.alebrijeSpotted', {
+              name: locAl.name,
+              count: spottedAlebrijes.size,
+              total,
+            }),
+          );
+        }
+      }
+    }
 
     // 1. If currently riding a Trolley or Cable Car!
     if (riding) {
       manualSelectionOrigin = null;
       setTransitEta('');
       const pose = world.transit.getRiderPose(riding);
+      checkLandmarkDiscovery(pose.nearStation);
+      checkAlebrijeSighting();
       if (motion.paused) {
         const ridingCandidates = [];
         const nearAction = pose.nearStation
@@ -4004,7 +4099,6 @@ export function createHudSession(bridge) {
     }
 
     // 2. Check automatic Path Events along EVERY street, terrace, bridge & winding bumpy alley!
-    const nowMs = performance.now();
     for (const ev of events) {
       if (
         Math.hypot(x - ev.x, north - ev.north) <= ev.radius &&
@@ -4044,84 +4138,10 @@ export function createHudSession(bridge) {
     }
 
     // 3. Collect all in-range Landmark Spots (and trigger first-time discovery for nearest)
-    const nearSpots = [];
-    let nearestSpot = null;
-    let spotDist = Infinity;
-    for (const s of spots) {
-      const d = Math.hypot(x - s.x, north - s.north);
-      if (d <= s.radius && Math.abs(floor - s.floor) <= 2.4) {
-        nearSpots.push(s);
-        if (d < spotDist) {
-          spotDist = d;
-          nearestSpot = s;
-        }
-      }
-    }
-    if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
-      discoveredSpots.add(nearestSpot.id);
-      persistJournalProgress();
-      districtMap?.syncProgress();
-      const feedback = resolveSpotDiscoveryFeedback(nearestSpot, {
-        player: { x, north },
-        yaw: world.yaw,
-      });
-      world.celebrate(feedback.effect, x, north, floor);
-      playFeedbackAudio(cocoAudio, feedback.audio);
-      const locSpot = localizeSpot(nearestSpot);
-      showToast(`${locSpot.name} (${discoveredSpots.size}/${spots.length})`, locSpot.subtitle);
-    }
+    const { nearSpots, nearestSpot } = checkLandmarkDiscovery();
 
     // 3b. Throttled sky sighting check for soaring alebrijes
-    if (
-      !photoMode &&
-      nowMs - lastAlebrijeSpotCheckAt >= 450 &&
-      spottedAlebrijes.size < alebrijes.length &&
-      typeof world.alebrijes?.querySighting === 'function'
-    ) {
-      lastAlebrijeSpotCheckAt = nowMs;
-      const sighting = world.alebrijes.querySighting({
-        x,
-        north,
-        floor,
-        yaw: world.yaw,
-        pitch: world.pitch,
-        spottedIds: spottedAlebrijes,
-      });
-      if (sighting && !spottedAlebrijes.has(sighting.id)) {
-        spottedAlebrijes.add(sighting.id);
-        persistJournalProgress();
-        districtMap?.syncProgress();
-        const activeWaypoint = districtMap?.getWaypoint?.();
-        if (activeWaypoint?.kind === 'alebrije' && activeWaypoint.id === sighting.id) {
-          districtMap.clearWaypoint?.();
-        }
-        const dx = sighting.x - x;
-        const dn = sighting.north - north;
-        const horiz = Math.hypot(dx, dn);
-        const yaw = Number.isFinite(world.yaw) ? world.yaw : 0;
-        const rightX = Math.cos(yaw);
-        const rightN = -Math.sin(yaw);
-        const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-        cocoAudio.playAlebrijeSwoop?.(pan);
-        const locAl = localizeAlebrije(sighting.def);
-        const total = alebrijes.length;
-        showToast(
-          t('toast.alebrijeSpottedTitle', {
-            name: locAl.name,
-            count: spottedAlebrijes.size,
-            total,
-          }),
-          locAl.lore,
-        );
-        announcer.announcePolite(
-          t('announce.alebrijeSpotted', {
-            name: locAl.name,
-            count: spottedAlebrijes.size,
-            total,
-          }),
-        );
-      }
-    }
+    checkAlebrijeSighting();
 
     // Atmospheric mood for Cave & Tunnel
     const mood =
