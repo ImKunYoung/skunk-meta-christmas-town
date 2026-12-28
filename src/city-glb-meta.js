@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 const glbBuffer = readFileSync(new URL('../public/assets/ciudad.glb', import.meta.url));
 
 export const GLB_BYTES = glbBuffer.byteLength;
-export const GLB_HASH = createHash('sha256').update(glbBuffer).digest('hex').slice(0, 8);
+const GLB_HASH = createHash('sha256').update(glbBuffer).digest('hex').slice(0, 8);
 export const GLB_URL = `/assets/ciudad.glb?v=${GLB_HASH}`;
 export const GLB_MB_TEXT = `${(GLB_BYTES / (1024 * 1024)).toFixed(1)} MB`;
 

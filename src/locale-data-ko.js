@@ -1298,7 +1298,7 @@ export const BENCH_LABEL_KO = {
   'Sit & Watch Cable Cars': '앉아서 케이블카 구경하기',
 };
 
-export const KO_SEAT_SUFFIXES = [
+const KO_SEAT_SUFFIXES = [
   ['Patio Bistro West', '서쪽 테라스'],
   ['Patio Bistro East', '동쪽 테라스'],
   ['Window Bistro', '창가 비스트로'],
@@ -1307,7 +1307,7 @@ export const KO_SEAT_SUFFIXES = [
   ['Seat', '좌석'],
 ];
 
-export const BENCH_BISTRO_KO = {
+const BENCH_BISTRO_KO = {
   'Café Plaza': '추억 광장 카페 비스트로',
   'Chocolatería Galería': '서쪽 회랑 초콜릿 카페 비스트로',
   'Café de las Luces': '동쪽 회랑 별빛 카페 비스트로',
