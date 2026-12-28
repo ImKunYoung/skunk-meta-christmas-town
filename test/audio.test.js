@@ -2631,7 +2631,6 @@ test('createLazyCocoAudio forwards onNpcPhrase unsubscribes to the loaded audio 
     setMusicVolume() {},
     setSfxVolume() {},
     setOutputDevice: async () => ({ supported: false, deviceId: '', fallback: false }),
-    setMuted() {},
     setVoiceDucking() {},
     onStateChange() {},
     unlock() {},
