@@ -7885,53 +7885,56 @@ export function createHudSession(bridge) {
     return true;
   }
 
-  function applyChatEditPacket(packet) {
+  function applyChatLineMutationPacket(
+    packet,
+    mutateStore,
+    { rerenderOnActiveQuery = false, focusUpdatedLine = false } = {},
+  ) {
     if (!packet || typeof packet.messageId !== 'string' || !packet.messageId) return false;
-    const result = chatChannels.editMessage(packet.messageId, {
-      text: packet.text,
-      editedAt: packet.editedAt,
-    });
+    const result = mutateStore(packet.messageId);
     if (!result.updated) return false;
     if (chatBody.hidden) {
       if (result.isVisibleInActiveTab) chatLogDirty = true;
       return true;
     }
     if (!result.isVisibleInActiveTab) return true;
-    const activeQuery = typeof chatQuery === 'string' ? chatQuery.trim() : '';
-    if (activeQuery) {
-      return preserveFocusAcrossUpdate(
-        chatLog,
-        () => {
-          renderChatLogForActiveTab();
-          return true;
-        },
-        {
-          doc: document,
-          capture: (active) => {
-            const focusedLine = active?.closest?.('li') ?? null;
-            const children = Array.from(chatLog.children);
-            return {
-              focusedMessageId: focusedLine?.dataset?.messageId ?? packet.messageId,
-              focusedIndex: focusedLine ? children.indexOf(focusedLine) : -1,
-              previousMessageIds: children.map((child) => child?.dataset?.messageId ?? null),
-            };
+    if (rerenderOnActiveQuery) {
+      const activeQuery = typeof chatQuery === 'string' ? chatQuery.trim() : '';
+      if (activeQuery) {
+        return preserveFocusAcrossUpdate(
+          chatLog,
+          () => {
+            renderChatLogForActiveTab();
+            return true;
           },
-          resolveTarget: (state) => {
-            const updatedLine = state?.focusedMessageId
-              ? findRenderedChatLineById(state.focusedMessageId)
-              : null;
-            return (
-              findFocusableChatLineControl(updatedLine, document) ??
-              findAdjacentChatLineControl(chatLog, {
-                previousMessageIds: state?.previousMessageIds,
-                focusedIndex: state?.focusedIndex ?? -1,
-                doc: document,
-              })
-            );
+          {
+            doc: document,
+            capture: (active) => {
+              const focusedLine = active?.closest?.('li') ?? null;
+              const children = Array.from(chatLog.children);
+              return {
+                focusedMessageId: focusedLine?.dataset?.messageId ?? packet.messageId,
+                focusedIndex: focusedLine ? children.indexOf(focusedLine) : -1,
+                previousMessageIds: children.map((child) => child?.dataset?.messageId ?? null),
+              };
+            },
+            resolveTarget: (state) => {
+              const updatedLine = state?.focusedMessageId
+                ? findRenderedChatLineById(state.focusedMessageId)
+                : null;
+              return (
+                findFocusableChatLineControl(updatedLine, document) ??
+                findAdjacentChatLineControl(chatLog, {
+                  previousMessageIds: state?.previousMessageIds,
+                  focusedIndex: state?.focusedIndex ?? -1,
+                  doc: document,
+                })
+              );
+            },
+            candidates: [chatLog],
           },
-          candidates: [chatLog],
-        },
-      );
+        );
+      }
     }
     const line = findRenderedChatLineById(packet.messageId);
     if (line) {
@@ -7943,7 +7946,7 @@ export function createHudSession(bridge) {
         {
           doc: document,
           resolveTarget: () =>
-            findFocusableChatLineControl(line, document) ??
+            (focusUpdatedLine ? findFocusableChatLineControl(line, document) : null) ??
             findAdjacentChatLineControl(chatLog, { referenceLine: line, doc: document }),
           candidates: [chatLog],
         },
@@ -7952,33 +7955,24 @@ export function createHudSession(bridge) {
     return true;
   }
 
+  function applyChatEditPacket(packet) {
+    return applyChatLineMutationPacket(
+      packet,
+      (messageId) =>
+        chatChannels.editMessage(messageId, {
+          text: packet.text,
+          editedAt: packet.editedAt,
+        }),
+      { rerenderOnActiveQuery: true, focusUpdatedLine: true },
+    );
+  }
+
   function applyChatDeletePacket(packet) {
-    if (!packet || typeof packet.messageId !== 'string' || !packet.messageId) return false;
-    const result = chatChannels.deleteMessage(packet.messageId, {
-      deletedByHost: Boolean(packet.deletedByHost),
-    });
-    if (!result.updated) return false;
-    if (chatBody.hidden) {
-      if (result.isVisibleInActiveTab) chatLogDirty = true;
-      return true;
-    }
-    if (!result.isVisibleInActiveTab) return true;
-    const line = findRenderedChatLineById(packet.messageId);
-    if (line) {
-      preserveFocusAcrossUpdate(
-        line,
-        () => {
-          populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
-        },
-        {
-          doc: document,
-          resolveTarget: () =>
-            findAdjacentChatLineControl(chatLog, { referenceLine: line, doc: document }),
-          candidates: [chatLog],
-        },
-      );
-    }
-    return true;
+    return applyChatLineMutationPacket(packet, (messageId) =>
+      chatChannels.deleteMessage(messageId, {
+        deletedByHost: Boolean(packet.deletedByHost),
+      }),
+    );
   }
 
   function refreshVisibleChatControls() {
