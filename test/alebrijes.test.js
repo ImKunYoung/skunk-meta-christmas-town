@@ -1051,3 +1051,32 @@ test('riding a trolley or cable car triggers throttled 450ms alebrije sightings 
   assert.equal(queryCalls, 2, 'querySighting must run after 450ms even when motion.paused is true');
   assert.equal(prompts.at(-1)?.type, 'disembark-next');
 });
+
+test('hasNearby(400, 400, 52) returns false during a swoop ~256m away and true within maxDist of an alebrije or swoop target', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+
+  // Trigger a swoop at (219, 219) -> hypot(400 - 219, 400 - 219) ~= 256.0m away from (400, 400)
+  const triggered = alebrijes.triggerSwoop(219, 219, 0);
+  assert.ok(triggered.length >= 1, 'expected at least one alebrije to enter swoop');
+
+  assert.equal(
+    alebrijes.hasNearby(400, 400, 52),
+    false,
+    'hasNearby(400, 400, 52) must return false when active swoop is ~256m away',
+  );
+
+  // Within maxDist of the swoop target returns true
+  assert.equal(
+    alebrijes.hasNearby(219, 219, 52),
+    true,
+    'hasNearby must return true within maxDist of active swoop target',
+  );
+
+  // Within maxDist of a soaring alebrije's current position (first alebrije starts at x=32, z=-78 => north=78) returns true
+  assert.equal(
+    alebrijes.hasNearby(32, 78, 52),
+    true,
+    'hasNearby must return true within maxDist of a soaring alebrije current position',
+  );
+});

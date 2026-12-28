@@ -2503,8 +2503,19 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'mute_all' }));
   }
 
+  function isLocalHostUnavailableForGather() {
+    return Boolean(quietMode || self?.quietMode || self?.status === 'busy');
+  }
+
   function requestHostGatherAll() {
     if (!isHostInCustomRoom() || socket?.readyState !== WebSocket.OPEN) return;
+    if (isLocalHostUnavailableForGather()) {
+      showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
+        key: 'gather-rejected',
+        scope: 'room',
+      });
+      return;
+    }
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'gather_all' }));
   }
@@ -2570,6 +2581,8 @@ export function createHudSession(bridge) {
               roomSummary: getRoomSummary(),
               roomFetchFailed: getRoomFetchFailed(),
               roomSettings,
+              quietMode: Boolean(quietMode || self?.quietMode),
+              selfStatus: self?.status ?? 'active',
               localOccupancy: self
                 ? {
                     players: 1 + others.size,
@@ -3021,6 +3034,7 @@ export function createHudSession(bridge) {
     getVoice()?.setQuietMode?.(enabled);
     world.setLocalQuietMode?.(enabled);
     updateQuietModeUI();
+    hudRoomController?.render({ announce: false });
     activeSpeakerHud.sync();
     syncMusicDucking();
     if (self) {
@@ -3076,6 +3090,7 @@ export function createHudSession(bridge) {
       if (typeof dismissToastByKey === 'function') {
         dismissToastByKey(`hand-raise:${id}`);
         dismissToastByKey(`ring:${id}`);
+        dismissToastByKey(`gather-invite:${id}`);
       }
       if (chatTarget && chatTarget.id === id) {
         const targetName = peer?.name ?? chatTarget.name;
@@ -4446,16 +4461,18 @@ export function createHudSession(bridge) {
 
     if (act.type === 'npc') {
       const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
+      const allowContext = act.npc.lineCursor > 0;
       const speech = world.npcs.talk(act.npc, self.x, self.north, {
-        alebrije: Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
-        discoveredSpots,
-        district: act.npc.lineCursor > 0 ? currentArea : '',
-        repeat: act.npc.lineCursor > 0,
+        alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
+        discoveredSpots: allowContext ? discoveredSpots : null,
+        district: allowContext ? currentArea : '',
+        repeat: allowContext,
       });
       const npcId = act.npc?.def?.id ?? act.npc?.id;
       const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
       if (firstTime) {
         metNpcs.add(npcId);
+        world.npcs?.syncMetNpcs?.(metNpcs);
         persistJournalProgress();
         districtMap?.syncProgress();
       }
@@ -6846,6 +6863,9 @@ export function createHudSession(bridge) {
         if (isBusy) wayfinding?.handlePeerQuiet?.(id, true);
       }
     }
+    if (self && id === self.id) {
+      hudRoomController?.render({ announce: false });
+    }
     syncOpenVisitorCard(id);
   }
 
@@ -6890,6 +6910,7 @@ export function createHudSession(bridge) {
     }
     world.setLocalPresence(self);
     updateStatusPickerUI();
+    hudRoomController?.render({ announce: false });
     const row = rosterRows.get(self.id);
     if (row) updateRosterRowPresence(row, self);
     if (districtMap?.isOpen()) districtMap.syncVisitors();
@@ -9517,6 +9538,11 @@ export function createHudSession(bridge) {
               key: 'gather-rejected',
               scope: 'room',
             });
+          } else if (packet.reason === 'host_unavailable') {
+            showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
+              key: 'gather-rejected',
+              scope: 'room',
+            });
           } else {
             showToast(t('gather.notHostTitle'), t('gather.notHostDetail'), {
               key: 'gather-rejected',
@@ -11605,6 +11631,7 @@ export function createHudSession(bridge) {
   for (const id of saved.spots) discoveredSpots.add(id);
   for (const id of saved.events) triggeredEvents.add(id);
   for (const id of saved.npcs) metNpcs.add(id);
+  world.npcs?.syncMetNpcs?.(metNpcs);
   for (const id of saved.alebrijes) spottedAlebrijes.add(id);
   drawMap();
   syncVolumeControls();

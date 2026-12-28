@@ -1,0 +1,340 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import district from '../shared/district.json' with { type: 'json' };
+
+const buildCitySrc = readFileSync(new URL('../art/build_city.py', import.meta.url), 'utf8');
+const cocoGeomSrc = readFileSync(new URL('../art/coco_geom.py', import.meta.url), 'utf8');
+const cocoWorldSrc = readFileSync(new URL('../art/coco_world.py', import.meta.url), 'utf8');
+
+/**
+ * Minimal recursive-descent parser for Python literal expressions (dicts, lists,
+ * tuples, strings, numbers, booleans, None) so CI can verify Python exporter
+ * definitions directly in Node without requiring Blender or bpy.
+ */
+function parsePythonLiteral(source, startIndex) {
+  let i = startIndex;
+  const len = source.length;
+
+  function skipWhitespaceAndComments() {
+    while (i < len) {
+      const ch = source[i];
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+        i += 1;
+      } else if (ch === '#') {
+        while (i < len && source[i] !== '\n') i += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  function parseString() {
+    const quote = source[i];
+    i += 1;
+    let out = '';
+    while (i < len) {
+      const ch = source[i];
+      if (ch === '\\') {
+        i += 1;
+        const esc = source[i];
+        if (esc === 'n') out += '\n';
+        else if (esc === 't') out += '\t';
+        else if (esc === 'r') out += '\r';
+        else if (esc === '\\' || esc === "'" || esc === '"') out += esc;
+        else out += esc;
+        i += 1;
+      } else if (ch === quote) {
+        i += 1;
+        return out;
+      } else {
+        out += ch;
+        i += 1;
+      }
+    }
+    throw new Error('Unterminated Python string literal');
+  }
+
+  function parseNumber() {
+    const start = i;
+    if (source[i] === '-') i += 1;
+    if (source[i] === '0' && (source[i + 1] === 'x' || source[i + 1] === 'X')) {
+      i += 2;
+      while (i < len && /[0-9a-fA-F_]/.test(source[i])) i += 1;
+      return Number.parseInt(source.slice(start, i).replaceAll('_', ''), 16);
+    }
+    while (i < len && /[0-9_]/.test(source[i])) i += 1;
+    if (source[i] === '.') {
+      i += 1;
+      while (i < len && /[0-9_]/.test(source[i])) i += 1;
+    }
+    return Number(source.slice(start, i).replaceAll('_', ''));
+  }
+
+  function parseSequence(closeChar) {
+    i += 1;
+    const items = [];
+    skipWhitespaceAndComments();
+    while (i < len && source[i] !== closeChar) {
+      items.push(parseValue());
+      skipWhitespaceAndComments();
+      if (source[i] === ',') {
+        i += 1;
+        skipWhitespaceAndComments();
+      } else {
+        break;
+      }
+    }
+    if (source[i] !== closeChar) {
+      throw new Error(`Expected '${closeChar}' at offset ${i}`);
+    }
+    i += 1;
+    return items;
+  }
+
+  function parseDict() {
+    i += 1;
+    const entries = [];
+    skipWhitespaceAndComments();
+    while (i < len && source[i] !== '}') {
+      const key = parseValue();
+      skipWhitespaceAndComments();
+      if (source[i] !== ':') {
+        throw new Error(`Expected ':' at offset ${i}`);
+      }
+      i += 1;
+      const val = parseValue();
+      entries.push([key, val]);
+      skipWhitespaceAndComments();
+      if (source[i] === ',') {
+        i += 1;
+        skipWhitespaceAndComments();
+      } else {
+        break;
+      }
+    }
+    if (source[i] !== '}') {
+      throw new Error(`Expected '}' at offset ${i}`);
+    }
+    i += 1;
+    if (entries.every(([k]) => typeof k === 'string')) {
+      return Object.fromEntries(entries);
+    }
+    return entries;
+  }
+
+  function parseValue() {
+    skipWhitespaceAndComments();
+    const ch = source[i];
+    if (ch === "'" || ch === '"') return parseString();
+    if (ch === '[') return parseSequence(']');
+    if (ch === '(') return parseSequence(')');
+    if (ch === '{') return parseDict();
+    if (ch === '-' || (ch >= '0' && ch <= '9')) return parseNumber();
+    if (source.startsWith('True', i)) {
+      i += 4;
+      return true;
+    }
+    if (source.startsWith('False', i)) {
+      i += 5;
+      return false;
+    }
+    if (source.startsWith('None', i)) {
+      i += 4;
+      return null;
+    }
+    throw new Error(`Unexpected token at offset ${i}: ${source.slice(i, i + 24)}`);
+  }
+
+  return parseValue();
+}
+
+function extractAssignedLiteral(source, name) {
+  const match = source.match(new RegExp(`^${name}\\s*=\\s*`, 'm'));
+  assert.ok(match, `expected top-level assignment "${name} =" in Python source`);
+  return parsePythonLiteral(source, match.index + match[0].length);
+}
+
+function extractExportNavKeys(source) {
+  const exportIdx = source.indexOf('def export(');
+  assert.ok(exportIdx >= 0, 'expected def export(...) in art/build_city.py');
+  const navMatch = source.slice(exportIdx).match(/nav\s*=\s*\{([\s\S]*?)\n\s*\}/);
+  assert.ok(navMatch, 'expected nav = { ... } dict in export() of art/build_city.py');
+  const keys = [];
+  for (const m of navMatch[1].matchAll(/^\s*['"]([A-Za-z0-9_]+)['"]\s*:/gm)) {
+    keys.push(m[1]);
+  }
+  return keys;
+}
+
+test('art/build_city.py serializes all 18 top-level keys present in shared/district.json', () => {
+  const exportedKeys = extractExportNavKeys(buildCitySrc);
+  const districtKeys = Object.keys(district);
+
+  assert.equal(
+    exportedKeys.length,
+    18,
+    `expected art/build_city.py to serialize 18 top-level keys, got ${exportedKeys.length}`,
+  );
+  assert.deepEqual(
+    exportedKeys,
+    districtKeys,
+    'top-level keys serialized by art/build_city.py must match shared/district.json',
+  );
+  for (const requiredKey of ['alebrijes', 'meetingScreens', 'overlays']) {
+    assert.ok(
+      exportedKeys.includes(requiredKey),
+      `missing "${requiredKey}" in art/build_city.py export dictionary`,
+    );
+  }
+});
+
+test('art/coco_geom.py Layout stores expansion metadata and supports runtime benches without static mesh instancing', () => {
+  const initMatch = cocoGeomSrc.match(
+    /class Layout:[\s\S]*?def __init__\(self\):([\s\S]*?)\n {4}def /,
+  );
+  assert.ok(initMatch, 'expected Layout.__init__ in art/coco_geom.py');
+  for (const field of ['alebrijes', 'meetingScreens', 'overlays']) {
+    assert.match(
+      initMatch[1],
+      new RegExp(`self\\.${field}\\s*=\\s*\\[\\]`),
+      `Layout.__init__ must initialize self.${field} = []`,
+    );
+  }
+
+  const addBenchMatch = cocoGeomSrc.match(/def add_bench\(([^)]+)\):([\s\S]*?)\n {4}def /);
+  assert.ok(addBenchMatch, 'expected Layout.add_bench in art/coco_geom.py');
+  assert.match(addBenchMatch[1], /runtime\s*=\s*False/, 'add_bench must default runtime=False');
+  assert.match(
+    addBenchMatch[2],
+    /if\s+runtime\s*:[\s\S]*?['"]runtime['"]\s*\]\s*=\s*True/,
+    'add_bench must only emit "runtime": True when runtime is truthy',
+  );
+
+  const placeBenchMatch = cocoGeomSrc.match(/def place_bench\(([^)]+)\):([\s\S]*?)\ndef /);
+  assert.ok(placeBenchMatch, 'expected place_bench in art/coco_geom.py');
+  assert.match(placeBenchMatch[1], /runtime\s*=\s*False/, 'place_bench must default runtime=False');
+  assert.match(
+    placeBenchMatch[2],
+    /if\s+runtime\s*:[\s\S]*?layout\.add_bench\([\s\S]*?runtime\s*=\s*True[\s\S]*?\)\s*else\s*:[\s\S]*?_place_seat\(/,
+    'place_bench must bypass _place_seat/spawn_instance when runtime=True',
+  );
+  assert.match(
+    placeBenchMatch[2],
+    /layout\.block_obb\(/,
+    'place_bench must still register collision bounds via layout.block_obb',
+  );
+});
+
+test('art/coco_world.py emits all transit.trolley.vehicles entries matching shared/district.json', () => {
+  const trolleyVehicles = extractAssignedLiteral(cocoWorldSrc, 'TROLLEY_VEHICLES');
+  assert.deepEqual(
+    trolleyVehicles,
+    district.transit.trolley.vehicles,
+    'TROLLEY_VEHICLES in art/coco_world.py must match shared/district.json transit.trolley.vehicles',
+  );
+
+  const trolleyAssignMatch = cocoWorldSrc.match(
+    /mesh\.layout\.transit\['trolley'\]\s*=\s*\{([\s\S]*?)\n {4}\}/,
+  );
+  assert.ok(trolleyAssignMatch, "expected mesh.layout.transit['trolley'] assignment");
+  assert.match(
+    trolleyAssignMatch[1],
+    /['"]vehicles['"]\s*:[\s\S]*?TROLLEY_VEHICLES/,
+    "mesh.layout.transit['trolley'] must include 'vehicles' populated from TROLLEY_VEHICLES",
+  );
+});
+
+test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matching shared/district.json', () => {
+  const alebrijes = extractAssignedLiteral(cocoWorldSrc, 'ALEBRIJES');
+  const meetingScreens = extractAssignedLiteral(cocoWorldSrc, 'MEETING_SCREENS');
+  const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
+
+  assert.deepEqual(
+    alebrijes,
+    district.alebrijes,
+    'ALEBRIJES in art/coco_world.py must match shared/district.json alebrijes',
+  );
+  assert.deepEqual(
+    meetingScreens,
+    district.meetingScreens,
+    'MEETING_SCREENS in art/coco_world.py must match shared/district.json meetingScreens',
+  );
+  assert.deepEqual(
+    overlays,
+    district.overlays,
+    'OVERLAYS in art/coco_world.py must match shared/district.json overlays',
+  );
+
+  const populateIdx = cocoWorldSrc.indexOf('def populate_npcs_and_path_events(');
+  assert.ok(populateIdx >= 0, 'expected populate_npcs_and_path_events in art/coco_world.py');
+  const populateBody = cocoWorldSrc.slice(populateIdx);
+  assert.match(populateBody, /layout\.alebrijes\.extend\([\s\S]*?ALEBRIJES/);
+  assert.match(populateBody, /layout\.meetingScreens\.extend\([\s\S]*?MEETING_SCREENS/);
+  assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
+});
+
+test('art/coco_world.py registers all 8 HILLSIDE_OVERLOOK_BENCHES with runtime=True matching shared/district.json', () => {
+  const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
+  const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
+  // Only hillside overlook benches are registered by the hillside() exporter; runtime benches
+  // added for plazas, corridors, and casas are instantiated from shared/district.json instead.
+  const hillsideRuntimeBenches = district.benches
+    .filter((b) => b.runtime && b.id.startsWith('hill-'))
+    .map(({ id, name }) => ({ id, name }));
+
+  assert.equal(hillsideBenches.length, 8, 'expected 8 hillside overlook benches');
+  assert.deepEqual(
+    [...hillsideBenches].sort((a, b) => a.id.localeCompare(b.id)),
+    [...hillsideRuntimeBenches].sort((a, b) => a.id.localeCompare(b.id)),
+    'HILLSIDE_OVERLOOK_BENCHES must match all hillside runtime=true benches in shared/district.json',
+  );
+
+  const overlookCallMatch = cocoWorldSrc.match(
+    /overlook_bench\s*=\s*HILLSIDE_OVERLOOK_BENCHES\.get\([^)]+\)[\s\S]*?place_bench\(([\s\S]*?)\)/,
+  );
+  assert.ok(overlookCallMatch, 'expected hillside() to place HILLSIDE_OVERLOOK_BENCHES');
+  assert.match(
+    overlookCallMatch[1],
+    /runtime\s*=\s*True/,
+    'hillside() must pass runtime=True when placing HILLSIDE_OVERLOOK_BENCHES',
+  );
+});
+
+test('art/build_city.py automatically runs scripts/optimize-city-glb.js via Node with missing-Node error and skip flag', () => {
+  assert.match(
+    buildCitySrc,
+    /scripts\/optimize-city-glb\.js/,
+    'art/build_city.py must reference scripts/optimize-city-glb.js',
+  );
+  assert.match(
+    buildCitySrc,
+    /shutil\.which\(\s*['"]node['"]\s*\)/,
+    'art/build_city.py must check for node on PATH before invoking optimizer',
+  );
+  assert.match(
+    buildCitySrc,
+    /raise\s+RuntimeError\([\s\S]*?Node\.js/,
+    'art/build_city.py must raise a clear RuntimeError if Node.js is missing',
+  );
+  assert.match(
+    buildCitySrc,
+    /subprocess\.run\(/,
+    'art/build_city.py must invoke scripts/optimize-city-glb.js via subprocess.run',
+  );
+  assert.match(
+    buildCitySrc,
+    /def export\([^)]*skip_optimize/,
+    'export() must support an optional skip_optimize flag for offline debugging',
+  );
+  assert.match(
+    buildCitySrc,
+    /SKIP_GLB_OPTIMIZE/,
+    'export() must support SKIP_GLB_OPTIMIZE env var for offline debugging',
+  );
+  assert.match(
+    buildCitySrc,
+    /--skip-optimize/,
+    'CLI entrypoint must support --skip-optimize flag for offline debugging',
+  );
+});
