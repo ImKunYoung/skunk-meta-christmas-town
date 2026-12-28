@@ -11,6 +11,7 @@ import {
   findAdjacentEntry,
   isFocusableElement,
   isLiveRegionElement,
+  preserveFocusAcrossUpdate,
   reconcileChildren,
   resolveTablistNavigationIndex,
   restoreFocusBeforeDisable,
@@ -1884,4 +1885,126 @@ test('setElementHidden restores focus only on visible-to-hidden transition befor
   assert.equal(setElementHidden(details, true, { doc, candidates: [outsideBtn], fallback }), false);
   assert.equal(details.hidden, true);
   assert.equal(doc.activeElement, summary);
+});
+
+test('preserveFocusAcrossUpdate restores focus to resolved target, candidates, or fallback without stealing outside focus', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const makeEl = (tagName, id) => {
+    const el = makeTyped(tagName, id);
+    const baseFocus = el.focus;
+    el.focus = (opts) => {
+      el.lastFocusOptions = opts;
+      baseFocus(opts);
+    };
+    return el;
+  };
+
+  const container = makeEl('div', 'chat-dm-threads');
+  const chipA = makeEl('button', 'chip-a');
+  chipA.dataset = { dmPartner: 'alice' };
+  const outsideInput = makeEl('input', 'chat-input');
+  const fallbackTab = makeEl('button', 'chat-tab-dm');
+  container.insertBefore(chipA, null);
+  doc.body.insertBefore(container, null);
+  doc.body.insertBefore(outsideInput, null);
+  doc.body.insertBefore(fallbackTab, null);
+
+  // 1. Outside focus is never stolen
+  outsideInput.focus();
+  let updated = false;
+  const ret1 = preserveFocusAcrossUpdate(
+    container,
+    () => {
+      updated = true;
+      return 'ok-outside';
+    },
+    {
+      doc,
+      resolveTarget: () => chipA,
+      candidates: [fallbackTab],
+    },
+  );
+  assert.equal(updated, true);
+  assert.equal(ret1, 'ok-outside');
+  assert.equal(doc.activeElement, outsideInput);
+
+  // 2. Inside focus captures state before update and restores to resolved replacement element
+  chipA.focus();
+  let replacement = null;
+  const ret2 = preserveFocusAcrossUpdate(
+    container,
+    () => {
+      chipA.remove();
+      replacement = makeEl('button', 'chip-a-next');
+      replacement.dataset = { dmPartner: 'alice' };
+      container.insertBefore(replacement, null);
+      doc.activeElement = doc.body;
+      return 'rebuilt';
+    },
+    {
+      doc,
+      capture: (active) => active.dataset.dmPartner,
+      resolveTarget: (partner) =>
+        container.childNodes.find((n) => n.dataset?.dmPartner === partner) ?? null,
+      candidates: [fallbackTab],
+    },
+  );
+  assert.equal(ret2, 'rebuilt');
+  assert.equal(doc.activeElement, replacement);
+  assert.deepEqual(replacement.lastFocusOptions, { preventScroll: true });
+
+  // 3. When resolved target is missing/unfocusable, falls back to candidates
+  replacement.focus();
+  preserveFocusAcrossUpdate(
+    container,
+    () => {
+      replacement.remove();
+      container.hidden = true;
+      doc.activeElement = doc.body;
+    },
+    {
+      doc,
+      resolveTarget: () => null,
+      candidates: () => [fallbackTab],
+    },
+  );
+  assert.equal(doc.activeElement, fallbackTab);
+  assert.deepEqual(fallbackTab.lastFocusOptions, { preventScroll: true });
+
+  // 4. When all candidates are unfocusable, invokes fallback callback
+  container.hidden = false;
+  container.insertBefore(chipA, null);
+  chipA.focus();
+  fallbackTab.disabled = true;
+  let fallbackCalled = 0;
+  preserveFocusAcrossUpdate(
+    container,
+    () => {
+      chipA.remove();
+      doc.activeElement = doc.body;
+    },
+    {
+      doc,
+      resolveTarget: () => null,
+      candidates: [fallbackTab],
+      fallback: () => {
+        fallbackCalled += 1;
+        outsideInput.focus({ preventScroll: true });
+      },
+    },
+  );
+  assert.equal(fallbackCalled, 1);
+  assert.equal(doc.activeElement, outsideInput);
+});
+
+test('src/hud-session.js wires shared focus helpers across Plaza chat dynamic flows', () => {
+  const source = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(source, /preserveFocusAcrossUpdate\(\s*chatDmThreads,/);
+  assert.match(source, /preserveFocusAcrossUpdate\(\s*chatLog,/);
+  assert.match(source, /preserveFocusAcrossUpdate\(\s*line,/);
+  assert.match(source, /preserveFocusAcrossUpdate\(\s*child,/);
+  assert.match(
+    source,
+    /createRoomTopicNoticeController\(\{[\s\S]*?fallbackCandidates:\s*\(\)\s*=>/,
+  );
 });

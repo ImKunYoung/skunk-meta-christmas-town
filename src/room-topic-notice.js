@@ -1,12 +1,29 @@
 import { isAutoOverflowRoom } from '../shared/rooms.js';
+import { restoreFocusBeforeHide } from './focus.js';
 
-export function createRoomTopicNoticeController({ bannerEl, textEl, dismissEl } = {}) {
+export function createRoomTopicNoticeController({
+  bannerEl,
+  textEl,
+  dismissEl,
+  doc = typeof document !== 'undefined' ? document : null,
+  fallbackCandidates = [],
+} = {}) {
   let activeTopic = '';
   let dismissedTopic = null;
+
+  function resolveFallbackCandidates() {
+    return typeof fallbackCandidates === 'function' ? fallbackCandidates() : fallbackCandidates;
+  }
 
   function applyVisibility() {
     if (!bannerEl || !textEl) return;
     const visible = Boolean(activeTopic) && dismissedTopic !== activeTopic;
+    if (!visible && !bannerEl.hidden) {
+      restoreFocusBeforeHide(bannerEl, {
+        doc,
+        candidates: resolveFallbackCandidates(),
+      });
+    }
     textEl.textContent = visible ? activeTopic : '';
     bannerEl.hidden = !visible;
   }
