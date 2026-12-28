@@ -218,7 +218,6 @@ function createLazyCocoAudio() {
   let engine = null;
   let musicVolume = 1;
   let sfxVolume = 1;
-  let muted = false;
   let voiceDucking = false;
   let suspended = false;
   let pendingUnlock = false;
@@ -240,13 +239,12 @@ function createLazyCocoAudio() {
         if (selectedOutputDeviceId) {
           void engine.setOutputDevice(selectedOutputDeviceId);
         }
-        engine.setMuted(muted);
         engine.setVoiceDucking(voiceDucking);
         engine.onStateChange(notify);
         for (const fn of npcPhraseListeners.keys()) {
           npcPhraseListeners.set(fn, engine.onNpcPhrase(fn));
         }
-        if (pendingUnlock && !muted && !suspended) {
+        if (pendingUnlock && !suspended) {
           engine.unlock();
         }
         notify();
@@ -328,13 +326,6 @@ function createLazyCocoAudio() {
         fallback: false,
       };
     },
-    setMuted(nextMuted) {
-      muted = Boolean(nextMuted);
-      if (engine) return engine.setMuted(muted);
-      if (!muted) startUnlock();
-      notify();
-      return muted;
-    },
     setMusicVolume(level) {
       musicVolume = clampUnit(level, musicVolume);
       return engine ? engine.setMusicVolume(musicVolume) : musicVolume;
@@ -348,14 +339,10 @@ function createLazyCocoAudio() {
       return engine ? engine.setVoiceDucking(voiceDucking) : voiceDucking;
     },
     toggleMute() {
-      if (engine) {
-        muted = engine.toggleMute();
-        return muted;
-      }
-      muted = false;
+      if (engine) return engine.toggleMute();
       startUnlock();
       notify();
-      return muted;
+      return false;
     },
     onStateChange(fn) {
       stateListeners.add(fn);
@@ -367,14 +354,8 @@ function createLazyCocoAudio() {
     get supportsOutputDevice() {
       return engine ? engine.supportsOutputDevice : supportsAudioOutputSelection();
     },
-    get outputDeviceId() {
-      return engine ? engine.outputDeviceId : selectedOutputDeviceId;
-    },
     get active() {
       return Boolean(engine?.active);
-    },
-    get muted() {
-      return engine ? engine.muted : muted;
     },
     get musicVolume() {
       return engine ? engine.musicVolume : musicVolume;

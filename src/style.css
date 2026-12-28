@@ -424,6 +424,29 @@ button.avatar-name[aria-expanded="true"] {
   border-style: dashed;
   opacity: 0.92;
 }
+.npc-tag[data-met="false"] {
+  background: #231538eb;
+  color: #fff6e0;
+  border-style: solid;
+  border-color: #ffc32de6;
+  box-shadow:
+    0 0 10px #f59e0b55,
+    0 2px 8px #110d22a0;
+  opacity: 0.98;
+}
+.npc-tag[data-met="false"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: #ffc32d;
+  box-shadow: 0 0 6px #f59e0bcc;
+}
+.npc-tag[data-met="true"] {
+  border-style: dashed;
+  opacity: 0.84;
+}
 .avatar-bubble {
   position: absolute;
   inset: 0 auto auto 0;

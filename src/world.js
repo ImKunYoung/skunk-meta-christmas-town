@@ -1519,44 +1519,126 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     return String(line ?? '').replace(/^\s*•\s*/, '');
   }
 
+  function getScreenSlides(screen) {
+    return screen?.customDeck?.slides?.length ? screen.customDeck.slides : currentSlides();
+  }
+
+  function formatSlideFooter(slide, idx, total) {
+    if (typeof slide.footer === 'function') return slide.footer(idx, total);
+    return getLocale() === 'ko' ? `슬라이드 ${idx + 1} / ${total}` : `SLIDE ${idx + 1} / ${total}`;
+  }
+
   function formatSlidePayload(screen, slides, idx) {
     const s = slides[idx];
+    const isImage = s.kind === 'image';
     return {
       spotId: screen.spotId,
       index: idx,
       total: slides.length,
-      title: s.title,
-      subtitle: s.subtitle,
-      bullets: s.bullets.map(stripBulletPrefix),
-      footer: s.footer(idx, slides.length),
+      kind: isImage ? 'image' : 'text',
+      title: s.title || '',
+      subtitle: isImage ? '' : s.subtitle || '',
+      bullets: isImage || !Array.isArray(s.bullets) ? [] : s.bullets.map(stripBulletPrefix),
+      url: isImage ? s.url || null : null,
+      alt: isImage ? s.alt || '' : '',
+      footer: formatSlideFooter(s, idx, slides.length),
+      deckId: screen.customDeck?.id ?? null,
+      deckTitle: screen.customDeck?.title ?? '',
+      isCustomDeck: Boolean(screen.customDeck),
     };
   }
 
   function renderScreen(screen) {
-    const slides = currentSlides();
+    const slides = getScreenSlides(screen);
     const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
     screen.slideIdx = idx;
     const s = slides[idx];
     const { ctx, tex } = screen;
+    const accent = s.accent || '#45fff4';
     const grad = ctx.createLinearGradient(0, 0, 768, 384);
     grad.addColorStop(0, '#160d32');
     grad.addColorStop(1, '#2b1854');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 768, 384);
-    ctx.strokeStyle = s.accent;
+    ctx.strokeStyle = accent;
     ctx.lineWidth = 8;
     ctx.strokeRect(14, 14, 740, 356);
-    ctx.fillStyle = s.accent;
-    drawFittedText(ctx, s.title, 42, 68, 684, 26, 'bold');
-    ctx.fillStyle = '#ffe5b0';
-    drawFittedText(ctx, s.subtitle, 42, 106, 684, 20);
-    ctx.fillStyle = '#f5e8ff';
-    s.bullets.forEach((line, i) => {
-      drawFittedText(ctx, line, 44, 162 + i * 44, 680, 19);
-    });
-    ctx.fillStyle = '#c8b2e8';
-    ctx.font = 'bold 16px "Segoe UI", sans-serif';
-    ctx.fillText(s.footer(idx, slides.length), 605, 348, 125);
+    const footerText = formatSlideFooter(s, idx, slides.length);
+    if (s.kind === 'image' && s.url) {
+      const boxX = 28;
+      const boxY = 26;
+      const boxW = 712;
+      const boxH = 296;
+      ctx.fillStyle = '#0d0720';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      let cached = screen.imageCache.get(s.url);
+      if (!cached && typeof Image === 'function') {
+        const deckId = screen.customDeck?.id ?? null;
+        const img = new Image();
+        cached = { img, status: 'loading' };
+        screen.imageCache.set(s.url, cached);
+        img.onload = () => {
+          cached.status = 'loaded';
+          if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
+            renderScreen(screen);
+          }
+        };
+        img.onerror = () => {
+          cached.status = 'error';
+          if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
+            renderScreen(screen);
+          }
+        };
+        img.src = s.url;
+      }
+      if (
+        cached?.status === 'loaded' &&
+        cached.img.naturalWidth > 0 &&
+        cached.img.naturalHeight > 0
+      ) {
+        const iw = cached.img.naturalWidth;
+        const ih = cached.img.naturalHeight;
+        const scale = Math.min(boxW / iw, boxH / ih);
+        const dw = Math.max(1, Math.round(iw * scale));
+        const dh = Math.max(1, Math.round(ih * scale));
+        const dx = boxX + Math.round((boxW - dw) / 2);
+        const dy = boxY + Math.round((boxH - dh) / 2);
+        ctx.drawImage?.(cached.img, dx, dy, dw, dh);
+      } else {
+        ctx.fillStyle = '#ffe5b0';
+        drawFittedText(ctx, s.alt || s.title || '', 48, 178, 672, 20);
+      }
+      ctx.fillStyle = accent;
+      drawFittedText(ctx, s.title || '', 34, 352, 550, 18, 'bold');
+      ctx.fillStyle = '#c8b2e8';
+      ctx.font = 'bold 16px "Segoe UI", sans-serif';
+      ctx.fillText(footerText, 605, 352, 125);
+    } else {
+      ctx.fillStyle = accent;
+      drawFittedText(ctx, s.title || '', 42, 68, 684, 26, 'bold');
+      ctx.fillStyle = '#ffe5b0';
+      if (s.subtitle) {
+        drawFittedText(ctx, s.subtitle, 42, 106, 684, 20);
+      }
+      ctx.fillStyle = '#f5e8ff';
+      const bullets = Array.isArray(s.bullets) ? s.bullets : [];
+      const bulletStep = bullets.length > 4 ? 32 : 44;
+      const bulletStartY = s.subtitle ? 156 : 126;
+      bullets.forEach((line, i) => {
+        const text = /^\s*•/.test(line) ? line : `• ${line}`;
+        drawFittedText(
+          ctx,
+          text,
+          44,
+          bulletStartY + i * bulletStep,
+          680,
+          bullets.length > 4 ? 17 : 19,
+        );
+      });
+      ctx.fillStyle = '#c8b2e8';
+      ctx.font = 'bold 16px "Segoe UI", sans-serif';
+      ctx.fillText(footerText, 605, 348, 125);
+    }
     tex.needsUpdate = true;
     return formatSlidePayload(screen, slides, idx);
   }
@@ -1575,7 +1657,17 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
       const mesh = new THREE.Mesh(planeGeo, mat);
       mesh.position.set(mount.x, mount.y, -mount.north);
       scene.add(mesh);
-      const screen = { spotId: mount.spotId, canvas, ctx, tex, mat, mesh, slideIdx: 0 };
+      const screen = {
+        spotId: mount.spotId,
+        canvas,
+        ctx,
+        tex,
+        mat,
+        mesh,
+        slideIdx: 0,
+        customDeck: null,
+        imageCache: new Map(),
+      };
       renderScreen(screen);
       screens.set(mount.spotId, screen);
     }
@@ -1594,7 +1686,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     getSlide(spotId) {
       const screen = resolveScreen(spotId);
       if (!screen) return null;
-      const slides = currentSlides();
+      const slides = getScreenSlides(screen);
       const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
       return formatSlidePayload(screen, slides, idx);
     },
@@ -1608,14 +1700,34 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     setSlide(spotId, index) {
       const screen = resolveScreen(spotId);
       if (!screen) return null;
-      const slides = currentSlides();
+      const slides = getScreenSlides(screen);
       screen.slideIdx = normalizeSlideIndex(index, slides.length);
       return renderScreen(screen);
     },
     setSlides(slideMap) {
-      const slides = currentSlides();
       for (const [spotId, screen] of screens) {
+        const slides = getScreenSlides(screen);
         const raw = slideMap && typeof slideMap === 'object' ? slideMap[spotId] : 0;
+        screen.slideIdx = normalizeSlideIndex(Number.isInteger(raw) ? raw : 0, slides.length);
+        renderScreen(screen);
+      }
+    },
+    setDeck(spotId, deck, slideIndex = 0) {
+      const screen = resolveScreen(spotId);
+      if (!screen) return null;
+      screen.imageCache.clear();
+      screen.customDeck = deck?.slides?.length ? deck : null;
+      const slides = getScreenSlides(screen);
+      screen.slideIdx = normalizeSlideIndex(slideIndex, slides.length);
+      return renderScreen(screen);
+    },
+    setDecks(deckMap, slideMap = null) {
+      for (const [spotId, screen] of screens) {
+        screen.imageCache.clear();
+        const nextDeck = deckMap && typeof deckMap === 'object' ? deckMap[spotId] : null;
+        screen.customDeck = nextDeck?.slides?.length ? nextDeck : null;
+        const slides = getScreenSlides(screen);
+        const raw = slideMap && typeof slideMap === 'object' ? slideMap[spotId] : screen.slideIdx;
         screen.slideIdx = normalizeSlideIndex(Number.isInteger(raw) ? raw : 0, slides.length);
         renderScreen(screen);
       }
@@ -1623,7 +1735,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     stepSlide(spotId, delta = 1) {
       const screen = resolveScreen(spotId);
       if (!screen) return null;
-      const slides = currentSlides();
+      const slides = getScreenSlides(screen);
       const step = delta < 0 ? -1 : 1;
       screen.slideIdx = normalizeSlideIndex(screen.slideIdx + step, slides.length);
       return renderScreen(screen);
@@ -2432,6 +2544,12 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     setMeetingSlides(slideMap) {
       screens.setSlides(slideMap);
+    },
+    setMeetingDeck(spotId, deck, slideIndex = 0) {
+      return screens.setDeck(spotId, deck, slideIndex);
+    },
+    setMeetingDecks(deckMap, slideMap = null) {
+      screens.setDecks(deckMap, slideMap);
     },
     getMeetingSlide(spotId) {
       return screens.getSlide(spotId);

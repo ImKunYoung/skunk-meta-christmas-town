@@ -676,11 +676,10 @@ export function localizeNpc(def, locale = currentLocale) {
   if (overlay) {
     return { name: def.name, role: overlay.role, lines: overlay.lines, context: overlay.context };
   }
-  const ko = districtKoData?.npcs?.[id];
   return {
     name: def.name,
-    role: ko?.role ?? def.role ?? en?.role ?? '',
-    lines: ko?.lines ?? def.lines ?? en?.lines ?? [],
+    role: def.role ?? en?.role ?? '',
+    lines: def.lines ?? en?.lines ?? [],
   };
 }
 

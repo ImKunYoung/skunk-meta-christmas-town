@@ -1166,3 +1166,141 @@ test('createTransitSystem dirty-gates instanceMatrix uploads during reduced moti
     'steady trolley tick must not increment trolley instanceMatrix.version',
   );
 });
+
+test('riding a trolley or cable car into an undiscovered station discovers it and keeps disembark prompt intact', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const { spots } = await import('../shared/navigation.js');
+  const { resolveSpotDiscoveryFeedback } = await import('../src/spot-feedback.js');
+
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function checkInteractions\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'expected checkInteractions() in src/hud-session.js');
+  const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
+  assert.ok(idxSection4 > 0, 'expected section 4 marker in checkInteractions');
+  const trimmedFn = `${fnMatch[0].slice(0, idxSection4)}\n  }`;
+
+  const crownSpot = spots.find((s) => s.id === 'station-crown-hub');
+  const miradorEsteSpot = spots.find((s) => s.id === 'station-mirador-este');
+  assert.ok(crownSpot && miradorEsteSpot);
+
+  const discoveredSpots = new Set();
+  const toasts = [];
+  const prompts = [];
+  const celebrations = [];
+  let persistCalls = 0;
+  let syncCalls = 0;
+  let nowMs = 1000;
+  let currentPose = {
+    x: crownSpot.x,
+    north: crownSpot.north,
+    floor: crownSpot.floor + 2.0,
+    nearStation: {
+      id: 'teleferico-norte:start',
+      name: 'Crown Hub',
+      platform: [crownSpot.x, crownSpot.north, crownSpot.floor],
+    },
+    nextStation: {
+      id: 'teleferico-norte:end',
+      name: 'Mirador de las Estrellas',
+    },
+  };
+
+  const sandbox = {
+    self: { x: crownSpot.x, north: crownSpot.north, floor: crownSpot.floor + 2.0 },
+    riding: { kind: 'cablecar', vehicle: {}, stopRequested: false },
+    motion: { paused: false },
+    sitting: false,
+    photoMode: false,
+    place: 'Crown Hub',
+    events: [],
+    spots,
+    alebrijes: [],
+    triggeredEvents: new Set(),
+    eventCooldowns: new Map(),
+    discoveredSpots,
+    spottedAlebrijes: new Set(),
+    lastAlebrijeSpotCheckAt: -Infinity,
+    manualSelectionOrigin: null,
+    manualSelectionId: null,
+    actionCandidates: [],
+    performance: { now: () => nowMs },
+    setTransitEta: () => {},
+    localizeStation: (st) => st?.name ?? '',
+    localizeSpot: (s) => ({ name: s.name, subtitle: s.subtitle ?? '' }),
+    resolveSpotDiscoveryFeedback,
+    playFeedbackAudio: () => {},
+    persistJournalProgress: () => {
+      persistCalls += 1;
+    },
+    districtMap: {
+      syncProgress: () => {
+        syncCalls += 1;
+      },
+    },
+    world: {
+      yaw: 0,
+      pitch: 0,
+      celebrate: (...args) => celebrations.push(args),
+      setMood: () => {},
+      transit: { getRiderPose: () => currentPose },
+      alebrijes: { querySighting: () => null },
+    },
+    cocoAudio: {},
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    announcer: { announcePolite: () => {} },
+    setPrompt: (action) => prompts.push(action),
+    resolveSelectedAction: (candidates) => ({
+      candidates,
+      active: candidates[0] ?? null,
+      index: 0,
+    }),
+    t: (k) => k,
+    Math,
+    Number,
+    Set,
+    Map,
+    Infinity,
+  };
+
+  const checkInteractions = vm.runInNewContext(`(${trimmedFn})`, sandbox);
+
+  // 1. Cable car entering Crown Hub radius discovers station-crown-hub while keeping disembark prompt
+  checkInteractions();
+  assert.equal(discoveredSpots.has('station-crown-hub'), true);
+  assert.equal(persistCalls, 1);
+  assert.equal(syncCalls, 1);
+  assert.equal(celebrations.length, 1);
+  assert.equal(toasts.length, 1);
+  assert.ok(toasts[0].title.includes(crownSpot.name));
+  assert.equal(prompts.at(-1)?.type, 'disembark');
+
+  // 2. Trolley docking at Estación Mirador Este (balcony slightly outside 6.5m platform radius) discovers it via nearStation
+  nowMs += 500;
+  sandbox.self = {
+    x: miradorEsteSpot.x + 7.2,
+    north: miradorEsteSpot.north,
+    floor: miradorEsteSpot.floor + 0.85,
+  };
+  sandbox.riding = { kind: 'trolley', vehicle: {}, stopRequested: false };
+  sandbox.motion.paused = true;
+  currentPose = {
+    x: sandbox.self.x,
+    north: sandbox.self.north,
+    floor: sandbox.self.floor,
+    nearStation: {
+      id: 'trolley:east',
+      name: 'Estación Mirador Este',
+      platform: [miradorEsteSpot.x, miradorEsteSpot.north, miradorEsteSpot.floor],
+    },
+    nextStation: { id: 'trolley:north', name: 'Estación Panteón Norte' },
+  };
+
+  checkInteractions();
+  assert.equal(discoveredSpots.has('station-mirador-este'), true);
+  assert.equal(persistCalls, 2);
+  assert.equal(syncCalls, 2);
+  assert.equal(toasts.length, 2);
+  assert.ok(toasts[1].title.includes(miradorEsteSpot.name));
+  assert.equal(prompts.at(-1)?.type, 'disembark');
+});
