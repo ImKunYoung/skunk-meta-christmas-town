@@ -4441,16 +4441,18 @@ export function createHudSession(bridge) {
 
     if (act.type === 'npc') {
       const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
+      const allowContext = act.npc.lineCursor > 0;
       const speech = world.npcs.talk(act.npc, self.x, self.north, {
-        alebrije: Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
-        discoveredSpots,
-        district: act.npc.lineCursor > 0 ? currentArea : '',
-        repeat: act.npc.lineCursor > 0,
+        alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
+        discoveredSpots: allowContext ? discoveredSpots : null,
+        district: allowContext ? currentArea : '',
+        repeat: allowContext,
       });
       const npcId = act.npc?.def?.id ?? act.npc?.id;
       const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
       if (firstTime) {
         metNpcs.add(npcId);
+        world.npcs?.syncMetNpcs?.(metNpcs);
         persistJournalProgress();
         districtMap?.syncProgress();
       }
@@ -11609,6 +11611,7 @@ export function createHudSession(bridge) {
   for (const id of saved.spots) discoveredSpots.add(id);
   for (const id of saved.events) triggeredEvents.add(id);
   for (const id of saved.npcs) metNpcs.add(id);
+  world.npcs?.syncMetNpcs?.(metNpcs);
   for (const id of saved.alebrijes) spottedAlebrijes.add(id);
   drawMap();
   syncVolumeControls();
