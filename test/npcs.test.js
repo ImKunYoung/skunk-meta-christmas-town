@@ -1883,3 +1883,32 @@ test('2-waypoint NPC queues segment 1 for A* fallback when reversed polyline edg
     );
   });
 });
+
+test('every runtime NPC agent and nearbyNpcs() result exposes top-level id matching def.id', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+
+    assert.equal(agents.length, 69, 'expected 69 runtime NPC agents');
+    for (const agent of agents) {
+      assert.equal(typeof agent.id, 'string', `expected string id on ${agent.def.id}`);
+      assert.ok(agent.id.length > 0, `expected non-empty id on ${agent.def.id}`);
+      assert.equal(
+        agent.id,
+        agent.def.id,
+        `expected agent.id === agent.def.id for ${agent.def.id}`,
+      );
+
+      const nearby = sys.nearbyNpcs(agent.x, agent.north, agent.floor, 3.6);
+      assert.ok(nearby.includes(agent), `expected nearbyNpcs() to include ${agent.def.id}`);
+      for (const nearAgent of nearby) {
+        assert.equal(
+          nearAgent.id,
+          nearAgent.def.id,
+          `expected nearbyNpcs() agent.id === agent.def.id for ${nearAgent.def.id}`,
+        );
+      }
+    }
+  });
+});

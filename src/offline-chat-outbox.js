@@ -1,3 +1,5 @@
+import { restoreFocusBeforeHide } from './focus.js';
+
 export const MAX_OFFLINE_CHAT_OUTBOX = 5;
 export const OFFLINE_CHAT_FLUSH_INTERVAL_MS = 450;
 const RECENT_FLUSH_RECOVERY_MS = 2_000;
@@ -94,7 +96,7 @@ export function createOfflineChatOutboxController({
     clearBtn.id = 'chat-outbox-clear';
     clearBtn.className = 'chat-outbox-btn chat-outbox-clear target-min';
     clearBtn.addEventListener('click', () => {
-      clear({ announce: true, restoreFocus: true });
+      clear({ announce: true });
     });
 
     actionsEl.append(sendBtn, clearBtn);
@@ -125,6 +127,12 @@ export function createOfflineChatOutboxController({
   function render() {
     if (!outboxEl) return;
     if (entries.length === 0) {
+      if (!outboxEl.hidden) {
+        restoreFocusBeforeHide(outboxEl, {
+          doc,
+          candidates: [chatInput],
+        });
+      }
       outboxEl.hidden = true;
       delete outboxEl.dataset.state;
       return;
@@ -154,7 +162,14 @@ export function createOfflineChatOutboxController({
       previewEl.textContent = formatEntryPreview(nextEntry);
     }
     if (sendBtn) {
-      sendBtn.hidden = !pausedForRoomChange;
+      const nextHidden = !pausedForRoomChange;
+      if (nextHidden && !sendBtn.hidden) {
+        restoreFocusBeforeHide(sendBtn, {
+          doc,
+          candidates: [clearBtn, chatInput],
+        });
+      }
+      sendBtn.hidden = nextHidden;
       if (pausedForRoomChange) {
         const roomName = formatRoomName(pausedToRoomId || getActiveRoomId());
         sendBtn.textContent = t('chat.outboxSendAnyway');
@@ -231,23 +246,14 @@ export function createOfflineChatOutboxController({
     return { queued: true, count: entries.length, max: maxOutbox };
   }
 
-  function clear({ announce = false, restoreFocus = false } = {}) {
+  function clear({ announce = false } = {}) {
     const hadEntries = entries.length > 0;
-    const focusInsideOutbox =
-      restoreFocus &&
-      outboxEl &&
-      doc?.activeElement &&
-      typeof outboxEl.contains === 'function' &&
-      outboxEl.contains(doc.activeElement);
     stopFlush();
     entries.length = 0;
     pausedForRoomChange = false;
     pausedToRoomId = null;
     lastFlushed = null;
     render();
-    if (focusInsideOutbox && typeof chatInput?.focus === 'function') {
-      chatInput.focus();
-    }
     if (announce && hadEntries) {
       const notice = t('chat.outboxCleared');
       showChatStatus(notice);

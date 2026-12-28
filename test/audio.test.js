@@ -18,6 +18,7 @@ import {
   VOICE_DUCK_GAIN,
   VOICE_DUCK_RELEASE_SEC,
 } from '../src/audio.js';
+import { playFeedbackAudio, resolveStreetEventFeedback } from '../src/spot-feedback.js';
 
 function evalSpeakers(listener, speakerList) {
   const res = evaluateSpeakersInto(listener, speakerList, createSpeakerEvalState());
@@ -2491,7 +2492,13 @@ test('checkInteractions decouples station_bell and alebrije_swoop from ev.notes,
     playBell: () => {
       bellCalls += 1;
     },
+    resolveStreetEventFeedback,
+    playFeedbackAudio,
     cocoAudio: {
+      playNotes: (...args) => notesCalls.push(args),
+      playBell: () => {
+        bellCalls += 1;
+      },
       playAlebrijeSwoop: (pan) => swoopCalls.push(pan),
     },
     showToast: () => {},

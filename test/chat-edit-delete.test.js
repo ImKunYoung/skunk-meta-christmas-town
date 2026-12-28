@@ -6,7 +6,12 @@ import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
 import { CHAT_EDIT_WINDOW_MS } from '../shared/chat-reactions.js';
 import { createChatChannelStore } from '../src/chat-channels.js';
-import { populateChatLine, refreshChatLogLocale } from '../src/chat-format.js';
+import {
+  findAdjacentChatLineControl,
+  findFocusableChatLineControl,
+  populateChatLine,
+  refreshChatLogLocale,
+} from '../src/chat-format.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
 
 async function startServer(t, options = {}) {
@@ -782,6 +787,226 @@ test('populateChatLine renders author edit/delete, host Room-only delete, inline
     assert.equal(
       hostTombstone.querySelectorAll('.chat-tombstone')[0].textContent,
       '방장이 메시지를 삭제했습니다',
+    );
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('populateChatLine restoreLine re-opens action bar and focuses .chat-edit-btn or .chat-react-trigger when edit window expires', () => {
+  const prevLocale = getLocale();
+  setLocale('en');
+  try {
+    const doc = createFakeDom();
+    doc.activeElement = null;
+    const origCreate = doc.createElement;
+    doc.createElement = (tag) => {
+      const node = origCreate(tag);
+      node.focus = (opts) => {
+        node.focused = true;
+        node.lastFocusOptions = opts;
+        doc.activeElement = node;
+      };
+      node.contains = (target) => {
+        let cur = target;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      };
+      return node;
+    };
+
+    const ctx = {
+      selfId: 'self-1',
+      selfName: 'Alice',
+      others: new Map(),
+      blockedPeers: new Set(),
+      isHost: false,
+      now: 10_000,
+      t: realT,
+      formatChatTime: () => '12:00',
+      onEdit: () => {},
+      onDelete: () => {},
+      doc,
+    };
+
+    const line = doc.createElement('li');
+    populateChatLine(
+      line,
+      {
+        messageId: 'msg-focus-1',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'Original text',
+        timestamp: 5_000,
+        scope: 'room',
+      },
+      ctx,
+    );
+
+    // 1. Escape cancels edit -> keeps is-react-open + aria-expanded="true" and focuses .chat-edit-btn
+    line.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
+    const editInput = line.querySelectorAll('.chat-edit-input')[0];
+    editInput.listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.equal(line.classList.contains('is-react-open'), true);
+    const triggerAfterEsc = line.querySelectorAll('.chat-react-trigger')[0];
+    const editBtnAfterEsc = line.querySelectorAll('.chat-edit-btn')[0];
+    assert.equal(triggerAfterEsc.getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.activeElement, editBtnAfterEsc);
+    assert.deepEqual(editBtnAfterEsc.lastFocusOptions, { preventScroll: true });
+
+    // 2. Cancel button restores is-react-open and focuses .chat-edit-btn
+    editBtnAfterEsc.listeners.click({});
+    line.querySelectorAll('.chat-edit-cancel')[0].listeners.click({});
+    assert.equal(line.classList.contains('is-react-open'), true);
+    assert.equal(
+      line.querySelectorAll('.chat-react-trigger')[0].getAttribute('aria-expanded'),
+      'true',
+    );
+    assert.equal(doc.activeElement, line.querySelectorAll('.chat-edit-btn')[0]);
+
+    // 3. Unchanged submit restores is-react-open and focuses .chat-edit-btn
+    line.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
+    line
+      .querySelectorAll('.chat-edit-input')[0]
+      .listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    assert.equal(line.classList.contains('is-react-open'), true);
+    assert.equal(doc.activeElement, line.querySelectorAll('.chat-edit-btn')[0]);
+
+    // 4. Edit window expires while editing -> falls back to .chat-react-trigger
+    line.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
+    ctx.now = 5_000 + CHAT_EDIT_WINDOW_MS + 1;
+    line.querySelectorAll('.chat-edit-cancel')[0].listeners.click({});
+    assert.equal(line.querySelectorAll('.chat-edit-btn').length, 0);
+    assert.equal(line.classList.contains('is-react-open'), true);
+    const triggerExpired = line.querySelectorAll('.chat-react-trigger')[0];
+    assert.equal(triggerExpired.getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.activeElement, triggerExpired);
+    assert.deepEqual(triggerExpired.lastFocusOptions, { preventScroll: true });
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('delete confirmBtn restores focus before removing confirmBar and adjacent chat line helpers resolve nearest focusable control', () => {
+  const prevLocale = getLocale();
+  setLocale('en');
+  try {
+    const doc = createFakeDom();
+    doc.activeElement = null;
+    const origCreate = doc.createElement;
+    doc.createElement = (tag) => {
+      const node = origCreate(tag);
+      node.focus = (opts) => {
+        node.focused = true;
+        node.lastFocusOptions = opts;
+        doc.activeElement = node;
+      };
+      node.contains = (target) => {
+        let cur = target;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      };
+      return node;
+    };
+
+    const chatLog = doc.createElement('ol');
+    chatLog.id = 'chat-log';
+    const deletedIds = [];
+    const ctx = {
+      selfId: 'self-1',
+      selfName: 'Alice',
+      others: new Map(),
+      blockedPeers: new Set(),
+      isHost: false,
+      now: 10_000,
+      t: realT,
+      formatChatTime: () => '12:00',
+      onDelete: (id) => deletedIds.push(id),
+      doc,
+    };
+
+    const line1 = doc.createElement('li');
+    const line2 = doc.createElement('li');
+    const line3 = doc.createElement('li');
+    populateChatLine(
+      line1,
+      {
+        messageId: 'm1',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'First',
+        timestamp: 1000,
+      },
+      ctx,
+    );
+    populateChatLine(
+      line2,
+      {
+        messageId: 'm2',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'Second',
+        timestamp: 2000,
+      },
+      ctx,
+    );
+    populateChatLine(
+      line3,
+      {
+        messageId: 'm3',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'Third',
+        timestamp: 3000,
+      },
+      ctx,
+    );
+    chatLog.append(line1, line2, line3);
+
+    // Click Delete -> confirmBtn gets focus -> clicking confirm moves focus to deleteBtn before removing confirmBar
+    const deleteBtn = line2.querySelectorAll('.chat-delete-btn')[0];
+    deleteBtn.listeners.click({});
+    const confirmBtn = line2.querySelectorAll('.chat-delete-confirm-btn')[0];
+    assert.equal(doc.activeElement, confirmBtn);
+    confirmBtn.listeners.click({});
+    assert.deepEqual(deletedIds, ['m2']);
+    assert.equal(line2.querySelectorAll('.chat-delete-confirm').length, 0);
+    assert.equal(doc.activeElement, deleteBtn);
+    assert.deepEqual(deleteBtn.lastFocusOptions, { preventScroll: true });
+
+    // Adjacent control lookup prefers next sibling line, then previous sibling line
+    assert.equal(
+      findFocusableChatLineControl(line1, doc),
+      line1.querySelectorAll('.chat-react-trigger')[0],
+    );
+    assert.equal(
+      findAdjacentChatLineControl(chatLog, { referenceLine: line2, doc }),
+      line3.querySelectorAll('.chat-react-trigger')[0],
+    );
+    assert.equal(
+      findAdjacentChatLineControl(chatLog, { referenceLine: line3, doc }),
+      line2.querySelectorAll('.chat-react-trigger')[0],
+    );
+
+    // Search-filtered lookup using previousMessageIds finds surviving adjacent line
+    line2.remove();
+    assert.equal(
+      findAdjacentChatLineControl(chatLog, {
+        previousMessageIds: ['m1', 'm2', 'm3'],
+        focusedIndex: 1,
+        doc,
+      }),
+      line3.querySelectorAll('.chat-react-trigger')[0],
     );
   } finally {
     setLocale(prevLocale);

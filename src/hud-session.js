@@ -16,6 +16,7 @@ import {
   regionAt,
   resolveSlidingStep,
   spots,
+  transit,
   WALK_SPEED,
   walks,
 } from '../shared/navigation.js';
@@ -62,6 +63,8 @@ import {
   CHAT_MAX_LENGTH,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
   filterMentionCandidates,
+  findAdjacentChatLineControl,
+  findFocusableChatLineControl,
   findMentionQuery,
   formatTypingIndicator,
   insertEmojiAtCursor,
@@ -83,6 +86,7 @@ import { setFieldErrorState } from './field-error.js';
 import {
   createBackgroundInertController,
   getFocusableWithin,
+  preserveFocusAcrossUpdate,
   reconcileChildren,
   restoreFocusBeforeHide,
   setElementDisabled,
@@ -159,6 +163,13 @@ import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
 } from './shortcuts.js';
+import {
+  isCandleShrine,
+  playFeedbackAudio,
+  resolveSpotDiscoveryFeedback,
+  resolveSpotInteractionFeedback,
+  resolveStreetEventFeedback,
+} from './spot-feedback.js';
 import {
   computeVisitorCardPosition,
   createVisitorActionRows,
@@ -1008,6 +1019,14 @@ export function createHudSession(bridge) {
     bannerEl: chatRoomTopic,
     textEl: chatRoomTopicText,
     dismissEl: chatRoomTopicDismiss,
+    doc: document,
+    fallbackCandidates: () => [
+      [chatTabAll, chatTabRoom, chatTabNearby, chatTabDm].find(
+        (tab) => tab?.getAttribute?.('aria-selected') === 'true',
+      ) ?? chatTabAll,
+      chatSearchInput,
+      chatLog,
+    ],
   });
   const chatToggle = get('chat-toggle');
   const chatAlertToggle = get('chat-alert-toggle');
@@ -1527,6 +1546,8 @@ export function createHudSession(bridge) {
   let photoCaptureToken = 0;
   let controlsHelp = null;
   let pendingControlsHelpOpen = null;
+  let inviteShare = null;
+  let pendingInviteShareOpen = null;
 
   const loadPhotoModule = createDeferredLoader(() => import('./photo.js'), {
     rethrow: true,
@@ -2026,60 +2047,88 @@ export function createHudSession(bridge) {
 
   function renderChatDmThreads() {
     if (!chatDmThreads) return;
-    if (chatChannels.getActiveTab() !== 'dm') {
-      chatDmThreads.hidden = true;
-      chatDmThreads.replaceChildren();
-      return;
-    }
-    const partners = chatChannels.getDmPartners(self?.id);
-    if (partners.length === 0) {
-      chatDmThreads.hidden = true;
-      chatDmThreads.replaceChildren();
-      return;
-    }
-    const activePartnerId = chatChannels.getActiveDmPartnerId();
-    const frag = document.createDocumentFragment();
+    preserveFocusAcrossUpdate(
+      chatDmThreads,
+      () => {
+        if (chatChannels.getActiveTab() !== 'dm') {
+          chatDmThreads.hidden = true;
+          chatDmThreads.replaceChildren();
+          return;
+        }
+        const partners = chatChannels.getDmPartners(self?.id);
+        if (partners.length === 0) {
+          chatDmThreads.hidden = true;
+          chatDmThreads.replaceChildren();
+          return;
+        }
+        const activePartnerId = chatChannels.getActiveDmPartnerId();
+        const frag = document.createDocumentFragment();
 
-    const allBtn = document.createElement('button');
-    allBtn.type = 'button';
-    allBtn.className = 'chat-dm-chip';
-    allBtn.dataset.dmPartner = '';
-    allBtn.setAttribute('aria-pressed', String(activePartnerId === null));
-    const allLabel = document.createElement('span');
-    allLabel.className = 'chat-dm-chip-label';
-    allLabel.textContent = t('chat.dmThreadAll');
-    allBtn.append(allLabel);
-    frag.append(allBtn);
+        const allBtn = document.createElement('button');
+        allBtn.type = 'button';
+        allBtn.className = 'chat-dm-chip';
+        allBtn.dataset.dmPartner = '';
+        allBtn.setAttribute('aria-pressed', String(activePartnerId === null));
+        const allLabel = document.createElement('span');
+        allLabel.className = 'chat-dm-chip-label';
+        allLabel.textContent = t('chat.dmThreadAll');
+        allBtn.append(allLabel);
+        frag.append(allBtn);
 
-    for (const partner of partners) {
-      const livePeer = others.get(partner.id);
-      const displayName = livePeer?.name || partner.name;
-      const isSelected = activePartnerId === partner.id;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'chat-dm-chip';
-      btn.dataset.dmPartner = partner.id;
-      btn.setAttribute('aria-pressed', String(isSelected));
-      const label = document.createElement('span');
-      label.className = 'chat-dm-chip-label';
-      label.textContent = displayName;
-      btn.append(label);
-      if (partner.unreadCount > 0 && !isSelected) {
-        const badge = document.createElement('span');
-        badge.className = 'chat-dm-chip-badge';
-        badge.setAttribute('aria-hidden', 'true');
-        badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
-        btn.append(badge);
-        btn.setAttribute(
-          'aria-label',
-          t('chat.dmThreadUnreadAria', { name: displayName, count: partner.unreadCount }),
-        );
-      }
-      frag.append(btn);
-    }
+        for (const partner of partners) {
+          const livePeer = others.get(partner.id);
+          const displayName = livePeer?.name || partner.name;
+          const isSelected = activePartnerId === partner.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'chat-dm-chip';
+          btn.dataset.dmPartner = partner.id;
+          btn.setAttribute('aria-pressed', String(isSelected));
+          const label = document.createElement('span');
+          label.className = 'chat-dm-chip-label';
+          label.textContent = displayName;
+          btn.append(label);
+          if (partner.unreadCount > 0 && !isSelected) {
+            const badge = document.createElement('span');
+            badge.className = 'chat-dm-chip-badge';
+            badge.setAttribute('aria-hidden', 'true');
+            badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
+            btn.append(badge);
+            btn.setAttribute(
+              'aria-label',
+              t('chat.dmThreadUnreadAria', { name: displayName, count: partner.unreadCount }),
+            );
+          }
+          frag.append(btn);
+        }
 
-    chatDmThreads.replaceChildren(frag);
-    chatDmThreads.hidden = false;
+        chatDmThreads.replaceChildren(frag);
+        chatDmThreads.hidden = false;
+      },
+      {
+        doc: document,
+        capture: (active) => {
+          const chip =
+            active?.closest?.('.chat-dm-chip') ??
+            (active?.classList?.contains?.('chat-dm-chip') ? active : null);
+          return chip && typeof chip.dataset?.dmPartner === 'string'
+            ? chip.dataset.dmPartner
+            : null;
+        },
+        resolveTarget: (partnerId) => {
+          if (partnerId === null || chatDmThreads.hidden) return null;
+          for (const chip of chatDmThreads.querySelectorAll('.chat-dm-chip')) {
+            if (chip.dataset.dmPartner === partnerId) return chip;
+          }
+          return null;
+        },
+        candidates: () => [
+          chatDmThreads.hidden ? null : chatDmThreads.querySelector?.('.chat-dm-chip'),
+          chatTabDm,
+          chatLog,
+        ],
+      },
+    );
   }
 
   function selectDmPartnerChip(partnerId) {
@@ -3950,39 +3999,27 @@ export function createHudSession(bridge) {
           persistJournalProgress();
           districtMap?.syncProgress();
           eventCooldowns.set(ev.id, nowMs);
-          world.celebrate(ev.effect, x, north, floor);
-          if (ev.notes) playNotes(ev.notes);
-          if (ev.effect === 'station_bell') {
-            playBell();
-          } else if (ev.effect === 'alebrije_swoop') {
-            const dx = ev.x - x;
-            const dn = ev.north - north;
-            const horiz = Math.hypot(dx, dn);
-            const yaw = Number.isFinite(world.yaw) ? world.yaw : 0;
-            const rightX = Math.cos(yaw);
-            const rightN = -Math.sin(yaw);
-            const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-            cocoAudio.playAlebrijeSwoop?.(pan);
-          }
+          const feedback = resolveStreetEventFeedback(ev, {
+            firstTime: true,
+            player: { x, north },
+            yaw: world.yaw,
+          });
+          world.celebrate(feedback.effect, x, north, floor);
+          playFeedbackAudio(cocoAudio, feedback.audio);
+          playFeedbackAudio(cocoAudio, feedback.extraAudio);
           const locEv = localizeEvent(ev);
           showToast(`${locEv.title} (${triggeredEvents.size}/${events.length})`, locEv.detail);
           break;
         } else if (nowMs - lastAt > 42_000) {
           // Re-visiting any street gently replays its magical visual swirl so every walk stays alive!
           eventCooldowns.set(ev.id, nowMs);
-          world.celebrate(ev.effect, x, north, floor);
-          if (ev.effect === 'station_bell') {
-            playBell();
-          } else if (ev.effect === 'alebrije_swoop') {
-            const dx = ev.x - x;
-            const dn = ev.north - north;
-            const horiz = Math.hypot(dx, dn);
-            const yaw = Number.isFinite(world.yaw) ? world.yaw : 0;
-            const rightX = Math.cos(yaw);
-            const rightN = -Math.sin(yaw);
-            const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-            cocoAudio.playAlebrijeSwoop?.(pan);
-          }
+          const feedback = resolveStreetEventFeedback(ev, {
+            firstTime: false,
+            player: { x, north },
+            yaw: world.yaw,
+          });
+          world.celebrate(feedback.effect, x, north, floor);
+          playFeedbackAudio(cocoAudio, feedback.extraAudio);
           break;
         }
       }
@@ -4006,13 +4043,12 @@ export function createHudSession(bridge) {
       discoveredSpots.add(nearestSpot.id);
       persistJournalProgress();
       districtMap?.syncProgress();
-      world.celebrate(nearestSpot.event, x, north, floor);
-      if (
-        nearestSpot.kind === 'shop' ||
-        nearestSpot.kind === 'shrine' ||
-        nearestSpot.kind === 'concert'
-      )
-        playNotes();
+      const feedback = resolveSpotDiscoveryFeedback(nearestSpot, {
+        player: { x, north },
+        yaw: world.yaw,
+      });
+      world.celebrate(feedback.effect, x, north, floor);
+      playFeedbackAudio(cocoAudio, feedback.audio);
       const locSpot = localizeSpot(nearestSpot);
       showToast(`${locSpot.name} (${discoveredSpots.size}/${spots.length})`, locSpot.subtitle);
     }
@@ -4189,7 +4225,7 @@ export function createHudSession(bridge) {
       let label = locSpot.action;
       if (spot.kind === 'fitness' && gymReps > 0)
         label = t('prompt.fitnessReps', { action: locSpot.action, count: gymReps });
-      else if (spot.kind === 'shrine' && candlesLit > 0)
+      else if (isCandleShrine(spot) && candlesLit > 0)
         label = t('prompt.candlesLit', { action: locSpot.action, count: candlesLit });
       else if (spot.kind === 'supermarket' && marketSamples > 0)
         label = t('prompt.marketSamples', { action: locSpot.action, count: marketSamples });
@@ -4451,53 +4487,28 @@ export function createHudSession(bridge) {
         triggerMeetingSlideAction(spot.id, action);
         return;
       }
-      if (spot.kind === 'supermarket') {
-        marketSamples += 1;
-        playNotes([523.25, 659.25, 783.99, 1046.5], 'sine', 0.05, 0.5);
-        world.celebrate('supermarket_chime', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.marketDetail', { count: marketSamples }));
-        checkInteractions();
-        return;
+      const feedback = resolveSpotInteractionFeedback(spot, {
+        locSpot,
+        transit,
+        counters: { gymReps, candlesLit, marketSamples },
+        player: self,
+        yaw: world.yaw,
+      });
+      gymReps = feedback.counters.gymReps;
+      candlesLit = feedback.counters.candlesLit;
+      marketSamples = feedback.counters.marketSamples;
+      playFeedbackAudio(cocoAudio, feedback.audio);
+      if (feedback.effect) {
+        world.celebrate(feedback.effect, self.x, self.north, self.floor);
       }
-      if (spot.kind === 'fitness') {
-        gymReps += 1;
-        const milestone = gymReps % 3 === 0;
-        if (milestone) world.celebrate('concert_finale', self.x, self.north, self.floor);
-        showToast(
-          t('toast.fitnessTitle', { count: gymReps }),
-          milestone ? t('toast.fitnessMilestone') : t('toast.fitnessContinue'),
-        );
-        checkInteractions();
-        return;
-      }
-      if (spot.kind === 'shop' || spot.kind === 'concert') {
-        playNotes([293.66, 369.99, 440.0, 587.33, 739.99]);
-        world.celebrate('concert_finale', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.concertDetail'));
-        return;
-      }
-      if (spot.kind === 'shrine') {
-        candlesLit += 1;
-        playNotes([261.63, 329.63, 392.0, 523.25]);
-        world.celebrate('shrine_lanterns', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.shrineDetail', { count: candlesLit }));
-        checkInteractions();
-        return;
-      }
-      if (spot.kind === 'cave') {
-        playNotes([392.0, 493.88, 587.33, 783.99], 'sine', 0.08, 1.1);
-        world.celebrate('crystal_shimmer', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.caveDetail'));
-        return;
-      }
-      if (spot.kind === 'station') {
-        playBell();
-        world.celebrate('station_bell', self.x, self.north, self.floor);
-        showToast(locSpot.name, t('toast.stationDetail'));
-        return;
-      }
-      world.celebrate(spot.event, self.x, self.north, self.floor);
-      showToast(locSpot.name, locSpot.subtitle);
+      const toastTitle = feedback.toast.titleKey
+        ? t(feedback.toast.titleKey, feedback.toast.titleParams)
+        : feedback.toast.title;
+      const toastDetail = feedback.toast.detailKey
+        ? t(feedback.toast.detailKey, feedback.toast.detailParams)
+        : feedback.toast.detail;
+      showToast(toastTitle, toastDetail);
+      if (feedback.refreshInteractions) checkInteractions();
     }
   }
 
@@ -5410,6 +5421,104 @@ export function createHudSession(bridge) {
     },
   });
 
+  function isInviteShareOpen() {
+    return Boolean(
+      (inviteShare?.modal && !inviteShare.modal.hidden) || pendingInviteShareOpen !== null,
+    );
+  }
+
+  function syncInviteShareTriggers(expanded = isInviteShareOpen()) {
+    syncLazyOverlayTriggers([hudInviteButton, rosterSoloInvite, soloWelcomeInvite], {
+      controlsId: 'invite-share-modal',
+      mounted: Boolean(inviteShare?.modal),
+      expanded,
+    });
+  }
+
+  const ensureInviteShare = createDeferredLoader(
+    () =>
+      Promise.all([
+        import('./hud-modal-chrome.css'),
+        import('./invite-share-modal.css'),
+        import('./invite-share-modal.js'),
+      ]).then(([, , { createInviteShareModal }]) => {
+        inviteShare = createInviteShareModal({
+          container: hud,
+          isOpen: isInviteShareOpen,
+          onClose: (reason) => overlayManager.close('invite-share', { reason }),
+          wireFocusTrap,
+          announcer,
+          t,
+          getInviteContext: () => ({
+            roomId: getActiveRoomId(),
+            locked: Boolean(roomSettings.locked),
+            hasPasscode: Boolean(roomSettings.hasPasscode),
+            buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),
+          }),
+          onCopy: ({ includeLocation }) => copyInviteLink({ includeLocation }),
+        });
+        inviteShareOverlay.element = inviteShare.modal;
+        syncInviteShareTriggers();
+        if (getLocale() !== 'en') {
+          applyStaticLocale(inviteShare.modal);
+        }
+        if (pendingInviteShareOpen !== null) {
+          const options = pendingInviteShareOpen;
+          pendingInviteShareOpen = null;
+          inviteShare.open(options);
+          overlayManager.syncExpandedState('invite-share', true);
+          syncInviteShareTriggers(true);
+        }
+        return inviteShare;
+      }),
+    {
+      fallback: null,
+      triggers: () => [hudInviteButton, rosterSoloInvite, soloWelcomeInvite].filter(Boolean),
+      logLabel: 'invite share',
+      onError() {
+        const failedOptions = pendingInviteShareOpen;
+        pendingInviteShareOpen = null;
+        overlayManager.syncExpandedState('invite-share', false);
+        syncInviteShareTriggers(false);
+        showHudDeferredLoadError('invite', () => {
+          overlayManager.open('invite-share', {
+            ...(failedOptions ?? {}),
+            opener: hudInviteButton,
+          });
+        });
+      },
+    },
+  );
+
+  const inviteShareOverlay = overlayManager.register('invite-share', {
+    element: null,
+    trigger: hudInviteButton,
+    triggers: [hudInviteButton, rosterSoloInvite, soloWelcomeInvite].filter(Boolean),
+    expandedTriggers: [hudInviteButton].filter(Boolean),
+    pausesWorldRender: true,
+    isOpen: isInviteShareOpen,
+    open: ({ scope } = {}) => {
+      clearInput();
+      const options = scope ? { scope } : {};
+      if (inviteShare) {
+        inviteShare.open(options);
+        overlayManager.syncExpandedState('invite-share', true);
+        syncInviteShareTriggers(true);
+      } else {
+        pendingInviteShareOpen = options;
+        overlayManager.syncExpandedState('invite-share', true);
+        syncInviteShareTriggers(true);
+        void ensureInviteShare();
+      }
+    },
+    close: () => {
+      pendingInviteShareOpen = null;
+      if (inviteShare) inviteShare.close();
+      overlayManager.syncExpandedState('invite-share', false);
+      syncInviteShareTriggers(false);
+    },
+  });
+
   const visitorCardOverlay = overlayManager.register('visitor-action-card', {
     element: null,
     triggerSelector: 'button.avatar-name[data-visitor-id]',
@@ -6028,6 +6137,7 @@ export function createHudSession(bridge) {
       riding ||
       document.pointerLockElement === canvas ||
       isControlsHelpOpen() ||
+      isInviteShareOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -6620,24 +6730,32 @@ export function createHudSession(bridge) {
 
   const validSpotIds = new Set(spots.map((spot) => spot.id));
 
-  async function copyInviteLink() {
-    const nearestSpot = self ? findNearestSpot(spots, self.x, self.north, self.floor) : null;
-    const url = self
-      ? buildInviteUrl({
-          origin: window.location.origin,
-          pathname: window.location.pathname,
-          roomId: getActiveRoomId(),
-          hostId: self.id,
-          x: self.x,
-          north: self.north,
-          floor: self.floor,
-          angle: self.angle,
-          spotId: nearestSpot?.id,
-        })
-      : window.location.href;
+  function buildCurrentInviteUrl({ includeLocation = true } = {}) {
+    if (!self) return window.location.href;
+    const nearestSpot = includeLocation
+      ? findNearestSpot(spots, self.x, self.north, self.floor)
+      : null;
+    return buildInviteUrl({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      roomId: getActiveRoomId(),
+      hostId: self.id,
+      x: self.x,
+      north: self.north,
+      floor: self.floor,
+      angle: self.angle,
+      spotId: nearestSpot?.id,
+      includeLocation,
+    });
+  }
+
+  async function copyInviteLink({ includeLocation = true } = {}) {
+    const url = buildCurrentInviteUrl({ includeLocation });
     const copied = await copyTextToClipboard(url);
     if (copied) {
-      let detail = t('toast.inviteCopiedDetail');
+      let detail = includeLocation
+        ? t('toast.inviteCopiedDetail')
+        : t('toast.inviteRoomCopiedDetail');
       if (roomSettings.locked && roomSettings.hasPasscode) {
         detail = `${detail} ${t('toast.inviteCopiedLockedPasscodeNote')}`;
       } else if (roomSettings.locked) {
@@ -6649,6 +6767,7 @@ export function createHudSession(bridge) {
     } else {
       showToast(t('toast.inviteCopyFallbackTitle'), url);
     }
+    return { copied, url };
   }
 
   async function copyLandmarkLink({ spotId, title } = {}, { showFeedbackToast = true } = {}) {
@@ -7776,12 +7895,55 @@ export function createHudSession(bridge) {
     if (!result.isVisibleInActiveTab) return true;
     const activeQuery = typeof chatQuery === 'string' ? chatQuery.trim() : '';
     if (activeQuery) {
-      renderChatLogForActiveTab();
-      return true;
+      return preserveFocusAcrossUpdate(
+        chatLog,
+        () => {
+          renderChatLogForActiveTab();
+          return true;
+        },
+        {
+          doc: document,
+          capture: (active) => {
+            const focusedLine = active?.closest?.('li') ?? null;
+            const children = Array.from(chatLog.children);
+            return {
+              focusedMessageId: focusedLine?.dataset?.messageId ?? packet.messageId,
+              focusedIndex: focusedLine ? children.indexOf(focusedLine) : -1,
+              previousMessageIds: children.map((child) => child?.dataset?.messageId ?? null),
+            };
+          },
+          resolveTarget: (state) => {
+            const updatedLine = state?.focusedMessageId
+              ? findRenderedChatLineById(state.focusedMessageId)
+              : null;
+            return (
+              findFocusableChatLineControl(updatedLine, document) ??
+              findAdjacentChatLineControl(chatLog, {
+                previousMessageIds: state?.previousMessageIds,
+                focusedIndex: state?.focusedIndex ?? -1,
+                doc: document,
+              })
+            );
+          },
+          candidates: [chatLog],
+        },
+      );
     }
     const line = findRenderedChatLineById(packet.messageId);
     if (line) {
-      populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+      preserveFocusAcrossUpdate(
+        line,
+        () => {
+          populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+        },
+        {
+          doc: document,
+          resolveTarget: () =>
+            findFocusableChatLineControl(line, document) ??
+            findAdjacentChatLineControl(chatLog, { referenceLine: line, doc: document }),
+          candidates: [chatLog],
+        },
+      );
     }
     return true;
   }
@@ -7799,7 +7961,18 @@ export function createHudSession(bridge) {
     if (!result.isVisibleInActiveTab) return true;
     const line = findRenderedChatLineById(packet.messageId);
     if (line) {
-      populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+      preserveFocusAcrossUpdate(
+        line,
+        () => {
+          populateChatLine(line, { ...result.entry, isRemoteLive: false }, makeChatCtx());
+        },
+        {
+          doc: document,
+          resolveTarget: () =>
+            findAdjacentChatLineControl(chatLog, { referenceLine: line, doc: document }),
+          candidates: [chatLog],
+        },
+      );
     }
     return true;
   }
@@ -7816,7 +7989,19 @@ export function createHudSession(bridge) {
       if (!messageId) continue;
       const entry = chatChannels.getMessageById(messageId);
       if (entry && entry.channel === 'room' && !entry.deleted) {
-        populateChatLine(child, { ...entry, isRemoteLive: false }, ctx);
+        preserveFocusAcrossUpdate(
+          child,
+          () => {
+            populateChatLine(child, { ...entry, isRemoteLive: false }, ctx);
+          },
+          {
+            doc: document,
+            resolveTarget: () =>
+              findFocusableChatLineControl(child, document) ??
+              findAdjacentChatLineControl(chatLog, { referenceLine: child, doc: document }),
+            candidates: [chatLog],
+          },
+        );
       }
     }
   }
@@ -10073,8 +10258,9 @@ export function createHudSession(bridge) {
     releaseHudFocus(event);
   });
   const handleInviteClick = (event) => {
-    void copyInviteLink();
-    releaseHudFocus(event);
+    event.stopPropagation();
+    const opener = event.currentTarget ?? hudInviteButton;
+    overlayManager.open('invite-share', { opener });
   };
   hudInviteButton?.addEventListener('click', handleInviteClick);
   rosterSoloInvite?.addEventListener('click', handleInviteClick);
@@ -10104,6 +10290,7 @@ export function createHudSession(bridge) {
         event.ctrlKey ||
         overlayManager.hasOpenOverlay() ||
         isControlsHelpOpen() ||
+        isInviteShareOpen() ||
         districtMap?.isOpen() ||
         pendingMapOpen !== null
       )
@@ -10283,7 +10470,13 @@ export function createHudSession(bridge) {
       wayfinding.stopFollowing({ reason: 'escape' });
       return true;
     }
-    if (isEditableTarget(event.target) || isControlsHelpOpen()) return false;
+    if (
+      isEditableTarget(event.target) ||
+      isControlsHelpOpen() ||
+      (typeof isInviteShareOpen === 'function' && isInviteShareOpen())
+    ) {
+      return false;
+    }
     if (
       CLICK_CANCEL_KEYS.has(event.code) &&
       (clickToMove?.isActive() ||
@@ -10800,6 +10993,7 @@ export function createHudSession(bridge) {
         document.pointerLockElement !== canvas &&
         !overlayManager.hasOpenOverlay() &&
         !isControlsHelpOpen() &&
+        !isInviteShareOpen() &&
         !districtMap?.isOpen() &&
         pendingMapOpen === null,
     );
@@ -10877,6 +11071,7 @@ export function createHudSession(bridge) {
       document.pointerLockElement === canvas ||
       overlayManager.hasOpenOverlay() ||
       isControlsHelpOpen() ||
+      isInviteShareOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -10940,6 +11135,7 @@ export function createHudSession(bridge) {
           world &&
           !overlayManager.hasOpenOverlay() &&
           !isControlsHelpOpen() &&
+          !isInviteShareOpen() &&
           !districtMap?.isOpen() &&
           pendingMapOpen === null
         ) {
@@ -11357,6 +11553,9 @@ export function createHudSession(bridge) {
     refreshInteractiveToastLocale();
     districtMap?.refreshLocale?.();
     controlsHelp?.refreshDiagnostics?.();
+    if (isInviteShareOpen()) {
+      inviteShare?.refresh?.();
+    }
     updateHudRoomBadge();
     onboardingChecklist?.refreshLocale();
   }

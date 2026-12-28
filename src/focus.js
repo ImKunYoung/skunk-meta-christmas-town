@@ -121,6 +121,56 @@ export function restoreFocusBeforeDisable(
   });
 }
 
+export function preserveFocusAcrossUpdate(
+  container,
+  update,
+  {
+    doc = typeof document !== 'undefined' ? document : null,
+    capture = null,
+    resolveTarget = null,
+    candidates = [],
+    fallback = null,
+  } = {},
+) {
+  const targetDoc =
+    doc ?? container?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const active = targetDoc?.activeElement ?? null;
+  const hadFocus = Boolean(container && active && isTargetOrDescendant(container, active));
+  const captured = hadFocus && typeof capture === 'function' ? capture(active) : undefined;
+
+  const result = typeof update === 'function' ? update() : undefined;
+
+  if (!hadFocus) return result;
+
+  const targets = [];
+  if (typeof resolveTarget === 'function') {
+    const resolved = resolveTarget(captured, active);
+    if (Array.isArray(resolved)) {
+      targets.push(...resolved);
+    } else if (resolved) {
+      targets.push(resolved);
+    }
+  }
+
+  const rawCandidates =
+    typeof candidates === 'function' ? candidates(captured, active) : candidates;
+  if (Array.isArray(rawCandidates)) {
+    targets.push(...rawCandidates);
+  }
+
+  for (const target of targets) {
+    if (target && isFocusableElement(target, targetDoc)) {
+      target.focus({ preventScroll: true });
+      return result;
+    }
+  }
+
+  if (typeof fallback === 'function') {
+    fallback(captured, active);
+  }
+  return result;
+}
+
 export function setElementHidden(container, hidden, options) {
   if (!container) return false;
   const nextHidden = Boolean(hidden);

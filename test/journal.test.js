@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
+import * as THREE from 'three';
 import { alebrijes, allTransitPlatforms, events, npcs, spots } from '../shared/navigation.js';
+import { t } from '../src/i18n.js';
 import {
   districtOf,
   groupByDistrict,
@@ -10,6 +14,8 @@ import {
   saveProgress,
   spotCategory,
 } from '../src/journal.js';
+import { createNpcSystem } from '../src/npcs.js';
+import { withMockDom } from './helpers/mock-dom.js';
 
 function createMemoryStorage() {
   const store = new Map();
@@ -199,4 +205,108 @@ test('loadProgress and saveProgress persist NPC and alebrije discoveries while k
   assert.deepEqual([...loaded.events], [sampleEvent]);
   assert.deepEqual([...loaded.npcs], [sampleNpc]);
   assert.deepEqual([...loaded.alebrijes], [sampleAlebrije]);
+});
+
+test('nearbyNpcs() talk round-trips met residents through coco.exploration.v1 and keeps repeat talks idempotent', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
+
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const npcSystem = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const target = npcSystem.getAgents()[0];
+    const nearby = npcSystem.nearbyNpcs(target.x, target.north, target.floor, 3.6);
+    const nearbyAgent = nearby.find((agent) => agent.def.id === target.def.id);
+    assert.ok(nearbyAgent, 'expected nearbyNpcs() to return target agent');
+    assert.equal(nearbyAgent.id, nearbyAgent.def.id);
+
+    const storage = createMemoryStorage();
+    const validSpots = new Set(spots.map((s) => s.id));
+    const validEvents = new Set(events.map((e) => e.id));
+    const validNpcs = new Set(npcs.map((n) => n.id));
+    const validAlebrijes = new Set(alebrijes.map((a) => a.id));
+
+    const discoveredSpots = new Set();
+    const triggeredEvents = new Set();
+    const metNpcs = new Set();
+    const spottedAlebrijes = new Set();
+    const toasts = [];
+    let persistCalls = 0;
+    let syncProgressCalls = 0;
+
+    const sandbox = {
+      self: { x: target.x + 1, north: target.north, floor: target.floor, angle: 0 },
+      activeAction: { type: 'npc', npc: nearbyAgent },
+      place: 'Plaza of Memories',
+      regionAt: () => ['Plaza of Memories'],
+      discoveredSpots,
+      metNpcs,
+      npcs,
+      NPC_TALK_CELEBRATE: {},
+      world: {
+        npcs: npcSystem,
+        alebrijes: { hasNearby: () => false },
+        celebrate: () => {},
+      },
+      cocoAudio: {
+        playNpcTalkChime: () => {},
+      },
+      persistJournalProgress: () => {
+        persistCalls += 1;
+        saveProgress(discoveredSpots, triggeredEvents, storage, { metNpcs, spottedAlebrijes });
+      },
+      districtMap: {
+        syncProgress: () => {
+          syncProgressCalls += 1;
+        },
+      },
+      t,
+      showToast: (title, detail) => toasts.push({ title, detail }),
+    };
+
+    const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+    // First talk records the resident, persists to coco.exploration.v1, syncs map, and shows npcMetTitle
+    triggerInteraction();
+    assert.equal(metNpcs.has(nearbyAgent.id), true);
+    assert.equal(metNpcs.size, 1);
+    assert.equal(persistCalls, 1);
+    assert.equal(syncProgressCalls, 1);
+    assert.equal(storage.length, 1);
+    assert.ok(
+      toasts[0].title.includes(`1/${npcs.length}`),
+      `expected first-talk toast title to include resident progress, got "${toasts[0].title}"`,
+    );
+
+    const reloaded = loadProgress(validSpots, validEvents, storage, {
+      validNpcIds: validNpcs,
+      validAlebrijeIds: validAlebrijes,
+    });
+    assert.deepEqual([...reloaded.npcs], [nearbyAgent.id]);
+
+    // Repeat talk keeps firstTime false (no duplicate save/sync, standard dialogue title)
+    triggerInteraction();
+    assert.equal(metNpcs.size, 1);
+    assert.equal(persistCalls, 1);
+    assert.equal(syncProgressCalls, 1);
+    assert.equal(
+      toasts[1].title.includes(`1/${npcs.length}`),
+      false,
+      `expected repeat-talk toast title without first-time progress suffix, got "${toasts[1].title}"`,
+    );
+
+    // Malformed NPC without def.id or id is skipped safely without throwing
+    sandbox.activeAction = {
+      type: 'npc',
+      npc: { lineCursor: 0, x: target.x, north: target.north, floor: target.floor },
+    };
+    sandbox.world.npcs = {
+      talk: () => ({ name: 'Unknown', role: 'Resident', text: 'Hello' }),
+    };
+    assert.doesNotThrow(() => triggerInteraction());
+    assert.equal(metNpcs.size, 1);
+    assert.equal(persistCalls, 1);
+    assert.equal(syncProgressCalls, 1);
+  });
 });
