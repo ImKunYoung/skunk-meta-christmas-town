@@ -1801,7 +1801,6 @@ export function createWorld(canvas, names, initialGraphics) {
   let expansionOverlays = null;
   let expansionOverlaysModule = null;
   let runtimeBenches = null;
-  const customOverlayBuilders = new Map();
   const hasRuntimeBenches = (defs = benchDefs) =>
     Array.isArray(defs) && defs.some((b) => b?.runtime);
   const mountRuntimeBenches = (defs = benchDefs) => {
@@ -1814,9 +1813,7 @@ export function createWorld(canvas, names, initialGraphics) {
     () =>
       import('./expansion-overlays.js').then((m) => {
         expansionOverlaysModule = m;
-        const reg = m.createExpansionOverlayRegistry();
-        for (const [k, b] of customOverlayBuilders) reg.register(k, b);
-        const overlays = m.buildExpansionOverlays(scene, overlayDefs, reg);
+        const overlays = m.buildExpansionOverlays(scene, overlayDefs);
         const disposeOverlays = overlays.dispose.bind(overlays);
         overlays.dispose = () => {
           runtimeBenches?.dispose();
@@ -2102,13 +2099,6 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     get alebrijes() {
       return alebrijes;
-    },
-    get overlays() {
-      return expansionOverlays;
-    },
-    registerInstancedOverlay(kind, builder) {
-      customOverlayBuilders.set(kind, builder);
-      expansionOverlays?.registry.register(kind, builder);
     },
     syncAlebrijes(defs = alebrijeDefs) {
       if (!defs?.length) return Promise.resolve(alebrijes);
