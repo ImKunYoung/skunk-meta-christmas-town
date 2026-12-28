@@ -795,6 +795,5 @@ export function createHudRoomSwitcherController({
     handleRoomSettingsUpdated,
     handleRoomSettingsRejected,
     handleGatherCooldown,
-    clearGatherCooldown,
   };
 }

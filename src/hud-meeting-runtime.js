@@ -3126,7 +3126,6 @@ export function createPrivateMeetingRuntime({
 
   return {
     controller,
-    getSlideReaderEl: () => slideReaderEl,
     getSlideBodyEl: () => slideBodyEl,
     getTimerBodyEl: () => timerBodyEl,
     getPollBodyEl: () => pollBodyEl,
@@ -3143,11 +3142,7 @@ export function createPrivateMeetingRuntime({
       }
       controller.setActiveZone(zone);
     },
-    syncSlide: (spotId, slide) => controller.syncSlide(spotId, slide),
     syncPresenter: (spotId) => controller.syncPresenter(spotId),
-    syncPoll: (spotId, opts) => controller.syncPoll(spotId, opts),
-    syncTimer: (spotId) => controller.syncTimer(spotId),
-    syncNotes: (spotId, opts) => controller.syncNotes(spotId, opts),
     hydrateWelcomeSnapshot,
     applyPacket,
     replayBufferedState,
