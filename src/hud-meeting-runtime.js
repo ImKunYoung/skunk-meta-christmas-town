@@ -423,6 +423,14 @@ export function createPrivateZoneHudController({
   isLocalPointerEnabled = () => false,
   getSelfId = null,
   getIsRoomHost = null,
+  getSessionToken = null,
+  fetchFn = typeof fetch === 'function' ? (...args) => fetch(...args) : null,
+  createObjectURL = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+    ? (blob) => URL.createObjectURL(blob)
+    : null,
+  revokeObjectURL = typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function'
+    ? (url) => URL.revokeObjectURL(url)
+    : null,
   onVoteOption = null,
   onTimerComplete = null,
   nowFn = () => Date.now(),
@@ -460,6 +468,25 @@ export function createPrivateZoneHudController({
   let lastTimerResetDisabled = null;
   const pollOptionMap = new Map();
   let previousPollOptionKeys = [];
+  const slideImageBlobCache = new Map();
+  let activeSlideImageRequest = null;
+  let slideImageCacheGen = 0;
+
+  function clearSlideImageCache() {
+    slideImageCacheGen += 1;
+    if (activeSlideImageRequest) {
+      activeSlideImageRequest.abortController?.abort();
+      activeSlideImageRequest = null;
+    }
+    for (const objectUrl of slideImageBlobCache.values()) {
+      revokeObjectURL?.(objectUrl);
+    }
+    slideImageBlobCache.clear();
+    if (slideImageEl) {
+      slideImageEl.alt = '';
+      slideImageEl.removeAttribute?.('src');
+    }
+  }
 
   function resolvePollQuestionInput() {
     return (
@@ -1799,9 +1826,17 @@ export function createPrivateZoneHudController({
     }
   }
 
+  function abortActiveSlideImageRequest() {
+    if (activeSlideImageRequest) {
+      activeSlideImageRequest.abortController?.abort();
+      activeSlideImageRequest = null;
+    }
+  }
+
   function renderSlide(zone, slideOverride = null) {
     if (!slideReaderEl) return null;
     if (!zone) {
+      abortActiveSlideImageRequest();
       setElementHidden(slideReaderEl, true, {
         doc: resolveDoc(slideReaderEl),
         candidates: [],
@@ -1832,6 +1867,7 @@ export function createPrivateZoneHudController({
     }
     const slide = slideOverride ?? getSlide?.(zone.id) ?? null;
     if (!slide) {
+      abortActiveSlideImageRequest();
       setElementHidden(slideReaderEl, true, {
         doc: resolveDoc(slideReaderEl),
         candidates: [],
@@ -1861,9 +1897,60 @@ export function createPrivateZoneHudController({
     }
     if (slideImageEl) {
       if (isImageSlide) {
-        slideImageEl.src = slide.url;
         slideImageEl.alt = slide.alt || slide.title || '';
+        const cachedObjectUrl = slideImageBlobCache.get(slide.url);
+        if (cachedObjectUrl) {
+          if (activeSlideImageRequest && activeSlideImageRequest.url !== slide.url) {
+            activeSlideImageRequest.abortController?.abort();
+            activeSlideImageRequest = null;
+          }
+          slideImageEl.src = cachedObjectUrl;
+        } else {
+          if (slideImageEl.src) {
+            slideImageEl.removeAttribute?.('src');
+          }
+          if (activeSlideImageRequest?.url !== slide.url) {
+            if (activeSlideImageRequest) {
+              activeSlideImageRequest.abortController?.abort();
+              activeSlideImageRequest = null;
+            }
+            const token = getSessionToken?.() ?? '';
+            if (token && typeof fetchFn === 'function' && typeof createObjectURL === 'function') {
+              const abortController =
+                typeof AbortController === 'function' ? new AbortController() : null;
+              const reqState = { url: slide.url, abortController };
+              activeSlideImageRequest = reqState;
+              const gen = slideImageCacheGen;
+              fetchFn(slide.url, {
+                headers: { 'X-Coco-Session-Token': token },
+                ...(abortController ? { signal: abortController.signal } : {}),
+              })
+                .then(async (res) => {
+                  if (!res?.ok) return;
+                  const blob = await res.blob();
+                  if (slideImageCacheGen !== gen || activeSlideImageRequest !== reqState) {
+                    return;
+                  }
+                  const objectUrl = createObjectURL(blob);
+                  slideImageBlobCache.set(slide.url, objectUrl);
+                  if (slideImageEl) {
+                    slideImageEl.src = objectUrl;
+                  }
+                })
+                .catch(() => {})
+                .finally(() => {
+                  if (activeSlideImageRequest === reqState) {
+                    activeSlideImageRequest = null;
+                  }
+                });
+            }
+          }
+        }
       } else {
+        if (activeSlideImageRequest) {
+          activeSlideImageRequest.abortController?.abort();
+          activeSlideImageRequest = null;
+        }
         slideImageEl.alt = '';
         slideImageEl.removeAttribute?.('src');
       }
@@ -2181,7 +2268,11 @@ export function createPrivateZoneHudController({
     syncBoard,
     syncPointer,
     refreshLocale: shell.refreshLocale,
-    reset: shell.reset,
+    clearSlideImageCache,
+    reset() {
+      clearSlideImageCache();
+      shell.reset();
+    },
   };
 }
 
@@ -3007,6 +3098,12 @@ export function createPrivateMeetingRuntime({
   triggerMeetingWhiteboardAction = null,
   triggerMeetingPointerAction = null,
   fetchFn = typeof fetch === 'function' ? (...args) => fetch(...args) : null,
+  createObjectURL = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+    ? (blob) => URL.createObjectURL(blob)
+    : null,
+  revokeObjectURL = typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function'
+    ? (url) => URL.revokeObjectURL(url)
+    : null,
   clearInput = null,
   checkInteractions = null,
   playBell = null,
@@ -3335,6 +3432,10 @@ export function createPrivateMeetingRuntime({
     isLocalPointerEnabled: () => localPointerEnabled,
     getSelfId: () => getSelf?.()?.id ?? null,
     getIsRoomHost: () => Boolean(getIsRoomHost?.()),
+    getSessionToken,
+    fetchFn,
+    createObjectURL,
+    revokeObjectURL,
     onVoteOption: (spotId, optionIndex, pollId) => {
       triggerMeetingPollAction?.(spotId, { action: 'vote', optionIndex, pollId });
     },
@@ -4238,6 +4339,7 @@ export function createPrivateMeetingRuntime({
 
   function hydrateWelcomeSnapshot(snapshot) {
     if (!snapshot) return;
+    controller.clearSlideImageCache?.();
     if (snapshot.meetingDecks && typeof snapshot.meetingDecks === 'object') {
       getWorld?.()?.setMeetingDecks?.(snapshot.meetingDecks, snapshot.meetingSlides ?? null);
     }
@@ -4358,6 +4460,7 @@ export function createPrivateMeetingRuntime({
           announcer: packetAnnouncer,
           onDeckUpdated: (_deck, slide, spot) => {
             setDeckErrorMessage('', { announce: false });
+            controller.clearSlideImageCache?.();
             controller.syncSlide(spot.id, slide);
           },
           t: translate,
@@ -4628,6 +4731,7 @@ export function createPrivateMeetingRuntime({
       if (localPointerEnabled) disableLocalPointer({ emitHide: true });
       controller.collapsePanels(options);
     },
+    clearSlideImageCache: () => controller.clearSlideImageCache?.(),
     reset,
   };
 }

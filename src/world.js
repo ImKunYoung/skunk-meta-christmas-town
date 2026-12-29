@@ -1548,9 +1548,22 @@ const DEFAULT_MEETING_SCREEN_MOUNTS = [
   { spotId: 'meeting-mirador', x: 186, y: 10.65, north: 186.64 },
 ];
 
-export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
+export function createPresentationScreens(scene, mounts = meetingScreenDefs, opts = {}) {
   const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
   const screens = new Map();
+  let getToken = typeof opts.getSessionToken === 'function' ? opts.getSessionToken : null;
+  let assetMod = null;
+
+  function clearImageCache(screen) {
+    screen.imageCacheGen += 1;
+    for (const entry of screen.imageCache.values()) {
+      entry.abort?.abort();
+      if (entry.objectUrl) {
+        (opts.revokeObjectURL ?? URL.revokeObjectURL)(entry.objectUrl);
+      }
+    }
+    screen.imageCache.clear();
+  }
 
   function currentSlides() {
     return buildPresentationSlides(getLocale());
@@ -1619,23 +1632,19 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
       ctx.fillRect(boxX, boxY, boxW, boxH);
       let cached = screen.imageCache.get(s.url);
       if (!cached && typeof Image === 'function') {
-        const deckId = screen.customDeck?.id ?? null;
-        const img = new Image();
-        cached = { img, status: 'loading' };
-        screen.imageCache.set(s.url, cached);
-        img.onload = () => {
-          cached.status = 'loaded';
-          if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
-            renderScreen(screen);
-          }
-        };
-        img.onerror = () => {
-          cached.status = 'error';
-          if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
-            renderScreen(screen);
-          }
-        };
-        img.src = s.url;
+        const token = getToken?.();
+        if (token) {
+          const deckId = screen.customDeck?.id ?? null;
+          const gen = screen.imageCacheGen;
+          cached = { img: null, status: 'loading', objectUrl: null, abort: null };
+          screen.imageCache.set(s.url, cached);
+          assetMod ??= import('./meeting-deck-assets.js');
+          assetMod.then((m) =>
+            m.loadScreenImageAsset(screen, s.url, token, cached, deckId, idx, gen, opts, () =>
+              renderScreen(screen),
+            ),
+          );
+        }
       }
       if (
         cached?.status === 'loaded' &&
@@ -1713,6 +1722,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
         slideIdx: 0,
         customDeck: null,
         imageCache: new Map(),
+        imageCacheGen: 0,
       };
       renderScreen(screen);
       screens.set(mount.spotId, screen);
@@ -1761,7 +1771,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     setDeck(spotId, deck, slideIndex = 0) {
       const screen = resolveScreen(spotId);
       if (!screen) return null;
-      screen.imageCache.clear();
+      clearImageCache(screen);
       screen.customDeck = deck?.slides?.length ? deck : null;
       const slides = getScreenSlides(screen);
       screen.slideIdx = normalizeSlideIndex(slideIndex, slides.length);
@@ -1769,7 +1779,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     },
     setDecks(deckMap, slideMap = null) {
       for (const [spotId, screen] of screens) {
-        screen.imageCache.clear();
+        clearImageCache(screen);
         const nextDeck = deckMap && typeof deckMap === 'object' ? deckMap[spotId] : null;
         screen.customDeck = nextDeck?.slides?.length ? nextDeck : null;
         const slides = getScreenSlides(screen);
@@ -1777,6 +1787,9 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
         screen.slideIdx = normalizeSlideIndex(Number.isInteger(raw) ? raw : 0, slides.length);
         renderScreen(screen);
       }
+    },
+    setSessionTokenProvider(provider) {
+      getToken = typeof provider === 'function' ? provider : null;
     },
     stepSlide(spotId, delta = 1) {
       const screen = resolveScreen(spotId);
@@ -2637,6 +2650,9 @@ export function createWorld(canvas, names, initialGraphics) {
     setMeetingDecks(deckMap, slideMap = null) {
       screens.setDecks(deckMap, slideMap);
     },
+    setMeetingSessionTokenProvider(provider) {
+      screens.setSessionTokenProvider(provider);
+    },
     getMeetingSlide(spotId) {
       return screens.getSlide(spotId);
     },
@@ -2757,7 +2773,7 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     clear({ preserveCameraMode = false } = {}) {
       characters.clear();
-      screens.setSlide(0);
+      screens.setDecks(null, null);
       voiceRangeState = {
         ...voiceRangeState,
         micState: 'off',
