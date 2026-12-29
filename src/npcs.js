@@ -73,6 +73,13 @@ const GREET_DIST_SQ = 3.2 * 3.2;
 const GREET_FLOOR_TOL = 0.8;
 const GREET_DURATION = 1.5;
 const GREET_COOLDOWN = 16.0;
+const YIELD_CONE_DIST_SQ = 2.2 * 2.2;
+const YIELD_NEAR_DIST_SQ = 1.1 * 1.1;
+const YIELD_EXIT_DIST_SQ = 2.6 * 2.6;
+const YIELD_CONE_HALF_ANGLE = 1.15;
+const YIELD_FLOOR_TOL = 1.6;
+const YIELD_DURATION = 3.5;
+const YIELD_COOLDOWN = 5.0;
 const EMOTE_REACT_DIST_SQ = 10 * 10;
 const CELEBRATION_REACT_DIST_SQ = 18 * 18;
 const TRANSIT_REACT_DIST_SQ = 20 * 20;
@@ -111,7 +118,11 @@ function decTimer(v, dt) {
 
 function isBusy(agent) {
   return (
-    agent.talkTimer > 0 || agent.greetTimer > 0 || agent.greetCooldown > 0 || agent.reactTimer > 0
+    agent.talkTimer > 0 ||
+    agent.greetTimer > 0 ||
+    agent.greetCooldown > 0 ||
+    agent.reactTimer > 0 ||
+    agent.yieldTimer > 0
   );
 }
 
@@ -368,6 +379,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       talkTimer: 0,
       tY: 0,
       dwellTimer: 0,
+      yieldTimer: 0,
+      yieldCooldown: 0,
+      yieldYaw: 0,
       greetTimer: 0,
       greetCooldown: 0,
       greetYaw: 0,
@@ -835,6 +849,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           }
           a.phrasePulse = decTimer(a.phrasePulse, interactDt * 2.2);
         }
+        if (dt > 0) {
+          a.yieldCooldown = decTimer(a.yieldCooldown, dt);
+        }
         if (a.isMusical && a.phrasePulse > maxPhrasePulse) maxPhrasePulse = a.phrasePulse;
 
         // Always advance unpaused moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
@@ -842,84 +859,134 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           if (a.dwellTimer > 0) {
             if (dt > 0) a.dwellTimer = decTimer(a.dwellTimer, dt);
           } else if (dt > 0) {
-            const prevX = a.x;
-            const prevNorth = a.north;
-            const prevFloor = a.floor;
-            const activePath = a.snappedPath ?? a.def.path;
-            const segCount = activePath.length;
-            const polylines = a.segPolylines;
-
-            let curPoly = polylines ? polylines[a.seg % segCount] : null;
-            let segDist;
-            if (curPoly) {
-              segDist = curPoly.d;
-            } else {
-              const p0 = activePath[a.seg % segCount];
-              const p1 = activePath[(a.seg + 1) % segCount];
-              segDist = max(0.01, hypot(p1[0] - p0[0], p1[1] - p0[1]));
-            }
-
-            a.segT += (a.def.speed * dt) / segDist;
-            let wrappedWaypoint = false;
-            if (a.segT >= 1) {
-              a.seg = (a.seg + 1) % segCount;
-              a.segT = 0;
-              curPoly = polylines ? polylines[a.seg % segCount] : null;
-              a.dwellTimer = 1.0 + ((i * 7 + a.seg * 13) % 5) * 0.35;
-              wrappedWaypoint = true;
-            }
-
-            let targetX;
-            let targetNorth;
-            let targetFloor;
-            let dirX;
-            let dirNorth;
-
-            if (curPoly) {
-              samplePolyline(curPoly, a.segT, polySample);
-              ({ x: targetX, n: targetNorth, f: targetFloor, dx: dirX, dn: dirNorth } = polySample);
-            } else {
-              const q0 = activePath[a.seg % segCount];
-              const q1 = activePath[(a.seg + 1) % segCount];
-              dirX = q1[0] - q0[0];
-              dirNorth = q1[1] - q0[1];
-              targetX = q0[0] + dirX * a.segT;
-              targetNorth = q0[1] + dirNorth * a.segT;
-              targetFloor = q0[2] + (q1[2] - q0[2]) * a.segT;
-            }
-
-            if (a.blendT < 1) {
-              a.blendT = min(1, a.blendT + dt / a.bDur);
-              const s = a.blendT * a.blendT * (3 - 2 * a.blendT);
-              a.x = a.bX + (targetX - a.bX) * s;
-              a.north = a.bN + (targetNorth - a.bN) * s;
-              a.floor = a.bF + (targetFloor - a.bF) * s;
-            } else {
-              a.x = targetX;
-              a.north = targetNorth;
-              a.floor = targetFloor;
-            }
-
-            if (navInitialized && a.blendT >= 1) {
-              const groundedFloor = floorAt(a.x, a.north, a.floor);
-              if (groundedFloor !== undefined) {
-                a.floor = groundedFloor;
+            let yielding = false;
+            if (a.yieldTimer > 0) {
+              if (!hasPlayer || abs(player.floor - a.floor) > YIELD_FLOOR_TOL) {
+                a.yieldTimer = 0;
+              } else {
+                const pdx = player.x - a.x;
+                const pdn = player.north - a.north;
+                const pdSq = pdx * pdx + pdn * pdn;
+                if (pdSq > YIELD_EXIT_DIST_SQ) {
+                  a.yieldTimer = 0;
+                } else {
+                  a.yieldTimer = decTimer(a.yieldTimer, dt);
+                  if (a.yieldTimer <= 0) {
+                    a.yieldCooldown = YIELD_COOLDOWN;
+                  } else {
+                    if (pdSq > 1e-6) a.yieldYaw = -atan2(pdx, pdn);
+                    yielding = true;
+                  }
+                }
+              }
+            } else if (
+              hasPlayer &&
+              a.yieldCooldown <= 0 &&
+              abs(player.floor - a.floor) <= YIELD_FLOOR_TOL
+            ) {
+              const pdx = player.x - a.x;
+              const pdn = player.north - a.north;
+              const pdSq = pdx * pdx + pdn * pdn;
+              if (pdSq <= YIELD_CONE_DIST_SQ) {
+                const toPlayerYaw = pdSq > 1e-6 ? -atan2(pdx, pdn) : a.yaw;
+                const relYaw = shortestAngleDiff(toPlayerYaw, a.yaw);
+                if (pdSq <= YIELD_NEAR_DIST_SQ || abs(relYaw) <= YIELD_CONE_HALF_ANGLE) {
+                  a.yieldTimer = YIELD_DURATION;
+                  a.yieldYaw = toPlayerYaw;
+                  yielding = true;
+                }
               }
             }
 
-            if (a.isMusical && (a.x !== prevX || a.north !== prevNorth || a.floor !== prevFloor)) {
-              movingMusicalMoved = true;
-            }
+            if (!yielding) {
+              const prevX = a.x;
+              const prevNorth = a.north;
+              const prevFloor = a.floor;
+              const activePath = a.snappedPath ?? a.def.path;
+              const segCount = activePath.length;
+              const polylines = a.segPolylines;
 
-            const moveDx = a.x - prevX;
-            const moveDn = a.north - prevNorth;
-            const goalYaw =
-              moveDx * moveDx + moveDn * moveDn > 1e-8
-                ? -atan2(moveDx, moveDn)
-                : -atan2(dirX, dirNorth);
-            a.yaw += shortestAngleDiff(goalYaw, a.yaw) * min(1, dt * 8);
-            if (!wrappedWaypoint) moving = 1;
-          } else {
+              let curPoly = polylines ? polylines[a.seg % segCount] : null;
+              let segDist;
+              if (curPoly) {
+                segDist = curPoly.d;
+              } else {
+                const p0 = activePath[a.seg % segCount];
+                const p1 = activePath[(a.seg + 1) % segCount];
+                segDist = max(0.01, hypot(p1[0] - p0[0], p1[1] - p0[1]));
+              }
+
+              a.segT += (a.def.speed * dt) / segDist;
+              let wrappedWaypoint = false;
+              if (a.segT >= 1) {
+                a.seg = (a.seg + 1) % segCount;
+                a.segT = 0;
+                curPoly = polylines ? polylines[a.seg % segCount] : null;
+                a.dwellTimer = 1.0 + ((i * 7 + a.seg * 13) % 5) * 0.35;
+                wrappedWaypoint = true;
+              }
+
+              let targetX;
+              let targetNorth;
+              let targetFloor;
+              let dirX;
+              let dirNorth;
+
+              if (curPoly) {
+                samplePolyline(curPoly, a.segT, polySample);
+                ({
+                  x: targetX,
+                  n: targetNorth,
+                  f: targetFloor,
+                  dx: dirX,
+                  dn: dirNorth,
+                } = polySample);
+              } else {
+                const q0 = activePath[a.seg % segCount];
+                const q1 = activePath[(a.seg + 1) % segCount];
+                dirX = q1[0] - q0[0];
+                dirNorth = q1[1] - q0[1];
+                targetX = q0[0] + dirX * a.segT;
+                targetNorth = q0[1] + dirNorth * a.segT;
+                targetFloor = q0[2] + (q1[2] - q0[2]) * a.segT;
+              }
+
+              if (a.blendT < 1) {
+                a.blendT = min(1, a.blendT + dt / a.bDur);
+                const s = a.blendT * a.blendT * (3 - 2 * a.blendT);
+                a.x = a.bX + (targetX - a.bX) * s;
+                a.north = a.bN + (targetNorth - a.bN) * s;
+                a.floor = a.bF + (targetFloor - a.bF) * s;
+              } else {
+                a.x = targetX;
+                a.north = targetNorth;
+                a.floor = targetFloor;
+              }
+
+              if (navInitialized && a.blendT >= 1) {
+                const groundedFloor = floorAt(a.x, a.north, a.floor);
+                if (groundedFloor !== undefined) {
+                  a.floor = groundedFloor;
+                }
+              }
+
+              if (
+                a.isMusical &&
+                (a.x !== prevX || a.north !== prevNorth || a.floor !== prevFloor)
+              ) {
+                movingMusicalMoved = true;
+              }
+
+              const moveDx = a.x - prevX;
+              const moveDn = a.north - prevNorth;
+              const goalYaw =
+                moveDx * moveDx + moveDn * moveDn > 1e-8
+                  ? -atan2(moveDx, moveDn)
+                  : -atan2(dirX, dirNorth);
+              a.yaw += shortestAngleDiff(goalYaw, a.yaw) * min(1, dt * 8);
+              if (!wrappedWaypoint) moving = 1;
+            }
+          } else if (a.yieldTimer <= 0) {
             moving = 1;
           }
         }
@@ -978,8 +1045,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const reactT = a.reactTimer;
         const greetT = a.greetTimer;
         const dwellT = a.dwellTimer;
+        const yieldT = a.yieldTimer;
         const canMove = canMoveDef(a.def);
-        const moving = canMove && talkT <= 0 && greetT <= 0 && reactT <= 0 && dwellT <= 0 ? 1 : 0;
+        const moving =
+          canMove && talkT <= 0 && greetT <= 0 && reactT <= 0 && dwellT <= 0 && yieldT <= 0 ? 1 : 0;
         const holdingInstrument = talkT <= 0 && a.hasInstrument;
 
         if (poseDt > 0) {
@@ -1013,7 +1082,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             targetHeadPitch =
               (dt > 0 ? sin(time * 6.0 + a.stride) * 0.12 : 0) + 0.04 + instrumentWaveNod;
           } else if (dt > 0) {
-            if (!canMove) {
+            if (yieldT > 0) {
+              a.yaw += shortestAngleDiff(a.yieldYaw, a.yaw) * idleYawLerp;
+            } else if (!canMove) {
               // Stationary lively musician / barista / host sways warmly around derived baseYaw!
               const swayPhase = a.isMusical ? a.rhythmPhase : a.stride;
               a.yaw +=
@@ -1228,6 +1299,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     agent.greetTimer = 0;
     agent.reactTimer = 0;
     agent.dwellTimer = 0;
+    agent.yieldTimer = 0;
+    agent.yieldCooldown = 0;
     clearReactionBadge(agent);
     const loc = localizeNpc(agent.def);
     const lines = loc.lines;

@@ -4242,3 +4242,402 @@ test('getLastEmoteReaction returns nearest reacting NPC metadata while reactToEm
     });
   });
 });
+
+test('all 57 moving NPCs pause ahead of a stationary player on their longest patrol segment with >= 1.2m clearance at 60 Hz', () => {
+  withMockDom((dom) => {
+    const movingDefs = district.npcs.filter((d) => d.path.length >= 2 && d.speed > 0.05);
+    assert.equal(movingDefs.length, 57, 'expected 57 moving NPCs in shared/district.json');
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(0, 10, 0);
+    camera.lookAt(0, 0, -50);
+    camera.updateMatrixWorld();
+
+    let navCalls = 0;
+    const trackedNav = {
+      isIndexed: () => false,
+      canStand: (...args) => {
+        navCalls += 1;
+        return canStand(...args);
+      },
+      floorAt: (...args) => {
+        navCalls += 1;
+        return floorAt(...args);
+      },
+      moveFloor: (...args) => {
+        navCalls += 1;
+        return moveFloor(...args);
+      },
+      findStandableOffset: (...args) => {
+        navCalls += 1;
+        return findStandableOffset(...args);
+      },
+      pathfinder: {
+        findPath: () => {
+          navCalls += 1;
+          return null;
+        },
+      },
+    };
+
+    const dt = 1 / 60;
+    let pausedCount = 0;
+    let minClearance = Infinity;
+
+    for (const def of movingDefs) {
+      // Find longest patrol segment
+      let bestSeg = 0;
+      let bestLen = -1;
+      for (let s = 0; s < def.path.length; s++) {
+        const p0 = def.path[s];
+        const p1 = def.path[(s + 1) % def.path.length];
+        const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+        if (len > bestLen) {
+          bestLen = len;
+          bestSeg = s;
+        }
+      }
+      const p0 = def.path[bestSeg];
+      const p1 = def.path[(bestSeg + 1) % def.path.length];
+      // Place stationary player along the longest segment so NPC starts outside cone and walks into it
+      const player = {
+        x: (p0[0] + p1[0]) * 0.5,
+        north: (p0[1] + p1[1]) * 0.5,
+        floor: (p0[2] + p1[2]) * 0.5,
+      };
+
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, dom.namesContainer, {
+        ...trackedNav,
+        npcs: [def],
+      });
+      const [agent] = sys.getAgents();
+      agent.seg = bestSeg;
+      agent.segT = 0;
+      agent.x = p0[0];
+      agent.north = p0[1];
+      agent.floor = p0[2];
+      agent.yaw = -Math.atan2(p1[0] - p0[0], p1[1] - p0[1]);
+
+      let yielded = false;
+      let clearanceDuringYield = Infinity;
+      const maxTicks = Math.ceil((bestLen / Math.max(0.1, def.speed) + 3) * 60);
+      let t = 0;
+      for (let f = 0; f < maxTicks; f++) {
+        t += dt;
+        sys.update(t, dt, camera, 1440, 900, player);
+        if (agent.yieldTimer > 0) {
+          yielded = true;
+          const dist = Math.hypot(player.x - agent.x, player.north - agent.north);
+          if (dist < clearanceDuringYield) clearanceDuringYield = dist;
+          // Run 60 more ticks inside the yield window to confirm NPC stays stopped
+          const holdX = agent.x;
+          const holdNorth = agent.north;
+          for (let h = 0; h < 60; h++) {
+            t += dt;
+            sys.update(t, dt, camera, 1440, 900, player);
+            assert.equal(agent.x, holdX, `${def.id} must hold x while yielding`);
+            assert.equal(agent.north, holdNorth, `${def.id} must hold north while yielding`);
+          }
+          break;
+        }
+      }
+      assert.equal(yielded, true, `expected ${def.id} to yield ahead of stationary player`);
+      assert.ok(
+        clearanceDuringYield >= 1.2 - 1e-6,
+        `expected ${def.id} clearance >= 1.2m during yield, got ${clearanceDuringYield.toFixed(4)}m`,
+      );
+      if (clearanceDuringYield < minClearance) minClearance = clearanceDuringYield;
+      pausedCount += 1;
+    }
+
+    assert.equal(pausedCount, 57);
+    assert.ok(
+      minClearance >= 1.2 - 1e-6,
+      `expected minClearance >= 1.2m, got ${minClearance.toFixed(4)}m`,
+    );
+    assert.equal(navCalls, 0, 'expected 0 nav calls while !isIndexed()');
+  });
+});
+
+test('forward-cone polite yield: turn-to-face, early release, anti-deadlock cooldown, talk() transition, peer isolation, musicSparks, and Reduced Motion freeze', () => {
+  withMockDom((dom) => {
+    const baseWalker = district.npcs.find((n) => n.id === 'npc-alebrije-guide');
+    const baseMusician = district.npcs.find(
+      (n) => n.path.length >= 2 && n.speed > 0.05 && n.sound && n.sound !== 'voice',
+    );
+    const baseStationary = district.npcs.find((n) => n.path.length === 1);
+    assert.ok(baseWalker && baseMusician && baseStationary);
+
+    const synthDefs = [
+      {
+        ...baseWalker,
+        id: 'synth-yield-walker',
+        path: [
+          [0, 0, 0],
+          [0, 20, 0],
+        ],
+        speed: 1.0,
+      },
+      {
+        ...baseMusician,
+        id: 'synth-yield-musician',
+        path: [
+          [20, 0, 0],
+          [20, 20, 0],
+        ],
+        speed: 1.0,
+      },
+      {
+        ...baseStationary,
+        id: 'synth-yield-peer',
+        path: [[50, 50, 0]],
+        speed: 0,
+      },
+    ];
+
+    let navCalls = 0;
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, dom.namesContainer, {
+      isIndexed: () => false,
+      canStand: () => {
+        navCalls += 1;
+        return true;
+      },
+      floorAt: () => {
+        navCalls += 1;
+        return 0;
+      },
+      moveFloor: () => {
+        navCalls += 1;
+        return 0;
+      },
+      findStandableOffset: () => {
+        navCalls += 1;
+        return null;
+      },
+      pathfinder: {
+        findPath: () => {
+          navCalls += 1;
+          return null;
+        },
+      },
+      npcs: synthDefs,
+    });
+
+    // Verify <= 27 InstancedMesh buckets
+    let instancedMeshes = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) instancedMeshes += 1;
+    });
+    assert.ok(
+      instancedMeshes > 0 && instancedMeshes <= 27,
+      `expected <= 27 InstancedMeshes, got ${instancedMeshes}`,
+    );
+
+    const [walker, musician, peer] = sys.getAgents();
+    const sparkPosAttr = sys.musicSparks.geometry.getAttribute('position');
+    let sparkUploads = 0;
+    Object.defineProperty(sparkPosAttr, 'needsUpdate', {
+      set(v) {
+        if (v) sparkUploads += 1;
+      },
+      get() {
+        return false;
+      },
+      configurable: true,
+    });
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 1.6, 5);
+    camera.lookAt(0, 1.2, -5);
+    camera.updateMatrixWorld();
+
+    const dt = 1 / 60;
+    let t = 0;
+
+    // 1. Player behind NPC (> 1.1m) and player on another floor (> 1.6m) must NOT trigger yield
+    const behindPlayer = { x: 0, north: -1.6, floor: 0 };
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, behindPlayer);
+    assert.equal(
+      walker.yieldTimer,
+      0,
+      'player behind NPC outside 1.1m buffer must not trigger yield',
+    );
+    assert.ok(walker.segT > 0, 'walker should advance normally when player is behind');
+
+    const otherFloorPlayer = { x: 0, north: walker.north + 1.5, floor: 2.5 };
+    const segTBeforeOtherFloor = walker.segT;
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, otherFloorPlayer);
+    assert.equal(walker.yieldTimer, 0, 'player on another floor must not trigger yield');
+    assert.ok(
+      walker.segT > segTBeforeOtherFloor,
+      'walker should advance when player is on another floor',
+    );
+
+    // 2. Player ahead and slightly east within forward cone (<= 2.2m, |relYaw| <= 1.15 rad) triggers yield
+    const conePlayer = { x: walker.x + 0.9, north: walker.north + 1.5, floor: 0 };
+    const expectedYieldYaw = -Math.atan2(conePlayer.x - walker.x, conePlayer.north - walker.north);
+    const segTAtYieldStart = walker.segT;
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, conePlayer);
+    assert.ok(walker.yieldTimer > 0, 'expected forward-cone player to trigger yield');
+    assert.equal(walker.segT, segTAtYieldStart, 'segT must pause immediately on yield');
+    assert.ok(
+      Math.abs(angleDiff(walker.yieldYaw, expectedYieldYaw)) < 1e-4,
+      'expected yieldYaw to point toward player',
+    );
+
+    // Peer greeting must NOT interrupt an active player yield (isBusy includes yieldTimer > 0)
+    peer.x = walker.x + 0.8;
+    peer.north = walker.north;
+    peer.greetCooldown = 0;
+    walker.greetCooldown = 0;
+
+    // Settle peer nameplate transition, then step 30 steady ticks while yielding
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, conePlayer);
+    dom.resetHiddenWrites();
+    const yawBeforeTurn = walker.yaw;
+    for (let f = 0; f < 30; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900, conePlayer);
+    }
+    assert.equal(walker.greetTimer, 0, 'Phase 1.5 peer greeting must not interrupt active yield');
+    // Move peer away so subsequent release/re-yield tests are not interrupted by peer greetings
+    peer.x = 50;
+    peer.north = 50;
+    assert.equal(walker.segT, segTAtYieldStart, 'walker must remain paused during yield');
+    assert.ok(
+      Math.abs(angleDiff(walker.yaw, expectedYieldYaw)) <
+        Math.abs(angleDiff(yawBeforeTurn, expectedYieldYaw)),
+      'body yaw must smoothly rotate toward yieldYaw while yielding',
+    );
+    assert.ok(
+      Math.abs(walker.headPitch) > 0.01,
+      'passive head tracking must remain active during yield for eye contact',
+    );
+    assert.equal(
+      dom.getHiddenWrites(),
+      0,
+      'expected 0 redundant label.hidden writes across steady frames while yielding',
+    );
+
+    // 3. Reduced Motion (dt === 0): freeze yieldTimer, body yaw, passive head tracking, and 0 sparkPosAttr uploads
+    const frozenYieldTimer = walker.yieldTimer;
+    const frozenYaw = walker.yaw;
+    const frozenHeadYaw = walker.headYaw;
+    const frozenHeadPitch = walker.headPitch;
+    const movedPlayer = { x: walker.x - 1.2, north: walker.north + 1.0, floor: 0 };
+    sparkUploads = 0;
+    for (let f = 0; f < 10; f++) {
+      sys.update(t, 0, camera, 1440, 900, movedPlayer);
+    }
+    assert.equal(walker.yieldTimer, frozenYieldTimer, 'dt === 0 must freeze yieldTimer countdown');
+    assert.equal(walker.yaw, frozenYaw, 'dt === 0 must freeze yield body rotation');
+    assert.equal(walker.headYaw, frozenHeadYaw, 'dt === 0 must freeze passive headYaw');
+    assert.equal(walker.headPitch, frozenHeadPitch, 'dt === 0 must freeze passive headPitch');
+    assert.equal(sparkUploads, 0, 'dt === 0 must trigger 0 sparkPosAttr uploads');
+
+    // Also verify dt === 0 with interactionDt > 0 keeps yieldTimer and yield body yaw frozen without tracking movedPlayer
+    for (let f = 0; f < 10; f++) {
+      sys.update(t, 0, camera, 1440, 900, movedPlayer, dt);
+    }
+    assert.equal(
+      walker.yieldTimer,
+      frozenYieldTimer,
+      'dt === 0 with interactionDt > 0 must freeze yieldTimer countdown',
+    );
+    assert.equal(
+      walker.yaw,
+      frozenYaw,
+      'dt === 0 with interactionDt > 0 must freeze yield body rotation',
+    );
+    assert.equal(
+      sparkUploads,
+      0,
+      'dt === 0 with interactionDt > 0 must trigger 0 sparkPosAttr uploads',
+    );
+
+    // 4. Early release: moving player beyond exit radius (> 2.6m) resumes patrol within 1 simulation tick
+    const farPlayer = { x: walker.x, north: walker.north + 3.0, floor: 0 };
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, farPlayer);
+    assert.equal(walker.yieldTimer, 0, 'moving beyond exit radius must clear yieldTimer');
+    assert.equal(walker.yieldCooldown, 0, 'early release must not start anti-deadlock cooldown');
+    assert.ok(
+      walker.segT > segTAtYieldStart,
+      'walker must resume advancing within one simulation tick after player exits radius',
+    );
+
+    // 5. Anti-deadlock cooldown: staying stationary past yield cap (3.5s) starts yieldCooldown and resumes patrol
+    const blockingPlayer = { x: walker.x, north: walker.north + 1.6, floor: 0 };
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, blockingPlayer);
+    assert.ok(walker.yieldTimer > 0, 'expected walker to yield again for blocking player');
+    const segTAtBlock = walker.segT;
+
+    // Advance 3.6s at 60 Hz (216 ticks) so 3.5s yield cap expires
+    for (let f = 0; f < 216; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900, blockingPlayer);
+    }
+    assert.equal(walker.yieldTimer, 0, 'yieldTimer must expire after bounded duration');
+    assert.ok(
+      walker.yieldCooldown > 0,
+      'anti-deadlock yieldCooldown must activate on timer expiry',
+    );
+    assert.ok(
+      walker.segT > segTAtBlock,
+      'walker must resume patrol after yield cap expires without deadlocking',
+    );
+
+    // 6. Calling talk() during yield immediately sets talkTimer = 5.0, clears yieldTimer/yieldCooldown, with 0.0000m displacement
+    walker.yieldCooldown = 0;
+    const talkPlayer = { x: walker.x, north: walker.north + 1.5, floor: 0 };
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, talkPlayer);
+    assert.ok(walker.yieldTimer > 0, 'expected walker to be yielding before talk()');
+    const preTalkX = walker.x;
+    const preTalkNorth = walker.north;
+    walker.yieldCooldown = 2.0; // verify talk() clears yieldCooldown too
+    sys.talk(walker, talkPlayer.x, talkPlayer.north);
+    assert.equal(walker.talkTimer, 5.0, 'talk() must immediately set talkTimer = 5.0');
+    assert.equal(walker.yieldTimer, 0, 'talk() must clear yieldTimer');
+    assert.equal(walker.yieldCooldown, 0, 'talk() must clear yieldCooldown');
+    assert.equal(walker.x, preTalkX, 'talk() must have 0.0000m x displacement');
+    assert.equal(walker.north, preTalkNorth, 'talk() must have 0.0000m north displacement');
+
+    // talk() stays responsive under Reduced Motion (dt === 0, interactionDt > 0)
+    sys.update(t, 0, camera, 1440, 900, talkPlayer, 0.5);
+    assert.equal(walker.talkTimer, 4.5, 'talkTimer must decay via interactionDt when dt === 0');
+
+    // 7. Moving musical NPC advances rhythmPhase during yield with 0 sparkPosAttr uploads while paused
+    musician.yieldTimer = 0;
+    musician.yieldCooldown = 0;
+    const musicianPlayer = { x: musician.x, north: musician.north + 1.5, floor: musician.floor };
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, musicianPlayer);
+    assert.ok(musician.yieldTimer > 0, 'expected moving musician to yield for player ahead');
+    const rhythmBefore = musician.rhythmPhase;
+    sparkUploads = 0;
+    for (let f = 0; f < 20; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900, musicianPlayer);
+    }
+    assert.ok(
+      musician.rhythmPhase > rhythmBefore,
+      'rhythmPhase must keep advancing during yield for moving musical NPCs',
+    );
+    assert.equal(
+      sparkUploads,
+      0,
+      'expected 0 sparkPosAttr GPU uploads while moving musician is paused in yield',
+    );
+
+    // 8. Zero nav calls throughout entire unindexed test
+    assert.equal(navCalls, 0, 'expected 0 navigation calls while !isIndexed()');
+  });
+});
