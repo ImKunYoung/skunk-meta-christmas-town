@@ -1418,7 +1418,7 @@ test('District Map enables Warp button on all 12 transit pins and invokes onTele
   }
 });
 
-test('all alebrije waypoints resolve to standable ground with orbitFloor preserved and complete on arrival', () => {
+test('all alebrije waypoints resolve to standable ground with orbitFloor preserved and stay active on ground proximity', () => {
   const reached = [];
   const harness = setupDistrictMapHarness({
     onWaypointReached: (target) => reached.push(target),
@@ -1504,7 +1504,7 @@ test('all alebrije waypoints resolve to standable ground with orbitFloor preserv
         `active waypoint for ${wp.id} must be at ground floor, got ${wp.floor} vs ${ground}`,
       );
 
-      // Stand at the resolved ground waypoint -> checkWaypointReached clears and fires callback
+      // Stand at the resolved ground waypoint -> checkWaypointReached keeps aerial waypoint active until sighting or manual clear
       harness.setSelf({
         id: 'self',
         name: 'Miguel',
@@ -1516,13 +1516,17 @@ test('all alebrije waypoints resolve to standable ground with orbitFloor preserv
       });
       assert.equal(
         map.checkWaypointReached(),
-        true,
-        `standing at ${wp.id} waypoint must complete arrival`,
+        false,
+        `standing at ${wp.id} ground point must not auto-clear aerial waypoint`,
       );
-      assert.equal(map.getWaypoint(), null, `${wp.id} waypoint must clear on arrival`);
+      assert.equal(
+        map.getWaypoint()?.id,
+        wp.id,
+        `${wp.id} waypoint must stay active on ground proximity`,
+      );
     }
 
-    assert.equal(reached.length, alebrijes.length);
+    assert.equal(reached.length, 0);
   } finally {
     setLocale('en');
     harness.cleanup();
@@ -1858,7 +1862,7 @@ test('Resident and Alebrije map pins are opt-in, refresh live snapshot coordinat
   }
 });
 
-test('alebrije detail card shows localized sky altitude, sets orbitFloor on waypoint, and clears on horizontal arrival regardless of floor delta', () => {
+test('alebrije detail card shows localized sky altitude, sets orbitFloor on waypoint, and keeps aerial waypoint active on ground proximity', () => {
   const reached = [];
   const harness = setupDistrictMapHarness({
     onWaypointReached: (target) => reached.push(target),
@@ -1905,7 +1909,7 @@ test('alebrije detail card shows localized sky altitude, sets orbitFloor on wayp
     assert.equal(wp?.orbitFloor, targetAl.cy);
     assert.ok(wp.floor < wp.orbitFloor - 10, 'waypoint floor must remain ground viewing floor');
 
-    // Standing within 5.5m horizontally clears the aerial waypoint even if floor differs by >3.2m
+    // Standing within 5.5m horizontally keeps the aerial waypoint active (regardless of floor delta)
     harness.setSelf({
       id: 'self',
       name: 'Miguel',
@@ -1917,11 +1921,11 @@ test('alebrije detail card shows localized sky altitude, sets orbitFloor on wayp
     });
     assert.equal(
       map.checkWaypointReached(),
-      true,
-      'aerial waypoint must clear on horizontal arrival even when floorDiff > 3.2m',
+      false,
+      'aerial waypoint must stay active on ground proximity even within 5.5m horizontally',
     );
-    assert.equal(map.getWaypoint(), null);
-    assert.equal(reached.length, 1);
+    assert.equal(map.getWaypoint()?.id, wp.id);
+    assert.equal(reached.length, 0);
 
     // Ground landmark waypoint still enforces WAYPOINT_REACH_FLOOR (3.2m)
     const landmarkPin = byId.get('modal-map-landmarks').children[0];
@@ -2362,14 +2366,14 @@ test('live Resident and Alebrije waypoints sync on movement, ignore sub-threshol
     assert.equal(map.getWaypoint().x, expectedB.x);
     assert.equal(map.getWaypoint().north, expectedB.north);
 
-    // Player reaching live snapped ground point under Alebrije triggers arrival
+    // Player reaching live snapped ground point under Alebrije keeps aerial waypoint active until sighting or manual clear
     self.x = expectedB.x;
     self.north = expectedB.north;
     self.floor = expectedB.floor;
     map.syncSelf();
-    assert.equal(waypointReaches.length, 1);
-    assert.equal(waypointReaches[0].kind, 'alebrije');
-    assert.equal(map.getWaypoint(), null);
+    assert.equal(waypointReaches.length, 0);
+    assert.equal(map.getWaypoint()?.kind, 'alebrije');
+    assert.equal(map.getWaypoint()?.id, targetAl.id);
   } finally {
     harness.cleanup();
   }
