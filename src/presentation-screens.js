@@ -8,7 +8,7 @@ import {
   spots as spotDefs,
 } from '../shared/navigation.js';
 import { getLocale } from './i18n-core.js';
-import { sharedSlideImageLoader } from './slide-image-loader.js';
+import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
 
 /**
  * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
@@ -143,15 +143,29 @@ const DEFAULT_MEETING_SCREEN_MOUNTS = [
   { spotId: 'meeting-mirador', x: 186, y: 10.65, north: 186.64 },
 ];
 
-export function createPresentationScreens(
-  scene,
-  mounts = meetingScreenDefs,
-  { imageLoader = sharedSlideImageLoader, deferOffscreen = false } = {},
-) {
+export function createPresentationScreens(scene, mounts = meetingScreenDefs, opts = {}) {
   const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
   const screens = new Map();
+  const hasCustomAuthOpts =
+    typeof opts.getSessionToken === 'function' ||
+    typeof opts.fetchFn === 'function' ||
+    typeof opts.createObjectURL === 'function' ||
+    typeof opts.revokeObjectURL === 'function';
+  const imageLoader =
+    opts.imageLoader ??
+    (hasCustomAuthOpts
+      ? createSlideImageLoader({
+          getSessionToken: opts.getSessionToken ?? null,
+          fetchFn: opts.fetchFn ?? null,
+          createObjectURL: opts.createObjectURL ?? null,
+          revokeObjectURL: opts.revokeObjectURL ?? null,
+        })
+      : sharedSlideImageLoader);
+  if (opts.imageLoader && typeof opts.getSessionToken === 'function') {
+    imageLoader.setSessionTokenProvider?.(opts.getSessionToken);
+  }
   let viewer = null;
-  let trackViewer = Boolean(deferOffscreen);
+  let trackViewer = Boolean(opts.deferOffscreen);
   let activeSpotId = null;
 
   function shouldRender(screen) {
@@ -450,6 +464,9 @@ export function createPresentationScreens(
         const raw = slideMap && typeof slideMap === 'object' ? slideMap[spotId] : screen.slideIdx;
         applyDeck(screen, nextDeck, Number.isInteger(raw) ? raw : 0);
       }
+    },
+    setSessionTokenProvider(provider) {
+      imageLoader.setSessionTokenProvider?.(provider);
     },
     stepSlide(spotId, delta = 1) {
       const screen = resolveScreen(spotId);

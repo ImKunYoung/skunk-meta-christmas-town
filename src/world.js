@@ -763,6 +763,8 @@ export function createLazyPresentationScreens(scene, options = {}) {
   let hasPendingViewer = false;
   let pendingActiveSpot = null;
   let hasPendingActiveSpot = false;
+  let pendingTokenProvider = null;
+  let hasPendingTokenProvider = false;
   const pendingOps = [];
 
   function replayBufferedState() {
@@ -796,6 +798,11 @@ export function createLazyPresentationScreens(scene, options = {}) {
           hasPendingMounts = false;
           pendingMounts = undefined;
           instance = mod.createPresentationScreens(scene, initialMounts, { deferOffscreen });
+          if (hasPendingTokenProvider) {
+            instance.setSessionTokenProvider(pendingTokenProvider);
+            hasPendingTokenProvider = false;
+            pendingTokenProvider = null;
+          }
         }
         replayBufferedState();
         return instance;
@@ -879,6 +886,14 @@ export function createLazyPresentationScreens(scene, options = {}) {
       pendingMounts = mounts;
       hasPendingMounts = true;
       void ensureScreens();
+    },
+    setSessionTokenProvider(provider) {
+      if (instance) {
+        instance.setSessionTokenProvider(provider);
+        return;
+      }
+      pendingTokenProvider = typeof provider === 'function' ? provider : null;
+      hasPendingTokenProvider = true;
     },
   };
 }
@@ -1720,6 +1735,9 @@ export function createWorld(canvas, names, initialGraphics) {
     setMeetingDeck: screens.setDeck,
     setMeetingDecks: screens.setDecks,
     setActiveMeetingSpot: screens.setActiveSpot,
+    setMeetingSessionTokenProvider(provider) {
+      screens.setSessionTokenProvider(provider);
+    },
     getMeetingSlide: screens.getSlide,
     refreshLocale() {
       screens.refreshLocale();
@@ -1845,7 +1863,7 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     clear({ preserveCameraMode = false } = {}) {
       characters.clear();
-      screens.setSlide(0);
+      screens.setDecks(null, null);
       voiceRangeState = {
         ...voiceRangeState,
         micState: 'off',

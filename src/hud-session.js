@@ -950,9 +950,12 @@ export function createHudSession(bridge) {
   const hudStackScrollObserver = observeScrollableFocusability(hudStack);
   const cleanupHudStackScrollObserver = () => {
     hudStackScrollObserver.disconnect();
+    world?.setMeetingDecks?.(null, null);
+    meetingRuntime?.clearSlideImageCache?.();
     window.removeEventListener('pagehide', cleanupHudStackScrollObserver);
   };
   window.addEventListener('pagehide', cleanupHudStackScrollObserver);
+  world?.setMeetingSessionTokenProvider?.(() => resumeToken);
   const locationLabel = get('location');
   const mapToggle = get('map-toggle');
   let districtMapModal = null;
