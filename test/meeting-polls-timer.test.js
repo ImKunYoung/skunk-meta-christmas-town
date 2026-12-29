@@ -7,6 +7,7 @@ import {
   clampMeetingTimerDurationMs,
   computeMeetingTimerRemainingMs,
   createIdleMeetingTimer,
+  formatMeetingPollMarkdown,
   formatMeetingTimerClock,
   MEETING_POLL_OPTION_MAX_LENGTH,
   MEETING_POLL_QUESTION_MAX_LENGTH,
@@ -2670,4 +2671,454 @@ test('createPrivateMeetingRuntime transfers focus when removing poll option rows
   removeBtn2.click();
   assert.equal(rows[2].hidden, true);
   assert.equal(doc.activeElement, input1);
+});
+
+test('validatePollDraft flags and formatMeetingPollMarkdown handle single-select, multi-select, anonymous, and zero-vote polls', () => {
+  const defaultFlags = validatePollDraft({
+    question: 'Pick a slot',
+    options: ['10am', '2pm'],
+  });
+  assert.equal(defaultFlags.ok, true);
+  assert.equal(defaultFlags.allowMultiple, false);
+  assert.equal(defaultFlags.anonymous, false);
+
+  const customFlags = validatePollDraft({
+    question: 'Which retro topics?',
+    options: ['Deploy speed', 'On-call', 'Flaky tests'],
+    allowMultiple: true,
+    anonymous: true,
+  });
+  assert.equal(customFlags.ok, true);
+  assert.equal(customFlags.allowMultiple, true);
+  assert.equal(customFlags.anonymous, true);
+
+  const mdMultiAnon = formatMeetingPollMarkdown({
+    spotName: 'Casa del Consejo',
+    poll: {
+      question: 'Which sprint retro topics should we cover first?',
+      status: 'open',
+      allowMultiple: true,
+      anonymous: true,
+      totalVoters: 6,
+      totalVotes: 12,
+      createdByName: 'Mina',
+      options: [
+        { label: 'Deployment speed', votes: 4 },
+        { label: 'On-call handoffs', votes: 5 },
+        { label: 'Test flakiness', votes: 2 },
+        { label: 'Design review cadence', votes: 1 },
+      ],
+    },
+  });
+  assert.ok(mdMultiAnon.includes('# Casa del Consejo'));
+  assert.ok(mdMultiAnon.includes('## Which sprint retro topics should we cover first?'));
+  assert.ok(mdMultiAnon.includes('Open · 6 voters · Multi-select · Anonymous · by Mina'));
+  assert.ok(mdMultiAnon.includes('- Deployment speed: 4 (67%)'));
+  assert.ok(mdMultiAnon.includes('- On-call handoffs: 5 (83%)'));
+  assert.ok(mdMultiAnon.includes('- Test flakiness: 2 (33%)'));
+  assert.ok(mdMultiAnon.includes('- Design review cadence: 1 (17%)'));
+
+  const mdZero = formatMeetingPollMarkdown({
+    poll: {
+      question: 'Empty poll?',
+      status: 'closed',
+      allowMultiple: true,
+      anonymous: false,
+      totalVoters: 0,
+      totalVotes: 0,
+      options: [
+        { label: 'Yes', votes: 0 },
+        { label: 'No', votes: 0 },
+      ],
+    },
+  });
+  assert.ok(mdZero.includes('Closed · 0 voters · Multi-select'));
+  assert.ok(mdZero.includes('- Yes: 0 (0%)'));
+  assert.ok(mdZero.includes('- No: 0 (0%)'));
+  assert.equal(formatMeetingPollMarkdown({ poll: null }), '');
+});
+
+test('meeting_poll supports multi-select toggling and deletes voter entry when unvoting last option', async (testCtx) => {
+  const { origin } = await startRoomServer(testCtx, { teleportIntervalMs: 0 });
+  const a = await joinRoomClient(testCtx, origin, 'Alma');
+  const b = await joinRoomClient(testCtx, origin, 'Beto');
+
+  await teleportToSpot(a, 'meeting-consejo');
+  await teleportToSpot(b, 'meeting-consejo');
+
+  a.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Available days?',
+    options: ['Mon', 'Tue', 'Wed'],
+    allowMultiple: true,
+    anonymous: false,
+  });
+  const createdA = await a.nextPacket('meeting_poll');
+  const createdB = await b.nextPacket('meeting_poll');
+  assert.equal(createdA.poll.allowMultiple, true);
+  assert.equal(createdA.poll.anonymous, false);
+  assert.equal(createdA.poll.totalVoters, 0);
+  assert.deepEqual(createdA.poll.selfVotes, []);
+  assert.deepEqual(createdB.poll, createdA.poll);
+
+  // Alma toggles options 0 and 1 on.
+  a.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 0 });
+  const voteA1 = await a.nextPacket('meeting_poll');
+  const voteB1 = await b.nextPacket('meeting_poll');
+  assert.equal(voteA1.poll.totalVoters, 1);
+  assert.equal(voteA1.poll.totalVotes, 1);
+  assert.deepEqual(voteA1.poll.selfVotes, [0]);
+  assert.deepEqual(voteB1.poll.selfVotes, []);
+
+  a.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 1 });
+  const voteA2 = await a.nextPacket('meeting_poll');
+  await b.nextPacket('meeting_poll');
+  assert.equal(voteA2.poll.totalVoters, 1);
+  assert.equal(voteA2.poll.totalVotes, 2);
+  assert.deepEqual(voteA2.poll.selfVotes, [0, 1]);
+  assert.deepEqual(voteA2.poll.votesByPlayer[a.welcome.self.id], [0, 1]);
+
+  // Beto toggles option 1 on.
+  b.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 1 });
+  const voteA3 = await a.nextPacket('meeting_poll');
+  const voteB3 = await b.nextPacket('meeting_poll');
+  assert.equal(voteA3.poll.totalVoters, 2);
+  assert.equal(voteA3.poll.totalVotes, 3);
+  assert.equal(voteA3.poll.options[1].votes, 2);
+  assert.deepEqual(voteA3.poll.selfVotes, [0, 1]);
+  assert.deepEqual(voteB3.poll.selfVotes, [1]);
+
+  // Alma unvotes option 0, then unvotes option 1 (last option) -> totalVoters drops to 1.
+  await delay(420);
+  a.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 0 });
+  const unvoteA1 = await a.nextPacket('meeting_poll');
+  await b.nextPacket('meeting_poll');
+  assert.equal(unvoteA1.poll.totalVoters, 2);
+  assert.deepEqual(unvoteA1.poll.selfVotes, [1]);
+
+  a.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 1 });
+  const unvoteA2 = await a.nextPacket('meeting_poll');
+  await b.nextPacket('meeting_poll');
+  assert.equal(unvoteA2.poll.totalVoters, 1);
+  assert.equal(unvoteA2.poll.totalVotes, 1);
+  assert.deepEqual(unvoteA2.poll.selfVotes, []);
+  assert.equal(Object.hasOwn(unvoteA2.poll.votesByPlayer, a.welcome.self.id), false);
+});
+
+test('meeting_poll anonymous mode redacts votesByPlayer and actor identity across vote, welcome, and disconnect events', async (testCtx) => {
+  const { origin } = await startRoomServer(testCtx, { teleportIntervalMs: 0 });
+  const a = await joinRoomClient(testCtx, origin, 'Alma');
+  const b = await joinRoomClient(testCtx, origin, 'Beto');
+
+  await teleportToSpot(a, 'meeting-consejo');
+  await teleportToSpot(b, 'meeting-consejo');
+
+  a.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Candid feedback?',
+    options: ['Great', 'Needs work'],
+    allowMultiple: true,
+    anonymous: true,
+  });
+  const createdA = await a.nextPacket('meeting_poll');
+  const createdB = await b.nextPacket('meeting_poll');
+  assert.equal(createdA.poll.anonymous, true);
+  assert.equal(Object.hasOwn(createdA.poll, 'votesByPlayer'), false);
+  assert.equal(Object.hasOwn(createdB.poll, 'votesByPlayer'), false);
+  assert.equal(createdA.actorId, a.welcome.self.id);
+
+  // Alma votes: neither Alma nor Beto sees actorId/actorName or votesByPlayer; only Alma gets selfVotes=[0].
+  a.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 0 });
+  const voteA = await a.nextPacket('meeting_poll');
+  const voteB = await b.nextPacket('meeting_poll');
+  assert.equal(Object.hasOwn(voteA, 'actorId'), false);
+  assert.equal(Object.hasOwn(voteA, 'actorName'), false);
+  assert.equal(Object.hasOwn(voteB, 'actorId'), false);
+  assert.equal(Object.hasOwn(voteB, 'actorName'), false);
+  assert.equal(Object.hasOwn(voteA.poll, 'votesByPlayer'), false);
+  assert.equal(Object.hasOwn(voteB.poll, 'votesByPlayer'), false);
+  assert.deepEqual(voteA.poll.selfVotes, [0]);
+  assert.deepEqual(voteB.poll.selfVotes, []);
+
+  // Beto votes: Beto gets selfVotes=[1], Alma keeps selfVotes=[0].
+  b.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 1 });
+  const voteA2 = await a.nextPacket('meeting_poll');
+  const voteB2 = await b.nextPacket('meeting_poll');
+  assert.deepEqual(voteA2.poll.selfVotes, [0]);
+  assert.deepEqual(voteB2.poll.selfVotes, [1]);
+  assert.equal(voteA2.poll.totalVoters, 2);
+
+  // Late joiner receives redacted anonymous poll in welcome.
+  const observer = await joinRoomClient(testCtx, origin, 'Clara');
+  const welcomePoll = observer.welcome.meetingPolls['meeting-consejo'];
+  assert.equal(welcomePoll.anonymous, true);
+  assert.equal(welcomePoll.totalVoters, 2);
+  assert.deepEqual(welcomePoll.selfVotes, []);
+  assert.equal(Object.hasOwn(welcomePoll, 'votesByPlayer'), false);
+
+  // When Alma disconnects on an open anonymous poll, prune broadcast omits actorId, actorName, and votesByPlayer.
+  a.ws.close();
+  await once(a.ws, 'close');
+  const prunedB = await b.nextPacket('meeting_poll');
+  assert.equal(prunedB.action, 'vote');
+  assert.equal(Object.hasOwn(prunedB, 'actorId'), false);
+  assert.equal(Object.hasOwn(prunedB, 'actorName'), false);
+  assert.equal(Object.hasOwn(prunedB.poll, 'votesByPlayer'), false);
+  assert.equal(prunedB.poll.totalVoters, 1);
+  assert.equal(prunedB.poll.options[0].votes, 0);
+  assert.equal(prunedB.poll.options[1].votes, 1);
+  assert.deepEqual(prunedB.poll.selfVotes, [1]);
+});
+
+test('meeting poll HUD renders multi-select/anonymous UI, submits mode flags, resets toggles, and copies Markdown with failure guard', async () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const elements = new Map();
+  const fakeDoc = {
+    activeElement: null,
+    createElement(tag) {
+      const node = createFakeElement(tag);
+      node.ownerDocument = fakeDoc;
+      return node;
+    },
+  };
+  function reg(id, tag = 'div') {
+    const el = fakeDoc.createElement(tag);
+    el.id = id;
+    elements.set(id, el);
+    return el;
+  }
+
+  const slideReaderEl = reg('meeting-slide-reader', 'div');
+  reg('meeting-poll-toggle', 'button');
+  reg('meeting-poll-body', 'div');
+  reg('meeting-poll-summary', 'span');
+  const pollActiveEl = reg('meeting-poll-active', 'div');
+  const pollQuestionEl = reg('meeting-poll-question', 'h2');
+  const pollStatusBadgeEl = reg('meeting-poll-status-badge', 'span');
+  const pollMetaEl = reg('meeting-poll-meta', 'p');
+  const pollOptionsEl = reg('meeting-poll-options', 'div');
+  const pollPrivacyNoteEl = reg('meeting-poll-privacy-note', 'p');
+  const pollCopyEl = reg('meeting-poll-copy', 'button');
+  reg('meeting-poll-close', 'button');
+  reg('meeting-poll-clear', 'button');
+  reg('meeting-poll-new', 'button');
+  const pollFormEl = reg('meeting-poll-form', 'form');
+  reg('meeting-poll-question-input', 'input');
+  const pollMultiSelectEl = reg('meeting-poll-multiselect', 'input');
+  pollMultiSelectEl.checked = false;
+  const pollAnonymousEl = reg('meeting-poll-anonymous', 'input');
+  pollAnonymousEl.checked = false;
+  reg('meeting-poll-add-option', 'button');
+  reg('meeting-poll-cancel', 'button');
+  reg('meeting-poll-submit', 'button');
+  reg('meeting-poll-error', 'p');
+
+  const optionInputs = [0, 1].map((idx) => {
+    const input = reg(`meeting-poll-option-${idx}`, 'input');
+    const row = fakeDoc.createElement('div');
+    row.className = 'meeting-poll-option-row';
+    row.hidden = false;
+    row.querySelector = (sel) => (sel === 'input' ? input : null);
+    return { row, input };
+  });
+  pollFormEl.querySelectorAll = (sel) =>
+    sel === '.meeting-poll-option-row' ? optionInputs.map((entry) => entry.row) : [];
+
+  const sentActions = [];
+  const toasts = [];
+  let copiedMarkdown = '';
+  let failCopy = false;
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => slideReaderEl,
+    getElementById: (id) => elements.get(id) ?? null,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    getWorld: () => ({
+      getMeetingSlide: (spotId) => ({
+        spotId,
+        index: 0,
+        total: 4,
+        title: 'Slide 1',
+        bullets: [],
+        footer: '1/4',
+      }),
+    }),
+    triggerMeetingPollAction: (spotId, payload) => {
+      sentActions.push({ spotId, payload });
+      return true;
+    },
+    copyText: (text) => {
+      if (failCopy) return Promise.reject(new Error('Clipboard denied'));
+      copiedMarkdown = text;
+      return Promise.resolve();
+    },
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // Hydrate an active multi-select anonymous poll and verify rendering + percentages + copy.
+  runtime.hydrateWelcomeSnapshot({
+    meetingPolls: {
+      'meeting-consejo': {
+        id: 'poll-ma-1',
+        question: 'Which sprint retro topics?',
+        options: [
+          { id: 'opt-0', label: 'Deployment speed', votes: 4 },
+          { id: 'opt-1', label: 'On-call handoffs', votes: 5 },
+          { id: 'opt-2', label: 'Test flakiness', votes: 2 },
+        ],
+        allowMultiple: true,
+        anonymous: true,
+        totalVotes: 11,
+        totalVoters: 6,
+        selfVotes: [0, 1],
+        status: 'open',
+        createdById: 'self-1',
+        createdByName: 'Mina',
+      },
+    },
+  });
+  runtime.controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+
+  assert.equal(pollActiveEl.hidden, false);
+  assert.equal(pollQuestionEl.textContent, 'Which sprint retro topics?');
+  assert.equal(pollStatusBadgeEl.textContent, 'Open');
+  assert.equal(pollMetaEl.textContent, '6 voters · Multi-select · Anonymous · by Mina');
+  assert.equal(pollPrivacyNoteEl.hidden, false);
+  assert.equal(pollPrivacyNoteEl.textContent, t('meeting.pollAnonymousNote'));
+  assert.equal(pollOptionsEl.dataset.multiselect, 'true');
+  assert.equal(pollOptionsEl.children[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(pollOptionsEl.children[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(pollOptionsEl.children[2].getAttribute('aria-pressed'), 'false');
+  assert.equal(pollOptionsEl.children[0].children[2].textContent, '4 (67%)');
+  assert.equal(pollOptionsEl.children[1].children[2].textContent, '5 (83%)');
+  assert.equal(pollOptionsEl.children[2].children[2].textContent, '2 (33%)');
+
+  // Copy results succeeds and shows toast.
+  pollCopyEl.click();
+  await delay(10);
+  assert.ok(copiedMarkdown.includes('## Which sprint retro topics?'));
+  assert.ok(copiedMarkdown.includes('Multi-select · Anonymous'));
+  assert.ok(copiedMarkdown.includes('- Deployment speed: 4 (67%)'));
+  assert.equal(toasts.at(-1)?.detail, t('meeting.pollCopiedToast'));
+
+  // Copy results failure shows failure toast without clearing active poll.
+  failCopy = true;
+  pollCopyEl.click();
+  await delay(10);
+  assert.equal(toasts.at(-1)?.detail, t('meeting.pollCopyFailedToast'));
+  assert.equal(pollActiveEl.hidden, false);
+  assert.equal(pollQuestionEl.textContent, 'Which sprint retro topics?');
+  assert.equal(sentActions.length, 0);
+});
+
+test('meeting poll form submit sends allowMultiple and anonymous flags and resets both checkboxes', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const elements = new Map();
+  let formSubmitHandler = null;
+  function makeFormEl(id, tag = 'div') {
+    const el = createFakeElement(tag);
+    el.id = id;
+    const origAdd = el.addEventListener;
+    el.addEventListener = (type, fn) => {
+      if (id === 'meeting-poll-form' && type === 'submit') {
+        formSubmitHandler = fn;
+      }
+      origAdd(type, fn);
+    };
+    elements.set(id, el);
+    return el;
+  }
+
+  const slideReaderEl = makeFormEl('meeting-slide-reader', 'div');
+  const pollFormEl = makeFormEl('meeting-poll-form', 'form');
+  const pollQuestionInputEl = makeFormEl('meeting-poll-question-input', 'input');
+  const pollMultiSelectEl = makeFormEl('meeting-poll-multiselect', 'input');
+  pollMultiSelectEl.checked = false;
+  const pollAnonymousEl = makeFormEl('meeting-poll-anonymous', 'input');
+  pollAnonymousEl.checked = false;
+  makeFormEl('meeting-poll-add-option', 'button');
+  makeFormEl('meeting-poll-cancel', 'button');
+  makeFormEl('meeting-poll-submit', 'button');
+  makeFormEl('meeting-poll-error', 'p');
+
+  const optionInputs = [0, 1].map((idx) => {
+    const input = makeFormEl(`meeting-poll-option-${idx}`, 'input');
+    const row = createFakeElement('div');
+    row.className = 'meeting-poll-option-row';
+    row.hidden = false;
+    row.querySelector = (sel) => (sel === 'input' ? input : null);
+    return { row, input };
+  });
+  pollFormEl.querySelectorAll = (sel) =>
+    sel === '.meeting-poll-option-row' ? optionInputs.map((entry) => entry.row) : [];
+
+  const sentActions = [];
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => slideReaderEl,
+    getElementById: (id) => elements.get(id) ?? null,
+    getActiveZone: () => consejo,
+    getWorld: () => ({
+      getMeetingSlide: (spotId) => ({
+        spotId,
+        index: 0,
+        total: 4,
+        title: 'Slide 1',
+        bullets: [],
+        footer: '1/4',
+      }),
+    }),
+    triggerMeetingPollAction: (spotId, payload) => {
+      sentActions.push({ spotId, payload });
+      return true;
+    },
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+  assert.ok(typeof formSubmitHandler === 'function');
+
+  pollQuestionInputEl.value = 'Best meeting time?';
+  optionInputs[0].input.value = 'Morning';
+  optionInputs[1].input.value = 'Afternoon';
+  pollMultiSelectEl.checked = true;
+  pollAnonymousEl.checked = true;
+
+  formSubmitHandler({ preventDefault() {} });
+
+  assert.equal(sentActions.length, 1);
+  assert.deepEqual(sentActions[0], {
+    spotId: 'meeting-consejo',
+    payload: {
+      action: 'create',
+      question: 'Best meeting time?',
+      options: ['Morning', 'Afternoon'],
+      allowMultiple: true,
+      anonymous: true,
+    },
+  });
+  assert.equal(pollMultiSelectEl.checked, false);
+  assert.equal(pollAnonymousEl.checked, false);
+  assert.equal(pollQuestionInputEl.value, '');
 });

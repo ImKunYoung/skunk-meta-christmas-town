@@ -154,7 +154,61 @@ export function formatMeetingNotesMarkdown({ spotName = '', title = '', body = '
   return sections.join('\n\n');
 }
 
-export function validatePollDraft({ question, options } = {}) {
+export function formatMeetingPollMarkdown({ spotName = '', poll = null, labels = {} } = {}) {
+  if (!poll || typeof poll !== 'object') return '';
+  const safeQuestion = normalizePollText(poll.question, MEETING_POLL_QUESTION_MAX_LENGTH);
+  if (!safeQuestion) return '';
+  const safeSpotName = normalizeMeetingNoteTitle(spotName);
+  const allowMultiple = Boolean(poll.allowMultiple);
+  const anonymous = Boolean(poll.anonymous);
+  const isClosed = poll.status === 'closed';
+  const rawOptions = Array.isArray(poll.options) ? poll.options : [];
+  const options = rawOptions
+    .map((opt) => ({
+      label: normalizePollText(opt?.label, MEETING_POLL_OPTION_MAX_LENGTH),
+      votes: Number.isInteger(opt?.votes) && opt.votes >= 0 ? opt.votes : 0,
+    }))
+    .filter((opt) => opt.label);
+  const totalVotes =
+    Number.isInteger(poll.totalVotes) && poll.totalVotes >= 0
+      ? poll.totalVotes
+      : options.reduce((sum, opt) => sum + opt.votes, 0);
+  const totalVoters =
+    Number.isInteger(poll.totalVoters) && poll.totalVoters >= 0 ? poll.totalVoters : totalVotes;
+  const pctDenominator = allowMultiple ? totalVoters : totalVotes;
+
+  const statusLabel = isClosed ? (labels.statusClosed ?? 'Closed') : (labels.statusOpen ?? 'Open');
+  const countLabel = allowMultiple
+    ? (labels.votersCount ?? (totalVoters === 1 ? '1 voter' : `${totalVoters} voters`))
+    : (labels.votesCount ?? (totalVotes === 1 ? '1 vote' : `${totalVotes} votes`));
+  const metaParts = [statusLabel, countLabel];
+  if (allowMultiple) metaParts.push(labels.multiSelect ?? 'Multi-select');
+  if (anonymous) metaParts.push(labels.anonymous ?? 'Anonymous');
+  const safeCreator = normalizePollText(poll.createdByName, 60);
+  if (safeCreator) {
+    metaParts.push(labels.createdBy ?? `by ${safeCreator}`);
+  }
+
+  const sections = [];
+  if (safeSpotName) sections.push(`# ${safeSpotName}`);
+  sections.push(`## ${safeQuestion}`);
+  sections.push(metaParts.join(' · '));
+  if (options.length > 0) {
+    const lines = options.map((opt) => {
+      const pct = pctDenominator > 0 ? Math.round((opt.votes / pctDenominator) * 100) : 0;
+      return `- ${opt.label}: ${opt.votes} (${pct}%)`;
+    });
+    sections.push(lines.join('\n'));
+  }
+  return sections.join('\n\n');
+}
+
+export function validatePollDraft({
+  question,
+  options,
+  allowMultiple = false,
+  anonymous = false,
+} = {}) {
   const normalizedQuestion = normalizePollText(question, MEETING_POLL_QUESTION_MAX_LENGTH);
   if (!normalizedQuestion) {
     return { ok: false, error: 'question_required' };
@@ -179,6 +233,8 @@ export function validatePollDraft({ question, options } = {}) {
     ok: true,
     question: normalizedQuestion,
     options: normalizedOptions,
+    allowMultiple: Boolean(allowMultiple),
+    anonymous: Boolean(anonymous),
   };
 }
 

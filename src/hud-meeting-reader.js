@@ -229,7 +229,9 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
       <p id="meeting-poll-meta" class="meeting-poll-meta"></p>
       <div id="meeting-poll-options" class="meeting-poll-options" role="group" aria-label="Poll choices" data-i18n-aria-label="meeting.pollOptionsAria"></div>
+      <p id="meeting-poll-privacy-note" class="meeting-poll-privacy-note" hidden></p>
       <div class="meeting-poll-manage reflow-row">
+        <button id="meeting-poll-copy" type="button" class="meeting-tool-btn meeting-poll-copy-btn target-min reflow-btn" data-i18n="meeting.pollCopyResults">Copy results</button>
         <button id="meeting-poll-close" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.pollClose">Close poll</button>
         <button id="meeting-poll-new" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.pollNew" hidden>New poll</button>
         <button id="meeting-poll-clear" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.pollClear">Clear</button>
@@ -259,6 +261,16 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
           <input id="meeting-poll-option-3" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Option 4" />
           <button type="button" class="meeting-poll-remove-btn target-min reflow-btn" data-remove-option="3" aria-label="Remove option 4" data-i18n-aria-label="meeting.pollRemoveOption4">×</button>
         </div>
+      </div>
+      <div class="meeting-poll-toggles reflow-row">
+        <label for="meeting-poll-multiselect" class="meeting-poll-toggle target-min">
+          <input id="meeting-poll-multiselect" class="meeting-poll-toggle-input" type="checkbox" />
+          <span data-i18n="meeting.pollAllowMultiple">Allow multiple choices</span>
+        </label>
+        <label for="meeting-poll-anonymous" class="meeting-poll-toggle target-min">
+          <input id="meeting-poll-anonymous" class="meeting-poll-toggle-input" type="checkbox" />
+          <span data-i18n="meeting.pollAnonymous">Anonymous voting</span>
+        </label>
       </div>
       <p id="meeting-poll-error" class="meeting-poll-error" hidden></p>
       <div class="meeting-poll-form-actions reflow-row">
