@@ -1469,6 +1469,22 @@
   font-size: 11px;
   line-height: 1.4;
 }
+.meeting-screen-autoplay-prompt {
+  position: absolute;
+  inset: auto 0 10px 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+  z-index: 2;
+}
+.meeting-screen-autoplay-prompt[hidden] {
+  display: none;
+}
+.meeting-screen-unmute-btn {
+  pointer-events: auto;
+  box-shadow: 0 4px 16px rgba(9, 12, 33, 0.72);
+}
 .meeting-screen-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1478,12 +1494,117 @@
   min-width: 0;
 }
 .meeting-screen-primary-actions,
+.meeting-screen-audio-controls,
 .meeting-screen-view-actions {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--target-gap);
   min-width: 0;
+}
+.meeting-screen-audio-controls[hidden],
+.meeting-screen-primary-actions:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.meeting-screen-audio-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.meeting-screen-audio-toggle[hidden] {
+  display: none;
+}
+.meeting-screen-audio-toggle[data-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.meeting-screen-audio-checkbox {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: #44e2cd;
+  cursor: pointer;
+}
+.meeting-screen-audio-checkbox:disabled {
+  cursor: not-allowed;
+}
+.meeting-screen-audio-mute-btn {
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: #171a2f;
+  border-color: #2dd4bf;
+  color: #57f1db;
+}
+.meeting-screen-audio-mute-btn[aria-pressed="true"] {
+  border-color: #fdba45;
+  color: #ffda98;
+}
+.meeting-screen-audio-mute-btn:hover:not(:disabled) {
+  background: #26283f;
+  border-color: #44e2cd;
+}
+.meeting-screen-audio-mute-btn svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.meeting-screen-mute-slash {
+  display: none;
+}
+.meeting-screen-audio-mute-btn[aria-pressed="true"] .meeting-screen-mute-slash {
+  display: inline;
+}
+.meeting-screen-audio-status {
+  color: #bacac5;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.meeting-screen-audio-volume {
+  width: 80px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  height: var(--target-min);
+  margin: 0;
+  appearance: none;
+  accent-color: #44e2cd;
+  cursor: pointer;
+  background-color: transparent;
+  background-image: linear-gradient(
+    to right,
+    #44e2cd 0%,
+    #6efdce var(--volume-pct, 75%),
+    rgba(76, 224, 179, 0.25) var(--volume-pct, 75%),
+    rgba(76, 224, 179, 0.25) 100%
+  );
+  background-size: 100% 4px;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.meeting-screen-audio-volume:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.meeting-screen-audio-volume::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #6efdce;
+  border: 2px solid #100925;
+  box-shadow: 0 0 8px rgba(76, 224, 179, 0.6);
+  cursor: pointer;
+}
+.meeting-screen-audio-volume::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #6efdce;
+  border: 2px solid #100925;
+  box-shadow: 0 0 8px rgba(76, 224, 179, 0.6);
+  cursor: pointer;
 }
 .meeting-screen-stop-btn {
   background: #261431;
@@ -1632,9 +1753,26 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-poll-input,
   .meeting-poll-remove-btn,
   .meeting-board-tool-btn,
-  .meeting-board-swatch {
+  .meeting-board-swatch,
+  .meeting-screen-audio-toggle,
+  .meeting-screen-audio-mute-btn,
+  .meeting-screen-audio-volume {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
+  }
+  .meeting-screen-audio-volume {
+    height: var(--touch-min);
+    background-size: 100% 4px;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+  .meeting-screen-audio-volume::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+  }
+  .meeting-screen-audio-volume::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
   }
   .meeting-slide-controls,
   .meeting-slide-alt-row,
@@ -1655,6 +1793,7 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-board-actions,
   .meeting-screen-actions,
   .meeting-screen-primary-actions,
+  .meeting-screen-audio-controls,
   .meeting-screen-view-actions {
     gap: var(--touch-gap);
   }
