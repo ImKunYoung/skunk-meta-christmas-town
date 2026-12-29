@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
@@ -10,7 +11,17 @@ import {
   truncateChatSnippet,
 } from '../shared/chat-reactions.js';
 import { createChatChannelStore } from '../src/chat-channels.js';
-import { populateChatLine, refreshChatLogLocale } from '../src/chat-format.js';
+import {
+  findFocusableChatLineControl,
+  populateChatLine,
+  refreshChatLogLocale,
+} from '../src/chat-format.js';
+import {
+  findAdjacentEntry,
+  focusElement,
+  preserveFocusAcrossUpdate,
+  restoreFocusBeforeHide,
+} from '../src/focus.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
 
 async function startServer(t, options = {}) {
@@ -572,4 +583,511 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
   } finally {
     setLocale(prevLocale);
   }
+});
+
+function createInteractiveMockDocument() {
+  class MockElement {
+    constructor(tagName, ownerDocument) {
+      this.nodeType = 1;
+      this.tagName = tagName.toUpperCase();
+      this.ownerDocument = ownerDocument;
+      this.children = [];
+      this.parentElement = null;
+      this.dataset = {};
+      this.className = '';
+      this.attributes = {};
+      this.listeners = {};
+      this.hidden = false;
+      this.disabled = false;
+      this.inert = false;
+      this.textContent = '';
+      this.offsetWidth = 100;
+      this.focusCalls = [];
+      this.scrollCalls = [];
+      this.style = {
+        props: {},
+        setProperty(name, value) {
+          this.props[name] = value;
+        },
+      };
+      this.classList = {
+        add: (...cls) => {
+          const set = new Set(this.className.split(/\s+/).filter(Boolean));
+          for (const c of cls) set.add(c);
+          this.className = [...set].join(' ');
+        },
+        remove: (...cls) => {
+          const set = new Set(this.className.split(/\s+/).filter(Boolean));
+          for (const c of cls) set.delete(c);
+          this.className = [...set].join(' ');
+        },
+        contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+      };
+    }
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === this.ownerDocument.body) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    }
+    getAttribute(name) {
+      return this.attributes[name] ?? null;
+    }
+    removeAttribute(name) {
+      delete this.attributes[name];
+    }
+    addEventListener(type, fn) {
+      this.listeners[type] = fn;
+    }
+    contains(target) {
+      if (!target) return false;
+      if (target === this) return true;
+      return this.children.some((child) => child.contains?.(target));
+    }
+    matches(selector) {
+      if (selector.startsWith('.')) {
+        return this.classList.contains(selector.slice(1));
+      }
+      if (selector.startsWith('#')) {
+        return this.id === selector.slice(1);
+      }
+      return this.tagName.toLowerCase() === selector.toLowerCase();
+    }
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches?.(selector)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    remove() {
+      if (!this.parentElement) return;
+      const idx = this.parentElement.children.indexOf(this);
+      if (idx !== -1) this.parentElement.children.splice(idx, 1);
+      this.parentElement = null;
+      if (this.ownerDocument.activeElement && this.contains(this.ownerDocument.activeElement)) {
+        this.ownerDocument.activeElement = this.ownerDocument.body;
+      }
+    }
+    replaceChildren(...items) {
+      for (const child of [...this.children]) {
+        child.parentElement = null;
+        if (
+          this.ownerDocument.activeElement &&
+          child.contains?.(this.ownerDocument.activeElement)
+        ) {
+          this.ownerDocument.activeElement = this.ownerDocument.body;
+        }
+      }
+      this.children = [];
+      this.append(...items);
+    }
+    append(...items) {
+      for (const item of items) {
+        if (!item) continue;
+        if (item.nodeType === 11) {
+          for (const child of [...item.children]) {
+            child.parentElement = this;
+            this.children.push(child);
+          }
+          item.children = [];
+          continue;
+        }
+        if (item.parentElement) item.remove();
+        item.parentElement = this;
+        this.children.push(item);
+      }
+    }
+    querySelectorAll(selector) {
+      const results = [];
+      const walk = (node) => {
+        for (const child of node.children || []) {
+          if (child.matches?.(selector)) results.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return results;
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] ?? null;
+    }
+    focus(options) {
+      this.focusCalls.push(options);
+      this.ownerDocument.activeElement = this;
+    }
+    scrollIntoView(options) {
+      this.scrollCalls.push(options);
+    }
+  }
+
+  const doc = {
+    body: null,
+    activeElement: null,
+    createElement(tag) {
+      return new MockElement(tag, doc);
+    },
+    createDocumentFragment() {
+      const frag = new MockElement('#fragment', doc);
+      frag.nodeType = 11;
+      return frag;
+    },
+    createTextNode(value) {
+      const text = new MockElement('#text', doc);
+      text.nodeType = 3;
+      text.text = String(value);
+      return text;
+    },
+    contains(node) {
+      return Boolean(doc.body?.contains(node));
+    },
+  };
+  doc.body = new MockElement('body', doc);
+  doc.activeElement = doc.body;
+  return doc;
+}
+
+test('HUD renderPinnedMessagesBar preserves focus across expanded pin updates, last-item unpin, and 2->1 collapse', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function renderPinnedMessagesBar\(\) \{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected renderPinnedMessagesBar() in src/hud-session.js');
+
+  const doc = createInteractiveMockDocument();
+  const chatPinnedBar = doc.createElement('div');
+  const chatPinnedBadge = doc.createElement('span');
+  const chatPinnedLatestText = doc.createElement('span');
+  const chatPinnedJumpLatest = doc.createElement('button');
+  const chatPinnedUnpinLatest = doc.createElement('button');
+  const chatPinnedToggle = doc.createElement('button');
+  const chatPinnedList = doc.createElement('ol');
+  const chatLog = doc.createElement('ol');
+  const chatInput = doc.createElement('input');
+  chatPinnedJumpLatest.append(chatPinnedBadge, chatPinnedLatestText);
+  chatPinnedBar.append(
+    chatPinnedJumpLatest,
+    chatPinnedUnpinLatest,
+    chatPinnedToggle,
+    chatPinnedList,
+  );
+  doc.body.append(chatPinnedBar, chatLog, chatInput);
+
+  const store = createChatChannelStore();
+  store.setPinnedMessages([
+    { messageId: 'p3', id: 'u1', name: 'Alice', text: 'Pin 3', ts: 300 },
+    { messageId: 'p2', id: 'u2', name: 'Bob', text: 'Pin 2', ts: 200 },
+    { messageId: 'p1', id: 'u3', name: 'Carol', text: 'Pin 1', ts: 100 },
+  ]);
+
+  const unpinnedCalls = [];
+  const jumpedCalls = [];
+
+  const harness = new Function(
+    'document',
+    'chatChannels',
+    'roomSettings',
+    'chatPinnedBar',
+    'chatPinnedBadge',
+    'chatPinnedLatestText',
+    'chatPinnedJumpLatest',
+    'chatPinnedUnpinLatest',
+    'chatPinnedToggle',
+    'chatPinnedList',
+    'chatLog',
+    'chatInput',
+    't',
+    'preserveFocusAcrossUpdate',
+    'restoreFocusBeforeHide',
+    'findAdjacentEntry',
+    'sendChatPin',
+    'jumpToChatMessage',
+    `
+    let pinnedBarExpanded = true;
+    function ensurePinnedBarDom() {}
+    ${fnMatch[0]}
+    return {
+      render: renderPinnedMessagesBar,
+      setExpanded: (v) => { pinnedBarExpanded = v; },
+      isExpanded: () => pinnedBarExpanded,
+    };
+    `,
+  )(
+    doc,
+    store,
+    { isHost: true },
+    chatPinnedBar,
+    chatPinnedBadge,
+    chatPinnedLatestText,
+    chatPinnedJumpLatest,
+    chatPinnedUnpinLatest,
+    chatPinnedToggle,
+    chatPinnedList,
+    chatLog,
+    chatInput,
+    realT,
+    preserveFocusAcrossUpdate,
+    restoreFocusBeforeHide,
+    findAdjacentEntry,
+    (id, next) => unpinnedCalls.push({ id, next }),
+    (id) => jumpedCalls.push(id),
+  );
+
+  // Initial expanded render with 3 pins
+  harness.render();
+  assert.equal(chatPinnedList.hidden, false);
+  assert.equal(chatPinnedList.children.length, 3);
+
+  // 1. Focus p2's unpin button and re-render with an added pin (p4) -> focus stays on p2's unpin button
+  const p2Item = chatPinnedList.children[1];
+  const p2Unpin = p2Item.querySelector('.chat-pinned-unpin');
+  p2Unpin.focus();
+  assert.equal(doc.activeElement, p2Unpin);
+
+  store.applyPinUpdate({
+    action: 'pin',
+    messageId: 'p4',
+    pin: { messageId: 'p4', id: 'u4', name: 'Dave', text: 'Pin 4', ts: 400 },
+  });
+  harness.render();
+  assert.equal(chatPinnedList.children.length, 4);
+  assert.equal(doc.activeElement.classList.contains('chat-pinned-unpin'), true);
+  assert.equal(doc.activeElement.closest('.chat-pinned-item')?.dataset.messageId, 'p2');
+  assert.equal(doc.activeElement.isConnected, true);
+
+  // 2. Unpinning the last item (p1) moves focus backward to the new last item (p2)
+  const p1Item = chatPinnedList.children[3];
+  const p1Unpin = p1Item.querySelector('.chat-pinned-unpin');
+  p1Unpin.focus();
+  store.applyPinUpdate({ action: 'unpin', messageId: 'p1' });
+  harness.render();
+  assert.equal(chatPinnedList.children.length, 3);
+  assert.equal(doc.activeElement.classList.contains('chat-pinned-unpin'), true);
+  assert.equal(doc.activeElement.closest('.chat-pinned-item')?.dataset.messageId, 'p2');
+
+  // 3. Unpinning middle item (p3) while focused on its jump button moves focus forward to p2's jump button
+  const p3Jump = chatPinnedList.children[1].querySelector('.chat-pinned-item-jump');
+  p3Jump.focus();
+  store.applyPinUpdate({ action: 'unpin', messageId: 'p3' });
+  harness.render();
+  assert.equal(chatPinnedList.children.length, 2);
+  assert.equal(doc.activeElement.classList.contains('chat-pinned-item-jump'), true);
+  assert.equal(doc.activeElement.closest('.chat-pinned-item')?.dataset.messageId, 'p2');
+
+  // 4. Unpinning from 2 pins down to 1 collapses list and toggle, falling back to chatPinnedJumpLatest
+  const remainingUnpin = chatPinnedList.children[1].querySelector('.chat-pinned-unpin');
+  remainingUnpin.focus();
+  store.applyPinUpdate({ action: 'unpin', messageId: 'p2' });
+  harness.render();
+  assert.equal(harness.isExpanded(), false);
+  assert.equal(chatPinnedList.hidden, true);
+  assert.equal(chatPinnedToggle.hidden, true);
+  assert.equal(doc.activeElement, chatPinnedJumpLatest);
+});
+
+test('HUD jumpToChatMessage transfers focus after search clear, tab switch, tombstone target, and missing line rerender', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function jumpToChatMessage\([\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected jumpToChatMessage() in src/hud-session.js');
+
+  const doc = createInteractiveMockDocument();
+  const chatLog = doc.createElement('ol');
+  chatLog.setAttribute('tabindex', '0');
+  const chatInput = doc.createElement('input');
+  const pinnedJumpBtn = doc.createElement('button');
+  doc.body.append(pinnedJumpBtn, chatLog, chatInput);
+
+  const store = createChatChannelStore();
+  store.addMessage({
+    messageId: 'm1',
+    id: 'u1',
+    name: 'Alice',
+    text: 'Original room question',
+    timestamp: 1000,
+    scope: 'room',
+  });
+  store.addMessage({
+    messageId: 'm2',
+    id: 'u2',
+    name: 'Bob',
+    text: 'Quoted reply in room',
+    timestamp: 2000,
+    scope: 'room',
+    replyTo: { messageId: 'm1', id: 'u1', name: 'Alice', text: 'Original room question' },
+  });
+  store.addMessage({
+    messageId: 'm3',
+    id: 'u3',
+    name: 'Carol',
+    text: 'Deleted soon',
+    timestamp: 3000,
+    scope: 'room',
+  });
+  store.deleteMessage('m3');
+
+  let activeTab = 'nearby';
+  let chatQuery = 'Quoted';
+  let chatLogDirty = false;
+  let cancelScrollCalls = 0;
+  let rerenderCount = 0;
+  let dropTargetLineOnRerender = false;
+  const linesById = new Map();
+  const announcements = [];
+  const statuses = [];
+
+  function renderLines() {
+    rerenderCount += 1;
+    linesById.clear();
+    chatLog.replaceChildren();
+    for (const entry of store.getMessages('all')) {
+      if (dropTargetLineOnRerender && entry.messageId === 'm1') continue;
+      if (activeTab !== 'all' && entry.channel !== activeTab) continue;
+      const line = doc.createElement('li');
+      line.dataset.messageId = entry.messageId;
+      populateChatLine(line, entry, {
+        selfId: 'self-1',
+        selfName: 'Self',
+        isHost: false,
+        t: realT,
+        formatChatTime: () => '2:00 PM',
+        onQuoteReply: () => {},
+        onJumpToMessage: () => {},
+        doc,
+      });
+      linesById.set(entry.messageId, line);
+      chatLog.append(line);
+    }
+  }
+
+  // Start with a quote button focused inside chatLog while search is active and tab is mismatched
+  const staleLine = doc.createElement('li');
+  const staleQuoteBtn = doc.createElement('button');
+  staleQuoteBtn.className = 'chat-reply-quote';
+  staleLine.append(staleQuoteBtn);
+  chatLog.append(staleLine);
+  staleQuoteBtn.focus();
+
+  const jump = new Function(
+    'document',
+    'window',
+    'chatChannels',
+    'chatTabsController',
+    'chatLog',
+    'chatInput',
+    'motion',
+    't',
+    'announcer',
+    'showChatStatus',
+    'setChatOpen',
+    'clearChatSearch',
+    'applyChatTabSelection',
+    'renderChatLogForActiveTab',
+    'findRenderedChatLineById',
+    'cancelScheduledChatScroll',
+    'findFocusableChatLineControl',
+    'focusElement',
+    'getChatQuery',
+    'getChatLogDirty',
+    `
+    let chatJumpHighlightedLine = null;
+    let chatJumpHighlightTimer = null;
+    const chatQueryRef = { get value() { return getChatQuery(); } };
+    const chatLogDirtyRef = { get value() { return getChatLogDirty(); } };
+    ${fnMatch[0]
+      .replaceAll(
+        "typeof chatQuery === 'string' && chatQuery.trim()",
+        "typeof chatQueryRef.value === 'string' && chatQueryRef.value.trim()",
+      )
+      .replaceAll('else if (chatLogDirty)', 'else if (chatLogDirtyRef.value)')}
+    return jumpToChatMessage;
+    `,
+  )(
+    doc,
+    { matchMedia: () => ({ matches: true }) },
+    {
+      getMessageById: (id) => store.getMessageById(id),
+      getActiveTab: () => activeTab,
+    },
+    {
+      setActiveTab: (tab) => {
+        activeTab = tab;
+      },
+    },
+    chatLog,
+    chatInput,
+    { paused: true },
+    realT,
+    {
+      announcePolite: (msg) => announcements.push(msg),
+    },
+    (msg) => statuses.push(msg),
+    () => {},
+    () => {
+      chatQuery = '';
+      renderLines();
+    },
+    (tab) => {
+      activeTab = tab;
+      renderLines();
+    },
+    () => {
+      chatLogDirty = false;
+      renderLines();
+    },
+    (id) => linesById.get(id) ?? null,
+    () => {
+      cancelScrollCalls += 1;
+    },
+    findFocusableChatLineControl,
+    focusElement,
+    () => chatQuery,
+    () => chatLogDirty,
+  );
+
+  // 1. Cross-tab + search-cleared quote jump cancels pending scroll rAF and focuses target line's control with preventScroll: true
+  const jumpedOk = jump('m1');
+  assert.equal(jumpedOk, true);
+  assert.equal(chatQuery, '');
+  assert.equal(activeTab, 'room');
+  assert.ok(rerenderCount >= 1);
+  assert.equal(cancelScrollCalls, 1);
+  const m1Line = linesById.get('m1');
+  assert.ok(m1Line);
+  assert.equal(m1Line.scrollCalls.length, 1);
+  assert.equal(m1Line.classList.contains('is-jump-highlight'), true);
+  assert.equal(m1Line.contains(doc.activeElement), true);
+  assert.notEqual(doc.activeElement, m1Line);
+  assert.deepEqual(doc.activeElement.focusCalls.at(-1), { preventScroll: true });
+
+  // 2. Pinned-bar jump transfers focus from pinned header to target message control
+  pinnedJumpBtn.focus();
+  assert.equal(doc.activeElement, pinnedJumpBtn);
+  assert.equal(jump('m2'), true);
+  const m2Line = linesById.get('m2');
+  assert.equal(m2Line.contains(doc.activeElement), true);
+  assert.deepEqual(doc.activeElement.focusCalls.at(-1), { preventScroll: true });
+
+  // 3. Jumping to a deleted tombstone (no focusable child controls) sets tabindex="-1" and focuses line itself
+  const m3Line = linesById.get('m3');
+  assert.ok(m3Line);
+  assert.equal(findFocusableChatLineControl(m3Line, doc), null);
+  assert.equal(jump('m3'), true);
+  assert.equal(m3Line.getAttribute('tabindex'), '-1');
+  assert.equal(doc.activeElement, m3Line);
+  assert.deepEqual(m3Line.focusCalls.at(-1), { preventScroll: true });
+
+  // 4. Missing line after a rerender detaches focused chatLog button restores focus to chatLog
+  const quoteInM2 = m2Line.querySelector('.chat-reply-quote');
+  assert.ok(quoteInM2);
+  quoteInM2.focus();
+  chatLogDirty = true;
+  dropTargetLineOnRerender = true;
+  assert.equal(jump('m1'), false);
+  assert.equal(doc.activeElement, chatLog);
+  assert.deepEqual(chatLog.focusCalls.at(-1), { preventScroll: true });
+  assert.ok(statuses.length >= 1);
 });
