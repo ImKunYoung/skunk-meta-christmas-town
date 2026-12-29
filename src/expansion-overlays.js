@@ -60,7 +60,7 @@ const SHARED_MATERIAL_PRESETS = {
 const SHARED_GEOMETRY_FACTORIES = {
   pillar: () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8),
   beam: () => new THREE.BoxGeometry(1.0, 0.16, 0.18),
-  lantern: () => new THREE.SphereGeometry(0.24, 8, 6),
+  lantern: () => new THREE.SphereGeometry(0.24, 6, 4),
   plinth: () => new THREE.CylinderGeometry(0.55, 0.65, 0.4, 8),
   'unit-box': () => new THREE.BoxGeometry(1, 1, 1),
   'kiosk-base': () => new THREE.BoxGeometry(2.6, 1.1, 1.8),
@@ -102,10 +102,34 @@ function createInstanceCollector(boxGeo = null) {
   return { instances, push, pushBox };
 }
 
-function makeStaticInstancedMesh(geometry, material, count) {
-  const mesh = new THREE.InstancedMesh(geometry, material, count);
+function geometryAttributeSignature(geometry) {
+  const pos = geometry.getAttribute('position');
+  if (!pos || pos.count === 0) return null;
+  const names = Object.keys(geometry.attributes).sort();
+  const parts = new Array(names.length);
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const attr = geometry.getAttribute(name);
+    const ctor = attr.array?.constructor?.name ?? 'unknown';
+    parts[i] = `${name}:${attr.itemSize}:${attr.normalized ? 1 : 0}:${ctor}`;
+  }
+  return `${geometry.getIndex() !== null ? 'idx' : 'nonidx'}|${parts.join(',')}`;
+}
+
+function unionInstanceBoundingBox(targetBox, geometry, matrix, scratchBox) {
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const geoBox = geometry.boundingBox;
+  if (!geoBox || geoBox.isEmpty()) return;
+  scratchBox.copy(geoBox).applyMatrix4(matrix);
+  targetBox.union(scratchBox);
+}
+
+function makeStaticBatchedMesh(maxInstanceCount, maxVertexCount, maxIndexCount, material) {
+  const mesh = new THREE.BatchedMesh(maxInstanceCount, maxVertexCount, maxIndexCount, material);
   mesh.matrixAutoUpdate = false;
   mesh.frustumCulled = true;
+  mesh.perObjectFrustumCulled = false;
+  mesh.sortObjects = Boolean(material.transparent);
   return mesh;
 }
 
@@ -760,14 +784,15 @@ export function buildExpansionOverlays(
   let totalInstances = 0;
 
   const tempColor = new THREE.Color();
+  const tempBox = new THREE.Box3();
 
-  function getOrCreateBucket(geometry, material) {
-    const key = `${geometry.uuid}:${material.uuid}`;
+  function getOrCreateBucket(material, attrSig) {
+    const key = `${material.uuid}:${attrSig}`;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {
-        geometry,
         material,
+        geometries: [],
         matrices: [],
         colors: [],
         hasColor: false,
@@ -786,27 +811,69 @@ export function buildExpansionOverlays(
     }
     const count = bucket.matrices.length;
     if (count === 0) return;
-    const mesh = makeStaticInstancedMesh(bucket.geometry, bucket.material, count);
+
+    const uniqueGeos = new Map();
+    let maxVertexCount = 0;
+    let maxIndexCount = 0;
     for (let i = 0; i < count; i++) {
-      mesh.setMatrixAt(i, bucket.matrices[i]);
+      const geo = bucket.geometries[i];
+      if (!uniqueGeos.has(geo.uuid)) {
+        uniqueGeos.set(geo.uuid, geo);
+        maxVertexCount += geo.getAttribute('position').count;
+        const index = geo.getIndex();
+        if (index) maxIndexCount += index.count;
+      }
+    }
+
+    const mesh = makeStaticBatchedMesh(count, maxVertexCount, maxIndexCount, bucket.material);
+    const geoIds = new Map();
+    for (const [uuid, geo] of uniqueGeos) {
+      try {
+        geoIds.set(uuid, mesh.addGeometry(geo));
+      } catch {
+        // Incompatible geometry is skipped rather than throwing.
+      }
+    }
+
+    const batchBoundingBox = new THREE.Box3().makeEmpty();
+    let addedInstances = 0;
+    for (let i = 0; i < count; i++) {
+      const geo = bucket.geometries[i];
+      const geoId = geoIds.get(geo.uuid);
+      if (geoId === undefined) continue;
+      const instanceId = mesh.addInstance(geoId);
+      const matrix = bucket.matrices[i];
+      mesh.setMatrixAt(instanceId, matrix);
       if (bucket.hasColor) {
         const c = bucket.colors[i];
         if (c instanceof THREE.Color) {
-          mesh.setColorAt(i, c);
+          mesh.setColorAt(instanceId, c);
         } else if (typeof c === 'number' && Number.isFinite(c)) {
-          mesh.setColorAt(i, tempColor.setHex(c));
+          mesh.setColorAt(instanceId, tempColor.setHex(c));
         } else if (typeof c === 'string') {
-          mesh.setColorAt(i, tempColor.set(c));
+          mesh.setColorAt(instanceId, tempColor.set(c));
         } else {
-          mesh.setColorAt(i, tempColor.setHex(0xffffff));
+          mesh.setColorAt(instanceId, tempColor.setHex(0xffffff));
         }
       }
+      unionInstanceBoundingBox(batchBoundingBox, geo, matrix, tempBox);
+      addedInstances += 1;
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    bucket.mesh = mesh;
-    group.add(mesh);
+
+    if (addedInstances > 0) {
+      const batchBoundingSphere = new THREE.Sphere();
+      if (batchBoundingBox.isEmpty()) {
+        batchBoundingSphere.set(new THREE.Vector3(), 0);
+      } else {
+        batchBoundingBox.getBoundingSphere(batchBoundingSphere);
+      }
+      mesh.boundingBox = batchBoundingBox;
+      mesh.boundingSphere = batchBoundingSphere;
+      bucket.mesh = mesh;
+      group.add(mesh);
+    } else {
+      mesh.dispose();
+    }
   }
 
   function mount(defs) {
@@ -830,7 +897,10 @@ export function buildExpansionOverlays(
       if (hasInstances) {
         for (const inst of built.instances) {
           if (!inst?.geometry || !inst?.material || !inst?.matrix) continue;
-          const bucket = getOrCreateBucket(inst.geometry, inst.material);
+          const attrSig = geometryAttributeSignature(inst.geometry);
+          if (!attrSig) continue;
+          const bucket = getOrCreateBucket(inst.material, attrSig);
+          bucket.geometries.push(inst.geometry);
           bucket.matrices.push(inst.matrix.clone());
           if (inst.color !== undefined && inst.color !== null) {
             bucket.hasColor = true;
@@ -858,7 +928,11 @@ export function buildExpansionOverlays(
     for (const bucket of dirtyBuckets) {
       rebuildBucket(bucket);
     }
-    drawCalls = buckets.size + directMeshes.length;
+    let activeBuckets = 0;
+    for (const bucket of buckets.values()) {
+      if (bucket.mesh) activeBuckets += 1;
+    }
+    drawCalls = activeBuckets + directMeshes.length;
     return entries.length;
   }
 
