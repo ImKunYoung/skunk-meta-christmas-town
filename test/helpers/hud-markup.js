@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const root = new URL('../../', import.meta.url);
+const srcDir = new URL('src/', root);
 
 export const HUD_MARKUP_FILES = [
   'src/hud-shell.js',
@@ -12,19 +13,28 @@ export const HUD_MARKUP_FILES = [
   'src/hud-meeting-reader.js',
 ];
 
-export const HUD_STYLE_FILES = [
-  'src/hud-shell.css',
-  'src/hud-meeting-reader.css',
-  'src/hud-onboarding.css',
-  'src/hud-nav-controls.css',
-  'src/hud-settings-popover.css',
-  'src/hud-room-switcher.css',
-];
+export const HUD_STYLE_FILES = readdirSync(srcDir)
+  .filter((file) => file.endsWith('.css'))
+  .sort((a, b) => {
+    if (a === 'style.css') return -1;
+    if (b === 'style.css') return 1;
+    return a.localeCompare(b);
+  })
+  .map((file) => `src/${file}`);
 
 export function readAllHudMarkup() {
   return HUD_MARKUP_FILES.map((file) => readFileSync(new URL(file, root), 'utf8')).join('\n');
 }
 
+export function readAllHudStyleEntries() {
+  return HUD_STYLE_FILES.map((file) => ({
+    file,
+    css: readFileSync(new URL(file, root), 'utf8'),
+  }));
+}
+
 export function readAllHudStyles() {
-  return HUD_STYLE_FILES.map((file) => readFileSync(new URL(file, root), 'utf8')).join('\n');
+  return readAllHudStyleEntries()
+    .map(({ css }) => css)
+    .join('\n');
 }
