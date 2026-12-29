@@ -280,10 +280,18 @@ export function createClickToMoveController({
     return waypoints.slice(waypointIndex).map((wp) => ({ ...wp }));
   }
 
-  function advanceIntermediateWaypoints(x, north) {
+  function matchesFloor(targetFloor, currentFloor) {
+    if (!Number.isFinite(targetFloor) || !Number.isFinite(currentFloor)) return true;
+    return Math.abs(targetFloor - currentFloor) <= FLOOR_MATCH_TOLERANCE;
+  }
+
+  function advanceIntermediateWaypoints(x, north, floor) {
     while (waypointIndex < waypoints.length - 1) {
       const wp = waypoints[waypointIndex];
-      if (Math.hypot(wp.x - x, wp.north - north) <= waypointRadius) {
+      if (
+        Math.hypot(wp.x - x, wp.north - north) <= waypointRadius &&
+        matchesFloor(wp.floor, floor)
+      ) {
         waypointIndex += 1;
       } else {
         break;
@@ -308,14 +316,14 @@ export function createClickToMoveController({
     }
 
     const totalRemaining = Math.hypot(target.x - self.x, target.north - self.north);
-    if (totalRemaining <= arrivalRadius) {
+    if (totalRemaining <= arrivalRadius && matchesFloor(target.floor, self.floor)) {
       const reached = { ...target };
       clearState();
       onArrived?.(reached);
       return 'arrived';
     }
 
-    advanceIntermediateWaypoints(self.x, self.north);
+    advanceIntermediateWaypoints(self.x, self.north, self.floor);
     const activeWaypoint = waypoints[waypointIndex] ?? target;
     const isFinalWaypoint = waypointIndex >= waypoints.length - 1;
 
@@ -323,7 +331,7 @@ export function createClickToMoveController({
     const dn = activeWaypoint.north - self.north;
     const remaining = Math.hypot(dx, dn);
 
-    if (isFinalWaypoint && remaining <= arrivalRadius) {
+    if (isFinalWaypoint && remaining <= arrivalRadius && matchesFloor(target.floor, self.floor)) {
       const reached = { ...target };
       clearState();
       onArrived?.(reached);
@@ -383,11 +391,11 @@ export function createClickToMoveController({
     });
 
     if (!isFinalWaypoint) {
-      advanceIntermediateWaypoints(resolved.x, resolved.north);
+      advanceIntermediateWaypoints(resolved.x, resolved.north, resolved.floor);
     }
 
     const finalRemaining = Math.hypot(target.x - resolved.x, target.north - resolved.north);
-    if (finalRemaining <= arrivalRadius) {
+    if (finalRemaining <= arrivalRadius && matchesFloor(target.floor, resolved.floor)) {
       const reached = { ...target };
       clearState();
       onArrived?.(reached);
