@@ -866,6 +866,12 @@ export function createHudSession(bridge) {
   let onboardingDismissBtn = null;
   let onboardingStepElements = null;
   let onboardingChecklist = null;
+  let onboardingBodyScrollObserver = null;
+  const cleanupOnboardingBodyScrollObserver = () => {
+    onboardingBodyScrollObserver?.disconnect();
+    onboardingBodyScrollObserver = null;
+    window.removeEventListener('pagehide', cleanupOnboardingBodyScrollObserver);
+  };
   const pendingOnboardingSteps = new Set();
   let onboardingDeferredInMeetingZone = false;
   let onboardingArrivalGeneration = 0;
@@ -4336,10 +4342,12 @@ export function createHudSession(bridge) {
     renderMicStatus();
     onboardingChecklist?.setInputMode(coarsePointer.matches);
     onboardingChecklist?.setCompactLayout(isCompactOnboardingViewport());
+    onboardingBodyScrollObserver?.sync();
     if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
   });
   compactOnboardingMedia?.addEventListener?.('change', () => {
     onboardingChecklist?.setCompactLayout(isCompactOnboardingViewport());
+    onboardingBodyScrollObserver?.sync();
   });
 
   function checkInteractions() {
@@ -5325,6 +5333,7 @@ export function createHudSession(bridge) {
       pendingOnboardingSteps.add(stepId);
     } else if (onboardingChecklist) {
       onboardingChecklist.completeStep(stepId);
+      onboardingBodyScrollObserver?.sync();
     } else if (ensureOnboardingChecklist.isPending()) {
       pendingOnboardingSteps.add(stepId);
     }
@@ -5336,6 +5345,7 @@ export function createHudSession(bridge) {
       onboardingChecklist.completeStep(stepId);
     }
     pendingOnboardingSteps.clear();
+    onboardingBodyScrollObserver?.sync();
   }
 
   function showArrivalOnboardingChecklist() {
@@ -5352,6 +5362,7 @@ export function createHudSession(bridge) {
         pendingOnboardingSteps.clear();
         soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
       }
+      onboardingBodyScrollObserver?.sync();
     });
   }
 
@@ -5424,9 +5435,12 @@ export function createHudSession(bridge) {
               doc: document,
               onRestoreFocus: focusWorld,
             });
+            onboardingBodyScrollObserver = observeScrollableFocusability(onboardingBodyEl);
+            window.addEventListener('pagehide', cleanupOnboardingBodyScrollObserver);
             onboardingToggleBtn?.addEventListener('click', (event) => {
               event.stopPropagation();
               onboardingChecklist?.toggleCollapsed();
+              onboardingBodyScrollObserver?.sync();
             });
             onboardingHelpBtn?.addEventListener('click', (event) => {
               event.stopPropagation();
@@ -5434,6 +5448,7 @@ export function createHudSession(bridge) {
             });
             onboardingDismissBtn?.addEventListener('click', (event) => {
               onboardingChecklist?.dismiss();
+              onboardingBodyScrollObserver?.sync();
               releaseHudFocus(event);
             });
             overlayManager.attachTrigger('controls-help', onboardingHelpBtn);
@@ -5450,7 +5465,10 @@ export function createHudSession(bridge) {
         pendingOnboardingSteps.clear();
         showHudDeferredLoadError('onboarding', () => {
           void ensureOnboardingChecklist().then((ctrl) => {
-            if (ctrl && self) ctrl.replay();
+            if (ctrl && self) {
+              ctrl.replay();
+              onboardingBodyScrollObserver?.sync();
+            }
           });
         });
       },
@@ -9614,6 +9632,7 @@ export function createHudSession(bridge) {
     soloBannerController.reset();
     onboardingChecklist?.hide();
     clearDeferredOnboarding();
+    onboardingBodyScrollObserver?.sync();
     if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
     lastMessage = -Infinity;
     lastEmote = -Infinity;
@@ -10615,7 +10634,10 @@ export function createHudSession(bridge) {
       soloBannerController.dismiss();
       clearDeferredOnboarding();
       void ensureOnboardingChecklist({ trigger: audioSettingsSummary }).then((ctrl) => {
-        if (ctrl && self) ctrl.replay();
+        if (ctrl && self) {
+          ctrl.replay();
+          onboardingBodyScrollObserver?.sync();
+        }
       });
       if (reason === 'pointer') {
         releaseHudFocus(event);
@@ -12178,6 +12200,7 @@ export function createHudSession(bridge) {
     updateHudRoomBadge();
     syncRoomModerationUI();
     onboardingChecklist?.refreshLocale();
+    onboardingBodyScrollObserver?.sync();
   }
 
   function refreshHudDistrictLocale() {
@@ -12398,6 +12421,7 @@ export function createHudSession(bridge) {
       privateZoneHud.reset();
       chatLogLiveRegion.destroy();
       cleanupHudStackScrollObserver();
+      cleanupOnboardingBodyScrollObserver();
     },
     tickFrame(dt, time) {
       executeTickStep({
