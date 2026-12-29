@@ -3879,6 +3879,50 @@ export function createHudSession(bridge) {
         return;
       }
       triggerPhotoFlash();
+      let spottedAlebrije = null;
+      if (
+        self &&
+        spottedAlebrijes.size < alebrijes.length &&
+        typeof world.alebrijes?.querySighting === 'function'
+      ) {
+        const camPose = world.getCameraSightingPose?.();
+        const viewX = camPose?.x ?? self.x;
+        const viewNorth = camPose?.north ?? self.north;
+        const viewFloor = camPose?.floor ?? self.floor;
+        const viewYaw = camPose?.yaw ?? world.yaw;
+        const viewPitch = camPose?.pitch ?? world.pitch;
+        const sighting = world.alebrijes.querySighting({
+          x: viewX,
+          north: viewNorth,
+          floor: viewFloor,
+          yaw: viewYaw,
+          pitch: viewPitch,
+          minCosAngle: camPose?.minCosAngle,
+          spottedIds: spottedAlebrijes,
+        });
+        if (sighting && !spottedAlebrijes.has(sighting.id)) {
+          spottedAlebrijes.add(sighting.id);
+          persistJournalProgress();
+          districtMap?.syncProgress();
+          const activeWaypoint = districtMap?.getWaypoint?.();
+          if (activeWaypoint?.kind === 'alebrije' && activeWaypoint.id === sighting.id) {
+            districtMap.clearWaypoint?.();
+          }
+          const dx = sighting.x - viewX;
+          const dn = sighting.north - viewNorth;
+          const horiz = Math.hypot(dx, dn);
+          const yaw = Number.isFinite(viewYaw) ? viewYaw : 0;
+          const pan = horiz > 0.01 ? ((dx * Math.cos(yaw) - dn * Math.sin(yaw)) / horiz) * 0.75 : 0;
+          cocoAudio.playAlebrijeSwoop?.(pan);
+          const locAl = localizeAlebrije(sighting.def);
+          spottedAlebrije = {
+            name: locAl.name,
+            count: spottedAlebrijes.size,
+            total: alebrijes.length,
+          };
+          announcer.announcePolite(t('announce.alebrijeSpotted', spottedAlebrije));
+        }
+      }
       const filename = formatPhotoFilename(new Date());
       if (mode === 'copy') {
         const result = await copyOrDownloadPhotoBlob(blob, {
@@ -3886,14 +3930,29 @@ export function createHudSession(bridge) {
           downloadBlob: downloadPhotoBlob,
         });
         if (result.method === 'clipboard') {
-          showToast(t('photo.copiedTitle'), t('photo.copiedDetail'));
+          showToast(
+            t('photo.copiedTitle'),
+            spottedAlebrije
+              ? t('photo.copiedAlebrijeDetail', spottedAlebrije)
+              : t('photo.copiedDetail'),
+          );
         } else {
-          showToast(t('photo.copyFallbackTitle'), t('photo.copyFallbackDetail', { filename }));
+          showToast(
+            t('photo.copyFallbackTitle'),
+            spottedAlebrije
+              ? t('photo.copyFallbackAlebrijeDetail', { filename, ...spottedAlebrije })
+              : t('photo.copyFallbackDetail', { filename }),
+          );
         }
         return;
       }
       downloadPhotoBlob(blob, filename);
-      showToast(t('photo.savedTitle'), t('photo.savedDetail', { filename }));
+      showToast(
+        t('photo.savedTitle'),
+        spottedAlebrije
+          ? t('photo.savedAlebrijeDetail', { filename, ...spottedAlebrije })
+          : t('photo.savedDetail', { filename }),
+      );
     } finally {
       photoCapturing = false;
       updatePhotoUI();

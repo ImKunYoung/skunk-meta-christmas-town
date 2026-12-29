@@ -95,6 +95,8 @@ const SWOOP_CLEARANCE_RADIUS = 1.2;
 const SWOOP_CLEARANCE_MARGIN = 1.5;
 const SWOOP_ARC_SAMPLES = 36;
 const MAX_CLEARANCE_STEPS = 20;
+const EMOTE_COOLDOWN = 7;
+const EMOTE_REACTIONS = new Set(['wave', 'clap', 'cheer', 'heart']);
 
 function createAlebrijeMaterial(emissiveIntensity) {
   const material = new THREE.MeshStandardMaterial({
@@ -192,6 +194,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       y: s.cy,
       z: s.cz,
       swoop: null,
+      emoteCooldownUntil: -Infinity,
     });
   }
 
@@ -212,7 +215,9 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
   const pNext = new THREE.Vector3();
   const pArcA = new THREE.Vector3();
   const pArcB = new THREE.Vector3();
+  const actorCooldowns = new Map();
   let lastTime = Number.NaN;
+  let reactionClock = 0;
 
   function samplePos(f, t, out) {
     const s = f.s;
@@ -302,6 +307,13 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
 
   function update(time, realDt = 0) {
     const dtReal = Number.isFinite(realDt) && realDt > 0 ? realDt : 0;
+    if (dtReal > 0) {
+      reactionClock += dtReal;
+    } else if (Number.isFinite(lastTime) && time > lastTime) {
+      reactionClock += time - lastTime;
+    } else if (!Number.isFinite(lastTime) && Number.isFinite(time) && time > 0) {
+      reactionClock = time;
+    }
     if (time === lastTime) {
       if (dtReal <= 0) return;
       let expiredAny = false;
@@ -436,6 +448,71 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     return triggered;
   }
 
+  function reactToEmote(emote, x, north, floor = 0, options = {}) {
+    if (!EMOTE_REACTIONS.has(emote) || !Number.isFinite(x + north + floor)) return null;
+    const actorKey =
+      options?.actorId !== undefined && options?.actorId !== null
+        ? String(options.actorId)
+        : 'local';
+    if ((actorCooldowns.get(actorKey) ?? -Infinity) > reactionClock) return null;
+
+    const tz = -north;
+    let activeSwoops = 0;
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < flock.length; i++) {
+      const f = flock[i];
+      if (f.swoop) {
+        activeSwoops += 1;
+        continue;
+      }
+      if (f.emoteCooldownUntil > reactionClock) continue;
+      const dist = Math.hypot(f.x - x, f.z - tz);
+      if (dist <= MAX_SWOOP_RANGE && dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx < 0) return null;
+
+    if (actorCooldowns.size > 32) {
+      for (const [key, until] of actorCooldowns) {
+        if (until <= reactionClock) actorCooldowns.delete(key);
+      }
+    }
+
+    const f = flock[bestIdx];
+    const cooldownUntil = reactionClock + EMOTE_COOLDOWN;
+    actorCooldowns.set(actorKey, cooldownUntil);
+    f.emoteCooldownUntil = cooldownUntil;
+
+    const reducedMotion = Boolean(options?.reducedMotion);
+    const wantsSwoop =
+      !reducedMotion && activeSwoops < 2 && (emote === 'wave' || emote === 'cheer');
+    if (wantsSwoop) {
+      const startTime = Number.isFinite(lastTime) ? lastTime : 0;
+      const duration = Math.max(4.6, (Math.PI * bestDist) / TARGET_SWOOP_SPEED);
+      f.swoop = {
+        startTime,
+        duration,
+        elapsedReal: 0,
+        tx: x,
+        ty: Math.max(floor + 6.5, 8.5),
+        tz,
+        clearanceLift: 0,
+        burstEmitted: false,
+      };
+      ensureSwoopSpeedLimit(f);
+      ensureSwoopClearance(f);
+      ensureSwoopSpeedLimit(f);
+      stardust.syncSwoops(flock);
+      return { id: f.s.id ?? bestIdx, type: 'swoop', emote };
+    }
+
+    stardust.burst(f.x, f.y, f.z, f.s.colA, f.s.colB, emote === 'heart' ? 20 : 16);
+    return { id: f.s.id ?? bestIdx, type: 'stardust', emote };
+  }
+
   function hasNearby(x, north, maxDist = 52) {
     const tz = -north;
     for (let i = 0; i < flock.length; i++) {
@@ -455,10 +532,12 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     pitch = null,
     spottedIds = null,
     maxHorizDist = 85,
-    overheadDist = 36,
+    overheadDist,
     minCosAngle = 0.68,
   } = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(north)) return null;
+    const hasExplicitOverhead = Number.isFinite(overheadDist);
+    const baseOverhead = hasExplicitOverhead ? overheadDist : 36;
     const eyeY = (Number.isFinite(floor) ? floor : 0) + 1.65;
     const tz = -north;
     const hasLook = Number.isFinite(yaw) && Number.isFinite(pitch);
@@ -479,7 +558,10 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       const horiz = Math.hypot(dx, dz);
       if (horiz > maxHorizDist && !f.swoop) continue;
       const dist = Math.hypot(dx, dy, dz) || 1e-4;
-      const isOverhead = horiz <= overheadDist || Boolean(f.swoop && horiz <= maxHorizDist);
+      const effectiveOverhead = hasExplicitOverhead
+        ? baseOverhead
+        : Math.max(baseOverhead, Math.max(f.s.rx || 0, f.s.rz || 0) + 2);
+      const isOverhead = horiz <= effectiveOverhead || Boolean(f.swoop && horiz <= maxHorizDist);
       let isLookedAt = false;
       if (!isOverhead && hasLook) {
         const dot = (dx * fx + dy * fy + dz * fz) / dist;
@@ -558,6 +640,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
   return {
     update,
     triggerSwoop,
+    reactToEmote,
     hasNearby,
     querySighting,
     syncDefinitions,

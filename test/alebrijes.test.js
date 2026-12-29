@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
 import { clipCameraSegment, regionAt } from '../shared/navigation.js';
 import { ARCHETYPE_PROFILES, createSoaringAlebrijes } from '../src/alebrijes.js';
+import { resolveAlebrijeGroundPoint } from '../src/district-map.js';
 import { localizeAlebrije } from '../src/i18n-core.js';
 
 function collectBatches(scene) {
@@ -571,9 +572,9 @@ test('every landmark spot in shared/district.json lies within 85m of the nearest
   }
 });
 
-test('all 7 alebrije_swoop events clamp peak flight speed <= 35 m/s and produce zero obstacle clips', () => {
+test('all 10 alebrije_swoop events clamp peak flight speed <= 35 m/s and produce zero obstacle clips', () => {
   const swoopEvents = district.events.filter((ev) => ev.effect === 'alebrije_swoop');
-  assert.equal(swoopEvents.length, 7);
+  assert.equal(swoopEvents.length, 10);
 
   for (const ev of swoopEvents) {
     const scene = new THREE.Scene();
@@ -1105,5 +1106,161 @@ test('hasNearby(400, 400, 52) returns false during a swoop ~256m away and true w
     alebrijes.hasNearby(32, 78, 52),
     true,
     'hasNearby must return true within maxDist of a soaring alebrije current position',
+  );
+});
+
+test('60-second alebrije_swoop simulation reaches all 10 alebrijes including eastern districts', () => {
+  const swoopEvents = district.events.filter((ev) => ev.effect === 'alebrije_swoop');
+  assert.equal(swoopEvents.length, 10);
+
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const hits = new Map(district.alebrijes.map((a) => [a.id, 0]));
+
+  for (let t = 0; t <= 60; t += 0.5) {
+    alebrijes.update(t);
+    for (const ev of swoopEvents) {
+      const triggered = alebrijes.triggerSwoop(ev.x, ev.north, ev.floor);
+      for (const id of triggered) {
+        hits.set(id, (hits.get(id) ?? 0) + 1);
+      }
+    }
+  }
+
+  for (const al of district.alebrijes) {
+    assert.ok(
+      (hits.get(al.id) ?? 0) >= 1,
+      `expected ${al.id} (${al.district}) to receive >= 1 alebrije_swoop hit in 60s simulation`,
+    );
+  }
+  for (const easternId of [
+    'alebrije-linternas-moth',
+    'alebrije-consejo-xolo',
+    'alebrije-station-owl',
+  ]) {
+    assert.ok(
+      (hits.get(easternId) ?? 0) >= 1,
+      `expected eastern alebrije ${easternId} to receive local swoop hits`,
+    );
+  }
+});
+
+test('querySighting uses orbit-aware overhead threshold from resolveAlebrijeGroundPoint waypoints while preserving explicit overheadDist overrides', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  alebrijes.update(2.5);
+
+  for (const al of district.alebrijes) {
+    const wp = resolveAlebrijeGroundPoint(al);
+    const otherIds = new Set(district.alebrijes.filter((d) => d.id !== al.id).map((d) => d.id));
+    const sighting = alebrijes.querySighting({
+      x: wp.x,
+      north: wp.north,
+      floor: wp.floor,
+      spottedIds: otherIds,
+    });
+    assert.equal(
+      sighting?.id,
+      al.id,
+      `expected positive overhead sighting for ${al.id} from its resolveAlebrijeGroundPoint waypoint`,
+    );
+  }
+
+  // Explicit caller override overheadDist must still be respected (e.g., tight 10m radius excludes wide orbit)
+  const serpent = district.alebrijes.find((a) => a.id === 'alebrije-panteon-serpent');
+  assert.ok(serpent);
+  const serpentWp = resolveAlebrijeGroundPoint(serpent);
+  const nonSerpent = new Set(
+    district.alebrijes.filter((d) => d.id !== serpent.id).map((d) => d.id),
+  );
+  const overridden = alebrijes.querySighting({
+    x: serpentWp.x,
+    north: serpentWp.north,
+    floor: serpentWp.floor,
+    overheadDist: 10,
+    spottedIds: nonSerpent,
+  });
+  assert.equal(
+    overridden,
+    null,
+    'explicit caller overheadDist=10 must override orbit-aware default threshold',
+  );
+});
+
+test('reactToEmote responds to wave, clap, cheer, and heart with cooldown, range, reducedMotion, and 2-slot swoop bounds', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const defs = alebrijes.getDefinitions();
+  const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
+  const swoop0Meta = alebrijes.stardust.points.material.uniforms.uSwoop0Meta.value;
+  const swoop1Meta = alebrijes.stardust.points.material.uniforms.uSwoop1Meta.value;
+
+  alebrijes.update(1.0);
+  const plaza = defs[0]; // alebrije-plaza-jaguar around (0, 78)
+
+  // Unsupported emote is ignored
+  assert.equal(alebrijes.reactToEmote('unknown', plaza.cx, -plaza.cz, 0), null);
+
+  // Out-of-range emote (> MAX_SWOOP_RANGE = 135m from all alebrijes) is ignored
+  assert.equal(alebrijes.reactToEmote('wave', 600, 600, 0, { actorId: 'far-player' }), null);
+
+  // wave triggers a swoop on nearest idle alebrije
+  const waveRes = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz, 0, { actorId: 'p1' });
+  assert.equal(waveRes?.type, 'swoop');
+  assert.equal(waveRes?.emote, 'wave');
+  assert.ok(swoop0Meta.x >= 0, 'expected GPU swoop slot 0 to be populated');
+
+  // Immediate repeat by same actor is blocked by cooldown
+  assert.equal(
+    alebrijes.reactToEmote('cheer', plaza.cx, -plaza.cz, 0, { actorId: 'p1' }),
+    null,
+    'rapid repeated emote from same actor must respect cooldown',
+  );
+
+  // Second distinct actor can trigger cheer -> occupies slot 1
+  const cheerRes = alebrijes.reactToEmote('cheer', plaza.cx, -plaza.cz, 0, { actorId: 'p2' });
+  assert.equal(cheerRes?.type, 'swoop');
+  assert.ok(swoop1Meta.x >= 0, 'expected GPU swoop slot 1 to be populated');
+
+  // Third distinct actor while 2 swoop slots are busy falls back to stardust burst (never exceeds 2 GPU swoop slots)
+  const vBefore3 = stardustPos.version;
+  const thirdRes = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz, 0, { actorId: 'p3' });
+  assert.equal(thirdRes?.type, 'stardust');
+  assert.ok(stardustPos.version > vBefore3, 'expected stardust burst upload when swoop slots full');
+
+  // After cooldown elapses (8s), clap and heart trigger stardust bursts, and reducedMotion forces stardust instead of swoop
+  alebrijes.update(10.0);
+  const vBeforeClap = stardustPos.version;
+  const clapRes = alebrijes.reactToEmote('clap', plaza.cx, -plaza.cz, 0, { actorId: 'p1' });
+  assert.equal(clapRes?.type, 'stardust');
+  assert.equal(clapRes?.emote, 'clap');
+  assert.ok(stardustPos.version > vBeforeClap);
+
+  const heartRes = alebrijes.reactToEmote('heart', plaza.cx, -plaza.cz, 0, { actorId: 'p2' });
+  assert.equal(heartRes?.type, 'stardust');
+  assert.equal(heartRes?.emote, 'heart');
+
+  alebrijes.update(18.0);
+  const reducedRes = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz, 0, {
+    actorId: 'p1',
+    reducedMotion: true,
+  });
+  assert.equal(
+    reducedRes?.type,
+    'stardust',
+    'reducedMotion must emit stardust instead of starting a dive swoop',
+  );
+
+  // Verify src/world.js wires triggerLocalEmote and triggerEmote to alebrijes?.reactToEmote
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  assert.match(
+    worldSrc,
+    /triggerLocalEmote\([\s\S]*?alebrijes\?\.reactToEmote\?\.\(emote,\s*origin\.x,\s*origin\.north,\s*origin\.floor/,
+    'src/world.js triggerLocalEmote must forward emotes to alebrijes.reactToEmote',
+  );
+  assert.match(
+    worldSrc,
+    /triggerEmote\([\s\S]*?alebrijes\?\.reactToEmote\?\.\(emote,\s*origin\.x,\s*origin\.north,\s*origin\.floor/,
+    'src/world.js triggerEmote must forward remote emotes to alebrijes.reactToEmote',
   );
 });

@@ -2381,3 +2381,31 @@ test('interactive HUD aria-label strings satisfy WCAG 2.2 SC 2.5.3 Label in Name
     );
   }
 });
+
+test('combined photo+alebrije sighting HUD toast keys have EN/KO parity, matching placeholders, and stay in HUD chunks', async () => {
+  const [{ MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }, { MESSAGES_KO_STARTUP }] = await Promise.all([
+    import('../src/i18n-en-hud.js'),
+    import('../src/i18n-ko-hud.js'),
+    import('../src/i18n-ko-startup.js'),
+  ]);
+  const expectedPlaceholders = {
+    'photo.savedAlebrijeDetail': ['count', 'filename', 'name', 'total'],
+    'photo.copiedAlebrijeDetail': ['count', 'name', 'total'],
+    'photo.copyFallbackAlebrijeDetail': ['count', 'filename', 'name', 'total'],
+  };
+
+  for (const [key, expectedVars] of Object.entries(expectedPlaceholders)) {
+    const en = MESSAGES_EN_HUD[key];
+    const ko = MESSAGES_KO_HUD[key];
+    assert.equal(typeof en, 'string', `Missing EN HUD key ${key}`);
+    assert.equal(typeof ko, 'string', `Missing KO HUD key ${key}`);
+    assert.equal(key in MESSAGES_KO_STARTUP, false, `${key} must not be in i18n-ko-startup.js`);
+    assert.ok(!HANGUL.test(en), `Hangul leaked in EN key ${key}: ${en}`);
+    assert.ok(HANGUL.test(ko), `Expected Korean Hangul in KO key ${key}: ${ko}`);
+
+    const enVars = [...en.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+    const koVars = [...ko.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+    assert.deepEqual(enVars, expectedVars, `Unexpected EN placeholders for ${key}`);
+    assert.deepEqual(koVars, expectedVars, `Unexpected KO placeholders for ${key}`);
+  }
+});

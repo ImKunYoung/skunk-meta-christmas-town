@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import vm from 'node:vm';
 import { PerspectiveCamera, Scene } from 'three';
 import { createNavigation } from '../shared/navigation-core.js';
 import {
@@ -1011,4 +1012,165 @@ test('overlayManager photo-tools lifecycle enforces Move mutual exclusion, outsi
   assert.equal(overlayManager.hasOpenOverlay(), false);
 
   overlayManager.destroy();
+});
+
+test('capturePhotoNow awards alebrije Journal credit using active camera pose (selfieOrbit/photoFov) and emits one combined toast', async () => {
+  const hudSrc = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
+
+  assert.match(
+    worldSrc,
+    /getCameraSightingPose\(\)\s*\{[\s\S]*?camera\.getWorldDirection\([\s\S]*?photoFov[\s\S]*?minCosAngle/,
+    'src/world.js must expose getCameraSightingPose() incorporating camera direction and photoFov',
+  );
+
+  const fnMatch = hudSrc.match(
+    /async function capturePhotoNow\(mode = 'download'\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(fnMatch, 'expected capturePhotoNow() in src/hud-session.js');
+
+  const sampleDef = {
+    id: 'alebrije-plaza-jaguar',
+    name: 'Turquoise Jaguar',
+    lore: 'Soars over the plaza',
+  };
+
+  async function runCapture({ mode, copyMethod = 'clipboard', sighting = null, blobSize = 128 }) {
+    const spottedAlebrijes = new Set();
+    const toasts = [];
+    const announcements = [];
+    const swoopPans = [];
+    const queryArgs = [];
+    let persistCalls = 0;
+    let syncCalls = 0;
+    let clearWaypointCalls = 0;
+    let flashCalls = 0;
+    let activeWaypoint = { kind: 'alebrije', id: sampleDef.id };
+
+    const sandbox = {
+      self: { x: 0, north: 78, floor: 0 },
+      photoCapturing: false,
+      spottedAlebrijes,
+      alebrijes: new Array(10).fill(sampleDef),
+      world: {
+        contextLost: false,
+        yaw: 0,
+        pitch: 0.1,
+        getCameraSightingPose: () => ({
+          x: 2,
+          north: 76,
+          floor: 1.2,
+          yaw: 0.4,
+          pitch: 0.35,
+          fov: 45,
+          minCosAngle: 0.82,
+        }),
+        captureFrame: async () => (blobSize > 0 ? { size: blobSize } : { size: 0 }),
+        alebrijes: {
+          querySighting: (args) => {
+            queryArgs.push(args);
+            return sighting;
+          },
+        },
+      },
+      updatePhotoUI: () => {},
+      loadPhotoModule: async () => ({
+        formatPhotoFilename: () => 'coco-2026.png',
+        downloadPhotoBlob: () => {},
+        copyOrDownloadPhotoBlob: async () => ({ method: copyMethod }),
+      }),
+      triggerPhotoFlash: () => {
+        flashCalls += 1;
+      },
+      persistJournalProgress: () => {
+        persistCalls += 1;
+      },
+      districtMap: {
+        syncProgress: () => {
+          syncCalls += 1;
+        },
+        getWaypoint: () => activeWaypoint,
+        clearWaypoint: () => {
+          clearWaypointCalls += 1;
+          activeWaypoint = null;
+        },
+      },
+      cocoAudio: {
+        playAlebrijeSwoop: (pan) => swoopPans.push(pan),
+      },
+      localizeAlebrije: (def) => ({ name: def.name, lore: def.lore }),
+      showToast: (title, detail) => toasts.push({ title, detail }),
+      announcer: {
+        announcePolite: (msg) => announcements.push(msg),
+      },
+      t: (key, params = {}) => `${key}:${JSON.stringify(params)}`,
+      console,
+      Date,
+      Math,
+      Number,
+    };
+
+    const capturePhotoNow = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+    await capturePhotoNow(mode);
+    return {
+      spottedAlebrijes,
+      toasts,
+      announcements,
+      swoopPans,
+      queryArgs,
+      persistCalls,
+      syncCalls,
+      clearWaypointCalls,
+      flashCalls,
+    };
+  }
+
+  const sightingPayload = {
+    id: sampleDef.id,
+    def: sampleDef,
+    x: 12,
+    north: 82,
+    y: 26,
+    z: -82,
+  };
+
+  // Download mode with framed alebrije credits Journal and emits one combined toast
+  const dl = await runCapture({ mode: 'download', sighting: sightingPayload });
+  assert.equal(dl.flashCalls, 1);
+  assert.equal(dl.queryArgs.length, 1);
+  assert.equal(dl.queryArgs[0].yaw, 0.4);
+  assert.equal(dl.queryArgs[0].pitch, 0.35);
+  assert.equal(dl.queryArgs[0].minCosAngle, 0.82);
+  assert.equal(dl.spottedAlebrijes.has(sampleDef.id), true);
+  assert.equal(dl.persistCalls, 1);
+  assert.equal(dl.syncCalls, 1);
+  assert.equal(dl.clearWaypointCalls, 1);
+  assert.equal(dl.swoopPans.length, 1);
+  assert.ok(Number.isFinite(dl.swoopPans[0]) && Math.abs(dl.swoopPans[0]) <= 0.75);
+  assert.equal(dl.announcements.length, 1);
+  assert.ok(dl.announcements[0].startsWith('announce.alebrijeSpotted:'));
+  assert.equal(dl.toasts.length, 1, 'expected exactly one combined photo+alebrije toast');
+  assert.ok(dl.toasts[0].title.startsWith('photo.savedTitle:'));
+  assert.ok(dl.toasts[0].detail.startsWith('photo.savedAlebrijeDetail:'));
+
+  // Clipboard copy mode with framed alebrije emits one combined copied toast
+  const cp = await runCapture({ mode: 'copy', copyMethod: 'clipboard', sighting: sightingPayload });
+  assert.equal(cp.spottedAlebrijes.has(sampleDef.id), true);
+  assert.equal(cp.toasts.length, 1);
+  assert.ok(cp.toasts[0].title.startsWith('photo.copiedTitle:'));
+  assert.ok(cp.toasts[0].detail.startsWith('photo.copiedAlebrijeDetail:'));
+
+  // Copy fallback mode with framed alebrije emits one combined fallback toast
+  const fb = await runCapture({ mode: 'copy', copyMethod: 'download', sighting: sightingPayload });
+  assert.equal(fb.spottedAlebrijes.has(sampleDef.id), true);
+  assert.equal(fb.toasts.length, 1);
+  assert.ok(fb.toasts[0].title.startsWith('photo.copyFallbackTitle:'));
+  assert.ok(fb.toasts[0].detail.startsWith('photo.copyFallbackAlebrijeDetail:'));
+
+  // Empty/invalid blob must not query or award sighting credit
+  const empty = await runCapture({ mode: 'download', sighting: sightingPayload, blobSize: 0 });
+  assert.equal(empty.queryArgs.length, 0);
+  assert.equal(empty.spottedAlebrijes.size, 0);
+  assert.equal(empty.toasts.length, 1);
+  assert.ok(empty.toasts[0].title.startsWith('photo.errorTitle:'));
 });
