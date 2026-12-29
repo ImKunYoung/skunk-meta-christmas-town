@@ -297,6 +297,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   } = options;
 
   const agents = [];
+  const agentsById = new Map();
   const musicalAgents = [];
   const batcher = createInstancedBatcher(scene, { colorMaterial: coatMat });
   const getBucketIndex = (geo, mat) => batcher.registerBucket(geo, mat);
@@ -379,6 +380,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       bF: 0,
     };
     agents.push(agent);
+    agentsById.set(agent.id, agent);
     if (isMusical) musicalAgents.push(agent);
   }
 
@@ -978,6 +980,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
         // Compose 4 limb world matrices (side = -1 left, +1 right)
         const prop = a.def.prop;
+        const sound = a.def.sound;
         for (let li = 0; li < 2; li++) {
           const side = li === 0 ? -1 : 1;
           const sw = moving ? sin(a.stride) * side : 0;
@@ -999,8 +1002,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           } else if (talkT <= 0 && prop === 'accordion') {
             armRx = -0.82;
             armRz = side * (0.2 + sin(time * 5.6 + rPhase) * 0.12);
-          } else if (talkT <= 0 && prop === 'maracas') {
+          } else if (talkT <= 0 && (prop === 'maracas' || sound === 'maracas')) {
             armRx = -1.15 + sin(time * 12 + rPhase + side * 1.4) * 0.42;
+          } else if (talkT <= 0 && sound === 'singer') {
+            armRx = -0.95 + sin(rPhase + side * 0.5) * 0.24 - a.phrasePulse * 0.28;
+            armRz = side * (0.28 + sin(rPhase * 0.5) * 0.1 + a.phrasePulse * 0.14);
           } else if (moving) {
             armRx = -sw * 0.42;
           } else {
@@ -1155,6 +1161,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
   function getAgents() {
     return agents;
+  }
+
+  function getAgentById(id) {
+    return agentsById.get(id) ?? null;
   }
 
   function applySocialReaction(
@@ -1312,6 +1322,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     reactToTransitArrival,
     refreshLocale,
     getAgents,
+    getAgentById,
     isPlanningComplete,
     count: agents.length,
     setScale,
