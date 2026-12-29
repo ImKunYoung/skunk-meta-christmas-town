@@ -2391,3 +2391,111 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
   assert.match(announcements[0], /Latency/);
   assert.match(announcements[0], /P95 latency/);
 });
+
+test('meeting deck upload validates omitted MIME, disallowed MIME, invalid base64, multi-slide cleanup, and JSON parser limits', async (t) => {
+  const { server, origin } = await startServer(t);
+  const p1 = await joinPeer(t, origin, 'P1');
+  const p2 = await joinPeer(t, origin, 'P2');
+  const p3 = await joinPeer(t, origin, 'P3');
+  await p1.teleportToSpot(CONSEJO.id);
+  await p2.teleportToSpot(CONSEJO.id);
+  await p3.teleportToSpot(CONSEJO.id);
+
+  const postDeck = (peer, rawBody) =>
+    fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        'X-Coco-Session-Token': peer.welcome.resumeToken,
+      },
+      body: typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody),
+    });
+
+  // Malformed JSON -> 400 deck_invalid from JSON body parser middleware.
+  const malformedRes = await postDeck(p1, '{not-valid-json');
+  assert.equal(malformedRes.status, 400);
+  assert.deepEqual(await malformedRes.json(), { error: 'deck_invalid' });
+
+  // Oversized JSON body (> 8 MB) -> 413 deck_too_large from JSON body parser middleware.
+  const oversizedJson = `{"markdown":"${'a'.repeat(8 * 1024 * 1024 + 64)}"}`;
+  const parserTooLargeRes = await postDeck(p1, oversizedJson);
+  assert.equal(parserTooLargeRes.status, 413);
+  assert.deepEqual(await parserTooLargeRes.json(), { error: 'deck_too_large' });
+
+  // Disallowed declared MIME -> 415 unsupported_media_type.
+  const disallowedMimeRes = await postDeck(p1, {
+    title: 'Bad MIME',
+    slides: [
+      {
+        kind: 'image',
+        title: 'SVG',
+        mimeType: 'image/svg+xml',
+        data: VALID_PNG_BYTES.toString('base64'),
+      },
+    ],
+  });
+  assert.equal(disallowedMimeRes.status, 415);
+  assert.deepEqual(await disallowedMimeRes.json(), { error: 'unsupported_media_type' });
+
+  // Empty data and zero-byte base64 -> 400 deck_invalid.
+  const emptyDataRes = await postDeck(p1, {
+    title: 'Empty',
+    slides: [{ kind: 'image', title: 'Blank', mimeType: 'image/png', data: '   ' }],
+  });
+  assert.equal(emptyDataRes.status, 400);
+  assert.deepEqual(await emptyDataRes.json(), { error: 'deck_invalid' });
+
+  const zeroBytesRes = await postDeck(p1, {
+    title: 'Zero',
+    slides: [{ kind: 'image', title: 'Zero', mimeType: 'image/png', data: '====' }],
+  });
+  assert.equal(zeroBytesRes.status, 400);
+  assert.deepEqual(await zeroBytesRes.json(), { error: 'deck_invalid' });
+
+  // Multi-slide failure on slide 2 (mismatched magic bytes) clears slide 1 assets -> 415 and 0 bytes retained.
+  const mismatchSlide2Res = await postDeck(p2, {
+    title: 'Partial Fail',
+    slides: [
+      {
+        kind: 'image',
+        title: 'Valid Slide',
+        mimeType: 'image/png',
+        data: VALID_PNG_BYTES.toString('base64'),
+      },
+      {
+        kind: 'image',
+        title: 'Mismatched Slide',
+        mimeType: 'image/jpeg',
+        data: VALID_PNG_BYTES.toString('base64'),
+      },
+    ],
+  });
+  assert.equal(mismatchSlide2Res.status, 415);
+  assert.deepEqual(await mismatchSlide2Res.json(), { error: 'unsupported_media_type' });
+  assert.equal(server.getMeetingDeckMemoryBytes(), 0);
+
+  // Omitted mimeType relies on magic bytes detection and strips data: URL prefix -> 200.
+  const omittedMimeRes = await postDeck(p3, {
+    title: 'Magic Detect',
+    slides: [
+      {
+        kind: 'image',
+        title: 'Auto PNG',
+        data: `data:image/png;base64,${VALID_PNG_BYTES.toString('base64')}`,
+      },
+    ],
+  });
+  assert.equal(omittedMimeRes.status, 200);
+  const { deck } = await omittedMimeRes.json();
+  assert.equal(deck.slides.length, 1);
+  assert.equal(server.getMeetingDeckMemoryBytes(), VALID_PNG_BYTES.length);
+  const fetched = await fetch(`${origin}${deck.slides[0].url}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': p3.welcome.resumeToken,
+    },
+  });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.headers.get('content-type'), 'image/png');
+});

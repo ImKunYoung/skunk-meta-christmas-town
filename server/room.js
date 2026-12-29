@@ -250,6 +250,39 @@ function samePose(player, x, north, floor, angle, sitting = Boolean(player.sitti
   );
 }
 
+function decodeValidatedImageUpload(
+  input,
+  { isAllowedMime, maxBytes, invalidError, tooLargeError },
+) {
+  const declaredMime = typeof input.mimeType === 'string' ? input.mimeType.trim() : '';
+  if (declaredMime && !isAllowedMime(declaredMime)) {
+    return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+  }
+  if (typeof input.data !== 'string' || !input.data.trim()) {
+    return { ok: false, response: { status: 400, error: invalidError } };
+  }
+  const rawData = input.data.trim();
+  const commaIdx = rawData.indexOf(',');
+  const base64Payload =
+    rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
+  const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
+  if (estimatedBytes > maxBytes + 16) {
+    return { ok: false, response: { status: 413, error: tooLargeError } };
+  }
+  const buffer = Buffer.from(base64Payload, 'base64');
+  if (buffer.length === 0) {
+    return { ok: false, response: { status: 400, error: invalidError } };
+  }
+  if (buffer.length > maxBytes) {
+    return { ok: false, response: { status: 413, error: tooLargeError } };
+  }
+  const detectedMime = detectImageMimeFromMagicBytes(buffer);
+  if (!detectedMime || (declaredMime && declaredMime !== detectedMime)) {
+    return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+  }
+  return { ok: true, buffer, mimeType: detectedMime };
+}
+
 export function createTokenBucket(burst, interval, updatedAt, tokens = burst) {
   return { burst, interval, tokens, updatedAt };
 }
@@ -3959,40 +3992,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
               assets.clear();
               return { status: 400, error: 'deck_invalid' };
             }
-            const declaredMime = typeof raw.mimeType === 'string' ? raw.mimeType.trim() : '';
-            if (declaredMime && !isAllowedMeetingDeckImageMime(declaredMime)) {
+            const decoded = decodeValidatedImageUpload(raw, {
+              isAllowedMime: isAllowedMeetingDeckImageMime,
+              maxBytes: MEETING_DECK_MAX_TOTAL_BYTES - totalBytes,
+              invalidError: 'deck_invalid',
+              tooLargeError: 'deck_too_large',
+            });
+            if (!decoded.ok) {
               assets.clear();
-              return { status: 415, error: 'unsupported_media_type' };
+              return decoded.response;
             }
-            if (typeof raw.data !== 'string' || !raw.data.trim()) {
-              assets.clear();
-              return { status: 400, error: 'deck_invalid' };
-            }
-            const rawData = raw.data.trim();
-            const commaIdx = rawData.indexOf(',');
-            const base64Payload =
-              rawData.startsWith('data:') && commaIdx !== -1
-                ? rawData.slice(commaIdx + 1)
-                : rawData;
-            const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
-            if (totalBytes + estimatedBytes > MEETING_DECK_MAX_TOTAL_BYTES + 16) {
-              assets.clear();
-              return { status: 413, error: 'deck_too_large' };
-            }
-            const buffer = Buffer.from(base64Payload, 'base64');
-            if (buffer.length === 0) {
-              assets.clear();
-              return { status: 400, error: 'deck_invalid' };
-            }
-            if (totalBytes + buffer.length > MEETING_DECK_MAX_TOTAL_BYTES) {
-              assets.clear();
-              return { status: 413, error: 'deck_too_large' };
-            }
-            const detectedMime = detectImageMimeFromMagicBytes(buffer);
-            if (!detectedMime || (declaredMime && declaredMime !== detectedMime)) {
-              assets.clear();
-              return { status: 415, error: 'unsupported_media_type' };
-            }
+            const { buffer, mimeType: detectedMime } = decoded;
             const assetId = randomUUID();
             assets.set(assetId, {
               buffer,
@@ -4096,32 +4106,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!body || typeof body !== 'object') {
         return { status: 400, error: 'image_invalid' };
       }
-      const declaredMime = typeof body.mimeType === 'string' ? body.mimeType.trim() : '';
-      if (declaredMime && !isAllowedChatImageMime(declaredMime)) {
-        return { status: 415, error: 'unsupported_media_type' };
+      const decoded = decodeValidatedImageUpload(body, {
+        isAllowedMime: isAllowedChatImageMime,
+        maxBytes: CHAT_IMAGE_MAX_BYTES,
+        invalidError: 'image_invalid',
+        tooLargeError: 'image_too_large',
+      });
+      if (!decoded.ok) {
+        return decoded.response;
       }
-      if (typeof body.data !== 'string' || !body.data.trim()) {
-        return { status: 400, error: 'image_invalid' };
-      }
-      const rawData = body.data.trim();
-      const commaIdx = rawData.indexOf(',');
-      const base64Payload =
-        rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
-      const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
-      if (estimatedBytes > CHAT_IMAGE_MAX_BYTES + 16) {
-        return { status: 413, error: 'image_too_large' };
-      }
-      const buffer = Buffer.from(base64Payload, 'base64');
-      if (buffer.length === 0) {
-        return { status: 400, error: 'image_invalid' };
-      }
-      if (buffer.length > CHAT_IMAGE_MAX_BYTES) {
-        return { status: 413, error: 'image_too_large' };
-      }
-      const detectedMime = detectImageMimeFromMagicBytes(buffer);
-      if (!detectedMime || (declaredMime && declaredMime !== detectedMime)) {
-        return { status: 415, error: 'unsupported_media_type' };
-      }
+      const { buffer, mimeType: detectedMime } = decoded;
       const width = normalizeChatImageDimension(body.width);
       const height = normalizeChatImageDimension(body.height);
       const alt = normalizeChatAttachmentAlt(body.alt ?? body.filename ?? '');
