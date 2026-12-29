@@ -2778,3 +2778,17 @@ test('src/world.js and src/hud-session.js forward emotes, celebrations, and tran
     'src/hud-session.js must forward remote peer coordinates on remote emote',
   );
 });
+
+test('getAgentById returns live NPC agent reference in O(1) and null for unknown ids', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer);
+    const agents = sys.getAgents();
+    assert.ok(agents.length > 0);
+    for (const agent of agents) {
+      assert.equal(sys.getAgentById(agent.id), agent);
+    }
+    assert.equal(sys.getAgentById('npc-does-not-exist'), null);
+    assert.equal(sys.getAgentById(null), null);
+  });
+});

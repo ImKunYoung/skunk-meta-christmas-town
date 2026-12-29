@@ -5179,6 +5179,12 @@ export function createHudSession(bridge) {
           persistJournalProgress();
           districtMap?.syncProgress();
         }
+        if (npcId) {
+          const activeWaypoint = districtMap?.getWaypoint?.();
+          if (activeWaypoint?.kind === 'npc' && activeWaypoint.id === npcId) {
+            districtMap.clearWaypoint?.();
+          }
+        }
         const completedAllNpcs =
           firstTime && totalNpcs > 0 && prevMetCount < totalNpcs && metNpcs.size === totalNpcs;
         const soundKind = speech.sound ?? speech.prop;
@@ -5364,6 +5370,7 @@ export function createHudSession(bridge) {
           getSelf: () => self,
           getOthers: () => others,
           getNpcs: () => world.npcs?.getAgents() ?? [],
+          getNpcById: (id) => world.npcs?.getAgentById?.(id) ?? null,
           getAlebrijes: () => world.alebrijes?.getPositions?.() ?? [],
           isPeerBlocked: (id) => blockedPeers.has(id),
           discoveredSpots,
