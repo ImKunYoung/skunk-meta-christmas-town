@@ -2452,7 +2452,7 @@ test('checkInteractions decouples station_bell and alebrije_swoop from ev.notes,
 
   const swoopEvents = district.events.filter((ev) => ev.effect === 'alebrije_swoop');
   const bellEvents = district.events.filter((ev) => ev.effect === 'station_bell');
-  assert.equal(swoopEvents.length, 7);
+  assert.equal(swoopEvents.length, 10);
   assert.equal(bellEvents.length, 4);
 
   let nowMs = 1000;

@@ -2114,6 +2114,8 @@ export function createWorld(canvas, names, initialGraphics) {
   let orbitYaw = 0;
   let orbitPitch = -0.08;
   const accentGoal = new THREE.Vector3();
+  const sightingCamDir = new THREE.Vector3();
+  let reducedMotionActive = false;
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, graphics.drawDistance);
   const raycaster = new THREE.Raycaster();
@@ -2479,6 +2481,10 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.triggerLocalEmote(emote);
       if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
         npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
+        alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
+          actorId: origin.id ?? 'local',
+          reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+        });
       }
     },
     showLocalBubble(text, kind = 'chat') {
@@ -2560,6 +2566,22 @@ export function createWorld(canvas, names, initialGraphics) {
     ensureGroundRing,
     isGroundRingReady() {
       return Boolean(groundRing && pickGroundPointFn && pickVisitorFromRayFn);
+    },
+    getCameraSightingPose() {
+      camera.getWorldDirection(sightingCamDir);
+      const fov = Number.isFinite(photoFov) ? photoFov : camera.fov || FIRST_PERSON_FOV;
+      const aspect = camera.aspect || (width && height ? width / height : 16 / 9);
+      const halfVerticalRad = (fov * Math.PI) / 360;
+      const halfConeRad = Math.atan(Math.tan(halfVerticalRad) * Math.max(1, aspect));
+      return {
+        x: camera.position.x,
+        north: -camera.position.z,
+        floor: camera.position.y - 1.65,
+        yaw: Math.atan2(sightingCamDir.x, -sightingCamDir.z),
+        pitch: Math.asin(THREE.MathUtils.clamp(sightingCamDir.y, -1, 1)),
+        fov,
+        minCosAngle: THREE.MathUtils.clamp(Math.cos(halfConeRad), 0.35, 0.96),
+      };
     },
     captureFrame() {
       if (contextLost) return Promise.resolve(null);
@@ -2724,6 +2746,10 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.triggerEmote(id, emote);
       if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
         npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
+        alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
+          actorId: id,
+          reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+        });
       }
     },
     remove(id) {
@@ -2824,6 +2850,7 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (contextLost) return;
+      reducedMotionActive = voiceRangeState.reducedMotion || ambientDt === 0;
       const fov = player ? (photoFov ?? FIRST_PERSON_FOV) : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;

@@ -735,10 +735,15 @@ export const MESSAGES_EN_HUD = {
   'photo.exitAria': 'Exit photo mode (Esc)',
   'photo.savedTitle': 'Photo saved',
   'photo.savedDetail': 'Downloaded {filename}',
+  'photo.savedAlebrijeDetail': 'Downloaded {filename} · Spotted {name} ({count}/{total})',
   'photo.copiedTitle': 'Photo copied',
   'photo.copiedDetail': 'Copied PNG snapshot to your clipboard.',
+  'photo.copiedAlebrijeDetail':
+    'Copied PNG snapshot to your clipboard · Spotted {name} ({count}/{total})',
   'photo.copyFallbackTitle': 'Clipboard unavailable — photo saved',
   'photo.copyFallbackDetail': 'Downloaded {filename} instead.',
+  'photo.copyFallbackAlebrijeDetail':
+    'Downloaded {filename} instead · Spotted {name} ({count}/{total})',
   'photo.countdownCancelledTitle': 'Timer cancelled',
   'photo.countdownCancelledDetail': 'Countdown stopped before taking the photo.',
   'photo.errorTitle': 'Could not take photo',
