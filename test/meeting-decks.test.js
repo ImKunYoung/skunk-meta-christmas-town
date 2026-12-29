@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import test from 'node:test';
 import * as THREE from 'three';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
 import {
   detectImageMimeFromMagicBytes,
+  MEETING_DECK_MAX_MARKDOWN_BYTES,
   MEETING_DECK_MAX_SLIDES,
   MEETING_DECK_MAX_TOTAL_BYTES,
   normalizeMeetingDeckMetadata,
@@ -749,6 +751,240 @@ test('activating #meeting-slide-deck-upload synchronously triggers #meeting-slid
   const payload = JSON.parse(fetchCalls[0].init.body);
   assert.equal(payload.title, 'agenda');
   assert.match(payload.markdown, /# Agenda/);
+});
+
+test('POST meeting deck gates auth, room lookup, spot, lock, and rate limit before JSON body parsing', async (t) => {
+  const { origin, port } = await startServer(t);
+
+  // Unauthenticated POST with malformed JSON returns 401 unauthorized (not 400 deck_invalid).
+  const malformedUnauth = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+    },
+    body: '{not-valid-json',
+  });
+  assert.equal(malformedUnauth.status, 401);
+  assert.deepEqual(await malformedUnauth.json(), { error: 'unauthorized' });
+
+  // Missing room with a session token and malformed JSON returns uniform 401 unauthorized before body parsing.
+  const missingRoom = await fetch(
+    `${origin}/api/rooms/no-such-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        'X-Coco-Session-Token': 'fake-session-token',
+      },
+      body: '{not-valid-json',
+    },
+  );
+  assert.equal(missingRoom.status, 401);
+  assert.deepEqual(await missingRoom.json(), { error: 'unauthorized' });
+
+  // Syntactically invalid room ID with a session token and malformed JSON returns 400 invalid_room before body parsing.
+  const invalidRoom = await fetch(
+    `${origin}/api/rooms/INVALID_ROOM/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        'X-Coco-Session-Token': 'fake-session-token',
+      },
+      body: '{not-valid-json',
+    },
+  );
+  assert.equal(invalidRoom.status, 400);
+  assert.deepEqual(await invalidRoom.json(), { error: 'invalid_room' });
+
+  // Unauthenticated or invalid-token POST declaring an 8.5 MiB or 7.5 MiB body responds immediately with 401
+  // without waiting for or buffering the request body (proving deckJsonParser is not invoked).
+  function postUnconsumedHeaders(path, declaredContentLength, extraHeaders = {}) {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path,
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': declaredContentLength,
+            Origin: origin,
+            ...extraHeaders,
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (chunk) => chunks.push(chunk));
+          res.on('end', () => {
+            req.destroy();
+            resolve({
+              status: res.statusCode,
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+            });
+          });
+        },
+      );
+      req.on('error', (err) => {
+        if (req.res) return;
+        reject(err);
+      });
+      req.flushHeaders();
+    });
+  }
+
+  const oversize85 = await postUnconsumedHeaders(
+    `/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`,
+    Math.floor(8.5 * 1024 * 1024),
+  );
+  assert.equal(oversize85.status, 401);
+  assert.deepEqual(oversize85.body, { error: 'unauthorized' });
+
+  const unauth75 = await postUnconsumedHeaders(
+    `/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`,
+    Math.floor(7.5 * 1024 * 1024),
+    { 'X-Coco-Session-Token': 'fake-session-token' },
+  );
+  assert.equal(unauth75.status, 401);
+  assert.deepEqual(unauth75.body, { error: 'unauthorized' });
+
+  // Authenticated peer outside the meeting spot gets 403 not_in_spot before JSON body parsing.
+  const outsider = await joinPeer(t, origin, 'Outsider');
+  const outsideRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': outsider.welcome.resumeToken,
+    },
+    body: '{not-valid-json',
+  });
+  assert.equal(outsideRes.status, 403);
+  assert.deepEqual(await outsideRes.json(), { error: 'not_in_spot' });
+});
+
+test('Markdown deck cap enforces MEETING_DECK_MAX_MARKDOWN_BYTES on server and client', async (t) => {
+  const { origin } = await startServer(t);
+  const presenter = await joinPeer(t, origin, 'Marisol');
+  await presenter.teleportToSpot(CONSEJO.id);
+
+  assert.equal(MEETING_DECK_MAX_MARKDOWN_BYTES, 64 * 1024);
+
+  const oversizedMarkdown = `# Oversized\n${'a'.repeat(MEETING_DECK_MAX_MARKDOWN_BYTES)}`;
+  assert.ok(Buffer.byteLength(oversizedMarkdown, 'utf8') > MEETING_DECK_MAX_MARKDOWN_BYTES);
+
+  // Client prepareCustomSlideDeckUpload fails fast via file.size without calling text().
+  let textCalled = false;
+  const sizeReject = await prepareCustomSlideDeckUpload([
+    {
+      name: 'huge.md',
+      type: 'text/markdown',
+      size: MEETING_DECK_MAX_MARKDOWN_BYTES + 1,
+      async text() {
+        textCalled = true;
+        return oversizedMarkdown;
+      },
+    },
+  ]);
+  assert.deepEqual(sizeReject, { ok: false, error: 'deck_too_large' });
+  assert.equal(textCalled, false);
+
+  // Client prepareCustomSlideDeckUpload also enforces byte length when file.size is absent.
+  const textReject = await prepareCustomSlideDeckUpload([
+    {
+      name: 'huge.md',
+      type: 'text/markdown',
+      async text() {
+        return oversizedMarkdown;
+      },
+    },
+  ]);
+  assert.deepEqual(textReject, { ok: false, error: 'deck_too_large' });
+
+  // Server rejects oversized Markdown with HTTP 413 deck_too_large.
+  const serverReject = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+    body: JSON.stringify({ title: 'Too Large MD', markdown: oversizedMarkdown }),
+  });
+  assert.equal(serverReject.status, 413);
+  assert.deepEqual(await serverReject.json(), { error: 'deck_too_large' });
+
+  // Server still accepts Markdown right at the 64 KiB boundary.
+  const boundaryPrefix = '# Boundary Deck\n## Subtitle\n- Item 1\n';
+  const boundaryMarkdown =
+    boundaryPrefix + 'b'.repeat(MEETING_DECK_MAX_MARKDOWN_BYTES - boundaryPrefix.length);
+  assert.equal(Buffer.byteLength(boundaryMarkdown, 'utf8'), MEETING_DECK_MAX_MARKDOWN_BYTES);
+  const boundaryOk = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+    body: JSON.stringify({ title: 'Boundary Deck', markdown: boundaryMarkdown }),
+  });
+  assert.equal(boundaryOk.status, 200);
+});
+
+test('parseMarkdownSlideDeck exits early once slide slots fill and preserves exact inline formatting', () => {
+  const trailingLines = Array.from(
+    { length: 500 },
+    (_, i) => `- **Extra ${i}** with _italic_ and \`code\` and [link](https://example.com/${i})`,
+  );
+  const denseSlide = [
+    '# **Sprint** _Goals_',
+    '## `API` [Docs](https://example.com)',
+    '- Bullet 1 with **bold**',
+    '- Bullet 2 with _em_',
+    '- Bullet 3 with `inline`',
+    '- Bullet 4 with ![img](https://example.com/a.png)',
+    '- Bullet 5',
+    '- Bullet 6',
+    ...trailingLines,
+  ].join('\n');
+
+  const bulletOnlySlide = Array.from({ length: 100 }, (_, i) => `- Bullet only ${i + 1}`).join(
+    '\n',
+  );
+
+  const parsed = parseMarkdownSlideDeck(`${denseSlide}\n---\n${bulletOnlySlide}`);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.slides.length, 2);
+  assert.deepEqual(parsed.slides[0], {
+    kind: 'text',
+    title: 'Sprint Goals',
+    subtitle: 'API Docs',
+    bullets: [
+      'Bullet 1 with bold',
+      'Bullet 2 with em',
+      'Bullet 3 with inline',
+      'Bullet 4 with img',
+      'Bullet 5',
+      'Bullet 6',
+    ],
+  });
+  assert.deepEqual(parsed.slides[1], {
+    kind: 'text',
+    title: 'Slide 2',
+    subtitle: '',
+    bullets: [
+      'Bullet only 1',
+      'Bullet only 2',
+      'Bullet only 3',
+      'Bullet only 4',
+      'Bullet only 5',
+      'Bullet only 6',
+    ],
+  });
 });
 
 test('24-client deck upload and slide flips fan out only to nearby peers and silent sync hydrates approaching and returning peers', async (t) => {
@@ -1511,6 +1747,7 @@ test('meeting.deckResetErrorOffline is localized in both English and Korean', ()
   assert.match(koMsg, /[가-힣]/);
   assert.notEqual(koMsg, translateHud('meeting.deckErrorOffline', {}, 'ko'));
 });
+
 test('unauthenticated and unauthorized deck requests return uniform 401 responses for existing unlisted and nonexistent rooms', async (t) => {
   const { origin } = await startServer(t);
   await joinPeer(t, origin, 'Host', 'secret-standup', { unlisted: true });
