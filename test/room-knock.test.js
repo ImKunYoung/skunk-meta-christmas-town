@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { test } from 'node:test';
 import { createArrivalKnockController } from '../src/arrival-knock.js';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
@@ -335,7 +336,10 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
     const headers = { Host: 'town.example', 'X-Forwarded-For': ip };
     const clients = [];
     for (let i = 0; i < count; i += 1) {
-      const client = connectClient(srv.wsOrigin, pubOrigin, roomId, headers);
+      const client = connectRoomClient(t, srv.origin, {
+        roomId,
+        headers: { origin: pubOrigin, ...headers },
+      });
       t.after(() => client.close(false));
       clients.push(client);
     }
@@ -451,7 +455,8 @@ test('missing and unlisted knocks equalize scrypt work only when passcode is non
     done?.();
   }
 
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     publicOrigin: pubOrigin,
     maxConcurrentScrypt: 2,
     verifyPasscodeHash: async () => {
@@ -472,7 +477,10 @@ test('missing and unlisted knocks equalize scrypt work only when passcode is non
   t.after(() => disarmGate());
 
   const hostHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.10.1' };
-  const unlistedHost = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-scrypt-room', hostHeaders);
+  const unlistedHost = connectRoomClient(t, srv.origin, {
+    roomId: 'unlisted-scrypt-room',
+    headers: { origin: pubOrigin, ...hostHeaders },
+  });
   t.after(() => unlistedHost.close(true));
   await unlistedHost.ready();
   unlistedHost.send({ type: 'join', name: 'Host', unlisted: true, passcode: 'secret-pass' });
@@ -480,7 +488,10 @@ test('missing and unlisted knocks equalize scrypt work only when passcode is non
   unlistedHost.send({ type: 'room_settings', locked: true });
   await unlistedHost.nextPacket((p) => p.type === 'room_settings');
 
-  const listedHost = connectClient(srv.wsOrigin, pubOrigin, 'listed-scrypt-room', hostHeaders);
+  const listedHost = connectRoomClient(t, srv.origin, {
+    roomId: 'listed-scrypt-room',
+    headers: { origin: pubOrigin, ...hostHeaders },
+  });
   t.after(() => listedHost.close(true));
   await listedHost.ready();
   listedHost.send({ type: 'join', name: 'ListedHost', passcode: 'listed-pass' });
@@ -489,9 +500,9 @@ test('missing and unlisted knocks equalize scrypt work only when passcode is non
   await listedHost.nextPacket((p) => p.type === 'room_settings');
 
   async function sendKnockAndWait(roomId, payload, ip) {
-    const client = connectClient(srv.wsOrigin, pubOrigin, roomId, {
-      Host: 'town.example',
-      'X-Forwarded-For': ip,
+    const client = connectRoomClient(t, srv.origin, {
+      roomId,
+      headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': ip },
     });
     t.after(() => client.close(false));
     await client.ready();
@@ -534,9 +545,9 @@ test('missing and unlisted knocks equalize scrypt work only when passcode is non
     const clients = [];
     try {
       for (let i = 0; i < 3; i += 1) {
-        const client = connectClient(srv.wsOrigin, pubOrigin, roomId, {
-          Host: 'town.example',
-          'X-Forwarded-For': ip,
+        const client = connectRoomClient(t, srv.origin, {
+          roomId,
+          headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': ip },
         });
         t.after(() => client.close(false));
         clients.push(client);
