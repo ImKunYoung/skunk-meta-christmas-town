@@ -123,12 +123,37 @@
   height: 100%;
   display: block;
 }
+.invite-qr-frame[hidden],
+.invite-qr-caption[hidden],
+.invite-qr-fallback[hidden] {
+  display: none;
+}
 .invite-qr-caption {
   margin: 0;
   font-size: 11.5px;
   line-height: 1.35;
   color: #d8c3ad;
   text-align: center;
+}
+.invite-qr-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  text-align: center;
+}
+.invite-qr-fallback-icon {
+  width: 36px;
+  height: 36px;
+  margin-bottom: 4px;
+  color: #b8a391;
+}
+.invite-qr-fallback-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #d8c3ad;
 }
 .invite-url-group {
   display: flex;

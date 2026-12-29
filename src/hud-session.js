@@ -6331,9 +6331,11 @@ export function createHudSession(bridge) {
             roomId: getActiveRoomId(),
             locked: Boolean(roomSettings.locked),
             hasPasscode: Boolean(roomSettings.hasPasscode),
+            isHost: Boolean(roomSettings.isHost),
             buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),
           }),
-          onCopy: ({ includeLocation }) => copyInviteLink({ includeLocation }),
+          onCopy: ({ includeLocation }) =>
+            copyInviteLink({ includeLocation, showFeedbackToast: false }),
         }),
       ),
     normalizeOpenOptions: ({ scope } = {}) => (scope ? { scope } : {}),
@@ -6916,23 +6918,32 @@ export function createHudSession(bridge) {
     });
   }
 
-  async function copyInviteLink({ includeLocation = true } = {}) {
+  async function copyInviteLink({ includeLocation = true, showFeedbackToast = true } = {}) {
     const url = buildCurrentInviteUrl({ includeLocation });
     const copied = await copyTextToClipboard(url);
-    if (copied) {
-      let detail = includeLocation
-        ? t('toast.inviteCopiedDetail')
-        : t('toast.inviteRoomCopiedDetail');
-      if (roomSettings.locked && roomSettings.hasPasscode) {
-        detail = `${detail} ${t('toast.inviteCopiedLockedPasscodeNote')}`;
-      } else if (roomSettings.locked) {
-        detail = `${detail} ${t('toast.inviteCopiedLockedNote')}`;
-      } else if (roomSettings.hasPasscode) {
-        detail = `${detail} ${t('toast.inviteCopiedPasscodeNote')}`;
+    if (showFeedbackToast) {
+      if (copied) {
+        let detail = includeLocation
+          ? t('toast.inviteCopiedDetail')
+          : t('toast.inviteRoomCopiedDetail');
+        const isHost = Boolean(roomSettings.isHost);
+        if (roomSettings.locked && roomSettings.hasPasscode) {
+          detail = `${detail} ${t(
+            isHost
+              ? 'toast.inviteCopiedLockedPasscodeNote'
+              : 'toast.inviteCopiedLockedPasscodeGuestNote',
+          )}`;
+        } else if (roomSettings.locked) {
+          detail = `${detail} ${t(
+            isHost ? 'toast.inviteCopiedLockedNote' : 'toast.inviteCopiedLockedGuestNote',
+          )}`;
+        } else if (roomSettings.hasPasscode) {
+          detail = `${detail} ${t('toast.inviteCopiedPasscodeNote')}`;
+        }
+        showToast(t('toast.inviteCopiedTitle'), detail);
+      } else {
+        showToast(t('toast.inviteCopyFallbackTitle'), url);
       }
-      showToast(t('toast.inviteCopiedTitle'), detail);
-    } else {
-      showToast(t('toast.inviteCopyFallbackTitle'), url);
     }
     return { copied, url };
   }
@@ -10489,6 +10500,9 @@ export function createHudSession(bridge) {
           }
           hudRoomController?.handleRoomSettingsUpdated();
           meetingRuntime?.syncPresenter();
+          if (inviteShareModal.isOpen()) {
+            inviteShareModal.getInstance()?.refresh?.();
+          }
           if (prevMicsLocked !== Boolean(roomSettings.micsLocked)) {
             const title = t(
               roomSettings.micsLocked

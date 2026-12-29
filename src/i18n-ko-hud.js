@@ -796,6 +796,8 @@ export const MESSAGES_KO_HUD = {
   'invite.urlLabel': '초대 링크',
   'invite.qrAria': '초대 링크 QR 코드',
   'invite.qrCaption': '휴대폰 카메라로 스캔해 입장하세요',
+  'invite.qrUnavailableTitle': '이 링크의 QR 코드를 생성할 수 없습니다.',
+  'invite.qrUnavailableHint': '아래의 초대 링크를 복사하거나 공유해 주세요.',
   'invite.copyBtn': '링크 복사',
   'invite.shareBtn': '공유…',
   'invite.shareTitle': '망자의 땅에서 함께해요',
@@ -806,9 +808,13 @@ export const MESSAGES_KO_HUD = {
   'invite.sharedStatus': '초대 링크를 공유했습니다.',
   'invite.shareFailedStatus': '공유 시트를 열 수 없습니다. 위의 선택된 링크를 복사하세요.',
   'invite.noticeLocked': '이 방은 잠겨 있습니다. 게스트가 입장하려면 잠금을 해제하세요.',
+  'invite.noticeLockedGuest':
+    '이 방은 잠겨 있습니다. 게스트가 입장하려면 방 호스트에게 잠금 해제를 요청하세요.',
   'invite.noticePasscode': '게스트가 입장하려면 방 비밀번호가 필요합니다.',
   'invite.noticeLockedPasscode':
     '이 방은 잠겨 있고 비밀번호가 필요합니다. 잠금을 해제하고 비밀번호를 함께 공유하세요.',
+  'invite.noticeLockedPasscodeGuest':
+    '이 방은 잠겨 있고 비밀번호가 필요합니다. 게스트가 입장하려면 방 호스트에게 잠금 해제와 비밀번호 공유를 요청하세요.',
   'photo.toastEnterTitle': '사진 모드 켜짐',
   'photo.toastEnterDetail': 'Space 키로 촬영하거나 Esc 키로 나갈 수 있습니다.',
   'photo.toastEnterDetailTouch':
@@ -828,9 +834,13 @@ export const MESSAGES_KO_HUD = {
   'toast.inviteRoomCopiedDetail': '이 링크를 공유하면 친구가 방 입구로 합류합니다.',
   'toast.inviteCopiedLockedNote':
     '참고: 이 방은 잠겨 있습니다. 게스트가 입장하려면 잠금을 해제하세요.',
+  'toast.inviteCopiedLockedGuestNote':
+    '참고: 이 방은 잠겨 있습니다. 게스트가 입장하려면 방 호스트에게 잠금 해제를 요청하세요.',
   'toast.inviteCopiedPasscodeNote': '참고: 게스트가 입장하려면 방 비밀번호가 필요합니다.',
   'toast.inviteCopiedLockedPasscodeNote':
     '참고: 이 방은 잠겨 있고 비밀번호가 필요합니다. 게스트가 입장하려면 잠금을 해제하고 비밀번호를 공유하세요.',
+  'toast.inviteCopiedLockedPasscodeGuestNote':
+    '참고: 이 방은 잠겨 있고 비밀번호가 필요합니다. 게스트가 입장하려면 방 호스트에게 잠금 해제와 비밀번호 공유를 요청하세요.',
   'toast.inviteCopyFallbackTitle': '초대 URL 복사',
   'toast.landmarkCopiedTitle': '명소 링크가 복사되었습니다',
   'toast.landmarkCopiedDetail': '이 링크를 공유하면 {name}에서 바로 만날 수 있습니다.',
