@@ -538,21 +538,22 @@ HILLSIDE_OVERLOOK_BENCHES = {
     (39, 240, 5): ('hill-e-upper-t6-bench', 'East Hills Summit Overlook Bench'),
 }
 
-HILLSIDE_TERRACE_BRIDGES = (
-    ('West Hills · Terrace 3', -61.16, -39.1, 41.0, 43.1, 7.2),
-    ('West Hills · Terrace 3', -99.16, -77.1, 119.0, 121.1, 7.2),
-    ('West Hills · Terrace 5', -61.16, -39.1, 197.0, 199.1, 18.0),
-    ('West Hills · Terrace 4', -61.16, -39.1, 236.0, 238.1, 12.6),
-    ('West Hills · Terrace 4', -117.2, -115.0, 80.5, 122.6, 12.6),
-    ('West Hills · Terrace 4', -79.2, -77.0, 197.5, 239.6, 12.6),
-    ('West Hills · Terrace 4', -41.2, -39.0, 158.5, 200.6, 12.6),
-    ('West Hills · Terrace 5', -41.2, -39.0, 197.5, 239.6, 18.0),
-    ('East Hills · Terrace 4', 36.8, 39.0, 158.5, 200.6, 12.6),
-    ('East Hills · Terrace 5', 36.8, 39.0, 197.5, 239.6, 18.0),
-    ('East Hills · Terrace 4', 74.8, 77.0, 197.5, 239.6, 12.6),
-    ('East Hills · Terrace 4', 54.84, 76.9, 197.0, 199.1, 12.6),
-    ('East Hills · Terrace 5', 54.84, 82.1, 236.0, 238.1, 18.0),
-)
+def _terrace_bridge_walks(overlays=None):
+    source = OVERLAYS if overlays is None else overlays
+    for item in source:
+        if item.get('kind') != 'terrace-bridge':
+            continue
+        side = 'West' if item['x0'] < 0 else 'East'
+        floor = float(item['floor'])
+        terrace = round((floor - LOWER_CITY) / HILL_RISE) + 1
+        yield (
+            f'{side} Hills · Terrace {terrace}',
+            float(item['x0']),
+            float(item['x1']),
+            float(item['n0']),
+            float(item['n1']),
+            floor,
+        )
 
 
 def street_decks(mesh, rectangles, openings):
@@ -671,7 +672,7 @@ def lower_city_and_hills(mesh, collection, inst_col, materials, archetypes):
         terraces.finish(collection, materials)
 
     # Mirror upper hillside cross-bridges linking adjacent West Hills and East Hills terrace rows
-    for region, bx0, bx1, by0, by1, bz in HILLSIDE_TERRACE_BRIDGES:
+    for region, bx0, bx1, by0, by1, bz in _terrace_bridge_walks():
         mesh.layout.walks.append((region, bx0, bx1, by0, by1, bz))
 
     # Massive luminous deep-violet abyss plane spanning the entire 4x wonderland!
@@ -1011,7 +1012,11 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     )
 
     # GRAND CENTRAL TROLLEY STATION (Estación Central de los Muertos, 122, 122, 2.7 — Images 5, 6, 7!)
-    grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=122.0, cy=122.0, z=2.7)
+    grand_central_station(
+        mesh, collection, inst_col, materials, archetypes,
+        cx=122.0, cy=122.0, z=2.7,
+        stair_overlays=[item for item in OVERLAYS if item.get('kind') == 'station-stair'],
+    )
 
     # Plaza Fit Gym Deck (56, 84, 2.7) connecting East Lookout (36, 80, 2.7) -> Grand Central Station West South Portal (102, 113.75, 2.7)!
     deck(mesh, 'Plaza Fit Gym', 48.0, 66.0, 76.0, 94.0, 2.7, pave=True)

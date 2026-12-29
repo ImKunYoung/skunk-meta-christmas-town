@@ -9,6 +9,7 @@ import { validateOverlayDiscovery } from '../shared/overlay-colliders.js';
 
 const buildCitySrc = readFileSync(new URL('../art/build_city.py', import.meta.url), 'utf8');
 const cocoGeomSrc = readFileSync(new URL('../art/coco_geom.py', import.meta.url), 'utf8');
+const cocoLandmarksSrc = readFileSync(new URL('../art/coco_landmarks.py', import.meta.url), 'utf8');
 const cocoWorldSrc = readFileSync(new URL('../art/coco_world.py', import.meta.url), 'utf8');
 const dryRunScriptPath = fileURLToPath(
   new URL('../art/export_district_dry_run.py', import.meta.url),
@@ -630,4 +631,111 @@ test('art/coco_world.py defines east-overlook-pavilion spot and every OVERLAYS e
       `art/coco_world.py overlay "${overlay.id}" failed discovery contract: ${errors.join('; ')}`,
     );
   }
+});
+
+test('bridge and station stair walks are derived from OVERLAYS without HILLSIDE_TERRACE_BRIDGES and match shared/district.json', () => {
+  assert.doesNotMatch(
+    cocoWorldSrc,
+    /\bHILLSIDE_TERRACE_BRIDGES\b/,
+    'HILLSIDE_TERRACE_BRIDGES must be removed from art/coco_world.py',
+  );
+  assert.doesNotMatch(
+    cocoLandmarksSrc,
+    /\bcoco_world\b/,
+    'art/coco_landmarks.py must not introduce a circular import from coco_world',
+  );
+  assert.match(
+    cocoLandmarksSrc,
+    /def grand_central_station\([\s\S]*?stair_overlays\s*=\s*\(\)/,
+    'grand_central_station must accept optional stair_overlays=() for backward compatibility',
+  );
+
+  const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
+  const LOWER_CITY = -3.6;
+  const HILL_RISE = 5.4;
+
+  const derivedBridgeWalks = overlays
+    .filter((item) => item.kind === 'terrace-bridge')
+    .map((item) => {
+      const side = item.x0 < 0 ? 'West' : 'East';
+      const terrace = Math.round((item.floor - LOWER_CITY) / HILL_RISE) + 1;
+      return [`${side} Hills · Terrace ${terrace}`, item.x0, item.x1, item.n0, item.n1, item.floor];
+    });
+  assert.equal(
+    derivedBridgeWalks.length,
+    13,
+    'expected 13 terrace-bridge walks derived from OVERLAYS',
+  );
+
+  const derivedStationStairWalks = [];
+  for (const stair of overlays.filter((item) => item.kind === 'station-stair')) {
+    const landings = stair.landings ?? [];
+    for (const landing of landings) {
+      if (landing.n0 < stair.n0) {
+        derivedStationStairWalks.push([
+          'Estación Central',
+          landing.x0,
+          landing.x1,
+          landing.n0,
+          landing.n1,
+          landing.floor,
+        ]);
+      }
+    }
+    derivedStationStairWalks.push([
+      'Estación Central',
+      stair.x0,
+      stair.x1,
+      stair.n0,
+      stair.n1,
+      stair.z0,
+      stair.z1,
+      stair.axis ?? 'y',
+    ]);
+    for (const landing of landings) {
+      if (landing.n0 >= stair.n0) {
+        derivedStationStairWalks.push([
+          'Estación Central',
+          landing.x0,
+          landing.x1,
+          landing.n0,
+          landing.n1,
+          landing.floor,
+        ]);
+      }
+    }
+  }
+  assert.equal(
+    derivedStationStairWalks.length,
+    14,
+    'expected 14 station stair and landing walks derived from OVERLAYS',
+  );
+  assert.equal(
+    derivedStationStairWalks.filter((w) => w.length === 8).length,
+    8,
+    'expected 8 sloped station stair flights',
+  );
+  assert.equal(
+    derivedStationStairWalks.filter((w) => w.length === 6).length,
+    6,
+    'expected 6 flat station stair landings',
+  );
+
+  function findContiguousSequence(haystack, needle) {
+    for (let i = 0; i <= haystack.length - needle.length; i += 1) {
+      if (deepEqual(haystack.slice(i, i + needle.length), needle)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  assert.ok(
+    findContiguousSequence(district.walks, derivedBridgeWalks) >= 0,
+    'derived terrace-bridge walks must appear in shared/district.json walks in exact order',
+  );
+  assert.ok(
+    findContiguousSequence(district.walks, derivedStationStairWalks) >= 0,
+    'derived station-stair walks must appear in shared/district.json walks in exact order',
+  );
 });
