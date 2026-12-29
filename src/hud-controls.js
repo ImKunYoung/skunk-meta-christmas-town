@@ -4,6 +4,7 @@ import {
   isFocusableElement,
   restoreFocusBeforeHide,
 } from './focus.js';
+import { isQuickJumpShortcut as defaultIsQuickJumpShortcut } from './shortcuts.js';
 
 const INTERACTIVE_SELECTOR =
   'summary, button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
@@ -631,6 +632,7 @@ export function createShortcutDispatcher({
   isInWorld,
   isEditableTarget,
   hasShortcutModifier,
+  isQuickJumpShortcut = defaultIsQuickJumpShortcut,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled,
   isPhotoMode = () => false,
@@ -650,6 +652,9 @@ export function createShortcutDispatcher({
   openControlsHelp = () => {},
   isControlsHelpOpen = () => false,
   closeControlsHelp = () => {},
+  openQuickJump = () => {},
+  isQuickJumpOpen = () => false,
+  closeQuickJump = () => {},
   canOpenChatWithEnter,
   openChat,
   lookKeys,
@@ -680,6 +685,18 @@ export function createShortcutDispatcher({
       return true;
     }
 
+    if (isQuickJumpShortcut(event) && !event.repeat) {
+      if (isQuickJumpOpen()) {
+        event.preventDefault();
+        closeQuickJump();
+        return true;
+      }
+      if (isPhotoMode() || isEditableTarget(event.target)) return false;
+      event.preventDefault();
+      openQuickJump();
+      return true;
+    }
+
     if (isEditableTarget(event.target)) return false;
 
     if (
@@ -693,14 +710,21 @@ export function createShortcutDispatcher({
         closeControlsHelp();
         return true;
       }
-      if (isPhotoMode() || isDistrictMapOpen() || !canUseCharacterShortcuts(event)) return false;
+      if (
+        isPhotoMode() ||
+        isDistrictMapOpen() ||
+        isQuickJumpOpen() ||
+        !canUseCharacterShortcuts(event)
+      ) {
+        return false;
+      }
       event.preventDefault();
       openControlsHelp();
       return true;
     }
 
     if (event.code === 'KeyM' && !event.repeat && !hasShortcutModifier(event)) {
-      if (isPhotoMode() || isControlsHelpOpen()) return false;
+      if (isPhotoMode() || isControlsHelpOpen() || isQuickJumpOpen()) return false;
       if (isDistrictMapOpen()) {
         if (!isCharacterShortcutsEnabled()) return false;
         event.preventDefault();
@@ -713,7 +737,7 @@ export function createShortcutDispatcher({
       return true;
     }
 
-    if (isDistrictMapOpen() || isControlsHelpOpen()) return false;
+    if (isDistrictMapOpen() || isControlsHelpOpen() || isQuickJumpOpen()) return false;
 
     if (event.code === 'KeyQ') {
       if (

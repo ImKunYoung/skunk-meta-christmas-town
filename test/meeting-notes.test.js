@@ -1297,10 +1297,10 @@ test('Meeting Notes tracks draft baseRevision for concurrent conflict detection,
 
   runtime.applyPacket(conflictPacket);
 
-  // Local inputs stay intact, unsaved indicator and conflict toast show, autosave stays paused.
+  // Local inputs stay intact, persistent conflict indicator and conflict toast show, autosave stays paused.
   assert.equal(byId.get('meeting-notes-title-input').value, 'Alma Draft');
   assert.equal(byId.get('meeting-notes-body-input').value, 'Alma local edits');
-  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'conflict');
   assert.equal(byId.get('meeting-notes-save').disabled, false);
   assert.equal(toasts.at(-1).detail, t('meeting.notesConflictToast'));
   assert.equal(announcements.at(-1).opts.dedupeKey, MEETING_NOTES_ANNOUNCE_KEY);
@@ -1510,11 +1510,14 @@ test('Meeting Notes surfaces offline toast/announcer and preserves unsaved state
   assert.equal(toasts.length, 1);
   assert.equal(toasts[0].title, t('meeting.notesLabel'));
   assert.equal(toasts[0].detail, t('meeting.offlineDetail'));
-  assert.equal(announcements.length, 1);
-  assert.equal(announcements[0].text, t('meeting.offlineDetail'));
-  assert.equal(announcements[0].opts.dedupeKey, MEETING_NOTES_ANNOUNCE_KEY);
+  const offlineToastAnnouncement = announcements.find(
+    (entry) => entry.opts?.dedupeKey === MEETING_NOTES_ANNOUNCE_KEY,
+  );
+  assert.ok(offlineToastAnnouncement);
+  assert.equal(offlineToastAnnouncement.text, t('meeting.offlineDetail'));
   assert.equal(runtime.controller.isNotesDirty(), true);
-  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'offline');
+  assert.equal(byId.get('meeting-notes-save-state').textContent, t('meeting.notesStateOffline'));
   assert.equal(byId.get('meeting-notes-title-input').value, 'Offline Title');
   assert.equal(byId.get('meeting-notes-body-input').value, 'Offline Body');
 
@@ -1631,7 +1634,8 @@ test('Meeting Notes preserves offline drafts across hydrateWelcomeSnapshot, repl
 
   assert.equal(actions.length, 1);
   assert.equal(byId.get('meeting-notes-title-input').value, 'Offline Conflict Draft');
-  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'conflict');
+  assert.equal(byId.get('meeting-notes-save-state').textContent, t('meeting.notesStateConflict'));
   assert.equal(toasts.at(-1).detail, t('meeting.notesConflictToast'));
   assert.equal(announcements.at(-1).opts.dedupeKey, MEETING_NOTES_ANNOUNCE_KEY);
 
@@ -1739,7 +1743,7 @@ test('Meeting Notes flushes immediately on spot switch when online, restores off
   assert.equal(byId.get('meeting-notes-title-input').value, 'Mirador Offline Draft');
   assert.equal(byId.get('meeting-notes-body-input').value, 'Keep me safe');
   assert.equal(runtime.controller.isNotesDirty(), true);
-  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'offline');
 
   // Presenter lock toggled on and off while draft is dirty -> must NOT overwrite dirty inputs.
   runtime.applyPacket({

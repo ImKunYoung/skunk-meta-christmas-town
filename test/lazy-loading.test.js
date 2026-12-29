@@ -43,7 +43,7 @@ import {
   matchesStationSearch,
   matchesVisitorSearch,
 } from '../src/search.js';
-import { createDistrictSystemsLoader } from '../src/world.js';
+import { createDistrictSystemsLoader, createLazyPresentationScreens } from '../src/world.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -1406,5 +1406,181 @@ test('createDistrictSystemsLoader loads transit and npcs in parallel, applies la
   assert.ok(
     mainJs.includes('await world.initDistrict();'),
     'src/main.js openDistrict() must await world.initDistrict() before enabling entry',
+  );
+});
+
+test('createLazyPresentationScreens buffers slide, deck, step, and locale updates before hydration and replays deterministically', async () => {
+  const THREE = await import('three');
+  const { createPresentationScreens } = await import('../src/presentation-screens.js');
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  const canvases = [];
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      const calls = [];
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 0,
+        font: '',
+        createLinearGradient: () => ({ addColorStop() {} }),
+        fillRect() {},
+        strokeRect() {},
+        measureText: (text) => ({ width: String(text).length * 8 }),
+        fillText(text) {
+          calls.push(String(text));
+        },
+        drawImage() {},
+      };
+      const canvas = {
+        width: 0,
+        height: 0,
+        calls,
+        getContext(kind) {
+          assert.equal(kind, '2d');
+          return ctx;
+        },
+      };
+      canvases.push(canvas);
+      return canvas;
+    },
+  };
+
+  try {
+    setLocale('en');
+    const scene = new THREE.Scene();
+    let loadCalls = 0;
+    let resolveLoad;
+    const screens = createLazyPresentationScreens(scene, {
+      loadModule: () => {
+        loadCalls += 1;
+        return new Promise((resolve) => {
+          resolveLoad = resolve;
+        });
+      },
+    });
+
+    // Safe fallback before hydration and no eager load on refreshLocale alone
+    assert.equal(screens.getSlide('meeting-consejo'), null);
+    assert.equal(screens.getSlide('meeting-mirador'), null);
+    assert.deepEqual(screens.getSlides(), {});
+    screens.refreshLocale();
+    assert.equal(loadCalls, 0, 'refreshLocale before hydration must not trigger eager chunk load');
+
+    // Buffer all mutation types before chunk resolves
+    const customDeck = {
+      id: 'deck-alpha',
+      title: 'Q4 Plan',
+      slides: [
+        { kind: 'text', title: 'Custom 1', subtitle: 'Sub 1', bullets: ['A'] },
+        { kind: 'text', title: 'Custom 2', subtitle: 'Sub 2', bullets: ['B'] },
+        { kind: 'text', title: 'Custom 3', subtitle: 'Sub 3', bullets: ['C'] },
+      ],
+    };
+    const slideMap = { 'meeting-consejo': 1, 'meeting-mirador': 2 };
+    screens.setSlides(slideMap);
+    // Mutating caller object after call must not alter buffered replay
+    slideMap['meeting-consejo'] = 0;
+    screens.setDecks(
+      { 'meeting-consejo': customDeck },
+      { 'meeting-consejo': 0, 'meeting-mirador': 2 },
+    );
+    assert.equal(screens.stepSlide('meeting-consejo', 1), null);
+    assert.equal(screens.setSlide('meeting-mirador', 3), null);
+    assert.equal(screens.setDeck('meeting-mirador', null, 1), null);
+    assert.equal(screens.stepSlide('meeting-mirador', 1), null);
+    assert.equal(
+      loadCalls,
+      1,
+      'concurrent pre-hydration mutations must share a single-flight load',
+    );
+    assert.equal(canvases.length, 0, 'no canvases should be created before hydration completes');
+
+    setLocale('ko');
+    screens.refreshLocale();
+
+    resolveLoad({ createPresentationScreens });
+    await screens.ensure();
+
+    assert.equal(canvases.length, 2, 'both meeting room canvases should mount after hydration');
+    const consejo = screens.getSlide('meeting-consejo');
+    const mirador = screens.getSlide('meeting-mirador');
+    assert.equal(consejo.deckId, 'deck-alpha');
+    assert.equal(consejo.index, 1);
+    assert.equal(consejo.title, 'Custom 2');
+    assert.equal(consejo.footer, '슬라이드 2 / 3');
+    assert.equal(mirador.isCustomDeck, false);
+    assert.equal(mirador.index, 2);
+    assert.equal(mirador.footer, '슬라이드 3 / 4');
+    assert.ok(
+      canvases[0].calls.includes('Custom 2'),
+      'expected replayed custom slide title drawn on meeting-consejo canvas',
+    );
+    assert.ok(
+      canvases[1].calls.includes('슬라이드 3 / 4'),
+      'expected replayed localized slide footer drawn on meeting-mirador canvas',
+    );
+
+    // Failure recovery preserves buffered state for retry
+    let attempts = 0;
+    const errors = [];
+    const retryScene = new THREE.Scene();
+    const retryScreens = createLazyPresentationScreens(retryScene, {
+      loadModule: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('simulated screens chunk error');
+        return { createPresentationScreens };
+      },
+      onError: (err) => errors.push(err.message),
+    });
+    retryScreens.setSlide('meeting-consejo', 2);
+    await retryScreens.ensure();
+    assert.deepEqual(errors, ['simulated screens chunk error']);
+    assert.equal(retryScreens.getSlide('meeting-consejo'), null);
+
+    retryScreens.stepSlide('meeting-consejo', 1);
+    await retryScreens.ensure();
+    assert.equal(attempts, 2);
+    assert.equal(retryScreens.getSlide('meeting-consejo').index, 3);
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+  }
+});
+
+test('src/world.js keeps presentation-screens and city-batching dynamic and overlaps city-batching import with ciudad.glb', async () => {
+  const worldJs = await readFile(path.join(rootDir, 'src/world.js'), 'utf8');
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/presentation-screens\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically import ./presentation-screens.js',
+  );
+  assert.equal(
+    /export\s+[\s\S]*?from\s+['"]\.\/presentation-screens\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically re-export ./presentation-screens.js',
+  );
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/city-batching\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically import ./city-batching.js',
+  );
+  assert.equal(
+    /export\s+[\s\S]*?from\s+['"]\.\/city-batching\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically re-export ./city-batching.js',
+  );
+
+  const loadMatch = worldJs.match(/async load\([\s\S]*?finally\s*\{/);
+  assert.ok(loadMatch, 'expected async load() in src/world.js');
+  const loadBody = loadMatch[0];
+  assert.ok(
+    loadBody.includes("import('./city-batching.js')"),
+    'world.load() must dynamically import ./city-batching.js',
+  );
+  assert.ok(
+    loadBody.includes('Promise.all([') && loadBody.includes('promise'),
+    'world.load() must overlap ./city-batching.js import with pendingCity.promise via Promise.all',
   );
 });
