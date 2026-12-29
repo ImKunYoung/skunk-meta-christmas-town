@@ -3219,6 +3219,19 @@ export function applyMeetingNotesPacket(
   return true;
 }
 
+const FALLBACK_WHITEBOARD_SYNC_STATES = new WeakMap();
+
+function resolvePendingWhiteboardSyncMap(meetingWhiteboards, pendingWhiteboardSyncs) {
+  if (pendingWhiteboardSyncs) return pendingWhiteboardSyncs;
+  if (!meetingWhiteboards || typeof meetingWhiteboards !== 'object') return null;
+  let stateMap = FALLBACK_WHITEBOARD_SYNC_STATES.get(meetingWhiteboards);
+  if (!stateMap) {
+    stateMap = new Map();
+    FALLBACK_WHITEBOARD_SYNC_STATES.set(meetingWhiteboards, stateMap);
+  }
+  return stateMap;
+}
+
 export function applyMeetingWhiteboardPacket(
   packet,
   {
@@ -3228,6 +3241,7 @@ export function applyMeetingWhiteboardPacket(
     blockedPeers = null,
     quietMode = false,
     meetingWhiteboards = null,
+    pendingWhiteboardSyncs = null,
     onWhiteboardUpdated = null,
     showToast = null,
     announcer = null,
@@ -3236,9 +3250,93 @@ export function applyMeetingWhiteboardPacket(
 ) {
   if (!packet) return false;
   const action = packet.action;
-  if (action !== 'stroke' && action !== 'undo' && action !== 'clear') return false;
+  if (action !== 'stroke' && action !== 'undo' && action !== 'clear' && action !== 'sync') {
+    return false;
+  }
   const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
+
+  const syncMap = resolvePendingWhiteboardSyncMap(meetingWhiteboards, pendingWhiteboardSyncs);
+
+  if (action === 'sync') {
+    const chunkCount = packet.chunkCount;
+    const isMultiChunk = Number.isInteger(chunkCount) && chunkCount > 1;
+    if (isMultiChunk) {
+      const chunkIndex = packet.chunkIndex;
+      const revision = packet.revision;
+      if (
+        !Number.isInteger(chunkIndex) ||
+        chunkIndex < 0 ||
+        chunkIndex >= chunkCount ||
+        !Number.isInteger(revision) ||
+        revision < 0
+      ) {
+        return false;
+      }
+      const existingPending = syncMap?.get(spot.id) ?? null;
+      if (existingPending && revision < existingPending.revision) {
+        return false;
+      }
+      const pending =
+        existingPending &&
+        existingPending.revision === revision &&
+        existingPending.chunkCount === chunkCount
+          ? existingPending
+          : {
+              revision,
+              chunkCount,
+              chunks: new Array(chunkCount),
+              receivedCount: 0,
+              updatedById: null,
+              updatedByName: '',
+              updatedAt: null,
+            };
+      if (pending.chunks[chunkIndex] === undefined) {
+        pending.receivedCount += 1;
+      }
+      pending.chunks[chunkIndex] = Array.isArray(packet.strokes) ? packet.strokes : [];
+      if (typeof packet.updatedById === 'string' && packet.updatedById) {
+        pending.updatedById = packet.updatedById;
+      }
+      if (typeof packet.updatedByName === 'string' && packet.updatedByName.trim()) {
+        pending.updatedByName = packet.updatedByName.trim();
+      }
+      if (Number.isFinite(packet.updatedAt)) {
+        pending.updatedAt = packet.updatedAt;
+      }
+      syncMap?.set(spot.id, pending);
+      if (pending.receivedCount < chunkCount) {
+        return true;
+      }
+      syncMap?.delete(spot.id);
+      const assembledStrokes = [];
+      for (let i = 0; i < chunkCount; i += 1) {
+        const chunkStrokes = pending.chunks[i];
+        if (Array.isArray(chunkStrokes)) {
+          for (let j = 0; j < chunkStrokes.length; j += 1) {
+            assembledStrokes.push(chunkStrokes[j]);
+          }
+        }
+      }
+      const normalized = normalizeMeetingWhiteboard({
+        strokes: assembledStrokes,
+        revision: pending.revision,
+        updatedById: pending.updatedById,
+        updatedByName: pending.updatedByName,
+        updatedAt: pending.updatedAt,
+      });
+      meetingWhiteboards?.set(spot.id, normalized);
+      onWhiteboardUpdated?.(normalized, spot, 'sync', { isSelfActor: false });
+      return true;
+    }
+
+    syncMap?.delete(spot.id);
+    const rawBoard = packet.board && typeof packet.board === 'object' ? packet.board : packet;
+    const normalized = normalizeMeetingWhiteboard(rawBoard);
+    meetingWhiteboards?.set(spot.id, normalized);
+    onWhiteboardUpdated?.(normalized, spot, 'sync', { isSelfActor: false });
+    return true;
+  }
 
   const existing = meetingWhiteboards?.get(spot.id) ?? createEmptyMeetingWhiteboard();
   const nextStrokes = Array.isArray(existing.strokes) ? [...existing.strokes] : [];
@@ -3280,6 +3378,7 @@ export function applyMeetingWhiteboardPacket(
       nextStrokes.splice(idx, 1);
     }
   } else if (action === 'clear') {
+    syncMap?.delete(spot.id);
     nextStrokes.length = 0;
   }
 
@@ -3446,6 +3545,7 @@ export function createPrivateMeetingRuntime({
   const meetingTimers = new Map();
   const meetingNotes = new Map();
   const meetingWhiteboards = new Map();
+  const pendingWhiteboardSyncs = new Map();
   const meetingPointers = new Map();
   const pointerStaleTimers = new Map();
   const notesDrafts = new Map();
@@ -5102,6 +5202,7 @@ export function createPrivateMeetingRuntime({
           blockedPeers,
           quietMode,
           meetingWhiteboards,
+          pendingWhiteboardSyncs,
           showToast: packetShowToast,
           announcer: packetAnnouncer,
           onWhiteboardUpdated: (_board, spot) => {
@@ -5229,6 +5330,7 @@ export function createPrivateMeetingRuntime({
     meetingTimers.clear();
     meetingNotes.clear();
     meetingWhiteboards.clear();
+    pendingWhiteboardSyncs.clear();
     meetingPointers.clear();
     notesDrafts.clear();
     controller.reset();
