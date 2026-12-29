@@ -2048,7 +2048,6 @@ export function createDistrictMap({
       lastCx: x,
       lastCy: north,
       lastColor: player.color,
-      lastName: player.name,
       modalGroup: null,
       modalDot: null,
       modalTagText: null,
@@ -2087,7 +2086,6 @@ export function createDistrictMap({
       entry.lastColor = player.color;
       entry.miniDot.setAttribute('fill', player.color);
     }
-    entry.lastName = player.name;
   }
 
   function visitorPinVisible(player, visitorsVisible, district = null) {
