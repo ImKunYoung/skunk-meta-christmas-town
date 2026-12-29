@@ -3799,6 +3799,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           });
           return;
         }
+        if (record.scope !== 'dm' && chatPaused && !isRoomHost(peer)) {
+          sendChatError(socket, 'chat_paused', 'Room chat is paused by the host.', {
+            messageId,
+          });
+          return;
+        }
 
         const nowMs = Date.now();
         if (nowMs - record.ts > chatEditWindowMs) {
@@ -5126,7 +5132,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return { ok: false, response: { status: 400, error: 'invalid_room' } };
     }
     const room = rooms.get(roomId);
-    if (!room) return { ok: false, response: { status: 404, error: 'room_not_found' } };
+    if (!room) return { ok: false, response: { status: 401, error: 'unauthorized' } };
     return { ok: true, room };
   }
 
@@ -5137,12 +5143,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
   }
 
   function uploadMeetingDeck({ roomId, spotId, sessionToken, body }) {
+    if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
+      return { status: 401, error: 'unauthorized' };
+    }
     const resolved = resolveMeetingDeckRoom(roomId);
     if (!resolved.ok) return resolved.response;
     return resolved.room.uploadMeetingDeck(spotId, sessionToken, body);
   }
 
   function resetMeetingDeck({ roomId, spotId, sessionToken }) {
+    if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
+      return { status: 401, error: 'unauthorized' };
+    }
     const resolved = resolveMeetingDeckRoom(roomId);
     if (!resolved.ok) return resolved.response;
     return resolved.room.resetMeetingDeckByToken(spotId, sessionToken);

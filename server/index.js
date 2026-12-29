@@ -74,14 +74,27 @@ export function createCityServer(publicOrigin = null, options = {}) {
   });
   const MEETING_DECK_ROUTE = '/api/rooms/:roomId/meeting-spots/:spotId/deck';
 
-  function requireSameOriginDeckRequest(req, res, next) {
+  function requireSameOriginDeckOrigin(req, res, next) {
     res.setHeader('Cache-Control', 'no-store');
     if (!isSameOriginRequest(req)) {
       res.status(403).json({ error: 'forbidden_origin' });
       return;
     }
-    res.locals.sessionToken = req.get('x-coco-session-token') ?? '';
     next();
+  }
+
+  function requireDeckSessionToken(req, res, next) {
+    const sessionToken = req.get('x-coco-session-token');
+    if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    res.locals.sessionToken = sessionToken;
+    next();
+  }
+
+  function requireSameOriginDeckRequest(req, res, next) {
+    requireSameOriginDeckOrigin(req, res, () => requireDeckSessionToken(req, res, next));
   }
 
   function parseMeetingDeckBody(req, res, next) {
@@ -143,13 +156,17 @@ export function createCityServer(publicOrigin = null, options = {}) {
     return consumeToken(bucket, now);
   }
 
-  function gateMeetingDeckUpload(req, res, next) {
+  function requireDeckUploadRateLimit(req, res, next) {
     const proxied = Boolean(publicOrigin && req.headers.host === publicOrigin.host);
     const ip = resolveClientIp(req, proxied, forwardedIpHeader);
     if (!consumeDeckUploadIpToken(ip)) {
       res.status(429).json({ error: 'rate_limited' });
       return;
     }
+    next();
+  }
+
+  function gateMeetingDeckUpload(req, res, next) {
     const auth = authorizeMeetingDeckUpload({
       roomId: req.params.roomId,
       spotId: req.params.spotId,
@@ -164,7 +181,9 @@ export function createCityServer(publicOrigin = null, options = {}) {
 
   app.post(
     MEETING_DECK_ROUTE,
-    requireSameOriginDeckRequest,
+    requireSameOriginDeckOrigin,
+    requireDeckUploadRateLimit,
+    requireDeckSessionToken,
     gateMeetingDeckUpload,
     parseMeetingDeckBody,
     (req, res) => {
