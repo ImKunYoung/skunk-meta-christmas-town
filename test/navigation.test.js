@@ -2223,3 +2223,124 @@ test('all 12 West Hills and East Hills terrace tier regions contain interactive 
     `Expected zero empty hillside tier regions, found: ${emptyTiers.join(', ')}`,
   );
 });
+
+test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper terrace Casa rows hold reachable interactive content without doorway obstruction', () => {
+  // 1. Both Estación Central upper tiers (z=7.1 and z=11.1) contain events and runtime benches (and z=11.1 has a vantage spot)
+  const stationBalconyTiers = [
+    {
+      z: 7.1,
+      eventIds: ['evt-station-balcony-w-t2', 'evt-station-balcony-e-t2'],
+      benchIds: ['station-balcony-w-t2-bench', 'station-balcony-e-t2-bench'],
+    },
+    {
+      z: 11.1,
+      eventIds: ['evt-station-balcony-w-t3', 'evt-station-balcony-e-t3'],
+      benchIds: ['station-balcony-w-t3-bench', 'station-balcony-e-t3-bench'],
+      spotId: 'station-upper-balcony',
+    },
+  ];
+  for (const tier of stationBalconyTiers) {
+    for (const id of tier.eventIds) {
+      const ev = district.events.find((e) => e.id === id);
+      assert.ok(ev, `missing event ${id}`);
+      assert.ok(canStand(ev.x, ev.north, ev.floor), `event ${id} must be standable`);
+      assert.equal(regionAt(ev.x, ev.north, ev.floor)?.[0], 'Estación Central');
+      assert.ok(Math.abs(ev.floor - tier.z) < 0.05);
+    }
+    for (const id of tier.benchIds) {
+      const bench = district.benches.find((b) => b.id === id && b.runtime);
+      assert.ok(bench, `missing runtime bench ${id}`);
+      assert.ok(canStand(bench.x, bench.north, bench.floor), `bench ${id} must be standable`);
+      assert.equal(regionAt(bench.x, bench.north, bench.floor)?.[0], 'Estación Central');
+      assert.ok(Math.abs(bench.floor - tier.z) < 0.05);
+    }
+    if (tier.spotId) {
+      const spot = district.spots.find((s) => s.id === tier.spotId);
+      assert.ok(spot, `missing vantage spot ${tier.spotId}`);
+      assert.ok(canStand(spot.x, spot.north, spot.floor), `spot ${tier.spotId} must be standable`);
+      assert.equal(regionAt(spot.x, spot.north, spot.floor)?.[0], 'Estación Central');
+      assert.ok(Math.abs(spot.floor - tier.z) < 0.05);
+    }
+  }
+
+  // 2. All 3 bridged upper terrace Casa rows have unobstructed doorway entry from their adjacent terrace into the furnished anchor room
+  const casaAnchors = [
+    {
+      region: 'East Terrace 4 Casa',
+      floor: 12.6,
+      terraceStart: [47.11, 199.0],
+      roomCenter: [47.11, 203.2],
+      eventId: 'evt-casa-e4-hearth',
+      benchId: 'casa-e4-hearth-bench',
+      spotId: 'casa-e4-hearth',
+      overlayId: 'casa-hearth-e4',
+    },
+    {
+      region: 'West Terrace 5 Casa',
+      floor: 18.0,
+      terraceStart: [-30.89, 199.0],
+      roomCenter: [-30.89, 203.2],
+      eventId: 'evt-casa-w5-lantern',
+      benchId: 'casa-w5-parlor-bench',
+      spotId: 'casa-w5-parlor',
+      overlayId: 'casa-hearth-w5',
+    },
+    {
+      region: 'East Terrace 5 Casa',
+      floor: 18.0,
+      terraceStart: [47.11, 238.0],
+      roomCenter: [47.11, 242.2],
+      eventId: 'evt-casa-e5-candles',
+      benchId: 'casa-e5-study-bench',
+      spotId: 'casa-e5-study',
+      overlayId: 'casa-hearth-e5',
+    },
+  ];
+
+  for (const anchor of casaAnchors) {
+    // Walk from the bridged terrace straight through the South doorway into the anchor room center
+    let curX = anchor.terraceStart[0];
+    let curN = anchor.terraceStart[1];
+    let curF = anchor.floor;
+    const steps = 20;
+    for (let i = 1; i <= steps; i++) {
+      const nx =
+        anchor.terraceStart[0] + (anchor.roomCenter[0] - anchor.terraceStart[0]) * (i / steps);
+      const nn =
+        anchor.terraceStart[1] + (anchor.roomCenter[1] - anchor.terraceStart[1]) * (i / steps);
+      const nextF = moveFloor(curX, curN, nx, nn, curF);
+      assert.ok(
+        nextF !== null && canStand(nx, nn, nextF),
+        `${anchor.region} doorway entry blocked at (${nx.toFixed(2)}, ${nn.toFixed(2)}, ${curF})`,
+      );
+      curX = nx;
+      curN = nn;
+      curF = nextF;
+    }
+    assert.equal(regionAt(curX, curN, curF)?.[0], anchor.region);
+
+    const ev = district.events.find((e) => e.id === anchor.eventId);
+    const bench = district.benches.find((b) => b.id === anchor.benchId && b.runtime);
+    const spot = district.spots.find((s) => s.id === anchor.spotId);
+    const overlay = district.overlays.find(
+      (o) => o.id === anchor.overlayId && o.kind === 'casa-hearth',
+    );
+    assert.ok(ev && bench && spot && overlay, `incomplete anchor set for ${anchor.region}`);
+    for (const [label, item] of [
+      ['event', ev],
+      ['bench', bench],
+      ['spot', spot],
+      ['overlay', overlay],
+    ]) {
+      assert.ok(
+        canStand(item.x, item.north, item.floor),
+        `${anchor.region} ${label} (${item.id}) must sit inside walkable room bounds`,
+      );
+      assert.equal(
+        regionAt(item.x, item.north, item.floor)?.[0],
+        anchor.region,
+        `${anchor.region} ${label} (${item.id}) must resolve inside ${anchor.region}`,
+      );
+    }
+  }
+});

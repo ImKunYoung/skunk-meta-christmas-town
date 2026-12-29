@@ -5,9 +5,9 @@ import { benches } from '../shared/navigation.js';
 import { expandDistrictNav } from '../shared/navigation-core.js';
 import { createRuntimeBenches } from '../src/expansion-overlays.js';
 
-test('createRuntimeBenches renders all runtime hillside, plaza, and casa benches in one shared InstancedMesh', () => {
+test('createRuntimeBenches renders all runtime hillside, plaza, station balcony, and casa benches in one shared InstancedMesh', () => {
   const runtimeDefs = benches.filter((b) => b.runtime);
-  assert.equal(runtimeDefs.length, 21, 'expected 21 runtime benches');
+  assert.equal(runtimeDefs.length, 28, 'expected 28 runtime benches');
 
   const scene = new THREE.Scene();
   const handle = createRuntimeBenches(scene, benches);
@@ -34,7 +34,7 @@ test('createRuntimeBenches renders all runtime hillside, plaza, and casa benches
   assert.equal(scene.children.length, 0, 'dispose must remove runtime benches from scene');
 });
 
-test('createRuntimeBenches renders all 21 instances after Vite bench tuple compaction and expansion', () => {
+test('createRuntimeBenches renders all 28 instances after Vite bench tuple compaction and expansion', () => {
   const benchLabels = [];
   const labelIndex = new Map();
   const internLabel = (label) => {
@@ -56,7 +56,7 @@ test('createRuntimeBenches renders all 21 instances after Vite bench tuple compa
 
   const expanded = expandDistrictNav({ benches: compactBenches, benchLabels });
   const runtimeDefs = expanded.benches.filter((b) => b.runtime);
-  assert.equal(runtimeDefs.length, 21, 'expected 21 runtime benches after expansion');
+  assert.equal(runtimeDefs.length, 28, 'expected 28 runtime benches after expansion');
 
   for (let i = 0; i < benches.length; i++) {
     if (benches[i].runtime) {
@@ -69,8 +69,8 @@ test('createRuntimeBenches renders all 21 instances after Vite bench tuple compa
   const scene = new THREE.Scene();
   const handle = createRuntimeBenches(scene, expanded.benches);
   assert.ok(handle, 'expected runtime bench handle from expanded benches');
-  assert.equal(handle.count, 21);
-  assert.equal(handle.mesh.count, 21);
+  assert.equal(handle.count, 28);
+  assert.equal(handle.mesh.count, 28);
   assert.equal(scene.children.length, 1);
 
   handle.dispose();

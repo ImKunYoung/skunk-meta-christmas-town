@@ -51,11 +51,12 @@ test('resolveCableCarAccentColor supports palette names, numeric hex, hex string
 
 test('shared/district.json provides meetingScreens and expansion overlay metadata across plazas and Lower City', () => {
   assert.ok(meetingScreens.length >= 2, 'expected meetingScreens in shared/district.json');
-  assert.equal(overlays.length, 28, 'expected 28 expansion overlays in shared/district.json');
+  assert.equal(overlays.length, 31, 'expected 31 expansion overlays in shared/district.json');
   const kinds = new Set(overlays.map((o) => o.kind));
   assert.ok(kinds.has('lantern-pavilion'), 'expected lantern-pavilion overlay');
   assert.ok(kinds.has('plaza-kiosk'), 'expected plaza-kiosk overlay');
   assert.ok(kinds.has('cafe-terrace'), 'expected cafe-terrace overlay');
+  assert.ok(kinds.has('casa-hearth'), 'expected casa-hearth overlay');
   assert.ok(kinds.has('station-stair'), 'expected station-stair overlay');
   assert.ok(kinds.has('terrace-bridge'), 'expected terrace-bridge overlay');
   assert.ok(kinds.has('trolley-infill-station'), 'expected trolley-infill-station overlay');
@@ -366,6 +367,27 @@ test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-
   assert.ok(stats.drawCalls <= stats.overlays * 6);
   assert.equal(stats.sharedMaterials, 3, 'cafe-terrace must reuse the 3 shared materials');
   assert.ok(stats.totalInstances > 100);
+
+  built.dispose();
+  assert.equal(built.getStats().drawCalls, 0);
+  assert.equal(built.getStats().overlays, 0);
+});
+
+test('casa-hearth overlays furnish bridged upper terrace Casas using shared InstancedMesh buckets and 3 shared materials', () => {
+  const hearthDefs = overlays.filter((o) => o.kind === 'casa-hearth');
+  assert.equal(hearthDefs.length, 3, 'expected 3 casa-hearth overlays in shared/district.json');
+
+  const scene = new THREE.Scene();
+  const built = buildExpansionOverlays(scene, hearthDefs);
+  const stats = built.getStats();
+  assert.equal(stats.overlays, 3);
+  assert.equal(stats.sharedMaterials, 3, 'casa-hearth must reuse the 3 shared materials');
+  assert.equal(
+    stats.drawCalls,
+    4,
+    `expected 4 pooled draw calls for casa-hearth overlays, got ${stats.drawCalls}`,
+  );
+  assert.equal(stats.totalInstances, 3 * 8, 'expected 8 instanced parts per casa-hearth');
 
   built.dispose();
   assert.equal(built.getStats().drawCalls, 0);

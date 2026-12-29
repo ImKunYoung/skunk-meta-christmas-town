@@ -762,11 +762,123 @@ function buildCafeTerrace(def, { geometries, materials }) {
   };
 }
 
+function buildCasaHearth(def, { geometries, materials }) {
+  const x = Number.isFinite(def.x) ? def.x : 0;
+  const north = Number.isFinite(def.north) ? def.north : 0;
+  const floor = Number.isFinite(def.floor) ? def.floor : 0;
+  const z = -north;
+  const yaw = Number.isFinite(def.yaw) ? def.yaw : 0;
+  const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
+  const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
+
+  const pillarGeo = geometries.get('pillar', () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8));
+  const plinthGeo = geometries.get('plinth', () => new THREE.CylinderGeometry(0.55, 0.65, 0.4, 8));
+  const beamGeo = geometries.get('beam', () => new THREE.BoxGeometry(1.0, 0.16, 0.18));
+  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+
+  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
+  const trimMat = materials.get('trim', {
+    color: 0xffffff,
+    emissive: 0x3a2040,
+    emissiveIntensity: 0.25,
+    roughness: 0.45,
+  });
+  const lanternMat = materials.get('lantern-glow', {
+    color: 0xffffff,
+    emissive: 0xffd27a,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const toWorld = (lx, lz) => [x + lx * cos - lz * sin, z + lx * sin + lz * cos];
+
+  const instances = [];
+  const helper = new THREE.Object3D();
+
+  // Central stone hearth plinth base
+  helper.position.set(x, floor + 0.24, z);
+  helper.rotation.set(0, -yaw, 0);
+  helper.scale.set(1.15, 1.2, 0.58);
+  helper.updateMatrix();
+  instances.push({
+    geometry: plinthGeo,
+    material: stoneMat,
+    matrix: helper.matrix.clone(),
+  });
+
+  // Two slender stone framing jambs flanking the hearth opening
+  for (const sx of [-0.62, 0.62]) {
+    const [px, pz] = toWorld(sx, 0);
+    helper.position.set(px, floor + 0.72, pz);
+    helper.rotation.set(0, -yaw, 0);
+    helper.scale.set(0.68, 0.4, 0.68);
+    helper.updateMatrix();
+    instances.push({
+      geometry: pillarGeo,
+      material: stoneMat,
+      matrix: helper.matrix.clone(),
+    });
+  }
+
+  // Painted mantel shelf & decorative upper crown beam
+  for (const [my, mw, color] of [
+    [1.46, 1.6, accent],
+    [2.05, 1.25, secondary],
+  ]) {
+    helper.position.set(x, floor + my, z);
+    helper.rotation.set(0, -yaw, 0);
+    helper.scale.set(mw, 0.9, 1.85);
+    helper.updateMatrix();
+    instances.push({
+      geometry: beamGeo,
+      material: trimMat,
+      matrix: helper.matrix.clone(),
+      color,
+    });
+  }
+
+  // Warm hearth ember brazier at center & twin mantel candle lanterns
+  const [ex, ez] = toWorld(0, -0.06);
+  helper.position.set(ex, floor + 0.72, ez);
+  helper.rotation.set(0, 0, 0);
+  helper.scale.set(1.15, 0.95, 1.15);
+  helper.updateMatrix();
+  instances.push({
+    geometry: lanternGeo,
+    material: lanternMat,
+    matrix: helper.matrix.clone(),
+    color: accent,
+  });
+
+  for (const lx of [-0.55, 0.55]) {
+    const [cx, cz] = toWorld(lx, -0.05);
+    helper.position.set(cx, floor + 1.72, cz);
+    helper.rotation.set(0, 0, 0);
+    helper.scale.set(0.62, 0.9, 0.62);
+    helper.updateMatrix();
+    instances.push({
+      geometry: lanternGeo,
+      material: lanternMat,
+      matrix: helper.matrix.clone(),
+      color: secondary,
+    });
+  }
+
+  return {
+    id: def.id ?? 'casa-hearth',
+    instances,
+    instanceCount: instances.length,
+  };
+}
+
 export function createExpansionOverlayRegistry() {
   const builders = new Map([
     ['lantern-pavilion', buildLanternPavilion],
     ['plaza-kiosk', buildPlazaKiosk],
     ['cafe-terrace', buildCafeTerrace],
+    ['casa-hearth', buildCasaHearth],
     ['trolley-infill-station', buildTrolleyInfillStation],
     ['station-stair', buildStationStair],
     ['terrace-bridge', buildTerraceBridge],

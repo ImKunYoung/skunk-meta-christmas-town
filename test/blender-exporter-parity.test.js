@@ -284,7 +284,7 @@ test('art/coco_world.py registers runtime=True benches (12 HILLSIDE_OVERLOOK_BEN
   );
 
   assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
-  assert.equal(expansionBenches.length, 8, 'expected 8 expansion runtime benches');
+  assert.equal(expansionBenches.length, 15, 'expected 15 expansion runtime benches');
   for (const bench of [...hillsideBenches, ...expansionBenches]) {
     assert.equal(
       districtRuntimeBenchesById.get(bench.id),
