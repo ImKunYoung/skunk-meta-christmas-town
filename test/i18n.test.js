@@ -2381,3 +2381,57 @@ test('interactive HUD aria-label strings satisfy WCAG 2.2 SC 2.5.3 Label in Name
     );
   }
 });
+
+test('alebrije archetypes and collection milestone HUD keys have EN/KO parity, Hangul checks, and search coverage', () => {
+  const placeholderRe = /\{[a-zA-Z0-9_]+\}/g;
+  const extractPlaceholders = (str) => (str.match(placeholderRe) ?? []).sort();
+
+  const milestoneKeys = [
+    'map.journalCompleteBadge',
+    'toast.residentsCompleteTitle',
+    'toast.residentsCompleteDetail',
+    'announce.residentsComplete',
+    'toast.alebrijesCompleteTitle',
+    'toast.alebrijesCompleteDetail',
+    'announce.alebrijesComplete',
+  ];
+
+  const uniqueArchetypes = [...new Set(district.alebrijes.map((al) => al.archetype))].sort();
+  assert.equal(uniqueArchetypes.length, 10, 'expected 10 distinct alebrije archetypes');
+
+  for (const key of [
+    ...milestoneKeys,
+    ...uniqueArchetypes.map((arch) => `map.alebrijeArchetype.${arch}`),
+  ]) {
+    const enVal = MESSAGES.en[key];
+    const koVal = MESSAGES.ko[key];
+    assert.ok(typeof enVal === 'string' && enVal.trim().length > 0, `Missing EN key: ${key}`);
+    assert.ok(typeof koVal === 'string' && koVal.trim().length > 0, `Missing KO key: ${key}`);
+    assert.ok(!HANGUL.test(enVal), `Hangul leaked in EN key ${key}: ${enVal}`);
+    assert.ok(HANGUL.test(koVal), `Expected Hangul in KO key ${key}: ${koVal}`);
+    assert.deepEqual(
+      extractPlaceholders(koVal),
+      extractPlaceholders(enVal),
+      `Placeholder mismatch between EN and KO for ${key}`,
+    );
+  }
+
+  for (const al of district.alebrijes) {
+    const en = localizeAlebrije(al, 'en');
+    const ko = localizeAlebrije(al, 'ko');
+    assert.ok(en.archetype.trim().length > 0, `Empty EN archetype for ${al.id}`);
+    assert.ok(ko.archetype.trim().length > 0, `Empty KO archetype for ${al.id}`);
+    assert.ok(!HANGUL.test(en.archetype), `Hangul leaked in EN archetype for ${al.id}`);
+    assert.ok(HANGUL.test(ko.archetype), `Expected Hangul in KO archetype for ${al.id}`);
+    assert.equal(
+      matchesAlebrijeSearch(al, en.archetype),
+      true,
+      `matchesAlebrijeSearch should match EN archetype "${en.archetype}" for ${al.id}`,
+    );
+    assert.equal(
+      matchesAlebrijeSearch(al, ko.archetype),
+      true,
+      `matchesAlebrijeSearch should match KO archetype "${ko.archetype}" for ${al.id}`,
+    );
+  }
+});

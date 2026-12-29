@@ -75,8 +75,10 @@ export function matchesAlebrijeSearch(alebrije, query) {
     alebrije?.name,
     alebrije?.archetype,
     en?.name,
+    en?.archetype,
     en?.lore,
     ko?.name,
+    ko?.archetype,
     ko?.lore,
     ...districtSearchFields(alebrije?.district),
   ]);
