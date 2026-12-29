@@ -9,6 +9,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <span class="meeting-presenter-sep" aria-hidden="true">|</span>
       <button id="meeting-slide-lock-toggle" type="button" class="meeting-slide-lock-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.claimPresenter" aria-label="Lock presenter controls" data-i18n-aria-label="meeting.claimPresenterAria">Lock</button>
     </div>
+    <button id="meeting-deck-toggle" type="button" class="meeting-slide-deck-btn target-min reflow-btn" aria-expanded="false" aria-controls="meeting-deck-panel" data-i18n="meeting.deckToggle" aria-label="Manage slide deck" data-i18n-aria-label="meeting.deckToggleAria">Deck</button>
     <div class="meeting-slide-controls" role="group" aria-label="Presentation slide controls" data-i18n-aria-label="meeting.controlsAria">
       <button id="meeting-slide-prev" type="button" class="meeting-slide-nav-btn target-min reflow-btn" aria-label="Previous presentation slide" data-i18n-aria-label="prompt.prevSlide" title="Previous presentation slide" data-i18n-title="prompt.prevSlide">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-left"/></svg>
@@ -41,14 +42,28 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <span id="meeting-board-summary" class="meeting-board-summary sr-only" data-state="empty" data-i18n="meeting.boardSummaryEmpty">Empty</span>
     </button>
   </div>
-  <div id="meeting-slide-body" class="meeting-slide-body" role="tabpanel" aria-labelledby="meeting-slide-toggle" tabindex="0" hidden>
-    <div class="meeting-slide-deck-actions reflow-row">
-      <input id="meeting-slide-deck-input" type="file" accept=".md,.markdown,text/markdown,image/png,image/jpeg,image/webp" multiple aria-label="Choose Markdown or image slide deck" data-i18n-aria-label="meeting.deckInputAria" hidden tabindex="-1" />
-      <button id="meeting-slide-deck-upload" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.deckUpload">Upload deck</button>
-      <button id="meeting-slide-deck-reset" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.deckReset" hidden>Reset deck</button>
-      <button id="meeting-slide-pointer-toggle" type="button" class="meeting-tool-btn meeting-slide-pointer-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.pointerToggle" aria-label="Toggle synced slide laser pointer" data-i18n-aria-label="meeting.pointerToggleAria">Pointer</button>
+  <div id="meeting-deck-panel" class="meeting-deck-panel" role="region" aria-label="Slide deck management" data-i18n-aria-label="meeting.deckPanelAria" hidden>
+    <div class="meeting-deck-panel-row reflow-row">
+      <p id="meeting-deck-panel-meta" class="meeting-deck-panel-meta" data-i18n="meeting.deckDefaultAttribution">Default festival slides</p>
+      <div class="meeting-deck-panel-actions reflow-row">
+        <input id="meeting-slide-deck-input" type="file" accept=".md,.markdown,text/markdown,image/png,image/jpeg,image/webp" multiple aria-label="Choose Markdown or image slide deck" data-i18n-aria-label="meeting.deckInputAria" hidden tabindex="-1" />
+        <button id="meeting-slide-deck-upload" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.deckUpload">Upload deck</button>
+        <button id="meeting-slide-deck-reset" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.deckReset" hidden>Reset deck</button>
+        <button id="meeting-slide-pointer-toggle" type="button" class="meeting-tool-btn meeting-slide-pointer-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.pointerToggle" aria-label="Toggle synced slide laser pointer" data-i18n-aria-label="meeting.pointerToggleAria">Pointer</button>
+      </div>
+    </div>
+    <p id="meeting-deck-format-hint" class="meeting-deck-format-hint" data-i18n="meeting.deckFormatHint">Markdown (.md, split by ---) or PNG, JPEG, WebP · Up to 20 slides, 5 MB</p>
+    <div id="meeting-deck-reset-confirm" class="meeting-deck-reset-confirm reflow-row" role="group" aria-label="Confirm deck reset" data-i18n-aria-label="meeting.deckResetBarAria" hidden>
+      <span id="meeting-deck-reset-confirm-label" class="meeting-deck-reset-confirm-label" data-i18n="meeting.deckResetConfirmPrompt">Reset to default slides for everyone?</span>
+      <div class="meeting-deck-reset-confirm-actions reflow-row">
+        <button id="meeting-slide-deck-reset-confirm" type="button" class="meeting-tool-btn meeting-tool-btn-danger target-min reflow-btn" data-i18n="meeting.deckResetConfirm">Confirm reset</button>
+        <button id="meeting-slide-deck-reset-cancel" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.deckResetCancel">Cancel</button>
+      </div>
     </div>
     <p id="meeting-slide-deck-error" class="meeting-slide-deck-error" hidden></p>
+  </div>
+  <div id="meeting-slide-body" class="meeting-slide-body" role="tabpanel" aria-labelledby="meeting-slide-toggle" tabindex="0" hidden>
+    <p id="meeting-slide-deck-attribution" class="meeting-slide-deck-attribution" hidden></p>
     <figure id="meeting-slide-image-wrap" class="meeting-slide-image-wrap" data-image-state="idle" hidden>
       <img id="meeting-slide-image" class="meeting-slide-image" alt="" hidden />
       <div id="meeting-slide-image-loading" class="meeting-slide-image-state meeting-slide-image-loading" hidden>

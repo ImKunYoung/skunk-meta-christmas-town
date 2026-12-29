@@ -195,6 +195,7 @@ export function createPresentationScreens(
       footer: formatSlideFooter(s, idx, slides.length),
       deckId: screen.customDeck?.id ?? null,
       deckTitle: screen.customDeck?.title ?? '',
+      deckUpdatedByName: screen.customDeck?.updatedByName ?? '',
       isCustomDeck: Boolean(screen.customDeck),
     };
   }
