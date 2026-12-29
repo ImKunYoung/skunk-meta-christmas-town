@@ -613,6 +613,13 @@ export const MESSAGES_EN_HUD = {
   'meeting.deckUploadedAnnounce':
     '{presenter} shared custom slide deck {title} with {count} slides. Showing slide 1: {slideTitle}.',
   'meeting.deckResetAnnounce': '{presenter} reset the presentation to the default festival slides.',
+  'meeting.slideAltLabel': 'Image description',
+  'meeting.slideAltPlaceholder': 'Describe this image (leave blank if decorative)',
+  'meeting.slideAltSave': 'Save',
+  'meeting.slideAltUpdatedToast': '{presenter} updated the image description.',
+  'meeting.slideAltUpdatedAnnounce':
+    '{presenter} updated the image description for {slideTitle}: {alt}.',
+  'meeting.slideAltClearedAnnounce': '{presenter} cleared the image description for {slideTitle}.',
   'meeting.deckErrorUnsupported':
     'Upload a Markdown (.md) file or PNG, JPEG, or WebP images. SVG and HTML files are not allowed.',
   'meeting.deckErrorEmpty': 'No slides found. Separate Markdown slides with --- or pick images.',

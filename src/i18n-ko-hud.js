@@ -614,6 +614,13 @@ export const MESSAGES_KO_HUD = {
     '{presenter}님이 {count}장 분량의 맞춤 슬라이드 덱 {title}을(를) 공유했습니다. 1번 슬라이드: {slideTitle}.',
   'meeting.deckResetAnnounce':
     '{presenter}님이 프레젠테이션을 기본 축제 슬라이드로 초기화했습니다.',
+  'meeting.slideAltLabel': '이미지 설명',
+  'meeting.slideAltPlaceholder': '이미지 설명 입력 (장식용이면 비워 두세요)',
+  'meeting.slideAltSave': '저장',
+  'meeting.slideAltUpdatedToast': '{presenter}님이 이미지 설명을 업데이트했습니다.',
+  'meeting.slideAltUpdatedAnnounce':
+    '{presenter}님이 {slideTitle} 이미지 설명을 업데이트했습니다: {alt}.',
+  'meeting.slideAltClearedAnnounce': '{presenter}님이 {slideTitle} 이미지 설명을 비웠습니다.',
   'meeting.deckErrorUnsupported':
     '마크다운(.md) 파일 또는 PNG, JPEG, WebP 이미지만 업로드할 수 있습니다. SVG 및 HTML 파일은 허용되지 않습니다.',
   'meeting.deckErrorEmpty':
