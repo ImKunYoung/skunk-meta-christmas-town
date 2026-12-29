@@ -6,6 +6,7 @@ import {
 } from '../shared/chat-reactions.js';
 import { parseInviteSearch } from '../shared/invite.js';
 import { parseRoomSearch } from '../shared/rooms.js';
+import { syncToggleButton } from './audio-check-ui.js';
 import {
   findAdjacentEntry,
   isFocusableElement,
@@ -865,9 +866,12 @@ export function populateChatLine(line, payload, ctx) {
       pinBtn.type = 'button';
       pinBtn.className = 'chat-pin-btn target-min';
       pinBtn.dataset.pinned = String(isPinned);
-      pinBtn.setAttribute('aria-pressed', String(isPinned));
-      pinBtn.textContent = t(isPinned ? 'chat.unpin' : 'chat.pin');
-      pinBtn.setAttribute('aria-label', t(isPinned ? 'chat.unpinAria' : 'chat.pinAria'));
+      syncToggleButton(pinBtn, {
+        pressed: isPinned,
+        label: t('chat.pin'),
+        ariaLabel: t('chat.pinAria'),
+        title: t('chat.pinAria'),
+      });
       pinBtn.addEventListener('click', (event) => {
         event?.stopPropagation?.();
         if (event?.detail > 0) pinBtn.blur?.();
@@ -1202,9 +1206,14 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
     editBtn.setAttribute('aria-label', t('chat.editAria'));
   }
   for (const pinBtn of chatLog.querySelectorAll('.chat-pin-btn')) {
-    const pinned = pinBtn.dataset?.pinned === 'true';
-    pinBtn.textContent = t(pinned ? 'chat.unpin' : 'chat.pin');
-    pinBtn.setAttribute('aria-label', t(pinned ? 'chat.unpinAria' : 'chat.pinAria'));
+    const pinned = isPressedAttr(pinBtn) || pinBtn.dataset?.pinned === 'true';
+    if (pinBtn.dataset) pinBtn.dataset.pinned = String(pinned);
+    syncToggleButton(pinBtn, {
+      pressed: pinned,
+      label: t('chat.pin'),
+      ariaLabel: t('chat.pinAria'),
+      title: t('chat.pinAria'),
+    });
   }
   for (const quoteBtn of chatLog.querySelectorAll('.chat-reply-quote')) {
     const isDeleted = quoteBtn.dataset?.replyToDeleted === 'true';
