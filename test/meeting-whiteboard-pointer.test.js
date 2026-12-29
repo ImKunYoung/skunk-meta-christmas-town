@@ -22,6 +22,7 @@ import { spots } from '../shared/navigation.js';
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import {
   applyMeetingPointerPacket,
+  applyMeetingWhiteboardPacket,
   createPrivateMeetingRuntime,
   downsampleWhiteboardPoints,
   exportWhiteboardToPngDataUrl,
@@ -448,13 +449,23 @@ test('server syncs whiteboard strokes, undo, clear, welcome hydration, and 200-s
   const s2Alice = await alice.take('meeting_whiteboard');
   assert.equal(s2Alice.stroke.authorId, bob.welcome.self.id);
 
-  // Late joiner receives both strokes in welcome.meetingWhiteboards
+  // Late joiner outside meeting-consejo receives lightweight metadata in welcome,
+  // then receives both strokes via action: 'sync' upon teleporting into meeting-consejo
   const carol = await connectClient(origin, 'Carol');
   tCtx.after(() => carol.wire.close());
   const welcomeBoard = carol.welcome.meetingWhiteboards['meeting-consejo'];
-  assert.equal(welcomeBoard.strokes.length, 2);
-  assert.equal(welcomeBoard.strokes[0].id, s1Alice.stroke.id);
-  assert.equal(welcomeBoard.strokes[1].id, s2Alice.stroke.id);
+  assert.equal(welcomeBoard.strokes, undefined);
+  assert.equal(welcomeBoard.strokeCount, 2);
+  assert.equal(welcomeBoard.revision, 2);
+
+  await teleportToSpot(carol, 'meeting-consejo');
+  const carolSync = await carol.take(
+    'meeting_whiteboard',
+    (p) => p.action === 'sync' && p.spotId === 'meeting-consejo',
+  );
+  assert.equal(carolSync.board.strokes.length, 2);
+  assert.equal(carolSync.board.strokes[0].id, s1Alice.stroke.id);
+  assert.equal(carolSync.board.strokes[1].id, s2Alice.stroke.id);
 
   // Alice undoes her own stroke; Bob's stroke remains
   alice.send({
@@ -852,6 +863,313 @@ test('client runtime handles whiteboard drawing, downsampling, undo, clear, expo
   assert.match(t('meeting.boardTabLabel'), /[가-힣]/);
   assert.match(t('meeting.pointerToggle'), /[가-힣]/);
   setLocale('en');
+});
+
+test('server scopes live whiteboard broadcasts to nearby peers and syncs on entry and reconnect', async (tCtx) => {
+  const { origin } = await startServer(tCtx);
+  const alice = await connectClient(origin, 'Alice');
+  const distant = await connectClient(origin, 'Distant');
+  tCtx.after(() => {
+    alice.wire.close();
+    distant.wire.close();
+  });
+
+  await teleportToSpot(alice, 'meeting-consejo');
+
+  // Alice commits two strokes while Distant remains outside the meeting radius
+  const strokeIds = [];
+  for (let i = 0; i < 2; i += 1) {
+    alice.send({
+      type: 'meeting_whiteboard',
+      action: 'stroke',
+      spotId: 'meeting-consejo',
+      stroke: {
+        tool: 'pen',
+        color: '#3ce8c9',
+        width: 2.5,
+        points: [
+          [0.1 + i * 0.1, 0.2],
+          [0.4 + i * 0.1, 0.6],
+        ],
+      },
+    });
+    const echo = await alice.take('meeting_whiteboard', (p) => p.action === 'stroke');
+    strokeIds.push(echo.stroke.id);
+  }
+
+  await delay(80);
+  assert.equal(
+    distant.inbox.filter((p) => p.type === 'meeting_whiteboard').length,
+    0,
+    'Distant visitor should receive zero live whiteboard packets',
+  );
+
+  // Entering meeting-consejo triggers revision-gated action: 'sync' with full board
+  await teleportToSpot(distant, 'meeting-consejo');
+  const syncEvt = await distant.take(
+    'meeting_whiteboard',
+    (p) => p.action === 'sync' && p.spotId === 'meeting-consejo',
+  );
+  assert.equal(syncEvt.board.strokes.length, 2);
+  assert.deepEqual(
+    syncEvt.board.strokes.map((s) => s.id),
+    strokeIds,
+  );
+
+  // Reconnecting while standing inside meeting-consejo sends lightweight welcome + immediate sync
+  const resumeToken = distant.welcome.resumeToken;
+  distant.wire.close();
+  await delay(50);
+
+  const resumedWire = new WebSocket(`${origin.replace('http:', 'ws:')}/room`, { origin });
+  tCtx.after(() => resumedWire.close());
+  const resumedInbox = [];
+  resumedWire.on('message', (data, binary) => {
+    if (!binary) resumedInbox.push(JSON.parse(data.toString()));
+  });
+  await once(resumedWire, 'open');
+  const takeResumed = async (type, predicate = null, timeoutMs = 2_000) => {
+    const signal = AbortSignal.timeout(timeoutMs);
+    for (;;) {
+      const idx = resumedInbox.findIndex((p) => p.type === type && (!predicate || predicate(p)));
+      if (idx >= 0) return resumedInbox.splice(idx, 1)[0];
+      await once(resumedWire, 'message', { signal });
+    }
+  };
+  resumedWire.send(JSON.stringify({ type: 'join', name: 'Distant', resumeToken }));
+  const resumedWelcome = await takeResumed('welcome');
+  assert.equal(resumedWelcome.resumed, true);
+  assert.equal(resumedWelcome.meetingWhiteboards['meeting-consejo'].strokes, undefined);
+  assert.equal(resumedWelcome.meetingWhiteboards['meeting-consejo'].strokeCount, 2);
+
+  const resumedSync = await takeResumed(
+    'meeting_whiteboard',
+    (p) => p.action === 'sync' && p.spotId === 'meeting-consejo',
+  );
+  assert.equal(resumedSync.board.strokes.length, 2);
+  assert.deepEqual(
+    resumedSync.board.strokes.map((s) => s.id),
+    strokeIds,
+  );
+});
+
+test('distant visitor hydrates 40 committed strokes with zero buffer evictions and buffer coalesces sync snapshots', async (tCtx) => {
+  const { origin } = await startServer(tCtx, {
+    meetingWhiteboardIntervalMs: 0,
+    meetingWhiteboardBurst: 100,
+  });
+  const alice = await connectClient(origin, 'Alice');
+  const visitor = await connectClient(origin, 'Visitor');
+  tCtx.after(() => {
+    alice.wire.close();
+    visitor.wire.close();
+  });
+
+  await teleportToSpot(alice, 'meeting-consejo');
+
+  const expectedIds = [];
+  for (let i = 0; i < 40; i += 1) {
+    alice.send({
+      type: 'meeting_whiteboard',
+      action: 'stroke',
+      spotId: 'meeting-consejo',
+      stroke: {
+        tool: 'pen',
+        color: '#fabc45',
+        width: 2.5,
+        points: [
+          [0.05 + (i % 10) * 0.08, 0.1 + Math.floor(i / 10) * 0.2],
+          [0.1 + (i % 10) * 0.08, 0.2 + Math.floor(i / 10) * 0.2],
+        ],
+      },
+    });
+    const echo = await alice.take('meeting_whiteboard', (p) => p.action === 'stroke');
+    expectedIds.push(echo.stroke.id);
+  }
+
+  await delay(60);
+  assert.equal(visitor.inbox.filter((p) => p.type === 'meeting_whiteboard').length, 0);
+
+  // Teleport visitor into meeting-consejo and replay through createMeetingPacketBuffer + applyMeetingWhiteboardPacket
+  const buffer = createMeetingPacketBuffer();
+  buffer.setWelcomeSnapshot(visitor.welcome);
+
+  await teleportToSpot(visitor, 'meeting-consejo');
+  const firstSync = await visitor.take(
+    'meeting_whiteboard',
+    (p) => p.action === 'sync' && p.spotId === 'meeting-consejo',
+  );
+  const syncPackets = [firstSync];
+  if (Number.isInteger(firstSync.chunkCount) && firstSync.chunkCount > 1) {
+    while (syncPackets.length < firstSync.chunkCount) {
+      syncPackets.push(
+        await visitor.take(
+          'meeting_whiteboard',
+          (p) => p.action === 'sync' && p.spotId === 'meeting-consejo',
+        ),
+      );
+    }
+  }
+  for (const pkt of syncPackets) {
+    buffer.enqueue(pkt);
+  }
+  const drained = buffer.drain();
+  const boards = new Map();
+  for (const entry of drained.packets) {
+    if (entry.packet.type === 'meeting_whiteboard') {
+      applyMeetingWhiteboardPacket(entry.packet, { meetingWhiteboards: boards });
+    }
+  }
+  const hydrated = boards.get('meeting-consejo');
+  assert.ok(hydrated);
+  assert.equal(hydrated.strokes.length, 40);
+  assert.deepEqual(
+    hydrated.strokes.map((s) => s.id),
+    expectedIds,
+  );
+
+  // Verify createMeetingPacketBuffer coalesces superseded sync frames while keeping same-revision chunks
+  const coalesceBuffer = createMeetingPacketBuffer();
+  coalesceBuffer.enqueue({
+    type: 'meeting_whiteboard',
+    action: 'stroke',
+    spotId: 'meeting-consejo',
+    revision: 1,
+    stroke: { id: 's-old', tool: 'pen', color: '#3ce8c9', width: 2.5, points: [[0.1, 0.1]] },
+  });
+  coalesceBuffer.enqueue({
+    type: 'meeting_whiteboard',
+    action: 'sync',
+    spotId: 'meeting-consejo',
+    revision: 2,
+    board: { strokes: [], revision: 2 },
+  });
+  coalesceBuffer.enqueue({
+    type: 'meeting_whiteboard',
+    action: 'sync',
+    spotId: 'meeting-consejo',
+    revision: 3,
+    chunkIndex: 0,
+    chunkCount: 2,
+    strokes: [{ id: 'c0', tool: 'pen', color: '#3ce8c9', width: 2.5, points: [[0.1, 0.1]] }],
+  });
+  coalesceBuffer.enqueue({
+    type: 'meeting_whiteboard',
+    action: 'sync',
+    spotId: 'meeting-consejo',
+    revision: 3,
+    chunkIndex: 1,
+    chunkCount: 2,
+    strokes: [{ id: 'c1', tool: 'pen', color: '#fabc45', width: 2.5, points: [[0.2, 0.2]] }],
+  });
+  // Stale revision 2 arriving late must be ignored
+  assert.equal(
+    coalesceBuffer.enqueue({
+      type: 'meeting_whiteboard',
+      action: 'sync',
+      spotId: 'meeting-consejo',
+      revision: 2,
+      board: { strokes: [], revision: 2 },
+    }),
+    false,
+  );
+  const coalesced = coalesceBuffer.drain().packets;
+  assert.equal(coalesced.length, 2);
+  assert.equal(coalesced[0].packet.revision, 3);
+  assert.equal(coalesced[0].packet.chunkIndex, 0);
+  assert.equal(coalesced[1].packet.revision, 3);
+  assert.equal(coalesced[1].packet.chunkIndex, 1);
+});
+
+test('200-stroke 128-point board syncs in bounded chunks without tripping MAX_BACKLOG and keeps chat working', async (tCtx) => {
+  const { origin } = await startServer(tCtx, {
+    meetingWhiteboardIntervalMs: 0,
+    meetingWhiteboardBurst: 250,
+  });
+  const alice = await connectClient(origin, 'Alice');
+  const bob = await connectClient(origin, 'Bob');
+  tCtx.after(() => {
+    alice.wire.close();
+    bob.wire.close();
+  });
+
+  await teleportToSpot(alice, 'meeting-consejo');
+
+  const points128 = [];
+  for (let i = 0; i < 128; i += 1) {
+    points128.push([
+      Number(((i / 127) * 0.9 + 0.05).toFixed(2)),
+      Number((0.1 + ((i % 20) / 20) * 0.8).toFixed(2)),
+    ]);
+  }
+  const strokePayload = {
+    tool: 'pen',
+    color: '#3ce8c9',
+    width: 2.5,
+    points: points128,
+  };
+
+  for (let i = 0; i < 200; i += 1) {
+    alice.send({
+      type: 'meeting_whiteboard',
+      action: 'stroke',
+      spotId: 'meeting-consejo',
+      stroke: strokePayload,
+    });
+    await alice.take('meeting_whiteboard', (p) => p.action === 'stroke');
+  }
+
+  // Late visitor enters populated 200-stroke board
+  await teleportToSpot(bob, 'meeting-consejo');
+  const firstChunk = await bob.take(
+    'meeting_whiteboard',
+    (p) => p.action === 'sync' && p.spotId === 'meeting-consejo',
+    5_000,
+  );
+  assert.ok(
+    Number.isInteger(firstChunk.chunkCount) && firstChunk.chunkCount > 1,
+    `Expected multi-chunk sync for 200x128 board, got chunkCount=${firstChunk.chunkCount}`,
+  );
+  const chunks = [firstChunk];
+  while (chunks.length < firstChunk.chunkCount) {
+    chunks.push(
+      await bob.take(
+        'meeting_whiteboard',
+        (p) => p.action === 'sync' && p.spotId === 'meeting-consejo',
+        5_000,
+      ),
+    );
+  }
+
+  const boards = new Map();
+  let renderCount = 0;
+  for (const chunk of chunks) {
+    const chunkBytes = Buffer.byteLength(JSON.stringify(chunk), 'utf8');
+    assert.ok(chunkBytes <= 32 * 1024, `Expected chunk <= 32 KiB, got ${chunkBytes} bytes`);
+    assert.equal(
+      applyMeetingWhiteboardPacket(chunk, {
+        meetingWhiteboards: boards,
+        onWhiteboardUpdated: () => {
+          renderCount += 1;
+        },
+      }),
+      true,
+    );
+  }
+
+  assert.equal(bob.wire.readyState, WebSocket.OPEN);
+  assert.equal(renderCount, 1, 'Canvas should re-render once all sync chunks assemble');
+  const hydrated = boards.get('meeting-consejo');
+  assert.ok(hydrated);
+  assert.equal(hydrated.strokes.length, 200);
+  assert.equal(hydrated.strokes[0].points.length, 128);
+  assert.equal(hydrated.strokes[199].points.length, 128);
+
+  // Socket stays open and continues processing chat packets
+  alice.send({ type: 'chat', text: 'Board synced cleanly!' });
+  const chat = await bob.take('chat');
+  assert.equal(chat.text, 'Board synced cleanly!');
+  assert.equal(bob.wire.readyState, WebSocket.OPEN);
 });
 
 test('server scopes meeting_pointer broadcasts by proximity and excludes sender echo on move and client hide', async (tCtx) => {
