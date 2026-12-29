@@ -1128,6 +1128,28 @@ export function createHudSession(bridge) {
   let controlsHelpToggle = null;
   let onboardingReplayToggle = null;
   let micModeSelect = null;
+  let pttKeyController = null;
+  const rawSavedPttKey = readStorage(AUDIO_STORAGE_KEYS.pttKey);
+  let activePttKey =
+    typeof rawSavedPttKey === 'string' && /^[A-Za-z][A-Za-z0-9]{0,31}$/.test(rawSavedPttKey)
+      ? rawSavedPttKey
+      : 'KeyB';
+  let activePttKeyLabel = '';
+  const getActivePttKey = () => activePttKey;
+  const getActivePttKeyLabel = () =>
+    activePttKeyLabel ||
+    (activePttKey === 'CapsLock' ? 'Caps Lock' : activePttKey.replace(/^(Key|Digit|Arrow)/, ''));
+  function applyPttKeySelection(code, label = '') {
+    activePttKey = typeof code === 'string' && code ? code : 'KeyB';
+    activePttKeyLabel = label;
+    writeStorage(AUDIO_STORAGE_KEYS.pttKey, activePttKey);
+    getVoice()?.setPushToTalk(false);
+    syncHudMicModeOptionLabel();
+    pttKeyController?.sync();
+    updateMicHint();
+    renderMicStatus({ announce: false });
+    controlsHelpModal.getInstance()?.syncPttKey?.();
+  }
   let micDeviceSelect = null;
   let micTestToggle = null;
   let micTestLabel = null;
@@ -3608,7 +3630,7 @@ export function createHudSession(bridge) {
     micHint.replaceChildren();
     if (getSavedMicMode() === 'ptt') {
       const kbd = document.createElement('kbd');
-      kbd.textContent = 'B';
+      kbd.textContent = getActivePttKeyLabel();
       micHint.append(kbd, document.createTextNode(` ${t('controls.ptt')}`));
     } else {
       const kbdV = document.createElement('kbd');
@@ -3985,21 +4007,12 @@ export function createHudSession(bridge) {
         : countVisitorsInVoiceRange(self, others, { blockedPeers });
     const privateZone = getActivePrivateZone();
     const spotlightZone = privateZone ? null : getActiveSpotlightZone();
+    const key = getActivePttKeyLabel();
     const message = privateZone
-      ? t(privateKey, {
-          count,
-          name: localizeSpot(privateZone).name,
-        })
+      ? t(privateKey, { count, name: localizeSpot(privateZone).name, key })
       : spotlightZone
-        ? t(spotlightKey, {
-            count,
-            name: localizeSpot(spotlightZone).name,
-          })
-        : t(rangeKey, {
-            count,
-            full: FULL_VOLUME_METRES,
-            silent: SILENT_METRES,
-          });
+        ? t(spotlightKey, { count, name: localizeSpot(spotlightZone).name, key })
+        : t(rangeKey, { count, full: FULL_VOLUME_METRES, silent: SILENT_METRES, key });
     setMicStatusText(tone, message);
     if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
@@ -4661,10 +4674,14 @@ export function createHudSession(bridge) {
     const detailKey = coarsePointer.matches
       ? 'voice.mutedSpeakingPttTouchDetail'
       : 'voice.mutedSpeakingPttDetail';
-    const shown = showToast(t('voice.mutedSpeakingTitle'), t(detailKey), {
-      iconId: 'icon-mic-muted',
-      durationMs: 5200,
-    });
+    const shown = showToast(
+      t('voice.mutedSpeakingTitle'),
+      t(detailKey, { key: getActivePttKeyLabel() }),
+      {
+        iconId: 'icon-mic-muted',
+        durationMs: 5200,
+      },
+    );
     mutedSpeechToastActive = shown;
   }
 
@@ -4762,7 +4779,9 @@ export function createHudSession(bridge) {
   }
 
   function syncHudMicModeOptionLabel(
-    label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt'),
+    label = coarsePointer.matches
+      ? t('hud.micModePttTouch')
+      : t('hud.micModePtt', { key: getActivePttKeyLabel() }),
   ) {
     const pttOption = micModeSelect?.querySelector('option[value="ptt"]');
     if (pttOption) pttOption.textContent = label;
@@ -4778,6 +4797,7 @@ export function createHudSession(bridge) {
       void ensureTouchControls();
     }
     syncHudMicModeOptionLabel();
+    pttKeyController?.sync();
     syncTouchPttUI();
     renderMicStatus();
     onboardingChecklist?.setInputMode(coarsePointer.matches);
@@ -5365,6 +5385,13 @@ export function createHudSession(bridge) {
 
     if (act.type === 'npc') {
       if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
+      const setNpcTalkPending = (pending) => {
+        if (typeof npcTalkPending !== 'undefined') npcTalkPending = pending;
+        if (typeof spotAction !== 'undefined' && spotAction) {
+          if (pending) spotAction.setAttribute?.('aria-busy', 'true');
+          else spotAction.removeAttribute?.('aria-busy');
+        }
+      };
       const finishNpcTalk = () => {
         if (!self) return;
         const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? '';
@@ -5442,33 +5469,44 @@ export function createHudSession(bridge) {
           }
         }
       };
-      const dialogueLocale = typeof getLocale === 'function' ? getLocale() : 'en';
-      const dialogueReady =
-        typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
-      if (!dialogueReady && typeof loadNpcDialogue === 'function') {
-        if (typeof npcTalkPending !== 'undefined') npcTalkPending = true;
-        void (async () => {
-          try {
-            let targetLocale = dialogueLocale;
-            while (true) {
-              await loadNpcDialogue(targetLocale);
+      const startNpcTalk = () => {
+        if (!self) return;
+        if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
+        const dialogueLocale = typeof getLocale === 'function' ? getLocale() : 'en';
+        const dialogueReady =
+          typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
+        if (!dialogueReady && typeof loadNpcDialogue === 'function') {
+          setNpcTalkPending(true);
+          void (async () => {
+            try {
+              let targetLocale = dialogueLocale;
+              while (true) {
+                await loadNpcDialogue(targetLocale);
+                if (!self) return;
+                const nextLocale = typeof getLocale === 'function' ? getLocale() : targetLocale;
+                if (nextLocale === targetLocale) break;
+                targetLocale = nextLocale;
+                if (typeof hasNpcDialogue === 'function' && hasNpcDialogue(targetLocale)) break;
+              }
+            } catch {
               if (!self) return;
-              const nextLocale = typeof getLocale === 'function' ? getLocale() : targetLocale;
-              if (nextLocale === targetLocale) break;
-              targetLocale = nextLocale;
-              if (typeof hasNpcDialogue === 'function' && hasNpcDialogue(targetLocale)) break;
+              if (typeof showHudDeferredLoadError === 'function') {
+                showHudDeferredLoadError('npc', () => {
+                  if (self) startNpcTalk();
+                });
+              }
+              return;
+            } finally {
+              setNpcTalkPending(false);
             }
-          } catch {
-            return;
-          } finally {
-            if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
-          }
-          if (!self) return;
-          finishNpcTalk();
-        })();
-        return;
-      }
-      finishNpcTalk();
+            if (!self) return;
+            finishNpcTalk();
+          })();
+          return;
+        }
+        finishNpcTalk();
+      };
+      startNpcTalk();
       return;
     }
 
@@ -6127,6 +6165,15 @@ export function createHudSession(bridge) {
             syncGraphicsControls();
             syncAudioProcessingControls();
             syncHudMicModeOptionLabel();
+            pttKeyController = mod.createPttKeyController({
+              root: popoverEl,
+              isVisible: () => !coarsePointer.matches && getSavedMicMode() === 'ptt',
+              getActiveKey: getActivePttKey,
+              onSelectKey: applyPttKeySelection,
+              onReleasePtt: () => getVoice()?.setPushToTalk(false),
+              t,
+              announcer,
+            });
             updateAudioButton();
             updateQuietModeUI();
             updateLiveCaptionsUI();
@@ -6183,6 +6230,7 @@ export function createHudSession(bridge) {
       });
     },
     onClose: () => {
+      pttKeyController?.stopCapture({ clearError: true });
       getVoice()?.stopTest();
       renderMicLevel(0, { force: true });
     },
@@ -6504,6 +6552,7 @@ export function createHudSession(bridge) {
           wireFocusTrap,
           announcer,
           t,
+          getPttKeyLabel: getActivePttKeyLabel,
           getDiagnostics: () => {
             const graphics = getGraphicsSettings();
             const rendererInfo = world?.getRendererInfo?.() ?? {
@@ -6574,9 +6623,11 @@ export function createHudSession(bridge) {
             topic: typeof roomSettings.topic === 'string' ? roomSettings.topic : '',
             locked: Boolean(roomSettings.locked),
             hasPasscode: Boolean(roomSettings.hasPasscode),
+            isHost: Boolean(roomSettings.isHost),
             buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),
           }),
-          onCopy: ({ includeLocation }) => copyInviteLink({ includeLocation }),
+          onCopy: ({ includeLocation }) =>
+            copyInviteLink({ includeLocation, showFeedbackToast: false }),
         }),
       ),
     normalizeOpenOptions: ({ scope } = {}) => (scope ? { scope } : {}),
@@ -7218,23 +7269,32 @@ export function createHudSession(bridge) {
     });
   }
 
-  async function copyInviteLink({ includeLocation = true } = {}) {
+  async function copyInviteLink({ includeLocation = true, showFeedbackToast = true } = {}) {
     const url = buildCurrentInviteUrl({ includeLocation });
     const copied = await copyTextToClipboard(url);
-    if (copied) {
-      let detail = includeLocation
-        ? t('toast.inviteCopiedDetail')
-        : t('toast.inviteRoomCopiedDetail');
-      if (roomSettings.locked && roomSettings.hasPasscode) {
-        detail = `${detail} ${t('toast.inviteCopiedLockedPasscodeNote')}`;
-      } else if (roomSettings.locked) {
-        detail = `${detail} ${t('toast.inviteCopiedLockedNote')}`;
-      } else if (roomSettings.hasPasscode) {
-        detail = `${detail} ${t('toast.inviteCopiedPasscodeNote')}`;
+    if (showFeedbackToast) {
+      if (copied) {
+        let detail = includeLocation
+          ? t('toast.inviteCopiedDetail')
+          : t('toast.inviteRoomCopiedDetail');
+        const isHost = Boolean(roomSettings.isHost);
+        if (roomSettings.locked && roomSettings.hasPasscode) {
+          detail = `${detail} ${t(
+            isHost
+              ? 'toast.inviteCopiedLockedPasscodeNote'
+              : 'toast.inviteCopiedLockedPasscodeGuestNote',
+          )}`;
+        } else if (roomSettings.locked) {
+          detail = `${detail} ${t(
+            isHost ? 'toast.inviteCopiedLockedNote' : 'toast.inviteCopiedLockedGuestNote',
+          )}`;
+        } else if (roomSettings.hasPasscode) {
+          detail = `${detail} ${t('toast.inviteCopiedPasscodeNote')}`;
+        }
+        showToast(t('toast.inviteCopiedTitle'), detail);
+      } else {
+        showToast(t('toast.inviteCopyFallbackTitle'), url);
       }
-      showToast(t('toast.inviteCopiedTitle'), detail);
-    } else {
-      showToast(t('toast.inviteCopyFallbackTitle'), url);
     }
     return { copied, url };
   }
@@ -11026,6 +11086,9 @@ export function createHudSession(bridge) {
           }
           hudRoomController?.handleRoomSettingsUpdated();
           meetingRuntime?.syncPresenter();
+          if (inviteShareModal.isOpen()) {
+            inviteShareModal.getInstance()?.refresh?.();
+          }
           if (prevMicsLocked !== Boolean(roomSettings.micsLocked)) {
             const title = t(
               roomSettings.micsLocked
@@ -12511,8 +12574,9 @@ export function createHudSession(bridge) {
       void takePhoto();
       return true;
     }
+    const activePttKey = typeof getActivePttKey === 'function' ? getActivePttKey() : 'KeyB';
     if (
-      event.code === 'KeyB' &&
+      event.code === activePttKey &&
       !event.repeat &&
       getSavedMicMode() === 'ptt' &&
       canUseCharacterShortcuts(event)
@@ -12536,12 +12600,13 @@ export function createHudSession(bridge) {
 
   window.addEventListener('keydown', (event) => {
     markLocalActivity();
+    if (pttKeyController?.handleKeyDown(event)) return;
     if (handleExtraShortcutKeyDown(event)) return;
     handleShortcutKeyDown(event);
   });
   window.addEventListener('keyup', (event) => {
     keys.delete(event.code);
-    if (event.code === 'KeyB') getVoice()?.setPushToTalk(false);
+    if (event.code === getActivePttKey()) getVoice()?.setPushToTalk(false);
   });
   window.addEventListener('blur', clearInput);
   canvas.addEventListener('blur', clearInput);
@@ -12689,6 +12754,7 @@ export function createHudSession(bridge) {
     releaseStick();
     releaseLook();
     releaseTouchPttHold('all');
+    pttKeyController?.stopCapture({ clearError: true });
     getVoice()?.setPushToTalk(false);
   }
 
@@ -13447,6 +13513,7 @@ export function createHudSession(bridge) {
     liveCaptions?.capture.refreshLocale();
     showMic(micState, micMessage, micMessageKey);
     syncHudMicModeOptionLabel();
+    pttKeyController?.sync();
     updateMicHint();
     updateShortcutsUI();
     setChatOpen(!chatBody.hidden);
@@ -13465,6 +13532,7 @@ export function createHudSession(bridge) {
     refreshInteractiveToastLocale();
     districtMap?.refreshLocale?.();
     controlsHelpModal.getInstance()?.refreshDiagnostics?.();
+    controlsHelpModal.getInstance()?.syncPttKey?.();
     if (inviteShareModal.isOpen()) {
       inviteShareModal.getInstance()?.refresh?.();
     }
@@ -13631,7 +13699,11 @@ export function createHudSession(bridge) {
     },
     onMicModeChanged(mode) {
       if (micModeSelect) micModeSelect.value = mode;
-      if (mode !== 'ptt') releaseTouchPttHold('all');
+      if (mode !== 'ptt') {
+        releaseTouchPttHold('all');
+        pttKeyController?.stopCapture({ clearError: true });
+      }
+      pttKeyController?.sync();
       updateMicHint();
       syncTouchPttUI();
     },

@@ -426,3 +426,21 @@ test('createSettingsTabsController switches tabs on click and ArrowLeft/ArrowRig
   generalBtn.dispatch('click');
   assert.equal(controller.getActiveTab(), 'audio');
 });
+
+test('Audio settings panel includes #ptt-key-field presets, custom capture button, and coarse-pointer hide rule', () => {
+  assert.match(indexHtml, /<div id="ptt-key-field" class="audio-field ptt-key-field" hidden>/);
+  for (const code of ['Space', 'KeyB', 'KeyT', 'CapsLock']) {
+    assert.match(
+      indexHtml,
+      new RegExp(`<button[^>]*class="[^"]*ptt-key-preset[^"]*"[^>]*data-ptt-key="${code}"`),
+      `Expected preset button for ${code}`,
+    );
+  }
+  assert.match(indexHtml, /<button id="ptt-key-capture"[^>]*class="[^"]*ptt-key-capture[^"]*"/);
+  assert.match(indexHtml, /<p id="ptt-key-status" class="audio-field-note ptt-key-status"><\/p>/);
+  assert.match(
+    styleCss,
+    /@media\s*\(pointer:\s*coarse\)\s*\{[^}]*#ptt-key-field[^}]*display:\s*none/s,
+    '#ptt-key-field must be hidden on coarse-pointer touch viewports',
+  );
+});

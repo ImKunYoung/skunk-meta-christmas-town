@@ -505,11 +505,11 @@ export const MESSAGES_KO_HUD = {
   'voice.micOnSpotlightCount': '마이크 켜짐 · 스포트라이트 ({name}) · 방 내 청취자 {count}명',
   'voice.micPending': '마이크 연결 중…',
   'voice.pttStandbyCount':
-    '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · B 키를 눌러 말하기',
+    '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · {key} 키를 눌러 말하기',
   'voice.pttStandbyPrivateCount':
-    '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · B 키를 눌러 말하기',
+    '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · {key} 키를 눌러 말하기',
   'voice.pttStandbySpotlightCount':
-    '누르고 말하기 대기 중 · 스포트라이트 ({name}) · 방 내 청취자 {count}명 · B 키를 눌러 말하기',
+    '누르고 말하기 대기 중 · 스포트라이트 ({name}) · 방 내 청취자 {count}명 · {key} 키를 눌러 말하기',
   'voice.pttStandbyTouch': '누르고 말하기 대기 중 · 누르고 말하기 버튼을 눌러 말하기',
   'voice.pttStandbyTouchCount':
     '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · 누르고 말하기 버튼을 눌러 말하기',
@@ -523,8 +523,16 @@ export const MESSAGES_KO_HUD = {
   'voice.micOn': '마이크 켜짐',
   'voice.mutedLocally': '로컬 음소거됨',
   'voice.mutedSpeakingTitle': '마이크가 음소거되어 있습니다',
-  'voice.mutedSpeakingPttDetail': '말하려면 B 키를 누르고 계세요.',
+  'voice.mutedSpeakingPttDetail': '말하려면 {key} 키를 누르고 계세요.',
   'voice.mutedSpeakingPttTouchDetail': '말하려면 누르고 말하기 버튼을 누르고 계세요.',
+  'hud.pttKey': '누르고 말하기 키',
+  'hud.pttKeyCustom': '사용자 지정 키…',
+  'hud.pttKeyCustomCurrent': '사용자 지정 키: {key}',
+  'hud.pttKeyListening': '아무 키나 누르세요… (Esc로 취소)',
+  'hud.pttKeyHint': 'WASD로 이동하면서 {key} 키를 눌러 말할 수 있습니다.',
+  'hud.pttKeyCaptureHint': '다른 단축키와 겹치지 않는 키를 누르거나 Esc로 취소하세요.',
+  'hud.pttKeyReserved': '{key} 키는 이미 다른 조작에 사용 중입니다. 다른 키를 선택하세요.',
+  'hud.pttKeySaved': '누르고 말하기 키를 {key}(으)로 설정했습니다.',
   'roster.raisedHandsHeading': '손 든 방문자 ({count})',
   'roster.inVoiceRangeHeading': '음성 범위 내 ({count})',
   'roster.outOfRangeHeading': '범위 밖 ({count})',
@@ -826,6 +834,9 @@ export const MESSAGES_KO_HUD = {
   'invite.errorLoadTitle': '초대 창을 열 수 없습니다',
   'invite.errorLoadDetail': '초대 공유 도구를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
   'invite.retryLoadAria': '초대 창 다시 시도',
+  'npc.errorLoadTitle': '주민 대화를 불러올 수 없습니다',
+  'npc.errorLoadDetail': '주민 대화를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+  'npc.retryLoadAria': '주민 대화 다시 시도',
   'invite.eyebrow': '공유 및 초대',
   'invite.title': '친구 초대',
   'invite.closeAria': '초대 창 닫기',
@@ -837,6 +848,8 @@ export const MESSAGES_KO_HUD = {
   'invite.urlLabel': '초대 링크',
   'invite.qrAria': '초대 링크 QR 코드',
   'invite.qrCaption': '휴대폰 카메라로 스캔해 입장하세요',
+  'invite.qrUnavailableTitle': '이 링크의 QR 코드를 생성할 수 없습니다.',
+  'invite.qrUnavailableHint': '아래의 초대 링크를 복사하거나 공유해 주세요.',
   'invite.copyBtn': '링크 복사',
   'invite.shareBtn': '공유…',
   'invite.shareTitle': '망자의 땅에서 함께해요',
@@ -847,9 +860,13 @@ export const MESSAGES_KO_HUD = {
   'invite.sharedStatus': '초대 링크를 공유했습니다.',
   'invite.shareFailedStatus': '공유 시트를 열 수 없습니다. 위의 선택된 링크를 복사하세요.',
   'invite.noticeLocked': '이 방은 잠겨 있습니다. 게스트가 입장하려면 잠금을 해제하세요.',
+  'invite.noticeLockedGuest':
+    '이 방은 잠겨 있습니다. 게스트가 입장하려면 방 호스트에게 잠금 해제를 요청하세요.',
   'invite.noticePasscode': '게스트가 입장하려면 방 비밀번호가 필요합니다.',
   'invite.noticeLockedPasscode':
     '이 방은 잠겨 있고 비밀번호가 필요합니다. 잠금을 해제하고 비밀번호를 함께 공유하세요.',
+  'invite.noticeLockedPasscodeGuest':
+    '이 방은 잠겨 있고 비밀번호가 필요합니다. 게스트가 입장하려면 방 호스트에게 잠금 해제와 비밀번호 공유를 요청하세요.',
   'invite.scheduleTitle': '나중에 만나기 일정',
   'invite.scheduleEventTitleLabel': '일정 제목',
   'invite.scheduleEventTitlePlaceholder': '망자의 땅 모임',
@@ -883,9 +900,13 @@ export const MESSAGES_KO_HUD = {
   'toast.inviteRoomCopiedDetail': '이 링크를 공유하면 친구가 방 입구로 합류합니다.',
   'toast.inviteCopiedLockedNote':
     '참고: 이 방은 잠겨 있습니다. 게스트가 입장하려면 잠금을 해제하세요.',
+  'toast.inviteCopiedLockedGuestNote':
+    '참고: 이 방은 잠겨 있습니다. 게스트가 입장하려면 방 호스트에게 잠금 해제를 요청하세요.',
   'toast.inviteCopiedPasscodeNote': '참고: 게스트가 입장하려면 방 비밀번호가 필요합니다.',
   'toast.inviteCopiedLockedPasscodeNote':
     '참고: 이 방은 잠겨 있고 비밀번호가 필요합니다. 게스트가 입장하려면 잠금을 해제하고 비밀번호를 공유하세요.',
+  'toast.inviteCopiedLockedPasscodeGuestNote':
+    '참고: 이 방은 잠겨 있고 비밀번호가 필요합니다. 게스트가 입장하려면 방 호스트에게 잠금 해제와 비밀번호 공유를 요청하세요.',
   'toast.inviteCopyFallbackTitle': '초대 URL 복사',
   'toast.landmarkCopiedTitle': '명소 링크가 복사되었습니다',
   'toast.landmarkCopiedDetail': '이 링크를 공유하면 {name}에서 바로 만날 수 있습니다.',
@@ -1235,7 +1256,7 @@ export const MESSAGES_KO_HUD = {
   'help.keyDrag': '드래그',
   'help.kbClickWalk': '지점으로 걷기 (더블클릭으로 달리기)',
   'help.keyWheel': '휠',
-  'help.keyHoldB': 'B 누르기',
+  'help.keyHoldB': '{key} 누르기',
   'help.kbWalk': '걷기',
   'help.kbRun': '달리기',
   'help.kbTurn': '회전 및 이동',

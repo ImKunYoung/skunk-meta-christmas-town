@@ -505,11 +505,11 @@ export const MESSAGES_EN_HUD = {
   'voice.micOnSpotlightCount': 'Mic on · Spotlight ({name}) · {count} listeners in room',
   'voice.micPending': 'Connecting microphone…',
   'voice.pttStandbyCount':
-    'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold B to speak',
+    'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold {key} to speak',
   'voice.pttStandbyPrivateCount':
-    'Push-to-talk ready · {count} in private zone ({name}) · Hold B to speak',
+    'Push-to-talk ready · {count} in private zone ({name}) · Hold {key} to speak',
   'voice.pttStandbySpotlightCount':
-    'Push-to-talk ready · Spotlight ({name}) · {count} listeners in room · Hold B to speak',
+    'Push-to-talk ready · Spotlight ({name}) · {count} listeners in room · Hold {key} to speak',
   'voice.pttStandbyTouch': 'Push-to-talk ready · Hold the Hold to talk button to speak',
   'voice.pttStandbyTouchCount':
     'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold the Hold to talk button to speak',
@@ -523,8 +523,16 @@ export const MESSAGES_EN_HUD = {
   'voice.micOn': 'Microphone on',
   'voice.mutedLocally': 'Muted locally',
   'voice.mutedSpeakingTitle': 'Your mic is muted',
-  'voice.mutedSpeakingPttDetail': 'Hold B to speak.',
+  'voice.mutedSpeakingPttDetail': 'Hold {key} to speak.',
   'voice.mutedSpeakingPttTouchDetail': 'Hold the Hold to talk button to speak.',
+  'hud.pttKey': 'Push-to-talk key',
+  'hud.pttKeyCustom': 'Custom key…',
+  'hud.pttKeyCustomCurrent': 'Custom key: {key}',
+  'hud.pttKeyListening': 'Press any key… (Esc to cancel)',
+  'hud.pttKeyHint': 'Hold {key} to speak while moving with WASD.',
+  'hud.pttKeyCaptureHint': 'Press a non-conflicting key, or Esc to cancel.',
+  'hud.pttKeyReserved': '{key} is already used by another control. Try another key.',
+  'hud.pttKeySaved': 'Push-to-talk key set to {key}.',
   'roster.raisedHandsHeading': 'Raised hands ({count})',
   'roster.inVoiceRangeHeading': 'In voice range ({count})',
   'roster.outOfRangeHeading': 'Out of range ({count})',
@@ -822,6 +830,9 @@ export const MESSAGES_EN_HUD = {
   'invite.errorLoadTitle': 'Could not open invite dialog',
   'invite.errorLoadDetail': 'Invite sharing failed to load. Try again in a moment.',
   'invite.retryLoadAria': 'Retry opening invite dialog',
+  'npc.errorLoadTitle': 'Could not load resident dialogue',
+  'npc.errorLoadDetail': 'Resident dialogue failed to load. Try again in a moment.',
+  'npc.retryLoadAria': 'Retry loading resident dialogue',
   'invite.eyebrow': 'SHARE & INVITE',
   'invite.title': 'Invite Friends',
   'invite.closeAria': 'Close invite dialog',
@@ -833,6 +844,8 @@ export const MESSAGES_EN_HUD = {
   'invite.urlLabel': 'Invite link',
   'invite.qrAria': 'Invite link QR code',
   'invite.qrCaption': 'Scan with a phone camera to join',
+  'invite.qrUnavailableTitle': 'QR code unavailable for this link.',
+  'invite.qrUnavailableHint': 'Copy or share the invite link below.',
   'invite.copyBtn': 'Copy link',
   'invite.shareBtn': 'Share…',
   'invite.shareTitle': 'Join me in Land of the Dead',
@@ -843,9 +856,13 @@ export const MESSAGES_EN_HUD = {
   'invite.sharedStatus': 'Invite link shared.',
   'invite.shareFailedStatus': 'Could not open share sheet — link selected above to copy.',
   'invite.noticeLocked': 'This room is locked — unlock it so guests can join.',
+  'invite.noticeLockedGuest':
+    'This room is locked. Ask the room host to unlock it so guests can join.',
   'invite.noticePasscode': 'Guests will need the room passcode to join.',
   'invite.noticeLockedPasscode':
     'This room is locked and requires a passcode — unlock it and share the passcode so guests can join.',
+  'invite.noticeLockedPasscodeGuest':
+    'This room is locked and requires a passcode. Ask the room host to unlock it and share the passcode so guests can join.',
   'invite.scheduleTitle': 'Schedule for later',
   'invite.scheduleEventTitleLabel': 'Event title',
   'invite.scheduleEventTitlePlaceholder': 'Land of the Dead meetup',
@@ -877,9 +894,13 @@ export const MESSAGES_EN_HUD = {
   'toast.inviteCopiedDetail': 'Share this link so friends arrive right at your location.',
   'toast.inviteRoomCopiedDetail': 'Share this link so friends arrive at the room entrance.',
   'toast.inviteCopiedLockedNote': 'Note: this room is locked — unlock it so guests can join.',
+  'toast.inviteCopiedLockedGuestNote':
+    'Note: this room is locked — ask the room host to unlock it so guests can join.',
   'toast.inviteCopiedPasscodeNote': 'Note: guests will need the room passcode to join.',
   'toast.inviteCopiedLockedPasscodeNote':
     'Note: this room is locked and requires a passcode — unlock it and share the passcode so guests can join.',
+  'toast.inviteCopiedLockedPasscodeGuestNote':
+    'Note: this room is locked and requires a passcode — ask the room host to unlock it and share the passcode so guests can join.',
   'toast.inviteCopyFallbackTitle': 'Copy invite URL',
   'toast.landmarkCopiedTitle': 'Landmark link copied',
   'toast.landmarkCopiedDetail': 'Share this link to meet at {name}.',
@@ -1222,7 +1243,7 @@ export const MESSAGES_EN_HUD = {
   'help.keyDrag': 'Drag',
   'help.kbClickWalk': 'Walk to spot (double-click to run)',
   'help.keyWheel': 'Wheel',
-  'help.keyHoldB': 'Hold B',
+  'help.keyHoldB': 'Hold {key}',
   'help.kbWalk': 'Walk',
   'help.kbRun': 'Run',
   'help.kbTurn': 'Turn & move',

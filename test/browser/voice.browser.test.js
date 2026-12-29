@@ -2670,3 +2670,135 @@ test('private meeting spot anchors 6.2 m voice halo, hides badge and halo in Pho
   assert.equal(openAfter.outerVisible, true);
   assert.deepEqual(errors, []);
 });
+
+test('configurable push-to-talk keybinding persists across presets and custom capture, rejects reserved keys, updates labels, and gates audio with Space', {
+  timeout: 180_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 0.25,
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(90_000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const traffic = { sent: 0 };
+  page.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      if (Buffer.isBuffer(payload)) traffic.sent++;
+    });
+  });
+
+  await page.addInitScript(() => {
+    localStorage.setItem('coco.onboardingDone', '1');
+  });
+
+  const mic = page.getByRole('button', { name: 'Mic', exact: true });
+  await joinVisitor(page, {
+    origin,
+    name: 'Elena',
+    joinReadyTimeout: 90_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 60_000,
+    readyLocator: mic,
+    readyState: undefined,
+    readyTimeout: 90_000,
+  });
+
+  await openSettingsPopover(page);
+  await page.locator('#settings-tab-audio').click();
+
+  // Hidden in toggle mode, shown in ptt mode
+  assert.equal(await page.locator('#ptt-key-field').isHidden(), true);
+  await page.locator('#mic-mode').selectOption('ptt');
+  await page.locator('#ptt-key-field').waitFor({ state: 'visible', timeout: 15_000 });
+  assert.equal(
+    await page.locator('#mic-mode option[value="ptt"]').textContent(),
+    'Push-to-talk (Hold B)',
+  );
+
+  // Select Space preset
+  await page.locator('.ptt-key-preset[data-ptt-key="Space"]').click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('coco.pttKey')), 'Space');
+  assert.equal(
+    await page.locator('#mic-mode option[value="ptt"]').textContent(),
+    'Push-to-talk (Hold Space)',
+  );
+  assert.equal(await page.locator('#mic-hint kbd').textContent(), 'Space');
+
+  if (process.env.CAPTURE_PTT_SCREENSHOT) {
+    await page.screenshot({
+      path: process.env.CAPTURE_PTT_SCREENSHOT,
+      animations: 'disabled',
+      timeout: 60_000,
+    });
+  }
+
+  // Custom key capture: reject reserved key KeyW, cancel on Escape, then capture KeyF
+  await page.locator('#ptt-key-capture').click();
+  assert.equal(await page.locator('#ptt-key-capture').getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('KeyW');
+  assert.equal(await page.locator('#ptt-key-status').getAttribute('data-tone'), 'error');
+  assert.equal(await page.evaluate(() => localStorage.getItem('coco.pttKey')), 'Space');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#ptt-key-capture').getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('#audio-settings').evaluate((el) => el.open), true);
+
+  await page.locator('#ptt-key-capture').click();
+  await page.keyboard.press('KeyF');
+  assert.equal(await page.evaluate(() => localStorage.getItem('coco.pttKey')), 'KeyF');
+  assert.equal(
+    await page.locator('#mic-mode option[value="ptt"]').textContent(),
+    'Push-to-talk (Hold F)',
+  );
+  assert.equal(await page.locator('#mic-hint kbd').textContent(), 'F');
+
+  // Switch back to Space and verify Controls & Help modal reflects Hold Space
+  await page.locator('.ptt-key-preset[data-ptt-key="Space"]').click();
+  await page.locator('#settings-tab-general').click();
+  await page.locator('#controls-help-toggle').click();
+  await page.locator('#help-ptt-key').waitFor({ state: 'visible', timeout: 15_000 });
+  assert.equal(await page.locator('#help-ptt-key').textContent(), 'Hold Space');
+  await page.locator('#controls-help-close').click();
+
+  // Arm push-to-talk in standby, then verify Space gates outgoing audio frames and KeyB does not
+  await page.evaluate(() => {
+    const details = document.getElementById('audio-settings');
+    if (details) details.open = false;
+    document.getElementById('world')?.focus();
+  });
+  await mic.dispatchEvent('click');
+  await page.waitForFunction(
+    () => document.querySelector('#mic-toggle')?.dataset.state === 'standby',
+    null,
+    { timeout: 30_000, polling: 100 },
+  );
+
+  // KeyB should no longer activate push-to-talk
+  const sentBeforeB = traffic.sent;
+  await page.keyboard.down('KeyB');
+  await delay(250);
+  await page.keyboard.up('KeyB');
+  assert.equal(traffic.sent, sentBeforeB, 'KeyB must not transmit after remapping PTT to Space');
+
+  // Holding Space transmits audio frames; releasing Space gates them
+  const sentBeforeSpace = traffic.sent;
+  await page.keyboard.down('Space');
+  await until(() => traffic.sent > sentBeforeSpace + 2, 30_000);
+  await page.keyboard.up('Space');
+  await delay(250);
+  const sentAfterRelease = traffic.sent;
+  await delay(300);
+  assert.equal(traffic.sent, sentAfterRelease, 'releasing Space must gate outgoing frames');
+
+  assert.deepEqual(errors, []);
+});
