@@ -406,10 +406,10 @@ test('headless art/build_city.py:build() matches shared/district.json across all
     'headless dry-run must not write to art/ciudad.blend, public/assets/ciudad.glb, or shared/district.json',
   );
 
-  assert.equal(exported.spots.length, 69, 'expected 69 spots');
+  assert.equal(exported.spots.length, 71, 'expected 71 spots');
   assert.equal(exported.npcs.length, 85, 'expected 85 NPCs');
-  assert.equal(exported.transit.trolley.stations.length, 6, 'expected 6 trolley stations');
-  assert.equal(exported.walks.length, 865, 'expected 865 walkable surfaces');
+  assert.equal(exported.transit.trolley.stations.length, 8, 'expected 8 trolley stations');
+  assert.equal(exported.walks.length, 884, 'expected 884 walkable surfaces');
   assert.equal(exported.benches.length, 204, 'expected 204 benches');
   assert.equal(exported.boxes.length, 1719, 'expected 1719 collision boxes');
 
@@ -620,7 +620,7 @@ test('art/coco_world.py defines east-overlook-pavilion spot and every OVERLAYS e
   );
 
   const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-  assert.equal(overlays.length, 31, 'expected 31 overlays in art/coco_world.py OVERLAYS');
+  assert.equal(overlays.length, 33, 'expected 33 overlays in art/coco_world.py OVERLAYS');
   const spotIds = new Set(district.spots.map((s) => s.id));
   const transitPlatformIds = new Set(allTransitPlatforms().map((p) => p.id));
   for (const overlay of overlays) {

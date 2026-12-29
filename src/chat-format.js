@@ -776,9 +776,10 @@ export function populateChatLine(line, payload, ctx) {
     renderAttachment(contentContainer, { ...payload, timestamp, attachment }, doc);
   }
 
+  let actionsContainer = null;
   let reactTrigger = null;
   if (useInlineRow) {
-    const actionsContainer = doc.createElement('div');
+    actionsContainer = doc.createElement('div');
     actionsContainer.className = 'chat-line-actions';
     const canQuoteReply = Boolean(hasMessageId && typeof onQuoteReply === 'function');
     if (isIncomingDm || canQuoteReply) {
@@ -864,35 +865,6 @@ export function populateChatLine(line, payload, ctx) {
       reactBar.append(btn);
     }
 
-    if (canPin || canEdit || canDelete) {
-      const sep = doc.createElement('span');
-      sep.className = 'chat-action-sep';
-      sep.setAttribute('aria-hidden', 'true');
-      reactBar.append(sep);
-    }
-
-    if (canPin) {
-      const pinBtn = doc.createElement('button');
-      pinBtn.type = 'button';
-      pinBtn.className = 'chat-pin-btn target-min';
-      pinBtn.dataset.pinned = String(isPinned);
-      syncToggleButton(pinBtn, {
-        pressed: isPinned,
-        label: t('chat.pin'),
-        ariaLabel: t('chat.pinAria'),
-        title: t('chat.pinAria'),
-      });
-      pinBtn.addEventListener('click', (event) => {
-        event?.stopPropagation?.();
-        if (event?.detail > 0) pinBtn.blur?.();
-        onTogglePin(messageId, !isPinned);
-        line.classList?.remove?.('is-react-open');
-        reactTrigger?.setAttribute('aria-expanded', 'false');
-        if (event?.detail === 0) reactTrigger?.focus?.();
-      });
-      reactBar.append(pinBtn);
-    }
-
     if (canEdit) {
       const editBtn = doc.createElement('button');
       editBtn.type = 'button';
@@ -902,6 +874,7 @@ export function populateChatLine(line, payload, ctx) {
       editBtn.addEventListener('click', (event) => {
         event?.stopPropagation?.();
         line.classList?.remove?.('is-react-open');
+        reactTrigger?.setAttribute?.('aria-expanded', 'false');
         line.dataset.editing = 'true';
         line.classList.add('is-editing');
         const editForm = doc.createElement('form');
@@ -930,8 +903,6 @@ export function populateChatLine(line, payload, ctx) {
           if (focusEdit) {
             const restoredTrigger = line.querySelectorAll?.('.chat-react-trigger')?.[0] ?? null;
             const restoredEditBtn = line.querySelectorAll?.('.chat-edit-btn')?.[0] ?? null;
-            line.classList?.add?.('is-react-open');
-            restoredTrigger?.setAttribute?.('aria-expanded', 'true');
             if (restoredEditBtn && isFocusableElement(restoredEditBtn, doc)) {
               restoredEditBtn.focus({ preventScroll: true });
             } else if (restoredTrigger && isFocusableElement(restoredTrigger, doc)) {
@@ -984,7 +955,29 @@ export function populateChatLine(line, payload, ctx) {
         editInput.focus?.();
         editInput.select?.();
       });
-      reactBar.append(editBtn);
+      actionsContainer?.append(editBtn);
+    }
+
+    if (canPin) {
+      const pinBtn = doc.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'chat-pin-btn target-min';
+      pinBtn.dataset.pinned = String(isPinned);
+      syncToggleButton(pinBtn, {
+        pressed: isPinned,
+        label: t('chat.pin'),
+        ariaLabel: t('chat.pinAria'),
+        title: t('chat.pinAria'),
+      });
+      pinBtn.addEventListener('click', (event) => {
+        event?.stopPropagation?.();
+        if (event?.detail > 0) pinBtn.blur?.();
+        onTogglePin(messageId, !isPinned);
+        line.classList?.remove?.('is-react-open');
+        reactTrigger?.setAttribute('aria-expanded', 'false');
+        if (event?.detail === 0) pinBtn.focus?.({ preventScroll: true });
+      });
+      actionsContainer?.append(pinBtn);
     }
 
     if (canDelete) {
@@ -999,10 +992,12 @@ export function populateChatLine(line, payload, ctx) {
       );
       deleteBtn.addEventListener('click', (event) => {
         event?.stopPropagation?.();
+        line.classList?.remove?.('is-react-open');
+        reactTrigger?.setAttribute?.('aria-expanded', 'false');
         const existingConfirm = findDirectChildByClass(line, 'chat-delete-confirm');
         if (existingConfirm) {
           existingConfirm.remove();
-          deleteBtn.focus?.();
+          deleteBtn.focus?.({ preventScroll: true });
           return;
         }
         const confirmBar = doc.createElement('div');
@@ -1037,7 +1032,7 @@ export function populateChatLine(line, payload, ctx) {
         const cancelConfirm = (cancelEvent) => {
           cancelEvent?.stopPropagation?.();
           confirmBar.remove();
-          deleteBtn.focus?.();
+          deleteBtn.focus?.({ preventScroll: true });
         };
         cancelBtn.addEventListener('click', cancelConfirm);
 
@@ -1054,7 +1049,7 @@ export function populateChatLine(line, payload, ctx) {
         line.append(confirmBar);
         confirmBtn.focus?.();
       });
-      reactBar.append(deleteBtn);
+      actionsContainer?.append(deleteBtn);
     }
 
     const pillsEl = doc.createElement('div');
@@ -1075,6 +1070,9 @@ export function findFocusableChatLineControl(
   if (!line || line.hidden) return null;
   const selectors = [
     '.chat-react-trigger',
+    '.chat-edit-btn',
+    '.chat-delete-btn',
+    '.chat-pin-btn',
     '.chat-reply-btn',
     '.chat-author-btn',
     '.chat-reply-quote',
