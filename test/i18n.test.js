@@ -12,7 +12,9 @@ import {
   EVENT_EN,
   getLocale,
   hasDistrictKoData,
+  hasNpcDialogue,
   loadDistrictKo,
+  loadNpcDialogue,
   localizeAlebrije,
   localizeBench,
   localizeCableCar,
@@ -24,9 +26,12 @@ import {
   localizeTerminal,
   localizeTrolley,
   MESSAGES,
+  NPC_DIALOGUE_EN,
+  NPC_DIALOGUE_KO,
   NPC_EN,
   NPC_KO,
   registerDistrictKoData,
+  registerNpcDialogue,
   SPOT_EN,
   SPOT_KO,
   STATION_LABELS,
@@ -1572,6 +1577,92 @@ test('compacted spots, NPCs, events, and alebrijes localize cleanly in EN before
     }
   } finally {
     registerDistrictKoData(null);
+  }
+});
+
+test('loadNpcDialogue lazily loads EN/KO NPC dialogue, deduplicates in-flight calls, clears failed cache, and guards stale resets', async () => {
+  const strippedNpcs = district.npcs.map(({ role: _r, lines: _l, ...rest }) => rest);
+  registerNpcDialogue(null);
+  assert.equal(hasNpcDialogue('en'), false);
+  assert.equal(hasNpcDialogue('ko'), false);
+  assert.equal(hasNpcDialogue('all'), false);
+
+  try {
+    // Before dialogue loads: compact role is still localized, while lines is [] and context is undefined.
+    for (const npc of strippedNpcs) {
+      const en = localizeNpc(npc, 'en');
+      const ko = localizeNpc(npc, 'ko');
+      assert.equal(en.role, NPC_EN[npc.id].role);
+      assert.deepEqual(en.lines, []);
+      assert.equal(en.context, undefined);
+      assert.equal(ko.role, NPC_KO[npc.id].role);
+      assert.deepEqual(ko.lines, []);
+      assert.equal(ko.context, undefined);
+    }
+
+    // Failed load clears in-flight cache so subsequent retry succeeds.
+    let attempts = 0;
+    await assert.rejects(
+      () =>
+        loadNpcDialogue('ko', async () => {
+          attempts += 1;
+          throw new Error('simulated npc-dialogue-ko failure');
+        }),
+      /simulated npc-dialogue-ko failure/,
+    );
+    assert.equal(attempts, 1);
+    assert.equal(hasNpcDialogue('ko'), false);
+
+    // Concurrent calls share a single in-flight promise.
+    let resolveKo;
+    const koPending = new Promise((resolve) => {
+      resolveKo = resolve;
+    });
+    const p1 = loadNpcDialogue('ko', () => {
+      attempts += 1;
+      return koPending;
+    });
+    const p2 = loadNpcDialogue('ko', () => {
+      attempts += 1;
+      throw new Error('should deduplicate concurrent loadNpcDialogue calls');
+    });
+    assert.equal(p1, p2);
+    assert.equal(attempts, 2);
+    resolveKo({ NPC_DIALOGUE_KO });
+    await p1;
+    assert.equal(hasNpcDialogue('ko'), true);
+    assert.equal(hasNpcDialogue('en'), false);
+
+    // Generation guard ignores stale resolution after reset.
+    let resolveStaleEn;
+    const staleEnPromise = loadNpcDialogue(
+      'en',
+      () =>
+        new Promise((resolve) => {
+          resolveStaleEn = resolve;
+        }),
+    );
+    registerNpcDialogue('en', null);
+    resolveStaleEn({ NPC_DIALOGUE_EN });
+    await staleEnPromise;
+    assert.equal(hasNpcDialogue('en'), false);
+
+    // Default dynamic import loader populates all 85 EN NPCs.
+    await loadNpcDialogue('en');
+    assert.equal(hasNpcDialogue('en'), true);
+    assert.equal(hasNpcDialogue('all'), true);
+
+    for (const npc of strippedNpcs) {
+      const en = localizeNpc(npc, 'en');
+      const ko = localizeNpc(npc, 'ko');
+      assert.deepEqual(en.lines, NPC_EN[npc.id].lines);
+      assert.deepEqual(en.context, NPC_EN[npc.id].context);
+      assert.deepEqual(ko.lines, NPC_KO[npc.id].lines);
+      assert.deepEqual(ko.context, NPC_KO[npc.id].context);
+    }
+  } finally {
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
   }
 });
 

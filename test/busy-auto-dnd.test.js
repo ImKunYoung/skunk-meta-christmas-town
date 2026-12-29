@@ -8,12 +8,15 @@ import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
 import {
   CUSTOM_STATUS_PRESETS,
+  normalizeCustomStatusEmoji,
+  normalizeCustomStatusText,
   normalizePresenceStatus,
   projectVisitorAvailability,
 } from '../shared/presence.js';
 import { VOICE_SAMPLES } from '../shared/voice.js';
 import { createBackgroundAlertController } from '../src/background-alerts.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
+import { updateVisitorRowVoice } from '../src/visitor-card.js';
 
 const hudSessionSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
@@ -59,10 +62,13 @@ test('projectVisitorAvailability blocks follow, jump, message, and ring for busy
   const activePeer = { id: 'p1', name: 'Marisol', status: 'active', quietMode: false };
   const awayPeer = { id: 'p2', name: 'Mateo', status: 'away', quietMode: false };
   const busyPeer = { id: 'p3', name: 'Elena', status: 'busy', quietMode: false };
+  const busyQuietPeer = { id: 'p4', name: 'Carlos', status: 'busy', quietMode: true };
 
   assert.deepEqual(projectVisitorAvailability(activePeer), {
     blocked: false,
     quiet: false,
+    busy: false,
+    unavailableReason: null,
     canLocate: true,
     canFollow: true,
     canJump: true,
@@ -73,6 +79,8 @@ test('projectVisitorAvailability blocks follow, jump, message, and ring for busy
   assert.deepEqual(projectVisitorAvailability(awayPeer), {
     blocked: false,
     quiet: false,
+    busy: false,
+    unavailableReason: null,
     canLocate: true,
     canFollow: true,
     canJump: true,
@@ -83,7 +91,33 @@ test('projectVisitorAvailability blocks follow, jump, message, and ring for busy
   assert.deepEqual(projectVisitorAvailability(busyPeer), {
     blocked: false,
     quiet: false,
+    busy: true,
+    unavailableReason: 'busy',
     canLocate: true,
+    canFollow: false,
+    canJump: false,
+    canMessage: false,
+    canRing: false,
+  });
+
+  assert.deepEqual(projectVisitorAvailability(busyQuietPeer), {
+    blocked: false,
+    quiet: true,
+    busy: true,
+    unavailableReason: 'quiet',
+    canLocate: true,
+    canFollow: false,
+    canJump: false,
+    canMessage: false,
+    canRing: false,
+  });
+
+  assert.deepEqual(projectVisitorAvailability(busyQuietPeer, { blocked: true }), {
+    blocked: true,
+    quiet: true,
+    busy: true,
+    unavailableReason: 'blocked',
+    canLocate: false,
     canFollow: false,
     canJump: false,
     canMessage: false,
@@ -110,6 +144,8 @@ test('projectVisitorAvailability blocks follow, jump, message, and ring for busy
     assert.equal(availability.canMessage, false);
     assert.equal(availability.canRing, false);
     assert.equal(availability.quiet, false);
+    assert.equal(availability.busy, true);
+    assert.equal(availability.unavailableReason, 'busy');
   }
 });
 
@@ -422,12 +458,228 @@ test('client handleIncomingRing, handleIncomingGatherInvite, applyHandRaisedStat
   assert.equal(quietRosterHint.textContent, t('hud.quietRosterHint'));
 });
 
-test('EN and KO localization keys exist for presence.busyNotice', () => {
-  assert.ok(MESSAGES.en['presence.busyNotice'], 'Missing EN presence.busyNotice');
-  assert.ok(MESSAGES.ko['presence.busyNotice'], 'Missing KO presence.busyNotice');
-  assert.match(
-    MESSAGES.ko['presence.busyNotice'],
-    /[가-힣]/,
-    'KO presence.busyNotice must contain Hangul',
+test('EN and KO localization keys exist for presence.busyNotice and Busy availability strings', () => {
+  const keys = [
+    'presence.busyNotice',
+    'presence.busyUnavailableTitle',
+    'follow.actionBusyAria',
+    'teleport.jumpToBusyAria',
+    'teleport.targetQuietDetail',
+    'teleport.targetBusyDetail',
+    'roster.messageBusyAria',
+    'roster.ringBusyAria',
+  ];
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `Missing EN ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO ${key}`);
+    assert.match(MESSAGES.ko[key], /[가-힣]/, `KO ${key} must contain Hangul`);
+  }
+});
+
+test('updateRosterRowVoice shows Busy inline note, tooltips, and ARIA labels while keeping voice controls active and giving Quiet precedence', () => {
+  function makeEl() {
+    const attrs = new Map();
+    return {
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      title: '',
+      dataset: {},
+      style: { setProperty() {} },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+        if (name === 'title') this.title = '';
+      },
+    };
+  }
+
+  function makeRow() {
+    return {
+      item: makeEl(),
+      quietBadge: makeEl(),
+      quietBadgeText: makeEl(),
+      quietNote: makeEl(),
+      socialActionsRow: makeEl(),
+      muteButton: makeEl(),
+      muteLabel: makeEl(),
+      blockButton: makeEl(),
+      locateBtn: makeEl(),
+      followBtn: makeEl(),
+      jumpBtn: makeEl(),
+      messageBtn: makeEl(),
+      ringBtn: makeEl(),
+      ringLabel: makeEl(),
+      volumeRow: makeEl(),
+      volumeSlider: makeEl(),
+      volumeValue: makeEl(),
+      volumeReset: makeEl(),
+      staticLocale: null,
+      staticName: null,
+    };
+  }
+
+  const self = { id: 'self-1', name: 'You' };
+  const blockedPeers = new Set();
+  let rosterLocaleKey = 'en:1:1';
+  const updateRosterRowVoice = (row, player) =>
+    updateVisitorRowVoice(row, player, {
+      self,
+      blockedPeers,
+      voice: { getPeerVolume: () => 1, isPeerMuted: () => false },
+      t,
+      locale: rosterLocaleKey,
+      activeVoiceRangeSnapshot: null,
+      isPlayerRoomHost: () => false,
+      isHostInCustomRoom: () => false,
+      isFollowing: () => false,
+      focusWorld: () => {},
+    });
+  const peer = { id: 'p-elena', name: 'Elena', status: 'busy', quietMode: false };
+
+  try {
+    for (const locale of ['en', 'ko']) {
+      setLocale(locale);
+      rosterLocaleKey = `${locale}:1:1`;
+      const rosterRow = makeRow();
+      const visitorCardRow = makeRow();
+
+      for (const row of [rosterRow, visitorCardRow]) {
+        // 1. Busy without Quiet mode
+        peer.status = 'busy';
+        peer.quietMode = false;
+        updateRosterRowVoice(row, peer);
+        assert.equal(row.quietNote.hidden, false);
+        assert.equal(row.quietNote.textContent, t('presence.busyUnavailableTitle'));
+        assert.equal(row.quietBadge.hidden, true);
+        assert.equal(row.locateBtn.hidden, false);
+        assert.equal(row.followBtn.disabled, true);
+        assert.equal(row.followBtn.title, t('presence.busyUnavailableTitle'));
+        assert.equal(
+          row.followBtn.getAttribute('aria-label'),
+          t('follow.actionBusyAria', { name: 'Elena' }),
+        );
+        assert.equal(row.jumpBtn.disabled, true);
+        assert.equal(row.jumpBtn.title, t('presence.busyUnavailableTitle'));
+        assert.equal(
+          row.jumpBtn.getAttribute('aria-label'),
+          t('teleport.jumpToBusyAria', { name: 'Elena' }),
+        );
+        assert.equal(row.messageBtn.disabled, true);
+        assert.equal(row.messageBtn.title, t('presence.busyUnavailableTitle'));
+        assert.equal(
+          row.messageBtn.getAttribute('aria-label'),
+          t('roster.messageBusyAria', { name: 'Elena' }),
+        );
+        assert.equal(row.ringBtn.disabled, true);
+        assert.equal(row.ringBtn.title, t('presence.busyUnavailableTitle'));
+        assert.equal(
+          row.ringBtn.getAttribute('aria-label'),
+          t('roster.ringBusyAria', { name: 'Elena' }),
+        );
+        // Voice controls remain active for Busy peers
+        assert.equal(row.muteButton.hidden, false);
+        assert.equal(row.volumeRow.hidden, false);
+
+        // 2. Both Busy and Quiet active -> Quiet copy takes precedence (without refreshStatic changing)
+        peer.quietMode = true;
+        updateRosterRowVoice(row, peer);
+        assert.equal(row.quietNote.hidden, false);
+        assert.equal(row.quietNote.textContent, t('quiet.unavailableTitle'));
+        assert.equal(row.quietBadge.hidden, false);
+        assert.equal(row.followBtn.title, t('quiet.unavailableTitle'));
+        assert.equal(
+          row.followBtn.getAttribute('aria-label'),
+          t('follow.actionQuietAria', { name: 'Elena' }),
+        );
+        assert.equal(row.jumpBtn.title, t('quiet.unavailableTitle'));
+        assert.equal(
+          row.jumpBtn.getAttribute('aria-label'),
+          t('teleport.jumpToQuietAria', { name: 'Elena' }),
+        );
+        assert.equal(row.messageBtn.title, t('quiet.unavailableTitle'));
+        assert.equal(
+          row.messageBtn.getAttribute('aria-label'),
+          t('roster.messageQuietAria', { name: 'Elena' }),
+        );
+        assert.equal(row.ringBtn.title, t('quiet.unavailableTitle'));
+        assert.equal(
+          row.ringBtn.getAttribute('aria-label'),
+          t('roster.ringQuietAria', { name: 'Elena' }),
+        );
+
+        // 3. Back to Active -> hides note and clears tooltips
+        peer.status = 'active';
+        peer.quietMode = false;
+        updateRosterRowVoice(row, peer);
+        assert.equal(row.quietNote.hidden, true);
+        assert.equal(row.followBtn.disabled, false);
+        assert.equal(row.followBtn.title, '');
+        assert.equal(
+          row.followBtn.getAttribute('aria-label'),
+          t('follow.actionAria', { name: 'Elena' }),
+        );
+        assert.equal(row.jumpBtn.disabled, false);
+        assert.equal(row.messageBtn.disabled, false);
+        assert.equal(row.ringBtn.disabled, false);
+      }
+    }
+  } finally {
+    setLocale('en');
+  }
+});
+
+test('applyPresenceState routes Busy transitions to wayfinding.handlePeerBusy instead of handlePeerQuiet', () => {
+  const fnMatch = hudSessionSrc.match(
+    /function applyPresenceState\(id, status, afk, statusText, statusEmoji\)\s*\{[\s\S]*?\n {2}\}/,
   );
+  assert.ok(fnMatch, 'Expected applyPresenceState in src/hud-session.js');
+
+  const peer = { id: 'p-elena', name: 'Elena', status: 'active', afk: false, quietMode: false };
+  const busyCalls = [];
+  const quietCalls = [];
+  const voiceUpdates = [];
+  const cardSyncs = [];
+
+  const sandbox = {
+    self: { id: 'self-1', name: 'You' },
+    others: new Map([['p-elena', peer]]),
+    world: {},
+    districtMap: null,
+    hudRoomController: null,
+    normalizePresenceStatus,
+    normalizeCustomStatusText,
+    normalizeCustomStatusEmoji,
+    updateStatusPickerUI() {},
+    rosterUi: {
+      updatePeerPresence() {},
+      updatePeerVoice(_id, p) {
+        voiceUpdates.push(p.status);
+      },
+    },
+    syncOpenVisitorCard(id) {
+      cardSyncs.push(id);
+    },
+    wayfinding: {
+      handlePeerBusy(id, enabled) {
+        busyCalls.push({ id, enabled });
+      },
+      handlePeerQuiet(id, enabled) {
+        quietCalls.push({ id, enabled });
+      },
+    },
+  };
+
+  const applyPresenceState = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+  applyPresenceState('p-elena', 'busy', false, '', '');
+
+  assert.deepEqual(busyCalls, [{ id: 'p-elena', enabled: true }]);
+  assert.deepEqual(quietCalls, []);
+  assert.deepEqual(voiceUpdates, ['busy']);
+  assert.deepEqual(cardSyncs, ['p-elena']);
 });

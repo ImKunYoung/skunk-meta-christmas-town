@@ -817,6 +817,88 @@ test('Quiet Mode blocks startFollowing, stops active Follow Mode via handlePeerQ
   assert.equal(h.announcements.length, 1);
 });
 
+test('Busy status stops active Follow Mode via handlePeerBusy and stepFollow with Busy copy in EN and KO, while Quiet takes precedence', () => {
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const mateo = {
+    id: 'p2',
+    name: 'Mateo',
+    x: 0,
+    north: 12,
+    floor: 0,
+    angle: 0,
+    status: 'active',
+    quietMode: false,
+  };
+  const others = new Map([[mateo.id, mateo]]);
+  const h = createHudWayfindingHarness({ self, others });
+
+  try {
+    for (const locale of ['en', 'ko']) {
+      setLocale(locale);
+
+      // 1. Mid-follow Busy transition via handlePeerBusy stops, clears waypoint, and announces Busy copy
+      mateo.status = 'active';
+      mateo.quietMode = false;
+      assert.equal(h.controller.startFollowing(mateo.id), true);
+      h.toasts.length = 0;
+      h.announcements.length = 0;
+
+      mateo.status = 'busy';
+      h.controller.handlePeerBusy(mateo.id, true);
+      assert.equal(h.controller.isFollowingAny(), false);
+      assert.equal(h.controller.hasActiveWaypoint(), false);
+      assert.equal(h.toasts.length, 1);
+      assert.equal(h.toasts[0].title, WAYFINDING_MESSAGES[locale]['follow.busyTitle']);
+      const expectedBusy = WAYFINDING_MESSAGES[locale]['follow.busyDetail'].replace(
+        '{name}',
+        'Mateo',
+      );
+      assert.equal(h.toasts[0].detail, expectedBusy);
+      assert.deepEqual(h.announcements, [expectedBusy]);
+      assert.doesNotMatch(h.toasts[0].detail, /Quiet|조용한/);
+
+      // 2. stepFollow also stops with Busy copy if peer becomes Busy without handlePeerBusy
+      mateo.status = 'active';
+      mateo.quietMode = false;
+      assert.equal(h.controller.startFollowing(mateo.id), true);
+      h.toasts.length = 0;
+      h.announcements.length = 0;
+      mateo.status = 'busy';
+      h.controller.stepFollow({
+        dt: 0.2,
+        time: 1000,
+        moveFloor: (_x0, _n0, _x1, _n1, floor) => floor,
+        resolveSlidingStep,
+        canStand: () => true,
+        walkSpeed: WALK_SPEED,
+        runSpeed: RUN_SPEED,
+        onStepMoved: () => {},
+      });
+      assert.equal(h.controller.isFollowingAny(), false);
+      assert.equal(h.toasts[0].detail, expectedBusy);
+      assert.deepEqual(h.announcements, [expectedBusy]);
+
+      // 3. When both Busy and Quiet are active, Quiet copy takes precedence
+      mateo.status = 'active';
+      mateo.quietMode = false;
+      assert.equal(h.controller.startFollowing(mateo.id), true);
+      h.toasts.length = 0;
+      h.announcements.length = 0;
+      mateo.status = 'busy';
+      mateo.quietMode = true;
+      h.controller.handlePeerBusy(mateo.id, true);
+      const expectedQuiet = WAYFINDING_MESSAGES[locale]['follow.quietDetail'].replace(
+        '{name}',
+        'Mateo',
+      );
+      assert.equal(h.toasts[0].detail, expectedQuiet);
+      assert.deepEqual(h.announcements, [expectedQuiet]);
+    }
+  } finally {
+    setLocale('en');
+  }
+});
+
 test('startFollowing while riding transit returns false and emits localized toast and polite announcement', () => {
   const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
   const mateo = { id: 'p2', name: 'Mateo', x: 0, north: 12, floor: 0, angle: 0, quietMode: false };
@@ -1620,4 +1702,78 @@ test('alebrije waypoint anchors 3D beacon on resolved ground floor and auto-clea
   assert.equal(activeWaypoint?.kind, 'spot');
 
   soaring.dispose();
+});
+
+test('computeWaypointMetrics and wayfinding HUD label aerial targets as overhead sky altitude in EN/KO while anchoring beacon on ground floor', () => {
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0.9, angle: 0 };
+  const aerialTarget = {
+    kind: 'alebrije',
+    id: 'alebrije-plaza-jaguar',
+    title: 'Turquoise Jaguar Guardian',
+    x: 0,
+    north: 78,
+    floor: 0.9,
+    orbitFloor: 26,
+  };
+
+  const metrics = computeWaypointMetrics(self, aerialTarget);
+  assert.equal(metrics.distanceMeters, 78);
+  assert.equal(metrics.elevationKind, 'sky');
+  assert.equal(metrics.elevationMeters, '26.0');
+  assert.equal(metrics.skyAltitudeMeters, '26.0');
+
+  // Ground targets keep standard above/below/same elevation bands
+  const groundMetrics = computeWaypointMetrics(self, {
+    kind: 'spot',
+    id: 'crown',
+    x: 0,
+    north: 78,
+    floor: 8.1,
+  });
+  assert.equal(groundMetrics.elevationKind, 'above');
+  assert.equal(groundMetrics.elevationMeters, '7.2');
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 200);
+  camera.position.set(0, 2.5, 0);
+  camera.lookAt(0, 2.5, 10); // Looking south while target is north -> off-screen arrow visible
+  camera.updateMatrixWorld();
+
+  const h = createHudWayfindingHarness({ self, others: new Map(), scene, camera });
+  try {
+    setLocale('en');
+    h.controller.handleWaypointChange(aerialTarget);
+    h.controller.syncFrame(0.5);
+
+    const pillTextEn = h.byId.get('wayfinding-text').textContent;
+    assert.ok(
+      pillTextEn.includes('overhead · 26.0m sky'),
+      `expected English overhead sky cue in wayfinding pill, got: ${pillTextEn}`,
+    );
+    assert.ok(
+      !pillTextEn.includes('above'),
+      `wayfinding pill must not report sky altitude as climbable elevation above, got: ${pillTextEn}`,
+    );
+
+    setLocale('ko');
+    h.controller.refreshLocale();
+    const pillTextKo = h.byId.get('wayfinding-text').textContent;
+    assert.ok(
+      pillTextKo.includes('하늘 상공 26.0m'),
+      `expected Korean overhead sky cue in wayfinding pill, got: ${pillTextKo}`,
+    );
+
+    const beaconGroup = scene.getObjectByName('waypoint-beacon');
+    assert.ok(beaconGroup);
+    assert.equal(beaconGroup.visible, true);
+    assert.equal(beaconGroup.position.y, 0.9, '3D beacon must stay anchored on ground floor');
+    assert.equal(h.byId.get('waypoint-edge-arrow').hidden, false);
+
+    // Updating orbitFloor invalidates metrics & pill caches immediately
+    h.controller.handleWaypointChange({ ...aerialTarget, orbitFloor: 42.5 });
+    h.controller.syncFrame(0.6);
+    assert.ok(h.byId.get('wayfinding-text').textContent.includes('하늘 상공 42.5m'));
+  } finally {
+    setLocale('en');
+  }
 });

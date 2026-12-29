@@ -228,6 +228,7 @@ function setupDistrictMapHarness({
   register('g', 'modal-map-npcs', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-alebrijes', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-visitors', 'http://www.w3.org/2000/svg');
+  register('g', 'modal-map-selection', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-waypoint', 'http://www.w3.org/2000/svg');
   const selfGroup = register('g', 'modal-map-self', 'http://www.w3.org/2000/svg');
   selfGroup.append(createMockElement('polygon', { ns: 'http://www.w3.org/2000/svg' }));
@@ -1828,6 +1829,183 @@ test('Resident and Alebrije map pins are opt-in, refresh live snapshot coordinat
         (el) => el.dataset.pinId === patrollingNpc.id && el.classList.contains('is-search-match'),
       ),
       'search match under All filter must reveal matching resident pin with is-search-match',
+    );
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('alebrije detail card shows localized sky altitude, sets orbitFloor on waypoint, and clears on horizontal arrival regardless of floor delta', () => {
+  const reached = [];
+  const harness = setupDistrictMapHarness({
+    onWaypointReached: (target) => reached.push(target),
+  });
+  const { map, byId } = harness;
+
+  try {
+    setLocale('en');
+    map.open();
+    byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
+    const targetAl = alebrijes[0];
+    const targetAlName = localizeAlebrije(targetAl, 'en').name;
+    const firstAlBtn = byId
+      .get('journal-list')
+      .querySelectorAll('.journal-item-btn')
+      .find((btn) => btn.querySelector('.journal-item-title')?.textContent.includes(targetAlName));
+    assert.ok(firstAlBtn);
+    firstAlBtn.dispatchEvent({ type: 'click' });
+
+    const detailMeta = byId.get('map-detail-meta');
+    const expectedEnSky = t('map.skyAltitude', { value: (targetAl.cy ?? 0).toFixed(1) });
+    assert.ok(
+      detailMeta.children[0].textContent.includes(expectedEnSky),
+      `expected English sky altitude "${expectedEnSky}" in detail meta, got: ${detailMeta.children[0].textContent}`,
+    );
+    assert.ok(
+      !detailMeta.children[0].textContent.includes('Elev.'),
+      'alebrije detail card must not display terrace Elev. label',
+    );
+
+    setLocale('ko');
+    map.refreshLocale();
+    const expectedKoSky = t('map.skyAltitude', { value: (targetAl.cy ?? 0).toFixed(1) });
+    assert.ok(
+      detailMeta.children[0].textContent.includes(expectedKoSky),
+      `expected Korean sky altitude "${expectedKoSky}" in detail meta, got: ${detailMeta.children[0].textContent}`,
+    );
+    setLocale('en');
+    map.refreshLocale();
+
+    byId.get('map-detail-waypoint').dispatchEvent({ type: 'click' });
+    const wp = map.getWaypoint();
+    assert.equal(wp?.kind, 'alebrije');
+    assert.equal(wp?.orbitFloor, targetAl.cy);
+    assert.ok(wp.floor < wp.orbitFloor - 10, 'waypoint floor must remain ground viewing floor');
+
+    // Standing within 5.5m horizontally clears the aerial waypoint even if floor differs by >3.2m
+    harness.setSelf({
+      id: 'self',
+      name: 'Miguel',
+      color: '#ffd166',
+      x: wp.x + 2,
+      north: wp.north,
+      floor: wp.floor + 6.5,
+      angle: 0,
+    });
+    assert.equal(
+      map.checkWaypointReached(),
+      true,
+      'aerial waypoint must clear on horizontal arrival even when floorDiff > 3.2m',
+    );
+    assert.equal(map.getWaypoint(), null);
+    assert.equal(reached.length, 1);
+
+    // Ground landmark waypoint still enforces WAYPOINT_REACH_FLOOR (3.2m)
+    const landmarkPin = byId.get('modal-map-landmarks').children[0];
+    landmarkPin.dispatchEvent({ type: 'click' });
+    byId.get('map-detail-waypoint').dispatchEvent({ type: 'click' });
+    const groundWp = map.getWaypoint();
+    assert.equal(groundWp?.kind, 'spot');
+    harness.setSelf({
+      id: 'self',
+      name: 'Miguel',
+      color: '#ffd166',
+      x: groundWp.x,
+      north: groundWp.north,
+      floor: groundWp.floor + 5.0,
+      angle: 0,
+    });
+    assert.equal(
+      map.checkWaypointReached(),
+      false,
+      'ground landmark waypoint must still require floorDiff <= 3.2m',
+    );
+    assert.ok(
+      map.getWaypoint(),
+      'ground landmark waypoint must remain active when floorDiff > 3.2m',
+    );
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('transient SVG selection reticle renders for Event, Resident, and Alebrije selections, preserves active waypoint, and clears on dismiss or static pin selection', () => {
+  const harness = setupDistrictMapHarness();
+  const { map, byId } = harness;
+
+  try {
+    setLocale('en');
+    map.open();
+    const selectionLayer = byId.get('modal-map-selection');
+    assert.equal(selectionLayer.children.length, 0, 'selection reticle starts empty');
+
+    // Set an active landmark waypoint first to verify journal inspection leaves it intact
+    const firstLandmark = byId.get('modal-map-landmarks').children[0];
+    firstLandmark.dispatchEvent({ type: 'click' });
+    assert.equal(
+      selectionLayer.children.length,
+      0,
+      'selecting a static landmark pin must not render transient selection reticle',
+    );
+    byId.get('map-detail-waypoint').dispatchEvent({ type: 'click' });
+    const initialWaypointId = map.getWaypoint()?.id;
+    assert.ok(initialWaypointId);
+
+    // 1. Selecting a Walking Event renders a single selection reticle at event coordinates without replacing waypoint
+    byId.get('journal-view-events').dispatchEvent({ type: 'click' });
+    const firstEventBtn = byId.get('journal-list').querySelector('.journal-item-btn');
+    assert.ok(firstEventBtn);
+    firstEventBtn.dispatchEvent({ type: 'click' });
+
+    assert.equal(selectionLayer.children.length, 1);
+    const reticle = selectionLayer.children[0];
+    assert.ok(reticle.classList.contains('map-selection-reticle'));
+    assert.equal(reticle.getAttribute('data-selection-kind'), 'event');
+    assert.ok(reticle.querySelector('.pin-scale-group'), 'reticle must scale via .pin-scale-group');
+    assert.equal(
+      map.getWaypoint()?.id,
+      initialWaypointId,
+      'inspecting an event must keep existing active waypoint intact',
+    );
+
+    // 2. Switching to a Resident reuses the single reticle and updates its kind/transform
+    byId.get('journal-view-npcs').dispatchEvent({ type: 'click' });
+    const firstNpcBtn = byId.get('journal-list').querySelector('.journal-item-btn');
+    assert.ok(firstNpcBtn);
+    firstNpcBtn.dispatchEvent({ type: 'click' });
+    assert.equal(selectionLayer.children.length, 1);
+    assert.equal(selectionLayer.children[0], reticle);
+    assert.equal(reticle.getAttribute('data-selection-kind'), 'npc');
+    assert.equal(map.getWaypoint()?.id, initialWaypointId);
+
+    // 3. Switching to an Alebrije moves the reticle to the alebrije coordinates
+    byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
+    const firstAlBtn = byId.get('journal-list').querySelector('.journal-item-btn');
+    assert.ok(firstAlBtn);
+    firstAlBtn.dispatchEvent({ type: 'click' });
+    assert.equal(selectionLayer.children.length, 1);
+    assert.equal(selectionLayer.children[0], reticle);
+    assert.equal(reticle.getAttribute('data-selection-kind'), 'alebrije');
+
+    // 4. Selecting a static transit pin removes the transient selection reticle
+    const firstTransit = byId.get('modal-map-transit').children[0];
+    firstTransit.dispatchEvent({ type: 'click' });
+    assert.equal(
+      selectionLayer.children.length,
+      0,
+      'selecting a static transit pin must remove the transient selection reticle',
+    );
+
+    // 5. Re-selecting an Event and dismissing the detail card removes the reticle
+    firstEventBtn.dispatchEvent({ type: 'click' });
+    assert.equal(selectionLayer.children.length, 1);
+    byId.get('map-detail-close').dispatchEvent({ type: 'click' });
+    assert.equal(
+      selectionLayer.children.length,
+      0,
+      'dismissing the detail card must remove the transient selection reticle',
     );
   } finally {
     setLocale('en');

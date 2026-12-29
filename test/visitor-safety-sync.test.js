@@ -247,6 +247,7 @@ function createMapHarness({ self, others, blockedPeers = new Set(), onTeleport =
     register('strong', 'map-detail-title'),
     register('p', 'map-detail-meta'),
     register('p', 'map-detail-extra'),
+    register('button', 'map-detail-follow'),
     register('button', 'map-detail-warp'),
     register('button', 'map-detail-waypoint'),
     register('button', 'map-detail-close'),
@@ -326,6 +327,8 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
   assert.deepEqual(projectVisitorAvailability(peer, { own: true, blockedPeers }), {
     blocked: false,
     quiet: false,
+    busy: false,
+    unavailableReason: null,
     canLocate: false,
     canFollow: false,
     canJump: false,
@@ -336,6 +339,8 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
   assert.deepEqual(projectVisitorAvailability(peer), {
     blocked: false,
     quiet: false,
+    busy: false,
+    unavailableReason: null,
     canLocate: true,
     canFollow: true,
     canJump: true,
@@ -346,6 +351,8 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
   assert.deepEqual(projectVisitorAvailability(quietPeer), {
     blocked: false,
     quiet: true,
+    busy: false,
+    unavailableReason: 'quiet',
     canLocate: true,
     canFollow: false,
     canJump: false,
@@ -356,6 +363,8 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
   assert.deepEqual(projectVisitorAvailability(peer, { blockedPeers }), {
     blocked: true,
     quiet: false,
+    busy: false,
+    unavailableReason: 'blocked',
     canLocate: false,
     canFollow: false,
     canJump: false,
@@ -366,6 +375,8 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
   assert.deepEqual(projectVisitorAvailability(quietPeer, { isBlocked: (id) => id === 'p3' }), {
     blocked: true,
     quiet: true,
+    busy: false,
+    unavailableReason: 'blocked',
     canLocate: false,
     canFollow: false,
     canJump: false,
@@ -642,33 +653,130 @@ test('District Map renders Quiet badge and disables Jump to with explanation for
   }
 });
 
-test('Quiet Mode disabled aria-labels satisfy WCAG SC 2.5.3 Label in Name in EN and KO', () => {
+test('District Map detail card and Visitors sidebar show Busy copy for Busy peers and Quiet copy when both Busy and Quiet are active', () => {
+  const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0, angle: 0, color: '#ffc174' };
+  const marisol = {
+    id: 'p1',
+    name: 'Marisol',
+    x: 18,
+    north: 12,
+    floor: 0,
+    color: '#45e3ce',
+    status: 'busy',
+    quietMode: false,
+  };
+  const others = new Map([['p1', marisol]]);
+  const teleports = [];
+
+  const harness = createMapHarness({
+    self,
+    others,
+    onTeleport: (payload) => teleports.push(payload),
+  });
+  try {
+    const { map, byId } = harness;
+    for (const locale of ['en', 'ko']) {
+      setLocale(locale);
+      marisol.status = 'busy';
+      marisol.quietMode = false;
+      map.open({ tab: 'visitors', focusVisitorId: marisol.id });
+      map.syncVisitors();
+
+      // Visitors sidebar: no Quiet badge, Jump button disabled with Busy tooltip + aria-label
+      assert.equal(byId.get('modal-visitors-list').querySelector('.visitor-quiet-badge'), null);
+      const sidebarJumpBtn = byId.get('modal-visitors-list').querySelector('.visitor-card-jump');
+      assert.ok(sidebarJumpBtn);
+      assert.equal(sidebarJumpBtn.disabled, true);
+      assert.equal(sidebarJumpBtn.getAttribute('title'), t('presence.busyUnavailableTitle'));
+      assert.equal(
+        sidebarJumpBtn.getAttribute('aria-label'),
+        t('teleport.jumpToBusyAria', { name: 'Marisol' }),
+      );
+
+      // Detail card: Busy explanation, disabled Follow and Jump with Busy tooltip + aria-label
+      assert.equal(byId.get('map-detail-meta').querySelector('.detail-quiet-badge'), null);
+      assert.ok(
+        byId.get('map-detail-extra').textContent.includes(t('presence.busyUnavailableTitle')),
+      );
+      const detailFollowBtn = byId.get('map-detail-follow');
+      assert.equal(detailFollowBtn.disabled, true);
+      assert.equal(detailFollowBtn.getAttribute('title'), t('presence.busyUnavailableTitle'));
+      assert.equal(
+        detailFollowBtn.getAttribute('aria-label'),
+        t('follow.actionBusyAria', { name: 'Marisol' }),
+      );
+      const detailWarpBtn = byId.get('map-detail-warp');
+      assert.equal(detailWarpBtn.disabled, true);
+      assert.equal(detailWarpBtn.getAttribute('title'), t('presence.busyUnavailableTitle'));
+      assert.equal(
+        detailWarpBtn.getAttribute('aria-label'),
+        t('teleport.jumpToBusyAria', { name: 'Marisol' }),
+      );
+
+      // Both Busy and Quiet active -> Quiet copy takes precedence
+      marisol.quietMode = true;
+      map.syncVisitors();
+      assert.equal(sidebarJumpBtn.getAttribute('title'), t('quiet.unavailableTitle'));
+      assert.equal(
+        sidebarJumpBtn.getAttribute('aria-label'),
+        t('teleport.jumpToQuietAria', { name: 'Marisol' }),
+      );
+      assert.ok(byId.get('map-detail-extra').textContent.includes(t('quiet.unavailableTitle')));
+      assert.equal(detailFollowBtn.getAttribute('title'), t('quiet.unavailableTitle'));
+      assert.equal(
+        detailFollowBtn.getAttribute('aria-label'),
+        t('follow.actionQuietAria', { name: 'Marisol' }),
+      );
+      assert.equal(detailWarpBtn.getAttribute('title'), t('quiet.unavailableTitle'));
+      assert.equal(
+        detailWarpBtn.getAttribute('aria-label'),
+        t('teleport.jumpToQuietAria', { name: 'Marisol' }),
+      );
+    }
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('Quiet Mode and Busy disabled aria-labels satisfy WCAG SC 2.5.3 Label in Name in EN and KO', () => {
   for (const locale of ['en', 'ko']) {
     const msgs = MESSAGES[locale];
     const jumpVisible = msgs['teleport.jumpTo'].toLowerCase();
-    const jumpQuietAria = msgs['teleport.jumpToQuietAria']
-      .replace('{name}', 'Marisol')
-      .toLowerCase();
-    assert.ok(
-      jumpQuietAria.startsWith(jumpVisible),
-      `Expected teleport.jumpToQuietAria (${locale}) to start with "${jumpVisible}", got "${jumpQuietAria}"`,
-    );
+    for (const key of ['teleport.jumpToQuietAria', 'teleport.jumpToBusyAria']) {
+      const aria = msgs[key].replace('{name}', 'Marisol').toLowerCase();
+      assert.ok(
+        aria.startsWith(jumpVisible),
+        `Expected ${key} (${locale}) to start with "${jumpVisible}", got "${aria}"`,
+      );
+    }
 
     const msgVisible = msgs['roster.message'].toLowerCase();
-    const msgQuietAria = msgs['roster.messageQuietAria'].replace('{name}', 'Marisol').toLowerCase();
-    assert.ok(
-      msgQuietAria.startsWith(msgVisible),
-      `Expected roster.messageQuietAria (${locale}) to start with "${msgVisible}", got "${msgQuietAria}"`,
-    );
+    for (const key of ['roster.messageQuietAria', 'roster.messageBusyAria']) {
+      const aria = msgs[key].replace('{name}', 'Marisol').toLowerCase();
+      assert.ok(
+        aria.startsWith(msgVisible),
+        `Expected ${key} (${locale}) to start with "${msgVisible}", got "${aria}"`,
+      );
+    }
+
+    const ringVisible = msgs['roster.ring'].toLowerCase();
+    for (const key of ['roster.ringQuietAria', 'roster.ringBusyAria']) {
+      const aria = msgs[key].replace('{name}', 'Marisol').toLowerCase();
+      assert.ok(
+        aria.startsWith(ringVisible),
+        `Expected ${key} (${locale}) to start with "${ringVisible}", got "${aria}"`,
+      );
+    }
 
     const followVisible = msgs['follow.action'].toLowerCase();
-    const followQuietAria = msgs['follow.actionQuietAria']
-      .replace('{name}', 'Marisol')
-      .toLowerCase();
-    assert.ok(
-      followQuietAria.startsWith(followVisible),
-      `Expected follow.actionQuietAria (${locale}) to start with "${followVisible}", got "${followQuietAria}"`,
-    );
+    for (const key of ['follow.actionQuietAria', 'follow.actionBusyAria']) {
+      const aria = msgs[key].replace('{name}', 'Marisol').toLowerCase();
+      assert.ok(
+        aria.startsWith(followVisible),
+        `Expected ${key} (${locale}) to start with "${followVisible}", got "${aria}"`,
+      );
+    }
   }
 });
 

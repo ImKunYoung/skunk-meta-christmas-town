@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { projectVisitorAvailability } from '../shared/presence.js';
-import { restoreFocusBeforeHide } from './focus.js';
+import { setElementHidden } from './focus.js';
 import { getLocale, t } from './i18n-core.js';
 import { formatMinimapWaypointLabel, lerpAngle } from './navigation-helpers.js';
 
@@ -18,6 +18,8 @@ export const WAYFINDING_MESSAGES = {
     'follow.disconnectedDetail': '{name} is no longer in the district.',
     'follow.quietTitle': 'Follow ended',
     'follow.quietDetail': '{name} enabled Quiet mode.',
+    'follow.busyTitle': 'Follow ended',
+    'follow.busyDetail': '{name} switched to Busy.',
     'follow.ridingTitle': 'Follow unavailable',
     'follow.ridingDetail': 'Follow mode is unavailable while riding transit.',
     'follow.blockedTitle': 'Path blocked',
@@ -27,6 +29,7 @@ export const WAYFINDING_MESSAGES = {
     'follow.transitDetail':
       'Auto-walk paused. Use nearby transit or click Jump to. Beacon stays active.',
     'wayfinding.hudWaypoint': '{title} · {distance} m · {elevation}',
+    'wayfinding.skyOverhead': 'overhead · {meters}m sky',
     'wayfinding.clearAria': 'Clear waypoint',
   },
   ko: {
@@ -42,6 +45,8 @@ export const WAYFINDING_MESSAGES = {
     'follow.disconnectedDetail': '{name} 님이 도시를 떠났습니다.',
     'follow.quietTitle': '따라가기 종료',
     'follow.quietDetail': '{name} 님이 조용한 모드를 켰습니다.',
+    'follow.busyTitle': '따라가기 종료',
+    'follow.busyDetail': '{name} 님이 바쁨 상태로 전환했습니다.',
     'follow.ridingTitle': '따라가기 불가',
     'follow.ridingDetail': '교통 탑승 중에는 따라가기 모드를 사용할 수 없습니다.',
     'follow.blockedTitle': '경로가 막혀 일시정지됨',
@@ -51,6 +56,7 @@ export const WAYFINDING_MESSAGES = {
     'follow.transitDetail':
       '자동 이동이 일시정지되었습니다. 교통을 이용하거나 이동 버튼을 누르세요. 목적지 신호는 유지됩니다.',
     'wayfinding.hudWaypoint': '{title}까지 {distance} m · {elevation}',
+    'wayfinding.skyOverhead': '하늘 상공 {meters}m',
     'wayfinding.clearAria': '해제, 목적지 해제',
   },
 };
@@ -74,12 +80,36 @@ const OFFSCREEN_FRUSTUM_LIMIT = 0.96;
 const FOLLOW_RESUME_DIST = 2.85;
 const FOLLOW_TRAIL_BLEND_DIST = 3.6;
 
+function isAerialTarget(target) {
+  return Boolean(target && (target.kind === 'alebrije' || Number.isFinite(target.orbitFloor)));
+}
+
+function resolveBeaconFloor(target) {
+  if (!target) return 0;
+  if (Number.isFinite(target.groundFloor)) return target.groundFloor;
+  return Number.isFinite(target.floor) ? target.floor : 0;
+}
+
 export function computeWaypointMetrics(self, target) {
   if (!self || !target) return null;
   const dx = (target.x ?? 0) - (self.x ?? 0);
   const dn = (target.north ?? 0) - (self.north ?? 0);
   const exactDistance = Math.hypot(dx, dn);
   const distanceMeters = Math.round(exactDistance);
+  if (isAerialTarget(target)) {
+    const rawAltitude = Number.isFinite(target.orbitFloor)
+      ? target.orbitFloor
+      : (target.floor ?? 0);
+    const skyAltitude = Math.abs(rawAltitude).toFixed(1);
+    return {
+      dx,
+      dn,
+      distanceMeters,
+      elevationMeters: skyAltitude,
+      skyAltitudeMeters: skyAltitude,
+      elevationKind: 'sky',
+    };
+  }
   const deltaFloor = (target.floor ?? 0) - (self.floor ?? 0);
   const absDeltaFloor = Math.abs(deltaFloor);
   let elevationKind = 'same';
@@ -296,6 +326,8 @@ export function createWayfindingController({
   let metricsTargetX = Number.NaN;
   let metricsTargetNorth = Number.NaN;
   let metricsTargetFloor = Number.NaN;
+  let metricsTargetKind = '';
+  let metricsTargetOrbitFloor = Number.NaN;
   let cachedMetrics = null;
 
   let pillDirtyValid = false;
@@ -309,6 +341,7 @@ export function createWayfindingController({
   let pillWpX = Number.NaN;
   let pillWpNorth = Number.NaN;
   let pillWpFloor = Number.NaN;
+  let pillWpOrbitFloor = Number.NaN;
   let pillFollowId = null;
   let pillPausedReason = null;
   let pillHasTargetPeer = false;
@@ -362,6 +395,8 @@ export function createWayfindingController({
     const tx = target.x ?? 0;
     const tn = target.north ?? 0;
     const tf = target.floor ?? 0;
+    const tk = target.kind ?? '';
+    const tof = Number.isFinite(target.orbitFloor) ? target.orbitFloor : Number.NaN;
     if (
       metricsCacheValid &&
       cachedMetrics &&
@@ -370,7 +405,9 @@ export function createWayfindingController({
       metricsSelfFloor === sf &&
       metricsTargetX === tx &&
       metricsTargetNorth === tn &&
-      metricsTargetFloor === tf
+      metricsTargetFloor === tf &&
+      metricsTargetKind === tk &&
+      Object.is(metricsTargetOrbitFloor, tof)
     ) {
       return cachedMetrics;
     }
@@ -380,6 +417,8 @@ export function createWayfindingController({
     metricsTargetX = tx;
     metricsTargetNorth = tn;
     metricsTargetFloor = tf;
+    metricsTargetKind = tk;
+    metricsTargetOrbitFloor = tof;
     cachedMetrics = computeWaypointMetrics(self, target);
     metricsCacheValid = Boolean(cachedMetrics);
     return cachedMetrics;
@@ -462,7 +501,7 @@ export function createWayfindingController({
       getViewport: () => host.getViewport(),
       setTarget(target) {
         if (target && Number.isFinite(target.x) && Number.isFinite(target.north)) {
-          const floor = Number.isFinite(target.floor) ? target.floor : 0;
+          const floor = resolveBeaconFloor(target);
           group.position.set(target.x, floor, -target.north);
           const visible = !isPhotoMode() && Boolean(getSelf());
           group.visible = visible;
@@ -494,7 +533,7 @@ export function createWayfindingController({
         }
         const x = activeWaypoint.x;
         const north = activeWaypoint.north;
-        const floor = Number.isFinite(activeWaypoint.floor) ? activeWaypoint.floor : 0;
+        const floor = resolveBeaconFloor(activeWaypoint);
         const baseY = activeWaypoint.kind === 'visitor' ? 2.65 : 2.35;
         if (
           lastVisible &&
@@ -529,7 +568,7 @@ export function createWayfindingController({
       },
       project(viewport = null) {
         if (!activeWaypoint || isPhotoMode()) return null;
-        const floor = Number.isFinite(activeWaypoint.floor) ? activeWaypoint.floor : 0;
+        const floor = resolveBeaconFloor(activeWaypoint);
         const markerY = floor + (activeWaypoint.kind === 'visitor' ? 2.65 : 2.35);
         worldPos.set(activeWaypoint.x, markerY, -activeWaypoint.north);
         viewPos.copy(worldPos).applyMatrix4(host.camera.matrixWorldInverse);
@@ -557,6 +596,9 @@ export function createWayfindingController({
 
   function formatElevationLabel(metrics) {
     if (!metrics || metrics.elevationKind === 'same') return t('locate.sameLevel');
+    if (metrics.elevationKind === 'sky') {
+      return wt('wayfinding.skyOverhead', { meters: metrics.elevationMeters });
+    }
     return metrics.elevationKind === 'above'
       ? t('locate.above', { meters: metrics.elevationMeters })
       : t('locate.below', { meters: metrics.elevationMeters });
@@ -581,13 +623,10 @@ export function createWayfindingController({
       ) {
         return;
       }
-      if (!wayfindingPill.hidden) {
-        restoreFocusBeforeHide(wayfindingPill, {
-          doc,
-          fallback: focusWorld,
-        });
-      }
-      wayfindingPill.hidden = true;
+      setElementHidden(wayfindingPill, true, {
+        doc,
+        fallback: focusWorld,
+      });
       delete wayfindingPill.dataset.mode;
       delete wayfindingPill.dataset.paused;
       lastWayfindingHudKey = '';
@@ -610,6 +649,9 @@ export function createWayfindingController({
     const wpX = activeWaypoint.x ?? 0;
     const wpNorth = activeWaypoint.north ?? 0;
     const wpFloor = activeWaypoint.floor ?? 0;
+    const wpOrbitFloor = Number.isFinite(activeWaypoint.orbitFloor)
+      ? activeWaypoint.orbitFloor
+      : Number.NaN;
     const followId = followState?.id ?? null;
     const isFollowing = Boolean(followState && wpKind === 'visitor' && followId === wpId);
     const pausedReason = isFollowing ? (followState.pausedReason ?? null) : null;
@@ -634,6 +676,7 @@ export function createWayfindingController({
       pillWpX === wpX &&
       pillWpNorth === wpNorth &&
       pillWpFloor === wpFloor &&
+      Object.is(pillWpOrbitFloor, wpOrbitFloor) &&
       pillFollowId === followId &&
       pillPausedReason === pausedReason &&
       pillHasTargetPeer === hasTargetPeer &&
@@ -657,6 +700,7 @@ export function createWayfindingController({
     pillWpX = wpX;
     pillWpNorth = wpNorth;
     pillWpFloor = wpFloor;
+    pillWpOrbitFloor = wpOrbitFloor;
     pillFollowId = followId;
     pillPausedReason = pausedReason;
     pillHasTargetPeer = hasTargetPeer;
@@ -707,14 +751,11 @@ export function createWayfindingController({
         wayfindingAction.setAttribute('aria-label', actionAria);
       }
       if (wayfindingJump) {
-        if (!canJumpPaused && !wayfindingJump.hidden) {
-          restoreFocusBeforeHide(wayfindingJump, {
-            doc,
-            candidates: [wayfindingAction],
-            fallback: focusWorld,
-          });
-        }
-        wayfindingJump.hidden = !canJumpPaused;
+        setElementHidden(wayfindingJump, !canJumpPaused, {
+          doc,
+          candidates: [wayfindingAction],
+          fallback: focusWorld,
+        });
         if (canJumpPaused) {
           wayfindingJump.textContent = t('teleport.jumpTo');
           wayfindingJump.setAttribute('aria-label', jumpAria);
@@ -753,7 +794,7 @@ export function createWayfindingController({
     const wpId = activeWaypoint.id ?? '';
     const wpX = activeWaypoint.x ?? 0;
     const wpNorth = activeWaypoint.north ?? 0;
-    const wpFloor = Number.isFinite(activeWaypoint.floor) ? activeWaypoint.floor : 0;
+    const wpFloor = resolveBeaconFloor(activeWaypoint);
     const followId = followState?.id ?? null;
 
     const camera = activeBeacon?.camera ?? null;
@@ -890,6 +931,10 @@ export function createWayfindingController({
         const detail = wt('follow.quietDetail', { name: prev.name });
         showToast(wt('follow.quietTitle'), detail);
         announcer.announcePolite(detail);
+      } else if (reason === 'busy') {
+        const detail = wt('follow.busyDetail', { name: prev.name });
+        showToast(wt('follow.busyTitle'), detail);
+        announcer.announcePolite(detail);
       } else {
         announcer.announcePolite(wt('follow.stoppedAnnounce', { name: prev.name }));
       }
@@ -984,8 +1029,12 @@ export function createWayfindingController({
       stopFollowing({ reason: 'disconnected', clearWaypoint: true });
       return;
     }
-    if (!projectVisitorAvailability(target, { blockedPeers }).canFollow) {
-      stopFollowing({ reason: 'quiet', clearWaypoint: true });
+    const availability = projectVisitorAvailability(target, { blockedPeers });
+    if (!availability.canFollow) {
+      stopFollowing({
+        reason: availability.unavailableReason === 'busy' ? 'busy' : 'quiet',
+        clearWaypoint: true,
+      });
       return;
     }
     if (!canStand(target.x, target.north, target.floor)) {
@@ -1132,6 +1181,13 @@ export function createWayfindingController({
     handlePeerQuiet(id, enabled) {
       if (enabled && followState?.id === id) {
         stopFollowing({ reason: 'quiet', clearWaypoint: true });
+      }
+    },
+    handlePeerBusy(id, enabled) {
+      if (enabled && followState?.id === id) {
+        const target = getOthers().get(id);
+        const reason = target?.quietMode ? 'quiet' : 'busy';
+        stopFollowing({ reason, clearWaypoint: true });
       }
     },
     setPhotoMode(active) {

@@ -1,6 +1,6 @@
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
 import { setFieldErrorState } from './field-error.js';
-import { restoreFocusBeforeDisable, restoreFocusBeforeHide } from './focus.js';
+import { setElementDisabled, setElementHidden } from './focus.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
 import { t } from './i18n-core.js';
 import {
@@ -241,6 +241,8 @@ export const HOST_MODERATION_CONTROLS_HTML = `
     <button id="hud-room-gather-all" type="button" class="hud-room-secondary-btn hud-room-gather-btn" data-i18n="room.hostGatherAll">Gather everyone here</button>
     <button id="hud-room-mute-all" type="button" class="hud-room-secondary-btn" data-i18n="room.hostMuteAll">Mute all</button>
     <button id="hud-room-lower-all-hands" type="button" class="hud-room-secondary-btn" data-i18n="room.hostLowerAllHands">Lower all hands</button>
+    <button id="hud-room-mics-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostMicsLockToggle">Lock audience mics</button>
+    <button id="hud-room-chat-pause-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostChatPauseToggle">Pause room chat</button>
   </div>
   <p id="hud-room-gather-status" class="hud-room-note" hidden></p>
 </div>
@@ -329,6 +331,8 @@ export function createHudRoomSwitcherController({
   const gatherStatusEl = byIdEl('hud-room-gather-status');
   const muteAllEl = byIdEl('hud-room-mute-all');
   const lowerAllHandsEl = byIdEl('hud-room-lower-all-hands');
+  const micsLockToggleEl = byIdEl('hud-room-mics-lock-toggle');
+  const chatPauseToggleEl = byIdEl('hud-room-chat-pause-toggle');
   if (
     hostControlsEl &&
     !byIdEl('hud-room-host-topic-form') &&
@@ -364,14 +368,10 @@ export function createHudRoomSwitcherController({
   }
 
   function disableGatherAllButton() {
-    if (!gatherAllEl) return;
-    if (!gatherAllEl.disabled) {
-      restoreFocusBeforeDisable(gatherAllEl, {
-        doc: getDoc(),
-        candidates: [muteAllEl, lowerAllHandsEl, unlistedToggleEl, summaryEl],
-      });
-    }
-    gatherAllEl.disabled = true;
+    setElementDisabled(gatherAllEl, true, {
+      doc: getDoc(),
+      candidates: [muteAllEl, lowerAllHandsEl, unlistedToggleEl, summaryEl],
+    });
   }
 
   function syncGatherCooldownUI() {
@@ -520,13 +520,10 @@ export function createHudRoomSwitcherController({
     const opener = passcodePromptOpener;
     passcodePromptOpener = null;
     promptTargetRoomId = null;
-    if (passcodePromptEl && !passcodePromptEl.hidden) {
-      restoreFocusBeforeHide(passcodePromptEl, {
-        doc: getDoc(),
-        candidates: [opener, inputEl, summaryEl],
-      });
-    }
-    if (passcodePromptEl) passcodePromptEl.hidden = true;
+    setElementHidden(passcodePromptEl, true, {
+      doc: getDoc(),
+      candidates: [opener, inputEl, summaryEl],
+    });
     if (clearInputValue && passcodePromptInputEl) passcodePromptInputEl.value = '';
   }
 
@@ -719,13 +716,10 @@ export function createHudRoomSwitcherController({
   function renderHostControls(activeRoomId, roomSettings, { announceHostPasscode = false } = {}) {
     if (!hostControlsEl) return;
     const isHostInCustom = !isAutoOverflowRoom(activeRoomId) && Boolean(roomSettings?.isHost);
-    if (!isHostInCustom && !hostControlsEl.hidden) {
-      restoreFocusBeforeHide(hostControlsEl, {
-        doc: getDoc(),
-        candidates: [inputEl, summaryEl],
-      });
-    }
-    hostControlsEl.hidden = !isHostInCustom;
+    setElementHidden(hostControlsEl, !isHostInCustom, {
+      doc: getDoc(),
+      candidates: [inputEl, summaryEl],
+    });
     if (!isHostInCustom) {
       pendingHostPasscodeAction = null;
       clearGatherCooldown();
@@ -734,6 +728,8 @@ export function createHudRoomSwitcherController({
     }
     const isUnlisted = Boolean(roomSettings?.unlisted);
     const isLocked = Boolean(roomSettings?.locked);
+    const isMicsLocked = Boolean(roomSettings?.micsLocked);
+    const isChatPaused = Boolean(roomSettings?.chatPaused);
     const hasPasscode = Boolean(roomSettings?.hasPasscode);
     const currentTopic = typeof roomSettings?.topic === 'string' ? roomSettings.topic : '';
     if (unlistedToggleEl) {
@@ -744,15 +740,10 @@ export function createHudRoomSwitcherController({
       lockToggleEl.setAttribute('aria-pressed', String(isLocked));
       lockToggleEl.classList.toggle('is-active', isLocked);
     }
-    if (hostPasscodeClearEl) {
-      if (!hasPasscode && !hostPasscodeClearEl.hidden) {
-        restoreFocusBeforeHide(hostPasscodeClearEl, {
-          doc: getDoc(),
-          candidates: [hostPasscodeInputEl, lockToggleEl, summaryEl],
-        });
-      }
-      hostPasscodeClearEl.hidden = !hasPasscode;
-    }
+    setElementHidden(hostPasscodeClearEl, !hasPasscode, {
+      doc: getDoc(),
+      candidates: [hostPasscodeInputEl, lockToggleEl, summaryEl],
+    });
     if (hostPasscodeStatusEl) {
       hostPasscodeStatusEl.hidden = !hasPasscode;
     }
@@ -789,13 +780,10 @@ export function createHudRoomSwitcherController({
     }
     if (hostTopicClearEl) {
       hostTopicClearEl.textContent = t('room.hostTopicClear');
-      if (!currentTopic && !hostTopicClearEl.hidden) {
-        restoreFocusBeforeHide(hostTopicClearEl, {
-          doc: getDoc(),
-          candidates: [hostTopicInputEl, hostTopicSaveEl, summaryEl],
-        });
-      }
-      hostTopicClearEl.hidden = !currentTopic;
+      setElementHidden(hostTopicClearEl, !currentTopic, {
+        doc: getDoc(),
+        candidates: [hostTopicInputEl, hostTopicSaveEl, summaryEl],
+      });
     }
     if (hostModerationLabelEl) {
       hostModerationLabelEl.textContent = t('room.hostModerationLabel');
@@ -809,6 +797,16 @@ export function createHudRoomSwitcherController({
     if (lowerAllHandsEl) {
       lowerAllHandsEl.textContent = t('room.hostLowerAllHands');
     }
+    if (micsLockToggleEl) {
+      micsLockToggleEl.textContent = t('room.hostMicsLockToggle');
+      micsLockToggleEl.setAttribute('aria-pressed', String(isMicsLocked));
+      micsLockToggleEl.classList.toggle('is-active', isMicsLocked);
+    }
+    if (chatPauseToggleEl) {
+      chatPauseToggleEl.textContent = t('room.hostChatPauseToggle');
+      chatPauseToggleEl.setAttribute('aria-pressed', String(isChatPaused));
+      chatPauseToggleEl.classList.toggle('is-active', isChatPaused);
+    }
     syncGatherCooldownUI();
   }
 
@@ -818,24 +816,14 @@ export function createHudRoomSwitcherController({
     const pendingTargetRoomId = pendingSwitch?.targetRoomId ?? state.pendingTargetRoomId ?? null;
     const { roomSummary, roomFetchFailed } = state;
     const switching = Boolean(pendingTargetRoomId);
-    if (applyEl) {
-      if (switching && !applyEl.disabled) {
-        restoreFocusBeforeDisable(applyEl, {
-          doc: getDoc(),
-          candidates: [inputEl, summaryEl],
-        });
-      }
-      applyEl.disabled = switching;
-    }
-    if (passcodePromptSubmitEl) {
-      if (switching && !passcodePromptSubmitEl.disabled) {
-        restoreFocusBeforeDisable(passcodePromptSubmitEl, {
-          doc: getDoc(),
-          candidates: [passcodePromptCancelEl, passcodePromptInputEl, summaryEl],
-        });
-      }
-      passcodePromptSubmitEl.disabled = switching;
-    }
+    setElementDisabled(applyEl, switching, {
+      doc: getDoc(),
+      candidates: [inputEl, summaryEl],
+    });
+    setElementDisabled(passcodePromptSubmitEl, switching, {
+      doc: getDoc(),
+      candidates: [passcodePromptCancelEl, passcodePromptInputEl, summaryEl],
+    });
     let statusText = '';
     if (switching) {
       statusText = t('room.switchingTo', {
@@ -1003,6 +991,16 @@ export function createHudRoomSwitcherController({
 
   lowerAllHandsEl?.addEventListener('click', () => {
     onLowerAllHands?.();
+  });
+
+  micsLockToggleEl?.addEventListener('click', () => {
+    const current = Boolean(getState()?.roomSettings?.micsLocked);
+    onUpdateRoomSettings?.({ micsLocked: !current });
+  });
+
+  chatPauseToggleEl?.addEventListener('click', () => {
+    const current = Boolean(getState()?.roomSettings?.chatPaused);
+    onUpdateRoomSettings?.({ chatPaused: !current });
   });
 
   hostPasscodeFormEl?.addEventListener('submit', (event) => {

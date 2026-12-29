@@ -114,9 +114,13 @@ import {
 import { createHudToastController } from './hud-toasts.js';
 import {
   getLocale,
+  hasDistrictKoData,
   hasLocaleData,
   hasLocaleMessages,
+  hasNpcDialogue,
+  loadDistrictKo,
   loadLocaleData,
+  loadNpcDialogue,
   localizeAlebrije,
   localizeBench,
   localizeCableCar,
@@ -1011,6 +1015,7 @@ export function createHudSession(bridge) {
       if (!meetingRuntime) {
         meetingRuntime = mod.createPrivateMeetingRuntime({
           mountSlideReader: mod.mountMeetingSlideReader,
+          hudEl: hud,
           hudStack,
           getElementById: get,
           applyStaticLocale,
@@ -1270,6 +1275,7 @@ export function createHudSession(bridge) {
   let drag;
   let stick;
   let activeAction = null;
+  let npcTalkPending = false;
   let actionCandidates = [];
   let activeActionIndex = -1;
   let manualSelectionId = null;
@@ -1294,10 +1300,6 @@ export function createHudSession(bridge) {
   let pendingPhotoOpen = null;
   let photoCountdownTimer = null;
   let photoCaptureToken = 0;
-  let controlsHelp = null;
-  let pendingControlsHelpOpen = null;
-  let inviteShare = null;
-  let pendingInviteShareOpen = null;
 
   const loadPhotoModule = createDeferredLoader(() => import('./photo.js'), {
     rethrow: true,
@@ -1906,11 +1908,7 @@ export function createHudSession(bridge) {
       if (availability.canMessage) {
         canReply = true;
       } else {
-        unavailableReason = availability.blocked
-          ? 'blocked'
-          : availability.quiet
-            ? 'quiet'
-            : 'unavailable';
+        unavailableReason = availability.unavailableReason ?? 'unavailable';
         unavailableName = target.name;
       }
     } else {
@@ -2131,6 +2129,7 @@ export function createHudSession(bridge) {
       return name ? t('chat.recipientBlocked', { name }) : t('chat.recipientUnavailable');
     }
     if (reason === 'quiet') return t('quiet.unavailableTitle');
+    if (reason === 'busy') return t('presence.busyUnavailableTitle');
     if (reason === 'offline') return t('chat.recipientOffline');
     return t('chat.recipientUnavailable');
   }
@@ -2152,12 +2151,7 @@ export function createHudSession(bridge) {
     }
     const availability = projectVisitorAvailability(target, { blockedPeers });
     if (!availability.canMessage) {
-      const reason = availability.blocked
-        ? 'blocked'
-        : availability.quiet
-          ? 'quiet'
-          : 'unavailable';
-      reportUnavailableDm(reason, target.name);
+      reportUnavailableDm(availability.unavailableReason ?? 'unavailable', target.name);
       return;
     }
     setChatTarget(target, { announce: true });
@@ -2224,6 +2218,8 @@ export function createHudSession(bridge) {
     isHost: false,
     hostId: null,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   };
   let roomSettings = { ...DEFAULT_ROOM_SETTINGS };
 
@@ -2237,6 +2233,8 @@ export function createHudSession(bridge) {
       isHost: Boolean(raw.isHost),
       hostId,
       topic: typeof raw.topic === 'string' ? raw.topic.trim() : '',
+      micsLocked: Boolean(raw.micsLocked),
+      chatPaused: Boolean(raw.chatPaused),
     };
   }
 
@@ -2251,6 +2249,155 @@ export function createHudSession(bridge) {
 
   function isHostInCustomRoom() {
     return !isAutoOverflowRoom(getActiveRoomId()) && Boolean(roomSettings.isHost);
+  }
+
+  function isRoomMicsLockedForSelf() {
+    return (
+      !isAutoOverflowRoom(getActiveRoomId()) &&
+      Boolean(roomSettings.micsLocked) &&
+      !roomSettings.isHost
+    );
+  }
+
+  function isRoomChatPausedForSelf() {
+    return (
+      !isAutoOverflowRoom(getActiveRoomId()) &&
+      Boolean(roomSettings.chatPaused) &&
+      !roomSettings.isHost
+    );
+  }
+
+  let roomModerationBanner = null;
+  let chatPausedBanner = null;
+
+  function ensureRoomModerationBanner() {
+    if (roomModerationBanner) return roomModerationBanner;
+    if (!hudStack || typeof document?.createElement !== 'function') return null;
+    const el = document.createElement('div');
+    el.id = 'room-moderation-banner';
+    el.className = 'chat-room-topic chat-room-topic-text room-moderation-banner plaque';
+    el.setAttribute('role', 'region');
+    el.setAttribute('aria-label', t('moderation.bannerRegionAria'));
+    el.hidden = true;
+    const anchor = spotlightZoneBadge?.nextSibling ?? activeSpeakerPill ?? null;
+    if (anchor && anchor.parentNode === hudStack) {
+      hudStack.insertBefore(el, anchor);
+    } else {
+      hudStack.append(el);
+    }
+    roomModerationBanner = el;
+    return el;
+  }
+
+  function ensureChatPausedBanner() {
+    if (chatPausedBanner) return chatPausedBanner;
+    if (!chatBody || typeof document?.createElement !== 'function') return null;
+    const el = document.createElement('p');
+    el.id = 'chat-paused-banner';
+    el.className = 'chat-room-topic chat-room-topic-text chat-paused-banner';
+    el.hidden = true;
+    const anchor = chatOutboxBar?.parentNode === chatBody ? chatOutboxBar : chatForm;
+    if (anchor && anchor.parentNode === chatBody) {
+      chatBody.insertBefore(el, anchor);
+    } else {
+      chatBody.append(el);
+    }
+    chatPausedBanner = el;
+    return el;
+  }
+
+  function stopLocalMicForHostLock() {
+    releaseTouchPttHold('all');
+    const activeVoice = getVoice();
+    if (activeVoice?.stopMic) {
+      activeVoice.stopMic('', null, { notifyServer: false });
+    } else if (micState !== 'off') {
+      showMic('off');
+    }
+  }
+
+  function notifyMicLockedByHost() {
+    const title = t('moderation.micLockedTitle');
+    const detail = t('moderation.micLockedDetail');
+    showToast(title, detail, {
+      iconId: 'icon-mic-muted',
+      key: 'host-mic-locked',
+      scope: 'room',
+    });
+    announcer.announcePolite(detail, { dedupeKey: 'host-mic-locked', forceRepeat: true });
+  }
+
+  function syncRoomModerationUI() {
+    const customRoom = !isAutoOverflowRoom(getActiveRoomId());
+    const micsLocked = customRoom && Boolean(roomSettings.micsLocked);
+    const chatPaused = customRoom && Boolean(roomSettings.chatPaused);
+    const isHost = customRoom && Boolean(roomSettings.isHost);
+    const micLockedForSelf = micsLocked && !isHost;
+
+    if (micButton) {
+      setElementDisabled(micButton, micLockedForSelf, {
+        doc: document,
+        candidates: [voiceButton, audioButton, hudTitle],
+      });
+    }
+    if (touchPttButton) {
+      setElementDisabled(touchPttButton, micLockedForSelf, {
+        doc: document,
+        candidates: [voiceButton, audioButton, hudTitle],
+      });
+    }
+
+    const banner = micsLocked || chatPaused ? ensureRoomModerationBanner() : roomModerationBanner;
+    if (banner) {
+      banner.setAttribute('aria-label', t('moderation.bannerRegionAria'));
+      if (micsLocked || chatPaused) {
+        let key;
+        if (micsLocked && chatPaused) {
+          key = isHost ? 'moderation.hostMicsAndChatBanner' : 'moderation.micsAndChatBanner';
+        } else if (micsLocked) {
+          key = isHost ? 'moderation.hostMicsLockedBanner' : 'moderation.micsLockedBanner';
+        } else {
+          key = isHost ? 'moderation.hostChatPausedBanner' : 'moderation.chatPausedBanner';
+        }
+        banner.textContent = t(key);
+        banner.dataset.micsLocked = String(micsLocked);
+        banner.dataset.chatPaused = String(chatPaused);
+        banner.hidden = false;
+      } else {
+        banner.textContent = '';
+        delete banner.dataset.micsLocked;
+        delete banner.dataset.chatPaused;
+        banner.hidden = true;
+      }
+    }
+
+    const chatBanner = chatPaused ? ensureChatPausedBanner() : chatPausedBanner;
+    if (chatBanner) {
+      if (chatPaused) {
+        chatBanner.textContent = t(
+          isHost ? 'moderation.chatPausedHostInline' : 'moderation.chatPausedInline',
+        );
+        chatBanner.hidden = false;
+      } else {
+        chatBanner.textContent = '';
+        chatBanner.hidden = true;
+      }
+    }
+  }
+
+  function resetRoomModerationUI() {
+    if (micButton) micButton.disabled = false;
+    if (touchPttButton) touchPttButton.disabled = false;
+    if (roomModerationBanner) {
+      roomModerationBanner.textContent = '';
+      delete roomModerationBanner.dataset.micsLocked;
+      delete roomModerationBanner.dataset.chatPaused;
+      roomModerationBanner.hidden = true;
+    }
+    if (chatPausedBanner) {
+      chatPausedBanner.textContent = '';
+      chatPausedBanner.hidden = true;
+    }
   }
 
   function requestHostMutePeer(targetId) {
@@ -2350,14 +2497,11 @@ export function createHudSession(bridge) {
           normalizeCustomStatusEmoji(customStatusEmoji?.value ?? self.statusEmoji) ||
             normalizeCustomStatusText(customStatusInput.value),
         );
-        if (!hasDraft && !customStatusClear.hidden) {
-          restoreFocusBeforeHide(customStatusClear, {
-            doc: document,
-            candidates: [customStatusInput],
-            fallback: focusWorld,
-          });
-        }
-        customStatusClear.hidden = !hasDraft;
+        setElementHidden(customStatusClear, !hasDraft, {
+          doc: document,
+          candidates: [customStatusInput],
+          fallback: focusWorld,
+        });
       }
       clearCustomStatusDebounce();
       customStatusDebounceTimer = setTimeout(() => {
@@ -2782,6 +2926,10 @@ export function createHudSession(bridge) {
   function activateTouchPtt(isStillActive) {
     if (quietMode) {
       notifyMicUnavailableInQuietMode();
+      return;
+    }
+    if (isRoomMicsLockedForSelf()) {
+      notifyMicLockedByHost();
       return;
     }
     const activeVoice = getVoice();
@@ -4216,6 +4364,12 @@ export function createHudSession(bridge) {
 
     // In-range Coco Skeleton NPCs
     const nearNpcs = world.npcs.nearbyNpcs(x, north, floor, 3.6);
+    if (nearNpcs.length > 0 && typeof loadNpcDialogue === 'function') {
+      const dialogueLocale = getLocale();
+      if (!hasNpcDialogue(dialogueLocale)) {
+        void loadNpcDialogue(dialogueLocale).catch(() => {});
+      }
+    }
     for (const npc of nearNpcs) {
       const locNpc = localizeNpc(npc.def);
       candidates.push({
@@ -4450,48 +4604,70 @@ export function createHudSession(bridge) {
     }
 
     if (act.type === 'npc') {
-      const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
-      const allowContext = act.npc.lineCursor > 0;
-      const speech = world.npcs.talk(act.npc, self.x, self.north, {
-        alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
-        discoveredSpots: allowContext ? discoveredSpots : null,
-        district: allowContext ? currentArea : '',
-        repeat: allowContext,
-      });
-      const npcId = act.npc?.def?.id ?? act.npc?.id;
-      const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
-      if (firstTime) {
-        metNpcs.add(npcId);
-        world.npcs?.syncMetNpcs?.(metNpcs);
-        persistJournalProgress();
-        districtMap?.syncProgress();
+      if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
+      const finishNpcTalk = () => {
+        if (!self) return;
+        const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
+        const allowContext = act.npc.lineCursor > 0;
+        const speech = world.npcs.talk(act.npc, self.x, self.north, {
+          alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
+          discoveredSpots: allowContext ? discoveredSpots : null,
+          district: allowContext ? currentArea : '',
+          repeat: allowContext,
+        });
+        const npcId = act.npc?.def?.id ?? act.npc?.id;
+        const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
+        if (firstTime) {
+          metNpcs.add(npcId);
+          world.npcs?.syncMetNpcs?.(metNpcs);
+          persistJournalProgress();
+          districtMap?.syncProgress();
+        }
+        const soundKind = speech.sound ?? speech.prop;
+        const dx = act.npc.x - self.x;
+        const dn = act.npc.north - self.north;
+        const horiz = Math.hypot(dx, dn);
+        const yaw = Number.isFinite(world.yaw) ? world.yaw : (self.angle ?? 0);
+        const rightX = Math.cos(yaw);
+        const rightN = -Math.sin(yaw);
+        const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
+        cocoAudio.playNpcTalkChime(soundKind, pan);
+        world.celebrate(
+          NPC_TALK_CELEBRATE[soundKind] ?? 'petal_whirl',
+          act.npc.x,
+          act.npc.north,
+          act.npc.floor,
+        );
+        showToast(
+          firstTime
+            ? t('toast.npcMetTitle', {
+                name: speech.name,
+                role: speech.role,
+                count: metNpcs.size,
+                total: npcs.length,
+              })
+            : `${speech.name} (${speech.role})`,
+          speech.text,
+        );
+      };
+      const dialogueLocale = typeof getLocale === 'function' ? getLocale() : 'en';
+      const dialogueReady =
+        typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
+      if (!dialogueReady && typeof loadNpcDialogue === 'function') {
+        if (typeof npcTalkPending !== 'undefined') npcTalkPending = true;
+        void loadNpcDialogue(dialogueLocale).then(
+          () => {
+            if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
+            if (typeof getLocale === 'function' && getLocale() !== dialogueLocale) return;
+            finishNpcTalk();
+          },
+          () => {
+            if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
+          },
+        );
+        return;
       }
-      const soundKind = speech.sound ?? speech.prop;
-      const dx = act.npc.x - self.x;
-      const dn = act.npc.north - self.north;
-      const horiz = Math.hypot(dx, dn);
-      const yaw = Number.isFinite(world.yaw) ? world.yaw : (self.angle ?? 0);
-      const rightX = Math.cos(yaw);
-      const rightN = -Math.sin(yaw);
-      const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-      cocoAudio.playNpcTalkChime(soundKind, pan);
-      world.celebrate(
-        NPC_TALK_CELEBRATE[soundKind] ?? 'petal_whirl',
-        act.npc.x,
-        act.npc.north,
-        act.npc.floor,
-      );
-      showToast(
-        firstTime
-          ? t('toast.npcMetTitle', {
-              name: speech.name,
-              role: speech.role,
-              count: metNpcs.size,
-              total: npcs.length,
-            })
-          : `${speech.name} (${speech.role})`,
-        speech.text,
-      );
+      finishNpcTalk();
       return;
     }
 
@@ -4988,7 +5164,7 @@ export function createHudSession(bridge) {
               releaseHudFocus(event);
             });
             overlayManager.attachTrigger('controls-help', onboardingHelpBtn);
-            syncControlsHelpTriggers();
+            controlsHelpModal.syncTriggers();
           }
           return onboardingChecklist;
         },
@@ -5086,7 +5262,7 @@ export function createHudSession(bridge) {
               settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
             }
             overlayManager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true });
-            syncControlsHelpTriggers();
+            controlsHelpModal.syncTriggers();
             if (navPadToggle) {
               overlayManager.attachTrigger('nav-pad', navPadToggle, {
                 primary: true,
@@ -5355,31 +5531,135 @@ export function createHudSession(bridge) {
     },
   });
 
-  function isControlsHelpOpen() {
-    return Boolean(
-      (controlsHelp?.modal && !controlsHelp.modal.hidden) || pendingControlsHelpOpen !== null,
+  function registerLazyModalOverlay({
+    id,
+    controlsId,
+    trigger,
+    triggers = [],
+    expandedTriggers = [],
+    getSyncTriggers,
+    getLoaderTriggers,
+    logLabel,
+    errorPrefix,
+    retryOpener = trigger,
+    loadModal,
+    normalizeOpenOptions = (options = {}) => options,
+    openModal = (modalInstance, options) => modalInstance.open(options),
+  }) {
+    let instance = null;
+    let pendingOpen = null;
+
+    function isOpen() {
+      return Boolean((instance?.modal && !instance.modal.hidden) || pendingOpen !== null);
+    }
+
+    function syncTriggers(expanded = isOpen()) {
+      syncLazyOverlayTriggers(getSyncTriggers(), {
+        controlsId,
+        mounted: Boolean(instance?.modal),
+        expanded,
+      });
+    }
+
+    const ensure = createDeferredLoader(
+      () =>
+        loadModal({
+          isOpen,
+          onClose: (reason) => overlayManager.close(id, { reason }),
+        }).then((created) => {
+          instance = created;
+          overlay.element = instance.modal;
+          syncTriggers();
+          if (getLocale() !== 'en') {
+            applyStaticLocale(instance.modal);
+          }
+          if (pendingOpen !== null) {
+            const options = pendingOpen;
+            pendingOpen = null;
+            openModal(instance, options);
+            overlayManager.syncExpandedState(id, true);
+            syncTriggers(true);
+          }
+          return instance;
+        }),
+      {
+        fallback: null,
+        triggers: () => getLoaderTriggers().filter(Boolean),
+        logLabel,
+        onError() {
+          const failedOptions = pendingOpen;
+          pendingOpen = null;
+          overlayManager.syncExpandedState(id, false);
+          syncTriggers(false);
+          showHudDeferredLoadError(errorPrefix, () => {
+            overlayManager.open(id, {
+              ...(failedOptions ?? {}),
+              opener: retryOpener,
+            });
+          });
+        },
+      },
     );
-  }
 
-  function syncControlsHelpTriggers(expanded = isControlsHelpOpen()) {
-    syncLazyOverlayTriggers([controlsHelpToggle, onboardingHelpBtn], {
-      controlsId: 'controls-help-modal',
-      mounted: Boolean(controlsHelp?.modal),
-      expanded,
+    const overlay = overlayManager.register(id, {
+      element: null,
+      trigger,
+      triggers: triggers.filter(Boolean),
+      expandedTriggers: expandedTriggers.filter(Boolean),
+      pausesWorldRender: true,
+      isOpen,
+      open: (rawOptions = {}) => {
+        clearInput();
+        const options = normalizeOpenOptions(rawOptions);
+        if (instance) {
+          openModal(instance, options);
+          overlayManager.syncExpandedState(id, true);
+          syncTriggers(true);
+        } else {
+          pendingOpen = options;
+          overlayManager.syncExpandedState(id, true);
+          syncTriggers(true);
+          void ensure();
+        }
+      },
+      close: () => {
+        pendingOpen = null;
+        if (instance) instance.close();
+        overlayManager.syncExpandedState(id, false);
+        syncTriggers(false);
+      },
     });
+
+    return {
+      getInstance: () => instance,
+      isOpen,
+      syncTriggers,
+      ensure,
+      overlay,
+    };
   }
 
-  const ensureControlsHelp = createDeferredLoader(
-    () =>
+  const controlsHelpModal = registerLazyModalOverlay({
+    id: 'controls-help',
+    controlsId: 'controls-help-modal',
+    trigger: audioSettingsSummary,
+    triggers: [audioSettingsSummary, controlsHelpToggle, onboardingHelpBtn],
+    expandedTriggers: [controlsHelpToggle],
+    getSyncTriggers: () => [controlsHelpToggle, onboardingHelpBtn],
+    getLoaderTriggers: () => [controlsHelpToggle, onboardingHelpBtn, audioSettingsSummary],
+    logLabel: 'controls help',
+    errorPrefix: 'help',
+    retryOpener: audioSettingsSummary,
+    loadModal: ({ isOpen, onClose }) =>
       Promise.all([
         import('./hud-modal-chrome.css'),
         import('./controls-help-modal.css'),
         import('./controls-help-modal.js'),
-      ]).then(([, , { createControlsHelpModal }]) => {
-        controlsHelp = createControlsHelpModal({
+      ]).then(([, , { createControlsHelpModal }]) =>
+        createControlsHelpModal({
           container: hud,
-          isOpen: isControlsHelpOpen,
-          onClose: (reason) => overlayManager.close('controls-help', { reason }),
+          isOpen,
+          onClose,
           wireFocusTrap,
           announcer,
           t,
@@ -5413,94 +5693,35 @@ export function createHudSession(bridge) {
               locale: getLocale(),
             };
           },
-        });
-        controlsHelpOverlay.element = controlsHelp.modal;
-        syncControlsHelpTriggers();
-        if (getLocale() !== 'en') {
-          applyStaticLocale(controlsHelp.modal);
-        }
-        if (pendingControlsHelpOpen !== null) {
-          const { tab } = pendingControlsHelpOpen;
-          pendingControlsHelpOpen = null;
-          controlsHelp.open(tab);
-          overlayManager.syncExpandedState('controls-help', true);
-          syncControlsHelpTriggers(true);
-        }
-        return controlsHelp;
-      }),
-    {
-      fallback: null,
-      triggers: () => [controlsHelpToggle, onboardingHelpBtn, audioSettingsSummary].filter(Boolean),
-      logLabel: 'controls help',
-      onError() {
-        const failedOptions = pendingControlsHelpOpen;
-        pendingControlsHelpOpen = null;
-        overlayManager.syncExpandedState('controls-help', false);
-        syncControlsHelpTriggers(false);
-        showHudDeferredLoadError('help', () => {
-          overlayManager.open('controls-help', {
-            ...(failedOptions ?? {}),
-            opener: audioSettingsSummary,
-          });
-        });
-      },
-    },
-  );
-
-  const controlsHelpOverlay = overlayManager.register('controls-help', {
-    element: null,
-    trigger: audioSettingsSummary,
-    triggers: [audioSettingsSummary, controlsHelpToggle, onboardingHelpBtn].filter(Boolean),
-    expandedTriggers: [controlsHelpToggle].filter(Boolean),
-    pausesWorldRender: true,
-    isOpen: isControlsHelpOpen,
-    open: ({ tab } = {}) => {
-      clearInput();
-      const resolvedTab = tab ?? (coarsePointer.matches ? 'touch' : 'keyboard');
-      if (controlsHelp) {
-        controlsHelp.open(resolvedTab);
-        overlayManager.syncExpandedState('controls-help', true);
-        syncControlsHelpTriggers(true);
-      } else {
-        pendingControlsHelpOpen = { tab: resolvedTab };
-        overlayManager.syncExpandedState('controls-help', true);
-        syncControlsHelpTriggers(true);
-        void ensureControlsHelp();
-      }
-    },
-    close: () => {
-      pendingControlsHelpOpen = null;
-      if (controlsHelp) controlsHelp.close();
-      overlayManager.syncExpandedState('controls-help', false);
-      syncControlsHelpTriggers(false);
-    },
+        }),
+      ),
+    normalizeOpenOptions: ({ tab } = {}) => ({
+      tab: tab ?? (coarsePointer.matches ? 'touch' : 'keyboard'),
+    }),
+    openModal: (modal, { tab }) => modal.open(tab),
   });
 
-  function isInviteShareOpen() {
-    return Boolean(
-      (inviteShare?.modal && !inviteShare.modal.hidden) || pendingInviteShareOpen !== null,
-    );
-  }
-
-  function syncInviteShareTriggers(expanded = isInviteShareOpen()) {
-    syncLazyOverlayTriggers([hudInviteButton, rosterSoloInvite, soloWelcomeInvite], {
-      controlsId: 'invite-share-modal',
-      mounted: Boolean(inviteShare?.modal),
-      expanded,
-    });
-  }
-
-  const ensureInviteShare = createDeferredLoader(
-    () =>
+  const inviteShareModal = registerLazyModalOverlay({
+    id: 'invite-share',
+    controlsId: 'invite-share-modal',
+    trigger: hudInviteButton,
+    triggers: [hudInviteButton, rosterSoloInvite, soloWelcomeInvite],
+    expandedTriggers: [hudInviteButton],
+    getSyncTriggers: () => [hudInviteButton, rosterSoloInvite, soloWelcomeInvite],
+    getLoaderTriggers: () => [hudInviteButton, rosterSoloInvite, soloWelcomeInvite],
+    logLabel: 'invite share',
+    errorPrefix: 'invite',
+    retryOpener: hudInviteButton,
+    loadModal: ({ isOpen, onClose }) =>
       Promise.all([
         import('./hud-modal-chrome.css'),
         import('./invite-share-modal.css'),
         import('./invite-share-modal.js'),
-      ]).then(([, , { createInviteShareModal }]) => {
-        inviteShare = createInviteShareModal({
+      ]).then(([, , { createInviteShareModal }]) =>
+        createInviteShareModal({
           container: hud,
-          isOpen: isInviteShareOpen,
-          onClose: (reason) => overlayManager.close('invite-share', { reason }),
+          isOpen,
+          onClose,
           wireFocusTrap,
           announcer,
           t,
@@ -5511,67 +5732,10 @@ export function createHudSession(bridge) {
             buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),
           }),
           onCopy: ({ includeLocation }) => copyInviteLink({ includeLocation }),
-        });
-        inviteShareOverlay.element = inviteShare.modal;
-        syncInviteShareTriggers();
-        if (getLocale() !== 'en') {
-          applyStaticLocale(inviteShare.modal);
-        }
-        if (pendingInviteShareOpen !== null) {
-          const options = pendingInviteShareOpen;
-          pendingInviteShareOpen = null;
-          inviteShare.open(options);
-          overlayManager.syncExpandedState('invite-share', true);
-          syncInviteShareTriggers(true);
-        }
-        return inviteShare;
-      }),
-    {
-      fallback: null,
-      triggers: () => [hudInviteButton, rosterSoloInvite, soloWelcomeInvite].filter(Boolean),
-      logLabel: 'invite share',
-      onError() {
-        const failedOptions = pendingInviteShareOpen;
-        pendingInviteShareOpen = null;
-        overlayManager.syncExpandedState('invite-share', false);
-        syncInviteShareTriggers(false);
-        showHudDeferredLoadError('invite', () => {
-          overlayManager.open('invite-share', {
-            ...(failedOptions ?? {}),
-            opener: hudInviteButton,
-          });
-        });
-      },
-    },
-  );
-
-  const inviteShareOverlay = overlayManager.register('invite-share', {
-    element: null,
-    trigger: hudInviteButton,
-    triggers: [hudInviteButton, rosterSoloInvite, soloWelcomeInvite].filter(Boolean),
-    expandedTriggers: [hudInviteButton].filter(Boolean),
-    pausesWorldRender: true,
-    isOpen: isInviteShareOpen,
-    open: ({ scope } = {}) => {
-      clearInput();
-      const options = scope ? { scope } : {};
-      if (inviteShare) {
-        inviteShare.open(options);
-        overlayManager.syncExpandedState('invite-share', true);
-        syncInviteShareTriggers(true);
-      } else {
-        pendingInviteShareOpen = options;
-        overlayManager.syncExpandedState('invite-share', true);
-        syncInviteShareTriggers(true);
-        void ensureInviteShare();
-      }
-    },
-    close: () => {
-      pendingInviteShareOpen = null;
-      if (inviteShare) inviteShare.close();
-      overlayManager.syncExpandedState('invite-share', false);
-      syncInviteShareTriggers(false);
-    },
+        }),
+      ),
+    normalizeOpenOptions: ({ scope } = {}) => (scope ? { scope } : {}),
+    openModal: (modal, options) => modal.open(options),
   });
 
   const visitorCardOverlay = overlayManager.register('visitor-action-card', {
@@ -5774,14 +5938,11 @@ export function createHudSession(bridge) {
       const hasDraft = Boolean(
         statusEmoji || statusText || normalizeCustomStatusText(customStatusInput?.value ?? ''),
       );
-      if (!hasDraft && !customStatusClear.hidden) {
-        restoreFocusBeforeHide(customStatusClear, {
-          doc: document,
-          candidates: [customStatusInput],
-          fallback: focusWorld,
-        });
-      }
-      customStatusClear.hidden = !hasDraft;
+      setElementHidden(customStatusClear, !hasDraft, {
+        doc: document,
+        candidates: [customStatusInput],
+        fallback: focusWorld,
+      });
     }
     for (const btn of customStatusPresetButtons) {
       const preset = customStatusPresetById.get(btn.dataset.presetId);
@@ -6009,8 +6170,8 @@ export function createHudSession(bridge) {
       photoMode ||
       riding ||
       document.pointerLockElement === canvas ||
-      isControlsHelpOpen() ||
-      isInviteShareOpen() ||
+      controlsHelpModal.isOpen() ||
+      inviteShareModal.isOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -6242,7 +6403,7 @@ export function createHudSession(bridge) {
       const isBusy = peer.status === 'busy';
       if (wasBusy !== isBusy) {
         rosterUi?.updatePeerVoice(id, peer);
-        if (isBusy) wayfinding?.handlePeerQuiet?.(id, true);
+        if (isBusy) wayfinding?.handlePeerBusy?.(id, true);
       }
     }
     if (self && id === self.id) {
@@ -7096,7 +7257,19 @@ export function createHudSession(bridge) {
         ariaLabel: t('teleport.jumpToAria', { name: fromName }),
         onAction: () => {
           const current = others.get(fromId);
-          if (!current || !projectVisitorAvailability(current, { blockedPeers }).canJump) {
+          if (!current) {
+            showToast(t('teleport.rejectedTitle'), t('teleport.playerUnavailableDetail'));
+            return;
+          }
+          const availability = projectVisitorAvailability(current, { blockedPeers });
+          if (!availability.canJump) {
+            const detail =
+              availability.unavailableReason === 'quiet'
+                ? t('teleport.targetQuietDetail')
+                : availability.unavailableReason === 'busy'
+                  ? t('teleport.targetBusyDetail')
+                  : t('teleport.targetUnavailableDetail');
+            showToast(t('teleport.rejectedTitle'), detail);
             return;
           }
           requestTeleport({ targetType: 'player', playerId: fromId });
@@ -7238,6 +7411,18 @@ export function createHudSession(bridge) {
 
   function setChatOpen(open) {
     const isOpen = Boolean(open);
+    const isNarrowCoarse =
+      Boolean(coarsePointer?.matches) &&
+      (window.matchMedia?.('(max-width: 420px)')?.matches ?? window.innerWidth <= 420);
+    if (isOpen && isNarrowCoarse && typeof meetingRuntime !== 'undefined') {
+      meetingRuntime?.collapsePanels?.({ restoreFocusTo: [chatToggle] });
+    }
+    if (!isOpen && !chatBody.hidden && typeof restoreFocusBeforeHide === 'function') {
+      restoreFocusBeforeHide(chatBody, {
+        candidates: [chatToggle],
+        fallback: typeof focusWorld === 'function' ? focusWorld : null,
+      });
+    }
     hud.dataset.chatOpen = String(isOpen);
     chatBody.hidden = !isOpen;
     chatToggle.textContent = isOpen ? '−' : '+';
@@ -8188,11 +8373,15 @@ export function createHudSession(bridge) {
       topic: roomSettings.topic,
       resetDismissed: !isReconnect || isRoomSwitch,
     });
+    syncRoomModerationUI();
+    if (isRoomMicsLockedForSelf()) {
+      stopLocalMicForHostLock();
+    }
     syncRoomUrl(assignedRoomId);
     setChatEnabled(true);
     setRespawnEnabled(true);
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
-    const preservedMicActive = isRoomSwitch && micState === 'on';
+    const preservedMicActive = isRoomSwitch && micState === 'on' && !isRoomMicsLockedForSelf();
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
     const preservedStatusText = isRoomSwitch ? normalizeCustomStatusText(self?.statusText) : '';
     const preservedStatusEmoji = isRoomSwitch ? normalizeCustomStatusEmoji(self?.statusEmoji) : '';
@@ -8561,6 +8750,7 @@ export function createHudSession(bridge) {
     photoMoveEnabled = false;
     roomSettings = { ...DEFAULT_ROOM_SETTINGS };
     roomTopicNotice.reset();
+    resetRoomModerationUI();
     overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
     photoToolsOpen = false;
     document.body.classList.remove('photo-mode-move');
@@ -8717,10 +8907,18 @@ export function createHudSession(bridge) {
     if (!isReconnect) {
       setRequestedRoomOnJoin(currentRoomId);
     }
-    if (!hasLocaleData(getLocale())) {
-      void loadLocaleData(getLocale())
+    const activeLocale = getLocale();
+    if (!hasLocaleData(activeLocale)) {
+      void loadLocaleData(activeLocale)
         .then(() => {
           refreshHudDistrictLocale();
+        })
+        .catch(() => {});
+    }
+    if (activeLocale === 'ko' && !hasDistrictKoData()) {
+      void loadDistrictKo()
+        .then(() => {
+          if (getLocale() === 'ko') refreshHudDistrictLocale();
         })
         .catch(() => {});
     }
@@ -8833,20 +9031,20 @@ export function createHudSession(bridge) {
           break;
         case 'host_moderation': {
           if (packet.action === 'muted') {
-            const activeVoice = getVoice();
-            if (activeVoice?.stopMic) {
-              activeVoice.stopMic('', null, { notifyServer: false });
-            } else {
-              showMic('off');
-            }
+            stopLocalMicForHostLock();
             const title = t('moderation.mutedByHostTitle');
-            const detail = t('moderation.mutedByHostDetail');
+            const detail = packet.locked
+              ? t('moderation.mutedAndLockedByHostDetail')
+              : t('moderation.mutedByHostDetail');
             showToast(title, detail, {
               iconId: 'icon-mic-muted',
               key: 'host-muted',
               scope: 'room',
             });
             announcer.announcePolite(detail, { dedupeKey: 'host-moderation', forceRepeat: true });
+          } else if (packet.action === 'mic_locked') {
+            stopLocalMicForHostLock();
+            notifyMicLockedByHost();
           } else if (packet.action === 'hand_lowered') {
             showToast(
               t('moderation.handLoweredByHostTitle'),
@@ -8893,10 +9091,58 @@ export function createHudSession(bridge) {
         case 'room_settings': {
           const prevIsHost = Boolean(roomSettings.isHost);
           const prevHostId = roomSettings.hostId ?? null;
+          const prevMicsLocked = Boolean(roomSettings.micsLocked);
+          const prevChatPaused = Boolean(roomSettings.chatPaused);
           roomSettings = normalizeRoomSettings(packet.roomSettings);
           roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
+          syncRoomModerationUI();
+          if (isRoomMicsLockedForSelf() && (micState !== 'off' || getVoice()?.micOn)) {
+            stopLocalMicForHostLock();
+          }
           hudRoomController?.handleRoomSettingsUpdated();
           meetingRuntime?.syncPresenter();
+          if (prevMicsLocked !== Boolean(roomSettings.micsLocked)) {
+            const title = t(
+              roomSettings.micsLocked
+                ? 'moderation.micsLockedToastTitle'
+                : 'moderation.micsUnlockedToastTitle',
+            );
+            const detail = t(
+              roomSettings.micsLocked
+                ? 'moderation.micsLockedToastDetail'
+                : 'moderation.micsUnlockedToastDetail',
+            );
+            showToast(title, detail, {
+              iconId: roomSettings.micsLocked ? 'icon-mic-muted' : 'icon-mic',
+              key: 'room-mics-locked',
+              scope: 'room',
+            });
+            announcer.announcePolite(`${title}. ${detail}`, {
+              dedupeKey: 'room-mics-locked',
+              forceRepeat: true,
+            });
+          }
+          if (prevChatPaused !== Boolean(roomSettings.chatPaused)) {
+            const title = t(
+              roomSettings.chatPaused
+                ? 'moderation.chatPausedToastTitle'
+                : 'moderation.chatResumedToastTitle',
+            );
+            const detail = t(
+              roomSettings.chatPaused
+                ? 'moderation.chatPausedToastDetail'
+                : 'moderation.chatResumedToastDetail',
+            );
+            showToast(title, detail, {
+              iconId: 'icon-chat',
+              key: 'room-chat-paused',
+              scope: 'room',
+            });
+            announcer.announcePolite(`${title}. ${detail}`, {
+              dedupeKey: 'room-chat-paused',
+              forceRepeat: true,
+            });
+          }
           const hostChanged =
             prevIsHost !== Boolean(roomSettings.isHost) ||
             prevHostId !== (roomSettings.hostId ?? null);
@@ -9254,14 +9500,14 @@ export function createHudSession(bridge) {
         case 'emote':
           if (packet.id && blockedPeers.has(packet.id)) break;
           if (packet.id && self && packet.id === self.id) {
-            world.triggerLocalEmote(packet.emote);
+            world.triggerLocalEmote(packet.emote, self);
             if (world.cameraMode === 'third-person') {
               highlightEmoteButton(packet.emote);
             } else {
               showSelfEmote(packet.emote);
             }
           } else if (packet.id) {
-            world.triggerEmote(packet.id, packet.emote);
+            world.triggerEmote(packet.id, packet.emote, others.get(packet.id));
           }
           break;
         case 'meeting_slide':
@@ -9290,6 +9536,16 @@ export function createHudSession(bridge) {
               offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
             }
             showChatStatus(t('chat.recipientUnavailable'));
+          } else if (packet.code === 'chat_paused') {
+            if (typeof offlineChatOutbox !== 'undefined') {
+              offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+            }
+            const pausedNotice = t('chat.pausedByHost');
+            showChatStatus(pausedNotice);
+            announcer.announcePolite(pausedNotice, {
+              dedupeKey: 'chat-paused-error',
+              forceRepeat: true,
+            });
           } else if (packet.code === 'edit_window_expired') {
             showChatStatus(t('chat.editWindowExpired'));
             if (packet.messageId) {
@@ -9323,6 +9579,8 @@ export function createHudSession(bridge) {
   micButton.addEventListener('click', (event) => {
     if (quietMode) {
       notifyMicUnavailableInQuietMode();
+    } else if (isRoomMicsLockedForSelf()) {
+      notifyMicLockedByHost();
     } else {
       requestMicToggle({ trigger: micButton });
     }
@@ -9334,6 +9592,8 @@ export function createHudSession(bridge) {
       void getVoice()?.startTest();
     } else if (quietMode) {
       notifyMicUnavailableInQuietMode();
+    } else if (isRoomMicsLockedForSelf()) {
+      notifyMicLockedByHost();
     } else {
       void getVoice()?.toggle();
     }
@@ -9760,6 +10020,16 @@ export function createHudSession(bridge) {
       announcer.announcePolite(prompt, { dedupeKey: 'chat-dm-prompt', forceRepeat: true });
       return;
     }
+    if (!chatTarget && isRoomChatPausedForSelf()) {
+      stopLocalTyping({ send: true });
+      const pausedNotice = t('chat.pausedByHost');
+      showChatStatus(pausedNotice);
+      announcer.announcePolite(pausedNotice, {
+        dedupeKey: 'chat-paused-error',
+        forceRepeat: true,
+      });
+      return;
+    }
     const payload = chatTarget
       ? { type: 'chat', text, to: chatTarget.id }
       : { type: 'chat', text, scope: chatScope };
@@ -9911,8 +10181,8 @@ export function createHudSession(bridge) {
         !self ||
         event.ctrlKey ||
         overlayManager.hasOpenOverlay() ||
-        isControlsHelpOpen() ||
-        isInviteShareOpen() ||
+        controlsHelpModal.isOpen() ||
+        inviteShareModal.isOpen() ||
         districtMap?.isOpen() ||
         pendingMapOpen !== null
       )
@@ -9969,6 +10239,10 @@ export function createHudSession(bridge) {
         notifyMicUnavailableInQuietMode();
         return;
       }
+      if (isRoomMicsLockedForSelf()) {
+        notifyMicLockedByHost();
+        return;
+      }
       requestMicToggle();
     },
     hasActiveAction: () => Boolean(activeAction),
@@ -9983,7 +10257,7 @@ export function createHudSession(bridge) {
     openControlsHelp: () => {
       overlayManager.open('controls-help', { opener: canvas });
     },
-    isControlsHelpOpen,
+    isControlsHelpOpen: controlsHelpModal.isOpen,
     closeControlsHelp: () => {
       overlayManager.close('controls-help', { reason: 'keyboard' });
     },
@@ -10062,7 +10336,7 @@ export function createHudSession(bridge) {
       event.key === 'Escape' &&
       hasActiveInteractiveToast() &&
       !overlayManager.hasOpenOverlay() &&
-      !isControlsHelpOpen() &&
+      !controlsHelpModal.isOpen() &&
       !isEditableTarget(event.target)
     ) {
       event.preventDefault();
@@ -10074,7 +10348,7 @@ export function createHudSession(bridge) {
       (clickToMove?.isActive() ||
         (typeof hasPendingGroundClick !== 'undefined' && hasPendingGroundClick)) &&
       !overlayManager.hasOpenOverlay() &&
-      !isControlsHelpOpen() &&
+      !controlsHelpModal.isOpen() &&
       !isEditableTarget(event.target)
     ) {
       event.preventDefault();
@@ -10085,18 +10359,14 @@ export function createHudSession(bridge) {
       event.key === 'Escape' &&
       wayfinding?.isFollowingAny() &&
       !overlayManager.hasOpenOverlay() &&
-      !isControlsHelpOpen() &&
+      !controlsHelpModal.isOpen() &&
       !isEditableTarget(event.target)
     ) {
       event.preventDefault();
       wayfinding.stopFollowing({ reason: 'escape' });
       return true;
     }
-    if (
-      isEditableTarget(event.target) ||
-      isControlsHelpOpen() ||
-      (typeof isInviteShareOpen === 'function' && isInviteShareOpen())
-    ) {
+    if (isEditableTarget(event.target) || controlsHelpModal.isOpen() || inviteShareModal.isOpen()) {
       return false;
     }
     if (
@@ -10511,8 +10781,8 @@ export function createHudSession(bridge) {
         !photoMode &&
         document.pointerLockElement !== canvas &&
         !overlayManager.hasOpenOverlay() &&
-        !isControlsHelpOpen() &&
-        !isInviteShareOpen() &&
+        !controlsHelpModal.isOpen() &&
+        !inviteShareModal.isOpen() &&
         !districtMap?.isOpen() &&
         pendingMapOpen === null,
     );
@@ -10589,8 +10859,8 @@ export function createHudSession(bridge) {
       event.button !== 0 ||
       document.pointerLockElement === canvas ||
       overlayManager.hasOpenOverlay() ||
-      isControlsHelpOpen() ||
-      isInviteShareOpen() ||
+      controlsHelpModal.isOpen() ||
+      inviteShareModal.isOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -10653,8 +10923,8 @@ export function createHudSession(bridge) {
           nextSpan > 0 &&
           world &&
           !overlayManager.hasOpenOverlay() &&
-          !isControlsHelpOpen() &&
-          !isInviteShareOpen() &&
+          !controlsHelpModal.isOpen() &&
+          !inviteShareModal.isOpen() &&
           !districtMap?.isOpen() &&
           pendingMapOpen === null
         ) {
@@ -11075,11 +11345,12 @@ export function createHudSession(bridge) {
     refreshHudLocationLocale();
     refreshInteractiveToastLocale();
     districtMap?.refreshLocale?.();
-    controlsHelp?.refreshDiagnostics?.();
-    if (isInviteShareOpen()) {
-      inviteShare?.refresh?.();
+    controlsHelpModal.getInstance()?.refreshDiagnostics?.();
+    if (inviteShareModal.isOpen()) {
+      inviteShareModal.getInstance()?.refresh?.();
     }
     updateHudRoomBadge();
+    syncRoomModerationUI();
     onboardingChecklist?.refreshLocale();
   }
 
@@ -11272,6 +11543,12 @@ export function createHudSession(bridge) {
     },
     getMicTrigger() {
       return micButton;
+    },
+    isMicLocked() {
+      return isRoomMicsLockedForSelf();
+    },
+    notifyMicLocked() {
+      notifyMicLockedByHost();
     },
     notifyVoiceLoadError(onRetry = null) {
       if (self) {

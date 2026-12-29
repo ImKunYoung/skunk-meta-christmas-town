@@ -126,6 +126,5 @@ export function createAfkTracker({
     recordActivity,
     handleVisibilityChange,
     isAfk: () => afk,
-    isRunning: () => running,
   };
 }

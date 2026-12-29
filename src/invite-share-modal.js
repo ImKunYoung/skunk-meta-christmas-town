@@ -241,8 +241,6 @@ export function createInviteShareModal({
   return {
     modal,
     getScope: () => activeScope,
-    getUrl: () => currentUrl,
-    setScope,
     refresh,
     open({ scope = 'spot' } = {}) {
       activeScope = scope === 'room' ? 'room' : 'spot';

@@ -326,7 +326,14 @@ test('all six deferred HUD loaders use createDeferredLoader with room form guard
   assert.match(hudSrc, /const loadPhotoStyle = createDeferredLoader\([\s\S]*?rethrow:\s*true/);
   assert.match(hudSrc, /const ensureHudRoomSwitcher = createDeferredLoader\(/);
   assert.match(hudSrc, /const loadDistrictMap = createDeferredLoader\(/);
-  assert.match(hudSrc, /const ensureControlsHelp = createDeferredLoader\(/);
+  assert.match(
+    hudSrc,
+    /function registerLazyModalOverlay\([\s\S]*?const ensure = createDeferredLoader\(/,
+  );
+  assert.match(
+    hudSrc,
+    /const controlsHelpModal = registerLazyModalOverlay\(\{\s*id:\s*'controls-help',/,
+  );
   assert.match(hudSrc, /const ensureWayfinding = createDeferredLoader\(/);
   assert.match(hudSrc, /const ensureVisitorCard = createDeferredLoader\(/);
   assert.match(hudSrc, /const ensureOfflineChatOutbox = createDeferredLoader\(/);

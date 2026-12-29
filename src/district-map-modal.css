@@ -349,6 +349,47 @@
   stroke-width: 1.6;
 }
 
+.map-selection-layer,
+.map-selection-reticle {
+  pointer-events: none;
+}
+.selection-reticle-pulse {
+  fill: #ffd16622;
+  stroke: #ffd166cc;
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: selection-reticle-pulse 1.9s ease-in-out infinite;
+}
+.selection-reticle-ring {
+  fill: none;
+  stroke: #fff3c4;
+  stroke-width: 1.6;
+  stroke-dasharray: 4 3;
+}
+.selection-reticle-ticks {
+  fill: none;
+  stroke: #ffd166;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+@keyframes selection-reticle-pulse {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .selection-reticle-pulse {
+    animation: none;
+  }
+}
+
 .map-waypoint-marker {
   pointer-events: none;
 }

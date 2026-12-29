@@ -1084,14 +1084,14 @@ test('createLazyCharacterController forwards focusFallback to createCharacterSys
   assert.equal(receivedOptions?.focusFallback, fallback);
 });
 
-test('src/hud-session.js wires restoreFocusBeforeHide across custom status and visitor card hide paths', () => {
+test('src/hud-session.js wires focus restoration across custom status and visitor card hide paths', () => {
   const source = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const visitorCardSource = readFileSync(
     new URL('../src/visitor-card.js', import.meta.url),
     'utf8',
   );
   assert.doesNotMatch(source, /customStatusInput\.blur\s*\(/);
-  assert.match(source, /restoreFocusBeforeHide\(customStatusClear,/);
+  assert.match(source, /setElementHidden\(customStatusClear,/);
   assert.match(source, /restoreFocusBeforeHide\(customStatusInput,/);
   assert.match(source, /restoreFocusBeforeHide\(visitorCard\.item,/);
   assert.match(
@@ -2156,4 +2156,22 @@ test('createModalDialogShell coordinates open/close ordering, close reasons, bac
     minimalShell.close();
     assert.equal(minimalModal.hidden, true);
   });
+});
+
+test('migrated UI modules use setElementHidden/setElementDisabled instead of importing restoreFocusBeforeHide or restoreFocusBeforeDisable', () => {
+  const migratedModules = [
+    '../src/hud-meeting-runtime.js',
+    '../src/hud-room-switcher.js',
+    '../src/wayfinding.js',
+    '../src/offline-chat-outbox.js',
+    '../src/room-topic-notice.js',
+  ];
+  for (const relativePath of migratedModules) {
+    const source = readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+    assert.doesNotMatch(
+      source,
+      /\brestoreFocusBefore(?:Hide|Disable)\b/,
+      `${relativePath} should use setElementHidden/setElementDisabled instead of inline restoreFocusBeforeHide/restoreFocusBeforeDisable`,
+    );
+  }
 });

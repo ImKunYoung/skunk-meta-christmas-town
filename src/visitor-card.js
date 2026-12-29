@@ -847,7 +847,14 @@ export function updateVisitorRowVoice(
 ) {
   const own = Boolean(self && self.id === player.id);
   const availability = projectVisitorAvailability(player, { own, blockedPeers });
-  const { blocked, quiet, canLocate, canFollow, canJump, canMessage, canRing } = availability;
+  const { blocked, quiet, unavailableReason, canLocate, canFollow, canJump, canMessage, canRing } =
+    availability;
+  const unavailableTitle =
+    unavailableReason === 'quiet'
+      ? t('quiet.unavailableTitle')
+      : unavailableReason === 'busy'
+        ? t('presence.busyUnavailableTitle')
+        : '';
   const refreshStatic = row.staticLocale !== locale || row.staticName !== player.name;
   const range = syncRosterRowRange({
     row,
@@ -902,8 +909,10 @@ export function updateVisitorRowVoice(
     row.socialActionsRow.hidden = blocked;
   }
   if (row.quietNote) {
-    row.quietNote.hidden = !quiet || blocked;
-    if (refreshStatic) row.quietNote.textContent = t('quiet.unavailableTitle');
+    row.quietNote.hidden = !unavailableTitle;
+    if (unavailableTitle && row.quietNote.textContent !== unavailableTitle) {
+      row.quietNote.textContent = unavailableTitle;
+    }
   }
   if (row.muteButton) {
     const muteAria = t('hud.mutePeerAria', { name: player.name });
@@ -946,9 +955,14 @@ export function updateVisitorRowVoice(
     row.followBtn.disabled = !canFollow && !followingPeer;
     row.followBtn.setAttribute('aria-pressed', String(followingPeer));
     row.followBtn.textContent = followingPeer ? t('follow.active') : t('follow.action');
-    if (quiet && !blocked && !followingPeer) {
-      row.followBtn.title = t('quiet.unavailableTitle');
-      row.followBtn.setAttribute('aria-label', t('follow.actionQuietAria', { name: player.name }));
+    if (unavailableTitle && !followingPeer) {
+      row.followBtn.title = unavailableTitle;
+      row.followBtn.setAttribute(
+        'aria-label',
+        t(unavailableReason === 'busy' ? 'follow.actionBusyAria' : 'follow.actionQuietAria', {
+          name: player.name,
+        }),
+      );
     } else {
       row.followBtn.removeAttribute('title');
       row.followBtn.setAttribute(
@@ -963,9 +977,14 @@ export function updateVisitorRowVoice(
     row.jumpBtn.hidden = blocked;
     row.jumpBtn.disabled = !canJump;
     if (refreshStatic) row.jumpBtn.textContent = t('teleport.jumpTo');
-    if (quiet && !blocked) {
-      row.jumpBtn.title = t('quiet.unavailableTitle');
-      row.jumpBtn.setAttribute('aria-label', t('teleport.jumpToQuietAria', { name: player.name }));
+    if (unavailableTitle) {
+      row.jumpBtn.title = unavailableTitle;
+      row.jumpBtn.setAttribute(
+        'aria-label',
+        t(unavailableReason === 'busy' ? 'teleport.jumpToBusyAria' : 'teleport.jumpToQuietAria', {
+          name: player.name,
+        }),
+      );
     } else {
       row.jumpBtn.removeAttribute('title');
       row.jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
@@ -975,11 +994,13 @@ export function updateVisitorRowVoice(
     row.messageBtn.hidden = blocked;
     row.messageBtn.disabled = !canMessage;
     if (refreshStatic) row.messageBtn.textContent = t('roster.message');
-    if (quiet && !blocked) {
-      row.messageBtn.title = t('quiet.unavailableTitle');
+    if (unavailableTitle) {
+      row.messageBtn.title = unavailableTitle;
       row.messageBtn.setAttribute(
         'aria-label',
-        t('roster.messageQuietAria', { name: player.name }),
+        t(unavailableReason === 'busy' ? 'roster.messageBusyAria' : 'roster.messageQuietAria', {
+          name: player.name,
+        }),
       );
     } else {
       row.messageBtn.removeAttribute('title');
@@ -990,9 +1011,14 @@ export function updateVisitorRowVoice(
     row.ringBtn.hidden = blocked;
     row.ringBtn.disabled = !canRing;
     if (refreshStatic && row.ringLabel) row.ringLabel.textContent = t('roster.ring');
-    if (quiet && !blocked) {
-      row.ringBtn.title = t('quiet.unavailableTitle');
-      row.ringBtn.setAttribute('aria-label', t('roster.ringQuietAria', { name: player.name }));
+    if (unavailableTitle) {
+      row.ringBtn.title = unavailableTitle;
+      row.ringBtn.setAttribute(
+        'aria-label',
+        t(unavailableReason === 'busy' ? 'roster.ringBusyAria' : 'roster.ringQuietAria', {
+          name: player.name,
+        }),
+      );
     } else {
       row.ringBtn.removeAttribute('title');
       row.ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: player.name }));
