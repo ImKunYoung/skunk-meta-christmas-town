@@ -18,6 +18,7 @@ import {
   MEETING_POINTER_THROTTLE_MS,
   MEETING_POLL_MAX_OPTIONS,
   MEETING_POLL_MIN_OPTIONS,
+  MEETING_SLIDE_ALT_MAX_LENGTH,
   MEETING_TIMER_DEFAULT_DURATION_MS,
   MEETING_WHITEBOARD_DEFAULT_COLOR,
   MEETING_WHITEBOARD_DEFAULT_ERASER_WIDTH,
@@ -28,6 +29,7 @@ import {
   normalizeMeetingNoteBody,
   normalizeMeetingNoteTitle,
   normalizeMeetingPointer,
+  normalizeMeetingSlideText,
   normalizeMeetingWhiteboard,
   parseMarkdownSlideDeck,
   validateMeetingNotesDraft,
@@ -348,6 +350,9 @@ export function createPrivateZoneHudController({
   slideFooterEl = null,
   slideImageWrapEl = null,
   slideImageEl = null,
+  slideAltFormEl = null,
+  slideAltInputEl = null,
+  slideAltSaveEl = null,
   slideDeckUploadEl = null,
   slideDeckResetEl = null,
   slideDeckErrorEl = null,
@@ -446,6 +451,7 @@ export function createPrivateZoneHudController({
   let pollComposerOpen = false;
   let notesDirty = false;
   let notesDraftZoneId = null;
+  let altEditorSlideKey = null;
   let timerTickHandle = null;
   let timerPendingCompleteKey = null;
   const timerCompletedKeys = new Set();
@@ -1689,7 +1695,57 @@ export function createPrivateZoneHudController({
     slideBulletsEl.textContent = items.join('\n');
   }
 
-  function renderSlidePresenter(zone) {
+  function syncSlideAltEditor(zone, slideOverride = null) {
+    const slideDoc = resolveDoc(
+      slideAltFormEl,
+      slideAltInputEl,
+      slideAltSaveEl,
+      slideDeckUploadEl,
+      slideToggleEl,
+      slideBodyEl,
+    );
+    const focusOptions = {
+      doc: slideDoc,
+      candidates: [slideDeckUploadEl, slideToggleEl, slideBodyEl],
+      fallback: focusWorld,
+    };
+    const slide = zone ? (slideOverride ?? getSlide?.(zone.id) ?? null) : null;
+    const isCustomImageSlide = Boolean(
+      zone &&
+        slide?.isCustomDeck &&
+        slide.kind === 'image' &&
+        typeof slide.url === 'string' &&
+        slide.url,
+    );
+    const isLockedByOther = zone ? getPresenterLockState(zone).isLockedByOther : false;
+    const canEditAlt = isCustomImageSlide && !isLockedByOther;
+
+    if (!canEditAlt) {
+      setElementHidden(slideAltFormEl, true, focusOptions);
+      setElementDisabled(slideAltInputEl, true, focusOptions);
+      setElementDisabled(slideAltSaveEl, true, focusOptions);
+      if (!isCustomImageSlide) {
+        altEditorSlideKey = null;
+        if (slideAltInputEl) slideAltInputEl.value = '';
+      }
+      return;
+    }
+
+    if (slideAltFormEl) slideAltFormEl.hidden = false;
+    setElementDisabled(slideAltInputEl, false, focusOptions);
+    setElementDisabled(slideAltSaveEl, false, focusOptions);
+
+    const nextSlideKey = `${zone.id}:${slide.url}:${Number.isInteger(slide.index) ? slide.index : ''}`;
+    const isAltInputFocused = Boolean(
+      slideAltInputEl && slideDoc?.activeElement && slideDoc.activeElement === slideAltInputEl,
+    );
+    if (slideAltInputEl && (nextSlideKey !== altEditorSlideKey || !isAltInputFocused)) {
+      slideAltInputEl.value = typeof slide.alt === 'string' ? slide.alt : '';
+      altEditorSlideKey = nextSlideKey;
+    }
+  }
+
+  function renderSlidePresenter(zone, slideOverride = null) {
     const slideDoc = resolveDoc(slideLockToggleEl, slidePrevEl, slideNextEl, slideToggleEl);
     if (!zone) {
       if (slidePresenterInlineEl?.dataset) {
@@ -1716,6 +1772,7 @@ export function createPrivateZoneHudController({
         slideDeckResetEl.hidden = true;
         slideDeckResetEl.disabled = false;
       }
+      syncSlideAltEditor(null);
       return;
     }
     const { lock, isSelfPresenter, isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
@@ -1787,7 +1844,7 @@ export function createPrivateZoneHudController({
       fallback: focusWorld,
     });
     if (slideDeckResetEl) {
-      const activeSlide = getSlide?.(zone.id) ?? null;
+      const activeSlide = slideOverride ?? getSlide?.(zone.id) ?? null;
       const isCustomDeck = Boolean(activeSlide?.isCustomDeck);
       const canReset = isCustomDeck && (!isLockedByOther || canHostUnlock);
       setElementHidden(slideDeckResetEl, !canReset, {
@@ -1797,6 +1854,7 @@ export function createPrivateZoneHudController({
       });
       slideDeckResetEl.disabled = !canReset;
     }
+    syncSlideAltEditor(zone, slideOverride);
   }
 
   function renderSlide(zone, slideOverride = null) {
@@ -1862,7 +1920,9 @@ export function createPrivateZoneHudController({
     if (slideImageEl) {
       if (isImageSlide) {
         slideImageEl.src = slide.url;
-        slideImageEl.alt = slide.alt || slide.title || '';
+        const normalizedTitle = typeof slide.title === 'string' ? slide.title.trim() : '';
+        const normalizedAlt = typeof slide.alt === 'string' ? slide.alt.trim() : '';
+        slideImageEl.alt = normalizedAlt && normalizedAlt !== normalizedTitle ? normalizedAlt : '';
       } else {
         slideImageEl.alt = '';
         slideImageEl.removeAttribute?.('src');
@@ -1874,7 +1934,7 @@ export function createPrivateZoneHudController({
     }
     renderSlideBullets(isImageSlide ? [] : slide.bullets);
     if (slideFooterEl) slideFooterEl.textContent = footerText;
-    renderSlidePresenter(zone);
+    renderSlidePresenter(zone, slide);
     return slide;
   }
 
@@ -1916,6 +1976,7 @@ export function createPrivateZoneHudController({
       pollComposerOpen = false;
       notesDirty = false;
       notesDraftZoneId = null;
+      altEditorSlideKey = null;
     },
     onReset: () => {
       if (slideReaderEl) {
@@ -2056,6 +2117,9 @@ export function createPrivateZoneHudController({
     if (elements.slideSubtitleEl !== undefined) slideSubtitleEl = elements.slideSubtitleEl;
     if (elements.slideBulletsEl !== undefined) slideBulletsEl = elements.slideBulletsEl;
     if (elements.slideFooterEl !== undefined) slideFooterEl = elements.slideFooterEl;
+    if (elements.slideAltFormEl !== undefined) slideAltFormEl = elements.slideAltFormEl;
+    if (elements.slideAltInputEl !== undefined) slideAltInputEl = elements.slideAltInputEl;
+    if (elements.slideAltSaveEl !== undefined) slideAltSaveEl = elements.slideAltSaveEl;
     if (elements.slidePresenterInlineEl !== undefined) {
       slidePresenterInlineEl = elements.slidePresenterInlineEl;
     }
@@ -2337,15 +2401,23 @@ export function applyMeetingDeckPacket(
     t: translate = t,
   } = {},
 ) {
-  if (!packet || (packet.action !== 'upload' && packet.action !== 'reset')) return false;
+  if (
+    !packet ||
+    (packet.action !== 'upload' && packet.action !== 'reset' && packet.action !== 'update_alt')
+  ) {
+    return false;
+  }
   const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
-  const normalizedDeck =
-    packet.action === 'upload' ? normalizeMeetingDeckMetadata(packet.deck) : null;
-  if (packet.action === 'upload' && !normalizedDeck) return false;
+  const expectsDeck = packet.action === 'upload' || packet.action === 'update_alt';
+  const normalizedDeck = expectsDeck ? normalizeMeetingDeckMetadata(packet.deck) : null;
+  if (expectsDeck && !normalizedDeck) return false;
   const slideIndex = Number.isInteger(packet.slideIndex) ? packet.slideIndex : 0;
   const slide = world?.setMeetingDeck?.(spot.id, normalizedDeck, slideIndex) ?? null;
   onDeckUpdated?.(normalizedDeck, slide, spot, packet.action);
+  const activeSlide = slide ?? normalizedDeck?.slides?.[slideIndex] ?? normalizedDeck?.slides?.[0];
+  const updatedAlt = typeof activeSlide?.alt === 'string' ? activeSlide.alt.trim() : '';
+  const slideTitle = activeSlide?.title || normalizedDeck?.slides?.[0]?.title || '';
   dispatchMeetingPacketFeedback(
     packet,
     spot,
@@ -2357,30 +2429,46 @@ export function applyMeetingDeckPacket(
       quietMode,
       showToast,
       announcer,
-      onEffects: () => {
-        playBell?.();
-        world?.celebrate?.('meeting_slide', spot.x, spot.north, spot.floor);
-      },
+      onEffects:
+        packet.action === 'update_alt'
+          ? null
+          : () => {
+              playBell?.();
+              world?.celebrate?.('meeting_slide', spot.x, spot.north, spot.floor);
+            },
     },
     (presenter) => ({
       title: translate('toast.meetingTitle'),
       detail:
         packet.action === 'reset'
           ? translate('meeting.deckResetToast', { presenter })
-          : translate('meeting.deckUploadedToast', {
-              presenter,
-              title: normalizedDeck.title,
-              count: normalizedDeck.slides.length,
-            }),
+          : packet.action === 'update_alt'
+            ? translate('meeting.slideAltUpdatedToast', { presenter })
+            : translate('meeting.deckUploadedToast', {
+                presenter,
+                title: normalizedDeck.title,
+                count: normalizedDeck.slides.length,
+              }),
       announcement:
         packet.action === 'reset'
           ? translate('meeting.deckResetAnnounce', { presenter })
-          : translate('meeting.deckUploadedAnnounce', {
-              presenter,
-              title: normalizedDeck.title,
-              count: normalizedDeck.slides.length,
-              slideTitle: slide?.title || normalizedDeck.slides[0]?.title || '',
-            }),
+          : packet.action === 'update_alt'
+            ? updatedAlt
+              ? translate('meeting.slideAltUpdatedAnnounce', {
+                  presenter,
+                  slideTitle,
+                  alt: updatedAlt,
+                })
+              : translate('meeting.slideAltClearedAnnounce', {
+                  presenter,
+                  slideTitle,
+                })
+            : translate('meeting.deckUploadedAnnounce', {
+                presenter,
+                title: normalizedDeck.title,
+                count: normalizedDeck.slides.length,
+                slideTitle,
+              }),
     }),
   );
   return true;
@@ -2508,7 +2596,7 @@ async function downscaleImageFileForDeck(file) {
 
 export async function prepareCustomSlideDeckUpload(
   fileList,
-  { downscaleImage = downscaleImageFileForDeck } = {},
+  { downscaleImage = downscaleImageFileForDeck, descriptions = null } = {},
 ) {
   const files = Array.from(fileList ?? []).filter(Boolean);
   if (files.length === 0) {
@@ -2562,10 +2650,12 @@ export async function prepareCustomSlideDeckUpload(
       return { ok: false, error: 'deck_too_large' };
     }
     const baseName = stripFileExtension(file.name);
+    const rawDescription = Array.isArray(descriptions) ? descriptions[i] : '';
+    const alt = normalizeMeetingSlideText(rawDescription ?? '', MEETING_SLIDE_ALT_MAX_LENGTH);
     slides.push({
       kind: 'image',
       title: baseName || `Slide ${i + 1}`,
-      alt: baseName || `Slide ${i + 1}`,
+      alt,
       mimeType: processed.mimeType,
       data: bytesToBase64(processed.bytes),
     });
@@ -3001,6 +3091,7 @@ export function createPrivateMeetingRuntime({
   getSessionToken = () => null,
   triggerMeetingSlideAction = null,
   triggerMeetingDeckReset = null,
+  triggerMeetingSlideAltUpdate = null,
   triggerMeetingPollAction = null,
   triggerMeetingTimerAction = null,
   triggerMeetingNotesAction = null,
@@ -3175,6 +3266,9 @@ export function createPrivateMeetingRuntime({
   const slideFooterEl = getElementById('meeting-slide-footer');
   const slideImageWrapEl = getElementById('meeting-slide-image-wrap');
   const slideImageEl = getElementById('meeting-slide-image');
+  const slideAltFormEl = getElementById('meeting-slide-alt-form');
+  const slideAltInputEl = getElementById('meeting-slide-alt-input');
+  const slideAltSaveEl = getElementById('meeting-slide-alt-save');
   const slideDeckInputEl = getElementById('meeting-slide-deck-input');
   const slideDeckUploadEl = getElementById('meeting-slide-deck-upload');
   const slideDeckResetEl = getElementById('meeting-slide-deck-reset');
@@ -3259,6 +3353,9 @@ export function createPrivateMeetingRuntime({
     slideFooterEl,
     slideImageWrapEl,
     slideImageEl,
+    slideAltFormEl,
+    slideAltInputEl,
+    slideAltSaveEl,
     slideDeckUploadEl,
     slideDeckResetEl,
     slideDeckErrorEl,
@@ -3640,6 +3737,31 @@ export function createPrivateMeetingRuntime({
       if (!activeZone) return;
       setDeckErrorMessage('', { announce: false });
       triggerMeetingDeckReset?.(activeZone.id);
+    });
+    slideAltInputEl?.addEventListener('focus', () => clearInput?.());
+    slideAltFormEl?.addEventListener('submit', (event) => {
+      event?.preventDefault?.();
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      if (isSlideLockedByOther(activeZone.id)) {
+        setDeckErrorMessage(mapDeckErrorCode('presenter_locked'));
+        return;
+      }
+      const activeSlide = getWorld?.()?.getMeetingSlide?.(activeZone.id) ?? null;
+      if (
+        !activeSlide?.isCustomDeck ||
+        activeSlide.kind !== 'image' ||
+        !Number.isInteger(activeSlide.index)
+      ) {
+        return;
+      }
+      const nextAlt = normalizeMeetingSlideText(
+        slideAltInputEl?.value ?? '',
+        MEETING_SLIDE_ALT_MAX_LENGTH,
+      );
+      if (slideAltInputEl) slideAltInputEl.value = nextAlt;
+      setDeckErrorMessage('', { announce: false });
+      triggerMeetingSlideAltUpdate?.(activeZone.id, activeSlide.index, nextAlt);
     });
     slidePrevEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();

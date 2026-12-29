@@ -2921,14 +2921,38 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function handleMeetingDeck(peer, message) {
-      if (message.action !== 'reset') return;
-      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId, { allowHostBypass: true });
-      if (!spot) return;
-      if (!consumeToken(peer.rateLimits.meetingDeck)) return;
-      clearMeetingDeck(spot.id);
-      meetingSlides[spot.id] = 0;
-      clearMeetingPointerForSpot(spot.id);
-      broadcastMeetingDeck('reset', spot.id, peer, null, 0);
+      if (message.action === 'reset') {
+        const spot = resolveAuthorizedMeetingSpot(peer, message.spotId, { allowHostBypass: true });
+        if (!spot) return;
+        if (!consumeToken(peer.rateLimits.meetingDeck)) return;
+        clearMeetingDeck(spot.id);
+        meetingSlides[spot.id] = 0;
+        clearMeetingPointerForSpot(spot.id);
+        broadcastMeetingDeck('reset', spot.id, peer, null, 0);
+        return;
+      }
+      if (message.action === 'update_alt') {
+        const spot = resolveAuthorizedMeetingSpot(peer, message.spotId);
+        if (!spot) return;
+        const deck = meetingDecks[spot.id];
+        if (!deck || !Array.isArray(deck.slides)) return;
+        const { slideIndex } = message;
+        if (!Number.isInteger(slideIndex) || slideIndex < 0 || slideIndex >= deck.slides.length) {
+          return;
+        }
+        const slide = deck.slides[slideIndex];
+        if (slide?.kind !== 'image') return;
+        if (message.alt !== undefined && typeof message.alt !== 'string') return;
+        if (!consumeToken(peer.rateLimits.meetingDeck)) return;
+        slide.alt = normalizeMeetingSlideText(message.alt ?? '', MEETING_SLIDE_ALT_MAX_LENGTH);
+        deck.updatedById = peer.player.id;
+        deck.updatedByName = peer.player.name;
+        deck.updatedAt = Date.now();
+        const activeSlideIndex = Number.isInteger(meetingSlides[spot.id])
+          ? meetingSlides[spot.id]
+          : 0;
+        broadcastMeetingDeck('update_alt', spot.id, peer, deck, activeSlideIndex);
+      }
     }
 
     function uploadMeetingDeck(spotId, sessionToken, body) {
