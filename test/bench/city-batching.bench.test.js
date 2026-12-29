@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { freezeStaticMatrices, optimizeInstancingAsync } from '../../src/world.js';
+import { optimizeInstancingAsync } from '../../src/city-batching.js';
+import { freezeStaticMatrices } from '../../src/world.js';
 import { reconstructCiudadScene } from '../helpers/ciudad-scene.js';
 
 function measureMedianMsPerFrame(runFrame, frames, samples = 5) {
