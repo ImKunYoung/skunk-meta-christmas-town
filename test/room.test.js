@@ -4850,6 +4850,7 @@ test('transit platform warp clears sitting posture and broadcasts sitting: false
   assert.equal(warpMove.x, 204.5);
   assert.equal(warpMove.north, 218);
   assert.equal(warpMove.floor, 8.1);
+  assert.equal(warpMove.angle, quantizeMoveCoord(0.5));
   assert.equal(warpMove.sitting, false);
 
   // Late joiner also sees traveler standing after warp
@@ -4861,6 +4862,62 @@ test('transit platform warp clears sitting posture and broadcasts sitting: false
   traveler.wire.terminate();
   observer.wire.terminate();
   latecomer.wire.terminate();
+});
+
+test('transit disembark commits pose, preserves sitting state, and suppresses queueMove when pose is unchanged', async (t) => {
+  let fakeNow = 20_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
+
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 1 });
+  const observer = await connect(origin, 'Observer');
+  const rider = await connect(origin, 'Rider');
+  await observer.take('join');
+
+  await walkWaypoints(rider, observer, CROWN_HUB_WAYPOINTS, advanceClock);
+  const cable = getTransitVehicle('teleferico-norte-0');
+
+  // Board and disembark to a new pose on the platform: sends position and broadcasts move.
+  advanceClock(150);
+  rider.send({ type: 'transit', mode: 'board', vehicle: cable.id });
+  advanceClock(150);
+  rider.send({ type: 'transit', mode: 'disembark', x: -24, north: 158, floor: 8.1, angle: 0.4 });
+  assert.deepEqual(await rider.take('position'), {
+    type: 'position',
+    x: -24,
+    north: 158,
+    floor: 8.1,
+  });
+  const firstDisembark = await observer.takeMove(rider.welcome.self.id);
+  assert.equal(firstDisembark.x, -24);
+  assert.equal(firstDisembark.north, 158);
+  assert.equal(firstDisembark.floor, 8.1);
+  assert.equal(firstDisembark.angle, quantizeMoveCoord(0.4));
+  assert.equal(firstDisembark.sitting, false);
+
+  // Re-board without moving and disembark at the exact same pose: sends position but suppresses queueMove.
+  observer.inbox.length = 0;
+  advanceClock(150);
+  rider.send({ type: 'transit', mode: 'board', vehicle: cable.id });
+  advanceClock(150);
+  rider.send({ type: 'transit', mode: 'disembark', x: -24, north: 158, floor: 8.1, angle: 0.4 });
+  assert.deepEqual(await rider.take('position'), {
+    type: 'position',
+    x: -24,
+    north: 158,
+    floor: 8.1,
+  });
+
+  rider.send({ type: 'chat', text: 'disembark-noop-barrier' });
+  await observer.take('chat');
+  await delay(20);
+  assert.equal(
+    observer.inbox.filter((m) => m.type === 'moves').length,
+    0,
+    'unchanged disembark pose must suppress queueMove broadcast',
+  );
 });
 
 test('meeting spots isolate relayVoice and nearby chat while keeping room chat, DMs, quietMode, blocks, and open passersby working', async (t) => {

@@ -458,6 +458,89 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   };
 }
 
+const HOST_CONFIRM_TIMEOUT_MS = 4000;
+
+function clearHostConfirmDataset(button) {
+  if (!button) return;
+  delete button.dataset.confirm;
+  delete button.dataset.confirmId;
+}
+
+function syncHostConfirmButton(button, player, translate, { labelKey, ariaKey }) {
+  if (!button) return;
+  const confirmingSamePeer =
+    button.dataset.confirm === 'true' && button.dataset.confirmId === player.id;
+  if (confirmingSamePeer) return;
+  clearHostConfirmDataset(button);
+  const aria = translate(ariaKey, { name: player.name });
+  button.textContent = translate(labelKey);
+  button.setAttribute('aria-label', aria);
+  button.title = aria;
+}
+
+function bindTwoStepHostAction({
+  button,
+  getPeerId,
+  others,
+  translate,
+  announcer,
+  onBefore,
+  onConfirm,
+  labelKey,
+  ariaKey,
+  confirmLabelKey,
+  confirmAriaKey,
+  dedupeKey,
+  timeoutMs = HOST_CONFIRM_TIMEOUT_MS,
+}) {
+  if (!button) return;
+  let confirmTimer = null;
+
+  function clearConfirm() {
+    if (confirmTimer !== null) {
+      clearTimeout(confirmTimer);
+      confirmTimer = null;
+    }
+    clearHostConfirmDataset(button);
+    const id = getPeerId();
+    const live = id ? others.get(id) : null;
+    if (translate) {
+      button.textContent = translate(labelKey);
+      if (live?.name) {
+        button.setAttribute('aria-label', translate(ariaKey, { name: live.name }));
+      }
+    }
+  }
+
+  button.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    if (button.dataset.confirm === 'true' && button.dataset.confirmId === id) {
+      clearConfirm();
+      onBefore?.(id);
+      onConfirm?.(id);
+      return;
+    }
+    if (confirmTimer !== null) {
+      clearTimeout(confirmTimer);
+      confirmTimer = null;
+    }
+    const live = others.get(id);
+    button.dataset.confirm = 'true';
+    button.dataset.confirmId = id;
+    if (translate) {
+      button.textContent = translate(confirmLabelKey);
+      const aria = translate(confirmAriaKey, { name: live?.name ?? '' });
+      button.setAttribute('aria-label', aria);
+      announcer?.announcePolite?.(aria, { dedupeKey, forceRepeat: true });
+    }
+    confirmTimer = setTimeout(() => {
+      confirmTimer = null;
+      clearConfirm();
+    }, timeoutMs);
+  });
+}
+
 export function syncVisitorHostActions(
   row,
   player,
@@ -534,41 +617,17 @@ export function syncVisitorHostActions(
       row.hostLowerHandButton.setAttribute('aria-label', lowerAria);
       row.hostLowerHandButton.title = lowerAria;
     }
-    if (row.hostTransferButton) {
-      const confirmingSamePeer =
-        row.hostTransferButton.dataset.confirm === 'true' &&
-        row.hostTransferButton.dataset.confirmId === player.id;
-      if (!confirmingSamePeer) {
-        delete row.hostTransferButton.dataset.confirm;
-        delete row.hostTransferButton.dataset.confirmId;
-        const transferAria = translate('moderation.makeHostAria', { name: player.name });
-        row.hostTransferButton.textContent = translate('moderation.makeHost');
-        row.hostTransferButton.setAttribute('aria-label', transferAria);
-        row.hostTransferButton.title = transferAria;
-      }
-    }
-    if (row.hostKickButton) {
-      const confirmingSamePeer =
-        row.hostKickButton.dataset.confirm === 'true' &&
-        row.hostKickButton.dataset.confirmId === player.id;
-      if (!confirmingSamePeer) {
-        delete row.hostKickButton.dataset.confirm;
-        delete row.hostKickButton.dataset.confirmId;
-        const kickAria = translate('moderation.kickAria', { name: player.name });
-        row.hostKickButton.textContent = translate('moderation.kick');
-        row.hostKickButton.setAttribute('aria-label', kickAria);
-        row.hostKickButton.title = kickAria;
-      }
-    }
+    syncHostConfirmButton(row.hostTransferButton, player, translate, {
+      labelKey: 'moderation.makeHost',
+      ariaKey: 'moderation.makeHostAria',
+    });
+    syncHostConfirmButton(row.hostKickButton, player, translate, {
+      labelKey: 'moderation.kick',
+      ariaKey: 'moderation.kickAria',
+    });
   } else {
-    if (row.hostTransferButton) {
-      delete row.hostTransferButton.dataset.confirm;
-      delete row.hostTransferButton.dataset.confirmId;
-    }
-    if (row.hostKickButton) {
-      delete row.hostKickButton.dataset.confirm;
-      delete row.hostKickButton.dataset.confirmId;
-    }
+    clearHostConfirmDataset(row.hostTransferButton);
+    clearHostConfirmDataset(row.hostKickButton);
   }
 }
 
@@ -645,48 +704,6 @@ export function bindVisitorControlHandlers(
     if (!id) return;
     setPeerBlocked(id, !blockedPeers.has(id));
   });
-  let transferConfirmTimer = null;
-  function clearTransferConfirm() {
-    if (transferConfirmTimer !== null) {
-      clearTimeout(transferConfirmTimer);
-      transferConfirmTimer = null;
-    }
-    if (!controls.hostTransferButton) return;
-    delete controls.hostTransferButton.dataset.confirm;
-    delete controls.hostTransferButton.dataset.confirmId;
-    const id = getPeerId();
-    const live = id ? others.get(id) : null;
-    if (translate) {
-      controls.hostTransferButton.textContent = translate('moderation.makeHost');
-      if (live?.name) {
-        controls.hostTransferButton.setAttribute(
-          'aria-label',
-          translate('moderation.makeHostAria', { name: live.name }),
-        );
-      }
-    }
-  }
-  let kickConfirmTimer = null;
-  function clearKickConfirm() {
-    if (kickConfirmTimer !== null) {
-      clearTimeout(kickConfirmTimer);
-      kickConfirmTimer = null;
-    }
-    if (!controls.hostKickButton) return;
-    delete controls.hostKickButton.dataset.confirm;
-    delete controls.hostKickButton.dataset.confirmId;
-    const id = getPeerId();
-    const live = id ? others.get(id) : null;
-    if (translate) {
-      controls.hostKickButton.textContent = translate('moderation.kick');
-      if (live?.name) {
-        controls.hostKickButton.setAttribute(
-          'aria-label',
-          translate('moderation.kickAria', { name: live.name }),
-        );
-      }
-    }
-  }
   controls.hostMuteButton?.addEventListener('click', () => {
     const id = getPeerId();
     if (id) requestHostMutePeer?.(id);
@@ -695,61 +712,33 @@ export function bindVisitorControlHandlers(
     const id = getPeerId();
     if (id) requestHostLowerHand?.(id);
   });
-  controls.hostTransferButton?.addEventListener('click', () => {
-    const id = getPeerId();
-    if (!id) return;
-    const btn = controls.hostTransferButton;
-    if (btn.dataset.confirm === 'true' && btn.dataset.confirmId === id) {
-      clearTransferConfirm();
-      onBeforeTransferHost?.(id);
-      requestHostTransfer?.(id);
-      return;
-    }
-    if (transferConfirmTimer !== null) {
-      clearTimeout(transferConfirmTimer);
-      transferConfirmTimer = null;
-    }
-    const live = others.get(id);
-    btn.dataset.confirm = 'true';
-    btn.dataset.confirmId = id;
-    if (translate) {
-      btn.textContent = translate('moderation.makeHostConfirm');
-      const aria = translate('moderation.makeHostConfirmAria', { name: live?.name ?? '' });
-      btn.setAttribute('aria-label', aria);
-      announcer?.announcePolite?.(aria, { dedupeKey: 'host-transfer-confirm', forceRepeat: true });
-    }
-    transferConfirmTimer = setTimeout(() => {
-      transferConfirmTimer = null;
-      clearTransferConfirm();
-    }, 4000);
+  bindTwoStepHostAction({
+    button: controls.hostTransferButton,
+    getPeerId,
+    others,
+    translate,
+    announcer,
+    onBefore: onBeforeTransferHost,
+    onConfirm: requestHostTransfer,
+    labelKey: 'moderation.makeHost',
+    ariaKey: 'moderation.makeHostAria',
+    confirmLabelKey: 'moderation.makeHostConfirm',
+    confirmAriaKey: 'moderation.makeHostConfirmAria',
+    dedupeKey: 'host-transfer-confirm',
   });
-  controls.hostKickButton?.addEventListener('click', () => {
-    const id = getPeerId();
-    if (!id) return;
-    const btn = controls.hostKickButton;
-    if (btn.dataset.confirm === 'true' && btn.dataset.confirmId === id) {
-      clearKickConfirm();
-      onBeforeKick?.(id);
-      requestHostKickPeer?.(id);
-      return;
-    }
-    if (kickConfirmTimer !== null) {
-      clearTimeout(kickConfirmTimer);
-      kickConfirmTimer = null;
-    }
-    const live = others.get(id);
-    btn.dataset.confirm = 'true';
-    btn.dataset.confirmId = id;
-    if (translate) {
-      btn.textContent = translate('moderation.kickConfirm');
-      const aria = translate('moderation.kickConfirmAria', { name: live?.name ?? '' });
-      btn.setAttribute('aria-label', aria);
-      announcer?.announcePolite?.(aria, { dedupeKey: 'host-kick-confirm', forceRepeat: true });
-    }
-    kickConfirmTimer = setTimeout(() => {
-      kickConfirmTimer = null;
-      clearKickConfirm();
-    }, 4000);
+  bindTwoStepHostAction({
+    button: controls.hostKickButton,
+    getPeerId,
+    others,
+    translate,
+    announcer,
+    onBefore: onBeforeKick,
+    onConfirm: requestHostKickPeer,
+    labelKey: 'moderation.kick',
+    ariaKey: 'moderation.kickAria',
+    confirmLabelKey: 'moderation.kickConfirm',
+    confirmAriaKey: 'moderation.kickConfirmAria',
+    dedupeKey: 'host-kick-confirm',
   });
   controls.volumeSlider.addEventListener('input', () => {
     const id = getPeerId();

@@ -335,14 +335,14 @@ test('nearbyNpcs and talk preserve baseline interaction contract', () => {
   });
 });
 
-test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after Talk 1 without skipping base lines', async () => {
+test('talk gates Talk 1 to lines[0], interleaves context so all core lore finishes within 4 talks, and gates repeat until core lines complete', async () => {
   const { getLocale, setLocale } = await import('../src/i18n.js');
   const prevLocale = getLocale();
   try {
     withMockDom(({ namesContainer }) => {
       const scene = new THREE.Scene();
       const sys = createNpcSystem(scene, namesContainer);
-      const [a0, a1, a2] = sys.getAgents();
+      const [a0, a1, a2, a3] = sys.getAgents();
 
       // Without context: rotates baseline lines in order
       setLocale('en');
@@ -362,41 +362,37 @@ test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after 
       assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.lines[0]);
       assert.equal(a1.lineCursor, 1);
 
-      // After Talk 1, selects alebrije -> discovered -> district -> repeat without advancing lineCursor
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
-        enLoc1.context.alebrije,
-      );
-      assert.equal(a1.lineCursor, 1);
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, { discoveredSpots: new Set(['cenote-cave']) }).text,
-        enLoc1.context.discovered,
-      );
-      assert.equal(a1.lineCursor, 1);
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, { district: 'Plaza de los Recuerdos' }).text,
-        enLoc1.context.district,
-      );
-      assert.equal(a1.lineCursor, 1);
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, { repeat: true }).text,
-        enLoc1.context.repeat,
-      );
+      // Talk 2 serves one environmental context line (alebrije) without advancing lineCursor
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.alebrije);
       assert.equal(a1.lineCursor, 1);
 
-      // Once all active contextual lines have been seen in EN, continues at lines[1] then lines[2]
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, {
-          alebrije: true,
-          discovered: true,
-          district: 'Plaza de los Recuerdos',
-          repeat: true,
-        }).text,
-        enLoc1.lines[1],
-      );
+      // Talk 3 immediately resumes lines[1] and Talk 4 reaches lines[2] even with all context active
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.lines[1]);
       assert.equal(a1.lineCursor, 2);
-      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1).text, enLoc1.lines[2]);
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.lines[2]);
       assert.equal(a1.lineCursor, 3);
+
+      // Once all core lines are done (lineCursor >= lines.length), remaining EN context lines fire including repeat
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.discovered);
+      assert.equal(a1.lineCursor, 3);
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.district);
+      assert.equal(a1.lineCursor, 3);
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.repeat);
+      assert.equal(a1.lineCursor, 3);
+
+      // repeat must not fire before lineCursor >= lines.length even when passed explicitly alone
+      const enLoc3 = localizeNpc(a3.def, 'en');
+      assert.equal(sys.talk(a3, a3.x + 1, a3.north + 1, { repeat: true }).text, enLoc3.lines[0]);
+      assert.equal(a3.lineCursor, 1);
+      assert.equal(sys.talk(a3, a3.x + 1, a3.north + 1, { repeat: true }).text, enLoc3.lines[1]);
+      assert.equal(a3.lineCursor, 2);
+      assert.equal(sys.talk(a3, a3.x + 1, a3.north + 1, { repeat: true }).text, enLoc3.lines[2]);
+      assert.equal(a3.lineCursor, 3);
+      assert.equal(
+        sys.talk(a3, a3.x + 1, a3.north + 1, { repeat: true }).text,
+        enLoc3.context.repeat,
+      );
+      assert.equal(a3.lineCursor, 3);
 
       // Talk 1 returns lines[0] in KO even when all contextual flags are active
       setLocale('ko');
@@ -404,7 +400,7 @@ test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after 
       assert.equal(sys.talk(a2, a2.x + 1, a2.north + 1, fullCtx).text, koLoc2.lines[0]);
       assert.equal(a2.lineCursor, 1);
 
-      // Switching to KO on a1 (already past Talk 1) serves matching Korean contextual lines without advancing lineCursor
+      // Switching to KO on a1 (already past all core lines) serves matching Korean contextual lines without advancing lineCursor
       const koLoc1 = localizeNpc(a1.def, 'ko');
       assert.equal(
         sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
@@ -424,8 +420,8 @@ test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after 
       );
       assert.equal(a1.lineCursor, 3);
 
-      // Across all 85 residents in both EN and KO: Talk 1 serves lines[0] even with context,
-      // Talk 2 serves contextual overlay if present, and subsequent turns deliver lines[1] and lines[2] without skipping
+      // Across all 85 residents in both EN and KO: with all context flags active on every talk,
+      // Talk 1 serves lines[0], Talk 2 serves one contextual line, Talk 3 serves lines[1], and Talk 4 serves lines[2]
       for (const locale of ['en', 'ko']) {
         setLocale(locale);
         const cycleSys = createNpcSystem(new THREE.Scene(), namesContainer, {
@@ -434,35 +430,31 @@ test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after 
         assert.equal(cycleSys.getAgents().length, 85);
         for (const agent of cycleSys.getAgents()) {
           const loc = localizeNpc(agent.def, locale);
-          assert.ok(loc.lines.length >= 2, `expected >= 2 ${locale} lines for ${agent.def.id}`);
+          assert.equal(loc.lines.length, 3, `expected 3 ${locale} lines for ${agent.def.id}`);
+          const t1 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
           assert.equal(
-            cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text,
+            t1,
             loc.lines[0],
             `expected ${agent.def.id} Talk 1 to return ${locale} lines[0] even with context`,
           );
           assert.equal(agent.lineCursor, 1);
-          if (loc.context?.discovered) {
-            assert.equal(
-              cycleSys.talk(agent, agent.x + 1, agent.north + 1, {
-                discoveredSpots: new Set(['cenote-cave']),
-              }).text,
-              loc.context.discovered,
-              `expected ${agent.def.id} Talk 2 to return ${locale} contextual line`,
-            );
-            assert.equal(agent.lineCursor, 1);
-          }
-          assert.equal(
-            cycleSys.talk(agent, agent.x + 1, agent.north + 1).text,
-            loc.lines[1],
-            `expected ${agent.def.id} to deliver ${locale} lines[1] without skipping`,
+          const t2 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
+          const t3 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
+          const t4 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
+          const firstFour = [t1, t2, t3, t4];
+          assert.ok(
+            firstFour.includes(loc.lines[1]),
+            `expected ${agent.def.id} to reach ${locale} lines[1] within 4 talks`,
           );
-          if (loc.lines.length >= 3) {
-            assert.equal(
-              cycleSys.talk(agent, agent.x + 1, agent.north + 1).text,
-              loc.lines[2],
-              `expected ${agent.def.id} to deliver ${locale} lines[2] without skipping`,
-            );
-          }
+          assert.ok(
+            firstFour.includes(loc.lines[2]),
+            `expected ${agent.def.id} to reach ${locale} lines[2] within 4 talks`,
+          );
+          assert.equal(agent.lineCursor, 3);
+          assert.ok(
+            !firstFour.includes(loc.context?.repeat),
+            `expected ${agent.def.id} not to fire ${locale} context.repeat before core lines finish`,
+          );
         }
       }
     });
@@ -1678,6 +1670,142 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
   });
 });
 
+test('moving singer and marigold-prop maracas musicians animate rhythmic arm poses while legs swing and waves override right arm', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    assert.ok(batches.length > 0 && batches.length <= 27, 'expected <= 27 InstancedMeshes');
+
+    const agents = sys.getAgents();
+    const extractSlotEuler = (agent, slot, expectedLocalPos) => {
+      const piece = agent.pieces.find((p) => p.slot === slot);
+      assert.ok(piece, `expected piece on slot ${slot} for ${agent.def.id}`);
+      const batch = batches[piece.bucketIndex];
+      const invPiece = piece.localMatrix.clone().invert();
+      const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
+      const bodyY = Math.abs(Math.sin(agent.stride)) * 0.032 + agent.phrasePulse * 0.024;
+      bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
+      const invBody = bodyMat.clone().invert();
+
+      const instMat = new THREE.Matrix4();
+      const slotMat = new THREE.Matrix4();
+      const localMat = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+      for (let k = 0; k < batch.count; k++) {
+        batch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        pos.setFromMatrixPosition(localMat);
+        if (pos.distanceTo(expectedLocalPos) < 1e-3) {
+          euler.setFromRotationMatrix(localMat, 'XYZ');
+          return euler;
+        }
+      }
+      assert.fail(`could not locate packed slot ${slot} matrix for ${agent.def.id}`);
+    };
+
+    const leftArmPos = new THREE.Vector3(-0.23, 1.22, 0);
+    const rightArmPos = new THREE.Vector3(0.23, 1.22, 0);
+    const leftLegPos = new THREE.Vector3(-0.105, 0.74, 0);
+    const rightLegPos = new THREE.Vector3(0.105, 0.74, 0);
+
+    const cases = [
+      {
+        label: 'moving singer with marigold',
+        npc: agents.find(
+          (a) => a.isMoving && a.def.sound === 'singer' && a.def.prop === 'marigold',
+        ),
+      },
+      {
+        label: 'moving maracas percussionist with marigold',
+        npc: agents.find(
+          (a) => a.isMoving && a.def.sound === 'maracas' && a.def.prop === 'marigold',
+        ),
+      },
+    ];
+
+    for (const { label, npc } of cases) {
+      assert.ok(npc, `expected ${label}`);
+
+      npc.stride = 1.0;
+      npc.rhythmPhase = 0.8;
+      npc.dwellTimer = 0;
+      npc.talkTimer = 0;
+      npc.greetTimer = 0;
+      npc.waveTimer = 0;
+      npc.greetCooldown = 10;
+      npc.phrasePulse = npc.def.sound === 'singer' ? 0.7 : 0;
+
+      const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 1400);
+      camera.position.set(npc.x, npc.floor + 1.5, -npc.north + 4.0);
+      camera.lookAt(npc.x, npc.floor + 1.1, -npc.north);
+      camera.updateMatrixWorld();
+
+      const time = 0.5;
+      sys.update(time, 0.05, camera, 1280, 720);
+
+      const leftArm = extractSlotEuler(npc, 3, leftArmPos);
+      const rightArm = extractSlotEuler(npc, 4, rightArmPos);
+      const leftLeg = extractSlotEuler(npc, 1, leftLegPos);
+      const rightLeg = extractSlotEuler(npc, 2, rightLegPos);
+
+      // Legs must still swing opposite each other with legRx = sin(stride) * side * 0.55
+      const expectedLeg = Math.sin(npc.stride) * 0.55;
+      assert.ok(
+        Math.abs(leftLeg.x - -expectedLeg) < 1e-3 && Math.abs(rightLeg.x - expectedLeg) < 1e-3,
+        `expected walking legs to swing for ${label}, got L=${leftLeg.x} R=${rightLeg.x}`,
+      );
+
+      if (npc.def.sound === 'singer') {
+        const expLeftRx = -0.95 + Math.sin(npc.rhythmPhase - 0.5) * 0.24 - npc.phrasePulse * 0.28;
+        const expRightRx = -0.95 + Math.sin(npc.rhythmPhase + 0.5) * 0.24 - npc.phrasePulse * 0.28;
+        const expRzMag = 0.28 + Math.sin(npc.rhythmPhase * 0.5) * 0.1 + npc.phrasePulse * 0.14;
+        assert.ok(
+          Math.abs(leftArm.x - expLeftRx) < 1e-3 && Math.abs(rightArm.x - expRightRx) < 1e-3,
+          `${label} arms must match singer rhythm/pulse pose, got L=${leftArm.x} (${expLeftRx}) R=${rightArm.x} (${expRightRx})`,
+        );
+        assert.ok(
+          Math.abs(leftArm.z - -expRzMag) < 1e-3 && Math.abs(rightArm.z - expRzMag) < 1e-3,
+          `${label} arms must clear torso outward, got L=${leftArm.z} R=${rightArm.z} (expected +/-${expRzMag})`,
+        );
+        assert.ok(
+          rightArm.z >= 0.18 && rightArm.x < -0.5,
+          `${label} right arm must keep marigold prop raised and clear of torso, got rx=${rightArm.x} rz=${rightArm.z}`,
+        );
+      } else {
+        const expLeftRx = -1.15 + Math.sin(time * 12 + npc.rhythmPhase - 1.4) * 0.42;
+        const expRightRx = -1.15 + Math.sin(time * 12 + npc.rhythmPhase + 1.4) * 0.42;
+        assert.ok(
+          Math.abs(leftArm.x - expLeftRx) < 1e-3 && Math.abs(rightArm.x - expRightRx) < 1e-3,
+          `${label} arms must match maracas shaker pose, got L=${leftArm.x} (${expLeftRx}) R=${rightArm.x} (${expRightRx})`,
+        );
+      }
+
+      // waveTimer > 0 must override right arm while left arm keeps performance pose
+      npc.waveTimer = 1.5;
+      sys.update(time + 0.05, 0.05, camera, 1280, 720);
+      const wavedLeftArm = extractSlotEuler(npc, 3, leftArmPos);
+      const wavedRightArm = extractSlotEuler(npc, 4, rightArmPos);
+      assert.ok(
+        wavedLeftArm.x < -0.5,
+        `expected left arm to keep performance pose while waving for ${label}, got ${wavedLeftArm.x}`,
+      );
+      assert.ok(
+        wavedRightArm.x < -1.9 && Math.abs(wavedRightArm.z - 0.12) < 1e-3,
+        `expected waveTimer > 0 to override right arm for ${label}, got rx=${wavedRightArm.x} rz=${wavedRightArm.z}`,
+      );
+      npc.waveTimer = 0;
+    }
+  });
+});
+
 test('stationary NPCs derive initial spot baseYaw while unindexed and resolve open/venue baseYaw after indexing', () => {
   withMockDom(({ namesContainer }) => {
     assert.notEqual(floorAt(0, 74, 0.9), undefined);
@@ -2360,6 +2488,171 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
           `accordion bellows must resume oscillating after talkTimer expires, got ${accResumed.scale.x} vs ${expectedScaleX}`,
         );
       }
+    }
+  });
+});
+
+test('singers (marigold and lantern) and marigold maracas percussionists relax poses during talkTimer, freeze at dt=0, and resume after expiry', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    assert.ok(batches.length > 0 && batches.length <= 27, 'expected <= 27 InstancedMeshes');
+
+    const agents = sys.getAgents();
+    const extractSlotEuler = (agent, slot, expectedLocalPos) => {
+      const piece = agent.pieces.find((p) => p.slot === slot);
+      assert.ok(piece, `expected piece on slot ${slot} for ${agent.def.id}`);
+      const batch = batches[piece.bucketIndex];
+      const invPiece = piece.localMatrix.clone().invert();
+      const moving =
+        agent.def.path.length >= 2 &&
+        agent.def.speed > 0.05 &&
+        agent.talkTimer <= 0 &&
+        agent.greetTimer <= 0 &&
+        agent.dwellTimer <= 0
+          ? 1
+          : 0;
+      const rPhase = agent.isMusical ? agent.rhythmPhase : agent.stride;
+      const bodyY =
+        Math.abs(Math.sin(moving ? agent.stride : rPhase)) *
+          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) +
+        agent.phrasePulse * 0.024;
+      const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
+      bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
+      const invBody = bodyMat.clone().invert();
+
+      const instMat = new THREE.Matrix4();
+      const slotMat = new THREE.Matrix4();
+      const localMat = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+      for (let k = 0; k < batch.count; k++) {
+        batch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        localMat.decompose(pos, quat, scale);
+        if (pos.distanceTo(expectedLocalPos) < 1e-3) {
+          euler.setFromRotationMatrix(localMat, 'XYZ');
+          return euler;
+        }
+      }
+      assert.fail(`could not locate packed slot ${slot} matrix for ${agent.def.id}`);
+    };
+
+    const leftArmPos = new THREE.Vector3(-0.23, 1.22, 0);
+    const rightArmPos = new THREE.Vector3(0.23, 1.22, 0);
+
+    const cases = [
+      {
+        label: 'singer with marigold',
+        npc: agents.find((a) => a.def.sound === 'singer' && a.def.prop === 'marigold'),
+      },
+      {
+        label: 'singer with lantern',
+        npc: agents.find((a) => a.def.sound === 'singer' && a.def.prop === 'lantern'),
+      },
+      {
+        label: 'maracas percussionist with marigold',
+        npc: agents.find((a) => a.def.sound === 'maracas' && a.def.prop === 'marigold'),
+      },
+    ];
+
+    for (const { label, npc } of cases) {
+      assert.ok(npc, `expected ${label}`);
+
+      npc.dwellTimer = 0;
+      npc.greetTimer = 0;
+      npc.greetCooldown = 20;
+      npc.rhythmPhase = 0.7;
+      npc.phrasePulse = 0;
+
+      const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 1400);
+      camera.position.set(npc.x, npc.floor + 1.5, -npc.north + 4.0);
+      camera.lookAt(npc.x, npc.floor + 1.1, -npc.north);
+      camera.updateMatrixWorld();
+
+      // Start conversation: talkTimer = 5.0, waveTimer = 2.6
+      sys.talk(npc, npc.x, npc.north + 2.0);
+      assert.ok(npc.talkTimer > 0 && npc.waveTimer > 0);
+
+      // Phase A: waveTimer > 0 during talkTimer -> left arm relaxed, right arm waving
+      const tWave = 0.25;
+      sys.update(tWave, 0.05, camera, 1280, 720);
+      const waveLeft = extractSlotEuler(npc, 3, leftArmPos);
+      const waveRight = extractSlotEuler(npc, 4, rightArmPos);
+      const expectedIdleRx = Math.sin(tWave * 2.2 + npc.stride) * 0.08;
+      assert.ok(
+        Math.abs(waveLeft.x - expectedIdleRx) < 1e-3 && Math.abs(waveLeft.z - -0.12) < 1e-3,
+        `talking ${label} left arm must relax to idle sway during wave, got rx=${waveLeft.x} rz=${waveLeft.z}`,
+      );
+      assert.ok(
+        waveRight.x < -1.9,
+        `talking ${label} right arm must keep waving while waveTimer > 0, got rx=${waveRight.x}`,
+      );
+
+      // Phase B: waveTimer expired while talkTimer > 0 -> both arms relaxed
+      npc.waveTimer = 0;
+      const tTalk = 0.6;
+      sys.update(tTalk, 0.05, camera, 1280, 720);
+      const talkLeft = extractSlotEuler(npc, 3, leftArmPos);
+      const talkRight = extractSlotEuler(npc, 4, rightArmPos);
+      const expectedTalkIdleRx = Math.sin(tTalk * 2.2 + npc.stride) * 0.08;
+      assert.ok(
+        Math.abs(talkLeft.x - expectedTalkIdleRx) < 1e-3 && Math.abs(talkLeft.z - -0.12) < 1e-3,
+        `talking ${label} left arm must stay relaxed after waveTimer expires, got rx=${talkLeft.x} rz=${talkLeft.z}`,
+      );
+      assert.ok(
+        Math.abs(talkRight.x - expectedTalkIdleRx) < 1e-3 && Math.abs(talkRight.z - 0.12) < 1e-3,
+        `talking ${label} right arm must stay relaxed after waveTimer expires, got rx=${talkRight.x} rz=${talkRight.z}`,
+      );
+
+      // Phase C: reduced-motion tick (dt=0) keeps talkTimer and relaxed pose frozen
+      const talkTimerBeforeFreeze = npc.talkTimer;
+      sys.update(tTalk, 0, camera, 1280, 720);
+      assert.equal(npc.talkTimer, talkTimerBeforeFreeze, 'dt=0 must keep talkTimer frozen');
+      const frozenLeft = extractSlotEuler(npc, 3, leftArmPos);
+      const frozenRight = extractSlotEuler(npc, 4, rightArmPos);
+      assert.ok(
+        Math.abs(frozenLeft.x - talkLeft.x) < 1e-6 && Math.abs(frozenRight.x - talkRight.x) < 1e-6,
+        `dt=0 must keep talking ${label} pose frozen`,
+      );
+
+      // Phase D: once talkTimer expires, performance pose resumes and freezes cleanly at dt=0
+      npc.talkTimer = 0;
+      npc.rhythmPhase = 0.4;
+      npc.phrasePulse = npc.def.sound === 'singer' ? 0.6 : 0;
+      const tResume = 0.2;
+      sys.update(tResume, 0, camera, 1280, 720);
+      const resumeLeft = extractSlotEuler(npc, 3, leftArmPos);
+      const resumeRight = extractSlotEuler(npc, 4, rightArmPos);
+      assert.ok(
+        resumeLeft.x < -0.5 && resumeRight.x < -0.5,
+        `${label} must resume performance pose once talkTimer reaches 0, got L=${resumeLeft.x} R=${resumeRight.x}`,
+      );
+      if (npc.def.sound === 'singer') {
+        assert.ok(
+          resumeLeft.z <= -0.18 && resumeRight.z >= 0.18,
+          `${label} resumed arms must stay clear of torso for ${npc.def.prop} prop, got Lz=${resumeLeft.z} Rz=${resumeRight.z}`,
+        );
+      }
+
+      // A second dt=0 tick at the same time must keep the resumed performance pose frozen
+      sys.update(tResume, 0, camera, 1280, 720);
+      const resumeFrozenLeft = extractSlotEuler(npc, 3, leftArmPos);
+      const resumeFrozenRight = extractSlotEuler(npc, 4, rightArmPos);
+      assert.ok(
+        Math.abs(resumeFrozenLeft.x - resumeLeft.x) < 1e-6 &&
+          Math.abs(resumeFrozenRight.x - resumeRight.x) < 1e-6,
+        `dt=0 must keep resumed performance pose frozen for ${label}`,
+      );
     }
   });
 });

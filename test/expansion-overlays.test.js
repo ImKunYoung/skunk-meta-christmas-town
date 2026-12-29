@@ -443,3 +443,335 @@ test('all 31 expansion overlays satisfy the spot/transit/structural discovery co
     }
   }
 });
+
+test('all seven overlay builders produce exact transform matrices, instance counts, and colors including rotated cafe-terrace plinths', () => {
+  const makeExpectedMatrix = (pos, rot = [0, 0, 0], scale = [1, 1, 1]) => {
+    const obj = new THREE.Object3D();
+    obj.position.set(pos[0], pos[1], pos[2]);
+    obj.rotation.set(rot[0], rot[1], rot[2]);
+    obj.scale.set(scale[0], scale[1], scale[2]);
+    obj.updateMatrix();
+    return Array.from(obj.matrix.elements);
+  };
+
+  const readBucketInstances = (built) => {
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    return built.group.children.map((mesh) => {
+      const items = [];
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, m);
+        let color = null;
+        if (mesh.instanceColor) {
+          mesh.getColorAt(i, c);
+          color = c.getHex();
+        }
+        items.push({ elements: Array.from(m.elements), color });
+      }
+      return {
+        geometryType: mesh.geometry.type,
+        materialColor: mesh.material.color.getHex(),
+        hasColor: mesh.instanceColor !== null,
+        count: mesh.count,
+        items,
+      };
+    });
+  };
+
+  const assertMatrixEqual = (actual, expected, label) => {
+    for (let i = 0; i < 16; i++) {
+      assert.ok(
+        Math.abs(actual[i] - expected[i]) < 1e-6,
+        `${label} matrix[${i}] mismatch: expected ${expected[i]}, got ${actual[i]}`,
+      );
+    }
+  };
+
+  // 1. lantern-pavilion: verify plinths keep rotation [0, 0, 0] and scale [1, 1, 1]
+  {
+    const scene = new THREE.Scene();
+    const built = buildExpansionOverlays(scene, [
+      {
+        id: 'reg-pav',
+        kind: 'lantern-pavilion',
+        x: 10,
+        north: 20,
+        floor: 1.5,
+        radius: 4,
+        lanternCount: 4,
+        accent: '#ffc845',
+        secondary: '#45fff4',
+      },
+    ]);
+    assert.equal(built.getStats().totalInstances, 16);
+    const buckets = readBucketInstances(built);
+    assert.equal(buckets.length, 4);
+    const [pillarBucket, plinthBucket, beamBucket, lanternBucket] = buckets;
+    assert.equal(pillarBucket.hasColor, false);
+    assert.equal(plinthBucket.hasColor, false);
+    assert.equal(beamBucket.hasColor, true);
+    assert.equal(lanternBucket.hasColor, true);
+
+    const angle0 = Math.PI / 4;
+    const px0 = 10 + Math.cos(angle0) * 4;
+    const pz0 = -20 + Math.sin(angle0) * 4;
+    assertMatrixEqual(
+      pillarBucket.items[0].elements,
+      makeExpectedMatrix([px0, 3.3, pz0], [0, 0, 0], [1, 1, 1]),
+      'lantern-pavilion pillar[0]',
+    );
+    assertMatrixEqual(
+      plinthBucket.items[0].elements,
+      makeExpectedMatrix([px0, 1.7, pz0], [0, 0, 0], [1, 1, 1]),
+      'lantern-pavilion plinth[0]',
+    );
+    assert.equal(beamBucket.items[0].color, 0xffc845);
+    assert.equal(beamBucket.items[1].color, 0x45fff4);
+    assert.equal(lanternBucket.items[0].color, 0xffc845);
+    assert.equal(lanternBucket.items[1].color, 0x45fff4);
+    built.dispose();
+  }
+
+  // 2. plaza-kiosk: verify roof keeps explicit scale [1, 1, 1] and rotation [0, yaw + PI/4, 0]
+  {
+    const scene = new THREE.Scene();
+    const yaw = 0.6;
+    const built = buildExpansionOverlays(scene, [
+      {
+        id: 'reg-kiosk',
+        kind: 'plaza-kiosk',
+        x: 5,
+        north: 12,
+        floor: 0.9,
+        yaw,
+        accent: '#ff5e8a',
+      },
+    ]);
+    assert.equal(built.getStats().totalInstances, 2);
+    const [baseBucket, roofBucket] = readBucketInstances(built);
+    assert.equal(baseBucket.hasColor, false);
+    assert.equal(roofBucket.hasColor, true);
+    assertMatrixEqual(
+      baseBucket.items[0].elements,
+      makeExpectedMatrix([5, 1.45, -12], [0, yaw, 0], [1, 1, 1]),
+      'plaza-kiosk base',
+    );
+    assertMatrixEqual(
+      roofBucket.items[0].elements,
+      makeExpectedMatrix([5, 3.5, -12], [0, yaw + Math.PI / 4, 0], [1, 1, 1]),
+      'plaza-kiosk roof',
+    );
+    assert.equal(roofBucket.items[0].color, 0xff5e8a);
+    built.dispose();
+  }
+
+  // 3. cafe-terrace: verify corner plinths preserve explicit rotation [0, yaw, 0]
+  {
+    const scene = new THREE.Scene();
+    const yaw = 0.75;
+    const width = 4.8;
+    const depth = 3.6;
+    const built = buildExpansionOverlays(scene, [
+      {
+        id: 'reg-cafe',
+        kind: 'cafe-terrace',
+        x: -8,
+        north: 30,
+        floor: 2.0,
+        yaw,
+        width,
+        depth,
+        accent: '#ffc845',
+        secondary: '#45fff4',
+      },
+    ]);
+    assert.equal(built.getStats().totalInstances, 22);
+    const buckets = readBucketInstances(built);
+    assert.equal(buckets.length, 5);
+    const [pillarBucket, plinthBucket, beamBucket, lanternBucket, tableBucket] = buckets;
+    assert.equal(pillarBucket.count, 4);
+    assert.equal(plinthBucket.count, 6); // 4 corner plinths + 2 table pedestals
+    assert.equal(beamBucket.count, 4);
+    assert.equal(lanternBucket.count, 6);
+    assert.equal(tableBucket.count, 2);
+    assert.equal(pillarBucket.hasColor, false);
+    assert.equal(plinthBucket.hasColor, false);
+
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const toWorld = (lx, lz) => [-8 + lx * cosY + lz * sinY, -30 - lx * sinY + lz * cosY];
+    const [c0x, c0z] = toWorld(-width * 0.5, -depth * 0.5);
+
+    assertMatrixEqual(
+      pillarBucket.items[0].elements,
+      makeExpectedMatrix([c0x, 3.5, c0z], [0, yaw, 0], [0.85, 0.84, 0.85]),
+      'cafe-terrace corner pillar[0]',
+    );
+    assertMatrixEqual(
+      plinthBucket.items[0].elements,
+      makeExpectedMatrix([c0x, 2.18, c0z], [0, yaw, 0], [0.62, 0.9, 0.62]),
+      'cafe-terrace rotated corner plinth[0]',
+    );
+    const [t0x, t0z] = toWorld(-width * 0.24, 0);
+    assertMatrixEqual(
+      tableBucket.items[0].elements,
+      makeExpectedMatrix([t0x, 2.78, t0z], [0, yaw, 0], [1, 1, 1]),
+      'cafe-terrace table[0]',
+    );
+    assert.equal(tableBucket.items[0].color, 0xffc845);
+    assert.equal(tableBucket.items[1].color, 0x45fff4);
+    built.dispose();
+  }
+
+  // 4. station-stair: verify sloped stringers, handrails, posts, lanterns, and landings
+  {
+    const scene = new THREE.Scene();
+    const built = buildExpansionOverlays(scene, [
+      {
+        id: 'reg-stair',
+        kind: 'station-stair',
+        x0: 0,
+        x1: 2,
+        n0: 0,
+        n1: 4,
+        z0: 0,
+        z1: 2,
+        axis: 'y',
+        accent: '#a8ff60',
+        landings: [{ x0: 0, x1: 2, n0: 4, n1: 5.5, floor: 2 }],
+      },
+    ]);
+    const buckets = readBucketInstances(built);
+    assert.equal(buckets.length, 3);
+    const [ironBucket, trimBucket, lanternBucket] = buckets;
+    assert.equal(ironBucket.hasColor, false);
+    assert.equal(trimBucket.hasColor, true);
+    assert.equal(lanternBucket.hasColor, true);
+    assert.equal(trimBucket.count, 2);
+    assert.equal(lanternBucket.count, 4);
+    const pitch = Math.atan2(2, 4);
+    const slopeLen = Math.hypot(4, 2);
+    assertMatrixEqual(
+      trimBucket.items[0].elements,
+      makeExpectedMatrix([1 - (2 * 0.5 - 0.06), 1.94, -2], [pitch, 0, 0], [0.1, 0.08, slopeLen]),
+      'station-stair handrail[0]',
+    );
+    assert.equal(trimBucket.items[0].color, 0xa8ff60);
+    assert.equal(lanternBucket.items[0].color, 0xa8ff60);
+    built.dispose();
+  }
+
+  // 5. terrace-bridge: verify deck, edge trim, posts, and alternating lantern colors
+  {
+    const scene = new THREE.Scene();
+    const built = buildExpansionOverlays(scene, [
+      {
+        id: 'reg-bridge',
+        kind: 'terrace-bridge',
+        x0: 0,
+        x1: 9,
+        n0: 10,
+        n1: 12,
+        floor: 3,
+        accent: '#ffc845',
+        secondary: '#45fff4',
+      },
+    ]);
+    const buckets = readBucketInstances(built);
+    assert.equal(buckets.length, 3);
+    const [ironBucket, trimBucket, lanternBucket] = buckets;
+    assert.equal(ironBucket.hasColor, false);
+    assert.equal(trimBucket.hasColor, true);
+    assert.equal(lanternBucket.hasColor, true);
+    assertMatrixEqual(
+      ironBucket.items[0].elements,
+      makeExpectedMatrix([4.5, 2.86, -11], [0, 0, 0], [9, 0.28, 2]),
+      'terrace-bridge deck',
+    );
+    assert.equal(trimBucket.items[0].color, 0xffc845);
+    assert.equal(lanternBucket.items[0].color, 0xffc845);
+    assert.equal(lanternBucket.items[2].color, 0x45fff4);
+    built.dispose();
+  }
+
+  // 6. trolley-infill-station: verify deck, canopy, piers, landings, flights, and tower posts
+  {
+    const scene = new THREE.Scene();
+    const built = buildExpansionOverlays(scene, [
+      {
+        id: 'reg-infill',
+        kind: 'trolley-infill-station',
+        deck: { x0: 0, x1: 8, n0: 0, n1: 6 },
+        floor: 6,
+        groundFloor: 0,
+        accent: '#ffc845',
+        secondary: '#45fff4',
+        landings: [[8, 10, 0, 2, 3]],
+        flights: [
+          [8, 12, 2, 4, 0, 3, 'x'],
+          [8, 10, 2, 6, 3, 6, 'y'],
+        ],
+        towerBounds: [8, 12, 0, 6],
+      },
+    ]);
+    const buckets = readBucketInstances(built);
+    assert.equal(buckets.length, 4);
+    const [stoneBoxBucket, trimBoxBucket, pillarBucket, lanternBucket] = buckets;
+    assert.equal(stoneBoxBucket.hasColor, false);
+    assert.equal(pillarBucket.hasColor, false);
+    assert.equal(trimBoxBucket.hasColor, true);
+    assert.equal(lanternBucket.hasColor, true);
+    assert.equal(pillarBucket.count, 12);
+    assert.equal(lanternBucket.count, 6);
+    assertMatrixEqual(
+      stoneBoxBucket.items[0].elements,
+      makeExpectedMatrix([4, 5.78, -3], [0, 0, 0], [8, 0.44, 6]),
+      'trolley-infill-station deck',
+    );
+    const pitchX = Math.atan2(3, 4);
+    assertMatrixEqual(
+      stoneBoxBucket.items[3].elements,
+      makeExpectedMatrix([10, 1.34, -3], [0, 0, pitchX], [5, 0.3, 2]),
+      'trolley-infill-station x-flight',
+    );
+    assert.equal(trimBoxBucket.items[0].color, 0xffc845);
+    assert.equal(trimBoxBucket.items[1].color, 0x45fff4);
+    built.dispose();
+  }
+
+  // 7. casa-hearth: verify rotated hearth plinth, jambs, beams, and lanterns
+  {
+    const scene = new THREE.Scene();
+    const yaw = 0.5;
+    const built = buildExpansionOverlays(scene, [
+      {
+        id: 'reg-hearth',
+        kind: 'casa-hearth',
+        x: 12,
+        north: 40,
+        floor: 4,
+        yaw,
+        accent: '#ff8a3d',
+        secondary: '#45fff4',
+      },
+    ]);
+    assert.equal(built.getStats().totalInstances, 8);
+    const buckets = readBucketInstances(built);
+    assert.equal(buckets.length, 4);
+    const [plinthBucket, pillarBucket, beamBucket, lanternBucket] = buckets;
+    assert.equal(plinthBucket.hasColor, false);
+    assert.equal(pillarBucket.hasColor, false);
+    assert.equal(beamBucket.hasColor, true);
+    assert.equal(lanternBucket.hasColor, true);
+    assertMatrixEqual(
+      plinthBucket.items[0].elements,
+      makeExpectedMatrix([12, 4.24, -40], [0, -yaw, 0], [1.15, 1.2, 0.58]),
+      'casa-hearth plinth',
+    );
+    assert.equal(beamBucket.items[0].color, 0xff8a3d);
+    assert.equal(beamBucket.items[1].color, 0x45fff4);
+    assert.equal(lanternBucket.items[0].color, 0xff8a3d);
+    assert.equal(lanternBucket.items[1].color, 0x45fff4);
+    built.dispose();
+  }
+});

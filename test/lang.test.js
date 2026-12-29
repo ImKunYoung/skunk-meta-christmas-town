@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { benches, events, npcs, quads, spots, transit, walks } from '../shared/navigation.js';
 import { buildLangNodes, detectSegmentLang, renderTextWithLang, segmentText } from '../src/lang.js';
+import { NPC_DIALOGUE_KO } from '../src/npc-dialogue-ko.js';
 
 function createFakeDocument() {
   function makeElement(tagName) {
@@ -113,7 +114,11 @@ test('segmentText preserves exact textContent and tags every Hangul string in sh
     ...events.flatMap((e) => [e.title, e.detail]),
     ...spots.flatMap((s) => [s.name, s.subtitle, s.action]),
     ...benches.flatMap((b) => [b.label, b.name]),
-    ...npcs.flatMap((n) => [n.role, ...n.lines]),
+    ...npcs.flatMap((n) => [n.role, ...(n.lines ?? [])]),
+    ...Object.values(NPC_DIALOGUE_KO).flatMap((entry) => [
+      ...(entry.lines ?? []),
+      ...Object.values(entry.context ?? {}),
+    ]),
     ...(transit.trolley?.stations ?? []).map((s) => s.name),
     ...(transit.cablecars ?? []).flatMap((c) => [c.name, c.start?.name, c.end?.name]),
   ].filter(Boolean);

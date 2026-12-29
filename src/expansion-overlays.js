@@ -17,50 +17,89 @@ function parseHexColor(value, fallback) {
   return fallback;
 }
 
-function createSharedMaterialPool() {
+function createResourcePool(createValue) {
   const pool = new Map();
   return {
-    get(key, options) {
-      let mat = pool.get(key);
-      if (!mat) {
-        mat = new THREE.MeshStandardMaterial(options);
-        pool.set(key, mat);
+    get(key, arg) {
+      let value = pool.get(key);
+      if (!value) {
+        value = createValue(arg);
+        pool.set(key, value);
       }
-      return mat;
+      return value;
     },
     size() {
       return pool.size;
     },
     dispose() {
-      for (const mat of pool.values()) {
-        mat.dispose();
+      for (const value of pool.values()) {
+        value.dispose();
       }
       pool.clear();
     },
   };
 }
 
-function createSharedGeometryPool() {
-  const pool = new Map();
-  return {
-    get(key, factory) {
-      let geo = pool.get(key);
-      if (!geo) {
-        geo = factory();
-        pool.set(key, geo);
-      }
-      return geo;
-    },
-    size() {
-      return pool.size;
-    },
-    dispose() {
-      for (const geo of pool.values()) {
-        geo.dispose();
-      }
-      pool.clear();
-    },
+const SHARED_MATERIAL_PRESETS = {
+  stone: { color: 0x3b2854, roughness: 0.72 },
+  iron: { color: 0x262936, roughness: 0.55, metalness: 0.45 },
+  trim: {
+    color: 0xffffff,
+    emissive: 0x3a2040,
+    emissiveIntensity: 0.25,
+    roughness: 0.45,
+  },
+  'lantern-glow': {
+    color: 0xffffff,
+    emissive: 0xffd27a,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  },
+};
+
+const SHARED_GEOMETRY_FACTORIES = {
+  pillar: () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8),
+  beam: () => new THREE.BoxGeometry(1.0, 0.16, 0.18),
+  lantern: () => new THREE.SphereGeometry(0.24, 8, 6),
+  plinth: () => new THREE.CylinderGeometry(0.55, 0.65, 0.4, 8),
+  'unit-box': () => new THREE.BoxGeometry(1, 1, 1),
+  'kiosk-base': () => new THREE.BoxGeometry(2.6, 1.1, 1.8),
+  'kiosk-roof': () => new THREE.ConeGeometry(2.2, 1.2, 4),
+  'cafe-table': () => new THREE.CylinderGeometry(0.68, 0.68, 0.08, 12),
+};
+
+function getSharedMaterial(materials, key) {
+  return materials.get(key, SHARED_MATERIAL_PRESETS[key]);
+}
+
+function getSharedGeometry(geometries, key) {
+  return geometries.get(key, SHARED_GEOMETRY_FACTORIES[key]);
+}
+
+function createInstanceCollector(boxGeo = null) {
+  const helper = new THREE.Object3D();
+  const instances = [];
+
+  const push = (
+    geometry,
+    material,
+    position,
+    { rotation = [0, 0, 0], scale = [1, 1, 1], color } = {},
+  ) => {
+    helper.position.set(position[0], position[1], position[2]);
+    helper.rotation.set(rotation[0], rotation[1], rotation[2]);
+    helper.scale.set(scale[0], scale[1], scale[2]);
+    helper.updateMatrix();
+    const inst = { geometry, material, matrix: helper.matrix.clone() };
+    if (color !== undefined && color !== null) inst.color = color;
+    instances.push(inst);
   };
+
+  const pushBox = (position, scale, material, options) => {
+    push(boxGeo, material, position, { ...options, scale });
+  };
+
+  return { instances, push, pushBox };
 }
 
 function makeStaticInstancedMesh(geometry, material, count) {
@@ -80,28 +119,17 @@ function buildLanternPavilion(def, { geometries, materials }) {
   const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
   const z = -north;
 
-  const pillarGeo = geometries.get('pillar', () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8));
-  const beamGeo = geometries.get('beam', () => new THREE.BoxGeometry(1.0, 0.16, 0.18));
-  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
-  const plinthGeo = geometries.get('plinth', () => new THREE.CylinderGeometry(0.55, 0.65, 0.4, 8));
+  const pillarGeo = getSharedGeometry(geometries, 'pillar');
+  const beamGeo = getSharedGeometry(geometries, 'beam');
+  const lanternGeo = getSharedGeometry(geometries, 'lantern');
+  const plinthGeo = getSharedGeometry(geometries, 'plinth');
 
-  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
-  const trimMat = materials.get('trim', {
-    color: 0xffffff,
-    emissive: 0x3a2040,
-    emissiveIntensity: 0.25,
-    roughness: 0.45,
-  });
-  const lanternMat = materials.get('lantern-glow', {
-    color: 0xffffff,
-    emissive: 0xffd27a,
-    emissiveIntensity: 1.4,
-    roughness: 0.25,
-  });
+  const stoneMat = getSharedMaterial(materials, 'stone');
+  const trimMat = getSharedMaterial(materials, 'trim');
+  const lanternMat = getSharedMaterial(materials, 'lantern-glow');
 
   const pillarCount = 4;
-  const instances = [];
-  const helper = new THREE.Object3D();
+  const collector = createInstanceCollector();
   const span = radius * Math.SQRT2;
 
   for (let i = 0; i < pillarCount; i++) {
@@ -109,35 +137,18 @@ function buildLanternPavilion(def, { geometries, materials }) {
     const px = x + Math.cos(angle) * radius;
     const pz = z + Math.sin(angle) * radius;
 
-    helper.position.set(px, floor + 1.8, pz);
-    helper.rotation.set(0, 0, 0);
-    helper.scale.set(1, 1, 1);
-    helper.updateMatrix();
-    instances.push({
-      geometry: pillarGeo,
-      material: stoneMat,
-      matrix: helper.matrix.clone(),
-    });
-
-    helper.position.set(px, floor + 0.2, pz);
-    helper.updateMatrix();
-    instances.push({
-      geometry: plinthGeo,
-      material: stoneMat,
-      matrix: helper.matrix.clone(),
+    collector.push(pillarGeo, stoneMat, [px, floor + 1.8, pz]);
+    collector.push(plinthGeo, stoneMat, [px, floor + 0.2, pz], {
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
     });
 
     const nextAngle = ((i + 1) * Math.PI) / 2 + Math.PI / 4;
     const nx = x + Math.cos(nextAngle) * radius;
     const nz = z + Math.sin(nextAngle) * radius;
-    helper.position.set((px + nx) * 0.5, floor + 3.55, (pz + nz) * 0.5);
-    helper.rotation.set(0, -Math.atan2(nz - pz, nx - px), 0);
-    helper.scale.set(span, 1, 1);
-    helper.updateMatrix();
-    instances.push({
-      geometry: beamGeo,
-      material: trimMat,
-      matrix: helper.matrix.clone(),
+    collector.push(beamGeo, trimMat, [(px + nx) * 0.5, floor + 3.55, (pz + nz) * 0.5], {
+      rotation: [0, -Math.atan2(nz - pz, nx - px), 0],
+      scale: [span, 1, 1],
       color: i % 2 === 0 ? accent : secondary,
     });
   }
@@ -145,22 +156,21 @@ function buildLanternPavilion(def, { geometries, materials }) {
   for (let i = 0; i < lanternCount; i++) {
     const angle = (i / lanternCount) * Math.PI * 2;
     const lr = radius * 0.88;
-    helper.position.set(x + Math.cos(angle) * lr, floor + 3.15, z + Math.sin(angle) * lr);
-    helper.rotation.set(0, 0, 0);
-    helper.scale.set(1, 1.25, 1);
-    helper.updateMatrix();
-    instances.push({
-      geometry: lanternGeo,
-      material: lanternMat,
-      matrix: helper.matrix.clone(),
-      color: i % 2 === 0 ? accent : secondary,
-    });
+    collector.push(
+      lanternGeo,
+      lanternMat,
+      [x + Math.cos(angle) * lr, floor + 3.15, z + Math.sin(angle) * lr],
+      {
+        scale: [1, 1.25, 1],
+        color: i % 2 === 0 ? accent : secondary,
+      },
+    );
   }
 
   return {
     id: def.id ?? 'lantern-pavilion',
-    instances,
-    instanceCount: instances.length,
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
   };
 }
 
@@ -172,43 +182,28 @@ function buildPlazaKiosk(def, { geometries, materials }) {
   const yaw = Number.isFinite(def.yaw) ? def.yaw : 0;
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
 
-  const baseGeo = geometries.get('kiosk-base', () => new THREE.BoxGeometry(2.6, 1.1, 1.8));
-  const roofGeo = geometries.get('kiosk-roof', () => new THREE.ConeGeometry(2.2, 1.2, 4));
-  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
-  const trimMat = materials.get('trim', {
-    color: 0xffffff,
-    emissive: 0x3a2040,
-    emissiveIntensity: 0.25,
-    roughness: 0.45,
+  const baseGeo = getSharedGeometry(geometries, 'kiosk-base');
+  const roofGeo = getSharedGeometry(geometries, 'kiosk-roof');
+  const stoneMat = getSharedMaterial(materials, 'stone');
+  const trimMat = getSharedMaterial(materials, 'trim');
+
+  const collector = createInstanceCollector();
+
+  collector.push(baseGeo, stoneMat, [x, floor + 0.55, z], {
+    rotation: [0, yaw, 0],
+    scale: [1, 1, 1],
   });
 
-  const helper = new THREE.Object3D();
-  const instances = [];
-
-  helper.position.set(x, floor + 0.55, z);
-  helper.rotation.set(0, yaw, 0);
-  helper.scale.set(1, 1, 1);
-  helper.updateMatrix();
-  instances.push({
-    geometry: baseGeo,
-    material: stoneMat,
-    matrix: helper.matrix.clone(),
-  });
-
-  helper.position.set(x, floor + 2.6, z);
-  helper.rotation.set(0, yaw + Math.PI / 4, 0);
-  helper.updateMatrix();
-  instances.push({
-    geometry: roofGeo,
-    material: trimMat,
-    matrix: helper.matrix.clone(),
+  collector.push(roofGeo, trimMat, [x, floor + 2.6, z], {
+    rotation: [0, yaw + Math.PI / 4, 0],
+    scale: [1, 1, 1],
     color: accent,
   });
 
   return {
     id: def.id ?? 'plaza-kiosk',
-    instances,
-    instanceCount: instances.length,
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
   };
 }
 
@@ -222,35 +217,14 @@ function buildStationStair(def, { geometries, materials }) {
   const axis = def.axis === 'x' ? 'x' : 'y';
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
 
-  const boxGeo = geometries.get('unit-box', () => new THREE.BoxGeometry(1, 1, 1));
-  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+  const boxGeo = getSharedGeometry(geometries, 'unit-box');
+  const lanternGeo = getSharedGeometry(geometries, 'lantern');
 
-  const ironMat = materials.get('iron', { color: 0x262936, roughness: 0.55, metalness: 0.45 });
-  const trimMat = materials.get('trim', {
-    color: 0xffffff,
-    emissive: 0x3a2040,
-    emissiveIntensity: 0.25,
-    roughness: 0.45,
-  });
-  const lanternMat = materials.get('lantern-glow', {
-    color: 0xffffff,
-    emissive: 0xffd27a,
-    emissiveIntensity: 1.4,
-    roughness: 0.25,
-  });
+  const ironMat = getSharedMaterial(materials, 'iron');
+  const trimMat = getSharedMaterial(materials, 'trim');
+  const lanternMat = getSharedMaterial(materials, 'lantern-glow');
 
-  const helper = new THREE.Object3D();
-  const instances = [];
-
-  const pushBox = (px, py, pz, sx, sy, sz, rx, ry, rz, material, color) => {
-    helper.position.set(px, py, pz);
-    helper.rotation.set(rx, ry, rz);
-    helper.scale.set(sx, sy, sz);
-    helper.updateMatrix();
-    const inst = { geometry: boxGeo, material, matrix: helper.matrix.clone() };
-    if (color !== undefined) inst.color = color;
-    instances.push(inst);
-  };
+  const collector = createInstanceCollector(boxGeo);
 
   const dx = Math.abs(x1 - x0);
   const dn = Math.abs(n1 - n0);
@@ -268,10 +242,18 @@ function buildStationStair(def, { geometries, materials }) {
     const stepY = z0 + t * rise - treadThick * 0.5;
     if (axis === 'y') {
       const sn = n0 + t * (n1 - n0);
-      pushBox((x0 + x1) * 0.5, stepY, -sn, width, treadThick, treadRun + 0.04, 0, 0, 0, ironMat);
+      collector.pushBox(
+        [(x0 + x1) * 0.5, stepY, -sn],
+        [width, treadThick, treadRun + 0.04],
+        ironMat,
+      );
     } else {
       const sx = x0 + t * (x1 - x0);
-      pushBox(sx, stepY, -(n0 + n1) * 0.5, treadRun + 0.04, treadThick, width, 0, 0, 0, ironMat);
+      collector.pushBox(
+        [sx, stepY, -(n0 + n1) * 0.5],
+        [treadRun + 0.04, treadThick, width],
+        ironMat,
+      );
     }
   }
 
@@ -285,14 +267,22 @@ function buildStationStair(def, { geometries, materials }) {
   for (const side of [-1, 1]) {
     if (axis === 'y') {
       const sx = midX + side * halfW;
-      pushBox(sx, midY - 0.14, -midN, 0.12, 0.24, slopeLen, pitch, 0, 0, ironMat);
-      pushBox(sx, midY + 0.94, -midN, 0.1, 0.08, slopeLen, pitch, 0, 0, trimMat, accent);
-      pushBox(sx, midY + 0.48, -midN, 0.06, 0.06, slopeLen, pitch, 0, 0, ironMat);
+      const rotation = [pitch, 0, 0];
+      collector.pushBox([sx, midY - 0.14, -midN], [0.12, 0.24, slopeLen], ironMat, { rotation });
+      collector.pushBox([sx, midY + 0.94, -midN], [0.1, 0.08, slopeLen], trimMat, {
+        rotation,
+        color: accent,
+      });
+      collector.pushBox([sx, midY + 0.48, -midN], [0.06, 0.06, slopeLen], ironMat, { rotation });
     } else {
       const sz = -midN + side * halfW;
-      pushBox(midX, midY - 0.14, sz, slopeLen, 0.24, 0.12, 0, 0, pitch, ironMat);
-      pushBox(midX, midY + 0.94, sz, slopeLen, 0.08, 0.1, 0, 0, pitch, trimMat, accent);
-      pushBox(midX, midY + 0.48, sz, slopeLen, 0.06, 0.06, 0, 0, pitch, ironMat);
+      const rotation = [0, 0, pitch];
+      collector.pushBox([midX, midY - 0.14, sz], [slopeLen, 0.24, 0.12], ironMat, { rotation });
+      collector.pushBox([midX, midY + 0.94, sz], [slopeLen, 0.08, 0.1], trimMat, {
+        rotation,
+        color: accent,
+      });
+      collector.pushBox([midX, midY + 0.48, sz], [slopeLen, 0.06, 0.06], ironMat, { rotation });
     }
   }
 
@@ -305,16 +295,10 @@ function buildStationStair(def, { geometries, materials }) {
     for (const side of [-1, 1]) {
       const px = axis === 'y' ? midX + side * halfW : x0 + t * (x1 - x0);
       const pz = axis === 'y' ? -(n0 + t * (n1 - n0)) : -midN + side * halfW;
-      pushBox(px, py + 0.48, pz, 0.08, 0.96, 0.08, 0, 0, 0, ironMat);
+      collector.pushBox([px, py + 0.48, pz], [0.08, 0.96, 0.08], ironMat);
       if (isEnd && def.lanterns !== false) {
-        helper.position.set(px, py + 1.12, pz);
-        helper.rotation.set(0, 0, 0);
-        helper.scale.set(0.65, 0.85, 0.65);
-        helper.updateMatrix();
-        instances.push({
-          geometry: lanternGeo,
-          material: lanternMat,
-          matrix: helper.matrix.clone(),
+        collector.push(lanternGeo, lanternMat, [px, py + 1.12, pz], {
+          scale: [0.65, 0.85, 0.65],
           color: accent,
         });
       }
@@ -330,16 +314,9 @@ function buildStationStair(def, { geometries, materials }) {
       const ln0 = Number.isFinite(land.n0) ? land.n0 : n0;
       const ln1 = Number.isFinite(land.n1) ? land.n1 : n1;
       const lz = Number.isFinite(land.floor) ? land.floor : z1;
-      pushBox(
-        (lx0 + lx1) * 0.5,
-        lz - 0.12,
-        -(ln0 + ln1) * 0.5,
-        Math.abs(lx1 - lx0),
-        0.24,
-        Math.abs(ln1 - ln0),
-        0,
-        0,
-        0,
+      collector.pushBox(
+        [(lx0 + lx1) * 0.5, lz - 0.12, -(ln0 + ln1) * 0.5],
+        [Math.abs(lx1 - lx0), 0.24, Math.abs(ln1 - ln0)],
         ironMat,
       );
     }
@@ -347,8 +324,8 @@ function buildStationStair(def, { geometries, materials }) {
 
   return {
     id: def.id ?? 'station-stair',
-    instances,
-    instanceCount: instances.length,
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
   };
 }
 
@@ -361,35 +338,14 @@ function buildTerraceBridge(def, { geometries, materials }) {
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
   const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
 
-  const boxGeo = geometries.get('unit-box', () => new THREE.BoxGeometry(1, 1, 1));
-  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+  const boxGeo = getSharedGeometry(geometries, 'unit-box');
+  const lanternGeo = getSharedGeometry(geometries, 'lantern');
 
-  const ironMat = materials.get('iron', { color: 0x262936, roughness: 0.55, metalness: 0.45 });
-  const trimMat = materials.get('trim', {
-    color: 0xffffff,
-    emissive: 0x3a2040,
-    emissiveIntensity: 0.25,
-    roughness: 0.45,
-  });
-  const lanternMat = materials.get('lantern-glow', {
-    color: 0xffffff,
-    emissive: 0xffd27a,
-    emissiveIntensity: 1.4,
-    roughness: 0.25,
-  });
+  const ironMat = getSharedMaterial(materials, 'iron');
+  const trimMat = getSharedMaterial(materials, 'trim');
+  const lanternMat = getSharedMaterial(materials, 'lantern-glow');
 
-  const helper = new THREE.Object3D();
-  const instances = [];
-
-  const pushBox = (px, py, pz, sx, sy, sz, material, color) => {
-    helper.position.set(px, py, pz);
-    helper.rotation.set(0, 0, 0);
-    helper.scale.set(sx, sy, sz);
-    helper.updateMatrix();
-    const inst = { geometry: boxGeo, material, matrix: helper.matrix.clone() };
-    if (color !== undefined) inst.color = color;
-    instances.push(inst);
-  };
+  const collector = createInstanceCollector(boxGeo);
 
   const dx = Math.abs(x1 - x0);
   const dn = Math.abs(n1 - n0);
@@ -400,20 +356,20 @@ function buildTerraceBridge(def, { geometries, materials }) {
   const width = alongX ? dn : dx;
 
   // Main iron deck slab and gilded edge trim
-  pushBox(cx, floor - 0.14, cz, dx, 0.28, dn, ironMat);
+  collector.pushBox([cx, floor - 0.14, cz], [dx, 0.28, dn], ironMat);
 
   const halfW = width * 0.5 - 0.06;
   for (const side of [-1, 1]) {
     if (alongX) {
       const rz = cz + side * halfW;
-      pushBox(cx, floor - 0.02, rz, span, 0.08, 0.12, trimMat, accent);
-      pushBox(cx, floor + 0.96, rz, span, 0.08, 0.1, trimMat, accent);
-      pushBox(cx, floor + 0.5, rz, span, 0.06, 0.06, ironMat);
+      collector.pushBox([cx, floor - 0.02, rz], [span, 0.08, 0.12], trimMat, { color: accent });
+      collector.pushBox([cx, floor + 0.96, rz], [span, 0.08, 0.1], trimMat, { color: accent });
+      collector.pushBox([cx, floor + 0.5, rz], [span, 0.06, 0.06], ironMat);
     } else {
       const rx = cx + side * halfW;
-      pushBox(rx, floor - 0.02, cz, 0.12, 0.08, span, trimMat, accent);
-      pushBox(rx, floor + 0.96, cz, 0.1, 0.08, span, trimMat, accent);
-      pushBox(rx, floor + 0.5, cz, 0.06, 0.06, span, ironMat);
+      collector.pushBox([rx, floor - 0.02, cz], [0.12, 0.08, span], trimMat, { color: accent });
+      collector.pushBox([rx, floor + 0.96, cz], [0.1, 0.08, span], trimMat, { color: accent });
+      collector.pushBox([rx, floor + 0.5, cz], [0.06, 0.06, span], ironMat);
     }
   }
 
@@ -427,16 +383,10 @@ function buildTerraceBridge(def, { geometries, materials }) {
     for (const side of [-1, 1]) {
       const px = alongX ? x0 + t * (x1 - x0) : cx + side * halfW;
       const pz = alongX ? cz + side * halfW : -(n0 + t * (n1 - n0));
-      pushBox(px, floor + 0.52, pz, 0.09, 1.04, 0.09, ironMat);
+      collector.pushBox([px, floor + 0.52, pz], [0.09, 1.04, 0.09], ironMat);
       if (hasLantern) {
-        helper.position.set(px, floor + 1.24, pz);
-        helper.rotation.set(0, 0, 0);
-        helper.scale.set(0.7, 0.9, 0.7);
-        helper.updateMatrix();
-        instances.push({
-          geometry: lanternGeo,
-          material: lanternMat,
-          matrix: helper.matrix.clone(),
+        collector.push(lanternGeo, lanternMat, [px, floor + 1.24, pz], {
+          scale: [0.7, 0.9, 0.7],
           color: lanternColor,
         });
       }
@@ -445,8 +395,8 @@ function buildTerraceBridge(def, { geometries, materials }) {
 
   return {
     id: def.id ?? 'terrace-bridge',
-    instances,
-    instanceCount: instances.length,
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
   };
 }
 
@@ -462,62 +412,26 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
   const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
 
-  const boxGeo = geometries.get('unit-box', () => new THREE.BoxGeometry(1, 1, 1));
-  const pillarGeo = geometries.get('pillar', () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8));
-  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+  const boxGeo = getSharedGeometry(geometries, 'unit-box');
+  const pillarGeo = getSharedGeometry(geometries, 'pillar');
+  const lanternGeo = getSharedGeometry(geometries, 'lantern');
 
-  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
-  const trimMat = materials.get('trim', {
-    color: 0xffffff,
-    emissive: 0x3a2040,
-    emissiveIntensity: 0.25,
-    roughness: 0.45,
-  });
-  const lanternMat = materials.get('lantern-glow', {
-    color: 0xffffff,
-    emissive: 0xffd27a,
-    emissiveIntensity: 1.4,
-    roughness: 0.25,
-  });
+  const stoneMat = getSharedMaterial(materials, 'stone');
+  const trimMat = getSharedMaterial(materials, 'trim');
+  const lanternMat = getSharedMaterial(materials, 'lantern-glow');
 
-  const instances = [];
-  const helper = new THREE.Object3D();
-
-  const pushBox = (cx, cy, cz, sx, sy, sz, mat, color = null, rx = 0, ry = 0, rz = 0) => {
-    helper.position.set(cx, cy, cz);
-    helper.rotation.set(rx, ry, rz);
-    helper.scale.set(sx, sy, sz);
-    helper.updateMatrix();
-    instances.push({
-      geometry: boxGeo,
-      material: mat,
-      matrix: helper.matrix.clone(),
-      ...(color !== null ? { color } : {}),
-    });
-  };
+  const collector = createInstanceCollector(boxGeo);
 
   const pushPillar = (cx, yBottom, yTop, cz, radiusScale = 1) => {
     const height = Math.max(0.4, yTop - yBottom);
-    helper.position.set(cx, yBottom + height * 0.5, cz);
-    helper.rotation.set(0, 0, 0);
-    helper.scale.set(radiusScale, height / 3.6, radiusScale);
-    helper.updateMatrix();
-    instances.push({
-      geometry: pillarGeo,
-      material: stoneMat,
-      matrix: helper.matrix.clone(),
+    collector.push(pillarGeo, stoneMat, [cx, yBottom + height * 0.5, cz], {
+      scale: [radiusScale, height / 3.6, radiusScale],
     });
   };
 
   const pushLantern = (cx, cy, cz, color) => {
-    helper.position.set(cx, cy, cz);
-    helper.rotation.set(0, 0, 0);
-    helper.scale.set(1, 1.2, 1);
-    helper.updateMatrix();
-    instances.push({
-      geometry: lanternGeo,
-      material: lanternMat,
-      matrix: helper.matrix.clone(),
+    collector.push(lanternGeo, lanternMat, [cx, cy, cz], {
+      scale: [1, 1.2, 1],
       color,
     });
   };
@@ -528,8 +442,10 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   const deckCz = -((n0 + n1) * 0.5);
 
   // Platform deck slab + luminous gold safety curb
-  pushBox(deckCx, floor - 0.22, deckCz, deckW, 0.44, deckD, stoneMat);
-  pushBox(deckCx, floor - 0.04, deckCz, deckW + 0.18, 0.1, deckD + 0.18, trimMat, accent);
+  collector.pushBox([deckCx, floor - 0.22, deckCz], [deckW, 0.44, deckD], stoneMat);
+  collector.pushBox([deckCx, floor - 0.04, deckCz], [deckW + 0.18, 0.1, deckD + 0.18], trimMat, {
+    color: accent,
+  });
 
   // Canopy columns, fascia roof, and hanging station lanterns
   const canopyH = 3.6;
@@ -547,16 +463,16 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
       pushLantern(px, floor + canopyH - 0.42, pz, accent);
     }
   }
-  pushBox(deckCx, floor + canopyH + 0.12, deckCz, deckW + 0.4, 0.24, deckD + 0.4, stoneMat);
-  pushBox(
-    deckCx,
-    floor + canopyH - 0.02,
-    deckCz,
-    deckW + 0.52,
-    0.12,
-    deckD + 0.52,
+  collector.pushBox(
+    [deckCx, floor + canopyH + 0.12, deckCz],
+    [deckW + 0.4, 0.24, deckD + 0.4],
+    stoneMat,
+  );
+  collector.pushBox(
+    [deckCx, floor + canopyH - 0.02, deckCz],
+    [deckW + 0.52, 0.12, deckD + 0.52],
     trimMat,
-    secondary,
+    { color: secondary },
   );
   pushLantern(deckCx, floor + canopyH - 0.36, pz0, secondary);
   pushLantern(deckCx, floor + canopyH - 0.36, pz1, secondary);
@@ -569,8 +485,10 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     const lcx = (l[0] + l[1]) * 0.5;
     const lcz = -((l[2] + l[3]) * 0.5);
     const ly = l[4];
-    pushBox(lcx, ly - 0.16, lcz, lw, 0.32, ld, stoneMat);
-    pushBox(lcx, ly - 0.04, lcz, lw + 0.1, 0.08, ld + 0.1, trimMat, secondary);
+    collector.pushBox([lcx, ly - 0.16, lcz], [lw, 0.32, ld], stoneMat);
+    collector.pushBox([lcx, ly - 0.04, lcz], [lw + 0.1, 0.08, ld + 0.1], trimMat, {
+      color: secondary,
+    });
   }
 
   const flights = Array.isArray(def.flights) ? def.flights : [];
@@ -587,18 +505,26 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     if (axis === 'x') {
       const slopeLen = Math.hypot(fw, dh);
       const pitch = Math.atan2(dh, fw);
+      const rotation = [0, 0, pitch];
       // Rotating around +Z by +pitch raises the +X end when dh > 0
-      pushBox(fcx, fcy, fcz, slopeLen, 0.3, runN, stoneMat, null, 0, 0, pitch);
+      collector.pushBox([fcx, fcy, fcz], [slopeLen, 0.3, runN], stoneMat, { rotation });
       for (const rn of [f[2] + 0.08, f[3] - 0.08]) {
-        pushBox(fcx, fcy + 0.92, -rn, slopeLen, 0.09, 0.09, trimMat, accent, 0, 0, pitch);
+        collector.pushBox([fcx, fcy + 0.92, -rn], [slopeLen, 0.09, 0.09], trimMat, {
+          rotation,
+          color: accent,
+        });
       }
     } else {
       const slopeLen = Math.hypot(runN, dh);
       const pitch = Math.atan2(dh, runN);
+      const rotation = [pitch, 0, 0];
       // In Three.js (-Z = north), rotating around +X by +pitch raises the -Z (north) end when dh > 0
-      pushBox(fcx, fcy, fcz, fw, 0.3, slopeLen, stoneMat, null, pitch, 0, 0);
+      collector.pushBox([fcx, fcy, fcz], [fw, 0.3, slopeLen], stoneMat, { rotation });
       for (const rx of [f[0] + 0.08, f[1] - 0.08]) {
-        pushBox(rx, fcy + 0.92, fcz, 0.09, 0.09, slopeLen, trimMat, accent, pitch, 0, 0);
+        collector.pushBox([rx, fcy + 0.92, fcz], [0.09, 0.09, slopeLen], trimMat, {
+          rotation,
+          color: accent,
+        });
       }
     }
   }
@@ -614,8 +540,8 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
 
   return {
     id: def.id ?? 'trolley-infill-station',
-    instances,
-    instanceCount: instances.length,
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
   };
 }
 
@@ -630,28 +556,15 @@ function buildCafeTerrace(def, { geometries, materials }) {
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
   const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
 
-  const pillarGeo = geometries.get('pillar', () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8));
-  const plinthGeo = geometries.get('plinth', () => new THREE.CylinderGeometry(0.55, 0.65, 0.4, 8));
-  const beamGeo = geometries.get('beam', () => new THREE.BoxGeometry(1.0, 0.16, 0.18));
-  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
-  const tableGeo = geometries.get(
-    'cafe-table',
-    () => new THREE.CylinderGeometry(0.68, 0.68, 0.08, 12),
-  );
+  const pillarGeo = getSharedGeometry(geometries, 'pillar');
+  const plinthGeo = getSharedGeometry(geometries, 'plinth');
+  const beamGeo = getSharedGeometry(geometries, 'beam');
+  const lanternGeo = getSharedGeometry(geometries, 'lantern');
+  const tableGeo = getSharedGeometry(geometries, 'cafe-table');
 
-  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
-  const trimMat = materials.get('trim', {
-    color: 0xffffff,
-    emissive: 0x3a2040,
-    emissiveIntensity: 0.25,
-    roughness: 0.45,
-  });
-  const lanternMat = materials.get('lantern-glow', {
-    color: 0xffffff,
-    emissive: 0xffd27a,
-    emissiveIntensity: 1.4,
-    roughness: 0.25,
-  });
+  const stoneMat = getSharedMaterial(materials, 'stone');
+  const trimMat = getSharedMaterial(materials, 'trim');
+  const lanternMat = getSharedMaterial(materials, 'lantern-glow');
 
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
@@ -666,42 +579,27 @@ function buildCafeTerrace(def, { geometries, materials }) {
     [-hw, hd],
   ];
 
-  const helper = new THREE.Object3D();
-  const instances = [];
+  const collector = createInstanceCollector();
 
   for (let i = 0; i < corners.length; i++) {
     const [cx, cz] = toWorld(corners[i][0], corners[i][1]);
 
-    helper.position.set(cx, floor + 1.5, cz);
-    helper.rotation.set(0, yaw, 0);
-    helper.scale.set(0.85, 0.84, 0.85);
-    helper.updateMatrix();
-    instances.push({
-      geometry: pillarGeo,
-      material: stoneMat,
-      matrix: helper.matrix.clone(),
+    collector.push(pillarGeo, stoneMat, [cx, floor + 1.5, cz], {
+      rotation: [0, yaw, 0],
+      scale: [0.85, 0.84, 0.85],
     });
 
-    helper.position.set(cx, floor + 0.18, cz);
-    helper.scale.set(0.62, 0.9, 0.62);
-    helper.updateMatrix();
-    instances.push({
-      geometry: plinthGeo,
-      material: stoneMat,
-      matrix: helper.matrix.clone(),
+    collector.push(plinthGeo, stoneMat, [cx, floor + 0.18, cz], {
+      rotation: [0, yaw, 0],
+      scale: [0.62, 0.9, 0.62],
     });
 
     const next = corners[(i + 1) % corners.length];
     const [nx, nz] = toWorld(next[0], next[1]);
     const span = Math.hypot(nx - cx, nz - cz);
-    helper.position.set((cx + nx) * 0.5, floor + 3.02, (cz + nz) * 0.5);
-    helper.rotation.set(0, -Math.atan2(nz - cz, nx - cx), 0);
-    helper.scale.set(span, 1, 1);
-    helper.updateMatrix();
-    instances.push({
-      geometry: beamGeo,
-      material: trimMat,
-      matrix: helper.matrix.clone(),
+    collector.push(beamGeo, trimMat, [(cx + nx) * 0.5, floor + 3.02, (cz + nz) * 0.5], {
+      rotation: [0, -Math.atan2(nz - cz, nx - cx), 0],
+      scale: [span, 1, 1],
       color: i % 2 === 0 ? accent : secondary,
     });
   }
@@ -717,14 +615,8 @@ function buildCafeTerrace(def, { geometries, materials }) {
   ];
   for (let i = 0; i < lanternCoords.length; i++) {
     const [lx, lz] = toWorld(lanternCoords[i][0], lanternCoords[i][1]);
-    helper.position.set(lx, floor + 2.68, lz);
-    helper.rotation.set(0, 0, 0);
-    helper.scale.set(0.85, 1.1, 0.85);
-    helper.updateMatrix();
-    instances.push({
-      geometry: lanternGeo,
-      material: lanternMat,
-      matrix: helper.matrix.clone(),
+    collector.push(lanternGeo, lanternMat, [lx, floor + 2.68, lz], {
+      scale: [0.85, 1.1, 0.85],
       color: i % 2 === 0 ? accent : secondary,
     });
   }
@@ -733,32 +625,22 @@ function buildCafeTerrace(def, { geometries, materials }) {
   for (let i = 0; i < 2; i++) {
     const offset = (i === 0 ? -1 : 1) * width * 0.24;
     const [tx, tz] = toWorld(offset, 0);
-    helper.position.set(tx, floor + 0.36, tz);
-    helper.rotation.set(0, yaw, 0);
-    helper.scale.set(0.32, 1.8, 0.32);
-    helper.updateMatrix();
-    instances.push({
-      geometry: plinthGeo,
-      material: stoneMat,
-      matrix: helper.matrix.clone(),
+    collector.push(plinthGeo, stoneMat, [tx, floor + 0.36, tz], {
+      rotation: [0, yaw, 0],
+      scale: [0.32, 1.8, 0.32],
     });
 
-    helper.position.set(tx, floor + 0.78, tz);
-    helper.rotation.set(0, yaw, 0);
-    helper.scale.set(1, 1, 1);
-    helper.updateMatrix();
-    instances.push({
-      geometry: tableGeo,
-      material: trimMat,
-      matrix: helper.matrix.clone(),
+    collector.push(tableGeo, trimMat, [tx, floor + 0.78, tz], {
+      rotation: [0, yaw, 0],
+      scale: [1, 1, 1],
       color: i === 0 ? accent : secondary,
     });
   }
 
   return {
     id: def.id ?? 'cafe-terrace',
-    instances,
-    instanceCount: instances.length,
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
   };
 }
 
@@ -771,54 +653,33 @@ function buildCasaHearth(def, { geometries, materials }) {
   const accent = parseHexColor(def.accent, DEFAULT_ACCENT);
   const secondary = parseHexColor(def.secondary, DEFAULT_SECONDARY);
 
-  const pillarGeo = geometries.get('pillar', () => new THREE.CylinderGeometry(0.14, 0.18, 3.6, 8));
-  const plinthGeo = geometries.get('plinth', () => new THREE.CylinderGeometry(0.55, 0.65, 0.4, 8));
-  const beamGeo = geometries.get('beam', () => new THREE.BoxGeometry(1.0, 0.16, 0.18));
-  const lanternGeo = geometries.get('lantern', () => new THREE.SphereGeometry(0.24, 8, 6));
+  const pillarGeo = getSharedGeometry(geometries, 'pillar');
+  const plinthGeo = getSharedGeometry(geometries, 'plinth');
+  const beamGeo = getSharedGeometry(geometries, 'beam');
+  const lanternGeo = getSharedGeometry(geometries, 'lantern');
 
-  const stoneMat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
-  const trimMat = materials.get('trim', {
-    color: 0xffffff,
-    emissive: 0x3a2040,
-    emissiveIntensity: 0.25,
-    roughness: 0.45,
-  });
-  const lanternMat = materials.get('lantern-glow', {
-    color: 0xffffff,
-    emissive: 0xffd27a,
-    emissiveIntensity: 1.4,
-    roughness: 0.25,
-  });
+  const stoneMat = getSharedMaterial(materials, 'stone');
+  const trimMat = getSharedMaterial(materials, 'trim');
+  const lanternMat = getSharedMaterial(materials, 'lantern-glow');
 
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
   const toWorld = (lx, lz) => [x + lx * cos - lz * sin, z + lx * sin + lz * cos];
 
-  const instances = [];
-  const helper = new THREE.Object3D();
+  const collector = createInstanceCollector();
 
   // Central stone hearth plinth base
-  helper.position.set(x, floor + 0.24, z);
-  helper.rotation.set(0, -yaw, 0);
-  helper.scale.set(1.15, 1.2, 0.58);
-  helper.updateMatrix();
-  instances.push({
-    geometry: plinthGeo,
-    material: stoneMat,
-    matrix: helper.matrix.clone(),
+  collector.push(plinthGeo, stoneMat, [x, floor + 0.24, z], {
+    rotation: [0, -yaw, 0],
+    scale: [1.15, 1.2, 0.58],
   });
 
   // Two slender stone framing jambs flanking the hearth opening
   for (const sx of [-0.62, 0.62]) {
     const [px, pz] = toWorld(sx, 0);
-    helper.position.set(px, floor + 0.72, pz);
-    helper.rotation.set(0, -yaw, 0);
-    helper.scale.set(0.68, 0.4, 0.68);
-    helper.updateMatrix();
-    instances.push({
-      geometry: pillarGeo,
-      material: stoneMat,
-      matrix: helper.matrix.clone(),
+    collector.push(pillarGeo, stoneMat, [px, floor + 0.72, pz], {
+      rotation: [0, -yaw, 0],
+      scale: [0.68, 0.4, 0.68],
     });
   }
 
@@ -827,49 +688,32 @@ function buildCasaHearth(def, { geometries, materials }) {
     [1.46, 1.6, accent],
     [2.05, 1.25, secondary],
   ]) {
-    helper.position.set(x, floor + my, z);
-    helper.rotation.set(0, -yaw, 0);
-    helper.scale.set(mw, 0.9, 1.85);
-    helper.updateMatrix();
-    instances.push({
-      geometry: beamGeo,
-      material: trimMat,
-      matrix: helper.matrix.clone(),
+    collector.push(beamGeo, trimMat, [x, floor + my, z], {
+      rotation: [0, -yaw, 0],
+      scale: [mw, 0.9, 1.85],
       color,
     });
   }
 
   // Warm hearth ember brazier at center & twin mantel candle lanterns
   const [ex, ez] = toWorld(0, -0.06);
-  helper.position.set(ex, floor + 0.72, ez);
-  helper.rotation.set(0, 0, 0);
-  helper.scale.set(1.15, 0.95, 1.15);
-  helper.updateMatrix();
-  instances.push({
-    geometry: lanternGeo,
-    material: lanternMat,
-    matrix: helper.matrix.clone(),
+  collector.push(lanternGeo, lanternMat, [ex, floor + 0.72, ez], {
+    scale: [1.15, 0.95, 1.15],
     color: accent,
   });
 
   for (const lx of [-0.55, 0.55]) {
     const [cx, cz] = toWorld(lx, -0.05);
-    helper.position.set(cx, floor + 1.72, cz);
-    helper.rotation.set(0, 0, 0);
-    helper.scale.set(0.62, 0.9, 0.62);
-    helper.updateMatrix();
-    instances.push({
-      geometry: lanternGeo,
-      material: lanternMat,
-      matrix: helper.matrix.clone(),
+    collector.push(lanternGeo, lanternMat, [cx, floor + 1.72, cz], {
+      scale: [0.62, 0.9, 0.62],
       color: secondary,
     });
   }
 
   return {
     id: def.id ?? 'casa-hearth',
-    instances,
-    instanceCount: instances.length,
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
   };
 }
 
@@ -902,8 +746,8 @@ export function buildExpansionOverlays(
   overlayDefs = [],
   registry = createExpansionOverlayRegistry(),
 ) {
-  const geometries = createSharedGeometryPool();
-  const materials = createSharedMaterialPool();
+  const geometries = createResourcePool((factory) => factory());
+  const materials = createResourcePool((options) => new THREE.MeshStandardMaterial(options));
   const group = new THREE.Group();
   group.name = 'ExpansionOverlays';
   group.matrixAutoUpdate = false;

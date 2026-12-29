@@ -17,9 +17,12 @@
 }
 .chat-pinned-summary {
   flex: 1;
-  min-width: 0;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  height: auto;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
   padding: 2px 4px;
   border: 0;
@@ -115,7 +118,7 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--target-gap);
   scrollbar-width: thin;
 }
 .chat-pinned-list[hidden] {
@@ -129,7 +132,13 @@
 }
 .chat-pinned-item-jump {
   flex: 1;
-  min-width: 0;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  height: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
   padding: 3px 6px;
   border: 0;
   border-radius: 5px;
@@ -139,9 +148,6 @@
   font-size: 11px;
   line-height: 1.3;
   text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
 }
 .chat-pinned-item-jump:hover,
@@ -150,16 +156,28 @@
   color: #ffffff;
 }
 .chat-pinned-item-author {
+  flex: none;
   color: var(--avatar-color, #ffda9e);
   font-weight: 700;
 }
+.chat-pinned-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .chat-reply-quote {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  justify-content: flex-start;
   gap: 5px;
   width: 100%;
   max-width: 100%;
-  margin: 0 0 3px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  height: auto;
+  margin: 0 0 var(--target-gap);
   padding: 2px 6px;
   border: 0;
   border-left: 2px solid #b89af5;
@@ -288,4 +306,19 @@
 .chat-reply-target-clear:focus-visible {
   background: #a488e642;
   color: var(--cream);
+}
+@media (pointer: coarse) {
+  .chat-pinned-summary,
+  .chat-pinned-toggle,
+  .chat-pinned-unpin,
+  .chat-pinned-item-jump,
+  .chat-reply-quote,
+  .chat-pin-btn,
+  .chat-reply-target-clear {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+  .chat-pinned-list {
+    gap: var(--touch-gap);
+  }
 }
