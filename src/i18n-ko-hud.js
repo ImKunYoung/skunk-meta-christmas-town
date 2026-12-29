@@ -125,6 +125,10 @@ export const MESSAGES_KO_HUD = {
   'emote.heartAria': '하트 4',
   'emote.pickerToggleAria': '반응 더보기',
   'emote.pickerAria': '이모지 반응',
+  'emote.offlineTitle': '반응을 보낼 수 없습니다',
+  'emote.offlineDetail': '반응을 보내려면 방에 다시 연결해 주세요.',
+  'emote.cooldownTitle': '반응 대기 중',
+  'emote.cooldownDetail': '잠시 후에 다시 반응을 보내 주세요.',
   'emote.raiseHand': '손 들기',
   'emote.raiseHandAria': '손 들기 5',
   'emote.handRaisedBadge': '✋ 손 드는 중',
@@ -1135,6 +1139,7 @@ export const MESSAGES_KO_HUD = {
   'help.diagnosticsGuideTitle': '빠른 복구 점검',
   'help.diagnosticsRoom': '방',
   'help.diagnosticsConnection': '연결 상태',
+  'help.diagnosticsLatency': '지연 시간',
   'help.diagnosticsVoice': '음성',
   'help.diagnosticsMicPermission': '마이크 권한',
   'help.diagnosticsGraphics': '그래픽',
@@ -1170,15 +1175,22 @@ export const MESSAGES_KO_HUD = {
   'help.diagnosticsPrivacyNote':
     '복사되는 진단 정보에는 방문자 이름, 채팅 내용, IP 주소, 초대 및 세션 토큰이 포함되지 않습니다.',
   'help.diagnosticsCopy': '진단 정보 복사',
+  'help.diagnosticsTestConnection': '연결 테스트',
+  'help.diagnosticsSupportLink': '문제 신고',
   'help.diagnosticsReload': '페이지 새로고침',
   'help.diagnosticsCopied': '진단 정보를 클립보드에 복사했습니다.',
   'help.diagnosticsCopyFailed': '진단 정보를 자동으로 복사하지 못했습니다.',
+  'help.diagnosticsTestRunning': '연결을 테스트하는 중…',
+  'help.diagnosticsTestSuccess': '연결 테스트 완료: {rtt}ms ({quality}).',
+  'help.diagnosticsTestOffline': '오프라인 상태에서는 연결 테스트를 실행할 수 없습니다.',
+  'help.diagnosticsTestTimeout':
+    '연결 테스트 시간이 초과되었습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.',
   'help.diagnosticsTipAudio':
     '소리나 마이크가 안 되나요? 브라우저 사이트 권한을 확인하고 설정에서 오디오 테스트를 실행해 보세요.',
   'help.diagnosticsTipGraphics':
     '프레임 저하나 화면 오류가 있나요? 설정 -> 화면에서 그래픽 품질을 낮추거나 블룸을 꺼 보세요.',
   'help.diagnosticsTipConnection':
-    '로딩이 멈추거나 연결이 끊겼나요? 진단 정보를 복사한 뒤 페이지를 새로고침해 보세요.',
+    '로딩이 멈추거나 연결이 끊겼나요? 연결 테스트를 실행하고 진단 정보를 복사하거나 문제를 신고한 뒤 페이지를 새로고침해 보세요.',
   'help.groupMovement': '이동 및 시점',
   'help.groupActions': '상호작용 및 감정표현',
   'help.groupCamera': '카메라 및 사진',

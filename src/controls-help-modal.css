@@ -199,9 +199,22 @@
     background 0.15s,
     border-color 0.15s;
 }
-.help-diag-btn:hover {
+.help-diag-btn:hover:not(:disabled) {
   background: #36264b;
   border-color: #ffc17499;
+}
+.help-diag-btn:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+.help-diag-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.help-diag-link[hidden] {
+  display: none;
 }
 .help-diag-btn-primary {
   background: #edac70;
@@ -209,7 +222,7 @@
   color: #2d1730;
   font-weight: 700;
 }
-.help-diag-btn-primary:hover {
+.help-diag-btn-primary:hover:not(:disabled) {
   background: #ffca88;
   border-color: #ffe0b5;
 }
