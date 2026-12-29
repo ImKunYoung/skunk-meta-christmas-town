@@ -1114,8 +1114,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       }
     }
     if (!text) {
-      text = lines.length ? lines[agent.lineCursor % lines.length] : '';
-      agent.lineCursor += 1;
+      if (lines.length > 0) {
+        text = lines[agent.lineCursor % lines.length];
+        agent.lineCursor += 1;
+      } else {
+        text = '';
+      }
     }
     return { name: loc.name, role: loc.role, text, prop: agent.def.prop, sound: agent.def.sound };
   }

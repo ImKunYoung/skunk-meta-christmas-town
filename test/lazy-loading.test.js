@@ -945,7 +945,19 @@ test('detectLocaleDataParts registers compact NPC_KO role and loadNpcDialogue me
     assert.deepEqual(roleOnly.lines, []);
     assert.equal(roleOnly.context, undefined);
 
-    // Loading lazy NPC dialogue merges lines and context with the compact role
+    // Full NPC def falls back to def.lines while keeping Korean role when KO dialogue is unloaded
+    const koWithDefLines = localizeNpc(npc, 'ko');
+    assert.equal(koWithDefLines.role, realLocaleDataKo.NPC_KO[npc.id].role);
+    assert.deepEqual(koWithDefLines.lines, npc.lines);
+
+    // When EN dialogue is loaded before KO dialogue, Korean mode falls back to EN lines and context
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    const koWithEnFallback = localizeNpc(strippedNpc, 'ko');
+    assert.equal(koWithEnFallback.role, realLocaleDataKo.NPC_KO[npc.id].role);
+    assert.deepEqual(koWithEnFallback.lines, NPC_DIALOGUE_EN[npc.id].lines);
+    assert.deepEqual(koWithEnFallback.context, NPC_DIALOGUE_EN[npc.id].context);
+
+    // Loading lazy NPC dialogue merges Korean lines and context with the compact role
     await loadNpcDialogue('ko');
     assert.equal(hasNpcDialogue('ko'), true);
     const localized = localizeNpc(strippedNpc, 'ko');
@@ -964,16 +976,23 @@ test('detectLocaleDataParts registers compact NPC_KO role and loadNpcDialogue me
   }
 });
 
-test('triggerInteraction awaits loadNpcDialogue, blocks duplicate concurrent clicks, and allows retry after failure', async () => {
+test('triggerInteraction awaits loadNpcDialogue, sets aria-busy, surfaces retryable errors, handles locale switches, and skips empty speech toasts', async () => {
   const hudSrc = await readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8');
   const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
 
-  let dialogueLoaded = false;
-  let loadCalls = 0;
-  let resolveLoad = null;
-  let rejectLoad = null;
+  let activeLocale = 'en';
+  const loadedLocales = new Set();
+  const loadHistory = [];
+  const pendingLoads = [];
   const toasts = [];
+  const deferredErrors = [];
+  const spotActionAttrs = new Map();
+  const spotAction = {
+    setAttribute: (k, v) => spotActionAttrs.set(k, String(v)),
+    removeAttribute: (k) => spotActionAttrs.delete(k),
+    getAttribute: (k) => spotActionAttrs.get(k) ?? null,
+  };
   const npcAgent = {
     def: { id: 'npc-hector' },
     lineCursor: 0,
@@ -981,35 +1000,45 @@ test('triggerInteraction awaits loadNpcDialogue, blocks duplicate concurrent cli
     north: 2,
     floor: 0,
   };
+  let nextSpeechText = null;
 
   const sandbox = {
     self: { x: 0, north: 0, floor: 0, angle: 0 },
     activeAction: { type: 'npc', npc: npcAgent },
     npcTalkPending: false,
+    spotAction,
     place: 'Marigold Bridge',
     regionAt: () => ['Marigold Bridge'],
     discoveredSpots: new Set(),
     metNpcs: new Set(),
     npcs: district.npcs,
     NPC_TALK_CELEBRATE: {},
-    getLocale: () => 'en',
-    hasNpcDialogue: () => dialogueLoaded,
-    loadNpcDialogue: () => {
-      loadCalls += 1;
+    getLocale: () => activeLocale,
+    hasNpcDialogue: (loc) => loadedLocales.has(loc),
+    loadNpcDialogue: (loc) => {
+      loadHistory.push(loc);
       return new Promise((resolve, reject) => {
-        resolveLoad = resolve;
-        rejectLoad = reject;
+        pendingLoads.push({ loc, resolve, reject });
       });
+    },
+    showHudDeferredLoadError: (prefix, onRetry) => {
+      deferredErrors.push({ prefix, onRetry });
+      return true;
     },
     world: {
       npcs: {
         talk(agent) {
+          if (nextSpeechText !== null) {
+            const text = nextSpeechText;
+            nextSpeechText = null;
+            return { name: 'Héctor', role: 'Guide Guitarist', sound: 'guitar', text };
+          }
           agent.lineCursor += 1;
           return {
             name: 'Héctor',
             role: 'Guide Guitarist',
             sound: 'guitar',
-            text: `Line ${agent.lineCursor}`,
+            text: `[${activeLocale}] Line ${agent.lineCursor}`,
           };
         },
       },
@@ -1025,32 +1054,85 @@ test('triggerInteraction awaits loadNpcDialogue, blocks duplicate concurrent cli
 
   const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
 
-  // First click starts loading; second concurrent click is ignored while pending.
+  // First click starts loading with aria-busy="true"; second concurrent click is ignored while pending.
   triggerInteraction();
   triggerInteraction();
-  assert.equal(loadCalls, 1);
+  assert.deepEqual(loadHistory, ['en']);
   assert.equal(sandbox.npcTalkPending, true);
+  assert.equal(spotAction.getAttribute('aria-busy'), 'true');
   assert.equal(npcAgent.lineCursor, 0);
   assert.equal(toasts.length, 0);
 
-  // Simulate network failure: clears npcTalkPending without throwing or incrementing lineCursor.
-  rejectLoad(new Error('offline'));
+  // Simulate network failure: clears pending/aria-busy, surfaces retryable 'npc' error without advancing lineCursor.
+  pendingLoads.shift().reject(new Error('offline'));
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(spotAction.getAttribute('aria-busy'), null);
   assert.equal(npcAgent.lineCursor, 0);
   assert.equal(toasts.length, 0);
+  assert.equal(deferredErrors.length, 1);
+  assert.equal(deferredErrors[0].prefix, 'npc');
 
-  // Retry succeeds and fires talk() exactly once.
-  triggerInteraction();
-  assert.equal(loadCalls, 2);
+  // Retry callback exits safely if self is cleared (player left session).
+  const savedSelf = sandbox.self;
+  sandbox.self = null;
+  deferredErrors[0].onRetry();
+  assert.deepEqual(loadHistory, ['en']);
+  assert.equal(sandbox.npcTalkPending, false);
+  sandbox.self = savedSelf;
+
+  // Invoking the retry callback with an active session retries loading and speaks once resolved.
+  deferredErrors[0].onRetry();
+  assert.deepEqual(loadHistory, ['en', 'en']);
   assert.equal(sandbox.npcTalkPending, true);
-  dialogueLoaded = true;
-  resolveLoad();
+  assert.equal(spotAction.getAttribute('aria-busy'), 'true');
+  loadedLocales.add('en');
+  pendingLoads.shift().resolve();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(spotAction.getAttribute('aria-busy'), null);
   assert.equal(npcAgent.lineCursor, 1);
   assert.equal(toasts.length, 1);
-  assert.equal(toasts[0].detail, 'Line 1');
+  assert.equal(toasts[0].detail, '[en] Line 1');
+
+  // Mid-fetch locale switch to an already-loaded locale continues talking instead of aborting.
+  activeLocale = 'ko';
+  triggerInteraction();
+  assert.deepEqual(loadHistory, ['en', 'en', 'ko']);
+  assert.equal(sandbox.npcTalkPending, true);
+  assert.equal(spotAction.getAttribute('aria-busy'), 'true');
+  activeLocale = 'en';
+  pendingLoads.shift().resolve();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(spotAction.getAttribute('aria-busy'), null);
+  assert.equal(toasts.length, 2);
+  assert.equal(toasts[1].detail, '[en] Line 2');
+
+  // Mid-fetch locale switch to an unloaded locale keeps busy state, loads the new locale, then talks.
+  loadedLocales.clear();
+  activeLocale = 'en';
+  triggerInteraction();
+  assert.deepEqual(loadHistory, ['en', 'en', 'ko', 'en']);
+  activeLocale = 'ko';
+  loadedLocales.add('en');
+  pendingLoads.shift().resolve();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(loadHistory, ['en', 'en', 'ko', 'en', 'ko']);
+  assert.equal(sandbox.npcTalkPending, true);
+  assert.equal(spotAction.getAttribute('aria-busy'), 'true');
+  loadedLocales.add('ko');
+  pendingLoads.shift().resolve();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(spotAction.getAttribute('aria-busy'), null);
+  assert.equal(toasts.length, 3);
+  assert.equal(toasts[2].detail, '[ko] Line 3');
+
+  // Empty speech.text suppresses speech toast.
+  nextSpeechText = '';
+  triggerInteraction();
+  assert.equal(toasts.length, 3);
 });
 
 test('createDistrictSystemsLoader loads transit and npcs in parallel, applies latest scale/density/locale, reuses instances, and recovers from rejections', async () => {

@@ -747,8 +747,8 @@ export function localizeNpc(def, locale = currentLocale) {
     return {
       name: def.name,
       role: overlay?.role ?? def.role ?? en?.role ?? '',
-      lines: dialogue?.lines ?? overlay?.lines ?? [],
-      context: dialogue?.context ?? overlay?.context,
+      lines: dialogue?.lines ?? overlay?.lines ?? enDialogue?.lines ?? def.lines ?? en?.lines ?? [],
+      context: dialogue?.context ?? overlay?.context ?? enDialogue?.context ?? en?.context,
     };
   }
   return {
