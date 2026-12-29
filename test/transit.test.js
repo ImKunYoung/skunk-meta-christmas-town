@@ -1564,6 +1564,51 @@ test('riding a trolley or cable car into an undiscovered station discovers it an
   assert.equal(toasts.length, 2);
   assert.ok(toasts[1].title.includes(miradorEsteSpot.name));
   assert.equal(prompts.at(-1)?.type, 'disembark');
+
+  // 3. Trolley docking at Estación Acantilado Noroeste discovers infill station via nearStation
+  const nwSpot = spots.find((s) => s.id === 'station-acantilado-noroeste');
+  const southSpot = spots.find((s) => s.id === 'station-puerta-sur');
+  assert.ok(nwSpot && southSpot);
+
+  nowMs += 500;
+  sandbox.self = {
+    x: nwSpot.x - 2.89,
+    north: nwSpot.north + 6.28,
+    floor: nwSpot.floor + 0.85,
+  };
+  currentPose = {
+    x: sandbox.self.x,
+    north: sandbox.self.north,
+    floor: sandbox.self.floor,
+    nearStation: {
+      id: 'trolley:northwest',
+      name: 'Estación Acantilado Noroeste',
+      platform: [nwSpot.x, nwSpot.north, nwSpot.floor],
+    },
+    nextStation: { id: 'trolley:west', name: 'Estación Mercado Oeste' },
+  };
+  checkInteractions();
+  assert.equal(discoveredSpots.has('station-acantilado-noroeste'), true);
+  assert.equal(persistCalls, 3);
+  assert.equal(syncCalls, 3);
+  assert.equal(toasts.length, 3);
+  assert.ok(toasts[2].title.includes(nwSpot.name));
+
+  // 4. Walking onto Estación Puerta Sur deck on foot discovers infill station via spot radius
+  nowMs += 500;
+  sandbox.riding = null;
+  sandbox.motion.paused = false;
+  sandbox.self = {
+    x: southSpot.x + 1.0,
+    north: southSpot.north,
+    floor: southSpot.floor,
+  };
+  checkInteractions();
+  assert.equal(discoveredSpots.has('station-puerta-sur'), true);
+  assert.equal(persistCalls, 4);
+  assert.equal(syncCalls, 4);
+  assert.equal(toasts.length, 4);
+  assert.ok(toasts[3].title.includes(southSpot.name));
 });
 
 test('cable car terminal hold entry fires onCableCarArrival once per arrival at start/end platforms and stays quiet at dt === 0', () => {
