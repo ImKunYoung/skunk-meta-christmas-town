@@ -7,10 +7,10 @@ import {
 import { syncToggleButton } from './audio-check-ui.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { t as defaultTranslate } from './i18n-core.js';
-import { syncHostBadge, syncPresenceBadge } from './presence.js';
+import { syncHostBadge, syncPresenceBadge, syncRoleBadge } from './presence.js';
 import { syncRosterRowRange, syncRosterRowVoiceState } from './roster-perf.js';
 
-export { syncHostBadge };
+export { syncHostBadge, syncRoleBadge };
 
 export function syncRosterRowActionControls(
   row,
@@ -563,9 +563,13 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
 
   const coHostBadge = doc.createElement('span');
   coHostBadge.className = 'roster-cohost-badge';
-  coHostBadge.textContent = t('roster.coHostBadge');
-  coHostBadge.setAttribute('aria-label', t('roster.coHostBadgeAria'));
-  coHostBadge.hidden = true;
+  syncRoleBadge(
+    coHostBadge,
+    false,
+    t('roster.coHostBadge'),
+    t('roster.coHostBadgeAria'),
+    'cohost-badge-text',
+  );
 
   const presenceBadge = doc.createElement('span');
   presenceBadge.className = 'presence-badge';
@@ -1273,11 +1277,13 @@ export function updateVisitorRowVoice(
     syncHostBadge(row.hostBadge, isPeerHost, t('roster.hostBadge'), t('roster.hostBadgeAria'));
   }
   if (row.coHostBadge) {
-    row.coHostBadge.hidden = !isPeerCoHost;
-    if (refreshStatic) {
-      row.coHostBadge.textContent = t('roster.coHostBadge');
-      row.coHostBadge.setAttribute('aria-label', t('roster.coHostBadgeAria'));
-    }
+    syncRoleBadge(
+      row.coHostBadge,
+      isPeerCoHost,
+      t('roster.coHostBadge'),
+      t('roster.coHostBadgeAria'),
+      'cohost-badge-text',
+    );
   }
   if (row.blockedBadge) {
     row.blockedBadge.hidden = !blocked;

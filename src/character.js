@@ -34,7 +34,7 @@ import {
   invalidateNameplateSize,
   positionReaction,
 } from './nameplate.js';
-import { syncHostBadge } from './presence.js';
+import { syncHostBadge, syncRoleBadge } from './presence.js';
 import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
@@ -285,10 +285,13 @@ function applyCoHostDataset(label, isCoHost = false) {
   const nextVal = String(active);
   const badge = label.querySelector?.('.avatar-cohost-badge');
   if (badge) {
-    badge.hidden = !active;
-    badge.textContent = active ? t('roster.coHostBadge') : '';
-    if (active) badge.setAttribute?.('aria-label', t('roster.coHostBadgeAria'));
-    else badge.removeAttribute?.('aria-label');
+    syncRoleBadge(
+      badge,
+      active,
+      t('roster.coHostBadge'),
+      t('roster.coHostBadgeAria'),
+      'cohost-badge-text',
+    );
   }
   if (label.dataset.cohost !== nextVal) {
     label.dataset.cohost = nextVal;
@@ -299,8 +302,13 @@ function applyCoHostDataset(label, isCoHost = false) {
 function refreshCoHostBadgeLocale(label) {
   const badge = label.querySelector?.('.avatar-cohost-badge');
   if (badge && label.dataset?.cohost === 'true') {
-    badge.textContent = t('roster.coHostBadge');
-    badge.setAttribute?.('aria-label', t('roster.coHostBadgeAria'));
+    syncRoleBadge(
+      badge,
+      true,
+      t('roster.coHostBadge'),
+      t('roster.coHostBadgeAria'),
+      'cohost-badge-text',
+    );
     invalidateNameplateSize(label);
   }
 }
@@ -338,11 +346,13 @@ function createNameplateLabel(names, player, { interactive = false } = {}) {
     );
     const coHostBadge = document.createElement('span');
     coHostBadge.className = 'avatar-cohost-badge';
-    coHostBadge.hidden = !player.isCoHost;
-    coHostBadge.textContent = player.isCoHost ? t('roster.coHostBadge') : '';
-    if (player.isCoHost) {
-      coHostBadge.setAttribute?.('aria-label', t('roster.coHostBadgeAria'));
-    }
+    syncRoleBadge(
+      coHostBadge,
+      Boolean(player.isCoHost),
+      t('roster.coHostBadge'),
+      t('roster.coHostBadgeAria'),
+      'cohost-badge-text',
+    );
     const presenceTag = document.createElement('span');
     presenceTag.className = 'avatar-presence-tag';
     presenceTag.hidden = true;
