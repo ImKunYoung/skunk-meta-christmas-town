@@ -61,7 +61,12 @@ export function createCityServer(publicOrigin = null, options = {}) {
       res.status(403).json({ error: 'forbidden_origin' });
       return;
     }
-    res.locals.sessionToken = req.get('x-coco-session-token') ?? '';
+    const sessionToken = req.get('x-coco-session-token');
+    if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    res.locals.sessionToken = sessionToken;
     next();
   }
 
