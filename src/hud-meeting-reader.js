@@ -142,6 +142,10 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <span id="meeting-notes-save-state" class="meeting-notes-save-state" hidden></span>
     </div>
     <p id="meeting-notes-lock-notice" class="meeting-notes-lock-notice" hidden></p>
+    <div id="meeting-notes-conflict-banner" class="meeting-notes-conflict-banner reflow-row" hidden>
+      <p id="meeting-notes-conflict-text" class="meeting-notes-conflict-text"></p>
+      <button id="meeting-notes-load-latest" type="button" class="meeting-tool-btn meeting-notes-load-latest-btn target-min reflow-btn" data-i18n="meeting.notesLoadLatest">Load latest</button>
+    </div>
     <label for="meeting-notes-title-input" class="meeting-notes-field">
       <span class="meeting-notes-field-label" data-i18n="meeting.notesTitleLabel">Title</span>
       <input id="meeting-notes-title-input" class="meeting-notes-input" type="text" maxlength="100" autocomplete="off" placeholder="Agenda or meeting topic" data-i18n-placeholder="meeting.notesTitlePlaceholder" />
