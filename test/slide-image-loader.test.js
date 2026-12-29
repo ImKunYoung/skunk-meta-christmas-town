@@ -125,7 +125,7 @@ test('shared slide image loader serves 3D screen and 2D HUD from one request and
   globalThis.document = { createElement: recorder.createElement };
 
   try {
-    const { createPresentationScreens } = await import('../src/world.js');
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
     const { images, createImage } = createFakeImageFactory();
     const now = 1_000;
     const loader = createSlideImageLoader({
@@ -270,7 +270,7 @@ test('3D screen respects retry cooldown on slide revisit and clears cache on set
   globalThis.document = { createElement: recorder.createElement };
 
   try {
-    const { createPresentationScreens } = await import('../src/world.js');
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
     const { images, createImage } = createFakeImageFactory();
     let now = 10_000;
     const loader = createSlideImageLoader({

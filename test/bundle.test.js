@@ -100,6 +100,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'expansion-overlays',
       'npcs',
       'transit',
+      'presentation-screens',
+      'city-batching',
     ]) {
       const dynamicChunk = assetFiles.find((name) =>
         new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
@@ -212,6 +214,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'src/pathfinding.js',
       'shared/transit.js',
       'src/calavera.js',
+      'src/presentation-screens.js',
+      'src/city-batching.js',
     ]) {
       assert.equal(
         entryModuleIds.has(deferredModule),
@@ -342,6 +346,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'transit-',
       'calavera-',
       'pathfinding-',
+      'presentation-screens-',
+      'city-batching-',
     ]) {
       assert.equal(
         indexHtml.includes(prefix),
@@ -366,6 +372,11 @@ test('production build emits a pruned district JSON asset and excludes district.
       indexJs.includes('마리골드 꽃잎을 따라오세요.'),
       false,
       'index bundle must not embed Korean UI catalog strings from i18n-ko-startup.js',
+    );
+    assert.equal(
+      indexJs.includes('CIUDAD DE LOS MUERTOS · 도시 안내'),
+      false,
+      'index bundle must not embed Korean meeting slide strings from presentation-screens.js',
     );
     assert.equal(
       indexJs.includes('Guide Guitarist'),
@@ -429,8 +440,8 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, and deferred features).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 142_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 142,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 139_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 139,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,
