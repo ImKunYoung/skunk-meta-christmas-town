@@ -161,6 +161,7 @@ export function createVoice(
     onTestStateChange,
     onPermissionChange,
     onMicFallback,
+    onTransmitChange,
     onBackpressure,
     backpressureWindowMs = BACKPRESSURE_WINDOW_MS,
     backpressureThreshold = BACKPRESSURE_DROP_THRESHOLD,
@@ -784,12 +785,19 @@ export function createVoice(
     if (attempt?.stream) stopTracks(attempt.stream);
   }
 
+  function setTransmitting(next) {
+    const active = Boolean(next);
+    if (transmitting === active) return;
+    transmitting = active;
+    onTransmitChange?.(transmitting);
+  }
+
   function stop(message = '', messageKey = null, { notifyServer = true } = {}) {
     const attempt = capture;
     capture = undefined;
     pttActive = false;
     const wasTransmitting = transmitting;
-    transmitting = false;
+    setTransmitting(false);
     resetMutedSpeech();
     resetBackpressure({ notify: true });
     teardownCaptureAttempt(attempt);
@@ -803,13 +811,13 @@ export function createVoice(
       return;
     }
     pttActive = false;
-    transmitting = false;
+    setTransmitting(false);
     showMic('off', message, messageKey);
   }
 
   function enterPttStandby() {
     if (transmitting) {
-      transmitting = false;
+      setTransmitting(false);
       clearSpeaking();
       sendMic(false);
     }
@@ -819,7 +827,7 @@ export function createVoice(
 
   function beginTransmitting() {
     resetMutedSpeech();
-    transmitting = true;
+    setTransmitting(true);
     sendMic(true);
     showMic('on');
   }
@@ -1285,6 +1293,9 @@ export function createVoice(
     toggleTest,
     get testing() {
       return Boolean(testCapture);
+    },
+    get transmitting() {
+      return transmitting;
     },
     get supportsOutputDevice() {
       return Boolean(context && supportsAudioOutputSelection(context));
