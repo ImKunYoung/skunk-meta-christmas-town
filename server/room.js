@@ -3787,6 +3787,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           });
           return;
         }
+        if (record.scope !== 'dm' && chatPaused && !isRoomHost(peer)) {
+          sendChatError(socket, 'chat_paused', 'Room chat is paused by the host.', {
+            messageId,
+          });
+          return;
+        }
 
         const nowMs = Date.now();
         if (nowMs - record.ts > chatEditWindowMs) {
