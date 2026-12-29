@@ -96,6 +96,22 @@ function deriveCafeTerrace(def, out) {
   }
 }
 
+function deriveCasaHearth(def, out) {
+  const x = Number.isFinite(def.x) ? def.x : 0;
+  const north = Number.isFinite(def.north) ? def.north : 0;
+  const floor = Number.isFinite(def.floor) ? def.floor : 0;
+  const yaw = Number.isFinite(def.yaw) ? def.yaw : 0;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+
+  // Central stone hearth plinth: radius 0.65 * 1.15, height 0.4 * 1.2 at floor + 0.24.
+  out.circles.push([x, north, 0.7475, floor, floor + 0.48]);
+  // Two slender stone framing jambs: radius 0.18 * 0.68, height 3.6 * 0.4 at floor + 0.72.
+  for (const sx of [-0.62, 0.62]) {
+    out.circles.push([x + sx * cosY, north + sx * sinY, 0.1224, floor, floor + 1.44]);
+  }
+}
+
 function deriveTrolleyInfillStation(def, out) {
   const deck = def.deck;
   if (!deck) return;
@@ -145,6 +161,7 @@ const OVERLAY_COLLIDER_BUILDERS = new Map([
   ['lantern-pavilion', deriveLanternPavilion],
   ['plaza-kiosk', derivePlazaKiosk],
   ['cafe-terrace', deriveCafeTerrace],
+  ['casa-hearth', deriveCasaHearth],
   ['trolley-infill-station', deriveTrolleyInfillStation],
   ['station-stair', deriveZeroObstacles],
   ['terrace-bridge', deriveZeroObstacles],

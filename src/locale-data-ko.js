@@ -594,6 +594,26 @@ export const SPOT_KO = {
     subtitle: '동쪽 2층 음악 테라스 · 언덕 전망길',
     action: '언덕 기타 선율 감상하기',
   },
+  'station-upper-balcony': {
+    name: '중앙역 최상층 철제 발코니',
+    subtitle: '보랏빛 유리 아치 전망대 · 최상층 회랑',
+    action: '대합실과 선로 내려다보기',
+  },
+  'casa-e4-hearth': {
+    name: '동쪽 4층 테라스 화롯방',
+    subtitle: '다리 건너 언덕 카사 · 따뜻한 등불 화로',
+    action: '카사 화로 곁에서 온기 느끼기',
+  },
+  'casa-w5-parlor': {
+    name: '서쪽 5층 테라스 마리골드 사랑방',
+    subtitle: '하늘다리 너머 언덕 카사 · 마리골드 등불 방',
+    action: '화로 곁에 마리골드 꽃잎 흩날리기',
+  },
+  'casa-e5-study': {
+    name: '동쪽 5층 테라스 별빛 서재',
+    subtitle: '상층 테라스 촛불 방 · 고요한 별빛 쉼터',
+    action: '별빛 서재 촛불 밝히기',
+  },
 };
 
 export const BENCH_LABEL_KO = {
@@ -762,4 +782,11 @@ export const BENCH_NAME_KO = {
   'hill-e-south-t1-bench': '동쪽 하단 언덕 테라스 벤치',
   'hill-e-central-t2-bench': '동쪽 등불 계단 테라스 벤치',
   'station-clock-bridge-bench': '중앙역 시계 구름다리 벤치',
+  'station-balcony-w-t2-bench': '중앙역 서쪽 2층 발코니 벤치',
+  'station-balcony-e-t2-bench': '중앙역 동쪽 2층 발코니 벤치',
+  'station-balcony-w-t3-bench': '중앙역 서쪽 최상층 발코니 벤치',
+  'station-balcony-e-t3-bench': '중앙역 동쪽 최상층 발코니 벤치',
+  'casa-e4-hearth-bench': '동쪽 4층 카사 화롯방 벤치',
+  'casa-w5-parlor-bench': '서쪽 5층 카사 사랑방 벤치',
+  'casa-e5-study-bench': '동쪽 5층 카사 별빛 서재 벤치',
 };

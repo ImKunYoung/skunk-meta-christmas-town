@@ -646,6 +646,41 @@ export const EVENT_EN = {
     title: 'East Hills Second Terrace',
     detail: 'A gentle acoustic guitar melody echoes along the lantern-lit second eastern terrace!',
   },
+  'evt-station-balcony-w-t2': {
+    title: 'Estación Central West Mezzanine Balcony',
+    detail:
+      'From the west wrought-iron mezzanine, the checkered concourse and golden station clock unfold below!',
+  },
+  'evt-station-balcony-e-t2': {
+    title: 'Estación Central East Mezzanine Balcony',
+    detail:
+      'Along the east iron gallery, soft trolley chimes echo beneath the vaulted violet glass roof!',
+  },
+  'evt-station-balcony-w-t3': {
+    title: 'Estación Central West Upper Gallery',
+    detail:
+      'High beneath the violet glass arches, look down across the golden clock footbridge and glowing tracks!',
+  },
+  'evt-station-balcony-e-t3': {
+    title: 'Estación Central East Upper Gallery',
+    detail:
+      'From the highest east iron gallery, resonant station chimes drift over the lantern-lit concourse below!',
+  },
+  'evt-casa-e4-hearth': {
+    title: 'East Terrace 4 Hearth Casa',
+    detail:
+      'Just across the fourth-tier bridge, a warm lantern hearth welcomes explorers inside this hillside Casa!',
+  },
+  'evt-casa-w5-lantern': {
+    title: 'West Terrace 5 Marigold Parlor',
+    detail:
+      'Beyond the fifth-tier skybridge, marigold petals and lantern warmth fill this quiet hillside parlor!',
+  },
+  'evt-casa-e5-candles': {
+    title: 'East Terrace 5 Starlight Study',
+    detail:
+      'Past the upper east terrace bridge, glowing candles illuminate a peaceful starlight study!',
+  },
 };
 
 // Korean event title overrides for the 4 events that had English-only titles in district.json
@@ -975,6 +1010,26 @@ export const SPOT_EN = {
     name: 'East Hills Lantern Step',
     subtitle: 'Second-Tier Music Porch · East Hillsides',
     action: 'Listen to the Hillside Guitar Echo',
+  },
+  'station-upper-balcony': {
+    name: 'Estación Central Upper Gallery',
+    subtitle: 'Vaulted Glass Overlook · Upper Iron Balcony',
+    action: 'Gaze Across the Vaulted Concourse',
+  },
+  'casa-e4-hearth': {
+    name: 'East Terrace 4 Hearth Casa',
+    subtitle: 'Bridged Hillside Hearth · Fourth-Tier Interior',
+    action: 'Warm Your Hands by the Casa Hearth',
+  },
+  'casa-w5-parlor': {
+    name: 'West Terrace 5 Marigold Parlor',
+    subtitle: 'Skybridge Lantern Room · Fifth-Tier Interior',
+    action: 'Scatter Marigold Petals by the Hearth',
+  },
+  'casa-e5-study': {
+    name: 'East Terrace 5 Starlight Study',
+    subtitle: 'Upper Terrace Candle Nook · Fifth-Tier Interior',
+    action: 'Light a Starlight Study Candle',
   },
 };
 
