@@ -713,7 +713,6 @@ export function createDistrictMap({
       let nextNorth;
       let nextFloor;
       let nextOrbitFloor;
-      let nextDistrict;
       if (live) {
         const orbitFloor = Number.isFinite(live.floor) ? live.floor : al.staticOrbitFloor;
         const projected = projectAlebrijeGroundPoint(live.x, live.north, orbitFloor, {
@@ -725,20 +724,17 @@ export function createDistrictMap({
         nextNorth = projected.north;
         nextFloor = projected.floor;
         nextOrbitFloor = projected.orbitFloor;
-        nextDistrict = districtOf(nextX, nextNorth, nextFloor);
       } else {
         nextX = al.staticX;
         nextNorth = al.staticNorth;
         nextFloor = al.staticFloor;
         nextOrbitFloor = al.staticOrbitFloor;
-        nextDistrict = al.staticDistrict;
       }
       if (
         Math.abs(al.x - nextX) >= CHARACTER_SNAPSHOT_EPS ||
         Math.abs(al.north - nextNorth) >= CHARACTER_SNAPSHOT_EPS ||
         Math.abs(al.floor - nextFloor) >= CHARACTER_SNAPSHOT_EPS ||
-        Math.abs((al.orbitFloor ?? 0) - (nextOrbitFloor ?? 0)) >= CHARACTER_SNAPSHOT_EPS ||
-        al.district !== nextDistrict
+        Math.abs((al.orbitFloor ?? 0) - (nextOrbitFloor ?? 0)) >= CHARACTER_SNAPSHOT_EPS
       ) {
         changed = true;
       }
@@ -746,7 +742,7 @@ export function createDistrictMap({
       al.north = nextNorth;
       al.floor = nextFloor;
       al.orbitFloor = nextOrbitFloor;
-      al.district = nextDistrict;
+      al.district = al.staticDistrict;
       al.vx = nextX;
       al.vy = -nextNorth;
     }
