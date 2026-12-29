@@ -2168,6 +2168,209 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
   });
 });
 
+test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions across 85 NPCs, 24 remote players, and local avatar with 1 onset reflow and 0 steady-state reflows', () => {
+  const parseTranslateY = (transform) => {
+    const match = /translate3d\(-?\d+px,(-?\d+)px,0\)/.exec(transform);
+    return match ? Number(match[1]) : NaN;
+  };
+
+  withMockDom({ offsetWidth: 130, offsetHeight: 24 }, (dom) => {
+    const scene = new Scene();
+    const npcSys = createNpcSystem(scene, dom.namesContainer);
+    const charSys = createCharacterSystem(scene, dom.namesContainer);
+    const localAvatar = createCharacter(scene, dom.namesContainer, {
+      id: 'local-player',
+      name: 'LocalHero',
+      color: '#22b8cf',
+      x: 0,
+      north: 4,
+      floor: 0,
+      angle: 0,
+    });
+
+    const agents = npcSys.getAgents();
+    for (let i = 0; i < agents.length; i++) {
+      agents[i].def = { ...agents[i].def, speed: 0 };
+      agents[i].x = (i % 10) * 0.4 - 2;
+      agents[i].north = 5 + Math.floor(i / 10) * 0.4;
+      agents[i].floor = 0;
+    }
+
+    for (let i = 0; i < 24; i++) {
+      charSys.add({
+        id: `remote-${i}`,
+        name: `Player ${i}`,
+        color: '#e64980',
+        x: (i % 6) * 0.5 - 1.5,
+        north: 5 + Math.floor(i / 6) * 0.5,
+        floor: 0,
+        angle: 0,
+      });
+      charSys.showBubble(`remote-${i}`, `Hola ${i}!`, 'chat');
+      charSys.triggerEmote(`remote-${i}`, i % 2 === 0 ? '🔥' : 'wave');
+    }
+    localAvatar.showBubble('Hello plaza!', 'chat');
+    localAvatar.triggerEmote('🎉');
+
+    // Give chat bubbles a distinct height to verify exact bubble-height measurement
+    const remoteActors = [...charSys.getActors().values()];
+    for (const actor of remoteActors) {
+      actor.bubble.offsetHeight = 36;
+    }
+    const localBubble = dom.appended.findLast((el) => el.className === 'avatar-bubble');
+    const localReaction = dom.appended.findLast((el) => el.className === 'avatar-reaction');
+    localBubble.offsetHeight = 36;
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 1.64, 5);
+    camera.lookAt(0, 1.64, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    const runFrame = (elapsed, frameW = 1280, frameH = 720) => {
+      beginNameplateFrame();
+      try {
+        npcSys.update(elapsed, 0.016, camera, frameW, frameH);
+        localAvatar.animate(camera, frameW, frameH, 0.016);
+        charSys.animate(camera, frameW, frameH, 0.016);
+      } finally {
+        flushNameplateFrame();
+      }
+    };
+
+    // Onset frame: 85 NPCs + 24 remote players + 1 local avatar (2 reads each) + 25 chat bubbles (1 read each) in 1 shared reflow
+    dom.resetLayoutMetrics();
+    runFrame(0.1);
+
+    const totalNameplates = 85 + 24 + 1;
+    const totalActiveChatBubbles = 24 + 1;
+    assert.equal(
+      dom.getLayoutReads(),
+      totalNameplates * 2 + totalActiveChatBubbles,
+      'onset frame must measure each uncached nameplate (width+height) and active chat bubble (height) once',
+    );
+    assert.equal(
+      dom.getForcedReflows(),
+      1,
+      'onset frame with 85 NPCs, 24 remote visitors, and local avatar with concurrent chat bubbles and reactions must share 1 forced reflow',
+    );
+
+    // Reactions must be visible and positioned strictly above their chat bubbles on onset
+    for (const actor of remoteActors) {
+      assert.equal(actor.bubble.hidden, false);
+      assert.equal(actor.reaction.hidden, false);
+      const bubbleY = parseTranslateY(actor.bubble.style.transform);
+      const reactionY = parseTranslateY(actor.reaction.style.transform);
+      assert.ok(
+        reactionY < bubbleY,
+        `expected remote reaction (${reactionY}) strictly above bubble (${bubbleY})`,
+      );
+    }
+    assert.equal(localBubble.hidden, false);
+    assert.equal(localReaction.hidden, false);
+    assert.ok(
+      parseTranslateY(localReaction.style.transform) < parseTranslateY(localBubble.style.transform),
+      'expected local reaction strictly above local chat bubble',
+    );
+
+    // Steady-state panning and reaction float/fade frames must perform 0 layout reads and 0 forced reflows
+    const remote0 = charSys.getActors().get('remote-0');
+    const onsetReactionY = parseTranslateY(remote0.reaction.style.transform);
+    const originalNow = performance.now.bind(performance);
+    const baseNow = originalNow();
+    try {
+      const floatOffsetsMs = [250, 800, 1500, 2200];
+      for (let idx = 0; idx < floatOffsetsMs.length; idx++) {
+        const fakeNow = baseNow + floatOffsetsMs[idx];
+        performance.now = () => fakeNow;
+        camera.position.set(0.15 * (idx + 1), 1.64, 5);
+        camera.updateMatrixWorld();
+        dom.resetLayoutMetrics();
+        runFrame(0.2 + idx * 0.1);
+        assert.equal(
+          dom.getLayoutReads(),
+          0,
+          `steady-state pan/float frame at +${floatOffsetsMs[idx]}ms must perform 0 layout reads`,
+        );
+        assert.equal(
+          dom.getForcedReflows(),
+          0,
+          `steady-state pan/float frame at +${floatOffsetsMs[idx]}ms must perform 0 forced reflows`,
+        );
+      }
+      assert.ok(
+        Number(remote0.reaction.style.opacity) < 1,
+        'expected reaction opacity to fade during the last 0.45s of its 2.5s lifetime',
+      );
+    } finally {
+      performance.now = originalNow;
+    }
+
+    // Re-center camera and verify reaction floats upward over its lifetime without layout reads
+    camera.position.set(0, 1.64, 5);
+    camera.updateMatrixWorld();
+    remote0.reactionStartedAt = performance.now() - 1500;
+    dom.resetLayoutMetrics();
+    runFrame(0.7);
+    assert.equal(dom.getLayoutReads(), 0);
+    assert.equal(dom.getForcedReflows(), 0);
+    assert.ok(
+      parseTranslateY(remote0.reaction.style.transform) < onsetReactionY,
+      'expected reaction to float higher as its lifetime progresses',
+    );
+
+    // Chat text update invalidates only that bubble's cached height and re-measures once
+    const prevRemote0ReactionY = parseTranslateY(remote0.reaction.style.transform);
+    dom.resetLayoutMetrics();
+    charSys.showBubble('remote-0', 'Updated multi-line chat bubble message', 'chat');
+    remote0.bubble.offsetHeight = 60;
+    runFrame(0.8);
+    assert.equal(dom.getLayoutReads(), 1, 'updating one chat bubble must re-measure only 1 bubble');
+    assert.equal(dom.getForcedReflows(), 1, 'bubble text update must trigger at most 1 reflow');
+    assert.ok(
+      parseTranslateY(remote0.reaction.style.transform) < prevRemote0ReactionY,
+      'taller chat bubble must shift reaction strictly higher',
+    );
+
+    // Viewport width resize invalidates cached chat bubble heights and re-measures in 1 shared reflow
+    for (const actor of remoteActors) {
+      actor.bubble.offsetHeight = 48;
+    }
+    localBubble.offsetHeight = 48;
+    dom.resetLayoutMetrics();
+    runFrame(0.9, 960, 720);
+    assert.equal(
+      dom.getLayoutReads(),
+      totalActiveChatBubbles,
+      'viewport width change must re-measure each active chat bubble once',
+    );
+    assert.equal(
+      dom.getForcedReflows(),
+      1,
+      'viewport width change re-measurement must share 1 forced reflow',
+    );
+
+    // Next frame at the new viewport width returns to 0 reads and 0 reflows
+    dom.resetLayoutMetrics();
+    runFrame(1.0, 960, 720);
+    assert.equal(dom.getLayoutReads(), 0);
+    assert.equal(dom.getForcedReflows(), 0);
+
+    // clearBubble() invalidates the bubble height cache so subsequent bubble+reaction re-measures once
+    dom.resetLayoutMetrics();
+    charSys.clearBubble('remote-0');
+    charSys.showBubble('remote-0', 'Fresh message after clear', 'chat');
+    charSys.triggerEmote('remote-0', '👏');
+    remote0.bubble.offsetHeight = 42;
+    runFrame(1.1, 960, 720);
+    assert.equal(dom.getLayoutReads(), 1);
+    assert.equal(dom.getForcedReflows(), 1);
+
+    localAvatar.dispose();
+    charSys.dispose();
+  });
+});
+
 test('createCharacterSystem batches local avatar with remote visitors in 11 InstancedMeshes and 0 uninstanced meshes, including solo third-person', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new Scene();
