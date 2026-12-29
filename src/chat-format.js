@@ -612,6 +612,7 @@ export function populateChatLine(line, payload, ctx) {
     editedAt = null,
     deleted = false,
     deletedByHost = false,
+    attachment = null,
     isRemoteLive = false,
   } = payload;
   const {
@@ -635,6 +636,7 @@ export function populateChatLine(line, payload, ctx) {
     onReact,
     onEdit,
     onDelete,
+    renderAttachment,
     doc = document,
   } = ctx;
 
@@ -757,13 +759,25 @@ export function populateChatLine(line, payload, ctx) {
     : input.includes('@')
       ? tokenizeChatText(input, { mentionNames: buildMentionNames(selfName, others) })
       : tokenizeChatText(input);
-  contentContainer.append(renderChatTokens(formatted.tokens, doc));
+  if (input) {
+    contentContainer.append(renderChatTokens(formatted.tokens, doc));
+  }
 
   if (Number.isFinite(editedAt)) {
     const editedBadge = doc.createElement('span');
     editedBadge.className = 'chat-edited-badge';
     editedBadge.textContent = t('chat.editedBadge');
     contentContainer.append(doc.createTextNode(' '), editedBadge);
+  }
+
+  if (
+    typeof attachment?.assetId === 'string' &&
+    attachment.assetId &&
+    typeof attachment.url === 'string' &&
+    attachment.url.startsWith('/api/rooms/') &&
+    typeof renderAttachment === 'function'
+  ) {
+    renderAttachment(contentContainer, { ...payload, timestamp, attachment }, doc);
   }
 
   let actionsContainer = null;
