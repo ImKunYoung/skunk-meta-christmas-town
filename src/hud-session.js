@@ -1173,6 +1173,7 @@ export function createHudSession(bridge) {
   let cachedMentionNames = null;
   let chatInputComposing = false;
   let chatComposerPopovers = null;
+  let pendingChatEmojiOpen = false;
   const ensureChatComposerPopovers = createDeferredLoader(
     () =>
       import('./chat-composer-popovers.js').then(({ createChatComposerPopoversController }) => {
@@ -5365,7 +5366,7 @@ export function createHudSession(bridge) {
   const chatEmojiOverlay = overlayManager.register('chat-emoji-popover', {
     element: chatEmojiPopover,
     trigger: chatEmojiToggle,
-    isOpen: () => Boolean(chatComposerPopovers?.isEmojiPopoverOpen?.()),
+    isOpen: () => Boolean(pendingChatEmojiOpen || chatComposerPopovers?.isEmojiPopoverOpen?.()),
     open: () => {
       applyEmojiPopoverState(true);
     },
@@ -6548,22 +6549,36 @@ export function createHudSession(bridge) {
 
   function applyEmojiPopoverState(open) {
     if (chatComposerPopovers) {
+      pendingChatEmojiOpen = false;
       chatComposerPopovers.applyEmojiPopoverState(open);
       return;
     }
-    if (!open || !chatEmojiToggle) return;
+    if (!open || !chatEmojiToggle) {
+      pendingChatEmojiOpen = false;
+      return;
+    }
+    pendingChatEmojiOpen = true;
     void ensureChatComposerPopovers().then((ctrl) => {
+      if (!pendingChatEmojiOpen) return;
+      pendingChatEmojiOpen = false;
       ctrl?.applyEmojiPopoverState(true);
     });
   }
 
   function setEmojiPopoverOpen(open, options = {}) {
     if (chatComposerPopovers) {
+      pendingChatEmojiOpen = false;
       chatComposerPopovers.setEmojiPopoverOpen(open, options);
       return;
     }
-    if (!open || !chatEmojiToggle) return;
+    if (!open || !chatEmojiToggle) {
+      pendingChatEmojiOpen = false;
+      return;
+    }
+    pendingChatEmojiOpen = true;
     void ensureChatComposerPopovers().then((ctrl) => {
+      if (!pendingChatEmojiOpen) return;
+      pendingChatEmojiOpen = false;
       ctrl?.setEmojiPopoverOpen(true, options);
     });
   }
@@ -9982,13 +9997,7 @@ export function createHudSession(bridge) {
   chatEmojiToggle?.addEventListener('click', (event) => {
     event.stopPropagation();
     const reason = event.detail === 0 ? 'keyboard' : 'programmatic';
-    if (chatComposerPopovers) {
-      overlayManager.toggle('chat-emoji-popover', { opener: chatEmojiToggle, reason });
-    } else {
-      void ensureChatComposerPopovers().then(() => {
-        overlayManager.toggle('chat-emoji-popover', { opener: chatEmojiToggle, reason });
-      });
-    }
+    overlayManager.toggle('chat-emoji-popover', { opener: chatEmojiToggle, reason });
   });
   document.addEventListener('pointerdown', (event) => {
     chatComposerPopovers?.handleDocumentPointerDown(event);
