@@ -11,8 +11,10 @@ import {
   parseMarkdownSlideDeck,
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
+import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import {
   applyMeetingDeckPacket,
+  createPrivateMeetingRuntime,
   createPrivateZoneHudController,
   formatMeetingSlideAnnouncement,
   prepareCustomSlideDeckUpload,
@@ -637,4 +639,107 @@ test('HUD renderSlide previews custom image slides, announces deck updates, and 
     },
   ]);
   assert.deepEqual(svgReject, { ok: false, error: 'unsupported_media_type' });
+});
+
+test('MEETING_SLIDE_READER_HTML removes #meeting-slide-deck-input from tab order with hidden and tabindex="-1"', () => {
+  const inputMatch = MEETING_SLIDE_READER_HTML.match(
+    /<input\b[^>]*id="meeting-slide-deck-input"[^>]*>/,
+  );
+  assert.ok(inputMatch, 'expected #meeting-slide-deck-input element in MEETING_SLIDE_READER_HTML');
+  const inputTag = inputMatch[0];
+  assert.match(inputTag, /\bhidden\b/);
+  assert.match(inputTag, /\btabindex="-1"/);
+  assert.doesNotMatch(inputTag, /\bsr-only\b/);
+  assert.match(inputTag, /data-i18n-aria-label="meeting\.deckInputAria"/);
+});
+
+test('activating #meeting-slide-deck-upload synchronously triggers #meeting-slide-deck-input.click() and processes change events', async () => {
+  const makeInteractiveEl = () => {
+    const listeners = new Map();
+    return {
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      value: 'stale.md',
+      files: [],
+      dataset: {},
+      clickCount: 0,
+      addEventListener(type, handler) {
+        const list = listeners.get(type) ?? [];
+        list.push(handler);
+        listeners.set(type, list);
+      },
+      dispatch(type, event = {}) {
+        for (const handler of listeners.get(type) ?? []) {
+          handler(event);
+        }
+      },
+      click() {
+        this.clickCount += 1;
+      },
+      setAttribute() {},
+      removeAttribute() {},
+      replaceChildren() {},
+    };
+  };
+
+  const slideDeckUploadEl = makeInteractiveEl();
+  const slideDeckInputEl = makeInteractiveEl();
+  const slideDeckErrorEl = makeInteractiveEl();
+  const elements = new Map([
+    ['meeting-slide-deck-upload', slideDeckUploadEl],
+    ['meeting-slide-deck-input', slideDeckInputEl],
+    ['meeting-slide-deck-error', slideDeckErrorEl],
+  ]);
+
+  const fetchCalls = [];
+  let resolveUpload;
+  const uploadFinished = new Promise((resolve) => {
+    resolveUpload = resolve;
+  });
+
+  createPrivateMeetingRuntime({
+    mountSlideReader: () => null,
+    getElementById: (id) => elements.get(id) ?? null,
+    getActiveZone: () => CONSEJO,
+    getSelf: () => ({ id: 'p1', name: 'Ana' }),
+    getRoomId: () => 'main',
+    getSessionToken: () => 'tok-123',
+    fetchFn: async (url, init) => {
+      fetchCalls.push({ url, init });
+      resolveUpload();
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true };
+        },
+      };
+    },
+  });
+
+  // Activating the visible upload button clears the input value and synchronously calls input.click().
+  slideDeckUploadEl.dispatch('click');
+  assert.equal(slideDeckInputEl.value, '');
+  assert.equal(slideDeckInputEl.clickCount, 1);
+
+  // Selecting a Markdown file fires the change handler and submits the parsed deck.
+  slideDeckInputEl.files = [
+    {
+      name: 'agenda.md',
+      type: 'text/markdown',
+      async text() {
+        return '# Agenda\n- Item 1';
+      },
+    },
+  ];
+  slideDeckInputEl.dispatch('change');
+  await uploadFinished;
+
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].url, `/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`);
+  assert.equal(fetchCalls[0].init.method, 'POST');
+  const payload = JSON.parse(fetchCalls[0].init.body);
+  assert.equal(payload.title, 'agenda');
+  assert.match(payload.markdown, /# Agenda/);
 });
