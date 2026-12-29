@@ -11,6 +11,7 @@ import {
   isAllowedMeetingWhiteboardColor,
   MEETING_DECK_MAX_IMAGE_HEIGHT,
   MEETING_DECK_MAX_IMAGE_WIDTH,
+  MEETING_DECK_MAX_MARKDOWN_BYTES,
   MEETING_DECK_MAX_SLIDES,
   MEETING_DECK_MAX_TOTAL_BYTES,
   MEETING_NOTES_AUTOSAVE_DEBOUNCE_MS,
@@ -2525,9 +2526,12 @@ export async function prepareCustomSlideDeckUpload(
       return { ok: false, error: 'unsupported_media_type' };
     }
     const mdFile = files[0];
+    if (typeof mdFile.size === 'number' && mdFile.size > MEETING_DECK_MAX_MARKDOWN_BYTES) {
+      return { ok: false, error: 'deck_too_large' };
+    }
     const markdown = await mdFile.text();
     const rawBytes = new TextEncoder().encode(markdown).byteLength;
-    if (rawBytes > MEETING_DECK_MAX_TOTAL_BYTES) {
+    if (rawBytes > MEETING_DECK_MAX_MARKDOWN_BYTES) {
       return { ok: false, error: 'deck_too_large' };
     }
     const deckTitle = stripFileExtension(mdFile.name);

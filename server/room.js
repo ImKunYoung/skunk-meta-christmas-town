@@ -20,6 +20,7 @@ import {
   createIdleMeetingTimer,
   detectImageMimeFromMagicBytes,
   isAllowedMeetingDeckImageMime,
+  MEETING_DECK_MAX_MARKDOWN_BYTES,
   MEETING_DECK_MAX_SLIDES,
   MEETING_DECK_MAX_TOTAL_BYTES,
   MEETING_DEFAULT_SLIDE_COUNT,
@@ -2835,7 +2836,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return spot;
     }
 
-    function authorizeMeetingDeckByToken(spotId, sessionToken, { allowHostBypass = false } = {}) {
+    function authorizeMeetingDeckByToken(
+      spotId,
+      sessionToken,
+      { allowHostBypass = false, consumeRateLimit = true } = {},
+    ) {
       const entry = findPeerBySessionToken(sessionToken);
       if (!entry) return { ok: false, response: { status: 401, error: 'unauthorized' } };
       const { peer } = entry;
@@ -2848,10 +2853,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       ) {
         return { ok: false, response: { status: 403, error: 'presenter_locked' } };
       }
-      if (!consumeToken(peer.rateLimits.meetingDeck)) {
+      if (consumeRateLimit && !consumeToken(peer.rateLimits.meetingDeck)) {
         return { ok: false, response: { status: 429, error: 'rate_limited' } };
       }
       return { ok: true, peer, spot };
+    }
+
+    function authorizeMeetingDeckUpload(spotId, sessionToken) {
+      return authorizeMeetingDeckByToken(spotId, sessionToken);
     }
 
     function handleMeetingSlide(peer, message) {
@@ -2931,8 +2940,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       broadcastMeetingDeck('reset', spot.id, peer, null, 0);
     }
 
-    function uploadMeetingDeck(spotId, sessionToken, body) {
-      const auth = authorizeMeetingDeckByToken(spotId, sessionToken);
+    function uploadMeetingDeck(spotId, sessionToken, body, { consumeRateLimit = true } = {}) {
+      const auth = authorizeMeetingDeckByToken(spotId, sessionToken, { consumeRateLimit });
       if (!auth.ok) return auth.response;
       const { peer, spot } = auth;
       if (!body || typeof body !== 'object') {
@@ -2947,7 +2956,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (typeof body.markdown === 'string') {
         const rawBytes = Buffer.byteLength(body.markdown, 'utf8');
-        if (rawBytes > MEETING_DECK_MAX_TOTAL_BYTES) {
+        if (rawBytes > MEETING_DECK_MAX_MARKDOWN_BYTES) {
           return { status: 413, error: 'deck_too_large' };
         }
         const parsed = parseMarkdownSlideDeck(body.markdown, {
@@ -4493,6 +4502,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       remove,
       relayVoice,
       handleMessage,
+      authorizeMeetingDeckUpload,
       uploadMeetingDeck,
       resetMeetingDeckByToken,
       getMeetingDeckAsset,
@@ -5117,10 +5127,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return { ok: true, room };
   }
 
-  function uploadMeetingDeck({ roomId, spotId, sessionToken, body }) {
+  function authorizeMeetingDeckUpload({ roomId, spotId, sessionToken }) {
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved;
+    return resolved.room.authorizeMeetingDeckUpload(spotId, sessionToken);
+  }
+
+  function uploadMeetingDeck({ roomId, spotId, sessionToken, body, preAuthorized = false }) {
     const resolved = resolveMeetingDeckRoom(roomId);
     if (!resolved.ok) return resolved.response;
-    return resolved.room.uploadMeetingDeck(spotId, sessionToken, body);
+    return resolved.room.uploadMeetingDeck(spotId, sessionToken, body, {
+      consumeRateLimit: !preAuthorized,
+    });
   }
 
   function resetMeetingDeck({ roomId, spotId, sessionToken }) {
@@ -5146,6 +5164,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   return {
     close,
     getRoomsSummary,
+    authorizeMeetingDeckUpload,
     uploadMeetingDeck,
     resetMeetingDeck,
     getMeetingDeckAsset,

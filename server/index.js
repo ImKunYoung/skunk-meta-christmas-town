@@ -28,6 +28,10 @@ export function createCityServer(publicOrigin = null, options = {}) {
     capacityPerRoom: 24,
     maxRooms: 8,
   });
+  let authorizeMeetingDeckUpload = () => ({
+    ok: false,
+    response: { status: 503, error: 'unavailable' },
+  });
   let uploadMeetingDeck = () => ({ status: 503, error: 'unavailable' });
   let resetMeetingDeck = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckAsset = () => null;
@@ -61,6 +65,19 @@ export function createCityServer(publicOrigin = null, options = {}) {
     next();
   }
 
+  function authorizeMeetingDeckUploadRequest(req, res, next) {
+    const auth = authorizeMeetingDeckUpload({
+      roomId: req.params.roomId,
+      spotId: req.params.spotId,
+      sessionToken: res.locals.sessionToken,
+    });
+    if (!auth.ok) {
+      sendMeetingDeckResult(res, auth.response);
+      return;
+    }
+    next();
+  }
+
   function parseMeetingDeckBody(req, res, next) {
     deckJsonParser(req, res, (err) => {
       if (err) {
@@ -86,17 +103,24 @@ export function createCityServer(publicOrigin = null, options = {}) {
     );
   }
 
-  app.post(MEETING_DECK_ROUTE, requireSameOriginDeckRequest, parseMeetingDeckBody, (req, res) => {
-    sendMeetingDeckResult(
-      res,
-      uploadMeetingDeck({
-        roomId: req.params.roomId,
-        spotId: req.params.spotId,
-        sessionToken: res.locals.sessionToken,
-        body: req.body,
-      }),
-    );
-  });
+  app.post(
+    MEETING_DECK_ROUTE,
+    requireSameOriginDeckRequest,
+    authorizeMeetingDeckUploadRequest,
+    parseMeetingDeckBody,
+    (req, res) => {
+      sendMeetingDeckResult(
+        res,
+        uploadMeetingDeck({
+          roomId: req.params.roomId,
+          spotId: req.params.spotId,
+          sessionToken: res.locals.sessionToken,
+          body: req.body,
+          preAuthorized: true,
+        }),
+      );
+    },
+  );
   app.delete(MEETING_DECK_ROUTE, requireSameOriginDeckRequest, (req, res) => {
     sendMeetingDeckResult(
       res,
@@ -127,6 +151,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   const http = createServer(app);
   const roomManager = attachRoom(http, publicOrigin, roomOptions);
   getRoomsSummary = roomManager.getRoomsSummary;
+  authorizeMeetingDeckUpload = roomManager.authorizeMeetingDeckUpload;
   uploadMeetingDeck = roomManager.uploadMeetingDeck;
   resetMeetingDeck = roomManager.resetMeetingDeck;
   getMeetingDeckAsset = roomManager.getMeetingDeckAsset;
