@@ -313,7 +313,7 @@ class Layout:
             'color': color,
             'hat': hat,
             'prop': prop,
-            'path': [[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in path],
+            'path': [[round(p[0], 2), round(p[1], 2), round(p[2], 6)] for p in path],
             'floor': round(floor, 3),
             'speed': round(speed, 2),
             'lines': lines,
