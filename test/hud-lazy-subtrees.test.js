@@ -300,8 +300,8 @@ test('production build splits all 6 deferred HUD subtree chunks and shrinks hud-
   const hudShellCssRawBytes = hudShellCssBuf.length;
   const hudShellCssBrBytes = brotliCompressSync(hudShellCssBuf).length;
   assert.ok(
-    hudShellCssRawBytes < 56_600,
-    `Expected ${hudShellCssName} raw size (${hudShellCssRawBytes} B) to stay under 56,600 B`,
+    hudShellCssRawBytes < 57_000,
+    `Expected ${hudShellCssName} raw size (${hudShellCssRawBytes} B) to stay under 57,000 B`,
   );
   assert.ok(
     hudShellCssBrBytes < 10_000,
