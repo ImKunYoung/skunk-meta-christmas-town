@@ -271,9 +271,9 @@
   align-items: center;
   gap: 5px;
   transform: translate(-6px, -6px);
+  will-change: transform;
   transition:
-    left 45ms linear,
-    top 45ms linear,
+    transform 45ms linear,
     opacity 180ms ease;
 }
 .meeting-slide-pointer-dot {
