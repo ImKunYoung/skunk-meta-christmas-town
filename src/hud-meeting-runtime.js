@@ -50,7 +50,7 @@ import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './vo
 import { createVoiceZoneShellController } from './voice-zone-shell.js';
 
 export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
-export const MEETING_DECK_ANNOUNCE_KEY = 'meeting-deck';
+const MEETING_DECK_ANNOUNCE_KEY = 'meeting-deck';
 export const MEETING_PRESENTER_ANNOUNCE_KEY = 'meeting-presenter';
 export const MEETING_POLL_ANNOUNCE_KEY = 'meeting-poll';
 export const MEETING_TIMER_ANNOUNCE_KEY = 'meeting-timer';
