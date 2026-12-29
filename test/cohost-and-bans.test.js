@@ -366,13 +366,12 @@ test('co-hosts can moderate guests and toggle micsLocked/chatPaused, but cannot 
 });
 
 test('co-host lower_hand respects moderation hierarchy for targeted and bulk actions while preserving self-lower', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'cohost-lower-hand-room');
-  const cohostA = connectClient(srv.wsOrigin, srv.origin, 'cohost-lower-hand-room');
-  const cohostB = connectClient(srv.wsOrigin, srv.origin, 'cohost-lower-hand-room');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'cohost-lower-hand-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'cohost-lower-hand-room' });
+  const cohostA = connectRoomClient(t, srv.origin, { roomId: 'cohost-lower-hand-room' });
+  const cohostB = connectRoomClient(t, srv.origin, { roomId: 'cohost-lower-hand-room' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'cohost-lower-hand-room' });
   t.after(() => host.close(true));
   t.after(() => cohostA.close(true));
   t.after(() => cohostB.close(true));

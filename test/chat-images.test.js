@@ -698,14 +698,14 @@ test('per-IP rate limiting throttles repeated unauthenticated chat asset upload 
 });
 
 test('non-moderator unattached uploads during chatPaused cannot evict attached room images and are capped per peer', async (t) => {
-  const { server, origin } = await startServer(t, {
+  const { server, origin } = await startRoomServer(t, {
     maxConnectionsPerIp: 16,
     maxPlayersPerIp: 16,
     deckUploadIpRateBurst: 40,
   });
   const roomId = 'protect-attached-room';
-  const host = await joinPeer(t, origin, 'Host', roomId);
-  const visitor = await joinPeer(t, origin, 'Visitor', roomId);
+  const host = await joinRoomClient(t, origin, 'Host', { roomId });
+  const visitor = await joinRoomClient(t, origin, 'Visitor', { roomId });
 
   // 1. Host uploads and attaches a 1x1 PNG, verifies GET -> 200, then pauses chat.
   const hostUpload = await uploadImage(origin, roomId, host.welcome.resumeToken, {
@@ -722,7 +722,9 @@ test('non-moderator unattached uploads during chatPaused cannot evict attached r
     scope: 'room',
     attachment: { assetId: hostAttachment.assetId },
   });
-  await visitor.take((m) => m.type === 'chat' && m.attachment?.assetId === hostAttachment.assetId);
+  await visitor.nextPacket(
+    (m) => m.type === 'chat' && m.attachment?.assetId === hostAttachment.assetId,
+  );
 
   const hostInitialGet = await fetch(`${origin}${hostAttachment.url}`, {
     headers: { 'X-Coco-Session-Token': host.welcome.resumeToken },
@@ -730,7 +732,9 @@ test('non-moderator unattached uploads during chatPaused cannot evict attached r
   assert.equal(hostInitialGet.status, 200);
 
   host.send({ type: 'room_settings', chatPaused: true });
-  await visitor.take((m) => m.type === 'room_settings' && m.roomSettings?.chatPaused === true);
+  await visitor.nextPacket(
+    (m) => m.type === 'room_settings' && m.roomSettings?.chatPaused === true,
+  );
 
   // 2. Non-moderator uploads 9 unattached 2 MiB PNGs.
   const padded2MiB = Buffer.concat([
@@ -781,7 +785,7 @@ test('non-moderator unattached uploads during chatPaused cannot evict attached r
   const crowd = [];
   const crowdUrls = [];
   for (let i = 0; i < 8; i++) {
-    const peer = await joinPeer(t, origin, `Crowd${i}`, roomId);
+    const peer = await joinRoomClient(t, origin, `Crowd${i}`, { roomId });
     crowd.push(peer);
     const res = await uploadImage(origin, roomId, peer.welcome.resumeToken, {
       data: paddedB64,
@@ -819,14 +823,14 @@ test('non-moderator unattached uploads during chatPaused cannot evict attached r
     to: host.welcome.self.id,
     attachment: { assetId: dmAttachment.assetId },
   });
-  const hostDm = await host.take(
+  const hostDm = await host.nextPacket(
     (m) => m.type === 'chat' && m.dm && m.attachment?.assetId === dmAttachment.assetId,
   );
   assert.equal(hostDm.text, 'DM while paused');
 });
 
 test('room full of attached images rejects unattached uploads with 507 without evicting attached images', async (t) => {
-  const { server, origin } = await startServer(t, {
+  const { server, origin } = await startRoomServer(t, {
     maxConnectionsPerIp: 16,
     maxPlayersPerIp: 16,
   });
@@ -834,12 +838,12 @@ test('room full of attached images rejects unattached uploads with 507 without e
 
   // Join 4 peers so we can upload & attach 8 x 2 MiB = 16 MiB without hitting per-peer burst limits.
   const senders = [
-    await joinPeer(t, origin, 'Sender0', roomId),
-    await joinPeer(t, origin, 'Sender1', roomId),
-    await joinPeer(t, origin, 'Sender2', roomId),
-    await joinPeer(t, origin, 'Sender3', roomId),
+    await joinRoomClient(t, origin, 'Sender0', { roomId }),
+    await joinRoomClient(t, origin, 'Sender1', { roomId }),
+    await joinRoomClient(t, origin, 'Sender2', { roomId }),
+    await joinRoomClient(t, origin, 'Sender3', { roomId }),
   ];
-  const visitor = await joinPeer(t, origin, 'Visitor', roomId);
+  const visitor = await joinRoomClient(t, origin, 'Visitor', { roomId });
 
   const chunk2MiB = Buffer.concat([
     VALID_PNG_BYTES,
@@ -866,7 +870,9 @@ test('room full of attached images rejects unattached uploads with 507 without e
       scope: 'room',
       attachment: { assetId: attachment.assetId },
     });
-    await visitor.take((m) => m.type === 'chat' && m.attachment?.assetId === attachment.assetId);
+    await visitor.nextPacket(
+      (m) => m.type === 'chat' && m.attachment?.assetId === attachment.assetId,
+    );
     attachedUrls.push(attachment.url);
   }
 
@@ -891,10 +897,10 @@ test('room full of attached images rejects unattached uploads with 507 without e
 });
 
 test('abandoned unattached chat assets are cleaned up on chat_paused error and peer disconnect while attached assets survive', async (t) => {
-  const { server, origin } = await startServer(t);
+  const { server, origin } = await startRoomServer(t);
   const roomId = 'cleanup-unattached-room';
-  const host = await joinPeer(t, origin, 'Host', roomId);
-  const bob = await joinPeer(t, origin, 'Bob', roomId);
+  const host = await joinRoomClient(t, origin, 'Host', { roomId });
+  const bob = await joinRoomClient(t, origin, 'Bob', { roomId });
 
   // Bob attaches one room image first.
   const attachedUpload = await uploadImage(origin, roomId, bob.welcome.resumeToken, {
@@ -910,12 +916,12 @@ test('abandoned unattached chat assets are cleaned up on chat_paused error and p
     scope: 'room',
     attachment: { assetId: bobAttached.assetId },
   });
-  await host.take((m) => m.type === 'chat' && m.attachment?.assetId === bobAttached.assetId);
+  await host.nextPacket((m) => m.type === 'chat' && m.attachment?.assetId === bobAttached.assetId);
   assert.equal(server.getChatAssetMemoryBytes(), VALID_PNG_BYTES.length);
 
   // Host pauses chat; Bob uploads a draft and tries to send in room chat -> chat_paused cleans up draft.
   host.send({ type: 'room_settings', chatPaused: true });
-  await bob.take((m) => m.type === 'room_settings' && m.roomSettings?.chatPaused === true);
+  await bob.nextPacket((m) => m.type === 'room_settings' && m.roomSettings?.chatPaused === true);
 
   await new Promise((r) => setTimeout(r, 450));
   const pausedDraftUpload = await uploadImage(origin, roomId, bob.welcome.resumeToken, {
@@ -933,7 +939,7 @@ test('abandoned unattached chat assets are cleaned up on chat_paused error and p
     scope: 'room',
     attachment: { assetId: pausedDraft.assetId },
   });
-  const pausedErr = await bob.take((m) => m.type === 'chat_error');
+  const pausedErr = await bob.nextPacket((m) => m.type === 'chat_error');
   assert.equal(pausedErr.code, 'chat_paused');
 
   // Abandoned draft is immediately purged from memory.
@@ -953,7 +959,7 @@ test('abandoned unattached chat assets are cleaned up on chat_paused error and p
   assert.equal(server.getChatAssetMemoryBytes(), VALID_PNG_BYTES.length + VALID_WEBP_BYTES.length);
 
   bob.close();
-  await host.take((m) => m.type === 'leave' && m.id === bob.welcome.self.id);
+  await host.nextPacket((m) => m.type === 'leave' && m.id === bob.welcome.self.id);
 
   assert.equal(server.getChatAssetMemoryBytes(), VALID_PNG_BYTES.length);
   const bobAttachedGet = await fetch(`${origin}${bobAttached.url}`, {
