@@ -1,0 +1,654 @@
+import { WEBCAM_MAX_REMOTE_DESKTOP, WEBCAM_MAX_REMOTE_NARROW } from '../shared/webcam.js';
+import { computePeerVoiceRange } from './voice-range.js';
+import { getWebcamVideoProfile, openWebcamStream, stopWebcamStream } from './webcam.js';
+
+const DEFAULT_WEBCAM_ICE_SERVERS = Object.freeze([
+  Object.freeze({ urls: 'stun:stun.l.google.com:19302' }),
+]);
+
+function normalizeIceServers(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const urls = Array.isArray(entry.urls)
+      ? entry.urls.filter((u) => typeof u === 'string' && u.trim())
+      : typeof entry.urls === 'string' && entry.urls.trim()
+        ? entry.urls.trim()
+        : null;
+    if (!urls || (Array.isArray(urls) && urls.length === 0)) continue;
+    const server = { urls };
+    if (typeof entry.username === 'string' && entry.username) server.username = entry.username;
+    if (typeof entry.credential === 'string' && entry.credential) {
+      server.credential = entry.credential;
+    }
+    out.push(server);
+  }
+  return out;
+}
+
+export function createProximityWebcamController({
+  getSelf = () => null,
+  others = null,
+  getVoice = () => null,
+  blockedPeers = null,
+  isQuietMode = () => false,
+  isNarrowViewport = () => false,
+  getIceServers = () => DEFAULT_WEBCAM_ICE_SERVERS,
+  isCamerasLockedForSelf = () => false,
+  sendCameraState = () => false,
+  sendRtcSignal = () => false,
+  onStateChange = null,
+  onError = null,
+  onTrackEnded = null,
+  mediaDevices = null,
+  PeerConnection = null,
+  win = typeof window !== 'undefined' ? window : null,
+  nav = typeof navigator !== 'undefined' ? navigator : null,
+} = {}) {
+  let enabled = false;
+  let pending = false;
+  let localStream = null;
+  let selectedDeviceId = '';
+  let lowBandwidth = false;
+  let mirrored = true;
+  let lastErrorReason = null;
+  let generation = 0;
+
+  // Map<peerId, { pc, sender, remoteStream, pendingIce, makingOffer, ignoreOffer, polite }>
+  const peers = new Map();
+
+  function resolvePeerConnectionCtor() {
+    return (
+      PeerConnection ??
+      win?.RTCPeerConnection ??
+      (typeof RTCPeerConnection !== 'undefined' ? RTCPeerConnection : null)
+    );
+  }
+
+  function resolveIceServers() {
+    const parsed = normalizeIceServers(getIceServers?.());
+    return parsed.length > 0 ? parsed : DEFAULT_WEBCAM_ICE_SERVERS;
+  }
+
+  function getMaxRemotePeers() {
+    return isNarrowViewport() ? WEBCAM_MAX_REMOTE_NARROW : WEBCAM_MAX_REMOTE_DESKTOP;
+  }
+
+  function emitState() {
+    onStateChange?.(getState());
+  }
+
+  function getRemoteStreams() {
+    const map = new Map();
+    for (const [peerId, entry] of peers) {
+      if (entry.remoteStream) {
+        map.set(peerId, entry.remoteStream);
+      }
+    }
+    return map;
+  }
+
+  function getState() {
+    return {
+      enabled,
+      pending,
+      localStream,
+      selectedDeviceId,
+      lowBandwidth,
+      mirrored,
+      errorReason: lastErrorReason,
+      remoteStreams: getRemoteStreams(),
+      peerCount: peers.size,
+    };
+  }
+
+  async function applySenderParameters(sender) {
+    if (!sender || typeof sender.getParameters !== 'function') return;
+    if (typeof sender.setParameters !== 'function') return;
+    const profile = getWebcamVideoProfile({ lowBandwidth });
+    try {
+      const params = sender.getParameters() ?? {};
+      if (!Array.isArray(params.encodings) || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.encodings[0].maxBitrate = profile.maxBitrateBps;
+      params.encodings[0].maxFramerate = profile.frameRate;
+      await sender.setParameters(params);
+    } catch {
+      // Some browsers/mocks reject dynamic encoding parameter updates.
+    }
+  }
+
+  function closePeer(peerId, { emit = true } = {}) {
+    const entry = peers.get(peerId);
+    if (!entry) return false;
+    peers.delete(peerId);
+    try {
+      entry.pc.onicecandidate = null;
+      entry.pc.ontrack = null;
+      entry.pc.oniceconnectionstatechange = null;
+      entry.pc.onconnectionstatechange = null;
+      entry.pc.close?.();
+    } catch {
+      // Ignore close errors.
+    }
+    if (emit) emitState();
+    return true;
+  }
+
+  function closeAllPeers({ emit = true } = {}) {
+    let closedAny = false;
+    for (const peerId of [...peers.keys()]) {
+      if (closePeer(peerId, { emit: false })) {
+        closedAny = true;
+      }
+    }
+    if (closedAny && emit) emitState();
+  }
+
+  function isPeerBlockedOrMuted(peerId) {
+    if (blockedPeers?.has?.(peerId)) return true;
+    if (getVoice?.()?.isPeerMuted?.(peerId)) return true;
+    return false;
+  }
+
+  function isPeerEligibleForVideo(self, peer, rangeByPeer = null) {
+    if (!self || !peer || peer.id === self.id) return false;
+    if (isQuietMode()) return false;
+    if (isPeerBlockedOrMuted(peer.id)) return false;
+    if (!enabled && peer.camera !== true) return false;
+    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer);
+    return Boolean(range.inRange || range.outboundInRange);
+  }
+
+  function computeEligiblePeerIds(rangeByPeer = null) {
+    const self = getSelf?.() ?? null;
+    if (!self || !others || isQuietMode()) return new Set();
+    const candidates = [];
+    for (const peer of others.values()) {
+      if (!isPeerEligibleForVideo(self, peer, rangeByPeer)) continue;
+      const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer);
+      candidates.push({ peer, range });
+    }
+    // Keep connections for peers who have camera on (capped by viewport + buffer) or when local camera is on
+    candidates.sort((a, b) => {
+      const camDiff = (b.peer.camera ? 1 : 0) - (a.peer.camera ? 1 : 0);
+      if (camDiff !== 0) return camDiff;
+      const speakDiff = (b.peer.speaking ? 1 : 0) - (a.peer.speaking ? 1 : 0);
+      if (speakDiff !== 0) return speakDiff;
+      if (a.range.distance !== b.range.distance) return a.range.distance - b.range.distance;
+      return String(a.peer.id).localeCompare(String(b.peer.id));
+    });
+    const maxPeers = getMaxRemotePeers();
+    const result = new Set();
+    let remoteCameraCount = 0;
+    for (const { peer } of candidates) {
+      if (peer.camera) {
+        if (remoteCameraCount < maxPeers) {
+          result.add(peer.id);
+          remoteCameraCount += 1;
+        }
+      } else if (enabled && result.size < maxPeers) {
+        result.add(peer.id);
+      }
+    }
+    return result;
+  }
+
+  function ensurePeerEntry(peerId) {
+    const existing = peers.get(peerId);
+    if (existing) return existing;
+    const Ctor = resolvePeerConnectionCtor();
+    if (!Ctor) return null;
+    const selfId = getSelf?.()?.id ?? '';
+    const polite = String(selfId) > String(peerId);
+    const pc = new Ctor({ iceServers: resolveIceServers() });
+    const entry = {
+      peerId,
+      pc,
+      sender: null,
+      remoteStream: null,
+      pendingIce: [],
+      makingOffer: false,
+      ignoreOffer: false,
+      polite,
+    };
+
+    if (localStream) {
+      const track = localStream.getVideoTracks?.()[0];
+      if (track && typeof pc.addTrack === 'function') {
+        entry.sender = pc.addTrack(track, localStream);
+        void applySenderParameters(entry.sender);
+      }
+    } else if (typeof pc.addTransceiver === 'function') {
+      try {
+        pc.addTransceiver('video', { direction: 'recvonly' });
+      } catch {
+        // Some mocks do not implement addTransceiver.
+      }
+    }
+
+    pc.onicecandidate = (event) => {
+      if (peers.get(peerId) !== entry) return;
+      const cand = event?.candidate;
+      if (!cand) return;
+      sendRtcSignal({
+        type: 'rtc_ice',
+        targetId: peerId,
+        candidate: {
+          candidate: cand.candidate ?? '',
+          sdpMid: cand.sdpMid ?? null,
+          sdpMLineIndex: cand.sdpMLineIndex ?? null,
+        },
+      });
+    };
+
+    pc.ontrack = (event) => {
+      if (peers.get(peerId) !== entry) return;
+      const stream =
+        event?.streams?.[0] ??
+        (event?.track && typeof MediaStream !== 'undefined'
+          ? new MediaStream([event.track])
+          : null);
+      if (stream && entry.remoteStream !== stream) {
+        entry.remoteStream = stream;
+        emitState();
+      }
+    };
+
+    const handleStateChange = () => {
+      if (peers.get(peerId) !== entry) return;
+      const state = pc.connectionState ?? pc.iceConnectionState;
+      if (state === 'failed' || state === 'closed') {
+        closePeer(peerId);
+      }
+    };
+    pc.onconnectionstatechange = handleStateChange;
+    pc.oniceconnectionstatechange = handleStateChange;
+
+    peers.set(peerId, entry);
+    return entry;
+  }
+
+  async function initiateOffer(entry) {
+    if (!entry || entry.makingOffer) return;
+    entry.makingOffer = true;
+    try {
+      const offer = await entry.pc.createOffer({ offerToReceiveVideo: true });
+      if (peers.get(entry.peerId) !== entry) return;
+      await entry.pc.setLocalDescription(offer);
+      if (peers.get(entry.peerId) !== entry) return;
+      sendRtcSignal({
+        type: 'rtc_offer',
+        targetId: entry.peerId,
+        sdp: {
+          type: entry.pc.localDescription?.type ?? 'offer',
+          sdp: entry.pc.localDescription?.sdp ?? offer.sdp,
+        },
+      });
+    } catch {
+      // Ignore transient negotiation errors; next sync can retry.
+    } finally {
+      entry.makingOffer = false;
+    }
+  }
+
+  async function syncLocalTrackToPeer(entry) {
+    if (!entry) return;
+    const track = localStream?.getVideoTracks?.()[0] ?? null;
+    if (entry.sender && typeof entry.sender.replaceTrack === 'function') {
+      try {
+        await entry.sender.replaceTrack(track);
+        if (track) await applySenderParameters(entry.sender);
+        return;
+      } catch {
+        // Fall through to renegotiate if replaceTrack fails.
+      }
+    }
+    if (track && !entry.sender && typeof entry.pc.addTrack === 'function') {
+      entry.sender = entry.pc.addTrack(track, localStream);
+      void applySenderParameters(entry.sender);
+      void initiateOffer(entry);
+    }
+  }
+
+  function reconcilePeers({ rangeByPeer = null } = {}) {
+    const self = getSelf?.() ?? null;
+    if (!self || !others) {
+      closeAllPeers();
+      return;
+    }
+    const eligible = computeEligiblePeerIds(rangeByPeer);
+    let changed = false;
+
+    for (const peerId of [...peers.keys()]) {
+      if (!eligible.has(peerId)) {
+        closePeer(peerId, { emit: false });
+        changed = true;
+      }
+    }
+
+    for (const peerId of eligible) {
+      const existing = peers.get(peerId);
+      if (!existing) {
+        const entry = ensurePeerEntry(peerId);
+        if (entry) {
+          changed = true;
+          const peer = others.get(peerId);
+          // Initiate if we are the impolite side (smaller ID) OR if only we have local camera on
+          const shouldInitiate = !entry.polite || (enabled && peer?.camera !== true);
+          if (shouldInitiate) {
+            void initiateOffer(entry);
+          }
+        }
+      }
+    }
+
+    if (changed) emitState();
+  }
+
+  async function handleSignal(packet) {
+    if (!packet || typeof packet !== 'object') return;
+    const fromId = packet.fromId;
+    const self = getSelf?.() ?? null;
+    if (!self || !fromId || fromId === self.id) return;
+    const peer = others?.get?.(fromId);
+    if (!peer || isQuietMode() || isPeerBlockedOrMuted(fromId)) return;
+
+    const range = computePeerVoiceRange(self, peer);
+    if (!range.inRange && !range.outboundInRange) return;
+
+    if (packet.type === 'rtc_offer') {
+      const entry = ensurePeerEntry(fromId);
+      if (!entry) return;
+      const offerCollision =
+        entry.makingOffer || (entry.pc.signalingState && entry.pc.signalingState !== 'stable');
+      entry.ignoreOffer = !entry.polite && offerCollision;
+      if (entry.ignoreOffer) return;
+      try {
+        await entry.pc.setRemoteDescription(packet.sdp);
+        if (peers.get(fromId) !== entry) return;
+        for (const cand of entry.pendingIce.splice(0)) {
+          await entry.pc.addIceCandidate?.(cand);
+        }
+        const answer = await entry.pc.createAnswer();
+        if (peers.get(fromId) !== entry) return;
+        await entry.pc.setLocalDescription(answer);
+        if (peers.get(fromId) !== entry) return;
+        sendRtcSignal({
+          type: 'rtc_answer',
+          targetId: fromId,
+          sdp: {
+            type: entry.pc.localDescription?.type ?? 'answer',
+            sdp: entry.pc.localDescription?.sdp ?? answer.sdp,
+          },
+        });
+      } catch {
+        closePeer(fromId);
+      }
+      return;
+    }
+
+    const entry = peers.get(fromId);
+    if (!entry) return;
+
+    if (packet.type === 'rtc_answer') {
+      try {
+        await entry.pc.setRemoteDescription(packet.sdp);
+        if (peers.get(fromId) !== entry) return;
+        for (const cand of entry.pendingIce.splice(0)) {
+          await entry.pc.addIceCandidate?.(cand);
+        }
+      } catch {
+        closePeer(fromId);
+      }
+      return;
+    }
+
+    if (packet.type === 'rtc_ice') {
+      if (entry.ignoreOffer) return;
+      if (!packet.candidate) return;
+      try {
+        if (entry.pc.remoteDescription) {
+          await entry.pc.addIceCandidate?.(packet.candidate);
+        } else {
+          entry.pendingIce.push(packet.candidate);
+        }
+      } catch {
+        // Ignore stale ICE candidates.
+      }
+    }
+  }
+
+  function attachTrackEndedHandler(stream, streamGen) {
+    const track = stream?.getVideoTracks?.()[0];
+    if (!track) return;
+    track.onended = () => {
+      if (streamGen !== generation || !enabled) return;
+      disable({ notifyServer: true });
+      onTrackEnded?.();
+    };
+  }
+
+  async function enable({ deviceId = selectedDeviceId, forceReopen = false } = {}) {
+    if (isCamerasLockedForSelf()) {
+      lastErrorReason = 'locked';
+      onError?.('locked');
+      emitState();
+      return { ok: false, reason: 'locked' };
+    }
+    if (!forceReopen && enabled && localStream && deviceId === selectedDeviceId) {
+      return { ok: true, reason: 'ok' };
+    }
+    const myGen = ++generation;
+    pending = true;
+    lastErrorReason = null;
+    emitState();
+
+    const result = await openWebcamStream({
+      deviceId,
+      lowBandwidth,
+      mediaDevices,
+      win,
+      nav,
+    });
+
+    if (myGen !== generation) {
+      if (result.stream) stopWebcamStream(result.stream);
+      return { ok: false, reason: 'cancelled' };
+    }
+
+    pending = false;
+    if (!result.ok || !result.stream) {
+      lastErrorReason = result.reason;
+      onError?.(result.reason);
+      emitState();
+      return { ok: false, reason: result.reason };
+    }
+
+    const oldStream = localStream;
+    localStream = result.stream;
+    enabled = true;
+    if (result.fellBack) {
+      selectedDeviceId = '';
+    } else if (deviceId !== undefined) {
+      selectedDeviceId = deviceId;
+    }
+    const activeTrack = localStream.getVideoTracks?.()[0];
+    const actualDeviceId = activeTrack?.getSettings?.()?.deviceId;
+    if (actualDeviceId && !selectedDeviceId) {
+      selectedDeviceId = actualDeviceId;
+    }
+    attachTrackEndedHandler(localStream, myGen);
+
+    if (oldStream && oldStream !== localStream) {
+      for (const entry of peers.values()) {
+        void syncLocalTrackToPeer(entry);
+      }
+      stopWebcamStream(oldStream);
+    } else {
+      for (const entry of peers.values()) {
+        void syncLocalTrackToPeer(entry);
+      }
+    }
+
+    sendCameraState(true);
+    reconcilePeers();
+    emitState();
+    return { ok: true, reason: 'ok', fellBack: result.fellBack };
+  }
+
+  function disable({ notifyServer = true } = {}) {
+    generation += 1;
+    const wasEnabled = enabled || pending;
+    enabled = false;
+    pending = false;
+    if (localStream) {
+      stopWebcamStream(localStream);
+      localStream = null;
+    }
+    if (wasEnabled && notifyServer) {
+      sendCameraState(false);
+    }
+    // Close peers that don't have their own remote camera on
+    for (const [peerId] of [...peers]) {
+      const peer = others?.get?.(peerId);
+      if (peer?.camera !== true) {
+        closePeer(peerId, { emit: false });
+      } else {
+        const entry = peers.get(peerId);
+        if (entry?.sender && typeof entry.sender.replaceTrack === 'function') {
+          void entry.sender.replaceTrack(null).catch(() => {});
+        }
+      }
+    }
+    emitState();
+  }
+
+  async function toggle() {
+    if (enabled || pending) {
+      disable({ notifyServer: true });
+      return { ok: true, enabled: false };
+    }
+    const res = await enable();
+    return { ok: res.ok, enabled: res.ok, reason: res.reason };
+  }
+
+  async function setDeviceId(deviceId) {
+    const nextId = typeof deviceId === 'string' ? deviceId : '';
+    const changed = nextId !== selectedDeviceId;
+    selectedDeviceId = nextId;
+    if (!enabled) {
+      emitState();
+      return { ok: true, reason: 'ok' };
+    }
+    if (!changed && localStream) {
+      return { ok: true, reason: 'ok' };
+    }
+    return enable({ deviceId: nextId, forceReopen: true });
+  }
+
+  async function setLowBandwidth(nextValue) {
+    const next = Boolean(nextValue);
+    if (next === lowBandwidth) return { ok: true };
+    lowBandwidth = next;
+    for (const entry of peers.values()) {
+      if (entry.sender) {
+        void applySenderParameters(entry.sender);
+      }
+    }
+    if (enabled) {
+      return enable({ deviceId: selectedDeviceId, forceReopen: true });
+    }
+    emitState();
+    return { ok: true };
+  }
+
+  function setMirrored(nextValue) {
+    mirrored = Boolean(nextValue);
+    emitState();
+    return mirrored;
+  }
+
+  function toggleMirrored() {
+    return setMirrored(!mirrored);
+  }
+
+  function handlePeerCameraState(peerId, isCameraOn) {
+    if (!peerId) return;
+    if (!isCameraOn) {
+      const entry = peers.get(peerId);
+      if (entry) {
+        entry.remoteStream = null;
+        if (!enabled) {
+          closePeer(peerId, { emit: false });
+        }
+        emitState();
+      }
+      return;
+    }
+    reconcilePeers();
+  }
+
+  function handlePeerLeft(peerId) {
+    closePeer(peerId);
+  }
+
+  function handlePeerBlockedOrMuted(peerId) {
+    closePeer(peerId);
+  }
+
+  function reset({ notifyServer = false } = {}) {
+    generation += 1;
+    const wasEnabled = enabled;
+    enabled = false;
+    pending = false;
+    lastErrorReason = null;
+    if (localStream) {
+      stopWebcamStream(localStream);
+      localStream = null;
+    }
+    closeAllPeers({ emit: false });
+    if (wasEnabled && notifyServer) {
+      sendCameraState(false);
+    }
+    emitState();
+  }
+
+  return {
+    get enabled() {
+      return enabled;
+    },
+    get pending() {
+      return pending;
+    },
+    get localStream() {
+      return localStream;
+    },
+    get selectedDeviceId() {
+      return selectedDeviceId;
+    },
+    get lowBandwidth() {
+      return lowBandwidth;
+    },
+    get mirrored() {
+      return mirrored;
+    },
+    getState,
+    getRemoteStreams,
+    enable,
+    disable,
+    toggle,
+    setDeviceId,
+    setLowBandwidth,
+    setMirrored,
+    toggleMirrored,
+    reconcilePeers,
+    handleSignal,
+    handlePeerCameraState,
+    handlePeerLeft,
+    handlePeerBlockedOrMuted,
+    reset,
+  };
+}

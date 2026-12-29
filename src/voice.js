@@ -619,6 +619,10 @@ export function createVoice(
     return listDevicesByKind('audiooutput', 'hud.defaultSpeaker', 'hud.speakerNumbered');
   }
 
+  function listVideoInputDevices() {
+    return listDevicesByKind('videoinput', 'hud.defaultCamera', 'hud.cameraNumbered');
+  }
+
   async function setOutputDevice(deviceId) {
     const result = await applyAudioOutputDevice(context, deviceId);
     selectedOutputDeviceId = result.deviceId;
@@ -1287,6 +1291,7 @@ export function createVoice(
       return { ...audioProcessing };
     },
     listOutputDevices,
+    listVideoInputDevices,
     setOutputDevice,
     startTest,
     stopTest,

@@ -312,7 +312,7 @@ test('all 14 audited components and audio action buttons reference semantic bord
 
 test('all select elements in index.html are covered by --input-border CSS rules', () => {
   const selectTags = [...indexHtml.matchAll(/<select\b([^>]*)>/g)];
-  assert.equal(selectTags.length, 10, 'expected all ten <select> elements in index.html');
+  assert.equal(selectTags.length, 12, 'expected all twelve <select> elements in index.html');
 
   const customStatusEmojiRule = styleCss.match(/\.custom-status-emoji\s*\{([^}]+)\}/);
   assert.ok(customStatusEmojiRule, 'expected .custom-status-emoji CSS rule in src/hud-shell.css');
@@ -329,10 +329,12 @@ test('all select elements in index.html are covered by --input-border CSS rules'
     'mic-mode',
     'mic-device',
     'speaker-device',
+    'webcam-device',
     'graphics-preset',
     'arrival-mic-mode',
     'arrival-mic-device',
     'arrival-speaker-device',
+    'arrival-camera-device',
     'custom-status-emoji',
     'status-auto-clear',
   ]);

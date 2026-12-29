@@ -101,6 +101,11 @@ import {
   VOICE_ID_BYTES,
   VOICE_SAMPLES,
 } from '../shared/voice.js';
+import {
+  isWebcamSignalType,
+  validateCameraStateMessage,
+  validateWebcamRtcSignal,
+} from '../shared/webcam.js';
 import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
@@ -181,6 +186,10 @@ const QUIET_INTERVAL = 250;
 const QUIET_BURST = 4;
 const BLOCK_PEER_INTERVAL = 250;
 const BLOCK_PEER_BURST = 4;
+const CAMERA_STATE_INTERVAL = 250;
+const CAMERA_STATE_BURST = 6;
+const WEBCAM_RTC_SIGNAL_INTERVAL = 50;
+const WEBCAM_RTC_SIGNAL_BURST = 40;
 const RAISE_HAND_INTERVAL = 250;
 const RAISE_HAND_BURST = 4;
 const RING_GLOBAL_COOLDOWN_MS = 5_000;
@@ -2729,6 +2738,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     let unlisted = isCustomRoom ? Boolean(options.unlisted) : false;
     let locked = false;
     let micsLocked = false;
+    let camerasLocked = false;
     let chatPaused = false;
     let topic = isCustomRoom ? text(options.topic, ROOM_TOPIC_MAX_LENGTH) : '';
     let passcodeSalt =
@@ -3213,6 +3223,24 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function enforceCamerasLockedForAudience(hostSocket, hostPeer) {
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket === hostSocket || targetPeer.player.id === hostPeer.player.id) continue;
+        if (isRoomModerator(targetPeer)) continue;
+        if (!targetPeer.player.camera) continue;
+        targetPeer.player.camera = false;
+        broadcastCameraStateForPeer(targetSocket, targetPeer, false);
+        send(
+          targetSocket,
+          JSON.stringify({
+            type: 'host_moderation',
+            action: 'camera_locked',
+            byName: hostPeer.player.name,
+          }),
+        );
+      }
+    }
+
     function applyHostLowerHand(
       hostSocket,
       targetSocket,
@@ -3278,6 +3306,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         bannedList: isModerator ? getSanitizedBannedList() : [],
         topic,
         micsLocked,
+        camerasLocked,
         chatPaused,
       };
     }
@@ -3305,6 +3334,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       nextLocked,
       nextTopic,
       nextMicsLocked,
+      nextCamerasLocked,
       nextChatPaused,
     }) {
       let changed = false;
@@ -3322,6 +3352,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (nextMicsLocked !== undefined && micsLocked !== nextMicsLocked) {
         micsLocked = nextMicsLocked;
+        changed = true;
+      }
+      if (nextCamerasLocked !== undefined && camerasLocked !== nextCamerasLocked) {
+        camerasLocked = nextCamerasLocked;
         changed = true;
       }
       if (nextChatPaused !== undefined && chatPaused !== nextChatPaused) {
@@ -3750,6 +3784,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         sitting: Boolean(pose.sitting),
         mic: false,
         speaking: false,
+        camera: false,
         status,
         afk: false,
         statusText,
@@ -3824,6 +3859,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
             meetingScreenSignalIntervalMs,
             now,
           ),
+          cameraState: createTokenBucket(CAMERA_STATE_BURST, CAMERA_STATE_INTERVAL, now),
+          rtcSignal: createTokenBucket(WEBCAM_RTC_SIGNAL_BURST, WEBCAM_RTC_SIGNAL_INTERVAL, now),
           meetingZoneLock: createTokenBucket(
             MEETING_ZONE_LOCK_BURST,
             MEETING_ZONE_LOCK_INTERVAL,
@@ -3876,13 +3913,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
         hostId = player.id;
       }
       const welcomeNow = Date.now();
+      const welcomePlayers = existing.map((otherPlayer) => {
+        if (!otherPlayer.camera) return otherPlayer;
+        const otherEntry = findPeerById(otherPlayer.id);
+        if (
+          !otherEntry ||
+          !canSeeCameraState(otherEntry.peer, peer) ||
+          peer.blockedIds.has(otherPlayer.id) ||
+          otherEntry.peer.blockedIds.has(player.id)
+        ) {
+          return { ...otherPlayer, camera: false };
+        }
+        return otherPlayer;
+      });
       send(
         socket,
         JSON.stringify({
           type: 'welcome',
           roomId: id,
           self: player,
-          players: existing,
+          players: welcomePlayers,
           blockedIds: [...blockedIds],
           history: serializeChatHistory(player.id, blockedIds),
           pinnedMessages: serializePinnedMessages(),
@@ -3935,7 +3985,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (sitting !== undefined) {
         player.sitting = sitting;
       }
+      const prevPrivateZone = peer.privateVoiceZone ?? null;
       refreshRoomPeerVoiceZones(peer);
+      if ((prevPrivateZone?.id ?? null) !== (peer.privateVoiceZone?.id ?? null)) {
+        syncPrivateZoneCamerasForPeer(socket, peer, prevPrivateZone);
+      }
       syncMeetingZoneLocksOnMembershipChange({ movedPeer: peer, movedSocket: socket });
       syncMeetingNotesForPeer(socket, peer);
       syncMeetingDecksForPeer(socket, peer);
@@ -5722,6 +5776,157 @@ export function attachRoom(http, publicOrigin, options = {}) {
       send(targetEntry.socket, JSON.stringify(relay));
     }
 
+    function canSeeCameraState(senderPeer, targetPeer) {
+      const senderZone = senderPeer.privateVoiceZone ?? null;
+      const targetZone = targetPeer.privateVoiceZone ?? null;
+      if (senderZone || targetZone) {
+        return Boolean(senderZone && targetZone && senderZone.id === targetZone.id);
+      }
+      return true;
+    }
+
+    function canExchangeWebcamSignal(senderPeer, targetPeer) {
+      if (!senderPeer || !targetPeer || senderPeer === targetPeer) return false;
+      const senderId = senderPeer.player.id;
+      const targetId = targetPeer.player.id;
+      if (senderPeer.blockedIds.has(targetId) || targetPeer.blockedIds.has(senderId)) {
+        return false;
+      }
+      if (!canSeeCameraState(senderPeer, targetPeer)) {
+        return false;
+      }
+      const heightDiff = senderPeer.player.floor - targetPeer.player.floor;
+      const forwardVol = computeDirectionalVoiceVolume(senderPeer.player, targetPeer.player, {
+        heightDifference: heightDiff,
+        senderZone: senderPeer.privateVoiceZone ?? null,
+        listenerZone: targetPeer.privateVoiceZone ?? null,
+        senderSpotlight: senderPeer.spotlightVoiceZone ?? null,
+      });
+      if (forwardVol > 0) return true;
+      const reverseVol = computeDirectionalVoiceVolume(targetPeer.player, senderPeer.player, {
+        heightDifference: -heightDiff,
+        senderZone: targetPeer.privateVoiceZone ?? null,
+        listenerZone: senderPeer.privateVoiceZone ?? null,
+        senderSpotlight: targetPeer.spotlightVoiceZone ?? null,
+      });
+      return reverseVol > 0;
+    }
+
+    function broadcastCameraStateForPeer(socket, peer, enabled) {
+      const senderId = peer.player.id;
+      const payload = JSON.stringify({
+        type: 'camera_state',
+        id: senderId,
+        enabled: Boolean(enabled),
+      });
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        if (targetSocket !== socket) {
+          if (enabled) {
+            if (targetPeer.blockedIds.has(senderId) || peer.blockedIds.has(targetPeer.player.id)) {
+              continue;
+            }
+            if (!canSeeCameraState(peer, targetPeer)) {
+              continue;
+            }
+          }
+        }
+        send(targetSocket, payload);
+      }
+    }
+
+    function syncPrivateZoneCamerasForPeer(socket, peer, prevPrivateZone) {
+      const peerId = peer.player.id;
+      for (const [otherSocket, otherPeer] of players) {
+        if (otherSocket === socket || otherSocket.readyState !== WebSocket.OPEN) continue;
+        const otherId = otherPeer.player.id;
+        if (peer.blockedIds.has(otherId) || otherPeer.blockedIds.has(peerId)) continue;
+        const otherZone = otherPeer.privateVoiceZone ?? null;
+        const couldSeeBefore =
+          prevPrivateZone || otherZone
+            ? Boolean(prevPrivateZone && otherZone && prevPrivateZone.id === otherZone.id)
+            : true;
+        const canSeeNow = canSeeCameraState(peer, otherPeer);
+        if (couldSeeBefore === canSeeNow) continue;
+        if (otherPeer.player.camera) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'camera_state',
+              id: otherId,
+              enabled: canSeeNow,
+            }),
+          );
+        }
+        if (peer.player.camera) {
+          send(
+            otherSocket,
+            JSON.stringify({
+              type: 'camera_state',
+              id: peerId,
+              enabled: canSeeNow,
+            }),
+          );
+        }
+      }
+    }
+
+    function handleCameraState(socket, peer, message) {
+      const validated = validateCameraStateMessage(message);
+      if (!validated.ok) return;
+      const nextCamera = validated.enabled;
+      if (nextCamera && camerasLocked && !isRoomModerator(peer)) {
+        if (peer.player.camera) {
+          peer.player.camera = false;
+          broadcastCameraStateForPeer(socket, peer, false);
+        }
+        if (consumeToken(peer.rateLimits.cameraState)) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'host_moderation',
+              action: 'camera_locked',
+            }),
+          );
+        }
+        return;
+      }
+      if (peer.player.camera !== nextCamera) {
+        if (consumeToken(peer.rateLimits.cameraState)) {
+          peer.player.camera = nextCamera;
+          broadcastCameraStateForPeer(socket, peer, nextCamera);
+        } else if (!nextCamera) {
+          peer.player.camera = false;
+          broadcastCameraStateForPeer(socket, peer, false);
+        }
+      }
+    }
+
+    function handleWebcamRtcSignal(_socket, peer, message) {
+      const validated = validateWebcamRtcSignal(message);
+      if (!validated.ok) return;
+      const senderId = peer.player.id;
+      const { targetId, type } = validated;
+      if (targetId === senderId) return;
+      if (!consumeToken(peer.rateLimits.rtcSignal)) return;
+      const targetEntry = findPeerById(targetId);
+      if (!targetEntry || targetEntry.socket.readyState !== WebSocket.OPEN) return;
+      const targetPeer = targetEntry.peer;
+      if (!peer.player.camera && !targetPeer.player.camera) return;
+      if (!canExchangeWebcamSignal(peer, targetPeer)) return;
+
+      const relay = {
+        type,
+        fromId: senderId,
+      };
+      if (type === 'rtc_offer' || type === 'rtc_answer') {
+        relay.sdp = validated.sdp;
+      } else {
+        relay.candidate = validated.candidate;
+      }
+      send(targetEntry.socket, JSON.stringify(relay));
+    }
+
     function handleMeetingZoneLock(_socket, peer, message) {
       const action = message.action;
       if (action !== 'lock' && action !== 'unlock') return;
@@ -6022,6 +6227,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'meeting_screen') handleMeetingScreen(socket, peer, message);
       if (message.type === 'meeting_screen_signal') {
         handleMeetingScreenSignal(socket, peer, message);
+      }
+      if (message.type === 'camera_state') {
+        handleCameraState(socket, peer, message);
+      }
+      if (isWebcamSignalType(message.type)) {
+        handleWebcamRtcSignal(socket, peer, message);
       }
       if (message.type === 'meeting_zone_lock') handleMeetingZoneLock(socket, peer, message);
       if (message.type === 'meeting_zone_knock') handleMeetingZoneKnock(socket, peer, message);
@@ -6865,6 +7076,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const hasLocked = Object.hasOwn(message, 'locked') && typeof message.locked === 'boolean';
         const hasMicsLocked =
           Object.hasOwn(message, 'micsLocked') && typeof message.micsLocked === 'boolean';
+        const hasCamerasLocked =
+          Object.hasOwn(message, 'camerasLocked') && typeof message.camerasLocked === 'boolean';
         const hasChatPaused =
           Object.hasOwn(message, 'chatPaused') && typeof message.chatPaused === 'boolean';
         const hasPasscodeUpdate = Object.hasOwn(message, 'passcode');
@@ -6873,6 +7086,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           !hasUnlisted &&
           !hasLocked &&
           !hasMicsLocked &&
+          !hasCamerasLocked &&
           !hasChatPaused &&
           !hasPasscodeUpdate &&
           !hasTopicUpdate
@@ -6904,6 +7118,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           nextUnlisted: hasUnlisted ? message.unlisted : undefined,
           nextLocked: hasLocked ? message.locked : undefined,
           nextMicsLocked: hasMicsLocked ? message.micsLocked : undefined,
+          nextCamerasLocked: hasCamerasLocked ? message.camerasLocked : undefined,
           nextChatPaused: hasChatPaused ? message.chatPaused : undefined,
           nextTopic: hasTopicUpdate ? nextTopic : undefined,
         };
@@ -6936,6 +7151,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
                 return;
               }
               const wasMicsLocked = micsLocked;
+              const wasCamerasLocked = camerasLocked;
               const wasLocked = locked;
               applyRoomSettingsFields(settingsUpdate);
               passcodeSalt = hashed.salt;
@@ -6944,6 +7160,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
               clearAllResumeSessions();
               if (!wasMicsLocked && micsLocked) {
                 enforceMicsLockedForAudience(socket, peer);
+              }
+              if (!wasCamerasLocked && camerasLocked) {
+                enforceCamerasLockedForAudience(socket, peer);
               }
               if (wasLocked && !locked) {
                 admitAllPendingKnocksOnUnlock();
@@ -6968,6 +7187,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         if (!consumeToken(peer.rateLimits.roomSettings)) return;
         const wasMicsLocked = micsLocked;
+        const wasCamerasLocked = camerasLocked;
         const wasLocked = locked;
         let changed = applyRoomSettingsFields(settingsUpdate);
         if (hasPasscodeUpdate && (passcodeHash !== null || passcodeSalt !== null)) {
@@ -6979,6 +7199,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         if (!wasMicsLocked && micsLocked) {
           enforceMicsLockedForAudience(socket, peer);
+        }
+        if (!wasCamerasLocked && camerasLocked) {
+          enforceCamerasLockedForAudience(socket, peer);
         }
         if (wasLocked && !locked) {
           admitAllPendingKnocksOnUnlock();
@@ -7257,6 +7480,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       unlisted = false;
       locked = false;
       micsLocked = false;
+      camerasLocked = false;
       chatPaused = false;
       topic = '';
       passcodeSalt = null;
@@ -7585,7 +7809,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!message || typeof message !== 'object') return;
       if (
         byteLength > MEETING_SCREEN_WS_NON_SIGNAL_MAX_BYTES &&
-        message.type !== 'meeting_screen_signal'
+        message.type !== 'meeting_screen_signal' &&
+        !isWebcamSignalType(message.type)
       ) {
         return;
       }
