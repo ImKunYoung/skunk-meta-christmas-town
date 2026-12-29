@@ -1036,6 +1036,182 @@ test('createPresentationScreens defers distant image loads and texture redraws w
   }
 });
 
+test('starting a custom deck upload moves focus from #meeting-slide-deck-upload to #meeting-slide-toggle before disabling', async () => {
+  const events = [];
+  const doc = {
+    body: { id: 'body', tagName: 'BODY' },
+    activeElement: null,
+    contains(target) {
+      return Boolean(target?.isConnected);
+    },
+  };
+  doc.activeElement = doc.body;
+
+  const makeFocusableEl = (id, tagName = 'BUTTON') => {
+    const listeners = new Map();
+    let disabled = false;
+    const el = {
+      id,
+      tagName,
+      hidden: false,
+      inert: false,
+      isConnected: true,
+      ownerDocument: doc,
+      parentElement: null,
+      textContent: '',
+      value: '',
+      files: [],
+      dataset: {},
+      get disabled() {
+        return disabled;
+      },
+      set disabled(val) {
+        disabled = Boolean(val);
+        events.push(`${id}.disabled=${disabled}`);
+      },
+      focus() {
+        doc.activeElement = el;
+        events.push(`${id}.focus`);
+      },
+      contains(node) {
+        return node === el;
+      },
+      addEventListener(type, handler) {
+        const list = listeners.get(type) ?? [];
+        list.push(handler);
+        listeners.set(type, list);
+      },
+      dispatch(type, event = {}) {
+        for (const handler of listeners.get(type) ?? []) {
+          handler(event);
+        }
+      },
+      click() {},
+      setAttribute() {},
+      removeAttribute() {},
+      replaceChildren() {},
+    };
+    return el;
+  };
+
+  const slideToggleEl = makeFocusableEl('meeting-slide-toggle', 'BUTTON');
+  const slideBodyEl = makeFocusableEl('meeting-slide-body', 'DIV');
+  const slideDeckUploadEl = makeFocusableEl('meeting-slide-deck-upload', 'BUTTON');
+  const slideDeckInputEl = makeFocusableEl('meeting-slide-deck-input', 'INPUT');
+  const slideDeckErrorEl = makeFocusableEl('meeting-slide-deck-error', 'P');
+  const worldCanvas = makeFocusableEl('scene', 'CANVAS');
+
+  const elements = new Map([
+    ['meeting-slide-toggle', slideToggleEl],
+    ['meeting-slide-body', slideBodyEl],
+    ['meeting-slide-deck-upload', slideDeckUploadEl],
+    ['meeting-slide-deck-input', slideDeckInputEl],
+    ['meeting-slide-deck-error', slideDeckErrorEl],
+  ]);
+
+  let worldFocusCalls = 0;
+  const focusWorld = () => {
+    worldFocusCalls += 1;
+    worldCanvas.focus();
+  };
+
+  let releaseFetch = null;
+  let fetchStartedResolve = null;
+  let fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
+  });
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => null,
+    getElementById: (id) => elements.get(id) ?? null,
+    getActiveZone: () => CONSEJO,
+    getSelf: () => ({ id: 'p1', name: 'Ana' }),
+    getRoomId: () => 'main',
+    getSessionToken: () => 'tok-123',
+    focusWorld,
+    fetchFn: async () => {
+      fetchStartedResolve();
+      await new Promise((resolve) => {
+        releaseFetch = resolve;
+      });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true };
+        },
+      };
+    },
+  });
+  runtime.setActiveZone(CONSEJO);
+  slideBodyEl.hidden = false;
+
+  const makeMarkdownFile = () => [
+    {
+      name: 'agenda.md',
+      type: 'text/markdown',
+      async text() {
+        return '# Agenda\n- Item 1';
+      },
+    },
+  ];
+
+  // 1. Upload while slideDeckUploadEl is focused moves focus to slideToggleEl BEFORE disabling
+  slideDeckUploadEl.focus();
+  events.length = 0;
+  slideDeckInputEl.files = makeMarkdownFile();
+  slideDeckInputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.equal(slideDeckUploadEl.disabled, true);
+  assert.equal(doc.activeElement, slideToggleEl);
+  assert.equal(worldFocusCalls, 0);
+  assert.deepEqual(events.slice(0, 2), [
+    'meeting-slide-toggle.focus',
+    'meeting-slide-deck-upload.disabled=true',
+  ]);
+
+  releaseFetch();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(slideDeckUploadEl.disabled, false);
+
+  // 2. When slideToggleEl is hidden, focus falls back to slideBodyEl
+  slideToggleEl.hidden = true;
+  fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
+  });
+  slideDeckUploadEl.focus();
+  slideDeckInputEl.files = makeMarkdownFile();
+  slideDeckInputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.equal(slideDeckUploadEl.disabled, true);
+  assert.equal(doc.activeElement, slideBodyEl);
+  assert.equal(worldFocusCalls, 0);
+
+  releaseFetch();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(slideDeckUploadEl.disabled, false);
+
+  // 3. When both slideToggleEl and slideBodyEl are hidden, focus falls back to focusWorld
+  slideBodyEl.hidden = true;
+  fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
+  });
+  slideDeckUploadEl.focus();
+  slideDeckInputEl.files = makeMarkdownFile();
+  slideDeckInputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.equal(slideDeckUploadEl.disabled, true);
+  assert.equal(doc.activeElement, worldCanvas);
+  assert.equal(worldFocusCalls, 1);
+
+  releaseFetch();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(slideDeckUploadEl.disabled, false);
+});
+
 test('MEETING_SLIDE_READER_HTML moves deck actions out of #meeting-slide-body into collapsible #meeting-deck-panel', () => {
   const bodyStart = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-slide-body"');
   const timerStart = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-timer-body"');
@@ -1422,4 +1598,131 @@ test('unauthenticated and unauthorized deck requests return uniform 401 response
   assert.equal(invalidRoomRes.status, 400);
   assert.equal(invalidRoomRes.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await invalidRoomRes.json(), { error: 'invalid_room' });
+});
+
+test('unauthenticated and unauthorized deck uploads are rejected before JSON body parsing', async (t) => {
+  const { origin } = await startServer(t);
+  const malformedBody = Buffer.from('{not-json', 'utf8');
+  const oversizedBody = Buffer.from(
+    `{"title":"probe","markdown":"${'a'.repeat(8 * 1024 * 1024 + 1024)}"}`,
+    'utf8',
+  );
+
+  // Cross-origin requests still fail with 403 forbidden_origin before auth or parsing.
+  const crossOriginRes = await fetch(
+    `${origin}/api/rooms/nonexistent-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example',
+      },
+      body: malformedBody,
+    },
+  );
+  assert.equal(crossOriginRes.status, 403);
+  assert.equal(crossOriginRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await crossOriginRes.json(), { error: 'forbidden_origin' });
+
+  // Nonexistent room with no session token returns uniform 401 before body parsing.
+  const missingRoomMalformed = await fetch(
+    `${origin}/api/rooms/nonexistent-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: malformedBody,
+    },
+  );
+  assert.equal(missingRoomMalformed.status, 401);
+  assert.equal(missingRoomMalformed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await missingRoomMalformed.json(), { error: 'unauthorized' });
+
+  const missingRoomOversized = await fetch(
+    `${origin}/api/rooms/nonexistent-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: oversizedBody,
+    },
+  );
+  assert.equal(missingRoomOversized.status, 401);
+  assert.equal(missingRoomOversized.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await missingRoomOversized.json(), { error: 'unauthorized' });
+
+  // Existing room with no session token returns 401 before body parsing.
+  const unauthMalformed = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: malformedBody,
+  });
+  assert.equal(unauthMalformed.status, 401);
+  assert.equal(unauthMalformed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await unauthMalformed.json(), { error: 'unauthorized' });
+
+  const unauthOversized = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: oversizedBody,
+  });
+  assert.equal(unauthOversized.status, 401);
+  assert.equal(unauthOversized.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await unauthOversized.json(), { error: 'unauthorized' });
+
+  // Invalid roomId with a present session token returns 400 invalid_room before body parsing.
+  const invalidRoomRes = await fetch(
+    `${origin}/api/rooms/bad!room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Coco-Session-Token': 'invalid-room-probe-token',
+      },
+      body: malformedBody,
+    },
+  );
+  assert.equal(invalidRoomRes.status, 400);
+  assert.equal(invalidRoomRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await invalidRoomRes.json(), { error: 'invalid_room' });
+
+  // Authenticated peer outside the meeting spot gets 403 not_in_spot before JSON parsing.
+  const outsider = await joinPeer(t, origin, 'Outsider');
+  const outsideRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': outsider.welcome.resumeToken,
+    },
+    body: malformedBody,
+  });
+  assert.equal(outsideRes.status, 403);
+  assert.equal(outsideRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await outsideRes.json(), { error: 'not_in_spot' });
+});
+
+test('per-IP rate limiting throttles repeated unauthenticated deck upload probes', async (t) => {
+  const { origin } = await startServer(t, {
+    deckUploadIpRateBurst: 3,
+    deckUploadIpRateIntervalMs: 60_000,
+  });
+  const malformedBody = Buffer.from('{not-json', 'utf8');
+
+  for (let i = 0; i < 3; i++) {
+    const res = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: malformedBody,
+    });
+    assert.equal(res.status, 401);
+    assert.deepEqual(await res.json(), { error: 'unauthorized' });
+  }
+
+  const throttled = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: malformedBody,
+  });
+  assert.equal(throttled.status, 429);
+  assert.equal(throttled.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await throttled.json(), { error: 'rate_limited' });
 });

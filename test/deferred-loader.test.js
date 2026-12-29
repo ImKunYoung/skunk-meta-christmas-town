@@ -305,6 +305,9 @@ test('all deferred chunk error and retry i18n keys exist in EN and KO with prope
     'meeting.errorLoadTitle',
     'meeting.errorLoadDetail',
     'meeting.retryLoadAria',
+    'npc.errorLoadTitle',
+    'npc.errorLoadDetail',
+    'npc.retryLoadAria',
   ];
 
   for (const key of keys) {

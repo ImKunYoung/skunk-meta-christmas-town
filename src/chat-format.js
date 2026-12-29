@@ -589,6 +589,12 @@ function appendChatChannelBadge(line, container, { dm, scope, to, toName, id, se
   }
 }
 
+function formatReplyQuoteVisibleLabel(name, text) {
+  const author = typeof name === 'string' ? name : '';
+  const snippet = typeof text === 'string' ? text : '';
+  return author ? `${author} ${snippet}`.trim() : snippet;
+}
+
 export function populateChatLine(line, payload, ctx) {
   const {
     messageId,
@@ -606,6 +612,7 @@ export function populateChatLine(line, payload, ctx) {
     editedAt = null,
     deleted = false,
     deletedByHost = false,
+    attachment = null,
     isRemoteLive = false,
   } = payload;
   const {
@@ -629,6 +636,7 @@ export function populateChatLine(line, payload, ctx) {
     onReact,
     onEdit,
     onDelete,
+    renderAttachment,
     doc = document,
   } = ctx;
 
@@ -690,12 +698,10 @@ export function populateChatLine(line, payload, ctx) {
     quoteBtn.dataset.replyToDeleted = String(isQuoteDeleted);
     quoteBtn.dataset.replyToName = replyTo.name ?? '';
     quoteBtn.dataset.replyToText = isQuoteDeleted ? '' : (replyTo.text ?? '');
-    quoteBtn.setAttribute(
-      'aria-label',
-      isQuoteDeleted
-        ? t('chat.quoteJumpDeletedAria')
-        : t('chat.quoteJumpAria', { name: replyTo.name ?? '', text: replyTo.text ?? '' }),
-    );
+    if (!isQuoteDeleted) {
+      const visibleLabel = formatReplyQuoteVisibleLabel(replyTo.name, replyTo.text);
+      quoteBtn.setAttribute('aria-label', t('chat.quoteJumpAria', { label: visibleLabel }));
+    }
     if (!isQuoteDeleted && replyTo.name) {
       const quoteAuthor = doc.createElement('span');
       quoteAuthor.className = 'chat-reply-quote-author';
@@ -753,13 +759,25 @@ export function populateChatLine(line, payload, ctx) {
     : input.includes('@')
       ? tokenizeChatText(input, { mentionNames: buildMentionNames(selfName, others) })
       : tokenizeChatText(input);
-  contentContainer.append(renderChatTokens(formatted.tokens, doc));
+  if (input) {
+    contentContainer.append(renderChatTokens(formatted.tokens, doc));
+  }
 
   if (Number.isFinite(editedAt)) {
     const editedBadge = doc.createElement('span');
     editedBadge.className = 'chat-edited-badge';
     editedBadge.textContent = t('chat.editedBadge');
     contentContainer.append(doc.createTextNode(' '), editedBadge);
+  }
+
+  if (
+    typeof attachment?.assetId === 'string' &&
+    attachment.assetId &&
+    typeof attachment.url === 'string' &&
+    attachment.url.startsWith('/api/rooms/') &&
+    typeof renderAttachment === 'function'
+  ) {
+    renderAttachment(contentContainer, { ...payload, timestamp, attachment }, doc);
   }
 
   let actionsContainer = null;
@@ -1212,17 +1230,15 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const quoteBtn of chatLog.querySelectorAll('.chat-reply-quote')) {
     const isDeleted = quoteBtn.dataset?.replyToDeleted === 'true';
     if (isDeleted) {
-      quoteBtn.setAttribute('aria-label', t('chat.quoteJumpDeletedAria'));
+      quoteBtn.removeAttribute('aria-label');
       const textEl = quoteBtn.querySelectorAll?.('.chat-reply-quote-text')?.[0];
       if (textEl) textEl.textContent = t('chat.replyDeleted');
     } else {
-      quoteBtn.setAttribute(
-        'aria-label',
-        t('chat.quoteJumpAria', {
-          name: quoteBtn.dataset?.replyToName ?? '',
-          text: quoteBtn.dataset?.replyToText ?? '',
-        }),
+      const visibleLabel = formatReplyQuoteVisibleLabel(
+        quoteBtn.dataset?.replyToName,
+        quoteBtn.dataset?.replyToText,
       );
+      quoteBtn.setAttribute('aria-label', t('chat.quoteJumpAria', { label: visibleLabel }));
     }
   }
   for (const deleteBtn of chatLog.querySelectorAll('.chat-delete-btn')) {
