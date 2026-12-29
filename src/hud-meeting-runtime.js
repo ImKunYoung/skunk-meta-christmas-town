@@ -2023,7 +2023,11 @@ export function createPrivateZoneHudController({
       if (slideNextEl) slideNextEl.disabled = false;
       if (slideDeckUploadEl) {
         slideDeckUploadEl.hidden = false;
-        slideDeckUploadEl.disabled = uploadInFlight;
+        setElementDisabled(slideDeckUploadEl, uploadInFlight, {
+          doc: slideDoc,
+          candidates: [slideToggleEl, slideBodyEl],
+          fallback: focusWorld,
+        });
         slideDeckUploadEl.textContent = translate(
           uploadInFlight ? 'meeting.deckUploading' : 'meeting.deckUpload',
         );
@@ -4186,7 +4190,11 @@ export function createPrivateMeetingRuntime({
     deckUploadInFlight = true;
     const syncedStart = controller.syncPresenter(activeZone.id);
     if (!syncedStart && slideDeckUploadEl) {
-      slideDeckUploadEl.disabled = true;
+      setElementDisabled(slideDeckUploadEl, true, {
+        doc: resolveDoc(slideDeckUploadEl, slideToggleEl, slideBodyEl),
+        candidates: [slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
       slideDeckUploadEl.textContent = translate('meeting.deckUploading');
     }
     try {

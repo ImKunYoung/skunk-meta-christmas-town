@@ -155,9 +155,11 @@ const AUDIO_STORAGE_KEYS = {
   micDeviceId: 'coco.micDeviceId',
   speakerDeviceId: 'coco.speakerDeviceId',
   micMode: 'coco.micMode',
+  pttKey: 'coco.pttKey',
   joinMuted: 'coco.joinMuted',
   chatAlerts: 'coco.chatAlerts',
   desktopAlerts: 'coco.desktopAlerts',
+  liveCaptions: 'coco.liveCaptions',
   echoCancellation: 'coco.voiceEchoCancellation',
   noiseSuppression: 'coco.voiceNoiseSuppression',
   autoGainControl: 'coco.voiceAutoGainControl',
@@ -443,7 +445,10 @@ function updateLocaleButtons() {
 }
 
 function syncMicModeOptionLabel() {
-  const label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
+  const key = (readStorage(AUDIO_STORAGE_KEYS.pttKey) || 'KeyB')
+    .replace(/^Key/, '')
+    .replace('CapsLock', 'Caps Lock');
+  const label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt', { key });
   const pttOption = arrivalMicModeSelect?.querySelector('option[value="ptt"]');
   if (pttOption) pttOption.textContent = label;
   hudSession?.syncMicModeOptionLabel?.(label);
@@ -556,12 +561,13 @@ function formatRoomName(roomId) {
 }
 
 let roomChipReconciler = null;
+let arrivalSavedRooms = null;
 
 const ensureRoomChipReconciler = createSingleFlightLoader(
   () =>
-    import('./room-switcher.js').then(({ createRoomChipReconciler }) => {
-      if (!roomChipReconciler) {
-        roomChipReconciler = createRoomChipReconciler({
+    import('./room-switcher.js').then(
+      ({ createArrivalSavedRoomsController, createRoomChipReconciler }) => {
+        const shared = {
           roomList,
           focusFallback: roomSwitcherSummary,
           onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
@@ -570,10 +576,27 @@ const ensureRoomChipReconciler = createSingleFlightLoader(
           getLockedLabel: () => t('room.chipLocked'),
           getPasscodeLabel: () => t('room.chipPasscode'),
           getUnlistedLabel: () => t('room.chipUnlisted'),
-        });
-      }
-      return roomChipReconciler;
-    }),
+          getStarLabel: (room, starred) =>
+            t(starred ? 'room.unstarRoomAria' : 'room.starRoomAria', { room }),
+          getRemoveLabel: (room) => t('room.removeSavedAria', { room }),
+        };
+        if (!arrivalSavedRooms) {
+          arrivalSavedRooms = createArrivalSavedRoomsController({
+            ...shared,
+            getLocalStorage,
+            onChanged: () => renderRoomOccupancy({ announce: false }),
+          });
+        }
+        if (!roomChipReconciler) {
+          roomChipReconciler = createRoomChipReconciler({
+            ...shared,
+            onToggleFavorite: (roomId) => arrivalSavedRooms?.toggleFavorite(roomId),
+            isFavorite: (roomId) => Boolean(arrivalSavedRooms?.isFavorite(roomId)),
+          });
+        }
+        return roomChipReconciler;
+      },
+    ),
   {
     fallback: null,
     onError(error) {
@@ -619,6 +642,7 @@ function renderRoomOccupancy({ announce = true } = {}) {
     roomStatusDot.dataset.state = roomFetchFailed ? 'offline' : 'checking';
     syncRoomOverflowNotice(invalidRoomUrlNotice ? t('room.invalidUrlNotice') : '', true, announce);
     roomTotalMeta.hidden = true;
+    arrivalSavedRooms?.render({ roomSummary: null, activeRoomId });
     updateInvitePreview();
     hudSession?.renderHudRoomSwitcher?.({ announce });
     return;
@@ -685,6 +709,7 @@ function renderRoomOccupancy({ announce = true } = {}) {
     roomTotalMeta.hidden = true;
   }
 
+  arrivalSavedRooms?.render({ roomSummary, activeRoomId });
   if (roomChipReconciler) roomChipReconciler.render(chipRooms, activeRoomId);
   updateInvitePreview();
   hudSession?.renderHudRoomSwitcher?.({ announce });
@@ -1300,6 +1325,9 @@ function initVoiceForConnection(
         onSpeaking(speaking) {
           hudSession?.onVoiceSpeaking(speaking);
         },
+        onTransmitChange(active) {
+          hudSession?.onVoiceTransmitChange?.(active);
+        },
         onMutedSpeech({ mode }) {
           hudSession?.showMutedSpeechWarning(mode);
         },
@@ -1326,6 +1354,7 @@ function initVoiceForConnection(
           writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
           clearMicDeviceSelection();
           void refreshAudioDevices();
+          hudSession?.onVoiceMicFallback?.();
           if (hudSession?.hasSelf()) {
             hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'), {
               scope: 'session',
