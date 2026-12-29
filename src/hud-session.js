@@ -235,6 +235,7 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
           meetingTimers: snapshot.meetingTimers ?? null,
           meetingNotes: snapshot.meetingNotes ?? null,
           meetingWhiteboards: snapshot.meetingWhiteboards ?? null,
+          meetingScreens: snapshot.meetingScreens ?? null,
           serverNow: snapshot.serverNow ?? null,
           receivedAt,
         }
@@ -1239,6 +1240,7 @@ export function createHudSession(bridge) {
   }
 
   let meetingRuntime = null;
+  let meetingIceServers = null;
   let meetingSessionGeneration = 0;
   const meetingBuffer = createMeetingPacketBuffer();
 
@@ -1276,15 +1278,18 @@ export function createHudSession(bridge) {
     getZones: () => DEFAULT_PRIVATE_VOICE_ZONES,
     getSpotlightZones: () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
     onRender: (zone) => {
+      world.setActiveMeetingSpot?.(zone?.id ?? null);
       meetingRuntime?.setActiveZone(zone);
     },
     onRefreshLocale: () => {
       meetingRuntime?.refreshLocale();
     },
     onReset: () => {
+      world.setActiveMeetingSpot?.(null);
       meetingRuntime?.reset();
     },
     onZoneChange: (nextZone) => {
+      world.setActiveMeetingSpot?.(nextZone?.id ?? null);
       if (nextZone) {
         void ensureMeetingRuntime();
       } else if (onboardingDeferredInMeetingZone && self) {
@@ -1362,6 +1367,7 @@ export function createHudSession(bridge) {
           getWorld: () => world,
           getRoomId: () => getActiveRoomId(),
           getSessionToken: () => resumeToken,
+          getIceServers: () => meetingIceServers,
           triggerMeetingSlideAction,
           triggerMeetingDeckReset,
           triggerMeetingSlideAltUpdate,
@@ -1370,6 +1376,8 @@ export function createHudSession(bridge) {
           triggerMeetingNotesAction,
           triggerMeetingWhiteboardAction,
           triggerMeetingPointerAction,
+          triggerMeetingScreenAction,
+          triggerMeetingScreenSignal,
           clearInput,
           checkInteractions,
           playBell,
@@ -1406,11 +1414,17 @@ export function createHudSession(bridge) {
       packet.spotId
     ) {
       const nextDeck =
-        packet.action === 'upload' || packet.action === 'update_alt' ? (packet.deck ?? null) : null;
+        packet.action === 'upload' || packet.action === 'sync' || packet.action === 'update_alt'
+          ? (packet.deck ?? null)
+          : null;
       const nextIndex = Number.isInteger(packet.slideIndex) ? packet.slideIndex : 0;
       world?.setMeetingDeck?.(packet.spotId, nextDeck, nextIndex);
     }
-    const needsFeedback = isMeetingPacketNearSelf(packet);
+    const isSilentSync =
+      (packet.type === 'meeting_deck' || packet.type === 'meeting_notes') &&
+      packet.action === 'sync' &&
+      !packet.conflict;
+    const needsFeedback = !isSilentSync && isMeetingPacketNearSelf(packet);
     if (packet.type === 'meeting_pointer' && !needsFeedback && !privateZoneHud.getActiveZone()) {
       return;
     }
@@ -4776,6 +4790,20 @@ export function createHudSession(bridge) {
     return true;
   }
 
+  function triggerMeetingScreenAction(spotId, payload) {
+    if (!spotId || !payload || typeof payload !== 'object') return false;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({ type: 'meeting_screen', spotId, ...payload }));
+    return true;
+  }
+
+  function triggerMeetingScreenSignal(spotId, payload) {
+    if (!spotId || !payload || typeof payload !== 'object') return false;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({ type: 'meeting_screen_signal', spotId, ...payload }));
+    return true;
+  }
+
   function showMutedSpeechWarning(mode) {
     if (!self || quietMode || mode !== 'ptt') return;
     const detailKey = coarsePointer.matches
@@ -7578,6 +7606,7 @@ export function createHudSession(bridge) {
     onAfkChange(nextAfk) {
       if (!self) return;
       const prevEffective = resolveEffectivePresence(self.status, self.afk);
+      if (nextAfk) meetingRuntime?.handleSelfAfk?.();
       sendPresenceStatus(self.status, nextAfk, { persist: false });
       const nextEffective = resolveEffectivePresence(self.status, self.afk);
       if (nextEffective !== prevEffective) announcePresenceStatus(nextEffective);
@@ -10564,6 +10593,9 @@ export function createHudSession(bridge) {
     } else {
       world.setMeetingSlides?.(welcomeMeetingSlides);
     }
+    if (Array.isArray(packet.iceServers)) {
+      meetingIceServers = packet.iceServers;
+    }
     const welcomeMeetingSnapshot = {
       meetingSlides: welcomeMeetingSlides,
       meetingDecks: welcomeMeetingDecks,
@@ -10572,6 +10604,7 @@ export function createHudSession(bridge) {
       meetingTimers: packet.meetingTimers,
       meetingNotes: packet.meetingNotes,
       meetingWhiteboards: packet.meetingWhiteboards,
+      meetingScreens: packet.meetingScreens,
       serverNow: packet.serverNow,
       receivedAt: Date.now(),
     };
@@ -11775,6 +11808,8 @@ export function createHudSession(bridge) {
         case 'meeting_notes':
         case 'meeting_whiteboard':
         case 'meeting_pointer':
+        case 'meeting_screen':
+        case 'meeting_screen_signal':
           handleMeetingPacket(packet);
           break;
         case 'chat_rate_limited':

@@ -305,7 +305,7 @@ class Layout:
             rec['notes'] = notes
         self.events.append(rec)
 
-    def add_npc(self, npc_id, name, role, color, hat, prop, path, floor, lines=None, speed=1.35, sound=None):
+    def add_npc(self, npc_id, name, role, color, hat, prop, path, floor, speed=1.35, sound=None):
         rec = {
             'id': npc_id,
             'name': name,

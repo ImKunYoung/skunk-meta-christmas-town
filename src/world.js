@@ -752,18 +752,31 @@ export function createLazyPresentationScreens(scene, options = {}) {
     onError = (error) => {
       console.error('Could not load presentation screens:', error);
     },
+    deferOffscreen = false,
   } = options;
 
   let instance = null;
   let pendingMounts;
   let hasPendingMounts = false;
   let pendingRefreshLocale = false;
+  let pendingViewer = null;
+  let hasPendingViewer = false;
+  let pendingActiveSpot = null;
+  let hasPendingActiveSpot = false;
   let pendingTokenProvider = null;
   let hasPendingTokenProvider = false;
   const pendingOps = [];
 
   function replayBufferedState() {
     if (!instance) return;
+    if (hasPendingViewer) {
+      hasPendingViewer = false;
+      instance.setViewer?.(pendingViewer);
+    }
+    if (hasPendingActiveSpot) {
+      hasPendingActiveSpot = false;
+      instance.setActiveSpot?.(pendingActiveSpot);
+    }
     if (pendingOps.length > 0) {
       const ops = pendingOps.splice(0, pendingOps.length);
       for (const op of ops) {
@@ -784,7 +797,7 @@ export function createLazyPresentationScreens(scene, options = {}) {
           const initialMounts = hasPendingMounts ? pendingMounts : undefined;
           hasPendingMounts = false;
           pendingMounts = undefined;
-          instance = mod.createPresentationScreens(scene, initialMounts);
+          instance = mod.createPresentationScreens(scene, initialMounts, { deferOffscreen });
           if (hasPendingTokenProvider) {
             instance.setSessionTokenProvider(pendingTokenProvider);
             hasPendingTokenProvider = false;
@@ -838,6 +851,25 @@ export function createLazyPresentationScreens(scene, options = {}) {
       if (instance) return instance.stepSlide(spotId, delta);
       enqueueMutation('stepSlide', [spotId, delta]);
       return null;
+    },
+    setViewer(player) {
+      if (instance) {
+        instance.setViewer?.(player);
+        return;
+      }
+      pendingViewer = player;
+      hasPendingViewer = true;
+    },
+    setActiveSpot(spotId) {
+      if (instance) {
+        instance.setActiveSpot?.(spotId);
+        return;
+      }
+      pendingActiveSpot = spotId;
+      hasPendingActiveSpot = true;
+      if (typeof spotId === 'string' && spotId) {
+        void ensureScreens();
+      }
     },
     refreshLocale() {
       if (instance) {
@@ -1041,7 +1073,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const fireflies = createWonderlandFireflies();
   scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
 
-  const screens = createLazyPresentationScreens(scene);
+  const screens = createLazyPresentationScreens(scene, { deferOffscreen: true });
   let voiceRangeHalo = null;
   let voiceRangeState = {
     micState: 'off',
@@ -1547,6 +1579,7 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     setLocalPlayer(player) {
       characters.setLocalPlayer(player);
+      screens.setViewer(player);
     },
     triggerLocalEmote(emote, origin = null) {
       characters.triggerLocalEmote(emote);
@@ -1696,27 +1729,16 @@ export function createWorld(canvas, names, initialGraphics) {
     onStationChime(cb) {
       stationChimeCb = cb;
     },
-    stepMeetingSlide(spotId, delta = 1) {
-      return screens.stepSlide(spotId, delta);
-    },
-    setMeetingSlide(spotId, index) {
-      return screens.setSlide(spotId, index);
-    },
-    setMeetingSlides(slideMap) {
-      screens.setSlides(slideMap);
-    },
-    setMeetingDeck(spotId, deck, slideIndex = 0) {
-      return screens.setDeck(spotId, deck, slideIndex);
-    },
-    setMeetingDecks(deckMap, slideMap = null) {
-      screens.setDecks(deckMap, slideMap);
-    },
+    stepMeetingSlide: screens.stepSlide,
+    setMeetingSlide: screens.setSlide,
+    setMeetingSlides: screens.setSlides,
+    setMeetingDeck: screens.setDeck,
+    setMeetingDecks: screens.setDecks,
+    setActiveMeetingSpot: screens.setActiveSpot,
     setMeetingSessionTokenProvider(provider) {
       screens.setSessionTokenProvider(provider);
     },
-    getMeetingSlide(spotId) {
-      return screens.getSlide(spotId);
-    },
+    getMeetingSlide: screens.getSlide,
     refreshLocale() {
       screens.refreshLocale();
       npcSystem?.refreshLocale();
@@ -1945,6 +1967,7 @@ export function createWorld(canvas, names, initialGraphics) {
 
       let showLocal = false;
       if (player) {
+        screens.setViewer(player);
         const { x, north, floor } = player;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
         eyeHeight += (goalEye - eyeHeight) * Math.min(1, dt * 7);

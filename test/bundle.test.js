@@ -171,8 +171,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       `hud-shell JS (${Buffer.byteLength(hudShellJs, 'utf8')} B) exceeds 36,300 B post-split budget`,
     );
     assert.ok(
-      Buffer.byteLength(hudShellCss, 'utf8') < 57_000,
-      `hud-shell CSS (${Buffer.byteLength(hudShellCss, 'utf8')} B) exceeds 57,000 B post-split budget`,
+      Buffer.byteLength(hudShellCss, 'utf8') < 57_500,
+      `hud-shell CSS (${Buffer.byteLength(hudShellCss, 'utf8')} B) exceeds 57,500 B post-split budget`,
     );
     for (const deferredId of [
       'room-presence-panel-visitors',

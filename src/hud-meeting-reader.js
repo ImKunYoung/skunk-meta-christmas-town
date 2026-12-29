@@ -25,6 +25,10 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <button id="meeting-slide-toggle" type="button" class="meeting-section-toggle meeting-slide-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-slide-body" tabindex="0">
       <span class="meeting-section-toggle-label meeting-slide-toggle-label" data-i18n="meeting.slidesTabLabel">Slides</span>
     </button>
+    <button id="meeting-screen-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-screen-body" tabindex="-1">
+      <span class="meeting-section-toggle-label" data-i18n="meeting.screenTabLabel">Screen</span>
+      <span id="meeting-screen-summary" class="meeting-screen-summary sr-only" data-state="idle" data-i18n="meeting.screenSummaryIdle">Idle</span>
+    </button>
     <button id="meeting-timer-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-timer-body" tabindex="-1">
       <span class="meeting-section-toggle-label" data-i18n="meeting.timerLabel">Timer</span>
       <span id="meeting-timer-display" class="meeting-timer-display">05:00</span>
@@ -94,6 +98,32 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <div id="meeting-slide-pointer-cursor" class="meeting-slide-pointer-cursor">
         <span id="meeting-slide-pointer-dot" class="meeting-slide-pointer-dot"></span>
         <span id="meeting-slide-pointer-label" class="meeting-slide-pointer-label"></span>
+      </div>
+    </div>
+  </div>
+  <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" hidden>
+    <div class="meeting-screen-meta-row reflow-row">
+      <span id="meeting-screen-live-pill" class="meeting-screen-live-pill" data-state="idle">
+        <span class="meeting-screen-live-dot" aria-hidden="true"></span>
+        <span id="meeting-screen-live-label" data-i18n="meeting.screenStatusIdle">Ready</span>
+      </span>
+      <span id="meeting-screen-telemetry" class="meeting-screen-telemetry"></span>
+    </div>
+    <div id="meeting-screen-stage" class="meeting-screen-stage" data-state="idle">
+      <video id="meeting-screen-video" class="meeting-screen-video" autoplay playsinline muted aria-label="Live shared screen video" data-i18n-aria-label="meeting.screenVideoAria"></video>
+      <div id="meeting-screen-overlay" class="meeting-screen-overlay" data-state="idle">
+        <p id="meeting-screen-overlay-title" class="meeting-screen-overlay-title" data-i18n="meeting.screenIdleTitle">Share your screen, window, or browser tab</p>
+        <p id="meeting-screen-overlay-detail" class="meeting-screen-overlay-detail" data-i18n="meeting.screenIdleDetail">Live peer-to-peer video stays direct between participants in this meeting spot.</p>
+      </div>
+    </div>
+    <div class="meeting-screen-actions reflow-row">
+      <div class="meeting-screen-primary-actions">
+        <button id="meeting-screen-share-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.screenShareStart">Share screen</button>
+        <button id="meeting-screen-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenShareStop" hidden>Stop sharing</button>
+      </div>
+      <div class="meeting-screen-view-actions" role="group" aria-label="Screen view controls" data-i18n-aria-label="meeting.screenViewControlsAria">
+        <button id="meeting-screen-fullscreen-btn" type="button" class="meeting-tool-btn meeting-screen-view-btn target-min reflow-btn" data-i18n="meeting.screenFullscreen" disabled>Fullscreen</button>
+        <button id="meeting-screen-pip-btn" type="button" class="meeting-tool-btn meeting-screen-view-btn target-min reflow-btn" data-i18n="meeting.screenPip" disabled>Picture-in-Picture</button>
       </div>
     </div>
   </div>

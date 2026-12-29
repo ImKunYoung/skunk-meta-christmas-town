@@ -164,6 +164,19 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
   if (opts.imageLoader && typeof opts.getSessionToken === 'function') {
     imageLoader.setSessionTokenProvider?.(opts.getSessionToken);
   }
+  let viewer = null;
+  let trackViewer = Boolean(opts.deferOffscreen);
+  let activeSpotId = null;
+
+  function shouldRender(screen) {
+    if (!trackViewer || activeSpotId === screen.spotId) return true;
+    const m = screen.mount;
+    if (!viewer) return false;
+    if (!m) return true;
+    const dx = viewer.x - m.x;
+    const dn = viewer.north - m.north;
+    return Math.abs(viewer.floor - (m.y - 2.55)) <= 2.4 && dx * dx + dn * dn <= 1600;
+  }
 
   function clearScreenImageSubscription(screen) {
     screen.unsubscribeImage?.();
@@ -218,6 +231,11 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
     const slides = getScreenSlides(screen);
     const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
     screen.slideIdx = idx;
+    if (!shouldRender(screen)) {
+      screen.dirty = true;
+      return formatSlidePayload(screen, slides, idx);
+    }
+    screen.dirty = false;
     const s = slides[idx];
     const { ctx, tex } = screen;
     const accent = s.accent || '#45fff4';
@@ -362,6 +380,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
       scene.add(mesh);
       const screen = {
         spotId: mount.spotId,
+        mount,
         canvas,
         ctx,
         tex,
@@ -371,10 +390,29 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
         customDeck: null,
         activeImageUrl: null,
         unsubscribeImage: null,
+        dirty: false,
       };
       renderScreen(screen);
       screens.set(mount.spotId, screen);
     }
+  }
+
+  function flushVisible() {
+    for (const screen of screens.values()) {
+      if (screen.dirty && shouldRender(screen)) renderScreen(screen);
+    }
+  }
+
+  function applyDeck(screen, deck, slideIndex) {
+    const nextDeck = deck?.slides?.length ? deck : null;
+    if (!nextDeck || screen.customDeck?.id !== nextDeck.id) {
+      clearScreenImageSubscription(screen);
+      imageLoader.clear();
+    }
+    screen.customDeck = nextDeck;
+    const slides = getScreenSlides(screen);
+    screen.slideIdx = normalizeSlideIndex(slideIndex, slides.length);
+    return renderScreen(screen);
   }
 
   syncMounts(mounts);
@@ -418,24 +456,13 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
     },
     setDeck(spotId, deck, slideIndex = 0) {
       const screen = resolveScreen(spotId);
-      if (!screen) return null;
-      clearScreenImageSubscription(screen);
-      imageLoader.clear();
-      screen.customDeck = deck?.slides?.length ? deck : null;
-      const slides = getScreenSlides(screen);
-      screen.slideIdx = normalizeSlideIndex(slideIndex, slides.length);
-      return renderScreen(screen);
+      return screen ? applyDeck(screen, deck, slideIndex) : null;
     },
     setDecks(deckMap, slideMap = null) {
-      imageLoader.clear();
       for (const [spotId, screen] of screens) {
-        clearScreenImageSubscription(screen);
         const nextDeck = deckMap && typeof deckMap === 'object' ? deckMap[spotId] : null;
-        screen.customDeck = nextDeck?.slides?.length ? nextDeck : null;
-        const slides = getScreenSlides(screen);
         const raw = slideMap && typeof slideMap === 'object' ? slideMap[spotId] : screen.slideIdx;
-        screen.slideIdx = normalizeSlideIndex(Number.isInteger(raw) ? raw : 0, slides.length);
-        renderScreen(screen);
+        applyDeck(screen, nextDeck, Number.isInteger(raw) ? raw : 0);
       }
     },
     setSessionTokenProvider(provider) {
@@ -448,6 +475,15 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
       const step = delta < 0 ? -1 : 1;
       screen.slideIdx = normalizeSlideIndex(screen.slideIdx + step, slides.length);
       return renderScreen(screen);
+    },
+    setViewer(player) {
+      trackViewer = true;
+      viewer = player && Number.isFinite(player.x + player.north + player.floor) ? player : null;
+      flushVisible();
+    },
+    setActiveSpot(spotId) {
+      activeSpotId = typeof spotId === 'string' && spotId ? spotId : null;
+      flushVisible();
     },
     refreshLocale() {
       for (const screen of screens.values()) {
