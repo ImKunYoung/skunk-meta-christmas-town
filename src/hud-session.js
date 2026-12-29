@@ -10931,7 +10931,7 @@ export function createHudSession(bridge) {
             }
             showChatStatus(t('chat.recipientUnavailable'));
           } else if (packet.code === 'chat_paused') {
-            if (typeof offlineChatOutbox !== 'undefined') {
+            if (!packet.messageId && typeof offlineChatOutbox !== 'undefined') {
               offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
             }
             const pausedNotice = t('chat.pausedByHost');
@@ -10940,6 +10940,13 @@ export function createHudSession(bridge) {
               dedupeKey: 'chat-paused-error',
               forceRepeat: true,
             });
+            if (packet.messageId) {
+              const entry = chatChannels.getMessageById(packet.messageId);
+              const line = findRenderedChatLineById(packet.messageId);
+              if (entry && line) {
+                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
+              }
+            }
           } else if (
             packet.code === 'edit_window_expired' ||
             packet.code === 'edit_expired' ||
