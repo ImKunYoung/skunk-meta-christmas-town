@@ -1,4 +1,5 @@
 import { mountTemplateRoot } from './hud-template-mount.js';
+import { formatPttKeyLabel, parseSavedPttKey, validatePttKeyEvent } from './ptt-key.js';
 
 export { createMicLevelRenderer } from './audio-check-ui.js';
 export { clampLookSensitivity, saveCameraSettings } from './camera-settings.js';
@@ -100,8 +101,19 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
         <label for="mic-mode" data-i18n="hud.micMode">Mic mode</label>
         <select id="mic-mode" name="mic-mode">
           <option value="toggle" data-i18n="hud.micModeToggle">Toggle (V)</option>
-          <option value="ptt" data-i18n="hud.micModePtt">Push-to-talk (Hold B)</option>
+          <option value="ptt">Push-to-talk (Hold B)</option>
         </select>
+      </div>
+      <div id="ptt-key-field" class="audio-field ptt-key-field" hidden>
+        <span id="ptt-key-label" class="ptt-key-label" data-i18n="hud.pttKey">Push-to-talk key</span>
+        <div class="ptt-key-presets" role="group" aria-labelledby="ptt-key-label">
+          <button type="button" class="button-quiet ptt-key-preset" data-ptt-key="Space" aria-pressed="false">Space</button>
+          <button type="button" class="button-quiet ptt-key-preset" data-ptt-key="KeyB" aria-pressed="false">B</button>
+          <button type="button" class="button-quiet ptt-key-preset" data-ptt-key="KeyT" aria-pressed="false">T</button>
+          <button type="button" class="button-quiet ptt-key-preset" data-ptt-key="CapsLock" aria-pressed="false">Caps Lock</button>
+        </div>
+        <button id="ptt-key-capture" type="button" class="button-quiet ptt-key-capture" aria-pressed="false" data-i18n="hud.pttKeyCustom">Custom key…</button>
+        <p id="ptt-key-status" class="audio-field-note ptt-key-status"></p>
       </div>
       <div class="audio-field">
         <label for="mic-device" data-i18n="hud.micDevice">Microphone</label>
@@ -236,4 +248,127 @@ export function mountSettingsPopover(audioSettingsEl = null, doc = document) {
     html: SETTINGS_POPOVER_HTML,
     doc,
   });
+}
+
+export function createPttKeyController({
+  root,
+  isVisible,
+  getActiveKey,
+  onSelectKey,
+  onReleasePtt,
+  t,
+  announcer,
+}) {
+  const announce = (msg) =>
+    announcer?.announcePolite?.(msg, { dedupeKey: 'ptt-key-capture', forceRepeat: true });
+  const field = root?.querySelector('#ptt-key-field') ?? null;
+  const presetButtons = Array.from(root?.querySelectorAll('.ptt-key-preset') ?? []);
+  const captureButton = root?.querySelector('#ptt-key-capture') ?? null;
+  const statusEl = root?.querySelector('#ptt-key-status') ?? null;
+  let capturing = false;
+  let errorKeyLabel = null;
+
+  function sync() {
+    if (!field) return;
+    const visible = Boolean(isVisible());
+    field.hidden = !visible;
+    if (!visible && capturing) {
+      capturing = false;
+      errorKeyLabel = null;
+    }
+    const activeCode = parseSavedPttKey(getActiveKey());
+    const activeLabel = formatPttKeyLabel(activeCode);
+    let matchedPreset = false;
+    for (const btn of presetButtons) {
+      const isSelected = btn.dataset.pttKey === activeCode;
+      if (isSelected) matchedPreset = true;
+      btn.setAttribute('aria-pressed', String(isSelected));
+    }
+    if (captureButton) {
+      captureButton.setAttribute('aria-pressed', String(capturing));
+      captureButton.textContent = capturing
+        ? t('hud.pttKeyListening')
+        : matchedPreset
+          ? t('hud.pttKeyCustom')
+          : t('hud.pttKeyCustomCurrent', { key: activeLabel });
+    }
+    if (statusEl) {
+      if (errorKeyLabel) {
+        statusEl.dataset.tone = 'error';
+        statusEl.textContent = t('hud.pttKeyReserved', { key: errorKeyLabel });
+      } else if (capturing) {
+        delete statusEl.dataset.tone;
+        statusEl.textContent = t('hud.pttKeyCaptureHint');
+      } else {
+        delete statusEl.dataset.tone;
+        statusEl.textContent = t('hud.pttKeyHint', { key: activeLabel });
+      }
+    }
+  }
+
+  function startCapture() {
+    onReleasePtt?.();
+    capturing = true;
+    errorKeyLabel = null;
+    sync();
+    announce?.(t('hud.pttKeyListening'));
+  }
+
+  function stopCapture({ clearError = false } = {}) {
+    if (!capturing && (!clearError || !errorKeyLabel)) return;
+    capturing = false;
+    if (clearError) errorKeyLabel = null;
+    sync();
+  }
+
+  function handleKeyDown(event) {
+    if (!capturing) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return true;
+    const result = validatePttKeyEvent(event);
+    if (result.status === 'cancel') {
+      stopCapture({ clearError: true });
+      return true;
+    }
+    if (result.status === 'reserved') {
+      errorKeyLabel = result.label;
+      sync();
+      announce?.(t('hud.pttKeyReserved', { key: result.label }));
+      return true;
+    }
+    if (result.status !== 'ok') return true;
+    capturing = false;
+    errorKeyLabel = null;
+    onReleasePtt?.();
+    onSelectKey(result.code, result.label);
+    announce?.(t('hud.pttKeySaved', { key: result.label }));
+    return true;
+  }
+
+  for (const btn of presetButtons) {
+    btn.addEventListener('click', () => {
+      const nextCode = btn.dataset.pttKey;
+      if (!nextCode) return;
+      stopCapture({ clearError: true });
+      onReleasePtt?.();
+      const validated = parseSavedPttKey(nextCode);
+      const nextLabel = formatPttKeyLabel(validated);
+      onSelectKey(validated, nextLabel);
+      announce?.(t('hud.pttKeySaved', { key: nextLabel }));
+    });
+  }
+  captureButton?.addEventListener('click', () => {
+    if (capturing) stopCapture({ clearError: true });
+    else startCapture();
+  });
+
+  sync();
+
+  return {
+    sync,
+    stopCapture,
+    handleKeyDown,
+    isCapturing: () => capturing,
+  };
 }

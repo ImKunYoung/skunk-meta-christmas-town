@@ -155,6 +155,7 @@ const AUDIO_STORAGE_KEYS = {
   micDeviceId: 'coco.micDeviceId',
   speakerDeviceId: 'coco.speakerDeviceId',
   micMode: 'coco.micMode',
+  pttKey: 'coco.pttKey',
   joinMuted: 'coco.joinMuted',
   chatAlerts: 'coco.chatAlerts',
   desktopAlerts: 'coco.desktopAlerts',
@@ -444,7 +445,10 @@ function updateLocaleButtons() {
 }
 
 function syncMicModeOptionLabel() {
-  const label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
+  const key = (readStorage(AUDIO_STORAGE_KEYS.pttKey) || 'KeyB')
+    .replace(/^Key/, '')
+    .replace('CapsLock', 'Caps Lock');
+  const label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt', { key });
   const pttOption = arrivalMicModeSelect?.querySelector('option[value="ptt"]');
   if (pttOption) pttOption.textContent = label;
   hudSession?.syncMicModeOptionLabel?.(label);
