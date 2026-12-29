@@ -11,6 +11,7 @@ import {
   createVisitorActionRows,
   createVisitorBadges,
   createVisitorVolumeRow,
+  syncHostBadge,
   updateVisitorRowPresence,
   updateVisitorRowRange,
   updateVisitorRowVoice,
@@ -194,9 +195,7 @@ export function createHudRosterUiController({
     nameEl.textContent = `${player.name}${own ? t('hud.youSuffix') : ''}`;
     const hostBadge = doc.createElement('span');
     hostBadge.className = 'roster-host-badge';
-    hostBadge.textContent = t('roster.hostBadge');
-    hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
-    hostBadge.hidden = true;
+    syncHostBadge(hostBadge, false, t('roster.hostBadge'), t('roster.hostBadgeAria'));
     const presenceBadge = doc.createElement('span');
     presenceBadge.className = 'presence-badge';
     presenceBadge.hidden = true;
