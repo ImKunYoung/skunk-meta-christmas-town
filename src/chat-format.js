@@ -688,7 +688,9 @@ export function populateChatLine(line, payload, ctx) {
     const isQuoteDeleted = Boolean(replyTo.deleted);
     const quoteBtn = doc.createElement('button');
     quoteBtn.type = 'button';
-    quoteBtn.className = isQuoteDeleted ? 'chat-reply-quote is-deleted' : 'chat-reply-quote';
+    quoteBtn.className = isQuoteDeleted
+      ? 'chat-reply-quote target-min is-deleted'
+      : 'chat-reply-quote target-min';
     quoteBtn.dataset.replyToId = replyTo.messageId;
     quoteBtn.dataset.replyToDeleted = String(isQuoteDeleted);
     quoteBtn.dataset.replyToName = replyTo.name ?? '';

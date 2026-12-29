@@ -524,6 +524,10 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
 
     const quoteBtn = roomLine.querySelectorAll('.chat-reply-quote')[0];
     assert.ok(quoteBtn, 'expected clickable .chat-reply-quote');
+    assert.ok(
+      quoteBtn.classList.contains('target-min'),
+      'expected .chat-reply-quote to include .target-min',
+    );
     assert.equal(
       quoteBtn.getAttribute('aria-label'),
       'Alice Where are we meeting?, jump to quoted message',
@@ -578,6 +582,10 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
     assert.equal(nearbyLine.querySelectorAll('.chat-reply-btn').length, 1);
     assert.equal(nearbyLine.querySelectorAll('.chat-pin-btn').length, 0);
     const deletedQuote = nearbyLine.querySelectorAll('.chat-reply-quote')[0];
+    assert.ok(
+      deletedQuote.classList.contains('target-min'),
+      'expected deleted .chat-reply-quote to include .target-min',
+    );
     assert.ok(deletedQuote.classList.contains('is-deleted'));
     assert.equal(deletedQuote.getAttribute('aria-label'), null);
     assert.equal(
