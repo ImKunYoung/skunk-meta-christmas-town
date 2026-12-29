@@ -7,8 +7,10 @@ import { syncToggleButton } from './audio-check-ui.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { syncRosterRowActionControls } from './hud-session.js';
 import { t as defaultTranslate } from './i18n-core.js';
-import { syncPresenceBadge } from './presence.js';
+import { syncHostBadge, syncPresenceBadge } from './presence.js';
 import { syncRosterRowRange, syncRosterRowVoiceState } from './roster-perf.js';
+
+export { syncHostBadge };
 
 export function computeVisitorCardPosition({
   anchorX = 0,
@@ -342,9 +344,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
 
   const hostBadge = doc.createElement('span');
   hostBadge.className = 'roster-host-badge';
-  hostBadge.textContent = t('roster.hostBadge');
-  hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
-  hostBadge.hidden = true;
+  syncHostBadge(hostBadge, false, t('roster.hostBadge'), t('roster.hostBadgeAria'));
 
   const presenceBadge = doc.createElement('span');
   presenceBadge.className = 'presence-badge';
@@ -458,8 +458,6 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   };
 }
 
-const HOST_CONFIRM_TIMEOUT_MS = 4000;
-
 function clearHostConfirmDataset(button) {
   if (!button) return;
   delete button.dataset.confirm;
@@ -484,6 +482,7 @@ function bindTwoStepHostAction({
   others,
   translate,
   announcer,
+  onArm = null,
   onBefore,
   onConfirm,
   labelKey,
@@ -491,16 +490,12 @@ function bindTwoStepHostAction({
   confirmLabelKey,
   confirmAriaKey,
   dedupeKey,
-  timeoutMs = HOST_CONFIRM_TIMEOUT_MS,
+  cancelDedupeKey = `${dedupeKey}-cancel`,
 }) {
-  if (!button) return;
-  let confirmTimer = null;
+  if (!button) return () => {};
 
   function clearConfirm() {
-    if (confirmTimer !== null) {
-      clearTimeout(confirmTimer);
-      confirmTimer = null;
-    }
+    if (button.dataset.confirm !== 'true' && button.dataset.confirmId === undefined) return;
     clearHostConfirmDataset(button);
     const id = getPeerId();
     const live = id ? others.get(id) : null;
@@ -521,10 +516,7 @@ function bindTwoStepHostAction({
       onConfirm?.(id);
       return;
     }
-    if (confirmTimer !== null) {
-      clearTimeout(confirmTimer);
-      confirmTimer = null;
-    }
+    onArm?.();
     const live = others.get(id);
     button.dataset.confirm = 'true';
     button.dataset.confirmId = id;
@@ -534,11 +526,27 @@ function bindTwoStepHostAction({
       button.setAttribute('aria-label', aria);
       announcer?.announcePolite?.(aria, { dedupeKey, forceRepeat: true });
     }
-    confirmTimer = setTimeout(() => {
-      confirmTimer = null;
-      clearConfirm();
-    }, timeoutMs);
   });
+
+  button.addEventListener('keydown', (event) => {
+    if (event?.key !== 'Escape' || button.dataset.confirm !== 'true') return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    clearConfirm();
+    if (translate) {
+      announcer?.announcePolite?.(translate('moderation.confirmCancelled'), {
+        dedupeKey: cancelDedupeKey,
+        forceRepeat: true,
+      });
+    }
+  });
+
+  button.addEventListener('blur', () => {
+    if (button.dataset.confirm !== 'true') return;
+    clearConfirm();
+  });
+
+  return clearConfirm;
 }
 
 export function syncVisitorHostActions(
@@ -712,12 +720,15 @@ export function bindVisitorControlHandlers(
     const id = getPeerId();
     if (id) requestHostLowerHand?.(id);
   });
-  bindTwoStepHostAction({
+  let clearTransferConfirm = () => {};
+  let clearKickConfirm = () => {};
+  clearTransferConfirm = bindTwoStepHostAction({
     button: controls.hostTransferButton,
     getPeerId,
     others,
     translate,
     announcer,
+    onArm: () => clearKickConfirm(),
     onBefore: onBeforeTransferHost,
     onConfirm: requestHostTransfer,
     labelKey: 'moderation.makeHost',
@@ -726,12 +737,13 @@ export function bindVisitorControlHandlers(
     confirmAriaKey: 'moderation.makeHostConfirmAria',
     dedupeKey: 'host-transfer-confirm',
   });
-  bindTwoStepHostAction({
+  clearKickConfirm = bindTwoStepHostAction({
     button: controls.hostKickButton,
     getPeerId,
     others,
     translate,
     announcer,
+    onArm: () => clearTransferConfirm(),
     onBefore: onBeforeKick,
     onConfirm: requestHostKickPeer,
     labelKey: 'moderation.kick',
@@ -885,11 +897,7 @@ export function updateVisitorRowVoice(
   const hostStr = String(isPeerHost);
   if (row.item.dataset.host !== hostStr) row.item.dataset.host = hostStr;
   if (row.hostBadge) {
-    row.hostBadge.hidden = !isPeerHost;
-    if (refreshStatic) {
-      row.hostBadge.textContent = t('roster.hostBadge');
-      row.hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
-    }
+    syncHostBadge(row.hostBadge, isPeerHost, t('roster.hostBadge'), t('roster.hostBadgeAria'));
   }
   if (row.blockedBadge) {
     row.blockedBadge.hidden = !blocked;

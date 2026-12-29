@@ -297,6 +297,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   } = options;
 
   const agents = [];
+  const agentsById = new Map();
   const musicalAgents = [];
   const batcher = createInstancedBatcher(scene, { colorMaterial: coatMat });
   const getBucketIndex = (geo, mat) => batcher.registerBucket(geo, mat);
@@ -379,6 +380,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       bF: 0,
     };
     agents.push(agent);
+    agentsById.set(agent.id, agent);
     if (isMusical) musicalAgents.push(agent);
   }
 
@@ -978,6 +980,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
         // Compose 4 limb world matrices (side = -1 left, +1 right)
         const prop = a.def.prop;
+        const sound = a.def.sound;
         for (let li = 0; li < 2; li++) {
           const side = li === 0 ? -1 : 1;
           const sw = moving ? sin(a.stride) * side : 0;
@@ -999,8 +1002,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           } else if (talkT <= 0 && prop === 'accordion') {
             armRx = -0.82;
             armRz = side * (0.2 + sin(time * 5.6 + rPhase) * 0.12);
-          } else if (talkT <= 0 && prop === 'maracas') {
+          } else if (talkT <= 0 && (prop === 'maracas' || sound === 'maracas')) {
             armRx = -1.15 + sin(time * 12 + rPhase + side * 1.4) * 0.42;
+          } else if (talkT <= 0 && sound === 'singer') {
+            armRx = -0.95 + sin(rPhase + side * 0.5) * 0.24 - a.phrasePulse * 0.28;
+            armRz = side * (0.28 + sin(rPhase * 0.5) * 0.1 + a.phrasePulse * 0.14);
           } else if (moving) {
             armRx = -sw * 0.42;
           } else {
@@ -1090,9 +1096,14 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     agent.dwellTimer = 0;
     const loc = localizeNpc(agent.def);
     const lines = loc.lines;
-    const ctxMap = agent.lineCursor > 0 && context && loc.context;
+    const coreDone = agent.lineCursor >= lines.length;
+    const canServeContext =
+      agent.lineCursor > 0 &&
+      context &&
+      loc.context &&
+      (coreDone || (!agent._lastWasCtx && (agent._coreCtxCount ?? 0) < 1));
     let text;
-    if (ctxMap) {
+    if (canServeContext) {
       if (!agent._sc) agent._sc = new Set();
       const locKey = getLocale();
       const hits = {
@@ -1102,13 +1113,15 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           context.discoveredCount > 0 ||
           (context.discoveredSpots?.size ?? context.discoveredSpots?.length ?? 0) > 0,
         district: context.district || context.area,
-        repeat: context.repeat ?? agent.lineCursor > 0,
+        repeat: coreDone && (context.repeat ?? true),
       };
       for (const k in hits) {
         const tag = `${locKey}:${k}`;
-        if (hits[k] && ctxMap[k] && !agent._sc.has(tag)) {
+        if (hits[k] && loc.context[k] && !agent._sc.has(tag)) {
           agent._sc.add(tag);
-          text = ctxMap[k];
+          text = loc.context[k];
+          agent._lastWasCtx = true;
+          if (!coreDone) agent._coreCtxCount = (agent._coreCtxCount ?? 0) + 1;
           break;
         }
       }
@@ -1116,6 +1129,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     if (!text) {
       text = lines.length ? lines[agent.lineCursor % lines.length] : '';
       agent.lineCursor += 1;
+      agent._lastWasCtx = false;
     }
     return { name: loc.name, role: loc.role, text, prop: agent.def.prop, sound: agent.def.sound };
   }
@@ -1147,6 +1161,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
   function getAgents() {
     return agents;
+  }
+
+  function getAgentById(id) {
+    return agentsById.get(id) ?? null;
   }
 
   function applySocialReaction(
@@ -1304,6 +1322,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     reactToTransitArrival,
     refreshLocale,
     getAgents,
+    getAgentById,
     isPlanningComplete,
     count: agents.length,
     setScale,

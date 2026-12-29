@@ -1053,6 +1053,7 @@ export const MESSAGES_EN_HUD = {
   'moderation.makeHostAria': 'Make host: {name}',
   'moderation.makeHostConfirm': 'Confirm host?',
   'moderation.makeHostConfirmAria': 'Confirm host? Transfer room host to {name}',
+  'moderation.confirmCancelled': 'Confirmation cancelled.',
   'moderation.mutedByHostTitle': 'Microphone muted by host',
   'moderation.mutedByHostDetail':
     'The room host turned off your microphone. You can unmute yourself anytime.',
