@@ -5,10 +5,13 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import * as THREE from 'three';
 import { createServer } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
 import { canStand, floorAt, regionAt, speakers } from '../shared/navigation.js';
+import { createSoaringAlebrijes } from '../src/alebrijes.js';
 import {
+  ALEBRIJE_FLYBY_MAX_DIST,
   ALEBRIJE_FLYBY_MAX_HORIZ_DIST,
   ALEBRIJE_SCAN_CADENCE_SEC,
   ALEBRIJE_VOICE_PALETTES,
@@ -3204,7 +3207,7 @@ test('update(dt, listener, agents, alebrijes) schedules panned overhead flybys o
   assert.ok(ALEBRIJE_SCAN_CADENCE_SEC >= 0.16);
   assert.ok(alebrijeFlybyAttenuation(18) === 1);
   assert.ok(alebrijeFlybyAttenuation(30) > 0 && alebrijeFlybyAttenuation(30) < 1);
-  assert.equal(alebrijeFlybyAttenuation(60), 0);
+  assert.equal(alebrijeFlybyAttenuation(ALEBRIJE_FLYBY_MAX_DIST), 0);
 
   const { withMockWindow } = createMockAudioEnv();
   withMockWindow(({ nodes, panners, scheduled, pannerUsageEvents, advanceTo }) => {
@@ -3331,6 +3334,53 @@ test('update(dt, listener, agents, alebrijes) schedules panned overhead flybys o
       'slower eagle wingBeatRate (3.5) must space wingbeat pulses wider than hummingbird (7.4)',
     );
   });
+});
+
+test('all spots in shared/district.json can trigger alebrije flyby audio with attenuation >= 0.03', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const defs = alebrijes.getDefinitions();
+  assert.equal(defs.length, 12);
+
+  const reachable = new Set();
+  const targetScratch = {
+    id: '',
+    archetype: null,
+    wingBeatRate: 5.2,
+    x: 0,
+    y: 0,
+    z: 0,
+    north: 0,
+    horizDist: 0,
+    dist: 0,
+    swooping: false,
+  };
+
+  // Sample orbits over a full cycle (period <= 2*pi/0.18 ~= 35s) at 0.25s steps
+  for (let t = 0; t <= 40; t += 0.25) {
+    alebrijes.update(t);
+    for (const spot of district.spots) {
+      if (reachable.has(spot.id)) continue;
+      const target = alebrijes.queryNearestAudioTarget(
+        spot.x,
+        spot.north,
+        spot.floor,
+        ALEBRIJE_FLYBY_MAX_HORIZ_DIST,
+        targetScratch,
+      );
+      if (target && alebrijeFlybyAttenuation(target.dist) >= 0.03) {
+        reachable.add(spot.id);
+      }
+    }
+    if (reachable.size === district.spots.length) break;
+  }
+
+  const unreachable = district.spots.filter((s) => !reachable.has(s.id)).map((s) => s.id);
+  assert.deepEqual(
+    unreachable,
+    [],
+    `expected 100% of ${district.spots.length} spots to trigger alebrije flyby audio (>= 0.03), missed: ${unreachable.join(', ')}`,
+  );
 });
 
 test('playAlebrijeChime plays panned archetype voices without wing sweep, respects sfxVolume, and is forwarded by src/main.js', () => {

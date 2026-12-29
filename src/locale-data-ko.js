@@ -259,6 +259,27 @@ export const NPC_KO = {
   'npc-casa-arco-w': {
     role: '별빛 아치 카사 별지기',
   },
+  'npc-casa-w5-parlor': {
+    role: '서쪽 5층 사랑방 안주인',
+  },
+  'npc-casa-e5-study': {
+    role: '동쪽 5층 별빛 서재 학자',
+  },
+  'npc-casa-e4-hearth': {
+    role: '동쪽 4층 화롯방 기타리스트',
+  },
+  'npc-station-upper-balcony': {
+    role: '중앙역 상층 회랑 안내원',
+  },
+  'npc-station-clock-bridge': {
+    role: '황금 시계 다리 바이올리니스트',
+  },
+  'npc-station-puerta-sur': {
+    role: '남쪽 관문역 역무원',
+  },
+  'npc-station-acantilado-nw': {
+    role: '북서쪽 절벽역 역무원',
+  },
 };
 
 export const EVENT_KO_TITLE = {

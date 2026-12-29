@@ -2678,12 +2678,12 @@ function validateAuthoredNpcs(npcs) {
 
 test('authored NPCs: every waypoint passes canStand() without snapping and every moving segment passes direct moveFloor()', () => {
   const { npcs } = district;
-  assert.equal(npcs.length, 85, `expected 85 authored NPCs, got ${npcs.length}`);
+  assert.equal(npcs.length, 92, `expected 92 authored NPCs, got ${npcs.length}`);
 
   const { failures, totalWaypoints, totalSegments } = validateAuthoredNpcs(npcs);
   assert.deepEqual(failures, [], `authored NPC navigation failures:\n${failures.join('\n')}`);
-  assert.equal(totalWaypoints, 178, `expected 178 authored waypoints, got ${totalWaypoints}`);
-  assert.equal(totalSegments, 146, `expected 146 directed moving segments, got ${totalSegments}`);
+  assert.equal(totalWaypoints, 189, `expected 189 authored waypoints, got ${totalWaypoints}`);
+  assert.equal(totalSegments, 154, `expected 154 directed moving segments, got ${totalSegments}`);
 
   // Regression spot checks for Estación Central staircase and Arrival Gate walls
   const valeria = npcs.find((n) => n.id === 'npc-station-commuter-1');

@@ -46,7 +46,7 @@ import { matchesAlebrijeSearch, matchesEventSearch } from '../src/search.js';
 const HANGUL = /[가-힣]/;
 
 test('every NPC in shared/district.json has complete EN/KO overlays with baseline and context lines', () => {
-  assert.equal(district.npcs.length, 85);
+  assert.equal(district.npcs.length, 92);
   const npcIds = district.npcs.map((n) => n.id).sort();
   assert.deepEqual(
     Object.keys(NPC_EN).sort(),
@@ -185,7 +185,7 @@ test('every street event in shared/district.json has complete EN and clean KO lo
 });
 
 test('every alebrije in shared/district.json has complete EN and KO name, lore, and district region', () => {
-  assert.equal(district.alebrijes.length, 10);
+  assert.equal(district.alebrijes.length, 12);
   assert.deepEqual(
     Object.keys(ALEBRIJE_EN).sort(),
     district.alebrijes.map((a) => a.id).sort(),
