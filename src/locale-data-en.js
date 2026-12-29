@@ -727,6 +727,16 @@ export const EVENT_EN = {
     detail:
       'Tucked off Clockmaker Alley, gentle guitar chords drift beside a glowing stone hearth!',
   },
+  'evt-casa-w6-hearth': {
+    title: 'West Terrace 6 Summit Hearth Casa',
+    detail:
+      'Off the west summit skywalk, a warm lantern hearth glows beneath the highest terrace skyline!',
+  },
+  'evt-casa-e6-hearth': {
+    title: 'East Terrace 6 Summit Hearth Shrine',
+    detail:
+      'Beyond the east summit skywalk, quiet hearth embers and starlight candles welcome high-terrace travelers!',
+  },
 };
 
 // Korean event title overrides for the 4 events that had English-only titles in district.json
@@ -1111,6 +1121,16 @@ export const SPOT_EN = {
     name: 'Clock Alley Hearth Parlor',
     subtitle: 'Clockmaker Alley Music Nook · Alley Interior',
     action: 'Listen to the Clock Alley Hearth Chords',
+  },
+  'casa-w6-hearth': {
+    name: 'West Terrace 6 Summit Hearth Casa',
+    subtitle: 'Summit Skywalk Hearth Room · Sixth-Tier Interior',
+    action: 'Warm Your Hands at the West Summit Hearth',
+  },
+  'casa-e6-hearth': {
+    name: 'East Terrace 6 Summit Hearth Shrine',
+    subtitle: 'Highest Terrace Lantern Sanctuary · Sixth-Tier Interior',
+    action: 'Light a Summit Hearth Candle',
   },
 };
 

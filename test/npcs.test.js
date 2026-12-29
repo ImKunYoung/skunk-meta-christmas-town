@@ -3814,3 +3814,62 @@ test('all 7 elevated landmarks have at least 1 same-floor resident within |dy| <
     );
   }
 });
+
+test('clustered musical ensembles expose stable ensembleId and ensembleCentroid while solo and non-musical NPCs leave them null', () => {
+  withMockDom(({ namesContainer }) => {
+    const sysA = createNpcSystem(new THREE.Scene(), namesContainer, { isIndexed: () => false });
+    const sysB = createNpcSystem(new THREE.Scene(), namesContainer, { isIndexed: () => false });
+
+    const agentsA = sysA.getAgents();
+    const agentsB = sysB.getAgents();
+    const ensembles = new Map();
+
+    for (let i = 0; i < agentsA.length; i++) {
+      const a = agentsA[i];
+      const b = agentsB[i];
+      assert.equal(a.ensembleId, b.ensembleId, `expected stable ensembleId for ${a.id}`);
+      if (a.ensembleId !== null) {
+        assert.ok(a.isMusical, `non-musical agent ${a.id} must not belong to an ensemble`);
+        assert.equal(a.rhythmTempo, 4.8);
+        assert.ok(a.ensembleCentroid && Object.isFrozen(a.ensembleCentroid));
+        assert.deepEqual(a.ensembleCentroid, b.ensembleCentroid);
+        if (!ensembles.has(a.ensembleId)) ensembles.set(a.ensembleId, []);
+        ensembles.get(a.ensembleId).push(a);
+      } else {
+        assert.equal(a.ensembleCentroid, null, `solo/non-musical ${a.id} must have null centroid`);
+        assert.equal(a.rhythmTempo, 0);
+      }
+    }
+
+    assert.equal(ensembles.size, 5, `expected 5 distinct ensembles, got ${ensembles.size}`);
+    for (const [ensembleId, members] of ensembles) {
+      assert.ok(members.length >= 2, `ensemble ${ensembleId} must have >= 2 members`);
+      const sharedCentroid = members[0].ensembleCentroid;
+      let sx = 0;
+      let sn = 0;
+      let sf = 0;
+      for (const m of members) {
+        assert.equal(m.ensembleCentroid, sharedCentroid);
+        const path = m.def.path;
+        let mx = 0;
+        let mn = 0;
+        let mf = 0;
+        for (const pt of path) {
+          mx += pt[0];
+          mn += pt[1];
+          mf += pt[2];
+        }
+        sx += mx / path.length;
+        sn += mn / path.length;
+        sf += mf / path.length;
+      }
+      assert.ok(Math.abs(sharedCentroid.x - sx / members.length) < 1e-9);
+      assert.ok(Math.abs(sharedCentroid.north - sn / members.length) < 1e-9);
+      assert.ok(Math.abs(sharedCentroid.floor - sf / members.length) < 1e-9);
+    }
+
+    const byId = new Map(agentsA.map((a) => [a.id, a]));
+    assert.equal(byId.get('npc-lower-stroll-2').ensembleId, null);
+    assert.equal(byId.get('npc-plaza-super-musician').ensembleId, null);
+  });
+});
