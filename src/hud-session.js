@@ -5385,6 +5385,13 @@ export function createHudSession(bridge) {
 
     if (act.type === 'npc') {
       if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
+      const setNpcTalkPending = (pending) => {
+        if (typeof npcTalkPending !== 'undefined') npcTalkPending = pending;
+        if (typeof spotAction !== 'undefined' && spotAction) {
+          if (pending) spotAction.setAttribute?.('aria-busy', 'true');
+          else spotAction.removeAttribute?.('aria-busy');
+        }
+      };
       const finishNpcTalk = () => {
         if (!self) return;
         const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? '';
@@ -5462,33 +5469,44 @@ export function createHudSession(bridge) {
           }
         }
       };
-      const dialogueLocale = typeof getLocale === 'function' ? getLocale() : 'en';
-      const dialogueReady =
-        typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
-      if (!dialogueReady && typeof loadNpcDialogue === 'function') {
-        if (typeof npcTalkPending !== 'undefined') npcTalkPending = true;
-        void (async () => {
-          try {
-            let targetLocale = dialogueLocale;
-            while (true) {
-              await loadNpcDialogue(targetLocale);
+      const startNpcTalk = () => {
+        if (!self) return;
+        if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
+        const dialogueLocale = typeof getLocale === 'function' ? getLocale() : 'en';
+        const dialogueReady =
+          typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
+        if (!dialogueReady && typeof loadNpcDialogue === 'function') {
+          setNpcTalkPending(true);
+          void (async () => {
+            try {
+              let targetLocale = dialogueLocale;
+              while (true) {
+                await loadNpcDialogue(targetLocale);
+                if (!self) return;
+                const nextLocale = typeof getLocale === 'function' ? getLocale() : targetLocale;
+                if (nextLocale === targetLocale) break;
+                targetLocale = nextLocale;
+                if (typeof hasNpcDialogue === 'function' && hasNpcDialogue(targetLocale)) break;
+              }
+            } catch {
               if (!self) return;
-              const nextLocale = typeof getLocale === 'function' ? getLocale() : targetLocale;
-              if (nextLocale === targetLocale) break;
-              targetLocale = nextLocale;
-              if (typeof hasNpcDialogue === 'function' && hasNpcDialogue(targetLocale)) break;
+              if (typeof showHudDeferredLoadError === 'function') {
+                showHudDeferredLoadError('npc', () => {
+                  if (self) startNpcTalk();
+                });
+              }
+              return;
+            } finally {
+              setNpcTalkPending(false);
             }
-          } catch {
-            return;
-          } finally {
-            if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
-          }
-          if (!self) return;
-          finishNpcTalk();
-        })();
-        return;
-      }
-      finishNpcTalk();
+            if (!self) return;
+            finishNpcTalk();
+          })();
+          return;
+        }
+        finishNpcTalk();
+      };
+      startNpcTalk();
       return;
     }
 

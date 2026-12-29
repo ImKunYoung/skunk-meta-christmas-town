@@ -462,6 +462,37 @@ test('talk gates Talk 1 to lines[0], interleaves context so all core lore finish
   }
 });
 
+test('talk returns empty text without incrementing lineCursor when localized lines are empty', () => {
+  const base = district.npcs[0];
+  const emptyNpc = {
+    ...base,
+    id: 'npc-synthetic-empty-lines',
+    lines: [],
+  };
+  withSyntheticNpcs([emptyNpc], () => {
+    withMockDom(({ namesContainer }) => {
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+      const [agent] = sys.getAgents();
+
+      assert.equal(agent.lineCursor, 0);
+      const res1 = sys.talk(agent, agent.x + 1, agent.north + 1);
+      assert.equal(res1.text, '');
+      assert.equal(agent.lineCursor, 0, 'expected empty lines not to advance lineCursor');
+
+      const res2 = sys.talk(agent, agent.x + 1, agent.north + 1);
+      assert.equal(res2.text, '');
+      assert.equal(agent.lineCursor, 0, 'expected repeated empty talk not to advance lineCursor');
+
+      // Once lines become available, the first line is delivered starting at index 0
+      agent.def.lines = ['First line', 'Second line'];
+      const res3 = sys.talk(agent, agent.x + 1, agent.north + 1);
+      assert.equal(res3.text, 'First line');
+      assert.equal(agent.lineCursor, 1);
+    });
+  });
+});
+
 test('syncMetNpcs toggles data-met on .npc-tag elements without redundant label.hidden writes or removing aria-hidden', () => {
   withMockDom((dom) => {
     const scene = new THREE.Scene();

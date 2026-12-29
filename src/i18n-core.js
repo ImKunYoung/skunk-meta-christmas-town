@@ -768,7 +768,10 @@ export function localizeNpc(def, locale = currentLocale) {
         targetLocale === 'ko'
           ? (dialogue?.lines ?? overlay?.lines ?? def.lines ?? enDialogue?.lines ?? en?.lines ?? [])
           : (dialogue?.lines ?? overlay?.lines ?? def.lines ?? []),
-      context: dialogue?.context ?? overlay?.context,
+      context:
+        targetLocale === 'ko'
+          ? (dialogue?.context ?? overlay?.context ?? enDialogue?.context ?? en?.context)
+          : (dialogue?.context ?? overlay?.context),
     };
   }
   return {
