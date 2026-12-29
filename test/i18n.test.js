@@ -2463,3 +2463,28 @@ test('alebrije archetypes and collection milestone HUD keys have EN/KO parity, H
     );
   }
 });
+
+test('District Map stacked pin picker and stack badge keys have EN/KO parity and matching placeholders', () => {
+  const pickerKeys = [
+    'map.pickerHeading',
+    'map.pickerAria',
+    'map.pickerCloseAria',
+    'map.pickerOpenedAnnounce',
+    'map.pickerClosedAnnounce',
+    'map.stackBadgeAriaSingular',
+    'map.stackBadgeAriaPlural',
+  ];
+  for (const key of pickerKeys) {
+    const enVal = MESSAGES.en[key];
+    const koVal = MESSAGES.ko[key];
+    assert.ok(typeof enVal === 'string' && enVal.trim().length > 0, `Missing EN key: ${key}`);
+    assert.ok(typeof koVal === 'string' && koVal.trim().length > 0, `Missing KO key: ${key}`);
+    assert.ok(!HANGUL.test(enVal), `Hangul leaked in EN key ${key}: ${enVal}`);
+    assert.ok(HANGUL.test(koVal), `Expected Hangul in KO key ${key}: ${koVal}`);
+    assert.deepEqual(
+      extractPlaceholders(koVal),
+      extractPlaceholders(enVal),
+      `Placeholder mismatch between EN and KO for ${key}`,
+    );
+  }
+});

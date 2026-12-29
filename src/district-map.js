@@ -148,9 +148,49 @@ const PIN_OVERLAY_BUFFER_PX = 14;
 const MIN_PIN_TARGET_PX = 24;
 const MIN_PIN_TOUCH_TARGET_PX = 44;
 const MIN_PIN_HIT_RADIUS = 11;
+const LANDMARK_HIT_RADIUS = 11;
+const TRANSIT_HIT_RADIUS = 12;
+const CO_LOCATED_LANDMARK_EPS = 0.01;
+const LANDMARK_OFFSET_RADIUS = 4.5;
 const WAYPOINT_REACH_DIST = 5.5;
 const WAYPOINT_REACH_FLOOR = 3.2;
 const SELECTION_RETICLE_KINDS = new Set(['event', 'npc', 'alebrije']);
+
+export function computeCoLocatedLandmarkOffsets(rawSpots) {
+  const offsets = new Map();
+  const nonStations = rawSpots.filter((s) => s.kind !== 'station');
+  const visited = new Set();
+
+  for (let i = 0; i < nonStations.length; i += 1) {
+    if (visited.has(i)) continue;
+    const seed = nonStations[i];
+    const group = [seed];
+    visited.add(i);
+    for (let j = i + 1; j < nonStations.length; j += 1) {
+      if (visited.has(j)) continue;
+      const other = nonStations[j];
+      if (Math.hypot(other.x - seed.x, other.north - seed.north) <= CO_LOCATED_LANDMARK_EPS) {
+        visited.add(j);
+        group.push(other);
+      }
+    }
+    if (group.length <= 1) continue;
+    group.sort((a, b) => {
+      const floorDiff = (b.floor ?? 0) - (a.floor ?? 0);
+      if (Math.abs(floorDiff) > 1e-6) return floorDiff;
+      return String(a.id).localeCompare(String(b.id));
+    });
+    for (let idx = 0; idx < group.length; idx += 1) {
+      const angle = -Math.PI * 0.75 + (idx * Math.PI * 2) / group.length;
+      offsets.set(group[idx].id, {
+        x: Number((Math.cos(angle) * LANDMARK_OFFSET_RADIUS).toFixed(2)),
+        y: Number((Math.sin(angle) * LANDMARK_OFFSET_RADIUS).toFixed(2)),
+      });
+    }
+  }
+
+  return offsets;
+}
 
 function isAerialTarget(target) {
   return Boolean(target && (target.kind === 'alebrije' || Number.isFinite(target.orbitFloor)));
@@ -266,6 +306,7 @@ export function createDistrictMap({
   const modalRegions = get('modal-map-regions');
   const modalTransitLayer = get('modal-map-transit');
   const modalLandmarksLayer = get('modal-map-landmarks');
+  let modalClustersLayer = get('modal-map-clusters');
   const modalNpcsLayer = get('modal-map-npcs');
   const modalAlebrijesLayer = get('modal-map-alebrijes');
   const modalVisitorsLayer = get('modal-map-visitors');
@@ -282,6 +323,10 @@ export function createDistrictMap({
   const zoomOutBtn = get('map-zoom-out');
   const zoomResetBtn = get('map-zoom-reset');
   const zoomControls = mapStage?.querySelector?.('.map-zoom-controls') ?? null;
+  const pinPicker = get('map-pin-picker');
+  const pinPickerTitle = get('map-pin-picker-title');
+  const pinPickerCloseBtn = get('map-pin-picker-close');
+  const pinPickerList = get('map-pin-picker-list');
   const detailCard = get('map-detail-card');
   const detailTitle = get('map-detail-title');
   const detailMeta = get('map-detail-meta');
@@ -349,11 +394,16 @@ export function createDistrictMap({
   let centerX = vbX + vbW / 2;
   let centerY = vbY + vbH / 2;
   let lastPinScaleZoom = null;
+  let lastPinScaleNum = 1;
   let lastPinHitScaleValue = '';
   let lastPinHitScaleDesktopValue = '';
+  let lastPinHitScaleNum = 1;
+  let lastPinHitScaleDesktopNum = 1;
   let lastPinHitScaleZoom = null;
   let lastPinHitRectW = null;
   let lastPinHitRectH = null;
+  let lastPointerType = 'mouse';
+  let lastClusterSignature = '';
   let cachedSvgRect = null;
   let viewBoxRafId = 0;
   let cachedMapRect = null;
@@ -378,6 +428,10 @@ export function createDistrictMap({
 
   const spotPinEls = new Map();
   const transitPinEls = new Map();
+  const pinStackCounts = new Map();
+  const clusterBadgePool = [];
+  const pickerItemPool = [];
+  let openPickerState = null;
   const npcPinEls = new Map();
   const alebrijePinEls = new Map();
   const visitorPins = new Map();
@@ -405,13 +459,19 @@ export function createDistrictMap({
     ({ vbX, vbY, vbW, vbH } = nextGeometry.bounds);
     centerX = vbX + vbW / 2;
     centerY = vbY + vbH / 2;
-    enrichedSpots = spots.map((s) => ({
-      ...s,
-      category: spotCategory(s.kind),
-      district: districtOf(s.x, s.north, s.floor),
-      vx: s.x,
-      vy: -s.north,
-    }));
+    const landmarkOffsets = computeCoLocatedLandmarkOffsets(spots);
+    enrichedSpots = spots.map((s) => {
+      const offset = landmarkOffsets.get(s.id) ?? { x: 0, y: 0 };
+      return {
+        ...s,
+        category: spotCategory(s.kind),
+        district: districtOf(s.x, s.north, s.floor),
+        visualOffsetX: offset.x,
+        visualOffsetY: offset.y,
+        vx: Number((s.x + offset.x).toFixed(2)),
+        vy: Number((-s.north + offset.y).toFixed(2)),
+      };
+    });
     const stationSpots = enrichedSpots.filter((s) => s.kind === 'station');
     platforms = allTransitPlatforms().map((p, idx, all) => {
       const sameSpotCount = all
@@ -661,6 +721,9 @@ export function createDistrictMap({
       }
     }
 
+    lastPinHitScaleNum = nextScale;
+    lastPinHitScaleDesktopNum = nextDesktopScale;
+
     const nextValue = String(nextScale);
     if (nextValue !== lastPinHitScaleValue) {
       lastPinHitScaleValue = nextValue;
@@ -690,24 +753,29 @@ export function createDistrictMap({
     );
     if (zoom !== lastPinScaleZoom) {
       lastPinScaleZoom = zoom;
-      mapSvg.style.setProperty('--pin-scale', String(1 / zoom ** 0.55));
+      lastPinScaleNum = 1 / zoom ** 0.55;
+      mapSvg.style.setProperty('--pin-scale', String(lastPinScaleNum));
     }
     syncPinHitScale(w, h);
+    syncPinClusters();
     syncPanButtonStates(minCx, maxCx, minCy, maxCy);
   }
 
   function zoomIn() {
+    closePinPicker();
     zoom = Math.min(MAX_ZOOM, Number((zoom * 1.4).toFixed(2)));
     applyViewBox();
   }
 
   function zoomOut() {
+    closePinPicker();
     zoom = Math.max(MIN_ZOOM, Number((zoom / 1.4).toFixed(2)));
     applyViewBox();
   }
 
   function panBy(dxSteps, dySteps, multiplier = 1) {
     if (zoom <= MIN_ZOOM) return;
+    closePinPicker();
     const w = vbW / zoom;
     const h = vbH / zoom;
     centerX += dxSteps * w * PAN_STEP_RATIO * multiplier;
@@ -783,6 +851,7 @@ export function createDistrictMap({
   }
 
   function resetView() {
+    closePinPicker();
     zoom = 1;
     centerX = vbX + vbW / 2;
     centerY = vbY + vbH / 2;
@@ -949,22 +1018,36 @@ export function createDistrictMap({
     );
   }
 
+  function formatPinStackSuffix(key) {
+    const stackCount = pinStackCounts.get(key) ?? 0;
+    if (stackCount <= 0) return '';
+    return `, ${
+      stackCount === 1
+        ? t('map.stackBadgeAriaSingular')
+        : t('map.stackBadgeAriaPlural', { count: stackCount })
+    }`;
+  }
+
   function transitPinAriaLabel(p) {
     const locName = localizeStation(p);
     const locDistrict = localizedDistrict(p.district);
     const stationType = p.isCable ? t('map.cableCarTerminal') : t('map.trolleyStation');
+    const elev = formatLocalizedElevation(p.floor);
+    const stackSuffix = formatPinStackSuffix(`transit:${p.id}`);
     if (p.spotId) {
       const status = isPlatformDiscovered(p) ? t('map.discovered') : t('map.undiscovered');
-      return `${locName}, ${stationType}, ${status}, ${locDistrict}`;
+      return `${locName}, ${stationType}, ${status}, ${locDistrict}, ${elev}${stackSuffix}`;
     }
-    return `${locName}, ${stationType}, ${locDistrict}`;
+    return `${locName}, ${stationType}, ${locDistrict}, ${elev}${stackSuffix}`;
   }
 
   function spotPinAriaLabel(s) {
     const locSpot = localizeSpot(s);
     const locDistrict = localizedDistrict(s.district);
     const status = discoveredSpots.has(s.id) ? t('map.discovered') : t('map.undiscovered');
-    return `${locSpot.name}, ${status}, ${locDistrict}`;
+    const elev = formatLocalizedElevation(s.floor);
+    const stackSuffix = formatPinStackSuffix(`spot:${s.id}`);
+    return `${locSpot.name}, ${status}, ${locDistrict}, ${elev}${stackSuffix}`;
   }
 
   function npcPinAriaLabel(n) {
@@ -1049,6 +1132,379 @@ export function createDistrictMap({
     return g;
   }
 
+  function shouldUseTouchHitScale(pointerType = lastPointerType) {
+    if (pointerType === 'touch' || pointerType === 'pen') return true;
+    const mediaMatch = globalThis.window?.matchMedia?.(
+      '(pointer: coarse), (max-width: 900px)',
+    )?.matches;
+    if (typeof mediaMatch === 'boolean') return mediaMatch;
+    const rectW = cachedMapRect?.width ?? cachedSvgRect?.width ?? lastPinHitRectW ?? 0;
+    return rectW > 0 && rectW <= 480;
+  }
+
+  function getEffectivePinHitRadius(baseRadius, useTouchScale) {
+    const hitScale = useTouchScale ? lastPinHitScaleNum : lastPinHitScaleDesktopNum;
+    return baseRadius * lastPinScaleNum * hitScale;
+  }
+
+  function getVisibleStaticPinEntries() {
+    const entries = [];
+    for (const s of enrichedSpots) {
+      if (s.kind === 'station') continue;
+      const el = spotPinEls.get(s.id);
+      if (!el || el.classList.contains('is-dimmed')) continue;
+      entries.push({
+        key: `spot:${s.id}`,
+        kind: 'spot',
+        id: s.id,
+        item: s,
+        el,
+        vx: s.vx,
+        vy: s.vy,
+        floor: s.floor ?? 0,
+        hitRadius: LANDMARK_HIT_RADIUS,
+      });
+    }
+    for (const p of platforms) {
+      const el = transitPinEls.get(p.id);
+      if (!el || el.classList.contains('is-dimmed')) continue;
+      entries.push({
+        key: `transit:${p.id}`,
+        kind: 'transit',
+        id: p.id,
+        item: p,
+        el,
+        vx: p.vx,
+        vy: p.vy,
+        floor: p.floor ?? 0,
+        hitRadius: TRANSIT_HIT_RADIUS,
+      });
+    }
+    return entries;
+  }
+
+  function sortStaticPinEntries(entries) {
+    return [...entries].sort((a, b) => {
+      const floorDiff = (b.floor ?? 0) - (a.floor ?? 0);
+      if (Math.abs(floorDiff) > 1e-6) return floorDiff;
+      const nameA = a.kind === 'transit' ? localizeStation(a.item) : localizeSpot(a.item).name;
+      const nameB = b.kind === 'transit' ? localizeStation(b.item) : localizeSpot(b.item).name;
+      return nameA.localeCompare(nameB);
+    });
+  }
+
+  function collectOverlappingStaticPins(
+    clickedKind,
+    clickedId,
+    { useTouchScale = shouldUseTouchHitScale() } = {},
+  ) {
+    const visible = getVisibleStaticPinEntries();
+    const clicked = visible.find((entry) => entry.kind === clickedKind && entry.id === clickedId);
+    if (!clicked) return [];
+    const clickedR = getEffectivePinHitRadius(clicked.hitRadius, useTouchScale);
+    const overlapping = [];
+    for (const entry of visible) {
+      if (entry === clicked) {
+        overlapping.push(entry);
+        continue;
+      }
+      const entryR = getEffectivePinHitRadius(entry.hitRadius, useTouchScale);
+      if (Math.hypot(entry.vx - clicked.vx, entry.vy - clicked.vy) <= clickedR + entryR) {
+        overlapping.push(entry);
+      }
+    }
+    return sortStaticPinEntries(overlapping);
+  }
+
+  function ensureClusterBadgeNode(index) {
+    let badge = clusterBadgePool[index];
+    if (badge) return badge;
+    const g = svgEl('g', { class: 'map-cluster-badge', 'aria-hidden': 'true' });
+    const inner = svgEl('g', { class: 'pin-scale-group' });
+    const pill = svgEl('rect', {
+      class: 'map-cluster-badge-pill',
+      x: '3',
+      y: '-17',
+      width: '18',
+      height: '14',
+      rx: '7',
+    });
+    const text = svgEl('text', {
+      class: 'map-cluster-badge-text',
+      x: '12',
+      y: '-10',
+    });
+    inner.append(pill, text);
+    g.append(inner);
+    badge = { g, pill, text };
+    clusterBadgePool[index] = badge;
+    return badge;
+  }
+
+  function syncPinClusters({ force = false } = {}) {
+    if (!districtInitialized || (spotPinEls.size === 0 && transitPinEls.size === 0)) return;
+    const useTouchScale = shouldUseTouchHitScale();
+    const hitScale = useTouchScale ? lastPinHitScaleNum : lastPinHitScaleDesktopNum;
+    const signature = `${zoom}|${hitScale.toFixed(4)}|${useTouchScale ? 1 : 0}|${activeFilter}|${searchQuery}`;
+    if (!force && signature === lastClusterSignature) return;
+    lastClusterSignature = signature;
+
+    const visible = getVisibleStaticPinEntries();
+    const radii = visible.map((entry) => getEffectivePinHitRadius(entry.hitRadius, useTouchScale));
+    const visited = new Uint8Array(visible.length);
+    const prevCounts = new Map(pinStackCounts);
+    pinStackCounts.clear();
+
+    const clusters = [];
+    for (let i = 0; i < visible.length; i += 1) {
+      if (visited[i]) continue;
+      const queue = [i];
+      visited[i] = 1;
+      const members = [];
+      while (queue.length > 0) {
+        const cur = queue.pop();
+        members.push(visible[cur]);
+        for (let j = 0; j < visible.length; j += 1) {
+          if (visited[j]) continue;
+          const dist = Math.hypot(visible[cur].vx - visible[j].vx, visible[cur].vy - visible[j].vy);
+          if (dist <= radii[cur] + radii[j]) {
+            visited[j] = 1;
+            queue.push(j);
+          }
+        }
+      }
+      if (members.length >= 2) {
+        const extraCount = members.length - 1;
+        for (const member of members) {
+          pinStackCounts.set(member.key, extraCount);
+        }
+        // Anchor badge to the top-painted member in this cluster (transit after landmarks)
+        const anchor = members[members.length - 1];
+        clusters.push({ anchor, extraCount, size: members.length });
+      }
+    }
+
+    if (!modalClustersLayer) {
+      modalClustersLayer = get('modal-map-clusters');
+    }
+    if (modalClustersLayer) {
+      const desiredBadges = [];
+      for (let i = 0; i < clusters.length; i += 1) {
+        const { anchor, extraCount, size } = clusters[i];
+        const badge = ensureClusterBadgeNode(i);
+        setAttrIfChanged(
+          badge.g,
+          'transform',
+          `translate(${anchor.vx.toFixed(2)} ${anchor.vy.toFixed(2)})`,
+        );
+        setAttrIfChanged(badge.g, 'data-cluster-size', String(size));
+        const label = `+${extraCount}`;
+        const width = label.length >= 3 ? '23' : '18';
+        const textX = label.length >= 3 ? '14.5' : '12';
+        setAttrIfChanged(badge.pill, 'width', width);
+        setAttrIfChanged(badge.text, 'x', textX);
+        setTextIfChanged(badge.text, label);
+        desiredBadges.push(badge.g);
+      }
+      if (desiredBadges.length > 0 || (modalClustersLayer.children?.length ?? 0) > 0) {
+        reconcileChildren(modalClustersLayer, desiredBadges);
+      }
+    }
+
+    for (const s of enrichedSpots) {
+      if (s.kind === 'station') continue;
+      const key = `spot:${s.id}`;
+      if ((prevCounts.get(key) ?? 0) !== (pinStackCounts.get(key) ?? 0)) {
+        const el = spotPinEls.get(s.id);
+        if (el) setAttrIfChanged(el, 'aria-label', spotPinAriaLabel(s));
+      }
+    }
+    for (const p of platforms) {
+      const key = `transit:${p.id}`;
+      if ((prevCounts.get(key) ?? 0) !== (pinStackCounts.get(key) ?? 0)) {
+        const el = transitPinEls.get(p.id);
+        if (el) setAttrIfChanged(el, 'aria-label', transitPinAriaLabel(p));
+      }
+    }
+  }
+
+  function formatPickerEntryMeta(entry) {
+    if (entry.kind === 'transit') {
+      const p = entry.item;
+      const typeLabel = p.isCable ? t('map.cableCarTerminal') : t('map.trolleyStation');
+      if (!p.spotId) return typeLabel;
+      const statusLabel = isPlatformDiscovered(p) ? t('map.discovered') : t('map.undiscovered');
+      return `${typeLabel} · ${statusLabel}`;
+    }
+    const s = entry.item;
+    const categoryLabel = localizedCategoryLabel(s.category);
+    const statusLabel = discoveredSpots.has(s.id) ? t('map.discovered') : t('map.undiscovered');
+    return `${categoryLabel} · ${statusLabel}`;
+  }
+
+  function ensurePickerItemButton(index) {
+    let pooled = pickerItemPool[index];
+    if (pooled) return pooled;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'map-pin-picker-item';
+    const main = document.createElement('span');
+    main.className = 'map-pin-picker-item-main';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'map-pin-picker-item-name';
+    const metaEl = document.createElement('span');
+    metaEl.className = 'map-pin-picker-item-meta';
+    main.append(nameEl, metaEl);
+    const elevEl = document.createElement('span');
+    elevEl.className = 'map-pin-picker-item-elev';
+    btn.append(main, elevEl);
+    pooled = { btn, nameEl, metaEl, elevEl, entry: null };
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const targetEntry = pooled.entry;
+      const trigger = openPickerState?.triggerEl ?? null;
+      closePinPicker({ restoreFocus: false, announce: false });
+      if (!targetEntry) return;
+      if (targetEntry.kind === 'transit') {
+        selectTransitPlatform(targetEntry.item, { center: false, trigger });
+      } else {
+        selectJournalEntity('spot', targetEntry.item, { center: false, trigger });
+      }
+    });
+    pickerItemPool[index] = pooled;
+    return pooled;
+  }
+
+  function positionPinPicker(anchorX, anchorY) {
+    if (!pinPicker || typeof mapSvg?.getBoundingClientRect !== 'function') return;
+    const svgRect = mapSvg.getBoundingClientRect();
+    const stageRect =
+      typeof mapStage?.getBoundingClientRect === 'function'
+        ? mapStage.getBoundingClientRect()
+        : svgRect;
+    if (!svgRect || svgRect.width <= 0 || svgRect.height <= 0 || !stageRect) return;
+    const w = vbW / zoom;
+    const h = vbH / zoom;
+    if (w <= 0 || h <= 0) return;
+    const left = centerX - w / 2;
+    const top = centerY - h / 2;
+    const scale = Math.min(svgRect.width / w, svgRect.height / h);
+    if (!Number.isFinite(scale) || scale <= 0) return;
+    const originX = (svgRect.left ?? 0) - (stageRect.left ?? 0) + (svgRect.width - w * scale) / 2;
+    const originY = (svgRect.top ?? 0) - (stageRect.top ?? 0) + (svgRect.height - h * scale) / 2;
+    const screenX = originX + (anchorX - left) * scale;
+    const screenY = originY + (anchorY - top) * scale;
+
+    const pad = 12;
+    const pickerW = Math.min(286, Math.max(180, stageRect.width - pad * 2));
+    const measuredH = pinPicker.offsetHeight > 0 ? pinPicker.offsetHeight : 168;
+    const pickerH = Math.min(280, measuredH);
+
+    let nextLeft = screenX + 20;
+    if (nextLeft + pickerW > stageRect.width - pad) {
+      nextLeft = screenX - pickerW - 20;
+    }
+    nextLeft = Math.max(pad, Math.min(stageRect.width - pickerW - pad, nextLeft));
+
+    let nextTop = screenY - pickerH * 0.45;
+    nextTop = Math.max(pad, Math.min(stageRect.height - pickerH - pad, nextTop));
+
+    pinPicker.style?.setProperty?.('--picker-left', `${Math.round(nextLeft)}px`);
+    pinPicker.style?.setProperty?.('--picker-top', `${Math.round(nextTop)}px`);
+  }
+
+  function renderPinPickerEntries(entries) {
+    if (!pinPicker || !pinPickerList) return;
+    if (pinPickerTitle) {
+      setTextIfChanged(pinPickerTitle, t('map.pickerHeading', { count: entries.length }));
+    }
+    const desiredButtons = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      const pooled = ensurePickerItemButton(i);
+      pooled.entry = entry;
+      const title =
+        entry.kind === 'transit' ? localizeStation(entry.item) : localizeSpot(entry.item).name;
+      setTextIfChanged(pooled.nameEl, title);
+      setTextIfChanged(pooled.metaEl, formatPickerEntryMeta(entry));
+      setTextIfChanged(pooled.elevEl, formatLocalizedElevation(entry.floor));
+      pooled.btn.dataset.pinKind = entry.kind;
+      pooled.btn.dataset.pinId = entry.id;
+      desiredButtons.push(pooled.btn);
+    }
+    reconcileChildren(pinPickerList, desiredButtons);
+  }
+
+  function closePinPicker({ restoreFocus = false, announce = false } = {}) {
+    const wasOpen = Boolean(openPickerState) || Boolean(pinPicker && !pinPicker.hidden);
+    if (!wasOpen) return false;
+    const triggerEl = openPickerState?.triggerEl ?? null;
+    openPickerState = null;
+    triggerEl?.removeAttribute?.('aria-expanded');
+    if (pinPicker) {
+      pinPicker.hidden = true;
+    }
+    if (announce) {
+      announcer?.announce?.(t('map.pickerClosedAnnounce'), { dedupeKey: 'map-pin-picker' });
+    }
+    if (restoreFocus) {
+      const target = resolveReturnFocusTarget(triggerEl, null, mapStage);
+      target?.focus?.({ preventScroll: true });
+    }
+    return true;
+  }
+
+  function openPinPicker(entries, { triggerEl = null, anchorX, anchorY } = {}) {
+    if (!pinPicker || !pinPickerList || entries.length === 0) {
+      const first = entries[0];
+      if (!first) return;
+      if (first.kind === 'transit') {
+        selectTransitPlatform(first.item, { center: false, trigger: triggerEl });
+      } else {
+        selectJournalEntity('spot', first.item, { center: false, trigger: triggerEl });
+      }
+      return;
+    }
+    if (openPickerState?.triggerEl && openPickerState.triggerEl !== triggerEl) {
+      openPickerState.triggerEl.removeAttribute?.('aria-expanded');
+    }
+    openPickerState = { entries, anchorX, anchorY, triggerEl };
+    triggerEl?.setAttribute?.('aria-expanded', 'true');
+    renderPinPickerEntries(entries);
+    pinPicker.hidden = false;
+    positionPinPicker(anchorX, anchorY);
+    pinPickerList.children?.[0]?.focus?.({ preventScroll: true });
+    announcer?.announce?.(t('map.pickerOpenedAnnounce', { count: entries.length }), {
+      dedupeKey: 'map-pin-picker',
+    });
+  }
+
+  function activateStaticPin(kind, item, triggerEl) {
+    if (!pinPicker || !pinPickerList) {
+      if (kind === 'transit') {
+        selectTransitPlatform(item, { center: false, trigger: triggerEl });
+      } else {
+        selectJournalEntity('spot', item, { center: false, trigger: triggerEl });
+      }
+      return;
+    }
+    const overlapping = collectOverlappingStaticPins(kind, item.id);
+    if (overlapping.length <= 1) {
+      closePinPicker({ restoreFocus: false, announce: false });
+      if (kind === 'transit') {
+        selectTransitPlatform(item, { center: false, trigger: triggerEl });
+      } else {
+        selectJournalEntity('spot', item, { center: false, trigger: triggerEl });
+      }
+      return;
+    }
+    openPinPicker(overlapping, {
+      triggerEl,
+      anchorX: item.vx,
+      anchorY: item.vy,
+    });
+  }
+
   function renderStaticPins() {
     modalTransitLayer.replaceChildren();
     transitPinEls.clear();
@@ -1084,9 +1540,9 @@ export function createDistrictMap({
         idAttr: 'data-pin-id',
         idValue: p.id,
         ariaLabel: transitPinAriaLabel(p),
-        hitRadius: 12,
+        hitRadius: TRANSIT_HIT_RADIUS,
         children,
-        onActivate: (el) => selectTransitPlatform(p, { trigger: el }),
+        onActivate: (el) => activateStaticPin('transit', p, el),
       });
       modalTransitLayer.append(g);
       transitPinEls.set(p.id, g);
@@ -1108,7 +1564,7 @@ export function createDistrictMap({
         idAttr: 'data-pin-id',
         idValue: s.id,
         ariaLabel: spotPinAriaLabel(s),
-        hitRadius: 11,
+        hitRadius: LANDMARK_HIT_RADIUS,
         children: [
           svgEl('circle', { class: 'pin-halo', r: '10', cx: '0', cy: '0' }),
           svgEl('use', {
@@ -1121,11 +1577,40 @@ export function createDistrictMap({
           }),
           label,
         ],
-        onActivate: (el) => selectJournalEntity('spot', s, { center: false, trigger: el }),
+        onActivate: (el) => activateStaticPin('spot', s, el),
       });
+      if (s.visualOffsetX || s.visualOffsetY) {
+        const anchorDx = (-s.visualOffsetX).toFixed(2);
+        const anchorDy = (-s.visualOffsetY).toFixed(2);
+        const tick = svgEl('line', {
+          class: 'pin-anchor-tick',
+          x1: anchorDx,
+          y1: anchorDy,
+          x2: '0',
+          y2: '0',
+          'aria-hidden': 'true',
+        });
+        const dot = svgEl('circle', {
+          class: 'pin-anchor-dot',
+          cx: anchorDx,
+          cy: anchorDy,
+          r: '1.6',
+          'aria-hidden': 'true',
+        });
+        const scaleGroup = g.children[0];
+        if (scaleGroup && typeof g.insertBefore === 'function') {
+          g.insertBefore(dot, scaleGroup);
+          g.insertBefore(tick, scaleGroup);
+        } else if (scaleGroup) {
+          g.children.unshift(dot, tick);
+          dot.parentElement = g;
+          tick.parentElement = g;
+        }
+      }
       modalLandmarksLayer.append(g);
       spotPinEls.set(s.id, g);
     }
+    lastClusterSignature = '';
   }
 
   function updateStaticPinLabels() {
@@ -1289,6 +1774,7 @@ export function createDistrictMap({
       getLabelText: (a) => localizeAlebrije(a).name,
       hasSearch,
     });
+    syncPinClusters();
   }
 
   function syncCharacterLayer({
@@ -1691,6 +2177,7 @@ export function createDistrictMap({
   }
 
   function selectPin(pin, { center = false, trigger = null, preserveTrigger = false } = {}) {
+    closePinPicker({ restoreFocus: false, announce: false });
     if (!preserveTrigger) {
       const active = document.activeElement;
       const candidateTrigger =
@@ -3038,10 +3525,15 @@ export function createDistrictMap({
       }
     }
     syncVisitors();
+    if (openPickerState) {
+      openPickerState.entries = sortStaticPinEntries(openPickerState.entries);
+      renderPinPickerEntries(openPickerState.entries);
+    }
     if (!modal.hidden) renderJournalSidebar();
   }
 
   function setFilter(filterId) {
+    closePinPicker({ restoreFocus: false, announce: false });
     activeFilter = filterId;
     if (filterId === 'npcs') refreshNpcSnapshot();
     else if (filterId === 'alebrijes') refreshAlebrijeSnapshot();
@@ -3112,6 +3604,7 @@ export function createDistrictMap({
     }
     renderSelectionReticle();
     cachedSvgRect = null;
+    lastClusterSignature = '';
     populateDistrictOptions();
     const focusTarget =
       focusVisitorId && !isBlocked(focusVisitorId) ? getOthers().get(focusVisitorId) : null;
@@ -3137,6 +3630,7 @@ export function createDistrictMap({
 
   function close({ reason = 'keyboard', restoreFocus = true } = {}) {
     if (modal.hidden) return;
+    closePinPicker({ restoreFocus: false, announce: false });
     if (searchQuery || mapSearchInput?.value) {
       mapSearchController.clear({ focusInput: false, announce: false });
     } else {
@@ -3240,6 +3734,53 @@ export function createDistrictMap({
     }
   });
 
+  pinPickerCloseBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closePinPicker({ restoreFocus: true, announce: true });
+  });
+
+  pinPicker?.addEventListener('keydown', (e) => {
+    if (!openPickerState || pinPicker.hidden) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closePinPicker({ restoreFocus: true, announce: true });
+      return;
+    }
+    const items = Array.from(pinPickerList?.children ?? []);
+    if (items.length === 0) return;
+    const currentIdx = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+      items[nextIdx]?.focus?.({ preventScroll: true });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const nextIdx = currentIdx <= 0 ? items.length - 1 : currentIdx - 1;
+      items[nextIdx]?.focus?.({ preventScroll: true });
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0]?.focus?.({ preventScroll: true });
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1]?.focus?.({ preventScroll: true });
+    }
+  });
+
+  modal.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && openPickerState) {
+      e.preventDefault();
+      e.stopPropagation();
+      closePinPicker({ restoreFocus: true, announce: true });
+    }
+  });
+
+  modal.addEventListener('click', (e) => {
+    if (!openPickerState) return;
+    if (e.target?.closest?.('#map-pin-picker') || e.target?.closest?.('.map-pin')) return;
+    closePinPicker({ restoreFocus: false, announce: false });
+  });
+
   function invalidateMapRect() {
     cachedMapRect = null;
     cachedSvgRect = null;
@@ -3250,7 +3791,9 @@ export function createDistrictMap({
   mapStage.addEventListener(
     'wheel',
     (e) => {
+      if (e.target?.closest?.('#map-pin-picker')) return;
       e.preventDefault();
+      closePinPicker({ restoreFocus: false, announce: false });
       const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
       zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((zoom * factor).toFixed(2))));
       scheduleViewBox();
@@ -3260,10 +3803,12 @@ export function createDistrictMap({
 
   // Pointer drag panning (mouse + touch) with threshold so pin clicks stay crisp
   mapStage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType) lastPointerType = e.pointerType;
     if (
       e.button !== 0 ||
       e.target.closest('button') ||
       e.target.closest('.map-zoom-controls') ||
+      e.target.closest('#map-pin-picker') ||
       e.target.closest('#map-detail-card')
     )
       return;
@@ -3285,6 +3830,7 @@ export function createDistrictMap({
     if (!panDrag.dragging) {
       if (Math.hypot(e.clientX - panDrag.startX, e.clientY - panDrag.startY) < 5) return;
       panDrag.dragging = true;
+      closePinPicker({ restoreFocus: false, announce: false });
       mapStage.setPointerCapture(e.pointerId);
       mapStage.classList.add('is-dragging');
     }
@@ -3586,6 +4132,7 @@ export function createDistrictMap({
   }
 
   function setSearchQuery(nextValue) {
+    closePinPicker({ restoreFocus: false, announce: false });
     searchQuery = normalizeSearchQuery(nextValue);
     if (mapSearchInput && mapSearchInput.value !== nextValue) {
       mapSearchInput.value = nextValue;

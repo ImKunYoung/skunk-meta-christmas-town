@@ -42,6 +42,7 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
             </g>
             <g id="modal-map-landmarks"></g>
             <g id="modal-map-transit"></g>
+            <g id="modal-map-clusters" class="map-clusters-layer" aria-hidden="true"></g>
             <g id="modal-map-npcs"></g>
             <g id="modal-map-alebrijes"></g>
             <g id="modal-map-visitors"></g>
@@ -79,6 +80,16 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
             </button>
             <div class="map-zoom-divider"></div>
             <button id="map-zoom-reset" type="button" class="map-zoom-reset" data-i18n="map.zoomReset">Reset</button>
+          </div>
+
+          <div id="map-pin-picker" class="map-pin-picker" role="dialog" aria-modal="false" aria-labelledby="map-pin-picker-title" hidden>
+            <div class="map-pin-picker-header">
+              <strong id="map-pin-picker-title" class="map-pin-picker-title"></strong>
+              <button id="map-pin-picker-close" type="button" class="map-pin-picker-close" aria-label="Close place picker" data-i18n-aria-label="map.pickerCloseAria">
+                <svg aria-hidden="true"><use href="#icon-close"/></svg>
+              </button>
+            </div>
+            <div id="map-pin-picker-list" class="map-pin-picker-list" role="group" aria-label="Choose a place at this location" data-i18n-aria-label="map.pickerAria"></div>
           </div>
 
           <div id="map-detail-card" class="map-detail-card" hidden>
