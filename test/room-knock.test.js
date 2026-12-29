@@ -499,11 +499,26 @@ test('missing and unlisted knocks equalize scrypt work only when passcode is non
   let verifyCalls = 0;
   let releaseGate = null;
   let gatePromise = null;
+  let targetVerifyCalls = 0;
+  let resolveTargetVerifyCalls = null;
 
-  function armGate() {
+  function armGate(expectedCalls) {
+    targetVerifyCalls = expectedCalls;
     gatePromise = new Promise((resolve) => {
       releaseGate = resolve;
     });
+    return new Promise((resolve) => {
+      resolveTargetVerifyCalls = resolve;
+    });
+  }
+
+  function disarmGate() {
+    const done = releaseGate;
+    releaseGate = null;
+    gatePromise = null;
+    targetVerifyCalls = 0;
+    resolveTargetVerifyCalls = null;
+    done?.();
   }
 
   const srv = await startTestServer({
@@ -511,6 +526,12 @@ test('missing and unlisted knocks equalize scrypt work only when passcode is non
     maxConcurrentScrypt: 2,
     verifyPasscodeHash: async () => {
       verifyCalls += 1;
+      if (targetVerifyCalls > 0 && verifyCalls >= targetVerifyCalls) {
+        const notify = resolveTargetVerifyCalls;
+        resolveTargetVerifyCalls = null;
+        targetVerifyCalls = 0;
+        notify?.();
+      }
       if (gatePromise) {
         await gatePromise;
       }
@@ -518,6 +539,7 @@ test('missing and unlisted knocks equalize scrypt work only when passcode is non
     },
   });
   t.after(() => srv.stop());
+  t.after(() => disarmGate());
 
   const hostHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.10.1' };
   const unlistedHost = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-scrypt-room', hostHeaders);
@@ -578,32 +600,35 @@ test('missing and unlisted knocks equalize scrypt work only when passcode is non
   // Helper to run maxConcurrentScrypt + 1 concurrent knocks while holding the scrypt gate
   async function runSaturatedBurst(roomId, ip) {
     verifyCalls = 0;
-    armGate();
+    const slotsFilled = armGate(2);
     const clients = [];
-    for (let i = 0; i < 3; i += 1) {
-      const client = connectClient(srv.wsOrigin, pubOrigin, roomId, {
-        Host: 'town.example',
-        'X-Forwarded-For': ip,
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        const client = connectClient(srv.wsOrigin, pubOrigin, roomId, {
+          Host: 'town.example',
+          'X-Forwarded-For': ip,
+        });
+        t.after(() => client.close(false));
+        clients.push(client);
+      }
+      await Promise.all(clients.map((client) => client.ready()));
+      const resultPromises = clients.map(async (client, i) => {
+        const closePromise = once(client.ws, 'close');
+        const errPromise = client.nextPacket((p) => p.type === 'error');
+        client.send({ type: 'knock', name: `Sat${i}`, passcode: 'wrong-pass' });
+        const [err, [closeCode]] = await Promise.all([errPromise, closePromise]);
+        return { code: err.code, closeCode };
       });
-      t.after(() => client.close(false));
-      clients.push(client);
+      // Wait deterministically until both scrypt slots are occupied and the 3rd
+      // overflow knock has already been rejected while the gate is still held.
+      await slotsFilled;
+      await Promise.race(resultPromises);
+      assert.equal(verifyCalls, 2);
+      disarmGate();
+      return await Promise.all(resultPromises);
+    } finally {
+      disarmGate();
     }
-    await Promise.all(clients.map((client) => client.ready()));
-    const resultPromises = clients.map(async (client, i) => {
-      const closePromise = once(client.ws, 'close');
-      const errPromise = client.nextPacket((p) => p.type === 'error');
-      client.send({ type: 'knock', name: `Sat${i}`, passcode: 'wrong-pass' });
-      const [err, [closeCode]] = await Promise.all([errPromise, closePromise]);
-      return { code: err.code, closeCode };
-    });
-    // Wait until the 2 allowed scrypt slots are occupied, then release the gate
-    await new Promise((r) => setTimeout(r, 25));
-    assert.equal(verifyCalls, 2);
-    const done = releaseGate;
-    releaseGate = null;
-    gatePromise = null;
-    done();
-    return Promise.all(resultPromises);
   }
 
   const unlistedBurst = await runSaturatedBurst('unlisted-scrypt-room', '10.0.10.4');
