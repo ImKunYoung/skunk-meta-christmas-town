@@ -99,6 +99,8 @@ import {
   getFocusableWithin,
   preserveFocusAcrossUpdate,
   restoreFocusBeforeHide,
+  setElementDisabled,
+  setElementHidden,
   wireFocusTrap,
 } from './focus.js';
 import {
