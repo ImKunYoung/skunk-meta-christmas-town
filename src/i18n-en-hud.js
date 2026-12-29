@@ -1033,8 +1033,9 @@ export const MESSAGES_EN_HUD = {
   'moderation.kickConfirmAria': 'Confirm kick? Remove {name} from the room',
   'moderation.makeHost': 'Make host',
   'moderation.makeHostAria': 'Make host: {name}',
-  'moderation.makeHostConfirm': 'Confirm host?',
-  'moderation.makeHostConfirmAria': 'Confirm host? Transfer room host to {name}',
+  'moderation.makeHostConfirm': 'Transfer host now?',
+  'moderation.makeHostConfirmAria':
+    'Transfer host now? Host controls transfer immediately to {name}.',
   'moderation.confirmCancelled': 'Confirmation cancelled.',
   'moderation.mutedByHostTitle': 'Microphone muted by host',
   'moderation.mutedByHostDetail':
@@ -1078,6 +1079,15 @@ export const MESSAGES_EN_HUD = {
   'moderation.undoKickAria': 'Undo removing {name} from the room',
   'moderation.hostUnkickedPeer': '{name} can rejoin the room now.',
   'moderation.hostTransferredPeer': 'Transferred room host to {name}.',
+  'moderation.hostTransferFailedTitle': 'Could not transfer room host',
+  'moderation.hostTransferFailedDetail': 'Try again in a moment.',
+  'moderation.hostTransferOfflineDetail':
+    'You are offline. Reconnect before transferring room host.',
+  'moderation.hostTransferRateLimitedDetail':
+    'Too many host actions right now. Wait a moment and try again.',
+  'moderation.hostTransferDepartedDetail': 'That visitor is no longer in this room.',
+  'moderation.hostTransferBlockedDetail': 'Unblock this visitor before transferring room host.',
+  'moderation.hostTransferNotHostDetail': 'Only the current room host can transfer host controls.',
   'roster.hostBadge': 'Host',
   'roster.hostBadgeAria': 'Room host',
   'room.hostPasscodeLabel': 'Room passcode',
@@ -1102,6 +1112,10 @@ export const MESSAGES_EN_HUD = {
   'toast.overflowJoinedDetail': 'Main District was full, so you arrived in an open overflow room.',
   'toast.hostTransferredTitle': 'You are now the room host',
   'toast.hostTransferredDetail': 'You can manage lock, unlisted, and passcode settings.',
+  'toast.hostTransferredByDetail':
+    '{name} transferred room host to you. You can manage lock, unlisted, and passcode settings.',
+  'toast.hostChangedTitle': '{name} is now the room host',
+  'toast.hostChangedByDetail': '{fromName} transferred room host to {toName}.',
   'toast.regionAria': 'Notification',
   'toast.dismiss': 'Dismiss',
   'toast.dismissAria': 'Dismiss {title}',
