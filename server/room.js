@@ -2809,6 +2809,43 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return Boolean(existingLock && existingLock.presenterId !== peerId);
     }
 
+    function resolveAuthorizedMeetingSpot(
+      peer,
+      requestedSpotId,
+      { checkLock = true, allowHostBypass = false } = {},
+    ) {
+      if (peer.riding) return null;
+      const spot = resolveNearbyMeetingSpot(peer.player, requestedSpotId);
+      if (!spot) return null;
+      if (
+        checkLock &&
+        isMeetingSpotLockedByOther(spot.id, peer.player.id) &&
+        !(allowHostBypass && isRoomHost(peer))
+      ) {
+        return null;
+      }
+      return spot;
+    }
+
+    function authorizeMeetingDeckByToken(spotId, sessionToken, { allowHostBypass = false } = {}) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { ok: false, response: { status: 401, error: 'unauthorized' } };
+      const { peer } = entry;
+      if (peer.riding) return { ok: false, response: { status: 403, error: 'not_in_spot' } };
+      const spot = resolveNearbyMeetingSpot(peer.player, spotId);
+      if (!spot) return { ok: false, response: { status: 403, error: 'not_in_spot' } };
+      if (
+        isMeetingSpotLockedByOther(spot.id, peer.player.id) &&
+        !(allowHostBypass && isRoomHost(peer))
+      ) {
+        return { ok: false, response: { status: 403, error: 'presenter_locked' } };
+      }
+      if (!consumeToken(peer.rateLimits.meetingDeck)) {
+        return { ok: false, response: { status: 429, error: 'rate_limited' } };
+      }
+      return { ok: true, peer, spot };
+    }
+
     function handleMeetingSlide(peer, message) {
       const action = message.action;
       if (action === 'claim') {
@@ -2826,7 +2863,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
       if (action === 'release') {
-        const isRoomHost = isCustomRoom && peer.player.id === hostId;
+        const host = isRoomHost(peer);
         let spotId = null;
         if (message.spotId !== undefined) {
           if (typeof message.spotId !== 'string' || !message.spotId) return;
@@ -2840,7 +2877,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
               break;
             }
           }
-          if (!spotId && isRoomHost) {
+          if (!spotId && host) {
             const nearbySpot = resolveNearbyMeetingSpot(peer.player);
             if (nearbySpot && meetingPresenters[nearbySpot.id]) {
               spotId = nearbySpot.id;
@@ -2850,7 +2887,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!spotId) return;
         const existingLock = meetingPresenters[spotId];
         if (!existingLock) return;
-        if (existingLock.presenterId !== peer.player.id && !isRoomHost) return;
+        if (existingLock.presenterId !== peer.player.id && !host) return;
         if (!consumeToken(peer.rateLimits.meetingSlide)) return;
         meetingPresenters[spotId] = null;
         broadcastMeetingPresenter(spotId);
@@ -2858,10 +2895,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       const delta = action === 'next' ? 1 : action === 'prev' ? -1 : 0;
       if (!delta) return;
-      if (peer.riding) return;
-      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId);
       if (!spot) return;
-      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
       if (!consumeToken(peer.rateLimits.meetingSlide)) return;
       const slideCount = getMeetingSlideCount(spot.id);
       const current = meetingSlides[spot.id] ?? 0;
@@ -2877,17 +2912,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       });
     }
 
-    function canPeerResetMeetingDeck(spotId, peer) {
-      const isRoomHost = isCustomRoom && peer.player.id === hostId;
-      return isRoomHost || !isMeetingSpotLockedByOther(spotId, peer.player.id);
-    }
-
     function handleMeetingDeck(peer, message) {
       if (message.action !== 'reset') return;
-      if (peer.riding) return;
-      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId, { allowHostBypass: true });
       if (!spot) return;
-      if (!canPeerResetMeetingDeck(spot.id, peer)) return;
       if (!consumeToken(peer.rateLimits.meetingDeck)) return;
       clearMeetingDeck(spot.id);
       meetingSlides[spot.id] = 0;
@@ -2896,18 +2924,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function uploadMeetingDeck(spotId, sessionToken, body) {
-      const entry = findPeerBySessionToken(sessionToken);
-      if (!entry) return { status: 401, error: 'unauthorized' };
-      const { peer } = entry;
-      if (peer.riding) return { status: 403, error: 'not_in_spot' };
-      const spot = resolveNearbyMeetingSpot(peer.player, spotId);
-      if (!spot) return { status: 403, error: 'not_in_spot' };
-      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) {
-        return { status: 403, error: 'presenter_locked' };
-      }
-      if (!consumeToken(peer.rateLimits.meetingDeck)) {
-        return { status: 429, error: 'rate_limited' };
-      }
+      const auth = authorizeMeetingDeckByToken(spotId, sessionToken);
+      if (!auth.ok) return auth.response;
+      const { peer, spot } = auth;
       if (!body || typeof body !== 'object') {
         return { status: 400, error: 'deck_invalid' };
       }
@@ -3039,18 +3058,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function resetMeetingDeckByToken(spotId, sessionToken) {
-      const entry = findPeerBySessionToken(sessionToken);
-      if (!entry) return { status: 401, error: 'unauthorized' };
-      const { peer } = entry;
-      if (peer.riding) return { status: 403, error: 'not_in_spot' };
-      const spot = resolveNearbyMeetingSpot(peer.player, spotId);
-      if (!spot) return { status: 403, error: 'not_in_spot' };
-      if (!canPeerResetMeetingDeck(spot.id, peer)) {
-        return { status: 403, error: 'presenter_locked' };
-      }
-      if (!consumeToken(peer.rateLimits.meetingDeck)) {
-        return { status: 429, error: 'rate_limited' };
-      }
+      const auth = authorizeMeetingDeckByToken(spotId, sessionToken, { allowHostBypass: true });
+      if (!auth.ok) return auth.response;
+      const { peer, spot } = auth;
       clearMeetingDeck(spot.id);
       meetingSlides[spot.id] = 0;
       broadcastMeetingDeck('reset', spot.id, peer, null, 0);
@@ -3079,14 +3089,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function handleMeetingPoll(peer, message) {
-      if (peer.riding) return;
       const action = message.action;
       if (action !== 'create' && action !== 'vote' && action !== 'close' && action !== 'clear') {
         return;
       }
-      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId, {
+        checkLock: action !== 'vote',
+      });
       if (!spot) return;
-      if (action !== 'vote' && isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
 
       const current = meetingPolls[spot.id] ?? null;
       if (action === 'create') {
@@ -3158,12 +3168,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function handleMeetingTimer(peer, message) {
-      if (peer.riding) return;
       const action = message.action;
       if (action !== 'start' && action !== 'pause' && action !== 'reset') return;
-      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId);
       if (!spot) return;
-      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
 
       const current = meetingTimers[spot.id] ?? createIdleMeetingTimer();
       const nowMs = Date.now();
@@ -3223,12 +3231,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function handleMeetingNotes(socket, peer, message) {
-      if (peer.riding) return;
       const action = message.action;
       if (action !== 'update' && action !== 'clear') return;
-      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId);
       if (!spot) return;
-      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
 
       const current = meetingNotes[spot.id] ?? createEmptyMeetingNotes();
       if (message.baseRevision !== undefined) {
@@ -3288,17 +3294,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function handleMeetingWhiteboard(peer, message) {
-      if (peer.riding) return;
       const action = message.action;
       if (action !== 'stroke' && action !== 'undo' && action !== 'clear') return;
-      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId, {
+        allowHostBypass: action === 'clear',
+      });
       if (!spot) return;
-      const lockedByOther = isMeetingSpotLockedByOther(spot.id, peer.player.id);
-      if (action === 'clear') {
-        if (lockedByOther && !isRoomHost(peer)) return;
-      } else if (lockedByOther) {
-        return;
-      }
 
       const board = meetingWhiteboards[spot.id] ?? createEmptyMeetingWhiteboard();
       meetingWhiteboards[spot.id] = board;
@@ -3405,10 +3406,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
 
-      if (peer.riding || peer.player.afk) return;
-      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (peer.player.afk) return;
+      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId);
       if (!spot) return;
-      if (isMeetingSpotLockedByOther(spot.id, peer.player.id)) return;
       const coords = validateMeetingPointerCoords(message);
       if (!coords.ok) return;
       if (!consumeToken(peer.rateLimits.meetingPointer)) return;
@@ -3835,8 +3835,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
 
         const isAuthor = record.id === peer.player.id;
-        const isRoomHostModerator =
-          !isAuthor && record.scope === 'room' && isCustomRoom && peer.player.id === hostId;
+        const isRoomHostModerator = !isAuthor && record.scope === 'room' && isRoomHost(peer);
         if (!isAuthor && !isRoomHostModerator) {
           sendChatError(
             socket,
@@ -3880,7 +3879,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'chat_pin') {
-        if (!isCustomRoom || peer.player.id !== hostId) {
+        if (!isRoomHost(peer)) {
           sendChatError(socket, 'pin_host_only', 'Only the room host can pin messages.');
           return;
         }
@@ -5101,29 +5100,31 @@ export function attachRoom(http, publicOrigin, options = {}) {
     wss.close();
   }
 
-  function uploadMeetingDeck({ roomId, spotId, sessionToken, body }) {
+  function resolveMeetingDeckRoom(roomId) {
     if (typeof roomId !== 'string' || !isValidRoomId(roomId)) {
-      return { status: 400, error: 'invalid_room' };
+      return { ok: false, response: { status: 400, error: 'invalid_room' } };
     }
     const room = rooms.get(roomId);
-    if (!room) return { status: 404, error: 'room_not_found' };
-    return room.uploadMeetingDeck(spotId, sessionToken, body);
+    if (!room) return { ok: false, response: { status: 404, error: 'room_not_found' } };
+    return { ok: true, room };
+  }
+
+  function uploadMeetingDeck({ roomId, spotId, sessionToken, body }) {
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.uploadMeetingDeck(spotId, sessionToken, body);
   }
 
   function resetMeetingDeck({ roomId, spotId, sessionToken }) {
-    if (typeof roomId !== 'string' || !isValidRoomId(roomId)) {
-      return { status: 400, error: 'invalid_room' };
-    }
-    const room = rooms.get(roomId);
-    if (!room) return { status: 404, error: 'room_not_found' };
-    return room.resetMeetingDeckByToken(spotId, sessionToken);
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.resetMeetingDeckByToken(spotId, sessionToken);
   }
 
   function getMeetingDeckAsset({ roomId, spotId, deckId, assetId }) {
-    if (typeof roomId !== 'string' || !isValidRoomId(roomId)) return null;
-    const room = rooms.get(roomId);
-    if (!room) return null;
-    return room.getMeetingDeckAsset(spotId, deckId, assetId);
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return null;
+    return resolved.room.getMeetingDeckAsset(spotId, deckId, assetId);
   }
 
   function getMeetingDeckMemoryBytes() {
