@@ -215,7 +215,7 @@ export function resolveStationMode(spot, transit) {
 /**
  * Maps a celebration effect (and optional explicit notes) to a playable audio cue descriptor.
  */
-export function resolveEffectAudio(effect, { notes = null, pan = 0 } = {}) {
+export function resolveEffectAudio(effect, { notes = null, pan = 0, archetype = null } = {}) {
   if (Array.isArray(notes) && notes.length > 0) {
     return {
       type: 'notes',
@@ -228,7 +228,11 @@ export function resolveEffectAudio(effect, { notes = null, pan = 0 } = {}) {
 
   const base = EFFECT_AUDIO_CUES[effect] ?? DEFAULT_NOTES_CUE;
   if (base.type === 'alebrije_swoop') {
-    return { type: 'alebrije_swoop', pan: Number.isFinite(pan) ? pan : 0 };
+    return {
+      type: 'alebrije_swoop',
+      pan: Number.isFinite(pan) ? pan : 0,
+      archetype: typeof archetype === 'string' && archetype ? archetype : null,
+    };
   }
   if (base.type === 'npc_chime') {
     return {
@@ -258,16 +262,19 @@ const STREET_EVENT_EFFECT_CUE_EFFECTS = new Set(['station_bell', 'alebrije_swoop
  * the bell/swoop effect cue (`audio` stays null) so other effects remain
  * visual-only.
  */
-export function resolveStreetEventFeedback(ev, { firstTime = true, player = null, yaw = 0 } = {}) {
+export function resolveStreetEventFeedback(
+  ev,
+  { firstTime = true, player = null, yaw = 0, archetype = null } = {},
+) {
   const effect = ev?.effect ?? 'lanterns';
   const pan = computeSpatialPan(ev, player, yaw);
   const effectAudio = STREET_EVENT_EFFECT_CUE_EFFECTS.has(effect)
-    ? resolveEffectAudio(effect, { pan })
+    ? resolveEffectAudio(effect, { pan, archetype })
     : null;
   if (!firstTime) {
     return { effect, audio: null, extraAudio: effectAudio };
   }
-  const baseAudio = resolveEffectAudio(effect, { notes: ev?.notes, pan });
+  const baseAudio = resolveEffectAudio(effect, { notes: ev?.notes, pan, archetype });
   const extraAudio = effectAudio && !(baseAudio?.type === effectAudio.type) ? effectAudio : null;
   return {
     effect,
@@ -279,12 +286,15 @@ export function resolveStreetEventFeedback(ev, { firstTime = true, player = null
 /**
  * Resolves visual effect and audio cue for first-time landmark spot discovery.
  */
-export function resolveSpotDiscoveryFeedback(spot, { player = null, yaw = 0 } = {}) {
+export function resolveSpotDiscoveryFeedback(
+  spot,
+  { player = null, yaw = 0, archetype = null } = {},
+) {
   const effect = spot?.event ?? 'lanterns';
   const pan = computeSpatialPan(spot, player, yaw);
   return {
     effect,
-    audio: resolveEffectAudio(effect, { pan }),
+    audio: resolveEffectAudio(effect, { pan, archetype }),
   };
 }
 
@@ -294,7 +304,7 @@ export function resolveSpotDiscoveryFeedback(spot, { player = null, yaw = 0 } = 
  */
 export function resolveSpotInteractionFeedback(
   spot,
-  { locSpot = null, transit = null, counters = {}, player = null, yaw = 0 } = {},
+  { locSpot = null, transit = null, counters = {}, player = null, yaw = 0, archetype = null } = {},
 ) {
   const name = locSpot?.name ?? spot?.name ?? '';
   const subtitle = locSpot?.subtitle ?? spot?.subtitle ?? '';
@@ -380,7 +390,7 @@ export function resolveSpotInteractionFeedback(
     }
     return {
       effect: authoredEffect,
-      audio: resolveEffectAudio(authoredEffect, { pan }),
+      audio: resolveEffectAudio(authoredEffect, { pan, archetype }),
       toast: {
         title: name,
         detailKey: SUMMIT_SHRINE_DETAIL_KEYS[authoredEffect] ?? 'toast.summitBeaconDetail',
@@ -444,7 +454,7 @@ export function playFeedbackAudio(audio, cue) {
       audio.playBell?.();
       return true;
     case 'alebrije_swoop':
-      audio.playAlebrijeSwoop?.(cue.pan ?? 0);
+      audio.playAlebrijeSwoop?.(cue.pan ?? 0, cue.archetype ?? null);
       return true;
     case 'npc_chime':
       audio.playNpcTalkChime?.(cue.soundKind, cue.pan ?? 0);

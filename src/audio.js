@@ -453,6 +453,116 @@ const NPC_AUDIO_MAX_DIST_SQ = NPC_AUDIO_MAX_DIST * NPC_AUDIO_MAX_DIST;
 const NPC_VERTICAL_WEIGHT = 2.0;
 const NPC_SCAN_CADENCE_SEC = 0.08;
 
+export const ALEBRIJE_FLYBY_MAX_HORIZ_DIST = 42;
+export const ALEBRIJE_FLYBY_MAX_DIST = 58;
+export const ALEBRIJE_FLYBY_REF_DIST = 18;
+export const ALEBRIJE_SCAN_CADENCE_SEC = 0.16;
+const ALEBRIJE_FLYBY_COOLDOWN_MIN_SEC = 5.2;
+const ALEBRIJE_FLYBY_COOLDOWN_SPAN_SEC = 2.6;
+
+export const DEFAULT_ALEBRIJE_VOICE = Object.freeze({
+  voice: 'celesta',
+  sweep: Object.freeze([420, 1850, 520, 1.6]),
+  notes: Object.freeze([76, 83, 88, 95]),
+  step: 0.06,
+  dur: 0.68,
+  vol: 0.115,
+  flybyVol: 0.036,
+});
+
+export const ALEBRIJE_VOICE_PALETTES = Object.freeze({
+  jaguar: Object.freeze({
+    voice: 'marimba',
+    sweep: Object.freeze([240, 980, 310, 1.3]),
+    notes: Object.freeze([57, 64, 69, 76]),
+    step: 0.075,
+    dur: 0.68,
+    vol: 0.13,
+    flybyVol: 0.042,
+  }),
+  owl: Object.freeze({
+    voice: 'singer',
+    sweep: Object.freeze([260, 760, 290, 2.2]),
+    notes: Object.freeze([62, 67, 74, 79]),
+    step: 0.095,
+    dur: 0.82,
+    vol: 0.12,
+    flybyVol: 0.038,
+  }),
+  hummingbird: Object.freeze({
+    voice: 'celesta',
+    sweep: Object.freeze([1100, 3400, 1450, 2.8]),
+    notes: Object.freeze([84, 88, 91, 96]),
+    step: 0.038,
+    dur: 0.48,
+    vol: 0.105,
+    flybyVol: 0.036,
+  }),
+  serpent: Object.freeze({
+    voice: 'violin',
+    sweep: Object.freeze([320, 1520, 440, 2.4]),
+    notes: Object.freeze([64, 67, 71, 76]),
+    step: 0.085,
+    dur: 0.86,
+    vol: 0.12,
+    flybyVol: 0.038,
+  }),
+  dragonfly: Object.freeze({
+    voice: 'celesta',
+    sweep: Object.freeze([920, 2950, 1180, 3.1]),
+    notes: Object.freeze([78, 83, 87, 92]),
+    step: 0.045,
+    dur: 0.56,
+    vol: 0.105,
+    flybyVol: 0.036,
+  }),
+  moth: Object.freeze({
+    voice: 'accordion',
+    sweep: Object.freeze([380, 1280, 460, 1.9]),
+    notes: Object.freeze([69, 73, 76, 81]),
+    step: 0.08,
+    dur: 0.78,
+    vol: 0.1,
+    flybyVol: 0.035,
+  }),
+  eagle: Object.freeze({
+    voice: 'trumpet',
+    sweep: Object.freeze([290, 1680, 390, 1.4]),
+    notes: Object.freeze([67, 74, 79, 83]),
+    step: 0.072,
+    dur: 0.74,
+    vol: 0.115,
+    flybyVol: 0.036,
+  }),
+  quetzal: Object.freeze({
+    voice: 'guitar',
+    sweep: Object.freeze([560, 2240, 740, 2.0]),
+    notes: Object.freeze([71, 74, 78, 83]),
+    step: 0.055,
+    dur: 0.68,
+    vol: 0.13,
+    flybyVol: 0.04,
+  }),
+  falcon: Object.freeze({
+    voice: 'trumpet',
+    sweep: Object.freeze([680, 2750, 540, 2.5]),
+    notes: Object.freeze([81, 79, 76, 88]),
+    step: 0.048,
+    dur: 0.52,
+    vol: 0.11,
+    flybyVol: 0.036,
+  }),
+  xolo: Object.freeze({
+    voice: 'marimba',
+    sweep: Object.freeze([360, 1420, 480, 1.7]),
+    notes: Object.freeze([65, 69, 72, 77]),
+    step: 0.062,
+    dur: 0.6,
+    vol: 0.125,
+    flybyVol: 0.04,
+  }),
+});
+
 export const THEME_KEYS = Object.keys(THEMES);
 const THEME_INDEX = Object.create(null);
 for (let i = 0; i < THEME_KEYS.length; i++) {
@@ -488,6 +598,14 @@ export function npcAttenuation(
   distance,
   maxDist = NPC_AUDIO_MAX_DIST,
   refDist = NPC_AUDIO_REF_DIST,
+) {
+  return powerAttenuation(distance, maxDist, refDist);
+}
+
+export function alebrijeFlybyAttenuation(
+  distance,
+  maxDist = ALEBRIJE_FLYBY_MAX_DIST,
+  refDist = ALEBRIJE_FLYBY_REF_DIST,
 ) {
   return powerAttenuation(distance, maxDist, refDist);
 }
@@ -754,6 +872,7 @@ export function createCocoAudio() {
   let cachedOverlayDefs = null;
   let mergedSpeakerDefs = [];
   let npcScanElapsed = 0;
+  let alebrijeScanElapsed = 0;
 
   function getActiveSpeakers() {
     if (
@@ -782,6 +901,20 @@ export function createCocoAudio() {
 
   // Per-NPC proximity sound timers
   const npcTimers = new Map();
+  // Per-alebrije overhead flyby cooldowns (id -> next allowed ctx.currentTime) & zero-alloc scratch
+  const alebrijeTimers = new Map();
+  const alebrijeTargetScratch = {
+    id: '',
+    archetype: null,
+    wingBeatRate: 5.2,
+    x: 0,
+    y: 0,
+    z: 0,
+    north: 0,
+    horizDist: 0,
+    dist: 0,
+    swooping: false,
+  };
   let footstepDist = 0;
   let footLeft = true;
   let activeSpeakerName = '';
@@ -1303,6 +1436,39 @@ export function createCocoAudio() {
     else if (name === 'accordion') playAccordion(freq, time, dur, vol * 0.62, dest);
   }
 
+  function playAlebrijeVoice(name, freq, time, dur, vol, dest) {
+    if (name === 'marimba') playMarimba(freq, time, dur, vol, dest);
+    else if (name === 'guitar') playNylonGuitar(freq, time, dur, vol, dest);
+    else if (name === 'trumpet') playTrumpet(freq, time, dur, vol, dest);
+    else if (name === 'violin') playViolin(freq, time, dur, vol, dest);
+    else if (name === 'accordion') playAccordion(freq, time, dur, vol, dest);
+    else if (name === 'singer') playSingerVoice(freq, time, dur, vol, dest);
+    else playCelesta(freq, time, dur, vol, dest);
+  }
+
+  function resolveAlebrijePalette(archetype) {
+    return typeof archetype === 'string' && Object.hasOwn(ALEBRIJE_VOICE_PALETTES, archetype)
+      ? ALEBRIJE_VOICE_PALETTES[archetype]
+      : DEFAULT_ALEBRIJE_VOICE;
+  }
+
+  function scheduleWingSweep(startTime, dur, peakGain, sweep, dest) {
+    if (!ctx || !noiseBuffer || peakGain < 0.001) return;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(sweep[0], startTime);
+    bp.frequency.exponentialRampToValueAtTime(sweep[1], startTime + dur * 0.4);
+    bp.frequency.exponentialRampToValueAtTime(sweep[2], startTime + dur * 0.96);
+    bp.Q.value = sweep[3];
+    const gain = createGainEnvelope(startTime, peakGain, Math.min(0.09, dur * 0.2), dur);
+    src.connect(bp).connect(gain).connect(dest);
+    const clipDur = dur + 0.06;
+    registerVoice(dest, [src], [bp, gain], startTime + clipDur);
+    src.start(startTime, Math.random() * 0.3, clipDur);
+  }
+
   // --------------------------------------------------------------------------
   // STEP SCHEDULER FOR ACTIVE INVISIBLE SPEAKERS (THEME-PARK BGM)
   // --------------------------------------------------------------------------
@@ -1565,6 +1731,69 @@ export function createCocoAudio() {
     }
   }
 
+  function updateAlebrijes(listener, alebrijes, now) {
+    if (!alebrijes || typeof alebrijes.queryNearestAudioTarget !== 'function') return;
+    const target = alebrijes.queryNearestAudioTarget(
+      listener.x,
+      listener.north,
+      listener.floor,
+      ALEBRIJE_FLYBY_MAX_HORIZ_DIST,
+      alebrijeTargetScratch,
+    );
+    if (!target?.id) return;
+
+    const nextAllowed = alebrijeTimers.get(target.id);
+    if (nextAllowed !== undefined && now < nextAllowed) return;
+
+    const atten = alebrijeFlybyAttenuation(target.dist);
+    if (atten < 0.03) return;
+
+    const basis = writeListenerRightVector(listener.yaw, listenerBasisScratch);
+    const dx = target.x - listener.x;
+    const dn = target.north - listener.north;
+    const horiz = Math.max(0.01, target.horizDist);
+    const panRatio = (dx * basis.rightX + dn * basis.rightN) / horiz;
+    const pan = panRatio * Math.min(0.75, (horiz / 12) * 0.75);
+
+    const dest = makePannedDest(sfxBus, pan, 0.45);
+    if (!dest) return;
+
+    const palette = resolveAlebrijePalette(target.archetype);
+    const rate =
+      Number.isFinite(target.wingBeatRate) && target.wingBeatRate > 0 ? target.wingBeatRate : 5.2;
+    const flapPeriod = Math.max(0.11, Math.min(0.32, 1 / rate));
+    const pulseDur = Math.min(0.28, flapPeriod * 1.15);
+    const wingGain = 0.048 * atten;
+    const noteGain = palette.flybyVol * atten;
+
+    try {
+      scheduleWingSweep(now, pulseDur, wingGain, palette.sweep, dest);
+      scheduleWingSweep(now + flapPeriod, pulseDur * 0.92, wingGain * 0.76, palette.sweep, dest);
+      playAlebrijeVoice(
+        palette.voice,
+        midi(palette.notes[0]),
+        now + 0.03,
+        palette.dur * 0.75,
+        noteGain,
+        dest,
+      );
+      playAlebrijeVoice(
+        palette.voice,
+        midi(palette.notes[2]),
+        now + 0.03 + flapPeriod * 0.75,
+        palette.dur * 0.9,
+        noteGain * 0.85,
+        dest,
+      );
+      alebrijeTimers.set(
+        target.id,
+        now + ALEBRIJE_FLYBY_COOLDOWN_MIN_SEC + Math.random() * ALEBRIJE_FLYBY_COOLDOWN_SPAN_SEC,
+      );
+    } finally {
+      finishPannedDest(dest);
+    }
+  }
+
   // --------------------------------------------------------------------------
   // SOFT SURFACE-AWARE PLAYER FOOTSTEPS ("발자국 소리 작게 낫으면 좋겠어 내가 걸을때")
   // --------------------------------------------------------------------------
@@ -1620,7 +1849,7 @@ export function createCocoAudio() {
   // --------------------------------------------------------------------------
   // MAIN FRAME UPDATE: SPATIAL INVISIBLE SPEAKERS + NPC PROXIMITY SCHEDULING
   // --------------------------------------------------------------------------
-  function update(dt, listener, agents) {
+  function update(dt, listener, agents, alebrijes = null) {
     if (ctx?.state !== 'running' || !listener) return;
     const now = ctx.currentTime;
     reclaimStaleLeases(now);
@@ -1694,8 +1923,16 @@ export function createCocoAudio() {
         npcScanElapsed = 0;
         updateNpcs(lastListenerPose, agents, now);
       }
+      if (alebrijes && typeof alebrijes.queryNearestAudioTarget === 'function') {
+        alebrijeScanElapsed += stepDt;
+        if (alebrijeScanElapsed >= ALEBRIJE_SCAN_CADENCE_SEC) {
+          alebrijeScanElapsed = 0;
+          updateAlebrijes(lastListenerPose, alebrijes, now);
+        }
+      }
     } else {
       npcScanElapsed = NPC_SCAN_CADENCE_SEC;
+      alebrijeScanElapsed = ALEBRIJE_SCAN_CADENCE_SEC;
     }
   }
 
@@ -1806,7 +2043,7 @@ export function createCocoAudio() {
     }
   }
 
-  function playAlebrijeSwoop(pan = 0) {
+  function playAlebrijeSwoop(pan = 0, archetype = null) {
     if (sfxVolume <= 0) return;
     const c = ensureContext();
     if (!c) return;
@@ -1814,27 +2051,22 @@ export function createCocoAudio() {
     const dest = makePannedDest(sfxBus, safePan, 0.42);
     if (!dest) return;
     const now = c.currentTime + 0.01;
+    const palette = resolveAlebrijePalette(archetype);
 
     try {
-      if (noiseBuffer) {
-        const src = c.createBufferSource();
-        src.buffer = noiseBuffer;
-        const bp = c.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(420, now);
-        bp.frequency.exponentialRampToValueAtTime(1850, now + 0.26);
-        bp.frequency.exponentialRampToValueAtTime(520, now + 0.64);
-        bp.Q.value = 1.6;
-        const gain = createGainEnvelope(now, 0.14, 0.09, 0.66);
-        src.connect(bp).connect(gain).connect(dest);
-        registerVoice(dest, [src], [bp, gain], now + 0.72);
-        src.start(now, Math.random() * 0.3, 0.72);
-      }
+      scheduleWingSweep(now, 0.66, 0.14, palette.sweep, dest);
 
-      playCelesta(midi(76), now + 0.04, 0.62, 0.11, dest);
-      playCelesta(midi(83), now + 0.1, 0.68, 0.12, dest);
-      playCelesta(midi(88), now + 0.16, 0.76, 0.12, dest);
-      playCelesta(midi(95), now + 0.22, 0.92, 0.11, dest);
+      const { voice, notes, step, dur, vol } = palette;
+      for (let i = 0; i < notes.length; i++) {
+        playAlebrijeVoice(
+          voice,
+          midi(notes[i]),
+          now + 0.04 + i * step,
+          dur + i * 0.08,
+          i === 1 || i === 2 ? vol * 1.04 : vol,
+          dest,
+        );
+      }
     } finally {
       finishPannedDest(dest);
     }
@@ -2000,11 +2232,13 @@ export function createCocoAudio() {
       st.targetPan = 0;
     }
     npcTimers.clear();
+    alebrijeTimers.clear();
     footstepDist = 0;
     activeSpeakerName = '';
     activeThemeName = '';
     listenerPoseValid = false;
     npcScanElapsed = 0;
+    alebrijeScanElapsed = 0;
     if (
       ctx &&
       ctx.state !== 'suspended' &&
