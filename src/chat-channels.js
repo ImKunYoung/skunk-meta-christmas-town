@@ -260,15 +260,17 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     if (messageId) {
       entriesById.set(messageId, stored);
     }
-    let evicted = false;
+    const evictedEntries = [];
     while (bucket.length > maxItems) {
       const removed = bucket.shift();
-      if (removed?.messageId && entriesById.get(removed.messageId) === removed) {
-        entriesById.delete(removed.messageId);
+      if (removed) {
+        evictedEntries.push(removed);
+        if (removed.messageId && entriesById.get(removed.messageId) === removed) {
+          entriesById.delete(removed.messageId);
+        }
       }
-      evicted = true;
     }
-    return { channel, entry: stored, evicted };
+    return { channel, entry: stored, evicted: evictedEntries.length > 0, evictedEntries };
   }
 
   function mutateMessageById(messageId, mutate, { allowDeleted = false } = {}) {
@@ -367,7 +369,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
   }
 
   function addMessage(entry, { isRemoteLive = false, chatOpen = true, selfId = null } = {}) {
-    const { channel, entry: stored, evicted } = appendToBuffer(entry);
+    const { channel, entry: stored, evicted, evictedEntries } = appendToBuffer(entry);
     const partner = channel === 'dm' ? resolveDmPartner(stored, selfId) : null;
     const isVisibleInActiveTab = isEntryVisibleInView(stored, {
       tab: activeTab,
@@ -393,6 +395,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
       entry: stored,
       partnerId: partner?.id ?? null,
       evicted,
+      evictedEntries,
       isVisibleInActiveTab,
       unreadIncremented,
       totalUnread: getTotalUnread(),
