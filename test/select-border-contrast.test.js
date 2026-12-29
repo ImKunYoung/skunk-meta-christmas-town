@@ -2,22 +2,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 
-import { readAllHudMarkup, readAllHudStyles } from './helpers/hud-markup.js';
+import {
+  HUD_STYLE_FILES,
+  readAllHudMarkup,
+  readAllHudStyleEntries,
+  readAllHudStyles,
+} from './helpers/hud-markup.js';
 
 const indexHtml = ['../index.html', '../src/district-map-modal.js', '../src/controls-help-modal.js']
   .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
   .concat(readAllHudMarkup())
   .join('\n');
-const styleCss = [
-  '../src/style.css',
-  '../src/hud-modal-chrome.css',
-  '../src/district-map-modal.css',
-  '../src/controls-help-modal.css',
-  '../src/photo-mode.css',
-]
-  .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
-  .concat(readAllHudStyles())
-  .join('\n');
+const styleEntries = readAllHudStyleEntries();
+const styleCss = readAllHudStyles();
 
 function hexToRgba(hex) {
   const clean = hex.replace('#', '');
@@ -1006,4 +1003,321 @@ test('remaining 13 button selectors and custom status preset hover meet WCAG 2.2
     contrastRatio('#ebdef4', mobileZoomBtnFill) >= 3,
     'expected mobile .map-zoom-action icon (#ebdef4) >= 3:1 contrast',
   );
+});
+
+test('HUD_STYLE_FILES auto-discovers every src/*.css stylesheet including invite-share-modal.css', () => {
+  const discoveredOnDisk = fs
+    .readdirSync(new URL('../src/', import.meta.url))
+    .filter((file) => file.endsWith('.css'))
+    .map((file) => `src/${file}`)
+    .sort();
+  assert.deepEqual([...HUD_STYLE_FILES].sort(), discoveredOnDisk);
+  assert.ok(
+    HUD_STYLE_FILES.includes('src/invite-share-modal.css'),
+    'expected src/invite-share-modal.css to be auto-discovered',
+  );
+  assert.equal(
+    HUD_STYLE_FILES[0],
+    'src/style.css',
+    'expected src/style.css first so :root tokens lead the concatenated stylesheet',
+  );
+});
+
+test('Invite Share modal controls reuse --input-border and --control-border with WCAG 2.2 SC 1.4.11 contrast', () => {
+  const inputBorder = readRootToken('--input-border');
+  const controlBorder = readRootToken('--control-border');
+  assertOpaqueHex('--input-border', inputBorder);
+  assertOpaqueHex('--control-border', controlBorder);
+
+  const modalShell = compositeOver('#241c2cfa', '#120b1a');
+  assert.equal(modalShell, '#241c2c', 'expected .invite-modal-shell to composite to #241c2c');
+
+  for (const [label, bg] of [
+    ['.invite-url-input fill (#140d1f)', '#140d1f'],
+    ['.invite-modal-shell (#241c2c)', modalShell],
+  ]) {
+    const ratio = contrastRatio(inputBorder, bg);
+    assert.ok(
+      ratio >= 3,
+      `expected --input-border (${inputBorder}) vs ${label} >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  for (const [label, bg] of [
+    ['.invite-scope-group fill (#140d1f)', '#140d1f'],
+    ['.invite-modal-shell (#241c2c)', modalShell],
+    ['.invite-action-btn fill (#281c38)', '#281c38'],
+  ]) {
+    const ratio = contrastRatio(controlBorder, bg);
+    assert.ok(
+      ratio >= 3,
+      `expected --control-border (${controlBorder}) vs ${label} >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  const expectedInviteRules = [
+    {
+      label: '.invite-scope-group',
+      rule: /(?:^|\n)\.invite-scope-group\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.invite-scope-btn',
+      rule: /(?:^|\n)\.invite-scope-btn\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+    {
+      label: '.invite-url-input',
+      rule: /(?:^|\n)\.invite-url-input\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--input-border\)\s*;/,
+    },
+    {
+      label: '.invite-action-btn',
+      rule: /(?:^|\n)\.invite-action-btn\s*\{([^}]+)\}/,
+      decl: /border:\s*1px solid var\(--control-border\)\s*;/,
+    },
+  ];
+  for (const { label, rule, decl } of expectedInviteRules) {
+    const match = styleCss.match(rule);
+    assert.ok(match, `expected CSS rule for ${label} in src/invite-share-modal.css`);
+    assert.match(match[1], decl, `expected ${label} to reference its shared border token`);
+    assert.doesNotMatch(
+      match[1],
+      /border(?:-color)?:\s*[^;]*(?:transparent|#[0-9a-fA-F]{8})/,
+      `expected ${label} not to use transparent or alpha-hex borders`,
+    );
+  }
+
+  // Preserve compliant active, primary, and focus states (WCAG G195 / F78)
+  const activeScopeRule = styleCss.match(/(?:^|\n)\.invite-scope-btn\.is-active\s*\{([^}]+)\}/);
+  assert.ok(activeScopeRule, 'expected .invite-scope-btn.is-active rule');
+  assert.match(activeScopeRule[1], /border-color:\s*#ffcf8f\s*;/);
+
+  const primaryActionRule = styleCss.match(/(?:^|\n)\.invite-action-btn-primary\s*\{([^}]+)\}/);
+  assert.ok(primaryActionRule, 'expected .invite-action-btn-primary rule');
+  assert.match(primaryActionRule[1], /border-color:\s*#ffcf8f\s*;/);
+
+  const urlFocusRule = styleCss.match(/(?:^|\n)\.invite-url-input:focus-visible\s*\{([^}]+)\}/);
+  assert.ok(urlFocusRule, 'expected .invite-url-input:focus-visible rule');
+  assert.match(urlFocusRule[1], /outline:\s*2px solid #ffcf87\s*;/);
+});
+
+test('Emote Picker popover and items reuse shared border tokens with WCAG 2.2 SC 1.4.11 contrast', () => {
+  const controlBorder = readRootToken('--control-border');
+  assertOpaqueHex('--control-border', controlBorder);
+
+  const popoverRule = styleCss.match(/(?:^|\n)\.emote-picker-popover\s*\{([^}]+)\}/);
+  assert.ok(popoverRule, 'expected .emote-picker-popover rule in src/style.css');
+  assert.match(popoverRule[1], /border:\s*1px solid var\(--control-border\)\s*;/);
+
+  const itemRule = styleCss.match(/(?:^|\n)\.emote-picker-item\s*\{([^}]+)\}/);
+  assert.ok(itemRule, 'expected .emote-picker-item rule in src/style.css');
+  assert.match(itemRule[1], /border:\s*1px solid var\(--control-border\)\s*;/);
+
+  const itemHoverRule = styleCss.match(/(?:^|\n)\.emote-picker-item:hover\s*\{([^}]+)\}/);
+  assert.ok(itemHoverRule, 'expected .emote-picker-item:hover rule in src/style.css');
+  assert.doesNotMatch(
+    itemHoverRule[1],
+    /border(?:-color)?:\s*[^;]*#[0-9a-fA-F]{8}/,
+    'expected .emote-picker-item:hover not to use an alpha-hex border',
+  );
+  const hoverTokenMatch = itemHoverRule[1].match(/border-color:\s*var\((--[a-z0-9-]+)\)\s*;/);
+  assert.ok(
+    hoverTokenMatch && (hoverTokenMatch[1] === '--gold' || hoverTokenMatch[1] === '--input-border'),
+    'expected .emote-picker-item:hover to use var(--gold) or var(--input-border)',
+  );
+  const hoverBorderHex = readRootToken(hoverTokenMatch[1]);
+  assertOpaqueHex(`.emote-picker-item:hover (${hoverTokenMatch[1]})`, hoverBorderHex);
+
+  for (const [label, borderHex, bgHex] of [
+    ['.emote-picker-popover vs #1c132b', controlBorder, '#1c132b'],
+    ['.emote-picker-item vs #261b38', controlBorder, '#261b38'],
+    ['.emote-picker-item vs #1c132b', controlBorder, '#1c132b'],
+    ['.emote-picker-item:hover vs #36274d', hoverBorderHex, '#36274d'],
+    ['.emote-picker-item:hover vs #1c132b', hoverBorderHex, '#1c132b'],
+  ]) {
+    const ratio = contrastRatio(borderHex, bgHex);
+    assert.ok(
+      ratio >= 3,
+      `expected ${label} (${borderHex} vs ${bgHex}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  // Preserve global :focus-visible outline on .emote-picker-item (WCAG G195 / F78)
+  const itemFocusRule = styleCss.match(/(?:^|\n)\.emote-picker-item:focus-visible\s*\{([^}]+)\}/);
+  assert.ok(itemFocusRule, 'expected .emote-picker-item:focus-visible rule in src/style.css');
+  assert.doesNotMatch(
+    itemFocusRule[1],
+    /\boutline\s*:\s*(?:none|0)\b/,
+    'expected .emote-picker-item:focus-visible not to suppress focus outline',
+  );
+});
+
+const INTERACTIVE_CONTROL_SELECTOR_RE =
+  /(?:^|[\s>+~,(])(?:button|input|select|textarea)\b|\.(?:[a-z0-9-]+-)?(?:btn|button|input|select|textarea|toggle|chip|tab|subtab|item|action|dismiss|close|switch|reset|apply|copy|cancel|mute|kick|block|reply|trigger|scope-group|picker-popover)\b/i;
+
+const INTERACTIVE_STATE_SELECTOR_RE =
+  /:(?:hover|focus|active|disabled)|\[(?:aria-|data-)|\.is-(?:active|selected|full|cancelling|undiscovered)/;
+
+// Documented exceptions for pre-existing borderless icon/tab buttons and legacy alpha-hex controls.
+// New interactive controls should use var(--control-border) or var(--input-border) instead of adding entries here.
+const INTERACTIVE_BORDER_ALLOWLIST = new Map([
+  ['src/district-map-modal.css::.map-follow-btn', 'legacy accent alpha-hex button border'],
+  ['src/district-map-modal.css::.map-zoom-btn', 'desktop zoom cluster inherits outer group border'],
+  [
+    'src/district-map-modal.css::.map-zoom-reset',
+    'desktop zoom cluster inherits outer group border',
+  ],
+  ['src/hud-meeting-reader.css::.meeting-slide-nav-btn', 'legacy teal alpha-hex nav button border'],
+  ['src/hud-meeting-reader.css::.meeting-timer-input', 'legacy teal alpha-hex input border'],
+  ['src/hud-meeting-reader.css::.meeting-poll-input', 'legacy teal alpha-hex input border'],
+  [
+    'src/hud-meeting-reader.css::.meeting-notes-input, .meeting-notes-textarea',
+    'legacy teal alpha-hex notes input border',
+  ],
+  ['src/hud-modal-chrome.css::.map-icon-btn', 'borderless modal close icon button on desktop'],
+  ['src/hud-onboarding.css::.onboarding-dismiss-btn', 'borderless onboarding dismiss icon button'],
+  [
+    'src/hud-room-switcher.css::.hud-room-host-moderation > .hud-room-gather-btn',
+    'legacy accent alpha-hex gather button border',
+  ],
+  ['src/hud-shell.css::.roster-volume-reset', 'borderless icon reset button'],
+  ['src/hud-shell.css::.settings-tab', 'inactive tab inside bordered .settings-tabs container'],
+  ['src/hud-shell.css::.chat-tab', 'inactive tab inside bordered chat tab header'],
+  ['src/hud-shell.css::.chat-react-btn', 'borderless emoji reaction icon button'],
+  ['src/hud-shell.css::.chat-edit-input', 'legacy violet alpha-hex inline edit input'],
+  ['src/hud-shell.css::.chat-scope-btn', 'inactive scope tab inside bordered .chat-scope-pills'],
+  ['src/hud-shell.css::.chat-outbox-btn', 'legacy accent alpha-hex outbox retry button'],
+  ['src/hud-shell.css::#chat-form .chat-emoji-item', 'legacy borderless chat emoji button'],
+  [
+    'src/hud-shell.css::.event-toast-action-secondary',
+    'legacy accent alpha-hex toast secondary action',
+  ],
+  ['src/hud-shell.css::.event-toast-dismiss', 'legacy accent alpha-hex toast dismiss button'],
+  ['src/style.css::.entry-switch', 'forced-colors border placeholder for toggle switch'],
+]);
+
+function extractCssRules(css) {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [];
+  let i = 0;
+
+  function parseBlock() {
+    let buf = '';
+    while (i < stripped.length) {
+      const ch = stripped[i++];
+      if (ch === '{') {
+        const header = buf.trim();
+        buf = '';
+        if (header.startsWith('@media') || header.startsWith('@supports')) {
+          parseBlock();
+        } else if (header.startsWith('@')) {
+          let depth = 1;
+          while (i < stripped.length && depth > 0) {
+            if (stripped[i] === '{') depth++;
+            else if (stripped[i] === '}') depth--;
+            i++;
+          }
+        } else {
+          let body = '';
+          let depth = 1;
+          while (i < stripped.length && depth > 0) {
+            const c = stripped[i++];
+            if (c === '{') depth++;
+            else if (c === '}') depth--;
+            if (depth > 0) body += c;
+          }
+          rules.push({ selector: header.replace(/\s+/g, ' '), body });
+        }
+      } else if (ch === '}') {
+        return;
+      } else {
+        buf += ch;
+      }
+    }
+  }
+
+  parseBlock();
+  return rules;
+}
+
+function findDisallowedInteractiveBorders(entries, allowlist) {
+  const violations = [];
+  for (const { file, css } of entries) {
+    for (const { selector, body } of extractCssRules(css)) {
+      if (!INTERACTIVE_CONTROL_SELECTOR_RE.test(selector)) continue;
+      if (/::/.test(selector) || /\s(?:kbd|svg|span)$/.test(selector)) continue;
+      if (/-badge\b|-field\b/.test(selector)) continue;
+      if (selector === '.chat-reply-target' || selector === '.event-toast.has-action') continue;
+      if (INTERACTIVE_STATE_SELECTOR_RE.test(selector)) continue;
+
+      const key = `${file}::${selector}`;
+      if (allowlist.has(key)) continue;
+
+      const declarations = [...body.matchAll(/(?:^|;)\s*(border(?:-color)?)\s*:\s*([^;]+)/g)];
+      for (const [, prop, rawVal] of declarations) {
+        const val = rawVal.trim();
+        if (/var\(--/.test(val) || /^(?:0|none)$/.test(val)) continue;
+        if (/\btransparent\b/i.test(val)) {
+          violations.push(`${key} uses transparent border (${prop}: ${val})`);
+        } else if (/#[0-9a-fA-F]{8}\b|rgba\(/i.test(val)) {
+          violations.push(`${key} uses alpha border (${prop}: ${val})`);
+        } else {
+          const hex = val.match(/#[0-9a-fA-F]{6}\b/)?.[0];
+          if (hex && contrastRatio(hex, '#281c38') < 3) {
+            violations.push(
+              `${key} uses low-contrast hardcoded hex border (${prop}: ${val}, ${contrastRatio(hex, '#281c38').toFixed(2)}:1 vs #281c38)`,
+            );
+          }
+        }
+      }
+    }
+  }
+  return violations;
+}
+
+test('static CSS guardrail rejects unallowlisted low-contrast, alpha-hex, or transparent interactive borders across all src/*.css files', () => {
+  const violations = findDisallowedInteractiveBorders(styleEntries, INTERACTIVE_BORDER_ALLOWLIST);
+  assert.deepEqual(
+    violations,
+    [],
+    `Found disallowed interactive control borders:\n${violations.join('\n')}`,
+  );
+
+  // Ensure none of the fixed Invite Share modal or Emote Picker rules are hidden in the allowlist
+  for (const key of [
+    'src/invite-share-modal.css::.invite-scope-group',
+    'src/invite-share-modal.css::.invite-scope-btn',
+    'src/invite-share-modal.css::.invite-url-input',
+    'src/invite-share-modal.css::.invite-action-btn',
+    'src/style.css::.emote-picker-popover',
+    'src/style.css::.emote-picker-item',
+  ]) {
+    assert.equal(
+      INTERACTIVE_BORDER_ALLOWLIST.has(key),
+      false,
+      `expected fixed selector ${key} not to be allowlisted`,
+    );
+  }
+
+  // Self-test: synthetic regressions must be caught while shared tokens pass
+  const syntheticViolations = findDisallowedInteractiveBorders(
+    [
+      {
+        file: 'src/synthetic.css',
+        css: `
+          .bad-hex-btn { border: 1px solid #6b5844; }
+          .bad-alpha-btn { border: 1px solid #f6ba7059; }
+          .bad-transparent-btn { border: 1px solid transparent; }
+          .good-token-btn { border: 1px solid var(--control-border); }
+          .good-input { border: 1px solid var(--input-border); }
+        `,
+      },
+    ],
+    new Map(),
+  );
+  assert.equal(syntheticViolations.length, 3, 'expected all 3 synthetic regressions to be flagged');
+  assert.match(syntheticViolations[0], /\.bad-hex-btn.*low-contrast/);
+  assert.match(syntheticViolations[1], /\.bad-alpha-btn.*alpha border/);
+  assert.match(syntheticViolations[2], /\.bad-transparent-btn.*transparent border/);
 });

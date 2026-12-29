@@ -43,7 +43,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   </div>
   <div id="meeting-slide-body" class="meeting-slide-body" role="tabpanel" aria-labelledby="meeting-slide-toggle" tabindex="0" hidden>
     <div class="meeting-slide-deck-actions reflow-row">
-      <input id="meeting-slide-deck-input" class="sr-only" type="file" accept=".md,.markdown,text/markdown,image/png,image/jpeg,image/webp" multiple aria-label="Choose Markdown or image slide deck" data-i18n-aria-label="meeting.deckInputAria" />
+      <input id="meeting-slide-deck-input" type="file" accept=".md,.markdown,text/markdown,image/png,image/jpeg,image/webp" multiple aria-label="Choose Markdown or image slide deck" data-i18n-aria-label="meeting.deckInputAria" hidden tabindex="-1" />
       <button id="meeting-slide-deck-upload" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.deckUpload">Upload deck</button>
       <button id="meeting-slide-deck-reset" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.deckReset" hidden>Reset deck</button>
       <button id="meeting-slide-pointer-toggle" type="button" class="meeting-tool-btn meeting-slide-pointer-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.pointerToggle" aria-label="Toggle synced slide laser pointer" data-i18n-aria-label="meeting.pointerToggleAria">Pointer</button>
