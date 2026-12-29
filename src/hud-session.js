@@ -5161,13 +5161,21 @@ export function createHudSession(bridge) {
       if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
       const finishNpcTalk = () => {
         if (!self) return;
-        const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
+        const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? '';
+        const npcArea = regionAt(act.npc.x, act.npc.north, act.npc.floor)?.[0] ?? '';
+        const matchedDistrict =
+          currentArea && npcArea && currentArea === npcArea ? currentArea : '';
         const allowContext = act.npc.lineCursor > 0;
+        const coreLineCount = act.npc?.def?.lines?.length ?? 0;
+        const allowRepeat =
+          allowContext && coreLineCount > 0 && act.npc.lineCursor >= coreLineCount;
+        const hasMeaningfulDiscovery =
+          discoveredSpots.size > (discoveredSpots.has('arrival-checkpoint') ? 1 : 0);
         const speech = world.npcs.talk(act.npc, self.x, self.north, {
-          alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
-          discoveredSpots: allowContext ? discoveredSpots : null,
-          district: allowContext ? currentArea : '',
-          repeat: allowContext,
+          alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north, 92)),
+          discovered: allowContext && hasMeaningfulDiscovery,
+          district: allowContext ? matchedDistrict : '',
+          repeat: allowRepeat,
         });
         const npcId = act.npc?.def?.id ?? act.npc?.id;
         const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
