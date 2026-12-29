@@ -117,25 +117,43 @@ test('arrival-gated transit blocks boarding when empty, computes live ETAs, and 
   assert.equal(emptyCentral[0].vehicle, null);
   assert.ok(emptyCentral[0].etaSeconds > 0 && Number.isFinite(emptyCentral[0].etaSeconds));
 
-  // At Crown Hub [-24, 158, 8.1] at t = 0: cabin 0 of BOTH teleferico-norte and teleferico-este is docked at start (u = 0)
+  // At Crown Hub [-24, 158, 8.1] at t = 0: teleferico-norte cabin 0 is docked while teleferico-este is mid-route
   sys.update(0, 0.016);
-  const crownMatches = sys.nearestBoardable(-24, 158, 8.1);
-  const lineIds = crownMatches.map((m) => m.lineId).sort();
-  assert.deepEqual(lineIds, ['teleferico-este', 'teleferico-norte']);
-  for (const m of crownMatches) {
-    assert.equal(m.boardable, true);
-    assert.equal(m.etaSeconds, 0);
-    assert.ok(m.vehicle && isCableCarDocked(m.vehicle, 'start'));
-  }
+  const crownAtZero = sys.nearestBoardable(-24, 158, 8.1);
+  assert.deepEqual(crownAtZero.map((m) => m.lineId).sort(), [
+    'teleferico-este',
+    'teleferico-norte',
+  ]);
+  const norteAtZero = crownAtZero.find((m) => m.lineId === 'teleferico-norte');
+  const esteAtZero = crownAtZero.find((m) => m.lineId === 'teleferico-este');
+  assert.equal(norteAtZero?.boardable, true);
+  assert.equal(norteAtZero?.etaSeconds, 0);
+  assert.ok(norteAtZero?.vehicle && isCableCarDocked(norteAtZero.vehicle, 'start'));
+  assert.equal(esteAtZero?.boardable, false);
+  assert.equal(esteAtZero?.vehicle, null);
+  assert.ok(esteAtZero?.etaSeconds > 0 && esteAtZero.etaSeconds <= 32.2);
 
-  // At t = 26s (cycle = 0.5 and 1.0): neither cabin is at start (u = 0.5 and u = 1.0)
+  // At t = 26s (half-cycle): teleferico-este docks at Crown Hub while teleferico-norte is mid-route
   sys.update(CABLE_CYCLE * 0.5, 0.016);
+  const crownAtHalf = sys.nearestBoardable(-24, 158, 8.1);
+  assert.equal(crownAtHalf.length, 2);
+  const norteAtHalf = crownAtHalf.find((m) => m.lineId === 'teleferico-norte');
+  const esteAtHalf = crownAtHalf.find((m) => m.lineId === 'teleferico-este');
+  assert.equal(esteAtHalf?.boardable, true);
+  assert.equal(esteAtHalf?.etaSeconds, 0);
+  assert.ok(esteAtHalf?.vehicle && isCableCarDocked(esteAtHalf.vehicle, 'start'));
+  assert.equal(norteAtHalf?.boardable, false);
+  assert.equal(norteAtHalf?.vehicle, null);
+  assert.ok(norteAtHalf?.etaSeconds > 0 && norteAtHalf.etaSeconds <= 32.2);
+
+  // At t = 13s (quarter-cycle): neither line is docked at Crown Hub and both report live ETAs <= 32.2s
+  sys.update(CABLE_CYCLE * 0.25, 0.016);
   const crownWaiting = sys.nearestBoardable(-24, 158, 8.1);
   assert.equal(crownWaiting.length, 2);
   for (const m of crownWaiting) {
     assert.equal(m.boardable, false);
     assert.equal(m.vehicle, null);
-    assert.ok(m.etaSeconds > 0 && m.etaSeconds < CABLE_CYCLE * 2);
+    assert.ok(m.etaSeconds > 0 && m.etaSeconds <= 32.2);
   }
 });
 
@@ -342,8 +360,8 @@ test('paused-motion platform warp candidates cycle cleanly at Crown Hub and main
   const scene = new THREE.Scene();
   const sys = createTransitSystem(scene);
 
-  // Move cable cars away from Crown Hub start so both lines expose paused platform-warp candidates
-  sys.update(CABLE_CYCLE * 0.5, 0.016, null, 0);
+  // Move cable cars away from Crown Hub start (t = 13s) so both lines expose paused platform-warp candidates
+  sys.update(CABLE_CYCLE * 0.25, 0.016, null, 0);
   const player = { x: -24, north: 158, floor: 8.1 };
   const matches = sys.nearestBoardable(player.x, player.north, player.floor, {
     motionPaused: true,
