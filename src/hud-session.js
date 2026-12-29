@@ -232,6 +232,7 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
     welcomeSnapshot = snapshot
       ? {
           meetingPresenters: snapshot.meetingPresenters ?? null,
+          meetingZoneLocks: snapshot.meetingZoneLocks ?? null,
           meetingPolls: snapshot.meetingPolls ?? null,
           meetingTimers: snapshot.meetingTimers ?? null,
           meetingNotes: snapshot.meetingNotes ?? null,
@@ -1364,13 +1365,11 @@ export function createHudSession(bridge) {
           triggerMeetingSlideAction,
           triggerMeetingDeckReset,
           triggerMeetingSlideAltUpdate,
-          triggerMeetingPollAction,
-          triggerMeetingTimerAction,
           triggerMeetingNotesAction,
-          triggerMeetingWhiteboardAction,
           triggerMeetingPointerAction,
-          triggerMeetingScreenAction,
-          triggerMeetingScreenSignal,
+          sendMeetingActionPacket,
+          sendRawMeetingPacket,
+          onZoneLockChange: syncVoiceRangeHalo,
           clearInput,
           checkInteractions,
           playBell,
@@ -4174,6 +4173,10 @@ export function createHudSession(bridge) {
       reducedMotion: motion.paused,
       privateZone: privateZoneHud.getActiveZone(),
     });
+    const zone = privateZoneHud.getActiveZone();
+    if (zone && meetingRuntime?.isZoneLocked?.(zone.id)) {
+      world?.setVoiceRangeHalo?.({ privateZone: { ...zone, locked: true } });
+    }
     syncGroundRing(photoMode ? { hover: null } : undefined);
   }
 
@@ -4920,21 +4923,6 @@ export function createHudSession(bridge) {
     });
   }
 
-  function triggerMeetingPollAction(spotId, payload) {
-    return sendMeetingActionPacket('meeting_poll', spotId, payload, {
-      allowWhenLocked: payload?.action === 'vote',
-      offlineTitleKey: 'meeting.pollLabel',
-      offlineDedupeKey: 'meeting-poll',
-    });
-  }
-
-  function triggerMeetingTimerAction(spotId, payload) {
-    return sendMeetingActionPacket('meeting_timer', spotId, payload, {
-      offlineTitleKey: 'meeting.timerLabel',
-      offlineDedupeKey: 'meeting-timer',
-    });
-  }
-
   function triggerMeetingNotesAction(spotId, payload) {
     return sendMeetingActionPacket('meeting_notes', spotId, payload, {
       offlineTitleKey: 'meeting.notesLabel',
@@ -4942,35 +4930,22 @@ export function createHudSession(bridge) {
     });
   }
 
-  function triggerMeetingWhiteboardAction(spotId, payload) {
-    const allowHostClear = payload?.action === 'clear' && isModeratorInCustomRoom();
-    return sendMeetingActionPacket('meeting_whiteboard', spotId, payload, {
-      allowWhenLocked: allowHostClear,
-      offlineTitleKey: 'meeting.boardLabel',
-      offlineDedupeKey: 'meeting-whiteboard',
-    });
+  function sendRawMeetingPacket(type, spotId, payload) {
+    if (
+      !spotId ||
+      !payload ||
+      typeof payload !== 'object' ||
+      socket?.readyState !== WebSocket.OPEN
+    ) {
+      return false;
+    }
+    socket.send(JSON.stringify({ type, spotId, ...payload }));
+    return true;
   }
 
   function triggerMeetingPointerAction(spotId, payload) {
-    if (!spotId || !payload || typeof payload !== 'object') return false;
-    if (payload.action !== 'hide' && isMeetingSlideLockedByOther(spotId)) return false;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({ type: 'meeting_pointer', spotId, ...payload }));
-    return true;
-  }
-
-  function triggerMeetingScreenAction(spotId, payload) {
-    if (!spotId || !payload || typeof payload !== 'object') return false;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({ type: 'meeting_screen', spotId, ...payload }));
-    return true;
-  }
-
-  function triggerMeetingScreenSignal(spotId, payload) {
-    if (!spotId || !payload || typeof payload !== 'object') return false;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({ type: 'meeting_screen_signal', spotId, ...payload }));
-    return true;
+    if (payload?.action !== 'hide' && isMeetingSlideLockedByOther(spotId)) return false;
+    return sendRawMeetingPacket('meeting_pointer', spotId, payload);
   }
 
   function showMutedSpeechWarning(mode) {
@@ -10972,6 +10947,7 @@ export function createHudSession(bridge) {
       meetingSlides: welcomeMeetingSlides,
       meetingDecks: welcomeMeetingDecks,
       meetingPresenters: packet.meetingPresenters,
+      meetingZoneLocks: packet.meetingZoneLocks,
       meetingPolls: packet.meetingPolls,
       meetingTimers: packet.meetingTimers,
       meetingNotes: packet.meetingNotes,
@@ -12194,6 +12170,8 @@ export function createHudSession(bridge) {
         case 'meeting_pointer':
         case 'meeting_screen':
         case 'meeting_screen_signal':
+        case 'meeting_zone_lock':
+        case 'meeting_zone_knock':
           handleMeetingPacket(packet);
           break;
         case 'chat_rate_limited':
