@@ -574,6 +574,7 @@ function createHudWayfindingHarness({
   riding = () => false,
   scene = null,
   camera = null,
+  npcs = null,
 } = {}) {
   const byId = new Map();
   const reg = (tag, id, hidden = false) => {
@@ -604,6 +605,7 @@ function createHudWayfindingHarness({
   let placeUpdates = 0;
   const world = {
     yaw: 0,
+    npcs,
     faceToward: (x0, n0, x1, n1) => {
       faceTowardCalls.push({ x0, n0, x1, n1 });
       return Math.atan2(x1 - x0, n1 - n0);
@@ -1773,6 +1775,85 @@ test('computeWaypointMetrics and wayfinding HUD label aerial targets as overhead
     h.controller.handleWaypointChange({ ...aerialTarget, orbitFloor: 42.5 });
     h.controller.syncFrame(0.6);
     assert.ok(h.byId.get('wayfinding-text').textContent.includes('하늘 상공 42.5m'));
+  } finally {
+    setLocale('en');
+  }
+});
+
+test('syncFrame live-tracks moving NPC waypoints across 3D beacon, HUD distance pill, and offscreen edge arrow with graceful fallback', () => {
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const liveAgent = { id: 'npc-lower-stroll-1', x: 0, north: 40, floor: 0 };
+  const byIdMap = new Map([[liveAgent.id, liveAgent]]);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 200);
+  camera.position.set(0, 2.5, 0);
+  camera.lookAt(0, 2.5, 10); // Looking south while NPC is north -> offscreen arrow visible
+  camera.updateMatrixWorld();
+
+  const h = createHudWayfindingHarness({
+    self,
+    others: new Map(),
+    scene,
+    camera,
+    npcs: {
+      getAgentById: (id) => byIdMap.get(id) ?? null,
+      getAgents: () => [liveAgent],
+    },
+  });
+
+  try {
+    setLocale('en');
+    h.controller.handleWaypointChange({
+      kind: 'npc',
+      id: liveAgent.id,
+      title: 'Don Mateo',
+      x: 0,
+      north: 40,
+      floor: 0,
+    });
+    h.controller.syncFrame(0.1);
+
+    const beaconGroup = scene.getObjectByName('waypoint-beacon');
+    assert.ok(beaconGroup);
+    assert.equal(beaconGroup.visible, true);
+    assert.equal(beaconGroup.position.x, 0);
+    assert.equal(beaconGroup.position.y, 0);
+    assert.equal(beaconGroup.position.z, -40);
+    assert.ok(h.byId.get('wayfinding-text').textContent.includes('40 m'));
+    assert.equal(h.byId.get('waypoint-edge-arrow').hidden, false);
+    assert.equal(h.byId.get('waypoint-edge-distance').textContent, '40 m');
+
+    // Move live NPC agent and run syncFrame -> beacon, HUD pill, and offscreen arrow all update
+    liveAgent.x = 12;
+    liveAgent.north = 16;
+    liveAgent.floor = 2.5;
+    h.controller.syncFrame(0.2);
+
+    assert.equal(beaconGroup.position.x, 12);
+    assert.equal(beaconGroup.position.y, 2.5);
+    assert.equal(beaconGroup.position.z, -16);
+    assert.ok(
+      h.byId.get('wayfinding-text').textContent.includes('20 m'),
+      `expected updated 20 m distance in pill, got: ${h.byId.get('wayfinding-text').textContent}`,
+    );
+    assert.equal(h.byId.get('waypoint-edge-distance').textContent, '20 m');
+
+    // Fallback when world.npcs is temporarily unavailable keeps last valid coordinates
+    h.world.npcs = null;
+    h.controller.syncFrame(0.3);
+    assert.equal(beaconGroup.position.x, 12);
+    assert.equal(beaconGroup.position.z, -16);
+    assert.ok(h.byId.get('wayfinding-text').textContent.includes('20 m'));
+
+    // Fallback when world.npcs only exposes getAgents() (no getAgentById) still live-tracks
+    h.world.npcs = { getAgents: () => [liveAgent] };
+    liveAgent.x = 0;
+    liveAgent.north = 65;
+    liveAgent.floor = 0;
+    h.controller.syncFrame(0.4);
+    assert.equal(beaconGroup.position.x, 0);
+    assert.equal(beaconGroup.position.z, -65);
+    assert.ok(h.byId.get('wayfinding-text').textContent.includes('65 m'));
   } finally {
     setLocale('en');
   }

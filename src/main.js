@@ -14,13 +14,7 @@ import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
 import { loadCameraSettings } from './camera-settings.js';
 import { createDeferredLoader } from './deferred-loader.js';
-import {
-  classifyStartupError,
-  copyTextToClipboard,
-  formatDiagnosticsSnapshot,
-  formatViewportString,
-  probeCanvasWebglInfo,
-} from './diagnostics.js';
+import { copyTextToClipboard, formatViewportString, probeCanvasWebglInfo } from './diagnostics.js';
 import { setFieldErrorState } from './field-error.js';
 import { loadGraphicsSettings } from './graphics.js';
 import { createHudPrewarmer } from './hud-prewarm.js';
@@ -66,6 +60,7 @@ const entryProgressMeta = get('entry-progress-meta');
 const retryLoadButton = get('retry-load');
 const knockCancelButton = get('knock-cancel-button');
 const entryCopyDiagnosticsButton = get('entry-copy-diagnostics');
+const entrySupportLink = get('entry-support-link');
 const entryWebglGuide = get('entry-webgl-guide');
 const entryDiagStatus = get('entry-diag-status');
 const entryButton = get('join-button');
@@ -1830,9 +1825,38 @@ function formatMegabytes(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1);
 }
 
+let diagnosticsModulePromise = null;
+function loadDiagnosticsModule() {
+  if (!diagnosticsModulePromise) {
+    diagnosticsModulePromise = import('./diagnostics-report.js').catch(() => {
+      diagnosticsModulePromise = null;
+      return null;
+    });
+  }
+  return diagnosticsModulePromise;
+}
+
+function buildStartupDiagnosticsSnapshot() {
+  const rendererInfo = world?.getRendererInfo?.() ?? probeCanvasWebglInfo(document);
+  return {
+    roomId: activeRoomId || DEFAULT_ROOM_ID,
+    connectionState: 'startup',
+    voiceStatus: 'off',
+    micPermission: voice?.permissionState ?? 'unknown',
+    graphicsTier: graphicsSettings?.preset ?? 'unknown',
+    bloom: Boolean(graphicsSettings?.bloom),
+    webgl2: rendererInfo.webgl2,
+    renderer: rendererInfo.renderer,
+    viewport: formatViewportString(window),
+    locale: getLocale(),
+    startupError: lastStartupErrorCategory ?? 'webgl',
+  };
+}
+
 function hideEntryRecoveryButtons() {
   retryLoadButton.hidden = true;
   if (entryCopyDiagnosticsButton) entryCopyDiagnosticsButton.hidden = true;
+  if (entrySupportLink) entrySupportLink.hidden = true;
   if (entryWebglGuide) entryWebglGuide.hidden = true;
 }
 
@@ -1952,7 +1976,15 @@ async function openDistrict() {
   } catch (error) {
     pendingCity?.dispose();
     console.error('Could not load the city:', error);
-    const classified = classifyStartupError(error, phase);
+    const diag = await loadDiagnosticsModule();
+    const classified = diag?.classifyStartupError?.(error, phase) ?? {
+      retryable: true,
+      action: phase === 'webgl' ? 'reload' : 'retry',
+      statusKey: phase === 'webgl' ? 'status.webglError' : 'status.networkError',
+      guideKey: phase === 'webgl' ? 'status.webglGuide' : null,
+      showDiagnostics: true,
+      errorCategory: phase === 'webgl' ? 'webgl' : 'network',
+    };
     retryLoadAction = classified.action ?? 'retry';
     lastStartupErrorCategory = classified.errorCategory ?? null;
     entryProgress.hidden = true;
@@ -1971,6 +2003,19 @@ async function openDistrict() {
     }
     if (entryCopyDiagnosticsButton) {
       entryCopyDiagnosticsButton.hidden = !classified.showDiagnostics;
+    }
+    if (entrySupportLink) {
+      const supportHref =
+        classified.showDiagnostics && diag?.buildSupportIssueUrl
+          ? diag.buildSupportIssueUrl(buildStartupDiagnosticsSnapshot())
+          : null;
+      if (supportHref) {
+        entrySupportLink.href = supportHref;
+        entrySupportLink.hidden = false;
+      } else {
+        entrySupportLink.removeAttribute('href');
+        entrySupportLink.hidden = true;
+      }
     }
   } finally {
     loadingDistrict = false;
@@ -2020,20 +2065,11 @@ retryLoadButton.addEventListener('click', () => {
 });
 
 entryCopyDiagnosticsButton?.addEventListener('click', async () => {
-  const rendererInfo = world?.getRendererInfo?.() ?? probeCanvasWebglInfo(document);
-  const text = formatDiagnosticsSnapshot({
-    roomId: activeRoomId || DEFAULT_ROOM_ID,
-    connectionState: 'startup',
-    voiceStatus: 'off',
-    micPermission: voice?.permissionState ?? 'unknown',
-    graphicsTier: graphicsSettings?.preset ?? 'unknown',
-    bloom: Boolean(graphicsSettings?.bloom),
-    webgl2: rendererInfo.webgl2,
-    renderer: rendererInfo.renderer,
-    viewport: formatViewportString(window),
-    locale: getLocale(),
-    startupError: lastStartupErrorCategory ?? 'webgl',
-  });
+  const diag = await loadDiagnosticsModule();
+  const snapshot = buildStartupDiagnosticsSnapshot();
+  const text =
+    diag?.formatDiagnosticsSnapshot?.(snapshot) ??
+    `Coco Land of the Dead - Diagnostics (non-PII)\nRoom: ${snapshot.roomId}\nConnection: ${snapshot.connectionState}\nStartup error: ${snapshot.startupError}`;
   const copied = await copyTextToClipboard(text, { doc: document, nav: navigator });
   entryDiagStatusKey = copied ? 'arrival.diagnosticsCopied' : 'arrival.diagnosticsCopyFailed';
   const statusText = t(entryDiagStatusKey);

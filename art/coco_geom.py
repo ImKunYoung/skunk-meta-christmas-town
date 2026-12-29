@@ -305,7 +305,7 @@ class Layout:
             rec['notes'] = notes
         self.events.append(rec)
 
-    def add_npc(self, npc_id, name, role, color, hat, prop, path, floor, lines, speed=1.35, sound=None):
+    def add_npc(self, npc_id, name, role, color, hat, prop, path, floor, lines=None, speed=1.35, sound=None):
         rec = {
             'id': npc_id,
             'name': name,
@@ -316,7 +316,6 @@ class Layout:
             'path': [[round(p[0], 4), round(p[1], 4), round(p[2], 6)] for p in path],
             'floor': round(floor, 4),
             'speed': round(speed, 2),
-            'lines': lines,
         }
         if sound:
             rec['sound'] = sound

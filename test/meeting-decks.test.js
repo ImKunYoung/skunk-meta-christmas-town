@@ -47,7 +47,7 @@ async function startServer(t, roomOptions = {}) {
   return { server, origin, port };
 }
 
-async function joinPeer(t, origin, name, roomId = 'main') {
+async function joinPeer(t, origin, name, roomId = 'main', joinOptions = {}) {
   const url = `${origin.replace('http:', 'ws:')}/room?room=${encodeURIComponent(roomId)}`;
   const ws = new WebSocket(url, { origin });
   const queue = [];
@@ -87,7 +87,7 @@ async function joinPeer(t, origin, name, roomId = 'main') {
       waiters.push({ pred, resolve, timer });
     });
   }
-  ws.send(JSON.stringify({ type: 'join', name }));
+  ws.send(JSON.stringify({ type: 'join', name, ...joinOptions }));
   const welcome = await take('welcome');
   return {
     ws,
@@ -474,7 +474,7 @@ test('createPresentationScreens renders custom text and letterboxed image slides
   };
 
   try {
-    const { createPresentationScreens } = await import('../src/world.js');
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
     const screens = createPresentationScreens(new THREE.Scene());
     const slide1 = screens.setDeck(CONSEJO.id, {
       id: 'img-deck',
@@ -742,4 +742,93 @@ test('activating #meeting-slide-deck-upload synchronously triggers #meeting-slid
   const payload = JSON.parse(fetchCalls[0].init.body);
   assert.equal(payload.title, 'agenda');
   assert.match(payload.markdown, /# Agenda/);
+});
+
+test('unauthenticated and unauthorized deck requests return uniform 401 responses for existing unlisted and nonexistent rooms', async (t) => {
+  const { origin } = await startServer(t);
+  await joinPeer(t, origin, 'Host', 'secret-standup', { unlisted: true });
+  const peerRoomA = await joinPeer(t, origin, 'Alice', 'room-alpha');
+
+  // Confirm the unlisted custom room is hidden from GET /api/rooms.
+  const roomsRes = await fetch(`${origin}/api/rooms`);
+  assert.equal(roomsRes.status, 200);
+  const roomsBody = await roomsRes.json();
+  assert.equal(
+    roomsBody.rooms.some((r) => r.id === 'secret-standup'),
+    false,
+  );
+
+  // 1. Missing X-Coco-Session-Token returns 401 unauthorized (with Cache-Control: no-store)
+  // identically for an active unlisted room, a nonexistent room, and even malformed JSON / invalid room IDs.
+  for (const roomId of ['secret-standup', 'nonexistent-standup', 'INVALID_ROOM']) {
+    const delRes = await fetch(`${origin}/api/rooms/${roomId}/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'DELETE',
+    });
+    assert.equal(delRes.status, 401);
+    assert.equal(delRes.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await delRes.json(), { error: 'unauthorized' });
+
+    const postRes = await fetch(`${origin}/api/rooms/${roomId}/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(postRes.status, 401);
+    assert.equal(postRes.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await postRes.json(), { error: 'unauthorized' });
+  }
+
+  // Missing token is rejected before JSON body parsing, so invalid JSON still yields 401.
+  const malformedNoToken = await fetch(
+    `${origin}/api/rooms/secret-standup/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{not-valid-json',
+    },
+  );
+  assert.equal(malformedNoToken.status, 401);
+  assert.equal(malformedNoToken.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await malformedNoToken.json(), { error: 'unauthorized' });
+
+  // 2. Fake session token or a valid peer's token from room A returns identical 401 unauthorized
+  // for both an active unlisted room (room C) and a nonexistent room (room B).
+  for (const token of ['fake-session-token', peerRoomA.welcome.resumeToken]) {
+    for (const roomId of ['secret-standup', 'nonexistent-standup']) {
+      const delRes = await fetch(`${origin}/api/rooms/${roomId}/meeting-spots/${CONSEJO.id}/deck`, {
+        method: 'DELETE',
+        headers: { 'X-Coco-Session-Token': token },
+      });
+      assert.equal(delRes.status, 401);
+      assert.equal(delRes.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await delRes.json(), { error: 'unauthorized' });
+
+      const postRes = await fetch(
+        `${origin}/api/rooms/${roomId}/meeting-spots/${CONSEJO.id}/deck`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Coco-Session-Token': token,
+          },
+          body: '{}',
+        },
+      );
+      assert.equal(postRes.status, 401);
+      assert.equal(postRes.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await postRes.json(), { error: 'unauthorized' });
+    }
+  }
+
+  // 3. Syntactically invalid room ID with a present session token still returns 400 invalid_room.
+  const invalidRoomRes = await fetch(
+    `${origin}/api/rooms/INVALID_ROOM/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'DELETE',
+      headers: { 'X-Coco-Session-Token': peerRoomA.welcome.resumeToken },
+    },
+  );
+  assert.equal(invalidRoomRes.status, 400);
+  assert.equal(invalidRoomRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await invalidRoomRes.json(), { error: 'invalid_room' });
 });

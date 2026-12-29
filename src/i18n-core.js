@@ -176,6 +176,10 @@ export function hasNpcDialogue(locale = currentLocale) {
   return npcDialogueData[targetLocale] !== null;
 }
 
+function isNpcDialogueActive() {
+  return npcDialogueData.en !== null || npcDialogueData.ko !== null || npcDialoguePromises.size > 0;
+}
+
 export function loadNpcDialogue(locale = currentLocale, loader = null) {
   const targetLocale = locale === 'ko' ? 'ko' : 'en';
   const resolveLoader =
@@ -352,6 +356,7 @@ export const MESSAGES_EN_STARTUP = {
   'arrival.loadingProgressAria': 'City loading progress',
   'arrival.retryLoad': 'Retry',
   'arrival.copyDiagnostics': 'Copy diagnostics',
+  'arrival.reportIssue': 'Report an issue',
   'arrival.diagnosticsCopied': 'Diagnostics copied to clipboard.',
   'arrival.diagnosticsCopyFailed': 'Could not copy diagnostics automatically.',
   'status.webglGuide':
@@ -670,6 +675,13 @@ export function setLocale(next) {
       })
       .catch(() => {});
   }
+  if (isNpcDialogueActive() && !hasNpcDialogue(next)) {
+    void loadNpcDialogue(next)
+      .then(() => {
+        if (currentLocale === next && hasNpcDialogue(next)) notifyListeners();
+      })
+      .catch(() => {});
+  }
   return currentLocale;
 }
 
@@ -752,7 +764,10 @@ export function localizeNpc(def, locale = currentLocale) {
     return {
       name: def.name,
       role: overlay?.role ?? def.role ?? en?.role ?? '',
-      lines: dialogue?.lines ?? overlay?.lines ?? [],
+      lines:
+        targetLocale === 'ko'
+          ? (dialogue?.lines ?? overlay?.lines ?? def.lines ?? enDialogue?.lines ?? en?.lines ?? [])
+          : (dialogue?.lines ?? overlay?.lines ?? def.lines ?? []),
       context: dialogue?.context ?? overlay?.context,
     };
   }
