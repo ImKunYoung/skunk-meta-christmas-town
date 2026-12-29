@@ -1623,6 +1623,50 @@ test('isolated pins select directly, stacked picker sorts by elevation, updates 
     assert.equal(detailCard.hidden, false);
     assert.ok(detailTitle.textContent.includes('Overlook'));
 
+    // 5b. Layered Escape: with both detail card and pin picker open, first Escape closes only picker,
+    // second Escape dismisses detail card, and third Escape does not stop propagation
+    const modal = byId.get('district-map-modal');
+    overlookPin.dispatchEvent('click');
+    assert.equal(
+      picker.hidden,
+      false,
+      'clicking stacked pin re-opens picker while detail card stays open',
+    );
+    assert.equal(detailCard.hidden, false);
+    let stoppedCount = 0;
+    modal.dispatchEvent('keydown', {
+      key: 'Escape',
+      stopPropagation() {
+        stoppedCount += 1;
+      },
+    });
+    assert.equal(stoppedCount, 1, 'first Escape must stopPropagation to close picker only');
+    assert.equal(picker.hidden, true, 'first Escape must close pin picker');
+    assert.equal(detailCard.hidden, false, 'first Escape must keep detail card open');
+    assert.equal(modal.hidden, false, 'first Escape must keep modal open');
+
+    modal.dispatchEvent('keydown', {
+      key: 'Escape',
+      stopPropagation() {
+        stoppedCount += 1;
+      },
+    });
+    assert.equal(stoppedCount, 2, 'second Escape must stopPropagation to dismiss detail card');
+    assert.equal(detailCard.hidden, true, 'second Escape must dismiss detail card');
+    assert.equal(modal.hidden, false, 'second Escape must keep modal open');
+
+    modal.dispatchEvent('keydown', {
+      key: 'Escape',
+      stopPropagation() {
+        stoppedCount += 1;
+      },
+    });
+    assert.equal(
+      stoppedCount,
+      2,
+      'third Escape with no open sub-panel must not stopPropagation so modal can close',
+    );
+
     // 6. Auto-dismiss on zoom, pan, filter change, outside click, and modal close
     overlookPin.dispatchEvent('click');
     assert.equal(picker.hidden, false);

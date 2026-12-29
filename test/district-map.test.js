@@ -3111,3 +3111,154 @@ test('live Alebrije orbit drift moves pins and waypoints while preserving static
     harness.cleanup();
   }
 });
+
+test('District Map docks #map-detail-card below #district-map-stage on <= 900px without zoom-control offsets', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { DISTRICT_MAP_MODAL_HTML } = await import('../src/district-map-modal.js');
+  const cssSrc = readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8');
+
+  const wrapStart = DISTRICT_MAP_MODAL_HTML.indexOf('<div class="map-stage-wrap">');
+  const stageStart = DISTRICT_MAP_MODAL_HTML.indexOf('id="district-map-stage"');
+  const pickerStart = DISTRICT_MAP_MODAL_HTML.indexOf('id="map-pin-picker"');
+  const cardStart = DISTRICT_MAP_MODAL_HTML.indexOf('id="map-detail-card"');
+  const legendStart = DISTRICT_MAP_MODAL_HTML.indexOf('<div class="map-legend"');
+  assert.ok(wrapStart !== -1, 'expected .map-stage-wrap wrapper in District Map markup');
+  assert.ok(
+    wrapStart < stageStart &&
+      stageStart < pickerStart &&
+      pickerStart < cardStart &&
+      cardStart < legendStart,
+    'expected .map-stage-wrap -> #district-map-stage -> #map-pin-picker -> #map-detail-card -> .map-legend order',
+  );
+
+  // Confirm #map-detail-card is a sibling after #district-map-stage (not inside it)
+  const stageToCard = DISTRICT_MAP_MODAL_HTML.slice(pickerStart, cardStart);
+  assert.match(
+    stageToCard,
+    /<\/div>\s*<\/div>\s*<div\s*$/,
+    'expected #district-map-stage to close before #map-detail-card begins',
+  );
+
+  // Confirm mobile media query docks .map-detail-card and removes --detail-card-height offsets
+  const mobileBlockMatch = cssSrc.match(/@media\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(mobileBlockMatch, 'expected @media (max-width: 900px) block in district-map-modal.css');
+  const mobileCss = mobileBlockMatch[1];
+  assert.match(
+    mobileCss,
+    /\.map-detail-card\s*\{[^}]*position:\s*static;/,
+    'mobile .map-detail-card must use position: static to dock below #district-map-stage',
+  );
+  assert.match(
+    mobileCss,
+    /\.map-zoom-controls\s*\{[^}]*bottom:\s*12px;[^}]*right:\s*12px;/,
+    'mobile .map-zoom-controls must anchor at bottom: 12px; right: 12px',
+  );
+  assert.doesNotMatch(
+    cssSrc,
+    /--detail-card-height/,
+    'district-map-modal.css must not offset zoom controls or pin picker by --detail-card-height',
+  );
+});
+
+test('District Map modal Escape dismisses open #map-detail-card before allowing modal close and preserves focus rules', () => {
+  const harness = setupDistrictMapHarness();
+  try {
+    const { map, byId } = harness;
+    const modal = byId.get('district-map-modal');
+    const stage = byId.get('district-map-stage');
+    const detailCard = byId.get('map-detail-card');
+    const detailClose = byId.get('map-detail-close');
+    const detailWaypoint = byId.get('map-detail-waypoint');
+    const tabJournal = byId.get('map-tab-journal');
+    const journalList = byId.get('journal-list');
+
+    // Wire parent relationships so contains() reflects real DOM hierarchy
+    modal.append(stage, detailCard, tabJournal, journalList);
+    detailCard.append(detailClose, detailWaypoint);
+
+    map.open();
+    assert.equal(modal.hidden, false);
+
+    // Select a landmark via journal item button so detailReturnFocusTo is captured
+    const journalBtn = journalList.querySelectorAll('.journal-item-btn')[0];
+    assert.ok(journalBtn, 'expected at least one journal item button');
+    journalBtn.focus = () => {
+      document.activeElement = journalBtn;
+    };
+    stage.focus = () => {
+      document.activeElement = stage;
+    };
+    document.activeElement = journalBtn;
+    journalBtn.dispatchEvent({ type: 'click', target: journalBtn });
+    assert.equal(detailCard.hidden, false, 'clicking journal item must open #map-detail-card');
+
+    // 1. Escape while focus is inside #map-detail-card dismisses card, stops propagation, keeps modal open, and restores focus
+    document.activeElement = detailWaypoint;
+    let prevented = false;
+    let stopped = false;
+    modal.dispatchEvent({
+      type: 'keydown',
+      key: 'Escape',
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {
+        stopped = true;
+      },
+    });
+    assert.equal(prevented, true, 'Escape must call preventDefault when dismissing detail card');
+    assert.equal(stopped, true, 'Escape must call stopPropagation when dismissing detail card');
+    assert.equal(detailCard.hidden, true, 'Escape must hide #map-detail-card');
+    assert.equal(modal.hidden, false, 'Escape dismissing detail card must keep modal open');
+    assert.equal(
+      document.activeElement,
+      journalBtn,
+      'Escape from inside #map-detail-card must restore focus to triggering control',
+    );
+
+    // 2. Escape when detail card is closed does NOT intercept, allowing overlayManager.handleEscape() to close modal
+    prevented = false;
+    stopped = false;
+    modal.dispatchEvent({
+      type: 'keydown',
+      key: 'Escape',
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {
+        stopped = true;
+      },
+    });
+    assert.equal(prevented, false, 'Escape must not preventDefault when no sub-panel is open');
+    assert.equal(stopped, false, 'Escape must not stopPropagation when no sub-panel is open');
+
+    // 3. Escape while focus is on another element inside #district-map-modal dismisses card without moving focus
+    document.activeElement = journalBtn;
+    journalBtn.dispatchEvent({ type: 'click', target: journalBtn });
+    assert.equal(detailCard.hidden, false);
+    document.activeElement = stage;
+    prevented = false;
+    stopped = false;
+    modal.dispatchEvent({
+      type: 'keydown',
+      key: 'Escape',
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {
+        stopped = true;
+      },
+    });
+    assert.equal(prevented, true);
+    assert.equal(stopped, true);
+    assert.equal(detailCard.hidden, true, 'Escape from stage must still hide #map-detail-card');
+    assert.equal(modal.hidden, false, 'Escape from stage must keep modal open');
+    assert.equal(
+      document.activeElement,
+      stage,
+      'Escape from another modal element must keep focus unchanged',
+    );
+  } finally {
+    harness.cleanup();
+  }
+});

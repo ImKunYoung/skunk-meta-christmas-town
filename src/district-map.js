@@ -4206,10 +4206,17 @@ export function createDistrictMap({
   });
 
   modal.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && openPickerState) {
+    if (e.key !== 'Escape') return;
+    if (openPickerState) {
       e.preventDefault();
       e.stopPropagation();
       closePinPicker({ restoreFocus: true, announce: true });
+      return;
+    }
+    if (selectedPin && !detailCard.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissDetailCard({ restoreFocus: true });
     }
   });
 

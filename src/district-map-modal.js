@@ -29,67 +29,69 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
           <button type="button" class="map-filter-chip" data-filter="visitors" aria-pressed="false" data-i18n="map.filterVisitors">Visitors</button>
         </div>
 
-        <div id="district-map-stage" class="map-stage" tabindex="0" role="region" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria" aria-describedby="map-legend-hint">
-          <svg id="district-map-svg" class="map-canvas-svg" role="group" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria">
-            <defs>
-              <pattern id="modal-map-grid" width="40" height="40" patternUnits="userSpaceOnUse">
-                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#3a3142" stroke-opacity="0.4" stroke-width="0.8"/>
-              </pattern>
-            </defs>
-            <rect x="-400" y="-600" width="1200" height="1200" fill="url(#modal-map-grid)"/>
-            <g transform="scale(1 -1)">
-              <g id="modal-map-regions"></g>
-            </g>
-            <g id="modal-map-landmarks"></g>
-            <g id="modal-map-transit"></g>
-            <g id="modal-map-clusters" class="map-clusters-layer" aria-hidden="true"></g>
-            <g id="modal-map-npcs"></g>
-            <g id="modal-map-alebrijes"></g>
-            <g id="modal-map-visitors"></g>
-            <g id="modal-map-selection" class="map-selection-layer"></g>
-            <g id="modal-map-waypoint"></g>
-            <g id="modal-map-self" class="map-self-marker">
-              <g class="pin-scale-group">
-                <polygon class="self-arrow" points="0,-11 8,8 0,4 -8,8"/>
+        <div class="map-stage-wrap">
+          <div id="district-map-stage" class="map-stage" tabindex="0" role="region" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria" aria-describedby="map-legend-hint">
+            <svg id="district-map-svg" class="map-canvas-svg" role="group" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria">
+              <defs>
+                <pattern id="modal-map-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                  <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#3a3142" stroke-opacity="0.4" stroke-width="0.8"/>
+                </pattern>
+              </defs>
+              <rect x="-400" y="-600" width="1200" height="1200" fill="url(#modal-map-grid)"/>
+              <g transform="scale(1 -1)">
+                <g id="modal-map-regions"></g>
               </g>
-            </g>
-          </svg>
+              <g id="modal-map-landmarks"></g>
+              <g id="modal-map-transit"></g>
+              <g id="modal-map-clusters" class="map-clusters-layer" aria-hidden="true"></g>
+              <g id="modal-map-npcs"></g>
+              <g id="modal-map-alebrijes"></g>
+              <g id="modal-map-visitors"></g>
+              <g id="modal-map-selection" class="map-selection-layer"></g>
+              <g id="modal-map-waypoint"></g>
+              <g id="modal-map-self" class="map-self-marker">
+                <g class="pin-scale-group">
+                  <polygon class="self-arrow" points="0,-11 8,8 0,4 -8,8"/>
+                </g>
+              </g>
+            </svg>
 
-          <div class="map-zoom-controls" role="group" aria-label="Map pan and zoom controls" data-i18n-aria-label="map.zoomGroupAria">
-            <div class="map-pan-pad">
-              <button id="map-pan-north" type="button" class="map-zoom-btn map-pan-btn map-pan-north" aria-label="Pan north" data-i18n-aria-label="map.panNorth" title="Pan north" data-i18n-title="map.panNorth">
-                <svg aria-hidden="true"><use href="#icon-chevron-up"/></svg>
+            <div class="map-zoom-controls" role="group" aria-label="Map pan and zoom controls" data-i18n-aria-label="map.zoomGroupAria">
+              <div class="map-pan-pad">
+                <button id="map-pan-north" type="button" class="map-zoom-btn map-pan-btn map-pan-north" aria-label="Pan north" data-i18n-aria-label="map.panNorth" title="Pan north" data-i18n-title="map.panNorth">
+                  <svg aria-hidden="true"><use href="#icon-chevron-up"/></svg>
+                </button>
+                <button id="map-pan-west" type="button" class="map-zoom-btn map-pan-btn map-pan-west" aria-label="Pan west" data-i18n-aria-label="map.panWest" title="Pan west" data-i18n-title="map.panWest">
+                  <svg aria-hidden="true"><use href="#icon-chevron-left"/></svg>
+                </button>
+                <span class="map-pan-center" aria-hidden="true"></span>
+                <button id="map-pan-east" type="button" class="map-zoom-btn map-pan-btn map-pan-east" aria-label="Pan east" data-i18n-aria-label="map.panEast" title="Pan east" data-i18n-title="map.panEast">
+                  <svg aria-hidden="true"><use href="#icon-chevron-right"/></svg>
+                </button>
+                <button id="map-pan-south" type="button" class="map-zoom-btn map-pan-btn map-pan-south" aria-label="Pan south" data-i18n-aria-label="map.panSouth" title="Pan south" data-i18n-title="map.panSouth">
+                  <svg aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+                </button>
+              </div>
+              <div class="map-zoom-divider"></div>
+              <button id="map-zoom-in" type="button" class="map-zoom-btn map-zoom-action" aria-label="Zoom in" data-i18n-aria-label="map.zoomIn" title="Zoom in" data-i18n-title="map.zoomIn">
+                <svg aria-hidden="true"><use href="#icon-plus"/></svg>
               </button>
-              <button id="map-pan-west" type="button" class="map-zoom-btn map-pan-btn map-pan-west" aria-label="Pan west" data-i18n-aria-label="map.panWest" title="Pan west" data-i18n-title="map.panWest">
-                <svg aria-hidden="true"><use href="#icon-chevron-left"/></svg>
+              <button id="map-zoom-out" type="button" class="map-zoom-btn map-zoom-action" aria-label="Zoom out" data-i18n-aria-label="map.zoomOut" title="Zoom out" data-i18n-title="map.zoomOut">
+                <svg aria-hidden="true"><use href="#icon-minus"/></svg>
               </button>
-              <span class="map-pan-center" aria-hidden="true"></span>
-              <button id="map-pan-east" type="button" class="map-zoom-btn map-pan-btn map-pan-east" aria-label="Pan east" data-i18n-aria-label="map.panEast" title="Pan east" data-i18n-title="map.panEast">
-                <svg aria-hidden="true"><use href="#icon-chevron-right"/></svg>
-              </button>
-              <button id="map-pan-south" type="button" class="map-zoom-btn map-pan-btn map-pan-south" aria-label="Pan south" data-i18n-aria-label="map.panSouth" title="Pan south" data-i18n-title="map.panSouth">
-                <svg aria-hidden="true"><use href="#icon-chevron-down"/></svg>
-              </button>
+              <div class="map-zoom-divider"></div>
+              <button id="map-zoom-reset" type="button" class="map-zoom-reset" data-i18n="map.zoomReset">Reset</button>
             </div>
-            <div class="map-zoom-divider"></div>
-            <button id="map-zoom-in" type="button" class="map-zoom-btn map-zoom-action" aria-label="Zoom in" data-i18n-aria-label="map.zoomIn" title="Zoom in" data-i18n-title="map.zoomIn">
-              <svg aria-hidden="true"><use href="#icon-plus"/></svg>
-            </button>
-            <button id="map-zoom-out" type="button" class="map-zoom-btn map-zoom-action" aria-label="Zoom out" data-i18n-aria-label="map.zoomOut" title="Zoom out" data-i18n-title="map.zoomOut">
-              <svg aria-hidden="true"><use href="#icon-minus"/></svg>
-            </button>
-            <div class="map-zoom-divider"></div>
-            <button id="map-zoom-reset" type="button" class="map-zoom-reset" data-i18n="map.zoomReset">Reset</button>
-          </div>
 
-          <div id="map-pin-picker" class="map-pin-picker" role="dialog" aria-modal="false" aria-labelledby="map-pin-picker-title" hidden>
-            <div class="map-pin-picker-header">
-              <strong id="map-pin-picker-title" class="map-pin-picker-title"></strong>
-              <button id="map-pin-picker-close" type="button" class="map-pin-picker-close" aria-label="Close place picker" data-i18n-aria-label="map.pickerCloseAria">
-                <svg aria-hidden="true"><use href="#icon-close"/></svg>
-              </button>
+            <div id="map-pin-picker" class="map-pin-picker" role="dialog" aria-modal="false" aria-labelledby="map-pin-picker-title" hidden>
+              <div class="map-pin-picker-header">
+                <strong id="map-pin-picker-title" class="map-pin-picker-title"></strong>
+                <button id="map-pin-picker-close" type="button" class="map-pin-picker-close" aria-label="Close place picker" data-i18n-aria-label="map.pickerCloseAria">
+                  <svg aria-hidden="true"><use href="#icon-close"/></svg>
+                </button>
+              </div>
+              <div id="map-pin-picker-list" class="map-pin-picker-list" role="group" aria-label="Choose a place at this location" data-i18n-aria-label="map.pickerAria"></div>
             </div>
-            <div id="map-pin-picker-list" class="map-pin-picker-list" role="group" aria-label="Choose a place at this location" data-i18n-aria-label="map.pickerAria"></div>
           </div>
 
           <div id="map-detail-card" class="map-detail-card" hidden>
