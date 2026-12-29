@@ -17,6 +17,7 @@ import { syncRosterRowActionControls } from '../src/hud-session.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 
 const hudSessionSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+const visitorCardSrc = fs.readFileSync(new URL('../src/visitor-card.js', import.meta.url), 'utf8');
 
 async function startServer(tCtx) {
   const { http, stop } = createCityServer();
@@ -475,10 +476,11 @@ test('EN and KO localization keys exist for presence.busyNotice and Busy availab
 });
 
 test('updateRosterRowVoice shows Busy inline note, tooltips, and ARIA labels while keeping voice controls active and giving Quiet precedence', () => {
-  const fnMatch = hudSessionSrc.match(
-    /function updateRosterRowVoice\(row, player\)\s*\{[\s\S]*?\n {2}\}(?=\n\n {2}function syncVisitorMute\()/,
-  );
-  assert.ok(fnMatch, 'Expected updateRosterRowVoice in src/hud-session.js');
+  const fnStart = visitorCardSrc.indexOf('export function updateVisitorRowVoice(');
+  const fnEndRaw = visitorCardSrc.indexOf('\nexport ', fnStart + 10);
+  const fnEnd = fnEndRaw > fnStart ? fnEndRaw : visitorCardSrc.length;
+  assert.ok(fnStart >= 0, 'Expected updateVisitorRowVoice in src/visitor-card.js');
+  const fnSrc = visitorCardSrc.slice(fnStart, fnEnd).replace(/^export /, '');
 
   function makeEl() {
     const attrs = new Map();
@@ -549,13 +551,28 @@ test('updateRosterRowVoice shows Busy inline note, tooltips, and ARIA labels whi
     t,
   };
 
-  const updateRosterRowVoice = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+  const updateVisitorRowVoice = vm.runInNewContext(`(${fnSrc})`, sandbox);
+  const visitorRowOptions = {
+    self,
+    blockedPeers,
+    voice: { getPeerVolume: () => 1 },
+    t,
+    locale: 'en:1:1',
+    activeVoiceRangeSnapshot: null,
+    isPlayerRoomHost: () => false,
+    isHostInCustomRoom: () => false,
+    isFollowing: () => false,
+    focusWorld: () => {},
+  };
+  const updateRosterRowVoice = (row, player) =>
+    updateVisitorRowVoice(row, player, visitorRowOptions);
   const peer = { id: 'p-elena', name: 'Elena', status: 'busy', quietMode: false };
 
   try {
     for (const locale of ['en', 'ko']) {
       setLocale(locale);
       sandbox.getRosterLocaleKey = () => `${locale}:1:1`;
+      visitorRowOptions.locale = `${locale}:1:1`;
       const rosterRow = makeRow();
       const visitorCardRow = makeRow();
 
@@ -670,6 +687,11 @@ test('applyPresenceState routes Busy transitions to wayfinding.handlePeerBusy in
     },
     updateRosterRowVoice(_row, p) {
       voiceUpdates.push(p.status);
+    },
+    rosterUi: {
+      updatePeerVoice(_id, p) {
+        voiceUpdates.push(p.status);
+      },
     },
     syncOpenVisitorCard(id) {
       cardSyncs.push(id);

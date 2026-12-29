@@ -1,0 +1,850 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { WebSocket } from 'ws';
+import { createCityServer } from '../server/index.js';
+import {
+  createEmptyMeetingWhiteboard,
+  isAllowedMeetingWhiteboardColor,
+  MEETING_POINTER_STALE_MS,
+  MEETING_POINTER_THROTTLE_MS,
+  MEETING_WHITEBOARD_COLORS,
+  MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE,
+  MEETING_WHITEBOARD_MAX_STROKES,
+  normalizeMeetingPointer,
+  normalizeMeetingWhiteboard,
+  validateMeetingPointerCoords,
+  validateMeetingWhiteboardStroke,
+} from '../shared/meeting.js';
+import { spots } from '../shared/navigation.js';
+import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import {
+  createPrivateMeetingRuntime,
+  downsampleWhiteboardPoints,
+  exportWhiteboardToPngDataUrl,
+  renderWhiteboardCanvas,
+} from '../src/hud-meeting-runtime.js';
+import { createMeetingPacketBuffer } from '../src/hud-session.js';
+import { localizeSpot, setLocale, t } from '../src/i18n.js';
+
+async function startServer(testCtx, options = {}) {
+  const { http, stop } = createCityServer(undefined, {
+    teleportIntervalMs: 0,
+    ...options,
+  });
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  testCtx.after(() => {
+    if (http.listening) return stop();
+  });
+  return { origin: `http://127.0.0.1:${http.address().port}`, stop };
+}
+
+async function connectClient(origin, name, roomId = null) {
+  const qs = roomId ? `?room=${encodeURIComponent(roomId)}` : '';
+  const wire = new WebSocket(`${origin.replace('http:', 'ws:')}/room${qs}`, { origin });
+  wire.on('error', () => {});
+  const inbox = [];
+  wire.on('message', (data, binary) => {
+    if (!binary) inbox.push(JSON.parse(data.toString()));
+  });
+  await once(wire, 'open');
+  const send = (packet) => wire.send(JSON.stringify(packet));
+  async function take(type, predicate = null, timeoutMs = 2_000) {
+    const signal = AbortSignal.timeout(timeoutMs);
+    for (;;) {
+      const idx = inbox.findIndex((p) => p.type === type && (!predicate || predicate(p)));
+      if (idx >= 0) return inbox.splice(idx, 1)[0];
+      await once(wire, 'message', { signal });
+    }
+  }
+  send({ type: 'join', name });
+  return { wire, inbox, send, take, welcome: await take('welcome') };
+}
+
+async function teleportToSpot(client, spotId) {
+  client.send({ type: 'teleport', targetType: 'spot', spotId });
+  return client.take('teleport');
+}
+
+function createFakeCtx() {
+  const calls = [];
+  return {
+    calls,
+    lineCap: '',
+    lineJoin: '',
+    lineWidth: 1,
+    globalCompositeOperation: 'source-over',
+    strokeStyle: '',
+    fillStyle: '',
+    save() {
+      calls.push(['save']);
+    },
+    restore() {
+      calls.push(['restore']);
+    },
+    clearRect(x, y, w, h) {
+      calls.push(['clearRect', x, y, w, h]);
+    },
+    fillRect(x, y, w, h) {
+      calls.push(['fillRect', x, y, w, h]);
+    },
+    beginPath() {
+      calls.push(['beginPath']);
+    },
+    moveTo(x, y) {
+      calls.push(['moveTo', x, y]);
+    },
+    lineTo(x, y) {
+      calls.push(['lineTo', x, y]);
+    },
+    arc(x, y, r) {
+      calls.push(['arc', x, y, r]);
+    },
+    stroke() {
+      calls.push(['stroke', this.globalCompositeOperation, this.strokeStyle, this.lineWidth]);
+    },
+    fill() {
+      calls.push(['fill', this.globalCompositeOperation, this.fillStyle]);
+    },
+    drawImage() {
+      calls.push(['drawImage']);
+    },
+  };
+}
+
+function createFakeEl(id = '', tag = 'div') {
+  const attrs = new Map();
+  const listeners = new Map();
+  const children = [];
+  const ctx = tag === 'canvas' ? createFakeCtx() : null;
+  const el = {
+    id,
+    tagName: tag.toUpperCase(),
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    value: '',
+    className: '',
+    dataset: {},
+    style: {},
+    width: 0,
+    height: 0,
+    children,
+    ownerDocument: null,
+    _ctx: ctx,
+    _rect: { left: 0, top: 0, width: 480, height: 270 },
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+    appendChild(child) {
+      children.push(child);
+      return child;
+    },
+    replaceChildren(...nodes) {
+      children.splice(0, children.length, ...nodes);
+    },
+    addEventListener(type, fn) {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+    dispatchEvent(event) {
+      const list = listeners.get(event.type) ?? [];
+      for (const fn of list) fn(event);
+    },
+    click() {
+      if (el.disabled) return;
+      this.dispatchEvent({ type: 'click', preventDefault() {} });
+    },
+    getBoundingClientRect() {
+      return this._rect;
+    },
+    getContext(kind) {
+      return kind === '2d' ? ctx : null;
+    },
+    toDataURL(mime) {
+      return `data:${mime || 'image/png'};base64,FAKEPNG`;
+    },
+    querySelector() {
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+    focus() {
+      this.dispatchEvent({ type: 'focus' });
+    },
+  };
+  return el;
+}
+
+function createFakeMeetingDom() {
+  const byId = new Map();
+  const createdAnchors = [];
+  const doc = {
+    createdAnchors,
+    createElement(tag) {
+      const el = createFakeEl('', tag);
+      el.ownerDocument = doc;
+      if (tag === 'a') {
+        el.clicked = false;
+        el.click = () => {
+          el.clicked = true;
+        };
+        createdAnchors.push(el);
+      }
+      return el;
+    },
+    getElementById(id) {
+      return byId.get(id) ?? null;
+    },
+  };
+  const register = (id, tag = 'div') => {
+    const el = createFakeEl(id, tag);
+    el.ownerDocument = doc;
+    byId.set(id, el);
+    return el;
+  };
+
+  const ids = [
+    'meeting-slide-reader',
+    'meeting-slide-toggle',
+    'meeting-slide-body',
+    'meeting-slide-counter',
+    'meeting-slide-summary-title',
+    'meeting-slide-title',
+    'meeting-slide-subtitle',
+    'meeting-slide-bullets',
+    'meeting-slide-footer',
+    'meeting-slide-prev',
+    'meeting-slide-next',
+    'meeting-slide-presenter-badge',
+    'meeting-slide-lock-toggle',
+    'meeting-slide-pointer-toggle',
+    'meeting-slide-pointer-overlay',
+    'meeting-slide-pointer-cursor',
+    'meeting-slide-pointer-label',
+    'meeting-timer-toggle',
+    'meeting-timer-body',
+    'meeting-timer-display',
+    'meeting-timer-status',
+    'meeting-timer-start',
+    'meeting-timer-pause',
+    'meeting-timer-reset',
+    'meeting-timer-custom-min',
+    'meeting-timer-custom-sec',
+    'meeting-poll-toggle',
+    'meeting-poll-body',
+    'meeting-poll-summary',
+    'meeting-poll-active',
+    'meeting-poll-question',
+    'meeting-poll-status-badge',
+    'meeting-poll-meta',
+    'meeting-poll-options',
+    'meeting-poll-close',
+    'meeting-poll-clear',
+    'meeting-poll-new',
+    'meeting-poll-form',
+    'meeting-poll-question-input',
+    'meeting-poll-add-option',
+    'meeting-poll-cancel',
+    'meeting-poll-error',
+    'meeting-notes-toggle',
+    'meeting-notes-body',
+    'meeting-notes-summary',
+    'meeting-notes-meta',
+    'meeting-notes-save-state',
+    'meeting-notes-lock-notice',
+    'meeting-notes-title-input',
+    'meeting-notes-body-input',
+    'meeting-notes-save',
+    'meeting-notes-copy',
+    'meeting-notes-clear',
+    'meeting-board-toggle',
+    'meeting-board-body',
+    'meeting-board-summary',
+    'meeting-board-lock-notice',
+    'meeting-board-tool-pen',
+    'meeting-board-tool-eraser',
+    'meeting-board-undo',
+    'meeting-board-clear',
+    'meeting-board-export',
+    'meeting-board-status',
+  ];
+  for (const id of ids) register(id);
+  register('meeting-board-canvas', 'canvas');
+
+  const swatches = MEETING_WHITEBOARD_COLORS.map((color) => {
+    const btn = createFakeEl('', 'button');
+    btn.ownerDocument = doc;
+    btn.dataset.boardColor = color;
+    return btn;
+  });
+  byId.get('meeting-board-body').querySelectorAll = (selector) =>
+    selector === '[data-board-color]' ? swatches : [];
+
+  byId.get('meeting-slide-reader').hidden = true;
+  byId.get('meeting-slide-body').hidden = true;
+  byId.get('meeting-timer-body').hidden = true;
+  byId.get('meeting-poll-body').hidden = true;
+  byId.get('meeting-notes-body').hidden = true;
+  byId.get('meeting-board-body').hidden = true;
+  byId.get('meeting-slide-pointer-overlay').hidden = true;
+
+  return { doc, byId, swatches, getElementById: (id) => byId.get(id) ?? null };
+}
+
+test('shared/meeting.js validates whiteboard strokes, color palette, point caps, and pointer coordinates', () => {
+  assert.equal(MEETING_WHITEBOARD_MAX_STROKES, 200);
+  assert.equal(MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE, 128);
+  assert.equal(MEETING_WHITEBOARD_COLORS.length, 4);
+  for (const color of MEETING_WHITEBOARD_COLORS) {
+    assert.equal(isAllowedMeetingWhiteboardColor(color), true);
+  }
+  assert.equal(isAllowedMeetingWhiteboardColor('#000000'), false);
+
+  const valid = validateMeetingWhiteboardStroke({
+    tool: 'pen',
+    color: '#FABC45',
+    width: 3.24,
+    points: [[0.123456, 0.25], { x: 0.75, y: 0.99999 }],
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.stroke.color, '#fabc45');
+  assert.equal(valid.stroke.width, 3.2);
+  assert.deepEqual(valid.stroke.points, [
+    [0.1235, 0.25],
+    [0.75, 1],
+  ]);
+
+  assert.equal(validateMeetingWhiteboardStroke({ tool: 'spray', points: [[0.5, 0.5]] }).ok, false);
+  assert.equal(
+    validateMeetingWhiteboardStroke({ tool: 'pen', color: '#ff0000', points: [[0.5, 0.5]] }).ok,
+    false,
+  );
+  assert.equal(validateMeetingWhiteboardStroke({ tool: 'pen', points: [] }).ok, false);
+  assert.equal(
+    validateMeetingWhiteboardStroke({
+      tool: 'pen',
+      points: Array.from({ length: 129 }, () => [0.5, 0.5]),
+    }).ok,
+    false,
+  );
+  assert.equal(validateMeetingWhiteboardStroke({ tool: 'pen', points: [[1.05, 0.5]] }).ok, false);
+  assert.equal(
+    validateMeetingWhiteboardStroke({ tool: 'pen', points: [[Number.NaN, 0.5]] }).ok,
+    false,
+  );
+
+  // normalizeMeetingWhiteboard caps to 200 strokes
+  const manyStrokes = Array.from({ length: 215 }, (_, idx) => ({
+    id: `s-${idx}`,
+    tool: 'pen',
+    color: MEETING_WHITEBOARD_COLORS[idx % 4],
+    width: 2.5,
+    points: [[0.1, 0.2]],
+  }));
+  const normalizedBoard = normalizeMeetingWhiteboard({ strokes: manyStrokes, revision: 215 });
+  assert.equal(normalizedBoard.strokes.length, 200);
+  assert.equal(normalizedBoard.strokes[0].id, 's-15');
+  assert.equal(normalizedBoard.strokes[199].id, 's-214');
+
+  // Pointer validation
+  const ptr = validateMeetingPointerCoords({ x: 0.33333, y: 0.66666 });
+  assert.deepEqual(ptr, { ok: true, x: 0.3333, y: 0.6667 });
+  assert.equal(validateMeetingPointerCoords({ x: -0.01, y: 0.5 }).ok, false);
+  assert.equal(validateMeetingPointerCoords({ x: 0.5, y: 1.2 }).ok, false);
+  assert.equal(
+    normalizeMeetingPointer({ presenterId: 'p1', presenterName: 'Ana', x: 0.5, y: 0.4 })
+      ?.presenterName,
+    'Ana',
+  );
+  assert.equal(normalizeMeetingPointer({ presenterId: '', x: 0.5, y: 0.4 }), null);
+});
+
+test('MEETING_SLIDE_READER_HTML and hud-meeting-reader.css expose Board tab, pointer overlay, and coarse touch targets', () => {
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-toggle"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-body"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-canvas"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-tool-pen"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-tool-eraser"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-undo"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-clear"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-board-export"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-slide-pointer-toggle"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-slide-pointer-overlay"/);
+  for (const color of MEETING_WHITEBOARD_COLORS) {
+    assert.ok(
+      MEETING_SLIDE_READER_HTML.includes(`data-board-color="${color}"`),
+      `Missing color swatch ${color}`,
+    );
+  }
+
+  const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
+  const coarseBlock = css.slice(css.indexOf('@media (pointer: coarse)'));
+  assert.match(coarseBlock, /\.meeting-board-tool-btn/);
+  assert.match(coarseBlock, /\.meeting-board-swatch/);
+});
+
+test('server syncs whiteboard strokes, undo, clear, welcome hydration, and 200-stroke cap', async (tCtx) => {
+  const { origin } = await startServer(tCtx);
+  const alice = await connectClient(origin, 'Alice');
+  const bob = await connectClient(origin, 'Bob');
+  tCtx.after(() => {
+    alice.wire.close();
+    bob.wire.close();
+  });
+
+  await teleportToSpot(alice, 'meeting-consejo');
+  await teleportToSpot(bob, 'meeting-consejo');
+
+  // Alice draws a mint cyan stroke
+  alice.send({
+    type: 'meeting_whiteboard',
+    action: 'stroke',
+    spotId: 'meeting-consejo',
+    stroke: {
+      tool: 'pen',
+      color: '#3ce8c9',
+      width: 2.5,
+      points: [
+        [0.1, 0.2],
+        [0.4, 0.5],
+      ],
+    },
+  });
+  const s1Alice = await alice.take('meeting_whiteboard');
+  const s1Bob = await bob.take('meeting_whiteboard');
+  assert.equal(s1Alice.action, 'stroke');
+  assert.equal(s1Bob.stroke.id, s1Alice.stroke.id);
+  assert.equal(s1Bob.stroke.color, '#3ce8c9');
+  assert.equal(s1Bob.stroke.authorId, alice.welcome.self.id);
+
+  // Bob draws an amber stroke
+  bob.send({
+    type: 'meeting_whiteboard',
+    action: 'stroke',
+    spotId: 'meeting-consejo',
+    stroke: {
+      tool: 'pen',
+      color: '#fabc45',
+      width: 3,
+      points: [
+        [0.6, 0.3],
+        [0.8, 0.7],
+      ],
+    },
+  });
+  const s2Alice = await alice.take('meeting_whiteboard');
+  assert.equal(s2Alice.stroke.authorId, bob.welcome.self.id);
+
+  // Late joiner receives both strokes in welcome.meetingWhiteboards
+  const carol = await connectClient(origin, 'Carol');
+  tCtx.after(() => carol.wire.close());
+  const welcomeBoard = carol.welcome.meetingWhiteboards['meeting-consejo'];
+  assert.equal(welcomeBoard.strokes.length, 2);
+  assert.equal(welcomeBoard.strokes[0].id, s1Alice.stroke.id);
+  assert.equal(welcomeBoard.strokes[1].id, s2Alice.stroke.id);
+
+  // Alice undoes her own stroke; Bob's stroke remains
+  alice.send({
+    type: 'meeting_whiteboard',
+    action: 'undo',
+    spotId: 'meeting-consejo',
+  });
+  const undoEvt = await bob.take('meeting_whiteboard', (p) => p.action === 'undo');
+  assert.equal(undoEvt.strokeId, s1Alice.stroke.id);
+
+  // Bob clears the board
+  bob.send({
+    type: 'meeting_whiteboard',
+    action: 'clear',
+    spotId: 'meeting-consejo',
+  });
+  const clearEvt = await alice.take('meeting_whiteboard', (p) => p.action === 'clear');
+  assert.equal(clearEvt.spotId, 'meeting-consejo');
+});
+
+test('server syncs slide pointer and clears it on hide, slide step, spot exit, and disconnect', async (tCtx) => {
+  const { origin } = await startServer(tCtx);
+  const alice = await connectClient(origin, 'Alice');
+  const bob = await connectClient(origin, 'Bob');
+  tCtx.after(() => {
+    alice.wire.close();
+    bob.wire.close();
+  });
+
+  await teleportToSpot(alice, 'meeting-consejo');
+  await teleportToSpot(bob, 'meeting-consejo');
+
+  alice.send({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: 'meeting-consejo',
+    x: 0.42,
+    y: 0.68,
+  });
+  const moveEvt = await bob.take('meeting_pointer', (p) => p.action === 'move');
+  assert.equal(moveEvt.presenterId, alice.welcome.self.id);
+  assert.equal(moveEvt.presenterName, 'Alice');
+  assert.equal(moveEvt.x, 0.42);
+  assert.equal(moveEvt.y, 0.68);
+
+  // Slide step clears pointer automatically
+  alice.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  const hideOnSlide = await bob.take('meeting_pointer', (p) => p.action === 'hide');
+  assert.equal(hideOnSlide.spotId, 'meeting-consejo');
+
+  // Point again, then teleport away -> pointer clears
+  alice.send({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: 'meeting-consejo',
+    x: 0.25,
+    y: 0.25,
+  });
+  await bob.take('meeting_pointer', (p) => p.action === 'move');
+  await teleportToSpot(alice, 'cafe-marigold');
+  const hideOnExit = await bob.take('meeting_pointer', (p) => p.action === 'hide');
+  assert.equal(hideOnExit.spotId, 'meeting-consejo');
+
+  // Teleport back, point, then disconnect -> pointer clears
+  await teleportToSpot(alice, 'meeting-consejo');
+  alice.send({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: 'meeting-consejo',
+    x: 0.8,
+    y: 0.5,
+  });
+  await bob.take('meeting_pointer', (p) => p.action === 'move');
+  alice.wire.close();
+  const hideOnDisconnect = await bob.take('meeting_pointer', (p) => p.action === 'hide');
+  assert.equal(hideOnDisconnect.spotId, 'meeting-consejo');
+});
+
+test('presenter lock blocks non-presenter pointer and whiteboard actions while custom room host retains clear and unlock authority', async (tCtx) => {
+  const { origin } = await startServer(tCtx);
+  const roomId = 'design-review';
+
+  // Host joins custom room first so host gets hostId
+  const host = await connectClient(origin, 'Host', roomId);
+  const presenter = await connectClient(origin, 'Presenter', roomId);
+  const guest = await connectClient(origin, 'Guest', roomId);
+  tCtx.after(() => {
+    host.wire.close();
+    presenter.wire.close();
+    guest.wire.close();
+  });
+
+  await teleportToSpot(host, 'meeting-consejo');
+  await teleportToSpot(presenter, 'meeting-consejo');
+  await teleportToSpot(guest, 'meeting-consejo');
+
+  // Presenter draws a stroke and claims lock
+  presenter.send({
+    type: 'meeting_whiteboard',
+    action: 'stroke',
+    spotId: 'meeting-consejo',
+    stroke: {
+      tool: 'pen',
+      color: '#3ce8c9',
+      width: 2.5,
+      points: [
+        [0.2, 0.2],
+        [0.5, 0.5],
+      ],
+    },
+  });
+  await host.take('meeting_whiteboard');
+  await guest.take('meeting_whiteboard');
+
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  await host.take('meeting_presenter');
+  await guest.take('meeting_presenter');
+
+  // Guest attempts pointer move, stroke, and clear -> all silently rejected
+  guest.send({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: 'meeting-consejo',
+    x: 0.5,
+    y: 0.5,
+  });
+  guest.send({
+    type: 'meeting_whiteboard',
+    action: 'stroke',
+    spotId: 'meeting-consejo',
+    stroke: { tool: 'pen', color: '#ffb4ab', width: 2.5, points: [[0.1, 0.1]] },
+  });
+  guest.send({ type: 'meeting_whiteboard', action: 'clear', spotId: 'meeting-consejo' });
+  await delay(100);
+  assert.equal(
+    host.inbox.some((p) => p.type === 'meeting_pointer' || p.type === 'meeting_whiteboard'),
+    false,
+  );
+
+  // Room host clears the whiteboard despite presenter lock
+  host.send({ type: 'meeting_whiteboard', action: 'clear', spotId: 'meeting-consejo' });
+  const hostClear = await presenter.take('meeting_whiteboard', (p) => p.action === 'clear');
+  assert.equal(hostClear.actorId, host.welcome.self.id);
+
+  // Room host releases presenter lock
+  host.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
+  const released = await presenter.take('meeting_presenter', (p) => p.presenterId === null);
+  assert.equal(released.spotId, 'meeting-consejo');
+});
+
+test('server rate limits reject whiteboard and pointer burst floods without disconnecting clients', async (tCtx) => {
+  const { origin } = await startServer(tCtx);
+  const alice = await connectClient(origin, 'Alice');
+  const bob = await connectClient(origin, 'Bob');
+  tCtx.after(() => {
+    alice.wire.close();
+    bob.wire.close();
+  });
+
+  await teleportToSpot(alice, 'meeting-consejo');
+  await teleportToSpot(bob, 'meeting-consejo');
+
+  // Burst 20 whiteboard strokes immediately (burst cap = 8)
+  for (let i = 0; i < 20; i += 1) {
+    alice.send({
+      type: 'meeting_whiteboard',
+      action: 'stroke',
+      spotId: 'meeting-consejo',
+      stroke: { tool: 'pen', color: '#3ce8c9', width: 2.5, points: [[0.1, 0.1 + i * 0.01]] },
+    });
+  }
+  // Burst 30 pointer moves immediately (burst cap = 12)
+  for (let i = 0; i < 30; i += 1) {
+    alice.send({
+      type: 'meeting_pointer',
+      action: 'move',
+      spotId: 'meeting-consejo',
+      x: 0.1 + i * 0.02,
+      y: 0.5,
+    });
+  }
+
+  await delay(120);
+  assert.equal(alice.wire.readyState, WebSocket.OPEN);
+  const wbCount = bob.inbox.filter((p) => p.type === 'meeting_whiteboard').length;
+  const ptrCount = bob.inbox.filter((p) => p.type === 'meeting_pointer').length;
+  assert.ok(wbCount >= 1 && wbCount <= 10, `Expected bounded whiteboard count, got ${wbCount}`);
+  assert.ok(ptrCount >= 1 && ptrCount <= 15, `Expected bounded pointer count, got ${ptrCount}`);
+
+  // Chat still works right after flood
+  alice.send({ type: 'chat', text: 'Still connected!' });
+  const chat = await bob.take('chat');
+  assert.equal(chat.text, 'Still connected!');
+});
+
+test('client runtime handles whiteboard drawing, downsampling, undo, clear, export PNG, pointer throttle, stale timeout, and KO locale', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { doc, byId, swatches, getElementById } = createFakeMeetingDom();
+
+  let nowMs = 1_000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const sentWhiteboard = [];
+  const sentPointer = [];
+  const announcements = [];
+  let isHost = false;
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    getIsRoomHost: () => isHost,
+    triggerMeetingWhiteboardAction: (spotId, payload) => {
+      sentWhiteboard.push({ spotId, ...payload });
+      return true;
+    },
+    triggerMeetingPointerAction: (spotId, payload) => {
+      sentPointer.push({ spotId, ...payload });
+      return true;
+    },
+    announcer: {
+      announcePolite: (msg) => announcements.push(msg),
+      resetKey: () => {},
+    },
+    nowFn: () => nowMs,
+    setTimeoutFn: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeoutFn: (id) => {
+      timers.delete(id);
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // Open Board tab
+  byId.get('meeting-board-toggle').click();
+  assert.equal(byId.get('meeting-board-body').hidden, false);
+  assert.equal(byId.get('meeting-board-toggle').getAttribute('aria-selected'), 'true');
+  assert.equal(byId.get('meeting-board-undo').disabled, true);
+  assert.equal(byId.get('meeting-board-clear').disabled, true);
+
+  // Switch swatch to amber (#fabc45) and draw a stroke with >128 points
+  swatches[1].click();
+  assert.equal(swatches[1].getAttribute('aria-pressed'), 'true');
+  const canvas = byId.get('meeting-board-canvas');
+  canvas.dispatchEvent({
+    type: 'pointerdown',
+    button: 0,
+    pointerId: 1,
+    clientX: 48,
+    clientY: 27,
+    preventDefault() {},
+  });
+  for (let i = 1; i <= 160; i += 1) {
+    canvas.dispatchEvent({
+      type: 'pointermove',
+      pointerId: 1,
+      clientX: 48 + i * 2.5,
+      clientY: 27 + (i % 10) * 15,
+    });
+  }
+  canvas.dispatchEvent({ type: 'pointerup', pointerId: 1 });
+  assert.equal(sentWhiteboard.length, 1);
+  assert.equal(sentWhiteboard[0].action, 'stroke');
+  assert.equal(sentWhiteboard[0].stroke.color, '#fabc45');
+  assert.ok(sentWhiteboard[0].stroke.points.length <= MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE);
+
+  // Apply server stroke echo -> enables Undo & Clear, updates status, renders canvas
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    action: 'stroke',
+    spotId: consejo.id,
+    revision: 1,
+    actorId: 'self-1',
+    actorName: 'Mina',
+    stroke: {
+      id: 'stroke-1',
+      ...sentWhiteboard[0].stroke,
+      authorId: 'self-1',
+      authorName: 'Mina',
+      createdAt: nowMs,
+    },
+  });
+  assert.equal(byId.get('meeting-board-undo').disabled, false);
+  assert.equal(byId.get('meeting-board-clear').disabled, false);
+  assert.match(byId.get('meeting-board-status').textContent, /1 stroke/);
+  assert.ok(canvas._ctx.calls.some((c) => c[0] === 'stroke'));
+
+  // Export PNG triggers download link
+  byId.get('meeting-board-export').click();
+  assert.equal(doc.createdAnchors.length, 1);
+  assert.equal(doc.createdAnchors[0].clicked, true);
+  assert.equal(doc.createdAnchors[0].download, 'meeting-board-meeting-consejo.png');
+  assert.match(doc.createdAnchors[0].href, /^data:image\/png/);
+
+  // Undo & Clear buttons send actions
+  byId.get('meeting-board-undo').click();
+  assert.equal(sentWhiteboard[1].action, 'undo');
+  byId.get('meeting-board-clear').click();
+  assert.equal(sentWhiteboard[2].action, 'clear');
+
+  // Switch to Slides tab, toggle Pointer on, verify 20Hz throttle and stale fade-out
+  byId.get('meeting-slide-toggle').click();
+  assert.equal(byId.get('meeting-slide-body').hidden, false);
+  byId.get('meeting-slide-pointer-toggle').click();
+  assert.equal(byId.get('meeting-slide-pointer-toggle').getAttribute('aria-pressed'), 'true');
+
+  const slideBody = byId.get('meeting-slide-body');
+  slideBody.dispatchEvent({ type: 'pointermove', clientX: 240, clientY: 135 });
+  assert.equal(sentPointer.length, 1);
+  assert.deepEqual(sentPointer[0], { spotId: consejo.id, action: 'move', x: 0.5, y: 0.5 });
+  assert.equal(byId.get('meeting-slide-pointer-overlay').hidden, false);
+  assert.equal(byId.get('meeting-slide-pointer-cursor').style.left, '50.00%');
+  assert.equal(byId.get('meeting-slide-pointer-cursor').style.top, '50.00%');
+
+  // Within 50ms -> throttled
+  nowMs += MEETING_POINTER_THROTTLE_MS - 10;
+  slideBody.dispatchEvent({ type: 'pointermove', clientX: 300, clientY: 135 });
+  assert.equal(sentPointer.length, 1);
+
+  // After 50ms -> sent
+  nowMs += 15;
+  slideBody.dispatchEvent({ type: 'pointermove', clientX: 360, clientY: 135 });
+  assert.equal(sentPointer.length, 2);
+  assert.equal(sentPointer[1].x, 0.75);
+
+  // Trigger stale timeout -> hides pointer overlay
+  for (const [, entry] of [...timers.entries()]) {
+    if (entry.ms === MEETING_POINTER_STALE_MS) {
+      entry.fn();
+    }
+  }
+  assert.equal(byId.get('meeting-slide-pointer-overlay').hidden, true);
+
+  // Remote presenter lock disables board drawing and pointer toggle, but host retains clear
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: 'other-2',
+    presenterName: 'Carlos',
+  });
+  assert.equal(byId.get('meeting-slide-pointer-toggle').disabled, true);
+  assert.equal(byId.get('meeting-board-tool-pen').disabled, true);
+  assert.equal(byId.get('meeting-board-clear').disabled, true);
+  assert.equal(byId.get('meeting-board-lock-notice').hidden, false);
+
+  // Elevate self to room host -> Clear becomes enabled
+  isHost = true;
+  runtime.syncPresenter(consejo.id);
+  assert.equal(byId.get('meeting-board-clear').disabled, false);
+
+  // Buffer preserves meetingWhiteboards and coalesces meeting_pointer
+  const buffer = createMeetingPacketBuffer();
+  buffer.setWelcomeSnapshot({
+    meetingWhiteboards: { [consejo.id]: createEmptyMeetingWhiteboard({ revision: 3 }) },
+  });
+  buffer.enqueue({ type: 'meeting_pointer', spotId: consejo.id, action: 'move', x: 0.1, y: 0.1 });
+  buffer.enqueue({ type: 'meeting_pointer', spotId: consejo.id, action: 'move', x: 0.9, y: 0.9 });
+  const drained = buffer.drain();
+  assert.equal(drained.welcomeSnapshot.meetingWhiteboards[consejo.id].revision, 3);
+  assert.equal(drained.packets.length, 1);
+  assert.equal(drained.packets[0].packet.x, 0.9);
+
+  // Downsample & export helpers sanity check
+  const sampled = downsampleWhiteboardPoints(
+    Array.from({ length: 200 }, (_, i) => [i / 200, 0.5]),
+    128,
+  );
+  assert.equal(sampled.length, 128);
+  assert.equal(renderWhiteboardCanvas(canvas, []), true);
+  assert.match(exportWhiteboardToPngDataUrl([], doc), /^data:image\/png/);
+
+  // Korean locale check
+  setLocale('ko');
+  assert.match(t('meeting.boardTabLabel'), /[가-힣]/);
+  assert.match(t('meeting.pointerToggle'), /[가-힣]/);
+  setLocale('en');
+});

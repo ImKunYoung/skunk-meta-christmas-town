@@ -1169,6 +1169,10 @@ const INTERACTIVE_BORDER_ALLOWLIST = new Map([
     'desktop zoom cluster inherits outer group border',
   ],
   ['src/hud-meeting-reader.css::.meeting-slide-nav-btn', 'legacy teal alpha-hex nav button border'],
+  [
+    'src/hud-meeting-reader.css::.meeting-board-export-btn',
+    'legacy amber alpha-hex export button border',
+  ],
   ['src/hud-meeting-reader.css::.meeting-timer-input', 'legacy teal alpha-hex input border'],
   ['src/hud-meeting-reader.css::.meeting-poll-input', 'legacy teal alpha-hex input border'],
   [
@@ -1181,13 +1185,16 @@ const INTERACTIVE_BORDER_ALLOWLIST = new Map([
     'src/hud-room-switcher.css::.hud-room-host-moderation > .hud-room-gather-btn',
     'legacy accent alpha-hex gather button border',
   ],
-  ['src/hud-shell.css::.roster-volume-reset', 'borderless icon reset button'],
-  ['src/hud-shell.css::.settings-tab', 'inactive tab inside bordered .settings-tabs container'],
+  ['src/visitor-controls.css::.roster-volume-reset', 'borderless icon reset button'],
+  [
+    'src/hud-popover-tabs.css::.settings-tab',
+    'inactive tab inside bordered .settings-tabs container',
+  ],
   ['src/hud-shell.css::.chat-tab', 'inactive tab inside bordered chat tab header'],
   ['src/hud-shell.css::.chat-react-btn', 'borderless emoji reaction icon button'],
   ['src/hud-shell.css::.chat-edit-input', 'legacy violet alpha-hex inline edit input'],
   ['src/hud-shell.css::.chat-scope-btn', 'inactive scope tab inside bordered .chat-scope-pills'],
-  ['src/hud-shell.css::.chat-outbox-btn', 'legacy accent alpha-hex outbox retry button'],
+  ['src/offline-chat-outbox.css::.chat-outbox-btn', 'legacy accent alpha-hex outbox retry button'],
   ['src/hud-shell.css::#chat-form .chat-emoji-item', 'legacy borderless chat emoji button'],
   [
     'src/hud-shell.css::.event-toast-action-secondary',

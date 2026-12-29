@@ -6,11 +6,14 @@ import WebSocket from 'ws';
 import { createCityServer } from '../server/index.js';
 import { hashPasscode } from '../server/room.js';
 import { createCharacterSystem } from '../src/character.js';
-import { bindVisitorControlHandlers, syncVisitorHostActions } from '../src/hud-session.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
-import { createVisitorCardElement } from '../src/visitor-card.js';
+import {
+  bindVisitorControlHandlers,
+  createVisitorCardElement,
+  syncVisitorHostActions,
+} from '../src/visitor-card.js';
 
 const HANGUL = /[가-힣]/;
 

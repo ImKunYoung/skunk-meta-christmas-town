@@ -4,9 +4,12 @@ import { readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import district from '../shared/district.json' with { type: 'json' };
+import { allTransitPlatforms } from '../shared/navigation.js';
+import { validateOverlayDiscovery } from '../shared/overlay-colliders.js';
 
 const buildCitySrc = readFileSync(new URL('../art/build_city.py', import.meta.url), 'utf8');
 const cocoGeomSrc = readFileSync(new URL('../art/coco_geom.py', import.meta.url), 'utf8');
+const cocoWorldSrc = readFileSync(new URL('../art/coco_world.py', import.meta.url), 'utf8');
 const dryRunScriptPath = fileURLToPath(
   new URL('../art/export_district_dry_run.py', import.meta.url),
 );
@@ -189,6 +192,149 @@ function runHeadlessExporterDryRun() {
   return JSON.parse(stdout);
 }
 
+function parsePythonLiteral(source, startIndex) {
+  let i = startIndex;
+  const len = source.length;
+
+  function skipWhitespaceAndComments() {
+    while (i < len) {
+      const ch = source[i];
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+        i += 1;
+      } else if (ch === '#') {
+        while (i < len && source[i] !== '\n') i += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  function parseString() {
+    const quote = source[i];
+    i += 1;
+    let out = '';
+    while (i < len) {
+      const ch = source[i];
+      if (ch === '\\') {
+        i += 1;
+        const esc = source[i];
+        if (esc === 'n') out += '\n';
+        else if (esc === 't') out += '\t';
+        else if (esc === 'r') out += '\r';
+        else if (esc === '\\' || esc === "'" || esc === '"') out += esc;
+        else out += esc;
+        i += 1;
+      } else if (ch === quote) {
+        i += 1;
+        return out;
+      } else {
+        out += ch;
+        i += 1;
+      }
+    }
+    throw new Error('Unterminated Python string literal');
+  }
+
+  function parseNumber() {
+    const start = i;
+    if (source[i] === '-') i += 1;
+    if (source[i] === '0' && (source[i + 1] === 'x' || source[i + 1] === 'X')) {
+      i += 2;
+      while (i < len && /[0-9a-fA-F_]/.test(source[i])) i += 1;
+      return Number.parseInt(source.slice(start, i).replaceAll('_', ''), 16);
+    }
+    while (i < len && /[0-9_]/.test(source[i])) i += 1;
+    if (source[i] === '.') {
+      i += 1;
+      while (i < len && /[0-9_]/.test(source[i])) i += 1;
+    }
+    return Number(source.slice(start, i).replaceAll('_', ''));
+  }
+
+  function parseSequence(closeChar) {
+    i += 1;
+    const items = [];
+    skipWhitespaceAndComments();
+    while (i < len && source[i] !== closeChar) {
+      items.push(parseValue());
+      skipWhitespaceAndComments();
+      if (source[i] === ',') {
+        i += 1;
+        skipWhitespaceAndComments();
+      } else {
+        break;
+      }
+    }
+    if (source[i] !== closeChar) {
+      throw new Error(`Expected '${closeChar}' at offset ${i}`);
+    }
+    i += 1;
+    return items;
+  }
+
+  function parseDict() {
+    i += 1;
+    const entries = [];
+    skipWhitespaceAndComments();
+    while (i < len && source[i] !== '}') {
+      const key = parseValue();
+      skipWhitespaceAndComments();
+      if (source[i] !== ':') {
+        throw new Error(`Expected ':' at offset ${i}`);
+      }
+      i += 1;
+      const val = parseValue();
+      entries.push([key, val]);
+      skipWhitespaceAndComments();
+      if (source[i] === ',') {
+        i += 1;
+        skipWhitespaceAndComments();
+      } else {
+        break;
+      }
+    }
+    if (source[i] !== '}') {
+      throw new Error(`Expected '}' at offset ${i}`);
+    }
+    i += 1;
+    if (entries.every(([k]) => typeof k === 'string')) {
+      return Object.fromEntries(entries);
+    }
+    return entries;
+  }
+
+  function parseValue() {
+    skipWhitespaceAndComments();
+    const ch = source[i];
+    if (ch === "'" || ch === '"') return parseString();
+    if (ch === '[') return parseSequence(']');
+    if (ch === '(') return parseSequence(')');
+    if (ch === '{') return parseDict();
+    if (ch === '-' || (ch >= '0' && ch <= '9')) return parseNumber();
+    if (source.startsWith('True', i)) {
+      i += 4;
+      return true;
+    }
+    if (source.startsWith('False', i)) {
+      i += 5;
+      return false;
+    }
+    if (source.startsWith('None', i)) {
+      i += 4;
+      return null;
+    }
+    throw new Error(`Unexpected token at offset ${i}: ${source.slice(i, i + 24)}`);
+  }
+
+  return parseValue();
+}
+
+function extractAssignedLiteral(source, name) {
+  const match = source.match(new RegExp(`^${name}\\s*=\\s*`, 'm'));
+  assert.ok(match, `expected top-level assignment "${name} =" in Python source`);
+  return parsePythonLiteral(source, match.index + match[0].length);
+}
+
 test('art/build_city.py serializes all 18 top-level keys present in shared/district.json', () => {
   const exportedKeys = extractNavPayloadKeys(buildCitySrc);
   const districtKeys = Object.keys(district);
@@ -259,7 +405,7 @@ test('headless art/build_city.py:build() matches shared/district.json across all
     'headless dry-run must not write to art/ciudad.blend, public/assets/ciudad.glb, or shared/district.json',
   );
 
-  assert.equal(exported.spots.length, 64, 'expected 64 spots');
+  assert.equal(exported.spots.length, 65, 'expected 65 spots');
   assert.equal(exported.npcs.length, 85, 'expected 85 NPCs');
   assert.equal(exported.transit.trolley.stations.length, 6, 'expected 6 trolley stations');
   assert.equal(exported.walks.length, 865, 'expected 865 walkable surfaces');
@@ -374,4 +520,114 @@ test('art/build_city.py automatically runs scripts/optimize-city-glb.js via Node
     /--skip-optimize/,
     'CLI entrypoint must support --skip-optimize flag for offline debugging',
   );
+});
+
+test('art/coco_world.py emits all transit.trolley.vehicles entries matching shared/district.json', () => {
+  const trolleyVehicles = extractAssignedLiteral(cocoWorldSrc, 'TROLLEY_VEHICLES');
+  assert.deepEqual(
+    trolleyVehicles,
+    district.transit.trolley.vehicles,
+    'TROLLEY_VEHICLES in art/coco_world.py must match shared/district.json transit.trolley.vehicles',
+  );
+
+  const trolleyAssignMatch = cocoWorldSrc.match(
+    /mesh\.layout\.transit\['trolley'\]\s*=\s*\{([\s\S]*?)\n {4}\}/,
+  );
+  assert.ok(trolleyAssignMatch, "expected mesh.layout.transit['trolley'] assignment");
+  assert.match(
+    trolleyAssignMatch[1],
+    /['"]vehicles['"]\s*:[\s\S]*?TROLLEY_VEHICLES/,
+    "mesh.layout.transit['trolley'] must include 'vehicles' populated from TROLLEY_VEHICLES",
+  );
+});
+
+test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matching shared/district.json', () => {
+  const alebrijes = extractAssignedLiteral(cocoWorldSrc, 'ALEBRIJES');
+  const meetingScreens = extractAssignedLiteral(cocoWorldSrc, 'MEETING_SCREENS');
+  const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
+
+  assert.deepEqual(
+    alebrijes,
+    district.alebrijes,
+    'ALEBRIJES in art/coco_world.py must match shared/district.json alebrijes',
+  );
+  assert.deepEqual(
+    meetingScreens,
+    district.meetingScreens,
+    'MEETING_SCREENS in art/coco_world.py must match shared/district.json meetingScreens',
+  );
+  assert.deepEqual(
+    overlays,
+    district.overlays,
+    'OVERLAYS in art/coco_world.py must match shared/district.json overlays',
+  );
+
+  const populateIdx = cocoWorldSrc.indexOf('def populate_npcs_and_path_events(');
+  assert.ok(populateIdx >= 0, 'expected populate_npcs_and_path_events in art/coco_world.py');
+  const populateBody = cocoWorldSrc.slice(populateIdx);
+  assert.match(populateBody, /layout\.alebrijes\.extend\([\s\S]*?ALEBRIJES/);
+  assert.match(populateBody, /layout\.meetingScreens\.extend\([\s\S]*?MEETING_SCREENS/);
+  assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
+});
+
+test('art/coco_world.py registers runtime=True benches (12 HILLSIDE_OVERLOOK_BENCHES + EXPANSION_RUNTIME_BENCHES) matching shared/district.json', () => {
+  const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
+  const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
+  const expansionEntries = extractAssignedLiteral(cocoWorldSrc, 'EXPANSION_RUNTIME_BENCHES');
+  const expansionBenches = expansionEntries.map(({ id, name }) => ({ id, name }));
+  const districtRuntimeBenchesById = new Map(
+    district.benches.filter((b) => b.runtime).map((b) => [b.id, b.name]),
+  );
+
+  assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
+  assert.equal(expansionBenches.length, 8, 'expected 8 expansion runtime benches');
+  for (const bench of [...hillsideBenches, ...expansionBenches]) {
+    assert.equal(
+      districtRuntimeBenchesById.get(bench.id),
+      bench.name,
+      `runtime bench ${bench.id} must match a runtime=true bench in shared/district.json`,
+    );
+  }
+
+  const overlookCallMatch = cocoWorldSrc.match(
+    /overlook_bench\s*=\s*HILLSIDE_OVERLOOK_BENCHES\.get\([^)]+\)[\s\S]*?place_bench\(([\s\S]*?)\)/,
+  );
+  assert.ok(overlookCallMatch, 'expected hillside() to place HILLSIDE_OVERLOOK_BENCHES');
+  assert.match(
+    overlookCallMatch[1],
+    /runtime\s*=\s*True/,
+    'hillside() must pass runtime=True when placing HILLSIDE_OVERLOOK_BENCHES',
+  );
+
+  const populateIdx = cocoWorldSrc.indexOf('def populate_npcs_and_path_events(');
+  assert.ok(populateIdx >= 0, 'expected populate_npcs_and_path_events in art/coco_world.py');
+  const populateBody = cocoWorldSrc.slice(populateIdx);
+  assert.match(
+    populateBody,
+    /for\s+bench\s+in\s+EXPANSION_RUNTIME_BENCHES:[\s\S]*?layout\.add_bench\([\s\S]*?runtime\s*=\s*True/,
+    'populate_npcs_and_path_events() must register EXPANSION_RUNTIME_BENCHES with runtime=True',
+  );
+});
+
+test('art/coco_world.py defines east-overlook-pavilion spot and every OVERLAYS entry satisfies the discovery contract', () => {
+  const districtSpot = district.spots.find((s) => s.id === 'east-overlook-pavilion');
+  assert.ok(districtSpot, 'expected east-overlook-pavilion spot in shared/district.json');
+  assert.match(
+    cocoWorldSrc,
+    /\(\s*['"]east-overlook-pavilion['"]\s*,\s*['"]East Overlook Lantern Pavilion['"]/,
+    'expected east-overlook-pavilion spot definition in art/coco_world.py',
+  );
+
+  const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
+  assert.equal(overlays.length, 28, 'expected 28 overlays in art/coco_world.py OVERLAYS');
+  const spotIds = new Set(district.spots.map((s) => s.id));
+  const transitPlatformIds = new Set(allTransitPlatforms().map((p) => p.id));
+  for (const overlay of overlays) {
+    const errors = validateOverlayDiscovery(overlay, { spotIds, transitPlatformIds });
+    assert.deepEqual(
+      errors,
+      [],
+      `art/coco_world.py overlay "${overlay.id}" failed discovery contract: ${errors.join('; ')}`,
+    );
+  }
 });

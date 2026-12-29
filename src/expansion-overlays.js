@@ -1029,7 +1029,7 @@ export function createRuntimeBenches(scene, defs = districtBenches) {
   });
   const mesh = new THREE.InstancedMesh(geo, mat, runtimeDefs.length);
   mesh.name = 'runtime-hillside-benches';
-  mesh.frustumCulled = false;
+  mesh.frustumCulled = true;
   const dummy = new THREE.Object3D();
   for (let i = 0; i < runtimeDefs.length; i++) {
     const b = runtimeDefs[i];
@@ -1040,6 +1040,7 @@ export function createRuntimeBenches(scene, defs = districtBenches) {
     mesh.setMatrixAt(i, dummy.matrix);
   }
   mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere();
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
   scene.add(mesh);

@@ -2,7 +2,7 @@ import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
 import { formatCooldownClock } from './connection-banner.js';
 import { setFieldErrorState } from './field-error.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
-import { HOST_MODERATION_CONTROLS_HTML, HOST_TOPIC_CONTROLS_HTML } from './hud-shell.js';
+import { mountTemplateRoot } from './hud-template-mount.js';
 import { t } from './i18n-core.js';
 import {
   closeRoomSocketGracefully,
@@ -10,6 +10,265 @@ import {
   openRoomWebSocket,
 } from './room-occupancy.js';
 import { createRoomChipReconciler } from './room-switcher.js';
+
+export { createHudRosterUiController } from './hud-roster-ui.js';
+
+export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-popover" role="group" aria-label="Room switcher" data-i18n-aria-label="room.hudPopoverAria">
+  <div class="hud-room-popover-head">
+    <div class="hud-room-popover-heading">
+      <strong id="hud-room-popover-title" class="hud-room-title" data-i18n="room.mainName">Main District</strong>
+      <span id="hud-room-total-meta" class="room-total-meta" hidden></span>
+    </div>
+    <div
+      id="connection-quality"
+      class="connection-quality"
+      role="img"
+      data-quality="good"
+      aria-label="Connection quality"
+      data-i18n-aria-label="connection.signalBadgeInitialAria"
+      hidden
+    >
+      <span class="signal-bars" aria-hidden="true">
+        <span class="signal-bar signal-bar-1"></span>
+        <span class="signal-bar signal-bar-2"></span>
+        <span class="signal-bar signal-bar-3"></span>
+      </span>
+      <span id="connection-quality-tier" class="connection-quality-tier"></span>
+      <span id="connection-quality-rtt" class="connection-quality-rtt"></span>
+    </div>
+  </div>
+  <div class="room-presence-tabs" role="tablist" aria-label="Room and visitors sections" data-i18n-aria-label="hud.roomPresenceTabsAria">
+    <button
+      id="room-presence-tab-visitors"
+      type="button"
+      class="settings-tab reflow-btn is-active"
+      role="tab"
+      aria-selected="true"
+      aria-controls="room-presence-panel-visitors"
+      tabindex="0"
+      data-room-presence-tab="visitors"
+      data-i18n="hud.roomPresenceTabVisitors"
+    >Visitors</button>
+    <button
+      id="room-presence-tab-rooms"
+      type="button"
+      class="settings-tab reflow-btn"
+      role="tab"
+      aria-selected="false"
+      aria-controls="room-presence-panel-rooms"
+      tabindex="-1"
+      data-room-presence-tab="rooms"
+      data-i18n="hud.roomPresenceTabRooms"
+    >Rooms</button>
+  </div>
+  <div id="room-presence-panel-visitors" class="settings-tabpanel room-presence-tabpanel" role="tabpanel" aria-labelledby="room-presence-tab-visitors">
+    <div class="search-field roster-search">
+      <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+      <input
+        id="roster-search"
+        type="search"
+        class="search-field-input"
+        placeholder="Search visitors…"
+        data-i18n-placeholder="roster.searchPlaceholder"
+        aria-label="Search visitors"
+        data-i18n-aria-label="roster.searchAria"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button
+        id="roster-search-clear"
+        type="button"
+        class="search-field-clear"
+        aria-label="Clear visitor search"
+        data-i18n-aria-label="roster.searchClearAria"
+        hidden
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+      </button>
+    </div>
+    <div class="roster-status-bar">
+      <span id="status-picker-label" class="roster-status-label" data-i18n="presence.yourStatus">Your status</span>
+      <div id="status-picker" class="status-picker" role="group" aria-labelledby="status-picker-label">
+        <button type="button" class="status-pill target-min" data-status="active" aria-pressed="true" aria-label="Set status to Active" data-i18n-aria-label="presence.setActiveAria">
+          <span class="status-dot status-dot-active" aria-hidden="true"></span>
+          <span data-i18n="presence.active">Active</span>
+        </button>
+        <button type="button" class="status-pill target-min" data-status="busy" aria-pressed="false" aria-label="Set status to Busy" data-i18n-aria-label="presence.setBusyAria">
+          <span class="status-dot status-dot-busy" aria-hidden="true"></span>
+          <span data-i18n="presence.busy">Busy</span>
+        </button>
+        <button type="button" class="status-pill target-min" data-status="away" aria-pressed="false" aria-label="Set status to Away" data-i18n-aria-label="presence.setAwayAria">
+          <span class="status-dot status-dot-away" aria-hidden="true"></span>
+          <span data-i18n="presence.away">Away</span>
+        </button>
+      </div>
+      <div class="custom-status-controls">
+        <div class="custom-status-input-row">
+          <select
+            id="custom-status-emoji"
+            class="custom-status-emoji target-min"
+            aria-label="Custom status emoji"
+            data-i18n-aria-label="presence.customEmojiAria"
+          >
+            <option value="">—</option>
+            <option value="💬">💬</option>
+            <option value="📅">📅</option>
+            <option value="🎯">🎯</option>
+            <option value="☕">☕</option>
+            <option value="🎧">🎧</option>
+            <option value="🍽️">🍽️</option>
+            <option value="🚶">🚶</option>
+            <option value="🎉">🎉</option>
+          </select>
+          <div class="custom-status-input-wrap">
+            <input
+              id="custom-status-input"
+              type="text"
+              class="custom-status-input"
+              maxlength="60"
+              placeholder="What are you up to?"
+              data-i18n-placeholder="presence.customPlaceholder"
+              aria-label="Custom status message"
+              data-i18n-aria-label="presence.customInputAria"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button
+              id="custom-status-clear"
+              type="button"
+              class="custom-status-clear target-min"
+              aria-label="Clear custom status"
+              data-i18n-aria-label="presence.customClearAria"
+              hidden
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+            </button>
+          </div>
+        </div>
+        <div
+          id="custom-status-presets"
+          class="custom-status-presets"
+          role="group"
+          aria-label="Quick status presets"
+          data-i18n-aria-label="presence.presetsAria"
+        >
+          <button type="button" class="custom-status-preset target-min" data-preset-id="meeting" data-preset-emoji="📅" data-preset-status="busy" aria-pressed="false">
+            <span aria-hidden="true">📅</span>
+            <span data-i18n="presence.presetMeeting">In a meeting</span>
+          </button>
+          <button type="button" class="custom-status-preset target-min" data-preset-id="focusing" data-preset-emoji="🎯" data-preset-status="busy" aria-pressed="false">
+            <span aria-hidden="true">🎯</span>
+            <span data-i18n="presence.presetFocusing">Focusing</span>
+          </button>
+          <button type="button" class="custom-status-preset target-min" data-preset-id="coffee" data-preset-emoji="☕" data-preset-status="away" aria-pressed="false">
+            <span aria-hidden="true">☕</span>
+            <span data-i18n="presence.presetCoffee">Coffee break</span>
+          </button>
+          <button type="button" class="custom-status-preset target-min" data-preset-id="listening" data-preset-emoji="🎧" data-preset-status="active" aria-pressed="false">
+            <span aria-hidden="true">🎧</span>
+            <span data-i18n="presence.presetListening">Listening</span>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div id="roster" role="region" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></div>
+    <p id="roster-empty" class="roster-empty" data-i18n="roster.noMatches" hidden>No visitors match your search.</p>
+    <div id="roster-solo-empty" class="roster-solo-empty" hidden>
+      <p class="roster-solo-copy" data-i18n="solo.rosterCopy">No other visitors yet. Share your link to meet here.</p>
+      <div class="roster-solo-actions">
+        <button id="roster-solo-invite" type="button" class="solo-btn-primary" data-i18n="solo.copyInvite">Copy Invite Link</button>
+        <button id="roster-solo-map" type="button" class="solo-btn-secondary" data-i18n="solo.exploreMap">Explore District Map</button>
+      </div>
+    </div>
+    <p id="voice-range-hint" class="roster-footer"></p>
+    <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode turns off your mic and pauses incoming voice, DMs, and teleports.</p>
+  </div>
+  <div id="room-presence-panel-rooms" class="settings-tabpanel room-presence-tabpanel" role="tabpanel" aria-labelledby="room-presence-tab-rooms" hidden>
+    <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
+    <div id="hud-room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
+    <p id="hud-room-status" class="hud-room-status" hidden></p>
+    <p id="hud-room-error" class="room-slug-error" hidden></p>
+    <form id="hud-room-passcode-prompt" class="hud-room-passcode-prompt" novalidate hidden>
+      <label id="hud-room-passcode-prompt-label" for="hud-room-passcode-prompt-input" class="eyebrow"></label>
+      <div class="room-custom-row">
+        <input id="hud-room-passcode-prompt-input" type="password" maxlength="64" autocomplete="off" placeholder="Enter room passcode" data-i18n-placeholder="room.passcodeInputPlaceholder" />
+        <button id="hud-room-passcode-prompt-submit" type="submit" class="room-custom-apply" data-i18n="room.passcodePromptSubmit">Join</button>
+        <button id="hud-room-passcode-prompt-cancel" type="button" class="hud-room-secondary-btn" data-i18n="room.passcodePromptCancel">Cancel</button>
+      </div>
+    </form>
+    <div id="hud-room-host-controls" class="hud-room-host-controls" hidden>
+      <div class="hud-room-divider" aria-hidden="true"></div>
+      <div class="room-list-label eyebrow" data-i18n="room.hostControlsLabel">Host privacy controls</div>
+      <div class="hud-room-host-toggles">
+        <button id="hud-room-unlisted-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostUnlistedToggle">Unlisted room</button>
+        <button id="hud-room-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostLockToggle">Lock room</button>
+      </div>
+      <form id="hud-room-host-passcode-form" class="room-custom-group" novalidate>
+        <label for="hud-room-host-passcode-input" class="eyebrow" data-i18n="room.hostPasscodeLabel">Room passcode</label>
+        <div class="room-custom-row">
+          <input id="hud-room-host-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Set or change passcode" data-i18n-placeholder="room.hostPasscodePlaceholder" />
+          <button id="hud-room-host-passcode-save" type="submit" class="room-custom-apply" data-i18n="room.hostPasscodeSave">Save</button>
+          <button id="hud-room-host-passcode-clear" type="button" class="hud-room-secondary-btn" data-i18n="room.hostPasscodeClear" hidden>Clear</button>
+        </div>
+        <p id="hud-room-host-passcode-status" class="hud-room-note" data-i18n="room.hostPasscodeActive" hidden>Passcode enabled</p>
+        <p id="hud-room-host-passcode-error" class="room-slug-error" hidden></p>
+      </form>
+    </div>
+    <div class="hud-room-divider" aria-hidden="true"></div>
+    <form id="hud-room-custom-form" class="room-custom-group" novalidate>
+      <label for="hud-room-slug-input" class="eyebrow" data-i18n="room.customLabel">Custom room URL</label>
+      <div class="room-custom-row">
+        <input id="hud-room-slug-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. team-fiesta" data-i18n-placeholder="room.customPlaceholder" />
+        <button id="hud-room-slug-apply" type="submit" class="room-custom-apply" data-i18n="room.switchButton">Switch</button>
+      </div>
+      <div class="room-custom-privacy">
+        <input id="hud-room-custom-topic" type="text" maxlength="160" autocomplete="off" placeholder="Optional room topic or notice" data-i18n-placeholder="room.topicPlaceholder" aria-label="Optional room topic or notice" data-i18n-aria-label="room.topicPlaceholder" />
+        <label for="hud-room-custom-passcode" class="eyebrow" data-i18n="room.customPasscodeLabel">Room passcode (optional)</label>
+        <input id="hud-room-custom-passcode" type="password" maxlength="64" autocomplete="off" placeholder="Optional passcode" data-i18n-placeholder="room.passcodePlaceholder" />
+        <label class="room-custom-checkbox">
+          <input id="hud-room-custom-unlisted" type="checkbox" />
+          <span data-i18n="room.unlistedOption">Unlisted (hide from public list)</span>
+        </label>
+      </div>
+    </form>
+    <p class="hud-room-note" data-i18n="room.voicePersistNote">Voice and audio settings stay active when switching.</p>
+  </div>
+</div>`;
+
+export const HOST_MODERATION_CONTROLS_HTML = `
+<div id="hud-room-host-moderation-section" class="hud-room-host-moderation-section">
+  <div id="hud-room-host-moderation-label" class="room-list-label eyebrow" data-i18n="room.hostModerationLabel">Host moderation</div>
+  <div class="hud-room-host-moderation">
+    <button id="hud-room-gather-all" type="button" class="hud-room-secondary-btn hud-room-gather-btn" data-i18n="room.hostGatherAll">Gather everyone here</button>
+    <button id="hud-room-mute-all" type="button" class="hud-room-secondary-btn" data-i18n="room.hostMuteAll">Mute all</button>
+    <button id="hud-room-lower-all-hands" type="button" class="hud-room-secondary-btn" data-i18n="room.hostLowerAllHands">Lower all hands</button>
+    <button id="hud-room-mics-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostMicsLockToggle">Lock audience mics</button>
+    <button id="hud-room-chat-pause-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostChatPauseToggle">Pause room chat</button>
+  </div>
+  <p id="hud-room-gather-status" class="hud-room-note" hidden></p>
+</div>
+`;
+
+export const HOST_TOPIC_CONTROLS_HTML = `
+<form id="hud-room-host-topic-form" class="room-custom-group" novalidate>
+  <label id="hud-room-host-topic-label" for="hud-room-host-topic-input" class="eyebrow" data-i18n="room.hostTopicLabel">Room topic or pinned notice</label>
+  <div class="room-custom-row">
+    <input id="hud-room-host-topic-input" type="text" maxlength="160" autocomplete="off" placeholder="Set room topic or pinned notice" data-i18n-placeholder="room.hostTopicPlaceholder" />
+    <button id="hud-room-host-topic-save" type="submit" class="room-custom-apply" data-i18n="room.hostTopicSave">Save</button>
+    <button id="hud-room-host-topic-clear" type="button" class="hud-room-secondary-btn" data-i18n="room.hostTopicClear" hidden>Clear</button>
+  </div>
+</form>
+`;
+
+export function mountRoomSwitcherPopover(switcherEl = null, doc = document) {
+  return mountTemplateRoot({
+    container: switcherEl,
+    containerId: 'hud-room-switcher',
+    existingSelector: '.hud-room-popover',
+    html: ROOM_SWITCHER_POPOVER_HTML,
+    doc,
+  });
+}
 
 export function createHudRoomSwitcherController({
   switcherEl,
