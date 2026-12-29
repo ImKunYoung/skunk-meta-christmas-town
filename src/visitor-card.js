@@ -1,3 +1,14 @@
+import {
+  formatCustomStatus,
+  projectVisitorAvailability,
+  resolveEffectivePresence,
+} from '../shared/presence.js';
+import { syncToggleButton } from './audio-check-ui.js';
+import { setElementDisabled, setElementHidden } from './focus.js';
+import { t as defaultTranslate } from './i18n-core.js';
+import { syncPresenceBadge } from './presence.js';
+import { syncRosterRowRange, syncRosterRowVoiceState } from './roster-perf.js';
+
 export function computeVisitorCardPosition({
   anchorX = 0,
   anchorY = 0,
@@ -444,4 +455,569 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     volumeReset,
     closeBtn,
   };
+}
+
+export function syncVisitorHostActions(
+  row,
+  player,
+  {
+    own = false,
+    isHost = false,
+    refreshStatic = false,
+    translate = defaultTranslate,
+    focusWorld = null,
+    doc = null,
+  } = {},
+) {
+  if (!row?.hostActionsRow) return;
+  const rowDoc =
+    doc ?? row.hostActionsRow.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const showHostActions = !own && Boolean(isHost);
+  setElementHidden(row.hostActionsRow, !showHostActions, {
+    doc: rowDoc,
+    candidates: [row.blockButton, row.muteButton, row.closeBtn],
+    fallback: focusWorld,
+  });
+  if (showHostActions) {
+    if (refreshStatic) {
+      row.hostActionsRow.setAttribute('aria-label', translate('moderation.hostControlsAria'));
+    }
+    const muteDisabled = !player?.mic;
+    const lowerHandHidden = !player?.handRaised;
+
+    // Enable or reveal controls first so they are focusable candidates before hiding/disabling siblings.
+    if (row.hostMuteButton && !muteDisabled) {
+      setElementDisabled(row.hostMuteButton, false, { doc: rowDoc });
+    }
+    if (row.hostLowerHandButton && !lowerHandHidden) {
+      setElementHidden(row.hostLowerHandButton, false, { doc: rowDoc });
+    }
+
+    if (row.hostMuteButton) {
+      if (muteDisabled) {
+        setElementDisabled(row.hostMuteButton, true, {
+          doc: rowDoc,
+          candidates: [
+            row.hostLowerHandButton,
+            row.hostKickButton,
+            row.hostTransferButton,
+            row.blockButton,
+            row.muteButton,
+            row.closeBtn,
+          ],
+          fallback: focusWorld,
+        });
+      }
+      const hostMuteAria = translate('moderation.muteMicAria', { name: player.name });
+      row.hostMuteButton.textContent = translate('moderation.muteMic');
+      row.hostMuteButton.setAttribute('aria-label', hostMuteAria);
+      row.hostMuteButton.title = hostMuteAria;
+    }
+    if (row.hostLowerHandButton) {
+      if (lowerHandHidden) {
+        setElementHidden(row.hostLowerHandButton, true, {
+          doc: rowDoc,
+          candidates: [
+            row.hostKickButton,
+            row.hostTransferButton,
+            row.hostMuteButton,
+            row.blockButton,
+            row.muteButton,
+            row.closeBtn,
+          ],
+          fallback: focusWorld,
+        });
+      }
+      const lowerAria = translate('moderation.lowerHandAria', { name: player.name });
+      row.hostLowerHandButton.textContent = translate('moderation.lowerHand');
+      row.hostLowerHandButton.setAttribute('aria-label', lowerAria);
+      row.hostLowerHandButton.title = lowerAria;
+    }
+    if (row.hostTransferButton) {
+      const confirmingSamePeer =
+        row.hostTransferButton.dataset.confirm === 'true' &&
+        row.hostTransferButton.dataset.confirmId === player.id;
+      if (!confirmingSamePeer) {
+        delete row.hostTransferButton.dataset.confirm;
+        delete row.hostTransferButton.dataset.confirmId;
+        const transferAria = translate('moderation.makeHostAria', { name: player.name });
+        row.hostTransferButton.textContent = translate('moderation.makeHost');
+        row.hostTransferButton.setAttribute('aria-label', transferAria);
+        row.hostTransferButton.title = transferAria;
+      }
+    }
+    if (row.hostKickButton) {
+      const confirmingSamePeer =
+        row.hostKickButton.dataset.confirm === 'true' &&
+        row.hostKickButton.dataset.confirmId === player.id;
+      if (!confirmingSamePeer) {
+        delete row.hostKickButton.dataset.confirm;
+        delete row.hostKickButton.dataset.confirmId;
+        const kickAria = translate('moderation.kickAria', { name: player.name });
+        row.hostKickButton.textContent = translate('moderation.kick');
+        row.hostKickButton.setAttribute('aria-label', kickAria);
+        row.hostKickButton.title = kickAria;
+      }
+    }
+  } else {
+    if (row.hostTransferButton) {
+      delete row.hostTransferButton.dataset.confirm;
+      delete row.hostTransferButton.dataset.confirmId;
+    }
+    if (row.hostKickButton) {
+      delete row.hostKickButton.dataset.confirm;
+      delete row.hostKickButton.dataset.confirmId;
+    }
+  }
+}
+
+export function bindVisitorControlHandlers(
+  controls,
+  {
+    getPeerId,
+    others,
+    blockedPeers,
+    getVoice,
+    isFollowing,
+    locateVisitor,
+    toggleFollowVisitor,
+    requestTeleport,
+    startDirectMessage,
+    requestRing,
+    syncVisitorMute,
+    setPeerBlocked,
+    syncVisitorVolume,
+    requestHostMutePeer = null,
+    requestHostLowerHand = null,
+    requestHostTransfer = null,
+    requestHostKickPeer = null,
+    onBeforeJump,
+    onAfterMessage,
+    onBeforeTransferHost = null,
+    onBeforeKick = null,
+    translate = null,
+    announcer = null,
+  },
+) {
+  controls.locateBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (id) locateVisitor(id);
+  });
+  controls.followBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const live = others.get(id);
+    if (
+      !isFollowing?.(id) &&
+      (!live || !projectVisitorAvailability(live, { blockedPeers }).canFollow)
+    ) {
+      return;
+    }
+    toggleFollowVisitor(id);
+  });
+  controls.jumpBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const live = others.get(id);
+    if (!live || !projectVisitorAvailability(live, { blockedPeers }).canJump) return;
+    onBeforeJump?.(id);
+    requestTeleport({ targetType: 'player', playerId: id });
+  });
+  controls.messageBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    startDirectMessage(id);
+    onAfterMessage?.(id);
+  });
+  controls.ringBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (id) requestRing(id);
+  });
+  controls.muteButton.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    getVoice()?.togglePeerMuted?.(id);
+    syncVisitorMute(id);
+  });
+  controls.blockButton.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    setPeerBlocked(id, !blockedPeers.has(id));
+  });
+  let transferConfirmTimer = null;
+  function clearTransferConfirm() {
+    if (transferConfirmTimer !== null) {
+      clearTimeout(transferConfirmTimer);
+      transferConfirmTimer = null;
+    }
+    if (!controls.hostTransferButton) return;
+    delete controls.hostTransferButton.dataset.confirm;
+    delete controls.hostTransferButton.dataset.confirmId;
+    const id = getPeerId();
+    const live = id ? others.get(id) : null;
+    if (translate) {
+      controls.hostTransferButton.textContent = translate('moderation.makeHost');
+      if (live?.name) {
+        controls.hostTransferButton.setAttribute(
+          'aria-label',
+          translate('moderation.makeHostAria', { name: live.name }),
+        );
+      }
+    }
+  }
+  let kickConfirmTimer = null;
+  function clearKickConfirm() {
+    if (kickConfirmTimer !== null) {
+      clearTimeout(kickConfirmTimer);
+      kickConfirmTimer = null;
+    }
+    if (!controls.hostKickButton) return;
+    delete controls.hostKickButton.dataset.confirm;
+    delete controls.hostKickButton.dataset.confirmId;
+    const id = getPeerId();
+    const live = id ? others.get(id) : null;
+    if (translate) {
+      controls.hostKickButton.textContent = translate('moderation.kick');
+      if (live?.name) {
+        controls.hostKickButton.setAttribute(
+          'aria-label',
+          translate('moderation.kickAria', { name: live.name }),
+        );
+      }
+    }
+  }
+  controls.hostMuteButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (id) requestHostMutePeer?.(id);
+  });
+  controls.hostLowerHandButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (id) requestHostLowerHand?.(id);
+  });
+  controls.hostTransferButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const btn = controls.hostTransferButton;
+    if (btn.dataset.confirm === 'true' && btn.dataset.confirmId === id) {
+      clearTransferConfirm();
+      onBeforeTransferHost?.(id);
+      requestHostTransfer?.(id);
+      return;
+    }
+    if (transferConfirmTimer !== null) {
+      clearTimeout(transferConfirmTimer);
+      transferConfirmTimer = null;
+    }
+    const live = others.get(id);
+    btn.dataset.confirm = 'true';
+    btn.dataset.confirmId = id;
+    if (translate) {
+      btn.textContent = translate('moderation.makeHostConfirm');
+      const aria = translate('moderation.makeHostConfirmAria', { name: live?.name ?? '' });
+      btn.setAttribute('aria-label', aria);
+      announcer?.announcePolite?.(aria, { dedupeKey: 'host-transfer-confirm', forceRepeat: true });
+    }
+    transferConfirmTimer = setTimeout(() => {
+      transferConfirmTimer = null;
+      clearTransferConfirm();
+    }, 4000);
+  });
+  controls.hostKickButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const btn = controls.hostKickButton;
+    if (btn.dataset.confirm === 'true' && btn.dataset.confirmId === id) {
+      clearKickConfirm();
+      onBeforeKick?.(id);
+      requestHostKickPeer?.(id);
+      return;
+    }
+    if (kickConfirmTimer !== null) {
+      clearTimeout(kickConfirmTimer);
+      kickConfirmTimer = null;
+    }
+    const live = others.get(id);
+    btn.dataset.confirm = 'true';
+    btn.dataset.confirmId = id;
+    if (translate) {
+      btn.textContent = translate('moderation.kickConfirm');
+      const aria = translate('moderation.kickConfirmAria', { name: live?.name ?? '' });
+      btn.setAttribute('aria-label', aria);
+      announcer?.announcePolite?.(aria, { dedupeKey: 'host-kick-confirm', forceRepeat: true });
+    }
+    kickConfirmTimer = setTimeout(() => {
+      kickConfirmTimer = null;
+      clearKickConfirm();
+    }, 4000);
+  });
+  controls.volumeSlider.addEventListener('input', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const percent = Math.max(
+      0,
+      Math.min(200, Math.round(Number(controls.volumeSlider.value) || 0)),
+    );
+    const activeVoice = getVoice();
+    activeVoice?.setPeerVolume?.(id, percent / 100);
+    if (percent > 0 && activeVoice?.isPeerMuted?.(id)) {
+      activeVoice.setPeerMuted(id, false);
+      syncVisitorMute(id);
+    } else {
+      syncVisitorVolume(id);
+    }
+  });
+  controls.volumeReset.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const activeVoice = getVoice();
+    activeVoice?.setPeerVolume?.(id, 1);
+    if (activeVoice?.isPeerMuted?.(id)) {
+      activeVoice.setPeerMuted(id, false);
+      syncVisitorMute(id);
+    } else {
+      syncVisitorVolume(id);
+    }
+  });
+}
+
+export function updateVisitorRowPresence(row, player, { presenceLabelFor, t = defaultTranslate }) {
+  const effective = resolveEffectivePresence(player.status, player.afk);
+  row.item.dataset.presence = effective;
+  if (row.dot) row.dot.dataset.presence = effective;
+  if (row.customStatusEl) {
+    const customText = formatCustomStatus(player.statusEmoji, player.statusText);
+    row.customStatusEl.hidden = !customText;
+    if (row.customStatusEl.textContent !== customText) {
+      row.customStatusEl.textContent = customText;
+    }
+    if (row.customStatusEl.title !== customText) {
+      row.customStatusEl.title = customText;
+    }
+  }
+  if (!row.presenceBadge) return;
+  const label = effective === 'active' ? '' : presenceLabelFor(effective);
+  syncPresenceBadge(
+    row.presenceBadge,
+    effective,
+    label,
+    label ? t('presence.badgeAria', { status: label }) : '',
+  );
+}
+
+export function updateVisitorRowRange(
+  row,
+  player,
+  { self, blockedPeers, voice, t = defaultTranslate, locale, precomputedRange = undefined },
+) {
+  const range = syncRosterRowRange({
+    row,
+    player,
+    self,
+    blockedPeers,
+    t,
+    locale,
+    range: precomputedRange,
+  });
+  syncRosterRowVoiceState({
+    row,
+    player,
+    self,
+    blockedPeers,
+    voice,
+    t,
+    range,
+  });
+}
+
+export function updateVisitorRowVoice(
+  row,
+  player,
+  {
+    self,
+    blockedPeers,
+    voice,
+    t = defaultTranslate,
+    locale,
+    activeVoiceRangeSnapshot = null,
+    isPlayerRoomHost,
+    isHostInCustomRoom,
+    isFollowing,
+    focusWorld,
+  },
+) {
+  const own = Boolean(self && self.id === player.id);
+  const availability = projectVisitorAvailability(player, { own, blockedPeers });
+  const { blocked, quiet, canLocate, canFollow, canJump, canMessage, canRing } = availability;
+  const refreshStatic = row.staticLocale !== locale || row.staticName !== player.name;
+  const range = syncRosterRowRange({
+    row,
+    player,
+    self,
+    blockedPeers,
+    t,
+    locale,
+    range: activeVoiceRangeSnapshot?.get(player.id),
+  });
+  const { state } = syncRosterRowVoiceState({
+    row,
+    player,
+    self,
+    blockedPeers,
+    voice,
+    t,
+    range,
+  });
+  const blockedStr = String(blocked);
+  if (row.item.dataset.blocked !== blockedStr) row.item.dataset.blocked = blockedStr;
+  const quietStr = String(quiet);
+  if (row.item.dataset.quiet !== quietStr) row.item.dataset.quiet = quietStr;
+  const handRaised = Boolean(player.handRaised) && !blocked;
+  const handRaisedStr = String(handRaised);
+  if (row.item.dataset.handRaised !== handRaisedStr) row.item.dataset.handRaised = handRaisedStr;
+  if (row.handBadge) {
+    row.handBadge.hidden = !handRaised;
+    if (refreshStatic && row.handBadgeText) {
+      row.handBadgeText.textContent = t('roster.handRaisedBadge');
+    }
+  }
+  if (row.quietBadge) {
+    row.quietBadge.hidden = !quiet || blocked;
+    if (refreshStatic && row.quietBadgeText) row.quietBadgeText.textContent = t('hud.quietBadge');
+  }
+  const isPeerHost = isPlayerRoomHost(player.id);
+  const hostStr = String(isPeerHost);
+  if (row.item.dataset.host !== hostStr) row.item.dataset.host = hostStr;
+  if (row.hostBadge) {
+    row.hostBadge.hidden = !isPeerHost;
+    if (refreshStatic) {
+      row.hostBadge.textContent = t('roster.hostBadge');
+      row.hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
+    }
+  }
+  if (row.blockedBadge) {
+    row.blockedBadge.hidden = !blocked;
+    if (refreshStatic) row.blockedBadge.textContent = t('roster.blockedBadge');
+  }
+  if (row.socialActionsRow) {
+    row.socialActionsRow.hidden = blocked;
+  }
+  if (row.quietNote) {
+    row.quietNote.hidden = !quiet || blocked;
+    if (refreshStatic) row.quietNote.textContent = t('quiet.unavailableTitle');
+  }
+  if (row.muteButton) {
+    const muteAria = t('hud.mutePeerAria', { name: player.name });
+    row.muteButton.hidden = blocked;
+    syncToggleButton(row.muteButton, {
+      pressed: state.muted,
+      label: row.muteLabel ? t('hud.mutePeer') : undefined,
+      labelEl: row.muteLabel,
+      ariaLabel: muteAria,
+      title: muteAria,
+    });
+  }
+  if (row.blockButton) {
+    const blockAria = t('roster.blockAria', { name: player.name });
+    syncToggleButton(row.blockButton, {
+      pressed: blocked,
+      label: t('roster.block'),
+      ariaLabel: blockAria,
+      title: blockAria,
+    });
+  }
+  syncVisitorHostActions(row, player, {
+    own,
+    isHost: isHostInCustomRoom(),
+    refreshStatic,
+    translate: t,
+    focusWorld,
+  });
+  if (row.locateBtn) {
+    row.locateBtn.hidden = !canLocate;
+    if (refreshStatic) {
+      row.locateBtn.textContent = t('hud.locate');
+      row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
+    }
+  }
+  const followingPeer = Boolean(!own && isFollowing?.(player.id));
+  row.item.dataset.following = String(followingPeer);
+  if (row.followBtn) {
+    row.followBtn.hidden = !canLocate;
+    row.followBtn.disabled = !canFollow && !followingPeer;
+    row.followBtn.setAttribute('aria-pressed', String(followingPeer));
+    row.followBtn.textContent = followingPeer ? t('follow.active') : t('follow.action');
+    if (quiet && !blocked && !followingPeer) {
+      row.followBtn.title = t('quiet.unavailableTitle');
+      row.followBtn.setAttribute('aria-label', t('follow.actionQuietAria', { name: player.name }));
+    } else {
+      row.followBtn.removeAttribute('title');
+      row.followBtn.setAttribute(
+        'aria-label',
+        followingPeer
+          ? t('follow.activeAria', { name: player.name })
+          : t('follow.actionAria', { name: player.name }),
+      );
+    }
+  }
+  if (row.jumpBtn) {
+    row.jumpBtn.hidden = blocked;
+    row.jumpBtn.disabled = !canJump;
+    if (refreshStatic) row.jumpBtn.textContent = t('teleport.jumpTo');
+    if (quiet && !blocked) {
+      row.jumpBtn.title = t('quiet.unavailableTitle');
+      row.jumpBtn.setAttribute('aria-label', t('teleport.jumpToQuietAria', { name: player.name }));
+    } else {
+      row.jumpBtn.removeAttribute('title');
+      row.jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+    }
+  }
+  if (row.messageBtn) {
+    row.messageBtn.hidden = blocked;
+    row.messageBtn.disabled = !canMessage;
+    if (refreshStatic) row.messageBtn.textContent = t('roster.message');
+    if (quiet && !blocked) {
+      row.messageBtn.title = t('quiet.unavailableTitle');
+      row.messageBtn.setAttribute(
+        'aria-label',
+        t('roster.messageQuietAria', { name: player.name }),
+      );
+    } else {
+      row.messageBtn.removeAttribute('title');
+      row.messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
+    }
+  }
+  if (row.ringBtn) {
+    row.ringBtn.hidden = blocked;
+    row.ringBtn.disabled = !canRing;
+    if (refreshStatic && row.ringLabel) row.ringLabel.textContent = t('roster.ring');
+    if (quiet && !blocked) {
+      row.ringBtn.title = t('quiet.unavailableTitle');
+      row.ringBtn.setAttribute('aria-label', t('roster.ringQuietAria', { name: player.name }));
+    } else {
+      row.ringBtn.removeAttribute('title');
+      row.ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: player.name }));
+    }
+  }
+  if (row.volumeRow && row.volumeSlider && row.volumeValue && row.volumeReset) {
+    row.volumeRow.hidden = blocked;
+    const savedLevel = voice?.getPeerVolume?.(player.id) ?? 1;
+    const savedPercent = Math.round(Math.max(0, Math.min(2, savedLevel)) * 100);
+    const displayPercent = state.muted ? 0 : savedPercent;
+    row.volumeSlider.value = String(displayPercent);
+    row.volumeSlider.style.setProperty('--volume-pct', `${displayPercent / 2}%`);
+    row.volumeSlider.setAttribute('aria-valuetext', `${displayPercent}%`);
+    row.volumeValue.textContent = `${displayPercent}%`;
+    if (refreshStatic) {
+      row.volumeSlider.setAttribute('aria-label', t('roster.volumeAria', { name: player.name }));
+      row.volumeReset.textContent = t('roster.volumeReset');
+      const resetAria = t('roster.volumeResetAria', { name: player.name });
+      row.volumeReset.setAttribute('aria-label', resetAria);
+      row.volumeReset.title = resetAria;
+    }
+    row.volumeReset.disabled = !state.muted && displayPercent === 100;
+  }
+  if (refreshStatic) {
+    row.staticLocale = locale;
+    row.staticName = player.name;
+  }
 }

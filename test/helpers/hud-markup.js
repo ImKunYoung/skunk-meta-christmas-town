@@ -6,6 +6,7 @@ export const HUD_MARKUP_FILES = [
   'src/hud-shell.js',
   'src/hud-photo-shell.js',
   'src/hud-settings-popover.js',
+  'src/hud-room-switcher.js',
   'src/hud-onboarding.js',
   'src/hud-touch-controls.js',
   'src/hud-nav-pad.js',
@@ -19,6 +20,11 @@ export const HUD_STYLE_FILES = [
   'src/hud-nav-controls.css',
   'src/hud-settings-popover.css',
   'src/hud-room-switcher.css',
+  'src/hud-popover-tabs.css',
+  'src/wayfinding.css',
+  'src/offline-chat-outbox.css',
+  'src/visitor-controls.css',
+  'src/visitor-card.css',
 ];
 
 export function readAllHudMarkup() {

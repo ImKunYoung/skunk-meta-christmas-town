@@ -538,8 +538,8 @@ test('shared/presence normalizes custom status text, strips control chars, bound
   assert.equal(formatCustomStatus('', ''), '');
 });
 
-test('hud-shell renders custom status emoji selector, 60-char input, clear button, and quick presets', () => {
-  const html = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+test('hud-room-switcher renders custom status emoji selector, 60-char input, clear button, and quick presets', () => {
+  const html = readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
   assert.match(html, /id="custom-status-emoji"/);
   assert.match(html, /id="custom-status-input"[^>]*maxlength="60"/);
   assert.match(html, /id="custom-status-clear"/);

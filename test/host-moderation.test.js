@@ -5,11 +5,15 @@ import WebSocket from 'ws';
 import { createCityServer } from '../server/index.js';
 import { VOICE_SAMPLES } from '../shared/voice.js';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
-import { bindVisitorControlHandlers, syncVisitorHostActions } from '../src/hud-session.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
-import { createVisitorActionRows, createVisitorCardElement } from '../src/visitor-card.js';
+import {
+  bindVisitorControlHandlers,
+  createVisitorActionRows,
+  createVisitorCardElement,
+  syncVisitorHostActions,
+} from '../src/visitor-card.js';
 
 const HANGUL = /[가-힣]/;
 

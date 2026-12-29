@@ -90,6 +90,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'room-switcher',
       'hud-session',
       'hud-shell',
+      'hud-room-switcher',
+      'visitor-card',
+      'offline-chat-outbox',
+      'background-alerts',
       'navigation-core',
       'expansion-overlays',
       'npcs',
@@ -103,6 +107,90 @@ test('production build emits a pruned district JSON asset and excludes district.
         dynamicChunk,
         indexBundleName,
         `${chunkPrefix} must emit as a separate chunk from ${indexBundleName}`,
+      );
+    }
+
+    // Regression guard: deferred HUD panel modules and hidden CSS must not re-enter hud-session, hud-shell JS, or hud-shell CSS.
+    for (const cssPrefix of [
+      'visitor-card',
+      'offline-chat-outbox',
+      'wayfinding',
+      'hud-room-switcher',
+      'hud-settings-popover',
+    ]) {
+      const cssChunk = assetFiles.find((name) => new RegExp(`^${cssPrefix}-.*\\.css$`).test(name));
+      assert.ok(cssChunk, `expected separate lazy CSS chunk ${cssPrefix}-*.css in ${assetsDir}`);
+    }
+
+    const hudSessionBundleName = assetFiles.find((name) => /^hud-session-.*\.js$/.test(name));
+    const hudShellBundleName = assetFiles.find((name) => /^hud-shell-.*\.js$/.test(name));
+    const hudShellCssName = assetFiles.find((name) => /^hud-shell-.*\.css$/.test(name));
+    assert.ok(hudSessionBundleName, `expected hud-session-*.js in ${assetsDir}`);
+    assert.ok(hudShellBundleName, `expected hud-shell-*.js in ${assetsDir}`);
+    assert.ok(hudShellCssName, `expected hud-shell-*.css in ${assetsDir}`);
+
+    const hudSessionChunk = outputItems.find(
+      (item) => item.type === 'chunk' && item.fileName === `assets/${hudSessionBundleName}`,
+    );
+    assert.ok(hudSessionChunk, `expected chunk metadata for assets/${hudSessionBundleName}`);
+    const hudSessionModuleIds = new Set(
+      (hudSessionChunk.moduleIds ?? []).map((id) =>
+        path.relative(rootDir, id.split('?', 1)[0]).replaceAll('\\', '/'),
+      ),
+    );
+    for (const deferredHudModule of [
+      'src/visitor-card.js',
+      'src/offline-chat-outbox.js',
+      'src/background-alerts.js',
+      'src/hud-roster-ui.js',
+      'src/roster-perf.js',
+    ]) {
+      assert.equal(
+        hudSessionModuleIds.has(deferredHudModule),
+        false,
+        `hud-session chunk ${hudSessionBundleName} must exclude deferred module ${deferredHudModule}`,
+      );
+    }
+
+    const [hudSessionJs, hudShellJs, hudShellCss] = await Promise.all([
+      readFile(path.join(assetsDir, hudSessionBundleName), 'utf8'),
+      readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
+      readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
+    ]);
+    assert.ok(
+      Buffer.byteLength(hudSessionJs, 'utf8') < 252_000,
+      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 252,000 B post-split budget`,
+    );
+    assert.ok(
+      Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
+      `hud-shell JS (${Buffer.byteLength(hudShellJs, 'utf8')} B) exceeds 36,300 B post-split budget`,
+    );
+    assert.ok(
+      Buffer.byteLength(hudShellCss, 'utf8') < 56_600,
+      `hud-shell CSS (${Buffer.byteLength(hudShellCss, 'utf8')} B) exceeds 56,600 B post-split budget`,
+    );
+    for (const deferredId of [
+      'room-presence-panel-visitors',
+      'room-presence-panel-rooms',
+      'hud-room-host-controls',
+    ]) {
+      assert.equal(
+        hudShellJs.includes(deferredId),
+        false,
+        `hud-shell JS must exclude lazy room-switcher popover id "${deferredId}"`,
+      );
+    }
+    for (const hiddenSelector of [
+      '.visitor-action-card',
+      '.wayfinding-pill',
+      '.chat-outbox',
+      '.settings-tab',
+      '#roster ',
+    ]) {
+      assert.equal(
+        hudShellCss.includes(hiddenSelector),
+        false,
+        `hud-shell CSS must exclude hidden panel selector "${hiddenSelector}"`,
       );
     }
 
