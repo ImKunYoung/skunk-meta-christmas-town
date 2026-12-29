@@ -322,3 +322,166 @@ test('nearbyNpcs() talk round-trips met residents through coco.exploration.v1 an
     assert.equal(syncProgressCalls, 1);
   });
 });
+
+test('resident and alebrije completion milestones fire once on transition to total and do not replay after reload', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const triggerMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(triggerMatch, 'Expected triggerInteraction in src/hud-session.js');
+  const sightingMatch = hudSrc.match(/function checkAlebrijeSighting\(\)\s*\{[\s\S]*?\n {4}\}/);
+  assert.ok(sightingMatch, 'Expected checkAlebrijeSighting in src/hud-session.js');
+
+  const storage = createMemoryStorage();
+  const validSpots = new Set(spots.map((s) => s.id));
+  const validEvents = new Set(events.map((e) => e.id));
+  const validNpcs = new Set(npcs.map((n) => n.id));
+  const validAlebrijes = new Set(alebrijes.map((a) => a.id));
+
+  // 1. Completing the final resident triggers concert_finale, milestone toast, and polite announcement once
+  const finalNpc = npcs[npcs.length - 1];
+  const metNpcs = new Set(npcs.slice(0, -1).map((n) => n.id));
+  const spottedAlebrijes = new Set(alebrijes.slice(0, -1).map((a) => a.id));
+  const discoveredSpots = new Set();
+  const triggeredEvents = new Set();
+  const celebrations = [];
+  const toasts = [];
+  const announcements = [];
+
+  const npcSandbox = {
+    self: { x: 10, north: 20, floor: 0.9, angle: 0 },
+    activeAction: {
+      type: 'npc',
+      npc: { id: finalNpc.id, def: finalNpc, lineCursor: 0, x: 11, north: 20, floor: 0.9 },
+    },
+    place: 'Plaza of Memories',
+    regionAt: () => ['Plaza of Memories'],
+    discoveredSpots,
+    metNpcs,
+    npcs,
+    NPC_TALK_CELEBRATE: {},
+    world: {
+      npcs: {
+        talk: () => ({ name: finalNpc.name, role: finalNpc.role, text: 'Hola!' }),
+        syncMetNpcs: () => {},
+      },
+      alebrijes: { hasNearby: () => false },
+      celebrate: (kind, x, north, floor) => celebrations.push({ kind, x, north, floor }),
+    },
+    cocoAudio: { playNpcTalkChime: () => {} },
+    persistJournalProgress: () =>
+      saveProgress(discoveredSpots, triggeredEvents, storage, { metNpcs, spottedAlebrijes }),
+    districtMap: { syncProgress: () => {} },
+    announcer: { announcePolite: (msg) => announcements.push(msg) },
+    t,
+    showToast: (title, detail) => toasts.push({ title, detail }),
+  };
+
+  const triggerInteraction = vm.runInNewContext(`(${triggerMatch[0]})`, npcSandbox);
+  triggerInteraction();
+  assert.equal(metNpcs.size, npcs.length);
+  assert.equal(
+    celebrations.filter((c) => c.kind === 'concert_finale').length,
+    1,
+    'expected concert_finale celebration when meeting final resident',
+  );
+  assert.ok(
+    toasts.some(
+      (entry) => entry.title === t('toast.residentsCompleteTitle', { total: npcs.length }),
+    ),
+    'expected residents completion milestone toast',
+  );
+  assert.ok(
+    announcements.includes(t('announce.residentsComplete', { total: npcs.length })),
+    'expected residents completion polite announcement',
+  );
+
+  // Repeat talk to the same resident must not replay the completion milestone
+  triggerInteraction();
+  assert.equal(celebrations.filter((c) => c.kind === 'concert_finale').length, 1);
+  assert.equal(
+    announcements.filter((msg) => msg === t('announce.residentsComplete', { total: npcs.length }))
+      .length,
+    1,
+  );
+
+  // 2. Completing the final alebrije triggers alebrije_swoop, milestone toast, and polite announcement once
+  const finalAlebrije = alebrijes[alebrijes.length - 1];
+  const alCelebrations = [];
+  const alToasts = [];
+  const alAnnouncements = [];
+
+  const alSandbox = {
+    photoMode: false,
+    nowMs: 1000,
+    lastAlebrijeSpotCheckAt: 0,
+    x: 0,
+    north: 80,
+    floor: 1,
+    spottedAlebrijes,
+    alebrijes,
+    world: {
+      yaw: 0,
+      pitch: 0.4,
+      alebrijes: {
+        querySighting: () => ({
+          id: finalAlebrije.id,
+          def: finalAlebrije,
+          x: finalAlebrije.cx ?? 0,
+          north: -(finalAlebrije.cz ?? 0),
+        }),
+      },
+      celebrate: (kind, x, north, floor) => alCelebrations.push({ kind, x, north, floor }),
+    },
+    cocoAudio: { playAlebrijeSwoop: () => {} },
+    persistJournalProgress: () =>
+      saveProgress(discoveredSpots, triggeredEvents, storage, { metNpcs, spottedAlebrijes }),
+    districtMap: { syncProgress: () => {}, getWaypoint: () => null },
+    localizeAlebrije: (def) => ({ name: def.name, lore: def.lore, archetype: def.archetype }),
+    announcer: { announcePolite: (msg) => alAnnouncements.push(msg) },
+    t,
+    showToast: (title, detail) => alToasts.push({ title, detail }),
+  };
+
+  const checkAlebrijeSighting = vm.runInNewContext(`(${sightingMatch[0]})`, alSandbox);
+  checkAlebrijeSighting();
+  assert.equal(spottedAlebrijes.size, alebrijes.length);
+  assert.equal(
+    alCelebrations.filter((c) => c.kind === 'alebrije_swoop').length,
+    1,
+    'expected alebrije_swoop celebration when spotting final alebrije',
+  );
+  assert.ok(
+    alToasts.some(
+      (entry) => entry.title === t('toast.alebrijesCompleteTitle', { total: alebrijes.length }),
+    ),
+    'expected alebrijes completion milestone toast',
+  );
+  assert.ok(
+    alAnnouncements.includes(t('announce.alebrijesComplete', { total: alebrijes.length })),
+    'expected alebrijes completion polite announcement',
+  );
+
+  // 3. Reloading completed coco.exploration.v1 save stays idempotent and never replays milestones
+  const reloaded = loadProgress(validSpots, validEvents, storage, {
+    validNpcIds: validNpcs,
+    validAlebrijeIds: validAlebrijes,
+  });
+  assert.equal(reloaded.npcs.size, npcs.length);
+  assert.equal(reloaded.alebrijes.size, alebrijes.length);
+
+  npcSandbox.metNpcs = new Set(reloaded.npcs);
+  triggerInteraction();
+  assert.equal(
+    celebrations.filter((c) => c.kind === 'concert_finale').length,
+    1,
+    'reloaded completed NPC save must not replay concert_finale',
+  );
+
+  alSandbox.spottedAlebrijes = new Set(reloaded.alebrijes);
+  alSandbox.nowMs = 2000;
+  checkAlebrijeSighting();
+  assert.equal(
+    alCelebrations.filter((c) => c.kind === 'alebrije_swoop').length,
+    1,
+    'reloaded completed alebrije save must not replay alebrije_swoop',
+  );
+});
