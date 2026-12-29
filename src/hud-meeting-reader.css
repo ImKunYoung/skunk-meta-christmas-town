@@ -518,6 +518,147 @@
   font-size: 10.5px;
   line-height: 1.35;
 }
+.meeting-deck-pdf-cap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: #2b1f10;
+  border: 1px solid #d99226;
+  min-width: 0;
+}
+.meeting-deck-pdf-cap[hidden] {
+  display: none;
+}
+.meeting-deck-pdf-cap-message {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: #ffd89b;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.meeting-deck-pdf-cap-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.meeting-deck-pdf-cap-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--target-gap);
+}
+.meeting-deck-pdf-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #101326;
+  border: 1px solid #2b8a83;
+  min-width: 0;
+}
+.meeting-deck-pdf-progress[hidden] {
+  display: none;
+}
+.meeting-deck-pdf-progress-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.meeting-deck-pdf-file {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #f4ecff;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.meeting-deck-pdf-doc-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: #57f1db;
+}
+.meeting-deck-pdf-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meeting-deck-pdf-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #282b45;
+  overflow: hidden;
+}
+.meeting-deck-pdf-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: #2dd4bf;
+  transition: width 160ms ease;
+}
+.meeting-deck-pdf-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #c7d4d9;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+.meeting-deck-pdf-status {
+  min-width: 0;
+}
+.meeting-deck-pdf-bytes {
+  flex: none;
+  color: #dcfff9;
+}
+.meeting-deck-pdf-truncated {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #2b1f10;
+  border: 1px solid #d99226;
+  color: #ffd89b;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.meeting-deck-pdf-truncated[hidden] {
+  display: none;
+}
+.meeting-deck-pdf-warn-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 1px;
+  color: #ffb95f;
+}
+.meeting-deck-pdf-truncated-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .meeting-deck-reset-confirm {
   display: flex;
   flex-wrap: wrap;
@@ -1777,6 +1918,7 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-slide-controls,
   .meeting-slide-alt-row,
   .meeting-deck-panel-actions,
+  .meeting-deck-pdf-cap-actions,
   .meeting-deck-reset-confirm-actions,
   .meeting-tools-bar,
   .meeting-timer-presets,
