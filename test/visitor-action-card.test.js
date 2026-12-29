@@ -361,14 +361,20 @@ test('visitorCard localization keys exist in EN and KO HUD catalogs without leak
 
 test('hud-session registers visitor-action-card in overlayManager without manual Escape or pointerdown dismissal', () => {
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const visitorCardSrc = readFileSync(new URL('../src/visitor-card.js', import.meta.url), 'utf8');
   assert.match(
     hudSessionSrc,
-    /overlayManager\.register\('visitor-action-card',\s*\{[\s\S]*?triggerSelector:\s*'button\.avatar-name\[data-visitor-id\]'[\s\S]*?pausesWorldRender:\s*false[\s\S]*?syncGroundRing\(\{\s*hover:\s*null\s*\}\)/,
-    'expected visitor-action-card overlay registration with nameplate triggerSelector, pausesWorldRender: false, and hover ring clearing',
+    /overlayManager\.register\('visitor-action-card',\s*\{[\s\S]*?triggerSelector:\s*'button\.avatar-name\[data-visitor-id\]'[\s\S]*?pausesWorldRender:\s*false/,
+    'expected visitor-action-card overlay registration with nameplate triggerSelector and pausesWorldRender: false',
   );
   assert.match(
-    hudSessionSrc,
-    /visitorCardOverlay\.element\s*=\s*visitorCard\.item;/,
+    visitorCardSrc,
+    /syncGroundRing\(\{\s*hover:\s*null\s*\}\)/,
+    'expected visitor card showLoaded to clear hover ring',
+  );
+  assert.match(
+    visitorCardSrc,
+    /overlay\.element\s*=\s*visitorCard\.item;/,
     'expected visitorCardOverlay.element to bind to visitorCard.item',
   );
   assert.match(

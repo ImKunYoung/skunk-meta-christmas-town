@@ -1,9 +1,19 @@
+import {
+  CUSTOM_STATUS_PRESETS,
+  isValidPresenceStatus,
+  normalizeCustomStatusEmoji,
+  normalizeCustomStatusText,
+  normalizePresenceStatus,
+  resolveEffectivePresence,
+} from '../shared/presence.js';
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
 import { formatCooldownClock } from './connection-banner.js';
 import { setFieldErrorState } from './field-error.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
+import { createSettingsTabsController } from './hud-controls.js';
+import { createHudRosterUiController } from './hud-roster-ui.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
-import { t } from './i18n-core.js';
+import { getLocale, t } from './i18n-core.js';
 import { setInlineStatusState } from './inline-status.js';
 import { createKnockSession } from './knock-session.js';
 import {
@@ -14,7 +24,7 @@ import {
 import { createRoomChipReconciler } from './room-switcher.js';
 import { deriveSavedRoomChips } from './saved-rooms.js';
 
-export { createHudRosterUiController } from './hud-roster-ui.js';
+export { createHudRosterUiController };
 
 export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-popover" role="group" aria-label="Room switcher" data-i18n-aria-label="room.hudPopoverAria">
   <div class="hud-room-popover-head">
@@ -1708,5 +1718,927 @@ export function createHudRoomSwitcherController({
     handleRoomSettingsUpdated,
     handleRoomSettingsRejected,
     handleGatherCooldown,
+  };
+}
+
+const SIGNAL_TIER_KEYS = {
+  good: 'connection.signalGood',
+  fair: 'connection.signalFair',
+  poor: 'connection.signalPoor',
+};
+
+const customStatusPresetById = new Map(CUSTOM_STATUS_PRESETS.map((preset) => [preset.id, preset]));
+
+export function createHudRoomModerationController(bridge) {
+  const {
+    doc = typeof document !== 'undefined' ? document : null,
+    maxCoHosts = 5,
+    hudStack,
+    spotlightZoneBadge,
+    activeSpeakerPill,
+    chatBody,
+    chatOutboxBar,
+    chatForm,
+    micButton,
+    touchPttButton,
+    voiceButton,
+    audioButton,
+    hudTitle,
+    blockedPeers,
+    getSelf,
+    getSocket,
+    getRoomSettings,
+    getActiveRoomId,
+    getQuietMode,
+    getMicState,
+    getVoice,
+    isHostInCustomRoom,
+    isModeratorInCustomRoom,
+    isRoomMicsLockedForSelf,
+    formatRoomName,
+    markLocalActivity,
+    stopLocalMicForHostLock,
+    notifyMicLockedByHost,
+    showToast,
+    toastController,
+    announcer,
+    cocoAudio,
+    roomTopicNotice,
+    getHudRoomController,
+    getMeetingRuntime,
+    inviteShareModal,
+    refreshVisibleChatControls,
+    renderPinnedMessagesBar,
+    refreshHostModerationUI,
+  } = bridge;
+
+  let roomModerationBanner = null;
+  let chatPausedBanner = null;
+
+  function ensureRoomModerationBanner() {
+    if (roomModerationBanner) return roomModerationBanner;
+    if (!hudStack || typeof doc?.createElement !== 'function') return null;
+    const el = doc.createElement('div');
+    el.id = 'room-moderation-banner';
+    el.className = 'chat-room-topic chat-room-topic-text room-moderation-banner plaque';
+    el.setAttribute('role', 'region');
+    el.setAttribute('aria-label', t('moderation.bannerRegionAria'));
+    el.hidden = true;
+    const anchor = spotlightZoneBadge?.nextSibling ?? activeSpeakerPill ?? null;
+    if (anchor && anchor.parentNode === hudStack) {
+      hudStack.insertBefore(el, anchor);
+    } else {
+      hudStack.append(el);
+    }
+    roomModerationBanner = el;
+    return el;
+  }
+
+  function ensureChatPausedBanner() {
+    if (chatPausedBanner) return chatPausedBanner;
+    if (!chatBody || typeof doc?.createElement !== 'function') return null;
+    const el = doc.createElement('p');
+    el.id = 'chat-paused-banner';
+    el.className = 'chat-room-topic chat-room-topic-text chat-paused-banner';
+    el.hidden = true;
+    const anchor = chatOutboxBar?.parentNode === chatBody ? chatOutboxBar : chatForm;
+    if (anchor && anchor.parentNode === chatBody) {
+      chatBody.insertBefore(el, anchor);
+    } else {
+      chatBody.append(el);
+    }
+    chatPausedBanner = el;
+    return el;
+  }
+
+  function syncRoomModerationUI() {
+    const roomSettings = getRoomSettings();
+    const customRoom = !isAutoOverflowRoom(getActiveRoomId());
+    const micsLocked = customRoom && Boolean(roomSettings.micsLocked);
+    const chatPaused = customRoom && Boolean(roomSettings.chatPaused);
+    const isHost = customRoom && (Boolean(roomSettings.isHost) || Boolean(roomSettings.isCoHost));
+    const micLockedForSelf = micsLocked && !isHost;
+
+    if (micButton) {
+      setElementDisabled(micButton, micLockedForSelf, {
+        doc,
+        candidates: [voiceButton, audioButton, hudTitle],
+      });
+    }
+    if (touchPttButton) {
+      setElementDisabled(touchPttButton, micLockedForSelf, {
+        doc,
+        candidates: [voiceButton, audioButton, hudTitle],
+      });
+    }
+
+    const banner = micsLocked || chatPaused ? ensureRoomModerationBanner() : roomModerationBanner;
+    if (banner) {
+      banner.setAttribute('aria-label', t('moderation.bannerRegionAria'));
+      if (micsLocked || chatPaused) {
+        let key;
+        if (micsLocked && chatPaused) {
+          key = isHost ? 'moderation.hostMicsAndChatBanner' : 'moderation.micsAndChatBanner';
+        } else if (micsLocked) {
+          key = isHost ? 'moderation.hostMicsLockedBanner' : 'moderation.micsLockedBanner';
+        } else {
+          key = isHost ? 'moderation.hostChatPausedBanner' : 'moderation.chatPausedBanner';
+        }
+        banner.textContent = t(key);
+        banner.dataset.micsLocked = String(micsLocked);
+        banner.dataset.chatPaused = String(chatPaused);
+        banner.hidden = false;
+      } else {
+        banner.textContent = '';
+        delete banner.dataset.micsLocked;
+        delete banner.dataset.chatPaused;
+        banner.hidden = true;
+      }
+    }
+
+    const chatBanner = chatPaused ? ensureChatPausedBanner() : chatPausedBanner;
+    if (chatBanner) {
+      if (chatPaused) {
+        chatBanner.textContent = t(
+          isHost ? 'moderation.chatPausedHostInline' : 'moderation.chatPausedInline',
+        );
+        chatBanner.hidden = false;
+      } else {
+        chatBanner.textContent = '';
+        chatBanner.hidden = true;
+      }
+    }
+  }
+
+  function resetRoomModerationUI() {
+    if (micButton) micButton.disabled = false;
+    if (touchPttButton) touchPttButton.disabled = false;
+    if (roomModerationBanner) {
+      roomModerationBanner.textContent = '';
+      delete roomModerationBanner.dataset.micsLocked;
+      delete roomModerationBanner.dataset.chatPaused;
+      roomModerationBanner.hidden = true;
+    }
+    if (chatPausedBanner) {
+      chatPausedBanner.textContent = '';
+      chatPausedBanner.hidden = true;
+    }
+  }
+
+  function sendModPacket(payload, ownerOnly = false) {
+    if (!(ownerOnly ? isHostInCustomRoom() : isModeratorInCustomRoom())) return;
+    const socket = getSocket();
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify(payload));
+  }
+
+  function sendKnockDecision(knockId, decision) {
+    if (!knockId) return;
+    if (decision !== 'admit' && decision !== 'deny') return;
+    sendModPacket({ type: 'knock_decision', knockId, decision });
+  }
+
+  function requestHostMutePeer(targetId) {
+    if (targetId) sendModPacket({ type: 'mute_peer', targetId });
+  }
+
+  function requestHostMuteAll() {
+    sendModPacket({ type: 'mute_all' });
+  }
+
+  function isLocalHostUnavailableForGather() {
+    const self = getSelf();
+    return Boolean(getQuietMode() || self?.quietMode || self?.status === 'busy');
+  }
+
+  function requestHostGatherAll() {
+    const socket = getSocket();
+    if (!isModeratorInCustomRoom() || socket?.readyState !== WebSocket.OPEN) return;
+    if (isLocalHostUnavailableForGather()) {
+      showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
+        key: 'gather-rejected',
+        scope: 'room',
+      });
+      return;
+    }
+    markLocalActivity();
+    socket.send(JSON.stringify({ type: 'gather_all' }));
+  }
+
+  function requestHostLowerHand(targetId) {
+    if (targetId) sendModPacket({ type: 'lower_hand', targetId });
+  }
+
+  function requestHostLowerAllHands() {
+    sendModPacket({ type: 'lower_hand', all: true });
+  }
+
+  function showHostTransferRejected(reason) {
+    let detailKey = 'moderation.hostTransferFailedDetail';
+    if (reason === 'offline') detailKey = 'moderation.hostTransferOfflineDetail';
+    else if (reason === 'rate_limited') detailKey = 'moderation.hostTransferRateLimitedDetail';
+    else if (reason === 'target_not_found') detailKey = 'moderation.hostTransferDepartedDetail';
+    else if (reason === 'target_blocked') detailKey = 'moderation.hostTransferBlockedDetail';
+    else if (reason === 'not_host') detailKey = 'moderation.hostTransferNotHostDetail';
+    const title = t('moderation.hostTransferFailedTitle');
+    const detail = t(detailKey);
+    showToast(title, detail, {
+      key: 'host-transfer-rejected',
+      scope: 'room',
+    });
+    announcer.announcePolite(`${title}. ${detail}`, {
+      dedupeKey: 'host-transfer-rejected',
+      forceRepeat: true,
+    });
+  }
+
+  function requestHostTransfer(targetId) {
+    if (!targetId) return;
+    if (!isHostInCustomRoom()) {
+      showHostTransferRejected('not_host');
+      return;
+    }
+    if (blockedPeers.has(targetId)) {
+      showHostTransferRejected('target_blocked');
+      return;
+    }
+    const socket = getSocket();
+    if (socket?.readyState !== WebSocket.OPEN) {
+      showHostTransferRejected('offline');
+      return;
+    }
+    socket.send(JSON.stringify({ type: 'transfer_host', targetId }));
+  }
+
+  function requestHostSetCoHost(targetId, enabled) {
+    if (targetId) sendModPacket({ type: 'set_cohost', targetId, enabled: Boolean(enabled) }, true);
+  }
+
+  function requestHostKickPeer(targetId) {
+    if (targetId) sendModPacket({ type: 'kick', targetId });
+  }
+
+  function requestHostBanPeer(targetId) {
+    if (targetId) sendModPacket({ type: 'ban_peer', targetId });
+  }
+
+  function requestHostUnbanPeer(banId) {
+    if (banId) sendModPacket({ type: 'unban_peer', banId });
+  }
+
+  function handleRoomSettingsPacket(packet, prev) {
+    const roomSettings = getRoomSettings();
+    const self = getSelf();
+    roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
+    syncRoomModerationUI();
+    if (isRoomMicsLockedForSelf() && (getMicState() !== 'off' || getVoice()?.micOn)) {
+      stopLocalMicForHostLock();
+    }
+    getHudRoomController()?.handleRoomSettingsUpdated();
+    getMeetingRuntime()?.syncPresenter();
+    if (inviteShareModal.isOpen()) {
+      inviteShareModal.getInstance()?.refresh?.();
+    }
+    if (prev.micsLocked !== Boolean(roomSettings.micsLocked)) {
+      const title = t(
+        roomSettings.micsLocked
+          ? 'moderation.micsLockedToastTitle'
+          : 'moderation.micsUnlockedToastTitle',
+      );
+      const detail = t(
+        roomSettings.micsLocked
+          ? 'moderation.micsLockedToastDetail'
+          : 'moderation.micsUnlockedToastDetail',
+      );
+      showToast(title, detail, {
+        iconId: roomSettings.micsLocked ? 'icon-mic-muted' : 'icon-mic',
+        key: 'room-mics-locked',
+        scope: 'room',
+      });
+      announcer.announcePolite(`${title}. ${detail}`, {
+        dedupeKey: 'room-mics-locked',
+        forceRepeat: true,
+      });
+    }
+    if (prev.chatPaused !== Boolean(roomSettings.chatPaused)) {
+      const title = t(
+        roomSettings.chatPaused
+          ? 'moderation.chatPausedToastTitle'
+          : 'moderation.chatResumedToastTitle',
+      );
+      const detail = t(
+        roomSettings.chatPaused
+          ? 'moderation.chatPausedToastDetail'
+          : 'moderation.chatResumedToastDetail',
+      );
+      showToast(title, detail, {
+        iconId: 'icon-chat',
+        key: 'room-chat-paused',
+        scope: 'room',
+      });
+      announcer.announcePolite(`${title}. ${detail}`, {
+        dedupeKey: 'room-chat-paused',
+        forceRepeat: true,
+      });
+    }
+    const roleChanged =
+      prev.isHost !== Boolean(roomSettings.isHost) ||
+      prev.isCoHost !== Boolean(roomSettings.isCoHost) ||
+      prev.hostId !== (roomSettings.hostId ?? null) ||
+      prev.coHostKey !== roomSettings.coHostIds.join(',');
+    if (roleChanged) {
+      refreshVisibleChatControls();
+      renderPinnedMessagesBar();
+      refreshHostModerationUI();
+      const manualTransfer =
+        packet.hostTransfer && typeof packet.hostTransfer === 'object' ? packet.hostTransfer : null;
+      const fromName =
+        typeof manualTransfer?.fromName === 'string' ? manualTransfer.fromName.trim() : '';
+      const toName = typeof manualTransfer?.toName === 'string' ? manualTransfer.toName.trim() : '';
+      if (!prev.isHost && roomSettings.isHost) {
+        const title = t('toast.hostTransferredTitle');
+        const detail = fromName
+          ? t('toast.hostTransferredByDetail', { name: fromName })
+          : t('toast.hostTransferredDetail');
+        showToast(title, detail, {
+          key: 'host-transferred',
+          scope: 'room',
+        });
+        announcer.announcePolite(`${title}. ${detail}`, {
+          dedupeKey: 'host-transferred',
+          forceRepeat: true,
+        });
+      } else {
+        const isFormerHost =
+          prev.isHost ||
+          Boolean(manualTransfer?.fromId && self?.id && manualTransfer.fromId === self.id);
+        if (!isFormerHost && toName) {
+          const title = t('toast.hostChangedTitle', { name: toName });
+          const detail = fromName ? t('toast.hostChangedByDetail', { fromName, toName }) : '';
+          showToast(title, detail, {
+            key: 'host-transferred',
+            scope: 'room',
+          });
+          announcer.announcePolite(detail ? `${title}. ${detail}` : title, {
+            dedupeKey: 'host-transferred',
+            forceRepeat: true,
+          });
+        }
+      }
+    }
+  }
+
+  function handleSocketPacket(packet) {
+    const socket = getSocket();
+    const self = getSelf();
+    const hudRoomController = getHudRoomController();
+    switch (packet.type) {
+      case 'host_moderation': {
+        if (packet.action === 'muted') {
+          stopLocalMicForHostLock();
+          const title = t('moderation.mutedByHostTitle');
+          const detail = packet.locked
+            ? t('moderation.mutedAndLockedByHostDetail')
+            : t('moderation.mutedByHostDetail');
+          showToast(title, detail, {
+            iconId: 'icon-mic-muted',
+            key: 'host-muted',
+            scope: 'room',
+          });
+          announcer.announcePolite(detail, { dedupeKey: 'host-moderation', forceRepeat: true });
+        } else if (packet.action === 'mic_locked') {
+          stopLocalMicForHostLock();
+          notifyMicLockedByHost();
+        } else if (packet.action === 'hand_lowered') {
+          showToast(
+            t('moderation.handLoweredByHostTitle'),
+            t('moderation.handLoweredByHostDetail'),
+            {
+              iconId: 'icon-hand',
+              key: 'host-lowered-hand',
+              scope: 'room',
+            },
+          );
+        } else if (packet.action === 'cohost_granted' || packet.action === 'cohost_revoked') {
+          const granted = packet.action === 'cohost_granted';
+          const title = t(
+            granted ? 'moderation.coHostGrantedTitle' : 'moderation.coHostRevokedTitle',
+          );
+          const detail = t(
+            granted ? 'moderation.coHostGrantedDetail' : 'moderation.coHostRevokedDetail',
+            { name: packet.byName || '' },
+          );
+          showToast(title, detail, { key: `host-${packet.action}`, scope: 'room' });
+          announcer.announcePolite(`${title}. ${detail}`, {
+            dedupeKey: 'host-cohost-status',
+            forceRepeat: true,
+          });
+        }
+        break;
+      }
+      case 'host_moderation_result': {
+        let message = '';
+        if (packet.action === 'mute_peer') {
+          message = t('moderation.hostMutedPeer', { name: packet.targetName || '' });
+        } else if (packet.action === 'mute_all') {
+          message =
+            packet.count > 0
+              ? t('moderation.hostMutedAll', { count: packet.count })
+              : t('moderation.hostMutedAllNone');
+        } else if (packet.action === 'lower_hand') {
+          message = t('moderation.hostLoweredHand', { name: packet.targetName || '' });
+        } else if (packet.action === 'lower_all_hands') {
+          message =
+            packet.count > 0
+              ? t('moderation.hostLoweredAllHands', { count: packet.count })
+              : t('moderation.hostLoweredAllHandsNone');
+        } else if (packet.action === 'kick') {
+          const targetName = packet.targetName || '';
+          const kickId = typeof packet.kickId === 'string' ? packet.kickId.trim() : '';
+          const retryAfterMs =
+            typeof packet.retryAfterMs === 'number' && Number.isFinite(packet.retryAfterMs)
+              ? Math.max(0, packet.retryAfterMs)
+              : 0;
+          const title = t('moderation.hostKickedPeer', { name: targetName });
+          if (kickId) {
+            const detail =
+              retryAfterMs > 0
+                ? t('moderation.hostKickedDetail', {
+                    time: formatCooldownClock(Math.ceil(retryAfterMs / 1_000)),
+                  })
+                : '';
+            showToast(title, detail, {
+              key: 'host-mod-result:kick',
+              scope: 'room',
+              actionLabel: t('moderation.undoKick'),
+              actionAriaLabel: t('moderation.undoKickAria', { name: targetName }),
+              onAction: () => {
+                const activeSocket = getSocket();
+                if (activeSocket?.readyState === WebSocket.OPEN) {
+                  activeSocket.send(JSON.stringify({ type: 'unkick', kickId }));
+                }
+              },
+            });
+            break;
+          }
+          message = title;
+        } else if (packet.action === 'unkick') {
+          message = t('moderation.hostUnkickedPeer', { name: packet.targetName || '' });
+        } else if (packet.action === 'transfer_host') {
+          message = t('moderation.hostTransferredPeer', { name: packet.targetName || '' });
+        } else if (packet.action === 'set_cohost') {
+          message = t(
+            packet.enabled ? 'moderation.hostAddedCoHost' : 'moderation.hostRemovedCoHost',
+            { name: packet.targetName || '' },
+          );
+        } else if (packet.action === 'set_cohost_limit') {
+          message = t('moderation.coHostLimitToast', {
+            max: packet.maxCoHosts || maxCoHosts,
+          });
+        } else if (packet.action === 'ban_peer') {
+          message = t('moderation.hostBannedPeer', { name: packet.targetName || '' });
+        } else if (packet.action === 'unban_peer') {
+          message = t('moderation.hostUnbannedPeer', { name: packet.targetName || '' });
+        } else if (packet.action === 'knock_admit') {
+          message = t('knock.hostAdmittedToast', { name: packet.targetName || '' });
+        } else if (packet.action === 'knock_deny') {
+          message = t('knock.hostDeniedToast', { name: packet.targetName || '' });
+        } else if (packet.action === 'knock_room_full') {
+          message = t('knock.hostRoomFullToast', { name: packet.targetName || '' });
+        }
+        if (message) {
+          showToast(message, '', { key: `host-mod-result:${packet.action}`, scope: 'room' });
+          announcer.announcePolite(message, {
+            dedupeKey: 'host-moderation-result',
+            forceRepeat: true,
+          });
+        }
+        break;
+      }
+      case 'host_moderation_rejected': {
+        if (packet.action === 'transfer_host') {
+          showHostTransferRejected(packet.reason);
+        }
+        break;
+      }
+      case 'knock_request': {
+        const knockId = typeof packet.knockId === 'string' ? packet.knockId.trim() : '';
+        if (!knockId) break;
+        const visitorName = typeof packet.name === 'string' ? packet.name.trim() : '';
+        const roomLabel = formatRoomName(packet.roomId || getActiveRoomId());
+        showToast(
+          t('knock.toastTitle', { name: visitorName }),
+          t('knock.toastDetail', { room: roomLabel }),
+          {
+            iconId: 'icon-bell',
+            key: `knock:${knockId}`,
+            scope: 'room',
+            actions: [
+              {
+                label: t('knock.admitAction'),
+                ariaLabel: t('knock.admitActionAria', { name: visitorName }),
+                onAction: () => sendKnockDecision(knockId, 'admit'),
+              },
+              {
+                label: t('knock.denyAction'),
+                ariaLabel: t('knock.denyActionAria', { name: visitorName }),
+                secondary: true,
+                onAction: () => sendKnockDecision(knockId, 'deny'),
+              },
+            ],
+          },
+        );
+        if (!getQuietMode() && !self?.quietMode && self?.status !== 'busy') {
+          cocoAudio.playPresenceAlert?.();
+        }
+        break;
+      }
+      case 'knock_resolved': {
+        const knockId = typeof packet.knockId === 'string' ? packet.knockId.trim() : '';
+        if (knockId) {
+          toastController.dismissByKey(`knock:${knockId}`);
+        }
+        break;
+      }
+      case 'gather_sent': {
+        const invited = Number.isFinite(packet.invitedCount) ? Math.max(0, packet.invitedCount) : 0;
+        const skipped = Number.isFinite(packet.skippedCount) ? Math.max(0, packet.skippedCount) : 0;
+        const cooldownMs = Number.isFinite(packet.cooldownMs) ? packet.cooldownMs : 30_000;
+        hudRoomController?.handleGatherCooldown?.(cooldownMs);
+        let detail;
+        if (invited === 0) {
+          detail = t('gather.sentNoneDetail');
+        } else if (skipped > 0) {
+          detail =
+            invited === 1
+              ? t('gather.sentDetailWithSkippedOne', { skipped })
+              : t('gather.sentDetailWithSkipped', { invited, skipped });
+        } else {
+          detail = invited === 1 ? t('gather.sentDetailOne') : t('gather.sentDetail', { invited });
+        }
+        showToast(t('gather.sentTitle'), detail, { key: 'gather-sent', scope: 'room' });
+        announcer.announcePolite(`${t('gather.sentTitle')}. ${detail}`, {
+          dedupeKey: 'gather-sent',
+          forceRepeat: true,
+        });
+        break;
+      }
+      case 'gather_rejected': {
+        if (packet.reason === 'cooldown') {
+          const retryAfterMs = Number.isFinite(packet.retryAfterMs) ? packet.retryAfterMs : 1000;
+          const seconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+          hudRoomController?.handleGatherCooldown?.(retryAfterMs);
+          showToast(t('gather.cooldownTitle'), t('gather.cooldownDetail', { seconds }), {
+            key: 'gather-rejected',
+            scope: 'room',
+          });
+        } else if (packet.reason === 'host_unavailable') {
+          showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
+            key: 'gather-rejected',
+            scope: 'room',
+          });
+        } else {
+          showToast(t('gather.notHostTitle'), t('gather.notHostDetail'), {
+            key: 'gather-rejected',
+            scope: 'room',
+          });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    void socket;
+  }
+
+  return {
+    syncRoomModerationUI,
+    resetRoomModerationUI,
+    sendKnockDecision,
+    requestHostMutePeer,
+    requestHostMuteAll,
+    requestHostGatherAll,
+    requestHostLowerHand,
+    requestHostLowerAllHands,
+    showHostTransferRejected,
+    requestHostTransfer,
+    requestHostSetCoHost,
+    requestHostKickPeer,
+    requestHostBanPeer,
+    requestHostUnbanPeer,
+    handleRoomSettingsPacket,
+    handleSocketPacket,
+  };
+}
+
+export function createHudRoomPopoverController(bridge) {
+  const {
+    doc = typeof document !== 'undefined' ? document : null,
+    get,
+    hudRoomSwitcher,
+    hudRoomSummary,
+    hudRoomLabel,
+    presenceSummary,
+    mapToggle,
+    connectionPoorBadge,
+    applyStaticLocale,
+    overlayManager,
+    privateZoneHud,
+    handleInviteClick,
+    focusWorld,
+    onDismissCustomStatusFocus,
+    clearInput,
+    markLocalActivity,
+    sendPresenceStatus,
+    announcePresenceStatus,
+    getSelf,
+    getQuietMode,
+    rosterBridge,
+    switcherBridge,
+  } = bridge;
+
+  const popoverEl = mountRoomSwitcherPopover(hudRoomSwitcher);
+  if (popoverEl && getLocale() !== 'en') {
+    applyStaticLocale(popoverEl);
+  }
+
+  const hudRoomPopoverTitle = get('hud-room-popover-title');
+  const roomPresenceTabVisitors = get('room-presence-tab-visitors');
+  const roomPresenceTabRooms = get('room-presence-tab-rooms');
+  const roomPresencePanelVisitors = get('room-presence-panel-visitors');
+  const roomPresencePanelRooms = get('room-presence-panel-rooms');
+  const roster = get('roster');
+  const rosterSearchInput = get('roster-search');
+  const rosterSearchClear = get('roster-search-clear');
+  const rosterEmpty = get('roster-empty');
+  const rosterSoloEmpty = get('roster-solo-empty');
+  const rosterSoloInvite = get('roster-solo-invite');
+  const rosterSoloMap = get('roster-solo-map');
+  const statusPicker = get('status-picker');
+  const statusPickerButtons = statusPicker
+    ? Array.from(statusPicker.querySelectorAll('[data-status]'))
+    : [];
+  const customStatusEmoji = get('custom-status-emoji');
+  const customStatusInput = get('custom-status-input');
+  const customStatusClear = get('custom-status-clear');
+  const customStatusPresets = get('custom-status-presets');
+  const customStatusPresetButtons = customStatusPresets
+    ? Array.from(customStatusPresets.querySelectorAll('[data-preset-id]'))
+    : [];
+  const voiceRangeHint = get('voice-range-hint');
+  const quietRosterHint = get('quiet-roster-hint');
+  const connectionQuality = get('connection-quality');
+  const connectionQualityTier = get('connection-quality-tier');
+  const connectionQualityRtt = get('connection-quality-rtt');
+
+  let customStatusDebounceTimer = null;
+
+  function clearCustomStatusDebounce() {
+    if (customStatusDebounceTimer !== null) {
+      clearTimeout(customStatusDebounceTimer);
+      customStatusDebounceTimer = null;
+    }
+  }
+
+  const roomPresenceTabs = createSettingsTabsController({
+    initialTab: 'visitors',
+    tabs: [
+      {
+        id: 'visitors',
+        button: roomPresenceTabVisitors,
+        panel: roomPresencePanelVisitors,
+      },
+      { id: 'rooms', button: roomPresenceTabRooms, panel: roomPresencePanelRooms },
+    ],
+  });
+  privateZoneHud.setVoiceRangeHintEl(voiceRangeHint);
+  if (rosterSoloInvite) {
+    overlayManager.attachTrigger('invite-share', rosterSoloInvite);
+  }
+
+  rosterSoloInvite?.addEventListener('click', handleInviteClick);
+  rosterSoloMap?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    overlayManager.open('district-map', { opener: presenceSummary ?? mapToggle });
+  });
+  statusPicker?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-status]');
+    const self = getSelf();
+    if (!btn || !self) return;
+    const nextStatus = btn.dataset.status;
+    if (!isValidPresenceStatus(nextStatus)) return;
+    markLocalActivity();
+    sendPresenceStatus(nextStatus, false);
+    announcePresenceStatus(nextStatus);
+  });
+  customStatusEmoji?.addEventListener('change', () => {
+    const self = getSelf();
+    if (!self) return;
+    markLocalActivity();
+    clearCustomStatusDebounce();
+    sendPresenceStatus(self.status, false, {
+      statusEmoji: customStatusEmoji.value,
+      statusText: customStatusInput ? customStatusInput.value : self.statusText,
+    });
+  });
+  customStatusInput?.addEventListener('focus', () => {
+    clearInput();
+  });
+  customStatusInput?.addEventListener('input', () => {
+    const self = getSelf();
+    if (!self) return;
+    markLocalActivity();
+    if (customStatusClear) {
+      const hasDraft = Boolean(
+        normalizeCustomStatusEmoji(customStatusEmoji?.value ?? self.statusEmoji) ||
+          normalizeCustomStatusText(customStatusInput.value),
+      );
+      setElementHidden(customStatusClear, !hasDraft, {
+        doc,
+        candidates: [customStatusInput],
+        fallback: focusWorld,
+      });
+    }
+    clearCustomStatusDebounce();
+    customStatusDebounceTimer = setTimeout(() => {
+      customStatusDebounceTimer = null;
+      const activeSelf = getSelf();
+      if (!activeSelf) return;
+      sendPresenceStatus(activeSelf.status, false, { statusText: customStatusInput.value });
+    }, 350);
+  });
+  customStatusInput?.addEventListener('blur', () => {
+    const self = getSelf();
+    if (!self) return;
+    clearCustomStatusDebounce();
+    sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
+  });
+  customStatusInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      clearCustomStatusDebounce();
+      const self = getSelf();
+      if (self) {
+        sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
+      }
+      onDismissCustomStatusFocus(customStatusInput, {
+        doc,
+        candidates: [presenceSummary, customStatusEmoji, ...statusPickerButtons],
+        fallback: focusWorld,
+      });
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onDismissCustomStatusFocus(customStatusInput, {
+        doc,
+        candidates: [presenceSummary, customStatusEmoji, ...statusPickerButtons],
+        fallback: focusWorld,
+      });
+    }
+  });
+  customStatusClear?.addEventListener('click', () => {
+    const self = getSelf();
+    if (!self) return;
+    markLocalActivity();
+    clearCustomStatusDebounce();
+    if (customStatusInput) customStatusInput.value = '';
+    if (customStatusEmoji) customStatusEmoji.value = '';
+    sendPresenceStatus(self.status, false, { statusText: '', statusEmoji: '' });
+  });
+  customStatusPresets?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-preset-id]');
+    const self = getSelf();
+    if (!btn || !self) return;
+    const preset = customStatusPresetById.get(btn.dataset.presetId);
+    if (!preset) return;
+    markLocalActivity();
+    clearCustomStatusDebounce();
+    const presetText = t(preset.labelKey);
+    if (customStatusInput) customStatusInput.value = presetText;
+    if (customStatusEmoji) customStatusEmoji.value = preset.emoji;
+    const prevEffective = resolveEffectivePresence(self.status, self.afk);
+    sendPresenceStatus(preset.status, false, {
+      statusText: presetText,
+      statusEmoji: preset.emoji,
+    });
+    const nextEffective = resolveEffectivePresence(self.status, self.afk);
+    if (nextEffective !== prevEffective) {
+      announcePresenceStatus(nextEffective);
+    }
+  });
+
+  const rosterUi = createHudRosterUiController({
+    ...rosterBridge,
+    doc,
+    rosterEl: roster,
+    rosterSearchInput,
+    rosterSearchClear,
+    rosterEmpty,
+    rosterSoloEmpty,
+  });
+
+  const hudRoomController = createHudRoomSwitcherController({
+    ...switcherBridge,
+    switcherEl: hudRoomSwitcher,
+    summaryEl: hudRoomSummary,
+    labelEl: hudRoomLabel,
+    titleEl: hudRoomPopoverTitle,
+  });
+
+  function updateStatusPickerControls({ status, statusText, statusEmoji }) {
+    for (const btn of statusPickerButtons) {
+      const active = btn.dataset.status === status;
+      btn.setAttribute('aria-pressed', String(active));
+      btn.classList.toggle('is-active', active);
+    }
+    if (customStatusEmoji && customStatusEmoji.value !== statusEmoji) {
+      customStatusEmoji.value = statusEmoji;
+    }
+    if (
+      customStatusInput &&
+      doc?.activeElement !== customStatusInput &&
+      customStatusInput.value !== statusText
+    ) {
+      customStatusInput.value = statusText;
+    }
+    if (customStatusClear) {
+      const hasDraft = Boolean(
+        statusEmoji || statusText || normalizeCustomStatusText(customStatusInput?.value ?? ''),
+      );
+      setElementHidden(customStatusClear, !hasDraft, {
+        doc,
+        candidates: [customStatusInput],
+        fallback: focusWorld,
+      });
+    }
+    for (const btn of customStatusPresetButtons) {
+      const preset = customStatusPresetById.get(btn.dataset.presetId);
+      const presetText = preset ? t(preset.labelKey) : '';
+      const active = Boolean(preset && statusEmoji === preset.emoji && statusText === presetText);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.classList.toggle('is-active', active);
+    }
+  }
+
+  function updatePresenceDndNotice() {
+    if (!quietRosterHint) return;
+    const quietOn = Boolean(getQuietMode());
+    const busyOn = !quietOn && normalizePresenceStatus(getSelf()?.status) === 'busy';
+    if (quietOn) {
+      quietRosterHint.hidden = false;
+      quietRosterHint.dataset.mode = 'quiet';
+      quietRosterHint.dataset.i18n = 'hud.quietRosterHint';
+      quietRosterHint.textContent = t('hud.quietRosterHint');
+    } else if (busyOn) {
+      quietRosterHint.hidden = false;
+      quietRosterHint.dataset.mode = 'busy';
+      quietRosterHint.dataset.i18n = 'presence.busyNotice';
+      quietRosterHint.textContent = t('presence.busyNotice');
+    } else {
+      quietRosterHint.hidden = true;
+      delete quietRosterHint.dataset.mode;
+      quietRosterHint.dataset.i18n = 'hud.quietRosterHint';
+      quietRosterHint.textContent = t('hud.quietRosterHint');
+    }
+  }
+
+  function renderConnectionQuality(sample) {
+    if (!connectionQuality) return;
+    const { rttMs, quality } = sample ?? {};
+    if (rttMs === null || rttMs === undefined || !quality || !getSelf()) {
+      connectionQuality.hidden = true;
+      if (connectionPoorBadge) connectionPoorBadge.hidden = true;
+      return;
+    }
+    const tierLabel = t(SIGNAL_TIER_KEYS[quality] ?? SIGNAL_TIER_KEYS.good);
+    const badgeAria = t('connection.signalBadgeAria', { tier: tierLabel, rtt: rttMs });
+    connectionQuality.dataset.quality = quality;
+    connectionQuality.setAttribute('aria-label', badgeAria);
+    connectionQuality.title = badgeAria;
+    if (connectionQualityTier) connectionQualityTier.textContent = tierLabel;
+    if (connectionQualityRtt) connectionQualityRtt.textContent = `${rttMs} ms`;
+    connectionQuality.hidden = false;
+    if (connectionPoorBadge) {
+      connectionPoorBadge.hidden = quality !== 'poor';
+      connectionPoorBadge.title = quality === 'poor' ? badgeAria : '';
+    }
+  }
+
+  return {
+    rosterUi,
+    hudRoomController,
+    getRoster: () => roster,
+    getRosterSoloInvite: () => rosterSoloInvite,
+    selectTab: (tabId) => roomPresenceTabs.selectTab?.(tabId),
+    setTitle: (label) => {
+      if (hudRoomPopoverTitle) hudRoomPopoverTitle.textContent = label;
+    },
+    hideSoloEmpty: () => {
+      if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
+    },
+    clearCustomStatusDebounce,
+    updateStatusPickerControls,
+    updatePresenceDndNotice,
+    renderConnectionQuality,
   };
 }

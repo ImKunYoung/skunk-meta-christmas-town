@@ -1,4 +1,6 @@
+import { syncNavZoomButtons } from './hud-controls.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
+import { getLocale } from './i18n-core.js';
 
 export const NAV_PAD_HTML = `<section id="nav-pad" class="nav-pad plaque" aria-label="Navigation pad" data-i18n-aria-label="navPad.ariaLabel" hidden>
   <header class="nav-pad-header">
@@ -49,4 +51,172 @@ export function mountNavPad(hudRoot = null, doc = document) {
     anchorId: 'touch-controls',
     doc,
   });
+}
+
+export function createHudNavPadController(bridge) {
+  const {
+    doc = typeof document !== 'undefined' ? document : null,
+    get,
+    hud,
+    chatInput,
+    navInput,
+    holdDelayMs,
+    padTapYaw,
+    padTapPitch,
+    padTapStep,
+    applyStaticLocale,
+    getSelf,
+    applyTurn,
+    resetCameraPitch,
+    stepWorldZoom,
+    overlayManager,
+    releaseHudFocus,
+  } = bridge;
+
+  const navPad = mountNavPad(hud, doc);
+  if (navPad && getLocale() !== 'en') {
+    applyStaticLocale(navPad);
+  }
+  const navPadClose = get('nav-pad-close');
+  const navRunToggle = get('nav-run-toggle');
+  const navZoomIn = get('nav-zoom-in');
+  const navZoomOut = get('nav-zoom-out');
+  const navPadButtons = navPad ? Array.from(navPad.querySelectorAll('[data-nav-action]')) : [];
+
+  function setPadRun(enabled) {
+    navInput.padRun = Boolean(enabled);
+    navRunToggle?.setAttribute('aria-pressed', String(navInput.padRun));
+  }
+
+  function releasePadHold(pointerId) {
+    const hold = navInput.holds.get(pointerId);
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    navInput.holds.delete(pointerId);
+    navInput.held.delete(hold.action);
+    delete hold.button.dataset.active;
+    if (hold.continuous) {
+      navInput.suppressClickButton = hold.button;
+    }
+    try {
+      if (hold.button.hasPointerCapture?.(pointerId)) hold.button.releasePointerCapture(pointerId);
+    } catch {}
+  }
+
+  function releasePadHolds() {
+    for (const pointerId of Array.from(navInput.holds.keys())) releasePadHold(pointerId);
+    navInput.held.clear();
+    navInput.pendingWalk = null;
+    navInput.suppressClickButton = null;
+    for (const btn of navPadButtons) delete btn.dataset.active;
+  }
+
+  function runPadStep(action) {
+    if (!getSelf()) return;
+    switch (action) {
+      case 'turn-left':
+        applyTurn(-padTapYaw, 0);
+        break;
+      case 'turn-right':
+        applyTurn(padTapYaw, 0);
+        break;
+      case 'look-up':
+        applyTurn(0, padTapPitch);
+        break;
+      case 'look-down':
+        applyTurn(0, -padTapPitch);
+        break;
+      case 'level-view':
+        resetCameraPitch();
+        break;
+      case 'move-forward':
+        navInput.pendingWalk = { forward: 1, right: 0, remaining: padTapStep };
+        break;
+      case 'move-back':
+        navInput.pendingWalk = { forward: -1, right: 0, remaining: padTapStep };
+        break;
+      case 'strafe-left':
+        navInput.pendingWalk = { forward: 0, right: -1, remaining: padTapStep };
+        break;
+      case 'strafe-right':
+        navInput.pendingWalk = { forward: 0, right: 1, remaining: padTapStep };
+        break;
+      case 'zoom-in':
+        stepWorldZoom(-1);
+        break;
+      case 'zoom-out':
+        stepWorldZoom(1);
+        break;
+    }
+  }
+
+  navPadClose?.addEventListener('click', (event) => {
+    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+    overlayManager.close('nav-pad', { reason });
+  });
+  navRunToggle?.addEventListener('click', (event) => {
+    setPadRun(!navInput.padRun);
+    releaseHudFocus(event);
+  });
+  for (const btn of navPadButtons) {
+    const action = btn.dataset.navAction;
+    btn.addEventListener('pointerdown', (event) => {
+      if (
+        !getSelf() ||
+        event.button !== 0 ||
+        action === 'level-view' ||
+        action === 'zoom-in' ||
+        action === 'zoom-out'
+      ) {
+        return;
+      }
+      navInput.suppressClickButton = null;
+      if (doc?.activeElement === chatInput) chatInput.blur();
+      try {
+        btn.setPointerCapture?.(event.pointerId);
+      } catch {}
+      const hold = {
+        button: btn,
+        action,
+        continuous: false,
+        timer: setTimeout(() => {
+          if (!navInput.holds.has(event.pointerId)) return;
+          hold.continuous = true;
+          navInput.pendingWalk = null;
+          navInput.held.add(action);
+          btn.dataset.active = 'true';
+        }, holdDelayMs),
+      };
+      navInput.holds.set(event.pointerId, hold);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      btn.addEventListener(type, (event) => releasePadHold(event.pointerId));
+    }
+    btn.addEventListener('click', () => {
+      if (navInput.suppressClickButton === btn) {
+        navInput.suppressClickButton = null;
+        return;
+      }
+      runPadStep(action);
+    });
+  }
+
+  setPadRun(navInput.padRun);
+
+  return {
+    element: navPad,
+    focusClose: () => navPadClose?.focus({ preventScroll: true }),
+    setPadRun,
+    releasePadHolds,
+    syncZoomButtons: ({ atMinZoom, atMaxZoom }) => {
+      syncNavZoomButtons({
+        navZoomIn,
+        navZoomOut,
+        fallbackTarget: navRunToggle,
+        atMinZoom,
+        atMaxZoom,
+        doc,
+      });
+    },
+  };
 }

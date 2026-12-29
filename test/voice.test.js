@@ -1494,9 +1494,12 @@ test('createVoice defaults audio processing constraints to true, updates via set
 });
 
 test('HUD micTestToggle click handler awaits pending voiceInitPromise before toggling test', () => {
-  const hudSource = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const hudSettingsSource = fs.readFileSync(
+    new URL('../src/hud-settings-popover.js', import.meta.url),
+    'utf8',
+  );
   assert.match(
-    hudSource,
+    hudSettingsSource,
     /micTestToggle\??\.addEventListener\('click',\s*async\s*\(\)\s*=>\s*\{[\s\S]*?voiceInitPromise[\s\S]*?\.toggleTest\(\)/,
   );
 });

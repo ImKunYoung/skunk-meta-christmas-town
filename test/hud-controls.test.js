@@ -2280,22 +2280,31 @@ test('updateRaiseHandUI routes #raise-hand-btn and #photo-raise-hand through syn
   assert.ok(fnMatch, 'Expected updateRaiseHandUI in src/hud-session.js');
   const body = fnMatch[1];
 
+  const photoShellSrc = readFileSync(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8');
+  const photoRaiseMatch = photoShellSrc.match(
+    /function syncRaiseHandUI\(raised, aria\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(photoRaiseMatch, 'Expected syncRaiseHandUI in src/hud-photo-shell.js');
+  const photoBody = photoRaiseMatch[1];
+
   assert.match(body, /const aria = t\('emote\.raiseHandAria'\);/);
   assert.match(body, /syncToggleButton\(\s*raiseHandBtn,/);
   assert.match(body, /label:\s*t\('emote\.raiseHand'\)/);
-  assert.match(body, /syncToggleButton\(\s*photoRaiseHand,/);
+  assert.match(photoBody, /syncToggleButton\(\s*photoRaiseHand,/);
   assert.doesNotMatch(
-    body,
+    body + photoBody,
     /emote\.lowerHand|emote\.lowerHandAria/,
     'updateRaiseHandUI must not flip labels or aria-label to lowerHand strings while toggling aria-pressed',
   );
   assert.doesNotMatch(
-    body,
+    photoBody,
     /photoRaiseHand\.setAttribute/,
     'photoRaiseHand must be updated via syncToggleButton instead of raw setAttribute calls',
   );
 
-  const photoCallMatch = body.match(/syncToggleButton\(\s*photoRaiseHand,\s*\{([\s\S]*?)\}\s*\)/);
+  const photoCallMatch = photoBody.match(
+    /syncToggleButton\(\s*photoRaiseHand,\s*\{([\s\S]*?)\}\s*\)/,
+  );
   assert.ok(photoCallMatch, 'Expected syncToggleButton(photoRaiseHand, {...}) call');
   assert.doesNotMatch(
     photoCallMatch[1],
@@ -2420,6 +2429,9 @@ test('handleExtraShortcutKeyDown in src/hud-session.js handles Photo Mode Escape
     self: { id: 'visitor-1' },
     photoMode: false,
     photoCountdownTimer: null,
+    photoController: {
+      isCountdownRunning: () => Boolean(sandbox.photoCountdownTimer?.isRunning()),
+    },
     overlayManager,
     releaseTouchPttHold: (scope) => pttReleases.push(scope),
     getVoice: () => null,
@@ -2531,14 +2543,20 @@ test('handleExtraShortcutKeyDown in src/hud-session.js handles Photo Mode Escape
 
 test('nav-pad resets scrollTop to 0 before focusing #nav-pad-close on keyboard open', () => {
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const hudNavPadSrc = readFileSync(new URL('../src/hud-nav-pad.js', import.meta.url), 'utf8');
   const navPadRegMatch = hudSessionSrc.match(
     /function showMountedNavPad\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/,
   );
   assert.ok(navPadRegMatch, 'Expected showMountedNavPad in src/hud-session.js');
   assert.match(
     navPadRegMatch[1],
-    /if\s*\(options\?\.reason === 'keyboard'\)\s*\{\s*navPad\.scrollTop = 0;\s*navPadClose\??\.focus\(\{\s*preventScroll:\s*true\s*\}\);/,
-    'Expected navPad.scrollTop = 0 before navPadClose.focus({ preventScroll: true }) on keyboard open',
+    /if\s*\(options\?\.reason === 'keyboard'\)\s*\{\s*navPad\.scrollTop = 0;\s*navPadController\?\.focusClose\(\);/,
+    'Expected navPad.scrollTop = 0 before navPadController?.focusClose() on keyboard open',
+  );
+  assert.match(
+    hudNavPadSrc,
+    /focusClose:\s*\(\)\s*=>\s*navPadClose\??\.focus\(\{\s*preventScroll:\s*true\s*\}\)/,
+    'Expected navPadController.focusClose() to call navPadClose?.focus({ preventScroll: true })',
   );
 
   const canvas = createMockElement('canvas', { id: 'world' });
@@ -2616,16 +2634,25 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
     'Expected #settings-respawn button inside #settings-actions with #icon-respawn icon and i18n hooks',
   );
 
-  // hud-session.js wires #settings-respawn to disabled reconnect/offline state and guarded spawn teleport
+  // hud-settings-popover.js & hud-session.js wire #settings-respawn to disabled reconnect/offline state and guarded spawn teleport
+  const settingsPopoverSrc = readFileSync(
+    new URL('../src/hud-settings-popover.js', import.meta.url),
+    'utf8',
+  );
   assert.match(
-    hudSessionSrc,
+    settingsPopoverSrc,
     /(?:const\s+)?settingsRespawnButton\s*=\s*get\('settings-respawn'\);/,
-    'Expected hud-session.js to look up #settings-respawn',
+    'Expected hud-settings-popover.js to look up #settings-respawn',
+  );
+  assert.match(
+    settingsPopoverSrc,
+    /function syncSettingsRespawnDisabled\(\)\s*\{[\s\S]*?setElementDisabled\(settingsRespawnButton,\s*!respawnEnabled,/,
+    'Expected syncSettingsRespawnDisabled toggling settingsRespawnButton via setElementDisabled',
   );
   assert.match(
     hudSessionSrc,
-    /function syncSettingsRespawnDisabled\(\)\s*\{[\s\S]*?setElementDisabled\(settingsRespawnButton,\s*!respawnEnabled,[\s\S]*?function setRespawnEnabled\(enabled\)\s*\{\s*respawnEnabled = Boolean\(enabled\);\s*syncSettingsRespawnDisabled\(\);\s*\}/,
-    'Expected setRespawnEnabled helper toggling settingsRespawnButton via setElementDisabled',
+    /function setRespawnEnabled\(enabled\)\s*\{\s*respawnEnabled = Boolean\(enabled\);\s*syncSettingsRespawnDisabled\(\);\s*\}/,
+    'Expected setRespawnEnabled helper delegating to syncSettingsRespawnDisabled',
   );
   assert.match(
     hudSessionSrc,
@@ -2680,7 +2707,7 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
     'Expected requestTeleport to show an offline toast and return a boolean',
   );
   assert.match(
-    hudSessionSrc,
+    settingsPopoverSrc,
     /settingsRespawnButton\?\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if \(requestTeleport\(\{\s*targetType:\s*'spawn'\s*\}\)\)\s*\{\s*overlayManager\.close\('audio-settings',\s*\{\s*reason\s*\}\);\s*\}[\s\S]*?\}\);/,
     'Expected #settings-respawn click handler to close audio-settings only when requestTeleport sends the packet',
   );
@@ -3068,9 +3095,10 @@ test('syncNavZoomButtons transfers keyboard focus before disabling zoom buttons 
   assert.equal(doc.activeElement, navRunToggle);
   assert.equal(focusEvents.length, focusCountBefore);
 
-  // Verify src/hud-session.js wires syncNavZoomButtons and stepPhotoZoom
+  // Verify src/hud-nav-pad.js wires syncNavZoomButtons and src/hud-session.js wires stepPhotoZoom
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-  assert.match(hudSessionSrc, /syncNavZoomButtons\(\{[\s\S]*?fallbackTarget:\s*navRunToggle,/);
+  const hudNavPadSrc = readFileSync(new URL('../src/hud-nav-pad.js', import.meta.url), 'utf8');
+  assert.match(hudNavPadSrc, /syncNavZoomButtons\(\{[\s\S]*?fallbackTarget:\s*navRunToggle,/);
   assert.match(
     hudSessionSrc,
     /onZoomPhoto:\s*\(direction\)\s*=>\s*\{\s*stepPhotoZoom\(direction\);\s*\}/,
@@ -3080,6 +3108,10 @@ test('syncNavZoomButtons transfers keyboard focus before disabling zoom buttons 
 test('chat emoji picker uses role="dialog", sits adjacent to its toggle before submit, and wires overlayManager + focusout', () => {
   const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const chatPopoversSrc = readFileSync(
+    new URL('../src/chat-composer-popovers.js', import.meta.url),
+    'utf8',
+  );
 
   const formMatch = hudShellSrc.match(/<form id="chat-form"[^>]*>([\s\S]*?)<\/form>/);
   assert.ok(formMatch, 'Expected #chat-form in src/hud-shell.js');
@@ -3108,7 +3140,7 @@ test('chat emoji picker uses role="dialog", sits adjacent to its toggle before s
     'Expected chat-emoji-popover to be registered with overlayManager',
   );
   assert.match(
-    hudSessionSrc,
+    chatPopoversSrc,
     /const \[firstItem\] = getFocusableWithin\(chatEmojiPopover\);\s*firstItem\?\.focus\(\{\s*preventScroll:\s*true\s*\}\);/,
     'Expected opening chat-emoji-popover to move focus to the first emoji button via getFocusableWithin',
   );
@@ -3118,7 +3150,7 @@ test('chat emoji picker uses role="dialog", sits adjacent to its toggle before s
     'Expected #chat-emoji-toggle click handler to delegate to overlayManager.toggle',
   );
   assert.match(
-    hudSessionSrc,
+    chatPopoversSrc,
     /chatEmojiPopover\?\.addEventListener\('focusout',\s*handleEmojiFocusOut\);/,
     'Expected #chat-emoji-popover to dismiss on focusout',
   );

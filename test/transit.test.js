@@ -1501,6 +1501,10 @@ test('riding a trolley or cable car into an undiscovered station discovers it an
     localizeSpot: (s) => ({ name: s.name, subtitle: s.subtitle ?? '' }),
     resolveSpotDiscoveryFeedback,
     playFeedbackAudio: () => {},
+    ensureSpotFeedback: () =>
+      Object.defineProperty({}, 'then', {
+        value: (cb) => cb({ resolveSpotDiscoveryFeedback, playFeedbackAudio: () => {} }),
+      }),
     persistJournalProgress: () => {
       persistCalls += 1;
     },

@@ -2514,6 +2514,10 @@ test('checkInteractions decouples station_bell and alebrije_swoop from ev.notes,
     },
     resolveStreetEventFeedback,
     playFeedbackAudio,
+    ensureSpotFeedback: () =>
+      Object.defineProperty({}, 'then', {
+        value: (cb) => cb({ resolveStreetEventFeedback, playFeedbackAudio }),
+      }),
     cocoAudio: {
       playNotes: (...args) => notesCalls.push(args),
       playBell: () => {

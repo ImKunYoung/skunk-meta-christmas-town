@@ -1444,7 +1444,7 @@ test('hud-shell.js and hud-session.js wire presenter lock controls, welcome hydr
     /case 'meeting_presenter':[\s\S]*?applyMeetingPresenterPacket\(packet,/,
   );
   assert.match(hudSession, /if \(isMeetingSlideLockedByOther\(spot\.id\)\) continue;/);
-  assert.match(hudSession, /if \(isMeetingSlideLockedByOther\(spotId\)\) return;/);
+  assert.match(meetingRuntime, /if \(isSlideLockedByOther\(spotId\)\) return;/);
 });
 
 test('createPrivateZoneHudController renders presenter badge, lock toggle, disabled nav buttons, and locale refresh', async () => {

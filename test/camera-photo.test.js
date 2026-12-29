@@ -191,9 +191,9 @@ test('photo mode hides .emote-bar, scopes touch controls to :not(.photo-mode-mov
     'createShortcutDispatcher in hud-session.js must receive isPhotoMode getter',
   );
   assert.match(
-    hudSrc,
-    /classList\.toggle\(\s*'photo-mode-move'\s*,\s*photoMode\s*&&\s*photoMoveEnabled\s*\)/,
-    'hud-session.js must toggle photo-mode-move based on photoMode && photoMoveEnabled',
+    hudShellJs,
+    /classList\.toggle\(\s*'photo-mode-move'\s*,\s*getPhotoMode\(\)\s*&&\s*photoMoveEnabled\s*\)/,
+    'hud-photo-shell.js must toggle photo-mode-move based on getPhotoMode() && photoMoveEnabled',
   );
 
   const escapeBlock = hudSrc.match(
@@ -302,9 +302,8 @@ test('photoZoomToFov and fovToPhotoZoom map magnification inversely to FOV with 
   assert.equal(formatPhotoZoom(Number.NaN), '1.0x');
 
   // Verify markup, session wiring, and mobile ergonomics CSS
-  const [hudShellSrc, hudSessionSrc, photoCss] = await Promise.all([
+  const [hudShellSrc, photoCss] = await Promise.all([
     readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
   ]);
   assert.match(
@@ -323,7 +322,7 @@ test('photoZoomToFov and fovToPhotoZoom map magnification inversely to FOV with 
     '#photo-view-label must use concise photo.thirdPerson label',
   );
   assert.match(
-    hudSessionSrc,
+    hudShellSrc,
     /photoZoom\?\.addEventListener\('input'[\s\S]*?photoZoomToFov\(Number\(photoZoom\.value\)\)[\s\S]*?world\.setPhotoFov/,
     'photoZoom input handler must convert magnification to FOV degrees before calling world.setPhotoFov',
   );
@@ -543,37 +542,41 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
   ]);
 
-  // 1. Escape handler guards photoCountdownTimer?.isRunning() and preserves overlay -> cancel -> exit order.
+  // 1. Escape handler guards photoController?.isCountdownRunning() and preserves overlay -> cancel -> exit order.
   const escapeBlock = hudSrc.match(
     /if\s*\(\s*event\.key\s*===\s*'Escape'\s*&&\s*photoMode\s*\)\s*\{[\s\S]*?setPhotoMode\(false[\s\S]*?return\s+true;\s*\}/,
   );
   assert.ok(escapeBlock, 'Expected Escape photoMode handler in hud-session.js');
   assert.match(
     escapeBlock[0],
-    /if\s*\(\s*photoCountdownTimer\?\.isRunning\(\)\s*\)\s*\{[\s\S]*?cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\)/,
-    'Escape handler must use optional chaining on photoCountdownTimer?.isRunning() before cancelling countdown',
+    /if\s*\(\s*photoController\?\.isCountdownRunning\(\)\s*\)\s*\{[\s\S]*?cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\)/,
+    'Escape handler must use optional chaining on photoController?.isCountdownRunning() before cancelling countdown',
   );
   assert.ok(
     !escapeBlock[0].includes('photoCountdownTimer.isRunning()'),
     'Escape handler must not call unguarded photoCountdownTimer.isRunning()',
   );
   const overlayIdx = escapeBlock[0].indexOf('overlayManager.handleEscape()');
-  const cancelIdx = escapeBlock[0].indexOf('photoCountdownTimer?.isRunning()');
+  const cancelIdx = escapeBlock[0].indexOf('photoController?.isCountdownRunning()');
   const exitIdx = escapeBlock[0].indexOf('setPhotoMode(false');
   assert.ok(
     overlayIdx < cancelIdx && cancelIdx < exitIdx,
-    'Escape order must be overlayManager.handleEscape() -> photoCountdownTimer?.isRunning() -> setPhotoMode(false)',
+    'Escape order must be overlayManager.handleEscape() -> photoController?.isCountdownRunning() -> setPhotoMode(false)',
   );
 
   // 2. Pointer countdown cancellation: photoShutter stays enabled during countdown, switches to Cancel,
   //    routes clicks to cancelPhotoCountdown({ notify: true }), and photoTimerToggle cancels when turned off.
-  assert.match(
-    hudSrc,
-    /(?:const\s+)?photoShutterLabel\s*=\s*get\('photo-shutter-label'\)/,
-    'hud-session.js must query #photo-shutter-label',
+  const photoShellSrc = await readFile(
+    new URL('../src/hud-photo-shell.js', import.meta.url),
+    'utf8',
   );
-  const updatePhotoBlock = hudSrc.match(/function\s+updatePhotoUI\(\)\s*\{[\s\S]*?\n {2}\}/);
-  assert.ok(updatePhotoBlock, 'Expected updatePhotoUI() in hud-session.js');
+  assert.match(
+    photoShellSrc,
+    /(?:const\s+)?photoShutterLabel\s*=\s*get\('photo-shutter-label'\)/,
+    'hud-photo-shell.js must query #photo-shutter-label',
+  );
+  const updatePhotoBlock = photoShellSrc.match(/function\s+updatePhotoUI\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(updatePhotoBlock, 'Expected updatePhotoUI() in hud-photo-shell.js');
   assert.match(
     updatePhotoBlock[0],
     /const\s+countdownRunning\s*=\s*Boolean\(photoCountdownTimer\?\.isRunning\(\)\)/,
@@ -605,7 +608,7 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
     'updatePhotoUI must swap photoShutterLabel text during countdown',
   );
   assert.match(
-    hudSrc,
+    photoShellSrc,
     /const\s+copyDisabled\s*=\s*Boolean\(captureBlocked\s*\|\|\s*countdownRunning\)/,
     'syncPhotoCaptureControls must keep photoCopy disabled during capture, contextLost, or countdown',
   );
@@ -615,12 +618,12 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
     'photo-mode.css must style .photo-btn-shutter.is-cancelling',
   );
   assert.match(
-    hudSrc,
+    photoShellSrc,
     /photoShutter\??\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if\s*\(photoCountdownTimer\?\.isRunning\(\)\)\s*\{\s*cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\);[\s\S]*?\}\s*else\s*\{\s*void\s+takePhoto\('download'\);/,
     'photoShutter click handler must cancel an active countdown and otherwise trigger download capture',
   );
   assert.match(
-    hudSrc,
+    photoShellSrc,
     /photoTimerToggle\?\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if\s*\(!photoTimerEnabled\s*&&\s*photoCountdownTimer\?\.isRunning\(\)\)\s*\{\s*cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\);/,
     'photoTimerToggle click handler must cancel an active countdown when toggled off',
   );
@@ -647,18 +650,18 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
     /showDeferredLoadError\(\{[\s\S]*?showToast,[\s\S]*?title:\s*t\(`\$\{prefix\}\.errorLoadTitle`\),[\s\S]*?detail:\s*t\(`\$\{prefix\}\.errorLoadDetail`\),/,
     'showHudDeferredLoadError must delegate to showDeferredLoadError with localized errorLoadTitle and errorLoadDetail',
   );
-  const captureBlock = hudSrc.match(/async\s+function\s+capturePhotoNow\([\s\S]*?\n {2}\}/);
-  assert.ok(captureBlock, 'Expected capturePhotoNow in hud-session.js');
+  const captureBlock = photoShellSrc.match(/async\s+function\s+capturePhotoNow\([\s\S]*?\n {2}\}/);
+  assert.ok(captureBlock, 'Expected capturePhotoNow in hud-photo-shell.js');
   assert.match(
     captureBlock[0],
     /photoMod\s*=\s*await\s+loadPhotoModule\(\);[\s\S]*?catch\s*\(error\)\s*\{[\s\S]*?showToast\(t\('photo\.errorTitle'\),\s*t\('photo\.errorLoadDetail'\)\)/,
     'capturePhotoNow must catch loadPhotoModule rejections and show localized error toast',
   );
-  const takePhotoBlock = hudSrc.match(/async\s+function\s+takePhoto\([\s\S]*?\n {2}\}/);
-  assert.ok(takePhotoBlock, 'Expected takePhoto in hud-session.js');
+  const takePhotoBlock = photoShellSrc.match(/async\s+function\s+takePhoto\([\s\S]*?\n {2}\}/);
+  assert.ok(takePhotoBlock, 'Expected takePhoto in hud-photo-shell.js');
   assert.match(
     takePhotoBlock[0],
-    /const\s+token\s*=\s*\+\+photoCaptureToken;[\s\S]*?photoMod\s*=\s*await\s+loadPhotoModule\(\);[\s\S]*?catch\s*\(error\)\s*\{[\s\S]*?if\s*\(token\s*===\s*photoCaptureToken\s*&&\s*self\s*&&\s*photoMode\)\s*\{\s*showToast\(t\('photo\.errorTitle'\),\s*t\('photo\.errorLoadDetail'\)\);/,
+    /const\s+token\s*=\s*\+\+photoCaptureToken;[\s\S]*?photoMod\s*=\s*await\s+loadPhotoModule\(\);[\s\S]*?catch\s*\(error\)\s*\{[\s\S]*?if\s*\(token\s*===\s*photoCaptureToken\s*&&\s*getSelf\(\)\s*&&\s*getPhotoMode\(\)\)\s*\{\s*showToast\(t\('photo\.errorTitle'\),\s*t\('photo\.errorLoadDetail'\)\);/,
     'takePhoto must catch loadPhotoModule rejections with photoCaptureToken guard and show localized error toast',
   );
   assert.match(
@@ -790,12 +793,12 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
     'onAnnounce must branch on coarsePointer.matches for touch-specific Photo Mode toast copy',
   );
   assert.match(
-    hudSrc,
+    hudShellJs,
     /photoMoveToggle\?\.addEventListener\('click'[\s\S]*?if\s*\(photoMoveEnabled\)\s*\{\s*overlayManager\.close\('photo-tools'/,
     'Enabling Move must close #photo-tools-drawer via overlayManager',
   );
   assert.match(
-    hudSrc,
+    hudShellJs,
     /createPhotoCountdown[\s\S]*?overlayManager\.close\('photo-tools'[\s\S]*?photoCountdownTimer\.start\(/,
     'Starting 3s photo countdown must close #photo-tools-drawer via overlayManager',
   );
@@ -824,9 +827,10 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
 });
 
 test('photo mode hides non-essential .hud-stack children while preserving #event-toast and #connection-banner, clears interactive toasts, and coordinates #photo-tools-drawer through overlayManager', async () => {
-  const [css, hudSrc] = await Promise.all([
+  const [css, hudSrc, photoShellSrc] = await Promise.all([
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
   ]);
 
   const photoHideBlock = css.match(
@@ -864,12 +868,12 @@ test('photo mode hides non-essential .hud-stack children while preserving #event
     'photoModeController.onStateChange must pause interactive toasts without restoring focus on Photo Mode entry and resume them on exit',
   );
 
-  const registerBlock = hudSrc.match(
+  const registerBlock = photoShellSrc.match(
     /overlayManager\.register\('photo-tools',\s*\{[\s\S]*?\n {2}\}\);/,
   );
   assert.ok(
     registerBlock,
-    'Expected overlayManager.register("photo-tools", ...) in hud-session.js',
+    'Expected overlayManager.register("photo-tools", ...) in hud-photo-shell.js',
   );
   assert.match(registerBlock[0], /element:\s*photoToolsDrawer\b/);
   assert.match(registerBlock[0], /trigger:\s*photoToolsToggle\b/);
@@ -877,7 +881,7 @@ test('photo mode hides non-essential .hud-stack children while preserving #event
   assert.match(registerBlock[0], /classList\.toggle\('photo-mode-move',\s*false\)/);
 
   assert.match(
-    hudSrc,
+    photoShellSrc,
     /photoToolsToggle\?\.addEventListener\('click'[\s\S]*?overlayManager\.toggle\('photo-tools'/,
     '#photo-tools-toggle click handler must toggle photo-tools via overlayManager',
   );
@@ -1016,6 +1020,10 @@ test('overlayManager photo-tools lifecycle enforces Move mutual exclusion, outsi
 
 test('capturePhotoNow awards alebrije Journal credit using active camera pose (selfieOrbit/photoFov) and emits one combined toast', async () => {
   const hudSrc = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const photoShellSrc = await readFile(
+    new URL('../src/hud-photo-shell.js', import.meta.url),
+    'utf8',
+  );
   const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
 
   assert.match(
@@ -1027,10 +1035,10 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
   const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
   assert.ok(recordMatch, 'expected recordAlebrijeSighting() in src/hud-session.js');
 
-  const fnMatch = hudSrc.match(
+  const fnMatch = photoShellSrc.match(
     /async function capturePhotoNow\(mode = 'download'\)\s*\{[\s\S]*?\n {2}\}/,
   );
-  assert.ok(fnMatch, 'expected capturePhotoNow() in src/hud-session.js');
+  assert.ok(fnMatch, 'expected capturePhotoNow() in src/hud-photo-shell.js');
 
   const sampleDef = {
     id: 'alebrije-plaza-jaguar',
@@ -1086,6 +1094,10 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
 
     const sandbox = {
       self: { x: 0, north: 78, floor: 0 },
+      getSelf: () => sandbox.self,
+      getWorld: () => world,
+      getAlebrijes: () => sandbox.alebrijes,
+      getSpottedAlebrijes: () => spottedAlebrijes,
       photoCapturing: false,
       spottedAlebrijes,
       alebrijes: new Array(10).fill(sampleDef),

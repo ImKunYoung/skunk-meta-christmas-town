@@ -57,6 +57,37 @@ import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-lo
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
 import { createVoiceZoneShellController } from './voice-zone-shell.js';
 
+export function dispatchMeetingActionPacket({
+  type,
+  spotId,
+  payload,
+  allowWhenLocked = false,
+  isLockedByOther = false,
+  socket = null,
+  openReadyState = typeof WebSocket !== 'undefined' ? WebSocket.OPEN : 1,
+  offlineTitleKey = null,
+  offlineDedupeKey = null,
+  showToast = null,
+  announcer = null,
+  t: translate = t,
+} = {}) {
+  if (!spotId || !payload?.action) return false;
+  if (!allowWhenLocked && isLockedByOther) return false;
+  if (socket?.readyState === openReadyState) {
+    socket.send(JSON.stringify({ type, spotId, ...payload }));
+    return true;
+  }
+  if (offlineTitleKey) {
+    const detail = translate('meeting.offlineDetail');
+    showToast?.(translate(offlineTitleKey), detail, { announce: false });
+    announcer?.announcePolite?.(detail, {
+      dedupeKey: offlineDedupeKey ?? `meeting-offline-${type}`,
+      forceRepeat: true,
+    });
+  }
+  return false;
+}
+
 export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
 const MEETING_SLIDE_IMAGE_ANNOUNCE_KEY = 'meeting-slide-image';
 const MEETING_DECK_ANNOUNCE_KEY = 'meeting-deck';
@@ -4196,17 +4227,18 @@ export function createPrivateMeetingRuntime({
   getWorld = () => null,
   getRoomId = () => null,
   getSessionToken = null,
+  getSocket = () => null,
   getIceServers = () => null,
-  triggerMeetingSlideAction = null,
-  triggerMeetingDeckReset = null,
-  triggerMeetingSlideAltUpdate = null,
-  triggerMeetingPollAction = null,
-  triggerMeetingTimerAction = null,
-  triggerMeetingNotesAction = null,
-  triggerMeetingWhiteboardAction = null,
-  triggerMeetingPointerAction = null,
-  triggerMeetingScreenAction = null,
-  triggerMeetingScreenSignal = null,
+  triggerMeetingSlideAction: triggerMeetingSlideActionOverride = null,
+  triggerMeetingDeckReset: triggerMeetingDeckResetOverride = null,
+  triggerMeetingSlideAltUpdate: triggerMeetingSlideAltUpdateOverride = null,
+  triggerMeetingPollAction: triggerMeetingPollActionOverride = null,
+  triggerMeetingTimerAction: triggerMeetingTimerActionOverride = null,
+  triggerMeetingNotesAction: triggerMeetingNotesActionOverride = null,
+  triggerMeetingWhiteboardAction: triggerMeetingWhiteboardActionOverride = null,
+  triggerMeetingPointerAction: triggerMeetingPointerActionOverride = null,
+  triggerMeetingScreenAction: triggerMeetingScreenActionOverride = null,
+  triggerMeetingScreenSignal: triggerMeetingScreenSignalOverride = null,
   fetchFn = typeof fetch === 'function' ? (...args) => fetch(...args) : null,
   createObjectURL = null,
   revokeObjectURL = null,
@@ -4256,6 +4288,166 @@ export function createPrivateMeetingRuntime({
   const meetingPointers = new Map();
   const pointerStaleTimers = new Map();
   const notesDrafts = new Map();
+  const openSocketReadyState = typeof WebSocket !== 'undefined' ? WebSocket.OPEN : 1;
+
+  function sendMeetingActionPacket(
+    type,
+    spotId,
+    payload,
+    { allowWhenLocked = false, offlineTitleKey = null, offlineDedupeKey = null } = {},
+  ) {
+    return dispatchMeetingActionPacket({
+      type,
+      spotId,
+      payload,
+      allowWhenLocked,
+      isLockedByOther: !allowWhenLocked && Boolean(spotId) && isSlideLockedByOther(spotId),
+      socket: getSocket?.() ?? null,
+      openReadyState: openSocketReadyState,
+      offlineTitleKey,
+      offlineDedupeKey,
+      showToast,
+      announcer,
+      t: translate,
+    });
+  }
+
+  const triggerMeetingSlideAction =
+    triggerMeetingSlideActionOverride ??
+    ((spotId, action) => {
+      if (!spotId) return;
+      const socket = getSocket?.() ?? null;
+      if (action === 'claim' || action === 'release') {
+        if (socket?.readyState === openSocketReadyState) {
+          socket.send(JSON.stringify({ type: 'meeting_slide', action, spotId }));
+        }
+        return;
+      }
+      if (isSlideLockedByOther(spotId)) return;
+      const normalizedAction = action === 'prev' ? 'prev' : 'next';
+      if (socket?.readyState === openSocketReadyState) {
+        socket.send(JSON.stringify({ type: 'meeting_slide', action: normalizedAction, spotId }));
+        return;
+      }
+      const world = getWorld?.() ?? null;
+      const slide = world?.stepMeetingSlide?.(spotId, normalizedAction === 'prev' ? -1 : 1);
+      if (!slide) return;
+      playBell?.();
+      const self = getSelf?.() ?? null;
+      if (self) {
+        world?.celebrate?.('meeting_slide', self.x, self.north, self.floor);
+      }
+      showToast?.(
+        translate('toast.meetingTitle'),
+        translate('toast.meetingDetail', { title: slide.title }),
+        { announce: false },
+      );
+      handleLocalSlideStep(spotId, slide);
+    });
+
+  const triggerMeetingDeckReset =
+    triggerMeetingDeckResetOverride ??
+    ((spotId) => {
+      if (!spotId) return false;
+      const canResetWhenLocked = Boolean(getIsRoomHost?.());
+      if (!canResetWhenLocked && isSlideLockedByOther(spotId)) return false;
+      const socket = getSocket?.() ?? null;
+      if (socket?.readyState === openSocketReadyState) {
+        socket.send(JSON.stringify({ type: 'meeting_deck', action: 'reset', spotId }));
+        return true;
+      }
+      showToast?.(translate('toast.meetingTitle'), translate('meeting.deckResetErrorOffline'));
+      return false;
+    });
+
+  const triggerMeetingSlideAltUpdate =
+    triggerMeetingSlideAltUpdateOverride ??
+    ((spotId, slideIndex, alt) => {
+      if (!spotId || !Number.isInteger(slideIndex) || slideIndex < 0) return false;
+      if (isSlideLockedByOther(spotId)) return false;
+      const socket = getSocket?.() ?? null;
+      if (socket?.readyState === openSocketReadyState) {
+        socket.send(
+          JSON.stringify({
+            type: 'meeting_deck',
+            action: 'update_alt',
+            spotId,
+            slideIndex,
+            alt: typeof alt === 'string' ? alt : '',
+          }),
+        );
+        return true;
+      }
+      showToast?.(translate('toast.meetingTitle'), translate('meeting.deckErrorOffline'));
+      return false;
+    });
+
+  const triggerMeetingPollAction =
+    triggerMeetingPollActionOverride ??
+    ((spotId, payload) =>
+      sendMeetingActionPacket('meeting_poll', spotId, payload, {
+        allowWhenLocked: payload?.action === 'vote',
+        offlineTitleKey: 'meeting.pollLabel',
+        offlineDedupeKey: 'meeting-poll',
+      }));
+
+  const triggerMeetingTimerAction =
+    triggerMeetingTimerActionOverride ??
+    ((spotId, payload) =>
+      sendMeetingActionPacket('meeting_timer', spotId, payload, {
+        offlineTitleKey: 'meeting.timerLabel',
+        offlineDedupeKey: 'meeting-timer',
+      }));
+
+  const triggerMeetingNotesAction =
+    triggerMeetingNotesActionOverride ??
+    ((spotId, payload) =>
+      sendMeetingActionPacket('meeting_notes', spotId, payload, {
+        offlineTitleKey: 'meeting.notesLabel',
+        offlineDedupeKey: 'meeting-notes',
+      }));
+
+  const triggerMeetingWhiteboardAction =
+    triggerMeetingWhiteboardActionOverride ??
+    ((spotId, payload) => {
+      const allowHostClear = payload?.action === 'clear' && Boolean(getIsRoomHost?.());
+      return sendMeetingActionPacket('meeting_whiteboard', spotId, payload, {
+        allowWhenLocked: allowHostClear,
+        offlineTitleKey: 'meeting.boardLabel',
+        offlineDedupeKey: 'meeting-whiteboard',
+      });
+    });
+
+  const triggerMeetingPointerAction =
+    triggerMeetingPointerActionOverride ??
+    ((spotId, payload) => {
+      if (!spotId || !payload || typeof payload !== 'object') return false;
+      if (payload.action !== 'hide' && isSlideLockedByOther(spotId)) return false;
+      const socket = getSocket?.() ?? null;
+      if (!socket || socket.readyState !== openSocketReadyState) return false;
+      socket.send(JSON.stringify({ type: 'meeting_pointer', spotId, ...payload }));
+      return true;
+    });
+
+  const triggerMeetingScreenAction =
+    triggerMeetingScreenActionOverride ??
+    ((spotId, payload) => {
+      if (!spotId || !payload || typeof payload !== 'object') return false;
+      const socket = getSocket?.() ?? null;
+      if (!socket || socket.readyState !== openSocketReadyState) return false;
+      socket.send(JSON.stringify({ type: 'meeting_screen', spotId, ...payload }));
+      return true;
+    });
+
+  const triggerMeetingScreenSignal =
+    triggerMeetingScreenSignalOverride ??
+    ((spotId, payload) => {
+      if (!spotId || !payload || typeof payload !== 'object') return false;
+      const socket = getSocket?.() ?? null;
+      if (!socket || socket.readyState !== openSocketReadyState) return false;
+      socket.send(JSON.stringify({ type: 'meeting_screen_signal', spotId, ...payload }));
+      return true;
+    });
   let notesAutoSaveTimer = null;
   let boardTool = 'pen';
   let boardColor = MEETING_WHITEBOARD_DEFAULT_COLOR;
@@ -6168,10 +6360,21 @@ export function createPrivateMeetingRuntime({
   }
 
   function replayBufferedState({ welcomeSnapshot = null, packets = [] } = {}) {
+    const buffer = createMeetingPacketBuffer();
     if (welcomeSnapshot) {
-      hydrateWelcomeSnapshot(welcomeSnapshot);
+      buffer.setWelcomeSnapshot(welcomeSnapshot, welcomeSnapshot.receivedAt);
     }
     for (const entry of packets) {
+      buffer.enqueue(entry.packet, {
+        allowFeedback: Boolean(entry.allowFeedback),
+        receivedAt: entry.receivedAt,
+      });
+    }
+    const coalesced = buffer.drain();
+    if (coalesced.welcomeSnapshot) {
+      hydrateWelcomeSnapshot(coalesced.welcomeSnapshot);
+    }
+    for (const entry of coalesced.packets) {
       applyPacket(entry.packet, {
         allowFeedback: Boolean(entry.allowFeedback),
         receivedAt: entry.receivedAt,
@@ -6256,6 +6459,7 @@ export function createPrivateMeetingRuntime({
     applyPacket,
     replayBufferedState,
     handleLocalSlideStep,
+    triggerSlideAction: (spotId, action) => triggerMeetingSlideAction(spotId, action),
     refreshLocale: () => controller.refreshLocale(),
     collapsePanels: (options) => {
       clearActiveBoardStroke();
@@ -6265,5 +6469,123 @@ export function createPrivateMeetingRuntime({
     clearSlideImageCache: () => controller.clearSlideImageCache?.(),
     handleEscape: () => controller.handleEscape(),
     reset,
+  };
+}
+
+export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
+  let welcomeSnapshot = null;
+  const queuedPackets = [];
+
+  function setWelcomeSnapshot(snapshot, receivedAt = Date.now()) {
+    welcomeSnapshot = snapshot
+      ? {
+          meetingPresenters: snapshot.meetingPresenters ?? null,
+          meetingPolls: snapshot.meetingPolls ?? null,
+          meetingTimers: snapshot.meetingTimers ?? null,
+          meetingNotes: snapshot.meetingNotes ?? null,
+          meetingWhiteboards: snapshot.meetingWhiteboards ?? null,
+          meetingScreens: snapshot.meetingScreens ?? null,
+          serverNow: snapshot.serverNow ?? null,
+          receivedAt,
+        }
+      : null;
+    queuedPackets.length = 0;
+  }
+
+  function enqueue(packet, { receivedAt = Date.now(), allowFeedback = false } = {}) {
+    if (!packet || typeof packet !== 'object') return false;
+    const spotId =
+      typeof packet.spotId === 'string' && packet.spotId ? packet.spotId : '__unknown__';
+    if (packet.type === 'meeting_notes' || packet.type === 'meeting_pointer') {
+      for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
+        if (queuedPackets[i].spotId === spotId && queuedPackets[i].packet?.type === packet.type) {
+          queuedPackets.splice(i, 1);
+        }
+      }
+    } else if (packet.type === 'meeting_whiteboard' && packet.action === 'sync') {
+      const incomingRevision = Number.isInteger(packet.revision) ? packet.revision : null;
+      const isMultiChunk = Number.isInteger(packet.chunkCount) && packet.chunkCount > 1;
+      const incomingChunkIndex =
+        isMultiChunk && Number.isInteger(packet.chunkIndex) ? packet.chunkIndex : null;
+      if (incomingRevision !== null) {
+        for (let i = 0; i < queuedPackets.length; i += 1) {
+          const existing = queuedPackets[i];
+          if (
+            existing.spotId === spotId &&
+            existing.packet?.type === 'meeting_whiteboard' &&
+            existing.packet?.action === 'sync' &&
+            Number.isInteger(existing.packet.revision) &&
+            existing.packet.revision > incomingRevision
+          ) {
+            return false;
+          }
+        }
+      }
+      for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
+        const existing = queuedPackets[i];
+        if (existing.spotId !== spotId || existing.packet?.type !== 'meeting_whiteboard') continue;
+        if (
+          isMultiChunk &&
+          existing.packet.action === 'sync' &&
+          existing.packet.revision === incomingRevision &&
+          existing.packet.chunkCount === packet.chunkCount &&
+          existing.packet.chunkIndex !== incomingChunkIndex
+        ) {
+          continue;
+        }
+        queuedPackets.splice(i, 1);
+      }
+    }
+    let spotCount = 0;
+    let oldestIndex = -1;
+    for (let i = 0; i < queuedPackets.length; i += 1) {
+      if (queuedPackets[i].spotId === spotId) {
+        if (oldestIndex === -1) oldestIndex = i;
+        spotCount += 1;
+      }
+    }
+    if (spotCount >= maxPacketsPerSpot && oldestIndex !== -1) {
+      queuedPackets.splice(oldestIndex, 1);
+    }
+    queuedPackets.push({ spotId, packet, receivedAt, allowFeedback: Boolean(allowFeedback) });
+    return true;
+  }
+
+  function getBufferedPresenterId(spotId) {
+    if (!spotId) return null;
+    for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
+      const entry = queuedPackets[i];
+      if (entry.packet?.type === 'meeting_presenter' && entry.spotId === spotId) {
+        return typeof entry.packet.presenterId === 'string' && entry.packet.presenterId
+          ? entry.packet.presenterId
+          : null;
+      }
+    }
+    const raw = welcomeSnapshot?.meetingPresenters?.[spotId];
+    return typeof raw?.presenterId === 'string' && raw.presenterId ? raw.presenterId : null;
+  }
+
+  function clear() {
+    welcomeSnapshot = null;
+    queuedPackets.length = 0;
+  }
+
+  function drain() {
+    const drained = {
+      welcomeSnapshot,
+      packets: queuedPackets.splice(0, queuedPackets.length),
+    };
+    welcomeSnapshot = null;
+    return drained;
+  }
+
+  return {
+    setWelcomeSnapshot,
+    enqueue,
+    getBufferedPresenterId,
+    clear,
+    drain,
+    hasPending: () => Boolean(welcomeSnapshot || queuedPackets.length > 0),
+    size: () => queuedPackets.length,
   };
 }

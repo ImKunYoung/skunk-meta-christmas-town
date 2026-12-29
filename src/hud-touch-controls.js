@@ -1,4 +1,7 @@
+import { syncToggleButton } from './audio-check-ui.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
+import { getLocale, t } from './i18n-core.js';
+import { hasShortcutModifier } from './shortcuts.js';
 
 export const TOUCH_CONTROLS_HTML = `<div class="touch-controls" id="touch-controls" data-mode="joystick" role="group" aria-label="Touch navigation controls" data-i18n-aria-label="touch.ariaLabel">
   <button id="touch-ptt" type="button" class="plaque touch-ptt" data-state="off" aria-pressed="false" hidden>
@@ -18,4 +21,335 @@ export function mountTouchControls(hudRoot = null, doc = document) {
     html: TOUCH_CONTROLS_HTML,
     doc,
   });
+}
+
+export function createHudTouchControlsController(bridge) {
+  const {
+    doc = typeof document !== 'undefined' ? document : null,
+    get,
+    hud,
+    chatInput,
+    coarsePointer,
+    navInput,
+    walkSpeed,
+    runSpeed,
+    applyStaticLocale,
+    getSelf,
+    getSocket,
+    getVoice,
+    getVoiceInitPromise,
+    initVoiceForConnection,
+    getSavedMicMode,
+    getMicState,
+    getQuietMode,
+    notifyMicUnavailableInQuietMode,
+    isRoomMicsLockedForSelf,
+    notifyMicLockedByHost,
+    hasActiveOrPendingClickToMove,
+    cancelClickToMove,
+    setTouchMode,
+    releaseHudFocus,
+    announcer,
+  } = bridge;
+
+  const touchControls = mountTouchControls(hud, doc);
+  if (touchControls && getLocale() !== 'en') {
+    applyStaticLocale(touchControls);
+  }
+  const joystick = get('joystick');
+  const joystickThumb = get('joystick-thumb');
+  const touchPttButton = get('touch-ptt');
+  const touchPttLabel = get('touch-ptt-label');
+  const touchModeToggle = get('touch-mode-toggle');
+
+  let stick;
+  let touchPttPointerId = null;
+  let touchPttKeyHeld = false;
+  let touchPttToggled = false;
+  let suppressTouchPttClick = false;
+  let suppressTouchPttClickTimer = null;
+  let lastTouchPttLive = false;
+
+  function clearTouchPttClickSuppression() {
+    if (suppressTouchPttClickTimer !== null) {
+      clearTimeout(suppressTouchPttClickTimer);
+      suppressTouchPttClickTimer = null;
+    }
+    suppressTouchPttClick = false;
+  }
+
+  function scheduleTouchPttClickSuppressionReset() {
+    if (suppressTouchPttClickTimer !== null) {
+      clearTimeout(suppressTouchPttClickTimer);
+    }
+    suppressTouchPttClickTimer = setTimeout(() => {
+      suppressTouchPttClickTimer = null;
+      suppressTouchPttClick = false;
+    }, 0);
+  }
+
+  function activateTouchPtt(isStillActive) {
+    if (getQuietMode()) {
+      notifyMicUnavailableInQuietMode();
+      return;
+    }
+    if (isRoomMicsLockedForSelf()) {
+      notifyMicLockedByHost();
+      return;
+    }
+    const activeVoice = getVoice();
+    if (activeVoice) {
+      activeVoice.setPushToTalk(true);
+    } else {
+      const self = getSelf();
+      const socket = getSocket();
+      const pending =
+        getVoiceInitPromise() ??
+        (self || socket
+          ? initVoiceForConnection(socket, {
+              trigger: touchPttButton,
+              onRetry: () => {
+                void initVoiceForConnection(socket, { trigger: touchPttButton });
+              },
+            })
+          : null);
+      void pending?.then((v) => {
+        if (v && isStillActive()) v.setPushToTalk(true);
+      });
+    }
+  }
+
+  function isTouchPttKey(event) {
+    return event.code === 'Space' || event.key === ' ' || event.key === 'Enter';
+  }
+
+  function releaseTouchPttHold(scope = 'all', pointerId = touchPttPointerId) {
+    const releasePointer = scope === 'all' || scope === 'pointer';
+    const releaseKeyboard = scope === 'all' || scope === 'keyboard';
+    const releaseToggle = scope === 'all' || scope === 'toggle';
+    let released = false;
+
+    if (releasePointer && touchPttPointerId !== null) {
+      if (pointerId === null || pointerId === touchPttPointerId) {
+        const activeId = touchPttPointerId;
+        touchPttPointerId = null;
+        released = true;
+        try {
+          if (touchPttButton?.hasPointerCapture?.(activeId)) {
+            touchPttButton.releasePointerCapture(activeId);
+          }
+        } catch {}
+      }
+    }
+
+    if (releaseKeyboard && touchPttKeyHeld) {
+      touchPttKeyHeld = false;
+      released = true;
+    }
+
+    if (releaseToggle && touchPttToggled) {
+      touchPttToggled = false;
+      released = true;
+    }
+
+    if (scope === 'all') {
+      clearTouchPttClickSuppression();
+    } else if (released && suppressTouchPttClick) {
+      scheduleTouchPttClickSuppressionReset();
+    }
+
+    if (!released) return;
+    if (touchPttPointerId === null && !touchPttKeyHeld && !touchPttToggled) {
+      getVoice()?.setPushToTalk(false);
+    }
+  }
+
+  function syncTouchPttUI() {
+    const visible = coarsePointer.matches && getSavedMicMode() === 'ptt';
+    if (touchPttButton) touchPttButton.hidden = !visible;
+    if (!visible) {
+      if (
+        touchPttPointerId !== null ||
+        touchPttKeyHeld ||
+        touchPttToggled ||
+        suppressTouchPttClick
+      ) {
+        releaseTouchPttHold('all');
+      }
+      lastTouchPttLive = false;
+      announcer.resetKey('touch-ptt');
+    }
+    const micState = getMicState();
+    const isLive = micState === 'on';
+    if (touchPttButton) {
+      touchPttButton.dataset.state = micState;
+      touchPttButton.setAttribute('aria-pressed', String(isLive));
+    }
+    if (touchPttLabel) touchPttLabel.textContent = t('touch.pttHold');
+    if (visible && isLive !== lastTouchPttLive) {
+      lastTouchPttLive = isLive;
+      if (isLive) {
+        announcer.announcePolite(t('touch.pttLive'), { dedupeKey: 'touch-ptt' });
+      } else if (micState === 'standby') {
+        announcer.announcePolite(t('voice.pttStandbyTouch'), { dedupeKey: 'touch-ptt' });
+      } else {
+        announcer.resetKey('touch-ptt');
+      }
+    }
+  }
+
+  function updateTouchModeButton() {
+    if (!touchModeToggle) return;
+    const usingPad = navInput.touchMode === 'pad';
+    syncToggleButton(touchModeToggle, {
+      pressed: usingPad,
+      state: usingPad ? 'on' : 'off',
+      label: t('touch.modeTapPad'),
+      ariaLabel: null,
+    });
+  }
+
+  function syncTouchModeUI(next) {
+    if (touchControls) touchControls.dataset.mode = next;
+    updateTouchModeButton();
+  }
+
+  function moveStick(event) {
+    if (stick?.id !== event.pointerId || !joystickThumb) return;
+    const dx = event.clientX - stick.x;
+    const dy = event.clientY - stick.y;
+    const distance = Math.hypot(dx, dy);
+    const travel = Math.min(distance / stick.radius, 1);
+    const scale = distance > stick.radius ? stick.radius / distance : 1;
+    joystickThumb.style.translate = `${dx * scale}px ${dy * scale}px`;
+    const deadZone = 0.15;
+    stick.speed =
+      travel <= deadZone
+        ? 0
+        : walkSpeed + ((runSpeed - walkSpeed) * (travel - deadZone)) / (1 - deadZone);
+    stick.angle = Math.atan2(dx, -dy);
+  }
+
+  function releaseStick() {
+    if (!stick) return;
+    const { id } = stick;
+    stick = undefined;
+    if (joystickThumb) joystickThumb.style.translate = '';
+    try {
+      if (joystick?.hasPointerCapture?.(id)) joystick.releasePointerCapture(id);
+    } catch {}
+  }
+
+  touchModeToggle?.addEventListener('click', (event) => {
+    setTouchMode(navInput.touchMode === 'pad' ? 'joystick' : 'pad');
+    releaseHudFocus(event);
+  });
+  touchPttButton?.addEventListener('pointerdown', (event) => {
+    if (
+      !getSelf() ||
+      getSavedMicMode() !== 'ptt' ||
+      touchPttPointerId !== null ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (doc?.activeElement === chatInput) chatInput.blur();
+    clearTouchPttClickSuppression();
+    suppressTouchPttClick = true;
+    touchPttToggled = false;
+    touchPttPointerId = event.pointerId;
+    try {
+      touchPttButton.setPointerCapture?.(event.pointerId);
+    } catch {}
+    activateTouchPtt(() => touchPttPointerId === event.pointerId);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    touchPttButton?.addEventListener(type, (event) => {
+      releaseTouchPttHold('pointer', event.pointerId);
+    });
+  }
+  touchPttButton?.addEventListener('keydown', (event) => {
+    if (
+      !getSelf() ||
+      getSavedMicMode() !== 'ptt' ||
+      hasShortcutModifier(event) ||
+      !isTouchPttKey(event)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (event.repeat || touchPttKeyHeld) return;
+    clearTouchPttClickSuppression();
+    suppressTouchPttClick = true;
+    touchPttToggled = false;
+    touchPttKeyHeld = true;
+    activateTouchPtt(() => touchPttKeyHeld);
+  });
+  touchPttButton?.addEventListener('keyup', (event) => {
+    if (!touchPttKeyHeld || !isTouchPttKey(event)) return;
+    event.preventDefault();
+    releaseTouchPttHold('keyboard');
+  });
+  touchPttButton?.addEventListener('blur', () => {
+    releaseTouchPttHold('keyboard');
+  });
+  touchPttButton?.addEventListener('click', () => {
+    if (suppressTouchPttClick) {
+      clearTouchPttClickSuppression();
+      return;
+    }
+    if (!getSelf() || getSavedMicMode() !== 'ptt') return;
+    if (touchPttPointerId !== null || touchPttKeyHeld) return;
+    if (getQuietMode()) {
+      touchPttToggled = false;
+      notifyMicUnavailableInQuietMode();
+      return;
+    }
+    touchPttToggled = !touchPttToggled;
+    if (touchPttToggled) {
+      activateTouchPtt(() => touchPttToggled);
+    } else {
+      getVoice()?.setPushToTalk(false);
+    }
+  });
+  touchPttButton?.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+  });
+
+  joystick?.addEventListener('pointerdown', (event) => {
+    if (!getSelf() || stick || event.button !== 0 || event.pointerType === 'mouse') return;
+    event.preventDefault();
+    if (hasActiveOrPendingClickToMove()) cancelClickToMove();
+    if (doc?.activeElement === chatInput) chatInput.blur();
+    const rect = joystick.getBoundingClientRect();
+    try {
+      joystick.setPointerCapture?.(event.pointerId);
+    } catch {}
+    stick = {
+      id: event.pointerId,
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      radius: (joystick.clientWidth - (joystickThumb?.offsetWidth ?? 0)) / 2,
+    };
+    moveStick(event);
+  });
+  joystick?.addEventListener('pointermove', moveStick);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    joystick?.addEventListener(type, (event) => {
+      if (stick?.id === event.pointerId) releaseStick();
+    });
+  }
+
+  return {
+    element: touchControls,
+    getTouchModeToggle: () => touchModeToggle,
+    getTouchPttButton: () => touchPttButton,
+    getStick: () => stick,
+    releaseStick,
+    releaseTouchPttHold,
+    syncTouchPttUI,
+    updateTouchModeButton,
+    syncTouchModeUI,
+  };
 }

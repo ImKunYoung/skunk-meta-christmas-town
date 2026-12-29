@@ -257,4 +257,7 @@ export function mountMeetingSlideReader(hudStack = null, doc = document) {
   });
 }
 
-export { createPrivateMeetingRuntime } from './hud-meeting-runtime.js';
+export {
+  createPrivateMeetingRuntime,
+  dispatchMeetingActionPacket,
+} from './hud-meeting-runtime.js';
