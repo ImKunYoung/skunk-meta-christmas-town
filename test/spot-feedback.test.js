@@ -92,7 +92,7 @@ test('every street event in shared/district.json has a valid visual effect, firs
 });
 
 test('every spot in shared/district.json has a valid authored effect, discovery audio, and non-sit interaction feedback', () => {
-  assert.equal(district.spots.length, 62);
+  assert.equal(district.spots.length, 63);
   for (const spot of district.spots) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(spot.event),

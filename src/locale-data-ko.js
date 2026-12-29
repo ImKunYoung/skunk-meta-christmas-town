@@ -534,6 +534,11 @@ export const SPOT_KO = {
     subtitle: 'Lower City 가로수길 등불 정자와 어쿠스틱 쉼터',
     action: '하부 도시 등불 정자 아래서 쉬기',
   },
+  'east-overlook-pavilion': {
+    name: '동쪽 전망대 등불 정자',
+    subtitle: '동쪽 절벽 산책로 등불 정자와 전망 쉼터',
+    action: '동쪽 전망대 등불 아래서 쉬기',
+  },
   'casa-plaza': {
     name: '추억 광장 카사 오프렌다',
     subtitle: 'Plaza Casa 실내 가족 제단과 촛불 초상화',

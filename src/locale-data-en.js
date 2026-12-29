@@ -916,6 +916,11 @@ export const SPOT_EN = {
     subtitle: 'Lower City Illuminated Promenade Pavilion & Rest',
     action: 'Rest Beneath the Lower City Lanterns',
   },
+  'east-overlook-pavilion': {
+    name: 'East Overlook Lantern Pavilion',
+    subtitle: 'East Cliffside Lantern Pavilion & Trolley Promenade',
+    action: 'Rest Beneath the East Overlook Lanterns',
+  },
   'casa-plaza': {
     name: 'Plaza Casa Ofrenda',
     subtitle: 'Candlelit Plaza Casa Family Shrine & Portraits',

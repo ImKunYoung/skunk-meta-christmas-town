@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import district from '../shared/district.json' with { type: 'json' };
+import { allTransitPlatforms } from '../shared/navigation.js';
+import { validateOverlayDiscovery } from '../shared/overlay-colliders.js';
 
 const buildCitySrc = readFileSync(new URL('../art/build_city.py', import.meta.url), 'utf8');
 const cocoGeomSrc = readFileSync(new URL('../art/coco_geom.py', import.meta.url), 'utf8');
@@ -349,4 +351,27 @@ test('art/build_city.py automatically runs scripts/optimize-city-glb.js via Node
     /--skip-optimize/,
     'CLI entrypoint must support --skip-optimize flag for offline debugging',
   );
+});
+
+test('art/coco_world.py defines east-overlook-pavilion spot and every OVERLAYS entry satisfies the discovery contract', () => {
+  const districtSpot = district.spots.find((s) => s.id === 'east-overlook-pavilion');
+  assert.ok(districtSpot, 'expected east-overlook-pavilion spot in shared/district.json');
+  assert.match(
+    cocoWorldSrc,
+    /\(\s*['"]east-overlook-pavilion['"]\s*,\s*['"]East Overlook Lantern Pavilion['"]/,
+    'expected east-overlook-pavilion spot definition in art/coco_world.py',
+  );
+
+  const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
+  assert.equal(overlays.length, 28, 'expected 28 overlays in art/coco_world.py OVERLAYS');
+  const spotIds = new Set(district.spots.map((s) => s.id));
+  const transitPlatformIds = new Set(allTransitPlatforms().map((p) => p.id));
+  for (const overlay of overlays) {
+    const errors = validateOverlayDiscovery(overlay, { spotIds, transitPlatformIds });
+    assert.deepEqual(
+      errors,
+      [],
+      `art/coco_world.py overlay "${overlay.id}" failed discovery contract: ${errors.join('; ')}`,
+    );
+  }
 });
