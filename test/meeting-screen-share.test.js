@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import WebSocket from 'ws';
-import { createCityServer } from '../server/index.js';
 import {
   computeScreenShareViewerBitrate,
   DEFAULT_MEETING_ICE_SERVERS,
@@ -21,92 +19,15 @@ import {
   createMeetingScreenShareController,
   isScreenShareSupported,
 } from '../src/meeting-screen-share.js';
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const CONSEJO = spots.find((s) => s.id === 'meeting-consejo');
 const MIRADOR = spots.find((s) => s.id === 'meeting-mirador');
-
-function createTestServer(options = {}) {
-  const server = createCityServer(null, {
-    maxPlayersPerIp: 24,
-    maxConnectionsPerIp: 32,
-    joinRateBurst: 32,
-    ...options,
-  });
-  return new Promise((resolve) => {
-    server.http.listen(0, '127.0.0.1', () => {
-      const { port } = server.http.address();
-      resolve({
-        port,
-        wsUrl: (roomId = 'plaza') =>
-          `ws://127.0.0.1:${port}/room?room=${encodeURIComponent(roomId)}`,
-        stop: () => server.stop(),
-      });
-    });
-  });
-}
-
-async function connectPeer(wsUrl, name, { spotId = null } = {}) {
-  const origin = new URL(wsUrl).origin.replace(/^ws:/, 'http:').replace(/^wss:/, 'https:');
-  const wire = new WebSocket(wsUrl, { origin });
-  const inbox = [];
-  const waiters = [];
-  const closePromise = new Promise((resolve) => {
-    wire.once('close', (code, reason) => resolve({ code, reason: reason.toString() }));
-  });
-  wire.on('error', () => {});
-  wire.on('message', (data, binary) => {
-    if (binary) return;
-    const msg = JSON.parse(data.toString());
-    const idx = waiters.findIndex((w) => w.match(msg));
-    if (idx !== -1) {
-      const [w] = waiters.splice(idx, 1);
-      clearTimeout(w.timer);
-      w.resolve(msg);
-    } else {
-      inbox.push(msg);
-    }
-  });
-  await new Promise((resolve, reject) => {
-    wire.once('open', resolve);
-    wire.once('error', reject);
-  });
-  const send = (payload) => wire.send(JSON.stringify(payload));
-  const take = (predicate, timeoutMs = 2000) => {
-    const match = typeof predicate === 'string' ? (m) => m.type === predicate : predicate;
-    const existingIdx = inbox.findIndex(match);
-    if (existingIdx !== -1) {
-      return Promise.resolve(inbox.splice(existingIdx, 1)[0]);
-    }
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const i = waiters.indexOf(entry);
-        if (i !== -1) waiters.splice(i, 1);
-        reject(new Error(`Timed out waiting for message (${timeoutMs}ms)`));
-      }, timeoutMs);
-      const entry = { match, resolve, timer };
-      waiters.push(entry);
-    });
-  };
-  const joinPayload = { type: 'join', name };
-  if (spotId) joinPayload.invite = { spotId };
-  send(joinPayload);
-  const welcome = await take('welcome');
-  return {
-    wire,
-    inbox,
-    welcome,
-    id: welcome.self.id,
-    send,
-    take,
-    closePromise,
-    close() {
-      if (wire.readyState === WebSocket.OPEN || wire.readyState === WebSocket.CONNECTING) {
-        wire.close();
-      }
-      return closePromise;
-    },
-  };
-}
+const SERVER_OPTIONS = {
+  maxPlayersPerIp: 24,
+  maxConnectionsPerIp: 32,
+  joinRateBurst: 32,
+};
 
 test('shared/meeting.js validates screen share actions, SDP/ICE signals, bitrates, and ICE config', () => {
   assert.deepEqual(validateMeetingScreenAction({ action: 'start' }), {
@@ -223,16 +144,17 @@ test('shared/meeting.js validates screen share actions, SDP/ICE signals, bitrate
 });
 
 test('server/room.js enforces 2 KiB non-signaling limit while allowing SDP signals up to 16 KiB and scoping to meeting spot', async (t) => {
-  const srv = await createTestServer();
-  t.after(() => srv.stop());
+  const { origin } = await startRoomServer(t, SERVER_OPTIONS);
 
-  const url = srv.wsUrl('screen-room-1');
-  const presenter = await connectPeer(url, 'Maya', { spotId: CONSEJO.id });
-  const viewer = await connectPeer(url, 'Mateo', { spotId: CONSEJO.id });
-  const outsider = await connectPeer(url, 'Sofia');
-  t.after(async () => {
-    await Promise.all([presenter.close(), viewer.close(), outsider.close()]);
+  const presenter = await joinRoomClient(t, origin, 'Maya', {
+    roomId: 'screen-room-1',
+    spotId: CONSEJO.id,
   });
+  const viewer = await joinRoomClient(t, origin, 'Mateo', {
+    roomId: 'screen-room-1',
+    spotId: CONSEJO.id,
+  });
+  const outsider = await joinRoomClient(t, origin, 'Sofia', { roomId: 'screen-room-1' });
 
   // Oversized non-signaling chat message (> 2048 bytes) must be dropped
   presenter.send({ type: 'chat', text: 'x'.repeat(MEETING_SCREEN_WS_NON_SIGNAL_MAX_BYTES + 200) });
@@ -245,11 +167,13 @@ test('server/room.js enforces 2 KiB non-signaling limit while allowing SDP signa
 
   // Presenter starts screen share in meeting-consejo
   presenter.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
-  const presenterStart = await presenter.take(
+  const presenterStart = await presenter.nextPacket(
     (m) => m.type === 'meeting_screen' && m.action === 'start',
   );
-  const viewerStart = await viewer.take((m) => m.type === 'meeting_screen' && m.action === 'start');
-  const lockMsg = await viewer.take((m) => m.type === 'meeting_presenter');
+  const viewerStart = await viewer.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'start',
+  );
+  const lockMsg = await viewer.nextPacket((m) => m.type === 'meeting_presenter');
 
   assert.equal(presenterStart.spotId, CONSEJO.id);
   assert.equal(presenterStart.screen.presenterId, presenter.id);
@@ -276,7 +200,7 @@ test('server/room.js enforces 2 KiB non-signaling limit while allowing SDP signa
     signalType: 'offer',
     sdp: { type: 'offer', sdp: largeSdp },
   });
-  const relayedOffer = await viewer.take('meeting_screen_signal');
+  const relayedOffer = await viewer.nextPacket('meeting_screen_signal');
   assert.equal(relayedOffer.fromId, presenter.id);
   assert.equal(relayedOffer.signalType, 'offer');
   assert.equal(relayedOffer.sdp.sdp, largeSdp);
@@ -290,7 +214,7 @@ test('server/room.js enforces 2 KiB non-signaling limit while allowing SDP signa
     signalType: 'answer',
     sdp: { type: 'answer', sdp: 'v=0\r\n' },
   });
-  const relayedAnswer = await presenter.take('meeting_screen_signal');
+  const relayedAnswer = await presenter.nextPacket('meeting_screen_signal');
   assert.equal(relayedAnswer.fromId, viewer.id);
   assert.equal(relayedAnswer.signalType, 'answer');
 
@@ -312,36 +236,40 @@ test('server/room.js enforces 2 KiB non-signaling limit while allowing SDP signa
 });
 
 test('server/room.js handles late joiners, viewer exit, host force-stop, presenter AFK/teleport/disconnect teardown, and rate limits', async (t) => {
-  const srv = await createTestServer({
+  const { origin } = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     meetingScreenControlBurst: 3,
     meetingScreenControlIntervalMs: 5000,
     meetingScreenSignalBurst: 2,
     meetingScreenSignalIntervalMs: 5000,
   });
-  t.after(() => srv.stop());
 
-  const url = srv.wsUrl('screen-room-2');
   // First peer in custom room is host
-  const host = await connectPeer(url, 'Host', { spotId: CONSEJO.id });
-  const presenter = await connectPeer(url, 'Presenter', { spotId: CONSEJO.id });
-  const lateJoiner = await connectPeer(url, 'LateJoiner');
-  t.after(async () => {
-    await Promise.all([host.close(), presenter.close(), lateJoiner.close()]);
+  const host = await joinRoomClient(t, origin, 'Host', {
+    roomId: 'screen-room-2',
+    spotId: CONSEJO.id,
   });
+  const presenter = await joinRoomClient(t, origin, 'Presenter', {
+    roomId: 'screen-room-2',
+    spotId: CONSEJO.id,
+  });
+  const lateJoiner = await joinRoomClient(t, origin, 'LateJoiner', { roomId: 'screen-room-2' });
 
   // Presenter starts sharing
   presenter.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
-  const startAck = await presenter.take((m) => m.type === 'meeting_screen' && m.action === 'start');
-  await host.take((m) => m.type === 'meeting_screen' && m.action === 'start');
+  const startAck = await presenter.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'start',
+  );
+  await host.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
 
   // Late joiner teleports into meeting-consejo -> receives start, presenter receives viewer_joined
   lateJoiner.send({ type: 'teleport', targetType: 'spot', spotId: CONSEJO.id });
-  await lateJoiner.take('teleport');
-  const lateStart = await lateJoiner.take(
+  await lateJoiner.nextPacket('teleport');
+  const lateStart = await lateJoiner.nextPacket(
     (m) => m.type === 'meeting_screen' && m.action === 'start',
   );
   assert.equal(lateStart.screen.sessionId, startAck.screen.sessionId);
-  const joinedNotice = await presenter.take(
+  const joinedNotice = await presenter.nextPacket(
     (m) => m.type === 'meeting_screen' && m.action === 'viewer_joined',
   );
   assert.equal(joinedNotice.viewerId, lateJoiner.id);
@@ -357,8 +285,8 @@ test('server/room.js handles late joiners, viewer exit, host force-stop, present
       candidate: { candidate: `candidate:${i}`, sdpMid: '0', sdpMLineIndex: 0 },
     });
   }
-  const ice0 = await lateJoiner.take('meeting_screen_signal');
-  const ice1 = await lateJoiner.take('meeting_screen_signal');
+  const ice0 = await lateJoiner.nextPacket('meeting_screen_signal');
+  const ice1 = await lateJoiner.nextPacket('meeting_screen_signal');
   assert.equal(ice0.candidate.candidate, 'candidate:0');
   assert.equal(ice1.candidate.candidate, 'candidate:1');
   await new Promise((r) => setTimeout(r, 80));
@@ -370,13 +298,13 @@ test('server/room.js handles late joiners, viewer exit, host force-stop, present
 
   // Host force-stops presenter's share -> everyone gets stop and presenter lock releases
   host.send({ type: 'meeting_screen', action: 'stop', spotId: CONSEJO.id });
-  const hostStoppedPresenter = await presenter.take(
+  const hostStoppedPresenter = await presenter.nextPacket(
     (m) => m.type === 'meeting_screen' && m.action === 'stop',
   );
-  const hostStoppedLate = await lateJoiner.take(
+  const hostStoppedLate = await lateJoiner.nextPacket(
     (m) => m.type === 'meeting_screen' && m.action === 'stop',
   );
-  const lockReleased = await host.take(
+  const lockReleased = await host.nextPacket(
     (m) => m.type === 'meeting_presenter' && m.presenterId === null,
   );
   assert.equal(hostStoppedPresenter.reason, 'host_stopped');
@@ -385,12 +313,12 @@ test('server/room.js handles late joiners, viewer exit, host force-stop, present
 
   // Presenter restarts, then goes AFK -> share stops & lock releases automatically
   presenter.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
-  await presenter.take((m) => m.type === 'meeting_screen' && m.action === 'start');
-  await host.take((m) => m.type === 'meeting_screen' && m.action === 'start');
+  await presenter.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
+  await host.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
 
   presenter.send({ type: 'status', afk: true });
-  const afkStop = await host.take((m) => m.type === 'meeting_screen' && m.action === 'stop');
-  const afkUnlock = await host.take(
+  const afkStop = await host.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'stop');
+  const afkUnlock = await host.nextPacket(
     (m) => m.type === 'meeting_presenter' && m.presenterId === null,
   );
   assert.equal(afkStop.spotId, CONSEJO.id);
@@ -398,13 +326,17 @@ test('server/room.js handles late joiners, viewer exit, host force-stop, present
 
   // Un-AFK, start again, then teleport to MIRADOR -> share stops cleanly
   presenter.send({ type: 'status', afk: false });
-  await presenter.take((m) => m.type === 'status' && m.id === presenter.id && m.afk === false);
+  await presenter.nextPacket(
+    (m) => m.type === 'status' && m.id === presenter.id && m.afk === false,
+  );
   presenter.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
-  await presenter.take((m) => m.type === 'meeting_screen' && m.action === 'start');
-  await host.take((m) => m.type === 'meeting_screen' && m.action === 'start');
+  await presenter.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
+  await host.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
 
   presenter.send({ type: 'teleport', targetType: 'spot', spotId: MIRADOR.id });
-  const teleportStop = await host.take((m) => m.type === 'meeting_screen' && m.action === 'stop');
+  const teleportStop = await host.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'stop',
+  );
   assert.equal(teleportStop.reason, 'presenter_unavailable');
 });
 

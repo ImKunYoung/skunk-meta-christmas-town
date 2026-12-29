@@ -5,64 +5,31 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import vm from 'node:vm';
 import { PerspectiveCamera, Scene } from 'three';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import { projectVisitorAvailability } from '../shared/presence.js';
 import { createCocoAudio } from '../src/audio.js';
 import { createCharacter } from '../src/character.js';
 import { createShortcutDispatcher } from '../src/hud-controls.js';
 import { setLocale, t } from '../src/i18n.js';
-
-async function start(t, options) {
-  const { http, stop } = createCityServer(undefined, options);
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  t.after(() => {
-    if (http.listening) return stop();
-  });
-  return { origin: `http://127.0.0.1:${http.address().port}` };
-}
-
-async function connect(origin, name, resumeToken) {
-  const wire = new WebSocket(`${origin.replace('http:', 'ws:')}/room`, { origin });
-  const inbox = [];
-  wire.on('message', (data, binary) => {
-    if (!binary) inbox.push(JSON.parse(data.toString()));
-  });
-  await once(wire, 'open');
-  const send = (packet) => wire.send(JSON.stringify(packet));
-  async function take(type, timeoutMs = 2_000) {
-    const signal = AbortSignal.timeout(timeoutMs);
-    for (;;) {
-      const idx = inbox.findIndex((packet) => packet.type === type);
-      if (idx >= 0) return inbox.splice(idx, 1)[0];
-      await once(wire, 'message', { signal });
-    }
-  }
-  const joinPacket = { type: 'join', name };
-  if (resumeToken) joinPacket.resumeToken = resumeToken;
-  send(joinPacket);
-  return { wire, inbox, send, take, welcome: await take('welcome') };
-}
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 test('raise_hand broadcasts to peers, includes handRaised and handRaisedAt in welcome/join, restores on resume, and clears on lower or explicit leave', async (t) => {
-  const { origin } = await start(t);
-  const a = await connect(origin, 'Marisol');
+  const { origin } = await startRoomServer(t);
+  const a = await joinRoomClient(t, origin, 'Marisol');
   assert.equal(a.welcome.self.handRaised, false);
   assert.equal(a.welcome.self.handRaisedAt, null);
 
-  const b = await connect(origin, 'Mateo');
+  const b = await joinRoomClient(t, origin, 'Mateo');
   assert.equal(b.welcome.players[0].handRaised, false);
   assert.equal(b.welcome.players[0].handRaisedAt, null);
-  const joinForA = await a.take('join');
+  const joinForA = await a.nextPacket('join');
   assert.equal(joinForA.player.handRaised, false);
   assert.equal(joinForA.player.handRaisedAt, null);
 
   // Marisol raises hand
   const beforeRaise = Date.now();
   a.send({ type: 'raise_hand', raised: true });
-  const aEvt = await a.take('raise_hand');
-  const bEvt = await b.take('raise_hand');
+  const aEvt = await a.nextPacket('raise_hand');
+  const bEvt = await b.nextPacket('raise_hand');
   const afterRaise = Date.now();
   assert.equal(aEvt.type, 'raise_hand');
   assert.equal(aEvt.id, a.welcome.self.id);
@@ -76,29 +43,29 @@ test('raise_hand broadcasts to peers, includes handRaised and handRaisedAt in we
   const originalRaisedAt = aEvt.handRaisedAt;
 
   // Newly joining visitor sees handRaised: true and matching handRaisedAt in welcome.players
-  const c = await connect(origin, 'Elena');
+  const c = await joinRoomClient(t, origin, 'Elena');
   const marisolInC = c.welcome.players.find((p) => p.id === a.welcome.self.id);
   assert.equal(marisolInC?.handRaised, true);
   assert.equal(marisolInC?.handRaisedAt, originalRaisedAt);
-  await b.take('join');
+  await b.nextPacket('join');
 
   // Unexpected disconnect + resume restores handRaised: true and original handRaisedAt
   const resumeToken = a.welcome.resumeToken;
-  a.wire.terminate();
-  await b.take('leave');
+  a.ws.terminate();
+  await b.nextPacket('leave');
 
-  const aResumed = await connect(origin, 'Marisol', resumeToken);
+  const aResumed = await joinRoomClient(t, origin, 'Marisol', { resumeToken: resumeToken });
   assert.equal(aResumed.welcome.resumed, true);
   assert.equal(aResumed.welcome.self.handRaised, true);
   assert.equal(aResumed.welcome.self.handRaisedAt, originalRaisedAt);
-  const resumeJoinForB = await b.take('join');
+  const resumeJoinForB = await b.nextPacket('join');
   assert.equal(resumeJoinForB.player.handRaised, true);
   assert.equal(resumeJoinForB.player.handRaisedAt, originalRaisedAt);
 
   // Lowering hand clears handRaisedAt to null
   aResumed.send({ type: 'raise_hand', raised: false });
-  const lowerA = await aResumed.take('raise_hand');
-  const lowerB = await b.take('raise_hand');
+  const lowerA = await aResumed.nextPacket('raise_hand');
+  const lowerB = await b.nextPacket('raise_hand');
   assert.deepEqual(lowerA, {
     type: 'raise_hand',
     id: aResumed.welcome.self.id,
@@ -109,39 +76,39 @@ test('raise_hand broadcasts to peers, includes handRaised and handRaisedAt in we
 
   // Raise again, then explicit leave clears resume session so next join starts with handRaised: false, handRaisedAt: null
   aResumed.send({ type: 'raise_hand', raised: true });
-  await aResumed.take('raise_hand');
-  await b.take('raise_hand');
+  await aResumed.nextPacket('raise_hand');
+  await b.nextPacket('raise_hand');
   const nextToken = aResumed.welcome.resumeToken;
   aResumed.send({ type: 'leave' });
-  await once(aResumed.wire, 'close');
-  await b.take('leave');
+  await once(aResumed.ws, 'close');
+  await b.nextPacket('leave');
 
-  const aFresh = await connect(origin, 'Marisol', nextToken);
+  const aFresh = await joinRoomClient(t, origin, 'Marisol', { resumeToken: nextToken });
   assert.equal(aFresh.welcome.resumed, false);
   assert.equal(aFresh.welcome.self.handRaised, false);
   assert.equal(aFresh.welcome.self.handRaisedAt, null);
 
-  aFresh.wire.close();
-  b.wire.close();
-  c.wire.close();
+  aFresh.ws.close();
+  b.ws.close();
+  c.ws.close();
 });
 
 test('ring delivers only to target, enforces per-target and global cooldowns, and respects quietMode and blockedIds', async (t) => {
-  const { origin } = await start(t, {
+  const { origin } = await startRoomServer(t, {
     ringGlobalCooldownMs: 120,
     ringTargetCooldownMs: 360,
   });
-  const alice = await connect(origin, 'Marisol');
-  const bob = await connect(origin, 'Mateo');
-  const carol = await connect(origin, 'Elena');
+  const alice = await joinRoomClient(t, origin, 'Marisol');
+  const bob = await joinRoomClient(t, origin, 'Mateo');
+  const carol = await joinRoomClient(t, origin, 'Elena');
 
   // Successful ring to Mateo (Elena should NOT receive it)
   alice.send({ type: 'ring', targetId: bob.welcome.self.id });
-  const sent = await alice.take('ring_sent');
+  const sent = await alice.nextPacket('ring_sent');
   assert.equal(sent.targetId, bob.welcome.self.id);
   assert.equal(sent.targetName, 'Mateo');
 
-  const incoming = await bob.take('ring');
+  const incoming = await bob.nextPacket('ring');
   assert.equal(incoming.fromId, alice.welcome.self.id);
   assert.equal(incoming.fromName, 'Marisol');
   assert.equal(typeof incoming.x, 'number');
@@ -150,7 +117,7 @@ test('ring delivers only to target, enforces per-target and global cooldowns, an
 
   // Global cooldown blocks ringing a different peer immediately
   alice.send({ type: 'ring', targetId: carol.welcome.self.id });
-  const globalRejected = await alice.take('ring_rejected');
+  const globalRejected = await alice.nextPacket('ring_rejected');
   assert.equal(globalRejected.reason, 'cooldown');
   assert.ok(globalRejected.retryAfterMs > 0);
   await delay(30);
@@ -163,41 +130,41 @@ test('ring delivers only to target, enforces per-target and global cooldowns, an
   // After global cooldown passes, per-target cooldown still blocks ringing Mateo again
   await delay(110);
   alice.send({ type: 'ring', targetId: bob.welcome.self.id });
-  const targetRejected = await alice.take('ring_rejected');
+  const targetRejected = await alice.nextPacket('ring_rejected');
   assert.equal(targetRejected.reason, 'cooldown');
   assert.equal(targetRejected.targetId, bob.welcome.self.id);
 
   // Meanwhile ringing Elena succeeds once global cooldown has elapsed
   alice.send({ type: 'ring', targetId: carol.welcome.self.id });
-  const carolRing = await carol.take('ring');
+  const carolRing = await carol.nextPacket('ring');
   assert.equal(carolRing.fromId, alice.welcome.self.id);
-  await alice.take('ring_sent');
+  await alice.nextPacket('ring_sent');
 
   // Quiet mode rejects incoming rings
   await delay(130);
   carol.send({ type: 'quiet_mode', enabled: true });
-  await alice.take('quiet_mode');
+  await alice.nextPacket('quiet_mode');
   await delay(260);
   alice.send({ type: 'ring', targetId: carol.welcome.self.id });
-  const quietRejected = await alice.take('ring_rejected');
+  const quietRejected = await alice.nextPacket('ring_rejected');
   assert.equal(quietRejected.reason, 'target_unavailable');
 
   // Block list rejects incoming rings
   bob.send({ type: 'block_peer', targetId: alice.welcome.self.id, blocked: true });
-  await bob.take('block_peer');
+  await bob.nextPacket('block_peer');
   alice.send({ type: 'ring', targetId: bob.welcome.self.id });
-  const blockedRejected = await alice.take('ring_rejected');
+  const blockedRejected = await alice.nextPacket('ring_rejected');
   assert.equal(blockedRejected.reason, 'target_unavailable');
 
   // Self-ring and unknown target reject cleanly
   alice.send({ type: 'ring', targetId: alice.welcome.self.id });
-  assert.equal((await alice.take('ring_rejected')).reason, 'invalid_target');
+  assert.equal((await alice.nextPacket('ring_rejected')).reason, 'invalid_target');
   alice.send({ type: 'ring', targetId: 'non-existent-id' });
-  assert.equal((await alice.take('ring_rejected')).reason, 'player_not_found');
+  assert.equal((await alice.nextPacket('ring_rejected')).reason, 'player_not_found');
 
-  alice.wire.close();
-  bob.wire.close();
-  carol.wire.close();
+  alice.ws.close();
+  bob.ws.close();
+  carol.ws.close();
 });
 
 test('raised hand persists on avatar pose and nameplate across transient 2.0s emotes', (t) => {

@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import WebSocket from 'ws';
-import { createCityServer } from '../server/index.js';
 import { VOICE_SAMPLES } from '../shared/voice.js';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
 import { setLocale, t } from '../src/i18n.js';
@@ -14,120 +12,15 @@ import {
   createVisitorCardElement,
   syncVisitorHostActions,
 } from '../src/visitor-card.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const HANGUL = /[가-힣]/;
-
-async function startTestServer(options = {}) {
-  const { http, stop } = createCityServer(null, {
-    maxConnectionsPerIp: 32,
-    maxPlayersPerIp: 32,
-    joinRateBurst: 64,
-    joinRateIntervalMs: 500,
-    ...options,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  const { port } = http.address();
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    wsOrigin: `ws://127.0.0.1:${port}`,
-    stop,
-  };
-}
-
-function connectClient(wsOrigin, origin, roomId = 'main', extraHeaders = {}) {
-  const url =
-    roomId && roomId !== 'main'
-      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
-      : `${wsOrigin}/room`;
-  const ws = new WebSocket(url, { headers: { origin, ...extraHeaders } });
-  const queue = [];
-  const waiters = [];
-  const binaryQueue = [];
-  const binaryWaiters = [];
-
-  ws.on('message', (data, binary) => {
-    if (binary) {
-      if (binaryWaiters.length > 0) {
-        const next = binaryWaiters.shift();
-        next(data);
-      } else {
-        binaryQueue.push(data);
-      }
-      return;
-    }
-    const packet = JSON.parse(data.toString('utf8'));
-    if (waiters.length > 0) {
-      const next = waiters.shift();
-      next(packet);
-    } else {
-      queue.push(packet);
-    }
-  });
-
-  function nextPacket(predicate = () => true, timeoutMs = 4000) {
-    return new Promise((resolve, reject) => {
-      const idx = queue.findIndex(predicate);
-      if (idx !== -1) {
-        resolve(queue.splice(idx, 1)[0]);
-        return;
-      }
-      const check = (packet) => {
-        if (predicate(packet)) {
-          clearTimeout(timer);
-          resolve(packet);
-        } else {
-          waiters.push(check);
-        }
-      };
-      const timer = setTimeout(() => {
-        const waiterIdx = waiters.indexOf(check);
-        if (waiterIdx !== -1) waiters.splice(waiterIdx, 1);
-        reject(new Error('Timed out waiting for WebSocket packet'));
-      }, timeoutMs);
-      waiters.push(check);
-    });
-  }
-
-  function nextBinary(timeoutMs = 500) {
-    return new Promise((resolve, reject) => {
-      if (binaryQueue.length > 0) {
-        resolve(binaryQueue.shift());
-        return;
-      }
-      const timer = setTimeout(() => reject(new Error('Timed out waiting for binary')), timeoutMs);
-      binaryWaiters.push((frame) => {
-        clearTimeout(timer);
-        resolve(frame);
-      });
-    });
-  }
-
-  return {
-    ws,
-    async ready() {
-      if (ws.readyState !== WebSocket.OPEN) {
-        await once(ws, 'open');
-      }
-    },
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    sendBinary(buf) {
-      ws.send(buf);
-    },
-    nextPacket,
-    nextBinary,
-    async close(sendLeave = false) {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
-        const closed = once(ws, 'close');
-        ws.close();
-        await closed;
-      }
-    },
-  };
-}
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 32,
+  maxPlayersPerIp: 32,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+};
 
 function makeMockElement(tagName, id = '') {
   const attrs = new Map();
@@ -216,11 +109,10 @@ function makeMockElement(tagName, id = '') {
 }
 
 test('host mute_peer immediately stops voice relay, broadcasts voice off, notifies target, and allows self-unmute later', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'mod-room');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'mod-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'mod-room' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'mod-room' });
   t.after(() => host.close(true));
   t.after(() => guest.close(true));
 
@@ -272,12 +164,11 @@ test('host mute_peer immediately stops voice relay, broadcasts voice off, notifi
 });
 
 test('host mute_all mutes all other active speakers while keeping host unmuted', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'mute-all-room');
-  const g1 = connectClient(srv.wsOrigin, srv.origin, 'mute-all-room');
-  const g2 = connectClient(srv.wsOrigin, srv.origin, 'mute-all-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'mute-all-room' });
+  const g1 = connectRoomClient(t, srv.origin, { roomId: 'mute-all-room' });
+  const g2 = connectRoomClient(t, srv.origin, { roomId: 'mute-all-room' });
   t.after(() => host.close(true));
   t.after(() => g1.close(true));
   t.after(() => g2.close(true));
@@ -314,12 +205,11 @@ test('host mute_all mutes all other active speakers while keeping host unmuted',
 });
 
 test('host lower_hand lowers individual raised hand and all raised hands', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'hand-room');
-  const g1 = connectClient(srv.wsOrigin, srv.origin, 'hand-room');
-  const g2 = connectClient(srv.wsOrigin, srv.origin, 'hand-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'hand-room' });
+  const g1 = connectRoomClient(t, srv.origin, { roomId: 'hand-room' });
+  const g2 = connectRoomClient(t, srv.origin, { roomId: 'hand-room' });
   t.after(() => host.close(true));
   t.after(() => g1.close(true));
   t.after(() => g2.close(true));
@@ -397,11 +287,14 @@ test('host lower_hand lowers individual raised hand and all raised hands', async
 });
 
 test('host kick clears resume session, closes with 1008, enforces room-scoped cooldown, and clears on room dispose', async (t) => {
-  const srv = await startTestServer({ kickCooldownMs: 250, roomIdleTtlMs: 50 });
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    kickCooldownMs: 250,
+    roomIdleTtlMs: 50,
+  });
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'kick-room');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'kick-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'kick-room' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'kick-room' });
   t.after(() => host.close(true));
   t.after(() => guest.close(true));
 
@@ -433,7 +326,7 @@ test('host kick clears resume session, closes with 1008, enforces room-scoped co
   assert.equal(closeCode, 1008);
 
   // Immediate rejoin attempt (even with prior resumeToken) is blocked with kicked_by_host + retryAfterMs
-  const rejoinBlocked = connectClient(srv.wsOrigin, srv.origin, 'kick-room');
+  const rejoinBlocked = connectRoomClient(t, srv.origin, { roomId: 'kick-room' });
   t.after(() => rejoinBlocked.close(true));
   await rejoinBlocked.ready();
   const blockedClose = once(rejoinBlocked.ws, 'close');
@@ -449,7 +342,7 @@ test('host kick clears resume session, closes with 1008, enforces room-scoped co
 
   // Wait for cooldown to expire; rejoin succeeds as fresh session (resumed: false)
   await new Promise((r) => setTimeout(r, 320));
-  const rejoinOk = connectClient(srv.wsOrigin, srv.origin, 'kick-room');
+  const rejoinOk = connectRoomClient(t, srv.origin, { roomId: 'kick-room' });
   t.after(() => rejoinOk.close(true));
   await rejoinOk.ready();
   rejoinOk.send({ type: 'join', name: 'Disruptive', resumeToken: guestResumeToken });
@@ -458,12 +351,15 @@ test('host kick clears resume session, closes with 1008, enforces room-scoped co
 });
 
 test('host unkick clears active kick cooldown immediately and rejects non-host unkick', async (t) => {
-  const srv = await startTestServer({ kickCooldownMs: 60_000, roomIdleTtlMs: 5_000 });
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    kickCooldownMs: 60_000,
+    roomIdleTtlMs: 5_000,
+  });
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
-  const bystander = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'unkick-room' });
+  const bystander = connectRoomClient(t, srv.origin, { roomId: 'unkick-room' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'unkick-room' });
   t.after(() => host.close(true));
   t.after(() => bystander.close(true));
   t.after(() => guest.close(true));
@@ -489,7 +385,7 @@ test('host unkick clears active kick cooldown immediately and rejects non-host u
   // Non-host cannot unkick
   bystander.send({ type: 'unkick', kickId: kickResult.kickId });
   await new Promise((r) => setTimeout(r, 60));
-  const stillBlocked = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
+  const stillBlocked = connectRoomClient(t, srv.origin, { roomId: 'unkick-room' });
   t.after(() => stillBlocked.close(true));
   await stillBlocked.ready();
   stillBlocked.send({ type: 'join', name: 'Accidental' });
@@ -507,7 +403,7 @@ test('host unkick clears active kick cooldown immediately and rejects non-host u
   assert.ok(!JSON.stringify(unkickResult).includes('127.0.0.1'));
 
   // Previously kicked guest can now rejoin immediately
-  const rejoined = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
+  const rejoined = connectRoomClient(t, srv.origin, { roomId: 'unkick-room' });
   t.after(() => rejoined.close(true));
   await rejoined.ready();
   rejoined.send({ type: 'join', name: 'Accidental' });
@@ -516,12 +412,11 @@ test('host unkick clears active kick cooldown immediately and rejects non-host u
 });
 
 test('non-hosts, overflow/main rooms, and self-kick packets are ignored by server', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
   // 1. Custom room: non-host cannot mute/kick/lower_hand; host cannot self-kick
-  const host = connectClient(srv.wsOrigin, srv.origin, 'guard-room');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'guard-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'guard-room' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'guard-room' });
   t.after(() => host.close(true));
   t.after(() => guest.close(true));
 
@@ -565,8 +460,8 @@ test('non-hosts, overflow/main rooms, and self-kick packets are ignored by serve
   );
 
   // 2. Public/overflow room: moderation packets ignored
-  const mainA = connectClient(srv.wsOrigin, srv.origin, 'main-2');
-  const mainB = connectClient(srv.wsOrigin, srv.origin, 'main-2');
+  const mainA = connectRoomClient(t, srv.origin, { roomId: 'main-2' });
+  const mainB = connectRoomClient(t, srv.origin, { roomId: 'main-2' });
   t.after(() => mainA.close(true));
   t.after(() => mainB.close(true));
   await Promise.all([mainA.ready(), mainB.ready()]);

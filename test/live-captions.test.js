@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import { spots } from '../shared/navigation.js';
 import { getPrivateVoiceZones, getSpotlightVoiceZones } from '../shared/voice.js';
 import {
@@ -18,77 +15,10 @@ import {
   createLiveCaptionsHudController,
   MAX_CAPTION_LINES,
 } from '../src/live-captions-hud.js';
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const MEETING_SPOT = getPrivateVoiceZones(spots)[0];
 const SPOTLIGHT_SPOT = getSpotlightVoiceZones(spots).find((s) => s.id === 'fiesta-concert');
-
-async function startServer(t) {
-  const { http, stop } = createCityServer(undefined, { teleportIntervalMs: 0 });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  t.after(() => {
-    if (http.listening) return stop();
-  });
-  return `http://127.0.0.1:${http.address().port}`;
-}
-
-async function joinClient(t, origin, name, roomId = 'main') {
-  const ws = new WebSocket(`${origin.replace('http:', 'ws:')}/room?room=${roomId}`, { origin });
-  ws.on('error', () => {});
-  const messages = [];
-  const waiters = [];
-  ws.on('message', (raw, isBinary) => {
-    if (isBinary) return;
-    const packet = JSON.parse(String(raw));
-    for (let i = 0; i < waiters.length; i++) {
-      if (waiters[i].predicate(packet)) {
-        const { resolve } = waiters.splice(i, 1)[0];
-        resolve(packet);
-        return;
-      }
-    }
-    messages.push(packet);
-  });
-  await once(ws, 'open');
-  t.after(() => {
-    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-      ws.close();
-    }
-  });
-  ws.send(JSON.stringify({ type: 'join', name }));
-  const welcome = await nextMessage(ws, messages, waiters, (p) => p.type === 'welcome');
-  return {
-    ws,
-    id: welcome.self?.id ?? welcome.id,
-    messages,
-    waitFor: (predicate, timeoutMs = 1500) =>
-      nextMessage(ws, messages, waiters, predicate, timeoutMs),
-    send: (obj) => ws.send(JSON.stringify(obj)),
-  };
-}
-
-function nextMessage(ws, messages, waiters, predicate, timeoutMs = 1500) {
-  const existingIdx = messages.findIndex(predicate);
-  if (existingIdx !== -1) {
-    return Promise.resolve(messages.splice(existingIdx, 1)[0]);
-  }
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      const idx = waiters.findIndex((w) => w.resolve === wrappedResolve);
-      if (idx !== -1) waiters.splice(idx, 1);
-      reject(new Error(`Timed out waiting for message (${timeoutMs}ms)`));
-    }, timeoutMs);
-    const wrappedResolve = (packet) => {
-      clearTimeout(timer);
-      resolve(packet);
-    };
-    waiters.push({ predicate, resolve: wrappedResolve });
-    if (ws.readyState === WebSocket.CLOSED) {
-      clearTimeout(timer);
-      reject(new Error('WebSocket closed before expected message'));
-    }
-  });
-}
 
 function createMockElement(tagName = 'div') {
   const attrs = new Map();
@@ -169,28 +99,28 @@ function createFakeClock(start = 1_000) {
 }
 
 test('server relays voice_caption within 12 m proximity and suppresses beyond range, quiet mode, and blocked peers', async (t) => {
-  const origin = await startServer(t);
-  const speaker = await joinClient(t, origin, 'Marisol');
-  const nearby = await joinClient(t, origin, 'Hector');
-  const far = await joinClient(t, origin, 'Miguel');
+  const { origin } = await startRoomServer(t, { teleportIntervalMs: 0 });
+  const speaker = await joinRoomClient(t, origin, 'Marisol');
+  const nearby = await joinRoomClient(t, origin, 'Hector');
+  const far = await joinRoomClient(t, origin, 'Miguel');
 
   // Move far visitor to a distant spot (> 12 m away from spawn)
   assert.ok(SPOTLIGHT_SPOT, 'Expected fiesta-concert spotlight spot');
   far.send({ type: 'teleport', targetType: 'spot', spotId: SPOTLIGHT_SPOT.id });
-  await far.waitFor((p) => p.type === 'teleport');
+  await far.nextPacket((p) => p.type === 'teleport');
 
   // Captions while mic is off are ignored
   speaker.send({ type: 'voice_caption', text: 'Should not relay while muted', isFinal: true });
   await delay(60);
   assert.equal(
-    nearby.messages.some((p) => p.type === 'voice_caption'),
+    nearby.inbox.some((p) => p.type === 'voice_caption'),
     false,
     'Captions must not relay while speaker mic is off',
   );
 
   // Enable speaker mic and send caption
   speaker.send({ type: 'mic', enabled: true });
-  await nearby.waitFor((p) => p.type === 'voice' && p.id === speaker.id && p.mic === true);
+  await nearby.nextPacket((p) => p.type === 'voice' && p.id === speaker.id && p.mic === true);
 
   speaker.send({
     type: 'voice_caption',
@@ -198,7 +128,7 @@ test('server relays voice_caption within 12 m proximity and suppresses beyond ra
     isFinal: true,
     seq: 1,
   });
-  const received = await nearby.waitFor((p) => p.type === 'voice_caption');
+  const received = await nearby.nextPacket((p) => p.type === 'voice_caption');
   assert.equal(received.id, speaker.id);
   assert.equal(received.text, 'Hello nearby friends!');
   assert.equal(received.isFinal, true);
@@ -206,91 +136,95 @@ test('server relays voice_caption within 12 m proximity and suppresses beyond ra
 
   await delay(60);
   assert.equal(
-    far.messages.some((p) => p.type === 'voice_caption'),
+    far.inbox.some((p) => p.type === 'voice_caption'),
     false,
     'Far visitor beyond 12 m must not receive proximity caption',
   );
 
   // Quiet mode suppresses incoming captions
   nearby.send({ type: 'quiet_mode', enabled: true });
-  await nearby.waitFor((p) => p.type === 'quiet_mode' && p.id === nearby.id && p.enabled === true);
+  await nearby.nextPacket(
+    (p) => p.type === 'quiet_mode' && p.id === nearby.id && p.enabled === true,
+  );
   speaker.send({ type: 'voice_caption', text: 'Hidden in quiet mode', isFinal: true, seq: 2 });
   await delay(60);
   assert.equal(
-    nearby.messages.some((p) => p.type === 'voice_caption' && p.text === 'Hidden in quiet mode'),
+    nearby.inbox.some((p) => p.type === 'voice_caption' && p.text === 'Hidden in quiet mode'),
     false,
     'Quiet-mode listener must not receive captions',
   );
 
   // Turn off quiet mode, then block speaker
   nearby.send({ type: 'quiet_mode', enabled: false });
-  await nearby.waitFor((p) => p.type === 'quiet_mode' && p.id === nearby.id && p.enabled === false);
+  await nearby.nextPacket(
+    (p) => p.type === 'quiet_mode' && p.id === nearby.id && p.enabled === false,
+  );
   nearby.send({ type: 'block_peer', targetId: speaker.id, blocked: true });
-  await nearby.waitFor((p) => p.type === 'block_peer' && p.targetId === speaker.id && p.blocked);
+  await nearby.nextPacket((p) => p.type === 'block_peer' && p.targetId === speaker.id && p.blocked);
   speaker.send({ type: 'voice_caption', text: 'Hidden when blocked', isFinal: true, seq: 3 });
   await delay(60);
   assert.equal(
-    nearby.messages.some((p) => p.type === 'voice_caption' && p.text === 'Hidden when blocked'),
+    nearby.inbox.some((p) => p.type === 'voice_caption' && p.text === 'Hidden when blocked'),
     false,
     'Blocked speaker captions must not be relayed',
   );
 });
 
 test('server enforces private meeting zones, spotlight broadcast, 240-char cap, rate limiting, and non-persistence', async (t) => {
-  const origin = await startServer(t);
-  const speaker = await joinClient(t, origin, 'Marisol');
-  const listenerA = await joinClient(t, origin, 'Hector');
-  const listenerB = await joinClient(t, origin, 'Miguel');
+  const { origin } = await startRoomServer(t, { teleportIntervalMs: 0 });
+  const speaker = await joinRoomClient(t, origin, 'Marisol');
+  const listenerA = await joinRoomClient(t, origin, 'Hector');
+  const listenerB = await joinRoomClient(t, origin, 'Miguel');
 
   assert.ok(MEETING_SPOT, 'Expected a private meeting spot');
   assert.ok(SPOTLIGHT_SPOT, 'Expected fiesta-concert spotlight spot');
 
   speaker.send({ type: 'mic', enabled: true });
-  await listenerA.waitFor((p) => p.type === 'voice' && p.id === speaker.id && p.mic === true);
+  await listenerA.nextPacket((p) => p.type === 'voice' && p.id === speaker.id && p.mic === true);
 
   // Move speaker and listenerA into the same private meeting zone; listenerB stays at spawn
   speaker.send({ type: 'teleport', targetType: 'spot', spotId: MEETING_SPOT.id });
-  await speaker.waitFor((p) => p.type === 'teleport');
+  await speaker.nextPacket((p) => p.type === 'teleport');
   listenerA.send({ type: 'teleport', targetType: 'spot', spotId: MEETING_SPOT.id });
-  await listenerA.waitFor((p) => p.type === 'teleport');
+  await listenerA.nextPacket((p) => p.type === 'teleport');
 
   const overlong = 'A'.repeat(300);
   speaker.send({ type: 'voice_caption', text: overlong, isFinal: true, seq: 1 });
-  const capped = await listenerA.waitFor((p) => p.type === 'voice_caption');
+  const capped = await listenerA.nextPacket((p) => p.type === 'voice_caption');
   assert.equal(capped.text.length, 240, 'Caption text must be capped at 240 chars');
   await delay(60);
   assert.equal(
-    listenerB.messages.some((p) => p.type === 'voice_caption'),
+    listenerB.inbox.some((p) => p.type === 'voice_caption'),
     false,
     'Visitor outside private meeting zone must not receive private captions',
   );
 
   // Move speaker onto spotlight podium: listenerB across the room must receive with spotlightZoneId
   speaker.send({ type: 'teleport', targetType: 'spot', spotId: SPOTLIGHT_SPOT.id });
-  await speaker.waitFor((p) => p.type === 'teleport');
+  await speaker.nextPacket((p) => p.type === 'teleport');
   speaker.send({ type: 'voice_caption', text: 'Welcome to the concert!', isFinal: true, seq: 2 });
-  const spotlightCaption = await listenerB.waitFor(
+  const spotlightCaption = await listenerB.nextPacket(
     (p) => p.type === 'voice_caption' && p.text === 'Welcome to the concert!',
   );
   assert.equal(spotlightCaption.spotlightZoneId, SPOTLIGHT_SPOT.id);
 
   // Rate limit burst (VOICE_CAPTION_BURST = 6): sending 10 immediately drops excess
-  listenerB.messages.length = 0;
+  listenerB.inbox.length = 0;
   for (let i = 0; i < 10; i++) {
     speaker.send({ type: 'voice_caption', text: `Burst line ${i}`, isFinal: false, seq: 10 + i });
   }
   await delay(80);
-  const burstCount = listenerB.messages.filter((p) => p.type === 'voice_caption').length;
+  const burstCount = listenerB.inbox.filter((p) => p.type === 'voice_caption').length;
   assert.ok(
     burstCount > 0 && burstCount <= 6,
     `Expected 1..6 captions in burst, got ${burstCount}`,
   );
 
   // Late-joining visitor must receive zero historical captions
-  const lateJoiner = await joinClient(t, origin, 'Elena');
+  const lateJoiner = await joinRoomClient(t, origin, 'Elena');
   await delay(60);
   assert.equal(
-    lateJoiner.messages.some((p) => p.type === 'voice_caption'),
+    lateJoiner.inbox.some((p) => p.type === 'voice_caption'),
     false,
     'Late joiner must never receive replayed historical voice captions',
   );
