@@ -8114,8 +8114,8 @@ export function createPrivateMeetingRuntime({
           showToast: packetShowToast,
           announcer: packetAnnouncer,
           onDeckUpdated: (_deck, slide, spot) => {
+            if (getActiveZone()?.id !== spot?.id) return;
             setDeckErrorMessage('', { announce: false });
-            controller.clearSlideImageCache?.();
             controller.cancelDeckResetConfirm();
             controller.syncSlide(spot.id, slide);
           },
