@@ -1,8 +1,9 @@
 import {
   CHAT_PIN_LIMIT,
-  CHAT_REACTION_EMOJIS,
   CHAT_SNIPPET_MAX_LENGTH,
+  EMOTE_PICKER_REACTIONS,
   getChatReactionLabelKey,
+  getNamedEmoteForEmoji,
   isValidChatReactionEmoji,
   truncateChatSnippet,
 } from '../shared/chat-reactions.js';
@@ -1527,6 +1528,13 @@ export function createHudSession(bridge) {
   let lastMove = 0;
   let lastMessage = -Infinity;
   let lastEmote = -Infinity;
+  let emotesOnline = true;
+  let emoteCooldownActive = false;
+  let emoteCooldownTimer = null;
+  let emoteFeedbackToastActive = false;
+  let lastEmoteFeedbackReason = null;
+  let lastEmoteFeedbackAt = -Infinity;
+  const EMOTE_OFFLINE_FEEDBACK_DEDUPE_MS = 2500;
   const chatChannels = createChatChannelStore();
   let lastAnnouncedUnreadCount = 0;
   let chatTarget = null;
@@ -4297,6 +4305,7 @@ export function createHudSession(bridge) {
     onStatusCleared: () => {
       mutedSpeechToastActive = false;
       presenceToastActive = false;
+      emoteFeedbackToastActive = false;
     },
   });
 
@@ -7655,7 +7664,7 @@ export function createHudSession(bridge) {
     if (!emotePickerPopover || emotePickerPopover.childElementCount > 0) return;
     const grid = document.createElement('div');
     grid.className = 'emote-picker-grid';
-    for (const { emoji, labelKey } of CHAT_REACTION_EMOJIS) {
+    for (const { emoji, labelKey } of EMOTE_PICKER_REACTIONS) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'emote-picker-item';
@@ -7669,6 +7678,7 @@ export function createHudSession(bridge) {
       grid.append(btn);
     }
     emotePickerPopover.append(grid);
+    syncEmoteControlsState();
   }
 
   function applyEmotePickerState(open) {
@@ -7709,9 +7719,12 @@ export function createHudSession(bridge) {
   }
 
   function highlightEmoteButton(emote) {
-    if (Object.hasOwn(EMOTE_LABEL_KEYS, emote)) {
+    const namedEmote = Object.hasOwn(EMOTE_LABEL_KEYS, emote)
+      ? emote
+      : getNamedEmoteForEmoji(emote);
+    if (namedEmote) {
       for (const container of [emoteBar, photoPoseGroup]) {
-        const activeBtn = container?.querySelector(`[data-emote="${emote}"]`);
+        const activeBtn = container?.querySelector(`[data-emote="${namedEmote}"]`);
         if (activeBtn) {
           activeBtn.dataset.active = 'true';
           setTimeout(() => {
@@ -7782,11 +7795,111 @@ export function createHudSession(bridge) {
     }, 1800);
   }
 
+  function syncEmoteControlsState() {
+    const disabled = !emotesOnline || emoteCooldownActive;
+    if (emoteBar) {
+      if (!emotesOnline) {
+        emoteBar.dataset.offline = 'true';
+      } else {
+        delete emoteBar.dataset.offline;
+      }
+      if (emoteCooldownActive && emotesOnline) {
+        emoteBar.dataset.cooldown = 'true';
+      } else {
+        delete emoteBar.dataset.cooldown;
+      }
+    }
+    const controls = [
+      ...(emoteBar ? emoteBar.querySelectorAll('[data-emote], [data-emote-reaction]') : []),
+      ...(emotePickerToggle ? [emotePickerToggle] : []),
+      ...(photoPoseGroup ? photoPoseGroup.querySelectorAll('[data-emote]') : []),
+    ];
+    for (const control of controls) {
+      if (disabled) {
+        control.setAttribute('aria-disabled', 'true');
+      } else {
+        control.removeAttribute('aria-disabled');
+      }
+    }
+  }
+
+  function clearEmoteCooldown() {
+    clearTimeout(emoteCooldownTimer);
+    emoteCooldownTimer = null;
+    if (emoteCooldownActive) {
+      emoteCooldownActive = false;
+      syncEmoteControlsState();
+    }
+  }
+
+  function startEmoteCooldown() {
+    clearTimeout(emoteCooldownTimer);
+    emoteCooldownActive = true;
+    syncEmoteControlsState();
+    emoteCooldownTimer = setTimeout(() => {
+      emoteCooldownTimer = null;
+      emoteCooldownActive = false;
+      syncEmoteControlsState();
+    }, EMOTE_COOLDOWN);
+  }
+
+  function setEmotesEnabled(enabled) {
+    const online = Boolean(enabled);
+    if (online && !emotesOnline) {
+      lastEmoteFeedbackReason = null;
+      lastEmoteFeedbackAt = -Infinity;
+    }
+    emotesOnline = online;
+    if (!online) {
+      clearTimeout(emoteCooldownTimer);
+      emoteCooldownTimer = null;
+      emoteCooldownActive = false;
+    }
+    syncEmoteControlsState();
+  }
+
+  function showEmoteBlockedFeedback(reason, now = performance.now()) {
+    const isOffline = reason === 'offline';
+    const isDuplicateCooldown =
+      !isOffline &&
+      emoteFeedbackToastActive &&
+      lastEmoteFeedbackReason === 'cooldown' &&
+      lastEmoteFeedbackAt >= lastEmote;
+    const isDuplicateOffline =
+      isOffline &&
+      emoteFeedbackToastActive &&
+      lastEmoteFeedbackReason === 'offline' &&
+      now - lastEmoteFeedbackAt < EMOTE_OFFLINE_FEEDBACK_DEDUPE_MS;
+    if (isDuplicateCooldown || isDuplicateOffline) return;
+
+    const title = t(isOffline ? 'emote.offlineTitle' : 'emote.cooldownTitle');
+    const detail = t(isOffline ? 'emote.offlineDetail' : 'emote.cooldownDetail');
+    const dedupeKey = isOffline ? 'emote-offline' : 'emote-cooldown';
+    lastEmoteFeedbackReason = reason;
+    lastEmoteFeedbackAt = now;
+    showToast(title, detail, {
+      announce: false,
+      key: dedupeKey,
+      scope: 'room',
+      durationMs: 2600,
+    });
+    emoteFeedbackToastActive = true;
+    announcer.announcePolite(detail, { dedupeKey, forceRepeat: true });
+  }
+
   function sendEmote(emote) {
-    if (!self || !isSupportedEmote(emote) || socket?.readyState !== WebSocket.OPEN) return;
+    if (!self || !isSupportedEmote(emote)) return;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      showEmoteBlockedFeedback('offline');
+      return;
+    }
     const now = performance.now();
-    if (now - lastEmote < EMOTE_COOLDOWN) return;
+    if (now - lastEmote < EMOTE_COOLDOWN) {
+      showEmoteBlockedFeedback('cooldown', now);
+      return;
+    }
     lastEmote = now;
+    startEmoteCooldown();
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'emote', emote }));
     completeOnboardingStep('emote');
@@ -9622,6 +9735,7 @@ export function createHudSession(bridge) {
     rttProbe.stop({ reset: true });
     setChatEnabled(false);
     setRespawnEnabled(false);
+    setEmotesEnabled(false);
     showKickedBanner(retryAfterMs);
   }
 
@@ -9859,6 +9973,7 @@ export function createHudSession(bridge) {
     syncRoomUrl(assignedRoomId);
     setChatEnabled(true);
     setRespawnEnabled(true);
+    setEmotesEnabled(true);
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
     const preservedMicActive = isRoomSwitch && micState === 'on' && !isRoomMicsLockedForSelf();
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
@@ -10203,6 +10318,7 @@ export function createHudSession(bridge) {
       if (state !== 'idle') rttProbe.stop({ reset: true });
       setChatEnabled(state === 'idle');
       setRespawnEnabled(state === 'idle');
+      setEmotesEnabled(state === 'idle');
       if (state === 'waiting') {
         const seconds = Math.max(1, Math.ceil((delayMs ?? 0) / 1_000));
         showConnectionBanner(
@@ -10296,6 +10412,11 @@ export function createHudSession(bridge) {
     rosterRefreshExistingDirty = false;
     clearTimeout(selfEmoteTimer);
     activeSelfEmote = null;
+    clearEmoteCooldown();
+    emoteFeedbackToastActive = false;
+    lastEmoteFeedbackReason = null;
+    lastEmoteFeedbackAt = -Infinity;
+    setEmotesEnabled(true);
     updateRaiseHandUI();
     soloBannerController.reset();
     onboardingChecklist?.hide();
@@ -11806,12 +11927,15 @@ export function createHudSession(bridge) {
     const reactionBtn = event.target.closest('[data-emote-reaction]');
     if (reactionBtn) {
       const emoji = reactionBtn.dataset.emoteReaction;
+      const isKeyboard = event.detail === 0;
       overlayManager.close('emote-picker-popover', {
-        reason: 'programmatic',
-        restoreFocus: false,
+        reason: isKeyboard ? 'keyboard' : 'programmatic',
+        restoreFocus: isKeyboard,
       });
       sendEmote(emoji);
-      releaseHudFocus(event);
+      if (!isKeyboard) {
+        releaseHudFocus(event);
+      }
       return;
     }
     if (event.target.closest('#emote-picker-popover')) {
