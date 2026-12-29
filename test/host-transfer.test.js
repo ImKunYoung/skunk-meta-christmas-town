@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { Group } from 'three';
 import WebSocket from 'ws';
 import { createCityServer } from '../server/index.js';
@@ -291,6 +293,16 @@ test('transfer_host transfers custom room hostId, broadcasts room_settings, send
   assert.equal(observerUpdate.roomSettings.isHost, false);
   assert.equal(observerUpdate.roomSettings.hostId, colleagueWelcome.self.id);
 
+  const expectedTransfer = {
+    fromId: hostWelcome.self.id,
+    fromName: 'Elena',
+    toId: colleagueWelcome.self.id,
+    toName: 'Mateo',
+  };
+  assert.deepEqual(hostUpdate.hostTransfer, expectedTransfer);
+  assert.deepEqual(colleagueUpdate.hostTransfer, expectedTransfer);
+  assert.deepEqual(observerUpdate.hostTransfer, expectedTransfer);
+
   assert.deepEqual(modResult, {
     type: 'host_moderation_result',
     action: 'transfer_host',
@@ -467,10 +479,14 @@ test('Make host button uses 2-click 4-second confirmation and restores focus whe
   assert.equal(transfers.length, 0);
   assert.equal(card.hostTransferButton.dataset.confirm, 'true');
   assert.equal(card.hostTransferButton.dataset.confirmId, peer.id);
-  assert.equal(card.hostTransferButton.textContent, 'Confirm host?');
+  assert.equal(card.hostTransferButton.textContent, 'Transfer host now?');
   assert.equal(
     card.hostTransferButton.getAttribute('aria-label'),
-    'Confirm host? Transfer room host to Mateo',
+    'Transfer host now? Host controls transfer immediately to Mateo.',
+  );
+  assert.equal(
+    card.hostTransferButton.title,
+    'Transfer host now? Host controls transfer immediately to Mateo.',
   );
   assert.equal(announcements.length, 1);
   assert.equal(announcements[0].opts.dedupeKey, 'host-transfer-confirm');
@@ -480,6 +496,7 @@ test('Make host button uses 2-click 4-second confirmation and restores focus whe
   assert.deepEqual(transfers, [peer.id]);
   assert.equal(card.hostTransferButton.dataset.confirm, undefined);
   assert.equal(card.hostTransferButton.textContent, 'Make host');
+  assert.equal(card.hostTransferButton.title, 'Make host: Mateo');
 
   // When hostActionsRow hides after transfer while focus is on hostTransferButton, focus moves cleanly
   card.hostTransferButton.focus();
@@ -546,6 +563,18 @@ test('host transfer and badge i18n keys exist in EN/KO and satisfy WCAG SC 2.5.3
     'moderation.makeHostConfirm',
     'moderation.makeHostConfirmAria',
     'moderation.hostTransferredPeer',
+    'moderation.hostTransferFailedTitle',
+    'moderation.hostTransferFailedDetail',
+    'moderation.hostTransferOfflineDetail',
+    'moderation.hostTransferRateLimitedDetail',
+    'moderation.hostTransferDepartedDetail',
+    'moderation.hostTransferBlockedDetail',
+    'moderation.hostTransferNotHostDetail',
+    'toast.hostTransferredTitle',
+    'toast.hostTransferredDetail',
+    'toast.hostTransferredByDetail',
+    'toast.hostChangedTitle',
+    'toast.hostChangedByDetail',
   ];
   for (const key of keys) {
     const en = MESSAGES_EN_HUD[key];
@@ -659,4 +688,229 @@ test('host transfer confirmation preserves same-peer sync, resets on peer switch
   ]);
   assert.equal(card.hostTransferButton.dataset.confirm, undefined);
   assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
+});
+
+test('transfer_host emits structured host_moderation_rejected reasons for not_host, target_not_found, target_blocked, and rate_limited', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'reject-hall');
+  const guest = connectClient(srv.wsOrigin, srv.origin, 'reject-hall');
+  const blockedGuest = connectClient(srv.wsOrigin, srv.origin, 'reject-hall');
+  t.after(() => Promise.all([host.close(true), guest.close(true), blockedGuest.close(true)]));
+  await Promise.all([host.ready(), guest.ready(), blockedGuest.ready()]);
+
+  host.send({ type: 'join', name: 'Elena' });
+  const hostWelcome = await host.nextPacket((p) => p.type === 'welcome');
+  guest.send({ type: 'join', name: 'Mateo' });
+  const guestWelcome = await guest.nextPacket((p) => p.type === 'welcome');
+  blockedGuest.send({ type: 'join', name: 'Rico' });
+  const blockedWelcome = await blockedGuest.nextPacket((p) => p.type === 'welcome');
+
+  // 1. Non-host attempt -> not_host
+  guest.send({ type: 'transfer_host', targetId: hostWelcome.self.id });
+  assert.deepEqual(await guest.nextPacket((p) => p.type === 'host_moderation_rejected'), {
+    type: 'host_moderation_rejected',
+    action: 'transfer_host',
+    reason: 'not_host',
+  });
+
+  // 2. Departed / unknown target -> target_not_found
+  host.send({ type: 'transfer_host', targetId: 'departed-peer-404' });
+  assert.deepEqual(await host.nextPacket((p) => p.type === 'host_moderation_rejected'), {
+    type: 'host_moderation_rejected',
+    action: 'transfer_host',
+    reason: 'target_not_found',
+  });
+
+  // 3. Blocked target -> target_blocked
+  host.send({ type: 'block_peer', targetId: blockedWelcome.self.id, blocked: true });
+  await host.nextPacket((p) => p.type === 'block_peer');
+  host.send({ type: 'transfer_host', targetId: blockedWelcome.self.id });
+  assert.deepEqual(await host.nextPacket((p) => p.type === 'host_moderation_rejected'), {
+    type: 'host_moderation_rejected',
+    action: 'transfer_host',
+    reason: 'target_blocked',
+  });
+
+  // 4. Exhaust hostModeration burst (6) then transfer_host -> rate_limited
+  for (let i = 0; i < 6; i += 1) {
+    host.send({ type: 'mute_all' });
+    await host.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'mute_all');
+  }
+  host.send({ type: 'transfer_host', targetId: guestWelcome.self.id });
+  assert.deepEqual(await host.nextPacket((p) => p.type === 'host_moderation_rejected'), {
+    type: 'host_moderation_rejected',
+    action: 'transfer_host',
+    reason: 'rate_limited',
+  });
+});
+
+test('automatic host handoff on host departure omits manual hostTransfer attribution', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'auto-handoff-hall');
+  const nextPeer = connectClient(srv.wsOrigin, srv.origin, 'auto-handoff-hall');
+  t.after(() => Promise.all([host.close(true), nextPeer.close(true)]));
+  await Promise.all([host.ready(), nextPeer.ready()]);
+
+  host.send({ type: 'join', name: 'Elena' });
+  await host.nextPacket((p) => p.type === 'welcome');
+  nextPeer.send({ type: 'join', name: 'Mateo' });
+  const nextWelcome = await nextPeer.nextPacket((p) => p.type === 'welcome');
+
+  await host.close(true);
+  const autoUpdate = await nextPeer.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(autoUpdate.roomSettings.isHost, true);
+  assert.equal(autoUpdate.roomSettings.hostId, nextWelcome.self.id);
+  assert.equal('hostTransfer' in autoUpdate, false);
+});
+
+test('blocking a visitor hides hostTransferButton with safe focus fallback and separates Kick into a danger sub-group', () => {
+  setLocale('en');
+  const { doc, makeEl } = createMockDom();
+  const createVoiceIcon = (id, cls) => {
+    const el = makeEl('svg');
+    el.className = cls;
+    el.dataset.icon = id;
+    return el;
+  };
+  const card = createVisitorCardElement(doc, {
+    t,
+    createVoiceIcon,
+    createVoiceIconGroup: () => [makeEl('svg')],
+  });
+  card.item.hidden = false;
+  doc.body.append(card.item);
+
+  // hostKickButton is wrapped in a distinct .roster-actions-host-danger sub-group separate from hostTransferButton
+  assert.equal(card.hostTransferButton.parentElement, card.hostActionsRow);
+  assert.notEqual(card.hostKickButton.parentElement, card.hostActionsRow);
+  assert.equal(card.hostKickButton.parentElement?.className, 'roster-actions-host-danger');
+  assert.equal(card.hostActionsRow.contains(card.hostKickButton), true);
+
+  const controlsCss = readFileSync(new URL('../src/visitor-controls.css', import.meta.url), 'utf8');
+  assert.match(controlsCss, /\.roster-actions-host-danger\s*\{[^}]*margin-left:\s*auto/);
+
+  const peer = { id: 'peer-2', name: 'Mateo', mic: false, handRaised: false };
+  syncVisitorHostActions(card, peer, {
+    own: false,
+    isHost: true,
+    blocked: false,
+    translate: t,
+    doc,
+  });
+  assert.equal(card.hostTransferButton.hidden, false);
+
+  // Arm confirmation and focus hostTransferButton, then block the visitor
+  card.hostTransferButton.dataset.confirm = 'true';
+  card.hostTransferButton.dataset.confirmId = peer.id;
+  card.hostTransferButton.focus();
+  syncVisitorHostActions(card, peer, {
+    own: false,
+    isHost: true,
+    blocked: true,
+    translate: t,
+    doc,
+  });
+  assert.equal(card.hostTransferButton.hidden, true);
+  assert.equal(card.hostTransferButton.dataset.confirm, undefined);
+  assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
+  assert.equal(doc.activeElement, card.hostKickButton);
+
+  // Unblocking reveals hostTransferButton in its default (non-armed) state
+  syncVisitorHostActions(card, peer, {
+    own: false,
+    isHost: true,
+    blocked: false,
+    translate: t,
+    doc,
+  });
+  assert.equal(card.hostTransferButton.hidden, false);
+  assert.equal(card.hostTransferButton.textContent, 'Make host');
+  assert.equal(card.hostTransferButton.title, 'Make host: Mateo');
+});
+
+test('hud-session requestHostTransfer, host_moderation_rejected, and room_settings handle offline/blocked/server errors and room-wide transfer notices', () => {
+  setLocale('en');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const reqStart = hudSrc.indexOf('  function showHostTransferRejected(reason)');
+  const reqEnd = hudSrc.indexOf('\n  function requestHostKickPeer(', reqStart);
+  assert.ok(
+    reqStart !== -1 && reqEnd !== -1,
+    'expected showHostTransferRejected + requestHostTransfer',
+  );
+  const reqSnippet = hudSrc.slice(reqStart, reqEnd);
+
+  const toasts = [];
+  const announcements = [];
+  const sent = [];
+  let isHostFlag = true;
+  let socketState = 1; // OPEN
+  const blockedPeers = new Set();
+
+  const ctx = {
+    t,
+    blockedPeers,
+    WebSocket: { OPEN: 1, CLOSED: 3 },
+    isHostInCustomRoom: () => isHostFlag,
+    get socket() {
+      return {
+        readyState: socketState,
+        send: (payload) => sent.push(JSON.parse(payload)),
+      };
+    },
+    showToast: (title, detail, opts) => toasts.push({ title, detail, opts }),
+    announcer: {
+      announcePolite: (text, opts) => announcements.push({ text, opts }),
+    },
+  };
+  vm.runInNewContext(
+    `${reqSnippet}\nthis.showHostTransferRejected = showHostTransferRejected;\nthis.requestHostTransfer = requestHostTransfer;`,
+    ctx,
+  );
+
+  // Offline click shows localized offline error toast and polite announcement
+  socketState = 3;
+  ctx.requestHostTransfer('peer-2');
+  assert.equal(sent.length, 0);
+  assert.equal(toasts.at(-1).title, t('moderation.hostTransferFailedTitle'));
+  assert.equal(toasts.at(-1).detail, t('moderation.hostTransferOfflineDetail'));
+  assert.equal(announcements.at(-1).opts.dedupeKey, 'host-transfer-rejected');
+
+  // Blocked target shows blocked error toast without sending
+  socketState = 1;
+  blockedPeers.add('peer-2');
+  ctx.requestHostTransfer('peer-2');
+  assert.equal(sent.length, 0);
+  assert.equal(toasts.at(-1).detail, t('moderation.hostTransferBlockedDetail'));
+
+  // Non-host shows not_host error toast without sending
+  blockedPeers.clear();
+  isHostFlag = false;
+  ctx.requestHostTransfer('peer-2');
+  assert.equal(sent.length, 0);
+  assert.equal(toasts.at(-1).detail, t('moderation.hostTransferNotHostDetail'));
+
+  // Server rejection reasons map to distinct localized details
+  ctx.showHostTransferRejected('rate_limited');
+  assert.equal(toasts.at(-1).detail, t('moderation.hostTransferRateLimitedDetail'));
+  ctx.showHostTransferRejected('target_not_found');
+  assert.equal(toasts.at(-1).detail, t('moderation.hostTransferDepartedDetail'));
+
+  // Valid online unblocked host sends transfer_host
+  isHostFlag = true;
+  ctx.requestHostTransfer('peer-2');
+  assert.deepEqual(sent, [{ type: 'transfer_host', targetId: 'peer-2' }]);
+
+  // Verify switch handlers exist in hud-session.js
+  assert.match(
+    hudSrc,
+    /case 'host_moderation_rejected':\s*\{\s*if \(packet\.action === 'transfer_host'\)\s*\{\s*showHostTransferRejected\(packet\.reason\);/,
+  );
+  assert.match(hudSrc, /toast\.hostTransferredByDetail/);
+  assert.match(hudSrc, /toast\.hostChangedTitle/);
+  assert.match(hudSrc, /toast\.hostChangedByDetail/);
 });

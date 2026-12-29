@@ -1013,8 +1013,9 @@ export const MESSAGES_KO_HUD = {
   'moderation.kickConfirmAria': '{name}님을 방에서 내보내기 확인',
   'moderation.makeHost': '호스트 지정',
   'moderation.makeHostAria': '호스트 지정: {name}님',
-  'moderation.makeHostConfirm': '호스트 지정 확인?',
-  'moderation.makeHostConfirmAria': '호스트 지정 확인? {name}님에게 방 호스트 넘기기',
+  'moderation.makeHostConfirm': '지금 호스트 넘기기?',
+  'moderation.makeHostConfirmAria':
+    '지금 호스트 넘기기? 호스트 권한이 즉시 {name}님에게 넘어갑니다.',
   'moderation.mutedByHostTitle': '호스트가 마이크를 껐습니다',
   'moderation.mutedByHostDetail':
     '방 호스트가 내 마이크를 껐습니다. 원할 때 언제든 다시 켤 수 있습니다.',
@@ -1057,6 +1058,16 @@ export const MESSAGES_KO_HUD = {
   'moderation.undoKickAria': '{name}님 내보내기 실행 취소',
   'moderation.hostUnkickedPeer': '{name}님이 이제 방에 다시 입장할 수 있습니다.',
   'moderation.hostTransferredPeer': '{name}님에게 방 호스트를 넘겼습니다.',
+  'moderation.hostTransferFailedTitle': '방 호스트를 넘길 수 없습니다',
+  'moderation.hostTransferFailedDetail': '잠시 후 다시 시도해 주세요.',
+  'moderation.hostTransferOfflineDetail':
+    '오프라인 상태입니다. 다시 연결된 뒤 방 호스트를 넘겨 주세요.',
+  'moderation.hostTransferRateLimitedDetail':
+    '호스트 작업 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+  'moderation.hostTransferDepartedDetail': '해당 방문자가 더 이상 이 방에 없습니다.',
+  'moderation.hostTransferBlockedDetail':
+    '방 호스트를 넘기려면 먼저 이 방문자의 차단을 해제하세요.',
+  'moderation.hostTransferNotHostDetail': '현재 방 호스트만 호스트 권한을 넘길 수 있습니다.',
   'roster.hostBadge': '호스트',
   'roster.hostBadgeAria': '방 호스트',
   'room.hostPasscodeLabel': '방 비밀번호',
@@ -1082,6 +1093,10 @@ export const MESSAGES_KO_HUD = {
     '메인 광장이 가득 차서 열려 있는 보조 광장으로 자동 안내되었습니다.',
   'toast.hostTransferredTitle': '이제 방 호스트입니다',
   'toast.hostTransferredDetail': '방 잠금, 비공개 목록, 비밀번호 설정을 관리할 수 있습니다.',
+  'toast.hostTransferredByDetail':
+    '{name}님이 방 호스트를 넘겼습니다. 방 잠금, 비공개 목록, 비밀번호 설정을 관리할 수 있습니다.',
+  'toast.hostChangedTitle': '이제 {name}님이 방 호스트입니다',
+  'toast.hostChangedByDetail': '{fromName}님이 {toName}님에게 방 호스트를 넘겼습니다.',
   'toast.regionAria': '알림',
   'toast.dismiss': '닫기',
   'toast.dismissAria': '{title} 닫기',
