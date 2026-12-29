@@ -41,6 +41,10 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <span id="meeting-board-summary" class="meeting-board-summary sr-only" data-state="empty" data-i18n="meeting.boardSummaryEmpty">Empty</span>
     </button>
   </div>
+  <div id="meeting-lock-banner" class="meeting-lock-banner" hidden>
+    <svg class="meeting-lock-banner-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <p id="meeting-lock-banner-text" class="meeting-lock-banner-text"></p>
+  </div>
   <div id="meeting-slide-body" class="meeting-slide-body" role="tabpanel" aria-labelledby="meeting-slide-toggle" tabindex="0" hidden>
     <div class="meeting-slide-deck-actions reflow-row">
       <input id="meeting-slide-deck-input" type="file" accept=".md,.markdown,text/markdown,image/png,image/jpeg,image/webp" multiple aria-label="Choose Markdown or image slide deck" data-i18n-aria-label="meeting.deckInputAria" hidden tabindex="-1" />
@@ -90,6 +94,13 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
   </div>
   <div id="meeting-poll-body" class="meeting-poll-body" role="tabpanel" aria-labelledby="meeting-poll-toggle" hidden>
+    <div id="meeting-poll-empty" class="meeting-poll-empty" hidden>
+      <div class="meeting-poll-empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="12" width="4" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="10" y="6" width="4" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="16" y="10" width="4" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      </div>
+      <h2 id="meeting-poll-empty-title" class="meeting-poll-empty-title" data-i18n="meeting.pollEmptyTitle">No active poll yet</h2>
+      <p id="meeting-poll-empty-detail" class="meeting-poll-empty-detail"></p>
+    </div>
     <div id="meeting-poll-active" class="meeting-poll-active" hidden>
       <div class="meeting-poll-header reflow-row">
         <h2 id="meeting-poll-question" class="meeting-poll-question"></h2>
@@ -141,7 +152,6 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <p id="meeting-notes-meta" class="meeting-notes-meta"></p>
       <span id="meeting-notes-save-state" class="meeting-notes-save-state" hidden></span>
     </div>
-    <p id="meeting-notes-lock-notice" class="meeting-notes-lock-notice" hidden></p>
     <label for="meeting-notes-title-input" class="meeting-notes-field">
       <span class="meeting-notes-field-label" data-i18n="meeting.notesTitleLabel">Title</span>
       <input id="meeting-notes-title-input" class="meeting-notes-input" type="text" maxlength="100" autocomplete="off" placeholder="Agenda or meeting topic" data-i18n-placeholder="meeting.notesTitlePlaceholder" />
@@ -157,7 +167,6 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
   </div>
   <div id="meeting-board-body" class="meeting-board-body" role="tabpanel" aria-labelledby="meeting-board-toggle" hidden>
-    <p id="meeting-board-lock-notice" class="meeting-board-lock-notice" hidden></p>
     <div class="meeting-board-toolbar reflow-row">
       <div class="meeting-board-tools" role="group" aria-label="Whiteboard drawing tools" data-i18n-aria-label="meeting.boardToolsAria">
         <button id="meeting-board-tool-pen" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="pen" aria-pressed="true" data-i18n="meeting.boardToolPen">Pen</button>

@@ -2728,3 +2728,255 @@ test('createPrivateMeetingRuntime transfers focus when removing poll option rows
   assert.equal(rows[2].hidden, true);
   assert.equal(doc.activeElement, input1);
 });
+
+test('MEETING_SLIDE_READER_HTML places #meeting-lock-banner between tabs and panels and includes #meeting-poll-empty', () => {
+  const tabsIdx = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-drawer-tabs"');
+  const bannerIdx = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-lock-banner"');
+  const slideBodyIdx = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-slide-body"');
+  const pollBodyIdx = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-poll-body"');
+  const pollEmptyIdx = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-poll-empty"');
+  const pollActiveIdx = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-poll-active"');
+
+  assert.ok(tabsIdx >= 0 && bannerIdx > tabsIdx && slideBodyIdx > bannerIdx);
+  assert.ok(pollBodyIdx >= 0 && pollEmptyIdx > pollBodyIdx && pollActiveIdx > pollEmptyIdx);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-lock-banner-text"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-poll-empty-title"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-poll-empty-detail"/);
+  assert.doesNotMatch(MEETING_SLIDE_READER_HTML, /id="meeting-notes-lock-notice"/);
+  assert.doesNotMatch(MEETING_SLIDE_READER_HTML, /id="meeting-board-lock-notice"/);
+});
+
+test('shared lock banner and Poll empty state synchronize across tabs, poll launch, unlock, and locale refresh', () => {
+  setLocale('en');
+  const { byId, getElementById } = createRuntimeTestDom();
+  const extraIds = [
+    'meeting-lock-banner',
+    'meeting-lock-banner-text',
+    'meeting-poll-empty',
+    'meeting-poll-empty-title',
+    'meeting-poll-empty-detail',
+    'meeting-board-toggle',
+    'meeting-board-body',
+  ];
+  for (const id of extraIds) {
+    const el = {
+      id,
+      hidden: id !== 'meeting-board-toggle',
+      disabled: false,
+      textContent: '',
+      dataset: {},
+      attributes: new Map(),
+      listeners: new Map(),
+      setAttribute(name, value) {
+        this.attributes.set(name, String(value));
+      },
+      getAttribute(name) {
+        return this.attributes.get(name) ?? null;
+      },
+      addEventListener(type, fn) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      },
+      dispatchEvent(evt) {
+        for (const fn of this.listeners.get(evt.type) ?? []) fn(evt);
+      },
+      click() {
+        this.dispatchEvent({ type: 'click', preventDefault() {} });
+      },
+      focus() {},
+      querySelector() {
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+    };
+    byId.set(id, el);
+  }
+
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  let isHost = false;
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    getIsRoomHost: () => isHost,
+    getActiveZone: () => consejo,
+    getWorld: () => ({
+      getMeetingSlide: (spotId) => ({
+        spotId,
+        index: 0,
+        total: 4,
+        title: 'Slide 1',
+        bullets: [],
+        footer: '1/4',
+      }),
+    }),
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // Another user claims presenter lock while all tabs are collapsed -> banner stays hidden.
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: 'other-1',
+    presenterName: 'Alma',
+  });
+  assert.equal(byId.get('meeting-lock-banner').hidden, true);
+
+  // Opening Poll tab with no active poll shows shared banner and Poll empty state (not blank).
+  byId.get('meeting-poll-toggle').click();
+  assert.equal(byId.get('meeting-poll-body').hidden, false);
+  assert.equal(byId.get('meeting-lock-banner').hidden, false);
+  assert.equal(byId.get('meeting-lock-banner').dataset.tab, 'poll');
+  assert.match(byId.get('meeting-lock-banner-text').textContent, /Alma/);
+  assert.match(byId.get('meeting-lock-banner-text').textContent, /polls/i);
+  assert.equal(byId.get('meeting-poll-empty').hidden, false);
+  assert.equal(byId.get('meeting-poll-empty-title').textContent, t('meeting.pollEmptyTitle'));
+  assert.match(byId.get('meeting-poll-empty-detail').textContent, /Alma/);
+  assert.equal(byId.get('meeting-poll-form').hidden, true);
+  assert.equal(byId.get('meeting-poll-active').hidden, true);
+
+  // Switching to Timer, Slides, Notes, and Board updates banner copy per tab.
+  byId.get('meeting-timer-toggle').click();
+  assert.equal(byId.get('meeting-lock-banner').hidden, false);
+  assert.equal(byId.get('meeting-lock-banner').dataset.tab, 'timer');
+  assert.match(byId.get('meeting-lock-banner-text').textContent, /timer/i);
+  assert.equal(byId.get('meeting-timer-start').disabled, true);
+
+  byId.get('meeting-slide-toggle').click();
+  assert.equal(byId.get('meeting-lock-banner').dataset.tab, 'slide');
+  assert.match(byId.get('meeting-lock-banner-text').textContent, /slides/i);
+
+  byId.get('meeting-notes-toggle').click();
+  assert.equal(byId.get('meeting-lock-banner').dataset.tab, 'notes');
+  assert.match(byId.get('meeting-lock-banner-text').textContent, /Notes are read-only/);
+
+  byId.get('meeting-board-toggle').click();
+  assert.equal(byId.get('meeting-lock-banner').dataset.tab, 'board');
+  assert.match(byId.get('meeting-lock-banner-text').textContent, /Board is read-only/);
+
+  isHost = true;
+  runtime.syncPresenter(consejo.id);
+  assert.match(byId.get('meeting-lock-banner-text').textContent, /host/i);
+  isHost = false;
+  runtime.syncPresenter(consejo.id);
+
+  // Collapsing the active tab hides the shared banner.
+  byId.get('meeting-board-toggle').click();
+  assert.equal(byId.get('meeting-lock-banner').hidden, true);
+
+  // Re-open Poll tab in Korean -> localized banner & empty state.
+  byId.get('meeting-poll-toggle').click();
+  setLocale('ko');
+  runtime.refreshLocale();
+  assert.match(byId.get('meeting-lock-banner-text').textContent, /[가-힣]/);
+  assert.match(byId.get('meeting-poll-empty-title').textContent, /[가-힣]/);
+  assert.match(byId.get('meeting-poll-empty-detail').textContent, /Alma/);
+  setLocale('en');
+  runtime.refreshLocale();
+
+  // Launching an open poll while locked hides empty state, shows active poll, keeps voting enabled, hides management buttons.
+  const pollOptionsEl = byId.get('meeting-poll-options');
+  const createdButtons = [];
+  pollOptionsEl.ownerDocument = {
+    createElement(tag) {
+      const node = {
+        tagName: tag.toUpperCase(),
+        type: '',
+        className: '',
+        textContent: '',
+        disabled: false,
+        hidden: false,
+        style: {},
+        dataset: {},
+        children: [],
+        attributes: new Map(),
+        setAttribute(k, v) {
+          this.attributes.set(k, String(v));
+        },
+        getAttribute(k) {
+          return this.attributes.get(k) ?? null;
+        },
+        appendChild(child) {
+          this.children.push(child);
+        },
+        addEventListener() {},
+      };
+      if (tag === 'button') createdButtons.push(node);
+      return node;
+    },
+  };
+  pollOptionsEl.replaceChildren = (...nodes) => {
+    pollOptionsEl.children = nodes;
+  };
+
+  runtime.applyPacket({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: consejo.id,
+    actorId: 'other-1',
+    actorName: 'Alma',
+    poll: {
+      id: 'poll-locked-1',
+      question: 'Next stop?',
+      options: [
+        { id: 'opt-0', label: 'Cafe', votes: 0 },
+        { id: 'opt-1', label: 'Plaza', votes: 0 },
+      ],
+      totalVotes: 0,
+      votesByPlayer: {},
+      status: 'open',
+      createdById: 'other-1',
+      createdByName: 'Alma',
+    },
+  });
+  assert.equal(byId.get('meeting-poll-empty').hidden, true);
+  assert.equal(byId.get('meeting-poll-active').hidden, false);
+  assert.equal(byId.get('meeting-lock-banner').hidden, false);
+  assert.equal(createdButtons.length, 2);
+  assert.equal(createdButtons[0].disabled, false);
+  assert.equal(createdButtons[1].disabled, false);
+  assert.equal(byId.get('meeting-poll-close').hidden, true);
+  assert.equal(byId.get('meeting-poll-new').hidden, true);
+  assert.equal(byId.get('meeting-poll-clear').hidden, true);
+
+  // Clearing the poll while still locked restores the empty state.
+  runtime.applyPacket({
+    type: 'meeting_poll',
+    action: 'clear',
+    spotId: consejo.id,
+    actorId: 'other-1',
+    actorName: 'Alma',
+    poll: null,
+  });
+  assert.equal(byId.get('meeting-poll-empty').hidden, false);
+  assert.equal(byId.get('meeting-poll-form').hidden, true);
+
+  // Releasing presenter lock hides banner and empty state, reveals Poll composer, and re-enables Timer controls.
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: null,
+    presenterName: '',
+  });
+  assert.equal(byId.get('meeting-lock-banner').hidden, true);
+  assert.equal(byId.get('meeting-poll-empty').hidden, true);
+  assert.equal(byId.get('meeting-poll-form').hidden, false);
+
+  byId.get('meeting-timer-toggle').click();
+  assert.equal(byId.get('meeting-lock-banner').hidden, true);
+  assert.equal(byId.get('meeting-timer-start').disabled, false);
+
+  runtime.reset();
+});

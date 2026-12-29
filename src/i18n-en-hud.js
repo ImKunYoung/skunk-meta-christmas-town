@@ -549,8 +549,13 @@ export const MESSAGES_EN_HUD = {
   'meeting.presenterLockedBy': 'Presenter: {name}',
   'meeting.presenterSelf': 'Presenting',
   'meeting.presenterClaimedAnnounce':
-    '{name} locked presenter controls for slides, polls, and timer.',
+    '{name} locked presenter controls for slides, timer, polls, and notes.',
   'meeting.presenterReleasedAnnounce': 'Presenter controls are now open to everyone.',
+  'meeting.lockBannerSlides':
+    'Presenter lock active ({name}). Only {name} can advance slides or upload decks.',
+  'meeting.lockBannerTimer': 'Presenter lock active ({name}). Only {name} can control the timer.',
+  'meeting.lockBannerPoll':
+    'Presenter lock active ({name}). Only {name} can launch or manage polls.',
   'meeting.slideAnnounce': 'Slide {current} of {total}: {title}. {details}',
   'meeting.slideSyncedAnnounce':
     '{presenter} switched to slide {current} of {total}: {title}. {details}',
@@ -620,6 +625,10 @@ export const MESSAGES_EN_HUD = {
   'meeting.pollCreatedToast': '{name} started a poll: {question}',
   'meeting.pollClosedToast': '{name} closed the poll.',
   'meeting.pollClearedToast': '{name} cleared the poll.',
+  'meeting.pollEmptyTitle': 'No active poll yet',
+  'meeting.pollEmptyDetail': 'When {name} launches a poll, you can cast your vote here.',
+  'meeting.pollEmptyDetailUnnamed':
+    'When the presenter launches a poll, you can cast your vote here.',
   'meeting.notesLabel': 'Notes',
   'meeting.notesTabLabel': 'Notes',
   'meeting.notesSummaryEmpty': 'Empty',

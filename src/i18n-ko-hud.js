@@ -549,8 +549,13 @@ export const MESSAGES_KO_HUD = {
   'meeting.presenterLockedBy': '발표자: {name}',
   'meeting.presenterSelf': '발표 중',
   'meeting.presenterClaimedAnnounce':
-    '{name}님이 슬라이드, 투표, 타이머의 발표자 제어를 잠갔습니다.',
+    '{name}님이 슬라이드, 타이머, 투표, 노트의 발표자 제어를 잠갔습니다.',
   'meeting.presenterReleasedAnnounce': '발표자 제어 잠금이 해제되어 누구나 조작할 수 있습니다.',
+  'meeting.lockBannerSlides':
+    '발표자 잠금 중 ({name}). {name}님만 슬라이드를 넘기거나 덱을 업로드할 수 있습니다.',
+  'meeting.lockBannerTimer': '발표자 잠금 중 ({name}). {name}님만 타이머를 조작할 수 있습니다.',
+  'meeting.lockBannerPoll':
+    '발표자 잠금 중 ({name}). {name}님만 투표를 시작하거나 관리할 수 있습니다.',
   'meeting.slideAnnounce': '슬라이드 {current} / {total}: {title}. {details}',
   'meeting.slideSyncedAnnounce':
     '{presenter}님이 슬라이드 {current} / {total}(으)로 전환했습니다: {title}. {details}',
@@ -622,6 +627,9 @@ export const MESSAGES_KO_HUD = {
   'meeting.pollCreatedToast': '{name}님이 투표를 시작했습니다: {question}',
   'meeting.pollClosedToast': '{name}님이 투표를 마감했습니다.',
   'meeting.pollClearedToast': '{name}님이 투표를 지웠습니다.',
+  'meeting.pollEmptyTitle': '진행 중인 투표가 없습니다',
+  'meeting.pollEmptyDetail': '{name}님이 투표를 시작하면 여기에서 투표할 수 있습니다.',
+  'meeting.pollEmptyDetailUnnamed': '발표자가 투표를 시작하면 여기에서 투표할 수 있습니다.',
   'meeting.notesLabel': '회의 노트',
   'meeting.notesTabLabel': '노트',
   'meeting.notesSummaryEmpty': '비어 있음',

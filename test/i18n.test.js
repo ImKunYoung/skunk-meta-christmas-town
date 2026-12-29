@@ -2463,3 +2463,38 @@ test('alebrije archetypes and collection milestone HUD keys have EN/KO parity, H
     );
   }
 });
+
+test('meeting presenter lock announcement includes notes and shared lock banner / Poll empty state keys have EN/KO parity', () => {
+  assert.match(MESSAGES.en['meeting.presenterClaimedAnnounce'], /\bnotes\b/i);
+  assert.match(MESSAGES.ko['meeting.presenterClaimedAnnounce'], /노트/);
+
+  const placeholderRe = /\{[a-zA-Z0-9_]+\}/g;
+  const extractPlaceholders = (str) => (str.match(placeholderRe) ?? []).sort();
+
+  const keys = [
+    'meeting.presenterClaimedAnnounce',
+    'meeting.lockBannerSlides',
+    'meeting.lockBannerTimer',
+    'meeting.lockBannerPoll',
+    'meeting.notesLockedNotice',
+    'meeting.boardLockedNotice',
+    'meeting.boardLockedHostNotice',
+    'meeting.pollEmptyTitle',
+    'meeting.pollEmptyDetail',
+    'meeting.pollEmptyDetailUnnamed',
+  ];
+
+  for (const key of keys) {
+    const enVal = MESSAGES.en[key];
+    const koVal = MESSAGES.ko[key];
+    assert.ok(typeof enVal === 'string' && enVal.trim().length > 0, `Missing EN key: ${key}`);
+    assert.ok(typeof koVal === 'string' && koVal.trim().length > 0, `Missing KO key: ${key}`);
+    assert.ok(!HANGUL.test(enVal), `Hangul leaked in EN key ${key}: ${enVal}`);
+    assert.ok(HANGUL.test(koVal), `Expected Hangul in KO key ${key}: ${koVal}`);
+    assert.deepEqual(
+      extractPlaceholders(koVal),
+      extractPlaceholders(enVal),
+      `Placeholder mismatch between EN and KO for ${key}`,
+    );
+  }
+});
