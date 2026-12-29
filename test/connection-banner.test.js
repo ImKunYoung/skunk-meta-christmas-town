@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAnnouncer } from '../src/announcer.js';
-import { createConnectionBannerController, isAriaDisabled } from '../src/connection-banner.js';
+import {
+  createConnectionBannerController,
+  formatCooldownClock,
+  isAriaDisabled,
+} from '../src/connection-banner.js';
 import { createReconnectController } from '../src/reconnect.js';
 
 function createMockElement(id, docState) {
@@ -50,6 +54,8 @@ function createHarness() {
   const messageEl = bannerEl.addChild(createMockElement('connection-message', docState));
   const actionsEl = bannerEl.addChild(createMockElement('connection-actions', docState));
   const retryButtonEl = actionsEl.addChild(createMockElement('retry-connect', docState));
+  const mainPlazaButtonEl = actionsEl.addChild(createMockElement('join-main-plaza', docState));
+  mainPlazaButtonEl.hidden = true;
   const returnButtonEl = actionsEl.addChild(createMockElement('return-arrival', docState));
   const hudTitleEl = createMockElement('hud-title', docState);
   const worldEl = createMockElement('world', docState);
@@ -76,6 +82,7 @@ function createHarness() {
     messageEl,
     actionsEl,
     retryButtonEl,
+    mainPlazaButtonEl,
     doc: docState,
     focusFallback: () => hudTitleEl.focus({ preventScroll: true }),
     announcer,
@@ -125,6 +132,7 @@ function createHarness() {
     messageEl,
     actionsEl,
     retryButtonEl,
+    mainPlazaButtonEl,
     returnButtonEl,
     hudTitleEl,
     worldEl,
@@ -391,4 +399,89 @@ test('countdown interval is cleared on subsequent show, hide, and destroy', () =
   assert.equal(h.intervals.size, 1);
   h.controller.destroy();
   assert.equal(h.intervals.size, 0, 'destroy() must clear active countdown interval');
+});
+
+test('formatCooldownClock formats M:SS values cleanly', () => {
+  assert.equal(formatCooldownClock(0), '0:00');
+  assert.equal(formatCooldownClock(5), '0:05');
+  assert.equal(formatCooldownClock(60), '1:00');
+  assert.equal(formatCooldownClock(298), '4:58');
+  assert.equal(formatCooldownClock(300), '5:00');
+  assert.equal(formatCooldownClock(-10), '0:00');
+});
+
+test('kicked state shows Main Plaza action, disables retry during cooldown, announces assertively once, and enables retry at zero', () => {
+  const h = createHarness();
+  let endedCount = 0;
+
+  h.controller.show(
+    'kicked',
+    'You were removed from this room by the host. You can rejoin in 0:02.',
+    {
+      showActions: true,
+      showMainPlaza: true,
+      retryDisabled: true,
+      enableRetryOnCountdownEnd: true,
+      countdownSeconds: 2,
+      formatCountdown: (seconds) =>
+        seconds <= 0
+          ? 'You were removed from this room by the host. You can try rejoining now or head to Main Plaza.'
+          : `You were removed from this room by the host. You can rejoin in ${formatCooldownClock(seconds)}.`,
+      formatRetryLabel: (seconds) =>
+        seconds <= 0 ? 'Rejoin room' : `Rejoin in ${formatCooldownClock(seconds)}`,
+      onCountdownEnd: () => {
+        endedCount += 1;
+        h.controller.updateMessage(
+          'You were removed from this room by the host. You can try rejoining now or head to Main Plaza.',
+        );
+      },
+    },
+  );
+
+  assert.equal(h.bannerEl.hidden, false);
+  assert.equal(h.bannerEl.dataset.state, 'kicked');
+  assert.equal(h.mainPlazaButtonEl.hidden, false);
+  assert.equal(h.retryButtonEl.getAttribute('aria-disabled'), 'true');
+  assert.equal(h.retryButtonEl.textContent, 'Rejoin in 0:02');
+  assert.equal(isAriaDisabled(h.retryButtonEl), true);
+
+  // Degraded cannot overwrite kicked state
+  assert.equal(h.controller.show('degraded', 'Poor connection'), false);
+  assert.equal(h.bannerEl.dataset.state, 'kicked');
+
+  // Assertive live announcement on initial kick
+  h.flushFrames();
+  assert.equal(
+    h.assertiveEl.textContent,
+    'You were removed from this room by the host. You can rejoin in 0:02.',
+  );
+  h.assertiveEl.textContent = '';
+  h.politeEl.textContent = '';
+
+  // Tick 1: silent update to 0:01, retry remains aria-disabled
+  h.tickIntervals();
+  h.flushFrames();
+  assert.equal(
+    h.messageEl.textContent,
+    'You were removed from this room by the host. You can rejoin in 0:01.',
+  );
+  assert.equal(h.retryButtonEl.textContent, 'Rejoin in 0:01');
+  assert.equal(isAriaDisabled(h.retryButtonEl), true);
+  assert.equal(h.assertiveEl.textContent, '');
+  assert.equal(h.politeEl.textContent, '');
+
+  // Tick 2: reaches 0, re-enables retry as Rejoin room and invokes onCountdownEnd
+  h.tickIntervals();
+  h.flushFrames();
+  assert.equal(h.intervals.size, 0);
+  assert.equal(isAriaDisabled(h.retryButtonEl), false);
+  assert.equal(h.retryButtonEl.textContent, 'Rejoin room');
+  assert.equal(endedCount, 1);
+
+  // Hide resets Main Plaza visibility and clears state
+  h.mainPlazaButtonEl.focus();
+  h.controller.hide();
+  assert.equal(h.bannerEl.hidden, true);
+  assert.equal(h.mainPlazaButtonEl.hidden, true);
+  assert.equal(h.docState.activeElement, h.hudTitleEl);
 });

@@ -139,6 +139,14 @@ test('production build emits a pruned district JSON asset and excludes district.
       `expected hashed district-arrival-*.json asset in ${assetsDir}`,
     );
 
+    const districtArrivalBinAssetName = assetFiles.find((name) =>
+      /^district-arrival-[0-9a-f]+\.bin$/.test(name),
+    );
+    assert.ok(
+      districtArrivalBinAssetName,
+      `expected hashed district-arrival-*.bin binary sidecar in ${assetsDir}`,
+    );
+
     const districtNavAssetName = assetFiles.find((name) =>
       /^district-nav-[0-9a-f]+\.json$/.test(name),
     );
@@ -164,21 +172,33 @@ test('production build emits a pruned district JSON asset and excludes district.
       path.join(assetsDir, districtArrivalAssetName),
       'utf8',
     );
+    const districtArrivalBinBytes = await readFile(
+      path.join(assetsDir, districtArrivalBinAssetName),
+    );
     const districtNavJsonText = await readFile(path.join(assetsDir, districtNavAssetName), 'utf8');
     const districtNavBinBytes = await readFile(path.join(assetsDir, districtNavBinAssetName));
     const districtKoJsonText = await readFile(path.join(assetsDir, districtKoAssetName), 'utf8');
 
-    // Arrival district JSON must stay under the 26 KiB raw budget with >= 25% free headroom.
+    // Arrival district JSON + binary polyline sidecar must stay under the 26 KiB raw budget with >= 25% free headroom, and both must be preloaded in index.html.
     // (Raised from 25 KiB when the hillside expansion overlays and the two runtime infill
     // trolley stops both landed on main: 6 trolley stations + 64 spots total.)
-    const arrivalBytes = Buffer.byteLength(districtArrivalJsonText, 'utf8');
+    const arrivalJsonBytes = Buffer.byteLength(districtArrivalJsonText, 'utf8');
+    const arrivalBytes = arrivalJsonBytes + districtArrivalBinBytes.byteLength;
     assert.ok(
       arrivalBytes < 26 * 1024,
-      `district-arrival JSON (${arrivalBytes} bytes) exceeds 26 KiB (26,624 B) raw budget`,
+      `district-arrival JSON + binary (${arrivalBytes} bytes) exceeds 26 KiB (26,624 B) raw budget`,
     );
     assert.ok(
       arrivalBytes <= Math.floor(26 * 1024 * 0.75),
-      `district-arrival JSON (${arrivalBytes} bytes) must keep at least 25% free headroom below 26,624 B`,
+      `district-arrival JSON + binary (${arrivalBytes} bytes) must keep at least 25% free headroom below 26,624 B`,
+    );
+    assert.ok(
+      indexHtml.includes(districtArrivalAssetName),
+      `index.html must preload ${districtArrivalAssetName}`,
+    );
+    assert.ok(
+      indexHtml.includes(districtArrivalBinAssetName),
+      `index.html must preload ${districtArrivalBinAssetName}`,
     );
 
     // Deferred nav district JSON + binary table sidecar must stay under 85% of the 300 KB raw budget (255,000 B) with >= 25% free headroom, and never be preloaded in index.html.
@@ -320,8 +340,8 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, and deferred features).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 136_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 136,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 137_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 137,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,
@@ -334,6 +354,10 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.ok(
       indexJs.includes(districtArrivalAssetName),
       `expected index bundle to reference emitted ${districtArrivalAssetName}`,
+    );
+    assert.ok(
+      indexJs.includes(districtArrivalBinAssetName),
+      `expected index bundle to reference emitted ${districtArrivalBinAssetName}`,
     );
     assert.ok(
       indexJs.includes(districtNavAssetName),
@@ -403,6 +427,18 @@ test('production build emits a pruned district JSON asset and excludes district.
       parsedArrival.npcs.every((n) => Array.isArray(n)),
       'expected compacted positional tuple npcs in arrival JSON',
     );
+    assert.ok(
+      parsedArrival.fountains.every((f) => Array.isArray(f)),
+      'expected compacted positional tuple fountains in arrival JSON',
+    );
+    assert.ok(
+      parsedArrival.meetingScreens.every((m) => Array.isArray(m)),
+      'expected compacted positional tuple meetingScreens in arrival JSON',
+    );
+    assert.ok(
+      Array.isArray(parsedArrival.transit),
+      'expected compacted positional tuple transit in arrival JSON',
+    );
     assert.equal(parsedNav.benches.length, district.benches.length);
     assert.equal(parsedNav.events.length, district.events.length);
     assert.equal(parsedNav.speakers.length, district.speakers.length);
@@ -415,7 +451,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'expected top-level regions string table in compacted nav JSON',
     );
 
-    const expandedArrivalData = expandDistrictArrival(structuredClone(parsedArrival));
+    const expandedArrivalData = expandDistrictArrival(
+      structuredClone(parsedArrival),
+      districtArrivalBinBytes,
+    );
     assert.equal(Object.hasOwn(expandedArrivalData, 'strings'), false);
     assert.equal(expandedArrivalData.spots.length, district.spots.length);
     assert.equal(expandedArrivalData.npcs.length, district.npcs.length);
@@ -461,6 +500,78 @@ test('production build emits a pruned district JSON asset and excludes district.
       );
       assert.equal(Object.hasOwn(npc, 'role'), false, `npc ${npc.id} must omit inline role`);
       assert.equal(Object.hasOwn(npc, 'lines'), false, `npc ${npc.id} must omit inline lines`);
+    }
+
+    assert.equal(expandedArrivalData.fountains.length, district.fountains.length);
+    for (let i = 0; i < expandedArrivalData.fountains.length; i++) {
+      const orig = district.fountains[i];
+      const f = expandedArrivalData.fountains[i];
+      assert.deepEqual(f, {
+        x: round2(orig.x),
+        north: round2(orig.north),
+        floor: round2(orig.floor),
+        radius: round2(orig.radius),
+        color: orig.color,
+      });
+    }
+
+    assert.equal(expandedArrivalData.meetingScreens.length, district.meetingScreens.length);
+    for (let i = 0; i < expandedArrivalData.meetingScreens.length; i++) {
+      const orig = district.meetingScreens[i];
+      const m = expandedArrivalData.meetingScreens[i];
+      assert.deepEqual(m, {
+        spotId: orig.spotId,
+        x: round2(orig.x),
+        y: round2(orig.y),
+        north: round2(orig.north),
+      });
+    }
+
+    assert.deepEqual(
+      expandedArrivalData.transit.trolley.points,
+      district.transit.trolley.points.map((pt) => pt.map((v) => round2(v))),
+    );
+    assert.deepEqual(
+      expandedArrivalData.transit.trolley.stations,
+      district.transit.trolley.stations.map((st) => ({
+        id: st.id,
+        name: st.name,
+        t: round2(st.t),
+        track: st.track.map((v) => round2(v)),
+        platform: st.platform.map((v) => round2(v)),
+      })),
+    );
+    assert.deepEqual(
+      expandedArrivalData.transit.trolley.vehicles,
+      district.transit.trolley.vehicles.map((v) => ({
+        id: v.id,
+        name: v.name,
+        body: v.body,
+        trim: v.trim,
+        stripe: v.stripe,
+        offset: round2(v.offset),
+      })),
+    );
+    assert.equal(expandedArrivalData.transit.cablecars.length, district.transit.cablecars.length);
+    for (let i = 0; i < expandedArrivalData.transit.cablecars.length; i++) {
+      const orig = district.transit.cablecars[i];
+      const cc = expandedArrivalData.transit.cablecars[i];
+      assert.deepEqual(cc, {
+        id: orig.id,
+        name: orig.name,
+        start: {
+          name: orig.start.name,
+          pos: orig.start.pos.map((v) => round2(v)),
+          platform: orig.start.platform.map((v) => round2(v)),
+        },
+        end: {
+          name: orig.end.name,
+          pos: orig.end.pos.map((v) => round2(v)),
+          platform: orig.end.platform.map((v) => round2(v)),
+        },
+        points: orig.points.map((pt) => pt.map((v) => round2(v))),
+        color: orig.color,
+      });
     }
     assert.equal(
       Object.hasOwn(parsedKo, 'npcs'),

@@ -146,15 +146,15 @@ def build():
     return layout
 
 
-def _round_deep(val):
+def _round_deep(val, digits=4):
     if isinstance(val, float):
-        return round(val, 4)
+        return round(val, digits)
     if isinstance(val, list):
-        return [_round_deep(v) for v in val]
+        return [_round_deep(v, digits) for v in val]
     if isinstance(val, tuple):
-        return [_round_deep(v) for v in val]
+        return [_round_deep(v, digits) for v in val]
     if isinstance(val, dict):
-        return {k: _round_deep(v) for k, v in val.items()}
+        return {k: _round_deep(v, digits) for k, v in val.items()}
     return val
 
 
@@ -180,6 +180,29 @@ def _optimize_city_glb(root, target):
         raise RuntimeError(
             f'GLB optimization failed (exit {exc.returncode}) while running {optimizer}'
         ) from exc
+
+
+def build_nav_payload(layout):
+    return {
+        'walks': _round_deep(layout.walks),
+        'quads': _round_deep(layout.quads),
+        'boxes': _round_deep(layout.boxes),
+        'obbs': _round_deep(layout.obbs),
+        'circles': _round_deep(layout.circles),
+        'spawns': SPAWNS,
+        'entrances': _round_deep(layout.entrances),
+        'interiors': _round_deep(layout.interiors),
+        'benches': _round_deep(layout.benches),
+        'spots': _round_deep(layout.spots),
+        'events': _round_deep(layout.events),
+        'npcs': _round_deep(layout.npcs, 6),
+        'speakers': _round_deep(layout.speakers),
+        'fountains': _round_deep(layout.fountains),
+        'transit': _round_deep(layout.transit),
+        'alebrijes': _round_deep(layout.alebrijes),
+        'meetingScreens': _round_deep(layout.meetingScreens),
+        'overlays': _round_deep(layout.overlays),
+    }
 
 
 def export(layout, root=ROOT, skip_optimize=None):
@@ -216,26 +239,7 @@ def export(layout, root=ROOT, skip_optimize=None):
     if result != {'FINISHED'}:
         raise RuntimeError(f'glTF export failed: {result}')
 
-    nav = {
-        'walks': _round_deep(layout.walks),
-        'quads': _round_deep(layout.quads),
-        'boxes': _round_deep(layout.boxes),
-        'obbs': _round_deep(layout.obbs),
-        'circles': _round_deep(layout.circles),
-        'spawns': SPAWNS,
-        'entrances': _round_deep(layout.entrances),
-        'interiors': _round_deep(layout.interiors),
-        'benches': _round_deep(layout.benches),
-        'spots': _round_deep(layout.spots),
-        'events': _round_deep(layout.events),
-        'npcs': _round_deep(layout.npcs),
-        'speakers': _round_deep(layout.speakers),
-        'fountains': _round_deep(layout.fountains),
-        'transit': _round_deep(layout.transit),
-        'alebrijes': _round_deep(layout.alebrijes),
-        'meetingScreens': _round_deep(layout.meetingScreens),
-        'overlays': _round_deep(layout.overlays),
-    }
+    nav = build_nav_payload(layout)
 
     (root / 'shared/district.json').write_text(
         json.dumps(nav, ensure_ascii=False, separators=(',', ':')) + '\n',

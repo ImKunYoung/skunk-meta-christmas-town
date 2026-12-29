@@ -67,6 +67,37 @@ function formatLocalizedElevation(floor) {
   return t('map.elevation', { value: `${sign}${rounded.toFixed(1)}` });
 }
 
+const DEFAULT_ALEBRIJE_COLOR_A = '#c4a8ff';
+const DEFAULT_ALEBRIJE_COLOR_B = '#ffc174';
+
+export function formatAlebrijeColor(value, fallback = DEFAULT_ALEBRIJE_COLOR_A) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 0xffffff) {
+    return `#${Math.round(value).toString(16).padStart(6, '0')}`;
+  }
+  return fallback;
+}
+
+function syncAlebrijeSwatch(el, colA, colB) {
+  const hexA = formatAlebrijeColor(colA, DEFAULT_ALEBRIJE_COLOR_A);
+  const hexB = formatAlebrijeColor(colB, DEFAULT_ALEBRIJE_COLOR_B);
+  if (el.dataset.colorA !== hexA) {
+    el.dataset.colorA = hexA;
+    if (typeof el.style?.setProperty === 'function') {
+      el.style.setProperty('--swatch-a', hexA);
+    } else if (el.style) {
+      el.style['--swatch-a'] = hexA;
+    }
+  }
+  if (el.dataset.colorB !== hexB) {
+    el.dataset.colorB = hexB;
+    if (typeof el.style?.setProperty === 'function') {
+      el.style.setProperty('--swatch-b', hexB);
+    } else if (el.style) {
+      el.style['--swatch-b'] = hexB;
+    }
+  }
+}
+
 function formatLocalizedSkyAltitude(orbitFloor) {
   const num = Number.isFinite(orbitFloor) ? orbitFloor : 0;
   const rounded = Math.abs(num) < 0.05 ? 0 : Math.round(num * 10) / 10;
@@ -274,8 +305,13 @@ export function createDistrictMap({
   const eventBarEl = get('journal-event-bar');
   const npcCountEl = get('journal-npc-count');
   const npcBarEl = get('journal-npc-bar');
+  const npcRowEl = get('journal-npc-row') ?? npcCountEl?.closest?.('.progress-row') ?? null;
+  const npcCompleteBadgeEl = get('journal-npc-complete-badge');
   const alebrijeCountEl = get('journal-alebrije-count');
   const alebrijeBarEl = get('journal-alebrije-bar');
+  const alebrijeRowEl =
+    get('journal-alebrije-row') ?? alebrijeCountEl?.closest?.('.progress-row') ?? null;
+  const alebrijeCompleteBadgeEl = get('journal-alebrije-complete-badge');
   const journalViewLandmarksBtn = get('journal-view-landmarks');
   const journalViewEventsBtn = get('journal-view-events');
   const journalViewNpcsBtn = get('journal-view-npcs');
@@ -1385,7 +1421,15 @@ export function createDistrictMap({
           ? t('presence.busyUnavailableTitle')
           : '';
     const quietBadgeText = isQuietVisitor ? t('hud.quietBadge') : '';
-    const metaKey = `${selectedPin.district}|${elevText}|${selectedPin.status}|${statusTone}|${quietBadgeText}`;
+    const isAlebrije = selectedPin.kind === 'alebrije';
+    const archetypeText = isAlebrije && selectedPin.archetype ? selectedPin.archetype : '';
+    const swatchA = isAlebrije
+      ? formatAlebrijeColor(selectedPin.colA, DEFAULT_ALEBRIJE_COLOR_A)
+      : '';
+    const swatchB = isAlebrije
+      ? formatAlebrijeColor(selectedPin.colB, DEFAULT_ALEBRIJE_COLOR_B)
+      : '';
+    const metaKey = `${selectedPin.district}|${elevText}|${selectedPin.status}|${statusTone}|${quietBadgeText}|${archetypeText}|${swatchA}|${swatchB}`;
 
     const extraText = unavailableTitle
       ? selectedPin.extra
@@ -1477,7 +1521,8 @@ export function createDistrictMap({
       lastDetailMetaKey = metaKey;
       detailMeta.replaceChildren();
       const districtSpan = document.createElement('span');
-      districtSpan.textContent = `${selectedPin.district} · ${elevText} · `;
+      const archetypePrefix = archetypeText ? `${archetypeText} · ` : '';
+      districtSpan.textContent = `${archetypePrefix}${selectedPin.district} · ${elevText} · `;
       const statusSpan = document.createElement('span');
       statusSpan.className = `detail-status detail-status-${statusTone}`;
       statusSpan.textContent = selectedPin.status;
@@ -1486,6 +1531,12 @@ export function createDistrictMap({
         quietBadge.className = 'detail-quiet-badge';
         quietBadge.textContent = quietBadgeText;
         detailMeta.append(districtSpan, statusSpan, quietBadge);
+      } else if (isAlebrije) {
+        const swatchSpan = document.createElement('span');
+        swatchSpan.className = 'alebrije-swatch detail-alebrije-swatch';
+        swatchSpan.setAttribute('aria-hidden', 'true');
+        syncAlebrijeSwatch(swatchSpan, selectedPin.colA, selectedPin.colB);
+        detailMeta.append(districtSpan, statusSpan, swatchSpan);
       } else {
         detailMeta.append(districtSpan, statusSpan);
       }
@@ -1699,6 +1750,9 @@ export function createDistrictMap({
         const loc = localizeAlebrije(al);
         return {
           title: loc.name,
+          archetype: loc.archetype,
+          colA: al.colA,
+          colB: al.colB,
           extra: formatNearestTransit(al.x, al.north, al.floor, loc.lore),
         };
       },
@@ -1714,7 +1768,7 @@ export function createDistrictMap({
     if (!descriptor || !entity) return;
     if (kind === 'npc') refreshNpcSnapshot();
     else if (kind === 'alebrije') refreshAlebrijeSnapshot();
-    const { title, extra } = descriptor.resolve(entity);
+    const { title, extra, archetype, colA, colB } = descriptor.resolve(entity);
     selectPin(
       {
         kind,
@@ -1725,6 +1779,7 @@ export function createDistrictMap({
         ...(kind === 'alebrije' && Number.isFinite(entity.orbitFloor)
           ? { orbitFloor: entity.orbitFloor }
           : {}),
+        ...(kind === 'alebrije' ? { archetype, colA, colB } : {}),
         x: entity.x,
         north: entity.north,
         ...discoveryStatus(descriptor.discoveredSet.has(entity.id)),
@@ -2708,7 +2763,8 @@ export function createDistrictMap({
       const loc = localizeNpc(item);
       return loc.role ? `${loc.name} · ${loc.role}` : loc.name;
     }
-    return localizeAlebrije(item).name;
+    const loc = localizeAlebrije(item);
+    return loc.archetype ? `${loc.name} · ${loc.archetype}` : loc.name;
   }
 
   function journalViewToPinKind(view) {
@@ -2732,13 +2788,27 @@ export function createDistrictMap({
     landmarkBarEl.style.width = `${totalSpots ? Math.round((foundSpots / totalSpots) * 100) : 0}%`;
     setTextIfChanged(eventCountEl, `${foundEvents} / ${totalEvents}`);
     eventBarEl.style.width = `${totalEvents ? Math.round((foundEvents / totalEvents) * 100) : 0}%`;
+    const npcsComplete = totalNpcs > 0 && foundNpcs === totalNpcs;
+    const alebrijesComplete = totalAlebrijes > 0 && foundAlebrijes === totalAlebrijes;
+    const completeBadgeText = t('map.journalCompleteBadge');
+
     if (npcCountEl) setTextIfChanged(npcCountEl, `${foundNpcs} / ${totalNpcs}`);
     if (npcBarEl) {
       npcBarEl.style.width = `${totalNpcs ? Math.round((foundNpcs / totalNpcs) * 100) : 0}%`;
     }
+    npcRowEl?.classList?.toggle('is-complete', npcsComplete);
+    if (npcCompleteBadgeEl) {
+      npcCompleteBadgeEl.hidden = !npcsComplete;
+      setTextIfChanged(npcCompleteBadgeEl, completeBadgeText);
+    }
     if (alebrijeCountEl) setTextIfChanged(alebrijeCountEl, `${foundAlebrijes} / ${totalAlebrijes}`);
     if (alebrijeBarEl) {
       alebrijeBarEl.style.width = `${totalAlebrijes ? Math.round((foundAlebrijes / totalAlebrijes) * 100) : 0}%`;
+    }
+    alebrijeRowEl?.classList?.toggle('is-complete', alebrijesComplete);
+    if (alebrijeCompleteBadgeEl) {
+      alebrijeCompleteBadgeEl.hidden = !alebrijesComplete;
+      setTextIfChanged(alebrijeCompleteBadgeEl, completeBadgeText);
     }
 
     const counts = searchCounts ?? computeSearchCounts();
@@ -2815,6 +2885,14 @@ export function createDistrictMap({
           btn.type = 'button';
           btn.className = `journal-item-btn ${found ? 'is-discovered' : 'is-undiscovered'}`;
 
+          let swatchSpan = null;
+          if (journalView === 'alebrijes') {
+            swatchSpan = document.createElement('span');
+            swatchSpan.className = 'alebrije-swatch';
+            swatchSpan.setAttribute('aria-hidden', 'true');
+            syncAlebrijeSwatch(swatchSpan, item.colA, item.colB);
+          }
+
           const titleSpan = document.createElement('span');
           titleSpan.className = 'journal-item-title';
           titleSpan.textContent = titleText;
@@ -2827,8 +2905,22 @@ export function createDistrictMap({
           const iconUse = svgEl('use', { href: iconHref });
           iconSvg.append(iconUse);
 
-          btn.append(titleSpan, statusSpan, iconSvg);
-          itemEntry = { li, btn, titleSpan, statusSpan, iconSvg, iconUse, item, view: journalView };
+          if (swatchSpan) {
+            btn.append(swatchSpan, titleSpan, statusSpan, iconSvg);
+          } else {
+            btn.append(titleSpan, statusSpan, iconSvg);
+          }
+          itemEntry = {
+            li,
+            btn,
+            swatchSpan,
+            titleSpan,
+            statusSpan,
+            iconSvg,
+            iconUse,
+            item,
+            view: journalView,
+          };
           btn.addEventListener('click', () => {
             if (
               itemEntry.view === 'landmarks' &&
@@ -2856,6 +2948,9 @@ export function createDistrictMap({
         } else {
           itemEntry.item = item;
           itemEntry.view = journalView;
+          if (itemEntry.swatchSpan) {
+            syncAlebrijeSwatch(itemEntry.swatchSpan, item.colA, item.colB);
+          }
           setTextIfChanged(itemEntry.titleSpan, titleText);
           setTextIfChanged(itemEntry.statusSpan, statusText);
           setAttrIfChanged(itemEntry.iconUse, 'href', iconHref);
@@ -3001,9 +3096,13 @@ export function createDistrictMap({
     } else if (selectedPin?.kind === 'alebrije') {
       const al = enrichedAlebrijes.find((a) => a.id === selectedPin.id);
       if (al) {
-        const { title, extra } = JOURNAL_ENTITY_DESCRIPTORS.alebrije.resolve(al);
+        const { title, extra, archetype, colA, colB } =
+          JOURNAL_ENTITY_DESCRIPTORS.alebrije.resolve(al);
         Object.assign(selectedPin, {
           title,
+          archetype,
+          colA,
+          colB,
           district: localizedDistrict(al.district),
           floor: al.floor,
           orbitFloor: al.orbitFloor,

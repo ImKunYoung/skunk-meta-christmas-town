@@ -64,6 +64,14 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
     'expected built JS chunks to reference hashed district-arrival-*.json',
   );
 
+  const districtArrivalBinMatch = jsChunks
+    .map((src) => src.match(/(['"`])([^'"`]*district-arrival-[0-9a-f]+\.bin)\1/))
+    .find(Boolean);
+  assert.ok(
+    districtArrivalBinMatch,
+    'expected built JS chunks to reference hashed district-arrival-*.bin',
+  );
+
   const districtNavMatch = jsChunks
     .map((src) => src.match(/(['"`])([^'"`]*district-nav-[0-9a-f]+\.json)\1/))
     .find(Boolean);
@@ -82,6 +90,7 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
   );
 
   const districtArrivalUrl = districtArrivalMatch[2];
+  const districtArrivalBinUrl = districtArrivalBinMatch[2];
   const districtNavUrl = districtNavMatch[2];
   const dracoWrapperUrl = gltfConfigMatch[2];
   const dracoWasmUrl = gltfConfigMatch[4];
@@ -89,6 +98,10 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
   assert.ok(
     districtArrivalUrl.startsWith(base),
     `expected district arrival URL ${districtArrivalUrl} to start with ${base}`,
+  );
+  assert.ok(
+    districtArrivalBinUrl.startsWith(base),
+    `expected district arrival binary URL ${districtArrivalBinUrl} to start with ${base}`,
   );
   assert.ok(
     districtNavUrl.startsWith(base),
@@ -113,6 +126,7 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
 
   return {
     districtArrivalUrl,
+    districtArrivalBinUrl,
     districtNavUrl,
     dracoWasmUrl,
     dracoWrapperUrl,
@@ -122,8 +136,14 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
 
 function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') {
   const actualGlb = getActualGlbMeta(base);
-  const { districtArrivalUrl, districtNavUrl, dracoWasmUrl, dracoWrapperUrl, nonGltfDracoFiles } =
-    extractBuiltPreloadTargets(jsChunks, assetFiles, base);
+  const {
+    districtArrivalUrl,
+    districtArrivalBinUrl,
+    districtNavUrl,
+    dracoWasmUrl,
+    dracoWrapperUrl,
+    nonGltfDracoFiles,
+  } = extractBuiltPreloadTargets(jsChunks, assetFiles, base);
 
   assertPreloadLink(html, actualGlb.url, label);
   assert.ok(
@@ -135,6 +155,7 @@ function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') 
     `expected built JS chunks to embed ${actualGlb.url} from virtual:city-glb-meta`,
   );
   assertPreloadLink(html, districtArrivalUrl, label);
+  assertPreloadLink(html, districtArrivalBinUrl, label);
   assertPreloadLink(html, dracoWasmUrl, label);
   assertPreloadLink(html, dracoWrapperUrl, label);
   assert.equal(
