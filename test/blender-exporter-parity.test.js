@@ -412,7 +412,7 @@ test('headless art/build_city.py:build() matches shared/district.json across all
   );
 
   assert.equal(exported.spots.length, 76, 'expected 76 spots');
-  assert.equal(exported.npcs.length, 85, 'expected 85 NPCs');
+  assert.equal(exported.npcs.length, 92, 'expected 92 NPCs');
   assert.equal(exported.transit.trolley.stations.length, 8, 'expected 8 trolley stations');
   assert.equal(exported.walks.length, 884, 'expected 884 walkable surfaces');
   assert.equal(exported.benches.length, 208, 'expected 208 benches');

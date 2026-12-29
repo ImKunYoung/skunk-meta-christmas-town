@@ -259,6 +259,27 @@ export const NPC_EN = {
   'npc-casa-arco-w': {
     role: 'Starlight Arch Casa Stargazer',
   },
+  'npc-casa-w5-parlor': {
+    role: 'West Terrace 5 Parlor Hostess',
+  },
+  'npc-casa-e5-study': {
+    role: 'East Terrace 5 Study Scholar',
+  },
+  'npc-casa-e4-hearth': {
+    role: 'East Terrace 4 Hearth Guitarist',
+  },
+  'npc-station-upper-balcony': {
+    role: 'Upper Station Gallery Attendant',
+  },
+  'npc-station-clock-bridge': {
+    role: 'Clock Footbridge Violinist',
+  },
+  'npc-station-puerta-sur': {
+    role: 'South Gate Station Attendant',
+  },
+  'npc-station-acantilado-nw': {
+    role: 'Northwest Cliff Station Attendant',
+  },
 };
 
 export const EVENT_EN = {
@@ -1184,5 +1205,13 @@ export const ALEBRIJE_EN = {
   'alebrije-consejo-xolo': {
     name: 'Coral Winged Xolo Guide',
     lore: 'A winged xoloitzcuintli alebrije gliding between Mirador del Consejo and the east lookout station to guide travelers.',
+  },
+  'alebrije-west-hills-moth': {
+    name: 'Amber West Hills Luna Moth',
+    lore: 'A luna moth alebrije circling gently above the West Hills terraces and skybridge casas, scattering warm marigold stardust.',
+  },
+  'alebrije-east-hills-quetzal': {
+    name: 'Turquoise East Hills Quetzal',
+    lore: 'A long-tailed quetzal alebrije gliding above the East Hills terraces and hearth casas, trailing luminous turquoise ribbons.',
   },
 };

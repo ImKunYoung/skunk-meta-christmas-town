@@ -1971,12 +1971,12 @@ test('createCharacterSystem settles idle visitors, skips rig recomputation on st
   });
 });
 
-test('batched nameplate projection executes 85 uncached NPCs in 1 forced reflow with strict 3-phase ordering and batches locale re-measures', () => {
+test('batched nameplate projection executes 92 uncached NPCs in 1 forced reflow with strict 3-phase ordering and batches locale re-measures', () => {
   withMockDom({ offsetWidth: 140, offsetHeight: 24 }, (dom) => {
     const scene = new Scene();
     const npcSys = createNpcSystem(scene, dom.namesContainer);
     const agents = npcSys.getAgents();
-    assert.equal(agents.length, 85, 'expected 85 NPC agents');
+    assert.equal(agents.length, 92, 'expected 92 NPC agents');
 
     // Place all 57 NPCs stationary within 15m in front of camera
     for (let i = 0; i < agents.length; i++) {
@@ -2040,14 +2040,14 @@ test('batched nameplate projection executes 85 uncached NPCs in 1 forced reflow 
 
     assert.equal(
       agents.filter((a) => !a.label.hidden).length,
-      85,
-      'all 85 NPC labels should be visible',
+      92,
+      'all 92 NPC labels should be visible',
     );
-    assert.equal(dom.getLayoutReads(), 170, '85 uncached NPCs should perform 170 offset reads');
+    assert.equal(dom.getLayoutReads(), 184, '92 uncached NPCs should perform 184 offset reads');
     assert.equal(
       dom.getForcedReflows(),
       1,
-      '85 uncached NPCs must trigger at most 1 forced synchronous layout',
+      '92 uncached NPCs must trigger at most 1 forced synchronous layout',
     );
 
     // Verify strict phase ordering: all hidden writes < all reads < all transform writes
@@ -2068,7 +2068,7 @@ test('batched nameplate projection executes 85 uncached NPCs in 1 forced reflow 
       a.label.offsetWidth = 170;
     }
     npcSys.update(0.2, 0.016, camera, 1280, 720);
-    assert.equal(dom.getLayoutReads(), 170, 'refreshLocale must re-measure all 85 visible NPCs');
+    assert.equal(dom.getLayoutReads(), 184, 'refreshLocale must re-measure all 92 visible NPCs');
     assert.equal(
       dom.getForcedReflows(),
       1,
@@ -2130,7 +2130,7 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
       flushNameplateFrame();
     }
 
-    const totalVisible = 85 + 24 + 1;
+    const totalVisible = 92 + 24 + 1;
     assert.equal(
       dom.getLayoutReads(),
       totalVisible * 2,
@@ -2139,7 +2139,7 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
     assert.equal(
       dom.getForcedReflows(),
       1,
-      'all 85 NPCs + 24 remote players + local avatar must share 1 forced synchronous layout',
+      'all 92 NPCs + 24 remote players + local avatar must share 1 forced synchronous layout',
     );
 
     // Chat bubble visibility and transform stay synchronized on the same frame
@@ -2168,7 +2168,7 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
   });
 });
 
-test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions across 85 NPCs, 24 remote players, and local avatar with 1 onset reflow and 0 steady-state reflows', () => {
+test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions across 92 NPCs, 24 remote players, and local avatar with 1 onset reflow and 0 steady-state reflows', () => {
   const parseTranslateY = (transform) => {
     const match = /translate3d\(-?\d+px,(-?\d+)px,0\)/.exec(transform);
     return match ? Number(match[1]) : NaN;
@@ -2238,11 +2238,11 @@ test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions ac
       }
     };
 
-    // Onset frame: 85 NPCs + 24 remote players + 1 local avatar (2 reads each) + 25 chat bubbles (1 read each) in 1 shared reflow
+    // Onset frame: 92 NPCs + 24 remote players + 1 local avatar (2 reads each) + 25 chat bubbles (1 read each) in 1 shared reflow
     dom.resetLayoutMetrics();
     runFrame(0.1);
 
-    const totalNameplates = 85 + 24 + 1;
+    const totalNameplates = 92 + 24 + 1;
     const totalActiveChatBubbles = 24 + 1;
     assert.equal(
       dom.getLayoutReads(),
@@ -2252,7 +2252,7 @@ test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions ac
     assert.equal(
       dom.getForcedReflows(),
       1,
-      'onset frame with 85 NPCs, 24 remote visitors, and local avatar with concurrent chat bubbles and reactions must share 1 forced reflow',
+      'onset frame with 92 NPCs, 24 remote visitors, and local avatar with concurrent chat bubbles and reactions must share 1 forced reflow',
     );
 
     // Reactions must be visible and positioned strictly above their chat bubbles on onset

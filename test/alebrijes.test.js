@@ -41,7 +41,7 @@ test('createSoaringAlebrijes builds 3 InstancedMesh batches, 2 shared materials,
   assert.equal(groups, 0, 'expected 0 THREE.Group objects');
 
   const counts = instancedMeshes.map((m) => m.count).sort((a, b) => a - b);
-  assert.deepEqual(counts, [10, 10, 20], 'expected 10 bodies, 10 tails, and 20 wings');
+  assert.deepEqual(counts, [12, 12, 24], 'expected 12 bodies, 12 tails, and 24 wings');
 
   const uniqueGeometries = new Set(instancedMeshes.map((m) => m.geometry));
   const uniqueMaterials = new Set(instancedMeshes.map((m) => m.material));
@@ -98,12 +98,12 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
   const alebrijes = createSoaringAlebrijes(scene);
 
   const { instancedMeshes } = collectBatches(scene);
-  const wings = instancedMeshes.find((m) => m.count === 20);
+  const wings = instancedMeshes.find((m) => m.count === 24);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 10 && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === 12 && m.material.emissiveIntensity === 1.65,
   );
   const tails = instancedMeshes.find(
-    (m) => m.count === 10 && m.material.emissiveIntensity === 1.85,
+    (m) => m.count === 12 && m.material.emissiveIntensity === 1.85,
   );
   assert.ok(bodies && wings && tails);
 
@@ -143,7 +143,7 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
   let sawTailUndulation = false;
   const wingFlapAngles = new Set();
 
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 12; i++) {
     bodies.getMatrixAt(i, m);
     tails.getMatrixAt(i, mTail);
     assert.ok(m.determinant() > 0, `body[${i}] matrix determinant must be positive`);
@@ -263,13 +263,13 @@ test('triggerSwoop dives nearest 1-2 alebrijes with stardust burst and returns t
   const alebrijes = createSoaringAlebrijes(scene);
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 10 && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === 12 && m.material.emissiveIntensity === 1.65,
   );
   const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
 
   alebrijes.update(1.0);
   const defs = alebrijes.getDefinitions();
-  assert.equal(defs.length, 10);
+  assert.equal(defs.length, 12);
 
   const targetX = 0;
   const targetNorth = 78;
@@ -329,9 +329,9 @@ test('triggerSwoop dives nearest 1-2 alebrijes with stardust burst and returns t
   assert.equal(alebrijes.stardust.points.material.uniforms.uScale.value, 512);
 });
 
-test('all 10 alebrijes in shared/district.json have unique IDs, distinct archetypes, and valid named districts via regionAt()', () => {
+test('all 12 alebrijes in shared/district.json have unique IDs, valid archetypes across all 10 profiles, and valid named districts via regionAt()', () => {
   assert.equal(Array.isArray(district.alebrijes), true);
-  assert.equal(district.alebrijes.length, 10);
+  assert.equal(district.alebrijes.length, 12);
   const ids = new Set();
   const archetypes = new Set();
 
@@ -388,7 +388,7 @@ test('querySighting detects overhead and looked-at alebrijes, skips spotted IDs,
   const alebrijes = createSoaringAlebrijes(scene);
   alebrijes.update(1.5);
   const defs = alebrijes.getDefinitions();
-  assert.equal(defs.length, 10);
+  assert.equal(defs.length, 12);
 
   // Overhead spotting right beneath the first alebrije's orbit center/current position
   const first = defs[0];
@@ -524,7 +524,7 @@ test('archetype silhouette transforms scale large species above small species an
 
   assert.equal(
     ratioSignatures.size,
-    defs.length,
+    Object.keys(ARCHETYPE_PROFILES).length,
     'expected every archetype to have a distinct body/wing/tail proportion ratio',
   );
 
@@ -809,7 +809,7 @@ test('stardust syncs active swoop uniforms with zero VBO uploads and matches CPU
   const alebrijes = createSoaringAlebrijes(scene);
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 10 && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === 12 && m.material.emissiveIntensity === 1.65,
   );
   const { geometry, material } = alebrijes.stardust.points;
   const { position, aOrbit, aTrail } = geometry.attributes;
@@ -1114,7 +1114,7 @@ test('hasNearby(400, 400, 52) returns false during a swoop ~256m away and true w
   );
 });
 
-test('60-second alebrije_swoop simulation reaches all 10 alebrijes including eastern districts', () => {
+test('60-second alebrije_swoop simulation reaches all 12 alebrijes including eastern and hillside districts', () => {
   const swoopEvents = district.events.filter((ev) => ev.effect === 'alebrije_swoop');
   assert.equal(swoopEvents.length, 10);
 
@@ -1322,16 +1322,12 @@ test('queryNearestAudioTarget returns closest creature in range, populates calle
   );
 });
 
-test('hasNearby with 92m sightline threshold reaches all 4 previously stranded NPCs while default 52m contract stays unchanged', () => {
+test('hasNearby with 92m sightline threshold reaches outer-ridge NPCs while default 52m contract stays unchanged for outer arch', () => {
   const scene = new THREE.Scene();
   const alebrijes = createSoaringAlebrijes(scene);
-  const strandedIds = [
-    'npc-arco-w',
-    'npc-hill-w-upper-t6',
-    'npc-crown-musician',
-    'npc-crown-guide',
-  ];
-  const targets = strandedIds.map((id) => {
+  const outerIds = ['npc-arco-w'];
+  const hillsideCoveredIds = ['npc-hill-w-upper-t6', 'npc-crown-musician', 'npc-crown-guide'];
+  const targets = [...outerIds, ...hillsideCoveredIds].map((id) => {
     const def = district.npcs.find((n) => n.id === id);
     assert.ok(def, `expected ${id} in shared/district.json`);
     return def;
@@ -1350,7 +1346,14 @@ test('hasNearby with 92m sightline threshold reaches all 4 previously stranded N
     }
   }
 
-  for (const id of strandedIds) {
+  for (const id of hillsideCoveredIds) {
+    assert.equal(
+      reachedAtDefault52.has(id),
+      true,
+      `expected ${id} to now be reached within default 52m by the hillside alebrijes`,
+    );
+  }
+  for (const id of outerIds) {
     assert.equal(
       reachedAt92.has(id),
       true,

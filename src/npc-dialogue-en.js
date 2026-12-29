@@ -1316,4 +1316,122 @@ export const NPC_DIALOGUE_EN = {
         'Step to the doorway and look up—an Alebrije is circling right above the Starlight Arch!',
     },
   },
+  'npc-casa-w5-parlor': {
+    lines: [
+      'Welcome across the fifth-tier skybridge into our West Terrace Marigold Parlor!',
+      'I scatter fresh cempasúchil petals beside the hearth so travelers can smell them from the walkway.',
+      'Step onto the landing whenever you like—the western skyline glows like spun gold from this height.',
+    ],
+    context: {
+      repeat:
+        'Back in our skybridge parlor already? The hearth is warm and the lanterns are freshly trimmed!',
+      district:
+        'West Terrace 5 Parlor sits right beside the high hillside bridges overlooking the western cliffs.',
+      discovered:
+        'You have explored so many corners of the city—climbing all the way to tier five proves your spirit!',
+      alebrije:
+        'Listen near the doorway! An Alebrije is gliding right past the West Hills skybridge outside!',
+    },
+  },
+  'npc-casa-e5-study': {
+    lines: [
+      'Welcome to our East Terrace Starlight Study—mind the candle stacks and lantern charts!',
+      'From this fifth-tier alcove I sketch the constellations and trace every hillside bridge below.',
+      'Light a study candle by the hearth before heading back out to the upper eastern overlook.',
+    ],
+    context: {
+      repeat:
+        'Returning to the study for another look at the star charts? Pull up a spot beside the candles!',
+      district:
+        'East Terrace 5 Study crowns the bridged eastern terraces with quiet candlelight and sweeping views.',
+      discovered:
+        'Your discovery ledger reads like a master cartographer’s journal—even this hidden study is on it!',
+      alebrije:
+        'Did you hear those wings sweep past the eaves? An Alebrije just circled over East Hills!',
+    },
+  },
+  'npc-casa-e4-hearth': {
+    lines: [
+      'Come in from the hillside breeze and warm your hands by our fourth-tier hearth!',
+      'Every evening I strum a few soft bolero chords so bridge-crossers know the door is open.',
+      'Follow the timber bridges east or north from here and every terrace connects like a melody.',
+    ],
+    context: {
+      repeat:
+        'Back by the hearth for another guitar tune? The embers and strings are always ready for you!',
+      district:
+        'East Terrace 4 Hearth Casa links the mid-hillside bridges with a cozy glow above the lower avenues.',
+      discovered:
+        'You have wandered far across the district—take a breather here before your next climb!',
+      alebrije:
+        'Hear that shimmering wingbeat above the roof? An Alebrije is soaring across the East Hills!',
+    },
+  },
+  'npc-station-upper-balcony': {
+    lines: [
+      'Welcome to the Estación Central Upper Gallery—the finest iron overlook in the whole station!',
+      'From up here you can watch the trolleys glide beneath the vaulted glass roof and golden clock.',
+      'Take the twin stairs down to the clock footbridge whenever you want to cross to the east concourse.',
+    ],
+    context: {
+      repeat:
+        'Back up on the upper gallery for another panoramic view? The vaulted arches never lose their magic!',
+      district:
+        'Estación Central’s upper balcony crowns the grand hall with lantern light and crisp station acoustics.',
+      discovered:
+        'You have visited landmarks all across town—from this balcony you can nearly spot every route!',
+      alebrije:
+        'Look through the high glass arches—an Alebrije is banking right above the station roof!',
+    },
+  },
+  'npc-station-clock-bridge': {
+    lines: [
+      '♪ Welcome to the Golden Clock Footbridge! My violin keeps time with the station chime above.',
+      'Standing right at center span, you can hear the trolleys hum below and the concourse music echo.',
+      'Pause by the railing or rest on the bridge bench to watch the glowing clock face turn.',
+    ],
+    context: {
+      repeat: 'Crossing the clock footbridge again? Let me play a bright waltz to match the chime!',
+      district:
+        'This elevated footbridge links both sides of Estación Central directly beneath the golden clock.',
+      discovered:
+        'What a grand tour you are making—every chime on this bridge celebrates another landmark found!',
+      alebrije:
+        'Hear that rush of wings overhead? An Alebrije just swept past the station clock tower!',
+    },
+  },
+  'npc-station-puerta-sur': {
+    lines: [
+      'All aboard at Estación Puerta Sur! Our elevated platform looks straight down over the Marigold Bridge.',
+      'Ring the departure bell to catch the next trolley looping out toward Lower City and the hillside districts.',
+      'You can also take the stair tower down to the Arrival Gate whenever you prefer to stroll on foot.',
+    ],
+    context: {
+      repeat:
+        'Catching another ride from Puerta Sur? The next trolley is rounding the southern curve right now!',
+      district:
+        'Estación Puerta Sur is the southern gateway in the sky, framing the glowing marigold crossing below.',
+      discovered:
+        'You have already uncovered so many city spots—the trolley loop will carry you to the rest in style!',
+      alebrije:
+        'Look out over the southern canopy—an Alebrije is gliding right past the Puerta Sur platform!',
+    },
+  },
+  'npc-station-acantilado-nw': {
+    lines: [
+      'Welcome to Estación Acantilado Noroeste, the highest trolley deck on the northwest cliff!',
+      'From this tower platform you can take in Barrio de los Artistas and the glowing northern arches.',
+      'Board the next trolley here for a breezy ride around the skyline, or descend the switchback stairs below.',
+    ],
+    context: {
+      repeat:
+        'Returning to the northwest cliff platform? Keep your ticket handy—the next trolley is on approach!',
+      district:
+        'Estación Acantilado Noroeste perches high above the northwestern terraces with sweeping cliffside views.',
+      discovered:
+        'Reaching this lofty cliff station shows you have truly mastered the city’s elevated transit network!',
+      alebrije:
+        'Watch the night sky off the cliff edge—an Alebrije is wheeling right alongside our tower platform!',
+    },
+  },
 };
