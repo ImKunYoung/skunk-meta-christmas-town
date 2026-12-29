@@ -10912,6 +10912,11 @@ export function createHudSession(bridge) {
       showVoiceLoadErrorToast(retryVoice);
     }
     rttProbe.start({ reset: true });
+    // Warm the deferred connection banner while the server is reachable so an unexpected
+    // disconnect or server stop can render it immediately without a network fetch.
+    if (!connectionBannerSession) {
+      void ensureConnectionBanner();
+    }
     if (isReconnect) {
       if (offlineChatOutbox) {
         offlineChatOutbox.handleReconnect({
