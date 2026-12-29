@@ -23,10 +23,13 @@ import {
   wireFocusTrap,
 } from './focus.js';
 import {
+  getLocale,
   hasDistrictKoData,
   hasLocaleData,
+  hasNpcDialogue,
   loadAllLocaleData,
   loadDistrictKo,
+  loadNpcDialogue,
   localizeAlebrije,
   localizeEvent,
   localizeNpc,
@@ -39,6 +42,7 @@ import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } fro
 import { buildMapGeometry, getTransitLabelLayout, renderBaseMapPaths } from './map-geometry.js';
 import { createRemotePinCoalescer } from './minimap.js';
 import { formatMinimapWaypointLabel } from './navigation-helpers.js';
+import { isMusicalPerformer, resolveNpcSoundCategory } from './npc-performers.js';
 import { syncPresenceBadge } from './presence.js';
 import {
   matchesAlebrijeSearch,
@@ -324,6 +328,7 @@ export function createDistrictMap({
   onCopyLandmarkLink = null,
   isFollowingVisitor = null,
   onToggleFollow = null,
+  loadNpcDialogue: loadNpcDialogueFn = loadNpcDialogue,
   announcer = null,
 }) {
   const isBlocked = (id) =>
@@ -2074,7 +2079,12 @@ export function createDistrictMap({
     const swatchB = isAlebrije
       ? formatAlebrijeColor(selectedPin.colB, DEFAULT_ALEBRIJE_COLOR_B)
       : '';
-    const metaKey = `${selectedPin.district}|${elevText}|${selectedPin.status}|${statusTone}|${quietBadgeText}|${archetypeText}|${swatchA}|${swatchB}`;
+    const isNpc = selectedPin.kind === 'npc';
+    const npcRoleText = isNpc && selectedPin.role ? selectedPin.role : '';
+    const npcSoundText = isNpc && selectedPin.soundLabel ? selectedPin.soundLabel : '';
+    const isMusicalNpc = isNpc && Boolean(selectedPin.isMusical);
+    const performerBadgeLabel = isMusicalNpc ? t('map.residentPerformerBadgeAria') : '';
+    const metaKey = `${selectedPin.district}|${elevText}|${selectedPin.status}|${statusTone}|${quietBadgeText}|${archetypeText}|${swatchA}|${swatchB}|${npcRoleText}|${npcSoundText}|${isMusicalNpc ? '1' : '0'}|${performerBadgeLabel}`;
 
     const extraText = unavailableTitle
       ? selectedPin.extra
@@ -2166,8 +2176,12 @@ export function createDistrictMap({
       lastDetailMetaKey = metaKey;
       detailMeta.replaceChildren();
       const districtSpan = document.createElement('span');
-      const archetypePrefix = archetypeText ? `${archetypeText} · ` : '';
-      districtSpan.textContent = `${archetypePrefix}${selectedPin.district} · ${elevText} · `;
+      const prefixParts = [];
+      if (archetypeText) prefixParts.push(archetypeText);
+      if (npcRoleText) prefixParts.push(npcRoleText);
+      if (npcSoundText) prefixParts.push(npcSoundText);
+      const metaPrefix = prefixParts.length > 0 ? `${prefixParts.join(' · ')} · ` : '';
+      districtSpan.textContent = `${metaPrefix}${selectedPin.district} · ${elevText} · `;
       const statusSpan = document.createElement('span');
       statusSpan.className = `detail-status detail-status-${statusTone}`;
       statusSpan.textContent = selectedPin.status;
@@ -2182,6 +2196,18 @@ export function createDistrictMap({
         swatchSpan.setAttribute('aria-hidden', 'true');
         syncAlebrijeSwatch(swatchSpan, selectedPin.colA, selectedPin.colB);
         detailMeta.append(districtSpan, statusSpan, swatchSpan);
+      } else if (isMusicalNpc) {
+        const performerBadge = document.createElement('span');
+        performerBadge.className = 'performer-badge detail-performer-badge';
+        performerBadge.setAttribute('title', performerBadgeLabel);
+        const noteGlyph = document.createElement('span');
+        noteGlyph.setAttribute('aria-hidden', 'true');
+        noteGlyph.textContent = '♪';
+        const noteSr = document.createElement('span');
+        noteSr.className = 'sr-only';
+        noteSr.textContent = ` ${performerBadgeLabel}`;
+        performerBadge.append(noteGlyph, noteSr);
+        detailMeta.append(districtSpan, statusSpan, performerBadge);
       } else {
         detailMeta.append(districtSpan, statusSpan);
       }
@@ -2287,6 +2313,7 @@ export function createDistrictMap({
   }
 
   let copyStatusRequestId = 0;
+  let npcDialogueRequestId = 0;
 
   function formatCopyStatusResult(result, pinTitle) {
     if (!result || typeof result !== 'object') return '';
@@ -2318,6 +2345,7 @@ export function createDistrictMap({
     const shouldRestore =
       restoreFocus && Boolean(active) && (detailCard.contains(active) || active === detailCloseBtn);
     const opener = detailReturnFocusTo;
+    npcDialogueRequestId += 1;
     selectedPin = null;
     detailReturnFocusTo = null;
     clearDetailCopyStatus();
@@ -2346,12 +2374,33 @@ export function createDistrictMap({
         detailReturnFocusTo = candidateTrigger;
       }
     }
+    npcDialogueRequestId += 1;
     selectedPin = pin;
     clearDetailCopyStatus();
     if (center) focusCoordinates(pin.x, pin.north, Math.max(zoom, 2.3));
     updatePinStates();
     renderSelectionReticle();
     renderDetailCard();
+  }
+
+  function ensureSelectedMetNpcDialogue(npcId) {
+    const locale = getLocale();
+    if (!npcId || !metNpcs.has(npcId) || hasNpcDialogue(locale)) return;
+    const requestId = ++npcDialogueRequestId;
+    void loadNpcDialogueFn(locale)
+      .then(() => {
+        if (requestId !== npcDialogueRequestId) return;
+        if (getLocale() !== locale) return;
+        if (selectedPin?.kind !== 'npc' || selectedPin.id !== npcId) return;
+        if (!metNpcs.has(npcId)) return;
+        const npc = enrichedNpcs.find((n) => n.id === npcId);
+        if (!npc) return;
+        const { title, role, soundLabel, isMusical, extra } =
+          JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc);
+        Object.assign(selectedPin, { title, role, soundLabel, isMusical, extra });
+        renderDetailCard({ forceMeasure: true });
+      })
+      .catch(() => {});
   }
 
   const JOURNAL_ENTITY_DESCRIPTORS = {
@@ -2384,9 +2433,30 @@ export function createDistrictMap({
       discoveredSet: metNpcs,
       resolve(npc) {
         const loc = localizeNpc(npc);
+        const met = metNpcs.has(npc.id);
+        const isMusical = isMusicalPerformer(npc);
+        const soundCategory = resolveNpcSoundCategory(npc);
+        const soundLabel = soundCategory ? t(`map.residentSound.${soundCategory}`) : '';
+        const transitText = formatNearestTransit(npc.x, npc.north, npc.floor, '');
+        let storyText = '';
+        if (!met) {
+          storyText = t('map.residentLockedHint');
+        } else if (hasNpcDialogue(getLocale())) {
+          const primaryQuote = loc.lines?.[0]?.trim() || '';
+          if (primaryQuote) {
+            storyText = `“${primaryQuote}”`;
+          }
+        }
+        const extra =
+          transitText && storyText
+            ? `${transitText}\n${storyText}`
+            : transitText || storyText || loc.role;
         return {
           title: loc.name,
-          extra: formatNearestTransit(npc.x, npc.north, npc.floor, loc.role),
+          role: loc.role,
+          soundLabel,
+          isMusical,
+          extra,
         };
       },
     },
@@ -2414,7 +2484,8 @@ export function createDistrictMap({
     if (!descriptor || !entity) return;
     if (kind === 'npc') refreshNpcSnapshot();
     else if (kind === 'alebrije') refreshAlebrijeSnapshot();
-    const { title, extra, archetype, colA, colB } = descriptor.resolve(entity);
+    const { title, extra, archetype, colA, colB, role, soundLabel, isMusical } =
+      descriptor.resolve(entity);
     selectPin(
       {
         kind,
@@ -2426,6 +2497,7 @@ export function createDistrictMap({
           ? { orbitFloor: entity.orbitFloor }
           : {}),
         ...(kind === 'alebrije' ? { archetype, colA, colB } : {}),
+        ...(kind === 'npc' ? { role, soundLabel, isMusical } : {}),
         x: entity.x,
         north: entity.north,
         ...discoveryStatus(descriptor.discoveredSet.has(entity.id)),
@@ -2433,6 +2505,9 @@ export function createDistrictMap({
       },
       { center, trigger, preserveTrigger },
     );
+    if (kind === 'npc' && metNpcs.has(entity.id)) {
+      ensureSelectedMetNpcDialogue(entity.id);
+    }
     if (setAsWaypoint) {
       setWaypoint({
         kind,
@@ -2966,15 +3041,22 @@ export function createDistrictMap({
     if (selectedPin?.kind === 'npc') {
       const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
       if (!npc) return false;
-      const { title, extra } = JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc);
+      const { title, role, soundLabel, isMusical, extra } =
+        JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc);
       const nextDistrict = localizedDistrict(npc.district);
       const detailChanged =
         selectedPin.title !== title ||
+        selectedPin.role !== role ||
+        selectedPin.soundLabel !== soundLabel ||
+        selectedPin.isMusical !== isMusical ||
         selectedPin.district !== nextDistrict ||
         selectedPin.floor !== npc.floor ||
         selectedPin.extra !== extra;
       Object.assign(selectedPin, {
         title,
+        role,
+        soundLabel,
+        isMusical,
         district: nextDistrict,
         floor: npc.floor,
         x: npc.x,
@@ -3719,7 +3801,9 @@ export function createDistrictMap({
           (selectedPin?.kind === pinKind && selectedPin.id === item.id) ||
           (pinKind === 'spot' && selectedPin?.kind === 'transit' && selectedPin.spotId === item.id);
         const titleText = journalItemTitle(journalView, item);
-        const statusText = `, ${found ? t('map.discovered') : t('map.undiscovered')}`;
+        const isMusicalNpc = journalView === 'npcs' && isMusicalPerformer(item);
+        const performerLabel = isMusicalNpc ? t('map.residentPerformerBadgeAria') : '';
+        const statusText = `${performerLabel ? `, ${performerLabel}` : ''}, ${found ? t('map.discovered') : t('map.undiscovered')}`;
         const iconHref = found ? '#icon-check' : '#icon-circle';
 
         let itemEntry = existing;
@@ -3737,6 +3821,15 @@ export function createDistrictMap({
             syncAlebrijeSwatch(swatchSpan, item.colA, item.colB);
           }
 
+          let performerBadge = null;
+          if (isMusicalNpc) {
+            performerBadge = document.createElement('span');
+            performerBadge.className = 'performer-badge journal-performer-badge';
+            performerBadge.setAttribute('aria-hidden', 'true');
+            performerBadge.setAttribute('title', performerLabel);
+            performerBadge.textContent = '♪';
+          }
+
           const titleSpan = document.createElement('span');
           titleSpan.className = 'journal-item-title';
           titleSpan.textContent = titleText;
@@ -3751,6 +3844,8 @@ export function createDistrictMap({
 
           if (swatchSpan) {
             btn.append(swatchSpan, titleSpan, statusSpan, iconSvg);
+          } else if (performerBadge) {
+            btn.append(performerBadge, titleSpan, statusSpan, iconSvg);
           } else {
             btn.append(titleSpan, statusSpan, iconSvg);
           }
@@ -3758,6 +3853,7 @@ export function createDistrictMap({
             li,
             btn,
             swatchSpan,
+            performerBadge,
             titleSpan,
             statusSpan,
             iconSvg,
@@ -3795,6 +3891,9 @@ export function createDistrictMap({
           if (itemEntry.swatchSpan) {
             syncAlebrijeSwatch(itemEntry.swatchSpan, item.colA, item.colB);
           }
+          if (itemEntry.performerBadge) {
+            setAttrIfChanged(itemEntry.performerBadge, 'title', performerLabel);
+          }
           setTextIfChanged(itemEntry.titleSpan, titleText);
           setTextIfChanged(itemEntry.statusSpan, statusText);
           setAttrIfChanged(itemEntry.iconUse, 'href', iconHref);
@@ -3830,7 +3929,18 @@ export function createDistrictMap({
                 ? metNpcs.has(selectedPin.id)
                 : spottedAlebrijes.has(selectedPin.id);
       Object.assign(selectedPin, discoveryStatus(found));
-      renderDetailCard();
+      if (selectedPin.kind === 'npc') {
+        const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
+        if (npc) {
+          const { title, role, soundLabel, isMusical, extra } =
+            JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc);
+          Object.assign(selectedPin, { title, role, soundLabel, isMusical, extra });
+        }
+        renderDetailCard({ forceMeasure: true });
+        if (found) ensureSelectedMetNpcDialogue(selectedPin.id);
+      } else {
+        renderDetailCard();
+      }
     }
     renderJournalSidebar();
   }

@@ -2656,3 +2656,26 @@ test('configurable push-to-talk keybinding strings interpolate {key} in EN and K
     setLocale(prevLocale);
   }
 });
+
+test('resident sound role labels, performer badge aria, and locked-story hint have EN/KO HUD parity and stay out of startup catalogs', async () => {
+  const [{ MESSAGES_EN_STARTUP }, { MESSAGES_KO_STARTUP }] = await Promise.all([
+    import('../src/i18n-core.js'),
+    import('../src/i18n-ko-startup.js'),
+  ]);
+  const soundCategories = [...new Set(district.npcs.map((n) => n.sound).filter(Boolean))].sort();
+  assert.equal(soundCategories.length, 13);
+  const keys = [
+    'map.residentPerformerBadgeAria',
+    'map.residentLockedHint',
+    ...soundCategories.map((cat) => `map.residentSound.${cat}`),
+  ];
+
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `Missing EN HUD key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO HUD key: ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in EN key ${key}`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in KO key ${key}`);
+    assert.equal(MESSAGES_EN_STARTUP[key], undefined, `${key} must stay out of EN startup catalog`);
+    assert.equal(MESSAGES_KO_STARTUP[key], undefined, `${key} must stay out of KO startup catalog`);
+  }
+});

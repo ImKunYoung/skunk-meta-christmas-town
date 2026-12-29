@@ -29,6 +29,7 @@ import {
   hideNameplate,
   invalidateNameplateSize,
 } from './nameplate.js';
+import { isMusicalPerformer } from './npc-performers.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 import { createLocalPathfinder } from './pathfinding.js';
 
@@ -53,7 +54,6 @@ const paperMat = stdMat({ color: 0xf5eadc, roughness: 0.7 });
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const coatMat = stdMat({ color: 0xffffff, roughness: 0.72 });
 
-const MUSICAL_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
 const INSTRUMENT_PROPS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas']);
 
 const LABEL_DIST_SQ = 15 * 15;
@@ -332,7 +332,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     label.className = 'npc-tag';
     label.setAttribute?.('aria-hidden', 'true');
     label.setAttribute?.('data-met', 'false');
-    const isMusical = MUSICAL_SOUNDS.has(def.sound) || MUSICAL_SOUNDS.has(def.prop);
+    const isMusical = isMusicalPerformer(def);
     const loc = localizeNpc(def);
     label.textContent = `${isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
     label.style.setProperty('--avatar-color', def.color);

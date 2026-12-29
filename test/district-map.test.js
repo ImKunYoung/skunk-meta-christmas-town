@@ -23,10 +23,14 @@ import {
   localizeNpc,
   localizeSpot,
   localizeStation,
+  NPC_DIALOGUE_EN,
+  NPC_DIALOGUE_KO,
+  registerNpcDialogue,
   setLocale,
   t,
 } from '../src/i18n.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
+import { isMusicalPerformer, resolveNpcSoundCategory } from '../src/npc-performers.js';
 
 function createMockElement(tagName, { id = '', ns = null } = {}) {
   const attrs = new Map();
@@ -215,6 +219,7 @@ function setupDistrictMapHarness({
   onCopyLandmarkLink = null,
   onWaypointReached = null,
   onWaypointChange = null,
+  loadNpcDialogue = undefined,
 } = {}) {
   const byId = new Map();
   const register = (tag, id, ns = null) => {
@@ -355,6 +360,7 @@ function setupDistrictMapHarness({
     onCopyLandmarkLink,
     onWaypointReached,
     onWaypointChange,
+    ...(loadNpcDialogue ? { loadNpcDialogue } : {}),
   });
 
   return {
@@ -2764,6 +2770,148 @@ test('tracked Alebrije waypoint uses getAlebrijeById with 0 getAlebrijes calls, 
     assert.equal(map.getWaypoint().orbitFloor, 44.0);
     assert.equal(getAlebrijesCalls, 0);
   } finally {
+    harness.cleanup();
+  }
+});
+
+test('Residents journal displays performer badges, localized sound roles, locked hints, and lazy-loads met resident quotes with stale-response guard', async () => {
+  const musicalNpc = npcs.find((n) => isMusicalPerformer(n));
+  const nonMusicalNpc = npcs.find((n) => !isMusicalPerformer(n));
+  const secondMetNpc = npcs.find((n) => n.id !== musicalNpc.id && n.id !== nonMusicalNpc.id);
+  assert.ok(musicalNpc && nonMusicalNpc && secondMetNpc);
+
+  const metNpcs = new Set([secondMetNpc.id]);
+  const pendingLoads = [];
+  const loadCalls = [];
+  const loadNpcDialogueStub = (locale) => {
+    loadCalls.push(locale);
+    let resolveLoad;
+    const promise = new Promise((resolve) => {
+      resolveLoad = resolve;
+    });
+    pendingLoads.push({ locale, resolve: resolveLoad });
+    return promise;
+  };
+
+  registerNpcDialogue('en', null);
+  registerNpcDialogue('ko', null);
+
+  const harness = setupDistrictMapHarness({
+    metNpcs,
+    loadNpcDialogue: loadNpcDialogueStub,
+  });
+  const { map, byId } = harness;
+
+  const findNpcRowButton = (npc) => {
+    const targetName = localizeNpc(npc).name;
+    const buttons = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    return buttons.find((btn) =>
+      btn.querySelector('.journal-item-title')?.textContent.includes(targetName),
+    );
+  };
+
+  const getTextDeep = (el) => {
+    if (!el) return '';
+    let out = el.textContent || '';
+    for (const child of el.children ?? []) {
+      out += getTextDeep(child);
+    }
+    return out;
+  };
+
+  try {
+    map.open({ tab: 'journal' });
+    byId.get('journal-view-npcs').dispatchEvent({ type: 'click' });
+
+    const allNpcBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    const expectedMusicalCount = npcs.filter((n) => isMusicalPerformer(n)).length;
+    const renderedBadges = allNpcBtns.filter((btn) =>
+      btn.querySelector('.journal-performer-badge'),
+    );
+    assert.equal(renderedBadges.length, expectedMusicalCount);
+
+    const musicalBtn = findNpcRowButton(musicalNpc);
+    const nonMusicalBtn = findNpcRowButton(nonMusicalNpc);
+    const secondMetBtn = findNpcRowButton(secondMetNpc);
+    assert.ok(musicalBtn && nonMusicalBtn && secondMetBtn);
+
+    assert.equal(musicalBtn.querySelector('.journal-performer-badge')?.textContent, '♪');
+    assert.ok(
+      musicalBtn
+        .querySelector('.sr-only')
+        ?.textContent.includes(t('map.residentPerformerBadgeAria')),
+    );
+    assert.equal(nonMusicalBtn.querySelector('.journal-performer-badge'), null);
+
+    // 1. Selecting an unmet performer shows role, sound label, performer badge, and locked hint with 0 dialogue fetches
+    musicalBtn.dispatchEvent({ type: 'click' });
+    assert.equal(loadCalls.length, 0, 'unmet resident must not trigger loadNpcDialogue');
+    const detailMeta = byId.get('map-detail-meta');
+    const detailExtra = byId.get('map-detail-extra');
+    const musicalMetaText = getTextDeep(detailMeta);
+    const musicalSoundKey = `map.residentSound.${resolveNpcSoundCategory(musicalNpc)}`;
+    assert.ok(musicalMetaText.includes(localizeNpc(musicalNpc, 'en').role));
+    assert.ok(musicalMetaText.includes(t(musicalSoundKey)));
+    assert.ok(musicalMetaText.includes('♪'));
+    assert.ok(musicalMetaText.includes(t('map.residentPerformerBadgeAria')));
+    assert.ok(detailExtra.textContent.includes(t('map.residentLockedHint')));
+
+    // 2. Selecting a met resident lazily requests EN dialogue; switching away before it resolves guards against stale overwrite
+    secondMetBtn.dispatchEvent({ type: 'click' });
+    assert.deepEqual(loadCalls, ['en']);
+    assert.equal(
+      detailExtra.textContent.includes(NPC_DIALOGUE_EN[secondMetNpc.id].lines[0]),
+      false,
+      'quote must not appear before dialogue chunk resolves',
+    );
+
+    // Switch to unmet non-performer before EN dialogue resolves
+    nonMusicalBtn.dispatchEvent({ type: 'click' });
+    assert.equal(getTextDeep(detailMeta).includes('♪'), false);
+    assert.ok(detailExtra.textContent.includes(t('map.residentLockedHint')));
+
+    // Resolve stale EN dialogue request -> must NOT overwrite nonMusicalNpc's locked detail card
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    pendingLoads[0].resolve(NPC_DIALOGUE_EN);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(byId.get('map-detail-title').textContent, localizeNpc(nonMusicalNpc, 'en').name);
+    assert.ok(detailExtra.textContent.includes(t('map.residentLockedHint')));
+
+    // 3. Meeting the currently selected unmet resident immediately updates detail card via syncProgress()
+    metNpcs.add(nonMusicalNpc.id);
+    map.syncProgress();
+    assert.ok(
+      detailExtra.textContent.includes(NPC_DIALOGUE_EN[nonMusicalNpc.id].lines[0]),
+      'syncProgress must immediately show unlocked EN quote when dialogue is loaded',
+    );
+
+    // 4. Switching locale to KO while viewing a met resident lazily requests KO dialogue without showing stale EN text
+    setLocale('ko');
+    map.refreshLocale();
+    assert.deepEqual(loadCalls, ['en', 'ko']);
+    const koMetaText = getTextDeep(detailMeta);
+    const nonMusicalSoundKey = `map.residentSound.${resolveNpcSoundCategory(nonMusicalNpc)}`;
+    assert.ok(koMetaText.includes(localizeNpc(nonMusicalNpc, 'ko').role));
+    assert.ok(koMetaText.includes(t(nonMusicalSoundKey)));
+    assert.equal(
+      detailExtra.textContent.includes(NPC_DIALOGUE_EN[nonMusicalNpc.id].lines[0]),
+      false,
+      'must not display stale EN quote while KO dialogue chunk is loading',
+    );
+
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
+    pendingLoads[1].resolve(NPC_DIALOGUE_KO);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.ok(
+      detailExtra.textContent.includes(NPC_DIALOGUE_KO[nonMusicalNpc.id].lines[0]),
+      'detail card must update in place with KO primary quote once chunk resolves',
+    );
+  } finally {
+    setLocale('en');
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
     harness.cleanup();
   }
 });
