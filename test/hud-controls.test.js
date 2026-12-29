@@ -3946,6 +3946,202 @@ test('controls help modal localizes Diagnostics values for EN and KO and falls b
   assert.equal(byId.get('diagnostics-locale').textContent, '알 수 없음');
 });
 
+test('diagnostics snapshot includes RTT, buildSupportIssueUrl validates schemes, and modal handles connection checks & support links', async () => {
+  const { createControlsHelpModal } = await import('../src/controls-help-modal.js');
+  const { buildSupportIssueUrl, formatDiagnosticsSnapshot, sanitizeDiagnosticsSnapshot } =
+    await import('../src/diagnostics.js');
+
+  // 1. RTT sanitization & formatting
+  const sanitized = sanitizeDiagnosticsSnapshot({
+    roomId: 'main',
+    connectionState: 'connected',
+    rttMs: 42.6,
+    connectionQuality: 'GOOD',
+  });
+  assert.equal(sanitized.rttMs, 43);
+  assert.equal(sanitized.connectionQuality, 'good');
+
+  const invalidRtt = sanitizeDiagnosticsSnapshot({
+    rttMs: -5,
+    connectionQuality: 'excellent',
+  });
+  assert.equal(invalidRtt.rttMs, null);
+  assert.equal(invalidRtt.connectionQuality, null);
+
+  const formattedWithRtt = formatDiagnosticsSnapshot({
+    roomId: 'main',
+    connectionState: 'connected',
+    rttMs: 42,
+    connectionQuality: 'good',
+    visitorName: 'SecretName',
+  });
+  assert.match(formattedWithRtt, /Latency: 42 ms \(good\)/);
+  assert.doesNotMatch(formattedWithRtt, /SecretName/);
+
+  const formattedNoRtt = formatDiagnosticsSnapshot({ roomId: 'main' });
+  assert.match(formattedNoRtt, /Latency: unknown/);
+
+  // 2. buildSupportIssueUrl builds prefilled HTTPS GitHub URL and rejects invalid/non-HTTP schemes
+  const validIssueUrl = buildSupportIssueUrl({
+    roomId: 'main',
+    connectionState: 'startup',
+    startupError: 'network',
+    rttMs: 85,
+    connectionQuality: 'good',
+    visitorName: 'HiddenVisitor',
+    inviteToken: 'tok_secret',
+  });
+  assert.ok(validIssueUrl, 'Expected valid default support URL');
+  const parsed = new URL(validIssueUrl);
+  assert.equal(parsed.protocol, 'https:');
+  assert.match(parsed.searchParams.get('title') ?? '', /Startup issue \(network\)/);
+  assert.match(parsed.searchParams.get('body') ?? '', /Latency: 85 ms \(good\)/);
+  assert.match(parsed.searchParams.get('body') ?? '', /Startup error: network/);
+  assert.doesNotMatch(parsed.searchParams.get('body') ?? '', /HiddenVisitor|tok_secret/);
+
+  assert.equal(buildSupportIssueUrl({}, ''), null);
+  assert.equal(buildSupportIssueUrl({}, '   '), null);
+  assert.equal(buildSupportIssueUrl({}, 'not-a-url'), null);
+  assert.equal(buildSupportIssueUrl({}, 'javascript:alert(1)'), null);
+  assert.equal(buildSupportIssueUrl({}, 'data:text/html,hi'), null);
+  assert.equal(buildSupportIssueUrl({}, 'mailto:support@example.com'), null);
+
+  // 3. Modal wiring for #diagnostics-latency, #diagnostics-test-connection, and #diagnostics-support-link
+  const byId = new Map();
+  const makeNode = (id, extra = {}) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const node = {
+      id,
+      hidden: false,
+      disabled: false,
+      tabIndex: 0,
+      href: '',
+      textContent: '',
+      classList: {
+        set: new Set(),
+        toggle(cls, force) {
+          if (force) this.set.add(cls);
+          else this.set.delete(cls);
+        },
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      focus() {},
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async trigger(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          await fn(event);
+        }
+      },
+      ...extra,
+    };
+    byId.set(id, node);
+    return node;
+  };
+
+  const modal = makeNode('controls-help-modal', { hidden: true });
+  makeNode('controls-help-backdrop');
+  makeNode('controls-help-close');
+  makeNode('controls-tab-keyboard', { tabIndex: 0 });
+  makeNode('controls-tab-touch', { tabIndex: -1 });
+  makeNode('controls-tab-diagnostics', { tabIndex: -1 });
+  makeNode('controls-panel-keyboard', { hidden: false });
+  makeNode('controls-panel-touch', { hidden: true });
+  makeNode('controls-panel-diagnostics', { hidden: true });
+  makeNode('diagnostics-copy');
+  const testConnBtn = makeNode('diagnostics-test-connection');
+  const supportLink = makeNode('diagnostics-support-link', { hidden: true });
+  const statusEl = makeNode('diagnostics-copy-status', { hidden: true });
+  makeNode('diagnostics-reload');
+  for (const id of [
+    'diagnostics-room',
+    'diagnostics-connection',
+    'diagnostics-latency',
+    'diagnostics-voice',
+    'diagnostics-mic-permission',
+    'diagnostics-graphics',
+    'diagnostics-renderer',
+    'diagnostics-viewport',
+    'diagnostics-locale',
+  ]) {
+    makeNode(id);
+  }
+
+  let currentDiag = {
+    roomId: 'main',
+    connectionState: 'connected',
+    rttMs: 55,
+    connectionQuality: 'good',
+    locale: 'en',
+  };
+  let nextCheckResult = { status: 'ok', rttMs: 55, quality: 'good' };
+  const announcements = [];
+
+  const controller = createControlsHelpModal({
+    container: { append() {} },
+    doc: { getElementById: (id) => byId.get(id) ?? null },
+    isOpen: () => !modal.hidden,
+    onClose: () => {},
+    announcer: { announcePolite: (msg) => announcements.push(msg) },
+    t: (key, params) => t(key, params, 'en'),
+    getDiagnostics: () => currentDiag,
+    runConnectionCheck: async () => nextCheckResult,
+  });
+
+  controller.open('diagnostics');
+  assert.equal(byId.get('diagnostics-latency').textContent, '55 ms · Good');
+  assert.equal(supportLink.hidden, false);
+  assert.match(supportLink.href, /^https:\/\/github\.com\//);
+
+  // Successful connection test
+  currentDiag = { ...currentDiag, rttMs: 140, connectionQuality: 'fair' };
+  nextCheckResult = { status: 'ok', rttMs: 140, quality: 'fair' };
+  await testConnBtn.trigger('click');
+  assert.equal(testConnBtn.disabled, false);
+  assert.equal(byId.get('diagnostics-latency').textContent, '140 ms · Fair');
+  assert.equal(statusEl.hidden, false);
+  assert.match(statusEl.textContent, /140 ms \(Fair\)/);
+  assert.ok(announcements.some((m) => m.includes('140 ms (Fair)')));
+
+  // Timed-out connection test re-enables button cleanly
+  nextCheckResult = { status: 'timeout', rttMs: null, quality: null };
+  await testConnBtn.trigger('click');
+  assert.equal(testConnBtn.disabled, false);
+  assert.match(statusEl.textContent, /timed out/i);
+
+  // Offline connection test re-enables button cleanly
+  nextCheckResult = { status: 'offline', rttMs: null, quality: null };
+  await testConnBtn.trigger('click');
+  assert.equal(testConnBtn.disabled, false);
+  assert.match(statusEl.textContent, /offline/i);
+
+  // Invalid supportUrl keeps #diagnostics-support-link hidden
+  const supportLinkHidden = makeNode('diagnostics-support-link', { hidden: true });
+  const invalidUrlModal = createControlsHelpModal({
+    container: { append() {} },
+    doc: { getElementById: (id) => byId.get(id) ?? null },
+    isOpen: () => !modal.hidden,
+    onClose: () => {},
+    t: (key, params) => t(key, params, 'en'),
+    getDiagnostics: () => currentDiag,
+    supportUrl: 'javascript:alert(1)',
+  });
+  invalidUrlModal.refreshDiagnostics();
+  assert.equal(supportLinkHidden.hidden, true);
+  assert.equal(supportLinkHidden.getAttribute('href'), null);
+});
+
 test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdown does not dismiss before click', () => {
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const navPadRegMatch = hudSessionSrc.match(
@@ -5747,4 +5943,151 @@ test('invite-share modal supports schedule topic prefill, scope-synced .ics down
     gcalNoPass.searchParams.get('details').includes(t('invite.schedulePasscodeNote')),
     false,
   );
+});
+
+test('createShortcutDispatcher toggles quick-jump on Cmd/Ctrl+K, respects photo mode, and blocks single-key shortcuts while open', () => {
+  let quickJumpOpen = false;
+  let photoMode = false;
+  let openCalls = 0;
+  let closeCalls = 0;
+  let mapOpens = 0;
+  let helpOpens = 0;
+  let emotesSent = 0;
+  let micToggles = 0;
+  let interactions = 0;
+  let chatOpens = 0;
+  const inputTarget = createMockElement('input', { id: 'chat-input' });
+  const canvasTarget = createMockElement('canvas', { id: 'world' });
+
+  const handleKeyDown = createShortcutDispatcher({
+    isInWorld: () => true,
+    isEditableTarget,
+    hasShortcutModifier: (e) => Boolean(e?.ctrlKey || e?.altKey || e?.metaKey),
+    canUseCharacterShortcuts: (e) => !(e?.ctrlKey || e?.altKey || e?.metaKey),
+    isCharacterShortcutsEnabled: () => true,
+    isPhotoMode: () => photoMode,
+    overlayManager: { handleEscape: () => false },
+    getActionCount: () => 2,
+    cycleAction: () => {},
+    emoteKeys: { Digit1: 'wave' },
+    sendEmote: () => {
+      emotesSent += 1;
+    },
+    toggleMic: () => {
+      micToggles += 1;
+    },
+    hasActiveAction: () => true,
+    triggerInteraction: () => {
+      interactions += 1;
+    },
+    openDistrictMap: () => {
+      mapOpens += 1;
+    },
+    isDistrictMapOpen: () => false,
+    closeDistrictMap: () => {},
+    openControlsHelp: () => {
+      helpOpens += 1;
+    },
+    isControlsHelpOpen: () => false,
+    closeControlsHelp: () => {},
+    openQuickJump: () => {
+      openCalls += 1;
+      quickJumpOpen = true;
+    },
+    isQuickJumpOpen: () => quickJumpOpen,
+    closeQuickJump: () => {
+      closeCalls += 1;
+      quickJumpOpen = false;
+    },
+    canOpenChatWithEnter: () => true,
+    openChat: () => {
+      chatOpens += 1;
+    },
+    lookKeys: new Set(),
+    resetCameraPitch: () => {},
+    handleLookKeyTap: () => {},
+    characterWalkKeys: new Set(['KeyW']),
+    navigationKeys: new Set(),
+    addKey: () => {},
+    hasKey: () => false,
+    releaseLook: () => {},
+    focusWorld: () => {},
+  });
+
+  // Photo mode blocks opening quick-jump
+  photoMode = true;
+  const photoEvent = makeKeyEvent({ metaKey: true, code: 'KeyK', key: 'k', target: canvasTarget });
+  assert.equal(handleKeyDown(photoEvent), false);
+  assert.equal(photoEvent.defaultPrevented, false);
+  assert.equal(openCalls, 0);
+  photoMode = false;
+
+  // Unrelated editable input blocks opening quick-jump
+  const editableEvent = makeKeyEvent({
+    ctrlKey: true,
+    code: 'KeyK',
+    key: 'k',
+    target: inputTarget,
+  });
+  assert.equal(handleKeyDown(editableEvent), false);
+  assert.equal(openCalls, 0);
+
+  // Cmd+K opens quick-jump and calls preventDefault()
+  const cmdK = makeKeyEvent({ metaKey: true, code: 'KeyK', key: 'k', target: canvasTarget });
+  assert.equal(handleKeyDown(cmdK), true);
+  assert.equal(cmdK.defaultPrevented, true);
+  assert.equal(openCalls, 1);
+  assert.equal(quickJumpOpen, true);
+
+  // Single-key shortcuts are blocked while quick-jump is open
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'KeyM', key: 'm', target: canvasTarget })),
+    false,
+  );
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'KeyH', key: 'h', target: canvasTarget })),
+    false,
+  );
+  assert.equal(handleKeyDown(makeKeyEvent({ key: '?', target: canvasTarget })), false);
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'Digit1', key: '1', target: canvasTarget })),
+    false,
+  );
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'KeyV', key: 'v', target: canvasTarget })),
+    false,
+  );
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'KeyE', key: 'e', target: canvasTarget })),
+    false,
+  );
+  assert.equal(handleKeyDown(makeKeyEvent({ key: 'Enter', target: canvasTarget })), false);
+  assert.equal(mapOpens, 0);
+  assert.equal(helpOpens, 0);
+  assert.equal(emotesSent, 0);
+  assert.equal(micToggles, 0);
+  assert.equal(interactions, 0);
+  assert.equal(chatOpens, 0);
+
+  // Ctrl+K closes quick-jump even when focus is inside the palette's search input
+  const ctrlKClose = makeKeyEvent({ ctrlKey: true, code: 'KeyK', key: 'k', target: inputTarget });
+  assert.equal(handleKeyDown(ctrlKClose), true);
+  assert.equal(ctrlKClose.defaultPrevented, true);
+  assert.equal(closeCalls, 1);
+  assert.equal(quickJumpOpen, false);
+
+  // Shift+Cmd+K or Alt+Ctrl+K do not trigger quick-jump
+  assert.equal(
+    handleKeyDown(
+      makeKeyEvent({ metaKey: true, shiftKey: true, code: 'KeyK', key: 'K', target: canvasTarget }),
+    ),
+    false,
+  );
+  assert.equal(
+    handleKeyDown(
+      makeKeyEvent({ ctrlKey: true, altKey: true, code: 'KeyK', key: 'k', target: canvasTarget }),
+    ),
+    false,
+  );
+  assert.equal(openCalls, 1);
 });
