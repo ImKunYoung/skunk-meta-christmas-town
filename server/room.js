@@ -154,6 +154,7 @@ const MEETING_SCREEN_CONTROL_BURST = 4;
 const MEETING_SCREEN_SIGNAL_INTERVAL = 40;
 const MEETING_SCREEN_SIGNAL_BURST = 48;
 const MEETING_NOTES_FEEDBACK_HALO = 4;
+const MEETING_SCREEN_VISIBILITY_HALO = 24;
 const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
@@ -473,6 +474,14 @@ function isPlayerInMeetingNoteRadius(player, spot) {
   const dx = player.x - spot.x;
   const dn = player.north - spot.north;
   const maxRadius = spot.radius + MEETING_NOTES_FEEDBACK_HALO;
+  return dx * dx + dn * dn <= maxRadius * maxRadius;
+}
+
+function isPlayerInMeetingScreenRadius(player, spot) {
+  if (Math.abs(player.floor - spot.floor) > MEETING_SPOT_FLOOR_TOLERANCE) return false;
+  const dx = player.x - spot.x;
+  const dn = player.north - spot.north;
+  const maxRadius = spot.radius + MEETING_SCREEN_VISIBILITY_HALO;
   return dx * dx + dn * dn <= maxRadius * maxRadius;
 }
 
@@ -1402,20 +1411,84 @@ export function attachRoom(http, publicOrigin, options = {}) {
       };
     }
 
-    function serializeMeetingDecks() {
-      return serializeMeetingSpotMap((spotId) => serializeMeetingDeck(meetingDecks[spotId]));
+    function buildWelcomeMeetingDeckState(player) {
+      const welcomeSlides = {};
+      const welcomeDecks = {};
+      const syncedDeckState = {};
+      for (const spot of MEETING_SPOTS) {
+        const visible = isPlayerInMeetingScreenRadius(player, spot);
+        const deck = visible ? (meetingDecks[spot.id] ?? null) : null;
+        const slideIndex = visible ? (meetingSlides[spot.id] ?? 0) : 0;
+        welcomeSlides[spot.id] = slideIndex;
+        welcomeDecks[spot.id] = serializeMeetingDeck(deck);
+        syncedDeckState[spot.id] = {
+          deckId: deck?.id ?? null,
+          slideIndex,
+        };
+      }
+      return { welcomeSlides, welcomeDecks, syncedDeckState };
     }
 
     function broadcastMeetingDeck(action, spotId, peer, deck, slideIndex = 0) {
-      broadcast({
-        type: 'meeting_deck',
-        action,
-        spotId,
-        slideIndex,
-        presenterId: peer.player.id,
-        presenterName: peer.player.name,
-        deck: serializeMeetingDeck(deck),
-      });
+      const spot = SPOTS_BY_ID.get(spotId);
+      if (!spot) return;
+      const deckId = deck?.id ?? null;
+      let data = null;
+      const getData = () => {
+        if (data === null) {
+          data = Buffer.from(
+            JSON.stringify({
+              type: 'meeting_deck',
+              action,
+              spotId,
+              slideIndex,
+              presenterId: peer.player.id,
+              presenterName: peer.player.name,
+              deck: serializeMeetingDeck(deck),
+            }),
+            'utf8',
+          );
+        }
+        return data;
+      };
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        if (targetPeer !== peer && !isPlayerInMeetingScreenRadius(targetPeer.player, spot)) {
+          continue;
+        }
+        send(targetSocket, getData());
+        targetPeer.syncedDeckState[spot.id] = { deckId, slideIndex };
+      }
+    }
+
+    function syncMeetingDecksForPeer(socket, peer) {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      const { player, syncedDeckState } = peer;
+      for (let i = 0; i < MEETING_SPOTS.length; i += 1) {
+        const spot = MEETING_SPOTS[i];
+        if (!isPlayerInMeetingScreenRadius(player, spot)) continue;
+        const currentDeck = meetingDecks[spot.id] ?? null;
+        const currentDeckId = currentDeck?.id ?? null;
+        const currentSlideIndex = meetingSlides[spot.id] ?? 0;
+        const synced = syncedDeckState[spot.id];
+        if (synced && synced.deckId === currentDeckId && synced.slideIndex === currentSlideIndex) {
+          continue;
+        }
+        send(
+          socket,
+          JSON.stringify({
+            type: 'meeting_deck',
+            action: 'sync',
+            spotId: spot.id,
+            slideIndex: currentSlideIndex,
+            deck: serializeMeetingDeck(currentDeck),
+          }),
+        );
+        syncedDeckState[spot.id] = {
+          deckId: currentDeckId,
+          slideIndex: currentSlideIndex,
+        };
+      }
     }
 
     function findPeerBySessionToken(token) {
@@ -2991,6 +3064,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         syncedNoteRevisions: Object.fromEntries(
           MEETING_SPOTS.map((spot) => [spot.id, meetingNotes[spot.id]?.revision ?? 0]),
         ),
+        syncedDeckState: null,
         syncedWhiteboardRevisions: Object.fromEntries(
           MEETING_SPOTS.map((spot) => {
             const board = meetingWhiteboards[spot.id];
@@ -3001,6 +3075,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         pendingWhiteboardSyncs: new Map(),
         passcodeUpdateInFlight: false,
       };
+      const { welcomeSlides, welcomeDecks, syncedDeckState } = buildWelcomeMeetingDeckState(player);
+      peer.syncedDeckState = syncedDeckState;
       refreshPeerVoiceZones(peer);
       players.set(socket, peer);
       socketToRoom.set(socket, instance);
@@ -3019,8 +3095,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           blockedIds: [...blockedIds],
           history: serializeChatHistory(player.id, blockedIds),
           pinnedMessages: serializePinnedMessages(),
-          meetingSlides: { ...meetingSlides },
-          meetingDecks: serializeMeetingDecks(),
+          meetingSlides: welcomeSlides,
+          meetingDecks: welcomeDecks,
           meetingPresenters: serializeMeetingPresenters(),
           meetingPolls: serializeMeetingPolls(),
           meetingTimers: serializeMeetingTimers(welcomeNow),
@@ -3069,6 +3145,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       refreshPeerVoiceZones(peer);
       syncMeetingNotesForPeer(socket, peer);
+      syncMeetingDecksForPeer(socket, peer);
       syncMeetingWhiteboardsForPeer(socket, peer);
       releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
       syncMeetingScreenMembershipForPeer(socket, peer, { sendStartToViewer: true });
@@ -3451,6 +3528,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       syncMeetingNotesForPeer(socket, peer);
       syncMeetingWhiteboardsForPeer(socket, peer);
       send(socket, JSON.stringify(response));
+      syncMeetingDecksForPeer(socket, peer);
       broadcast(
         {
           type: 'move',
@@ -3644,13 +3722,31 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const nextIndex = (current + delta + slideCount) % slideCount;
       meetingSlides[spot.id] = nextIndex;
       clearMeetingPointerForSpot(spot.id);
-      broadcast({
-        type: 'meeting_slide',
-        slideIndex: nextIndex,
-        presenterId: peer.player.id,
-        presenterName: peer.player.name,
-        spotId: spot.id,
-      });
+      const currentDeckId = meetingDecks[spot.id]?.id ?? null;
+      let data = null;
+      const getData = () => {
+        if (data === null) {
+          data = Buffer.from(
+            JSON.stringify({
+              type: 'meeting_slide',
+              slideIndex: nextIndex,
+              presenterId: peer.player.id,
+              presenterName: peer.player.name,
+              spotId: spot.id,
+            }),
+            'utf8',
+          );
+        }
+        return data;
+      };
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        if (targetPeer !== peer && !isPlayerInMeetingScreenRadius(targetPeer.player, spot)) {
+          continue;
+        }
+        send(targetSocket, getData());
+        targetPeer.syncedDeckState[spot.id] = { deckId: currentDeckId, slideIndex: nextIndex };
+      }
     }
 
     function handleMeetingDeck(socket, peer, message) {

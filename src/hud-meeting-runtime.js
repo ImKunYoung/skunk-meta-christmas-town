@@ -3399,18 +3399,26 @@ export function applyMeetingDeckPacket(
 ) {
   if (
     !packet ||
-    (packet.action !== 'upload' && packet.action !== 'reset' && packet.action !== 'update_alt')
+    (packet.action !== 'upload' &&
+      packet.action !== 'reset' &&
+      packet.action !== 'sync' &&
+      packet.action !== 'update_alt')
   ) {
     return false;
   }
   const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
-  const expectsDeck = packet.action === 'upload' || packet.action === 'update_alt';
+  const expectsDeck =
+    packet.action === 'upload' || packet.action === 'sync' || packet.action === 'update_alt';
   const normalizedDeck = expectsDeck ? normalizeMeetingDeckMetadata(packet.deck) : null;
-  if (expectsDeck && !normalizedDeck) return false;
+  if ((packet.action === 'upload' || packet.action === 'update_alt') && !normalizedDeck)
+    return false;
   const slideIndex = Number.isInteger(packet.slideIndex) ? packet.slideIndex : 0;
   const slide = world?.setMeetingDeck?.(spot.id, normalizedDeck, slideIndex) ?? null;
   onDeckUpdated?.(normalizedDeck, slide, spot, packet.action);
+  if (packet.action === 'sync') {
+    return true;
+  }
   const activeSlide = slide ?? normalizedDeck?.slides?.[slideIndex] ?? normalizedDeck?.slides?.[0];
   const updatedAlt = typeof activeSlide?.alt === 'string' ? activeSlide.alt.trim() : '';
   const slideTitle = activeSlide?.title || normalizedDeck?.slides?.[0]?.title || '';

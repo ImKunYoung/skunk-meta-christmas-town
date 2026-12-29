@@ -1278,15 +1278,18 @@ export function createHudSession(bridge) {
     getZones: () => DEFAULT_PRIVATE_VOICE_ZONES,
     getSpotlightZones: () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
     onRender: (zone) => {
+      world.setActiveMeetingSpot?.(zone?.id ?? null);
       meetingRuntime?.setActiveZone(zone);
     },
     onRefreshLocale: () => {
       meetingRuntime?.refreshLocale();
     },
     onReset: () => {
+      world.setActiveMeetingSpot?.(null);
       meetingRuntime?.reset();
     },
     onZoneChange: (nextZone) => {
+      world.setActiveMeetingSpot?.(nextZone?.id ?? null);
       if (nextZone) {
         void ensureMeetingRuntime();
       } else if (onboardingDeferredInMeetingZone && self) {
@@ -1411,11 +1414,17 @@ export function createHudSession(bridge) {
       packet.spotId
     ) {
       const nextDeck =
-        packet.action === 'upload' || packet.action === 'update_alt' ? (packet.deck ?? null) : null;
+        packet.action === 'upload' || packet.action === 'sync' || packet.action === 'update_alt'
+          ? (packet.deck ?? null)
+          : null;
       const nextIndex = Number.isInteger(packet.slideIndex) ? packet.slideIndex : 0;
       world?.setMeetingDeck?.(packet.spotId, nextDeck, nextIndex);
     }
-    const needsFeedback = isMeetingPacketNearSelf(packet);
+    const isSilentSync =
+      (packet.type === 'meeting_deck' || packet.type === 'meeting_notes') &&
+      packet.action === 'sync' &&
+      !packet.conflict;
+    const needsFeedback = !isSilentSync && isMeetingPacketNearSelf(packet);
     if (packet.type === 'meeting_pointer' && !needsFeedback && !privateZoneHud.getActiveZone()) {
       return;
     }
