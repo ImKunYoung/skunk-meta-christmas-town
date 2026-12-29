@@ -13,6 +13,21 @@ export const CHAT_REACTION_EMOJIS = Object.freeze([
   Object.freeze({ emoji: '☕', labelKey: 'chat.emojiCoffeeAria' }),
 ]);
 
+export const NAMED_EMOTE_EMOJIS = Object.freeze({
+  wave: '👋',
+  clap: '👏',
+  cheer: '🎉',
+  heart: '❤️',
+});
+
+const NAMED_EMOTE_BY_EMOJI = new Map(
+  Object.entries(NAMED_EMOTE_EMOJIS).map(([name, emoji]) => [emoji, name]),
+);
+
+export const EMOTE_PICKER_REACTIONS = Object.freeze(
+  CHAT_REACTION_EMOJIS.filter((item) => !NAMED_EMOTE_BY_EMOJI.has(item.emoji)),
+);
+
 export const QUICK_REACTION_EMOJIS = Object.freeze(['❤️', '😂', '👏', '🎉', '🔥']);
 export const CHAT_EDIT_WINDOW_MS = 900_000;
 export const CHAT_REACTION_RETENTION_LIMIT = 80;
@@ -73,6 +88,10 @@ export function isValidChatReactionEmoji(emoji) {
 
 export function getChatReactionLabelKey(emoji) {
   return LABEL_KEY_BY_EMOJI.get(emoji) ?? '';
+}
+
+export function getNamedEmoteForEmoji(emoji) {
+  return typeof emoji === 'string' ? (NAMED_EMOTE_BY_EMOJI.get(emoji) ?? null) : null;
 }
 
 function normalizePeerIds(rawPeerIds, blockedPeers = null) {

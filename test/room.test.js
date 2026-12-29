@@ -1653,7 +1653,7 @@ test('landmark teleport validates spotId, resolves standable offsets, ignores cl
   assert.equal(canStand(second.x, second.north, second.floor), true);
 });
 
-test('transit teleport validates platformId across all 10 platforms, rejects unknown_transit, and enforces cooldown', async (t) => {
+test('transit teleport validates platformId across all 12 platforms, rejects unknown_transit, and enforces cooldown', async (t) => {
   let fakeNow = 100_000;
   t.mock.method(performance, 'now', () => fakeNow);
 
@@ -1670,7 +1670,7 @@ test('transit teleport validates platformId across all 10 platforms, rejects unk
   assert.equal((await a.take('teleport_rejected')).reason, 'unknown_transit');
 
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 10);
+  assert.equal(platforms.length, 12);
 
   // Every platform returned by allTransitPlatforms() (including both Crown Hub IDs) lands safely
   for (let i = 0; i < platforms.length; i += 1) {
@@ -2261,8 +2261,8 @@ test('invite deep links spawn guests beside live hosts, at nearest transit platf
   );
 });
 
-test('all 57 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
-  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 70, maxPlayersPerIp: 70 });
+test('all 71 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
+  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 75, maxPlayersPerIp: 75 });
   const centerBlockedIds = new Set([
     'cafe-plaza-terrace',
     'cafe-gallery-west',
@@ -2271,7 +2271,7 @@ test('all 57 district spots including center-blocked spots spawn guests safely o
     'guitar-bazaar',
     'cafe-cantina-musica',
   ]);
-  assert.equal(spots.length, 69);
+  assert.equal(spots.length, 71);
 
   for (const spot of spots) {
     const client = await connect(origin, 'SpotGuest', undefined, undefined, { spotId: spot.id });
