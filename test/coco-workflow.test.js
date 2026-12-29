@@ -142,9 +142,17 @@ test('coco.yml gates static checks to Node 24, caches actionlint, and keeps buil
   assert.ok(buildStep, 'Expected npm run build step in verify job');
   assert.doesNotMatch(buildStep, /^\s+if:/m);
 
-  const testStep = steps.find((step) => /\brun: npm test\b/.test(step));
-  assert.ok(testStep, 'Expected npm test step in verify job');
+  const testStepIndex = steps.findIndex((step) => /\brun: npm test\b/.test(step));
+  assert.notEqual(testStepIndex, -1, 'Expected npm test step in verify job');
+  const testStep = steps[testStepIndex];
   assert.doesNotMatch(testStep, /^\s+if:/m);
+
+  const benchStepIndex = steps.findIndex((step) => /\brun: npm run test:bench\b/.test(step));
+  assert.notEqual(benchStepIndex, -1, 'Expected npm run test:bench step in verify job');
+  assert.ok(testStepIndex < benchStepIndex, 'Expected npm run test:bench to run after npm test');
+  const benchStep = steps[benchStepIndex];
+  assert.match(benchStep, /- name: /);
+  assert.match(benchStep, node24Guard);
 });
 
 test('coco.yml restricts package and attest jobs to refs/heads/main for push and workflow_dispatch', async () => {

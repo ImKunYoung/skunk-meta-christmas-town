@@ -3654,38 +3654,62 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function handleMeetingDeck(socket, peer, message) {
-      if (message.action !== 'reset') return;
-      if (peer.riding) return;
-      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
-      if (!spot) return;
-      if (isMeetingSpotLockedByOther(spot.id, peer.player.id) && !isRoomHost(peer)) {
-        send(
-          socket,
-          JSON.stringify({
-            type: 'meeting_deck',
-            action: 'error',
-            spotId: spot.id,
-            error: 'presenter_locked',
-          }),
-        );
+      if (message.action === 'reset') {
+        if (peer.riding) return;
+        const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+        if (!spot) return;
+        if (isMeetingSpotLockedByOther(spot.id, peer.player.id) && !isRoomHost(peer)) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'meeting_deck',
+              action: 'error',
+              spotId: spot.id,
+              error: 'presenter_locked',
+            }),
+          );
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.meetingDeck)) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'meeting_deck',
+              action: 'error',
+              spotId: spot.id,
+              error: 'rate_limited',
+            }),
+          );
+          return;
+        }
+        clearMeetingDeck(spot.id);
+        meetingSlides[spot.id] = 0;
+        clearMeetingPointerForSpot(spot.id);
+        broadcastMeetingDeck('reset', spot.id, peer, null, 0);
         return;
       }
-      if (!consumeToken(peer.rateLimits.meetingDeck)) {
-        send(
-          socket,
-          JSON.stringify({
-            type: 'meeting_deck',
-            action: 'error',
-            spotId: spot.id,
-            error: 'rate_limited',
-          }),
-        );
-        return;
+      if (message.action === 'update_alt') {
+        const spot = resolveAuthorizedMeetingSpot(peer, message.spotId);
+        if (!spot) return;
+        const deck = meetingDecks[spot.id];
+        if (!deck || !Array.isArray(deck.slides)) return;
+        const { slideIndex } = message;
+        if (!Number.isInteger(slideIndex) || slideIndex < 0 || slideIndex >= deck.slides.length) {
+          return;
+        }
+        const slide = deck.slides[slideIndex];
+        if (slide?.kind !== 'image') return;
+        if (message.alt !== undefined && typeof message.alt !== 'string') return;
+        if (!consumeToken(peer.rateLimits.meetingDeck)) return;
+        slide.alt = normalizeMeetingSlideText(message.alt ?? '', MEETING_SLIDE_ALT_MAX_LENGTH);
+        deck.updatedById = peer.player.id;
+        deck.updatedByName = peer.player.name;
+        deck.updatedAt = Date.now();
+        const activeSlideIndex = Number.isInteger(meetingSlides[spot.id])
+          ? meetingSlides[spot.id]
+          : 0;
+        broadcastMeetingDeck('update_alt', spot.id, peer, deck, activeSlideIndex);
       }
-      clearMeetingDeck(spot.id);
-      meetingSlides[spot.id] = 0;
-      clearMeetingPointerForSpot(spot.id);
-      broadcastMeetingDeck('reset', spot.id, peer, null, 0);
     }
 
     function uploadMeetingDeck(spotId, sessionToken, body, { consumeRateLimit = true } = {}) {
