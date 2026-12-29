@@ -356,6 +356,7 @@ export const MESSAGES_EN_STARTUP = {
   'arrival.loadingProgressAria': 'City loading progress',
   'arrival.retryLoad': 'Retry',
   'arrival.copyDiagnostics': 'Copy diagnostics',
+  'arrival.reportIssue': 'Report an issue',
   'arrival.diagnosticsCopied': 'Diagnostics copied to clipboard.',
   'arrival.diagnosticsCopyFailed': 'Could not copy diagnostics automatically.',
   'status.webglGuide':

@@ -13,8 +13,9 @@ import {
   partitionMergedGeometryBySpatialGrid,
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
+import { optimizeInstancingAsync } from '../src/city-batching.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
-import { freezeStaticMatrices, optimizeInstancingAsync } from '../src/world.js';
+import { freezeStaticMatrices } from '../src/world.js';
 import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
 
 const rootDir = new URL('../', import.meta.url);

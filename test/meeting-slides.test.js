@@ -46,7 +46,7 @@ test('createPresentationScreens isolates canvas, texture, material, and slide st
   };
 
   try {
-    const { createPresentationScreens } = await import('../src/world.js');
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
     const scene = new THREE.Scene();
     const screens = createPresentationScreens(scene);
 
@@ -410,7 +410,7 @@ test('createPresentationScreens returns full localized slide text with stripped 
 
   try {
     const { setLocale } = await import('../src/i18n.js');
-    const { createPresentationScreens } = await import('../src/world.js');
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
     setLocale('en');
     const scene = new THREE.Scene();
     const screens = createPresentationScreens(scene);

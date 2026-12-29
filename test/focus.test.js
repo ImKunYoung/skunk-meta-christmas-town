@@ -12,6 +12,7 @@ import {
   createModalDialogShell,
   createTablistController,
   findAdjacentEntry,
+  focusElement,
   isFocusableElement,
   isLiveRegionElement,
   preserveFocusAcrossUpdate,
@@ -591,6 +592,72 @@ test('isFocusableElement checks disabled, hidden, inert, disconnected, closed de
   };
   assert.equal(isFocusableElement(summary, doc), false);
   assert.equal(isFocusableElement(chip, doc), false);
+});
+
+test('focusElement validates focusability, forwards preventScroll, and falls back to ownerDocument', () => {
+  const { doc, makeEl } = createMockDom();
+  const makeTyped = (tagName, id) => {
+    const el = makeEl(id);
+    el.tagName = tagName.toUpperCase();
+    el.isConnected = true;
+    el.hidden = false;
+    el.disabled = false;
+    el.inert = false;
+    el.ownerDocument = doc;
+    el.parentElement = null;
+    el.focusCalls = [];
+    const origFocus = el.focus;
+    el.focus = (options) => {
+      el.focusCalls.push(options);
+      return origFocus.call(el, options);
+    };
+    const origInsert = el.insertBefore;
+    el.insertBefore = (node, ref) => {
+      const result = origInsert(node, ref);
+      node.parentElement = el;
+      return result;
+    };
+    return el;
+  };
+
+  const container = makeTyped('div', 'box');
+  const btn = makeTyped('button', 'action');
+  container.insertBefore(btn, null);
+  doc.body.insertBefore(container, null);
+  doc.contains = (node) => doc.body.contains(node);
+
+  // Default preventScroll: true and explicit doc
+  assert.equal(focusElement(btn, { doc }), true);
+  assert.equal(doc.activeElement, btn);
+  assert.deepEqual(btn.focusCalls.at(-1), { preventScroll: true });
+
+  // Explicit preventScroll: false and ownerDocument fallback when doc is omitted
+  doc.activeElement = doc.body;
+  assert.equal(focusElement(btn, { preventScroll: false }), true);
+  assert.equal(doc.activeElement, btn);
+  assert.deepEqual(btn.focusCalls.at(-1), { preventScroll: false });
+
+  // Unfocusable targets return false without invoking focus()
+  const countBefore = btn.focusCalls.length;
+  btn.disabled = true;
+  assert.equal(focusElement(btn, { doc }), false);
+  btn.disabled = false;
+
+  container.hidden = true;
+  assert.equal(focusElement(btn, { doc }), false);
+  container.hidden = false;
+
+  container.inert = true;
+  assert.equal(focusElement(btn, { doc }), false);
+  container.inert = false;
+
+  btn.isConnected = false;
+  assert.equal(focusElement(btn, { doc }), false);
+  btn.isConnected = true;
+
+  assert.equal(btn.focusCalls.length, countBefore);
+  assert.equal(focusElement(null, { doc }), false);
+  assert.equal(focusElement({}, { doc }), false);
 });
 
 test('restoreFocusBeforeHide guards contained focus, excludes <details> summary, skips hiding candidates, and falls back', () => {
@@ -2010,9 +2077,11 @@ test('preserveFocusAcrossUpdate restores focus to resolved target, candidates, o
 test('src/hud-session.js wires shared focus helpers across Plaza chat dynamic flows', () => {
   const source = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   assert.match(source, /preserveFocusAcrossUpdate\(\s*chatDmThreads,/);
+  assert.match(source, /preserveFocusAcrossUpdate\(\s*chatPinnedList,/);
   assert.match(source, /preserveFocusAcrossUpdate\(\s*chatLog,/);
   assert.match(source, /preserveFocusAcrossUpdate\(\s*line,/);
   assert.match(source, /preserveFocusAcrossUpdate\(\s*child,/);
+  assert.match(source, /focusElement\(\s*lineControl,/);
   assert.match(
     source,
     /createRoomTopicNoticeController\(\{[\s\S]*?fallbackCandidates:\s*\(\)\s*=>/,
@@ -2941,7 +3010,7 @@ test('emote picker restores focus to toggle on keyboard reaction activation and 
   assert.doesNotMatch(hudSource, /emotePickerPopover\.hidden\s*=/);
   assert.match(
     hudSource,
-    /overlayManager\.close\(\s*'emote-picker-popover',\s*\{\s*reason:\s*'programmatic',\s*restoreFocus:\s*event\.detail === 0,?\s*\}\s*\)/,
+    /const isKeyboard = event\.detail === 0;\s*overlayManager\.close\(\s*'emote-picker-popover',\s*\{\s*reason:\s*isKeyboard \? 'keyboard' : 'programmatic',\s*restoreFocus:\s*isKeyboard,?\s*\}\s*\)/,
   );
 });
 
