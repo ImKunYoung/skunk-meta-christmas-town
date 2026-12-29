@@ -638,7 +638,6 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
           z: f.z,
           north: -f.z,
           distance: dist,
-          horizontalDistance: horiz,
         };
       }
     }

@@ -222,7 +222,6 @@ export function createLocalPathfinder({
     return {
       tileCount: tileCache.size,
       maxTiles: tileCapacity,
-      tileCells: tileSize,
       resolution: cellStep,
     };
   }

@@ -422,7 +422,6 @@ export function resolveSpotInteractionFeedback(
         title: name,
         detailKey: mode === 'cablecar' ? 'toast.cableCarStationDetail' : 'toast.stationDetail',
       },
-      stationMode: mode,
       counters: nextCounters,
       refreshInteractions: false,
     };
