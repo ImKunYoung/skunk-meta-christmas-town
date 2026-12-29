@@ -2913,12 +2913,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return isRoomHost(peer) || isRoomCoHost(peer);
     }
 
-    function canModerateTarget(actorPeer, targetPeer) {
-      if (!actorPeer?.player?.id || !targetPeer?.player?.id) return false;
-      if (actorPeer.player.id === targetPeer.player.id) return false;
+    function canModerateTargetId(actorPeer, targetId) {
+      if (!actorPeer?.player?.id || !targetId) return false;
+      if (actorPeer.player.id === targetId) return false;
       if (isRoomHost(actorPeer)) return true;
-      if (isRoomCoHost(actorPeer)) return !isRoomModerator(targetPeer);
+      if (isRoomCoHost(actorPeer)) {
+        return targetId !== hostId && !coHostIds.has(targetId);
+      }
       return false;
+    }
+
+    function canModerateTarget(actorPeer, targetPeer) {
+      return canModerateTargetId(actorPeer, targetPeer?.player?.id);
     }
 
     function recordSessionBan(ip, targetName = '', byName = '', nowMs = Date.now()) {
@@ -4591,6 +4597,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return Boolean(existingLock && existingLock.presenterId !== peerId);
     }
 
+    function canBypassPresenterLock(peer, spotId) {
+      return isRoomHost(peer) || canModerateTargetId(peer, meetingPresenters[spotId]?.presenterId);
+    }
+
     function resolveAuthorizedMeetingSpot(
       peer,
       requestedSpotId,
@@ -4603,7 +4613,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (
         checkLock &&
         isMeetingSpotLockedByOther(spot.id, peer.player.id) &&
-        !(allowHostBypass && isRoomModerator(peer))
+        !(allowHostBypass && canBypassPresenterLock(peer, spot.id))
       ) {
         return null;
       }
@@ -4626,7 +4636,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (
         isMeetingSpotLockedByOther(spot.id, peer.player.id) &&
-        !(allowHostBypass && isRoomModerator(peer))
+        !(allowHostBypass && canBypassPresenterLock(peer, spot.id))
       ) {
         return { ok: false, response: { status: 403, error: 'presenter_locked' } };
       }
@@ -4662,7 +4672,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
       if (action === 'release') {
-        const host = isRoomModerator(peer);
         let spotId = null;
         if (message.spotId !== undefined) {
           if (typeof message.spotId !== 'string' || !message.spotId) return;
@@ -4676,9 +4685,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
               break;
             }
           }
-          if (!spotId && host) {
+          if (!spotId && isRoomModerator(peer)) {
             const nearbySpot = resolveNearbyMeetingSpot(peer.player);
-            if (nearbySpot && meetingPresenters[nearbySpot.id]) {
+            if (
+              nearbySpot &&
+              meetingPresenters[nearbySpot.id] &&
+              canModerateTargetId(peer, meetingPresenters[nearbySpot.id].presenterId)
+            ) {
               spotId = nearbySpot.id;
             }
           }
@@ -4686,15 +4699,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!spotId) return;
         const existingLock = meetingPresenters[spotId];
         if (!existingLock) return;
-        if (existingLock.presenterId !== peer.player.id && !host) return;
+        const isOwner = existingLock.presenterId === peer.player.id;
+        const canModerateLock = !isOwner && canModerateTargetId(peer, existingLock.presenterId);
+        if (!isOwner && !canModerateLock) return;
         if (!consumeToken(peer.rateLimits.meetingSlide)) return;
         if (meetingScreens[spotId]?.presenterId === existingLock.presenterId) {
           stopMeetingScreenForSpot(spotId, {
             actor: peer,
-            reason:
-              host && existingLock.presenterId !== peer.player.id
-                ? 'host_stopped'
-                : 'lock_released',
+            reason: canModerateLock ? 'host_stopped' : 'lock_released',
             releasePresenterLock: false,
           });
         }
@@ -4746,7 +4758,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
         if (!spot) return;
         if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) return;
-        if (isMeetingSpotLockedByOther(spot.id, peer.player.id) && !isRoomHost(peer)) {
+        if (
+          isMeetingSpotLockedByOther(spot.id, peer.player.id) &&
+          !canBypassPresenterLock(peer, spot.id)
+        ) {
           send(
             socket,
             JSON.stringify({
@@ -6847,7 +6862,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
 
         const isAuthor = record.id === peer.player.id;
-        const isRoomHostModerator = !isAuthor && record.scope === 'room' && isRoomModerator(peer);
+        const isPinned =
+          record.scope === 'room' && pinnedMessages.some((item) => item.messageId === messageId);
+        const isRoomHostModerator =
+          !isAuthor &&
+          record.scope === 'room' &&
+          canModerateTargetId(peer, record.id) &&
+          (!isPinned || isRoomHost(peer));
         if (!isAuthor && !isRoomHostModerator) {
           sendChatError(
             socket,
