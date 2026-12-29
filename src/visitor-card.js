@@ -238,7 +238,11 @@ export function createVisitorActionRows(
     hostKickButton.setAttribute('aria-label', t('moderation.kickAria', { name: playerName }));
   }
 
-  hostActionsRow.append(hostMuteButton, hostLowerHandButton, hostTransferButton, hostKickButton);
+  const hostDangerGroup = doc.createElement('div');
+  hostDangerGroup.className = 'roster-actions-host-danger';
+  hostDangerGroup.append(hostKickButton);
+
+  hostActionsRow.append(hostMuteButton, hostLowerHandButton, hostTransferButton, hostDangerGroup);
   actions.append(socialActionsRow, quietNote, safetyActionsRow, hostActionsRow);
 
   return {
@@ -502,7 +506,9 @@ function bindTwoStepHostAction({
     if (translate) {
       button.textContent = translate(labelKey);
       if (live?.name) {
-        button.setAttribute('aria-label', translate(ariaKey, { name: live.name }));
+        const aria = translate(ariaKey, { name: live.name });
+        button.setAttribute('aria-label', aria);
+        button.title = aria;
       }
     }
   }
@@ -524,6 +530,7 @@ function bindTwoStepHostAction({
       button.textContent = translate(confirmLabelKey);
       const aria = translate(confirmAriaKey, { name: live?.name ?? '' });
       button.setAttribute('aria-label', aria);
+      button.title = aria;
       announcer?.announcePolite?.(aria, { dedupeKey, forceRepeat: true });
     }
   });
@@ -555,6 +562,7 @@ export function syncVisitorHostActions(
   {
     own = false,
     isHost = false,
+    blocked = false,
     refreshStatic = false,
     translate = defaultTranslate,
     focusWorld = null,
@@ -576,6 +584,7 @@ export function syncVisitorHostActions(
     }
     const muteDisabled = !player?.mic;
     const lowerHandHidden = !player?.handRaised;
+    const transferHidden = Boolean(blocked);
 
     // Enable or reveal controls first so they are focusable candidates before hiding/disabling siblings.
     if (row.hostMuteButton && !muteDisabled) {
@@ -583,6 +592,9 @@ export function syncVisitorHostActions(
     }
     if (row.hostLowerHandButton && !lowerHandHidden) {
       setElementHidden(row.hostLowerHandButton, false, { doc: rowDoc });
+    }
+    if (row.hostTransferButton && !transferHidden) {
+      setElementHidden(row.hostTransferButton, false, { doc: rowDoc });
     }
 
     if (row.hostMuteButton) {
@@ -625,10 +637,28 @@ export function syncVisitorHostActions(
       row.hostLowerHandButton.setAttribute('aria-label', lowerAria);
       row.hostLowerHandButton.title = lowerAria;
     }
-    syncHostConfirmButton(row.hostTransferButton, player, translate, {
-      labelKey: 'moderation.makeHost',
-      ariaKey: 'moderation.makeHostAria',
-    });
+    if (row.hostTransferButton) {
+      if (transferHidden) {
+        clearHostConfirmDataset(row.hostTransferButton);
+        setElementHidden(row.hostTransferButton, true, {
+          doc: rowDoc,
+          candidates: [
+            row.hostKickButton,
+            row.hostLowerHandButton,
+            row.hostMuteButton,
+            row.blockButton,
+            row.muteButton,
+            row.closeBtn,
+          ],
+          fallback: focusWorld,
+        });
+      } else {
+        syncHostConfirmButton(row.hostTransferButton, player, translate, {
+          labelKey: 'moderation.makeHost',
+          ariaKey: 'moderation.makeHostAria',
+        });
+      }
+    }
     syncHostConfirmButton(row.hostKickButton, player, translate, {
       labelKey: 'moderation.kick',
       ariaKey: 'moderation.kickAria',
@@ -955,6 +985,7 @@ export function updateVisitorRowVoice(
   syncVisitorHostActions(row, player, {
     own,
     isHost: isHostInCustomRoom(),
+    blocked,
     refreshStatic,
     translate: t,
     focusWorld,
