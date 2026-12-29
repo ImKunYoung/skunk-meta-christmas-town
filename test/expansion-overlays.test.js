@@ -54,7 +54,7 @@ test('resolveCableCarAccentColor supports palette names, numeric hex, hex string
 
 test('shared/district.json provides meetingScreens and expansion overlay metadata across plazas and Lower City', () => {
   assert.ok(meetingScreens.length >= 2, 'expected meetingScreens in shared/district.json');
-  assert.equal(overlays.length, 33, 'expected 33 expansion overlays in shared/district.json');
+  assert.equal(overlays.length, 37, 'expected 37 expansion overlays in shared/district.json');
   const kinds = new Set(overlays.map((o) => o.kind));
   assert.ok(kinds.has('lantern-pavilion'), 'expected lantern-pavilion overlay');
   assert.ok(kinds.has('plaza-kiosk'), 'expected plaza-kiosk overlay');
@@ -376,29 +376,29 @@ test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-
   assert.equal(built.getStats().overlays, 0);
 });
 
-test('casa-hearth overlays furnish bridged upper terrace Casas using shared InstancedMesh buckets and 3 shared materials', () => {
+test('casa-hearth overlays furnish bridged upper terrace and mid-tier Casas using shared InstancedMesh buckets and 3 shared materials', () => {
   const hearthDefs = overlays.filter((o) => o.kind === 'casa-hearth');
-  assert.equal(hearthDefs.length, 3, 'expected 3 casa-hearth overlays in shared/district.json');
+  assert.equal(hearthDefs.length, 7, 'expected 7 casa-hearth overlays in shared/district.json');
 
   const scene = new THREE.Scene();
   const built = buildExpansionOverlays(scene, hearthDefs);
   const stats = built.getStats();
-  assert.equal(stats.overlays, 3);
+  assert.equal(stats.overlays, 7);
   assert.equal(stats.sharedMaterials, 3, 'casa-hearth must reuse the 3 shared materials');
   assert.equal(
     stats.drawCalls,
     4,
     `expected 4 pooled draw calls for casa-hearth overlays, got ${stats.drawCalls}`,
   );
-  assert.equal(stats.totalInstances, 3 * 8, 'expected 8 instanced parts per casa-hearth');
+  assert.equal(stats.totalInstances, 7 * 8, 'expected 8 instanced parts per casa-hearth');
 
   built.dispose();
   assert.equal(built.getStats().drawCalls, 0);
   assert.equal(built.getStats().overlays, 0);
 });
 
-test('all 33 expansion overlays satisfy the spot/transit/structural discovery contract and east-overlook-pavilion is localized', () => {
-  assert.equal(overlays.length, 33, 'expected 33 overlays in shared/district.json');
+test('all 37 expansion overlays satisfy the spot/transit/structural discovery contract and east-overlook-pavilion is localized', () => {
+  assert.equal(overlays.length, 37, 'expected 37 overlays in shared/district.json');
   const registry = createExpansionOverlayRegistry();
   for (const kind of OVERLAY_COLLIDER_KINDS) {
     assert.ok(registry.get(kind), `expected overlay builder for kind "${kind}"`);

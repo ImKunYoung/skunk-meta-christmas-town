@@ -1545,10 +1545,10 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
 
     const landmarkPins = byId.get('modal-map-landmarks').children;
     const transitPins = byId.get('modal-map-transit').children;
-    assert.equal(landmarkPins.length, 60);
+    assert.equal(landmarkPins.length, 64);
     assert.equal(transitPins.length, 12);
 
-    // Transit filter dims all 60 non-station landmarks and leaves all 12 transit hub pins unobstructed
+    // Transit filter dims all 64 non-station landmarks and leaves all 12 transit hub pins unobstructed
     const filterBar = byId.get('map-filter-bar');
     const transitChip = filterBar
       .querySelectorAll('.map-filter-chip')
@@ -1558,7 +1558,7 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     assert.equal(
       landmarkPins.every((pin) => pin.classList.contains('is-dimmed')),
       true,
-      'Transit filter must dim all 60 non-station landmark pins',
+      'Transit filter must dim all 64 non-station landmark pins',
     );
     assert.equal(
       transitPins.every((pin) => !pin.classList.contains('is-dimmed')),
@@ -1624,7 +1624,7 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const crownSpot = spots.find((s) => s.id === 'station-crown-hub');
     const crownTitle = localizeSpot(crownSpot).name;
     const journalBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
-    assert.equal(journalBtns.length, 71, 'Exploration Journal must keep all 71 landmarks');
+    assert.equal(journalBtns.length, 75, 'Exploration Journal must keep all 75 landmarks');
     assert.ok(
       landmarkPins.some((pin) => pin.getAttribute('data-pin-id') === 'east-overlook-pavilion'),
       'expected east-overlook-pavilion landmark pin on district map',

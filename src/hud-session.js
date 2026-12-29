@@ -1364,6 +1364,7 @@ export function createHudSession(bridge) {
           getSessionToken: () => resumeToken,
           triggerMeetingSlideAction,
           triggerMeetingDeckReset,
+          triggerMeetingSlideAltUpdate,
           triggerMeetingPollAction,
           triggerMeetingTimerAction,
           triggerMeetingNotesAction,
@@ -1405,7 +1406,9 @@ export function createHudSession(bridge) {
       packet.spotId
     ) {
       const nextDeck =
-        packet.action === 'upload' || packet.action === 'sync' ? (packet.deck ?? null) : null;
+        packet.action === 'upload' || packet.action === 'sync' || packet.action === 'update_alt'
+          ? (packet.deck ?? null)
+          : null;
       const nextIndex = Number.isInteger(packet.slideIndex) ? packet.slideIndex : 0;
       world?.setMeetingDeck?.(packet.spotId, nextDeck, nextIndex);
     }
@@ -4696,6 +4699,26 @@ export function createHudSession(bridge) {
       return true;
     }
     showToast(t('toast.meetingTitle'), t('meeting.deckResetErrorOffline'));
+    return false;
+  }
+
+  function triggerMeetingSlideAltUpdate(spotId, slideIndex, alt) {
+    if (!spotId || !Number.isInteger(slideIndex) || slideIndex < 0) return false;
+    void ensureMeetingRuntime();
+    if (isMeetingSlideLockedByOther(spotId)) return false;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(
+        JSON.stringify({
+          type: 'meeting_deck',
+          action: 'update_alt',
+          spotId,
+          slideIndex,
+          alt: typeof alt === 'string' ? alt : '',
+        }),
+      );
+      return true;
+    }
+    showToast(t('toast.meetingTitle'), t('meeting.deckErrorOffline'));
     return false;
   }
 
