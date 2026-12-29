@@ -143,6 +143,8 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 6;
 const PAN_STEP_RATIO = 0.2;
 const PAN_BOUNDARY_EPS = 0.01;
+const NPC_WAYPOINT_SVG_MOVE_EPS = 0.05;
+const NPC_WAYPOINT_SVG_MOVE_EPS_SQ = NPC_WAYPOINT_SVG_MOVE_EPS * NPC_WAYPOINT_SVG_MOVE_EPS;
 const PIN_VISIBILITY_MARGIN_RATIO = 0.08;
 const PIN_OVERLAY_BUFFER_PX = 14;
 const MIN_PIN_TARGET_PX = 24;
@@ -264,6 +266,7 @@ export function createDistrictMap({
   getSelf,
   getOthers,
   getNpcs = null,
+  getNpcById = null,
   getAlebrijes = null,
   isPeerBlocked = null,
   blockedPeers = null,
@@ -404,6 +407,9 @@ export function createDistrictMap({
   let lastWaypointModalTransform = '';
   let lastWaypointMiniX = '';
   let lastWaypointMiniY = '';
+  let lastWaypointSvgX = Number.NaN;
+  let lastWaypointSvgNorth = Number.NaN;
+  let trackedNpcAgent = null;
   const backgroundInert = createBackgroundInertController(modal, { levels: 2 });
 
   const spotPinEls = new Map();
@@ -564,7 +570,39 @@ export function createDistrictMap({
       npc.vy = -nextNorth;
       npc.district = nextDistrict;
     }
+    trackedNpcAgent = waypoint?.kind === 'npc' ? (liveById?.get(waypoint.id) ?? null) : null;
     return changed;
+  }
+
+  function resolveLiveNpc(id) {
+    if (typeof getNpcById === 'function') {
+      return getNpcById(id) ?? null;
+    }
+    if (trackedNpcAgent && trackedNpcAgent.id === id) {
+      return trackedNpcAgent;
+    }
+    if (typeof getNpcs !== 'function') return null;
+    const raw = getNpcs();
+    if (!raw) return null;
+    if (Array.isArray(raw)) {
+      for (let i = 0; i < raw.length; i++) {
+        const item = raw[i];
+        if (item && item.id === id) {
+          trackedNpcAgent = item;
+          return item;
+        }
+      }
+      return null;
+    }
+    if (typeof raw[Symbol.iterator] === 'function') {
+      for (const item of raw) {
+        if (item && item.id === id) {
+          trackedNpcAgent = item;
+          return item;
+        }
+      }
+    }
+    return null;
   }
 
   function refreshAlebrijeSnapshot() {
@@ -1056,27 +1094,41 @@ export function createDistrictMap({
     return t('map.alebrijePinAria', { name: locAl.name, status, district: locDistrict });
   }
 
-  function ensureNpcPin(n) {
-    let g = npcPinEls.get(n.id);
+  function ensureCharacterPin(
+    entity,
+    {
+      pinMap,
+      localize,
+      labelX,
+      className,
+      category,
+      getAriaLabel,
+      hitRadius,
+      haloRadius,
+      symbolHref,
+      entityKind,
+    },
+  ) {
+    let g = pinMap.get(entity.id);
     if (g) return g;
-    const locNpc = localizeNpc(n);
-    const label = svgEl('text', { class: 'pin-label', x: '8', y: '3' });
-    label.textContent = locNpc.name;
+    const loc = localize(entity);
+    const label = svgEl('text', { class: 'pin-label', x: String(labelX), y: '3' });
+    label.textContent = loc.name;
     g = createInteractivePin({
-      className: 'map-pin npc-pin',
-      x: n.vx,
-      y: n.vy,
-      getCoords: () => ({ x: n.vx, y: n.vy }),
-      category: 'npcs',
+      className,
+      x: entity.vx,
+      y: entity.vy,
+      getCoords: () => ({ x: entity.vx, y: entity.vy }),
+      category,
       idAttr: 'data-pin-id',
-      idValue: n.id,
-      ariaLabel: npcPinAriaLabel(n),
-      hitRadius: 11,
+      idValue: entity.id,
+      ariaLabel: getAriaLabel(entity),
+      hitRadius,
       children: [
-        svgEl('circle', { class: 'pin-halo', r: '10', cx: '0', cy: '0' }),
+        svgEl('circle', { class: 'pin-halo', r: String(haloRadius), cx: '0', cy: '0' }),
         svgEl('use', {
           class: 'pin-shape',
-          href: '#map-pin-npc',
+          href: symbolHref,
           x: '-10',
           y: '-10',
           width: '20',
@@ -1084,45 +1136,37 @@ export function createDistrictMap({
         }),
         label,
       ],
-      onActivate: (el) => selectJournalEntity('npc', n, { center: false, trigger: el }),
+      onActivate: (el) => selectJournalEntity(entityKind, entity, { center: false, trigger: el }),
     });
-    npcPinEls.set(n.id, g);
+    pinMap.set(entity.id, g);
     return g;
   }
 
-  function ensureAlebrijePin(a) {
-    let g = alebrijePinEls.get(a.id);
-    if (g) return g;
-    const locAl = localizeAlebrije(a);
-    const label = svgEl('text', { class: 'pin-label', x: '9', y: '3' });
-    label.textContent = locAl.name;
-    g = createInteractivePin({
-      className: 'map-pin alebrije-pin',
-      x: a.vx,
-      y: a.vy,
-      getCoords: () => ({ x: a.vx, y: a.vy }),
-      category: 'alebrijes',
-      idAttr: 'data-pin-id',
-      idValue: a.id,
-      ariaLabel: alebrijePinAriaLabel(a),
-      hitRadius: 12,
-      children: [
-        svgEl('circle', { class: 'pin-halo', r: '11', cx: '0', cy: '0' }),
-        svgEl('use', {
-          class: 'pin-shape',
-          href: '#map-pin-alebrije',
-          x: '-10',
-          y: '-10',
-          width: '20',
-          height: '20',
-        }),
-        label,
-      ],
-      onActivate: (el) => selectJournalEntity('alebrije', a, { center: false, trigger: el }),
-    });
-    alebrijePinEls.set(a.id, g);
-    return g;
-  }
+  const npcPinConfig = {
+    pinMap: npcPinEls,
+    localize: localizeNpc,
+    labelX: '8',
+    className: 'map-pin npc-pin',
+    category: 'npcs',
+    getAriaLabel: npcPinAriaLabel,
+    hitRadius: 11,
+    haloRadius: '10',
+    symbolHref: '#map-pin-npc',
+    entityKind: 'npc',
+  };
+
+  const alebrijePinConfig = {
+    pinMap: alebrijePinEls,
+    localize: localizeAlebrije,
+    labelX: '9',
+    className: 'map-pin alebrije-pin',
+    category: 'alebrijes',
+    getAriaLabel: alebrijePinAriaLabel,
+    hitRadius: 12,
+    haloRadius: '11',
+    symbolHref: '#map-pin-alebrije',
+    entityKind: 'alebrije',
+  };
 
   function renderStaticPins() {
     modalTransitLayer.replaceChildren();
@@ -1203,6 +1247,17 @@ export function createDistrictMap({
     }
   }
 
+  function refreshCategoryPinLabels(entities, pinMap, localize, getAriaLabel) {
+    for (const entity of entities) {
+      const g = pinMap.get(entity.id);
+      if (!g) continue;
+      const loc = localize(entity);
+      g.setAttribute('aria-label', getAriaLabel(entity));
+      const label = g.querySelector('.pin-label');
+      if (label) label.textContent = loc.name;
+    }
+  }
+
   function updateStaticPinLabels() {
     if (
       (platforms.length > 0 && transitPinEls.size === 0) ||
@@ -1222,30 +1277,14 @@ export function createDistrictMap({
         if (label) label.textContent = locName;
       }
     }
-    for (const s of enrichedSpots) {
-      const g = spotPinEls.get(s.id);
-      if (!g) continue;
-      const locSpot = localizeSpot(s);
-      g.setAttribute('aria-label', spotPinAriaLabel(s));
-      const label = g.querySelector('.pin-label');
-      if (label) label.textContent = locSpot.name;
-    }
-    for (const n of enrichedNpcs) {
-      const g = npcPinEls.get(n.id);
-      if (!g) continue;
-      const locNpc = localizeNpc(n);
-      g.setAttribute('aria-label', npcPinAriaLabel(n));
-      const label = g.querySelector('.pin-label');
-      if (label) label.textContent = locNpc.name;
-    }
-    for (const a of enrichedAlebrijes) {
-      const g = alebrijePinEls.get(a.id);
-      if (!g) continue;
-      const locAl = localizeAlebrije(a);
-      g.setAttribute('aria-label', alebrijePinAriaLabel(a));
-      const label = g.querySelector('.pin-label');
-      if (label) label.textContent = locAl.name;
-    }
+    refreshCategoryPinLabels(enrichedSpots, spotPinEls, localizeSpot, spotPinAriaLabel);
+    refreshCategoryPinLabels(enrichedNpcs, npcPinEls, localizeNpc, npcPinAriaLabel);
+    refreshCategoryPinLabels(
+      enrichedAlebrijes,
+      alebrijePinEls,
+      localizeAlebrije,
+      alebrijePinAriaLabel,
+    );
   }
 
   function setPinInteractive(el, interactive) {
@@ -1347,7 +1386,7 @@ export function createDistrictMap({
       filterKey: 'npcs',
       discoveredSet: metNpcs,
       matchesSearch: matchesNpcSearch,
-      ensurePin: ensureNpcPin,
+      ensurePin: (n) => ensureCharacterPin(n, npcPinConfig),
       getAriaLabel: npcPinAriaLabel,
       getLabelText: (n) => localizeNpc(n).name,
       hasSearch,
@@ -1359,7 +1398,7 @@ export function createDistrictMap({
       filterKey: 'alebrijes',
       discoveredSet: spottedAlebrijes,
       matchesSearch: matchesAlebrijeSearch,
-      ensurePin: ensureAlebrijePin,
+      ensurePin: (a) => ensureCharacterPin(a, alebrijePinConfig),
       getAriaLabel: alebrijePinAriaLabel,
       getLabelText: (a) => localizeAlebrije(a).name,
       hasSearch,
@@ -1921,6 +1960,7 @@ export function createDistrictMap({
       clearWaypoint();
       return;
     }
+    trackedNpcAgent = null;
     waypoint = { ...target };
     renderWaypoint();
     renderDetailCard();
@@ -1930,6 +1970,7 @@ export function createDistrictMap({
   function clearWaypoint() {
     if (!waypoint) return;
     waypoint = null;
+    trackedNpcAgent = null;
     renderWaypoint();
     renderDetailCard();
     onWaypointChange?.(null);
@@ -2011,9 +2052,13 @@ export function createDistrictMap({
       lastWaypointModalTransform = '';
       lastWaypointMiniX = '';
       lastWaypointMiniY = '';
+      lastWaypointSvgX = Number.NaN;
+      lastWaypointSvgNorth = Number.NaN;
       syncRouteWaypointLabel();
       return;
     }
+    lastWaypointSvgX = waypoint.x;
+    lastWaypointSvgNorth = waypoint.north;
     const xStr = waypoint.x.toFixed(2);
     const northStr = waypoint.north.toFixed(2);
     const modalTransform = `translate(${xStr} ${(-waypoint.north).toFixed(2)})`;
@@ -2416,6 +2461,35 @@ export function createDistrictMap({
         extra,
       });
       return detailChanged;
+    }
+    return false;
+  }
+
+  function syncTrackedNpcWaypoint(forceRender = false) {
+    if (waypoint?.kind !== 'npc') return false;
+    const live = resolveLiveNpc(waypoint.id);
+    if (!live || !Number.isFinite(live.x) || !Number.isFinite(live.north)) {
+      return false;
+    }
+    const nextFloor = Number.isFinite(live.floor) ? live.floor : waypoint.floor;
+    const moved =
+      waypoint.x !== live.x || waypoint.north !== live.north || waypoint.floor !== nextFloor;
+    if (moved) {
+      waypoint.x = live.x;
+      waypoint.north = live.north;
+      waypoint.floor = nextFloor;
+      if (checkWaypointReached()) return true;
+    }
+    const dx = waypoint.x - lastWaypointSvgX;
+    const dn = waypoint.north - lastWaypointSvgNorth;
+    if (
+      forceRender ||
+      !Number.isFinite(dx) ||
+      !Number.isFinite(dn) ||
+      dx * dx + dn * dn >= NPC_WAYPOINT_SVG_MOVE_EPS_SQ
+    ) {
+      renderWaypoint();
+      return true;
     }
     return false;
   }
@@ -3280,6 +3354,7 @@ export function createDistrictMap({
     }
     ensureDistrictInitialized();
     refreshNpcSnapshot();
+    syncTrackedNpcWaypoint(true);
     refreshAlebrijeSnapshot();
     syncSelectedCharacterPin();
     renderSelectionReticle();
@@ -3569,6 +3644,19 @@ export function createDistrictMap({
     onSelect: (tabEl) => setTab(tabEl === tabJournalBtn ? 'journal' : 'visitors'),
   });
 
+  function countCategorySearchMatches(entities, matchesSearch, discoveredSet) {
+    let filtered = 0;
+    let unfiltered = 0;
+    for (const item of entities) {
+      if (!matchesSearch(item, searchQuery)) continue;
+      unfiltered += 1;
+      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
+      if (undiscoveredOnly && discoveredSet.has(item.id)) continue;
+      filtered += 1;
+    }
+    return { filtered, unfiltered };
+  }
+
   function computeSearchCounts() {
     const self = getSelf();
     const others = getOthers();
@@ -3602,45 +3690,23 @@ export function createDistrictMap({
       };
     }
 
-    let landmarks = 0;
-    let unfilteredLandmarks = 0;
-    for (const item of enrichedSpots) {
-      if (!matchesSpotSearch(item, searchQuery)) continue;
-      unfilteredLandmarks += 1;
-      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
-      if (undiscoveredOnly && discoveredSpots.has(item.id)) continue;
-      landmarks += 1;
-    }
-
-    let eventsCount = 0;
-    let unfilteredEvents = 0;
-    for (const item of enrichedEvents) {
-      if (!matchesEventSearch(item, searchQuery)) continue;
-      unfilteredEvents += 1;
-      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
-      if (undiscoveredOnly && triggeredEvents.has(item.id)) continue;
-      eventsCount += 1;
-    }
-
-    let npcsCount = 0;
-    let unfilteredNpcs = 0;
-    for (const item of enrichedNpcs) {
-      if (!matchesNpcSearch(item, searchQuery)) continue;
-      unfilteredNpcs += 1;
-      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
-      if (undiscoveredOnly && metNpcs.has(item.id)) continue;
-      npcsCount += 1;
-    }
-
-    let alebrijesCount = 0;
-    let unfilteredAlebrijes = 0;
-    for (const item of enrichedAlebrijes) {
-      if (!matchesAlebrijeSearch(item, searchQuery)) continue;
-      unfilteredAlebrijes += 1;
-      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
-      if (undiscoveredOnly && spottedAlebrijes.has(item.id)) continue;
-      alebrijesCount += 1;
-    }
+    const { filtered: landmarks, unfiltered: unfilteredLandmarks } = countCategorySearchMatches(
+      enrichedSpots,
+      matchesSpotSearch,
+      discoveredSpots,
+    );
+    const { filtered: eventsCount, unfiltered: unfilteredEvents } = countCategorySearchMatches(
+      enrichedEvents,
+      matchesEventSearch,
+      triggeredEvents,
+    );
+    const { filtered: npcsCount, unfiltered: unfilteredNpcs } = countCategorySearchMatches(
+      enrichedNpcs,
+      matchesNpcSearch,
+      metNpcs,
+    );
+    const { filtered: alebrijesCount, unfiltered: unfilteredAlebrijes } =
+      countCategorySearchMatches(enrichedAlebrijes, matchesAlebrijeSearch, spottedAlebrijes);
 
     let visitors = 0;
     if (self) {
@@ -3895,6 +3961,7 @@ export function createDistrictMap({
     syncVisitorBlock,
     markVisitorDirty,
     flushVisitorMoves,
+    syncTrackedNpcWaypoint,
     syncProgress,
     refreshLocale,
     refreshFollowState() {

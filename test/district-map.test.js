@@ -203,6 +203,7 @@ function setupDistrictMapHarness({
   self = { id: 'self', name: 'Miguel', color: '#ffd166', x: 0, north: 0, floor: 0, angle: 0 },
   others = new Map(),
   getNpcs = null,
+  getNpcById = null,
   getAlebrijes = null,
   discoveredSpots = new Set(),
   triggeredEvents = new Set(),
@@ -340,6 +341,7 @@ function setupDistrictMapHarness({
     getSelf: () => currentSelf,
     getOthers: () => others,
     getNpcs,
+    getNpcById,
     getAlebrijes,
     discoveredSpots,
     triggeredEvents,
@@ -2440,6 +2442,150 @@ test('open character map pins and selection reticle refresh on a throttled caden
       'unchanged character coordinates must skip DOM writes during throttled refresh',
     );
   } finally {
+    harness.cleanup();
+  }
+});
+
+test('Active NPC waypoint live-tracks patrolling residents with SVG threshold guard, arrival while standing still, static fallback, and modal open refresh', () => {
+  const patrollingNpc = npcs.find((n) => n.id === 'npc-lower-stroll-1') ?? npcs[0];
+  const staticStart = patrollingNpc.path?.[0] ?? [0, 0, patrollingNpc.floor ?? 0];
+  const self = {
+    id: 'self',
+    name: 'Miguel',
+    color: '#ffd166',
+    x: staticStart[0] + 40,
+    north: staticStart[1],
+    floor: staticStart[2],
+    angle: 0,
+  };
+  let liveAgent = {
+    id: patrollingNpc.id,
+    x: staticStart[0],
+    north: staticStart[1],
+    floor: staticStart[2],
+  };
+  let lookupCalls = 0;
+  const reachedEvents = [];
+  const waypointChanges = [];
+
+  const harness = setupDistrictMapHarness({
+    self,
+    getNpcs: () => (liveAgent ? [liveAgent] : []),
+    getNpcById: (id) => {
+      lookupCalls += 1;
+      return liveAgent && liveAgent.id === id ? liveAgent : null;
+    },
+    onWaypointReached: (target) => reachedEvents.push(target),
+    onWaypointChange: (next) => waypointChanges.push(next),
+  });
+  const { map, byId } = harness;
+
+  try {
+    // No active waypoint: single guard with zero lookups
+    assert.equal(map.syncTrackedNpcWaypoint(), false);
+    assert.equal(lookupCalls, 0);
+
+    // Non-NPC waypoint: single kind guard with zero lookups
+    map.setWaypoint({
+      kind: 'spot',
+      id: 'plaza',
+      title: 'Plaza',
+      x: staticStart[0] + 100,
+      north: staticStart[1] + 100,
+      floor: 0,
+    });
+    assert.equal(map.syncTrackedNpcWaypoint(), false);
+    assert.equal(lookupCalls, 0);
+
+    // Set NPC waypoint on patrolling resident
+    map.setWaypoint({
+      kind: 'npc',
+      id: patrollingNpc.id,
+      title: localizeNpc(patrollingNpc, 'en').name,
+      x: liveAgent.x,
+      north: liveAgent.north,
+      floor: liveAgent.floor,
+    });
+    const modalWaypoint = byId.get('modal-map-waypoint').children[0];
+    const miniRing = byId.get('map-waypoint').children[0];
+    const miniDot = byId.get('map-waypoint').children[1];
+    assert.ok(modalWaypoint && miniRing && miniDot);
+
+    let svgAttrWrites = 0;
+    for (const el of [modalWaypoint, miniRing, miniDot]) {
+      const origSetAttr = el.setAttribute.bind(el);
+      el.setAttribute = (name, value) => {
+        svgAttrWrites += 1;
+        return origSetAttr(name, value);
+      };
+    }
+
+    // Stationary resident triggers zero SVG DOM writes
+    assert.equal(map.syncTrackedNpcWaypoint(), false);
+    assert.equal(svgAttrWrites, 0);
+    assert.equal(lookupCalls, 1);
+
+    // Sub-threshold movement (< 0.05 m) updates waypoint coords but triggers zero SVG writes
+    liveAgent.x += 0.02;
+    assert.equal(map.syncTrackedNpcWaypoint(), false);
+    assert.equal(map.getWaypoint().x, liveAgent.x);
+    assert.equal(svgAttrWrites, 0);
+
+    // Above-threshold movement updates modal transform, minimap dot/ring, and route waypoint label
+    liveAgent.x = staticStart[0] + 15.25;
+    liveAgent.north = staticStart[1] + 6.5;
+    assert.equal(map.syncTrackedNpcWaypoint(), true);
+    assert.equal(map.getWaypoint().x, liveAgent.x);
+    assert.equal(map.getWaypoint().north, liveAgent.north);
+    assert.equal(
+      modalWaypoint.getAttribute('transform'),
+      `translate(${liveAgent.x.toFixed(2)} ${(-liveAgent.north).toFixed(2)})`,
+    );
+    assert.equal(miniDot.getAttribute('cx'), liveAgent.x.toFixed(2));
+    assert.equal(miniDot.getAttribute('cy'), liveAgent.north.toFixed(2));
+    assert.ok(svgAttrWrites > 0);
+
+    // Temporarily unavailable live NPC data falls back gracefully to last known coordinates
+    const prevX = liveAgent.x;
+    const prevNorth = liveAgent.north;
+    const savedAgent = liveAgent;
+    liveAgent = null;
+    assert.equal(map.syncTrackedNpcWaypoint(), false);
+    assert.equal(map.getWaypoint()?.x, prevX);
+    assert.equal(map.getWaypoint()?.north, prevNorth);
+
+    // Reopening District Map refreshes modal waypoint diamond to live coordinates
+    liveAgent = savedAgent;
+    liveAgent.x = staticStart[0] + 22.0;
+    liveAgent.north = staticStart[1] - 4.5;
+    map.open();
+    assert.equal(map.getWaypoint()?.x, liveAgent.x);
+    assert.equal(map.getWaypoint()?.north, liveAgent.north);
+    assert.equal(
+      modalWaypoint.getAttribute('transform'),
+      `translate(${liveAgent.x.toFixed(2)} ${(-liveAgent.north).toFixed(2)})`,
+    );
+    map.close();
+
+    // Resident walking within 5.5m on a DIFFERENT floor (> 3.2m) does not clear waypoint
+    liveAgent.x = self.x - 2.0;
+    liveAgent.north = self.north;
+    liveAgent.floor = self.floor + 4.5;
+    map.syncTrackedNpcWaypoint();
+    assert.ok(map.getWaypoint(), 'different floor must not trigger arrival');
+    assert.equal(reachedEvents.length, 0);
+
+    // Standing still while resident walks within 5.5m on the SAME floor clears waypoint and fires arrival
+    liveAgent.floor = self.floor + 1.0;
+    const changeCountBeforeArrival = waypointChanges.length;
+    assert.equal(map.syncTrackedNpcWaypoint(), true);
+    assert.equal(map.getWaypoint(), null);
+    assert.equal(reachedEvents.length, 1);
+    assert.equal(reachedEvents[0].id, patrollingNpc.id);
+    assert.equal(waypointChanges.length, changeCountBeforeArrival + 1);
+    assert.equal(waypointChanges.at(-1), null);
+  } finally {
+    setLocale('en');
     harness.cleanup();
   }
 });

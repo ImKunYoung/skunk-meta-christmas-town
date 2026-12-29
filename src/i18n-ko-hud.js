@@ -1015,6 +1015,7 @@ export const MESSAGES_KO_HUD = {
   'moderation.makeHostAria': '호스트 지정: {name}님',
   'moderation.makeHostConfirm': '호스트 지정 확인?',
   'moderation.makeHostConfirmAria': '호스트 지정 확인? {name}님에게 방 호스트 넘기기',
+  'moderation.confirmCancelled': '확인이 취소되었습니다.',
   'moderation.mutedByHostTitle': '호스트가 마이크를 껐습니다',
   'moderation.mutedByHostDetail':
     '방 호스트가 내 마이크를 껐습니다. 원할 때 언제든 다시 켤 수 있습니다.',
