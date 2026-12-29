@@ -4,14 +4,25 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
+import { CHAT_EMOJI_POPOVER_HTML, mountChatEmojiPopover } from '../src/chat-emoji-popover.js';
+import { CHAT_MENTION_POPOVER_HTML, mountChatMentionPopover } from '../src/chat-mention-popover.js';
+import { CONNECTION_BANNER_HTML, mountConnectionBanner } from '../src/hud-connection-banner.js';
 import { MEETING_SLIDE_READER_HTML, mountMeetingSlideReader } from '../src/hud-meeting-reader.js';
+import { MIC_RECOVERY_HTML, mountMicRecovery } from '../src/hud-mic-recovery.js';
 import { mountNavPad, NAV_PAD_HTML } from '../src/hud-nav-pad.js';
 import { mountOnboardingChecklist, ONBOARDING_CHECKLIST_HTML } from '../src/hud-onboarding.js';
 import { mountPhotoShell, PHOTO_SHELL_HTML } from '../src/hud-photo-shell.js';
 import { mountRoomSwitcherPopover, ROOM_SWITCHER_POPOVER_HTML } from '../src/hud-room-switcher.js';
 import { mountSettingsPopover, SETTINGS_POPOVER_HTML } from '../src/hud-settings-popover.js';
 import { HUD_SHELL_HTML } from '../src/hud-shell.js';
+import { mountSoloWelcomeBanner, SOLO_WELCOME_BANNER_HTML } from '../src/hud-solo-welcome.js';
 import { mountTouchControls, TOUCH_CONTROLS_HTML } from '../src/hud-touch-controls.js';
+import { LIVE_CAPTIONS_HTML, mountLiveCaptionsTray } from '../src/live-captions-hud.js';
+import {
+  mountWayfindingHud,
+  WAYFINDING_PILL_HTML,
+  WAYPOINT_EDGE_ARROW_HTML,
+} from '../src/wayfinding.js';
 
 const root = new URL('../', import.meta.url);
 const rootDir = fileURLToPath(root);
@@ -76,6 +87,14 @@ function createMockContainerDoc() {
             makeNode('photo-countdown', 'photo-countdown'),
             makeNode('photo-flash', 'photo-flash'),
           );
+        } else if (
+          html.includes('id="voice-captions-live"') &&
+          html.includes('id="voice-captions-tray"')
+        ) {
+          topNodes.push(
+            makeNode('voice-captions-live', 'sr-only'),
+            makeNode('voice-captions-tray', 'voice-captions-tray'),
+          );
         } else {
           topNodes.push(makeNode(firstId, firstClass));
         }
@@ -104,6 +123,15 @@ test('HUD_SHELL_HTML excludes all 5 lazy HUD subtrees while deferred modules own
     ['id="room-presence-panel-visitors"', ROOM_SWITCHER_POPOVER_HTML],
     ['id="room-presence-panel-rooms"', ROOM_SWITCHER_POPOVER_HTML],
     ['id="hud-room-host-controls"', ROOM_SWITCHER_POPOVER_HTML],
+    ['id="voice-captions-live"', LIVE_CAPTIONS_HTML],
+    ['id="voice-captions-tray"', LIVE_CAPTIONS_HTML],
+    ['id="chat-emoji-popover"', CHAT_EMOJI_POPOVER_HTML],
+    ['id="solo-welcome-banner"', SOLO_WELCOME_BANNER_HTML],
+    ['id="mic-recovery"', MIC_RECOVERY_HTML],
+    ['id="connection-banner"', CONNECTION_BANNER_HTML],
+    ['id="chat-mention-popover"', CHAT_MENTION_POPOVER_HTML],
+    ['id="wayfinding-pill"', WAYFINDING_PILL_HTML],
+    ['id="waypoint-edge-arrow"', WAYPOINT_EDGE_ARROW_HTML],
   ];
 
   for (const [marker, deferredHtml] of deferredMarkers) {
@@ -205,6 +233,81 @@ test('all 6 deferred mount helpers are idempotent and preserve anchor ordering',
   );
 });
 
+test('newly extracted lazy HUD panels mount idempotently and preserve #hud-stack anchor ordering', () => {
+  const { doc, makeNode } = createMockContainerDoc();
+  const hud = makeNode('hud');
+  const hudStack = makeNode('hud-stack');
+  const activeSpeakerPill = makeNode('active-speaker-pill');
+  const micStatus = makeNode('mic-status');
+  const chatForm = makeNode('chat-form');
+  const chatInput = makeNode('chat-input');
+  const chatEmojiToggle = makeNode('chat-emoji-toggle');
+  const chatSubmit = makeNode('chat-submit');
+  chatForm.append(chatInput, chatEmojiToggle, chatSubmit);
+  chatForm.querySelector = (sel) => (sel === 'button[type="submit"]' ? chatSubmit : null);
+  const chatLog = makeNode('chat-log');
+  const chatCard = makeNode('chat');
+  chatCard.append(chatLog, chatForm);
+  hudStack.append(activeSpeakerPill, micStatus);
+  hud.append(hudStack, chatCard);
+
+  // Mount onboarding + meeting slide reader BEFORE wayfinding mounts, then solo welcome, wayfinding, mic recovery, connection banner
+  const onboarding = mountOnboardingChecklist(hudStack, doc);
+  const meeting = mountMeetingSlideReader(hudStack, doc);
+  const soloA = mountSoloWelcomeBanner(hudStack, doc);
+  const soloB = mountSoloWelcomeBanner(hudStack, doc);
+  assert.equal(soloA, soloB, 'mountSoloWelcomeBanner must be idempotent');
+
+  const wayfindingA = mountWayfindingHud(hudStack, hud, doc);
+  const wayfindingB = mountWayfindingHud(hudStack, hud, doc);
+  assert.equal(wayfindingA.wayfindingPill, wayfindingB.wayfindingPill);
+  assert.equal(wayfindingA.waypointEdgeArrow, wayfindingB.waypointEdgeArrow);
+
+  const micRecoveryA = mountMicRecovery(hudStack, doc);
+  const micRecoveryB = mountMicRecovery(hudStack, doc);
+  assert.equal(micRecoveryA, micRecoveryB, 'mountMicRecovery must be idempotent');
+
+  const connBannerA = mountConnectionBanner(hudStack, doc);
+  const connBannerB = mountConnectionBanner(hudStack, doc);
+  assert.equal(connBannerA, connBannerB, 'mountConnectionBanner must be idempotent');
+
+  assert.deepEqual(
+    hudStack.children.map((c) => c.id),
+    [
+      'active-speaker-pill',
+      'meeting-slide-reader',
+      'wayfinding-pill',
+      'solo-welcome-banner',
+      'onboarding-checklist',
+      'mic-status',
+      'mic-recovery',
+      'connection-banner',
+    ],
+    'lazy #hud-stack children must preserve canonical stack ordering regardless of mount order',
+  );
+  assert.equal(onboarding.parentNode, hudStack);
+  assert.equal(meeting.parentNode, hudStack);
+
+  const captionsA = mountLiveCaptionsTray(hud, doc);
+  const captionsB = mountLiveCaptionsTray(hud, doc);
+  assert.equal(captionsA.tray, captionsB.tray, 'mountLiveCaptionsTray must be idempotent');
+  assert.equal(captionsA.liveRegion, captionsB.liveRegion);
+
+  const emojiA = mountChatEmojiPopover(chatForm, doc);
+  const emojiB = mountChatEmojiPopover(chatForm, doc);
+  assert.equal(emojiA, emojiB, 'mountChatEmojiPopover must be idempotent');
+  assert.deepEqual(
+    chatForm.children.map((c) => c.id),
+    ['chat-input', 'chat-emoji-toggle', 'chat-emoji-popover', 'chat-submit'],
+    '#chat-emoji-popover must insert directly before submit button in #chat-form',
+  );
+
+  const mentionA = mountChatMentionPopover(chatForm, doc);
+  const mentionB = mountChatMentionPopover(chatForm, doc);
+  assert.equal(mentionA, mentionB, 'mountChatMentionPopover must be idempotent');
+  assert.equal(mentionA.parentNode, chatForm);
+});
+
 test('src/hud-session.js defers optional subtree imports via createDeferredLoader and skips static imports of deferred helpers', () => {
   const hudSessionSrc = readFileSync(new URL('src/hud-session.js', root), 'utf8');
 
@@ -231,6 +334,12 @@ test('src/hud-session.js defers optional subtree imports via createDeferredLoade
     'ensureOfflineChatOutbox',
     'ensureBackgroundAlerts',
     'ensureWayfinding',
+    'ensureLiveCaptions',
+    'ensureChatEmojiPopover',
+    'ensureSoloWelcomeBanner',
+    'ensureMicRecovery',
+    'ensureConnectionBanner',
+    'ensureChatMentionPopover',
   ]) {
     assert.match(
       hudSessionSrc,
@@ -285,6 +394,12 @@ test('production build splits all 6 deferred HUD subtree chunks and shrinks hud-
     'visitor-card',
     'offline-chat-outbox',
     'wayfinding',
+    'live-captions-hud',
+    'chat-emoji-popover',
+    'hud-solo-welcome',
+    'hud-mic-recovery',
+    'hud-connection-banner',
+    'chat-mention-popover',
   ]) {
     const cssChunk = assetFiles.find((name) => new RegExp(`^${prefix}-.*\\.css$`).test(name));
     assert.ok(cssChunk, `expected async CSS chunk ${prefix}-*.css in dist/assets`);
@@ -321,6 +436,12 @@ test('src/hud-session.js co-locates dynamic CSS imports in Promise.all with lazy
     ['ensureVisitorCard', './visitor-card.css', './visitor-card.js'],
     ['ensureOfflineChatOutbox', './offline-chat-outbox.css', './offline-chat-outbox.js'],
     ['ensureWayfinding', './wayfinding.css', './wayfinding.js'],
+    ['ensureLiveCaptions', './live-captions-hud.css', './live-captions-hud.js'],
+    ['ensureChatEmojiPopover', './chat-emoji-popover.css', './chat-emoji-popover.js'],
+    ['ensureSoloWelcomeBanner', './hud-solo-welcome.css', './hud-solo-welcome.js'],
+    ['ensureMicRecovery', './hud-mic-recovery.css', './hud-mic-recovery.js'],
+    ['ensureConnectionBanner', './hud-connection-banner.css', './hud-connection-banner.js'],
+    ['ensureChatMentionPopover', './chat-mention-popover.css', './chat-mention-popover.js'],
   ];
   for (const [loaderName, cssPath, jsPath] of loaderCssPairs) {
     const escapedCss = cssPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

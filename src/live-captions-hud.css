@@ -1,12 +1,75 @@
 .voice-captions-tray {
+  width: min(640px, calc(100vw - 32px));
+  max-width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(111, 238, 225, 0.32);
+  background: rgba(18, 13, 30, 0.9);
+  box-shadow: 0 8px 24px rgba(10, 6, 18, 0.48);
+  pointer-events: none;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
 }
+.voice-captions-tray[hidden] {
+  display: none;
+}
 .voice-captions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
+}
+.voice-caption-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #f4effa;
+  transition: opacity 320ms ease;
+}
+.voice-caption-line.is-fading {
+  opacity: 0.42;
+}
+.voice-caption-speaker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.voice-caption-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--avatar-color, #6feee1);
+  flex: none;
+}
+.voice-caption-name {
+  font-weight: 700;
+  color: #f6f1fc;
+}
+.voice-caption-spotlight {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffcf8b;
+  background: rgba(255, 184, 102, 0.16);
+  border: 1px solid rgba(255, 184, 102, 0.34);
+}
+.voice-caption-text {
+  color: #e8e2f6;
+  word-break: break-word;
+}
+.voice-caption-text.is-interim {
+  color: #c4d0ce;
+  font-style: italic;
 }
 .voice-captions-tray-actions {
   flex: none;

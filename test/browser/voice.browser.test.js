@@ -1342,25 +1342,35 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   });
 
   const readCardState = () =>
-    page.evaluate(() => ({
-      cardHidden: document.getElementById('mic-recovery').hidden,
-      reason: document.getElementById('mic-recovery').dataset.reason,
-      title: document.getElementById('mic-recovery-title').textContent,
-      steps: document.getElementById('mic-recovery-steps').textContent,
-      retryHidden: document.getElementById('mic-retry').hidden,
-      retryText: document.getElementById('mic-retry').textContent,
-      dismissText: document.getElementById('mic-dismiss').textContent,
-      micStatusText: document.getElementById('mic-status').textContent,
-      micPressed: document.getElementById('mic-toggle').getAttribute('aria-pressed'),
-    }));
+    page.evaluate(() => {
+      const card = document.getElementById('mic-recovery');
+      return {
+        cardHidden: !card || card.hidden,
+        reason: card?.dataset.reason ?? null,
+        title: document.getElementById('mic-recovery-title')?.textContent ?? '',
+        steps: document.getElementById('mic-recovery-steps')?.textContent ?? '',
+        retryHidden: document.getElementById('mic-retry')?.hidden ?? true,
+        retryText: document.getElementById('mic-retry')?.textContent ?? '',
+        dismissText: document.getElementById('mic-dismiss')?.textContent ?? '',
+        micStatusText: document.getElementById('mic-status').textContent,
+        micPressed: document.getElementById('mic-toggle').getAttribute('aria-pressed'),
+      };
+    });
 
   assert.equal((await readCardState()).cardHidden, true);
 
   // 1. Trigger NotAllowedError -> inline recovery card appears with unlock guide, Retry, and Dismiss.
   await page.evaluate(() => document.getElementById('mic-toggle').click());
-  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
-    timeout: 10_000,
-  });
+  await page.waitForFunction(
+    () => {
+      const card = document.getElementById('mic-recovery');
+      return Boolean(card && !card.hidden);
+    },
+    null,
+    {
+      timeout: 10_000,
+    },
+  );
   const deniedState = await readCardState();
   assert.equal(deniedState.reason, 'denied');
   assert.equal(deniedState.title, 'Microphone permission denied.');
@@ -2028,26 +2038,36 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
   );
 
   const readState = () =>
-    page.evaluate(() => ({
-      cardHidden: document.getElementById('mic-recovery').hidden,
-      reason: document.getElementById('mic-recovery').dataset.reason,
-      title: document.getElementById('mic-recovery-title').textContent,
-      steps: document.getElementById('mic-recovery-steps').textContent,
-      retryHidden: document.getElementById('mic-retry').hidden,
-      testPressed: document.getElementById('mic-test-toggle').getAttribute('aria-pressed'),
-      micPressed: document.getElementById('mic-toggle').getAttribute('aria-pressed'),
-      testStatusHidden: document.getElementById('mic-test-status').hidden,
-      testStatusText: document.getElementById('mic-test-status').textContent,
-      testStatusTone: document.getElementById('mic-test-status').dataset.tone ?? null,
-      livePolite: document.getElementById('hud-live-polite')?.textContent ?? '',
-    }));
+    page.evaluate(() => {
+      const card = document.getElementById('mic-recovery');
+      return {
+        cardHidden: !card || card.hidden,
+        reason: card?.dataset.reason ?? null,
+        title: document.getElementById('mic-recovery-title')?.textContent ?? '',
+        steps: document.getElementById('mic-recovery-steps')?.textContent ?? '',
+        retryHidden: document.getElementById('mic-retry')?.hidden ?? true,
+        testPressed: document.getElementById('mic-test-toggle').getAttribute('aria-pressed'),
+        micPressed: document.getElementById('mic-toggle').getAttribute('aria-pressed'),
+        testStatusHidden: document.getElementById('mic-test-status').hidden,
+        testStatusText: document.getElementById('mic-test-status').textContent,
+        testStatusTone: document.getElementById('mic-test-status').dataset.tone ?? null,
+        livePolite: document.getElementById('hud-live-polite')?.textContent ?? '',
+      };
+    });
 
   // Open Settings and trigger NotFoundError during mic test.
   await openSettingsPopover(page);
   await page.evaluate(() => document.getElementById('mic-test-toggle').click());
-  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
-    timeout: 10_000,
-  });
+  await page.waitForFunction(
+    () => {
+      const card = document.getElementById('mic-recovery');
+      return Boolean(card && !card.hidden);
+    },
+    null,
+    {
+      timeout: 10_000,
+    },
+  );
   const noDeviceState = await readState();
   assert.equal(noDeviceState.reason, 'noDevice');
   assert.equal(noDeviceState.title, 'No microphone found.');
