@@ -1,6 +1,6 @@
 import { setFieldErrorState } from './field-error.js';
 import { t } from './i18n-core.js';
-import { closeRoomSocketGracefully, openRoomWebSocket } from './room-occupancy.js';
+import { createKnockSession } from './knock-session.js';
 
 const KNOCK_ERROR_KEYS = {
   kicked_by_host: 'knock.kickedByHost',
@@ -28,17 +28,10 @@ export function createArrivalKnockController({
   onAdmitted,
   onRoomUnlocked,
 }) {
-  let pending = null;
+  const knockSession = createKnockSession();
 
   function cancel({ sendCancel = true, showCancelledStatus = false } = {}) {
-    const active = pending;
-    if (!active) return;
-    pending = null;
-    active.cleanup();
-    if (sendCancel && active.socket.readyState === WebSocket.OPEN) {
-      active.socket.send(JSON.stringify({ type: 'knock_cancel' }));
-    }
-    closeRoomSocketGracefully(active.socket, false);
+    if (!knockSession.cancel({ sendCancel })) return;
     if (knockCancelButton) knockCancelButton.hidden = true;
     entryButton.disabled = !isWorldLoaded();
     if (showCancelledStatus) {
@@ -57,16 +50,7 @@ export function createArrivalKnockController({
     if (knockCancelButton) knockCancelButton.hidden = false;
     announcer.announcePolite(t('knock.waitingStatus', { room: roomLabel }));
 
-    const knockSocket = openRoomWebSocket(roomId);
-    const cleanup = () => {
-      knockSocket.removeEventListener('open', onOpen);
-      knockSocket.removeEventListener('message', onMessage);
-      knockSocket.removeEventListener('close', onClose);
-    };
-    const isCurrent = () => pending?.socket === knockSocket;
     const finishWithError = (statusKey, vars = null, { focusPasscode = false } = {}) => {
-      cleanup();
-      pending = null;
       if (knockCancelButton) knockCancelButton.hidden = true;
       entryButton.disabled = !isWorldLoaded();
       entryStatus.classList.add('is-error');
@@ -84,71 +68,47 @@ export function createArrivalKnockController({
         roomPasscodeInput.focus({ preventScroll: true });
       }
     };
-    const onOpen = () => {
-      if (!isCurrent()) {
-        cleanup();
-        closeRoomSocketGracefully(knockSocket, false);
-        return;
-      }
-      const payload = { type: 'knock', name };
-      if (passcode) payload.passcode = passcode;
-      knockSocket.send(JSON.stringify(payload));
-    };
-    const onMessage = (event) => {
-      if (!isCurrent() || event.data instanceof ArrayBuffer) return;
-      let packet;
-      try {
-        packet = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (packet.type === 'knock_admitted' && packet.admissionToken) {
-        cleanup();
-        pending = null;
+
+    knockSession.start({
+      roomId,
+      name,
+      passcode,
+      onAdmitted: (admissionToken) => {
         if (knockCancelButton) knockCancelButton.hidden = true;
-        closeRoomSocketGracefully(knockSocket, false);
-        onAdmitted?.(packet.admissionToken);
-      } else if (packet.type === 'knock_denied') {
-        closeRoomSocketGracefully(knockSocket, false);
+        onAdmitted?.(admissionToken);
+      },
+      onDenied: () => {
         finishWithError('knock.deniedStatus', { room: roomLabel });
-      } else if (packet.type === 'knock_expired') {
-        closeRoomSocketGracefully(knockSocket, false);
-        const key =
-          packet.reason === 'room_closed' ? 'knock.roomClosedStatus' : 'knock.expiredStatus';
+      },
+      onExpired: ({ reason }) => {
+        const key = reason === 'room_closed' ? 'knock.roomClosedStatus' : 'knock.expiredStatus';
         finishWithError(key, { room: roomLabel });
         fetchRoomOccupancy?.();
-      } else if (packet.type === 'error') {
-        closeRoomSocketGracefully(knockSocket, false);
-        if (packet.code === 'room_not_locked') {
-          cleanup();
-          pending = null;
-          if (knockCancelButton) knockCancelButton.hidden = true;
-          onRoomUnlocked?.();
-        } else if (packet.code === 'passcode_required' || packet.code === 'invalid_passcode') {
+      },
+      onRoomNotLocked: () => {
+        if (knockCancelButton) knockCancelButton.hidden = true;
+        onRoomUnlocked?.();
+      },
+      onError: ({ code }) => {
+        if (code === 'passcode_required' || code === 'invalid_passcode') {
           finishWithError(
-            packet.code === 'invalid_passcode' ? 'knock.invalidPasscode' : 'knock.passcodeRequired',
+            code === 'invalid_passcode' ? 'knock.invalidPasscode' : 'knock.passcodeRequired',
             null,
             { focusPasscode: true },
           );
         } else {
-          finishWithError(KNOCK_ERROR_KEYS[packet.code] ?? 'status.unreachable');
+          finishWithError(KNOCK_ERROR_KEYS[code] ?? 'status.unreachable');
         }
-      }
-    };
-    const onClose = () => {
-      if (isCurrent()) {
+      },
+      onClose: () => {
         finishWithError('status.connectionLost');
-      }
-    };
-    pending = { socket: knockSocket, cleanup };
-    knockSocket.addEventListener('open', onOpen);
-    knockSocket.addEventListener('message', onMessage);
-    knockSocket.addEventListener('close', onClose);
+      },
+    });
   }
 
   return {
     start,
     cancel,
-    isPending: () => Boolean(pending),
+    isPending: () => knockSession.isPending(),
   };
 }
