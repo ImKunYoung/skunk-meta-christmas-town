@@ -45,7 +45,10 @@ export function createHudRosterUiController({
   createVoiceIcon,
   createVoiceIconGroup,
   isPlayerRoomHost,
+  isPlayerRoomCoHost = null,
   isHostInCustomRoom,
+  isModeratorInCustomRoom = null,
+  getCoHostCount = null,
   focusWorld,
   clearInput,
   announcer,
@@ -64,8 +67,10 @@ export function createHudRosterUiController({
   setPeerBlocked,
   requestHostMutePeer,
   requestHostLowerHand,
+  requestHostSetCoHost = null,
   requestHostTransfer,
   requestHostKickPeer,
+  requestHostBanPeer = null,
 }) {
   const rosterRows = new Map();
   const rosterFilterState = createRosterFilterState();
@@ -157,7 +162,10 @@ export function createHudRosterUiController({
       locale: getRosterLocaleKey(),
       activeVoiceRangeSnapshot,
       isPlayerRoomHost,
+      isPlayerRoomCoHost,
       isHostInCustomRoom,
+      isModeratorInCustomRoom,
+      getCoHostCount,
       isFollowing: (id) => Boolean(getWayfinding()?.isFollowing(id)),
       focusWorld,
     });
@@ -196,10 +204,15 @@ export function createHudRosterUiController({
     const hostBadge = doc.createElement('span');
     hostBadge.className = 'roster-host-badge';
     syncHostBadge(hostBadge, false, t('roster.hostBadge'), t('roster.hostBadgeAria'));
+    const coHostBadge = doc.createElement('span');
+    coHostBadge.className = 'roster-cohost-badge';
+    coHostBadge.textContent = t('roster.coHostBadge');
+    coHostBadge.setAttribute('aria-label', t('roster.coHostBadgeAria'));
+    coHostBadge.hidden = true;
     const presenceBadge = doc.createElement('span');
     presenceBadge.className = 'presence-badge';
     presenceBadge.hidden = true;
-    nameRow.append(nameEl, hostBadge, presenceBadge);
+    nameRow.append(nameEl, hostBadge, coHostBadge, presenceBadge);
 
     let blockedBadge = null;
     if (!own) {
@@ -248,8 +261,10 @@ export function createHudRosterUiController({
     let hostActionsRow = null;
     let hostMuteButton = null;
     let hostLowerHandButton = null;
+    let hostCoHostButton = null;
     let hostTransferButton = null;
     let hostKickButton = null;
+    let hostBanButton = null;
     let locateBtn = null;
     let followBtn = null;
     let jumpBtn = null;
@@ -276,8 +291,10 @@ export function createHudRosterUiController({
         hostActionsRow,
         hostMuteButton,
         hostLowerHandButton,
+        hostCoHostButton,
         hostTransferButton,
         hostKickButton,
+        hostBanButton,
         locateBtn,
         followBtn,
         jumpBtn,
@@ -299,6 +316,7 @@ export function createHudRosterUiController({
       dot,
       nameEl,
       hostBadge,
+      coHostBadge,
       presenceBadge,
       customStatusEl,
       areaEl,
@@ -318,8 +336,10 @@ export function createHudRosterUiController({
       hostActionsRow,
       hostMuteButton,
       hostLowerHandButton,
+      hostCoHostButton,
       hostTransferButton,
       hostKickButton,
+      hostBanButton,
       locateBtn,
       followBtn,
       jumpBtn,
@@ -353,8 +373,11 @@ export function createHudRosterUiController({
         },
         requestHostMutePeer,
         requestHostLowerHand,
+        requestHostSetCoHost,
         requestHostTransfer,
         requestHostKickPeer,
+        requestHostBanPeer,
+        isPlayerRoomCoHost,
         onBeforeJump: () => {
           if (rosterEl.closest('details')) rosterEl.closest('details').open = false;
         },
