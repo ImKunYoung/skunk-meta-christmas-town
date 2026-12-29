@@ -163,6 +163,27 @@
   border: 1px solid #f6ba7055;
   background: #1b1130d9;
 }
+.hud-room-knock-prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid #f6ba7055;
+  background: #1b1130d9;
+}
+.hud-room-knock-message {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: #ffebc7;
+}
+.hud-room-knock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .hud-room-host-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -143,6 +143,7 @@ export function startEarlyRoomJoin({
   name,
   invite = null,
   passcode = '',
+  admissionToken = '',
   unlisted = false,
   baseHref = window.location.href,
   WebSocketImpl = WebSocket,
@@ -153,6 +154,7 @@ export function startEarlyRoomJoin({
   if (invite) payload.invite = invite;
   if (unlisted) payload.unlisted = true;
   if (passcode) payload.passcode = passcode;
+  if (admissionToken) payload.admissionToken = admissionToken;
   const bufferedEvents = [];
   let attached = false;
   let disposed = false;
@@ -201,13 +203,14 @@ export function startEarlyRoomJoin({
     connection,
     attach() {
       if (attached || disposed) {
-        return { connection, joinSent, bufferedEvents: [] };
+        return { connection, joinSent, admissionToken, bufferedEvents: [] };
       }
       attached = true;
       detachListeners();
       return {
         connection,
         joinSent,
+        admissionToken,
         bufferedEvents: bufferedEvents.splice(0, bufferedEvents.length),
       };
     },

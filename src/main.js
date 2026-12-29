@@ -64,6 +64,7 @@ const entryProgress = get('entry-progress');
 const entryProgressBar = get('entry-progress-bar');
 const entryProgressMeta = get('entry-progress-meta');
 const retryLoadButton = get('retry-load');
+const knockCancelButton = get('knock-cancel-button');
 const entryCopyDiagnosticsButton = get('entry-copy-diagnostics');
 const entryWebglGuide = get('entry-webgl-guide');
 const entryDiagStatus = get('entry-diag-status');
@@ -87,6 +88,7 @@ const visitorName = get('visitor-name');
 const visitorNameError = get('visitor-name-error');
 const roomPasscodeField = get('room-passcode-field');
 const roomPasscodeInput = get('room-passcode-input');
+const roomPasscodeError = get('room-passcode-error');
 const coarsePointer = matchMedia('(pointer: coarse)');
 const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
@@ -419,15 +421,20 @@ let roomFetchPromise = null;
 const ROOM_POLL_INTERVAL_MS = 5_000;
 const ROOM_POLL_RETRY_MS = 15_000;
 let entryStatusKey = 'status.loading';
+let entryStatusVars = null;
+let activeRoomLocked = false;
+let arrivalKnockController = null;
+let pendingAdmissionToken = '';
 let hudSession = null;
 let joining = false;
 let retryLoadAction = 'retry';
 let lastStartupErrorCategory = null;
 let entryDiagStatusKey = null;
 
-function setEntryStatus(key) {
+function setEntryStatus(key, vars = null) {
   entryStatusKey = key;
-  entryStatus.textContent = t(key);
+  entryStatusVars = vars;
+  entryStatus.textContent = t(key, vars);
 }
 
 function updateLocaleButtons() {
@@ -523,7 +530,7 @@ function applyLocale() {
   if (arrivalSpeakerTestButton) arrivalSpeakerTestButton.textContent = speakerTestText;
   syncMicModeOptionLabel();
   updateLocaleButtons();
-  entryStatus.textContent = t(entryStatusKey);
+  entryStatus.textContent = t(entryStatusKey, entryStatusVars);
   syncRetryLoadLabel();
   if (entryDiagStatus && entryDiagStatusKey && !entryDiagStatus.hidden) {
     entryDiagStatus.textContent = t(entryDiagStatusKey);
@@ -582,6 +589,7 @@ const ensureRoomChipReconciler = createSingleFlightLoader(
 
 function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
+  arrivalKnockController?.cancel({ sendCancel: true, showCancelledStatus: false });
   activeRoomId = nextRoomId;
   invalidRoomUrlNotice = false;
   resetArrivalPasscodeField(roomPasscodeField, roomPasscodeInput);
@@ -611,10 +619,12 @@ function renderRoomOccupancy({ announce = true } = {}) {
   if (!roomCurrentLabel || !roomOccupancyCount) return;
   roomCurrentLabel.textContent = formatRoomName(activeRoomId);
   if (!roomSummary) {
+    activeRoomLocked = false;
     roomOccupancyCount.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
     roomStatusDot.dataset.state = roomFetchFailed ? 'offline' : 'checking';
     syncRoomOverflowNotice(invalidRoomUrlNotice ? t('room.invalidUrlNotice') : '', true, announce);
     roomTotalMeta.hidden = true;
+    updateInvitePreview();
     hudSession?.renderHudRoomSwitcher?.({ announce });
     return;
   }
@@ -625,6 +635,7 @@ function renderRoomOccupancy({ announce = true } = {}) {
     findNextOpenOverflowRoom,
     includeOverflow: !invalidRoomUrlNotice,
   });
+  activeRoomLocked = Boolean(current.locked) && !invalidRoomUrlNotice && !isFull;
   syncArrivalPasscodeField(roomPasscodeField, current.hasPasscode);
   roomOccupancyCount.textContent = t('room.occupancyOnline', {
     players: current.players,
@@ -680,6 +691,7 @@ function renderRoomOccupancy({ announce = true } = {}) {
   }
 
   if (roomChipReconciler) roomChipReconciler.render(chipRooms, activeRoomId);
+  updateInvitePreview();
   hudSession?.renderHudRoomSwitcher?.({ announce });
 }
 
@@ -797,18 +809,24 @@ function updateInvitePreview() {
     invitePreview.hidden = true;
     inviteDestination.textContent = '';
     entryCopy.textContent = t('arrival.copy');
-    joinButtonLabel.textContent = t('arrival.joinButton');
+    joinButtonLabel.textContent = t(
+      activeRoomLocked ? 'arrival.knockButton' : 'arrival.joinButton',
+    );
     return;
   }
   invitePreview.hidden = false;
   if (preview.kind === 'place') {
     renderTextWithLang(inviteDestination, preview.label);
     entryCopy.textContent = t('arrival.inviteSpotCopy', { place: preview.label });
-    joinButtonLabel.textContent = t('arrival.inviteJoinSpot', { place: preview.label });
+    joinButtonLabel.textContent = activeRoomLocked
+      ? t('arrival.knockButton')
+      : t('arrival.inviteJoinSpot', { place: preview.label });
   } else {
     inviteDestination.textContent = preview.label;
     entryCopy.textContent = t('arrival.inviteHostCopy');
-    joinButtonLabel.textContent = t('arrival.inviteJoinHost');
+    joinButtonLabel.textContent = activeRoomLocked
+      ? t('arrival.knockButton')
+      : t('arrival.inviteJoinHost');
   }
 }
 
@@ -1561,9 +1579,43 @@ const ensureHudSession = createSingleFlightLoader(
 const hudPrewarmer = createHudPrewarmer(() => worldLoaded, ensureHudSession);
 hudPrewarmer.bind(visitorName, entryButton);
 
+const ensureArrivalKnock = createSingleFlightLoader(() =>
+  import('./arrival-knock.js').then(({ createArrivalKnockController }) => {
+    const resumeJoin = (token = '') => {
+      pendingAdmissionToken = token;
+      entryButton.disabled = false;
+      get('join-form')?.dispatchEvent(new Event('submit', { cancelable: true }));
+    };
+    arrivalKnockController = createArrivalKnockController({
+      entryButton,
+      entryStatus,
+      knockCancelButton,
+      roomPasscodeField,
+      roomPasscodeInput,
+      roomPasscodeError,
+      announcer,
+      formatRoomName,
+      setEntryStatus,
+      isWorldLoaded: () => worldLoaded,
+      fetchRoomOccupancy: () => void fetchRoomOccupancy(),
+      onAdmitted: (token) => resumeJoin(token),
+      onRoomUnlocked: () => {
+        activeRoomLocked = false;
+        resumeJoin('');
+      },
+    });
+    return arrivalKnockController;
+  }),
+);
+
+knockCancelButton?.addEventListener('click', () => {
+  arrivalKnockController?.cancel({ sendCancel: true, showCancelledStatus: true });
+});
+
 get('join-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (joining || hudSession?.hasActiveSocket?.() || entryButton.disabled) return;
+  if (arrivalKnockController?.isPending()) return;
   const name = visitorName.value.trim();
   if (!name) {
     setFieldErrorState({
@@ -1591,19 +1643,30 @@ get('join-form').addEventListener('submit', async (event) => {
     hudSession?.renderMicStatus?.();
   }
   cocoAudio.unlock();
+  const passcode = roomPasscodeInput?.value.trim() ?? '';
+  const admissionToken = pendingAdmissionToken;
+  pendingAdmissionToken = '';
+  if (activeRoomLocked && !admissionToken) {
+    const ctrl = await ensureArrivalKnock();
+    ctrl?.start({ roomId: activeRoomId, name, passcode });
+    return;
+  }
   joining = true;
   entryButton.disabled = true;
   entryStatus.classList.remove('is-error');
-  setEntryStatus('status.openingGate');
+  setEntryStatus(
+    admissionToken ? 'knock.admittedStatus' : 'status.openingGate',
+    admissionToken ? { room: formatRoomName(activeRoomId) } : null,
+  );
   hudPrewarmer.onSubmit();
   let earlyJoin = null;
-  const passcode = roomPasscodeInput?.value.trim() ?? '';
   try {
     earlyJoin = startEarlyRoomJoin({
       roomId: activeRoomId,
       name,
       invite: pendingInvite,
       passcode,
+      admissionToken,
     });
     if (!hasLocaleData(getLocale())) {
       void loadLocaleData(getLocale()).catch(() => {});
