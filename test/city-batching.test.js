@@ -2200,7 +2200,7 @@ test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and be
   const overlayStats = overlays.getStats();
 
   try {
-    assert.equal(overlayStats.overlays, 43, 'expected all 43 expansion overlays mounted');
+    assert.equal(overlayStats.overlays, 45, 'expected all 45 expansion overlays mounted');
     assert.equal(runtimeBenches.count, 34, 'expected all 34 runtime benches mounted');
     assert.ok(
       staticBatchedDrawCalls > 0 && staticBatchedDrawCalls <= STATIC_DRAW_CALL_CEILING,

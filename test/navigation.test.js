@@ -2570,7 +2570,7 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
   }
 });
 
-test('derived runtime colliders block all 92 solid overlay prop footprints and all 34 runtime benches on both client and server', () => {
+test('derived runtime colliders block all 112 solid overlay prop footprints and all 34 runtime benches on both client and server', () => {
   const solidProps = [];
   for (const overlay of district.overlays) {
     if (overlay.kind === 'lantern-pavilion') {
@@ -2680,11 +2680,11 @@ test('derived runtime colliders block all 92 solid overlay prop footprints and a
 
   assert.equal(
     solidProps.length,
-    92,
-    'expected 92 solid overlay prop footprints across 18 overlays',
+    112,
+    'expected 112 solid overlay prop footprints across 20 overlays',
   );
 
-  // Verify server navigation (shared/navigation.js) blocks all 92 solid overlay props.
+  // Verify server navigation (shared/navigation.js) blocks all 112 solid overlay props.
   for (const prop of solidProps) {
     assert.equal(
       canStand(prop.x, prop.north, prop.floor),
