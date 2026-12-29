@@ -496,6 +496,24 @@ export function createPrivateZoneHudController({
   let lastTimerResetDisabled = null;
   const pollOptionMap = new Map();
   let previousPollOptionKeys = [];
+  let cachedSlideBodyRect = null;
+
+  function invalidateSlideBodyRect() {
+    cachedSlideBodyRect = null;
+  }
+
+  function getSlideBodyRect({ refresh = false } = {}) {
+    if (!refresh && cachedSlideBodyRect) {
+      return cachedSlideBodyRect;
+    }
+    const rect = slideBodyEl?.getBoundingClientRect?.() ?? null;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      cachedSlideBodyRect = rect;
+      return rect;
+    }
+    cachedSlideBodyRect = null;
+    return null;
+  }
 
   function resolvePollQuestionInput() {
     return (
@@ -673,6 +691,7 @@ export function createPrivateZoneHudController({
   }
 
   function setSlideExpanded(expanded) {
+    invalidateSlideBodyRect();
     toggleMeetingAccordionPanel('slide', expanded);
   }
 
@@ -1708,17 +1727,21 @@ export function createPrivateZoneHudController({
     const pointerDoc = resolveDoc(slidePointerToggleEl, slideBodyEl, slideToggleEl);
     if (!zone) {
       if (slidePointerToggleEl) {
-        slidePointerToggleEl.setAttribute('aria-pressed', 'false');
-        setElementDisabled(slidePointerToggleEl, true, {
-          doc: pointerDoc,
-          candidates: [slideToggleEl],
-          fallback: focusWorld,
-        });
+        if (slidePointerToggleEl.getAttribute?.('aria-pressed') !== 'false') {
+          slidePointerToggleEl.setAttribute('aria-pressed', 'false');
+        }
+        if (Boolean(slidePointerToggleEl.disabled) !== true) {
+          setElementDisabled(slidePointerToggleEl, true, {
+            doc: pointerDoc,
+            candidates: [slideToggleEl],
+            fallback: focusWorld,
+          });
+        }
       }
-      if (slideBodyEl?.dataset) {
+      if (slideBodyEl?.dataset && slideBodyEl.dataset.pointerActive !== 'false') {
         slideBodyEl.dataset.pointerActive = 'false';
       }
-      if (slidePointerOverlayEl) {
+      if (slidePointerOverlayEl && Boolean(slidePointerOverlayEl.hidden) !== true) {
         slidePointerOverlayEl.hidden = true;
       }
       return null;
@@ -1726,31 +1749,53 @@ export function createPrivateZoneHudController({
 
     const { isLockedByOther } = getPresenterLockState(zone);
     const localEnabled = !isLockedByOther && Boolean(isLocalPointerEnabled?.());
+    const localEnabledStr = String(localEnabled);
     if (slidePointerToggleEl) {
-      slidePointerToggleEl.setAttribute('aria-pressed', String(localEnabled));
-      setElementDisabled(slidePointerToggleEl, isLockedByOther, {
-        doc: pointerDoc,
-        candidates: [slideDeckUploadEl, slideToggleEl],
-        fallback: focusWorld,
-      });
+      if (slidePointerToggleEl.getAttribute?.('aria-pressed') !== localEnabledStr) {
+        slidePointerToggleEl.setAttribute('aria-pressed', localEnabledStr);
+      }
+      if (Boolean(slidePointerToggleEl.disabled) !== isLockedByOther) {
+        setElementDisabled(slidePointerToggleEl, isLockedByOther, {
+          doc: pointerDoc,
+          candidates: [slideDeckUploadEl, slideToggleEl],
+          fallback: focusWorld,
+        });
+      }
     }
-    if (slideBodyEl?.dataset) {
-      slideBodyEl.dataset.pointerActive = String(localEnabled);
+    if (slideBodyEl?.dataset && slideBodyEl.dataset.pointerActive !== localEnabledStr) {
+      slideBodyEl.dataset.pointerActive = localEnabledStr;
     }
 
     const pointer = getPointer?.(zone.id) ?? null;
     if (slidePointerOverlayEl) {
       if (!pointer) {
-        slidePointerOverlayEl.hidden = true;
+        if (Boolean(slidePointerOverlayEl.hidden) !== true) {
+          slidePointerOverlayEl.hidden = true;
+        }
       } else {
-        slidePointerOverlayEl.hidden = false;
+        if (Boolean(slidePointerOverlayEl.hidden) !== false) {
+          slidePointerOverlayEl.hidden = false;
+        }
         if (slidePointerCursorEl?.style) {
-          slidePointerCursorEl.style.left = `${(pointer.x * 100).toFixed(2)}%`;
-          slidePointerCursorEl.style.top = `${(pointer.y * 100).toFixed(2)}%`;
+          const rect = getSlideBodyRect();
+          if (rect) {
+            const xPx = Number((pointer.x * rect.width).toFixed(2));
+            const yPx = Number((pointer.y * rect.height).toFixed(2));
+            const nextTransform = `translate3d(${xPx}px, ${yPx}px, 0) translate(-6px, -6px)`;
+            if (slidePointerCursorEl.style.transform !== nextTransform) {
+              slidePointerCursorEl.style.transform = nextTransform;
+            }
+          }
         }
         if (slidePointerLabelEl) {
-          slidePointerLabelEl.textContent = pointer.presenterName || '';
-          slidePointerLabelEl.hidden = !pointer.presenterName;
+          const nextLabel = pointer.presenterName || '';
+          if (slidePointerLabelEl.textContent !== nextLabel) {
+            slidePointerLabelEl.textContent = nextLabel;
+          }
+          const nextLabelHidden = !pointer.presenterName;
+          if (Boolean(slidePointerLabelEl.hidden) !== nextLabelHidden) {
+            slidePointerLabelEl.hidden = nextLabelHidden;
+          }
         }
       }
     }
@@ -2257,6 +2302,7 @@ export function createPrivateZoneHudController({
       slidePointerLabelEl = elements.slidePointerLabelEl;
     }
     resetTimerRenderCache();
+    invalidateSlideBodyRect();
     syncDisclosurePanel(slideToggleEl, slideBodyEl, slideExpanded);
     syncDisclosurePanel(timerToggleEl, timerBodyEl, timerExpanded);
     syncDisclosurePanel(pollToggleEl, pollBodyEl, pollExpanded);
@@ -2303,8 +2349,13 @@ export function createPrivateZoneHudController({
     syncBoard,
     syncBoardPreview,
     syncPointer,
+    getSlideBodyRect,
+    invalidateSlideBodyRect,
     refreshLocale: shell.refreshLocale,
-    reset: shell.reset,
+    reset: () => {
+      invalidateSlideBodyRect();
+      shell.reset();
+    },
   };
 }
 
@@ -3071,6 +3122,7 @@ export function applyMeetingPointerPacket(
   const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
   if (packet.presenterId && blockedPeers?.has(packet.presenterId)) return false;
+  if (action === 'move' && self?.id && packet.presenterId === self.id) return false;
 
   if (action === 'hide') {
     const existing = meetingPointers?.get(spot.id) ?? null;
@@ -3146,11 +3198,11 @@ export function createPrivateMeetingRuntime({
   clearIntervalFn = (id) => clearInterval(id),
   setTimeoutFn = (fn, ms) => setTimeout(fn, ms),
   clearTimeoutFn = (id) => clearTimeout(id),
-  requestAnimationFrameFn = typeof globalThis.requestAnimationFrame === 'function'
-    ? (fn) => globalThis.requestAnimationFrame(fn)
+  requestAnimationFrameFn = typeof requestAnimationFrame === 'function'
+    ? (fn) => requestAnimationFrame(fn)
     : null,
-  cancelAnimationFrameFn = typeof globalThis.cancelAnimationFrame === 'function'
-    ? (id) => globalThis.cancelAnimationFrame(id)
+  cancelAnimationFrameFn = typeof cancelAnimationFrame === 'function'
+    ? (id) => cancelAnimationFrame(id)
     : null,
 } = {}) {
   const meetingPresenters = new Map();
@@ -3168,6 +3220,9 @@ export function createPrivateMeetingRuntime({
   let boardPreviewRafId = null;
   let localPointerEnabled = false;
   let lastPointerSentAt = -Infinity;
+  let lastLocalPointerStaleResetAt = -Infinity;
+  let pendingPointerFrameId = null;
+  let pendingPointerSpotId = null;
 
   function getMeetingPresenter(spotId) {
     return spotId ? (meetingPresenters.get(spotId) ?? null) : null;
@@ -3225,6 +3280,33 @@ export function createPrivateMeetingRuntime({
     pointerStaleTimers.set(spotId, handle);
   }
 
+  function cancelPendingPointerRender() {
+    if (pendingPointerFrameId !== null) {
+      cancelAnimationFrameFn?.(pendingPointerFrameId);
+      pendingPointerFrameId = null;
+    }
+    pendingPointerSpotId = null;
+  }
+
+  function schedulePointerRender(spotId) {
+    pendingPointerSpotId = spotId;
+    if (typeof requestAnimationFrameFn !== 'function') {
+      const targetSpotId = pendingPointerSpotId;
+      pendingPointerSpotId = null;
+      controller.syncPointer(targetSpotId);
+      return;
+    }
+    if (pendingPointerFrameId !== null) return;
+    pendingPointerFrameId = requestAnimationFrameFn(() => {
+      pendingPointerFrameId = null;
+      const targetSpotId = pendingPointerSpotId;
+      pendingPointerSpotId = null;
+      if (targetSpotId) {
+        controller.syncPointer(targetSpotId);
+      }
+    });
+  }
+
   function disableLocalPointer({
     emitHide = true,
     spotId = getActiveZone()?.id ?? null,
@@ -3233,6 +3315,8 @@ export function createPrivateMeetingRuntime({
     const wasEnabled = localPointerEnabled;
     localPointerEnabled = false;
     lastPointerSentAt = -Infinity;
+    lastLocalPointerStaleResetAt = -Infinity;
+    cancelPendingPointerRender();
     const selfId = getSelf?.()?.id ?? null;
     if (spotId) {
       const existing = meetingPointers.get(spotId);
@@ -3714,6 +3798,7 @@ export function createPrivateMeetingRuntime({
         disableLocalPointer({ emitHide: true, spotId: activeZone.id, announce: true });
       } else {
         localPointerEnabled = true;
+        controller.getSlideBodyRect({ refresh: true });
         controller.syncPointer(activeZone.id);
         announcer?.announcePolite?.(translate('meeting.pointerEnabledAnnounce'), {
           dedupeKey: MEETING_POINTER_ANNOUNCE_KEY,
@@ -3721,6 +3806,30 @@ export function createPrivateMeetingRuntime({
         });
       }
     });
+    slideBodyEl?.addEventListener('pointerenter', () => {
+      if (localPointerEnabled) {
+        controller.getSlideBodyRect({ refresh: true });
+      }
+    });
+    slideBodyEl?.addEventListener('scroll', () => controller.invalidateSlideBodyRect(), {
+      passive: true,
+    });
+    if (slideReaderEl && slideReaderEl !== slideBodyEl) {
+      slideReaderEl.addEventListener?.('scroll', () => controller.invalidateSlideBodyRect(), {
+        passive: true,
+      });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', () => controller.invalidateSlideBodyRect(), {
+        passive: true,
+      });
+    }
+    if (typeof ResizeObserver === 'function' && slideBodyEl) {
+      const slideBodyResizeObserver = new ResizeObserver(() => {
+        controller.invalidateSlideBodyRect();
+      });
+      slideBodyResizeObserver.observe(slideBodyEl);
+    }
     slideBodyEl?.addEventListener('pointermove', (event) => {
       if (!localPointerEnabled) return;
       const activeZone = getActiveZone();
@@ -3728,7 +3837,7 @@ export function createPrivateMeetingRuntime({
         disableLocalPointer({ emitHide: false, spotId: activeZone?.id ?? null });
         return;
       }
-      const rect = slideBodyEl.getBoundingClientRect?.();
+      const rect = controller.getSlideBodyRect();
       if (!rect || rect.width <= 0 || rect.height <= 0) return;
       const rawX = (event.clientX - rect.left) / rect.width;
       const rawY = (event.clientY - rect.top) / rect.height;
@@ -3746,8 +3855,11 @@ export function createPrivateMeetingRuntime({
           y: validated.y,
           updatedAt: now,
         });
-        schedulePointerStaleTimeout(activeZone.id);
-        controller.syncPointer(activeZone.id);
+        if (now - lastLocalPointerStaleResetAt >= MEETING_POINTER_THROTTLE_MS) {
+          lastLocalPointerStaleResetAt = now;
+          schedulePointerStaleTimeout(activeZone.id);
+        }
+        schedulePointerRender(activeZone.id);
       }
       if (now - lastPointerSentAt >= MEETING_POINTER_THROTTLE_MS) {
         lastPointerSentAt = now;
@@ -3762,6 +3874,8 @@ export function createPrivateMeetingRuntime({
       if (!localPointerEnabled) return;
       const activeZone = getActiveZone();
       if (!activeZone) return;
+      cancelPendingPointerRender();
+      lastLocalPointerStaleResetAt = -Infinity;
       const selfId = getSelf?.()?.id ?? null;
       const existing = meetingPointers.get(activeZone.id);
       if (existing && selfId && existing.presenterId === selfId) {
@@ -4709,7 +4823,11 @@ export function createPrivateMeetingRuntime({
           },
           t: translate,
         });
-      case 'meeting_pointer':
+      case 'meeting_pointer': {
+        const activeZoneId = getActiveZone()?.id ?? null;
+        if (!activeZoneId || packet.spotId !== activeZoneId) {
+          return false;
+        }
         return applyMeetingPointerPacket(packet, {
           spots: meetingSpots,
           self,
@@ -4727,6 +4845,7 @@ export function createPrivateMeetingRuntime({
           },
           t: translate,
         });
+      }
       default:
         return false;
     }
@@ -4751,6 +4870,7 @@ export function createPrivateMeetingRuntime({
   function handleLocalSlideStep(spotId, slide) {
     if (!slide) return;
     if (spotId) {
+      cancelPendingPointerRender();
       meetingPointers.delete(spotId);
       clearPointerStaleTimer(spotId);
       controller.syncPointer(spotId);
@@ -4764,10 +4884,12 @@ export function createPrivateMeetingRuntime({
 
   function reset() {
     cancelNotesAutoSave();
+    cancelPendingPointerRender();
     clearAllPointerStaleTimers();
     clearActiveBoardStroke();
     localPointerEnabled = false;
     lastPointerSentAt = -Infinity;
+    lastLocalPointerStaleResetAt = -Infinity;
     meetingPresenters.clear();
     meetingPolls.clear();
     meetingTimers.clear();

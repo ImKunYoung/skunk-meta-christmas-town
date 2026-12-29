@@ -21,6 +21,7 @@ import {
 import { spots } from '../shared/navigation.js';
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import {
+  applyMeetingPointerPacket,
   createPrivateMeetingRuntime,
   downsampleWhiteboardPoints,
   exportWhiteboardToPngDataUrl,
@@ -782,8 +783,12 @@ test('client runtime handles whiteboard drawing, downsampling, undo, clear, expo
   assert.equal(sentPointer.length, 1);
   assert.deepEqual(sentPointer[0], { spotId: consejo.id, action: 'move', x: 0.5, y: 0.5 });
   assert.equal(byId.get('meeting-slide-pointer-overlay').hidden, false);
-  assert.equal(byId.get('meeting-slide-pointer-cursor').style.left, '50.00%');
-  assert.equal(byId.get('meeting-slide-pointer-cursor').style.top, '50.00%');
+  assert.equal(
+    byId.get('meeting-slide-pointer-cursor').style.transform,
+    'translate3d(240px, 135px, 0) translate(-6px, -6px)',
+  );
+  assert.equal(byId.get('meeting-slide-pointer-cursor').style.left, undefined);
+  assert.equal(byId.get('meeting-slide-pointer-cursor').style.top, undefined);
 
   // Within 50ms -> throttled
   nowMs += MEETING_POINTER_THROTTLE_MS - 10;
@@ -1318,4 +1323,337 @@ test('whiteboard bounds preview points to <= 256 during a 600-move drag and subm
   assert.equal(submitted[0].action, 'stroke');
   assert.ok(submitted[0].stroke.points.length <= MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE);
   assert.equal(validateMeetingWhiteboardStroke(submitted[0].stroke).ok, true);
+});
+
+test('server scopes meeting_pointer broadcasts by proximity and excludes sender echo on move and client hide', async (tCtx) => {
+  const { origin } = await startServer(tCtx);
+  const alice = await connectClient(origin, 'Alice');
+  const bob = await connectClient(origin, 'Bob');
+  const carol = await connectClient(origin, 'Carol');
+  tCtx.after(() => {
+    alice.wire.close();
+    bob.wire.close();
+    carol.wire.close();
+  });
+
+  await teleportToSpot(alice, 'meeting-consejo');
+  await teleportToSpot(bob, 'meeting-consejo');
+  await teleportToSpot(carol, 'cafe-marigold');
+
+  alice.inbox.length = 0;
+  bob.inbox.length = 0;
+  carol.inbox.length = 0;
+
+  alice.send({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: 'meeting-consejo',
+    x: 0.35,
+    y: 0.65,
+  });
+
+  const bobMove = await bob.take('meeting_pointer', (p) => p.action === 'move');
+  assert.equal(bobMove.spotId, 'meeting-consejo');
+  assert.equal(bobMove.presenterId, alice.welcome.self.id);
+  assert.equal(bobMove.x, 0.35);
+  assert.equal(bobMove.y, 0.65);
+
+  alice.send({
+    type: 'meeting_pointer',
+    action: 'hide',
+    spotId: 'meeting-consejo',
+  });
+
+  const bobHide = await bob.take('meeting_pointer', (p) => p.action === 'hide');
+  assert.equal(bobHide.spotId, 'meeting-consejo');
+  assert.equal(bobHide.presenterId, alice.welcome.self.id);
+
+  await delay(100);
+  assert.equal(
+    alice.inbox.filter((p) => p.type === 'meeting_pointer').length,
+    0,
+    'Presenter should receive 0 meeting_pointer echoes on move and client hide',
+  );
+  assert.equal(
+    carol.inbox.filter((p) => p.type === 'meeting_pointer').length,
+    0,
+    'Distant visitor at cafe-marigold should receive 0 meeting_pointer packets',
+  );
+
+  // Server-initiated clear (slide step) still filters by proximity
+  alice.send({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: 'meeting-consejo',
+    x: 0.2,
+    y: 0.4,
+  });
+  await bob.take('meeting_pointer', (p) => p.action === 'move');
+  alice.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  const bobSlideHide = await bob.take('meeting_pointer', (p) => p.action === 'hide');
+  assert.equal(bobSlideHide.spotId, 'meeting-consejo');
+  await delay(100);
+  assert.equal(
+    carol.inbox.filter((p) => p.type === 'meeting_pointer').length,
+    0,
+    'Distant visitor should receive 0 meeting_pointer packets on server-initiated clear',
+  );
+});
+
+test('client runtime caches slide rect, coalesces pointermove into rAF translate3d updates, skips unchanged DOM writes, and drops self-echo/inactive-zone packets', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  const mirador = spots.find((s) => s.id === 'meeting-mirador');
+  assert.ok(consejo);
+  assert.ok(mirador);
+  const { byId, getElementById } = createFakeMeetingDom();
+
+  const slideBody = byId.get('meeting-slide-body');
+  const pointerToggle = byId.get('meeting-slide-pointer-toggle');
+  const pointerOverlay = byId.get('meeting-slide-pointer-overlay');
+  const pointerCursor = byId.get('meeting-slide-pointer-cursor');
+  const pointerLabel = byId.get('meeting-slide-pointer-label');
+
+  let rectReads = 0;
+  const origGetRect = slideBody.getBoundingClientRect.bind(slideBody);
+  slideBody.getBoundingClientRect = () => {
+    rectReads += 1;
+    return origGetRect();
+  };
+
+  let ariaPressedWrites = 0;
+  const origSetAttribute = pointerToggle.setAttribute.bind(pointerToggle);
+  pointerToggle.setAttribute = (name, value) => {
+    if (name === 'aria-pressed') ariaPressedWrites += 1;
+    return origSetAttribute(name, value);
+  };
+
+  let pointerActiveWrites = 0;
+  let pointerActiveValue;
+  Object.defineProperty(slideBody.dataset, 'pointerActive', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return pointerActiveValue;
+    },
+    set(v) {
+      pointerActiveWrites += 1;
+      pointerActiveValue = v;
+    },
+  });
+
+  let overlayHiddenWrites = 0;
+  let overlayHiddenValue = pointerOverlay.hidden;
+  Object.defineProperty(pointerOverlay, 'hidden', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return overlayHiddenValue;
+    },
+    set(v) {
+      overlayHiddenWrites += 1;
+      overlayHiddenValue = v;
+    },
+  });
+
+  let labelTextWrites = 0;
+  let labelTextValue = pointerLabel.textContent;
+  Object.defineProperty(pointerLabel, 'textContent', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return labelTextValue;
+    },
+    set(v) {
+      labelTextWrites += 1;
+      labelTextValue = v;
+    },
+  });
+
+  let transformWrites = 0;
+  let leftWrites = 0;
+  let topWrites = 0;
+  const rawStyle = {};
+  pointerCursor.style = new Proxy(rawStyle, {
+    set(target, prop, value) {
+      if (prop === 'transform') transformWrites += 1;
+      if (prop === 'left') leftWrites += 1;
+      if (prop === 'top') topWrites += 1;
+      target[prop] = value;
+      return true;
+    },
+  });
+
+  let nowMs = 5_000;
+  let activeZone = consejo;
+  let nextTimerId = 1;
+  let setTimeoutCalls = 0;
+  const timers = new Map();
+  let nextRafId = 1;
+  const pendingRafs = new Map();
+  const cancelledRafIds = [];
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => activeZone,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    nowFn: () => nowMs,
+    setTimeoutFn: (fn, ms) => {
+      setTimeoutCalls += 1;
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeoutFn: (id) => {
+      timers.delete(id);
+    },
+    requestAnimationFrameFn: (fn) => {
+      const id = nextRafId++;
+      pendingRafs.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrameFn: (id) => {
+      cancelledRafIds.push(id);
+      pendingRafs.delete(id);
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-slide-toggle').click();
+  pointerToggle.click();
+
+  // Reset counters after activation to measure a burst of 10 rapid pointermove events within one frame
+  rectReads = 0;
+  setTimeoutCalls = 0;
+  ariaPressedWrites = 0;
+  pointerActiveWrites = 0;
+  overlayHiddenWrites = 0;
+  labelTextWrites = 0;
+  transformWrites = 0;
+  leftWrites = 0;
+  topWrites = 0;
+
+  // Dispatch pointerenter (warms/refreshes cache once) followed by 10 rapid pointermove events
+  slideBody.dispatchEvent({ type: 'pointerenter' });
+  for (let i = 1; i <= 10; i += 1) {
+    nowMs += 1;
+    slideBody.dispatchEvent({
+      type: 'pointermove',
+      clientX: i * 24,
+      clientY: i * 13.5,
+    });
+  }
+
+  assert.ok(rectReads <= 1, `Expected at most 1 getBoundingClientRect() read, got ${rectReads}`);
+  assert.equal(setTimeoutCalls, 1, 'Expected stale timeout reset to be throttled to 1 call');
+  assert.equal(pendingRafs.size, 1, 'Expected 10 rapid pointermove events to coalesce into 1 rAF');
+  assert.equal(transformWrites, 0, 'Expected no style.transform writes before rAF flushes');
+
+  // Flush the single animation frame
+  const [[rafId, rafCb]] = [...pendingRafs.entries()];
+  pendingRafs.delete(rafId);
+  rafCb();
+
+  assert.equal(rectReads, 1, 'Expected renderPointer to reuse cached rect without extra reads');
+  assert.equal(
+    transformWrites,
+    1,
+    'Expected a single style.transform write for the coalesced frame',
+  );
+  assert.equal(pointerCursor.style.transform, 'translate3d(240px, 135px, 0) translate(-6px, -6px)');
+  assert.equal(leftWrites, 0, 'Expected 0 style.left writes');
+  assert.equal(topWrites, 0, 'Expected 0 style.top writes');
+  assert.equal(ariaPressedWrites, 0, 'Expected unchanged aria-pressed write to be skipped');
+  assert.equal(
+    pointerActiveWrites,
+    0,
+    'Expected unchanged dataset.pointerActive write to be skipped',
+  );
+  assert.equal(overlayHiddenWrites, 1, 'Expected overlay hidden to flip once from true to false');
+  assert.equal(labelTextWrites, 1, 'Expected label text to be written once');
+
+  // Second frame with new coordinates: overlay hidden & label text unchanged -> 0 redundant writes
+  nowMs += 16;
+  slideBody.dispatchEvent({ type: 'pointermove', clientX: 360, clientY: 135 });
+  const [[rafId2, rafCb2]] = [...pendingRafs.entries()];
+  pendingRafs.delete(rafId2);
+  rafCb2();
+  assert.equal(transformWrites, 2);
+  assert.equal(pointerCursor.style.transform, 'translate3d(360px, 135px, 0) translate(-6px, -6px)');
+  assert.equal(overlayHiddenWrites, 1, 'Expected unchanged overlay.hidden to be skipped');
+  assert.equal(labelTextWrites, 1, 'Expected unchanged label.textContent to be skipped');
+
+  // Pending rAF is cancelled on pointerleave
+  nowMs += 16;
+  slideBody.dispatchEvent({ type: 'pointermove', clientX: 120, clientY: 67.5 });
+  assert.equal(pendingRafs.size, 1);
+  slideBody.dispatchEvent({ type: 'pointerleave' });
+  assert.equal(pendingRafs.size, 0);
+  assert.equal(cancelledRafIds.length, 1);
+
+  // applyPacket ignores meeting_pointer packets for non-active meeting spots before timer scheduling
+  setTimeoutCalls = 0;
+  const appliedOtherSpot = runtime.applyPacket({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: mirador.id,
+    presenterId: 'other-2',
+    presenterName: 'Carlos',
+    x: 0.4,
+    y: 0.4,
+  });
+  assert.equal(appliedOtherSpot, false);
+  assert.equal(setTimeoutCalls, 0);
+
+  // applyMeetingPointerPacket drops self-echoed move packets
+  const pointersMap = new Map();
+  let updatedCalls = 0;
+  const selfEchoApplied = applyMeetingPointerPacket(
+    {
+      type: 'meeting_pointer',
+      action: 'move',
+      spotId: consejo.id,
+      presenterId: 'self-1',
+      presenterName: 'Mina',
+      x: 0.5,
+      y: 0.5,
+    },
+    {
+      spots,
+      self: { id: 'self-1', name: 'Mina' },
+      meetingPointers: pointersMap,
+      onPointerUpdated: () => {
+        updatedCalls += 1;
+      },
+    },
+  );
+  assert.equal(selfEchoApplied, false);
+  assert.equal(updatedCalls, 0);
+  assert.equal(pointersMap.size, 0);
+
+  // When outside any active zone, runtime ignores meeting_pointer packets
+  activeZone = null;
+  runtime.setActiveZone(null);
+  const appliedOutside = runtime.applyPacket({
+    type: 'meeting_pointer',
+    action: 'move',
+    spotId: consejo.id,
+    presenterId: 'other-2',
+    presenterName: 'Carlos',
+    x: 0.5,
+    y: 0.5,
+  });
+  assert.equal(appliedOutside, false);
+  assert.equal(setTimeoutCalls, 0);
 });
