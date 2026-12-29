@@ -22,6 +22,7 @@ import {
   prepareCustomSlideDeckUpload,
 } from '../src/hud-meeting-runtime.js';
 import { t as translateHud } from '../src/i18n.js';
+import { createSlideImageLoader } from '../src/slide-image-loader.js';
 
 const CONSEJO = spots.find((s) => s.id === 'meeting-consejo');
 const MIRADOR = spots.find((s) => s.id === 'meeting-mirador');
@@ -323,12 +324,19 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
     VALID_PNG_BYTES.length + VALID_WEBP_BYTES.length,
   );
 
-  // Fetch same-origin asset and verify headers + CSP.
-  const assetRes = await fetch(`${origin}${deck.slides[0].url}`);
+  // Fetch same-origin asset with active session token and verify headers + CSP.
+  const assetRes = await fetch(`${origin}${deck.slides[0].url}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+  });
   assert.equal(assetRes.status, 200);
   assert.equal(assetRes.headers.get('content-type'), 'image/png');
+  assert.equal(assetRes.headers.get('cache-control'), 'no-store');
   assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff');
   assert.match(assetRes.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+  assert.match(assetRes.headers.get('content-security-policy') ?? '', /img-src 'self' blob:/);
   const fetchedBytes = Buffer.from(await assetRes.arrayBuffer());
   assert.deepEqual(fetchedBytes, VALID_PNG_BYTES);
 
@@ -354,8 +362,114 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
   assert.equal(resetPacket.slideIndex, 0);
   assert.equal(server.getMeetingDeckMemoryBytes(), 0);
 
-  const goneRes = await fetch(`${origin}${deck.slides[0].url}`);
+  const goneRes = await fetch(`${origin}${deck.slides[0].url}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+  });
   assert.equal(goneRes.status, 404);
+  assert.equal(goneRes.headers.get('cache-control'), 'no-store');
+});
+
+test('meeting deck asset downloads require active room session token, same-origin, and Cache-Control: no-store', async (t) => {
+  const { origin } = await startServer(t);
+  const host = await joinPeer(t, origin, 'Host', 'private-board');
+  const guest = await joinPeer(t, origin, 'Guest', 'private-board');
+  const outsider = await joinPeer(t, origin, 'Outsider', 'other-room');
+  await host.teleportToSpot(CONSEJO.id);
+
+  const uploadRes = await fetch(
+    `${origin}/api/rooms/private-board/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        'X-Coco-Session-Token': host.welcome.resumeToken,
+      },
+      body: JSON.stringify({
+        title: 'Private Slides',
+        slides: [
+          {
+            kind: 'image',
+            title: 'Confidential',
+            alt: 'Private room diagram',
+            mimeType: 'image/png',
+            data: VALID_PNG_BYTES.toString('base64'),
+          },
+        ],
+      }),
+    },
+  );
+  assert.equal(uploadRes.status, 200);
+  const { deck } = await uploadRes.json();
+  const assetUrl = deck.slides[0].url;
+
+  // Unauthenticated request -> 401 + Cache-Control: no-store.
+  const unauthRes = await fetch(`${origin}${assetUrl}`);
+  assert.equal(unauthRes.status, 401);
+  assert.equal(unauthRes.headers.get('cache-control'), 'no-store');
+
+  // Cross-origin request even with valid token -> 403 + Cache-Control: no-store.
+  const crossOriginRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: 'https://evil.example',
+      'X-Coco-Session-Token': host.welcome.resumeToken,
+    },
+  });
+  assert.equal(crossOriginRes.status, 403);
+  assert.equal(crossOriginRes.headers.get('cache-control'), 'no-store');
+
+  // Token from an active peer in another room -> 401 + Cache-Control: no-store.
+  const otherRoomRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': outsider.welcome.resumeToken,
+    },
+  });
+  assert.equal(otherRoomRes.status, 401);
+  assert.equal(otherRoomRes.headers.get('cache-control'), 'no-store');
+
+  // Active member of the same room (even outside the meeting spot) -> 200 + Cache-Control: no-store.
+  const memberRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': guest.welcome.resumeToken,
+    },
+  });
+  assert.equal(memberRes.status, 200);
+  assert.equal(memberRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await memberRes.arrayBuffer()), VALID_PNG_BYTES);
+
+  // Kick guest from the room -> guest's revoked token must receive 401 + Cache-Control: no-store.
+  const guestClosed = new Promise((resolve) => guest.ws.once('close', resolve));
+  host.send({ type: 'kick', targetId: guest.welcome.self.id });
+  await guest.take((m) => m.type === 'error' && m.code === 'kicked_by_host');
+  await guestClosed;
+
+  const kickedRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': guest.welcome.resumeToken,
+    },
+  });
+  assert.equal(kickedRes.status, 401);
+  assert.equal(kickedRes.headers.get('cache-control'), 'no-store');
+
+  // Disconnected peer's token must also receive 401 + Cache-Control: no-store.
+  const hostClosed = new Promise((resolve) => host.ws.once('close', resolve));
+  host.ws.close();
+  await hostClosed;
+
+  const disconnectedRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': host.welcome.resumeToken,
+    },
+  });
+  assert.equal(disconnectedRes.status, 401);
+  assert.equal(disconnectedRes.headers.get('cache-control'), 'no-store');
 });
 
 test('presenter lock blocks non-presenters from uploading or resetting while allowing presenter and room host to reset', async (t) => {
@@ -477,7 +591,35 @@ test('createPresentationScreens renders custom text and letterboxed image slides
 
   try {
     const { createPresentationScreens } = await import('../src/presentation-screens.js');
-    const screens = createPresentationScreens(new THREE.Scene());
+    const fetchCalls = [];
+    const createdBlobUrls = [];
+    const revokedBlobUrls = [];
+    let sessionToken = 'expired-token';
+    let nextStatus = 401;
+    const screens = createPresentationScreens(new THREE.Scene(), undefined, {
+      getSessionToken: () => sessionToken,
+      fetchFn: async (url, init) => {
+        fetchCalls.push({ url, init });
+        if (nextStatus !== 200) {
+          return { ok: false, status: nextStatus };
+        }
+        return {
+          ok: true,
+          status: 200,
+          async blob() {
+            return new Blob([VALID_PNG_BYTES], { type: 'image/png' });
+          },
+        };
+      },
+      createObjectURL: () => {
+        const blobUrl = `blob:screen-${createdBlobUrls.length + 1}`;
+        createdBlobUrls.push(blobUrl);
+        return blobUrl;
+      },
+      revokeObjectURL: (url) => {
+        revokedBlobUrls.push(url);
+      },
+    });
     const slide1 = screens.setDeck(CONSEJO.id, {
       id: 'img-deck',
       title: 'Diagrams',
@@ -499,11 +641,26 @@ test('createPresentationScreens renders custom text and letterboxed image slides
     assert.equal(slide1.kind, 'image');
     assert.equal(slide1.total, 2);
     assert.equal(slide1.isCustomDeck, true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Initial 401 must not be permanently cached: rejoining with a valid token retries cleanly.
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].init.headers['X-Coco-Session-Token'], 'expired-token');
+    assert.equal(createdImages.length, 0);
+
+    sessionToken = 'active-token';
+    nextStatus = 200;
+    screens.setSlide(CONSEJO.id, 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(fetchCalls.length, 2);
+    assert.equal(fetchCalls[1].init.headers['X-Coco-Session-Token'], 'active-token');
     assert.equal(createdImages.length, 1);
+    assert.equal(createdImages[0].src, 'blob:screen-1');
 
     // Simulate image load completion -> triggers letterboxed drawImage on 768x384 canvas.
     createdImages[0].onload();
     assert.equal(drawImageCalls.length, 1);
+    assert.equal(drawImageCalls[0].src, 'blob:screen-1');
     assert.ok(drawImageCalls[0].dw <= 712 && drawImageCalls[0].dh <= 296);
 
     // Step to slide 2 -> text slide; step again -> wraps to 0 (2-slide custom deck).
@@ -512,10 +669,11 @@ test('createPresentationScreens renders custom text and letterboxed image slides
     assert.equal(slide2.index, 1);
     assert.equal(screens.stepSlide(CONSEJO.id, 1).index, 0);
 
-    // Reset deck returns to 4 built-in festival slides.
+    // Reset deck returns to 4 built-in festival slides and revokes cached Blob URL.
     const restored = screens.setDeck(CONSEJO.id, null);
     assert.equal(restored.total, 4);
     assert.equal(restored.isCustomDeck, false);
+    assert.deepEqual(revokedBlobUrls, ['blob:screen-1']);
   } finally {
     globalThis.document = prevDoc;
     globalThis.Image = prevImage;
@@ -565,6 +723,8 @@ test('HUD renderSlide previews custom image slides, announces deck updates, and 
     isCustomDeck: true,
   };
 
+  const hudFetchCalls = [];
+  const hudRevokedUrls = [];
   const controller = createPrivateZoneHudController({
     slideReaderEl,
     slideImageWrapEl,
@@ -578,13 +738,36 @@ test('HUD renderSlide previews custom image slides, announces deck updates, and 
     getSlide: () => activeSlide,
     getPresenter: () => null,
     getSelfId: () => 'p1',
+    getSessionToken: () => 'hud-tok-1',
+    fetchFn: async (url, init) => {
+      hudFetchCalls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        async blob() {
+          return new Blob([VALID_PNG_BYTES], { type: 'image/png' });
+        },
+      };
+    },
+    createObjectURL: () => 'blob:hud-slide-1',
+    revokeObjectURL: (url) => {
+      hudRevokedUrls.push(url);
+    },
   });
 
   controller.setActiveZone(CONSEJO);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(slideImageWrapEl.hidden, false);
-  assert.equal(slideImageEl.src, activeSlide.url);
+  assert.equal(hudFetchCalls.length, 1);
+  assert.equal(hudFetchCalls[0].url, activeSlide.url);
+  assert.equal(hudFetchCalls[0].init.headers['X-Coco-Session-Token'], 'hud-tok-1');
+  assert.equal(slideImageEl.src, 'blob:hud-slide-1');
   assert.equal(slideImageEl.alt, 'Homepage wireframe sketch');
   assert.equal(slideDeckResetEl.hidden, false);
+
+  controller.reset();
+  assert.deepEqual(hudRevokedUrls, ['blob:hud-slide-1']);
+  assert.equal(slideImageEl.src, '');
 
   const imgAnnounce = formatMeetingSlideAnnouncement(activeSlide, { t: translateHud });
   assert.match(imgAnnounce, /Wireframe/);
@@ -1670,4 +1853,311 @@ test('per-IP rate limiting throttles repeated unauthenticated deck upload probes
   assert.equal(throttled.status, 429);
   assert.equal(throttled.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await throttled.json(), { error: 'rate_limited' });
+});
+
+test('prepareCustomSlideDeckUpload leaves alt empty by default and normalizes optional descriptions', async () => {
+  const imageFiles = [
+    {
+      name: 'Q3_Revenue-Chart.png',
+      type: 'image/png',
+      async arrayBuffer() {
+        return VALID_PNG_BYTES.buffer.slice(
+          VALID_PNG_BYTES.byteOffset,
+          VALID_PNG_BYTES.byteOffset + VALID_PNG_BYTES.byteLength,
+        );
+      },
+    },
+    {
+      name: 'campus_map.webp',
+      type: 'image/webp',
+      async arrayBuffer() {
+        return VALID_WEBP_BYTES.buffer.slice(
+          VALID_WEBP_BYTES.byteOffset,
+          VALID_WEBP_BYTES.byteOffset + VALID_WEBP_BYTES.byteLength,
+        );
+      },
+    },
+  ];
+
+  const defaultPrepared = await prepareCustomSlideDeckUpload(imageFiles);
+  assert.equal(defaultPrepared.ok, true);
+  assert.equal(defaultPrepared.payload.slides.length, 2);
+  assert.equal(defaultPrepared.payload.slides[0].title, 'Q3 Revenue Chart');
+  assert.equal(defaultPrepared.payload.slides[0].alt, '');
+  assert.equal(defaultPrepared.payload.slides[1].title, 'campus map');
+  assert.equal(defaultPrepared.payload.slides[1].alt, '');
+
+  const described = await prepareCustomSlideDeckUpload(imageFiles, {
+    descriptions: ['  Bar chart showing Q3 growth\u0007  ', ''],
+  });
+  assert.equal(described.ok, true);
+  assert.equal(described.payload.slides[0].alt, 'Bar chart showing Q3 growth');
+  assert.equal(described.payload.slides[1].alt, '');
+});
+
+test('renderSlide avoids duplicating slide.title in slideImageEl.alt, preserves focused draft, and restores focus on lock', () => {
+  const doc = { activeElement: null };
+  const mkEl = (id) => {
+    const el = {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      value: '',
+      alt: '',
+      src: '',
+      dataset: {},
+      ownerDocument: doc,
+      focusCount: 0,
+      attrs: new Map(),
+      focus() {
+        this.focusCount += 1;
+        doc.activeElement = this;
+      },
+      contains(node) {
+        return node === this || (Array.isArray(this.children) && this.children.includes(node));
+      },
+      setAttribute(k, v) {
+        this.attrs.set(k, String(v));
+      },
+      removeAttribute(k) {
+        this.attrs.delete(k);
+        if (k === 'src') this.src = '';
+      },
+      replaceChildren() {},
+    };
+    return el;
+  };
+
+  const slideReaderEl = mkEl('meeting-slide-reader');
+  const slideBodyEl = mkEl('meeting-slide-body');
+  const slideToggleEl = mkEl('meeting-slide-toggle');
+  const slideImageWrapEl = mkEl('meeting-slide-image-wrap');
+  const slideImageEl = mkEl('meeting-slide-image');
+  const slideTitleEl = mkEl('meeting-slide-title');
+  const slideSubtitleEl = mkEl('meeting-slide-subtitle');
+  const slideBulletsEl = mkEl('meeting-slide-bullets');
+  const slideFooterEl = mkEl('meeting-slide-footer');
+  const slideDeckUploadEl = mkEl('meeting-slide-deck-upload');
+  const slideDeckResetEl = mkEl('meeting-slide-deck-reset');
+  const slideAltFormEl = mkEl('meeting-slide-alt-form');
+  const slideAltInputEl = mkEl('meeting-slide-alt-input');
+  const slideAltSaveEl = mkEl('meeting-slide-alt-save');
+  slideAltFormEl.children = [slideAltInputEl, slideAltSaveEl];
+
+  let activeSlide = {
+    spotId: CONSEJO.id,
+    index: 0,
+    total: 2,
+    kind: 'image',
+    title: 'Architecture Diagram',
+    subtitle: '',
+    bullets: [],
+    url: '/api/rooms/main/meeting-spots/meeting-consejo/deck/d1/assets/a1',
+    alt: '',
+    footer: 'SLIDE 1 / 2',
+    isCustomDeck: true,
+  };
+  let presenterLock = null;
+
+  const controller = createPrivateZoneHudController({
+    slideReaderEl,
+    slideBodyEl,
+    slideToggleEl,
+    slideImageWrapEl,
+    slideImageEl,
+    slideTitleEl,
+    slideSubtitleEl,
+    slideBulletsEl,
+    slideFooterEl,
+    slideAltFormEl,
+    slideAltInputEl,
+    slideAltSaveEl,
+    slideDeckUploadEl,
+    slideDeckResetEl,
+    getSlide: () => activeSlide,
+    getPresenter: () => presenterLock,
+    getSelfId: () => 'p1',
+    slideImageLoader: createSlideImageLoader(),
+  });
+
+  // Empty alt renders alt="" instead of repeating slide.title.
+  controller.setActiveZone(CONSEJO);
+  assert.equal(slideTitleEl.textContent, 'Architecture Diagram');
+  assert.equal(slideImageEl.alt, '');
+  assert.equal(slideAltFormEl.hidden, false);
+  assert.equal(slideAltInputEl.disabled, false);
+  assert.equal(slideAltSaveEl.disabled, false);
+
+  // Alt identical to slide.title also renders alt="" to avoid duplicate announcements.
+  activeSlide = { ...activeSlide, alt: 'Architecture Diagram' };
+  controller.syncSlide(CONSEJO.id);
+  assert.equal(slideImageEl.alt, '');
+
+  // Meaningful alt different from slide.title is applied to slideImageEl.alt.
+  activeSlide = { ...activeSlide, alt: 'Three services connected to a shared cache' };
+  controller.syncSlide(CONSEJO.id);
+  assert.equal(slideImageEl.alt, 'Three services connected to a shared cache');
+  assert.equal(slideAltInputEl.value, 'Three services connected to a shared cache');
+
+  // Unsaved draft text is preserved while #meeting-slide-alt-input holds focus.
+  doc.activeElement = slideAltInputEl;
+  slideAltInputEl.value = 'Draft edit in progress';
+  controller.syncSlide(CONSEJO.id);
+  assert.equal(slideAltInputEl.value, 'Draft edit in progress');
+
+  // When another presenter locks controls, alt form hides/disables and restores focus out of input.
+  presenterLock = { presenterId: 'p2', presenterName: 'Beto' };
+  controller.syncPresenter(CONSEJO.id);
+  assert.equal(slideAltFormEl.hidden, true);
+  assert.equal(slideAltInputEl.disabled, true);
+  assert.equal(slideAltSaveEl.disabled, true);
+  assert.notEqual(doc.activeElement, slideAltInputEl);
+  assert.equal(doc.activeElement, slideToggleEl);
+
+  // Non-image slides hide the alt editor even when unlocked.
+  presenterLock = null;
+  activeSlide = {
+    spotId: CONSEJO.id,
+    index: 1,
+    total: 2,
+    kind: 'text',
+    title: 'Summary',
+    subtitle: '',
+    bullets: ['Item 1'],
+    footer: 'SLIDE 2 / 2',
+    isCustomDeck: true,
+  };
+  controller.syncSlide(CONSEJO.id);
+  assert.equal(slideAltFormEl.hidden, true);
+  assert.equal(slideAltInputEl.value, '');
+});
+
+test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, hydrates late joiners, and respects presenter lock', async (t) => {
+  const { origin } = await startServer(t);
+  const presenter = await joinPeer(t, origin, 'Ana');
+  const attendee = await joinPeer(t, origin, 'Beto');
+  await presenter.teleportToSpot(CONSEJO.id);
+  await attendee.teleportToSpot(CONSEJO.id);
+
+  // Upload a 2-slide image deck with empty alt text.
+  const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+    body: JSON.stringify({
+      title: 'Charts',
+      slides: [
+        {
+          kind: 'image',
+          title: 'Revenue',
+          alt: '',
+          mimeType: 'image/png',
+          data: VALID_PNG_BYTES.toString('base64'),
+        },
+        {
+          kind: 'image',
+          title: 'Latency',
+          alt: '',
+          mimeType: 'image/webp',
+          data: VALID_WEBP_BYTES.toString('base64'),
+        },
+      ],
+    }),
+  });
+  assert.equal(uploadRes.status, 200);
+  await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'upload');
+
+  // Advance to slide 1 (Latency).
+  presenter.send({ type: 'meeting_slide', action: 'next', spotId: CONSEJO.id });
+  const moved = await attendee.take('meeting_slide');
+  assert.equal(moved.slideIndex, 1);
+
+  // Update alt text on slide 1 with control chars and excess length (> 200 chars).
+  const longAlt = `  P95 latency\u0007 drops from 180ms to 42ms ${'x'.repeat(220)}  `;
+  presenter.send({
+    type: 'meeting_deck',
+    action: 'update_alt',
+    spotId: CONSEJO.id,
+    slideIndex: 1,
+    alt: longAlt,
+  });
+  const altPacket = await attendee.take(
+    (m) => m.type === 'meeting_deck' && m.action === 'update_alt',
+  );
+  assert.equal(altPacket.slideIndex, 1);
+  assert.equal(altPacket.deck.slides[0].alt, '');
+  assert.equal(altPacket.deck.slides[1].alt.length, 200);
+  assert.ok(altPacket.deck.slides[1].alt.startsWith('P95 latency drops from 180ms to 42ms'));
+
+  // Late joiner receives the updated alt text.
+  const lateJoiner = await joinPeer(t, origin, 'Clara');
+  assert.equal(lateJoiner.welcome.meetingSlides[CONSEJO.id], 1);
+  assert.equal(
+    lateJoiner.welcome.meetingDecks[CONSEJO.id].slides[1].alt,
+    altPacket.deck.slides[1].alt,
+  );
+
+  // Presenter claims lock; attendee's update_alt is blocked while presenter can clear alt to ''.
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: CONSEJO.id });
+  await attendee.take('meeting_presenter');
+
+  attendee.send({
+    type: 'meeting_deck',
+    action: 'update_alt',
+    spotId: CONSEJO.id,
+    slideIndex: 1,
+    alt: 'Unauthorized overwrite',
+  });
+
+  // Presenter clears alt text to mark image decorative; this packet must arrive first (attendee's was dropped).
+  presenter.send({
+    type: 'meeting_deck',
+    action: 'update_alt',
+    spotId: CONSEJO.id,
+    slideIndex: 1,
+    alt: '   ',
+  });
+  const clearedPacket = await attendee.take(
+    (m) => m.type === 'meeting_deck' && m.action === 'update_alt',
+  );
+  assert.equal(clearedPacket.presenterId, presenter.welcome.self.id);
+  assert.equal(clearedPacket.deck.slides[1].alt, '');
+
+  // Verify applyMeetingDeckPacket handles update_alt and emits polite announcement without bell.
+  const announcements = [];
+  let bellCalls = 0;
+  const applied = applyMeetingDeckPacket(altPacket, {
+    spots: [CONSEJO],
+    self: { id: 'p2', name: 'Beto', x: CONSEJO.x, north: CONSEJO.north, floor: CONSEJO.floor },
+    world: {
+      setMeetingDeck: (_spotId, deck, idx) => ({
+        spotId: CONSEJO.id,
+        index: idx,
+        total: deck.slides.length,
+        kind: 'image',
+        title: deck.slides[idx].title,
+        alt: deck.slides[idx].alt,
+        url: deck.slides[idx].url,
+        isCustomDeck: true,
+      }),
+    },
+    playBell: () => {
+      bellCalls += 1;
+    },
+    announcer: {
+      announcePolite(msg) {
+        announcements.push(msg);
+      },
+    },
+    showToast() {},
+  });
+  assert.equal(applied, true);
+  assert.equal(bellCalls, 0);
+  assert.equal(announcements.length, 1);
+  assert.match(announcements[0], /Latency/);
+  assert.match(announcements[0], /P95 latency/);
 });

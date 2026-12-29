@@ -80,6 +80,13 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
     </figure>
     <h2 id="meeting-slide-title" class="meeting-slide-title"></h2>
+    <form id="meeting-slide-alt-form" class="meeting-slide-alt-form" hidden novalidate>
+      <label for="meeting-slide-alt-input" class="meeting-slide-alt-label" data-i18n="meeting.slideAltLabel">Image description</label>
+      <div class="meeting-slide-alt-row reflow-row">
+        <input id="meeting-slide-alt-input" class="meeting-slide-alt-input" type="text" maxlength="200" autocomplete="off" placeholder="Describe this image (leave blank if decorative)" data-i18n-placeholder="meeting.slideAltPlaceholder" />
+        <button id="meeting-slide-alt-save" type="submit" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.slideAltSave">Save</button>
+      </div>
+    </form>
     <p id="meeting-slide-subtitle" class="meeting-slide-subtitle"></p>
     <ul id="meeting-slide-bullets" class="meeting-slide-bullets"></ul>
     <p id="meeting-slide-footer" class="meeting-slide-footer"></p>

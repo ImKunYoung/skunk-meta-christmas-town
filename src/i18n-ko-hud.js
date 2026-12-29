@@ -619,6 +619,13 @@ export const MESSAGES_KO_HUD = {
     '{presenter}님이 {count}장 분량의 맞춤 슬라이드 덱 {title}을(를) 공유했습니다. 1번 슬라이드: {slideTitle}.',
   'meeting.deckResetAnnounce':
     '{presenter}님이 프레젠테이션을 기본 축제 슬라이드로 초기화했습니다.',
+  'meeting.slideAltLabel': '이미지 설명',
+  'meeting.slideAltPlaceholder': '이미지 설명 입력 (장식용이면 비워 두세요)',
+  'meeting.slideAltSave': '저장',
+  'meeting.slideAltUpdatedToast': '{presenter}님이 이미지 설명을 업데이트했습니다.',
+  'meeting.slideAltUpdatedAnnounce':
+    '{presenter}님이 {slideTitle} 이미지 설명을 업데이트했습니다: {alt}.',
+  'meeting.slideAltClearedAnnounce': '{presenter}님이 {slideTitle} 이미지 설명을 비웠습니다.',
   'meeting.deckErrorUnsupported':
     '마크다운(.md) 파일 또는 PNG, JPEG, WebP 이미지만 업로드할 수 있습니다. SVG 및 HTML 파일은 허용되지 않습니다.',
   'meeting.deckErrorEmpty':
@@ -1421,6 +1428,14 @@ export const MESSAGES_KO_HUD = {
   'map.journalAllDiscovered': '이 필터의 모든 항목을 발견했습니다!',
   'map.elevation': '고도 {value}m',
   'map.skyAltitude': '상공 고도 {value}m',
+  'map.pickerHeading': '이 위치 {count}곳 · 고도순',
+  'map.pickerAria': '이 위치의 장소 선택',
+  'map.pickerCloseAria': '장소 선택창 닫기',
+  'map.pickerOpenedAnnounce':
+    '겹치는 장소 {count}곳이 있습니다. 방향키로 선택하거나 Esc 키로 닫으세요.',
+  'map.pickerClosedAnnounce': '장소 선택창을 닫았습니다.',
+  'map.stackBadgeAriaSingular': '겹치는 장소 1곳 더 있음',
+  'map.stackBadgeAriaPlural': '겹치는 장소 {count}곳 더 있음',
   'visitorCard.dialogAria': '{name} 방문자 작업',
   'visitorCard.closeAria': '방문자 작업 닫기',
   'visitorCard.openNameplateAria': '{name} 방문자 작업 열기',

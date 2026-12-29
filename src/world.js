@@ -758,6 +758,8 @@ export function createLazyPresentationScreens(scene, options = {}) {
   let pendingMounts;
   let hasPendingMounts = false;
   let pendingRefreshLocale = false;
+  let pendingTokenProvider = null;
+  let hasPendingTokenProvider = false;
   const pendingOps = [];
 
   function replayBufferedState() {
@@ -783,6 +785,11 @@ export function createLazyPresentationScreens(scene, options = {}) {
           hasPendingMounts = false;
           pendingMounts = undefined;
           instance = mod.createPresentationScreens(scene, initialMounts);
+          if (hasPendingTokenProvider) {
+            instance.setSessionTokenProvider(pendingTokenProvider);
+            hasPendingTokenProvider = false;
+            pendingTokenProvider = null;
+          }
         }
         replayBufferedState();
         return instance;
@@ -847,6 +854,14 @@ export function createLazyPresentationScreens(scene, options = {}) {
       pendingMounts = mounts;
       hasPendingMounts = true;
       void ensureScreens();
+    },
+    setSessionTokenProvider(provider) {
+      if (instance) {
+        instance.setSessionTokenProvider(provider);
+        return;
+      }
+      pendingTokenProvider = typeof provider === 'function' ? provider : null;
+      hasPendingTokenProvider = true;
     },
   };
 }
@@ -1696,6 +1711,9 @@ export function createWorld(canvas, names, initialGraphics) {
     setMeetingDecks(deckMap, slideMap = null) {
       screens.setDecks(deckMap, slideMap);
     },
+    setMeetingSessionTokenProvider(provider) {
+      screens.setSessionTokenProvider(provider);
+    },
     getMeetingSlide(spotId) {
       return screens.getSlide(spotId);
     },
@@ -1823,7 +1841,7 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     clear({ preserveCameraMode = false } = {}) {
       characters.clear();
-      screens.setSlide(0);
+      screens.setDecks(null, null);
       voiceRangeState = {
         ...voiceRangeState,
         micState: 'off',

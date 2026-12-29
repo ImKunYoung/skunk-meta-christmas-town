@@ -573,6 +573,48 @@
 .meeting-slide-deck-error[hidden] {
   display: none;
 }
+.meeting-slide-alt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+  min-width: 0;
+}
+.meeting-slide-alt-form[hidden] {
+  display: none;
+}
+.meeting-slide-alt-label {
+  color: #8bf7e8;
+  font-size: 11px;
+  font-weight: 700;
+}
+.meeting-slide-alt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--target-gap);
+  min-width: 0;
+}
+.meeting-slide-alt-input {
+  flex: 1 1 160px;
+  min-width: 0;
+  min-height: var(--target-min);
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--control-border);
+  background: #110b1f;
+  color: #f4ecff;
+  font-family: inherit;
+  font-size: 12px;
+}
+.meeting-slide-alt-input::placeholder {
+  color: #b7a4d4;
+}
+.meeting-slide-alt-input:disabled {
+  opacity: 0.72;
+  background: #18102b;
+  cursor: not-allowed;
+}
 .meeting-tools-bar {
   flex: 0 0 auto;
   display: flex;
@@ -1477,6 +1519,7 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-timer-preset-btn,
   .meeting-timer-input,
   .meeting-tool-btn,
+  .meeting-slide-alt-input,
   .meeting-poll-option-btn,
   .meeting-poll-input,
   .meeting-poll-remove-btn,
@@ -1486,6 +1529,7 @@ html[lang="ko"] .meeting-slide-reader {
     min-height: var(--touch-min);
   }
   .meeting-slide-controls,
+  .meeting-slide-alt-row,
   .meeting-deck-panel-actions,
   .meeting-deck-reset-confirm-actions,
   .meeting-tools-bar,

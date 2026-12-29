@@ -618,6 +618,13 @@ export const MESSAGES_EN_HUD = {
   'meeting.deckUploadedAnnounce':
     '{presenter} shared custom slide deck {title} with {count} slides. Showing slide 1: {slideTitle}.',
   'meeting.deckResetAnnounce': '{presenter} reset the presentation to the default festival slides.',
+  'meeting.slideAltLabel': 'Image description',
+  'meeting.slideAltPlaceholder': 'Describe this image (leave blank if decorative)',
+  'meeting.slideAltSave': 'Save',
+  'meeting.slideAltUpdatedToast': '{presenter} updated the image description.',
+  'meeting.slideAltUpdatedAnnounce':
+    '{presenter} updated the image description for {slideTitle}: {alt}.',
+  'meeting.slideAltClearedAnnounce': '{presenter} cleared the image description for {slideTitle}.',
   'meeting.deckErrorUnsupported':
     'Upload a Markdown (.md) file or PNG, JPEG, or WebP images. SVG and HTML files are not allowed.',
   'meeting.deckErrorEmpty': 'No slides found. Separate Markdown slides with --- or pick images.',
@@ -1407,6 +1414,14 @@ export const MESSAGES_EN_HUD = {
   'map.journalAllDiscovered': 'Every item in this filter has been discovered!',
   'map.elevation': 'Elev. {value}m',
   'map.skyAltitude': 'Sky alt. {value}m',
+  'map.pickerHeading': '{count} places here · By elevation',
+  'map.pickerAria': 'Choose a place at this location',
+  'map.pickerCloseAria': 'Close place picker',
+  'map.pickerOpenedAnnounce':
+    '{count} overlapping places. Use arrow keys to choose, or Escape to close.',
+  'map.pickerClosedAnnounce': 'Place picker closed.',
+  'map.stackBadgeAriaSingular': '+1 overlapping place',
+  'map.stackBadgeAriaPlural': '+{count} overlapping places',
   'visitorCard.dialogAria': 'Visitor actions for {name}',
   'visitorCard.closeAria': 'Close visitor actions',
   'visitorCard.openNameplateAria': 'Open actions for {name}',

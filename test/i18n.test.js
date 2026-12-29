@@ -157,7 +157,7 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
 });
 
 test('every street event in shared/district.json has complete EN and clean KO localization', () => {
-  assert.equal(district.events.length, 100);
+  assert.equal(district.events.length, 105);
   assert.deepEqual(
     Object.keys(EVENT_EN).sort(),
     district.events.map((e) => e.id).sort(),
@@ -229,7 +229,7 @@ test('every alebrije in shared/district.json has complete EN and KO name, lore, 
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 71);
+  assert.equal(district.spots.length, 76);
   const spotIds = district.spots.map((s) => s.id).sort();
   assert.deepEqual(
     Object.keys(SPOT_EN).sort(),
@@ -285,7 +285,7 @@ test('all entity locale overlay maps contain zero stale keys absent from shared/
 });
 
 test('every bench has complete EN and KO localization with zero untranslated names', () => {
-  assert.equal(district.benches.length, 204);
+  assert.equal(district.benches.length, 208);
   assert.ok(Object.keys(BENCH_NAME_KO).length > 0, 'Expected custom BENCH_NAME_KO entries');
   const koBenches = district.benches.filter((b) => HANGUL.test(b.name));
   assert.equal(koBenches.length, 36);
@@ -2584,9 +2584,6 @@ test('meeting presenter lock announcement includes notes and shared lock banner 
   assert.match(MESSAGES.en['meeting.presenterClaimedAnnounce'], /\bnotes\b/i);
   assert.match(MESSAGES.ko['meeting.presenterClaimedAnnounce'], /노트/);
 
-  const placeholderRe = /\{[a-zA-Z0-9_]+\}/g;
-  const extractPlaceholders = (str) => (str.match(placeholderRe) ?? []).sort();
-
   const keys = [
     'meeting.presenterClaimedAnnounce',
     'meeting.lockBannerSlides',
@@ -2601,6 +2598,31 @@ test('meeting presenter lock announcement includes notes and shared lock banner 
   ];
 
   for (const key of keys) {
+    const enVal = MESSAGES.en[key];
+    const koVal = MESSAGES.ko[key];
+    assert.ok(typeof enVal === 'string' && enVal.trim().length > 0, `Missing EN key: ${key}`);
+    assert.ok(typeof koVal === 'string' && koVal.trim().length > 0, `Missing KO key: ${key}`);
+    assert.ok(!HANGUL.test(enVal), `Hangul leaked in EN key ${key}: ${enVal}`);
+    assert.ok(HANGUL.test(koVal), `Expected Hangul in KO key ${key}: ${koVal}`);
+    assert.deepEqual(
+      extractPlaceholders(koVal),
+      extractPlaceholders(enVal),
+      `Placeholder mismatch between EN and KO for ${key}`,
+    );
+  }
+});
+
+test('District Map stacked pin picker and stack badge keys have EN/KO parity and matching placeholders', () => {
+  const pickerKeys = [
+    'map.pickerHeading',
+    'map.pickerAria',
+    'map.pickerCloseAria',
+    'map.pickerOpenedAnnounce',
+    'map.pickerClosedAnnounce',
+    'map.stackBadgeAriaSingular',
+    'map.stackBadgeAriaPlural',
+  ];
+  for (const key of pickerKeys) {
     const enVal = MESSAGES.en[key];
     const koVal = MESSAGES.ko[key];
     assert.ok(typeof enVal === 'string' && enVal.trim().length > 0, `Missing EN key: ${key}`);
