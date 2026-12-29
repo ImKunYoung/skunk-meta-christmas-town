@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
 
 const SPATIAL_BATCH_CELL_SIZE = 140;
 const SPATIAL_BATCH_MAX_CELL_SPAN = 180;
@@ -12,20 +13,6 @@ const nextPaint = () =>
     : new Promise((resolve) => setTimeout(resolve, 0));
 
 const IDENTITY_MATRIX = new THREE.Matrix4();
-
-function geometryAttributeSignature(geometry) {
-  const pos = geometry.getAttribute('position');
-  if (!pos || pos.count === 0) return null;
-  const names = Object.keys(geometry.attributes).sort();
-  const parts = new Array(names.length);
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i];
-    const attr = geometry.getAttribute(name);
-    const ctor = attr.array?.constructor?.name ?? 'unknown';
-    parts[i] = `${name}:${attr.itemSize}:${attr.normalized ? 1 : 0}:${ctor}`;
-  }
-  return `${geometry.getIndex() !== null ? 'idx' : 'nonidx'}|${parts.join(',')}`;
-}
 
 function collectStaticMeshes(node, out) {
   if (!node.visible) return;
@@ -260,14 +247,6 @@ function createMergedBatchMaterial(template, info) {
     applyEmissiveVColorShader(material);
   }
   return material;
-}
-
-function unionInstanceBoundingBox(targetBox, geometry, matrix, scratchBox) {
-  if (!geometry.boundingBox) geometry.computeBoundingBox();
-  const geoBox = geometry.boundingBox;
-  if (!geoBox || geoBox.isEmpty()) return;
-  scratchBox.copy(geoBox).applyMatrix4(matrix);
-  targetBox.union(scratchBox);
 }
 
 function createInstancingBucketContext(
@@ -506,91 +485,46 @@ function buildMaterialBatch(bucket, root, state) {
   } = state;
   const { cellTag, list, bounds, mergedMaterial, isEmissiveMerged } = bucket;
   const material = mergedMaterial ?? list[0].material;
-  const uniqueGeos = new Map();
-  let maxVertexCount = 0;
-  let maxIndexCount = 0;
-
-  for (let i = 0; i < list.length; i++) {
-    const geo = list[i].geometry;
-    if (!uniqueGeos.has(geo.uuid)) {
-      uniqueGeos.set(geo.uuid, geo);
-      maxVertexCount += geo.getAttribute('position').count;
-      const index = geo.getIndex();
-      if (index) maxIndexCount += index.count;
-    }
-  }
-
-  const batch = new THREE.BatchedMesh(list.length, maxVertexCount, maxIndexCount, material);
   const baseName = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
-  batch.name = cellTag ? `${baseName}_${cellTag}` : baseName;
-  batch.frustumCulled = true;
-  batch.perObjectFrustumCulled = false;
-  batch.sortObjects = Boolean(material.transparent);
 
-  const geoIds = new Map();
-  let allGeometriesAdded = true;
-  for (const [uuid, geo] of uniqueGeos) {
-    try {
-      geoIds.set(uuid, batch.addGeometry(geo));
-    } catch {
-      allGeometriesAdded = false;
-      // Incompatible geometry stays attached as a standard fallback mesh.
-    }
-  }
-
-  const canReuseBucketBounds =
-    rootIsIdentity && cellSize > 0 && allGeometriesAdded && bounds !== null && !bounds.isEmpty();
-  const batchBoundingBox = canReuseBucketBounds ? null : new THREE.Box3().makeEmpty();
-  let addedInstances = 0;
-  for (let i = 0; i < list.length; i++) {
-    const mesh = list[i];
-    const geoId = geoIds.get(mesh.geometry.uuid);
-    if (geoId === undefined) continue;
-    const instanceId = batch.addInstance(geoId);
-    const instanceMatrix = rootIsIdentity
-      ? mesh.matrixWorld
-      : tempMatrix.multiplyMatrices(invRootMatrix, mesh.matrixWorld);
-    batch.setMatrixAt(instanceId, instanceMatrix);
-    if (mergedMaterial) {
-      const srcMat = mesh.material;
-      if (isEmissiveMerged) {
-        const info = materialCache.get(srcMat.uuid);
-        if (srcMat.vertexColors) {
-          tempColor4.set(1, 1, 1, info.effectiveEmissiveIntensity);
-        } else {
-          tempColor4.set(
-            srcMat.color.r,
-            srcMat.color.g,
-            srcMat.color.b,
-            info.effectiveEmissiveIntensity,
-          );
+  const batch = buildStaticBatchedMesh({
+    count: list.length,
+    material,
+    name: cellTag ? `${baseName}_${cellTag}` : baseName,
+    precomputedBounds: rootIsIdentity && cellSize > 0 ? bounds : null,
+    scratchBox: tempBox,
+    getGeometry: (i) => list[i].geometry,
+    getMatrix: (i) =>
+      rootIsIdentity
+        ? list[i].matrixWorld
+        : tempMatrix.multiplyMatrices(invRootMatrix, list[i].matrixWorld),
+    getColor: mergedMaterial
+      ? (i) => {
+          const srcMat = list[i].material;
+          if (isEmissiveMerged) {
+            const info = materialCache.get(srcMat.uuid);
+            if (srcMat.vertexColors) {
+              tempColor4.set(1, 1, 1, info.effectiveEmissiveIntensity);
+            } else {
+              tempColor4.set(
+                srcMat.color.r,
+                srcMat.color.g,
+                srcMat.color.b,
+                info.effectiveEmissiveIntensity,
+              );
+            }
+            return tempColor4;
+          }
+          return srcMat.vertexColors ? WHITE_COLOR : srcMat.color;
         }
-        batch.setColorAt(instanceId, tempColor4);
-      } else if (srcMat.vertexColors) {
-        batch.setColorAt(instanceId, WHITE_COLOR);
-      } else {
-        batch.setColorAt(instanceId, srcMat.color);
-      }
-    }
-    if (!canReuseBucketBounds) {
-      unionInstanceBoundingBox(batchBoundingBox, mesh.geometry, instanceMatrix, tempBox);
-    }
-    replaced.push(mesh);
-    addedInstances++;
-  }
+      : null,
+    onInstance: (i) => {
+      replaced.push(list[i]);
+    },
+  });
 
-  if (addedInstances > 0) {
-    const batchBoundingSphere = new THREE.Sphere();
-    const finalBounds = canReuseBucketBounds ? bounds : batchBoundingBox;
-    if (finalBounds.isEmpty()) {
-      batchBoundingSphere.set(new THREE.Vector3(), 0);
-    } else {
-      finalBounds.getBoundingSphere(batchBoundingSphere);
-    }
-    batch.boundingSphere = batchBoundingSphere;
+  if (batch) {
     root.add(batch);
-  } else {
-    batch.dispose();
   }
 }
 

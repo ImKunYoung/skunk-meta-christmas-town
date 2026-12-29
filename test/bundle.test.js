@@ -216,6 +216,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'src/calavera.js',
       'src/presentation-screens.js',
       'src/city-batching.js',
+      'src/batched-mesh-utils.js',
     ]) {
       assert.equal(
         entryModuleIds.has(deferredModule),
@@ -348,6 +349,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'pathfinding-',
       'presentation-screens-',
       'city-batching-',
+      'batched-mesh-utils-',
     ]) {
       assert.equal(
         indexHtml.includes(prefix),
