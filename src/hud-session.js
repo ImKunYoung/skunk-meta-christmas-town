@@ -1639,10 +1639,6 @@ export function createHudSession(bridge) {
   let pendingPhotoOpen = null;
   let photoCountdownTimer = null;
   let photoCaptureToken = 0;
-  let controlsHelp = null;
-  let pendingControlsHelpOpen = null;
-  let inviteShare = null;
-  let pendingInviteShareOpen = null;
 
   const loadPhotoModule = createDeferredLoader(() => import('./photo.js'), {
     rethrow: true,
@@ -5156,7 +5152,7 @@ export function createHudSession(bridge) {
               releaseHudFocus(event);
             });
             overlayManager.attachTrigger('controls-help', onboardingHelpBtn);
-            syncControlsHelpTriggers();
+            controlsHelpModal.syncTriggers();
           }
           return onboardingChecklist;
         },
@@ -5254,7 +5250,7 @@ export function createHudSession(bridge) {
               settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
             }
             overlayManager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true });
-            syncControlsHelpTriggers();
+            controlsHelpModal.syncTriggers();
             if (navPadToggle) {
               overlayManager.attachTrigger('nav-pad', navPadToggle, {
                 primary: true,
@@ -5519,31 +5515,135 @@ export function createHudSession(bridge) {
     },
   });
 
-  function isControlsHelpOpen() {
-    return Boolean(
-      (controlsHelp?.modal && !controlsHelp.modal.hidden) || pendingControlsHelpOpen !== null,
+  function registerLazyModalOverlay({
+    id,
+    controlsId,
+    trigger,
+    triggers = [],
+    expandedTriggers = [],
+    getSyncTriggers,
+    getLoaderTriggers,
+    logLabel,
+    errorPrefix,
+    retryOpener = trigger,
+    loadModal,
+    normalizeOpenOptions = (options = {}) => options,
+    openModal = (modalInstance, options) => modalInstance.open(options),
+  }) {
+    let instance = null;
+    let pendingOpen = null;
+
+    function isOpen() {
+      return Boolean((instance?.modal && !instance.modal.hidden) || pendingOpen !== null);
+    }
+
+    function syncTriggers(expanded = isOpen()) {
+      syncLazyOverlayTriggers(getSyncTriggers(), {
+        controlsId,
+        mounted: Boolean(instance?.modal),
+        expanded,
+      });
+    }
+
+    const ensure = createDeferredLoader(
+      () =>
+        loadModal({
+          isOpen,
+          onClose: (reason) => overlayManager.close(id, { reason }),
+        }).then((created) => {
+          instance = created;
+          overlay.element = instance.modal;
+          syncTriggers();
+          if (getLocale() !== 'en') {
+            applyStaticLocale(instance.modal);
+          }
+          if (pendingOpen !== null) {
+            const options = pendingOpen;
+            pendingOpen = null;
+            openModal(instance, options);
+            overlayManager.syncExpandedState(id, true);
+            syncTriggers(true);
+          }
+          return instance;
+        }),
+      {
+        fallback: null,
+        triggers: () => getLoaderTriggers().filter(Boolean),
+        logLabel,
+        onError() {
+          const failedOptions = pendingOpen;
+          pendingOpen = null;
+          overlayManager.syncExpandedState(id, false);
+          syncTriggers(false);
+          showHudDeferredLoadError(errorPrefix, () => {
+            overlayManager.open(id, {
+              ...(failedOptions ?? {}),
+              opener: retryOpener,
+            });
+          });
+        },
+      },
     );
-  }
 
-  function syncControlsHelpTriggers(expanded = isControlsHelpOpen()) {
-    syncLazyOverlayTriggers([controlsHelpToggle, onboardingHelpBtn], {
-      controlsId: 'controls-help-modal',
-      mounted: Boolean(controlsHelp?.modal),
-      expanded,
+    const overlay = overlayManager.register(id, {
+      element: null,
+      trigger,
+      triggers: triggers.filter(Boolean),
+      expandedTriggers: expandedTriggers.filter(Boolean),
+      pausesWorldRender: true,
+      isOpen,
+      open: (rawOptions = {}) => {
+        clearInput();
+        const options = normalizeOpenOptions(rawOptions);
+        if (instance) {
+          openModal(instance, options);
+          overlayManager.syncExpandedState(id, true);
+          syncTriggers(true);
+        } else {
+          pendingOpen = options;
+          overlayManager.syncExpandedState(id, true);
+          syncTriggers(true);
+          void ensure();
+        }
+      },
+      close: () => {
+        pendingOpen = null;
+        if (instance) instance.close();
+        overlayManager.syncExpandedState(id, false);
+        syncTriggers(false);
+      },
     });
+
+    return {
+      getInstance: () => instance,
+      isOpen,
+      syncTriggers,
+      ensure,
+      overlay,
+    };
   }
 
-  const ensureControlsHelp = createDeferredLoader(
-    () =>
+  const controlsHelpModal = registerLazyModalOverlay({
+    id: 'controls-help',
+    controlsId: 'controls-help-modal',
+    trigger: audioSettingsSummary,
+    triggers: [audioSettingsSummary, controlsHelpToggle, onboardingHelpBtn],
+    expandedTriggers: [controlsHelpToggle],
+    getSyncTriggers: () => [controlsHelpToggle, onboardingHelpBtn],
+    getLoaderTriggers: () => [controlsHelpToggle, onboardingHelpBtn, audioSettingsSummary],
+    logLabel: 'controls help',
+    errorPrefix: 'help',
+    retryOpener: audioSettingsSummary,
+    loadModal: ({ isOpen, onClose }) =>
       Promise.all([
         import('./hud-modal-chrome.css'),
         import('./controls-help-modal.css'),
         import('./controls-help-modal.js'),
-      ]).then(([, , { createControlsHelpModal }]) => {
-        controlsHelp = createControlsHelpModal({
+      ]).then(([, , { createControlsHelpModal }]) =>
+        createControlsHelpModal({
           container: hud,
-          isOpen: isControlsHelpOpen,
-          onClose: (reason) => overlayManager.close('controls-help', { reason }),
+          isOpen,
+          onClose,
           wireFocusTrap,
           announcer,
           t,
@@ -5577,94 +5677,35 @@ export function createHudSession(bridge) {
               locale: getLocale(),
             };
           },
-        });
-        controlsHelpOverlay.element = controlsHelp.modal;
-        syncControlsHelpTriggers();
-        if (getLocale() !== 'en') {
-          applyStaticLocale(controlsHelp.modal);
-        }
-        if (pendingControlsHelpOpen !== null) {
-          const { tab } = pendingControlsHelpOpen;
-          pendingControlsHelpOpen = null;
-          controlsHelp.open(tab);
-          overlayManager.syncExpandedState('controls-help', true);
-          syncControlsHelpTriggers(true);
-        }
-        return controlsHelp;
-      }),
-    {
-      fallback: null,
-      triggers: () => [controlsHelpToggle, onboardingHelpBtn, audioSettingsSummary].filter(Boolean),
-      logLabel: 'controls help',
-      onError() {
-        const failedOptions = pendingControlsHelpOpen;
-        pendingControlsHelpOpen = null;
-        overlayManager.syncExpandedState('controls-help', false);
-        syncControlsHelpTriggers(false);
-        showHudDeferredLoadError('help', () => {
-          overlayManager.open('controls-help', {
-            ...(failedOptions ?? {}),
-            opener: audioSettingsSummary,
-          });
-        });
-      },
-    },
-  );
-
-  const controlsHelpOverlay = overlayManager.register('controls-help', {
-    element: null,
-    trigger: audioSettingsSummary,
-    triggers: [audioSettingsSummary, controlsHelpToggle, onboardingHelpBtn].filter(Boolean),
-    expandedTriggers: [controlsHelpToggle].filter(Boolean),
-    pausesWorldRender: true,
-    isOpen: isControlsHelpOpen,
-    open: ({ tab } = {}) => {
-      clearInput();
-      const resolvedTab = tab ?? (coarsePointer.matches ? 'touch' : 'keyboard');
-      if (controlsHelp) {
-        controlsHelp.open(resolvedTab);
-        overlayManager.syncExpandedState('controls-help', true);
-        syncControlsHelpTriggers(true);
-      } else {
-        pendingControlsHelpOpen = { tab: resolvedTab };
-        overlayManager.syncExpandedState('controls-help', true);
-        syncControlsHelpTriggers(true);
-        void ensureControlsHelp();
-      }
-    },
-    close: () => {
-      pendingControlsHelpOpen = null;
-      if (controlsHelp) controlsHelp.close();
-      overlayManager.syncExpandedState('controls-help', false);
-      syncControlsHelpTriggers(false);
-    },
+        }),
+      ),
+    normalizeOpenOptions: ({ tab } = {}) => ({
+      tab: tab ?? (coarsePointer.matches ? 'touch' : 'keyboard'),
+    }),
+    openModal: (modal, { tab }) => modal.open(tab),
   });
 
-  function isInviteShareOpen() {
-    return Boolean(
-      (inviteShare?.modal && !inviteShare.modal.hidden) || pendingInviteShareOpen !== null,
-    );
-  }
-
-  function syncInviteShareTriggers(expanded = isInviteShareOpen()) {
-    syncLazyOverlayTriggers([hudInviteButton, rosterSoloInvite, soloWelcomeInvite], {
-      controlsId: 'invite-share-modal',
-      mounted: Boolean(inviteShare?.modal),
-      expanded,
-    });
-  }
-
-  const ensureInviteShare = createDeferredLoader(
-    () =>
+  const inviteShareModal = registerLazyModalOverlay({
+    id: 'invite-share',
+    controlsId: 'invite-share-modal',
+    trigger: hudInviteButton,
+    triggers: [hudInviteButton, rosterSoloInvite, soloWelcomeInvite],
+    expandedTriggers: [hudInviteButton],
+    getSyncTriggers: () => [hudInviteButton, rosterSoloInvite, soloWelcomeInvite],
+    getLoaderTriggers: () => [hudInviteButton, rosterSoloInvite, soloWelcomeInvite],
+    logLabel: 'invite share',
+    errorPrefix: 'invite',
+    retryOpener: hudInviteButton,
+    loadModal: ({ isOpen, onClose }) =>
       Promise.all([
         import('./hud-modal-chrome.css'),
         import('./invite-share-modal.css'),
         import('./invite-share-modal.js'),
-      ]).then(([, , { createInviteShareModal }]) => {
-        inviteShare = createInviteShareModal({
+      ]).then(([, , { createInviteShareModal }]) =>
+        createInviteShareModal({
           container: hud,
-          isOpen: isInviteShareOpen,
-          onClose: (reason) => overlayManager.close('invite-share', { reason }),
+          isOpen,
+          onClose,
           wireFocusTrap,
           announcer,
           t,
@@ -5675,67 +5716,10 @@ export function createHudSession(bridge) {
             buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),
           }),
           onCopy: ({ includeLocation }) => copyInviteLink({ includeLocation }),
-        });
-        inviteShareOverlay.element = inviteShare.modal;
-        syncInviteShareTriggers();
-        if (getLocale() !== 'en') {
-          applyStaticLocale(inviteShare.modal);
-        }
-        if (pendingInviteShareOpen !== null) {
-          const options = pendingInviteShareOpen;
-          pendingInviteShareOpen = null;
-          inviteShare.open(options);
-          overlayManager.syncExpandedState('invite-share', true);
-          syncInviteShareTriggers(true);
-        }
-        return inviteShare;
-      }),
-    {
-      fallback: null,
-      triggers: () => [hudInviteButton, rosterSoloInvite, soloWelcomeInvite].filter(Boolean),
-      logLabel: 'invite share',
-      onError() {
-        const failedOptions = pendingInviteShareOpen;
-        pendingInviteShareOpen = null;
-        overlayManager.syncExpandedState('invite-share', false);
-        syncInviteShareTriggers(false);
-        showHudDeferredLoadError('invite', () => {
-          overlayManager.open('invite-share', {
-            ...(failedOptions ?? {}),
-            opener: hudInviteButton,
-          });
-        });
-      },
-    },
-  );
-
-  const inviteShareOverlay = overlayManager.register('invite-share', {
-    element: null,
-    trigger: hudInviteButton,
-    triggers: [hudInviteButton, rosterSoloInvite, soloWelcomeInvite].filter(Boolean),
-    expandedTriggers: [hudInviteButton].filter(Boolean),
-    pausesWorldRender: true,
-    isOpen: isInviteShareOpen,
-    open: ({ scope } = {}) => {
-      clearInput();
-      const options = scope ? { scope } : {};
-      if (inviteShare) {
-        inviteShare.open(options);
-        overlayManager.syncExpandedState('invite-share', true);
-        syncInviteShareTriggers(true);
-      } else {
-        pendingInviteShareOpen = options;
-        overlayManager.syncExpandedState('invite-share', true);
-        syncInviteShareTriggers(true);
-        void ensureInviteShare();
-      }
-    },
-    close: () => {
-      pendingInviteShareOpen = null;
-      if (inviteShare) inviteShare.close();
-      overlayManager.syncExpandedState('invite-share', false);
-      syncInviteShareTriggers(false);
-    },
+        }),
+      ),
+    normalizeOpenOptions: ({ scope } = {}) => (scope ? { scope } : {}),
+    openModal: (modal, options) => modal.open(options),
   });
 
   const visitorCardOverlay = overlayManager.register('visitor-action-card', {
@@ -6395,8 +6379,8 @@ export function createHudSession(bridge) {
       photoMode ||
       riding ||
       document.pointerLockElement === canvas ||
-      isControlsHelpOpen() ||
-      isInviteShareOpen() ||
+      controlsHelpModal.isOpen() ||
+      inviteShareModal.isOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -10696,8 +10680,8 @@ export function createHudSession(bridge) {
         !self ||
         event.ctrlKey ||
         overlayManager.hasOpenOverlay() ||
-        isControlsHelpOpen() ||
-        isInviteShareOpen() ||
+        controlsHelpModal.isOpen() ||
+        inviteShareModal.isOpen() ||
         districtMap?.isOpen() ||
         pendingMapOpen !== null
       )
@@ -10768,7 +10752,7 @@ export function createHudSession(bridge) {
     openControlsHelp: () => {
       overlayManager.open('controls-help', { opener: canvas });
     },
-    isControlsHelpOpen,
+    isControlsHelpOpen: controlsHelpModal.isOpen,
     closeControlsHelp: () => {
       overlayManager.close('controls-help', { reason: 'keyboard' });
     },
@@ -10847,7 +10831,7 @@ export function createHudSession(bridge) {
       event.key === 'Escape' &&
       hasActiveInteractiveToast() &&
       !overlayManager.hasOpenOverlay() &&
-      !isControlsHelpOpen() &&
+      !controlsHelpModal.isOpen() &&
       !isEditableTarget(event.target)
     ) {
       event.preventDefault();
@@ -10859,7 +10843,7 @@ export function createHudSession(bridge) {
       (clickToMove?.isActive() ||
         (typeof hasPendingGroundClick !== 'undefined' && hasPendingGroundClick)) &&
       !overlayManager.hasOpenOverlay() &&
-      !isControlsHelpOpen() &&
+      !controlsHelpModal.isOpen() &&
       !isEditableTarget(event.target)
     ) {
       event.preventDefault();
@@ -10870,18 +10854,14 @@ export function createHudSession(bridge) {
       event.key === 'Escape' &&
       wayfinding?.isFollowingAny() &&
       !overlayManager.hasOpenOverlay() &&
-      !isControlsHelpOpen() &&
+      !controlsHelpModal.isOpen() &&
       !isEditableTarget(event.target)
     ) {
       event.preventDefault();
       wayfinding.stopFollowing({ reason: 'escape' });
       return true;
     }
-    if (
-      isEditableTarget(event.target) ||
-      isControlsHelpOpen() ||
-      (typeof isInviteShareOpen === 'function' && isInviteShareOpen())
-    ) {
+    if (isEditableTarget(event.target) || controlsHelpModal.isOpen() || inviteShareModal.isOpen()) {
       return false;
     }
     if (
@@ -11396,8 +11376,8 @@ export function createHudSession(bridge) {
         !photoMode &&
         document.pointerLockElement !== canvas &&
         !overlayManager.hasOpenOverlay() &&
-        !isControlsHelpOpen() &&
-        !isInviteShareOpen() &&
+        !controlsHelpModal.isOpen() &&
+        !inviteShareModal.isOpen() &&
         !districtMap?.isOpen() &&
         pendingMapOpen === null,
     );
@@ -11474,8 +11454,8 @@ export function createHudSession(bridge) {
       event.button !== 0 ||
       document.pointerLockElement === canvas ||
       overlayManager.hasOpenOverlay() ||
-      isControlsHelpOpen() ||
-      isInviteShareOpen() ||
+      controlsHelpModal.isOpen() ||
+      inviteShareModal.isOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -11538,8 +11518,8 @@ export function createHudSession(bridge) {
           nextSpan > 0 &&
           world &&
           !overlayManager.hasOpenOverlay() &&
-          !isControlsHelpOpen() &&
-          !isInviteShareOpen() &&
+          !controlsHelpModal.isOpen() &&
+          !inviteShareModal.isOpen() &&
           !districtMap?.isOpen() &&
           pendingMapOpen === null
         ) {
@@ -11956,9 +11936,9 @@ export function createHudSession(bridge) {
     refreshHudLocationLocale();
     refreshInteractiveToastLocale();
     districtMap?.refreshLocale?.();
-    controlsHelp?.refreshDiagnostics?.();
-    if (isInviteShareOpen()) {
-      inviteShare?.refresh?.();
+    controlsHelpModal.getInstance()?.refreshDiagnostics?.();
+    if (inviteShareModal.isOpen()) {
+      inviteShareModal.getInstance()?.refresh?.();
     }
     updateHudRoomBadge();
     onboardingChecklist?.refreshLocale();

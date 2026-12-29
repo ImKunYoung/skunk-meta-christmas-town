@@ -272,7 +272,8 @@ test('handleExtraShortcutKeyDown dismisses an active interactive toast on Escape
       dismissCalls += 1;
       interactiveToastOpen = false;
     },
-    isControlsHelpOpen: () => controlsHelpOpen,
+    controlsHelpModal: { isOpen: () => controlsHelpOpen },
+    inviteShareModal: { isOpen: () => false },
     isEditableTarget,
     clickToMove: { isActive: () => true },
     cancelClickToMove: () => {
