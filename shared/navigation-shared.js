@@ -21,11 +21,80 @@ export function collectTransitPlatforms(transit) {
   return list;
 }
 
-export function expandDistrictArrival(arrival) {
+const ARRIVAL_BINARY_MAGIC = 0x31524143; // 'CAR1' little-endian
+const ARRIVAL_BINARY_HEADER_BYTES = 16;
+
+function decodeDistrictArrivalBinary(arrivalBinary) {
+  const bytes =
+    arrivalBinary instanceof ArrayBuffer
+      ? new Uint8Array(arrivalBinary)
+      : ArrayBuffer.isView(arrivalBinary)
+        ? new Uint8Array(arrivalBinary.buffer, arrivalBinary.byteOffset, arrivalBinary.byteLength)
+        : null;
+  if (!bytes || bytes.byteLength < ARRIVAL_BINARY_HEADER_BYTES) {
+    throw new Error('Invalid binary arrival buffer');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = view.getUint32(0, true);
+  if (magic !== ARRIVAL_BINARY_MAGIC) {
+    throw new Error(`Unexpected binary arrival header magic: 0x${magic.toString(16)}`);
+  }
+  const hasTrolley = view.getUint32(4, true);
+  if (hasTrolley !== 0 && hasTrolley !== 1) {
+    throw new Error(`Invalid binary arrival trolley flag: ${hasTrolley}`);
+  }
+  const cablecarCount = view.getUint32(8, true);
+  const npcCount = view.getUint32(12, true);
+
+  let offset = ARRIVAL_BINARY_HEADER_BYTES;
+  const readInt = () => {
+    let shift = 0;
+    let value = 0;
+    while (offset < bytes.length) {
+      const byte = bytes[offset++];
+      value |= (byte & 0x7f) << shift;
+      if ((byte & 0x80) === 0) {
+        return (value >>> 1) ^ -(value & 1);
+      }
+      shift += 7;
+    }
+    throw new Error('Unexpected end of binary arrival buffer');
+  };
+
+  const readDeltaPoints = () => {
+    const count = readInt();
+    const out = new Array(count);
+    let px = 0;
+    let pn = 0;
+    let pf = 0;
+    for (let i = 0; i < count; i++) {
+      px += readInt();
+      pn += readInt();
+      pf += readInt();
+      out[i] = [px / 100, pn / 100, pf / 100];
+    }
+    return out;
+  };
+
+  const trolleyPoints = hasTrolley ? readDeltaPoints() : null;
+  const cablecarPoints = new Array(cablecarCount);
+  for (let i = 0; i < cablecarCount; i++) {
+    cablecarPoints[i] = readDeltaPoints();
+  }
+  const npcPaths = new Array(npcCount);
+  for (let i = 0; i < npcCount; i++) {
+    npcPaths[i] = readDeltaPoints();
+  }
+
+  return { trolleyPoints, cablecarPoints, npcPaths };
+}
+
+export function expandDistrictArrival(arrival, arrivalBinary = null) {
   if (!arrival || typeof arrival !== 'object') return arrival;
+  const binary = arrivalBinary ? decodeDistrictArrivalBinary(arrivalBinary) : null;
   const s = arrival.strings;
   const str = (v) => (typeof v === 'number' ? s?.[v] : v);
-  const expand = (list, fn) => list?.map((e) => (Array.isArray(e) ? fn(e) : e));
+  const expand = (list, fn) => list?.map((e, i) => (Array.isArray(e) ? fn(e, i) : e));
 
   if (arrival.spots) {
     arrival.spots = expand(arrival.spots, (e) => {
@@ -38,20 +107,77 @@ export function expandDistrictArrival(arrival) {
   }
 
   if (arrival.npcs) {
-    arrival.npcs = expand(arrival.npcs, (e) => {
+    arrival.npcs = expand(arrival.npcs, (e, i) => {
       const o = {
         id: e[0],
         name: e[1],
         color: str(e[2]),
         hat: str(e[3]),
         prop: str(e[4]),
-        path: e[5] ?? [],
-        floor: e[6],
-        speed: e[7],
+        path: binary?.npcPaths[i] ?? [],
+        floor: e[5],
+        speed: e[6],
       };
-      if (e[8] != null) o.sound = str(e[8]);
+      if (e[7] != null) o.sound = str(e[7]);
       return o;
     });
+  }
+
+  if (arrival.fountains) {
+    arrival.fountains = expand(arrival.fountains, (e) => ({
+      x: e[0],
+      north: e[1],
+      floor: e[2],
+      radius: e[3],
+      color: str(e[4]),
+    }));
+  }
+
+  if (arrival.meetingScreens) {
+    arrival.meetingScreens = expand(arrival.meetingScreens, (e) => ({
+      spotId: e[0],
+      x: e[1],
+      y: e[2],
+      north: e[3],
+    }));
+  }
+
+  if (Array.isArray(arrival.transit)) {
+    const [rawTrolley, rawCablecars = []] = arrival.transit;
+    const expandEndpoint = (ep) => {
+      const pos = [ep[1], ep[2], ep[3]];
+      const platform = ep.length >= 7 ? [ep[4], ep[5], ep[6]] : [ep[1], ep[2], ep[3]];
+      return { name: str(ep[0]), pos, platform };
+    };
+    const trolley = Array.isArray(rawTrolley)
+      ? {
+          points: binary?.trolleyPoints ?? [],
+          stations: (rawTrolley[0] ?? []).map((st) => ({
+            id: st[0],
+            name: st[1],
+            t: st[2],
+            track: [st[3], st[4], st[5]],
+            platform: [st[6], st[7], st[8]],
+          })),
+          vehicles: (rawTrolley[1] ?? []).map((v) => ({
+            id: v[0],
+            name: v[1],
+            body: v[2],
+            trim: v[3],
+            stripe: v[4],
+            offset: v[5],
+          })),
+        }
+      : null;
+    const cablecars = rawCablecars.map((c, i) => ({
+      id: c[0],
+      name: c[1],
+      start: expandEndpoint(c[2]),
+      end: expandEndpoint(c[3]),
+      points: binary?.cablecarPoints[i] ?? [],
+      color: str(c[4]),
+    }));
+    arrival.transit = { trolley, cablecars };
   }
 
   delete arrival.strings;

@@ -1,3 +1,4 @@
+import districtArrivalBinUrl from 'virtual:district-arrival-bin-url';
 import districtArrivalUrl from 'virtual:district-arrival-url';
 import districtNavBinUrl from 'virtual:district-nav-bin-url';
 import districtNavUrl from 'virtual:district-nav-url';
@@ -83,7 +84,10 @@ const syncDistrict = () => {
 };
 
 export const loadDistrictArrival = createCachedLoader(() =>
-  fetchAsset(districtArrivalUrl).then((arrival) => {
+  Promise.all([
+    fetchAsset(districtArrivalUrl),
+    fetchAsset(districtArrivalBinUrl, 'arrayBuffer'),
+  ]).then(([arrival, arrivalBin]) => {
     ({
       spots = [],
       npcs = [],
@@ -93,7 +97,7 @@ export const loadDistrictArrival = createCachedLoader(() =>
       doorwayCount = 0,
       benchCount = 0,
       eventCount = 0,
-    } = expandDistrictArrival(arrival));
+    } = expandDistrictArrival(arrival, arrivalBin));
     syncDistrict();
     return arrival;
   }),
