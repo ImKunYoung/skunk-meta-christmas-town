@@ -5,6 +5,7 @@ import {
   speakers as speakerDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import { safeDisconnect } from './audio-node.js';
 import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 
@@ -1073,6 +1074,8 @@ export function createCocoAudio() {
   const speakerEval = createSpeakerEvalState();
   const lastListenerPose = { x: 0, north: 0, floor: 0, yaw: 0 };
   let listenerPoseValid = false;
+  let lastRegionName = null;
+  let listenerEnclosed = false;
   let cachedSpeakerDefs = null;
   let cachedSpotDefs = null;
   let cachedOverlayDefs = null;
@@ -2072,8 +2075,8 @@ export function createCocoAudio() {
     }
   }
 
-  function updateAlebrijes(listener, alebrijes, now) {
-    if (!alebrijes || typeof alebrijes.queryNearestAudioTarget !== 'function') return;
+  function updateAlebrijes(listener, alebrijes, now, enclosed = false) {
+    if (enclosed || !alebrijes || typeof alebrijes.queryNearestAudioTarget !== 'function') return;
     const target = alebrijes.queryNearestAudioTarget(
       listener.x,
       listener.north,
@@ -2222,6 +2225,10 @@ export function createCocoAudio() {
 
       const region = regionAt(lx, lnorth, lfloor);
       const regionName = region?.[0] ?? '';
+      if (regionName !== lastRegionName) {
+        lastRegionName = regionName;
+        listenerEnclosed = isEnclosedLocation({ regionName });
+      }
       const bedThemeKey = regionName ? resolveDistrictAmbientTheme(regionName, lfloor) : '';
       const bedIdx = bedThemeKey ? (THEME_INDEX[bedThemeKey] ?? -1) : -1;
       const bedGain = bedIdx >= 0 && presence < 1 ? AMBIENT_BED_GAIN * (1 - presence) : 0;
@@ -2279,7 +2286,7 @@ export function createCocoAudio() {
         alebrijeScanElapsed += stepDt;
         if (alebrijeScanElapsed >= ALEBRIJE_SCAN_CADENCE_SEC) {
           alebrijeScanElapsed = 0;
-          updateAlebrijes(lastListenerPose, alebrijes, now);
+          updateAlebrijes(lastListenerPose, alebrijes, now, listenerEnclosed);
         }
       }
     } else {
@@ -2627,6 +2634,8 @@ export function createCocoAudio() {
     activeSpeakerName = '';
     activeThemeName = '';
     listenerPoseValid = false;
+    lastRegionName = null;
+    listenerEnclosed = false;
     npcScanElapsed = 0;
     alebrijeScanElapsed = 0;
     if (

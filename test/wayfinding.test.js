@@ -10,6 +10,7 @@ import {
   resolveSlidingStep,
   WALK_SPEED,
 } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import { createSoaringAlebrijes } from '../src/alebrijes.js';
 import { createDistrictMap, resolveAlebrijeGroundPoint } from '../src/district-map.js';
 import { setLocale, t } from '../src/i18n.js';
@@ -1631,6 +1632,7 @@ test('alebrije waypoint anchors 3D beacon on resolved ground floor and auto-clea
     manualSelectionId: null,
     performance: { now: () => nowMs },
     regionAt: () => ['Plaza of Memories'],
+    isEnclosedLocation,
     localizeAlebrije: (def) => ({ name: def?.name ?? def?.id ?? '', lore: def?.lore ?? '' }),
     persistJournalProgress: () => {},
     districtMap: {
