@@ -14,9 +14,14 @@ const cocoWorkflowPath = path.join(rootDir, '.github', 'workflows', 'coco.yml');
 const runbookPath = path.join(rootDir, 'ops', 'github-protection-runbook.md');
 const REPO = 'ImKunYoung/skunk-meta-christmas-town';
 
-function extractVerificationScript(workflow) {
-  const match = workflow.match(/^\s+run:\s*\|\n([\s\S]+)$/m);
-  assert.ok(match, 'Expected a multiline run: | script in protection-drift-check.yml');
+function extractStepScript(workflow, stepName) {
+  const escaped = stepName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(
+    `^\\s*-\\s+name:\\s*${escaped}\\s*$[\\s\\S]*?^\\s+run:\\s*\\|\\n([\\s\\S]*?)(?=^\\s*-\\s+(?:name|uses):|$(?![\\s\\S]))`,
+    'm',
+  );
+  const match = workflow.match(pattern);
+  assert.ok(match, `Expected a multiline run: | script for step "${stepName}"`);
   const lines = match[1].split('\n');
   const nonEmpty = lines.filter((line) => line.trim().length > 0);
   const indent = Math.min(...nonEmpty.map((line) => line.match(/^\s*/)[0].length));
@@ -65,9 +70,14 @@ function makeCompliantResponses() {
   };
 }
 
-async function runWorkflowStep({ responses = {}, ghToken = '' }) {
+async function runWorkflowStep({
+  stepName = 'Verify live GitHub branch and environment protections',
+  responses = {},
+  ghToken = '',
+  extraEnv = {},
+}) {
   const workflow = await readFile(workflowPath, 'utf8');
-  const script = extractVerificationScript(workflow);
+  const script = extractStepScript(workflow, stepName);
   const sandbox = await mkdtemp(path.join(tmpdir(), 'coco-drift-workflow-test-'));
   const binDir = path.join(sandbox, 'bin');
   const responsesFile = path.join(sandbox, 'responses.json');
@@ -105,6 +115,7 @@ process.stdout.write(JSON.stringify(entry.body));
       GH_TOKEN: ghToken,
       REPO,
       GITHUB_STEP_SUMMARY: summaryFile,
+      ...extraEnv,
     };
     let code = 0;
     let stdout = '';
@@ -144,8 +155,8 @@ test('protection-drift-check workflow defines required triggers, read-only permi
   assert.doesNotMatch(workflow, /:\s*write\b/);
   assert.doesNotMatch(workflow, /continue-on-error\s*:/);
 
-  const usesMatches = [...workflow.matchAll(/^\s*-\s*uses:\s*([^\s#]+)/gm)];
-  assert.ok(usesMatches.length > 0, 'Expected at least one action step');
+  const usesMatches = [...workflow.matchAll(/^\s*(?:-\s*)?uses:\s*([^\s#]+)/gm)];
+  assert.ok(usesMatches.length >= 2, 'Expected checkout and create-github-app-token action steps');
   for (const [, actionRef] of usesMatches) {
     assert.match(
       actionRef,
@@ -161,22 +172,93 @@ test('protection-drift-check workflow defines required triggers, read-only permi
     `Expected workflow to pin ${cocoCheckout[0]} matching coco.yml`,
   );
 
-  assert.match(workflow, /GH_TOKEN:\s*\$\{\{\s*secrets\.PROTECTION_AUDIT_TOKEN\s*\}\}/);
+  assert.match(workflow, /uses:\s*actions\/create-github-app-token@[0-9a-f]{40}/);
+  assert.match(workflow, /PROTECTION_AUDIT_APP_ID/);
+  assert.match(workflow, /secrets\.PROTECTION_AUDIT_APP_PRIVATE_KEY/);
+  assert.match(workflow, /permission-administration:\s*read/);
+  assert.match(workflow, /permission-metadata:\s*read/);
+  assert.match(workflow, /GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token\s*\}\}/);
+  assert.doesNotMatch(workflow, /PROTECTION_AUDIT_TOKEN/);
   assert.match(workflow, /GITHUB_STEP_SUMMARY/);
   assert.match(workflow, /ops\/github-protection-runbook\.md/);
   assert.match(workflow, /\.\/ops\/check-github-protection\.sh/);
 });
 
-test('workflow step exits 1 and writes missing-secret diagnostic summary when PROTECTION_AUDIT_TOKEN is empty', async () => {
+test('credential validation step exits 1 and writes diagnostics when GitHub App credentials are missing', async () => {
+  const fakeKey =
+    '-----BEGIN RSA PRIVATE KEY-----\nSUPER_SECRET_KEY_MATERIAL\n-----END RSA PRIVATE KEY-----';
+
+  for (const scenario of [
+    {
+      label: 'both missing',
+      extraEnv: { APP_ID: '', APP_PRIVATE_KEY: '' },
+      expectedMissing: ['PROTECTION_AUDIT_APP_ID', 'PROTECTION_AUDIT_APP_PRIVATE_KEY'],
+    },
+    {
+      label: 'missing APP_ID',
+      extraEnv: { APP_ID: '', APP_PRIVATE_KEY: fakeKey },
+      expectedMissing: ['PROTECTION_AUDIT_APP_ID'],
+    },
+    {
+      label: 'missing APP_PRIVATE_KEY',
+      extraEnv: { APP_ID: '123456', APP_PRIVATE_KEY: '' },
+      expectedMissing: ['PROTECTION_AUDIT_APP_PRIVATE_KEY'],
+    },
+  ]) {
+    const res = await runWorkflowStep({
+      stepName: 'Validate GitHub App credentials',
+      extraEnv: scenario.extraEnv,
+    });
+
+    assert.equal(res.code, 1, scenario.label);
+    for (const name of scenario.expectedMissing) {
+      assert.match(
+        res.stderr,
+        new RegExp(name),
+        `${scenario.label}: stderr should mention ${name}`,
+      );
+      assert.match(
+        res.summary,
+        new RegExp(name),
+        `${scenario.label}: summary should mention ${name}`,
+      );
+    }
+    assert.match(res.summary, /## GitHub Protection Drift Check/);
+    assert.match(res.summary, /Administration.*Read-only/);
+    assert.match(res.summary, /Metadata.*Read-only/);
+    assert.match(res.summary, /gh variable set PROTECTION_AUDIT_APP_ID/);
+    assert.match(res.summary, /gh secret set PROTECTION_AUDIT_APP_PRIVATE_KEY/);
+    assert.match(res.summary, /gh workflow run protection-drift-check\.yml/);
+    assert.match(res.summary, /ops\/github-protection-runbook\.md/);
+    assert.ok(!res.stdout.includes(fakeKey), 'stdout must not leak private key');
+    assert.ok(!res.stderr.includes(fakeKey), 'stderr must not leak private key');
+    assert.ok(!res.summary.includes(fakeKey), 'step summary must not leak private key');
+  }
+});
+
+test('credential validation step exits 0 silently when both GitHub App credentials are present', async () => {
+  const fakeKey =
+    '-----BEGIN RSA PRIVATE KEY-----\nSUPER_SECRET_KEY_MATERIAL\n-----END RSA PRIVATE KEY-----';
+  const res = await runWorkflowStep({
+    stepName: 'Validate GitHub App credentials',
+    extraEnv: { APP_ID: '123456', APP_PRIVATE_KEY: fakeKey },
+  });
+
+  assert.equal(res.code, 0, res.stderr);
+  assert.equal(res.summary, '');
+  assert.ok(!res.stdout.includes(fakeKey), 'stdout must not leak private key');
+  assert.ok(!res.stderr.includes(fakeKey), 'stderr must not leak private key');
+});
+
+test('verification step exits 1 and writes diagnostic summary when minted GH_TOKEN is empty', async () => {
   const res = await runWorkflowStep({ ghToken: '' });
 
   assert.equal(res.code, 1);
-  assert.match(res.stderr, /Missing PROTECTION_AUDIT_TOKEN/);
+  assert.match(res.stderr, /empty GH_TOKEN/);
   assert.match(res.summary, /## GitHub Protection Drift Check/);
-  assert.match(res.summary, /missing `PROTECTION_AUDIT_TOKEN` secret/i);
-  assert.match(res.summary, /Administration.*Read-only/);
-  assert.match(res.summary, /Metadata.*Read-only/);
-  assert.match(res.summary, /gh secret set PROTECTION_AUDIT_TOKEN/);
+  assert.match(res.summary, /empty GitHub App installation token/i);
+  assert.match(res.summary, /PROTECTION_AUDIT_APP_ID/);
+  assert.match(res.summary, /PROTECTION_AUDIT_APP_PRIVATE_KEY/);
   assert.match(res.summary, /gh workflow run protection-drift-check\.yml/);
   assert.match(res.summary, /ops\/github-protection-runbook\.md/);
 });
@@ -260,16 +342,21 @@ test('workflow step exits 1 and writes drift summary with remediation commands w
   assert.ok(!res.summary.includes(fakeToken), 'step summary must not leak GH_TOKEN');
 });
 
-test('github protection runbook documents token rotation and post-apply workflow_dispatch verification', async () => {
+test('github protection runbook documents GitHub App setup, key rotation, and post-apply workflow_dispatch verification', async () => {
   const runbook = await readFile(runbookPath, 'utf8');
 
   assert.match(runbook, /strict_required_status_checks_policy.*true/);
   assert.match(runbook, /--no-strict-status-checks/);
   assert.match(runbook, /workflow_dispatch/);
   assert.match(runbook, /gh workflow run protection-drift-check\.yml/);
-  assert.match(runbook, /Rotating `PROTECTION_AUDIT_TOKEN`/i);
-  assert.match(runbook, /gh secret set PROTECTION_AUDIT_TOKEN/);
+  assert.match(runbook, /GitHub App/);
+  assert.match(runbook, /PROTECTION_AUDIT_APP_ID/);
+  assert.match(runbook, /PROTECTION_AUDIT_APP_PRIVATE_KEY/);
+  assert.match(runbook, /Rotating the GitHub App private key/i);
+  assert.match(runbook, /gh variable set PROTECTION_AUDIT_APP_ID/);
+  assert.match(runbook, /gh secret set PROTECTION_AUDIT_APP_PRIVATE_KEY/);
   assert.match(runbook, /Administration.*Read-only/);
   assert.match(runbook, /Metadata.*Read-only/);
-  assert.match(runbook, /Revoke/i);
+  assert.match(runbook, /revoke/i);
+  assert.doesNotMatch(runbook, /PROTECTION_AUDIT_TOKEN/);
 });
