@@ -71,6 +71,10 @@ export function matchesAlebrijeSearch(alebrije, query) {
   if (!normalizeSearchQuery(query)) return true;
   const en = localizeAlebrije(alebrije, 'en');
   const ko = localizeAlebrije(alebrije, 'ko');
+  const staticDistrictFields =
+    alebrije?.staticDistrict && alebrije.staticDistrict !== alebrije?.district
+      ? districtSearchFields(alebrije.staticDistrict)
+      : [];
   return matchesSearchFields(query, [
     alebrije?.name,
     alebrije?.archetype,
@@ -81,6 +85,7 @@ export function matchesAlebrijeSearch(alebrije, query) {
     ko?.archetype,
     ko?.lore,
     ...districtSearchFields(alebrije?.district),
+    ...staticDistrictFields,
   ]);
 }
 

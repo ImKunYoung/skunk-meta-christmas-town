@@ -626,6 +626,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     maxHorizDist = 85,
     overheadDist,
     minCosAngle = 0.68,
+    requireLook = false,
   } = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(north)) return null;
     const hasExplicitOverhead = Number.isFinite(overheadDist);
@@ -633,6 +634,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     const eyeY = (Number.isFinite(floor) ? floor : 0) + 1.65;
     const tz = -north;
     const hasLook = Number.isFinite(yaw) && Number.isFinite(pitch);
+    if (requireLook && !hasLook) return null;
     const cosPitch = hasLook ? Math.cos(pitch) : 0;
     const fx = hasLook ? Math.sin(yaw) * cosPitch : 0;
     const fy = hasLook ? Math.sin(pitch) : 0;
@@ -653,7 +655,9 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       const effectiveOverhead = hasExplicitOverhead
         ? baseOverhead
         : Math.max(baseOverhead, Math.max(f.s.rx || 0, f.s.rz || 0) + 2);
-      const isOverhead = horiz <= effectiveOverhead || Boolean(f.swoop && horiz <= maxHorizDist);
+      const isOverhead = requireLook
+        ? false
+        : horiz <= effectiveOverhead || Boolean(f.swoop && horiz <= maxHorizDist);
       let isLookedAt = false;
       if (!isOverhead && hasLook) {
         const dot = (dx * fx + dy * fy + dz * fz) / dist;
