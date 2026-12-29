@@ -1078,6 +1078,233 @@ test('createArrivalKnockController handles waiting, cancel, passcode error, and 
   }
 });
 
+test('createArrivalKnockController preserves keyboard focus across knock transitions', () => {
+  setLocale('en');
+  const prevWs = globalThis.WebSocket;
+  const prevWindow = globalThis.window;
+  const prevDoc = globalThis.document;
+  const sockets = [];
+
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CLOSED = 3;
+    constructor(url) {
+      this.url = url;
+      this.readyState = FakeWebSocket.OPEN;
+      this.listeners = new Map();
+      sockets.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    send() {}
+    close() {
+      this.readyState = FakeWebSocket.CLOSED;
+    }
+    emit(type, event = {}) {
+      for (const fn of [...(this.listeners.get(type) ?? [])]) fn(event);
+    }
+  }
+
+  const doc = {
+    activeElement: null,
+    contains: () => true,
+  };
+  function makeFocusable(id, { hidden = false, disabled = false, parentElement = null } = {}) {
+    const el = {
+      id,
+      hidden,
+      disabled,
+      parentElement,
+      isConnected: true,
+      ownerDocument: doc,
+      focusCalls: 0,
+      setAttribute() {},
+      removeAttribute() {},
+      focus() {
+        el.focusCalls += 1;
+        doc.activeElement = el;
+      },
+    };
+    return el;
+  }
+
+  globalThis.WebSocket = FakeWebSocket;
+  globalThis.window = {
+    location: { href: 'http://127.0.0.1:8080/', protocol: 'http:', host: '127.0.0.1:8080' },
+  };
+  globalThis.document = doc;
+
+  try {
+    const classSet = new Set();
+    const entryButton = makeFocusable('join-button');
+    const knockCancelButton = makeFocusable('knock-cancel-button', { hidden: true });
+    const visitorNameInput = makeFocusable('visitor-name');
+    const otherControl = makeFocusable('room-switcher-summary');
+    const roomPasscodeField = { hidden: true, dataset: {} };
+    const roomPasscodeInput = makeFocusable('room-passcode-input', {
+      parentElement: roomPasscodeField,
+    });
+    const roomPasscodeError = { hidden: true, textContent: '' };
+    const entryStatus = {
+      textContent: '',
+      classList: {
+        add: (c) => classSet.add(c),
+        remove: (c) => classSet.delete(c),
+        contains: (c) => classSet.has(c),
+      },
+    };
+    let worldLoaded = true;
+
+    const controller = createArrivalKnockController({
+      entryButton,
+      entryStatus,
+      knockCancelButton,
+      visitorNameInput,
+      roomPasscodeField,
+      roomPasscodeInput,
+      roomPasscodeError,
+      announcer: { announcePolite() {}, announceAssertive() {} },
+      formatRoomName: (id) => id,
+      setEntryStatus() {},
+      isWorldLoaded: () => worldLoaded,
+      fetchRoomOccupancy: () => {},
+      onAdmitted: () => {},
+      onRoomUnlocked: () => {},
+    });
+
+    // 1. start() moves focus from entryButton to knockCancelButton
+    entryButton.focus();
+    assert.equal(doc.activeElement, entryButton);
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(knockCancelButton.hidden, false);
+    assert.equal(entryButton.disabled, true);
+    assert.equal(doc.activeElement, knockCancelButton);
+
+    // 2. cancel() restores focus from knockCancelButton to entryButton when world is loaded
+    controller.cancel({ sendCancel: true, showCancelledStatus: true });
+    assert.equal(entryButton.disabled, false);
+    assert.equal(knockCancelButton.hidden, true);
+    assert.equal(doc.activeElement, entryButton);
+
+    // 3. cancel() falls back to visitorNameInput when world is not yet loaded
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, knockCancelButton);
+    worldLoaded = false;
+    controller.cancel({ sendCancel: true, showCancelledStatus: true });
+    assert.equal(entryButton.disabled, true);
+    assert.equal(knockCancelButton.hidden, true);
+    assert.equal(doc.activeElement, visitorNameInput);
+    worldLoaded = true;
+    entryButton.disabled = false;
+
+    // 4. knock_denied restores focus from knockCancelButton to entryButton
+    entryButton.focus();
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, knockCancelButton);
+    sockets[sockets.length - 1].emit('message', {
+      data: JSON.stringify({ type: 'knock_denied', knockId: 'k1', roomId: 'team-fiesta' }),
+    });
+    assert.equal(entryButton.disabled, false);
+    assert.equal(knockCancelButton.hidden, true);
+    assert.equal(doc.activeElement, entryButton);
+
+    // 5. knock_expired restores focus from knockCancelButton to entryButton
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, knockCancelButton);
+    sockets[sockets.length - 1].emit('message', {
+      data: JSON.stringify({
+        type: 'knock_expired',
+        knockId: 'k2',
+        roomId: 'team-fiesta',
+        reason: 'timeout',
+      }),
+    });
+    assert.equal(entryButton.disabled, false);
+    assert.equal(knockCancelButton.hidden, true);
+    assert.equal(doc.activeElement, entryButton);
+
+    // 6. socket close restores focus from knockCancelButton to entryButton
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, knockCancelButton);
+    sockets[sockets.length - 1].emit('close');
+    assert.equal(entryButton.disabled, false);
+    assert.equal(knockCancelButton.hidden, true);
+    assert.equal(doc.activeElement, entryButton);
+
+    // 7. passcode_required moves focus directly to roomPasscodeInput without hopping to entryButton
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, knockCancelButton);
+    const entryFocusBeforePasscode = entryButton.focusCalls;
+    sockets[sockets.length - 1].emit('message', {
+      data: JSON.stringify({ type: 'error', code: 'passcode_required' }),
+    });
+    assert.equal(roomPasscodeField.hidden, false);
+    assert.equal(knockCancelButton.hidden, true);
+    assert.equal(doc.activeElement, roomPasscodeInput);
+    assert.equal(entryButton.focusCalls, entryFocusBeforePasscode);
+
+    // 8. passcode_required still focuses roomPasscodeInput when focus is outside knock buttons
+    roomPasscodeField.hidden = true;
+    otherControl.focus();
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, otherControl);
+    sockets[sockets.length - 1].emit('message', {
+      data: JSON.stringify({ type: 'error', code: 'passcode_required' }),
+    });
+    assert.equal(doc.activeElement, roomPasscodeInput);
+
+    // 9. knock_admitted and room_not_locked transfer focus off hidden knockCancelButton
+    roomPasscodeField.hidden = true;
+    entryButton.focus();
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, knockCancelButton);
+    sockets[sockets.length - 1].emit('message', {
+      data: JSON.stringify({
+        type: 'knock_admitted',
+        knockId: 'k3',
+        roomId: 'team-fiesta',
+        admissionToken: 'tok-1',
+      }),
+    });
+    assert.equal(knockCancelButton.hidden, true);
+    assert.equal(doc.activeElement, visitorNameInput);
+
+    entryButton.disabled = false;
+    entryButton.focus();
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, knockCancelButton);
+    sockets[sockets.length - 1].emit('message', {
+      data: JSON.stringify({ type: 'error', code: 'room_not_locked' }),
+    });
+    assert.equal(knockCancelButton.hidden, true);
+    assert.equal(doc.activeElement, visitorNameInput);
+
+    // 10. Focus on an unrelated control stays untouched across start, cancel, and non-passcode error
+    entryButton.disabled = false;
+    otherControl.focus();
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, otherControl);
+    controller.cancel({ sendCancel: true, showCancelledStatus: true });
+    assert.equal(doc.activeElement, otherControl);
+
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(doc.activeElement, otherControl);
+    sockets[sockets.length - 1].emit('message', {
+      data: JSON.stringify({ type: 'knock_denied', knockId: 'k4', roomId: 'team-fiesta' }),
+    });
+    assert.equal(doc.activeElement, otherControl);
+  } finally {
+    globalThis.WebSocket = prevWs;
+    globalThis.window = prevWindow;
+    globalThis.document = prevDoc;
+  }
+});
+
 test('createHudRoomSwitcherController opens inline knock prompt for locked rooms and auto-switches on knock_admitted', () => {
   setLocale('en');
   const prevDoc = globalThis.document;

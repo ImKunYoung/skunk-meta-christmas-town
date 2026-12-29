@@ -1,4 +1,5 @@
 import { setFieldErrorState } from './field-error.js';
+import { setElementDisabled, setElementHidden } from './focus.js';
 import { t } from './i18n-core.js';
 import { createKnockSession } from './knock-session.js';
 
@@ -17,6 +18,7 @@ export function createArrivalKnockController({
   entryButton,
   entryStatus,
   knockCancelButton,
+  visitorNameInput = null,
   roomPasscodeField,
   roomPasscodeInput,
   roomPasscodeError,
@@ -32,8 +34,10 @@ export function createArrivalKnockController({
 
   function cancel({ sendCancel = true, showCancelledStatus = false } = {}) {
     if (!knockSession.cancel({ sendCancel })) return;
-    if (knockCancelButton) knockCancelButton.hidden = true;
-    entryButton.disabled = !isWorldLoaded();
+    setElementDisabled(entryButton, !isWorldLoaded());
+    setElementHidden(knockCancelButton, true, {
+      candidates: [entryButton, roomPasscodeInput, visitorNameInput],
+    });
     if (showCancelledStatus) {
       entryStatus.classList.remove('is-error');
       setEntryStatus('knock.cancelledStatus');
@@ -44,21 +48,29 @@ export function createArrivalKnockController({
   function start({ roomId, name, passcode = '' }) {
     cancel({ sendCancel: true, showCancelledStatus: false });
     const roomLabel = formatRoomName(roomId);
-    entryButton.disabled = true;
+    setElementHidden(knockCancelButton, false);
+    setElementDisabled(entryButton, true, {
+      candidates: [knockCancelButton, roomPasscodeInput, visitorNameInput],
+    });
     entryStatus.classList.remove('is-error');
     setEntryStatus('knock.waitingStatus', { room: roomLabel });
-    if (knockCancelButton) knockCancelButton.hidden = false;
     announcer.announcePolite(t('knock.waitingStatus', { room: roomLabel }));
 
     const finishWithError = (statusKey, vars = null, { focusPasscode = false } = {}) => {
-      if (knockCancelButton) knockCancelButton.hidden = true;
-      entryButton.disabled = !isWorldLoaded();
+      setElementDisabled(entryButton, !isWorldLoaded());
+      if (focusPasscode && roomPasscodeField && roomPasscodeInput) {
+        setElementHidden(roomPasscodeField, false);
+        roomPasscodeField.dataset.required = '1';
+      }
+      setElementHidden(knockCancelButton, true, {
+        candidates: focusPasscode
+          ? [roomPasscodeInput, entryButton, visitorNameInput]
+          : [entryButton, roomPasscodeInput, visitorNameInput],
+      });
       entryStatus.classList.add('is-error');
       setEntryStatus(statusKey, vars);
       announcer.announcePolite(t(statusKey, vars));
       if (focusPasscode && roomPasscodeField && roomPasscodeInput) {
-        roomPasscodeField.hidden = false;
-        roomPasscodeField.dataset.required = '1';
         setFieldErrorState({
           input: roomPasscodeInput,
           errorEl: roomPasscodeError,
@@ -74,7 +86,9 @@ export function createArrivalKnockController({
       name,
       passcode,
       onAdmitted: (admissionToken) => {
-        if (knockCancelButton) knockCancelButton.hidden = true;
+        setElementHidden(knockCancelButton, true, {
+          candidates: [entryButton, roomPasscodeInput, visitorNameInput],
+        });
         onAdmitted?.(admissionToken);
       },
       onDenied: () => {
@@ -86,7 +100,9 @@ export function createArrivalKnockController({
         fetchRoomOccupancy?.();
       },
       onRoomNotLocked: () => {
-        if (knockCancelButton) knockCancelButton.hidden = true;
+        setElementHidden(knockCancelButton, true, {
+          candidates: [entryButton, roomPasscodeInput, visitorNameInput],
+        });
         onRoomUnlocked?.();
       },
       onError: ({ code }) => {
