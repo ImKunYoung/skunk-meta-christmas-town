@@ -355,6 +355,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       stride: i * 1.37,
       rhythmPhase: i * 1.37,
       rhythmTempo: 0,
+      ensembleId: null,
+      ensembleCentroid: null,
       waveTimer: 0,
       talkTimer: 0,
       tY: 0,
@@ -414,9 +416,28 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     }
     if (cluster.length >= 2) {
       const basePhase = musicalAgents[cluster[0]].rhythmPhase;
+      const ensembleId = `ensemble-${musicalAgents[cluster[0]].id}`;
+      let cx = 0;
+      let cn = 0;
+      let cf = 0;
       for (const idx of cluster) {
-        musicalAgents[idx].rhythmPhase = basePhase;
-        musicalAgents[idx].rhythmTempo = ENSEMBLE_TEMPO;
+        const c = musicalCentroids[idx];
+        cx += c[0];
+        cn += c[1];
+        cf += c[2];
+      }
+      const inv = 1 / cluster.length;
+      const ensembleCentroid = Object.freeze({
+        x: cx * inv,
+        north: cn * inv,
+        floor: cf * inv,
+      });
+      for (const idx of cluster) {
+        const member = musicalAgents[idx];
+        member.rhythmPhase = basePhase;
+        member.rhythmTempo = ENSEMBLE_TEMPO;
+        member.ensembleId = ensembleId;
+        member.ensembleCentroid = ensembleCentroid;
       }
     }
   }

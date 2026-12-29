@@ -1,101 +1,22 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { test } from 'node:test';
-import WebSocket from 'ws';
-import { createCityServer } from '../server/index.js';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
 import { setLocale } from '../src/i18n.js';
 import { startEarlyRoomJoin } from '../src/room-occupancy.js';
 import { createRoomChipReconciler } from '../src/room-switcher.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
-async function startTestServer(options = {}) {
-  const { http, stop } = createCityServer(null, {
-    maxConnectionsPerIp: 32,
-    maxPlayersPerIp: 32,
-    joinRateBurst: 64,
-    joinRateIntervalMs: 500,
-    ...options,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  const { port } = http.address();
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    wsOrigin: `ws://127.0.0.1:${port}`,
-    stop,
-  };
-}
-
-function connectClient(wsOrigin, origin, roomId = 'main') {
-  const url =
-    roomId && roomId !== 'main'
-      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
-      : `${wsOrigin}/room`;
-  const ws = new WebSocket(url, { headers: { origin } });
-  const queue = [];
-  const waiters = [];
-
-  ws.on('message', (data, binary) => {
-    if (binary) return;
-    const packet = JSON.parse(data.toString('utf8'));
-    if (waiters.length > 0) {
-      const next = waiters.shift();
-      next(packet);
-    } else {
-      queue.push(packet);
-    }
-  });
-
-  function nextPacket(predicate = () => true, timeoutMs = 4000) {
-    return new Promise((resolve, reject) => {
-      const idx = queue.findIndex(predicate);
-      if (idx !== -1) {
-        resolve(queue.splice(idx, 1)[0]);
-        return;
-      }
-      const timer = setTimeout(
-        () => reject(new Error('Timed out waiting for WebSocket packet')),
-        timeoutMs,
-      );
-      const check = (packet) => {
-        if (predicate(packet)) {
-          clearTimeout(timer);
-          resolve(packet);
-        } else {
-          waiters.push(check);
-        }
-      };
-      waiters.push(check);
-    });
-  }
-
-  return {
-    ws,
-    async ready() {
-      if (ws.readyState !== WebSocket.OPEN) {
-        await once(ws, 'open');
-      }
-    },
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    nextPacket,
-    async close(sendLeave = false) {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
-        const closed = once(ws, 'close');
-        ws.close();
-        await closed;
-      }
-    },
-  };
-}
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 32,
+  maxPlayersPerIp: 32,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+};
 
 test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers while remaining joinable by slug', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const publicClient = connectClient(srv.wsOrigin, srv.origin, 'main');
+  const publicClient = connectRoomClient(t, srv.origin, { roomId: 'main' });
   t.after(() => publicClient.close(true));
   await publicClient.ready();
   publicClient.send({ type: 'join', name: 'Marisol' });
@@ -115,7 +36,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
   });
 
   // Auto-overflow rooms ignore unlisted/passcode options
-  const overflowClient = connectClient(srv.wsOrigin, srv.origin, 'main-2');
+  const overflowClient = connectRoomClient(t, srv.origin, { roomId: 'main-2' });
   t.after(() => overflowClient.close(true));
   await overflowClient.ready();
   overflowClient.send({
@@ -140,7 +61,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
   });
 
   // Unlisted custom room
-  const host = connectClient(srv.wsOrigin, srv.origin, 'secret-fiesta');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'secret-fiesta' });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'Elena', unlisted: true });
@@ -161,7 +82,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
   });
 
   // Invited guest joins unlisted room directly by slug
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'secret-fiesta');
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'secret-fiesta' });
   t.after(() => guest.close(true));
   await guest.ready();
   guest.send({ type: 'join', name: 'Mateo' });
@@ -191,14 +112,14 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
 });
 
 test('passcode-protected custom rooms reject missing/invalid passcodes, allow valid passcode, rate-limit guesses, and never leak passcodes', async (t) => {
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     joinRateBurst: 5,
     joinRateIntervalMs: 60_000,
   });
-  t.after(() => srv.stop());
 
   const secretPass = 'cempasuchil-99';
-  const host = connectClient(srv.wsOrigin, srv.origin, 'vip-plaza');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'vip-plaza' });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'HostAna', passcode: secretPass });
@@ -217,7 +138,7 @@ test('passcode-protected custom rooms reject missing/invalid passcodes, allow va
   assert.deepEqual(vipSummary.occupantPreview, []);
 
   // Missing passcode -> passcode_required
-  const noPassClient = connectClient(srv.wsOrigin, srv.origin, 'vip-plaza');
+  const noPassClient = connectRoomClient(t, srv.origin, { roomId: 'vip-plaza' });
   await noPassClient.ready();
   noPassClient.send({ type: 'join', name: 'Guest1' });
   const noPassErr = await noPassClient.nextPacket((p) => p.type === 'error');
@@ -226,7 +147,7 @@ test('passcode-protected custom rooms reject missing/invalid passcodes, allow va
   await noPassClient.close();
 
   // Wrong passcode -> invalid_passcode
-  const wrongPassClient = connectClient(srv.wsOrigin, srv.origin, 'vip-plaza');
+  const wrongPassClient = connectRoomClient(t, srv.origin, { roomId: 'vip-plaza' });
   await wrongPassClient.ready();
   wrongPassClient.send({ type: 'join', name: 'Guest2', passcode: 'wrong-pass' });
   const wrongPassErr = await wrongPassClient.nextPacket((p) => p.type === 'error');
@@ -235,7 +156,7 @@ test('passcode-protected custom rooms reject missing/invalid passcodes, allow va
   await wrongPassClient.close();
 
   // Valid passcode -> welcome
-  const validClient = connectClient(srv.wsOrigin, srv.origin, 'vip-plaza');
+  const validClient = connectRoomClient(t, srv.origin, { roomId: 'vip-plaza' });
   t.after(() => validClient.close(true));
   await validClient.ready();
   validClient.send({ type: 'join', name: 'Guest3', passcode: secretPass });
@@ -253,13 +174,13 @@ test('passcode-protected custom rooms reject missing/invalid passcodes, allow va
   assert.deepEqual(vipSummaryAfterJoin.occupantPreview, []);
 
   // Brute force attempt 5 consumes last token, attempt 6 hits join_rate_limited
-  const guess4 = connectClient(srv.wsOrigin, srv.origin, 'vip-plaza');
+  const guess4 = connectRoomClient(t, srv.origin, { roomId: 'vip-plaza' });
   await guess4.ready();
   guess4.send({ type: 'join', name: 'Brute1', passcode: 'bad-1' });
   assert.equal((await guess4.nextPacket((p) => p.type === 'error')).code, 'invalid_passcode');
   await guess4.close();
 
-  const guess5 = connectClient(srv.wsOrigin, srv.origin, 'vip-plaza');
+  const guess5 = connectRoomClient(t, srv.origin, { roomId: 'vip-plaza' });
   await guess5.ready();
   guess5.send({ type: 'join', name: 'Brute2', passcode: 'bad-2' });
   assert.equal((await guess5.nextPacket((p) => p.type === 'error')).code, 'join_rate_limited');
@@ -267,16 +188,15 @@ test('passcode-protected custom rooms reject missing/invalid passcodes, allow va
 });
 
 test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, transfers host on disconnect, and allows resumeToken reconnect while locked', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'club-noche');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'club-noche' });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'Host1' });
   const hostWelcome = await host.nextPacket((p) => p.type === 'welcome');
 
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'club-noche');
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'club-noche' });
   t.after(() => guest.close(true));
   await guest.ready();
   guest.send({ type: 'join', name: 'Guest1' });
@@ -334,7 +254,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
   assert.deepEqual(lockedClub.occupantPreview, []);
 
   // New visitor blocked with room_locked
-  const outsider = connectClient(srv.wsOrigin, srv.origin, 'club-noche');
+  const outsider = connectRoomClient(t, srv.origin, { roomId: 'club-noche' });
   await outsider.ready();
   outsider.send({ type: 'join', name: 'Outsider' });
   const lockedErr = await outsider.nextPacket((p) => p.type === 'error');
@@ -343,7 +263,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
 
   // Existing guest drops unexpectedly and resumes with resumeToken even while locked
   await guest.close(false);
-  const resumedGuest = connectClient(srv.wsOrigin, srv.origin, 'club-noche');
+  const resumedGuest = connectRoomClient(t, srv.origin, { roomId: 'club-noche' });
   t.after(() => resumedGuest.close(true));
   await resumedGuest.ready();
   resumedGuest.send({ type: 'join', name: 'Guest1', resumeToken: guestResumeToken });
@@ -421,7 +341,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     micsLocked: false,
     chatPaused: false,
   });
-  const quietVisitor = connectClient(srv.wsOrigin, srv.origin, 'club-noche');
+  const quietVisitor = connectRoomClient(t, srv.origin, { roomId: 'club-noche' });
   t.after(() => quietVisitor.close(true));
   await quietVisitor.ready();
   quietVisitor.send({ type: 'join', name: 'QuietGuest' });
@@ -439,13 +359,12 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
 });
 
 test('GET /api/rooms caps occupantPreview at 4 and omits quiet-mode players while preserving player counts', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
   const names = ['Ana', 'Beto', 'Ceci', 'Dante', 'Eva', 'Fede'];
   const clients = [];
   for (const name of names) {
-    const client = connectClient(srv.wsOrigin, srv.origin, 'main');
+    const client = connectRoomClient(t, srv.origin, { roomId: 'main' });
     t.after(() => client.close(true));
     await client.ready();
     client.send({ type: 'join', name });
@@ -465,10 +384,9 @@ test('GET /api/rooms caps occupantPreview at 4 and omits quiet-mode players whil
 });
 
 test('reclaiming an empty custom room resets unlisted, locked, and passcode state cleanly', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host1 = connectClient(srv.wsOrigin, srv.origin, 'reclaim-test');
+  const host1 = connectRoomClient(t, srv.origin, { roomId: 'reclaim-test' });
   await host1.ready();
   host1.send({ type: 'join', name: 'HostOne', unlisted: true, passcode: 'old-secret' });
   await host1.nextPacket((p) => p.type === 'welcome');
@@ -479,7 +397,7 @@ test('reclaiming an empty custom room resets unlisted, locked, and passcode stat
   await host1.close(true);
 
   // Next visitor joins same slug with no passcode and becomes host of fresh public unlocked room
-  const host2 = connectClient(srv.wsOrigin, srv.origin, 'reclaim-test');
+  const host2 = connectRoomClient(t, srv.origin, { roomId: 'reclaim-test' });
   t.after(() => host2.close(true));
   await host2.ready();
   host2.send({ type: 'join', name: 'HostTwo' });
@@ -1024,11 +942,10 @@ test('createHudRoomSwitcherController handles custom privacy options, passcode p
 });
 
 test('custom room topic supports initial join, host-only live updates, control-char sanitization, length/type rejection, /api/rooms suppression, and reclaim reset', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
   // Default overflow room ignores topic on join
-  const mainClient = connectClient(srv.wsOrigin, srv.origin, 'main');
+  const mainClient = connectRoomClient(t, srv.origin, { roomId: 'main' });
   t.after(() => mainClient.close(true));
   await mainClient.ready();
   mainClient.send({ type: 'join', name: 'MainVisitor', topic: 'Should be ignored' });
@@ -1036,7 +953,7 @@ test('custom room topic supports initial join, host-only live updates, control-c
   assert.equal(mainWelcome.roomSettings.topic, '');
 
   // Host creates custom room with initial topic containing control chars
-  const host = connectClient(srv.wsOrigin, srv.origin, 'topic-plaza');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'topic-plaza' });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'HostLucia', topic: '  Fiesta\nstarts\tat 8pm!\u0007  ' });
@@ -1045,7 +962,7 @@ test('custom room topic supports initial join, host-only live updates, control-c
   assert.equal(hostWelcome.roomSettings.topic, 'Fiesta starts at 8pm!');
 
   // Guest receives initial topic in welcome
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'topic-plaza');
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'topic-plaza' });
   t.after(() => guest.close(true));
   await guest.ready();
   guest.send({ type: 'join', name: 'GuestDiego' });
@@ -1117,7 +1034,7 @@ test('custom room topic supports initial join, host-only live updates, control-c
   await host.close(true);
   await guest.close(true);
 
-  const freshHost = connectClient(srv.wsOrigin, srv.origin, 'topic-plaza');
+  const freshHost = connectRoomClient(t, srv.origin, { roomId: 'topic-plaza' });
   t.after(() => freshHost.close(true));
   await freshHost.ready();
   freshHost.send({ type: 'join', name: 'FreshHost' });
@@ -1445,4 +1362,147 @@ test('createHudRoomSwitcherController shows live occupancy/badges for non-hosts 
     globalThis.window = prevWindow;
     globalThis.WebSocket = prevWebSocket;
   }
+});
+
+test('resumeToken is rejected after host sets or rotates a passcode', async (t) => {
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
+
+  // 1. Unlocked room without passcode: visitor joins, disconnects, host sets passcode
+  const host = connectRoomClient(t, srv.origin, { roomId: 'resume-passcode-room' });
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+
+  const visitor = connectRoomClient(t, srv.origin, { roomId: 'resume-passcode-room' });
+  t.after(() => visitor.close(true));
+  await visitor.ready();
+  visitor.send({ type: 'join', name: 'Visitor' });
+  const visitorWelcome = await visitor.nextPacket((p) => p.type === 'welcome');
+  const firstResumeToken = visitorWelcome.resumeToken;
+
+  // Visitor disconnects unexpectedly (stores resume session at generation 0)
+  await visitor.close(false);
+
+  // Host sets an initial passcode (increments passcodeGeneration to 1 and invalidates stale resumes)
+  host.send({ type: 'room_settings', passcode: 'initial-pass-1' });
+  const setSettings = await host.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(setSettings.roomSettings.hasPasscode, true);
+
+  // Stale resumeToken must be rejected with passcode_required
+  const staleAfterSet = connectRoomClient(t, srv.origin, { roomId: 'resume-passcode-room' });
+  t.after(() => staleAfterSet.close(true));
+  await staleAfterSet.ready();
+  staleAfterSet.send({ type: 'join', name: 'Visitor', resumeToken: firstResumeToken });
+  const setErr = await staleAfterSet.nextPacket((p) => p.type === 'error');
+  assert.equal(setErr.code, 'passcode_required');
+  await staleAfterSet.close();
+
+  // 2. Visitor joins with the initial passcode, disconnects, then host rotates the passcode
+  const authedVisitor = connectRoomClient(t, srv.origin, { roomId: 'resume-passcode-room' });
+  t.after(() => authedVisitor.close(true));
+  await authedVisitor.ready();
+  authedVisitor.send({ type: 'join', name: 'Visitor', passcode: 'initial-pass-1' });
+  const authedWelcome = await authedVisitor.nextPacket((p) => p.type === 'welcome');
+  assert.equal(authedWelcome.resumed, false);
+  const secondResumeToken = authedWelcome.resumeToken;
+
+  await authedVisitor.close(false);
+
+  host.send({ type: 'room_settings', passcode: 'rotated-pass-2' });
+  const rotatedSettings = await host.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(rotatedSettings.roomSettings.hasPasscode, true);
+
+  // Stale resumeToken from before rotation must be rejected with passcode_required
+  const staleAfterRotate = connectRoomClient(t, srv.origin, { roomId: 'resume-passcode-room' });
+  t.after(() => staleAfterRotate.close(true));
+  await staleAfterRotate.ready();
+  staleAfterRotate.send({ type: 'join', name: 'Visitor', resumeToken: secondResumeToken });
+  const rotateErr = await staleAfterRotate.nextPacket((p) => p.type === 'error');
+  assert.equal(rotateErr.code, 'passcode_required');
+  await staleAfterRotate.close();
+
+  // Rejoining with the rotated passcode succeeds (as a fresh join, not resuming the stale session)
+  const rejoined = connectRoomClient(t, srv.origin, { roomId: 'resume-passcode-room' });
+  t.after(() => rejoined.close(true));
+  await rejoined.ready();
+  rejoined.send({
+    type: 'join',
+    name: 'Visitor',
+    passcode: 'rotated-pass-2',
+    resumeToken: secondResumeToken,
+  });
+  const rejoinedWelcome = await rejoined.nextPacket((p) => p.type === 'welcome');
+  assert.equal(rejoinedWelcome.resumed, false);
+  assert.notEqual(rejoinedWelcome.self.id, authedWelcome.self.id);
+});
+
+test('resumeToken is bound to client IP across locked, passcode-protected, and open rooms', async (t) => {
+  const pubOrigin = 'https://town.example';
+  const srv = await startRoomServer(t, { ...SERVER_OPTIONS, publicOrigin: pubOrigin });
+
+  const host = connectRoomClient(t, srv.origin, {
+    roomId: 'resume-ip-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.10.0.1' },
+  });
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host', passcode: 'secret-pass' });
+  await host.nextPacket((p) => p.type === 'welcome');
+
+  const visitor = connectRoomClient(t, srv.origin, {
+    roomId: 'resume-ip-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.10.0.2' },
+  });
+  t.after(() => visitor.close(true));
+  await visitor.ready();
+  visitor.send({ type: 'join', name: 'Visitor', passcode: 'secret-pass' });
+  const visitorWelcome = await visitor.nextPacket((p) => p.type === 'welcome');
+  const visitorResumeToken = visitorWelcome.resumeToken;
+
+  // Host locks room without changing passcode, then visitor disconnects unexpectedly
+  host.send({ type: 'room_settings', locked: true });
+  await host.nextPacket((p) => p.type === 'room_settings');
+  await visitor.close(false);
+
+  // Different IP presenting visitor's valid resumeToken is rejected
+  const otherIp = connectRoomClient(t, srv.origin, {
+    roomId: 'resume-ip-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.10.0.99' },
+  });
+  t.after(() => otherIp.close(true));
+  await otherIp.ready();
+  otherIp.send({ type: 'join', name: 'OtherIp', resumeToken: visitorResumeToken });
+  const otherIpErr = await otherIp.nextPacket((p) => p.type === 'error');
+  assert.equal(otherIpErr.code, 'room_locked');
+  await otherIp.close();
+
+  // Legitimate visitor from the same IP can still resume while locked (token was not consumed by otherIp)
+  const sameIpResume = connectRoomClient(t, srv.origin, {
+    roomId: 'resume-ip-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.10.0.2' },
+  });
+  t.after(() => sameIpResume.close(true));
+  await sameIpResume.ready();
+  sameIpResume.send({ type: 'join', name: 'Visitor', resumeToken: visitorResumeToken });
+  const sameIpWelcome = await sameIpResume.nextPacket((p) => p.type === 'welcome');
+  assert.equal(sameIpWelcome.resumed, true);
+  assert.equal(sameIpWelcome.self.id, visitorWelcome.self.id);
+  const nextVisitorToken = sameIpWelcome.resumeToken;
+
+  // Unlock and clear passcode, then verify another IP still cannot hijack saved player state via resumeToken
+  host.send({ type: 'room_settings', locked: false, passcode: '' });
+  await host.nextPacket((p) => p.type === 'room_settings');
+  await sameIpResume.close(false);
+
+  const openOtherIp = connectRoomClient(t, srv.origin, {
+    roomId: 'resume-ip-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.10.0.99' },
+  });
+  t.after(() => openOtherIp.close(true));
+  await openOtherIp.ready();
+  openOtherIp.send({ type: 'join', name: 'OtherIp', resumeToken: nextVisitorToken });
+  const openOtherWelcome = await openOtherIp.nextPacket((p) => p.type === 'welcome');
+  assert.equal(openOtherWelcome.resumed, false);
+  assert.notEqual(openOtherWelcome.self.id, visitorWelcome.self.id);
 });

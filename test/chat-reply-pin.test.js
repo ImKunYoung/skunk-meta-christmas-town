@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import vm from 'node:vm';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import {
   CHAT_PIN_LIMIT,
   CHAT_SNIPPET_MAX_LENGTH,
@@ -24,48 +21,7 @@ import {
   restoreFocusBeforeHide,
 } from '../src/focus.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
-
-async function startServer(t, options = {}) {
-  const { http, stop } = createCityServer(null, options);
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  t.after(() => {
-    if (http.listening) return stop();
-  });
-  return { origin: `http://127.0.0.1:${http.address().port}` };
-}
-
-async function connectClient(origin, name, { roomId = undefined } = {}) {
-  const base = `${origin.replace('http:', 'ws:')}/room`;
-  const wsUrl = roomId ? `${base}?room=${encodeURIComponent(roomId)}` : base;
-  const wire = new WebSocket(wsUrl, { origin });
-  const inbox = [];
-  wire.on('message', (data, binary) => {
-    if (!binary) inbox.push(JSON.parse(data.toString()));
-  });
-  await once(wire, 'open');
-  const send = (packet) => wire.send(JSON.stringify(packet));
-  async function take(type, timeoutMs = 2_000, predicate = null) {
-    const signal = AbortSignal.timeout(timeoutMs);
-    for (;;) {
-      const idx = inbox.findIndex(
-        (packet) => packet.type === type && (!predicate || predicate(packet)),
-      );
-      if (idx >= 0) return inbox.splice(idx, 1)[0];
-      await once(wire, 'message', { signal });
-    }
-  }
-  async function expectNone(type, waitMs = 120, predicate = null) {
-    await delay(waitMs);
-    const found = inbox.find((packet) => packet.type === type && (!predicate || predicate(packet)));
-    assert.equal(found, undefined, `Did not expect ${type} packet, got ${JSON.stringify(found)}`);
-  }
-  const joinPacket = { type: 'join', name };
-  if (roomId) joinPacket.roomId = roomId;
-  send(joinPacket);
-  const welcome = await take('welcome');
-  return { wire, inbox, send, take, expectNone, welcome };
-}
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 function createFakeDom() {
   class FakeNode {
@@ -197,28 +153,28 @@ function createFakeDom() {
 }
 
 test('server: replyTo attaches server-verified snapshots across room, nearby, and dm, enforces channel boundaries, and updates history on edit/delete', async (t) => {
-  const { origin } = await startServer(t);
-  const alice = await connectClient(origin, 'Alice');
-  const bob = await connectClient(origin, 'Bob');
-  const carol = await connectClient(origin, 'Carol');
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
+  const carol = await joinRoomClient(t, origin, 'Carol');
   t.after(() => {
-    alice.wire.close();
-    bob.wire.close();
-    carol.wire.close();
+    alice.ws.close();
+    bob.ws.close();
+    carol.ws.close();
   });
 
   // 1. Room reply with long parent text gets truncated to <= 140 chars
   const longText = `Question: ${'a'.repeat(200)}`;
   alice.send({ type: 'chat', text: longText });
-  const parentRoom = await alice.take('chat');
-  await bob.take('chat');
-  await carol.take('chat');
+  const parentRoom = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
+  await carol.nextPacket('chat');
 
   await delay(440);
   bob.send({ type: 'chat', text: 'Here is the answer!', replyTo: parentRoom.messageId });
-  const replyRoom = await alice.take('chat');
-  await bob.take('chat');
-  await carol.take('chat');
+  const replyRoom = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
+  await carol.nextPacket('chat');
 
   assert.ok(replyRoom.replyTo, 'expected replyTo snapshot on room reply');
   assert.equal(replyRoom.replyTo.messageId, parentRoom.messageId);
@@ -233,9 +189,9 @@ test('server: replyTo attaches server-verified snapshots across room, nearby, an
   // 2. Nearby reply works within nearby scope
   await delay(440);
   alice.send({ type: 'chat', scope: 'nearby', text: 'Nearby hello' });
-  const parentNearby = await alice.take('chat');
-  await bob.take('chat');
-  await carol.take('chat');
+  const parentNearby = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
+  await carol.nextPacket('chat');
 
   await delay(440);
   bob.send({
@@ -244,9 +200,9 @@ test('server: replyTo attaches server-verified snapshots across room, nearby, an
     text: 'Nearby reply',
     replyTo: parentNearby.messageId,
   });
-  const replyNearby = await alice.take('chat');
-  await bob.take('chat');
-  await carol.take('chat');
+  const replyNearby = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
+  await carol.nextPacket('chat');
   assert.equal(replyNearby.scope, 'nearby');
   assert.equal(replyNearby.replyTo?.messageId, parentNearby.messageId);
   assert.equal(replyNearby.replyTo?.text, 'Nearby hello');
@@ -254,8 +210,8 @@ test('server: replyTo attaches server-verified snapshots across room, nearby, an
   // 3. DM reply works between the two participants
   await delay(440);
   alice.send({ type: 'chat', to: bob.welcome.self.id, text: 'Secret DM plan' });
-  const parentDm = await alice.take('chat');
-  await bob.take('chat');
+  const parentDm = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
 
   await delay(440);
   bob.send({
@@ -264,7 +220,7 @@ test('server: replyTo attaches server-verified snapshots across room, nearby, an
     text: 'Sounds good!',
     replyTo: parentDm.messageId,
   });
-  const replyDm = await alice.take('chat');
+  const replyDm = await alice.nextPacket('chat');
   assert.equal(replyDm.dm, true);
   assert.equal(replyDm.replyTo?.messageId, parentDm.messageId);
   assert.equal(replyDm.replyTo?.text, 'Secret DM plan');
@@ -272,7 +228,7 @@ test('server: replyTo attaches server-verified snapshots across room, nearby, an
   // 4. Cross-scope & unauthorized replyTo is rejected without leaking private text
   await delay(440);
   bob.send({ type: 'chat', text: 'Trying to leak DM in room', replyTo: parentDm.messageId });
-  const dmLeakErr = await bob.take('chat_error');
+  const dmLeakErr = await bob.nextPacket('chat_error');
   assert.equal(dmLeakErr.code, 'reply_invalid');
   assert.ok(!dmLeakErr.message.includes('Secret DM plan'));
   await carol.expectNone('chat');
@@ -282,7 +238,7 @@ test('server: replyTo attaches server-verified snapshots across room, nearby, an
     text: 'Trying to quote nearby in room',
     replyTo: parentNearby.messageId,
   });
-  const nearbyLeakErr = await bob.take('chat_error');
+  const nearbyLeakErr = await bob.nextPacket('chat_error');
   assert.equal(nearbyLeakErr.code, 'reply_invalid');
 
   bob.send({
@@ -291,46 +247,46 @@ test('server: replyTo attaches server-verified snapshots across room, nearby, an
     text: 'Quoting Alice DM to Carol',
     replyTo: parentDm.messageId,
   });
-  const wrongDmErr = await bob.take('chat_error');
+  const wrongDmErr = await bob.nextPacket('chat_error');
   assert.equal(wrongDmErr.code, 'reply_invalid');
 
   // 5. Editing parent updates history replyTo snippet; deleting marks history replyTo deleted
   alice.send({ type: 'chat_edit', messageId: parentRoom.messageId, text: 'Edited question text' });
-  await alice.take('chat_edit');
-  await bob.take('chat_edit');
+  await alice.nextPacket('chat_edit');
+  await bob.nextPacket('chat_edit');
 
-  const dave = await connectClient(origin, 'Dave');
+  const dave = await joinRoomClient(t, origin, 'Dave');
   const daveReplyInHistory = dave.welcome.history.find((h) => h.messageId === replyRoom.messageId);
   assert.equal(daveReplyInHistory?.replyTo?.text, 'Edited question text');
-  dave.wire.close();
+  dave.ws.close();
   await delay(50);
 
   alice.send({ type: 'chat_delete', messageId: parentRoom.messageId });
-  await alice.take('chat_delete');
+  await alice.nextPacket('chat_delete');
 
   // Replying to a deleted parent is rejected
   await delay(440);
   bob.send({ type: 'chat', text: 'Late reply to deleted', replyTo: parentRoom.messageId });
-  const deletedErr = await bob.take('chat_error');
+  const deletedErr = await bob.nextPacket('chat_error');
   assert.equal(deletedErr.code, 'reply_invalid');
 
-  const eve = await connectClient(origin, 'Eve');
-  t.after(() => eve.wire.close());
+  const eve = await joinRoomClient(t, origin, 'Eve');
+  t.after(() => eve.ws.close());
   const eveReplyInHistory = eve.welcome.history.find((h) => h.messageId === replyRoom.messageId);
   assert.equal(eveReplyInHistory?.replyTo?.deleted, true);
   assert.equal(eveReplyInHistory?.replyTo?.text, '');
 });
 
 test('server: custom-room host pins up to 5 room messages, syncs welcome/edit/delete, and enforces host & scope guards', async (t) => {
-  const { origin } = await startServer(t);
+  const { origin } = await startRoomServer(t);
   const roomId = 'pin-studio';
-  const host = await connectClient(origin, 'Host', { roomId });
-  const guest = await connectClient(origin, 'Guest', { roomId });
-  const publicUser = await connectClient(origin, 'PublicUser');
+  const host = await joinRoomClient(t, origin, 'Host', { roomId });
+  const guest = await joinRoomClient(t, origin, 'Guest', { roomId });
+  const publicUser = await joinRoomClient(t, origin, 'PublicUser');
   t.after(() => {
-    host.wire.close();
-    guest.wire.close();
-    publicUser.wire.close();
+    host.ws.close();
+    guest.ws.close();
+    publicUser.ws.close();
   });
 
   assert.equal(host.welcome.roomSettings.isHost, true);
@@ -338,9 +294,9 @@ test('server: custom-room host pins up to 5 room messages, syncs welcome/edit/de
 
   // Public room visitor cannot pin
   publicUser.send({ type: 'chat', text: 'Public msg' });
-  const pubMsg = await publicUser.take('chat');
+  const pubMsg = await publicUser.nextPacket('chat');
   publicUser.send({ type: 'chat_pin', messageId: pubMsg.messageId, pinned: true });
-  const pubErr = await publicUser.take('chat_error');
+  const pubErr = await publicUser.nextPacket('chat_error');
   assert.equal(pubErr.code, 'pin_host_only');
 
   // Send 6 room messages in custom room
@@ -348,23 +304,23 @@ test('server: custom-room host pins up to 5 room messages, syncs welcome/edit/de
   for (let i = 1; i <= 6; i += 1) {
     if (i > 1) await delay(440);
     host.send({ type: 'chat', text: `Agenda item ${i}: ${'x'.repeat(160)}` });
-    const msg = await host.take('chat');
-    await guest.take('chat');
+    const msg = await host.nextPacket('chat');
+    await guest.nextPacket('chat');
     roomMsgs.push(msg);
   }
 
   // Non-host cannot pin
   guest.send({ type: 'chat_pin', messageId: roomMsgs[0].messageId, pinned: true });
-  const guestErr = await guest.take('chat_error');
+  const guestErr = await guest.nextPacket('chat_error');
   assert.equal(guestErr.code, 'pin_host_only');
 
   // Host cannot pin a DM or nearby message
   await delay(440);
   host.send({ type: 'chat', to: guest.welcome.self.id, text: 'Private note' });
-  const dmMsg = await host.take('chat');
-  await guest.take('chat');
+  const dmMsg = await host.nextPacket('chat');
+  await guest.nextPacket('chat');
   host.send({ type: 'chat_pin', messageId: dmMsg.messageId, pinned: true });
-  const dmPinErr = await host.take('chat_error');
+  const dmPinErr = await host.nextPacket('chat_error');
   assert.equal(dmPinErr.code, 'pin_unavailable');
 
   // Wait for pin token bucket refill before pinning 5 messages
@@ -372,8 +328,8 @@ test('server: custom-room host pins up to 5 room messages, syncs welcome/edit/de
   for (let i = 0; i < CHAT_PIN_LIMIT; i += 1) {
     if (i > 0) await delay(550);
     host.send({ type: 'chat_pin', messageId: roomMsgs[i].messageId, pinned: true });
-    const hostPin = await host.take('chat_pin');
-    const guestPin = await guest.take('chat_pin');
+    const hostPin = await host.nextPacket('chat_pin');
+    const guestPin = await guest.nextPacket('chat_pin');
     assert.equal(hostPin.action, 'pin');
     assert.equal(hostPin.messageId, roomMsgs[i].messageId);
     assert.equal(guestPin.pinnedMessages.length, i + 1);
@@ -383,28 +339,28 @@ test('server: custom-room host pins up to 5 room messages, syncs welcome/edit/de
   // 6th pin hits limit of 5
   await delay(550);
   host.send({ type: 'chat_pin', messageId: roomMsgs[5].messageId, pinned: true });
-  const limitErr = await host.take('chat_error');
+  const limitErr = await host.nextPacket('chat_error');
   assert.equal(limitErr.code, 'pin_limit_reached');
 
   // Late joiner receives all 5 pinned messages in welcome
-  const late = await connectClient(origin, 'LateJoiner', { roomId });
+  const late = await joinRoomClient(t, origin, 'LateJoiner', { roomId });
   assert.equal(late.welcome.pinnedMessages.length, CHAT_PIN_LIMIT);
   assert.equal(late.welcome.pinnedMessages[0].messageId, roomMsgs[4].messageId);
-  late.wire.close();
+  late.ws.close();
   await delay(50);
 
   // Editing a pinned message updates its text in welcome.pinnedMessages
   host.send({ type: 'chat_edit', messageId: roomMsgs[4].messageId, text: 'Updated agenda #5' });
-  await host.take('chat_edit');
-  await guest.take('chat_edit');
-  const late2 = await connectClient(origin, 'Late2', { roomId });
-  t.after(() => late2.wire.close());
+  await host.nextPacket('chat_edit');
+  await guest.nextPacket('chat_edit');
+  const late2 = await joinRoomClient(t, origin, 'Late2', { roomId });
+  t.after(() => late2.ws.close());
   assert.equal(late2.welcome.pinnedMessages[0].text, 'Updated agenda #5');
 
   // Deleting a pinned message automatically unpins it and broadcasts chat_pin unpin
   host.send({ type: 'chat_delete', messageId: roomMsgs[4].messageId });
-  await host.take('chat_delete');
-  const autoUnpin = await guest.take('chat_pin');
+  await host.nextPacket('chat_delete');
+  const autoUnpin = await guest.nextPacket('chat_pin');
   assert.equal(autoUnpin.action, 'unpin');
   assert.equal(autoUnpin.messageId, roomMsgs[4].messageId);
   assert.equal(autoUnpin.pinnedMessages.length, CHAT_PIN_LIMIT - 1);
@@ -412,7 +368,7 @@ test('server: custom-room host pins up to 5 room messages, syncs welcome/edit/de
   // Explicit unpin works
   await delay(550);
   host.send({ type: 'chat_pin', messageId: roomMsgs[3].messageId, pinned: false });
-  const manualUnpin = await guest.take('chat_pin');
+  const manualUnpin = await guest.nextPacket('chat_pin');
   assert.equal(manualUnpin.action, 'unpin');
   assert.equal(manualUnpin.pinnedMessages.length, CHAT_PIN_LIMIT - 2);
 });

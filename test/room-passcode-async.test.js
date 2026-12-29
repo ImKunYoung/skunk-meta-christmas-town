@@ -1,93 +1,14 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { test } from 'node:test';
-import WebSocket from 'ws';
-import { createCityServer } from '../server/index.js';
 import { hashPasscode, verifyPasscodeHash } from '../server/room.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
-async function startTestServer(options = {}) {
-  const { http, stop } = createCityServer(null, {
-    maxConnectionsPerIp: 32,
-    maxPlayersPerIp: 32,
-    joinRateBurst: 64,
-    joinRateIntervalMs: 500,
-    ...options,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  const { port } = http.address();
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    wsOrigin: `ws://127.0.0.1:${port}`,
-    stop,
-  };
-}
-
-function connectClient(wsOrigin, origin, roomId = 'main') {
-  const url =
-    roomId && roomId !== 'main'
-      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
-      : `${wsOrigin}/room`;
-  const ws = new WebSocket(url, { headers: { origin } });
-  ws.on('error', () => {});
-  const queue = [];
-  const waiters = [];
-
-  ws.on('message', (data, binary) => {
-    if (binary) return;
-    const packet = JSON.parse(data.toString('utf8'));
-    if (waiters.length > 0) {
-      const next = waiters.shift();
-      next(packet);
-    } else {
-      queue.push(packet);
-    }
-  });
-
-  function nextPacket(predicate = () => true, timeoutMs = 4000) {
-    return new Promise((resolve, reject) => {
-      const idx = queue.findIndex(predicate);
-      if (idx !== -1) {
-        resolve(queue.splice(idx, 1)[0]);
-        return;
-      }
-      const timer = setTimeout(
-        () => reject(new Error('Timed out waiting for WebSocket packet')),
-        timeoutMs,
-      );
-      const check = (packet) => {
-        if (predicate(packet)) {
-          clearTimeout(timer);
-          resolve(packet);
-        } else {
-          waiters.push(check);
-        }
-      };
-      waiters.push(check);
-    });
-  }
-
-  return {
-    ws,
-    async ready() {
-      if (ws.readyState !== WebSocket.OPEN) {
-        await once(ws, 'open');
-      }
-    },
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    nextPacket,
-    async close(sendLeave = false) {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
-        const closed = once(ws, 'close');
-        ws.close();
-        await closed;
-      }
-    },
-  };
-}
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 32,
+  maxPlayersPerIp: 32,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+};
 
 function createDeferred() {
   let resolve;
@@ -119,22 +40,22 @@ test('async hashPasscode and verifyPasscodeHash preserve salt/key format and tim
 test('host disconnect during an in-flight room_settings passcode update does not apply stale passcode', async (t) => {
   const gate = createDeferred();
   let hashStarted = false;
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     hashPasscode: async (passcode, salt) => {
       hashStarted = true;
       await gate.promise;
       return hashPasscode(passcode, salt);
     },
   });
-  t.after(() => srv.stop());
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'inflight-host-drop');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'inflight-host-drop' });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'OriginalHost' });
   await host.nextPacket((p) => p.type === 'welcome');
 
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'inflight-host-drop');
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'inflight-host-drop' });
   t.after(() => guest.close(true));
   await guest.ready();
   guest.send({ type: 'join', name: 'NextHost' });
@@ -163,7 +84,7 @@ test('host disconnect during an in-flight room_settings passcode update does not
   assert.equal(room.locked, false, 'stale lock state from disconnected host must not apply');
 
   // New visitor can still join without a passcode
-  const newcomer = connectClient(srv.wsOrigin, srv.origin, 'inflight-host-drop');
+  const newcomer = connectRoomClient(t, srv.origin, { roomId: 'inflight-host-drop' });
   t.after(() => newcomer.close(true));
   await newcomer.ready();
   newcomer.send({ type: 'join', name: 'Newcomer' });
@@ -174,7 +95,8 @@ test('host disconnect during an in-flight room_settings passcode update does not
 test('per-socket in-flight guard and stricter cooldown throttle room_settings passcode updates', async (t) => {
   let gate = createDeferred();
   let hashCalls = 0;
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     passcodeUpdateBurst: 2,
     passcodeUpdateIntervalMs: 5_000,
     hashPasscode: async (passcode, salt) => {
@@ -183,9 +105,8 @@ test('per-socket in-flight guard and stricter cooldown throttle room_settings pa
       return hashPasscode(passcode, salt);
     },
   });
-  t.after(() => srv.stop());
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'throttle-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'throttle-room' });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'Host' });
@@ -230,7 +151,8 @@ test('global scrypt concurrency cap rejects excess concurrent joins and host pas
   const gate = createDeferred();
   let active = 0;
   let maxObserved = 0;
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     maxConcurrentScrypt: 2,
     hashPasscode: async (passcode, salt) => {
       active += 1;
@@ -243,11 +165,10 @@ test('global scrypt concurrency cap rejects excess concurrent joins and host pas
       }
     },
   });
-  t.after(() => srv.stop());
 
-  const host1 = connectClient(srv.wsOrigin, srv.origin, 'cap-room-1');
-  const host2 = connectClient(srv.wsOrigin, srv.origin, 'cap-room-2');
-  const host3 = connectClient(srv.wsOrigin, srv.origin, 'cap-room-3');
+  const host1 = connectRoomClient(t, srv.origin, { roomId: 'cap-room-1' });
+  const host2 = connectRoomClient(t, srv.origin, { roomId: 'cap-room-2' });
+  const host3 = connectRoomClient(t, srv.origin, { roomId: 'cap-room-3' });
   t.after(() => host1.close(true));
   t.after(() => host2.close(true));
   t.after(() => host3.close(true));
@@ -276,7 +197,7 @@ test('global scrypt concurrency cap rejects excess concurrent joins and host pas
   assert.equal(host3Rej.reason, 'rate_limited');
 
   // A new passcode join while cap is saturated must be rejected with join_rate_limited
-  const blockedJoin = connectClient(srv.wsOrigin, srv.origin, 'cap-room-4');
+  const blockedJoin = connectRoomClient(t, srv.origin, { roomId: 'cap-room-4' });
   await blockedJoin.ready();
   blockedJoin.send({ type: 'join', name: 'Joiner', passcode: 'new-pass' });
   const joinErr = await blockedJoin.nextPacket((p) => p.type === 'error');
@@ -298,7 +219,8 @@ test('global scrypt concurrency cap rejects excess concurrent joins and host pas
 test('simultaneous joins creating the same new custom room ID create only one room and validate the second client against it', async (t) => {
   const gateA = createDeferred();
   const gateB = createDeferred();
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     maxConcurrentScrypt: 4,
     hashPasscode: async (passcode, salt) => {
       if (passcode === 'alpha-pass') await gateA.promise;
@@ -306,10 +228,9 @@ test('simultaneous joins creating the same new custom room ID create only one ro
       return hashPasscode(passcode, salt);
     },
   });
-  t.after(() => srv.stop());
 
-  const clientA = connectClient(srv.wsOrigin, srv.origin, 'race-room');
-  const clientB = connectClient(srv.wsOrigin, srv.origin, 'race-room');
+  const clientA = connectRoomClient(t, srv.origin, { roomId: 'race-room' });
+  const clientB = connectRoomClient(t, srv.origin, { roomId: 'race-room' });
   t.after(() => clientA.close(true));
   t.after(() => clientB.close(true));
   await Promise.all([clientA.ready(), clientB.ready()]);
@@ -348,7 +269,8 @@ test('concurrent GET /api/rooms requests complete and interleave while a 4-host 
   let completedHashes = 0;
   const allStarted = createDeferred();
 
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     maxConnectionsPerIp: 16,
     maxPlayersPerIp: 4,
     maxConcurrentScrypt: 4,
@@ -365,11 +287,10 @@ test('concurrent GET /api/rooms requests complete and interleave while a 4-host 
       }
     },
   });
-  t.after(() => srv.stop());
 
   const hosts = [];
   for (let i = 0; i < 4; i++) {
-    const client = connectClient(srv.wsOrigin, srv.origin, `burst-room-${i}`);
+    const client = connectRoomClient(t, srv.origin, { roomId: `burst-room-${i}` });
     t.after(() => client.close(true));
     await client.ready();
     client.send({ type: 'join', name: `Host${i}` });
@@ -440,7 +361,8 @@ test('in-flight guest join with old passcode is rejected when host rotates passc
   const verifyGate = createDeferred();
   let pausedOnce = false;
 
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     verifyPasscodeHash: async (passcode, salt, expectedHash) => {
       if (!pausedOnce && passcode === 'pass-old') {
         pausedOnce = true;
@@ -450,9 +372,8 @@ test('in-flight guest join with old passcode is rejected when host rotates passc
       return verifyPasscodeHash(passcode, salt, expectedHash);
     },
   });
-  t.after(() => srv.stop());
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'passcode-rotate-race');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'passcode-rotate-race' });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'Host', passcode: 'pass-old' });
@@ -461,7 +382,7 @@ test('in-flight guest join with old passcode is rejected when host rotates passc
   assert.equal(hostWelcome.roomSettings.hasPasscode, true);
 
   // Guest begins joining with the old passcode; pause its async scrypt verification
-  const staleGuest = connectClient(srv.wsOrigin, srv.origin, 'passcode-rotate-race');
+  const staleGuest = connectRoomClient(t, srv.origin, { roomId: 'passcode-rotate-race' });
   t.after(() => staleGuest.close(true));
   await staleGuest.ready();
   staleGuest.send({ type: 'join', name: 'StaleGuest', passcode: 'pass-old' });
@@ -483,7 +404,7 @@ test('in-flight guest join with old passcode is rejected when host rotates passc
   assert.equal(roomAfterReject.players, 1, 'guest with revoked passcode must not be admitted');
 
   // A new guest joining with the rotated passcode succeeds
-  const validGuest = connectClient(srv.wsOrigin, srv.origin, 'passcode-rotate-race');
+  const validGuest = connectRoomClient(t, srv.origin, { roomId: 'passcode-rotate-race' });
   t.after(() => validGuest.close(true));
   await validGuest.ready();
   validGuest.send({ type: 'join', name: 'ValidGuest', passcode: 'pass-new' });
@@ -496,22 +417,22 @@ test('in-flight guest join with valid passcode succeeds if host clears passcode 
   const verifyStarted = createDeferred();
   const verifyGate = createDeferred();
 
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     verifyPasscodeHash: async (passcode, salt, expectedHash) => {
       verifyStarted.resolve();
       await verifyGate.promise;
       return verifyPasscodeHash(passcode, salt, expectedHash);
     },
   });
-  t.after(() => srv.stop());
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'passcode-clear-race');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'passcode-clear-race' });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'Host', passcode: 'pass-old' });
   await host.nextPacket((p) => p.type === 'welcome');
 
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'passcode-clear-race');
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'passcode-clear-race' });
   t.after(() => guest.close(true));
   await guest.ready();
   guest.send({ type: 'join', name: 'Guest', passcode: 'pass-old' });

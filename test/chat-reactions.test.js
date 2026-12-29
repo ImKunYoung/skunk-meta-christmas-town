@@ -5,8 +5,6 @@ import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import vm from 'node:vm';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import {
   applyReactionDelta,
   CHAT_REACTION_EMOJIS,
@@ -33,42 +31,11 @@ import {
 } from '../src/chat-format.js';
 import { restoreFocusBeforeHide } from '../src/focus.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const hudShellJs = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
 const hudShellCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 const hudSessionJs = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-
-async function startServer(t) {
-  const { http, stop } = createCityServer();
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  t.after(() => {
-    if (http.listening) return stop();
-  });
-  return { origin: `http://127.0.0.1:${http.address().port}` };
-}
-
-async function connectClient(origin, name, headers = {}) {
-  const wsUrl = `${origin.replace('http:', 'ws:')}/room`;
-  const wire = new WebSocket(wsUrl, { origin, ...headers });
-  const inbox = [];
-  wire.on('message', (data, binary) => {
-    if (!binary) inbox.push(JSON.parse(data.toString()));
-  });
-  await once(wire, 'open');
-  const send = (packet) => wire.send(JSON.stringify(packet));
-  async function take(type, timeoutMs = 2_000) {
-    const signal = AbortSignal.timeout(timeoutMs);
-    for (;;) {
-      const idx = inbox.findIndex((packet) => packet.type === type);
-      if (idx >= 0) return inbox.splice(idx, 1)[0];
-      await once(wire, 'message', { signal });
-    }
-  }
-  send({ type: 'join', name });
-  const welcome = await take('welcome');
-  return { wire, inbox, send, take, welcome };
-}
 
 function createFakeDom() {
   class FakeNode {
@@ -269,15 +236,15 @@ test('server assigns unique messageId across room, nearby, and DM messages and r
   let fakeNow = 100_000;
   t.mock.method(performance, 'now', () => fakeNow);
 
-  const { origin } = await startServer(t);
-  const alma = await connectClient(origin, 'Alma');
-  const beto = await connectClient(origin, 'Beto');
+  const { origin } = await startRoomServer(t);
+  const alma = await joinRoomClient(t, origin, 'Alma');
+  const beto = await joinRoomClient(t, origin, 'Beto');
 
   // 1. Room message
   fakeNow += 500;
   alma.send({ type: 'chat', text: 'Hello plaza!' });
-  const roomMsgA = await alma.take('chat');
-  const roomMsgB = await beto.take('chat');
+  const roomMsgA = await alma.nextPacket('chat');
+  const roomMsgB = await beto.nextPacket('chat');
   assert.equal(typeof roomMsgA.messageId, 'string');
   assert.ok(roomMsgA.messageId.length > 0);
   assert.equal(roomMsgB.messageId, roomMsgA.messageId);
@@ -285,8 +252,8 @@ test('server assigns unique messageId across room, nearby, and DM messages and r
   // 2. Nearby message
   fakeNow += 500;
   alma.send({ type: 'chat', text: 'Hello nearby!', scope: 'nearby' });
-  const nearbyMsgA = await alma.take('chat');
-  const nearbyMsgB = await beto.take('chat');
+  const nearbyMsgA = await alma.nextPacket('chat');
+  const nearbyMsgB = await beto.nextPacket('chat');
   assert.equal(typeof nearbyMsgA.messageId, 'string');
   assert.equal(nearbyMsgB.messageId, nearbyMsgA.messageId);
   assert.notEqual(nearbyMsgA.messageId, roomMsgA.messageId);
@@ -294,8 +261,8 @@ test('server assigns unique messageId across room, nearby, and DM messages and r
   // 3. Direct message
   fakeNow += 500;
   alma.send({ type: 'chat', text: 'Secret DM', to: beto.welcome.self.id });
-  const dmMsgA = await alma.take('chat');
-  const dmMsgB = await beto.take('chat');
+  const dmMsgA = await alma.nextPacket('chat');
+  const dmMsgB = await beto.nextPacket('chat');
   assert.equal(typeof dmMsgA.messageId, 'string');
   assert.equal(dmMsgB.messageId, dmMsgA.messageId);
   assert.notEqual(dmMsgA.messageId, roomMsgA.messageId);
@@ -304,8 +271,8 @@ test('server assigns unique messageId across room, nearby, and DM messages and r
   // Toggle reactions on the room message
   fakeNow += 300;
   alma.send({ type: 'chat_react', messageId: roomMsgA.messageId, emoji: '❤️' });
-  const react1A = await alma.take('chat_react');
-  const react1B = await beto.take('chat_react');
+  const react1A = await alma.nextPacket('chat_react');
+  const react1B = await beto.nextPacket('chat_react');
   assert.deepEqual(react1A, {
     type: 'chat_react',
     messageId: roomMsgA.messageId,
@@ -318,8 +285,8 @@ test('server assigns unique messageId across room, nearby, and DM messages and r
 
   fakeNow += 300;
   beto.send({ type: 'chat_react', messageId: roomMsgA.messageId, emoji: '❤️' });
-  const react2A = await alma.take('chat_react');
-  const react2B = await beto.take('chat_react');
+  const react2A = await alma.nextPacket('chat_react');
+  const react2B = await beto.nextPacket('chat_react');
   assert.deepEqual(react2A, {
     type: 'chat_react',
     messageId: roomMsgA.messageId,
@@ -330,7 +297,7 @@ test('server assigns unique messageId across room, nearby, and DM messages and r
   assert.deepEqual(react2B, react2A);
 
   // Late joiner sees compact projected reaction summaries in welcome.history
-  const carla = await connectClient(origin, 'Carla');
+  const carla = await joinRoomClient(t, origin, 'Carla');
   assert.equal(carla.welcome.history.length, 1);
   assert.equal(carla.welcome.history[0].messageId, roomMsgA.messageId);
   assert.deepEqual(carla.welcome.history[0].reactions, {
@@ -340,8 +307,8 @@ test('server assigns unique messageId across room, nearby, and DM messages and r
   // Toggling off broadcasts active: false delta and removes emoji when count reaches zero
   fakeNow += 300;
   alma.send({ type: 'chat_react', messageId: roomMsgA.messageId, emoji: '❤️' });
-  const react3 = await alma.take('chat_react');
-  await beto.take('chat_react');
+  const react3 = await alma.nextPacket('chat_react');
+  await beto.nextPacket('chat_react');
   assert.deepEqual(react3, {
     type: 'chat_react',
     messageId: roomMsgA.messageId,
@@ -352,7 +319,7 @@ test('server assigns unique messageId across room, nearby, and DM messages and r
 
   fakeNow += 300;
   beto.send({ type: 'chat_react', messageId: roomMsgA.messageId, emoji: '❤️' });
-  const react4 = await beto.take('chat_react');
+  const react4 = await beto.nextPacket('chat_react');
   assert.deepEqual(react4, {
     type: 'chat_react',
     messageId: roomMsgA.messageId,
@@ -361,7 +328,7 @@ test('server assigns unique messageId across room, nearby, and DM messages and r
     active: false,
   });
 
-  const diego = await connectClient(origin, 'Diego');
+  const diego = await joinRoomClient(t, origin, 'Diego');
   assert.deepEqual(diego.welcome.history[0].reactions, {});
 });
 
@@ -369,16 +336,16 @@ test('server enforces DM/nearby audience isolation, block rejection, emoji allow
   let fakeNow = 200_000;
   t.mock.method(performance, 'now', () => fakeNow);
 
-  const { origin } = await startServer(t);
-  const alma = await connectClient(origin, 'Alma');
-  const beto = await connectClient(origin, 'Beto');
-  const carla = await connectClient(origin, 'Carla');
+  const { origin } = await startRoomServer(t);
+  const alma = await joinRoomClient(t, origin, 'Alma');
+  const beto = await joinRoomClient(t, origin, 'Beto');
+  const carla = await joinRoomClient(t, origin, 'Carla');
 
   // DM reaction syncs only between Alma and Beto, never Carla
   fakeNow += 500;
   alma.send({ type: 'chat', text: 'DM for Beto', to: beto.welcome.self.id });
-  const dm = await alma.take('chat');
-  await beto.take('chat');
+  const dm = await alma.nextPacket('chat');
+  await beto.nextPacket('chat');
 
   // Carla cannot react to Alma/Beto's DM
   fakeNow += 300;
@@ -389,8 +356,8 @@ test('server enforces DM/nearby audience isolation, block rejection, emoji allow
   // Valid DM reaction from Beto reaches Alma and Beto only
   fakeNow += 300;
   beto.send({ type: 'chat_react', messageId: dm.messageId, emoji: '🎉' });
-  const dmReactAlma = await alma.take('chat_react');
-  const dmReactBeto = await beto.take('chat_react');
+  const dmReactAlma = await alma.nextPacket('chat_react');
+  const dmReactBeto = await beto.nextPacket('chat_react');
   assert.deepEqual(dmReactAlma, {
     type: 'chat_react',
     messageId: dm.messageId,
@@ -409,12 +376,12 @@ test('server enforces DM/nearby audience isolation, block rejection, emoji allow
 
   // Blocking rejects DM reactions in both directions with chat_error: reaction_blocked
   beto.send({ type: 'block_peer', targetId: alma.welcome.self.id, blocked: true });
-  await beto.take('block_peer');
+  await beto.nextPacket('block_peer');
   fakeNow += 300;
   alma.send({ type: 'chat_react', messageId: dm.messageId, emoji: '🔥' });
   beto.send({ type: 'chat_react', messageId: dm.messageId, emoji: '🔥' });
-  const almaBlockErr = await alma.take('chat_error');
-  const betoBlockErr = await beto.take('chat_error');
+  const almaBlockErr = await alma.nextPacket('chat_error');
+  const betoBlockErr = await beto.nextPacket('chat_error');
   assert.equal(almaBlockErr.code, 'reaction_blocked');
   assert.equal(betoBlockErr.code, 'reaction_blocked');
   await delay(40);
@@ -435,42 +402,42 @@ test('server enforces DM/nearby audience isolation, block rejection, emoji allow
   for (let i = 1; i <= 80; i += 1) {
     fakeNow += 500;
     carla.send({ type: 'chat', text: `Room #${i}` });
-    const msg = await carla.take('chat');
+    const msg = await carla.nextPacket('chat');
     if (i === 1) firstMessageId = msg.messageId;
     if (i === 2) secondMessageId = msg.messageId;
   }
-  const historyWatcher = await connectClient(origin, 'Watcher');
+  const historyWatcher = await joinRoomClient(t, origin, 'Watcher');
   assert.equal(
     historyWatcher.welcome.history.length,
     30,
     'welcome.history must remain capped at 30 messages',
   );
-  historyWatcher.wire.close();
+  historyWatcher.ws.close();
 
   // Message #1 is still reactable at 80 messages (even though evicted from 30-message welcome.history)
   fakeNow += 500;
   carla.send({ type: 'chat_react', messageId: firstMessageId, emoji: '👏' });
-  const reactAt80 = await carla.take('chat_react');
+  const reactAt80 = await carla.nextPacket('chat_react');
   assert.equal(reactAt80.messageId, firstMessageId);
   assert.equal(reactAt80.active, true);
 
   // 81st room message evicts message #1 -> returns chat_error: reaction_expired; message #2 stays reactable
   fakeNow += 500;
   carla.send({ type: 'chat', text: 'Room #81' });
-  await carla.take('chat');
+  await carla.nextPacket('chat');
   fakeNow += 500;
   carla.send({ type: 'chat_react', messageId: firstMessageId, emoji: '👏' });
-  const expiredErr = await carla.take('chat_error');
+  const expiredErr = await carla.nextPacket('chat_error');
   assert.equal(expiredErr.code, 'reaction_expired');
   fakeNow += 500;
   carla.send({ type: 'chat_react', messageId: secondMessageId, emoji: '🔥' });
-  const secondReact = await carla.take('chat_react');
+  const secondReact = await carla.nextPacket('chat_react');
   assert.equal(secondReact.messageId, secondMessageId);
 
   // Rate-limiting burst on chat_react emits chat_error: reaction_rate_limited
   fakeNow += 2_000;
   carla.send({ type: 'chat', text: 'Rate limit target' });
-  const targetMsg = await carla.take('chat');
+  const targetMsg = await carla.nextPacket('chat');
   const emojis = ['👋', '👏', '🎉', '❤️', '😊', '😂', '🔥', '✨'];
   for (const emoji of emojis) {
     carla.send({ type: 'chat_react', messageId: targetMsg.messageId, emoji });
@@ -791,20 +758,20 @@ test('welcome.history stays under 16 KiB and chat_react stays delta-only across 
   let fakeNow = 300_000;
   t.mock.method(performance, 'now', () => fakeNow);
 
-  const { origin } = await startServer(t);
-  const anchor = await connectClient(origin, 'Anchor');
+  const { origin } = await startRoomServer(t);
+  const anchor = await joinRoomClient(t, origin, 'Anchor');
   const emojis = CHAT_REACTION_EMOJIS.map((item) => item.emoji);
   const messageIds = [];
   for (let i = 0; i < 30; i += 1) {
     fakeNow += 500;
     anchor.send({ type: 'chat', text: `Plaza message #${i + 1}` });
-    const msg = await anchor.take('chat');
+    const msg = await anchor.nextPacket('chat');
     messageIds.push(msg.messageId);
   }
 
   let departedId = '';
   for (let v = 0; v < 100; v += 1) {
-    const visitor = await connectClient(origin, `Visitor${v}`);
+    const visitor = await joinRoomClient(t, origin, `Visitor${v}`);
     if (v === 0) departedId = visitor.welcome.self.id;
     for (const msgId of messageIds) {
       for (let offset = 0; offset < emojis.length; offset += 5) {
@@ -814,16 +781,16 @@ test('welcome.history stays under 16 KiB and chat_react stays delta-only across 
           visitor.send({ type: 'chat_react', messageId: msgId, emoji });
         }
         for (let e = 0; e < chunk.length; e += 1) {
-          await visitor.take('chat_react');
+          await visitor.nextPacket('chat_react');
         }
       }
     }
     visitor.send({ type: 'leave' });
-    await once(visitor.wire, 'close');
+    await once(visitor.ws, 'close');
     anchor.inbox.length = 0;
   }
 
-  const lateJoiner = await connectClient(origin, 'LateJoiner');
+  const lateJoiner = await joinRoomClient(t, origin, 'LateJoiner');
   const historyJson = JSON.stringify(lateJoiner.welcome.history);
   const historyBytes = Buffer.byteLength(historyJson, 'utf8');
   assert.ok(
@@ -844,7 +811,7 @@ test('welcome.history stays under 16 KiB and chat_react stays delta-only across 
 
   // Blocking a departed visitor does not retroactively subtract anonymous departed counts
   lateJoiner.send({ type: 'block_peer', targetId: departedId, blocked: true });
-  const departedBlockAck = await lateJoiner.take('block_peer');
+  const departedBlockAck = await lateJoiner.nextPacket('block_peer');
   assert.deepEqual(departedBlockAck, {
     type: 'block_peer',
     targetId: departedId,
@@ -854,7 +821,7 @@ test('welcome.history stays under 16 KiB and chat_react stays delta-only across 
   // Live chat_react broadcast omits full reactions map and stays near ~145 bytes
   fakeNow += 2_000;
   lateJoiner.send({ type: 'chat_react', messageId: messageIds[0], emoji: '❤️' });
-  const liveReact = await lateJoiner.take('chat_react');
+  const liveReact = await lateJoiner.nextPacket('chat_react');
   assert.deepEqual(liveReact, {
     type: 'chat_react',
     messageId: messageIds[0],
@@ -874,56 +841,56 @@ test('block_peer returns projected reactionUpdates for room and eligible scoped 
   let fakeNow = 400_000;
   t.mock.method(performance, 'now', () => fakeNow);
 
-  const { origin } = await startServer(t);
-  const alma = await connectClient(origin, 'Alma');
-  const beto = await connectClient(origin, 'Beto');
-  const carla = await connectClient(origin, 'Carla');
+  const { origin } = await startRoomServer(t);
+  const alma = await joinRoomClient(t, origin, 'Alma');
+  const beto = await joinRoomClient(t, origin, 'Beto');
+  const carla = await joinRoomClient(t, origin, 'Carla');
 
   // Alma posts a room message and a DM to Beto
   fakeNow += 500;
   alma.send({ type: 'chat', text: 'Shared plaza message' });
-  const roomMsg = await alma.take('chat');
-  await beto.take('chat');
-  await carla.take('chat');
+  const roomMsg = await alma.nextPacket('chat');
+  await beto.nextPacket('chat');
+  await carla.nextPacket('chat');
 
   fakeNow += 500;
   alma.send({ type: 'chat', text: 'Private DM', to: beto.welcome.self.id });
-  const dmMsg = await alma.take('chat');
-  await beto.take('chat');
+  const dmMsg = await alma.nextPacket('chat');
+  await beto.nextPacket('chat');
 
   // Alma, Beto, and Carla react on roomMsg; Beto reacts on dmMsg
   fakeNow += 500;
   alma.send({ type: 'chat_react', messageId: roomMsg.messageId, emoji: '❤️' });
-  await alma.take('chat_react');
-  await beto.take('chat_react');
-  await carla.take('chat_react');
+  await alma.nextPacket('chat_react');
+  await beto.nextPacket('chat_react');
+  await carla.nextPacket('chat_react');
 
   fakeNow += 500;
   beto.send({ type: 'chat_react', messageId: roomMsg.messageId, emoji: '❤️' });
-  await alma.take('chat_react');
-  await beto.take('chat_react');
-  await carla.take('chat_react');
+  await alma.nextPacket('chat_react');
+  await beto.nextPacket('chat_react');
+  await carla.nextPacket('chat_react');
 
   fakeNow += 500;
   beto.send({ type: 'chat_react', messageId: roomMsg.messageId, emoji: '🔥' });
-  await alma.take('chat_react');
-  await beto.take('chat_react');
-  await carla.take('chat_react');
+  await alma.nextPacket('chat_react');
+  await beto.nextPacket('chat_react');
+  await carla.nextPacket('chat_react');
 
   fakeNow += 500;
   carla.send({ type: 'chat_react', messageId: roomMsg.messageId, emoji: '❤️' });
-  await alma.take('chat_react');
-  await beto.take('chat_react');
-  await carla.take('chat_react');
+  await alma.nextPacket('chat_react');
+  await beto.nextPacket('chat_react');
+  await carla.nextPacket('chat_react');
 
   fakeNow += 500;
   beto.send({ type: 'chat_react', messageId: dmMsg.messageId, emoji: '🎉' });
-  await alma.take('chat_react');
-  await beto.take('chat_react');
+  await alma.nextPacket('chat_react');
+  await beto.nextPacket('chat_react');
 
   // Alma blocks Beto -> receives projected updates for both roomMsg and dmMsg
   alma.send({ type: 'block_peer', targetId: beto.welcome.self.id, blocked: true });
-  const almaBlockAck = await alma.take('block_peer');
+  const almaBlockAck = await alma.nextPacket('block_peer');
   assert.equal(almaBlockAck.blocked, true);
   assert.deepEqual(almaBlockAck.reactionUpdates, {
     [roomMsg.messageId]: { '❤️': { count: 2, selfReacted: true } },
@@ -932,7 +899,7 @@ test('block_peer returns projected reactionUpdates for room and eligible scoped 
 
   // Carla blocks Beto -> receives projected update for roomMsg ONLY, never Alma/Beto's DM
   carla.send({ type: 'block_peer', targetId: beto.welcome.self.id, blocked: true });
-  const carlaBlockAck = await carla.take('block_peer');
+  const carlaBlockAck = await carla.nextPacket('block_peer');
   assert.equal(carlaBlockAck.blocked, true);
   assert.deepEqual(carlaBlockAck.reactionUpdates, {
     [roomMsg.messageId]: { '❤️': { count: 2, selfReacted: true } },
@@ -946,7 +913,7 @@ test('block_peer returns projected reactionUpdates for room and eligible scoped 
   // Alma unblocks Beto -> restores Beto's reactions on both roomMsg and dmMsg
   fakeNow += 1_000;
   alma.send({ type: 'block_peer', targetId: beto.welcome.self.id, blocked: false });
-  const almaUnblockAck = await alma.take('block_peer');
+  const almaUnblockAck = await alma.nextPacket('block_peer');
   assert.equal(almaUnblockAck.blocked, false);
   assert.deepEqual(almaUnblockAck.reactionUpdates, {
     [roomMsg.messageId]: {
@@ -960,30 +927,16 @@ test('block_peer returns projected reactionUpdates for room and eligible scoped 
 
   // Carla reconnects with resumeToken while still blocking Beto -> welcome.history excludes Beto
   const carlaResume = carla.welcome.resumeToken;
-  const closed = once(carla.wire, 'close');
-  carla.wire.terminate();
+  const closed = once(carla.ws, 'close');
+  carla.ws.terminate();
   await closed;
 
-  const wsUrl = `${origin.replace('http:', 'ws:')}/room`;
-  const resumedWire = new WebSocket(wsUrl, { origin });
-  const resumedInbox = [];
-  resumedWire.on('message', (data, binary) => {
-    if (!binary) resumedInbox.push(JSON.parse(data.toString()));
-  });
-  await once(resumedWire, 'open');
-  resumedWire.send(JSON.stringify({ type: 'join', name: 'Carla', resumeToken: carlaResume }));
-  const resumedWelcome = await (async () => {
-    for (;;) {
-      const idx = resumedInbox.findIndex((p) => p.type === 'welcome');
-      if (idx >= 0) return resumedInbox.splice(idx, 1)[0];
-      await once(resumedWire, 'message');
-    }
-  })();
-  assert.equal(resumedWelcome.resumed, true);
-  assert.deepEqual(resumedWelcome.history[0].reactions, {
+  const resumed = await joinRoomClient(t, origin, 'Carla', { resumeToken: carlaResume });
+  assert.equal(resumed.welcome.resumed, true);
+  assert.deepEqual(resumed.welcome.history[0].reactions, {
     '❤️': { count: 2 },
   });
-  resumedWire.close();
+  await resumed.close();
 });
 
 test('populateChatLine renders inline action row with .chat-react-trigger beside .chat-reply-btn, auto-closes on click, and refreshes locale', () => {
@@ -1219,15 +1172,15 @@ test('server tracks 80 nearby and 80 DM messages independently for reactions', a
   let fakeNow = 500_000;
   t.mock.method(performance, 'now', () => fakeNow);
 
-  const { origin } = await startServer(t);
-  const alma = await connectClient(origin, 'Alma');
-  const beto = await connectClient(origin, 'Beto');
+  const { origin } = await startRoomServer(t);
+  const alma = await joinRoomClient(t, origin, 'Alma');
+  const beto = await joinRoomClient(t, origin, 'Beto');
 
   let firstNearbyId = '';
   for (let i = 1; i <= 80; i += 1) {
     fakeNow += 500;
     alma.send({ type: 'chat', text: `Nearby #${i}`, scope: 'nearby' });
-    const msg = await alma.take('chat');
+    const msg = await alma.nextPacket('chat');
     if (i === 1) firstNearbyId = msg.messageId;
   }
 
@@ -1235,36 +1188,36 @@ test('server tracks 80 nearby and 80 DM messages independently for reactions', a
   for (let i = 1; i <= 80; i += 1) {
     fakeNow += 500;
     alma.send({ type: 'chat', text: `DM #${i}`, to: beto.welcome.self.id });
-    const msg = await alma.take('chat');
+    const msg = await alma.nextPacket('chat');
     if (i === 1) firstDmId = msg.messageId;
   }
 
   // 80 DMs must not evict nearby message #1, and DM #1 must remain reactable
   fakeNow += 1_000;
   alma.send({ type: 'chat_react', messageId: firstNearbyId, emoji: '👋' });
-  const nearbyReact = await alma.take('chat_react');
+  const nearbyReact = await alma.nextPacket('chat_react');
   assert.equal(nearbyReact.messageId, firstNearbyId);
 
   fakeNow += 500;
   alma.send({ type: 'chat_react', messageId: firstDmId, emoji: '❤️' });
-  const dmReact = await alma.take('chat_react');
+  const dmReact = await alma.nextPacket('chat_react');
   assert.equal(dmReact.messageId, firstDmId);
 
   // 81st nearby and 81st DM each evict their respective #1 message
   fakeNow += 500;
   alma.send({ type: 'chat', text: 'Nearby #81', scope: 'nearby' });
-  await alma.take('chat');
+  await alma.nextPacket('chat');
   fakeNow += 500;
   alma.send({ type: 'chat_react', messageId: firstNearbyId, emoji: '👋' });
-  const nearbyExpired = await alma.take('chat_error');
+  const nearbyExpired = await alma.nextPacket('chat_error');
   assert.equal(nearbyExpired.code, 'reaction_expired');
 
   fakeNow += 500;
   alma.send({ type: 'chat', text: 'DM #81', to: beto.welcome.self.id });
-  await alma.take('chat');
+  await alma.nextPacket('chat');
   fakeNow += 500;
   alma.send({ type: 'chat_react', messageId: firstDmId, emoji: '❤️' });
-  const dmExpired = await alma.take('chat_error');
+  const dmExpired = await alma.nextPacket('chat_error');
   assert.equal(dmExpired.code, 'reaction_expired');
 });
 

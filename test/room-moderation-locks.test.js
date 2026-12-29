@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { test } from 'node:test';
-import WebSocket from 'ws';
-import { createCityServer } from '../server/index.js';
 import { VOICE_SAMPLES } from '../shared/voice.js';
 import {
   createHudRoomSwitcherController,
@@ -12,121 +9,15 @@ import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 import { createOfflineChatOutboxController } from '../src/offline-chat-outbox.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const HANGUL = /[가-힣]/;
-
-async function startTestServer(options = {}) {
-  const { http, stop } = createCityServer(null, {
-    maxConnectionsPerIp: 32,
-    maxPlayersPerIp: 32,
-    joinRateBurst: 64,
-    joinRateIntervalMs: 500,
-    ...options,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  const { port } = http.address();
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    wsOrigin: `ws://127.0.0.1:${port}`,
-    stop,
-  };
-}
-
-function connectClient(wsOrigin, origin, roomId = 'main') {
-  const url =
-    roomId && roomId !== 'main'
-      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
-      : `${wsOrigin}/room`;
-  const ws = new WebSocket(url, { headers: { origin } });
-  const queue = [];
-  const waiters = [];
-  const binaryQueue = [];
-  const binaryWaiters = [];
-
-  ws.on('error', () => {});
-  ws.on('message', (data, binary) => {
-    if (binary) {
-      if (binaryWaiters.length > 0) {
-        const next = binaryWaiters.shift();
-        next(data);
-      } else {
-        binaryQueue.push(data);
-      }
-      return;
-    }
-    const packet = JSON.parse(data.toString('utf8'));
-    const waiterIdx = waiters.findIndex((w) => w.predicate(packet));
-    if (waiterIdx !== -1) {
-      const [matched] = waiters.splice(waiterIdx, 1);
-      matched.resolve(packet);
-    } else {
-      queue.push(packet);
-    }
-  });
-
-  function nextPacket(predicate = () => true, timeoutMs = 4000) {
-    return new Promise((resolve, reject) => {
-      const idx = queue.findIndex(predicate);
-      if (idx !== -1) {
-        resolve(queue.splice(idx, 1)[0]);
-        return;
-      }
-      const entry = {
-        predicate,
-        resolve(packet) {
-          clearTimeout(timer);
-          resolve(packet);
-        },
-      };
-      const timer = setTimeout(() => {
-        const waiterIdx = waiters.indexOf(entry);
-        if (waiterIdx !== -1) waiters.splice(waiterIdx, 1);
-        reject(new Error('Timed out waiting for WebSocket packet'));
-      }, timeoutMs);
-      waiters.push(entry);
-    });
-  }
-
-  function nextBinary(timeoutMs = 350) {
-    return new Promise((resolve, reject) => {
-      if (binaryQueue.length > 0) {
-        resolve(binaryQueue.shift());
-        return;
-      }
-      const timer = setTimeout(() => reject(new Error('Timed out waiting for binary')), timeoutMs);
-      binaryWaiters.push((frame) => {
-        clearTimeout(timer);
-        resolve(frame);
-      });
-    });
-  }
-
-  return {
-    ws,
-    async ready() {
-      if (ws.readyState !== WebSocket.OPEN) {
-        await once(ws, 'open');
-      }
-    },
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    sendBinary(buf) {
-      ws.send(buf);
-    },
-    nextPacket,
-    nextBinary,
-    async close(sendLeave = false) {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
-        const closed = once(ws, 'close');
-        ws.close();
-        await closed;
-      }
-    },
-  };
-}
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 32,
+  maxPlayersPerIp: 32,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+};
 
 function makeMockElement(tagName, id = '') {
   const attrs = new Map();
@@ -205,11 +96,10 @@ function makeMockElement(tagName, id = '') {
 }
 
 test('host micsLocked mutes non-hosts immediately, blocks non-host unmute and voice frames, keeps host unmuted, and delivers state to late joiners', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'stage-talk');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'stage-talk');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'stage-talk' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'stage-talk' });
   t.after(() => host.close(true));
   t.after(() => guest.close(true));
 
@@ -272,7 +162,7 @@ test('host micsLocked mutes non-hosts immediately, blocks non-host unmute and vo
   await assert.rejects(() => host.nextBinary(250), /Timed out waiting for binary/);
 
   // Late joiner receives micsLocked: true in welcome.roomSettings
-  const late = connectClient(srv.wsOrigin, srv.origin, 'stage-talk');
+  const late = connectRoomClient(t, srv.origin, { roomId: 'stage-talk' });
   t.after(() => late.close(true));
   await late.ready();
   late.send({ type: 'join', name: 'LateValeria' });
@@ -282,12 +172,11 @@ test('host micsLocked mutes non-hosts immediately, blocks non-host unmute and vo
 });
 
 test('host chatPaused blocks non-host room and nearby chat with chat_paused, permits host announcements and DMs, and transfers bypass on host disconnect', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'announcement-hall');
-  const guest1 = connectClient(srv.wsOrigin, srv.origin, 'announcement-hall');
-  const guest2 = connectClient(srv.wsOrigin, srv.origin, 'announcement-hall');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'announcement-hall' });
+  const guest1 = connectRoomClient(t, srv.origin, { roomId: 'announcement-hall' });
+  const guest2 = connectRoomClient(t, srv.origin, { roomId: 'announcement-hall' });
   t.after(() => host.close(true));
   t.after(() => guest1.close(true));
   t.after(() => guest2.close(true));
@@ -376,12 +265,11 @@ test('host chatPaused blocks non-host room and nearby chat with chat_paused, per
 });
 
 test('host chatPaused blocks non-host room and nearby chat_edit while preserving DM, host, and promoted-host edits', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'edit-pause-hall');
-  const guest1 = connectClient(srv.wsOrigin, srv.origin, 'edit-pause-hall');
-  const guest2 = connectClient(srv.wsOrigin, srv.origin, 'edit-pause-hall');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'edit-pause-hall' });
+  const guest1 = connectRoomClient(t, srv.origin, { roomId: 'edit-pause-hall' });
+  const guest2 = connectRoomClient(t, srv.origin, { roomId: 'edit-pause-hall' });
   t.after(() => host.close(true));
   t.after(() => guest1.close(true));
   t.after(() => guest2.close(true));
@@ -517,10 +405,9 @@ test('host chatPaused blocks non-host room and nearby chat_edit while preserving
 });
 
 test('public auto-overflow rooms ignore micsLocked and chatPaused updates', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const client = connectClient(srv.wsOrigin, srv.origin, 'main');
+  const client = connectRoomClient(t, srv.origin, { roomId: 'main' });
   t.after(() => client.close(true));
   await client.ready();
   client.send({ type: 'join', name: 'PublicVisitor' });

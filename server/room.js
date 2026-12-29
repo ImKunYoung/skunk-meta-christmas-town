@@ -108,6 +108,7 @@ const CHAT_PIN_INTERVAL = 500;
 const CHAT_PIN_BURST = 4;
 const CHAT_IMAGE_UPLOAD_INTERVAL = 1_500;
 const CHAT_IMAGE_UPLOAD_BURST = 3;
+const CHAT_IMAGE_MAX_UNATTACHED_PER_PEER = 1;
 const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
@@ -247,6 +248,39 @@ function samePose(player, x, north, floor, angle, sitting = Boolean(player.sitti
     Math.abs(normalizeAngle(angle - player.angle)) <= POSE_EPSILON &&
     Boolean(player.sitting) === Boolean(sitting)
   );
+}
+
+function decodeValidatedImageUpload(
+  input,
+  { isAllowedMime, maxBytes, invalidError, tooLargeError },
+) {
+  const declaredMime = typeof input.mimeType === 'string' ? input.mimeType.trim() : '';
+  if (declaredMime && !isAllowedMime(declaredMime)) {
+    return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+  }
+  if (typeof input.data !== 'string' || !input.data.trim()) {
+    return { ok: false, response: { status: 400, error: invalidError } };
+  }
+  const rawData = input.data.trim();
+  const commaIdx = rawData.indexOf(',');
+  const base64Payload =
+    rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
+  const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
+  if (estimatedBytes > maxBytes + 16) {
+    return { ok: false, response: { status: 413, error: tooLargeError } };
+  }
+  const buffer = Buffer.from(base64Payload, 'base64');
+  if (buffer.length === 0) {
+    return { ok: false, response: { status: 400, error: invalidError } };
+  }
+  if (buffer.length > maxBytes) {
+    return { ok: false, response: { status: 413, error: tooLargeError } };
+  }
+  const detectedMime = detectImageMimeFromMagicBytes(buffer);
+  if (!detectedMime || (declaredMime && declaredMime !== detectedMime)) {
+    return { ok: false, response: { status: 415, error: 'unsupported_media_type' } };
+  }
+  return { ok: true, buffer, mimeType: detectedMime };
 }
 
 export function createTokenBucket(burst, interval, updatedAt, tokens = burst) {
@@ -566,6 +600,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const playersByIp = new Map();
   const preJoinTimers = new Map();
   const missedPongs = new WeakMap();
+  const dummyKnockSalt = randomBytes(16).toString('hex');
+  const dummyKnockHash = randomBytes(32);
   let emptyRoomSeq = 0;
   let activeScryptOps = 0;
   let closed = false;
@@ -967,15 +1003,48 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return true;
     }
 
-    function evictChatAssetsForBytes(incomingBytes) {
-      while (
-        chatAssets.size > 0 &&
-        chatAssetTotalBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES
-      ) {
-        const oldestAssetId = chatAssets.keys().next().value;
-        if (oldestAssetId === undefined) break;
-        deleteChatAsset(oldestAssetId);
+    function deleteUnattachedChatAssetsForPeer(peerId) {
+      if (typeof peerId !== 'string' || !peerId) return 0;
+      let removed = 0;
+      for (const [assetId, asset] of chatAssets) {
+        if (!asset.attached && asset.uploaderId === peerId) {
+          deleteChatAsset(assetId);
+          removed += 1;
+        }
       }
+      return removed;
+    }
+
+    function evictChatAssetsForBytes(incomingBytes, uploaderId = null) {
+      let attachedBytes = 0;
+      const uploaderUnattachedIds = [];
+      const otherUnattachedIds = [];
+      for (const [assetId, asset] of chatAssets) {
+        if (asset.attached) {
+          attachedBytes += asset.bytes;
+        } else if (uploaderId && asset.uploaderId === uploaderId) {
+          uploaderUnattachedIds.push(assetId);
+        } else {
+          otherUnattachedIds.push(assetId);
+        }
+      }
+      if (attachedBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES) {
+        return false;
+      }
+      while (uploaderUnattachedIds.length >= CHAT_IMAGE_MAX_UNATTACHED_PER_PEER) {
+        const oldestOwnId = uploaderUnattachedIds.shift();
+        if (oldestOwnId === undefined) break;
+        deleteChatAsset(oldestOwnId);
+      }
+      while (chatAssetTotalBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES) {
+        const nextId =
+          uploaderUnattachedIds.length > 0
+            ? uploaderUnattachedIds.shift()
+            : otherUnattachedIds.shift();
+        if (nextId === undefined) break;
+        deleteChatAsset(nextId);
+      }
+      return chatAssetTotalBytes + incomingBytes <= CHAT_IMAGE_ROOM_MAX_BYTES;
     }
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
@@ -2806,6 +2875,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       timer.unref?.();
       resumeSessions.set(token, {
         ip: peer.ip,
+        passcodeGeneration,
         id: peer.player.id,
         name: peer.player.name,
         color: peer.player.color,
@@ -2837,6 +2907,27 @@ export function attachRoom(http, publicOrigin, options = {}) {
       clearTimeout(record.timer);
       resumeSessions.delete(token);
       globalResumeSessions.delete(token);
+    }
+
+    function clearAllResumeSessions() {
+      for (const [token, record] of resumeSessions) {
+        clearTimeout(record.timer);
+        globalResumeSessions.delete(token);
+      }
+      resumeSessions.clear();
+    }
+
+    function peekResumeSession(token, ip) {
+      if (typeof token !== 'string' || !token) return null;
+      const record = resumeSessions.get(token);
+      if (!record) return null;
+      if (record.passcodeGeneration !== passcodeGeneration) {
+        clearResumeSession(token);
+        scheduleIdleReclaim();
+        return null;
+      }
+      if (record.ip !== ip) return null;
+      return record;
     }
 
     function findPeerById(targetId) {
@@ -2950,6 +3041,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       removeViewerFromAllMeetingScreens(peer.player.id);
       prunePollVotesForPeer(peer);
       pruneReactionsForPeer(peer.player.id);
+      deleteUnattachedChatAssetsForPeer(peer.player.id);
       broadcast({ type: 'leave', id: peer.player.id });
       if (players.size === 0) {
         expireAllPendingKnocks('room_closed');
@@ -2968,8 +3060,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const existingPeers = [...players.values()];
       const existing = existingPeers.map((peer) => peer.player);
       clearPreJoinTimer(socket);
-      const record =
-        typeof resumeToken === 'string' && resumeToken ? resumeSessions.get(resumeToken) : null;
+      const record = peekResumeSession(resumeToken, ip);
       let resumed = false;
       let pose;
       let playerId;
@@ -3903,40 +3994,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
               assets.clear();
               return { status: 400, error: 'deck_invalid' };
             }
-            const declaredMime = typeof raw.mimeType === 'string' ? raw.mimeType.trim() : '';
-            if (declaredMime && !isAllowedMeetingDeckImageMime(declaredMime)) {
+            const decoded = decodeValidatedImageUpload(raw, {
+              isAllowedMime: isAllowedMeetingDeckImageMime,
+              maxBytes: MEETING_DECK_MAX_TOTAL_BYTES - totalBytes,
+              invalidError: 'deck_invalid',
+              tooLargeError: 'deck_too_large',
+            });
+            if (!decoded.ok) {
               assets.clear();
-              return { status: 415, error: 'unsupported_media_type' };
+              return decoded.response;
             }
-            if (typeof raw.data !== 'string' || !raw.data.trim()) {
-              assets.clear();
-              return { status: 400, error: 'deck_invalid' };
-            }
-            const rawData = raw.data.trim();
-            const commaIdx = rawData.indexOf(',');
-            const base64Payload =
-              rawData.startsWith('data:') && commaIdx !== -1
-                ? rawData.slice(commaIdx + 1)
-                : rawData;
-            const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
-            if (totalBytes + estimatedBytes > MEETING_DECK_MAX_TOTAL_BYTES + 16) {
-              assets.clear();
-              return { status: 413, error: 'deck_too_large' };
-            }
-            const buffer = Buffer.from(base64Payload, 'base64');
-            if (buffer.length === 0) {
-              assets.clear();
-              return { status: 400, error: 'deck_invalid' };
-            }
-            if (totalBytes + buffer.length > MEETING_DECK_MAX_TOTAL_BYTES) {
-              assets.clear();
-              return { status: 413, error: 'deck_too_large' };
-            }
-            const detectedMime = detectImageMimeFromMagicBytes(buffer);
-            if (!detectedMime || (declaredMime && declaredMime !== detectedMime)) {
-              assets.clear();
-              return { status: 415, error: 'unsupported_media_type' };
-            }
+            const { buffer, mimeType: detectedMime } = decoded;
             const assetId = randomUUID();
             assets.set(assetId, {
               buffer,
@@ -4021,6 +4089,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return sum;
     }
 
+    function authorizeChatAssetUpload(sessionToken) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { status: 401, error: 'unauthorized' };
+      if (!hasToken(entry.peer.rateLimits.chatUpload)) {
+        return { status: 429, error: 'rate_limited' };
+      }
+      return { status: 200 };
+    }
+
     function uploadChatAsset(sessionToken, body) {
       const entry = findPeerBySessionToken(sessionToken);
       if (!entry) return { status: 401, error: 'unauthorized' };
@@ -4031,36 +4108,22 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!body || typeof body !== 'object') {
         return { status: 400, error: 'image_invalid' };
       }
-      const declaredMime = typeof body.mimeType === 'string' ? body.mimeType.trim() : '';
-      if (declaredMime && !isAllowedChatImageMime(declaredMime)) {
-        return { status: 415, error: 'unsupported_media_type' };
+      const decoded = decodeValidatedImageUpload(body, {
+        isAllowedMime: isAllowedChatImageMime,
+        maxBytes: CHAT_IMAGE_MAX_BYTES,
+        invalidError: 'image_invalid',
+        tooLargeError: 'image_too_large',
+      });
+      if (!decoded.ok) {
+        return decoded.response;
       }
-      if (typeof body.data !== 'string' || !body.data.trim()) {
-        return { status: 400, error: 'image_invalid' };
-      }
-      const rawData = body.data.trim();
-      const commaIdx = rawData.indexOf(',');
-      const base64Payload =
-        rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
-      const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
-      if (estimatedBytes > CHAT_IMAGE_MAX_BYTES + 16) {
-        return { status: 413, error: 'image_too_large' };
-      }
-      const buffer = Buffer.from(base64Payload, 'base64');
-      if (buffer.length === 0) {
-        return { status: 400, error: 'image_invalid' };
-      }
-      if (buffer.length > CHAT_IMAGE_MAX_BYTES) {
-        return { status: 413, error: 'image_too_large' };
-      }
-      const detectedMime = detectImageMimeFromMagicBytes(buffer);
-      if (!detectedMime || (declaredMime && declaredMime !== detectedMime)) {
-        return { status: 415, error: 'unsupported_media_type' };
-      }
+      const { buffer, mimeType: detectedMime } = decoded;
       const width = normalizeChatImageDimension(body.width);
       const height = normalizeChatImageDimension(body.height);
       const alt = normalizeChatAttachmentAlt(body.alt ?? body.filename ?? '');
-      evictChatAssetsForBytes(buffer.length);
+      if (!evictChatAssetsForBytes(buffer.length, peer.player.id)) {
+        return { status: 507, error: 'chat_storage_full' };
+      }
       const assetId = randomUUID();
       const encodedRoomId = encodeURIComponent(id);
       const url = `/api/rooms/${encodedRoomId}/chat-assets/${assetId}`;
@@ -4890,6 +4953,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (chatPaused && !isRoomModerator(peer)) {
+          if (pendingAsset) {
+            deleteChatAsset(pendingAsset.assetId);
+          }
           sendChatError(socket, 'chat_paused', 'Room chat is paused by the host.');
           return;
         }
@@ -5535,6 +5601,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
               passcodeSalt = hashed.salt;
               passcodeHash = hashed.hash;
               passcodeGeneration += 1;
+              clearAllResumeSessions();
               if (!wasMicsLocked && micsLocked) {
                 enforceMicsLockedForAudience(socket, peer);
               }
@@ -5567,6 +5634,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           passcodeSalt = null;
           passcodeHash = null;
           passcodeGeneration += 1;
+          clearAllResumeSessions();
           changed = true;
         }
         if (!wasMicsLocked && micsLocked) {
@@ -5607,6 +5675,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
           if (!consumeToken(peer.rateLimits.hostModeration)) return;
           let loweredCount = 0;
           for (const [targetSocket, targetPeer] of players) {
+            if (targetPeer.player.id !== peer.player.id && !canModerateTarget(peer, targetPeer)) {
+              continue;
+            }
             if (!targetPeer.player.handRaised) continue;
             loweredCount += 1;
             applyHostLowerHand(socket, targetSocket, targetPeer, peer.player.name, { all: true });
@@ -5614,7 +5685,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
           sendModerationResult(socket, 'lower_all_hands', { count: loweredCount });
           return;
         }
-        const target = resolveModerationTarget(peer, message, { allowSelf: true });
+        const target = resolveModerationTarget(peer, message, {
+          allowSelf: true,
+          enforceHierarchy: true,
+        });
         if (!target) return;
         if (!target.peer.player.handRaised) return;
         applyHostLowerHand(socket, target.socket, target.peer, peer.player.name);
@@ -5862,11 +5936,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       admissionTokens.clear();
       knockDenyCooldownByIp.clear();
       kickedById.clear();
-      for (const [token, record] of resumeSessions) {
-        clearTimeout(record.timer);
-        globalResumeSessions.delete(token);
-      }
-      resumeSessions.clear();
+      clearAllResumeSessions();
     }
 
     function getEmptyOrder() {
@@ -5900,6 +5970,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return verifyPasscodeHashBounded(passcode, salt, hash);
       },
       getOccupantPreview,
+      peekResumeSession,
       clearResumeSession,
       scheduleIdleReclaim,
       getEmptyOrder,
@@ -5912,6 +5983,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       resetMeetingDeckByToken,
       getMeetingDeckAsset,
       getMeetingDeckTotalBytes,
+      authorizeChatAssetUpload,
       uploadChatAsset,
       getChatAsset,
       getChatAssetTotalBytes,
@@ -5941,7 +6013,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       );
     }
     const hasValidResume = Boolean(
-      joinOptions.resumeToken && existing.resumeSessions.has(joinOptions.resumeToken),
+      joinOptions.resumeToken &&
+        existing.peekResumeSession(joinOptions.resumeToken, joinOptions.ip),
     );
     let admissionRecord = !hasValidResume
       ? existing.peekAdmissionToken(joinOptions.admissionToken, joinOptions.ip)
@@ -6222,19 +6295,41 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const rejectRoomNotFound = () => {
             rejectJoin(socket, 1008, 'room_not_found', 'This room is no longer available.');
           };
+          const passcode = sanitizePasscode(message.passcode);
+          const rejectRoomNotFoundTimingSafe = () => {
+            if (!passcode) {
+              rejectRoomNotFound();
+              return;
+            }
+            knockInFlight = true;
+            void (async () => {
+              try {
+                await runJoinScrypt(() =>
+                  verifyPasscodeHashBounded(passcode, dummyKnockSalt, dummyKnockHash),
+                );
+                if (closed || released || socket.readyState !== WebSocket.OPEN) return;
+                rejectRoomNotFound();
+              } catch {
+                if (!closed && !released && socket.readyState === WebSocket.OPEN) {
+                  rejectRoomNotFound();
+                }
+              } finally {
+                knockInFlight = false;
+              }
+            })();
+          };
           let existing = rooms.get(requestedRoomId);
           if (disposeRoomIfEmpty(existing)) {
             existing = undefined;
           }
           if (!existing || existing.players.size === 0) {
-            rejectRoomNotFound();
+            rejectRoomNotFoundTimingSafe();
             return;
           }
-          const passcode = sanitizePasscode(message.passcode);
           const isUnlistedRoom = existing.isUnlisted();
           if (isUnlistedRoom) {
             if (!existing.isLocked() || !existing.hasPasscode() || !passcode) {
-              rejectRoomNotFound();
+              rejectRoomNotFoundTimingSafe();
               return;
             }
           } else {
@@ -6297,6 +6392,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
                 const verified = await runJoinScrypt(() => existing.verifyPasscode(passcode));
                 if (closed || released || socket.readyState !== WebSocket.OPEN) return;
                 if (!verified.ok) {
+                  if (isUnlistedRoom || existing.isUnlisted()) {
+                    rejectRoomNotFound();
+                    return;
+                  }
                   rejectJoin(
                     socket,
                     verified.rejection.closeCode ?? 1013,
@@ -6574,6 +6673,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return total;
   }
 
+  function authorizeChatAssetUpload({ roomId, sessionToken }) {
+    if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
+      return { status: 401, error: 'unauthorized' };
+    }
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.authorizeChatAssetUpload(sessionToken);
+  }
+
   function uploadChatAsset({ roomId, sessionToken, body }) {
     const resolved = resolveMeetingDeckRoom(roomId);
     if (!resolved.ok) return resolved.response;
@@ -6602,6 +6710,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     resetMeetingDeck,
     getMeetingDeckAsset,
     getMeetingDeckMemoryBytes,
+    authorizeChatAssetUpload,
     uploadChatAsset,
     getChatAsset,
     getChatAssetMemoryBytes,

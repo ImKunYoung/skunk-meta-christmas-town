@@ -17,6 +17,22 @@ const DECK_UPLOAD_IP_RATE_INTERVAL_MS = 1_500;
 const DECK_UPLOAD_IP_RATE_BURST = 12;
 const MAX_DECK_UPLOAD_IP_RATE_ENTRIES = 1_024;
 
+function createJsonBodyParserMiddleware(parser, { tooLargeError, invalidError }) {
+  return function parseJsonBody(req, res, next) {
+    parser(req, res, (err) => {
+      if (err) {
+        if (err.type === 'entity.too.large' || err.status === 413) {
+          res.status(413).json({ error: tooLargeError });
+          return;
+        }
+        res.status(400).json({ error: invalidError });
+        return;
+      }
+      next();
+    });
+  };
+}
+
 export function createCityServer(publicOrigin = null, options = {}) {
   const {
     distDir = fileURLToPath(new URL('../dist/', import.meta.url)),
@@ -55,6 +71,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   let resetMeetingDeck = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckAsset = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckMemoryBytes = () => 0;
+  let authorizeChatAssetUpload = () => ({ status: 503, error: 'unavailable' });
   let uploadChatAsset = () => ({ status: 503, error: 'unavailable' });
   let getChatAsset = () => ({ status: 404, error: 'not_found' });
   let getChatAssetMemoryBytes = () => 0;
@@ -101,19 +118,10 @@ export function createCityServer(publicOrigin = null, options = {}) {
     requireSameOriginDeckOrigin(req, res, () => requireDeckSessionToken(req, res, next));
   }
 
-  function parseMeetingDeckBody(req, res, next) {
-    deckJsonParser(req, res, (err) => {
-      if (err) {
-        if (err.type === 'entity.too.large' || err.status === 413) {
-          res.status(413).json({ error: 'deck_too_large' });
-          return;
-        }
-        res.status(400).json({ error: 'deck_invalid' });
-        return;
-      }
-      next();
-    });
-  }
+  const parseMeetingDeckBody = createJsonBodyParserMiddleware(deckJsonParser, {
+    tooLargeError: 'deck_too_large',
+    invalidError: 'deck_invalid',
+  });
 
   function sendMeetingDeckResult(res, result) {
     res.status(result.status).json(
@@ -239,23 +247,29 @@ export function createCityServer(publicOrigin = null, options = {}) {
     res.send(result.asset.buffer);
   });
 
-  function parseChatAssetBody(req, res, next) {
-    chatAssetJsonParser(req, res, (err) => {
-      if (err) {
-        if (err.type === 'entity.too.large' || err.status === 413) {
-          res.status(413).json({ error: 'image_too_large' });
-          return;
-        }
-        res.status(400).json({ error: 'image_invalid' });
-        return;
-      }
-      next();
+  const parseChatAssetBody = createJsonBodyParserMiddleware(chatAssetJsonParser, {
+    tooLargeError: 'image_too_large',
+    invalidError: 'image_invalid',
+  });
+
+  function gateChatAssetUpload(req, res, next) {
+    const auth = authorizeChatAssetUpload({
+      roomId: req.params.roomId,
+      sessionToken: res.locals.sessionToken,
     });
+    if (auth.error) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    next();
   }
 
   app.post(
     '/api/rooms/:roomId/chat-assets',
-    requireSameOriginDeckRequest,
+    requireSameOriginDeckOrigin,
+    requireDeckUploadRateLimit,
+    requireDeckSessionToken,
+    gateChatAssetUpload,
     parseChatAssetBody,
     (req, res) => {
       const result = uploadChatAsset({
@@ -294,6 +308,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   resetMeetingDeck = roomManager.resetMeetingDeck;
   getMeetingDeckAsset = roomManager.getMeetingDeckAsset;
   getMeetingDeckMemoryBytes = roomManager.getMeetingDeckMemoryBytes;
+  authorizeChatAssetUpload = roomManager.authorizeChatAssetUpload;
   uploadChatAsset = roomManager.uploadChatAsset;
   getChatAsset = roomManager.getChatAsset;
   getChatAssetMemoryBytes = roomManager.getChatAssetMemoryBytes;

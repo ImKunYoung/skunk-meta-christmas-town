@@ -1,126 +1,21 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import WebSocket from 'ws';
-import { createCityServer } from '../server/index.js';
 import { spots } from '../shared/navigation.js';
 import { createBackgroundAlertController } from '../src/background-alerts.js';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const HANGUL = /[가-힣]/;
-
-async function startTestServer(options = {}) {
-  const { http, stop } = createCityServer(null, {
-    maxConnectionsPerIp: 32,
-    maxPlayersPerIp: 32,
-    joinRateBurst: 64,
-    joinRateIntervalMs: 500,
-    ...options,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  const { port } = http.address();
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    wsOrigin: `ws://127.0.0.1:${port}`,
-    stop,
-  };
-}
-
-function connectClient(wsOrigin, origin, roomId = 'main') {
-  const url =
-    roomId && roomId !== 'main'
-      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
-      : `${wsOrigin}/room`;
-  const ws = new WebSocket(url, { headers: { origin } });
-  const queue = [];
-  const waiters = [];
-
-  ws.on('message', (data, binary) => {
-    if (binary) return;
-    const packet = JSON.parse(data.toString('utf8'));
-    if (waiters.length > 0) {
-      const idx = waiters.findIndex((entry) => entry.predicate(packet));
-      if (idx !== -1) {
-        const [entry] = waiters.splice(idx, 1);
-        entry.resolve(packet);
-        return;
-      }
-    }
-    queue.push(packet);
-  });
-
-  function nextPacket(predicate = () => true, timeoutMs = 4000) {
-    const idx = queue.findIndex(predicate);
-    if (idx !== -1) {
-      return Promise.resolve(queue.splice(idx, 1)[0]);
-    }
-    return new Promise((resolve, reject) => {
-      const entry = {
-        predicate,
-        resolve: (packet) => {
-          clearTimeout(timer);
-          resolve(packet);
-        },
-      };
-      const timer = setTimeout(() => {
-        const i = waiters.indexOf(entry);
-        if (i !== -1) waiters.splice(i, 1);
-        reject(new Error('Timed out waiting for WebSocket packet'));
-      }, timeoutMs);
-      waiters.push(entry);
-    });
-  }
-
-  function expectNoPacket(predicate, waitMs = 150) {
-    return new Promise((resolve, reject) => {
-      const existing = queue.find(predicate);
-      if (existing) {
-        reject(new Error(`Unexpected packet received: ${JSON.stringify(existing)}`));
-        return;
-      }
-      const entry = {
-        predicate,
-        resolve: (packet) => {
-          clearTimeout(timer);
-          reject(new Error(`Unexpected packet received: ${JSON.stringify(packet)}`));
-        },
-      };
-      const timer = setTimeout(() => {
-        const i = waiters.indexOf(entry);
-        if (i !== -1) waiters.splice(i, 1);
-        resolve();
-      }, waitMs);
-      waiters.push(entry);
-    });
-  }
-
-  return {
-    ws,
-    async ready() {
-      if (ws.readyState !== WebSocket.OPEN) {
-        await once(ws, 'open');
-      }
-    },
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    nextPacket,
-    expectNoPacket,
-    async close(sendLeave = false) {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
-        const closed = once(ws, 'close');
-        ws.close();
-        await closed;
-      }
-    },
-  };
-}
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 32,
+  maxPlayersPerIp: 32,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+};
 
 function makeMockElement(tagName, id = '') {
   const attrs = new Map();
@@ -198,12 +93,12 @@ function makeMockElement(tagName, id = '') {
 }
 
 test('server gather_all invites eligible visitors, skips quiet/busy/blocked peers, and includes meeting spotId', async () => {
-  const server = await startTestServer({ gatherAllCooldownMs: 200 });
-  const host = connectClient(server.wsOrigin, server.origin, 'gather-room');
-  const guestOpen = connectClient(server.wsOrigin, server.origin, 'gather-room');
-  const guestQuiet = connectClient(server.wsOrigin, server.origin, 'gather-room');
-  const guestBlockedHost = connectClient(server.wsOrigin, server.origin, 'gather-room');
-  const guestHostBlocked = connectClient(server.wsOrigin, server.origin, 'gather-room');
+  const server = await startRoomServer(t, { ...SERVER_OPTIONS, gatherAllCooldownMs: 200 });
+  const host = connectRoomClient(t, server.origin, { roomId: 'gather-room' });
+  const guestOpen = connectRoomClient(t, server.origin, { roomId: 'gather-room' });
+  const guestQuiet = connectRoomClient(t, server.origin, { roomId: 'gather-room' });
+  const guestBlockedHost = connectRoomClient(t, server.origin, { roomId: 'gather-room' });
+  const guestHostBlocked = connectRoomClient(t, server.origin, { roomId: 'gather-room' });
   try {
     await Promise.all([
       host.ready(),
@@ -270,9 +165,9 @@ test('server gather_all invites eligible visitors, skips quiet/busy/blocked peer
 
     // Unavailable peers must not receive gather_invite
     await Promise.all([
-      guestQuiet.expectNoPacket((p) => p.type === 'gather_invite'),
-      guestBlockedHost.expectNoPacket((p) => p.type === 'gather_invite'),
-      guestHostBlocked.expectNoPacket((p) => p.type === 'gather_invite'),
+      guestQuiet.expectNone((p) => p.type === 'gather_invite'),
+      guestBlockedHost.expectNone((p) => p.type === 'gather_invite'),
+      guestHostBlocked.expectNone((p) => p.type === 'gather_invite'),
     ]);
 
     // Accepting the invite teleports the visitor to the meeting spot
@@ -293,10 +188,10 @@ test('server gather_all invites eligible visitors, skips quiet/busy/blocked peer
 });
 
 test('server gather_all enforces authorization (non-host and auto-overflow rooms) and room cooldown', async () => {
-  const server = await startTestServer({ gatherAllCooldownMs: 250 });
-  const mainVisitor = connectClient(server.wsOrigin, server.origin, 'main');
-  const host = connectClient(server.wsOrigin, server.origin, 'cooldown-room');
-  const guest = connectClient(server.wsOrigin, server.origin, 'cooldown-room');
+  const server = await startRoomServer(t, { ...SERVER_OPTIONS, gatherAllCooldownMs: 250 });
+  const mainVisitor = connectRoomClient(t, server.origin, { roomId: 'main' });
+  const host = connectRoomClient(t, server.origin, { roomId: 'cooldown-room' });
+  const guest = connectRoomClient(t, server.origin, { roomId: 'cooldown-room' });
   try {
     await Promise.all([mainVisitor.ready(), host.ready(), guest.ready()]);
     mainVisitor.send({ type: 'join', name: 'MainVisitor' });
@@ -342,9 +237,9 @@ test('server gather_all enforces authorization (non-host and auto-overflow rooms
 });
 
 test('server gather_all rejects Busy or Quiet hosts with host_unavailable without consuming cooldown', async () => {
-  const server = await startTestServer({ gatherAllCooldownMs: 30_000 });
-  const host = connectClient(server.wsOrigin, server.origin, 'unavailable-host-room');
-  const guest = connectClient(server.wsOrigin, server.origin, 'unavailable-host-room');
+  const server = await startRoomServer(t, { ...SERVER_OPTIONS, gatherAllCooldownMs: 30_000 });
+  const host = connectRoomClient(t, server.origin, { roomId: 'unavailable-host-room' });
+  const guest = connectRoomClient(t, server.origin, { roomId: 'unavailable-host-room' });
   try {
     await Promise.all([host.ready(), guest.ready()]);
     host.send({ type: 'join', name: 'HostBusy' });
@@ -361,7 +256,7 @@ test('server gather_all rejects Busy or Quiet hosts with host_unavailable withou
     host.send({ type: 'gather_all' });
     const busyRejected = await host.nextPacket((p) => p.type === 'gather_rejected');
     assert.equal(busyRejected.reason, 'host_unavailable');
-    await guest.expectNoPacket((p) => p.type === 'gather_invite');
+    await guest.expectNone((p) => p.type === 'gather_invite');
 
     // Host returns to Active, then enables Quiet mode
     host.send({ type: 'status', status: 'active' });
@@ -372,7 +267,7 @@ test('server gather_all rejects Busy or Quiet hosts with host_unavailable withou
     host.send({ type: 'gather_all' });
     const quietRejected = await host.nextPacket((p) => p.type === 'gather_rejected');
     assert.equal(quietRejected.reason, 'host_unavailable');
-    await guest.expectNoPacket((p) => p.type === 'gather_invite');
+    await guest.expectNone((p) => p.type === 'gather_invite');
 
     // Host disables Quiet mode: cooldown was never consumed, so gather_all succeeds immediately
     host.send({ type: 'quiet_mode', enabled: false });

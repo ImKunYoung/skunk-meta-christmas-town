@@ -121,7 +121,7 @@ test('lanterns.release uploads only modified ring-buffer slots and splits update
   assert.equal(paramsAttr.array[11 * 4 + 2], 25.0);
 });
 
-test('musicSparks partitions 13 stationary (0..51) and 28 moving (52..163) musical NPCs and uploads only 1344 bytes', () => {
+test('musicSparks partitions 14 stationary (0..55) and 29 moving (56..171) musical NPCs and uploads only 1392 bytes', () => {
   withMockDom(() => {
     const scene = new THREE.Scene();
     const namesContainer = { append() {} };
@@ -129,8 +129,8 @@ test('musicSparks partitions 13 stationary (0..51) and 28 moving (52..163) music
     const { musicSparks } = npcSystem;
     const posAttr = musicSparks.geometry.attributes.position;
 
-    assert.equal(posAttr.count, 164, '41 musical NPCs x 4 sparks = 164 vertices');
-    const stationarySnapshot = Float32Array.from(posAttr.array.subarray(0, 52 * 3));
+    assert.equal(posAttr.count, 172, '43 musical NPCs x 4 sparks = 172 vertices');
+    const stationarySnapshot = Float32Array.from(posAttr.array.subarray(0, 56 * 3));
 
     const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.1, 1000);
     camera.position.set(0, 2, 0);
@@ -141,16 +141,16 @@ test('musicSparks partitions 13 stationary (0..51) and 28 moving (52..163) music
       npcSystem.update(f * 0.05, 0.05, camera, 1280, 720);
     }
 
-    // Stationary musician vertices 0..51 must be untouched
-    assert.deepEqual(posAttr.array.subarray(0, 52 * 3), stationarySnapshot);
+    // Stationary musician vertices 0..55 must be untouched
+    assert.deepEqual(posAttr.array.subarray(0, 56 * 3), stationarySnapshot);
 
-    // Only indices 52..163 (float offset 156, count 336 = 1344 bytes) should be uploaded, with no stale ranges
-    assert.deepEqual(posAttr.updateRanges, [{ start: 156, count: 336 }]);
-    assert.equal(posAttr.updateRanges[0].count * Float32Array.BYTES_PER_ELEMENT, 1344);
+    // Only indices 56..171 (float offset 168, count 348 = 1392 bytes) should be uploaded, with no stale ranges
+    assert.deepEqual(posAttr.updateRanges, [{ start: 168, count: 348 }]);
+    assert.equal(posAttr.updateRanges[0].count * Float32Array.BYTES_PER_ELEMENT, 1392);
 
     // Moving musicians' 4 spark vertices must share their anchor position (a.x, a.floor, -a.north)
-    const movingSpark0 = [posAttr.array[156], posAttr.array[157], posAttr.array[158]];
-    const movingSpark1 = [posAttr.array[159], posAttr.array[160], posAttr.array[161]];
+    const movingSpark0 = [posAttr.array[168], posAttr.array[169], posAttr.array[170]];
+    const movingSpark1 = [posAttr.array[171], posAttr.array[172], posAttr.array[173]];
     assert.deepEqual(movingSpark0, movingSpark1);
 
     // setScale updates uScale uniform
@@ -185,13 +185,13 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       {
         name: 'musicSparks',
         points: npcSystem.musicSparks,
-        expectedCount: 164,
+        expectedCount: 172,
         expectedAttribute: 'attribute vec2 aSpark;',
       },
       {
         name: 'alebrijeStardust',
         points: createAlebrijeStardust().points,
-        expectedCount: 272,
+        expectedCount: 320,
         expectedAttribute: 'attribute vec4 aOrbit;',
       },
     ];
@@ -525,7 +525,7 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
 
   const activeLow = stardust.setDensity(0.25);
   assert.equal(stardust.points.geometry.drawRange.count, activeLow);
-  assert.equal(activeLow, 68);
+  assert.equal(activeLow, 80);
 
   stardust.setScale(480);
   assert.equal(stardust.points.material.uniforms.uScale.value, 480);
@@ -543,7 +543,7 @@ test('createAlebrijeStardust supports setDensity drawRange, setScale, and ring-b
   assert.equal(aTrail.version, trlV0 + 1);
   assert.deepEqual(position.updateRanges, [
     { start: 0, count: 4 * 3 },
-    { start: 34 * 3, count: 4 * 3 },
+    { start: 40 * 3, count: 4 * 3 },
   ]);
   assert.equal(aTrail.array[0], 4.0, 'burst spawnTime must match current time');
   assert.equal(aTrail.array[3], 1, 'burst particle must set mode=1');

@@ -259,6 +259,27 @@ export const NPC_KO = {
   'npc-casa-arco-w': {
     role: '별빛 아치 카사 별지기',
   },
+  'npc-casa-w5-parlor': {
+    role: '서쪽 5층 사랑방 안주인',
+  },
+  'npc-casa-e5-study': {
+    role: '동쪽 5층 별빛 서재 학자',
+  },
+  'npc-casa-e4-hearth': {
+    role: '동쪽 4층 화롯방 기타리스트',
+  },
+  'npc-station-upper-balcony': {
+    role: '중앙역 상층 회랑 안내원',
+  },
+  'npc-station-clock-bridge': {
+    role: '황금 시계 다리 바이올리니스트',
+  },
+  'npc-station-puerta-sur': {
+    role: '남쪽 관문역 역무원',
+  },
+  'npc-station-acantilado-nw': {
+    role: '북서쪽 절벽역 역무원',
+  },
 };
 
 export const EVENT_KO_TITLE = {
@@ -649,6 +670,16 @@ export const SPOT_KO = {
     subtitle: '시계 골목 카사 · 아늑한 선율의 화로 방',
     action: '시계 골목 화로 기타 화음 감상하기',
   },
+  'casa-w6-hearth': {
+    name: '서쪽 6층 정상 테라스 화롯방',
+    subtitle: '서쪽 정상 하늘다리 카사 · 따뜻한 등불 화로 방',
+    action: '서쪽 정상 화로 곁에서 온기 느끼기',
+  },
+  'casa-e6-hearth': {
+    name: '동쪽 6층 정상 테라스 별빛 화롯방',
+    subtitle: '최상층 동쪽 카사 · 별빛 등불 화로 성소',
+    action: '정상 화롯방 촛불 밝히기',
+  },
 };
 
 export const BENCH_LABEL_KO = {
@@ -828,4 +859,6 @@ export const BENCH_NAME_KO = {
   'casa-acantilado-n-bench': '북쪽 절벽 카사 화롯방 벤치',
   'casa-arco-e-hearth-bench': '동쪽 별빛 아치 카사 화로 벤치',
   'casa-reloj-hearth-bench': '시계 골목 카사 화롯방 벤치',
+  'casa-w6-hearth-bench': '서쪽 6층 정상 카사 화롯방 벤치',
+  'casa-e6-hearth-bench': '동쪽 6층 정상 카사 화롯방 벤치',
 };

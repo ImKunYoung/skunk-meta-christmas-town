@@ -2354,6 +2354,26 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
       spotId: 'casa-reloj-hearth',
       overlayId: 'casa-hearth-reloj',
     },
+    {
+      region: 'West Terrace 6 Casa',
+      floor: 23.4,
+      terraceStart: [-30.89, 199.0],
+      roomCenter: [-30.89, 203.2],
+      eventId: 'evt-casa-w6-hearth',
+      benchId: 'casa-w6-hearth-bench',
+      spotId: 'casa-w6-hearth',
+      overlayId: 'casa-hearth-w6',
+    },
+    {
+      region: 'East Terrace 6 Casa',
+      floor: 23.4,
+      terraceStart: [47.11, 238.0],
+      roomCenter: [47.11, 242.2],
+      eventId: 'evt-casa-e6-hearth',
+      benchId: 'casa-e6-hearth-bench',
+      spotId: 'casa-e6-hearth',
+      overlayId: 'casa-hearth-e6',
+    },
   ];
 
   for (const anchor of casaAnchors) {
@@ -2413,7 +2433,144 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
   }
 });
 
-test('derived runtime colliders block all 86 solid overlay prop footprints and all 32 runtime benches on both client and server', () => {
+test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 at y=23.4 with zero corridor collisions', () => {
+  const skywalks = [
+    {
+      id: 'bridge-west-x34-s-t6',
+      region: 'West Hills · Terrace 6',
+      x0: -36.15,
+      x1: -33.95,
+      n0: 158.5,
+      n1: 200.6,
+      floor: 23.4,
+    },
+    {
+      id: 'bridge-west-x34-n-t6',
+      region: 'West Hills · Terrace 6',
+      x0: -36.15,
+      x1: -33.95,
+      n0: 197.5,
+      n1: 239.6,
+      floor: 23.4,
+    },
+    {
+      id: 'bridge-east-x44-s-t6',
+      region: 'East Hills · Terrace 6',
+      x0: 41.85,
+      x1: 44.05,
+      n0: 158.5,
+      n1: 200.6,
+      floor: 23.4,
+    },
+    {
+      id: 'bridge-east-x44-n-t6',
+      region: 'East Hills · Terrace 6',
+      x0: 41.85,
+      x1: 44.05,
+      n0: 197.5,
+      n1: 239.6,
+      floor: 23.4,
+    },
+  ];
+
+  // 1. Corridor clearance checks: 0 box, 0 OBB, and 0 circle collisions at z=23.1..26.0 m
+  const zMin = 23.1;
+  const zMax = 26.0;
+  for (const sw of skywalks) {
+    const ov = district.overlays.find((o) => o.id === sw.id && o.kind === 'terrace-bridge');
+    assert.ok(ov, `missing Terrace 6 skywalk overlay ${sw.id}`);
+    const derived = deriveOverlayColliders([ov]);
+    assert.equal(derived.boxes.length, 0, `${sw.id} must emit 0 box colliders`);
+    assert.equal(derived.obbs.length, 0, `${sw.id} must emit 0 OBB colliders`);
+    assert.equal(derived.circles.length, 0, `${sw.id} must emit 0 circle colliders`);
+
+    const boxHits = district.boxes.filter(
+      ([bx0, bx1, bn0, bn1, bz0, bz1]) =>
+        bx1 > sw.x0 && bx0 < sw.x1 && bn1 > sw.n0 && bn0 < sw.n1 && bz1 > zMin && bz0 < zMax,
+    );
+    assert.equal(boxHits.length, 0, `${sw.id} corridor must have 0 box collisions`);
+
+    const obbHits = district.obbs.filter(([cx, cn, hw, hd, c, s, oz0, oz1]) => {
+      if (oz1 <= zMin || oz0 >= zMax) return false;
+      const rx = Math.abs(c) * hw + Math.abs(s) * hd;
+      const rn = Math.abs(s) * hw + Math.abs(c) * hd;
+      return cx + rx > sw.x0 && cx - rx < sw.x1 && cn + rn > sw.n0 && cn - rn < sw.n1;
+    });
+    assert.equal(obbHits.length, 0, `${sw.id} corridor must have 0 OBB collisions`);
+
+    const circleHits = district.circles.filter(([cx, cn, r, cz0, cz1]) => {
+      if (cz1 <= zMin || cz0 >= zMax) return false;
+      return cx + r > sw.x0 && cx - r < sw.x1 && cn + r > sw.n0 && cn - r < sw.n1;
+    });
+    assert.equal(circleHits.length, 0, `${sw.id} corridor must have 0 circle collisions`);
+  }
+
+  // 2. Continuous walk from southern balcony (n=158..162.15) to northern balcony (n=236..240.15) at y=23.4 m on both West and East Terrace 6
+  const promenades = [
+    {
+      label: 'West Terrace 6',
+      region: 'West Hills · Terrace 6',
+      waypoints: [
+        [-31.0, 158.5],
+        [-31.0, 159.5],
+        [-35.05, 159.5],
+        [-35.05, 238.0],
+        [-31.0, 238.0],
+      ],
+    },
+    {
+      label: 'East Terrace 6',
+      region: 'East Hills · Terrace 6',
+      waypoints: [
+        [47.0, 158.5],
+        [47.0, 159.5],
+        [42.95, 159.5],
+        [42.95, 236.5],
+        [47.0, 236.5],
+        [47.0, 238.0],
+      ],
+    },
+  ];
+
+  for (const prom of promenades) {
+    let [curX, curN] = prom.waypoints[0];
+    let curF = 23.4;
+    assert.ok(canStand(curX, curN, curF), `${prom.label} start must be standable`);
+    for (let w = 1; w < prom.waypoints.length; w++) {
+      const [tx, tn] = prom.waypoints[w];
+      const dist = Math.hypot(tx - curX, tn - curN);
+      const steps = Math.max(1, Math.ceil(dist / 0.5));
+      for (let i = 1; i <= steps; i++) {
+        const nx = curX + ((tx - curX) * i) / steps;
+        const nn = curN + ((tn - curN) * i) / steps;
+        const nextF = moveFloor(curX, curN, nx, nn, curF);
+        assert.ok(
+          Number.isFinite(nextF) && canStand(nx, nn, nextF),
+          `${prom.label} walk blocked at (${nx.toFixed(2)}, ${nn.toFixed(2)}, ${curF})`,
+        );
+        assert.ok(
+          Math.abs(nextF - 23.4) < 1e-4,
+          `${prom.label} must remain at y=23.4 without descending stairs, got ${nextF}`,
+        );
+        assert.equal(
+          regionAt(nx, nn, nextF)?.[0],
+          prom.region,
+          `${prom.label} step at (${nx.toFixed(2)}, ${nn.toFixed(2)}) must stay on ${prom.region}`,
+        );
+        curX = nx;
+        curN = nn;
+        curF = nextF;
+      }
+    }
+    assert.equal(
+      curN,
+      238.0,
+      `${prom.label} must reach northern Terrace 6 balcony (n=236..240.15)`,
+    );
+  }
+});
+
+test('derived runtime colliders block all 92 solid overlay prop footprints and all 34 runtime benches on both client and server', () => {
   const solidProps = [];
   for (const overlay of district.overlays) {
     if (overlay.kind === 'lantern-pavilion') {
@@ -2523,11 +2680,11 @@ test('derived runtime colliders block all 86 solid overlay prop footprints and a
 
   assert.equal(
     solidProps.length,
-    86,
-    'expected 86 solid overlay prop footprints across 16 overlays',
+    92,
+    'expected 92 solid overlay prop footprints across 18 overlays',
   );
 
-  // Verify server navigation (shared/navigation.js) blocks all 86 solid overlay props.
+  // Verify server navigation (shared/navigation.js) blocks all 92 solid overlay props.
   for (const prop of solidProps) {
     assert.equal(
       canStand(prop.x, prop.north, prop.floor),
@@ -2536,9 +2693,9 @@ test('derived runtime colliders block all 86 solid overlay prop footprints and a
     );
   }
 
-  // Verify server navigation blocks all 32 runtime: true benches.
+  // Verify server navigation blocks all 34 runtime: true benches.
   const runtimeBenches = district.benches.filter((b) => b.runtime);
-  assert.equal(runtimeBenches.length, 32, 'expected 32 runtime benches');
+  assert.equal(runtimeBenches.length, 34, 'expected 34 runtime benches');
   for (const b of runtimeBenches) {
     assert.equal(
       canStand(b.x, b.north, b.floor),
@@ -2678,12 +2835,12 @@ function validateAuthoredNpcs(npcs) {
 
 test('authored NPCs: every waypoint passes canStand() without snapping and every moving segment passes direct moveFloor()', () => {
   const { npcs } = district;
-  assert.equal(npcs.length, 85, `expected 85 authored NPCs, got ${npcs.length}`);
+  assert.equal(npcs.length, 92, `expected 92 authored NPCs, got ${npcs.length}`);
 
   const { failures, totalWaypoints, totalSegments } = validateAuthoredNpcs(npcs);
   assert.deepEqual(failures, [], `authored NPC navigation failures:\n${failures.join('\n')}`);
-  assert.equal(totalWaypoints, 178, `expected 178 authored waypoints, got ${totalWaypoints}`);
-  assert.equal(totalSegments, 146, `expected 146 directed moving segments, got ${totalSegments}`);
+  assert.equal(totalWaypoints, 189, `expected 189 authored waypoints, got ${totalWaypoints}`);
+  assert.equal(totalSegments, 154, `expected 154 directed moving segments, got ${totalSegments}`);
 
   // Regression spot checks for Estación Central staircase and Arrival Gate walls
   const valeria = npcs.find((n) => n.id === 'npc-station-commuter-1');

@@ -3,8 +3,6 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import {
   clampMeetingTimerDurationMs,
   computeMeetingTimerRemainingMs,
@@ -29,45 +27,11 @@ import {
 } from '../src/hud-meeting-runtime.js';
 import { dispatchMeetingActionPacket, shouldIgnoreWorldWheelTarget } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
-
-async function startServer(testCtx, options = {}) {
-  const { http, stop } = createCityServer(undefined, {
-    teleportIntervalMs: 0,
-    ...options,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  testCtx.after(() => {
-    if (http.listening) return stop();
-  });
-  return { origin: `http://127.0.0.1:${http.address().port}`, stop };
-}
-
-async function connectClient(origin, name, { resumeToken } = {}) {
-  const wire = new WebSocket(`${origin.replace('http:', 'ws:')}/room`, { origin });
-  const inbox = [];
-  wire.on('message', (data, binary) => {
-    if (!binary) inbox.push(JSON.parse(data.toString()));
-  });
-  await once(wire, 'open');
-  const send = (packet) => wire.send(JSON.stringify(packet));
-  async function take(type) {
-    const signal = AbortSignal.timeout(2_000);
-    for (;;) {
-      const idx = inbox.findIndex((p) => p.type === type);
-      if (idx >= 0) return inbox.splice(idx, 1)[0];
-      await once(wire, 'message', { signal });
-    }
-  }
-  const joinPacket = { type: 'join', name };
-  if (resumeToken) joinPacket.resumeToken = resumeToken;
-  send(joinPacket);
-  return { wire, inbox, send, take, welcome: await take('welcome') };
-}
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 async function teleportToSpot(client, spotId) {
   client.send({ type: 'teleport', targetType: 'spot', spotId });
-  return client.take('teleport');
+  return client.nextPacket('teleport');
 }
 
 function createFakeElement(tag = 'div') {
@@ -160,9 +124,9 @@ test('shared/meeting helpers validate poll drafts, clamp timer bounds, and forma
 });
 
 test('meeting_poll syncs create, vote, vote change, close, replace-closed, clear, proximity, zone isolation, and welcome hydration', async (testCtx) => {
-  const { origin } = await startServer(testCtx);
-  const a = await connectClient(origin, 'Alma');
-  const b = await connectClient(origin, 'Beto');
+  const { origin } = await startRoomServer(testCtx, { teleportIntervalMs: 0 });
+  const a = await joinRoomClient(testCtx, origin, 'Alma');
+  const b = await joinRoomClient(testCtx, origin, 'Beto');
 
   assert.deepEqual(a.welcome.meetingPolls, {
     'meeting-consejo': null,
@@ -203,8 +167,8 @@ test('meeting_poll syncs create, vote, vote change, close, replace-closed, clear
     question: 'Best cafe & bench spot?',
     options: ['Cafe Marigold', 'Plaza Bench', 'Overlook Terrace'],
   });
-  const createdA = await a.take('meeting_poll');
-  const createdB = await b.take('meeting_poll');
+  const createdA = await a.nextPacket('meeting_poll');
+  const createdB = await b.nextPacket('meeting_poll');
   assert.equal(createdA.action, 'create');
   assert.equal(createdA.spotId, 'meeting-consejo');
   assert.equal(createdA.poll.status, 'open');
@@ -230,8 +194,8 @@ test('meeting_poll syncs create, vote, vote change, close, replace-closed, clear
     optionIndex: 0,
     pollId: createdA.poll.id,
   });
-  const vote1A = await a.take('meeting_poll');
-  await b.take('meeting_poll');
+  const vote1A = await a.nextPacket('meeting_poll');
+  await b.nextPacket('meeting_poll');
   assert.equal(vote1A.poll.totalVotes, 1);
   assert.equal(vote1A.poll.options[0].votes, 1);
   assert.equal(vote1A.poll.votesByPlayer[a.welcome.self.id], 0);
@@ -242,8 +206,8 @@ test('meeting_poll syncs create, vote, vote change, close, replace-closed, clear
     spotId: 'meeting-consejo',
     optionIndex: 1,
   });
-  await a.take('meeting_poll');
-  const vote2B = await b.take('meeting_poll');
+  await a.nextPacket('meeting_poll');
+  const vote2B = await b.nextPacket('meeting_poll');
   assert.equal(vote2B.poll.totalVotes, 2);
   assert.equal(vote2B.poll.options[0].votes, 1);
   assert.equal(vote2B.poll.options[1].votes, 1);
@@ -254,24 +218,24 @@ test('meeting_poll syncs create, vote, vote change, close, replace-closed, clear
     spotId: 'meeting-consejo',
     optionIndex: 1,
   });
-  const vote3A = await a.take('meeting_poll');
-  await b.take('meeting_poll');
+  const vote3A = await a.nextPacket('meeting_poll');
+  await b.nextPacket('meeting_poll');
   assert.equal(vote3A.poll.totalVotes, 2);
   assert.equal(vote3A.poll.options[0].votes, 0);
   assert.equal(vote3A.poll.options[1].votes, 2);
   assert.equal(vote3A.poll.votesByPlayer[a.welcome.self.id], 1);
 
   // Third client joining receives active poll in welcome, while Sala Mirador stays null.
-  const c = await connectClient(origin, 'Clara');
+  const c = await joinRoomClient(testCtx, origin, 'Clara');
   assert.equal(c.welcome.meetingPolls['meeting-consejo']?.question, 'Best cafe & bench spot?');
   assert.equal(c.welcome.meetingPolls['meeting-consejo']?.totalVotes, 2);
   assert.equal(c.welcome.meetingPolls['meeting-mirador'], null);
 
   // Closing poll locks further votes while keeping final tallies visible.
   a.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
-  const closedA = await a.take('meeting_poll');
-  await b.take('meeting_poll');
-  await c.take('meeting_poll');
+  const closedA = await a.nextPacket('meeting_poll');
+  await b.nextPacket('meeting_poll');
+  await c.nextPacket('meeting_poll');
   assert.equal(closedA.poll.status, 'closed');
   assert.equal(closedA.poll.totalVotes, 2);
 
@@ -287,9 +251,9 @@ test('meeting_poll syncs create, vote, vote change, close, replace-closed, clear
     question: 'Next topic?',
     options: ['Trolley', 'Lanterns'],
   });
-  const replaced = await a.take('meeting_poll');
-  await b.take('meeting_poll');
-  await c.take('meeting_poll');
+  const replaced = await a.nextPacket('meeting_poll');
+  await b.nextPacket('meeting_poll');
+  await c.nextPacket('meeting_poll');
   assert.equal(replaced.poll.status, 'open');
   assert.equal(replaced.poll.question, 'Next topic?');
   assert.equal(replaced.poll.totalVotes, 0);
@@ -297,15 +261,15 @@ test('meeting_poll syncs create, vote, vote change, close, replace-closed, clear
   // Clearing removes the poll (after waiting for token refill).
   await delay(420);
   a.send({ type: 'meeting_poll', action: 'clear', spotId: 'meeting-consejo' });
-  const cleared = await b.take('meeting_poll');
+  const cleared = await b.nextPacket('meeting_poll');
   assert.equal(cleared.action, 'clear');
   assert.equal(cleared.poll, null);
 });
 
 test('meeting_timer syncs start, pause, resume, reset, bounds, zone isolation, rate limits, and welcome/reconnect hydration', async (testCtx) => {
-  const { origin } = await startServer(testCtx);
-  const a = await connectClient(origin, 'Alma');
-  const b = await connectClient(origin, 'Beto');
+  const { origin } = await startRoomServer(testCtx, { teleportIntervalMs: 0 });
+  const a = await joinRoomClient(testCtx, origin, 'Alma');
+  const b = await joinRoomClient(testCtx, origin, 'Beto');
 
   assert.equal(a.welcome.meetingTimers['meeting-consejo'].status, 'idle');
   assert.equal(a.welcome.meetingTimers['meeting-mirador'].status, 'idle');
@@ -321,8 +285,8 @@ test('meeting_timer syncs start, pause, resume, reset, bounds, zone isolation, r
     spotId: 'meeting-consejo',
     durationMs: 2_000,
   });
-  const startedA = await a.take('meeting_timer');
-  const startedB = await b.take('meeting_timer');
+  const startedA = await a.nextPacket('meeting_timer');
+  const startedB = await b.nextPacket('meeting_timer');
   assert.equal(startedA.action, 'start');
   assert.equal(startedA.timer.status, 'running');
   assert.equal(startedA.timer.durationMs, MEETING_TIMER_MIN_DURATION_MS);
@@ -330,22 +294,22 @@ test('meeting_timer syncs start, pause, resume, reset, bounds, zone isolation, r
   assert.equal(startedB.timer.endsAt, startedA.timer.endsAt);
 
   // Late joiner and reconnecting client receive the running timer in welcome, while Mirador stays idle.
-  const late = await connectClient(origin, 'Diego');
+  const late = await joinRoomClient(testCtx, origin, 'Diego');
   assert.equal(late.welcome.meetingTimers['meeting-consejo'].status, 'running');
   assert.equal(late.welcome.meetingTimers['meeting-consejo'].endsAt, startedA.timer.endsAt);
   assert.equal(late.welcome.meetingTimers['meeting-mirador'].status, 'idle');
 
   const bResumeToken = b.welcome.resumeToken;
-  b.wire.close();
-  await once(b.wire, 'close');
-  const reconnectedB = await connectClient(origin, 'Beto', { resumeToken: bResumeToken });
+  b.ws.close();
+  await once(b.ws, 'close');
+  const reconnectedB = await joinRoomClient(testCtx, origin, 'Beto', { resumeToken: bResumeToken });
   assert.equal(reconnectedB.welcome.resumed, true);
   assert.equal(reconnectedB.welcome.meetingTimers['meeting-consejo'].status, 'running');
 
   await delay(80);
   // Pause freezes remainingMs cleanly.
   a.send({ type: 'meeting_timer', action: 'pause', spotId: 'meeting-consejo' });
-  const paused = await reconnectedB.take('meeting_timer');
+  const paused = await reconnectedB.nextPacket('meeting_timer');
   assert.equal(paused.action, 'pause');
   assert.equal(paused.timer.status, 'paused');
   assert.equal(paused.timer.endsAt, null);
@@ -355,14 +319,14 @@ test('meeting_timer syncs start, pause, resume, reset, bounds, zone isolation, r
 
   // Resume without durationMs keeps paused remainingMs.
   a.send({ type: 'meeting_timer', action: 'start', spotId: 'meeting-consejo' });
-  const resumed = await reconnectedB.take('meeting_timer');
+  const resumed = await reconnectedB.nextPacket('meeting_timer');
   assert.equal(resumed.action, 'start');
   assert.equal(resumed.timer.status, 'running');
   assert.ok(resumed.timer.remainingMs <= paused.timer.remainingMs);
 
   // Reset returns to idle.
   a.send({ type: 'meeting_timer', action: 'reset', spotId: 'meeting-consejo' });
-  const reset = await reconnectedB.take('meeting_timer');
+  const reset = await reconnectedB.nextPacket('meeting_timer');
   assert.equal(reset.action, 'reset');
   assert.equal(reset.timer.status, 'idle');
   assert.equal(reset.timer.endsAt, null);
@@ -658,12 +622,13 @@ test('createPrivateZoneHudController renders polls, ticks countdown locally, chi
 });
 
 test('meeting_poll prunes departed voters on open polls, bounds votes to room capacity, and omits departed UUIDs in welcome', async (testCtx) => {
-  const { origin } = await startServer(testCtx, {
+  const { origin } = await startRoomServer(testCtx, {
+    teleportIntervalMs: 0,
     joinRateIntervalMs: 0,
     maxPlayersPerIp: 32,
   });
 
-  const host = await connectClient(origin, 'Host');
+  const host = await joinRoomClient(testCtx, origin, 'Host');
   await teleportToSpot(host, 'meeting-consejo');
 
   host.send({
@@ -673,7 +638,7 @@ test('meeting_poll prunes departed voters on open polls, bounds votes to room ca
     question: 'Evening activity?',
     options: ['Lantern Walk', 'Trolley Tour'],
   });
-  const created = await host.take('meeting_poll');
+  const created = await host.nextPacket('meeting_poll');
   assert.equal(created.poll.status, 'open');
 
   // Host casts a vote that should remain intact across churn cycles.
@@ -684,12 +649,12 @@ test('meeting_poll prunes departed voters on open polls, bounds votes to room ca
     optionIndex: 0,
     pollId: created.poll.id,
   });
-  const hostVoted = await host.take('meeting_poll');
+  const hostVoted = await host.nextPacket('meeting_poll');
   assert.equal(hostVoted.poll.totalVotes, 1);
 
   const departedIds = new Set();
   for (let i = 0; i < 30; i += 1) {
-    const voter = await connectClient(origin, `Voter-${i}`);
+    const voter = await joinRoomClient(testCtx, origin, `Voter-${i}`);
     departedIds.add(voter.welcome.self.id);
     await teleportToSpot(voter, 'meeting-consejo');
     voter.send({
@@ -699,18 +664,18 @@ test('meeting_poll prunes departed voters on open polls, bounds votes to room ca
       optionIndex: 1,
       pollId: created.poll.id,
     });
-    const afterVote = await host.take('meeting_poll');
+    const afterVote = await host.nextPacket('meeting_poll');
     assert.equal(afterVote.poll.totalVotes, 2);
 
-    voter.wire.close();
-    await once(voter.wire, 'close');
-    const afterLeave = await host.take('meeting_poll');
+    voter.ws.close();
+    await once(voter.ws, 'close');
+    const afterLeave = await host.nextPacket('meeting_poll');
     assert.equal(afterLeave.poll.totalVotes, 1);
     assert.equal(afterLeave.poll.options[1].votes, 0);
     assert.equal(afterLeave.poll.votesByPlayer[voter.welcome.self.id], undefined);
   }
 
-  const observer = await connectClient(origin, 'Observer');
+  const observer = await joinRoomClient(testCtx, origin, 'Observer');
   const welcomePoll = observer.welcome.meetingPolls['meeting-consejo'];
   const votesByPlayerKeys = Object.keys(welcomePoll.votesByPlayer ?? {});
   assert.ok(welcomePoll.totalVotes <= 24);
@@ -723,9 +688,12 @@ test('meeting_poll prunes departed voters on open polls, bounds votes to room ca
 });
 
 test('meeting_poll preserves closed poll tallies while omitting departed voter UUIDs from votesByPlayer', async (testCtx) => {
-  const { origin } = await startServer(testCtx, { joinRateIntervalMs: 0 });
-  const host = await connectClient(origin, 'Host');
-  const guest = await connectClient(origin, 'Guest');
+  const { origin } = await startRoomServer(testCtx, {
+    teleportIntervalMs: 0,
+    joinRateIntervalMs: 0,
+  });
+  const host = await joinRoomClient(testCtx, origin, 'Host');
+  const guest = await joinRoomClient(testCtx, origin, 'Guest');
 
   await teleportToSpot(host, 'meeting-consejo');
   await teleportToSpot(guest, 'meeting-consejo');
@@ -737,28 +705,28 @@ test('meeting_poll preserves closed poll tallies while omitting departed voter U
     question: 'Best music?',
     options: ['Mariachi', 'Guitar'],
   });
-  await host.take('meeting_poll');
-  await guest.take('meeting_poll');
+  await host.nextPacket('meeting_poll');
+  await guest.nextPacket('meeting_poll');
 
   host.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 0 });
-  await host.take('meeting_poll');
-  await guest.take('meeting_poll');
+  await host.nextPacket('meeting_poll');
+  await guest.nextPacket('meeting_poll');
 
   guest.send({ type: 'meeting_poll', action: 'vote', spotId: 'meeting-consejo', optionIndex: 1 });
-  await host.take('meeting_poll');
-  await guest.take('meeting_poll');
+  await host.nextPacket('meeting_poll');
+  await guest.nextPacket('meeting_poll');
 
   host.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
-  const closed = await host.take('meeting_poll');
+  const closed = await host.nextPacket('meeting_poll');
   assert.equal(closed.poll.status, 'closed');
   assert.equal(closed.poll.totalVotes, 2);
 
   const guestId = guest.welcome.self.id;
-  guest.wire.close();
-  await once(guest.wire, 'close');
-  await host.take('leave');
+  guest.ws.close();
+  await once(guest.ws, 'close');
+  await host.nextPacket('leave');
 
-  const observer = await connectClient(origin, 'Observer');
+  const observer = await joinRoomClient(testCtx, origin, 'Observer');
   const welcomePoll = observer.welcome.meetingPolls['meeting-consejo'];
   assert.equal(welcomePoll.status, 'closed');
   assert.equal(welcomePoll.totalVotes, 2);
@@ -1084,40 +1052,15 @@ test('createPrivateZoneHudController invalidates timer cache on collapsed refres
 });
 
 test('presenter lock guards poll management and timer controls while allowing voting, releases on AFK, rejects AFK claims, and supports custom room host override', async (testCtx) => {
-  const { origin } = await startServer(testCtx, { joinRateIntervalMs: 0 });
-
-  async function connectRoomClient(name, room) {
-    const base = `${origin.replace('http:', 'ws:')}/room`;
-    const url = room ? `${base}?room=${encodeURIComponent(room)}` : base;
-    const wire = new WebSocket(url, { origin });
-    const inbox = [];
-    wire.on('message', (data, binary) => {
-      if (!binary) inbox.push(JSON.parse(data.toString()));
-    });
-    await once(wire, 'open');
-    const send = (packet) => wire.send(JSON.stringify(packet));
-    async function take(type) {
-      const signal = AbortSignal.timeout(2_000);
-      for (;;) {
-        const idx = inbox.findIndex((p) => p.type === type);
-        if (idx >= 0) return inbox.splice(idx, 1)[0];
-        await once(wire, 'message', { signal });
-      }
-    }
-    send({ type: 'join', name });
-    const welcome = await take('welcome');
-    testCtx.after(() => {
-      if (wire.readyState === WebSocket.OPEN || wire.readyState === WebSocket.CONNECTING) {
-        wire.terminate();
-      }
-    });
-    return { wire, inbox, send, take, welcome };
-  }
+  const { origin } = await startRoomServer(testCtx, {
+    teleportIntervalMs: 0,
+    joinRateIntervalMs: 0,
+  });
 
   // Custom room: host joins first (isHost: true), presenter joins second, attendee joins third.
-  const host = await connectRoomClient('Host', 'boardroom');
-  const presenter = await connectRoomClient('Presenter', 'boardroom');
-  const attendee = await connectRoomClient('Attendee', 'boardroom');
+  const host = await joinRoomClient(testCtx, origin, 'Host', { roomId: 'boardroom' });
+  const presenter = await joinRoomClient(testCtx, origin, 'Presenter', { roomId: 'boardroom' });
+  const attendee = await joinRoomClient(testCtx, origin, 'Attendee', { roomId: 'boardroom' });
   assert.equal(host.welcome.roomSettings.isHost, true);
   assert.equal(presenter.welcome.roomSettings.isHost, false);
   assert.equal(attendee.welcome.roomSettings.isHost, false);
@@ -1128,9 +1071,9 @@ test('presenter lock guards poll management and timer controls while allowing vo
 
   // Presenter claims lock.
   presenter.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
-  const claimed = await attendee.take('meeting_presenter');
-  await host.take('meeting_presenter');
-  await presenter.take('meeting_presenter');
+  const claimed = await attendee.nextPacket('meeting_presenter');
+  await host.nextPacket('meeting_presenter');
+  await presenter.nextPacket('meeting_presenter');
   assert.equal(claimed.presenterId, presenter.welcome.self.id);
 
   // Attendee cannot create a poll or start/pause/reset the timer while locked.
@@ -1160,9 +1103,9 @@ test('presenter lock guards poll management and timer controls while allowing vo
     question: 'Next agenda item?',
     options: ['Demo', 'Q&A'],
   });
-  const createdPoll = await attendee.take('meeting_poll');
-  await presenter.take('meeting_poll');
-  await host.take('meeting_poll');
+  const createdPoll = await attendee.nextPacket('meeting_poll');
+  await presenter.nextPacket('meeting_poll');
+  await host.nextPacket('meeting_poll');
   assert.equal(createdPoll.action, 'create');
 
   presenter.send({
@@ -1171,9 +1114,9 @@ test('presenter lock guards poll management and timer controls while allowing vo
     spotId: 'meeting-consejo',
     durationMs: 60_000,
   });
-  const startedTimer = await attendee.take('meeting_timer');
-  await presenter.take('meeting_timer');
-  await host.take('meeting_timer');
+  const startedTimer = await attendee.nextPacket('meeting_timer');
+  await presenter.nextPacket('meeting_timer');
+  await host.nextPacket('meeting_timer');
   assert.equal(startedTimer.action, 'start');
 
   // Attendee CAN vote and change vote on the open poll while locked.
@@ -1184,9 +1127,9 @@ test('presenter lock guards poll management and timer controls while allowing vo
     optionIndex: 0,
     pollId: createdPoll.poll.id,
   });
-  const vote1 = await presenter.take('meeting_poll');
-  await attendee.take('meeting_poll');
-  await host.take('meeting_poll');
+  const vote1 = await presenter.nextPacket('meeting_poll');
+  await attendee.nextPacket('meeting_poll');
+  await host.nextPacket('meeting_poll');
   assert.equal(vote1.poll.options[0].votes, 1);
 
   attendee.send({
@@ -1196,9 +1139,9 @@ test('presenter lock guards poll management and timer controls while allowing vo
     optionIndex: 1,
     pollId: createdPoll.poll.id,
   });
-  const vote2 = await presenter.take('meeting_poll');
-  await attendee.take('meeting_poll');
-  await host.take('meeting_poll');
+  const vote2 = await presenter.nextPacket('meeting_poll');
+  await attendee.nextPacket('meeting_poll');
+  await host.nextPacket('meeting_poll');
   assert.equal(vote2.poll.options[0].votes, 0);
   assert.equal(vote2.poll.options[1].votes, 1);
 
@@ -1213,11 +1156,11 @@ test('presenter lock guards poll management and timer controls while allowing vo
 
   // Presenter goes AFK: lock automatically clears and broadcasts meeting_presenter(null).
   presenter.send({ type: 'status', afk: true });
-  const afkStatus = await attendee.take('status');
+  const afkStatus = await attendee.nextPacket('status');
   assert.equal(afkStatus.afk, true);
-  const afkReleased = await attendee.take('meeting_presenter');
-  await host.take('meeting_presenter');
-  await presenter.take('meeting_presenter');
+  const afkReleased = await attendee.nextPacket('meeting_presenter');
+  await host.nextPacket('meeting_presenter');
+  await presenter.nextPacket('meeting_presenter');
   assert.equal(afkReleased.spotId, 'meeting-consejo');
   assert.equal(afkReleased.presenterId, null);
   assert.equal(afkReleased.presenterName, null);
@@ -1230,11 +1173,11 @@ test('presenter lock guards poll management and timer controls while allowing vo
 
   // Once active again, presenter can claim the lock; custom room host can override and release it.
   presenter.send({ type: 'status', afk: false });
-  await attendee.take('status');
+  await attendee.nextPacket('status');
   presenter.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
-  const reclaimed = await host.take('meeting_presenter');
-  await presenter.take('meeting_presenter');
-  await attendee.take('meeting_presenter');
+  const reclaimed = await host.nextPacket('meeting_presenter');
+  await presenter.nextPacket('meeting_presenter');
+  await attendee.nextPacket('meeting_presenter');
   assert.equal(reclaimed.presenterId, presenter.welcome.self.id);
 
   // Non-host attendee still cannot release presenter's lock.
@@ -1244,19 +1187,19 @@ test('presenter lock guards poll management and timer controls while allowing vo
 
   // Custom room host CAN release presenter's lock.
   host.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
-  const hostUnlocked = await attendee.take('meeting_presenter');
-  await presenter.take('meeting_presenter');
-  await host.take('meeting_presenter');
+  const hostUnlocked = await attendee.nextPacket('meeting_presenter');
+  await presenter.nextPacket('meeting_presenter');
+  await host.nextPacket('meeting_presenter');
   assert.equal(hostUnlocked.spotId, 'meeting-consejo');
   assert.equal(hostUnlocked.presenterId, null);
   assert.equal(hostUnlocked.presenterName, null);
 
   // Now that the lock is cleared, attendee can pause the timer and close the poll.
   attendee.send({ type: 'meeting_timer', action: 'pause', spotId: 'meeting-consejo' });
-  const paused = await presenter.take('meeting_timer');
+  const paused = await presenter.nextPacket('meeting_timer');
   assert.equal(paused.action, 'pause');
   attendee.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
-  const closed = await presenter.take('meeting_poll');
+  const closed = await presenter.nextPacket('meeting_poll');
   assert.equal(closed.action, 'close');
 });
 

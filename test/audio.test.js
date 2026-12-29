@@ -5,13 +5,17 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import * as THREE from 'three';
 import { createServer } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
-import { canStand, floorAt, regionAt, speakers } from '../shared/navigation.js';
+import { canStand, floorAt, npcs as navNpcs, regionAt, speakers } from '../shared/navigation.js';
+import { createSoaringAlebrijes } from '../src/alebrijes.js';
 import {
+  ALEBRIJE_FLYBY_MAX_DIST,
   ALEBRIJE_FLYBY_MAX_HORIZ_DIST,
   ALEBRIJE_SCAN_CADENCE_SEC,
   ALEBRIJE_VOICE_PALETTES,
+  AMBIENT_BED_GAIN,
   alebrijeFlybyAttenuation,
   createCocoAudio,
   createSpeakerEvalState,
@@ -20,7 +24,11 @@ import {
   mergeDistrictSpeakers,
   NPC_AUDIO_MAX_DIST,
   NPC_AUDIO_REF_DIST,
+  NPC_ENSEMBLE_AUDIO_MAX_DIST,
+  NPC_ENSEMBLE_AUDIO_REF_DIST,
+  NPC_ENSEMBLE_BEAT_INTERVAL_SEC,
   npcAttenuation,
+  resolveDistrictAmbientTheme,
   resolveEventTheme,
   resolveLandmarkTheme,
   speakerAttenuation,
@@ -2950,7 +2958,7 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
   }
 
   // Every discovery event in district.json must evaluate to presence > 0 under merged speakers
-  assert.equal(district.events.length, 105, 'expected 105 discovery events');
+  assert.equal(district.events.length, 107, 'expected 107 discovery events');
   for (const ev of district.events) {
     const res = evalSpeakers({ x: ev.x, north: ev.north, floor: ev.floor, yaw: 0 }, merged);
     assert.ok(
@@ -3204,7 +3212,7 @@ test('update(dt, listener, agents, alebrijes) schedules panned overhead flybys o
   assert.ok(ALEBRIJE_SCAN_CADENCE_SEC >= 0.16);
   assert.ok(alebrijeFlybyAttenuation(18) === 1);
   assert.ok(alebrijeFlybyAttenuation(30) > 0 && alebrijeFlybyAttenuation(30) < 1);
-  assert.equal(alebrijeFlybyAttenuation(60), 0);
+  assert.equal(alebrijeFlybyAttenuation(ALEBRIJE_FLYBY_MAX_DIST), 0);
 
   const { withMockWindow } = createMockAudioEnv();
   withMockWindow(({ nodes, panners, scheduled, pannerUsageEvents, advanceTo }) => {
@@ -3333,6 +3341,53 @@ test('update(dt, listener, agents, alebrijes) schedules panned overhead flybys o
   });
 });
 
+test('all spots in shared/district.json can trigger alebrije flyby audio with attenuation >= 0.03', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const defs = alebrijes.getDefinitions();
+  assert.equal(defs.length, 12);
+
+  const reachable = new Set();
+  const targetScratch = {
+    id: '',
+    archetype: null,
+    wingBeatRate: 5.2,
+    x: 0,
+    y: 0,
+    z: 0,
+    north: 0,
+    horizDist: 0,
+    dist: 0,
+    swooping: false,
+  };
+
+  // Sample orbits over a full cycle (period <= 2*pi/0.18 ~= 35s) at 0.25s steps
+  for (let t = 0; t <= 40; t += 0.25) {
+    alebrijes.update(t);
+    for (const spot of district.spots) {
+      if (reachable.has(spot.id)) continue;
+      const target = alebrijes.queryNearestAudioTarget(
+        spot.x,
+        spot.north,
+        spot.floor,
+        ALEBRIJE_FLYBY_MAX_HORIZ_DIST,
+        targetScratch,
+      );
+      if (target && alebrijeFlybyAttenuation(target.dist) >= 0.03) {
+        reachable.add(spot.id);
+      }
+    }
+    if (reachable.size === district.spots.length) break;
+  }
+
+  const unreachable = district.spots.filter((s) => !reachable.has(s.id)).map((s) => s.id);
+  assert.deepEqual(
+    unreachable,
+    [],
+    `expected 100% of ${district.spots.length} spots to trigger alebrije flyby audio (>= 0.03), missed: ${unreachable.join(', ')}`,
+  );
+});
+
 test('playAlebrijeChime plays panned archetype voices without wing sweep, respects sfxVolume, and is forwarded by src/main.js', () => {
   // Locked AudioContext must return cleanly without throwing
   const prevWindow = globalThis.window;
@@ -3429,4 +3484,651 @@ test('playAlebrijeChime plays panned archetype voices without wing sweep, respec
     /playAlebrijeChime\(pan = 0, archetype = null\) \{\s*return engine\?\.playAlebrijeChime\(pan, archetype\);/,
     'expected lazy cocoAudio facade in src/main.js to forward playAlebrijeChime',
   );
+});
+
+function buildClusteredEnsembleAgents() {
+  const musicalSounds = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
+  const musicians = navNpcs.filter(
+    (def) => musicalSounds.has(def.sound) || musicalSounds.has(def.prop),
+  );
+  const centroids = musicians.map((def) => {
+    let sx = 0;
+    let sn = 0;
+    let sf = 0;
+    for (const pt of def.path) {
+      sx += pt[0];
+      sn += pt[1];
+      sf += pt[2];
+    }
+    return [sx / def.path.length, sn / def.path.length, sf / def.path.length];
+  });
+  const visited = new Uint8Array(musicians.length);
+  const clusters = [];
+  for (let i = 0; i < musicians.length; i++) {
+    if (visited[i]) continue;
+    visited[i] = 1;
+    const cluster = [i];
+    for (let head = 0; head < cluster.length; head++) {
+      const c0 = centroids[cluster[head]];
+      for (let j = 0; j < musicians.length; j++) {
+        if (visited[j]) continue;
+        const c1 = centroids[j];
+        if (Math.abs(c0[2] - c1[2]) <= 1.5 && Math.hypot(c0[0] - c1[0], c0[1] - c1[1]) <= 12) {
+          visited[j] = 1;
+          cluster.push(j);
+        }
+      }
+    }
+    if (cluster.length >= 2) {
+      const ensembleId = `ensemble-${musicians[cluster[0]].id}`;
+      let cx = 0;
+      let cn = 0;
+      let cf = 0;
+      for (const idx of cluster) {
+        cx += centroids[idx][0];
+        cn += centroids[idx][1];
+        cf += centroids[idx][2];
+      }
+      const ensembleCentroid = Object.freeze({
+        x: cx / cluster.length,
+        north: cn / cluster.length,
+        floor: cf / cluster.length,
+      });
+      const members = cluster.map((idx) => {
+        const def = musicians[idx];
+        const start = def.path[0];
+        return {
+          id: def.id,
+          def,
+          x: start[0],
+          north: start[1],
+          floor: start[2],
+          talkTimer: 0,
+          ensembleId,
+          ensembleCentroid,
+        };
+      });
+      clusters.push({ ensembleId, centroid: ensembleCentroid, members });
+    }
+  }
+  return clusters;
+}
+
+test('Plaza of Memories and Fiesta Plaza ensembles are all audible simultaneously at their centroids while solo NPCs outside 4.5m stay silent', () => {
+  const clusters = buildClusteredEnsembleAgents();
+  assert.equal(clusters.length, 5, 'expected 5 clustered ensembles in shared/navigation.js');
+
+  const plazaCluster = clusters.find((c) => c.members.some((m) => m.id === 'npc-mariachi-1'));
+  const fiestaCluster = clusters.find((c) => c.members.some((m) => m.id === 'npc-fiesta-star'));
+  assert.ok(plazaCluster && fiestaCluster);
+  assert.equal(plazaCluster.members.length, 4);
+  assert.equal(fiestaCluster.members.length, 4);
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    audio.setMuted(true); // isolate NPC proximity audio from BGM
+
+    const events = [];
+    const unsub = audio.onNpcPhrase((agent, kind, gain) => {
+      events.push({ id: agent.def.id, kind, gain, time: env.ctx.currentTime });
+    });
+
+    // 1. Plaza of Memories trio centroid & cluster centroid: all 4 members audible with atten >= 0.03
+    const soloOutside = {
+      id: 'npc-solo-far',
+      def: { id: 'npc-solo-far', sound: 'guitar', prop: 'guitar' },
+      x: plazaCluster.centroid.x + 5.0,
+      north: plazaCluster.centroid.north,
+      floor: plazaCluster.centroid.floor,
+      talkTimer: 0,
+      ensembleId: null,
+      ensembleCentroid: null,
+    };
+
+    const plazaTrioCentroid = {
+      x: 0,
+      north: (73.5 + 73.5 + 69.2) / 3,
+      floor: 0.9,
+      yaw: 0,
+    };
+    env.advanceTo(1.0);
+    audio.update(0.1, plazaTrioCentroid, [...plazaCluster.members, soloOutside]);
+    env.trackStartedSources();
+
+    const plazaHeard = new Map(events.map((e) => [e.id, e]));
+    for (const member of plazaCluster.members) {
+      const evt = plazaHeard.get(member.id);
+      assert.ok(evt, `expected ${member.id} to trigger at Plaza of Memories trio centroid`);
+      assert.ok(
+        evt.gain >= 0.03,
+        `expected ${member.id} atten >= 0.03 at Plaza of Memories centroid, got ${evt.gain}`,
+      );
+    }
+    assert.equal(
+      plazaHeard.has('npc-solo-far'),
+      false,
+      'solo NPC at 5.0m (> 4.5m) must remain completely silent',
+    );
+
+    // 2. Fiesta Plaza band centroid: all 4 members audible concurrently with distinct stereo pans
+    events.length = 0;
+    const pansBefore = env.pannerUsageEvents.length;
+    const fiestaListener = {
+      x: fiestaCluster.centroid.x,
+      north: fiestaCluster.centroid.north,
+      floor: fiestaCluster.centroid.floor,
+      yaw: 0,
+    };
+    env.advanceTo(2.0);
+    audio.update(0.1, fiestaListener, fiestaCluster.members);
+    env.trackStartedSources();
+
+    const fiestaHeard = new Map(events.map((e) => [e.id, e]));
+    for (const member of fiestaCluster.members) {
+      const evt = fiestaHeard.get(member.id);
+      assert.ok(evt, `expected ${member.id} to trigger at Fiesta Plaza band centroid`);
+      assert.ok(
+        evt.gain >= 0.03,
+        `expected ${member.id} atten >= 0.03 at Fiesta Plaza centroid, got ${evt.gain}`,
+      );
+    }
+    const fiestaPans = env.pannerUsageEvents.slice(pansBefore).map((e) => e.pan);
+    assert.equal(fiestaPans.length, 4, 'expected 4 distinct panner leases for 4-piece band');
+    assert.ok(
+      fiestaPans.some((p) => p < -0.1) && fiestaPans.some((p) => p > 0.1),
+      `expected left and right stereo placement across Fiesta Plaza band, got ${JSON.stringify(fiestaPans)}`,
+    );
+
+    // Verify expanded ensemble hearing range constant covers 11.65m span with atten >= 0.03
+    assert.ok(
+      npcAttenuation(11.65, NPC_ENSEMBLE_AUDIO_MAX_DIST, NPC_ENSEMBLE_AUDIO_REF_DIST) >= 0.03,
+      'ensemble attenuation must remain >= 0.03 across 11.65m plaza span',
+    );
+
+    env.advanceTo(5.0);
+    unsub();
+  });
+});
+
+test('all 5 clustered ensembles trigger co-located members on identical beat timestamps with 0.00s drift over 8+ steps', () => {
+  const clusters = buildClusteredEnsembleAgents();
+  assert.equal(clusters.length, 5);
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    audio.setMuted(true);
+
+    const triggersById = new Map();
+    const unsub = audio.onNpcPhrase((agent) => {
+      let arr = triggersById.get(agent.def.id);
+      if (!arr) {
+        arr = [];
+        triggersById.set(agent.def.id, arr);
+      }
+      arr.push(env.ctx.currentTime);
+    });
+
+    const dt = 0.05;
+    let t = 0;
+
+    for (const cluster of clusters) {
+      triggersById.clear();
+      // Place members co-located near their cluster centroid (simulating active ensemble performance)
+      const activeMembers = cluster.members.map((m, idx) => ({
+        ...m,
+        x: cluster.centroid.x + (idx - (cluster.members.length - 1) / 2) * 2.5,
+        north: cluster.centroid.north + (idx % 2 === 0 ? 1.5 : -1.5),
+        floor: cluster.centroid.floor,
+        talkTimer: 0,
+      }));
+      const listener = {
+        x: cluster.centroid.x,
+        north: cluster.centroid.north,
+        floor: cluster.centroid.floor,
+        yaw: 0,
+      };
+
+      // Step through 10+ ensemble beats
+      const totalSteps = Math.ceil((NPC_ENSEMBLE_BEAT_INTERVAL_SEC * 10) / dt);
+      for (let f = 0; f < totalSteps; f++) {
+        t += dt;
+        env.advanceTo(t);
+        audio.update(dt, listener, activeMembers);
+        env.trackStartedSources();
+      }
+
+      const referenceTimes = triggersById.get(activeMembers[0].id) ?? [];
+      assert.ok(
+        referenceTimes.length >= 8,
+        `expected >= 8 consecutive beats for ${cluster.ensembleId}, got ${referenceTimes.length}`,
+      );
+
+      for (let m = 1; m < activeMembers.length; m++) {
+        const memberTimes = triggersById.get(activeMembers[m].id) ?? [];
+        assert.equal(
+          memberTimes.length,
+          referenceTimes.length,
+          `expected identical beat count for ${activeMembers[m].id} in ${cluster.ensembleId}`,
+        );
+        for (let step = 0; step < 8; step++) {
+          const drift = Math.abs(memberTimes[step] - referenceTimes[step]);
+          assert.equal(
+            drift,
+            0,
+            `expected 0.00s drift at step ${step} for ${activeMembers[m].id} in ${cluster.ensembleId}, got ${drift}s`,
+          );
+        }
+      }
+    }
+
+    // Drain all scheduled voices and verify panner pool bounds and zero leaked nodes
+    t += 3.0;
+    env.advanceTo(t);
+    assert.ok(env.panners.length < 32, `expected live panners < 32, got ${env.panners.length}`);
+    const totalDisconnects = env.nodes.reduce((sum, n) => sum + n.disconnectCalls, 0);
+    const livePanners = env.panners.filter((p) => p.disconnectCalls === 0).length;
+    assert.equal(
+      env.nodes.length - totalDisconnects,
+      9 + 2 * livePanners,
+      'every finished ensemble voice node must be disconnected with zero leaks',
+    );
+
+    unsub();
+  });
+});
+
+test('talking to one ensemble member silences only that musician and resumes on the shared ensemble beat', () => {
+  const clusters = buildClusteredEnsembleAgents();
+  const fiestaCluster = clusters.find((c) => c.members.some((m) => m.id === 'npc-fiesta-star'));
+  assert.ok(fiestaCluster && fiestaCluster.members.length === 4);
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    audio.setMuted(true);
+
+    const events = [];
+    const unsub = audio.onNpcPhrase((agent) => {
+      events.push({ id: agent.def.id, time: env.ctx.currentTime });
+    });
+
+    const members = fiestaCluster.members.map((m) => ({ ...m, talkTimer: 0 }));
+    const talkingMember = members.find((m) => m.id === 'npc-fiesta-trumpet');
+    assert.ok(talkingMember);
+    const listener = {
+      x: fiestaCluster.centroid.x,
+      north: fiestaCluster.centroid.north,
+      floor: fiestaCluster.centroid.floor,
+      yaw: 0,
+    };
+
+    const dt = 0.05;
+    let t = 0;
+
+    // 1. Silence only the trumpeter via talkTimer > 0
+    talkingMember.talkTimer = 5.0;
+    for (let f = 0; f < 40; f++) {
+      t += dt;
+      env.advanceTo(t);
+      audio.update(dt, listener, members);
+      env.trackStartedSources();
+    }
+
+    assert.equal(
+      events.some((e) => e.id === talkingMember.id),
+      false,
+      'talking ensemble member must remain silent while talkTimer > 0',
+    );
+    const remainingIds = members.filter((m) => m.id !== talkingMember.id).map((m) => m.id);
+    const timesById = new Map(remainingIds.map((id) => [id, []]));
+    for (const evt of events) {
+      timesById.get(evt.id)?.push(evt.time);
+    }
+    const baseTimes = timesById.get(remainingIds[0]);
+    assert.ok(baseTimes.length >= 4, `expected >= 4 beats while talking, got ${baseTimes.length}`);
+    for (const id of remainingIds.slice(1)) {
+      assert.deepEqual(
+        timesById.get(id),
+        baseTimes,
+        'remaining 3 ensemble members must stay locked to identical beat timestamps',
+      );
+    }
+
+    // 2. Expire talkTimer and verify trumpeter resumes on the exact shared beat with the other 3
+    talkingMember.talkTimer = 0;
+    const beforeResume = events.length;
+    for (let f = 0; f < 30; f++) {
+      t += dt;
+      env.advanceTo(t);
+      audio.update(dt, listener, members);
+      env.trackStartedSources();
+    }
+
+    const resumedEvents = events.slice(beforeResume);
+    const resumedTrumpetTimes = resumedEvents
+      .filter((e) => e.id === talkingMember.id)
+      .map((e) => e.time);
+    const resumedStarTimes = resumedEvents
+      .filter((e) => e.id === 'npc-fiesta-star')
+      .map((e) => e.time);
+    assert.ok(resumedTrumpetTimes.length >= 2, 'trumpeter must resume after talkTimer reaches 0');
+    assert.deepEqual(
+      resumedTrumpetTimes,
+      resumedStarTimes,
+      'resumed ensemble member must re-enter on the exact shared ensemble beat timestamps',
+    );
+
+    t += 3.0;
+    env.advanceTo(t);
+    unsub();
+  });
+});
+
+test('resolveDistrictAmbientTheme deterministically maps every district region and elevation fallback to a valid theme', () => {
+  assert.ok(
+    AMBIENT_BED_GAIN >= 0.2 && AMBIENT_BED_GAIN <= 0.28,
+    `expected AMBIENT_BED_GAIN in [0.20, 0.28], got ${AMBIENT_BED_GAIN}`,
+  );
+  const validThemes = new Set(THEME_KEYS);
+
+  // Every walk and quad surface in shared/district.json resolves to a valid theme
+  const seenRegions = new Set();
+  for (const w of district.walks) {
+    seenRegions.add(w[0]);
+    const midFloor = ((w[5] ?? 0) + (w[6] ?? w[5] ?? 0)) * 0.5;
+    const theme = resolveDistrictAmbientTheme(w[0], midFloor);
+    assert.ok(
+      validThemes.has(theme),
+      `walk region "${w[0]}" at floor ${midFloor} mapped to invalid theme "${theme}"`,
+    );
+  }
+  for (const q of district.quads ?? []) {
+    seenRegions.add(q[0]);
+    const midFloor = ((q[9] ?? 0) + (q[10] ?? 0)) * 0.5;
+    const theme = resolveDistrictAmbientTheme(q[0], midFloor);
+    assert.ok(
+      validThemes.has(theme),
+      `quad region "${q[0]}" at floor ${midFloor} mapped to invalid theme "${theme}"`,
+    );
+  }
+  assert.ok(
+    seenRegions.size >= 100,
+    `expected 100+ unique district regions, got ${seenRegions.size}`,
+  );
+
+  // Specific previously silent and major regions map to culturally matching themes
+  assert.equal(resolveDistrictAmbientTheme('Marigold Bridge', 0), 'bridge_overture');
+  assert.equal(resolveDistrictAmbientTheme('Plaza of Memories', 0.9), 'plaza_fiesta');
+  assert.equal(resolveDistrictAmbientTheme('Barrio de los Artistas', 11.7), 'cafe_bolero');
+  assert.equal(resolveDistrictAmbientTheme('Estación Central', 2.7), 'station_promenade');
+  assert.equal(resolveDistrictAmbientTheme('Crown Stair', 5.4), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Gallery Casa', 5.4), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Gallery Balcony Casa', 13.5), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Puente del Ocaso Casa', 6.5), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Mirador de las Estrellas', 18.9), 'panteon_serenade');
+  assert.equal(resolveDistrictAmbientTheme('Cenote Crystal Cave', 5.4), 'cenote_mystic');
+  assert.equal(resolveDistrictAmbientTheme('Lower City', -3.6), 'carnival_mercado');
+
+  // Elevation fallback for multi-elevation stairs and unknown/empty region names
+  assert.equal(resolveDistrictAmbientTheme('Hillside Stair', -3.6), 'carnival_mercado');
+  assert.equal(resolveDistrictAmbientTheme('Hillside Stair', 2.7), 'plaza_fiesta');
+  assert.equal(resolveDistrictAmbientTheme('Hillside Stair', 8.1), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Hillside Stair', 18.9), 'panteon_serenade');
+  assert.ok(validThemes.has(resolveDistrictAmbientTheme('', 0)));
+  assert.ok(validThemes.has(resolveDistrictAmbientTheme('Unknown Future District', 12)));
+});
+
+test('district ambient bed plays centered music across previously silent regions and Casa interiors while respecting voice ducking, mute, volume, and suspend', () => {
+  const merged = mergeDistrictSpeakers(
+    district.speakers,
+    district.spots,
+    district.overlays,
+    district.events,
+  );
+  const silentTargets = [
+    'Crown Stair',
+    'Gallery Casa',
+    'Gallery Balcony Casa',
+    'Puente del Ocaso Casa',
+  ];
+  const targetPoses = [];
+  for (const label of silentTargets) {
+    let pose = null;
+    for (const w of district.walks) {
+      if (w[0] !== label) continue;
+      for (const frac of [0.2, 0.5, 0.8]) {
+        const candidate = {
+          label,
+          x: (w[1] + w[2]) * 0.5,
+          north: w[3] + (w[4] - w[3]) * frac,
+          floor: (w[5] ?? 0) + ((w[6] ?? w[5] ?? 0) - (w[5] ?? 0)) * frac,
+          yaw: 0,
+        };
+        if (evalSpeakers(candidate, merged).presence === 0) {
+          pose = candidate;
+          break;
+        }
+      }
+      if (pose) break;
+    }
+    if (!pose) {
+      for (const q of district.quads ?? []) {
+        if (q[0] !== label) continue;
+        const candidate = {
+          label,
+          x: (q[1] + q[3] + q[5] + q[7]) * 0.25,
+          north: (q[2] + q[4] + q[6] + q[8]) * 0.25,
+          floor: ((q[9] ?? 0) + (q[10] ?? 0)) * 0.5,
+          yaw: 0,
+        };
+        if (evalSpeakers(candidate, merged).presence === 0) {
+          pose = candidate;
+          break;
+        }
+      }
+    }
+    assert.ok(pose, `expected speaker-free walkable surface for ${label}`);
+    targetPoses.push(pose);
+  }
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, '');
+    audio.unlock();
+
+    const bgmBus = env.gainNodes[1];
+    const bgmReverbSend = env.gainNodes[5];
+    const dt = 1 / 60;
+    let t = 0;
+
+    // 1. Every previously silent region & Casa interior plays centered ambient bed notes
+    for (const pose of targetPoses) {
+      const startsBefore = env.ctx.oscillatorStarts;
+      const panEventsBefore = env.pannerUsageEvents.length;
+      for (let f = 0; f < 30; f++) {
+        t += dt;
+        env.advanceTo(t, { fireEnded: true });
+        audio.update(dt, pose, []);
+      }
+      const expectedTheme = resolveDistrictAmbientTheme(
+        regionAt(pose.x, pose.north, pose.floor)?.[0] ?? pose.label,
+        pose.floor,
+      );
+      assert.equal(audio.activeSpeaker, '', `${pose.label} must not report a spatial speaker`);
+      assert.equal(audio.activeTheme, expectedTheme, `${pose.label} must activate ambient theme`);
+      assert.ok(
+        env.ctx.oscillatorStarts > startsBefore,
+        `${pose.label} must schedule ambient bed notes above the 0.015 cutoff`,
+      );
+      const addedPans = env.pannerUsageEvents.slice(panEventsBefore);
+      assert.ok(addedPans.length > 0, `${pose.label} must route ambient bed through panners`);
+      for (const ev of addedPans) {
+        assert.ok(
+          Math.abs(ev.pan) < 1e-6,
+          `${pose.label} ambient bed must be centered at pan 0, got ${ev.pan}`,
+        );
+      }
+    }
+
+    // 2. Voice ducking ducks bgmBus & bgmReverbSend by VOICE_DUCK_GAIN while ambient bed plays
+    const targetsBeforeDuck = bgmBus.gain.targets.length;
+    assert.equal(audio.setVoiceDucking(true), true);
+    assert.equal(bgmBus.gain.targets.length, targetsBeforeDuck + 1);
+    assert.ok(
+      Math.abs(bgmBus.gain.targets.at(-1).target - 0.34 * VOICE_DUCK_GAIN) < 1e-6,
+      'setVoiceDucking(true) must duck ambient bed on bgmBus by VOICE_DUCK_GAIN',
+    );
+    assert.ok(
+      Math.abs(bgmReverbSend.gain.targets.at(-1).target - 0.34 * VOICE_DUCK_GAIN) < 1e-6,
+      'setVoiceDucking(true) must duck ambient bed reverb send by VOICE_DUCK_GAIN',
+    );
+    audio.setVoiceDucking(false);
+
+    // 3. setMuted(true) and setMusicVolume(0) silence ambient bed note scheduling completely
+    const activePose = targetPoses[0];
+    audio.setMuted(true);
+    const startsMuted = env.ctx.oscillatorStarts;
+    for (let f = 0; f < 20; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, activePose, []);
+    }
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsMuted,
+      'setMuted(true) must stop ambient bed note scheduling',
+    );
+    audio.setMuted(false);
+
+    audio.setMusicVolume(0);
+    const startsZeroVol = env.ctx.oscillatorStarts;
+    for (let f = 0; f < 20; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, activePose, []);
+    }
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsZeroVol,
+      'setMusicVolume(0) must stop ambient bed note scheduling',
+    );
+    audio.setMusicVolume(1);
+
+    // 4. suspend() resets theme gains and activeTheme cleanly; unlock() resumes smoothly
+    audio.suspend();
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, '');
+    audio.unlock();
+
+    // First small frame after unlock should ramp smoothly from 0 (not spike immediately to full bed)
+    const startsRightAfterUnlock = env.ctx.oscillatorStarts;
+    t += 0.005;
+    env.advanceTo(t, { fireEnded: true });
+    audio.update(0.005, activePose, []);
+    assert.equal(
+      audio.activeTheme,
+      resolveDistrictAmbientTheme(activePose.label, activePose.floor),
+    );
+    // At dt = 0.005, smooth = 1 - exp(-0.018) ~= 0.0178, gain ~= 0.24 * 0.0178 = 0.0043 < 0.015 (no stale spike!)
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsRightAfterUnlock,
+      'unlock() must ramp ambient bed smoothly from 0 without a stale gain spike',
+    );
+    for (let f = 0; f < 30; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, activePose, []);
+    }
+    assert.ok(
+      env.ctx.oscillatorStarts > startsRightAfterUnlock,
+      'ambient bed must resume scheduling notes cleanly after unlock()',
+    );
+  });
+});
+
+test('walking from outside a landmark speaker into its radius smoothly blends from centered ambient bed to directional speaker', () => {
+  const bridge = speakers.find((s) => s.id === 'spk-bridge-south');
+  assert.ok(bridge, 'expected spk-bridge-south');
+  const merged = mergeDistrictSpeakers(
+    district.speakers,
+    district.spots,
+    district.overlays,
+    district.events,
+  );
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const dt = 1 / 60;
+    let t = 0;
+
+    // 1. Outside all merged speakers along Marigold Bridge -> centered ambient bed (pan === 0)
+    const outsidePose = {
+      x: bridge.x,
+      north: 28.4,
+      floor: bridge.floor,
+      yaw: 0,
+    };
+    assert.equal(evalSpeakers(outsidePose, merged).presence, 0);
+    for (let f = 0; f < 30; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, outsidePose, []);
+    }
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, 'bridge_overture');
+    const outsidePans = env.pannerUsageEvents.slice();
+    assert.ok(outsidePans.length > 0, 'expected ambient bed notes outside spk-bridge-south');
+    assert.ok(
+      outsidePans.every((e) => Math.abs(e.pan) < 1e-6),
+      'ambient bed outside speaker radius must stay centered at pan 0',
+    );
+
+    // 2. Step inside speaker radius to the left of speaker -> directional positive pan dominates
+    const insidePose = {
+      x: bridge.x - 2.0,
+      north: bridge.north,
+      floor: bridge.floor,
+      yaw: 0,
+    };
+    const panBeforeInside = env.pannerUsageEvents.length;
+    for (let f = 0; f < 40; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, insidePose, []);
+    }
+    assert.equal(audio.activeSpeaker, bridge.name);
+    assert.equal(audio.activeTheme, bridge.theme);
+    const insidePans = env.pannerUsageEvents.slice(panBeforeInside);
+    assert.ok(
+      insidePans.some((e) => e.pan > 0.15),
+      'approaching speaker from the left must blend smoothly to positive stereo pan',
+    );
+
+    // 3. Step back outside speaker radius -> returns smoothly to centered ambient bed
+    const panBeforeReturn = env.pannerUsageEvents.length;
+    for (let f = 0; f < 90; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, outsidePose, []);
+    }
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, 'bridge_overture');
+    const returnPans = env.pannerUsageEvents.slice(panBeforeReturn);
+    assert.ok(returnPans.length > 0, 'expected ambient bed notes after leaving speaker radius');
+    assert.ok(
+      Math.abs(returnPans.at(-1).pan) < 0.05,
+      `leaving speaker radius must crossfade pan smoothly back to 0, got ${returnPans.at(-1).pan}`,
+    );
+  });
 });

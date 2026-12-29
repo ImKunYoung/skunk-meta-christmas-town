@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { benches as districtBenches } from '../shared/navigation.js';
+import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
 
 const DEFAULT_ACCENT = 0xffc845;
 const DEFAULT_SECONDARY = 0x45fff4;
@@ -100,37 +101,6 @@ function createInstanceCollector(boxGeo = null) {
   };
 
   return { instances, push, pushBox };
-}
-
-function geometryAttributeSignature(geometry) {
-  const pos = geometry.getAttribute('position');
-  if (!pos || pos.count === 0) return null;
-  const names = Object.keys(geometry.attributes).sort();
-  const parts = new Array(names.length);
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i];
-    const attr = geometry.getAttribute(name);
-    const ctor = attr.array?.constructor?.name ?? 'unknown';
-    parts[i] = `${name}:${attr.itemSize}:${attr.normalized ? 1 : 0}:${ctor}`;
-  }
-  return `${geometry.getIndex() !== null ? 'idx' : 'nonidx'}|${parts.join(',')}`;
-}
-
-function unionInstanceBoundingBox(targetBox, geometry, matrix, scratchBox) {
-  if (!geometry.boundingBox) geometry.computeBoundingBox();
-  const geoBox = geometry.boundingBox;
-  if (!geoBox || geoBox.isEmpty()) return;
-  scratchBox.copy(geoBox).applyMatrix4(matrix);
-  targetBox.union(scratchBox);
-}
-
-function makeStaticBatchedMesh(maxInstanceCount, maxVertexCount, maxIndexCount, material) {
-  const mesh = new THREE.BatchedMesh(maxInstanceCount, maxVertexCount, maxIndexCount, material);
-  mesh.matrixAutoUpdate = false;
-  mesh.frustumCulled = true;
-  mesh.perObjectFrustumCulled = false;
-  mesh.sortObjects = Boolean(material.transparent);
-  return mesh;
 }
 
 function buildLanternPavilion(def, { geometries, materials }) {
@@ -812,67 +782,28 @@ export function buildExpansionOverlays(
     const count = bucket.matrices.length;
     if (count === 0) return;
 
-    const uniqueGeos = new Map();
-    let maxVertexCount = 0;
-    let maxIndexCount = 0;
-    for (let i = 0; i < count; i++) {
-      const geo = bucket.geometries[i];
-      if (!uniqueGeos.has(geo.uuid)) {
-        uniqueGeos.set(geo.uuid, geo);
-        maxVertexCount += geo.getAttribute('position').count;
-        const index = geo.getIndex();
-        if (index) maxIndexCount += index.count;
-      }
-    }
+    const mesh = buildStaticBatchedMesh({
+      count,
+      material: bucket.material,
+      matrixAutoUpdate: false,
+      assignBoundingBox: true,
+      scratchBox: tempBox,
+      getGeometry: (i) => bucket.geometries[i],
+      getMatrix: (i) => bucket.matrices[i],
+      getColor: bucket.hasColor
+        ? (i) => {
+            const c = bucket.colors[i];
+            if (c instanceof THREE.Color) return c;
+            if (typeof c === 'number' && Number.isFinite(c)) return tempColor.setHex(c);
+            if (typeof c === 'string') return tempColor.set(c);
+            return tempColor.setHex(0xffffff);
+          }
+        : null,
+    });
 
-    const mesh = makeStaticBatchedMesh(count, maxVertexCount, maxIndexCount, bucket.material);
-    const geoIds = new Map();
-    for (const [uuid, geo] of uniqueGeos) {
-      try {
-        geoIds.set(uuid, mesh.addGeometry(geo));
-      } catch {
-        // Incompatible geometry is skipped rather than throwing.
-      }
-    }
-
-    const batchBoundingBox = new THREE.Box3().makeEmpty();
-    let addedInstances = 0;
-    for (let i = 0; i < count; i++) {
-      const geo = bucket.geometries[i];
-      const geoId = geoIds.get(geo.uuid);
-      if (geoId === undefined) continue;
-      const instanceId = mesh.addInstance(geoId);
-      const matrix = bucket.matrices[i];
-      mesh.setMatrixAt(instanceId, matrix);
-      if (bucket.hasColor) {
-        const c = bucket.colors[i];
-        if (c instanceof THREE.Color) {
-          mesh.setColorAt(instanceId, c);
-        } else if (typeof c === 'number' && Number.isFinite(c)) {
-          mesh.setColorAt(instanceId, tempColor.setHex(c));
-        } else if (typeof c === 'string') {
-          mesh.setColorAt(instanceId, tempColor.set(c));
-        } else {
-          mesh.setColorAt(instanceId, tempColor.setHex(0xffffff));
-        }
-      }
-      unionInstanceBoundingBox(batchBoundingBox, geo, matrix, tempBox);
-      addedInstances += 1;
-    }
-
-    if (addedInstances > 0) {
-      const batchBoundingSphere = new THREE.Sphere();
-      if (batchBoundingBox.isEmpty()) {
-        batchBoundingSphere.set(new THREE.Vector3(), 0);
-      } else {
-        batchBoundingBox.getBoundingSphere(batchBoundingSphere);
-      }
-      mesh.boundingBox = batchBoundingBox;
-      mesh.boundingSphere = batchBoundingSphere;
+    if (mesh) {
       bucket.mesh = mesh;
       group.add(mesh);
-    } else {
-      mesh.dispose();
     }
   }
 

@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import { CHAT_EDIT_WINDOW_MS } from '../shared/chat-reactions.js';
 import { createChatChannelStore } from '../src/chat-channels.js';
 import {
@@ -13,48 +10,7 @@ import {
   refreshChatLogLocale,
 } from '../src/chat-format.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
-
-async function startServer(t, options = {}) {
-  const { http, stop } = createCityServer(null, options);
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  t.after(() => {
-    if (http.listening) return stop();
-  });
-  return { origin: `http://127.0.0.1:${http.address().port}` };
-}
-
-async function connectClient(origin, name, { roomId = undefined } = {}) {
-  const base = `${origin.replace('http:', 'ws:')}/room`;
-  const wsUrl = roomId ? `${base}?room=${encodeURIComponent(roomId)}` : base;
-  const wire = new WebSocket(wsUrl, { origin });
-  const inbox = [];
-  wire.on('message', (data, binary) => {
-    if (!binary) inbox.push(JSON.parse(data.toString()));
-  });
-  await once(wire, 'open');
-  const send = (packet) => wire.send(JSON.stringify(packet));
-  async function take(type, timeoutMs = 2_000, predicate = null) {
-    const signal = AbortSignal.timeout(timeoutMs);
-    for (;;) {
-      const idx = inbox.findIndex(
-        (packet) => packet.type === type && (!predicate || predicate(packet)),
-      );
-      if (idx >= 0) return inbox.splice(idx, 1)[0];
-      await once(wire, 'message', { signal });
-    }
-  }
-  async function expectNone(type, waitMs = 120, predicate = null) {
-    await delay(waitMs);
-    const found = inbox.find((packet) => packet.type === type && (!predicate || predicate(packet)));
-    assert.equal(found, undefined, `Did not expect ${type} packet, got ${JSON.stringify(found)}`);
-  }
-  const joinPacket = { type: 'join', name };
-  if (roomId) joinPacket.roomId = roomId;
-  send(joinPacket);
-  const welcome = await take('welcome');
-  return { wire, inbox, send, take, expectNone, welcome };
-}
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 function createFakeDom() {
   class FakeNode {
@@ -171,22 +127,22 @@ function createFakeDom() {
 }
 
 test('server: author edits Room, Nearby, and DM messages within window and history replays edited text', async (t) => {
-  const { origin } = await startServer(t);
-  const alice = await connectClient(origin, 'Alice');
-  const bob = await connectClient(origin, 'Bob');
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
   t.after(() => {
-    alice.wire.close();
-    bob.wire.close();
+    alice.ws.close();
+    bob.ws.close();
   });
 
   // Room edit
   alice.send({ type: 'chat', text: 'Helo plaza' });
-  const roomMsg = await alice.take('chat');
-  await bob.take('chat');
+  const roomMsg = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
 
   alice.send({ type: 'chat_edit', messageId: roomMsg.messageId, text: 'Hello plaza!' });
-  const aliceEdit = await alice.take('chat_edit');
-  const bobEdit = await bob.take('chat_edit');
+  const aliceEdit = await alice.nextPacket('chat_edit');
+  const bobEdit = await bob.nextPacket('chat_edit');
   assert.equal(aliceEdit.messageId, roomMsg.messageId);
   assert.equal(aliceEdit.text, 'Hello plaza!');
   assert.equal(typeof aliceEdit.editedAt, 'number');
@@ -197,8 +153,8 @@ test('server: author edits Room, Nearby, and DM messages within window and histo
   await alice.expectNone('chat_edit');
 
   // Late joiner gets edited text in welcome.history
-  const carol = await connectClient(origin, 'Carol');
-  t.after(() => carol.wire.close());
+  const carol = await joinRoomClient(t, origin, 'Carol');
+  t.after(() => carol.ws.close());
   const replayed = carol.welcome.history.find((h) => h.messageId === roomMsg.messageId);
   assert.ok(replayed, 'expected edited message in welcome.history');
   assert.equal(replayed.text, 'Hello plaza!');
@@ -207,67 +163,67 @@ test('server: author edits Room, Nearby, and DM messages within window and histo
   // Nearby edit
   await delay(450);
   alice.send({ type: 'chat', scope: 'nearby', text: 'Near typo' });
-  const nearbyMsg = await alice.take('chat');
-  await bob.take('chat');
+  const nearbyMsg = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
   alice.send({ type: 'chat_edit', messageId: nearbyMsg.messageId, text: 'Near fixed' });
-  const nearbyEditBob = await bob.take('chat_edit');
+  const nearbyEditBob = await bob.nextPacket('chat_edit');
   assert.equal(nearbyEditBob.messageId, nearbyMsg.messageId);
   assert.equal(nearbyEditBob.text, 'Near fixed');
 
   // DM edit
   await delay(450);
   alice.send({ type: 'chat', to: bob.welcome.self.id, text: 'DM typo' });
-  const dmMsg = await alice.take('chat');
-  await bob.take('chat');
+  const dmMsg = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
   alice.send({ type: 'chat_edit', messageId: dmMsg.messageId, text: 'DM fixed' });
-  const dmEditBob = await bob.take('chat_edit');
+  const dmEditBob = await bob.nextPacket('chat_edit');
   assert.equal(dmEditBob.messageId, dmMsg.messageId);
   assert.equal(dmEditBob.text, 'DM fixed');
-  await carol.expectNone('chat_edit', 100, (p) => p.messageId === dmMsg.messageId);
+  await carol.expectNone((p) => p.type === 'chat_edit' && p.messageId === dmMsg.messageId, 100);
 });
 
 test('server: chat_edit returns chat_error edit_window_expired after window expires', async (t) => {
   assert.equal(CHAT_EDIT_WINDOW_MS, 900_000);
-  const { origin } = await startServer(t, { chatEditWindowMs: 40 });
-  const alice = await connectClient(origin, 'Alice');
-  t.after(() => alice.wire.close());
+  const { origin } = await startRoomServer(t, { chatEditWindowMs: 40 });
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  t.after(() => alice.ws.close());
 
   alice.send({ type: 'chat', text: 'Old message' });
-  const msg = await alice.take('chat');
+  const msg = await alice.nextPacket('chat');
 
   await delay(70);
   alice.send({ type: 'chat_edit', messageId: msg.messageId, text: 'Too late' });
-  const err = await alice.take('chat_error');
+  const err = await alice.nextPacket('chat_error');
   assert.equal(err.code, 'edit_window_expired');
   assert.equal(err.messageId, msg.messageId);
 
-  const late = await connectClient(origin, 'Late');
-  t.after(() => late.wire.close());
+  const late = await joinRoomClient(t, origin, 'Late');
+  t.after(() => late.ws.close());
   const replayed = late.welcome.history.find((h) => h.messageId === msg.messageId);
   assert.equal(replayed.text, 'Old message');
   assert.equal(replayed.editedAt, undefined);
 });
 
 test('server: author delete clears text and reactions, rejects future edits/reactions, and replays tombstone', async (t) => {
-  const { origin } = await startServer(t);
-  const alice = await connectClient(origin, 'Alice');
-  const bob = await connectClient(origin, 'Bob');
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
   t.after(() => {
-    alice.wire.close();
-    bob.wire.close();
+    alice.ws.close();
+    bob.ws.close();
   });
 
   alice.send({ type: 'chat', text: 'Secret typo' });
-  const msg = await alice.take('chat');
-  await bob.take('chat');
+  const msg = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
 
   bob.send({ type: 'chat_react', messageId: msg.messageId, emoji: '❤️' });
-  await alice.take('chat_react');
-  await bob.take('chat_react');
+  await alice.nextPacket('chat_react');
+  await bob.nextPacket('chat_react');
 
   alice.send({ type: 'chat_delete', messageId: msg.messageId });
-  const aliceDel = await alice.take('chat_delete');
-  const bobDel = await bob.take('chat_delete');
+  const aliceDel = await alice.nextPacket('chat_delete');
+  const bobDel = await bob.nextPacket('chat_delete');
   assert.equal(aliceDel.messageId, msg.messageId);
   assert.equal(aliceDel.deletedByHost, false);
   assert.equal(bobDel.deletedByHost, false);
@@ -279,8 +235,8 @@ test('server: author delete clears text and reactions, rejects future edits/reac
   await alice.expectNone('chat_react');
 
   // Late joiner sees tombstone with empty text and cleared reactions
-  const carol = await connectClient(origin, 'Carol');
-  t.after(() => carol.wire.close());
+  const carol = await joinRoomClient(t, origin, 'Carol');
+  t.after(() => carol.ws.close());
   const replayed = carol.welcome.history.find((h) => h.messageId === msg.messageId);
   assert.ok(replayed, 'expected tombstone in welcome.history');
   assert.equal(replayed.deleted, true);
@@ -290,38 +246,38 @@ test('server: author delete clears text and reactions, rejects future edits/reac
 });
 
 test('server: custom room host moderates Room messages only, public rooms disallow host delete, and host transfer grants authority', async (t) => {
-  const { origin } = await startServer(t, { maxPlayersPerIp: 8, maxConnectionsPerIp: 10 });
+  const { origin } = await startRoomServer(t, { maxPlayersPerIp: 8, maxConnectionsPerIp: 10 });
 
   // Public room: no host moderation
-  const pubA = await connectClient(origin, 'PubA');
-  const pubB = await connectClient(origin, 'PubB');
+  const pubA = await joinRoomClient(t, origin, 'PubA');
+  const pubB = await joinRoomClient(t, origin, 'PubB');
   t.after(() => {
-    pubA.wire.close();
-    pubB.wire.close();
+    pubA.ws.close();
+    pubB.ws.close();
   });
   assert.equal(pubA.welcome.roomSettings.isHost, false);
   pubB.send({ type: 'chat', text: 'Public msg' });
-  const pubMsg = await pubB.take('chat');
-  await pubA.take('chat');
+  const pubMsg = await pubB.nextPacket('chat');
+  await pubA.nextPacket('chat');
   pubA.send({ type: 'chat_delete', messageId: pubMsg.messageId });
   await pubB.expectNone('chat_delete');
 
   // Custom room
-  const host = await connectClient(origin, 'Host', { roomId: 'fiesta' });
-  const guest = await connectClient(origin, 'Guest', { roomId: 'fiesta' });
-  const third = await connectClient(origin, 'Third', { roomId: 'fiesta' });
+  const host = await joinRoomClient(t, origin, 'Host', { roomId: 'fiesta' });
+  const guest = await joinRoomClient(t, origin, 'Guest', { roomId: 'fiesta' });
+  const third = await joinRoomClient(t, origin, 'Third', { roomId: 'fiesta' });
   t.after(() => {
-    host.wire.close();
-    guest.wire.close();
-    third.wire.close();
+    host.ws.close();
+    guest.ws.close();
+    third.ws.close();
   });
   assert.equal(host.welcome.roomSettings.isHost, true);
   assert.equal(guest.welcome.roomSettings.isHost, false);
 
   guest.send({ type: 'chat', text: 'Unwanted room message' });
-  const guestRoomMsg = await guest.take('chat');
-  await host.take('chat');
-  await third.take('chat');
+  const guestRoomMsg = await guest.nextPacket('chat');
+  await host.nextPacket('chat');
+  await third.nextPacket('chat');
 
   // Host cannot edit guest's message
   host.send({ type: 'chat_edit', messageId: guestRoomMsg.messageId, text: 'Host edit' });
@@ -333,17 +289,17 @@ test('server: custom room host moderates Room messages only, public rooms disall
 
   // Host CAN delete guest's Room message
   host.send({ type: 'chat_delete', messageId: guestRoomMsg.messageId });
-  const hostDel = await host.take('chat_delete');
-  const guestDel = await guest.take('chat_delete');
-  const thirdDel = await third.take('chat_delete');
+  const hostDel = await host.nextPacket('chat_delete');
+  const guestDel = await guest.nextPacket('chat_delete');
+  const thirdDel = await third.nextPacket('chat_delete');
   assert.equal(hostDel.messageId, guestRoomMsg.messageId);
   assert.equal(hostDel.deletedByHost, true);
   assert.equal(guestDel.deletedByHost, true);
   assert.equal(thirdDel.deletedByHost, true);
 
   // Late joiner sees host-removed tombstone in welcome.history
-  const late = await connectClient(origin, 'Late', { roomId: 'fiesta' });
-  t.after(() => late.wire.close());
+  const late = await joinRoomClient(t, origin, 'Late', { roomId: 'fiesta' });
+  t.after(() => late.ws.close());
   const replayed = late.welcome.history.find((h) => h.messageId === guestRoomMsg.messageId);
   assert.equal(replayed.deleted, true);
   assert.equal(replayed.deletedByHost, true);
@@ -352,44 +308,46 @@ test('server: custom room host moderates Room messages only, public rooms disall
   // Host CANNOT delete guest's Nearby or DM messages
   await delay(450);
   guest.send({ type: 'chat', scope: 'nearby', text: 'Guest nearby' });
-  const guestNearby = await guest.take('chat');
-  await host.take('chat');
+  const guestNearby = await guest.nextPacket('chat');
+  await host.nextPacket('chat');
   host.send({ type: 'chat_delete', messageId: guestNearby.messageId });
   await guest.expectNone('chat_delete');
 
   await delay(450);
   guest.send({ type: 'chat', to: third.welcome.self.id, text: 'Guest DM' });
-  const guestDm = await guest.take('chat');
-  await third.take('chat');
+  const guestDm = await guest.nextPacket('chat');
+  await third.nextPacket('chat');
   host.send({ type: 'chat_delete', messageId: guestDm.messageId });
   await guest.expectNone('chat_delete');
 
   // Host disconnects -> authority transfers to guest
-  host.wire.close();
-  const nextSettings = await guest.take('room_settings');
+  host.ws.close();
+  const nextSettings = await guest.nextPacket('room_settings');
   assert.equal(nextSettings.roomSettings.isHost, true);
 
   // New host (guest) can now delete third's Room message
   third.send({ type: 'chat', text: 'Third room msg' });
-  const thirdMsg = await third.take('chat', 2_000, (p) => p.text === 'Third room msg');
-  await guest.take('chat', 2_000, (p) => p.messageId === thirdMsg.messageId);
-  guest.send({ type: 'chat_delete', messageId: thirdMsg.messageId });
-  const transferDel = await third.take(
-    'chat_delete',
+  const thirdMsg = await third.nextPacket(
+    (p) => p.type === 'chat' && p.text === 'Third room msg',
     2_000,
-    (p) => p.messageId === thirdMsg.messageId,
+  );
+  await guest.nextPacket((p) => p.type === 'chat' && p.messageId === thirdMsg.messageId, 2_000);
+  guest.send({ type: 'chat_delete', messageId: thirdMsg.messageId });
+  const transferDel = await third.nextPacket(
+    (p) => p.type === 'chat_delete' && p.messageId === thirdMsg.messageId,
+    2_000,
   );
   assert.equal(transferDel.messageId, thirdMsg.messageId);
   assert.equal(transferDel.deletedByHost, true);
 });
 
 test('server: chat_edit and chat_delete enforce dedicated token-bucket rate limits', async (t) => {
-  const { origin } = await startServer(t);
-  const alice = await connectClient(origin, 'Alice');
-  t.after(() => alice.wire.close());
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  t.after(() => alice.ws.close());
 
   alice.send({ type: 'chat', text: 'Rate test' });
-  const msg = await alice.take('chat');
+  const msg = await alice.nextPacket('chat');
 
   // Burst 6 rapid edits (CHAT_EDIT_BURST = 4)
   for (let i = 1; i <= 6; i += 1) {
@@ -401,122 +359,136 @@ test('server: chat_edit and chat_delete enforce dedicated token-bucket rate limi
 });
 
 test('server: chat_edit and chat_delete respect block lists across DM, Nearby, and Room scopes', async (t) => {
-  const { origin } = await startServer(t);
-  const alice = await connectClient(origin, 'Alice');
-  const bob = await connectClient(origin, 'Bob');
-  const carol = await connectClient(origin, 'Carol');
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
+  const carol = await joinRoomClient(t, origin, 'Carol');
   t.after(() => {
-    alice.wire.close();
-    bob.wire.close();
-    carol.wire.close();
+    alice.ws.close();
+    bob.ws.close();
+    carol.ws.close();
   });
 
   // Send one message in each scope before any blocks are applied
   alice.send({ type: 'chat', text: 'Room initial' });
-  const roomMsg = await alice.take('chat');
-  await bob.take('chat');
-  await carol.take('chat');
+  const roomMsg = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
+  await carol.nextPacket('chat');
 
   await delay(450);
   alice.send({ type: 'chat', scope: 'nearby', text: 'Nearby initial' });
-  const nearbyMsg = await alice.take('chat');
-  await bob.take('chat');
-  await carol.take('chat');
+  const nearbyMsg = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
+  await carol.nextPacket('chat');
 
   await delay(450);
   alice.send({ type: 'chat', to: bob.welcome.self.id, text: 'DM initial' });
-  const dmMsg = await alice.take('chat');
-  await bob.take('chat');
+  const dmMsg = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
 
   await delay(450);
   alice.send({ type: 'chat', to: carol.welcome.self.id, text: 'DM for Carol' });
-  const dmCarolMsg = await alice.take('chat');
-  await carol.take('chat');
+  const dmCarolMsg = await alice.nextPacket('chat');
+  await carol.nextPacket('chat');
 
   // Bob blocks Alice (recipient blocks sender)
   bob.send({ type: 'block_peer', targetId: alice.welcome.self.id, blocked: true });
-  await bob.take('block_peer');
+  await bob.nextPacket('block_peer');
 
   // Room edit: Carol receives it, blocked Bob is skipped
   alice.send({ type: 'chat_edit', messageId: roomMsg.messageId, text: 'Room edited' });
-  const aliceRoomEdit = await alice.take(
-    'chat_edit',
+  const aliceRoomEdit = await alice.nextPacket(
+    (p) => p.type === 'chat_edit' && p.messageId === roomMsg.messageId,
     2_000,
-    (p) => p.messageId === roomMsg.messageId,
   );
-  const carolRoomEdit = await carol.take(
-    'chat_edit',
+  const carolRoomEdit = await carol.nextPacket(
+    (p) => p.type === 'chat_edit' && p.messageId === roomMsg.messageId,
     2_000,
-    (p) => p.messageId === roomMsg.messageId,
   );
   assert.equal(aliceRoomEdit.text, 'Room edited');
   assert.equal(carolRoomEdit.text, 'Room edited');
-  await bob.expectNone('chat_edit', 120, (p) => p.messageId === roomMsg.messageId);
+  await bob.expectNone((p) => p.type === 'chat_edit' && p.messageId === roomMsg.messageId, 120);
 
   // Room delete: tombstone STILL reaches blocked Bob as well as Carol
   alice.send({ type: 'chat_delete', messageId: roomMsg.messageId });
-  const aliceRoomDel = await alice.take(
-    'chat_delete',
+  const aliceRoomDel = await alice.nextPacket(
+    (p) => p.type === 'chat_delete' && p.messageId === roomMsg.messageId,
     2_000,
-    (p) => p.messageId === roomMsg.messageId,
   );
-  const carolRoomDel = await carol.take(
-    'chat_delete',
+  const carolRoomDel = await carol.nextPacket(
+    (p) => p.type === 'chat_delete' && p.messageId === roomMsg.messageId,
     2_000,
-    (p) => p.messageId === roomMsg.messageId,
   );
-  const bobRoomDel = await bob.take('chat_delete', 2_000, (p) => p.messageId === roomMsg.messageId);
+  const bobRoomDel = await bob.nextPacket(
+    (p) => p.type === 'chat_delete' && p.messageId === roomMsg.messageId,
+    2_000,
+  );
   assert.equal(aliceRoomDel.deletedByHost, false);
   assert.equal(carolRoomDel.deletedByHost, false);
   assert.equal(bobRoomDel.deletedByHost, false);
 
   // Nearby edit & delete: Carol receives both, blocked Bob is skipped for both
   alice.send({ type: 'chat_edit', messageId: nearbyMsg.messageId, text: 'Nearby edited' });
-  const aliceNearbyEdit = await alice.take(
-    'chat_edit',
+  const aliceNearbyEdit = await alice.nextPacket(
+    (p) => p.type === 'chat_edit' && p.messageId === nearbyMsg.messageId,
     2_000,
-    (p) => p.messageId === nearbyMsg.messageId,
   );
-  const carolNearbyEdit = await carol.take(
-    'chat_edit',
+  const carolNearbyEdit = await carol.nextPacket(
+    (p) => p.type === 'chat_edit' && p.messageId === nearbyMsg.messageId,
     2_000,
-    (p) => p.messageId === nearbyMsg.messageId,
   );
   assert.equal(aliceNearbyEdit.text, 'Nearby edited');
   assert.equal(carolNearbyEdit.text, 'Nearby edited');
-  await bob.expectNone('chat_edit', 120, (p) => p.messageId === nearbyMsg.messageId);
+  await bob.expectNone((p) => p.type === 'chat_edit' && p.messageId === nearbyMsg.messageId, 120);
 
   alice.send({ type: 'chat_delete', messageId: nearbyMsg.messageId });
-  await alice.take('chat_delete', 2_000, (p) => p.messageId === nearbyMsg.messageId);
-  await carol.take('chat_delete', 2_000, (p) => p.messageId === nearbyMsg.messageId);
-  await bob.expectNone('chat_delete', 120, (p) => p.messageId === nearbyMsg.messageId);
+  await alice.nextPacket(
+    (p) => p.type === 'chat_delete' && p.messageId === nearbyMsg.messageId,
+    2_000,
+  );
+  await carol.nextPacket(
+    (p) => p.type === 'chat_delete' && p.messageId === nearbyMsg.messageId,
+    2_000,
+  );
+  await bob.expectNone((p) => p.type === 'chat_delete' && p.messageId === nearbyMsg.messageId, 120);
 
   // DM edit & delete when recipient blocked sender: Alice receives both, Bob is skipped
   alice.send({ type: 'chat_edit', messageId: dmMsg.messageId, text: 'DM edited' });
-  const aliceDmEdit = await alice.take('chat_edit', 2_000, (p) => p.messageId === dmMsg.messageId);
+  const aliceDmEdit = await alice.nextPacket(
+    (p) => p.type === 'chat_edit' && p.messageId === dmMsg.messageId,
+    2_000,
+  );
   assert.equal(aliceDmEdit.text, 'DM edited');
-  await bob.expectNone('chat_edit', 120, (p) => p.messageId === dmMsg.messageId);
+  await bob.expectNone((p) => p.type === 'chat_edit' && p.messageId === dmMsg.messageId, 120);
 
   alice.send({ type: 'chat_delete', messageId: dmMsg.messageId });
-  await alice.take('chat_delete', 2_000, (p) => p.messageId === dmMsg.messageId);
-  await bob.expectNone('chat_delete', 120, (p) => p.messageId === dmMsg.messageId);
+  await alice.nextPacket((p) => p.type === 'chat_delete' && p.messageId === dmMsg.messageId, 2_000);
+  await bob.expectNone((p) => p.type === 'chat_delete' && p.messageId === dmMsg.messageId, 120);
 
   // DM edit & delete when sender blocked recipient: Alice receives both, Carol is skipped
   alice.send({ type: 'block_peer', targetId: carol.welcome.self.id, blocked: true });
-  await alice.take('block_peer');
+  await alice.nextPacket('block_peer');
 
   alice.send({ type: 'chat_edit', messageId: dmCarolMsg.messageId, text: 'DM Carol edited' });
-  const aliceDmCarolEdit = await alice.take(
-    'chat_edit',
+  const aliceDmCarolEdit = await alice.nextPacket(
+    (p) => p.type === 'chat_edit' && p.messageId === dmCarolMsg.messageId,
     2_000,
-    (p) => p.messageId === dmCarolMsg.messageId,
   );
   assert.equal(aliceDmCarolEdit.text, 'DM Carol edited');
-  await carol.expectNone('chat_edit', 120, (p) => p.messageId === dmCarolMsg.messageId);
+  await carol.expectNone(
+    (p) => p.type === 'chat_edit' && p.messageId === dmCarolMsg.messageId,
+    120,
+  );
 
   alice.send({ type: 'chat_delete', messageId: dmCarolMsg.messageId });
-  await alice.take('chat_delete', 2_000, (p) => p.messageId === dmCarolMsg.messageId);
-  await carol.expectNone('chat_delete', 120, (p) => p.messageId === dmCarolMsg.messageId);
+  await alice.nextPacket(
+    (p) => p.type === 'chat_delete' && p.messageId === dmCarolMsg.messageId,
+    2_000,
+  );
+  await carol.expectNone(
+    (p) => p.type === 'chat_delete' && p.messageId === dmCarolMsg.messageId,
+    120,
+  );
 });
 
 test('createChatChannelStore editMessage and deleteMessage preserve fields and guard deleted entries', () => {
@@ -1049,27 +1021,27 @@ test('delete confirmBtn restores focus before removing confirmBar and adjacent c
 });
 
 test('server: chat_edit emits structured chat_error for edit_forbidden, edit_expired, and edit_rate_limited', async (t) => {
-  const { origin } = await startServer(t);
-  const alice = await connectClient(origin, 'Alice');
-  const bob = await connectClient(origin, 'Bob');
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
   t.after(() => {
-    alice.wire.close();
-    bob.wire.close();
+    alice.ws.close();
+    bob.ws.close();
   });
 
   alice.send({ type: 'chat', text: 'Original line' });
-  const msg = await alice.take('chat');
-  await bob.take('chat');
+  const msg = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
 
   // Non-author edit -> edit_forbidden with messageId
   bob.send({ type: 'chat_edit', messageId: msg.messageId, text: 'Unauthorized edit' });
-  const forbiddenErr = await bob.take('chat_error');
+  const forbiddenErr = await bob.nextPacket('chat_error');
   assert.equal(forbiddenErr.code, 'edit_forbidden');
   assert.equal(forbiddenErr.messageId, msg.messageId);
 
   // Missing message -> edit_expired with messageId
   alice.send({ type: 'chat_edit', messageId: 'missing-msg-id', text: 'Ghost edit' });
-  const missingErr = await alice.take('chat_error');
+  const missingErr = await alice.nextPacket('chat_error');
   assert.equal(missingErr.code, 'edit_expired');
   assert.equal(missingErr.messageId, 'missing-msg-id');
 
@@ -1077,53 +1049,58 @@ test('server: chat_edit emits structured chat_error for edit_forbidden, edit_exp
   for (let i = 1; i <= 6; i += 1) {
     alice.send({ type: 'chat_edit', messageId: msg.messageId, text: `Burst ${i}` });
   }
-  const rateErr = await alice.take('chat_error', 2_000, (p) => p.code === 'edit_rate_limited');
+  const rateErr = await alice.nextPacket(
+    (p) => p.type === 'chat_error' && p.code === 'edit_rate_limited',
+    2_000,
+  );
   assert.equal(rateErr.code, 'edit_rate_limited');
   assert.equal(rateErr.messageId, msg.messageId);
 
   // Deleted message -> edit_expired with messageId (after bucket refills)
   alice.send({ type: 'chat_delete', messageId: msg.messageId });
-  await alice.take('chat_delete');
+  await alice.nextPacket('chat_delete');
   await delay(1_100);
   alice.send({ type: 'chat_edit', messageId: msg.messageId, text: 'Edit after delete' });
-  const deletedErr = await alice.take('chat_error', 2_000, (p) => p.code === 'edit_expired');
+  const deletedErr = await alice.nextPacket(
+    (p) => p.type === 'chat_error' && p.code === 'edit_expired',
+    2_000,
+  );
   assert.equal(deletedErr.code, 'edit_expired');
   assert.equal(deletedErr.messageId, msg.messageId);
 });
 
 test('server: chat_delete emits structured chat_error for delete_forbidden, delete_expired, and delete_rate_limited', async (t) => {
-  const { origin } = await startServer(t);
-  const alice = await connectClient(origin, 'Alice');
-  const bob = await connectClient(origin, 'Bob');
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
   t.after(() => {
-    alice.wire.close();
-    bob.wire.close();
+    alice.ws.close();
+    bob.ws.close();
   });
 
   alice.send({ type: 'chat', text: 'Keep me' });
-  const msg = await alice.take('chat');
-  await bob.take('chat');
+  const msg = await alice.nextPacket('chat');
+  await bob.nextPacket('chat');
 
   // Non-author delete in public room -> delete_forbidden with messageId
   bob.send({ type: 'chat_delete', messageId: msg.messageId });
-  const forbiddenErr = await bob.take('chat_error');
+  const forbiddenErr = await bob.nextPacket('chat_error');
   assert.equal(forbiddenErr.code, 'delete_forbidden');
   assert.equal(forbiddenErr.messageId, msg.messageId);
 
   // Missing message -> delete_expired with messageId
   alice.send({ type: 'chat_delete', messageId: 'missing-delete-id' });
-  const missingErr = await alice.take('chat_error');
+  const missingErr = await alice.nextPacket('chat_error');
   assert.equal(missingErr.code, 'delete_expired');
   assert.equal(missingErr.messageId, 'missing-delete-id');
 
   // Already deleted message -> delete_expired with messageId
   alice.send({ type: 'chat_delete', messageId: msg.messageId });
-  await alice.take('chat_delete');
+  await alice.nextPacket('chat_delete');
   alice.send({ type: 'chat_delete', messageId: msg.messageId });
-  const alreadyDeletedErr = await alice.take(
-    'chat_error',
+  const alreadyDeletedErr = await alice.nextPacket(
+    (p) => p.type === 'chat_error' && p.code === 'delete_expired',
     2_000,
-    (p) => p.code === 'delete_expired',
   );
   assert.equal(alreadyDeletedErr.code, 'delete_expired');
   assert.equal(alreadyDeletedErr.messageId, msg.messageId);
@@ -1132,7 +1109,10 @@ test('server: chat_delete emits structured chat_error for delete_forbidden, dele
   for (let i = 1; i <= 6; i += 1) {
     alice.send({ type: 'chat_delete', messageId: msg.messageId });
   }
-  const rateErr = await alice.take('chat_error', 2_000, (p) => p.code === 'delete_rate_limited');
+  const rateErr = await alice.nextPacket(
+    (p) => p.type === 'chat_error' && p.code === 'delete_rate_limited',
+    2_000,
+  );
   assert.equal(rateErr.code, 'delete_rate_limited');
   assert.equal(rateErr.messageId, msg.messageId);
 });

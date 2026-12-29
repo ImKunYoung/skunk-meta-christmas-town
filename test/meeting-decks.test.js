@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import * as THREE from 'three';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import {
   detectImageMimeFromMagicBytes,
   MEETING_DECK_MAX_MARKDOWN_BYTES,
@@ -23,87 +21,15 @@ import {
 } from '../src/hud-meeting-runtime.js';
 import { t as translateHud } from '../src/i18n.js';
 import { createSlideImageLoader } from '../src/slide-image-loader.js';
+import { VALID_JPEG_BYTES, VALID_PNG_BYTES, VALID_WEBP_BYTES } from './helpers/image-fixtures.js';
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const CONSEJO = spots.find((s) => s.id === 'meeting-consejo');
 const MIRADOR = spots.find((s) => s.id === 'meeting-mirador');
 
-// Minimal valid 1x1 PNG bytes (67 bytes)
-const VALID_PNG_BYTES = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-  'base64',
-);
-// Minimal valid JPEG header + EOI
-const VALID_JPEG_BYTES = Buffer.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
-]);
-// Minimal valid WebP RIFF....WEBP header
-const VALID_WEBP_BYTES = Buffer.from([
-  0x52, 0x49, 0x46, 0x46, 0x14, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
-]);
-
-async function startServer(t, roomOptions = {}) {
-  const server = createCityServer(null, roomOptions);
-  await new Promise((resolve) => server.http.listen(0, '127.0.0.1', resolve));
-  const { port } = server.http.address();
-  const origin = `http://127.0.0.1:${port}`;
-  t.after(() => server.stop());
-  return { server, origin, port };
-}
-
-async function joinPeer(t, origin, name, roomId = 'main', joinOptions = {}) {
-  const url = `${origin.replace('http:', 'ws:')}/room?room=${encodeURIComponent(roomId)}`;
-  const ws = new WebSocket(url, { origin });
-  const queue = [];
-  const waiters = [];
-  ws.on('message', (raw) => {
-    const msg = JSON.parse(raw.toString('utf8'));
-    const idx = waiters.findIndex((w) => w.pred(msg));
-    if (idx !== -1) {
-      const [w] = waiters.splice(idx, 1);
-      clearTimeout(w.timer);
-      w.resolve(msg);
-    } else {
-      queue.push(msg);
-    }
-  });
-  ws.on('error', () => {});
-  await new Promise((resolve, reject) => {
-    ws.once('open', resolve);
-    ws.once('error', reject);
-  });
-  t.after(() => {
-    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-      ws.close();
-    }
-  });
-  function take(predOrType, timeoutMs = 3000) {
-    const pred = typeof predOrType === 'string' ? (m) => m.type === predOrType : predOrType;
-    const queuedIdx = queue.findIndex(pred);
-    if (queuedIdx !== -1) {
-      return Promise.resolve(queue.splice(queuedIdx, 1)[0]);
-    }
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error(`Timed out waiting for packet: ${String(predOrType)}`)),
-        timeoutMs,
-      );
-      waiters.push({ pred, resolve, timer });
-    });
-  }
-  ws.send(JSON.stringify({ type: 'join', name, ...joinOptions }));
-  const welcome = await take('welcome');
-  return {
-    ws,
-    welcome,
-    take,
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    async teleportToSpot(spotId) {
-      ws.send(JSON.stringify({ type: 'teleport', targetType: 'spot', spotId }));
-      await take((m) => m.type === 'teleport' && m.spotId === spotId);
-    },
-  };
+async function teleportToSpot(client, spotId) {
+  client.send({ type: 'teleport', targetType: 'spot', spotId });
+  await client.nextPacket((m) => m.type === 'teleport' && m.spotId === spotId);
 }
 
 test('parseMarkdownSlideDeck splits slides by --- and validates slide counts', () => {
@@ -193,11 +119,11 @@ test('normalizeMeetingDeckMetadata only accepts safe same-origin deck asset URLs
 });
 
 test('Markdown deck upload syncs across peers, cycles exact slide count, and hydrates late joiners', async (t) => {
-  const { origin } = await startServer(t);
-  const presenter = await joinPeer(t, origin, 'Ana');
-  const attendee = await joinPeer(t, origin, 'Beto');
-  await presenter.teleportToSpot(CONSEJO.id);
-  await attendee.teleportToSpot(CONSEJO.id);
+  const { origin } = await startRoomServer(t);
+  const presenter = await joinRoomClient(t, origin, 'Ana');
+  const attendee = await joinRoomClient(t, origin, 'Beto');
+  await teleportToSpot(presenter, CONSEJO.id);
+  await teleportToSpot(attendee, CONSEJO.id);
 
   const markdown = Array.from(
     { length: 6 },
@@ -218,7 +144,7 @@ test('Markdown deck upload syncs across peers, cycles exact slide count, and hyd
   assert.equal(uploadBody.deck.slides.length, 6);
   assert.equal(uploadBody.slideIndex, 0);
 
-  const deckPacket = await attendee.take('meeting_deck');
+  const deckPacket = await attendee.nextPacket('meeting_deck');
   assert.equal(deckPacket.action, 'upload');
   assert.equal(deckPacket.spotId, CONSEJO.id);
   assert.equal(deckPacket.deck.slides.length, 6);
@@ -226,17 +152,17 @@ test('Markdown deck upload syncs across peers, cycles exact slide count, and hyd
 
   // Cycle backward from 0 -> should wrap to index 5 (6th slide), NOT 3!
   presenter.send({ type: 'meeting_slide', action: 'prev', spotId: CONSEJO.id });
-  const wrappedBack = await attendee.take('meeting_slide');
+  const wrappedBack = await attendee.nextPacket('meeting_slide');
   assert.equal(wrappedBack.slideIndex, 5);
 
   // Late joiner at default spawn does not receive out-of-range deck metadata in welcome,
   // and hydrates both the 6-slide custom deck and slide index 5 via silent sync on approach.
-  const lateJoiner = await joinPeer(t, origin, 'Clara');
+  const lateJoiner = await joinRoomClient(t, origin, 'Clara');
   assert.equal(lateJoiner.welcome.meetingSlides[CONSEJO.id], 0);
   assert.equal(lateJoiner.welcome.meetingDecks[CONSEJO.id], null);
   assert.equal(lateJoiner.welcome.meetingDecks[MIRADOR.id], null);
-  await lateJoiner.teleportToSpot(CONSEJO.id);
-  const lateSync = await lateJoiner.take('meeting_deck');
+  await teleportToSpot(lateJoiner, CONSEJO.id);
+  const lateSync = await lateJoiner.nextPacket('meeting_deck');
   assert.equal(lateSync.action, 'sync');
   assert.equal(lateSync.spotId, CONSEJO.id);
   assert.equal(lateSync.slideIndex, 5);
@@ -245,14 +171,14 @@ test('Markdown deck upload syncs across peers, cycles exact slide count, and hyd
 
   // Cycle forward from 5 -> wraps back to 0.
   presenter.send({ type: 'meeting_slide', action: 'next', spotId: CONSEJO.id });
-  const wrappedFwd = await attendee.take('meeting_slide');
+  const wrappedFwd = await attendee.nextPacket('meeting_slide');
   assert.equal(wrappedFwd.slideIndex, 0);
 });
 
 test('image deck upload serves same-origin assets under strict CSP, rejects SVG/oversized without closing WS, and frees memory on replace/reset/close', async (t) => {
-  const { server, origin } = await startServer(t);
-  const presenter = await joinPeer(t, origin, 'Diego');
-  await presenter.teleportToSpot(CONSEJO.id);
+  const { server, origin } = await startRoomServer(t);
+  const presenter = await joinRoomClient(t, origin, 'Diego');
+  await teleportToSpot(presenter, CONSEJO.id);
 
   // Reject SVG even if declared as image/png — WS stays open.
   const svgBase64 = Buffer.from(
@@ -359,10 +285,10 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
   assert.equal(presenter.ws.readyState, WebSocket.OPEN);
 
   // Collaborator in the same spot resets via WebSocket -> frees memory and invalidates old asset URL.
-  const collaborator = await joinPeer(t, origin, 'Elena');
-  await collaborator.teleportToSpot(CONSEJO.id);
+  const collaborator = await joinRoomClient(t, origin, 'Elena');
+  await teleportToSpot(collaborator, CONSEJO.id);
   collaborator.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
-  const resetPacket = await presenter.take(
+  const resetPacket = await presenter.nextPacket(
     (m) => m.type === 'meeting_deck' && m.action === 'reset',
   );
   assert.equal(resetPacket.deck, null);
@@ -380,11 +306,11 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
 });
 
 test('meeting deck asset downloads require active room session token, same-origin, and Cache-Control: no-store', async (t) => {
-  const { origin } = await startServer(t);
-  const host = await joinPeer(t, origin, 'Host', 'private-board');
-  const guest = await joinPeer(t, origin, 'Guest', 'private-board');
-  const outsider = await joinPeer(t, origin, 'Outsider', 'other-room');
-  await host.teleportToSpot(CONSEJO.id);
+  const { origin } = await startRoomServer(t);
+  const host = await joinRoomClient(t, origin, 'Host', { roomId: 'private-board' });
+  const guest = await joinRoomClient(t, origin, 'Guest', { roomId: 'private-board' });
+  const outsider = await joinRoomClient(t, origin, 'Outsider', { roomId: 'other-room' });
+  await teleportToSpot(host, CONSEJO.id);
 
   const uploadRes = await fetch(
     `${origin}/api/rooms/private-board/meeting-spots/${CONSEJO.id}/deck`,
@@ -452,7 +378,7 @@ test('meeting deck asset downloads require active room session token, same-origi
   // Kick guest from the room -> guest's revoked token must receive 401 + Cache-Control: no-store.
   const guestClosed = new Promise((resolve) => guest.ws.once('close', resolve));
   host.send({ type: 'kick', targetId: guest.welcome.self.id });
-  await guest.take((m) => m.type === 'error' && m.code === 'kicked_by_host');
+  await guest.nextPacket((m) => m.type === 'error' && m.code === 'kicked_by_host');
   await guestClosed;
 
   const kickedRes = await fetch(`${origin}${assetUrl}`, {
@@ -480,18 +406,18 @@ test('meeting deck asset downloads require active room session token, same-origi
 });
 
 test('presenter lock blocks non-presenters from uploading or resetting while allowing presenter and room host to reset', async (t) => {
-  const { origin } = await startServer(t);
+  const { origin } = await startRoomServer(t);
   // Custom room so first joiner (host) has room host privileges.
-  const host = await joinPeer(t, origin, 'Host', 'team-sync');
-  const presenter = await joinPeer(t, origin, 'Presenter', 'team-sync');
-  const attendee = await joinPeer(t, origin, 'Attendee', 'team-sync');
-  await host.teleportToSpot(MIRADOR.id);
-  await presenter.teleportToSpot(MIRADOR.id);
-  await attendee.teleportToSpot(MIRADOR.id);
+  const host = await joinRoomClient(t, origin, 'Host', { roomId: 'team-sync' });
+  const presenter = await joinRoomClient(t, origin, 'Presenter', { roomId: 'team-sync' });
+  const attendee = await joinRoomClient(t, origin, 'Attendee', { roomId: 'team-sync' });
+  await teleportToSpot(host, MIRADOR.id);
+  await teleportToSpot(presenter, MIRADOR.id);
+  await teleportToSpot(attendee, MIRADOR.id);
 
   // Presenter claims lock.
   presenter.send({ type: 'meeting_slide', action: 'claim', spotId: MIRADOR.id });
-  await attendee.take('meeting_presenter');
+  await attendee.nextPacket('meeting_presenter');
 
   // Attendee cannot upload while presenter holds lock.
   const blockedUpload = await fetch(
@@ -520,7 +446,7 @@ test('presenter lock blocks non-presenters from uploading or resetting while all
     body: JSON.stringify({ markdown: '# Slide A\n---\n# Slide B' }),
   });
   assert.equal(okUpload.status, 200);
-  await host.take('meeting_deck');
+  await host.nextPacket('meeting_deck');
 
   // Non-presenter attendee cannot reset while locked.
   const blockedReset = await fetch(
@@ -544,7 +470,9 @@ test('presenter lock blocks non-presenters from uploading or resetting while all
     },
   });
   assert.equal(hostReset.status, 200);
-  const resetMsg = await presenter.take((m) => m.type === 'meeting_deck' && m.action === 'reset');
+  const resetMsg = await presenter.nextPacket(
+    (m) => m.type === 'meeting_deck' && m.action === 'reset',
+  );
   assert.equal(resetMsg.deck, null);
 });
 
@@ -937,7 +865,7 @@ test('activating #meeting-slide-deck-upload synchronously triggers #meeting-slid
 });
 
 test('POST meeting deck gates auth, room lookup, spot, lock, and rate limit before JSON body parsing', async (t) => {
-  const { origin, port } = await startServer(t);
+  const { origin, port } = await startRoomServer(t);
 
   // Unauthenticated POST with malformed JSON returns 401 unauthorized (not 400 deck_invalid).
   const malformedUnauth = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
@@ -1036,7 +964,7 @@ test('POST meeting deck gates auth, room lookup, spot, lock, and rate limit befo
   assert.deepEqual(unauth75.body, { error: 'unauthorized' });
 
   // Authenticated peer outside the meeting spot gets 403 not_in_spot before JSON body parsing.
-  const outsider = await joinPeer(t, origin, 'Outsider');
+  const outsider = await joinRoomClient(t, origin, 'Outsider');
   const outsideRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
     method: 'POST',
     headers: {
@@ -1051,9 +979,9 @@ test('POST meeting deck gates auth, room lookup, spot, lock, and rate limit befo
 });
 
 test('Markdown deck cap enforces MEETING_DECK_MAX_MARKDOWN_BYTES on server and client', async (t) => {
-  const { origin } = await startServer(t);
-  const presenter = await joinPeer(t, origin, 'Marisol');
-  await presenter.teleportToSpot(CONSEJO.id);
+  const { origin } = await startRoomServer(t);
+  const presenter = await joinRoomClient(t, origin, 'Marisol');
+  await teleportToSpot(presenter, CONSEJO.id);
 
   assert.equal(MEETING_DECK_MAX_MARKDOWN_BYTES, 64 * 1024);
 
@@ -1171,7 +1099,7 @@ test('parseMarkdownSlideDeck exits early once slide slots fill and preserves exa
 });
 
 test('24-client deck upload and slide flips fan out only to nearby peers and silent sync hydrates approaching and returning peers', async (t) => {
-  const { origin } = await startServer(t, {
+  const { origin } = await startRoomServer(t, {
     maxConnectionsPerIp: 32,
     maxPlayersPerIp: 24,
     teleportIntervalMs: 0,
@@ -1179,7 +1107,7 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
 
   const peers = [];
   for (let i = 0; i < 24; i += 1) {
-    const peer = await joinPeer(t, origin, `Peer${i + 1}`);
+    const peer = await joinRoomClient(t, origin, `Peer${i + 1}`);
     const received = [];
     peer.ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString('utf8'));
@@ -1192,8 +1120,8 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
   }
 
   const [presenter, attendee, ...distant] = peers;
-  await presenter.teleportToSpot(CONSEJO.id);
-  await attendee.teleportToSpot(CONSEJO.id);
+  await teleportToSpot(presenter, CONSEJO.id);
+  await teleportToSpot(attendee, CONSEJO.id);
 
   // Upload a 2-slide image deck at meeting-consejo.
   const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
@@ -1226,17 +1154,17 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
   assert.equal(uploadRes.status, 200);
   const { deck } = await uploadRes.json();
 
-  await presenter.take((m) => m.type === 'meeting_deck' && m.action === 'upload');
-  await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'upload');
+  await presenter.nextPacket((m) => m.type === 'meeting_deck' && m.action === 'upload');
+  await attendee.nextPacket((m) => m.type === 'meeting_deck' && m.action === 'upload');
 
   // Flip to slide 1.
   presenter.send({ type: 'meeting_slide', action: 'next', spotId: CONSEJO.id });
-  assert.equal((await presenter.take('meeting_slide')).slideIndex, 1);
-  assert.equal((await attendee.take('meeting_slide')).slideIndex, 1);
+  assert.equal((await presenter.nextPacket('meeting_slide')).slideIndex, 1);
+  assert.equal((await attendee.nextPacket('meeting_slide')).slideIndex, 1);
 
   // Sync barrier via chat so any unexpected room-wide packet would have arrived at distant peers.
   presenter.send({ type: 'chat', text: 'fanout-barrier' });
-  await distant[distant.length - 1].take('chat');
+  await distant[distant.length - 1].nextPacket('chat');
 
   const uploadDeliveries = peers.filter((p) =>
     p.received.some((m) => m.type === 'meeting_deck' && m.action === 'upload'),
@@ -1252,26 +1180,28 @@ test('24-client deck upload and slide flips fan out only to nearby peers and sil
 
   // Distant peer teleports into meeting-consejo -> receives silent sync with active deck + slide 1.
   const traveler = distant[0];
-  await traveler.teleportToSpot(CONSEJO.id);
-  const syncIn = await traveler.take((m) => m.type === 'meeting_deck' && m.action === 'sync');
+  await teleportToSpot(traveler, CONSEJO.id);
+  const syncIn = await traveler.nextPacket((m) => m.type === 'meeting_deck' && m.action === 'sync');
   assert.equal(syncIn.spotId, CONSEJO.id);
   assert.equal(syncIn.slideIndex, 1);
   assert.equal(syncIn.deck.id, deck.id);
   assert.equal(syncIn.deck.slides.length, 2);
 
   // Traveler leaves for meeting-mirador; presenter resets deck while traveler is away.
-  await traveler.teleportToSpot(MIRADOR.id);
+  await teleportToSpot(traveler, MIRADOR.id);
   traveler.received.length = 0;
   presenter.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
-  await presenter.take((m) => m.type === 'meeting_deck' && m.action === 'reset');
-  await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'reset');
+  await presenter.nextPacket((m) => m.type === 'meeting_deck' && m.action === 'reset');
+  await attendee.nextPacket((m) => m.type === 'meeting_deck' && m.action === 'reset');
   presenter.send({ type: 'chat', text: 'reset-barrier' });
-  await traveler.take('chat');
+  await traveler.nextPacket('chat');
   assert.equal(traveler.received.length, 0, 'Away peer must not receive reset while out of range');
 
   // Returning to meeting-consejo sends a silent sync with deck: null to restore default slides.
-  await traveler.teleportToSpot(CONSEJO.id);
-  const syncReset = await traveler.take((m) => m.type === 'meeting_deck' && m.action === 'sync');
+  await teleportToSpot(traveler, CONSEJO.id);
+  const syncReset = await traveler.nextPacket(
+    (m) => m.type === 'meeting_deck' && m.action === 'sync',
+  );
   assert.equal(syncReset.spotId, CONSEJO.id);
   assert.equal(syncReset.deck, null);
   assert.equal(syncReset.slideIndex, 0);
@@ -1895,28 +1825,30 @@ test('collapsible deck panel hides from locked-out attendees, displays custom at
 });
 
 test('server handleMeetingDeck sends targeted error packets when locked or rate-limited', async (t) => {
-  const { origin } = await startServer(t);
-  const presenter = await joinPeer(t, origin, 'Ana');
-  const attendee = await joinPeer(t, origin, 'Beto');
-  await presenter.teleportToSpot(CONSEJO.id);
-  await attendee.teleportToSpot(CONSEJO.id);
+  const { origin } = await startRoomServer(t);
+  const presenter = await joinRoomClient(t, origin, 'Ana');
+  const attendee = await joinRoomClient(t, origin, 'Beto');
+  await teleportToSpot(presenter, CONSEJO.id);
+  await teleportToSpot(attendee, CONSEJO.id);
 
   // Presenter claims lock -> attendee reset receives targeted presenter_locked error packet
   presenter.send({ type: 'meeting_slide', action: 'claim', spotId: CONSEJO.id });
-  await attendee.take('meeting_presenter');
+  await attendee.nextPacket('meeting_presenter');
 
   attendee.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
-  const lockedErr = await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'error');
+  const lockedErr = await attendee.nextPacket(
+    (m) => m.type === 'meeting_deck' && m.action === 'error',
+  );
   assert.equal(lockedErr.spotId, CONSEJO.id);
   assert.equal(lockedErr.error, 'presenter_locked');
 
   // Presenter exhausts deck rate-limit burst (3) -> 4th reset receives targeted rate_limited error packet
   for (let i = 0; i < 3; i += 1) {
     presenter.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
-    await presenter.take((m) => m.type === 'meeting_deck' && m.action === 'reset');
+    await presenter.nextPacket((m) => m.type === 'meeting_deck' && m.action === 'reset');
   }
   presenter.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
-  const rateLimitErr = await presenter.take(
+  const rateLimitErr = await presenter.nextPacket(
     (m) => m.type === 'meeting_deck' && m.action === 'error',
   );
   assert.equal(rateLimitErr.spotId, CONSEJO.id);
@@ -1934,9 +1866,12 @@ test('meeting.deckResetErrorOffline is localized in both English and Korean', ()
 });
 
 test('unauthenticated and unauthorized deck requests return uniform 401 responses for existing unlisted and nonexistent rooms', async (t) => {
-  const { origin } = await startServer(t);
-  await joinPeer(t, origin, 'Host', 'secret-standup', { unlisted: true });
-  const peerRoomA = await joinPeer(t, origin, 'Alice', 'room-alpha');
+  const { origin } = await startRoomServer(t);
+  await joinRoomClient(t, origin, 'Host', {
+    roomId: 'secret-standup',
+    joinPayload: { unlisted: true },
+  });
+  const peerRoomA = await joinRoomClient(t, origin, 'Alice', { roomId: 'room-alpha' });
 
   // Confirm the unlisted custom room is hidden from GET /api/rooms.
   const roomsRes = await fetch(`${origin}/api/rooms`);
@@ -2023,7 +1958,7 @@ test('unauthenticated and unauthorized deck requests return uniform 401 response
 });
 
 test('unauthenticated and unauthorized deck uploads are rejected before JSON body parsing', async (t) => {
-  const { origin } = await startServer(t);
+  const { origin } = await startRoomServer(t);
   const malformedBody = Buffer.from('{not-json', 'utf8');
   const oversizedBody = Buffer.from(
     `{"title":"probe","markdown":"${'a'.repeat(8 * 1024 * 1024 + 1024)}"}`,
@@ -2107,7 +2042,7 @@ test('unauthenticated and unauthorized deck uploads are rejected before JSON bod
   assert.deepEqual(await invalidRoomRes.json(), { error: 'invalid_room' });
 
   // Authenticated peer outside the meeting spot gets 403 not_in_spot before JSON parsing.
-  const outsider = await joinPeer(t, origin, 'Outsider');
+  const outsider = await joinRoomClient(t, origin, 'Outsider');
   const outsideRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
     method: 'POST',
     headers: {
@@ -2123,7 +2058,7 @@ test('unauthenticated and unauthorized deck uploads are rejected before JSON bod
 });
 
 test('per-IP rate limiting throttles repeated unauthenticated deck upload probes', async (t) => {
-  const { origin } = await startServer(t, {
+  const { origin } = await startRoomServer(t, {
     deckUploadIpRateBurst: 3,
     deckUploadIpRateIntervalMs: 60_000,
   });
@@ -2328,11 +2263,11 @@ test('renderSlide avoids duplicating slide.title in slideImageEl.alt, preserves 
 });
 
 test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, hydrates late joiners, and respects presenter lock', async (t) => {
-  const { origin } = await startServer(t);
-  const presenter = await joinPeer(t, origin, 'Ana');
-  const attendee = await joinPeer(t, origin, 'Beto');
-  await presenter.teleportToSpot(CONSEJO.id);
-  await attendee.teleportToSpot(CONSEJO.id);
+  const { origin } = await startRoomServer(t);
+  const presenter = await joinRoomClient(t, origin, 'Ana');
+  const attendee = await joinRoomClient(t, origin, 'Beto');
+  await teleportToSpot(presenter, CONSEJO.id);
+  await teleportToSpot(attendee, CONSEJO.id);
 
   // Upload a 2-slide image deck with empty alt text.
   const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
@@ -2363,11 +2298,11 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
     }),
   });
   assert.equal(uploadRes.status, 200);
-  await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'upload');
+  await attendee.nextPacket((m) => m.type === 'meeting_deck' && m.action === 'upload');
 
   // Advance to slide 1 (Latency).
   presenter.send({ type: 'meeting_slide', action: 'next', spotId: CONSEJO.id });
-  const moved = await attendee.take('meeting_slide');
+  const moved = await attendee.nextPacket('meeting_slide');
   assert.equal(moved.slideIndex, 1);
 
   // Update alt text on slide 1 with control chars and excess length (> 200 chars).
@@ -2379,7 +2314,7 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
     slideIndex: 1,
     alt: longAlt,
   });
-  const altPacket = await attendee.take(
+  const altPacket = await attendee.nextPacket(
     (m) => m.type === 'meeting_deck' && m.action === 'update_alt',
   );
   assert.equal(altPacket.slideIndex, 1);
@@ -2388,11 +2323,11 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
   assert.ok(altPacket.deck.slides[1].alt.startsWith('P95 latency drops from 180ms to 42ms'));
 
   // Late joiner at default spawn hydrates the updated alt text via silent sync on approach.
-  const lateJoiner = await joinPeer(t, origin, 'Clara');
+  const lateJoiner = await joinRoomClient(t, origin, 'Clara');
   assert.equal(lateJoiner.welcome.meetingSlides[CONSEJO.id], 0);
   assert.equal(lateJoiner.welcome.meetingDecks[CONSEJO.id], null);
-  await lateJoiner.teleportToSpot(CONSEJO.id);
-  const lateSync = await lateJoiner.take('meeting_deck');
+  await teleportToSpot(lateJoiner, CONSEJO.id);
+  const lateSync = await lateJoiner.nextPacket('meeting_deck');
   assert.equal(lateSync.action, 'sync');
   assert.equal(lateSync.spotId, CONSEJO.id);
   assert.equal(lateSync.slideIndex, 1);
@@ -2400,7 +2335,7 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
 
   // Presenter claims lock; attendee's update_alt is blocked while presenter can clear alt to ''.
   presenter.send({ type: 'meeting_slide', action: 'claim', spotId: CONSEJO.id });
-  await attendee.take('meeting_presenter');
+  await attendee.nextPacket('meeting_presenter');
 
   attendee.send({
     type: 'meeting_deck',
@@ -2418,7 +2353,7 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
     slideIndex: 1,
     alt: '   ',
   });
-  const clearedPacket = await attendee.take(
+  const clearedPacket = await attendee.nextPacket(
     (m) => m.type === 'meeting_deck' && m.action === 'update_alt',
   );
   assert.equal(clearedPacket.presenterId, presenter.welcome.self.id);
@@ -2457,4 +2392,112 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
   assert.equal(announcements.length, 1);
   assert.match(announcements[0], /Latency/);
   assert.match(announcements[0], /P95 latency/);
+});
+
+test('meeting deck upload validates omitted MIME, disallowed MIME, invalid base64, multi-slide cleanup, and JSON parser limits', async (t) => {
+  const { server, origin } = await startRoomServer(t);
+  const p1 = await joinRoomClient(t, origin, 'P1');
+  const p2 = await joinRoomClient(t, origin, 'P2');
+  const p3 = await joinRoomClient(t, origin, 'P3');
+  await teleportToSpot(p1, CONSEJO.id);
+  await teleportToSpot(p2, CONSEJO.id);
+  await teleportToSpot(p3, CONSEJO.id);
+
+  const postDeck = (peer, rawBody) =>
+    fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        'X-Coco-Session-Token': peer.welcome.resumeToken,
+      },
+      body: typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody),
+    });
+
+  // Malformed JSON -> 400 deck_invalid from JSON body parser middleware.
+  const malformedRes = await postDeck(p1, '{not-valid-json');
+  assert.equal(malformedRes.status, 400);
+  assert.deepEqual(await malformedRes.json(), { error: 'deck_invalid' });
+
+  // Oversized JSON body (> 8 MB) -> 413 deck_too_large from JSON body parser middleware.
+  const oversizedJson = `{"markdown":"${'a'.repeat(8 * 1024 * 1024 + 64)}"}`;
+  const parserTooLargeRes = await postDeck(p1, oversizedJson);
+  assert.equal(parserTooLargeRes.status, 413);
+  assert.deepEqual(await parserTooLargeRes.json(), { error: 'deck_too_large' });
+
+  // Disallowed declared MIME -> 415 unsupported_media_type.
+  const disallowedMimeRes = await postDeck(p1, {
+    title: 'Bad MIME',
+    slides: [
+      {
+        kind: 'image',
+        title: 'SVG',
+        mimeType: 'image/svg+xml',
+        data: VALID_PNG_BYTES.toString('base64'),
+      },
+    ],
+  });
+  assert.equal(disallowedMimeRes.status, 415);
+  assert.deepEqual(await disallowedMimeRes.json(), { error: 'unsupported_media_type' });
+
+  // Empty data and zero-byte base64 -> 400 deck_invalid.
+  const emptyDataRes = await postDeck(p1, {
+    title: 'Empty',
+    slides: [{ kind: 'image', title: 'Blank', mimeType: 'image/png', data: '   ' }],
+  });
+  assert.equal(emptyDataRes.status, 400);
+  assert.deepEqual(await emptyDataRes.json(), { error: 'deck_invalid' });
+
+  const zeroBytesRes = await postDeck(p1, {
+    title: 'Zero',
+    slides: [{ kind: 'image', title: 'Zero', mimeType: 'image/png', data: '====' }],
+  });
+  assert.equal(zeroBytesRes.status, 400);
+  assert.deepEqual(await zeroBytesRes.json(), { error: 'deck_invalid' });
+
+  // Multi-slide failure on slide 2 (mismatched magic bytes) clears slide 1 assets -> 415 and 0 bytes retained.
+  const mismatchSlide2Res = await postDeck(p2, {
+    title: 'Partial Fail',
+    slides: [
+      {
+        kind: 'image',
+        title: 'Valid Slide',
+        mimeType: 'image/png',
+        data: VALID_PNG_BYTES.toString('base64'),
+      },
+      {
+        kind: 'image',
+        title: 'Mismatched Slide',
+        mimeType: 'image/jpeg',
+        data: VALID_PNG_BYTES.toString('base64'),
+      },
+    ],
+  });
+  assert.equal(mismatchSlide2Res.status, 415);
+  assert.deepEqual(await mismatchSlide2Res.json(), { error: 'unsupported_media_type' });
+  assert.equal(server.getMeetingDeckMemoryBytes(), 0);
+
+  // Omitted mimeType relies on magic bytes detection and strips data: URL prefix -> 200.
+  const omittedMimeRes = await postDeck(p3, {
+    title: 'Magic Detect',
+    slides: [
+      {
+        kind: 'image',
+        title: 'Auto PNG',
+        data: `data:image/png;base64,${VALID_PNG_BYTES.toString('base64')}`,
+      },
+    ],
+  });
+  assert.equal(omittedMimeRes.status, 200);
+  const { deck } = await omittedMimeRes.json();
+  assert.equal(deck.slides.length, 1);
+  assert.equal(server.getMeetingDeckMemoryBytes(), VALID_PNG_BYTES.length);
+  const fetched = await fetch(`${origin}${deck.slides[0].url}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': p3.welcome.resumeToken,
+    },
+  });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.headers.get('content-type'), 'image/png');
 });

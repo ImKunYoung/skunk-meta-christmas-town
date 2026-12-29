@@ -1,6 +1,7 @@
 import {
   events as eventDefs,
   overlays as overlayDefs,
+  regionAt,
   speakers as speakerDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
@@ -428,6 +429,7 @@ const DERIVED_SPEAKER_RADIUS = 6.0;
 const DERIVED_SPEAKER_REF_DIST = 1.4;
 const DERIVED_SPEAKER_VOLUME = 0.85;
 const SPEAKER_VERTICAL_WEIGHT = 2.0;
+export const AMBIENT_BED_GAIN = 0.24;
 
 const SPOT_KIND_THEME = {
   cafe: 'cafe_bolero',
@@ -467,11 +469,17 @@ const EVENT_EFFECT_THEME = {
 export const NPC_AUDIO_MAX_DIST = 4.5;
 export const NPC_AUDIO_REF_DIST = 0.8;
 const NPC_AUDIO_MAX_DIST_SQ = NPC_AUDIO_MAX_DIST * NPC_AUDIO_MAX_DIST;
+export const NPC_ENSEMBLE_AUDIO_MAX_DIST = 20.0;
+export const NPC_ENSEMBLE_AUDIO_REF_DIST = 2.0;
+const NPC_ENSEMBLE_AUDIO_MAX_DIST_SQ = NPC_ENSEMBLE_AUDIO_MAX_DIST * NPC_ENSEMBLE_AUDIO_MAX_DIST;
+export const NPC_ENSEMBLE_BEAT_INTERVAL_SEC = 0.45;
+const NPC_SOLO_MAX_SLOTS = 3;
+const NPC_ENSEMBLE_MAX_SLOTS = 4;
 const NPC_VERTICAL_WEIGHT = 2.0;
 const NPC_SCAN_CADENCE_SEC = 0.08;
 
-export const ALEBRIJE_FLYBY_MAX_HORIZ_DIST = 42;
-const ALEBRIJE_FLYBY_MAX_DIST = 58;
+export const ALEBRIJE_FLYBY_MAX_HORIZ_DIST = 52;
+export const ALEBRIJE_FLYBY_MAX_DIST = 74;
 const ALEBRIJE_FLYBY_REF_DIST = 18;
 export const ALEBRIJE_SCAN_CADENCE_SEC = 0.16;
 const ALEBRIJE_FLYBY_COOLDOWN_MIN_SEC = 5.2;
@@ -725,6 +733,117 @@ export function resolveEventTheme(effect) {
   return Object.hasOwn(EVENT_EFFECT_THEME, effect) ? EVENT_EFFECT_THEME[effect] : 'plaza_fiesta';
 }
 
+export function resolveDistrictAmbientTheme(regionName = '', floor = 0) {
+  const name = typeof regionName === 'string' ? regionName.trim().toLowerCase() : '';
+  if (name) {
+    if (
+      name.includes('café') ||
+      name.includes('cafe') ||
+      name.includes('chocolatería') ||
+      name.includes('chocolateria') ||
+      name.includes('panadería') ||
+      name.includes('panaderia') ||
+      name.includes('abuelita') ||
+      name.includes('artista')
+    ) {
+      return 'cafe_bolero';
+    }
+    if (
+      name.includes('marigold bridge') ||
+      name.includes('puente de flores') ||
+      name.includes('arrival') ||
+      name.includes('gate stair')
+    ) {
+      return 'bridge_overture';
+    }
+    if (
+      name.includes('cenote') ||
+      name.includes('cave') ||
+      name.includes('túnel') ||
+      name.includes('tunel') ||
+      name.includes('tunnel') ||
+      name.includes('alebrije') ||
+      name.includes('cristal')
+    ) {
+      return 'cenote_mystic';
+    }
+    if (
+      name.includes('estación') ||
+      name.includes('estacion') ||
+      name.includes('station') ||
+      name.includes('teleférico') ||
+      name.includes('teleferico') ||
+      name.includes('consejo') ||
+      name.includes('sala mirador')
+    ) {
+      return 'station_promenade';
+    }
+    if (
+      name.includes('panteón') ||
+      name.includes('panteon') ||
+      name.includes('mausoleo') ||
+      name.includes('velas') ||
+      name.includes('mirador de las estrellas')
+    ) {
+      return 'panteon_serenade';
+    }
+    if (
+      name.includes('supermercado') ||
+      name.includes('mercado') ||
+      name.includes('guitarra') ||
+      name.includes('comercio') ||
+      name.includes('música') ||
+      name.includes('musica') ||
+      name.includes('lower city') ||
+      name.includes('ciudad baja')
+    ) {
+      return 'carnival_mercado';
+    }
+    if (
+      name.includes('lantern quarter') ||
+      name.includes('lantern balcony') ||
+      name.includes('crown') ||
+      name.includes('sky stair') ||
+      name.includes('terrace') ||
+      name.includes('east hills') ||
+      name.includes('west hills') ||
+      name.includes('reloj') ||
+      name.includes('linterna') ||
+      name.includes('arco') ||
+      name.includes('ocaso') ||
+      name.includes('mirador') ||
+      name.includes('gallery') ||
+      name.includes('rest lounge') ||
+      name.includes('sueños') ||
+      name.includes('suenos') ||
+      name.includes('farol')
+    ) {
+      return 'sky_carousel';
+    }
+    if (
+      name.includes('plaza') ||
+      name.includes('lantern street') ||
+      name.includes('belfry') ||
+      name.includes('palacio') ||
+      name.includes('gimnasio') ||
+      name.includes('gym') ||
+      name.includes('passage') ||
+      name.includes('lookout') ||
+      name.includes('east stair') ||
+      name.includes('west stair') ||
+      name.includes('flores')
+    ) {
+      return 'plaza_fiesta';
+    }
+  }
+
+  const z = Number.isFinite(floor) ? floor : 0;
+  if (z < 0) return 'carnival_mercado';
+  if (z >= 15) return 'panteon_serenade';
+  if (z >= 5) return 'sky_carousel';
+  return 'plaza_fiesta';
+}
+
 export function mergeDistrictSpeakers(
   explicitSpeakers = [],
   spotList = [],
@@ -964,15 +1083,18 @@ export function createCocoAudio() {
     return mergedSpeakerDefs;
   }
 
-  // Pre-allocated 3 nearest NPC slots for zero-allocation proximity scans
+  // Pre-allocated 4 nearest NPC slots for zero-allocation proximity scans
+  // (solo-only scans remain capped at NPC_SOLO_MAX_SLOTS = 3; ensembles unlock all 4 slots)
   const npcNearSlots = [
+    { agent: null, dist: Infinity, pan: 0, atten: 0 },
     { agent: null, dist: Infinity, pan: 0, atten: 0 },
     { agent: null, dist: Infinity, pan: 0, atten: 0 },
     { agent: null, dist: Infinity, pan: 0, atten: 0 },
   ];
 
-  // Per-NPC proximity sound timers
+  // Per-NPC proximity sound timers (solo/non-ensemble) and shared ensemble beat clocks
   const npcTimers = new Map();
+  const ensembleClocks = new Map();
   // Per-alebrije overhead flyby cooldowns (id -> next allowed ctx.currentTime) & zero-alloc scratch
   const alebrijeTimers = new Map();
   const alebrijeTargetScratch = {
@@ -1615,10 +1737,13 @@ export function createCocoAudio() {
     return 'meeting';
   }
 
-  function triggerNpcPhrase(agent, soundKind, gainAmt, pan, now) {
+  function triggerNpcPhrase(agent, soundKind, gainAmt, pan, now, sharedStep = -1) {
     const dest = makePannedDest(npcBus, pan, 0.3);
-    const st = npcTimers.get(agent.def.id);
-    const step = st.cursor++;
+    let step = sharedStep;
+    if (step < 0) {
+      const st = npcTimers.get(agent.def.id);
+      step = st.cursor++;
+    }
 
     try {
       notifyNpcPhrase(agent, soundKind, gainAmt);
@@ -1744,21 +1869,30 @@ export function createCocoAudio() {
     const lnorth = listener.north;
     const lfloor = listener.floor;
 
-    // Rank up to 3 nearest NPCs within a very tight 4.5m proximity bubble without per-frame allocations
+    // Rank up to 4 nearest eligible NPCs without per-frame allocations.
+    // Ensemble members use expanded plaza hearing range; solo NPCs keep the tight 4.5m bubble and 3-slot cap.
     let nearCount = 0;
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (a.talkTimer > 0) continue;
+      const isEnsemble = Boolean(a.ensembleId);
       const dx = a.x - lx;
       const dn = a.north - lnorth;
       const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
       const distSq = dx * dx + dn * dn + df * df;
-      if (!(distSq < NPC_AUDIO_MAX_DIST_SQ)) continue;
+      const maxDistSq = isEnsemble ? NPC_ENSEMBLE_AUDIO_MAX_DIST_SQ : NPC_AUDIO_MAX_DIST_SQ;
+      if (!(distSq < maxDistSq)) continue;
 
       const d = Math.sqrt(distSq);
-      const atten = npcAttenuation(d);
+      const atten = isEnsemble
+        ? npcAttenuation(d, NPC_ENSEMBLE_AUDIO_MAX_DIST, NPC_ENSEMBLE_AUDIO_REF_DIST)
+        : npcAttenuation(d);
       if (atten < 0.03) continue;
-      if (nearCount === 3 && d >= npcNearSlots[2].dist) continue;
+      if (
+        nearCount === NPC_ENSEMBLE_MAX_SLOTS &&
+        d >= npcNearSlots[NPC_ENSEMBLE_MAX_SLOTS - 1].dist
+      )
+        continue;
 
       const horiz = Math.max(0.01, Math.sqrt(dx * dx + dn * dn));
       const pan = ((dx * basis.rightX + dn * basis.rightN) / horiz) * 0.78;
@@ -1767,8 +1901,8 @@ export function createCocoAudio() {
       while (pos > 0 && d < npcNearSlots[pos - 1].dist) {
         pos -= 1;
       }
-      if (pos < 3) {
-        const last = Math.min(nearCount, 2);
+      if (pos < NPC_ENSEMBLE_MAX_SLOTS) {
+        const last = Math.min(nearCount, NPC_ENSEMBLE_MAX_SLOTS - 1);
         for (let j = last; j > pos; j--) {
           const dst = npcNearSlots[j];
           const src = npcNearSlots[j - 1];
@@ -1782,22 +1916,67 @@ export function createCocoAudio() {
         slot.dist = d;
         slot.pan = pan;
         slot.atten = atten;
-        if (nearCount < 3) nearCount += 1;
+        if (nearCount < NPC_ENSEMBLE_MAX_SLOTS) nearCount += 1;
+      }
+    }
+
+    let hasEnsemble = false;
+    for (let i = 0; i < nearCount; i++) {
+      if (npcNearSlots[i].agent.ensembleId) {
+        hasEnsemble = true;
+        break;
+      }
+    }
+    if (!hasEnsemble && nearCount > NPC_SOLO_MAX_SLOTS) {
+      for (let i = NPC_SOLO_MAX_SLOTS; i < nearCount; i++) {
+        npcNearSlots[i].agent = null;
+      }
+      nearCount = NPC_SOLO_MAX_SLOTS;
+    }
+
+    for (let i = 0; i < nearCount; i++) {
+      const slot = npcNearSlots[i];
+      const a = slot.agent;
+      const ensembleId = a.ensembleId;
+      if (ensembleId) {
+        let clock = ensembleClocks.get(ensembleId);
+        if (!clock) {
+          clock = { next: now, cursor: 0, step: 0, fired: false };
+          ensembleClocks.set(ensembleId, clock);
+        }
+        if (!clock.fired && now >= clock.next) {
+          clock.fired = true;
+          clock.step = clock.cursor;
+        }
+        if (clock.fired) {
+          const kind = inferNpcSound(a.def);
+          triggerNpcPhrase(a, kind, slot.atten, slot.pan, now, clock.step);
+        }
+      } else {
+        let st = npcTimers.get(a.def.id);
+        if (!st) {
+          st = { next: now + Math.random() * 0.35, cursor: Math.floor(Math.random() * 8) };
+          npcTimers.set(a.def.id, st);
+        }
+        if (now >= st.next) {
+          const kind = inferNpcSound(a.def);
+          const interval = triggerNpcPhrase(a, kind, slot.atten, slot.pan, now);
+          st.next = now + interval;
+        }
       }
     }
 
     for (let i = 0; i < nearCount; i++) {
       const slot = npcNearSlots[i];
       const a = slot.agent;
-      let st = npcTimers.get(a.def.id);
-      if (!st) {
-        st = { next: now + Math.random() * 0.35, cursor: Math.floor(Math.random() * 8) };
-        npcTimers.set(a.def.id, st);
-      }
-      if (now >= st.next) {
-        const kind = inferNpcSound(a.def);
-        const interval = triggerNpcPhrase(a, kind, slot.atten, slot.pan, now);
-        st.next = now + interval;
+      if (a?.ensembleId) {
+        const clock = ensembleClocks.get(a.ensembleId);
+        if (clock?.fired) {
+          clock.fired = false;
+          clock.cursor += 1;
+          clock.next += NPC_ENSEMBLE_BEAT_INTERVAL_SEC;
+          if (clock.next <= now) clock.next = now + NPC_ENSEMBLE_BEAT_INTERVAL_SEC;
+        }
       }
       slot.agent = null;
     }
@@ -1949,18 +2128,29 @@ export function createCocoAudio() {
       listenerPoseValid = true;
 
       evaluateSpeakersInto(lastListenerPose, activeSpeakers, speakerEval);
-      activeSpeakerName = speakerEval.activeSpeaker;
-      activeThemeName = speakerEval.activeTheme;
-
       const { topIdx0, topWeight0, topIdx1, topWeight1, totalW, presence, panSums } = speakerEval;
+
+      const region = regionAt(lx, lnorth, lfloor);
+      const regionName = region?.[0] ?? '';
+      const bedThemeKey = regionName ? resolveDistrictAmbientTheme(regionName, lfloor) : '';
+      const bedIdx = bedThemeKey ? (THEME_INDEX[bedThemeKey] ?? -1) : -1;
+      const bedGain = bedIdx >= 0 && presence < 1 ? AMBIENT_BED_GAIN * (1 - presence) : 0;
+
+      activeSpeakerName = speakerEval.activeSpeaker;
+      activeThemeName = speakerEval.activeTheme || (bedGain > 0 ? bedThemeKey : '');
+
       for (let i = 0; i < themeEntries.length; i++) {
         const st = themeEntries[i];
         let weight = 0;
         if (i === topIdx0) weight = topWeight0;
         else if (i === topIdx1) weight = topWeight1;
-        if (weight > 0 && totalW > 0.001) {
-          st.targetGain = presence * (weight / totalW);
-          st.targetPan = panSums[i] / Math.max(0.001, weight);
+        const spkGain = weight > 0 && totalW > 0.001 ? presence * (weight / totalW) : 0;
+        const spkPan = spkGain > 0 ? panSums[i] / Math.max(0.001, weight) : 0;
+        const extraBed = i === bedIdx ? bedGain : 0;
+        const combinedGain = spkGain + extraBed;
+        if (combinedGain > 0) {
+          st.targetGain = combinedGain;
+          st.targetPan = spkGain > 0 ? (spkPan * spkGain) / combinedGain : 0;
         } else {
           st.targetGain = 0;
           st.targetPan = 0;
@@ -2332,6 +2522,7 @@ export function createCocoAudio() {
       st.targetPan = 0;
     }
     npcTimers.clear();
+    ensembleClocks.clear();
     alebrijeTimers.clear();
     footstepDist = 0;
     activeSpeakerName = '';
