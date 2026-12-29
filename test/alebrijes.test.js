@@ -1192,6 +1192,217 @@ test('querySighting uses orbit-aware overhead threshold from resolveAlebrijeGrou
   );
 });
 
+test('querySighting with requireLook enforces camera cone checks and disables overhead and swoop bypasses', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  alebrijes.update(2.5);
+  const defs = alebrijes.getDefinitions();
+  const targetDef = defs[0];
+  const otherIds = new Set(defs.filter((d) => d.id !== targetDef.id).map((d) => d.id));
+
+  // Locate current world position of targetDef via ambient overhead query
+  const ambient = alebrijes.querySighting({
+    x: targetDef.cx,
+    north: -targetDef.cz,
+    floor: 0,
+    spottedIds: otherIds,
+  });
+  assert.equal(ambient?.id, targetDef.id);
+
+  // Viewer well inside overhead radius (15m south of bird)
+  const viewerX = ambient.x;
+  const viewerNorth = ambient.north - 15;
+  const viewerFloor = 0;
+  const dx = ambient.x - viewerX;
+  const dy = ambient.y - (viewerFloor + 1.65);
+  const dz = ambient.z - -viewerNorth;
+  const aimYaw = Math.atan2(dx, -dz);
+  const aimPitch = Math.atan2(dy, Math.hypot(dx, dz));
+
+  // Framed bird inside cone is credited
+  const framed = alebrijes.querySighting({
+    x: viewerX,
+    north: viewerNorth,
+    floor: viewerFloor,
+    yaw: aimYaw,
+    pitch: aimPitch,
+    minCosAngle: 0.85,
+    spottedIds: otherIds,
+    requireLook: true,
+  });
+  assert.equal(framed?.id, targetDef.id, 'framed alebrije inside camera cone must be credited');
+
+  // Away-facing shot within overhead radius is rejected
+  const away = alebrijes.querySighting({
+    x: viewerX,
+    north: viewerNorth,
+    floor: viewerFloor,
+    yaw: aimYaw + Math.PI,
+    pitch: 0,
+    minCosAngle: 0.85,
+    spottedIds: otherIds,
+    requireLook: true,
+  });
+  assert.equal(away, null, 'away-facing shot within overhead radius must not credit alebrije');
+
+  // Downward shot within overhead radius is rejected
+  const downward = alebrijes.querySighting({
+    x: viewerX,
+    north: viewerNorth,
+    floor: viewerFloor,
+    yaw: aimYaw,
+    pitch: -0.4,
+    minCosAngle: 0.85,
+    spottedIds: otherIds,
+    requireLook: true,
+  });
+  assert.equal(downward, null, 'downward shot within overhead radius must not credit alebrije');
+
+  // Downward shots at every district alebrije orbit center are rejected
+  for (const al of district.alebrijes) {
+    const wp = resolveAlebrijeGroundPoint(al);
+    const nonAl = new Set(defs.filter((d) => d.id !== al.id).map((d) => d.id));
+    assert.equal(
+      alebrijes.querySighting({
+        x: wp.x,
+        north: wp.north,
+        floor: wp.floor,
+        yaw: 0,
+        pitch: -0.45,
+        minCosAngle: 0.75,
+        spottedIds: nonAl,
+        requireLook: true,
+      }),
+      null,
+      `downward Photo Mode shot at ${al.id} waypoint must return null`,
+    );
+  }
+
+  // Exact overhead (horiz === 0): level/downward rejected, straight-up credited
+  assert.equal(
+    alebrijes.querySighting({
+      x: ambient.x,
+      north: ambient.north,
+      floor: viewerFloor,
+      yaw: 0,
+      pitch: 0,
+      minCosAngle: 0.8,
+      spottedIds: otherIds,
+      requireLook: true,
+    }),
+    null,
+    'exact-overhead bird must not be credited when looking level',
+  );
+  assert.equal(
+    alebrijes.querySighting({
+      x: ambient.x,
+      north: ambient.north,
+      floor: viewerFloor,
+      yaw: 0,
+      pitch: Math.PI / 2,
+      minCosAngle: 0.8,
+      spottedIds: otherIds,
+      requireLook: true,
+    })?.id,
+    targetDef.id,
+    'exact-overhead bird must be credited when looking straight up',
+  );
+
+  // Non-finite yaw or pitch returns null instead of blind sighting
+  for (const badLook of [
+    { yaw: null, pitch: aimPitch },
+    { yaw: aimYaw, pitch: null },
+    { yaw: Number.NaN, pitch: aimPitch },
+    { yaw: aimYaw, pitch: Number.POSITIVE_INFINITY },
+    {},
+  ]) {
+    assert.equal(
+      alebrijes.querySighting({
+        x: ambient.x,
+        north: ambient.north,
+        floor: viewerFloor,
+        ...badLook,
+        minCosAngle: 0.68,
+        spottedIds: otherIds,
+        requireLook: true,
+      }),
+      null,
+      'non-finite yaw or pitch with requireLook must return null',
+    );
+  }
+
+  // Swooping bird 60m behind camera is spotted in ambient mode (even with overheadDist: 0) but rejected with requireLook: true
+  const waveRes = alebrijes.reactToEmote('wave', ambient.x, ambient.north, viewerFloor, {
+    actorId: 'cone-test',
+  });
+  assert.equal(waveRes?.type, 'swoop');
+  alebrijes.update(0.5);
+  const swoopId = waveRes.id;
+  const nonSwoopIds = new Set(defs.filter((d) => d.id !== swoopId).map((d) => d.id));
+  const swoopPos = alebrijes.querySighting({
+    x: ambient.x,
+    north: ambient.north,
+    floor: viewerFloor,
+    spottedIds: nonSwoopIds,
+  });
+  assert.equal(swoopPos?.id, swoopId);
+
+  const behindViewerX = swoopPos.x;
+  const behindViewerNorth = swoopPos.north - 60;
+  const sdx = swoopPos.x - behindViewerX;
+  const sdy = swoopPos.y - (viewerFloor + 1.65);
+  const sdz = swoopPos.z - -behindViewerNorth;
+  const swoopYaw = Math.atan2(sdx, -sdz);
+  const swoopPitch = Math.atan2(sdy, Math.hypot(sdx, sdz));
+
+  // Ambient query (requireLook: false) still spots swooping bird behind camera even with overheadDist: 0
+  assert.equal(
+    alebrijes.querySighting({
+      x: behindViewerX,
+      north: behindViewerNorth,
+      floor: viewerFloor,
+      yaw: swoopYaw + Math.PI,
+      pitch: 0,
+      overheadDist: 0,
+      spottedIds: nonSwoopIds,
+    })?.id,
+    swoopId,
+    'ambient querySighting keeps swoop spotting bypass when requireLook is false',
+  );
+
+  // Photo Mode (requireLook: true) rejects swooping bird behind camera
+  assert.equal(
+    alebrijes.querySighting({
+      x: behindViewerX,
+      north: behindViewerNorth,
+      floor: viewerFloor,
+      yaw: swoopYaw + Math.PI,
+      pitch: 0,
+      minCosAngle: 0.8,
+      spottedIds: nonSwoopIds,
+      requireLook: true,
+    }),
+    null,
+    'requireLook: true must reject swooping bird behind camera',
+  );
+
+  // Photo Mode (requireLook: true) credits swooping bird when framed
+  assert.equal(
+    alebrijes.querySighting({
+      x: behindViewerX,
+      north: behindViewerNorth,
+      floor: viewerFloor,
+      yaw: swoopYaw,
+      pitch: swoopPitch,
+      minCosAngle: 0.8,
+      spottedIds: nonSwoopIds,
+      requireLook: true,
+    })?.id,
+    swoopId,
+    'requireLook: true must credit swooping bird when framed inside camera cone',
+  );
+});
+
 test('reactToEmote responds to wave, clap, cheer, and heart with cooldown, range, reducedMotion, and 2-slot swoop bounds', () => {
   const scene = new THREE.Scene();
   const alebrijes = createSoaringAlebrijes(scene);
