@@ -161,10 +161,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes the chat reply/pin UI (#612), quick-jump/status helpers merged on main, and silent meeting deck sync.
+    // Budget includes the chat reply/pin UI (#612), recent main HUD additions (quick-jump, status helpers, diagnostics, emote catalog, inline edit/delete), and silent meeting deck sync.
     assert.ok(
-      Buffer.byteLength(hudSessionJs, 'utf8') < 274_000,
-      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 274,000 B post-split budget`,
+      Buffer.byteLength(hudSessionJs, 'utf8') < 278_000,
+      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 278,000 B post-split budget`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,

@@ -1380,8 +1380,11 @@
 }
 .chat-line-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: flex-start;
+  justify-content: flex-end;
   gap: var(--target-gap);
+  max-width: 100%;
 }
 .chat-author-btn {
   display: inline;
@@ -1449,7 +1452,13 @@
 }
 #chat-log li:hover .chat-react-trigger,
 #chat-log li:focus-within .chat-react-trigger,
-#chat-log li.is-react-open .chat-react-trigger {
+#chat-log li.is-react-open .chat-react-trigger,
+#chat-log li:hover .chat-edit-btn,
+#chat-log li:focus-within .chat-edit-btn,
+#chat-log li.is-react-open .chat-edit-btn,
+#chat-log li:hover .chat-delete-btn,
+#chat-log li:focus-within .chat-delete-btn,
+#chat-log li.is-react-open .chat-delete-btn {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1507,13 +1516,6 @@
   background: #4b2e83;
   border-color: #f5a623;
 }
-.chat-action-sep {
-  display: inline-block;
-  width: 1px;
-  height: 14px;
-  margin: 0 2px;
-  background: #b89af544;
-}
 .chat-edit-btn,
 .chat-delete-btn {
   display: inline-flex;
@@ -1531,6 +1533,12 @@
   font-weight: 600;
   line-height: 1.2;
   cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.12s ease,
+    background-color 0.12s ease,
+    border-color 0.12s ease;
 }
 .chat-edit-btn:hover,
 .chat-edit-btn:focus-visible {
@@ -2840,6 +2848,10 @@ html[lang="ko"] .route-waypoint {
   #leave svg {
     display: none;
   }
+  .chat-line-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
 }
 @media (max-height: 700px) {
   .hud-top {
@@ -2960,6 +2972,8 @@ html[lang="ko"] .route-waypoint {
     justify-content: center;
   }
   .chat-line-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
     gap: var(--touch-gap);
   }
   .chat-reply-btn,
@@ -3003,6 +3017,11 @@ html[lang="ko"] .route-waypoint {
     min-height: var(--touch-min);
     padding: 6px 10px;
     font-size: 14px;
+  }
+  .chat-edit-btn,
+  .chat-delete-btn {
+    opacity: 1;
+    pointer-events: auto;
   }
   .chat-edit-input {
     min-height: var(--touch-min);
