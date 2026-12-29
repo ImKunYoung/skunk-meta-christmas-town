@@ -1242,10 +1242,11 @@ test('createHudRoomSwitcherController opens inline knock prompt for locked rooms
     const knockMessageEl = makeEl('p', 'hud-room-knock-message');
     const knockPasscodeRowEl = makeEl('div', 'hud-room-knock-passcode-row');
     knockPasscodeRowEl.hidden = true;
+    const knockPasscodeLabelEl = makeEl('label', 'hud-room-knock-passcode-label');
     const knockPasscodeInputEl = makeEl('input', 'hud-room-knock-passcode-input');
     const knockSendEl = makeEl('button', 'hud-room-knock-send');
     const knockCancelEl = makeEl('button', 'hud-room-knock-cancel');
-    knockPasscodeRowEl.append(knockPasscodeInputEl);
+    knockPasscodeRowEl.append(knockPasscodeLabelEl, knockPasscodeInputEl);
     knockPromptEl.append(knockMessageEl, knockPasscodeRowEl, knockSendEl, knockCancelEl);
     switcherEl.append(
       summaryEl,
@@ -1308,6 +1309,15 @@ test('createHudRoomSwitcherController opens inline knock prompt for locked rooms
 
     assert.equal(knockPromptEl.hidden, false);
     assert.equal(knockPasscodeRowEl.hidden, false);
+    assert.equal(knockPasscodeLabelEl.textContent, 'Passcode for team-fiesta');
+
+    // Locale switch updates the knock passcode label in KO and back to EN
+    setLocale('ko');
+    ctrl.render();
+    assert.equal(knockPasscodeLabelEl.textContent, 'team-fiesta 비밀번호');
+    setLocale('en');
+    ctrl.render();
+    assert.equal(knockPasscodeLabelEl.textContent, 'Passcode for team-fiesta');
 
     // Submit knock with passcode
     knockPasscodeInputEl.value = 'snow2026';
