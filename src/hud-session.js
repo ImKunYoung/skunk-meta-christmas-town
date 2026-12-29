@@ -4417,6 +4417,81 @@ export function createHudSession(bridge) {
     return cancelled;
   }
 
+  function recordAlebrijeSighting(
+    sighting,
+    {
+      x = 0,
+      north = 0,
+      yaw = 0,
+      floor = 0,
+      celebratePos = null,
+      showSpottedToast = true,
+      deferComplete = false,
+    } = {},
+  ) {
+    if (!sighting || spottedAlebrijes.has(sighting.id)) return null;
+    const prevCount = spottedAlebrijes.size;
+    const total = alebrijes.length;
+    spottedAlebrijes.add(sighting.id);
+    const completed = total > 0 && prevCount < total && spottedAlebrijes.size === total;
+    persistJournalProgress();
+    districtMap?.syncProgress();
+    const activeWaypoint = districtMap?.getWaypoint?.();
+    if (activeWaypoint?.kind === 'alebrije' && activeWaypoint.id === sighting.id) {
+      districtMap.clearWaypoint?.();
+    }
+    const dx = sighting.x - x;
+    const dn = sighting.north - north;
+    const horiz = Math.hypot(dx, dn);
+    const viewYaw = Number.isFinite(yaw) ? yaw : 0;
+    const pan =
+      horiz > 0.01 ? ((dx * Math.cos(viewYaw) - dn * Math.sin(viewYaw)) / horiz) * 0.75 : 0;
+    cocoAudio.playAlebrijeSwoop?.(pan, sighting.def?.archetype ?? null);
+    const locAl = localizeAlebrije(sighting.def);
+    const spotted = {
+      name: locAl.name,
+      count: spottedAlebrijes.size,
+      total,
+    };
+    if (showSpottedToast) {
+      showToast(t('toast.alebrijeSpottedTitle', spotted), locAl.lore);
+    }
+    announcer.announcePolite(t('announce.alebrijeSpotted', spotted));
+    const finish = () => {
+      if (!completed) return;
+      const pos = celebratePos ?? { x, north, floor };
+      world.celebrate?.('alebrije_swoop', pos.x, pos.north, pos.floor);
+      showToast(t('toast.alebrijesCompleteTitle', { total }), t('toast.alebrijesCompleteDetail'));
+      announcer.announcePolite(t('announce.alebrijesComplete', { total }));
+    };
+    if (!deferComplete) finish();
+    return { spotted, completed, finish };
+  }
+
+  const REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE = 96;
+
+  function playAlebrijeEmoteAudio(reaction, remote = false) {
+    if (!reaction || !self || !Number.isFinite(self.x + self.north + reaction.x + reaction.north)) {
+      return false;
+    }
+    const dx = reaction.x - self.x;
+    const dn = reaction.north - self.north;
+    const horiz = Math.hypot(dx, dn);
+    if (remote && horiz > REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE) return false;
+    const viewYaw = Number.isFinite(world.yaw) ? world.yaw : 0;
+    const pan =
+      horiz > 0.01 ? ((dx * Math.cos(viewYaw) - dn * Math.sin(viewYaw)) / horiz) * 0.75 : 0;
+    if (reaction.type === 'swoop') {
+      cocoAudio.playAlebrijeSwoop?.(pan, reaction.archetype ?? null);
+      return true;
+    }
+    if (reaction.type === 'stardust') {
+      cocoAudio.playAlebrijeChime?.(pan, reaction.archetype ?? null);
+      return true;
+    }
+    return false;
+  }
+
   async function capturePhotoNow(mode = 'download') {
     if (!self || !world || photoCapturing) return;
     if (world.contextLost) {
@@ -4454,7 +4529,7 @@ export function createHudSession(bridge) {
         return;
       }
       triggerPhotoFlash();
-      let spottedAlebrije = null;
+      let sightingRecord = null;
       if (
         self &&
         spottedAlebrijes.size < alebrijes.length &&
@@ -4475,29 +4550,16 @@ export function createHudSession(bridge) {
           minCosAngle: camPose?.minCosAngle,
           spottedIds: spottedAlebrijes,
         });
-        if (sighting && !spottedAlebrijes.has(sighting.id)) {
-          spottedAlebrijes.add(sighting.id);
-          persistJournalProgress();
-          districtMap?.syncProgress();
-          const activeWaypoint = districtMap?.getWaypoint?.();
-          if (activeWaypoint?.kind === 'alebrije' && activeWaypoint.id === sighting.id) {
-            districtMap.clearWaypoint?.();
-          }
-          const dx = sighting.x - viewX;
-          const dn = sighting.north - viewNorth;
-          const horiz = Math.hypot(dx, dn);
-          const yaw = Number.isFinite(viewYaw) ? viewYaw : 0;
-          const pan = horiz > 0.01 ? ((dx * Math.cos(yaw) - dn * Math.sin(yaw)) / horiz) * 0.75 : 0;
-          cocoAudio.playAlebrijeSwoop?.(pan);
-          const locAl = localizeAlebrije(sighting.def);
-          spottedAlebrije = {
-            name: locAl.name,
-            count: spottedAlebrijes.size,
-            total: alebrijes.length,
-          };
-          announcer.announcePolite(t('announce.alebrijeSpotted', spottedAlebrije));
-        }
+        sightingRecord = recordAlebrijeSighting(sighting, {
+          x: viewX,
+          north: viewNorth,
+          yaw: viewYaw,
+          celebratePos: self,
+          showSpottedToast: false,
+          deferComplete: true,
+        });
       }
+      const spottedAlebrije = sightingRecord?.spotted ?? null;
       const filename = formatPhotoFilename(new Date());
       if (mode === 'copy') {
         const result = await copyOrDownloadPhotoBlob(blob, {
@@ -4519,6 +4581,7 @@ export function createHudSession(bridge) {
               : t('photo.copyFallbackDetail', { filename }),
           );
         }
+        sightingRecord?.finish();
         return;
       }
       downloadPhotoBlob(blob, filename);
@@ -4528,6 +4591,7 @@ export function createHudSession(bridge) {
           ? t('photo.savedAlebrijeDetail', { filename, ...spottedAlebrije })
           : t('photo.savedDetail', { filename }),
       );
+      sightingRecord?.finish();
     } finally {
       photoCapturing = false;
       updatePhotoUI();
@@ -5029,51 +5093,7 @@ export function createHudSession(bridge) {
           pitch: world.pitch,
           spottedIds: spottedAlebrijes,
         });
-        if (sighting && !spottedAlebrijes.has(sighting.id)) {
-          const prevCount = spottedAlebrijes.size;
-          const total = alebrijes.length;
-          spottedAlebrijes.add(sighting.id);
-          const completedAllAlebrijes =
-            total > 0 && prevCount < total && spottedAlebrijes.size === total;
-          persistJournalProgress();
-          districtMap?.syncProgress();
-          const activeWaypoint = districtMap?.getWaypoint?.();
-          if (activeWaypoint?.kind === 'alebrije' && activeWaypoint.id === sighting.id) {
-            districtMap.clearWaypoint?.();
-          }
-          const dx = sighting.x - x;
-          const dn = sighting.north - north;
-          const horiz = Math.hypot(dx, dn);
-          const yaw = Number.isFinite(world.yaw) ? world.yaw : 0;
-          const rightX = Math.cos(yaw);
-          const rightN = -Math.sin(yaw);
-          const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-          cocoAudio.playAlebrijeSwoop?.(pan, sighting.def?.archetype ?? null);
-          const locAl = localizeAlebrije(sighting.def);
-          showToast(
-            t('toast.alebrijeSpottedTitle', {
-              name: locAl.name,
-              count: spottedAlebrijes.size,
-              total,
-            }),
-            locAl.lore,
-          );
-          announcer.announcePolite(
-            t('announce.alebrijeSpotted', {
-              name: locAl.name,
-              count: spottedAlebrijes.size,
-              total,
-            }),
-          );
-          if (completedAllAlebrijes) {
-            world.celebrate('alebrije_swoop', x, north, floor);
-            showToast(
-              t('toast.alebrijesCompleteTitle', { total }),
-              t('toast.alebrijesCompleteDetail'),
-            );
-            announcer.announcePolite(t('announce.alebrijesComplete', { total }));
-          }
-        }
+        recordAlebrijeSighting(sighting, { x, north, floor, yaw: world.yaw });
       }
     }
 
@@ -11790,14 +11810,16 @@ export function createHudSession(bridge) {
         case 'emote':
           if (packet.id && blockedPeers.has(packet.id)) break;
           if (packet.id && self && packet.id === self.id) {
-            world.triggerLocalEmote(packet.emote, self);
+            const reaction = world.triggerLocalEmote(packet.emote, self);
+            playAlebrijeEmoteAudio(reaction, false);
             if (world.cameraMode === 'third-person') {
               highlightEmoteButton(packet.emote);
             } else {
               showSelfEmote(packet.emote);
             }
           } else if (packet.id) {
-            world.triggerEmote(packet.id, packet.emote, others.get(packet.id));
+            const reaction = world.triggerEmote(packet.id, packet.emote, others.get(packet.id));
+            playAlebrijeEmoteAudio(reaction, true);
           }
           break;
         case 'meeting_slide':

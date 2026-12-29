@@ -1585,11 +1585,14 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.triggerLocalEmote(emote);
       if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
         npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
-        alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
-          actorId: origin.id ?? 'local',
-          reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
-        });
+        return (
+          alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
+            actorId: origin.id ?? 'local',
+            reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+          }) ?? null
+        );
       }
+      return null;
     },
     showLocalBubble(text, kind = 'chat') {
       characters.showLocalBubble(text, kind);
@@ -1852,11 +1855,14 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.triggerEmote(id, emote);
       if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
         npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
-        alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
-          actorId: id,
-          reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
-        });
+        return (
+          alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
+            actorId: id,
+            reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+          }) ?? null
+        );
       }
+      return null;
     },
     remove(id) {
       characters.remove(id);
@@ -2101,7 +2107,7 @@ export function createWorld(canvas, names, initialGraphics) {
       fireflies.update(ambientTime);
       beginNameplateFrame();
       try {
-        npcSystem?.update(ambientTime, ambientDt, camera, width, height, player);
+        npcSystem?.update(ambientTime, ambientDt, camera, width, height, player, dt);
         const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
         localAvatarUpdate.sitting = sitting;
         characters.animateLocal(

@@ -1024,6 +1024,9 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
     'src/world.js must expose getCameraSightingPose() incorporating camera direction and photoFov',
   );
 
+  const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
+  assert.ok(recordMatch, 'expected recordAlebrijeSighting() in src/hud-session.js');
+
   const fnMatch = hudSrc.match(
     /async function capturePhotoNow\(mode = 'download'\)\s*\{[\s\S]*?\n {2}\}/,
   );
@@ -1033,13 +1036,22 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
     id: 'alebrije-plaza-jaguar',
     name: 'Turquoise Jaguar',
     lore: 'Soars over the plaza',
+    archetype: 'jaguar',
   };
 
-  async function runCapture({ mode, copyMethod = 'clipboard', sighting = null, blobSize = 128 }) {
-    const spottedAlebrijes = new Set();
+  async function runCapture({
+    mode,
+    copyMethod = 'clipboard',
+    sighting = null,
+    blobSize = 128,
+    initialSpottedIds = [],
+    includeCelebrate = true,
+  }) {
+    const spottedAlebrijes = new Set(initialSpottedIds);
     const toasts = [];
     const announcements = [];
-    const swoopPans = [];
+    const swoopCalls = [];
+    const celebrations = [];
     const queryArgs = [];
     let persistCalls = 0;
     let syncCalls = 0;
@@ -1047,32 +1059,37 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
     let flashCalls = 0;
     let activeWaypoint = { kind: 'alebrije', id: sampleDef.id };
 
+    const world = {
+      contextLost: false,
+      yaw: 0,
+      pitch: 0.1,
+      getCameraSightingPose: () => ({
+        x: 2,
+        north: 76,
+        floor: 1.2,
+        yaw: 0.4,
+        pitch: 0.35,
+        fov: 45,
+        minCosAngle: 0.82,
+      }),
+      captureFrame: async () => (blobSize > 0 ? { size: blobSize } : { size: 0 }),
+      alebrijes: {
+        querySighting: (args) => {
+          queryArgs.push(args);
+          return sighting;
+        },
+      },
+    };
+    if (includeCelebrate) {
+      world.celebrate = (kind, x, north, floor) => celebrations.push({ kind, x, north, floor });
+    }
+
     const sandbox = {
       self: { x: 0, north: 78, floor: 0 },
       photoCapturing: false,
       spottedAlebrijes,
       alebrijes: new Array(10).fill(sampleDef),
-      world: {
-        contextLost: false,
-        yaw: 0,
-        pitch: 0.1,
-        getCameraSightingPose: () => ({
-          x: 2,
-          north: 76,
-          floor: 1.2,
-          yaw: 0.4,
-          pitch: 0.35,
-          fov: 45,
-          minCosAngle: 0.82,
-        }),
-        captureFrame: async () => (blobSize > 0 ? { size: blobSize } : { size: 0 }),
-        alebrijes: {
-          querySighting: (args) => {
-            queryArgs.push(args);
-            return sighting;
-          },
-        },
-      },
+      world,
       updatePhotoUI: () => {},
       loadPhotoModule: async () => ({
         formatPhotoFilename: () => 'coco-2026.png',
@@ -1096,7 +1113,7 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
         },
       },
       cocoAudio: {
-        playAlebrijeSwoop: (pan) => swoopPans.push(pan),
+        playAlebrijeSwoop: (pan, archetype) => swoopCalls.push({ pan, archetype }),
       },
       localizeAlebrije: (def) => ({ name: def.name, lore: def.lore }),
       showToast: (title, detail) => toasts.push({ title, detail }),
@@ -1110,13 +1127,17 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
       Number,
     };
 
-    const capturePhotoNow = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+    const capturePhotoNow = vm.runInNewContext(
+      `(() => {\n${recordMatch[0]}\nreturn (${fnMatch[0]});\n})()`,
+      sandbox,
+    );
     await capturePhotoNow(mode);
     return {
       spottedAlebrijes,
       toasts,
       announcements,
-      swoopPans,
+      swoopCalls,
+      celebrations,
       queryArgs,
       persistCalls,
       syncCalls,
@@ -1134,7 +1155,7 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
     z: -82,
   };
 
-  // Download mode with framed alebrije credits Journal and emits one combined toast
+  // Download mode with framed alebrije credits Journal, passes archetype audio, and emits one combined toast
   const dl = await runCapture({ mode: 'download', sighting: sightingPayload });
   assert.equal(dl.flashCalls, 1);
   assert.equal(dl.queryArgs.length, 1);
@@ -1145,8 +1166,10 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
   assert.equal(dl.persistCalls, 1);
   assert.equal(dl.syncCalls, 1);
   assert.equal(dl.clearWaypointCalls, 1);
-  assert.equal(dl.swoopPans.length, 1);
-  assert.ok(Number.isFinite(dl.swoopPans[0]) && Math.abs(dl.swoopPans[0]) <= 0.75);
+  assert.equal(dl.swoopCalls.length, 1);
+  assert.ok(Number.isFinite(dl.swoopCalls[0].pan) && Math.abs(dl.swoopCalls[0].pan) <= 0.75);
+  assert.equal(dl.swoopCalls[0].archetype, sampleDef.archetype);
+  assert.equal(dl.celebrations.length, 0);
   assert.equal(dl.announcements.length, 1);
   assert.ok(dl.announcements[0].startsWith('announce.alebrijeSpotted:'));
   assert.equal(dl.toasts.length, 1, 'expected exactly one combined photo+alebrije toast');
@@ -1156,6 +1179,7 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
   // Clipboard copy mode with framed alebrije emits one combined copied toast
   const cp = await runCapture({ mode: 'copy', copyMethod: 'clipboard', sighting: sightingPayload });
   assert.equal(cp.spottedAlebrijes.has(sampleDef.id), true);
+  assert.equal(cp.swoopCalls[0].archetype, sampleDef.archetype);
   assert.equal(cp.toasts.length, 1);
   assert.ok(cp.toasts[0].title.startsWith('photo.copiedTitle:'));
   assert.ok(cp.toasts[0].detail.startsWith('photo.copiedAlebrijeDetail:'));
@@ -1166,6 +1190,64 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
   assert.equal(fb.toasts.length, 1);
   assert.ok(fb.toasts[0].title.startsWith('photo.copyFallbackTitle:'));
   assert.ok(fb.toasts[0].detail.startsWith('photo.copyFallbackAlebrijeDetail:'));
+
+  // 9/10 -> 10/10 photo sighting fires alebrije_swoop celebration, milestone toast, and polite announcement
+  const ninePriorIds = Array.from({ length: 9 }, (_, i) => `alebrije-prior-${i}`);
+  const finalCapture = await runCapture({
+    mode: 'download',
+    sighting: sightingPayload,
+    initialSpottedIds: ninePriorIds,
+  });
+  assert.equal(finalCapture.spottedAlebrijes.size, 10);
+  assert.equal(finalCapture.swoopCalls.length, 1);
+  assert.equal(finalCapture.swoopCalls[0].archetype, sampleDef.archetype);
+  assert.deepEqual(finalCapture.celebrations, [
+    { kind: 'alebrije_swoop', x: 0, north: 78, floor: 0 },
+  ]);
+  assert.equal(finalCapture.toasts.length, 2);
+  assert.ok(finalCapture.toasts[0].title.startsWith('photo.savedTitle:'));
+  assert.ok(finalCapture.toasts[0].detail.startsWith('photo.savedAlebrijeDetail:'));
+  assert.ok(finalCapture.toasts[1].title.startsWith('toast.alebrijesCompleteTitle:'));
+  assert.ok(finalCapture.toasts[1].detail.startsWith('toast.alebrijesCompleteDetail:'));
+  assert.equal(finalCapture.announcements.length, 2);
+  assert.ok(finalCapture.announcements[0].startsWith('announce.alebrijeSpotted:'));
+  assert.ok(finalCapture.announcements[1].startsWith('announce.alebrijesComplete:'));
+
+  // Missing archetype falls back to null and missing world.celebrate does not throw on 10/10 completion
+  const noArchPayload = {
+    id: 'alebrije-no-archetype',
+    def: { id: 'alebrije-no-archetype', name: 'Sky Spirit', lore: 'Glides silently' },
+    x: 12,
+    north: 82,
+    y: 26,
+    z: -82,
+  };
+  const noArchFinal = await runCapture({
+    mode: 'copy',
+    copyMethod: 'clipboard',
+    sighting: noArchPayload,
+    initialSpottedIds: ninePriorIds,
+    includeCelebrate: false,
+  });
+  assert.equal(noArchFinal.spottedAlebrijes.size, 10);
+  assert.equal(noArchFinal.swoopCalls[0].archetype, null);
+  assert.equal(noArchFinal.toasts.length, 2);
+  assert.ok(noArchFinal.toasts[0].title.startsWith('photo.copiedTitle:'));
+  assert.ok(noArchFinal.toasts[1].title.startsWith('toast.alebrijesCompleteTitle:'));
+
+  // Repeated photo when already at 10/10 must not replay completion milestone
+  const tenSpottedIds = [...ninePriorIds, sampleDef.id];
+  const repeatAtFull = await runCapture({
+    mode: 'download',
+    sighting: sightingPayload,
+    initialSpottedIds: tenSpottedIds,
+  });
+  assert.equal(repeatAtFull.queryArgs.length, 0);
+  assert.equal(repeatAtFull.swoopCalls.length, 0);
+  assert.equal(repeatAtFull.celebrations.length, 0);
+  assert.equal(repeatAtFull.announcements.length, 0);
+  assert.equal(repeatAtFull.toasts.length, 1);
+  assert.ok(repeatAtFull.toasts[0].detail.startsWith('photo.savedDetail:'));
 
   // Empty/invalid blob must not query or award sighting credit
   const empty = await runCapture({ mode: 'download', sighting: sightingPayload, blobSize: 0 });

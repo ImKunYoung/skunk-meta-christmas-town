@@ -962,6 +962,8 @@ test('createSoaringAlebrijes().getPositions() returns live { id, x, north, floor
 test('riding a trolley or cable car triggers throttled 450ms alebrije sightings while keeping disembark prompt intact', async () => {
   const vm = await import('node:vm');
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
+  assert.ok(recordMatch, 'expected recordAlebrijeSighting() in src/hud-session.js');
   const fnMatch = hudSrc.match(/function checkInteractions\(\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(fnMatch, 'expected checkInteractions() in src/hud-session.js');
   const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
@@ -1050,7 +1052,10 @@ test('riding a trolley or cable car triggers throttled 450ms alebrije sightings 
     Infinity,
   };
 
-  const checkInteractions = vm.runInNewContext(`(${trimmedFn})`, sandbox);
+  const checkInteractions = vm.runInNewContext(
+    `(() => {\n${recordMatch[0]}\nreturn (${trimmedFn});\n})()`,
+    sandbox,
+  );
 
   // First riding tick triggers querySighting, records sighting, emits toast + polite announcement, and keeps disembark prompt
   checkInteractions();
@@ -1357,4 +1362,241 @@ test('hasNearby with 92m sightline threshold reaches all 4 previously stranded N
       `expected default hasNearby(x, north) (52m) contract to remain unchanged for ${id}`,
     );
   }
+});
+
+test('reactToEmote returns archetype and finite coordinates for both swoop and stardust reactions', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const defs = alebrijes.getDefinitions();
+  const byId = new Map(defs.map((d) => [d.id, d]));
+
+  alebrijes.update(2.0, 0.016);
+  const plaza = defs[0];
+
+  const swoopRes = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz, 0, { actorId: 'local' });
+  assert.ok(swoopRes, 'expected wave to trigger a swoop reaction');
+  assert.equal(swoopRes.type, 'swoop');
+  assert.equal(swoopRes.emote, 'wave');
+  assert.equal(swoopRes.archetype, byId.get(swoopRes.id)?.archetype);
+  assert.equal(typeof swoopRes.archetype, 'string');
+  assert.ok(Number.isFinite(swoopRes.x), 'swoopRes.x must be finite');
+  assert.ok(Number.isFinite(swoopRes.y), 'swoopRes.y must be finite');
+  assert.ok(Number.isFinite(swoopRes.north), 'swoopRes.north must be finite');
+
+  const stardustRes = alebrijes.reactToEmote('clap', plaza.cx, -plaza.cz, 0, { actorId: 'peer-2' });
+  assert.ok(stardustRes, 'expected clap to trigger a stardust reaction');
+  assert.equal(stardustRes.type, 'stardust');
+  assert.equal(stardustRes.emote, 'clap');
+  assert.equal(stardustRes.archetype, byId.get(stardustRes.id)?.archetype);
+  assert.equal(typeof stardustRes.archetype, 'string');
+  assert.ok(Number.isFinite(stardustRes.x), 'stardustRes.x must be finite');
+  assert.ok(Number.isFinite(stardustRes.y), 'stardustRes.y must be finite');
+  assert.ok(Number.isFinite(stardustRes.north), 'stardustRes.north must be finite');
+});
+
+test('Reduced Motion stardust burst advances uBurstTime under frozen ambientTime without touching instanceMatrix and stops updating after expiration', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const defs = alebrijes.getDefinitions();
+  const plaza = defs[0];
+
+  const [bodies, wings, tails] = scene.children.filter((c) => c.isInstancedMesh);
+  const uniforms = alebrijes.stardust.points.material.uniforms;
+  const posAttr = alebrijes.stardust.points.geometry.attributes.position;
+  const trailAttr = alebrijes.stardust.points.geometry.attributes.aTrail;
+
+  // Initial normal frame
+  alebrijes.update(12.0, 0.5);
+  assert.equal(uniforms.uTime.value, 12.0);
+  const bodyV0 = bodies.instanceMatrix.version;
+  const wingV0 = wings.instanceMatrix.version;
+  const tailV0 = tails.instanceMatrix.version;
+
+  // Track uBurstTime writes with a setter spy
+  let burstTimeWrites = 0;
+  let burstTimeVal = uniforms.uBurstTime.value;
+  Object.defineProperty(uniforms.uBurstTime, 'value', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return burstTimeVal;
+    },
+    set(v) {
+      burstTimeWrites += 1;
+      burstTimeVal = v;
+    },
+  });
+
+  // Idle frozen frames before any burst must do zero uniform writes and zero matrix/VBO uploads
+  const posVIdle = posAttr.version;
+  for (let i = 0; i < 5; i++) {
+    alebrijes.update(12.0, 0.5);
+  }
+  assert.equal(alebrijes.stardust.hasActiveBurst(), false);
+  assert.equal(burstTimeWrites, 0, 'idle frozen ticks must perform zero uBurstTime writes');
+  assert.equal(posAttr.version, posVIdle, 'idle frozen ticks must perform zero VBO uploads');
+  assert.equal(bodies.instanceMatrix.version, bodyV0);
+  assert.equal(wings.instanceMatrix.version, wingV0);
+  assert.equal(tails.instanceMatrix.version, tailV0);
+
+  // Trigger a Reduced Motion emote burst after the idle frozen stretch
+  const res = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz, 0, {
+    actorId: 'local',
+    reducedMotion: true,
+  });
+  assert.equal(res?.type, 'stardust');
+  assert.equal(alebrijes.stardust.hasActiveBurst(), true);
+  const spawnTime = trailAttr.array[0];
+  assert.equal(
+    uniforms.uBurstTime.value,
+    spawnTime,
+    'burst spawnTime must align with current uBurstTime',
+  );
+
+  const posVBurst = posAttr.version;
+  const trailVBurst = trailAttr.version;
+
+  // Step frozen ambientTime with realDt until burst expires (>= 2.7s)
+  for (let step = 0; step < 6; step++) {
+    alebrijes.update(12.0, 0.5);
+  }
+  assert.equal(uniforms.uTime.value, 12.0, 'uTime must remain frozen during Reduced Motion');
+  assert.ok(
+    uniforms.uBurstTime.value - spawnTime >= 2.7,
+    `uBurstTime must advance past max particle duration (>= 2.7s), got ${uniforms.uBurstTime.value - spawnTime}`,
+  );
+  assert.equal(alebrijes.stardust.hasActiveBurst(), false, 'burst must expire within 3 seconds');
+  assert.equal(bodies.instanceMatrix.version, bodyV0, 'bodies must perform zero matrix uploads');
+  assert.equal(wings.instanceMatrix.version, wingV0, 'wings must perform zero matrix uploads');
+  assert.equal(tails.instanceMatrix.version, tailV0, 'tails must perform zero matrix uploads');
+  assert.equal(posAttr.version, posVBurst, 'frozen ticks must not re-upload position VBO');
+  assert.equal(trailAttr.version, trailVBurst, 'frozen ticks must not re-upload aTrail VBO');
+
+  // Subsequent frozen ticks after expiration perform zero uniform writes and zero VBO uploads
+  const writesAfterExpiry = burstTimeWrites;
+  for (let i = 0; i < 5; i++) {
+    alebrijes.update(12.0, 0.5);
+  }
+  assert.equal(
+    burstTimeWrites,
+    writesAfterExpiry,
+    'post-expiry frozen ticks must perform zero uBurstTime uniform writes',
+  );
+  assert.equal(posAttr.version, posVBurst);
+  assert.equal(bodies.instanceMatrix.version, bodyV0);
+});
+
+test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to panned archetype audio and gates distant remote emotes', async () => {
+  const vm = await import('node:vm');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const rangeMatch = hudSrc.match(/const REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE = \d+;/);
+  const fnMatch = hudSrc.match(/function playAlebrijeEmoteAudio\([\s\S]*?\n {2}\}/);
+  assert.ok(rangeMatch, 'expected REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE in src/hud-session.js');
+  assert.ok(fnMatch, 'expected playAlebrijeEmoteAudio in src/hud-session.js');
+
+  const swoopCalls = [];
+  const chimeCalls = [];
+  const sandbox = {
+    self: { id: 'me', x: 0, north: 78, floor: 0 },
+    world: { yaw: 0 },
+    cocoAudio: {
+      playAlebrijeSwoop: (pan, archetype) => swoopCalls.push({ pan, archetype }),
+      playAlebrijeChime: (pan, archetype) => chimeCalls.push({ pan, archetype }),
+    },
+    Math,
+    Number,
+  };
+
+  const playAlebrijeEmoteAudio = vm.runInNewContext(
+    `(() => {\n${rangeMatch[0]}\n${fnMatch[0]}\nreturn playAlebrijeEmoteAudio;\n})()`,
+    sandbox,
+  );
+
+  // Local swoop to the east at yaw=0 pans right (+0.75) with matching archetype
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-plaza-jaguar',
+        type: 'swoop',
+        emote: 'wave',
+        archetype: 'jaguar',
+        x: 20,
+        y: 26,
+        north: 78,
+      },
+      false,
+    ),
+    true,
+  );
+  assert.equal(swoopCalls.length, 1);
+  assert.equal(swoopCalls[0].archetype, 'jaguar');
+  assert.ok(Math.abs(swoopCalls[0].pan - 0.75) < 1e-6);
+
+  // Local stardust burst (clap/heart/Reduced Motion) to the west pans left (-0.75) via playAlebrijeChime
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-canal-owl',
+        type: 'stardust',
+        emote: 'clap',
+        archetype: 'owl',
+        x: -18,
+        y: 30,
+        north: 78,
+      },
+      false,
+    ),
+    true,
+  );
+  assert.equal(chimeCalls.length, 1);
+  assert.equal(chimeCalls[0].archetype, 'owl');
+  assert.ok(Math.abs(chimeCalls[0].pan - -0.75) < 1e-6);
+
+  // Nearby remote reaction within audible range plays panned audio
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-plaza-jaguar',
+        type: 'swoop',
+        emote: 'cheer',
+        archetype: 'quetzal',
+        x: 40,
+        y: 24,
+        north: 78,
+      },
+      true,
+    ),
+    true,
+  );
+  assert.equal(swoopCalls.length, 2);
+  assert.equal(swoopCalls[1].archetype, 'quetzal');
+
+  // Distant remote reaction outside audible range stays silent
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-summit-eagle',
+        type: 'swoop',
+        emote: 'wave',
+        archetype: 'eagle',
+        x: 0,
+        y: 46,
+        north: 465,
+      },
+      true,
+    ),
+    false,
+  );
+  assert.equal(swoopCalls.length, 2, 'out-of-range remote reaction must not play audio');
+  assert.equal(chimeCalls.length, 1);
+
+  // Verify case 'emote' invokes playAlebrijeEmoteAudio for both local and remote emotes
+  assert.match(
+    hudSrc,
+    /case 'emote':[\s\S]*?const reaction = world\.triggerLocalEmote\(packet\.emote,\s*self\);\s*playAlebrijeEmoteAudio\(reaction,\s*false\);/,
+  );
+  assert.match(
+    hudSrc,
+    /const reaction = world\.triggerEmote\(packet\.id,\s*packet\.emote,\s*others\.get\(packet\.id\)\);\s*playAlebrijeEmoteAudio\(reaction,\s*true\);/,
+  );
 });

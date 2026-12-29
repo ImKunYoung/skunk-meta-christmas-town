@@ -279,6 +279,169 @@ test('pre-join knock validates name, room existence, open rooms, and passcode', 
   assert.equal((await lateJoin.nextPacket((p) => p.type === 'error')).code, 'room_locked');
 });
 
+test('unauthenticated knocks against unlisted rooms return uniform room_not_found identical to missing rooms', async (t) => {
+  const pubOrigin = 'https://town.example';
+  const srv = await startTestServer({
+    publicOrigin: pubOrigin,
+    maxPendingKnocksPerRoom: 1,
+    knockDenyCooldownMs: 5000,
+  });
+  t.after(() => srv.stop());
+
+  const hostHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.9.1' };
+  const probeHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.9.2' };
+
+  // 1. Unlisted open custom room
+  const openHost = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-open-probe', hostHeaders);
+  t.after(() => openHost.close(true));
+  await openHost.ready();
+  openHost.send({ type: 'join', name: 'OpenHost', unlisted: true });
+  const openWelcome = await openHost.nextPacket((p) => p.type === 'welcome');
+  assert.equal(openWelcome.roomSettings.unlisted, true);
+  assert.equal(openWelcome.roomSettings.locked, false);
+
+  // 2. Unlisted locked custom room without passcode
+  const lockedHost = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-locked-nopass', hostHeaders);
+  t.after(() => lockedHost.close(true));
+  await lockedHost.ready();
+  lockedHost.send({ type: 'join', name: 'LockedHost', unlisted: true });
+  await lockedHost.nextPacket((p) => p.type === 'welcome');
+  lockedHost.send({ type: 'room_settings', locked: true });
+  const lockedSettings = await lockedHost.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(lockedSettings.roomSettings.unlisted, true);
+  assert.equal(lockedSettings.roomSettings.locked, true);
+  assert.equal(lockedSettings.roomSettings.hasPasscode, false);
+
+  // 3. Unlisted locked + passcode custom room
+  const passHost = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-locked-probe', hostHeaders);
+  t.after(() => passHost.close(true));
+  await passHost.ready();
+  passHost.send({ type: 'join', name: 'PassHost', unlisted: true, passcode: 'aurora26' });
+  await passHost.nextPacket((p) => p.type === 'welcome');
+
+  // Have probe IP join and get kicked before locking, to verify kicked_by_host is not leaked
+  const probeMember = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-locked-probe', probeHeaders);
+  t.after(() => probeMember.close(false));
+  await probeMember.ready();
+  probeMember.send({ type: 'join', name: 'ProbeMember', passcode: 'aurora26' });
+  const probeMemberWelcome = await probeMember.nextPacket((p) => p.type === 'welcome');
+  passHost.send({ type: 'kick', targetId: probeMemberWelcome.self.id });
+  await passHost.nextPacket((p) => p.type === 'host_moderation_result');
+
+  passHost.send({ type: 'room_settings', locked: true });
+  const passSettings = await passHost.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(passSettings.roomSettings.unlisted, true);
+  assert.equal(passSettings.roomSettings.locked, true);
+  assert.equal(passSettings.roomSettings.hasPasscode, true);
+
+  // Confirm GET /api/rooms hides all unlisted rooms
+  const roomsRes = await fetch(`${srv.origin}/api/rooms`, {
+    headers: { Host: 'town.example' },
+  });
+  assert.equal(roomsRes.status, 200);
+  const roomsBody = await roomsRes.json();
+  assert.deepEqual(
+    roomsBody.rooms.map((r) => r.id),
+    ['main'],
+  );
+
+  // Helper to send a knock frame and assert uniform room_not_found error packet
+  async function expectUniformNotFound(roomId, payload, headers = probeHeaders) {
+    const client = connectClient(srv.wsOrigin, pubOrigin, roomId, headers);
+    t.after(() => client.close(false));
+    await client.ready();
+    client.send({ type: 'knock', name: 'Probe', ...payload });
+    return client.nextPacket((p) => p.type === 'error');
+  }
+
+  const missingErr = await expectUniformNotFound('nonexistent-probe-room', {});
+  assert.equal(missingErr.code, 'room_not_found');
+
+  // Unlisted open room -> identical room_not_found (not room_not_locked)
+  const unlistedOpenErr = await expectUniformNotFound('unlisted-open-probe', {});
+  assert.deepEqual(unlistedOpenErr, missingErr);
+
+  // Unlisted locked room without passcode -> identical room_not_found
+  const unlistedLockedErr = await expectUniformNotFound('unlisted-locked-nopass', {});
+  assert.deepEqual(unlistedLockedErr, missingErr);
+
+  // Unlisted locked+passcode room without passcode -> identical room_not_found (not passcode_required or kicked_by_host)
+  const unlistedNoPassErr = await expectUniformNotFound('unlisted-locked-probe', {});
+  assert.deepEqual(unlistedNoPassErr, missingErr);
+
+  // Unlisted locked+passcode room with wrong passcode -> identical room_not_found (not invalid_passcode or kicked_by_host)
+  const unlistedWrongPassErr = await expectUniformNotFound('unlisted-locked-probe', {
+    passcode: 'wrong-pass',
+  });
+  assert.deepEqual(unlistedWrongPassErr, missingErr);
+
+  // Authorized knock from a non-kicked IP with valid passcode succeeds and fills queue (cap=1)
+  const invitedHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.9.3' };
+  const invited = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-locked-probe', invitedHeaders);
+  t.after(() => invited.close(false));
+  await invited.ready();
+  invited.send({ type: 'knock', name: 'Invited', passcode: 'aurora26' });
+  const pending = await invited.nextPacket((p) => p.type === 'knock_pending');
+  assert.equal(pending.roomId, 'unlisted-locked-probe');
+  const hostReq = await passHost.nextPacket((p) => p.type === 'knock_request');
+  assert.equal(hostReq.name, 'Invited');
+
+  // While knock queue is full, unauthenticated probe still receives room_not_found (not knock_queue_full)
+  const otherHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.9.4' };
+  const queueFullNoPass = await expectUniformNotFound('unlisted-locked-probe', {}, otherHeaders);
+  assert.deepEqual(queueFullNoPass, missingErr);
+  const queueFullWrongPass = await expectUniformNotFound(
+    'unlisted-locked-probe',
+    { passcode: 'nope' },
+    otherHeaders,
+  );
+  assert.deepEqual(queueFullWrongPass, missingErr);
+
+  // Authorized knock with valid passcode sees real knock_queue_full after passcode verification
+  const secondInvited = connectClient(
+    srv.wsOrigin,
+    pubOrigin,
+    'unlisted-locked-probe',
+    otherHeaders,
+  );
+  t.after(() => secondInvited.close(false));
+  await secondInvited.ready();
+  secondInvited.send({ type: 'knock', name: 'Invited2', passcode: 'aurora26' });
+  assert.equal(
+    (await secondInvited.nextPacket((p) => p.type === 'error')).code,
+    'knock_queue_full',
+  );
+
+  // Host admits first authorized visitor and they can join the unlisted room
+  passHost.send({ type: 'knock_decision', knockId: hostReq.knockId, decision: 'admit' });
+  const admitted = await invited.nextPacket((p) => p.type === 'knock_admitted');
+  const invitedJoin = connectClient(
+    srv.wsOrigin,
+    pubOrigin,
+    'unlisted-locked-probe',
+    invitedHeaders,
+  );
+  t.after(() => invitedJoin.close(true));
+  await invitedJoin.ready();
+  invitedJoin.send({
+    type: 'join',
+    name: 'Invited',
+    passcode: 'aurora26',
+    admissionToken: admitted.admissionToken,
+  });
+  const invitedWelcome = await invitedJoin.nextPacket((p) => p.type === 'welcome');
+  assert.equal(invitedWelcome.roomId, 'unlisted-locked-probe');
+  assert.equal(invitedWelcome.roomSettings.unlisted, true);
+
+  // Direct join to unlisted open room still works
+  const directJoin = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-open-probe', otherHeaders);
+  t.after(() => directJoin.close(true));
+  await directJoin.ready();
+  directJoin.send({ type: 'join', name: 'DirectGuest' });
+  const directWelcome = await directJoin.nextPacket((p) => p.type === 'welcome');
+  assert.equal(directWelcome.roomId, 'unlisted-open-probe');
+});
+
 test('kicked IP cannot knock on the room it was kicked from', async (t) => {
   const pubOrigin = 'https://town.example';
   const srv = await startTestServer({ publicOrigin: pubOrigin });
@@ -1079,10 +1242,11 @@ test('createHudRoomSwitcherController opens inline knock prompt for locked rooms
     const knockMessageEl = makeEl('p', 'hud-room-knock-message');
     const knockPasscodeRowEl = makeEl('div', 'hud-room-knock-passcode-row');
     knockPasscodeRowEl.hidden = true;
+    const knockPasscodeLabelEl = makeEl('label', 'hud-room-knock-passcode-label');
     const knockPasscodeInputEl = makeEl('input', 'hud-room-knock-passcode-input');
     const knockSendEl = makeEl('button', 'hud-room-knock-send');
     const knockCancelEl = makeEl('button', 'hud-room-knock-cancel');
-    knockPasscodeRowEl.append(knockPasscodeInputEl);
+    knockPasscodeRowEl.append(knockPasscodeLabelEl, knockPasscodeInputEl);
     knockPromptEl.append(knockMessageEl, knockPasscodeRowEl, knockSendEl, knockCancelEl);
     switcherEl.append(
       summaryEl,
@@ -1145,6 +1309,15 @@ test('createHudRoomSwitcherController opens inline knock prompt for locked rooms
 
     assert.equal(knockPromptEl.hidden, false);
     assert.equal(knockPasscodeRowEl.hidden, false);
+    assert.equal(knockPasscodeLabelEl.textContent, 'Passcode for team-fiesta');
+
+    // Locale switch updates the knock passcode label in KO and back to EN
+    setLocale('ko');
+    ctrl.render();
+    assert.equal(knockPasscodeLabelEl.textContent, 'team-fiesta 비밀번호');
+    setLocale('en');
+    ctrl.render();
+    assert.equal(knockPasscodeLabelEl.textContent, 'Passcode for team-fiesta');
 
     // Submit knock with passcode
     knockPasscodeInputEl.value = 'snow2026';

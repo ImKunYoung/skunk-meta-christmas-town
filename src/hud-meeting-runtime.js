@@ -65,8 +65,8 @@ export const MEETING_POLL_ANNOUNCE_KEY = 'meeting-poll';
 export const MEETING_TIMER_ANNOUNCE_KEY = 'meeting-timer';
 export const MEETING_NOTES_ANNOUNCE_KEY = 'meeting-notes';
 const MEETING_NOTES_SAVE_STATE_ANNOUNCE_KEY = 'meeting-notes-save-state';
-export const MEETING_WHITEBOARD_ANNOUNCE_KEY = 'meeting-whiteboard';
-export const MEETING_POINTER_ANNOUNCE_KEY = 'meeting-pointer';
+const MEETING_WHITEBOARD_ANNOUNCE_KEY = 'meeting-whiteboard';
+const MEETING_POINTER_ANNOUNCE_KEY = 'meeting-pointer';
 
 const WHITEBOARD_BASE_WIDTH = 480;
 const WHITEBOARD_PREVIEW_MAX_POINTS = MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE * 2;

@@ -2,16 +2,16 @@
 // district.overlays and runtime: true benches. Shared by client and server
 // navigation (shared/navigation-core.js) with zero Three.js dependency.
 
-export const BENCH_OBB_HALF_W = 0.86;
-export const BENCH_OBB_HALF_D = 0.22;
-export const BENCH_OBB_HEIGHT = 0.95;
+const BENCH_OBB_HALF_W = 0.86;
+const BENCH_OBB_HALF_D = 0.22;
+const BENCH_OBB_HEIGHT = 0.95;
 
 const AXIS_ALIGN_EPS = 1e-4;
 const DEDUPE_POS_EPS = 0.02;
 const DEDUPE_ANG_EPS = 0.01;
 
-export const OVERLAY_DISCOVERY_TYPES = new Set(['spot', 'transit', 'structural']);
-export const STRUCTURAL_OVERLAY_KINDS = new Set(['station-stair', 'terrace-bridge']);
+const OVERLAY_DISCOVERY_TYPES = new Set(['spot', 'transit', 'structural']);
+const STRUCTURAL_OVERLAY_KINDS = new Set(['station-stair', 'terrace-bridge']);
 
 function pushRotatedBox(boxes, obbs, cx, cn, halfW, halfD, c, s, bottom, top) {
   if (Math.abs(s) < AXIS_ALIGN_EPS) {

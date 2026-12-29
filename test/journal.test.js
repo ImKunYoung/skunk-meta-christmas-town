@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import * as THREE from 'three';
 import { alebrijes, allTransitPlatforms, events, npcs, spots } from '../shared/navigation.js';
-import { localizeNpc, t } from '../src/i18n.js';
+import { getLocale, localizeNpc, setLocale, t } from '../src/i18n.js';
 import {
   districtOf,
   groupByDistrict,
@@ -347,6 +347,8 @@ test('resident and alebrije completion milestones fire once on transition to tot
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const triggerMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(triggerMatch, 'Expected triggerInteraction in src/hud-session.js');
+  const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
+  assert.ok(recordMatch, 'Expected recordAlebrijeSighting in src/hud-session.js');
   const sightingMatch = hudSrc.match(/function checkAlebrijeSighting\(\)\s*\{[\s\S]*?\n {4}\}/);
   assert.ok(sightingMatch, 'Expected checkAlebrijeSighting in src/hud-session.js');
 
@@ -461,7 +463,10 @@ test('resident and alebrije completion milestones fire once on transition to tot
     showToast: (title, detail) => alToasts.push({ title, detail }),
   };
 
-  const checkAlebrijeSighting = vm.runInNewContext(`(${sightingMatch[0]})`, alSandbox);
+  const checkAlebrijeSighting = vm.runInNewContext(
+    `(() => {\n${recordMatch[0]}\nreturn (${sightingMatch[0]});\n})()`,
+    alSandbox,
+  );
   checkAlebrijeSighting();
   assert.equal(spottedAlebrijes.size, alebrijes.length);
   assert.equal(
@@ -562,7 +567,7 @@ test('finishNpcTalk scopes district and discovered flags, gates repeat until cor
 
   const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
 
-  // Mismatched region, arrival-checkpoint only, and lineCursor < lines.length
+  // Mismatched region, arrival-checkpoint only, and lineCursor < localized lines.length
   triggerInteraction();
   assert.equal(hasNearbyArgs.length, 1);
   assert.ok(
@@ -579,10 +584,10 @@ test('finishNpcTalk scopes district and discovered flags, gates repeat until cor
   assert.equal(
     talkCalls[0].repeat,
     false,
-    'repeat must remain false while lineCursor < def.lines.length',
+    'repeat must remain false while lineCursor < localized lines.length',
   );
 
-  // Matching region, second discovered spot, and lineCursor >= coreLineCount
+  // Matching region, second discovered spot, and lineCursor >= localized coreLineCount
   const coreLineCount = localizeNpc(npcDef).lines.length;
   assert.ok(coreLineCount > 1, 'expected localized NPC core dialogue lines');
   playerRegion = 'Arrival Gate';
@@ -592,4 +597,167 @@ test('finishNpcTalk scopes district and discovered flags, gates repeat until cor
   assert.equal(talkCalls[1].district, 'Arrival Gate');
   assert.equal(talkCalls[1].discovered, true);
   assert.equal(talkCalls[1].repeat, true);
+});
+
+test('finishNpcTalk wired to createNpcSystem().talk delivers EN and KO context.repeat after core lines and guards empty or missing localizeNpc', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
+
+  const prevLocale = getLocale();
+  try {
+    withMockDom(({ namesContainer }) => {
+      for (const locale of ['en', 'ko']) {
+        setLocale(locale);
+        const scene = new THREE.Scene();
+        const npcSystem = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+        const target = npcSystem.getAgents()[0];
+        const localized = localizeNpc(target.def, locale);
+        assert.ok(
+          localized.lines.length > 1,
+          `expected multiple ${locale} core lines for ${target.def.id}`,
+        );
+        assert.ok(
+          localized.context?.repeat,
+          `expected ${locale} context.repeat line for ${target.def.id}`,
+        );
+
+        const toasts = [];
+        const sandbox = {
+          self: { x: target.x + 1, north: target.north, floor: target.floor, angle: 0 },
+          activeAction: { type: 'npc', npc: target },
+          place: 'Marigold Bridge',
+          regionAt: (x) => (x === target.x ? ['Arrival Gate'] : ['Marigold Bridge']),
+          discoveredSpots: new Set(),
+          metNpcs: new Set(),
+          npcs,
+          NPC_TALK_CELEBRATE: {},
+          world: {
+            npcs: npcSystem,
+            alebrijes: { hasNearby: () => false },
+            celebrate: () => {},
+          },
+          cocoAudio: { playNpcTalkChime: () => {} },
+          persistJournalProgress: () => {},
+          districtMap: { syncProgress: () => {} },
+          getLocale,
+          hasNpcDialogue: () => true,
+          localizeNpc,
+          t,
+          showToast: (title, detail) => toasts.push({ title, detail }),
+        };
+
+        const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+        // While lineCursor < localized lines.length, core lines play in order and repeat stays disabled
+        for (let i = 0; i < localized.lines.length; i += 1) {
+          triggerInteraction();
+          assert.equal(
+            toasts[i].detail,
+            localized.lines[i],
+            `expected ${locale} core line ${i} before repeat triggers`,
+          );
+          assert.notEqual(toasts[i].detail, localized.context.repeat);
+          assert.equal(target.lineCursor, i + 1);
+        }
+
+        // Once core lines finish, finishNpcTalk passes repeat: true and createNpcSystem().talk returns context.repeat
+        triggerInteraction();
+        assert.equal(
+          toasts[localized.lines.length].detail,
+          localized.context.repeat,
+          `expected ${locale} context.repeat after finishing all core lines`,
+        );
+        assert.equal(target.lineCursor, localized.lines.length);
+      }
+    });
+
+    // Empty localized lines must keep repeat disabled even when lineCursor > 0
+    const emptyTalkCalls = [];
+    const emptyNpcDef = { id: 'npc-empty-localized-lines', name: 'Empty', role: 'Resident' };
+    const emptySandbox = {
+      self: { x: 1, north: 0, floor: 0, angle: 0 },
+      activeAction: {
+        type: 'npc',
+        npc: { id: emptyNpcDef.id, def: emptyNpcDef, lineCursor: 3, x: 0, north: 0, floor: 0 },
+      },
+      place: 'Arrival Gate',
+      regionAt: () => ['Arrival Gate'],
+      discoveredSpots: new Set(),
+      metNpcs: new Set([emptyNpcDef.id]),
+      npcs,
+      NPC_TALK_CELEBRATE: {},
+      world: {
+        npcs: {
+          talk: (_agent, _px, _pn, ctx) => {
+            emptyTalkCalls.push(ctx);
+            return { name: emptyNpcDef.name, role: emptyNpcDef.role, text: '' };
+          },
+          syncMetNpcs: () => {},
+        },
+        alebrijes: { hasNearby: () => false },
+        celebrate: () => {},
+      },
+      cocoAudio: { playNpcTalkChime: () => {} },
+      persistJournalProgress: () => {},
+      districtMap: { syncProgress: () => {} },
+      localizeNpc: () => ({ name: emptyNpcDef.name, role: emptyNpcDef.role, lines: [] }),
+      t,
+      showToast: () => {},
+    };
+    const triggerEmpty = vm.runInNewContext(`(${fnMatch[0]})`, emptySandbox);
+    triggerEmpty();
+    assert.equal(emptyTalkCalls.length, 1);
+    assert.equal(
+      emptyTalkCalls[0].repeat,
+      false,
+      'repeat must remain false when localized lines array is empty',
+    );
+
+    // VM sandbox without localizeNpc must not throw and must fall back to def.lines?.length ?? 0
+    const fallbackTalkCalls = [];
+    const fallbackAgent = {
+      id: 'npc-synthetic-fallback',
+      def: { id: 'npc-synthetic-fallback', name: 'Synthetic', role: 'Resident', lines: ['A', 'B'] },
+      lineCursor: 2,
+      x: 0,
+      north: 0,
+      floor: 0,
+    };
+    const fallbackSandbox = {
+      self: { x: 1, north: 0, floor: 0, angle: 0 },
+      activeAction: { type: 'npc', npc: fallbackAgent },
+      place: 'Arrival Gate',
+      regionAt: () => ['Arrival Gate'],
+      discoveredSpots: new Set(),
+      metNpcs: new Set([fallbackAgent.id]),
+      npcs,
+      NPC_TALK_CELEBRATE: {},
+      world: {
+        npcs: {
+          talk: (_agent, _px, _pn, ctx) => {
+            fallbackTalkCalls.push(ctx);
+            return { name: fallbackAgent.def.name, role: fallbackAgent.def.role, text: 'Fallback' };
+          },
+          syncMetNpcs: () => {},
+        },
+        alebrijes: { hasNearby: () => false },
+        celebrate: () => {},
+      },
+      cocoAudio: { playNpcTalkChime: () => {} },
+      persistJournalProgress: () => {},
+      districtMap: { syncProgress: () => {} },
+      t,
+      showToast: () => {},
+    };
+    const triggerFallback = vm.runInNewContext(`(${fnMatch[0]})`, fallbackSandbox);
+    assert.doesNotThrow(() => triggerFallback());
+    assert.equal(fallbackTalkCalls[0].repeat, true);
+
+    fallbackAgent.lineCursor = 1;
+    triggerFallback();
+    assert.equal(fallbackTalkCalls[1].repeat, false);
+  } finally {
+    setLocale(prevLocale);
+  }
 });

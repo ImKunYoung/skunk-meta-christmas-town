@@ -2539,10 +2539,15 @@ test('checkInteractions decouples station_bell and alebrije_swoop from ev.notes,
   sandbox.el = () => null;
 
   // Extract sections 2 and 3b by running checkInteractions with a short-circuit before section 4
+  const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
+  assert.ok(recordMatch, 'expected recordAlebrijeSighting() in src/hud-session.js');
   const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
   assert.ok(idxSection4 > 0, 'expected section 4 marker in checkInteractions');
   const trimmedFn = `${fnMatch[0].slice(0, idxSection4)}\n  }`;
-  const checkInteractions = vm.runInNewContext(`(${trimmedFn})`, sandbox);
+  const checkInteractions = vm.runInNewContext(
+    `(() => {\n${recordMatch[0]}\nreturn (${trimmedFn});\n})()`,
+    sandbox,
+  );
 
   // Trigger all 7 alebrije_swoop events on first visit (including the 3 with ev.notes)
   for (const ev of swoopEvents) {
@@ -3326,4 +3331,102 @@ test('update(dt, listener, agents, alebrijes) schedules panned overhead flybys o
       'slower eagle wingBeatRate (3.5) must space wingbeat pulses wider than hummingbird (7.4)',
     );
   });
+});
+
+test('playAlebrijeChime plays panned archetype voices without wing sweep, respects sfxVolume, and is forwarded by src/main.js', () => {
+  // Locked AudioContext must return cleanly without throwing
+  const prevWindow = globalThis.window;
+  globalThis.window = {};
+  try {
+    const lockedAudio = createCocoAudio();
+    assert.doesNotThrow(() => lockedAudio.playAlebrijeChime(-0.4, 'jaguar'));
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+
+  const archetypes = Object.keys(ALEBRIJE_VOICE_PALETTES);
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ nodes, panners, scheduled, pannerUsageEvents, advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const signatures = new Set();
+    let time = 0;
+    for (const arch of archetypes) {
+      const nodesBefore = nodes.length;
+      const schedBefore = scheduled.length;
+      audio.playAlebrijeChime(-0.45, arch);
+
+      const addedNodes = nodes.slice(nodesBefore);
+      const addedSources = scheduled.slice(schedBefore);
+      const bufferSources = addedNodes.filter((n) => n.kind === 'AudioBufferSourceNode');
+      const oscs = addedNodes.filter((n) => n.kind === 'OscillatorNode');
+
+      assert.equal(bufferSources.length, 0, `playAlebrijeChime must omit wing sweep for ${arch}`);
+      assert.ok(oscs.length >= 3, `expected melodic oscillators for ${arch}`);
+      assert.ok(addedSources.length >= 3, `expected scheduled sources for ${arch}`);
+      assert.ok(Math.abs(pannerUsageEvents.at(-1).pan - -0.45) < 1e-6);
+
+      const palette = ALEBRIJE_VOICE_PALETTES[arch];
+      const oscTypes = [...new Set(oscs.map((o) => o.type))].sort().join(',');
+      const oscFreqs = oscs
+        .slice(0, 3)
+        .map((o) => Math.round(o.frequency.value))
+        .join(',');
+      signatures.add(`${palette.voice}|${oscTypes}|${oscFreqs}`);
+
+      time += 2.0;
+      advanceTo(time, { fireEnded: true });
+      for (const src of addedSources) {
+        assert.equal(
+          src.disconnectCalls,
+          1,
+          `expected chime source to disconnect on ended (${arch})`,
+        );
+      }
+    }
+
+    assert.equal(signatures.size, 10, 'all 10 archetypes must produce distinct chime signatures');
+    assert.equal(panners.length, 1, 'expected pooled panner reuse across chimes');
+
+    // Default fallback when archetype is omitted + pan clamping
+    const beforeDefault = nodes.length;
+    audio.playAlebrijeChime(1.5);
+    const defaultNodes = nodes.slice(beforeDefault);
+    assert.equal(
+      defaultNodes.filter((n) => n.kind === 'AudioBufferSourceNode').length,
+      0,
+      'default chime must omit wing sweep',
+    );
+    const defaultOscs = defaultNodes.filter((n) => n.kind === 'OscillatorNode');
+    assert.ok(defaultOscs.length >= 6, 'default celesta 3-note chime uses 2 oscillators per note');
+    assert.ok(Math.abs(pannerUsageEvents.at(-1).pan - 0.85) < 1e-6, 'pan must clamp to 0.85');
+    time += 2.0;
+    advanceTo(time, { fireEnded: true });
+
+    // BGM muted must not block chime when sfxVolume > 0; sfxVolume = 0 must silence it
+    audio.setMuted(true);
+    const beforeMuted = scheduled.length;
+    audio.playAlebrijeChime(0.2, 'owl');
+    assert.ok(
+      scheduled.length > beforeMuted,
+      'chime must play when BGM is muted and sfxVolume > 0',
+    );
+    time += 2.0;
+    advanceTo(time, { fireEnded: true });
+
+    audio.setMuted(false);
+    audio.setSfxVolume(0);
+    const beforeZero = scheduled.length;
+    audio.playAlebrijeChime(0.2, 'owl');
+    assert.equal(scheduled.length, beforeZero, 'sfxVolume=0 must silence playAlebrijeChime');
+  });
+
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(
+    mainSrc,
+    /playAlebrijeChime\(pan = 0, archetype = null\) \{\s*return engine\?\.playAlebrijeChime\(pan, archetype\);/,
+    'expected lazy cocoAudio facade in src/main.js to forward playAlebrijeChime',
+  );
 });

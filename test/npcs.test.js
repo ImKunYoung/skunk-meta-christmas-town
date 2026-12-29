@@ -3528,3 +3528,259 @@ test('getAgentById returns live NPC agent reference in O(1) and null for unknown
     assert.equal(sys.getAgentById(null), null);
   });
 });
+
+test('reduced-motion ticks (ambientDt === 0, interactionDt > 0) decay talk/wave timers, hold steady wave pose, return head to neutral, and keep patrol frozen', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const posAttr = sys.musicSparks.geometry.attributes.position;
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    assert.ok(batches.length > 0 && batches.length <= 27, 'expected <= 27 InstancedMeshes');
+
+    const mover = sys.getAgents().find((a) => a.isMoving && !a.hasInstrument);
+    assert.ok(mover, 'expected a moving non-instrument NPC');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(mover.x, mover.floor + 2, -mover.north + 6);
+    camera.lookAt(mover.x, mover.floor + 1, -mover.north);
+    camera.updateMatrixWorld();
+
+    const extractRightArmRx = (agent) => {
+      const piece = agent.pieces.find((p) => p.slot === 4);
+      assert.ok(piece, `expected right arm piece for ${agent.id}`);
+      const batch = batches[piece.bucketIndex];
+      const invPiece = piece.localMatrix.clone().invert();
+      const moving =
+        agent.isMoving &&
+        agent.talkTimer <= 0 &&
+        agent.greetTimer <= 0 &&
+        agent.reactTimer <= 0 &&
+        agent.dwellTimer <= 0;
+      const rPhase = agent.isMusical ? agent.rhythmPhase : agent.stride;
+      const bodyY =
+        Math.abs(Math.sin(moving ? agent.stride : rPhase)) *
+          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) +
+        agent.phrasePulse * 0.024;
+      const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
+      bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
+      const invBody = bodyMat.clone().invert();
+      const instMat = new THREE.Matrix4();
+      const slotMat = new THREE.Matrix4();
+      const localMat = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+      const expectedPos = new THREE.Vector3(0.23, 1.22, 0);
+      for (let k = 0; k < batch.count; k += 1) {
+        batch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        pos.setFromMatrixPosition(localMat);
+        if (pos.distanceTo(expectedPos) < 1e-3) {
+          euler.setFromRotationMatrix(localMat, 'XYZ');
+          return euler.x;
+        }
+      }
+      assert.fail(`could not locate right arm matrix for ${agent.id}`);
+    };
+
+    // Initial warmup upload
+    const ambientTime = 1.23; // Non-zero ambientTime where sin(time * 14) is non-zero
+    sys.update(ambientTime, 0, camera, 1440, 900, null, 0);
+    const versionAfterWarmup = posAttr.version;
+
+    const xBefore = mover.x;
+    const northBefore = mover.north;
+    const floorBefore = mover.floor;
+    const strideBefore = mover.stride;
+    const rhythmBefore = mover.rhythmPhase;
+
+    // Talk to the resident (sets talkTimer = 5.0, waveTimer = 2.6)
+    sys.talk(mover, mover.x + 2, mover.north + 1);
+    assert.ok(mover.talkTimer > 0 && mover.waveTimer > 0);
+
+    // During active wave under Reduced Motion, right arm holds steady raised pose (-2.35, no sin oscillation)
+    const dtReal = 1 / 60;
+    sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
+    const waveArmRx = extractRightArmRx(mover);
+    assert.ok(
+      Math.abs(waveArmRx - -2.35) < 1e-3,
+      `expected steady raised wave armRx=-2.35 under Reduced Motion, got ${waveArmRx}`,
+    );
+
+    // After 2.6s (156 frames total), waveTimer reaches 0 while talkTimer is still active
+    for (let f = 1; f < 160; f++) {
+      sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
+    }
+    assert.equal(mover.waveTimer, 0, 'waveTimer must expire after 2.6s under Reduced Motion');
+    assert.ok(mover.talkTimer > 0, 'talkTimer should still be active at ~2.67s');
+    const loweredArmRx = extractRightArmRx(mover);
+    assert.ok(
+      loweredArmRx > -1.0,
+      `right arm must lower after waveTimer expires, got rx=${loweredArmRx}`,
+    );
+
+    // Run remaining ticks to 600 frames (10s total)
+    for (let f = 160; f < 600; f++) {
+      sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
+    }
+    assert.equal(mover.talkTimer, 0, 'talkTimer must reach 0 after 600 Reduced Motion ticks');
+    assert.equal(mover.waveTimer, 0, 'waveTimer must remain 0');
+    assert.ok(
+      Math.abs(mover.headYaw) < 1e-3 && Math.abs(mover.headPitch) < 1e-3,
+      `head must return to neutral 0 after talk expires, got yaw=${mover.headYaw} pitch=${mover.headPitch}`,
+    );
+    assert.equal(mover.x, xBefore, 'Reduced Motion must not change patrol x');
+    assert.equal(mover.north, northBefore, 'Reduced Motion must not change patrol north');
+    assert.equal(mover.floor, floorBefore, 'Reduced Motion must not change patrol floor');
+    assert.equal(mover.stride, strideBefore, 'Reduced Motion must not advance stride');
+    assert.equal(mover.rhythmPhase, rhythmBefore, 'Reduced Motion must not advance rhythmPhase');
+    assert.equal(
+      posAttr.version,
+      versionAfterWarmup,
+      'Reduced Motion ticks must not upload sparkPosAttr after warmup',
+    );
+  });
+});
+
+test('reduced-motion ticks (ambientDt === 0, interactionDt > 0) turn reacting NPCs toward triggers, unlock repeat reactions, skip peer scans, and decay musicSparks uSize', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const posAttr = sys.musicSparks.geometry.attributes.position;
+    const uSize = sys.musicSparks.material.uniforms.uSize;
+    const agents = sys.getAgents();
+
+    const stationary = agents.find((a) => !a.isMoving && !a.isMusical);
+    const musician = agents.find((a) => a.isMusical && !a.isMoving);
+    const mover = agents.find((a) => a.isMoving);
+    assert.ok(stationary && musician && mover);
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(stationary.x, stationary.floor + 2, -stationary.north + 6);
+    camera.lookAt(stationary.x, stationary.floor + 1, -stationary.north);
+    camera.updateMatrixWorld();
+
+    // Warm up initial sparkPosAttr upload
+    const ambientTime = 2.5;
+    const dtReal = 1 / 60;
+    sys.update(ambientTime, 0, camera, 1440, 900, null, 0);
+    const versionAfterWarmup = posAttr.version;
+    const baseSize = uSize.value;
+
+    // 1. Social reactions (emote, celebration, transit arrival) turn toward reactYaw and accept repeat triggers
+    for (const trigger of [
+      () => sys.reactToEmote('wave', stationary.x + 3, stationary.north, stationary.floor),
+      () =>
+        sys.reactToCelebration(
+          'confetti_swirl',
+          stationary.x,
+          stationary.north + 3,
+          stationary.floor,
+        ),
+      () =>
+        sys.reactToTransitArrival('trolley', stationary.x - 3, stationary.north, stationary.floor),
+    ]) {
+      stationary.yaw = 0;
+      const reacted = trigger();
+      assert.ok(reacted >= 1, 'expected stationary NPC to react');
+      assert.ok(stationary.reactTimer > 0 && stationary.reactCooldown > 0);
+      const targetYaw = stationary.reactYaw;
+
+      // Turn smoothly toward reactYaw during active reaction
+      for (let f = 0; f < 60; f++) {
+        sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
+      }
+      const yawDiff = Math.abs(angleDiff(targetYaw, stationary.yaw));
+      assert.ok(
+        yawDiff < 0.05,
+        `expected reacting NPC to face reactYaw (${targetYaw.toFixed(2)}), got ${stationary.yaw.toFixed(2)}`,
+      );
+
+      // Finish 600 ticks so reactTimer and reactCooldown clear and head returns to neutral 0
+      const yawAtEndOfTurn = stationary.yaw;
+      for (let f = 60; f < 600; f++) {
+        sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
+      }
+      assert.equal(stationary.reactTimer, 0, 'reactTimer must clear under Reduced Motion');
+      assert.equal(stationary.reactCooldown, 0, 'reactCooldown must clear under Reduced Motion');
+      assert.ok(
+        Math.abs(stationary.headYaw) < 1e-3 && Math.abs(stationary.headPitch) < 1e-3,
+        'head must return to neutral 0 after reaction expires',
+      );
+      // After reaction expires, stationary NPC must NOT resume idle sway under Reduced Motion
+      const settledYaw = stationary.yaw;
+      for (let f = 0; f < 30; f++) {
+        sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
+      }
+      assert.equal(
+        stationary.yaw,
+        settledYaw,
+        'stationary NPC must not idle-sway under Reduced Motion',
+      );
+      assert.ok(
+        Math.abs(angleDiff(yawAtEndOfTurn, settledYaw)) < 0.05,
+        'stationary NPC yaw should remain steady after reaction finishes',
+      );
+    }
+
+    // Repeat emote trigger succeeds after cooldown cleared
+    const secondTriggerCount = sys.reactToEmote(
+      'cheer',
+      stationary.x + 2,
+      stationary.north + 2,
+      stationary.floor,
+    );
+    assert.ok(secondTriggerCount >= 1, 'NPC must accept repeat reaction after cooldown expires');
+
+    // 2. Peer-greeting scan must remain gated on ambientDt > 0
+    mover.x = stationary.x + 1.0;
+    mover.north = stationary.north;
+    mover.floor = stationary.floor;
+    mover.talkTimer = 0;
+    mover.greetTimer = 0;
+    mover.greetCooldown = 0;
+    mover.reactTimer = 0;
+    mover.dwellTimer = 1.5;
+    stationary.talkTimer = 0;
+    stationary.greetTimer = 0;
+    stationary.greetCooldown = 0;
+    stationary.reactTimer = 0;
+    const dwellBefore = mover.dwellTimer;
+    for (let f = 0; f < 30; f++) {
+      sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
+    }
+    assert.equal(mover.greetTimer, 0, 'peer-greeting scan must not trigger when ambientDt === 0');
+    assert.equal(
+      mover.dwellTimer,
+      dwellBefore,
+      'dwellTimer must not decrement when ambientDt === 0',
+    );
+    assert.ok(
+      Math.abs(mover.headYaw) < 1e-3,
+      'dwell head panning must not run when ambientDt === 0',
+    );
+
+    // 3. Musical pulsePhrase decays phrasePulse and musicSparks uSize to BASE_SPARK_SIZE with 0 uploads
+    sys.pulsePhrase(musician, 'guitar', 1.0);
+    assert.equal(musician.phrasePulse, 1.0);
+    sys.update(ambientTime, 0, camera, 1440, 900, null, 0);
+    assert.ok(uSize.value > baseSize * 1.5, `expected boosted uSize, got ${uSize.value}`);
+
+    for (let f = 0; f < 600; f++) {
+      sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
+    }
+    assert.equal(musician.phrasePulse, 0, 'phrasePulse must decay to 0 under Reduced Motion');
+    assert.ok(
+      Math.abs(uSize.value - baseSize) < 1e-6,
+      `uSize must return to BASE_SPARK_SIZE (${baseSize}), got ${uSize.value}`,
+    );
+    assert.equal(
+      posAttr.version,
+      versionAfterWarmup,
+      'musicSparks must perform 0 sparkPosAttr uploads during Reduced Motion ticks after warmup',
+    );
+  });
+});
