@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { t } from '../src/i18n.js';
+import { spots as navigationSpots } from '../shared/navigation.js';
+import {
+  getLocale,
+  hasLocaleData,
+  loadAllLocaleData,
+  loadLocaleData,
+  localizeRegion,
+  localizeSpot,
+  registerLocaleData,
+  setLocale,
+  t,
+} from '../src/i18n.js';
+import { districtOf } from '../src/journal.js';
 import {
   createHudQuickJumpModal,
   createQuickJumpModal,
@@ -531,4 +543,356 @@ test('createHudQuickJumpModal wires teleport, waypoint, follow, and room switche
   assert.deepEqual(follows, ['v-1']);
   assert.deepEqual(switchedRooms, ['open-room']);
   assert.deepEqual(switcherFallbacks, ['locked-room', 'passcode-room', 'full-room']);
+});
+
+function createHudHarness(options = {}) {
+  const byId = new Map();
+  const container = createMockNode('div', { id: 'hud' });
+  const modal = createMockNode('div', { id: 'quick-jump-modal' });
+  modal.hidden = true;
+  const backdrop = createMockNode('div', { id: 'quick-jump-backdrop' });
+  const closeBtn = createMockNode('button', { id: 'quick-jump-close' });
+  const searchInput = createMockNode('input', { id: 'quick-jump-search' });
+  const clearBtn = createMockNode('button', { id: 'quick-jump-search-clear' });
+  const resultsEl = createMockNode('div', { id: 'quick-jump-results' });
+  modal.append(backdrop, closeBtn, searchInput, clearBtn, resultsEl);
+  container.append(modal);
+  for (const el of [modal, backdrop, closeBtn, searchInput, clearBtn, resultsEl]) {
+    byId.set(el.id, el);
+  }
+
+  let openState = false;
+  const ctrl = createHudQuickJumpModal({
+    container,
+    doc: {
+      getElementById: (id) => byId.get(id) ?? null,
+      createElement: (tag) => createMockNode(tag),
+    },
+    isOpen: () => openState,
+    onClose: () => {
+      openState = false;
+      ctrl.close();
+    },
+    wireFocusTrap: () => {},
+    t,
+    others: new Map(),
+    blockedPeers: new Set(),
+    getWayfinding: () => ({ isFollowing: () => false }),
+    getRoomSummary: () => ({ rooms: [] }),
+    getActiveRoomId: () => 'main',
+    formatRoomName: (id) => id,
+    districtOf,
+    projectVisitorAvailability: () => ({ canJump: true, canFollow: true, quiet: false }),
+    isOnline: () => true,
+    isQuietMode: () => false,
+    closeQuickJump: () => {
+      openState = false;
+      ctrl.close();
+    },
+    requestTeleport: () => {},
+    ensureDistrictMap: async () => null,
+    toggleFollowVisitor: () => {},
+    ensureHudRoomSwitcher: async () => null,
+    openRoomSwitcherRooms: () => {},
+    ...options,
+  });
+
+  return {
+    ctrl,
+    modal,
+    searchInput,
+    resultsEl,
+    open(opts) {
+      openState = true;
+      ctrl.open(opts);
+    },
+    close() {
+      openState = false;
+      ctrl.close();
+    },
+  };
+}
+
+function stripArrivalSpot(spot) {
+  const { name: _name, subtitle: _subtitle, action: _action, ...rest } = spot;
+  return rest;
+}
+
+test('createHudQuickJumpModal enriches all shared/navigation.js spots with localized district subtitles and matches every EN district query', () => {
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    assert.ok(navigationSpots.length > 0);
+    assert.equal(
+      navigationSpots.some((spot) => Boolean(spot.district)),
+      false,
+      'navigation spots fixture should be un-enriched',
+    );
+
+    const h = createHudHarness({ spots: navigationSpots });
+    h.open();
+
+    const allItems = h.ctrl.getItems();
+    assert.equal(allItems.length, navigationSpots.length);
+
+    const metaNodes = h.resultsEl.findByClass('quick-jump-item-meta');
+    assert.equal(metaNodes.length, navigationSpots.length);
+    for (let i = 0; i < navigationSpots.length; i += 1) {
+      const spot = navigationSpots[i];
+      const expectedDistrict = districtOf(spot.x, spot.north, spot.floor);
+      const expectedSubtitle = localizeRegion(expectedDistrict, 'en').location || expectedDistrict;
+      assert.ok(expectedSubtitle.length > 0);
+      assert.equal(allItems[i].subtitle, expectedSubtitle);
+      assert.equal(metaNodes[i].textContent, expectedSubtitle);
+    }
+
+    // Group expected spot IDs by their localized EN district name
+    const expectedByEnDistrict = new Map();
+    for (const spot of navigationSpots) {
+      const rawDistrict = districtOf(spot.x, spot.north, spot.floor);
+      const enDistrict = localizeRegion(rawDistrict, 'en').location || rawDistrict;
+      let ids = expectedByEnDistrict.get(enDistrict);
+      if (!ids) {
+        ids = [];
+        expectedByEnDistrict.set(enDistrict, ids);
+      }
+      ids.push(`spot:${spot.id}`);
+    }
+
+    for (const [enDistrict, expectedKeys] of expectedByEnDistrict.entries()) {
+      h.ctrl.setQuery(enDistrict);
+      const matchedKeys = new Set(h.ctrl.getItems().map((item) => item.key));
+      for (const expectedKey of expectedKeys) {
+        assert.ok(
+          matchedKeys.has(expectedKey),
+          `EN district query "${enDistrict}" should match ${expectedKey}`,
+        );
+      }
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('createHudQuickJumpModal memoizes enriched spots per array reference and re-enriches when hydrated array changes', () => {
+  let districtCalls = 0;
+  const countingDistrictOf = (x, north, floor) => {
+    districtCalls += 1;
+    return districtOf(x, north, floor);
+  };
+
+  let currentSpots = navigationSpots.slice(0, 3);
+  const h = createHudHarness({
+    getSpots: () => currentSpots,
+    districtOf: countingDistrictOf,
+  });
+
+  h.open();
+  assert.equal(districtCalls, 3);
+
+  // Repeated keystrokes and refreshes reuse the memoized array
+  h.ctrl.setQuery('a');
+  h.ctrl.setQuery('b');
+  h.ctrl.setQuery('');
+  h.ctrl.refresh();
+  assert.equal(districtCalls, 3);
+
+  // Replacing the array reference triggers automatic re-enrichment
+  currentSpots = navigationSpots.slice(3, 5);
+  h.ctrl.refresh();
+  assert.equal(districtCalls, 5);
+  assert.equal(h.ctrl.getItems().length, 2);
+  assert.ok(h.ctrl.getItems().every((item) => item.subtitle.length > 0));
+
+  // Omitting districtOf works gracefully without throwing
+  const noDistrictHarness = createHudHarness({
+    spots: navigationSpots.slice(0, 2),
+    districtOf: undefined,
+  });
+  noDistrictHarness.open();
+  assert.equal(noDistrictHarness.ctrl.getItems().length, 2);
+});
+
+test('quick-jump lazily loads all locale data for cross-language search on arrival-stripped spots in EN and KO locales', async () => {
+  const prevLocale = getLocale();
+  const arrivalSpots = navigationSpots.map(stripArrivalSpot);
+
+  try {
+    // Capture ground-truth localized names before resetting locale data
+    await loadAllLocaleData();
+    const expectedNames = navigationSpots.map((spot) => ({
+      id: spot.id,
+      enName: localizeSpot(spot, 'en').name,
+      koName: localizeSpot(spot, 'ko').name,
+    }));
+
+    // 1. EN locale with only EN locale data loaded -> KO queries match after loadAllLocaleData()
+    registerLocaleData(null);
+    setLocale('en');
+    await loadLocaleData('en');
+    assert.equal(hasLocaleData('en'), true);
+    assert.equal(hasLocaleData('all'), false);
+
+    const enHarness = createHudHarness({ spots: arrivalSpots });
+    const koOnlyTarget =
+      expectedNames.find(({ id }) => id === 'cafe-plaza-terrace') ?? expectedNames[1];
+    enHarness.open({ query: koOnlyTarget.koName });
+    // Before inactive KO chunk resolves, cross-language query has no matches
+    assert.equal(
+      enHarness.ctrl.getItems().some((item) => item.key === `spot:${koOnlyTarget.id}`),
+      false,
+    );
+
+    // Wait for background loadAllLocaleData() triggered by open() to resolve
+    for (let i = 0; i < 50 && !hasLocaleData('all'); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(hasLocaleData('all'), true);
+    assert.equal(
+      enHarness.ctrl.getItems().some((item) => item.key === `spot:${koOnlyTarget.id}`),
+      true,
+      'open() should refresh results after loadAllLocaleData() resolves',
+    );
+    for (const { id, koName } of expectedNames) {
+      enHarness.ctrl.setQuery(koName);
+      assert.equal(
+        enHarness.ctrl.getItems().some((item) => item.key === `spot:${id}`),
+        true,
+        `EN locale should match KO query "${koName}" for spot:${id}`,
+      );
+    }
+
+    // 2. KO locale with only KO locale data loaded -> EN queries match after loadAllLocaleData()
+    registerLocaleData(null);
+    setLocale('ko');
+    await loadLocaleData('ko');
+    assert.equal(hasLocaleData('ko'), true);
+    assert.equal(hasLocaleData('all'), false);
+
+    const koHarness = createHudHarness({ spots: arrivalSpots });
+    const firstEnQuery = expectedNames[0].enName;
+    koHarness.open({ query: firstEnQuery });
+    assert.equal(
+      koHarness.ctrl.getItems().some((item) => item.key === `spot:${expectedNames[0].id}`),
+      false,
+    );
+
+    for (let i = 0; i < 50 && !hasLocaleData('all'); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(hasLocaleData('all'), true);
+    assert.equal(
+      koHarness.ctrl.getItems().some((item) => item.key === `spot:${expectedNames[0].id}`),
+      true,
+      'open() in KO locale should refresh results after loadAllLocaleData() resolves',
+    );
+    for (const { id, enName } of expectedNames) {
+      koHarness.ctrl.setQuery(enName);
+      assert.equal(
+        koHarness.ctrl.getItems().some((item) => item.key === `spot:${id}`),
+        true,
+        `KO locale should match EN query "${enName}" for spot:${id}`,
+      );
+    }
+  } finally {
+    setLocale(prevLocale);
+    await loadAllLocaleData();
+  }
+});
+
+test('quick-jump preserves active selection on locale load, skips re-render if closed, and ignores rejected loads', async () => {
+  const spots = [
+    { id: 'spot-a', name: 'Alpha Plaza', district: 'Central Plaza', x: 0, north: 0, floor: 0 },
+    { id: 'spot-b', name: 'Beta Plaza', district: 'Central Plaza', x: 1, north: 1, floor: 0 },
+  ];
+
+  // 1. Preserves active selection when loadAllLocaleData() resolves while open
+  let resolveLoad;
+  let allLoaded = false;
+  let loadCalls = 0;
+  const h1 = createHarness({
+    getSpots: () => spots,
+    hasLocaleData: () => allLoaded,
+    loadAllLocaleData: () => {
+      loadCalls += 1;
+      return new Promise((resolve) => {
+        resolveLoad = () => {
+          allLoaded = true;
+          resolve();
+        };
+      });
+    },
+  });
+
+  h1.open();
+  assert.equal(loadCalls, 1);
+  // Move active selection to second item before locale load finishes
+  h1.modal.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(h1.ctrl.getActiveIndex(), 1);
+  assert.equal(h1.ctrl.getItems()[1].key, 'spot:spot-b');
+
+  // Focus and input while in-flight should not start duplicate loads
+  h1.searchInput.dispatch('focus');
+  h1.searchInput.value = 'plaza';
+  h1.searchInput.dispatch('input');
+  assert.equal(loadCalls, 1);
+  h1.modal.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(h1.ctrl.getActiveIndex(), 1);
+
+  resolveLoad();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(h1.ctrl.getActiveIndex(), 1);
+  assert.equal(h1.ctrl.getItems()[1].key, 'spot:spot-b');
+
+  // 2. Closing modal before loadAllLocaleData() resolves skips trailing re-render
+  let resolveClosedLoad;
+  let getSpotsCalls = 0;
+  const h2 = createHarness({
+    getSpots: () => {
+      getSpotsCalls += 1;
+      return spots;
+    },
+    hasLocaleData: () => false,
+    loadAllLocaleData: () =>
+      new Promise((resolve) => {
+        resolveClosedLoad = resolve;
+      }),
+  });
+
+  h2.open();
+  const callsBeforeClose = getSpotsCalls;
+  h2.modal.dispatch('keydown', { key: 'Escape' });
+  resolveClosedLoad();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(getSpotsCalls, callsBeforeClose, 'should not re-render after modal is closed');
+
+  // 3. Rejected loadAllLocaleData() is caught silently and retried on focus
+  let rejectCalls = 0;
+  const h3 = createHarness({
+    getSpots: () => spots,
+    hasLocaleData: () => false,
+    loadAllLocaleData: () => {
+      rejectCalls += 1;
+      return Promise.reject(new Error('offline'));
+    },
+  });
+
+  h3.open();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(rejectCalls, 1);
+  assert.equal(h3.ctrl.getItems().length, 2);
+
+  h3.searchInput.dispatch('focus');
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(rejectCalls, 2);
 });

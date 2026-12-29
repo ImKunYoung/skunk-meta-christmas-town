@@ -4557,6 +4557,7 @@ export function createHudSession(bridge) {
           pitch: viewPitch,
           minCosAngle: camPose?.minCosAngle,
           spottedIds: spottedAlebrijes,
+          requireLook: true,
         });
         sightingRecord = recordAlebrijeSighting(sighting, {
           x: viewX,
@@ -5568,7 +5569,9 @@ export function createHudSession(bridge) {
             : 0) ||
           (act.npc?.def?.lines?.length ?? 0);
         const allowRepeat =
-          allowContext && coreLineCount > 0 && act.npc.lineCursor >= coreLineCount;
+          coreLineCount > 0 &&
+          ((Boolean(act.npc.restoredMet) && act.npc.lineCursor === 0) ||
+            (allowContext && act.npc.lineCursor >= coreLineCount));
         const hasMeaningfulDiscovery =
           discoveredSpots.size > (discoveredSpots.has('arrival-checkpoint') ? 1 : 0);
         const speech = world.npcs.talk(act.npc, self.x, self.north, {

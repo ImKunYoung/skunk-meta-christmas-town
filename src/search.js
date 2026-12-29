@@ -35,8 +35,14 @@ export function matchesSpotSearch(spot, query) {
   const ko = localizeSpot(spot, 'ko');
   return matchesSearchFields(query, [
     spot?.name,
+    spot?.subtitle,
+    spot?.action,
     en?.name,
+    en?.subtitle,
+    en?.action,
     ko?.name,
+    ko?.subtitle,
+    ko?.action,
     ...districtSearchFields(spot?.district),
   ]);
 }
@@ -47,8 +53,11 @@ export function matchesEventSearch(ev, query) {
   const ko = localizeEvent(ev, 'ko');
   return matchesSearchFields(query, [
     ev?.title,
+    ev?.detail,
     en?.title,
+    en?.detail,
     ko?.title,
+    ko?.detail,
     ...districtSearchFields(ev?.district),
   ]);
 }
