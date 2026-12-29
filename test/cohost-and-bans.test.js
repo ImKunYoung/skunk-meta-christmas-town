@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
-import WebSocket from 'ws';
-import { createCityServer } from '../server/index.js';
 import { createCharacter } from '../src/character.js';
 import {
   createHudRoomSwitcherController,
@@ -16,6 +14,7 @@ import {
   createVisitorCardElement,
   syncVisitorHostActions,
 } from '../src/visitor-card.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const HANGUL = /[\uac00-\ud7a3]/;
 
@@ -164,97 +163,22 @@ function withTestDom(fn) {
   }
 }
 
-async function startTestServer(roomOptions = {}) {
-  const { http, stop } = createCityServer(null, {
-    maxConnectionsPerIp: 32,
-    maxPlayersPerIp: 32,
-    joinRateBurst: 64,
-    joinRateIntervalMs: 500,
-    roomIdleTtlMs: 2_000,
-    kickCooldownMs: 60_000,
-    trustProxy: true,
-    ...roomOptions,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  const { port } = http.address();
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    wsOrigin: `ws://127.0.0.1:${port}`,
-    stop,
-  };
-}
-
-function connectClient(wsOrigin, origin, roomId, { ip = null } = {}) {
-  const headers = { origin };
-  if (ip) headers['x-forwarded-for'] = ip;
-  const url =
-    roomId && roomId !== 'main'
-      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
-      : `${wsOrigin}/room`;
-  const ws = new WebSocket(url, { headers });
-  const queue = [];
-  const waiters = [];
-
-  ws.on('message', (data, isBinary) => {
-    if (isBinary) return;
-    let packet;
-    try {
-      packet = JSON.parse(data.toString());
-    } catch {
-      return;
-    }
-    for (let i = 0; i < waiters.length; i++) {
-      if (waiters[i].predicate(packet)) {
-        const waiter = waiters.splice(i, 1)[0];
-        clearTimeout(waiter.timer);
-        waiter.resolve(packet);
-        return;
-      }
-    }
-    queue.push(packet);
-  });
-
-  return {
-    ws,
-    async ready() {
-      if (ws.readyState === WebSocket.OPEN) return;
-      await once(ws, 'open');
-    },
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    nextPacket(predicate, timeoutMs = 2_000) {
-      for (let i = 0; i < queue.length; i++) {
-        if (predicate(queue[i])) return Promise.resolve(queue.splice(i, 1)[0]);
-      }
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          const idx = waiters.findIndex((w) => w.resolve === resolve);
-          if (idx >= 0) waiters.splice(idx, 1);
-          reject(new Error(`Timed out waiting for packet (${timeoutMs}ms)`));
-        }, timeoutMs);
-        waiters.push({ predicate, resolve, timer });
-      });
-    },
-    async close(sendLeave = false) {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
-        const closed = once(ws, 'close');
-        ws.close();
-        await closed;
-      }
-    },
-  };
-}
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 32,
+  maxPlayersPerIp: 32,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+  roomIdleTtlMs: 2_000,
+  kickCooldownMs: 60_000,
+  trustProxy: true,
+};
 
 test('set_cohost appoints and revokes co-hosts, enforces 5-co-host cap, and updates room_settings', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'cohost-cap-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'cohost-cap-room' });
   const peers = Array.from({ length: 6 }, () =>
-    connectClient(srv.wsOrigin, srv.origin, 'cohost-cap-room'),
+    connectRoomClient(t, srv.origin, { roomId: 'cohost-cap-room' }),
   );
   t.after(() => host.close(true));
   for (const p of peers) t.after(() => p.close(true));
@@ -314,13 +238,12 @@ test('set_cohost appoints and revokes co-hosts, enforces 5-co-host cap, and upda
 });
 
 test('co-hosts can moderate guests and toggle micsLocked/chatPaused, but cannot touch owner-only settings or peers of equal/higher rank', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'cohost-perms-room');
-  const cohostA = connectClient(srv.wsOrigin, srv.origin, 'cohost-perms-room');
-  const cohostB = connectClient(srv.wsOrigin, srv.origin, 'cohost-perms-room');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'cohost-perms-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'cohost-perms-room' });
+  const cohostA = connectRoomClient(t, srv.origin, { roomId: 'cohost-perms-room' });
+  const cohostB = connectRoomClient(t, srv.origin, { roomId: 'cohost-perms-room' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'cohost-perms-room' });
   t.after(() => host.close(true));
   t.after(() => cohostA.close(true));
   t.after(() => cohostB.close(true));
@@ -443,13 +366,12 @@ test('co-hosts can moderate guests and toggle micsLocked/chatPaused, but cannot 
 });
 
 test('primary host departure promotes earliest connected co-host ahead of earlier regular guests', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'promote-cohost-room');
-  const earlyGuest = connectClient(srv.wsOrigin, srv.origin, 'promote-cohost-room');
-  const cohost1 = connectClient(srv.wsOrigin, srv.origin, 'promote-cohost-room');
-  const cohost2 = connectClient(srv.wsOrigin, srv.origin, 'promote-cohost-room');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'promote-cohost-room' });
+  const earlyGuest = connectRoomClient(t, srv.origin, { roomId: 'promote-cohost-room' });
+  const cohost1 = connectRoomClient(t, srv.origin, { roomId: 'promote-cohost-room' });
+  const cohost2 = connectRoomClient(t, srv.origin, { roomId: 'promote-cohost-room' });
   t.after(() => earlyGuest.close(true));
   t.after(() => cohost1.close(true));
   t.after(() => cohost2.close(true));
@@ -485,12 +407,20 @@ test('primary host departure promotes earliest connected co-host ahead of earlie
 });
 
 test('ban_peer disconnects with banned_by_host, blocks rejoin and knock without leaking IPs, unban_peer restores access, and room dispose clears bans', async (t) => {
-  const srv = await startTestServer({ roomIdleTtlMs: 250 });
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, { ...SERVER_OPTIONS, roomIdleTtlMs: 250 });
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.1' });
-  const bystander = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.2' });
-  const troublemaker = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.99' });
+  const host = connectRoomClient(t, srv.origin, {
+    roomId: 'ban-room',
+    headers: { 'x-forwarded-for': '198.51.100.1' },
+  });
+  const bystander = connectRoomClient(t, srv.origin, {
+    roomId: 'ban-room',
+    headers: { 'x-forwarded-for': '198.51.100.2' },
+  });
+  const troublemaker = connectRoomClient(t, srv.origin, {
+    roomId: 'ban-room',
+    headers: { 'x-forwarded-for': '198.51.100.99' },
+  });
   t.after(() => host.close(true));
   t.after(() => bystander.close(true));
   t.after(() => troublemaker.close(true));
@@ -528,7 +458,10 @@ test('ban_peer disconnects with banned_by_host, blocks rejoin and knock without 
   assert.ok(!JSON.stringify(banResult).includes('198.51.100.99'));
 
   // Rejoin attempt (even with old resumeToken) is rejected with banned_by_host
-  const retry = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.99' });
+  const retry = connectRoomClient(t, srv.origin, {
+    roomId: 'ban-room',
+    headers: { 'x-forwarded-for': '198.51.100.99' },
+  });
   t.after(() => retry.close(true));
   await retry.ready();
   retry.send({ type: 'join', name: 'Troublemaker', resumeToken: troubleResume });
@@ -538,7 +471,10 @@ test('ban_peer disconnects with banned_by_host, blocks rejoin and knock without 
   // Lock room and verify knock is also rejected with banned_by_host
   host.send({ type: 'room_settings', locked: true });
   await host.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.locked);
-  const knockTry = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.99' });
+  const knockTry = connectRoomClient(t, srv.origin, {
+    roomId: 'ban-room',
+    headers: { 'x-forwarded-for': '198.51.100.99' },
+  });
   t.after(() => knockTry.close(true));
   await knockTry.ready();
   knockTry.send({ type: 'knock', name: 'Troublemaker' });
@@ -548,7 +484,10 @@ test('ban_peer disconnects with banned_by_host, blocks rejoin and knock without 
   // Unlock room, test banned visitor CAN join main plaza
   host.send({ type: 'room_settings', locked: false });
   await host.nextPacket((p) => p.type === 'room_settings' && !p.roomSettings.locked);
-  const mainJoin = connectClient(srv.wsOrigin, srv.origin, 'main', { ip: '198.51.100.99' });
+  const mainJoin = connectRoomClient(t, srv.origin, {
+    roomId: 'main',
+    headers: { 'x-forwarded-for': '198.51.100.99' },
+  });
   t.after(() => mainJoin.close(true));
   await mainJoin.ready();
   mainJoin.send({ type: 'join', name: 'Troublemaker' });
@@ -568,7 +507,10 @@ test('ban_peer disconnects with banned_by_host, blocks rejoin and knock without 
   assert.equal(unbanResult.targetName, 'Troublemaker');
   assert.deepEqual(unbanSettings.roomSettings.bannedList, []);
 
-  const rejoined = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.99' });
+  const rejoined = connectRoomClient(t, srv.origin, {
+    roomId: 'ban-room',
+    headers: { 'x-forwarded-for': '198.51.100.99' },
+  });
   t.after(() => rejoined.close(true));
   await rejoined.ready();
   rejoined.send({ type: 'join', name: 'Troublemaker' });

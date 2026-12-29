@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import {
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_ROOM_MAX_BYTES,
@@ -12,84 +10,8 @@ import {
   normalizeChatAttachmentMetadata,
 } from '../shared/chat-attachments.js';
 import { populateChatLine } from '../src/chat-format.js';
-
-// Minimal valid 1x1 PNG bytes (67 bytes)
-const VALID_PNG_BYTES = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-  'base64',
-);
-// Minimal valid JPEG header + EOI
-const VALID_JPEG_BYTES = Buffer.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
-]);
-// Minimal valid WebP RIFF....WEBP header
-const VALID_WEBP_BYTES = Buffer.from([
-  0x52, 0x49, 0x46, 0x46, 0x14, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
-]);
-
-async function startServer(t, roomOptions = {}) {
-  const server = createCityServer(null, roomOptions);
-  await new Promise((resolve) => server.http.listen(0, '127.0.0.1', resolve));
-  const { port } = server.http.address();
-  const origin = `http://127.0.0.1:${port}`;
-  t.after(() => server.stop());
-  return { server, origin, port };
-}
-
-async function joinPeer(t, origin, name, roomId = 'main') {
-  const url = `${origin.replace('http:', 'ws:')}/room?room=${encodeURIComponent(roomId)}`;
-  const ws = new WebSocket(url, { origin });
-  const queue = [];
-  const waiters = [];
-  ws.on('message', (raw) => {
-    const msg = JSON.parse(raw.toString('utf8'));
-    const idx = waiters.findIndex((w) => w.pred(msg));
-    if (idx !== -1) {
-      const [w] = waiters.splice(idx, 1);
-      clearTimeout(w.timer);
-      w.resolve(msg);
-    } else {
-      queue.push(msg);
-    }
-  });
-  ws.on('error', () => {});
-  await new Promise((resolve, reject) => {
-    ws.once('open', resolve);
-    ws.once('error', reject);
-  });
-  t.after(() => {
-    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-      ws.close();
-    }
-  });
-  function take(predOrType, timeoutMs = 3000) {
-    const pred = typeof predOrType === 'string' ? (m) => m.type === predOrType : predOrType;
-    const queuedIdx = queue.findIndex(pred);
-    if (queuedIdx !== -1) {
-      return Promise.resolve(queue.splice(queuedIdx, 1)[0]);
-    }
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error(`Timed out waiting for packet: ${String(predOrType)}`)),
-        timeoutMs,
-      );
-      waiters.push({ pred, resolve, timer });
-    });
-  }
-  ws.send(JSON.stringify({ type: 'join', name }));
-  const welcome = await take('welcome');
-  return {
-    ws,
-    welcome,
-    take,
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    close() {
-      ws.close();
-    },
-  };
-}
+import { VALID_JPEG_BYTES, VALID_PNG_BYTES, VALID_WEBP_BYTES } from './helpers/image-fixtures.js';
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 async function uploadImage(origin, roomId, sessionToken, body, extraHeaders = {}) {
   return fetch(`${origin}/api/rooms/${encodeURIComponent(roomId)}/chat-assets`, {
@@ -146,8 +68,8 @@ test('shared chat-attachments helpers validate URLs, MIME types, metadata, and f
 });
 
 test('POST /api/rooms/:roomId/chat-assets enforces auth, same-origin, magic bytes, 2 MiB cap, and rate limits', async (t) => {
-  const { origin } = await startServer(t);
-  const alice = await joinPeer(t, origin, 'Alice');
+  const { origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
 
   // Missing / invalid session token -> 401
   const unauthRes = await uploadImage(origin, 'main', '', {
@@ -193,7 +115,7 @@ test('POST /api/rooms/:roomId/chat-assets enforces auth, same-origin, magic byte
   assert.equal((await tooLargeRes.json()).error, 'image_too_large');
 
   // Fresh peer for valid PNG/JPEG/WebP + rate-limit burst test (burst = 3)
-  const bob = await joinPeer(t, origin, 'Bob');
+  const bob = await joinRoomClient(t, origin, 'Bob');
   const pngRes = await uploadImage(origin, 'main', bob.welcome.resumeToken, {
     data: `data:image/png;base64,${VALID_PNG_BYTES.toString('base64')}`,
     mimeType: 'image/png',
@@ -231,9 +153,9 @@ test('POST /api/rooms/:roomId/chat-assets enforces auth, same-origin, magic byte
 });
 
 test('room chat image broadcasts, replays in history, serves with security headers, and purges on chat_delete', async (t) => {
-  const { server, origin } = await startServer(t);
-  const alice = await joinPeer(t, origin, 'Alice');
-  const bob = await joinPeer(t, origin, 'Bob');
+  const { server, origin } = await startRoomServer(t);
+  const alice = await joinRoomClient(t, origin, 'Alice');
+  const bob = await joinRoomClient(t, origin, 'Bob');
 
   const uploadRes = await uploadImage(origin, 'main', alice.welcome.resumeToken, {
     data: VALID_PNG_BYTES.toString('base64'),
@@ -251,17 +173,17 @@ test('room chat image broadcasts, replays in history, serves with security heade
     scope: 'room',
     attachment: { assetId: attachment.assetId, alt: 'lighting.png' },
   });
-  const aliceMsg = await alice.take(
+  const aliceMsg = await alice.nextPacket(
     (m) => m.type === 'chat' && m.attachment?.assetId === attachment.assetId,
   );
-  const bobMsg = await bob.take(
+  const bobMsg = await bob.nextPacket(
     (m) => m.type === 'chat' && m.attachment?.assetId === attachment.assetId,
   );
   assert.equal(aliceMsg.text, '');
   assert.equal(bobMsg.attachment.url, attachment.url);
 
   // Newly joining peer receives attachment in room history
-  const carol = await joinPeer(t, origin, 'Carol');
+  const carol = await joinRoomClient(t, origin, 'Carol');
   const historyMatch = carol.welcome.history.find((h) => h.messageId === aliceMsg.messageId);
   assert.ok(historyMatch);
   assert.equal(historyMatch.attachment.assetId, attachment.assetId);
@@ -287,12 +209,12 @@ test('room chat image broadcasts, replays in history, serves with security heade
     scope: 'room',
     attachment: { assetId: attachment.assetId },
   });
-  const reuseErr = await alice.take((m) => m.type === 'chat_error');
+  const reuseErr = await alice.nextPacket((m) => m.type === 'chat_error');
   assert.equal(reuseErr.code, 'attachment_invalid');
 
   // Deleting message immediately purges binary from server memory -> 404
   alice.send({ type: 'chat_delete', messageId: aliceMsg.messageId });
-  await bob.take((m) => m.type === 'chat_delete' && m.messageId === aliceMsg.messageId);
+  await bob.nextPacket((m) => m.type === 'chat_delete' && m.messageId === aliceMsg.messageId);
   assert.equal(server.getChatAssetMemoryBytes(), 0);
 
   const afterDeleteRes = await fetch(`${origin}${attachment.url}`, {
@@ -302,11 +224,11 @@ test('room chat image broadcasts, replays in history, serves with security heade
 });
 
 test('DM and nearby image attachments enforce audience authorization and chatPaused/block guardrails', async (t) => {
-  const { origin } = await startServer(t);
+  const { origin } = await startRoomServer(t);
   const roomId = 'dm-nearby-room';
-  const alice = await joinPeer(t, origin, 'Alice', roomId);
-  const bob = await joinPeer(t, origin, 'Bob', roomId);
-  const carol = await joinPeer(t, origin, 'Carol', roomId);
+  const alice = await joinRoomClient(t, origin, 'Alice', { roomId: roomId });
+  const bob = await joinRoomClient(t, origin, 'Bob', { roomId: roomId });
+  const carol = await joinRoomClient(t, origin, 'Carol', { roomId: roomId });
 
   // DM image from Alice to Bob
   const dmUpload = await uploadImage(origin, roomId, alice.welcome.resumeToken, {
@@ -323,7 +245,7 @@ test('DM and nearby image attachments enforce audience authorization and chatPau
     to: bob.welcome.self.id,
     attachment: { assetId: dmAsset.assetId },
   });
-  const bobDm = await bob.take(
+  const bobDm = await bob.nextPacket(
     (m) => m.type === 'chat' && m.dm && m.attachment?.assetId === dmAsset.assetId,
   );
   assert.equal(bobDm.text, 'Private screenshot');
@@ -346,7 +268,7 @@ test('DM and nearby image attachments enforce audience authorization and chatPau
 
   // Move Carol far away to test nearby audience isolation
   carol.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-mirador' });
-  await carol.take((m) => m.type === 'teleport');
+  await carol.nextPacket((m) => m.type === 'teleport');
 
   await new Promise((r) => setTimeout(r, 450));
   const nearbyUpload = await uploadImage(origin, roomId, alice.welcome.resumeToken, {
@@ -363,7 +285,7 @@ test('DM and nearby image attachments enforce audience authorization and chatPau
     scope: 'nearby',
     attachment: { assetId: nearbyAsset.assetId },
   });
-  await bob.take(
+  await bob.nextPacket(
     (m) =>
       m.type === 'chat' && m.scope === 'nearby' && m.attachment?.assetId === nearbyAsset.assetId,
   );
@@ -380,7 +302,7 @@ test('DM and nearby image attachments enforce audience authorization and chatPau
 
   // Host pauses room chat -> Bob cannot send room image
   alice.send({ type: 'room_settings', chatPaused: true });
-  await bob.take((m) => m.type === 'room_settings' && m.roomSettings?.chatPaused === true);
+  await bob.nextPacket((m) => m.type === 'room_settings' && m.roomSettings?.chatPaused === true);
 
   const pausedUpload = await uploadImage(origin, roomId, bob.welcome.resumeToken, {
     data: VALID_PNG_BYTES.toString('base64'),
@@ -395,19 +317,19 @@ test('DM and nearby image attachments enforce audience authorization and chatPau
     scope: 'room',
     attachment: { assetId: pausedAsset.assetId },
   });
-  const pausedErr = await bob.take((m) => m.type === 'chat_error');
+  const pausedErr = await bob.nextPacket((m) => m.type === 'chat_error');
   assert.equal(pausedErr.code, 'chat_paused');
 });
 
 test('per-room 16 MiB cap evicts oldest chat images FIFO and idle room dispose clears memory', async (t) => {
-  const { server, origin } = await startServer(t, { roomIdleTtlMs: 80 });
+  const { server, origin } = await startRoomServer(t, { roomIdleTtlMs: 80 });
   const roomId = 'fifo-test-room';
 
   // Use 3 peers so we stay within per-peer upload burst (3 each = 9 uploads of 2 MiB = 18 MiB)
   const peers = [
-    await joinPeer(t, origin, 'Peer1', roomId),
-    await joinPeer(t, origin, 'Peer2', roomId),
-    await joinPeer(t, origin, 'Peer3', roomId),
+    await joinRoomClient(t, origin, 'Peer1', { roomId: roomId }),
+    await joinRoomClient(t, origin, 'Peer2', { roomId: roomId }),
+    await joinRoomClient(t, origin, 'Peer3', { roomId: roomId }),
   ];
 
   const chunk2MiB = Buffer.concat([
@@ -590,7 +512,7 @@ test('populateChatLine renders inline thumbnail with lightbox callback and omits
 });
 
 test('POST /api/rooms/:roomId/chat-assets gates auth, room lookup, and per-peer rate limit before JSON body parsing', async (t) => {
-  const { origin, port } = await startServer(t);
+  const { origin, port } = await startRoomServer(t);
 
   // Unauthenticated POST (missing token) with malformed JSON returns 401 unauthorized (not 400 image_invalid).
   const malformedUnauth = await fetch(`${origin}/api/rooms/main/chat-assets`, {
@@ -703,7 +625,7 @@ test('POST /api/rooms/:roomId/chat-assets gates auth, room lookup, and per-peer 
   assert.deepEqual(oversizeBadToken.body, { error: 'unauthorized' });
 
   // Authenticated peer sending malformed JSON gets 400 image_invalid without consuming per-peer chatUpload quota.
-  const alice = await joinPeer(t, origin, 'Alice');
+  const alice = await joinRoomClient(t, origin, 'Alice');
   const malformedAuth = await fetch(`${origin}/api/rooms/main/chat-assets`, {
     method: 'POST',
     headers: {
@@ -740,7 +662,7 @@ test('POST /api/rooms/:roomId/chat-assets gates auth, room lookup, and per-peer 
 });
 
 test('per-IP rate limiting throttles repeated unauthenticated chat asset upload probes', async (t) => {
-  const { origin } = await startServer(t, {
+  const { origin } = await startRoomServer(t, {
     deckUploadIpRateBurst: 3,
     deckUploadIpRateIntervalMs: 60_000,
   });

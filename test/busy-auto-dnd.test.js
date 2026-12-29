@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import vm from 'node:vm';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import {
   CUSTOM_STATUS_PRESETS,
   normalizePresenceStatus,
@@ -15,47 +12,10 @@ import { VOICE_SAMPLES } from '../shared/voice.js';
 import { createBackgroundAlertController } from '../src/background-alerts.js';
 import { syncRosterRowActionControls } from '../src/hud-session.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const hudSessionSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const visitorCardSrc = fs.readFileSync(new URL('../src/visitor-card.js', import.meta.url), 'utf8');
-
-async function startServer(tCtx) {
-  const { http, stop } = createCityServer();
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  tCtx.after(() => {
-    if (http.listening) return stop();
-  });
-  return `http://127.0.0.1:${http.address().port}`;
-}
-
-async function connectPeer(origin, name) {
-  const wsUrl = `${origin.replace('http:', 'ws:')}/room`;
-  const wire = new WebSocket(wsUrl, { origin });
-  const inbox = [];
-  const voiceFrames = [];
-  wire.on('error', () => {});
-  wire.on('message', (data, binary) => {
-    if (binary) voiceFrames.push(data);
-    else inbox.push(JSON.parse(data.toString()));
-  });
-  await once(wire, 'open');
-  const send = (packet) => wire.send(JSON.stringify(packet));
-  async function take(type, timeoutMs = 2000) {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const idx = inbox.findIndex((packet) => packet.type === type);
-      if (idx !== -1) return inbox.splice(idx, 1)[0];
-      if (Date.now() >= deadline) {
-        throw new Error(`Timed out waiting for packet "${type}"`);
-      }
-      await delay(10);
-    }
-  }
-  send({ type: 'join', name });
-  const welcome = await take('welcome');
-  return { wire, send, take, inbox, voiceFrames, welcome, id: welcome.self.id };
-}
 
 test('projectVisitorAvailability blocks follow, jump, message, and ring for busy and busy presets while keeping locate enabled', () => {
   const activePeer = { id: 'p1', name: 'Marisol', status: 'active', quietMode: false };
@@ -149,63 +109,59 @@ test('projectVisitorAvailability blocks follow, jump, message, and ring for busy
 });
 
 test('server rejects teleports, DMs, and rings to busy peers while preserving proximity voice and restoring on active', async (tCtx) => {
-  const origin = await startServer(tCtx);
-  const alice = await connectPeer(origin, 'Alice');
-  const bob = await connectPeer(origin, 'Bob');
-  tCtx.after(() => {
-    alice.wire.close();
-    bob.wire.close();
-  });
+  const { origin } = await startRoomServer(tCtx);
+  const alice = await joinRoomClient(tCtx, origin, 'Alice');
+  const bob = await joinRoomClient(tCtx, origin, 'Bob');
 
   // Drain initial join notifications
-  await alice.take('join');
+  await alice.nextPacket('join');
 
   // Bob sets status to busy (quietMode remains false)
   bob.send({ type: 'status', status: 'busy', statusEmoji: '📅', statusText: 'In a meeting' });
-  const busyBroadcast = await alice.take('status');
+  const busyBroadcast = await alice.nextPacket('status');
   assert.equal(busyBroadcast.id, bob.id);
   assert.equal(busyBroadcast.status, 'busy');
 
   // 1. Teleport to busy peer is rejected
   alice.send({ type: 'teleport', targetType: 'player', playerId: bob.id });
-  const teleportRejected = await alice.take('teleport_rejected');
+  const teleportRejected = await alice.nextPacket('teleport_rejected');
   assert.equal(teleportRejected.reason, 'target_unavailable');
 
   // 2. Direct message to busy peer is rejected
   alice.send({ type: 'chat', to: bob.id, text: 'Quick question?' });
-  const dmError = await alice.take('chat_error');
+  const dmError = await alice.nextPacket('chat_error');
   assert.equal(dmError.code, 'recipient_unavailable');
 
   // 3. Ring to busy peer is rejected
   alice.send({ type: 'ring', targetId: bob.id });
-  const ringRejected = await alice.take('ring_rejected');
+  const ringRejected = await alice.nextPacket('ring_rejected');
   assert.equal(ringRejected.reason, 'target_unavailable');
 
   // 4. Proximity voice still reaches busy peer when quietMode is off
   alice.send({ type: 'mic', enabled: true, speaking: true });
-  await bob.take('voice');
+  await bob.nextPacket('voice');
   const pcmFrame = Buffer.alloc(VOICE_SAMPLES, 42);
-  alice.wire.send(pcmFrame);
+  alice.sendBinary(pcmFrame);
   await delay(60);
   assert.ok(
-    bob.voiceFrames.length > 0,
+    bob.binaryFrames.length > 0,
     'expected busy peer without quietMode to still receive proximity voice frames',
   );
 
   // 5. Bob returns to active: DM, ring, and teleport resume immediately
   bob.send({ type: 'status', status: 'active' });
-  const activeBroadcast = await alice.take('status');
+  const activeBroadcast = await alice.nextPacket('status');
   assert.equal(activeBroadcast.id, bob.id);
   assert.equal(activeBroadcast.status, 'active');
 
   alice.send({ type: 'ring', targetId: bob.id });
-  const ringSent = await alice.take('ring_sent');
+  const ringSent = await alice.nextPacket('ring_sent');
   assert.equal(ringSent.targetId, bob.id);
-  const ringReceived = await bob.take('ring');
+  const ringReceived = await bob.nextPacket('ring');
   assert.equal(ringReceived.fromId, alice.id);
 
   alice.send({ type: 'chat', to: bob.id, text: 'Welcome back!' });
-  const dmReceived = await bob.take('chat');
+  const dmReceived = await bob.nextPacket('chat');
   assert.equal(dmReceived.dm, true);
   assert.equal(dmReceived.text, 'Welcome back!');
 });

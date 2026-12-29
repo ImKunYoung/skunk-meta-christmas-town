@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { Group } from 'three';
-import WebSocket from 'ws';
-import { createCityServer } from '../server/index.js';
 import { hashPasscode } from '../server/room.js';
 import { createCharacterSystem } from '../src/character.js';
 import { setLocale, t } from '../src/i18n.js';
@@ -18,116 +15,15 @@ import {
   syncVisitorHostActions,
   updateVisitorRowVoice,
 } from '../src/visitor-card.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const HANGUL = /[가-힣]/;
-
-async function startTestServer(options = {}) {
-  const { http, stop } = createCityServer(null, {
-    maxConnectionsPerIp: 32,
-    maxPlayersPerIp: 32,
-    joinRateBurst: 64,
-    joinRateIntervalMs: 500,
-    ...options,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  const { port } = http.address();
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    wsOrigin: `ws://127.0.0.1:${port}`,
-    stop,
-  };
-}
-
-function connectClient(wsOrigin, origin, roomId = 'main') {
-  const url =
-    roomId && roomId !== 'main'
-      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
-      : `${wsOrigin}/room`;
-  const ws = new WebSocket(url, { headers: { origin } });
-  const queue = [];
-  const waiters = [];
-
-  ws.on('message', (data, binary) => {
-    if (binary) return;
-    const packet = JSON.parse(data.toString('utf8'));
-    const waiterIdx = waiters.findIndex((w) => w.predicate(packet));
-    if (waiterIdx !== -1) {
-      const [waiter] = waiters.splice(waiterIdx, 1);
-      waiter.resolve(packet);
-    } else {
-      queue.push(packet);
-    }
-  });
-
-  function nextPacket(predicate = () => true, timeoutMs = 4000) {
-    return new Promise((resolve, reject) => {
-      const idx = queue.findIndex(predicate);
-      if (idx !== -1) {
-        resolve(queue.splice(idx, 1)[0]);
-        return;
-      }
-      const waiter = {
-        predicate,
-        resolve(packet) {
-          clearTimeout(timer);
-          resolve(packet);
-        },
-      };
-      const timer = setTimeout(() => {
-        const waiterIdx = waiters.indexOf(waiter);
-        if (waiterIdx !== -1) waiters.splice(waiterIdx, 1);
-        reject(new Error('Timed out waiting for WebSocket packet'));
-      }, timeoutMs);
-      waiters.push(waiter);
-    });
-  }
-
-  function expectNoPacket(predicate, waitMs = 120) {
-    return new Promise((resolve, reject) => {
-      const idx = queue.findIndex(predicate);
-      if (idx !== -1) {
-        reject(new Error(`Unexpected packet received: ${JSON.stringify(queue[idx])}`));
-        return;
-      }
-      const waiter = {
-        predicate,
-        resolve(packet) {
-          clearTimeout(timer);
-          reject(new Error(`Unexpected packet received: ${JSON.stringify(packet)}`));
-        },
-      };
-      const timer = setTimeout(() => {
-        const waiterIdx = waiters.indexOf(waiter);
-        if (waiterIdx !== -1) waiters.splice(waiterIdx, 1);
-        resolve();
-      }, waitMs);
-      waiters.push(waiter);
-    });
-  }
-
-  return {
-    ws,
-    async ready() {
-      if (ws.readyState !== WebSocket.OPEN) {
-        await once(ws, 'open');
-      }
-    },
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    nextPacket,
-    expectNoPacket,
-    async close(sendLeave = false) {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
-        const closed = once(ws, 'close');
-        ws.close();
-        await closed;
-      }
-    },
-  };
-}
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 32,
+  maxPlayersPerIp: 32,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+};
 
 function createDeferred() {
   let resolve;
@@ -271,12 +167,11 @@ function createMockDom() {
 }
 
 test('transfer_host transfers custom room hostId, broadcasts room_settings, sends confirmation, and moves permissions immediately', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'handoff-hall');
-  const colleague = connectClient(srv.wsOrigin, srv.origin, 'handoff-hall');
-  const observer = connectClient(srv.wsOrigin, srv.origin, 'handoff-hall');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'handoff-hall' });
+  const colleague = connectRoomClient(t, srv.origin, { roomId: 'handoff-hall' });
+  const observer = connectRoomClient(t, srv.origin, { roomId: 'handoff-hall' });
   t.after(() => Promise.all([host.close(true), colleague.close(true), observer.close(true)]));
 
   await Promise.all([host.ready(), colleague.ready(), observer.ready()]);
@@ -332,7 +227,7 @@ test('transfer_host transfers custom room hostId, broadcasts room_settings, send
 
   // Previous host loses room_settings authority immediately
   host.send({ type: 'room_settings', locked: true });
-  await colleague.expectNoPacket((p) => p.type === 'room_settings');
+  await colleague.expectNone((p) => p.type === 'room_settings');
 
   // New host immediately gains room_settings authority
   colleague.send({ type: 'room_settings', locked: true });
@@ -342,13 +237,12 @@ test('transfer_host transfers custom room hostId, broadcasts room_settings, send
 });
 
 test('transfer_host rejects non-hosts, self-transfer, unknown targets, and public/overflow rooms without mutating state', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
   // Public and auto-overflow rooms always report hostId: null
-  const mainA = connectClient(srv.wsOrigin, srv.origin, 'main');
-  const mainB = connectClient(srv.wsOrigin, srv.origin, 'main');
-  const overflowA = connectClient(srv.wsOrigin, srv.origin, 'main-2');
+  const mainA = connectRoomClient(t, srv.origin, { roomId: 'main' });
+  const mainB = connectRoomClient(t, srv.origin, { roomId: 'main' });
+  const overflowA = connectRoomClient(t, srv.origin, { roomId: 'main-2' });
   t.after(() => Promise.all([mainA.close(true), mainB.close(true), overflowA.close(true)]));
   await Promise.all([mainA.ready(), mainB.ready(), overflowA.ready()]);
 
@@ -364,11 +258,11 @@ test('transfer_host rejects non-hosts, self-transfer, unknown targets, and publi
   assert.equal(overflowWelcome.roomSettings.hostId, null);
 
   mainA.send({ type: 'transfer_host', targetId: mainBWelcome.self.id });
-  await mainB.expectNoPacket((p) => p.type === 'room_settings');
+  await mainB.expectNone((p) => p.type === 'room_settings');
 
   // Custom room invalid transfer attempts
-  const host = connectClient(srv.wsOrigin, srv.origin, 'guard-hall');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'guard-hall');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'guard-hall' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'guard-hall' });
   t.after(() => Promise.all([host.close(true), guest.close(true)]));
   await Promise.all([host.ready(), guest.ready()]);
 
@@ -386,26 +280,26 @@ test('transfer_host rejects non-hosts, self-transfer, unknown targets, and publi
   host.send({ type: 'transfer_host', targetId: 'offline-peer-999' });
 
   await Promise.all([
-    host.expectNoPacket((p) => p.type === 'room_settings'),
-    guest.expectNoPacket((p) => p.type === 'room_settings'),
-    host.expectNoPacket((p) => p.type === 'host_moderation_result'),
+    host.expectNone((p) => p.type === 'room_settings'),
+    guest.expectNone((p) => p.type === 'room_settings'),
+    host.expectNone((p) => p.type === 'host_moderation_result'),
   ]);
 });
 
 test('in-flight async passcode hash aborts safely when host transfers ownership mid-hash', async (t) => {
   const gate = createDeferred();
   let hashStarted = false;
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     hashPasscode: async (passcode, salt) => {
       hashStarted = true;
       await gate.promise;
       return hashPasscode(passcode, salt);
     },
   });
-  t.after(() => srv.stop());
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'transfer-passcode-race');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'transfer-passcode-race');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'transfer-passcode-race' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'transfer-passcode-race' });
   t.after(() => Promise.all([host.close(true), guest.close(true)]));
   await Promise.all([host.ready(), guest.ready()]);
 
@@ -429,7 +323,7 @@ test('in-flight async passcode hash aborts safely when host transfers ownership 
 
   // Release the in-flight hash and verify it does NOT mutate room state
   gate.resolve();
-  await guest.expectNoPacket((p) => p.type === 'room_settings', 100);
+  await guest.expectNone((p) => p.type === 'room_settings', 100);
 
   const summary = await (await fetch(`${srv.origin}/api/rooms`)).json();
   const room = summary.rooms.find((r) => r.id === 'transfer-passcode-race');
@@ -783,12 +677,11 @@ test('host transfer confirmation persists past 4000 ms, cancels on Escape or blu
 });
 
 test('transfer_host emits structured host_moderation_rejected reasons for not_host, target_not_found, target_blocked, and rate_limited', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'reject-hall');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'reject-hall');
-  const blockedGuest = connectClient(srv.wsOrigin, srv.origin, 'reject-hall');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'reject-hall' });
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'reject-hall' });
+  const blockedGuest = connectRoomClient(t, srv.origin, { roomId: 'reject-hall' });
   t.after(() => Promise.all([host.close(true), guest.close(true), blockedGuest.close(true)]));
   await Promise.all([host.ready(), guest.ready(), blockedGuest.ready()]);
 
@@ -839,11 +732,10 @@ test('transfer_host emits structured host_moderation_rejected reasons for not_ho
 });
 
 test('automatic host handoff on host departure omits manual hostTransfer attribution', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host = connectClient(srv.wsOrigin, srv.origin, 'auto-handoff-hall');
-  const nextPeer = connectClient(srv.wsOrigin, srv.origin, 'auto-handoff-hall');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'auto-handoff-hall' });
+  const nextPeer = connectRoomClient(t, srv.origin, { roomId: 'auto-handoff-hall' });
   t.after(() => Promise.all([host.close(true), nextPeer.close(true)]));
   await Promise.all([host.ready(), nextPeer.ready()]);
 

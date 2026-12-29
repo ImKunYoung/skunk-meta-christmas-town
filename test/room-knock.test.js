@@ -1,107 +1,22 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { test } from 'node:test';
-import WebSocket from 'ws';
-import { createCityServer } from '../server/index.js';
 import { createArrivalKnockController } from '../src/arrival-knock.js';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
 import { createHudToastController } from '../src/hud-toasts.js';
 import { setLocale, t } from '../src/i18n.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
-async function startTestServer(options = {}) {
-  const { publicOrigin = null, ...rest } = options;
-  const parsedOrigin = typeof publicOrigin === 'string' ? new URL(publicOrigin) : publicOrigin;
-  const { http, stop } = createCityServer(parsedOrigin, {
-    maxConnectionsPerIp: 40,
-    maxPlayersPerIp: 40,
-    joinRateBurst: 64,
-    joinRateIntervalMs: 500,
-    knockRateBurst: 32,
-    knockRateIntervalMs: 500,
-    ...rest,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  const { port } = http.address();
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    wsOrigin: `ws://127.0.0.1:${port}`,
-    stop,
-  };
-}
-
-function connectClient(wsOrigin, origin, roomId = 'main', extraHeaders = {}) {
-  const url =
-    roomId && roomId !== 'main'
-      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
-      : `${wsOrigin}/room`;
-  const ws = new WebSocket(url, { headers: { origin, ...extraHeaders } });
-  const queue = [];
-  const waiters = [];
-
-  ws.on('message', (data, binary) => {
-    if (binary) return;
-    const packet = JSON.parse(data.toString('utf8'));
-    const waiterIdx = waiters.findIndex((w) => w.predicate(packet));
-    if (waiterIdx !== -1) {
-      const [waiter] = waiters.splice(waiterIdx, 1);
-      clearTimeout(waiter.timer);
-      waiter.resolve(packet);
-    } else {
-      queue.push(packet);
-    }
-  });
-
-  function nextPacket(predicate = () => true, timeoutMs = 4000) {
-    return new Promise((resolve, reject) => {
-      const idx = queue.findIndex(predicate);
-      if (idx !== -1) {
-        resolve(queue.splice(idx, 1)[0]);
-        return;
-      }
-      const waiter = {
-        predicate,
-        resolve,
-        timer: setTimeout(() => {
-          const i = waiters.indexOf(waiter);
-          if (i !== -1) waiters.splice(i, 1);
-          reject(new Error('Timed out waiting for WebSocket packet'));
-        }, timeoutMs),
-      };
-      waiters.push(waiter);
-    });
-  }
-
-  function hasQueued(predicate) {
-    return queue.some(predicate);
-  }
-
-  return {
-    ws,
-    async ready() {
-      if (ws.readyState !== WebSocket.OPEN) {
-        await once(ws, 'open');
-      }
-    },
-    send(payload) {
-      ws.send(JSON.stringify(payload));
-    },
-    nextPacket,
-    hasQueued,
-    async close(sendLeave = false) {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
-        const closed = once(ws, 'close');
-        ws.close();
-        await closed;
-      }
-    },
-  };
-}
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 40,
+  maxPlayersPerIp: 40,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+  knockRateBurst: 32,
+  knockRateIntervalMs: 500,
+};
 
 async function createLockedRoom(t, srv, roomId, { hostName = 'Host', passcode = null } = {}) {
-  const host = connectClient(srv.wsOrigin, srv.origin, roomId);
-  t.after(() => host.close(true));
+  const host = connectRoomClient(t, srv.origin, { roomId });
   await host.ready();
   const joinPayload = { type: 'join', name: hostName };
   if (passcode) joinPayload.passcode = passcode;
@@ -114,17 +29,16 @@ async function createLockedRoom(t, srv, roomId, { hostName = 'Host', passcode = 
 }
 
 test('knock_request goes only to host, non-host knock_decision is ignored, and admission token is single-use while room stays locked', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
   // Host creates room and lets a non-host member join before locking.
-  const host = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  const host = connectRoomClient(t, srv.origin, { roomId: 'team-fiesta' });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'Host' });
   await host.nextPacket((p) => p.type === 'welcome');
 
-  const member = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  const member = connectRoomClient(t, srv.origin, { roomId: 'team-fiesta' });
   t.after(() => member.close(true));
   await member.ready();
   member.send({ type: 'join', name: 'Member' });
@@ -135,7 +49,7 @@ test('knock_request goes only to host, non-host knock_decision is ignored, and a
   await member.nextPacket((p) => p.type === 'room_settings');
 
   // Guest knocks on the locked room.
-  const guestKnock = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  const guestKnock = connectRoomClient(t, srv.origin, { roomId: 'team-fiesta' });
   t.after(() => guestKnock.close(false));
   await guestKnock.ready();
   guestKnock.send({ type: 'knock', name: 'Marisol' });
@@ -152,13 +66,13 @@ test('knock_request goes only to host, non-host knock_decision is ignored, and a
   // Non-host member must NOT have received knock_request and cannot admit.
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(
-    member.hasQueued((p) => p.type === 'knock_request'),
+    member.inbox.some((p) => p.type === 'knock_request'),
     false,
   );
   member.send({ type: 'knock_decision', knockId: req.knockId, decision: 'admit' });
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(
-    guestKnock.hasQueued((p) => p.type === 'knock_admitted'),
+    guestKnock.inbox.some((p) => p.type === 'knock_admitted'),
     false,
   );
 
@@ -178,7 +92,7 @@ test('knock_request goes only to host, non-host knock_decision is ignored, and a
   assert.equal(modResult.targetName, 'Marisol');
 
   // Marisol joins with her single-use admission token while room remains locked.
-  const guestJoin = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  const guestJoin = connectRoomClient(t, srv.origin, { roomId: 'team-fiesta' });
   t.after(() => guestJoin.close(true));
   await guestJoin.ready();
   guestJoin.send({
@@ -191,7 +105,7 @@ test('knock_request goes only to host, non-host knock_decision is ignored, and a
   assert.equal(guestWelcome.roomSettings.locked, true);
 
   // Another visitor without a token is still blocked by room_locked.
-  const uninvited = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  const uninvited = connectRoomClient(t, srv.origin, { roomId: 'team-fiesta' });
   t.after(() => uninvited.close(false));
   await uninvited.ready();
   uninvited.send({ type: 'join', name: 'Stranger' });
@@ -199,7 +113,7 @@ test('knock_request goes only to host, non-host knock_decision is ignored, and a
   assert.equal(lockedErr.code, 'room_locked');
 
   // Reusing Marisol's spent admission token is rejected.
-  const replay = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  const replay = connectRoomClient(t, srv.origin, { roomId: 'team-fiesta' });
   t.after(() => replay.close(false));
   await replay.ready();
   replay.send({
@@ -212,18 +126,17 @@ test('knock_request goes only to host, non-host knock_decision is ignored, and a
 });
 
 test('pre-join knock validates name, room existence, open rooms, and passcode', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
   // 1. Non-existent room
-  const ghost = connectClient(srv.wsOrigin, srv.origin, 'no-such-room');
+  const ghost = connectRoomClient(t, srv.origin, { roomId: 'no-such-room' });
   t.after(() => ghost.close(false));
   await ghost.ready();
   ghost.send({ type: 'knock', name: 'Clara' });
   assert.equal((await ghost.nextPacket((p) => p.type === 'error')).code, 'room_not_found');
 
   // 2. Main plaza (always open) -> room_not_locked
-  const openKnock = connectClient(srv.wsOrigin, srv.origin, 'main');
+  const openKnock = connectRoomClient(t, srv.origin, { roomId: 'main' });
   t.after(() => openKnock.close(false));
   await openKnock.ready();
   openKnock.send({ type: 'knock', name: 'Clara' });
@@ -233,28 +146,28 @@ test('pre-join knock validates name, room existence, open rooms, and passcode', 
   const { host } = await createLockedRoom(t, srv, 'secret-lodge', { passcode: 'snow2026' });
 
   // Invalid name
-  const badName = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  const badName = connectRoomClient(t, srv.origin, { roomId: 'secret-lodge' });
   t.after(() => badName.close(false));
   await badName.ready();
   badName.send({ type: 'knock', name: '   ' });
   assert.equal((await badName.nextPacket((p) => p.type === 'error')).code, 'invalid_name');
 
   // Missing passcode
-  const noPass = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  const noPass = connectRoomClient(t, srv.origin, { roomId: 'secret-lodge' });
   t.after(() => noPass.close(false));
   await noPass.ready();
   noPass.send({ type: 'knock', name: 'Clara' });
   assert.equal((await noPass.nextPacket((p) => p.type === 'error')).code, 'passcode_required');
 
   // Wrong passcode
-  const wrongPass = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  const wrongPass = connectRoomClient(t, srv.origin, { roomId: 'secret-lodge' });
   t.after(() => wrongPass.close(false));
   await wrongPass.ready();
   wrongPass.send({ type: 'knock', name: 'Clara', passcode: 'wrong' });
   assert.equal((await wrongPass.nextPacket((p) => p.type === 'error')).code, 'invalid_passcode');
 
   // Valid passcode succeeds and admission token works; changing passcode invalidates token
-  const goodPass = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  const goodPass = connectRoomClient(t, srv.origin, { roomId: 'secret-lodge' });
   t.after(() => goodPass.close(false));
   await goodPass.ready();
   goodPass.send({ type: 'knock', name: 'Clara', passcode: 'snow2026' });
@@ -267,7 +180,7 @@ test('pre-join knock validates name, room existence, open rooms, and passcode', 
   await host.nextPacket((p) => p.type === 'room_settings');
   await new Promise((r) => setTimeout(r, 40));
 
-  const lateJoin = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  const lateJoin = connectRoomClient(t, srv.origin, { roomId: 'secret-lodge' });
   t.after(() => lateJoin.close(false));
   await lateJoin.ready();
   lateJoin.send({
@@ -281,18 +194,21 @@ test('pre-join knock validates name, room existence, open rooms, and passcode', 
 
 test('unauthenticated knocks against unlisted rooms return uniform room_not_found identical to missing rooms', async (t) => {
   const pubOrigin = 'https://town.example';
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     publicOrigin: pubOrigin,
     maxPendingKnocksPerRoom: 1,
     knockDenyCooldownMs: 5000,
   });
-  t.after(() => srv.stop());
 
   const hostHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.9.1' };
   const probeHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.9.2' };
 
   // 1. Unlisted open custom room
-  const openHost = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-open-probe', hostHeaders);
+  const openHost = connectRoomClient(t, srv.origin, {
+    roomId: 'unlisted-open-probe',
+    headers: { origin: pubOrigin, ...hostHeaders },
+  });
   t.after(() => openHost.close(true));
   await openHost.ready();
   openHost.send({ type: 'join', name: 'OpenHost', unlisted: true });
@@ -301,7 +217,10 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
   assert.equal(openWelcome.roomSettings.locked, false);
 
   // 2. Unlisted locked custom room without passcode
-  const lockedHost = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-locked-nopass', hostHeaders);
+  const lockedHost = connectRoomClient(t, srv.origin, {
+    roomId: 'unlisted-locked-nopass',
+    headers: { origin: pubOrigin, ...hostHeaders },
+  });
   t.after(() => lockedHost.close(true));
   await lockedHost.ready();
   lockedHost.send({ type: 'join', name: 'LockedHost', unlisted: true });
@@ -313,14 +232,20 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
   assert.equal(lockedSettings.roomSettings.hasPasscode, false);
 
   // 3. Unlisted locked + passcode custom room
-  const passHost = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-locked-probe', hostHeaders);
+  const passHost = connectRoomClient(t, srv.origin, {
+    roomId: 'unlisted-locked-probe',
+    headers: { origin: pubOrigin, ...hostHeaders },
+  });
   t.after(() => passHost.close(true));
   await passHost.ready();
   passHost.send({ type: 'join', name: 'PassHost', unlisted: true, passcode: 'aurora26' });
   await passHost.nextPacket((p) => p.type === 'welcome');
 
   // Have probe IP join and get kicked before locking, to verify kicked_by_host is not leaked
-  const probeMember = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-locked-probe', probeHeaders);
+  const probeMember = connectRoomClient(t, srv.origin, {
+    roomId: 'unlisted-locked-probe',
+    headers: { origin: pubOrigin, ...probeHeaders },
+  });
   t.after(() => probeMember.close(false));
   await probeMember.ready();
   probeMember.send({ type: 'join', name: 'ProbeMember', passcode: 'aurora26' });
@@ -347,7 +272,10 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
 
   // Helper to send a knock frame and assert uniform room_not_found error packet
   async function expectUniformNotFound(roomId, payload, headers = probeHeaders) {
-    const client = connectClient(srv.wsOrigin, pubOrigin, roomId, headers);
+    const client = connectRoomClient(t, srv.origin, {
+      roomId: roomId,
+      headers: { origin: pubOrigin, ...headers },
+    });
     t.after(() => client.close(false));
     await client.ready();
     client.send({ type: 'knock', name: 'Probe', ...payload });
@@ -377,7 +305,10 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
 
   // Authorized knock from a non-kicked IP with valid passcode succeeds and fills queue (cap=1)
   const invitedHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.9.3' };
-  const invited = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-locked-probe', invitedHeaders);
+  const invited = connectRoomClient(t, srv.origin, {
+    roomId: 'unlisted-locked-probe',
+    headers: { origin: pubOrigin, ...invitedHeaders },
+  });
   t.after(() => invited.close(false));
   await invited.ready();
   invited.send({ type: 'knock', name: 'Invited', passcode: 'aurora26' });
@@ -398,12 +329,10 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
   assert.deepEqual(queueFullWrongPass, missingErr);
 
   // Authorized knock with valid passcode sees real knock_queue_full after passcode verification
-  const secondInvited = connectClient(
-    srv.wsOrigin,
-    pubOrigin,
-    'unlisted-locked-probe',
-    otherHeaders,
-  );
+  const secondInvited = connectRoomClient(t, srv.origin, {
+    roomId: 'unlisted-locked-probe',
+    headers: { origin: pubOrigin, ...otherHeaders },
+  });
   t.after(() => secondInvited.close(false));
   await secondInvited.ready();
   secondInvited.send({ type: 'knock', name: 'Invited2', passcode: 'aurora26' });
@@ -415,12 +344,10 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
   // Host admits first authorized visitor and they can join the unlisted room
   passHost.send({ type: 'knock_decision', knockId: hostReq.knockId, decision: 'admit' });
   const admitted = await invited.nextPacket((p) => p.type === 'knock_admitted');
-  const invitedJoin = connectClient(
-    srv.wsOrigin,
-    pubOrigin,
-    'unlisted-locked-probe',
-    invitedHeaders,
-  );
+  const invitedJoin = connectRoomClient(t, srv.origin, {
+    roomId: 'unlisted-locked-probe',
+    headers: { origin: pubOrigin, ...invitedHeaders },
+  });
   t.after(() => invitedJoin.close(true));
   await invitedJoin.ready();
   invitedJoin.send({
@@ -434,7 +361,10 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
   assert.equal(invitedWelcome.roomSettings.unlisted, true);
 
   // Direct join to unlisted open room still works
-  const directJoin = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-open-probe', otherHeaders);
+  const directJoin = connectRoomClient(t, srv.origin, {
+    roomId: 'unlisted-open-probe',
+    headers: { origin: pubOrigin, ...otherHeaders },
+  });
   t.after(() => directJoin.close(true));
   await directJoin.ready();
   directJoin.send({ type: 'join', name: 'DirectGuest' });
@@ -444,21 +374,20 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
 
 test('kicked IP cannot knock on the room it was kicked from', async (t) => {
   const pubOrigin = 'https://town.example';
-  const srv = await startTestServer({ publicOrigin: pubOrigin });
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, { ...SERVER_OPTIONS, publicOrigin: pubOrigin });
 
-  const host = connectClient(srv.wsOrigin, pubOrigin, 'kick-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.0.1',
+  const host = connectRoomClient(t, srv.origin, {
+    roomId: 'kick-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.0.1' },
   });
   t.after(() => host.close(true));
   await host.ready();
   host.send({ type: 'join', name: 'Host' });
   await host.nextPacket((p) => p.type === 'welcome');
 
-  const troublemaker = connectClient(srv.wsOrigin, pubOrigin, 'kick-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.0.2',
+  const troublemaker = connectRoomClient(t, srv.origin, {
+    roomId: 'kick-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.0.2' },
   });
   t.after(() => troublemaker.close(false));
   await troublemaker.ready();
@@ -470,9 +399,9 @@ test('kicked IP cannot knock on the room it was kicked from', async (t) => {
   host.send({ type: 'room_settings', locked: true });
   await host.nextPacket((p) => p.type === 'room_settings');
 
-  const knockAgain = connectClient(srv.wsOrigin, pubOrigin, 'kick-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.0.2',
+  const knockAgain = connectRoomClient(t, srv.origin, {
+    roomId: 'kick-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.0.2' },
   });
   t.after(() => knockAgain.close(false));
   await knockAgain.ready();
@@ -483,15 +412,15 @@ test('kicked IP cannot knock on the room it was kicked from', async (t) => {
 
 test('admission token is bound to visitor IP and expires after knockAdmissionTtlMs', async (t) => {
   const pubOrigin = 'https://town.example';
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     publicOrigin: pubOrigin,
     knockAdmissionTtlMs: 120,
   });
-  t.after(() => srv.stop());
 
-  const host = connectClient(srv.wsOrigin, pubOrigin, 'ip-bound', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.1.1',
+  const host = connectRoomClient(t, srv.origin, {
+    roomId: 'ip-bound',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.1.1' },
   });
   t.after(() => host.close(true));
   await host.ready();
@@ -501,9 +430,9 @@ test('admission token is bound to visitor IP and expires after knockAdmissionTtl
   await host.nextPacket((p) => p.type === 'room_settings');
 
   // Guest knocks from 10.0.1.2
-  const guest = connectClient(srv.wsOrigin, pubOrigin, 'ip-bound', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.1.2',
+  const guest = connectRoomClient(t, srv.origin, {
+    roomId: 'ip-bound',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.1.2' },
   });
   t.after(() => guest.close(false));
   await guest.ready();
@@ -513,9 +442,9 @@ test('admission token is bound to visitor IP and expires after knockAdmissionTtl
   const admitted = await guest.nextPacket((p) => p.type === 'knock_admitted');
 
   // Different IP trying to use Guest's token is rejected
-  const thief = connectClient(srv.wsOrigin, pubOrigin, 'ip-bound', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.1.9',
+  const thief = connectRoomClient(t, srv.origin, {
+    roomId: 'ip-bound',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.1.9' },
   });
   t.after(() => thief.close(false));
   await thief.ready();
@@ -524,9 +453,9 @@ test('admission token is bound to visitor IP and expires after knockAdmissionTtl
 
   // After TTL expires, even Guest's own IP is rejected
   await new Promise((r) => setTimeout(r, 170));
-  const late = connectClient(srv.wsOrigin, pubOrigin, 'ip-bound', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.1.2',
+  const late = connectRoomClient(t, srv.origin, {
+    roomId: 'ip-bound',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.1.2' },
   });
   t.after(() => late.close(false));
   await late.ready();
@@ -536,18 +465,18 @@ test('admission token is bound to visitor IP and expires after knockAdmissionTtl
 
 test('denial enforces post-denial cooldown, pending knock cap, and IP knock rate limit', async (t) => {
   const pubOrigin = 'https://town.example';
-  const srv = await startTestServer({
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
     publicOrigin: pubOrigin,
     knockDenyCooldownMs: 180,
     maxPendingKnocksPerRoom: 2,
     knockRateBurst: 2,
     knockRateIntervalMs: 5000,
   });
-  t.after(() => srv.stop());
 
-  const host = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.2.1',
+  const host = connectRoomClient(t, srv.origin, {
+    roomId: 'limits-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.2.1' },
   });
   t.after(() => host.close(true));
   await host.ready();
@@ -557,9 +486,9 @@ test('denial enforces post-denial cooldown, pending knock cap, and IP knock rate
   await host.nextPacket((p) => p.type === 'room_settings');
 
   // Guest A knocked and denied -> cooldown applies
-  const gA = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.2.2',
+  const gA = connectRoomClient(t, srv.origin, {
+    roomId: 'limits-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.2.2' },
   });
   t.after(() => gA.close(false));
   await gA.ready();
@@ -572,9 +501,9 @@ test('denial enforces post-denial cooldown, pending knock cap, and IP knock rate
   assert.equal(resolved.reason, 'denied');
 
   // Immediate re-knock hits cooldown
-  const gA2 = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.2.2',
+  const gA2 = connectRoomClient(t, srv.origin, {
+    roomId: 'limits-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.2.2' },
   });
   t.after(() => gA2.close(false));
   await gA2.ready();
@@ -582,18 +511,18 @@ test('denial enforces post-denial cooldown, pending knock cap, and IP knock rate
   assert.equal((await gA2.nextPacket((p) => p.type === 'error')).code, 'knock_denied_cooldown');
 
   // Fill pending cap of 2 using distinct IPs
-  const gB = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.2.3',
+  const gB = connectRoomClient(t, srv.origin, {
+    roomId: 'limits-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.2.3' },
   });
   t.after(() => gB.close(false));
   await gB.ready();
   gB.send({ type: 'knock', name: 'Bob' });
   await host.nextPacket((p) => p.type === 'knock_request' && p.name === 'Bob');
 
-  const gC = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.2.4',
+  const gC = connectRoomClient(t, srv.origin, {
+    roomId: 'limits-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.2.4' },
   });
   t.after(() => gC.close(false));
   await gC.ready();
@@ -601,9 +530,9 @@ test('denial enforces post-denial cooldown, pending knock cap, and IP knock rate
   await host.nextPacket((p) => p.type === 'knock_request' && p.name === 'Cara');
 
   // 3rd simultaneous pending knock hits knock_queue_full
-  const gD = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.2.5',
+  const gD = connectRoomClient(t, srv.origin, {
+    roomId: 'limits-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.2.5' },
   });
   t.after(() => gD.close(false));
   await gD.ready();
@@ -617,9 +546,9 @@ test('denial enforces post-denial cooldown, pending knock cap, and IP knock rate
 
   // IP 10.0.2.6 knocks twice (cancels each) -> 3rd attempt hits knock_rate_limited
   for (let i = 0; i < 2; i += 1) {
-    const gSpam = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
-      Host: 'town.example',
-      'X-Forwarded-For': '10.0.2.6',
+    const gSpam = connectRoomClient(t, srv.origin, {
+      roomId: 'limits-room',
+      headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.2.6' },
     });
     await gSpam.ready();
     gSpam.send({ type: 'knock', name: `Spam${i}` });
@@ -628,9 +557,9 @@ test('denial enforces post-denial cooldown, pending knock cap, and IP knock rate
     await host.nextPacket((p) => p.type === 'knock_resolved');
     await gSpam.close(false);
   }
-  const gSpam3 = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
-    Host: 'town.example',
-    'X-Forwarded-For': '10.0.2.6',
+  const gSpam3 = connectRoomClient(t, srv.origin, {
+    roomId: 'limits-room',
+    headers: { origin: pubOrigin, Host: 'town.example', 'X-Forwarded-For': '10.0.2.6' },
   });
   t.after(() => gSpam3.close(false));
   await gSpam3.ready();
@@ -639,11 +568,10 @@ test('denial enforces post-denial cooldown, pending knock cap, and IP knock rate
 });
 
 test('pending knock expires after knockTtlMs and notifies both guest and host', async (t) => {
-  const srv = await startTestServer({ knockTtlMs: 120 });
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, { ...SERVER_OPTIONS, knockTtlMs: 120 });
 
   const { host } = await createLockedRoom(t, srv, 'ttl-room');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'ttl-room');
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'ttl-room' });
   t.after(() => guest.close(false));
   await guest.ready();
   guest.send({ type: 'knock', name: 'Sleepy' });
@@ -659,16 +587,15 @@ test('pending knock expires after knockTtlMs and notifies both guest and host', 
 });
 
 test('host leave forwards active knocks to newly promoted host, and room close expires them', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
-  const host1 = connectClient(srv.wsOrigin, srv.origin, 'handoff-room');
+  const host1 = connectRoomClient(t, srv.origin, { roomId: 'handoff-room' });
   t.after(() => host1.close(true));
   await host1.ready();
   host1.send({ type: 'join', name: 'HostOne' });
   await host1.nextPacket((p) => p.type === 'welcome');
 
-  const host2 = connectClient(srv.wsOrigin, srv.origin, 'handoff-room');
+  const host2 = connectRoomClient(t, srv.origin, { roomId: 'handoff-room' });
   t.after(() => host2.close(true));
   await host2.ready();
   host2.send({ type: 'join', name: 'HostTwo' });
@@ -678,7 +605,7 @@ test('host leave forwards active knocks to newly promoted host, and room close e
   await host1.nextPacket((p) => p.type === 'room_settings');
   await host2.nextPacket((p) => p.type === 'room_settings');
 
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'handoff-room');
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'handoff-room' });
   t.after(() => guest.close(false));
   await guest.ready();
   guest.send({ type: 'knock', name: 'WaitingGuest' });
@@ -702,11 +629,10 @@ test('host leave forwards active knocks to newly promoted host, and room close e
 });
 
 test('unlocking a locked room auto-admits pending knocks', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
   const { host } = await createLockedRoom(t, srv, 'unlock-room');
-  const guest = connectClient(srv.wsOrigin, srv.origin, 'unlock-room');
+  const guest = connectRoomClient(t, srv.origin, { roomId: 'unlock-room' });
   t.after(() => guest.close(false));
   await guest.ready();
   guest.send({ type: 'knock', name: 'Lucky' });
@@ -723,8 +649,7 @@ test('unlocking a locked room auto-admits pending knocks', async (t) => {
 });
 
 test('room capacity blocks new knocks and prevents admitting when room becomes full', async (t) => {
-  const srv = await startTestServer();
-  t.after(() => srv.stop());
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
 
   const roomsRes = await fetch(`${srv.origin}/api/rooms`);
   const { capacityPerRoom } = await roomsRes.json();
@@ -732,7 +657,7 @@ test('room capacity blocks new knocks and prevents admitting when room becomes f
   // Fill room to capacityPerRoom - 1 so one slot remains for knock creation
   const occupants = [];
   for (let i = 0; i < capacityPerRoom - 1; i += 1) {
-    const client = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+    const client = connectRoomClient(t, srv.origin, { roomId: 'full-room' });
     t.after(() => client.close(true));
     await client.ready();
     client.send({ type: 'join', name: `Player${i}` });
@@ -744,13 +669,13 @@ test('room capacity blocks new knocks and prevents admitting when room becomes f
   await host.nextPacket((p) => p.type === 'room_settings');
 
   // Two guests knock while 1 slot is open
-  const g1 = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+  const g1 = connectRoomClient(t, srv.origin, { roomId: 'full-room' });
   t.after(() => g1.close(false));
   await g1.ready();
   g1.send({ type: 'knock', name: 'First' });
   const req1 = await host.nextPacket((p) => p.type === 'knock_request' && p.name === 'First');
 
-  const g2 = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+  const g2 = connectRoomClient(t, srv.origin, { roomId: 'full-room' });
   t.after(() => g2.close(false));
   await g2.ready();
   g2.send({ type: 'knock', name: 'Second' });
@@ -759,7 +684,7 @@ test('room capacity blocks new knocks and prevents admitting when room becomes f
   // Admit g1 and have g1 join -> room is now at capacityPerRoom
   host.send({ type: 'knock_decision', knockId: req1.knockId, decision: 'admit' });
   const adm1 = await g1.nextPacket((p) => p.type === 'knock_admitted');
-  const g1Join = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+  const g1Join = connectRoomClient(t, srv.origin, { roomId: 'full-room' });
   t.after(() => g1Join.close(true));
   await g1Join.ready();
   g1Join.send({ type: 'join', name: 'First', admissionToken: adm1.admissionToken });
@@ -775,7 +700,7 @@ test('room capacity blocks new knocks and prevents admitting when room becomes f
   assert.equal(hostFull.targetName, 'Second');
 
   // New knock against the full room is immediately rejected with room_full
-  const g3 = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+  const g3 = connectRoomClient(t, srv.origin, { roomId: 'full-room' });
   t.after(() => g3.close(false));
   await g3.ready();
   g3.send({ type: 'knock', name: 'Third' });

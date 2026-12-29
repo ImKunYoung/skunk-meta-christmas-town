@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import {
   createEmptyMeetingNotes,
   formatMeetingNotesMarkdown,
@@ -25,43 +22,11 @@ import {
 } from '../src/hud-meeting-runtime.js';
 import { createMeetingPacketBuffer, dispatchMeetingActionPacket } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
-
-async function startServer(testCtx, options = {}) {
-  const { http, stop } = createCityServer(undefined, {
-    teleportIntervalMs: 0,
-    ...options,
-  });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
-  testCtx.after(() => {
-    if (http.listening) return stop();
-  });
-  return { origin: `http://127.0.0.1:${http.address().port}`, stop };
-}
-
-async function connectClient(origin, name) {
-  const wire = new WebSocket(`${origin.replace('http:', 'ws:')}/room`, { origin });
-  const inbox = [];
-  wire.on('message', (data, binary) => {
-    if (!binary) inbox.push(JSON.parse(data.toString()));
-  });
-  await once(wire, 'open');
-  const send = (packet) => wire.send(JSON.stringify(packet));
-  async function take(type) {
-    const signal = AbortSignal.timeout(2_000);
-    for (;;) {
-      const idx = inbox.findIndex((p) => p.type === type);
-      if (idx >= 0) return inbox.splice(idx, 1)[0];
-      await once(wire, 'message', { signal });
-    }
-  }
-  send({ type: 'join', name });
-  return { wire, inbox, send, take, welcome: await take('welcome') };
-}
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 async function teleportToSpot(client, spotId) {
   client.send({ type: 'teleport', targetType: 'spot', spotId });
-  return client.take('teleport');
+  return client.nextPacket('teleport');
 }
 
 function createFakeEl(id = '', tag = 'div') {
@@ -272,9 +237,9 @@ test('MEETING_SLIDE_READER_HTML includes the collapsible notes toggle, inputs, a
 });
 
 test('meeting_notes syncs per spot, enforces proximity, presenter lock, revisions, rate limits, clear, and late-joiner welcome', async (testCtx) => {
-  const { origin } = await startServer(testCtx);
-  const a = await connectClient(origin, 'Alma');
-  const b = await connectClient(origin, 'Beto');
+  const { origin } = await startRoomServer(testCtx, { teleportIntervalMs: 0 });
+  const a = await joinRoomClient(testCtx, origin, 'Alma');
+  const b = await joinRoomClient(testCtx, origin, 'Beto');
 
   assert.deepEqual(a.welcome.meetingNotes, {
     'meeting-consejo': createEmptyMeetingNotes(),
@@ -306,8 +271,8 @@ test('meeting_notes syncs per spot, enforces proximity, presenter lock, revision
     body: '- Launch plan\n- Owners',
     baseRevision: 0,
   });
-  const updateA = await a.take('meeting_notes');
-  const updateB = await b.take('meeting_notes');
+  const updateA = await a.nextPacket('meeting_notes');
+  const updateB = await b.nextPacket('meeting_notes');
   assert.equal(updateA.action, 'update');
   assert.equal(updateA.spotId, 'meeting-consejo');
   assert.equal(updateA.notes.revision, 1);
@@ -328,7 +293,7 @@ test('meeting_notes syncs per spot, enforces proximity, presenter lock, revision
     body: 'Old draft',
     baseRevision: 0,
   });
-  const conflictB = await b.take('meeting_notes');
+  const conflictB = await b.nextPacket('meeting_notes');
   assert.equal(conflictB.action, 'sync');
   assert.equal(conflictB.conflict, true);
   assert.equal(conflictB.notes.revision, 1);
@@ -338,8 +303,8 @@ test('meeting_notes syncs per spot, enforces proximity, presenter lock, revision
 
   // Presenter lock: Alma locks Casa del Consejo -> Beto's update and clear are rejected.
   a.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
-  await a.take('meeting_presenter');
-  await b.take('meeting_presenter');
+  await a.nextPacket('meeting_presenter');
+  await b.nextPacket('meeting_presenter');
 
   b.send({
     type: 'meeting_notes',
@@ -367,8 +332,8 @@ test('meeting_notes syncs per spot, enforces proximity, presenter lock, revision
     body: '- Launch plan\n- Owners\n- Timeline',
     baseRevision: 1,
   });
-  const update2A = await a.take('meeting_notes');
-  const update2B = await b.take('meeting_notes');
+  const update2A = await a.nextPacket('meeting_notes');
+  const update2B = await b.nextPacket('meeting_notes');
   assert.equal(update2A.notes.revision, 2);
   assert.equal(update2A.notes.title, undefined);
   assert.equal(update2B.notes.revision, 2);
@@ -386,7 +351,7 @@ test('meeting_notes syncs per spot, enforces proximity, presenter lock, revision
     body: '- Rooftop music',
     baseRevision: 0,
   });
-  const miradorB = await b.take('meeting_notes');
+  const miradorB = await b.nextPacket('meeting_notes');
   assert.equal(miradorB.spotId, 'meeting-mirador');
   assert.equal(miradorB.notes.revision, 1);
   assert.equal(miradorB.notes.title, undefined);
@@ -394,7 +359,7 @@ test('meeting_notes syncs per spot, enforces proximity, presenter lock, revision
   assert.equal(a.inbox.filter((m) => m.type === 'meeting_notes').length, 0);
 
   // Late joiner receives both spots' latest notes in welcome.
-  const c = await connectClient(origin, 'Clara');
+  const c = await joinRoomClient(testCtx, origin, 'Clara');
   assert.equal(c.welcome.meetingNotes['meeting-consejo'].title, 'Agenda v2');
   assert.equal(c.welcome.meetingNotes['meeting-consejo'].revision, 2);
   assert.equal(c.welcome.meetingNotes['meeting-mirador'].title, 'Mirador Notes');
@@ -403,9 +368,9 @@ test('meeting_notes syncs per spot, enforces proximity, presenter lock, revision
   // Release presenter lock and clear meeting-consejo notes -> revision increments to 3.
   // Distant Beto (meeting-mirador) and Clara (spawn) do not receive the clear broadcast.
   a.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
-  await a.take('meeting_presenter');
-  await b.take('meeting_presenter');
-  await c.take('meeting_presenter');
+  await a.nextPacket('meeting_presenter');
+  await b.nextPacket('meeting_presenter');
+  await c.nextPacket('meeting_presenter');
 
   b.inbox.length = 0;
   c.inbox.length = 0;
@@ -415,7 +380,7 @@ test('meeting_notes syncs per spot, enforces proximity, presenter lock, revision
     spotId: 'meeting-consejo',
     baseRevision: 2,
   });
-  const clearedA = await a.take('meeting_notes');
+  const clearedA = await a.nextPacket('meeting_notes');
   assert.equal(clearedA.action, 'clear');
   assert.equal(clearedA.notes.revision, 3);
   assert.equal(clearedA.notes.title, '');
@@ -443,19 +408,22 @@ test('meeting_notes syncs per spot, enforces proximity, presenter lock, revision
   );
   assert.ok(burstPackets.length >= 1 && burstPackets.length <= 4);
 
-  a.wire.close();
-  b.wire.close();
-  c.wire.close();
+  a.ws.close();
+  b.ws.close();
+  c.ws.close();
 });
 
 test('meeting_notes isolates out-of-spot peers, hydrates on walk/teleport entry without redundant resync, and preserves 8 m bystander parity', async (testCtx) => {
-  const { origin } = await startServer(testCtx, { moveFlushIntervalMs: 10 });
+  const { origin } = await startRoomServer(testCtx, {
+    teleportIntervalMs: 0,
+    moveFlushIntervalMs: 10,
+  });
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
 
-  const author = await connectClient(origin, 'Alma');
-  const bystander = await connectClient(origin, 'Beto');
-  const distant = await connectClient(origin, 'Clara');
+  const author = await joinRoomClient(testCtx, origin, 'Alma');
+  const bystander = await joinRoomClient(testCtx, origin, 'Beto');
+  const distant = await joinRoomClient(testCtx, origin, 'Clara');
 
   await teleportToSpot(author, 'meeting-consejo');
   const bystanderTp = await teleportToSpot(bystander, 'meeting-consejo');
@@ -498,13 +466,13 @@ test('meeting_notes isolates out-of-spot peers, hydrates on walk/teleport entry 
       body: `Body for revision ${rev}`,
       baseRevision: rev - 1,
     });
-    const ack = await author.take('meeting_notes');
+    const ack = await author.nextPacket('meeting_notes');
     assert.equal(ack.action, 'update');
     assert.equal(ack.notes.revision, rev);
     assert.equal(ack.notes.title, undefined);
     assert.equal(ack.notes.body, undefined);
 
-    const bystanderPkt = await bystander.take('meeting_notes');
+    const bystanderPkt = await bystander.nextPacket('meeting_notes');
     assert.equal(bystanderPkt.action, 'update');
     assert.equal(bystanderPkt.notes.revision, rev);
     assert.equal(bystanderPkt.notes.title, `Rev ${rev} Title`);
@@ -518,7 +486,7 @@ test('meeting_notes isolates out-of-spot peers, hydrates on walk/teleport entry 
   // Distant peer teleports into meeting-consejo -> receives a single non-conflict sync at revision 3.
   distant.inbox.length = 0;
   await teleportToSpot(distant, 'meeting-consejo');
-  const syncPkt = await distant.take('meeting_notes');
+  const syncPkt = await distant.nextPacket('meeting_notes');
   assert.equal(syncPkt.action, 'sync');
   assert.equal(syncPkt.conflict, false);
   assert.equal(syncPkt.spotId, 'meeting-consejo');
@@ -545,8 +513,8 @@ test('meeting_notes isolates out-of-spot peers, hydrates on walk/teleport entry 
     body: 'Body 4',
     baseRevision: 3,
   });
-  await author.take('meeting_notes');
-  await distant.take('meeting_notes');
+  await author.nextPacket('meeting_notes');
+  await distant.nextPacket('meeting_notes');
 
   author.send({
     type: 'meeting_notes',
@@ -554,15 +522,15 @@ test('meeting_notes isolates out-of-spot peers, hydrates on walk/teleport entry 
     spotId: 'meeting-consejo',
     baseRevision: 4,
   });
-  await author.take('meeting_notes');
-  await distant.take('meeting_notes');
+  await author.nextPacket('meeting_notes');
+  await distant.nextPacket('meeting_notes');
 
   await delay(60);
   assert.equal(bystander.inbox.filter((m) => m.type === 'meeting_notes').length, 0);
 
   // Walking back inside the 10.2 m halo (to 9.6 m) hydrates bystander with a single sync at rev 5.
   await walkToRayDist(bystander, 9.6);
-  const walkSync = await bystander.take('meeting_notes');
+  const walkSync = await bystander.nextPacket('meeting_notes');
   assert.equal(walkSync.action, 'sync');
   assert.equal(walkSync.conflict, false);
   assert.equal(walkSync.spotId, 'meeting-consejo');
@@ -576,9 +544,9 @@ test('meeting_notes isolates out-of-spot peers, hydrates on walk/teleport entry 
   await delay(60);
   assert.equal(bystander.inbox.filter((m) => m.type === 'meeting_notes').length, 0);
 
-  author.wire.close();
-  bystander.wire.close();
-  distant.wire.close();
+  author.ws.close();
+  bystander.ws.close();
+  distant.ws.close();
 });
 
 test('compact author ack merges committed local draft, clears dirty state, and preserves saved toast while 8 m bystander gets update toast', () => {
@@ -1211,12 +1179,12 @@ test('Meeting Notes preserves keyboard focus on save, clear, presenter lock, and
 
 test('Meeting Notes tracks draft baseRevision for concurrent conflict detection, pauses autosave on conflict, and advances baseRevision only on explicit save', async (testCtx) => {
   setLocale('en');
-  const { origin } = await startServer(testCtx);
+  const { origin } = await startRoomServer(testCtx, { teleportIntervalMs: 0 });
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
 
-  const userA = await connectClient(origin, 'Alma');
-  const userB = await connectClient(origin, 'Beto');
+  const userA = await joinRoomClient(testCtx, origin, 'Alma');
+  const userB = await joinRoomClient(testCtx, origin, 'Beto');
   await teleportToSpot(userA, 'meeting-consejo');
   await teleportToSpot(userB, 'meeting-consejo');
 
@@ -1277,8 +1245,8 @@ test('Meeting Notes tracks draft baseRevision for concurrent conflict detection,
     body: 'Beto server text',
     baseRevision: 0,
   });
-  await userB.take('meeting_notes');
-  const remoteUpdateForA = await userA.take('meeting_notes');
+  await userB.nextPacket('meeting_notes');
+  const remoteUpdateForA = await userA.nextPacket('meeting_notes');
   assert.equal(remoteUpdateForA.notes.revision, 1);
 
   runtime.applyPacket(remoteUpdateForA);
@@ -1296,7 +1264,7 @@ test('Meeting Notes tracks draft baseRevision for concurrent conflict detection,
   assert.equal(sentPayloads[0].payload.baseRevision, 0);
 
   // Server detects revision mismatch (0 !== 1) and sends conflict sync without overwriting User B.
-  const conflictPacket = await userA.take('meeting_notes');
+  const conflictPacket = await userA.nextPacket('meeting_notes');
   assert.equal(conflictPacket.action, 'sync');
   assert.equal(conflictPacket.conflict, true);
   assert.equal(conflictPacket.notes.revision, 1);
@@ -1331,8 +1299,8 @@ test('Meeting Notes tracks draft baseRevision for concurrent conflict detection,
   assert.equal(sentPayloads[1].payload.baseRevision, 1);
   assert.equal(sentPayloads[1].payload.body, 'Alma merged edits');
 
-  const ackForA = await userA.take('meeting_notes');
-  const updateForB = await userB.take('meeting_notes');
+  const ackForA = await userA.nextPacket('meeting_notes');
+  const updateForB = await userB.nextPacket('meeting_notes');
   assert.equal(ackForA.action, 'update');
   assert.equal(ackForA.notes.revision, 2);
   assert.equal(updateForB.notes.body, 'Alma merged edits');
@@ -1345,8 +1313,8 @@ test('Meeting Notes tracks draft baseRevision for concurrent conflict detection,
   assert.equal(byId.get('meeting-notes-save').dataset.conflict, undefined);
   assert.equal(byId.get('meeting-notes-clear').disabled, false);
 
-  userA.wire.close();
-  userB.wire.close();
+  userA.ws.close();
+  userB.ws.close();
   runtime.reset();
 });
 
