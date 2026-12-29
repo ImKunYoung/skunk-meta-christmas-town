@@ -108,6 +108,7 @@ const CHAT_PIN_INTERVAL = 500;
 const CHAT_PIN_BURST = 4;
 const CHAT_IMAGE_UPLOAD_INTERVAL = 1_500;
 const CHAT_IMAGE_UPLOAD_BURST = 3;
+const CHAT_IMAGE_MAX_UNATTACHED_PER_PEER = 1;
 const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
@@ -967,15 +968,48 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return true;
     }
 
-    function evictChatAssetsForBytes(incomingBytes) {
-      while (
-        chatAssets.size > 0 &&
-        chatAssetTotalBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES
-      ) {
-        const oldestAssetId = chatAssets.keys().next().value;
-        if (oldestAssetId === undefined) break;
-        deleteChatAsset(oldestAssetId);
+    function deleteUnattachedChatAssetsForPeer(peerId) {
+      if (typeof peerId !== 'string' || !peerId) return 0;
+      let removed = 0;
+      for (const [assetId, asset] of chatAssets) {
+        if (!asset.attached && asset.uploaderId === peerId) {
+          deleteChatAsset(assetId);
+          removed += 1;
+        }
       }
+      return removed;
+    }
+
+    function evictChatAssetsForBytes(incomingBytes, uploaderId = null) {
+      let attachedBytes = 0;
+      const uploaderUnattachedIds = [];
+      const otherUnattachedIds = [];
+      for (const [assetId, asset] of chatAssets) {
+        if (asset.attached) {
+          attachedBytes += asset.bytes;
+        } else if (uploaderId && asset.uploaderId === uploaderId) {
+          uploaderUnattachedIds.push(assetId);
+        } else {
+          otherUnattachedIds.push(assetId);
+        }
+      }
+      if (attachedBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES) {
+        return false;
+      }
+      while (uploaderUnattachedIds.length >= CHAT_IMAGE_MAX_UNATTACHED_PER_PEER) {
+        const oldestOwnId = uploaderUnattachedIds.shift();
+        if (oldestOwnId === undefined) break;
+        deleteChatAsset(oldestOwnId);
+      }
+      while (chatAssetTotalBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES) {
+        const nextId =
+          uploaderUnattachedIds.length > 0
+            ? uploaderUnattachedIds.shift()
+            : otherUnattachedIds.shift();
+        if (nextId === undefined) break;
+        deleteChatAsset(nextId);
+      }
+      return chatAssetTotalBytes + incomingBytes <= CHAT_IMAGE_ROOM_MAX_BYTES;
     }
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
@@ -2972,6 +3006,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       removeViewerFromAllMeetingScreens(peer.player.id);
       prunePollVotesForPeer(peer);
       pruneReactionsForPeer(peer.player.id);
+      deleteUnattachedChatAssetsForPeer(peer.player.id);
       broadcast({ type: 'leave', id: peer.player.id });
       if (players.size === 0) {
         expireAllPendingKnocks('room_closed');
@@ -4090,7 +4125,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const width = normalizeChatImageDimension(body.width);
       const height = normalizeChatImageDimension(body.height);
       const alt = normalizeChatAttachmentAlt(body.alt ?? body.filename ?? '');
-      evictChatAssetsForBytes(buffer.length);
+      if (!evictChatAssetsForBytes(buffer.length, peer.player.id)) {
+        return { status: 507, error: 'chat_storage_full' };
+      }
       const assetId = randomUUID();
       const encodedRoomId = encodeURIComponent(id);
       const url = `/api/rooms/${encodedRoomId}/chat-assets/${assetId}`;
@@ -4920,6 +4957,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (chatPaused && !isRoomModerator(peer)) {
+          if (pendingAsset) {
+            deleteChatAsset(pendingAsset.assetId);
+          }
           sendChatError(socket, 'chat_paused', 'Room chat is paused by the host.');
           return;
         }
