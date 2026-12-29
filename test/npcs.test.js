@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { CHAT_REACTION_EMOJIS, NPC_EMOJI_REACTION_PROFILES } from '../shared/chat-reactions.js';
 import district from '../shared/district.json' with { type: 'json' };
 import {
   canStand,
@@ -1565,7 +1566,7 @@ test('createNpcSystem.setDensity scales musicSparks drawRange evenly across all 
   });
 });
 
-test('moving guitar, accordion, and violin musicians keep both arms posed for instruments while legs swing and waves override right arm', () => {
+test('moving guitar, accordion, and violin musicians keep both arms posed for instruments while legs swing and preserve right-arm instrument poses during non-talk waves', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
@@ -1674,14 +1675,27 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
         );
       }
 
-      // waveTimer > 0 must still override right arm while left arm keeps instrument pose
+      // Non-talk waveTimer > 0 must preserve right-arm instrument pose (no wave arm override)
       npc.waveTimer = 1.5;
-      sys.update(time + 0.05, 0.05, camera, 1280, 720);
+      const tWave = time + 0.05;
+      sys.update(tWave, 0.05, camera, 1280, 720);
       const wavedRightArm = extractSlotEuler(npc, 4, rightArmPos);
-      assert.ok(
-        wavedRightArm.x < -1.9,
-        `expected waveTimer > 0 to override right arm for moving ${prop}, got ${wavedRightArm.x}`,
-      );
+      if (prop === 'guitar') {
+        assert.ok(
+          wavedRightArm.x <= -0.5 && wavedRightArm.x >= -1.0,
+          `non-talk waveTimer > 0 must keep moving guitar strumming right-arm pose, got ${wavedRightArm.x}`,
+        );
+      } else if (prop === 'accordion') {
+        assert.ok(
+          Math.abs(wavedRightArm.x - -0.82) < 1e-3,
+          `non-talk waveTimer > 0 must keep moving accordionist right-arm pose (-0.82), got ${wavedRightArm.x}`,
+        );
+      } else if (prop === 'violin') {
+        assert.ok(
+          wavedRightArm.x <= -0.85 && wavedRightArm.x >= -1.65,
+          `non-talk waveTimer > 0 must keep moving violinist bowing right-arm pose, got ${wavedRightArm.x}`,
+        );
+      }
       npc.waveTimer = 0;
     }
   });
@@ -3101,6 +3115,404 @@ test('src/world.js and src/hud-session.js forward emotes, celebrations, and tran
     /world\.triggerEmote\(packet\.id,\s*packet\.emote,\s*others\.get\(packet\.id\)\)/,
     'src/hud-session.js must forward remote peer coordinates on remote emote',
   );
+});
+
+test('shared social waypoints in shared/district.json give >50% peer-greeting reachability including expansion NPCs', () => {
+  const expansionIds = new Set([
+    'npc-acantilado-host',
+    'npc-estacion-host',
+    'npc-mirador-w-host',
+    'npc-lower-musician',
+    'npc-arco-w',
+    'npc-arco-e',
+    'npc-linternas',
+    'npc-reloj',
+    'npc-alebrijes',
+    'npc-panteon',
+    'npc-flores',
+    'npc-ocaso',
+    'npc-casa-plaza',
+    'npc-casa-belfry',
+    'npc-casa-balcony',
+    'npc-casa-arco-w',
+  ]);
+
+  const ptSegDist = (p, a, b) => {
+    const dx = b[0] - a[0];
+    const dn = b[1] - a[1];
+    const lenSq = dx * dx + dn * dn;
+    let t = lenSq > 1e-12 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dn) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dn));
+  };
+
+  const segSegDist2D = (p0, p1, q0, q1) => {
+    const rx = p1[0] - p0[0];
+    const rn = p1[1] - p0[1];
+    const sx = q1[0] - q0[0];
+    const sn = q1[1] - q0[1];
+    const rxs = rx * sn - rn * sx;
+    const qpx = q0[0] - p0[0];
+    const qpn = q0[1] - p0[1];
+    if (Math.abs(rxs) > 1e-12) {
+      const t = (qpx * sn - qpn * sx) / rxs;
+      const u = (qpx * rn - qpn * rx) / rxs;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return 0;
+    }
+    return Math.min(
+      ptSegDist(p0, q0, q1),
+      ptSegDist(p1, q0, q1),
+      ptSegDist(q0, p0, p1),
+      ptSegDist(q1, p0, p1),
+    );
+  };
+
+  const npcSegments = (def) => {
+    if (def.path.length < 2 || def.speed <= 0.05) return [[def.path[0], def.path[0]]];
+    const segs = [];
+    for (let i = 0; i < def.path.length; i += 1) {
+      segs.push([def.path[i], def.path[(i + 1) % def.path.length]]);
+    }
+    return segs;
+  };
+
+  const minSameFloorDist = (a, b, floorTol = 0.8) => {
+    let best = Number.POSITIVE_INFINITY;
+    for (const [a0, a1] of npcSegments(a)) {
+      for (const [b0, b1] of npcSegments(b)) {
+        const minFa = Math.min(a0[2], a1[2]);
+        const maxFa = Math.max(a0[2], a1[2]);
+        const minFb = Math.min(b0[2], b1[2]);
+        const maxFb = Math.max(b0[2], b1[2]);
+        if (minFa - maxFb > floorTol || minFb - maxFa > floorTol) continue;
+        if (Math.abs(a0[2] - a1[2]) < 1e-4 && Math.abs(b0[2] - b1[2]) < 1e-4) {
+          best = Math.min(best, segSegDist2D(a0, a1, b0, b1));
+        } else {
+          for (let i = 0; i <= 20; i += 1) {
+            const ta = i / 20;
+            const pa = [
+              a0[0] + (a1[0] - a0[0]) * ta,
+              a0[1] + (a1[1] - a0[1]) * ta,
+              a0[2] + (a1[2] - a0[2]) * ta,
+            ];
+            for (let j = 0; j <= 20; j += 1) {
+              const tb = j / 20;
+              const pb = [
+                b0[0] + (b1[0] - b0[0]) * tb,
+                b0[1] + (b1[1] - b0[1]) * tb,
+                b0[2] + (b1[2] - b0[2]) * tb,
+              ];
+              if (Math.abs(pa[2] - pb[2]) <= floorTol) {
+                best = Math.min(best, Math.hypot(pa[0] - pb[0], pa[1] - pb[1]));
+              }
+            }
+          }
+        }
+      }
+    }
+    return best;
+  };
+
+  const isMovingDef = (def) => def.path.length >= 2 && def.speed > 0.05;
+  const reached = new Set();
+  const reachedExpansion = new Set();
+  for (let i = 0; i < district.npcs.length; i += 1) {
+    for (let j = i + 1; j < district.npcs.length; j += 1) {
+      const a = district.npcs[i];
+      const b = district.npcs[j];
+      if (!isMovingDef(a) && !isMovingDef(b)) continue;
+      if (minSameFloorDist(a, b) <= 3.2) {
+        reached.add(a.id);
+        reached.add(b.id);
+        if (expansionIds.has(a.id)) reachedExpansion.add(a.id);
+        if (expansionIds.has(b.id)) reachedExpansion.add(b.id);
+      }
+    }
+  }
+
+  assert.ok(
+    reached.size > district.npcs.length / 2,
+    `expected >50% peer-greeting reachability (>42 of 85), got ${reached.size}/85`,
+  );
+  assert.ok(
+    reachedExpansion.size >= 3,
+    `expected multiple expansion NPCs from 8b969dd in peer-greeting reachability, got ${reachedExpansion.size} (${[...reachedExpansion].join(', ')})`,
+  );
+});
+
+test('moving NPCs pause patrol and rotate body yaw toward reactYaw during reactToEmote, reactToCelebration, and reactToTransitArrival', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+    const mover = agents.find((a) => a.isMoving && a.def.id === 'npc-conductor');
+    assert.ok(mover, 'expected moving npc-conductor');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(mover.x, mover.floor + 1.6, -mover.north + 6);
+    camera.lookAt(mover.x, mover.floor + 1.1, -mover.north);
+    camera.updateMatrixWorld();
+
+    // Advance mid-segment
+    let t = 0.2;
+    sys.update(t, 0.2, camera, 1440, 900);
+
+    const scenarios = [
+      {
+        label: 'reactToEmote',
+        trigger: (x, n, f) => sys.reactToEmote('🎉', x, n, f),
+      },
+      {
+        label: 'reactToCelebration',
+        trigger: (x, n, f) => sys.reactToCelebration('concert_finale', x, n, f),
+      },
+      {
+        label: 'reactToTransitArrival',
+        trigger: (x, n, f) => sys.reactToTransitArrival('trolley', x, n, f),
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      mover.talkTimer = 0;
+      mover.greetTimer = 0;
+      mover.greetCooldown = 20;
+      mover.reactTimer = 0;
+      mover.reactCooldown = 0;
+      mover.dwellTimer = 0;
+
+      const xBefore = mover.x;
+      const nBefore = mover.north;
+      const targetX = mover.x + 3.0;
+      const targetNorth = mover.north - 2.0;
+      const expectedYaw = -Math.atan2(targetX - mover.x, targetNorth - mover.north);
+      mover.yaw = expectedYaw + Math.PI / 2;
+
+      const count = scenario.trigger(targetX, targetNorth, mover.floor);
+      assert.ok(count >= 1, `${scenario.label} must trigger moving NPC`);
+      assert.ok(mover.reactTimer > 0, `${scenario.label} must set reactTimer > 0`);
+
+      const initialYawErr = Math.abs(angleDiff(expectedYaw, mover.yaw));
+
+      // dt === 0 freezes reactTimer, yaw, headYaw, headPitch, and position
+      const frozenTimer = mover.reactTimer;
+      const frozenYaw = mover.yaw;
+      sys.update(t, 0, camera, 1440, 900);
+      assert.equal(mover.reactTimer, frozenTimer, `${scenario.label}: dt=0 must freeze reactTimer`);
+      assert.equal(mover.yaw, frozenYaw, `${scenario.label}: dt=0 must freeze yaw`);
+      assert.equal(mover.x, xBefore, `${scenario.label}: dt=0 must freeze x`);
+      assert.equal(mover.north, nBefore, `${scenario.label}: dt=0 must freeze north`);
+
+      // Stepping while reactTimer > 0 holds (x, north) and turns body yaw toward reactYaw
+      const dt = 0.05;
+      for (let f = 0; f < 15; f += 1) {
+        t += dt;
+        sys.update(t, dt, camera, 1440, 900);
+        assert.equal(mover.x, xBefore, `${scenario.label} must pause moving NPC x`);
+        assert.equal(mover.north, nBefore, `${scenario.label} must pause moving NPC north`);
+      }
+      const turnedErr = Math.abs(angleDiff(expectedYaw, mover.yaw));
+      assert.ok(
+        turnedErr < initialYawErr * 0.4,
+        `${scenario.label} must turn moving NPC body yaw toward reactYaw (${initialYawErr.toFixed(2)} -> ${turnedErr.toFixed(2)})`,
+      );
+
+      // Once reactTimer expires, moving NPC resumes walking
+      while (mover.reactTimer > 0) {
+        t += 0.1;
+        sys.update(t, 0.1, camera, 1440, 900);
+      }
+      for (let f = 0; f < 6; f += 1) {
+        t += 0.1;
+        sys.update(t, 0.1, camera, 1440, 900);
+      }
+      assert.ok(
+        Math.hypot(mover.x - xBefore, mover.north - nBefore) > 0.15,
+        `${scenario.label}: moving NPC must resume patrol after reactTimer expires`,
+      );
+    }
+  });
+});
+
+test('every CHAT_REACTION_EMOJIS entry triggers its mapped reactToEmote profile while legacy keys remain supported', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+    const musician = agents.find((a) => a.isMusical && !a.isMoving);
+    assert.ok(musician, 'expected a stationary musical NPC');
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(musician.x, musician.floor + 1.6, -musician.north + 5);
+    camera.lookAt(musician.x, musician.floor + 1.2, -musician.north);
+    camera.updateMatrixWorld();
+
+    const fallback = { duration: 1.8, wave: 1.6, pulse: 0.6, sparkPulse: 0.6, pitchBonus: 0 };
+
+    for (const { emoji } of CHAT_REACTION_EMOJIS) {
+      const profile = NPC_EMOJI_REACTION_PROFILES[emoji];
+      assert.ok(profile, `expected NPC reaction profile for ${emoji}`);
+      assert.ok(
+        profile.duration !== fallback.duration ||
+          profile.wave !== fallback.wave ||
+          profile.pulse !== fallback.pulse ||
+          profile.sparkPulse !== fallback.sparkPulse ||
+          profile.pitchBonus !== fallback.pitchBonus,
+        `profile for ${emoji} must differ from generic fallback`,
+      );
+
+      // Reset agent timers before probing each emoji
+      musician.reactTimer = 0;
+      musician.reactCooldown = 0;
+      musician.waveTimer = 0;
+      musician.phrasePulse = 0;
+      musician.talkTimer = 0;
+
+      const reacted = sys.reactToEmote(emoji, musician.x, musician.north, musician.floor);
+      assert.ok(reacted >= 1, `expected ${emoji} to trigger nearby NPC`);
+      assert.equal(
+        musician.reactTimer,
+        profile.duration,
+        `expected ${emoji} reactTimer=${profile.duration}, got ${musician.reactTimer}`,
+      );
+      assert.equal(
+        musician.waveTimer,
+        profile.wave,
+        `expected ${emoji} waveTimer=${profile.wave}, got ${musician.waveTimer}`,
+      );
+      assert.equal(
+        musician.phrasePulse,
+        profile.pulse,
+        `expected ${emoji} phrasePulse=${profile.pulse}, got ${musician.phrasePulse}`,
+      );
+      assert.ok(
+        Math.abs(musician.reactPitch - (0.06 + profile.pitchBonus)) < 1e-9,
+        `expected ${emoji} reactPitch=${0.06 + profile.pitchBonus}, got ${musician.reactPitch}`,
+      );
+    }
+
+    // Musical and festive emojis (🎸, 🎉, 🔥) produce extra sparkle emphasis over wave (👋)
+    const measureSparkLevel = (emote) => {
+      const s = new THREE.Scene();
+      const testSys = createNpcSystem(s, namesContainer, { isIndexed: () => false });
+      const m = testSys.getAgents().find((a) => a.def.id === musician.def.id);
+      const uSize = testSys.musicSparks.material.uniforms.uSize;
+      testSys.update(0, 0, camera, 1440, 900);
+      const baseSize = uSize.value;
+      testSys.reactToEmote(emote, m.x, m.north, m.floor);
+      for (const a of testSys.getAgents()) a.phrasePulse = 0;
+      testSys.update(0, 0, camera, 1440, 900);
+      return (uSize.value / baseSize - 1) / 0.55;
+    };
+
+    const waveSpark = measureSparkLevel('👋');
+    for (const festive of ['🎸', '🎉', '🔥']) {
+      const spark = measureSparkLevel(festive);
+      assert.ok(
+        spark > waveSpark + 0.3,
+        `expected festive/musical ${festive} sparkPulseLevel (${spark.toFixed(2)}) > wave (${waveSpark.toFixed(2)})`,
+      );
+    }
+
+    // Legacy string keys remain supported
+    for (const [legacy, expected] of [
+      ['wave', { duration: 2.0, wave: 1.8, pulse: 0.65, pitchBonus: 0 }],
+      ['cheer', { duration: 2.4, wave: 2.2, pulse: 0.85, pitchBonus: 0.08 }],
+      ['clap', { duration: 2.0, wave: 1.6, pulse: 0.75, pitchBonus: 0 }],
+      ['heart', { duration: 2.2, wave: 1.7, pulse: 0.8, pitchBonus: 0 }],
+    ]) {
+      musician.reactTimer = 0;
+      musician.reactCooldown = 0;
+      musician.waveTimer = 0;
+      musician.phrasePulse = 0;
+      sys.reactToEmote(legacy, musician.x, musician.north, musician.floor);
+      assert.equal(musician.reactTimer, expected.duration, `legacy ${legacy} duration`);
+      assert.equal(musician.waveTimer, expected.wave, `legacy ${legacy} wave`);
+      assert.equal(musician.phrasePulse, expected.pulse, `legacy ${legacy} pulse`);
+      assert.ok(Math.abs(musician.reactPitch - (0.06 + expected.pitchBonus)) < 1e-9);
+    }
+  });
+});
+
+test('all five instrument props preserve right-arm instrument poses during non-talk waveTimer > 0 ticks', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+
+    const agents = sys.getAgents();
+    const extractRightArmEuler = (agent) => {
+      const piece = agent.pieces.find((p) => p.slot === 4);
+      assert.ok(piece, `expected right arm piece on ${agent.def.id}`);
+      const batch = batches[piece.bucketIndex];
+      const invPiece = piece.localMatrix.clone().invert();
+      const moving =
+        agent.isMoving &&
+        agent.talkTimer <= 0 &&
+        agent.greetTimer <= 0 &&
+        agent.reactTimer <= 0 &&
+        agent.dwellTimer <= 0;
+      const rPhase = agent.isMusical ? agent.rhythmPhase : agent.stride;
+      const bodyY =
+        Math.abs(Math.sin(moving ? agent.stride : rPhase)) *
+          (moving ? 0.032 : agent.isMusical ? 0.02 : 0.012) +
+        agent.phrasePulse * 0.024;
+      const bodyMat = new THREE.Matrix4().makeRotationY(agent.yaw);
+      bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
+      const invBody = bodyMat.clone().invert();
+
+      const instMat = new THREE.Matrix4();
+      const slotMat = new THREE.Matrix4();
+      const localMat = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+      const expectedPos = new THREE.Vector3(0.23, 1.22, 0);
+      for (let k = 0; k < batch.count; k += 1) {
+        batch.getMatrixAt(k, instMat);
+        slotMat.multiplyMatrices(instMat, invPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        pos.setFromMatrixPosition(localMat);
+        if (pos.distanceTo(expectedPos) < 1e-3) {
+          euler.setFromRotationMatrix(localMat, 'XYZ');
+          return euler;
+        }
+      }
+      assert.fail(`could not locate right arm matrix for ${agent.def.id}`);
+    };
+
+    for (const prop of ['guitar', 'violin', 'trumpet', 'accordion', 'maracas']) {
+      const npc = agents.find((a) => a.def.prop === prop);
+      assert.ok(npc, `expected NPC with prop=${prop}`);
+
+      npc.talkTimer = 0;
+      npc.greetTimer = 0;
+      npc.greetCooldown = 20;
+      npc.reactTimer = 0;
+      npc.reactCooldown = 0;
+      npc.dwellTimer = 0;
+      npc.rhythmPhase = 0.5;
+
+      const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 1400);
+      camera.position.set(npc.x, npc.floor + 1.5, -npc.north + 4.0);
+      camera.lookAt(npc.x, npc.floor + 1.1, -npc.north);
+      camera.updateMatrixWorld();
+
+      // Trigger non-talk social reaction with waveTimer > 0
+      sys.reactToEmote('🎉', npc.x + 2.0, npc.north + 2.0, npc.floor);
+      assert.equal(npc.talkTimer, 0);
+      assert.ok(npc.waveTimer > 0, `expected waveTimer > 0 on ${prop} during 🎉 reaction`);
+
+      sys.update(0.3, 0.05, camera, 1280, 720);
+      const rightArm = extractRightArmEuler(npc);
+      // Wave override would have set armRx around -2.35 (+/- 0.35); instrument poses stay above -1.7
+      assert.ok(
+        rightArm.x > -1.8,
+        `non-talk waveTimer > 0 must preserve ${prop} right-arm instrument pose (not wave -2.35), got rx=${rightArm.x}`,
+      );
+    }
+  });
 });
 
 test('getAgentById returns live NPC agent reference in O(1) and null for unknown ids', () => {
