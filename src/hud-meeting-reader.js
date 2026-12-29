@@ -139,9 +139,9 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   <div id="meeting-notes-body" class="meeting-notes-body" role="tabpanel" aria-labelledby="meeting-notes-toggle" hidden>
     <div class="meeting-notes-header reflow-row">
       <p id="meeting-notes-meta" class="meeting-notes-meta"></p>
-      <span id="meeting-notes-save-state" class="meeting-notes-save-state" hidden></span>
+      <span id="meeting-notes-save-state" class="meeting-notes-save-state" role="status" aria-live="polite" aria-atomic="true"></span>
     </div>
-    <p id="meeting-notes-lock-notice" class="meeting-notes-lock-notice" hidden></p>
+    <p id="meeting-notes-lock-notice" class="meeting-notes-lock-notice" role="status" aria-live="polite" aria-atomic="true"></p>
     <div id="meeting-notes-conflict-banner" class="meeting-notes-conflict-banner reflow-row" hidden>
       <p id="meeting-notes-conflict-text" class="meeting-notes-conflict-text"></p>
       <button id="meeting-notes-load-latest" type="button" class="meeting-tool-btn meeting-notes-load-latest-btn target-min reflow-btn" data-i18n="meeting.notesLoadLatest">Load latest</button>
