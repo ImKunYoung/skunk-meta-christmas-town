@@ -2,6 +2,13 @@ export function isAriaDisabled(buttonEl) {
   return buttonEl?.getAttribute('aria-disabled') === 'true';
 }
 
+export function formatCooldownClock(totalSeconds) {
+  const clamped = Math.max(0, Math.ceil(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 function setAriaDisabled(buttonEl, disabled) {
   if (!buttonEl) return;
   if (disabled) {
@@ -14,13 +21,14 @@ function setAriaDisabled(buttonEl, disabled) {
   }
 }
 
-const BLOCKING_STATES = new Set(['reconnecting', 'offline', 'error']);
+const BLOCKING_STATES = new Set(['reconnecting', 'offline', 'error', 'kicked']);
 
 export function createConnectionBannerController({
   bannerEl,
   messageEl,
   actionsEl,
   retryButtonEl,
+  mainPlazaButtonEl = null,
   doc = typeof document !== 'undefined' ? document : null,
   focusFallback = () => {},
   announcer = null,
@@ -68,6 +76,12 @@ export function createConnectionBannerController({
     }
   }
 
+  function updateRetryLabel(text) {
+    if (retryButtonEl && typeof text === 'string') {
+      retryButtonEl.textContent = text;
+    }
+  }
+
   function hide() {
     clearTimers();
     guardFocus(bannerEl);
@@ -76,10 +90,20 @@ export function createConnectionBannerController({
     if (bannerEl) {
       bannerEl.hidden = true;
       bannerEl.removeAttribute('data-state');
+      if (bannerEl.style) bannerEl.style.borderColor = '';
     }
     updateMessage('');
     if (actionsEl) {
       actionsEl.hidden = false;
+    }
+    if (mainPlazaButtonEl) {
+      mainPlazaButtonEl.hidden = true;
+      setAriaDisabled(mainPlazaButtonEl, false);
+    }
+    retryButtonEl?.classList?.remove?.('button-quiet', 'connection-return');
+    if (retryButtonEl?.style) {
+      retryButtonEl.style.color = '';
+      retryButtonEl.style.cursor = '';
     }
     setAriaDisabled(retryButtonEl, false);
   }
@@ -95,7 +119,12 @@ export function createConnectionBannerController({
     message,
     {
       showActions = state !== 'degraded',
+      showMainPlaza = state === 'kicked',
       retryDisabled = false,
+      retryLabel = null,
+      formatRetryLabel = null,
+      enableRetryOnCountdownEnd = false,
+      onCountdownEnd = null,
       autoDismissMs = 0,
       payload = null,
       countdownSeconds = 0,
@@ -111,6 +140,7 @@ export function createConnectionBannerController({
     if (bannerEl) {
       bannerEl.dataset.state = state;
       bannerEl.hidden = false;
+      if (bannerEl.style) bannerEl.style.borderColor = state === 'kicked' ? '#e66559cc' : '';
     }
     const initialSeconds =
       typeof countdownSeconds === 'number' && Number.isFinite(countdownSeconds)
@@ -129,10 +159,33 @@ export function createConnectionBannerController({
     if (actionsEl) {
       actionsEl.hidden = !showActions;
     }
+    if (mainPlazaButtonEl) {
+      const mainPlazaVisible = Boolean(showActions && showMainPlaza);
+      if (!mainPlazaVisible) {
+        guardFocus(mainPlazaButtonEl);
+      }
+      mainPlazaButtonEl.hidden = !mainPlazaVisible;
+      setAriaDisabled(mainPlazaButtonEl, false);
+    }
+    if (typeof retryLabel === 'string') {
+      updateRetryLabel(retryLabel);
+    } else if (typeof formatRetryLabel === 'function') {
+      const initialRetryLabel = formatRetryLabel(initialSeconds);
+      if (typeof initialRetryLabel === 'string') {
+        updateRetryLabel(initialRetryLabel);
+      }
+    }
+    const muteKickedRetry = Boolean(state === 'kicked' && retryDisabled);
+    retryButtonEl?.classList?.toggle?.('button-quiet', muteKickedRetry);
+    retryButtonEl?.classList?.toggle?.('connection-return', muteKickedRetry);
+    if (retryButtonEl?.style) {
+      retryButtonEl.style.color = muteKickedRetry ? 'var(--cream)' : '';
+      retryButtonEl.style.cursor = muteKickedRetry ? 'not-allowed' : '';
+    }
     setAriaDisabled(retryButtonEl, retryDisabled);
 
     if (announcer && resolvedMessage) {
-      if (state === 'offline' || state === 'error') {
+      if (state === 'offline' || state === 'error' || state === 'kicked') {
         announcer.announceAssertive(resolvedMessage);
       } else {
         announcer.announcePolite(resolvedMessage);
@@ -147,8 +200,23 @@ export function createConnectionBannerController({
         if (typeof nextMessage === 'string') {
           updateMessage(nextMessage);
         }
+        if (typeof formatRetryLabel === 'function') {
+          const nextRetryLabel = formatRetryLabel(remaining);
+          if (typeof nextRetryLabel === 'string') {
+            updateRetryLabel(nextRetryLabel);
+          }
+        }
         if (remaining <= 0) {
           clearCountdown();
+          if (enableRetryOnCountdownEnd) {
+            retryButtonEl?.classList?.remove?.('button-quiet', 'connection-return');
+            if (retryButtonEl?.style) {
+              retryButtonEl.style.color = '';
+              retryButtonEl.style.cursor = '';
+            }
+            setAriaDisabled(retryButtonEl, false);
+          }
+          onCountdownEnd?.();
         }
       }, 1_000);
     }
@@ -167,6 +235,8 @@ export function createConnectionBannerController({
     hide,
     hideIfState,
     updateMessage,
+    updateRetryLabel,
+    setMainPlazaDisabled: (disabled) => setAriaDisabled(mainPlazaButtonEl, disabled),
     getState: () => currentState,
     getPayload: () => statePayload,
     isHidden: () => Boolean(bannerEl?.hidden),
