@@ -2945,7 +2945,7 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
   }
 
   // Every discovery event in district.json must evaluate to presence > 0 under merged speakers
-  assert.equal(district.events.length, 101, 'expected 101 discovery events');
+  assert.equal(district.events.length, 105, 'expected 105 discovery events');
   for (const ev of district.events) {
     const res = evalSpeakers({ x: ev.x, north: ev.north, floor: ev.floor, yaw: 0 }, merged);
     assert.ok(
