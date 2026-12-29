@@ -6177,69 +6177,88 @@ export function attachRoom(http, publicOrigin, options = {}) {
             );
             return;
           }
+          const rejectRoomNotFound = () => {
+            rejectJoin(socket, 1008, 'room_not_found', 'This room is no longer available.');
+          };
           let existing = rooms.get(requestedRoomId);
           if (disposeRoomIfEmpty(existing)) {
             existing = undefined;
           }
           if (!existing || existing.players.size === 0) {
-            rejectJoin(socket, 1008, 'room_not_found', 'This room is no longer available.');
-            return;
-          }
-          if (!existing.isLocked()) {
-            rejectJoin(
-              socket,
-              1008,
-              'room_not_locked',
-              'This room is open. You can join directly.',
-            );
-            return;
-          }
-          if (existing.isIpBanned(ip)) {
-            rejectJoin(
-              socket,
-              1008,
-              'banned_by_host',
-              'You were banned from this room for this session.',
-            );
-            return;
-          }
-          if (existing.isIpKicked(ip)) {
-            rejectJoin(
-              socket,
-              1008,
-              'kicked_by_host',
-              'You were removed from this room by the host. Try again later.',
-            );
-            return;
-          }
-          if (existing.isKnockDenyCoolingDown(ip)) {
-            rejectJoin(
-              socket,
-              1013,
-              'knock_denied_cooldown',
-              'Your request was recently declined. Try again shortly.',
-            );
-            return;
-          }
-          if (existing.players.size >= ROOM_CAPACITY) {
-            rejectJoin(socket, 1013, 'room_full', 'This room is full. Try again shortly.');
-            return;
-          }
-          if (existing.getPendingKnockCount() >= maxPendingKnocksPerRoom) {
-            rejectJoin(
-              socket,
-              1013,
-              'knock_queue_full',
-              'Too many visitors are waiting to enter. Try again shortly.',
-            );
+            rejectRoomNotFound();
             return;
           }
           const passcode = sanitizePasscode(message.passcode);
-          const finalizeKnock = (targetRoom, verifiedPasscodeGeneration) => {
+          const isUnlistedRoom = existing.isUnlisted();
+          if (isUnlistedRoom) {
+            if (!existing.isLocked() || !existing.hasPasscode() || !passcode) {
+              rejectRoomNotFound();
+              return;
+            }
+          } else {
+            if (!existing.isLocked()) {
+              rejectJoin(
+                socket,
+                1008,
+                'room_not_locked',
+                'This room is open. You can join directly.',
+              );
+              return;
+            }
+            if (existing.isIpBanned(ip)) {
+              rejectJoin(
+                socket,
+                1008,
+                'banned_by_host',
+                'You were banned from this room for this session.',
+              );
+              return;
+            }
+            if (existing.isIpKicked(ip)) {
+              rejectJoin(
+                socket,
+                1008,
+                'kicked_by_host',
+                'You were removed from this room by the host. Try again later.',
+              );
+              return;
+            }
+            if (existing.isKnockDenyCoolingDown(ip)) {
+              rejectJoin(
+                socket,
+                1013,
+                'knock_denied_cooldown',
+                'Your request was recently declined. Try again shortly.',
+              );
+              return;
+            }
+            if (existing.players.size >= ROOM_CAPACITY) {
+              rejectJoin(socket, 1013, 'room_full', 'This room is full. Try again shortly.');
+              return;
+            }
+            if (existing.getPendingKnockCount() >= maxPendingKnocksPerRoom) {
+              rejectJoin(
+                socket,
+                1013,
+                'knock_queue_full',
+                'Too many visitors are waiting to enter. Try again shortly.',
+              );
+              return;
+            }
+          }
+          const finalizeKnock = (
+            targetRoom,
+            verifiedPasscodeGeneration,
+            passcodeVerified = false,
+          ) => {
             if (closed || released || socket.readyState !== WebSocket.OPEN) return;
             if (socketToRoom.has(socket) || activeKnock) return;
             if (rooms.get(requestedRoomId) !== targetRoom || targetRoom.players.size === 0) {
-              rejectJoin(socket, 1008, 'room_not_found', 'This room is no longer available.');
+              rejectRoomNotFound();
+              return;
+            }
+            if (targetRoom.isUnlisted() && !passcodeVerified) {
+              rejectRoomNotFound();
               return;
             }
             if (!targetRoom.isLocked()) {
@@ -6323,6 +6342,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
                   return;
                 }
                 if (rooms.get(requestedRoomId) !== existing) {
+                  if (isUnlistedRoom || existing.isUnlisted()) {
+                    rejectRoomNotFound();
+                    return;
+                  }
                   rejectJoin(
                     socket,
                     1013,
@@ -6332,6 +6355,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
                   return;
                 }
                 if (!verified.value) {
+                  if (isUnlistedRoom || existing.isUnlisted()) {
+                    rejectRoomNotFound();
+                    return;
+                  }
                   rejectJoin(socket, 1008, 'invalid_passcode', 'Incorrect room passcode.');
                   return;
                 }
@@ -6339,10 +6366,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
                   existing.getPasscodeGeneration() !== expectedPasscodeGeneration &&
                   existing.hasPasscode()
                 ) {
+                  if (isUnlistedRoom || existing.isUnlisted()) {
+                    rejectRoomNotFound();
+                    return;
+                  }
                   rejectJoin(socket, 1008, 'invalid_passcode', 'Incorrect room passcode.');
                   return;
                 }
-                finalizeKnock(existing, expectedPasscodeGeneration);
+                finalizeKnock(existing, expectedPasscodeGeneration, true);
               } catch {
                 if (!closed && !released && socket.readyState === WebSocket.OPEN) {
                   rejectJoin(socket, 1011, 'server_error', 'Unable to knock right now.');
@@ -6353,7 +6384,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             })();
             return;
           }
-          finalizeKnock(existing, existing.getPasscodeGeneration());
+          finalizeKnock(existing, existing.getPasscodeGeneration(), false);
           return;
         }
         if (message.type === 'join') {
