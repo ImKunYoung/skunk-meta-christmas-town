@@ -635,19 +635,22 @@ test('arrival deferral: when isIndexed() is false, update() performs zero nav qu
 
 test('authored shared/district.json NPC waypoints pass canStand() and directed patrol segments pass direct moveFloor()', () => {
   const FLOOR_MATCH_TOLERANCE = 0.35;
-  assert.ok(Array.isArray(district.npcs) && district.npcs.length > 0, 'expected district.npcs');
+  assert.equal(district.npcs.length, 85, 'expected 85 authored NPCs in shared/district.json');
 
+  let totalWaypoints = 0;
+  let totalSegments = 0;
   for (const npc of district.npcs) {
     assert.ok(
       Array.isArray(npc.path) && npc.path.length > 0,
       `expected non-empty authored path for ${npc.id}`,
     );
     for (let i = 0; i < npc.path.length; i++) {
+      totalWaypoints += 1;
       const [x, north, floor] = npc.path[i];
       assert.equal(
         canStand(x, north, floor),
         true,
-        `authored waypoint ${npc.id} path[${i}] (${x}, ${north}, ${floor}) failed canStand()`,
+        `authored waypoint ${npc.id} path[${i}] (${x}, ${north}, ${floor}) failed canStand() (floorAt=${floorAt(x, north, floor)})`,
       );
     }
 
@@ -655,6 +658,7 @@ test('authored shared/district.json NPC waypoints pass canStand() and directed p
     if (!isMoving) continue;
 
     for (let s = 0; s < npc.path.length; s++) {
+      totalSegments += 1;
       const p0 = npc.path[s];
       const p1 = npc.path[(s + 1) % npc.path.length];
       const nextFloor = moveFloor(p0[0], p0[1], p1[0], p1[1], p0[2]);
@@ -669,9 +673,12 @@ test('authored shared/district.json NPC waypoints pass canStand() and directed p
       );
     }
   }
+
+  assert.equal(totalWaypoints, 178, 'expected 178 authored NPC waypoints');
+  assert.equal(totalSegments, 146, 'expected 146 directed moving NPC patrol segments');
 });
 
-test('indexed live NPCs resolve all 85 starts and 152 moving segments directly with zero A* detours, while synthetic blocked paths use budgeted A* and spark snapping', () => {
+test('indexed live NPCs resolve all 85 starts and 146 moving segments directly with zero A* detours, while synthetic blocked paths use budgeted A* and spark snapping', () => {
   withMockDom(({ namesContainer }) => {
     // Ensure the district spatial index is built so isIndexed() returns true.
     assert.notEqual(floorAt(0, 74, 0.9), undefined);
@@ -727,7 +734,23 @@ test('indexed live NPCs resolve all 85 starts and 152 moving segments directly w
       );
     }
 
-    // Every resolved polyline edge across all 53 moving NPCs (152 segments) must be direct and pass moveFloor
+    // Stationary musicians must have spark anchor vertices matching their positions
+    const liveSparkPos = sys.musicSparks.geometry.attributes.position.array;
+    const liveStationaryMusical = agents.filter((a) => a.isMusical && !a.isMoving);
+    for (const id of ['npc-cafe-marigold-gtr', 'npc-panteon-violin']) {
+      const mIdx = liveStationaryMusical.findIndex((a) => a.def.id === id);
+      assert.ok(mIdx >= 0, `expected stationary musician ${id}`);
+      const agent = liveStationaryMusical[mIdx];
+      const base = mIdx * 4 * 3;
+      assert.ok(
+        Math.abs(liveSparkPos[base] - agent.x) < 1e-4 &&
+          Math.abs(liveSparkPos[base + 1] - agent.floor) < 1e-4 &&
+          Math.abs(liveSparkPos[base + 2] - -agent.north) < 1e-4,
+        `expected musicSparks anchor for ${id} to match position`,
+      );
+    }
+
+    // Every resolved polyline edge across all 53 moving NPCs (146 segments) must be direct and pass moveFloor
     const movingAgents = agents.filter((a) => a.isMoving);
     assert.equal(movingAgents.length, 53, 'expected 53 moving NPCs');
     let totalSegments = 0;
@@ -750,7 +773,7 @@ test('indexed live NPCs resolve all 85 starts and 152 moving segments directly w
         );
       }
     }
-    assert.equal(totalSegments, 152, 'expected 152 moving NPC segments');
+    assert.equal(totalSegments, 146, 'expected 146 moving NPC segments');
 
     // Verify all 8 curved scenic corridor patrollers planned 4-segment out-and-back routes
     for (const corridorId of [
