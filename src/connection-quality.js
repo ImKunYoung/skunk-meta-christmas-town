@@ -31,7 +31,9 @@ export function createRttProbe({
   let smoothedRtt = null;
 
   function probeOnce() {
-    sendPing?.(now());
+    const ts = now();
+    sendPing?.(ts);
+    return ts;
   }
 
   function start({ reset = false } = {}) {
@@ -67,6 +69,7 @@ export function createRttProbe({
   return {
     start,
     stop,
+    probeOnce,
     handlePong,
     getRttMs: () => smoothedRtt,
     getQuality: () => classifyRttQuality(smoothedRtt),
