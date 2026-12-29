@@ -2146,7 +2146,7 @@ test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and be
   const RUNTIME_BENCH_DRAW_CALLS = 1;
   const RUNTIME_DRAW_CALL_CEILING = OVERLAY_DRAW_CALL_CEILING + RUNTIME_BENCH_DRAW_CALLS;
   const COMBINED_DRAW_CALL_CEILING = STATIC_DRAW_CALL_CEILING + RUNTIME_DRAW_CALL_CEILING;
-  // Current runtime baseline is 33,504 triangles (28,464 overlays + 5,040 benches).
+  // Current runtime baseline is 26,544 triangles (20,784 batched overlays + 5,760 benches).
   const RUNTIME_TRIANGLE_CEILING = 40_000;
 
   const { city } = reconstructCiudadScene();
@@ -2165,6 +2165,15 @@ test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and be
     return trisPerInstance * mesh.count;
   }
 
+  function countBatchedTriangles(mesh) {
+    let tris = 0;
+    for (let i = 0; i < mesh.instanceCount; i++) {
+      const range = mesh.getGeometryRangeAt(mesh.getGeometryIdAt(i));
+      if (range) tris += range.count / 3;
+    }
+    return tris;
+  }
+
   let staticBatchedDrawCalls = 0;
   city.traverse((obj) => {
     if (obj.isBatchedMesh) staticBatchedDrawCalls += 1;
@@ -2173,7 +2182,10 @@ test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and be
   let overlayDrawCalls = 0;
   let overlayTriangles = 0;
   overlays.group.traverse((obj) => {
-    if (obj.isInstancedMesh) {
+    if (obj.isBatchedMesh) {
+      overlayDrawCalls += 1;
+      overlayTriangles += countBatchedTriangles(obj);
+    } else if (obj.isInstancedMesh) {
       overlayDrawCalls += 1;
       overlayTriangles += countInstancedTriangles(obj);
     }

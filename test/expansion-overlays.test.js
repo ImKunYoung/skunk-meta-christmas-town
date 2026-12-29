@@ -65,7 +65,7 @@ test('shared/district.json provides meetingScreens and expansion overlay metadat
   assert.ok(kinds.has('trolley-infill-station'), 'expected trolley-infill-station overlay');
 });
 
-test('buildExpansionOverlays builds instanced meshes with shared MeshStandardMaterial pools and bounded draw calls', () => {
+test('buildExpansionOverlays builds BatchedMesh pools with shared MeshStandardMaterial pools and bounded draw calls', () => {
   const scene = new THREE.Scene();
   const registry = createExpansionOverlayRegistry();
   const built = buildExpansionOverlays(
@@ -79,28 +79,35 @@ test('buildExpansionOverlays builds instanced meshes with shared MeshStandardMat
 
   const stats = built.getStats();
   assert.equal(stats.overlays, overlays.length + 1);
-  assert.ok(stats.drawCalls > 0 && stats.drawCalls <= stats.overlays * 6);
+  assert.equal(
+    stats.drawCalls,
+    4,
+    `expected 4 per-material BatchedMesh draw calls, got ${stats.drawCalls}`,
+  );
   assert.ok(stats.totalInstances >= 10);
   assert.ok(
     stats.sharedMaterials <= 4,
     `expected shared material pool <= 4, got ${stats.sharedMaterials}`,
   );
 
-  const instanced = [];
+  const batched = [];
   built.group.traverse((obj) => {
-    if (obj.isInstancedMesh) {
-      instanced.push(obj);
+    if (obj.isBatchedMesh) {
+      batched.push(obj);
       assert.ok(obj.material instanceof THREE.MeshStandardMaterial);
       assert.equal(obj.matrixAutoUpdate, false);
+      assert.equal(obj.frustumCulled, true);
+      assert.equal(obj.perObjectFrustumCulled, false);
+      assert.ok(obj.boundingSphere && obj.boundingSphere.radius > 0);
     }
   });
-  assert.equal(instanced.length, stats.drawCalls);
+  assert.equal(batched.length, stats.drawCalls);
 
   // Mounting duplicate IDs is a no-op
   const prevCount = built.mount(overlays);
   assert.equal(prevCount, stats.overlays);
 
-  // Custom overlay builder registration works dynamically
+  // Custom overlay builder registration works dynamically with direct meshes
   registry.register('custom-arch', (def, { geometries, materials }) => {
     const geo = geometries.get('arch-box', () => new THREE.BoxGeometry(1, 2, 1));
     const mat = materials.get('stone', { color: 0x3b2854, roughness: 0.72 });
@@ -110,13 +117,18 @@ test('buildExpansionOverlays builds instanced meshes with shared MeshStandardMat
   });
   built.mount([{ id: 'arch-1', kind: 'custom-arch' }]);
   assert.equal(built.getStats().overlays, stats.overlays + 1);
+  assert.equal(built.getStats().drawCalls, 5);
 
   built.dispose();
   assert.equal(built.getStats().overlays, 0);
+  assert.equal(built.getStats().drawCalls, 0);
+  assert.equal(built.getStats().totalInstances, 0);
+  assert.equal(built.getStats().sharedGeometries, 0);
+  assert.equal(built.getStats().sharedMaterials, 0);
   assert.equal(scene.children.includes(built.group), false);
 });
 
-test('buildExpansionOverlays pools lantern-pavilion and plaza-kiosk instances with constant draw calls (<= 6) across 1, 5, and 20 overlays', () => {
+test('buildExpansionOverlays pools lantern-pavilion and plaza-kiosk instances with constant draw calls (3) across 1, 5, and 20 overlays', () => {
   for (const pairs of [1, 5, 20]) {
     const scene = new THREE.Scene();
     const defs = [];
@@ -147,11 +159,11 @@ test('buildExpansionOverlays pools lantern-pavilion and plaza-kiosk instances wi
     assert.equal(stats.overlays, pairs * 2);
     assert.equal(
       stats.drawCalls,
-      6,
-      `expected exactly 6 pooled draw calls for ${pairs} pavilions + ${pairs} kiosks, got ${stats.drawCalls}`,
+      3,
+      `expected exactly 3 per-material BatchedMesh draw calls for ${pairs} pavilions + ${pairs} kiosks, got ${stats.drawCalls}`,
     );
     assert.equal(stats.totalInstances, pairs * (4 * 3 + 8 + 2));
-    assert.equal(built.group.children.length, 6);
+    assert.equal(built.group.children.length, 3);
 
     built.dispose();
     assert.equal(built.getStats().drawCalls, 0);
@@ -160,7 +172,7 @@ test('buildExpansionOverlays pools lantern-pavilion and plaza-kiosk instances wi
   }
 });
 
-test('buildExpansionOverlays supports incremental mount rebuilding, per-instance color attributes, and pooled custom builders', () => {
+test('buildExpansionOverlays supports incremental mount rebuilding, per-instance colors, mixed uncolored defaults, and compatible attribute buckets', () => {
   const scene = new THREE.Scene();
   const registry = createExpansionOverlayRegistry();
   const built = buildExpansionOverlays(
@@ -201,14 +213,16 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
     assert.equal(
       built.group.children.includes(oldMesh),
       false,
-      'old bucket InstancedMesh must be removed on rebuild',
+      'old bucket BatchedMesh must be removed on rebuild',
     );
   }
 
-  // Verify per-instance color attribute on the kiosk roof bucket (hasColor = true)
-  const coloredMesh = built.group.children.find((m) => m.instanceColor !== null);
-  assert.ok(coloredMesh, 'expected colored InstancedMesh for kiosk roofs');
-  assert.equal(coloredMesh.count, 2);
+  // Verify per-instance color texture on the trim BatchedMesh (hasColor = true)
+  const coloredMesh = built.group.children.find(
+    (m) => m.isBatchedMesh && m._colorsTexture !== null,
+  );
+  assert.ok(coloredMesh, 'expected colored BatchedMesh for kiosk roofs');
+  assert.equal(coloredMesh.instanceCount, 2);
   const colorA = new THREE.Color();
   const colorB = new THREE.Color();
   coloredMesh.getColorAt(0, colorA);
@@ -216,8 +230,7 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
   assert.equal(colorA.getHex(), 0xff0000);
   assert.equal(colorB.getHex(), 0x00ff00);
 
-  // Mounting a lantern-pavilion adds 4 pavilion buckets without disturbing the 2 kiosk meshes
-  const kioskMeshesBeforePavilion = [...built.group.children];
+  // Mounting a lantern-pavilion shares stone & trim buckets and adds only the lantern-glow bucket (3 total)
   built.mount([
     {
       id: 'pav-a',
@@ -230,34 +243,81 @@ test('buildExpansionOverlays supports incremental mount rebuilding, per-instance
       secondary: '#45fff4',
     },
   ]);
-  assert.equal(built.getStats().drawCalls, 6);
-  for (const km of kioskMeshesBeforePavilion) {
-    assert.equal(
-      built.group.children.includes(km),
-      true,
-      'unaffected kiosk buckets should not be unnecessarily rebuilt when mounting a pavilion',
-    );
-  }
+  assert.equal(built.getStats().drawCalls, 3);
 
-  // Custom pooled builder shares a single bucket across multiple mounted overlays
+  // Custom pooled builder reusing trim adds 0 draw calls and only rebuilds the dirty trim bucket
+  const meshesBeforeBanner = [...built.group.children];
+  const unaffectedMeshes = meshesBeforeBanner.filter(
+    (m) => m.material.color.getHex() !== 0xffffff || m.material.emissive.getHex() === 0xffd27a,
+  );
+  assert.equal(
+    unaffectedMeshes.length,
+    2,
+    'expected stone and lantern-glow buckets to remain untouched',
+  );
+
   registry.register('pooled-banner', (def, { geometries, materials }) => {
     const geo = geometries.get('banner-geo', () => new THREE.BoxGeometry(0.4, 2.0, 0.1));
     const mat = materials.get('trim', { color: 0xffffff, roughness: 0.45 });
     const dummy = new THREE.Object3D();
     dummy.position.set(def.x ?? 0, 1, -(def.north ?? 0));
     dummy.updateMatrix();
+    const inst = { geometry: geo, material: mat, matrix: dummy.matrix.clone() };
+    if (def.color !== undefined) inst.color = def.color;
     return {
       id: def.id,
-      instances: [{ geometry: geo, material: mat, matrix: dummy.matrix.clone(), color: def.color }],
+      instances: [inst],
     };
   });
 
   built.mount([
     { id: 'banner-1', kind: 'pooled-banner', x: 1, north: 2, color: '#112233' },
-    { id: 'banner-2', kind: 'pooled-banner', x: 3, north: 4, color: '#445566' },
+    { id: 'banner-2', kind: 'pooled-banner', x: 3, north: 4 },
   ]);
-  assert.equal(built.getStats().drawCalls, 7);
+  assert.equal(
+    built.getStats().drawCalls,
+    3,
+    'new indexed prop reusing shared material must add 0 draw calls',
+  );
   assert.equal(built.getStats().overlays, 5);
+  for (const um of unaffectedMeshes) {
+    assert.equal(
+      built.group.children.includes(um),
+      true,
+      'unaffected material buckets must not be unnecessarily rebuilt when mounting a trim-only overlay',
+    );
+  }
+
+  // Uncolored instance in a colored bucket defaults to 0xffffff
+  const trimBatch = built.group.children.find(
+    (m) => m.isBatchedMesh && m.material.emissive.getHex() === 0x3a2040,
+  );
+  assert.ok(trimBatch, 'expected trim BatchedMesh');
+  const lastColor = new THREE.Color();
+  const prevColor = new THREE.Color();
+  trimBatch.getColorAt(trimBatch.instanceCount - 2, prevColor);
+  trimBatch.getColorAt(trimBatch.instanceCount - 1, lastColor);
+  assert.equal(prevColor.getHex(), 0x112233);
+  assert.equal(lastColor.getHex(), 0xffffff);
+
+  // Non-indexed custom geometry falls into a separate compatible BatchedMesh without throwing
+  registry.register('nonindexed-prop', (def, { geometries, materials }) => {
+    const geo = geometries.get('nonidx-box', () => new THREE.BoxGeometry(1, 1, 1).toNonIndexed());
+    const mat = materials.get('trim', { color: 0xffffff, roughness: 0.45 });
+    const dummy = new THREE.Object3D();
+    dummy.position.set(def.x ?? 0, 1, -(def.north ?? 0));
+    dummy.updateMatrix();
+    return {
+      id: def.id,
+      instances: [{ geometry: geo, material: mat, matrix: dummy.matrix.clone(), color: '#778899' }],
+    };
+  });
+  built.mount([{ id: 'nonidx-1', kind: 'nonindexed-prop', x: 5, north: 6 }]);
+  assert.equal(
+    built.getStats().drawCalls,
+    4,
+    'non-indexed geometry should isolate into its own compatible batch',
+  );
 
   built.dispose();
   assert.equal(built.getStats().overlays, 0);
@@ -288,9 +348,10 @@ test('station-stair and terrace-bridge overlays pool into bounded draw calls wit
     stats.sharedMaterials <= 4,
     `expected shared materials <= 4 across all overlays, got ${stats.sharedMaterials}`,
   );
-  assert.ok(
-    stats.drawCalls > 0 && stats.drawCalls <= 12,
-    `expected tightly pooled draw calls <= 12 for ${overlays.length} overlays, got ${stats.drawCalls}`,
+  assert.equal(
+    stats.drawCalls,
+    4,
+    `expected 4 per-material BatchedMesh draw calls for ${overlays.length} overlays, got ${stats.drawCalls}`,
   );
   assert.ok(stats.drawCalls <= stats.overlays * 6);
   assert.ok(
@@ -326,7 +387,7 @@ test('trolley-infill-station overlays build pooled instanced station decks, cano
   assert.equal(built.getStats().drawCalls, 0);
 });
 
-test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-kiosk in <= 7 draw calls and <= 3 shared materials', () => {
+test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-kiosk in 3 draw calls and 3 shared materials', () => {
   const scene = new THREE.Scene();
   const defs = [];
   for (let i = 0; i < 4; i++) {
@@ -364,8 +425,8 @@ test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-
   assert.equal(stats.overlays, 12);
   assert.equal(
     stats.drawCalls,
-    7,
-    `expected 7 pooled draw calls across all 3 overlay kinds, got ${stats.drawCalls}`,
+    3,
+    `expected 3 per-material BatchedMesh draw calls across all 3 overlay kinds, got ${stats.drawCalls}`,
   );
   assert.ok(stats.drawCalls <= stats.overlays * 6);
   assert.equal(stats.sharedMaterials, 3, 'cafe-terrace must reuse the 3 shared materials');
@@ -376,7 +437,7 @@ test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-
   assert.equal(built.getStats().overlays, 0);
 });
 
-test('casa-hearth overlays furnish bridged upper terrace and mid-tier Casas using shared InstancedMesh buckets and 3 shared materials', () => {
+test('casa-hearth overlays furnish bridged upper terrace and mid-tier Casas using shared BatchedMesh buckets and 3 shared materials', () => {
   const hearthDefs = overlays.filter((o) => o.kind === 'casa-hearth');
   assert.equal(hearthDefs.length, 7, 'expected 7 casa-hearth overlays in shared/district.json');
 
@@ -387,8 +448,8 @@ test('casa-hearth overlays furnish bridged upper terrace and mid-tier Casas usin
   assert.equal(stats.sharedMaterials, 3, 'casa-hearth must reuse the 3 shared materials');
   assert.equal(
     stats.drawCalls,
-    4,
-    `expected 4 pooled draw calls for casa-hearth overlays, got ${stats.drawCalls}`,
+    3,
+    `expected 3 per-material BatchedMesh draw calls for casa-hearth overlays, got ${stats.drawCalls}`,
   );
   assert.equal(stats.totalInstances, 7 * 8, 'expected 8 instanced parts per casa-hearth');
 
@@ -458,21 +519,25 @@ test('all seven overlay builders produce exact transform matrices, instance coun
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
     return built.group.children.map((mesh) => {
+      const count = mesh.isBatchedMesh ? mesh.instanceCount : mesh.count;
+      const hasColor = mesh.isBatchedMesh
+        ? mesh._colorsTexture !== null
+        : mesh.instanceColor !== null;
       const items = [];
-      for (let i = 0; i < mesh.count; i++) {
+      for (let i = 0; i < count; i++) {
         mesh.getMatrixAt(i, m);
         let color = null;
-        if (mesh.instanceColor) {
+        if (hasColor) {
           mesh.getColorAt(i, c);
           color = c.getHex();
         }
         items.push({ elements: Array.from(m.elements), color });
       }
       return {
-        geometryType: mesh.geometry.type,
+        isBatchedMesh: Boolean(mesh.isBatchedMesh),
         materialColor: mesh.material.color.getHex(),
-        hasColor: mesh.instanceColor !== null,
-        count: mesh.count,
+        hasColor,
+        count,
         items,
       };
     });
@@ -505,23 +570,28 @@ test('all seven overlay builders produce exact transform matrices, instance coun
     ]);
     assert.equal(built.getStats().totalInstances, 16);
     const buckets = readBucketInstances(built);
-    assert.equal(buckets.length, 4);
-    const [pillarBucket, plinthBucket, beamBucket, lanternBucket] = buckets;
-    assert.equal(pillarBucket.hasColor, false);
-    assert.equal(plinthBucket.hasColor, false);
+    assert.equal(buckets.length, 3);
+    const [stoneBucket, beamBucket, lanternBucket] = buckets;
+    assert.equal(stoneBucket.hasColor, false);
+    assert.equal(stoneBucket.count, 8); // 4 interleaved (pillar, plinth) pairs
     assert.equal(beamBucket.hasColor, true);
     assert.equal(lanternBucket.hasColor, true);
+
+    // Low-poly lantern geometry uses SphereGeometry(0.24, 6, 4) = 36 triangles
+    const lanternMesh = built.group.children[2];
+    const lanternRange = lanternMesh.getGeometryRangeAt(lanternMesh.getGeometryIdAt(0));
+    assert.equal(lanternRange.count / 3, 36, 'expected 36 triangles per low-poly lantern sphere');
 
     const angle0 = Math.PI / 4;
     const px0 = 10 + Math.cos(angle0) * 4;
     const pz0 = -20 + Math.sin(angle0) * 4;
     assertMatrixEqual(
-      pillarBucket.items[0].elements,
+      stoneBucket.items[0].elements,
       makeExpectedMatrix([px0, 3.3, pz0], [0, 0, 0], [1, 1, 1]),
       'lantern-pavilion pillar[0]',
     );
     assertMatrixEqual(
-      plinthBucket.items[0].elements,
+      stoneBucket.items[1].elements,
       makeExpectedMatrix([px0, 1.7, pz0], [0, 0, 0], [1, 1, 1]),
       'lantern-pavilion plinth[0]',
     );
@@ -587,15 +657,14 @@ test('all seven overlay builders produce exact transform matrices, instance coun
     ]);
     assert.equal(built.getStats().totalInstances, 22);
     const buckets = readBucketInstances(built);
-    assert.equal(buckets.length, 5);
-    const [pillarBucket, plinthBucket, beamBucket, lanternBucket, tableBucket] = buckets;
-    assert.equal(pillarBucket.count, 4);
-    assert.equal(plinthBucket.count, 6); // 4 corner plinths + 2 table pedestals
-    assert.equal(beamBucket.count, 4);
+    assert.equal(buckets.length, 3);
+    const [stoneBucket, trimBucket, lanternBucket] = buckets;
+    assert.equal(stoneBucket.count, 10); // 4 corner (pillar, plinth) pairs + 2 table pedestals
+    assert.equal(trimBucket.count, 6); // 4 beams + 2 tables
     assert.equal(lanternBucket.count, 6);
-    assert.equal(tableBucket.count, 2);
-    assert.equal(pillarBucket.hasColor, false);
-    assert.equal(plinthBucket.hasColor, false);
+    assert.equal(stoneBucket.hasColor, false);
+    assert.equal(trimBucket.hasColor, true);
+    assert.equal(lanternBucket.hasColor, true);
 
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
@@ -603,23 +672,23 @@ test('all seven overlay builders produce exact transform matrices, instance coun
     const [c0x, c0z] = toWorld(-width * 0.5, -depth * 0.5);
 
     assertMatrixEqual(
-      pillarBucket.items[0].elements,
+      stoneBucket.items[0].elements,
       makeExpectedMatrix([c0x, 3.5, c0z], [0, yaw, 0], [0.85, 0.84, 0.85]),
       'cafe-terrace corner pillar[0]',
     );
     assertMatrixEqual(
-      plinthBucket.items[0].elements,
+      stoneBucket.items[1].elements,
       makeExpectedMatrix([c0x, 2.18, c0z], [0, yaw, 0], [0.62, 0.9, 0.62]),
       'cafe-terrace rotated corner plinth[0]',
     );
     const [t0x, t0z] = toWorld(-width * 0.24, 0);
     assertMatrixEqual(
-      tableBucket.items[0].elements,
+      trimBucket.items[4].elements,
       makeExpectedMatrix([t0x, 2.78, t0z], [0, yaw, 0], [1, 1, 1]),
       'cafe-terrace table[0]',
     );
-    assert.equal(tableBucket.items[0].color, 0xffc845);
-    assert.equal(tableBucket.items[1].color, 0x45fff4);
+    assert.equal(trimBucket.items[4].color, 0xffc845);
+    assert.equal(trimBucket.items[5].color, 0x45fff4);
     built.dispose();
   }
 
@@ -715,22 +784,21 @@ test('all seven overlay builders produce exact transform matrices, instance coun
       },
     ]);
     const buckets = readBucketInstances(built);
-    assert.equal(buckets.length, 4);
-    const [stoneBoxBucket, trimBoxBucket, pillarBucket, lanternBucket] = buckets;
-    assert.equal(stoneBoxBucket.hasColor, false);
-    assert.equal(pillarBucket.hasColor, false);
+    assert.equal(buckets.length, 3);
+    const [stoneBucket, trimBoxBucket, lanternBucket] = buckets;
+    assert.equal(stoneBucket.hasColor, false);
     assert.equal(trimBoxBucket.hasColor, true);
     assert.equal(lanternBucket.hasColor, true);
-    assert.equal(pillarBucket.count, 12);
     assert.equal(lanternBucket.count, 6);
     assertMatrixEqual(
-      stoneBoxBucket.items[0].elements,
+      stoneBucket.items[0].elements,
       makeExpectedMatrix([4, 5.78, -3], [0, 0, 0], [8, 0.44, 6]),
       'trolley-infill-station deck',
     );
     const pitchX = Math.atan2(3, 4);
+    // stoneBucket contains: deck (0), roof (1), 4 deck piers (2..5), 4 canopy posts (6..9), landing (10), x-flight (11)
     assertMatrixEqual(
-      stoneBoxBucket.items[3].elements,
+      stoneBucket.items[11].elements,
       makeExpectedMatrix([10, 1.34, -3], [0, 0, pitchX], [5, 0.3, 2]),
       'trolley-infill-station x-flight',
     );
@@ -757,14 +825,14 @@ test('all seven overlay builders produce exact transform matrices, instance coun
     ]);
     assert.equal(built.getStats().totalInstances, 8);
     const buckets = readBucketInstances(built);
-    assert.equal(buckets.length, 4);
-    const [plinthBucket, pillarBucket, beamBucket, lanternBucket] = buckets;
-    assert.equal(plinthBucket.hasColor, false);
-    assert.equal(pillarBucket.hasColor, false);
+    assert.equal(buckets.length, 3);
+    const [stoneBucket, beamBucket, lanternBucket] = buckets;
+    assert.equal(stoneBucket.hasColor, false);
+    assert.equal(stoneBucket.count, 3); // plinth + 2 jambs
     assert.equal(beamBucket.hasColor, true);
     assert.equal(lanternBucket.hasColor, true);
     assertMatrixEqual(
-      plinthBucket.items[0].elements,
+      stoneBucket.items[0].elements,
       makeExpectedMatrix([12, 4.24, -40], [0, -yaw, 0], [1.15, 1.2, 0.58]),
       'casa-hearth plinth',
     );
