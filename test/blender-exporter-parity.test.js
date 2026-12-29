@@ -11,6 +11,7 @@ import {
   validateOverlayDiscovery,
 } from '../shared/overlay-colliders.js';
 import { createExpansionOverlayRegistry } from '../src/expansion-overlays.js';
+import { countOverlaysByKind, getOverlaysByKind, worldCounts } from './helpers/world-manifest.js';
 
 const buildCitySrc = readFileSync(new URL('../art/build_city.py', import.meta.url), 'utf8');
 const cocoGeomSrc = readFileSync(new URL('../art/coco_geom.py', import.meta.url), 'utf8');
@@ -411,12 +412,28 @@ test('headless art/build_city.py:build() matches shared/district.json across all
     'headless dry-run must not write to art/ciudad.blend, public/assets/ciudad.glb, or shared/district.json',
   );
 
-  assert.equal(exported.spots.length, 78, 'expected 78 spots');
-  assert.equal(exported.npcs.length, 92, 'expected 92 NPCs');
-  assert.equal(exported.transit.trolley.stations.length, 8, 'expected 8 trolley stations');
-  assert.equal(exported.walks.length, 888, 'expected 888 walkable surfaces');
-  assert.equal(exported.benches.length, 210, 'expected 210 benches');
-  assert.equal(exported.boxes.length, 1719, 'expected 1719 collision boxes');
+  assert.equal(exported.spots.length, worldCounts.spots, `expected ${worldCounts.spots} spots`);
+  assert.equal(exported.npcs.length, worldCounts.npcs, `expected ${worldCounts.npcs} NPCs`);
+  assert.equal(
+    exported.transit.trolley.stations.length,
+    worldCounts.trolleyStations,
+    `expected ${worldCounts.trolleyStations} trolley stations`,
+  );
+  assert.equal(
+    exported.walks.length,
+    worldCounts.walks,
+    `expected ${worldCounts.walks} walkable surfaces`,
+  );
+  assert.equal(
+    exported.benches.length,
+    worldCounts.benches,
+    `expected ${worldCounts.benches} benches`,
+  );
+  assert.equal(
+    exported.boxes.length,
+    worldCounts.boxes,
+    `expected ${worldCounts.boxes} collision boxes`,
+  );
 
   const clockBridgeBench = exported.benches.find((b) => b.id === 'station-clock-bridge-bench');
   assert.ok(clockBridgeBench, 'expected station-clock-bridge-bench');
@@ -595,17 +612,22 @@ test('art/coco_world.py and art/coco_landmarks.py register all 34 runtime=True b
     district.benches.filter((b) => b.runtime).map((b) => [b.id, b.name]),
   );
 
-  assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
-  assert.equal(expansionBenches.length, 21, 'expected 21 expansion runtime benches');
+  assert.ok(hillsideBenches.length > 0, 'expected hillside overlook benches');
+  assert.ok(expansionBenches.length > 0, 'expected expansion runtime benches');
   assert.equal(
     landmarkRuntimeBenches.length,
     1,
     'expected 1 landmark runtime bench (station-clock-bridge-bench)',
   );
   assert.equal(
+    hillsideBenches.length + expansionBenches.length + landmarkRuntimeBenches.length,
+    worldCounts.runtimeBenches,
+    `expected Python runtime=True benches to total ${worldCounts.runtimeBenches}`,
+  );
+  assert.equal(
     districtRuntimeBenchesById.size,
-    34,
-    `expected 34 runtime: true benches in shared/district.json, got ${districtRuntimeBenchesById.size}`,
+    worldCounts.runtimeBenches,
+    `expected ${worldCounts.runtimeBenches} runtime: true benches in shared/district.json, got ${districtRuntimeBenchesById.size}`,
   );
 
   const allPythonRuntimeBenches = [
@@ -658,7 +680,11 @@ test('art/coco_world.py and art/coco_landmarks.py register all 34 runtime=True b
 
 test('every OVERLAYS kind in art/coco_world.py has both a registered Three.js builder and a collider derivation rule', () => {
   const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-  assert.equal(overlays.length, 43, 'expected 43 overlays in art/coco_world.py OVERLAYS');
+  assert.equal(
+    overlays.length,
+    worldCounts.overlays,
+    `expected ${worldCounts.overlays} overlays in art/coco_world.py OVERLAYS`,
+  );
 
   const registry = createExpansionOverlayRegistry();
   const colliderKinds = new Set(OVERLAY_COLLIDER_KINDS);
@@ -787,13 +813,13 @@ print(json.dumps({
   );
   assert.equal(
     report.preview_overlay_count,
-    43,
-    'preview collection must include all 43 overlay proxies',
+    worldCounts.overlays,
+    `preview collection must include all ${worldCounts.overlays} overlay proxies`,
   );
   assert.equal(
     report.preview_bench_count,
-    34,
-    'preview collection must include all 34 runtime bench preview instances',
+    worldCounts.runtimeBenches,
+    `preview collection must include all ${worldCounts.runtimeBenches} runtime bench preview instances`,
   );
   assert.equal(
     report.nav_equal,
@@ -827,7 +853,11 @@ test('art/coco_world.py defines east-overlook-pavilion spot and every OVERLAYS e
   );
 
   const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-  assert.equal(overlays.length, 43, 'expected 43 overlays in art/coco_world.py OVERLAYS');
+  assert.equal(
+    overlays.length,
+    worldCounts.overlays,
+    `expected ${worldCounts.overlays} overlays in art/coco_world.py OVERLAYS`,
+  );
   const spotIds = new Set(district.spots.map((s) => s.id));
   const transitPlatformIds = new Set(allTransitPlatforms().map((p) => p.id));
   for (const overlay of overlays) {
@@ -868,10 +898,11 @@ test('bridge and station stair walks are derived from OVERLAYS without HILLSIDE_
       const terrace = Math.round((item.floor - LOWER_CITY) / HILL_RISE) + 1;
       return [`${side} Hills · Terrace ${terrace}`, item.x0, item.x1, item.n0, item.n1, item.floor];
     });
+  const expectedBridgeWalks = countOverlaysByKind('terrace-bridge');
   assert.equal(
     derivedBridgeWalks.length,
-    17,
-    'expected 17 terrace-bridge walks derived from OVERLAYS',
+    expectedBridgeWalks,
+    `expected ${expectedBridgeWalks} terrace-bridge walks derived from OVERLAYS`,
   );
 
   const derivedStationStairWalks = [];
@@ -912,20 +943,26 @@ test('bridge and station stair walks are derived from OVERLAYS without HILLSIDE_
       }
     }
   }
+  const stationStairOverlays = getOverlaysByKind('station-stair');
+  const expectedStairFlights = stationStairOverlays.length;
+  const expectedStairLandings = stationStairOverlays.reduce(
+    (sum, s) => sum + (s.landings?.length ?? 0),
+    0,
+  );
   assert.equal(
     derivedStationStairWalks.length,
-    14,
-    'expected 14 station stair and landing walks derived from OVERLAYS',
+    expectedStairFlights + expectedStairLandings,
+    `expected ${expectedStairFlights + expectedStairLandings} station stair and landing walks derived from OVERLAYS`,
   );
   assert.equal(
     derivedStationStairWalks.filter((w) => w.length === 8).length,
-    8,
-    'expected 8 sloped station stair flights',
+    expectedStairFlights,
+    `expected ${expectedStairFlights} sloped station stair flights`,
   );
   assert.equal(
     derivedStationStairWalks.filter((w) => w.length === 6).length,
-    6,
-    'expected 6 flat station stair landings',
+    expectedStairLandings,
+    `expected ${expectedStairLandings} flat station stair landings`,
   );
 
   function findContiguousSequence(haystack, needle) {

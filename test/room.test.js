@@ -35,6 +35,7 @@ import {
 } from '../shared/voice.js';
 import { createCharacter, createCharacterSystem } from '../src/character.js';
 import { buildRoomWsUrl, joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 async function openRaw(origin, options = {}, roomId) {
   const wire = new WebSocket(buildRoomWsUrl(origin, roomId), { origin, ...options });
@@ -1629,7 +1630,7 @@ test('transit teleport validates platformId across all 12 platforms, rejects unk
   assert.equal((await a.nextPacket('teleport_rejected')).reason, 'unknown_transit');
 
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 12);
+  assert.equal(platforms.length, worldCounts.transitPlatforms);
 
   // Every platform returned by allTransitPlatforms() (including both Crown Hub IDs) lands safely
   for (let i = 0; i < platforms.length; i += 1) {
@@ -2224,8 +2225,11 @@ test('invite deep links spawn guests beside live hosts, at nearest transit platf
   );
 });
 
-test('all 78 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
-  const { origin } = await startRoomServer(t, { maxConnectionsPerIp: 78, maxPlayersPerIp: 78 });
+test('all district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
+  const { origin } = await startRoomServer(t, {
+    maxConnectionsPerIp: worldCounts.spots,
+    maxPlayersPerIp: worldCounts.spots,
+  });
   const centerBlockedIds = new Set([
     'cafe-plaza-terrace',
     'cafe-gallery-west',
@@ -2234,7 +2238,7 @@ test('all 78 district spots including center-blocked spots spawn guests safely o
     'guitar-bazaar',
     'cafe-cantina-musica',
   ]);
-  assert.equal(spots.length, 78);
+  assert.equal(spots.length, worldCounts.spots);
 
   for (const spot of spots) {
     const client = await joinRoomClient(t, origin, 'SpotGuest', { invite: { spotId: spot.id } });

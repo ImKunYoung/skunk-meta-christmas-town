@@ -28,6 +28,7 @@ import {
   photoZoomToFov,
 } from '../src/photo-zoom.js';
 import { withMockDom } from './helpers/mock-dom.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 test('clipCameraSegment returns 1 in open space and clamps before box, OBB, and circle obstacles', () => {
   const nav = createNavigation({
@@ -1088,7 +1089,7 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
       self: { x: 0, north: 78, floor: 0 },
       photoCapturing: false,
       spottedAlebrijes,
-      alebrijes: new Array(10).fill(sampleDef),
+      alebrijes: new Array(worldCounts.alebrijes).fill(sampleDef),
       world,
       updatePhotoUI: () => {},
       loadPhotoModule: async () => ({
@@ -1191,14 +1192,17 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
   assert.ok(fb.toasts[0].title.startsWith('photo.copyFallbackTitle:'));
   assert.ok(fb.toasts[0].detail.startsWith('photo.copyFallbackAlebrijeDetail:'));
 
-  // 9/10 -> 10/10 photo sighting fires alebrije_swoop celebration, milestone toast, and polite announcement
-  const ninePriorIds = Array.from({ length: 9 }, (_, i) => `alebrije-prior-${i}`);
+  // (N-1)/N -> N/N photo sighting fires alebrije_swoop celebration, milestone toast, and polite announcement
+  const priorIds = Array.from(
+    { length: worldCounts.alebrijes - 1 },
+    (_, i) => `alebrije-prior-${i}`,
+  );
   const finalCapture = await runCapture({
     mode: 'download',
     sighting: sightingPayload,
-    initialSpottedIds: ninePriorIds,
+    initialSpottedIds: priorIds,
   });
-  assert.equal(finalCapture.spottedAlebrijes.size, 10);
+  assert.equal(finalCapture.spottedAlebrijes.size, worldCounts.alebrijes);
   assert.equal(finalCapture.swoopCalls.length, 1);
   assert.equal(finalCapture.swoopCalls[0].archetype, sampleDef.archetype);
   assert.deepEqual(finalCapture.celebrations, [
@@ -1226,21 +1230,21 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
     mode: 'copy',
     copyMethod: 'clipboard',
     sighting: noArchPayload,
-    initialSpottedIds: ninePriorIds,
+    initialSpottedIds: priorIds,
     includeCelebrate: false,
   });
-  assert.equal(noArchFinal.spottedAlebrijes.size, 10);
+  assert.equal(noArchFinal.spottedAlebrijes.size, worldCounts.alebrijes);
   assert.equal(noArchFinal.swoopCalls[0].archetype, null);
   assert.equal(noArchFinal.toasts.length, 2);
   assert.ok(noArchFinal.toasts[0].title.startsWith('photo.copiedTitle:'));
   assert.ok(noArchFinal.toasts[1].title.startsWith('toast.alebrijesCompleteTitle:'));
 
-  // Repeated photo when already at 10/10 must not replay completion milestone
-  const tenSpottedIds = [...ninePriorIds, sampleDef.id];
+  // Repeated photo when already at N/N must not replay completion milestone
+  const fullSpottedIds = [...priorIds, sampleDef.id];
   const repeatAtFull = await runCapture({
     mode: 'download',
     sighting: sightingPayload,
-    initialSpottedIds: tenSpottedIds,
+    initialSpottedIds: fullSpottedIds,
   });
   assert.equal(repeatAtFull.queryArgs.length, 0);
   assert.equal(repeatAtFull.swoopCalls.length, 0);

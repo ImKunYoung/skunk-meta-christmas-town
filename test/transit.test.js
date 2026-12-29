@@ -24,6 +24,7 @@ import '../src/i18n.js';
 import { nearestTransitPlatform } from '../src/journal.js';
 import { createLocalPathfinder } from '../src/pathfinding.js';
 import { computeCableCarEta, createTransitSystem } from '../src/transit.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 function countGeometryTriangles(geom) {
   return geom.index ? geom.index.count / 3 : geom.attributes.position.count / 3;
@@ -947,8 +948,8 @@ test('nearestBoardable suppresses countdown ETAs and exposes instant station war
   assert.ok(central, 'expected central station');
   assert.equal(
     stations.length,
-    8,
-    'expected 8 trolley stations including NW, West Mirador, South, and Lower City infill stops',
+    worldCounts.trolleyStations,
+    `expected ${worldCounts.trolleyStations} trolley stations including NW, West Mirador, South, and Lower City infill stops`,
   );
 
   // Unpaused at Estación Central still returns a numeric ETA countdown
@@ -1293,10 +1294,18 @@ test('large frame delta crossing multiple trolley stations docks at the earliest
 
 test('all eight trolley stations support standability, platform matching, boarding, disembarking, ETA, and infill stair walking', () => {
   const stations = transit.trolley.stations;
-  assert.equal(stations.length, 8, 'expected 8 trolley stations');
+  assert.equal(
+    stations.length,
+    worldCounts.trolleyStations,
+    `expected ${worldCounts.trolleyStations} trolley stations`,
+  );
   const trolleyMeta = getTransitVehicle('trolley-red');
   assert.ok(trolleyMeta, 'expected trolley-red metadata');
-  assert.equal(trolleyMeta.platforms.length, 8, 'server vehicle metadata must sync all 8 stations');
+  assert.equal(
+    trolleyMeta.platforms.length,
+    worldCounts.trolleyStations,
+    `server vehicle metadata must sync all ${worldCounts.trolleyStations} stations`,
+  );
 
   // Verify max nonstop leg length is strictly below 275 m
   const loopLen = trolleyMeta.sampler.length;
@@ -1340,7 +1349,12 @@ test('all eight trolley stations support standability, platform matching, boardi
   const disembarkedIds = new Set();
 
   let simTime = 0;
-  for (let step = 0; step < 1200 && (boardedIds.size < 8 || waitedIds.size < 8); step++) {
+  for (
+    let step = 0;
+    step < 1200 &&
+    (boardedIds.size < worldCounts.trolleyStations || waitedIds.size < worldCounts.trolleyStations);
+    step++
+  ) {
     simTime += 0.25;
     sys.update(simTime, 0.25);
     scene.updateMatrixWorld(true);
@@ -1365,9 +1379,21 @@ test('all eight trolley stations support standability, platform matching, boardi
     }
   }
 
-  assert.equal(boardedIds.size, 8, 'expected boarding at all 8 trolley stations');
-  assert.equal(disembarkedIds.size, 8, 'expected disembarking at all 8 trolley stations');
-  assert.equal(waitedIds.size, 8, 'expected waiting ETAs at all 8 trolley stations');
+  assert.equal(
+    boardedIds.size,
+    worldCounts.trolleyStations,
+    `expected boarding at all ${worldCounts.trolleyStations} trolley stations`,
+  );
+  assert.equal(
+    disembarkedIds.size,
+    worldCounts.trolleyStations,
+    `expected disembarking at all ${worldCounts.trolleyStations} trolley stations`,
+  );
+  assert.equal(
+    waitedIds.size,
+    worldCounts.trolleyStations,
+    `expected waiting ETAs at all ${worldCounts.trolleyStations} trolley stations`,
+  );
 
   // Verify continuous walking down both infill stair towers from platform to street level
   const walkTo = (start, waypoints) => {
@@ -1802,7 +1828,11 @@ test('cable cars stay in 1.0-cycle opposition with 52s symmetric headways, <=32.
 test('West Mirador and Lower City infill stops provide < 60 m default-budget A* walking routes to nearby landmarks', () => {
   const pathfinder = createLocalPathfinder({ floorAt, canStand, moveFloor });
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 12, 'expected 12 transit platforms');
+  assert.equal(
+    platforms.length,
+    worldCounts.transitPlatforms,
+    `expected ${worldCounts.transitPlatforms} transit platforms`,
+  );
 
   const cases = [
     ['cafe-mirador-west', 'trolley:west-mirador'],

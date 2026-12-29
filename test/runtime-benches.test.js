@@ -4,10 +4,15 @@ import * as THREE from 'three';
 import { benches } from '../shared/navigation.js';
 import { expandDistrictNav } from '../shared/navigation-core.js';
 import { createRuntimeBenches } from '../src/expansion-overlays.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 test('createRuntimeBenches renders all runtime hillside, plaza, station balcony, and casa benches in one shared InstancedMesh', () => {
   const runtimeDefs = benches.filter((b) => b.runtime);
-  assert.equal(runtimeDefs.length, 34, 'expected 34 runtime benches');
+  assert.equal(
+    runtimeDefs.length,
+    worldCounts.runtimeBenches,
+    `expected ${worldCounts.runtimeBenches} runtime benches`,
+  );
 
   const scene = new THREE.Scene();
   const handle = createRuntimeBenches(scene, benches);
@@ -62,7 +67,11 @@ test('createRuntimeBenches renders all 34 instances after Vite bench tuple compa
 
   const expanded = expandDistrictNav({ benches: compactBenches, benchLabels });
   const runtimeDefs = expanded.benches.filter((b) => b.runtime);
-  assert.equal(runtimeDefs.length, 34, 'expected 34 runtime benches after expansion');
+  assert.equal(
+    runtimeDefs.length,
+    worldCounts.runtimeBenches,
+    `expected ${worldCounts.runtimeBenches} runtime benches after expansion`,
+  );
 
   for (let i = 0; i < benches.length; i++) {
     if (benches[i].runtime) {
@@ -75,8 +84,8 @@ test('createRuntimeBenches renders all 34 instances after Vite bench tuple compa
   const scene = new THREE.Scene();
   const handle = createRuntimeBenches(scene, expanded.benches);
   assert.ok(handle, 'expected runtime bench handle from expanded benches');
-  assert.equal(handle.count, 34);
-  assert.equal(handle.mesh.count, 34);
+  assert.equal(handle.count, worldCounts.runtimeBenches);
+  assert.equal(handle.mesh.count, worldCounts.runtimeBenches);
   assert.equal(scene.children.length, 1);
 
   handle.dispose();

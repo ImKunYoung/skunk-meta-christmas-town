@@ -27,6 +27,7 @@ import {
   t,
 } from '../src/i18n.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 function createMockElement(tagName, { id = '', ns = null } = {}) {
   const attrs = new Map();
@@ -1359,7 +1360,7 @@ test('District Map tracks Residents and Alebrijes progress, subtabs, selection, 
 test('District Map enables Warp button on all 12 transit pins and invokes onTeleport with targetType transit', async () => {
   const { allTransitPlatforms } = await import('../shared/navigation.js');
   const expectedPlatforms = allTransitPlatforms();
-  assert.equal(expectedPlatforms.length, 12);
+  assert.equal(expectedPlatforms.length, worldCounts.transitPlatforms);
 
   const teleports = [];
   const harness = setupDistrictMapHarness({
@@ -1549,8 +1550,8 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
 
     const landmarkPins = byId.get('modal-map-landmarks').children;
     const transitPins = byId.get('modal-map-transit').children;
-    assert.equal(landmarkPins.length, 67);
-    assert.equal(transitPins.length, 12);
+    assert.equal(landmarkPins.length, worldCounts.nonStationSpots);
+    assert.equal(transitPins.length, worldCounts.transitPlatforms);
 
     // Transit filter dims all 65 non-station landmarks and leaves all 12 transit hub pins unobstructed
     const filterBar = byId.get('map-filter-bar');
@@ -1628,7 +1629,11 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const crownSpot = spots.find((s) => s.id === 'station-crown-hub');
     const crownTitle = localizeSpot(crownSpot).name;
     const journalBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
-    assert.equal(journalBtns.length, 78, 'Exploration Journal must keep all 78 landmarks');
+    assert.equal(
+      journalBtns.length,
+      worldCounts.spots,
+      `Exploration Journal must keep all ${worldCounts.spots} landmarks`,
+    );
     assert.ok(
       landmarkPins.some((pin) => pin.getAttribute('data-pin-id') === 'east-overlook-pavilion'),
       'expected east-overlook-pavilion landmark pin on district map',

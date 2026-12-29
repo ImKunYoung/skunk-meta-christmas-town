@@ -13,6 +13,7 @@ import '../src/i18n.js';
 import { SPOT_EN } from '../src/locale-data-en.js';
 import { SPOT_KO } from '../src/locale-data-ko.js';
 import { CABLE_CAR_ACCENT_PALETTE, resolveCableCarAccentColor } from '../src/transit.js';
+import { countOverlaysByKind, worldCounts } from './helpers/world-manifest.js';
 
 test('normalizeTrolleySpecs computes evenly spaced route offsets when entries omit offset', () => {
   const specs = normalizeTrolleySpecs([
@@ -54,7 +55,11 @@ test('resolveCableCarAccentColor supports palette names, numeric hex, hex string
 
 test('shared/district.json provides meetingScreens and expansion overlay metadata across plazas and Lower City', () => {
   assert.ok(meetingScreens.length >= 2, 'expected meetingScreens in shared/district.json');
-  assert.equal(overlays.length, 43, 'expected 43 expansion overlays in shared/district.json');
+  assert.equal(
+    overlays.length,
+    worldCounts.overlays,
+    `expected ${worldCounts.overlays} expansion overlays in shared/district.json`,
+  );
   const kinds = new Set(overlays.map((o) => o.kind));
   assert.ok(kinds.has('lantern-pavilion'), 'expected lantern-pavilion overlay');
   assert.ok(kinds.has('plaza-kiosk'), 'expected plaza-kiosk overlay');
@@ -334,10 +339,11 @@ test('station-stair and terrace-bridge overlays pool into bounded draw calls wit
     stationStairs.length >= 8,
     `expected >= 8 station-stair overlays, got ${stationStairs.length}`,
   );
+  const expectedBridgeCount = countOverlaysByKind('terrace-bridge');
   assert.equal(
     terraceBridges.length,
-    17,
-    `expected 17 terrace-bridge overlays including 4 Terrace 6 skywalks, got ${terraceBridges.length}`,
+    expectedBridgeCount,
+    `expected ${expectedBridgeCount} terrace-bridge overlays including 4 Terrace 6 skywalks, got ${terraceBridges.length}`,
   );
   for (const id of [
     'bridge-west-x34-s-t6',
@@ -378,12 +384,17 @@ test('station-stair and terrace-bridge overlays pool into bounded draw calls wit
 
 test('trolley-infill-station overlays build pooled instanced station decks, canopies, and stairs for all four infill stops', () => {
   const infillDefs = overlays.filter((o) => o.kind === 'trolley-infill-station');
-  assert.equal(infillDefs.length, 4, 'expected 4 trolley-infill-station overlays in district.json');
+  const expectedInfillCount = countOverlaysByKind('trolley-infill-station');
+  assert.equal(
+    infillDefs.length,
+    expectedInfillCount,
+    `expected ${expectedInfillCount} trolley-infill-station overlays in district.json`,
+  );
 
   const scene = new THREE.Scene();
   const built = buildExpansionOverlays(scene, infillDefs);
   const stats = built.getStats();
-  assert.equal(stats.overlays, 4);
+  assert.equal(stats.overlays, infillDefs.length);
   assert.ok(stats.totalInstances >= 40, 'expected decks, canopies, lanterns, piers, and stairs');
   assert.ok(
     stats.drawCalls > 0 && stats.drawCalls <= 6,
@@ -451,27 +462,40 @@ test('buildExpansionOverlays pools cafe-terrace with lantern-pavilion and plaza-
 
 test('casa-hearth overlays furnish bridged upper terrace and mid-tier Casas using shared BatchedMesh buckets and 3 shared materials', () => {
   const hearthDefs = overlays.filter((o) => o.kind === 'casa-hearth');
-  assert.equal(hearthDefs.length, 9, 'expected 9 casa-hearth overlays in shared/district.json');
+  const expectedHearthCount = countOverlaysByKind('casa-hearth');
+  assert.equal(
+    hearthDefs.length,
+    expectedHearthCount,
+    `expected ${expectedHearthCount} casa-hearth overlays in shared/district.json`,
+  );
 
   const scene = new THREE.Scene();
   const built = buildExpansionOverlays(scene, hearthDefs);
   const stats = built.getStats();
-  assert.equal(stats.overlays, 9);
+  assert.equal(stats.overlays, hearthDefs.length);
   assert.equal(stats.sharedMaterials, 3, 'casa-hearth must reuse the 3 shared materials');
   assert.equal(
     stats.drawCalls,
     3,
     `expected 3 per-material BatchedMesh draw calls for casa-hearth overlays, got ${stats.drawCalls}`,
   );
-  assert.equal(stats.totalInstances, 9 * 8, 'expected 8 instanced parts per casa-hearth');
+  assert.equal(
+    stats.totalInstances,
+    hearthDefs.length * 8,
+    'expected 8 instanced parts per casa-hearth',
+  );
 
   built.dispose();
   assert.equal(built.getStats().drawCalls, 0);
   assert.equal(built.getStats().overlays, 0);
 });
 
-test('all 43 expansion overlays satisfy the spot/transit/structural discovery contract and east-overlook-pavilion is localized', () => {
-  assert.equal(overlays.length, 43, 'expected 43 overlays in shared/district.json');
+test('all expansion overlays satisfy the spot/transit/structural discovery contract and east-overlook-pavilion is localized', () => {
+  assert.equal(
+    overlays.length,
+    worldCounts.overlays,
+    `expected ${worldCounts.overlays} overlays in shared/district.json`,
+  );
   const registry = createExpansionOverlayRegistry();
   for (const kind of OVERLAY_COLLIDER_KINDS) {
     assert.ok(registry.get(kind), `expected overlay builder for kind "${kind}"`);

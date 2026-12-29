@@ -19,6 +19,7 @@ import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-o
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { freezeStaticMatrices } from '../src/world.js';
 import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 const rootDir = new URL('../', import.meta.url);
 
@@ -2200,8 +2201,16 @@ test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and be
   const overlayStats = overlays.getStats();
 
   try {
-    assert.equal(overlayStats.overlays, 43, 'expected all 43 expansion overlays mounted');
-    assert.equal(runtimeBenches.count, 34, 'expected all 34 runtime benches mounted');
+    assert.equal(
+      overlayStats.overlays,
+      worldCounts.overlays,
+      `expected all ${worldCounts.overlays} expansion overlays mounted`,
+    );
+    assert.equal(
+      runtimeBenches.count,
+      worldCounts.runtimeBenches,
+      `expected all ${worldCounts.runtimeBenches} runtime benches mounted`,
+    );
     assert.ok(
       staticBatchedDrawCalls > 0 && staticBatchedDrawCalls <= STATIC_DRAW_CALL_CEILING,
       `expected static BatchedMesh draw calls in (0, ${STATIC_DRAW_CALL_CEILING}], got ${staticBatchedDrawCalls}`,

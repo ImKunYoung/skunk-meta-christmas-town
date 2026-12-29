@@ -21,6 +21,7 @@ import {
   deriveRuntimeBenchColliders,
   deriveRuntimeColliders,
 } from '../shared/overlay-colliders.js';
+import { countSolidOverlayProps, worldCounts } from './helpers/world-manifest.js';
 
 const FLOOR_EPSILON = 1e-6;
 
@@ -2678,10 +2679,11 @@ test('derived runtime colliders block all 92 solid overlay prop footprints and a
     }
   }
 
+  const expectedSolidProps = countSolidOverlayProps(district.overlays);
   assert.equal(
     solidProps.length,
-    92,
-    'expected 92 solid overlay prop footprints across 18 overlays',
+    expectedSolidProps,
+    `expected ${expectedSolidProps} solid overlay prop footprints across overlays`,
   );
 
   // Verify server navigation (shared/navigation.js) blocks all 92 solid overlay props.
@@ -2695,7 +2697,11 @@ test('derived runtime colliders block all 92 solid overlay prop footprints and a
 
   // Verify server navigation blocks all 34 runtime: true benches.
   const runtimeBenches = district.benches.filter((b) => b.runtime);
-  assert.equal(runtimeBenches.length, 34, 'expected 34 runtime benches');
+  assert.equal(
+    runtimeBenches.length,
+    worldCounts.runtimeBenches,
+    `expected ${worldCounts.runtimeBenches} runtime benches`,
+  );
   for (const b of runtimeBenches) {
     assert.equal(
       canStand(b.x, b.north, b.floor),
@@ -2835,12 +2841,24 @@ function validateAuthoredNpcs(npcs) {
 
 test('authored NPCs: every waypoint passes canStand() without snapping and every moving segment passes direct moveFloor()', () => {
   const { npcs } = district;
-  assert.equal(npcs.length, 92, `expected 92 authored NPCs, got ${npcs.length}`);
+  assert.equal(
+    npcs.length,
+    worldCounts.npcs,
+    `expected ${worldCounts.npcs} authored NPCs, got ${npcs.length}`,
+  );
 
   const { failures, totalWaypoints, totalSegments } = validateAuthoredNpcs(npcs);
   assert.deepEqual(failures, [], `authored NPC navigation failures:\n${failures.join('\n')}`);
-  assert.equal(totalWaypoints, 189, `expected 189 authored waypoints, got ${totalWaypoints}`);
-  assert.equal(totalSegments, 154, `expected 154 directed moving segments, got ${totalSegments}`);
+  assert.equal(
+    totalWaypoints,
+    worldCounts.npcWaypoints,
+    `expected ${worldCounts.npcWaypoints} authored waypoints, got ${totalWaypoints}`,
+  );
+  assert.equal(
+    totalSegments,
+    worldCounts.npcMovingSegments,
+    `expected ${worldCounts.npcMovingSegments} directed moving segments, got ${totalSegments}`,
+  );
 
   // Regression spot checks for Estación Central staircase and Arrival Gate walls
   const valeria = npcs.find((n) => n.id === 'npc-station-commuter-1');

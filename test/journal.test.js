@@ -16,6 +16,7 @@ import {
 } from '../src/journal.js';
 import { createNpcSystem } from '../src/npcs.js';
 import { withMockDom } from './helpers/mock-dom.js';
+import { worldCounts, worldIds } from './helpers/world-manifest.js';
 
 function createMemoryStorage() {
   const store = new Map();
@@ -78,7 +79,7 @@ test('loadProgress handles corrupt JSON gracefully', () => {
 
 test('spotCategory maps every district landmark kind to a valid filter category', () => {
   const allowed = new Set(['transit', 'cafes', 'shrines', 'shops']);
-  assert.equal(spots.length, 78);
+  assert.equal(spots.length, worldCounts.spots);
   for (const spot of spots) {
     const cat = spotCategory(spot.kind);
     assert.ok(allowed.has(cat), `Unexpected category ${cat} for spot kind ${spot.kind}`);
@@ -92,27 +93,19 @@ test('spotCategory maps every district landmark kind to a valid filter category'
   const transitHubs = spots.filter((spot) => spotCategory(spot.kind) === 'transit');
   assert.equal(
     transitHubs.length,
-    11,
-    'expected all 11 unique physical transit terminals in transit',
+    worldCounts.stationSpots,
+    `expected all ${worldCounts.stationSpots} unique physical transit terminals in transit`,
   );
-  assert.deepEqual(transitHubs.map((spot) => spot.id).sort(), [
-    'grand-central-station',
-    'station-acantilado-noroeste',
-    'station-ciudad-baja',
-    'station-crown-hub',
-    'station-mercado-oeste',
-    'station-mirador-este',
-    'station-mirador-estrellas',
-    'station-mirador-oeste',
-    'station-panteon-norte',
-    'station-puerta-sur',
-    'station-sala-mirador',
-  ]);
+  const transitHubIdList = transitHubs.map((spot) => spot.id).sort();
+  assert.deepEqual(transitHubIdList, worldIds.stationSpots);
+  for (const requiredId of ['grand-central-station', 'station-crown-hub']) {
+    assert.ok(transitHubIdList.includes(requiredId), `expected ${requiredId} in transit hubs`);
+  }
 });
 
 test('districtOf, nearestTransitPlatform, and groupByDistrict work across all spots and platforms', () => {
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 12);
+  assert.equal(platforms.length, worldCounts.transitPlatforms);
 
   for (const [spotId, expectedPlatformId] of [
     ['cafe-mirador-west', 'trolley:west-mirador'],
@@ -154,7 +147,7 @@ test('districtOf, nearestTransitPlatform, and groupByDistrict work across all sp
 
   const grouped = groupByDistrict(spots, (s) => districtOf(s.x, s.north, s.floor));
   const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
-  assert.equal(total, 78);
+  assert.equal(total, worldCounts.spots);
 });
 
 test('loadProgress and saveProgress persist all 11 physical transit terminal spot IDs', () => {
@@ -164,7 +157,7 @@ test('loadProgress and saveProgress persist all 11 physical transit terminal spo
   const transitHubIds = spots
     .filter((spot) => spotCategory(spot.kind) === 'transit')
     .map((spot) => spot.id);
-  assert.equal(transitHubIds.length, 11);
+  assert.equal(transitHubIds.length, worldCounts.stationSpots);
 
   saveProgress(new Set(transitHubIds), new Set(), storage);
   const loaded = loadProgress(validSpots, validEvents, storage);
