@@ -1503,8 +1503,10 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
     self: { id: 'me', x: 0, north: 78, floor: 0 },
     world: { yaw: 0 },
     cocoAudio: {
-      playAlebrijeSwoop: (pan, archetype) => swoopCalls.push({ pan, archetype }),
-      playAlebrijeChime: (pan, archetype) => chimeCalls.push({ pan, archetype }),
+      playAlebrijeSwoop: (pan, archetype, gainScale) =>
+        swoopCalls.push({ pan, archetype, gainScale }),
+      playAlebrijeChime: (pan, archetype, gainScale) =>
+        chimeCalls.push({ pan, archetype, gainScale }),
     },
     Math,
     Number,
@@ -1515,7 +1517,10 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
     sandbox,
   );
 
-  // Local swoop to the east at yaw=0 pans right (+0.75) with matching archetype
+  const expectedCurve = (dist) =>
+    dist >= 96 ? 0 : dist <= 18 ? 1 : (1 - (dist - 18) / (96 - 18)) ** 2.2;
+
+  // Local swoop to the east at 20m pans right (+0.75) with matching archetype and slight attenuation
   assert.equal(
     playAlebrijeEmoteAudio(
       {
@@ -1534,8 +1539,9 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   assert.equal(swoopCalls.length, 1);
   assert.equal(swoopCalls[0].archetype, 'jaguar');
   assert.ok(Math.abs(swoopCalls[0].pan - 0.75) < 1e-6);
+  assert.ok(Math.abs(swoopCalls[0].gainScale - expectedCurve(20)) < 1e-6);
 
-  // Local stardust burst (clap/heart/Reduced Motion) to the west pans left (-0.75) via playAlebrijeChime
+  // Local stardust burst (clap/heart/Reduced Motion) at 18m reference distance plays at full gain (1.0)
   assert.equal(
     playAlebrijeEmoteAudio(
       {
@@ -1554,8 +1560,9 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   assert.equal(chimeCalls.length, 1);
   assert.equal(chimeCalls[0].archetype, 'owl');
   assert.ok(Math.abs(chimeCalls[0].pan - -0.75) < 1e-6);
+  assert.equal(chimeCalls[0].gainScale, 1);
 
-  // Nearby remote reaction within audible range plays panned audio
+  // Mid-range remote reaction (40m) plays panned audio attenuated along the power curve
   assert.equal(
     playAlebrijeEmoteAudio(
       {
@@ -1573,6 +1580,26 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   );
   assert.equal(swoopCalls.length, 2);
   assert.equal(swoopCalls[1].archetype, 'quetzal');
+  assert.ok(Math.abs(swoopCalls[1].gainScale - expectedCurve(40)) < 1e-6);
+  assert.ok(swoopCalls[1].gainScale < 0.6 && swoopCalls[1].gainScale > 0.4);
+
+  // Near-cutoff remote reaction (85m, rawGain ~= 0.013 < 0.03 audibility floor) stays silent
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-canal-owl',
+        type: 'stardust',
+        emote: 'heart',
+        archetype: 'owl',
+        x: 85,
+        y: 28,
+        north: 78,
+      },
+      true,
+    ),
+    false,
+  );
+  assert.equal(chimeCalls.length, 1, 'sub-floor remote reaction must not play audio');
 
   // Distant remote reaction outside audible range stays silent
   assert.equal(
@@ -1592,6 +1619,43 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   );
   assert.equal(swoopCalls.length, 2, 'out-of-range remote reaction must not play audio');
   assert.equal(chimeCalls.length, 1);
+
+  // Distant local reactions (> 96m, e.g. 130m) remain softly audible at the 0.15 minimum floor
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-summit-eagle',
+        type: 'swoop',
+        emote: 'wave',
+        archetype: 'eagle',
+        x: 130,
+        y: 46,
+        north: 78,
+      },
+      false,
+    ),
+    true,
+  );
+  assert.equal(swoopCalls.length, 3);
+  assert.equal(swoopCalls[2].gainScale, 0.15);
+
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-summit-eagle',
+        type: 'stardust',
+        emote: 'clap',
+        archetype: 'eagle',
+        x: -130,
+        y: 46,
+        north: 78,
+      },
+      false,
+    ),
+    true,
+  );
+  assert.equal(chimeCalls.length, 2);
+  assert.equal(chimeCalls[1].gainScale, 0.15);
 
   // Verify case 'emote' invokes playAlebrijeEmoteAudio for both local and remote emotes
   assert.match(

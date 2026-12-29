@@ -2305,8 +2305,10 @@ export function createCocoAudio() {
     }
   }
 
-  function playAlebrijeSwoop(pan = 0, archetype = null) {
+  function playAlebrijeSwoop(pan = 0, archetype = null, gainScale = 1) {
     if (sfxVolume <= 0) return;
+    const scale = Number.isFinite(gainScale) ? Math.max(0, Math.min(1, gainScale)) : 1;
+    if (scale <= 0) return;
     const c = ensureContext();
     if (!c) return;
     const safePan = Number.isFinite(pan) ? pan : 0;
@@ -2316,7 +2318,7 @@ export function createCocoAudio() {
     const palette = resolveAlebrijePalette(archetype);
 
     try {
-      scheduleWingSweep(now, 0.66, 0.14, palette.sweep, dest);
+      scheduleWingSweep(now, 0.66, 0.14 * scale, palette.sweep, dest);
 
       const { voice, notes, step, dur, vol } = palette;
       for (let i = 0; i < notes.length; i++) {
@@ -2325,7 +2327,7 @@ export function createCocoAudio() {
           midi(notes[i]),
           now + 0.04 + i * step,
           dur + i * 0.08,
-          i === 1 || i === 2 ? vol * 1.04 : vol,
+          (i === 1 || i === 2 ? vol * 1.04 : vol) * scale,
           dest,
         );
       }
@@ -2334,8 +2336,10 @@ export function createCocoAudio() {
     }
   }
 
-  function playAlebrijeChime(pan = 0, archetype = null) {
+  function playAlebrijeChime(pan = 0, archetype = null, gainScale = 1) {
     if (sfxVolume <= 0) return;
+    const scale = Number.isFinite(gainScale) ? Math.max(0, Math.min(1, gainScale)) : 1;
+    if (scale <= 0) return;
     const c = ensureContext();
     if (!c) return;
     const safePan = Number.isFinite(pan) ? pan : 0;
@@ -2353,7 +2357,7 @@ export function createCocoAudio() {
           midi(notes[i]),
           now + i * (step * 0.85),
           dur * 0.65 + i * 0.05,
-          vol * 0.72,
+          vol * 0.72 * scale,
           dest,
         );
       }
