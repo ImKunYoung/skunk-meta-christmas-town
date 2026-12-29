@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import * as THREE from 'three';
 import { alebrijes, allTransitPlatforms, events, npcs, spots } from '../shared/navigation.js';
-import { t } from '../src/i18n.js';
+import { localizeNpc, t } from '../src/i18n.js';
 import {
   districtOf,
   groupByDistrict,
@@ -504,4 +504,90 @@ test('resident and alebrije completion milestones fire once on transition to tot
     1,
     'reloaded completed alebrije save must not replay alebrije_swoop',
   );
+});
+
+test('finishNpcTalk scopes district and discovered flags, gates repeat until core lines finish, and queries hasNearby at sightline distance >= 92m', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
+
+  const talkCalls = [];
+  const hasNearbyArgs = [];
+  const npcDef = npcs[0];
+  const npcAgent = {
+    id: npcDef.id,
+    def: npcDef,
+    lineCursor: 1,
+    x: 10,
+    north: 20,
+    floor: 0,
+  };
+
+  let playerRegion = 'Marigold Bridge';
+  const npcRegion = 'Arrival Gate';
+  const discoveredSpots = new Set(['arrival-checkpoint']);
+
+  const sandbox = {
+    self: { x: 11, north: 20, floor: 0, angle: 0 },
+    activeAction: { type: 'npc', npc: npcAgent },
+    place: 'Marigold Bridge',
+    regionAt: (x) => (x === npcAgent.x ? [npcRegion] : [playerRegion]),
+    discoveredSpots,
+    metNpcs: new Set([npcDef.id]),
+    npcs,
+    NPC_TALK_CELEBRATE: {},
+    world: {
+      npcs: {
+        talk: (_agent, _px, _pn, ctx) => {
+          talkCalls.push(ctx);
+          return { name: npcDef.name, role: npcDef.role, text: 'Hola!' };
+        },
+        syncMetNpcs: () => {},
+      },
+      alebrijes: {
+        hasNearby: (x, north, maxDist) => {
+          hasNearbyArgs.push({ x, north, maxDist });
+          return true;
+        },
+      },
+      celebrate: () => {},
+    },
+    cocoAudio: { playNpcTalkChime: () => {} },
+    persistJournalProgress: () => {},
+    districtMap: { syncProgress: () => {} },
+    localizeNpc,
+    t,
+    showToast: () => {},
+  };
+
+  const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+  // Mismatched region, arrival-checkpoint only, and lineCursor < lines.length
+  triggerInteraction();
+  assert.equal(hasNearbyArgs.length, 1);
+  assert.ok(
+    hasNearbyArgs[0].maxDist >= 92,
+    `expected finishNpcTalk to pass sightline maxDist >= 92m to hasNearby, got ${hasNearbyArgs[0].maxDist}`,
+  );
+  assert.equal(talkCalls[0].alebrije, true);
+  assert.equal(talkCalls[0].district, '', 'mismatched player/NPC region must not set district');
+  assert.equal(
+    talkCalls[0].discovered,
+    false,
+    'arrival-checkpoint alone must not trigger discovered context',
+  );
+  assert.equal(
+    talkCalls[0].repeat,
+    false,
+    'repeat must remain false while lineCursor < def.lines.length',
+  );
+
+  // Matching region, second discovered spot, and lineCursor >= localized core lines length
+  playerRegion = 'Arrival Gate';
+  discoveredSpots.add('cenote-cave');
+  npcAgent.lineCursor = localizeNpc(npcDef).lines.length;
+  triggerInteraction();
+  assert.equal(talkCalls[1].district, 'Arrival Gate');
+  assert.equal(talkCalls[1].discovered, true);
+  assert.equal(talkCalls[1].repeat, true);
 });
