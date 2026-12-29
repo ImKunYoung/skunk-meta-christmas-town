@@ -1374,6 +1374,7 @@ export function createHudSession(bridge) {
       if (!meetingRuntime) {
         meetingRuntime = mod.createPrivateMeetingRuntime({
           mountSlideReader: mod.mountMeetingSlideReader,
+          hudEl: hud,
           hudStack,
           getElementById: get,
           applyStaticLocale,
@@ -8211,6 +8212,18 @@ export function createHudSession(bridge) {
 
   function setChatOpen(open) {
     const isOpen = Boolean(open);
+    const isNarrowCoarse =
+      Boolean(coarsePointer?.matches) &&
+      (window.matchMedia?.('(max-width: 420px)')?.matches ?? window.innerWidth <= 420);
+    if (isOpen && isNarrowCoarse && typeof meetingRuntime !== 'undefined') {
+      meetingRuntime?.collapsePanels?.({ restoreFocusTo: [chatToggle] });
+    }
+    if (!isOpen && !chatBody.hidden && typeof restoreFocusBeforeHide === 'function') {
+      restoreFocusBeforeHide(chatBody, {
+        candidates: [chatToggle],
+        fallback: typeof focusWorld === 'function' ? focusWorld : null,
+      });
+    }
     hud.dataset.chatOpen = String(isOpen);
     chatBody.hidden = !isOpen;
     chatToggle.textContent = isOpen ? '−' : '+';

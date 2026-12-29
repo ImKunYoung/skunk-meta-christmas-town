@@ -196,6 +196,7 @@ export function formatMeetingSlideAnnouncement(slide, { presenter = '', t: trans
 }
 
 export function createPrivateZoneHudController({
+  hudEl = null,
   badgeEl = null,
   labelEl = null,
   spotlightBadgeEl = null,
@@ -360,6 +361,36 @@ export function createPrivateZoneHudController({
     }
   }
 
+  function resolveHudEl() {
+    return (
+      hudEl ??
+      slideReaderEl?.closest?.('#hud') ??
+      resolveDoc(
+        slideReaderEl,
+        slideToggleEl,
+        timerToggleEl,
+        pollToggleEl,
+        notesToggleEl,
+      )?.getElementById?.('hud') ??
+      null
+    );
+  }
+
+  function isAnyMeetingTabExpanded() {
+    return Boolean(slideExpanded || timerExpanded || pollExpanded || notesExpanded);
+  }
+
+  function syncMeetingDrawerState() {
+    const targetHud = resolveHudEl();
+    if (!targetHud) return;
+    const isOpen = isAnyMeetingTabExpanded() && !slideReaderEl?.hidden;
+    if (targetHud.dataset) {
+      targetHud.dataset.meetingDrawerOpen = String(isOpen);
+    } else {
+      targetHud.setAttribute?.('data-meeting-drawer-open', String(isOpen));
+    }
+  }
+
   function syncDisclosurePanel(toggleEl, bodyEl, expanded) {
     toggleEl?.setAttribute?.('aria-selected', String(expanded));
     setElementHidden(bodyEl, !expanded, {
@@ -401,7 +432,23 @@ export function createPrivateZoneHudController({
             : notesBodyEl;
     syncDisclosurePanel(toggleEl, bodyEl, nextExpanded);
     syncTabRovingState();
+    syncMeetingDrawerState();
     return nextExpanded;
+  }
+
+  function collapsePanels({ restoreFocusTo = null } = {}) {
+    if (Array.isArray(restoreFocusTo) && slideReaderEl) {
+      restoreFocusBeforeHide(slideReaderEl, {
+        doc: resolveDoc(slideReaderEl, slideToggleEl, timerToggleEl, pollToggleEl, notesToggleEl),
+        candidates: restoreFocusTo,
+        fallback: focusWorld,
+      });
+    }
+    if (slideExpanded) setSlideExpanded(false);
+    if (timerExpanded) setTimerExpanded(false);
+    if (pollExpanded) setPollExpanded(false);
+    if (notesExpanded) setNotesExpanded(false);
+    syncMeetingDrawerState();
   }
 
   function setSlideExpanded(expanded) {
@@ -1385,9 +1432,11 @@ export function createPrivateZoneHudController({
       });
       if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
       renderSlidePresenter(null);
+      syncMeetingDrawerState();
       return null;
     }
     slideReaderEl.hidden = false;
+    syncMeetingDrawerState();
     if (slideReaderEl.dataset) {
       slideReaderEl.dataset.spotId = slide.spotId || zone.id;
     }
@@ -1467,6 +1516,7 @@ export function createPrivateZoneHudController({
         announcer?.resetKey?.(MEETING_TIMER_ANNOUNCE_KEY);
         announcer?.resetKey?.(MEETING_NOTES_ANNOUNCE_KEY);
       }
+      syncMeetingDrawerState();
     },
   });
 
@@ -1632,6 +1682,7 @@ export function createPrivateZoneHudController({
     syncDisclosurePanel(pollToggleEl, pollBodyEl, pollExpanded);
     syncDisclosurePanel(notesToggleEl, notesBodyEl, notesExpanded);
     syncTabRovingState();
+    syncMeetingDrawerState();
     shell.render();
   }
 
@@ -1645,6 +1696,7 @@ export function createPrivateZoneHudController({
     getActiveSpotlightZone: shell.getActiveSpotlightZone,
     setActiveZone: shell.setActiveZone,
     bindMeetingElements,
+    collapsePanels,
     setSlideExpanded,
     setTimerExpanded,
     setPollExpanded,
@@ -2298,6 +2350,7 @@ export function applyMeetingNotesPacket(
 
 export function createPrivateMeetingRuntime({
   mountSlideReader,
+  hudEl = null,
   hudStack = null,
   getElementById = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null),
   applyStaticLocale = null,
@@ -2460,6 +2513,7 @@ export function createPrivateMeetingRuntime({
   const notesClearEl = getElementById('meeting-notes-clear');
 
   const controller = createPrivateZoneHudController({
+    hudEl: hudEl ?? getElementById('hud'),
     slideReaderEl,
     slideToggleEl,
     slideBodyEl,
@@ -3500,6 +3554,7 @@ export function createPrivateMeetingRuntime({
     replayBufferedState,
     handleLocalSlideStep,
     refreshLocale: () => controller.refreshLocale(),
+    collapsePanels: (options) => controller.collapsePanels(options),
     reset,
   };
 }
