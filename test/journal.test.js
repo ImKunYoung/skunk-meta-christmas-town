@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import * as THREE from 'three';
 import { alebrijes, allTransitPlatforms, events, npcs, spots } from '../shared/navigation.js';
-import { t } from '../src/i18n.js';
+import { localizeNpc, t } from '../src/i18n.js';
 import {
   districtOf,
   groupByDistrict,
@@ -537,6 +537,7 @@ test('finishNpcTalk scopes district and discovered flags, gates repeat until cor
     cocoAudio: { playNpcTalkChime: () => {} },
     persistJournalProgress: () => {},
     districtMap: { syncProgress: () => {} },
+    localizeNpc,
     t,
     showToast: () => {},
   };
@@ -563,10 +564,10 @@ test('finishNpcTalk scopes district and discovered flags, gates repeat until cor
     'repeat must remain false while lineCursor < def.lines.length',
   );
 
-  // Matching region, second discovered spot, and lineCursor >= def.lines.length
+  // Matching region, second discovered spot, and lineCursor >= localized core lines length
   playerRegion = 'Arrival Gate';
   discoveredSpots.add('cenote-cave');
-  npcAgent.lineCursor = npcDef.lines.length;
+  npcAgent.lineCursor = localizeNpc(npcDef).lines.length;
   triggerInteraction();
   assert.equal(talkCalls[1].district, 'Arrival Gate');
   assert.equal(talkCalls[1].discovered, true);
