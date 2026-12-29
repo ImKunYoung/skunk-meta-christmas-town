@@ -5,7 +5,12 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import district from '../shared/district.json' with { type: 'json' };
 import { allTransitPlatforms } from '../shared/navigation.js';
-import { validateOverlayDiscovery } from '../shared/overlay-colliders.js';
+import {
+  deriveOverlayColliders,
+  OVERLAY_COLLIDER_KINDS,
+  validateOverlayDiscovery,
+} from '../shared/overlay-colliders.js';
+import { createExpansionOverlayRegistry } from '../src/expansion-overlays.js';
 
 const buildCitySrc = readFileSync(new URL('../art/build_city.py', import.meta.url), 'utf8');
 const cocoGeomSrc = readFileSync(new URL('../art/coco_geom.py', import.meta.url), 'utf8');
@@ -571,18 +576,59 @@ test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matchi
   assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
 });
 
-test('art/coco_world.py registers runtime=True benches (12 HILLSIDE_OVERLOOK_BENCHES + EXPANSION_RUNTIME_BENCHES) matching shared/district.json', () => {
+test('art/coco_world.py and art/coco_landmarks.py register all 32 runtime=True benches (12 hillside + 19 expansion + station-clock-bridge-bench) with exact ID parity against shared/district.json', () => {
   const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
   const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
   const expansionEntries = extractAssignedLiteral(cocoWorldSrc, 'EXPANSION_RUNTIME_BENCHES');
   const expansionBenches = expansionEntries.map(({ id, name }) => ({ id, name }));
+
+  const clockBridgeMatch = cocoLandmarksSrc.match(
+    /place_bench\(\s*inst_col,\s*mesh\.layout,\s*archetypes,\s*['"](station-clock-bridge-bench)['"],\s*['"]([^'"]+)['"],[\s\S]*?runtime\s*=\s*True\s*,?\s*\)/,
+  );
+  assert.ok(
+    clockBridgeMatch,
+    'expected station-clock-bridge-bench to be placed with runtime=True in art/coco_landmarks.py',
+  );
+  const landmarkRuntimeBenches = [{ id: clockBridgeMatch[1], name: clockBridgeMatch[2] }];
+
   const districtRuntimeBenchesById = new Map(
     district.benches.filter((b) => b.runtime).map((b) => [b.id, b.name]),
   );
 
   assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
   assert.equal(expansionBenches.length, 19, 'expected 19 expansion runtime benches');
-  for (const bench of [...hillsideBenches, ...expansionBenches]) {
+  assert.equal(
+    landmarkRuntimeBenches.length,
+    1,
+    'expected 1 landmark runtime bench (station-clock-bridge-bench)',
+  );
+  assert.equal(
+    districtRuntimeBenchesById.size,
+    32,
+    `expected 32 runtime: true benches in shared/district.json, got ${districtRuntimeBenchesById.size}`,
+  );
+
+  const allPythonRuntimeBenches = [
+    ...hillsideBenches,
+    ...expansionBenches,
+    ...landmarkRuntimeBenches,
+  ];
+  const pythonRuntimeIds = new Set(allPythonRuntimeBenches.map((b) => b.id));
+  assert.equal(
+    pythonRuntimeIds.size,
+    allPythonRuntimeBenches.length,
+    'expected unique IDs across all Python runtime=True benches',
+  );
+
+  const sortedPythonIds = [...pythonRuntimeIds].sort();
+  const sortedDistrictIds = [...districtRuntimeBenchesById.keys()].sort();
+  assert.deepEqual(
+    sortedPythonIds,
+    sortedDistrictIds,
+    'Python runtime=True bench ID set must exactly match runtime: true benches in shared/district.json',
+  );
+
+  for (const bench of allPythonRuntimeBenches) {
     assert.equal(
       districtRuntimeBenchesById.get(bench.id),
       bench.name,
@@ -607,6 +653,167 @@ test('art/coco_world.py registers runtime=True benches (12 HILLSIDE_OVERLOOK_BEN
     populateBody,
     /for\s+bench\s+in\s+EXPANSION_RUNTIME_BENCHES:[\s\S]*?layout\.add_bench\([\s\S]*?runtime\s*=\s*True/,
     'populate_npcs_and_path_events() must register EXPANSION_RUNTIME_BENCHES with runtime=True',
+  );
+});
+
+test('every OVERLAYS kind in art/coco_world.py has both a registered Three.js builder and a collider derivation rule', () => {
+  const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
+  assert.equal(overlays.length, 37, 'expected 37 overlays in art/coco_world.py OVERLAYS');
+
+  const registry = createExpansionOverlayRegistry();
+  const colliderKinds = new Set(OVERLAY_COLLIDER_KINDS);
+  const overlayKinds = new Set();
+
+  for (const overlay of overlays) {
+    overlayKinds.add(overlay.kind);
+    assert.equal(
+      typeof registry.get(overlay.kind),
+      'function',
+      `art/coco_world.py overlay "${overlay.id}" uses kind "${overlay.kind}" missing from createExpansionOverlayRegistry() in src/expansion-overlays.js`,
+    );
+    assert.ok(
+      colliderKinds.has(overlay.kind),
+      `art/coco_world.py overlay "${overlay.id}" uses kind "${overlay.kind}" missing from OVERLAY_COLLIDER_KINDS in shared/overlay-colliders.js`,
+    );
+    const derived = deriveOverlayColliders([overlay]);
+    assert.ok(
+      Array.isArray(derived.boxes) && Array.isArray(derived.obbs) && Array.isArray(derived.circles),
+      `deriveOverlayColliders must return collider arrays for overlay "${overlay.id}" (${overlay.kind})`,
+    );
+  }
+
+  for (const kind of colliderKinds) {
+    assert.equal(
+      typeof registry.get(kind),
+      'function',
+      `collider kind "${kind}" in shared/overlay-colliders.js is missing from createExpansionOverlayRegistry()`,
+    );
+  }
+  assert.deepEqual(
+    [...overlayKinds].sort(),
+    [...colliderKinds].sort(),
+    'OVERLAYS kinds in art/coco_world.py must match OVERLAY_COLLIDER_KINDS in shared/overlay-colliders.js',
+  );
+
+  // Guardrail: an unregistered kind must be rejected by both the Three.js registry and collider schema.
+  const unknownKind = 'unregistered-overlay-kind';
+  assert.equal(registry.get(unknownKind), null, 'unknown kind must not resolve a Three.js builder');
+  assert.equal(
+    colliderKinds.has(unknownKind),
+    false,
+    'unknown kind must not be present in OVERLAY_COLLIDER_KINDS',
+  );
+  const unknownErrors = validateOverlayDiscovery({
+    id: 'synthetic-unknown',
+    kind: unknownKind,
+    discovery: { type: 'structural' },
+  });
+  assert.ok(
+    unknownErrors.some((msg) => msg.includes('unsupported kind')),
+    `expected validateOverlayDiscovery to reject unsupported kind, got: ${unknownErrors.join('; ')}`,
+  );
+});
+
+test('art/build_city.py opt-in include_runtime_previews populates preview collection without mutating nav payload or glTF export', () => {
+  const mtimesBefore = trackedArtifactPaths.map((p) => statSync(p).mtimeMs);
+  const pythonBin = process.env.PYTHON || 'python3';
+  const artDir = fileURLToPath(new URL('../art', import.meta.url));
+  const script = `
+import contextlib, io, json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(artDir)})
+import export_district_dry_run as dry_run
+bpy = dry_run.install_bpy_stub()
+with contextlib.redirect_stdout(io.StringIO()):
+    import build_city
+    layout_default = build_city.build()
+    scene_default = bpy.context.window_manager.windows[0].scene
+    default_cols = [c.name for c in scene_default.collection.children]
+
+    layout_preview = build_city.build(include_runtime_previews=True)
+    scene_preview = bpy.context.window_manager.windows[0].scene
+    bpy.context.scene = scene_preview
+    preview_cols = [c for c in scene_preview.collection.children if c.name == build_city.RUNTIME_PREVIEW_COLLECTION]
+    preview_objs = [o.name for o in preview_cols[0].objects] if preview_cols else []
+
+    observed = {}
+    def fake_save_blend(filepath):
+        observed['blend_has_preview'] = any(
+            c.name == build_city.RUNTIME_PREVIEW_COLLECTION for c in scene_preview.collection.children
+        )
+        Path(filepath).write_bytes(b'BLEND')
+        return {'FINISHED'}
+
+    def fake_export_gltf(**kwargs):
+        observed['gltf_has_preview'] = any(
+            c.name == build_city.RUNTIME_PREVIEW_COLLECTION for c in scene_preview.collection.children
+        )
+        Path(kwargs['filepath']).write_bytes(b'GLB')
+        return {'FINISHED'}
+
+    bpy.ops.wm.save_as_mainfile = fake_save_blend
+    bpy.ops.export_scene.gltf = fake_export_gltf
+    with tempfile.TemporaryDirectory() as tmpdir:
+        build_city.export(layout_preview, root=tmpdir, skip_optimize=True)
+
+    observed['after_export_has_preview'] = any(
+        c.name == build_city.RUNTIME_PREVIEW_COLLECTION for c in scene_preview.collection.children
+    )
+
+print(json.dumps({
+    'preview_collection_name': build_city.RUNTIME_PREVIEW_COLLECTION,
+    'default_has_preview': build_city.RUNTIME_PREVIEW_COLLECTION in default_cols,
+    'preview_collection_count': len(preview_cols),
+    'preview_overlay_count': sum(1 for n in preview_objs if n.startswith('PreviewOverlay_')),
+    'preview_bench_count': sum(1 for n in preview_objs if n.startswith('PreviewBench_')),
+    'nav_equal': build_city.build_nav_payload(layout_default) == build_city.build_nav_payload(layout_preview),
+    'observed': observed,
+}))
+`;
+  const stdout = execFileSync(pythonBin, ['-c', script], { encoding: 'utf8' });
+  const mtimesAfter = trackedArtifactPaths.map((p) => statSync(p).mtimeMs);
+  assert.deepEqual(
+    mtimesAfter,
+    mtimesBefore,
+    'headless preview verification must not modify tracked art/ or public/assets/ files',
+  );
+
+  const report = JSON.parse(stdout);
+  assert.equal(report.default_has_preview, false, 'default build() must omit preview collection');
+  assert.equal(
+    report.preview_collection_count,
+    1,
+    'build(include_runtime_previews=True) must create one preview collection',
+  );
+  assert.equal(
+    report.preview_overlay_count,
+    37,
+    'preview collection must include all 37 overlay proxies',
+  );
+  assert.equal(
+    report.preview_bench_count,
+    32,
+    'preview collection must include all 32 runtime bench preview instances',
+  );
+  assert.equal(
+    report.nav_equal,
+    true,
+    'include_runtime_previews=True must not mutate build_nav_payload(layout)',
+  );
+  assert.equal(
+    report.observed.blend_has_preview,
+    true,
+    'art/ciudad.blend save must retain the runtime preview collection for artists',
+  );
+  assert.equal(
+    report.observed.gltf_has_preview,
+    false,
+    'export_scene.gltf must exclude the runtime preview collection from public/assets/ciudad.glb',
+  );
+  assert.equal(
+    report.observed.after_export_has_preview,
+    true,
+    'export() must re-link the runtime preview collection after glTF export finishes',
   );
 });
 
