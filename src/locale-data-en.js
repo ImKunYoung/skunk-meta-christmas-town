@@ -911,9 +911,19 @@ export const SPOT_EN = {
     subtitle: 'North Sanctuary Trolley Station · Upper Terrace Platform',
     action: 'Ring Departure Bell & Board Trolley',
   },
+  'station-acantilado-noroeste': {
+    name: 'Estación Acantilado Noroeste',
+    subtitle: 'Northwest Cliff Trolley Station · Elevated Tower Platform',
+    action: 'Ring Departure Bell & Board Trolley',
+  },
   'station-mercado-oeste': {
     name: 'Estación Mercado Oeste',
     subtitle: 'West Market Trolley Station · Mercado Platform',
+    action: 'Ring Departure Bell & Board Trolley',
+  },
+  'station-puerta-sur': {
+    name: 'Estación Puerta Sur',
+    subtitle: 'South Gate Trolley Station · Arrival Overpass Platform',
     action: 'Ring Departure Bell & Board Trolley',
   },
   'station-crown-hub': {

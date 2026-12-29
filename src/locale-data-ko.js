@@ -494,9 +494,19 @@ export const SPOT_KO = {
     subtitle: '북쪽 성소 순환 트램 승강장',
     action: '출발 종 울리고 트램 탑승 준비',
   },
+  'station-acantilado-noroeste': {
+    name: 'Estación Acantilado Noroeste 북서쪽 절벽역',
+    subtitle: '북서쪽 절벽 순환 트램 승강장',
+    action: '출발 종 울리고 트램 탑승 준비',
+  },
   'station-mercado-oeste': {
     name: 'Estación Mercado Oeste 서쪽 시장역',
     subtitle: '서쪽 시장 순환 트램 승강장',
+    action: '출발 종 울리고 트램 탑승 준비',
+  },
+  'station-puerta-sur': {
+    name: 'Estación Puerta Sur 남쪽 관문역',
+    subtitle: '남쪽 관문 순환 트램 승강장',
     action: '출발 종 울리고 트램 탑승 준비',
   },
   'station-crown-hub': {

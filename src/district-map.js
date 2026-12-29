@@ -14,8 +14,11 @@ export { mountDistrictMapModal } from './district-map-modal.js';
 import {
   createBackgroundInertController,
   findAdjacentEntry,
+  isFocusableElement,
   reconcileChildren,
   resolveTablistNavigationIndex,
+  setElementDisabled,
+  setElementHidden,
   syncTabElementState,
   wireFocusTrap,
 } from './focus.js';
@@ -881,7 +884,7 @@ export function createDistrictMap({
 
     if (wasFocusedInList) {
       if (focusedItemKey !== null && itemMap.has(focusedItemKey)) {
-        if (document.activeElement !== activeEl && typeof activeEl.focus === 'function') {
+        if (document.activeElement !== activeEl && isFocusableElement(activeEl)) {
           activeEl.focus({ preventScroll: true });
         }
       } else {
@@ -1355,7 +1358,9 @@ export function createDistrictMap({
   function renderDetailCard({ forceMeasure = false } = {}) {
     if (!selectedPin) {
       if (!detailCard.hidden || lastDetailRenderKey !== '' || lastHasDetailCard !== false) {
-        detailCard.hidden = true;
+        setElementHidden(detailCard, true, {
+          candidates: [getActiveTabBtn(), tabVisitorsBtn, tabJournalBtn, mapSearchInput, closeBtn],
+        });
         lastDetailMetaKey = '';
         lastDetailRenderKey = '';
         syncDetailCardOffset();
@@ -1497,10 +1502,34 @@ export function createDistrictMap({
     setTextIfChanged(detailWaypointBtn, waypointBtnText);
     detailWaypointBtn.classList.toggle('is-active', isCurrentWaypoint);
 
+    const warpVisible = Boolean(
+      detailWarpBtn &&
+        (selectedPin.kind === 'spot' ||
+          selectedPin.kind === 'transit' ||
+          selectedPin.kind === 'visitor'),
+    );
+    const warpDisabled = selectedPin.kind === 'visitor' ? !canJump : false;
+
+    // Reveal or enable detail controls first so they are focusable candidates before hiding/disabling siblings.
+    if (detailFollowBtn && followVisible) {
+      setElementHidden(detailFollowBtn, false);
+      if (!followDisabled) setElementDisabled(detailFollowBtn, false);
+    }
+    if (detailWarpBtn && warpVisible) {
+      setElementHidden(detailWarpBtn, false);
+      if (!warpDisabled) setElementDisabled(detailWarpBtn, false);
+    }
+    if (detailCopyLinkBtn && copyLinkVisible) {
+      setElementHidden(detailCopyLinkBtn, false);
+    }
+
     if (detailFollowBtn) {
       if (followVisible) {
-        detailFollowBtn.hidden = false;
-        detailFollowBtn.disabled = followDisabled;
+        if (followDisabled) {
+          setElementDisabled(detailFollowBtn, true, {
+            candidates: [detailWaypointBtn, detailWarpBtn, detailCopyLinkBtn, detailCloseBtn],
+          });
+        }
         detailFollowBtn.classList.toggle('is-active', following);
         setAttrIfChanged(detailFollowBtn, 'aria-pressed', String(following));
         setTextIfChanged(detailFollowBtn, followBtnText);
@@ -1511,8 +1540,10 @@ export function createDistrictMap({
         }
         setAttrIfChanged(detailFollowBtn, 'aria-label', followBtnAria);
       } else {
-        detailFollowBtn.hidden = true;
-        detailFollowBtn.disabled = false;
+        setElementHidden(detailFollowBtn, true, {
+          candidates: [detailWaypointBtn, detailWarpBtn, detailCopyLinkBtn, detailCloseBtn],
+        });
+        setElementDisabled(detailFollowBtn, false);
         detailFollowBtn.removeAttribute('title');
         detailFollowBtn.classList.remove('is-active');
         setAttrIfChanged(detailFollowBtn, 'aria-pressed', 'false');
@@ -1521,14 +1552,15 @@ export function createDistrictMap({
 
     if (detailWarpBtn) {
       if (selectedPin.kind === 'spot' || selectedPin.kind === 'transit') {
-        detailWarpBtn.hidden = false;
-        detailWarpBtn.disabled = false;
         detailWarpBtn.removeAttribute('title');
         setTextIfChanged(detailWarpBtn, warpBtnText);
         setAttrIfChanged(detailWarpBtn, 'aria-label', warpBtnAria);
       } else if (selectedPin.kind === 'visitor') {
-        detailWarpBtn.hidden = false;
-        detailWarpBtn.disabled = !canJump;
+        if (warpDisabled) {
+          setElementDisabled(detailWarpBtn, true, {
+            candidates: [detailWaypointBtn, detailFollowBtn, detailCopyLinkBtn, detailCloseBtn],
+          });
+        }
         setTextIfChanged(detailWarpBtn, warpBtnText);
         if (!canJump) {
           setAttrIfChanged(detailWarpBtn, 'title', warpBtnTitle);
@@ -1538,18 +1570,21 @@ export function createDistrictMap({
           setAttrIfChanged(detailWarpBtn, 'aria-label', warpBtnAria);
         }
       } else {
-        detailWarpBtn.hidden = true;
-        detailWarpBtn.disabled = false;
+        setElementHidden(detailWarpBtn, true, {
+          candidates: [detailWaypointBtn, detailFollowBtn, detailCopyLinkBtn, detailCloseBtn],
+        });
+        setElementDisabled(detailWarpBtn, false);
         detailWarpBtn.removeAttribute('title');
       }
     }
     if (detailCopyLinkBtn) {
       if (copyLinkVisible) {
-        detailCopyLinkBtn.hidden = false;
         setTextIfChanged(detailCopyLinkBtn, copyLinkBtnText);
         setAttrIfChanged(detailCopyLinkBtn, 'aria-label', copyLinkBtnAria);
       } else {
-        detailCopyLinkBtn.hidden = true;
+        setElementHidden(detailCopyLinkBtn, true, {
+          candidates: [detailWaypointBtn, detailWarpBtn, detailFollowBtn, detailCloseBtn],
+        });
       }
     }
     syncDetailCardOffset({ forceMeasure: true });
@@ -2492,8 +2527,10 @@ export function createDistrictMap({
         const elevText = formatLocalizedElevation(player.floor);
         const statusText = player.own ? t('map.here') : t('hud.locate');
 
-        const syncJumpButton = (btnEl) => {
-          btnEl.disabled = !availability.canJump;
+        const syncJumpButton = (btnEl, primaryBtn = null) => {
+          setElementDisabled(btnEl, !availability.canJump, {
+            candidates: [primaryBtn, tabVisitorsBtn, mapSearchInput, closeBtn],
+          });
           setTextIfChanged(btnEl, t('teleport.jumpTo'));
           if (
             availability.unavailableReason === 'quiet' ||
@@ -2600,7 +2637,7 @@ export function createDistrictMap({
             jumpBtn = document.createElement('button');
             jumpBtn.type = 'button';
             jumpBtn.className = 'visitor-card-jump';
-            syncJumpButton(jumpBtn);
+            syncJumpButton(jumpBtn, rowEntry.btn);
             jumpBtn.addEventListener('click', () => {
               if (!rowEntry.availability?.canJump) return;
               onTeleport?.({ targetType: 'player', playerId: rowEntry.player.id });
@@ -2642,7 +2679,7 @@ export function createDistrictMap({
         setTextIfChanged(existing.elevEl, elevText);
         setTextIfChanged(existing.statusEl, statusText);
         if (existing.jumpBtn) {
-          syncJumpButton(existing.jumpBtn);
+          syncJumpButton(existing.jumpBtn, existing.btn);
         }
         return existing;
       },
