@@ -216,6 +216,18 @@
   font-weight: 600;
   line-height: 1.2;
   cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.12s ease,
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+#chat-log li:hover .chat-pin-btn,
+#chat-log li:focus-within .chat-pin-btn,
+#chat-log li.is-react-open .chat-pin-btn {
+  opacity: 1;
+  pointer-events: auto;
 }
 .chat-pin-btn:hover,
 .chat-pin-btn:focus-visible {
@@ -227,6 +239,16 @@
   background: #4b2e83;
   border-color: #f5a623;
   color: #fff3d6;
+}
+@media (pointer: coarse) {
+  .chat-pin-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 6px 10px;
+    font-size: 14px;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .chat-reply-target {
   display: flex;
