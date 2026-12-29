@@ -1585,12 +1585,16 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.triggerLocalEmote(emote);
       if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
         npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
-        return (
+        const npcReaction = npcSystem?.getLastEmoteReaction?.() ?? null;
+        const alebrijeReaction =
           alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
             actorId: origin.id ?? 'local',
             reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
-          }) ?? null
-        );
+          }) ?? null;
+        if (alebrijeReaction) {
+          return npcReaction ? { ...alebrijeReaction, npcReaction } : alebrijeReaction;
+        }
+        return npcReaction ? { npcReaction } : null;
       }
       return null;
     },
@@ -1855,12 +1859,16 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.triggerEmote(id, emote);
       if (origin && Number.isFinite(origin.x + origin.north + origin.floor)) {
         npcSystem?.reactToEmote?.(emote, origin.x, origin.north, origin.floor);
-        return (
+        const npcReaction = npcSystem?.getLastEmoteReaction?.() ?? null;
+        const alebrijeReaction =
           alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
             actorId: id,
             reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
-          }) ?? null
-        );
+          }) ?? null;
+        if (alebrijeReaction) {
+          return npcReaction ? { ...alebrijeReaction, npcReaction } : alebrijeReaction;
+        }
+        return npcReaction ? { npcReaction } : null;
       }
       return null;
     },

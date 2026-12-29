@@ -616,6 +616,53 @@ html[lang="ko"] .hud-room-note {
   border-color: #ffb55488;
   color: #ffd9b0;
 }
+.status-auto-clear-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  min-width: 0;
+  padding-top: 2px;
+}
+.status-auto-clear-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.status-auto-clear-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.status-auto-clear-select {
+  min-height: var(--target-min);
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--input-border);
+  background: #140e20;
+  color: var(--cream);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.status-auto-clear-select:focus-visible {
+  outline-offset: 1px;
+}
+.status-expiry-hint {
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffb554;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.status-expiry-hint[hidden] {
+  display: none;
+}
 .roster-search {
   margin-bottom: 7px;
 }
@@ -793,6 +840,15 @@ html[lang="ko"] .hud-room-note {
     min-height: var(--touch-min);
     padding: 6px 10px;
     font-size: 11.5px;
+  }
+  .status-auto-clear-row {
+    gap: var(--touch-gap);
+  }
+  .status-auto-clear-select {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 6px 10px;
+    font-size: 12px;
   }
 }
 

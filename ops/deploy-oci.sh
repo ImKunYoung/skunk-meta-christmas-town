@@ -5,8 +5,10 @@ sha=${1:?commit SHA required}
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 2
 
 root="$HOME/coco"
+deps_cache="$root/deps-cache"
 archive="$HOME/.coco-$sha.tgz"
 release=''
+cache_stage=''
 link=''
 old=''
 switched=0
@@ -39,6 +41,9 @@ cleanup() {
     fi
   fi
   rm -f -- "$archive"
+  if [[ -n $cache_stage ]]; then
+    rm -rf -- "$cache_stage"
+  fi
   if [[ -n $link ]]; then
     rm -f -- "$link"
   fi
@@ -126,6 +131,46 @@ write_release_order() {
   fi
 }
 
+prepare_node_modules() {
+  local node_major lock_sha256 cache_key cache_entry
+
+  node_major=$(node -p "process.versions.node.split('.')[0]")
+  if [[ ! $node_major =~ ^[0-9]+$ ]]; then
+    echo "Unable to determine Node major version: $node_major" >&2
+    return 1
+  fi
+
+  lock_sha256=$(sha256sum -- "$release/package-lock.json")
+  lock_sha256=${lock_sha256%% *}
+  if [[ ! $lock_sha256 =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Unable to compute package-lock.json SHA-256" >&2
+    return 1
+  fi
+
+  cache_key="node${node_major}-${lock_sha256}"
+  cache_entry="$deps_cache/$cache_key"
+
+  if [[ ! -d $cache_entry/node_modules ]]; then
+    mkdir -p "$deps_cache"
+    cache_stage=$(mktemp -d "$deps_cache/.staging-XXXXXX")
+    cp -- "$release/package.json" "$release/package-lock.json" "$cache_stage/"
+    (cd "$cache_stage" && npm ci --omit=dev --no-audit --no-fund)
+    if [[ ! -d $cache_stage/node_modules ]]; then
+      echo "npm ci did not produce node_modules in $cache_stage" >&2
+      return 1
+    fi
+    if [[ -d $cache_entry/node_modules ]]; then
+      rm -rf -- "$cache_stage"
+    else
+      rm -rf -- "$cache_entry"
+      mv -T -- "$cache_stage" "$cache_entry"
+    fi
+    cache_stage=''
+  fi
+
+  ln -sT -- "$cache_entry/node_modules" "$release/node_modules"
+}
+
 prune_old_releases() {
   local active kept=0 dir name resolved
   active=$(readlink -f -- "$root/current" || true)
@@ -151,9 +196,52 @@ prune_old_releases() {
   done < <(find "$root/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@\t%p\0' | LC_ALL=C sort -z -rn)
 }
 
+prune_unused_deps_cache() {
+  local active dir target cache_dir entry name resolved
+  local -A used_cache=()
+
+  [[ -d $deps_cache ]] || return 0
+
+  active=$(readlink -f -- "$root/current" || true)
+  if [[ -z $active ]]; then
+    echo "Warning: unable to resolve $root/current; skipping deps cache pruning" >&2
+    return 0
+  fi
+
+  if [[ -L $active/node_modules ]]; then
+    target=$(readlink -f -- "$active/node_modules" || true)
+    if [[ $target == */node_modules ]]; then
+      cache_dir=${target%/node_modules}
+      used_cache["$cache_dir"]=1
+    fi
+  fi
+
+  while IFS= read -r -d '' dir; do
+    if [[ -L $dir/node_modules ]]; then
+      target=$(readlink -f -- "$dir/node_modules" || true)
+      if [[ $target == */node_modules ]]; then
+        cache_dir=${target%/node_modules}
+        used_cache["$cache_dir"]=1
+      fi
+    fi
+  done < <(find "$root/releases" -mindepth 1 -maxdepth 1 -type d -print0)
+
+  while IFS= read -r -d '' entry; do
+    name=${entry##*/}
+    [[ $name =~ ^node[0-9]+-[0-9a-f]{64}$ ]] || continue
+    resolved=$(readlink -f -- "$entry" || true)
+    if [[ -z $resolved || -n ${used_cache["$resolved"]:-} ]]; then
+      continue
+    fi
+    if ! rm -rf -- "$entry"; then
+      echo "Warning: failed to remove unused deps cache $entry" >&2
+    fi
+  done < <(find "$deps_cache" -mindepth 1 -maxdepth 1 -type d -print0)
+}
+
 printf '%s  %s\n' "$expected_sha256" "$archive" | sha256sum -c -
 tar -xzf "$archive" -C "$release"
-(cd "$release" && npm ci --omit=dev --no-audit --no-fund)
+prepare_node_modules
 activate "$release"
 switched=1
 systemctl --user restart coco.service
@@ -162,4 +250,5 @@ if [[ -n $release_order ]]; then
   write_release_order "$release_order"
 fi
 prune_old_releases
+prune_unused_deps_cache
 printf 'Deployed %s\n' "$sha"

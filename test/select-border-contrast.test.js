@@ -312,7 +312,7 @@ test('all 14 audited components and audio action buttons reference semantic bord
 
 test('all select elements in index.html are covered by --input-border CSS rules', () => {
   const selectTags = [...indexHtml.matchAll(/<select\b([^>]*)>/g)];
-  assert.equal(selectTags.length, 10, 'expected all ten <select> elements in index.html');
+  assert.equal(selectTags.length, 11, 'expected all eleven <select> elements in index.html');
 
   const customStatusEmojiRule = styleCss.match(/\.custom-status-emoji\s*\{([^}]+)\}/);
   assert.ok(customStatusEmojiRule, 'expected .custom-status-emoji CSS rule in src/hud-shell.css');
@@ -332,6 +332,13 @@ test('all select elements in index.html are covered by --input-border CSS rules'
   );
   assert.match(transcriptLangRule[1], /border:\s*1px solid var\(--input-border\)/);
 
+  const statusAutoClearRule = styleCss.match(/\.status-auto-clear-select\s*\{([^}]+)\}/);
+  assert.ok(
+    statusAutoClearRule,
+    'expected .status-auto-clear-select CSS rule in src/hud-room-switcher.css',
+  );
+  assert.match(statusAutoClearRule[1], /border:\s*1px solid var\(--input-border\)/);
+
   const coveredIds = new Set([
     'mic-mode',
     'mic-device',
@@ -343,6 +350,7 @@ test('all select elements in index.html are covered by --input-border CSS rules'
     'custom-status-emoji',
     'settings-caption-language',
     'voice-transcript-language',
+    'status-auto-clear',
   ]);
   for (const [, attrs] of selectTags) {
     const idMatch = attrs.match(/\bid="([^"]+)"/);
