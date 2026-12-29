@@ -7,6 +7,7 @@ import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
 import { applyVoiceStateUpdate } from '../src/hud-controls.js';
 import { setLocale } from '../src/i18n.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
+import { formatProgress, worldCounts } from './helpers/world-manifest.js';
 
 const districtData = JSON.parse(
   fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
@@ -1165,9 +1166,17 @@ test('unified transit hub pins render 71 non-station landmarks + 10 transit pins
     const stationSpotIds = new Set(
       districtData.spots.filter((s) => s.kind === 'station').map((s) => s.id),
     );
-    assert.equal(stationSpotIds.size, 13);
-    assert.equal(landmarkPins.length, 71, 'modalLandmarksLayer must contain 71 non-station pins');
-    assert.equal(transitPins.length, 14, 'modalTransitLayer must contain 14 transit hub pins');
+    assert.equal(stationSpotIds.size, worldCounts.stationSpots);
+    assert.equal(
+      landmarkPins.length,
+      worldCounts.nonStationSpots,
+      `modalLandmarksLayer must contain ${worldCounts.nonStationSpots} non-station pins`,
+    );
+    assert.equal(
+      transitPins.length,
+      worldCounts.transitPlatforms,
+      `modalTransitLayer must contain ${worldCounts.transitPlatforms} transit hub pins`,
+    );
     for (const pin of landmarkPins) {
       assert.equal(
         stationSpotIds.has(pin.getAttribute('data-pin-id')),
@@ -1183,7 +1192,10 @@ test('unified transit hub pins render 71 non-station landmarks + 10 transit pins
       const label = pin.getAttribute('aria-label') ?? '';
       assert.ok(label.includes('Undiscovered'), `expected Undiscovered in aria-label: ${label}`);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 84');
+    assert.equal(
+      byId.get('journal-landmark-count').textContent,
+      formatProgress(0, worldCounts.spots),
+    );
 
     // Discovering multi-platform station-crown-hub updates both Crown Hub cable-car pins and journal count
     discoveredSpots.add('station-crown-hub');
@@ -1216,7 +1228,10 @@ test('unified transit hub pins render 71 non-station landmarks + 10 transit pins
       assert.ok(label.includes('Discovered'), `expected Discovered in: ${label}`);
       assert.equal(label.includes('Undiscovered'), false);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 84');
+    assert.equal(
+      byId.get('journal-landmark-count').textContent,
+      formatProgress(1, worldCounts.spots),
+    );
 
     // SVG painter's order must render modal-map-transit after modal-map-landmarks
     const landmarksLayerIdx = DISTRICT_MAP_MODAL_HTML.indexOf('id="modal-map-landmarks"');

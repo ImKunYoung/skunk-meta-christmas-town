@@ -36,6 +36,7 @@ import {
 } from '../src/nameplate.js';
 import { createNpcSystem } from '../src/npcs.js';
 import { withMockDom } from './helpers/mock-dom.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 test('buildCalaveraRig assembles torso, head, and symmetric limbs using shared primitive geometries', () => {
   const coat = new MeshStandardMaterial({ color: 0xff66aa });
@@ -1976,7 +1977,7 @@ test('batched nameplate projection executes 92 uncached NPCs in 1 forced reflow 
     const scene = new Scene();
     const npcSys = createNpcSystem(scene, dom.namesContainer);
     const agents = npcSys.getAgents();
-    assert.equal(agents.length, 92, 'expected 92 NPC agents');
+    assert.equal(agents.length, worldCounts.npcs, `expected ${worldCounts.npcs} NPC agents`);
 
     // Place all 57 NPCs stationary within 15m in front of camera
     for (let i = 0; i < agents.length; i++) {
@@ -2040,10 +2041,14 @@ test('batched nameplate projection executes 92 uncached NPCs in 1 forced reflow 
 
     assert.equal(
       agents.filter((a) => !a.label.hidden).length,
-      92,
-      'all 92 NPC labels should be visible',
+      worldCounts.npcs,
+      `all ${worldCounts.npcs} NPC labels should be visible`,
     );
-    assert.equal(dom.getLayoutReads(), 184, '92 uncached NPCs should perform 184 offset reads');
+    assert.equal(
+      dom.getLayoutReads(),
+      worldCounts.npcs * 2,
+      `${worldCounts.npcs} uncached NPCs should perform ${worldCounts.npcs * 2} offset reads`,
+    );
     assert.equal(
       dom.getForcedReflows(),
       1,
@@ -2068,7 +2073,11 @@ test('batched nameplate projection executes 92 uncached NPCs in 1 forced reflow 
       a.label.offsetWidth = 170;
     }
     npcSys.update(0.2, 0.016, camera, 1280, 720);
-    assert.equal(dom.getLayoutReads(), 184, 'refreshLocale must re-measure all 92 visible NPCs');
+    assert.equal(
+      dom.getLayoutReads(),
+      worldCounts.npcs * 2,
+      `refreshLocale must re-measure all ${worldCounts.npcs} visible NPCs`,
+    );
     assert.equal(
       dom.getForcedReflows(),
       1,

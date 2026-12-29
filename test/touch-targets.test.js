@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { readAllHudStyles } from './helpers/hud-markup.js';
+import { readAllHudMarkup, readAllHudStyles } from './helpers/hud-markup.js';
 
 const mainStyleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 const indexHtml =
-  fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
-  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
-  fs.readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
+  fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readAllHudMarkup();
 const chatFormatJs = fs.readFileSync(new URL('../src/chat-format.js', import.meta.url), 'utf8');
 const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const hudRosterUiJs = fs.readFileSync(new URL('../src/hud-roster-ui.js', import.meta.url), 'utf8');
