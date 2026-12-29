@@ -116,6 +116,183 @@ function nextMention(text, lower, from, names) {
   return null;
 }
 
+const MD_MAX_DEPTH = 4;
+const MD_EMPTY_STAR_RE = /^[\s*]+$/;
+const MD_EMPTY_TILDE_RE = /^[\s~]+$/;
+
+function nextCode(text, from) {
+  let cursor = from;
+  while (cursor < text.length) {
+    const open = text.indexOf('`', cursor);
+    if (open === -1) return null;
+    const close = text.indexOf('`', open + 1);
+    if (close === -1) return null;
+    const value = text.slice(open + 1, close);
+    if (value.trim()) {
+      return { start: open, end: close + 1, token: { type: 'code', value } };
+    }
+    cursor = close + 1;
+  }
+  return null;
+}
+
+function findClosingDelimiter(text, from, marker, markerChar) {
+  const len = marker.length;
+  let i = from;
+  while (i <= text.length - len) {
+    if (text[i] === '`') {
+      const codeClose = text.indexOf('`', i + 1);
+      if (codeClose !== -1 && text.slice(i + 1, codeClose).trim()) {
+        i = codeClose + 1;
+        continue;
+      }
+    }
+    if (text.startsWith(marker, i)) {
+      if (len === 1) {
+        if (text[i - 1] !== markerChar && text[i + 1] !== markerChar && !/\s/.test(text[i - 1])) {
+          return i;
+        }
+      } else {
+        let close = i;
+        while (text[close + len] === markerChar) close += 1;
+        if (!/\s/.test(text[close - 1])) {
+          return close;
+        }
+        i = close + len;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+function nextDelimited(text, from, marker, type) {
+  const len = marker.length;
+  const markerChar = marker[0];
+  const emptyRe = markerChar === '*' ? MD_EMPTY_STAR_RE : MD_EMPTY_TILDE_RE;
+  let cursor = from;
+
+  while (cursor <= text.length - len * 2) {
+    const open = text.indexOf(marker, cursor);
+    if (open === -1) return null;
+    if (len === 1 && (text[open - 1] === markerChar || text[open + 1] === markerChar)) {
+      cursor = open + 1;
+      continue;
+    }
+    if (len === 2 && markerChar === '~' && (text[open - 1] === '~' || text[open + 2] === '~')) {
+      cursor = open + 1;
+      continue;
+    }
+    const contentStart = open + len;
+    if (contentStart >= text.length || /\s/.test(text[contentStart])) {
+      cursor = open + 1;
+      continue;
+    }
+    const close = findClosingDelimiter(text, contentStart + 1, marker, markerChar);
+    if (close === -1) {
+      cursor = open + len;
+      continue;
+    }
+    const inner = text.slice(contentStart, close);
+    if (!inner || emptyRe.test(inner)) {
+      cursor = close + len;
+      continue;
+    }
+    return {
+      start: open,
+      end: close + len,
+      type,
+      inner,
+    };
+  }
+  return null;
+}
+
+function pickEarliestMatch(candidates) {
+  let best = null;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (!best || candidate.start < best.start) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+function tokenizeSegment(input, names, activeMarks, depth) {
+  const canMention = Boolean(names && names.length > 0);
+  const lower = canMention ? input.toLowerCase() : '';
+  const canNest = depth < MD_MAX_DEPTH;
+  const allowStrong = canNest && !activeMarks.has('strong');
+  const allowEm = canNest && !activeMarks.has('em');
+  const allowDel = canNest && !activeMarks.has('del');
+
+  const tokens = [];
+  let hasSelfMention = false;
+  let hasMention = false;
+  let hasLink = false;
+  let pos = 0;
+
+  let code = input.includes('`') ? nextCode(input, 0) : null;
+  let link = nextLink(input, 0);
+  let mention = canMention ? nextMention(input, lower, 0, names) : null;
+  let strong = allowStrong && input.includes('**') ? nextDelimited(input, 0, '**', 'strong') : null;
+  let em = allowEm && input.includes('*') ? nextDelimited(input, 0, '*', 'em') : null;
+  let del = allowDel && input.includes('~~') ? nextDelimited(input, 0, '~~', 'del') : null;
+
+  while (pos < input.length) {
+    if (code && code.start < pos) code = nextCode(input, pos);
+    if (link && link.start < pos) link = nextLink(input, pos);
+    if (mention && mention.start < pos) mention = nextMention(input, lower, pos, names);
+    if (strong && strong.start < pos) strong = nextDelimited(input, pos, '**', 'strong');
+    if (em && em.start < pos) em = nextDelimited(input, pos, '*', 'em');
+    if (del && del.start < pos) del = nextDelimited(input, pos, '~~', 'del');
+
+    const pick = pickEarliestMatch([code, link, mention, strong, em, del]);
+    if (!pick) {
+      tokens.push({ type: 'text', value: input.slice(pos) });
+      break;
+    }
+    if (pick.start > pos) {
+      tokens.push({ type: 'text', value: input.slice(pos, pick.start) });
+    }
+
+    if (pick.token) {
+      tokens.push(pick.token);
+      pos = pick.end;
+      if (pick.token.type === 'code') {
+        code = pos < input.length ? nextCode(input, pos) : null;
+      } else if (pick.token.type === 'link') {
+        hasLink = true;
+        link = pos < input.length ? nextLink(input, pos) : null;
+      } else {
+        hasMention = true;
+        if (pick.token.isSelf) hasSelfMention = true;
+        mention = pos < input.length ? nextMention(input, lower, pos, names) : null;
+      }
+    } else {
+      const nextMarks = new Set(activeMarks);
+      nextMarks.add(pick.type);
+      const nested = tokenizeSegment(pick.inner, names, nextMarks, depth + 1);
+      tokens.push({ type: pick.type, children: nested.tokens });
+      if (nested.hasLink) hasLink = true;
+      if (nested.hasMention) hasMention = true;
+      if (nested.hasSelfMention) hasSelfMention = true;
+      pos = pick.end;
+      if (pick.type === 'strong') {
+        strong = pos < input.length ? nextDelimited(input, pos, '**', 'strong') : null;
+      } else if (pick.type === 'em') {
+        em = pos < input.length ? nextDelimited(input, pos, '*', 'em') : null;
+      } else {
+        del = pos < input.length ? nextDelimited(input, pos, '~~', 'del') : null;
+      }
+    }
+  }
+
+  return { tokens, hasSelfMention, hasMention, hasLink };
+}
+
 export function tokenizeChatText(
   text,
   { selfName = '', activeNames = [], mentionNames = null } = {},
@@ -128,47 +305,16 @@ export function tokenizeChatText(
       ? mentionNames
       : buildMentionNames(selfName, activeNames)
     : null;
-  const canMention = Boolean(names && names.length > 0);
-  const lower = canMention ? input.toLowerCase() : '';
-  const tokens = [];
-  let hasSelfMention = false;
-  let hasMention = false;
-  let hasLink = false;
-  let pos = 0;
-
-  let link = nextLink(input, 0);
-  let mention = canMention ? nextMention(input, lower, 0, names) : null;
-
-  while (pos < input.length) {
-    if (link && link.start < pos) {
-      link = nextLink(input, pos);
-    }
-    if (mention && mention.start < pos) {
-      mention = nextMention(input, lower, pos, names);
-    }
-    const pick =
-      link && mention ? (link.start <= mention.start ? link : mention) : (link ?? mention);
-    if (!pick) {
-      tokens.push({ type: 'text', value: input.slice(pos) });
-      break;
-    }
-    if (pick.start > pos) tokens.push({ type: 'text', value: input.slice(pos, pick.start) });
-    tokens.push(pick.token);
-    pos = pick.end;
-    if (pick.token.type === 'link') {
-      hasLink = true;
-      link = pos < input.length ? nextLink(input, pos) : null;
-    } else {
-      hasMention = true;
-      if (pick.token.isSelf) hasSelfMention = true;
-      mention = pos < input.length ? nextMention(input, lower, pos, names) : null;
-    }
-  }
-  return { tokens, hasSelfMention, hasMention, hasLink };
+  return tokenizeSegment(input, names, new Set(), 0);
 }
 
-export function renderChatTokens(tokens, doc = document) {
-  const frag = doc.createDocumentFragment();
+const MD_CONTAINER_TAGS = {
+  strong: { tag: 'strong', className: 'chat-md-strong' },
+  em: { tag: 'em', className: 'chat-md-em' },
+  del: { tag: 'del', className: 'chat-md-del' },
+};
+
+function appendChatTokens(parent, tokens, doc) {
   for (const tok of tokens) {
     if (tok.type === 'link') {
       const a = doc.createElement('a');
@@ -177,17 +323,33 @@ export function renderChatTokens(tokens, doc = document) {
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
       a.append(doc.createTextNode(tok.label));
-      frag.append(a);
+      parent.append(a);
     } else if (tok.type === 'mention') {
       const span = doc.createElement('span');
       span.className = tok.isSelf ? 'chat-mention chat-mention-self' : 'chat-mention';
       span.dataset.mentionSelf = String(Boolean(tok.isSelf));
       span.append(doc.createTextNode(tok.value));
-      frag.append(span);
+      parent.append(span);
+    } else if (tok.type === 'code') {
+      const code = doc.createElement('code');
+      code.className = 'chat-md-code';
+      code.append(doc.createTextNode(tok.value));
+      parent.append(code);
+    } else if (MD_CONTAINER_TAGS[tok.type]) {
+      const spec = MD_CONTAINER_TAGS[tok.type];
+      const el = doc.createElement(spec.tag);
+      el.className = spec.className;
+      appendChatTokens(el, tok.children ?? [], doc);
+      parent.append(el);
     } else if (tok.value) {
-      frag.append(doc.createTextNode(tok.value));
+      parent.append(doc.createTextNode(tok.value));
     }
   }
+}
+
+export function renderChatTokens(tokens, doc = document) {
+  const frag = doc.createDocumentFragment();
+  appendChatTokens(frag, tokens, doc);
   return frag;
 }
 

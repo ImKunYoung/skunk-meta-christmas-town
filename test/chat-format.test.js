@@ -290,6 +290,195 @@ test('renderChatTokens builds safe DOM nodes with no innerHTML and proper link/m
   assert.equal(frag.children[3].children[0].text, 'https://coco.plaza/agenda');
 });
 
+test('tokenizeChatText and renderChatTokens parse and render bold, italic, inline code, and strikethrough safely', () => {
+  const doc = createFakeDocument();
+  const result = tokenizeChatText(
+    "**Action item:** run `npm test` before *today's release* ~~draft build~~",
+  );
+  assert.equal(result.hasLink, false);
+  assert.equal(result.hasMention, false);
+  assert.equal(result.hasSelfMention, false);
+  assert.deepEqual(result.tokens, [
+    { type: 'strong', children: [{ type: 'text', value: 'Action item:' }] },
+    { type: 'text', value: ' run ' },
+    { type: 'code', value: 'npm test' },
+    { type: 'text', value: ' before ' },
+    { type: 'em', children: [{ type: 'text', value: "today's release" }] },
+    { type: 'text', value: ' ' },
+    { type: 'del', children: [{ type: 'text', value: 'draft build' }] },
+  ]);
+
+  const frag = renderChatTokens(result.tokens, doc);
+  assert.equal(frag.children.length, 7);
+
+  assert.equal(frag.children[0].tagName, 'strong');
+  assert.equal(frag.children[0].className, 'chat-md-strong');
+  assert.equal(frag.children[0].children[0].tagName, '#text');
+  assert.equal(frag.children[0].children[0].text, 'Action item:');
+
+  assert.equal(frag.children[2].tagName, 'code');
+  assert.equal(frag.children[2].className, 'chat-md-code');
+  assert.equal(frag.children[2].children[0].tagName, '#text');
+  assert.equal(frag.children[2].children[0].text, 'npm test');
+
+  assert.equal(frag.children[4].tagName, 'em');
+  assert.equal(frag.children[4].className, 'chat-md-em');
+  assert.equal(frag.children[4].children[0].tagName, '#text');
+  assert.equal(frag.children[4].children[0].text, "today's release");
+
+  assert.equal(frag.children[6].tagName, 'del');
+  assert.equal(frag.children[6].className, 'chat-md-del');
+  assert.equal(frag.children[6].children[0].tagName, '#text');
+  assert.equal(frag.children[6].children[0].text, 'draft build');
+});
+
+test('tokenizeChatText prioritizes inline code over mentions, links, and emphasis markers', () => {
+  const doc = createFakeDocument();
+  const result = tokenizeChatText(
+    'Keep `@Alex`, `https://coco.plaza/agenda`, and `**not bold**` literal.',
+    { selfName: 'Alex', activeNames: ['Marisol'] },
+  );
+  assert.equal(result.hasSelfMention, false);
+  assert.equal(result.hasMention, false);
+  assert.equal(result.hasLink, false);
+  assert.deepEqual(result.tokens, [
+    { type: 'text', value: 'Keep ' },
+    { type: 'code', value: '@Alex' },
+    { type: 'text', value: ', ' },
+    { type: 'code', value: 'https://coco.plaza/agenda' },
+    { type: 'text', value: ', and ' },
+    { type: 'code', value: '**not bold**' },
+    { type: 'text', value: ' literal.' },
+  ]);
+
+  const frag = renderChatTokens(result.tokens, doc);
+  const codes = frag.querySelectorAll('.chat-md-code');
+  assert.equal(codes.length, 3);
+  assert.equal(codes[0].children[0].text, '@Alex');
+  assert.equal(codes[1].children[0].text, 'https://coco.plaza/agenda');
+  assert.equal(codes[2].children[0].text, '**not bold**');
+  assert.equal(frag.querySelectorAll('.chat-mention').length, 0);
+  assert.equal(frag.querySelectorAll('.chat-link').length, 0);
+});
+
+test('tokenizeChatText and renderChatTokens support nested links, mentions, and inline code inside emphasis spans', () => {
+  const doc = createFakeDocument();
+  const result = tokenizeChatText(
+    'Check **bold + @Alex** and *see https://coco.plaza/agenda* or ~~ping @Marisol with `a**b`~~',
+    { selfName: 'Alex', activeNames: ['Marisol'] },
+  );
+  assert.equal(result.hasSelfMention, true);
+  assert.equal(result.hasMention, true);
+  assert.equal(result.hasLink, true);
+
+  const frag = renderChatTokens(result.tokens, doc);
+  const strongs = frag.querySelectorAll('.chat-md-strong');
+  assert.equal(strongs.length, 1);
+  assert.equal(strongs[0].children.length, 2);
+  assert.equal(strongs[0].children[0].text, 'bold + ');
+  assert.equal(strongs[0].children[1].tagName, 'span');
+  assert.equal(strongs[0].children[1].className, 'chat-mention chat-mention-self');
+  assert.equal(strongs[0].children[1].children[0].text, '@Alex');
+
+  const ems = frag.querySelectorAll('.chat-md-em');
+  assert.equal(ems.length, 1);
+  assert.equal(ems[0].children[0].text, 'see ');
+  assert.equal(ems[0].children[1].tagName, 'a');
+  assert.equal(ems[0].children[1].className, 'chat-link');
+  assert.equal(ems[0].children[1].href, 'https://coco.plaza/agenda');
+
+  const dels = frag.querySelectorAll('.chat-md-del');
+  assert.equal(dels.length, 1);
+  assert.equal(dels[0].querySelectorAll('.chat-mention').length, 1);
+  assert.equal(dels[0].querySelectorAll('.chat-md-code').length, 1);
+  assert.equal(dels[0].querySelectorAll('.chat-md-code')[0].children[0].text, 'a**b');
+});
+
+test('tokenizeChatText leaves unmatched delimiters, empty markers, underscore identifiers, and raw HTML as plain text', () => {
+  const doc = createFakeDocument();
+  const plainCases = [
+    '2 * 3 = 6',
+    '2 * 3 * 4 = 24',
+    '**unclosed bold and *unclosed italic',
+    'empty `` **** ~~~~ markers',
+    'snake_case_var and __dunder_name__ stay plain',
+    '`unclosed backtick',
+  ];
+  for (const sample of plainCases) {
+    const res = tokenizeChatText(sample);
+    assert.deepEqual(
+      res.tokens,
+      [{ type: 'text', value: sample }],
+      `Expected plain text for: ${sample}`,
+    );
+  }
+
+  // Raw HTML inside inline Markdown must stay as escaped text nodes with zero innerHTML usage
+  const htmlRes = tokenizeChatText('**<img src=x onerror=alert(1)>** `<script>x</script>`');
+  const frag = renderChatTokens(htmlRes.tokens, doc);
+  const strong = frag.querySelectorAll('.chat-md-strong')[0];
+  const code = frag.querySelectorAll('.chat-md-code')[0];
+  assert.equal(strong.children.length, 1);
+  assert.equal(strong.children[0].tagName, '#text');
+  assert.equal(strong.children[0].text, '<img src=x onerror=alert(1)>');
+  assert.equal(code.children.length, 1);
+  assert.equal(code.children[0].tagName, '#text');
+  assert.equal(code.children[0].text, '<script>x</script>');
+});
+
+test('populateChatLine renders inline Markdown in room, nearby, and DM rows while keeping author strong separate', () => {
+  const doc = createFakeDocument();
+  const line = doc.createElement('li');
+  const feedbacks = [];
+
+  populateChatLine(
+    line,
+    {
+      id: 'peer-2',
+      name: 'Marisol',
+      color: '#ff9900',
+      text: '**Bold @Alex** `npm test` *italic* ~~old~~ `@Alex`',
+      timestamp: 1_700_000_000_000,
+      scope: 'room',
+      isRemoteLive: true,
+    },
+    {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others: new Map([['peer-2', { id: 'peer-2', name: 'Marisol' }]]),
+      blockedPeers: new Set(),
+      t: (key) => key,
+      formatChatTime: () => '2:12 PM',
+      onFeedback: (hasSelfMention) => feedbacks.push(hasSelfMention),
+      doc,
+    },
+  );
+
+  assert.deepEqual(feedbacks, [true]);
+  const mdStrongs = line.querySelectorAll('.chat-md-strong');
+  const mdCodes = line.querySelectorAll('.chat-md-code');
+  const mdEms = line.querySelectorAll('.chat-md-em');
+  const mdDels = line.querySelectorAll('.chat-md-del');
+  const selfMentions = line.querySelectorAll('.chat-mention-self');
+
+  assert.equal(mdStrongs.length, 1);
+  assert.equal(mdCodes.length, 2);
+  assert.equal(mdCodes[0].children[0].text, 'npm test');
+  assert.equal(mdCodes[1].children[0].text, '@Alex');
+  assert.equal(mdEms.length, 1);
+  assert.equal(mdDels.length, 1);
+  assert.equal(selfMentions.length, 1);
+  assert.equal(selfMentions[0].children[0].text, '@Alex');
+
+  // Author <strong> element stays distinct from .chat-md-strong
+  const authorStrong = line.children.find(
+    (node) => node.tagName === 'strong' && node.className === '',
+  );
+  assert.ok(authorStrong, 'Expected author <strong> without chat-md-strong class');
+  assert.equal(authorStrong.textContent, 'Marisol');
+  assert.equal(authorStrong.style.props['--avatar-color'], '#ff9900');
+});
+
 test('populateChatLine renders incoming DM with clickable author, Reply button, and refreshChatLogLocale updates labels', () => {
   const doc = createFakeDocument();
   const chatLog = doc.createElement('ul');
