@@ -2652,12 +2652,15 @@ export function createDistrictMap({
     }
     const self = getSelf();
     if (!waypoint || !self) return false;
+    if (isAerialTarget(waypoint)) {
+      return false;
+    }
     if (waypoint.kind === 'visitor' && isFollowingVisitor?.(waypoint.id)) {
       return false;
     }
     const dist = Math.hypot(self.x - waypoint.x, self.north - waypoint.north);
     const floorDiff = Math.abs((self.floor ?? 0) - (waypoint.floor ?? 0));
-    const floorReached = isAerialTarget(waypoint) || floorDiff <= WAYPOINT_REACH_FLOOR;
+    const floorReached = floorDiff <= WAYPOINT_REACH_FLOOR;
     if (dist <= WAYPOINT_REACH_DIST && floorReached) {
       const reached = waypoint;
       clearWaypoint();
