@@ -818,10 +818,12 @@ test('stardust syncs active swoop uniforms with zero VBO uploads and matches CPU
   );
   const { geometry, material } = alebrijes.stardust.points;
   const { position, aOrbit, aTrail } = geometry.attributes;
-  const { uSwoop0Target, uSwoop0Meta, uSwoop1Meta } = material.uniforms;
+  const { uSwoop0Target, uSwoop0Meta, uSwoop1Meta, uSwoop2Meta, uSwoop3Meta } = material.uniforms;
 
   assert.equal(uSwoop0Meta.value.x, -1, 'swoop slot 0 should be inactive initially');
   assert.equal(uSwoop1Meta.value.x, -1, 'swoop slot 1 should be inactive initially');
+  assert.equal(uSwoop2Meta.value.x, -1, 'swoop slot 2 should be inactive initially');
+  assert.equal(uSwoop3Meta.value.x, -1, 'swoop slot 3 should be inactive initially');
 
   alebrijes.update(1.0);
   const defs = alebrijes.getDefinitions();
@@ -880,10 +882,95 @@ test('stardust syncs active swoop uniforms with zero VBO uploads and matches CPU
   assert.ok(Math.abs(gy - cpuPos.y) < 1e-4, `GPU swoop Y (${gy}) must match CPU (${cpuPos.y})`);
   assert.ok(Math.abs(gz - cpuPos.z) < 1e-4, `GPU swoop Z (${gz}) must match CPU (${cpuPos.z})`);
 
-  // After swoop finishes, uniforms reset to inactive (-1)
+  const evalGpuTrailPos = (vertexIdx, tNow) => {
+    const lag = aTrail.array[vertexIdx * 4];
+    const tLag = tNow - lag;
+    const cx = position.array[vertexIdx * 3];
+    const cy = position.array[vertexIdx * 3 + 1];
+    const cz = position.array[vertexIdx * 3 + 2];
+    const rx = aOrbit.array[vertexIdx * 4];
+    const rz = aOrbit.array[vertexIdx * 4 + 1];
+    const speed = aOrbit.array[vertexIdx * 4 + 2];
+    const phase = aOrbit.array[vertexIdx * 4 + 3];
+    const a = tLag * speed + phase;
+    let x = cx + Math.cos(a) * rx;
+    let y = cy + Math.sin(a * 2.0 + phase) * 3.8;
+    let z = cz + Math.sin(a) * rz;
+    const birdIdx = aTrail.array[vertexIdx * 4 + 2];
+    const slots = [
+      [material.uniforms.uSwoop0Target.value, material.uniforms.uSwoop0Meta.value],
+      [material.uniforms.uSwoop1Target.value, material.uniforms.uSwoop1Meta.value],
+      [material.uniforms.uSwoop2Target.value, material.uniforms.uSwoop2Meta.value],
+      [material.uniforms.uSwoop3Target.value, material.uniforms.uSwoop3Meta.value],
+    ];
+    for (const [slotTarget, slotMeta] of slots) {
+      if (Math.abs(birdIdx - slotMeta.x) < 0.25 && slotMeta.x >= -0.5 && slotMeta.z > 0) {
+        const uLag = THREE.MathUtils.clamp((tLag - slotMeta.y) / slotMeta.z, 0, 1);
+        const wLag = Math.sin(Math.PI * uLag);
+        const blendLag = wLag * wLag;
+        const flareLag = uLag > 0.45 ? Math.sin(((uLag - 0.45) / 0.55) * Math.PI) * 4.5 : 0;
+        x += (slotTarget.x - x) * blendLag;
+        z += (slotTarget.z - z) * blendLag;
+        y += (slotTarget.y - y) * blendLag + flareLag * blendLag + slotTarget.w * wLag;
+        break;
+      }
+    }
+    return new THREE.Vector3(x, y, z);
+  };
+
+  // Find the most lagged trail vertex for swoopIdx (lag ~ 2.0925s) and check continuity across u = 1
+  let maxLagVertex = -1;
+  let maxLagVal = -1;
+  for (let i = 0; i < aTrail.count; i++) {
+    if (aTrail.array[i * 4 + 3] < 0.5 && aTrail.array[i * 4 + 2] === swoopIdx) {
+      if (aTrail.array[i * 4] > maxLagVal) {
+        maxLagVal = aTrail.array[i * 4];
+        maxLagVertex = i;
+      }
+    }
+  }
+  assert.ok(maxLagVertex >= 0 && maxLagVal > 2.0, 'expected lagged trail vertex > 2.0s');
+
+  const endTime = swMeta.y + swMeta.z;
+  const frameDt = 1 / 60;
+  alebrijes.update(endTime - frameDt);
+  const posBeforeEnd = evalGpuTrailPos(maxLagVertex, endTime - frameDt);
+
+  // Crossing u = 1 must retain the swoop in a uniform slot so the lagged trail does not snap
+  alebrijes.update(endTime + frameDt);
+  const activeBirdIndicesAtEnd = [
+    uSwoop0Meta.value.x,
+    uSwoop1Meta.value.x,
+    uSwoop2Meta.value.x,
+    uSwoop3Meta.value.x,
+  ];
+  assert.ok(
+    activeBirdIndicesAtEnd.includes(swoopIdx),
+    'draining swoop must remain in a shader uniform slot right after u = 1',
+  );
+  const posAfterEnd = evalGpuTrailPos(maxLagVertex, endTime + frameDt);
+  const crossStepDist = posAfterEnd.distanceTo(posBeforeEnd);
+  assert.ok(
+    crossStepDist < 2.0,
+    `lagged trail must move smoothly across u = 1 without snapping (moved ${crossStepDist.toFixed(2)}m in 2 frames)`,
+  );
+
+  // After duration + TRAIL_MAX_LAG (2.18s), the draining trail expires and uniforms reset to -1
+  alebrijes.update(endTime + 2.25);
+  assert.equal(
+    [uSwoop0Meta.value.x, uSwoop1Meta.value.x, uSwoop2Meta.value.x, uSwoop3Meta.value.x].includes(
+      swoopIdx,
+    ),
+    false,
+    'draining swoop slot must reset after startTime + duration + TRAIL_MAX_LAG',
+  );
+
+  // After all swoops finish and drain, all 4 uniform slots reset to inactive (-1)
   alebrijes.update(18.0);
   assert.equal(uSwoop0Meta.value.x, -1, 'uSwoop0Meta.x must reset after swoop finishes');
   assert.equal(uSwoop1Meta.value.x, -1, 'uSwoop1Meta.x must reset after swoop finishes');
+  assert.equal(uSwoop2Meta.value.x, -1, 'uSwoop2Meta.x must reset after swoop finishes');
+  assert.equal(uSwoop3Meta.value.x, -1, 'uSwoop3Meta.x must reset after swoop finishes');
 });
 
 test('hasNearby scopes to actual distance and paused reduced-motion expires active swoops via realDt without idle uploads', () => {
@@ -1123,13 +1210,13 @@ test('60-second alebrije_swoop simulation reaches all alebrijes including easter
   const swoopEvents = district.events.filter((ev) => ev.effect === 'alebrije_swoop');
   assert.equal(swoopEvents.length, worldCounts.swoopEvents);
 
-  const scene = new THREE.Scene();
-  const alebrijes = createSoaringAlebrijes(scene);
   const hits = new Map(district.alebrijes.map((a) => [a.id, 0]));
 
-  for (let t = 0; t <= 60; t += 0.5) {
-    alebrijes.update(t);
-    for (const ev of swoopEvents) {
+  for (const ev of swoopEvents) {
+    const scene = new THREE.Scene();
+    const alebrijes = createSoaringAlebrijes(scene);
+    for (let t = 0; t <= 60; t += 0.5) {
+      alebrijes.update(t);
       const triggered = alebrijes.triggerSwoop(ev.x, ev.north, ev.floor);
       for (const id of triggered) {
         hits.set(id, (hits.get(id) ?? 0) + 1);
@@ -1483,6 +1570,138 @@ test('reactToEmote responds to wave, clap, cheer, and heart with cooldown, range
     worldSrc,
     /triggerEmote\([\s\S]*?alebrijes\?\.reactToEmote\?\.\(emote,\s*origin\.x,\s*origin\.north,\s*origin\.floor/,
     'src/world.js triggerEmote must forward remote emotes to alebrijes.reactToEmote',
+  );
+});
+
+test('overlapping reactToEmote and triggerSwoop share the 4-slot budget without evicting active or draining trails', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const defs = alebrijes.getDefinitions();
+  const uniforms = alebrijes.stardust.points.material.uniforms;
+  const getActiveSlots = () =>
+    [
+      uniforms.uSwoop0Meta.value.x,
+      uniforms.uSwoop1Meta.value.x,
+      uniforms.uSwoop2Meta.value.x,
+      uniforms.uSwoop3Meta.value.x,
+    ].filter((idx) => idx >= 0);
+
+  alebrijes.update(1.0);
+  const plaza = defs[0];
+
+  // 2 emote swoops occupy 2 of the 4 uniform slots
+  const emote1 = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz, 0, { actorId: 'e1' });
+  const emote2 = alebrijes.reactToEmote('cheer', plaza.cx, -plaza.cz, 0, { actorId: 'e2' });
+  assert.equal(emote1?.type, 'swoop');
+  assert.equal(emote2?.type, 'swoop');
+  const emoteIdx1 = defs.findIndex((d) => d.id === emote1.id);
+  const emoteIdx2 = defs.findIndex((d) => d.id === emote2.id);
+
+  // Overlapping landmark triggerSwoop claims the remaining 2 slots without evicting emote swoops
+  const landmark1 = alebrijes.triggerSwoop(0, 315, 0);
+  assert.equal(landmark1.length, 2, 'triggerSwoop must start 2 swoops when 2 of 4 slots are free');
+  const activeAfterOverlap = getActiveSlots();
+  assert.equal(activeAfterOverlap.length, 4, 'expected 4 total occupied uniform slots');
+  assert.ok(activeAfterOverlap.includes(emoteIdx1), 'emote swoop 1 must not be evicted');
+  assert.ok(activeAfterOverlap.includes(emoteIdx2), 'emote swoop 2 must not be evicted');
+
+  // Additional triggerSwoop while all 4 slots are occupied must return [] and evict nothing
+  const overflowLandmark = alebrijes.triggerSwoop(118, 122, 0);
+  assert.deepEqual(overflowLandmark, [], 'triggerSwoop must not exceed 4-slot budget');
+  assert.deepEqual(getActiveSlots(), activeAfterOverlap, 'no active swoop may be evicted');
+
+  // Find shortest swoop end time, advance just past u = 1 so it is draining in trailSwoop
+  const metas = [
+    uniforms.uSwoop0Meta.value,
+    uniforms.uSwoop1Meta.value,
+    uniforms.uSwoop2Meta.value,
+    uniforms.uSwoop3Meta.value,
+  ];
+  const minEndTime = Math.min(...metas.map((m) => m.y + m.z));
+  alebrijes.update(minEndTime + 0.1);
+  assert.equal(
+    getActiveSlots().length,
+    4,
+    'draining trail must still occupy its slot until TRAIL_MAX_LAG elapses',
+  );
+  assert.deepEqual(
+    alebrijes.triggerSwoop(118, 122, 0),
+    [],
+    'triggerSwoop must respect draining trails occupying the 4-slot budget',
+  );
+  const emoteWhileDraining = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz, 0, {
+    actorId: 'e3',
+  });
+  assert.equal(
+    emoteWhileDraining?.type,
+    'stardust',
+    'reactToEmote must fall back to stardust when all 4 slots are occupied by active/draining trails',
+  );
+
+  // Reverse order: 2 landmark triggerSwoop calls fill all 4 slots; reactToEmote falls back to stardust
+  alebrijes.update(30.0);
+  assert.equal(getActiveSlots().length, 0);
+  assert.equal(alebrijes.triggerSwoop(0, 78, 0).length, 2);
+  assert.equal(alebrijes.triggerSwoop(0, 315, 0).length, 2);
+  assert.equal(getActiveSlots().length, 4);
+  const emoteWhenLandmarksFull = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz, 0, {
+    actorId: 'e4',
+  });
+  assert.equal(
+    emoteWhenLandmarksFull?.type,
+    'stardust',
+    'reactToEmote must fall back to stardust when 4 landmark swoops fill all slots',
+  );
+});
+
+test('paused reduced-motion expires draining trailSwoop via realDt with zero instanceMatrix or VBO uploads', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const defs = alebrijes.getDefinitions();
+  const { instancedMeshes } = collectBatches(scene);
+  const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
+  const { uSwoop0Meta } = alebrijes.stardust.points.material.uniforms;
+
+  alebrijes.update(1.0);
+  const plaza = defs[0];
+  const emoteRes = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz, 0, { actorId: 'rm-1' });
+  assert.equal(emoteRes?.type, 'swoop');
+  const endTime = uSwoop0Meta.value.y + uSwoop0Meta.value.z;
+
+  // Advance just past u = 1 so the swoop moves into draining trailSwoop
+  const pauseTime = endTime + 0.05;
+  alebrijes.update(pauseTime);
+  assert.ok(uSwoop0Meta.value.x >= 0, 'draining trailSwoop should occupy slot 0');
+
+  // Freeze time at pauseTime and advance realDt until draining trail expires
+  const versionsAtPause = instancedMeshes.map((m) => m.instanceMatrix.version);
+  const stardustVAtPause = stardustPos.version;
+
+  // Still draining after 0.5s realDt -> zero uploads
+  alebrijes.update(pauseTime, 0.5);
+  assert.ok(
+    uSwoop0Meta.value.x >= 0,
+    'draining trailSwoop must remain active before TRAIL_MAX_LAG',
+  );
+  assert.deepEqual(
+    instancedMeshes.map((m) => m.instanceMatrix.version),
+    versionsAtPause,
+    'paused ticks while trailSwoop drains must not upload instance matrices',
+  );
+  assert.equal(stardustPos.version, stardustVAtPause);
+
+  // Advance another 3.0s realDt (> TRAIL_MAX_LAG) -> trailSwoop expires, uniform resets, still zero uploads
+  alebrijes.update(pauseTime, 3.0);
+  assert.equal(uSwoop0Meta.value.x, -1, 'draining trailSwoop must expire via realDt when paused');
+  assert.deepEqual(
+    instancedMeshes.map((m) => m.instanceMatrix.version),
+    versionsAtPause,
+    'expiring a draining trailSwoop while paused must not upload instance matrices',
+  );
+  assert.equal(
+    stardustPos.version,
+    stardustVAtPause,
+    'expiring a draining trailSwoop while paused must not upload stardust VBOs',
   );
 });
 

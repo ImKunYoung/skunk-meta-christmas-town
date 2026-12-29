@@ -759,3 +759,60 @@ test('createAlebrijeStardust decouples uBurstTime from uTime and tracks burst li
   assert.equal(stardust.hasActiveBurst(), false);
   assert.equal(position.version, posV0 + 1);
 });
+
+test('createAlebrijeStardust syncSwoops uploads up to 4 active or draining trailSwoop slots with zero VBO uploads', () => {
+  const stardust = createAlebrijeStardust();
+  const mat = stardust.points.material;
+  const { position, aTrail } = stardust.points.geometry.attributes;
+
+  for (let slot = 0; slot < 4; slot++) {
+    assert.ok(`uSwoop${slot}Target` in mat.uniforms, `expected uSwoop${slot}Target uniform`);
+    assert.ok(`uSwoop${slot}Meta` in mat.uniforms, `expected uSwoop${slot}Meta uniform`);
+    assert.equal(mat.uniforms[`uSwoop${slot}Meta`].value.x, -1);
+    assert.ok(
+      mat.vertexShader.includes(`uSwoop${slot}Meta`),
+      `vertex shader must check uSwoop${slot}Meta`,
+    );
+  }
+
+  const posV0 = position.version;
+  const trailV0 = aTrail.version;
+  const mockFlock = [
+    { swoop: { tx: 1, ty: 10, tz: -20, clearanceLift: 0.5, startTime: 2.0, duration: 5.0 } },
+    {
+      swoop: null,
+      trailSwoop: { tx: 2, ty: 12, tz: -30, clearanceLift: 1.0, startTime: 1.0, duration: 4.5 },
+    },
+    { swoop: null, trailSwoop: null },
+    { swoop: { tx: 3, ty: 14, tz: -40, clearanceLift: 0, startTime: 3.0, duration: 6.0 } },
+    {
+      swoop: null,
+      trailSwoop: { tx: 4, ty: 16, tz: -50, clearanceLift: 2.0, startTime: 0.5, duration: 5.5 },
+    },
+    { swoop: { tx: 5, ty: 18, tz: -60, clearanceLift: 0, startTime: 4.0, duration: 5.0 } },
+  ];
+
+  stardust.syncSwoops(mockFlock);
+  assert.equal(position.version, posV0, 'syncSwoops must not upload position VBO');
+  assert.equal(aTrail.version, trailV0, 'syncSwoops must not upload aTrail VBO');
+
+  assert.equal(mat.uniforms.uSwoop0Meta.value.x, 0);
+  assert.equal(mat.uniforms.uSwoop1Meta.value.x, 1);
+  assert.equal(mat.uniforms.uSwoop2Meta.value.x, 3);
+  assert.equal(mat.uniforms.uSwoop3Meta.value.x, 4);
+  assert.equal(mat.uniforms.uSwoop1Target.value.y, 12);
+  assert.equal(mat.uniforms.uSwoop3Target.value.w, 2.0);
+
+  // Clearing to 1 draining trail resets slots 1..3 back to -1
+  stardust.syncSwoops([
+    { swoop: null, trailSwoop: null },
+    {
+      swoop: null,
+      trailSwoop: { tx: 2, ty: 12, tz: -30, clearanceLift: 1.0, startTime: 1.0, duration: 4.5 },
+    },
+  ]);
+  assert.equal(mat.uniforms.uSwoop0Meta.value.x, 1);
+  assert.equal(mat.uniforms.uSwoop1Meta.value.x, -1);
+  assert.equal(mat.uniforms.uSwoop2Meta.value.x, -1);
+  assert.equal(mat.uniforms.uSwoop3Meta.value.x, -1);
+});

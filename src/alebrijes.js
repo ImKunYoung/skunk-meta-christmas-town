@@ -88,6 +88,10 @@ function getArchetypeProfile(archetype) {
   return ARCHETYPE_PROFILES[archetype] ?? DEFAULT_ARCHETYPE_PROFILE;
 }
 
+const MAX_SWOOP_SLOTS = 4;
+const TRAIL_LAG_BASE = 0.08;
+const TRAIL_LAG_SPAN = 2.1;
+const TRAIL_MAX_LAG = TRAIL_LAG_BASE + TRAIL_LAG_SPAN;
 const MAX_SWOOP_RANGE = 135;
 const TARGET_SWOOP_SPEED = 24;
 const MAX_SWOOP_SPEED = 32;
@@ -199,6 +203,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       y: s.cy,
       z: s.cz,
       swoop: null,
+      trailSwoop: null,
       emoteCooldownUntil: -Infinity,
     };
     flock.push(member);
@@ -323,17 +328,31 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     }
     if (time === lastTime) {
       if (dtReal <= 0) return;
-      let expiredAny = false;
+      let expiredSwoop = false;
+      let expiredTrail = false;
       for (let i = 0; i < count; i++) {
-        const sw = flock[i].swoop;
-        if (!sw) continue;
-        sw.elapsedReal += dtReal;
-        if (sw.elapsedReal >= sw.duration) {
-          flock[i].swoop = null;
-          expiredAny = true;
+        const f = flock[i];
+        const sw = f.swoop;
+        if (sw) {
+          sw.elapsedReal += dtReal;
+          if (sw.elapsedReal >= sw.duration) {
+            f.trailSwoop = sw.elapsedReal < sw.duration + TRAIL_MAX_LAG ? sw : null;
+            f.swoop = null;
+            expiredSwoop = true;
+          }
+        } else if (f.trailSwoop) {
+          const tsw = f.trailSwoop;
+          tsw.elapsedReal += dtReal;
+          if (tsw.elapsedReal >= tsw.duration + TRAIL_MAX_LAG) {
+            f.trailSwoop = null;
+            expiredTrail = true;
+          }
         }
       }
-      if (!expiredAny) {
+      if (!expiredSwoop) {
+        if (expiredTrail) {
+          stardust.syncSwoops(flock);
+        }
         if (stardust.hasActiveBurst()) {
           stardust.update(time, reactionClock);
         }
@@ -348,6 +367,20 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     for (let i = 0; i < count; i++) {
       const f = flock[i];
       let swoopBoost = 0;
+      if (f.trailSwoop) {
+        const trailElapsed = time - f.trailSwoop.startTime;
+        if (dtReal > 0) {
+          f.trailSwoop.elapsedReal = Math.max(
+            f.trailSwoop.elapsedReal + dtReal,
+            Math.max(0, trailElapsed),
+          );
+        } else if (trailElapsed > 0) {
+          f.trailSwoop.elapsedReal = Math.max(f.trailSwoop.elapsedReal, trailElapsed);
+        }
+        if (trailElapsed >= f.trailSwoop.duration + TRAIL_MAX_LAG) {
+          f.trailSwoop = null;
+        }
+      }
       if (f.swoop) {
         const elapsed = time - f.swoop.startTime;
         const u = elapsed / f.swoop.duration;
@@ -357,6 +390,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
           f.swoop.elapsedReal = Math.max(f.swoop.elapsedReal, elapsed);
         }
         if (u >= 1) {
+          f.trailSwoop = elapsed < f.swoop.duration + TRAIL_MAX_LAG ? f.swoop : null;
           f.swoop = null;
         } else if (u >= 0) {
           swoopBoost = Math.sin(Math.PI * u);
@@ -430,13 +464,25 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
   }
 
   function triggerSwoop(x, north, floor = 0) {
+    let occupiedSlots = 0;
+    for (let i = 0; i < flock.length; i++) {
+      if (flock[i].swoop || flock[i].trailSwoop) occupiedSlots += 1;
+    }
+    const maxNew = Math.min(2, MAX_SWOOP_SLOTS - occupiedSlots);
+    if (maxNew <= 0) return [];
+
     const tz = -north;
     const ty = Math.max(floor + 6.5, 8.5);
-    const ranked = flock
-      .map((f, idx) => ({ idx, dist: Math.hypot(f.x - x, f.z - tz) }))
-      .sort((a, b) => a.dist - b.dist);
+    const ranked = [];
+    for (let idx = 0; idx < flock.length; idx++) {
+      const f = flock[idx];
+      if (f.swoop || f.trailSwoop) continue;
+      ranked.push({ idx, dist: Math.hypot(f.x - x, f.z - tz) });
+    }
+    if (ranked.length === 0) return [];
+    ranked.sort((a, b) => a.dist - b.dist);
     const inRange = ranked.filter((r) => r.dist <= MAX_SWOOP_RANGE);
-    const chosen = inRange.length > 0 ? inRange.slice(0, 2) : ranked.slice(0, 1);
+    const chosen = inRange.length > 0 ? inRange.slice(0, maxNew) : ranked.slice(0, 1);
     const startTime = Number.isFinite(lastTime) ? lastTime : 0;
     const triggered = [];
     for (let k = 0; k < chosen.length; k++) {
@@ -472,13 +518,15 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     if ((actorCooldowns.get(actorKey) ?? -Infinity) > reactionClock) return null;
 
     const tz = -north;
-    let activeSwoops = 0;
+    let occupiedSlots = 0;
+    let activeEmoteSwoops = 0;
     let bestIdx = -1;
     let bestDist = Infinity;
     for (let i = 0; i < flock.length; i++) {
       const f = flock[i];
-      if (f.swoop) {
-        activeSwoops += 1;
+      if (f.swoop || f.trailSwoop) {
+        occupiedSlots += 1;
+        if (f.swoop?.fromEmote) activeEmoteSwoops += 1;
         continue;
       }
       if (f.emoteCooldownUntil > reactionClock) continue;
@@ -503,7 +551,10 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
 
     const reducedMotion = Boolean(options?.reducedMotion);
     const wantsSwoop =
-      !reducedMotion && activeSwoops < 2 && (emote === 'wave' || emote === 'cheer');
+      !reducedMotion &&
+      activeEmoteSwoops < 2 &&
+      occupiedSlots < MAX_SWOOP_SLOTS &&
+      (emote === 'wave' || emote === 'cheer');
     if (wantsSwoop) {
       const startTime = Number.isFinite(lastTime) ? lastTime : 0;
       const duration = Math.max(4.6, (Math.PI * bestDist) / TARGET_SWOOP_SPEED);
@@ -516,6 +567,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
         tz,
         clearanceLift: 0,
         burstEmitted: false,
+        fromEmote: true,
       };
       ensureSwoopSpeedLimit(f);
       ensureSwoopClearance(f);
@@ -818,7 +870,7 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
           orbits[i4 + 1] = s.rz;
           orbits[i4 + 2] = s.speed;
           orbits[i4 + 3] = phase;
-          trails[i4] = 0.08 + (k / perBird) * 2.1;
+          trails[i4] = TRAIL_LAG_BASE + (k / perBird) * TRAIL_LAG_SPAN;
           trails[i4 + 1] = ((b * 29 + k * 7) % 97) / 97;
           trails[i4 + 2] = b;
           trails[i4 + 3] = 0;
@@ -845,7 +897,7 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
     opacity: 0.92,
     vertexShader: buildParticleVertexShader({
       attributes:
-        'uniform float uBurstTime;\nuniform vec4 uSwoop0Target;\nuniform vec4 uSwoop0Meta;\nuniform vec4 uSwoop1Target;\nuniform vec4 uSwoop1Meta;\nattribute vec4 aOrbit;\nattribute vec4 aTrail;',
+        'uniform float uBurstTime;\nuniform vec4 uSwoop0Target;\nuniform vec4 uSwoop0Meta;\nuniform vec4 uSwoop1Target;\nuniform vec4 uSwoop1Meta;\nuniform vec4 uSwoop2Target;\nuniform vec4 uSwoop2Meta;\nuniform vec4 uSwoop3Target;\nuniform vec4 uSwoop3Meta;\nattribute vec4 aOrbit;\nattribute vec4 aTrail;',
       colorExpression: 'color * fade',
       body:
         'vec3 p;float fade;' +
@@ -858,6 +910,8 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
         'vec4 swTarget=vec4(0.0);vec4 swMeta=vec4(-1.0,0.0,1.0,0.0);' +
         'if(abs(aTrail.z-uSwoop0Meta.x)<0.25){swTarget=uSwoop0Target;swMeta=uSwoop0Meta;}' +
         'else if(abs(aTrail.z-uSwoop1Meta.x)<0.25){swTarget=uSwoop1Target;swMeta=uSwoop1Meta;}' +
+        'else if(abs(aTrail.z-uSwoop2Meta.x)<0.25){swTarget=uSwoop2Target;swMeta=uSwoop2Meta;}' +
+        'else if(abs(aTrail.z-uSwoop3Meta.x)<0.25){swTarget=uSwoop3Target;swMeta=uSwoop3Meta;}' +
         'if(swMeta.x>=-0.5&&swMeta.z>0.0){' +
         'float u=clamp((tLag-swMeta.y)/swMeta.z,0.0,1.0);' +
         'float w=sin(3.14159265*u);float blend=w*w;' +
@@ -870,15 +924,17 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
     }),
   });
 
-  const swoop0Target = new THREE.Vector4(0, 0, 0, 0);
-  const swoop0Meta = new THREE.Vector4(-1, 0, 1, 0);
-  const swoop1Target = new THREE.Vector4(0, 0, 0, 0);
-  const swoop1Meta = new THREE.Vector4(-1, 0, 1, 0);
+  const swoopTargets = Array.from({ length: MAX_SWOOP_SLOTS }, () => new THREE.Vector4(0, 0, 0, 0));
+  const swoopMetas = Array.from({ length: MAX_SWOOP_SLOTS }, () => new THREE.Vector4(-1, 0, 1, 0));
   mat.uniforms.uBurstTime = { value: 0 };
-  mat.uniforms.uSwoop0Target = { value: swoop0Target };
-  mat.uniforms.uSwoop0Meta = { value: swoop0Meta };
-  mat.uniforms.uSwoop1Target = { value: swoop1Target };
-  mat.uniforms.uSwoop1Meta = { value: swoop1Meta };
+  mat.uniforms.uSwoop0Target = { value: swoopTargets[0] };
+  mat.uniforms.uSwoop0Meta = { value: swoopMetas[0] };
+  mat.uniforms.uSwoop1Target = { value: swoopTargets[1] };
+  mat.uniforms.uSwoop1Meta = { value: swoopMetas[1] };
+  mat.uniforms.uSwoop2Target = { value: swoopTargets[2] };
+  mat.uniforms.uSwoop2Meta = { value: swoopMetas[2] };
+  mat.uniforms.uSwoop3Target = { value: swoopTargets[3] };
+  mat.uniforms.uSwoop3Meta = { value: swoopMetas[3] };
 
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
@@ -929,26 +985,18 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
   function syncSwoops(flockList) {
     let slot = 0;
     if (Array.isArray(flockList)) {
-      for (let i = 0; i < flockList.length && slot < 2; i++) {
-        const sw = flockList[i]?.swoop;
+      for (let i = 0; i < flockList.length && slot < MAX_SWOOP_SLOTS; i++) {
+        const member = flockList[i];
+        const sw = member?.swoop ?? member?.trailSwoop;
         if (!sw || sw.duration <= 0) continue;
-        if (slot === 0) {
-          swoop0Target.set(sw.tx, sw.ty, sw.tz, sw.clearanceLift || 0);
-          swoop0Meta.set(i, sw.startTime, sw.duration, 0);
-        } else {
-          swoop1Target.set(sw.tx, sw.ty, sw.tz, sw.clearanceLift || 0);
-          swoop1Meta.set(i, sw.startTime, sw.duration, 0);
-        }
+        swoopTargets[slot].set(sw.tx, sw.ty, sw.tz, sw.clearanceLift || 0);
+        swoopMetas[slot].set(i, sw.startTime, sw.duration, 0);
         slot += 1;
       }
     }
-    if (slot < 1) {
-      swoop0Target.set(0, 0, 0, 0);
-      swoop0Meta.set(-1, 0, 1, 0);
-    }
-    if (slot < 2) {
-      swoop1Target.set(0, 0, 0, 0);
-      swoop1Meta.set(-1, 0, 1, 0);
+    for (; slot < MAX_SWOOP_SLOTS; slot++) {
+      swoopTargets[slot].set(0, 0, 0, 0);
+      swoopMetas[slot].set(-1, 0, 1, 0);
     }
   }
 
