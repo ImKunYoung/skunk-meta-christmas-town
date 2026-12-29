@@ -774,3 +774,65 @@ test('per-IP rate limiting throttles repeated unauthenticated chat asset upload 
   assert.equal(throttled.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await throttled.json(), { error: 'rate_limited' });
 });
+
+test('chat asset upload validates omitted MIME, disallowed MIME, invalid base64, exact byte limit, and 4 MB JSON parser cap', async (t) => {
+  const { origin } = await startServer(t);
+  const p1 = await joinPeer(t, origin, 'P1');
+  const p2 = await joinPeer(t, origin, 'P2');
+
+  // Oversized JSON body (> 4 MB) -> 413 image_too_large from JSON body parser middleware.
+  const parserTooLargeRes = await fetch(`${origin}/api/rooms/main/chat-assets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': p1.welcome.resumeToken,
+    },
+    body: `{"data":"${'a'.repeat(4 * 1024 * 1024 + 64)}"}`,
+  });
+  assert.equal(parserTooLargeRes.status, 413);
+  assert.deepEqual(await parserTooLargeRes.json(), { error: 'image_too_large' });
+
+  // Disallowed declared MIME -> 415 unsupported_media_type.
+  const disallowedMimeRes = await uploadImage(origin, 'main', p1.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/svg+xml',
+  });
+  assert.equal(disallowedMimeRes.status, 415);
+  assert.deepEqual(await disallowedMimeRes.json(), { error: 'unsupported_media_type' });
+
+  // Empty data and zero-byte base64 -> 400 image_invalid.
+  const emptyDataRes = await uploadImage(origin, 'main', p1.welcome.resumeToken, {
+    data: '   ',
+    mimeType: 'image/png',
+  });
+  assert.equal(emptyDataRes.status, 400);
+  assert.deepEqual(await emptyDataRes.json(), { error: 'image_invalid' });
+
+  const zeroBytesRes = await uploadImage(origin, 'main', p1.welcome.resumeToken, {
+    data: '====',
+    mimeType: 'image/png',
+  });
+  assert.equal(zeroBytesRes.status, 400);
+  assert.deepEqual(await zeroBytesRes.json(), { error: 'image_invalid' });
+
+  // Exact post-decode size check (CHAT_IMAGE_MAX_BYTES + 1 passes +16 pre-check slack, fails buffer.length > maxBytes) -> 413.
+  const nearLimit = Buffer.concat([
+    VALID_PNG_BYTES,
+    Buffer.alloc(CHAT_IMAGE_MAX_BYTES + 1 - VALID_PNG_BYTES.length, 0x41),
+  ]);
+  const exactCapRes = await uploadImage(origin, 'main', p2.welcome.resumeToken, {
+    data: nearLimit.toString('base64'),
+    mimeType: 'image/png',
+  });
+  assert.equal(exactCapRes.status, 413);
+  assert.deepEqual(await exactCapRes.json(), { error: 'image_too_large' });
+
+  // Omitted mimeType falls back to magic-byte detection -> 201 image/png.
+  const omittedMimeRes = await uploadImage(origin, 'main', p2.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+  });
+  assert.equal(omittedMimeRes.status, 201);
+  const omittedBody = await omittedMimeRes.json();
+  assert.equal(omittedBody.attachment.mimeType, 'image/png');
+});
