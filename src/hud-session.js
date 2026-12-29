@@ -162,7 +162,14 @@ import { createReconnectController } from './reconnect.js';
 import { closeRoomSocketGracefully, openRoomWebSocket } from './room-occupancy.js';
 import { createRoomTopicNoticeController } from './room-topic-notice.js';
 import { createSearchFieldController } from './search-field.js';
-import { loadSessionPreferences, saveSessionPreferences } from './session-preferences.js';
+import {
+  loadSavedRooms,
+  loadSessionPreferences,
+  recordRecentRoomVisit,
+  removeSavedRoomFromStorage,
+  saveSessionPreferences,
+  toggleFavoriteRoomInStorage,
+} from './session-preferences.js';
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
@@ -1390,6 +1397,19 @@ export function createHudSession(bridge) {
   const blockedPeers = new Set();
   const initialSessionPreferences = loadSessionPreferences(getLocalStorage());
   let quietMode = initialSessionPreferences.quietMode;
+  let savedRoomsState = loadSavedRooms(getLocalStorage());
+  function recordRoomVisit(roomId) {
+    savedRoomsState = recordRecentRoomVisit(getLocalStorage(), roomId);
+    renderRoomOccupancy({ announce: false });
+  }
+  function toggleFavoriteRoom(roomId) {
+    savedRoomsState = toggleFavoriteRoomInStorage(getLocalStorage(), roomId);
+    renderRoomOccupancy({ announce: false });
+  }
+  function removeSavedRoom(roomId, options) {
+    savedRoomsState = removeSavedRoomFromStorage(getLocalStorage(), roomId, options);
+    renderRoomOccupancy({ announce: false });
+  }
   const narrowActiveSpeakerQuery = window.matchMedia?.('(max-width: 650px)') ?? null;
   const activeSpeakerHud = createActiveSpeakerHudController({
     pill: activeSpeakerPill,
@@ -3210,27 +3230,34 @@ export function createHudSession(bridge) {
               onGatherAll: requestHostGatherAll,
               onMuteAll: requestHostMuteAll,
               onLowerAllHands: requestHostLowerAllHands,
+              onToggleFavoriteRoom: toggleFavoriteRoom,
+              onRemoveSavedRoom: removeSavedRoom,
               onShowToast: showToast,
               onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
               announcer,
-              getState: () => ({
-                hasSelf: Boolean(self),
-                sessionName,
-                activeRoomId: getActiveRoomId(),
-                roomSummary: getRoomSummary(),
-                roomFetchFailed: getRoomFetchFailed(),
-                roomSettings,
-                quietMode: Boolean(quietMode || self?.quietMode),
-                selfStatus: self?.status ?? 'active',
-                localOccupancy: self
-                  ? {
-                      players: 1 + others.size,
-                      occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
-                        .filter((name) => typeof name === 'string' && name.trim())
-                        .slice(0, 4),
-                    }
-                  : null,
-              }),
+              getState: () => {
+                savedRoomsState = loadSavedRooms(getLocalStorage());
+                return {
+                  hasSelf: Boolean(self),
+                  sessionName,
+                  activeRoomId: getActiveRoomId(),
+                  roomSummary: getRoomSummary(),
+                  roomFetchFailed: getRoomFetchFailed(),
+                  roomSettings,
+                  favoriteRooms: savedRoomsState.favoriteRooms,
+                  recentRooms: savedRoomsState.recentRooms,
+                  quietMode: Boolean(quietMode || self?.quietMode),
+                  selfStatus: self?.status ?? 'active',
+                  localOccupancy: self
+                    ? {
+                        players: 1 + others.size,
+                        occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
+                          .filter((name) => typeof name === 'string' && name.trim())
+                          .slice(0, 4),
+                      }
+                    : null,
+                };
+              },
             });
 
             roomSwitcherPopoverMounted = true;
@@ -10030,6 +10057,9 @@ export function createHudSession(bridge) {
       getRequestedRoomOnJoin() !== assignedRoomId &&
       isOverflowRoomId(assignedRoomId);
     setActiveRoomId(assignedRoomId);
+    if (!isReconnect) {
+      recordRoomVisit?.(assignedRoomId);
+    }
     roomTopicNotice.sync({
       roomId: assignedRoomId,
       topic: roomSettings.topic,
