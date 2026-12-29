@@ -13999,6 +13999,16 @@ export function createHudSession(bridge) {
     speakerDeviceSelect.hidden = !supported;
     speakerUnsupported.hidden = supported;
   }
+  // Warm the offline- and permission-critical banners once the browser is idle so
+  // they stay available even when the network or microphone permission drops.
+  if (typeof window !== 'undefined' && typeof requestIdleCallback === 'function') {
+    requestIdleCallback(
+      () => {
+        void ensureConnectionBanner().then(() => ensureMicRecovery());
+      },
+      { timeout: 1500 },
+    );
+  }
 
   return {
     join(name, { earlyJoin = null, passcode = '', admissionToken = '' } = {}) {
