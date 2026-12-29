@@ -5204,9 +5204,10 @@ export function createHudSession(bridge) {
           currentArea && npcArea && currentArea === npcArea ? currentArea : '';
         const allowContext = act.npc.lineCursor > 0;
         const coreLineCount =
-          act.npc?.def && typeof localizeNpc === 'function'
-            ? (localizeNpc(act.npc.def)?.lines?.length ?? act.npc.def.lines?.length ?? 0)
-            : (act.npc?.def?.lines?.length ?? 0);
+          (act.npc?.def && typeof localizeNpc === 'function'
+            ? localizeNpc(act.npc.def)?.lines?.length
+            : 0) ||
+          (act.npc?.def?.lines?.length ?? 0);
         const allowRepeat =
           allowContext && coreLineCount > 0 && act.npc.lineCursor >= coreLineCount;
         const hasMeaningfulDiscovery =
@@ -11677,6 +11678,7 @@ export function createHudSession(bridge) {
       const isOpen = child.classList.contains('is-react-open');
       const confirmBar = child.querySelector('.chat-delete-confirm');
       if (!isOpen && !confirmBar) continue;
+      const deleteBtn = child.querySelector('.chat-delete-btn');
       const trigger = child.querySelector('.chat-react-trigger');
       const reactBar = child.querySelector('.chat-react-bar');
       const focusCandidates = [trigger, child.querySelector('.chat-reaction-pill'), chatLog];
@@ -11684,7 +11686,7 @@ export function createHudSession(bridge) {
         if (restoreFocus) {
           restoreFocusBeforeHide(confirmBar, {
             doc: document,
-            candidates: focusCandidates,
+            candidates: [deleteBtn, ...focusCandidates],
           });
         }
         confirmBar.remove();
@@ -11722,6 +11724,9 @@ export function createHudSession(bridge) {
     const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
     const willOpen = !line.classList.contains('is-react-open');
     closeOpenChatReactBars({ except: willOpen ? line : null });
+    if (willOpen) {
+      line.querySelector('.chat-delete-confirm')?.remove();
+    }
     line.classList.toggle('is-react-open', willOpen);
     reactTrigger.setAttribute('aria-expanded', String(willOpen));
     if (willOpen && wasNearBottom) {
@@ -11835,9 +11840,13 @@ export function createHudSession(bridge) {
     }
     if (hasOpenChatReactBar() && event.target instanceof Node) {
       const targetEl = event.target.nodeType === 3 ? event.target.parentElement : event.target;
-      if (!targetEl?.closest?.('.chat-react-trigger')) {
+      const actionTrigger = targetEl?.closest?.('.chat-react-trigger, .chat-delete-btn');
+      if (actionTrigger) {
+        const triggerLine = actionTrigger.closest?.('li[data-message-id]') ?? null;
+        closeOpenChatReactBars({ except: triggerLine });
+      } else {
         const inReactControl = targetEl?.closest?.('.chat-react-bar, .chat-delete-confirm');
-        const keepLine = inReactControl?.closest?.('li.is-react-open') ?? null;
+        const keepLine = inReactControl?.closest?.('li[data-message-id]') ?? null;
         closeOpenChatReactBars({ except: keepLine });
       }
     }
