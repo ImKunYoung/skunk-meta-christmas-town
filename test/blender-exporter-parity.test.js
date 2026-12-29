@@ -1,174 +1,196 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import district from '../shared/district.json' with { type: 'json' };
 
 const buildCitySrc = readFileSync(new URL('../art/build_city.py', import.meta.url), 'utf8');
 const cocoGeomSrc = readFileSync(new URL('../art/coco_geom.py', import.meta.url), 'utf8');
-const cocoWorldSrc = readFileSync(new URL('../art/coco_world.py', import.meta.url), 'utf8');
+const dryRunScriptPath = fileURLToPath(
+  new URL('../art/export_district_dry_run.py', import.meta.url),
+);
+const trackedArtifactPaths = [
+  fileURLToPath(new URL('../art/ciudad.blend', import.meta.url)),
+  fileURLToPath(new URL('../public/assets/ciudad.glb', import.meta.url)),
+  fileURLToPath(new URL('../shared/district.json', import.meta.url)),
+];
 
-/**
- * Minimal recursive-descent parser for Python literal expressions (dicts, lists,
- * tuples, strings, numbers, booleans, None) so CI can verify Python exporter
- * definitions directly in Node without requiring Blender or bpy.
- */
-function parsePythonLiteral(source, startIndex) {
-  let i = startIndex;
-  const len = source.length;
+const ID_KEYED_TOP_LEVEL = new Set([
+  'benches',
+  'spots',
+  'events',
+  'npcs',
+  'speakers',
+  'alebrijes',
+  'meetingScreens',
+  'overlays',
+]);
 
-  function skipWhitespaceAndComments() {
-    while (i < len) {
-      const ch = source[i];
-      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
-        i += 1;
-      } else if (ch === '#') {
-        while (i < len && source[i] !== '\n') i += 1;
-      } else {
-        break;
-      }
+function deepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqual(a[i], b[i])) return false;
     }
+    return true;
   }
-
-  function parseString() {
-    const quote = source[i];
-    i += 1;
-    let out = '';
-    while (i < len) {
-      const ch = source[i];
-      if (ch === '\\') {
-        i += 1;
-        const esc = source[i];
-        if (esc === 'n') out += '\n';
-        else if (esc === 't') out += '\t';
-        else if (esc === 'r') out += '\r';
-        else if (esc === '\\' || esc === "'" || esc === '"') out += esc;
-        else out += esc;
-        i += 1;
-      } else if (ch === quote) {
-        i += 1;
-        return out;
-      } else {
-        out += ch;
-        i += 1;
-      }
+  if (typeof a === 'object') {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    if (keysA.length !== keysB.length) return false;
+    for (const key of keysA) {
+      if (!Object.hasOwn(b, key) || !deepEqual(a[key], b[key])) return false;
     }
-    throw new Error('Unterminated Python string literal');
+    return true;
   }
-
-  function parseNumber() {
-    const start = i;
-    if (source[i] === '-') i += 1;
-    if (source[i] === '0' && (source[i + 1] === 'x' || source[i + 1] === 'X')) {
-      i += 2;
-      while (i < len && /[0-9a-fA-F_]/.test(source[i])) i += 1;
-      return Number.parseInt(source.slice(start, i).replaceAll('_', ''), 16);
-    }
-    while (i < len && /[0-9_]/.test(source[i])) i += 1;
-    if (source[i] === '.') {
-      i += 1;
-      while (i < len && /[0-9_]/.test(source[i])) i += 1;
-    }
-    return Number(source.slice(start, i).replaceAll('_', ''));
-  }
-
-  function parseSequence(closeChar) {
-    i += 1;
-    const items = [];
-    skipWhitespaceAndComments();
-    while (i < len && source[i] !== closeChar) {
-      items.push(parseValue());
-      skipWhitespaceAndComments();
-      if (source[i] === ',') {
-        i += 1;
-        skipWhitespaceAndComments();
-      } else {
-        break;
-      }
-    }
-    if (source[i] !== closeChar) {
-      throw new Error(`Expected '${closeChar}' at offset ${i}`);
-    }
-    i += 1;
-    return items;
-  }
-
-  function parseDict() {
-    i += 1;
-    const entries = [];
-    skipWhitespaceAndComments();
-    while (i < len && source[i] !== '}') {
-      const key = parseValue();
-      skipWhitespaceAndComments();
-      if (source[i] !== ':') {
-        throw new Error(`Expected ':' at offset ${i}`);
-      }
-      i += 1;
-      const val = parseValue();
-      entries.push([key, val]);
-      skipWhitespaceAndComments();
-      if (source[i] === ',') {
-        i += 1;
-        skipWhitespaceAndComments();
-      } else {
-        break;
-      }
-    }
-    if (source[i] !== '}') {
-      throw new Error(`Expected '}' at offset ${i}`);
-    }
-    i += 1;
-    if (entries.every(([k]) => typeof k === 'string')) {
-      return Object.fromEntries(entries);
-    }
-    return entries;
-  }
-
-  function parseValue() {
-    skipWhitespaceAndComments();
-    const ch = source[i];
-    if (ch === "'" || ch === '"') return parseString();
-    if (ch === '[') return parseSequence(']');
-    if (ch === '(') return parseSequence(')');
-    if (ch === '{') return parseDict();
-    if (ch === '-' || (ch >= '0' && ch <= '9')) return parseNumber();
-    if (source.startsWith('True', i)) {
-      i += 4;
-      return true;
-    }
-    if (source.startsWith('False', i)) {
-      i += 5;
-      return false;
-    }
-    if (source.startsWith('None', i)) {
-      i += 4;
-      return null;
-    }
-    throw new Error(`Unexpected token at offset ${i}: ${source.slice(i, i + 24)}`);
-  }
-
-  return parseValue();
+  return false;
 }
 
-function extractAssignedLiteral(source, name) {
-  const match = source.match(new RegExp(`^${name}\\s*=\\s*`, 'm'));
-  assert.ok(match, `expected top-level assignment "${name} =" in Python source`);
-  return parsePythonLiteral(source, match.index + match[0].length);
+function diffIdKeyedArray(label, actualList, expectedList) {
+  const diffs = [];
+  const actualById = new Map(actualList.map((item) => [item.id, item]));
+  const expectedById = new Map(expectedList.map((item) => [item.id, item]));
+
+  const missing = [...expectedById.keys()].filter((id) => !actualById.has(id));
+  const extra = [...actualById.keys()].filter((id) => !expectedById.has(id));
+  const changed = [];
+
+  for (const [id, expectedItem] of expectedById) {
+    const actualItem = actualById.get(id);
+    if (!actualItem || deepEqual(actualItem, expectedItem)) continue;
+    const allFields = new Set([...Object.keys(expectedItem), ...Object.keys(actualItem)]);
+    const changedFields = [...allFields].filter((f) => !deepEqual(actualItem[f], expectedItem[f]));
+    changed.push(`${id} (${changedFields.join(', ')})`);
+  }
+
+  if (missing.length > 0) {
+    diffs.push(`${label}: missing ${missing.length} ID(s) in art/: ${missing.join(', ')}`);
+  }
+  if (extra.length > 0) {
+    diffs.push(`${label}: extra ${extra.length} ID(s) in art/: ${extra.join(', ')}`);
+  }
+  if (changed.length > 0) {
+    diffs.push(`${label}: changed ${changed.length} ID(s): ${changed.join('; ')}`);
+  }
+  if (diffs.length === 0 && !deepEqual(actualList, expectedList)) {
+    const firstIdx = actualList.findIndex((item, idx) => item.id !== expectedList[idx]?.id);
+    diffs.push(
+      `${label}: ordering mismatch at index ${firstIdx} (art=${actualList[firstIdx]?.id}, district=${expectedList[firstIdx]?.id})`,
+    );
+  }
+  return diffs;
 }
 
-function extractExportNavKeys(source) {
-  const exportIdx = source.indexOf('def export(');
-  assert.ok(exportIdx >= 0, 'expected def export(...) in art/build_city.py');
-  const navMatch = source.slice(exportIdx).match(/nav\s*=\s*\{([\s\S]*?)\n\s*\}/);
-  assert.ok(navMatch, 'expected nav = { ... } dict in export() of art/build_city.py');
+function diffPlainArray(label, actualList, expectedList) {
+  if (deepEqual(actualList, expectedList)) return [];
+  const diffs = [];
+  if (actualList.length !== expectedList.length) {
+    diffs.push(
+      `${label}: length mismatch (art=${actualList.length}, district=${expectedList.length})`,
+    );
+  }
+  const minLen = Math.min(actualList.length, expectedList.length);
+  for (let i = 0; i < minLen; i += 1) {
+    if (!deepEqual(actualList[i], expectedList[i])) {
+      diffs.push(
+        `${label}[${i}]: mismatch (art=${JSON.stringify(actualList[i])}, district=${JSON.stringify(expectedList[i])})`,
+      );
+      break;
+    }
+  }
+  return diffs;
+}
+
+function diffTransit(actualTransit, expectedTransit) {
+  const diffs = [];
+  if (!actualTransit || !expectedTransit) {
+    diffs.push('transit: missing transit object');
+    return diffs;
+  }
+  diffs.push(
+    ...diffIdKeyedArray(
+      'transit.trolley.stations',
+      actualTransit.trolley?.stations ?? [],
+      expectedTransit.trolley?.stations ?? [],
+    ),
+  );
+  diffs.push(
+    ...diffIdKeyedArray(
+      'transit.trolley.vehicles',
+      actualTransit.trolley?.vehicles ?? [],
+      expectedTransit.trolley?.vehicles ?? [],
+    ),
+  );
+  diffs.push(
+    ...diffPlainArray(
+      'transit.trolley.points',
+      actualTransit.trolley?.points ?? [],
+      expectedTransit.trolley?.points ?? [],
+    ),
+  );
+  diffs.push(
+    ...diffIdKeyedArray(
+      'transit.cablecars',
+      actualTransit.cablecars ?? [],
+      expectedTransit.cablecars ?? [],
+    ),
+  );
+  return diffs;
+}
+
+function diffDistrictPayloads(actual, expected) {
+  const diffs = [];
+  const actualKeys = Object.keys(actual);
+  const expectedKeys = Object.keys(expected);
+
+  if (!deepEqual(actualKeys, expectedKeys)) {
+    diffs.push(
+      `top-level keys mismatch (art=[${actualKeys.join(', ')}], district=[${expectedKeys.join(', ')}])`,
+    );
+  }
+
+  for (const key of expectedKeys) {
+    if (!Object.hasOwn(actual, key)) continue;
+    if (key === 'transit') {
+      diffs.push(...diffTransit(actual.transit, expected.transit));
+    } else if (ID_KEYED_TOP_LEVEL.has(key)) {
+      diffs.push(...diffIdKeyedArray(key, actual[key], expected[key]));
+    } else if (Array.isArray(expected[key]) && Array.isArray(actual[key])) {
+      diffs.push(...diffPlainArray(key, actual[key], expected[key]));
+    } else if (!deepEqual(actual[key], expected[key])) {
+      diffs.push(`${key}: value mismatch`);
+    }
+  }
+  return diffs;
+}
+
+function extractNavPayloadKeys(source) {
+  const fnIdx = source.indexOf('def build_nav_payload(');
+  assert.ok(fnIdx >= 0, 'expected def build_nav_payload(...) in art/build_city.py');
+  const dictMatch = source.slice(fnIdx).match(/return\s*\{([\s\S]*?)\n {4}\}/);
+  assert.ok(dictMatch, 'expected return { ... } dict in build_nav_payload() of art/build_city.py');
   const keys = [];
-  for (const m of navMatch[1].matchAll(/^\s*['"]([A-Za-z0-9_]+)['"]\s*:/gm)) {
+  for (const m of dictMatch[1].matchAll(/^\s*['"]([A-Za-z0-9_]+)['"]\s*:/gm)) {
     keys.push(m[1]);
   }
   return keys;
 }
 
+function runHeadlessExporterDryRun() {
+  const pythonBin = process.env.PYTHON || 'python3';
+  const stdout = execFileSync(pythonBin, [dryRunScriptPath], {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  return JSON.parse(stdout);
+}
+
 test('art/build_city.py serializes all 18 top-level keys present in shared/district.json', () => {
-  const exportedKeys = extractExportNavKeys(buildCitySrc);
+  const exportedKeys = extractNavPayloadKeys(buildCitySrc);
   const districtKeys = Object.keys(district);
 
   assert.equal(
@@ -180,6 +202,11 @@ test('art/build_city.py serializes all 18 top-level keys present in shared/distr
     exportedKeys,
     districtKeys,
     'top-level keys serialized by art/build_city.py must match shared/district.json',
+  );
+  assert.match(
+    buildCitySrc,
+    /def export\([\s\S]*?nav\s*=\s*build_nav_payload\(layout\)/,
+    'export() must delegate 18-key serialization to build_nav_payload(layout)',
   );
   for (const requiredKey of ['alebrijes', 'meetingScreens', 'overlays']) {
     assert.ok(
@@ -216,100 +243,98 @@ test('art/coco_geom.py Layout stores expansion metadata and supports runtime ben
   assert.match(placeBenchMatch[1], /runtime\s*=\s*False/, 'place_bench must default runtime=False');
   assert.match(
     placeBenchMatch[2],
-    /if\s+runtime\s*:[\s\S]*?layout\.add_bench\([\s\S]*?runtime\s*=\s*True[\s\S]*?\)\s*else\s*:[\s\S]*?_place_seat\(/,
-    'place_bench must bypass _place_seat/spawn_instance when runtime=True',
-  );
-  assert.match(
-    placeBenchMatch[2],
-    /layout\.block_obb\(/,
-    'place_bench must still register collision bounds via layout.block_obb',
+    /if\s+runtime\s*:[\s\S]*?layout\.add_bench\([\s\S]*?runtime\s*=\s*True[\s\S]*?\)\s*else\s*:[\s\S]*?_place_seat\([\s\S]*?layout\.block_obb\(/,
+    'place_bench must bypass _place_seat and block_obb when runtime=True',
   );
 });
 
-test('art/coco_world.py emits all transit.trolley.vehicles entries matching shared/district.json', () => {
-  const trolleyVehicles = extractAssignedLiteral(cocoWorldSrc, 'TROLLEY_VEHICLES');
+test('headless art/build_city.py:build() matches shared/district.json across all 18 keys without writing files', () => {
+  const mtimesBefore = trackedArtifactPaths.map((p) => statSync(p).mtimeMs);
+  const exported = runHeadlessExporterDryRun();
+  const mtimesAfter = trackedArtifactPaths.map((p) => statSync(p).mtimeMs);
+
   assert.deepEqual(
-    trolleyVehicles,
-    district.transit.trolley.vehicles,
-    'TROLLEY_VEHICLES in art/coco_world.py must match shared/district.json transit.trolley.vehicles',
+    mtimesAfter,
+    mtimesBefore,
+    'headless dry-run must not write to art/ciudad.blend, public/assets/ciudad.glb, or shared/district.json',
   );
 
-  const trolleyAssignMatch = cocoWorldSrc.match(
-    /mesh\.layout\.transit\['trolley'\]\s*=\s*\{([\s\S]*?)\n {4}\}/,
-  );
-  assert.ok(trolleyAssignMatch, "expected mesh.layout.transit['trolley'] assignment");
-  assert.match(
-    trolleyAssignMatch[1],
-    /['"]vehicles['"]\s*:[\s\S]*?TROLLEY_VEHICLES/,
-    "mesh.layout.transit['trolley'] must include 'vehicles' populated from TROLLEY_VEHICLES",
+  assert.equal(exported.spots.length, 62, 'expected 62 spots');
+  assert.equal(exported.npcs.length, 85, 'expected 85 NPCs');
+  assert.equal(exported.transit.trolley.stations.length, 6, 'expected 6 trolley stations');
+  assert.equal(exported.walks.length, 865, 'expected 865 walkable surfaces');
+  assert.equal(exported.benches.length, 197, 'expected 197 benches');
+  assert.equal(exported.boxes.length, 1719, 'expected 1719 collision boxes');
+
+  const clockBridgeBench = exported.benches.find((b) => b.id === 'station-clock-bridge-bench');
+  assert.ok(clockBridgeBench, 'expected station-clock-bridge-bench');
+  assert.equal(clockBridgeBench.runtime, true);
+  assert.equal(clockBridgeBench.yaw, Number(Math.PI.toFixed(4)));
+
+  const arcoBench = exported.benches.find((b) => b.id === 'casa-arco-oeste-bench');
+  assert.ok(arcoBench, 'expected casa-arco-oeste-bench');
+  assert.equal(arcoBench.floor, 11.9335);
+
+  const diffs = diffDistrictPayloads(exported, district);
+  assert.deepEqual(
+    diffs,
+    [],
+    `art/build_city.py headless output diverged from shared/district.json:\n${diffs.join('\n')}`,
   );
 });
 
-test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matching shared/district.json', () => {
-  const alebrijes = extractAssignedLiteral(cocoWorldSrc, 'ALEBRIJES');
-  const meetingScreens = extractAssignedLiteral(cocoWorldSrc, 'MEETING_SCREENS');
-  const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-
-  assert.deepEqual(
-    alebrijes,
-    district.alebrijes,
-    'ALEBRIJES in art/coco_world.py must match shared/district.json alebrijes',
-  );
-  assert.deepEqual(
-    meetingScreens,
-    district.meetingScreens,
-    'MEETING_SCREENS in art/coco_world.py must match shared/district.json meetingScreens',
-  );
-  assert.deepEqual(
-    overlays,
-    district.overlays,
-    'OVERLAYS in art/coco_world.py must match shared/district.json overlays',
+test('diffDistrictPayloads reports actionable diffs for synthetic mismatches across spots, NPCs, stations, walks, benches, and boxes', () => {
+  const spotMut = structuredClone(district);
+  spotMut.spots = spotMut.spots.filter((s) => s.id !== 'casa-arco-w');
+  const spotDiffs = diffDistrictPayloads(spotMut, district);
+  assert.ok(
+    spotDiffs.some((d) => d.includes('spots') && d.includes('casa-arco-w')),
+    `expected actionable spot diff, got: ${spotDiffs.join('; ')}`,
   );
 
-  const populateIdx = cocoWorldSrc.indexOf('def populate_npcs_and_path_events(');
-  assert.ok(populateIdx >= 0, 'expected populate_npcs_and_path_events in art/coco_world.py');
-  const populateBody = cocoWorldSrc.slice(populateIdx);
-  assert.match(populateBody, /layout\.alebrijes\.extend\([\s\S]*?ALEBRIJES/);
-  assert.match(populateBody, /layout\.meetingScreens\.extend\([\s\S]*?MEETING_SCREENS/);
-  assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
-});
-
-test('art/coco_world.py registers runtime=True benches (12 HILLSIDE_OVERLOOK_BENCHES + EXPANSION_RUNTIME_BENCHES) matching shared/district.json', () => {
-  const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
-  const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
-  const expansionEntries = extractAssignedLiteral(cocoWorldSrc, 'EXPANSION_RUNTIME_BENCHES');
-  const expansionBenches = expansionEntries.map(({ id, name }) => ({ id, name }));
-  const districtRuntimeBenchesById = new Map(
-    district.benches.filter((b) => b.runtime).map((b) => [b.id, b.name]),
+  const npcMut = structuredClone(district);
+  npcMut.npcs = npcMut.npcs.filter((n) => n.id !== 'npc-acantilado-host');
+  const npcDiffs = diffDistrictPayloads(npcMut, district);
+  assert.ok(
+    npcDiffs.some((d) => d.includes('npcs') && d.includes('npc-acantilado-host')),
+    `expected actionable NPC diff, got: ${npcDiffs.join('; ')}`,
   );
 
-  assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
-  assert.equal(expansionBenches.length, 8, 'expected 8 expansion runtime benches');
-  for (const bench of [...hillsideBenches, ...expansionBenches]) {
-    assert.equal(
-      districtRuntimeBenchesById.get(bench.id),
-      bench.name,
-      `runtime bench ${bench.id} must match a runtime=true bench in shared/district.json`,
-    );
-  }
-
-  const overlookCallMatch = cocoWorldSrc.match(
-    /overlook_bench\s*=\s*HILLSIDE_OVERLOOK_BENCHES\.get\([^)]+\)[\s\S]*?place_bench\(([\s\S]*?)\)/,
+  const stationMut = structuredClone(district);
+  stationMut.transit.trolley.stations = stationMut.transit.trolley.stations.filter(
+    (s) => s.id !== 'northwest',
   );
-  assert.ok(overlookCallMatch, 'expected hillside() to place HILLSIDE_OVERLOOK_BENCHES');
-  assert.match(
-    overlookCallMatch[1],
-    /runtime\s*=\s*True/,
-    'hillside() must pass runtime=True when placing HILLSIDE_OVERLOOK_BENCHES',
+  const stationDiffs = diffDistrictPayloads(stationMut, district);
+  assert.ok(
+    stationDiffs.some((d) => d.includes('transit.trolley.stations') && d.includes('northwest')),
+    `expected actionable trolley station diff, got: ${stationDiffs.join('; ')}`,
   );
 
-  const populateIdx = cocoWorldSrc.indexOf('def populate_npcs_and_path_events(');
-  assert.ok(populateIdx >= 0, 'expected populate_npcs_and_path_events in art/coco_world.py');
-  const populateBody = cocoWorldSrc.slice(populateIdx);
-  assert.match(
-    populateBody,
-    /for\s+bench\s+in\s+EXPANSION_RUNTIME_BENCHES:[\s\S]*?layout\.add_bench\([\s\S]*?runtime\s*=\s*True/,
-    'populate_npcs_and_path_events() must register EXPANSION_RUNTIME_BENCHES with runtime=True',
+  const walkMut = structuredClone(district);
+  walkMut.walks.pop();
+  const walkDiffs = diffDistrictPayloads(walkMut, district);
+  assert.ok(
+    walkDiffs.some((d) => d.includes('walks') && d.includes('length mismatch')),
+    `expected actionable walk diff, got: ${walkDiffs.join('; ')}`,
+  );
+
+  const benchMut = structuredClone(district);
+  const targetBench = benchMut.benches.find((b) => b.id === 'station-clock-bridge-bench');
+  targetBench.yaw = 0.0;
+  const benchDiffs = diffDistrictPayloads(benchMut, district);
+  assert.ok(
+    benchDiffs.some(
+      (d) => d.includes('benches') && d.includes('station-clock-bridge-bench') && d.includes('yaw'),
+    ),
+    `expected actionable bench field diff, got: ${benchDiffs.join('; ')}`,
+  );
+
+  const boxMut = structuredClone(district);
+  boxMut.boxes.push([0, 1, 0, 1, 0, 1]);
+  const boxDiffs = diffDistrictPayloads(boxMut, district);
+  assert.ok(
+    boxDiffs.some((d) => d.includes('boxes') && d.includes('length mismatch')),
+    `expected actionable collision box diff, got: ${boxDiffs.join('; ')}`,
   );
 });
 
