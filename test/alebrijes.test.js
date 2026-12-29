@@ -962,6 +962,8 @@ test('createSoaringAlebrijes().getPositions() returns live { id, x, north, floor
 test('riding a trolley or cable car triggers throttled 450ms alebrije sightings while keeping disembark prompt intact', async () => {
   const vm = await import('node:vm');
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
+  assert.ok(recordMatch, 'expected recordAlebrijeSighting() in src/hud-session.js');
   const fnMatch = hudSrc.match(/function checkInteractions\(\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(fnMatch, 'expected checkInteractions() in src/hud-session.js');
   const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
@@ -1050,7 +1052,10 @@ test('riding a trolley or cable car triggers throttled 450ms alebrije sightings 
     Infinity,
   };
 
-  const checkInteractions = vm.runInNewContext(`(${trimmedFn})`, sandbox);
+  const checkInteractions = vm.runInNewContext(
+    `(() => {\n${recordMatch[0]}\nreturn (${trimmedFn});\n})()`,
+    sandbox,
+  );
 
   // First riding tick triggers querySighting, records sighting, emits toast + polite announcement, and keeps disembark prompt
   checkInteractions();
