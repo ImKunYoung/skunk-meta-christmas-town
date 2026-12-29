@@ -1693,7 +1693,7 @@ body.in-world .webgl-notice {
     padding: 8px 10px;
   }
   .room-chip-action {
-    min-width: 36px;
+    min-width: var(--touch-min);
     min-height: var(--touch-min);
   }
   .room-custom-row {
