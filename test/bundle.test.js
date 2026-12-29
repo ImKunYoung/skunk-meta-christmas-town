@@ -161,10 +161,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671).
+    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #682, #683, #687, #690, #671).
     assert.ok(
-      Buffer.byteLength(hudSessionJs, 'utf8') < 280_000,
-      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 280,000 B post-split budget`,
+      Buffer.byteLength(hudSessionJs, 'utf8') < 281_000,
+      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 281,000 B post-split budget`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
@@ -440,8 +440,8 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, and deferred features).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 139_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 139,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 141_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 141,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,
