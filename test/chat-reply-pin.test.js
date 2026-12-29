@@ -68,6 +68,7 @@ function createFakeDom() {
       this.listeners = {};
       this.hidden = false;
       this.value = '';
+      this.title = '';
       this.style = {
         props: {},
         setProperty(name, value) {
@@ -460,8 +461,9 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
     const doc = createFakeDom();
     const chatLog = doc.createElement('ol');
     const roomLine = doc.createElement('li');
+    const unpinnedRoomLine = doc.createElement('li');
     const nearbyLine = doc.createElement('li');
-    chatLog.append(roomLine, nearbyLine);
+    chatLog.append(roomLine, unpinnedRoomLine, nearbyLine);
 
     const quotedReplies = [];
     const jumped = [];
@@ -515,10 +517,50 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
 
     const pinBtn = roomLine.querySelectorAll('.chat-pin-btn')[0];
     assert.ok(pinBtn, 'expected .chat-pin-btn for room host');
-    assert.equal(pinBtn.textContent, 'Unpin');
+    assert.equal(pinBtn.textContent, 'Pin');
+    assert.equal(pinBtn.getAttribute('aria-label'), 'Pin message');
+    assert.equal(pinBtn.title, 'Pin message');
     assert.equal(pinBtn.getAttribute('aria-pressed'), 'true');
     pinBtn.listeners.click({ detail: 1, stopPropagation() {} });
     assert.deepEqual(pinToggles, [{ id: 'room-2', next: false }]);
+
+    // Unpinned room message keeps the same constant Pin label with aria-pressed="false"
+    populateChatLine(
+      unpinnedRoomLine,
+      {
+        messageId: 'room-3',
+        id: 'u1',
+        name: 'Alice',
+        color: '#f5b971',
+        text: 'Bringing hot cocoa!',
+        timestamp: 1_700_000_001_000,
+        scope: 'room',
+      },
+      {
+        selfId: 'host-1',
+        selfName: 'Host',
+        isHost: true,
+        isMessagePinned: (id) => id === 'room-2',
+        t: realT,
+        formatChatTime: () => '2:01 PM',
+        onQuoteReply: (entry) => quotedReplies.push(entry.messageId),
+        onJumpToMessage: (id, meta) => jumped.push({ id, ...meta }),
+        onTogglePin: (id, next) => pinToggles.push({ id, next }),
+        doc,
+      },
+    );
+
+    const unpinnedPinBtn = unpinnedRoomLine.querySelectorAll('.chat-pin-btn')[0];
+    assert.ok(unpinnedPinBtn, 'expected .chat-pin-btn for unpinned room message');
+    assert.equal(unpinnedPinBtn.textContent, 'Pin');
+    assert.equal(unpinnedPinBtn.getAttribute('aria-label'), 'Pin message');
+    assert.equal(unpinnedPinBtn.title, 'Pin message');
+    assert.equal(unpinnedPinBtn.getAttribute('aria-pressed'), 'false');
+    unpinnedPinBtn.listeners.click({ detail: 1, stopPropagation() {} });
+    assert.deepEqual(pinToggles, [
+      { id: 'room-2', next: false },
+      { id: 'room-3', next: true },
+    ]);
 
     // Nearby message shows Reply and deleted quote placeholder, but NO Pin button even for host
     populateChatLine(
@@ -565,14 +607,21 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
       'Original message deleted',
     );
 
-    // Locale refresh switches Pin/Unpin and deleted quote placeholder to Korean
+    // Locale refresh switches Pin label and deleted quote placeholder to Korean while preserving aria-pressed
     setLocale('ko');
     refreshChatLogLocale(chatLog, {
       t: realT,
       formatChatTime: () => '오후 2:00',
       locale: 'ko',
     });
-    assert.equal(pinBtn.textContent, '고정 해제');
+    assert.equal(pinBtn.textContent, '고정');
+    assert.equal(pinBtn.getAttribute('aria-label'), '메시지 고정');
+    assert.equal(pinBtn.title, '메시지 고정');
+    assert.equal(pinBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(unpinnedPinBtn.textContent, '고정');
+    assert.equal(unpinnedPinBtn.getAttribute('aria-label'), '메시지 고정');
+    assert.equal(unpinnedPinBtn.title, '메시지 고정');
+    assert.equal(unpinnedPinBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(
       deletedQuote.querySelectorAll('.chat-reply-quote-text')[0].textContent,
       '삭제된 원본 메시지입니다',
