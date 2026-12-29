@@ -368,6 +368,337 @@ test('co-hosts can moderate guests and toggle micsLocked/chatPaused, but cannot 
   assert.equal(demotedMute.locked, true);
 });
 
+test('co-host respects host hierarchy across meeting presenter locks, screen shares, decks, and whiteboards', async (t) => {
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
+  const roomId = 'cohost-mtg-rank-room';
+  const spotId = 'meeting-consejo';
+
+  const host = connectRoomClient(t, srv.origin, { roomId });
+  const cohostA = connectRoomClient(t, srv.origin, { roomId });
+  const cohostB = connectRoomClient(t, srv.origin, { roomId });
+  const guest = connectRoomClient(t, srv.origin, { roomId });
+  t.after(() => host.close(true));
+  t.after(() => cohostA.close(true));
+  t.after(() => cohostB.close(true));
+  t.after(() => guest.close(true));
+
+  await Promise.all([host.ready(), cohostA.ready(), cohostB.ready(), guest.ready()]);
+  host.send({ type: 'join', name: 'Host' });
+  const hostW = await host.nextPacket((p) => p.type === 'welcome');
+  cohostA.send({ type: 'join', name: 'CoHostA' });
+  const cohostAW = await cohostA.nextPacket((p) => p.type === 'welcome');
+  cohostB.send({ type: 'join', name: 'CoHostB' });
+  const cohostBW = await cohostB.nextPacket((p) => p.type === 'welcome');
+  guest.send({ type: 'join', name: 'Guest' });
+  await guest.nextPacket((p) => p.type === 'welcome');
+
+  // Appoint CoHostA and CoHostB
+  host.send({ type: 'set_cohost', targetId: cohostAW.self.id, enabled: true });
+  await Promise.all([
+    cohostA.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost),
+    host.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings.coHostIds.includes(cohostAW.self.id),
+    ),
+  ]);
+  host.send({ type: 'set_cohost', targetId: cohostBW.self.id, enabled: true });
+  await Promise.all([
+    cohostB.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost),
+    host.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings.coHostIds.includes(cohostBW.self.id),
+    ),
+  ]);
+
+  // Teleport everyone into the meeting spot
+  for (const client of [host, cohostA, cohostB, guest]) {
+    client.send({ type: 'teleport', targetType: 'spot', spotId });
+    await client.nextPacket((p) => p.type === 'teleport' && p.spotId === spotId);
+  }
+
+  const deleteDeckHttp = (resumeToken) =>
+    fetch(`${srv.origin}/api/rooms/${roomId}/meeting-spots/${spotId}/deck`, {
+      method: 'DELETE',
+      headers: {
+        Origin: srv.origin,
+        'X-Coco-Session-Token': resumeToken,
+      },
+    });
+
+  const sampleStroke = {
+    tool: 'pen',
+    color: '#3ce8c9',
+    width: 2.5,
+    points: [
+      [0.1, 0.2],
+      [0.4, 0.5],
+    ],
+  };
+
+  // --- 1. Primary host holds presenter lock, active screen share, and whiteboard stroke ---
+  host.send({ type: 'meeting_screen', action: 'start', spotId });
+  await Promise.all([
+    host.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start'),
+    cohostA.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === hostW.self.id),
+  ]);
+  host.send({ type: 'meeting_whiteboard', action: 'stroke', spotId, stroke: sampleStroke });
+  await cohostA.nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'stroke');
+
+  // CoHostA cannot clear host's locked whiteboard
+  cohostA.send({ type: 'meeting_whiteboard', action: 'clear', spotId });
+  await assert.rejects(
+    () => host.nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'clear', 150),
+    /Timed out/,
+  );
+
+  // CoHostA receives HTTP 403 presenter_locked on DELETE deck
+  const hostDeckHttpRes = await deleteDeckHttp(cohostAW.resumeToken);
+  assert.equal(hostDeckHttpRes.status, 403);
+  assert.deepEqual(await hostDeckHttpRes.json(), { error: 'presenter_locked' });
+
+  // CoHostA receives WS presenter_locked on meeting_deck reset
+  cohostA.send({ type: 'meeting_deck', action: 'reset', spotId });
+  const hostDeckWsErr = await cohostA.nextPacket(
+    (p) => p.type === 'meeting_deck' && p.action === 'error',
+  );
+  assert.equal(hostDeckWsErr.error, 'presenter_locked');
+
+  // CoHostA cannot release host's presenter lock or stop host's screen share (explicit or implicit spotId)
+  cohostA.send({ type: 'meeting_slide', action: 'release', spotId });
+  cohostA.send({ type: 'meeting_slide', action: 'release' });
+  await assert.rejects(
+    () =>
+      host.nextPacket(
+        (p) =>
+          (p.type === 'meeting_presenter' && p.presenterId === null) ||
+          (p.type === 'meeting_screen' && p.action === 'stop'),
+        150,
+      ),
+    /Timed out/,
+  );
+
+  // Host releases own lock and stops own screen share
+  host.send({ type: 'meeting_slide', action: 'release', spotId });
+  await Promise.all([
+    host.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop'),
+    cohostA.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === null),
+    cohostB.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop'),
+    cohostB.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === null),
+  ]);
+
+  // --- 2. Peer co-host (CoHostB) holds presenter lock, screen share, and whiteboard stroke ---
+  cohostB.send({ type: 'meeting_screen', action: 'start', spotId });
+  await Promise.all([
+    cohostB.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start'),
+    cohostA.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === cohostBW.self.id),
+  ]);
+  cohostB.send({ type: 'meeting_whiteboard', action: 'stroke', spotId, stroke: sampleStroke });
+  await cohostA.nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'stroke');
+
+  // CoHostA cannot clear CoHostB's whiteboard, reset deck (HTTP/WS), or release lock
+  cohostA.send({ type: 'meeting_whiteboard', action: 'clear', spotId });
+  await assert.rejects(
+    () => cohostB.nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'clear', 150),
+    /Timed out/,
+  );
+
+  const peerDeckHttpRes = await deleteDeckHttp(cohostAW.resumeToken);
+  assert.equal(peerDeckHttpRes.status, 403);
+  assert.deepEqual(await peerDeckHttpRes.json(), { error: 'presenter_locked' });
+
+  cohostA.send({ type: 'meeting_deck', action: 'reset', spotId });
+  const peerDeckWsErr = await cohostA.nextPacket(
+    (p) => p.type === 'meeting_deck' && p.action === 'error',
+  );
+  assert.equal(peerDeckWsErr.error, 'presenter_locked');
+
+  cohostA.send({ type: 'meeting_slide', action: 'release', spotId });
+  await assert.rejects(
+    () =>
+      cohostB.nextPacket(
+        (p) =>
+          (p.type === 'meeting_presenter' && p.presenterId === null) ||
+          (p.type === 'meeting_screen' && p.action === 'stop'),
+        150,
+      ),
+    /Timed out/,
+  );
+
+  // Primary host CAN override CoHostB across whiteboard, deck, lock, and screen share
+  host.send({ type: 'meeting_whiteboard', action: 'clear', spotId });
+  await cohostB.nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'clear');
+
+  const hostOverrideDeckRes = await deleteDeckHttp(hostW.resumeToken);
+  assert.equal(hostOverrideDeckRes.status, 200);
+  await cohostB.nextPacket((p) => p.type === 'meeting_deck' && p.action === 'reset');
+
+  host.send({ type: 'meeting_slide', action: 'release', spotId });
+  const [hostStopScreen, hostReleaseLock] = await Promise.all([
+    cohostB.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop'),
+    cohostB.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === null),
+  ]);
+  assert.equal(hostStopScreen.reason, 'host_stopped');
+  assert.equal(hostReleaseLock.presenterId, null);
+
+  // --- 3. Regular guest holds presenter lock, screen share, and whiteboard stroke ---
+  guest.inbox.length = 0;
+  guest.send({ type: 'meeting_screen', action: 'start', spotId });
+  await Promise.all([
+    guest.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start'),
+    cohostA.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId !== null),
+  ]);
+  guest.send({ type: 'meeting_whiteboard', action: 'stroke', spotId, stroke: sampleStroke });
+  await cohostA.nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'stroke');
+
+  // CoHostA CAN clear guest's locked whiteboard
+  cohostA.send({ type: 'meeting_whiteboard', action: 'clear', spotId });
+  await guest.nextPacket((p) => p.type === 'meeting_whiteboard' && p.action === 'clear');
+
+  // CoHostA CAN reset guest's locked deck via HTTP DELETE and WS reset
+  const cohostGuestHttpRes = await deleteDeckHttp(cohostAW.resumeToken);
+  assert.equal(cohostGuestHttpRes.status, 200);
+  await guest.nextPacket((p) => p.type === 'meeting_deck' && p.action === 'reset');
+
+  cohostA.send({ type: 'meeting_deck', action: 'reset', spotId });
+  await guest.nextPacket((p) => p.type === 'meeting_deck' && p.action === 'reset');
+
+  // CoHostA CAN release guest's presenter lock and stop their linked screen share
+  cohostA.send({ type: 'meeting_slide', action: 'release', spotId });
+  const [cohostStopScreen, cohostReleaseLock] = await Promise.all([
+    guest.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop'),
+    guest.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === null),
+  ]);
+  assert.equal(cohostStopScreen.reason, 'host_stopped');
+  assert.equal(cohostReleaseLock.presenterId, null);
+});
+
+test('co-host respects host hierarchy and pin protection for room chat_delete', async (t) => {
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
+  const roomId = 'cohost-chat-del-room';
+
+  const host = connectRoomClient(t, srv.origin, { roomId });
+  const cohostA = connectRoomClient(t, srv.origin, { roomId });
+  const cohostB = connectRoomClient(t, srv.origin, { roomId });
+  const guest = connectRoomClient(t, srv.origin, { roomId });
+  t.after(() => host.close(true));
+  t.after(() => cohostA.close(true));
+  t.after(() => cohostB.close(true));
+  t.after(() => guest.close(true));
+
+  await Promise.all([host.ready(), cohostA.ready(), cohostB.ready(), guest.ready()]);
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+  cohostA.send({ type: 'join', name: 'CoHostA' });
+  const cohostAW = await cohostA.nextPacket((p) => p.type === 'welcome');
+  cohostB.send({ type: 'join', name: 'CoHostB' });
+  const cohostBW = await cohostB.nextPacket((p) => p.type === 'welcome');
+  guest.send({ type: 'join', name: 'Guest' });
+  await guest.nextPacket((p) => p.type === 'welcome');
+
+  // Appoint CoHostA and CoHostB
+  host.send({ type: 'set_cohost', targetId: cohostAW.self.id, enabled: true });
+  await Promise.all([
+    cohostA.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost),
+    host.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings.coHostIds.includes(cohostAW.self.id),
+    ),
+  ]);
+  host.send({ type: 'set_cohost', targetId: cohostBW.self.id, enabled: true });
+  await Promise.all([
+    cohostB.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost),
+    host.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings.coHostIds.includes(cohostBW.self.id),
+    ),
+  ]);
+
+  // Host sends a pinned room announcement and an unpinned message
+  host.send({ type: 'chat', scope: 'room', text: 'Host pinned announcement' });
+  const hostPinnedMsg = await cohostA.nextPacket(
+    (p) => p.type === 'chat' && p.text === 'Host pinned announcement',
+  );
+  host.send({ type: 'chat_pin', messageId: hostPinnedMsg.messageId, pinned: true });
+  await cohostA.nextPacket(
+    (p) => p.type === 'chat_pin' && p.action === 'pin' && p.messageId === hostPinnedMsg.messageId,
+  );
+
+  await new Promise((r) => setTimeout(r, 450));
+  host.send({ type: 'chat', scope: 'room', text: 'Host unpinned message' });
+  const hostUnpinnedMsg = await cohostA.nextPacket(
+    (p) => p.type === 'chat' && p.text === 'Host unpinned message',
+  );
+
+  // Peer co-host sends a room message
+  cohostB.send({ type: 'chat', scope: 'room', text: 'Peer co-host note' });
+  const cohostBMsg = await cohostA.nextPacket(
+    (p) => p.type === 'chat' && p.text === 'Peer co-host note',
+  );
+
+  // Guest sends two room messages: one pinned by primary host, one unpinned
+  guest.send({ type: 'chat', scope: 'room', text: 'Guest pinned info' });
+  const guestPinnedMsg = await cohostA.nextPacket(
+    (p) => p.type === 'chat' && p.text === 'Guest pinned info',
+  );
+  host.send({ type: 'chat_pin', messageId: guestPinnedMsg.messageId, pinned: true });
+  await cohostA.nextPacket(
+    (p) => p.type === 'chat_pin' && p.action === 'pin' && p.messageId === guestPinnedMsg.messageId,
+  );
+
+  await new Promise((r) => setTimeout(r, 450));
+  guest.send({ type: 'chat', scope: 'room', text: 'Guest disruptive spam' });
+  const guestSpamMsg = await cohostA.nextPacket(
+    (p) => p.type === 'chat' && p.text === 'Guest disruptive spam',
+  );
+
+  // CoHostA CANNOT delete host's pinned message, host's unpinned message, CoHostB's message, or guest's pinned message
+  for (const forbiddenId of [
+    hostPinnedMsg.messageId,
+    hostUnpinnedMsg.messageId,
+    cohostBMsg.messageId,
+    guestPinnedMsg.messageId,
+  ]) {
+    cohostA.send({ type: 'chat_delete', messageId: forbiddenId });
+    const err = await cohostA.nextPacket(
+      (p) => p.type === 'chat_error' && p.messageId === forbiddenId,
+    );
+    assert.equal(err.code, 'delete_forbidden');
+  }
+  await assert.rejects(
+    () =>
+      host.nextPacket(
+        (p) => p.type === 'chat_delete' || (p.type === 'chat_pin' && p.action === 'unpin'),
+        150,
+      ),
+    /Timed out/,
+  );
+
+  // CoHostA CAN delete guest's unpinned message even after guest disconnects
+  guest.close(true);
+  await cohostA.nextPacket((p) => p.type === 'leave');
+  await new Promise((r) => setTimeout(r, 450));
+  cohostA.send({ type: 'chat_delete', messageId: guestSpamMsg.messageId });
+  const guestDeleted = await host.nextPacket(
+    (p) => p.type === 'chat_delete' && p.messageId === guestSpamMsg.messageId,
+  );
+  assert.equal(guestDeleted.deletedByHost, true);
+
+  // Primary host CAN delete peer co-host's message and pinned guest message (auto-unpinning it)
+  host.send({ type: 'chat_delete', messageId: cohostBMsg.messageId });
+  const cohostBDeleted = await cohostA.nextPacket(
+    (p) => p.type === 'chat_delete' && p.messageId === cohostBMsg.messageId,
+  );
+  assert.equal(cohostBDeleted.deletedByHost, true);
+
+  host.send({ type: 'chat_delete', messageId: guestPinnedMsg.messageId });
+  const [pinnedDeleted, autoUnpin] = await Promise.all([
+    cohostA.nextPacket((p) => p.type === 'chat_delete' && p.messageId === guestPinnedMsg.messageId),
+    cohostA.nextPacket(
+      (p) =>
+        p.type === 'chat_pin' && p.action === 'unpin' && p.messageId === guestPinnedMsg.messageId,
+    ),
+  ]);
+  assert.equal(pinnedDeleted.deletedByHost, true);
+  assert.equal(autoUnpin.pinnedMessages.length, 1);
+  assert.equal(autoUnpin.pinnedMessages[0].messageId, hostPinnedMsg.messageId);
+});
+
 test('co-host lower_hand respects moderation hierarchy for targeted and bulk actions while preserving self-lower', async (t) => {
   const srv = await startRoomServer(t, SERVER_OPTIONS);
 
