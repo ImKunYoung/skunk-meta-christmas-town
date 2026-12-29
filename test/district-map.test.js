@@ -5,6 +5,7 @@ import {
   allTransitPlatforms,
   canStand,
   events,
+  findStandableOffset,
   floorAt,
   npcs,
   spots,
@@ -13,6 +14,7 @@ import {
 import {
   createDistrictMap,
   formatAlebrijeColor,
+  projectAlebrijeGroundPoint,
   resolveAlebrijeGroundPoint,
 } from '../src/district-map.js';
 import {
@@ -1789,9 +1791,16 @@ test('Resident and Alebrije map pins are opt-in, refresh live snapshot coordinat
     const liveAlPin = alebrijesLayer.children.find((el) => el.dataset.pinId === alebrijes[0].id);
     assert.ok(liveAlPin, 'expected live alebrije pin');
     assert.equal(liveAlPin.querySelector('use')?.getAttribute('href'), '#map-pin-alebrije');
+    const staticAlFallback = resolveAlebrijeGroundPoint(alebrijes[0]);
+    const expectedLiveAl = projectAlebrijeGroundPoint(
+      liveAlebrijes[0].x,
+      liveAlebrijes[0].north,
+      liveAlebrijes[0].floor,
+      staticAlFallback,
+    );
     assert.equal(
       liveAlPin.getAttribute('transform'),
-      `translate(${liveAlebrijes[0].x.toFixed(2)} ${(-liveAlebrijes[0].north).toFixed(2)})`,
+      `translate(${expectedLiveAl.x.toFixed(2)} ${(-expectedLiveAl.north).toFixed(2)})`,
     );
 
     // Spacebar activation + syncProgress spotted update + KO locale refresh
@@ -2117,6 +2126,324 @@ test('alebrije journal rows and detail card render swatches, localized archetype
     assert.equal(alBadge.textContent, t('map.journalCompleteBadge'));
   } finally {
     setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('live Alebrije snapshots snap onto standable ground and fall back to static standable point over void while preserving orbitFloor', () => {
+  const targetAl = alebrijes[0];
+  const staticPoint = resolveAlebrijeGroundPoint(targetAl);
+
+  // Find a point near a known standable spot that is not directly standable at radius 0
+  // but snaps to a nearby standable offset via findStandableOffset.
+  let nearUnstandable = null;
+  const anchor = spots[0];
+  outer: for (let dx = -30; dx <= 30; dx += 0.5) {
+    for (let dn = -30; dn <= 30; dn += 0.5) {
+      const rx = anchor.x + dx;
+      const rn = anchor.north + dn;
+      const gf = floorAt(rx, rn, 0);
+      if (canStand(rx, rn, gf ?? 0)) continue;
+      const snapped = findStandableOffset(rx, rn, gf ?? 0);
+      if (snapped && Math.hypot(snapped.x - rx, snapped.north - rn) > 0.25) {
+        nearUnstandable = { rx, rn, snapped };
+        break outer;
+      }
+    }
+  }
+  assert.ok(nearUnstandable, 'expected to find a near-standable unstandable coordinate in world');
+
+  let liveAlebrijes = [
+    {
+      id: targetAl.id,
+      x: nearUnstandable.rx,
+      north: nearUnstandable.rn,
+      floor: 38.5,
+    },
+  ];
+
+  const harness = setupDistrictMapHarness({
+    getAlebrijes: () => liveAlebrijes,
+  });
+  const { map, byId } = harness;
+
+  try {
+    map.open();
+    const filterBar = byId.get('map-filter-bar');
+    const alebrijesChip = filterBar
+      .querySelectorAll('.map-filter-chip')
+      .find((c) => c.dataset.filter === 'alebrijes');
+    filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
+
+    const alebrijesLayer = byId.get('modal-map-alebrijes');
+    const pin = alebrijesLayer.children.find((el) => el.dataset.pinId === targetAl.id);
+    assert.ok(pin, 'expected live alebrije pin');
+    assert.equal(
+      pin.getAttribute('transform'),
+      `translate(${nearUnstandable.snapped.x.toFixed(2)} ${(-nearUnstandable.snapped.north).toFixed(2)})`,
+      'pin over unstandable edge must snap to standable offset',
+    );
+    assert.equal(
+      canStand(
+        nearUnstandable.snapped.x,
+        nearUnstandable.snapped.north,
+        nearUnstandable.snapped.floor,
+      ),
+      true,
+    );
+
+    // Selecting and setting waypoint preserves snapped ground coordinates and live orbitFloor
+    pin.dispatchEvent({ type: 'click' });
+    byId.get('map-detail-waypoint').dispatchEvent({ type: 'click' });
+    const wp = map.getWaypoint();
+    assert.equal(wp.kind, 'alebrije');
+    assert.equal(wp.x, nearUnstandable.snapped.x);
+    assert.equal(wp.north, nearUnstandable.snapped.north);
+    assert.equal(wp.floor, nearUnstandable.snapped.floor);
+    assert.equal(wp.orbitFloor, 38.5);
+
+    // Moving Alebrije over deep void (no standable point anywhere nearby) falls back to static standable coordinates while keeping live orbitFloor
+    liveAlebrijes = [{ id: targetAl.id, x: 9999, north: 9999, floor: 44.2 }];
+    assert.equal(findStandableOffset(9999, 9999, floorAt(9999, 9999, 0) ?? 0), null);
+    map.flushVisitorMoves(1000);
+    const fallbackWp = map.getWaypoint();
+    assert.equal(fallbackWp.x, staticPoint.x);
+    assert.equal(fallbackWp.north, staticPoint.north);
+    assert.equal(fallbackWp.floor, staticPoint.floor);
+    assert.equal(fallbackWp.orbitFloor, 44.2);
+    assert.equal(
+      pin.getAttribute('transform'),
+      `translate(${staticPoint.x.toFixed(2)} ${(-staticPoint.north).toFixed(2)})`,
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('live Resident and Alebrije waypoints sync on movement, ignore sub-threshold jitter, preserve last valid point when omitted, and verify arrival at live coordinates', () => {
+  const targetNpc = npcs.find((n) => Array.isArray(n.path) && n.path.length > 1) ?? npcs[0];
+  const targetAl = alebrijes[0];
+  const spotA = spots[0];
+  const spotB =
+    spots.find((s) => Math.hypot(s.x - spotA.x, s.north - spotA.north) > 30) ?? spots[1];
+
+  const self = { id: 'self', name: 'Miguel', color: '#ffd166', x: 0, north: 0, floor: 0, angle: 0 };
+  let liveNpcs = [{ id: targetNpc.id, x: spotA.x, north: spotA.north, floor: spotA.floor }];
+  let liveAlebrijes = [{ id: targetAl.id, x: spotA.x, north: spotA.north, floor: 32 }];
+  const waypointChanges = [];
+  const waypointReaches = [];
+
+  const harness = setupDistrictMapHarness({
+    self,
+    getNpcs: () => liveNpcs,
+    getAlebrijes: () => liveAlebrijes,
+    onWaypointChange: (wp) => waypointChanges.push(wp ? { ...wp } : null),
+    onWaypointReached: (wp) => waypointReaches.push({ ...wp }),
+  });
+  const { map, byId } = harness;
+
+  try {
+    map.open();
+    // Select Resident from Journal and set waypoint
+    byId.get('journal-view-npcs').dispatchEvent({ type: 'click' });
+    const npcName = localizeNpc(targetNpc, 'en').name;
+    const npcBtn = byId
+      .get('journal-list')
+      .querySelectorAll('.journal-item-btn')
+      .find((b) => b.querySelector('.journal-item-title')?.textContent.includes(npcName));
+    npcBtn.dispatchEvent({ type: 'click' });
+    byId.get('map-detail-waypoint').dispatchEvent({ type: 'click' });
+    map.close();
+
+    assert.equal(waypointChanges.length, 1);
+    assert.equal(map.getWaypoint().x, spotA.x);
+    assert.equal(map.getWaypoint().north, spotA.north);
+
+    // Sub-threshold movement does not fire onWaypointChange
+    liveNpcs = [
+      { id: targetNpc.id, x: spotA.x + 0.05, north: spotA.north + 0.05, floor: spotA.floor },
+    ];
+    map.flushVisitorMoves(1000);
+    assert.equal(
+      waypointChanges.length,
+      1,
+      'sub-threshold Resident jitter must not fire onWaypointChange',
+    );
+
+    // Significant Resident movement updates waypoint and fires onWaypointChange
+    liveNpcs = [{ id: targetNpc.id, x: spotA.x + 12, north: spotA.north - 8, floor: spotA.floor }];
+    map.flushVisitorMoves(1100);
+    assert.equal(waypointChanges.length, 2);
+    assert.equal(map.getWaypoint().x, spotA.x + 12);
+    assert.equal(map.getWaypoint().north, spotA.north - 8);
+
+    // Omitting tracked Resident keeps last valid coordinates instead of clearing waypoint
+    liveNpcs = [];
+    map.flushVisitorMoves(1200);
+    assert.equal(waypointChanges.length, 2);
+    assert.ok(map.getWaypoint(), 'omitting tracked Resident must not clear waypoint');
+    assert.equal(map.getWaypoint().x, spotA.x + 12);
+    assert.equal(map.getWaypoint().north, spotA.north - 8);
+
+    // Resident moves to spotB before checkWaypointReached runs; player walking to stale spotA+12 must NOT trigger arrival
+    liveNpcs = [{ id: targetNpc.id, x: spotB.x, north: spotB.north, floor: spotB.floor }];
+    self.x = spotA.x + 12;
+    self.north = spotA.north - 8;
+    self.floor = spotA.floor;
+    map.syncSelf();
+    assert.equal(
+      waypointReaches.length,
+      0,
+      'arriving at stale Resident coordinates after target leaves must not fire onWaypointReached',
+    );
+    assert.equal(
+      map.getWaypoint().x,
+      spotB.x,
+      'checkWaypointReached must sync live Resident coordinates',
+    );
+    assert.equal(map.getWaypoint().north, spotB.north);
+
+    // Player reaching live spotB triggers arrival
+    self.x = spotB.x;
+    self.north = spotB.north;
+    self.floor = spotB.floor;
+    map.syncSelf();
+    assert.equal(waypointReaches.length, 1);
+    assert.equal(waypointReaches[0].kind, 'npc');
+    assert.equal(waypointReaches[0].x, spotB.x);
+    assert.equal(map.getWaypoint(), null);
+
+    // Now test Alebrije live waypoint tracking and arrival
+    waypointChanges.length = 0;
+    waypointReaches.length = 0;
+    self.x = 0;
+    self.north = 0;
+    self.floor = 0;
+
+    map.open();
+    byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
+    const alName = localizeAlebrije(targetAl, 'en').name;
+    const alBtn = byId
+      .get('journal-list')
+      .querySelectorAll('.journal-item-btn')
+      .find((b) => b.querySelector('.journal-item-title')?.textContent.includes(alName));
+    alBtn.dispatchEvent({ type: 'click' });
+    byId.get('map-detail-waypoint').dispatchEvent({ type: 'click' });
+    map.close();
+
+    const staticFallback = resolveAlebrijeGroundPoint(targetAl);
+    const expectedA = projectAlebrijeGroundPoint(spotA.x, spotA.north, 32, staticFallback);
+    assert.equal(waypointChanges.length, 1);
+    assert.equal(map.getWaypoint().x, expectedA.x);
+    assert.equal(map.getWaypoint().north, expectedA.north);
+    assert.equal(map.getWaypoint().orbitFloor, 32);
+
+    // Move Alebrije to spotB; player arriving at stale expectedA must not trigger arrival
+    liveAlebrijes = [{ id: targetAl.id, x: spotB.x, north: spotB.north, floor: 39 }];
+    const expectedB = projectAlebrijeGroundPoint(spotB.x, spotB.north, 39, staticFallback);
+    self.x = expectedA.x;
+    self.north = expectedA.north;
+    self.floor = expectedA.floor;
+    map.syncSelf();
+    assert.equal(waypointReaches.length, 0);
+    assert.equal(waypointChanges.length, 2);
+    assert.equal(map.getWaypoint().x, expectedB.x);
+    assert.equal(map.getWaypoint().north, expectedB.north);
+    assert.equal(map.getWaypoint().orbitFloor, 39);
+
+    // Omitting tracked Alebrije preserves last valid standable coordinates
+    liveAlebrijes = [];
+    map.flushVisitorMoves(1500);
+    assert.ok(map.getWaypoint());
+    assert.equal(map.getWaypoint().x, expectedB.x);
+    assert.equal(map.getWaypoint().north, expectedB.north);
+
+    // Player reaching live snapped ground point under Alebrije triggers arrival
+    self.x = expectedB.x;
+    self.north = expectedB.north;
+    self.floor = expectedB.floor;
+    map.syncSelf();
+    assert.equal(waypointReaches.length, 1);
+    assert.equal(waypointReaches[0].kind, 'alebrije');
+    assert.equal(map.getWaypoint(), null);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('open character map pins and selection reticle refresh on a throttled cadence and skip DOM writes when unchanged', () => {
+  const targetNpc = npcs.find((n) => Array.isArray(n.path) && n.path.length > 1) ?? npcs[0];
+  const start = targetNpc.path[0];
+  let liveNpc = { id: targetNpc.id, x: start[0], north: start[1], floor: targetNpc.floor ?? 0 };
+
+  const harness = setupDistrictMapHarness({
+    getNpcs: () => [liveNpc],
+  });
+  const { map, byId } = harness;
+
+  try {
+    map.open();
+    // Select Resident so its pin and selection reticle are visible
+    byId.get('journal-view-npcs').dispatchEvent({ type: 'click' });
+    const npcName = localizeNpc(targetNpc, 'en').name;
+    const npcBtn = byId
+      .get('journal-list')
+      .querySelectorAll('.journal-item-btn')
+      .find((b) => b.querySelector('.journal-item-title')?.textContent.includes(npcName));
+    npcBtn.dispatchEvent({ type: 'click' });
+
+    const npcsLayer = byId.get('modal-map-npcs');
+    const pin = npcsLayer.children[0];
+    const selectionLayer = byId.get('modal-map-selection');
+    const reticle = selectionLayer.children[0];
+    assert.ok(pin && reticle, 'expected visible resident pin and selection reticle');
+
+    // First flush after movement updates pin transform and reticle
+    liveNpc = {
+      id: targetNpc.id,
+      x: start[0] + 10,
+      north: start[1] - 5,
+      floor: targetNpc.floor ?? 0,
+    };
+    map.flushVisitorMoves(1000);
+    const expectedT1 = `translate(${liveNpc.x.toFixed(2)} ${(-liveNpc.north).toFixed(2)})`;
+    assert.equal(pin.getAttribute('transform'), expectedT1);
+    assert.equal(reticle.getAttribute('transform'), expectedT1);
+
+    // Movement within 250ms throttle window does not update pin yet
+    liveNpc = {
+      id: targetNpc.id,
+      x: start[0] + 22,
+      north: start[1] - 11,
+      floor: targetNpc.floor ?? 0,
+    };
+    map.flushVisitorMoves(1100);
+    assert.equal(
+      pin.getAttribute('transform'),
+      expectedT1,
+      'character pin refresh must be throttled within refresh cadence',
+    );
+
+    // Flush past throttle window updates pin and reticle
+    map.flushVisitorMoves(1300);
+    const expectedT2 = `translate(${liveNpc.x.toFixed(2)} ${(-liveNpc.north).toFixed(2)})`;
+    assert.equal(pin.getAttribute('transform'), expectedT2);
+    assert.equal(reticle.getAttribute('transform'), expectedT2);
+
+    // Spy on setAttribute to confirm unchanged coordinates cause 0 DOM writes
+    let pinAttrWrites = 0;
+    const origSetAttr = pin.setAttribute.bind(pin);
+    pin.setAttribute = (...args) => {
+      pinAttrWrites += 1;
+      return origSetAttr(...args);
+    };
+    map.flushVisitorMoves(1700);
+    assert.equal(
+      pinAttrWrites,
+      0,
+      'unchanged character coordinates must skip DOM writes during throttled refresh',
+    );
+  } finally {
     harness.cleanup();
   }
 });
