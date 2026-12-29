@@ -92,7 +92,7 @@ test('every street event in shared/district.json has a valid visual effect, firs
 });
 
 test('every spot in shared/district.json has a valid authored effect, discovery audio, and non-sit interaction feedback', () => {
-  assert.equal(district.spots.length, 62);
+  assert.equal(district.spots.length, 64);
   for (const spot of district.spots) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(spot.event),
@@ -245,11 +245,13 @@ test('cable-car terminals show localized cable-car boarding copy while trolley s
     'grand-central-station',
     'station-mirador-este',
     'station-panteon-norte',
+    'station-acantilado-noroeste',
     'station-mercado-oeste',
+    'station-puerta-sur',
   ]);
 
   const stations = district.spots.filter((s) => s.kind === 'station');
-  assert.equal(stations.length, 7);
+  assert.equal(stations.length, 9);
 
   for (const station of stations) {
     const mode = resolveStationMode(station, district.transit);
@@ -384,4 +386,31 @@ test('hud-session.js delegates street discovery, spot discovery, and spot intera
   assert.ok(hudSrc.includes('resolveSpotDiscoveryFeedback('));
   assert.ok(hudSrc.includes('resolveSpotInteractionFeedback('));
   assert.ok(hudSrc.includes('isCandleShrine(spot)'));
+});
+
+test('alebrije_swoop cues forward optional archetype through resolveEffectAudio, resolveStreetEventFeedback, and playFeedbackAudio', () => {
+  const swoopCalls = [];
+  const mockAudio = {
+    playAlebrijeSwoop: (pan, archetype) => swoopCalls.push({ pan, archetype }),
+  };
+
+  const cue = resolveEffectAudio('alebrije_swoop', { pan: -0.35, archetype: 'eagle' });
+  assert.equal(cue.type, 'alebrije_swoop');
+  assert.equal(cue.pan, -0.35);
+  assert.equal(cue.archetype, 'eagle');
+  assert.equal(playFeedbackAudio(mockAudio, cue), true);
+  assert.deepEqual(swoopCalls[0], { pan: -0.35, archetype: 'eagle' });
+
+  const swoopEvent = district.events.find((e) => e.effect === 'alebrije_swoop');
+  assert.ok(swoopEvent);
+  const fb = resolveStreetEventFeedback(swoopEvent, {
+    firstTime: false,
+    player: { x: swoopEvent.x - 2, north: swoopEvent.north },
+    yaw: 0,
+    archetype: 'falcon',
+  });
+  assert.equal(fb.extraAudio?.type, 'alebrije_swoop');
+  assert.equal(fb.extraAudio?.archetype, 'falcon');
+  playFeedbackAudio(mockAudio, fb.extraAudio);
+  assert.equal(swoopCalls[1].archetype, 'falcon');
 });

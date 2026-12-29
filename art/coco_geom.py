@@ -267,7 +267,7 @@ class Layout:
             'name': name,
             'x': round(x, 3),
             'north': round(y, 3),
-            'floor': round(z, 3),
+            'floor': round(z, 4 if runtime else 3),
             'yaw': round(yaw, 4),
             'label': seat_label,
         }
@@ -282,7 +282,7 @@ class Layout:
             'subtitle': subtitle,
             'x': round(x, 3),
             'north': round(y, 3),
-            'floor': round(z, 3),
+            'floor': round(z, 4),
             'radius': round(radius, 2),
             'kind': kind,
             'action': action,
@@ -313,8 +313,8 @@ class Layout:
             'color': color,
             'hat': hat,
             'prop': prop,
-            'path': [[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in path],
-            'floor': round(floor, 3),
+            'path': [[round(p[0], 4), round(p[1], 4), round(p[2], 6)] for p in path],
+            'floor': round(floor, 4),
             'speed': round(speed, 2),
             'lines': lines,
         }
@@ -1552,13 +1552,13 @@ def _place_seat(collection, layout, datablock, obj_name, seat_id, name, x, y, z,
 
 def place_bench(collection, layout, archetypes, bench_id, name, x, y, z, angle=0.0, seat_label='Sit & Rest', runtime=False):
     """Places an ornate sit-able bench; local bench faces -Y so seated player looks along angle + pi.
-    When runtime=True, registers bench metadata and collision bounds without spawning a static Blender mesh instance.
+    When runtime=True, registers bench metadata without spawning a static Blender mesh instance or box collider.
     """
     if runtime:
         layout.add_bench(bench_id, name, x, y, z, facing_yaw(angle), seat_label, runtime=True)
     else:
         _place_seat(collection, layout, archetypes.bench, f'Bench_{bench_id}', bench_id, name, x, y, z, angle, seat_label)
-    layout.block_obb(x, y, 0.86, 0.22, angle, z, z + 0.95)
+        layout.block_obb(x, y, 0.86, 0.22, angle, z, z + 0.95)
 
 
 def place_bistro_seat(collection, layout, archetypes, seat_id, name, x, y, z, angle=0.0, seat_label='Sit at Café Bistro'):

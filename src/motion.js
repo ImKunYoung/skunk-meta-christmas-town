@@ -77,6 +77,7 @@ export function createMotionController({
 }
 
 const listenerScratch = { x: 0, north: 0, floor: 0, yaw: 0 };
+const EMPTY_AGENTS = Object.freeze([]);
 
 function hasAnyPeer(peers) {
   if (!peers) return false;
@@ -134,7 +135,12 @@ export function executeTickStep({
     listenerScratch.north = self.north;
     listenerScratch.floor = self.floor;
     listenerScratch.yaw = world.yaw;
-    cocoAudio.update(dt, listenerScratch, world.npcs?.getAgents() ?? []);
+    cocoAudio.update(
+      dt,
+      listenerScratch,
+      world.npcs?.getAgents() ?? EMPTY_AGENTS,
+      motion.paused ? null : (world.alebrijes ?? null),
+    );
     if (voice?.updateSpatial) {
       const hasTrackedPanners =
         typeof voice.activePannerCount === 'number'

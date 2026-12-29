@@ -1,4 +1,5 @@
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
+import { formatCooldownClock } from './connection-banner.js';
 import { setFieldErrorState } from './field-error.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { HOST_MODERATION_CONTROLS_HTML, HOST_TOPIC_CONTROLS_HTML } from './hud-shell.js';
@@ -626,18 +627,23 @@ export function createHudRoomSwitcherController({
     renderStatus();
 
     const isPending = () => pendingSwitch?.token === token && pendingSwitch.socket === connection;
-    const fail = ({ key = null, rawMessage = null, passcodePromptKey = null } = {}) => {
+    const fail = ({
+      key = null,
+      vars = null,
+      rawMessage = null,
+      passcodePromptKey = null,
+    } = {}) => {
       cleanup();
       pendingSwitch = null;
       if (passcodePromptKey && passcodePromptEl) {
         showPasscodePrompt(normalized, passcodePromptKey);
       } else {
-        setError(key ? { key } : rawMessage ? { rawMessage } : { key: 'room.switchFailed' });
+        setError(key ? { key, vars } : rawMessage ? { rawMessage } : { key: 'room.switchFailed' });
       }
       renderStatus();
       if (switcherEl?.open) onFetchRoomOccupancy?.();
       else {
-        const toastMsg = key ? t(key) : rawMessage || t('room.switchFailed');
+        const toastMsg = key ? t(key, vars) : rawMessage || t('room.switchFailed');
         onShowToast?.(t('room.switchSummary'), toastMsg);
       }
       onSwitchFailed?.();
@@ -688,7 +694,18 @@ export function createHudRoomSwitcherController({
             fail({ key: 'room.lockedError' });
           }
         } else if (packet.code === 'kicked_by_host') {
-          fail({ key: 'room.kickedError' });
+          const retryAfterMs =
+            typeof packet.retryAfterMs === 'number' && Number.isFinite(packet.retryAfterMs)
+              ? Math.max(0, packet.retryAfterMs)
+              : 0;
+          if (retryAfterMs > 0) {
+            fail({
+              key: 'room.kickedErrorCooldown',
+              vars: { time: formatCooldownClock(Math.ceil(retryAfterMs / 1_000)) },
+            });
+          } else {
+            fail({ key: 'room.kickedError' });
+          }
         } else {
           fail({ rawMessage: packet.message || null });
         }

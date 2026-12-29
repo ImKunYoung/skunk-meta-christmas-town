@@ -29,12 +29,17 @@ async function withDevNavClient(run) {
 function createMiddlewareFetcher(server) {
   return async (url) => {
     const chunks = [];
+    const headers = new Map();
     let status = 200;
     await new Promise((resolve, reject) => {
       const req = { url, method: 'GET', headers: {} };
       const res = {
-        setHeader() {},
-        getHeader() {},
+        setHeader(name, value) {
+          headers.set(String(name).toLowerCase(), value);
+        },
+        getHeader(name) {
+          return headers.get(String(name).toLowerCase());
+        },
         writeHead(code) {
           status = code;
         },
@@ -64,6 +69,7 @@ function createMiddlewareFetcher(server) {
     return {
       ok: status >= 200 && status < 300,
       status,
+      headers,
       json: async () => JSON.parse(body.toString('utf8')),
       arrayBuffer: async () =>
         body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
@@ -80,16 +86,31 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
   const prevFetch = globalThis.fetch;
   await withDevNavClient(async ({ server, mod }) => {
     const requestedUrls = [];
+    const responseHeaders = new Map();
     const middlewareFetch = createMiddlewareFetcher(server);
     globalThis.fetch = async (url) => {
-      requestedUrls.push(String(url));
-      return middlewareFetch(String(url));
+      const target = String(url);
+      requestedUrls.push(target);
+      const res = await middlewareFetch(target);
+      responseHeaders.set(target, res.headers);
+      return res;
     };
 
     try {
       const [a1, a2] = await Promise.all([mod.loadDistrictArrival(), mod.loadDistrictArrival()]);
       assert.equal(a1, a2, 'loadDistrictArrival must deduplicate concurrent calls');
-      assert.deepEqual(requestedUrls, ['/assets/district-arrival.json']);
+      assert.deepEqual(requestedUrls, [
+        '/assets/district-arrival.json',
+        '/assets/district-arrival.bin',
+      ]);
+      assert.equal(
+        responseHeaders.get('/assets/district-arrival.bin')?.get('content-type'),
+        'application/octet-stream',
+      );
+      assert.equal(
+        responseHeaders.get('/assets/district-arrival.bin')?.get('cache-control'),
+        'no-store',
+      );
 
       assert.equal(mod.spots.length, district.spots.length);
       assert.equal(mod.spots[0].id, district.spots[0].id);
@@ -147,6 +168,7 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
       assert.equal(n1, n2, 'loadDistrictNav must deduplicate concurrent calls');
       assert.deepEqual(requestedUrls, [
         '/assets/district-arrival.json',
+        '/assets/district-arrival.bin',
         '/assets/district-nav.json',
         '/assets/district-nav.bin',
       ]);
@@ -178,7 +200,7 @@ test('loadDistrictArrival hydrates arrival exports without loading walks or quad
 
       // loadDistrict() reuses cached arrival and nav promises without extra fetches.
       const combined = await mod.loadDistrict();
-      assert.equal(requestedUrls.length, 3);
+      assert.equal(requestedUrls.length, 4);
       assert.equal(combined.spots.length, district.spots.length);
       assert.equal(combined.walks.length, district.walks.length);
     } finally {

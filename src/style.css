@@ -513,7 +513,7 @@ button.avatar-name[aria-expanded="true"] {
   padding: 6px;
   border-radius: 10px;
   background: #1c132b;
-  border: 1px solid #f6ba7059;
+  border: 1px solid var(--control-border);
   box-shadow: 0 8px 24px #0b061fcc;
 }
 .emote-picker-grid {
@@ -529,7 +529,7 @@ button.avatar-name[aria-expanded="true"] {
   height: 34px;
   padding: 0;
   border-radius: 6px;
-  border: 1px solid transparent;
+  border: 1px solid var(--control-border);
   background: #261b38;
   color: var(--cream);
   font-size: 16px;
@@ -537,7 +537,7 @@ button.avatar-name[aria-expanded="true"] {
 }
 .emote-picker-item:hover {
   background: #36274d;
-  border-color: #f6ba7066;
+  border-color: var(--gold);
 }
 .emote-picker-item:focus-visible {
   outline-offset: 2px;

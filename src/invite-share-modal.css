@@ -56,12 +56,12 @@
   padding: 4px;
   border-radius: 10px;
   background: #140d1f;
-  border: 1px solid #53443480;
+  border: 1px solid var(--control-border);
 }
 .invite-scope-btn {
   padding: 8px 10px;
   border-radius: 7px;
-  border: 1px solid transparent;
+  border: 1px solid var(--control-border);
   background: transparent;
   color: #d8c3ad;
   font-size: 12.5px;
@@ -147,7 +147,7 @@
   box-sizing: border-box;
   padding: 9px 11px;
   border-radius: 8px;
-  border: 1px solid #6b5844;
+  border: 1px solid var(--input-border);
   background: #140d1f;
   color: #ebdef4;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -171,7 +171,7 @@
   gap: 7px;
   padding: 9px 14px;
   border-radius: 8px;
-  border: 1px solid #6b5844;
+  border: 1px solid var(--control-border);
   background: #281c38;
   color: #ebdef4;
   font-size: 13px;

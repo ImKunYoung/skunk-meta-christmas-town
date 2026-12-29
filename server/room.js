@@ -248,10 +248,12 @@ function isValidNullableString(value, maxLength) {
   return value === null || (typeof value === 'string' && value.length <= maxLength);
 }
 
-function createJoinRejection(errorCode, error, closeCode) {
-  return closeCode === undefined
-    ? { room: null, errorCode, error }
-    : { room: null, closeCode, errorCode, error };
+function createJoinRejection(errorCode, error, closeCode, extra = null) {
+  const rejection =
+    closeCode === undefined
+      ? { room: null, errorCode, error }
+      : { room: null, closeCode, errorCode, error };
+  return extra ? { ...rejection, ...extra } : rejection;
 }
 
 async function runJoinScrypt(work) {
@@ -544,9 +546,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     preJoinTimers.set(socket, timer);
   }
 
-  function rejectJoin(socket, closeCode, errorCode, message) {
+  function rejectJoin(socket, closeCode, errorCode, message, extra = null) {
     clearPreJoinTimer(socket);
-    send(socket, JSON.stringify({ type: 'error', code: errorCode, message }));
+    const payload = extra
+      ? { type: 'error', code: errorCode, message, ...extra }
+      : { type: 'error', code: errorCode, message };
+    send(socket, JSON.stringify(payload));
     if (socket.readyState === WebSocket.OPEN) socket.close(closeCode, message);
   }
 
@@ -1394,6 +1399,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const pendingKnocks = new Map();
     const admissionTokens = new Map();
     const knockDenyCooldownByIp = new Map();
+    const kickedById = new Map();
     let lastGatherAllAt = -Infinity;
     let moveFlushTimer = null;
     let idleTimer = null;
@@ -1404,32 +1410,64 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function pruneExpiredKicks(nowMs = Date.now()) {
-      for (const [kickedIp, expiresAt] of kickedByIp) {
-        if (expiresAt <= nowMs) kickedByIp.delete(kickedIp);
+      for (const [kickedIp, record] of kickedByIp) {
+        if (record.expiresAt <= nowMs) {
+          kickedByIp.delete(kickedIp);
+          kickedById.delete(record.id);
+        }
       }
     }
 
-    function recordKickCooldown(ip, nowMs = Date.now()) {
-      if (kickCooldownMs <= 0 || !ip || ip === 'unknown') return;
+    function recordKickCooldown(ip, nowMs = Date.now(), targetName = '') {
+      if (kickCooldownMs <= 0 || !ip || ip === 'unknown') return null;
       pruneExpiredKicks(nowMs);
-      kickedByIp.delete(ip);
-      while (kickedByIp.size >= MAX_KICKED_IPS) {
-        const oldestIp = kickedByIp.keys().next().value;
-        if (oldestIp === undefined) break;
-        kickedByIp.delete(oldestIp);
+      const existing = kickedByIp.get(ip);
+      if (existing) {
+        kickedByIp.delete(ip);
+        kickedById.delete(existing.id);
       }
-      kickedByIp.set(ip, nowMs + kickCooldownMs);
+      while (kickedByIp.size >= MAX_KICKED_IPS) {
+        const oldest = kickedByIp.entries().next().value;
+        if (!oldest) break;
+        const [oldestIp, oldestRecord] = oldest;
+        kickedByIp.delete(oldestIp);
+        kickedById.delete(oldestRecord.id);
+      }
+      const kickId = randomUUID();
+      const expiresAt = nowMs + kickCooldownMs;
+      kickedByIp.set(ip, { id: kickId, expiresAt, targetName });
+      kickedById.set(kickId, ip);
+      return { kickId, retryAfterMs: kickCooldownMs };
+    }
+
+    function getKickCooldownRemainingMs(ip, nowMs = Date.now()) {
+      if (kickCooldownMs <= 0 || !ip || ip === 'unknown') return 0;
+      const record = kickedByIp.get(ip);
+      if (!record) return 0;
+      const remainingMs = record.expiresAt - nowMs;
+      if (remainingMs <= 0) {
+        kickedByIp.delete(ip);
+        kickedById.delete(record.id);
+        return 0;
+      }
+      return Math.ceil(remainingMs);
     }
 
     function isIpKicked(ip, nowMs = Date.now()) {
-      if (kickCooldownMs <= 0 || !ip || ip === 'unknown') return false;
-      const expiresAt = kickedByIp.get(ip);
-      if (expiresAt === undefined) return false;
-      if (expiresAt <= nowMs) {
+      return getKickCooldownRemainingMs(ip, nowMs) > 0;
+    }
+
+    function clearKickCooldown(kickId, nowMs = Date.now()) {
+      if (typeof kickId !== 'string' || !kickId || kickId.length > 64) return null;
+      pruneExpiredKicks(nowMs);
+      const ip = kickedById.get(kickId);
+      if (!ip) return null;
+      const record = kickedByIp.get(ip);
+      kickedById.delete(kickId);
+      if (record && record.id === kickId) {
         kickedByIp.delete(ip);
-        return false;
       }
-      return true;
+      return { kickId, targetName: record?.targetName || '' };
     }
 
     function pruneExpiredKnockDenials(nowMs = Date.now()) {
@@ -4060,7 +4098,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!target) return;
         const targetId = target.peer.player.id;
         const targetName = target.peer.player.name;
-        recordKickCooldown(target.peer.ip);
+        const kickRecord = recordKickCooldown(target.peer.ip, Date.now(), targetName);
+        const retryAfterMs = kickRecord ? kickRecord.retryAfterMs : 0;
         remove(target.socket, { explicitLeave: true });
         send(
           target.socket,
@@ -4068,12 +4107,30 @@ export function attachRoom(http, publicOrigin, options = {}) {
             type: 'error',
             code: 'kicked_by_host',
             message: 'You were removed from this room by the host.',
+            retryAfterMs,
           }),
         );
         if (target.socket.readyState === WebSocket.OPEN) {
           target.socket.close(1008, 'Removed by host');
         }
-        sendModerationResult(socket, 'kick', { targetId, targetName });
+        const resultDetails = { targetId, targetName };
+        if (kickRecord) {
+          resultDetails.kickId = kickRecord.kickId;
+          resultDetails.retryAfterMs = kickRecord.retryAfterMs;
+        }
+        sendModerationResult(socket, 'kick', resultDetails);
+      }
+      if (message.type === 'unkick') {
+        if (!isRoomHost(peer)) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        const kickId = typeof message.kickId === 'string' ? message.kickId.trim() : '';
+        if (!kickId || kickId.length > 64) return;
+        const cleared = clearKickCooldown(kickId);
+        if (!cleared) return;
+        sendModerationResult(socket, 'unkick', {
+          kickId: cleared.kickId,
+          targetName: cleared.targetName,
+        });
       }
       if (message.type === 'ping') {
         if (typeof message.ts !== 'number' || !Number.isFinite(message.ts)) return;
@@ -4109,6 +4166,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       admissionTokens.clear();
       knockDenyCooldownByIp.clear();
+      kickedById.clear();
       for (const [token, record] of resumeSessions) {
         clearTimeout(record.timer);
         globalResumeSessions.delete(token);
@@ -4136,6 +4194,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       cancelPendingKnock,
       peekAdmissionToken,
       consumeAdmissionToken,
+      getKickCooldownRemainingMs: (ip) => getKickCooldownRemainingMs(ip),
+      clearKickCooldown: (kickId) => clearKickCooldown(kickId),
       getPublicTopic: () => (locked || passcodeHash ? '' : topic),
       verifyPasscode: (passcode) => {
         if (!passcode || !passcodeSalt || !passcodeHash) return Promise.resolve(false);
@@ -4164,11 +4224,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
   createRoomInstance(DEFAULT_ROOM_ID);
 
   async function validateExistingCustomRoom(existing, requestedRoomId, joinOptions, isSocketOpen) {
-    if (existing.isIpKicked(joinOptions.ip)) {
+    const initialKickRemainingMs = existing.getKickCooldownRemainingMs(joinOptions.ip);
+    if (initialKickRemainingMs > 0) {
       return createJoinRejection(
         'kicked_by_host',
         'You were removed from this room by the host. Try again later.',
         1008,
+        { retryAfterMs: initialKickRemainingMs },
       );
     }
     const hasValidResume = Boolean(
@@ -4204,11 +4266,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
               1013,
             );
           }
-          if (existing.isIpKicked(joinOptions.ip)) {
+          const postScryptKickRemainingMs = existing.getKickCooldownRemainingMs(joinOptions.ip);
+          if (postScryptKickRemainingMs > 0) {
             return createJoinRejection(
               'kicked_by_host',
               'You were removed from this room by the host. Try again later.',
               1008,
+              { retryAfterMs: postScryptKickRemainingMs },
             );
           }
           if (!validPasscode) {
@@ -4636,14 +4700,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
                 { unlisted, passcode, topic, resumeToken: token, admissionToken, ip },
                 () => !released && socket.readyState === WebSocket.OPEN,
               );
-              const { room: targetRoom, closeCode, errorCode, error, aborted, created } = result;
+              const {
+                room: targetRoom,
+                closeCode,
+                errorCode,
+                error,
+                retryAfterMs,
+                aborted,
+                created,
+              } = result;
               if (closed || aborted || released || socket.readyState !== WebSocket.OPEN) {
                 if (created) disposeRoomIfEmpty(targetRoom);
                 return;
               }
               if (socketToRoom.has(socket)) return;
               if (!targetRoom) {
-                rejectJoin(socket, closeCode ?? 1013, errorCode, error);
+                rejectJoin(
+                  socket,
+                  closeCode ?? 1013,
+                  errorCode,
+                  error,
+                  retryAfterMs !== undefined ? { retryAfterMs } : null,
+                );
                 return;
               }
               if ((playersByIp.get(ip) ?? 0) >= maxPlayersPerIp) {
