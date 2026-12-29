@@ -1798,6 +1798,27 @@
   color: #ffd89b;
   border: 1px solid #f5a6236b;
 }
+.chat-md-strong,
+#chat-log strong.chat-md-strong {
+  color: inherit;
+  font-weight: 700;
+}
+.chat-md-em {
+  font-style: italic;
+}
+.chat-md-del {
+  text-decoration: line-through;
+  color: var(--dim);
+}
+.chat-md-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #120c1ecc;
+  color: #ffe2b3;
+  border: 1px solid #b89af54d;
+}
 .chat-time {
   font-size: 10px;
   color: var(--dim);
