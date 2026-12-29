@@ -12,7 +12,9 @@ import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 import {
   bindVisitorControlHandlers,
   createVisitorCardElement,
+  syncHostBadge,
   syncVisitorHostActions,
+  updateVisitorRowVoice,
 } from '../src/visitor-card.js';
 
 const HANGUL = /[가-힣]/;
@@ -158,7 +160,15 @@ function createMockDom() {
       id,
       type: '',
       className: '',
-      textContent: '',
+      _textContent: '',
+      get textContent() {
+        if (children.length === 0) return this._textContent;
+        return children.map((child) => child.textContent).join('');
+      },
+      set textContent(value) {
+        this._textContent = String(value ?? '');
+        children.length = 0;
+      },
       title: '',
       hidden: false,
       disabled: false,
@@ -200,6 +210,11 @@ function createMockDom() {
       removeAttribute(name) {
         attrs.delete(name);
       },
+      replaceChildren(...nodes) {
+        el._textContent = '';
+        children.length = 0;
+        el.append(...nodes);
+      },
       append(...nodes) {
         for (const node of nodes) {
           if (!node) continue;
@@ -229,6 +244,11 @@ function createMockDom() {
       addEventListener(type, fn) {
         if (!listeners.has(type)) listeners.set(type, []);
         listeners.get(type).push(fn);
+      },
+      dispatchEvent(event) {
+        for (const fn of listeners.get(event.type) ?? []) {
+          fn(event);
+        }
       },
       click() {
         if (el.disabled) return;
@@ -406,7 +426,7 @@ test('in-flight async passcode hash aborts safely when host transfers ownership 
   assert.equal(room.locked, false);
 });
 
-test('Make host button uses 2-click 4-second confirmation and restores focus when hostActionsRow hides', async () => {
+test('Make host button uses 2-click confirmation and restores focus when hostActionsRow hides', async () => {
   setLocale('en');
   const { doc, makeEl } = createMockDom();
   const createVoiceIcon = (id, cls) => {
@@ -425,8 +445,8 @@ test('Make host button uses 2-click 4-second confirmation and restores focus whe
 
   assert.ok(card.hostBadge, 'visitor card should expose hostBadge');
   assert.equal(card.hostBadge.hidden, true);
-  assert.equal(card.hostBadge.textContent, 'Host');
-  assert.equal(card.hostBadge.getAttribute('aria-label'), 'Room host');
+  assert.equal(card.hostBadge.textContent, '');
+  assert.equal(card.hostBadge.getAttribute('aria-label'), null);
 
   const peer = { id: 'peer-2', name: 'Mateo', mic: false, handRaised: false };
   const others = new Map([[peer.id, peer]]);
@@ -510,23 +530,35 @@ test('3D avatar nameplate renders Host badge, updates on setHost, and refreshes 
     const hostBadge = actor.label.querySelector('.avatar-host-badge');
     assert.ok(hostBadge, 'nameplate should contain .avatar-host-badge');
     assert.equal(hostBadge.hidden, true);
+    assert.equal(hostBadge.textContent, '');
+    assert.equal(hostBadge.getAttribute('aria-label'), null);
     assert.equal(actor.label.dataset.host, 'false');
 
     visitors.setHost('p-1', true);
     assert.equal(actor.label.dataset.host, 'true');
     assert.equal(hostBadge.hidden, false);
-    assert.equal(hostBadge.textContent, 'Host');
-    assert.equal(hostBadge.getAttribute('aria-label'), 'Room host');
+    assert.equal(hostBadge.getAttribute('aria-label'), null);
+    const visualEl = hostBadge.querySelector('.host-badge-text');
+    const srEl = hostBadge.querySelector('.sr-only');
+    assert.ok(visualEl, 'active host badge should contain .host-badge-text');
+    assert.ok(srEl, 'active host badge should contain .sr-only');
+    assert.equal(visualEl.getAttribute('aria-hidden'), 'true');
+    assert.equal(visualEl.textContent, 'Host');
+    assert.equal(srEl.textContent, 'Room host');
 
     setLocale('ko');
     visitors.refreshLocale();
-    assert.equal(hostBadge.textContent, '호스트');
-    assert.equal(hostBadge.getAttribute('aria-label'), '방 호스트');
+    assert.equal(hostBadge.getAttribute('aria-label'), null);
+    assert.equal(hostBadge.querySelector('.host-badge-text'), visualEl);
+    assert.equal(hostBadge.querySelector('.sr-only'), srEl);
+    assert.equal(visualEl.textContent, '호스트');
+    assert.equal(srEl.textContent, '방 호스트');
 
     visitors.setHost('p-1', false);
     assert.equal(actor.label.dataset.host, 'false');
     assert.equal(hostBadge.hidden, true);
     assert.equal(hostBadge.textContent, '');
+    assert.equal(hostBadge.children.length, 0);
     assert.equal(hostBadge.getAttribute('aria-label'), null);
 
     visitors.dispose();
@@ -545,6 +577,7 @@ test('host transfer and badge i18n keys exist in EN/KO and satisfy WCAG SC 2.5.3
     'moderation.makeHostAria',
     'moderation.makeHostConfirm',
     'moderation.makeHostConfirmAria',
+    'moderation.confirmCancelled',
     'moderation.hostTransferredPeer',
   ];
   for (const key of keys) {
@@ -571,7 +604,7 @@ test('host transfer and badge i18n keys exist in EN/KO and satisfy WCAG SC 2.5.3
   }
 });
 
-test('host transfer confirmation preserves same-peer sync, resets on peer switch or 4000 ms timeout, and keeps callback order', (ctx) => {
+test('host transfer confirmation persists past 4000 ms, cancels on Escape or blur, clears sibling, and keeps callback order', (ctx) => {
   ctx.mock.timers.enable({ apis: ['setTimeout'] });
   setLocale('en');
   const { doc, makeEl } = createMockDom();
@@ -595,6 +628,7 @@ test('host transfer confirmation preserves same-peer sync, resets on peer switch
   ]);
   let activePeerId = peerA.id;
   const events = [];
+  const announcements = [];
 
   bindVisitorControlHandlers(card, {
     getPeerId: () => activePeerId,
@@ -613,22 +647,46 @@ test('host transfer confirmation preserves same-peer sync, resets on peer switch
     onBeforeTransferHost: (id) => events.push(['before_transfer', id]),
     requestHostTransfer: (id) => events.push(['transfer', id]),
     translate: t,
+    announcer: {
+      announcePolite(text, opts) {
+        announcements.push({ text, opts });
+      },
+    },
   });
 
   syncVisitorHostActions(card, peerA, { own: false, isHost: true, translate: t, doc });
   const initialTitle = card.hostTransferButton.title;
 
   // Arm transfer for peerA and confirm same-peer sync preserves confirmation state
+  card.hostTransferButton.focus();
   card.hostTransferButton.click();
   syncVisitorHostActions(card, peerA, { own: false, isHost: true, translate: t, doc });
   assert.equal(card.hostTransferButton.dataset.confirm, 'true');
   assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
   assert.equal(card.hostTransferButton.textContent, t('moderation.makeHostConfirm'));
 
-  // Expiry at 4000 ms restores label and aria-label without overwriting title
-  ctx.mock.timers.tick(3999);
+  // Remains armed beyond 4000 ms (no auto-expiry timer)
+  ctx.mock.timers.tick(60_000);
   assert.equal(card.hostTransferButton.dataset.confirm, 'true');
-  ctx.mock.timers.tick(1);
+  assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
+  assert.equal(card.hostTransferButton.textContent, t('moderation.makeHostConfirm'));
+
+  // Escape while armed cancels confirmation, stops propagation, keeps focus, and announces politely
+  let prevented = false;
+  let stopped = false;
+  card.hostTransferButton.dispatchEvent({
+    type: 'keydown',
+    key: 'Escape',
+    preventDefault() {
+      prevented = true;
+    },
+    stopPropagation() {
+      stopped = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(doc.activeElement, card.hostTransferButton);
   assert.equal(card.hostTransferButton.dataset.confirm, undefined);
   assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
   assert.equal(card.hostTransferButton.textContent, t('moderation.makeHost'));
@@ -637,6 +695,40 @@ test('host transfer confirmation preserves same-peer sync, resets on peer switch
     t('moderation.makeHostAria', { name: peerA.name }),
   );
   assert.equal(card.hostTransferButton.title, initialTitle);
+  assert.equal(announcements.at(-1).text, t('moderation.confirmCancelled'));
+  assert.equal(announcements.at(-1).opts.dedupeKey, 'host-transfer-confirm-cancel');
+
+  // Second Escape when not armed does not intercept or announce
+  const announceCountAfterCancel = announcements.length;
+  let secondPrevented = false;
+  let secondStopped = false;
+  card.hostTransferButton.dispatchEvent({
+    type: 'keydown',
+    key: 'Escape',
+    preventDefault() {
+      secondPrevented = true;
+    },
+    stopPropagation() {
+      secondStopped = true;
+    },
+  });
+  assert.equal(secondPrevented, false);
+  assert.equal(secondStopped, false);
+  assert.equal(announcements.length, announceCountAfterCancel);
+
+  // Blur while armed cancels confirmation silently without announcing
+  card.hostTransferButton.click();
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  const announceCountAfterRearm = announcements.length;
+  card.hostTransferButton.dispatchEvent({ type: 'blur' });
+  assert.equal(card.hostTransferButton.dataset.confirm, undefined);
+  assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
+  assert.equal(card.hostTransferButton.textContent, t('moderation.makeHost'));
+  assert.equal(
+    card.hostTransferButton.getAttribute('aria-label'),
+    t('moderation.makeHostAria', { name: peerA.name }),
+  );
+  assert.equal(announcements.length, announceCountAfterRearm);
 
   // Re-arm for peerA, switch active peer to peerB, and verify click re-arms for peerB instead of confirming peerA
   card.hostTransferButton.click();
@@ -659,4 +751,120 @@ test('host transfer confirmation preserves same-peer sync, resets on peer switch
   ]);
   assert.equal(card.hostTransferButton.dataset.confirm, undefined);
   assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
+});
+
+test('syncHostBadge renders aria-hidden visual text and .sr-only status without aria-label, reuses child spans, and falls back cleanly', () => {
+  const { doc, makeEl } = createMockDom();
+  const badge = makeEl('span');
+  badge.className = 'roster-host-badge';
+  badge.setAttribute('aria-label', 'Stale prohibited label');
+
+  let firstVisualEl = null;
+  let firstSrEl = null;
+  for (const locale of ['en', 'ko']) {
+    setLocale(locale);
+    const label = t('roster.hostBadge');
+    const srLabel = t('roster.hostBadgeAria');
+    syncHostBadge(badge, true, label, srLabel);
+
+    assert.equal(badge.hidden, false);
+    assert.equal(badge.getAttribute('aria-label'), null);
+    assert.equal(badge.children.length, 2);
+
+    const visualEl = badge.querySelector('.host-badge-text');
+    const srEl = badge.querySelector('.sr-only');
+    assert.ok(visualEl, 'expected .host-badge-text child span');
+    assert.ok(srEl, 'expected .sr-only child span');
+    assert.equal(visualEl.getAttribute('aria-hidden'), 'true');
+    assert.equal(visualEl.textContent, label);
+    assert.equal(srEl.textContent, srLabel);
+
+    if (!firstVisualEl) {
+      firstVisualEl = visualEl;
+      firstSrEl = srEl;
+    } else {
+      assert.equal(visualEl, firstVisualEl, 'should reuse .host-badge-text across locale updates');
+      assert.equal(srEl, firstSrEl, 'should reuse .sr-only across locale updates');
+    }
+  }
+
+  syncHostBadge(badge, false, t('roster.hostBadge'), t('roster.hostBadgeAria'));
+  assert.equal(badge.hidden, true);
+  assert.equal(badge.getAttribute('aria-label'), null);
+  assert.equal(badge.textContent, '');
+  assert.equal(badge.children.length, 0);
+
+  // Minimal mock DOM without ownerDocument.createElement falls back to srLabel textContent
+  const minimalAttrs = new Map([['aria-label', 'Stale']]);
+  const minimalBadge = {
+    hidden: true,
+    textContent: '',
+    removeAttribute(name) {
+      minimalAttrs.delete(name);
+    },
+    getAttribute(name) {
+      return minimalAttrs.get(name) ?? null;
+    },
+  };
+  syncHostBadge(minimalBadge, true, 'Host', 'Room host');
+  assert.equal(minimalBadge.hidden, false);
+  assert.equal(minimalBadge.getAttribute('aria-label'), null);
+  assert.equal(minimalBadge.textContent, 'Room host');
+
+  // Verify visitor card / roster row sync via updateVisitorRowVoice across EN/KO
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    setLocale('en');
+    const createVoiceIcon = (id, cls) => {
+      const el = makeEl('svg');
+      el.className = cls;
+      el.dataset.icon = id;
+      return el;
+    };
+    const card = createVisitorCardElement(doc, {
+      t,
+      createVoiceIcon,
+      createVoiceIconGroup: () => [makeEl('svg')],
+    });
+    const peer = { id: 'host-1', name: 'Elena', mic: false, handRaised: false, x: 0, north: 0 };
+    const self = { id: 'self-1', name: 'Guest', x: 0, north: 0 };
+
+    updateVisitorRowVoice(card, peer, {
+      self,
+      blockedPeers: new Set(),
+      voice: null,
+      t,
+      locale: 'en',
+      isPlayerRoomHost: (id) => id === peer.id,
+      isHostInCustomRoom: () => false,
+    });
+    assert.equal(card.hostBadge.hidden, false);
+    assert.equal(card.hostBadge.getAttribute('aria-label'), null);
+    const cardVisualEl = card.hostBadge.querySelector('.host-badge-text');
+    const cardSrEl = card.hostBadge.querySelector('.sr-only');
+    assert.equal(cardVisualEl.getAttribute('aria-hidden'), 'true');
+    assert.equal(cardVisualEl.textContent, 'Host');
+    assert.equal(cardSrEl.textContent, 'Room host');
+
+    setLocale('ko');
+    updateVisitorRowVoice(card, peer, {
+      self,
+      blockedPeers: new Set(),
+      voice: null,
+      t,
+      locale: 'ko',
+      isPlayerRoomHost: (id) => id === peer.id,
+      isHostInCustomRoom: () => false,
+    });
+    assert.equal(card.hostBadge.getAttribute('aria-label'), null);
+    assert.equal(card.hostBadge.querySelector('.host-badge-text'), cardVisualEl);
+    assert.equal(card.hostBadge.querySelector('.sr-only'), cardSrEl);
+    assert.equal(cardVisualEl.textContent, '호스트');
+    assert.equal(cardSrEl.textContent, '방 호스트');
+  } finally {
+    setLocale('en');
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
 });

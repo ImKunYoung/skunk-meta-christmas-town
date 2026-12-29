@@ -229,7 +229,7 @@ test('every alebrije in shared/district.json has complete EN and KO name, lore, 
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 70);
+  assert.equal(district.spots.length, 72);
   const spotIds = district.spots.map((s) => s.id).sort();
   assert.deepEqual(
     Object.keys(SPOT_EN).sort(),
@@ -585,22 +585,25 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
 
 test('3D presentation slides use live district.json counts and contain zero Hangul in EN', async () => {
   const { readFile } = await import('node:fs/promises');
-  const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
-  assert.ok(!worldSrc.includes('43명의'), 'Stale hardcoded 43 NPC count must be removed');
-  assert.ok(!worldSrc.includes('30개 골목'), 'Stale hardcoded 30 event count must be removed');
-  assert.ok(!worldSrc.includes('108개 휴식'), 'Stale hardcoded 108 bench count must be removed');
-  assert.ok(!worldSrc.includes('5개 테마 카페'), 'Stale hardcoded 5 cafe count must be removed');
-  assert.ok(worldSrc.includes('npcDefs.length'), 'NPC count must be derived dynamically');
+  const screensSrc = await readFile(
+    new URL('../src/presentation-screens.js', import.meta.url),
+    'utf8',
+  );
+  assert.ok(!screensSrc.includes('43명의'), 'Stale hardcoded 43 NPC count must be removed');
+  assert.ok(!screensSrc.includes('30개 골목'), 'Stale hardcoded 30 event count must be removed');
+  assert.ok(!screensSrc.includes('108개 휴식'), 'Stale hardcoded 108 bench count must be removed');
+  assert.ok(!screensSrc.includes('5개 테마 카페'), 'Stale hardcoded 5 cafe count must be removed');
+  assert.ok(screensSrc.includes('npcDefs.length'), 'NPC count must be derived dynamically');
   assert.ok(
-    worldSrc.includes('eventCount'),
+    screensSrc.includes('eventCount'),
     'Event count must be derived dynamically via eventCount',
   );
   assert.ok(
-    worldSrc.includes('benchCount'),
+    screensSrc.includes('benchCount'),
     'Bench count must be derived dynamically via benchCount',
   );
   assert.ok(
-    worldSrc.includes('doorwayCount'),
+    screensSrc.includes('doorwayCount'),
     'Entrance count must be derived dynamically via doorwayCount',
   );
 });
@@ -2282,6 +2285,7 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
 
   const startupKeys = [
     'arrival.copyDiagnostics',
+    'arrival.reportIssue',
     'arrival.diagnosticsCopied',
     'arrival.diagnosticsCopyFailed',
     'status.webglGuide',
@@ -2300,6 +2304,7 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
     'help.diagnosticsGuideTitle',
     'help.diagnosticsRoom',
     'help.diagnosticsConnection',
+    'help.diagnosticsLatency',
     'help.diagnosticsVoice',
     'help.diagnosticsMicPermission',
     'help.diagnosticsGraphics',
@@ -2308,9 +2313,15 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
     'help.diagnosticsLocale',
     'help.diagnosticsPrivacyNote',
     'help.diagnosticsCopy',
+    'help.diagnosticsTestConnection',
+    'help.diagnosticsSupportLink',
     'help.diagnosticsReload',
     'help.diagnosticsCopied',
     'help.diagnosticsCopyFailed',
+    'help.diagnosticsTestRunning',
+    'help.diagnosticsTestSuccess',
+    'help.diagnosticsTestOffline',
+    'help.diagnosticsTestTimeout',
     'help.diagnosticsTipAudio',
     'help.diagnosticsTipGraphics',
     'help.diagnosticsTipConnection',
@@ -2321,6 +2332,13 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
     assert.ok(!HANGUL.test(MESSAGES_EN_HUD[key]), `Hangul leaked in EN HUD key ${key}`);
     assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO HUD key ${key}`);
   }
+  const extractPlaceholders = (str) =>
+    [...str.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+  assert.deepEqual(
+    extractPlaceholders(MESSAGES_EN_HUD['help.diagnosticsTestSuccess']),
+    extractPlaceholders(MESSAGES_KO_HUD['help.diagnosticsTestSuccess']),
+    'Placeholder mismatch for help.diagnosticsTestSuccess',
+  );
 });
 
 test('spotlight stage zone HUD keys have complete EN/KO parity and matching placeholders', () => {
