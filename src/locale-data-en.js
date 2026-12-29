@@ -646,6 +646,11 @@ export const EVENT_EN = {
     title: 'East Hills Second Terrace',
     detail: 'A gentle acoustic guitar melody echoes along the lantern-lit second eastern terrace!',
   },
+  'evt-hill-east-skybridge-t5': {
+    title: 'East Hills Fifth-Tier Lantern Overlook',
+    detail:
+      'From the fifth eastern terrace, the lights of Plaza de la Música and Sala Mirador shimmer across the skyline!',
+  },
   'evt-station-balcony-w-t2': {
     title: 'Estación Central West Mezzanine Balcony',
     detail:
@@ -1010,6 +1015,11 @@ export const SPOT_EN = {
     name: 'East Hills Lantern Step',
     subtitle: 'Second-Tier Music Porch · East Hillsides',
     action: 'Listen to the Hillside Guitar Echo',
+  },
+  'spot-east-hills-north-terrace': {
+    name: 'East Hills North Overlook',
+    subtitle: 'Fifth-Tier Lantern Overlook · East Skyline',
+    action: 'Gaze Across the Illuminated East Skyline',
   },
   'station-upper-balcony': {
     name: 'Estación Central Upper Gallery',

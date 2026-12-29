@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { createServer } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
-import { canStand, floorAt, speakers } from '../shared/navigation.js';
+import { canStand, floorAt, regionAt, speakers } from '../shared/navigation.js';
 import {
   ALEBRIJE_FLYBY_MAX_HORIZ_DIST,
   ALEBRIJE_SCAN_CADENCE_SEC,
@@ -21,6 +21,7 @@ import {
   NPC_AUDIO_MAX_DIST,
   NPC_AUDIO_REF_DIST,
   npcAttenuation,
+  resolveEventTheme,
   resolveLandmarkTheme,
   speakerAttenuation,
   THEME_KEYS,
@@ -2809,18 +2810,40 @@ test('resolveLandmarkTheme maps every spot kind and point overlay kind to a vali
   assert.equal(resolveLandmarkTheme('lantern-pavilion', true), 'sky_carousel');
   assert.equal(resolveLandmarkTheme('cafe-terrace', true), 'cafe_bolero');
   assert.equal(resolveLandmarkTheme('plaza-kiosk', true), 'plaza_fiesta');
+  assert.equal(resolveLandmarkTheme('trolley-infill-station', true), 'station_promenade');
   assert.equal(
     resolveLandmarkTheme('station-stair', true),
     null,
     'structural non-point overlays must not map to a derived speaker theme',
   );
+
+  for (const ev of district.events) {
+    const theme = resolveEventTheme(ev.effect);
+    assert.ok(
+      validThemes.has(theme),
+      `event effect "${ev.effect}" (${ev.id}) mapped to invalid theme "${theme}"`,
+    );
+  }
+  assert.equal(resolveEventTheme('station_bell'), 'station_promenade');
+  assert.equal(resolveEventTheme('shrine_lanterns'), 'panteon_serenade');
+  assert.equal(resolveEventTheme('lanterns'), 'sky_carousel');
+  assert.equal(resolveEventTheme('guitar_serenade'), 'cafe_bolero');
+  assert.ok(
+    validThemes.has(resolveEventTheme('future-unknown-effect')),
+    'unknown event effect must fall back to a valid theme',
+  );
 });
 
-test('mergeDistrictSpeakers covers all spots and east-overlook-pavilion while preserving explicit precedence and narrow radii', () => {
-  const merged = mergeDistrictSpeakers(district.speakers, district.spots, district.overlays);
+test('mergeDistrictSpeakers covers all spots, events, and infill overlays while preserving explicit precedence and narrow radii', () => {
+  const merged = mergeDistrictSpeakers(
+    district.speakers,
+    district.spots,
+    district.overlays,
+    district.events,
+  );
   assert.ok(
     merged.length > district.speakers.length,
-    'expected derived speakers to be appended for uncovered landmarks',
+    'expected derived speakers to be appended for uncovered landmarks and events',
   );
 
   // Explicit speakers keep their exact leading entries unchanged
@@ -2883,18 +2906,85 @@ test('mergeDistrictSpeakers covers all spots and east-overlook-pavilion while pr
   assert.equal(pavilionAfter.activeTheme, 'sky_carousel');
 
   for (const overlay of district.overlays) {
+    let ox = overlay.x;
+    let onorth = overlay.north;
     if (
-      !Number.isFinite(overlay.x) ||
-      !Number.isFinite(overlay.north) ||
-      !Number.isFinite(overlay.floor)
+      (!Number.isFinite(ox) || !Number.isFinite(onorth)) &&
+      overlay.deck &&
+      Number.isFinite(overlay.deck.x0) &&
+      Number.isFinite(overlay.deck.x1) &&
+      Number.isFinite(overlay.deck.n0) &&
+      Number.isFinite(overlay.deck.n1)
     ) {
+      ox = (overlay.deck.x0 + overlay.deck.x1) * 0.5;
+      onorth = (overlay.deck.n0 + overlay.deck.n1) * 0.5;
+    }
+    if (!Number.isFinite(ox) || !Number.isFinite(onorth) || !Number.isFinite(overlay.floor)) {
       continue;
     }
-    const res = evalSpeakers(
-      { x: overlay.x, north: overlay.north, floor: overlay.floor, yaw: 0 },
-      merged,
-    );
+    const res = evalSpeakers({ x: ox, north: onorth, floor: overlay.floor, yaw: 0 }, merged);
     assert.ok(res.presence > 0, `overlay ${overlay.id} must receive presence > 0`);
+  }
+
+  // Both trolley-infill-station overlays must derive station_promenade speakers from deck center
+  // even when evaluated without spots
+  const infillOverlays = district.overlays.filter((o) => o.kind === 'trolley-infill-station');
+  assert.equal(infillOverlays.length, 2, 'expected 2 trolley-infill-station overlays');
+  const infillOnlyMerged = mergeDistrictSpeakers([], [], infillOverlays, []);
+  assert.equal(
+    infillOnlyMerged.length,
+    2,
+    'expected 2 derived speakers for trolley-infill-station overlays',
+  );
+  for (const ov of infillOverlays) {
+    const cx = (ov.deck.x0 + ov.deck.x1) * 0.5;
+    const cn = (ov.deck.n0 + ov.deck.n1) * 0.5;
+    const res = evalSpeakers({ x: cx, north: cn, floor: ov.floor, yaw: 0 }, infillOnlyMerged);
+    assert.ok(res.presence > 0, `infill overlay ${ov.id} must derive presence > 0 at deck center`);
+    assert.equal(res.activeTheme, 'station_promenade');
+  }
+
+  // Every discovery event in district.json must evaluate to presence > 0 under merged speakers
+  assert.equal(district.events.length, 101, 'expected 101 discovery events');
+  for (const ev of district.events) {
+    const res = evalSpeakers({ x: ev.x, north: ev.north, floor: ev.floor, yaw: 0 }, merged);
+    assert.ok(
+      res.presence > 0,
+      `event ${ev.id} (${ev.effect}) must receive presence > 0 from merged speakers`,
+    );
+  }
+
+  // East Hills · Terrace 5 must hold a standable spot, event, and active speaker coverage,
+  // and all 12 hillside terraces must contain at least one event with active speaker coverage
+  const eastT5Spot = district.spots.find((s) => s.id === 'spot-east-hills-north-terrace');
+  assert.ok(eastT5Spot, 'expected spot-east-hills-north-terrace on East Hills · Terrace 5');
+  assert.equal(eastT5Spot.floor, 18.0);
+  assert.equal(
+    regionAt(eastT5Spot.x, eastT5Spot.north, eastT5Spot.floor)?.[0],
+    'East Hills · Terrace 5',
+  );
+  assert.ok(canStand(eastT5Spot.x, eastT5Spot.north, eastT5Spot.floor));
+
+  const eastT5Event = district.events.find((e) => e.id === 'evt-hill-east-skybridge-t5');
+  assert.ok(eastT5Event, 'expected evt-hill-east-skybridge-t5 on East Hills · Terrace 5');
+  assert.equal(eastT5Event.floor, 18.0);
+  assert.equal(
+    regionAt(eastT5Event.x, eastT5Event.north, eastT5Event.floor)?.[0],
+    'East Hills · Terrace 5',
+  );
+
+  for (const side of ['West', 'East']) {
+    for (let tier = 1; tier <= 6; tier++) {
+      const label = `${side} Hills · Terrace ${tier}`;
+      const terraceEvents = district.events.filter(
+        (e) => regionAt(e.x, e.north, e.floor)?.[0] === label,
+      );
+      assert.ok(terraceEvents.length >= 1, `${label} must contain at least one discovery event`);
+      for (const ev of terraceEvents) {
+        const res = evalSpeakers({ x: ev.x, north: ev.north, floor: ev.floor, yaw: 0 }, merged);
+        assert.ok(res.presence > 0, `${label} event ${ev.id} must have active speaker coverage`);
+      }
+    }
   }
 });
 
@@ -3011,6 +3101,17 @@ test('createCocoAudio invalidates cached merged speakers across loadDistrictArri
         [],
       );
       assert.equal(audio.activeTheme, 'sky_carousel');
+
+      // Verify previously silent discovery event activates derived speaker after loadDistrictNav
+      const corridorEvent = district.events.find((e) => e.id === 'evt-lower-west-north');
+      assert.ok(corridorEvent, 'expected evt-lower-west-north discovery event');
+      env.advanceTo(0.8);
+      audio.update(
+        0.05,
+        { x: corridorEvent.x, north: corridorEvent.north, floor: corridorEvent.floor, yaw: 0 },
+        [],
+      );
+      assert.equal(audio.activeTheme, resolveEventTheme(corridorEvent.effect));
     });
   } finally {
     globalThis.fetch = prevFetch;
