@@ -5484,6 +5484,8 @@ test('invite-share modal supports idempotent mount, scope toggle, QR updates, ro
     copyResult = true,
     locked = false,
     hasPasscode = false,
+    isHost = false,
+    buildUrl,
   } = {}) => {
     const mounted = new Map();
     const makeNode = (id = '') => {
@@ -5556,6 +5558,10 @@ test('invite-share modal supports idempotent mount, scope toggle, QR updates, ro
       'invite-scope-hint',
       'invite-access-notice',
       'invite-qr-frame',
+      'invite-qr-caption',
+      'invite-qr-fallback',
+      'invite-qr-fallback-title',
+      'invite-qr-fallback-hint',
       'invite-url-input',
       'invite-copy-btn',
       'invite-native-share-btn',
@@ -5568,7 +5574,7 @@ test('invite-share modal supports idempotent mount, scope toggle, QR updates, ro
     const copyCalls = [];
     const announcements = [];
     let trapWired = false;
-    const state = { locked, hasPasscode, copyResult };
+    const state = { locked, hasPasscode, isHost, copyResult, buildUrl };
 
     const ctrl = createInviteShareModal({
       container,
@@ -5583,10 +5589,13 @@ test('invite-share modal supports idempotent mount, scope toggle, QR updates, ro
         roomId: 'party-1',
         locked: state.locked,
         hasPasscode: state.hasPasscode,
+        isHost: state.isHost,
         buildUrl: (includeLocation) =>
-          includeLocation
-            ? 'https://coco.example.com/?room=party-1&host=123e4567-e89b-12d3-a456-426614174000&x=1&z=2&floor=0&yaw=0'
-            : 'https://coco.example.com/?room=party-1',
+          state.buildUrl
+            ? state.buildUrl(includeLocation)
+            : includeLocation
+              ? 'https://coco.example.com/?room=party-1&host=123e4567-e89b-12d3-a456-426614174000&x=1&z=2&floor=0&yaw=0'
+              : 'https://coco.example.com/?room=party-1',
       }),
       onCopy: async (payload) => {
         copyCalls.push(payload);
@@ -5611,7 +5620,7 @@ test('invite-share modal supports idempotent mount, scope toggle, QR updates, ro
   };
 
   // 1. Without navigator.share: share button stays hidden, scope toggle updates URL & QR, copy works & fallback selects input
-  const noShare = makeModalHarness({ nav: {}, locked: true, hasPasscode: true });
+  const noShare = makeModalHarness({ nav: {}, locked: true, hasPasscode: true, isHost: true });
   assert.equal(noShare.trapWired, true, 'createInviteShareModal must wire focus trap');
 
   noShare.ctrl.open();
@@ -5628,6 +5637,9 @@ test('invite-share modal supports idempotent mount, scope toggle, QR updates, ro
   const spotQr = noShare.mounted.get('invite-qr-frame').innerHTML;
   assert.ok(spotUrl.includes('host='), 'default spot scope must include location params');
   assert.ok(spotQr.startsWith('<svg '), 'QR frame must render inline SVG');
+  assert.equal(noShare.mounted.get('invite-qr-frame').hidden, false);
+  assert.equal(noShare.mounted.get('invite-qr-caption').hidden, false);
+  assert.equal(noShare.mounted.get('invite-qr-fallback').hidden, true);
 
   // Switch to room entrance scope
   await noShare.mounted.get('invite-scope-room').dispatch('click');
@@ -5639,11 +5651,12 @@ test('invite-share modal supports idempotent mount, scope toggle, QR updates, ro
   assert.equal(roomUrl, 'https://coco.example.com/?room=party-1');
   assert.notEqual(roomQr, spotQr, 'QR SVG must update when scope toggles');
 
-  // Copy link succeeds
+  // Copy link succeeds and announces politely exactly once
   await noShare.mounted.get('invite-copy-btn').dispatch('click');
   assert.deepEqual(noShare.copyCalls[0], { includeLocation: false, url: roomUrl });
   assert.equal(noShare.mounted.get('invite-share-status').hidden, false);
   assert.equal(noShare.mounted.get('invite-share-status').textContent, t('invite.copiedStatus'));
+  assert.deepEqual(noShare.announcements, [t('invite.copiedStatus')]);
 
   // Copy link failure falls back to focusing & selecting the read-only URL field
   noShare.state.copyResult = false;
@@ -5689,9 +5702,94 @@ test('invite-share modal supports idempotent mount, scope toggle, QR updates, ro
   assert.equal(shareCalls.length, 2);
   assert.equal(withShare.mounted.get('invite-share-status').hidden, false);
   assert.equal(withShare.mounted.get('invite-share-status').textContent, t('invite.sharedStatus'));
+
+  // 3. Role-aware notices (non-host vs host) and live refresh on room_settings changes
+  const guestModal = makeModalHarness({
+    nav: {},
+    locked: true,
+    hasPasscode: false,
+    isHost: false,
+  });
+  guestModal.ctrl.open();
+  assert.equal(guestModal.mounted.get('invite-access-notice').hidden, false);
+  assert.equal(
+    guestModal.mounted.get('invite-access-notice').textContent,
+    t('invite.noticeLockedGuest'),
+  );
+
+  // Adding a passcode while still a non-host updates live on refresh()
+  guestModal.state.hasPasscode = true;
+  guestModal.ctrl.refresh();
+  assert.equal(
+    guestModal.mounted.get('invite-access-notice').textContent,
+    t('invite.noticeLockedPasscodeGuest'),
+  );
+
+  // Becoming host while modal stays open switches to host copy on refresh()
+  guestModal.state.isHost = true;
+  guestModal.ctrl.refresh();
+  assert.equal(
+    guestModal.mounted.get('invite-access-notice').textContent,
+    t('invite.noticeLockedPasscode'),
+  );
+
+  // Unlocking the room clears the lock part immediately on refresh()
+  guestModal.state.locked = false;
+  guestModal.ctrl.refresh();
+  assert.equal(
+    guestModal.mounted.get('invite-access-notice').textContent,
+    t('invite.noticePasscode'),
+  );
+
+  // Removing passcode hides the notice completely on refresh()
+  guestModal.state.hasPasscode = false;
+  guestModal.ctrl.refresh();
+  assert.equal(guestModal.mounted.get('invite-access-notice').hidden, true);
+  assert.equal(guestModal.mounted.get('invite-access-notice').textContent, '');
+
+  // 4. Inline QR fallback on empty URL and >367-byte URL (RangeError), recovering on valid URL
+  let currentMode = 'empty';
+  const qrFallbackModal = makeModalHarness({
+    nav: {},
+    buildUrl: (includeLocation) => {
+      if (currentMode === 'empty') return '';
+      if (currentMode === 'overflow' && includeLocation) {
+        return `https://coco.example.com/?room=${'a'.repeat(400)}`;
+      }
+      return 'https://coco.example.com/?room=party-1';
+    },
+  });
+  qrFallbackModal.ctrl.open();
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-frame').hidden, true);
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-frame').innerHTML, '');
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-caption').hidden, true);
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-fallback').hidden, false);
+  assert.equal(
+    qrFallbackModal.mounted.get('invite-qr-fallback-title').textContent,
+    t('invite.qrUnavailableTitle'),
+  );
+  assert.equal(
+    qrFallbackModal.mounted.get('invite-qr-fallback-hint').textContent,
+    t('invite.qrUnavailableHint'),
+  );
+
+  // >367-byte URL triggers RangeError in renderQrSvg and keeps inline fallback visible
+  currentMode = 'overflow';
+  qrFallbackModal.ctrl.refresh();
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-frame').hidden, true);
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-frame').innerHTML, '');
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-caption').hidden, true);
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-fallback').hidden, false);
+
+  // Switching to room scope produces a short valid URL and restores QR + caption
+  await qrFallbackModal.mounted.get('invite-scope-room').dispatch('click');
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-frame').hidden, false);
+  assert.ok(qrFallbackModal.mounted.get('invite-qr-frame').innerHTML.startsWith('<svg '));
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-caption').hidden, false);
+  assert.equal(qrFallbackModal.mounted.get('invite-qr-fallback').hidden, true);
 });
 
-test('hud-shell and hud-session wire invite-share dialog trigger, lazy overlay, and deferred localization', () => {
+test('hud-shell and hud-session wire invite-share dialog trigger, lazy overlay, role-aware context, live refresh, and silent modal copy', async () => {
   const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
@@ -5717,6 +5815,21 @@ test('hud-shell and hud-session wire invite-share dialog trigger, lazy overlay, 
   );
   assert.match(
     hudSessionSrc,
+    /getInviteContext:\s*\(\)\s*=>\s*\(\{[\s\S]*?isHost:\s*Boolean\(roomSettings\.isHost\),/,
+    'getInviteContext must pass isHost from roomSettings.isHost',
+  );
+  assert.match(
+    hudSessionSrc,
+    /onCopy:\s*\(\{\s*includeLocation\s*\}\)\s*=>\s*copyInviteLink\(\{\s*includeLocation,\s*showFeedbackToast:\s*false\s*\}\)/,
+    'inviteShareModal onCopy must disable showFeedbackToast to avoid hidden toasts and duplicate announcements',
+  );
+  assert.match(
+    hudSessionSrc,
+    /case 'room_settings':\s*\{[\s\S]*?if \(inviteShareModal\.isOpen\(\)\)\s*\{\s*inviteShareModal\.getInstance\(\)\?\.refresh\?\.\(\);\s*\}/,
+    'room_settings handler must live-refresh an open inviteShareModal',
+  );
+  assert.match(
+    hudSessionSrc,
     /function registerLazyModalOverlay\([\s\S]*?if \(getLocale\(\) !== 'en'\)\s*\{\s*applyStaticLocale\(instance\.modal\);\s*\}/,
     'registerLazyModalOverlay() must localize lazy modals on first mount when locale is not en',
   );
@@ -5725,6 +5838,65 @@ test('hud-shell and hud-session wire invite-share dialog trigger, lazy overlay, 
     /overlayManager\.open\('invite-share',\s*\{\s*opener\s*\}\)/,
     'invite buttons must open the invite-share overlay',
   );
+
+  // Verify copyInviteLink behavior directly: silent when showFeedbackToast=false, role-aware toast when true
+  const copyInviteMatch = hudSessionSrc.match(/async function copyInviteLink\([\s\S]*?\n {2}\}/);
+  assert.ok(copyInviteMatch, 'expected copyInviteLink function in src/hud-session.js');
+  const toasts = [];
+  const roomSettings = { locked: true, hasPasscode: false, isHost: false };
+  const copyInviteLink = vm.runInNewContext(`(${copyInviteMatch[0]})`, {
+    buildCurrentInviteUrl: ({ includeLocation }) =>
+      includeLocation
+        ? 'https://coco.example.com/?room=party-1&x=1'
+        : 'https://coco.example.com/?room=party-1',
+    copyTextToClipboard: async () => true,
+    roomSettings,
+    t,
+    showToast: (title, detail) => toasts.push({ title, detail }),
+  });
+
+  // Modal copy suppresses toast completely
+  const silentRes = await copyInviteLink({ includeLocation: true, showFeedbackToast: false });
+  assert.equal(silentRes.copied, true);
+  assert.equal(toasts.length, 0, 'showFeedbackToast: false must not invoke showToast');
+
+  // External caller defaults to showFeedbackToast: true with non-host lock note
+  await copyInviteLink({ includeLocation: true });
+  assert.equal(toasts.length, 1);
+  assert.ok(
+    toasts[0].detail.includes(t('toast.inviteCopiedLockedGuestNote')),
+    'non-host copyInviteLink toast must use guest lock note',
+  );
+
+  // Host caller gets host lock+passcode note
+  roomSettings.isHost = true;
+  roomSettings.hasPasscode = true;
+  await copyInviteLink({ includeLocation: false });
+  assert.equal(toasts.length, 2);
+  assert.ok(
+    toasts[1].detail.includes(t('toast.inviteCopiedLockedPasscodeNote')),
+    'host copyInviteLink toast must use host lock+passcode note',
+  );
+
+  // Non-host lock notices in EN and KO ask the host to unlock rather than instructing the visitor
+  for (const locale of ['en', 'ko']) {
+    const lockedGuest = t('invite.noticeLockedGuest', {}, locale);
+    const lockedPasscodeGuest = t('invite.noticeLockedPasscodeGuest', {}, locale);
+    const toastLockedGuest = t('toast.inviteCopiedLockedGuestNote', {}, locale);
+    const toastLockedPasscodeGuest = t('toast.inviteCopiedLockedPasscodeGuestNote', {}, locale);
+    if (locale === 'en') {
+      assert.match(lockedGuest, /host/i);
+      assert.match(lockedPasscodeGuest, /host/i);
+      assert.match(toastLockedGuest, /host/i);
+      assert.match(toastLockedPasscodeGuest, /host/i);
+    } else {
+      assert.match(lockedGuest, /호스트/);
+      assert.match(lockedPasscodeGuest, /호스트/);
+      assert.match(toastLockedGuest, /호스트/);
+      assert.match(toastLockedPasscodeGuest, /호스트/);
+    }
+  }
+
   assert.match(
     hudSessionSrc,
     /getInviteContext:\s*\(\)\s*=>\s*\(\{[\s\S]*?topic:\s*typeof roomSettings\.topic === 'string' \? roomSettings\.topic : ''/,

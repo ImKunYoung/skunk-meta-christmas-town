@@ -55,7 +55,21 @@ export const INVITE_SHARE_MODAL_HTML = `<div id="invite-share-modal" class="invi
 
       <div class="invite-qr-card">
         <div id="invite-qr-frame" class="invite-qr-frame"></div>
-        <p class="invite-qr-caption" data-i18n="invite.qrCaption">Scan with a phone camera to join</p>
+        <p id="invite-qr-caption" class="invite-qr-caption" data-i18n="invite.qrCaption">Scan with a phone camera to join</p>
+        <div id="invite-qr-fallback" class="invite-qr-fallback" hidden>
+          <svg class="invite-qr-fallback-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="4" width="8" height="8" rx="1"/>
+            <rect x="6.5" y="6.5" width="3" height="3" fill="currentColor" stroke="none"/>
+            <rect x="20" y="4" width="8" height="8" rx="1"/>
+            <rect x="22.5" y="6.5" width="3" height="3" fill="currentColor" stroke="none"/>
+            <rect x="4" y="20" width="8" height="8" rx="1"/>
+            <rect x="6.5" y="22.5" width="3" height="3" fill="currentColor" stroke="none"/>
+            <path d="M16 5v4M16 14v3M20 16h3M27 16v3M20 21v2M24 20h4v4M20 27h4M15 24h2v3"/>
+            <line x1="3" y1="3" x2="29" y2="29" stroke-width="2.2"/>
+          </svg>
+          <p id="invite-qr-fallback-title" class="invite-qr-fallback-text" data-i18n="invite.qrUnavailableTitle">QR code unavailable for this link.</p>
+          <p id="invite-qr-fallback-hint" class="invite-qr-fallback-text" data-i18n="invite.qrUnavailableHint">Copy or share the invite link below.</p>
+        </div>
       </div>
 
       <div class="invite-url-group">
@@ -145,6 +159,10 @@ export function createInviteShareModal({
   const scopeHintEl = doc.getElementById('invite-scope-hint');
   const accessNoticeEl = doc.getElementById('invite-access-notice');
   const qrFrameEl = doc.getElementById('invite-qr-frame');
+  const qrCaptionEl = doc.getElementById('invite-qr-caption');
+  const qrFallbackEl = doc.getElementById('invite-qr-fallback');
+  const qrFallbackTitleEl = doc.getElementById('invite-qr-fallback-title');
+  const qrFallbackHintEl = doc.getElementById('invite-qr-fallback-hint');
   const urlInput = doc.getElementById('invite-url-input');
   const copyBtn = doc.getElementById('invite-copy-btn');
   const nativeShareBtn = doc.getElementById('invite-native-share-btn');
@@ -195,11 +213,12 @@ export function createInviteShareModal({
     if (!accessNoticeEl) return;
     const locked = Boolean(context?.locked);
     const hasPasscode = Boolean(context?.hasPasscode);
+    const isHost = Boolean(context?.isHost);
     let key = null;
     if (locked && hasPasscode) {
-      key = 'invite.noticeLockedPasscode';
+      key = isHost ? 'invite.noticeLockedPasscode' : 'invite.noticeLockedPasscodeGuest';
     } else if (locked) {
-      key = 'invite.noticeLocked';
+      key = isHost ? 'invite.noticeLocked' : 'invite.noticeLockedGuest';
     } else if (hasPasscode) {
       key = 'invite.noticePasscode';
     }
@@ -209,6 +228,23 @@ export function createInviteShareModal({
     } else {
       accessNoticeEl.textContent = '';
       accessNoticeEl.hidden = true;
+    }
+  }
+
+  function showQrFallback() {
+    qrFrameEl.innerHTML = '';
+    qrFrameEl.hidden = true;
+    if (qrCaptionEl) {
+      qrCaptionEl.hidden = true;
+    }
+    if (qrFallbackTitleEl) {
+      qrFallbackTitleEl.textContent = t('invite.qrUnavailableTitle');
+    }
+    if (qrFallbackHintEl) {
+      qrFallbackHintEl.textContent = t('invite.qrUnavailableHint');
+    }
+    if (qrFallbackEl) {
+      qrFallbackEl.hidden = false;
     }
   }
 
@@ -270,15 +306,23 @@ export function createInviteShareModal({
   function renderQr(url) {
     if (!qrFrameEl) return;
     if (!url) {
-      qrFrameEl.innerHTML = '';
+      showQrFallback();
       return;
     }
     try {
       qrFrameEl.innerHTML = renderQrSvg(url, {
         label: t('invite.qrAria'),
       });
+      qrFrameEl.hidden = false;
+      if (qrCaptionEl) {
+        qrCaptionEl.textContent = t('invite.qrCaption');
+        qrCaptionEl.hidden = false;
+      }
+      if (qrFallbackEl) {
+        qrFallbackEl.hidden = true;
+      }
     } catch {
-      qrFrameEl.innerHTML = '';
+      showQrFallback();
     }
   }
 

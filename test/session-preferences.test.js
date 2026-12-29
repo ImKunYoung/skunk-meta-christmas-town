@@ -8,14 +8,25 @@ import {
   DEFAULT_STATUS_EMOJI,
   DEFAULT_STATUS_TEXT,
   DEFAULT_TOUCH_MODE,
+  loadSavedRooms,
   loadSessionPreferences,
+  MAX_FAVORITE_ROOMS,
+  MAX_RECENT_ROOMS,
   parseSavedPresenceStatus,
   parseSavedQuietMode,
+  parseSavedRoomList,
   parseSavedStatusEmoji,
   parseSavedStatusText,
   parseSavedTouchMode,
+  recordRecentRoom,
+  recordRecentRoomVisit,
+  removeSavedRoom,
+  removeSavedRoomFromStorage,
   SESSION_PREFERENCE_STORAGE_KEYS,
+  saveSavedRooms,
   saveSessionPreferences,
+  toggleFavoriteRoom,
+  toggleFavoriteRoomInStorage,
 } from '../src/session-preferences.js';
 
 const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
@@ -252,5 +263,119 @@ test('hud-session.js hydrates saved preferences on fresh welcome without restori
   assert.match(
     arriveSrc,
     /if \(isFreshArrival && savedSessionPrefs && socket\?\.readyState === WebSocket\.OPEN\)\s*\{[\s\S]*?type:\s*'quiet_mode',\s*enabled:\s*true[\s\S]*?type:\s*'status',[\s\S]*?afk:\s*false/,
+  );
+  assert.match(
+    arriveSrc,
+    /if \(!isReconnect\)\s*\{\s*recordRoomVisit\?\.\(assignedRoomId\);\s*\}/,
+    'Expected arrive() to record confirmed room visits after welcome',
+  );
+});
+
+test('parseSavedRoomList normalizes, deduplicates, caps, rejects invalid slugs/objects, and survives corrupt JSON', () => {
+  assert.deepEqual(parseSavedRoomList(null), []);
+  assert.deepEqual(parseSavedRoomList(''), []);
+  assert.deepEqual(parseSavedRoomList('{not-valid-json'), []);
+  assert.deepEqual(parseSavedRoomList('{"room":"team-fiesta"}'), []);
+
+  // Ignores objects (e.g. accidental passcode/invite blobs), invalid slugs, and duplicates.
+  const raw = JSON.stringify([
+    ' Team-Fiesta ',
+    'team-fiesta',
+    { id: 'secret', passcode: 'hunter2', invite: 'tok_123' },
+    'bad room!',
+    'a'.repeat(33),
+    'design-crit',
+    123,
+    null,
+  ]);
+  assert.deepEqual(parseSavedRoomList(raw), ['team-fiesta', 'design-crit']);
+
+  // Caps to requested limit while preserving order.
+  const many = Array.from({ length: 20 }, (_, i) => `room-${i + 1}`);
+  assert.equal(parseSavedRoomList(many, { max: MAX_RECENT_ROOMS }).length, MAX_RECENT_ROOMS);
+  assert.equal(parseSavedRoomList(many, { max: MAX_FAVORITE_ROOMS }).length, MAX_FAVORITE_ROOMS);
+  assert.deepEqual(parseSavedRoomList(many, { max: 3 }), ['room-1', 'room-2', 'room-3']);
+});
+
+test('recordRecentRoom, toggleFavoriteRoom, and removeSavedRoom handle overflow exclusion, caps, and storage errors without storing secrets', () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+
+  // Auto-overflow rooms (main-2, main-3) are excluded from recents unless starred.
+  let state = recordRecentRoom({ favoriteRooms: [], recentRooms: [] }, 'main-2');
+  assert.deepEqual(state.recentRooms, []);
+  state = recordRecentRoom(state, 'main-3');
+  assert.deepEqual(state.recentRooms, []);
+  state = recordRecentRoom(state, 'Team-Fiesta');
+  assert.deepEqual(state.recentRooms, ['team-fiesta']);
+
+  // Starring main-2 allows it to be recorded in recents too.
+  const starred = toggleFavoriteRoom(state, 'main-2');
+  assert.equal(starred.isFavorite, true);
+  assert.deepEqual(starred.favoriteRooms, ['main-2']);
+  const withStarredOverflow = recordRecentRoom(starred, 'main-2');
+  assert.deepEqual(withStarredOverflow.recentRooms, ['main-2', 'team-fiesta']);
+
+  // Unstarring removes from favorites without touching recents.
+  const unstarred = toggleFavoriteRoom(withStarredOverflow, 'main-2');
+  assert.equal(unstarred.isFavorite, false);
+  assert.deepEqual(unstarred.favoriteRooms, []);
+  assert.deepEqual(unstarred.recentRooms, ['main-2', 'team-fiesta']);
+
+  // Removing with scope: 'recent' vs 'all'.
+  const removedRecent = removeSavedRoom(
+    { favoriteRooms: ['design-crit'], recentRooms: ['design-crit', 'coffee-chat'] },
+    'design-crit',
+    { scope: 'recent' },
+  );
+  assert.deepEqual(removedRecent.favoriteRooms, ['design-crit']);
+  assert.deepEqual(removedRecent.recentRooms, ['coffee-chat']);
+
+  const removedAll = removeSavedRoom(
+    { favoriteRooms: ['design-crit'], recentRooms: ['design-crit', 'coffee-chat'] },
+    'design-crit',
+    { scope: 'all' },
+  );
+  assert.deepEqual(removedAll.favoriteRooms, []);
+  assert.deepEqual(removedAll.recentRooms, ['coffee-chat']);
+
+  // Storage round-trip persists only normalized slug arrays (never passcodes or invite tokens).
+  recordRecentRoomVisit(storage, 'team-fiesta');
+  recordRecentRoomVisit(storage, 'design-crit');
+  toggleFavoriteRoomInStorage(storage, 'design-crit');
+  assert.deepEqual(loadSavedRooms(storage), {
+    favoriteRooms: ['design-crit'],
+    recentRooms: ['design-crit', 'team-fiesta'],
+  });
+  const storedFavJson = store.get(SESSION_PREFERENCE_STORAGE_KEYS.favoriteRooms);
+  const storedRecentJson = store.get(SESSION_PREFERENCE_STORAGE_KEYS.recentRooms);
+  assert.equal(storedFavJson, '["design-crit"]');
+  assert.equal(storedRecentJson, '["design-crit","team-fiesta"]');
+
+  removeSavedRoomFromStorage(storage, 'team-fiesta', { scope: 'recent' });
+  assert.deepEqual(loadSavedRooms(storage), {
+    favoriteRooms: ['design-crit'],
+    recentRooms: ['design-crit'],
+  });
+
+  // Malformed JSON and throwing storage degrade cleanly.
+  store.set(SESSION_PREFERENCE_STORAGE_KEYS.favoriteRooms, '{broken');
+  store.set(SESSION_PREFERENCE_STORAGE_KEYS.recentRooms, 'not-json');
+  assert.deepEqual(loadSavedRooms(storage), { favoriteRooms: [], recentRooms: [] });
+
+  const brokenStorage = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+  };
+  assert.deepEqual(loadSavedRooms(brokenStorage), { favoriteRooms: [], recentRooms: [] });
+  assert.doesNotThrow(() =>
+    saveSavedRooms(brokenStorage, { favoriteRooms: ['team-fiesta'], recentRooms: ['coffee-chat'] }),
   );
 });

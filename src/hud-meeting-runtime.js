@@ -406,6 +406,9 @@ export function createPrivateZoneHudController({
   notesMetaEl = null,
   notesSaveStateEl = null,
   notesLockNoticeEl = null,
+  notesConflictBannerEl = null,
+  notesConflictTextEl = null,
+  notesLoadLatestEl = null,
   notesTitleInputEl = null,
   notesBodyInputEl = null,
   notesSaveEl = null,
@@ -1284,8 +1287,21 @@ export function createPrivateZoneHudController({
 
     const saveDisabled =
       isLockedByOther || draftEmpty || (!notesDirty && !draftChanged && !hasConflict);
-    const clearDisabled = isLockedByOther || savedEmpty;
+    const clearDisabled = isLockedByOther || savedEmpty || hasConflict;
     const copyDisabled = draftEmpty && savedEmpty;
+
+    if (notesSaveEl) {
+      notesSaveEl.textContent = translate(
+        hasConflict ? 'meeting.notesOverwrite' : 'meeting.notesSave',
+      );
+      if (notesSaveEl.dataset) {
+        if (hasConflict) {
+          notesSaveEl.dataset.conflict = 'true';
+        } else {
+          delete notesSaveEl.dataset.conflict;
+        }
+      }
+    }
 
     // Enable controls first so they are focusable candidates before disabling siblings.
     if (notesCopyEl && !copyDisabled) {
@@ -1322,7 +1338,7 @@ export function createPrivateZoneHudController({
     if (notesSaveStateEl) {
       let nextState = null;
       let nextMessage = '';
-      if (notesDirty && hasConflict && !isLockedByOther) {
+      if (hasConflict) {
         nextState = 'conflict';
         nextMessage = translate('meeting.notesStateConflict');
       } else if (notesDirty && isPendingOffline && draftChanged && !isLockedByOther) {
@@ -1358,6 +1374,8 @@ export function createPrivateZoneHudController({
     const notesDoc = resolveDoc(
       notesTitleInputEl,
       notesBodyInputEl,
+      notesConflictBannerEl,
+      notesLoadLatestEl,
       notesSaveEl,
       notesCopyEl,
       notesClearEl,
@@ -1391,6 +1409,23 @@ export function createPrivateZoneHudController({
           message: '',
           announce: false,
         });
+      }
+      if (notesConflictBannerEl) {
+        setElementHidden(notesConflictBannerEl, true, {
+          doc: notesDoc,
+          candidates: [notesToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      if (notesConflictTextEl) {
+        notesConflictTextEl.textContent = '';
+      }
+      if (notesLoadLatestEl) {
+        notesLoadLatestEl.disabled = true;
+      }
+      if (notesSaveEl) {
+        notesSaveEl.textContent = translate('meeting.notesSave');
+        if (notesSaveEl.dataset) delete notesSaveEl.dataset.conflict;
       }
       if (notesTitleInputEl) {
         notesTitleInputEl.value = '';
@@ -1458,8 +1493,8 @@ export function createPrivateZoneHudController({
       notesToggleEl.dataset.notesState = hasNotes ? 'present' : 'empty';
     }
 
+    const formattedTime = formatMeetingNotesTimestamp(notes.updatedAt, getLocaleFn?.());
     if (notesMetaEl) {
-      const formattedTime = formatMeetingNotesTimestamp(notes.updatedAt, getLocaleFn?.());
       if (notes.updatedByName && formattedTime) {
         notesMetaEl.textContent = translate('meeting.notesMetaUpdated', {
           name: notes.updatedByName,
@@ -1488,6 +1523,41 @@ export function createPrivateZoneHudController({
         : '',
       announce: false,
     });
+
+    const showConflictBanner = Boolean(draft?.conflict) && !isLockedByOther;
+    if (notesConflictTextEl) {
+      if (showConflictBanner) {
+        if (notes.updatedByName && formattedTime) {
+          notesConflictTextEl.textContent = translate('meeting.notesConflictBannerUpdated', {
+            name: notes.updatedByName,
+            time: formattedTime,
+          });
+        } else if (notes.updatedByName) {
+          notesConflictTextEl.textContent = translate('meeting.notesConflictBannerUpdatedNoTime', {
+            name: notes.updatedByName,
+          });
+        } else if (formattedTime) {
+          notesConflictTextEl.textContent = translate('meeting.notesConflictBannerUpdatedNoName', {
+            time: formattedTime,
+          });
+        } else {
+          notesConflictTextEl.textContent = translate('meeting.notesConflictBannerGeneric');
+        }
+      } else {
+        notesConflictTextEl.textContent = '';
+      }
+    }
+    if (notesLoadLatestEl) {
+      notesLoadLatestEl.textContent = translate('meeting.notesLoadLatest');
+      notesLoadLatestEl.disabled = !showConflictBanner;
+    }
+    if (notesConflictBannerEl) {
+      setElementHidden(notesConflictBannerEl, !showConflictBanner, {
+        doc: notesDoc,
+        candidates: [notesTitleInputEl, notesBodyInputEl, notesSaveEl, notesCopyEl, notesToggleEl],
+        fallback: focusWorld,
+      });
+    }
 
     setElementDisabled(notesTitleInputEl, isLockedByOther, {
       doc: notesDoc,
@@ -2456,6 +2526,15 @@ export function createPrivateZoneHudController({
     if (elements.notesMetaEl !== undefined) notesMetaEl = elements.notesMetaEl;
     if (elements.notesSaveStateEl !== undefined) notesSaveStateEl = elements.notesSaveStateEl;
     if (elements.notesLockNoticeEl !== undefined) notesLockNoticeEl = elements.notesLockNoticeEl;
+    if (elements.notesConflictBannerEl !== undefined) {
+      notesConflictBannerEl = elements.notesConflictBannerEl;
+    }
+    if (elements.notesConflictTextEl !== undefined) {
+      notesConflictTextEl = elements.notesConflictTextEl;
+    }
+    if (elements.notesLoadLatestEl !== undefined) {
+      notesLoadLatestEl = elements.notesLoadLatestEl;
+    }
     if (elements.notesTitleInputEl !== undefined) notesTitleInputEl = elements.notesTitleInputEl;
     if (elements.notesBodyInputEl !== undefined) notesBodyInputEl = elements.notesBodyInputEl;
     if (elements.notesSaveEl !== undefined) notesSaveEl = elements.notesSaveEl;
@@ -3766,6 +3845,9 @@ export function createPrivateMeetingRuntime({
   const notesMetaEl = getElementById('meeting-notes-meta');
   const notesSaveStateEl = getElementById('meeting-notes-save-state');
   const notesLockNoticeEl = getElementById('meeting-notes-lock-notice');
+  const notesConflictBannerEl = getElementById('meeting-notes-conflict-banner');
+  const notesConflictTextEl = getElementById('meeting-notes-conflict-text');
+  const notesLoadLatestEl = getElementById('meeting-notes-load-latest');
   const notesTitleInputEl = getElementById('meeting-notes-title-input');
   const notesBodyInputEl = getElementById('meeting-notes-body-input');
   const notesSaveEl = getElementById('meeting-notes-save');
@@ -3853,6 +3935,9 @@ export function createPrivateMeetingRuntime({
     notesMetaEl,
     notesSaveStateEl,
     notesLockNoticeEl,
+    notesConflictBannerEl,
+    notesConflictTextEl,
+    notesLoadLatestEl,
     notesTitleInputEl,
     notesBodyInputEl,
     notesSaveEl,
@@ -4050,7 +4135,11 @@ export function createPrivateMeetingRuntime({
     }
     deckUploadInFlight = true;
     if (slideDeckUploadEl) {
-      slideDeckUploadEl.disabled = true;
+      setElementDisabled(slideDeckUploadEl, true, {
+        doc: resolveDoc(slideDeckUploadEl, slideToggleEl, slideBodyEl),
+        candidates: [slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
       slideDeckUploadEl.textContent = translate('meeting.deckUploading');
     }
     try {
@@ -4540,19 +4629,16 @@ export function createPrivateMeetingRuntime({
       if (validated.title === current.title && validated.body === current.body) {
         notesDrafts.delete(spotId);
         if (isActiveSpot) {
-          controller.setNotesDirty(false);
+          controller.syncNotes(spotId, { forceSync: true });
         }
         return false;
       }
-      if (draft?.conflict) {
-        if (!explicit) return false;
-        draft.baseRevision = current.revision;
-        draft.conflict = false;
-      }
+      const wasConflict = Boolean(draft?.conflict);
+      if (wasConflict && !explicit) return false;
       if (!draft) {
         draft = upsertNotesDraft(spotId, rawTitle, rawBody);
       }
-      const baseRevision = draft.baseRevision;
+      const baseRevision = wasConflict ? current.revision : draft.baseRevision;
       draft.inFlight = {
         title: validated.title,
         body: validated.body,
@@ -4573,6 +4659,9 @@ export function createPrivateMeetingRuntime({
           controller.setNotesDirty(true);
         }
         return false;
+      }
+      if (wasConflict) {
+        draft.baseRevision = current.revision;
       }
       draft.pendingOffline = false;
       return true;
@@ -4605,6 +4694,22 @@ export function createPrivateMeetingRuntime({
     notesTitleInputEl?.addEventListener('input', handleNotesInput);
     notesBodyInputEl?.addEventListener('input', handleNotesInput);
 
+    notesLoadLatestEl?.addEventListener('click', () => {
+      cancelNotesAutoSave();
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      const draft = notesDrafts.get(activeZone.id) ?? null;
+      if (!draft?.conflict) return;
+      notesDrafts.delete(activeZone.id);
+      controller.syncNotes(activeZone.id, { forceSync: true });
+      dispatchMeetingToast(
+        translate('meeting.notesLabel'),
+        translate('meeting.notesLoadedLatestToast'),
+        MEETING_NOTES_ANNOUNCE_KEY,
+        { showToast, announcer },
+      );
+    });
+
     notesSaveEl?.addEventListener('click', () => {
       commitNotesDraft({ explicit: true });
     });
@@ -4613,6 +4718,7 @@ export function createPrivateMeetingRuntime({
       cancelNotesAutoSave();
       const activeZone = getActiveZone();
       if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      if (notesDrafts.get(activeZone.id)?.conflict) return;
       const current = getMeetingNotes(activeZone.id);
       if (!current.title && !current.body) return;
       triggerMeetingNotesAction?.(activeZone.id, {

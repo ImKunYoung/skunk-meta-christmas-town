@@ -2209,8 +2209,14 @@ async function mobileControls(saveEvidence = false) {
   );
 }
 
-// The exploration journal is the only storage the app intentionally keeps (coco.exploration.v1).
+// The app intentionally keeps only the exploration journal (coco.exploration.v1) plus the
+// recent/favorite room lists (coco.recentRooms, coco.favoriteRooms) in localStorage.
 const PERSISTED_EXPLORATION_KEY = 'coco.exploration.v1';
+const PERSISTED_LOCAL_KEYS = new Set([
+  PERSISTED_EXPLORATION_KEY,
+  'coco.recentRooms',
+  'coco.favoriteRooms',
+]);
 
 async function noStorage({ page, context }) {
   assert.deepEqual(await context.cookies(), []);
@@ -2221,7 +2227,7 @@ async function noStorage({ page, context }) {
     cacheCount: (await caches.keys()).length,
   }));
   assert.deepEqual(
-    usage.localKeys.filter((key) => key !== PERSISTED_EXPLORATION_KEY),
+    usage.localKeys.filter((key) => !PERSISTED_LOCAL_KEYS.has(key)),
     [],
     `unexpected localStorage keys: ${usage.localKeys.join(', ')}`,
   );

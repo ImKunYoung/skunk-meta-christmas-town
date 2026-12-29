@@ -744,310 +744,180 @@ test('activating #meeting-slide-deck-upload synchronously triggers #meeting-slid
   assert.match(payload.markdown, /# Agenda/);
 });
 
-test('prepareCustomSlideDeckUpload leaves alt empty by default and normalizes optional descriptions', async () => {
-  const imageFiles = [
-    {
-      name: 'Q3_Revenue-Chart.png',
-      type: 'image/png',
-      async arrayBuffer() {
-        return VALID_PNG_BYTES.buffer.slice(
-          VALID_PNG_BYTES.byteOffset,
-          VALID_PNG_BYTES.byteOffset + VALID_PNG_BYTES.byteLength,
-        );
-      },
+test('starting a custom deck upload moves focus from #meeting-slide-deck-upload to #meeting-slide-toggle before disabling', async () => {
+  const events = [];
+  const doc = {
+    body: { id: 'body', tagName: 'BODY' },
+    activeElement: null,
+    contains(target) {
+      return Boolean(target?.isConnected);
     },
-    {
-      name: 'campus_map.webp',
-      type: 'image/webp',
-      async arrayBuffer() {
-        return VALID_WEBP_BYTES.buffer.slice(
-          VALID_WEBP_BYTES.byteOffset,
-          VALID_WEBP_BYTES.byteOffset + VALID_WEBP_BYTES.byteLength,
-        );
-      },
-    },
-  ];
+  };
+  doc.activeElement = doc.body;
 
-  const defaultPrepared = await prepareCustomSlideDeckUpload(imageFiles);
-  assert.equal(defaultPrepared.ok, true);
-  assert.equal(defaultPrepared.payload.slides.length, 2);
-  assert.equal(defaultPrepared.payload.slides[0].title, 'Q3 Revenue Chart');
-  assert.equal(defaultPrepared.payload.slides[0].alt, '');
-  assert.equal(defaultPrepared.payload.slides[1].title, 'campus map');
-  assert.equal(defaultPrepared.payload.slides[1].alt, '');
-
-  const described = await prepareCustomSlideDeckUpload(imageFiles, {
-    descriptions: ['  Bar chart showing Q3 growth\u0007  ', ''],
-  });
-  assert.equal(described.ok, true);
-  assert.equal(described.payload.slides[0].alt, 'Bar chart showing Q3 growth');
-  assert.equal(described.payload.slides[1].alt, '');
-});
-
-test('renderSlide avoids duplicating slide.title in slideImageEl.alt, preserves focused draft, and restores focus on lock', () => {
-  const doc = { activeElement: null };
-  const mkEl = (id) => {
+  const makeFocusableEl = (id, tagName = 'BUTTON') => {
+    const listeners = new Map();
+    let disabled = false;
     const el = {
       id,
+      tagName,
       hidden: false,
-      disabled: false,
+      inert: false,
+      isConnected: true,
+      ownerDocument: doc,
+      parentElement: null,
       textContent: '',
       value: '',
-      alt: '',
-      src: '',
+      files: [],
       dataset: {},
-      ownerDocument: doc,
-      focusCount: 0,
-      attrs: new Map(),
+      get disabled() {
+        return disabled;
+      },
+      set disabled(val) {
+        disabled = Boolean(val);
+        events.push(`${id}.disabled=${disabled}`);
+      },
       focus() {
-        this.focusCount += 1;
-        doc.activeElement = this;
+        doc.activeElement = el;
+        events.push(`${id}.focus`);
       },
       contains(node) {
-        return node === this || (Array.isArray(this.children) && this.children.includes(node));
+        return node === el;
       },
-      setAttribute(k, v) {
-        this.attrs.set(k, String(v));
+      addEventListener(type, handler) {
+        const list = listeners.get(type) ?? [];
+        list.push(handler);
+        listeners.set(type, list);
       },
-      removeAttribute(k) {
-        this.attrs.delete(k);
-        if (k === 'src') this.src = '';
+      dispatch(type, event = {}) {
+        for (const handler of listeners.get(type) ?? []) {
+          handler(event);
+        }
       },
+      click() {},
+      setAttribute() {},
+      removeAttribute() {},
       replaceChildren() {},
     };
     return el;
   };
 
-  const slideReaderEl = mkEl('meeting-slide-reader');
-  const slideBodyEl = mkEl('meeting-slide-body');
-  const slideToggleEl = mkEl('meeting-slide-toggle');
-  const slideImageWrapEl = mkEl('meeting-slide-image-wrap');
-  const slideImageEl = mkEl('meeting-slide-image');
-  const slideTitleEl = mkEl('meeting-slide-title');
-  const slideSubtitleEl = mkEl('meeting-slide-subtitle');
-  const slideBulletsEl = mkEl('meeting-slide-bullets');
-  const slideFooterEl = mkEl('meeting-slide-footer');
-  const slideDeckUploadEl = mkEl('meeting-slide-deck-upload');
-  const slideDeckResetEl = mkEl('meeting-slide-deck-reset');
-  const slideAltFormEl = mkEl('meeting-slide-alt-form');
-  const slideAltInputEl = mkEl('meeting-slide-alt-input');
-  const slideAltSaveEl = mkEl('meeting-slide-alt-save');
-  slideAltFormEl.children = [slideAltInputEl, slideAltSaveEl];
+  const slideToggleEl = makeFocusableEl('meeting-slide-toggle', 'BUTTON');
+  const slideBodyEl = makeFocusableEl('meeting-slide-body', 'DIV');
+  const slideDeckUploadEl = makeFocusableEl('meeting-slide-deck-upload', 'BUTTON');
+  const slideDeckInputEl = makeFocusableEl('meeting-slide-deck-input', 'INPUT');
+  const slideDeckErrorEl = makeFocusableEl('meeting-slide-deck-error', 'P');
+  const worldCanvas = makeFocusableEl('scene', 'CANVAS');
 
-  let activeSlide = {
-    spotId: CONSEJO.id,
-    index: 0,
-    total: 2,
-    kind: 'image',
-    title: 'Architecture Diagram',
-    subtitle: '',
-    bullets: [],
-    url: '/api/rooms/main/meeting-spots/meeting-consejo/deck/d1/assets/a1',
-    alt: '',
-    footer: 'SLIDE 1 / 2',
-    isCustomDeck: true,
+  const elements = new Map([
+    ['meeting-slide-toggle', slideToggleEl],
+    ['meeting-slide-body', slideBodyEl],
+    ['meeting-slide-deck-upload', slideDeckUploadEl],
+    ['meeting-slide-deck-input', slideDeckInputEl],
+    ['meeting-slide-deck-error', slideDeckErrorEl],
+  ]);
+
+  let worldFocusCalls = 0;
+  const focusWorld = () => {
+    worldFocusCalls += 1;
+    worldCanvas.focus();
   };
-  let presenterLock = null;
 
-  const controller = createPrivateZoneHudController({
-    slideReaderEl,
-    slideBodyEl,
-    slideToggleEl,
-    slideImageWrapEl,
-    slideImageEl,
-    slideTitleEl,
-    slideSubtitleEl,
-    slideBulletsEl,
-    slideFooterEl,
-    slideAltFormEl,
-    slideAltInputEl,
-    slideAltSaveEl,
-    slideDeckUploadEl,
-    slideDeckResetEl,
-    getSlide: () => activeSlide,
-    getPresenter: () => presenterLock,
-    getSelfId: () => 'p1',
+  let releaseFetch = null;
+  let fetchStartedResolve = null;
+  let fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
   });
 
-  // Empty alt renders alt="" instead of repeating slide.title.
-  controller.setActiveZone(CONSEJO);
-  assert.equal(slideTitleEl.textContent, 'Architecture Diagram');
-  assert.equal(slideImageEl.alt, '');
-  assert.equal(slideAltFormEl.hidden, false);
-  assert.equal(slideAltInputEl.disabled, false);
-  assert.equal(slideAltSaveEl.disabled, false);
-
-  // Alt identical to slide.title also renders alt="" to avoid duplicate announcements.
-  activeSlide = { ...activeSlide, alt: 'Architecture Diagram' };
-  controller.syncSlide(CONSEJO.id);
-  assert.equal(slideImageEl.alt, '');
-
-  // Meaningful alt different from slide.title is applied to slideImageEl.alt.
-  activeSlide = { ...activeSlide, alt: 'Three services connected to a shared cache' };
-  controller.syncSlide(CONSEJO.id);
-  assert.equal(slideImageEl.alt, 'Three services connected to a shared cache');
-  assert.equal(slideAltInputEl.value, 'Three services connected to a shared cache');
-
-  // Unsaved draft text is preserved while #meeting-slide-alt-input holds focus.
-  doc.activeElement = slideAltInputEl;
-  slideAltInputEl.value = 'Draft edit in progress';
-  controller.syncSlide(CONSEJO.id);
-  assert.equal(slideAltInputEl.value, 'Draft edit in progress');
-
-  // When another presenter locks controls, alt form hides/disables and restores focus out of input.
-  presenterLock = { presenterId: 'p2', presenterName: 'Beto' };
-  controller.syncPresenter(CONSEJO.id);
-  assert.equal(slideAltFormEl.hidden, true);
-  assert.equal(slideAltInputEl.disabled, true);
-  assert.equal(slideAltSaveEl.disabled, true);
-  assert.notEqual(doc.activeElement, slideAltInputEl);
-  assert.equal(doc.activeElement, slideToggleEl);
-
-  // Non-image slides hide the alt editor even when unlocked.
-  presenterLock = null;
-  activeSlide = {
-    spotId: CONSEJO.id,
-    index: 1,
-    total: 2,
-    kind: 'text',
-    title: 'Summary',
-    subtitle: '',
-    bullets: ['Item 1'],
-    footer: 'SLIDE 2 / 2',
-    isCustomDeck: true,
-  };
-  controller.syncSlide(CONSEJO.id);
-  assert.equal(slideAltFormEl.hidden, true);
-  assert.equal(slideAltInputEl.value, '');
-});
-
-test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, hydrates late joiners, and respects presenter lock', async (t) => {
-  const { origin } = await startServer(t);
-  const presenter = await joinPeer(t, origin, 'Ana');
-  const attendee = await joinPeer(t, origin, 'Beto');
-  await presenter.teleportToSpot(CONSEJO.id);
-  await attendee.teleportToSpot(CONSEJO.id);
-
-  // Upload a 2-slide image deck with empty alt text.
-  const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Origin: origin,
-      'X-Coco-Session-Token': presenter.welcome.resumeToken,
-    },
-    body: JSON.stringify({
-      title: 'Charts',
-      slides: [
-        {
-          kind: 'image',
-          title: 'Revenue',
-          alt: '',
-          mimeType: 'image/png',
-          data: VALID_PNG_BYTES.toString('base64'),
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => null,
+    getElementById: (id) => elements.get(id) ?? null,
+    getActiveZone: () => CONSEJO,
+    getSelf: () => ({ id: 'p1', name: 'Ana' }),
+    getRoomId: () => 'main',
+    getSessionToken: () => 'tok-123',
+    focusWorld,
+    fetchFn: async () => {
+      fetchStartedResolve();
+      await new Promise((resolve) => {
+        releaseFetch = resolve;
+      });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true };
         },
-        {
-          kind: 'image',
-          title: 'Latency',
-          alt: '',
-          mimeType: 'image/webp',
-          data: VALID_WEBP_BYTES.toString('base64'),
-        },
-      ],
-    }),
-  });
-  assert.equal(uploadRes.status, 200);
-  await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'upload');
-
-  // Advance to slide 1 (Latency).
-  presenter.send({ type: 'meeting_slide', action: 'next', spotId: CONSEJO.id });
-  const moved = await attendee.take('meeting_slide');
-  assert.equal(moved.slideIndex, 1);
-
-  // Update alt text on slide 1 with control chars and excess length (> 200 chars).
-  const longAlt = `  P95 latency\u0007 drops from 180ms to 42ms ${'x'.repeat(220)}  `;
-  presenter.send({
-    type: 'meeting_deck',
-    action: 'update_alt',
-    spotId: CONSEJO.id,
-    slideIndex: 1,
-    alt: longAlt,
-  });
-  const altPacket = await attendee.take(
-    (m) => m.type === 'meeting_deck' && m.action === 'update_alt',
-  );
-  assert.equal(altPacket.slideIndex, 1);
-  assert.equal(altPacket.deck.slides[0].alt, '');
-  assert.equal(altPacket.deck.slides[1].alt.length, 200);
-  assert.ok(altPacket.deck.slides[1].alt.startsWith('P95 latency drops from 180ms to 42ms'));
-
-  // Late joiner receives the updated alt text.
-  const lateJoiner = await joinPeer(t, origin, 'Clara');
-  assert.equal(lateJoiner.welcome.meetingSlides[CONSEJO.id], 1);
-  assert.equal(
-    lateJoiner.welcome.meetingDecks[CONSEJO.id].slides[1].alt,
-    altPacket.deck.slides[1].alt,
-  );
-
-  // Presenter claims lock; attendee's update_alt is blocked while presenter can clear alt to ''.
-  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: CONSEJO.id });
-  await attendee.take('meeting_presenter');
-
-  attendee.send({
-    type: 'meeting_deck',
-    action: 'update_alt',
-    spotId: CONSEJO.id,
-    slideIndex: 1,
-    alt: 'Unauthorized overwrite',
-  });
-
-  // Presenter clears alt text to mark image decorative; this packet must arrive first (attendee's was dropped).
-  presenter.send({
-    type: 'meeting_deck',
-    action: 'update_alt',
-    spotId: CONSEJO.id,
-    slideIndex: 1,
-    alt: '   ',
-  });
-  const clearedPacket = await attendee.take(
-    (m) => m.type === 'meeting_deck' && m.action === 'update_alt',
-  );
-  assert.equal(clearedPacket.presenterId, presenter.welcome.self.id);
-  assert.equal(clearedPacket.deck.slides[1].alt, '');
-
-  // Verify applyMeetingDeckPacket handles update_alt and emits polite announcement without bell.
-  const announcements = [];
-  let bellCalls = 0;
-  const applied = applyMeetingDeckPacket(altPacket, {
-    spots: [CONSEJO],
-    self: { id: 'p2', name: 'Beto', x: CONSEJO.x, north: CONSEJO.north, floor: CONSEJO.floor },
-    world: {
-      setMeetingDeck: (_spotId, deck, idx) => ({
-        spotId: CONSEJO.id,
-        index: idx,
-        total: deck.slides.length,
-        kind: 'image',
-        title: deck.slides[idx].title,
-        alt: deck.slides[idx].alt,
-        url: deck.slides[idx].url,
-        isCustomDeck: true,
-      }),
+      };
     },
-    playBell: () => {
-      bellCalls += 1;
-    },
-    announcer: {
-      announcePolite(msg) {
-        announcements.push(msg);
+  });
+  runtime.setActiveZone(CONSEJO);
+  slideBodyEl.hidden = false;
+
+  const makeMarkdownFile = () => [
+    {
+      name: 'agenda.md',
+      type: 'text/markdown',
+      async text() {
+        return '# Agenda\n- Item 1';
       },
     },
-    showToast() {},
+  ];
+
+  // 1. Upload while slideDeckUploadEl is focused moves focus to slideToggleEl BEFORE disabling
+  slideDeckUploadEl.focus();
+  events.length = 0;
+  slideDeckInputEl.files = makeMarkdownFile();
+  slideDeckInputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.equal(slideDeckUploadEl.disabled, true);
+  assert.equal(doc.activeElement, slideToggleEl);
+  assert.equal(worldFocusCalls, 0);
+  assert.deepEqual(events.slice(0, 2), [
+    'meeting-slide-toggle.focus',
+    'meeting-slide-deck-upload.disabled=true',
+  ]);
+
+  releaseFetch();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(slideDeckUploadEl.disabled, false);
+
+  // 2. When slideToggleEl is hidden, focus falls back to slideBodyEl
+  slideToggleEl.hidden = true;
+  fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
   });
-  assert.equal(applied, true);
-  assert.equal(bellCalls, 0);
-  assert.equal(announcements.length, 1);
-  assert.match(announcements[0], /Latency/);
-  assert.match(announcements[0], /P95 latency/);
+  slideDeckUploadEl.focus();
+  slideDeckInputEl.files = makeMarkdownFile();
+  slideDeckInputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.equal(slideDeckUploadEl.disabled, true);
+  assert.equal(doc.activeElement, slideBodyEl);
+  assert.equal(worldFocusCalls, 0);
+
+  releaseFetch();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(slideDeckUploadEl.disabled, false);
+
+  // 3. When both slideToggleEl and slideBodyEl are hidden, focus falls back to focusWorld
+  slideBodyEl.hidden = true;
+  fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
+  });
+  slideDeckUploadEl.focus();
+  slideDeckInputEl.files = makeMarkdownFile();
+  slideDeckInputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.equal(slideDeckUploadEl.disabled, true);
+  assert.equal(doc.activeElement, worldCanvas);
+  assert.equal(worldFocusCalls, 1);
+
+  releaseFetch();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(slideDeckUploadEl.disabled, false);
 });
 
 test('MEETING_SLIDE_READER_HTML moves deck actions out of #meeting-slide-body into collapsible #meeting-deck-panel', () => {
@@ -1437,4 +1307,437 @@ test('unauthenticated and unauthorized deck requests return uniform 401 response
   assert.equal(invalidRoomRes.status, 400);
   assert.equal(invalidRoomRes.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await invalidRoomRes.json(), { error: 'invalid_room' });
+});
+
+test('unauthenticated and unauthorized deck uploads are rejected before JSON body parsing', async (t) => {
+  const { origin } = await startServer(t);
+  const malformedBody = Buffer.from('{not-json', 'utf8');
+  const oversizedBody = Buffer.from(
+    `{"title":"probe","markdown":"${'a'.repeat(8 * 1024 * 1024 + 1024)}"}`,
+    'utf8',
+  );
+
+  // Cross-origin requests still fail with 403 forbidden_origin before auth or parsing.
+  const crossOriginRes = await fetch(
+    `${origin}/api/rooms/nonexistent-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example',
+      },
+      body: malformedBody,
+    },
+  );
+  assert.equal(crossOriginRes.status, 403);
+  assert.equal(crossOriginRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await crossOriginRes.json(), { error: 'forbidden_origin' });
+
+  // Nonexistent room with no session token returns uniform 401 before body parsing.
+  const missingRoomMalformed = await fetch(
+    `${origin}/api/rooms/nonexistent-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: malformedBody,
+    },
+  );
+  assert.equal(missingRoomMalformed.status, 401);
+  assert.equal(missingRoomMalformed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await missingRoomMalformed.json(), { error: 'unauthorized' });
+
+  const missingRoomOversized = await fetch(
+    `${origin}/api/rooms/nonexistent-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: oversizedBody,
+    },
+  );
+  assert.equal(missingRoomOversized.status, 401);
+  assert.equal(missingRoomOversized.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await missingRoomOversized.json(), { error: 'unauthorized' });
+
+  // Existing room with no session token returns 401 before body parsing.
+  const unauthMalformed = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: malformedBody,
+  });
+  assert.equal(unauthMalformed.status, 401);
+  assert.equal(unauthMalformed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await unauthMalformed.json(), { error: 'unauthorized' });
+
+  const unauthOversized = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: oversizedBody,
+  });
+  assert.equal(unauthOversized.status, 401);
+  assert.equal(unauthOversized.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await unauthOversized.json(), { error: 'unauthorized' });
+
+  // Invalid roomId with a present session token returns 400 invalid_room before body parsing.
+  const invalidRoomRes = await fetch(
+    `${origin}/api/rooms/bad!room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Coco-Session-Token': 'invalid-room-probe-token',
+      },
+      body: malformedBody,
+    },
+  );
+  assert.equal(invalidRoomRes.status, 400);
+  assert.equal(invalidRoomRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await invalidRoomRes.json(), { error: 'invalid_room' });
+
+  // Authenticated peer outside the meeting spot gets 403 not_in_spot before JSON parsing.
+  const outsider = await joinPeer(t, origin, 'Outsider');
+  const outsideRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': outsider.welcome.resumeToken,
+    },
+    body: malformedBody,
+  });
+  assert.equal(outsideRes.status, 403);
+  assert.equal(outsideRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await outsideRes.json(), { error: 'not_in_spot' });
+});
+
+test('per-IP rate limiting throttles repeated unauthenticated deck upload probes', async (t) => {
+  const { origin } = await startServer(t, {
+    deckUploadIpRateBurst: 3,
+    deckUploadIpRateIntervalMs: 60_000,
+  });
+  const malformedBody = Buffer.from('{not-json', 'utf8');
+
+  for (let i = 0; i < 3; i++) {
+    const res = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: malformedBody,
+    });
+    assert.equal(res.status, 401);
+    assert.deepEqual(await res.json(), { error: 'unauthorized' });
+  }
+
+  const throttled = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: malformedBody,
+  });
+  assert.equal(throttled.status, 429);
+  assert.equal(throttled.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await throttled.json(), { error: 'rate_limited' });
+});
+
+test('prepareCustomSlideDeckUpload leaves alt empty by default and normalizes optional descriptions', async () => {
+  const imageFiles = [
+    {
+      name: 'Q3_Revenue-Chart.png',
+      type: 'image/png',
+      async arrayBuffer() {
+        return VALID_PNG_BYTES.buffer.slice(
+          VALID_PNG_BYTES.byteOffset,
+          VALID_PNG_BYTES.byteOffset + VALID_PNG_BYTES.byteLength,
+        );
+      },
+    },
+    {
+      name: 'campus_map.webp',
+      type: 'image/webp',
+      async arrayBuffer() {
+        return VALID_WEBP_BYTES.buffer.slice(
+          VALID_WEBP_BYTES.byteOffset,
+          VALID_WEBP_BYTES.byteOffset + VALID_WEBP_BYTES.byteLength,
+        );
+      },
+    },
+  ];
+
+  const defaultPrepared = await prepareCustomSlideDeckUpload(imageFiles);
+  assert.equal(defaultPrepared.ok, true);
+  assert.equal(defaultPrepared.payload.slides.length, 2);
+  assert.equal(defaultPrepared.payload.slides[0].title, 'Q3 Revenue Chart');
+  assert.equal(defaultPrepared.payload.slides[0].alt, '');
+  assert.equal(defaultPrepared.payload.slides[1].title, 'campus map');
+  assert.equal(defaultPrepared.payload.slides[1].alt, '');
+
+  const described = await prepareCustomSlideDeckUpload(imageFiles, {
+    descriptions: ['  Bar chart showing Q3 growth\u0007  ', ''],
+  });
+  assert.equal(described.ok, true);
+  assert.equal(described.payload.slides[0].alt, 'Bar chart showing Q3 growth');
+  assert.equal(described.payload.slides[1].alt, '');
+});
+
+test('renderSlide avoids duplicating slide.title in slideImageEl.alt, preserves focused draft, and restores focus on lock', () => {
+  const doc = { activeElement: null };
+  const mkEl = (id) => {
+    const el = {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      value: '',
+      alt: '',
+      src: '',
+      dataset: {},
+      ownerDocument: doc,
+      focusCount: 0,
+      attrs: new Map(),
+      focus() {
+        this.focusCount += 1;
+        doc.activeElement = this;
+      },
+      contains(node) {
+        return node === this || (Array.isArray(this.children) && this.children.includes(node));
+      },
+      setAttribute(k, v) {
+        this.attrs.set(k, String(v));
+      },
+      removeAttribute(k) {
+        this.attrs.delete(k);
+        if (k === 'src') this.src = '';
+      },
+      replaceChildren() {},
+    };
+    return el;
+  };
+
+  const slideReaderEl = mkEl('meeting-slide-reader');
+  const slideBodyEl = mkEl('meeting-slide-body');
+  const slideToggleEl = mkEl('meeting-slide-toggle');
+  const slideImageWrapEl = mkEl('meeting-slide-image-wrap');
+  const slideImageEl = mkEl('meeting-slide-image');
+  const slideTitleEl = mkEl('meeting-slide-title');
+  const slideSubtitleEl = mkEl('meeting-slide-subtitle');
+  const slideBulletsEl = mkEl('meeting-slide-bullets');
+  const slideFooterEl = mkEl('meeting-slide-footer');
+  const slideDeckUploadEl = mkEl('meeting-slide-deck-upload');
+  const slideDeckResetEl = mkEl('meeting-slide-deck-reset');
+  const slideAltFormEl = mkEl('meeting-slide-alt-form');
+  const slideAltInputEl = mkEl('meeting-slide-alt-input');
+  const slideAltSaveEl = mkEl('meeting-slide-alt-save');
+  slideAltFormEl.children = [slideAltInputEl, slideAltSaveEl];
+
+  let activeSlide = {
+    spotId: CONSEJO.id,
+    index: 0,
+    total: 2,
+    kind: 'image',
+    title: 'Architecture Diagram',
+    subtitle: '',
+    bullets: [],
+    url: '/api/rooms/main/meeting-spots/meeting-consejo/deck/d1/assets/a1',
+    alt: '',
+    footer: 'SLIDE 1 / 2',
+    isCustomDeck: true,
+  };
+  let presenterLock = null;
+
+  const controller = createPrivateZoneHudController({
+    slideReaderEl,
+    slideBodyEl,
+    slideToggleEl,
+    slideImageWrapEl,
+    slideImageEl,
+    slideTitleEl,
+    slideSubtitleEl,
+    slideBulletsEl,
+    slideFooterEl,
+    slideAltFormEl,
+    slideAltInputEl,
+    slideAltSaveEl,
+    slideDeckUploadEl,
+    slideDeckResetEl,
+    getSlide: () => activeSlide,
+    getPresenter: () => presenterLock,
+    getSelfId: () => 'p1',
+  });
+
+  // Empty alt renders alt="" instead of repeating slide.title.
+  controller.setActiveZone(CONSEJO);
+  assert.equal(slideTitleEl.textContent, 'Architecture Diagram');
+  assert.equal(slideImageEl.alt, '');
+  assert.equal(slideAltFormEl.hidden, false);
+  assert.equal(slideAltInputEl.disabled, false);
+  assert.equal(slideAltSaveEl.disabled, false);
+
+  // Alt identical to slide.title also renders alt="" to avoid duplicate announcements.
+  activeSlide = { ...activeSlide, alt: 'Architecture Diagram' };
+  controller.syncSlide(CONSEJO.id);
+  assert.equal(slideImageEl.alt, '');
+
+  // Meaningful alt different from slide.title is applied to slideImageEl.alt.
+  activeSlide = { ...activeSlide, alt: 'Three services connected to a shared cache' };
+  controller.syncSlide(CONSEJO.id);
+  assert.equal(slideImageEl.alt, 'Three services connected to a shared cache');
+  assert.equal(slideAltInputEl.value, 'Three services connected to a shared cache');
+
+  // Unsaved draft text is preserved while #meeting-slide-alt-input holds focus.
+  doc.activeElement = slideAltInputEl;
+  slideAltInputEl.value = 'Draft edit in progress';
+  controller.syncSlide(CONSEJO.id);
+  assert.equal(slideAltInputEl.value, 'Draft edit in progress');
+
+  // When another presenter locks controls, alt form hides/disables and restores focus out of input.
+  presenterLock = { presenterId: 'p2', presenterName: 'Beto' };
+  controller.syncPresenter(CONSEJO.id);
+  assert.equal(slideAltFormEl.hidden, true);
+  assert.equal(slideAltInputEl.disabled, true);
+  assert.equal(slideAltSaveEl.disabled, true);
+  assert.notEqual(doc.activeElement, slideAltInputEl);
+  assert.equal(doc.activeElement, slideToggleEl);
+
+  // Non-image slides hide the alt editor even when unlocked.
+  presenterLock = null;
+  activeSlide = {
+    spotId: CONSEJO.id,
+    index: 1,
+    total: 2,
+    kind: 'text',
+    title: 'Summary',
+    subtitle: '',
+    bullets: ['Item 1'],
+    footer: 'SLIDE 2 / 2',
+    isCustomDeck: true,
+  };
+  controller.syncSlide(CONSEJO.id);
+  assert.equal(slideAltFormEl.hidden, true);
+  assert.equal(slideAltInputEl.value, '');
+});
+
+test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, hydrates late joiners, and respects presenter lock', async (t) => {
+  const { origin } = await startServer(t);
+  const presenter = await joinPeer(t, origin, 'Ana');
+  const attendee = await joinPeer(t, origin, 'Beto');
+  await presenter.teleportToSpot(CONSEJO.id);
+  await attendee.teleportToSpot(CONSEJO.id);
+
+  // Upload a 2-slide image deck with empty alt text.
+  const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+    body: JSON.stringify({
+      title: 'Charts',
+      slides: [
+        {
+          kind: 'image',
+          title: 'Revenue',
+          alt: '',
+          mimeType: 'image/png',
+          data: VALID_PNG_BYTES.toString('base64'),
+        },
+        {
+          kind: 'image',
+          title: 'Latency',
+          alt: '',
+          mimeType: 'image/webp',
+          data: VALID_WEBP_BYTES.toString('base64'),
+        },
+      ],
+    }),
+  });
+  assert.equal(uploadRes.status, 200);
+  await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'upload');
+
+  // Advance to slide 1 (Latency).
+  presenter.send({ type: 'meeting_slide', action: 'next', spotId: CONSEJO.id });
+  const moved = await attendee.take('meeting_slide');
+  assert.equal(moved.slideIndex, 1);
+
+  // Update alt text on slide 1 with control chars and excess length (> 200 chars).
+  const longAlt = `  P95 latency\u0007 drops from 180ms to 42ms ${'x'.repeat(220)}  `;
+  presenter.send({
+    type: 'meeting_deck',
+    action: 'update_alt',
+    spotId: CONSEJO.id,
+    slideIndex: 1,
+    alt: longAlt,
+  });
+  const altPacket = await attendee.take(
+    (m) => m.type === 'meeting_deck' && m.action === 'update_alt',
+  );
+  assert.equal(altPacket.slideIndex, 1);
+  assert.equal(altPacket.deck.slides[0].alt, '');
+  assert.equal(altPacket.deck.slides[1].alt.length, 200);
+  assert.ok(altPacket.deck.slides[1].alt.startsWith('P95 latency drops from 180ms to 42ms'));
+
+  // Late joiner receives the updated alt text.
+  const lateJoiner = await joinPeer(t, origin, 'Clara');
+  assert.equal(lateJoiner.welcome.meetingSlides[CONSEJO.id], 1);
+  assert.equal(
+    lateJoiner.welcome.meetingDecks[CONSEJO.id].slides[1].alt,
+    altPacket.deck.slides[1].alt,
+  );
+
+  // Presenter claims lock; attendee's update_alt is blocked while presenter can clear alt to ''.
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: CONSEJO.id });
+  await attendee.take('meeting_presenter');
+
+  attendee.send({
+    type: 'meeting_deck',
+    action: 'update_alt',
+    spotId: CONSEJO.id,
+    slideIndex: 1,
+    alt: 'Unauthorized overwrite',
+  });
+
+  // Presenter clears alt text to mark image decorative; this packet must arrive first (attendee's was dropped).
+  presenter.send({
+    type: 'meeting_deck',
+    action: 'update_alt',
+    spotId: CONSEJO.id,
+    slideIndex: 1,
+    alt: '   ',
+  });
+  const clearedPacket = await attendee.take(
+    (m) => m.type === 'meeting_deck' && m.action === 'update_alt',
+  );
+  assert.equal(clearedPacket.presenterId, presenter.welcome.self.id);
+  assert.equal(clearedPacket.deck.slides[1].alt, '');
+
+  // Verify applyMeetingDeckPacket handles update_alt and emits polite announcement without bell.
+  const announcements = [];
+  let bellCalls = 0;
+  const applied = applyMeetingDeckPacket(altPacket, {
+    spots: [CONSEJO],
+    self: { id: 'p2', name: 'Beto', x: CONSEJO.x, north: CONSEJO.north, floor: CONSEJO.floor },
+    world: {
+      setMeetingDeck: (_spotId, deck, idx) => ({
+        spotId: CONSEJO.id,
+        index: idx,
+        total: deck.slides.length,
+        kind: 'image',
+        title: deck.slides[idx].title,
+        alt: deck.slides[idx].alt,
+        url: deck.slides[idx].url,
+        isCustomDeck: true,
+      }),
+    },
+    playBell: () => {
+      bellCalls += 1;
+    },
+    announcer: {
+      announcePolite(msg) {
+        announcements.push(msg);
+      },
+    },
+    showToast() {},
+  });
+  assert.equal(applied, true);
+  assert.equal(bellCalls, 0);
+  assert.equal(announcements.length, 1);
+  assert.match(announcements[0], /Latency/);
+  assert.match(announcements[0], /P95 latency/);
 });
