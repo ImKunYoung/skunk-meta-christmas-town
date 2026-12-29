@@ -616,15 +616,28 @@ test('populateChatLine renders author edit/delete, host Room-only delete, inline
       },
       baseCtx,
     );
-    const editBtn = authorLine.querySelectorAll('.chat-edit-btn')[0];
-    const deleteBtn = authorLine.querySelectorAll('.chat-delete-btn')[0];
-    assert.ok(editBtn, 'author should see Edit button within window');
-    assert.ok(deleteBtn, 'author should see Delete button');
+    const actions = authorLine.querySelectorAll('.chat-line-actions')[0];
+    const reactBar = authorLine.querySelectorAll('.chat-react-bar')[0];
+    const editBtn = actions.querySelectorAll('.chat-edit-btn')[0];
+    const deleteBtn = actions.querySelectorAll('.chat-delete-btn')[0];
+    assert.ok(editBtn, 'author should see Edit button directly inside .chat-line-actions');
+    assert.ok(deleteBtn, 'author should see Delete button directly inside .chat-line-actions');
+    assert.equal(reactBar.querySelectorAll('.chat-edit-btn').length, 0);
+    assert.equal(reactBar.querySelectorAll('.chat-delete-btn').length, 0);
+    assert.equal(reactBar.querySelectorAll('.chat-action-sep').length, 0);
+    assert.equal(
+      reactBar.children.length,
+      reactBar.querySelectorAll('.chat-react-btn').length,
+      '.chat-react-bar should render only quick reaction emoji buttons',
+    );
     assert.ok(editBtn.classList.contains('target-min'));
     assert.ok(deleteBtn.classList.contains('target-min'));
 
-    // Click Edit -> inline form, Escape cancels
+    // Clicking Edit closes any open .chat-react-bar and opens inline form; Escape cancels
+    authorLine.classList.add('is-react-open');
+    authorLine.querySelectorAll('.chat-react-trigger')[0].setAttribute('aria-expanded', 'true');
     editBtn.listeners.click({});
+    assert.equal(authorLine.classList.contains('is-react-open'), false);
     assert.equal(authorLine.dataset.editing, 'true');
     const editInput = authorLine.querySelectorAll('.chat-edit-input')[0];
     assert.ok(editInput);
@@ -674,11 +687,33 @@ test('populateChatLine renders author edit/delete, host Room-only delete, inline
       hostCtx,
     );
     assert.equal(guestRoomLine.querySelectorAll('.chat-edit-btn').length, 0);
-    const hostDelBtn = guestRoomLine.querySelectorAll('.chat-delete-btn')[0];
-    assert.ok(hostDelBtn, 'host should see Delete on Room message');
+    const hostActions = guestRoomLine.querySelectorAll('.chat-line-actions')[0];
+    const hostDelBtn = hostActions.querySelectorAll('.chat-delete-btn')[0];
+    assert.ok(
+      hostDelBtn,
+      'host should see Delete directly inside .chat-line-actions on Room message',
+    );
     assert.equal(hostDelBtn.dataset.hostMod, 'true');
+    assert.equal(hostDelBtn.getAttribute('aria-label'), 'Delete message as host');
+    assert.equal(
+      guestRoomLine.querySelectorAll('.chat-react-bar')[0].querySelectorAll('.chat-delete-btn')
+        .length,
+      0,
+    );
 
-    // Click Delete -> confirm bar -> click Confirm -> calls onDelete
+    // Click Delete closes any open .chat-react-bar -> confirm bar -> Escape cancels -> Click again & Confirm -> calls onDelete
+    guestRoomLine.classList.add('is-react-open');
+    guestRoomLine.querySelectorAll('.chat-react-trigger')[0].setAttribute('aria-expanded', 'true');
+    hostDelBtn.listeners.click({});
+    assert.equal(guestRoomLine.classList.contains('is-react-open'), false);
+    assert.equal(
+      guestRoomLine.querySelectorAll('.chat-react-trigger')[0].getAttribute('aria-expanded'),
+      'false',
+    );
+    const confirmBtnFirst = guestRoomLine.querySelectorAll('.chat-delete-confirm-btn')[0];
+    assert.ok(confirmBtnFirst);
+    confirmBtnFirst.listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.equal(guestRoomLine.querySelectorAll('.chat-delete-confirm').length, 0);
     hostDelBtn.listeners.click({});
     const confirmBtn = guestRoomLine.querySelectorAll('.chat-delete-confirm-btn')[0];
     assert.ok(confirmBtn);
@@ -793,7 +828,7 @@ test('populateChatLine renders author edit/delete, host Room-only delete, inline
   }
 });
 
-test('populateChatLine restoreLine re-opens action bar and focuses .chat-edit-btn or .chat-react-trigger when edit window expires', () => {
+test('populateChatLine restoreLine focuses .chat-edit-btn or .chat-react-trigger without re-opening .chat-react-bar', () => {
   const prevLocale = getLocale();
   setLocale('en');
   try {
@@ -847,43 +882,43 @@ test('populateChatLine restoreLine re-opens action bar and focuses .chat-edit-bt
       ctx,
     );
 
-    // 1. Escape cancels edit -> keeps is-react-open + aria-expanded="true" and focuses .chat-edit-btn
+    // 1. Escape cancels edit -> keeps .chat-react-bar closed and focuses .chat-edit-btn
     line.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
     const editInput = line.querySelectorAll('.chat-edit-input')[0];
     editInput.listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
-    assert.equal(line.classList.contains('is-react-open'), true);
+    assert.equal(line.classList.contains('is-react-open'), false);
     const triggerAfterEsc = line.querySelectorAll('.chat-react-trigger')[0];
     const editBtnAfterEsc = line.querySelectorAll('.chat-edit-btn')[0];
-    assert.equal(triggerAfterEsc.getAttribute('aria-expanded'), 'true');
+    assert.equal(triggerAfterEsc.getAttribute('aria-expanded'), 'false');
     assert.equal(doc.activeElement, editBtnAfterEsc);
     assert.deepEqual(editBtnAfterEsc.lastFocusOptions, { preventScroll: true });
 
-    // 2. Cancel button restores is-react-open and focuses .chat-edit-btn
+    // 2. Cancel button keeps .chat-react-bar closed and focuses .chat-edit-btn
     editBtnAfterEsc.listeners.click({});
     line.querySelectorAll('.chat-edit-cancel')[0].listeners.click({});
-    assert.equal(line.classList.contains('is-react-open'), true);
+    assert.equal(line.classList.contains('is-react-open'), false);
     assert.equal(
       line.querySelectorAll('.chat-react-trigger')[0].getAttribute('aria-expanded'),
-      'true',
+      'false',
     );
     assert.equal(doc.activeElement, line.querySelectorAll('.chat-edit-btn')[0]);
 
-    // 3. Unchanged submit restores is-react-open and focuses .chat-edit-btn
+    // 3. Unchanged submit keeps .chat-react-bar closed and focuses .chat-edit-btn
     line.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
     line
       .querySelectorAll('.chat-edit-input')[0]
       .listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
-    assert.equal(line.classList.contains('is-react-open'), true);
+    assert.equal(line.classList.contains('is-react-open'), false);
     assert.equal(doc.activeElement, line.querySelectorAll('.chat-edit-btn')[0]);
 
-    // 4. Edit window expires while editing -> falls back to .chat-react-trigger
+    // 4. Edit window expires while editing -> falls back to .chat-react-trigger without opening react bar
     line.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
     ctx.now = 5_000 + CHAT_EDIT_WINDOW_MS + 1;
     line.querySelectorAll('.chat-edit-cancel')[0].listeners.click({});
     assert.equal(line.querySelectorAll('.chat-edit-btn').length, 0);
-    assert.equal(line.classList.contains('is-react-open'), true);
+    assert.equal(line.classList.contains('is-react-open'), false);
     const triggerExpired = line.querySelectorAll('.chat-react-trigger')[0];
-    assert.equal(triggerExpired.getAttribute('aria-expanded'), 'true');
+    assert.equal(triggerExpired.getAttribute('aria-expanded'), 'false');
     assert.equal(doc.activeElement, triggerExpired);
     assert.deepEqual(triggerExpired.lastFocusOptions, { preventScroll: true });
   } finally {
