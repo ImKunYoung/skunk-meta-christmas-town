@@ -19,6 +19,7 @@ shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-pro
 actionlint
 npm run build
 npm test
+npm run test:bench
 ```
 
 - `npm audit --omit=dev --audit-level=high`: Audits production dependencies for high or critical vulnerabilities.
@@ -28,6 +29,7 @@ npm test
 - `npm run build`: Builds the production client bundle and pre-compressed static assets in `dist/`.
 - `npm test`: Runs the unit and integration suite via `node --test "test/*.test.js"`. Any new unit test added as `test/<name>.test.js` is discovered automatically without editing `package.json`.
 - `test/preload.test.js` validates `dist/index.html` when present and fails if `CI` is set while `dist/index.html` is missing. Always run `npm run build` before `npm test` to match CI.
+- `npm run test:bench`: Runs the serial wall-clock performance benchmarks (`node --test --test-concurrency=1 "test/bench/*.bench.test.js"`) covering navigation fast-path parity, CSR spatial index cold build time, city batching frame timings, NPC pathfinding frame budgets and `skipDirectCheck` coverage, district map steady-state flush timing, voice relay throughput, and room passcode burst latency. Runs on Node 24 in the `verify` job.
 
 ## Browser Verification Suites
 
@@ -54,7 +56,6 @@ In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `
 
 ## Additional Local Checks
 
-- `npm run test:bench`: Runs the opt-in wall-clock performance benchmarks serially (`node --test --test-concurrency=1 "test/bench/*.bench.test.js"`) covering navigation fast-path parity, CSR spatial index cold build time, city batching frame timings, district map steady-state flush timing, and room passcode burst latency. These benchmarks are kept out of `npm test` to avoid shared-runner timing jitter in CI.
 - `npm run check:fix`: Applies safe Biome linting, formatting, and assist fixes (`biome check --write`).
 - `npm run format`: Auto-formats JavaScript, JSON, and CSS files across all paths configured in `biome.json` (`src/`, `server/`, `shared/`, `scripts/`, `test/`, `vite.config.js`, `package.json`, and `biome.json`) with Biome (`biome format --write`).
 
