@@ -222,3 +222,60 @@ test('executeTickStep reuses listener scratch object and gates idle voice.update
 
   motion.dispose();
 });
+
+test('executeTickStep forwards world.alebrijes to cocoAudio.update when active and passes null while motion.paused is true', () => {
+  const motion = createMotionController({ matchMedia: null });
+  const self = { x: 0, north: 0, floor: 0 };
+  const fakeAlebrijes = { queryNearestAudioTarget: () => null };
+  const world = {
+    yaw: 0,
+    npcs: { getAgents: () => [] },
+    alebrijes: fakeAlebrijes,
+    stepTransit() {},
+    resetRenderInfo() {},
+    frame() {},
+  };
+  const receivedAlebrijes = [];
+  const cocoAudio = {
+    update(_dt, _listener, _agents, alebrijes) {
+      receivedAlebrijes.push(alebrijes);
+    },
+  };
+
+  function tick() {
+    executeTickStep({
+      dt: 0.016,
+      time: 1000,
+      motion,
+      self,
+      riding: null,
+      world,
+      districtMap: null,
+      cocoAudio,
+      voice: null,
+      others: null,
+      applyContinuousLook() {},
+      walk() {},
+      shouldCheckInteractions: () => false,
+      checkInteractions() {},
+    });
+  }
+
+  tick();
+  assert.equal(receivedAlebrijes.at(-1), fakeAlebrijes);
+
+  motion.setPaused(true);
+  tick();
+  assert.equal(
+    receivedAlebrijes.at(-1),
+    null,
+    'motion.paused must pass null alebrijes to suppress repeated flyby cues',
+  );
+
+  motion.setPaused(false);
+  world.alebrijes = null;
+  tick();
+  assert.equal(receivedAlebrijes.at(-1), null, 'lazy unloaded world.alebrijes must pass null');
+
+  motion.dispose();
+});

@@ -420,11 +420,19 @@ test('host kick clears resume session, closes with 1008, enforces room-scoped co
     host.nextPacket((p) => p.type === 'leave' && p.id === guestW.self.id),
     guestClosePromise,
   ]);
+  const hostKickResult = await host.nextPacket(
+    (p) => p.type === 'host_moderation_result' && p.action === 'kick',
+  );
   assert.equal(kickError.code, 'kicked_by_host');
+  assert.equal(typeof kickError.retryAfterMs, 'number');
+  assert.ok(kickError.retryAfterMs > 0 && kickError.retryAfterMs <= 250);
+  assert.equal(typeof hostKickResult.kickId, 'string');
+  assert.ok(hostKickResult.kickId.length > 0);
+  assert.ok(!JSON.stringify(hostKickResult).includes('127.0.0.1'), 'must never expose raw IP');
   assert.equal(leaveBroadcast.id, guestW.self.id);
   assert.equal(closeCode, 1008);
 
-  // Immediate rejoin attempt (even with prior resumeToken) is blocked with kicked_by_host
+  // Immediate rejoin attempt (even with prior resumeToken) is blocked with kicked_by_host + retryAfterMs
   const rejoinBlocked = connectClient(srv.wsOrigin, srv.origin, 'kick-room');
   t.after(() => rejoinBlocked.close(true));
   await rejoinBlocked.ready();
@@ -435,6 +443,8 @@ test('host kick clears resume session, closes with 1008, enforces room-scoped co
     blockedClose,
   ]);
   assert.equal(rejoinErr.code, 'kicked_by_host');
+  assert.equal(typeof rejoinErr.retryAfterMs, 'number');
+  assert.ok(rejoinErr.retryAfterMs > 0 && rejoinErr.retryAfterMs <= 250);
   assert.equal(rejoinCode, 1008);
 
   // Wait for cooldown to expire; rejoin succeeds as fresh session (resumed: false)
@@ -445,6 +455,64 @@ test('host kick clears resume session, closes with 1008, enforces room-scoped co
   rejoinOk.send({ type: 'join', name: 'Disruptive', resumeToken: guestResumeToken });
   const okWelcome = await rejoinOk.nextPacket((p) => p.type === 'welcome');
   assert.equal(okWelcome.resumed, false);
+});
+
+test('host unkick clears active kick cooldown immediately and rejects non-host unkick', async (t) => {
+  const srv = await startTestServer({ kickCooldownMs: 60_000, roomIdleTtlMs: 5_000 });
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
+  const bystander = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
+  const guest = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
+  t.after(() => host.close(true));
+  t.after(() => bystander.close(true));
+  t.after(() => guest.close(true));
+
+  await Promise.all([host.ready(), bystander.ready(), guest.ready()]);
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+  bystander.send({ type: 'join', name: 'Bystander' });
+  await bystander.nextPacket((p) => p.type === 'welcome');
+  guest.send({ type: 'join', name: 'Accidental' });
+  const guestW = await guest.nextPacket((p) => p.type === 'welcome');
+
+  host.send({ type: 'kick', targetId: guestW.self.id });
+  const [kickError, kickResult] = await Promise.all([
+    guest.nextPacket((p) => p.type === 'error' && p.code === 'kicked_by_host'),
+    host.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'kick'),
+  ]);
+  assert.equal(kickError.code, 'kicked_by_host');
+  assert.ok(kickError.retryAfterMs > 30_000);
+  assert.equal(typeof kickResult.kickId, 'string');
+  assert.ok(!JSON.stringify(kickResult).includes('127.0.0.1'));
+
+  // Non-host cannot unkick
+  bystander.send({ type: 'unkick', kickId: kickResult.kickId });
+  await new Promise((r) => setTimeout(r, 60));
+  const stillBlocked = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
+  t.after(() => stillBlocked.close(true));
+  await stillBlocked.ready();
+  stillBlocked.send({ type: 'join', name: 'Accidental' });
+  const stillBlockedErr = await stillBlocked.nextPacket((p) => p.type === 'error');
+  assert.equal(stillBlockedErr.code, 'kicked_by_host');
+  assert.ok(stillBlockedErr.retryAfterMs > 30_000);
+
+  // Active host sends unkick with opaque kickId
+  host.send({ type: 'unkick', kickId: kickResult.kickId });
+  const unkickResult = await host.nextPacket(
+    (p) => p.type === 'host_moderation_result' && p.action === 'unkick',
+  );
+  assert.equal(unkickResult.kickId, kickResult.kickId);
+  assert.equal(unkickResult.targetName, 'Accidental');
+  assert.ok(!JSON.stringify(unkickResult).includes('127.0.0.1'));
+
+  // Previously kicked guest can now rejoin immediately
+  const rejoined = connectClient(srv.wsOrigin, srv.origin, 'unkick-room');
+  t.after(() => rejoined.close(true));
+  await rejoined.ready();
+  rejoined.send({ type: 'join', name: 'Accidental' });
+  const rejoinedWelcome = await rejoined.nextPacket((p) => p.type === 'welcome');
+  assert.equal(rejoinedWelcome.self.name, 'Accidental');
 });
 
 test('non-hosts, overflow/main rooms, and self-kick packets are ignored by server', async (t) => {
@@ -630,6 +698,12 @@ test('all host moderation i18n keys exist in English and Korean locales', () => 
   const keys = [
     'status.kickedByHost',
     'room.kickedError',
+    'room.kickedErrorCooldown',
+    'connection.joinMainPlaza',
+    'connection.rejoinIn',
+    'connection.rejoinRoom',
+    'connection.kickedCooldown',
+    'connection.kickedReady',
     'room.hostModerationLabel',
     'room.hostMuteAll',
     'room.hostLowerAllHands',
@@ -653,6 +727,10 @@ test('all host moderation i18n keys exist in English and Korean locales', () => 
     'moderation.hostLoweredAllHands',
     'moderation.hostLoweredAllHandsNone',
     'moderation.hostKickedPeer',
+    'moderation.hostKickedDetail',
+    'moderation.undoKick',
+    'moderation.undoKickAria',
+    'moderation.hostUnkickedPeer',
   ];
   for (const key of keys) {
     const en = MESSAGES_EN_HUD[key];

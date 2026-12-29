@@ -244,6 +244,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
     <div id="connection-banner" class="connection-banner plaque" role="region" aria-label="Connection status" data-i18n-aria-label="connection.regionAria" hidden>
       <span id="connection-message" class="connection-message"></span>
       <div id="connection-actions" class="connection-actions">
+        <button id="join-main-plaza" type="button" class="connection-retry" data-i18n="connection.joinMainPlaza" hidden>Join Main Plaza</button>
         <button id="retry-connect" type="button" class="connection-retry" data-i18n="connection.retryNow">Retry now</button>
         <button id="return-arrival" type="button" class="button-quiet connection-return" data-i18n="connection.returnArrival">Return to arrival</button>
       </div>

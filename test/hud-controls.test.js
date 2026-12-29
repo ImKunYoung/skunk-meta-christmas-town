@@ -4418,7 +4418,7 @@ test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPee
   );
   assert.match(
     mainSrc,
-    /playAlebrijeSwoop\(pan = 0\) \{\s*return engine\?\.playAlebrijeSwoop\(pan\);/,
+    /playAlebrijeSwoop\(pan = 0, archetype = null\) \{\s*return engine\?\.playAlebrijeSwoop\(pan, archetype\);/,
     'expected the lazy cocoAudio facade in src/main.js to forward playAlebrijeSwoop',
   );
   assert.match(

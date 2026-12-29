@@ -38,7 +38,7 @@ import {
   projectVisitorAvailability,
   resolveEffectivePresence,
 } from '../shared/presence.js';
-import { isAutoOverflowRoom, isOverflowRoomId } from '../shared/rooms.js';
+import { DEFAULT_ROOM_ID, isAutoOverflowRoom, isOverflowRoomId } from '../shared/rooms.js';
 import {
   FULL_VOLUME_METRES,
   resolvePrivateVoiceZone,
@@ -90,7 +90,11 @@ import {
   createChatScopeRenderState,
   syncChatScopeControls,
 } from './chat-scope.js';
-import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
+import {
+  createConnectionBannerController,
+  formatCooldownClock,
+  isAriaDisabled,
+} from './connection-banner.js';
 import { createRttProbe } from './connection-quality.js';
 import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.js';
 import { setFieldErrorState } from './field-error.js';
@@ -1109,6 +1113,7 @@ export function createHudSession(bridge) {
   const connectionBanner = get('connection-banner');
   const connectionMessage = get('connection-message');
   const connectionActions = get('connection-actions');
+  const joinMainPlazaButton = get('join-main-plaza');
   const retryConnectButton = get('retry-connect');
   const returnArrivalButton = get('return-arrival');
   let connectionQuality = null;
@@ -4506,6 +4511,26 @@ export function createHudSession(bridge) {
     const { x, north, floor } = self;
     const nowMs = performance.now();
 
+    function resolveAlebrijeArchetypeAt(px, pnorth, pfloor) {
+      if (typeof world.alebrijes?.queryNearestAudioTarget === 'function') {
+        const nearest = world.alebrijes.queryNearestAudioTarget(px, pnorth, pfloor, Infinity);
+        if (nearest?.archetype) return nearest.archetype;
+      }
+      let bestArch = null;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < alebrijes.length; i++) {
+        const a = alebrijes[i];
+        const dx = (a.cx ?? 0) - px;
+        const dn = -(a.cz ?? 0) - pnorth;
+        const dSq = dx * dx + dn * dn;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestArch = a.archetype ?? null;
+        }
+      }
+      return bestArch;
+    }
+
     function checkLandmarkDiscovery(nearStation = null) {
       const nearSpots = [];
       let nearestSpot = null;
@@ -4536,6 +4561,10 @@ export function createHudSession(bridge) {
         const feedback = resolveSpotDiscoveryFeedback(nearestSpot, {
           player: { x, north },
           yaw: world.yaw,
+          archetype:
+            nearestSpot.event === 'alebrije_swoop'
+              ? resolveAlebrijeArchetypeAt(x, north, floor)
+              : null,
         });
         world.celebrate(feedback.effect, x, north, floor);
         playFeedbackAudio(cocoAudio, feedback.audio);
@@ -4576,7 +4605,7 @@ export function createHudSession(bridge) {
           const rightX = Math.cos(yaw);
           const rightN = -Math.sin(yaw);
           const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-          cocoAudio.playAlebrijeSwoop?.(pan);
+          cocoAudio.playAlebrijeSwoop?.(pan, sighting.def?.archetype ?? null);
           const locAl = localizeAlebrije(sighting.def);
           const total = alebrijes.length;
           showToast(
@@ -4685,6 +4714,8 @@ export function createHudSession(bridge) {
             firstTime: true,
             player: { x, north },
             yaw: world.yaw,
+            archetype:
+              ev.effect === 'alebrije_swoop' ? resolveAlebrijeArchetypeAt(x, north, floor) : null,
           });
           world.celebrate(feedback.effect, x, north, floor);
           playFeedbackAudio(cocoAudio, feedback.audio);
@@ -4699,6 +4730,8 @@ export function createHudSession(bridge) {
             firstTime: false,
             player: { x, north },
             yaw: world.yaw,
+            archetype:
+              ev.effect === 'alebrije_swoop' ? resolveAlebrijeArchetypeAt(x, north, floor) : null,
           });
           world.celebrate(feedback.effect, x, north, floor);
           playFeedbackAudio(cocoAudio, feedback.extraAudio);
@@ -5130,12 +5163,37 @@ export function createHudSession(bridge) {
         triggerMeetingSlideAction(spot.id, action);
         return;
       }
+      let spotArchetype = null;
+      if (spot.event === 'alebrije_swoop') {
+        const nearest = world.alebrijes?.queryNearestAudioTarget?.(
+          self.x,
+          self.north,
+          self.floor,
+          Infinity,
+        );
+        if (nearest?.archetype) {
+          spotArchetype = nearest.archetype;
+        } else {
+          let bestDistSq = Infinity;
+          for (let i = 0; i < alebrijes.length; i++) {
+            const a = alebrijes[i];
+            const dx = (a.cx ?? 0) - self.x;
+            const dn = -(a.cz ?? 0) - self.north;
+            const dSq = dx * dx + dn * dn;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              spotArchetype = a.archetype ?? null;
+            }
+          }
+        }
+      }
       const feedback = resolveSpotInteractionFeedback(spot, {
         locSpot,
         transit,
         counters: { gymReps, candlesLit, marketSamples },
         player: self,
         yaw: world.yaw,
+        archetype: spotArchetype,
       });
       gymReps = feedback.counters.gymReps;
       candlesLit = feedback.counters.candlesLit;
@@ -9138,6 +9196,7 @@ export function createHudSession(bridge) {
     messageEl: connectionMessage,
     actionsEl: connectionActions,
     retryButtonEl: retryConnectButton,
+    mainPlazaButtonEl: joinMainPlazaButton,
     doc: document,
     focusFallback: () => {
       if (hudTitle && !hud.hidden) {
@@ -9176,10 +9235,13 @@ export function createHudSession(bridge) {
     const payload = connectionBannerController.getPayload();
     if (!payload || connectionBannerController.isHidden()) return;
     connectionBannerController.updateMessage(resolveConnectionBannerMessage(payload));
+    const retryLabelKey = payload.retryLabelKey || 'connection.retryNow';
+    connectionBannerController.updateRetryLabel(t(retryLabelKey, payload.vars ?? null));
   }
 
   function hideConnectionBanner() {
     connectionBannerController.hide();
+    connectionBannerController.updateRetryLabel(t('connection.retryNow'));
   }
 
   function showConnectionBanner(
@@ -9200,11 +9262,14 @@ export function createHudSession(bridge) {
       state,
       key,
       vars: normalizedSeconds > 0 ? { ...(vars ?? {}), seconds: normalizedSeconds } : vars,
+      retryLabelKey: 'connection.retryNow',
     };
     const message = resolveConnectionBannerMessage(payload);
     connectionBannerController.show(state, message, {
       showActions,
+      showMainPlaza: false,
       retryDisabled,
+      retryLabel: t('connection.retryNow'),
       autoDismissMs,
       payload,
       countdownSeconds: normalizedSeconds,
@@ -9215,6 +9280,88 @@ export function createHudSession(bridge) {
               return resolveConnectionBannerMessage(payload);
             }
           : null,
+    });
+  }
+
+  function showKickedBanner(retryAfterMs = 0) {
+    const normalizedMs =
+      typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs)
+        ? Math.max(0, retryAfterMs)
+        : 0;
+    const countdownSeconds = normalizedMs > 0 ? Math.max(1, Math.ceil(normalizedMs / 1_000)) : 0;
+    if (countdownSeconds > 0) {
+      const initialTime = formatCooldownClock(countdownSeconds);
+      const payload = {
+        state: 'kicked',
+        key: 'connection.kickedCooldown',
+        vars: { time: initialTime },
+        retryLabelKey: 'connection.rejoinIn',
+      };
+      connectionBannerController.show('kicked', resolveConnectionBannerMessage(payload), {
+        showActions: true,
+        showMainPlaza: true,
+        retryDisabled: true,
+        enableRetryOnCountdownEnd: true,
+        payload,
+        countdownSeconds,
+        formatCountdown: (seconds) => {
+          if (seconds <= 0) {
+            payload.key = 'connection.kickedReady';
+            payload.vars = null;
+            return resolveConnectionBannerMessage(payload);
+          }
+          payload.key = 'connection.kickedCooldown';
+          payload.vars = { time: formatCooldownClock(seconds) };
+          return resolveConnectionBannerMessage(payload);
+        },
+        formatRetryLabel: (seconds) => {
+          if (seconds <= 0) {
+            payload.retryLabelKey = 'connection.rejoinRoom';
+            return t('connection.rejoinRoom');
+          }
+          payload.retryLabelKey = 'connection.rejoinIn';
+          return t('connection.rejoinIn', { time: formatCooldownClock(seconds) });
+        },
+        onCountdownEnd: () => {
+          payload.key = 'connection.kickedReady';
+          payload.vars = null;
+          payload.retryLabelKey = 'connection.rejoinRoom';
+          announcer.announcePolite(t('connection.kickedReady'));
+        },
+      });
+      return;
+    }
+    const payload = {
+      state: 'kicked',
+      key: 'connection.kickedReady',
+      vars: null,
+      retryLabelKey: 'connection.rejoinRoom',
+    };
+    connectionBannerController.show('kicked', resolveConnectionBannerMessage(payload), {
+      showActions: true,
+      showMainPlaza: true,
+      retryDisabled: false,
+      retryLabel: t('connection.rejoinRoom'),
+      payload,
+    });
+  }
+
+  function handleKickedByHost(retryAfterMs = 0) {
+    reconnect.cancel();
+    rttProbe.stop({ reset: true });
+    setChatEnabled(false);
+    setRespawnEnabled(false);
+    showKickedBanner(retryAfterMs);
+  }
+
+  function setKickedEntryStatus(retryAfterMs = 0) {
+    const normalizedMs =
+      typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs)
+        ? Math.max(0, retryAfterMs)
+        : 0;
+    if (normalizedMs <= 0) return;
+    entryStatus.textContent = t('connection.kickedCooldown', {
+      time: formatCooldownClock(Math.ceil(normalizedMs / 1_000)),
     });
   }
 
@@ -9596,6 +9743,7 @@ export function createHudSession(bridge) {
     updatePlace();
     districtMap?.syncProgress();
     if (isRoomSwitch) {
+      updateHudRoomBadge();
       world.setYaw(self.angle);
       hideConnectionBanner();
       overlayManager.close('room-switcher', { reason: 'programmatic' });
@@ -9928,7 +10076,10 @@ export function createHudSession(bridge) {
     arrive(packet, { isReconnect: false, isRoomSwitch: true });
   }
 
-  function connectRoom(name, { isReconnect = false, earlyJoin = null, passcode = '' } = {}) {
+  function connectRoom(
+    name,
+    { isReconnect = false, isRoomSwitch = false, earlyJoin = null, passcode = '' } = {},
+  ) {
     const currentRoomId = getActiveRoomId();
     if (!isReconnect) {
       setRequestedRoomOnJoin(currentRoomId);
@@ -9987,7 +10138,10 @@ export function createHudSession(bridge) {
       }
     }
 
-    const { handleMessage, handleClose } = bindRoomSocketEvents(connection, { isReconnect });
+    const { handleMessage, handleClose } = bindRoomSocketEvents(connection, {
+      isReconnect,
+      isRoomSwitch,
+    });
     for (const bufferedEvent of bufferedEvents) {
       if (connection !== socket) break;
       if (bufferedEvent.type === 'message') {
@@ -10001,7 +10155,7 @@ export function createHudSession(bridge) {
     }
   }
 
-  function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
+  function bindRoomSocketEvents(connection, { isReconnect = false, isRoomSwitch = false } = {}) {
     const handleClose = () => {
       if (connection !== socket) return;
       socket = undefined;
@@ -10035,9 +10189,9 @@ export function createHudSession(bridge) {
           rttProbe.handlePong(packet.ts);
           break;
         case 'welcome': {
-          const reconnecting = isReconnect || Boolean(self);
+          const reconnecting = !isRoomSwitch && (isReconnect || Boolean(self));
           reconnect.markConnected();
-          arrive(packet, reconnecting);
+          arrive(packet, isRoomSwitch ? { isReconnect: false, isRoomSwitch: true } : reconnecting);
           break;
         }
         case 'error':
@@ -10050,6 +10204,12 @@ export function createHudSession(bridge) {
             returnToLanding(resolveErrorKey(packet.code, 'status.unreachable'), {
               errorCode: packet.code ?? null,
             });
+            if (packet.code === 'kicked_by_host' && packet.retryAfterMs > 0) {
+              setKickedEntryStatus(packet.retryAfterMs);
+            }
+          } else if (packet.code === 'kicked_by_host') {
+            getVoice()?.disconnect();
+            handleKickedByHost(packet.retryAfterMs);
           } else {
             getVoice()?.disconnect();
             reconnect.fail(resolveErrorKey(packet.code, 'connection.error'));
@@ -10101,7 +10261,36 @@ export function createHudSession(bridge) {
                 ? t('moderation.hostLoweredAllHands', { count: packet.count })
                 : t('moderation.hostLoweredAllHandsNone');
           } else if (packet.action === 'kick') {
-            message = t('moderation.hostKickedPeer', { name: packet.targetName || '' });
+            const targetName = packet.targetName || '';
+            const kickId = typeof packet.kickId === 'string' ? packet.kickId.trim() : '';
+            const retryAfterMs =
+              typeof packet.retryAfterMs === 'number' && Number.isFinite(packet.retryAfterMs)
+                ? Math.max(0, packet.retryAfterMs)
+                : 0;
+            const title = t('moderation.hostKickedPeer', { name: targetName });
+            if (kickId) {
+              const detail =
+                retryAfterMs > 0
+                  ? t('moderation.hostKickedDetail', {
+                      time: formatCooldownClock(Math.ceil(retryAfterMs / 1_000)),
+                    })
+                  : '';
+              showToast(title, detail, {
+                key: 'host-mod-result:kick',
+                scope: 'room',
+                actionLabel: t('moderation.undoKick'),
+                actionAriaLabel: t('moderation.undoKickAria', { name: targetName }),
+                onAction: () => {
+                  if (socket?.readyState === WebSocket.OPEN) {
+                    socket.send(JSON.stringify({ type: 'unkick', kickId }));
+                  }
+                },
+              });
+              break;
+            }
+            message = title;
+          } else if (packet.action === 'unkick') {
+            message = t('moderation.hostUnkickedPeer', { name: packet.targetName || '' });
           } else if (packet.action === 'transfer_host') {
             message = t('moderation.hostTransferredPeer', { name: packet.targetName || '' });
           }
@@ -10856,9 +11045,32 @@ export function createHudSession(bridge) {
     if (self && sessionName) reconnect.handleOnline();
   });
 
+  joinMainPlazaButton?.addEventListener('click', () => {
+    if (isAriaDisabled(joinMainPlazaButton)) return;
+    if (!self || !sessionName) return;
+    connectionBannerController.setMainPlazaDisabled(true);
+    reconnect.cancel();
+    disconnectSocket(false);
+    resumeToken = null;
+    setRequestedRoomOnJoin(DEFAULT_ROOM_ID);
+    setActiveRoomId(DEFAULT_ROOM_ID);
+    syncRoomUrl(DEFAULT_ROOM_ID);
+    connectRoom(sessionName, { isReconnect: false, isRoomSwitch: true });
+  });
+
   retryConnectButton.addEventListener('click', () => {
     if (isAriaDisabled(retryConnectButton)) return;
-    if (self && sessionName) reconnect.retryNow();
+    if (!self || !sessionName) return;
+    if (connectionBannerController.getState() === 'kicked') {
+      showConnectionBanner(
+        'reconnecting',
+        { key: 'connection.connecting', vars: { attempt: 1, maxAttempts: 1 } },
+        { showActions: true, retryDisabled: true },
+      );
+      connectRoom(sessionName, { isReconnect: true });
+      return;
+    }
+    reconnect.retryNow();
   });
 
   returnArrivalButton.addEventListener('click', () => {
