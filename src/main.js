@@ -1617,6 +1617,7 @@ const ensureArrivalKnock = createSingleFlightLoader(() =>
       entryButton,
       entryStatus,
       knockCancelButton,
+      visitorNameInput: visitorName,
       roomPasscodeField,
       roomPasscodeInput,
       roomPasscodeError,
