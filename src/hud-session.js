@@ -241,6 +241,39 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
           queuedPackets.splice(i, 1);
         }
       }
+    } else if (packet.type === 'meeting_whiteboard' && packet.action === 'sync') {
+      const incomingRevision = Number.isInteger(packet.revision) ? packet.revision : null;
+      const isMultiChunk = Number.isInteger(packet.chunkCount) && packet.chunkCount > 1;
+      const incomingChunkIndex =
+        isMultiChunk && Number.isInteger(packet.chunkIndex) ? packet.chunkIndex : null;
+      if (incomingRevision !== null) {
+        for (let i = 0; i < queuedPackets.length; i += 1) {
+          const existing = queuedPackets[i];
+          if (
+            existing.spotId === spotId &&
+            existing.packet?.type === 'meeting_whiteboard' &&
+            existing.packet?.action === 'sync' &&
+            Number.isInteger(existing.packet.revision) &&
+            existing.packet.revision > incomingRevision
+          ) {
+            return false;
+          }
+        }
+      }
+      for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
+        const existing = queuedPackets[i];
+        if (existing.spotId !== spotId || existing.packet?.type !== 'meeting_whiteboard') continue;
+        if (
+          isMultiChunk &&
+          existing.packet.action === 'sync' &&
+          existing.packet.revision === incomingRevision &&
+          existing.packet.chunkCount === packet.chunkCount &&
+          existing.packet.chunkIndex !== incomingChunkIndex
+        ) {
+          continue;
+        }
+        queuedPackets.splice(i, 1);
+      }
     }
     let spotCount = 0;
     let oldestIndex = -1;
