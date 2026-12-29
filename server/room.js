@@ -121,6 +121,7 @@ const CHAT_PIN_BURST = 4;
 const CHAT_IMAGE_UPLOAD_INTERVAL = 1_500;
 const CHAT_IMAGE_UPLOAD_BURST = 3;
 const CHAT_IMAGE_MAX_UNATTACHED_PER_PEER = 1;
+const CHAT_IMAGE_MAX_ATTACHED_BYTES_PER_PEER = 4 * 1024 * 1024;
 const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
@@ -1039,6 +1040,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!existing) return false;
       chatAssets.delete(assetId);
       chatAssetTotalBytes = Math.max(0, chatAssetTotalBytes - existing.bytes);
+      if (existing.attached && existing.messageId) {
+        const record = getChatRecordById(existing.messageId);
+        if (record && record.attachmentAssetId === assetId) {
+          delete record.attachmentAssetId;
+          delete record.attachmentAlt;
+          if (record.entry && record.entry.attachment?.assetId === assetId) {
+            delete record.entry.attachment;
+          }
+        }
+      }
       return true;
     }
 
@@ -1054,35 +1065,159 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return removed;
     }
 
-    function evictChatAssetsForBytes(incomingBytes, uploaderId = null) {
-      let attachedBytes = 0;
-      const uploaderUnattachedIds = [];
-      const otherUnattachedIds = [];
+    function deleteOrphanedNearbyChatAssetsForPeer(peerId) {
+      if (typeof peerId !== 'string' || !peerId) return 0;
+      let removed = 0;
       for (const [assetId, asset] of chatAssets) {
-        if (asset.attached) {
-          attachedBytes += asset.bytes;
-        } else if (uploaderId && asset.uploaderId === uploaderId) {
-          uploaderUnattachedIds.push(assetId);
-        } else {
-          otherUnattachedIds.push(assetId);
+        if (
+          asset.attached &&
+          asset.scope === 'nearby' &&
+          asset.audienceIds?.size === 1 &&
+          asset.audienceIds.has(peerId)
+        ) {
+          deleteChatAsset(assetId);
+          removed += 1;
         }
       }
-      if (attachedBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES) {
+      return removed;
+    }
+
+    function enforcePeerAttachedChatAssetQuota(peerId, keepAssetId = null) {
+      if (typeof peerId !== 'string' || !peerId) return 0;
+      let peerAttachedBytes = 0;
+      const evictableIds = [];
+      for (const [assetId, asset] of chatAssets) {
+        if (!asset.attached || asset.uploaderId !== peerId) continue;
+        peerAttachedBytes += asset.bytes;
+        if (assetId !== keepAssetId) {
+          evictableIds.push(assetId);
+        }
+      }
+      let removed = 0;
+      while (peerAttachedBytes > CHAT_IMAGE_MAX_ATTACHED_BYTES_PER_PEER) {
+        const oldestId = evictableIds.shift();
+        if (oldestId === undefined) break;
+        const existing = chatAssets.get(oldestId);
+        if (!existing) continue;
+        peerAttachedBytes = Math.max(0, peerAttachedBytes - existing.bytes);
+        deleteChatAsset(oldestId);
+        removed += 1;
+      }
+      return removed;
+    }
+
+    function evictChatAssetsForBytes(incomingBytes, uploaderId = null) {
+      const connectedPeerIds = new Set();
+      for (const peer of players.values()) {
+        connectedPeerIds.add(peer.player.id);
+      }
+
+      const uploaderUnattachedIds = [];
+      const otherUnattachedIds = [];
+      const disconnectedOrphanScopedIds = [];
+      const disconnectedScopedIds = [];
+      const disconnectedRoomIds = [];
+      const uploaderOwnAttachedIds = [];
+      let uploaderOwnAttachedBytes = 0;
+      let reclaimableBytes = 0;
+
+      for (const [assetId, asset] of chatAssets) {
+        if (!asset.attached) {
+          reclaimableBytes += asset.bytes;
+          if (uploaderId && asset.uploaderId === uploaderId) {
+            uploaderUnattachedIds.push(assetId);
+          } else {
+            otherUnattachedIds.push(assetId);
+          }
+          continue;
+        }
+        if (!connectedPeerIds.has(asset.uploaderId)) {
+          reclaimableBytes += asset.bytes;
+          if (asset.scope === 'nearby' || asset.scope === 'dm') {
+            let hasActiveAudience = false;
+            if (asset.audienceIds) {
+              for (const audienceId of asset.audienceIds) {
+                if (connectedPeerIds.has(audienceId)) {
+                  hasActiveAudience = true;
+                  break;
+                }
+              }
+            }
+            if (!hasActiveAudience) {
+              disconnectedOrphanScopedIds.push(assetId);
+            } else {
+              disconnectedScopedIds.push(assetId);
+            }
+          } else {
+            disconnectedRoomIds.push(assetId);
+          }
+          continue;
+        }
+        if (uploaderId && asset.uploaderId === uploaderId) {
+          uploaderOwnAttachedIds.push(assetId);
+          uploaderOwnAttachedBytes += asset.bytes;
+        }
+      }
+
+      let evictableOwnAttachedBytes = 0;
+      if (uploaderOwnAttachedBytes + incomingBytes > CHAT_IMAGE_MAX_ATTACHED_BYTES_PER_PEER) {
+        let remainingOwnBytes = uploaderOwnAttachedBytes;
+        for (const assetId of uploaderOwnAttachedIds) {
+          if (remainingOwnBytes + incomingBytes <= CHAT_IMAGE_MAX_ATTACHED_BYTES_PER_PEER) {
+            break;
+          }
+          const asset = chatAssets.get(assetId);
+          if (!asset) continue;
+          remainingOwnBytes -= asset.bytes;
+          evictableOwnAttachedBytes += asset.bytes;
+        }
+      }
+
+      const minimumRetainedBytes = Math.max(
+        0,
+        chatAssetTotalBytes - reclaimableBytes - evictableOwnAttachedBytes,
+      );
+      if (minimumRetainedBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES) {
         return false;
       }
+
       while (uploaderUnattachedIds.length >= CHAT_IMAGE_MAX_UNATTACHED_PER_PEER) {
         const oldestOwnId = uploaderUnattachedIds.shift();
         if (oldestOwnId === undefined) break;
         deleteChatAsset(oldestOwnId);
       }
-      while (chatAssetTotalBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES) {
-        const nextId =
-          uploaderUnattachedIds.length > 0
-            ? uploaderUnattachedIds.shift()
-            : otherUnattachedIds.shift();
-        if (nextId === undefined) break;
-        deleteChatAsset(nextId);
+
+      const evictionQueues = [
+        uploaderUnattachedIds,
+        otherUnattachedIds,
+        disconnectedOrphanScopedIds,
+        disconnectedScopedIds,
+        disconnectedRoomIds,
+      ];
+      for (const queue of evictionQueues) {
+        while (chatAssetTotalBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES) {
+          const nextId = queue.shift();
+          if (nextId === undefined) break;
+          deleteChatAsset(nextId);
+        }
+        if (chatAssetTotalBytes + incomingBytes <= CHAT_IMAGE_ROOM_MAX_BYTES) {
+          break;
+        }
       }
+
+      while (
+        chatAssetTotalBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES &&
+        uploaderOwnAttachedBytes + incomingBytes > CHAT_IMAGE_MAX_ATTACHED_BYTES_PER_PEER
+      ) {
+        const oldestOwnAttachedId = uploaderOwnAttachedIds.shift();
+        if (oldestOwnAttachedId === undefined) break;
+        const asset = chatAssets.get(oldestOwnAttachedId);
+        if (asset) {
+          uploaderOwnAttachedBytes = Math.max(0, uploaderOwnAttachedBytes - asset.bytes);
+        }
+        deleteChatAsset(oldestOwnAttachedId);
+      }
+
       return chatAssetTotalBytes + incomingBytes <= CHAT_IMAGE_ROOM_MAX_BYTES;
     }
     const resumeSessions = new Map();
@@ -3699,6 +3834,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       prunePollVotesForPeer(peer);
       pruneReactionsForPeer(peer.player.id);
       deleteUnattachedChatAssetsForPeer(peer.player.id);
+      deleteOrphanedNearbyChatAssetsForPeer(peer.player.id);
       broadcast({ type: 'leave', id: peer.player.id });
       if (players.size === 0) {
         expireAllPendingKnocks('room_closed');
@@ -6381,6 +6517,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           pendingAsset.messageId = messageId;
           pendingAsset.scope = scope;
           pendingAsset.audienceIds = audienceIds;
+          enforcePeerAttachedChatAssetQuota(pendingAsset.uploaderId, pendingAsset.assetId);
           return {
             assetId: pendingAsset.assetId,
             url: pendingAsset.url,

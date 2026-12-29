@@ -1368,3 +1368,176 @@ test('chat lightbox wires createModalDialogShell inertness, Tab/Shift+Tab focus 
   assert.equal(focusWorldCount, beforeResetWorldCount);
   assert.equal(doc.activeElement, lightboxClose);
 });
+
+test('single visitor attaching 8 x 2 MiB nearby images is bounded per peer and does not block host uploads after disconnect', async (t) => {
+  const { server, origin } = await startRoomServer(t);
+  const roomId = 'main';
+  const host = await joinRoomClient(t, origin, 'Host', { roomId });
+  const visitor = await joinRoomClient(t, origin, 'Visitor', { roomId });
+
+  const padded2MiB = Buffer.concat([
+    VALID_PNG_BYTES,
+    Buffer.alloc(CHAT_IMAGE_MAX_BYTES - VALID_PNG_BYTES.length, 0x44),
+  ]);
+  const paddedB64 = padded2MiB.toString('base64');
+
+  const nearbyUrls = [];
+  for (let i = 0; i < 8; i++) {
+    let up = await uploadImage(origin, roomId, visitor.welcome.resumeToken, {
+      data: paddedB64,
+      mimeType: 'image/png',
+      alt: `marker-${i}.png`,
+    });
+    if (up.status === 429) {
+      await new Promise((r) => setTimeout(r, 1600));
+      up = await uploadImage(origin, roomId, visitor.welcome.resumeToken, {
+        data: paddedB64,
+        mimeType: 'image/png',
+        alt: `marker-${i}.png`,
+      });
+    }
+    assert.equal(up.status, 201);
+    const { attachment } = await up.json();
+    if (i > 0) {
+      await new Promise((r) => setTimeout(r, 450));
+    }
+    visitor.send({
+      type: 'chat',
+      scope: 'nearby',
+      text: `marker-${i}`,
+      attachment: { assetId: attachment.assetId },
+    });
+    await visitor.nextPacket(
+      (m) =>
+        m.type === 'chat' && m.scope === 'nearby' && m.attachment?.assetId === attachment.assetId,
+    );
+    nearbyUrls.push(attachment.url);
+    assert.ok(
+      server.getChatAssetMemoryBytes() <= 4 * 1024 * 1024,
+      `expected per-peer attached cap <= 4 MiB, got ${server.getChatAssetMemoryBytes()}`,
+    );
+  }
+
+  // Earliest attached images were evicted by the visitor's own per-peer budget, while the latest two remain.
+  const firstGet = await fetch(`${origin}${nearbyUrls[0]}`, {
+    headers: { 'X-Coco-Session-Token': visitor.welcome.resumeToken },
+  });
+  assert.equal(firstGet.status, 404);
+  const latestGet = await fetch(`${origin}${nearbyUrls[7]}`, {
+    headers: { 'X-Coco-Session-Token': visitor.welcome.resumeToken },
+  });
+  assert.equal(latestGet.status, 200);
+
+  // Visitor disconnects; host must be able to upload a valid PNG with HTTP 201 (never 507 chat_storage_full).
+  visitor.close();
+  await host.nextPacket((m) => m.type === 'leave' && m.id === visitor.welcome.self.id);
+
+  const hostRes = await uploadImage(origin, roomId, host.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    alt: 'host-ok.png',
+  });
+  assert.equal(hostRes.status, 201);
+  const hostBody = await hostRes.json();
+  assert.equal(hostBody.attachment.mimeType, 'image/png');
+  assert.equal(hostBody.attachment.alt, 'host-ok.png');
+});
+
+test('disconnected peer attached assets are reclaimed under storage pressure and cleared from chat history', async (t) => {
+  const { server, origin } = await startRoomServer(t, {
+    maxConnectionsPerIp: 16,
+    maxPlayersPerIp: 16,
+  });
+  const roomId = 'reclaim-disconnected-room';
+
+  const senders = [
+    await joinRoomClient(t, origin, 'Sender0', { roomId }),
+    await joinRoomClient(t, origin, 'Sender1', { roomId }),
+    await joinRoomClient(t, origin, 'Sender2', { roomId }),
+    await joinRoomClient(t, origin, 'Sender3', { roomId }),
+  ];
+  const visitor = await joinRoomClient(t, origin, 'Visitor', { roomId });
+
+  const chunk2MiB = Buffer.concat([
+    VALID_PNG_BYTES,
+    Buffer.alloc(CHAT_IMAGE_MAX_BYTES - VALID_PNG_BYTES.length, 0x45),
+  ]);
+  const b64 = chunk2MiB.toString('base64');
+
+  const senderAssets = new Map();
+  for (let i = 0; i < 8; i++) {
+    const sender = senders[i % senders.length];
+    if (i >= senders.length) {
+      await new Promise((r) => setTimeout(r, 450));
+    }
+    const res = await uploadImage(origin, roomId, sender.welcome.resumeToken, {
+      data: b64,
+      mimeType: 'image/png',
+      alt: `room-${i}.png`,
+    });
+    assert.equal(res.status, 201);
+    const { attachment } = await res.json();
+    sender.send({
+      type: 'chat',
+      text: `Room attached ${i}`,
+      scope: 'room',
+      attachment: { assetId: attachment.assetId },
+    });
+    const chatPacket = await visitor.nextPacket(
+      (m) => m.type === 'chat' && m.attachment?.assetId === attachment.assetId,
+    );
+    const list = senderAssets.get(sender) ?? [];
+    list.push({ url: attachment.url, messageId: chatPacket.messageId });
+    senderAssets.set(sender, list);
+  }
+  assert.equal(server.getChatAssetMemoryBytes(), CHAT_IMAGE_ROOM_MAX_BYTES);
+
+  // While all 4 senders are connected, Visitor's upload is still rejected with 507.
+  const fullRes = await uploadImage(origin, roomId, visitor.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    alt: 'blocked.png',
+  });
+  assert.equal(fullRes.status, 507);
+  assert.deepEqual(await fullRes.json(), { error: 'chat_storage_full' });
+
+  // Sender0 disconnects -> Sender0's oldest attached asset can now be reclaimed under pressure.
+  const sender0 = senders[0];
+  const sender0First = senderAssets.get(sender0)[0];
+  sender0.close();
+  await visitor.nextPacket((m) => m.type === 'leave' && m.id === sender0.welcome.self.id);
+
+  // Attached room assets still survive until storage pressure occurs.
+  assert.equal(server.getChatAssetMemoryBytes(), CHAT_IMAGE_ROOM_MAX_BYTES);
+
+  // Visitor uploads a valid PNG -> succeeds with 201 by evicting Sender0's oldest attached asset.
+  const reclaimedRes = await uploadImage(origin, roomId, visitor.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    alt: 'reclaimed.png',
+  });
+  assert.equal(reclaimedRes.status, 201);
+  assert.equal(
+    server.getChatAssetMemoryBytes(),
+    CHAT_IMAGE_ROOM_MAX_BYTES - CHAT_IMAGE_MAX_BYTES + VALID_PNG_BYTES.length,
+  );
+
+  // Evicted asset returns 404, while connected senders' assets remain intact (200).
+  const evictedGet = await fetch(`${origin}${sender0First.url}`, {
+    headers: { 'X-Coco-Session-Token': visitor.welcome.resumeToken },
+  });
+  assert.equal(evictedGet.status, 404);
+
+  const connectedAssetGet = await fetch(`${origin}${senderAssets.get(senders[1])[0].url}`, {
+    headers: { 'X-Coco-Session-Token': visitor.welcome.resumeToken },
+  });
+  assert.equal(connectedAssetGet.status, 200);
+
+  // Newly joining peer sees Sender0's message in history without dangling attachment metadata.
+  const lateJoiner = await joinRoomClient(t, origin, 'LateJoiner', { roomId });
+  const historyEntry = lateJoiner.welcome.history.find(
+    (entry) => entry.messageId === sender0First.messageId,
+  );
+  assert.ok(historyEntry, 'expected original message in history');
+  assert.equal(historyEntry.attachment, undefined);
+});
