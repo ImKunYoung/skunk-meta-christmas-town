@@ -6361,44 +6361,20 @@ export function createHudSession(bridge) {
   function applyPresenceState(id, status, afk, statusText, statusEmoji) {
     const peer = others.get(id);
     const wasBusy = peer?.status === 'busy';
-    const nextStatus = normalizePresenceStatus(status);
-    const nextAfk = Boolean(afk);
-    const isSelf = Boolean(self && self.id === id);
-    const target = isSelf ? self : peer;
-    if (target) {
-      const prevStatusText = normalizeCustomStatusText(target.statusText);
-      const prevStatusEmoji = normalizeCustomStatusEmoji(target.statusEmoji);
-      const nextStatusText =
-        statusText !== undefined ? normalizeCustomStatusText(statusText) : prevStatusText;
-      const nextStatusEmoji =
-        statusEmoji !== undefined ? normalizeCustomStatusEmoji(statusEmoji) : prevStatusEmoji;
-      const changed =
-        target.status !== nextStatus ||
-        Boolean(target.afk) !== nextAfk ||
-        prevStatusText !== nextStatusText ||
-        prevStatusEmoji !== nextStatusEmoji;
-      if (changed) {
-        target.status = nextStatus;
-        target.afk = nextAfk;
-        target.statusText = nextStatusText;
-        target.statusEmoji = nextStatusEmoji;
-        if (isSelf) {
-          world?.setLocalPresence?.(self);
-          updateStatusPickerUI();
-        } else {
-          world?.setPresence?.(id, {
-            status: nextStatus,
-            afk: nextAfk,
-            statusText: nextStatusText,
-            statusEmoji: nextStatusEmoji,
-          });
-        }
-        rosterUi?.updatePeerPresence(id, target);
-        if (districtMap?.isOpen?.()) {
-          districtMap.syncVisitors();
-        }
-      }
-    }
+    applySinglePeerPresenceUpdate({
+      id,
+      status,
+      afk,
+      statusText,
+      statusEmoji,
+      self,
+      others,
+      world,
+      rosterRows,
+      updateStatusPickerUI,
+      updateRosterRowPresence,
+      districtMap,
+    });
     if (peer) {
       const isBusy = peer.status === 'busy';
       if (wasBusy !== isBusy) {
