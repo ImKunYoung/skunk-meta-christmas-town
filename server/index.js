@@ -53,7 +53,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   let authorizeMeetingDeckUpload = () => ({ status: 503, error: 'unavailable' });
   let uploadMeetingDeck = () => ({ status: 503, error: 'unavailable' });
   let resetMeetingDeck = () => ({ status: 503, error: 'unavailable' });
-  let getMeetingDeckAsset = () => null;
+  let getMeetingDeckAsset = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckMemoryBytes = () => 0;
   let uploadChatAsset = () => ({ status: 503, error: 'unavailable' });
   let getChatAsset = () => ({ status: 404, error: 'not_found' });
@@ -213,20 +213,30 @@ export function createCityServer(publicOrigin = null, options = {}) {
     );
   });
   app.get('/api/rooms/:roomId/meeting-spots/:spotId/deck/:deckId/assets/:assetId', (req, res) => {
-    const asset = getMeetingDeckAsset({
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isSameOriginRequest(req)) {
+      res.status(403).json({ error: 'forbidden_origin' });
+      return;
+    }
+    const sessionToken = req.get('x-coco-session-token') ?? '';
+    const result = getMeetingDeckAsset({
       roomId: req.params.roomId,
       spotId: req.params.spotId,
       deckId: req.params.deckId,
       assetId: req.params.assetId,
+      sessionToken,
     });
-    if (!asset) {
-      res.setHeader('Cache-Control', 'no-store');
-      res.status(404).end();
+    if (!result?.asset) {
+      const status = result?.status ?? 404;
+      if (result?.error) {
+        res.status(status).json({ error: result.error });
+      } else {
+        res.status(status).end();
+      }
       return;
     }
-    res.setHeader('Content-Type', asset.mimeType);
-    res.setHeader('Cache-Control', 'private, max-age=3600, immutable');
-    res.send(asset.buffer);
+    res.setHeader('Content-Type', result.asset.mimeType);
+    res.send(result.asset.buffer);
   });
 
   function parseChatAssetBody(req, res, next) {

@@ -3856,13 +3856,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return { status: 200, deck: null, slideIndex: 0 };
     }
 
-    function getMeetingDeckAsset(spotId, deckId, assetId) {
+    function getMeetingDeckAsset(spotId, deckId, assetId, sessionToken) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { status: 401, error: 'unauthorized' };
       if (typeof spotId !== 'string' || typeof deckId !== 'string' || typeof assetId !== 'string') {
-        return null;
+        return { status: 404, error: 'not_found' };
       }
       const deck = meetingDecks[spotId];
-      if (!deck || deck.id !== deckId || !deck.assets) return null;
-      return deck.assets.get(assetId) ?? null;
+      if (!deck || deck.id !== deckId || !deck.assets) {
+        return { status: 404, error: 'not_found' };
+      }
+      const asset = deck.assets.get(assetId) ?? null;
+      if (!asset) return { status: 404, error: 'not_found' };
+      return { status: 200, asset };
     }
 
     function getMeetingDeckTotalBytes() {
@@ -6463,10 +6469,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return resolved.room.resetMeetingDeckByToken(spotId, sessionToken);
   }
 
-  function getMeetingDeckAsset({ roomId, spotId, deckId, assetId }) {
+  function getMeetingDeckAsset({ roomId, spotId, deckId, assetId, sessionToken }) {
     const resolved = resolveMeetingDeckRoom(roomId);
-    if (!resolved.ok) return null;
-    return resolved.room.getMeetingDeckAsset(spotId, deckId, assetId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.getMeetingDeckAsset(spotId, deckId, assetId, sessionToken);
   }
 
   function getMeetingDeckMemoryBytes() {

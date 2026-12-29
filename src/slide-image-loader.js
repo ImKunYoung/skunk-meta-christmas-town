@@ -4,14 +4,29 @@ export function createSlideImageLoader({
   createImage = () => (typeof globalThis.Image === 'function' ? new globalThis.Image() : null),
   now = () => Date.now(),
   retryCooldownMs = SLIDE_IMAGE_RETRY_COOLDOWN_MS,
+  getSessionToken = null,
+  fetchFn = null,
+  createObjectURL = null,
+  revokeObjectURL = null,
 } = {}) {
   const entries = new Map();
   const subscribers = new Map();
   let nextAttempt = 0;
+  let tokenProvider = typeof getSessionToken === 'function' ? getSessionToken : null;
+
+  function revokeBlobUrl(url) {
+    if (!url) return;
+    if (typeof revokeObjectURL === 'function') {
+      revokeObjectURL(url);
+    } else if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(url);
+    }
+  }
 
   function snapshot(entry) {
     return {
       url: entry.url,
+      src: entry.objectUrl || entry.url,
       status: entry.status,
       image: entry.image,
       errorAt: entry.errorAt,
@@ -19,9 +34,17 @@ export function createSlideImageLoader({
   }
 
   function detachImage(entry) {
-    if (!entry?.image) return;
-    entry.image.onload = null;
-    entry.image.onerror = null;
+    if (!entry) return;
+    entry.abort?.abort();
+    entry.abort = null;
+    if (entry.image) {
+      entry.image.onload = null;
+      entry.image.onerror = null;
+    }
+    if (entry.objectUrl) {
+      revokeBlobUrl(entry.objectUrl);
+      entry.objectUrl = null;
+    }
   }
 
   function notify(url, state) {
@@ -34,34 +57,146 @@ export function createSlideImageLoader({
 
   function getStatus(url) {
     if (typeof url !== 'string' || !url) {
-      return { url: '', status: 'idle', image: null, errorAt: null };
+      return { url: '', src: '', status: 'idle', image: null, errorAt: null };
     }
     const existing = entries.get(url);
-    return existing ? snapshot(existing) : { url, status: 'idle', image: null, errorAt: null };
+    return existing
+      ? snapshot(existing)
+      : { url, src: tokenProvider ? '' : url, status: 'idle', image: null, errorAt: null };
   }
 
   function load(url, { forceRetry = false } = {}) {
     if (typeof url !== 'string' || !url) {
-      return { url: '', status: 'idle', image: null, errorAt: null };
+      return { url: '', src: '', status: 'idle', image: null, errorAt: null };
     }
+    const useAuthFetch = typeof tokenProvider === 'function';
+    const token = useAuthFetch ? (tokenProvider() ?? '') : '';
     const existing = entries.get(url);
     if (existing) {
       if ((existing.status === 'loading' || existing.status === 'loaded') && !forceRetry) {
         return snapshot(existing);
       }
       if (existing.status === 'error' && !forceRetry) {
-        const elapsed = now() - (existing.errorAt ?? 0);
-        if (elapsed < retryCooldownMs) {
-          return snapshot(existing);
+        if (!useAuthFetch || existing.token === token) {
+          const elapsed = now() - (existing.errorAt ?? 0);
+          if (elapsed < retryCooldownMs) {
+            return snapshot(existing);
+          }
         }
       }
       detachImage(existing);
       entries.delete(url);
     }
 
+    if (useAuthFetch) {
+      if (!token) {
+        return { url, src: '', status: 'idle', image: null, errorAt: null };
+      }
+      const doFetch =
+        typeof fetchFn === 'function'
+          ? fetchFn
+          : typeof fetch === 'function'
+            ? (...args) => fetch(...args)
+            : null;
+      const toBlobUrl =
+        typeof createObjectURL === 'function'
+          ? createObjectURL
+          : typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+            ? (blob) => URL.createObjectURL(blob)
+            : null;
+      if (!doFetch || !toBlobUrl) {
+        return { url, src: '', status: 'idle', image: null, errorAt: null };
+      }
+
+      nextAttempt += 1;
+      const attempt = nextAttempt;
+      const abort = typeof AbortController === 'function' ? new AbortController() : null;
+      const entry = {
+        url,
+        status: 'loading',
+        image: null,
+        objectUrl: null,
+        abort,
+        token,
+        errorAt: null,
+        attempt,
+      };
+      entries.set(url, entry);
+
+      const isStale = () => entries.get(url) !== entry || entry.attempt !== attempt;
+      const markError = () => {
+        if (isStale()) return;
+        detachImage(entry);
+        entry.image = null;
+        entry.status = 'error';
+        entry.errorAt = now();
+        notify(url, snapshot(entry));
+      };
+
+      let fetchPromise;
+      try {
+        fetchPromise = Promise.resolve(
+          doFetch(url, {
+            headers: { 'X-Coco-Session-Token': token },
+            ...(abort ? { signal: abort.signal } : {}),
+          }),
+        );
+      } catch {
+        markError();
+        return snapshot(entry);
+      }
+
+      fetchPromise
+        .then((res) => {
+          if (isStale()) return null;
+          if (!res?.ok) {
+            markError();
+            return null;
+          }
+          return res.blob();
+        })
+        .then((blob) => {
+          if (!blob || isStale()) return;
+          const objectUrl = toBlobUrl(blob);
+          if (!objectUrl) {
+            markError();
+            return;
+          }
+          if (isStale()) {
+            revokeBlobUrl(objectUrl);
+            return;
+          }
+          entry.abort = null;
+          entry.objectUrl = objectUrl;
+          const image = createImage();
+          if (!image) {
+            entry.status = 'loaded';
+            entry.errorAt = null;
+            notify(url, snapshot(entry));
+            return;
+          }
+          entry.image = image;
+          image.onload = () => {
+            if (isStale()) return;
+            entry.status = 'loaded';
+            entry.errorAt = null;
+            notify(url, snapshot(entry));
+          };
+          image.onerror = () => {
+            markError();
+          };
+          image.src = objectUrl;
+        })
+        .catch(() => {
+          markError();
+        });
+
+      return snapshot(entry);
+    }
+
     const image = createImage();
     if (!image) {
-      return { url, status: 'idle', image: null, errorAt: null };
+      return { url, src: url, status: 'idle', image: null, errorAt: null };
     }
 
     nextAttempt += 1;
@@ -70,6 +205,9 @@ export function createSlideImageLoader({
       url,
       status: 'loading',
       image,
+      objectUrl: null,
+      abort: null,
+      token: '',
       errorAt: null,
       attempt,
     };
@@ -95,7 +233,7 @@ export function createSlideImageLoader({
 
   function retry(url) {
     if (typeof url !== 'string' || !url) {
-      return { url: '', status: 'idle', image: null, errorAt: null };
+      return { url: '', src: '', status: 'idle', image: null, errorAt: null };
     }
     const existing = entries.get(url);
     if (existing) {
@@ -148,6 +286,10 @@ export function createSlideImageLoader({
     return entries.size;
   }
 
+  function setSessionTokenProvider(provider) {
+    tokenProvider = typeof provider === 'function' ? provider : null;
+  }
+
   return {
     getStatus,
     load,
@@ -156,6 +298,7 @@ export function createSlideImageLoader({
     invalidate,
     clear,
     size,
+    setSessionTokenProvider,
   };
 }
 

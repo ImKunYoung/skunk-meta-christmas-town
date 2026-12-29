@@ -323,12 +323,19 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
     VALID_PNG_BYTES.length + VALID_WEBP_BYTES.length,
   );
 
-  // Fetch same-origin asset and verify headers + CSP.
-  const assetRes = await fetch(`${origin}${deck.slides[0].url}`);
+  // Fetch same-origin asset with active session token and verify headers + CSP.
+  const assetRes = await fetch(`${origin}${deck.slides[0].url}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+  });
   assert.equal(assetRes.status, 200);
   assert.equal(assetRes.headers.get('content-type'), 'image/png');
+  assert.equal(assetRes.headers.get('cache-control'), 'no-store');
   assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff');
   assert.match(assetRes.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+  assert.match(assetRes.headers.get('content-security-policy') ?? '', /img-src 'self' blob:/);
   const fetchedBytes = Buffer.from(await assetRes.arrayBuffer());
   assert.deepEqual(fetchedBytes, VALID_PNG_BYTES);
 
@@ -354,8 +361,114 @@ test('image deck upload serves same-origin assets under strict CSP, rejects SVG/
   assert.equal(resetPacket.slideIndex, 0);
   assert.equal(server.getMeetingDeckMemoryBytes(), 0);
 
-  const goneRes = await fetch(`${origin}${deck.slides[0].url}`);
+  const goneRes = await fetch(`${origin}${deck.slides[0].url}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+  });
   assert.equal(goneRes.status, 404);
+  assert.equal(goneRes.headers.get('cache-control'), 'no-store');
+});
+
+test('meeting deck asset downloads require active room session token, same-origin, and Cache-Control: no-store', async (t) => {
+  const { origin } = await startServer(t);
+  const host = await joinPeer(t, origin, 'Host', 'private-board');
+  const guest = await joinPeer(t, origin, 'Guest', 'private-board');
+  const outsider = await joinPeer(t, origin, 'Outsider', 'other-room');
+  await host.teleportToSpot(CONSEJO.id);
+
+  const uploadRes = await fetch(
+    `${origin}/api/rooms/private-board/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        'X-Coco-Session-Token': host.welcome.resumeToken,
+      },
+      body: JSON.stringify({
+        title: 'Private Slides',
+        slides: [
+          {
+            kind: 'image',
+            title: 'Confidential',
+            alt: 'Private room diagram',
+            mimeType: 'image/png',
+            data: VALID_PNG_BYTES.toString('base64'),
+          },
+        ],
+      }),
+    },
+  );
+  assert.equal(uploadRes.status, 200);
+  const { deck } = await uploadRes.json();
+  const assetUrl = deck.slides[0].url;
+
+  // Unauthenticated request -> 401 + Cache-Control: no-store.
+  const unauthRes = await fetch(`${origin}${assetUrl}`);
+  assert.equal(unauthRes.status, 401);
+  assert.equal(unauthRes.headers.get('cache-control'), 'no-store');
+
+  // Cross-origin request even with valid token -> 403 + Cache-Control: no-store.
+  const crossOriginRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: 'https://evil.example',
+      'X-Coco-Session-Token': host.welcome.resumeToken,
+    },
+  });
+  assert.equal(crossOriginRes.status, 403);
+  assert.equal(crossOriginRes.headers.get('cache-control'), 'no-store');
+
+  // Token from an active peer in another room -> 401 + Cache-Control: no-store.
+  const otherRoomRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': outsider.welcome.resumeToken,
+    },
+  });
+  assert.equal(otherRoomRes.status, 401);
+  assert.equal(otherRoomRes.headers.get('cache-control'), 'no-store');
+
+  // Active member of the same room (even outside the meeting spot) -> 200 + Cache-Control: no-store.
+  const memberRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': guest.welcome.resumeToken,
+    },
+  });
+  assert.equal(memberRes.status, 200);
+  assert.equal(memberRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await memberRes.arrayBuffer()), VALID_PNG_BYTES);
+
+  // Kick guest from the room -> guest's revoked token must receive 401 + Cache-Control: no-store.
+  const guestClosed = new Promise((resolve) => guest.ws.once('close', resolve));
+  host.send({ type: 'kick', targetId: guest.welcome.self.id });
+  await guest.take((m) => m.type === 'error' && m.code === 'kicked_by_host');
+  await guestClosed;
+
+  const kickedRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': guest.welcome.resumeToken,
+    },
+  });
+  assert.equal(kickedRes.status, 401);
+  assert.equal(kickedRes.headers.get('cache-control'), 'no-store');
+
+  // Disconnected peer's token must also receive 401 + Cache-Control: no-store.
+  const hostClosed = new Promise((resolve) => host.ws.once('close', resolve));
+  host.ws.close();
+  await hostClosed;
+
+  const disconnectedRes = await fetch(`${origin}${assetUrl}`, {
+    headers: {
+      Origin: origin,
+      'X-Coco-Session-Token': host.welcome.resumeToken,
+    },
+  });
+  assert.equal(disconnectedRes.status, 401);
+  assert.equal(disconnectedRes.headers.get('cache-control'), 'no-store');
 });
 
 test('presenter lock blocks non-presenters from uploading or resetting while allowing presenter and room host to reset', async (t) => {
@@ -477,7 +590,35 @@ test('createPresentationScreens renders custom text and letterboxed image slides
 
   try {
     const { createPresentationScreens } = await import('../src/presentation-screens.js');
-    const screens = createPresentationScreens(new THREE.Scene());
+    const fetchCalls = [];
+    const createdBlobUrls = [];
+    const revokedBlobUrls = [];
+    let sessionToken = 'expired-token';
+    let nextStatus = 401;
+    const screens = createPresentationScreens(new THREE.Scene(), undefined, {
+      getSessionToken: () => sessionToken,
+      fetchFn: async (url, init) => {
+        fetchCalls.push({ url, init });
+        if (nextStatus !== 200) {
+          return { ok: false, status: nextStatus };
+        }
+        return {
+          ok: true,
+          status: 200,
+          async blob() {
+            return new Blob([VALID_PNG_BYTES], { type: 'image/png' });
+          },
+        };
+      },
+      createObjectURL: () => {
+        const blobUrl = `blob:screen-${createdBlobUrls.length + 1}`;
+        createdBlobUrls.push(blobUrl);
+        return blobUrl;
+      },
+      revokeObjectURL: (url) => {
+        revokedBlobUrls.push(url);
+      },
+    });
     const slide1 = screens.setDeck(CONSEJO.id, {
       id: 'img-deck',
       title: 'Diagrams',
@@ -499,11 +640,26 @@ test('createPresentationScreens renders custom text and letterboxed image slides
     assert.equal(slide1.kind, 'image');
     assert.equal(slide1.total, 2);
     assert.equal(slide1.isCustomDeck, true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Initial 401 must not be permanently cached: rejoining with a valid token retries cleanly.
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].init.headers['X-Coco-Session-Token'], 'expired-token');
+    assert.equal(createdImages.length, 0);
+
+    sessionToken = 'active-token';
+    nextStatus = 200;
+    screens.setSlide(CONSEJO.id, 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(fetchCalls.length, 2);
+    assert.equal(fetchCalls[1].init.headers['X-Coco-Session-Token'], 'active-token');
     assert.equal(createdImages.length, 1);
+    assert.equal(createdImages[0].src, 'blob:screen-1');
 
     // Simulate image load completion -> triggers letterboxed drawImage on 768x384 canvas.
     createdImages[0].onload();
     assert.equal(drawImageCalls.length, 1);
+    assert.equal(drawImageCalls[0].src, 'blob:screen-1');
     assert.ok(drawImageCalls[0].dw <= 712 && drawImageCalls[0].dh <= 296);
 
     // Step to slide 2 -> text slide; step again -> wraps to 0 (2-slide custom deck).
@@ -512,10 +668,11 @@ test('createPresentationScreens renders custom text and letterboxed image slides
     assert.equal(slide2.index, 1);
     assert.equal(screens.stepSlide(CONSEJO.id, 1).index, 0);
 
-    // Reset deck returns to 4 built-in festival slides.
+    // Reset deck returns to 4 built-in festival slides and revokes cached Blob URL.
     const restored = screens.setDeck(CONSEJO.id, null);
     assert.equal(restored.total, 4);
     assert.equal(restored.isCustomDeck, false);
+    assert.deepEqual(revokedBlobUrls, ['blob:screen-1']);
   } finally {
     globalThis.document = prevDoc;
     globalThis.Image = prevImage;
@@ -565,6 +722,8 @@ test('HUD renderSlide previews custom image slides, announces deck updates, and 
     isCustomDeck: true,
   };
 
+  const hudFetchCalls = [];
+  const hudRevokedUrls = [];
   const controller = createPrivateZoneHudController({
     slideReaderEl,
     slideImageWrapEl,
@@ -578,13 +737,36 @@ test('HUD renderSlide previews custom image slides, announces deck updates, and 
     getSlide: () => activeSlide,
     getPresenter: () => null,
     getSelfId: () => 'p1',
+    getSessionToken: () => 'hud-tok-1',
+    fetchFn: async (url, init) => {
+      hudFetchCalls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        async blob() {
+          return new Blob([VALID_PNG_BYTES], { type: 'image/png' });
+        },
+      };
+    },
+    createObjectURL: () => 'blob:hud-slide-1',
+    revokeObjectURL: (url) => {
+      hudRevokedUrls.push(url);
+    },
   });
 
   controller.setActiveZone(CONSEJO);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(slideImageWrapEl.hidden, false);
-  assert.equal(slideImageEl.src, activeSlide.url);
+  assert.equal(hudFetchCalls.length, 1);
+  assert.equal(hudFetchCalls[0].url, activeSlide.url);
+  assert.equal(hudFetchCalls[0].init.headers['X-Coco-Session-Token'], 'hud-tok-1');
+  assert.equal(slideImageEl.src, 'blob:hud-slide-1');
   assert.equal(slideImageEl.alt, 'Homepage wireframe sketch');
   assert.equal(slideDeckResetEl.hidden, false);
+
+  controller.reset();
+  assert.deepEqual(hudRevokedUrls, ['blob:hud-slide-1']);
+  assert.equal(slideImageEl.src, '');
 
   const imgAnnounce = formatMeetingSlideAnnouncement(activeSlide, { t: translateHud });
   assert.match(imgAnnounce, /Wireframe/);
