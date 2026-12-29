@@ -717,7 +717,49 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
 # NEW HERO ENTERABLE LANDMARKS FOR THE 4x COCO WONDERLAND!
 # ==============================================================================
 
-def grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=122.0, cy=122.0, z=2.7):
+def _station_stair_walks(name, stair_overlays, cx, cy, z):
+    dx, dy, dz = cx - 122.0, cy - 122.0, z - 2.7
+    walks = []
+    for stair in stair_overlays:
+        landings = stair.get('landings') or ()
+        stair_n0 = stair['n0']
+        for landing in landings:
+            if landing['n0'] < stair_n0:
+                walks.append((
+                    name,
+                    float(landing['x0']) + dx,
+                    float(landing['x1']) + dx,
+                    float(landing['n0']) + dy,
+                    float(landing['n1']) + dy,
+                    float(landing['floor']) + dz,
+                ))
+        walks.append((
+            name,
+            float(stair['x0']) + dx,
+            float(stair['x1']) + dx,
+            float(stair['n0']) + dy,
+            float(stair['n1']) + dy,
+            float(stair['z0']) + dz,
+            float(stair['z1']) + dz,
+            stair.get('axis', 'y'),
+        ))
+        for landing in landings:
+            if landing['n0'] >= stair_n0:
+                walks.append((
+                    name,
+                    float(landing['x0']) + dx,
+                    float(landing['x1']) + dx,
+                    float(landing['n0']) + dy,
+                    float(landing['n1']) + dy,
+                    float(landing['floor']) + dz,
+                ))
+    return walks
+
+
+def grand_central_station(
+    mesh, collection, inst_col, materials, archetypes,
+    cx=122.0, cy=122.0, z=2.7, stair_overlays=(),
+):
     """
     Estación Central de los Muertos (inspired directly by Images 5, 6, 7!).
     Cathedral-scale enterable iron & violet-glass vaulted railway hall, overhead golden clock
@@ -751,22 +793,7 @@ def grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=
     deck(mesh, name, cx - 19.4, cx - 17.0, cy - 22.0, cy + 22.0, z + 8.4, pave=False)
     deck(mesh, name, cx + 17.0, cx + 19.4, cy - 22.0, cy + 22.0, z + 8.4, pave=False)
     # Sloped iron stair flights & landings connecting z=2.7 <-> 7.1 <-> 8.5 <-> 11.1
-    mesh.layout.walks.extend([
-        (name, cx - 17.0, cx - 15.2, cy - 21.0, cy - 13.0, z, z + 4.4, 'y'),
-        (name, cx - 17.4, cx - 15.2, cy - 13.0, cy - 11.0, z + 4.4),
-        (name, cx + 15.2, cx + 17.0, cy - 14.6, cy - 6.6, z, z + 4.4, 'y'),
-        (name, cx + 15.2, cx + 17.4, cy - 6.6, cy - 4.6, z + 4.4),
-        (name, cx - 19.2, cx - 17.0, cy - 4.4, cy - 1.6, z + 4.4, z + 5.8, 'y'),
-        (name, cx - 19.2, cx - 17.0, cy + 1.6, cy + 4.4, z + 5.8, z + 4.4, 'y'),
-        (name, cx + 17.0, cx + 19.2, cy - 4.4, cy - 1.6, z + 4.4, z + 5.8, 'y'),
-        (name, cx + 17.0, cx + 19.2, cy + 1.6, cy + 4.4, z + 5.8, z + 4.4, 'y'),
-        (name, cx - 17.4, cx - 15.2, cy + 10.0, cy + 12.0, z + 4.4),
-        (name, cx - 17.0, cx - 15.2, cy + 12.0, cy + 19.5, z + 4.4, z + 8.4, 'y'),
-        (name, cx - 17.4, cx - 15.2, cy + 19.5, cy + 21.5, z + 8.4),
-        (name, cx + 15.2, cx + 17.4, cy + 10.0, cy + 12.0, z + 4.4),
-        (name, cx + 15.2, cx + 17.0, cy + 12.0, cy + 19.5, z + 4.4, z + 8.4, 'y'),
-        (name, cx + 15.2, cx + 17.4, cy + 19.5, cy + 21.5, z + 8.4),
-    ])
+    mesh.layout.walks.extend(_station_stair_walks(name, stair_overlays, cx, cy, z))
     # Subtle track bed slab underneath
     mesh.box(cx, cy, z - 0.38, 8.6, hd * 2, 0.35, 'basalt')
     # Steel rails running all the way through the station (North-South)
