@@ -1,0 +1,1207 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test } from 'node:test';
+import WebSocket from 'ws';
+import { createCityServer } from '../server/index.js';
+import { createArrivalKnockController } from '../src/arrival-knock.js';
+import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
+import { createHudToastController } from '../src/hud-toasts.js';
+import { setLocale, t } from '../src/i18n.js';
+
+async function startTestServer(options = {}) {
+  const { publicOrigin = null, ...rest } = options;
+  const parsedOrigin = typeof publicOrigin === 'string' ? new URL(publicOrigin) : publicOrigin;
+  const { http, stop } = createCityServer(parsedOrigin, {
+    maxConnectionsPerIp: 40,
+    maxPlayersPerIp: 40,
+    joinRateBurst: 64,
+    joinRateIntervalMs: 500,
+    knockRateBurst: 32,
+    knockRateIntervalMs: 500,
+    ...rest,
+  });
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  const { port } = http.address();
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    wsOrigin: `ws://127.0.0.1:${port}`,
+    stop,
+  };
+}
+
+function connectClient(wsOrigin, origin, roomId = 'main', extraHeaders = {}) {
+  const url =
+    roomId && roomId !== 'main'
+      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
+      : `${wsOrigin}/room`;
+  const ws = new WebSocket(url, { headers: { origin, ...extraHeaders } });
+  const queue = [];
+  const waiters = [];
+
+  ws.on('message', (data, binary) => {
+    if (binary) return;
+    const packet = JSON.parse(data.toString('utf8'));
+    const waiterIdx = waiters.findIndex((w) => w.predicate(packet));
+    if (waiterIdx !== -1) {
+      const [waiter] = waiters.splice(waiterIdx, 1);
+      clearTimeout(waiter.timer);
+      waiter.resolve(packet);
+    } else {
+      queue.push(packet);
+    }
+  });
+
+  function nextPacket(predicate = () => true, timeoutMs = 4000) {
+    return new Promise((resolve, reject) => {
+      const idx = queue.findIndex(predicate);
+      if (idx !== -1) {
+        resolve(queue.splice(idx, 1)[0]);
+        return;
+      }
+      const waiter = {
+        predicate,
+        resolve,
+        timer: setTimeout(() => {
+          const i = waiters.indexOf(waiter);
+          if (i !== -1) waiters.splice(i, 1);
+          reject(new Error('Timed out waiting for WebSocket packet'));
+        }, timeoutMs),
+      };
+      waiters.push(waiter);
+    });
+  }
+
+  function hasQueued(predicate) {
+    return queue.some(predicate);
+  }
+
+  return {
+    ws,
+    async ready() {
+      if (ws.readyState !== WebSocket.OPEN) {
+        await once(ws, 'open');
+      }
+    },
+    send(payload) {
+      ws.send(JSON.stringify(payload));
+    },
+    nextPacket,
+    hasQueued,
+    async close(sendLeave = false) {
+      if (ws.readyState === WebSocket.OPEN) {
+        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
+        const closed = once(ws, 'close');
+        ws.close();
+        await closed;
+      }
+    },
+  };
+}
+
+async function createLockedRoom(t, srv, roomId, { hostName = 'Host', passcode = null } = {}) {
+  const host = connectClient(srv.wsOrigin, srv.origin, roomId);
+  t.after(() => host.close(true));
+  await host.ready();
+  const joinPayload = { type: 'join', name: hostName };
+  if (passcode) joinPayload.passcode = passcode;
+  host.send(joinPayload);
+  const welcome = await host.nextPacket((p) => p.type === 'welcome');
+  host.send({ type: 'room_settings', locked: true });
+  const settings = await host.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(settings.roomSettings.locked, true);
+  return { host, welcome };
+}
+
+test('knock_request goes only to host, non-host knock_decision is ignored, and admission token is single-use while room stays locked', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  // Host creates room and lets a non-host member join before locking.
+  const host = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+
+  const member = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  t.after(() => member.close(true));
+  await member.ready();
+  member.send({ type: 'join', name: 'Member' });
+  await member.nextPacket((p) => p.type === 'welcome');
+
+  host.send({ type: 'room_settings', locked: true });
+  await host.nextPacket((p) => p.type === 'room_settings');
+  await member.nextPacket((p) => p.type === 'room_settings');
+
+  // Guest knocks on the locked room.
+  const guestKnock = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  t.after(() => guestKnock.close(false));
+  await guestKnock.ready();
+  guestKnock.send({ type: 'knock', name: 'Marisol' });
+
+  const ack = await guestKnock.nextPacket((p) => p.type === 'knock_pending');
+  assert.equal(ack.roomId, 'team-fiesta');
+  assert.ok(typeof ack.knockId === 'string' && ack.knockId.length > 0);
+
+  const req = await host.nextPacket((p) => p.type === 'knock_request');
+  assert.equal(req.knockId, ack.knockId);
+  assert.equal(req.name, 'Marisol');
+  assert.equal(req.roomId, 'team-fiesta');
+
+  // Non-host member must NOT have received knock_request and cannot admit.
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(
+    member.hasQueued((p) => p.type === 'knock_request'),
+    false,
+  );
+  member.send({ type: 'knock_decision', knockId: req.knockId, decision: 'admit' });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(
+    guestKnock.hasQueued((p) => p.type === 'knock_admitted'),
+    false,
+  );
+
+  // Host admits Marisol.
+  host.send({ type: 'knock_decision', knockId: req.knockId, decision: 'admit' });
+  const admitted = await guestKnock.nextPacket((p) => p.type === 'knock_admitted');
+  assert.equal(admitted.knockId, req.knockId);
+  assert.equal(admitted.roomId, 'team-fiesta');
+  assert.ok(typeof admitted.admissionToken === 'string' && admitted.admissionToken.length >= 16);
+
+  const resolved = await host.nextPacket((p) => p.type === 'knock_resolved');
+  assert.equal(resolved.knockId, req.knockId);
+  assert.equal(resolved.reason, 'admitted');
+
+  const modResult = await host.nextPacket((p) => p.type === 'host_moderation_result');
+  assert.equal(modResult.action, 'knock_admit');
+  assert.equal(modResult.targetName, 'Marisol');
+
+  // Marisol joins with her single-use admission token while room remains locked.
+  const guestJoin = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  t.after(() => guestJoin.close(true));
+  await guestJoin.ready();
+  guestJoin.send({
+    type: 'join',
+    name: 'Marisol',
+    admissionToken: admitted.admissionToken,
+  });
+  const guestWelcome = await guestJoin.nextPacket((p) => p.type === 'welcome');
+  assert.equal(guestWelcome.roomId, 'team-fiesta');
+  assert.equal(guestWelcome.roomSettings.locked, true);
+
+  // Another visitor without a token is still blocked by room_locked.
+  const uninvited = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  t.after(() => uninvited.close(false));
+  await uninvited.ready();
+  uninvited.send({ type: 'join', name: 'Stranger' });
+  const lockedErr = await uninvited.nextPacket((p) => p.type === 'error');
+  assert.equal(lockedErr.code, 'room_locked');
+
+  // Reusing Marisol's spent admission token is rejected.
+  const replay = connectClient(srv.wsOrigin, srv.origin, 'team-fiesta');
+  t.after(() => replay.close(false));
+  await replay.ready();
+  replay.send({
+    type: 'join',
+    name: 'MarisolAgain',
+    admissionToken: admitted.admissionToken,
+  });
+  const replayErr = await replay.nextPacket((p) => p.type === 'error');
+  assert.equal(replayErr.code, 'room_locked');
+});
+
+test('pre-join knock validates name, room existence, open rooms, and passcode', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  // 1. Non-existent room
+  const ghost = connectClient(srv.wsOrigin, srv.origin, 'no-such-room');
+  t.after(() => ghost.close(false));
+  await ghost.ready();
+  ghost.send({ type: 'knock', name: 'Clara' });
+  assert.equal((await ghost.nextPacket((p) => p.type === 'error')).code, 'room_not_found');
+
+  // 2. Main plaza (always open) -> room_not_locked
+  const openKnock = connectClient(srv.wsOrigin, srv.origin, 'main');
+  t.after(() => openKnock.close(false));
+  await openKnock.ready();
+  openKnock.send({ type: 'knock', name: 'Clara' });
+  assert.equal((await openKnock.nextPacket((p) => p.type === 'error')).code, 'room_not_locked');
+
+  // 3. Locked + passcode-protected room
+  const { host } = await createLockedRoom(t, srv, 'secret-lodge', { passcode: 'snow2026' });
+
+  // Invalid name
+  const badName = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  t.after(() => badName.close(false));
+  await badName.ready();
+  badName.send({ type: 'knock', name: '   ' });
+  assert.equal((await badName.nextPacket((p) => p.type === 'error')).code, 'invalid_name');
+
+  // Missing passcode
+  const noPass = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  t.after(() => noPass.close(false));
+  await noPass.ready();
+  noPass.send({ type: 'knock', name: 'Clara' });
+  assert.equal((await noPass.nextPacket((p) => p.type === 'error')).code, 'passcode_required');
+
+  // Wrong passcode
+  const wrongPass = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  t.after(() => wrongPass.close(false));
+  await wrongPass.ready();
+  wrongPass.send({ type: 'knock', name: 'Clara', passcode: 'wrong' });
+  assert.equal((await wrongPass.nextPacket((p) => p.type === 'error')).code, 'invalid_passcode');
+
+  // Valid passcode succeeds and admission token works; changing passcode invalidates token
+  const goodPass = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  t.after(() => goodPass.close(false));
+  await goodPass.ready();
+  goodPass.send({ type: 'knock', name: 'Clara', passcode: 'snow2026' });
+  const req = await host.nextPacket((p) => p.type === 'knock_request');
+  host.send({ type: 'knock_decision', knockId: req.knockId, decision: 'admit' });
+  const admitted = await goodPass.nextPacket((p) => p.type === 'knock_admitted');
+
+  // Host rotates passcode before Clara redeems her token -> token rejected
+  host.send({ type: 'room_settings', passcode: 'newcode99' });
+  await host.nextPacket((p) => p.type === 'room_settings');
+  await new Promise((r) => setTimeout(r, 40));
+
+  const lateJoin = connectClient(srv.wsOrigin, srv.origin, 'secret-lodge');
+  t.after(() => lateJoin.close(false));
+  await lateJoin.ready();
+  lateJoin.send({
+    type: 'join',
+    name: 'Clara',
+    passcode: 'newcode99',
+    admissionToken: admitted.admissionToken,
+  });
+  assert.equal((await lateJoin.nextPacket((p) => p.type === 'error')).code, 'room_locked');
+});
+
+test('kicked IP cannot knock on the room it was kicked from', async (t) => {
+  const pubOrigin = 'https://town.example';
+  const srv = await startTestServer({ publicOrigin: pubOrigin });
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, pubOrigin, 'kick-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.0.1',
+  });
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+
+  const troublemaker = connectClient(srv.wsOrigin, pubOrigin, 'kick-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.0.2',
+  });
+  t.after(() => troublemaker.close(false));
+  await troublemaker.ready();
+  troublemaker.send({ type: 'join', name: 'Rowdy' });
+  const rowdyWelcome = await troublemaker.nextPacket((p) => p.type === 'welcome');
+
+  host.send({ type: 'kick', targetId: rowdyWelcome.self.id });
+  await host.nextPacket((p) => p.type === 'host_moderation_result');
+  host.send({ type: 'room_settings', locked: true });
+  await host.nextPacket((p) => p.type === 'room_settings');
+
+  const knockAgain = connectClient(srv.wsOrigin, pubOrigin, 'kick-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.0.2',
+  });
+  t.after(() => knockAgain.close(false));
+  await knockAgain.ready();
+  knockAgain.send({ type: 'knock', name: 'Rowdy' });
+  const err = await knockAgain.nextPacket((p) => p.type === 'error');
+  assert.equal(err.code, 'kicked_by_host');
+});
+
+test('admission token is bound to visitor IP and expires after knockAdmissionTtlMs', async (t) => {
+  const pubOrigin = 'https://town.example';
+  const srv = await startTestServer({
+    publicOrigin: pubOrigin,
+    knockAdmissionTtlMs: 120,
+  });
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, pubOrigin, 'ip-bound', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.1.1',
+  });
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+  host.send({ type: 'room_settings', locked: true });
+  await host.nextPacket((p) => p.type === 'room_settings');
+
+  // Guest knocks from 10.0.1.2
+  const guest = connectClient(srv.wsOrigin, pubOrigin, 'ip-bound', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.1.2',
+  });
+  t.after(() => guest.close(false));
+  await guest.ready();
+  guest.send({ type: 'knock', name: 'Guest' });
+  const req = await host.nextPacket((p) => p.type === 'knock_request');
+  host.send({ type: 'knock_decision', knockId: req.knockId, decision: 'admit' });
+  const admitted = await guest.nextPacket((p) => p.type === 'knock_admitted');
+
+  // Different IP trying to use Guest's token is rejected
+  const thief = connectClient(srv.wsOrigin, pubOrigin, 'ip-bound', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.1.9',
+  });
+  t.after(() => thief.close(false));
+  await thief.ready();
+  thief.send({ type: 'join', name: 'Thief', admissionToken: admitted.admissionToken });
+  assert.equal((await thief.nextPacket((p) => p.type === 'error')).code, 'room_locked');
+
+  // After TTL expires, even Guest's own IP is rejected
+  await new Promise((r) => setTimeout(r, 170));
+  const late = connectClient(srv.wsOrigin, pubOrigin, 'ip-bound', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.1.2',
+  });
+  t.after(() => late.close(false));
+  await late.ready();
+  late.send({ type: 'join', name: 'Guest', admissionToken: admitted.admissionToken });
+  assert.equal((await late.nextPacket((p) => p.type === 'error')).code, 'room_locked');
+});
+
+test('denial enforces post-denial cooldown, pending knock cap, and IP knock rate limit', async (t) => {
+  const pubOrigin = 'https://town.example';
+  const srv = await startTestServer({
+    publicOrigin: pubOrigin,
+    knockDenyCooldownMs: 180,
+    maxPendingKnocksPerRoom: 2,
+    knockRateBurst: 2,
+    knockRateIntervalMs: 5000,
+  });
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.2.1',
+  });
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+  host.send({ type: 'room_settings', locked: true });
+  await host.nextPacket((p) => p.type === 'room_settings');
+
+  // Guest A knocked and denied -> cooldown applies
+  const gA = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.2.2',
+  });
+  t.after(() => gA.close(false));
+  await gA.ready();
+  gA.send({ type: 'knock', name: 'Alice' });
+  const reqA = await host.nextPacket((p) => p.type === 'knock_request');
+  host.send({ type: 'knock_decision', knockId: reqA.knockId, decision: 'deny' });
+  const denied = await gA.nextPacket((p) => p.type === 'knock_denied');
+  assert.equal(denied.knockId, reqA.knockId);
+  const resolved = await host.nextPacket((p) => p.type === 'knock_resolved');
+  assert.equal(resolved.reason, 'denied');
+
+  // Immediate re-knock hits cooldown
+  const gA2 = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.2.2',
+  });
+  t.after(() => gA2.close(false));
+  await gA2.ready();
+  gA2.send({ type: 'knock', name: 'Alice' });
+  assert.equal((await gA2.nextPacket((p) => p.type === 'error')).code, 'knock_denied_cooldown');
+
+  // Fill pending cap of 2 using distinct IPs
+  const gB = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.2.3',
+  });
+  t.after(() => gB.close(false));
+  await gB.ready();
+  gB.send({ type: 'knock', name: 'Bob' });
+  await host.nextPacket((p) => p.type === 'knock_request' && p.name === 'Bob');
+
+  const gC = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.2.4',
+  });
+  t.after(() => gC.close(false));
+  await gC.ready();
+  gC.send({ type: 'knock', name: 'Cara' });
+  await host.nextPacket((p) => p.type === 'knock_request' && p.name === 'Cara');
+
+  // 3rd simultaneous pending knock hits knock_queue_full
+  const gD = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.2.5',
+  });
+  t.after(() => gD.close(false));
+  await gD.ready();
+  gD.send({ type: 'knock', name: 'Dan' });
+  assert.equal((await gD.nextPacket((p) => p.type === 'error')).code, 'knock_queue_full');
+
+  // Cancel Bob so there is room, then verify per-IP knock rate limit (burst=2)
+  gB.send({ type: 'knock_cancel' });
+  const cancelResolved = await host.nextPacket((p) => p.type === 'knock_resolved');
+  assert.equal(cancelResolved.reason, 'cancelled');
+
+  // IP 10.0.2.6 knocks twice (cancels each) -> 3rd attempt hits knock_rate_limited
+  for (let i = 0; i < 2; i += 1) {
+    const gSpam = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
+      Host: 'town.example',
+      'X-Forwarded-For': '10.0.2.6',
+    });
+    await gSpam.ready();
+    gSpam.send({ type: 'knock', name: `Spam${i}` });
+    await host.nextPacket((p) => p.type === 'knock_request' && p.name === `Spam${i}`);
+    gSpam.send({ type: 'knock_cancel' });
+    await host.nextPacket((p) => p.type === 'knock_resolved');
+    await gSpam.close(false);
+  }
+  const gSpam3 = connectClient(srv.wsOrigin, pubOrigin, 'limits-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.0.2.6',
+  });
+  t.after(() => gSpam3.close(false));
+  await gSpam3.ready();
+  gSpam3.send({ type: 'knock', name: 'Spam3' });
+  assert.equal((await gSpam3.nextPacket((p) => p.type === 'error')).code, 'knock_rate_limited');
+});
+
+test('pending knock expires after knockTtlMs and notifies both guest and host', async (t) => {
+  const srv = await startTestServer({ knockTtlMs: 120 });
+  t.after(() => srv.stop());
+
+  const { host } = await createLockedRoom(t, srv, 'ttl-room');
+  const guest = connectClient(srv.wsOrigin, srv.origin, 'ttl-room');
+  t.after(() => guest.close(false));
+  await guest.ready();
+  guest.send({ type: 'knock', name: 'Sleepy' });
+
+  const req = await host.nextPacket((p) => p.type === 'knock_request');
+  const expired = await guest.nextPacket((p) => p.type === 'knock_expired');
+  assert.equal(expired.knockId, req.knockId);
+  assert.equal(expired.reason, 'expired');
+
+  const resolved = await host.nextPacket((p) => p.type === 'knock_resolved');
+  assert.equal(resolved.knockId, req.knockId);
+  assert.equal(resolved.reason, 'expired');
+});
+
+test('host leave forwards active knocks to newly promoted host, and room close expires them', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const host1 = connectClient(srv.wsOrigin, srv.origin, 'handoff-room');
+  t.after(() => host1.close(true));
+  await host1.ready();
+  host1.send({ type: 'join', name: 'HostOne' });
+  await host1.nextPacket((p) => p.type === 'welcome');
+
+  const host2 = connectClient(srv.wsOrigin, srv.origin, 'handoff-room');
+  t.after(() => host2.close(true));
+  await host2.ready();
+  host2.send({ type: 'join', name: 'HostTwo' });
+  await host2.nextPacket((p) => p.type === 'welcome');
+
+  host1.send({ type: 'room_settings', locked: true });
+  await host1.nextPacket((p) => p.type === 'room_settings');
+  await host2.nextPacket((p) => p.type === 'room_settings');
+
+  const guest = connectClient(srv.wsOrigin, srv.origin, 'handoff-room');
+  t.after(() => guest.close(false));
+  await guest.ready();
+  guest.send({ type: 'knock', name: 'WaitingGuest' });
+  const req1 = await host1.nextPacket((p) => p.type === 'knock_request');
+
+  // Original host leaves -> HostTwo becomes host and receives forwarded knock_request
+  await host1.close(true);
+  const promoted = await host2.nextPacket(
+    (p) => p.type === 'room_settings' && p.roomSettings?.isHost === true,
+  );
+  assert.equal(promoted.roomSettings.isHost, true);
+  const forwarded = await host2.nextPacket((p) => p.type === 'knock_request');
+  assert.equal(forwarded.knockId, req1.knockId);
+  assert.equal(forwarded.name, 'WaitingGuest');
+
+  // Now last occupant (HostTwo) leaves -> room closes and guest receives knock_expired (room_closed)
+  await host2.close(true);
+  const closedNotice = await guest.nextPacket((p) => p.type === 'knock_expired');
+  assert.equal(closedNotice.knockId, req1.knockId);
+  assert.equal(closedNotice.reason, 'room_closed');
+});
+
+test('unlocking a locked room auto-admits pending knocks', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const { host } = await createLockedRoom(t, srv, 'unlock-room');
+  const guest = connectClient(srv.wsOrigin, srv.origin, 'unlock-room');
+  t.after(() => guest.close(false));
+  await guest.ready();
+  guest.send({ type: 'knock', name: 'Lucky' });
+  const req = await host.nextPacket((p) => p.type === 'knock_request');
+
+  host.send({ type: 'room_settings', locked: false });
+  const admitted = await guest.nextPacket((p) => p.type === 'knock_admitted');
+  assert.equal(admitted.knockId, req.knockId);
+  assert.ok(admitted.admissionToken);
+
+  const resolved = await host.nextPacket((p) => p.type === 'knock_resolved');
+  assert.equal(resolved.knockId, req.knockId);
+  assert.equal(resolved.reason, 'unlocked');
+});
+
+test('room capacity blocks new knocks and prevents admitting when room becomes full', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const roomsRes = await fetch(`${srv.origin}/api/rooms`);
+  const { capacityPerRoom } = await roomsRes.json();
+
+  // Fill room to capacityPerRoom - 1 so one slot remains for knock creation
+  const occupants = [];
+  for (let i = 0; i < capacityPerRoom - 1; i += 1) {
+    const client = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+    t.after(() => client.close(true));
+    await client.ready();
+    client.send({ type: 'join', name: `Player${i}` });
+    await client.nextPacket((p) => p.type === 'welcome');
+    occupants.push(client);
+  }
+  const host = occupants[0];
+  host.send({ type: 'room_settings', locked: true });
+  await host.nextPacket((p) => p.type === 'room_settings');
+
+  // Two guests knock while 1 slot is open
+  const g1 = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+  t.after(() => g1.close(false));
+  await g1.ready();
+  g1.send({ type: 'knock', name: 'First' });
+  const req1 = await host.nextPacket((p) => p.type === 'knock_request' && p.name === 'First');
+
+  const g2 = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+  t.after(() => g2.close(false));
+  await g2.ready();
+  g2.send({ type: 'knock', name: 'Second' });
+  const req2 = await host.nextPacket((p) => p.type === 'knock_request' && p.name === 'Second');
+
+  // Admit g1 and have g1 join -> room is now at capacityPerRoom
+  host.send({ type: 'knock_decision', knockId: req1.knockId, decision: 'admit' });
+  const adm1 = await g1.nextPacket((p) => p.type === 'knock_admitted');
+  const g1Join = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+  t.after(() => g1Join.close(true));
+  await g1Join.ready();
+  g1Join.send({ type: 'join', name: 'First', admissionToken: adm1.admissionToken });
+  await g1Join.nextPacket((p) => p.type === 'welcome');
+
+  // Now admitting g2 fails with room_full
+  host.send({ type: 'knock_decision', knockId: req2.knockId, decision: 'admit' });
+  const g2Err = await g2.nextPacket((p) => p.type === 'error');
+  assert.equal(g2Err.code, 'room_full');
+  const hostFull = await host.nextPacket(
+    (p) => p.type === 'host_moderation_result' && p.action === 'knock_room_full',
+  );
+  assert.equal(hostFull.targetName, 'Second');
+
+  // New knock against the full room is immediately rejected with room_full
+  const g3 = connectClient(srv.wsOrigin, srv.origin, 'full-room');
+  t.after(() => g3.close(false));
+  await g3.ready();
+  g3.send({ type: 'knock', name: 'Third' });
+  assert.equal((await g3.nextPacket((p) => p.type === 'error')).code, 'room_full');
+});
+
+test('createHudToastController renders doorbell toast with Admit/Deny, +1 queue badge, and dismissByKey', () => {
+  setLocale('en');
+  function makeEl(tag = 'div') {
+    const listeners = new Map();
+    const attrs = new Map();
+    const classSet = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      type: '',
+      className: '',
+      textContent: '',
+      children: [],
+      dataset: {},
+      classList: {
+        add: (...cls) => {
+          for (const c of cls) classSet.add(c);
+        },
+        remove: (...cls) => {
+          for (const c of cls) classSet.delete(c);
+        },
+        toggle: (c, force) => (force ? classSet.add(c) : classSet.delete(c)),
+        contains: (c) => classSet.has(c),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      setAttributeNS: (_ns, k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      removeAttribute: (k) => attrs.delete(k),
+      addEventListener: (ev, fn) => listeners.set(ev, fn),
+      click: () => listeners.get('click')?.({ stopPropagation() {} }),
+      append(...nodes) {
+        this.children.push(...nodes);
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes];
+      },
+      contains: () => false,
+      querySelectorAll(sel) {
+        const cls = sel.startsWith('.') ? sel.slice(1) : sel;
+        const out = [];
+        const walk = (node) => {
+          for (const child of node.children ?? []) {
+            if (child.className?.split(/\s+/).includes(cls) || child.classList?.contains?.(cls)) {
+              out.push(child);
+            }
+            walk(child);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) {
+        return this.querySelectorAll(sel)[0] ?? null;
+      },
+    };
+    return el;
+  }
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => makeEl(tag),
+    createElementNS: (_ns, tag) => makeEl(tag),
+    createTextNode: (text) => ({ textContent: text }),
+    activeElement: null,
+  };
+  try {
+    const interactiveToast = makeEl('div');
+    interactiveToast.hidden = true;
+    const statusToast = makeEl('div');
+    statusToast.hidden = true;
+    const announcements = [];
+
+    const controller = createHudToastController({
+      interactiveToast,
+      statusToast,
+      t,
+      announcer: {
+        announcePolite: (msg) => announcements.push(msg),
+        announceAssertive: (msg) => announcements.push(msg),
+      },
+      restoreFocusBeforeHide: () => {},
+      segmentText: (text) => [{ text, keycap: false }],
+      buildLangNodes: (segments) => segments.map((s) => ({ textContent: s.text })),
+      createVoiceIcon: (id, cls) => {
+        const svg = makeEl('svg');
+        svg.className = cls;
+        svg.dataset.icon = id;
+        return svg;
+      },
+    });
+
+    const decisions = [];
+    controller.showToast(
+      t('knock.toastTitle', { name: 'Marisol' }),
+      t('knock.toastDetail', { room: 'team-fiesta' }),
+      {
+        key: 'knock:k1',
+        iconId: 'icon-bell',
+        durationMs: 60_000,
+        actions: [
+          {
+            label: t('knock.admitAction'),
+            onAction: () => decisions.push('admit:k1'),
+          },
+          {
+            label: t('knock.denyAction'),
+            secondary: true,
+            onAction: () => decisions.push('deny:k1'),
+          },
+        ],
+      },
+    );
+    assert.equal(interactiveToast.hidden, false);
+    const strong1 = interactiveToast.children[0].children.find((c) => c.tagName === 'STRONG');
+    assert.equal(strong1.children[0].textContent, 'Marisol is knocking');
+    const btns1 = interactiveToast.querySelectorAll('.event-toast-action');
+    assert.equal(btns1.length, 2);
+    assert.equal(btns1[0].textContent, 'Admit');
+    assert.equal(btns1[1].textContent, 'Deny');
+
+    // Second knock queues with +1 badge
+    controller.showToast(
+      t('knock.toastTitle', { name: 'Mateo' }),
+      t('knock.toastDetail', { room: 'team-fiesta' }),
+      {
+        key: 'knock:k2',
+        iconId: 'icon-bell',
+        durationMs: 60_000,
+        actions: [
+          {
+            label: t('knock.admitAction'),
+            onAction: () => decisions.push('admit:k2'),
+          },
+          {
+            label: t('knock.denyAction'),
+            secondary: true,
+            onAction: () => decisions.push('deny:k2'),
+          },
+        ],
+      },
+    );
+    const badge = interactiveToast.querySelector('.event-toast-queue-badge');
+    assert.ok(badge, 'expected queue badge for 2nd queued knock');
+    assert.equal(badge.querySelector('.event-toast-queue-count')?.textContent, '+1 more');
+
+    // Dismissing k1 by key promotes k2 automatically
+    controller.dismissByKey('knock:k1');
+    const strong2 = interactiveToast.children[0].children.find((c) => c.tagName === 'STRONG');
+    assert.equal(strong2.children[0].textContent, 'Mateo is knocking');
+    assert.equal(interactiveToast.querySelector('.event-toast-queue-badge'), null);
+
+    // Clicking Admit on k2 fires action and hides toast
+    const btns2 = interactiveToast.querySelectorAll('.event-toast-action');
+    btns2[0].click();
+    assert.deepEqual(decisions, ['admit:k2']);
+    assert.equal(interactiveToast.hidden, true);
+    assert.ok(announcements.some((m) => m.includes('Marisol is knocking')));
+    controller.dismissAll();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('createArrivalKnockController handles waiting, cancel, passcode error, and admission', () => {
+  setLocale('en');
+  const prevWs = globalThis.WebSocket;
+  const prevWindow = globalThis.window;
+  const sent = [];
+  const sockets = [];
+
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CLOSED = 3;
+    constructor(url) {
+      this.url = url;
+      this.readyState = FakeWebSocket.OPEN;
+      this.listeners = new Map();
+      sockets.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    send(data) {
+      sent.push(JSON.parse(data));
+    }
+    close() {
+      this.readyState = FakeWebSocket.CLOSED;
+    }
+    emit(type, event = {}) {
+      for (const fn of [...(this.listeners.get(type) ?? [])]) fn(event);
+    }
+  }
+
+  globalThis.WebSocket = FakeWebSocket;
+  globalThis.window = {
+    location: { href: 'http://127.0.0.1:8080/', protocol: 'http:', host: '127.0.0.1:8080' },
+  };
+  try {
+    const classSet = new Set();
+    const entryButton = { disabled: false };
+    const entryStatus = {
+      textContent: '',
+      classList: {
+        add: (c) => classSet.add(c),
+        remove: (c) => classSet.delete(c),
+        contains: (c) => classSet.has(c),
+      },
+    };
+    const knockCancelButton = { hidden: true };
+    let focusedPasscode = false;
+    const roomPasscodeField = { hidden: true, dataset: {} };
+    const roomPasscodeInput = {
+      setAttribute() {},
+      removeAttribute() {},
+      focus() {
+        focusedPasscode = true;
+      },
+    };
+    const roomPasscodeError = { hidden: true, textContent: '' };
+    const statusHistory = [];
+    const admittedTokens = [];
+    let unlockedCount = 0;
+
+    const controller = createArrivalKnockController({
+      entryButton,
+      entryStatus,
+      knockCancelButton,
+      roomPasscodeField,
+      roomPasscodeInput,
+      roomPasscodeError,
+      announcer: { announcePolite() {}, announceAssertive() {} },
+      formatRoomName: (id) => id,
+      setEntryStatus: (key, vars) => statusHistory.push(t(key, vars)),
+      isWorldLoaded: () => true,
+      fetchRoomOccupancy: () => {},
+      onAdmitted: (token) => admittedTokens.push(token),
+      onRoomUnlocked: () => {
+        unlockedCount += 1;
+      },
+    });
+
+    // 1. Start knock -> open -> admitted
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    assert.equal(controller.isPending(), true);
+    assert.equal(knockCancelButton.hidden, false);
+    assert.equal(entryButton.disabled, true);
+    sockets[0].emit('open');
+    assert.deepEqual(sent[0], { type: 'knock', name: 'Marisol' });
+
+    sockets[0].emit('message', {
+      data: JSON.stringify({
+        type: 'knock_admitted',
+        knockId: 'k1',
+        roomId: 'team-fiesta',
+        admissionToken: 'tok-abc',
+      }),
+    });
+    assert.equal(controller.isPending(), false);
+    assert.deepEqual(admittedTokens, ['tok-abc']);
+    assert.equal(knockCancelButton.hidden, true);
+
+    // 2. Start knock -> passcode_required focuses passcode field
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    sockets[1].emit('open');
+    sockets[1].emit('message', {
+      data: JSON.stringify({ type: 'error', code: 'passcode_required' }),
+    });
+    assert.equal(focusedPasscode, true);
+    assert.equal(roomPasscodeField.hidden, false);
+    assert.equal(entryStatus.classList.contains('is-error'), true);
+
+    // 3. Start knock -> cancel sends knock_cancel
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    sockets[2].emit('open');
+    controller.cancel({ sendCancel: true, showCancelledStatus: true });
+    assert.deepEqual(sent[sent.length - 1], { type: 'knock_cancel' });
+    assert.equal(controller.isPending(), false);
+    assert.equal(statusHistory[statusHistory.length - 1], 'Knock request cancelled.');
+
+    // 4. room_not_locked triggers onRoomUnlocked
+    controller.start({ roomId: 'team-fiesta', name: 'Marisol' });
+    sockets[3].emit('open');
+    sockets[3].emit('message', {
+      data: JSON.stringify({ type: 'error', code: 'room_not_locked' }),
+    });
+    assert.equal(unlockedCount, 1);
+  } finally {
+    globalThis.WebSocket = prevWs;
+    globalThis.window = prevWindow;
+  }
+});
+
+test('createHudRoomSwitcherController opens inline knock prompt for locked rooms and auto-switches on knock_admitted', () => {
+  setLocale('en');
+  const prevDoc = globalThis.document;
+  const prevWindow = globalThis.window;
+  const prevWs = globalThis.WebSocket;
+  const sent = [];
+  const sockets = [];
+
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CLOSED = 3;
+    constructor(url) {
+      this.url = url;
+      this.readyState = FakeWebSocket.OPEN;
+      this.listeners = new Map();
+      sockets.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    send(data) {
+      sent.push(JSON.parse(data));
+    }
+    close() {
+      this.readyState = FakeWebSocket.CLOSED;
+    }
+    emit(type, event = {}) {
+      for (const fn of [...(this.listeners.get(type) ?? [])]) fn(event);
+    }
+  }
+
+  function makeEl(tag, id = '') {
+    const listeners = new Map();
+    const attrs = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      type: '',
+      value: '',
+      hidden: false,
+      disabled: false,
+      open: false,
+      placeholder: '',
+      textContent: '',
+      dataset: {},
+      childNodes: [],
+      parentNode: null,
+      classList: {
+        add(...names) {
+          for (const n of names) if (n) classes.add(n);
+        },
+        remove(...names) {
+          for (const n of names) classes.delete(n);
+        },
+        toggle(name, force) {
+          if (force) classes.add(name);
+          else classes.delete(name);
+        },
+        contains(name) {
+          return classes.has(name);
+        },
+      },
+      get className() {
+        return [...classes].join(' ');
+      },
+      set className(val) {
+        classes.clear();
+        for (const n of String(val).split(/\s+/)) if (n) classes.add(n);
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      click() {
+        for (const fn of listeners.get('click') ?? []) fn({ preventDefault() {} });
+      },
+      submit() {
+        for (const fn of listeners.get('submit') ?? []) fn({ preventDefault() {} });
+      },
+      focus() {},
+      append(...nodes) {
+        for (const n of nodes) {
+          if (typeof n === 'object' && n) n.parentNode = this;
+          this.childNodes.push(n);
+        }
+      },
+      after(...nodes) {
+        if (!this.parentNode) return;
+        const idx = this.parentNode.childNodes.indexOf(this);
+        for (const n of nodes) {
+          if (typeof n === 'object' && n) n.parentNode = this.parentNode;
+        }
+        this.parentNode.childNodes.splice(idx + 1, 0, ...nodes);
+      },
+      replaceChildren(...nodes) {
+        this.childNodes = [];
+        this.append(...nodes);
+      },
+      querySelector(sel) {
+        if (sel.startsWith('#')) {
+          const target = sel.slice(1);
+          const find = (node) => {
+            if (node.id === target) return node;
+            for (const c of node.childNodes ?? []) {
+              if (typeof c === 'object' && c) {
+                const hit = find(c);
+                if (hit) return hit;
+              }
+            }
+            return null;
+          };
+          return find(this);
+        }
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+    };
+    return el;
+  }
+
+  globalThis.document = {
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (text) => ({ textContent: text }),
+    activeElement: null,
+  };
+  globalThis.window = {
+    location: { href: 'http://127.0.0.1:8080/', protocol: 'http:', host: '127.0.0.1:8080' },
+  };
+  globalThis.WebSocket = FakeWebSocket;
+
+  try {
+    const switcherEl = makeEl('details', 'hud-room-switcher');
+    const summaryEl = makeEl('summary');
+    const dotEl = makeEl('span', 'hud-room-dot');
+    const labelEl = makeEl('span', 'hud-room-label');
+    const titleEl = makeEl('strong', 'hud-room-panel-title');
+    const totalMetaEl = makeEl('span', 'hud-room-total-meta');
+    const listEl = makeEl('div', 'hud-room-list');
+    const statusEl = makeEl('p', 'hud-room-status');
+    const errorEl = makeEl('p', 'hud-room-error');
+    const inputEl = makeEl('input', 'hud-room-slug-input');
+    const passcodePromptEl = makeEl('div', 'hud-room-passcode-prompt');
+    passcodePromptEl.hidden = true;
+    const knockPromptEl = makeEl('div', 'hud-room-knock-prompt');
+    knockPromptEl.hidden = true;
+    const knockMessageEl = makeEl('p', 'hud-room-knock-message');
+    const knockPasscodeRowEl = makeEl('div', 'hud-room-knock-passcode-row');
+    knockPasscodeRowEl.hidden = true;
+    const knockPasscodeInputEl = makeEl('input', 'hud-room-knock-passcode-input');
+    const knockSendEl = makeEl('button', 'hud-room-knock-send');
+    const knockCancelEl = makeEl('button', 'hud-room-knock-cancel');
+    knockPasscodeRowEl.append(knockPasscodeInputEl);
+    knockPromptEl.append(knockMessageEl, knockPasscodeRowEl, knockSendEl, knockCancelEl);
+    switcherEl.append(
+      summaryEl,
+      dotEl,
+      labelEl,
+      titleEl,
+      totalMetaEl,
+      listEl,
+      statusEl,
+      errorEl,
+      inputEl,
+      passcodePromptEl,
+      knockPromptEl,
+    );
+
+    const state = {
+      hasSelf: true,
+      sessionName: 'Marisol',
+      activeRoomId: 'main',
+      roomSummary: {
+        rooms: [
+          { id: 'main', players: 1, capacity: 24, isOverflow: false },
+          {
+            id: 'team-fiesta',
+            players: 2,
+            capacity: 24,
+            isOverflow: false,
+            locked: true,
+            hasPasscode: true,
+          },
+        ],
+        totalPlayers: 3,
+        capacityPerRoom: 24,
+        maxRooms: 8,
+      },
+      roomFetchFailed: false,
+      roomSettings: {
+        unlisted: false,
+        locked: false,
+        hasPasscode: false,
+        isHost: false,
+        topic: '',
+      },
+    };
+
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      labelEl,
+      titleEl,
+      formatRoomName: (id) => (id === 'main' ? 'Main District' : id),
+      findNextOpenOverflowRoom: () => null,
+      getState: () => state,
+    });
+
+    // Clicking the locked room chip opens the dynamically injected #hud-room-knock-prompt
+    const lockedChip = listEl.childNodes.find((c) => c.classList?.contains?.('is-locked'));
+    assert.ok(lockedChip, 'expected locked room chip');
+    lockedChip.click();
+
+    assert.equal(knockPromptEl.hidden, false);
+    assert.equal(knockPasscodeRowEl.hidden, false);
+
+    // Submit knock with passcode
+    knockPasscodeInputEl.value = 'snow2026';
+    knockPromptEl.submit();
+    assert.equal(sockets.length, 1);
+    sockets[0].emit('open');
+    assert.deepEqual(sent[0], { type: 'knock', name: 'Marisol', passcode: 'snow2026' });
+
+    // Host admits -> controller opens switchRoom socket with admissionToken + passcode
+    sockets[0].emit('message', {
+      data: JSON.stringify({
+        type: 'knock_admitted',
+        knockId: 'k1',
+        roomId: 'team-fiesta',
+        admissionToken: 'tok-xyz',
+      }),
+    });
+    assert.equal(knockPromptEl.hidden, true);
+    assert.equal(sockets.length, 2, 'expected follow-up join socket after knock_admitted');
+    sockets[1].emit('open');
+    assert.equal(sent[1].type, 'join');
+    assert.equal(sent[1].name, 'Marisol');
+    assert.equal(sent[1].passcode, 'snow2026');
+    assert.equal(sent[1].admissionToken, 'tok-xyz');
+    ctrl.cancelPendingSwitch();
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDoc;
+    globalThis.window = prevWindow;
+    globalThis.WebSocket = prevWs;
+  }
+});
+
+test('EN and KO knock-to-enter translations are present and interpolated cleanly', () => {
+  const keys = [
+    ['arrival.knockButton', null],
+    ['arrival.knockCancel', null],
+    ['knock.waitingStatus', { room: 'team-fiesta' }],
+    ['knock.deniedStatus', { room: 'team-fiesta' }],
+    ['knock.expiredStatus', { room: 'team-fiesta' }],
+    ['knock.roomClosedStatus', { room: 'team-fiesta' }],
+    ['knock.cancelledStatus', null],
+    ['knock.toastTitle', { name: 'Marisol' }],
+    ['knock.toastDetail', { room: 'team-fiesta' }],
+    ['knock.admitAction', null],
+    ['knock.denyAction', null],
+    ['room.knockPromptTitle', { room: 'team-fiesta' }],
+    ['room.knockButton', null],
+    ['room.knockCancel', null],
+  ];
+  for (const locale of ['en', 'ko']) {
+    setLocale(locale);
+    for (const [key, vars] of keys) {
+      const value = t(key, vars);
+      assert.ok(value && value !== key, `Missing ${locale} translation for ${key}`);
+      assert.equal(value.includes('{'), false, `Uninterpolated placeholder in ${locale} ${key}`);
+    }
+  }
+  setLocale('en');
+});

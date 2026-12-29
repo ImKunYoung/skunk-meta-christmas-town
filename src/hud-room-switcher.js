@@ -270,6 +270,17 @@ export function mountRoomSwitcherPopover(switcherEl = null, doc = document) {
   });
 }
 
+const HUD_ROOM_KNOCK_PROMPT_HTML = `<form id="hud-room-knock-prompt" class="hud-room-knock-prompt" novalidate hidden>
+  <p id="hud-room-knock-message" class="hud-room-knock-message"></p>
+  <div id="hud-room-knock-passcode-row" class="room-custom-row" hidden>
+    <input id="hud-room-knock-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Enter room passcode" data-i18n-placeholder="room.passcodeInputPlaceholder" />
+  </div>
+  <div class="hud-room-knock-actions">
+    <button id="hud-room-knock-send" type="submit" class="room-custom-apply" data-i18n="room.knockButton">Knock to enter</button>
+    <button id="hud-room-knock-cancel" type="button" class="hud-room-secondary-btn" data-i18n="room.knockCancel">Cancel</button>
+  </div>
+</form>`;
+
 export function createHudRoomSwitcherController({
   switcherEl,
   summaryEl,
@@ -312,6 +323,19 @@ export function createHudRoomSwitcherController({
   const passcodePromptInputEl = byIdEl('hud-room-passcode-prompt-input');
   const passcodePromptSubmitEl = byIdEl('hud-room-passcode-prompt-submit');
   const passcodePromptCancelEl = byIdEl('hud-room-passcode-prompt-cancel');
+  if (
+    passcodePromptEl &&
+    !byIdEl('hud-room-knock-prompt') &&
+    typeof passcodePromptEl.insertAdjacentHTML === 'function'
+  ) {
+    passcodePromptEl.insertAdjacentHTML('afterend', HUD_ROOM_KNOCK_PROMPT_HTML);
+  }
+  const knockPromptEl = byIdEl('hud-room-knock-prompt');
+  const knockMessageEl = byIdEl('hud-room-knock-message');
+  const knockPasscodeRowEl = byIdEl('hud-room-knock-passcode-row');
+  const knockPasscodeInputEl = byIdEl('hud-room-knock-passcode-input');
+  const knockSendEl = byIdEl('hud-room-knock-send');
+  const knockCancelEl = byIdEl('hud-room-knock-cancel');
   const hostControlsEl = byIdEl('hud-room-host-controls');
   const unlistedToggleEl = byIdEl('hud-room-unlisted-toggle');
   const lockToggleEl = byIdEl('hud-room-lock-toggle');
@@ -349,10 +373,15 @@ export function createHudRoomSwitcherController({
   let errorState = null;
   let hostPasscodeErrorState = null;
   let pendingSwitch = null;
+  let pendingKnock = null;
   let promptTargetRoomId = null;
   let passcodePromptOpener = null;
+  let knockPromptTargetRoomId = null;
+  let knockPromptRequiresPasscode = false;
+  let knockPromptOpener = null;
   let pendingHostPasscodeAction = null;
   let switchTokenSeq = 0;
+  let knockTokenSeq = 0;
   let gatherCooldownUntil = 0;
   let gatherCooldownTimer = null;
 
@@ -456,7 +485,11 @@ export function createHudRoomSwitcherController({
   function setError({ key = null, vars = null, rawMessage = null, announce = true } = {}) {
     errorState = key || rawMessage ? { key, vars, rawMessage } : null;
     const errorTargetInput =
-      promptTargetRoomId && passcodePromptInputEl ? passcodePromptInputEl : inputEl;
+      promptTargetRoomId && passcodePromptInputEl
+        ? passcodePromptInputEl
+        : knockPromptTargetRoomId && knockPromptRequiresPasscode && knockPasscodeInputEl
+          ? knockPasscodeInputEl
+          : inputEl;
     setFieldErrorState({
       input: errorTargetInput,
       errorEl,
@@ -513,8 +546,215 @@ export function createHudRoomSwitcherController({
         announce: false,
       });
     }
+    if (knockPasscodeInputEl && knockPasscodeInputEl !== inputEl) {
+      setFieldErrorState({
+        input: knockPasscodeInputEl,
+        errorEl,
+        message: null,
+        announcer,
+        dedupeKey: 'hud-room-error',
+        announce: false,
+      });
+    }
     clearHostPasscodeError();
     setError();
+  }
+
+  function syncKnockPromptCopy() {
+    if (!knockPromptEl) return;
+    if (knockSendEl) knockSendEl.textContent = t('room.knockButton');
+    if (knockCancelEl) knockCancelEl.textContent = t('room.knockCancel');
+    if (knockPasscodeInputEl) {
+      knockPasscodeInputEl.placeholder = t('room.passcodeInputPlaceholder');
+    }
+    if (!knockPromptTargetRoomId) return;
+    const roomLabel = formatRoomName(knockPromptTargetRoomId);
+    if (knockMessageEl) {
+      knockMessageEl.textContent =
+        pendingKnock?.targetRoomId === knockPromptTargetRoomId
+          ? t('knock.waitingStatus', { room: roomLabel })
+          : t('room.knockPromptTitle', { room: roomLabel });
+    }
+    if (knockPasscodeRowEl) {
+      knockPasscodeRowEl.hidden = !knockPromptRequiresPasscode;
+    }
+  }
+
+  function hideKnockPrompt({ clearInputValue = true } = {}) {
+    const opener = knockPromptOpener;
+    knockPromptOpener = null;
+    knockPromptTargetRoomId = null;
+    knockPromptRequiresPasscode = false;
+    setElementHidden(knockPromptEl, true, {
+      doc: getDoc(),
+      candidates: [opener, inputEl, summaryEl],
+    });
+    if (clearInputValue && knockPasscodeInputEl) knockPasscodeInputEl.value = '';
+  }
+
+  function showKnockPrompt(roomId, { hasPasscode = false, passcode = '', errorKey = null } = {}) {
+    if (!knockPromptEl) return false;
+    hidePasscodePrompt();
+    const active = getDoc()?.activeElement ?? null;
+    const isInsidePrompt =
+      Boolean(active) &&
+      (active === knockPromptEl ||
+        (typeof knockPromptEl.contains === 'function' && knockPromptEl.contains(active)));
+    if (active && !isInsidePrompt) {
+      knockPromptOpener = active;
+    }
+    knockPromptTargetRoomId = roomId;
+    knockPromptRequiresPasscode = Boolean(hasPasscode);
+    if (knockPasscodeInputEl && passcode) {
+      knockPasscodeInputEl.value = passcode;
+    }
+    knockPromptEl.hidden = false;
+    syncKnockPromptCopy();
+    if (errorKey) {
+      setError({ key: errorKey });
+    } else {
+      clearError();
+      announcer?.announcePolite?.(t('room.knockPromptTitle', { room: formatRoomName(roomId) }), {
+        dedupeKey: 'hud-room-knock-prompt',
+      });
+    }
+    if (knockPromptRequiresPasscode && knockPasscodeInputEl) {
+      knockPasscodeInputEl.focus?.();
+    } else {
+      knockSendEl?.focus?.();
+    }
+    return true;
+  }
+
+  function cancelPendingKnock({ sendCancel = true, hidePrompt = false } = {}) {
+    const pending = pendingKnock;
+    pendingKnock = null;
+    pending?.cleanup?.();
+    if (pending?.socket) {
+      const openState = pending.socket.OPEN ?? WebSocket.OPEN;
+      if (sendCancel && pending.socket.readyState === openState) {
+        pending.socket.send(JSON.stringify({ type: 'knock_cancel' }));
+      }
+      closeRoomSocketGracefully(pending.socket, false);
+    }
+    if (hidePrompt) {
+      hideKnockPrompt();
+    } else {
+      syncKnockPromptCopy();
+    }
+    renderStatus({ announce: false });
+  }
+
+  function startKnock(roomId, passcode = '') {
+    const { hasSelf, sessionName } = getState();
+    if (!hasSelf || !sessionName || !roomId) return false;
+    cancelPendingSwitch({ notifyFailure: false });
+    clearError();
+    knockTokenSeq += 1;
+    const token = knockTokenSeq;
+    const roomLabel = formatRoomName(roomId);
+    const connection = openRoomWebSocket(roomId);
+    const cleanup = () => {
+      connection.removeEventListener('open', onOpen);
+      connection.removeEventListener('close', onClose);
+      connection.removeEventListener('message', onMessage);
+    };
+    pendingKnock = { targetRoomId: roomId, socket: connection, token, cleanup, passcode };
+    knockPromptTargetRoomId = roomId;
+    if (knockPromptEl) knockPromptEl.hidden = false;
+    syncKnockPromptCopy();
+    renderStatus();
+
+    const isPending = () => pendingKnock?.token === token && pendingKnock.socket === connection;
+    const failKnock = ({
+      key = null,
+      vars = null,
+      rawMessage = null,
+      needPasscode = false,
+    } = {}) => {
+      cleanup();
+      pendingKnock = null;
+      if (needPasscode) {
+        knockPromptRequiresPasscode = true;
+      }
+      syncKnockPromptCopy();
+      setError(key ? { key, vars } : rawMessage ? { rawMessage } : { key: 'room.switchFailed' });
+      renderStatus({ announce: false });
+      if (needPasscode && knockPasscodeInputEl) {
+        knockPasscodeInputEl.focus?.();
+      }
+      if (switcherEl?.open) {
+        onFetchRoomOccupancy?.();
+      } else {
+        const toastMsg = key ? t(key, vars) : rawMessage || t('room.switchFailed');
+        onShowToast?.(t('room.knockSummary'), toastMsg);
+      }
+    };
+    const onOpen = () => {
+      if (!isPending()) {
+        cleanup();
+        connection.close();
+        return;
+      }
+      const payload = { type: 'knock', name: sessionName };
+      if (passcode) payload.passcode = passcode;
+      connection.send(JSON.stringify(payload));
+    };
+    const onClose = () => {
+      if (isPending()) failKnock();
+    };
+    const onMessage = (event) => {
+      if (!isPending() || event.data instanceof ArrayBuffer) return;
+      let packet;
+      try {
+        packet = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (packet.type === 'knock_admitted' && packet.admissionToken) {
+        cleanup();
+        pendingKnock = null;
+        closeRoomSocketGracefully(connection, false);
+        hideKnockPrompt();
+        switchRoom(roomId, { passcode, admissionToken: packet.admissionToken });
+      } else if (packet.type === 'knock_denied') {
+        closeRoomSocketGracefully(connection, false);
+        failKnock({ key: 'knock.deniedStatus', vars: { room: roomLabel } });
+      } else if (packet.type === 'knock_expired') {
+        closeRoomSocketGracefully(connection, false);
+        const key =
+          packet.reason === 'room_closed' ? 'knock.roomClosedStatus' : 'knock.expiredStatus';
+        failKnock({ key, vars: { room: roomLabel } });
+      } else if (packet.type === 'error') {
+        closeRoomSocketGracefully(connection, false);
+        if (packet.code === 'room_not_locked') {
+          cleanup();
+          pendingKnock = null;
+          hideKnockPrompt();
+          switchRoom(roomId, { passcode });
+        } else if (packet.code === 'passcode_required') {
+          failKnock({ key: 'room.passcodeRequired', needPasscode: true });
+        } else if (packet.code === 'invalid_passcode') {
+          failKnock({ key: 'room.invalidPasscode', needPasscode: true });
+        } else if (packet.code === 'kicked_by_host') {
+          failKnock({ key: 'room.kickedError' });
+        } else if (packet.code === 'knock_rate_limited') {
+          failKnock({ key: 'knock.rateLimited' });
+        } else if (packet.code === 'knock_denied_cooldown') {
+          failKnock({ key: 'knock.deniedCooldown' });
+        } else if (packet.code === 'knock_queue_full') {
+          failKnock({ key: 'knock.queueFull' });
+        } else if (packet.code === 'room_not_found') {
+          failKnock({ key: 'knock.roomNotFound' });
+        } else {
+          failKnock({ rawMessage: packet.message || null });
+        }
+      }
+    };
+    connection.addEventListener('open', onOpen);
+    connection.addEventListener('close', onClose);
+    connection.addEventListener('message', onMessage);
+    return true;
   }
 
   function hidePasscodePrompt({ clearInputValue = true } = {}) {
@@ -558,6 +798,7 @@ export function createHudRoomSwitcherController({
     if (customUnlistedEl) customUnlistedEl.checked = false;
     if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
     hidePasscodePrompt();
+    if (!pendingKnock) hideKnockPrompt();
   }
 
   function isSwitching() {
@@ -565,6 +806,7 @@ export function createHudRoomSwitcherController({
   }
 
   function cancelPendingSwitch({ notifyFailure = true } = {}) {
+    cancelPendingKnock({ sendCancel: true, hidePrompt: false });
     const pending = pendingSwitch;
     pendingSwitch = null;
     pending?.cleanup?.();
@@ -578,7 +820,13 @@ export function createHudRoomSwitcherController({
   }
 
   function switchRoom(nextRoomId, options = {}) {
-    const { clearCustomInput = false, unlisted = false, passcode = '', topic = '' } = options;
+    const {
+      clearCustomInput = false,
+      unlisted = false,
+      passcode = '',
+      topic = '',
+      admissionToken = '',
+    } = options;
     if (onSwitchRoom) {
       onSwitchRoom(nextRoomId, options);
       return true;
@@ -594,6 +842,9 @@ export function createHudRoomSwitcherController({
     if (promptTargetRoomId && promptTargetRoomId !== normalized) {
       hidePasscodePrompt();
     }
+    if (knockPromptTargetRoomId && knockPromptTargetRoomId !== normalized) {
+      cancelPendingKnock({ sendCancel: true, hidePrompt: true });
+    }
     if (clearCustomInput) clearInput();
     if (normalized === activeRoomId) {
       cancelPendingSwitch();
@@ -602,7 +853,10 @@ export function createHudRoomSwitcherController({
     }
     if (roomSummary && !isAutoOverflowRoom(normalized)) {
       const target = roomSummary.rooms.find((r) => r.id === normalized);
-      if (target?.locked) {
+      if (target?.locked && !admissionToken) {
+        if (showKnockPrompt(normalized, { hasPasscode: Boolean(target.hasPasscode), passcode })) {
+          return false;
+        }
         setError({ key: 'room.lockedError' });
         return false;
       }
@@ -663,6 +917,7 @@ export function createHudRoomSwitcherController({
       if (unlisted) joinPayload.unlisted = true;
       if (passcode) joinPayload.passcode = passcode;
       if (topic) joinPayload.topic = topic;
+      if (admissionToken) joinPayload.admissionToken = admissionToken;
       connection.send(JSON.stringify(joinPayload));
     };
     const onClose = () => {
@@ -690,7 +945,13 @@ export function createHudRoomSwitcherController({
             passcodePromptKey: 'room.invalidPasscode',
           });
         } else if (packet.code === 'room_locked') {
-          fail({ key: 'room.lockedError' });
+          if (knockPromptEl) {
+            pendingSwitch = null;
+            showKnockPrompt(normalized, { hasPasscode: false, passcode });
+            renderStatus({ announce: false });
+          } else {
+            fail({ key: 'room.lockedError' });
+          }
         } else if (packet.code === 'kicked_by_host') {
           const retryAfterMs =
             typeof packet.retryAfterMs === 'number' && Number.isFinite(packet.retryAfterMs)
@@ -831,8 +1092,10 @@ export function createHudRoomSwitcherController({
     if (!statusEl) return;
     const state = getState();
     const pendingTargetRoomId = pendingSwitch?.targetRoomId ?? state.pendingTargetRoomId ?? null;
+    const knockingTargetRoomId = pendingKnock?.targetRoomId ?? null;
     const { roomSummary, roomFetchFailed } = state;
     const switching = Boolean(pendingTargetRoomId);
+    const knocking = Boolean(knockingTargetRoomId);
     setElementDisabled(applyEl, switching, {
       doc: getDoc(),
       candidates: [inputEl, summaryEl],
@@ -841,10 +1104,18 @@ export function createHudRoomSwitcherController({
       doc: getDoc(),
       candidates: [passcodePromptCancelEl, passcodePromptInputEl, summaryEl],
     });
+    setElementDisabled(knockSendEl, switching || knocking, {
+      doc: getDoc(),
+      candidates: [knockCancelEl, knockPasscodeInputEl, summaryEl],
+    });
     let statusText = '';
     if (switching) {
       statusText = t('room.switchingTo', {
         room: formatRoomName(pendingTargetRoomId),
+      });
+    } else if (knocking) {
+      statusText = t('knock.waitingStatus', {
+        room: formatRoomName(knockingTargetRoomId),
       });
     } else if (!roomSummary && switcherEl?.open) {
       statusText = roomFetchFailed ? t('room.unavailable') : t('room.checking');
@@ -873,6 +1144,7 @@ export function createHudRoomSwitcherController({
         room: formatRoomName(promptTargetRoomId),
       });
     }
+    syncKnockPromptCopy();
     const snapshot =
       roomSummary && (dotEl || listEl)
         ? deriveRoomOccupancySnapshot({
@@ -983,6 +1255,35 @@ export function createHudRoomSwitcherController({
 
   passcodePromptInputEl?.addEventListener('input', () => {
     if (!errorEl?.hidden || passcodePromptInputEl.hasAttribute('aria-invalid')) {
+      clearError();
+    }
+  });
+
+  knockPromptEl?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!knockPromptTargetRoomId || pendingKnock) return;
+    const passcode = knockPasscodeInputEl?.value?.trim() ?? '';
+    if (knockPromptRequiresPasscode && !passcode) {
+      setError({ key: 'room.passcodeRequired' });
+      knockPasscodeInputEl?.focus?.();
+      return;
+    }
+    startKnock(knockPromptTargetRoomId, passcode);
+  });
+
+  knockCancelEl?.addEventListener('click', () => {
+    const wasKnocking = Boolean(pendingKnock);
+    cancelPendingKnock({ sendCancel: true, hidePrompt: true });
+    clearError();
+    if (wasKnocking) {
+      announcer?.announcePolite?.(t('knock.cancelledStatus'), {
+        dedupeKey: 'hud-room-knock-cancel',
+      });
+    }
+  });
+
+  knockPasscodeInputEl?.addEventListener('input', () => {
+    if (!errorEl?.hidden || knockPasscodeInputEl.hasAttribute('aria-invalid')) {
       clearError();
     }
   });

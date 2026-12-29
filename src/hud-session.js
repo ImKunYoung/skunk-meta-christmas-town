@@ -10187,9 +10187,22 @@ export function createHudSession(bridge) {
     arrive(packet, { isReconnect: false, isRoomSwitch: true });
   }
 
+  function sendKnockDecision(knockId, decision) {
+    if (!knockId || (decision !== 'admit' && decision !== 'deny')) return;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'knock_decision', knockId, decision }));
+    }
+  }
+
   function connectRoom(
     name,
-    { isReconnect = false, isRoomSwitch = false, earlyJoin = null, passcode = '' } = {},
+    {
+      isReconnect = false,
+      isRoomSwitch = false,
+      earlyJoin = null,
+      passcode = '',
+      admissionToken = '',
+    } = {},
   ) {
     const currentRoomId = getActiveRoomId();
     if (!isReconnect) {
@@ -10235,7 +10248,11 @@ export function createHudSession(bridge) {
           : { type: 'join', name };
       const effectivePasscode =
         passcode || document.getElementById('room-passcode-input')?.value.trim() || '';
+      const effectiveAdmissionToken = admissionToken || handoff?.admissionToken || '';
       if (!resumeToken && effectivePasscode) payload.passcode = effectivePasscode;
+      if (!resumeToken && effectiveAdmissionToken) {
+        payload.admissionToken = effectiveAdmissionToken;
+      }
       connection.send(JSON.stringify(payload));
     };
 
@@ -10404,6 +10421,12 @@ export function createHudSession(bridge) {
             message = t('moderation.hostUnkickedPeer', { name: packet.targetName || '' });
           } else if (packet.action === 'transfer_host') {
             message = t('moderation.hostTransferredPeer', { name: packet.targetName || '' });
+          } else if (packet.action === 'knock_admit') {
+            message = t('knock.hostAdmittedToast', { name: packet.targetName || '' });
+          } else if (packet.action === 'knock_deny') {
+            message = t('knock.hostDeniedToast', { name: packet.targetName || '' });
+          } else if (packet.action === 'knock_room_full') {
+            message = t('knock.hostRoomFullToast', { name: packet.targetName || '' });
           }
           if (message) {
             showToast(message, '', { key: `host-mod-result:${packet.action}`, scope: 'room' });
@@ -10411,6 +10434,45 @@ export function createHudSession(bridge) {
               dedupeKey: 'host-moderation-result',
               forceRepeat: true,
             });
+          }
+          break;
+        }
+        case 'knock_request': {
+          const knockId = typeof packet.knockId === 'string' ? packet.knockId.trim() : '';
+          if (!knockId) break;
+          const visitorName = typeof packet.name === 'string' ? packet.name.trim() : '';
+          const roomLabel = formatRoomName(packet.roomId || getActiveRoomId());
+          showToast(
+            t('knock.toastTitle', { name: visitorName }),
+            t('knock.toastDetail', { room: roomLabel }),
+            {
+              iconId: 'icon-bell',
+              key: `knock:${knockId}`,
+              scope: 'room',
+              actions: [
+                {
+                  label: t('knock.admitAction'),
+                  ariaLabel: t('knock.admitActionAria', { name: visitorName }),
+                  onAction: () => sendKnockDecision(knockId, 'admit'),
+                },
+                {
+                  label: t('knock.denyAction'),
+                  ariaLabel: t('knock.denyActionAria', { name: visitorName }),
+                  secondary: true,
+                  onAction: () => sendKnockDecision(knockId, 'deny'),
+                },
+              ],
+            },
+          );
+          if (!quietMode && !self?.quietMode && self?.status !== 'busy') {
+            cocoAudio.playPresenceAlert?.();
+          }
+          break;
+        }
+        case 'knock_resolved': {
+          const knockId = typeof packet.knockId === 'string' ? packet.knockId.trim() : '';
+          if (knockId) {
+            toastController.dismissByKey(`knock:${knockId}`);
           }
           break;
         }
@@ -12825,10 +12887,10 @@ export function createHudSession(bridge) {
   }
 
   return {
-    join(name, { earlyJoin = null, passcode = '' } = {}) {
+    join(name, { earlyJoin = null, passcode = '', admissionToken = '' } = {}) {
       sessionName = name;
       resumeToken = null;
-      connectRoom(name, { isReconnect: false, earlyJoin, passcode });
+      connectRoom(name, { isReconnect: false, earlyJoin, passcode, admissionToken });
     },
     hasActiveSocket() {
       return Boolean(socket);
