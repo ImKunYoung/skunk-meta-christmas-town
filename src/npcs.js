@@ -291,6 +291,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     floorAt = defaultFloorAt,
     moveFloor = defaultMoveFloor,
     findStandableOffset = defaultFindStandableOffset,
+    npcs = npcDefs,
     spots: providedSpots = null,
     pathfinder: providedPathfinder = null,
     pathfinderOptions = DEFAULT_PATHFINDER_OPTIONS,
@@ -320,8 +321,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     return bestYaw;
   }
 
-  for (let i = 0; i < npcDefs.length; i++) {
-    const def = npcDefs[i];
+  for (let i = 0; i < npcs.length; i++) {
+    const def = npcs[i];
     const { pieces, hasAccordion } = buildNpcDescriptors(def, getBucketIndex);
     const start = def.path[0] ?? [0, 0, def.floor];
     const isMoving = canMoveDef(def);
