@@ -347,6 +347,8 @@ test('resident and alebrije completion milestones fire once on transition to tot
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const triggerMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(triggerMatch, 'Expected triggerInteraction in src/hud-session.js');
+  const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
+  assert.ok(recordMatch, 'Expected recordAlebrijeSighting in src/hud-session.js');
   const sightingMatch = hudSrc.match(/function checkAlebrijeSighting\(\)\s*\{[\s\S]*?\n {4}\}/);
   assert.ok(sightingMatch, 'Expected checkAlebrijeSighting in src/hud-session.js');
 
@@ -461,7 +463,10 @@ test('resident and alebrije completion milestones fire once on transition to tot
     showToast: (title, detail) => alToasts.push({ title, detail }),
   };
 
-  const checkAlebrijeSighting = vm.runInNewContext(`(${sightingMatch[0]})`, alSandbox);
+  const checkAlebrijeSighting = vm.runInNewContext(
+    `(() => {\n${recordMatch[0]}\nreturn (${sightingMatch[0]});\n})()`,
+    alSandbox,
+  );
   checkAlebrijeSighting();
   assert.equal(spottedAlebrijes.size, alebrijes.length);
   assert.equal(

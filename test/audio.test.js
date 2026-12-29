@@ -2539,10 +2539,15 @@ test('checkInteractions decouples station_bell and alebrije_swoop from ev.notes,
   sandbox.el = () => null;
 
   // Extract sections 2 and 3b by running checkInteractions with a short-circuit before section 4
+  const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
+  assert.ok(recordMatch, 'expected recordAlebrijeSighting() in src/hud-session.js');
   const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
   assert.ok(idxSection4 > 0, 'expected section 4 marker in checkInteractions');
   const trimmedFn = `${fnMatch[0].slice(0, idxSection4)}\n  }`;
-  const checkInteractions = vm.runInNewContext(`(${trimmedFn})`, sandbox);
+  const checkInteractions = vm.runInNewContext(
+    `(() => {\n${recordMatch[0]}\nreturn (${trimmedFn});\n})()`,
+    sandbox,
+  );
 
   // Trigger all 7 alebrije_swoop events on first visit (including the 3 with ev.notes)
   for (const ev of swoopEvents) {

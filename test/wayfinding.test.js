@@ -1599,6 +1599,8 @@ test('alebrije waypoint anchors 3D beacon on resolved ground floor and auto-clea
 
   // Exercise the real checkInteractions() sighting block from src/hud-session.js
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
+  assert.ok(recordMatch, 'expected recordAlebrijeSighting() in src/hud-session.js');
   const fnMatch = hudSrc.match(/function checkInteractions\(\)\s*\{[\s\S]*?\n {2}\}/);
   assert.ok(fnMatch, 'expected checkInteractions() in src/hud-session.js');
   const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
@@ -1655,7 +1657,10 @@ test('alebrije waypoint anchors 3D beacon on resolved ground floor and auto-clea
     Map,
     Infinity,
   };
-  const checkInteractions = vm.runInNewContext(`(${trimmedFn})`, sandbox);
+  const checkInteractions = vm.runInNewContext(
+    `(() => {\n${recordMatch[0]}\nreturn (${trimmedFn});\n})()`,
+    sandbox,
+  );
 
   // Spotting an untracked alebrije must leave the active waypoint and beacon unchanged
   nextSighting = {
