@@ -112,6 +112,16 @@
               <span class="chevron" aria-hidden="true">⌄</span>
             </summary>
             <div class="room-switcher-body">
+              <div id="room-saved-section" class="room-saved-section" hidden>
+                <div id="room-favorites-group" class="room-saved-group" hidden>
+                  <div class="room-list-label eyebrow" data-i18n="room.favoritesLabel">Favorites</div>
+                  <div id="room-favorites-list" class="room-chips" role="group" aria-label="Favorites" data-i18n-aria-label="room.favoritesLabel"></div>
+                </div>
+                <div id="room-recent-group" class="room-saved-group" hidden>
+                  <div class="room-list-label eyebrow" data-i18n="room.recentRoomsLabel">Recent rooms</div>
+                  <div id="room-recent-list" class="room-chips" role="group" aria-label="Recent rooms" data-i18n-aria-label="room.recentRoomsLabel"></div>
+                </div>
+              </div>
               <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
               <div id="room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
               <div class="room-custom-group">
