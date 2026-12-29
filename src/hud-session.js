@@ -1,6 +1,7 @@
 import {
   CHAT_PIN_LIMIT,
   CHAT_SNIPPET_MAX_LENGTH,
+  computeReactionPan,
   EMOTE_PICKER_REACTIONS,
   getChatReactionLabelKey,
   getNamedEmoteForEmoji,
@@ -2356,13 +2357,14 @@ export function createHudSession(bridge) {
         }
         const activePartnerId = chatChannels.getActiveDmPartnerId();
         const frag = document.createDocumentFragment();
+        const ce = (tag) => document.createElement(tag);
 
-        const allBtn = document.createElement('button');
+        const allBtn = ce('button');
         allBtn.type = 'button';
         allBtn.className = 'chat-dm-chip';
         allBtn.dataset.dmPartner = '';
         allBtn.setAttribute('aria-pressed', String(activePartnerId === null));
-        const allLabel = document.createElement('span');
+        const allLabel = ce('span');
         allLabel.className = 'chat-dm-chip-label';
         allLabel.textContent = t('chat.dmThreadAll');
         allBtn.append(allLabel);
@@ -2372,17 +2374,17 @@ export function createHudSession(bridge) {
           const livePeer = others.get(partner.id);
           const displayName = livePeer?.name || partner.name;
           const isSelected = activePartnerId === partner.id;
-          const btn = document.createElement('button');
+          const btn = ce('button');
           btn.type = 'button';
           btn.className = 'chat-dm-chip';
           btn.dataset.dmPartner = partner.id;
           btn.setAttribute('aria-pressed', String(isSelected));
-          const label = document.createElement('span');
+          const label = ce('span');
           label.className = 'chat-dm-chip-label';
           label.textContent = displayName;
           btn.append(label);
           if (partner.unreadCount > 0 && !isSelected) {
-            const badge = document.createElement('span');
+            const badge = ce('span');
             badge.className = 'chat-dm-chip-badge';
             badge.setAttribute('aria-hidden', 'true');
             badge.textContent = formatUnreadBadgeCount(partner.unreadCount);
@@ -4500,6 +4502,20 @@ export function createHudSession(bridge) {
     return false;
   }
 
+  const REMOTE_NPC_REACTION_AUDIBLE_RANGE = 24;
+
+  function playNpcEmoteAudio(npcReaction, remote = false) {
+    const pan = computeReactionPan(
+      self,
+      npcReaction,
+      world.yaw,
+      remote ? REMOTE_NPC_REACTION_AUDIBLE_RANGE : Infinity,
+    );
+    if (pan === null) return false;
+    cocoAudio.playNpcTalkChime?.(npcReaction.soundKind, pan);
+    return true;
+  }
+
   async function capturePhotoNow(mode = 'download') {
     if (!self || !world || photoCapturing) return;
     if (world.contextLost) {
@@ -4931,11 +4947,12 @@ export function createHudSession(bridge) {
       }
       return;
     }
+    const ce = (tag) => document.createElement(tag);
     spotAction.replaceChildren();
-    const label = document.createElement('span');
+    const label = ce('span');
     label.append(...buildLangNodes(action.segments ?? segmentText(action.label)));
     if (characterShortcutsEnabled && !isTouch) {
-      const kbd = document.createElement('kbd');
+      const kbd = ce('kbd');
       kbd.textContent = 'E';
       spotAction.append(kbd);
     }
@@ -4944,14 +4961,14 @@ export function createHudSession(bridge) {
 
     if (total > 1) {
       spotCycle.replaceChildren();
-      const cycleLabel = document.createElement('span');
+      const cycleLabel = ce('span');
       cycleLabel.textContent = t('prompt.nextCycle', { index: index + 1, total });
-      const cycleIcon = document.createElement('span');
+      const cycleIcon = ce('span');
       cycleIcon.setAttribute('aria-hidden', 'true');
       cycleIcon.textContent = '⟳';
       spotCycle.append(cycleLabel, ' ', cycleIcon);
       if (characterShortcutsEnabled && !isTouch) {
-        const qKbd = document.createElement('kbd');
+        const qKbd = ce('kbd');
         qKbd.textContent = 'Q';
         spotCycle.append(' ', qKbd);
         spotCycle.setAttribute('aria-keyshortcuts', 'q');
@@ -7330,7 +7347,7 @@ export function createHudSession(bridge) {
     });
   }
 
-  const namesOverlay = document.getElementById('names');
+  const namesOverlay = get('names');
   namesOverlay?.addEventListener('click', (event) => {
     const btn =
       event.target instanceof Element
@@ -8802,8 +8819,9 @@ export function createHudSession(bridge) {
   }
 
   function ensureReplyTargetDom() {
+    const ce = (tag) => document.createElement(tag);
     if (!chatReplyTargetBar && chatBody) {
-      chatReplyTargetBar = document.createElement('div');
+      chatReplyTargetBar = ce('div');
       chatReplyTargetBar.id = 'chat-reply-target';
       chatReplyTargetBar.className = 'chat-reply-target';
       chatReplyTargetBar.setAttribute('role', 'region');
@@ -8817,20 +8835,20 @@ export function createHudSession(bridge) {
       }
     }
     if (!chatReplyTargetBar || chatReplyTargetLabel) return;
-    const contentEl = document.createElement('div');
+    const contentEl = ce('div');
     contentEl.className = 'chat-reply-target-content';
 
-    chatReplyTargetLabel = document.createElement('span');
+    chatReplyTargetLabel = ce('span');
     chatReplyTargetLabel.id = 'chat-reply-target-label';
     chatReplyTargetLabel.className = 'chat-reply-target-label';
 
-    chatReplyTargetSnippet = document.createElement('span');
+    chatReplyTargetSnippet = ce('span');
     chatReplyTargetSnippet.id = 'chat-reply-target-snippet';
     chatReplyTargetSnippet.className = 'chat-reply-target-snippet';
 
     contentEl.append(chatReplyTargetLabel, chatReplyTargetSnippet);
 
-    chatReplyTargetClear = document.createElement('button');
+    chatReplyTargetClear = ce('button');
     chatReplyTargetClear.type = 'button';
     chatReplyTargetClear.id = 'chat-reply-target-clear';
     chatReplyTargetClear.className = 'chat-reply-target-clear target-min';
@@ -8843,8 +8861,9 @@ export function createHudSession(bridge) {
   }
 
   function ensurePinnedBarDom() {
+    const ce = (tag) => document.createElement(tag);
     if (!chatPinnedBar && chatBody) {
-      chatPinnedBar = document.createElement('div');
+      chatPinnedBar = ce('div');
       chatPinnedBar.id = 'chat-pinned-bar';
       chatPinnedBar.className = 'chat-pinned-bar';
       chatPinnedBar.setAttribute('role', 'region');
@@ -8856,10 +8875,10 @@ export function createHudSession(bridge) {
       }
     }
     if (!chatPinnedBar || chatPinnedJumpLatest) return;
-    const headerEl = document.createElement('div');
+    const headerEl = ce('div');
     headerEl.className = 'chat-pinned-header';
 
-    chatPinnedJumpLatest = document.createElement('button');
+    chatPinnedJumpLatest = ce('button');
     chatPinnedJumpLatest.type = 'button';
     chatPinnedJumpLatest.id = 'chat-pinned-jump-latest';
     chatPinnedJumpLatest.className = 'chat-pinned-summary target-min';
@@ -8868,16 +8887,16 @@ export function createHudSession(bridge) {
       if (messageId) jumpToChatMessage(messageId);
     });
 
-    chatPinnedBadge = document.createElement('span');
+    chatPinnedBadge = ce('span');
     chatPinnedBadge.className = 'chat-pinned-badge';
 
-    chatPinnedLatestText = document.createElement('span');
+    chatPinnedLatestText = ce('span');
     chatPinnedLatestText.id = 'chat-pinned-latest-text';
     chatPinnedLatestText.className = 'chat-pinned-latest-text';
 
     chatPinnedJumpLatest.append(chatPinnedBadge, chatPinnedLatestText);
 
-    chatPinnedUnpinLatest = document.createElement('button');
+    chatPinnedUnpinLatest = ce('button');
     chatPinnedUnpinLatest.type = 'button';
     chatPinnedUnpinLatest.id = 'chat-pinned-unpin-latest';
     chatPinnedUnpinLatest.className = 'chat-pinned-unpin target-min';
@@ -8888,7 +8907,7 @@ export function createHudSession(bridge) {
       if (messageId) sendChatPin(messageId, false);
     });
 
-    chatPinnedToggle = document.createElement('button');
+    chatPinnedToggle = ce('button');
     chatPinnedToggle.type = 'button';
     chatPinnedToggle.id = 'chat-pinned-toggle';
     chatPinnedToggle.className = 'chat-pinned-toggle target-min';
@@ -8902,7 +8921,7 @@ export function createHudSession(bridge) {
 
     headerEl.append(chatPinnedJumpLatest, chatPinnedUnpinLatest, chatPinnedToggle);
 
-    chatPinnedList = document.createElement('ol');
+    chatPinnedList = ce('ol');
     chatPinnedList.id = 'chat-pinned-list';
     chatPinnedList.className = 'chat-pinned-list';
     chatPinnedList.hidden = true;
@@ -10451,9 +10470,9 @@ export function createHudSession(bridge) {
     stopOccupancyPolling();
     resumeToken = packet.resumeToken ?? null;
     roomSettings = normalizeRoomSettings(packet.roomSettings);
-    const arrivalPasscodeField = document.getElementById('room-passcode-field');
-    const arrivalPasscodeInput = document.getElementById('room-passcode-input');
-    const arrivalPasscodeError = document.getElementById('room-passcode-error');
+    const arrivalPasscodeField = get('room-passcode-field');
+    const arrivalPasscodeInput = get('room-passcode-input');
+    const arrivalPasscodeError = get('room-passcode-error');
     if (arrivalPasscodeField) {
       arrivalPasscodeField.hidden = true;
       delete arrivalPasscodeField.dataset.required;
@@ -10981,9 +11000,9 @@ export function createHudSession(bridge) {
     }
     setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null, announcer });
     if (errorCode === 'passcode_required' || errorCode === 'invalid_passcode') {
-      const passcodeField = document.getElementById('room-passcode-field');
-      const passcodeInput = document.getElementById('room-passcode-input');
-      const passcodeError = document.getElementById('room-passcode-error');
+      const passcodeField = get('room-passcode-field');
+      const passcodeInput = get('room-passcode-input');
+      const passcodeError = get('room-passcode-error');
       if (passcodeField) {
         passcodeField.hidden = false;
         passcodeField.dataset.required = '1';
@@ -11095,8 +11114,7 @@ export function createHudSession(bridge) {
         : getPendingInvite()
           ? { type: 'join', name, invite: getPendingInvite() }
           : { type: 'join', name };
-      const effectivePasscode =
-        passcode || document.getElementById('room-passcode-input')?.value.trim() || '';
+      const effectivePasscode = passcode || get('room-passcode-input')?.value.trim() || '';
       const effectiveAdmissionToken = admissionToken || handoff?.admissionToken || '';
       if (!resumeToken && effectivePasscode) payload.passcode = effectivePasscode;
       if (!resumeToken && effectiveAdmissionToken) {
@@ -11824,6 +11842,7 @@ export function createHudSession(bridge) {
           if (packet.id && self && packet.id === self.id) {
             const reaction = world.triggerLocalEmote(packet.emote, self);
             playAlebrijeEmoteAudio(reaction, false);
+            playNpcEmoteAudio(reaction?.npcReaction, false);
             if (world.cameraMode === 'third-person') {
               highlightEmoteButton(packet.emote);
             } else {
@@ -11832,6 +11851,7 @@ export function createHudSession(bridge) {
           } else if (packet.id) {
             const reaction = world.triggerEmote(packet.id, packet.emote, others.get(packet.id));
             playAlebrijeEmoteAudio(reaction, true);
+            playNpcEmoteAudio(reaction?.npcReaction, true);
           }
           break;
         case 'meeting_slide':

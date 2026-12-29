@@ -14,6 +14,12 @@ import {
   saveProgress,
   spotCategory,
 } from '../src/journal.js';
+import {
+  isMusicalPerformer,
+  MUSICAL_SOUNDS,
+  NPC_SOUND_CATEGORIES,
+  resolveNpcSoundCategory,
+} from '../src/npc-performers.js';
 import { createNpcSystem } from '../src/npcs.js';
 import { withMockDom } from './helpers/mock-dom.js';
 import { worldCounts, worldIds } from './helpers/world-manifest.js';
@@ -760,6 +766,64 @@ test('finishNpcTalk wired to createNpcSystem().talk delivers EN and KO context.r
   } finally {
     setLocale(prevLocale);
   }
+});
+
+test('isMusicalPerformer and resolveNpcSoundCategory match 3D nameplates and pruned arrival NPCs', () => {
+  const prunedPropSounds = new Set([
+    'guitar',
+    'violin',
+    'trumpet',
+    'accordion',
+    'maracas',
+    'coffee',
+  ]);
+  withMockDom(() => {
+    const scene = new THREE.Scene();
+    const namesContainer = { append: () => {} };
+    const npcSystem = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = npcSystem.getAgents();
+    assert.equal(agents.length, npcs.length);
+
+    let performerCount = 0;
+    const seenSounds = new Set();
+    for (const agent of agents) {
+      const expectedMusical = isMusicalPerformer(agent.def);
+      assert.equal(
+        agent.isMusical,
+        expectedMusical,
+        `agent.isMusical must match isMusicalPerformer for ${agent.id}`,
+      );
+      assert.equal(
+        agent.label.textContent.startsWith('♪ '),
+        expectedMusical,
+        `3D nameplate ♪ prefix must match isMusicalPerformer for ${agent.id}`,
+      );
+      if (expectedMusical) performerCount += 1;
+
+      const sound = resolveNpcSoundCategory(agent.def);
+      assert.ok(
+        sound && NPC_SOUND_CATEGORIES.has(sound),
+        `expected sound category for ${agent.id}`,
+      );
+      seenSounds.add(sound);
+
+      // Simulate vite.config.js pruning redundant sound when sound === prop
+      if (agent.def.sound === agent.def.prop && prunedPropSounds.has(agent.def.prop)) {
+        const pruned = { ...agent.def, sound: undefined };
+        assert.equal(resolveNpcSoundCategory(pruned), sound);
+        assert.equal(isMusicalPerformer(pruned), expectedMusical);
+      }
+    }
+
+    assert.ok(
+      performerCount >= 41,
+      `expected at least 41 musical performers, got ${performerCount}`,
+    );
+    assert.equal(MUSICAL_SOUNDS.size, 6);
+    assert.equal(seenSounds.size, 13);
+    assert.equal(isMusicalPerformer(null), false);
+    assert.equal(resolveNpcSoundCategory(null), null);
+  });
 });
 
 test('finishNpcTalk unlocks Talk 1 context.repeat for syncMetNpcs-restored residents and resumes core and district lines', () => {
