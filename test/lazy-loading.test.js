@@ -920,12 +920,14 @@ test('every key passed to createHudSession in src/main.js is read in src/hud-ses
 test('detectLocaleDataParts registers compact NPC_KO role and loadNpcDialogue merges lines and context lazily', async () => {
   const npc = district.npcs[0];
   const strippedNpc = { id: npc.id, name: npc.name };
+  const npcWithLines = { ...npc, lines: NPC_DIALOGUE_KO[npc.id].lines };
   registerLocaleData(null);
   registerDistrictKoData(null);
   registerNpcDialogue(null);
   try {
     // Fallback to def.lines when neither NPC_KO nor dialogue is loaded
-    assert.deepEqual(localizeNpc(npc, 'ko').lines, npc.lines);
+    assert.deepEqual(localizeNpc(npcWithLines, 'ko').lines, npcWithLines.lines);
+    assert.deepEqual(localizeNpc(npc, 'ko').lines, []);
 
     // Safe fallback for stripped NPC before locale-data-ko loads (district-ko omits npcs)
     registerDistrictKoData({ events: {}, alebrijes: {} });
@@ -935,7 +937,7 @@ test('detectLocaleDataParts registers compact NPC_KO role and loadNpcDialogue me
       lines: [],
     });
 
-    // Registering compact NPC_KO alone detects the 'ko' locale data part and returns role without dialogue
+    // Registering compact NPC_KO alone detects the 'ko' locale data part and preserves def.lines fallback
     registerLocaleData({ NPC_KO: realLocaleDataKo.NPC_KO });
     registerLocaleData(realLocaleDataShared, 'shared');
     assert.equal(hasLocaleData('ko'), true);
@@ -944,11 +946,12 @@ test('detectLocaleDataParts registers compact NPC_KO role and loadNpcDialogue me
     assert.equal(roleOnly.role, realLocaleDataKo.NPC_KO[npc.id].role);
     assert.deepEqual(roleOnly.lines, []);
     assert.equal(roleOnly.context, undefined);
+    assert.deepEqual(localizeNpc(npcWithLines, 'ko').lines, npcWithLines.lines);
 
     // Full NPC def falls back to def.lines while keeping Korean role when KO dialogue is unloaded
-    const koWithDefLines = localizeNpc(npc, 'ko');
+    const koWithDefLines = localizeNpc(npcWithLines, 'ko');
     assert.equal(koWithDefLines.role, realLocaleDataKo.NPC_KO[npc.id].role);
-    assert.deepEqual(koWithDefLines.lines, npc.lines);
+    assert.deepEqual(koWithDefLines.lines, npcWithLines.lines);
 
     // When EN dialogue is loaded before KO dialogue, Korean mode falls back to EN lines and context
     registerNpcDialogue('en', NPC_DIALOGUE_EN);
@@ -1133,6 +1136,130 @@ test('triggerInteraction awaits loadNpcDialogue, sets aria-busy, surfaces retrya
   nextSpeechText = '';
   triggerInteraction();
   assert.equal(toasts.length, 3);
+});
+
+test('triggerInteraction finishes NPC talk after mid-load locale switches, handles rapid switches, guards room leave, and skips empty speech', async () => {
+  const hudSrc = await readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8');
+  const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
+
+  let activeLocale = 'en';
+  const loadedLocales = new Set();
+  const loadRequests = [];
+  const pendingResolvers = new Map();
+  const toasts = [];
+  let nextSpeechText = null;
+  const npcAgent = {
+    def: { id: 'npc-hector' },
+    lineCursor: 0,
+    x: 2,
+    north: 2,
+    floor: 0,
+  };
+
+  const sandbox = {
+    self: { x: 0, north: 0, floor: 0, angle: 0 },
+    activeAction: { type: 'npc', npc: npcAgent },
+    npcTalkPending: false,
+    place: 'Marigold Bridge',
+    regionAt: () => ['Marigold Bridge'],
+    discoveredSpots: new Set(),
+    metNpcs: new Set(),
+    npcs: district.npcs,
+    NPC_TALK_CELEBRATE: {},
+    getLocale: () => activeLocale,
+    hasNpcDialogue: (loc) => loadedLocales.has(loc),
+    loadNpcDialogue: (loc) => {
+      loadRequests.push(loc);
+      return new Promise((resolve) => {
+        pendingResolvers.set(loc, () => {
+          loadedLocales.add(loc);
+          resolve();
+        });
+      });
+    },
+    world: {
+      npcs: {
+        talk(agent) {
+          agent.lineCursor += 1;
+          return {
+            name: 'Héctor',
+            role: activeLocale === 'ko' ? '길잡이 기타리스트' : 'Guide Guitarist',
+            sound: 'guitar',
+            text: nextSpeechText ?? `${activeLocale}:Line ${agent.lineCursor}`,
+          };
+        },
+      },
+      alebrijes: { hasNearby: () => false },
+      celebrate: () => {},
+    },
+    cocoAudio: { playNpcTalkChime: () => {} },
+    persistJournalProgress: () => {},
+    districtMap: { syncProgress: () => {} },
+    t,
+    showToast: (title, detail) => toasts.push({ title, detail }),
+  };
+
+  const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+  // 1. Mid-load locale switch (en -> ko): awaits ko dialogue and completes talk in ko.
+  triggerInteraction();
+  assert.deepEqual(loadRequests, ['en']);
+  assert.equal(sandbox.npcTalkPending, true);
+  activeLocale = 'ko';
+  pendingResolvers.get('en')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(loadRequests, ['en', 'ko']);
+  assert.equal(sandbox.npcTalkPending, true);
+  assert.equal(toasts.length, 0);
+  pendingResolvers.get('ko')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].detail, 'ko:Line 1');
+
+  // 2. Rapid switches (ko -> en -> ko) while loading: clears npcTalkPending cleanly and finishes once stabilized.
+  loadedLocales.clear();
+  loadRequests.length = 0;
+  pendingResolvers.clear();
+  activeLocale = 'ko';
+  triggerInteraction();
+  activeLocale = 'en';
+  pendingResolvers.get('ko')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(loadRequests, ['ko', 'en']);
+  assert.equal(sandbox.npcTalkPending, true);
+  activeLocale = 'ko';
+  pendingResolvers.get('en')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(toasts.length, 2);
+  assert.equal(toasts[1].detail, 'ko:Line 2');
+
+  // 3. Player leaves room (self becomes null) mid-load: clears npcTalkPending and skips finishNpcTalk.
+  loadedLocales.clear();
+  loadRequests.length = 0;
+  pendingResolvers.clear();
+  activeLocale = 'en';
+  triggerInteraction();
+  assert.equal(sandbox.npcTalkPending, true);
+  sandbox.self = null;
+  activeLocale = 'ko';
+  pendingResolvers.get('en')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(loadRequests, ['en']);
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(toasts.length, 2);
+
+  // 4. Empty speech text is skipped without showing a toast or marking NPC met.
+  sandbox.self = { x: 0, north: 0, floor: 0, angle: 0 };
+  sandbox.metNpcs.clear();
+  loadedLocales.add('en');
+  activeLocale = 'en';
+  nextSpeechText = '   ';
+  triggerInteraction();
+  assert.equal(toasts.length, 2);
+  assert.equal(sandbox.metNpcs.size, 0);
 });
 
 test('createDistrictSystemsLoader loads transit and npcs in parallel, applies latest scale/density/locale, reuses instances, and recovers from rejections', async () => {
