@@ -350,10 +350,37 @@ test('station-stair and terrace-bridge overlays pool into bounded draw calls wit
     'bridge-west-x34-n-t6',
     'bridge-east-x44-s-t6',
     'bridge-east-x44-n-t6',
+    'bridge-east-x44-south-t6',
   ]) {
     assert.ok(
-      terraceBridges.some((b) => b.id === id && b.floor === 23.4),
-      `expected Terrace 6 terrace-bridge overlay ${id} at floor 23.4`,
+      terraceBridges.some(
+        (b) => b.id === id && b.floor === 23.4 && b.discovery?.type === 'structural',
+      ),
+      `expected Terrace 6 terrace-bridge overlay ${id} at floor 23.4 with structural discovery`,
+    );
+  }
+  for (const [id, floor] of [
+    ['bridge-west-y45-t2', 1.8],
+    ['bridge-west-y123-t2', 1.8],
+    ['bridge-west-y201-t2', 1.8],
+    ['bridge-west-x39-s-t2', 1.8],
+    ['bridge-west-y240-t2', 1.8],
+    ['bridge-east-x39-s-t2', 1.8],
+    ['bridge-east-y201-t2', 1.8],
+    ['bridge-east-y240-t2', 1.8],
+    ['bridge-east-x39-s-t3', 7.2],
+    ['bridge-east-y201-t3', 7.2],
+    ['bridge-east-y240-t3', 7.2],
+    ['bridge-west-x39-s-t3', 7.2],
+    ['bridge-west-y240-t3', 7.2],
+    ['bridge-west-y45-t5', 18],
+    ['bridge-west-y123-t5', 18],
+  ]) {
+    assert.ok(
+      terraceBridges.some(
+        (b) => b.id === id && b.floor === floor && b.discovery?.type === 'structural',
+      ),
+      `expected terrace-bridge overlay ${id} at floor ${floor} with structural discovery`,
     );
   }
 

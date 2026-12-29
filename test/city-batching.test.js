@@ -2292,8 +2292,9 @@ test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and be
   const RUNTIME_BENCH_DRAW_CALLS = 1;
   const RUNTIME_DRAW_CALL_CEILING = OVERLAY_DRAW_CALL_CEILING + RUNTIME_BENCH_DRAW_CALLS;
   const COMBINED_DRAW_CALL_CEILING = STATIC_DRAW_CALL_CEILING + RUNTIME_DRAW_CALL_CEILING;
-  // Current runtime baseline is 26,544 triangles (20,784 batched overlays + 5,760 benches).
-  const RUNTIME_TRIANGLE_CEILING = 40_000;
+  // Current runtime baseline is 44,512 triangles (37,672 batched overlays + 6,840 benches)
+  // including all 33 pooled terrace-bridge skywalks (+0 draw calls).
+  const RUNTIME_TRIANGLE_CEILING = 50_000;
 
   const { city } = reconstructCiudadScene();
   await optimizeInstancingAsync(city);

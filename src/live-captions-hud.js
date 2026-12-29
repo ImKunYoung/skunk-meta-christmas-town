@@ -1,6 +1,12 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
+import { copyTextToClipboard } from './diagnostics.js';
 import { mountTemplateNodes } from './hud-template-mount.js';
-import { createVoiceCaptionCapture } from './live-captions-capture.js';
+import {
+  CAPTION_LANGUAGE_AUTO,
+  createVoiceCaptionCapture,
+  normalizeCaptionLanguage,
+  resolveCaptionLocale,
+} from './live-captions-capture.js';
 import {
   computePeerVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
@@ -33,18 +39,110 @@ export function mountLiveCaptionsTray(container = null, doc = document) {
 export const CAPTION_HOLD_MS = 6_000;
 export const CAPTION_FADE_LEAD_MS = 900;
 export const MAX_CAPTION_LINES = 3;
+export const MAX_TRANSCRIPT_ENTRIES = 500;
+
+export function formatTranscriptTimestamp(timestampMs) {
+  const date = new Date(Number.isFinite(timestampMs) ? timestampMs : Date.now());
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function buildTranscriptFilename(timestampMs = Date.now()) {
+  const date = new Date(Number.isFinite(timestampMs) ? timestampMs : Date.now());
+  const yyyy = date.getFullYear();
+  const mo = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mi = String(date.getMinutes()).padStart(2, '0');
+  return `coco-transcript-${yyyy}${mo}${dd}-${hh}${mi}.txt`;
+}
+
+export function formatTranscriptText(
+  entries,
+  {
+    t = (key, vars = {}) =>
+      key === 'activeSpeakers.spotlightTag' ? `Spotlight · ${vars.name}` : key,
+    localizeSpot = (spot) => ({ name: spot?.name ?? '' }),
+    spotlightById = null,
+    formatTime = formatTranscriptTimestamp,
+  } = {},
+) {
+  if (!Array.isArray(entries) || entries.length === 0) return '';
+  return entries
+    .map((entry) => {
+      const time = formatTime(entry.timestamp);
+      const name = String(entry.name ?? '');
+      let tag = '';
+      if (entry.spotlightZoneId && spotlightById?.has?.(entry.spotlightZoneId)) {
+        const zone = spotlightById.get(entry.spotlightZoneId);
+        const venueName = String(localizeSpot(zone)?.name ?? '');
+        tag = t('activeSpeakers.spotlightTag', { name: venueName });
+      } else if (entry.spotlightTag) {
+        tag = String(entry.spotlightTag);
+      }
+      return tag ? `[${time}] ${name} (${tag}): ${entry.text}` : `[${time}] ${name}: ${entry.text}`;
+    })
+    .join('\n');
+}
+
+export function downloadTranscriptFile(
+  text,
+  filename = buildTranscriptFilename(),
+  {
+    doc = typeof document !== 'undefined' ? document : null,
+    urlApi = typeof URL !== 'undefined' ? URL : null,
+  } = {},
+) {
+  if (!text || !doc?.createElement || typeof urlApi?.createObjectURL !== 'function') {
+    return false;
+  }
+  const blob = new Blob([`${text}\n`], { type: 'text/plain;charset=utf-8' });
+  const objectUrl = urlApi.createObjectURL(blob);
+  const link = doc.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  if (link.style) {
+    link.style.display = 'none';
+  }
+  doc.body?.append?.(link);
+  try {
+    link.click?.();
+    return true;
+  } finally {
+    link.remove?.();
+    if (typeof urlApi.revokeObjectURL === 'function') {
+      urlApi.revokeObjectURL(objectUrl);
+    }
+  }
+}
 
 /**
- * Coordinates the bottom-centered `#voice-captions-tray` subtitle overlay.
- * Displays up to three live attributed lines from audible speakers, filters
- * against local quietMode / blockedPeers / per-peer mute (while still allowing
- * muted-speaker listeners to read captions), fades each line out after 6 s of
- * silence, and politely announces finalized captions via an aria-live region.
+ * Coordinates the bottom-centered `#voice-captions-tray` subtitle overlay and
+ * the expandable `#voice-transcript-drawer` session log.
+ * Displays up to three live attributed lines from audible speakers, retains up
+ * to 500 finalized session lines locally, filters against local quietMode /
+ * blockedPeers / per-peer mute (while still allowing muted-speaker listeners to
+ * read captions), fades each live line out after 6 s of silence, and politely
+ * announces finalized captions via an aria-live region.
  */
 export function createLiveCaptionsHudController({
   tray,
   list,
   liveRegion = null,
+  drawer = null,
+  drawerList = null,
+  drawerEmpty = null,
+  drawerInterim = null,
+  drawerError = null,
+  drawerCopyBtn = null,
+  drawerDownloadBtn = null,
+  drawerClearBtn = null,
+  drawerStatus = null,
+  trayToggleBtn = null,
+  trayToggleCount = null,
+  pillBtn = null,
+  pillCount = null,
   getSelf,
   others,
   getVoice = () => null,
@@ -59,26 +157,45 @@ export function createLiveCaptionsHudController({
   holdMs = CAPTION_HOLD_MS,
   fadeLeadMs = CAPTION_FADE_LEAD_MS,
   maxLines = MAX_CAPTION_LINES,
+  maxTranscriptEntries = MAX_TRANSCRIPT_ENTRIES,
   now = () => Date.now(),
   setTimer = (fn, delay) => setTimeout(fn, delay),
   clearTimer = (id) => clearTimeout(id),
+  formatTime = formatTranscriptTimestamp,
+  copyText = null,
+  downloadText = null,
+  onAnnounce = null,
   doc = typeof document !== 'undefined' ? document : null,
 } = {}) {
   // Map<peerId, { id, text, isFinal, updatedAt, expiresAt, spotlightZoneId }>
   const entries = new Map();
+  // Array<{ id, name, color, timestamp, text, spotlightZoneId, spotlightTag }>
+  const transcript = [];
   const spotlightById = new Map();
   for (const zone of spotlightZones ?? []) {
     if (zone?.id) spotlightById.set(zone.id, zone);
   }
 
   let expiryTimer = null;
+  let statusTimer = null;
   let lastRenderKey = '';
+  let lastTranscriptRenderKey = '';
+  let lastInterimRenderKey = '';
   let lastAnnouncement = '';
+  let drawerOpen = false;
+  let languageError = '';
 
   function cancelExpiryTimer() {
     if (expiryTimer !== null) {
       clearTimer(expiryTimer);
       expiryTimer = null;
+    }
+  }
+
+  function cancelStatusTimer() {
+    if (statusTimer !== null) {
+      clearTimer(statusTimer);
+      statusTimer = null;
     }
   }
 
@@ -92,7 +209,7 @@ export function createLiveCaptionsHudController({
     }, delay);
   }
 
-  function clearRender() {
+  function clearTrayRender() {
     if (tray) tray.hidden = true;
     if (list && lastRenderKey !== '') {
       list.replaceChildren();
@@ -117,6 +234,20 @@ export function createLiveCaptionsHudController({
     return Boolean(others?.get?.(id));
   }
 
+  function isTranscriptEntryVisible(entry) {
+    if (!entry) return false;
+    const self = getSelf?.() ?? null;
+    if (self && entry.id === self.id) return true;
+    if (blockedPeers?.has?.(entry.id)) return false;
+    const voice = getVoice?.() ?? null;
+    if (voice?.isPeerMuted?.(entry.id)) return false;
+    return true;
+  }
+
+  function getVisibleTranscript() {
+    return transcript.filter(isTranscriptEntryVisible);
+  }
+
   function resolveSpotlightZone(peer, explicitZoneId = null) {
     if (explicitZoneId && spotlightById.has(explicitZoneId)) {
       return spotlightById.get(explicitZoneId);
@@ -135,6 +266,12 @@ export function createLiveCaptionsHudController({
       selfSpotlight,
     });
     return range.isSpotlight ? range.peerSpotlightZone : null;
+  }
+
+  function resolveSpotlightTag(spotlightZone) {
+    if (!spotlightZone) return '';
+    const venueName = String(localizeSpot(spotlightZone)?.name ?? '');
+    return t('activeSpeakers.spotlightTag', { name: venueName });
   }
 
   function announceFinal(displayName, spotlightTag, text) {
@@ -173,8 +310,7 @@ export function createLiveCaptionsHudController({
     speaker.append(dot, nameEl);
 
     if (spotlightZone) {
-      const venueName = String(localizeSpot(spotlightZone)?.name ?? '');
-      const tag = t('activeSpeakers.spotlightTag', { name: venueName });
+      const tag = resolveSpotlightTag(spotlightZone);
       const stageEl = doc.createElement('span');
       stageEl.className = 'voice-caption-spotlight';
       stageEl.textContent = tag;
@@ -189,10 +325,184 @@ export function createLiveCaptionsHudController({
     return row;
   }
 
-  function render(visibleItems) {
+  function buildTranscriptRow(entry) {
+    const row = doc.createElement('div');
+    row.className = 'voice-transcript-entry';
+    row.dataset.peerId = entry.id;
+
+    const timeEl = doc.createElement('span');
+    timeEl.className = 'voice-transcript-time';
+    timeEl.textContent = formatTime(entry.timestamp);
+
+    const dot = doc.createElement('span');
+    dot.className = 'voice-caption-dot voice-transcript-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    if (entry.color) {
+      dot.style.setProperty('--avatar-color', entry.color);
+    }
+
+    const body = doc.createElement('div');
+    body.className = 'voice-transcript-body';
+
+    const nameEl = doc.createElement('span');
+    nameEl.className = 'voice-caption-name';
+    nameEl.textContent = String(entry.name ?? '');
+    body.append(nameEl);
+
+    const spotlightZone = entry.spotlightZoneId ? spotlightById.get(entry.spotlightZoneId) : null;
+    const tag = spotlightZone ? resolveSpotlightTag(spotlightZone) : entry.spotlightTag || '';
+    if (tag) {
+      const stageEl = doc.createElement('span');
+      stageEl.className = 'voice-caption-spotlight';
+      stageEl.textContent = tag;
+      body.append(stageEl);
+    }
+
+    const textEl = doc.createElement('span');
+    textEl.className = 'voice-transcript-text';
+    textEl.textContent = entry.text;
+    body.append(textEl);
+
+    row.append(timeEl, dot, body);
+    return row;
+  }
+
+  function setDrawerStatusMessage(message) {
+    if (!drawerStatus) return;
+    cancelStatusTimer();
+    drawerStatus.textContent = message;
+    drawerStatus.hidden = !message;
+    if (message) {
+      statusTimer = setTimer(() => {
+        statusTimer = null;
+        if (drawerStatus) {
+          drawerStatus.textContent = '';
+          drawerStatus.hidden = true;
+        }
+      }, 2_400);
+    }
+  }
+
+  function syncTranscriptControls(visibleTranscript) {
+    const count = visibleTranscript.length;
+    const hasEntries = count > 0;
+
+    if (trayToggleBtn) {
+      trayToggleBtn.setAttribute('aria-expanded', String(drawerOpen));
+    }
+    if (trayToggleCount) {
+      trayToggleCount.textContent = String(count);
+      trayToggleCount.hidden = !hasEntries;
+    }
+    if (pillBtn) {
+      pillBtn.setAttribute('aria-expanded', String(drawerOpen));
+    }
+    if (pillCount) {
+      pillCount.textContent = String(count);
+      pillCount.hidden = !hasEntries;
+    }
+    if (drawerCopyBtn) drawerCopyBtn.disabled = !hasEntries;
+    if (drawerDownloadBtn) drawerDownloadBtn.disabled = !hasEntries;
+    if (drawerClearBtn) drawerClearBtn.disabled = !hasEntries;
+  }
+
+  function renderDrawer(visibleLiveItems, visibleTranscript) {
+    const captionsActive = Boolean(isEnabled()) && !isQuietMode();
+    syncTranscriptControls(visibleTranscript);
+
+    if (drawerError) {
+      drawerError.textContent = languageError;
+      drawerError.hidden = !languageError;
+    }
+
+    if (!captionsActive) {
+      if (drawer) drawer.hidden = true;
+      if (pillBtn) pillBtn.hidden = true;
+      return;
+    }
+
+    if (pillBtn) {
+      pillBtn.hidden = drawerOpen || visibleLiveItems.length > 0;
+    }
+
+    if (!drawer) return;
+    drawer.hidden = !drawerOpen;
+    if (!drawerOpen) return;
+
+    if (drawerEmpty) {
+      drawerEmpty.hidden = visibleTranscript.length > 0;
+    }
+
+    if (drawerList && doc) {
+      const locale = getLocale();
+      const renderKey = `${locale}|${visibleTranscript
+        .map(
+          (entry) =>
+            `${entry.id}:${entry.timestamp}:${entry.name}:${entry.color}:${entry.spotlightZoneId ?? ''}:${entry.text}`,
+        )
+        .join('\n')}`;
+      if (renderKey !== lastTranscriptRenderKey) {
+        const wasNearBottom =
+          typeof drawerList.scrollHeight === 'number' &&
+          typeof drawerList.clientHeight === 'number' &&
+          typeof drawerList.scrollTop === 'number'
+            ? drawerList.scrollHeight - drawerList.clientHeight - drawerList.scrollTop <= 28
+            : true;
+        lastTranscriptRenderKey = renderKey;
+        const nodes = visibleTranscript.map((entry) => buildTranscriptRow(entry));
+        drawerList.replaceChildren(...nodes);
+        if (wasNearBottom && typeof drawerList.scrollHeight === 'number') {
+          drawerList.scrollTop = drawerList.scrollHeight;
+        }
+      }
+    }
+
+    if (drawerInterim && doc) {
+      const activeInterims = visibleLiveItems.filter((item) => !item.entry.isFinal);
+      const latestInterim =
+        activeInterims.length > 0 ? activeInterims[activeInterims.length - 1] : null;
+      if (!latestInterim) {
+        drawerInterim.hidden = true;
+        if (lastInterimRenderKey !== '') {
+          drawerInterim.replaceChildren();
+          lastInterimRenderKey = '';
+        }
+      } else {
+        const interimKey = `${latestInterim.entry.id}:${latestInterim.entry.updatedAt}:${latestInterim.peer.name ?? ''}:${latestInterim.entry.text}`;
+        drawerInterim.hidden = false;
+        if (interimKey !== lastInterimRenderKey) {
+          lastInterimRenderKey = interimKey;
+          const row = doc.createElement('div');
+          row.className = 'voice-transcript-entry is-interim';
+          const timeEl = doc.createElement('span');
+          timeEl.className = 'voice-transcript-time is-live';
+          timeEl.textContent = formatTime(latestInterim.entry.updatedAt);
+          const dot = doc.createElement('span');
+          dot.className = 'voice-caption-dot voice-transcript-dot is-live';
+          dot.setAttribute('aria-hidden', 'true');
+          if (latestInterim.peer.color) {
+            dot.style.setProperty('--avatar-color', latestInterim.peer.color);
+          }
+          const body = doc.createElement('div');
+          body.className = 'voice-transcript-body';
+          const nameEl = doc.createElement('span');
+          nameEl.className = 'voice-caption-name';
+          nameEl.textContent = String(latestInterim.peer.name ?? '');
+          const textEl = doc.createElement('span');
+          textEl.className = 'voice-caption-text is-interim';
+          textEl.textContent = latestInterim.entry.text;
+          body.append(nameEl, textEl);
+          row.append(timeEl, dot, body);
+          drawerInterim.replaceChildren(row);
+        }
+      }
+    }
+  }
+
+  function renderTray(visibleItems) {
     if (!tray || !list || !doc) return;
-    if (visibleItems.length === 0) {
-      clearRender();
+    if (visibleItems.length === 0 || (drawer && drawerOpen)) {
+      clearTrayRender();
       return;
     }
 
@@ -213,10 +523,12 @@ export function createLiveCaptionsHudController({
   }
 
   function sync() {
+    const visibleTranscript = getVisibleTranscript();
     if (!isEnabled() || isQuietMode()) {
       entries.clear();
       cancelExpiryTimer();
-      clearRender();
+      clearTrayRender();
+      renderDrawer([], visibleTranscript);
       return [];
     }
 
@@ -258,7 +570,8 @@ export function createLiveCaptionsHudController({
     }
 
     scheduleNextTick(nextWakeAt, currentNow);
-    render(trimmed);
+    renderTray(trimmed);
+    renderDrawer(trimmed, visibleTranscript);
     return trimmed;
   }
 
@@ -287,16 +600,25 @@ export function createLiveCaptionsHudController({
       spotlightZoneId,
     });
 
-    sync();
-
     if (isFinal) {
       const spotlightZone = resolveSpotlightZone(peer, spotlightZoneId);
-      const venueName = spotlightZone ? String(localizeSpot(spotlightZone)?.name ?? '') : '';
-      const spotlightTag = spotlightZone
-        ? t('activeSpeakers.spotlightTag', { name: venueName })
-        : '';
+      const spotlightTag = resolveSpotlightTag(spotlightZone);
+      transcript.push({
+        id: packet.id,
+        name: String(peer.name ?? ''),
+        color: String(peer.color ?? ''),
+        timestamp: currentNow,
+        text,
+        spotlightZoneId: spotlightZone?.id ?? spotlightZoneId,
+        spotlightTag,
+      });
+      if (transcript.length > maxTranscriptEntries) {
+        transcript.splice(0, transcript.length - maxTranscriptEntries);
+      }
       announceFinal(String(peer.name ?? ''), spotlightTag, text);
     }
+
+    sync();
     return true;
   }
 
@@ -306,20 +628,115 @@ export function createLiveCaptionsHudController({
     sync();
   }
 
+  function setDrawerOpen(nextOpen) {
+    const open = Boolean(nextOpen);
+    if (drawerOpen === open) return drawerOpen;
+    drawerOpen = open;
+    lastRenderKey = '';
+    lastTranscriptRenderKey = '';
+    lastInterimRenderKey = '';
+    sync();
+    return drawerOpen;
+  }
+
+  function setLanguageError(message = '') {
+    languageError = typeof message === 'string' ? message.trim() : '';
+    if (drawerError) {
+      drawerError.textContent = languageError;
+      drawerError.hidden = !languageError;
+    }
+  }
+
+  function formatCurrentTranscript() {
+    return formatTranscriptText(getVisibleTranscript(), {
+      t,
+      localizeSpot,
+      spotlightById,
+      formatTime,
+    });
+  }
+
+  async function copyTranscript() {
+    const content = formatCurrentTranscript();
+    if (!content) return false;
+    const copier =
+      typeof copyText === 'function' ? copyText : (value) => copyTextToClipboard(value, { doc });
+    const ok = Boolean(await copier(content));
+    const msg = t(ok ? 'captions.transcriptCopied' : 'captions.transcriptCopyFailed');
+    setDrawerStatusMessage(msg);
+    onAnnounce?.(msg);
+    return ok;
+  }
+
+  function downloadTranscript() {
+    const content = formatCurrentTranscript();
+    if (!content) return false;
+    const filename = buildTranscriptFilename(now());
+    const downloader =
+      typeof downloadText === 'function'
+        ? downloadText
+        : (value, name) => downloadTranscriptFile(value, name, { doc });
+    const ok = Boolean(downloader(content, filename));
+    if (ok) {
+      const msg = t('captions.transcriptDownloaded');
+      setDrawerStatusMessage(msg);
+      onAnnounce?.(msg);
+    }
+    return ok;
+  }
+
+  function clearTranscript() {
+    if (transcript.length === 0) return false;
+    transcript.length = 0;
+    lastTranscriptRenderKey = '';
+    const msg = t('captions.transcriptCleared');
+    setDrawerStatusMessage(msg);
+    onAnnounce?.(msg);
+    sync();
+    return true;
+  }
+
   function refreshLocale() {
     if (tray) {
       tray.setAttribute('aria-label', t('captions.regionAria'));
     }
+    if (drawer) {
+      drawer.setAttribute('aria-label', t('captions.transcriptRegionAria'));
+    }
     lastRenderKey = '';
+    lastTranscriptRenderKey = '';
+    lastInterimRenderKey = '';
     sync();
   }
 
   function reset() {
     entries.clear();
+    transcript.length = 0;
+    drawerOpen = false;
+    languageError = '';
     lastAnnouncement = '';
+    lastTranscriptRenderKey = '';
+    lastInterimRenderKey = '';
     cancelExpiryTimer();
-    clearRender();
+    cancelStatusTimer();
+    clearTrayRender();
+    if (drawer) drawer.hidden = true;
+    if (drawerList) drawerList.replaceChildren();
+    if (drawerInterim) {
+      drawerInterim.hidden = true;
+      drawerInterim.replaceChildren();
+    }
+    if (drawerError) {
+      drawerError.hidden = true;
+      drawerError.textContent = '';
+    }
+    if (drawerStatus) {
+      drawerStatus.hidden = true;
+      drawerStatus.textContent = '';
+    }
+    if (pillBtn) pillBtn.hidden = true;
     if (liveRegion) liveRegion.textContent = '';
+    syncTranscriptControls([]);
   }
 
   return {
@@ -328,10 +745,112 @@ export function createLiveCaptionsHudController({
     sync,
     refreshLocale,
     reset,
+    setDrawerOpen,
+    isDrawerOpen: () => drawerOpen,
+    setLanguageError,
+    getTranscript: () => getVisibleTranscript().map((entry) => ({ ...entry })),
+    formatTranscript: formatCurrentTranscript,
+    copyTranscript,
+    downloadTranscript,
+    clearTranscript,
     get lineCount() {
       return entries.size;
     },
+    get transcriptCount() {
+      return getVisibleTranscript().length;
+    },
   };
+}
+
+const VOICE_TRANSCRIPT_DRAWER_HTML = `<section id="voice-transcript-drawer" class="voice-transcript-drawer plaque" role="region" aria-label="Live voice captions transcript" data-i18n-aria-label="captions.transcriptRegionAria" hidden>
+  <header class="voice-transcript-header">
+    <div class="voice-transcript-title-group">
+      <div class="voice-transcript-heading">
+        <span class="voice-transcript-live-dot" aria-hidden="true"></span>
+        <h2 class="voice-transcript-title" data-i18n="captions.transcript">Transcript</h2>
+      </div>
+      <div class="voice-transcript-lang-field">
+        <label for="voice-transcript-language" class="voice-transcript-lang-label" data-i18n="hud.captionLanguage">Spoken language</label>
+        <select id="voice-transcript-language" name="voice-transcript-language" class="voice-transcript-lang-select">
+          <option value="auto" data-i18n="hud.captionLanguageAuto">Auto (follow UI language)</option>
+          <option value="en-US">English (en-US)</option>
+          <option value="ko-KR">Korean (ko-KR)</option>
+          <option value="es-ES">Spanish (es-ES)</option>
+          <option value="es-MX">Spanish (es-MX)</option>
+          <option value="ja-JP">Japanese (ja-JP)</option>
+          <option value="zh-CN">Chinese (zh-CN)</option>
+          <option value="fr-FR">French (fr-FR)</option>
+          <option value="de-DE">German (de-DE)</option>
+          <option value="pt-BR">Portuguese (pt-BR)</option>
+        </select>
+      </div>
+    </div>
+    <div class="voice-transcript-actions">
+      <button id="voice-transcript-copy" type="button" class="voice-transcript-action-btn" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-copy"/></svg>
+        <span data-i18n="captions.transcriptCopy">Copy</span>
+      </button>
+      <button id="voice-transcript-download" type="button" class="voice-transcript-action-btn" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span data-i18n="captions.transcriptDownload">Download .txt</span>
+      </button>
+      <button id="voice-transcript-clear" type="button" class="voice-transcript-action-btn" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-2 0-1 12a2 2 0 0 1-2 1.8H9A2 2 0 0 1 7 19L6 7m3-3h6a1 1 0 0 1 1 1v2H8V5a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span data-i18n="captions.transcriptClear">Clear</span>
+      </button>
+      <span class="voice-transcript-divider" aria-hidden="true"></span>
+      <button id="voice-transcript-close" type="button" class="voice-transcript-close-btn" aria-label="Collapse transcript" data-i18n-aria-label="captions.transcriptCloseAria" title="Collapse transcript" data-i18n-title="captions.transcriptCloseAria">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+      </button>
+    </div>
+  </header>
+  <p id="voice-transcript-error" class="voice-transcript-error" hidden></p>
+  <p id="voice-transcript-status" class="voice-transcript-status" hidden></p>
+  <div class="voice-transcript-body-wrap">
+    <p id="voice-transcript-empty" class="voice-transcript-empty" data-i18n="captions.transcriptEmpty">Finalized captions from this session will appear here.</p>
+    <div id="voice-transcript-list" class="voice-transcript-list" tabindex="0" aria-label="Live voice captions transcript" data-i18n-aria-label="captions.transcriptRegionAria"></div>
+  </div>
+  <div id="voice-transcript-interim" class="voice-transcript-interim" hidden></div>
+</section>
+<button id="voice-transcript-pill" type="button" class="voice-transcript-pill plaque" aria-expanded="false" aria-controls="voice-transcript-drawer" title="Open live captions transcript" data-i18n-title="captions.transcriptOpenAria" hidden>
+  <span class="voice-transcript-live-dot" aria-hidden="true"></span>
+  <span data-i18n="captions.transcript">Transcript</span>
+  <span id="voice-transcript-pill-count" class="voice-transcript-count" aria-hidden="true" hidden>0</span>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-up"/></svg>
+</button>`;
+
+const VOICE_CAPTIONS_TRAY_ACTIONS_HTML = `<div class="voice-captions-tray-actions">
+  <button id="voice-captions-transcript-toggle" type="button" class="voice-captions-transcript-btn" aria-expanded="false" aria-controls="voice-transcript-drawer" title="Open live captions transcript" data-i18n-title="captions.transcriptOpenAria">
+    <span data-i18n="captions.transcript">Transcript</span>
+    <span id="voice-captions-transcript-count" class="voice-transcript-count" aria-hidden="true" hidden>0</span>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-up"/></svg>
+  </button>
+</div>`;
+
+function mountTranscriptDrawer(tray, doc) {
+  if (!doc || typeof doc.createElement !== 'function') return false;
+  let mountedAny = false;
+  if (!doc.getElementById?.('voice-transcript-drawer')) {
+    const parent = tray?.parentElement ?? doc.querySelector?.('.hud-bottom-center') ?? null;
+    if (parent) {
+      const template = doc.createElement('template');
+      template.innerHTML = VOICE_TRANSCRIPT_DRAWER_HTML;
+      const fragment = template.content;
+      if (tray && tray.parentElement === parent) {
+        parent.insertBefore(fragment, tray);
+      } else {
+        parent.append(fragment);
+      }
+      mountedAny = true;
+    }
+  }
+  if (tray && !doc.getElementById?.('voice-captions-transcript-toggle')) {
+    const actionsTemplate = doc.createElement('template');
+    actionsTemplate.innerHTML = VOICE_CAPTIONS_TRAY_ACTIONS_HTML;
+    tray.append(actionsTemplate.content);
+    mountedAny = true;
+  }
+  return mountedAny;
 }
 
 export function createLiveCaptionsSession({
@@ -345,21 +864,79 @@ export function createLiveCaptionsSession({
   blockedPeers,
   isQuietMode,
   isEnabled,
+  getLanguage = () => CAPTION_LANGUAGE_AUTO,
+  onLanguageChange = null,
+  onLanguageError = null,
+  onCaptureError = null,
+  onAnnounce = null,
+  onReleaseFocus = null,
+  onMountDrawer = null,
   t,
   getLocale,
   localizeSpot,
   doc = typeof document !== 'undefined' ? document : null,
 } = {}) {
+  const mounted = mountTranscriptDrawer(tray, doc);
+  const byId = (id) => doc?.getElementById?.(id) ?? null;
+  const drawer = byId('voice-transcript-drawer');
+  const drawerList = byId('voice-transcript-list');
+  const drawerEmpty = byId('voice-transcript-empty');
+  const drawerInterim = byId('voice-transcript-interim');
+  const drawerError = byId('voice-transcript-error');
+  const drawerStatus = byId('voice-transcript-status');
+  const drawerCopyBtn = byId('voice-transcript-copy');
+  const drawerDownloadBtn = byId('voice-transcript-download');
+  const drawerClearBtn = byId('voice-transcript-clear');
+  const drawerCloseBtn = byId('voice-transcript-close');
+  const drawerLanguageSelect = byId('voice-transcript-language');
+  const trayToggleBtn = byId('voice-captions-transcript-toggle');
+  const trayToggleCount = byId('voice-captions-transcript-count');
+  const pillBtn = byId('voice-transcript-pill');
+  const pillCount = byId('voice-transcript-pill-count');
+  if (mounted) {
+    onMountDrawer?.(drawer, pillBtn, trayToggleBtn);
+  }
+
+  function syncLanguageSelect(lang = getLanguage?.()) {
+    if (!drawerLanguageSelect) return;
+    const value = normalizeCaptionLanguage(lang);
+    const hasOption = Array.from(drawerLanguageSelect.options ?? []).some(
+      (opt) => opt.value === value,
+    );
+    if (!hasOption && value !== CAPTION_LANGUAGE_AUTO && doc?.createElement) {
+      const opt = doc.createElement('option');
+      opt.value = value;
+      opt.textContent = value;
+      drawerLanguageSelect.append(opt);
+    }
+    drawerLanguageSelect.value = value;
+  }
+  syncLanguageSelect();
+
   const hud = createLiveCaptionsHudController({
     tray,
     list,
     liveRegion,
+    drawer,
+    drawerList,
+    drawerEmpty,
+    drawerInterim,
+    drawerError,
+    drawerCopyBtn,
+    drawerDownloadBtn,
+    drawerClearBtn,
+    drawerStatus,
+    trayToggleBtn,
+    trayToggleCount,
+    pillBtn,
+    pillCount,
     getSelf,
     others,
     getVoice,
     blockedPeers,
     isQuietMode,
     isEnabled,
+    onAnnounce,
     t,
     getLocale,
     localizeSpot,
@@ -367,6 +944,7 @@ export function createLiveCaptionsSession({
   });
   const capture = createVoiceCaptionCapture({
     getLocale,
+    getLanguage,
     isEnabled: () => isEnabled() && !isQuietMode(),
     isTransmitting: () =>
       Boolean(getVoice()?.transmitting) && getSocket()?.readyState === WebSocket.OPEN,
@@ -375,6 +953,45 @@ export function createLiveCaptionsSession({
       if (sock?.readyState !== WebSocket.OPEN) return;
       sock.send(JSON.stringify({ type: 'voice_caption', text, isFinal: Boolean(isFinal), seq }));
     },
+    onError: (event) => {
+      if (event?.error === 'language-not-supported') {
+        const langTag = resolveCaptionLocale(getLocale?.(), getLanguage?.());
+        const msg = t('hud.captionLanguageUnsupported', { lang: langTag });
+        hud.setLanguageError(msg);
+        onLanguageError?.(langTag, msg);
+        onAnnounce?.(msg);
+      }
+      onCaptureError?.(event);
+    },
   });
-  return { hud, capture };
+
+  trayToggleBtn?.addEventListener?.('click', (event) => {
+    hud.setDrawerOpen(!hud.isDrawerOpen());
+    onReleaseFocus?.(event);
+  });
+  pillBtn?.addEventListener?.('click', (event) => {
+    hud.setDrawerOpen(true);
+    onReleaseFocus?.(event);
+  });
+  drawerCloseBtn?.addEventListener?.('click', (event) => {
+    hud.setDrawerOpen(false);
+    onReleaseFocus?.(event);
+  });
+  drawerCopyBtn?.addEventListener?.('click', (event) => {
+    void hud.copyTranscript();
+    onReleaseFocus?.(event);
+  });
+  drawerDownloadBtn?.addEventListener?.('click', (event) => {
+    hud.downloadTranscript();
+    onReleaseFocus?.(event);
+  });
+  drawerClearBtn?.addEventListener?.('click', (event) => {
+    hud.clearTranscript();
+    onReleaseFocus?.(event);
+  });
+  drawerLanguageSelect?.addEventListener?.('change', () => {
+    onLanguageChange?.(drawerLanguageSelect.value);
+  });
+
+  return { hud, capture, syncLanguageSelect };
 }

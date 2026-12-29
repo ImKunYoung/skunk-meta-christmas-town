@@ -36,6 +36,24 @@
 .settings-desktop-alerts-status {
   margin: -2px 2px 2px;
 }
+.settings-caption-language-field {
+  margin-top: 2px;
+}
+#settings-caption-language {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+  background: #140e20;
+  color: var(--cream);
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-captions-error {
+  color: #ffb4ab;
+}
 .audio-popover {
   position: absolute;
   z-index: 4;
@@ -288,9 +306,11 @@
     display: none;
   }
   .settings-actions > button,
+  #settings-caption-language,
   #mic-mode,
   #mic-device,
   #speaker-device,
+  #webcam-device,
   #graphics-preset,
   .audio-popover .audio-action-btn,
   .settings-checkbox,

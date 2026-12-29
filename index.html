@@ -140,7 +140,7 @@
         <details id="arrival-audio-check" class="entry-audio-check">
           <summary>
             <svg class="entry-audio-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/></svg>
-            <span class="entry-audio-title" data-i18n="arrival.audioCheck">Audio check</span>
+            <span class="entry-audio-title" data-i18n="arrival.audioCheck">Audio &amp; video check</span>
             <span id="arrival-mic-state-badge" class="entry-audio-badge" data-state="muted" data-i18n="arrival.joinMutedBadge">Join muted</span>
             <span class="chevron" aria-hidden="true">⌄</span>
           </summary>
@@ -203,6 +203,36 @@
               </select>
               <p id="arrival-speaker-unsupported" class="audio-field-note" data-i18n="hud.speakerUnsupported" hidden>Speaker selection is not supported in this browser; using system default.</p>
               <p id="arrival-speaker-status" class="audio-field-note" hidden></p>
+            </div>
+            <div class="audio-field" id="arrival-camera-field">
+              <div class="audio-field-head">
+                <label for="arrival-camera-device" data-i18n="hud.cameraDevice">Camera</label>
+                <button id="arrival-camera-test-toggle" type="button" class="button-quiet audio-action-btn" data-state="off" aria-pressed="false" title="Preview camera" data-i18n-title="arrival.testCamera">
+                  <span id="arrival-camera-test-label" data-i18n="arrival.testCamera">Preview camera</span>
+                </button>
+              </div>
+              <select id="arrival-camera-device" name="arrival-camera-device">
+                <option value="" data-i18n="hud.defaultCamera">Default camera</option>
+              </select>
+              <div id="arrival-camera-preview" class="camera-preview-frame" hidden>
+                <video id="arrival-camera-preview-video" class="camera-preview-video" autoplay muted playsinline aria-label="Local camera preview" data-i18n-aria-label="arrival.cameraPreviewAria"></video>
+              </div>
+              <p id="arrival-camera-test-status" class="audio-field-note" hidden></p>
+              <p id="arrival-camera-recovery-note" class="audio-field-note entry-audio-recovery" hidden></p>
+            </div>
+            <div class="entry-switch-field">
+              <span id="arrival-join-camera-off-label" class="entry-switch-label" data-i18n="arrival.joinCameraOff">Join with camera off</span>
+              <button
+                id="arrival-join-camera-off"
+                type="button"
+                class="entry-switch"
+                role="switch"
+                aria-checked="true"
+                aria-labelledby="arrival-join-camera-off-label"
+                data-state="off"
+              >
+                <span class="entry-switch-knob" aria-hidden="true"></span>
+              </button>
             </div>
           </div>
         </details>

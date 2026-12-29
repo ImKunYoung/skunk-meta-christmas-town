@@ -2611,6 +2611,289 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
   }
 });
 
+test('lower-terrace, mid-tier, and East Terrace 6 south summit skywalks have zero corridor collisions and continuous walkability', () => {
+  const newSkywalks = [
+    {
+      id: 'bridge-east-x44-south-t6',
+      region: 'East Hills · Terrace 6',
+      floor: 23.4,
+      waypoints: [
+        [47.0, 42.0],
+        [42.95, 42.0],
+        [42.95, 160.0],
+        [47.0, 160.0],
+      ],
+    },
+    {
+      id: 'bridge-west-y45-t2',
+      region: 'West Hills · Terrace 2',
+      floor: 1.8,
+      waypoints: [
+        [-68.0, 43.2],
+        [-66.4, 43.2],
+        [-66.4, 42.05],
+        [-38.75, 42.05],
+        [-38.75, 43.2],
+      ],
+    },
+    {
+      id: 'bridge-west-y123-t2',
+      region: 'West Hills · Terrace 2',
+      floor: 1.8,
+      waypoints: [
+        [-106.0, 121.2],
+        [-104.4, 121.2],
+        [-104.4, 120.05],
+        [-76.75, 120.05],
+        [-76.75, 121.2],
+        [-73.0, 121.2],
+      ],
+    },
+    {
+      id: 'bridge-west-y201-t2',
+      region: 'West Hills · Terrace 2',
+      floor: 1.8,
+      waypoints: [
+        [-68.0, 199.2],
+        [-66.4, 199.2],
+        [-66.4, 198.05],
+        [-38.75, 198.05],
+        [-38.75, 199.2],
+        [-35.0, 199.2],
+      ],
+    },
+    {
+      id: 'bridge-west-x39-s-t2',
+      region: 'West Hills · Terrace 2',
+      floor: 1.8,
+      waypoints: [
+        [-35.0, 160.2],
+        [-40.1, 160.2],
+        [-40.1, 199.2],
+        [-35.0, 199.2],
+      ],
+    },
+    {
+      id: 'bridge-west-y240-t2',
+      region: 'West Hills · Terrace 2',
+      floor: 1.8,
+      waypoints: [
+        [-68.0, 238.2],
+        [-66.4, 238.2],
+        [-66.4, 237.05],
+        [-38.75, 237.05],
+        [-38.75, 238.2],
+        [-35.0, 238.2],
+      ],
+    },
+    {
+      id: 'bridge-east-x39-s-t2',
+      region: 'East Hills · Terrace 2',
+      floor: 1.8,
+      waypoints: [
+        [39.25, 160.2],
+        [37.9, 160.2],
+        [37.9, 199.2],
+        [43.0, 199.2],
+      ],
+    },
+    {
+      id: 'bridge-east-y201-t2',
+      region: 'East Hills · Terrace 2',
+      floor: 1.8,
+      waypoints: [
+        [48.0, 199.2],
+        [49.6, 199.2],
+        [49.6, 198.05],
+        [77.25, 198.05],
+        [77.25, 199.2],
+        [80.0, 199.2],
+      ],
+    },
+    {
+      id: 'bridge-east-y240-t2',
+      region: 'East Hills · Terrace 2',
+      floor: 1.8,
+      waypoints: [
+        [48.0, 238.2],
+        [49.6, 238.2],
+        [49.6, 237.05],
+        [77.25, 237.05],
+        [77.25, 238.2],
+        [80.0, 238.2],
+      ],
+    },
+    {
+      id: 'bridge-east-x39-s-t3',
+      region: 'East Hills · Terrace 3',
+      floor: 7.2,
+      waypoints: [
+        [43.0, 160.2],
+        [37.9, 160.2],
+        [37.9, 199.2],
+        [43.0, 199.2],
+      ],
+    },
+    {
+      id: 'bridge-east-y201-t3',
+      region: 'East Hills · Terrace 3',
+      floor: 7.2,
+      waypoints: [
+        [48.0, 199.2],
+        [49.6, 199.2],
+        [49.6, 198.05],
+        [77.25, 198.05],
+        [77.25, 199.2],
+        [80.0, 199.2],
+      ],
+    },
+    {
+      id: 'bridge-east-y240-t3',
+      region: 'East Hills · Terrace 3',
+      floor: 7.2,
+      waypoints: [
+        [48.0, 238.2],
+        [49.6, 238.2],
+        [49.6, 237.05],
+        [77.25, 237.05],
+        [77.25, 238.2],
+        [80.0, 238.2],
+      ],
+    },
+    {
+      id: 'bridge-west-x39-s-t3',
+      region: 'West Hills · Terrace 3',
+      floor: 7.2,
+      waypoints: [
+        [-35.0, 160.2],
+        [-40.1, 160.2],
+        [-40.1, 199.2],
+        [-35.0, 199.2],
+      ],
+    },
+    {
+      id: 'bridge-west-y240-t3',
+      region: 'West Hills · Terrace 3',
+      floor: 7.2,
+      waypoints: [
+        [-68.0, 238.2],
+        [-66.4, 238.2],
+        [-66.4, 237.05],
+        [-38.75, 237.05],
+        [-38.75, 238.2],
+        [-35.0, 238.2],
+      ],
+    },
+    {
+      id: 'bridge-west-y45-t5',
+      region: 'West Hills · Terrace 5',
+      floor: 18.0,
+      waypoints: [
+        [-68.0, 43.2],
+        [-66.4, 43.2],
+        [-66.4, 42.05],
+        [-33.6, 42.05],
+        [-33.6, 43.2],
+        [-31.0, 43.2],
+      ],
+    },
+    {
+      id: 'bridge-west-y123-t5',
+      region: 'West Hills · Terrace 5',
+      floor: 18.0,
+      waypoints: [
+        [-106.0, 121.2],
+        [-104.4, 121.2],
+        [-104.4, 120.05],
+        [-71.6, 120.05],
+        [-71.6, 121.2],
+        [-69.0, 121.2],
+      ],
+    },
+  ];
+
+  // 1. Every elevated hillside tier (West and East Terraces 2-6) has at least one terrace-bridge.
+  for (const side of ['West', 'East']) {
+    for (let tier = 2; tier <= 6; tier++) {
+      const expectedFloor = -3.6 + (tier - 1) * 5.4;
+      const tierBridges = district.overlays.filter(
+        (o) =>
+          o.kind === 'terrace-bridge' &&
+          Math.abs(o.floor - expectedFloor) < 0.05 &&
+          (side === 'West' ? o.x0 < 0 : o.x0 > 0),
+      );
+      assert.ok(
+        tierBridges.length >= 1,
+        `expected at least 1 terrace-bridge on ${side} Hills · Terrace ${tier}`,
+      );
+    }
+  }
+
+  // 2. Corridor clearance (0 box, 0 OBB, 0 circle) and continuous walkability for all 16 new skywalks.
+  for (const sw of newSkywalks) {
+    const ov = district.overlays.find((o) => o.id === sw.id && o.kind === 'terrace-bridge');
+    assert.ok(ov, `missing terrace-bridge overlay ${sw.id}`);
+    assert.equal(ov.floor, sw.floor, `${sw.id} floor must equal ${sw.floor}`);
+
+    const derived = deriveOverlayColliders([ov]);
+    assert.equal(derived.boxes.length, 0, `${sw.id} must emit 0 box colliders`);
+    assert.equal(derived.obbs.length, 0, `${sw.id} must emit 0 OBB colliders`);
+    assert.equal(derived.circles.length, 0, `${sw.id} must emit 0 circle colliders`);
+
+    const zMin = ov.floor - 0.3;
+    const zMax = ov.floor + 2.6;
+    const boxHits = district.boxes.filter(
+      ([bx0, bx1, bn0, bn1, bz0, bz1]) =>
+        bx1 > ov.x0 && bx0 < ov.x1 && bn1 > ov.n0 && bn0 < ov.n1 && bz1 > zMin && bz0 < zMax,
+    );
+    assert.equal(boxHits.length, 0, `${sw.id} corridor must have 0 box collisions`);
+
+    const obbHits = district.obbs.filter(([cx, cn, hw, hd, c, s, oz0, oz1]) => {
+      if (oz1 <= zMin || oz0 >= zMax) return false;
+      const rx = Math.abs(c) * hw + Math.abs(s) * hd;
+      const rn = Math.abs(s) * hw + Math.abs(c) * hd;
+      return cx + rx > ov.x0 && cx - rx < ov.x1 && cn + rn > ov.n0 && cn - rn < ov.n1;
+    });
+    assert.equal(obbHits.length, 0, `${sw.id} corridor must have 0 OBB collisions`);
+
+    const circleHits = district.circles.filter(([cx, cn, r, cz0, cz1]) => {
+      if (cz1 <= zMin || cz0 >= zMax) return false;
+      return cx + r > ov.x0 && cx - r < ov.x1 && cn + r > ov.n0 && cn - r < ov.n1;
+    });
+    assert.equal(circleHits.length, 0, `${sw.id} corridor must have 0 circle collisions`);
+
+    let [curX, curN] = sw.waypoints[0];
+    let curF = sw.floor;
+    assert.ok(canStand(curX, curN, curF), `${sw.id} start must be standable`);
+    for (let w = 1; w < sw.waypoints.length; w++) {
+      const [tx, tn] = sw.waypoints[w];
+      const dist = Math.hypot(tx - curX, tn - curN);
+      const steps = Math.max(1, Math.ceil(dist / 0.5));
+      for (let i = 1; i <= steps; i++) {
+        const nx = curX + ((tx - curX) * i) / steps;
+        const nn = curN + ((tn - curN) * i) / steps;
+        const nextF = moveFloor(curX, curN, nx, nn, curF);
+        assert.ok(
+          Number.isFinite(nextF) && canStand(nx, nn, nextF),
+          `${sw.id} walk blocked at (${nx.toFixed(2)}, ${nn.toFixed(2)}, ${curF})`,
+        );
+        assert.ok(
+          Math.abs(nextF - sw.floor) < 1e-4,
+          `${sw.id} must remain at y=${sw.floor} without descending stairs, got ${nextF}`,
+        );
+        const reg = regionAt(nx, nn, nextF)?.[0];
+        assert.ok(
+          reg === sw.region || reg === 'Hillside Stair',
+          `${sw.id} step at (${nx.toFixed(2)}, ${nn.toFixed(2)}) resolved unexpected region ${reg}`,
+        );
+        curX = nx;
+        curN = nn;
+        curF = nextF;
+      }
+    }
+  }
+});
+
 test('derived runtime colliders block all 124 solid overlay prop footprints and all 38 runtime benches on both client and server', () => {
   const solidProps = [];
   for (const overlay of district.overlays) {

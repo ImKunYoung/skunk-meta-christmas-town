@@ -4,16 +4,21 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { spots } from '../shared/navigation.js';
 import { getPrivateVoiceZones, getSpotlightVoiceZones } from '../shared/voice.js';
 import {
+  CAPTION_LANGUAGE_AUTO,
   CAPTION_MAX_LENGTH,
   createVoiceCaptionCapture,
   getSpeechRecognitionConstructor,
+  normalizeCaptionLanguage,
   resolveCaptionLocale,
   sanitizeCaptionText,
 } from '../src/live-captions-capture.js';
 import {
   CAPTION_HOLD_MS,
   createLiveCaptionsHudController,
+  downloadTranscriptFile,
+  formatTranscriptText,
   MAX_CAPTION_LINES,
+  MAX_TRANSCRIPT_ENTRIES,
 } from '../src/live-captions-hud.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
@@ -461,6 +466,301 @@ test('voice caption capture supports webkitSpeechRecognition, maps EN/KO locales
   capture.sync();
   assert.equal(instances[2].stopped, true);
   assert.equal(capture.active, false);
+
+  capture.close();
+});
+
+test('transcript buffer caps at 500 finalized entries, survives 6s overlay fade, respects filters, and supports copy/download/clear/reset', async () => {
+  const doc = createMockDoc();
+  const tray = createMockElement('div');
+  tray.hidden = true;
+  const list = createMockElement('div');
+  const liveRegion = createMockElement('div');
+  const drawer = createMockElement('section');
+  drawer.hidden = true;
+  const drawerList = createMockElement('div');
+  const drawerEmpty = createMockElement('p');
+  const drawerInterim = createMockElement('div');
+  drawerInterim.hidden = true;
+  const drawerError = createMockElement('p');
+  drawerError.hidden = true;
+  const drawerStatus = createMockElement('p');
+  drawerStatus.hidden = true;
+  const drawerCopyBtn = createMockElement('button');
+  const drawerDownloadBtn = createMockElement('button');
+  const drawerClearBtn = createMockElement('button');
+  const trayToggleBtn = createMockElement('button');
+  const trayToggleCount = createMockElement('span');
+  const pillBtn = createMockElement('button');
+  pillBtn.hidden = true;
+  const pillCount = createMockElement('span');
+
+  const clock = createFakeClock(10_000);
+  const self = { id: 'self-1', name: 'Alex', color: '#ffffff', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Marisol', color: '#ffb866', x: 1, north: 0, floor: 0 }],
+    ['p2', { id: 'p2', name: 'Jin', color: '#6feee1', x: 2, north: 0, floor: 0 }],
+    ['p3', { id: 'p3', name: 'MutedPeer', color: '#a488e6', x: 2, north: 0, floor: 0 }],
+    ['p4', { id: 'p4', name: 'BlockedPeer', color: '#df79b1', x: 2, north: 0, floor: 0 }],
+  ]);
+  const mutedPeers = new Set(['p3']);
+  const blockedPeers = new Set(['p4']);
+  let quietMode = false;
+  const enabled = true;
+  const voice = { isPeerMuted: (id) => mutedPeers.has(id) };
+
+  const copied = [];
+  const downloaded = [];
+  const announcements = [];
+
+  const t = (key, vars = {}) => {
+    if (key === 'activeSpeakers.spotlightTag') return `Spotlight · ${vars.name}`;
+    if (key === 'captions.announce') return `${vars.name}: ${vars.text}`;
+    if (key === 'captions.announceSpotlight') return `${vars.name} (${vars.tag}): ${vars.text}`;
+    return key;
+  };
+
+  const hud = createLiveCaptionsHudController({
+    tray,
+    list,
+    liveRegion,
+    drawer,
+    drawerList,
+    drawerEmpty,
+    drawerInterim,
+    drawerError,
+    drawerCopyBtn,
+    drawerDownloadBtn,
+    drawerClearBtn,
+    drawerStatus,
+    trayToggleBtn,
+    trayToggleCount,
+    pillBtn,
+    pillCount,
+    getSelf: () => self,
+    others,
+    getVoice: () => voice,
+    blockedPeers,
+    isQuietMode: () => quietMode,
+    isEnabled: () => enabled,
+    t,
+    getLocale: () => 'en',
+    localizeSpot: (spot) => ({ name: spot?.name ?? 'Main Stage' }),
+    spotlightZones: SPOTLIGHT_SPOT ? [SPOTLIGHT_SPOT] : [],
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    formatTime: () => '09:42',
+    copyText: async (value) => {
+      copied.push(value);
+      return true;
+    },
+    downloadText: (value, filename) => {
+      downloaded.push({ value, filename });
+      return true;
+    },
+    onAnnounce: (msg) => announcements.push(msg),
+    doc,
+  });
+
+  // Excluded speakers (muted, blocked, quiet mode) must never enter transcript
+  assert.equal(hud.handleCaption({ id: 'p3', text: 'Should be muted', isFinal: true }), false);
+  assert.equal(hud.handleCaption({ id: 'p4', text: 'Should be blocked', isFinal: true }), false);
+  quietMode = true;
+  assert.equal(hud.handleCaption({ id: 'p1', text: 'Should be quieted', isFinal: true }), false);
+  quietMode = false;
+  assert.equal(hud.transcriptCount, 0);
+
+  // Interim captions do not enter finalized transcript, only finals do
+  hud.handleCaption({ id: 'p1', text: 'Interim draft...', isFinal: false });
+  assert.equal(hud.transcriptCount, 0);
+
+  hud.handleCaption({
+    id: 'p1',
+    text: 'Welcome to the plaza!',
+    isFinal: true,
+    spotlightZoneId: SPOTLIGHT_SPOT?.id ?? null,
+  });
+  clock.advance(500);
+  hud.handleCaption({ id: 'p2', text: '안녕하세요, 회의 시작할게요.', isFinal: true });
+  assert.equal(hud.transcriptCount, 2);
+
+  // After 6s overlay fade expires, tray hides, pill appears, and finalized transcript persists
+  clock.advance(CAPTION_HOLD_MS);
+  assert.equal(tray.hidden, true);
+  assert.equal(pillBtn.hidden, false);
+  assert.equal(hud.transcriptCount, 2);
+
+  // Opening drawer shows finalized entries and hides pill
+  hud.setDrawerOpen(true);
+  assert.equal(drawer.hidden, false);
+  assert.equal(pillBtn.hidden, true);
+  assert.equal(drawerEmpty.hidden, true);
+  assert.equal(drawerList.children.length, 2);
+  assert.equal(drawerCopyBtn.disabled, false);
+  assert.equal(drawerDownloadBtn.disabled, false);
+  assert.equal(drawerClearBtn.disabled, false);
+
+  // Export formatting includes timestamps, speaker names, and optional spotlight tags
+  const formatted = hud.formatTranscript();
+  assert.equal(
+    formatted,
+    `[09:42] Marisol (Spotlight · ${SPOTLIGHT_SPOT.name}): Welcome to the plaza!\n[09:42] Jin: 안녕하세요, 회의 시작할게요.`,
+  );
+
+  // Copy and Download .txt actions operate on local session buffer
+  assert.equal(await hud.copyTranscript(), true);
+  assert.equal(copied.length, 1);
+  assert.equal(copied[0], formatted);
+
+  assert.equal(hud.downloadTranscript(), true);
+  assert.equal(downloaded.length, 1);
+  assert.equal(downloaded[0].value, formatted);
+  assert.match(downloaded[0].filename, /^coco-transcript-\d{8}-\d{4}\.txt$/);
+
+  // Ring-buffer capping at MAX_TRANSCRIPT_ENTRIES (500)
+  for (let i = 1; i <= MAX_TRANSCRIPT_ENTRIES + 25; i++) {
+    clock.advance(10);
+    hud.handleCaption({ id: 'p2', text: `Line #${i}`, isFinal: true });
+  }
+  assert.equal(hud.transcriptCount, MAX_TRANSCRIPT_ENTRIES);
+  const kept = hud.getTranscript();
+  assert.equal(kept[0].text, 'Line #26');
+  assert.equal(kept[kept.length - 1].text, `Line #${MAX_TRANSCRIPT_ENTRIES + 25}`);
+
+  // Clear action empties buffer and disables export buttons
+  assert.equal(hud.clearTranscript(), true);
+  assert.equal(hud.transcriptCount, 0);
+  assert.equal(drawerEmpty.hidden, false);
+  assert.equal(drawerCopyBtn.disabled, true);
+  assert.equal(drawerDownloadBtn.disabled, true);
+  assert.equal(drawerClearBtn.disabled, true);
+
+  // Reset (leaving room) clears transcript and collapses drawer automatically
+  hud.handleCaption({ id: 'p1', text: 'Before leaving room', isFinal: true });
+  assert.equal(hud.transcriptCount, 1);
+  hud.reset();
+  assert.equal(hud.transcriptCount, 0);
+  assert.equal(hud.isDrawerOpen(), false);
+  assert.equal(drawer.hidden, true);
+
+  // Pure formatTranscriptText and downloadTranscriptFile helpers
+  assert.equal(formatTranscriptText([]), '');
+  let createdBlob = null;
+  let revokedUrl = '';
+  let clickedLink = null;
+  const mockDownloadDoc = {
+    body: { append() {} },
+    createElement(tag) {
+      const el = createMockElement(tag);
+      el.click = () => {
+        clickedLink = el;
+      };
+      el.remove = () => {};
+      return el;
+    },
+  };
+  const okDownload = downloadTranscriptFile('[09:42] Jin: Hi', 'test.txt', {
+    doc: mockDownloadDoc,
+    urlApi: {
+      createObjectURL(blob) {
+        createdBlob = blob;
+        return 'blob:mock-transcript';
+      },
+      revokeObjectURL(url) {
+        revokedUrl = url;
+      },
+    },
+  });
+  assert.equal(okDownload, true);
+  assert.equal(clickedLink.download, 'test.txt');
+  assert.equal(revokedUrl, 'blob:mock-transcript');
+  assert.equal(createdBlob.type, 'text/plain;charset=utf-8');
+  assert.equal(await createdBlob.text(), '[09:42] Jin: Hi\n');
+});
+
+test('spoken language picker resolves BCP-47 independently of UI locale and recovers cleanly after language-not-supported error', () => {
+  assert.equal(normalizeCaptionLanguage(null), CAPTION_LANGUAGE_AUTO);
+  assert.equal(normalizeCaptionLanguage('auto'), CAPTION_LANGUAGE_AUTO);
+  assert.equal(normalizeCaptionLanguage('ko-kr'), 'ko-KR');
+  assert.equal(normalizeCaptionLanguage('ja-JP'), 'ja-JP');
+  assert.equal(normalizeCaptionLanguage('invalid tag!'), CAPTION_LANGUAGE_AUTO);
+
+  // Auto follows UI locale; explicit BCP-47 overrides UI locale
+  assert.equal(resolveCaptionLocale('en', 'auto'), 'en-US');
+  assert.equal(resolveCaptionLocale('ko', 'auto'), 'ko-KR');
+  assert.equal(resolveCaptionLocale('en', 'ko-KR'), 'ko-KR');
+  assert.equal(resolveCaptionLocale('en', 'ja-JP'), 'ja-JP');
+  assert.equal(resolveCaptionLocale('ko', 'es-MX'), 'es-MX');
+
+  const instances = [];
+  class FakeSpeechRecognition {
+    constructor() {
+      this.started = false;
+      this.stopped = false;
+      this.aborted = false;
+      instances.push(this);
+    }
+    start() {
+      this.started = true;
+    }
+    stop() {
+      this.stopped = true;
+    }
+    abort() {
+      this.aborted = true;
+    }
+  }
+
+  let uiLocale = 'en';
+  let spokenLanguage = 'ja-JP';
+  const errors = [];
+  const clock = createFakeClock();
+
+  const capture = createVoiceCaptionCapture({
+    getSpeechRecognition: () => FakeSpeechRecognition,
+    getLocale: () => uiLocale,
+    getLanguage: () => spokenLanguage,
+    isEnabled: () => true,
+    isTransmitting: () => true,
+    onError: (evt) => errors.push(evt),
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+
+  // Starts with explicit spoken language despite English UI locale
+  capture.sync();
+  assert.equal(instances.length, 1);
+  assert.equal(instances[0].lang, 'ja-JP');
+
+  // Changing UI locale while an explicit spoken language is set does not override SpeechRecognition.lang
+  uiLocale = 'ko';
+  capture.refreshLocale();
+  assert.equal(instances.length, 1);
+  assert.equal(capture.lang, 'ja-JP');
+
+  // Browser fires language-not-supported error -> capture stops and records errorCode
+  instances[0].onerror({ error: 'language-not-supported' });
+  assert.equal(capture.active, false);
+  assert.equal(capture.errorCode, 'language-not-supported');
+  assert.equal(errors.length, 1);
+
+  // Switching to a supported language clears the error state and resumes capture without reload
+  spokenLanguage = 'ko-KR';
+  assert.equal(capture.refreshLanguage(), true);
+  assert.equal(capture.errorCode, '');
+  assert.equal(capture.active, true);
+  assert.equal(instances.length, 2);
+  assert.equal(instances[1].lang, 'ko-KR');
+
+  // Switching back to auto follows current UI locale (ko -> ko-KR, then en -> en-US)
+  spokenLanguage = 'auto';
+  capture.refreshLanguage();
+  assert.equal(capture.lang, 'ko-KR');
+  uiLocale = 'en';
+  capture.refreshLocale();
+  assert.equal(instances.length, 3);
+  assert.equal(instances[2].lang, 'en-US');
 
   capture.close();
 });

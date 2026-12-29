@@ -102,6 +102,22 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
         <span id="settings-captions-label" data-i18n="hud.liveCaptions">Live captions</span>
       </button>
       <p id="settings-captions-note" class="audio-field-note settings-captions-note" data-i18n="hud.liveCaptionsUnsupportedCapture" hidden>Live captions can be read here, but speaking captions requires a browser with Speech Recognition.</p>
+      <div class="audio-field settings-caption-language-field">
+        <label for="settings-caption-language" data-i18n="hud.captionLanguage">Spoken language</label>
+        <select id="settings-caption-language" name="settings-caption-language">
+          <option value="auto" data-i18n="hud.captionLanguageAuto">Auto (follow UI language)</option>
+          <option value="en-US">English (en-US)</option>
+          <option value="ko-KR">Korean (ko-KR)</option>
+          <option value="es-ES">Spanish (es-ES)</option>
+          <option value="es-MX">Spanish (es-MX)</option>
+          <option value="ja-JP">Japanese (ja-JP)</option>
+          <option value="zh-CN">Chinese (zh-CN)</option>
+          <option value="fr-FR">French (fr-FR)</option>
+          <option value="de-DE">German (de-DE)</option>
+          <option value="pt-BR">Portuguese (pt-BR)</option>
+        </select>
+        <p id="settings-caption-language-error" class="audio-field-note settings-captions-error" hidden></p>
+      </div>
     </div>
     <div class="settings-divider" role="separator"></div>
     <div class="settings-mixer">
@@ -202,6 +218,31 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
           <output id="voice-volume-value" for="voice-volume">100%</output>
         </div>
         <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
+      </div>
+      <div class="settings-divider" role="separator"></div>
+      <div class="settings-webcam" role="group" aria-labelledby="settings-webcam-heading">
+        <div id="settings-webcam-heading" class="settings-section-title" data-i18n="hud.webcamSection">Webcam video</div>
+        <div class="audio-field">
+          <div class="audio-field-head">
+            <label for="webcam-device" data-i18n="hud.cameraDevice">Camera</label>
+            <button id="webcam-preview-toggle" type="button" class="button-quiet audio-action-btn" data-state="off" aria-pressed="false" title="Preview camera" data-i18n-title="arrival.testCamera">
+              <span id="webcam-preview-label" data-i18n="arrival.testCamera">Preview camera</span>
+            </button>
+          </div>
+          <select id="webcam-device" name="webcam-device">
+            <option value="" data-i18n="hud.defaultCamera">Default camera</option>
+          </select>
+          <div id="webcam-settings-preview" class="camera-preview-frame" hidden>
+            <video id="webcam-settings-preview-video" class="camera-preview-video" autoplay muted playsinline aria-label="Local camera preview" data-i18n-aria-label="arrival.cameraPreviewAria"></video>
+          </div>
+          <p id="webcam-settings-status" class="audio-field-note" hidden></p>
+          <p id="webcam-settings-recovery" class="audio-field-note entry-audio-recovery" hidden></p>
+        </div>
+        <label class="settings-checkbox" for="webcam-low-bandwidth">
+          <input id="webcam-low-bandwidth" name="webcam-low-bandwidth" type="checkbox" />
+          <span data-i18n="hud.webcamLowBandwidth">Low-bandwidth video (180p · 15 fps)</span>
+        </label>
+        <p class="audio-field-note" data-i18n="hud.webcamLowBandwidthHint">Reduces video resolution and bitrate for smoother 3D frame rates.</p>
       </div>
     </div>
   </div>
@@ -431,6 +472,10 @@ export function createHudSettingsPopoverController(bridge) {
     setQuietMode,
     getLiveCaptionsEnabled,
     setLiveCaptionsEnabled,
+    getCaptionLanguage = () => 'auto',
+    getCaptionLanguageError = () => '',
+    getLiveCaptions = () => null,
+    onCaptionLanguageChange = () => {},
     getCharacterShortcutsEnabled,
     setCharacterShortcuts,
     getPhotoMode,
@@ -452,6 +497,12 @@ export function createHudSettingsPopoverController(bridge) {
     announcer,
     renderMicTestUI,
     renderSpeakerStatus,
+    ensureWebcamRuntime,
+    getWebcamRuntime,
+    setSavedCameraDeviceId,
+    getSavedWebcamLowBandwidth,
+    setSavedWebcamLowBandwidth,
+    refreshCameraDevices,
   } = bridge;
 
   const popoverEl = mountSettingsPopover(audioSettings);
@@ -469,6 +520,8 @@ export function createHudSettingsPopoverController(bridge) {
   const settingsCaptionsButton = get('settings-captions-toggle');
   const settingsCaptionsLabel = get('settings-captions-label');
   const settingsCaptionsNote = get('settings-captions-note');
+  const settingsCaptionLanguageSelect = get('settings-caption-language');
+  const settingsCaptionLanguageError = get('settings-caption-language-error');
   const settingsPanelAudio = get('settings-panel-audio');
   const settingsPanelDisplay = get('settings-panel-display');
   const settingsRespawnButton = get('settings-respawn');
@@ -507,6 +560,9 @@ export function createHudSettingsPopoverController(bridge) {
   const sfxVolumeValue = get('sfx-volume-value');
   const voiceVolumeInput = get('voice-volume');
   const voiceVolumeValue = get('voice-volume-value');
+  const webcamDeviceSelect = get('webcam-device');
+  const webcamPreviewToggle = get('webcam-preview-toggle');
+  const webcamLowBandwidthInput = get('webcam-low-bandwidth');
   const lookSensitivityInput = get('look-sensitivity');
   const lookSensitivityValue = get('look-sensitivity-value');
   const invertYInput = get('invert-y');
@@ -646,6 +702,21 @@ export function createHudSettingsPopoverController(bridge) {
       settingsCaptionsNote.hidden = supported;
       settingsCaptionsNote.textContent = t('hud.liveCaptionsUnsupportedCapture');
     }
+    const captionLanguage = getCaptionLanguage();
+    if (settingsCaptionLanguageSelect) {
+      settingsCaptionLanguageSelect.value = captionLanguage;
+    }
+    const liveCaptions = getLiveCaptions();
+    liveCaptions?.syncLanguageSelect(captionLanguage);
+    const unsupportedTag = getCaptionLanguageError();
+    const errorMsg = unsupportedTag
+      ? t('hud.captionLanguageUnsupported', { lang: unsupportedTag })
+      : '';
+    if (settingsCaptionLanguageError) {
+      settingsCaptionLanguageError.textContent = errorMsg;
+      settingsCaptionLanguageError.hidden = !errorMsg;
+    }
+    liveCaptions?.hud.setLanguageError(errorMsg);
   }
 
   function updateDesktopAlertsUI() {
@@ -814,6 +885,9 @@ export function createHudSettingsPopoverController(bridge) {
     setLiveCaptionsEnabled(!getLiveCaptionsEnabled());
     releaseHudFocus(event);
   });
+  settingsCaptionLanguageSelect?.addEventListener('change', () => {
+    onCaptionLanguageChange(settingsCaptionLanguageSelect.value);
+  });
   shortcutsButton?.addEventListener('click', (event) => {
     setCharacterShortcuts(!getCharacterShortcutsEnabled(), { persist: true });
     releaseHudFocus(event);
@@ -845,6 +919,34 @@ export function createHudSettingsPopoverController(bridge) {
     writeStorage(audioStorageKeys.voiceVolume, String(nextVolume));
     activeSpeakerHud.sync();
     syncMusicDucking();
+  });
+  webcamDeviceSelect?.addEventListener('change', () => {
+    const nextId = webcamDeviceSelect.value || '';
+    setSavedCameraDeviceId?.(nextId);
+    getWebcamRuntime?.()?.handleDeviceChange(nextId);
+  });
+  webcamPreviewToggle?.addEventListener('click', (event) => {
+    void ensureWebcamRuntime?.().then((rt) => rt?.toggleSettingsPreview());
+    releaseHudFocus(event);
+  });
+  webcamLowBandwidthInput?.addEventListener('change', () => {
+    const next = Boolean(webcamLowBandwidthInput.checked);
+    setSavedWebcamLowBandwidth?.(next);
+    void getWebcamRuntime?.()?.rtc.setLowBandwidth(next);
+  });
+  audioSettings?.addEventListener('toggle', () => {
+    if (audioSettings.open) {
+      if (webcamLowBandwidthInput) {
+        webcamLowBandwidthInput.checked = Boolean(
+          getWebcamRuntime?.()
+            ? getWebcamRuntime().rtc.lowBandwidth
+            : getSavedWebcamLowBandwidth?.(),
+        );
+      }
+      void refreshCameraDevices?.();
+    } else {
+      getWebcamRuntime?.()?.stopSettingsPreview({ clearError: false });
+    }
   });
   lookSensitivityInput?.addEventListener('input', () => {
     const nextSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);
