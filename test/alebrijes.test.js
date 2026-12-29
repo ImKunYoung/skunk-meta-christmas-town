@@ -7,6 +7,7 @@ import { clipCameraSegment, regionAt } from '../shared/navigation.js';
 import { ARCHETYPE_PROFILES, createSoaringAlebrijes } from '../src/alebrijes.js';
 import { resolveAlebrijeGroundPoint } from '../src/district-map.js';
 import { localizeAlebrije } from '../src/i18n-core.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 function collectBatches(scene) {
   const instancedMeshes = [];
@@ -263,13 +264,13 @@ test('triggerSwoop dives nearest 1-2 alebrijes with stardust burst and returns t
   const alebrijes = createSoaringAlebrijes(scene);
   const { instancedMeshes } = collectBatches(scene);
   const bodies = instancedMeshes.find(
-    (m) => m.count === 12 && m.material.emissiveIntensity === 1.65,
+    (m) => m.count === worldCounts.alebrijes && m.material.emissiveIntensity === 1.65,
   );
   const stardustPos = alebrijes.stardust.points.geometry.attributes.position;
 
   alebrijes.update(1.0);
   const defs = alebrijes.getDefinitions();
-  assert.equal(defs.length, 12);
+  assert.equal(defs.length, worldCounts.alebrijes);
 
   const targetX = 0;
   const targetNorth = 78;
@@ -331,7 +332,7 @@ test('triggerSwoop dives nearest 1-2 alebrijes with stardust burst and returns t
 
 test('all 12 alebrijes in shared/district.json have unique IDs, valid archetypes across all 10 profiles, and valid named districts via regionAt()', () => {
   assert.equal(Array.isArray(district.alebrijes), true);
-  assert.equal(district.alebrijes.length, 12);
+  assert.equal(district.alebrijes.length, worldCounts.alebrijes);
   const ids = new Set();
   const archetypes = new Set();
 
@@ -357,7 +358,11 @@ test('all 12 alebrijes in shared/district.json have unique IDs, valid archetypes
       `alebrije ${al.id} district "${al.district}" must match regionAt() "${resolved[0]}"`,
     );
   }
-  assert.equal(archetypes.size, 10, 'expected 10 distinct alebrije archetypes');
+  assert.equal(
+    archetypes.size,
+    worldCounts.alebrijeArchetypes,
+    `expected ${worldCounts.alebrijeArchetypes} distinct alebrije archetypes`,
+  );
 });
 
 test('src/world.js initializes alebrijes inside initDistrict() and triggers swoops on alebrije_swoop', () => {
@@ -388,7 +393,7 @@ test('querySighting detects overhead and looked-at alebrijes, skips spotted IDs,
   const alebrijes = createSoaringAlebrijes(scene);
   alebrijes.update(1.5);
   const defs = alebrijes.getDefinitions();
-  assert.equal(defs.length, 12);
+  assert.equal(defs.length, worldCounts.alebrijes);
 
   // Overhead spotting right beneath the first alebrije's orbit center/current position
   const first = defs[0];
@@ -572,9 +577,9 @@ test('every landmark spot in shared/district.json lies within 85m of the nearest
   }
 });
 
-test('all 10 alebrije_swoop events clamp peak flight speed <= 35 m/s and produce zero obstacle clips', () => {
+test('all alebrije_swoop events clamp peak flight speed <= 35 m/s and produce zero obstacle clips', () => {
   const swoopEvents = district.events.filter((ev) => ev.effect === 'alebrije_swoop');
-  assert.equal(swoopEvents.length, 10);
+  assert.equal(swoopEvents.length, worldCounts.swoopEvents);
 
   for (const ev of swoopEvents) {
     const scene = new THREE.Scene();
@@ -1114,9 +1119,9 @@ test('hasNearby(400, 400, 52) returns false during a swoop ~256m away and true w
   );
 });
 
-test('60-second alebrije_swoop simulation reaches all 12 alebrijes including eastern and hillside districts', () => {
+test('60-second alebrije_swoop simulation reaches all alebrijes including eastern and hillside districts', () => {
   const swoopEvents = district.events.filter((ev) => ev.effect === 'alebrije_swoop');
-  assert.equal(swoopEvents.length, 10);
+  assert.equal(swoopEvents.length, worldCounts.swoopEvents);
 
   const scene = new THREE.Scene();
   const alebrijes = createSoaringAlebrijes(scene);

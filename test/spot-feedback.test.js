@@ -16,6 +16,7 @@ import {
   resolveStreetEventFeedback,
   SUPPORTED_CELEBRATE_EFFECTS,
 } from '../src/spot-feedback.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 const HANGUL = /[가-힣]/;
 const SUPPORTED_EFFECT_SET = new Set(SUPPORTED_CELEBRATE_EFFECTS);
@@ -62,7 +63,7 @@ function resolveLocalizedToast(toast, locale) {
 }
 
 test('every street event in shared/district.json has a valid visual effect, first-time audio, and silent cooldown replay', () => {
-  assert.equal(district.events.length, 111);
+  assert.equal(district.events.length, worldCounts.events);
   for (const ev of district.events) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(ev.effect),
@@ -92,7 +93,7 @@ test('every street event in shared/district.json has a valid visual effect, firs
 });
 
 test('every spot in shared/district.json has a valid authored effect, discovery audio, and non-sit interaction feedback', () => {
-  assert.equal(district.spots.length, 84);
+  assert.equal(district.spots.length, worldCounts.spots);
   for (const spot of district.spots) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(spot.event),
@@ -173,14 +174,14 @@ test('shops trigger authored visual effects with shop-specific non-concert copy'
     'lantern-street-florist': 'petal_whirl',
   };
   const shops = district.spots.filter((s) => s.kind === 'shop');
-  assert.equal(shops.length, 3);
+  assert.equal(shops.length, worldCounts.shopSpots);
 
   for (const shop of shops) {
     const feedback = resolveSpotInteractionFeedback(shop, {
       locSpot: localizeSpot(shop, 'en'),
       transit: district.transit,
     });
-    assert.equal(feedback.effect, expected[shop.id]);
+    assert.equal(feedback.effect, expected[shop.id] ?? shop.event);
     assert.notEqual(feedback.toast.detailKey, 'toast.concertDetail');
 
     const en = resolveLocalizedToast(feedback.toast, 'en');
@@ -204,7 +205,7 @@ test('summit and beacon shrines trigger authored effects without forcing shrine_
     'crown-tower-gallery',
   ]);
   const shrines = district.spots.filter((s) => s.kind === 'shrine');
-  assert.equal(shrines.length, 15);
+  assert.equal(shrines.length, worldCounts.shrineSpots);
 
   let candleCount = 0;
   let summitCount = 0;
@@ -231,8 +232,8 @@ test('summit and beacon shrines trigger authored effects without forcing shrine_
       assert.equal(feedback.refreshInteractions, true);
     }
   }
-  assert.equal(summitCount, 4);
-  assert.equal(candleCount, 11);
+  assert.equal(summitCount, summitIds.size);
+  assert.equal(candleCount, shrines.length - summitCount);
 });
 
 test('cable-car terminals show localized cable-car boarding copy while trolley stations keep trolley copy', () => {
@@ -255,7 +256,7 @@ test('cable-car terminals show localized cable-car boarding copy while trolley s
   ]);
 
   const stations = district.spots.filter((s) => s.kind === 'station');
-  assert.equal(stations.length, 13);
+  assert.equal(stations.length, worldCounts.stationSpots);
 
   for (const station of stations) {
     const mode = resolveStationMode(station, district.transit);

@@ -12,6 +12,7 @@ import {
   npcs,
 } from '../shared/navigation.js';
 import { withMockDom } from './helpers/mock-dom.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 const { createNpcSystem } = await import('../src/npcs.js');
 const { localizeNpc } = await import('../src/i18n.js');
@@ -64,8 +65,8 @@ test('createNpcSystem batches all 92 NPCs into <= 27 InstancedMeshes with 0 unin
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer);
 
-    assert.equal(sys.count, 92, 'expected 92 NPCs');
-    assert.equal(sys.getAgents().length, 92);
+    assert.equal(sys.count, worldCounts.npcs, `expected ${worldCounts.npcs} NPCs`);
+    assert.equal(sys.getAgents().length, worldCounts.npcs);
     assert.ok(
       sys.getAgents().every((agent) => agent.label.getAttribute('aria-hidden') === 'true'),
       'expected every decorative span.npc-tag to set aria-hidden="true"',
@@ -427,7 +428,7 @@ test('talk gates Talk 1 to lines[0], interleaves context so all core lore finish
         const cycleSys = createNpcSystem(new THREE.Scene(), namesContainer, {
           isIndexed: () => false,
         });
-        assert.equal(cycleSys.getAgents().length, 92);
+        assert.equal(cycleSys.getAgents().length, worldCounts.npcs);
         for (const agent of cycleSys.getAgents()) {
           const loc = localizeNpc(agent.def, locale);
           assert.equal(loc.lines.length, 3, `expected 3 ${locale} lines for ${agent.def.id}`);
@@ -803,7 +804,11 @@ test('arrival deferral: when isIndexed() is false, update() performs zero nav qu
 
 test('authored shared/district.json NPC waypoints pass canStand() and directed patrol segments pass direct moveFloor()', () => {
   const FLOOR_MATCH_TOLERANCE = 0.35;
-  assert.equal(district.npcs.length, 92, 'expected 92 authored NPCs in shared/district.json');
+  assert.equal(
+    district.npcs.length,
+    worldCounts.npcs,
+    `expected ${worldCounts.npcs} authored NPCs in shared/district.json`,
+  );
 
   let totalWaypoints = 0;
   let totalSegments = 0;
@@ -842,8 +847,16 @@ test('authored shared/district.json NPC waypoints pass canStand() and directed p
     }
   }
 
-  assert.equal(totalWaypoints, 189, 'expected 189 authored NPC waypoints');
-  assert.equal(totalSegments, 154, 'expected 154 directed moving NPC patrol segments');
+  assert.equal(
+    totalWaypoints,
+    worldCounts.npcWaypoints,
+    `expected ${worldCounts.npcWaypoints} authored NPC waypoints`,
+  );
+  assert.equal(
+    totalSegments,
+    worldCounts.npcMovingSegments,
+    `expected ${worldCounts.npcMovingSegments} directed moving NPC patrol segments`,
+  );
 });
 
 test('indexed live NPCs resolve all 92 starts and 154 moving segments directly with zero A* detours, while synthetic blocked paths use budgeted A* and spark snapping', () => {
@@ -893,7 +906,7 @@ test('indexed live NPCs resolve all 92 starts and 154 moving segments directly w
 
     // All 92 NPCs must stand on valid surfaces where canStand returns true
     const agents = sys.getAgents();
-    assert.equal(agents.length, 92);
+    assert.equal(agents.length, worldCounts.npcs);
     for (const a of agents) {
       assert.equal(
         canStand(a.x, a.north, a.floor),
@@ -920,7 +933,11 @@ test('indexed live NPCs resolve all 92 starts and 154 moving segments directly w
 
     // Every resolved polyline edge across all 57 moving NPCs (154 segments) must be direct and pass moveFloor
     const movingAgents = agents.filter((a) => a.isMoving);
-    assert.equal(movingAgents.length, 57, 'expected 57 moving NPCs');
+    assert.equal(
+      movingAgents.length,
+      worldCounts.movingNpcs,
+      `expected ${worldCounts.movingNpcs} moving NPCs`,
+    );
     let totalSegments = 0;
     for (const a of movingAgents) {
       assert.ok(Array.isArray(a.segPolylines), `expected cached segPolylines on ${a.def.id}`);
@@ -941,7 +958,11 @@ test('indexed live NPCs resolve all 92 starts and 154 moving segments directly w
         );
       }
     }
-    assert.equal(totalSegments, 154, 'expected 154 moving NPC segments');
+    assert.equal(
+      totalSegments,
+      worldCounts.npcMovingSegments,
+      `expected ${worldCounts.npcMovingSegments} moving NPC segments`,
+    );
 
     // Verify all 8 curved scenic corridor patrollers planned 4-segment out-and-back routes
     for (const corridorId of [
@@ -1663,15 +1684,18 @@ test('createNpcSystem.setDensity scales musicSparks drawRange evenly across all 
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
     const { musicSparks } = sys;
+    const musicianCount = worldCounts.musicalNpcs;
+    const totalSparks = musicianCount * 4;
+    const halfSparks = musicianCount * 2;
     const total = musicSparks.geometry.attributes.position.count;
-    assert.equal(total, 172);
+    assert.equal(total, totalSparks);
 
     const indexAttr = musicSparks.geometry.getIndex();
     assert.ok(indexAttr, 'expected layer-major index buffer on musicSparks geometry');
-    assert.equal(indexAttr.count, 172);
+    assert.equal(indexAttr.count, totalSparks);
 
     const countMusicianCoverage = (activeCount) => {
-      const counts = new Uint8Array(43);
+      const counts = new Uint8Array(musicianCount);
       for (let i = 0; i < activeCount; i++) {
         const vertexIdx = indexAttr.array[i];
         counts[Math.floor(vertexIdx / 4)] += 1;
@@ -1679,20 +1703,20 @@ test('createNpcSystem.setDensity scales musicSparks drawRange evenly across all 
       return counts;
     };
 
-    assert.equal(sys.setDensity(0.5), 86);
+    assert.equal(sys.setDensity(0.5), halfSparks);
     assert.equal(musicSparks.geometry.drawRange.start, 0);
-    assert.equal(musicSparks.geometry.drawRange.count, 86);
+    assert.equal(musicSparks.geometry.drawRange.count, halfSparks);
     assert.equal(musicSparks.visible, true);
-    const halfCounts = countMusicianCoverage(86);
-    for (let m = 0; m < 43; m++) {
+    const halfCounts = countMusicianCoverage(halfSparks);
+    for (let m = 0; m < musicianCount; m++) {
       assert.equal(halfCounts[m], 2, `musician ${m} should have 2 sparks at 0.5 density`);
     }
 
-    assert.equal(sys.setDensity(0.25), 43);
-    assert.equal(musicSparks.geometry.drawRange.count, 43);
+    assert.equal(sys.setDensity(0.25), musicianCount);
+    assert.equal(musicSparks.geometry.drawRange.count, musicianCount);
     assert.equal(musicSparks.visible, true);
-    const quarterCounts = countMusicianCoverage(43);
-    for (let m = 0; m < 43; m++) {
+    const quarterCounts = countMusicianCoverage(musicianCount);
+    for (let m = 0; m < musicianCount; m++) {
       assert.equal(quarterCounts[m], 1, `musician ${m} should have 1 spark at 0.25 density`);
     }
 
@@ -1700,11 +1724,11 @@ test('createNpcSystem.setDensity scales musicSparks drawRange evenly across all 
     assert.equal(musicSparks.geometry.drawRange.count, 0);
     assert.equal(musicSparks.visible, false);
 
-    assert.equal(sys.setDensity(1), 172);
-    assert.equal(musicSparks.geometry.drawRange.count, 172);
+    assert.equal(sys.setDensity(1), totalSparks);
+    assert.equal(musicSparks.geometry.drawRange.count, totalSparks);
     assert.equal(musicSparks.visible, true);
-    const fullCounts = countMusicianCoverage(172);
-    for (let m = 0; m < 43; m++) {
+    const fullCounts = countMusicianCoverage(totalSparks);
+    for (let m = 0; m < musicianCount; m++) {
       assert.equal(fullCounts[m], 4, `musician ${m} should have 4 sparks at 1.0 density`);
     }
   });
@@ -2013,7 +2037,11 @@ test('stationary NPCs derive initial spot baseYaw while unindexed and resolve op
     camera.updateMatrixWorld();
 
     const stationary = sys.getAgents().filter((a) => !a.isMoving);
-    assert.equal(stationary.length, 35, 'expected 35 stationary NPCs');
+    assert.equal(
+      stationary.length,
+      worldCounts.stationaryNpcs,
+      `expected ${worldCounts.stationaryNpcs} stationary NPCs`,
+    );
 
     // Before indexing: zero nav queries, and venue NPCs already orient toward their nearest same-floor spot
     const mariachi1 = stationary.find((a) => a.def.id === 'npc-mariachi-1');
@@ -2497,7 +2525,11 @@ test('every runtime NPC agent and nearbyNpcs() result exposes top-level id match
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
     const agents = sys.getAgents();
 
-    assert.equal(agents.length, 92, 'expected 92 runtime NPC agents');
+    assert.equal(
+      agents.length,
+      worldCounts.npcs,
+      `expected ${worldCounts.npcs} runtime NPC agents`,
+    );
     for (const agent of agents) {
       assert.equal(typeof agent.id, 'string', `expected string id on ${agent.def.id}`);
       assert.ok(agent.id.length > 0, `expected non-empty id on ${agent.def.id}`);
