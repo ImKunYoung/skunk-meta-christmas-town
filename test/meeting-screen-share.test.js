@@ -513,3 +513,298 @@ test('MEETING_SLIDE_READER_HTML exposes Screen tab, 16:9 video stage, and share/
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-fullscreen-btn"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-pip-btn"/);
 });
+
+test('server/room.js evicts blocked viewers from active meeting screen shares in both directions and filters welcome payloads', async (t) => {
+  const { origin } = await startRoomServer(t, SERVER_OPTIONS);
+
+  const presenter = await joinRoomClient(t, origin, 'Presenter', {
+    roomId: 'screen-block-room',
+    spotId: CONSEJO.id,
+  });
+  const viewerA = await joinRoomClient(t, origin, 'ViewerA', {
+    roomId: 'screen-block-room',
+    spotId: CONSEJO.id,
+  });
+  const viewerB = await joinRoomClient(t, origin, 'ViewerB', {
+    roomId: 'screen-block-room',
+    spotId: CONSEJO.id,
+  });
+  const unblockedViewer = await joinRoomClient(t, origin, 'UnblockedViewer', {
+    roomId: 'screen-block-room',
+    spotId: CONSEJO.id,
+  });
+  const outsider = await joinRoomClient(t, origin, 'Outsider', {
+    roomId: 'screen-block-room',
+  });
+
+  // Presenter starts screen share in meeting-consejo
+  presenter.send({ type: 'meeting_screen', action: 'start', spotId: CONSEJO.id });
+  const presenterStart = await presenter.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'start',
+  );
+  const sessionId = presenterStart.screen.sessionId;
+  await viewerA.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
+  await viewerB.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
+  await unblockedViewer.nextPacket((m) => m.type === 'meeting_screen' && m.action === 'start');
+
+  // Blocking an uninvolved peer (outsider not watching) is a no-op for active screen shares
+  presenter.send({ type: 'block_peer', targetId: outsider.id, blocked: true });
+  await presenter.nextPacket((m) => m.type === 'block_peer' && m.targetId === outsider.id);
+  await presenter.expectNone((m) => m.type === 'meeting_screen' && m.action === 'viewer_left', 80);
+  await outsider.expectNone((m) => m.type === 'meeting_screen', 80);
+
+  // Direction 1: Presenter blocks ViewerA -> immediate viewer_left to presenter, stop to viewerA
+  presenter.send({ type: 'block_peer', targetId: viewerA.id, blocked: true });
+  await presenter.nextPacket((m) => m.type === 'block_peer' && m.targetId === viewerA.id);
+  const viewerALeft = await presenter.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'viewer_left' && m.viewerId === viewerA.id,
+  );
+  const viewerAStop = await viewerA.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'stop',
+  );
+  assert.equal(viewerALeft.spotId, CONSEJO.id);
+  assert.equal(viewerALeft.sessionId, sessionId);
+  assert.equal(viewerAStop.spotId, CONSEJO.id);
+  assert.equal(viewerAStop.sessionId, sessionId);
+  assert.equal(viewerAStop.presenterId, presenter.id);
+  assert.equal(viewerAStop.reason, 'blocked');
+
+  // Unblocked viewer is unaffected
+  await unblockedViewer.expectNone((m) => m.type === 'meeting_screen' && m.action === 'stop', 80);
+
+  // ViewerA disconnecting and resuming in CONSEJO must not hydrate the blocked presenter's screen in welcome
+  const viewerAResumeToken = viewerA.welcome.resumeToken;
+  await viewerA.close(false);
+  const viewerAResumed = await joinRoomClient(t, origin, 'ViewerA', {
+    roomId: 'screen-block-room',
+    resumeToken: viewerAResumeToken,
+  });
+  assert.equal(
+    viewerAResumed.welcome.meetingScreens?.[CONSEJO.id] ?? null,
+    null,
+    'Blocked viewer must not receive active meeting screen in welcome payload',
+  );
+
+  // Teleporting ViewerA out of meeting-consejo emits no duplicate viewer_left or stop
+  viewerAResumed.send({ type: 'teleport', targetType: 'spot', spotId: MIRADOR.id });
+  await viewerAResumed.nextPacket('teleport');
+  await presenter.expectNone(
+    (m) => m.type === 'meeting_screen' && m.action === 'viewer_left' && m.viewerId === viewerA.id,
+    80,
+  );
+  await viewerAResumed.expectNone((m) => m.type === 'meeting_screen' && m.action === 'stop', 80);
+
+  // Direction 2: ViewerB blocks Presenter -> immediate viewer_left to presenter, stop to viewerB
+  viewerB.send({ type: 'block_peer', targetId: presenter.id, blocked: true });
+  await viewerB.nextPacket((m) => m.type === 'block_peer' && m.targetId === presenter.id);
+  const viewerBLeft = await presenter.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'viewer_left' && m.viewerId === viewerB.id,
+  );
+  const viewerBStop = await viewerB.nextPacket(
+    (m) => m.type === 'meeting_screen' && m.action === 'stop',
+  );
+  assert.equal(viewerBLeft.spotId, CONSEJO.id);
+  assert.equal(viewerBLeft.sessionId, sessionId);
+  assert.equal(viewerBStop.spotId, CONSEJO.id);
+  assert.equal(viewerBStop.sessionId, sessionId);
+  assert.equal(viewerBStop.presenterId, presenter.id);
+  assert.equal(viewerBStop.reason, 'blocked');
+
+  // ViewerB resuming in CONSEJO while blocking presenter must not receive active screen in welcome
+  const viewerBResumeToken = viewerB.welcome.resumeToken;
+  await viewerB.close(false);
+  const viewerBResumed = await joinRoomClient(t, origin, 'ViewerB', {
+    roomId: 'screen-block-room',
+    resumeToken: viewerBResumeToken,
+  });
+  assert.equal(
+    viewerBResumed.welcome.meetingScreens?.[CONSEJO.id] ?? null,
+    null,
+    'Peer who blocked presenter must not receive active meeting screen in welcome payload',
+  );
+
+  // Teleporting ViewerB out of meeting-consejo emits no duplicate viewer_left or stop
+  viewerBResumed.send({ type: 'teleport', targetType: 'spot', spotId: MIRADOR.id });
+  await viewerBResumed.nextPacket('teleport');
+  await presenter.expectNone(
+    (m) => m.type === 'meeting_screen' && m.action === 'viewer_left' && m.viewerId === viewerB.id,
+    80,
+  );
+  await viewerBResumed.expectNone((m) => m.type === 'meeting_screen' && m.action === 'stop', 80);
+
+  // Unblocking does not silently force-start a stream
+  viewerBResumed.send({ type: 'block_peer', targetId: presenter.id, blocked: false });
+  await viewerBResumed.nextPacket((m) => m.type === 'block_peer' && m.targetId === presenter.id);
+  await viewerBResumed.expectNone((m) => m.type === 'meeting_screen' && m.action === 'start', 80);
+
+  // Unblocked viewer still receives WebRTC signaling from presenter
+  presenter.send({
+    type: 'meeting_screen_signal',
+    spotId: CONSEJO.id,
+    sessionId,
+    targetId: unblockedViewer.id,
+    signalType: 'ice',
+    candidate: { candidate: 'candidate:ok', sdpMid: '0', sdpMLineIndex: 0 },
+  });
+  const unblockedIce = await unblockedViewer.nextPacket('meeting_screen_signal');
+  assert.equal(unblockedIce.fromId, presenter.id);
+  assert.equal(unblockedIce.candidate.candidate, 'candidate:ok');
+});
+
+test('createMeetingScreenShareController.handlePeerBlocked tears down presenter and viewer RTCPeerConnections', async () => {
+  const createdPcs = [];
+  const mockTrack = {
+    kind: 'video',
+    onended: null,
+    getSettings: () => ({ frameRate: 30 }),
+    stop() {},
+  };
+  const mockStream = {
+    getVideoTracks: () => [mockTrack],
+    getTracks: () => [mockTrack],
+  };
+
+  class BlockMockPC {
+    constructor(config) {
+      this.config = config;
+      this.localDescription = null;
+      this.remoteDescription = null;
+      this.iceConnectionState = 'connected';
+      this.connectionState = 'connected';
+      this.senderParams = { encodings: [{}] };
+      this.closed = false;
+      createdPcs.push(this);
+    }
+    addTrack() {
+      return {
+        getParameters: () => this.senderParams,
+        setParameters: async (params) => {
+          this.senderParams = params;
+        },
+      };
+    }
+    async createOffer() {
+      return { type: 'offer', sdp: 'v=0\r\nmock-offer' };
+    }
+    async createAnswer() {
+      return { type: 'answer', sdp: 'v=0\r\nmock-answer' };
+    }
+    async setLocalDescription(desc) {
+      this.localDescription = desc;
+    }
+    async setRemoteDescription(desc) {
+      this.remoteDescription = desc;
+    }
+    async addIceCandidate() {}
+    close() {
+      this.closed = true;
+    }
+  }
+
+  // Presenter role: closes only blocked viewer's PC, rebalances remaining viewer bitrate, emits state
+  const presenterStates = [];
+  const presenterCtrl = createMeetingScreenShareController({
+    getSelfId: () => 'p1',
+    getActiveZoneId: () => CONSEJO.id,
+    sendScreenAction: () => true,
+    sendScreenSignal: () => true,
+    onStateChange: (state) => presenterStates.push(state),
+    mediaDevices: { getDisplayMedia: async () => mockStream },
+    PeerConnection: BlockMockPC,
+    win: { isSecureContext: true, location: { hostname: 'coco.example.com' } },
+    nav: { mediaDevices: { getDisplayMedia: async () => mockStream } },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  await presenterCtrl.startShare(CONSEJO.id);
+  presenterCtrl.handleScreenPacket({
+    type: 'meeting_screen',
+    action: 'start',
+    spotId: CONSEJO.id,
+    screen: { sessionId: 'sess-blk', presenterId: 'p1', presenterName: 'Maya', startedAt: 1000 },
+    viewerIds: ['v1', 'v2'],
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(createdPcs.length, 2);
+  assert.equal(presenterCtrl.getState().viewerCount, 2);
+
+  // Blocking an unknown peer is a no-op
+  assert.equal(presenterCtrl.handlePeerBlocked('unknown-peer'), false);
+  assert.equal(createdPcs[0].closed, false);
+  assert.equal(createdPcs[1].closed, false);
+
+  // Blocking v1 closes only v1's PC, rebalances v2 to single-viewer bitrate, and updates viewerCount
+  const stateCountBefore = presenterStates.length;
+  assert.equal(presenterCtrl.handlePeerBlocked('v1'), true);
+  assert.equal(createdPcs[0].closed, true);
+  assert.equal(createdPcs[1].closed, false);
+  assert.equal(presenterCtrl.getState().viewerCount, 1);
+  assert.equal(
+    createdPcs[1].senderParams.encodings[0].maxBitrate,
+    computeScreenShareViewerBitrate(1),
+  );
+  assert.ok(presenterStates.length > stateCountBefore);
+
+  // Re-blocking v1 is idempotent
+  assert.equal(presenterCtrl.handlePeerBlocked('v1'), false);
+
+  // Viewer role: blocking presenter closes PC and resets to idle without emitting stop
+  const viewerActions = [];
+  const viewerStates = [];
+  const viewerPcs = [];
+  class ViewerBlockPC extends BlockMockPC {
+    constructor(config) {
+      super(config);
+      viewerPcs.push(this);
+    }
+  }
+  const viewerCtrl = createMeetingScreenShareController({
+    getSelfId: () => 'v1',
+    getActiveZoneId: () => CONSEJO.id,
+    sendScreenAction: (spotId, payload) => {
+      viewerActions.push({ spotId, payload });
+      return true;
+    },
+    sendScreenSignal: () => true,
+    onStateChange: (state) => viewerStates.push(state),
+    PeerConnection: ViewerBlockPC,
+    win: { isSecureContext: true, location: { hostname: 'coco.example.com' } },
+    nav: { mediaDevices: { getDisplayMedia: async () => mockStream } },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  viewerCtrl.handleScreenPacket({
+    type: 'meeting_screen',
+    action: 'start',
+    spotId: CONSEJO.id,
+    screen: { sessionId: 'sess-blk', presenterId: 'p1', presenterName: 'Maya', startedAt: 1000 },
+  });
+  viewerCtrl.handleSignalPacket({
+    type: 'meeting_screen_signal',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-blk',
+    fromId: 'p1',
+    signalType: 'offer',
+    sdp: { type: 'offer', sdp: 'v=0\r\n' },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(viewerPcs.length, 1);
+  assert.equal(viewerPcs[0].closed, false);
+
+  // Blocking a non-presenter peer is a no-op for the viewer
+  assert.equal(viewerCtrl.handlePeerBlocked('v2'), false);
+  assert.equal(viewerPcs[0].closed, false);
+  assert.equal(viewerCtrl.getState().role, 'viewer');
+
+  // Blocking the presenter tears down the viewer PC and resets state without sending stop
+  const viewerStateCountBefore = viewerStates.length;
+  assert.equal(viewerCtrl.handlePeerBlocked('p1'), true);
+  assert.equal(viewerPcs[0].closed, true);
+  assert.equal(viewerCtrl.getState().role, 'idle');
+  assert.equal(viewerCtrl.getState().status, 'idle');
+  assert.equal(viewerCtrl.getState().stream, null);
+  assert.equal(viewerActions.length, 0);
+  assert.ok(viewerStates.length > viewerStateCountBefore);
+});

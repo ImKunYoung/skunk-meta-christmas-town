@@ -3977,6 +3977,7 @@ export function createHudSession(bridge) {
     if (blocked) {
       world.clearBubble?.(id);
       wayfinding?.handlePeerBlocked(id);
+      meetingRuntime?.handlePeerBlocked?.(id);
       clearRemotePeerTyping(id);
       if (typeof dismissToastByKey === 'function') {
         dismissToastByKey(`hand-raise:${id}`);
