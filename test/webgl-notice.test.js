@@ -266,7 +266,7 @@ test('index.html #webgl-notice uses region landmark with child message span and 
   );
 });
 
-test('classifyStartupError marks WebGL startup errors with reload action, guidance, and diagnostics copy', async () => {
+test('classifyStartupError marks all startup error classes with diagnostics copy and appropriate recovery actions', async () => {
   const { classifyStartupError } = await import('../src/diagnostics.js');
 
   const webglByPhase = classifyStartupError(new Error('Context creation failed'), 'webgl');
@@ -286,21 +286,32 @@ test('classifyStartupError marks WebGL startup errors with reload action, guidan
   assert.equal(networkErr.action, 'retry');
   assert.equal(networkErr.statusKey, 'status.networkError');
   assert.equal(networkErr.guideKey, null);
-  assert.equal(networkErr.showDiagnostics, false);
+  assert.equal(networkErr.showDiagnostics, true);
 
   const decodeErr = classifyStartupError(new Error('DRACO wasm decode failed'), 'load');
   assert.equal(decodeErr.retryable, true);
   assert.equal(decodeErr.action, 'retry');
   assert.equal(decodeErr.statusKey, 'status.decodeError');
-  assert.equal(decodeErr.showDiagnostics, false);
+  assert.equal(decodeErr.showDiagnostics, true);
+
+  const loadErr = classifyStartupError(new Error('Unexpected scene state'), 'load');
+  assert.equal(loadErr.retryable, true);
+  assert.equal(loadErr.action, 'retry');
+  assert.equal(loadErr.statusKey, 'status.loadError');
+  assert.equal(loadErr.guideKey, null);
+  assert.equal(loadErr.showDiagnostics, true);
 });
 
-test('index.html exposes #entry-copy-diagnostics and #entry-webgl-guide for WebGL startup recovery', async () => {
+test('index.html exposes #entry-copy-diagnostics, #entry-support-link, and #entry-webgl-guide for startup recovery', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(html, /<div\b[^>]*id="entry-actions"[^>]*class="entry-actions"[^>]*>/);
   assert.match(
     html,
     /<button\b[^>]*id="entry-copy-diagnostics"[^>]*type="button"[^>]*data-i18n="arrival\.copyDiagnostics"[^>]*hidden[^>]*>/,
+  );
+  assert.match(
+    html,
+    /<a\b[^>]*id="entry-support-link"[^>]*target="_blank"[^>]*rel="noopener noreferrer"[^>]*data-i18n="arrival\.reportIssue"[^>]*hidden[^>]*>/,
   );
   assert.match(
     html,
