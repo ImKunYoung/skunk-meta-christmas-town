@@ -542,6 +542,21 @@ button.avatar-name[aria-expanded="true"] {
 .emote-picker-item:focus-visible {
   outline-offset: 2px;
 }
+#emote-bar .emote-btn[aria-disabled="true"],
+.emote-picker-item[aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+#emote-bar[data-cooldown="true"] .emote-btn[aria-disabled="true"],
+#emote-bar[data-cooldown="true"] .emote-picker-item[aria-disabled="true"] {
+  cursor: wait;
+}
+#emote-bar .emote-btn[aria-disabled="true"]:hover,
+#emote-bar .emote-btn[aria-disabled="true"]:active,
+.emote-picker-item[aria-disabled="true"]:hover,
+.emote-picker-item[aria-disabled="true"]:active {
+  transform: none;
+}
 @media (pointer: coarse), (max-width: 720px) {
   .emote-picker-grid {
     gap: var(--touch-gap, 8px);
