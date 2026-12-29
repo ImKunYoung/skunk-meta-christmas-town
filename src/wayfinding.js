@@ -314,6 +314,7 @@ export function createWayfindingController({
   const routeWaypointEl = get('route-waypoint');
 
   let activeWaypoint = null;
+  let trackedNpcAgent = null;
   let followState = null;
   let lastWayfindingHudKey = '';
   let lastEdgeArrowKey = '';
@@ -385,6 +386,44 @@ export function createWayfindingController({
     invalidateMetricsCache();
     invalidatePillCache();
     invalidateArrowCache();
+  }
+
+  function resolveLiveNpc(id) {
+    const npcsController = getWorld?.()?.npcs;
+    if (!npcsController) return null;
+    if (typeof npcsController.getAgentById === 'function') {
+      return npcsController.getAgentById(id) ?? null;
+    }
+    if (trackedNpcAgent && trackedNpcAgent.id === id) {
+      return trackedNpcAgent;
+    }
+    const agents = npcsController.getAgents?.();
+    if (!agents) return null;
+    for (let i = 0; i < agents.length; i += 1) {
+      const agent = agents[i];
+      if (agent && agent.id === id) {
+        trackedNpcAgent = agent;
+        return agent;
+      }
+    }
+    return null;
+  }
+
+  function syncTrackedNpcWaypoint() {
+    if (activeWaypoint?.kind !== 'npc') return;
+    const live = resolveLiveNpc(activeWaypoint.id);
+    if (!live || !Number.isFinite(live.x) || !Number.isFinite(live.north)) return;
+    const nextFloor = Number.isFinite(live.floor) ? live.floor : activeWaypoint.floor;
+    if (
+      activeWaypoint.x === live.x &&
+      activeWaypoint.north === live.north &&
+      activeWaypoint.floor === nextFloor
+    ) {
+      return;
+    }
+    activeWaypoint.x = live.x;
+    activeWaypoint.north = live.north;
+    activeWaypoint.floor = nextFloor;
   }
 
   function getCachedWaypointMetrics(self, target) {
@@ -1137,7 +1176,9 @@ export function createWayfindingController({
     isFollowingAny: () => Boolean(followState),
     hasActiveWaypoint: () => Boolean(activeWaypoint),
     handleWaypointChange(next) {
+      trackedNpcAgent = null;
       activeWaypoint = next ? { ...next } : null;
+      syncTrackedNpcWaypoint();
       invalidateAllSyncCaches();
       if (activeWaypoint) ensureBeacon()?.setTarget(activeWaypoint);
       else beacon?.clear();
@@ -1198,6 +1239,7 @@ export function createWayfindingController({
     syncFrame(ambientTime = 0) {
       const self = getSelf();
       if (self && activeWaypoint) {
+        syncTrackedNpcWaypoint();
         ensureBeacon()?.update(ambientTime);
         const metrics = getCachedWaypointMetrics(self, activeWaypoint);
         syncWayfindingPill(metrics);
@@ -1215,6 +1257,7 @@ export function createWayfindingController({
     reset() {
       followState = null;
       activeWaypoint = null;
+      trackedNpcAgent = null;
       lastWayfindingHudKey = '';
       lastEdgeArrowKey = '';
       invalidateAllSyncCaches();

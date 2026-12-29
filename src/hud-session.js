@@ -1,8 +1,9 @@
 import {
   CHAT_PIN_LIMIT,
-  CHAT_REACTION_EMOJIS,
   CHAT_SNIPPET_MAX_LENGTH,
+  EMOTE_PICKER_REACTIONS,
   getChatReactionLabelKey,
+  getNamedEmoteForEmoji,
   isValidChatReactionEmoji,
   truncateChatSnippet,
 } from '../shared/chat-reactions.js';
@@ -100,6 +101,8 @@ import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.j
 import { setFieldErrorState } from './field-error.js';
 import {
   createBackgroundInertController,
+  findAdjacentEntry,
+  focusElement,
   getFocusableWithin,
   preserveFocusAcrossUpdate,
   restoreFocusBeforeHide,
@@ -163,6 +166,7 @@ import { loadSessionPreferences, saveSessionPreferences } from './session-prefer
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
+  isQuickJumpShortcut,
 } from './shortcuts.js';
 import {
   isCandleShrine,
@@ -1351,6 +1355,9 @@ export function createHudSession(bridge) {
       world?.setMeetingDeck?.(packet.spotId, nextDeck, nextIndex);
     }
     const needsFeedback = isMeetingPacketNearSelf(packet);
+    if (packet.type === 'meeting_pointer' && !needsFeedback && !privateZoneHud.getActiveZone()) {
+      return;
+    }
     meetingBuffer.enqueue(packet, {
       receivedAt: Date.now(),
       allowFeedback: needsFeedback,
@@ -1543,6 +1550,13 @@ export function createHudSession(bridge) {
   let lastMove = 0;
   let lastMessage = -Infinity;
   let lastEmote = -Infinity;
+  let emotesOnline = true;
+  let emoteCooldownActive = false;
+  let emoteCooldownTimer = null;
+  let emoteFeedbackToastActive = false;
+  let lastEmoteFeedbackReason = null;
+  let lastEmoteFeedbackAt = -Infinity;
+  const EMOTE_OFFLINE_FEEDBACK_DEDUPE_MS = 2500;
   const chatChannels = createChatChannelStore();
   let lastAnnouncedUnreadCount = 0;
   let chatTarget = null;
@@ -4304,6 +4318,7 @@ export function createHudSession(bridge) {
     onStatusCleared: () => {
       mutedSpeechToastActive = false;
       presenceToastActive = false;
+      emoteFeedbackToastActive = false;
     },
   });
 
@@ -5187,9 +5202,10 @@ export function createHudSession(bridge) {
           currentArea && npcArea && currentArea === npcArea ? currentArea : '';
         const allowContext = act.npc.lineCursor > 0;
         const coreLineCount =
-          act.npc?.def && typeof localizeNpc === 'function'
-            ? (localizeNpc(act.npc.def)?.lines?.length ?? act.npc.def.lines?.length ?? 0)
-            : (act.npc?.def?.lines?.length ?? 0);
+          (act.npc?.def && typeof localizeNpc === 'function'
+            ? localizeNpc(act.npc.def)?.lines?.length
+            : 0) ||
+          (act.npc?.def?.lines?.length ?? 0);
         const allowRepeat =
           allowContext && coreLineCount > 0 && act.npc.lineCursor >= coreLineCount;
         const hasMeaningfulDiscovery =
@@ -5210,6 +5226,12 @@ export function createHudSession(bridge) {
           world.npcs?.syncMetNpcs?.(metNpcs);
           persistJournalProgress();
           districtMap?.syncProgress();
+        }
+        if (npcId) {
+          const activeWaypoint = districtMap?.getWaypoint?.();
+          if (activeWaypoint?.kind === 'npc' && activeWaypoint.id === npcId) {
+            districtMap.clearWaypoint?.();
+          }
         }
         const completedAllNpcs =
           firstTime && totalNpcs > 0 && prevMetCount < totalNpcs && metNpcs.size === totalNpcs;
@@ -5405,6 +5427,7 @@ export function createHudSession(bridge) {
           getSelf: () => self,
           getOthers: () => others,
           getNpcs: () => world.npcs?.getAgents() ?? [],
+          getNpcById: (id) => world.npcs?.getAgentById?.(id) ?? null,
           getAlebrijes: () => world.alebrijes?.getPositions?.() ?? [],
           isPeerBlocked: (id) => blockedPeers.has(id),
           discoveredSpots,
@@ -6337,6 +6360,8 @@ export function createHudSession(bridge) {
             return {
               roomId: getActiveRoomId() || 'main',
               connectionState,
+              rttMs: latestRttSample.rttMs,
+              connectionQuality: latestRttSample.quality,
               voiceStatus: micState,
               micPermission: getVoice()?.permissionState ?? 'unknown',
               graphicsTier: graphics?.preset ?? 'unknown',
@@ -6347,6 +6372,7 @@ export function createHudSession(bridge) {
               locale: getLocale(),
             };
           },
+          runConnectionCheck,
         }),
       ),
     normalizeOpenOptions: ({ tab } = {}) => ({
@@ -6381,6 +6407,7 @@ export function createHudSession(bridge) {
           t,
           getInviteContext: () => ({
             roomId: getActiveRoomId(),
+            topic: typeof roomSettings.topic === 'string' ? roomSettings.topic : '',
             locked: Boolean(roomSettings.locked),
             hasPasscode: Boolean(roomSettings.hasPasscode),
             buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),
@@ -6390,6 +6417,63 @@ export function createHudSession(bridge) {
       ),
     normalizeOpenOptions: ({ scope } = {}) => (scope ? { scope } : {}),
     openModal: (modal, options) => modal.open(options),
+  });
+
+  const quickJumpModal = registerLazyModalOverlay({
+    id: 'quick-jump',
+    controlsId: 'quick-jump-modal',
+    trigger: canvas,
+    getSyncTriggers: () => [],
+    getLoaderTriggers: () => [],
+    logLabel: 'quick jump',
+    errorPrefix: 'quickJump',
+    retryOpener: canvas,
+    loadModal: ({ isOpen, onClose }) =>
+      Promise.all([
+        import('./hud-modal-chrome.css'),
+        import('./quick-jump-modal.css'),
+        import('./quick-jump-modal.js'),
+      ]).then(([, , { createHudQuickJumpModal }]) =>
+        createHudQuickJumpModal({
+          container: hud,
+          isOpen,
+          onClose,
+          wireFocusTrap,
+          announcer,
+          t,
+          spots,
+          others,
+          blockedPeers,
+          getWayfinding: () => wayfinding,
+          getRoomSummary,
+          getActiveRoomId,
+          formatRoomName,
+          districtOf,
+          projectVisitorAvailability,
+          isOnline: () => Boolean(self && socket?.readyState === WebSocket.OPEN),
+          isQuietMode: () => Boolean(quietMode || self?.quietMode),
+          localizeSpot,
+          localizeRegion,
+          closeQuickJump: () => overlayManager.close('quick-jump', { reason: 'programmatic' }),
+          requestTeleport,
+          ensureDistrictMap,
+          toggleFollowVisitor,
+          ensureHudRoomSwitcher,
+          openRoomSwitcherRooms: (roomId) => {
+            overlayManager.open('room-switcher', { opener: hudRoomSummary });
+            void ensureHudRoomSwitcher().then((ctrl) => {
+              roomPresenceTabs?.selectTab?.('rooms');
+              ctrl?.switchRoom(roomId);
+            });
+          },
+        }),
+      ),
+    openModal: (modal, options) => {
+      modal.open(options);
+      void fetchRoomOccupancy().then(() => {
+        if (quickJumpModal.isOpen()) quickJumpModal.getInstance()?.refresh?.();
+      });
+    },
   });
 
   const visitorCardOverlay = overlayManager.register('visitor-action-card', {
@@ -6826,6 +6910,7 @@ export function createHudSession(bridge) {
       document.pointerLockElement === canvas ||
       controlsHelpModal.isOpen() ||
       inviteShareModal.isOpen() ||
+      quickJumpModal.isOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -7614,7 +7699,7 @@ export function createHudSession(bridge) {
     if (!emotePickerPopover || emotePickerPopover.childElementCount > 0) return;
     const grid = document.createElement('div');
     grid.className = 'emote-picker-grid';
-    for (const { emoji, labelKey } of CHAT_REACTION_EMOJIS) {
+    for (const { emoji, labelKey } of EMOTE_PICKER_REACTIONS) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'emote-picker-item';
@@ -7628,6 +7713,7 @@ export function createHudSession(bridge) {
       grid.append(btn);
     }
     emotePickerPopover.append(grid);
+    syncEmoteControlsState();
   }
 
   function applyEmotePickerState(open) {
@@ -7668,9 +7754,12 @@ export function createHudSession(bridge) {
   }
 
   function highlightEmoteButton(emote) {
-    if (Object.hasOwn(EMOTE_LABEL_KEYS, emote)) {
+    const namedEmote = Object.hasOwn(EMOTE_LABEL_KEYS, emote)
+      ? emote
+      : getNamedEmoteForEmoji(emote);
+    if (namedEmote) {
       for (const container of [emoteBar, photoPoseGroup]) {
-        const activeBtn = container?.querySelector(`[data-emote="${emote}"]`);
+        const activeBtn = container?.querySelector(`[data-emote="${namedEmote}"]`);
         if (activeBtn) {
           activeBtn.dataset.active = 'true';
           setTimeout(() => {
@@ -7741,11 +7830,111 @@ export function createHudSession(bridge) {
     }, 1800);
   }
 
+  function syncEmoteControlsState() {
+    const disabled = !emotesOnline || emoteCooldownActive;
+    if (emoteBar) {
+      if (!emotesOnline) {
+        emoteBar.dataset.offline = 'true';
+      } else {
+        delete emoteBar.dataset.offline;
+      }
+      if (emoteCooldownActive && emotesOnline) {
+        emoteBar.dataset.cooldown = 'true';
+      } else {
+        delete emoteBar.dataset.cooldown;
+      }
+    }
+    const controls = [
+      ...(emoteBar ? emoteBar.querySelectorAll('[data-emote], [data-emote-reaction]') : []),
+      ...(emotePickerToggle ? [emotePickerToggle] : []),
+      ...(photoPoseGroup ? photoPoseGroup.querySelectorAll('[data-emote]') : []),
+    ];
+    for (const control of controls) {
+      if (disabled) {
+        control.setAttribute('aria-disabled', 'true');
+      } else {
+        control.removeAttribute('aria-disabled');
+      }
+    }
+  }
+
+  function clearEmoteCooldown() {
+    clearTimeout(emoteCooldownTimer);
+    emoteCooldownTimer = null;
+    if (emoteCooldownActive) {
+      emoteCooldownActive = false;
+      syncEmoteControlsState();
+    }
+  }
+
+  function startEmoteCooldown() {
+    clearTimeout(emoteCooldownTimer);
+    emoteCooldownActive = true;
+    syncEmoteControlsState();
+    emoteCooldownTimer = setTimeout(() => {
+      emoteCooldownTimer = null;
+      emoteCooldownActive = false;
+      syncEmoteControlsState();
+    }, EMOTE_COOLDOWN);
+  }
+
+  function setEmotesEnabled(enabled) {
+    const online = Boolean(enabled);
+    if (online && !emotesOnline) {
+      lastEmoteFeedbackReason = null;
+      lastEmoteFeedbackAt = -Infinity;
+    }
+    emotesOnline = online;
+    if (!online) {
+      clearTimeout(emoteCooldownTimer);
+      emoteCooldownTimer = null;
+      emoteCooldownActive = false;
+    }
+    syncEmoteControlsState();
+  }
+
+  function showEmoteBlockedFeedback(reason, now = performance.now()) {
+    const isOffline = reason === 'offline';
+    const isDuplicateCooldown =
+      !isOffline &&
+      emoteFeedbackToastActive &&
+      lastEmoteFeedbackReason === 'cooldown' &&
+      lastEmoteFeedbackAt >= lastEmote;
+    const isDuplicateOffline =
+      isOffline &&
+      emoteFeedbackToastActive &&
+      lastEmoteFeedbackReason === 'offline' &&
+      now - lastEmoteFeedbackAt < EMOTE_OFFLINE_FEEDBACK_DEDUPE_MS;
+    if (isDuplicateCooldown || isDuplicateOffline) return;
+
+    const title = t(isOffline ? 'emote.offlineTitle' : 'emote.cooldownTitle');
+    const detail = t(isOffline ? 'emote.offlineDetail' : 'emote.cooldownDetail');
+    const dedupeKey = isOffline ? 'emote-offline' : 'emote-cooldown';
+    lastEmoteFeedbackReason = reason;
+    lastEmoteFeedbackAt = now;
+    showToast(title, detail, {
+      announce: false,
+      key: dedupeKey,
+      scope: 'room',
+      durationMs: 2600,
+    });
+    emoteFeedbackToastActive = true;
+    announcer.announcePolite(detail, { dedupeKey, forceRepeat: true });
+  }
+
   function sendEmote(emote) {
-    if (!self || !isSupportedEmote(emote) || socket?.readyState !== WebSocket.OPEN) return;
+    if (!self || !isSupportedEmote(emote)) return;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      showEmoteBlockedFeedback('offline');
+      return;
+    }
     const now = performance.now();
-    if (now - lastEmote < EMOTE_COOLDOWN) return;
+    if (now - lastEmote < EMOTE_COOLDOWN) {
+      showEmoteBlockedFeedback('cooldown', now);
+      return;
+    }
     lastEmote = now;
+    startEmoteCooldown();
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'emote', emote }));
     completeOnboardingStep('emote');
@@ -8470,61 +8659,103 @@ export function createHudSession(bridge) {
     }
     if (chatPinnedList) {
       const showList = pins.length > 1 && pinnedBarExpanded;
-      if (!showList && !chatPinnedList.hidden) {
-        restoreFocusBeforeHide(chatPinnedList, {
+      const nextEntries = new Map();
+      preserveFocusAcrossUpdate(
+        chatPinnedList,
+        () => {
+          chatPinnedList.hidden = !showList;
+          chatPinnedList.setAttribute('aria-label', t('chat.pinnedListAria'));
+          chatPinnedList.replaceChildren();
+          if (showList) {
+            for (const item of pins) {
+              const li = document.createElement('li');
+              li.className = 'chat-pinned-item';
+              li.dataset.messageId = item.messageId;
+
+              const jumpBtn = document.createElement('button');
+              jumpBtn.type = 'button';
+              jumpBtn.className = 'chat-pinned-item-jump target-min';
+              jumpBtn.setAttribute(
+                'aria-label',
+                t('chat.pinnedJumpAria', { name: item.name ?? '', text: item.text ?? '' }),
+              );
+              if (item.name) {
+                const authorEl = document.createElement('strong');
+                authorEl.className = 'chat-pinned-item-author';
+                authorEl.textContent = `${item.name}: `;
+                if (item.color) authorEl.style.setProperty('--avatar-color', item.color);
+                jumpBtn.append(authorEl);
+              }
+              const snippetEl = document.createElement('span');
+              snippetEl.className = 'chat-pinned-item-text';
+              snippetEl.textContent = item.text;
+              jumpBtn.append(snippetEl);
+              jumpBtn.addEventListener('click', () => {
+                jumpToChatMessage(item.messageId);
+              });
+              li.append(jumpBtn);
+
+              let unpinBtn = null;
+              if (isHost) {
+                unpinBtn = document.createElement('button');
+                unpinBtn.type = 'button';
+                unpinBtn.className = 'chat-pinned-unpin target-min';
+                unpinBtn.textContent = '×';
+                const unpinLabel = t('chat.unpinAria');
+                unpinBtn.setAttribute('aria-label', unpinLabel);
+                unpinBtn.setAttribute('title', unpinLabel);
+                unpinBtn.addEventListener('click', (event) => {
+                  event.stopPropagation();
+                  sendChatPin(item.messageId, false);
+                });
+                li.append(unpinBtn);
+              }
+              nextEntries.set(item.messageId, { jumpBtn, unpinBtn });
+              chatPinnedList.append(li);
+            }
+          }
+        },
+        {
           doc: document,
+          capture: (active) => {
+            const itemEl = active?.closest?.('.chat-pinned-item') ?? null;
+            const messageId = itemEl?.dataset?.messageId ?? null;
+            const isUnpin = Boolean(
+              active?.classList?.contains?.('chat-pinned-unpin') ||
+                active?.closest?.('.chat-pinned-unpin'),
+            );
+            const previousKeys = [];
+            for (const child of chatPinnedList.children ?? []) {
+              const id = child?.dataset?.messageId;
+              if (id) previousKeys.push(id);
+            }
+            return {
+              messageId,
+              role: isUnpin ? 'unpin' : 'jump',
+              previousKeys,
+            };
+          },
+          resolveTarget: (captured) => {
+            if (!showList || chatPinnedList.hidden || !captured?.messageId) return null;
+            const pickButton = (entry) => {
+              if (!entry) return null;
+              if (captured.role === 'unpin') {
+                return entry.unpinBtn ?? entry.jumpBtn ?? null;
+              }
+              return entry.jumpBtn ?? entry.unpinBtn ?? null;
+            };
+            const exact = nextEntries.get(captured.messageId);
+            if (exact) return pickButton(exact);
+            const adjacent = findAdjacentEntry(
+              captured.previousKeys,
+              captured.messageId,
+              nextEntries,
+            );
+            return pickButton(adjacent);
+          },
           candidates: [chatPinnedToggle, chatPinnedJumpLatest, chatLog],
-        });
-      }
-      chatPinnedList.hidden = !showList;
-      chatPinnedList.setAttribute('aria-label', t('chat.pinnedListAria'));
-      chatPinnedList.replaceChildren();
-      if (showList) {
-        for (const item of pins) {
-          const li = document.createElement('li');
-          li.className = 'chat-pinned-item';
-          li.dataset.messageId = item.messageId;
-
-          const jumpBtn = document.createElement('button');
-          jumpBtn.type = 'button';
-          jumpBtn.className = 'chat-pinned-item-jump target-min';
-          jumpBtn.setAttribute(
-            'aria-label',
-            t('chat.pinnedJumpAria', { name: item.name ?? '', text: item.text ?? '' }),
-          );
-          if (item.name) {
-            const authorEl = document.createElement('strong');
-            authorEl.className = 'chat-pinned-item-author';
-            authorEl.textContent = `${item.name}: `;
-            if (item.color) authorEl.style.setProperty('--avatar-color', item.color);
-            jumpBtn.append(authorEl);
-          }
-          const snippetEl = document.createElement('span');
-          snippetEl.className = 'chat-pinned-item-text';
-          snippetEl.textContent = item.text;
-          jumpBtn.append(snippetEl);
-          jumpBtn.addEventListener('click', () => {
-            jumpToChatMessage(item.messageId);
-          });
-          li.append(jumpBtn);
-
-          if (isHost) {
-            const unpinBtn = document.createElement('button');
-            unpinBtn.type = 'button';
-            unpinBtn.className = 'chat-pinned-unpin target-min';
-            unpinBtn.textContent = '×';
-            const unpinLabel = t('chat.unpinAria');
-            unpinBtn.setAttribute('aria-label', unpinLabel);
-            unpinBtn.setAttribute('title', unpinLabel);
-            unpinBtn.addEventListener('click', (event) => {
-              event.stopPropagation();
-              sendChatPin(item.messageId, false);
-            });
-            li.append(unpinBtn);
-          }
-          chatPinnedList.append(li);
-        }
-      }
+        },
+      );
     }
   }
 
@@ -8571,6 +8802,12 @@ export function createHudSession(bridge) {
       announcer.announcePolite(msg, { dedupeKey: 'chat-quote-jump', forceRepeat: true });
       return false;
     }
+    const activeBeforeRerender = document.activeElement ?? null;
+    const hadChatLogFocus = Boolean(
+      activeBeforeRerender &&
+        typeof chatLog?.contains === 'function' &&
+        chatLog.contains(activeBeforeRerender),
+    );
     setChatOpen(true);
     if (typeof chatQuery === 'string' && chatQuery.trim()) {
       clearChatSearch();
@@ -8584,17 +8821,37 @@ export function createHudSession(bridge) {
     }
     const line = findRenderedChatLineById(messageId);
     if (!line) {
+      const activeNow = document.activeElement ?? null;
+      const focusDetached =
+        hadChatLogFocus &&
+        (!activeNow ||
+          activeNow === document.body ||
+          activeNow.isConnected === false ||
+          (typeof document.contains === 'function' && !document.contains(activeNow)));
+      if (focusDetached) {
+        if (!focusElement(chatLog, { doc: document, preventScroll: true })) {
+          focusElement(chatInput, { doc: document, preventScroll: true });
+        }
+      }
       const msg = t('chat.quoteUnavailableStatus');
       showChatStatus(msg);
       announcer.announcePolite(msg, { dedupeKey: 'chat-quote-jump', forceRepeat: true });
       return false;
     }
+    cancelScheduledChatScroll();
     const prefersReducedMotion =
       motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
     line.scrollIntoView?.({
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
       block: 'center',
     });
+    const lineControl = findFocusableChatLineControl(line, document);
+    if (!focusElement(lineControl, { doc: document, preventScroll: true })) {
+      line.setAttribute?.('tabindex', '-1');
+      if (!focusElement(line, { doc: document, preventScroll: true })) {
+        focusElement(chatLog, { doc: document, preventScroll: true });
+      }
+    }
     if (chatJumpHighlightedLine && chatJumpHighlightedLine !== line) {
       chatJumpHighlightedLine.classList.remove('is-jump-highlight');
     }
@@ -9513,6 +9770,7 @@ export function createHudSession(bridge) {
     rttProbe.stop({ reset: true });
     setChatEnabled(false);
     setRespawnEnabled(false);
+    setEmotesEnabled(false);
     showKickedBanner(retryAfterMs);
   }
 
@@ -9557,15 +9815,56 @@ export function createHudSession(bridge) {
     }
   }
 
+  const CONNECTION_CHECK_TIMEOUT_MS = 4_000;
+  let pendingConnectionCheck = null;
+
+  function settlePendingConnectionCheck(result) {
+    if (!pendingConnectionCheck) return;
+    const pending = pendingConnectionCheck;
+    pendingConnectionCheck = null;
+    clearTimeout(pending.timer);
+    pending.resolve(result);
+  }
+
+  function runConnectionCheck() {
+    if (socket?.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({ status: 'offline', rttMs: null, quality: null });
+    }
+    if (pendingConnectionCheck) {
+      return pendingConnectionCheck.promise;
+    }
+    let resolveFn;
+    const promise = new Promise((resolve) => {
+      resolveFn = resolve;
+    });
+    const timer = setTimeout(() => {
+      settlePendingConnectionCheck({ status: 'timeout', rttMs: null, quality: null });
+    }, CONNECTION_CHECK_TIMEOUT_MS);
+    pendingConnectionCheck = { promise, resolve: resolveFn, timer };
+    rttProbe.probeOnce();
+    return promise;
+  }
+
   const rttProbe = createRttProbe({
     sendPing(ts) {
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: 'ping', ts }));
       }
     },
-    onSample({ rttMs, quality }) {
+    onSample({ rttMs, rawRttMs, quality }) {
       latestRttSample = { rttMs, quality };
       renderConnectionQuality();
+      if (rttMs !== null) {
+        settlePendingConnectionCheck({ status: 'ok', rttMs, rawRttMs, quality });
+      } else {
+        settlePendingConnectionCheck({ status: 'offline', rttMs: null, quality: null });
+      }
+      if (
+        controlsHelpModal.isOpen() &&
+        controlsHelpModal.getInstance()?.getActiveTab?.() === 'diagnostics'
+      ) {
+        controlsHelpModal.getInstance()?.refreshDiagnostics?.();
+      }
     },
   });
 
@@ -9709,6 +10008,7 @@ export function createHudSession(bridge) {
     syncRoomUrl(assignedRoomId);
     setChatEnabled(true);
     setRespawnEnabled(true);
+    setEmotesEnabled(true);
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
     const preservedMicActive = isRoomSwitch && micState === 'on' && !isRoomMicsLockedForSelf();
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
@@ -10053,6 +10353,7 @@ export function createHudSession(bridge) {
       if (state !== 'idle') rttProbe.stop({ reset: true });
       setChatEnabled(state === 'idle');
       setRespawnEnabled(state === 'idle');
+      setEmotesEnabled(state === 'idle');
       if (state === 'waiting') {
         const seconds = Math.max(1, Math.ceil((delayMs ?? 0) / 1_000));
         showConnectionBanner(
@@ -10146,6 +10447,11 @@ export function createHudSession(bridge) {
     rosterRefreshExistingDirty = false;
     clearTimeout(selfEmoteTimer);
     activeSelfEmote = null;
+    clearEmoteCooldown();
+    emoteFeedbackToastActive = false;
+    lastEmoteFeedbackReason = null;
+    lastEmoteFeedbackAt = -Infinity;
+    setEmotesEnabled(true);
     updateRaiseHandUI();
     soloBannerController.reset();
     onboardingChecklist?.hide();
@@ -10341,6 +10647,7 @@ export function createHudSession(bridge) {
       socket = undefined;
       cancelPendingGroundClick();
       rttProbe.stop({ reset: true });
+      settlePendingConnectionCheck({ status: 'offline', rttMs: null, quality: null });
       if (!self) {
         returnToLanding('status.unreachable');
         return;
@@ -11380,6 +11687,7 @@ export function createHudSession(bridge) {
       const isOpen = child.classList.contains('is-react-open');
       const confirmBar = child.querySelector('.chat-delete-confirm');
       if (!isOpen && !confirmBar) continue;
+      const deleteBtn = child.querySelector('.chat-delete-btn');
       const trigger = child.querySelector('.chat-react-trigger');
       const reactBar = child.querySelector('.chat-react-bar');
       const focusCandidates = [trigger, child.querySelector('.chat-reaction-pill'), chatLog];
@@ -11387,7 +11695,7 @@ export function createHudSession(bridge) {
         if (restoreFocus) {
           restoreFocusBeforeHide(confirmBar, {
             doc: document,
-            candidates: focusCandidates,
+            candidates: [deleteBtn, ...focusCandidates],
           });
         }
         confirmBar.remove();
@@ -11425,6 +11733,9 @@ export function createHudSession(bridge) {
     const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
     const willOpen = !line.classList.contains('is-react-open');
     closeOpenChatReactBars({ except: willOpen ? line : null });
+    if (willOpen) {
+      line.querySelector('.chat-delete-confirm')?.remove();
+    }
     line.classList.toggle('is-react-open', willOpen);
     reactTrigger.setAttribute('aria-expanded', String(willOpen));
     if (willOpen && wasNearBottom) {
@@ -11538,9 +11849,13 @@ export function createHudSession(bridge) {
     }
     if (hasOpenChatReactBar() && event.target instanceof Node) {
       const targetEl = event.target.nodeType === 3 ? event.target.parentElement : event.target;
-      if (!targetEl?.closest?.('.chat-react-trigger')) {
+      const actionTrigger = targetEl?.closest?.('.chat-react-trigger, .chat-delete-btn');
+      if (actionTrigger) {
+        const triggerLine = actionTrigger.closest?.('li[data-message-id]') ?? null;
+        closeOpenChatReactBars({ except: triggerLine });
+      } else {
         const inReactControl = targetEl?.closest?.('.chat-react-bar, .chat-delete-confirm');
-        const keepLine = inReactControl?.closest?.('li.is-react-open') ?? null;
+        const keepLine = inReactControl?.closest?.('li[data-message-id]') ?? null;
         closeOpenChatReactBars({ except: keepLine });
       }
     }
@@ -11655,12 +11970,15 @@ export function createHudSession(bridge) {
     const reactionBtn = event.target.closest('[data-emote-reaction]');
     if (reactionBtn) {
       const emoji = reactionBtn.dataset.emoteReaction;
+      const isKeyboard = event.detail === 0;
       overlayManager.close('emote-picker-popover', {
-        reason: 'programmatic',
-        restoreFocus: false,
+        reason: isKeyboard ? 'keyboard' : 'programmatic',
+        restoreFocus: isKeyboard,
       });
       sendEmote(emoji);
-      releaseHudFocus(event);
+      if (!isKeyboard) {
+        releaseHudFocus(event);
+      }
       return;
     }
     if (event.target.closest('#emote-picker-popover')) {
@@ -11723,6 +12041,7 @@ export function createHudSession(bridge) {
         overlayManager.hasOpenOverlay() ||
         controlsHelpModal.isOpen() ||
         inviteShareModal.isOpen() ||
+        quickJumpModal.isOpen() ||
         districtMap?.isOpen() ||
         pendingMapOpen !== null
       )
@@ -11767,6 +12086,7 @@ export function createHudSession(bridge) {
     isInWorld: () => Boolean(self),
     isEditableTarget,
     hasShortcutModifier,
+    isQuickJumpShortcut,
     canUseCharacterShortcuts,
     isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
     isPhotoMode: () => photoMode,
@@ -11802,6 +12122,13 @@ export function createHudSession(bridge) {
     isControlsHelpOpen: controlsHelpModal.isOpen,
     closeControlsHelp: () => {
       overlayManager.close('controls-help', { reason: 'keyboard' });
+    },
+    openQuickJump: () => {
+      overlayManager.open('quick-jump', { opener: canvas });
+    },
+    isQuickJumpOpen: quickJumpModal.isOpen,
+    closeQuickJump: () => {
+      overlayManager.close('quick-jump', { reason: 'keyboard' });
     },
     canOpenChatWithEnter: (event) =>
       event.target === document.body || event.target === canvas || event.target === hudTitle,
@@ -11913,7 +12240,12 @@ export function createHudSession(bridge) {
       wayfinding.stopFollowing({ reason: 'escape' });
       return true;
     }
-    if (isEditableTarget(event.target) || controlsHelpModal.isOpen() || inviteShareModal.isOpen()) {
+    if (
+      isEditableTarget(event.target) ||
+      controlsHelpModal.isOpen() ||
+      inviteShareModal.isOpen() ||
+      (typeof quickJumpModal === 'object' && quickJumpModal?.isOpen())
+    ) {
       return false;
     }
     if (
@@ -12333,6 +12665,7 @@ export function createHudSession(bridge) {
         !overlayManager.hasOpenOverlay() &&
         !controlsHelpModal.isOpen() &&
         !inviteShareModal.isOpen() &&
+        !quickJumpModal.isOpen() &&
         !districtMap?.isOpen() &&
         pendingMapOpen === null,
     );
@@ -12411,6 +12744,7 @@ export function createHudSession(bridge) {
       overlayManager.hasOpenOverlay() ||
       controlsHelpModal.isOpen() ||
       inviteShareModal.isOpen() ||
+      quickJumpModal.isOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -12475,6 +12809,7 @@ export function createHudSession(bridge) {
           !overlayManager.hasOpenOverlay() &&
           !controlsHelpModal.isOpen() &&
           !inviteShareModal.isOpen() &&
+          !quickJumpModal.isOpen() &&
           !districtMap?.isOpen() &&
           pendingMapOpen === null
         ) {
@@ -12900,6 +13235,9 @@ export function createHudSession(bridge) {
     controlsHelpModal.getInstance()?.syncPttKey?.();
     if (inviteShareModal.isOpen()) {
       inviteShareModal.getInstance()?.refresh?.();
+    }
+    if (quickJumpModal.isOpen()) {
+      quickJumpModal.getInstance()?.refresh?.();
     }
     updateHudRoomBadge();
     syncRoomModerationUI();

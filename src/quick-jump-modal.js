@@ -1,0 +1,720 @@
+import { spots as defaultSpots } from '../shared/navigation.js';
+import { createModalDialogShell } from './focus.js';
+import { mountTemplateRoot } from './hud-template-mount.js';
+import {
+  localizeRegion as defaultLocalizeRegion,
+  localizeSpot as defaultLocalizeSpot,
+} from './i18n-core.js';
+import { matchesSearchFields, matchesSpotSearch, matchesVisitorSearch } from './search.js';
+
+export const QUICK_JUMP_MODAL_HTML = `<div id="quick-jump-modal" class="quick-jump-modal" role="dialog" aria-modal="true" aria-labelledby="quick-jump-title" hidden>
+  <div id="quick-jump-backdrop" class="quick-jump-modal-backdrop"></div>
+  <div class="quick-jump-modal-shell">
+    <header class="quick-jump-modal-header">
+      <div class="quick-jump-modal-heading">
+        <p class="eyebrow quick-jump-modal-eyebrow" data-i18n="quickJump.eyebrow">COMMAND PALETTE</p>
+        <h2 id="quick-jump-title" data-i18n="quickJump.title">Quick Jump</h2>
+      </div>
+      <div class="quick-jump-modal-actions">
+        <span class="quick-jump-shortcut-pill" aria-hidden="true">Cmd/Ctrl+K · Esc</span>
+        <button id="quick-jump-close" type="button" class="map-icon-btn" aria-label="Close quick jump" data-i18n-aria-label="quickJump.closeAria">
+          <svg aria-hidden="true"><use href="#icon-close"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="quick-jump-search-bar">
+      <input
+        id="quick-jump-search"
+        class="quick-jump-search-input"
+        type="search"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-controls="quick-jump-results"
+        aria-expanded="true"
+        aria-label="Search landmarks, visitors, and rooms"
+        data-i18n-aria-label="quickJump.searchAria"
+        data-i18n-placeholder="quickJump.searchPlaceholder"
+        placeholder="Jump to a landmark, visitor, or room…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button id="quick-jump-search-clear" type="button" class="quick-jump-search-clear" data-i18n="quickJump.clear" hidden>Clear</button>
+    </div>
+
+    <div id="quick-jump-results" class="quick-jump-results" role="listbox" aria-label="Quick jump results" data-i18n-aria-label="quickJump.resultsAria"></div>
+
+    <footer class="quick-jump-modal-footer">
+      <p data-i18n="quickJump.footerHint">Use ↑/↓, Home/End to navigate, Enter to jump, Esc to close.</p>
+    </footer>
+  </div>
+</div>`;
+
+export function mountQuickJumpModal(container, doc = document) {
+  return mountTemplateRoot({
+    container,
+    existingId: 'quick-jump-modal',
+    html: QUICK_JUMP_MODAL_HTML,
+    doc,
+  });
+}
+
+function createTextNodeEl(doc, tag, className, text) {
+  const el = doc.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined && text !== null) el.textContent = text;
+  return el;
+}
+
+export function createQuickJumpModal({
+  container,
+  doc = document,
+  isOpen,
+  onClose,
+  wireFocusTrap,
+  getSpots = () => defaultSpots,
+  getVisitors = () => [],
+  getRooms = () => [],
+  isPeerBlocked = () => false,
+  isOnline = () => true,
+  isQuietMode = () => false,
+  localizeSpot = defaultLocalizeSpot,
+  localizeRegion = defaultLocalizeRegion,
+  onWarpSpot = null,
+  onSetSpotWaypoint = null,
+  onWarpVisitor = null,
+  onToggleFollowVisitor = null,
+  onSelectRoom = null,
+  announcer = null,
+  t = (key) => key,
+}) {
+  const modal = mountQuickJumpModal(container, doc);
+  const backdrop = doc.getElementById('quick-jump-backdrop');
+  const closeBtn = doc.getElementById('quick-jump-close');
+  const searchInput = doc.getElementById('quick-jump-search');
+  const clearBtn = doc.getElementById('quick-jump-search-clear');
+  const resultsEl = doc.getElementById('quick-jump-results');
+
+  let query = '';
+  let items = [];
+  let rowElements = [];
+  let activeIndex = -1;
+
+  function resolveSpotTitle(spot) {
+    return localizeSpot?.(spot)?.name || spot?.name || spot?.id || '';
+  }
+
+  function resolveDistrictLabel(rawDistrict) {
+    if (!rawDistrict) return '';
+    return localizeRegion?.(rawDistrict)?.location || rawDistrict;
+  }
+
+  function buildSections() {
+    const online = Boolean(isOnline?.());
+    const quiet = Boolean(isQuietMode?.());
+    const sections = [];
+
+    const rawSpots = Array.isArray(getSpots?.()) ? getSpots() : [];
+    const spotItems = rawSpots
+      .filter((spot) => spot && matchesSpotSearch(spot, query))
+      .map((spot) => {
+        const title = resolveSpotTitle(spot);
+        const districtLabel = resolveDistrictLabel(spot.district);
+        const warpDisabled = !online;
+        return {
+          key: `spot:${spot.id}`,
+          kind: 'spot',
+          title,
+          subtitle: districtLabel,
+          badges: [],
+          primaryLabel: t('quickJump.actionWarp'),
+          primaryAriaLabel: t('teleport.warpToAria', { name: title }),
+          primaryDisabled: warpDisabled,
+          primaryDisabledTitle: warpDisabled ? t('quickJump.offlineUnavailable') : '',
+          onPrimary: () => {
+            if (warpDisabled) return;
+            onWarpSpot?.(spot, { title });
+          },
+          secondary: onSetSpotWaypoint
+            ? {
+                label: t('quickJump.actionWaypoint'),
+                ariaLabel: t('quickJump.waypointAria', { name: title }),
+                active: false,
+                disabled: false,
+                title: '',
+                onClick: () => {
+                  onSetSpotWaypoint(spot, { title });
+                },
+              }
+            : null,
+        };
+      });
+    if (spotItems.length > 0) {
+      sections.push({
+        id: 'landmarks',
+        label: t('quickJump.sectionLandmarks'),
+        items: spotItems,
+      });
+    }
+
+    const rawVisitors = Array.isArray(getVisitors?.()) ? getVisitors() : [];
+    const visitorItems = rawVisitors
+      .filter((visitor) => {
+        if (!visitor?.id) return false;
+        if (isPeerBlocked?.(visitor.id)) return false;
+        return matchesVisitorSearch(visitor, query);
+      })
+      .map((visitor) => {
+        const name = visitor.name || visitor.id;
+        const districtLabel = resolveDistrictLabel(visitor.district);
+        const availability = visitor.availability ?? {};
+        const visitorQuiet = Boolean(visitor.quietMode || availability.quiet);
+        const unavailableReason = availability.unavailableReason ?? (visitorQuiet ? 'quiet' : null);
+        const canJumpByStatus = availability.canJump !== false && !visitorQuiet;
+        const canJump = online && !quiet && canJumpByStatus;
+        let jumpUnavailableTitle = '';
+        if (!online) {
+          jumpUnavailableTitle = t('quickJump.offlineUnavailable');
+        } else if (quiet || unavailableReason === 'quiet') {
+          jumpUnavailableTitle = t('quiet.unavailableTitle');
+        } else if (unavailableReason === 'busy') {
+          jumpUnavailableTitle = t('presence.busyUnavailableTitle');
+        }
+
+        const following = Boolean(visitor.following);
+        const canFollow = availability.canFollow !== false && !visitorQuiet;
+        const followDisabled = !canFollow && !following;
+        const followUnavailableTitle =
+          unavailableReason === 'busy'
+            ? t('presence.busyUnavailableTitle')
+            : t('quiet.unavailableTitle');
+
+        const badges = [];
+        if (following) {
+          badges.push({ text: t('follow.active'), muted: false });
+        }
+        if (visitorQuiet) {
+          badges.push({ text: t('hud.quietBadge'), muted: true });
+        } else if (unavailableReason === 'busy') {
+          badges.push({ text: t('presence.busy'), muted: true });
+        }
+
+        return {
+          key: `visitor:${visitor.id}`,
+          kind: 'visitor',
+          title: name,
+          subtitle: districtLabel,
+          badges,
+          primaryLabel: t('teleport.jumpTo'),
+          primaryAriaLabel: canJump
+            ? t('teleport.jumpToAria', { name })
+            : t(
+                unavailableReason === 'busy'
+                  ? 'teleport.jumpToBusyAria'
+                  : 'teleport.jumpToQuietAria',
+                { name },
+              ),
+          primaryDisabled: !canJump,
+          primaryDisabledTitle: jumpUnavailableTitle,
+          onPrimary: () => {
+            if (!canJump) return;
+            onWarpVisitor?.(visitor);
+          },
+          secondary: onToggleFollowVisitor
+            ? {
+                label: following ? t('follow.active') : t('follow.action'),
+                ariaLabel: following
+                  ? t('follow.activeAria', { name })
+                  : canFollow
+                    ? t('follow.actionAria', { name })
+                    : t(
+                        unavailableReason === 'busy'
+                          ? 'follow.actionBusyAria'
+                          : 'follow.actionQuietAria',
+                        { name },
+                      ),
+                active: following,
+                disabled: followDisabled,
+                title: followDisabled ? followUnavailableTitle : '',
+                onClick: () => {
+                  if (followDisabled) return;
+                  onToggleFollowVisitor(visitor);
+                },
+              }
+            : null,
+        };
+      });
+    if (visitorItems.length > 0) {
+      sections.push({
+        id: 'visitors',
+        label: t('quickJump.sectionVisitors'),
+        items: visitorItems,
+      });
+    }
+
+    const rawRooms = Array.isArray(getRooms?.()) ? getRooms() : [];
+    const roomItems = rawRooms
+      .filter((room) => {
+        if (!room?.id) return false;
+        const roomName = room.name || room.id;
+        return matchesSearchFields(query, [room.id, roomName, room.topic]);
+      })
+      .map((room) => {
+        const roomName = room.name || room.id;
+        const isCurrent = Boolean(room.isCurrent);
+        const players = Number.isFinite(room.players) ? room.players : 0;
+        const capacity = Number.isFinite(room.capacity) ? room.capacity : null;
+        const isFull = capacity !== null && players >= capacity;
+        const occupancyText =
+          capacity !== null
+            ? t('quickJump.roomOccupancy', { players, capacity })
+            : t('quickJump.roomOccupancyOpen', { players });
+        const subtitle = room.topic ? `${occupancyText} · ${room.topic}` : occupancyText;
+        const badges = [];
+        if (isCurrent) badges.push({ text: t('quickJump.roomCurrent'), muted: false });
+        if (room.locked) badges.push({ text: t('quickJump.roomLocked'), muted: true });
+        if (room.hasPasscode) badges.push({ text: t('quickJump.roomPasscode'), muted: true });
+        if (isFull) badges.push({ text: t('quickJump.roomFull'), muted: true });
+
+        return {
+          key: `room:${room.id}`,
+          kind: 'room',
+          title: roomName,
+          subtitle,
+          badges,
+          primaryLabel: isCurrent ? t('quickJump.roomCurrent') : t('quickJump.actionSwitchRoom'),
+          primaryAriaLabel: isCurrent
+            ? t('quickJump.roomCurrentAria', { name: roomName })
+            : t('quickJump.switchRoomAria', { name: roomName }),
+          primaryDisabled: isCurrent,
+          primaryDisabledTitle: '',
+          onPrimary: () => {
+            if (isCurrent) return;
+            onSelectRoom?.(room);
+          },
+          secondary: null,
+        };
+      });
+    if (roomItems.length > 0) {
+      sections.push({
+        id: 'rooms',
+        label: t('quickJump.sectionRooms'),
+        items: roomItems,
+      });
+    }
+
+    return sections;
+  }
+
+  function syncActiveSelection({ scroll = false } = {}) {
+    for (let i = 0; i < rowElements.length; i += 1) {
+      const row = rowElements[i];
+      const active = i === activeIndex;
+      row.classList?.toggle('is-active', active);
+      row.setAttribute?.('aria-selected', active ? 'true' : 'false');
+    }
+    if (searchInput) {
+      const activeRow = activeIndex >= 0 ? rowElements[activeIndex] : null;
+      if (activeRow?.id) {
+        searchInput.setAttribute?.('aria-activedescendant', activeRow.id);
+      } else {
+        searchInput.removeAttribute?.('aria-activedescendant');
+      }
+    }
+    if (scroll && activeIndex >= 0) {
+      rowElements[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }
+
+  function render({ preserveActiveKey = false } = {}) {
+    const previousKey =
+      preserveActiveKey && activeIndex >= 0 && items[activeIndex] ? items[activeIndex].key : null;
+    const sections = buildSections();
+    items = [];
+    rowElements = [];
+
+    if (clearBtn) {
+      clearBtn.hidden = query.trim().length === 0;
+    }
+
+    if (!resultsEl) return items;
+    resultsEl.replaceChildren?.();
+
+    if (sections.length === 0) {
+      activeIndex = -1;
+      const emptyEl = createTextNodeEl(
+        doc,
+        'p',
+        'quick-jump-empty',
+        query.trim() ? t('quickJump.emptySearch') : t('quickJump.empty'),
+      );
+      resultsEl.append(emptyEl);
+      syncActiveSelection();
+      return items;
+    }
+
+    let flatIndex = 0;
+    for (const section of sections) {
+      const groupEl = doc.createElement('section');
+      groupEl.className = 'quick-jump-group';
+      groupEl.setAttribute?.('role', 'group');
+      const headingId = `quick-jump-group-${section.id}`;
+      groupEl.setAttribute?.('aria-labelledby', headingId);
+
+      const headingEl = createTextNodeEl(doc, 'h3', 'quick-jump-group-title', section.label);
+      headingEl.id = headingId;
+      groupEl.append(headingEl);
+
+      const listEl = doc.createElement('div');
+      listEl.className = 'quick-jump-group-list';
+
+      for (const item of section.items) {
+        const index = flatIndex;
+        flatIndex += 1;
+        items.push(item);
+
+        const rowEl = doc.createElement('div');
+        rowEl.id = `quick-jump-opt-${index}`;
+        rowEl.className = 'quick-jump-row';
+        rowEl.setAttribute?.('role', 'option');
+        rowEl.setAttribute?.('aria-selected', 'false');
+        rowEl.dataset.quickJumpKey = item.key;
+
+        const primaryBtn = doc.createElement('button');
+        primaryBtn.type = 'button';
+        primaryBtn.className = 'quick-jump-primary-btn';
+        primaryBtn.disabled = Boolean(item.primaryDisabled);
+        if (item.primaryAriaLabel) {
+          primaryBtn.setAttribute?.('aria-label', item.primaryAriaLabel);
+        }
+        if (item.primaryDisabledTitle) {
+          primaryBtn.title = item.primaryDisabledTitle;
+        }
+
+        const textCol = doc.createElement('span');
+        textCol.className = 'quick-jump-item-text';
+
+        const titleRow = doc.createElement('span');
+        titleRow.className = 'quick-jump-item-title-row';
+        titleRow.append(createTextNodeEl(doc, 'span', 'quick-jump-item-title', item.title));
+        for (const badge of item.badges) {
+          titleRow.append(
+            createTextNodeEl(
+              doc,
+              'span',
+              badge.muted ? 'quick-jump-badge quick-jump-badge-muted' : 'quick-jump-badge',
+              badge.text,
+            ),
+          );
+        }
+        textCol.append(titleRow);
+
+        if (item.subtitle) {
+          textCol.append(createTextNodeEl(doc, 'span', 'quick-jump-item-meta', item.subtitle));
+        }
+
+        primaryBtn.append(
+          textCol,
+          createTextNodeEl(doc, 'span', 'quick-jump-primary-hint', item.primaryLabel),
+        );
+
+        primaryBtn.addEventListener?.('click', () => {
+          activeIndex = index;
+          syncActiveSelection();
+          if (!item.primaryDisabled) {
+            item.onPrimary?.();
+          }
+        });
+
+        rowEl.addEventListener?.('pointerenter', () => {
+          if (activeIndex !== index) {
+            activeIndex = index;
+            syncActiveSelection();
+          }
+        });
+
+        rowEl.append(primaryBtn);
+
+        if (item.secondary) {
+          const secBtn = createTextNodeEl(
+            doc,
+            'button',
+            item.secondary.active
+              ? 'quick-jump-secondary-btn is-active'
+              : 'quick-jump-secondary-btn',
+            item.secondary.label,
+          );
+          secBtn.type = 'button';
+          secBtn.disabled = Boolean(item.secondary.disabled);
+          secBtn.dataset.quickJumpSecondary = '1';
+          if (item.secondary.ariaLabel) {
+            secBtn.setAttribute?.('aria-label', item.secondary.ariaLabel);
+          }
+          if (item.secondary.title) {
+            secBtn.title = item.secondary.title;
+          }
+          secBtn.addEventListener?.('click', (event) => {
+            event?.stopPropagation?.();
+            activeIndex = index;
+            syncActiveSelection();
+            if (!item.secondary.disabled) {
+              item.secondary.onClick?.();
+            }
+          });
+          rowEl.append(secBtn);
+        }
+
+        rowElements.push(rowEl);
+        listEl.append(rowEl);
+      }
+
+      groupEl.append(listEl);
+      resultsEl.append(groupEl);
+    }
+
+    if (previousKey) {
+      const preservedIndex = items.findIndex((item) => item.key === previousKey);
+      activeIndex = Math.max(preservedIndex, 0);
+    } else {
+      activeIndex = items.length > 0 ? 0 : -1;
+    }
+    syncActiveSelection();
+    return items;
+  }
+
+  function moveActiveIndex(nextIndex) {
+    if (items.length === 0) {
+      activeIndex = -1;
+      syncActiveSelection();
+      return -1;
+    }
+    activeIndex = ((nextIndex % items.length) + items.length) % items.length;
+    syncActiveSelection({ scroll: true });
+    return activeIndex;
+  }
+
+  function handleKeyDown(event) {
+    if (!event) return;
+    const open = typeof isOpen === 'function' ? isOpen() : Boolean(modal && !modal.hidden);
+    if (!open) return;
+
+    if (event.key === 'Escape') {
+      event.preventDefault?.();
+      onClose?.('keyboard');
+      return;
+    }
+
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+
+    if (event.key === 'ArrowDown') {
+      if (items.length === 0) return;
+      event.preventDefault?.();
+      moveActiveIndex(activeIndex < 0 ? 0 : activeIndex + 1);
+      return;
+    }
+
+    if (event.key === 'ArrowUp') {
+      if (items.length === 0) return;
+      event.preventDefault?.();
+      moveActiveIndex(activeIndex < 0 ? items.length - 1 : activeIndex - 1);
+      return;
+    }
+
+    if (event.key === 'Home') {
+      if (items.length === 0) return;
+      event.preventDefault?.();
+      moveActiveIndex(0);
+      return;
+    }
+
+    if (event.key === 'End') {
+      if (items.length === 0) return;
+      event.preventDefault?.();
+      moveActiveIndex(items.length - 1);
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      if (event.target?.dataset?.quickJumpSecondary === '1') return;
+      if (event.target === closeBtn || event.target === clearBtn) return;
+      if (activeIndex < 0 || !items[activeIndex]) return;
+      event.preventDefault?.();
+      const activeItem = items[activeIndex];
+      if (!activeItem.primaryDisabled) {
+        activeItem.onPrimary?.();
+      } else if (activeItem.primaryDisabledTitle) {
+        announcer?.announcePolite?.(activeItem.primaryDisabledTitle);
+      }
+    }
+  }
+
+  const shell = createModalDialogShell({
+    modal,
+    backdrop,
+    closeBtn,
+    initialFocusEl: searchInput ?? closeBtn,
+    isOpen,
+    onClose,
+    wireFocusTrap,
+  });
+
+  modal?.addEventListener?.('keydown', handleKeyDown);
+
+  searchInput?.addEventListener?.('input', () => {
+    query = searchInput.value ?? '';
+    render({ preserveActiveKey: false });
+  });
+
+  clearBtn?.addEventListener?.('click', () => {
+    query = '';
+    if (searchInput) {
+      searchInput.value = '';
+      searchInput.focus?.({ preventScroll: true });
+    }
+    render({ preserveActiveKey: false });
+  });
+
+  return {
+    modal,
+    getQuery: () => query,
+    getActiveIndex: () => activeIndex,
+    getItems: () => items,
+    setQuery(nextQuery) {
+      query = String(nextQuery ?? '');
+      if (searchInput) searchInput.value = query;
+      return render({ preserveActiveKey: false });
+    },
+    refresh() {
+      return render({ preserveActiveKey: true });
+    },
+    open({ query: initialQuery = '' } = {}) {
+      query = String(initialQuery ?? '');
+      if (searchInput) searchInput.value = query;
+      render({ preserveActiveKey: false });
+      shell.open();
+      searchInput?.select?.();
+    },
+    close() {
+      shell.close();
+    },
+  };
+}
+
+export function createHudQuickJumpModal({
+  container,
+  doc = document,
+  isOpen,
+  onClose,
+  wireFocusTrap,
+  announcer = null,
+  t = (key) => key,
+  spots = defaultSpots,
+  others,
+  blockedPeers,
+  getWayfinding,
+  getRoomSummary,
+  getActiveRoomId,
+  formatRoomName,
+  districtOf,
+  projectVisitorAvailability,
+  isOnline,
+  isQuietMode,
+  localizeSpot = defaultLocalizeSpot,
+  localizeRegion = defaultLocalizeRegion,
+  closeQuickJump,
+  requestTeleport,
+  ensureDistrictMap,
+  toggleFollowVisitor,
+  ensureHudRoomSwitcher,
+  openRoomSwitcherRooms,
+}) {
+  return createQuickJumpModal({
+    container,
+    doc,
+    isOpen,
+    onClose,
+    wireFocusTrap,
+    announcer,
+    t,
+    getSpots: () => spots,
+    getVisitors: () => {
+      const list = [];
+      for (const peer of others?.values?.() ?? []) {
+        if (!peer || blockedPeers?.has?.(peer.id)) continue;
+        list.push({
+          ...peer,
+          district: districtOf(peer.x, peer.north, peer.floor),
+          availability: projectVisitorAvailability(peer, { blockedPeers }),
+          following: Boolean(getWayfinding?.()?.isFollowing?.(peer.id)),
+        });
+      }
+      return list;
+    },
+    getRooms: () => {
+      const activeRoomId = getActiveRoomId();
+      const rooms = getRoomSummary()?.rooms;
+      if (!Array.isArray(rooms)) return [];
+      return rooms.map((room) => ({
+        ...room,
+        name: formatRoomName(room.id),
+        isCurrent: room.id === activeRoomId,
+      }));
+    },
+    isPeerBlocked: (id) => Boolean(blockedPeers?.has?.(id)),
+    isOnline,
+    isQuietMode,
+    localizeSpot,
+    localizeRegion,
+    onWarpSpot: (spot) => {
+      if (!spot?.id) return;
+      closeQuickJump();
+      requestTeleport({ targetType: 'spot', spotId: spot.id });
+    },
+    onSetSpotWaypoint: (spot, { title } = {}) => {
+      if (!spot?.id) return;
+      closeQuickJump();
+      void ensureDistrictMap().then((map) => {
+        map?.setWaypoint({
+          kind: 'spot',
+          id: spot.id,
+          title: title || localizeSpot(spot).name || spot.name,
+          x: spot.x,
+          north: spot.north,
+          floor: spot.floor,
+        });
+      });
+    },
+    onWarpVisitor: (visitor) => {
+      if (!visitor?.id || blockedPeers?.has?.(visitor.id)) return;
+      if (!isOnline() || isQuietMode()) return;
+      const live = others?.get?.(visitor.id);
+      if (!live || !projectVisitorAvailability(live, { blockedPeers }).canJump) return;
+      closeQuickJump();
+      requestTeleport({ targetType: 'player', playerId: visitor.id });
+    },
+    onToggleFollowVisitor: (visitor) => {
+      if (!visitor?.id || blockedPeers?.has?.(visitor.id)) return;
+      closeQuickJump();
+      toggleFollowVisitor(visitor.id);
+    },
+    onSelectRoom: (room) => {
+      if (!room?.id) return;
+      closeQuickJump();
+      if (room.id === getActiveRoomId()) return;
+      const isFull =
+        Number.isFinite(room.players) &&
+        Number.isFinite(room.capacity) &&
+        room.players >= room.capacity;
+      if (room.locked || room.hasPasscode || isFull) {
+        openRoomSwitcherRooms(room.id);
+        return;
+      }
+      void ensureHudRoomSwitcher().then((ctrl) => {
+        if (!ctrl) return;
+        if (!ctrl.switchRoom(room.id)) {
+          openRoomSwitcherRooms(room.id);
+        }
+      });
+    },
+  });
+}
