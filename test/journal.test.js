@@ -78,7 +78,7 @@ test('loadProgress handles corrupt JSON gracefully', () => {
 
 test('spotCategory maps every district landmark kind to a valid filter category', () => {
   const allowed = new Set(['transit', 'cafes', 'shrines', 'shops']);
-  assert.equal(spots.length, 69);
+  assert.equal(spots.length, 71);
   for (const spot of spots) {
     const cat = spotCategory(spot.kind);
     assert.ok(allowed.has(cat), `Unexpected category ${cat} for spot kind ${spot.kind}`);
@@ -92,16 +92,18 @@ test('spotCategory maps every district landmark kind to a valid filter category'
   const transitHubs = spots.filter((spot) => spotCategory(spot.kind) === 'transit');
   assert.equal(
     transitHubs.length,
-    9,
-    'expected all 9 unique physical transit terminals in transit',
+    11,
+    'expected all 11 unique physical transit terminals in transit',
   );
   assert.deepEqual(transitHubs.map((spot) => spot.id).sort(), [
     'grand-central-station',
     'station-acantilado-noroeste',
+    'station-ciudad-baja',
     'station-crown-hub',
     'station-mercado-oeste',
     'station-mirador-este',
     'station-mirador-estrellas',
+    'station-mirador-oeste',
     'station-panteon-norte',
     'station-puerta-sur',
     'station-sala-mirador',
@@ -110,7 +112,23 @@ test('spotCategory maps every district landmark kind to a valid filter category'
 
 test('districtOf, nearestTransitPlatform, and groupByDistrict work across all spots and platforms', () => {
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 10);
+  assert.equal(platforms.length, 12);
+
+  for (const [spotId, expectedPlatformId] of [
+    ['cafe-mirador-west', 'trolley:west-mirador'],
+    ['plaza-mirador-w', 'trolley:west-mirador'],
+    ['supermarket-grand', 'trolley:lower-city'],
+    ['meeting-consejo', 'trolley:lower-city'],
+  ]) {
+    const sp = spots.find((s) => s.id === spotId);
+    assert.ok(sp, `expected spot ${spotId}`);
+    const nearest = nearestTransitPlatform(sp.x, sp.north, sp.floor, platforms);
+    assert.equal(
+      nearest?.id,
+      expectedPlatformId,
+      `expected ${spotId} to route to ${expectedPlatformId}, got ${nearest?.id}`,
+    );
+  }
 
   const cafeMarigold = spots.find((s) => s.id === 'cafe-marigold');
   assert.ok(cafeMarigold);
@@ -136,17 +154,17 @@ test('districtOf, nearestTransitPlatform, and groupByDistrict work across all sp
 
   const grouped = groupByDistrict(spots, (s) => districtOf(s.x, s.north, s.floor));
   const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
-  assert.equal(total, 69);
+  assert.equal(total, 71);
 });
 
-test('loadProgress and saveProgress persist all 9 physical transit terminal spot IDs', () => {
+test('loadProgress and saveProgress persist all 11 physical transit terminal spot IDs', () => {
   const storage = createMemoryStorage();
   const validSpots = new Set(spots.map((s) => s.id));
   const validEvents = new Set(events.map((e) => e.id));
   const transitHubIds = spots
     .filter((spot) => spotCategory(spot.kind) === 'transit')
     .map((spot) => spot.id);
-  assert.equal(transitHubIds.length, 9);
+  assert.equal(transitHubIds.length, 11);
 
   saveProgress(new Set(transitHubIds), new Set(), storage);
   const loaded = loadProgress(validSpots, validEvents, storage);
@@ -564,7 +582,7 @@ test('finishNpcTalk scopes district and discovered flags, gates repeat until cor
     'repeat must remain false while lineCursor < def.lines.length',
   );
 
-  // Matching region, second discovered spot, and lineCursor >= localizeNpc(def).lines.length
+  // Matching region, second discovered spot, and lineCursor >= localized core lines length
   playerRegion = 'Arrival Gate';
   discoveredSpots.add('cenote-cave');
   npcAgent.lineCursor = localizeNpc(npcDef).lines.length;
