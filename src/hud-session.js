@@ -1321,6 +1321,7 @@ export function createHudSession(bridge) {
       }
     } else if (
       packet.type === 'meeting_deck' &&
+      (packet.action === 'upload' || packet.action === 'reset') &&
       typeof packet.spotId === 'string' &&
       packet.spotId
     ) {
@@ -4386,7 +4387,7 @@ export function createHudSession(bridge) {
       socket.send(JSON.stringify({ type: 'meeting_deck', action: 'reset', spotId }));
       return true;
     }
-    showToast(t('toast.meetingTitle'), t('meeting.deckErrorOffline'));
+    showToast(t('toast.meetingTitle'), t('meeting.deckResetErrorOffline'));
     return false;
   }
 
@@ -11818,6 +11819,17 @@ export function createHudSession(bridge) {
     if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {
       event.preventDefault();
       clearChatTarget({ announce: true });
+      return true;
+    }
+    if (
+      event.key === 'Escape' &&
+      typeof meetingRuntime !== 'undefined' &&
+      meetingRuntime &&
+      !overlayManager.hasOpenOverlay() &&
+      !controlsHelpModal.isOpen() &&
+      meetingRuntime.handleEscape?.()
+    ) {
+      event.preventDefault();
       return true;
     }
     if (
