@@ -13,7 +13,9 @@ import {
   partitionMergedGeometryBySpatialGrid,
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
+import district from '../shared/district.json' with { type: 'json' };
 import { optimizeInstancingAsync } from '../src/city-batching.js';
+import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { freezeStaticMatrices } from '../src/world.js';
 import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
@@ -2136,4 +2138,89 @@ test('optimizeInstancingAsync wires emissive vColor shader for offline vertex-co
       Math.abs(c1.w - 1.8) < 1e-4,
     `expected (1,1,1,1.8) instance color for vertex-colored emissive B, got ${c1.toArray()}`,
   );
+});
+
+test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and benches stay within combined draw-call and triangle ceilings', async () => {
+  const STATIC_DRAW_CALL_CEILING = 331;
+  const OVERLAY_DRAW_CALL_CEILING = 10;
+  const RUNTIME_BENCH_DRAW_CALLS = 1;
+  const RUNTIME_DRAW_CALL_CEILING = OVERLAY_DRAW_CALL_CEILING + RUNTIME_BENCH_DRAW_CALLS;
+  const COMBINED_DRAW_CALL_CEILING = STATIC_DRAW_CALL_CEILING + RUNTIME_DRAW_CALL_CEILING;
+  // Current runtime baseline is 33,504 triangles (28,464 overlays + 5,040 benches).
+  const RUNTIME_TRIANGLE_CEILING = 40_000;
+
+  const { city } = reconstructCiudadScene();
+  await optimizeInstancingAsync(city);
+  freezeStaticMatrices(city);
+
+  const scene = new THREE.Scene();
+  scene.add(city);
+  const overlays = buildExpansionOverlays(scene, district.overlays);
+  const runtimeBenches = createRuntimeBenches(scene, district.benches);
+  assert.ok(runtimeBenches, 'expected runtime benches handle');
+
+  function countInstancedTriangles(mesh) {
+    const geo = mesh.geometry;
+    const trisPerInstance = geo.index ? geo.index.count / 3 : geo.attributes.position.count / 3;
+    return trisPerInstance * mesh.count;
+  }
+
+  let staticBatchedDrawCalls = 0;
+  city.traverse((obj) => {
+    if (obj.isBatchedMesh) staticBatchedDrawCalls += 1;
+  });
+
+  let overlayDrawCalls = 0;
+  let overlayTriangles = 0;
+  overlays.group.traverse((obj) => {
+    if (obj.isInstancedMesh) {
+      overlayDrawCalls += 1;
+      overlayTriangles += countInstancedTriangles(obj);
+    }
+  });
+
+  const benchDrawCalls = runtimeBenches.mesh.isInstancedMesh ? 1 : 0;
+  const benchTriangles = countInstancedTriangles(runtimeBenches.mesh);
+
+  const runtimeDrawCalls = overlayDrawCalls + benchDrawCalls;
+  const combinedDrawCalls = staticBatchedDrawCalls + runtimeDrawCalls;
+  const runtimeTriangles = overlayTriangles + benchTriangles;
+  const overlayStats = overlays.getStats();
+
+  try {
+    assert.equal(overlayStats.overlays, 33, 'expected all 33 expansion overlays mounted');
+    assert.equal(runtimeBenches.count, 28, 'expected all 28 runtime benches mounted');
+    assert.ok(
+      staticBatchedDrawCalls > 0 && staticBatchedDrawCalls <= STATIC_DRAW_CALL_CEILING,
+      `expected static BatchedMesh draw calls in (0, ${STATIC_DRAW_CALL_CEILING}], got ${staticBatchedDrawCalls}`,
+    );
+    assert.ok(
+      overlayDrawCalls > 0 && overlayDrawCalls <= OVERLAY_DRAW_CALL_CEILING,
+      `expected runtime overlay draw calls in (0, ${OVERLAY_DRAW_CALL_CEILING}], got ${overlayDrawCalls}`,
+    );
+    assert.ok(
+      overlayStats.sharedMaterials <= 4,
+      `expected runtime overlay shared materials <= 4, got ${overlayStats.sharedMaterials}`,
+    );
+    assert.equal(
+      benchDrawCalls,
+      RUNTIME_BENCH_DRAW_CALLS,
+      `expected exactly ${RUNTIME_BENCH_DRAW_CALLS} runtime bench InstancedMesh draw call`,
+    );
+    assert.ok(
+      runtimeDrawCalls <= RUNTIME_DRAW_CALL_CEILING,
+      `expected total runtime draw calls <= ${RUNTIME_DRAW_CALL_CEILING}, got ${runtimeDrawCalls}`,
+    );
+    assert.ok(
+      combinedDrawCalls <= COMBINED_DRAW_CALL_CEILING,
+      `expected combined static (${staticBatchedDrawCalls}) + runtime (${runtimeDrawCalls}) draw calls <= ${COMBINED_DRAW_CALL_CEILING}, got ${combinedDrawCalls}`,
+    );
+    assert.ok(
+      runtimeTriangles > 0 && runtimeTriangles <= RUNTIME_TRIANGLE_CEILING,
+      `expected combined runtime overlay (${overlayTriangles}) + bench (${benchTriangles}) triangles <= ${RUNTIME_TRIANGLE_CEILING}, got ${runtimeTriangles}`,
+    );
+  } finally {
+    overlays.dispose();
+    runtimeBenches.dispose();
+  }
 });
