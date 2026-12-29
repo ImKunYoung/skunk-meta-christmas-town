@@ -329,6 +329,22 @@ button.avatar-name[aria-expanded="true"] {
 .avatar-name[data-host="true"] .avatar-host-badge {
   display: inline-flex;
 }
+.avatar-cohost-badge {
+  display: none;
+  align-items: center;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fabc4d2b;
+  border: 1px solid #fabc4d88;
+  color: #ffd98a;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.avatar-name[data-cohost="true"] .avatar-cohost-badge {
+  display: inline-flex;
+}
 .roster-host-badge {
   display: inline-flex;
   align-items: center;
@@ -343,6 +359,22 @@ button.avatar-name[aria-expanded="true"] {
   letter-spacing: 0.02em;
 }
 .roster-host-badge[hidden] {
+  display: none;
+}
+.roster-cohost-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fabc4d26;
+  border: 1px solid #fabc4d80;
+  color: #ffd98a;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.roster-cohost-badge[hidden] {
   display: none;
 }
 .roster-host-transfer {

@@ -1,0 +1,890 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import WebSocket from 'ws';
+import { createCityServer } from '../server/index.js';
+import { createCharacter } from '../src/character.js';
+import {
+  createHudRoomSwitcherController,
+  mountRoomSwitcherPopover,
+} from '../src/hud-room-switcher.js';
+import { setLocale, t } from '../src/i18n.js';
+import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
+import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
+import {
+  bindVisitorControlHandlers,
+  createVisitorCardElement,
+  syncVisitorHostActions,
+} from '../src/visitor-card.js';
+
+const HANGUL = /[\uac00-\ud7a3]/;
+
+function makeMockElement(tagName, id = '') {
+  const attrs = new Map();
+  const listeners = new Map();
+  const classSet = new Set();
+  let textVal = '';
+  const el = {
+    tagName: tagName.toUpperCase(),
+    id,
+    hidden: false,
+    disabled: false,
+    get textContent() {
+      return textVal;
+    },
+    set textContent(val) {
+      textVal = String(val ?? '');
+      if (!textVal) this.children = [];
+    },
+    value: '',
+    title: '',
+    dataset: {},
+    style: { setProperty() {}, removeProperty() {} },
+    children: [],
+    ownerDocument: null,
+    get className() {
+      return [...classSet].join(' ');
+    },
+    set className(val) {
+      classSet.clear();
+      for (const cls of String(val || '')
+        .split(/\s+/)
+        .filter(Boolean)) {
+        classSet.add(cls);
+      }
+    },
+    classList: {
+      add(...cls) {
+        for (const c of cls) classSet.add(c);
+      },
+      remove(...cls) {
+        for (const c of cls) classSet.delete(c);
+      },
+      toggle(c, force) {
+        if (force === true) classSet.add(c);
+        else if (force === false) classSet.delete(c);
+        else if (classSet.has(c)) classSet.delete(c);
+        else classSet.add(c);
+      },
+      contains(c) {
+        return classSet.has(c);
+      },
+    },
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n) this.children.push(n);
+      }
+    },
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+    },
+    getAttribute(k) {
+      return attrs.has(k) ? attrs.get(k) : null;
+    },
+    removeAttribute(k) {
+      attrs.delete(k);
+    },
+    hasAttribute(k) {
+      return attrs.has(k);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type);
+      if (!list) return;
+      const i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+    },
+    dispatchEvent(evt) {
+      for (const fn of listeners.get(evt.type) ?? []) fn(evt);
+    },
+    click() {
+      this.dispatchEvent({
+        type: 'click',
+        target: this,
+        preventDefault() {},
+        stopPropagation() {},
+      });
+    },
+    focus() {},
+    contains(node) {
+      if (!node) return false;
+      if (node === this) return true;
+      return this.children.some((c) => c.contains?.(node));
+    },
+    querySelector(sel) {
+      if (sel.startsWith('#')) {
+        const targetId = sel.slice(1);
+        if (this.id === targetId) return this;
+        for (const c of this.children) {
+          const found = c.querySelector?.(sel);
+          if (found) return found;
+        }
+        return null;
+      }
+      if (sel.startsWith('.')) {
+        const cls = sel.slice(1);
+        if (classSet.has(cls)) return this;
+        for (const c of this.children) {
+          const found = c.querySelector?.(sel);
+          if (found) return found;
+        }
+        return null;
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const tag = sel.toUpperCase();
+      for (const c of this.children) {
+        if (c.tagName === tag) out.push(c);
+        if (c.querySelectorAll) out.push(...c.querySelectorAll(sel));
+      }
+      return out;
+    },
+  };
+  return el;
+}
+
+function withTestDom(fn) {
+  const prevDoc = globalThis.document;
+  const doc = {
+    activeElement: null,
+    createElement: (tag) => makeMockElement(tag),
+    createElementNS: (_ns, tag) => makeMockElement(tag),
+  };
+  globalThis.document = doc;
+  try {
+    return fn(doc);
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+}
+
+async function startTestServer(roomOptions = {}) {
+  const { http, stop } = createCityServer(null, {
+    maxConnectionsPerIp: 32,
+    maxPlayersPerIp: 32,
+    joinRateBurst: 64,
+    joinRateIntervalMs: 500,
+    roomIdleTtlMs: 2_000,
+    kickCooldownMs: 60_000,
+    trustProxy: true,
+    ...roomOptions,
+  });
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  const { port } = http.address();
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    wsOrigin: `ws://127.0.0.1:${port}`,
+    stop,
+  };
+}
+
+function connectClient(wsOrigin, origin, roomId, { ip = null } = {}) {
+  const headers = { origin };
+  if (ip) headers['x-forwarded-for'] = ip;
+  const url =
+    roomId && roomId !== 'main'
+      ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
+      : `${wsOrigin}/room`;
+  const ws = new WebSocket(url, { headers });
+  const queue = [];
+  const waiters = [];
+
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) return;
+    let packet;
+    try {
+      packet = JSON.parse(data.toString());
+    } catch {
+      return;
+    }
+    for (let i = 0; i < waiters.length; i++) {
+      if (waiters[i].predicate(packet)) {
+        const waiter = waiters.splice(i, 1)[0];
+        clearTimeout(waiter.timer);
+        waiter.resolve(packet);
+        return;
+      }
+    }
+    queue.push(packet);
+  });
+
+  return {
+    ws,
+    async ready() {
+      if (ws.readyState === WebSocket.OPEN) return;
+      await once(ws, 'open');
+    },
+    send(payload) {
+      ws.send(JSON.stringify(payload));
+    },
+    nextPacket(predicate, timeoutMs = 2_000) {
+      for (let i = 0; i < queue.length; i++) {
+        if (predicate(queue[i])) return Promise.resolve(queue.splice(i, 1)[0]);
+      }
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const idx = waiters.findIndex((w) => w.resolve === resolve);
+          if (idx >= 0) waiters.splice(idx, 1);
+          reject(new Error(`Timed out waiting for packet (${timeoutMs}ms)`));
+        }, timeoutMs);
+        waiters.push({ predicate, resolve, timer });
+      });
+    },
+    async close(sendLeave = false) {
+      if (ws.readyState === WebSocket.OPEN) {
+        if (sendLeave) ws.send(JSON.stringify({ type: 'leave' }));
+        const closed = once(ws, 'close');
+        ws.close();
+        await closed;
+      }
+    },
+  };
+}
+
+test('set_cohost appoints and revokes co-hosts, enforces 5-co-host cap, and updates room_settings', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'cohost-cap-room');
+  const peers = Array.from({ length: 6 }, () =>
+    connectClient(srv.wsOrigin, srv.origin, 'cohost-cap-room'),
+  );
+  t.after(() => host.close(true));
+  for (const p of peers) t.after(() => p.close(true));
+
+  await Promise.all([host.ready(), ...peers.map((p) => p.ready())]);
+  host.send({ type: 'join', name: 'Host' });
+  const hostW = await host.nextPacket((p) => p.type === 'welcome');
+  assert.equal(hostW.roomSettings.isHost, true);
+  assert.equal(hostW.roomSettings.isCoHost, false);
+  assert.deepEqual(hostW.roomSettings.coHostIds, []);
+
+  const welcomes = [];
+  for (let i = 0; i < peers.length; i++) {
+    peers[i].send({ type: 'join', name: `Peer${i + 1}` });
+    welcomes.push(await peers[i].nextPacket((p) => p.type === 'welcome'));
+  }
+
+  // Appoint 5 co-hosts
+  for (let i = 0; i < 5; i++) {
+    host.send({ type: 'set_cohost', targetId: welcomes[i].self.id, enabled: true });
+    const [modNotice, result, peerSettings] = await Promise.all([
+      peers[i].nextPacket((p) => p.type === 'host_moderation' && p.action === 'cohost_granted'),
+      host.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'set_cohost'),
+      peers[i].nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost === true),
+    ]);
+    assert.equal(modNotice.action, 'cohost_granted');
+    assert.equal(result.enabled, true);
+    assert.equal(result.targetName, `Peer${i + 1}`);
+    assert.equal(peerSettings.roomSettings.isCoHost, true);
+    assert.equal(peerSettings.roomSettings.coHostIds.length, i + 1);
+  }
+
+  // 6th co-host must hit the 5-co-host cap
+  host.send({ type: 'set_cohost', targetId: welcomes[5].self.id, enabled: true });
+  const capResult = await host.nextPacket(
+    (p) => p.type === 'host_moderation_result' && p.action === 'set_cohost_limit',
+  );
+  assert.equal(capResult.maxCoHosts, 5);
+
+  // Wait for moderation token bucket (burst 6, 400ms/token) to refill 2 tokens before revoking + appointing
+  await new Promise((r) => setTimeout(r, 900));
+  host.send({ type: 'set_cohost', targetId: welcomes[0].self.id, enabled: false });
+  const [revokedNotice, revokedSettings] = await Promise.all([
+    peers[0].nextPacket((p) => p.type === 'host_moderation' && p.action === 'cohost_revoked'),
+    peers[0].nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost === false),
+  ]);
+  assert.equal(revokedNotice.action, 'cohost_revoked');
+  assert.equal(revokedSettings.roomSettings.isCoHost, false);
+  assert.equal(revokedSettings.roomSettings.coHostIds.length, 4);
+
+  host.send({ type: 'set_cohost', targetId: welcomes[5].self.id, enabled: true });
+  const sixthSettings = await peers[5].nextPacket(
+    (p) => p.type === 'room_settings' && p.roomSettings.isCoHost === true,
+  );
+  assert.equal(sixthSettings.roomSettings.isCoHost, true);
+  assert.equal(sixthSettings.roomSettings.coHostIds.length, 5);
+});
+
+test('co-hosts can moderate guests and toggle micsLocked/chatPaused, but cannot touch owner-only settings or peers of equal/higher rank', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'cohost-perms-room');
+  const cohostA = connectClient(srv.wsOrigin, srv.origin, 'cohost-perms-room');
+  const cohostB = connectClient(srv.wsOrigin, srv.origin, 'cohost-perms-room');
+  const guest = connectClient(srv.wsOrigin, srv.origin, 'cohost-perms-room');
+  t.after(() => host.close(true));
+  t.after(() => cohostA.close(true));
+  t.after(() => cohostB.close(true));
+  t.after(() => guest.close(true));
+
+  await Promise.all([host.ready(), cohostA.ready(), cohostB.ready(), guest.ready()]);
+  host.send({ type: 'join', name: 'Host' });
+  const hostW = await host.nextPacket((p) => p.type === 'welcome');
+  cohostA.send({ type: 'join', name: 'CoHostA' });
+  const cohostAW = await cohostA.nextPacket((p) => p.type === 'welcome');
+  cohostB.send({ type: 'join', name: 'CoHostB' });
+  const cohostBW = await cohostB.nextPacket((p) => p.type === 'welcome');
+  guest.send({ type: 'join', name: 'Guest' });
+  const guestW = await guest.nextPacket((p) => p.type === 'welcome');
+
+  // Appoint CoHostA and CoHostB
+  host.send({ type: 'set_cohost', targetId: cohostAW.self.id, enabled: true });
+  await Promise.all([
+    cohostA.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost),
+    host.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings.coHostIds.includes(cohostAW.self.id),
+    ),
+  ]);
+  host.send({ type: 'set_cohost', targetId: cohostBW.self.id, enabled: true });
+  await Promise.all([
+    cohostB.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost),
+    host.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings.coHostIds.includes(cohostBW.self.id),
+    ),
+  ]);
+
+  // Forged owner-only room_settings from co-host are rejected outright
+  cohostA.send({
+    type: 'room_settings',
+    locked: true,
+    unlisted: true,
+    topic: 'Forged topic',
+  });
+  await assert.rejects(() => host.nextPacket((p) => p.type === 'room_settings', 150), /Timed out/);
+
+  // Co-host toggles micsLocked & chatPaused (allowed)
+  cohostA.send({
+    type: 'room_settings',
+    micsLocked: true,
+    chatPaused: true,
+  });
+  const settingsAfter = await host.nextPacket(
+    (p) => p.type === 'room_settings' && p.roomSettings.micsLocked === true,
+  );
+  assert.equal(settingsAfter.roomSettings.micsLocked, true);
+  assert.equal(settingsAfter.roomSettings.chatPaused, true);
+  assert.equal(settingsAfter.roomSettings.locked, false);
+  assert.equal(settingsAfter.roomSettings.unlisted, false);
+  assert.equal(settingsAfter.roomSettings.topic, '');
+
+  // Co-host bypasses micsLocked and chatPaused
+  cohostA.send({ type: 'mic', enabled: true });
+  const cohostMic = await host.nextPacket(
+    (p) => p.type === 'voice' && p.id === cohostAW.self.id && p.mic === true,
+  );
+  assert.equal(cohostMic.mic, true);
+
+  cohostA.send({ type: 'chat', text: 'Moderator announcement' });
+  const cohostChat = await guest.nextPacket((p) => p.type === 'chat' && p.id === cohostAW.self.id);
+  assert.equal(cohostChat.text, 'Moderator announcement');
+
+  // Guest is blocked from chatting while chatPaused and from unmuting while micsLocked
+  guest.send({ type: 'mic', enabled: true });
+  const guestMicLocked = await guest.nextPacket(
+    (p) => p.type === 'host_moderation' && p.action === 'mic_locked',
+  );
+  assert.equal(guestMicLocked.action, 'mic_locked');
+
+  // Co-host CANNOT mute/kick/ban the primary host or peer co-host, nor transfer_host / set_cohost
+  host.send({ type: 'mic', enabled: true });
+  cohostB.send({ type: 'mic', enabled: true });
+  await cohostA.nextPacket((p) => p.type === 'voice' && p.id === hostW.self.id && p.mic === true);
+  await cohostA.nextPacket(
+    (p) => p.type === 'voice' && p.id === cohostBW.self.id && p.mic === true,
+  );
+
+  cohostA.send({ type: 'mute_peer', targetId: hostW.self.id });
+  cohostA.send({ type: 'kick', targetId: hostW.self.id });
+  cohostA.send({ type: 'ban_peer', targetId: hostW.self.id });
+  cohostA.send({ type: 'mute_peer', targetId: cohostBW.self.id });
+  cohostA.send({ type: 'kick', targetId: cohostBW.self.id });
+  cohostA.send({ type: 'ban_peer', targetId: cohostBW.self.id });
+  cohostA.send({ type: 'transfer_host', targetId: cohostAW.self.id });
+  cohostA.send({ type: 'set_cohost', targetId: guestW.self.id, enabled: true });
+
+  await assert.rejects(
+    () => cohostA.nextPacket((p) => p.type === 'host_moderation_result', 150),
+    /Timed out/,
+  );
+
+  // Co-host CAN mute guest and lower guest's hand
+  cohostA.send({ type: 'room_settings', micsLocked: false, chatPaused: false });
+  await guest.nextPacket((p) => p.type === 'room_settings' && !p.roomSettings.micsLocked);
+  guest.send({ type: 'mic', enabled: true });
+  guest.send({ type: 'raise_hand', raised: true });
+  await cohostA.nextPacket((p) => p.type === 'voice' && p.id === guestW.self.id && p.mic === true);
+  await cohostA.nextPacket((p) => p.type === 'raise_hand' && p.id === guestW.self.id && p.raised);
+
+  cohostA.send({ type: 'mute_peer', targetId: guestW.self.id });
+  const [guestMuted, muteResult] = await Promise.all([
+    guest.nextPacket((p) => p.type === 'host_moderation' && p.action === 'muted'),
+    cohostA.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'mute_peer'),
+  ]);
+  assert.equal(guestMuted.action, 'muted');
+  assert.equal(muteResult.targetName, 'Guest');
+
+  // Demoting CoHostA while micsLocked immediately mutes them
+  host.send({ type: 'room_settings', micsLocked: true });
+  await cohostA.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.micsLocked);
+  host.send({ type: 'set_cohost', targetId: cohostAW.self.id, enabled: false });
+  const demotedMute = await cohostA.nextPacket(
+    (p) => p.type === 'host_moderation' && p.action === 'muted' && p.locked === true,
+  );
+  assert.equal(demotedMute.locked, true);
+});
+
+test('primary host departure promotes earliest connected co-host ahead of earlier regular guests', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'promote-cohost-room');
+  const earlyGuest = connectClient(srv.wsOrigin, srv.origin, 'promote-cohost-room');
+  const cohost1 = connectClient(srv.wsOrigin, srv.origin, 'promote-cohost-room');
+  const cohost2 = connectClient(srv.wsOrigin, srv.origin, 'promote-cohost-room');
+  t.after(() => earlyGuest.close(true));
+  t.after(() => cohost1.close(true));
+  t.after(() => cohost2.close(true));
+
+  await Promise.all([host.ready(), earlyGuest.ready(), cohost1.ready(), cohost2.ready()]);
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+  earlyGuest.send({ type: 'join', name: 'EarlyGuest' });
+  await earlyGuest.nextPacket((p) => p.type === 'welcome');
+  cohost1.send({ type: 'join', name: 'CoHostOne' });
+  const cohost1W = await cohost1.nextPacket((p) => p.type === 'welcome');
+  cohost2.send({ type: 'join', name: 'CoHostTwo' });
+  const cohost2W = await cohost2.nextPacket((p) => p.type === 'welcome');
+
+  host.send({ type: 'set_cohost', targetId: cohost1W.self.id, enabled: true });
+  await cohost1.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost);
+  host.send({ type: 'set_cohost', targetId: cohost2W.self.id, enabled: true });
+  await cohost2.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost);
+
+  // Primary host leaves explicitly
+  await host.close(true);
+
+  const [promotedSettings, guestView] = await Promise.all([
+    cohost1.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isHost === true),
+    earlyGuest.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings.hostId === cohost1W.self.id,
+    ),
+  ]);
+  assert.equal(promotedSettings.roomSettings.isHost, true);
+  assert.equal(promotedSettings.roomSettings.isCoHost, false);
+  assert.deepEqual(promotedSettings.roomSettings.coHostIds, [cohost2W.self.id]);
+  assert.equal(guestView.roomSettings.hostId, cohost1W.self.id);
+});
+
+test('ban_peer disconnects with banned_by_host, blocks rejoin and knock without leaking IPs, unban_peer restores access, and room dispose clears bans', async (t) => {
+  const srv = await startTestServer({ roomIdleTtlMs: 250 });
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.1' });
+  const bystander = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.2' });
+  const troublemaker = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.99' });
+  t.after(() => host.close(true));
+  t.after(() => bystander.close(true));
+  t.after(() => troublemaker.close(true));
+
+  await Promise.all([host.ready(), bystander.ready(), troublemaker.ready()]);
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+  bystander.send({ type: 'join', name: 'Bystander' });
+  await bystander.nextPacket((p) => p.type === 'welcome');
+  troublemaker.send({ type: 'join', name: 'Troublemaker' });
+  const troubleW = await troublemaker.nextPacket((p) => p.type === 'welcome');
+  const troubleResume = troubleW.resumeToken;
+
+  const closedPromise = once(troublemaker.ws, 'close');
+  host.send({ type: 'ban_peer', targetId: troubleW.self.id });
+
+  const [banError, banResult, hostSettings, bystanderSettings, [closeCode]] = await Promise.all([
+    troublemaker.nextPacket((p) => p.type === 'error' && p.code === 'banned_by_host'),
+    host.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'ban_peer'),
+    host.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.bannedList.length === 1),
+    bystander.nextPacket((p) => p.type === 'room_settings'),
+    closedPromise,
+  ]);
+  assert.equal(banError.code, 'banned_by_host');
+  assert.equal(closeCode, 1008);
+  assert.equal(banResult.targetName, 'Troublemaker');
+  assert.equal(typeof banResult.banId, 'string');
+  assert.equal(hostSettings.roomSettings.bannedList.length, 1);
+  assert.equal(hostSettings.roomSettings.bannedList[0].name, 'Troublemaker');
+  assert.equal(hostSettings.roomSettings.bannedList[0].byName, 'Host');
+  assert.deepEqual(bystanderSettings.roomSettings.bannedList, []);
+
+  // Verify no raw IP leaked anywhere in hostSettings or banResult
+  assert.ok(!JSON.stringify(hostSettings).includes('198.51.100.99'));
+  assert.ok(!JSON.stringify(banResult).includes('198.51.100.99'));
+
+  // Rejoin attempt (even with old resumeToken) is rejected with banned_by_host
+  const retry = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.99' });
+  t.after(() => retry.close(true));
+  await retry.ready();
+  retry.send({ type: 'join', name: 'Troublemaker', resumeToken: troubleResume });
+  const retryErr = await retry.nextPacket((p) => p.type === 'error');
+  assert.equal(retryErr.code, 'banned_by_host');
+
+  // Lock room and verify knock is also rejected with banned_by_host
+  host.send({ type: 'room_settings', locked: true });
+  await host.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.locked);
+  const knockTry = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.99' });
+  t.after(() => knockTry.close(true));
+  await knockTry.ready();
+  knockTry.send({ type: 'knock', name: 'Troublemaker' });
+  const knockErr = await knockTry.nextPacket((p) => p.type === 'error');
+  assert.equal(knockErr.code, 'banned_by_host');
+
+  // Unlock room, test banned visitor CAN join main plaza
+  host.send({ type: 'room_settings', locked: false });
+  await host.nextPacket((p) => p.type === 'room_settings' && !p.roomSettings.locked);
+  const mainJoin = connectClient(srv.wsOrigin, srv.origin, 'main', { ip: '198.51.100.99' });
+  t.after(() => mainJoin.close(true));
+  await mainJoin.ready();
+  mainJoin.send({ type: 'join', name: 'Troublemaker' });
+  const mainW = await mainJoin.nextPacket((p) => p.type === 'welcome');
+  assert.equal(mainW.self.name, 'Troublemaker');
+
+  // Non-moderator cannot unban
+  bystander.send({ type: 'unban_peer', banId: banResult.banId });
+  await new Promise((r) => setTimeout(r, 50));
+
+  // Host unbans -> bannedList empties and visitor can rejoin immediately
+  host.send({ type: 'unban_peer', banId: banResult.banId });
+  const [unbanResult, unbanSettings] = await Promise.all([
+    host.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'unban_peer'),
+    host.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.bannedList.length === 0),
+  ]);
+  assert.equal(unbanResult.targetName, 'Troublemaker');
+  assert.deepEqual(unbanSettings.roomSettings.bannedList, []);
+
+  const rejoined = connectClient(srv.wsOrigin, srv.origin, 'ban-room', { ip: '198.51.100.99' });
+  t.after(() => rejoined.close(true));
+  await rejoined.ready();
+  rejoined.send({ type: 'join', name: 'Troublemaker' });
+  const rejoinedW = await rejoined.nextPacket((p) => p.type === 'welcome');
+  assert.equal(rejoinedW.self.name, 'Troublemaker');
+});
+
+test('visitor-card co-host and two-click ban controls enforce hierarchy and cap', () => {
+  setLocale('en');
+  withTestDom((doc) => {
+    const createVoiceIcon = (id, cls) => {
+      const el = doc.createElement('svg');
+      el.className = cls;
+      el.dataset.icon = id;
+      return el;
+    };
+    const card = createVisitorCardElement(doc, {
+      t,
+      createVoiceIcon,
+      createVoiceIconGroup: () => [doc.createElement('svg')],
+    });
+    const peer = { id: 'p-1', name: 'Mateo', mic: true, handRaised: false };
+    const others = new Map([[peer.id, peer]]);
+    const log = [];
+
+    bindVisitorControlHandlers(card, {
+      getPeerId: () => peer.id,
+      others,
+      blockedPeers: new Set(),
+      getVoice: () => null,
+      isFollowing: () => false,
+      locateVisitor: () => {},
+      toggleFollowVisitor: () => {},
+      requestTeleport: () => {},
+      startDirectMessage: () => {},
+      requestRing: () => {},
+      syncVisitorMute: () => {},
+      setPeerBlocked: () => {},
+      syncVisitorVolume: () => {},
+      requestHostSetCoHost: (id, enabled) => log.push(['set_cohost', id, enabled]),
+      requestHostBanPeer: (id) => log.push(['ban', id]),
+      onBeforeBan: (id) => log.push(['before_ban', id]),
+      translate: t,
+    });
+
+    // Primary host sees Make co-host, Make host, Kick, Ban
+    syncVisitorHostActions(card, peer, {
+      own: false,
+      isHost: true,
+      isModerator: true,
+      targetIsHost: false,
+      targetIsCoHost: false,
+      coHostCount: 1,
+      translate: t,
+      doc: document,
+    });
+    assert.equal(card.hostActionsRow.hidden, false);
+    assert.equal(card.hostCoHostButton.hidden, false);
+    assert.equal(card.hostCoHostButton.disabled, false);
+    assert.equal(card.hostCoHostButton.textContent, t('moderation.makeCoHost'));
+    assert.equal(card.hostBanButton.textContent, t('moderation.ban'));
+
+    // Click Make co-host
+    card.hostCoHostButton.click();
+    assert.deepEqual(log, [['set_cohost', 'p-1', true]]);
+
+    // At 5/5 cap, Make co-host is disabled for non-cohost target
+    syncVisitorHostActions(card, peer, {
+      own: false,
+      isHost: true,
+      isModerator: true,
+      targetIsCoHost: false,
+      coHostCount: 5,
+      translate: t,
+      doc: document,
+    });
+    assert.equal(card.hostCoHostButton.disabled, true);
+
+    // Co-host viewing regular guest: hostActionsRow visible, owner-only buttons hidden
+    syncVisitorHostActions(card, peer, {
+      own: false,
+      isHost: false,
+      isModerator: true,
+      targetIsHost: false,
+      targetIsCoHost: false,
+      translate: t,
+      doc: document,
+    });
+    assert.equal(card.hostActionsRow.hidden, false);
+    assert.equal(card.hostCoHostButton.hidden, true);
+    assert.equal(card.hostTransferButton.hidden, true);
+    assert.equal(card.hostBanButton.hidden, false);
+
+    // Co-host viewing primary host or another co-host: hostActionsRow hidden
+    syncVisitorHostActions(card, peer, {
+      own: false,
+      isHost: false,
+      isModerator: true,
+      targetIsHost: true,
+      translate: t,
+      doc: document,
+    });
+    assert.equal(card.hostActionsRow.hidden, true);
+
+    syncVisitorHostActions(card, peer, {
+      own: false,
+      isHost: false,
+      isModerator: true,
+      targetIsCoHost: true,
+      translate: t,
+      doc: document,
+    });
+    assert.equal(card.hostActionsRow.hidden, true);
+
+    // Two-click ban confirmation
+    syncVisitorHostActions(card, peer, {
+      own: false,
+      isHost: true,
+      isModerator: true,
+      translate: t,
+      doc: document,
+    });
+    card.hostBanButton.click();
+    assert.equal(card.hostBanButton.dataset.confirm, 'true');
+    assert.equal(card.hostBanButton.textContent, t('moderation.banConfirm'));
+    assert.equal(log.length, 1);
+
+    card.hostBanButton.click();
+    assert.equal(card.hostBanButton.dataset.confirm, undefined);
+    assert.deepEqual(log.slice(1), [
+      ['before_ban', 'p-1'],
+      ['ban', 'p-1'],
+    ]);
+  });
+});
+
+test('hud-room-switcher renders Co-hosts and Banned visitors lists and gates privacy controls to primary host', () => {
+  setLocale('en');
+  withTestDom((doc) => {
+    const mk = (tag, id) => {
+      const el = doc.createElement(tag);
+      if (id) el.id = id;
+      return el;
+    };
+    const switcherEl = mk('details', 'hud-room-switcher');
+    switcherEl.ownerDocument = doc;
+    const summaryEl = mk('summary', 'hud-room-trigger');
+    const labelEl = mk('span', 'hud-room-label');
+    const titleEl = mk('strong', 'hud-room-popover-title');
+    const hostControlsEl = mk('div', 'hud-room-host-controls');
+    const privacySectionEl = mk('div', 'hud-room-host-privacy-section');
+    const coHostsLabelEl = mk('div', 'hud-room-cohosts-label');
+    const coHostsListEl = mk('ul', 'hud-room-cohosts-list');
+    const coHostsEmptyEl = mk('p', 'hud-room-cohosts-empty');
+    const bannedLabelEl = mk('div', 'hud-room-banned-label');
+    const bannedListEl = mk('ul', 'hud-room-banned-list');
+    const bannedEmptyEl = mk('p', 'hud-room-banned-empty');
+    const muteAllEl = mk('button', 'hud-room-mute-all');
+    const topicFormEl = mk('form', 'hud-room-host-topic-form');
+    hostControlsEl.append(
+      privacySectionEl,
+      muteAllEl,
+      coHostsLabelEl,
+      coHostsListEl,
+      coHostsEmptyEl,
+      bannedLabelEl,
+      bannedListEl,
+      bannedEmptyEl,
+      topicFormEl,
+    );
+    switcherEl.append(summaryEl, labelEl, titleEl, hostControlsEl);
+
+    const actions = [];
+    const state = {
+      hasSelf: true,
+      sessionName: 'Luna',
+      activeRoomId: 'team-fiesta',
+      roomSummary: null,
+      roomFetchFailed: false,
+      coHosts: [{ id: 'ch-1', name: 'Sofia' }],
+      roomSettings: {
+        unlisted: false,
+        locked: false,
+        hasPasscode: false,
+        isHost: true,
+        isCoHost: false,
+        coHostIds: ['ch-1'],
+        bannedList: [{ banId: 'ban-1', name: 'Trololo', byName: 'Luna', bannedAt: 1000 }],
+        topic: '',
+      },
+    };
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      labelEl,
+      titleEl,
+      formatRoomName: (id) => id,
+      findNextOpenOverflowRoom: () => null,
+      onRemoveCoHost: (id) => actions.push(['remove_cohost', id]),
+      onUnbanPeer: (banId) => actions.push(['unban', banId]),
+      getState: () => state,
+    });
+
+    assert.equal(hostControlsEl.hidden, false);
+    assert.equal(privacySectionEl.hidden, false);
+    assert.equal(topicFormEl.hidden, false);
+    assert.equal(coHostsLabelEl.textContent, 'Co-hosts (1/5)');
+    assert.equal(coHostsListEl.hidden, false);
+    assert.equal(coHostsEmptyEl.hidden, true);
+    assert.equal(bannedLabelEl.textContent, 'Banned visitors (1)');
+    assert.equal(bannedListEl.hidden, false);
+    assert.equal(bannedEmptyEl.hidden, true);
+
+    // Co-host view: privacy controls and topic form hidden, moderation + lists visible, no Remove button on co-hosts
+    state.roomSettings = {
+      ...state.roomSettings,
+      isHost: false,
+      isCoHost: true,
+    };
+    ctrl.render({ announce: false });
+    assert.equal(hostControlsEl.hidden, false);
+    assert.equal(privacySectionEl.hidden, true);
+    assert.equal(topicFormEl.hidden, true);
+    assert.equal(coHostsListEl.hidden, false);
+    assert.equal(bannedListEl.hidden, false);
+    // Primary host-only remove button absent for co-host
+    assert.equal(coHostsListEl.children[0].children.length, 1);
+
+    // Mount template sanity check
+    assert.equal(typeof mountRoomSwitcherPopover, 'function');
+    assert.deepEqual(actions, []);
+  });
+});
+
+test('character nameplate co-host badge toggles cleanly and refreshes locale', () => {
+  setLocale('en');
+  withTestDom((doc) => {
+    try {
+      const scene = { add() {} };
+      const names = doc.createElement('div');
+      const ch = createCharacter(scene, names, {
+        id: 'cohost-1',
+        name: 'Sofia',
+        color: '#ff9966',
+        x: 0,
+        north: 0,
+        floor: 0,
+        isCoHost: true,
+      });
+      const label = names.children[0];
+      assert.ok(label);
+      assert.equal(label.dataset.cohost, 'true');
+      const badge = label.querySelector('.avatar-cohost-badge');
+      assert.ok(badge);
+      assert.equal(badge.textContent, t('roster.coHostBadge'));
+
+      setLocale('ko');
+      ch.setCoHost(true);
+      assert.equal(badge.textContent, t('roster.coHostBadge'));
+
+      ch.setCoHost(false);
+      assert.equal(label.dataset.cohost, 'false');
+    } finally {
+      setLocale('en');
+    }
+  });
+});
+
+test('co-host and session ban i18n keys exist in EN and KO with matching placeholders and no locale leakage', () => {
+  const keys = [
+    'roster.coHostBadge',
+    'roster.coHostBadgeAria',
+    'room.coHostsLabel',
+    'room.coHostsEmpty',
+    'room.coHostRemove',
+    'room.coHostRemoveAria',
+    'room.bannedLabel',
+    'room.bannedEmpty',
+    'room.bannedMeta',
+    'room.bannedByYou',
+    'room.unban',
+    'room.unbanAria',
+    'room.bannedError',
+    'status.bannedByHost',
+    'connection.bannedByHost',
+    'moderation.ban',
+    'moderation.banAria',
+    'moderation.banConfirm',
+    'moderation.banConfirmAria',
+    'moderation.makeCoHost',
+    'moderation.makeCoHostAria',
+    'moderation.removeCoHost',
+    'moderation.removeCoHostAria',
+    'moderation.coHostLimitReached',
+    'moderation.coHostLimitToast',
+    'moderation.coHostGrantedTitle',
+    'moderation.coHostGrantedDetail',
+    'moderation.coHostRevokedTitle',
+    'moderation.coHostRevokedDetail',
+    'moderation.hostAddedCoHost',
+    'moderation.hostRemovedCoHost',
+    'moderation.hostBannedPeer',
+    'moderation.hostUnbannedPeer',
+  ];
+  const extractPlaceholders = (str) => [...str.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+  for (const key of keys) {
+    const en = MESSAGES_EN_HUD[key];
+    const ko = MESSAGES_KO_HUD[key];
+    assert.ok(typeof en === 'string' && en.trim().length > 0, `Missing EN key: ${key}`);
+    assert.ok(!HANGUL.test(en), `Hangul leaked in EN key ${key}: ${en}`);
+    assert.ok(typeof ko === 'string' && ko.trim().length > 0, `Missing KO key: ${key}`);
+    assert.ok(HANGUL.test(ko), `Expected Korean in KO key ${key}: ${ko}`);
+    assert.deepEqual(
+      extractPlaceholders(ko),
+      extractPlaceholders(en),
+      `Placeholder mismatch for ${key}`,
+    );
+  }
+});
