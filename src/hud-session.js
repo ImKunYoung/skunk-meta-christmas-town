@@ -162,7 +162,14 @@ import { createReconnectController } from './reconnect.js';
 import { closeRoomSocketGracefully, openRoomWebSocket } from './room-occupancy.js';
 import { createRoomTopicNoticeController } from './room-topic-notice.js';
 import { createSearchFieldController } from './search-field.js';
-import { loadSessionPreferences, saveSessionPreferences } from './session-preferences.js';
+import {
+  loadSavedRooms,
+  loadSessionPreferences,
+  recordRecentRoomVisit,
+  removeSavedRoomFromStorage,
+  saveSessionPreferences,
+  toggleFavoriteRoomInStorage,
+} from './session-preferences.js';
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
@@ -244,6 +251,39 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
         if (queuedPackets[i].spotId === spotId && queuedPackets[i].packet?.type === packet.type) {
           queuedPackets.splice(i, 1);
         }
+      }
+    } else if (packet.type === 'meeting_whiteboard' && packet.action === 'sync') {
+      const incomingRevision = Number.isInteger(packet.revision) ? packet.revision : null;
+      const isMultiChunk = Number.isInteger(packet.chunkCount) && packet.chunkCount > 1;
+      const incomingChunkIndex =
+        isMultiChunk && Number.isInteger(packet.chunkIndex) ? packet.chunkIndex : null;
+      if (incomingRevision !== null) {
+        for (let i = 0; i < queuedPackets.length; i += 1) {
+          const existing = queuedPackets[i];
+          if (
+            existing.spotId === spotId &&
+            existing.packet?.type === 'meeting_whiteboard' &&
+            existing.packet?.action === 'sync' &&
+            Number.isInteger(existing.packet.revision) &&
+            existing.packet.revision > incomingRevision
+          ) {
+            return false;
+          }
+        }
+      }
+      for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
+        const existing = queuedPackets[i];
+        if (existing.spotId !== spotId || existing.packet?.type !== 'meeting_whiteboard') continue;
+        if (
+          isMultiChunk &&
+          existing.packet.action === 'sync' &&
+          existing.packet.revision === incomingRevision &&
+          existing.packet.chunkCount === packet.chunkCount &&
+          existing.packet.chunkIndex !== incomingChunkIndex
+        ) {
+          continue;
+        }
+        queuedPackets.splice(i, 1);
       }
     }
     let spotCount = 0;
@@ -1325,6 +1365,7 @@ export function createHudSession(bridge) {
       }
     } else if (
       packet.type === 'meeting_deck' &&
+      (packet.action === 'upload' || packet.action === 'reset') &&
       typeof packet.spotId === 'string' &&
       packet.spotId
     ) {
@@ -1356,6 +1397,19 @@ export function createHudSession(bridge) {
   const blockedPeers = new Set();
   const initialSessionPreferences = loadSessionPreferences(getLocalStorage());
   let quietMode = initialSessionPreferences.quietMode;
+  let savedRoomsState = loadSavedRooms(getLocalStorage());
+  function recordRoomVisit(roomId) {
+    savedRoomsState = recordRecentRoomVisit(getLocalStorage(), roomId);
+    renderRoomOccupancy({ announce: false });
+  }
+  function toggleFavoriteRoom(roomId) {
+    savedRoomsState = toggleFavoriteRoomInStorage(getLocalStorage(), roomId);
+    renderRoomOccupancy({ announce: false });
+  }
+  function removeSavedRoom(roomId, options) {
+    savedRoomsState = removeSavedRoomFromStorage(getLocalStorage(), roomId, options);
+    renderRoomOccupancy({ announce: false });
+  }
   const narrowActiveSpeakerQuery = window.matchMedia?.('(max-width: 650px)') ?? null;
   const activeSpeakerHud = createActiveSpeakerHudController({
     pill: activeSpeakerPill,
@@ -3255,28 +3309,35 @@ export function createHudSession(bridge) {
               onLowerAllHands: requestHostLowerAllHands,
               onRemoveCoHost: (targetId) => requestHostSetCoHost(targetId, false),
               onUnbanPeer: requestHostUnbanPeer,
+              onToggleFavoriteRoom: toggleFavoriteRoom,
+              onRemoveSavedRoom: removeSavedRoom,
               onShowToast: showToast,
               onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
               announcer,
-              getState: () => ({
-                hasSelf: Boolean(self),
-                sessionName,
-                activeRoomId: getActiveRoomId(),
-                roomSummary: getRoomSummary(),
-                roomFetchFailed: getRoomFetchFailed(),
-                roomSettings,
-                coHosts: getConnectedCoHosts(),
-                quietMode: Boolean(quietMode || self?.quietMode),
-                selfStatus: self?.status ?? 'active',
-                localOccupancy: self
-                  ? {
-                      players: 1 + others.size,
-                      occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
-                        .filter((name) => typeof name === 'string' && name.trim())
-                        .slice(0, 4),
-                    }
-                  : null,
-              }),
+              getState: () => {
+                savedRoomsState = loadSavedRooms(getLocalStorage());
+                return {
+                  hasSelf: Boolean(self),
+                  sessionName,
+                  activeRoomId: getActiveRoomId(),
+                  roomSummary: getRoomSummary(),
+                  roomFetchFailed: getRoomFetchFailed(),
+                  roomSettings,
+                  coHosts: getConnectedCoHosts(),
+                  favoriteRooms: savedRoomsState.favoriteRooms,
+                  recentRooms: savedRoomsState.recentRooms,
+                  quietMode: Boolean(quietMode || self?.quietMode),
+                  selfStatus: self?.status ?? 'active',
+                  localOccupancy: self
+                    ? {
+                        players: 1 + others.size,
+                        occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
+                          .filter((name) => typeof name === 'string' && name.trim())
+                          .slice(0, 4),
+                      }
+                    : null,
+                };
+              },
             });
 
             roomSwitcherPopoverMounted = true;
@@ -4512,7 +4573,7 @@ export function createHudSession(bridge) {
       socket.send(JSON.stringify({ type: 'meeting_deck', action: 'reset', spotId }));
       return true;
     }
-    showToast(t('toast.meetingTitle'), t('meeting.deckErrorOffline'));
+    showToast(t('toast.meetingTitle'), t('meeting.deckResetErrorOffline'));
     return false;
   }
 
@@ -10110,6 +10171,9 @@ export function createHudSession(bridge) {
       getRequestedRoomOnJoin() !== assignedRoomId &&
       isOverflowRoomId(assignedRoomId);
     setActiveRoomId(assignedRoomId);
+    if (!isReconnect) {
+      recordRoomVisit?.(assignedRoomId);
+    }
     roomTopicNotice.sync({
       roomId: assignedRoomId,
       topic: roomSettings.topic,
@@ -12387,6 +12451,17 @@ export function createHudSession(bridge) {
     if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {
       event.preventDefault();
       clearChatTarget({ announce: true });
+      return true;
+    }
+    if (
+      event.key === 'Escape' &&
+      typeof meetingRuntime !== 'undefined' &&
+      meetingRuntime &&
+      !overlayManager.hasOpenOverlay() &&
+      !controlsHelpModal.isOpen() &&
+      meetingRuntime.handleEscape?.()
+    ) {
+      event.preventDefault();
       return true;
     }
     if (

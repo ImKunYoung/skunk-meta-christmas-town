@@ -861,6 +861,20 @@ html[lang="ko"] .room-overflow-notice {
   background: #f6ba7066;
   border-radius: 999px;
 }
+.room-saved-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.room-saved-section[hidden],
+.room-saved-group[hidden] {
+  display: none;
+}
+.room-saved-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
 .room-list-label {
   margin: 0;
 }
@@ -868,6 +882,83 @@ html[lang="ko"] .room-overflow-notice {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+}
+.room-chip-item {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  border-radius: 999px;
+  border: 1px solid var(--control-border);
+  background: #221635e6;
+  overflow: hidden;
+}
+.room-chip-item:hover {
+  border-color: #f6ba70a6;
+  background: #2f1f48;
+}
+.room-chip-item.is-active {
+  border-color: #ffcf8f;
+  background: #edac7029;
+}
+.room-chip-item.is-full {
+  border-color: #f07b6e66;
+}
+.room-chip-item > .room-chip,
+.room-chip-item > .room-chip.is-active,
+.room-chip-item > .room-chip.is-full {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 5px 8px;
+  min-width: 0;
+}
+.room-chip-item > .room-chip:hover,
+.room-chip-item > .room-chip.is-active:hover {
+  background: transparent;
+  color: #ffebc7;
+}
+.room-chip-item > .room-chip:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+.room-chip-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 4px 7px;
+  border: 0;
+  background: transparent;
+  color: #d8c3ad;
+  font-size: 0.78rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.room-chip-star {
+  padding-left: 9px;
+  padding-right: 4px;
+}
+.room-chip-star.is-starred {
+  color: #ffc32d;
+}
+.room-chip-star:hover {
+  color: #ffc32d;
+  background: #ffffff14;
+}
+.room-chip-remove {
+  padding-left: 4px;
+  padding-right: 9px;
+  font-size: 0.88rem;
+  color: #c8b8d0;
+}
+.room-chip-remove:hover {
+  color: #ffebc7;
+  background: #ffffff14;
+}
+.room-chip-action:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+  border-radius: 999px;
 }
 .room-chip {
   display: inline-flex;
@@ -1632,6 +1723,13 @@ body.in-world .webgl-notice {
     min-height: var(--touch-min);
     padding: 8px 14px;
     justify-content: center;
+  }
+  .room-chip-item > .room-chip {
+    padding: 8px 10px;
+  }
+  .room-chip-action {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
   }
   .room-custom-row {
     gap: var(--touch-gap);

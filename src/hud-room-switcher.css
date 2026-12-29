@@ -131,6 +131,9 @@
   white-space: nowrap;
   min-width: 0;
 }
+.hud-room-popover .room-saved-section {
+  gap: 10px;
+}
 .hud-room-popover .room-chips {
   max-height: clamp(96px, 24dvh, 180px);
   overflow-y: auto;
@@ -141,6 +144,9 @@
   padding: 6px 10px;
   gap: 3px;
 }
+.hud-room-popover .room-chip-item > .room-chip {
+  padding: 6px 8px;
+}
 .hud-room-popover .room-chip-head::before {
   content: "";
   width: 7px;
@@ -148,6 +154,9 @@
   border-radius: 50%;
   flex: none;
   background: #7ee3b3;
+}
+.hud-room-popover .room-chip.is-idle .room-chip-head::before {
+  background: #a08e7a;
 }
 .hud-room-popover .room-chip.is-active .room-chip-head::before {
   background: #f6ba70;

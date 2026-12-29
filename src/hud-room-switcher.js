@@ -11,6 +11,7 @@ import {
   openRoomWebSocket,
 } from './room-occupancy.js';
 import { createRoomChipReconciler } from './room-switcher.js';
+import { deriveSavedRoomChips } from './saved-rooms.js';
 
 export { createHudRosterUiController } from './hud-roster-ui.js';
 
@@ -185,6 +186,16 @@ export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-p
     <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode turns off your mic and pauses incoming voice, DMs, and teleports.</p>
   </div>
   <div id="room-presence-panel-rooms" class="settings-tabpanel room-presence-tabpanel" role="tabpanel" aria-labelledby="room-presence-tab-rooms" hidden>
+    <div id="hud-room-saved-section" class="room-saved-section" hidden>
+      <div id="hud-room-favorites-group" class="room-saved-group" hidden>
+        <div class="room-list-label eyebrow" data-i18n="room.favoritesLabel">Favorites</div>
+        <div id="hud-room-favorites-list" class="room-chips" role="group" aria-label="Favorites" data-i18n-aria-label="room.favoritesLabel"></div>
+      </div>
+      <div id="hud-room-recent-group" class="room-saved-group" hidden>
+        <div class="room-list-label eyebrow" data-i18n="room.recentRoomsLabel">Recent rooms</div>
+        <div id="hud-room-recent-list" class="room-chips" role="group" aria-label="Recent rooms" data-i18n-aria-label="room.recentRoomsLabel"></div>
+      </div>
+    </div>
     <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
     <div id="hud-room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
     <p id="hud-room-status" class="hud-room-status" hidden></p>
@@ -318,6 +329,8 @@ export function createHudRoomSwitcherController({
   onLowerAllHands = null,
   onRemoveCoHost = null,
   onUnbanPeer = null,
+  onToggleFavoriteRoom = null,
+  onRemoveSavedRoom = null,
   onShowToast = null,
   onAnnounce = null,
   announcer = null,
@@ -329,6 +342,11 @@ export function createHudRoomSwitcherController({
   const byIdEl = (id) => switcherEl?.querySelector(`#${id}`) ?? null;
   const dotEl = byIdEl('hud-room-dot');
   const totalMetaEl = byIdEl('hud-room-total-meta');
+  const savedSectionEl = byIdEl('hud-room-saved-section');
+  const favoritesGroupEl = byIdEl('hud-room-favorites-group');
+  const favoritesListEl = byIdEl('hud-room-favorites-list');
+  const recentGroupEl = byIdEl('hud-room-recent-group');
+  const recentListEl = byIdEl('hud-room-recent-list');
   const listEl = byIdEl('hud-room-list');
   const statusEl = byIdEl('hud-room-status');
   const errorEl = byIdEl('hud-room-error');
@@ -522,18 +540,75 @@ export function createHudRoomSwitcherController({
     return switcherEl?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
   }
 
+  const getStarLabel = (roomName, starred) =>
+    t(starred ? 'room.unstarRoomAria' : 'room.starRoomAria', { room: roomName });
+  const getRemoveLabel = (roomName) => t('room.removeSavedAria', { room: roomName });
+  const isRoomFavorited = (roomId) => {
+    const favorites = getState?.()?.favoriteRooms;
+    return Array.isArray(favorites) && favorites.includes(roomId);
+  };
+  const firstChipButton = (container) => container?.querySelector?.('button') ?? null;
+
   const chipReconciler = createRoomChipReconciler({
     roomList: listEl,
     focusFallback: summaryEl,
     onSelect: (roomId) => {
       switchRoom(roomId, { clearCustomInput: true });
     },
+    onToggleFavorite: onToggleFavoriteRoom,
+    isFavorite: isRoomFavorited,
     formatRoomName,
     getFullLabel: () => t('room.chipFull'),
     getLockedLabel: () => t('room.chipLocked'),
     getPasscodeLabel: () => t('room.chipPasscode'),
     getUnlistedLabel: () => t('room.chipUnlisted'),
+    getStarLabel,
   });
+
+  const favoritesReconciler = favoritesListEl
+    ? createRoomChipReconciler({
+        roomList: favoritesListEl,
+        focusFallback: () => firstChipButton(recentListEl) ?? firstChipButton(listEl) ?? summaryEl,
+        onSelect: (roomId) => {
+          switchRoom(roomId, { clearCustomInput: true });
+        },
+        onToggleFavorite: onToggleFavoriteRoom,
+        onRemove: onRemoveSavedRoom
+          ? (roomId) => onRemoveSavedRoom(roomId, { scope: 'all' })
+          : null,
+        isFavorite: () => true,
+        formatRoomName,
+        getFullLabel: () => t('room.chipFull'),
+        getLockedLabel: () => t('room.chipLocked'),
+        getPasscodeLabel: () => t('room.chipPasscode'),
+        getUnlistedLabel: () => t('room.chipUnlisted'),
+        getStarLabel,
+        getRemoveLabel,
+      })
+    : null;
+
+  const recentReconciler = recentListEl
+    ? createRoomChipReconciler({
+        roomList: recentListEl,
+        focusFallback: () =>
+          firstChipButton(favoritesListEl) ?? firstChipButton(listEl) ?? summaryEl,
+        onSelect: (roomId) => {
+          switchRoom(roomId, { clearCustomInput: true });
+        },
+        onToggleFavorite: onToggleFavoriteRoom,
+        onRemove: onRemoveSavedRoom
+          ? (roomId) => onRemoveSavedRoom(roomId, { scope: 'recent' })
+          : null,
+        isFavorite: () => false,
+        formatRoomName,
+        getFullLabel: () => t('room.chipFull'),
+        getLockedLabel: () => t('room.chipLocked'),
+        getPasscodeLabel: () => t('room.chipPasscode'),
+        getUnlistedLabel: () => t('room.chipUnlisted'),
+        getStarLabel,
+        getRemoveLabel,
+      })
+    : null;
 
   function resolveErrorMessage(state) {
     if (!state) return null;
@@ -1375,7 +1450,8 @@ export function createHudRoomSwitcherController({
   }
 
   function render({ announce = true, announceHostPasscode = false } = {}) {
-    const { activeRoomId, roomSummary, roomFetchFailed, roomSettings, localOccupancy } = getState();
+    const state = getState();
+    const { activeRoomId, roomSummary, roomFetchFailed, roomSettings, localOccupancy } = state;
     const label = formatRoomName(activeRoomId);
     if (labelEl) labelEl.textContent = label;
     if (titleEl) titleEl.textContent = label;
@@ -1430,6 +1506,27 @@ export function createHudRoomSwitcherController({
         dedupeKey: 'hud-room-host-passcode-error',
         announce: false,
       });
+    }
+    if (favoritesReconciler || recentReconciler || savedSectionEl) {
+      const { favoriteChips, recentChips } = deriveSavedRoomChips({
+        roomSummary,
+        favoriteRooms: state.favoriteRooms ?? [],
+        recentRooms: state.recentRooms ?? [],
+        activeRoomId,
+        localOccupancy: localOccupancy ?? null,
+        roomSettings: roomSettings ?? null,
+      });
+      favoritesReconciler?.render(favoriteChips, activeRoomId);
+      recentReconciler?.render(recentChips, activeRoomId);
+      if (favoritesGroupEl) {
+        favoritesGroupEl.hidden = favoriteChips.length === 0;
+      }
+      if (recentGroupEl) {
+        recentGroupEl.hidden = recentChips.length === 0;
+      }
+      if (savedSectionEl) {
+        savedSectionEl.hidden = favoriteChips.length === 0 && recentChips.length === 0;
+      }
     }
     if (!listEl) return;
     if (!snapshot) {
