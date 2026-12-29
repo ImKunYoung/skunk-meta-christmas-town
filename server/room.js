@@ -1314,7 +1314,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const meetingPointers = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
     const meetingScreens = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
 
-    function serializeMeetingPoll(poll) {
+    function serializeMeetingPoll(poll, viewerId = null) {
       if (!poll) return null;
       const counts = new Array(poll.options.length).fill(0);
       const votesByPlayer = {};
@@ -1323,16 +1323,34 @@ export function attachRoom(http, publicOrigin, options = {}) {
         activePlayerIds.add(activePeer.player.id);
       }
       let totalVotes = 0;
-      for (const [voterId, optionIndex] of poll.votes.entries()) {
-        if (Number.isInteger(optionIndex) && optionIndex >= 0 && optionIndex < counts.length) {
+      let totalVoters = 0;
+      let selfVotes = [];
+      const allowMultiple = Boolean(poll.allowMultiple);
+      const anonymous = Boolean(poll.anonymous);
+      for (const [voterId, selection] of poll.votes.entries()) {
+        const rawIndices =
+          selection instanceof Set
+            ? Array.from(selection)
+            : Number.isInteger(selection)
+              ? [selection]
+              : [];
+        const validIndices = rawIndices
+          .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < counts.length)
+          .sort((a, b) => a - b);
+        if (validIndices.length === 0) continue;
+        totalVoters += 1;
+        for (const optionIndex of validIndices) {
           counts[optionIndex] += 1;
           totalVotes += 1;
-          if (activePlayerIds.has(voterId)) {
-            votesByPlayer[voterId] = optionIndex;
-          }
+        }
+        if (viewerId && voterId === viewerId) {
+          selfVotes = validIndices;
+        }
+        if (!anonymous && activePlayerIds.has(voterId)) {
+          votesByPlayer[voterId] = allowMultiple ? validIndices : validIndices[0];
         }
       }
-      return {
+      const serialized = {
         id: poll.id,
         question: poll.question,
         options: poll.options.map((opt, index) => ({
@@ -1340,14 +1358,21 @@ export function attachRoom(http, publicOrigin, options = {}) {
           label: opt.label,
           votes: counts[index],
         })),
+        allowMultiple,
+        anonymous,
         totalVotes,
-        votesByPlayer,
+        totalVoters,
+        selfVotes,
         status: poll.status,
         createdById: poll.createdById,
         createdByName: poll.createdByName,
         createdAt: poll.createdAt,
         closedAt: poll.closedAt,
       };
+      if (!anonymous) {
+        serialized.votesByPlayer = votesByPlayer;
+      }
+      return serialized;
     }
 
     function serializeMeetingSpotMap(serializeSpot) {
@@ -1358,8 +1383,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return snapshot;
     }
 
-    function serializeMeetingPolls() {
-      return serializeMeetingSpotMap((spotId) => serializeMeetingPoll(meetingPolls[spotId]));
+    function serializeMeetingPolls(viewerId = null) {
+      return serializeMeetingSpotMap((spotId) =>
+        serializeMeetingPoll(meetingPolls[spotId], viewerId),
+      );
     }
 
     function serializeMeetingTimer(timer, nowMs = Date.now()) {
@@ -1628,14 +1655,32 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function broadcastMeetingPoll(action, spotId, peer, poll) {
-      broadcast({
-        type: 'meeting_poll',
-        action,
-        spotId,
-        actorId: peer.player.id,
-        actorName: peer.player.name,
-        poll: serializeMeetingPoll(poll),
-      });
+      if (!poll) {
+        broadcast({
+          type: 'meeting_poll',
+          action,
+          spotId,
+          actorId: peer.player.id,
+          actorName: peer.player.name,
+          poll: null,
+        });
+        return;
+      }
+      const redactActor = Boolean(poll.anonymous && action === 'vote');
+      for (const [targetSocket, listener] of players) {
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        const payload = {
+          type: 'meeting_poll',
+          action,
+          spotId,
+          poll: serializeMeetingPoll(poll, listener.player.id),
+        };
+        if (!redactActor) {
+          payload.actorId = peer.player.id;
+          payload.actorName = peer.player.name;
+        }
+        send(targetSocket, JSON.stringify(payload));
+      }
     }
 
     function commitMeetingTimer(action, spotId, peer, nowMs, nextState) {
@@ -3300,7 +3345,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           meetingSlides: welcomeSlides,
           meetingDecks: welcomeDecks,
           meetingPresenters: serializeMeetingPresenters(),
-          meetingPolls: serializeMeetingPolls(),
+          meetingPolls: serializeMeetingPolls(player.id),
           meetingTimers: serializeMeetingTimers(welcomeNow),
           meetingNotes: serializeMeetingNotes(),
           meetingWhiteboards: serializeMeetingWhiteboardMetadatas(),
@@ -4266,6 +4311,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const validated = validatePollDraft({
           question: message.question,
           options: message.options,
+          allowMultiple: message.allowMultiple,
+          anonymous: message.anonymous,
         });
         if (!validated.ok) return;
         if (!consumeToken(peer.rateLimits.meetingPoll)) return;
@@ -4276,6 +4323,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
             id: `opt-${index}`,
             label,
           })),
+          allowMultiple: validated.allowMultiple,
+          anonymous: validated.anonymous,
           votes: new Map(),
           status: 'open',
           createdById: peer.player.id,
@@ -4304,10 +4353,29 @@ export function attachRoom(http, publicOrigin, options = {}) {
         ) {
           return;
         }
-        if (current.votes.get(peer.player.id) === optionIndex) return;
-        if (!current.votes.has(peer.player.id) && current.votes.size >= ROOM_CAPACITY) return;
-        if (!consumeToken(peer.rateLimits.meetingPoll)) return;
-        current.votes.set(peer.player.id, optionIndex);
+        const existingSet = current.votes.get(peer.player.id) ?? null;
+        if (current.allowMultiple) {
+          if (existingSet?.has(optionIndex)) {
+            if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+            existingSet.delete(optionIndex);
+            if (existingSet.size === 0) {
+              current.votes.delete(peer.player.id);
+            }
+          } else {
+            if (!existingSet && current.votes.size >= ROOM_CAPACITY) return;
+            if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+            if (existingSet) {
+              existingSet.add(optionIndex);
+            } else {
+              current.votes.set(peer.player.id, new Set([optionIndex]));
+            }
+          }
+        } else {
+          if (existingSet?.has(optionIndex) && existingSet.size === 1) return;
+          if (!existingSet && current.votes.size >= ROOM_CAPACITY) return;
+          if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+          current.votes.set(peer.player.id, new Set([optionIndex]));
+        }
         broadcastMeetingPoll('vote', spot.id, peer, current);
         return;
       }

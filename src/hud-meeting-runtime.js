@@ -6,6 +6,7 @@ import {
   createIdleMeetingTimer,
   detectImageMimeFromMagicBytes,
   formatMeetingNotesMarkdown,
+  formatMeetingPollMarkdown,
   formatMeetingTimerClock,
   isAllowedMeetingDeckImageMime,
   isAllowedMeetingWhiteboardColor,
@@ -236,28 +237,54 @@ function normalizeMeetingPoll(entry) {
     }))
     .filter((opt) => opt.label);
   if (options.length < MEETING_POLL_MIN_OPTIONS) return null;
+  const allowMultiple = Boolean(entry.allowMultiple);
+  const anonymous = Boolean(entry.anonymous);
   const votesByPlayer = {};
   if (entry.votesByPlayer && typeof entry.votesByPlayer === 'object') {
-    for (const [playerId, optionIndex] of Object.entries(entry.votesByPlayer)) {
-      if (
-        playerId &&
-        Number.isInteger(optionIndex) &&
-        optionIndex >= 0 &&
-        optionIndex < options.length
-      ) {
-        votesByPlayer[playerId] = optionIndex;
+    for (const [playerId, rawVote] of Object.entries(entry.votesByPlayer)) {
+      if (!playerId) continue;
+      if (Array.isArray(rawVote)) {
+        const unique = Array.from(
+          new Set(
+            rawVote.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < options.length),
+          ),
+        ).sort((a, b) => a - b);
+        if (unique.length > 0) {
+          votesByPlayer[playerId] = unique;
+        }
+      } else if (Number.isInteger(rawVote) && rawVote >= 0 && rawVote < options.length) {
+        votesByPlayer[playerId] = rawVote;
       }
     }
   }
+  const selfVotes = Array.isArray(entry.selfVotes)
+    ? Array.from(
+        new Set(
+          entry.selfVotes.filter(
+            (idx) => Number.isInteger(idx) && idx >= 0 && idx < options.length,
+          ),
+        ),
+      ).sort((a, b) => a - b)
+    : [];
   const totalVotes =
     Number.isInteger(entry.totalVotes) && entry.totalVotes >= 0
       ? entry.totalVotes
       : options.reduce((sum, opt) => sum + opt.votes, 0);
+  const totalVoters =
+    Number.isInteger(entry.totalVoters) && entry.totalVoters >= 0
+      ? entry.totalVoters
+      : Object.keys(votesByPlayer).length > 0
+        ? Object.keys(votesByPlayer).length
+        : totalVotes;
   return {
     id: entry.id,
     question: entry.question.trim(),
     options,
+    allowMultiple,
+    anonymous,
     totalVotes,
+    totalVoters,
+    selfVotes,
     votesByPlayer,
     status: entry.status === 'closed' ? 'closed' : 'open',
     createdById: typeof entry.createdById === 'string' ? entry.createdById : null,
@@ -419,6 +446,8 @@ export function createPrivateZoneHudController({
   pollStatusBadgeEl = null,
   pollMetaEl = null,
   pollOptionsEl = null,
+  pollPrivacyNoteEl = null,
+  pollCopyEl = null,
   pollCloseEl = null,
   pollClearEl = null,
   pollNewEl = null,
@@ -1050,6 +1079,12 @@ export function createPrivateZoneHudController({
       : translate('meeting.pollVotesCount', { count });
   }
 
+  function formatPollVoters(count) {
+    return count === 1
+      ? translate('meeting.pollVoterSingle')
+      : translate('meeting.pollVotersCount', { count });
+  }
+
   function refreshPollFormLabels() {
     if (!pollOptionRows) return;
     pollOptionRows.forEach((row, index) => {
@@ -1103,6 +1138,10 @@ export function createPrivateZoneHudController({
       if (pollErrorEl) {
         pollErrorEl.hidden = true;
         pollErrorEl.textContent = '';
+      }
+      if (pollPrivacyNoteEl) {
+        pollPrivacyNoteEl.hidden = true;
+        pollPrivacyNoteEl.textContent = '';
       }
       clearPollOptions();
       return null;
@@ -1165,10 +1204,23 @@ export function createPrivateZoneHudController({
     }
 
     const selfId = getSelfId?.() ?? null;
-    const selfVote =
-      selfId && poll.votesByPlayer && Number.isInteger(poll.votesByPlayer[selfId])
-        ? poll.votesByPlayer[selfId]
-        : -1;
+    const selfVotesSet = new Set(Array.isArray(poll.selfVotes) ? poll.selfVotes : []);
+    if (selfVotesSet.size === 0 && !poll.anonymous && selfId && poll.votesByPlayer) {
+      const rawSelfVote = poll.votesByPlayer[selfId];
+      if (Array.isArray(rawSelfVote)) {
+        for (const idx of rawSelfVote) {
+          if (Number.isInteger(idx)) selfVotesSet.add(idx);
+        }
+      } else if (Number.isInteger(rawSelfVote)) {
+        selfVotesSet.add(rawSelfVote);
+      }
+    }
+    const allowMultiple = Boolean(poll.allowMultiple);
+    const anonymous = Boolean(poll.anonymous);
+    const totalVoters =
+      Number.isInteger(poll.totalVoters) && poll.totalVoters >= 0
+        ? poll.totalVoters
+        : poll.totalVotes;
     const isClosed = poll.status === 'closed';
 
     // Unhide active poll container and any newly visible/enabled controls first so they are focusable candidates.
@@ -1181,11 +1233,24 @@ export function createPrivateZoneHudController({
       if (pollStatusBadgeEl.dataset) pollStatusBadgeEl.dataset.status = poll.status;
     }
     if (pollMetaEl) {
-      const parts = [formatPollVotes(poll.totalVotes)];
+      const parts = [
+        allowMultiple ? formatPollVoters(totalVoters) : formatPollVotes(poll.totalVotes),
+      ];
+      if (allowMultiple) parts.push(translate('meeting.pollModeMultiSelect'));
+      if (anonymous) parts.push(translate('meeting.pollModeAnonymous'));
       if (poll.createdByName) {
         parts.push(translate('meeting.pollCreatedBy', { name: poll.createdByName }));
       }
       pollMetaEl.textContent = parts.join(' · ');
+    }
+    if (pollPrivacyNoteEl) {
+      if (anonymous) {
+        pollPrivacyNoteEl.hidden = false;
+        pollPrivacyNoteEl.textContent = translate('meeting.pollAnonymousNote');
+      } else {
+        pollPrivacyNoteEl.hidden = true;
+        pollPrivacyNoteEl.textContent = '';
+      }
     }
 
     const closeHidden = isClosed || isLockedByOther;
@@ -1195,6 +1260,10 @@ export function createPrivateZoneHudController({
     const clearHidden = isLockedByOther;
     const clearDisabled = isLockedByOther;
 
+    if (pollCopyEl) {
+      pollCopyEl.hidden = false;
+      pollCopyEl.disabled = false;
+    }
     if (pollCloseEl && !closeHidden) pollCloseEl.hidden = false;
     if (pollCloseEl && !closeDisabled) pollCloseEl.disabled = false;
     if (pollNewEl && !newHidden) pollNewEl.hidden = false;
@@ -1204,6 +1273,9 @@ export function createPrivateZoneHudController({
 
     let firstEnabledOptionBtn = null;
     if (pollOptionsEl) {
+      if (pollOptionsEl.dataset) {
+        pollOptionsEl.dataset.multiselect = allowMultiple ? 'true' : 'false';
+      }
       const doc = resolveDoc(pollOptionsEl, pollActiveEl, pollFormEl, pollToggleEl);
       if (doc && typeof doc.createElement === 'function') {
         const activeEl = doc.activeElement ?? null;
@@ -1229,6 +1301,7 @@ export function createPrivateZoneHudController({
         const nextKeys = new Set();
         const nextOrder = [];
         const desiredNodes = [];
+        const pctDenominator = allowMultiple ? totalVoters : poll.totalVotes;
 
         for (let index = 0; index < poll.options.length; index += 1) {
           const opt = poll.options[index];
@@ -1281,13 +1354,13 @@ export function createPrivateZoneHudController({
           entry.pollId = poll.id;
           entry.isClosed = isClosed;
 
-          const pct = poll.totalVotes > 0 ? Math.round((opt.votes / poll.totalVotes) * 100) : 0;
+          const pct = pctDenominator > 0 ? Math.round((opt.votes / pctDenominator) * 100) : 0;
           setElementDisabled(entry.btn, isClosed, {
             doc,
-            candidates: [pollNewEl, pollClearEl, pollToggleEl],
+            candidates: [pollCopyEl, pollNewEl, pollClearEl, pollToggleEl],
             fallback: focusWorld,
           });
-          const pressed = String(selfVote === index);
+          const pressed = String(selfVotesSet.has(index));
           if (entry.btn.getAttribute?.('aria-pressed') !== pressed) {
             entry.btn.setAttribute('aria-pressed', pressed);
           }
@@ -3090,6 +3163,10 @@ export function createPrivateZoneHudController({
       previousPollOptionKeys = [];
       pollOptionsEl = elements.pollOptionsEl;
     }
+    if (elements.pollPrivacyNoteEl !== undefined) {
+      pollPrivacyNoteEl = elements.pollPrivacyNoteEl;
+    }
+    if (elements.pollCopyEl !== undefined) pollCopyEl = elements.pollCopyEl;
     if (elements.pollCloseEl !== undefined) pollCloseEl = elements.pollCloseEl;
     if (elements.pollClearEl !== undefined) pollClearEl = elements.pollClearEl;
     if (elements.pollNewEl !== undefined) pollNewEl = elements.pollNewEl;
@@ -4478,6 +4555,8 @@ export function createPrivateMeetingRuntime({
   const pollStatusBadgeEl = getElementById('meeting-poll-status-badge');
   const pollMetaEl = getElementById('meeting-poll-meta');
   const pollOptionsEl = getElementById('meeting-poll-options');
+  const pollPrivacyNoteEl = getElementById('meeting-poll-privacy-note');
+  const pollCopyEl = getElementById('meeting-poll-copy');
   const pollCloseEl = getElementById('meeting-poll-close');
   const pollClearEl = getElementById('meeting-poll-clear');
   const pollNewEl = getElementById('meeting-poll-new');
@@ -4486,6 +4565,8 @@ export function createPrivateMeetingRuntime({
   const pollOptionRows = Array.from(
     pollFormEl?.querySelectorAll?.('.meeting-poll-option-row') ?? [],
   );
+  const pollMultiSelectEl = getElementById('meeting-poll-multiselect');
+  const pollAnonymousEl = getElementById('meeting-poll-anonymous');
   const pollAddOptionEl = getElementById('meeting-poll-add-option');
   const pollCancelEl = getElementById('meeting-poll-cancel');
   const pollSubmitEl = getElementById('meeting-poll-submit');
@@ -4627,6 +4708,8 @@ export function createPrivateMeetingRuntime({
     pollStatusBadgeEl,
     pollMetaEl,
     pollOptionsEl,
+    pollPrivacyNoteEl,
+    pollCopyEl,
     pollCloseEl,
     pollClearEl,
     pollNewEl,
@@ -4798,6 +4881,8 @@ export function createPrivateMeetingRuntime({
 
   function clearPollForm() {
     if (pollQuestionInputEl) pollQuestionInputEl.value = '';
+    if (pollMultiSelectEl) pollMultiSelectEl.checked = false;
+    if (pollAnonymousEl) pollAnonymousEl.checked = false;
     pollOptionRows.forEach((row, index) => {
       const input = row.querySelector?.('input');
       if (input) input.value = '';
@@ -5686,6 +5771,61 @@ export function createPrivateMeetingRuntime({
       controller.setPollComposerOpen(true);
       pollQuestionInputEl?.focus?.();
     });
+    pollCopyEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      const poll = getMeetingPoll(activeZone.id);
+      if (!poll) return;
+      const totalVoters =
+        Number.isInteger(poll.totalVoters) && poll.totalVoters >= 0
+          ? poll.totalVoters
+          : poll.totalVotes;
+      const markdown = formatMeetingPollMarkdown({
+        spotName: localize(activeZone).name,
+        poll,
+        labels: {
+          statusOpen: translate('meeting.pollStatusOpen'),
+          statusClosed: translate('meeting.pollStatusClosed'),
+          votesCount:
+            poll.totalVotes === 1
+              ? translate('meeting.pollVoteSingle')
+              : translate('meeting.pollVotesCount', { count: poll.totalVotes }),
+          votersCount:
+            totalVoters === 1
+              ? translate('meeting.pollVoterSingle')
+              : translate('meeting.pollVotersCount', { count: totalVoters }),
+          multiSelect: translate('meeting.pollModeMultiSelect'),
+          anonymous: translate('meeting.pollModeAnonymous'),
+          createdBy: poll.createdByName
+            ? translate('meeting.pollCreatedBy', { name: poll.createdByName })
+            : undefined,
+        },
+      });
+      if (!markdown) return;
+      const writeClipboard =
+        copyText ??
+        ((text) =>
+          typeof navigator !== 'undefined' && navigator.clipboard?.writeText
+            ? navigator.clipboard.writeText(text)
+            : Promise.reject(new Error('Clipboard unavailable')));
+      Promise.resolve(writeClipboard(markdown))
+        .then(() => {
+          dispatchMeetingToast(
+            translate('meeting.pollLabel'),
+            translate('meeting.pollCopiedToast'),
+            MEETING_POLL_ANNOUNCE_KEY,
+            { showToast, announcer },
+          );
+        })
+        .catch(() => {
+          dispatchMeetingToast(
+            translate('meeting.pollLabel'),
+            translate('meeting.pollCopyFailedToast'),
+            MEETING_POLL_ANNOUNCE_KEY,
+            { showToast, announcer },
+          );
+        });
+    });
     pollCloseEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
       if (activeZone) triggerMeetingPollAction?.(activeZone.id, { action: 'close' });
@@ -5706,7 +5846,9 @@ export function createPrivateMeetingRuntime({
       const options = pollOptionRows
         .filter((row) => !row.hidden)
         .map((row) => row.querySelector?.('input')?.value ?? '');
-      const validated = validatePollDraft({ question, options });
+      const allowMultiple = Boolean(pollMultiSelectEl?.checked);
+      const anonymous = Boolean(pollAnonymousEl?.checked);
+      const validated = validatePollDraft({ question, options, allowMultiple, anonymous });
       if (!validated.ok) {
         const isQuestionError = validated.error === 'question_required';
         const errorText = isQuestionError
@@ -5729,6 +5871,8 @@ export function createPrivateMeetingRuntime({
         action: 'create',
         question: validated.question,
         options: validated.options,
+        allowMultiple: validated.allowMultiple,
+        anonymous: validated.anonymous,
       });
       if (sent === false) {
         setFieldErrorState({
