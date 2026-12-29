@@ -566,22 +566,25 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
 
 test('3D presentation slides use live district.json counts and contain zero Hangul in EN', async () => {
   const { readFile } = await import('node:fs/promises');
-  const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
-  assert.ok(!worldSrc.includes('43명의'), 'Stale hardcoded 43 NPC count must be removed');
-  assert.ok(!worldSrc.includes('30개 골목'), 'Stale hardcoded 30 event count must be removed');
-  assert.ok(!worldSrc.includes('108개 휴식'), 'Stale hardcoded 108 bench count must be removed');
-  assert.ok(!worldSrc.includes('5개 테마 카페'), 'Stale hardcoded 5 cafe count must be removed');
-  assert.ok(worldSrc.includes('npcDefs.length'), 'NPC count must be derived dynamically');
+  const screensSrc = await readFile(
+    new URL('../src/presentation-screens.js', import.meta.url),
+    'utf8',
+  );
+  assert.ok(!screensSrc.includes('43명의'), 'Stale hardcoded 43 NPC count must be removed');
+  assert.ok(!screensSrc.includes('30개 골목'), 'Stale hardcoded 30 event count must be removed');
+  assert.ok(!screensSrc.includes('108개 휴식'), 'Stale hardcoded 108 bench count must be removed');
+  assert.ok(!screensSrc.includes('5개 테마 카페'), 'Stale hardcoded 5 cafe count must be removed');
+  assert.ok(screensSrc.includes('npcDefs.length'), 'NPC count must be derived dynamically');
   assert.ok(
-    worldSrc.includes('eventCount'),
+    screensSrc.includes('eventCount'),
     'Event count must be derived dynamically via eventCount',
   );
   assert.ok(
-    worldSrc.includes('benchCount'),
+    screensSrc.includes('benchCount'),
     'Bench count must be derived dynamically via benchCount',
   );
   assert.ok(
-    worldSrc.includes('doorwayCount'),
+    screensSrc.includes('doorwayCount'),
     'Entrance count must be derived dynamically via doorwayCount',
   );
 });
