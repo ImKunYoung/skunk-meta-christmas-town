@@ -716,6 +716,7 @@ test('all host moderation i18n keys exist in English and Korean locales', () => 
     'moderation.kickAria',
     'moderation.kickConfirm',
     'moderation.kickConfirmAria',
+    'moderation.confirmCancelled',
     'moderation.mutedByHostTitle',
     'moderation.mutedByHostDetail',
     'moderation.handLoweredByHostTitle',
@@ -917,7 +918,7 @@ test('syncVisitorHostActions keeps focus inside Visitor Action Card using closeB
   assert.equal(doc.activeElement, canvas);
 });
 
-test('host confirmation helpers preserve same-peer state, reset on peer switch, keep independent timers, and expire at 4000 ms', (ctx) => {
+test('host confirmation helpers persist past 4000 ms, clear sibling on arm, cancel on Escape or blur, and reset on peer switch', (ctx) => {
   ctx.mock.timers.enable({ apis: ['setTimeout'] });
   setLocale('en');
   const { doc, makeEl } = createFocusableHostModDom();
@@ -986,21 +987,16 @@ test('host confirmation helpers preserve same-peer state, reset on peer switch, 
   assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
   assert.equal(card.hostTransferButton.textContent, t('moderation.makeHostConfirm'));
 
-  // Advance 2000 ms and arm kick; transfer timer must not be cancelled or extended
-  ctx.mock.timers.tick(2000);
+  // Transfer stays armed beyond 4000 ms (no content-imposed time limit)
+  ctx.mock.timers.tick(10_000);
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
+
+  // Arming kick clears the sibling transfer confirmation without touching button.title
+  card.hostKickButton.focus();
   card.hostKickButton.click();
   assert.equal(card.hostKickButton.dataset.confirm, 'true');
   assert.equal(card.hostKickButton.dataset.confirmId, peerA.id);
-  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
-  assert.equal(announcements.at(-1).opts.dedupeKey, 'host-kick-confirm');
-
-  // At t = 3999 ms both controls are still armed
-  ctx.mock.timers.tick(1999);
-  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
-  assert.equal(card.hostKickButton.dataset.confirm, 'true');
-
-  // At t = 4000 ms transfer expires while kick remains armed; timer reset preserves button.title
-  ctx.mock.timers.tick(1);
   assert.equal(card.hostTransferButton.dataset.confirm, undefined);
   assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
   assert.equal(card.hostTransferButton.textContent, t('moderation.makeHost'));
@@ -1009,11 +1005,29 @@ test('host confirmation helpers preserve same-peer state, reset on peer switch, 
     t('moderation.makeHostAria', { name: peerA.name }),
   );
   assert.equal(card.hostTransferButton.title, initialTransferTitle);
+  assert.equal(announcements.at(-1).opts.dedupeKey, 'host-kick-confirm');
+
+  // Kick also stays armed beyond 4000 ms
+  ctx.mock.timers.tick(10_000);
   assert.equal(card.hostKickButton.dataset.confirm, 'true');
   assert.equal(card.hostKickButton.dataset.confirmId, peerA.id);
 
-  // At t = 6000 ms kick expires independently without touching button.title
-  ctx.mock.timers.tick(2000);
+  // Escape on armed kick button cancels confirmation, stops propagation, keeps focus, and announces politely
+  let prevented = false;
+  let stopped = false;
+  card.hostKickButton.dispatchEvent({
+    type: 'keydown',
+    key: 'Escape',
+    preventDefault() {
+      prevented = true;
+    },
+    stopPropagation() {
+      stopped = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(doc.activeElement, card.hostKickButton);
   assert.equal(card.hostKickButton.dataset.confirm, undefined);
   assert.equal(card.hostKickButton.dataset.confirmId, undefined);
   assert.equal(card.hostKickButton.textContent, t('moderation.kick'));
@@ -1022,6 +1036,22 @@ test('host confirmation helpers preserve same-peer state, reset on peer switch, 
     t('moderation.kickAria', { name: peerA.name }),
   );
   assert.equal(card.hostKickButton.title, initialKickTitle);
+  assert.equal(announcements.at(-1).text, t('moderation.confirmCancelled'));
+  assert.equal(announcements.at(-1).opts.dedupeKey, 'host-kick-confirm-cancel');
+
+  // Blur on armed kick button cancels confirmation silently (no announcement)
+  card.hostKickButton.click();
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+  const announceCountBeforeBlur = announcements.length;
+  card.hostKickButton.dispatchEvent({ type: 'blur' });
+  assert.equal(card.hostKickButton.dataset.confirm, undefined);
+  assert.equal(card.hostKickButton.dataset.confirmId, undefined);
+  assert.equal(card.hostKickButton.textContent, t('moderation.kick'));
+  assert.equal(
+    card.hostKickButton.getAttribute('aria-label'),
+    t('moderation.kickAria', { name: peerA.name }),
+  );
+  assert.equal(announcements.length, announceCountBeforeBlur);
 
   // Re-arm kick for peerA, then switch sync to peerB -> resets confirmation state
   card.hostKickButton.click();
@@ -1038,15 +1068,26 @@ test('host confirmation helpers preserve same-peer state, reset on peer switch, 
   );
   assert.equal(card.hostKickButton.title, t('moderation.kickAria', { name: peerB.name }));
 
-  // Arm both for peerB, then lose host privileges -> dataset cleared on both buttons
-  card.hostTransferButton.click();
+  // Arm kick for peerB, then lose host privileges -> dataset cleared on both buttons
   card.hostKickButton.click();
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
   syncVisitorHostActions(card, peerB, { own: false, isHost: false, translate: t, doc });
   assert.equal(card.hostTransferButton.dataset.confirm, undefined);
   assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
   assert.equal(card.hostKickButton.dataset.confirm, undefined);
   assert.equal(card.hostKickButton.dataset.confirmId, undefined);
   assert.deepEqual(log, []);
+
+  // Re-grant host and verify two-step kick still executes on second click
+  syncVisitorHostActions(card, peerB, { own: false, isHost: true, translate: t, doc });
+  card.hostKickButton.click();
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+  card.hostKickButton.click();
+  assert.equal(card.hostKickButton.dataset.confirm, undefined);
+  assert.deepEqual(log, [
+    ['before_kick', peerB.id],
+    ['kick', peerB.id],
+  ]);
 });
 
 test('host confirmation click handler preserves null guards when translate, announcer, or live peer is missing', (ctx) => {
@@ -1096,15 +1137,28 @@ test('host confirmation click handler preserves null guards when translate, anno
   card.hostKickButton.setAttribute('aria-label', 'Custom Kick Aria');
   card.hostKickButton.title = 'Custom Kick Title';
 
-  // Arming without translate still sets dataset and starts 4000 ms timer
+  // Arming without translate still sets dataset and stays armed beyond 4000 ms
   card.hostKickButton.click();
   assert.equal(card.hostKickButton.dataset.confirm, 'true');
   assert.equal(card.hostKickButton.dataset.confirmId, 'peer-nameless');
   assert.equal(card.hostKickButton.textContent, 'Custom Kick');
   assert.equal(card.hostKickButton.getAttribute('aria-label'), 'Custom Kick Aria');
+  ctx.mock.timers.tick(10_000);
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+  assert.equal(card.hostKickButton.dataset.confirmId, 'peer-nameless');
 
-  // Timeout resets dataset without overwriting text, aria-label, or title
-  ctx.mock.timers.tick(4000);
+  // Escape resets dataset without throwing or overwriting text, aria-label, or title
+  card.hostKickButton.dispatchEvent({ type: 'keydown', key: 'Escape' });
+  assert.equal(card.hostKickButton.dataset.confirm, undefined);
+  assert.equal(card.hostKickButton.dataset.confirmId, undefined);
+  assert.equal(card.hostKickButton.textContent, 'Custom Kick');
+  assert.equal(card.hostKickButton.getAttribute('aria-label'), 'Custom Kick Aria');
+  assert.equal(card.hostKickButton.title, 'Custom Kick Title');
+
+  // Blur resets dataset without throwing or overwriting text, aria-label, or title
+  card.hostKickButton.click();
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+  card.hostKickButton.dispatchEvent({ type: 'blur' });
   assert.equal(card.hostKickButton.dataset.confirm, undefined);
   assert.equal(card.hostKickButton.dataset.confirmId, undefined);
   assert.equal(card.hostKickButton.textContent, 'Custom Kick');

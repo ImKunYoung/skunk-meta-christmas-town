@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canUseCharacterShortcuts, hasShortcutModifier } from '../src/shortcuts.js';
+import {
+  canUseCharacterShortcuts,
+  hasShortcutModifier,
+  isQuickJumpShortcut,
+} from '../src/shortcuts.js';
 
 function createContext(overrides = {}) {
   const canvas = { id: 'world' };
@@ -94,4 +98,38 @@ test('canUseCharacterShortcuts blocks Digit1-Digit4, KeyM, KeyJ, KeyQ, Shift+Q, 
       `${event.code} should be allowed when pointer lock is on canvas`,
     );
   }
+});
+
+test('isQuickJumpShortcut matches Cmd+K and Ctrl+K without Alt or Shift while single-key shortcuts remain blocked', () => {
+  const { canvas, base } = createContext();
+
+  assert.equal(isQuickJumpShortcut({ metaKey: true, code: 'KeyK', key: 'k' }), true);
+  assert.equal(isQuickJumpShortcut({ ctrlKey: true, code: 'KeyK', key: 'k' }), true);
+  assert.equal(isQuickJumpShortcut({ metaKey: true, key: 'K' }), true);
+  assert.equal(isQuickJumpShortcut({ ctrlKey: true, code: 'KeyK', key: 'ㅏ' }), true);
+
+  assert.equal(isQuickJumpShortcut({ code: 'KeyK', key: 'k' }), false);
+  assert.equal(
+    isQuickJumpShortcut({ metaKey: true, shiftKey: true, code: 'KeyK', key: 'K' }),
+    false,
+  );
+  assert.equal(isQuickJumpShortcut({ ctrlKey: true, altKey: true, code: 'KeyK', key: 'k' }), false);
+  assert.equal(isQuickJumpShortcut({ altKey: true, code: 'KeyK', key: 'k' }), false);
+  assert.equal(isQuickJumpShortcut({ metaKey: true, code: 'KeyM', key: 'm' }), false);
+  assert.equal(isQuickJumpShortcut(null), false);
+
+  assert.equal(
+    canUseCharacterShortcuts(
+      { metaKey: true, code: 'KeyK', key: 'k' },
+      { ...base, enabled: true, activeElement: canvas },
+    ),
+    false,
+  );
+  assert.equal(
+    canUseCharacterShortcuts(
+      { ctrlKey: true, code: 'KeyK', key: 'k' },
+      { ...base, enabled: true, activeElement: canvas },
+    ),
+    false,
+  );
 });
