@@ -29,6 +29,64 @@ export const EMOTE_PICKER_REACTIONS = Object.freeze(
 );
 
 export const QUICK_REACTION_EMOJIS = Object.freeze(['❤️', '😂', '👏', '🎉', '🔥']);
+
+export const NPC_EMOJI_REACTION_PROFILES = Object.freeze({
+  '👋': Object.freeze({ duration: 2.0, wave: 1.8, pulse: 0.65, sparkPulse: 0.65, pitchBonus: 0 }),
+  '👏': Object.freeze({ duration: 2.0, wave: 1.6, pulse: 0.75, sparkPulse: 0.8, pitchBonus: 0.04 }),
+  '🎉': Object.freeze({ duration: 2.5, wave: 2.2, pulse: 0.9, sparkPulse: 1.1, pitchBonus: 0.14 }),
+  '❤️': Object.freeze({ duration: 2.2, wave: 1.5, pulse: 0.8, sparkPulse: 0.82, pitchBonus: 0.06 }),
+  '😊': Object.freeze({ duration: 1.9, wave: 0, pulse: 0.55, sparkPulse: 0.55, pitchBonus: 0.05 }),
+  '😂': Object.freeze({
+    duration: 2.3,
+    wave: 1.2,
+    pulse: 0.85,
+    sparkPulse: 0.88,
+    pitchBonus: 0.12,
+  }),
+  '🔥': Object.freeze({
+    duration: 2.4,
+    wave: 2.1,
+    pulse: 0.92,
+    sparkPulse: 1.08,
+    pitchBonus: 0.12,
+  }),
+  '✨': Object.freeze({
+    duration: 2.3,
+    wave: 1.4,
+    pulse: 0.82,
+    sparkPulse: 1.02,
+    pitchBonus: 0.18,
+  }),
+  '🎄': Object.freeze({
+    duration: 2.4,
+    wave: 1.6,
+    pulse: 0.78,
+    sparkPulse: 0.96,
+    pitchBonus: 0.16,
+  }),
+  '🎸': Object.freeze({ duration: 2.6, wave: 1.9, pulse: 0.95, sparkPulse: 1.15, pitchBonus: 0.1 }),
+  '🌮': Object.freeze({
+    duration: 2.1,
+    wave: 0.9,
+    pulse: 0.68,
+    sparkPulse: 0.68,
+    pitchBonus: -0.04,
+  }),
+  '☕': Object.freeze({
+    duration: 2.1,
+    wave: 0.8,
+    pulse: 0.62,
+    sparkPulse: 0.62,
+    pitchBonus: -0.06,
+  }),
+});
+
+export function getNpcEmojiReactionProfile(emoji) {
+  if (typeof emoji !== 'string' || !Object.hasOwn(NPC_EMOJI_REACTION_PROFILES, emoji)) {
+    return null;
+  }
+  return NPC_EMOJI_REACTION_PROFILES[emoji];
+}
 export const CHAT_EDIT_WINDOW_MS = 900_000;
 export const CHAT_REACTION_RETENTION_LIMIT = 80;
 export const CHAT_PIN_LIMIT = 5;

@@ -162,7 +162,14 @@ import { createReconnectController } from './reconnect.js';
 import { closeRoomSocketGracefully, openRoomWebSocket } from './room-occupancy.js';
 import { createRoomTopicNoticeController } from './room-topic-notice.js';
 import { createSearchFieldController } from './search-field.js';
-import { loadSessionPreferences, saveSessionPreferences } from './session-preferences.js';
+import {
+  loadSavedRooms,
+  loadSessionPreferences,
+  recordRecentRoomVisit,
+  removeSavedRoomFromStorage,
+  saveSessionPreferences,
+  toggleFavoriteRoomInStorage,
+} from './session-preferences.js';
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
@@ -244,6 +251,39 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
         if (queuedPackets[i].spotId === spotId && queuedPackets[i].packet?.type === packet.type) {
           queuedPackets.splice(i, 1);
         }
+      }
+    } else if (packet.type === 'meeting_whiteboard' && packet.action === 'sync') {
+      const incomingRevision = Number.isInteger(packet.revision) ? packet.revision : null;
+      const isMultiChunk = Number.isInteger(packet.chunkCount) && packet.chunkCount > 1;
+      const incomingChunkIndex =
+        isMultiChunk && Number.isInteger(packet.chunkIndex) ? packet.chunkIndex : null;
+      if (incomingRevision !== null) {
+        for (let i = 0; i < queuedPackets.length; i += 1) {
+          const existing = queuedPackets[i];
+          if (
+            existing.spotId === spotId &&
+            existing.packet?.type === 'meeting_whiteboard' &&
+            existing.packet?.action === 'sync' &&
+            Number.isInteger(existing.packet.revision) &&
+            existing.packet.revision > incomingRevision
+          ) {
+            return false;
+          }
+        }
+      }
+      for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
+        const existing = queuedPackets[i];
+        if (existing.spotId !== spotId || existing.packet?.type !== 'meeting_whiteboard') continue;
+        if (
+          isMultiChunk &&
+          existing.packet.action === 'sync' &&
+          existing.packet.revision === incomingRevision &&
+          existing.packet.chunkCount === packet.chunkCount &&
+          existing.packet.chunkIndex !== incomingChunkIndex
+        ) {
+          continue;
+        }
+        queuedPackets.splice(i, 1);
       }
     }
     let spotCount = 0;
@@ -1046,6 +1086,14 @@ export function createHudSession(bridge) {
   let settingsAudioLabel = null;
   const voiceButton = get('voice-toggle');
   const voiceLabel = get('voice-label');
+  const captionsButton = get('captions-toggle');
+  const captionsLabel = get('captions-label');
+  const voiceCaptionsTray = get('voice-captions-tray');
+  const voiceCaptionsList = get('voice-captions-list');
+  const voiceCaptionsLive = get('voice-captions-live');
+  let settingsCaptionsButton = null;
+  let settingsCaptionsLabel = null;
+  let settingsCaptionsNote = null;
   let voiceRangeHint = null;
   const privateZoneBadge = get('private-zone-badge');
   const privateZoneLabel = get('private-zone-label');
@@ -1080,6 +1128,28 @@ export function createHudSession(bridge) {
   let controlsHelpToggle = null;
   let onboardingReplayToggle = null;
   let micModeSelect = null;
+  let pttKeyController = null;
+  const rawSavedPttKey = readStorage(AUDIO_STORAGE_KEYS.pttKey);
+  let activePttKey =
+    typeof rawSavedPttKey === 'string' && /^[A-Za-z][A-Za-z0-9]{0,31}$/.test(rawSavedPttKey)
+      ? rawSavedPttKey
+      : 'KeyB';
+  let activePttKeyLabel = '';
+  const getActivePttKey = () => activePttKey;
+  const getActivePttKeyLabel = () =>
+    activePttKeyLabel ||
+    (activePttKey === 'CapsLock' ? 'Caps Lock' : activePttKey.replace(/^(Key|Digit|Arrow)/, ''));
+  function applyPttKeySelection(code, label = '') {
+    activePttKey = typeof code === 'string' && code ? code : 'KeyB';
+    activePttKeyLabel = label;
+    writeStorage(AUDIO_STORAGE_KEYS.pttKey, activePttKey);
+    getVoice()?.setPushToTalk(false);
+    syncHudMicModeOptionLabel();
+    pttKeyController?.sync();
+    updateMicHint();
+    renderMicStatus({ announce: false });
+    controlsHelpModal.getInstance()?.syncPttKey?.();
+  }
   let micDeviceSelect = null;
   let micTestToggle = null;
   let micTestLabel = null;
@@ -1325,6 +1395,7 @@ export function createHudSession(bridge) {
       }
     } else if (
       packet.type === 'meeting_deck' &&
+      (packet.action === 'upload' || packet.action === 'reset') &&
       typeof packet.spotId === 'string' &&
       packet.spotId
     ) {
@@ -1356,6 +1427,19 @@ export function createHudSession(bridge) {
   const blockedPeers = new Set();
   const initialSessionPreferences = loadSessionPreferences(getLocalStorage());
   let quietMode = initialSessionPreferences.quietMode;
+  let savedRoomsState = loadSavedRooms(getLocalStorage());
+  function recordRoomVisit(roomId) {
+    savedRoomsState = recordRecentRoomVisit(getLocalStorage(), roomId);
+    renderRoomOccupancy({ announce: false });
+  }
+  function toggleFavoriteRoom(roomId) {
+    savedRoomsState = toggleFavoriteRoomInStorage(getLocalStorage(), roomId);
+    renderRoomOccupancy({ announce: false });
+  }
+  function removeSavedRoom(roomId, options) {
+    savedRoomsState = removeSavedRoomFromStorage(getLocalStorage(), roomId, options);
+    renderRoomOccupancy({ announce: false });
+  }
   const narrowActiveSpeakerQuery = window.matchMedia?.('(max-width: 650px)') ?? null;
   const activeSpeakerHud = createActiveSpeakerHudController({
     pill: activeSpeakerPill,
@@ -1390,6 +1474,39 @@ export function createHudSession(bridge) {
   narrowActiveSpeakerQuery?.addEventListener?.('change', () => {
     activeSpeakerHud.sync();
   });
+  let liveCaptionsEnabled = readStorage(AUDIO_STORAGE_KEYS.liveCaptions) === 'on';
+  let liveCaptions = null;
+  const ensureLiveCaptions = createDeferredLoader(
+    () =>
+      import('./live-captions-hud.js').then(({ createLiveCaptionsSession }) => {
+        if (!liveCaptions) {
+          liveCaptions = createLiveCaptionsSession({
+            tray: voiceCaptionsTray,
+            list: voiceCaptionsList,
+            liveRegion: voiceCaptionsLive,
+            getSelf: () => self,
+            others,
+            getVoice: () => getVoice(),
+            getSocket: () => socket,
+            blockedPeers,
+            isQuietMode: () => quietMode,
+            isEnabled: () => liveCaptionsEnabled,
+            t,
+            getLocale,
+            localizeSpot,
+            doc: document,
+          });
+        }
+        return liveCaptions;
+      }),
+    { fallback: null, logLabel: 'live captions' },
+  );
+  if (liveCaptionsEnabled) {
+    void ensureLiveCaptions().then((lc) => {
+      lc?.hud.sync();
+      lc?.capture.sync();
+    });
+  }
   const discoveredSpots = new Set();
   const triggeredEvents = new Set();
   const metNpcs = new Set();
@@ -3176,27 +3293,34 @@ export function createHudSession(bridge) {
               onGatherAll: requestHostGatherAll,
               onMuteAll: requestHostMuteAll,
               onLowerAllHands: requestHostLowerAllHands,
+              onToggleFavoriteRoom: toggleFavoriteRoom,
+              onRemoveSavedRoom: removeSavedRoom,
               onShowToast: showToast,
               onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
               announcer,
-              getState: () => ({
-                hasSelf: Boolean(self),
-                sessionName,
-                activeRoomId: getActiveRoomId(),
-                roomSummary: getRoomSummary(),
-                roomFetchFailed: getRoomFetchFailed(),
-                roomSettings,
-                quietMode: Boolean(quietMode || self?.quietMode),
-                selfStatus: self?.status ?? 'active',
-                localOccupancy: self
-                  ? {
-                      players: 1 + others.size,
-                      occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
-                        .filter((name) => typeof name === 'string' && name.trim())
-                        .slice(0, 4),
-                    }
-                  : null,
-              }),
+              getState: () => {
+                savedRoomsState = loadSavedRooms(getLocalStorage());
+                return {
+                  hasSelf: Boolean(self),
+                  sessionName,
+                  activeRoomId: getActiveRoomId(),
+                  roomSummary: getRoomSummary(),
+                  roomFetchFailed: getRoomFetchFailed(),
+                  roomSettings,
+                  favoriteRooms: savedRoomsState.favoriteRooms,
+                  recentRooms: savedRoomsState.recentRooms,
+                  quietMode: Boolean(quietMode || self?.quietMode),
+                  selfStatus: self?.status ?? 'active',
+                  localOccupancy: self
+                    ? {
+                        players: 1 + others.size,
+                        occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
+                          .filter((name) => typeof name === 'string' && name.trim())
+                          .slice(0, 4),
+                      }
+                    : null,
+                };
+              },
             });
 
             roomSwitcherPopoverMounted = true;
@@ -3506,7 +3630,7 @@ export function createHudSession(bridge) {
     micHint.replaceChildren();
     if (getSavedMicMode() === 'ptt') {
       const kbd = document.createElement('kbd');
-      kbd.textContent = 'B';
+      kbd.textContent = getActivePttKeyLabel();
       micHint.append(kbd, document.createTextNode(` ${t('controls.ptt')}`));
     } else {
       const kbdV = document.createElement('kbd');
@@ -3574,6 +3698,59 @@ export function createHudSession(bridge) {
       delete quietRosterHint.dataset.mode;
       quietRosterHint.dataset.i18n = 'hud.quietRosterHint';
       quietRosterHint.textContent = t('hud.quietRosterHint');
+    }
+  }
+
+  function updateLiveCaptionsUI() {
+    const on = Boolean(liveCaptionsEnabled);
+    const state = on ? 'on' : 'off';
+    const title = on ? t('hud.liveCaptionsOnTitle') : t('hud.liveCaptionsOffTitle');
+    syncToggleButton(captionsButton, {
+      pressed: on,
+      state,
+      label: t('hud.captionsShort'),
+      labelEl: captionsLabel,
+      ariaLabel: t('hud.captionsToggleAria'),
+      title,
+    });
+    syncToggleButton(settingsCaptionsButton, {
+      pressed: on,
+      state,
+      label: t('hud.liveCaptions'),
+      labelEl: settingsCaptionsLabel,
+      ariaLabel: null,
+      title,
+    });
+    if (settingsCaptionsNote) {
+      const supported =
+        typeof window !== 'undefined' &&
+        typeof (window.SpeechRecognition ?? window.webkitSpeechRecognition) === 'function';
+      settingsCaptionsNote.hidden = supported;
+      settingsCaptionsNote.textContent = t('hud.liveCaptionsUnsupportedCapture');
+    }
+  }
+
+  function setLiveCaptionsEnabled(next, { persist = true, announce = true } = {}) {
+    const enabled = Boolean(next);
+    const changed = liveCaptionsEnabled !== enabled;
+    liveCaptionsEnabled = enabled;
+    if (persist) {
+      writeStorage(AUDIO_STORAGE_KEYS.liveCaptions, enabled ? 'on' : 'off');
+    }
+    updateLiveCaptionsUI();
+    if (enabled) {
+      void ensureLiveCaptions().then((lc) => {
+        lc?.hud.sync();
+        lc?.capture.sync();
+      });
+    } else if (liveCaptions) {
+      liveCaptions.hud.sync();
+      liveCaptions.capture.sync();
+    }
+    if (announce && changed) {
+      announcer.announcePolite(
+        t(enabled ? 'hud.liveCaptionsEnabledAnnounce' : 'hud.liveCaptionsDisabledAnnounce'),
+      );
     }
   }
 
@@ -3650,6 +3827,8 @@ export function createHudSession(bridge) {
     updateQuietModeUI();
     hudRoomController?.render({ announce: false });
     activeSpeakerHud.sync();
+    liveCaptions?.hud.sync();
+    liveCaptions?.capture.sync();
     syncMusicDucking();
     if (self) {
       rosterUi?.updatePeerVoice(self.id, self);
@@ -3711,7 +3890,10 @@ export function createHudSession(bridge) {
       offlineChatOutbox?.pruneInvalidDirectMessages({ others, blockedPeers, announce: true });
     }
     if (peer) syncVisitorMute(id);
-    else activeSpeakerHud.sync();
+    else {
+      activeSpeakerHud.sync();
+      liveCaptions?.hud.sync();
+    }
     if (syncServer && socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'block_peer', targetId: id, blocked }));
     }
@@ -3825,21 +4007,12 @@ export function createHudSession(bridge) {
         : countVisitorsInVoiceRange(self, others, { blockedPeers });
     const privateZone = getActivePrivateZone();
     const spotlightZone = privateZone ? null : getActiveSpotlightZone();
+    const key = getActivePttKeyLabel();
     const message = privateZone
-      ? t(privateKey, {
-          count,
-          name: localizeSpot(privateZone).name,
-        })
+      ? t(privateKey, { count, name: localizeSpot(privateZone).name, key })
       : spotlightZone
-        ? t(spotlightKey, {
-            count,
-            name: localizeSpot(spotlightZone).name,
-          })
-        : t(rangeKey, {
-            count,
-            full: FULL_VOLUME_METRES,
-            silent: SILENT_METRES,
-          });
+        ? t(spotlightKey, { count, name: localizeSpot(spotlightZone).name, key })
+        : t(rangeKey, { count, full: FULL_VOLUME_METRES, silent: SILENT_METRES, key });
     setMicStatusText(tone, message);
     if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
@@ -4432,7 +4605,7 @@ export function createHudSession(bridge) {
       socket.send(JSON.stringify({ type: 'meeting_deck', action: 'reset', spotId }));
       return true;
     }
-    showToast(t('toast.meetingTitle'), t('meeting.deckErrorOffline'));
+    showToast(t('toast.meetingTitle'), t('meeting.deckResetErrorOffline'));
     return false;
   }
 
@@ -4501,10 +4674,14 @@ export function createHudSession(bridge) {
     const detailKey = coarsePointer.matches
       ? 'voice.mutedSpeakingPttTouchDetail'
       : 'voice.mutedSpeakingPttDetail';
-    const shown = showToast(t('voice.mutedSpeakingTitle'), t(detailKey), {
-      iconId: 'icon-mic-muted',
-      durationMs: 5200,
-    });
+    const shown = showToast(
+      t('voice.mutedSpeakingTitle'),
+      t(detailKey, { key: getActivePttKeyLabel() }),
+      {
+        iconId: 'icon-mic-muted',
+        durationMs: 5200,
+      },
+    );
     mutedSpeechToastActive = shown;
   }
 
@@ -4602,7 +4779,9 @@ export function createHudSession(bridge) {
   }
 
   function syncHudMicModeOptionLabel(
-    label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt'),
+    label = coarsePointer.matches
+      ? t('hud.micModePttTouch')
+      : t('hud.micModePtt', { key: getActivePttKeyLabel() }),
   ) {
     const pttOption = micModeSelect?.querySelector('option[value="ptt"]');
     if (pttOption) pttOption.textContent = label;
@@ -4618,6 +4797,7 @@ export function createHudSession(bridge) {
       void ensureTouchControls();
     }
     syncHudMicModeOptionLabel();
+    pttKeyController?.sync();
     syncTouchPttUI();
     renderMicStatus();
     onboardingChecklist?.setInputMode(coarsePointer.matches);
@@ -5205,6 +5385,13 @@ export function createHudSession(bridge) {
 
     if (act.type === 'npc') {
       if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
+      const setNpcTalkPending = (pending) => {
+        if (typeof npcTalkPending !== 'undefined') npcTalkPending = pending;
+        if (typeof spotAction !== 'undefined' && spotAction) {
+          if (pending) spotAction.setAttribute?.('aria-busy', 'true');
+          else spotAction.removeAttribute?.('aria-busy');
+        }
+      };
       const finishNpcTalk = () => {
         if (!self) return;
         const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? '';
@@ -5282,33 +5469,44 @@ export function createHudSession(bridge) {
           }
         }
       };
-      const dialogueLocale = typeof getLocale === 'function' ? getLocale() : 'en';
-      const dialogueReady =
-        typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
-      if (!dialogueReady && typeof loadNpcDialogue === 'function') {
-        if (typeof npcTalkPending !== 'undefined') npcTalkPending = true;
-        void (async () => {
-          try {
-            let targetLocale = dialogueLocale;
-            while (true) {
-              await loadNpcDialogue(targetLocale);
+      const startNpcTalk = () => {
+        if (!self) return;
+        if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
+        const dialogueLocale = typeof getLocale === 'function' ? getLocale() : 'en';
+        const dialogueReady =
+          typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
+        if (!dialogueReady && typeof loadNpcDialogue === 'function') {
+          setNpcTalkPending(true);
+          void (async () => {
+            try {
+              let targetLocale = dialogueLocale;
+              while (true) {
+                await loadNpcDialogue(targetLocale);
+                if (!self) return;
+                const nextLocale = typeof getLocale === 'function' ? getLocale() : targetLocale;
+                if (nextLocale === targetLocale) break;
+                targetLocale = nextLocale;
+                if (typeof hasNpcDialogue === 'function' && hasNpcDialogue(targetLocale)) break;
+              }
+            } catch {
               if (!self) return;
-              const nextLocale = typeof getLocale === 'function' ? getLocale() : targetLocale;
-              if (nextLocale === targetLocale) break;
-              targetLocale = nextLocale;
-              if (typeof hasNpcDialogue === 'function' && hasNpcDialogue(targetLocale)) break;
+              if (typeof showHudDeferredLoadError === 'function') {
+                showHudDeferredLoadError('npc', () => {
+                  if (self) startNpcTalk();
+                });
+              }
+              return;
+            } finally {
+              setNpcTalkPending(false);
             }
-          } catch {
-            return;
-          } finally {
-            if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
-          }
-          if (!self) return;
-          finishNpcTalk();
-        })();
-        return;
-      }
-      finishNpcTalk();
+            if (!self) return;
+            finishNpcTalk();
+          })();
+          return;
+        }
+        finishNpcTalk();
+      };
+      startNpcTalk();
       return;
     }
 
@@ -5879,6 +6077,9 @@ export function createHudSession(bridge) {
             settingsDesktopAlertsButton = get('settings-desktop-alerts-toggle');
             settingsDesktopAlertsLabel = get('settings-desktop-alerts-label');
             settingsDesktopAlertsStatus = get('settings-desktop-alerts-status');
+            settingsCaptionsButton = get('settings-captions-toggle');
+            settingsCaptionsLabel = get('settings-captions-label');
+            settingsCaptionsNote = get('settings-captions-note');
             settingsPanelAudio = get('settings-panel-audio');
             settingsPanelDisplay = get('settings-panel-display');
             settingsRespawnButton = get('settings-respawn');
@@ -5964,8 +6165,18 @@ export function createHudSession(bridge) {
             syncGraphicsControls();
             syncAudioProcessingControls();
             syncHudMicModeOptionLabel();
+            pttKeyController = mod.createPttKeyController({
+              root: popoverEl,
+              isVisible: () => !coarsePointer.matches && getSavedMicMode() === 'ptt',
+              getActiveKey: getActivePttKey,
+              onSelectKey: applyPttKeySelection,
+              onReleasePtt: () => getVoice()?.setPushToTalk(false),
+              t,
+              announcer,
+            });
             updateAudioButton();
             updateQuietModeUI();
+            updateLiveCaptionsUI();
             if (backgroundAlerts) {
               updateDesktopAlertsUI();
             } else {
@@ -6019,6 +6230,7 @@ export function createHudSession(bridge) {
       });
     },
     onClose: () => {
+      pttKeyController?.stopCapture({ clearError: true });
       getVoice()?.stopTest();
       renderMicLevel(0, { force: true });
     },
@@ -6340,6 +6552,7 @@ export function createHudSession(bridge) {
           wireFocusTrap,
           announcer,
           t,
+          getPttKeyLabel: getActivePttKeyLabel,
           getDiagnostics: () => {
             const graphics = getGraphicsSettings();
             const rendererInfo = world?.getRendererInfo?.() ?? {
@@ -6410,9 +6623,11 @@ export function createHudSession(bridge) {
             topic: typeof roomSettings.topic === 'string' ? roomSettings.topic : '',
             locked: Boolean(roomSettings.locked),
             hasPasscode: Boolean(roomSettings.hasPasscode),
+            isHost: Boolean(roomSettings.isHost),
             buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),
           }),
-          onCopy: ({ includeLocation }) => copyInviteLink({ includeLocation }),
+          onCopy: ({ includeLocation }) =>
+            copyInviteLink({ includeLocation, showFeedbackToast: false }),
         }),
       ),
     normalizeOpenOptions: ({ scope } = {}) => (scope ? { scope } : {}),
@@ -6710,6 +6925,7 @@ export function createHudSession(bridge) {
     rosterUi?.updatePeerVoice(id, peer);
     syncOpenVisitorCard(id);
     activeSpeakerHud.sync();
+    liveCaptions?.hud.sync();
   }
 
   let visitorCard = null;
@@ -7053,23 +7269,32 @@ export function createHudSession(bridge) {
     });
   }
 
-  async function copyInviteLink({ includeLocation = true } = {}) {
+  async function copyInviteLink({ includeLocation = true, showFeedbackToast = true } = {}) {
     const url = buildCurrentInviteUrl({ includeLocation });
     const copied = await copyTextToClipboard(url);
-    if (copied) {
-      let detail = includeLocation
-        ? t('toast.inviteCopiedDetail')
-        : t('toast.inviteRoomCopiedDetail');
-      if (roomSettings.locked && roomSettings.hasPasscode) {
-        detail = `${detail} ${t('toast.inviteCopiedLockedPasscodeNote')}`;
-      } else if (roomSettings.locked) {
-        detail = `${detail} ${t('toast.inviteCopiedLockedNote')}`;
-      } else if (roomSettings.hasPasscode) {
-        detail = `${detail} ${t('toast.inviteCopiedPasscodeNote')}`;
+    if (showFeedbackToast) {
+      if (copied) {
+        let detail = includeLocation
+          ? t('toast.inviteCopiedDetail')
+          : t('toast.inviteRoomCopiedDetail');
+        const isHost = Boolean(roomSettings.isHost);
+        if (roomSettings.locked && roomSettings.hasPasscode) {
+          detail = `${detail} ${t(
+            isHost
+              ? 'toast.inviteCopiedLockedPasscodeNote'
+              : 'toast.inviteCopiedLockedPasscodeGuestNote',
+          )}`;
+        } else if (roomSettings.locked) {
+          detail = `${detail} ${t(
+            isHost ? 'toast.inviteCopiedLockedNote' : 'toast.inviteCopiedLockedGuestNote',
+          )}`;
+        } else if (roomSettings.hasPasscode) {
+          detail = `${detail} ${t('toast.inviteCopiedPasscodeNote')}`;
+        }
+        showToast(t('toast.inviteCopiedTitle'), detail);
+      } else {
+        showToast(t('toast.inviteCopyFallbackTitle'), url);
       }
-      showToast(t('toast.inviteCopiedTitle'), detail);
-    } else {
-      showToast(t('toast.inviteCopyFallbackTitle'), url);
     }
     return { copied, url };
   }
@@ -8611,16 +8836,18 @@ export function createHudSession(bridge) {
     if (chatPinnedBadge) {
       chatPinnedBadge.textContent = t('chat.pinnedBadge');
     }
+    const visibleSummary = latest.name
+      ? `${latest.name}: ${latest.text ?? ''}`
+      : (latest.text ?? '');
     if (chatPinnedLatestText) {
-      chatPinnedLatestText.textContent = latest.name
-        ? `${latest.name}: ${latest.text}`
-        : latest.text;
+      chatPinnedLatestText.textContent = visibleSummary;
     }
     if (chatPinnedJumpLatest) {
       chatPinnedJumpLatest.dataset.messageId = latest.messageId;
+      const latestLabel = `${t('chat.pinnedBadge')} ${visibleSummary}`.trim();
       chatPinnedJumpLatest.setAttribute(
         'aria-label',
-        t('chat.pinnedJumpAria', { name: latest.name ?? '', text: latest.text ?? '' }),
+        t('chat.pinnedJumpAria', { label: latestLabel }),
       );
     }
     if (chatPinnedUnpinLatest) {
@@ -8652,7 +8879,7 @@ export function createHudSession(bridge) {
         chatPinnedToggle.setAttribute(
           'aria-label',
           pinnedBarExpanded
-            ? t('chat.pinnedCollapseAria')
+            ? t('chat.pinnedCollapseAria', { count: pins.length })
             : t('chat.pinnedExpandAria', { count: pins.length }),
         );
       }
@@ -8675,10 +8902,10 @@ export function createHudSession(bridge) {
               const jumpBtn = document.createElement('button');
               jumpBtn.type = 'button';
               jumpBtn.className = 'chat-pinned-item-jump target-min';
-              jumpBtn.setAttribute(
-                'aria-label',
-                t('chat.pinnedJumpAria', { name: item.name ?? '', text: item.text ?? '' }),
-              );
+              const visibleLabel = item.name
+                ? `${item.name}: ${item.text ?? ''}`
+                : (item.text ?? '');
+              jumpBtn.setAttribute('aria-label', t('chat.pinnedJumpAria', { label: visibleLabel }));
               if (item.name) {
                 const authorEl = document.createElement('strong');
                 authorEl.className = 'chat-pinned-item-author';
@@ -8688,7 +8915,7 @@ export function createHudSession(bridge) {
               }
               const snippetEl = document.createElement('span');
               snippetEl.className = 'chat-pinned-item-text';
-              snippetEl.textContent = item.text;
+              snippetEl.textContent = item.text ?? '';
               jumpBtn.append(snippetEl);
               jumpBtn.addEventListener('click', () => {
                 jumpToChatMessage(item.messageId);
@@ -9906,6 +10133,8 @@ export function createHudSession(bridge) {
     meetingBuffer.clear();
     privateZoneHud.reset();
     activeSpeakerHud.reset();
+    liveCaptions?.hud.reset();
+    liveCaptions?.capture.stop();
     syncMusicDucking();
     setTransitEta('');
     setPadRun(false);
@@ -9996,6 +10225,9 @@ export function createHudSession(bridge) {
       getRequestedRoomOnJoin() !== assignedRoomId &&
       isOverflowRoomId(assignedRoomId);
     setActiveRoomId(assignedRoomId);
+    if (!isReconnect) {
+      recordRoomVisit?.(assignedRoomId);
+    }
     roomTopicNotice.sync({
       roomId: assignedRoomId,
       topic: roomSettings.topic,
@@ -10854,6 +11086,9 @@ export function createHudSession(bridge) {
           }
           hudRoomController?.handleRoomSettingsUpdated();
           meetingRuntime?.syncPresenter();
+          if (inviteShareModal.isOpen()) {
+            inviteShareModal.getInstance()?.refresh?.();
+          }
           if (prevMicsLocked !== Boolean(roomSettings.micsLocked)) {
             const title = t(
               roomSettings.micsLocked
@@ -11121,6 +11356,15 @@ export function createHudSession(bridge) {
           }
           break;
         }
+        case 'voice_caption':
+          if (liveCaptionsEnabled && !quietMode) {
+            if (liveCaptions) {
+              liveCaptions.hud.handleCaption(packet);
+            } else {
+              void ensureLiveCaptions().then((lc) => lc?.hud.handleCaption(packet));
+            }
+          }
+          break;
         case 'block_peer':
           if (typeof packet.targetId === 'string' && typeof packet.blocked === 'boolean') {
             setPeerBlocked(packet.targetId, packet.blocked, { syncServer: false, notify: false });
@@ -11140,6 +11384,7 @@ export function createHudSession(bridge) {
           world.remove(packet.id);
           wayfinding?.handlePeerLeft(packet.id);
           activeSpeakerHud.handlePeerLeft(packet.id);
+          liveCaptions?.hud.handlePeerLeft(packet.id);
           clearRemotePeerTyping(packet.id);
           dismissToastByKey(`hand-raise:${packet.id}`);
           dismissToastByKey(`ring:${packet.id}`);
@@ -11464,7 +11709,12 @@ export function createHudSession(bridge) {
     syncMusicDucking();
     releaseHudFocus(event);
   });
+  captionsButton?.addEventListener('click', (event) => {
+    setLiveCaptionsEnabled(!liveCaptionsEnabled);
+    releaseHudFocus(event);
+  });
   updateQuietModeUI();
+  updateLiveCaptionsUI();
   updateShortcutsUI();
   function unlockAudio() {
     if (self) cocoAudio.unlock();
@@ -11500,6 +11750,10 @@ export function createHudSession(bridge) {
             announcer.announcePolite(t(result.announceKey));
           }
         });
+      releaseHudFocus(event);
+    });
+    settingsCaptionsButton?.addEventListener('click', (event) => {
+      setLiveCaptionsEnabled(!liveCaptionsEnabled);
       releaseHudFocus(event);
     });
     shortcutsButton?.addEventListener('click', (event) => {
@@ -12240,6 +12494,17 @@ export function createHudSession(bridge) {
     }
     if (
       event.key === 'Escape' &&
+      typeof meetingRuntime !== 'undefined' &&
+      meetingRuntime &&
+      !overlayManager.hasOpenOverlay() &&
+      !controlsHelpModal.isOpen() &&
+      meetingRuntime.handleEscape?.()
+    ) {
+      event.preventDefault();
+      return true;
+    }
+    if (
+      event.key === 'Escape' &&
       hasActiveInteractiveToast() &&
       !overlayManager.hasOpenOverlay() &&
       !controlsHelpModal.isOpen() &&
@@ -12309,8 +12574,9 @@ export function createHudSession(bridge) {
       void takePhoto();
       return true;
     }
+    const activePttKey = typeof getActivePttKey === 'function' ? getActivePttKey() : 'KeyB';
     if (
-      event.code === 'KeyB' &&
+      event.code === activePttKey &&
       !event.repeat &&
       getSavedMicMode() === 'ptt' &&
       canUseCharacterShortcuts(event)
@@ -12334,12 +12600,13 @@ export function createHudSession(bridge) {
 
   window.addEventListener('keydown', (event) => {
     markLocalActivity();
+    if (pttKeyController?.handleKeyDown(event)) return;
     if (handleExtraShortcutKeyDown(event)) return;
     handleShortcutKeyDown(event);
   });
   window.addEventListener('keyup', (event) => {
     keys.delete(event.code);
-    if (event.code === 'KeyB') getVoice()?.setPushToTalk(false);
+    if (event.code === getActivePttKey()) getVoice()?.setPushToTalk(false);
   });
   window.addEventListener('blur', clearInput);
   canvas.addEventListener('blur', clearInput);
@@ -12487,6 +12754,7 @@ export function createHudSession(bridge) {
     releaseStick();
     releaseLook();
     releaseTouchPttHold('all');
+    pttKeyController?.stopCapture({ clearError: true });
     getVoice()?.setPushToTalk(false);
   }
 
@@ -13228,6 +13496,7 @@ export function createHudSession(bridge) {
     updateVoiceButton();
     renderMusicDuckingStatus();
     updateQuietModeUI();
+    updateLiveCaptionsUI();
     updateDesktopAlertsUI();
     if (backgroundAlerts) {
       backgroundAlerts.syncDocumentTitle();
@@ -13240,8 +13509,11 @@ export function createHudSession(bridge) {
     updateTouchModeButton();
     privateZoneHud.refreshLocale();
     activeSpeakerHud.refreshLocale();
+    liveCaptions?.hud.refreshLocale();
+    liveCaptions?.capture.refreshLocale();
     showMic(micState, micMessage, micMessageKey);
     syncHudMicModeOptionLabel();
+    pttKeyController?.sync();
     updateMicHint();
     updateShortcutsUI();
     setChatOpen(!chatBody.hidden);
@@ -13260,6 +13532,7 @@ export function createHudSession(bridge) {
     refreshInteractiveToastLocale();
     districtMap?.refreshLocale?.();
     controlsHelpModal.getInstance()?.refreshDiagnostics?.();
+    controlsHelpModal.getInstance()?.syncPttKey?.();
     if (inviteShareModal.isOpen()) {
       inviteShareModal.getInstance()?.refresh?.();
     }
@@ -13426,7 +13699,11 @@ export function createHudSession(bridge) {
     },
     onMicModeChanged(mode) {
       if (micModeSelect) micModeSelect.value = mode;
-      if (mode !== 'ptt') releaseTouchPttHold('all');
+      if (mode !== 'ptt') {
+        releaseTouchPttHold('all');
+        pttKeyController?.stopCapture({ clearError: true });
+      }
+      pttKeyController?.sync();
       updateMicHint();
       syncTouchPttUI();
     },
@@ -13483,11 +13760,23 @@ export function createHudSession(bridge) {
     applyLocale: applyHudLocale,
     refreshDistrictLocale: refreshHudDistrictLocale,
     onVoiceDrop: handleVoiceBackpressure,
+    onVoiceTransmitChange() {
+      if (liveCaptionsEnabled && !quietMode) {
+        void ensureLiveCaptions().then((lc) => lc?.capture.sync());
+      } else {
+        liveCaptions?.capture.sync();
+      }
+    },
+    onVoiceMicFallback() {
+      liveCaptions?.capture.restart();
+    },
     dispose() {
       meetingSessionGeneration += 1;
       meetingBuffer.clear();
       clearDeferredOnboarding();
       privateZoneHud.reset();
+      liveCaptions?.hud.reset();
+      liveCaptions?.capture.close();
       chatLogLiveRegion.destroy();
       cleanupHudStackScrollObserver();
       cleanupOnboardingBodyScrollObserver();

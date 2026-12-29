@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import vm from 'node:vm';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
 import {
@@ -142,6 +143,28 @@ function createFakeDom() {
         item.parentNode = this;
         this.children.push(item);
       }
+    }
+    prepend(...items) {
+      const normalized = [];
+      for (const item of items) {
+        if (!item) continue;
+        if (item.parentNode) item.remove();
+        item.parentNode = this;
+        normalized.push(item);
+      }
+      this.children.unshift(...normalized);
+    }
+    insertBefore(item, refNode) {
+      if (!item) return item;
+      if (item.parentNode) item.remove();
+      item.parentNode = this;
+      const idx = this.children.indexOf(refNode);
+      if (idx === -1) {
+        this.children.push(item);
+      } else {
+        this.children.splice(idx, 0, item);
+      }
+      return item;
     }
     querySelectorAll(selector) {
       const results = [];
@@ -517,7 +540,10 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
       quoteBtn.classList.contains('target-min'),
       'expected .chat-reply-quote to include .target-min',
     );
-    assert.match(quoteBtn.getAttribute('aria-label'), /Alice/);
+    assert.equal(
+      quoteBtn.getAttribute('aria-label'),
+      'Alice Where are we meeting?, jump to quoted message',
+    );
     quoteBtn.listeners.click({ stopPropagation() {} });
     assert.deepEqual(jumped, [{ id: 'room-1', deleted: false }]);
 
@@ -613,10 +639,50 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
       'expected deleted .chat-reply-quote to include .target-min',
     );
     assert.ok(deletedQuote.classList.contains('is-deleted'));
+    assert.equal(deletedQuote.getAttribute('aria-label'), null);
     assert.equal(
       deletedQuote.querySelectorAll('.chat-reply-quote-text')[0].textContent,
       'Original message deleted',
     );
+
+    // Empty-author quote omits author element and avoids stray punctuation in aria-label
+    const emptyAuthorLine = doc.createElement('li');
+    chatLog.append(emptyAuthorLine);
+    populateChatLine(
+      emptyAuthorLine,
+      {
+        messageId: 'room-3',
+        id: 'u2',
+        name: 'Bob',
+        color: '#4ad8c8',
+        text: 'Noted!',
+        timestamp: 1_700_000_000_000,
+        scope: 'room',
+        replyTo: {
+          messageId: 'room-0',
+          id: 'u0',
+          name: '',
+          text: 'Plazas open at dusk',
+        },
+      },
+      {
+        selfId: 'host-1',
+        selfName: 'Host',
+        isHost: true,
+        t: realT,
+        formatChatTime: () => '2:00 PM',
+        doc,
+      },
+    );
+    const emptyAuthorQuote = emptyAuthorLine.querySelectorAll('.chat-reply-quote')[0];
+    assert.equal(emptyAuthorQuote.querySelectorAll('.chat-reply-quote-author').length, 0);
+    assert.equal(
+      emptyAuthorQuote.getAttribute('aria-label'),
+      'Plazas open at dusk, jump to quoted message',
+    );
+
+    // Simulate a stale aria-label on deletedQuote before locale refresh to ensure removal
+    deletedQuote.setAttribute('aria-label', 'Stale deleted label');
 
     // Locale refresh switches Pin label and deleted quote placeholder to Korean while preserving aria-pressed
     setLocale('ko');
@@ -634,8 +700,163 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
     assert.equal(unpinnedPinBtn.title, '메시지 고정');
     assert.equal(unpinnedPinBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(
+      quoteBtn.getAttribute('aria-label'),
+      'Alice Where are we meeting?, 인용 메시지로 이동',
+    );
+    assert.equal(
+      emptyAuthorQuote.getAttribute('aria-label'),
+      'Plazas open at dusk, 인용 메시지로 이동',
+    );
+    assert.equal(deletedQuote.getAttribute('aria-label'), null);
+    assert.equal(
       deletedQuote.querySelectorAll('.chat-reply-quote-text')[0].textContent,
       '삭제된 원본 메시지입니다',
+    );
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('pinned messages bar buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name in EN and KO', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const extractFunction = (name) => {
+    const re = new RegExp(`function ${name}\\([\\s\\S]*?\\n {2}\\}`);
+    const match = hudSrc.match(re);
+    assert.ok(match, `expected function ${name}() in src/hud-session.js`);
+    return match[0];
+  };
+
+  const doc = createFakeDom();
+  const chatBody = doc.createElement('div');
+  const chatTabpanel = doc.createElement('div');
+  const chatLog = doc.createElement('ol');
+  const chatInput = doc.createElement('input');
+  chatBody.append(chatTabpanel);
+
+  let pins = [];
+  const sandbox = {
+    document: doc,
+    chatBody,
+    chatTabpanel,
+    chatLog,
+    chatInput,
+    chatPinnedBar: null,
+    chatPinnedJumpLatest: null,
+    chatPinnedBadge: null,
+    chatPinnedLatestText: null,
+    chatPinnedUnpinLatest: null,
+    chatPinnedToggle: null,
+    chatPinnedList: null,
+    pinnedBarExpanded: false,
+    roomSettings: { isHost: true },
+    chatChannels: {
+      getPinnedMessages: () => pins,
+    },
+    t: realT,
+    preserveFocusAcrossUpdate: (_container, update) => update(),
+    findAdjacentEntry,
+    restoreFocusBeforeHide: () => {},
+    jumpToChatMessage: () => {},
+    sendChatPin: () => {},
+  };
+
+  vm.runInNewContext(
+    [
+      extractFunction('ensurePinnedBarDom'),
+      extractFunction('renderPinnedMessagesBar'),
+      'function setPinnedBarExpanded(val) { pinnedBarExpanded = val; }',
+    ].join('\n'),
+    sandbox,
+  );
+
+  const prevLocale = getLocale();
+  try {
+    pins = [
+      { messageId: 'p2', id: 'u2', name: 'Alice', text: 'Meet at the plaza', ts: 2000 },
+      { messageId: 'p1', id: 'u1', name: '', text: 'Parade starts at 8', ts: 1000 },
+    ];
+
+    for (const [locale, expected] of [
+      [
+        'en',
+        {
+          latestVisible: 'Pinned Alice: Meet at the plaza',
+          latestAria: 'Pinned Alice: Meet at the plaza, jump to pinned message',
+          toggleCountText: '2 pinned',
+          toggleExpandAria: '2 pinned, show all messages',
+          toggleCollapseAria: '2 pinned, collapse list',
+          item0Visible: 'Alice: Meet at the plaza',
+          item0Aria: 'Alice: Meet at the plaza, jump to pinned message',
+          item1Visible: 'Parade starts at 8',
+          item1Aria: 'Parade starts at 8, jump to pinned message',
+        },
+      ],
+      [
+        'ko',
+        {
+          latestVisible: '고정됨 Alice: Meet at the plaza',
+          latestAria: '고정됨 Alice: Meet at the plaza, 고정 메시지로 이동',
+          toggleCountText: '고정 2개',
+          toggleExpandAria: '고정 2개, 모두 보기',
+          toggleCollapseAria: '고정 2개, 접기',
+          item0Visible: 'Alice: Meet at the plaza',
+          item0Aria: 'Alice: Meet at the plaza, 고정 메시지로 이동',
+          item1Visible: 'Parade starts at 8',
+          item1Aria: 'Parade starts at 8, 고정 메시지로 이동',
+        },
+      ],
+    ]) {
+      setLocale(locale);
+      sandbox.setPinnedBarExpanded(false);
+      sandbox.renderPinnedMessagesBar();
+
+      const latestVisible =
+        `${sandbox.chatPinnedBadge.textContent} ${sandbox.chatPinnedLatestText.textContent}`.trim();
+      assert.equal(latestVisible, expected.latestVisible);
+      const latestAria = sandbox.chatPinnedJumpLatest.getAttribute('aria-label');
+      assert.equal(latestAria, expected.latestAria);
+      assert.ok(latestAria.startsWith(latestVisible));
+
+      assert.equal(sandbox.chatPinnedToggle.textContent, `${expected.toggleCountText} ▾`);
+      const expandAria = sandbox.chatPinnedToggle.getAttribute('aria-label');
+      assert.equal(expandAria, expected.toggleExpandAria);
+      assert.ok(expandAria.startsWith(expected.toggleCountText));
+
+      sandbox.setPinnedBarExpanded(true);
+      sandbox.renderPinnedMessagesBar();
+
+      assert.equal(sandbox.chatPinnedToggle.textContent, `${expected.toggleCountText} ▴`);
+      const collapseAria = sandbox.chatPinnedToggle.getAttribute('aria-label');
+      assert.equal(collapseAria, expected.toggleCollapseAria);
+      assert.ok(collapseAria.startsWith(expected.toggleCountText));
+
+      const itemJumpBtns = sandbox.chatPinnedList.querySelectorAll('.chat-pinned-item-jump');
+      assert.equal(itemJumpBtns.length, 2);
+      const getBtnText = (btn) => btn.children.map((child) => child.textContent).join('');
+
+      assert.equal(getBtnText(itemJumpBtns[0]), expected.item0Visible);
+      assert.equal(itemJumpBtns[0].getAttribute('aria-label'), expected.item0Aria);
+      assert.ok(itemJumpBtns[0].getAttribute('aria-label').startsWith(expected.item0Visible));
+
+      assert.equal(getBtnText(itemJumpBtns[1]), expected.item1Visible);
+      assert.equal(itemJumpBtns[1].getAttribute('aria-label'), expected.item1Aria);
+      assert.ok(itemJumpBtns[1].getAttribute('aria-label').startsWith(expected.item1Visible));
+    }
+
+    // Empty-author latest pin avoids stray colon in visible text and aria-label
+    pins = [{ messageId: 'p1', id: 'u1', name: '', text: 'Parade starts at 8', ts: 1000 }];
+    setLocale('en');
+    sandbox.renderPinnedMessagesBar();
+    assert.equal(sandbox.chatPinnedLatestText.textContent, 'Parade starts at 8');
+    assert.equal(
+      sandbox.chatPinnedJumpLatest.getAttribute('aria-label'),
+      'Pinned Parade starts at 8, jump to pinned message',
+    );
+    setLocale('ko');
+    sandbox.renderPinnedMessagesBar();
+    assert.equal(
+      sandbox.chatPinnedJumpLatest.getAttribute('aria-label'),
+      '고정됨 Parade starts at 8, 고정 메시지로 이동',
     );
   } finally {
     setLocale(prevLocale);

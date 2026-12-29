@@ -7,6 +7,7 @@ Run with Blender 5.x or execute this file and call build()/export() through Blen
 """
 import importlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -28,7 +29,7 @@ importlib.reload(coco_geom)
 importlib.reload(coco_landmarks)
 importlib.reload(coco_world)
 
-from coco_geom import Archetypes, Layout, Mesh, RNG, SCENE, SPAWNS, make_materials
+from coco_geom import Archetypes, Layout, Mesh, RNG, SCENE, SPAWNS, make_materials, spawn_instance
 from coco_landmarks import arrival, crossing, district, upper_district
 from coco_world import (
     build_4x_expanded_districts,
@@ -65,7 +66,153 @@ def _setup_coco_blender_world(scene):
         scene.collection.objects.link(lobj)
 
 
-def build():
+RUNTIME_PREVIEW_COLLECTION = '11 | Runtime Overlays & Benches (Preview Only)'
+
+
+def _add_overlay_preview_proxy(preview_col, overlay, materials):
+    """Spawn a lightweight non-exported Blender preview proxy for a runtime overlay."""
+    oid = overlay.get('id', 'overlay')
+    kind = overlay.get('kind', '')
+    mesh = Mesh(f'PreviewOverlay_{oid}')
+
+    if kind == 'lantern-pavilion':
+        x = overlay.get('x', 0.0)
+        y = overlay.get('north', 0.0)
+        z = overlay.get('floor', 0.0)
+        r = overlay.get('radius', 4.0)
+        for i in range(4):
+            ang = i * math.pi / 2.0 + math.pi / 4.0
+            px = x + math.cos(ang) * r
+            py = y - math.sin(ang) * r
+            mesh.drum(px, py, z + 1.8, 0.22, 0.22, 3.6, 'stone', sides=8)
+        mesh.hoop(x, y, z + 3.65, r + 0.35, 0.5, 0.3, 'gold', sides=16)
+    elif kind == 'plaza-kiosk':
+        x = overlay.get('x', 0.0)
+        y = overlay.get('north', 0.0)
+        z = overlay.get('floor', 0.0)
+        yaw = overlay.get('yaw', 0.0)
+        mesh.box(x, y, z + 0.55, 2.6, 1.8, 1.1, 'teal', angle=yaw)
+        mesh.box(x, y, z + 3.0, 3.0, 2.2, 0.25, 'gold', angle=yaw)
+    elif kind == 'cafe-terrace':
+        x = overlay.get('x', 0.0)
+        y = overlay.get('north', 0.0)
+        z = overlay.get('floor', 0.0)
+        w = overlay.get('width', 4.8)
+        d = overlay.get('depth', 3.6)
+        yaw = overlay.get('yaw', 0.0)
+        mesh.box(x, y, z + 0.08, w, d, 0.16, 'wood-floor', angle=yaw)
+        mesh.box(x, y, z + 3.05, w + 0.2, d + 0.2, 0.18, 'gold', angle=yaw)
+    elif kind == 'casa-hearth':
+        x = overlay.get('x', 0.0)
+        y = overlay.get('north', 0.0)
+        z = overlay.get('floor', 0.0)
+        yaw = overlay.get('yaw', 0.0)
+        mesh.box(x, y, z + 0.24, 1.5, 1.5, 0.48, 'stone', angle=yaw)
+        mesh.box(x, y, z + 0.96, 1.4, 0.4, 1.44, 'amber', angle=yaw)
+    elif kind == 'station-stair':
+        x0, x1 = overlay.get('x0', 0.0), overlay.get('x1', 1.0)
+        n0, n1 = overlay.get('n0', 0.0), overlay.get('n1', 1.0)
+        z0, z1 = overlay.get('z0', 0.0), overlay.get('z1', 1.0)
+        mesh.box(
+            (x0 + x1) * 0.5,
+            (n0 + n1) * 0.5,
+            (z0 + z1) * 0.5,
+            max(0.2, abs(x1 - x0)),
+            max(0.2, abs(n1 - n0)),
+            max(0.3, abs(z1 - z0)),
+            'stone',
+        )
+        for landing in overlay.get('landings') or ():
+            lx0, lx1 = landing['x0'], landing['x1']
+            ln0, ln1 = landing['n0'], landing['n1']
+            lz = landing['floor']
+            mesh.box(
+                (lx0 + lx1) * 0.5,
+                (ln0 + ln1) * 0.5,
+                lz - 0.15,
+                max(0.2, abs(lx1 - lx0)),
+                max(0.2, abs(ln1 - ln0)),
+                0.3,
+                'stone',
+            )
+    elif kind == 'terrace-bridge':
+        x0, x1 = overlay.get('x0', 0.0), overlay.get('x1', 1.0)
+        n0, n1 = overlay.get('n0', 0.0), overlay.get('n1', 1.0)
+        z = overlay.get('floor', 0.0)
+        mesh.box(
+            (x0 + x1) * 0.5,
+            (n0 + n1) * 0.5,
+            z - 0.18,
+            max(0.2, abs(x1 - x0)),
+            max(0.2, abs(n1 - n0)),
+            0.36,
+            'bronze',
+        )
+    elif kind == 'trolley-infill-station':
+        deck = overlay.get('deck') or {}
+        x0, x1 = deck.get('x0', 0.0), deck.get('x1', 8.0)
+        n0, n1 = deck.get('n0', 0.0), deck.get('n1', 6.0)
+        z = overlay.get('floor', 0.0)
+        g = overlay.get('groundFloor', z - 6.0)
+        mesh.box(
+            (x0 + x1) * 0.5,
+            (n0 + n1) * 0.5,
+            z - 0.2,
+            max(1.0, abs(x1 - x0)),
+            max(1.0, abs(n1 - n0)),
+            0.4,
+            'teal',
+        )
+        mesh.box(
+            (x0 + x1) * 0.5,
+            (n0 + n1) * 0.5,
+            z + 3.6,
+            max(1.0, abs(x1 - x0)),
+            max(1.0, abs(n1 - n0)),
+            0.25,
+            'gold',
+        )
+        tb = overlay.get('towerBounds')
+        if isinstance(tb, (list, tuple)) and len(tb) >= 4:
+            tx0, tx1, tn0, tn1 = tb[0], tb[1], tb[2], tb[3]
+            mesh.box(
+                (tx0 + tx1) * 0.5,
+                (tn0 + tn1) * 0.5,
+                (g + z) * 0.5,
+                max(0.5, abs(tx1 - tx0)),
+                max(0.5, abs(tn1 - tn0)),
+                max(1.0, abs(z - g)),
+                'stone',
+            )
+    elif 'x0' in overlay and 'x1' in overlay and 'n0' in overlay and 'n1' in overlay:
+        x0, x1 = overlay['x0'], overlay['x1']
+        n0, n1 = overlay['n0'], overlay['n1']
+        z = overlay.get('floor', 0.0)
+        mesh.box((x0 + x1) * 0.5, (n0 + n1) * 0.5, z + 0.5, max(0.4, abs(x1 - x0)), max(0.4, abs(n1 - n0)), 1.0, 'gold')
+    else:
+        mesh.box(overlay.get('x', 0.0), overlay.get('north', 0.0), overlay.get('floor', 0.0) + 1.0, 2.0, 2.0, 2.0, 'gold')
+
+    return mesh.finish(preview_col, materials)
+
+
+def _populate_runtime_preview_collection(preview_col, layout, materials, archetypes):
+    """Populate a non-exported Blender preview collection for runtime overlays and benches."""
+    for ov in layout.overlays:
+        _add_overlay_preview_proxy(preview_col, ov, materials)
+    for bench in layout.benches:
+        if not bench.get('runtime'):
+            continue
+        angle = math.pi - bench.get('yaw', 0.0)
+        spawn_instance(
+            preview_col,
+            archetypes.bench,
+            f"PreviewBench_{bench['id']}",
+            (bench['x'], bench['north'], bench['floor']),
+            angle,
+        )
+
+
+def build(include_runtime_previews=False):
     RNG.seed(24091917)
     window = bpy.context.window_manager.windows[0]
     old = bpy.data.scenes.get(SCENE)
@@ -116,11 +263,15 @@ def build():
         ('10 | High Sky-Bridges', lambda m: build_dense_coco_skyline(m, sky_col, archetypes)),
     ]
     for name, generate in stages:
-        mesh = Mesh(name, layout)
+        mesh = Mesh(name, layout, inst_col=inst_col, archetypes=archetypes)
         generate(mesh)
         mesh.finish(collection, materials)
 
     populate_npcs_and_path_events(layout)
+    if include_runtime_previews:
+        preview_col = bpy.data.collections.new(RUNTIME_PREVIEW_COLLECTION)
+        collection.children.link(preview_col)
+        _populate_runtime_preview_collection(preview_col, layout, materials, archetypes)
     bpy.context.view_layer.update()
 
     # Frame a dramatic vista in Blender's 3D viewport
@@ -221,21 +372,38 @@ def export(layout, root=ROOT, skip_optimize=None):
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_target))
 
     # Export Draco-compressed glTF binary (shared datablocks auto-instance in glTF!)
+    # Temporarily unlink the opt-in runtime preview collection so ciudad.glb never duplicates
+    # runtime overlays or runtime benches while art/ciudad.blend retains them for viewport layout.
+    scene = bpy.context.scene
+    preview_col = None
+    for child_col in list(scene.collection.children):
+        if child_col.name == RUNTIME_PREVIEW_COLLECTION:
+            preview_col = child_col
+            break
+
     target = root / 'public/assets/ciudad.glb'
-    result = bpy.ops.export_scene.gltf(
-        filepath=str(target),
-        export_format='GLB',
-        export_yup=True,
-        use_active_scene=True,
-        export_cameras=False,
-        export_lights=False,
-        export_texcoords=False,
-        export_tangents=False,
-        export_animations=False,
-        export_draco_mesh_compression_enable=True,
-        export_draco_mesh_compression_level=5,
-        export_draco_position_quantization=16,
-    )
+    if preview_col is not None:
+        scene.collection.children.unlink(preview_col)
+        bpy.context.view_layer.update()
+    try:
+        result = bpy.ops.export_scene.gltf(
+            filepath=str(target),
+            export_format='GLB',
+            export_yup=True,
+            use_active_scene=True,
+            export_cameras=False,
+            export_lights=False,
+            export_texcoords=False,
+            export_tangents=False,
+            export_animations=False,
+            export_draco_mesh_compression_enable=True,
+            export_draco_mesh_compression_level=5,
+            export_draco_position_quantization=16,
+        )
+    finally:
+        if preview_col is not None:
+            scene.collection.children.link(preview_col)
+            bpy.context.view_layer.update()
     if result != {'FINISHED'}:
         raise RuntimeError(f'glTF export failed: {result}')
 
@@ -259,4 +427,7 @@ def export(layout, root=ROOT, skip_optimize=None):
 
 
 if __name__ == '__main__':
-    export(build(), skip_optimize=True if '--skip-optimize' in sys.argv else None)
+    export(
+        build(include_runtime_previews='--include-runtime-previews' in sys.argv),
+        skip_optimize=True if '--skip-optimize' in sys.argv else None,
+    )

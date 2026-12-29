@@ -350,8 +350,15 @@ export function createPrivateZoneHudController({
   slideFooterEl = null,
   slideImageWrapEl = null,
   slideImageEl = null,
+  slideDeckToggleEl = null,
+  slideDeckPanelEl = null,
+  slideDeckPanelMetaEl = null,
+  slideDeckAttributionEl = null,
   slideDeckUploadEl = null,
   slideDeckResetEl = null,
+  slideDeckResetConfirmWrapEl = null,
+  slideDeckResetConfirmEl = null,
+  slideDeckResetCancelEl = null,
   slideDeckErrorEl = null,
   slidePointerToggleEl = null,
   slidePointerOverlayEl = null,
@@ -394,6 +401,9 @@ export function createPrivateZoneHudController({
   notesMetaEl = null,
   notesSaveStateEl = null,
   notesLockNoticeEl = null,
+  notesConflictBannerEl = null,
+  notesConflictTextEl = null,
+  notesLoadLatestEl = null,
   notesTitleInputEl = null,
   notesBodyInputEl = null,
   notesSaveEl = null,
@@ -441,6 +451,9 @@ export function createPrivateZoneHudController({
   onSpotlightZoneChange = null,
 } = {}) {
   let slideExpanded = false;
+  let deckPanelOpen = false;
+  let deckResetConfirmOpen = false;
+  let lastDeckZoneId = null;
   let timerExpanded = false;
   let pollExpanded = false;
   let notesExpanded = false;
@@ -566,7 +579,7 @@ export function createPrivateZoneHudController({
   function syncMeetingDrawerState() {
     const targetHud = resolveHudEl();
     if (!targetHud) return;
-    const isOpen = isAnyMeetingTabExpanded() && !slideReaderEl?.hidden;
+    const isOpen = (isAnyMeetingTabExpanded() || deckPanelOpen) && !slideReaderEl?.hidden;
     if (targetHud.dataset) {
       targetHud.dataset.meetingDrawerOpen = String(isOpen);
     } else {
@@ -627,6 +640,7 @@ export function createPrivateZoneHudController({
 
   function collapsePanels({ restoreFocusTo = null } = {}) {
     const collapseAll = () => {
+      if (deckPanelOpen || deckResetConfirmOpen) setDeckPanelOpen(false);
       if (slideExpanded) setSlideExpanded(false);
       if (timerExpanded) setTimerExpanded(false);
       if (pollExpanded) setPollExpanded(false);
@@ -1267,8 +1281,21 @@ export function createPrivateZoneHudController({
 
     const saveDisabled =
       isLockedByOther || draftEmpty || (!notesDirty && !draftChanged && !hasConflict);
-    const clearDisabled = isLockedByOther || savedEmpty;
+    const clearDisabled = isLockedByOther || savedEmpty || hasConflict;
     const copyDisabled = draftEmpty && savedEmpty;
+
+    if (notesSaveEl) {
+      notesSaveEl.textContent = translate(
+        hasConflict ? 'meeting.notesOverwrite' : 'meeting.notesSave',
+      );
+      if (notesSaveEl.dataset) {
+        if (hasConflict) {
+          notesSaveEl.dataset.conflict = 'true';
+        } else {
+          delete notesSaveEl.dataset.conflict;
+        }
+      }
+    }
 
     // Enable controls first so they are focusable candidates before disabling siblings.
     if (notesCopyEl && !copyDisabled) {
@@ -1305,7 +1332,7 @@ export function createPrivateZoneHudController({
     if (notesSaveStateEl) {
       let nextState = null;
       let nextMessage = '';
-      if (notesDirty && hasConflict && !isLockedByOther) {
+      if (hasConflict) {
         nextState = 'conflict';
         nextMessage = translate('meeting.notesStateConflict');
       } else if (notesDirty && isPendingOffline && draftChanged && !isLockedByOther) {
@@ -1341,6 +1368,8 @@ export function createPrivateZoneHudController({
     const notesDoc = resolveDoc(
       notesTitleInputEl,
       notesBodyInputEl,
+      notesConflictBannerEl,
+      notesLoadLatestEl,
       notesSaveEl,
       notesCopyEl,
       notesClearEl,
@@ -1374,6 +1403,23 @@ export function createPrivateZoneHudController({
           message: '',
           announce: false,
         });
+      }
+      if (notesConflictBannerEl) {
+        setElementHidden(notesConflictBannerEl, true, {
+          doc: notesDoc,
+          candidates: [notesToggleEl],
+          fallback: focusWorld,
+        });
+      }
+      if (notesConflictTextEl) {
+        notesConflictTextEl.textContent = '';
+      }
+      if (notesLoadLatestEl) {
+        notesLoadLatestEl.disabled = true;
+      }
+      if (notesSaveEl) {
+        notesSaveEl.textContent = translate('meeting.notesSave');
+        if (notesSaveEl.dataset) delete notesSaveEl.dataset.conflict;
       }
       if (notesTitleInputEl) {
         notesTitleInputEl.value = '';
@@ -1441,8 +1487,8 @@ export function createPrivateZoneHudController({
       notesToggleEl.dataset.notesState = hasNotes ? 'present' : 'empty';
     }
 
+    const formattedTime = formatMeetingNotesTimestamp(notes.updatedAt, getLocaleFn?.());
     if (notesMetaEl) {
-      const formattedTime = formatMeetingNotesTimestamp(notes.updatedAt, getLocaleFn?.());
       if (notes.updatedByName && formattedTime) {
         notesMetaEl.textContent = translate('meeting.notesMetaUpdated', {
           name: notes.updatedByName,
@@ -1471,6 +1517,41 @@ export function createPrivateZoneHudController({
         : '',
       announce: false,
     });
+
+    const showConflictBanner = Boolean(draft?.conflict) && !isLockedByOther;
+    if (notesConflictTextEl) {
+      if (showConflictBanner) {
+        if (notes.updatedByName && formattedTime) {
+          notesConflictTextEl.textContent = translate('meeting.notesConflictBannerUpdated', {
+            name: notes.updatedByName,
+            time: formattedTime,
+          });
+        } else if (notes.updatedByName) {
+          notesConflictTextEl.textContent = translate('meeting.notesConflictBannerUpdatedNoTime', {
+            name: notes.updatedByName,
+          });
+        } else if (formattedTime) {
+          notesConflictTextEl.textContent = translate('meeting.notesConflictBannerUpdatedNoName', {
+            time: formattedTime,
+          });
+        } else {
+          notesConflictTextEl.textContent = translate('meeting.notesConflictBannerGeneric');
+        }
+      } else {
+        notesConflictTextEl.textContent = '';
+      }
+    }
+    if (notesLoadLatestEl) {
+      notesLoadLatestEl.textContent = translate('meeting.notesLoadLatest');
+      notesLoadLatestEl.disabled = !showConflictBanner;
+    }
+    if (notesConflictBannerEl) {
+      setElementHidden(notesConflictBannerEl, !showConflictBanner, {
+        doc: notesDoc,
+        candidates: [notesTitleInputEl, notesBodyInputEl, notesSaveEl, notesCopyEl, notesToggleEl],
+        fallback: focusWorld,
+      });
+    }
 
     setElementDisabled(notesTitleInputEl, isLockedByOther, {
       doc: notesDoc,
@@ -1766,8 +1847,136 @@ export function createPrivateZoneHudController({
     slideBulletsEl.textContent = items.join('\n');
   }
 
+  function formatDeckAttribution(slide) {
+    if (!slide?.isCustomDeck) return '';
+    const title = typeof slide.deckTitle === 'string' ? slide.deckTitle.trim() : '';
+    const uploader =
+      typeof slide.deckUpdatedByName === 'string' ? slide.deckUpdatedByName.trim() : '';
+    if (title && uploader) {
+      return translate('meeting.deckAttributionBy', { title, name: uploader });
+    }
+    if (title) return title;
+    if (uploader) {
+      return translate('meeting.deckAttributionBy', {
+        title: slide.title || '',
+        name: uploader,
+      });
+    }
+    return '';
+  }
+
+  function syncDeckResetConfirmVisibility({ restoreFocus = false } = {}) {
+    const activeZone = shell.getActiveZone();
+    const { isLockedByOther, canHostUnlock } = activeZone
+      ? getPresenterLockState(activeZone)
+      : { isLockedByOther: false, canHostUnlock: false };
+    const activeSlide = activeZone ? (getSlide?.(activeZone.id) ?? null) : null;
+    const isCustomDeck = Boolean(activeSlide?.isCustomDeck);
+    const canReset = Boolean(activeZone) && isCustomDeck && (!isLockedByOther || canHostUnlock);
+    if (!canReset) {
+      deckResetConfirmOpen = false;
+    }
+    const confirmVisible = canReset && deckResetConfirmOpen;
+    const slideDoc = resolveDoc(
+      slideDeckResetConfirmWrapEl,
+      slideDeckResetEl,
+      slideDeckUploadEl,
+      slideDeckToggleEl,
+      slideToggleEl,
+    );
+    if (slideDeckResetEl) {
+      setElementHidden(slideDeckResetEl, !canReset || confirmVisible, {
+        doc: slideDoc,
+        candidates: confirmVisible
+          ? [slideDeckResetCancelEl, slideDeckResetConfirmEl, slideDeckUploadEl, slideDeckToggleEl]
+          : [slideDeckUploadEl, slideDeckToggleEl, slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
+      slideDeckResetEl.disabled = !canReset;
+    }
+    if (slideDeckResetConfirmWrapEl) {
+      setElementHidden(slideDeckResetConfirmWrapEl, !confirmVisible, {
+        doc: slideDoc,
+        candidates: restoreFocus
+          ? [slideDeckResetEl, slideDeckUploadEl, slideDeckToggleEl, slideToggleEl]
+          : [slideDeckUploadEl, slideDeckToggleEl, slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
+    }
+    return confirmVisible;
+  }
+
+  function setDeckResetConfirmOpen(open, { restoreFocus = false } = {}) {
+    const next = Boolean(open);
+    if (next === deckResetConfirmOpen && !restoreFocus) {
+      return syncDeckResetConfirmVisibility({ restoreFocus: false });
+    }
+    deckResetConfirmOpen = next;
+    const visible = syncDeckResetConfirmVisibility({ restoreFocus });
+    if (visible && restoreFocus) {
+      slideDeckResetCancelEl?.focus?.();
+    }
+    return visible;
+  }
+
+  function setDeckPanelOpen(open, { restoreFocus = false } = {}) {
+    const next = Boolean(open);
+    if (!next && deckResetConfirmOpen) {
+      deckResetConfirmOpen = false;
+    }
+    deckPanelOpen = next;
+    slideDeckToggleEl?.setAttribute?.('aria-expanded', String(deckPanelOpen));
+    setElementHidden(slideDeckPanelEl, !deckPanelOpen, {
+      doc: resolveDoc(slideDeckPanelEl, slideDeckToggleEl, slideToggleEl, slideBodyEl),
+      candidates: restoreFocus
+        ? [slideDeckToggleEl, slideToggleEl, slideBodyEl]
+        : [slideToggleEl, slideBodyEl],
+      fallback: focusWorld,
+    });
+    syncDeckResetConfirmVisibility({ restoreFocus: false });
+    syncMeetingDrawerState();
+    return deckPanelOpen;
+  }
+
+  function toggleDeckPanel() {
+    const activeZone = shell.getActiveZone();
+    if (!activeZone) return setDeckPanelOpen(false);
+    if (!deckPanelOpen) {
+      const { isLockedByOther, canHostUnlock } = getPresenterLockState(activeZone);
+      const activeSlide = getSlide?.(activeZone.id) ?? null;
+      const canManageDeck =
+        !isLockedByOther || (canHostUnlock && Boolean(activeSlide?.isCustomDeck));
+      if (!canManageDeck) return false;
+    }
+    return setDeckPanelOpen(!deckPanelOpen, { restoreFocus: deckPanelOpen });
+  }
+
+  function cancelDeckResetConfirm({ restoreFocus = false } = {}) {
+    if (!deckResetConfirmOpen) return false;
+    setDeckResetConfirmOpen(false, { restoreFocus });
+    return true;
+  }
+
+  function handleEscape() {
+    if (deckResetConfirmOpen) {
+      setDeckResetConfirmOpen(false, { restoreFocus: true });
+      return true;
+    }
+    if (deckPanelOpen) {
+      setDeckPanelOpen(false, { restoreFocus: true });
+      return true;
+    }
+    return false;
+  }
+
   function renderSlidePresenter(zone) {
-    const slideDoc = resolveDoc(slideLockToggleEl, slidePrevEl, slideNextEl, slideToggleEl);
+    const slideDoc = resolveDoc(
+      slideLockToggleEl,
+      slideDeckToggleEl,
+      slidePrevEl,
+      slideNextEl,
+      slideToggleEl,
+    );
     if (!zone) {
       if (slidePresenterInlineEl?.dataset) {
         slidePresenterInlineEl.dataset.presenterState = 'none';
@@ -1786,12 +1995,30 @@ export function createPrivateZoneHudController({
         slideLockToggleEl.disabled = false;
         slideLockToggleEl.setAttribute('aria-pressed', 'false');
       }
+      if (deckPanelOpen || deckResetConfirmOpen) {
+        setDeckPanelOpen(false);
+      }
+      if (slideDeckToggleEl) {
+        setElementHidden(slideDeckToggleEl, true, {
+          doc: slideDoc,
+          candidates: [slideToggleEl, slideBodyEl],
+          fallback: focusWorld,
+        });
+        slideDeckToggleEl.disabled = false;
+        slideDeckToggleEl.setAttribute('aria-expanded', 'false');
+      }
       if (slidePrevEl) slidePrevEl.disabled = false;
       if (slideNextEl) slideNextEl.disabled = false;
-      if (slideDeckUploadEl) slideDeckUploadEl.disabled = false;
+      if (slideDeckUploadEl) {
+        slideDeckUploadEl.hidden = false;
+        slideDeckUploadEl.disabled = false;
+      }
       if (slideDeckResetEl) {
         slideDeckResetEl.hidden = true;
         slideDeckResetEl.disabled = false;
+      }
+      if (slideDeckResetConfirmWrapEl) {
+        slideDeckResetConfirmWrapEl.hidden = true;
       }
       return;
     }
@@ -1858,26 +2085,47 @@ export function createPrivateZoneHudController({
       candidates: [slideToggleEl, slideBodyEl],
       fallback: focusWorld,
     });
-    setElementDisabled(slideDeckUploadEl, isLockedByOther, {
-      doc: slideDoc,
-      candidates: [slideToggleEl, slideBodyEl],
-      fallback: focusWorld,
-    });
-    if (slideDeckResetEl) {
-      const activeSlide = getSlide?.(zone.id) ?? null;
-      const isCustomDeck = Boolean(activeSlide?.isCustomDeck);
-      const canReset = isCustomDeck && (!isLockedByOther || canHostUnlock);
-      setElementHidden(slideDeckResetEl, !canReset, {
+    const activeSlide = getSlide?.(zone.id) ?? null;
+    const isCustomDeck = Boolean(activeSlide?.isCustomDeck);
+    const canUpload = !isLockedByOther;
+    const canReset = isCustomDeck && (!isLockedByOther || canHostUnlock);
+    const canManageDeck = canUpload || canReset;
+    if (!canManageDeck && (deckPanelOpen || deckResetConfirmOpen)) {
+      setDeckPanelOpen(false);
+    }
+    if (slideDeckToggleEl) {
+      setElementHidden(slideDeckToggleEl, !canManageDeck, {
         doc: slideDoc,
-        candidates: [slideDeckUploadEl, slideToggleEl, slideBodyEl],
+        candidates: [slideToggleEl, slideBodyEl],
         fallback: focusWorld,
       });
-      slideDeckResetEl.disabled = !canReset;
+      slideDeckToggleEl.disabled = !canManageDeck;
+      slideDeckToggleEl.setAttribute('aria-expanded', String(canManageDeck && deckPanelOpen));
     }
+    if (slideDeckUploadEl) {
+      setElementHidden(slideDeckUploadEl, !canUpload, {
+        doc: slideDoc,
+        candidates: [slideDeckResetEl, slideDeckToggleEl, slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
+      setElementDisabled(slideDeckUploadEl, !canUpload, {
+        doc: slideDoc,
+        candidates: [slideDeckResetEl, slideDeckToggleEl, slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
+    }
+    syncDeckResetConfirmVisibility();
   }
 
   function renderSlide(zone, slideOverride = null) {
     if (!slideReaderEl) return null;
+    const nextZoneId = zone?.id ?? null;
+    if (nextZoneId !== lastDeckZoneId) {
+      lastDeckZoneId = nextZoneId;
+      if (deckPanelOpen || deckResetConfirmOpen) {
+        setDeckPanelOpen(false);
+      }
+    }
     if (!zone) {
       setElementHidden(slideReaderEl, true, {
         doc: resolveDoc(slideReaderEl),
@@ -1892,6 +2140,13 @@ export function createPrivateZoneHudController({
       if (slideSubtitleEl) {
         slideSubtitleEl.textContent = '';
         slideSubtitleEl.hidden = true;
+      }
+      if (slideDeckAttributionEl) {
+        slideDeckAttributionEl.textContent = '';
+        slideDeckAttributionEl.hidden = true;
+      }
+      if (slideDeckPanelMetaEl) {
+        slideDeckPanelMetaEl.textContent = translate('meeting.deckDefaultAttribution');
       }
       if (slideImageWrapEl) slideImageWrapEl.hidden = true;
       if (slideImageEl) {
@@ -1921,6 +2176,13 @@ export function createPrivateZoneHudController({
         fallback: focusWorld,
       });
       if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
+      if (slideDeckAttributionEl) {
+        slideDeckAttributionEl.textContent = '';
+        slideDeckAttributionEl.hidden = true;
+      }
+      if (slideDeckPanelMetaEl) {
+        slideDeckPanelMetaEl.textContent = translate('meeting.deckDefaultAttribution');
+      }
       renderSlidePresenter(null);
       syncMeetingDrawerState();
       return null;
@@ -1938,6 +2200,14 @@ export function createPrivateZoneHudController({
     if (slideCounterEl) slideCounterEl.textContent = compactCounter || footerText;
     if (slideSummaryTitleEl) slideSummaryTitleEl.textContent = slide.title || '';
     if (slideTitleEl) slideTitleEl.textContent = slide.title || '';
+    const attribution = formatDeckAttribution(slide);
+    if (slideDeckAttributionEl) {
+      slideDeckAttributionEl.textContent = attribution;
+      slideDeckAttributionEl.hidden = !attribution;
+    }
+    if (slideDeckPanelMetaEl) {
+      slideDeckPanelMetaEl.textContent = attribution || translate('meeting.deckDefaultAttribution');
+    }
     const isImageSlide = slide.kind === 'image' && typeof slide.url === 'string' && slide.url;
     if (slideImageWrapEl) {
       slideImageWrapEl.hidden = !isImageSlide;
@@ -1996,6 +2266,9 @@ export function createPrivateZoneHudController({
       resetTimerRenderCache();
       timerCompletedKeys.clear();
       selectedDurationDirty = false;
+      deckPanelOpen = false;
+      deckResetConfirmOpen = false;
+      lastDeckZoneId = null;
       pollComposerOpen = false;
       notesDirty = false;
       notesDraftZoneId = null;
@@ -2189,6 +2462,15 @@ export function createPrivateZoneHudController({
     if (elements.notesMetaEl !== undefined) notesMetaEl = elements.notesMetaEl;
     if (elements.notesSaveStateEl !== undefined) notesSaveStateEl = elements.notesSaveStateEl;
     if (elements.notesLockNoticeEl !== undefined) notesLockNoticeEl = elements.notesLockNoticeEl;
+    if (elements.notesConflictBannerEl !== undefined) {
+      notesConflictBannerEl = elements.notesConflictBannerEl;
+    }
+    if (elements.notesConflictTextEl !== undefined) {
+      notesConflictTextEl = elements.notesConflictTextEl;
+    }
+    if (elements.notesLoadLatestEl !== undefined) {
+      notesLoadLatestEl = elements.notesLoadLatestEl;
+    }
     if (elements.notesTitleInputEl !== undefined) notesTitleInputEl = elements.notesTitleInputEl;
     if (elements.notesBodyInputEl !== undefined) notesBodyInputEl = elements.notesBodyInputEl;
     if (elements.notesSaveEl !== undefined) notesSaveEl = elements.notesSaveEl;
@@ -2244,6 +2526,11 @@ export function createPrivateZoneHudController({
     setActiveZone: shell.setActiveZone,
     bindMeetingElements,
     collapsePanels,
+    setDeckPanelOpen,
+    toggleDeckPanel,
+    setDeckResetConfirmOpen,
+    cancelDeckResetConfirm,
+    handleEscape,
     setSlideExpanded,
     setTimerExpanded,
     setPollExpanded,
@@ -2904,6 +3191,19 @@ export function applyMeetingNotesPacket(
   return true;
 }
 
+const FALLBACK_WHITEBOARD_SYNC_STATES = new WeakMap();
+
+function resolvePendingWhiteboardSyncMap(meetingWhiteboards, pendingWhiteboardSyncs) {
+  if (pendingWhiteboardSyncs) return pendingWhiteboardSyncs;
+  if (!meetingWhiteboards || typeof meetingWhiteboards !== 'object') return null;
+  let stateMap = FALLBACK_WHITEBOARD_SYNC_STATES.get(meetingWhiteboards);
+  if (!stateMap) {
+    stateMap = new Map();
+    FALLBACK_WHITEBOARD_SYNC_STATES.set(meetingWhiteboards, stateMap);
+  }
+  return stateMap;
+}
+
 export function applyMeetingWhiteboardPacket(
   packet,
   {
@@ -2913,6 +3213,7 @@ export function applyMeetingWhiteboardPacket(
     blockedPeers = null,
     quietMode = false,
     meetingWhiteboards = null,
+    pendingWhiteboardSyncs = null,
     onWhiteboardUpdated = null,
     showToast = null,
     announcer = null,
@@ -2921,9 +3222,93 @@ export function applyMeetingWhiteboardPacket(
 ) {
   if (!packet) return false;
   const action = packet.action;
-  if (action !== 'stroke' && action !== 'undo' && action !== 'clear') return false;
+  if (action !== 'stroke' && action !== 'undo' && action !== 'clear' && action !== 'sync') {
+    return false;
+  }
   const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
+
+  const syncMap = resolvePendingWhiteboardSyncMap(meetingWhiteboards, pendingWhiteboardSyncs);
+
+  if (action === 'sync') {
+    const chunkCount = packet.chunkCount;
+    const isMultiChunk = Number.isInteger(chunkCount) && chunkCount > 1;
+    if (isMultiChunk) {
+      const chunkIndex = packet.chunkIndex;
+      const revision = packet.revision;
+      if (
+        !Number.isInteger(chunkIndex) ||
+        chunkIndex < 0 ||
+        chunkIndex >= chunkCount ||
+        !Number.isInteger(revision) ||
+        revision < 0
+      ) {
+        return false;
+      }
+      const existingPending = syncMap?.get(spot.id) ?? null;
+      if (existingPending && revision < existingPending.revision) {
+        return false;
+      }
+      const pending =
+        existingPending &&
+        existingPending.revision === revision &&
+        existingPending.chunkCount === chunkCount
+          ? existingPending
+          : {
+              revision,
+              chunkCount,
+              chunks: new Array(chunkCount),
+              receivedCount: 0,
+              updatedById: null,
+              updatedByName: '',
+              updatedAt: null,
+            };
+      if (pending.chunks[chunkIndex] === undefined) {
+        pending.receivedCount += 1;
+      }
+      pending.chunks[chunkIndex] = Array.isArray(packet.strokes) ? packet.strokes : [];
+      if (typeof packet.updatedById === 'string' && packet.updatedById) {
+        pending.updatedById = packet.updatedById;
+      }
+      if (typeof packet.updatedByName === 'string' && packet.updatedByName.trim()) {
+        pending.updatedByName = packet.updatedByName.trim();
+      }
+      if (Number.isFinite(packet.updatedAt)) {
+        pending.updatedAt = packet.updatedAt;
+      }
+      syncMap?.set(spot.id, pending);
+      if (pending.receivedCount < chunkCount) {
+        return true;
+      }
+      syncMap?.delete(spot.id);
+      const assembledStrokes = [];
+      for (let i = 0; i < chunkCount; i += 1) {
+        const chunkStrokes = pending.chunks[i];
+        if (Array.isArray(chunkStrokes)) {
+          for (let j = 0; j < chunkStrokes.length; j += 1) {
+            assembledStrokes.push(chunkStrokes[j]);
+          }
+        }
+      }
+      const normalized = normalizeMeetingWhiteboard({
+        strokes: assembledStrokes,
+        revision: pending.revision,
+        updatedById: pending.updatedById,
+        updatedByName: pending.updatedByName,
+        updatedAt: pending.updatedAt,
+      });
+      meetingWhiteboards?.set(spot.id, normalized);
+      onWhiteboardUpdated?.(normalized, spot, 'sync', { isSelfActor: false });
+      return true;
+    }
+
+    syncMap?.delete(spot.id);
+    const rawBoard = packet.board && typeof packet.board === 'object' ? packet.board : packet;
+    const normalized = normalizeMeetingWhiteboard(rawBoard);
+    meetingWhiteboards?.set(spot.id, normalized);
+    onWhiteboardUpdated?.(normalized, spot, 'sync', { isSelfActor: false });
+    return true;
+  }
 
   const existing = meetingWhiteboards?.get(spot.id) ?? createEmptyMeetingWhiteboard();
   const nextStrokes = Array.isArray(existing.strokes) ? [...existing.strokes] : [];
@@ -2965,6 +3350,7 @@ export function applyMeetingWhiteboardPacket(
       nextStrokes.splice(idx, 1);
     }
   } else if (action === 'clear') {
+    syncMap?.delete(spot.id);
     nextStrokes.length = 0;
   }
 
@@ -3128,6 +3514,7 @@ export function createPrivateMeetingRuntime({
   const meetingTimers = new Map();
   const meetingNotes = new Map();
   const meetingWhiteboards = new Map();
+  const pendingWhiteboardSyncs = new Map();
   const meetingPointers = new Map();
   const pointerStaleTimers = new Map();
   const notesDrafts = new Map();
@@ -3306,9 +3693,16 @@ export function createPrivateMeetingRuntime({
   const slideFooterEl = getElementById('meeting-slide-footer');
   const slideImageWrapEl = getElementById('meeting-slide-image-wrap');
   const slideImageEl = getElementById('meeting-slide-image');
+  const slideDeckToggleEl = getElementById('meeting-deck-toggle');
+  const slideDeckPanelEl = getElementById('meeting-deck-panel');
+  const slideDeckPanelMetaEl = getElementById('meeting-deck-panel-meta');
+  const slideDeckAttributionEl = getElementById('meeting-slide-deck-attribution');
   const slideDeckInputEl = getElementById('meeting-slide-deck-input');
   const slideDeckUploadEl = getElementById('meeting-slide-deck-upload');
   const slideDeckResetEl = getElementById('meeting-slide-deck-reset');
+  const slideDeckResetConfirmWrapEl = getElementById('meeting-deck-reset-confirm');
+  const slideDeckResetConfirmEl = getElementById('meeting-slide-deck-reset-confirm');
+  const slideDeckResetCancelEl = getElementById('meeting-slide-deck-reset-cancel');
   const slideDeckErrorEl = getElementById('meeting-slide-deck-error');
   const slidePointerToggleEl = getElementById('meeting-slide-pointer-toggle');
   const slidePointerOverlayEl = getElementById('meeting-slide-pointer-overlay');
@@ -3357,6 +3751,9 @@ export function createPrivateMeetingRuntime({
   const notesMetaEl = getElementById('meeting-notes-meta');
   const notesSaveStateEl = getElementById('meeting-notes-save-state');
   const notesLockNoticeEl = getElementById('meeting-notes-lock-notice');
+  const notesConflictBannerEl = getElementById('meeting-notes-conflict-banner');
+  const notesConflictTextEl = getElementById('meeting-notes-conflict-text');
+  const notesLoadLatestEl = getElementById('meeting-notes-load-latest');
   const notesTitleInputEl = getElementById('meeting-notes-title-input');
   const notesBodyInputEl = getElementById('meeting-notes-body-input');
   const notesSaveEl = getElementById('meeting-notes-save');
@@ -3390,8 +3787,15 @@ export function createPrivateMeetingRuntime({
     slideFooterEl,
     slideImageWrapEl,
     slideImageEl,
+    slideDeckToggleEl,
+    slideDeckPanelEl,
+    slideDeckPanelMetaEl,
+    slideDeckAttributionEl,
     slideDeckUploadEl,
     slideDeckResetEl,
+    slideDeckResetConfirmWrapEl,
+    slideDeckResetConfirmEl,
+    slideDeckResetCancelEl,
     slideDeckErrorEl,
     slidePointerToggleEl,
     slidePointerOverlayEl,
@@ -3434,6 +3838,9 @@ export function createPrivateMeetingRuntime({
     notesMetaEl,
     notesSaveStateEl,
     notesLockNoticeEl,
+    notesConflictBannerEl,
+    notesConflictTextEl,
+    notesLoadLatestEl,
     notesTitleInputEl,
     notesBodyInputEl,
     notesSaveEl,
@@ -3794,11 +4201,33 @@ export function createPrivateMeetingRuntime({
         void handleDeckFileSelection(files);
       }
     });
+    slideDeckToggleEl?.addEventListener('click', () => {
+      controller.toggleDeckPanel();
+    });
+    slideDeckPanelEl?.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && controller.handleEscape()) {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+      }
+    });
     slideDeckResetEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
       if (!activeZone) return;
       setDeckErrorMessage('', { announce: false });
-      triggerMeetingDeckReset?.(activeZone.id);
+      controller.setDeckResetConfirmOpen(true, { restoreFocus: true });
+    });
+    slideDeckResetCancelEl?.addEventListener('click', () => {
+      controller.setDeckResetConfirmOpen(false, { restoreFocus: true });
+    });
+    slideDeckResetConfirmEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone) return;
+      setDeckErrorMessage('', { announce: false });
+      controller.setDeckResetConfirmOpen(false, { restoreFocus: true });
+      const sent = triggerMeetingDeckReset?.(activeZone.id);
+      if (sent === false && !isSlideLockedByOther(activeZone.id)) {
+        setDeckErrorMessage(translate('meeting.deckResetErrorOffline'), { announce: false });
+      }
     });
     slidePrevEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
@@ -4074,19 +4503,16 @@ export function createPrivateMeetingRuntime({
       if (validated.title === current.title && validated.body === current.body) {
         notesDrafts.delete(spotId);
         if (isActiveSpot) {
-          controller.setNotesDirty(false);
+          controller.syncNotes(spotId, { forceSync: true });
         }
         return false;
       }
-      if (draft?.conflict) {
-        if (!explicit) return false;
-        draft.baseRevision = current.revision;
-        draft.conflict = false;
-      }
+      const wasConflict = Boolean(draft?.conflict);
+      if (wasConflict && !explicit) return false;
       if (!draft) {
         draft = upsertNotesDraft(spotId, rawTitle, rawBody);
       }
-      const baseRevision = draft.baseRevision;
+      const baseRevision = wasConflict ? current.revision : draft.baseRevision;
       draft.inFlight = {
         title: validated.title,
         body: validated.body,
@@ -4107,6 +4533,9 @@ export function createPrivateMeetingRuntime({
           controller.setNotesDirty(true);
         }
         return false;
+      }
+      if (wasConflict) {
+        draft.baseRevision = current.revision;
       }
       draft.pendingOffline = false;
       return true;
@@ -4139,6 +4568,22 @@ export function createPrivateMeetingRuntime({
     notesTitleInputEl?.addEventListener('input', handleNotesInput);
     notesBodyInputEl?.addEventListener('input', handleNotesInput);
 
+    notesLoadLatestEl?.addEventListener('click', () => {
+      cancelNotesAutoSave();
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      const draft = notesDrafts.get(activeZone.id) ?? null;
+      if (!draft?.conflict) return;
+      notesDrafts.delete(activeZone.id);
+      controller.syncNotes(activeZone.id, { forceSync: true });
+      dispatchMeetingToast(
+        translate('meeting.notesLabel'),
+        translate('meeting.notesLoadedLatestToast'),
+        MEETING_NOTES_ANNOUNCE_KEY,
+        { showToast, announcer },
+      );
+    });
+
     notesSaveEl?.addEventListener('click', () => {
       commitNotesDraft({ explicit: true });
     });
@@ -4147,6 +4592,7 @@ export function createPrivateMeetingRuntime({
       cancelNotesAutoSave();
       const activeZone = getActiveZone();
       if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      if (notesDrafts.get(activeZone.id)?.conflict) return;
       const current = getMeetingNotes(activeZone.id);
       if (!current.title && !current.body) return;
       triggerMeetingNotesAction?.(activeZone.id, {
@@ -4505,6 +4951,15 @@ export function createPrivateMeetingRuntime({
           t: translate,
         });
       case 'meeting_deck':
+        if (packet.action === 'error') {
+          const activeZone = getActiveZone();
+          if (!activeZone || (packet.spotId && packet.spotId !== activeZone.id)) return false;
+          controller.cancelDeckResetConfirm();
+          const errorMsg = mapDeckErrorCode(packet.error);
+          setDeckErrorMessage(errorMsg);
+          packetShowToast?.(translate('toast.meetingTitle'), errorMsg, { announce: false });
+          return true;
+        }
         return applyMeetingDeckPacket(packet, {
           spots: meetingSpots,
           self,
@@ -4517,6 +4972,7 @@ export function createPrivateMeetingRuntime({
           announcer: packetAnnouncer,
           onDeckUpdated: (_deck, slide, spot) => {
             setDeckErrorMessage('', { announce: false });
+            controller.cancelDeckResetConfirm();
             controller.syncSlide(spot.id, slide);
           },
           t: translate,
@@ -4676,6 +5132,7 @@ export function createPrivateMeetingRuntime({
           blockedPeers,
           quietMode,
           meetingWhiteboards,
+          pendingWhiteboardSyncs,
           showToast: packetShowToast,
           announcer: packetAnnouncer,
           onWhiteboardUpdated: (_board, spot) => {
@@ -4755,6 +5212,7 @@ export function createPrivateMeetingRuntime({
     meetingTimers.clear();
     meetingNotes.clear();
     meetingWhiteboards.clear();
+    pendingWhiteboardSyncs.clear();
     meetingPointers.clear();
     notesDrafts.clear();
     controller.reset();
@@ -4795,6 +5253,7 @@ export function createPrivateMeetingRuntime({
       if (localPointerEnabled) disableLocalPointer({ emitHide: true });
       controller.collapsePanels(options);
     },
+    handleEscape: () => controller.handleEscape(),
     reset,
   };
 }
