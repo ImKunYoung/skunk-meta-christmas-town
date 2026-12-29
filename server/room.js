@@ -3428,11 +3428,35 @@ export function attachRoom(http, publicOrigin, options = {}) {
       });
     }
 
-    function handleMeetingDeck(peer, message) {
+    function handleMeetingDeck(socket, peer, message) {
       if (message.action !== 'reset') return;
-      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId, { allowHostBypass: true });
+      if (peer.riding) return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
       if (!spot) return;
-      if (!consumeToken(peer.rateLimits.meetingDeck)) return;
+      if (isMeetingSpotLockedByOther(spot.id, peer.player.id) && !isRoomHost(peer)) {
+        send(
+          socket,
+          JSON.stringify({
+            type: 'meeting_deck',
+            action: 'error',
+            spotId: spot.id,
+            error: 'presenter_locked',
+          }),
+        );
+        return;
+      }
+      if (!consumeToken(peer.rateLimits.meetingDeck)) {
+        send(
+          socket,
+          JSON.stringify({
+            type: 'meeting_deck',
+            action: 'error',
+            spotId: spot.id,
+            error: 'rate_limited',
+          }),
+        );
+        return;
+      }
       clearMeetingDeck(spot.id);
       meetingSlides[spot.id] = 0;
       clearMeetingPointerForSpot(spot.id);
@@ -4130,7 +4154,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'transit') handleTransit(socket, peer, message);
       if (message.type === 'teleport') handleTeleport(socket, peer, message);
       if (message.type === 'meeting_slide') handleMeetingSlide(peer, message);
-      if (message.type === 'meeting_deck') handleMeetingDeck(peer, message);
+      if (message.type === 'meeting_deck') handleMeetingDeck(socket, peer, message);
       if (message.type === 'meeting_poll') handleMeetingPoll(peer, message);
       if (message.type === 'meeting_timer') handleMeetingTimer(peer, message);
       if (message.type === 'meeting_notes') handleMeetingNotes(socket, peer, message);
