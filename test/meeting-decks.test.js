@@ -744,6 +744,306 @@ test('activating #meeting-slide-deck-upload synchronously triggers #meeting-slid
   assert.match(payload.markdown, /# Agenda/);
 });
 
+test('MEETING_SLIDE_READER_HTML moves deck actions out of #meeting-slide-body into collapsible #meeting-deck-panel', () => {
+  const bodyStart = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-slide-body"');
+  const timerStart = MEETING_SLIDE_READER_HTML.indexOf('id="meeting-timer-body"');
+  assert.ok(bodyStart !== -1 && timerStart > bodyStart);
+  const slideBodyMarkup = MEETING_SLIDE_READER_HTML.slice(bodyStart, timerStart);
+
+  assert.doesNotMatch(slideBodyMarkup, /meeting-slide-deck-actions/);
+  assert.doesNotMatch(slideBodyMarkup, /id="meeting-slide-deck-upload"/);
+  assert.doesNotMatch(slideBodyMarkup, /id="meeting-slide-deck-reset"/);
+  assert.match(slideBodyMarkup, /id="meeting-slide-deck-attribution"/);
+
+  assert.match(
+    MEETING_SLIDE_READER_HTML,
+    /id="meeting-deck-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="meeting-deck-panel"/,
+  );
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-deck-panel"[^>]*\bhidden\b/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-deck-format-hint"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /20 slides, 5 MB/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-deck-reset-confirm"[^>]*\bhidden\b/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-slide-deck-reset-confirm"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-slide-deck-reset-cancel"/);
+});
+
+test('createPresentationScreens exposes deckUpdatedByName for custom decks', async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 0,
+            font: '',
+            createLinearGradient: () => ({ addColorStop() {} }),
+            fillRect() {},
+            strokeRect() {},
+            measureText: (txt) => ({ width: String(txt).length * 8 }),
+            fillText() {},
+          };
+        },
+      };
+    },
+  };
+  try {
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
+    const screens = createPresentationScreens(new THREE.Scene());
+    const slide = screens.setDeck(CONSEJO.id, {
+      id: 'deck-attr',
+      title: 'Bridge Restoration Plan',
+      updatedByName: 'Luis',
+      slides: [{ kind: 'text', title: 'Slide One', subtitle: '', bullets: ['Inspection'] }],
+    });
+    assert.equal(slide.deckTitle, 'Bridge Restoration Plan');
+    assert.equal(slide.deckUpdatedByName, 'Luis');
+    const resetSlide = screens.setDeck(CONSEJO.id, null);
+    assert.equal(resetSlide.deckUpdatedByName, '');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('collapsible deck panel hides from locked-out attendees, displays custom attribution, and requires two-step inline reset confirmation', async () => {
+  const makeInteractiveEl = (id, { hidden = false } = {}) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    return {
+      id,
+      hidden,
+      disabled: false,
+      textContent: '',
+      value: '',
+      files: [],
+      dataset: {},
+      focused: false,
+      addEventListener(type, handler) {
+        const list = listeners.get(type) ?? [];
+        list.push(handler);
+        listeners.set(type, list);
+      },
+      dispatch(type, event = {}) {
+        for (const handler of listeners.get(type) ?? []) {
+          handler(event);
+        }
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      focus() {
+        this.focused = true;
+      },
+      replaceChildren() {},
+    };
+  };
+
+  const els = new Map([
+    ['meeting-slide-reader', makeInteractiveEl('meeting-slide-reader', { hidden: true })],
+    ['meeting-slide-toggle', makeInteractiveEl('meeting-slide-toggle')],
+    ['meeting-slide-body', makeInteractiveEl('meeting-slide-body', { hidden: true })],
+    ['meeting-slide-title', makeInteractiveEl('meeting-slide-title')],
+    ['meeting-slide-subtitle', makeInteractiveEl('meeting-slide-subtitle')],
+    ['meeting-slide-bullets', makeInteractiveEl('meeting-slide-bullets')],
+    ['meeting-slide-footer', makeInteractiveEl('meeting-slide-footer')],
+    ['meeting-deck-toggle', makeInteractiveEl('meeting-deck-toggle')],
+    ['meeting-deck-panel', makeInteractiveEl('meeting-deck-panel', { hidden: true })],
+    ['meeting-deck-panel-meta', makeInteractiveEl('meeting-deck-panel-meta')],
+    [
+      'meeting-slide-deck-attribution',
+      makeInteractiveEl('meeting-slide-deck-attribution', { hidden: true }),
+    ],
+    ['meeting-slide-deck-upload', makeInteractiveEl('meeting-slide-deck-upload')],
+    ['meeting-slide-deck-reset', makeInteractiveEl('meeting-slide-deck-reset', { hidden: true })],
+    [
+      'meeting-deck-reset-confirm',
+      makeInteractiveEl('meeting-deck-reset-confirm', { hidden: true }),
+    ],
+    ['meeting-slide-deck-reset-confirm', makeInteractiveEl('meeting-slide-deck-reset-confirm')],
+    ['meeting-slide-deck-reset-cancel', makeInteractiveEl('meeting-slide-deck-reset-cancel')],
+    ['meeting-slide-deck-error', makeInteractiveEl('meeting-slide-deck-error', { hidden: true })],
+  ]);
+
+  let activeZone = CONSEJO;
+  let resetCalls = 0;
+  let resetReturnValue = true;
+  const toasts = [];
+  const customSlide = {
+    spotId: CONSEJO.id,
+    index: 0,
+    total: 3,
+    kind: 'text',
+    title: 'Upcoming Bridge Restoration',
+    subtitle: '',
+    bullets: ['Structural inspection begins Monday'],
+    footer: 'SLIDE 1 / 3',
+    deckId: 'deck-bridge',
+    deckTitle: 'Bridge Restoration Plan',
+    deckUpdatedByName: 'Luis',
+    isCustomDeck: true,
+  };
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => els.get('meeting-slide-reader'),
+    getElementById: (id) => els.get(id) ?? null,
+    getActiveZone: () => activeZone,
+    getSelf: () => ({ id: 'self-1', name: 'Ana' }),
+    getWorld: () => ({ getMeetingSlide: () => customSlide }),
+    triggerMeetingDeckReset: () => {
+      resetCalls += 1;
+      return resetReturnValue;
+    },
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    t: translateHud,
+  });
+
+  runtime.setActiveZone(CONSEJO);
+  assert.equal(els.get('meeting-deck-toggle').hidden, false);
+  assert.equal(els.get('meeting-deck-panel').hidden, true);
+  assert.equal(els.get('meeting-slide-deck-attribution').hidden, false);
+  assert.equal(
+    els.get('meeting-slide-deck-attribution').textContent,
+    'Bridge Restoration Plan · Shared by Luis',
+  );
+  assert.equal(
+    els.get('meeting-deck-panel-meta').textContent,
+    'Bridge Restoration Plan · Shared by Luis',
+  );
+
+  // Open collapsible Deck panel
+  els.get('meeting-deck-toggle').dispatch('click');
+  assert.equal(els.get('meeting-deck-panel').hidden, false);
+  assert.equal(els.get('meeting-deck-toggle').getAttribute('aria-expanded'), 'true');
+  assert.equal(els.get('meeting-slide-deck-reset').hidden, false);
+  assert.equal(els.get('meeting-deck-reset-confirm').hidden, true);
+
+  // Clicking Reset deck opens inline confirmation without sending reset
+  els.get('meeting-slide-deck-reset').dispatch('click');
+  assert.equal(resetCalls, 0);
+  assert.equal(els.get('meeting-deck-reset-confirm').hidden, false);
+  assert.equal(els.get('meeting-slide-deck-reset').hidden, true);
+
+  // Clicking Cancel closes confirmation without sending reset
+  els.get('meeting-slide-deck-reset-cancel').dispatch('click');
+  assert.equal(resetCalls, 0);
+  assert.equal(els.get('meeting-deck-reset-confirm').hidden, true);
+  assert.equal(els.get('meeting-slide-deck-reset').hidden, false);
+
+  // Pressing Escape cancels confirmation first, then closes panel on second Escape
+  els.get('meeting-slide-deck-reset').dispatch('click');
+  assert.equal(els.get('meeting-deck-reset-confirm').hidden, false);
+  els.get('meeting-deck-panel').dispatch('keydown', { key: 'Escape' });
+  assert.equal(els.get('meeting-deck-reset-confirm').hidden, true);
+  assert.equal(els.get('meeting-deck-panel').hidden, false);
+  els.get('meeting-deck-panel').dispatch('keydown', { key: 'Escape' });
+  assert.equal(els.get('meeting-deck-panel').hidden, true);
+
+  // Reopen, open confirmation, and close via Deck toggle -> auto-cancels confirmation
+  els.get('meeting-deck-toggle').dispatch('click');
+  els.get('meeting-slide-deck-reset').dispatch('click');
+  assert.equal(els.get('meeting-deck-reset-confirm').hidden, false);
+  els.get('meeting-deck-toggle').dispatch('click');
+  assert.equal(els.get('meeting-deck-panel').hidden, true);
+  assert.equal(els.get('meeting-deck-reset-confirm').hidden, true);
+
+  // Reopen and confirm reset -> invokes triggerMeetingDeckReset once
+  els.get('meeting-deck-toggle').dispatch('click');
+  els.get('meeting-slide-deck-reset').dispatch('click');
+  els.get('meeting-slide-deck-reset-confirm').dispatch('click');
+  assert.equal(resetCalls, 1);
+  assert.equal(els.get('meeting-deck-reset-confirm').hidden, true);
+
+  // Offline reset displays reset-specific offline error copy
+  resetReturnValue = false;
+  els.get('meeting-slide-deck-reset').dispatch('click');
+  els.get('meeting-slide-deck-reset-confirm').dispatch('click');
+  assert.equal(resetCalls, 2);
+  assert.equal(els.get('meeting-slide-deck-error').hidden, false);
+  assert.equal(
+    els.get('meeting-slide-deck-error').textContent,
+    translateHud('meeting.deckResetErrorOffline'),
+  );
+
+  // Targeted rate-limit error packet renders localized rate-limit error message
+  const handled = runtime.applyPacket({
+    type: 'meeting_deck',
+    action: 'error',
+    spotId: CONSEJO.id,
+    error: 'rate_limited',
+  });
+  assert.equal(handled, true);
+  assert.equal(
+    els.get('meeting-slide-deck-error').textContent,
+    translateHud('meeting.deckErrorRateLimited'),
+  );
+  assert.equal(toasts.at(-1)?.detail, translateHud('meeting.deckErrorRateLimited'));
+
+  // Remote presenter lock hides Deck toggle and closes Deck panel for locked-out attendee
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: CONSEJO.id,
+    presenterId: 'other-presenter',
+    presenterName: 'Luis',
+  });
+  assert.equal(els.get('meeting-deck-toggle').hidden, true);
+  assert.equal(els.get('meeting-deck-panel').hidden, true);
+  assert.equal(els.get('meeting-slide-deck-upload').hidden, true);
+
+  // Leaving meeting zone clears panel and attribution
+  activeZone = null;
+  runtime.setActiveZone(null);
+  assert.equal(els.get('meeting-deck-panel').hidden, true);
+  assert.equal(els.get('meeting-slide-deck-attribution').hidden, true);
+});
+
+test('server handleMeetingDeck sends targeted error packets when locked or rate-limited', async (t) => {
+  const { origin } = await startServer(t);
+  const presenter = await joinPeer(t, origin, 'Ana');
+  const attendee = await joinPeer(t, origin, 'Beto');
+  await presenter.teleportToSpot(CONSEJO.id);
+  await attendee.teleportToSpot(CONSEJO.id);
+
+  // Presenter claims lock -> attendee reset receives targeted presenter_locked error packet
+  presenter.send({ type: 'meeting_slide', action: 'claim', spotId: CONSEJO.id });
+  await attendee.take('meeting_presenter');
+
+  attendee.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
+  const lockedErr = await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'error');
+  assert.equal(lockedErr.spotId, CONSEJO.id);
+  assert.equal(lockedErr.error, 'presenter_locked');
+
+  // Presenter exhausts deck rate-limit burst (3) -> 4th reset receives targeted rate_limited error packet
+  for (let i = 0; i < 3; i += 1) {
+    presenter.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
+    await presenter.take((m) => m.type === 'meeting_deck' && m.action === 'reset');
+  }
+  presenter.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
+  const rateLimitErr = await presenter.take(
+    (m) => m.type === 'meeting_deck' && m.action === 'error',
+  );
+  assert.equal(rateLimitErr.spotId, CONSEJO.id);
+  assert.equal(rateLimitErr.error, 'rate_limited');
+});
+
+test('meeting.deckResetErrorOffline is localized in both English and Korean', () => {
+  assert.equal(
+    translateHud('meeting.deckResetErrorOffline', {}, 'en'),
+    'Reconnect to the room before resetting the slide deck.',
+  );
+  const koMsg = translateHud('meeting.deckResetErrorOffline', {}, 'ko');
+  assert.match(koMsg, /[가-힣]/);
+  assert.notEqual(koMsg, translateHud('meeting.deckErrorOffline', {}, 'ko'));
+});
+
 test('unauthenticated and unauthorized deck requests return uniform 401 responses for existing unlisted and nonexistent rooms', async (t) => {
   const { origin } = await startServer(t);
   await joinPeer(t, origin, 'Host', 'secret-standup', { unlisted: true });
