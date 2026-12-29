@@ -7582,7 +7582,11 @@ export function createHudSession(bridge) {
     if (!emotePickerPopover || !emotePickerToggle) return;
     const next = Boolean(open);
     if (next) ensureEmotePickerGrid();
-    emotePickerPopover.hidden = !next;
+    setElementHidden(emotePickerPopover, !next, {
+      doc: document,
+      candidates: [emotePickerToggle],
+      fallback: focusWorld,
+    });
     emotePickerToggle.setAttribute('aria-expanded', String(next));
     emotePickerToggle.dataset.open = next ? 'true' : 'false';
     if (emoteBar) {
@@ -11598,7 +11602,7 @@ export function createHudSession(bridge) {
       const emoji = reactionBtn.dataset.emoteReaction;
       overlayManager.close('emote-picker-popover', {
         reason: 'programmatic',
-        restoreFocus: false,
+        restoreFocus: event.detail === 0,
       });
       sendEmote(emoji);
       releaseHudFocus(event);

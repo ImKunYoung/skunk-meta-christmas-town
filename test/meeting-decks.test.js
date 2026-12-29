@@ -743,3 +743,179 @@ test('activating #meeting-slide-deck-upload synchronously triggers #meeting-slid
   assert.equal(payload.title, 'agenda');
   assert.match(payload.markdown, /# Agenda/);
 });
+
+test('starting a custom deck upload moves focus from #meeting-slide-deck-upload to #meeting-slide-toggle before disabling', async () => {
+  const events = [];
+  const doc = {
+    body: { id: 'body', tagName: 'BODY' },
+    activeElement: null,
+    contains(target) {
+      return Boolean(target?.isConnected);
+    },
+  };
+  doc.activeElement = doc.body;
+
+  const makeFocusableEl = (id, tagName = 'BUTTON') => {
+    const listeners = new Map();
+    let disabled = false;
+    const el = {
+      id,
+      tagName,
+      hidden: false,
+      inert: false,
+      isConnected: true,
+      ownerDocument: doc,
+      parentElement: null,
+      textContent: '',
+      value: '',
+      files: [],
+      dataset: {},
+      get disabled() {
+        return disabled;
+      },
+      set disabled(val) {
+        disabled = Boolean(val);
+        events.push(`${id}.disabled=${disabled}`);
+      },
+      focus() {
+        doc.activeElement = el;
+        events.push(`${id}.focus`);
+      },
+      contains(node) {
+        return node === el;
+      },
+      addEventListener(type, handler) {
+        const list = listeners.get(type) ?? [];
+        list.push(handler);
+        listeners.set(type, list);
+      },
+      dispatch(type, event = {}) {
+        for (const handler of listeners.get(type) ?? []) {
+          handler(event);
+        }
+      },
+      click() {},
+      setAttribute() {},
+      removeAttribute() {},
+      replaceChildren() {},
+    };
+    return el;
+  };
+
+  const slideToggleEl = makeFocusableEl('meeting-slide-toggle', 'BUTTON');
+  const slideBodyEl = makeFocusableEl('meeting-slide-body', 'DIV');
+  const slideDeckUploadEl = makeFocusableEl('meeting-slide-deck-upload', 'BUTTON');
+  const slideDeckInputEl = makeFocusableEl('meeting-slide-deck-input', 'INPUT');
+  const slideDeckErrorEl = makeFocusableEl('meeting-slide-deck-error', 'P');
+  const worldCanvas = makeFocusableEl('scene', 'CANVAS');
+
+  const elements = new Map([
+    ['meeting-slide-toggle', slideToggleEl],
+    ['meeting-slide-body', slideBodyEl],
+    ['meeting-slide-deck-upload', slideDeckUploadEl],
+    ['meeting-slide-deck-input', slideDeckInputEl],
+    ['meeting-slide-deck-error', slideDeckErrorEl],
+  ]);
+
+  let worldFocusCalls = 0;
+  const focusWorld = () => {
+    worldFocusCalls += 1;
+    worldCanvas.focus();
+  };
+
+  let releaseFetch = null;
+  let fetchStartedResolve = null;
+  let fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
+  });
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => null,
+    getElementById: (id) => elements.get(id) ?? null,
+    getActiveZone: () => CONSEJO,
+    getSelf: () => ({ id: 'p1', name: 'Ana' }),
+    getRoomId: () => 'main',
+    getSessionToken: () => 'tok-123',
+    focusWorld,
+    fetchFn: async () => {
+      fetchStartedResolve();
+      await new Promise((resolve) => {
+        releaseFetch = resolve;
+      });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true };
+        },
+      };
+    },
+  });
+  runtime.setActiveZone(CONSEJO);
+  slideBodyEl.hidden = false;
+
+  const makeMarkdownFile = () => [
+    {
+      name: 'agenda.md',
+      type: 'text/markdown',
+      async text() {
+        return '# Agenda\n- Item 1';
+      },
+    },
+  ];
+
+  // 1. Upload while slideDeckUploadEl is focused moves focus to slideToggleEl BEFORE disabling
+  slideDeckUploadEl.focus();
+  events.length = 0;
+  slideDeckInputEl.files = makeMarkdownFile();
+  slideDeckInputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.equal(slideDeckUploadEl.disabled, true);
+  assert.equal(doc.activeElement, slideToggleEl);
+  assert.equal(worldFocusCalls, 0);
+  assert.deepEqual(events.slice(0, 2), [
+    'meeting-slide-toggle.focus',
+    'meeting-slide-deck-upload.disabled=true',
+  ]);
+
+  releaseFetch();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(slideDeckUploadEl.disabled, false);
+
+  // 2. When slideToggleEl is hidden, focus falls back to slideBodyEl
+  slideToggleEl.hidden = true;
+  fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
+  });
+  slideDeckUploadEl.focus();
+  slideDeckInputEl.files = makeMarkdownFile();
+  slideDeckInputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.equal(slideDeckUploadEl.disabled, true);
+  assert.equal(doc.activeElement, slideBodyEl);
+  assert.equal(worldFocusCalls, 0);
+
+  releaseFetch();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(slideDeckUploadEl.disabled, false);
+
+  // 3. When both slideToggleEl and slideBodyEl are hidden, focus falls back to focusWorld
+  slideBodyEl.hidden = true;
+  fetchStarted = new Promise((resolve) => {
+    fetchStartedResolve = resolve;
+  });
+  slideDeckUploadEl.focus();
+  slideDeckInputEl.files = makeMarkdownFile();
+  slideDeckInputEl.dispatch('change');
+  await fetchStarted;
+
+  assert.equal(slideDeckUploadEl.disabled, true);
+  assert.equal(doc.activeElement, worldCanvas);
+  assert.equal(worldFocusCalls, 1);
+
+  releaseFetch();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(slideDeckUploadEl.disabled, false);
+});

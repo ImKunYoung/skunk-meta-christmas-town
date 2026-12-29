@@ -3502,7 +3502,11 @@ export function createPrivateMeetingRuntime({
     }
     deckUploadInFlight = true;
     if (slideDeckUploadEl) {
-      slideDeckUploadEl.disabled = true;
+      setElementDisabled(slideDeckUploadEl, true, {
+        doc: resolveDoc(slideDeckUploadEl, slideToggleEl, slideBodyEl),
+        candidates: [slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
       slideDeckUploadEl.textContent = translate('meeting.deckUploading');
     }
     try {
