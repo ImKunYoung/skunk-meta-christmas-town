@@ -2806,6 +2806,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       timer.unref?.();
       resumeSessions.set(token, {
         ip: peer.ip,
+        passcodeGeneration,
         id: peer.player.id,
         name: peer.player.name,
         color: peer.player.color,
@@ -2837,6 +2838,27 @@ export function attachRoom(http, publicOrigin, options = {}) {
       clearTimeout(record.timer);
       resumeSessions.delete(token);
       globalResumeSessions.delete(token);
+    }
+
+    function clearAllResumeSessions() {
+      for (const [token, record] of resumeSessions) {
+        clearTimeout(record.timer);
+        globalResumeSessions.delete(token);
+      }
+      resumeSessions.clear();
+    }
+
+    function peekResumeSession(token, ip) {
+      if (typeof token !== 'string' || !token) return null;
+      const record = resumeSessions.get(token);
+      if (!record) return null;
+      if (record.passcodeGeneration !== passcodeGeneration) {
+        clearResumeSession(token);
+        scheduleIdleReclaim();
+        return null;
+      }
+      if (record.ip !== ip) return null;
+      return record;
     }
 
     function findPeerById(targetId) {
@@ -2968,8 +2990,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const existingPeers = [...players.values()];
       const existing = existingPeers.map((peer) => peer.player);
       clearPreJoinTimer(socket);
-      const record =
-        typeof resumeToken === 'string' && resumeToken ? resumeSessions.get(resumeToken) : null;
+      const record = peekResumeSession(resumeToken, ip);
       let resumed = false;
       let pose;
       let playerId;
@@ -5535,6 +5556,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
               passcodeSalt = hashed.salt;
               passcodeHash = hashed.hash;
               passcodeGeneration += 1;
+              clearAllResumeSessions();
               if (!wasMicsLocked && micsLocked) {
                 enforceMicsLockedForAudience(socket, peer);
               }
@@ -5567,6 +5589,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           passcodeSalt = null;
           passcodeHash = null;
           passcodeGeneration += 1;
+          clearAllResumeSessions();
           changed = true;
         }
         if (!wasMicsLocked && micsLocked) {
@@ -5862,11 +5885,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       admissionTokens.clear();
       knockDenyCooldownByIp.clear();
       kickedById.clear();
-      for (const [token, record] of resumeSessions) {
-        clearTimeout(record.timer);
-        globalResumeSessions.delete(token);
-      }
-      resumeSessions.clear();
+      clearAllResumeSessions();
     }
 
     function getEmptyOrder() {
@@ -5900,6 +5919,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return verifyPasscodeHashBounded(passcode, salt, hash);
       },
       getOccupantPreview,
+      peekResumeSession,
       clearResumeSession,
       scheduleIdleReclaim,
       getEmptyOrder,
@@ -5941,7 +5961,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       );
     }
     const hasValidResume = Boolean(
-      joinOptions.resumeToken && existing.resumeSessions.has(joinOptions.resumeToken),
+      joinOptions.resumeToken &&
+        existing.peekResumeSession(joinOptions.resumeToken, joinOptions.ip),
     );
     let admissionRecord = !hasValidResume
       ? existing.peekAdmissionToken(joinOptions.admissionToken, joinOptions.ip)

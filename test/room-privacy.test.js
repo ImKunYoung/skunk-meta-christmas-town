@@ -9,12 +9,14 @@ import { startEarlyRoomJoin } from '../src/room-occupancy.js';
 import { createRoomChipReconciler } from '../src/room-switcher.js';
 
 async function startTestServer(options = {}) {
-  const { http, stop } = createCityServer(null, {
+  const { publicOrigin = null, ...rest } = options;
+  const parsedOrigin = typeof publicOrigin === 'string' ? new URL(publicOrigin) : publicOrigin;
+  const { http, stop } = createCityServer(parsedOrigin, {
     maxConnectionsPerIp: 32,
     maxPlayersPerIp: 32,
     joinRateBurst: 64,
     joinRateIntervalMs: 500,
-    ...options,
+    ...rest,
   });
   http.listen(0, '127.0.0.1');
   await once(http, 'listening');
@@ -26,12 +28,12 @@ async function startTestServer(options = {}) {
   };
 }
 
-function connectClient(wsOrigin, origin, roomId = 'main') {
+function connectClient(wsOrigin, origin, roomId = 'main', extraHeaders = {}) {
   const url =
     roomId && roomId !== 'main'
       ? `${wsOrigin}/room?room=${encodeURIComponent(roomId)}`
       : `${wsOrigin}/room`;
-  const ws = new WebSocket(url, { headers: { origin } });
+  const ws = new WebSocket(url, { headers: { origin, ...extraHeaders } });
   const queue = [];
   const waiters = [];
 
@@ -1445,4 +1447,149 @@ test('createHudRoomSwitcherController shows live occupancy/badges for non-hosts 
     globalThis.window = prevWindow;
     globalThis.WebSocket = prevWebSocket;
   }
+});
+
+test('resumeToken is rejected after host sets or rotates a passcode', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  // 1. Unlocked room without passcode: visitor joins, disconnects, host sets passcode
+  const host = connectClient(srv.wsOrigin, srv.origin, 'resume-passcode-room');
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host' });
+  await host.nextPacket((p) => p.type === 'welcome');
+
+  const visitor = connectClient(srv.wsOrigin, srv.origin, 'resume-passcode-room');
+  t.after(() => visitor.close(true));
+  await visitor.ready();
+  visitor.send({ type: 'join', name: 'Visitor' });
+  const visitorWelcome = await visitor.nextPacket((p) => p.type === 'welcome');
+  const firstResumeToken = visitorWelcome.resumeToken;
+
+  // Visitor disconnects unexpectedly (stores resume session at generation 0)
+  await visitor.close(false);
+
+  // Host sets an initial passcode (increments passcodeGeneration to 1 and invalidates stale resumes)
+  host.send({ type: 'room_settings', passcode: 'initial-pass-1' });
+  const setSettings = await host.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(setSettings.roomSettings.hasPasscode, true);
+
+  // Stale resumeToken must be rejected with passcode_required
+  const staleAfterSet = connectClient(srv.wsOrigin, srv.origin, 'resume-passcode-room');
+  t.after(() => staleAfterSet.close(true));
+  await staleAfterSet.ready();
+  staleAfterSet.send({ type: 'join', name: 'Visitor', resumeToken: firstResumeToken });
+  const setErr = await staleAfterSet.nextPacket((p) => p.type === 'error');
+  assert.equal(setErr.code, 'passcode_required');
+  await staleAfterSet.close();
+
+  // 2. Visitor joins with the initial passcode, disconnects, then host rotates the passcode
+  const authedVisitor = connectClient(srv.wsOrigin, srv.origin, 'resume-passcode-room');
+  t.after(() => authedVisitor.close(true));
+  await authedVisitor.ready();
+  authedVisitor.send({ type: 'join', name: 'Visitor', passcode: 'initial-pass-1' });
+  const authedWelcome = await authedVisitor.nextPacket((p) => p.type === 'welcome');
+  assert.equal(authedWelcome.resumed, false);
+  const secondResumeToken = authedWelcome.resumeToken;
+
+  await authedVisitor.close(false);
+
+  host.send({ type: 'room_settings', passcode: 'rotated-pass-2' });
+  const rotatedSettings = await host.nextPacket((p) => p.type === 'room_settings');
+  assert.equal(rotatedSettings.roomSettings.hasPasscode, true);
+
+  // Stale resumeToken from before rotation must be rejected with passcode_required
+  const staleAfterRotate = connectClient(srv.wsOrigin, srv.origin, 'resume-passcode-room');
+  t.after(() => staleAfterRotate.close(true));
+  await staleAfterRotate.ready();
+  staleAfterRotate.send({ type: 'join', name: 'Visitor', resumeToken: secondResumeToken });
+  const rotateErr = await staleAfterRotate.nextPacket((p) => p.type === 'error');
+  assert.equal(rotateErr.code, 'passcode_required');
+  await staleAfterRotate.close();
+
+  // Rejoining with the rotated passcode succeeds (as a fresh join, not resuming the stale session)
+  const rejoined = connectClient(srv.wsOrigin, srv.origin, 'resume-passcode-room');
+  t.after(() => rejoined.close(true));
+  await rejoined.ready();
+  rejoined.send({
+    type: 'join',
+    name: 'Visitor',
+    passcode: 'rotated-pass-2',
+    resumeToken: secondResumeToken,
+  });
+  const rejoinedWelcome = await rejoined.nextPacket((p) => p.type === 'welcome');
+  assert.equal(rejoinedWelcome.resumed, false);
+  assert.notEqual(rejoinedWelcome.self.id, authedWelcome.self.id);
+});
+
+test('resumeToken is bound to client IP across locked, passcode-protected, and open rooms', async (t) => {
+  const pubOrigin = 'https://town.example';
+  const srv = await startTestServer({ publicOrigin: pubOrigin });
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, pubOrigin, 'resume-ip-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.10.0.1',
+  });
+  t.after(() => host.close(true));
+  await host.ready();
+  host.send({ type: 'join', name: 'Host', passcode: 'secret-pass' });
+  await host.nextPacket((p) => p.type === 'welcome');
+
+  const visitor = connectClient(srv.wsOrigin, pubOrigin, 'resume-ip-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.10.0.2',
+  });
+  t.after(() => visitor.close(true));
+  await visitor.ready();
+  visitor.send({ type: 'join', name: 'Visitor', passcode: 'secret-pass' });
+  const visitorWelcome = await visitor.nextPacket((p) => p.type === 'welcome');
+  const visitorResumeToken = visitorWelcome.resumeToken;
+
+  // Host locks room without changing passcode, then visitor disconnects unexpectedly
+  host.send({ type: 'room_settings', locked: true });
+  await host.nextPacket((p) => p.type === 'room_settings');
+  await visitor.close(false);
+
+  // Different IP presenting visitor's valid resumeToken is rejected
+  const otherIp = connectClient(srv.wsOrigin, pubOrigin, 'resume-ip-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.10.0.99',
+  });
+  t.after(() => otherIp.close(true));
+  await otherIp.ready();
+  otherIp.send({ type: 'join', name: 'OtherIp', resumeToken: visitorResumeToken });
+  const otherIpErr = await otherIp.nextPacket((p) => p.type === 'error');
+  assert.equal(otherIpErr.code, 'room_locked');
+  await otherIp.close();
+
+  // Legitimate visitor from the same IP can still resume while locked (token was not consumed by otherIp)
+  const sameIpResume = connectClient(srv.wsOrigin, pubOrigin, 'resume-ip-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.10.0.2',
+  });
+  t.after(() => sameIpResume.close(true));
+  await sameIpResume.ready();
+  sameIpResume.send({ type: 'join', name: 'Visitor', resumeToken: visitorResumeToken });
+  const sameIpWelcome = await sameIpResume.nextPacket((p) => p.type === 'welcome');
+  assert.equal(sameIpWelcome.resumed, true);
+  assert.equal(sameIpWelcome.self.id, visitorWelcome.self.id);
+  const nextVisitorToken = sameIpWelcome.resumeToken;
+
+  // Unlock and clear passcode, then verify another IP still cannot hijack saved player state via resumeToken
+  host.send({ type: 'room_settings', locked: false, passcode: '' });
+  await host.nextPacket((p) => p.type === 'room_settings');
+  await sameIpResume.close(false);
+
+  const openOtherIp = connectClient(srv.wsOrigin, pubOrigin, 'resume-ip-room', {
+    Host: 'town.example',
+    'X-Forwarded-For': '10.10.0.99',
+  });
+  t.after(() => openOtherIp.close(true));
+  await openOtherIp.ready();
+  openOtherIp.send({ type: 'join', name: 'OtherIp', resumeToken: nextVisitorToken });
+  const openOtherWelcome = await openOtherIp.nextPacket((p) => p.type === 'welcome');
+  assert.equal(openOtherWelcome.resumed, false);
+  assert.notEqual(openOtherWelcome.self.id, visitorWelcome.self.id);
 });
