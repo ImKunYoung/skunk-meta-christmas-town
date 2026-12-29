@@ -5169,7 +5169,12 @@ export function createHudSession(bridge) {
         const matchedDistrict =
           currentArea && npcArea && currentArea === npcArea ? currentArea : '';
         const allowContext = act.npc.lineCursor > 0;
-        const coreLineCount = act.npc?.def?.lines?.length ?? 0;
+        const coreLineCount =
+          (typeof localizeNpc === 'function' && act.npc?.def
+            ? localizeNpc(act.npc.def)?.lines?.length
+            : undefined) ??
+          act.npc?.def?.lines?.length ??
+          0;
         const allowRepeat =
           allowContext && coreLineCount > 0 && act.npc.lineCursor >= coreLineCount;
         const hasMeaningfulDiscovery =
