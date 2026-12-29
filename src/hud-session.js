@@ -5533,8 +5533,11 @@ export function createHudSession(bridge) {
   function ensureChatImageController() {
     if (chatImageController) return Promise.resolve(chatImageController);
     if (!chatImageControllerPromise) {
-      chatImageControllerPromise = import('./chat-images.js')
-        .then(({ createChatImageController }) => {
+      chatImageControllerPromise = Promise.all([
+        import('./chat-images.css'),
+        import('./chat-images.js'),
+      ])
+        .then(([, { createChatImageController }]) => {
           chatImageController = createChatImageController({
             hud,
             overlayManager,

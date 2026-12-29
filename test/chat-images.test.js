@@ -10,6 +10,8 @@ import {
   normalizeChatAttachmentMetadata,
 } from '../shared/chat-attachments.js';
 import { populateChatLine } from '../src/chat-format.js';
+import { createChatImageController } from '../src/chat-images.js';
+import { createHudOverlayManager } from '../src/hud-controls.js';
 import { VALID_JPEG_BYTES, VALID_PNG_BYTES, VALID_WEBP_BYTES } from './helpers/image-fixtures.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
@@ -1028,4 +1030,341 @@ test('abandoned unattached chat assets are cleaned up on chat_paused error and p
     headers: { 'X-Coco-Session-Token': host.welcome.resumeToken },
   });
   assert.equal(bobAttachedGet.status, 200);
+});
+
+test('chat lightbox wires createModalDialogShell inertness, Tab/Shift+Tab focus trap, standard close reasons, and deleted-message fallback focus', (t) => {
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+  };
+  t.after(() => {
+    if (prevWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = prevWindow;
+    }
+  });
+
+  const docListeners = new Map();
+  const byId = new Map();
+  const doc = {
+    activeElement: null,
+    defaultView: globalThis.window,
+    getElementById(id) {
+      return byId.get(id) ?? null;
+    },
+    createElement(tagName) {
+      return makeEl(tagName);
+    },
+    contains(target) {
+      return Boolean(target && body.contains(target));
+    },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of docListeners.get(event.type) ?? []) fn(event);
+    },
+  };
+
+  function makeEl(tagName, { id = '', className = '', attrs = {} } = {}) {
+    const listeners = new Map();
+    const attrMap = new Map(Object.entries(attrs));
+    const el = {
+      tagName: tagName.toUpperCase(),
+      id,
+      className,
+      hidden: false,
+      disabled: false,
+      inert: false,
+      isConnected: true,
+      parentElement: null,
+      children: [],
+      dataset: {},
+      style: {
+        color: '',
+        removeProperty(prop) {
+          if (prop === 'color') this.color = '';
+        },
+      },
+      ownerDocument: doc,
+      focusCalls: [],
+      setAttribute(name, value) {
+        attrMap.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrMap.has(name) ? attrMap.get(name) : null;
+      },
+      hasAttribute(name) {
+        if (name === 'disabled') return Boolean(el.disabled);
+        return attrMap.has(name);
+      },
+      removeAttribute(name) {
+        attrMap.delete(name);
+        if (name === 'src') delete el.src;
+      },
+      append(...nodes) {
+        for (const child of nodes) {
+          child.parentElement = el;
+          child.isConnected = true;
+          el.children.push(child);
+        }
+      },
+      insertBefore(node, ref) {
+        node.parentElement = el;
+        node.isConnected = true;
+        const idx = el.children.indexOf(ref);
+        if (idx === -1) el.children.push(node);
+        else el.children.splice(idx, 0, node);
+        return node;
+      },
+      remove() {
+        if (el.parentElement) {
+          el.parentElement.children = el.parentElement.children.filter((c) => c !== el);
+          el.parentElement = null;
+        }
+        el.isConnected = false;
+      },
+      contains(target) {
+        if (!target) return false;
+        if (target === el) return true;
+        return el.children.some((child) => child.contains(target));
+      },
+      closest(selector) {
+        let cur = el;
+        while (cur) {
+          if (selector.includes('[hidden]') && cur.hidden) return cur;
+          if (selector.includes('[inert]') && cur.inert) return cur;
+          if (
+            selector.includes('[aria-hidden="true"]') &&
+            cur.getAttribute('aria-hidden') === 'true'
+          ) {
+            return cur;
+          }
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const matches = [];
+        const walk = (node) => {
+          for (const child of node.children) {
+            if (selector.includes('button') && child.tagName === 'BUTTON') {
+              matches.push(child);
+            }
+            walk(child);
+          }
+        };
+        walk(el);
+        return matches;
+      },
+      getBoundingClientRect() {
+        return { width: 40, height: 40 };
+      },
+      focus(opts) {
+        el.focusCalls.push(opts);
+        doc.activeElement = el;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatch(type, extra = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ type, target: el, ...extra });
+        }
+      },
+    };
+    if (id) byId.set(id, el);
+    return el;
+  }
+
+  // 2-level DOM hierarchy: body -> [world, livePolite, hud -> [chatPanel, liveStatus, chatLightbox]]
+  const body = makeEl('body');
+  const world = makeEl('canvas', { id: 'world' });
+  const livePolite = makeEl('div', { id: 'hud-live-polite', attrs: { 'aria-live': 'polite' } });
+  const hud = makeEl('div', { id: 'hud' });
+  const chatPanel = makeEl('section', { id: 'chat-panel' });
+  const chatBody = makeEl('div', { id: 'chat-body' });
+  const chatForm = makeEl('form', { id: 'chat-form' });
+  const chatInput = makeEl('input', { id: 'chat-input' });
+  const thumbBtn = makeEl('button', { className: 'chat-attachment-btn' });
+  const liveStatus = makeEl('div', { id: 'hud-status', attrs: { role: 'status' } });
+
+  const lightboxEl = makeEl('div', {
+    id: 'chat-lightbox',
+    className: 'chat-lightbox',
+    attrs: { role: 'dialog', 'aria-modal': 'true' },
+  });
+  lightboxEl.hidden = true;
+  const lightboxCard = makeEl('div', { className: 'chat-lightbox-card' });
+  const lightboxClose = makeEl('button', {
+    id: 'chat-lightbox-close',
+    className: 'chat-lightbox-close',
+  });
+  const lightboxImg = makeEl('img', { id: 'chat-lightbox-img' });
+  const lightboxAuthor = makeEl('span', { id: 'chat-lightbox-author' });
+  const lightboxSep = makeEl('span', { id: 'chat-lightbox-sep' });
+  const lightboxCaption = makeEl('span', { id: 'chat-lightbox-caption' });
+  const lightboxTime = makeEl('time', { id: 'chat-lightbox-time' });
+
+  lightboxCard.append(
+    lightboxClose,
+    lightboxImg,
+    lightboxAuthor,
+    lightboxSep,
+    lightboxCaption,
+    lightboxTime,
+  );
+  lightboxEl.append(lightboxCard);
+  chatForm.append(chatInput);
+  chatBody.append(thumbBtn, chatForm);
+  chatPanel.append(chatBody);
+  hud.append(chatPanel, liveStatus, lightboxEl);
+  body.append(world, livePolite, hud);
+
+  let focusWorldCount = 0;
+  const overlayManager = createHudOverlayManager({
+    doc,
+    canvas: world,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      world.focus({ preventScroll: true });
+    },
+  });
+  t.after(() => overlayManager.destroy());
+
+  const controller = createChatImageController({
+    hud,
+    overlayManager,
+    t: (key) => key,
+    formatChatTime: () => '9:42 PM',
+    doc,
+    fetchFn: null,
+  });
+
+  const payload = {
+    messageId: 'msg-img-1',
+    name: 'Mateo',
+    color: '#f4b860',
+    text: 'Plaza lights',
+    timestamp: Date.now(),
+    attachment: {
+      assetId: 'asset-1',
+      url: '/api/rooms/main/chat-assets/asset-1',
+      alt: 'plaza.png',
+    },
+  };
+
+  // 1. Opening lightbox sets 2-level inert on non-live siblings, skips live regions, and focuses close button
+  thumbBtn.focus();
+  controller.openLightbox(payload, thumbBtn);
+  assert.equal(lightboxEl.hidden, false);
+  assert.equal(chatPanel.inert, true);
+  assert.equal(world.inert, true);
+  assert.equal(livePolite.inert, false);
+  assert.equal(liveStatus.inert, false);
+  assert.equal(doc.activeElement, lightboxClose);
+
+  // 2. Tab and Shift+Tab remain trapped on #chat-lightbox-close
+  let tabPrevented = false;
+  doc.dispatchEvent({
+    type: 'keydown',
+    key: 'Tab',
+    shiftKey: false,
+    preventDefault() {
+      tabPrevented = true;
+    },
+  });
+  assert.equal(tabPrevented, true);
+  assert.equal(doc.activeElement, lightboxClose);
+
+  let shiftTabPrevented = false;
+  doc.dispatchEvent({
+    type: 'keydown',
+    key: 'Tab',
+    shiftKey: true,
+    preventDefault() {
+      shiftTabPrevented = true;
+    },
+  });
+  assert.equal(shiftTabPrevented, true);
+  assert.equal(doc.activeElement, lightboxClose);
+
+  // 3. Escape closes lightbox, clears inert, and restores focus to .chat-attachment-btn
+  assert.equal(overlayManager.handleEscape(), true);
+  assert.equal(lightboxEl.hidden, true);
+  assert.equal(chatPanel.inert, false);
+  assert.equal(world.inert, false);
+  assert.equal(doc.activeElement, thumbBtn);
+
+  // 4. Keyboard activation (detail === 0) of #chat-lightbox-close restores focus to .chat-attachment-btn
+  controller.openLightbox(payload, thumbBtn);
+  assert.equal(doc.activeElement, lightboxClose);
+  lightboxClose.dispatch('click', { detail: 0 });
+  assert.equal(lightboxEl.hidden, true);
+  assert.equal(chatPanel.inert, false);
+  assert.equal(world.inert, false);
+  assert.equal(doc.activeElement, thumbBtn);
+
+  // 5. Pointer click (detail > 0) on #chat-lightbox-close focuses #world
+  const prevWorldCount = focusWorldCount;
+  controller.openLightbox(payload, thumbBtn);
+  lightboxClose.dispatch('click', { detail: 1 });
+  assert.equal(lightboxEl.hidden, true);
+  assert.equal(chatPanel.inert, false);
+  assert.equal(world.inert, false);
+  assert.equal(focusWorldCount, prevWorldCount + 1);
+  assert.equal(doc.activeElement, world);
+
+  // 6. Clicking inside .chat-lightbox-card does NOT dismiss; clicking backdrop (#chat-lightbox) focuses #world
+  controller.openLightbox(payload, thumbBtn);
+  lightboxEl.dispatch('click', { target: lightboxCard, detail: 1 });
+  assert.equal(lightboxEl.hidden, false);
+  assert.equal(chatPanel.inert, true);
+
+  lightboxEl.dispatch('click', { target: lightboxEl, detail: 1 });
+  assert.equal(lightboxEl.hidden, true);
+  assert.equal(chatPanel.inert, false);
+  assert.equal(world.inert, false);
+  assert.equal(focusWorldCount, prevWorldCount + 2);
+  assert.equal(doc.activeElement, world);
+
+  // 7. handleMessageDeleted closes open lightbox and falls back to #chat-input when opener is detached
+  controller.openLightbox(payload, thumbBtn);
+  assert.equal(doc.activeElement, lightboxClose);
+  thumbBtn.remove();
+  controller.handleMessageDeleted('msg-img-1', payload.attachment.url);
+  assert.equal(lightboxEl.hidden, true);
+  assert.equal(chatPanel.inert, false);
+  assert.equal(world.inert, false);
+  assert.equal(doc.activeElement, chatInput);
+
+  // 8. When #chat-input is also hidden, handleMessageDeleted falls back to focusWorld()
+  chatInput.hidden = true;
+  controller.openLightbox(payload, thumbBtn);
+  assert.equal(doc.activeElement, lightboxClose);
+  const beforeDeletedWorldCount = focusWorldCount;
+  controller.handleMessageDeleted('msg-img-1', payload.attachment.url);
+  assert.equal(lightboxEl.hidden, true);
+  assert.equal(focusWorldCount, beforeDeletedWorldCount + 1);
+  assert.equal(doc.activeElement, world);
+
+  // 9. reset() keeps restoreFocus: false and does not steal focus
+  chatInput.hidden = false;
+  controller.openLightbox(payload, thumbBtn);
+  assert.equal(doc.activeElement, lightboxClose);
+  const beforeResetWorldCount = focusWorldCount;
+  controller.reset();
+  assert.equal(lightboxEl.hidden, true);
+  assert.equal(chatPanel.inert, false);
+  assert.equal(focusWorldCount, beforeResetWorldCount);
+  assert.equal(doc.activeElement, lightboxClose);
 });

@@ -260,12 +260,17 @@ export function createHudOverlayManager({
     if (!entry || !isOverlayOpen(entry)) return false;
     const opener = entry.lastOpener;
     entry.lastOpener = null;
-    if (reason === 'programmatic' && restoreFocus !== false) {
+    const hadContainedFocus =
+      !entry.isDetails &&
+      reason === 'programmatic' &&
+      restoreFocus !== false &&
+      containsTarget(entry.element, doc?.activeElement);
+    if (entry.isDetails && reason === 'programmatic' && restoreFocus !== false) {
       restoreFocusBeforeHide(entry.element, {
         doc,
         candidates: [opener, entry.trigger, entry.fallbackTrigger],
         fallback: focusWorld,
-        excludeSummary: entry.isDetails,
+        excludeSummary: true,
       });
     }
     if (entry.isDetails) {
@@ -273,6 +278,20 @@ export function createHudOverlayManager({
       entry.onClose?.({ reason });
     } else {
       entry.close?.({ reason, restoreFocus: false });
+      if (hadContainedFocus) {
+        let restored = false;
+        for (const target of [opener, entry.trigger, entry.fallbackTrigger]) {
+          if (containsTarget(entry.element, target)) continue;
+          if (isFocusableElement(target, doc)) {
+            target.focus({ preventScroll: true });
+            restored = true;
+            break;
+          }
+        }
+        if (!restored) {
+          focusWorld();
+        }
+      }
       entry.onClose?.({ reason });
     }
     syncExpandedState(id);
