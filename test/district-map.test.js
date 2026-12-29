@@ -1348,10 +1348,10 @@ test('District Map tracks Residents and Alebrijes progress, subtabs, selection, 
   }
 });
 
-test('District Map enables Warp button on all 10 transit pins and invokes onTeleport with targetType transit', async () => {
+test('District Map enables Warp button on all 12 transit pins and invokes onTeleport with targetType transit', async () => {
   const { allTransitPlatforms } = await import('../shared/navigation.js');
   const expectedPlatforms = allTransitPlatforms();
-  assert.equal(expectedPlatforms.length, 10);
+  assert.equal(expectedPlatforms.length, 12);
 
   const teleports = [];
   const harness = setupDistrictMapHarness({
@@ -1542,9 +1542,9 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const landmarkPins = byId.get('modal-map-landmarks').children;
     const transitPins = byId.get('modal-map-transit').children;
     assert.equal(landmarkPins.length, 60);
-    assert.equal(transitPins.length, 10);
+    assert.equal(transitPins.length, 12);
 
-    // Transit filter dims all 59 non-station landmarks and leaves all 10 transit hub pins unobstructed
+    // Transit filter dims all 60 non-station landmarks and leaves all 12 transit hub pins unobstructed
     const filterBar = byId.get('map-filter-bar');
     const transitChip = filterBar
       .querySelectorAll('.map-filter-chip')
@@ -1559,17 +1559,19 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     assert.equal(
       transitPins.every((pin) => !pin.classList.contains('is-dimmed')),
       true,
-      'Transit filter must keep all 10 transit hub pins visible and unobstructed',
+      'Transit filter must keep all 12 transit hub pins visible and unobstructed',
     );
 
-    // Clicking each of the 10 transit pins shows station type, discovery status, Warp, Waypoint, and Copy link
+    // Clicking each of the 12 transit pins shows station type, discovery status, Warp, Waypoint, and Copy link
     const expectedStationByPlatform = {
       'trolley:central': 'grand-central-station',
       'trolley:east': 'station-mirador-este',
       'trolley:north': 'station-panteon-norte',
       'trolley:northwest': 'station-acantilado-noroeste',
+      'trolley:west-mirador': 'station-mirador-oeste',
       'trolley:west': 'station-mercado-oeste',
       'trolley:south': 'station-puerta-sur',
+      'trolley:lower-city': 'station-ciudad-baja',
       'teleferico-norte:start': 'station-crown-hub',
       'teleferico-norte:end': 'station-mirador-estrellas',
       'teleferico-este:start': 'station-crown-hub',
@@ -1618,7 +1620,7 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const crownSpot = spots.find((s) => s.id === 'station-crown-hub');
     const crownTitle = localizeSpot(crownSpot).name;
     const journalBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
-    assert.equal(journalBtns.length, 69, 'Exploration Journal must keep all 69 landmarks');
+    assert.equal(journalBtns.length, 71, 'Exploration Journal must keep all 71 landmarks');
     assert.ok(
       landmarkPins.some((pin) => pin.getAttribute('data-pin-id') === 'east-overlook-pavilion'),
       'expected east-overlook-pavilion landmark pin on district map',
