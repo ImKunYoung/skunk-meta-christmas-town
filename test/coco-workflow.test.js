@@ -21,7 +21,7 @@ function extractJobBlock(workflow, jobName) {
   return workflow.slice(start, end);
 }
 
-test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and preserves deploy-oci serialization', async () => {
+test('coco.yml coalesces main pushes, cancels superseded PRs, isolates workflow_dispatch, and preserves deploy-oci serialization', async () => {
   const workflow = await readFile(cocoWorkflowPath, 'utf8');
   const jobsIndex = workflow.indexOf('\njobs:\n');
   assert.notEqual(jobsIndex, -1, 'Expected jobs section in coco.yml');
@@ -29,7 +29,7 @@ test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and pre
   const topLevel = workflow.slice(0, jobsIndex);
   assert.match(
     topLevel,
-    /^concurrency:\n {2}group: \$\{\{ github\.event_name == 'pull_request' && format\('\{0\}-pr-\{1\}', github\.workflow, github\.event\.pull_request\.number\) \|\| format\('\{0\}-run-\{1\}', github\.workflow, github\.run_id\) \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
+    /^concurrency:\n {2}group: \$\{\{ github\.event_name == 'pull_request' && format\('\{0\}-pr-\{1\}', github\.workflow, github\.event\.pull_request\.number\) \|\| \(github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && format\('\{0\}-main', github\.workflow\)\) \|\| format\('\{0\}-dispatch-\{1\}', github\.workflow, github\.run_id\) \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
   );
 
   const verifyJob = extractJobBlock(workflow, 'verify');
@@ -52,6 +52,19 @@ test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and pre
   assert.match(
     deployOciJob,
     /^\s+concurrency:\n\s+group: coco-oci-production\n\s+cancel-in-progress: false$/m,
+  );
+  assert.match(
+    deployOciJob,
+    /origin_main_sha=\$\(git rev-parse --verify --quiet FETCH_HEAD \|\| git rev-parse --verify --quiet refs\/remotes\/origin\/main \|\| true\)/,
+  );
+  assert.match(
+    deployOciJob,
+    /echo "- \*\*origin\/main HEAD\*\*: \\`\$\{origin_main_sha:-unknown\}\\`"/,
+  );
+  assert.equal(
+    (deployOciJob.match(/>> "\$GITHUB_STEP_SUMMARY"/g) || []).length,
+    2,
+    'Expected deploy-oci freshness check to write step summary for both skipped and proceeding deploys',
   );
 });
 

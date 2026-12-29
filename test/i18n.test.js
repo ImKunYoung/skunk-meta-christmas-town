@@ -2614,3 +2614,55 @@ test('meeting presenter lock announcement includes notes and shared lock banner 
     );
   }
 });
+
+test('configurable push-to-talk keybinding strings interpolate {key} in EN and KO', () => {
+  const prevLocale = getLocale();
+  const keys = [
+    'hud.micModePtt',
+    'hud.pttKey',
+    'hud.pttKeyCustom',
+    'hud.pttKeyCustomCurrent',
+    'hud.pttKeyListening',
+    'hud.pttKeyHint',
+    'hud.pttKeyCaptureHint',
+    'hud.pttKeyReserved',
+    'hud.pttKeySaved',
+    'voice.pttStandbyCount',
+    'voice.pttStandbyPrivateCount',
+    'voice.pttStandbySpotlightCount',
+    'voice.mutedSpeakingPttDetail',
+    'help.keyHoldB',
+  ];
+  try {
+    for (const key of keys) {
+      assert.ok(MESSAGES.en[key], `Missing EN key: ${key}`);
+      assert.ok(MESSAGES.ko[key], `Missing KO key: ${key}`);
+      assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in EN key ${key}`);
+      assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in KO key ${key}`);
+    }
+    setLocale('en');
+    assert.equal(t('hud.micModePtt', { key: 'Space' }), 'Push-to-talk (Hold Space)');
+    assert.equal(t('help.keyHoldB', { key: 'Space' }), 'Hold Space');
+    assert.equal(t('voice.mutedSpeakingPttDetail', { key: 'Space' }), 'Hold Space to speak.');
+    assert.ok(
+      t('voice.pttStandbyCount', { count: 2, full: 3, silent: 12, key: 'Space' }).includes(
+        'Hold Space to speak',
+      ),
+    );
+
+    setLocale('ko');
+    assert.equal(t('hud.micModePtt', { key: 'Space' }), '누르고 말하기 (Space 누르기)');
+    assert.equal(t('help.keyHoldB', { key: 'Space' }), 'Space 누르기');
+    assert.equal(
+      t('voice.mutedSpeakingPttDetail', { key: 'Space' }),
+      '말하려면 Space 키를 누르고 계세요.',
+    );
+    assert.ok(
+      t('voice.pttStandbyCount', { count: 2, full: 3, silent: 12, key: 'Space' }).includes(
+        'Space 키를 눌러 말하기',
+      ),
+    );
+  } finally {
+    setLocale(prevLocale);
+  }
+});
