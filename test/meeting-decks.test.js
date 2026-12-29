@@ -226,12 +226,19 @@ test('Markdown deck upload syncs across peers, cycles exact slide count, and hyd
   const wrappedBack = await attendee.take('meeting_slide');
   assert.equal(wrappedBack.slideIndex, 5);
 
-  // Late joiner receives both active 6-slide custom deck AND slide index 5 (> 4!).
+  // Late joiner at default spawn does not receive out-of-range deck metadata in welcome,
+  // and hydrates both the 6-slide custom deck and slide index 5 via silent sync on approach.
   const lateJoiner = await joinPeer(t, origin, 'Clara');
-  assert.equal(lateJoiner.welcome.meetingSlides[CONSEJO.id], 5);
-  assert.equal(lateJoiner.welcome.meetingDecks[CONSEJO.id].slides.length, 6);
-  assert.equal(lateJoiner.welcome.meetingDecks[CONSEJO.id].title, 'Sprint Review');
+  assert.equal(lateJoiner.welcome.meetingSlides[CONSEJO.id], 0);
+  assert.equal(lateJoiner.welcome.meetingDecks[CONSEJO.id], null);
   assert.equal(lateJoiner.welcome.meetingDecks[MIRADOR.id], null);
+  await lateJoiner.teleportToSpot(CONSEJO.id);
+  const lateSync = await lateJoiner.take('meeting_deck');
+  assert.equal(lateSync.action, 'sync');
+  assert.equal(lateSync.spotId, CONSEJO.id);
+  assert.equal(lateSync.slideIndex, 5);
+  assert.equal(lateSync.deck.slides.length, 6);
+  assert.equal(lateSync.deck.title, 'Sprint Review');
 
   // Cycle forward from 5 -> wraps back to 0.
   presenter.send({ type: 'meeting_slide', action: 'next', spotId: CONSEJO.id });
@@ -742,4 +749,289 @@ test('activating #meeting-slide-deck-upload synchronously triggers #meeting-slid
   const payload = JSON.parse(fetchCalls[0].init.body);
   assert.equal(payload.title, 'agenda');
   assert.match(payload.markdown, /# Agenda/);
+});
+
+test('24-client deck upload and slide flips fan out only to nearby peers and silent sync hydrates approaching and returning peers', async (t) => {
+  const { origin } = await startServer(t, {
+    maxConnectionsPerIp: 32,
+    maxPlayersPerIp: 24,
+    teleportIntervalMs: 0,
+  });
+
+  const peers = [];
+  for (let i = 0; i < 24; i += 1) {
+    const peer = await joinPeer(t, origin, `Peer${i + 1}`);
+    const received = [];
+    peer.ws.on('message', (raw) => {
+      const msg = JSON.parse(raw.toString('utf8'));
+      if (msg.type === 'meeting_deck' || msg.type === 'meeting_slide') {
+        received.push(msg);
+      }
+    });
+    peer.received = received;
+    peers.push(peer);
+  }
+
+  const [presenter, attendee, ...distant] = peers;
+  await presenter.teleportToSpot(CONSEJO.id);
+  await attendee.teleportToSpot(CONSEJO.id);
+
+  // Upload a 2-slide image deck at meeting-consejo.
+  const uploadRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': presenter.welcome.resumeToken,
+    },
+    body: JSON.stringify({
+      title: 'Scoped Visual Deck',
+      slides: [
+        {
+          kind: 'image',
+          title: 'Image 1',
+          alt: 'First diagram',
+          mimeType: 'image/png',
+          data: VALID_PNG_BYTES.toString('base64'),
+        },
+        {
+          kind: 'image',
+          title: 'Image 2',
+          alt: 'Second diagram',
+          mimeType: 'image/webp',
+          data: VALID_WEBP_BYTES.toString('base64'),
+        },
+      ],
+    }),
+  });
+  assert.equal(uploadRes.status, 200);
+  const { deck } = await uploadRes.json();
+
+  await presenter.take((m) => m.type === 'meeting_deck' && m.action === 'upload');
+  await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'upload');
+
+  // Flip to slide 1.
+  presenter.send({ type: 'meeting_slide', action: 'next', spotId: CONSEJO.id });
+  assert.equal((await presenter.take('meeting_slide')).slideIndex, 1);
+  assert.equal((await attendee.take('meeting_slide')).slideIndex, 1);
+
+  // Sync barrier via chat so any unexpected room-wide packet would have arrived at distant peers.
+  presenter.send({ type: 'chat', text: 'fanout-barrier' });
+  await distant[distant.length - 1].take('chat');
+
+  const uploadDeliveries = peers.filter((p) =>
+    p.received.some((m) => m.type === 'meeting_deck' && m.action === 'upload'),
+  ).length;
+  const slideDeliveries = peers.filter((p) =>
+    p.received.some((m) => m.type === 'meeting_slide'),
+  ).length;
+  assert.equal(uploadDeliveries, 2, 'Only presenter and nearby attendee should receive upload');
+  assert.equal(slideDeliveries, 2, 'Only presenter and nearby attendee should receive slide flip');
+  for (const farPeer of distant) {
+    assert.equal(farPeer.received.length, 0, 'Distant peer must receive 0 deck/slide packets');
+  }
+
+  // Distant peer teleports into meeting-consejo -> receives silent sync with active deck + slide 1.
+  const traveler = distant[0];
+  await traveler.teleportToSpot(CONSEJO.id);
+  const syncIn = await traveler.take((m) => m.type === 'meeting_deck' && m.action === 'sync');
+  assert.equal(syncIn.spotId, CONSEJO.id);
+  assert.equal(syncIn.slideIndex, 1);
+  assert.equal(syncIn.deck.id, deck.id);
+  assert.equal(syncIn.deck.slides.length, 2);
+
+  // Traveler leaves for meeting-mirador; presenter resets deck while traveler is away.
+  await traveler.teleportToSpot(MIRADOR.id);
+  traveler.received.length = 0;
+  presenter.send({ type: 'meeting_deck', action: 'reset', spotId: CONSEJO.id });
+  await presenter.take((m) => m.type === 'meeting_deck' && m.action === 'reset');
+  await attendee.take((m) => m.type === 'meeting_deck' && m.action === 'reset');
+  presenter.send({ type: 'chat', text: 'reset-barrier' });
+  await traveler.take('chat');
+  assert.equal(traveler.received.length, 0, 'Away peer must not receive reset while out of range');
+
+  // Returning to meeting-consejo sends a silent sync with deck: null to restore default slides.
+  await traveler.teleportToSpot(CONSEJO.id);
+  const syncReset = await traveler.take((m) => m.type === 'meeting_deck' && m.action === 'sync');
+  assert.equal(syncReset.spotId, CONSEJO.id);
+  assert.equal(syncReset.deck, null);
+  assert.equal(syncReset.slideIndex, 0);
+});
+
+test('applyMeetingDeckPacket handles action sync silently without bell, toast, celebration, or announcement', () => {
+  const bells = [];
+  const toasts = [];
+  const announcements = [];
+  const celebrates = [];
+  const worldCalls = [];
+
+  const world = {
+    setMeetingDeck(spotId, deck, slideIndex) {
+      worldCalls.push({ spotId, deckId: deck?.id ?? null, slideIndex });
+      return {
+        spotId,
+        index: slideIndex,
+        total: deck ? deck.slides.length : 4,
+        kind: 'text',
+        title: deck ? deck.slides[slideIndex].title : 'Default',
+        isCustomDeck: Boolean(deck),
+      };
+    },
+    celebrate(kind, x, north, floor) {
+      celebrates.push({ kind, x, north, floor });
+    },
+  };
+
+  const syncedDeck = applyMeetingDeckPacket(
+    {
+      type: 'meeting_deck',
+      action: 'sync',
+      spotId: CONSEJO.id,
+      slideIndex: 1,
+      deck: {
+        id: 'sync-deck-1',
+        title: 'Synced Deck',
+        slides: [
+          { kind: 'text', title: 'Slide 1', subtitle: '', bullets: ['A'] },
+          { kind: 'text', title: 'Slide 2', subtitle: '', bullets: ['B'] },
+        ],
+      },
+    },
+    {
+      spots: [CONSEJO],
+      self: { id: 'p2', name: 'Beto', x: CONSEJO.x, north: CONSEJO.north, floor: CONSEJO.floor },
+      world,
+      playBell: () => bells.push(true),
+      showToast: (title, detail) => toasts.push({ title, detail }),
+      announcer: { announcePolite: (msg) => announcements.push(msg) },
+    },
+  );
+  assert.equal(syncedDeck, true);
+  assert.deepEqual(worldCalls, [{ spotId: CONSEJO.id, deckId: 'sync-deck-1', slideIndex: 1 }]);
+  assert.equal(bells.length, 0);
+  assert.equal(toasts.length, 0);
+  assert.equal(announcements.length, 0);
+  assert.equal(celebrates.length, 0);
+
+  // Silent reset sync (deck: null) restores defaults without feedback.
+  const syncedReset = applyMeetingDeckPacket(
+    {
+      type: 'meeting_deck',
+      action: 'sync',
+      spotId: CONSEJO.id,
+      slideIndex: 0,
+      deck: null,
+    },
+    {
+      spots: [CONSEJO],
+      self: { id: 'p2', name: 'Beto', x: CONSEJO.x, north: CONSEJO.north, floor: CONSEJO.floor },
+      world,
+      playBell: () => bells.push(true),
+      showToast: (title, detail) => toasts.push({ title, detail }),
+      announcer: { announcePolite: (msg) => announcements.push(msg) },
+    },
+  );
+  assert.equal(syncedReset, true);
+  assert.deepEqual(worldCalls[1], { spotId: CONSEJO.id, deckId: null, slideIndex: 0 });
+  assert.equal(bells.length, 0);
+  assert.equal(toasts.length, 0);
+  assert.equal(announcements.length, 0);
+  assert.equal(celebrates.length, 0);
+});
+
+test('createPresentationScreens defers distant image loads and texture redraws while preserving getSlide metadata', async () => {
+  const prevDoc = globalThis.document;
+  const prevImage = globalThis.Image;
+  const createdImages = [];
+  const drawCalls = [];
+
+  globalThis.Image = class FakeImage {
+    constructor() {
+      this.naturalWidth = 800;
+      this.naturalHeight = 400;
+      this.onload = null;
+      this.onerror = null;
+      this._src = '';
+      createdImages.push(this);
+    }
+    set src(val) {
+      this._src = val;
+    }
+    get src() {
+      return this._src;
+    }
+  };
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 0,
+            font: '',
+            createLinearGradient: () => ({ addColorStop() {} }),
+            fillRect() {
+              drawCalls.push('fillRect');
+            },
+            strokeRect() {},
+            measureText: (txt) => ({ width: String(txt).length * 8 }),
+            fillText() {},
+            drawImage() {
+              drawCalls.push('drawImage');
+            },
+          };
+        },
+      };
+    },
+  };
+
+  try {
+    const { createPresentationScreens } = await import('../src/world.js');
+    const screens = createPresentationScreens(new THREE.Scene(), undefined, {
+      deferOffscreen: true,
+    });
+    // Viewer at default spawn (>160m from both meeting spots).
+    screens.setViewer({ x: 0, north: 3, floor: 0 });
+    drawCalls.length = 0;
+
+    const imageDeck = {
+      id: 'deferred-img-deck',
+      title: 'Deferred Visuals',
+      slides: [
+        {
+          kind: 'image',
+          title: 'Big Slide',
+          alt: 'Deferred chart',
+          url: '/api/rooms/main/meeting-spots/meeting-consejo/deck/deferred-img-deck/assets/a1',
+        },
+      ],
+    };
+
+    const meta = screens.setDeck(CONSEJO.id, imageDeck, 0);
+    assert.equal(meta.kind, 'image');
+    assert.equal(meta.title, 'Big Slide');
+    assert.equal(meta.url, imageDeck.slides[0].url);
+    assert.equal(createdImages.length, 0, 'Distant viewer must not start new Image() fetch');
+    assert.equal(drawCalls.length, 0, 'Distant viewer must not redraw distant CanvasTexture');
+
+    // getSlide still returns accurate metadata while texture load is deferred.
+    const queried = screens.getSlide(CONSEJO.id);
+    assert.equal(queried.deckId, 'deferred-img-deck');
+    assert.equal(queried.title, 'Big Slide');
+    assert.equal(queried.url, imageDeck.slides[0].url);
+
+    // Entering range flushes the dirty screen and initiates the image load.
+    screens.setViewer({ x: CONSEJO.x, north: CONSEJO.north, floor: CONSEJO.floor });
+    assert.equal(createdImages.length, 1);
+    assert.equal(createdImages[0].src, imageDeck.slides[0].url);
+    createdImages[0].onload();
+    assert.ok(drawCalls.includes('drawImage'));
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Image = prevImage;
+  }
 });

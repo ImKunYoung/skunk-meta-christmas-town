@@ -4452,6 +4452,10 @@ test('meeting_slide isolates slide indices per meeting room, supports prev/next 
   );
 
   // Prev from slide 0 at meeting-consejo wraps to slide 3 and leaves meeting-mirador at 0.
+  // Teleport Mateo into meeting-consejo first so he is within screen visibility radius.
+  b.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await b.take('teleport');
+
   a.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
   const consejoPrevForA = await a.take('meeting_slide');
   const consejoPrevForB = await b.take('meeting_slide');
@@ -4484,10 +4488,10 @@ test('meeting_slide isolates slide indices per meeting room, supports prev/next 
 
   // Teleport Mateo to Sala Mirador and advance without explicit spotId (resolves nearest meeting spot).
   // Sala Mirador starts independently at 0, so next advances it to 1 without altering meeting-consejo.
+  // Luna is in meeting-consejo (~122m away), so she does not receive Sala Mirador's slide broadcast.
   b.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-mirador' });
   await b.take('teleport');
   b.send({ type: 'meeting_slide', action: 'next' });
-  const mirador1ForA = await a.take('meeting_slide');
   const mirador1ForB = await b.take('meeting_slide');
   const expectedMirador1 = {
     type: 'meeting_slide',
@@ -4496,20 +4500,25 @@ test('meeting_slide isolates slide indices per meeting room, supports prev/next 
     presenterName: 'Mateo',
     spotId: 'meeting-mirador',
   };
-  assert.deepEqual(mirador1ForA, expectedMirador1);
   assert.deepEqual(mirador1ForB, expectedMirador1);
 
   // Advance Sala Mirador once more to slide 2 so both rooms hold distinct non-zero indices.
   b.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-mirador' });
-  assert.equal((await a.take('meeting_slide')).slideIndex, 2);
   assert.equal((await b.take('meeting_slide')).slideIndex, 2);
 
-  // Late joiner in the same room receives both rooms' active indices in welcome.meetingSlides.
+  // Late joiner at default spawn receives 0 for out-of-range spots in welcome.meetingSlides,
+  // and receives silent meeting_deck sync packets upon entering each spot.
   const late = await connect(origin, 'Sofia');
   assert.deepEqual(late.welcome.meetingSlides, {
-    'meeting-consejo': 1,
-    'meeting-mirador': 2,
+    'meeting-consejo': 0,
+    'meeting-mirador': 0,
   });
+  late.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await late.take('teleport');
+  const lateConsejoSync = await late.take('meeting_deck');
+  assert.equal(lateConsejoSync.action, 'sync');
+  assert.equal(lateConsejoSync.spotId, 'meeting-consejo');
+  assert.equal(lateConsejoSync.slideIndex, 1);
 
   // A separate room keeps its own independent slide map (both rooms start at 0).
   const otherRoom = await connect(origin, 'Diego', undefined, undefined, undefined, 'studio');
@@ -4519,7 +4528,8 @@ test('meeting_slide isolates slide indices per meeting room, supports prev/next 
   });
   otherRoom.wire.terminate();
 
-  // Reconnecting with a resumeToken also receives the current per-room meetingSlides map.
+  // Reconnecting with a resumeToken inside meeting-mirador receives meeting-mirador's active index
+  // in welcome.meetingSlides (while out-of-range meeting-consejo stays 0 until approached).
   const resumeToken = b.welcome.resumeToken;
   const bClosed = once(b.wire, 'close');
   b.wire.close(1000);
@@ -4534,21 +4544,27 @@ test('meeting_slide isolates slide indices per meeting room, supports prev/next 
   const reconnectedB = await connect(origin, 'Mateo', undefined, resumeToken);
   assert.equal(reconnectedB.welcome.resumed, true);
   assert.deepEqual(reconnectedB.welcome.meetingSlides, {
-    'meeting-consejo': 2,
+    'meeting-consejo': 0,
     'meeting-mirador': 2,
   });
 
-  // Rewinding meeting-consejo leaves meeting-mirador at 2.
+  // Rewinding meeting-consejo updates nearby peers (Luna and Sofia) and leaves meeting-mirador at 2.
   fakeNow += 1000;
   a.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
   assert.equal((await a.take('meeting_slide')).slideIndex, 1);
-  assert.equal((await reconnectedB.take('meeting_slide')).slideIndex, 1);
+  assert.equal((await late.take('meeting_slide')).slideIndex, 1);
 
   const checkSync = await connect(origin, 'Elena');
   assert.deepEqual(checkSync.welcome.meetingSlides, {
-    'meeting-consejo': 1,
-    'meeting-mirador': 2,
+    'meeting-consejo': 0,
+    'meeting-mirador': 0,
   });
+  checkSync.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-mirador' });
+  await checkSync.take('teleport');
+  const checkMiradorSync = await checkSync.take('meeting_deck');
+  assert.equal(checkMiradorSync.action, 'sync');
+  assert.equal(checkMiradorSync.spotId, 'meeting-mirador');
+  assert.equal(checkMiradorSync.slideIndex, 2);
 
   a.wire.terminate();
   late.wire.terminate();
@@ -4567,6 +4583,8 @@ test('meeting_slide enforces per-peer token-bucket rate limiting without droppin
 
   presenter.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
   await presenter.take('teleport');
+  listener.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await listener.take('teleport');
 
   // Sending 6 rapid meeting_slide requests at the same timestamp broadcasts only the initial burst (3).
   for (let i = 0; i < 6; i++) {

@@ -2337,15 +2337,25 @@ export function applyMeetingDeckPacket(
     t: translate = t,
   } = {},
 ) {
-  if (!packet || (packet.action !== 'upload' && packet.action !== 'reset')) return false;
+  if (
+    !packet ||
+    (packet.action !== 'upload' && packet.action !== 'reset' && packet.action !== 'sync')
+  ) {
+    return false;
+  }
   const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
   const normalizedDeck =
-    packet.action === 'upload' ? normalizeMeetingDeckMetadata(packet.deck) : null;
+    packet.action === 'upload' || packet.action === 'sync'
+      ? normalizeMeetingDeckMetadata(packet.deck)
+      : null;
   if (packet.action === 'upload' && !normalizedDeck) return false;
   const slideIndex = Number.isInteger(packet.slideIndex) ? packet.slideIndex : 0;
   const slide = world?.setMeetingDeck?.(spot.id, normalizedDeck, slideIndex) ?? null;
   onDeckUpdated?.(normalizedDeck, slide, spot, packet.action);
+  if (packet.action === 'sync') {
+    return true;
+  }
   dispatchMeetingPacketFeedback(
     packet,
     spot,

@@ -1548,9 +1548,26 @@ const DEFAULT_MEETING_SCREEN_MOUNTS = [
   { spotId: 'meeting-mirador', x: 186, y: 10.65, north: 186.64 },
 ];
 
-export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
+export function createPresentationScreens(
+  scene,
+  mounts = meetingScreenDefs,
+  { deferOffscreen = false } = {},
+) {
   const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
   const screens = new Map();
+  let viewer = null;
+  let trackViewer = Boolean(deferOffscreen);
+  let activeSpotId = null;
+
+  function shouldRender(screen) {
+    if (!trackViewer || activeSpotId === screen.spotId) return true;
+    const m = screen.mount;
+    if (!viewer) return false;
+    if (!m) return true;
+    const dx = viewer.x - m.x;
+    const dn = viewer.north - m.north;
+    return Math.abs(viewer.floor - (m.y - 2.55)) <= 2.4 && dx * dx + dn * dn <= 1600;
+  }
 
   function currentSlides() {
     return buildPresentationSlides(getLocale());
@@ -1598,6 +1615,11 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     const slides = getScreenSlides(screen);
     const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
     screen.slideIdx = idx;
+    if (!shouldRender(screen)) {
+      screen.dirty = true;
+      return formatSlidePayload(screen, slides, idx);
+    }
+    screen.dirty = false;
     const s = slides[idx];
     const { ctx, tex } = screen;
     const accent = s.accent || '#45fff4';
@@ -1611,30 +1633,22 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     ctx.strokeRect(14, 14, 740, 356);
     const footerText = formatSlideFooter(s, idx, slides.length);
     if (s.kind === 'image' && s.url) {
-      const boxX = 28;
-      const boxY = 26;
-      const boxW = 712;
-      const boxH = 296;
       ctx.fillStyle = '#0d0720';
-      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.fillRect(28, 26, 712, 296);
       let cached = screen.imageCache.get(s.url);
       if (!cached && typeof Image === 'function') {
         const deckId = screen.customDeck?.id ?? null;
         const img = new Image();
         cached = { img, status: 'loading' };
         screen.imageCache.set(s.url, cached);
-        img.onload = () => {
-          cached.status = 'loaded';
+        const onDone = (status) => {
+          cached.status = status;
           if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
             renderScreen(screen);
           }
         };
-        img.onerror = () => {
-          cached.status = 'error';
-          if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
-            renderScreen(screen);
-          }
-        };
+        img.onload = () => onDone('loaded');
+        img.onerror = () => onDone('error');
         img.src = s.url;
       }
       if (
@@ -1644,12 +1658,16 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
       ) {
         const iw = cached.img.naturalWidth;
         const ih = cached.img.naturalHeight;
-        const scale = Math.min(boxW / iw, boxH / ih);
+        const scale = Math.min(712 / iw, 296 / ih);
         const dw = Math.max(1, Math.round(iw * scale));
         const dh = Math.max(1, Math.round(ih * scale));
-        const dx = boxX + Math.round((boxW - dw) / 2);
-        const dy = boxY + Math.round((boxH - dh) / 2);
-        ctx.drawImage?.(cached.img, dx, dy, dw, dh);
+        ctx.drawImage?.(
+          cached.img,
+          28 + Math.round((712 - dw) / 2),
+          26 + Math.round((296 - dh) / 2),
+          dw,
+          dh,
+        );
       } else {
         ctx.fillStyle = '#ffe5b0';
         drawFittedText(ctx, s.alt || s.title || '', 48, 178, 672, 20);
@@ -1705,18 +1723,31 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
       scene.add(mesh);
       const screen = {
         spotId: mount.spotId,
-        canvas,
+        mount,
         ctx,
         tex,
-        mat,
-        mesh,
         slideIdx: 0,
         customDeck: null,
         imageCache: new Map(),
+        dirty: false,
       };
       renderScreen(screen);
       screens.set(mount.spotId, screen);
     }
+  }
+
+  function flushVisible() {
+    for (const screen of screens.values()) {
+      if (screen.dirty && shouldRender(screen)) renderScreen(screen);
+    }
+  }
+
+  function applyDeck(screen, deck, slideIndex) {
+    const nextDeck = deck?.slides?.length ? deck : null;
+    if (!nextDeck || screen.customDeck?.id !== nextDeck.id) screen.imageCache.clear();
+    screen.customDeck = nextDeck;
+    screen.slideIdx = normalizeSlideIndex(slideIndex, getScreenSlides(screen).length);
+    return renderScreen(screen);
   }
 
   syncMounts(mounts);
@@ -1760,22 +1791,16 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     },
     setDeck(spotId, deck, slideIndex = 0) {
       const screen = resolveScreen(spotId);
-      if (!screen) return null;
-      screen.imageCache.clear();
-      screen.customDeck = deck?.slides?.length ? deck : null;
-      const slides = getScreenSlides(screen);
-      screen.slideIdx = normalizeSlideIndex(slideIndex, slides.length);
-      return renderScreen(screen);
+      return screen ? applyDeck(screen, deck, slideIndex) : null;
     },
     setDecks(deckMap, slideMap = null) {
       for (const [spotId, screen] of screens) {
-        screen.imageCache.clear();
-        const nextDeck = deckMap && typeof deckMap === 'object' ? deckMap[spotId] : null;
-        screen.customDeck = nextDeck?.slides?.length ? nextDeck : null;
-        const slides = getScreenSlides(screen);
         const raw = slideMap && typeof slideMap === 'object' ? slideMap[spotId] : screen.slideIdx;
-        screen.slideIdx = normalizeSlideIndex(Number.isInteger(raw) ? raw : 0, slides.length);
-        renderScreen(screen);
+        applyDeck(
+          screen,
+          deckMap && typeof deckMap === 'object' ? deckMap[spotId] : null,
+          Number.isInteger(raw) ? raw : 0,
+        );
       }
     },
     stepSlide(spotId, delta = 1) {
@@ -1785,6 +1810,15 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
       const step = delta < 0 ? -1 : 1;
       screen.slideIdx = normalizeSlideIndex(screen.slideIdx + step, slides.length);
       return renderScreen(screen);
+    },
+    setViewer(player) {
+      trackViewer = true;
+      viewer = player && Number.isFinite(player.x + player.north + player.floor) ? player : null;
+      flushVisible();
+    },
+    setActiveSpot(spotId) {
+      activeSpotId = typeof spotId === 'string' && spotId ? spotId : null;
+      flushVisible();
     },
     refreshLocale() {
       for (const screen of screens.values()) {
@@ -1970,7 +2004,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const fireflies = createWonderlandFireflies();
   scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
 
-  const screens = createPresentationScreens(scene);
+  const screens = createPresentationScreens(scene, meetingScreenDefs, { deferOffscreen: true });
   let voiceRangeHalo = null;
   let voiceRangeState = {
     micState: 'off',
@@ -2476,6 +2510,7 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     setLocalPlayer(player) {
       characters.setLocalPlayer(player);
+      screens.setViewer(player);
     },
     triggerLocalEmote(emote, origin = null) {
       characters.triggerLocalEmote(emote);
@@ -2622,24 +2657,13 @@ export function createWorld(canvas, names, initialGraphics) {
     onStationChime(cb) {
       stationChimeCb = cb;
     },
-    stepMeetingSlide(spotId, delta = 1) {
-      return screens.stepSlide(spotId, delta);
-    },
-    setMeetingSlide(spotId, index) {
-      return screens.setSlide(spotId, index);
-    },
-    setMeetingSlides(slideMap) {
-      screens.setSlides(slideMap);
-    },
-    setMeetingDeck(spotId, deck, slideIndex = 0) {
-      return screens.setDeck(spotId, deck, slideIndex);
-    },
-    setMeetingDecks(deckMap, slideMap = null) {
-      screens.setDecks(deckMap, slideMap);
-    },
-    getMeetingSlide(spotId) {
-      return screens.getSlide(spotId);
-    },
+    stepMeetingSlide: screens.stepSlide,
+    setMeetingSlide: screens.setSlide,
+    setMeetingSlides: screens.setSlides,
+    setMeetingDeck: screens.setDeck,
+    setMeetingDecks: screens.setDecks,
+    setActiveMeetingSpot: screens.setActiveSpot,
+    getMeetingSlide: screens.getSlide,
     refreshLocale() {
       screens.refreshLocale();
       npcSystem?.refreshLocale();
@@ -2861,6 +2885,7 @@ export function createWorld(canvas, names, initialGraphics) {
 
       let showLocal = false;
       if (player) {
+        screens.setViewer(player);
         const { x, north, floor } = player;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
         eyeHeight += (goalEye - eyeHeight) * Math.min(1, dt * 7);
