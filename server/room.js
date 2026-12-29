@@ -37,6 +37,8 @@ import {
   MEETING_SCREEN_WS_NON_SIGNAL_MAX_BYTES,
   MEETING_SLIDE_ALT_MAX_LENGTH,
   MEETING_SLIDE_TITLE_MAX_LENGTH,
+  MEETING_WHITEBOARD_MAX_HISTORY,
+  MEETING_WHITEBOARD_MAX_ITEMS,
   MEETING_WHITEBOARD_MAX_STROKES,
   normalizeMeetingDeckTitle,
   normalizeMeetingSlideText,
@@ -46,6 +48,8 @@ import {
   validateMeetingPointerCoords,
   validateMeetingScreenAction,
   validateMeetingScreenSignal,
+  validateMeetingWhiteboardItem,
+  validateMeetingWhiteboardItemPatch,
   validateMeetingWhiteboardStroke,
   validatePollDraft,
   validateTextSlideDeck,
@@ -63,11 +67,14 @@ import {
 import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CUSTOM_STATUS_TEXT_MAX,
+  isStatusExpired,
   isValidCustomStatusEmoji,
   isValidPresenceStatus,
+  MAX_STATUS_AUTO_CLEAR_MS,
   normalizeCustomStatusEmoji,
   normalizeCustomStatusText,
   normalizePresenceStatus,
+  normalizeStatusExpiresAt,
 } from '../shared/presence.js';
 import {
   DEFAULT_ROOM_ID,
@@ -1311,6 +1318,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const meetingWhiteboards = Object.fromEntries(
       MEETING_SPOTS.map((spot) => [spot.id, createEmptyMeetingWhiteboard()]),
     );
+    const meetingWhiteboardHistory = Object.fromEntries(
+      MEETING_SPOTS.map((spot) => [spot.id, new Map()]),
+    );
     const meetingPointers = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
     const meetingScreens = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
 
@@ -1425,6 +1435,74 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return serializeMeetingSpotMap((spotId) => serializeMeetingNote(meetingNotes[spotId]));
     }
 
+    function serializeMeetingWhiteboardItem(item) {
+      if (item.type === 'arrow') {
+        return {
+          id: item.id,
+          type: 'arrow',
+          x: item.x,
+          y: item.y,
+          x2: item.x2,
+          y2: item.y2,
+          color: item.color,
+          text: item.text ?? '',
+          authorId: item.authorId ?? null,
+          authorName: item.authorName ?? '',
+          createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
+          updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : null,
+        };
+      }
+      return {
+        id: item.id,
+        type: item.type,
+        x: item.x,
+        y: item.y,
+        w: item.w,
+        h: item.h,
+        color: item.color,
+        text: item.text ?? '',
+        authorId: item.authorId ?? null,
+        authorName: item.authorName ?? '',
+        createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
+        updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : null,
+      };
+    }
+
+    function getWhiteboardUserHistory(spotId, peerId) {
+      let spotMap = meetingWhiteboardHistory[spotId];
+      if (!spotMap) {
+        spotMap = new Map();
+        meetingWhiteboardHistory[spotId] = spotMap;
+      }
+      let entry = spotMap.get(peerId);
+      if (!entry) {
+        entry = { undo: [], redo: [] };
+        spotMap.set(peerId, entry);
+      }
+      return entry;
+    }
+
+    function pushWhiteboardUserHistory(spotId, peerId, entry) {
+      const history = getWhiteboardUserHistory(spotId, peerId);
+      history.undo.push(entry);
+      if (history.undo.length > MEETING_WHITEBOARD_MAX_HISTORY) {
+        history.undo.splice(0, history.undo.length - MEETING_WHITEBOARD_MAX_HISTORY);
+      }
+      history.redo.length = 0;
+      return history;
+    }
+
+    function clearWhiteboardHistoryForSpot(spotId) {
+      meetingWhiteboardHistory[spotId]?.clear();
+    }
+
+    function clearWhiteboardHistoryForPeer(peerId) {
+      if (!peerId) return;
+      for (const spot of MEETING_SPOTS) {
+        meetingWhiteboardHistory[spot.id]?.delete(peerId);
+      }
+    }
+
     function serializeMeetingWhiteboard(board) {
       const current = board ?? createEmptyMeetingWhiteboard();
       return {
@@ -1440,6 +1518,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
               createdAt: Number.isFinite(stroke.createdAt) ? stroke.createdAt : null,
             }))
           : [],
+        items: Array.isArray(current.items)
+          ? current.items.map((item) => serializeMeetingWhiteboardItem(item))
+          : [],
         revision:
           Number.isInteger(current.revision) && current.revision >= 0 ? current.revision : 0,
         updatedById: current.updatedById ?? null,
@@ -1454,6 +1535,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         revision:
           Number.isInteger(current.revision) && current.revision >= 0 ? current.revision : 0,
         strokeCount: Array.isArray(current.strokes) ? current.strokes.length : 0,
+        itemCount: Array.isArray(current.items) ? current.items.length : 0,
         updatedById: current.updatedById ?? null,
         updatedByName: current.updatedByName ?? '',
         updatedAt: Number.isFinite(current.updatedAt) ? current.updatedAt : null,
@@ -2047,30 +2129,45 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function buildMeetingWhiteboardSyncChunks(spotId, serializedBoard) {
-      const strokes = serializedBoard.strokes;
+      const strokes = Array.isArray(serializedBoard.strokes) ? serializedBoard.strokes : [];
+      const items = Array.isArray(serializedBoard.items) ? serializedBoard.items : [];
       const groups = [];
-      let currentGroup = [];
+      let currentGroup = { strokes: [], items: [] };
       let currentBytes = 256;
       for (let i = 0; i < strokes.length; i += 1) {
         const stroke = strokes[i];
         const strokeBytes = Buffer.byteLength(JSON.stringify(stroke), 'utf8') + 1;
         if (
-          currentGroup.length > 0 &&
-          (currentGroup.length >= MEETING_WHITEBOARD_SYNC_CHUNK_MAX_STROKES ||
+          currentGroup.strokes.length > 0 &&
+          (currentGroup.strokes.length >= MEETING_WHITEBOARD_SYNC_CHUNK_MAX_STROKES ||
             currentBytes + strokeBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES)
         ) {
           groups.push(currentGroup);
-          currentGroup = [];
+          currentGroup = { strokes: [], items: [] };
           currentBytes = 256;
         }
-        currentGroup.push(stroke);
+        currentGroup.strokes.push(stroke);
         currentBytes += strokeBytes;
       }
-      if (currentGroup.length > 0 || groups.length === 0) {
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        const itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+        if (
+          (currentGroup.strokes.length > 0 || currentGroup.items.length > 0) &&
+          currentBytes + itemBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES
+        ) {
+          groups.push(currentGroup);
+          currentGroup = { strokes: [], items: [] };
+          currentBytes = 256;
+        }
+        currentGroup.items.push(item);
+        currentBytes += itemBytes;
+      }
+      if (currentGroup.strokes.length > 0 || currentGroup.items.length > 0 || groups.length === 0) {
         groups.push(currentGroup);
       }
       const chunkCount = groups.length;
-      return groups.map((chunkStrokes, chunkIndex) =>
+      return groups.map((group, chunkIndex) =>
         Buffer.from(
           JSON.stringify({
             type: 'meeting_whiteboard',
@@ -2079,7 +2176,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
             revision: serializedBoard.revision,
             chunkIndex,
             chunkCount,
-            strokes: chunkStrokes,
+            strokes: group.strokes,
+            items: group.items,
             updatedById: serializedBoard.updatedById,
             updatedByName: serializedBoard.updatedByName,
             updatedAt: serializedBoard.updatedAt,
@@ -3001,6 +3099,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         status: normalizePresenceStatus(peer.player.status),
         statusText: normalizeCustomStatusText(peer.player.statusText),
         statusEmoji: normalizeCustomStatusEmoji(peer.player.statusEmoji),
+        statusExpiresAt: normalizeStatusExpiresAt(peer.player.statusExpiresAt, {
+          now: Date.now(),
+          maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+        }),
         ridingVehicleId: peer.riding?.vehicle?.id ?? null,
         quietMode: Boolean(peer.player.quietMode),
         handRaised: Boolean(peer.player.handRaised),
@@ -3121,11 +3223,55 @@ export function attachRoom(http, publicOrigin, options = {}) {
       forEachNearbyPeer(players, socket, peer, callback, maxBacklog, computeDirectionalVoiceVolume);
     }
 
+    function clearPeerStatusExpiryTimer(peer) {
+      if (peer?.statusExpiryTimer) {
+        clearTimeout(peer.statusExpiryTimer);
+        peer.statusExpiryTimer = null;
+      }
+    }
+
+    function schedulePeerStatusExpiryTimer(socket, peer) {
+      clearPeerStatusExpiryTimer(peer);
+      if (disposed || !peer || players.get(socket) !== peer) return;
+      const now = Date.now();
+      const expiresAt = normalizeStatusExpiresAt(peer.player.statusExpiresAt, {
+        now,
+        maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+      });
+      peer.player.statusExpiresAt = expiresAt;
+      if (expiresAt === null) return;
+      const delayMs = Math.max(0, expiresAt - now);
+      const timer = setTimeout(() => {
+        if (peer.statusExpiryTimer === timer) {
+          peer.statusExpiryTimer = null;
+        }
+        if (disposed || players.get(socket) !== peer) return;
+        if (peer.player.statusExpiresAt !== expiresAt) return;
+        peer.player.status = 'active';
+        peer.player.statusText = '';
+        peer.player.statusEmoji = '';
+        peer.player.statusExpiresAt = null;
+        broadcast({
+          type: 'status',
+          id: peer.player.id,
+          status: peer.player.status,
+          afk: peer.player.afk,
+          statusText: peer.player.statusText,
+          statusEmoji: peer.player.statusEmoji,
+          statusExpiresAt: peer.player.statusExpiresAt,
+        });
+      }, delayMs);
+      timer.unref?.();
+      peer.statusExpiryTimer = timer;
+    }
+
     function remove(socket, { explicitLeave = false } = {}) {
       clearDirtyMove(socket);
       const peer = players.get(socket);
       if (!peer) return;
+      clearPeerStatusExpiryTimer(peer);
       cancelAllPendingWhiteboardSyncs(peer);
+      clearWhiteboardHistoryForPeer(peer.player.id);
       clearPeerTyping(socket, peer);
       players.delete(socket);
       const wasHost = isCustomRoom && hostId === peer.player.id;
@@ -3182,6 +3328,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let status = 'active';
       let statusText = '';
       let statusEmoji = '';
+      let statusExpiresAt = null;
       let quietMode = false;
       let handRaised = false;
       let handRaisedAt = null;
@@ -3192,9 +3339,24 @@ export function attachRoom(http, publicOrigin, options = {}) {
         pose = resolveResumePose(record, existing);
         playerId = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
         color = record.color || pickVisitorColor(existing);
-        status = normalizePresenceStatus(record.status);
-        statusText = normalizeCustomStatusText(record.statusText);
-        statusEmoji = normalizeCustomStatusEmoji(record.statusEmoji);
+        const resumeNow = Date.now();
+        if (isStatusExpired(record.statusExpiresAt, { now: resumeNow })) {
+          status = 'active';
+          statusText = '';
+          statusEmoji = '';
+          statusExpiresAt = null;
+        } else {
+          status = normalizePresenceStatus(record.status);
+          statusText = normalizeCustomStatusText(record.statusText);
+          statusEmoji = normalizeCustomStatusEmoji(record.statusEmoji);
+          statusExpiresAt =
+            status === 'active' && !statusText && !statusEmoji
+              ? null
+              : normalizeStatusExpiresAt(record.statusExpiresAt, {
+                  now: resumeNow,
+                  maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+                });
+        }
         quietMode = Boolean(record.quietMode);
         handRaised = Boolean(record.handRaised);
         handRaisedAt =
@@ -3229,6 +3391,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         afk: false,
         statusText,
         statusEmoji,
+        statusExpiresAt,
         quietMode,
         handRaised,
         handRaisedAt,
@@ -3321,11 +3484,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
         ),
         pendingWhiteboardSyncs: new Map(),
         passcodeUpdateInFlight: false,
+        statusExpiryTimer: null,
       };
       const { welcomeSlides, welcomeDecks, syncedDeckState } = buildWelcomeMeetingDeckState(player);
       peer.syncedDeckState = syncedDeckState;
       refreshPeerVoiceZones(peer);
       players.set(socket, peer);
+      if (player.statusExpiresAt !== null) {
+        schedulePeerStatusExpiryTimer(socket, peer);
+      }
       socketToRoom.set(socket, instance);
       increment(playersByIp, ip);
       if (isCustomRoom && !hostId) {
@@ -4525,13 +4692,24 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function handleMeetingWhiteboard(socket, peer, message) {
       const action = message.action;
-      if (action !== 'stroke' && action !== 'undo' && action !== 'clear') return;
+      if (
+        action !== 'stroke' &&
+        action !== 'item_add' &&
+        action !== 'item_update' &&
+        action !== 'item_delete' &&
+        action !== 'undo' &&
+        action !== 'redo' &&
+        action !== 'clear'
+      ) {
+        return;
+      }
       const spot = resolveAuthorizedMeetingSpot(peer, message.spotId, {
         allowHostBypass: action === 'clear',
       });
       if (!spot) return;
 
       const board = meetingWhiteboards[spot.id] ?? createEmptyMeetingWhiteboard();
+      if (!Array.isArray(board.items)) board.items = [];
       meetingWhiteboards[spot.id] = board;
 
       if (action === 'stroke') {
@@ -4550,25 +4728,223 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (board.strokes.length > MEETING_WHITEBOARD_MAX_STROKES) {
           board.strokes.splice(0, board.strokes.length - MEETING_WHITEBOARD_MAX_STROKES);
         }
+        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, {
+          kind: 'stroke_add',
+          stroke: {
+            ...stroke,
+            points: stroke.points.map((pt) => [pt[0], pt[1]]),
+          },
+        });
         board.revision += 1;
         board.updatedById = peer.player.id;
         board.updatedByName = peer.player.name;
         board.updatedAt = nowMs;
-        broadcastMeetingWhiteboard('stroke', spot, socket, peer, { stroke }, board.revision);
+        broadcastMeetingWhiteboard(
+          'stroke',
+          spot,
+          socket,
+          peer,
+          {
+            stroke,
+            actorCanUndo: history.undo.length > 0,
+            actorCanRedo: history.redo.length > 0,
+          },
+          board.revision,
+        );
+        return;
+      }
+
+      if (action === 'item_add') {
+        const validated = validateMeetingWhiteboardItem(message.item);
+        if (!validated.ok) return;
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        const nowMs = Date.now();
+        const item = {
+          id: randomUUID(),
+          ...validated.item,
+          authorId: peer.player.id,
+          authorName: peer.player.name,
+          createdAt: nowMs,
+          updatedAt: nowMs,
+        };
+        board.items.push(item);
+        if (board.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+          board.items.splice(0, board.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
+        }
+        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, {
+          kind: 'item_add',
+          item: serializeMeetingWhiteboardItem(item),
+        });
+        board.revision += 1;
+        board.updatedById = peer.player.id;
+        board.updatedByName = peer.player.name;
+        board.updatedAt = nowMs;
+        broadcastMeetingWhiteboard(
+          'item_add',
+          spot,
+          socket,
+          peer,
+          {
+            item: serializeMeetingWhiteboardItem(item),
+            actorCanUndo: history.undo.length > 0,
+            actorCanRedo: history.redo.length > 0,
+          },
+          board.revision,
+        );
+        return;
+      }
+
+      if (action === 'item_update') {
+        const itemId = typeof message.itemId === 'string' ? message.itemId.trim() : '';
+        if (!itemId) return;
+        const idx = board.items.findIndex((entry) => entry.id === itemId);
+        if (idx === -1) return;
+        const existing = board.items[idx];
+        const validated = validateMeetingWhiteboardItemPatch(message.patch, existing);
+        if (!validated.ok) return;
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        const nowMs = Date.now();
+        const before = serializeMeetingWhiteboardItem(existing);
+        const updated = {
+          ...existing,
+          ...validated.item,
+          updatedAt: nowMs,
+        };
+        board.items[idx] = updated;
+        const after = serializeMeetingWhiteboardItem(updated);
+        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, {
+          kind: 'item_update',
+          itemId: existing.id,
+          before,
+          after,
+        });
+        board.revision += 1;
+        board.updatedById = peer.player.id;
+        board.updatedByName = peer.player.name;
+        board.updatedAt = nowMs;
+        broadcastMeetingWhiteboard(
+          'item_update',
+          spot,
+          socket,
+          peer,
+          {
+            item: after,
+            actorCanUndo: history.undo.length > 0,
+            actorCanRedo: history.redo.length > 0,
+          },
+          board.revision,
+        );
+        return;
+      }
+
+      if (action === 'item_delete') {
+        const itemId = typeof message.itemId === 'string' ? message.itemId.trim() : '';
+        if (!itemId) return;
+        const idx = board.items.findIndex((entry) => entry.id === itemId);
+        if (idx === -1) return;
+        const existing = board.items[idx];
+        if (existing.authorId !== peer.player.id && !isRoomHost(peer)) return;
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        const nowMs = Date.now();
+        const removed = serializeMeetingWhiteboardItem(existing);
+        board.items.splice(idx, 1);
+        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, {
+          kind: 'item_delete',
+          item: removed,
+          index: idx,
+        });
+        board.revision += 1;
+        board.updatedById = peer.player.id;
+        board.updatedByName = peer.player.name;
+        board.updatedAt = nowMs;
+        broadcastMeetingWhiteboard(
+          'item_delete',
+          spot,
+          socket,
+          peer,
+          {
+            itemId: removed.id,
+            actorCanUndo: history.undo.length > 0,
+            actorCanRedo: history.redo.length > 0,
+          },
+          board.revision,
+        );
         return;
       }
 
       if (action === 'undo') {
-        let removeIndex = -1;
-        for (let i = board.strokes.length - 1; i >= 0; i -= 1) {
-          if (board.strokes[i].authorId === peer.player.id) {
-            removeIndex = i;
+        const history = getWhiteboardUserHistory(spot.id, peer.player.id);
+        let appliedPayload = null;
+        let consumedEntry = null;
+        while (history.undo.length > 0) {
+          const entry = history.undo[history.undo.length - 1];
+          if (entry.kind === 'stroke_add') {
+            const idx = board.strokes.findIndex((s) => s.id === entry.stroke.id);
+            if (idx === -1) {
+              history.undo.pop();
+              continue;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.undo.pop();
+            board.strokes.splice(idx, 1);
+            consumedEntry = entry;
+            appliedPayload = { strokeId: entry.stroke.id, undoKind: 'stroke_add' };
             break;
           }
+          if (entry.kind === 'item_add') {
+            const idx = board.items.findIndex((item) => item.id === entry.item.id);
+            if (idx === -1) {
+              history.undo.pop();
+              continue;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.undo.pop();
+            board.items.splice(idx, 1);
+            consumedEntry = entry;
+            appliedPayload = { itemId: entry.item.id, undoKind: 'item_add' };
+            break;
+          }
+          if (entry.kind === 'item_update') {
+            const idx = board.items.findIndex((item) => item.id === entry.itemId);
+            if (idx === -1) {
+              history.undo.pop();
+              continue;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.undo.pop();
+            const restored = serializeMeetingWhiteboardItem(entry.before);
+            board.items[idx] = restored;
+            consumedEntry = entry;
+            appliedPayload = { item: restored, undoKind: 'item_update' };
+            break;
+          }
+          if (entry.kind === 'item_delete') {
+            if (board.items.some((item) => item.id === entry.item.id)) {
+              history.undo.pop();
+              continue;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.undo.pop();
+            const restored = serializeMeetingWhiteboardItem(entry.item);
+            const insertAt = Math.min(
+              board.items.length,
+              Math.max(0, entry.index ?? board.items.length),
+            );
+            board.items.splice(insertAt, 0, restored);
+            if (board.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+              board.items.splice(0, board.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
+            }
+            consumedEntry = entry;
+            appliedPayload = { item: restored, undoKind: 'item_delete' };
+            break;
+          }
+          history.undo.pop();
         }
-        if (removeIndex === -1) return;
-        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
-        const [removed] = board.strokes.splice(removeIndex, 1);
+        if (!appliedPayload || !consumedEntry) return;
+        history.redo.push(consumedEntry);
+        if (history.redo.length > MEETING_WHITEBOARD_MAX_HISTORY) {
+          history.redo.splice(0, history.redo.length - MEETING_WHITEBOARD_MAX_HISTORY);
+        }
         const nowMs = Date.now();
         board.revision += 1;
         board.updatedById = peer.player.id;
@@ -4579,22 +4955,130 @@ export function attachRoom(http, publicOrigin, options = {}) {
           spot,
           socket,
           peer,
-          { strokeId: removed.id },
+          {
+            ...appliedPayload,
+            actorCanUndo: history.undo.length > 0,
+            actorCanRedo: history.redo.length > 0,
+          },
+          board.revision,
+        );
+        return;
+      }
+
+      if (action === 'redo') {
+        const history = getWhiteboardUserHistory(spot.id, peer.player.id);
+        let appliedPayload = null;
+        let consumedEntry = null;
+        while (history.redo.length > 0) {
+          const entry = history.redo[history.redo.length - 1];
+          if (entry.kind === 'stroke_add') {
+            if (board.strokes.some((s) => s.id === entry.stroke.id)) {
+              history.redo.pop();
+              continue;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.redo.pop();
+            const restoredStroke = {
+              ...entry.stroke,
+              points: entry.stroke.points.map((pt) => [pt[0], pt[1]]),
+            };
+            board.strokes.push(restoredStroke);
+            if (board.strokes.length > MEETING_WHITEBOARD_MAX_STROKES) {
+              board.strokes.splice(0, board.strokes.length - MEETING_WHITEBOARD_MAX_STROKES);
+            }
+            consumedEntry = entry;
+            appliedPayload = { stroke: restoredStroke, redoKind: 'stroke_add' };
+            break;
+          }
+          if (entry.kind === 'item_add') {
+            if (board.items.some((item) => item.id === entry.item.id)) {
+              history.redo.pop();
+              continue;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.redo.pop();
+            const restored = serializeMeetingWhiteboardItem(entry.item);
+            board.items.push(restored);
+            if (board.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+              board.items.splice(0, board.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
+            }
+            consumedEntry = entry;
+            appliedPayload = { item: restored, redoKind: 'item_add' };
+            break;
+          }
+          if (entry.kind === 'item_update') {
+            const idx = board.items.findIndex((item) => item.id === entry.itemId);
+            if (idx === -1) {
+              history.redo.pop();
+              continue;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.redo.pop();
+            const restored = serializeMeetingWhiteboardItem(entry.after);
+            board.items[idx] = restored;
+            consumedEntry = entry;
+            appliedPayload = { item: restored, redoKind: 'item_update' };
+            break;
+          }
+          if (entry.kind === 'item_delete') {
+            const idx = board.items.findIndex((item) => item.id === entry.item.id);
+            if (idx === -1) {
+              history.redo.pop();
+              continue;
+            }
+            if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+            history.redo.pop();
+            board.items.splice(idx, 1);
+            consumedEntry = entry;
+            appliedPayload = { itemId: entry.item.id, redoKind: 'item_delete' };
+            break;
+          }
+          history.redo.pop();
+        }
+        if (!appliedPayload || !consumedEntry) return;
+        history.undo.push(consumedEntry);
+        if (history.undo.length > MEETING_WHITEBOARD_MAX_HISTORY) {
+          history.undo.splice(0, history.undo.length - MEETING_WHITEBOARD_MAX_HISTORY);
+        }
+        const nowMs = Date.now();
+        board.revision += 1;
+        board.updatedById = peer.player.id;
+        board.updatedByName = peer.player.name;
+        board.updatedAt = nowMs;
+        broadcastMeetingWhiteboard(
+          'redo',
+          spot,
+          socket,
+          peer,
+          {
+            ...appliedPayload,
+            actorCanUndo: history.undo.length > 0,
+            actorCanRedo: history.redo.length > 0,
+          },
           board.revision,
         );
         return;
       }
 
       if (action === 'clear') {
-        if (board.strokes.length === 0) return;
+        if (board.strokes.length === 0 && board.items.length === 0) return;
         if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
         const nowMs = Date.now();
         board.strokes = [];
+        board.items = [];
+        clearWhiteboardHistoryForSpot(spot.id);
         board.revision += 1;
         board.updatedById = peer.player.id;
         board.updatedByName = peer.player.name;
         board.updatedAt = nowMs;
-        broadcastMeetingWhiteboard('clear', spot, socket, peer, {}, board.revision);
+        broadcastMeetingWhiteboard(
+          'clear',
+          spot,
+          socket,
+          peer,
+          { actorCanUndo: false, actorCanRedo: false },
+          board.revision,
+        );
       }
     }
 
@@ -5615,7 +6099,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           Object.hasOwn(message, 'statusText') && message.statusText !== undefined;
         const hasStatusEmoji =
           Object.hasOwn(message, 'statusEmoji') && message.statusEmoji !== undefined;
-        if (!hasStatus && !hasAfk && !hasStatusText && !hasStatusEmoji) return;
+        const hasStatusExpiresAt =
+          Object.hasOwn(message, 'statusExpiresAt') && message.statusExpiresAt !== undefined;
+        if (!hasStatus && !hasAfk && !hasStatusText && !hasStatusEmoji && !hasStatusExpiresAt) {
+          return;
+        }
         if (hasStatus && !isValidPresenceStatus(message.status)) return;
         if (hasAfk && typeof message.afk !== 'boolean') return;
         if (hasStatusText && typeof message.statusText !== 'string') return;
@@ -5624,6 +6112,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const trimmedEmoji = message.statusEmoji.trim();
           if (trimmedEmoji !== '' && !isValidCustomStatusEmoji(trimmedEmoji)) return;
         }
+        if (
+          hasStatusExpiresAt &&
+          message.statusExpiresAt !== null &&
+          (typeof message.statusExpiresAt !== 'number' || !Number.isFinite(message.statusExpiresAt))
+        ) {
+          return;
+        }
+        const nowMs = Date.now();
         const nextStatus = hasStatus ? message.status : peer.player.status;
         const nextAfk = hasAfk ? message.afk : peer.player.afk;
         const nextStatusText = hasStatusText
@@ -5632,11 +6128,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const nextStatusEmoji = hasStatusEmoji
           ? normalizeCustomStatusEmoji(message.statusEmoji)
           : peer.player.statusEmoji;
+        const rawNextStatusExpiresAt = hasStatusExpiresAt
+          ? normalizeStatusExpiresAt(message.statusExpiresAt, {
+              now: nowMs,
+              maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+            })
+          : normalizeStatusExpiresAt(peer.player.statusExpiresAt, {
+              now: nowMs,
+              maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+            });
+        const nextStatusExpiresAt =
+          nextStatus === 'active' && !nextStatusText && !nextStatusEmoji
+            ? null
+            : rawNextStatusExpiresAt;
         if (
           peer.player.status === nextStatus &&
           peer.player.afk === nextAfk &&
           peer.player.statusText === nextStatusText &&
-          peer.player.statusEmoji === nextStatusEmoji
+          peer.player.statusEmoji === nextStatusEmoji &&
+          peer.player.statusExpiresAt === nextStatusExpiresAt
         ) {
           return;
         }
@@ -5646,6 +6156,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.player.afk = nextAfk;
         peer.player.statusText = nextStatusText;
         peer.player.statusEmoji = nextStatusEmoji;
+        peer.player.statusExpiresAt = nextStatusExpiresAt;
+        schedulePeerStatusExpiryTimer(socket, peer);
         broadcast({
           type: 'status',
           id: peer.player.id,
@@ -5653,6 +6165,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           afk: peer.player.afk,
           statusText: peer.player.statusText,
           statusEmoji: peer.player.statusEmoji,
+          statusExpiresAt: peer.player.statusExpiresAt,
         });
         if (becameAfk) {
           releasePresenterLocksForPeer(peer);
@@ -6043,6 +6556,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function dispose() {
       disposed = true;
       for (const peer of players.values()) {
+        clearPeerStatusExpiryTimer(peer);
         cancelAllPendingWhiteboardSyncs(peer);
       }
       cancelIdleReclaim();
@@ -6067,6 +6581,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       bannedIdByIp.clear();
       for (const spot of MEETING_SPOTS) {
         clearMeetingDeck(spot.id);
+        clearWhiteboardHistoryForSpot(spot.id);
       }
       kickedByIp.clear();
       expireAllPendingKnocks('room_closed');

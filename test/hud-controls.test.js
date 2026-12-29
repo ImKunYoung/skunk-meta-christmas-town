@@ -6263,3 +6263,82 @@ test('createShortcutDispatcher toggles quick-jump on Cmd/Ctrl+K, respects photo 
   );
   assert.equal(openCalls, 1);
 });
+
+test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime for local and in-range remote emotes and gates >24m remote audio', async () => {
+  const { computeReactionPan } = await import('../shared/chat-reactions.js');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+
+  const rangeMatch = hudSrc.match(/const REMOTE_NPC_REACTION_AUDIBLE_RANGE = \d+;/);
+  const fnMatch = hudSrc.match(/function playNpcEmoteAudio\([\s\S]*?\n {2}\}/);
+  assert.ok(rangeMatch, 'expected REMOTE_NPC_REACTION_AUDIBLE_RANGE in src/hud-session.js');
+  assert.ok(fnMatch, 'expected playNpcEmoteAudio in src/hud-session.js');
+
+  const chimeCalls = [];
+  const sandbox = {
+    self: { id: 'me', x: 0, north: 50, floor: 0 },
+    world: { yaw: 0 },
+    cocoAudio: {
+      playNpcTalkChime: (soundKind, pan) => chimeCalls.push({ soundKind, pan }),
+    },
+    computeReactionPan,
+  };
+
+  const playNpcEmoteAudio = vm.runInNewContext(
+    `(() => {\n${rangeMatch[0]}\n${fnMatch[0]}\nreturn playNpcEmoteAudio;\n})()`,
+    sandbox,
+  );
+
+  // Local reaction to the east at yaw=0 pans right (+0.75)
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-1', soundKind: 'guitar', x: 8, north: 50, floor: 0, count: 1, emote: 'wave' },
+      false,
+    ),
+    true,
+  );
+  assert.equal(chimeCalls.length, 1);
+  assert.equal(chimeCalls[0].soundKind, 'guitar');
+  assert.ok(Math.abs(chimeCalls[0].pan - 0.75) < 1e-6);
+
+  // Remote reaction within 24m to the west pans left (-0.75)
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-2', soundKind: 'violin', x: -20, north: 50, floor: 0, count: 2, emote: 'cheer' },
+      true,
+    ),
+    true,
+  );
+  assert.equal(chimeCalls.length, 2);
+  assert.equal(chimeCalls[1].soundKind, 'violin');
+  assert.ok(Math.abs(chimeCalls[1].pan - -0.75) < 1e-6);
+
+  // Remote reaction beyond 24m stays silent
+  assert.equal(
+    playNpcEmoteAudio(
+      { id: 'npc-3', soundKind: 'trumpet', x: 25, north: 50, floor: 0, count: 1, emote: 'clap' },
+      true,
+    ),
+    false,
+  );
+  assert.equal(chimeCalls.length, 2);
+
+  // Non-finite coordinates or null reaction stay silent
+  assert.equal(
+    playNpcEmoteAudio({ id: 'npc-4', soundKind: 'voice', x: Number.NaN, north: 50 }, false),
+    false,
+  );
+  assert.equal(playNpcEmoteAudio(null, false), false);
+  assert.equal(chimeCalls.length, 2);
+
+  // Verify case 'emote' invokes playNpcEmoteAudio immediately after playAlebrijeEmoteAudio
+  assert.match(
+    hudSrc,
+    /playAlebrijeEmoteAudio\(reaction,\s*false\);\s*playNpcEmoteAudio\(reaction\?\.npcReaction,\s*false\);/,
+  );
+  assert.match(
+    hudSrc,
+    /playAlebrijeEmoteAudio\(reaction,\s*true\);\s*playNpcEmoteAudio\(reaction\?\.npcReaction,\s*true\);/,
+  );
+  assert.match(worldSrc, /npcSystem\?\.getLastEmoteReaction\?\.\(\)/);
+});

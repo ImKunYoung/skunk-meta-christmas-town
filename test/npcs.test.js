@@ -4017,3 +4017,196 @@ test('clustered musical ensembles expose stable ensembleId and ensembleCentroid 
     assert.equal(byId.get('npc-plaza-super-musician').ensembleId, null);
   });
 });
+
+test('instrument-holding musicians apply steady 0.14 rad headPitch nod under Reduced Motion (dt === 0) without sparkPosAttr uploads', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const musician = sys.getAgents().find((a) => a.hasInstrument);
+    assert.ok(musician, 'expected at least one instrument-holding NPC');
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(musician.x, musician.floor + 1.6, -musician.north + 5);
+    camera.lookAt(musician.x, musician.floor + 1.4, -musician.north);
+    camera.updateMatrixWorld();
+
+    // Warm up once so initial sparkPos upload is complete
+    sys.update(0.016, 1 / 60, camera, 1440, 900);
+    const sparkPosAttr = sys.musicSparks.geometry.getAttribute('position');
+    const sparkVersionBefore = sparkPosAttr.version;
+
+    const count = sys.reactToEmote('wave', musician.x, musician.north + 2, musician.floor);
+    assert.ok(count >= 1, 'expected musician to react to nearby wave emote');
+    const expectedTargetPitch = Math.min(0.55, Math.max(-0.35, musician.reactPitch + 0.14));
+
+    // Step with dt === 0 (Reduced Motion) and positive interactionDt so headPitch settles
+    for (let f = 0; f < 25; f++) {
+      sys.update(1.0 + f * 0.05, 0, camera, 1440, 900, null, 0.05);
+    }
+
+    assert.ok(
+      Math.abs(musician.headPitch - expectedTargetPitch) < 0.02,
+      `expected musician headPitch ~${expectedTargetPitch.toFixed(3)} under Reduced Motion, got ${musician.headPitch.toFixed(3)}`,
+    );
+    assert.equal(
+      sparkPosAttr.version,
+      sparkVersionBefore,
+      'dt === 0 ticks must not trigger sparkPosAttr GPU uploads',
+    );
+  });
+});
+
+test('NPC reaction badges lazily mount aria-hidden .avatar-reaction pills with 0 steady-frame .hidden writes, steady Reduced Motion offset, peer greeting badge, talk/range clearing, and invalid emote filtering', () => {
+  withMockDom((dom) => {
+    const baseA = district.npcs.find((n) => n.id === 'npc-cafe-marigold-gtr');
+    const baseB = district.npcs.find((n) => n.id === 'npc-customs');
+    assert.ok(baseA && baseB);
+    const synthDefs = [
+      { ...baseA, id: 'synth-station', path: [[0, 10, 0]], speed: 0 },
+      {
+        ...baseB,
+        id: 'synth-walker',
+        path: [
+          [1.5, 10, 0],
+          [5.5, 10, 0],
+        ],
+        speed: 1.0,
+      },
+    ];
+
+    withSyntheticNpcs(synthDefs, () => {
+      const scene = new THREE.Scene();
+      const sys = createNpcSystem(scene, dom.namesContainer, { isIndexed: () => false });
+      const [station, walker] = sys.getAgents();
+
+      const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+      camera.position.set(0, 1.6, -5);
+      camera.lookAt(0, 1.6, -10);
+      camera.updateMatrixWorld();
+
+      // Initially no reaction pills are created
+      assert.equal(station.reactionEl, null);
+      assert.equal(walker.reactionEl, null);
+
+      // Empty or unrecognized emote strings must not create blank pills
+      sys.reactToEmote('', station.x, station.north, station.floor);
+      sys.update(0.1, 0, camera, 1440, 900, null, 0.05);
+      assert.equal(station.reactionBadge, '');
+      assert.equal(station.reactionEl, null);
+
+      // Reset cooldown and test unrecognized string
+      station.reactCooldown = 0;
+      station.reactTimer = 0;
+      sys.reactToEmote('not-a-real-emote', station.x, station.north, station.floor);
+      sys.update(0.2, 0, camera, 1440, 900, null, 0.05);
+      assert.equal(station.reactionBadge, '');
+      assert.equal(station.reactionEl, null);
+
+      // Valid named emote lazily creates aria-hidden .avatar-reaction pill
+      station.reactCooldown = 0;
+      station.reactTimer = 0;
+      const reacted = sys.reactToEmote('cheer', station.x, station.north, station.floor);
+      assert.ok(reacted >= 1);
+      sys.update(0.3, 0, camera, 1440, 900, null, 0.05);
+      assert.ok(station.reactionEl, 'expected reactionEl to be lazily created');
+      assert.equal(station.reactionEl.className, 'avatar-reaction');
+      assert.equal(station.reactionEl.getAttribute('aria-hidden'), 'true');
+      assert.equal(station.reactionEl.textContent, '🎉');
+      assert.equal(station.reactionEl.hidden, false);
+
+      // Reduced Motion (dt === 0) keeps floatOffset === 0 across steady frames with 0 .hidden writes
+      const transformAtReduced0 = station.reactionEl.style.transform;
+      dom.resetHiddenWrites();
+      for (let f = 0; f < 5; f++) {
+        sys.update(0.35 + f * 0.05, 0, camera, 1440, 900, null, 0.05);
+      }
+      assert.equal(
+        dom.getHiddenWrites(),
+        0,
+        'expected 0 redundant .hidden writes while badge remains visible',
+      );
+      assert.equal(
+        station.reactionEl.style.transform,
+        transformAtReduced0,
+        'expected floatOffset === 0 (steady transform) when dt === 0',
+      );
+
+      // Leaving 15m nameplate range hides the badge cleanly with 0 subsequent .hidden writes
+      camera.position.set(0, 1.6, 20);
+      camera.lookAt(0, 1.6, -10);
+      camera.updateMatrixWorld();
+      sys.update(0.7, 0, camera, 1440, 900, null, 0.05);
+      assert.equal(station.reactionEl.hidden, true);
+      dom.resetHiddenWrites();
+      for (let f = 0; f < 5; f++) {
+        sys.update(0.75 + f * 0.05, 0, camera, 1440, 900, null, 0.05);
+      }
+      assert.equal(
+        dom.getHiddenWrites(),
+        0,
+        'expected 0 redundant .hidden writes while badge remains hidden beyond 15m',
+      );
+
+      // Returning within 15m shows badge again; talk() clears active badge immediately
+      camera.position.set(0, 1.6, -5);
+      camera.lookAt(0, 1.6, -10);
+      camera.updateMatrixWorld();
+      sys.update(1.0, 0, camera, 1440, 900, null, 0.05);
+      assert.equal(station.reactionEl.hidden, false);
+      sys.talk(station, 0, 8);
+      assert.equal(station.reactionBadge, '');
+      assert.equal(station.reactionBadgeTimer, 0);
+      assert.equal(station.reactionEl.hidden, true);
+
+      // Peer greeting assigns 👋 badge to both greeting agents on active simulation tick
+      station.talkTimer = 0;
+      station.greetCooldown = 0;
+      walker.greetCooldown = 0;
+      station.reactTimer = 0;
+      walker.reactTimer = 0;
+      station.reactCooldown = 0;
+      walker.reactCooldown = 0;
+      sys.update(2.0, 1 / 60, camera, 1440, 900);
+      assert.equal(station.reactionBadge, '👋');
+      assert.equal(walker.reactionBadge, '👋');
+      assert.equal(station.reactionEl.textContent, '👋');
+      assert.equal(station.reactionEl.hidden, false);
+    });
+  });
+});
+
+test('getLastEmoteReaction returns nearest reacting NPC metadata while reactToEmote preserves integer count', () => {
+  withMockDom(({ namesContainer }) => {
+    const baseA = district.npcs.find((n) => n.id === 'npc-cafe-marigold-gtr');
+    const baseB = district.npcs.find((n) => n.id === 'npc-panteon-violin');
+    assert.ok(baseA && baseB);
+    const synthDefs = [
+      { ...baseA, id: 'synth-far', sound: 'guitar', path: [[0, 16, 0]], speed: 0 },
+      { ...baseB, id: 'synth-near', sound: 'violin', path: [[0, 12, 0]], speed: 0 },
+    ];
+
+    withSyntheticNpcs(synthDefs, () => {
+      const sys = createNpcSystem(new THREE.Scene(), namesContainer, { isIndexed: () => false });
+      assert.equal(sys.getLastEmoteReaction(), null);
+
+      const count = sys.reactToEmote('heart', 0, 10, 0);
+      assert.equal(count, 2);
+      assert.deepEqual(sys.getLastEmoteReaction(), {
+        id: 'synth-near',
+        soundKind: 'violin',
+        x: 0,
+        north: 12,
+        floor: 0,
+        count: 2,
+        emote: 'heart',
+      });
+
+      // Out-of-range or non-finite emote clears lastEmoteReaction to null
+      assert.equal(sys.reactToEmote('wave', 500, 500, 0), 0);
+      assert.equal(sys.getLastEmoteReaction(), null);
+
+      assert.equal(sys.reactToEmote('wave', Number.NaN, 10, 0), 0);
+      assert.equal(sys.getLastEmoteReaction(), null);
+    });
+  });
+});

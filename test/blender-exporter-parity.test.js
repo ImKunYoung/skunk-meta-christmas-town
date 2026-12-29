@@ -411,10 +411,10 @@ test('headless art/build_city.py:build() matches shared/district.json across all
     'headless dry-run must not write to art/ciudad.blend, public/assets/ciudad.glb, or shared/district.json',
   );
 
-  assert.equal(exported.spots.length, 82, 'expected 82 spots');
+  assert.equal(exported.spots.length, 84, 'expected 84 spots');
   assert.equal(exported.npcs.length, 92, 'expected 92 NPCs');
-  assert.equal(exported.transit.trolley.stations.length, 8, 'expected 8 trolley stations');
-  assert.equal(exported.walks.length, 888, 'expected 888 walkable surfaces');
+  assert.equal(exported.transit.trolley.stations.length, 10, 'expected 10 trolley stations');
+  assert.equal(exported.walks.length, 908, 'expected 908 walkable surfaces');
   assert.equal(exported.benches.length, 214, 'expected 214 benches');
   assert.equal(exported.boxes.length, 1719, 'expected 1719 collision boxes');
 
@@ -658,7 +658,7 @@ test('art/coco_world.py and art/coco_landmarks.py register all 38 runtime=True b
 
 test('every OVERLAYS kind in art/coco_world.py has both a registered Three.js builder and a collider derivation rule', () => {
   const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-  assert.equal(overlays.length, 47, 'expected 47 overlays in art/coco_world.py OVERLAYS');
+  assert.equal(overlays.length, 49, 'expected 49 overlays in art/coco_world.py OVERLAYS');
 
   const registry = createExpansionOverlayRegistry();
   const colliderKinds = new Set(OVERLAY_COLLIDER_KINDS);
@@ -787,8 +787,8 @@ print(json.dumps({
   );
   assert.equal(
     report.preview_overlay_count,
-    47,
-    'preview collection must include all 47 overlay proxies',
+    49,
+    'preview collection must include all 49 overlay proxies',
   );
   assert.equal(
     report.preview_bench_count,
@@ -827,7 +827,7 @@ test('art/coco_world.py defines east-overlook-pavilion spot and every OVERLAYS e
   );
 
   const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-  assert.equal(overlays.length, 47, 'expected 47 overlays in art/coco_world.py OVERLAYS');
+  assert.equal(overlays.length, 49, 'expected 49 overlays in art/coco_world.py OVERLAYS');
   const spotIds = new Set(district.spots.map((s) => s.id));
   const transitPlatformIds = new Set(allTransitPlatforms().map((p) => p.id));
   for (const overlay of overlays) {

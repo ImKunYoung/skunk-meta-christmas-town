@@ -27,6 +27,9 @@ import {
   MEETING_WHITEBOARD_DEFAULT_COLOR,
   MEETING_WHITEBOARD_DEFAULT_ERASER_WIDTH,
   MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH,
+  MEETING_WHITEBOARD_ITEM_DEFAULTS,
+  MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH,
+  MEETING_WHITEBOARD_MAX_ITEMS,
   MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE,
   MEETING_WHITEBOARD_MAX_STROKES,
   normalizeMeetingDeckMetadata,
@@ -35,9 +38,11 @@ import {
   normalizeMeetingPointer,
   normalizeMeetingSlideText,
   normalizeMeetingWhiteboard,
+  normalizeMeetingWhiteboardText,
   parseMarkdownSlideDeck,
   validateMeetingNotesDraft,
   validateMeetingPointerCoords,
+  validateMeetingWhiteboardItem,
   validateMeetingWhiteboardStroke,
   validatePollDraft,
 } from '../shared/meeting.js';
@@ -71,10 +76,17 @@ const MEETING_POINTER_ANNOUNCE_KEY = 'meeting-pointer';
 
 const WHITEBOARD_BASE_WIDTH = 480;
 const WHITEBOARD_PREVIEW_MAX_POINTS = MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE * 2;
-const WHITEBOARD_EXPORT_WIDTH = 1280;
-const WHITEBOARD_EXPORT_HEIGHT = 720;
+const WHITEBOARD_EXPORT_WIDTH = 960;
+const WHITEBOARD_EXPORT_HEIGHT = 540;
 const WHITEBOARD_BG_COLOR = '#0a0c21';
 const WHITEBOARD_DOT_COLOR = 'rgba(60, 232, 201, 0.18)';
+const WHITEBOARD_ITEM_TOOL_SET = new Set(['sticky', 'text', 'rect', 'circle', 'arrow']);
+const WHITEBOARD_STICKY_FILLS = Object.freeze({
+  '#3ce8c9': 'rgba(45, 212, 191, 0.22)',
+  '#fabc45': 'rgba(238, 152, 0, 0.22)',
+  '#ffb4ab': 'rgba(255, 165, 174, 0.22)',
+  '#e0e0fe': 'rgba(218, 226, 253, 0.18)',
+});
 
 export function downsampleWhiteboardPoints(
   points,
@@ -172,9 +184,224 @@ export function renderWhiteboardCanvas(canvas, strokes, { previewStroke = null, 
   return true;
 }
 
-export function exportWhiteboardToPngDataUrl(strokes, doc = null) {
+function drawRoundedRectPath(ctx, x, y, w, h, radius) {
+  const r = Math.min(radius, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  if (typeof ctx.quadraticCurveTo === 'function') {
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+  } else {
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x, y + h);
+    ctx.lineTo(x, y);
+  }
+  ctx.closePath?.();
+}
+
+function wrapCanvasTextLines(ctx, text, maxWidth, maxLines = 6) {
+  if (!text) return [];
+  const paragraphs = String(text).split('\n');
+  const lines = [];
+  const measure = (str) =>
+    typeof ctx.measureText === 'function' ? ctx.measureText(str).width : str.length * 8;
+  for (const para of paragraphs) {
+    if (lines.length >= maxLines) break;
+    const words = para.split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      lines.push('');
+      continue;
+    }
+    let current = words[0];
+    for (let i = 1; i < words.length; i += 1) {
+      const candidate = `${current} ${words[i]}`;
+      if (measure(candidate) <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = words[i];
+        if (lines.length >= maxLines) break;
+      }
+    }
+    if (lines.length < maxLines) lines.push(current);
+  }
+  return lines.slice(0, maxLines);
+}
+
+function drawWhiteboardItem(ctx, item, width, height) {
+  if (!ctx || !item || typeof item !== 'object') return;
+  const color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+  const text = typeof item.text === 'string' ? item.text : '';
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+
+  if (item.type === 'arrow') {
+    const x1 = (item.x ?? 0) * width;
+    const y1 = (item.y ?? 0) * height;
+    const x2 = (item.x2 ?? item.x ?? 0) * width;
+    const y2 = (item.y2 ?? item.y ?? 0) * height;
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const headLen = 12;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(
+      x2 - headLen * Math.cos(angle - Math.PI / 6),
+      y2 - headLen * Math.sin(angle - Math.PI / 6),
+    );
+    ctx.lineTo(
+      x2 - headLen * Math.cos(angle + Math.PI / 6),
+      y2 - headLen * Math.sin(angle + Math.PI / 6),
+    );
+    ctx.closePath?.();
+    ctx.fill();
+
+    if (text && typeof ctx.fillText === 'function') {
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2 - 14;
+      ctx.font = '600 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const labelW = Math.min(200, (ctx.measureText?.(text)?.width ?? text.length * 8) + 16);
+      drawRoundedRectPath(ctx, mx - labelW / 2, my - 11, labelW, 22, 11);
+      ctx.fillStyle = 'rgba(6, 14, 32, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#edf2ff';
+      ctx.fillText(text, mx, my);
+    }
+    ctx.restore();
+    return;
+  }
+
+  const x = (item.x ?? 0) * width;
+  const y = (item.y ?? 0) * height;
+  const w = (item.w ?? 0.18) * width;
+  const h = (item.h ?? 0.16) * height;
+
+  if (item.type === 'sticky') {
+    drawRoundedRectPath(ctx, x, y, w, h, 12);
+    ctx.fillStyle =
+      WHITEBOARD_STICKY_FILLS[color.toLowerCase()] ?? WHITEBOARD_STICKY_FILLS['#3ce8c9'];
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (typeof ctx.fillText === 'function') {
+      const pad = 12;
+      let textY = y + pad;
+      if (item.authorName) {
+        ctx.font = '700 10px sans-serif';
+        ctx.fillStyle = color;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(item.authorName.toUpperCase(), x + pad, textY);
+        textY += 16;
+      }
+      ctx.font = '500 14px sans-serif';
+      ctx.fillStyle = '#edf2ff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      const lines = wrapCanvasTextLines(ctx, text, Math.max(40, w - pad * 2), 5);
+      for (const line of lines) {
+        ctx.fillText(line, x + pad, textY);
+        textY += 18;
+      }
+    }
+  } else if (item.type === 'text') {
+    drawRoundedRectPath(ctx, x, y, w, h, 8);
+    ctx.fillStyle = 'rgba(6, 14, 32, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(133, 148, 144, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    if (typeof ctx.fillText === 'function') {
+      ctx.font = '600 14px sans-serif';
+      ctx.fillStyle = color;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      const lines = wrapCanvasTextLines(ctx, text, Math.max(40, w - 16), 3);
+      let textY = y + 8;
+      for (const line of lines) {
+        ctx.fillText(line, x + 8, textY);
+        textY += 18;
+      }
+    }
+  } else if (item.type === 'rect') {
+    drawRoundedRectPath(ctx, x, y, w, h, 12);
+    ctx.fillStyle = 'rgba(23, 31, 51, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (text && typeof ctx.fillText === 'function') {
+      ctx.font = '600 14px sans-serif';
+      ctx.fillStyle = '#edf2ff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const lines = wrapCanvasTextLines(ctx, text, Math.max(40, w - 16), 3);
+      const startY = y + h / 2 - ((lines.length - 1) * 18) / 2;
+      lines.forEach((line, idx) => {
+        ctx.fillText(line, x + w / 2, startY + idx * 18);
+      });
+    }
+  } else if (item.type === 'circle') {
+    ctx.beginPath();
+    if (typeof ctx.ellipse === 'function') {
+      ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+    } else {
+      ctx.arc(x + w / 2, y + h / 2, Math.min(w, h) / 2, 0, Math.PI * 2);
+    }
+    ctx.fillStyle = 'rgba(23, 31, 51, 0.82)';
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (text && typeof ctx.fillText === 'function') {
+      ctx.font = '600 14px sans-serif';
+      ctx.fillStyle = '#edf2ff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const lines = wrapCanvasTextLines(ctx, text, Math.max(40, w - 20), 3);
+      const startY = y + h / 2 - ((lines.length - 1) * 18) / 2;
+      lines.forEach((line, idx) => {
+        ctx.fillText(line, x + w / 2, startY + idx * 18);
+      });
+    }
+  }
+  ctx.restore();
+}
+
+export function exportWhiteboardToPngDataUrl(strokesOrBoard, doc = null, itemsArg = null) {
   const targetDoc = doc ?? (typeof document !== 'undefined' ? document : null);
   if (!targetDoc || typeof targetDoc.createElement !== 'function') return null;
+  const strokes = Array.isArray(strokesOrBoard)
+    ? strokesOrBoard
+    : Array.isArray(strokesOrBoard?.strokes)
+      ? strokesOrBoard.strokes
+      : [];
+  const items = Array.isArray(itemsArg)
+    ? itemsArg
+    : !Array.isArray(strokesOrBoard) && Array.isArray(strokesOrBoard?.items)
+      ? strokesOrBoard.items
+      : [];
+
   const bgCanvas = targetDoc.createElement('canvas');
   bgCanvas.width = WHITEBOARD_EXPORT_WIDTH;
   bgCanvas.height = WHITEBOARD_EXPORT_HEIGHT;
@@ -184,11 +411,11 @@ export function exportWhiteboardToPngDataUrl(strokes, doc = null) {
   bgCtx.fillStyle = WHITEBOARD_BG_COLOR;
   bgCtx.fillRect(0, 0, WHITEBOARD_EXPORT_WIDTH, WHITEBOARD_EXPORT_HEIGHT);
   bgCtx.fillStyle = WHITEBOARD_DOT_COLOR;
-  const step = 32;
+  const step = 24;
   for (let y = step / 2; y < WHITEBOARD_EXPORT_HEIGHT; y += step) {
     for (let x = step / 2; x < WHITEBOARD_EXPORT_WIDTH; x += step) {
       bgCtx.beginPath();
-      bgCtx.arc(x, y, 1.5, 0, Math.PI * 2);
+      bgCtx.arc(x, y, 1.25, 0, Math.PI * 2);
       bgCtx.fill();
     }
   }
@@ -197,11 +424,14 @@ export function exportWhiteboardToPngDataUrl(strokes, doc = null) {
   inkCanvas.width = WHITEBOARD_EXPORT_WIDTH;
   inkCanvas.height = WHITEBOARD_EXPORT_HEIGHT;
   const inkCtx = inkCanvas.getContext?.('2d');
-  if (inkCtx && Array.isArray(strokes)) {
+  if (inkCtx && strokes.length > 0) {
     for (const stroke of strokes) {
       drawWhiteboardStroke(inkCtx, stroke, WHITEBOARD_EXPORT_WIDTH, WHITEBOARD_EXPORT_HEIGHT);
     }
     bgCtx.drawImage(inkCanvas, 0, 0);
+  }
+  for (const item of items) {
+    drawWhiteboardItem(bgCtx, item, WHITEBOARD_EXPORT_WIDTH, WHITEBOARD_EXPORT_HEIGHT);
   }
   return typeof bgCanvas.toDataURL === 'function' ? bgCanvas.toDataURL('image/png') : null;
 }
@@ -474,13 +704,22 @@ export function createPrivateZoneHudController({
   boardBodyEl = null,
   boardSummaryEl = null,
   boardLockNoticeEl = null,
+  boardToolSelectEl = null,
   boardToolPenEl = null,
   boardToolEraserEl = null,
+  boardToolStickyEl = null,
+  boardToolTextEl = null,
+  boardToolRectEl = null,
+  boardToolCircleEl = null,
+  boardToolArrowEl = null,
   boardColorSwatchEls = null,
+  boardAddCenterEl = null,
   boardUndoEl = null,
+  boardRedoEl = null,
   boardClearEl = null,
   boardExportEl = null,
   boardCanvasEl = null,
+  boardItemsLayerEl = null,
   boardStatusEl = null,
   screenToggleEl = null,
   screenBodyEl = null,
@@ -515,6 +754,16 @@ export function createPrivateZoneHudController({
   getWhiteboardPreview = null,
   getWhiteboardTool = () => 'pen',
   getWhiteboardColor = () => MEETING_WHITEBOARD_DEFAULT_COLOR,
+  getWhiteboardHistoryState = null,
+  getSelectedBoardItemId = () => null,
+  getEditingBoardItemId = () => null,
+  onSelectBoardItem = null,
+  onStartEditBoardItem = null,
+  onCommitEditBoardItem = null,
+  onCancelEditBoardItem = null,
+  onMoveBoardItem = null,
+  onDeleteBoardItem = null,
+  onNudgeBoardItem = null,
   getPointer = null,
   getScreenState = null,
   isLocalPointerEnabled = () => false,
@@ -1843,15 +2092,346 @@ export function createPrivateZoneHudController({
     return true;
   }
 
+  function getBoardToolEntries() {
+    return [
+      { id: 'select', el: boardToolSelectEl },
+      { id: 'pen', el: boardToolPenEl },
+      { id: 'eraser', el: boardToolEraserEl },
+      { id: 'sticky', el: boardToolStickyEl },
+      { id: 'text', el: boardToolTextEl },
+      { id: 'rect', el: boardToolRectEl },
+      { id: 'circle', el: boardToolCircleEl },
+      { id: 'arrow', el: boardToolArrowEl },
+    ];
+  }
+
+  function renderBoardItems(zone, board, { isLockedByOther, canHostDelete, selfId, activeTool }) {
+    if (!boardItemsLayerEl) return;
+    const doc = resolveDoc(boardItemsLayerEl, boardCanvasEl, boardBodyEl);
+    if (!doc || typeof doc.createElement !== 'function') return;
+
+    const items = Array.isArray(board?.items) ? board.items : [];
+    const selectedId = getSelectedBoardItemId?.() ?? null;
+    const editingId = !isLockedByOther ? (getEditingBoardItemId?.() ?? null) : null;
+    const isDrawingTool = activeTool === 'pen' || activeTool === 'eraser';
+
+    if (boardItemsLayerEl.dataset) {
+      boardItemsLayerEl.dataset.passthrough = String(isDrawingTool);
+    }
+
+    if (editingId && typeof boardItemsLayerEl.querySelector === 'function') {
+      const existingEditor = boardItemsLayerEl.querySelector('.meeting-board-item-editor');
+      if (
+        existingEditor &&
+        existingEditor.dataset?.itemId === editingId &&
+        items.some((item) => item.id === editingId)
+      ) {
+        return;
+      }
+    }
+
+    const nodes = [];
+    const arrowItems = items.filter((item) => item.type === 'arrow');
+    if (arrowItems.length > 0 && typeof doc.createElementNS === 'function') {
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      const svg = doc.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('class', 'meeting-board-arrows-svg');
+      svg.setAttribute('viewBox', `0 0 ${WHITEBOARD_EXPORT_WIDTH} ${WHITEBOARD_EXPORT_HEIGHT}`);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('aria-hidden', 'true');
+      for (const arrow of arrowItems) {
+        const x1 = (arrow.x ?? 0) * WHITEBOARD_EXPORT_WIDTH;
+        const y1 = (arrow.y ?? 0) * WHITEBOARD_EXPORT_HEIGHT;
+        const x2 = (arrow.x2 ?? arrow.x ?? 0) * WHITEBOARD_EXPORT_WIDTH;
+        const y2 = (arrow.y2 ?? arrow.y ?? 0) * WHITEBOARD_EXPORT_HEIGHT;
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const headLen = 12;
+        const color = arrow.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+        const isSelected = selectedId === arrow.id;
+
+        const line = doc.createElementNS(SVG_NS, 'line');
+        line.setAttribute('x1', String(x1));
+        line.setAttribute('y1', String(y1));
+        line.setAttribute('x2', String(x2));
+        line.setAttribute('y2', String(y2));
+        line.setAttribute('stroke', color);
+        line.setAttribute('stroke-width', isSelected ? '3.5' : '2.5');
+        line.setAttribute('stroke-linecap', 'round');
+        svg.appendChild(line);
+
+        const head = doc.createElementNS(SVG_NS, 'polygon');
+        const p1x = x2 - headLen * Math.cos(angle - Math.PI / 6);
+        const p1y = y2 - headLen * Math.sin(angle - Math.PI / 6);
+        const p2x = x2 - headLen * Math.cos(angle + Math.PI / 6);
+        const p2y = y2 - headLen * Math.sin(angle + Math.PI / 6);
+        head.setAttribute('points', `${x2},${y2} ${p1x},${p1y} ${p2x},${p2y}`);
+        head.setAttribute('fill', color);
+        svg.appendChild(head);
+
+        const hit = doc.createElementNS(SVG_NS, 'line');
+        hit.setAttribute('x1', String(x1));
+        hit.setAttribute('y1', String(y1));
+        hit.setAttribute('x2', String(x2));
+        hit.setAttribute('y2', String(y2));
+        hit.setAttribute('class', 'meeting-board-arrow-hit');
+        hit.addEventListener?.('pointerdown', (ev) => {
+          ev.stopPropagation?.();
+          onSelectBoardItem?.(arrow.id);
+        });
+        svg.appendChild(hit);
+      }
+      nodes.push(svg);
+    }
+
+    let editorToFocus = null;
+    for (const item of items) {
+      const isSelected = selectedId === item.id;
+      const isEditing = editingId === item.id;
+      const canDelete = !isLockedByOther && (item.authorId === selfId || canHostDelete);
+
+      const el = doc.createElement('div');
+      if (item.type === 'arrow') {
+        el.className = 'meeting-board-item meeting-board-item--arrow-handle';
+        const mx = ((item.x ?? 0) + (item.x2 ?? item.x ?? 0)) / 2;
+        const my = ((item.y ?? 0) + (item.y2 ?? item.y ?? 0)) / 2;
+        el.style.left = `${Math.max(2, Math.min(88, mx * 100 - 4))}%`;
+        el.style.top = `${Math.max(2, Math.min(88, my * 100 - 4))}%`;
+      } else {
+        el.className = `meeting-board-item meeting-board-item--${item.type}`;
+        el.style.left = `${(item.x ?? 0) * 100}%`;
+        el.style.top = `${(item.y ?? 0) * 100}%`;
+        el.style.width = `${(item.w ?? 0.18) * 100}%`;
+        el.style.height = `${(item.h ?? 0.16) * 100}%`;
+        if (item.type === 'rect' || item.type === 'circle') {
+          el.style.borderColor = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+        }
+      }
+      if (el.dataset) {
+        el.dataset.itemId = item.id;
+        el.dataset.itemType = item.type;
+        el.dataset.color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+        el.dataset.selected = String(isSelected);
+        el.dataset.locked = String(isLockedByOther);
+      }
+      el.setAttribute('tabindex', '0');
+      el.setAttribute('role', 'button');
+      el.setAttribute('aria-label', `${item.type}${item.text ? `: ${item.text}` : ''}`);
+
+      if (isEditing) {
+        const editor = doc.createElement('textarea');
+        editor.className = 'meeting-board-item-editor';
+        if (editor.dataset) {
+          editor.dataset.itemId = item.id;
+        }
+        editor.value = item.text ?? '';
+        editor.setAttribute('maxlength', String(MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH));
+        editor.setAttribute('placeholder', translate('meeting.boardItemEditPlaceholder'));
+        editor.setAttribute('aria-label', translate('meeting.boardItemEditPlaceholder'));
+        let settled = false;
+        const commit = () => {
+          if (settled) return;
+          settled = true;
+          onCommitEditBoardItem?.(zone.id, item.id, editor.value);
+        };
+        const cancel = () => {
+          if (settled) return;
+          settled = true;
+          onCancelEditBoardItem?.();
+        };
+        editor.addEventListener?.('keydown', (ev) => {
+          ev.stopPropagation?.();
+          if (ev.key === 'Escape') {
+            ev.preventDefault?.();
+            cancel();
+          } else if (ev.key === 'Enter' && !ev.shiftKey) {
+            ev.preventDefault?.();
+            commit();
+          }
+        });
+        editor.addEventListener?.('pointerdown', (ev) => {
+          ev.stopPropagation?.();
+        });
+        editor.addEventListener?.('blur', () => {
+          commit();
+        });
+        el.appendChild(editor);
+        editorToFocus = editor;
+      } else {
+        if (item.type === 'sticky' && item.authorName) {
+          const authorEl = doc.createElement('span');
+          authorEl.className = 'meeting-board-item-author';
+          authorEl.style.color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+          authorEl.textContent = item.authorName;
+          el.appendChild(authorEl);
+        }
+        const textEl = doc.createElement('p');
+        textEl.className = 'meeting-board-item-text';
+        if (item.type === 'text') {
+          textEl.style.color = item.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+        }
+        textEl.textContent = item.text || (item.type === 'arrow' ? '→' : '');
+        el.appendChild(textEl);
+      }
+
+      if (isSelected && canDelete) {
+        const delBtn = doc.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'meeting-board-item-delete';
+        delBtn.setAttribute('aria-label', translate('meeting.boardItemDeleteAria'));
+        delBtn.textContent = '×';
+        delBtn.addEventListener?.('pointerdown', (ev) => {
+          ev.stopPropagation?.();
+        });
+        delBtn.addEventListener?.('click', (ev) => {
+          ev.stopPropagation?.();
+          onDeleteBoardItem?.(zone.id, item.id);
+        });
+        el.appendChild(delBtn);
+      }
+
+      if (!isEditing) {
+        el.addEventListener?.('dblclick', (ev) => {
+          ev.stopPropagation?.();
+          if (isLockedByOther) return;
+          onStartEditBoardItem?.(item.id);
+        });
+        el.addEventListener?.('keydown', (ev) => {
+          if (ev.key === 'Escape') {
+            ev.preventDefault?.();
+            onSelectBoardItem?.(null);
+            return;
+          }
+          if (isLockedByOther) return;
+          if (ev.key === 'Enter' || ev.key === 'F2') {
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
+            onStartEditBoardItem?.(item.id);
+            return;
+          }
+          if (ev.key === 'Delete' || ev.key === 'Backspace') {
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
+            onDeleteBoardItem?.(zone.id, item.id);
+            return;
+          }
+          const step = ev.shiftKey ? 0.05 : 0.02;
+          if (ev.key === 'ArrowLeft') {
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
+            onNudgeBoardItem?.(zone.id, item.id, -step, 0);
+          } else if (ev.key === 'ArrowRight') {
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
+            onNudgeBoardItem?.(zone.id, item.id, step, 0);
+          } else if (ev.key === 'ArrowUp') {
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
+            onNudgeBoardItem?.(zone.id, item.id, 0, -step);
+          } else if (ev.key === 'ArrowDown') {
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
+            onNudgeBoardItem?.(zone.id, item.id, 0, step);
+          }
+        });
+        el.addEventListener?.('pointerdown', (ev) => {
+          if (ev.button !== undefined && ev.button !== 0) return;
+          ev.stopPropagation?.();
+          onSelectBoardItem?.(item.id);
+          if (isLockedByOther) return;
+          const stageRect = boardCanvasEl?.getBoundingClientRect?.();
+          if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return;
+          const startClientX = ev.clientX;
+          const startClientY = ev.clientY;
+          const origX = item.x ?? 0;
+          const origY = item.y ?? 0;
+          const origX2 = item.x2 ?? origX;
+          const origY2 = item.y2 ?? origY;
+          let latestDx = 0;
+          let latestDy = 0;
+          let moved = false;
+
+          const computeNextPatch = (dx, dy) => {
+            if (item.type === 'arrow') {
+              const minDx = -Math.min(origX, origX2);
+              const maxDx = 1 - Math.max(origX, origX2);
+              const minDy = -Math.min(origY, origY2);
+              const maxDy = 1 - Math.max(origY, origY2);
+              const clampedDx = Math.min(maxDx, Math.max(minDx, dx));
+              const clampedDy = Math.min(maxDy, Math.max(minDy, dy));
+              return {
+                x: Math.round((origX + clampedDx) * 10_000) / 10_000,
+                y: Math.round((origY + clampedDy) * 10_000) / 10_000,
+                x2: Math.round((origX2 + clampedDx) * 10_000) / 10_000,
+                y2: Math.round((origY2 + clampedDy) * 10_000) / 10_000,
+              };
+            }
+            const maxX = Math.max(0, 1 - (item.w ?? 0.18));
+            const maxY = Math.max(0, 1 - (item.h ?? 0.16));
+            return {
+              x: Math.round(Math.min(maxX, Math.max(0, origX + dx)) * 10_000) / 10_000,
+              y: Math.round(Math.min(maxY, Math.max(0, origY + dy)) * 10_000) / 10_000,
+            };
+          };
+
+          const onMove = (moveEv) => {
+            const dx = (moveEv.clientX - startClientX) / stageRect.width;
+            const dy = (moveEv.clientY - startClientY) / stageRect.height;
+            if (!moved && Math.hypot(dx, dy) < 0.005) return;
+            moved = true;
+            latestDx = dx;
+            latestDy = dy;
+            const patch = computeNextPatch(dx, dy);
+            if (item.type !== 'arrow') {
+              el.style.left = `${patch.x * 100}%`;
+              el.style.top = `${patch.y * 100}%`;
+            }
+          };
+
+          const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+          const cleanup = () => {
+            win?.removeEventListener?.('pointermove', onMove);
+            win?.removeEventListener?.('pointerup', onUp);
+            win?.removeEventListener?.('pointercancel', onCancel);
+          };
+          const onUp = () => {
+            cleanup();
+            if (moved) {
+              onMoveBoardItem?.(zone.id, item.id, computeNextPatch(latestDx, latestDy));
+            }
+          };
+          const onCancel = () => {
+            cleanup();
+            if (moved && item.type !== 'arrow') {
+              el.style.left = `${origX * 100}%`;
+              el.style.top = `${origY * 100}%`;
+            }
+          };
+          win?.addEventListener?.('pointermove', onMove);
+          win?.addEventListener?.('pointerup', onUp);
+          win?.addEventListener?.('pointercancel', onCancel);
+        });
+      }
+
+      nodes.push(el);
+    }
+
+    if (typeof boardItemsLayerEl.replaceChildren === 'function') {
+      boardItemsLayerEl.replaceChildren(...nodes);
+    }
+    editorToFocus?.focus?.();
+  }
+
   function renderBoard(zone) {
     const boardDoc = resolveDoc(
       boardBodyEl,
       boardCanvasEl,
       boardUndoEl,
+      boardRedoEl,
       boardClearEl,
       boardExportEl,
       boardToggleEl,
     );
+    const toolEntries = getBoardToolEntries();
     if (!zone) {
       if (boardSummaryEl) {
         boardSummaryEl.textContent = translate('meeting.boardSummaryEmpty');
@@ -1870,16 +2450,13 @@ export function createPrivateZoneHudController({
       if (boardCanvasEl?.dataset) {
         boardCanvasEl.dataset.locked = 'true';
       }
-      setElementDisabled(boardToolPenEl, true, {
-        doc: boardDoc,
-        candidates: [boardToggleEl],
-        fallback: focusWorld,
-      });
-      setElementDisabled(boardToolEraserEl, true, {
-        doc: boardDoc,
-        candidates: [boardToggleEl],
-        fallback: focusWorld,
-      });
+      for (const { el } of toolEntries) {
+        setElementDisabled(el, true, {
+          doc: boardDoc,
+          candidates: [boardToggleEl],
+          fallback: focusWorld,
+        });
+      }
       if (boardColorSwatchEls) {
         for (const swatch of boardColorSwatchEls) {
           setElementDisabled(swatch, true, {
@@ -1889,7 +2466,17 @@ export function createPrivateZoneHudController({
           });
         }
       }
+      setElementDisabled(boardAddCenterEl, true, {
+        doc: boardDoc,
+        candidates: [boardToggleEl],
+        fallback: focusWorld,
+      });
       setElementDisabled(boardUndoEl, true, {
+        doc: boardDoc,
+        candidates: [boardToggleEl],
+        fallback: focusWorld,
+      });
+      setElementDisabled(boardRedoEl, true, {
         doc: boardDoc,
         candidates: [boardToggleEl],
         fallback: focusWorld,
@@ -1904,6 +2491,9 @@ export function createPrivateZoneHudController({
         candidates: [boardToggleEl],
         fallback: focusWorld,
       });
+      if (boardItemsLayerEl && typeof boardItemsLayerEl.replaceChildren === 'function') {
+        boardItemsLayerEl.replaceChildren();
+      }
       if (boardCanvasEl) {
         resetBoardRenderCache();
         renderWhiteboardCanvas(boardCanvasEl, []);
@@ -1913,24 +2503,34 @@ export function createPrivateZoneHudController({
 
     const board = getWhiteboard?.(zone.id) ?? createEmptyMeetingWhiteboard();
     const strokes = Array.isArray(board.strokes) ? board.strokes : [];
+    const items = Array.isArray(board.items) ? board.items : [];
     const { lock, isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
     const selfId = getSelfId?.() ?? null;
-    const hasStrokes = strokes.length > 0;
-    const hasOwnStrokes = Boolean(selfId && strokes.some((stroke) => stroke.authorId === selfId));
-    const canClear = hasStrokes && (!isLockedByOther || canHostUnlock);
+    const totalCount = strokes.length + items.length;
+    const hasContent = totalCount > 0;
+    const hasOwnContent = Boolean(
+      selfId &&
+        (strokes.some((stroke) => stroke.authorId === selfId) ||
+          items.some((item) => item.authorId === selfId)),
+    );
+    const historyState = getWhiteboardHistoryState?.(zone.id) ?? null;
+    const canUndo =
+      typeof historyState?.canUndo === 'boolean' ? historyState.canUndo : hasOwnContent;
+    const canRedo = Boolean(historyState?.canRedo);
+    const canClear = hasContent && (!isLockedByOther || canHostUnlock);
     const activeTool = getWhiteboardTool?.() ?? 'pen';
     const activeColor = getWhiteboardColor?.() ?? MEETING_WHITEBOARD_DEFAULT_COLOR;
 
     if (boardSummaryEl) {
-      boardSummaryEl.textContent = hasStrokes
+      boardSummaryEl.textContent = hasContent
         ? translate('meeting.boardSummaryPresent')
         : translate('meeting.boardSummaryEmpty');
       if (boardSummaryEl.dataset) {
-        boardSummaryEl.dataset.state = hasStrokes ? 'present' : 'empty';
+        boardSummaryEl.dataset.state = hasContent ? 'present' : 'empty';
       }
     }
     if (boardToggleEl?.dataset) {
-      boardToggleEl.dataset.boardState = hasStrokes ? 'present' : 'empty';
+      boardToggleEl.dataset.boardState = hasContent ? 'present' : 'empty';
     }
 
     if (boardLockNoticeEl) {
@@ -1948,19 +2548,13 @@ export function createPrivateZoneHudController({
 
     if (boardCanvasEl?.dataset) {
       boardCanvasEl.dataset.locked = String(isLockedByOther);
+      boardCanvasEl.dataset.tool = activeTool;
     }
 
-    if (boardToolPenEl) {
-      boardToolPenEl.setAttribute('aria-pressed', String(activeTool === 'pen'));
-      setElementDisabled(boardToolPenEl, isLockedByOther, {
-        doc: boardDoc,
-        candidates: [boardExportEl, boardToggleEl],
-        fallback: focusWorld,
-      });
-    }
-    if (boardToolEraserEl) {
-      boardToolEraserEl.setAttribute('aria-pressed', String(activeTool === 'eraser'));
-      setElementDisabled(boardToolEraserEl, isLockedByOther, {
+    for (const { id, el } of toolEntries) {
+      if (!el) continue;
+      el.setAttribute('aria-pressed', String(activeTool === id));
+      setElementDisabled(el, isLockedByOther, {
         doc: boardDoc,
         candidates: [boardExportEl, boardToggleEl],
         fallback: focusWorld,
@@ -1977,9 +2571,19 @@ export function createPrivateZoneHudController({
         });
       }
     }
-    setElementDisabled(boardUndoEl, isLockedByOther || !hasOwnStrokes, {
+    setElementDisabled(boardAddCenterEl, isLockedByOther, {
       doc: boardDoc,
-      candidates: [boardClearEl, boardExportEl, boardToggleEl],
+      candidates: [boardExportEl, boardToggleEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(boardUndoEl, isLockedByOther || !canUndo, {
+      doc: boardDoc,
+      candidates: [boardRedoEl, boardClearEl, boardExportEl, boardToggleEl],
+      fallback: focusWorld,
+    });
+    setElementDisabled(boardRedoEl, isLockedByOther || !canRedo, {
+      doc: boardDoc,
+      candidates: [boardUndoEl, boardClearEl, boardExportEl, boardToggleEl],
       fallback: focusWorld,
     });
     setElementDisabled(boardClearEl, !canClear, {
@@ -1994,17 +2598,32 @@ export function createPrivateZoneHudController({
     });
 
     if (boardStatusEl) {
-      boardStatusEl.textContent =
-        strokes.length === 0
-          ? translate('meeting.boardStatusEmpty')
-          : strokes.length === 1
+      if (totalCount === 0) {
+        boardStatusEl.textContent = translate('meeting.boardStatusEmpty');
+      } else if (items.length === 0) {
+        boardStatusEl.textContent =
+          strokes.length === 1
             ? translate('meeting.boardStatusSingle')
             : translate('meeting.boardStatusCount', { count: strokes.length });
+      } else {
+        boardStatusEl.textContent =
+          totalCount === 1
+            ? translate('meeting.boardStatusItemsSingle')
+            : translate('meeting.boardStatusItemsCount', { count: totalCount });
+      }
     }
 
     if (boardCanvasEl && boardExpanded) {
       const previewStroke = getWhiteboardPreview?.(zone.id) ?? null;
       renderBoardCanvas(zone.id, board, previewStroke);
+    }
+    if (boardItemsLayerEl && boardExpanded) {
+      renderBoardItems(zone, board, {
+        isLockedByOther,
+        canHostDelete: canHostUnlock || Boolean(getIsRoomHost?.()),
+        selfId,
+        activeTool,
+      });
     }
     return board;
   }
@@ -3428,12 +4047,20 @@ export function createPrivateZoneHudController({
     if (elements.boardBodyEl !== undefined) boardBodyEl = elements.boardBodyEl;
     if (elements.boardSummaryEl !== undefined) boardSummaryEl = elements.boardSummaryEl;
     if (elements.boardLockNoticeEl !== undefined) boardLockNoticeEl = elements.boardLockNoticeEl;
+    if (elements.boardToolSelectEl !== undefined) boardToolSelectEl = elements.boardToolSelectEl;
     if (elements.boardToolPenEl !== undefined) boardToolPenEl = elements.boardToolPenEl;
     if (elements.boardToolEraserEl !== undefined) boardToolEraserEl = elements.boardToolEraserEl;
+    if (elements.boardToolStickyEl !== undefined) boardToolStickyEl = elements.boardToolStickyEl;
+    if (elements.boardToolTextEl !== undefined) boardToolTextEl = elements.boardToolTextEl;
+    if (elements.boardToolRectEl !== undefined) boardToolRectEl = elements.boardToolRectEl;
+    if (elements.boardToolCircleEl !== undefined) boardToolCircleEl = elements.boardToolCircleEl;
+    if (elements.boardToolArrowEl !== undefined) boardToolArrowEl = elements.boardToolArrowEl;
     if (elements.boardColorSwatchEls !== undefined) {
       boardColorSwatchEls = elements.boardColorSwatchEls;
     }
+    if (elements.boardAddCenterEl !== undefined) boardAddCenterEl = elements.boardAddCenterEl;
     if (elements.boardUndoEl !== undefined) boardUndoEl = elements.boardUndoEl;
+    if (elements.boardRedoEl !== undefined) boardRedoEl = elements.boardRedoEl;
     if (elements.boardClearEl !== undefined) boardClearEl = elements.boardClearEl;
     if (elements.boardExportEl !== undefined) boardExportEl = elements.boardExportEl;
     if (elements.boardCanvasEl !== undefined) {
@@ -3444,6 +4071,7 @@ export function createPrivateZoneHudController({
       }
       boardCanvasEl = elements.boardCanvasEl;
     }
+    if (elements.boardItemsLayerEl !== undefined) boardItemsLayerEl = elements.boardItemsLayerEl;
     if (elements.boardStatusEl !== undefined) boardStatusEl = elements.boardStatusEl;
     if (elements.screenToggleEl !== undefined) screenToggleEl = elements.screenToggleEl;
     if (elements.screenBodyEl !== undefined) screenBodyEl = elements.screenBodyEl;
@@ -4306,13 +4934,49 @@ export function applyMeetingWhiteboardPacket(
 ) {
   if (!packet) return false;
   const action = packet.action;
-  if (action !== 'stroke' && action !== 'undo' && action !== 'clear' && action !== 'sync') {
+  if (
+    action !== 'stroke' &&
+    action !== 'item_add' &&
+    action !== 'item_update' &&
+    action !== 'item_delete' &&
+    action !== 'undo' &&
+    action !== 'redo' &&
+    action !== 'clear' &&
+    action !== 'sync'
+  ) {
     return false;
   }
   const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
 
   const syncMap = resolvePendingWhiteboardSyncMap(meetingWhiteboards, pendingWhiteboardSyncs);
+
+  const normalizePacketItem = (rawItem, fallbackCount) => {
+    const validated = validateMeetingWhiteboardItem(rawItem);
+    if (!validated.ok) return null;
+    const itemId =
+      typeof rawItem?.id === 'string' && rawItem.id.trim()
+        ? rawItem.id.trim().slice(0, 64)
+        : `item-${fallbackCount + 1}`;
+    return {
+      id: itemId,
+      ...validated.item,
+      authorId:
+        typeof rawItem?.authorId === 'string'
+          ? rawItem.authorId
+          : typeof packet.actorId === 'string'
+            ? packet.actorId
+            : null,
+      authorName:
+        typeof rawItem?.authorName === 'string'
+          ? rawItem.authorName.trim()
+          : typeof packet.actorName === 'string'
+            ? packet.actorName.trim()
+            : '',
+      createdAt: Number.isFinite(rawItem?.createdAt) ? rawItem.createdAt : null,
+      updatedAt: Number.isFinite(rawItem?.updatedAt) ? rawItem.updatedAt : null,
+    };
+  };
 
   if (action === 'sync') {
     const chunkCount = packet.chunkCount;
@@ -4342,6 +5006,7 @@ export function applyMeetingWhiteboardPacket(
               revision,
               chunkCount,
               chunks: new Array(chunkCount),
+              itemChunks: new Array(chunkCount),
               receivedCount: 0,
               updatedById: null,
               updatedByName: '',
@@ -4351,6 +5016,7 @@ export function applyMeetingWhiteboardPacket(
         pending.receivedCount += 1;
       }
       pending.chunks[chunkIndex] = Array.isArray(packet.strokes) ? packet.strokes : [];
+      pending.itemChunks[chunkIndex] = Array.isArray(packet.items) ? packet.items : [];
       if (typeof packet.updatedById === 'string' && packet.updatedById) {
         pending.updatedById = packet.updatedById;
       }
@@ -4366,6 +5032,7 @@ export function applyMeetingWhiteboardPacket(
       }
       syncMap?.delete(spot.id);
       const assembledStrokes = [];
+      const assembledItems = [];
       for (let i = 0; i < chunkCount; i += 1) {
         const chunkStrokes = pending.chunks[i];
         if (Array.isArray(chunkStrokes)) {
@@ -4373,16 +5040,23 @@ export function applyMeetingWhiteboardPacket(
             assembledStrokes.push(chunkStrokes[j]);
           }
         }
+        const chunkItems = pending.itemChunks[i];
+        if (Array.isArray(chunkItems)) {
+          for (let j = 0; j < chunkItems.length; j += 1) {
+            assembledItems.push(chunkItems[j]);
+          }
+        }
       }
       const normalized = normalizeMeetingWhiteboard({
         strokes: assembledStrokes,
+        items: assembledItems,
         revision: pending.revision,
         updatedById: pending.updatedById,
         updatedByName: pending.updatedByName,
         updatedAt: pending.updatedAt,
       });
       meetingWhiteboards?.set(spot.id, normalized);
-      onWhiteboardUpdated?.(normalized, spot, 'sync', { isSelfActor: false });
+      onWhiteboardUpdated?.(normalized, spot, 'sync', { isSelfActor: false, packet });
       return true;
     }
 
@@ -4390,56 +5064,102 @@ export function applyMeetingWhiteboardPacket(
     const rawBoard = packet.board && typeof packet.board === 'object' ? packet.board : packet;
     const normalized = normalizeMeetingWhiteboard(rawBoard);
     meetingWhiteboards?.set(spot.id, normalized);
-    onWhiteboardUpdated?.(normalized, spot, 'sync', { isSelfActor: false });
+    onWhiteboardUpdated?.(normalized, spot, 'sync', { isSelfActor: false, packet });
     return true;
   }
 
   const existing = meetingWhiteboards?.get(spot.id) ?? createEmptyMeetingWhiteboard();
   const nextStrokes = Array.isArray(existing.strokes) ? [...existing.strokes] : [];
+  const nextItems = Array.isArray(existing.items) ? [...existing.items] : [];
 
-  if (action === 'stroke') {
-    const validated = validateMeetingWhiteboardStroke(packet.stroke);
+  const appendStrokeIfNew = (rawStroke) => {
+    const validated = validateMeetingWhiteboardStroke(rawStroke);
     if (!validated.ok) return false;
     const strokeId =
-      typeof packet.stroke?.id === 'string' && packet.stroke.id.trim()
-        ? packet.stroke.id.trim().slice(0, 64)
+      typeof rawStroke?.id === 'string' && rawStroke.id.trim()
+        ? rawStroke.id.trim().slice(0, 64)
         : `stroke-${nextStrokes.length + 1}`;
     if (!nextStrokes.some((item) => item.id === strokeId)) {
       nextStrokes.push({
         id: strokeId,
         ...validated.stroke,
         authorId:
-          typeof packet.stroke?.authorId === 'string'
-            ? packet.stroke.authorId
+          typeof rawStroke?.authorId === 'string'
+            ? rawStroke.authorId
             : typeof packet.actorId === 'string'
               ? packet.actorId
               : null,
         authorName:
-          typeof packet.stroke?.authorName === 'string'
-            ? packet.stroke.authorName.trim()
+          typeof rawStroke?.authorName === 'string'
+            ? rawStroke.authorName.trim()
             : typeof packet.actorName === 'string'
               ? packet.actorName.trim()
               : '',
-        createdAt: Number.isFinite(packet.stroke?.createdAt) ? packet.stroke.createdAt : null,
+        createdAt: Number.isFinite(rawStroke?.createdAt) ? rawStroke.createdAt : null,
       });
       if (nextStrokes.length > MEETING_WHITEBOARD_MAX_STROKES) {
         nextStrokes.splice(0, nextStrokes.length - MEETING_WHITEBOARD_MAX_STROKES);
       }
     }
-  } else if (action === 'undo') {
-    const targetId = typeof packet.strokeId === 'string' ? packet.strokeId : '';
-    if (!targetId) return false;
-    const idx = nextStrokes.findIndex((item) => item.id === targetId);
+    return true;
+  };
+
+  const upsertItem = (rawItem) => {
+    const normalizedItem = normalizePacketItem(rawItem, nextItems.length);
+    if (!normalizedItem) return false;
+    const idx = nextItems.findIndex((entry) => entry.id === normalizedItem.id);
     if (idx !== -1) {
-      nextStrokes.splice(idx, 1);
+      nextItems[idx] = normalizedItem;
+    } else {
+      nextItems.push(normalizedItem);
+      if (nextItems.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+        nextItems.splice(0, nextItems.length - MEETING_WHITEBOARD_MAX_ITEMS);
+      }
+    }
+    return true;
+  };
+
+  if (action === 'stroke') {
+    if (!appendStrokeIfNew(packet.stroke)) return false;
+  } else if (action === 'item_add' || action === 'item_update') {
+    if (!upsertItem(packet.item)) return false;
+  } else if (action === 'item_delete') {
+    const targetId = typeof packet.itemId === 'string' ? packet.itemId : '';
+    if (!targetId) return false;
+    const idx = nextItems.findIndex((entry) => entry.id === targetId);
+    if (idx !== -1) nextItems.splice(idx, 1);
+  } else if (action === 'undo') {
+    if (typeof packet.strokeId === 'string' && packet.strokeId) {
+      const idx = nextStrokes.findIndex((item) => item.id === packet.strokeId);
+      if (idx !== -1) nextStrokes.splice(idx, 1);
+    } else if (typeof packet.itemId === 'string' && packet.itemId) {
+      const idx = nextItems.findIndex((entry) => entry.id === packet.itemId);
+      if (idx !== -1) nextItems.splice(idx, 1);
+    } else if (packet.item) {
+      if (!upsertItem(packet.item)) return false;
+    } else {
+      return false;
+    }
+  } else if (action === 'redo') {
+    if (packet.stroke) {
+      if (!appendStrokeIfNew(packet.stroke)) return false;
+    } else if (typeof packet.itemId === 'string' && packet.itemId) {
+      const idx = nextItems.findIndex((entry) => entry.id === packet.itemId);
+      if (idx !== -1) nextItems.splice(idx, 1);
+    } else if (packet.item) {
+      if (!upsertItem(packet.item)) return false;
+    } else {
+      return false;
     }
   } else if (action === 'clear') {
     syncMap?.delete(spot.id);
     nextStrokes.length = 0;
+    nextItems.length = 0;
   }
 
   const nextBoard = {
     strokes: nextStrokes,
+    items: nextItems,
     revision:
       Number.isInteger(packet.revision) && packet.revision >= 0
         ? packet.revision
@@ -4451,7 +5171,7 @@ export function applyMeetingWhiteboardPacket(
   };
   meetingWhiteboards?.set(spot.id, nextBoard);
   const isSelfActor = Boolean(self && packet.actorId && packet.actorId === self.id);
-  onWhiteboardUpdated?.(nextBoard, spot, action, { isSelfActor });
+  onWhiteboardUpdated?.(nextBoard, spot, action, { isSelfActor, packet });
 
   if (action === 'clear') {
     dispatchMeetingPacketFeedback(
@@ -4478,13 +5198,22 @@ export function applyMeetingWhiteboardPacket(
         (packet.actorId ? others?.get?.(packet.actorId)?.name : '') ||
         '';
       if (actorName) {
-        announcer.announcePolite(
-          translate(
-            action === 'undo' ? 'meeting.boardUndoAnnounce' : 'meeting.boardStrokeAnnounce',
-            { name: actorName },
-          ),
-          { dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY, throttleMs: 1500 },
-        );
+        const announceKey =
+          action === 'undo'
+            ? 'meeting.boardUndoAnnounce'
+            : action === 'redo'
+              ? 'meeting.boardRedoAnnounce'
+              : action === 'item_add'
+                ? 'meeting.boardItemAddedAnnounce'
+                : action === 'item_update'
+                  ? 'meeting.boardItemUpdatedAnnounce'
+                  : action === 'item_delete'
+                    ? 'meeting.boardItemDeletedAnnounce'
+                    : 'meeting.boardStrokeAnnounce';
+        announcer.announcePolite(translate(announceKey, { name: actorName }), {
+          dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY,
+          throttleMs: 1500,
+        });
       }
     }
   }
@@ -4620,6 +5349,7 @@ export function createPrivateMeetingRuntime({
   const meetingNotes = new Map();
   const meetingWhiteboards = new Map();
   const pendingWhiteboardSyncs = new Map();
+  const boardHistoryState = new Map();
   const meetingPointers = new Map();
   const pointerStaleTimers = new Map();
   const notesDrafts = new Map();
@@ -4627,7 +5357,12 @@ export function createPrivateMeetingRuntime({
   let boardTool = 'pen';
   let boardColor = MEETING_WHITEBOARD_DEFAULT_COLOR;
   let activeBoardStroke = null;
+  let activeBoardArrow = null;
   let boardPreviewRafId = null;
+  let selectedBoardItemId = null;
+  let editingBoardItemId = null;
+  let pendingSelectNextAddedItem = null;
+  let centerAddCounter = 0;
   let localPointerEnabled = false;
   let lastPointerSentAt = -Infinity;
   let lastLocalPointerStaleResetAt = -Infinity;
@@ -4892,15 +5627,24 @@ export function createPrivateMeetingRuntime({
   const boardBodyEl = getElementById('meeting-board-body');
   const boardSummaryEl = getElementById('meeting-board-summary');
   const boardLockNoticeEl = getElementById('meeting-board-lock-notice');
+  const boardToolSelectEl = getElementById('meeting-board-tool-select');
   const boardToolPenEl = getElementById('meeting-board-tool-pen');
   const boardToolEraserEl = getElementById('meeting-board-tool-eraser');
+  const boardToolStickyEl = getElementById('meeting-board-tool-sticky');
+  const boardToolTextEl = getElementById('meeting-board-tool-text');
+  const boardToolRectEl = getElementById('meeting-board-tool-rect');
+  const boardToolCircleEl = getElementById('meeting-board-tool-circle');
+  const boardToolArrowEl = getElementById('meeting-board-tool-arrow');
   const boardColorSwatchEls = Array.from(
     boardBodyEl?.querySelectorAll?.('[data-board-color]') ?? [],
   );
+  const boardAddCenterEl = getElementById('meeting-board-add-center');
   const boardUndoEl = getElementById('meeting-board-undo');
+  const boardRedoEl = getElementById('meeting-board-redo');
   const boardClearEl = getElementById('meeting-board-clear');
   const boardExportEl = getElementById('meeting-board-export');
   const boardCanvasEl = getElementById('meeting-board-canvas');
+  const boardItemsLayerEl = getElementById('meeting-board-items-layer');
   const boardStatusEl = getElementById('meeting-board-status');
   const screenToggleEl = getElementById('meeting-screen-toggle');
   const screenBodyEl = getElementById('meeting-screen-body');
@@ -4935,6 +5679,7 @@ export function createPrivateMeetingRuntime({
 
   function clearActiveBoardStroke() {
     cancelBoardPreviewFrame();
+    activeBoardArrow = null;
     if (!activeBoardStroke) return;
     const { pointerId } = activeBoardStroke;
     activeBoardStroke = null;
@@ -5047,13 +5792,22 @@ export function createPrivateMeetingRuntime({
     boardBodyEl,
     boardSummaryEl,
     boardLockNoticeEl,
+    boardToolSelectEl,
     boardToolPenEl,
     boardToolEraserEl,
+    boardToolStickyEl,
+    boardToolTextEl,
+    boardToolRectEl,
+    boardToolCircleEl,
+    boardToolArrowEl,
     boardColorSwatchEls,
+    boardAddCenterEl,
     boardUndoEl,
+    boardRedoEl,
     boardClearEl,
     boardExportEl,
     boardCanvasEl,
+    boardItemsLayerEl,
     boardStatusEl,
     screenToggleEl,
     screenBodyEl,
@@ -5090,6 +5844,100 @@ export function createPrivateMeetingRuntime({
       activeBoardStroke && activeBoardStroke.spotId === spotId ? activeBoardStroke.stroke : null,
     getWhiteboardTool: () => boardTool,
     getWhiteboardColor: () => boardColor,
+    getWhiteboardHistoryState: (spotId) =>
+      spotId ? (boardHistoryState.get(spotId) ?? null) : null,
+    getSelectedBoardItemId: () => selectedBoardItemId,
+    getEditingBoardItemId: () => editingBoardItemId,
+    onSelectBoardItem: (itemId) => {
+      if (selectedBoardItemId === itemId && editingBoardItemId === null) return;
+      selectedBoardItemId = itemId;
+      if (editingBoardItemId !== itemId) editingBoardItemId = null;
+      controller.syncBoard();
+    },
+    onStartEditBoardItem: (itemId) => {
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      selectedBoardItemId = itemId;
+      editingBoardItemId = itemId;
+      controller.syncBoard(activeZone.id);
+    },
+    onCommitEditBoardItem: (spotId, itemId, rawText) => {
+      editingBoardItemId = null;
+      if (!spotId || !itemId || isSlideLockedByOther(spotId)) {
+        controller.syncBoard(spotId);
+        return;
+      }
+      const board = getMeetingWhiteboard(spotId);
+      const existing = board.items?.find((entry) => entry.id === itemId);
+      const nextText = normalizeMeetingWhiteboardText(rawText);
+      if (existing && existing.text !== nextText) {
+        triggerMeetingWhiteboardAction?.(spotId, {
+          action: 'item_update',
+          itemId,
+          patch: { text: nextText },
+        });
+      }
+      controller.syncBoard(spotId);
+    },
+    onCancelEditBoardItem: () => {
+      editingBoardItemId = null;
+      controller.syncBoard();
+    },
+    onMoveBoardItem: (spotId, itemId, patch) => {
+      if (!spotId || !itemId || !patch || isSlideLockedByOther(spotId)) return;
+      triggerMeetingWhiteboardAction?.(spotId, {
+        action: 'item_update',
+        itemId,
+        patch,
+      });
+    },
+    onDeleteBoardItem: (spotId, itemId) => {
+      if (!spotId || !itemId || isSlideLockedByOther(spotId)) return;
+      const board = getMeetingWhiteboard(spotId);
+      const existing = board.items?.find((entry) => entry.id === itemId);
+      const selfId = getSelf?.()?.id ?? null;
+      if (!existing || (existing.authorId !== selfId && !getIsRoomHost?.())) return;
+      if (selectedBoardItemId === itemId) selectedBoardItemId = null;
+      if (editingBoardItemId === itemId) editingBoardItemId = null;
+      triggerMeetingWhiteboardAction?.(spotId, {
+        action: 'item_delete',
+        itemId,
+      });
+      controller.syncBoard(spotId);
+    },
+    onNudgeBoardItem: (spotId, itemId, dx, dy) => {
+      if (!spotId || !itemId || isSlideLockedByOther(spotId)) return;
+      const board = getMeetingWhiteboard(spotId);
+      const item = board.items?.find((entry) => entry.id === itemId);
+      if (!item) return;
+      let patch;
+      if (item.type === 'arrow') {
+        const minDx = -Math.min(item.x, item.x2);
+        const maxDx = 1 - Math.max(item.x, item.x2);
+        const minDy = -Math.min(item.y, item.y2);
+        const maxDy = 1 - Math.max(item.y, item.y2);
+        const clampedDx = Math.min(maxDx, Math.max(minDx, dx));
+        const clampedDy = Math.min(maxDy, Math.max(minDy, dy));
+        patch = {
+          x: Math.round((item.x + clampedDx) * 10_000) / 10_000,
+          y: Math.round((item.y + clampedDy) * 10_000) / 10_000,
+          x2: Math.round((item.x2 + clampedDx) * 10_000) / 10_000,
+          y2: Math.round((item.y2 + clampedDy) * 10_000) / 10_000,
+        };
+      } else {
+        const maxX = Math.max(0, 1 - (item.w ?? 0.18));
+        const maxY = Math.max(0, 1 - (item.h ?? 0.16));
+        patch = {
+          x: Math.round(Math.min(maxX, Math.max(0, item.x + dx)) * 10_000) / 10_000,
+          y: Math.round(Math.min(maxY, Math.max(0, item.y + dy)) * 10_000) / 10_000,
+        };
+      }
+      triggerMeetingWhiteboardAction?.(spotId, {
+        action: 'item_update',
+        itemId,
+        patch,
+      });
+    },
     getPointer: getMeetingPointer,
     isLocalPointerEnabled: () => localPointerEnabled,
     isDeckUploadInFlight: () => deckUploadInFlight,
@@ -5763,32 +6611,133 @@ export function createPrivateMeetingRuntime({
       controller.syncScreen();
     });
 
-    boardToolPenEl?.addEventListener('click', () => {
-      boardTool = 'pen';
-      controller.syncBoard();
-    });
-    boardToolEraserEl?.addEventListener('click', () => {
-      boardTool = 'eraser';
-      controller.syncBoard();
-    });
+    const boardToolButtons = [
+      { id: 'select', el: boardToolSelectEl },
+      { id: 'pen', el: boardToolPenEl },
+      { id: 'eraser', el: boardToolEraserEl },
+      { id: 'sticky', el: boardToolStickyEl },
+      { id: 'text', el: boardToolTextEl },
+      { id: 'rect', el: boardToolRectEl },
+      { id: 'circle', el: boardToolCircleEl },
+      { id: 'arrow', el: boardToolArrowEl },
+    ];
+    for (const { id, el } of boardToolButtons) {
+      el?.addEventListener('click', () => {
+        boardTool = id;
+        if (id === 'pen' || id === 'eraser') {
+          selectedBoardItemId = null;
+          editingBoardItemId = null;
+        }
+        controller.syncBoard();
+      });
+    }
     for (const swatch of boardColorSwatchEls) {
       swatch?.addEventListener('click', () => {
         const nextColor = swatch.dataset?.boardColor;
         if (!isAllowedMeetingWhiteboardColor(nextColor)) return;
         boardColor = nextColor.toLowerCase();
-        boardTool = 'pen';
+        if (boardTool === 'eraser') {
+          boardTool = 'pen';
+        } else if (boardTool === 'select' && selectedBoardItemId) {
+          const activeZone = getActiveZone();
+          if (activeZone && !isSlideLockedByOther(activeZone.id)) {
+            triggerMeetingWhiteboardAction?.(activeZone.id, {
+              action: 'item_update',
+              itemId: selectedBoardItemId,
+              patch: { color: boardColor },
+            });
+          }
+        }
         controller.syncBoard();
       });
     }
+
+    function addBoardItem(spotId, type, rawCoords) {
+      if (!spotId || isSlideLockedByOther(spotId)) return false;
+      let itemPayload;
+      if (type === 'arrow') {
+        itemPayload = {
+          type: 'arrow',
+          x: rawCoords.x,
+          y: rawCoords.y,
+          x2: rawCoords.x2,
+          y2: rawCoords.y2,
+          color: boardColor,
+          text: '',
+        };
+      } else {
+        const defaults =
+          MEETING_WHITEBOARD_ITEM_DEFAULTS[type] ?? MEETING_WHITEBOARD_ITEM_DEFAULTS.sticky;
+        const w = defaults.w;
+        const h = defaults.h;
+        const x = Math.min(Math.max(0, rawCoords.x), Math.max(0, 1 - w));
+        const y = Math.min(Math.max(0, rawCoords.y), Math.max(0, 1 - h));
+        itemPayload = {
+          type,
+          x: Math.round(x * 10_000) / 10_000,
+          y: Math.round(y * 10_000) / 10_000,
+          w,
+          h,
+          color: boardColor,
+          text: '',
+        };
+      }
+      const validated = validateMeetingWhiteboardItem(itemPayload);
+      if (!validated.ok) return false;
+      pendingSelectNextAddedItem = {
+        spotId,
+        editText: type === 'sticky' || type === 'text',
+      };
+      return Boolean(
+        triggerMeetingWhiteboardAction?.(spotId, {
+          action: 'item_add',
+          item: validated.item,
+        }),
+      );
+    }
+
+    function addBoardItemAtCenter() {
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return false;
+      const type = WHITEBOARD_ITEM_TOOL_SET.has(boardTool) ? boardTool : 'sticky';
+      const offset = (centerAddCounter % 5) * 0.03;
+      centerAddCounter += 1;
+      if (type === 'arrow') {
+        const x = Math.min(0.75, 0.36 + offset);
+        const y = Math.min(0.85, 0.48 + offset);
+        return addBoardItem(activeZone.id, 'arrow', {
+          x,
+          y,
+          x2: Math.min(0.95, x + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx),
+          y2: y,
+        });
+      }
+      const defaults = MEETING_WHITEBOARD_ITEM_DEFAULTS[type];
+      return addBoardItem(activeZone.id, type, {
+        x: 0.5 - defaults.w / 2 + offset,
+        y: 0.5 - defaults.h / 2 + offset,
+      });
+    }
+
+    boardAddCenterEl?.addEventListener('click', () => {
+      addBoardItemAtCenter();
+    });
     boardUndoEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
       if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
       triggerMeetingWhiteboardAction?.(activeZone.id, { action: 'undo' });
     });
+    boardRedoEl?.addEventListener('click', () => {
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      triggerMeetingWhiteboardAction?.(activeZone.id, { action: 'redo' });
+    });
     boardClearEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
       if (!activeZone) return;
       if (isSlideLockedByOther(activeZone.id) && !getIsRoomHost?.()) return;
+      selectedBoardItemId = null;
+      editingBoardItemId = null;
       triggerMeetingWhiteboardAction?.(activeZone.id, { action: 'clear' });
     });
     boardExportEl?.addEventListener('click', () => {
@@ -5796,7 +6745,7 @@ export function createPrivateMeetingRuntime({
       if (!activeZone) return;
       const board = getMeetingWhiteboard(activeZone.id);
       const doc = resolveDoc(boardCanvasEl, boardExportEl);
-      const dataUrl = exportWhiteboardToPngDataUrl(board.strokes, doc);
+      const dataUrl = exportWhiteboardToPngDataUrl(board.strokes, doc, board.items);
       if (!dataUrl || !doc || typeof doc.createElement !== 'function') {
         dispatchMeetingToast(
           translate('meeting.boardLabel'),
@@ -5816,6 +6765,31 @@ export function createPrivateMeetingRuntime({
         MEETING_WHITEBOARD_ANNOUNCE_KEY,
         { showToast, announcer },
       );
+    });
+
+    boardCanvasEl?.addEventListener('keydown', (event) => {
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        addBoardItemAtCenter();
+      }
+    });
+    boardBodyEl?.addEventListener('keydown', (event) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const activeZone = getActiveZone();
+      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        triggerMeetingWhiteboardAction?.(activeZone.id, { action: 'undo' });
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        triggerMeetingWhiteboardAction?.(activeZone.id, { action: 'redo' });
+      }
     });
 
     function readNormalizedBoardPoint(event, cachedRect = null) {
@@ -5877,6 +6851,14 @@ export function createPrivateMeetingRuntime({
       if (event.button !== undefined && event.button !== 0) return;
       const activeZone = getActiveZone();
       if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+      if (boardTool === 'select') {
+        if (selectedBoardItemId !== null || editingBoardItemId !== null) {
+          selectedBoardItemId = null;
+          editingBoardItemId = null;
+          controller.syncBoard(activeZone.id);
+        }
+        return;
+      }
       const rawRect = boardCanvasEl?.getBoundingClientRect?.();
       if (!rawRect || rawRect.width <= 0 || rawRect.height <= 0) return;
       const rect = {
@@ -5888,6 +6870,31 @@ export function createPrivateMeetingRuntime({
       const pt = readNormalizedBoardPoint(event, rect);
       if (!pt) return;
       event.preventDefault?.();
+
+      if (
+        boardTool === 'sticky' ||
+        boardTool === 'text' ||
+        boardTool === 'rect' ||
+        boardTool === 'circle'
+      ) {
+        const defaults = MEETING_WHITEBOARD_ITEM_DEFAULTS[boardTool];
+        addBoardItem(activeZone.id, boardTool, {
+          x: pt[0] - defaults.w / 2,
+          y: pt[1] - defaults.h / 2,
+        });
+        return;
+      }
+      if (boardTool === 'arrow') {
+        activeBoardArrow = {
+          spotId: activeZone.id,
+          pointerId: event.pointerId ?? null,
+          rect,
+          start: pt,
+          end: pt,
+        };
+        return;
+      }
+
       cancelBoardPreviewFrame();
       if (event.pointerId !== undefined) {
         try {
@@ -5914,6 +6921,11 @@ export function createPrivateMeetingRuntime({
       controller.syncBoardPreview(activeZone.id, { rect });
     });
     boardCanvasEl?.addEventListener('pointermove', (event) => {
+      if (activeBoardArrow) {
+        const pt = readNormalizedBoardPoint(event, activeBoardArrow.rect);
+        if (pt) activeBoardArrow.end = pt;
+        return;
+      }
       if (!activeBoardStroke) return;
       if (
         activeBoardStroke.pointerId !== null &&
@@ -5936,10 +6948,29 @@ export function createPrivateMeetingRuntime({
       }
       scheduleBoardPreviewRender();
     });
-    boardCanvasEl?.addEventListener('pointerup', () => {
+    boardCanvasEl?.addEventListener('pointerup', (event) => {
+      if (activeBoardArrow) {
+        const arrow = activeBoardArrow;
+        activeBoardArrow = null;
+        const endPt = readNormalizedBoardPoint(event, arrow.rect) ?? arrow.end;
+        const dist = Math.hypot(endPt[0] - arrow.start[0], endPt[1] - arrow.start[1]);
+        const x2 =
+          dist < 0.02
+            ? Math.min(1, arrow.start[0] + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx)
+            : endPt[0];
+        const y2 = dist < 0.02 ? arrow.start[1] : endPt[1];
+        addBoardItem(arrow.spotId, 'arrow', {
+          x: arrow.start[0],
+          y: arrow.start[1],
+          x2,
+          y2,
+        });
+        return;
+      }
       finishBoardStroke({ submit: true });
     });
     boardCanvasEl?.addEventListener('pointercancel', () => {
+      activeBoardArrow = null;
       finishBoardStroke({ submit: false });
     });
 
@@ -6737,7 +7768,46 @@ export function createPrivateMeetingRuntime({
           pendingWhiteboardSyncs,
           showToast: packetShowToast,
           announcer: packetAnnouncer,
-          onWhiteboardUpdated: (_board, spot) => {
+          onWhiteboardUpdated: (board, spot, action, meta) => {
+            if (action === 'clear') {
+              boardHistoryState.set(spot.id, { canUndo: false, canRedo: false });
+              selectedBoardItemId = null;
+              editingBoardItemId = null;
+            } else if (meta?.isSelfActor) {
+              const prev = boardHistoryState.get(spot.id) ?? { canUndo: false, canRedo: false };
+              const nextCanUndo =
+                typeof meta.packet?.actorCanUndo === 'boolean'
+                  ? meta.packet.actorCanUndo
+                  : action === 'undo'
+                    ? prev.canUndo
+                    : true;
+              const nextCanRedo =
+                typeof meta.packet?.actorCanRedo === 'boolean'
+                  ? meta.packet.actorCanRedo
+                  : action === 'undo'
+                    ? true
+                    : false;
+              boardHistoryState.set(spot.id, { canUndo: nextCanUndo, canRedo: nextCanRedo });
+              if (
+                action === 'item_add' &&
+                pendingSelectNextAddedItem &&
+                pendingSelectNextAddedItem.spotId === spot.id &&
+                meta.packet?.item?.id
+              ) {
+                selectedBoardItemId = meta.packet.item.id;
+                editingBoardItemId = pendingSelectNextAddedItem.editText
+                  ? meta.packet.item.id
+                  : null;
+                pendingSelectNextAddedItem = null;
+              }
+            }
+            if (
+              selectedBoardItemId &&
+              !board.items?.some((entry) => entry.id === selectedBoardItemId)
+            ) {
+              selectedBoardItemId = null;
+              editingBoardItemId = null;
+            }
             controller.syncBoard(spot.id);
           },
           t: translate,
@@ -6863,6 +7933,11 @@ export function createPrivateMeetingRuntime({
     meetingNotes.clear();
     meetingWhiteboards.clear();
     pendingWhiteboardSyncs.clear();
+    boardHistoryState.clear();
+    selectedBoardItemId = null;
+    editingBoardItemId = null;
+    pendingSelectNextAddedItem = null;
+    activeBoardArrow = null;
     meetingPointers.clear();
     notesDrafts.clear();
     controller.reset();

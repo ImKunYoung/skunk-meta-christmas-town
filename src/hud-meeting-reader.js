@@ -280,8 +280,14 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <p id="meeting-board-lock-notice" class="meeting-board-lock-notice" hidden></p>
     <div class="meeting-board-toolbar reflow-row">
       <div class="meeting-board-tools" role="group" aria-label="Whiteboard drawing tools" data-i18n-aria-label="meeting.boardToolsAria">
+        <button id="meeting-board-tool-select" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="select" aria-pressed="false" data-i18n="meeting.boardToolSelect">Select</button>
         <button id="meeting-board-tool-pen" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="pen" aria-pressed="true" data-i18n="meeting.boardToolPen">Pen</button>
         <button id="meeting-board-tool-eraser" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="eraser" aria-pressed="false" data-i18n="meeting.boardToolEraser">Eraser</button>
+        <button id="meeting-board-tool-sticky" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="sticky" aria-pressed="false" data-i18n="meeting.boardToolSticky">Sticky</button>
+        <button id="meeting-board-tool-text" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="text" aria-pressed="false" data-i18n="meeting.boardToolText">Text</button>
+        <button id="meeting-board-tool-rect" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="rect" aria-pressed="false" data-i18n="meeting.boardToolRect">Rect</button>
+        <button id="meeting-board-tool-circle" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="circle" aria-pressed="false" data-i18n="meeting.boardToolCircle">Circle</button>
+        <button id="meeting-board-tool-arrow" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="arrow" aria-pressed="false" data-i18n="meeting.boardToolArrow">Arrow</button>
       </div>
       <div class="meeting-board-colors" role="group" aria-label="Stroke colors" data-i18n-aria-label="meeting.boardColorsAria">
         <button type="button" class="meeting-board-swatch target-min reflow-btn" data-board-color="#3ce8c9" aria-pressed="true" aria-label="Mint cyan" data-i18n-aria-label="meeting.boardColorMint"><span class="meeting-board-swatch-dot" aria-hidden="true"></span></button>
@@ -290,15 +296,21 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button type="button" class="meeting-board-swatch target-min reflow-btn" data-board-color="#e0e0fe" aria-pressed="false" aria-label="Soft white" data-i18n-aria-label="meeting.boardColorWhite"><span class="meeting-board-swatch-dot" aria-hidden="true"></span></button>
       </div>
       <div class="meeting-board-actions" role="group" aria-label="Whiteboard actions" data-i18n-aria-label="meeting.boardActionsAria">
+        <button id="meeting-board-add-center" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardAddAtCenter" aria-label="Add at center of whiteboard" data-i18n-aria-label="meeting.boardAddAtCenterAria">Add at center</button>
         <button id="meeting-board-undo" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardUndo" disabled>Undo</button>
+        <button id="meeting-board-redo" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardRedo" disabled>Redo</button>
         <button id="meeting-board-clear" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardClear" disabled>Clear</button>
         <button id="meeting-board-export" type="button" class="meeting-tool-btn meeting-board-export-btn target-min reflow-btn" data-i18n="meeting.boardExportPng">Export PNG</button>
       </div>
     </div>
-    <div class="meeting-board-stage">
-      <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria"></canvas>
+    <div id="meeting-board-stage" class="meeting-board-stage">
+      <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria"></canvas>
+      <div id="meeting-board-items-layer" class="meeting-board-items-layer" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
     </div>
-    <p id="meeting-board-status" class="meeting-board-status">Shared board · Empty · Synced</p>
+    <div class="meeting-board-footer reflow-row">
+      <p id="meeting-board-status" class="meeting-board-status">Shared board · Empty · Synced</p>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Enter to add · Arrows to nudge</span>
+    </div>
   </div>
 </div>`;
 
