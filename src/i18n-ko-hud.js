@@ -737,10 +737,16 @@ export const MESSAGES_KO_HUD = {
   'photo.exitAria': '나가기, 사진 모드 종료 (Esc)',
   'photo.savedTitle': '사진 저장됨',
   'photo.savedDetail': '{filename} 다운로드 완료',
+  'photo.savedAlebrijeDetail':
+    '{filename} 다운로드 완료 · 알레브리헤 {name} 발견 ({count}/{total})',
   'photo.copiedTitle': '사진 복사됨',
   'photo.copiedDetail': 'PNG 스냅샷을 클립보드에 복사했습니다.',
+  'photo.copiedAlebrijeDetail':
+    'PNG 스냅샷을 클립보드에 복사했습니다 · 알레브리헤 {name} 발견 ({count}/{total})',
   'photo.copyFallbackTitle': '클립보드 사용 불가 — 사진 저장됨',
   'photo.copyFallbackDetail': '대신 {filename} 파일을 다운로드했습니다.',
+  'photo.copyFallbackAlebrijeDetail':
+    '대신 {filename} 파일을 다운로드했습니다 · 알레브리헤 {name} 발견 ({count}/{total})',
   'photo.countdownCancelledTitle': '타이머 취소됨',
   'photo.countdownCancelledDetail': '촬영 전에 카운트다운을 취소했습니다.',
   'photo.errorTitle': '사진을 촬영할 수 없습니다',
