@@ -191,6 +191,11 @@ export function createVoiceRangeHalo() {
     fadeZone.visible = !isPrivateZone;
     outerRing.visible = !isPrivateZone;
 
+    const isLockedPrivateZone = Boolean(isPrivateZone && privateZone.locked);
+    const ringHex = isLockedPrivateZone ? 0xffb95f : 0x45dfa4;
+    innerRingLayer.material.color.setHex(ringHex);
+    innerFillLayer.material.color.setHex(ringHex);
+
     innerRingLayer.material.opacity = Math.min(
       0.92,
       Math.max(0.35, (0.76 + pulseOpacity) * toneScale),

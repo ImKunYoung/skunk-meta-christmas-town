@@ -211,48 +211,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       <span id="spotlight-zone-label" class="spotlight-zone-label"></span>
     </div>
     <div id="active-speaker-pill" class="active-speaker-pill plaque reflow-row" role="region" aria-label="Active speakers" data-i18n-aria-label="activeSpeakers.regionAria" hidden></div>
-    <div id="wayfinding-pill" class="wayfinding-pill plaque reflow-row" role="region" aria-label="Active waypoint status" data-i18n-aria-label="wayfinding.regionAria" hidden>
-      <span class="wayfinding-dot" aria-hidden="true"></span>
-      <span id="wayfinding-text" class="wayfinding-text"></span>
-      <button id="wayfinding-jump" type="button" class="wayfinding-btn wayfinding-jump reflow-btn target-min" data-i18n="teleport.jumpTo" hidden>Jump to</button>
-      <button id="wayfinding-action" type="button" class="wayfinding-btn wayfinding-action reflow-btn target-min" data-i18n="wayfinding.clear">Clear</button>
-    </div>
-    <div id="solo-welcome-banner" class="solo-welcome-banner plaque" role="region" aria-label="Solo room welcome" data-i18n-aria-label="solo.bannerRegionAria" hidden>
-      <div class="solo-welcome-copy">
-        <p class="solo-welcome-title" data-i18n="solo.welcomeTitle">You are the first visitor here</p>
-        <p class="solo-welcome-subtitle" data-i18n="solo.welcomeSubtitle">Invite a friend to arrive beside you, or explore landmarks across the city.</p>
-      </div>
-      <div class="solo-welcome-actions">
-        <button id="solo-welcome-invite" type="button" class="solo-btn-primary">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
-          <span data-i18n="solo.copyInvite">Copy Invite Link</span>
-        </button>
-        <button id="solo-welcome-map" type="button" class="solo-btn-secondary">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
-          <span data-i18n="solo.exploreMap">Explore District Map</span>
-        </button>
-      </div>
-      <button id="solo-welcome-dismiss" type="button" class="solo-welcome-dismiss target-min" data-i18n="solo.dismiss">Dismiss</button>
-    </div>
     <p id="mic-status" class="plaque"></p>
-    <div id="mic-recovery" class="mic-recovery plaque" role="region" aria-label="Microphone recovery" data-i18n-aria-label="voice.recoveryRegionAria" hidden>
-      <div class="mic-recovery-copy">
-        <p id="mic-recovery-title" class="mic-recovery-title"></p>
-        <p id="mic-recovery-steps" class="mic-recovery-steps"></p>
-      </div>
-      <div class="mic-recovery-actions">
-        <button id="mic-dismiss" type="button" class="button-quiet mic-dismiss" data-i18n="voice.dismiss">Dismiss</button>
-        <button id="mic-retry" type="button" class="mic-retry" data-i18n="voice.retry">Retry microphone</button>
-      </div>
-    </div>
-    <div id="connection-banner" class="connection-banner plaque" role="region" aria-label="Connection status" data-i18n-aria-label="connection.regionAria" hidden>
-      <span id="connection-message" class="connection-message"></span>
-      <div id="connection-actions" class="connection-actions">
-        <button id="join-main-plaza" type="button" class="connection-retry" data-i18n="connection.joinMainPlaza" hidden>Join Main Plaza</button>
-        <button id="retry-connect" type="button" class="connection-retry" data-i18n="connection.retryNow">Retry now</button>
-        <button id="return-arrival" type="button" class="button-quiet connection-return" data-i18n="connection.returnArrival">Return to arrival</button>
-      </div>
-    </div>
   </div>
 </div>
 
@@ -262,10 +221,6 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 </div>
 
 <div class="hud-bottom-center">
-  <div id="voice-captions-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
-  <div id="voice-captions-tray" class="voice-captions-tray plaque" role="region" aria-label="Live voice captions" data-i18n-aria-label="captions.regionAria" hidden>
-    <div id="voice-captions-list" class="voice-captions-list"></div>
-  </div>
   <div id="emote-self-badge" class="emote-self-badge plaque" hidden></div>
   <div id="prompt-stack" class="prompt-stack">
     <div id="prompt-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -365,27 +320,10 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       </div>
       <div id="chat-outbox" class="chat-outbox" role="region" aria-label="Offline outbox" data-i18n-aria-label="chat.outboxAria" hidden></div>
       <form id="chat-form" autocomplete="off">
-        <div id="chat-mention-popover" class="chat-mention-popover" role="listbox" aria-label="Mention a visitor" data-i18n-aria-label="chat.mentionSuggestionsAria" hidden></div>
         <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
         <input id="chat-input" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="chat-mention-popover" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="280" />
         <button type="button" id="chat-attach-btn" class="chat-attach-btn" aria-label="Attach image (PNG, JPEG, or WebP)" data-i18n-aria-label="chat.attachImageAria" title="Attach image" data-i18n-title="chat.attachImageTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="button" id="chat-emoji-toggle" class="chat-emoji-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="chat-emoji-popover" aria-label="Insert emoji" data-i18n-aria-label="chat.emojiToggleAria" title="Insert emoji" data-i18n-title="chat.emojiToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
-        <div id="chat-emoji-popover" class="chat-emoji-popover" role="dialog" aria-label="Emoji picker" data-i18n-aria-label="chat.emojiPickerAria" hidden>
-          <div class="chat-emoji-grid">
-            <button type="button" class="chat-emoji-item" data-emoji="👋" aria-label="Waving hand" data-i18n-aria-label="chat.emojiWaveAria">👋</button>
-            <button type="button" class="chat-emoji-item" data-emoji="👏" aria-label="Clapping hands" data-i18n-aria-label="chat.emojiClapAria">👏</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🎉" aria-label="Party popper" data-i18n-aria-label="chat.emojiPartyAria">🎉</button>
-            <button type="button" class="chat-emoji-item" data-emoji="❤️" aria-label="Red heart" data-i18n-aria-label="chat.emojiHeartAria">❤️</button>
-            <button type="button" class="chat-emoji-item" data-emoji="😊" aria-label="Smiling face" data-i18n-aria-label="chat.emojiSmileAria">😊</button>
-            <button type="button" class="chat-emoji-item" data-emoji="😂" aria-label="Face with tears of joy" data-i18n-aria-label="chat.emojiLaughAria">😂</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🔥" aria-label="Fire" data-i18n-aria-label="chat.emojiFireAria">🔥</button>
-            <button type="button" class="chat-emoji-item" data-emoji="✨" aria-label="Sparkles" data-i18n-aria-label="chat.emojiSparklesAria">✨</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🎄" aria-label="Christmas tree" data-i18n-aria-label="chat.emojiTreeAria">🎄</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🎸" aria-label="Guitar" data-i18n-aria-label="chat.emojiGuitarAria">🎸</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🌮" aria-label="Taco" data-i18n-aria-label="chat.emojiTacoAria">🌮</button>
-            <button type="button" class="chat-emoji-item" data-emoji="☕" aria-label="Coffee" data-i18n-aria-label="chat.emojiCoffeeAria">☕</button>
-          </div>
-        </div>
         <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria" title="Send message" data-i18n-title="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
       </form>
       <p id="chat-status" role="status" aria-live="polite"></p>
@@ -414,12 +352,6 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 </div>
 
 <span class="reticle" aria-hidden="true"></span>
-<div id="waypoint-edge-arrow" class="waypoint-edge-arrow" aria-hidden="true" hidden>
-  <span class="waypoint-edge-chevron" aria-hidden="true">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h12m0 0-5-5m5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-  </span>
-  <span id="waypoint-edge-distance" class="waypoint-edge-distance"></span>
-</div>
 </section>`;
 
 function mountHudIcons(doc = document) {

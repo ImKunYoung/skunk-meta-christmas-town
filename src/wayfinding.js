@@ -1,8 +1,43 @@
 import * as THREE from 'three';
 import { projectVisitorAvailability } from '../shared/presence.js';
 import { setElementHidden } from './focus.js';
+import { mountTemplateRoot } from './hud-template-mount.js';
 import { getLocale, t } from './i18n-core.js';
 import { formatMinimapWaypointLabel, lerpAngle } from './navigation-helpers.js';
+
+export const WAYFINDING_PILL_HTML = `<div id="wayfinding-pill" class="wayfinding-pill plaque reflow-row" role="region" aria-label="Active waypoint status" data-i18n-aria-label="wayfinding.regionAria" hidden>
+  <span class="wayfinding-dot" aria-hidden="true"></span>
+  <span id="wayfinding-text" class="wayfinding-text"></span>
+  <button id="wayfinding-jump" type="button" class="wayfinding-btn wayfinding-jump reflow-btn target-min" data-i18n="teleport.jumpTo" hidden>Jump to</button>
+  <button id="wayfinding-action" type="button" class="wayfinding-btn wayfinding-action reflow-btn target-min" data-i18n="wayfinding.clear">Clear</button>
+</div>`;
+
+export const WAYPOINT_EDGE_ARROW_HTML = `<div id="waypoint-edge-arrow" class="waypoint-edge-arrow" aria-hidden="true" hidden>
+  <span class="waypoint-edge-chevron" aria-hidden="true">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h12m0 0-5-5m5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </span>
+  <span id="waypoint-edge-distance" class="waypoint-edge-distance"></span>
+</div>`;
+
+export function mountWayfindingHud(hudStack = null, hudRoot = null, doc = document) {
+  const pill = mountTemplateRoot({
+    container: hudStack,
+    containerId: 'hud-stack',
+    existingId: 'wayfinding-pill',
+    html: WAYFINDING_PILL_HTML,
+    anchorId: 'solo-welcome-banner',
+    fallbackAnchorIds: ['onboarding-checklist', 'mic-status'],
+    doc,
+  });
+  const edgeArrow = mountTemplateRoot({
+    container: hudRoot,
+    containerId: 'hud',
+    existingId: 'waypoint-edge-arrow',
+    html: WAYPOINT_EDGE_ARROW_HTML,
+    doc,
+  });
+  return { pill, edgeArrow };
+}
 
 export const WAYFINDING_MESSAGES = {
   en: {
