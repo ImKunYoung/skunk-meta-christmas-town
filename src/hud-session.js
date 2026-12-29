@@ -8175,7 +8175,7 @@ export function createHudSession(bridge) {
     chatPinnedJumpLatest = document.createElement('button');
     chatPinnedJumpLatest.type = 'button';
     chatPinnedJumpLatest.id = 'chat-pinned-jump-latest';
-    chatPinnedJumpLatest.className = 'chat-pinned-summary';
+    chatPinnedJumpLatest.className = 'chat-pinned-summary target-min';
     chatPinnedJumpLatest.addEventListener('click', () => {
       const messageId = chatPinnedJumpLatest.dataset?.messageId;
       if (messageId) jumpToChatMessage(messageId);
@@ -8435,7 +8435,7 @@ export function createHudSession(bridge) {
 
               const jumpBtn = document.createElement('button');
               jumpBtn.type = 'button';
-              jumpBtn.className = 'chat-pinned-item-jump';
+              jumpBtn.className = 'chat-pinned-item-jump target-min';
               jumpBtn.setAttribute(
                 'aria-label',
                 t('chat.pinnedJumpAria', { name: item.name ?? '', text: item.text ?? '' }),
