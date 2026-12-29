@@ -179,6 +179,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
 
   const color = new THREE.Color();
   const flock = [];
+  const flockById = new Map();
+  const positionScratch = { id: '', x: 0, north: 0, floor: 0 };
   for (let i = 0; i < count; i++) {
     const s = specs[i];
     const profile = getArchetypeProfile(s.archetype);
@@ -187,7 +189,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     wings.setColorAt(i * 2, color);
     wings.setColorAt(i * 2 + 1, color);
     tails.setColorAt(i, color);
-    flock.push({
+    const member = {
       s,
       phase: i * 1.13,
       profile,
@@ -197,7 +199,9 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       z: s.cz,
       swoop: null,
       emoteCooldownUntil: -Infinity,
-    });
+    };
+    flock.push(member);
+    if (s.id) flockById.set(s.id, member);
   }
 
   if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
@@ -674,12 +678,14 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     }
     if (nextDefs === specs) return true;
     specs = nextDefs;
+    flockById.clear();
     for (let i = 0; i < count; i++) {
       const s = specs[i];
       const profile = getArchetypeProfile(s.archetype);
       flock[i].s = s;
       flock[i].profile = profile;
       flock[i].scale = profile.scale;
+      if (s.id) flockById.set(s.id, flock[i]);
       bodies.setColorAt(i, color.setHex(s.colA));
       color.setHex(s.colB);
       wings.setColorAt(i * 2, color);
@@ -703,6 +709,17 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       north: -f.z,
       floor: f.y,
     }));
+  }
+
+  function getPositionById(id, out = positionScratch) {
+    if (!id) return null;
+    const member = flockById.get(id);
+    if (!member) return null;
+    out.id = member.s.id;
+    out.x = member.x;
+    out.north = -member.z;
+    out.floor = member.y;
+    return out;
   }
 
   function dispose() {
@@ -733,6 +750,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     setScale: (scale) => stardust.setScale(scale),
     getDefinitions: () => specs.slice(),
     getPositions,
+    getPositionById,
     stardust,
   };
 }

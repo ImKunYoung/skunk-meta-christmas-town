@@ -122,7 +122,7 @@ export function executeTickStep({
     if (self) {
       applyContinuousLook(dt);
       walk(dt, time);
-      districtMap?.flushVisitorMoves();
+      districtMap?.flushVisitorMoves({ syncCharacterWaypoint: false });
       if (shouldCheckInteractions(time)) {
         checkInteractions();
       }

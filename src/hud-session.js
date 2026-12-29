@@ -5793,6 +5793,7 @@ export function createHudSession(bridge) {
           getNpcs: () => world.npcs?.getAgents() ?? [],
           getNpcById: (id) => world.npcs?.getAgentById?.(id) ?? null,
           getAlebrijes: () => world.alebrijes?.getPositions?.() ?? [],
+          getAlebrijeById: (id) => world.alebrijes?.getPositionById?.(id) ?? null,
           isPeerBlocked: (id) => blockedPeers.has(id),
           discoveredSpots,
           triggeredEvents,
