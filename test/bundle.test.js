@@ -161,18 +161,18 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671).
+    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671, #685, #689, #691).
     assert.ok(
-      Buffer.byteLength(hudSessionJs, 'utf8') < 280_000,
-      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 280,000 B post-split budget`,
+      Buffer.byteLength(hudSessionJs, 'utf8') < 288_000,
+      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 288,000 B post-split budget`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
       `hud-shell JS (${Buffer.byteLength(hudShellJs, 'utf8')} B) exceeds 36,300 B post-split budget`,
     );
     assert.ok(
-      Buffer.byteLength(hudShellCss, 'utf8') < 56_600,
-      `hud-shell CSS (${Buffer.byteLength(hudShellCss, 'utf8')} B) exceeds 56,600 B post-split budget`,
+      Buffer.byteLength(hudShellCss, 'utf8') < 57_500,
+      `hud-shell CSS (${Buffer.byteLength(hudShellCss, 'utf8')} B) exceeds 57,500 B post-split budget`,
     );
     for (const deferredId of [
       'room-presence-panel-visitors',

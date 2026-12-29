@@ -294,7 +294,7 @@ export const MESSAGES_EN_STARTUP = {
   'hud.motionPause': 'Pause motion',
   'hud.micMode': 'Mic mode',
   'hud.micModeToggle': 'Toggle (V)',
-  'hud.micModePtt': 'Push-to-talk (Hold B)',
+  'hud.micModePtt': 'Push-to-talk (Hold {key})',
   'hud.micModePttTouch': 'Push-to-talk (Hold button)',
   'hud.micDevice': 'Microphone',
   'hud.defaultMic': 'Default microphone',
@@ -405,6 +405,11 @@ export const MESSAGES_EN_STARTUP = {
   'room.invalidUrlNotice': 'Invalid room name in URL. Showing Main District instead.',
   'room.switchSummary': 'Switch room',
   'room.activeRoomsLabel': 'Active rooms',
+  'room.favoritesLabel': 'Favorites',
+  'room.recentRoomsLabel': 'Recent rooms',
+  'room.starRoomAria': 'Favorite {room}',
+  'room.unstarRoomAria': 'Unfavorite {room}',
+  'room.removeSavedAria': 'Remove {room}',
   'room.customLabel': 'Custom room URL',
   'room.customPlaceholder': 'e.g. team-fiesta',
   'room.customApply': 'Select',
@@ -763,7 +768,10 @@ export function localizeNpc(def, locale = currentLocale) {
         targetLocale === 'ko'
           ? (dialogue?.lines ?? overlay?.lines ?? def.lines ?? enDialogue?.lines ?? en?.lines ?? [])
           : (dialogue?.lines ?? overlay?.lines ?? def.lines ?? []),
-      context: dialogue?.context ?? overlay?.context,
+      context:
+        targetLocale === 'ko'
+          ? (dialogue?.context ?? overlay?.context ?? enDialogue?.context ?? en?.context)
+          : (dialogue?.context ?? overlay?.context),
     };
   }
   return {

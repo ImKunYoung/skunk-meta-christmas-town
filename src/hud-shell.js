@@ -185,6 +185,10 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           <span id="mic-label" data-i18n="hud.mic">Mic</span>
         </button>
+        <button id="captions-toggle" type="button" class="plaque button-quiet captions-toggle" data-state="off" aria-pressed="false" aria-label="Live captions CC" data-i18n-aria-label="hud.captionsToggleAria" title="Live captions" data-i18n-title="hud.liveCaptions">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.2 10.2a2.2 2.2 0 1 0 0 3.6m6.2-3.6a2.2 2.2 0 1 0 0 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span id="captions-label" data-i18n="hud.captionsShort">CC</span>
+        </button>
       </div>
       <details id="audio-settings" class="plaque audio-settings settings-menu">
         <summary aria-label="Settings" data-i18n-aria-label="hud.settingsAria">
@@ -258,6 +262,10 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 </div>
 
 <div class="hud-bottom-center">
+  <div id="voice-captions-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="voice-captions-tray" class="voice-captions-tray plaque" role="region" aria-label="Live voice captions" data-i18n-aria-label="captions.regionAria" hidden>
+    <div id="voice-captions-list" class="voice-captions-list"></div>
+  </div>
   <div id="emote-self-badge" class="emote-self-badge plaque" hidden></div>
   <div id="prompt-stack" class="prompt-stack">
     <div id="prompt-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -358,7 +366,9 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       <div id="chat-outbox" class="chat-outbox" role="region" aria-label="Offline outbox" data-i18n-aria-label="chat.outboxAria" hidden></div>
       <form id="chat-form" autocomplete="off">
         <div id="chat-mention-popover" class="chat-mention-popover" role="listbox" aria-label="Mention a visitor" data-i18n-aria-label="chat.mentionSuggestionsAria" hidden></div>
-        <input id="chat-input" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="chat-mention-popover" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="280" required />
+        <input id="chat-image-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+        <input id="chat-input" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="chat-mention-popover" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="280" />
+        <button type="button" id="chat-attach-btn" class="chat-attach-btn" aria-label="Attach image (PNG, JPEG, or WebP)" data-i18n-aria-label="chat.attachImageAria" title="Attach image" data-i18n-title="chat.attachImageTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="button" id="chat-emoji-toggle" class="chat-emoji-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="chat-emoji-popover" aria-label="Insert emoji" data-i18n-aria-label="chat.emojiToggleAria" title="Insert emoji" data-i18n-title="chat.emojiToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
         <div id="chat-emoji-popover" class="chat-emoji-popover" role="dialog" aria-label="Emoji picker" data-i18n-aria-label="chat.emojiPickerAria" hidden>
           <div class="chat-emoji-grid">

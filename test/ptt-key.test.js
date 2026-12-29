@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createPttKeyController } from '../src/hud-settings-popover.js';
+import {
+  DEFAULT_PTT_KEY,
+  formatPttKeyLabel,
+  isReservedPttKeyCode,
+  isValidPttKeyCode,
+  PTT_KEY_PRESETS,
+  parseSavedPttKey,
+  RESERVED_PTT_KEYS,
+  validatePttKeyEvent,
+} from '../src/ptt-key.js';
+
+function createMockElement({ dataset = {}, hidden = false } = {}) {
+  const attrs = new Map();
+  const listeners = new Map();
+  return {
+    dataset: { ...dataset },
+    hidden,
+    textContent: '',
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    dispatch(type, event = {}) {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    },
+  };
+}
+
+test('DEFAULT_PTT_KEY and PTT_KEY_PRESETS expose KeyB default and ergonomic presets', () => {
+  assert.equal(DEFAULT_PTT_KEY, 'KeyB');
+  assert.deepEqual(
+    PTT_KEY_PRESETS.map((p) => p.code),
+    ['Space', 'KeyB', 'KeyT', 'CapsLock'],
+  );
+  for (const preset of PTT_KEY_PRESETS) {
+    assert.equal(isValidPttKeyCode(preset.code), true);
+    assert.equal(isReservedPttKeyCode(preset.code), false);
+    assert.equal(formatPttKeyLabel(preset.code), preset.label);
+  }
+});
+
+test('parseSavedPttKey falls back to KeyB for null, malformed, or reserved key codes', () => {
+  assert.equal(parseSavedPttKey(null), 'KeyB');
+  assert.equal(parseSavedPttKey(undefined), 'KeyB');
+  assert.equal(parseSavedPttKey(''), 'KeyB');
+  assert.equal(parseSavedPttKey('Unidentified'), 'KeyB');
+  assert.equal(parseSavedPttKey('Key B'), 'KeyB');
+  assert.equal(parseSavedPttKey('KeyW'), 'KeyB');
+  assert.equal(parseSavedPttKey('Escape'), 'KeyB');
+  assert.equal(parseSavedPttKey('ShiftLeft'), 'KeyB');
+  assert.equal(parseSavedPttKey('Space'), 'Space');
+  assert.equal(parseSavedPttKey('CapsLock'), 'CapsLock');
+  assert.equal(parseSavedPttKey('KeyF'), 'KeyF');
+});
+
+test('RESERVED_PTT_KEYS rejects movement, camera, system, world action, and modifier-only keys', () => {
+  const mustReject = [
+    'KeyW',
+    'KeyA',
+    'KeyS',
+    'KeyD',
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    'KeyV',
+    'KeyE',
+    'KeyQ',
+    'KeyM',
+    'KeyP',
+    'KeyC',
+    'KeyH',
+    'Digit1',
+    'Digit2',
+    'Digit3',
+    'Digit4',
+    'Digit5',
+    'PageUp',
+    'PageDown',
+    'Home',
+    'Equal',
+    'Minus',
+    'Enter',
+    'Tab',
+    'Escape',
+    'ShiftLeft',
+    'ShiftRight',
+    'ControlLeft',
+    'ControlRight',
+    'AltLeft',
+    'AltRight',
+    'MetaLeft',
+    'MetaRight',
+  ];
+  for (const code of mustReject) {
+    assert.equal(RESERVED_PTT_KEYS.has(code), true, `Expected ${code} to be reserved`);
+    assert.equal(isValidPttKeyCode(code), false, `Expected ${code} to be rejected`);
+  }
+});
+
+test('formatPttKeyLabel formats presets, letters, digits, punctuation, and special keys', () => {
+  assert.equal(formatPttKeyLabel('Space'), 'Space');
+  assert.equal(formatPttKeyLabel('KeyB'), 'B');
+  assert.equal(formatPttKeyLabel('KeyT'), 'T');
+  assert.equal(formatPttKeyLabel('CapsLock'), 'Caps Lock');
+  assert.equal(formatPttKeyLabel('KeyF'), 'F');
+  assert.equal(formatPttKeyLabel('Digit9'), '9');
+  assert.equal(formatPttKeyLabel('Backquote'), '`');
+  assert.equal(formatPttKeyLabel('Numpad0'), 'Num 0');
+  assert.equal(formatPttKeyLabel('F8'), 'F8');
+  assert.equal(formatPttKeyLabel(''), 'B');
+});
+
+test('validatePttKeyEvent cancels on Escape, rejects reserved/modified keys, and accepts custom keys', () => {
+  assert.deepEqual(validatePttKeyEvent({ code: 'Escape', key: 'Escape' }), {
+    status: 'cancel',
+    code: 'Escape',
+    label: 'Esc',
+  });
+  assert.deepEqual(validatePttKeyEvent({ code: 'KeyW', key: 'w' }), {
+    status: 'reserved',
+    code: 'KeyW',
+    label: 'W',
+  });
+  assert.deepEqual(validatePttKeyEvent({ code: 'KeyF', key: 'f', ctrlKey: true }), {
+    status: 'reserved',
+    code: 'KeyF',
+    label: 'F',
+  });
+  assert.deepEqual(validatePttKeyEvent({ code: 'Space', key: ' ' }), {
+    status: 'ok',
+    code: 'Space',
+    label: 'Space',
+  });
+  assert.deepEqual(validatePttKeyEvent({ code: 'KeyF', key: 'f' }), {
+    status: 'ok',
+    code: 'KeyF',
+    label: 'F',
+  });
+});
+
+test('createPttKeyController handles preset selection, capture mode, conflict feedback, Escape cancel, and visibility', () => {
+  const field = createMockElement({ hidden: true });
+  const presets = PTT_KEY_PRESETS.map((p) => createMockElement({ dataset: { pttKey: p.code } }));
+  const captureButton = createMockElement();
+  const statusEl = createMockElement();
+  const root = {
+    querySelector(sel) {
+      if (sel === '#ptt-key-field') return field;
+      if (sel === '#ptt-key-capture') return captureButton;
+      if (sel === '#ptt-key-status') return statusEl;
+      return null;
+    },
+    querySelectorAll(sel) {
+      return sel === '.ptt-key-preset' ? presets : [];
+    },
+  };
+
+  let visible = true;
+  let activeKey = 'KeyB';
+  let releaseCount = 0;
+  const announced = [];
+  const t = (key, vars) => (vars ? `${key}:${JSON.stringify(vars)}` : key);
+
+  const ctrl = createPttKeyController({
+    root,
+    isVisible: () => visible,
+    getActiveKey: () => activeKey,
+    onSelectKey: (code) => {
+      activeKey = code;
+      ctrl.sync();
+    },
+    onReleasePtt: () => {
+      releaseCount++;
+    },
+    t,
+    announcer: {
+      announcePolite(msg) {
+        announced.push(msg);
+      },
+    },
+  });
+
+  assert.equal(field.hidden, false);
+  assert.equal(presets[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(presets[0].getAttribute('aria-pressed'), 'false');
+
+  // Click Space preset
+  presets[0].dispatch('click');
+  assert.equal(activeKey, 'Space');
+  assert.equal(releaseCount, 1);
+  assert.equal(presets[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(presets[1].getAttribute('aria-pressed'), 'false');
+
+  // Start custom key capture
+  captureButton.dispatch('click');
+  assert.equal(ctrl.isCapturing(), true);
+  assert.equal(captureButton.getAttribute('aria-pressed'), 'true');
+  assert.equal(captureButton.textContent, 'hud.pttKeyListening');
+
+  // Press reserved key W -> stays capturing and shows error tone
+  let prevented = false;
+  let stopped = false;
+  const handledReserved = ctrl.handleKeyDown({
+    code: 'KeyW',
+    key: 'w',
+    repeat: false,
+    preventDefault: () => {
+      prevented = true;
+    },
+    stopPropagation: () => {
+      stopped = true;
+    },
+  });
+  assert.equal(handledReserved, true);
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(ctrl.isCapturing(), true);
+  assert.equal(activeKey, 'Space');
+  assert.equal(statusEl.dataset.tone, 'error');
+  assert.match(statusEl.textContent, /hud\.pttKeyReserved/);
+
+  // Press Escape -> cancels capture and clears error
+  ctrl.handleKeyDown({
+    code: 'Escape',
+    key: 'Escape',
+    repeat: false,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+  assert.equal(ctrl.isCapturing(), false);
+  assert.equal(statusEl.dataset.tone, undefined);
+
+  // Capture custom key KeyF
+  captureButton.dispatch('click');
+  ctrl.handleKeyDown({
+    code: 'KeyF',
+    key: 'f',
+    repeat: false,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+  assert.equal(ctrl.isCapturing(), false);
+  assert.equal(activeKey, 'KeyF');
+  assert.equal(captureButton.textContent, 'hud.pttKeyCustomCurrent:{"key":"F"}');
+  assert.ok(announced.some((m) => m.includes('hud.pttKeySaved')));
+
+  // Hiding field cancels capture
+  captureButton.dispatch('click');
+  assert.equal(ctrl.isCapturing(), true);
+  visible = false;
+  ctrl.sync();
+  assert.equal(field.hidden, true);
+  assert.equal(ctrl.isCapturing(), false);
+});
