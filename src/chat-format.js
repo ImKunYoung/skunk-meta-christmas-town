@@ -622,6 +622,7 @@ export function populateChatLine(line, payload, ctx) {
     mentionNames = null,
     blockedPeers,
     isHost = false,
+    canModerate = isHost,
     isMessagePinned = null,
     now = Date.now(),
     editWindowMs = CHAT_EDIT_WINDOW_MS,
@@ -840,9 +841,9 @@ export function populateChatLine(line, payload, ctx) {
     const canPin = Boolean(isHost && isRoomChannel && typeof onTogglePin === 'function');
     const canEdit = Boolean(isAuthor && withinEditWindow && typeof onEdit === 'function');
     const canDelete = Boolean(
-      (isAuthor || (isHost && isRoomChannel)) && typeof onDelete === 'function',
+      (isAuthor || (canModerate && isRoomChannel)) && typeof onDelete === 'function',
     );
-    const isHostModeration = !isAuthor && isHost && isRoomChannel;
+    const isHostModeration = !isAuthor && canModerate && isRoomChannel;
 
     const reactBar = doc.createElement('div');
     reactBar.className = 'chat-react-bar';
