@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { syncToggleButton } from '../src/audio-check-ui.js';
-import { getFocusableWithin } from '../src/focus.js';
+import { createModalDialogShell, getFocusableWithin } from '../src/focus.js';
 import {
   createHudOverlayManager,
   createPhotoModeController,
@@ -6384,4 +6384,139 @@ test('hud-session playNpcEmoteAudio dispatches panned playNpcTalkChime for local
     /playAlebrijeEmoteAudio\(reaction,\s*true\);\s*playNpcEmoteAudio\(reaction\?\.npcReaction,\s*true\);/,
   );
   assert.match(worldSrc, /npcSystem\?\.getLastEmoteReaction\?\.\(\)/);
+});
+
+test('overlayManager programmatic close restores modal focus after clearing background inert', () => {
+  const order = [];
+
+  function makeModalNode(tagName, id) {
+    const el = createMockElement(tagName, {
+      id,
+      interactive: tagName === 'button' || tagName === 'input',
+    });
+    el.inert = false;
+    el.isConnected = true;
+    el.children = [];
+    const baseAddChild = el.addChild;
+    el.addChild = (child) => {
+      child.parentElement = el;
+      el.children.push(child);
+      return baseAddChild(child);
+    };
+    const origFocus = el.focus;
+    el.focus = (opts) => {
+      order.push(`focus:${id}:inert=${el.inert}:modalHidden=${modal.hidden}`);
+      origFocus(opts);
+    };
+    return el;
+  }
+
+  const body = makeModalNode('body', 'body');
+  const canvas = makeModalNode('canvas', 'world');
+  const app = makeModalNode('div', 'hud');
+  const openerBtn = makeModalNode('button', 'opener-btn');
+  const triggerBtn = makeModalNode('button', 'trigger-btn');
+  const fallbackInput = makeModalNode('input', 'fallback-input');
+  const outsideBtn = makeModalNode('button', 'outside-btn');
+  const modal = makeModalNode('div', 'test-modal');
+  modal.hidden = true;
+  const closeBtn = makeModalNode('button', 'test-modal-close');
+  modal.addChild(closeBtn);
+  app.addChild(openerBtn);
+  app.addChild(triggerBtn);
+  app.addChild(fallbackInput);
+  app.addChild(outsideBtn);
+  app.addChild(modal);
+  body.addChild(canvas);
+  body.addChild(app);
+
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return Boolean(target && target.isConnected !== false && body.contains(target));
+    },
+  };
+
+  let focusWorldCount = 0;
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      order.push(`focusWorld:canvasInert=${canvas.inert}:modalHidden=${modal.hidden}`);
+      canvas.focus();
+    },
+  });
+
+  const shell = createModalDialogShell({
+    modal,
+    backdrop: null,
+    closeBtn,
+    initialFocusEl: closeBtn,
+    isOpen: () => !modal.hidden,
+    onClose: (reason) => manager.close('test-modal', { reason }),
+  });
+
+  manager.register('test-modal', {
+    element: modal,
+    trigger: triggerBtn,
+    fallbackTrigger: fallbackInput,
+    isOpen: () => !modal.hidden,
+    open: () => shell.open(),
+    close: () => shell.close(),
+  });
+
+  // 1. Programmatic close with focus inside modal clears inert first, then focuses opener
+  manager.open('test-modal', { opener: openerBtn });
+  assert.equal(openerBtn.inert, true);
+  assert.equal(fallbackInput.inert, true);
+  assert.equal(docState.activeElement, closeBtn);
+  order.length = 0;
+  assert.equal(manager.close('test-modal', { reason: 'programmatic' }), true);
+  assert.equal(modal.hidden, true);
+  assert.equal(openerBtn.inert, false);
+  assert.equal(docState.activeElement, openerBtn);
+  assert.deepEqual(order, ['focus:opener-btn:inert=false:modalHidden=true']);
+
+  // 2. When opener is disconnected and trigger is hidden, falls back to fallbackTrigger after clearing inert
+  manager.open('test-modal', { opener: openerBtn });
+  openerBtn.isConnected = false;
+  triggerBtn.hidden = true;
+  order.length = 0;
+  assert.equal(manager.close('test-modal', { reason: 'programmatic' }), true);
+  assert.equal(fallbackInput.inert, false);
+  assert.equal(docState.activeElement, fallbackInput);
+  assert.deepEqual(order, ['focus:fallback-input:inert=false:modalHidden=true']);
+
+  // 3. When all candidates are unavailable, falls back to focusWorld() after clearing inert
+  fallbackInput.hidden = true;
+  manager.open('test-modal', { opener: openerBtn });
+  order.length = 0;
+  assert.equal(manager.close('test-modal', { reason: 'programmatic' }), true);
+  assert.equal(canvas.inert, false);
+  assert.equal(focusWorldCount, 1);
+  assert.equal(docState.activeElement, canvas);
+
+  // 4. Focus outside modal is preserved on programmatic close
+  openerBtn.isConnected = true;
+  triggerBtn.hidden = false;
+  fallbackInput.hidden = false;
+  manager.open('test-modal', { opener: openerBtn });
+  docState.activeElement = outsideBtn;
+  order.length = 0;
+  assert.equal(manager.close('test-modal', { reason: 'programmatic' }), true);
+  assert.equal(docState.activeElement, outsideBtn);
+  assert.deepEqual(order, []);
+
+  // 5. Explicit restoreFocus: false skips focus restoration
+  manager.open('test-modal', { opener: openerBtn });
+  assert.equal(docState.activeElement, closeBtn);
+  order.length = 0;
+  assert.equal(manager.close('test-modal', { reason: 'programmatic', restoreFocus: false }), true);
+  assert.equal(docState.activeElement, closeBtn);
+  assert.deepEqual(order, []);
+
+  manager.destroy();
 });

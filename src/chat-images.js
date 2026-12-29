@@ -4,7 +4,7 @@ import {
   isAllowedChatImageMime,
   normalizeChatAttachmentAlt,
 } from '../shared/chat-attachments.js';
-import './chat-images.css';
+import { createModalDialogShell, wireFocusTrap as defaultWireFocusTrap } from './focus.js';
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -28,6 +28,7 @@ export function createChatImageController({
   formatChatTime,
   doc = document,
   fetchFn = globalThis.fetch?.bind(globalThis),
+  wireFocusTrap = defaultWireFocusTrap,
 } = {}) {
   const chatBody = doc.getElementById('chat-body');
   const chatForm = doc.getElementById('chat-form');
@@ -274,10 +275,28 @@ export function createChatImageController({
     }
   }
 
+  const isLightboxOpen = () => Boolean(lightboxEl && !lightboxEl.hidden);
+
+  const lightboxShell = createModalDialogShell({
+    modal: lightboxEl,
+    backdrop: null,
+    closeBtn: lightboxClose,
+    initialFocusEl: lightboxClose,
+    isOpen: isLightboxOpen,
+    onClose: (reason) => {
+      overlayManager?.close('chat-lightbox', { reason });
+    },
+    wireFocusTrap: wireFocusTrap
+      ? (modal, opts) => wireFocusTrap(modal, { ...opts, target: doc })
+      : null,
+  });
+
   function applyLightboxState(open) {
     if (!lightboxEl) return;
-    lightboxEl.hidden = !open;
-    if (!open) {
+    if (open) {
+      lightboxShell.open();
+    } else {
+      lightboxShell.close();
       activeLightboxMessageId = null;
       if (lightboxImg) {
         lightboxImg.removeAttribute('src');
@@ -321,13 +340,17 @@ export function createChatImageController({
       lightboxTime.dateTime = new Date(ts).toISOString();
       lightboxTime.textContent = formatChatTime(ts);
     }
-    overlayManager?.open('chat-lightbox', { opener: triggerEl });
-    lightboxClose?.focus?.({ preventScroll: true });
+    if (overlayManager) {
+      overlayManager.open('chat-lightbox', { opener: triggerEl });
+    } else {
+      applyLightboxState(true);
+    }
   }
 
   overlayManager?.register('chat-lightbox', {
     element: lightboxEl,
-    isOpen: () => Boolean(lightboxEl && !lightboxEl.hidden),
+    fallbackTrigger: chatInput,
+    isOpen: isLightboxOpen,
     open: () => applyLightboxState(true),
     close: () => applyLightboxState(false),
   });
@@ -336,12 +359,9 @@ export function createChatImageController({
     clearStaged({ announce: true });
     chatInput?.focus?.();
   });
-  lightboxClose?.addEventListener('click', () => {
-    overlayManager?.close('chat-lightbox', { reason: 'user', restoreFocus: true });
-  });
   lightboxEl?.addEventListener('click', (event) => {
     if (event.target === lightboxEl) {
-      overlayManager?.close('chat-lightbox', { reason: 'backdrop', restoreFocus: true });
+      overlayManager?.close('chat-lightbox', { reason: 'pointer' });
     }
   });
 
@@ -470,7 +490,7 @@ export function createChatImageController({
     handleMessageDeleted(messageId, assetUrl) {
       if (assetUrl) revokeAssetBlob(assetUrl);
       if (activeLightboxMessageId && messageId === activeLightboxMessageId) {
-        overlayManager?.close('chat-lightbox', { reason: 'programmatic', restoreFocus: false });
+        overlayManager?.close('chat-lightbox', { reason: 'programmatic' });
       }
     },
     reset() {
