@@ -15,6 +15,7 @@ import {
   ALEBRIJE_FLYBY_MAX_HORIZ_DIST,
   ALEBRIJE_SCAN_CADENCE_SEC,
   ALEBRIJE_VOICE_PALETTES,
+  AMBIENT_BED_GAIN,
   alebrijeFlybyAttenuation,
   createCocoAudio,
   createSpeakerEvalState,
@@ -27,6 +28,7 @@ import {
   NPC_ENSEMBLE_AUDIO_REF_DIST,
   NPC_ENSEMBLE_BEAT_INTERVAL_SEC,
   npcAttenuation,
+  resolveDistrictAmbientTheme,
   resolveEventTheme,
   resolveLandmarkTheme,
   speakerAttenuation,
@@ -3824,5 +3826,309 @@ test('talking to one ensemble member silences only that musician and resumes on 
     t += 3.0;
     env.advanceTo(t);
     unsub();
+  });
+});
+
+test('resolveDistrictAmbientTheme deterministically maps every district region and elevation fallback to a valid theme', () => {
+  assert.ok(
+    AMBIENT_BED_GAIN >= 0.2 && AMBIENT_BED_GAIN <= 0.28,
+    `expected AMBIENT_BED_GAIN in [0.20, 0.28], got ${AMBIENT_BED_GAIN}`,
+  );
+  const validThemes = new Set(THEME_KEYS);
+
+  // Every walk and quad surface in shared/district.json resolves to a valid theme
+  const seenRegions = new Set();
+  for (const w of district.walks) {
+    seenRegions.add(w[0]);
+    const midFloor = ((w[5] ?? 0) + (w[6] ?? w[5] ?? 0)) * 0.5;
+    const theme = resolveDistrictAmbientTheme(w[0], midFloor);
+    assert.ok(
+      validThemes.has(theme),
+      `walk region "${w[0]}" at floor ${midFloor} mapped to invalid theme "${theme}"`,
+    );
+  }
+  for (const q of district.quads ?? []) {
+    seenRegions.add(q[0]);
+    const midFloor = ((q[9] ?? 0) + (q[10] ?? 0)) * 0.5;
+    const theme = resolveDistrictAmbientTheme(q[0], midFloor);
+    assert.ok(
+      validThemes.has(theme),
+      `quad region "${q[0]}" at floor ${midFloor} mapped to invalid theme "${theme}"`,
+    );
+  }
+  assert.ok(
+    seenRegions.size >= 100,
+    `expected 100+ unique district regions, got ${seenRegions.size}`,
+  );
+
+  // Specific previously silent and major regions map to culturally matching themes
+  assert.equal(resolveDistrictAmbientTheme('Marigold Bridge', 0), 'bridge_overture');
+  assert.equal(resolveDistrictAmbientTheme('Plaza of Memories', 0.9), 'plaza_fiesta');
+  assert.equal(resolveDistrictAmbientTheme('Barrio de los Artistas', 11.7), 'cafe_bolero');
+  assert.equal(resolveDistrictAmbientTheme('Estación Central', 2.7), 'station_promenade');
+  assert.equal(resolveDistrictAmbientTheme('Crown Stair', 5.4), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Gallery Casa', 5.4), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Gallery Balcony Casa', 13.5), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Puente del Ocaso Casa', 6.5), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Mirador de las Estrellas', 18.9), 'panteon_serenade');
+  assert.equal(resolveDistrictAmbientTheme('Cenote Crystal Cave', 5.4), 'cenote_mystic');
+  assert.equal(resolveDistrictAmbientTheme('Lower City', -3.6), 'carnival_mercado');
+
+  // Elevation fallback for multi-elevation stairs and unknown/empty region names
+  assert.equal(resolveDistrictAmbientTheme('Hillside Stair', -3.6), 'carnival_mercado');
+  assert.equal(resolveDistrictAmbientTheme('Hillside Stair', 2.7), 'plaza_fiesta');
+  assert.equal(resolveDistrictAmbientTheme('Hillside Stair', 8.1), 'sky_carousel');
+  assert.equal(resolveDistrictAmbientTheme('Hillside Stair', 18.9), 'panteon_serenade');
+  assert.ok(validThemes.has(resolveDistrictAmbientTheme('', 0)));
+  assert.ok(validThemes.has(resolveDistrictAmbientTheme('Unknown Future District', 12)));
+});
+
+test('district ambient bed plays centered music across previously silent regions and Casa interiors while respecting voice ducking, mute, volume, and suspend', () => {
+  const merged = mergeDistrictSpeakers(
+    district.speakers,
+    district.spots,
+    district.overlays,
+    district.events,
+  );
+  const silentTargets = [
+    'Crown Stair',
+    'Gallery Casa',
+    'Gallery Balcony Casa',
+    'Puente del Ocaso Casa',
+  ];
+  const targetPoses = [];
+  for (const label of silentTargets) {
+    let pose = null;
+    for (const w of district.walks) {
+      if (w[0] !== label) continue;
+      for (const frac of [0.2, 0.5, 0.8]) {
+        const candidate = {
+          label,
+          x: (w[1] + w[2]) * 0.5,
+          north: w[3] + (w[4] - w[3]) * frac,
+          floor: (w[5] ?? 0) + ((w[6] ?? w[5] ?? 0) - (w[5] ?? 0)) * frac,
+          yaw: 0,
+        };
+        if (evalSpeakers(candidate, merged).presence === 0) {
+          pose = candidate;
+          break;
+        }
+      }
+      if (pose) break;
+    }
+    if (!pose) {
+      for (const q of district.quads ?? []) {
+        if (q[0] !== label) continue;
+        const candidate = {
+          label,
+          x: (q[1] + q[3] + q[5] + q[7]) * 0.25,
+          north: (q[2] + q[4] + q[6] + q[8]) * 0.25,
+          floor: ((q[9] ?? 0) + (q[10] ?? 0)) * 0.5,
+          yaw: 0,
+        };
+        if (evalSpeakers(candidate, merged).presence === 0) {
+          pose = candidate;
+          break;
+        }
+      }
+    }
+    assert.ok(pose, `expected speaker-free walkable surface for ${label}`);
+    targetPoses.push(pose);
+  }
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, '');
+    audio.unlock();
+
+    const bgmBus = env.gainNodes[1];
+    const bgmReverbSend = env.gainNodes[5];
+    const dt = 1 / 60;
+    let t = 0;
+
+    // 1. Every previously silent region & Casa interior plays centered ambient bed notes
+    for (const pose of targetPoses) {
+      const startsBefore = env.ctx.oscillatorStarts;
+      const panEventsBefore = env.pannerUsageEvents.length;
+      for (let f = 0; f < 30; f++) {
+        t += dt;
+        env.advanceTo(t, { fireEnded: true });
+        audio.update(dt, pose, []);
+      }
+      const expectedTheme = resolveDistrictAmbientTheme(
+        regionAt(pose.x, pose.north, pose.floor)?.[0] ?? pose.label,
+        pose.floor,
+      );
+      assert.equal(audio.activeSpeaker, '', `${pose.label} must not report a spatial speaker`);
+      assert.equal(audio.activeTheme, expectedTheme, `${pose.label} must activate ambient theme`);
+      assert.ok(
+        env.ctx.oscillatorStarts > startsBefore,
+        `${pose.label} must schedule ambient bed notes above the 0.015 cutoff`,
+      );
+      const addedPans = env.pannerUsageEvents.slice(panEventsBefore);
+      assert.ok(addedPans.length > 0, `${pose.label} must route ambient bed through panners`);
+      for (const ev of addedPans) {
+        assert.ok(
+          Math.abs(ev.pan) < 1e-6,
+          `${pose.label} ambient bed must be centered at pan 0, got ${ev.pan}`,
+        );
+      }
+    }
+
+    // 2. Voice ducking ducks bgmBus & bgmReverbSend by VOICE_DUCK_GAIN while ambient bed plays
+    const targetsBeforeDuck = bgmBus.gain.targets.length;
+    assert.equal(audio.setVoiceDucking(true), true);
+    assert.equal(bgmBus.gain.targets.length, targetsBeforeDuck + 1);
+    assert.ok(
+      Math.abs(bgmBus.gain.targets.at(-1).target - 0.34 * VOICE_DUCK_GAIN) < 1e-6,
+      'setVoiceDucking(true) must duck ambient bed on bgmBus by VOICE_DUCK_GAIN',
+    );
+    assert.ok(
+      Math.abs(bgmReverbSend.gain.targets.at(-1).target - 0.34 * VOICE_DUCK_GAIN) < 1e-6,
+      'setVoiceDucking(true) must duck ambient bed reverb send by VOICE_DUCK_GAIN',
+    );
+    audio.setVoiceDucking(false);
+
+    // 3. setMuted(true) and setMusicVolume(0) silence ambient bed note scheduling completely
+    const activePose = targetPoses[0];
+    audio.setMuted(true);
+    const startsMuted = env.ctx.oscillatorStarts;
+    for (let f = 0; f < 20; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, activePose, []);
+    }
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsMuted,
+      'setMuted(true) must stop ambient bed note scheduling',
+    );
+    audio.setMuted(false);
+
+    audio.setMusicVolume(0);
+    const startsZeroVol = env.ctx.oscillatorStarts;
+    for (let f = 0; f < 20; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, activePose, []);
+    }
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsZeroVol,
+      'setMusicVolume(0) must stop ambient bed note scheduling',
+    );
+    audio.setMusicVolume(1);
+
+    // 4. suspend() resets theme gains and activeTheme cleanly; unlock() resumes smoothly
+    audio.suspend();
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, '');
+    audio.unlock();
+
+    // First small frame after unlock should ramp smoothly from 0 (not spike immediately to full bed)
+    const startsRightAfterUnlock = env.ctx.oscillatorStarts;
+    t += 0.005;
+    env.advanceTo(t, { fireEnded: true });
+    audio.update(0.005, activePose, []);
+    assert.equal(
+      audio.activeTheme,
+      resolveDistrictAmbientTheme(activePose.label, activePose.floor),
+    );
+    // At dt = 0.005, smooth = 1 - exp(-0.018) ~= 0.0178, gain ~= 0.24 * 0.0178 = 0.0043 < 0.015 (no stale spike!)
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsRightAfterUnlock,
+      'unlock() must ramp ambient bed smoothly from 0 without a stale gain spike',
+    );
+    for (let f = 0; f < 30; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, activePose, []);
+    }
+    assert.ok(
+      env.ctx.oscillatorStarts > startsRightAfterUnlock,
+      'ambient bed must resume scheduling notes cleanly after unlock()',
+    );
+  });
+});
+
+test('walking from outside a landmark speaker into its radius smoothly blends from centered ambient bed to directional speaker', () => {
+  const bridge = speakers.find((s) => s.id === 'spk-bridge-south');
+  assert.ok(bridge, 'expected spk-bridge-south');
+  const merged = mergeDistrictSpeakers(
+    district.speakers,
+    district.spots,
+    district.overlays,
+    district.events,
+  );
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const dt = 1 / 60;
+    let t = 0;
+
+    // 1. Outside all merged speakers along Marigold Bridge -> centered ambient bed (pan === 0)
+    const outsidePose = {
+      x: bridge.x,
+      north: 28.4,
+      floor: bridge.floor,
+      yaw: 0,
+    };
+    assert.equal(evalSpeakers(outsidePose, merged).presence, 0);
+    for (let f = 0; f < 30; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, outsidePose, []);
+    }
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, 'bridge_overture');
+    const outsidePans = env.pannerUsageEvents.slice();
+    assert.ok(outsidePans.length > 0, 'expected ambient bed notes outside spk-bridge-south');
+    assert.ok(
+      outsidePans.every((e) => Math.abs(e.pan) < 1e-6),
+      'ambient bed outside speaker radius must stay centered at pan 0',
+    );
+
+    // 2. Step inside speaker radius to the left of speaker -> directional positive pan dominates
+    const insidePose = {
+      x: bridge.x - 2.0,
+      north: bridge.north,
+      floor: bridge.floor,
+      yaw: 0,
+    };
+    const panBeforeInside = env.pannerUsageEvents.length;
+    for (let f = 0; f < 40; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, insidePose, []);
+    }
+    assert.equal(audio.activeSpeaker, bridge.name);
+    assert.equal(audio.activeTheme, bridge.theme);
+    const insidePans = env.pannerUsageEvents.slice(panBeforeInside);
+    assert.ok(
+      insidePans.some((e) => e.pan > 0.15),
+      'approaching speaker from the left must blend smoothly to positive stereo pan',
+    );
+
+    // 3. Step back outside speaker radius -> returns smoothly to centered ambient bed
+    const panBeforeReturn = env.pannerUsageEvents.length;
+    for (let f = 0; f < 90; f++) {
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, outsidePose, []);
+    }
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, 'bridge_overture');
+    const returnPans = env.pannerUsageEvents.slice(panBeforeReturn);
+    assert.ok(returnPans.length > 0, 'expected ambient bed notes after leaving speaker radius');
+    assert.ok(
+      Math.abs(returnPans.at(-1).pan) < 0.05,
+      `leaving speaker radius must crossfade pan smoothly back to 0, got ${returnPans.at(-1).pan}`,
+    );
   });
 });

@@ -1,6 +1,7 @@
 import {
   events as eventDefs,
   overlays as overlayDefs,
+  regionAt,
   speakers as speakerDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
@@ -428,6 +429,7 @@ const DERIVED_SPEAKER_RADIUS = 6.0;
 const DERIVED_SPEAKER_REF_DIST = 1.4;
 const DERIVED_SPEAKER_VOLUME = 0.85;
 const SPEAKER_VERTICAL_WEIGHT = 2.0;
+export const AMBIENT_BED_GAIN = 0.24;
 
 const SPOT_KIND_THEME = {
   cafe: 'cafe_bolero',
@@ -729,6 +731,117 @@ export function resolveLandmarkTheme(kind, isOverlay = false) {
 
 export function resolveEventTheme(effect) {
   return Object.hasOwn(EVENT_EFFECT_THEME, effect) ? EVENT_EFFECT_THEME[effect] : 'plaza_fiesta';
+}
+
+export function resolveDistrictAmbientTheme(regionName = '', floor = 0) {
+  const name = typeof regionName === 'string' ? regionName.trim().toLowerCase() : '';
+  if (name) {
+    if (
+      name.includes('café') ||
+      name.includes('cafe') ||
+      name.includes('chocolatería') ||
+      name.includes('chocolateria') ||
+      name.includes('panadería') ||
+      name.includes('panaderia') ||
+      name.includes('abuelita') ||
+      name.includes('artista')
+    ) {
+      return 'cafe_bolero';
+    }
+    if (
+      name.includes('marigold bridge') ||
+      name.includes('puente de flores') ||
+      name.includes('arrival') ||
+      name.includes('gate stair')
+    ) {
+      return 'bridge_overture';
+    }
+    if (
+      name.includes('cenote') ||
+      name.includes('cave') ||
+      name.includes('túnel') ||
+      name.includes('tunel') ||
+      name.includes('tunnel') ||
+      name.includes('alebrije') ||
+      name.includes('cristal')
+    ) {
+      return 'cenote_mystic';
+    }
+    if (
+      name.includes('estación') ||
+      name.includes('estacion') ||
+      name.includes('station') ||
+      name.includes('teleférico') ||
+      name.includes('teleferico') ||
+      name.includes('consejo') ||
+      name.includes('sala mirador')
+    ) {
+      return 'station_promenade';
+    }
+    if (
+      name.includes('panteón') ||
+      name.includes('panteon') ||
+      name.includes('mausoleo') ||
+      name.includes('velas') ||
+      name.includes('mirador de las estrellas')
+    ) {
+      return 'panteon_serenade';
+    }
+    if (
+      name.includes('supermercado') ||
+      name.includes('mercado') ||
+      name.includes('guitarra') ||
+      name.includes('comercio') ||
+      name.includes('música') ||
+      name.includes('musica') ||
+      name.includes('lower city') ||
+      name.includes('ciudad baja')
+    ) {
+      return 'carnival_mercado';
+    }
+    if (
+      name.includes('lantern quarter') ||
+      name.includes('lantern balcony') ||
+      name.includes('crown') ||
+      name.includes('sky stair') ||
+      name.includes('terrace') ||
+      name.includes('east hills') ||
+      name.includes('west hills') ||
+      name.includes('reloj') ||
+      name.includes('linterna') ||
+      name.includes('arco') ||
+      name.includes('ocaso') ||
+      name.includes('mirador') ||
+      name.includes('gallery') ||
+      name.includes('rest lounge') ||
+      name.includes('sueños') ||
+      name.includes('suenos') ||
+      name.includes('farol')
+    ) {
+      return 'sky_carousel';
+    }
+    if (
+      name.includes('plaza') ||
+      name.includes('lantern street') ||
+      name.includes('belfry') ||
+      name.includes('palacio') ||
+      name.includes('gimnasio') ||
+      name.includes('gym') ||
+      name.includes('passage') ||
+      name.includes('lookout') ||
+      name.includes('east stair') ||
+      name.includes('west stair') ||
+      name.includes('flores')
+    ) {
+      return 'plaza_fiesta';
+    }
+  }
+
+  const z = Number.isFinite(floor) ? floor : 0;
+  if (z < 0) return 'carnival_mercado';
+  if (z >= 15) return 'panteon_serenade';
+  if (z >= 5) return 'sky_carousel';
+  return 'plaza_fiesta';
 }
 
 export function mergeDistrictSpeakers(
@@ -2015,18 +2128,29 @@ export function createCocoAudio() {
       listenerPoseValid = true;
 
       evaluateSpeakersInto(lastListenerPose, activeSpeakers, speakerEval);
-      activeSpeakerName = speakerEval.activeSpeaker;
-      activeThemeName = speakerEval.activeTheme;
-
       const { topIdx0, topWeight0, topIdx1, topWeight1, totalW, presence, panSums } = speakerEval;
+
+      const region = regionAt(lx, lnorth, lfloor);
+      const regionName = region?.[0] ?? '';
+      const bedThemeKey = regionName ? resolveDistrictAmbientTheme(regionName, lfloor) : '';
+      const bedIdx = bedThemeKey ? (THEME_INDEX[bedThemeKey] ?? -1) : -1;
+      const bedGain = bedIdx >= 0 && presence < 1 ? AMBIENT_BED_GAIN * (1 - presence) : 0;
+
+      activeSpeakerName = speakerEval.activeSpeaker;
+      activeThemeName = speakerEval.activeTheme || (bedGain > 0 ? bedThemeKey : '');
+
       for (let i = 0; i < themeEntries.length; i++) {
         const st = themeEntries[i];
         let weight = 0;
         if (i === topIdx0) weight = topWeight0;
         else if (i === topIdx1) weight = topWeight1;
-        if (weight > 0 && totalW > 0.001) {
-          st.targetGain = presence * (weight / totalW);
-          st.targetPan = panSums[i] / Math.max(0.001, weight);
+        const spkGain = weight > 0 && totalW > 0.001 ? presence * (weight / totalW) : 0;
+        const spkPan = spkGain > 0 ? panSums[i] / Math.max(0.001, weight) : 0;
+        const extraBed = i === bedIdx ? bedGain : 0;
+        const combinedGain = spkGain + extraBed;
+        if (combinedGain > 0) {
+          st.targetGain = combinedGain;
+          st.targetPan = spkGain > 0 ? (spkPan * spkGain) / combinedGain : 0;
         } else {
           st.targetGain = 0;
           st.targetPan = 0;
