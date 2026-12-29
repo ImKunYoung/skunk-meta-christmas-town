@@ -328,7 +328,12 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
           expiredAny = true;
         }
       }
-      if (!expiredAny) return;
+      if (!expiredAny) {
+        if (stardust.hasActiveBurst()) {
+          stardust.update(time, reactionClock);
+        }
+        return;
+      }
     }
     lastTime = time;
     const eps = 0.05;
@@ -413,7 +418,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     wings.instanceMatrix.needsUpdate = true;
     tails.instanceMatrix.needsUpdate = true;
     stardust.syncSwoops(flock);
-    stardust.update(time);
+    stardust.update(time, reactionClock);
   }
 
   function triggerSwoop(x, north, floor = 0) {
@@ -508,11 +513,28 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       ensureSwoopClearance(f);
       ensureSwoopSpeedLimit(f);
       stardust.syncSwoops(flock);
-      return { id: f.s.id ?? bestIdx, type: 'swoop', emote };
+      return {
+        id: f.s.id ?? bestIdx,
+        type: 'swoop',
+        emote,
+        archetype: f.s.archetype ?? null,
+        x: f.x,
+        y: f.y,
+        north: -f.z,
+      };
     }
 
+    stardust.update(Number.isFinite(lastTime) ? lastTime : 0, reactionClock);
     stardust.burst(f.x, f.y, f.z, f.s.colA, f.s.colB, emote === 'heart' ? 20 : 16);
-    return { id: f.s.id ?? bestIdx, type: 'stardust', emote };
+    return {
+      id: f.s.id ?? bestIdx,
+      type: 'stardust',
+      emote,
+      archetype: f.s.archetype ?? null,
+      x: f.x,
+      y: f.y,
+      north: -f.z,
+    };
   }
 
   const nearestAudioScratch = {
@@ -797,11 +819,11 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
     opacity: 0.92,
     vertexShader: buildParticleVertexShader({
       attributes:
-        'uniform vec4 uSwoop0Target;\nuniform vec4 uSwoop0Meta;\nuniform vec4 uSwoop1Target;\nuniform vec4 uSwoop1Meta;\nattribute vec4 aOrbit;\nattribute vec4 aTrail;',
+        'uniform float uBurstTime;\nuniform vec4 uSwoop0Target;\nuniform vec4 uSwoop0Meta;\nuniform vec4 uSwoop1Target;\nuniform vec4 uSwoop1Meta;\nattribute vec4 aOrbit;\nattribute vec4 aTrail;',
       colorExpression: 'color * fade',
       body:
         'vec3 p;float fade;' +
-        'if(aTrail.w>0.5){float age=uTime-aTrail.x,dur=aTrail.y;' +
+        'if(aTrail.w>0.5){float age=uBurstTime-aTrail.x,dur=aTrail.y;' +
         'if(age<0.0||age>=dur){vColor=vec3(0.0);gl_Position=vec4(2.0,2.0,2.0,1.0);gl_PointSize=0.0;return;}' +
         'float l=age/dur;fade=max(0.0,1.0-l*l);' +
         'p=position+aOrbit.xyz*((1.0-exp(-0.9*age))/0.9)+vec3(0.0,-0.55*age*age,0.0);' +
@@ -826,6 +848,7 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
   const swoop0Meta = new THREE.Vector4(-1, 0, 1, 0);
   const swoop1Target = new THREE.Vector4(0, 0, 0, 0);
   const swoop1Meta = new THREE.Vector4(-1, 0, 1, 0);
+  mat.uniforms.uBurstTime = { value: 0 };
   mat.uniforms.uSwoop0Target = { value: swoop0Target };
   mat.uniforms.uSwoop0Meta = { value: swoop0Meta };
   mat.uniforms.uSwoop1Target = { value: swoop1Target };
@@ -838,6 +861,8 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
   let activeBursts = burstCount;
   let burstCursor = 0;
   let lastTime = Number.NaN;
+  let lastBurstTime = Number.NaN;
+  let burstActiveUntil = -Infinity;
 
   function countActiveBursts(limitVertices) {
     if (limitVertices <= 0) return 0;
@@ -918,7 +943,12 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
       const limit = activeBursts;
       if (amount <= 0 || limit <= 0) return;
       const start = burstCursor % limit;
-      const now = Number.isFinite(lastTime) ? lastTime : 0;
+      const now = Number.isFinite(lastBurstTime)
+        ? lastBurstTime
+        : Number.isFinite(lastTime)
+          ? lastTime
+          : 0;
+      let maxDur = 0;
       for (let k = 0; k < amount; k++) {
         const slot = burstCursor++ % limit;
         const idx = burstIndices[slot];
@@ -926,6 +956,8 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
         const i4 = idx * 4;
         const theta = (k / amount) * Math.PI * 2 + now * 0.7;
         const speed = 2.8 + ((k * 13) % 11) * 0.45;
+        const dur = 1.9 + (k % 5) * 0.2;
+        if (dur > maxDur) maxDur = dur;
         positions[i3] = x;
         positions[i3 + 1] = y;
         positions[i3 + 2] = z;
@@ -934,21 +966,34 @@ export function createAlebrijeStardust(defs = alebrijeDefs) {
         orbits[i4 + 2] = Math.sin(theta) * speed;
         orbits[i4 + 3] = 0;
         trails[i4] = now;
-        trails[i4 + 1] = 1.9 + (k % 5) * 0.2;
+        trails[i4 + 1] = dur;
         trails[i4 + 2] = k / amount;
         trails[i4 + 3] = 1;
         writeHdrHex(colors, i3, k % 2 === 0 ? colA : colB, 1.85);
       }
+      burstActiveUntil = Math.max(burstActiveUntil, now + maxDur);
       const written = Math.min(amount, limit);
       addBurstUpdateRanges(posAttr, 3, start, written, limit);
       addBurstUpdateRanges(colAttr, 3, start, written, limit);
       addBurstUpdateRanges(orbitAttr, 4, start, written, limit);
       addBurstUpdateRanges(trailAttr, 4, start, written, limit);
     },
-    update(time) {
-      if (time === lastTime) return;
-      lastTime = time;
-      mat.uniforms.uTime.value = time;
+    hasActiveBurst() {
+      return (
+        burstActiveUntil > -Infinity &&
+        (!Number.isFinite(lastBurstTime) || lastBurstTime < burstActiveUntil)
+      );
+    },
+    update(time, burstTime = time) {
+      if (time !== lastTime) {
+        lastTime = time;
+        mat.uniforms.uTime.value = time;
+      }
+      const nextBurstTime = Number.isFinite(burstTime) ? burstTime : time;
+      if (nextBurstTime !== lastBurstTime) {
+        lastBurstTime = nextBurstTime;
+        mat.uniforms.uBurstTime.value = nextBurstTime;
+      }
     },
     syncDefinitions(nextDefs) {
       if (!Array.isArray(nextDefs) || nextDefs.length !== list.length) return false;

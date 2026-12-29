@@ -683,3 +683,51 @@ test('src/world.js wires fireworks and npcSystem into applyParticleDensity() and
     'createDistrictSystemsLoader must read live graphics.particleDensity',
   );
 });
+
+test('createAlebrijeStardust decouples uBurstTime from uTime and tracks burst lifetime via hasActiveBurst()', () => {
+  const stardust = createAlebrijeStardust();
+  const mat = stardust.points.material;
+  const { position, aTrail } = stardust.points.geometry.attributes;
+
+  assert.ok('uBurstTime' in mat.uniforms, 'expected uBurstTime uniform on stardust ShaderMaterial');
+  assert.ok(
+    mat.vertexShader.includes('age=uBurstTime-aTrail.x'),
+    'burst branch in vertex shader must compute age from uBurstTime',
+  );
+  assert.ok(
+    mat.vertexShader.includes('tLag=uTime-lag'),
+    'ambient trail branch in vertex shader must continue reading uTime',
+  );
+
+  assert.equal(stardust.hasActiveBurst(), false, 'hasActiveBurst must start false');
+
+  // Single-argument update keeps uTime and uBurstTime synchronized
+  stardust.update(5.0);
+  assert.equal(mat.uniforms.uTime.value, 5.0);
+  assert.equal(mat.uniforms.uBurstTime.value, 5.0);
+
+  // Two-argument update decouples uBurstTime from frozen uTime
+  stardust.update(5.0, 1.25);
+  assert.equal(mat.uniforms.uTime.value, 5.0);
+  assert.equal(mat.uniforms.uBurstTime.value, 1.25);
+
+  const posV0 = position.version;
+  stardust.burst(0, 24, -78, 0x35fff4, 0xff42cc, 16);
+  assert.equal(position.version, posV0 + 1);
+  assert.equal(aTrail.array[0], 1.25, 'burst spawnTime must be stamped with lastBurstTime');
+  assert.equal(stardust.hasActiveBurst(), true, 'hasActiveBurst must be true after burst');
+
+  // Advancing burstTime while uTime stays frozen keeps burst active until +2.7s
+  stardust.update(5.0, 3.5);
+  assert.equal(mat.uniforms.uTime.value, 5.0);
+  assert.equal(mat.uniforms.uBurstTime.value, 3.5);
+  assert.equal(stardust.hasActiveBurst(), true);
+  assert.equal(position.version, posV0 + 1, 'update must perform zero VBO uploads');
+
+  // Once burstTime reaches spawnTime + 2.7s (3.95s), hasActiveBurst becomes false
+  stardust.update(5.0, 3.95);
+  assert.equal(mat.uniforms.uTime.value, 5.0);
+  assert.equal(mat.uniforms.uBurstTime.value, 3.95);
+  assert.equal(stardust.hasActiveBurst(), false);
+  assert.equal(position.version, posV0 + 1);
+});

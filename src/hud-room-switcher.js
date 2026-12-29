@@ -278,7 +278,7 @@ export const HOST_COHOSTS_AND_BANS_HTML = `
 
 const MAX_COHOSTS = 5;
 
-export const HOST_TOPIC_CONTROLS_HTML = `
+const HOST_TOPIC_CONTROLS_HTML = `
 <form id="hud-room-host-topic-form" class="room-custom-group" novalidate>
   <label id="hud-room-host-topic-label" for="hud-room-host-topic-input" class="eyebrow" data-i18n="room.hostTopicLabel">Room topic or pinned notice</label>
   <div class="room-custom-row">

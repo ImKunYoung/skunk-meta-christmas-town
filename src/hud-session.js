@@ -4468,6 +4468,30 @@ export function createHudSession(bridge) {
     return { spotted, completed, finish };
   }
 
+  const REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE = 96;
+
+  function playAlebrijeEmoteAudio(reaction, remote = false) {
+    if (!reaction || !self || !Number.isFinite(self.x + self.north + reaction.x + reaction.north)) {
+      return false;
+    }
+    const dx = reaction.x - self.x;
+    const dn = reaction.north - self.north;
+    const horiz = Math.hypot(dx, dn);
+    if (remote && horiz > REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE) return false;
+    const viewYaw = Number.isFinite(world.yaw) ? world.yaw : 0;
+    const pan =
+      horiz > 0.01 ? ((dx * Math.cos(viewYaw) - dn * Math.sin(viewYaw)) / horiz) * 0.75 : 0;
+    if (reaction.type === 'swoop') {
+      cocoAudio.playAlebrijeSwoop?.(pan, reaction.archetype ?? null);
+      return true;
+    }
+    if (reaction.type === 'stardust') {
+      cocoAudio.playAlebrijeChime?.(pan, reaction.archetype ?? null);
+      return true;
+    }
+    return false;
+  }
+
   async function capturePhotoNow(mode = 'download') {
     if (!self || !world || photoCapturing) return;
     if (world.contextLost) {
@@ -11786,14 +11810,16 @@ export function createHudSession(bridge) {
         case 'emote':
           if (packet.id && blockedPeers.has(packet.id)) break;
           if (packet.id && self && packet.id === self.id) {
-            world.triggerLocalEmote(packet.emote, self);
+            const reaction = world.triggerLocalEmote(packet.emote, self);
+            playAlebrijeEmoteAudio(reaction, false);
             if (world.cameraMode === 'third-person') {
               highlightEmoteButton(packet.emote);
             } else {
               showSelfEmote(packet.emote);
             }
           } else if (packet.id) {
-            world.triggerEmote(packet.id, packet.emote, others.get(packet.id));
+            const reaction = world.triggerEmote(packet.id, packet.emote, others.get(packet.id));
+            playAlebrijeEmoteAudio(reaction, true);
           }
           break;
         case 'meeting_slide':
