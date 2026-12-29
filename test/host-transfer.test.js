@@ -570,3 +570,93 @@ test('host transfer and badge i18n keys exist in EN/KO and satisfy WCAG SC 2.5.3
     );
   }
 });
+
+test('host transfer confirmation preserves same-peer sync, resets on peer switch or 4000 ms timeout, and keeps callback order', (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  setLocale('en');
+  const { doc, makeEl } = createMockDom();
+  const createVoiceIcon = (id, cls) => {
+    const el = makeEl('svg');
+    el.className = cls;
+    el.dataset.icon = id;
+    return el;
+  };
+  const card = createVisitorCardElement(doc, {
+    t,
+    createVoiceIcon,
+    createVoiceIconGroup: () => [makeEl('svg')],
+  });
+
+  const peerA = { id: 'peer-2', name: 'Mateo', mic: false, handRaised: false };
+  const peerB = { id: 'peer-3', name: 'Lucia', mic: false, handRaised: false };
+  const others = new Map([
+    [peerA.id, peerA],
+    [peerB.id, peerB],
+  ]);
+  let activePeerId = peerA.id;
+  const events = [];
+
+  bindVisitorControlHandlers(card, {
+    getPeerId: () => activePeerId,
+    others,
+    blockedPeers: new Set(),
+    getVoice: () => null,
+    isFollowing: () => false,
+    locateVisitor() {},
+    toggleFollowVisitor() {},
+    requestTeleport() {},
+    startDirectMessage() {},
+    requestRing() {},
+    syncVisitorMute() {},
+    setPeerBlocked() {},
+    syncVisitorVolume() {},
+    onBeforeTransferHost: (id) => events.push(['before_transfer', id]),
+    requestHostTransfer: (id) => events.push(['transfer', id]),
+    translate: t,
+  });
+
+  syncVisitorHostActions(card, peerA, { own: false, isHost: true, translate: t, doc });
+  const initialTitle = card.hostTransferButton.title;
+
+  // Arm transfer for peerA and confirm same-peer sync preserves confirmation state
+  card.hostTransferButton.click();
+  syncVisitorHostActions(card, peerA, { own: false, isHost: true, translate: t, doc });
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
+  assert.equal(card.hostTransferButton.textContent, t('moderation.makeHostConfirm'));
+
+  // Expiry at 4000 ms restores label and aria-label without overwriting title
+  ctx.mock.timers.tick(3999);
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  ctx.mock.timers.tick(1);
+  assert.equal(card.hostTransferButton.dataset.confirm, undefined);
+  assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
+  assert.equal(card.hostTransferButton.textContent, t('moderation.makeHost'));
+  assert.equal(
+    card.hostTransferButton.getAttribute('aria-label'),
+    t('moderation.makeHostAria', { name: peerA.name }),
+  );
+  assert.equal(card.hostTransferButton.title, initialTitle);
+
+  // Re-arm for peerA, switch active peer to peerB, and verify click re-arms for peerB instead of confirming peerA
+  card.hostTransferButton.click();
+  assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
+  activePeerId = peerB.id;
+  card.hostTransferButton.click();
+  assert.deepEqual(events, []);
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  assert.equal(card.hostTransferButton.dataset.confirmId, peerB.id);
+  assert.equal(
+    card.hostTransferButton.getAttribute('aria-label'),
+    t('moderation.makeHostConfirmAria', { name: peerB.name }),
+  );
+
+  // Second click for peerB runs onBeforeTransferHost before requestHostTransfer
+  card.hostTransferButton.click();
+  assert.deepEqual(events, [
+    ['before_transfer', peerB.id],
+    ['transfer', peerB.id],
+  ]);
+  assert.equal(card.hostTransferButton.dataset.confirm, undefined);
+  assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
+});
