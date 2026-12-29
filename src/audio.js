@@ -29,6 +29,9 @@ const midi = (n) => 440 * 2 ** ((n - 69) / 12);
 export const VOICE_DUCK_GAIN = 0.22;
 export const VOICE_DUCK_ATTACK_SEC = 0.08;
 export const VOICE_DUCK_RELEASE_SEC = 0.35;
+export const ENSEMBLE_DUCK_MIN_GAIN = 0.3;
+export const ENSEMBLE_DUCK_ATTACK_SEC = 0.22;
+export const ENSEMBLE_DUCK_RELEASE_SEC = 0.55;
 
 // ============================================================================
 // 8 COCO-INSPIRED THEME-PARK MUSICAL COMPOSITIONS
@@ -982,6 +985,7 @@ export function createCocoAudio() {
   let noiseBuffer = null;
   let muted = false;
   let voiceDucking = false;
+  let ensembleDuckGain = 1;
   let lastActive = false;
   const stateListeners = new Set();
   const npcPhraseListeners = [];
@@ -992,7 +996,21 @@ export function createCocoAudio() {
 
   function targetMusicGain() {
     if (muted) return 0.0;
-    return 0.34 * musicVolume * (voiceDucking ? VOICE_DUCK_GAIN : 1);
+    const duckGain = voiceDucking ? VOICE_DUCK_GAIN : ensembleDuckGain;
+    return 0.34 * musicVolume * duckGain;
+  }
+
+  function applyEnsembleDuck(nextDuck, now) {
+    const clamped = Math.max(ENSEMBLE_DUCK_MIN_GAIN, Math.min(1, nextDuck));
+    if (Math.abs(clamped - ensembleDuckGain) < 1e-4) return;
+    const duckingDown = clamped < ensembleDuckGain;
+    ensembleDuckGain = clamped;
+    if (ctx && !muted && !voiceDucking) {
+      const targetBgm = targetMusicGain();
+      const timeConstant = duckingDown ? ENSEMBLE_DUCK_ATTACK_SEC : ENSEMBLE_DUCK_RELEASE_SEC;
+      bgmBus?.gain.setTargetAtTime(targetBgm, now, timeConstant);
+      bgmReverbSend?.gain.setTargetAtTime(targetBgm, now, timeConstant);
+    }
   }
 
   function isActive() {
@@ -1748,7 +1766,7 @@ export function createCocoAudio() {
     try {
       notifyNpcPhrase(agent, soundKind, gainAmt);
       if (soundKind === 'guitar') {
-        const riff = NPC_RIFFS.guitar[step % NPC_RIFFS.guitar.length];
+        const riff = NPC_RIFFS.guitar[Math.floor(step / 8) % NPC_RIFFS.guitar.length];
         // Lively Mexican acoustic guitar arpeggio + warm strum
         const n0 = riff[step % riff.length];
         const n1 = riff[(step + 2) % riff.length];
@@ -1863,76 +1881,148 @@ export function createCocoAudio() {
   }
 
   function updateNpcs(listener, agents, now) {
-    if (!agents?.length) return;
+    if (!agents?.length) {
+      applyEnsembleDuck(1, now);
+      return;
+    }
     const basis = writeListenerRightVector(listener.yaw, listenerBasisScratch);
     const lx = listener.x;
     const lnorth = listener.north;
     const lfloor = listener.floor;
 
-    // Rank up to 4 nearest eligible NPCs without per-frame allocations.
-    // Ensemble members use expanded plaza hearing range; solo NPCs keep the tight 4.5m bubble and 3-slot cap.
-    let nearCount = 0;
+    // Pass 1: Identify the nearest audible ensemble by ensembleCentroid distance (zero allocations).
+    let activeEnsembleId = null;
+    let bestEnsembleDistSq = Infinity;
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
-      if (a.talkTimer > 0) continue;
-      const isEnsemble = Boolean(a.ensembleId);
+      if (a.talkTimer > 0 || !a.ensembleId) continue;
       const dx = a.x - lx;
       const dn = a.north - lnorth;
       const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
       const distSq = dx * dx + dn * dn + df * df;
-      const maxDistSq = isEnsemble ? NPC_ENSEMBLE_AUDIO_MAX_DIST_SQ : NPC_AUDIO_MAX_DIST_SQ;
-      if (!(distSq < maxDistSq)) continue;
-
+      if (!(distSq < NPC_ENSEMBLE_AUDIO_MAX_DIST_SQ)) continue;
       const d = Math.sqrt(distSq);
-      const atten = isEnsemble
-        ? npcAttenuation(d, NPC_ENSEMBLE_AUDIO_MAX_DIST, NPC_ENSEMBLE_AUDIO_REF_DIST)
-        : npcAttenuation(d);
+      const atten = npcAttenuation(d, NPC_ENSEMBLE_AUDIO_MAX_DIST, NPC_ENSEMBLE_AUDIO_REF_DIST);
       if (atten < 0.03) continue;
-      if (
-        nearCount === NPC_ENSEMBLE_MAX_SLOTS &&
-        d >= npcNearSlots[NPC_ENSEMBLE_MAX_SLOTS - 1].dist
-      )
-        continue;
 
-      const horiz = Math.max(0.01, Math.sqrt(dx * dx + dn * dn));
-      const pan = ((dx * basis.rightX + dn * basis.rightN) / horiz) * 0.78;
-
-      let pos = nearCount;
-      while (pos > 0 && d < npcNearSlots[pos - 1].dist) {
-        pos -= 1;
+      const c = a.ensembleCentroid;
+      let eDistSq = distSq;
+      if (c) {
+        const cdx = c.x - lx;
+        const cdn = c.north - lnorth;
+        const cdf = (c.floor - lfloor) * NPC_VERTICAL_WEIGHT;
+        eDistSq = cdx * cdx + cdn * cdn + cdf * cdf;
       }
-      if (pos < NPC_ENSEMBLE_MAX_SLOTS) {
-        const last = Math.min(nearCount, NPC_ENSEMBLE_MAX_SLOTS - 1);
-        for (let j = last; j > pos; j--) {
-          const dst = npcNearSlots[j];
-          const src = npcNearSlots[j - 1];
-          dst.agent = src.agent;
-          dst.dist = src.dist;
-          dst.pan = src.pan;
-          dst.atten = src.atten;
+      if (eDistSq < bestEnsembleDistSq) {
+        bestEnsembleDistSq = eDistSq;
+        activeEnsembleId = a.ensembleId;
+      }
+    }
+
+    // Pass 2a: Reserve npcNearSlots for members of the nearest active ensemble first.
+    let nearCount = 0;
+    let maxEnsembleAtten = 0;
+    if (activeEnsembleId) {
+      for (let i = 0; i < agents.length; i++) {
+        const a = agents[i];
+        if (a.talkTimer > 0 || a.ensembleId !== activeEnsembleId) continue;
+        const dx = a.x - lx;
+        const dn = a.north - lnorth;
+        const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
+        const distSq = dx * dx + dn * dn + df * df;
+        if (!(distSq < NPC_ENSEMBLE_AUDIO_MAX_DIST_SQ)) continue;
+        const d = Math.sqrt(distSq);
+        const atten = npcAttenuation(d, NPC_ENSEMBLE_AUDIO_MAX_DIST, NPC_ENSEMBLE_AUDIO_REF_DIST);
+        if (atten < 0.03) continue;
+        if (atten > maxEnsembleAtten) maxEnsembleAtten = atten;
+        if (
+          nearCount === NPC_ENSEMBLE_MAX_SLOTS &&
+          d >= npcNearSlots[NPC_ENSEMBLE_MAX_SLOTS - 1].dist
+        )
+          continue;
+
+        const horiz = Math.max(0.01, Math.sqrt(dx * dx + dn * dn));
+        const pan = ((dx * basis.rightX + dn * basis.rightN) / horiz) * 0.78;
+
+        let pos = nearCount;
+        while (pos > 0 && d < npcNearSlots[pos - 1].dist) {
+          pos -= 1;
         }
-        const slot = npcNearSlots[pos];
-        slot.agent = a;
-        slot.dist = d;
-        slot.pan = pan;
-        slot.atten = atten;
-        if (nearCount < NPC_ENSEMBLE_MAX_SLOTS) nearCount += 1;
+        if (pos < NPC_ENSEMBLE_MAX_SLOTS) {
+          const last = Math.min(nearCount, NPC_ENSEMBLE_MAX_SLOTS - 1);
+          for (let j = last; j > pos; j--) {
+            const dst = npcNearSlots[j];
+            const src = npcNearSlots[j - 1];
+            dst.agent = src.agent;
+            dst.dist = src.dist;
+            dst.pan = src.pan;
+            dst.atten = src.atten;
+          }
+          const slot = npcNearSlots[pos];
+          slot.agent = a;
+          slot.dist = d;
+          slot.pan = pan;
+          slot.atten = atten;
+          if (nearCount < NPC_ENSEMBLE_MAX_SLOTS) nearCount += 1;
+        }
       }
     }
 
-    let hasEnsemble = false;
-    for (let i = 0; i < nearCount; i++) {
-      if (npcNearSlots[i].agent.ensembleId) {
-        hasEnsemble = true;
-        break;
+    // Pass 2b: Fill any remaining slots with solo NPCs (<= 4.5m) or other audible ensembles.
+    // Solo-only scans remain capped at NPC_SOLO_MAX_SLOTS = 3; ensembles unlock all 4 slots.
+    const reservedCount = nearCount;
+    const maxSlots = activeEnsembleId ? NPC_ENSEMBLE_MAX_SLOTS : NPC_SOLO_MAX_SLOTS;
+    if (nearCount < maxSlots) {
+      for (let i = 0; i < agents.length; i++) {
+        const a = agents[i];
+        if (a.talkTimer > 0) continue;
+        if (activeEnsembleId && a.ensembleId === activeEnsembleId) continue;
+        const isEnsemble = Boolean(a.ensembleId);
+        const dx = a.x - lx;
+        const dn = a.north - lnorth;
+        const df = (a.floor - lfloor) * NPC_VERTICAL_WEIGHT;
+        const distSq = dx * dx + dn * dn + df * df;
+        const maxDistSq = isEnsemble ? NPC_ENSEMBLE_AUDIO_MAX_DIST_SQ : NPC_AUDIO_MAX_DIST_SQ;
+        if (!(distSq < maxDistSq)) continue;
+
+        const d = Math.sqrt(distSq);
+        const atten = isEnsemble
+          ? npcAttenuation(d, NPC_ENSEMBLE_AUDIO_MAX_DIST, NPC_ENSEMBLE_AUDIO_REF_DIST)
+          : npcAttenuation(d);
+        if (atten < 0.03) continue;
+        if (isEnsemble && atten > maxEnsembleAtten) maxEnsembleAtten = atten;
+        if (nearCount === maxSlots && d >= npcNearSlots[maxSlots - 1].dist) continue;
+
+        const horiz = Math.max(0.01, Math.sqrt(dx * dx + dn * dn));
+        const pan = ((dx * basis.rightX + dn * basis.rightN) / horiz) * 0.78;
+
+        let pos = nearCount;
+        while (pos > reservedCount && d < npcNearSlots[pos - 1].dist) {
+          pos -= 1;
+        }
+        if (pos < maxSlots) {
+          const last = Math.min(nearCount, maxSlots - 1);
+          for (let j = last; j > pos; j--) {
+            const dst = npcNearSlots[j];
+            const src = npcNearSlots[j - 1];
+            dst.agent = src.agent;
+            dst.dist = src.dist;
+            dst.pan = src.pan;
+            dst.atten = src.atten;
+          }
+          const slot = npcNearSlots[pos];
+          slot.agent = a;
+          slot.dist = d;
+          slot.pan = pan;
+          slot.atten = atten;
+          if (nearCount < maxSlots) nearCount += 1;
+        }
       }
     }
-    if (!hasEnsemble && nearCount > NPC_SOLO_MAX_SLOTS) {
-      for (let i = NPC_SOLO_MAX_SLOTS; i < nearCount; i++) {
-        npcNearSlots[i].agent = null;
-      }
-      nearCount = NPC_SOLO_MAX_SLOTS;
-    }
+
+    const nextEnsembleDuck =
+      maxEnsembleAtten > 0 ? 1 - (1 - ENSEMBLE_DUCK_MIN_GAIN) * maxEnsembleAtten : 1;
+    applyEnsembleDuck(nextEnsembleDuck, now);
 
     for (let i = 0; i < nearCount; i++) {
       const slot = npcNearSlots[i];
@@ -2193,6 +2283,7 @@ export function createCocoAudio() {
         }
       }
     } else {
+      applyEnsembleDuck(1, now);
       npcScanElapsed = NPC_SCAN_CADENCE_SEC;
       alebrijeScanElapsed = ALEBRIJE_SCAN_CADENCE_SEC;
     }
@@ -2502,6 +2593,9 @@ export function createCocoAudio() {
       npcBus?.gain.setTargetAtTime(0.56 * sfxVolume, ctx.currentTime, 0.05);
       sfxReverbSend?.gain.setTargetAtTime(0.34 * sfxVolume, ctx.currentTime, 0.05);
     }
+    if (sfxVolume <= 0) {
+      applyEnsembleDuck(1, ctx?.currentTime ?? 0);
+    }
     return sfxVolume;
   }
 
@@ -2528,6 +2622,7 @@ export function createCocoAudio() {
     npcTimers.clear();
     ensembleClocks.clear();
     alebrijeTimers.clear();
+    ensembleDuckGain = 1;
     footstepDist = 0;
     activeSpeakerName = '';
     activeThemeName = '';
