@@ -2559,6 +2559,8 @@ export function createHudSession(bridge) {
     isHost: false,
     hostId: null,
     topic: '',
+    micsLocked: false,
+    chatPaused: false,
   };
   let roomSettings = { ...DEFAULT_ROOM_SETTINGS };
 
@@ -2572,6 +2574,8 @@ export function createHudSession(bridge) {
       isHost: Boolean(raw.isHost),
       hostId,
       topic: typeof raw.topic === 'string' ? raw.topic.trim() : '',
+      micsLocked: Boolean(raw.micsLocked),
+      chatPaused: Boolean(raw.chatPaused),
     };
   }
 
@@ -2586,6 +2590,155 @@ export function createHudSession(bridge) {
 
   function isHostInCustomRoom() {
     return !isAutoOverflowRoom(getActiveRoomId()) && Boolean(roomSettings.isHost);
+  }
+
+  function isRoomMicsLockedForSelf() {
+    return (
+      !isAutoOverflowRoom(getActiveRoomId()) &&
+      Boolean(roomSettings.micsLocked) &&
+      !roomSettings.isHost
+    );
+  }
+
+  function isRoomChatPausedForSelf() {
+    return (
+      !isAutoOverflowRoom(getActiveRoomId()) &&
+      Boolean(roomSettings.chatPaused) &&
+      !roomSettings.isHost
+    );
+  }
+
+  let roomModerationBanner = null;
+  let chatPausedBanner = null;
+
+  function ensureRoomModerationBanner() {
+    if (roomModerationBanner) return roomModerationBanner;
+    if (!hudStack || typeof document?.createElement !== 'function') return null;
+    const el = document.createElement('div');
+    el.id = 'room-moderation-banner';
+    el.className = 'chat-room-topic chat-room-topic-text room-moderation-banner plaque';
+    el.setAttribute('role', 'region');
+    el.setAttribute('aria-label', t('moderation.bannerRegionAria'));
+    el.hidden = true;
+    const anchor = spotlightZoneBadge?.nextSibling ?? activeSpeakerPill ?? null;
+    if (anchor && anchor.parentNode === hudStack) {
+      hudStack.insertBefore(el, anchor);
+    } else {
+      hudStack.append(el);
+    }
+    roomModerationBanner = el;
+    return el;
+  }
+
+  function ensureChatPausedBanner() {
+    if (chatPausedBanner) return chatPausedBanner;
+    if (!chatBody || typeof document?.createElement !== 'function') return null;
+    const el = document.createElement('p');
+    el.id = 'chat-paused-banner';
+    el.className = 'chat-room-topic chat-room-topic-text chat-paused-banner';
+    el.hidden = true;
+    const anchor = chatOutboxBar?.parentNode === chatBody ? chatOutboxBar : chatForm;
+    if (anchor && anchor.parentNode === chatBody) {
+      chatBody.insertBefore(el, anchor);
+    } else {
+      chatBody.append(el);
+    }
+    chatPausedBanner = el;
+    return el;
+  }
+
+  function stopLocalMicForHostLock() {
+    releaseTouchPttHold('all');
+    const activeVoice = getVoice();
+    if (activeVoice?.stopMic) {
+      activeVoice.stopMic('', null, { notifyServer: false });
+    } else if (micState !== 'off') {
+      showMic('off');
+    }
+  }
+
+  function notifyMicLockedByHost() {
+    const title = t('moderation.micLockedTitle');
+    const detail = t('moderation.micLockedDetail');
+    showToast(title, detail, {
+      iconId: 'icon-mic-muted',
+      key: 'host-mic-locked',
+      scope: 'room',
+    });
+    announcer.announcePolite(detail, { dedupeKey: 'host-mic-locked', forceRepeat: true });
+  }
+
+  function syncRoomModerationUI() {
+    const customRoom = !isAutoOverflowRoom(getActiveRoomId());
+    const micsLocked = customRoom && Boolean(roomSettings.micsLocked);
+    const chatPaused = customRoom && Boolean(roomSettings.chatPaused);
+    const isHost = customRoom && Boolean(roomSettings.isHost);
+    const micLockedForSelf = micsLocked && !isHost;
+
+    if (micButton) {
+      setElementDisabled(micButton, micLockedForSelf, {
+        doc: document,
+        candidates: [voiceButton, audioButton, hudTitle],
+      });
+    }
+    if (touchPttButton) {
+      setElementDisabled(touchPttButton, micLockedForSelf, {
+        doc: document,
+        candidates: [voiceButton, audioButton, hudTitle],
+      });
+    }
+
+    const banner = micsLocked || chatPaused ? ensureRoomModerationBanner() : roomModerationBanner;
+    if (banner) {
+      banner.setAttribute('aria-label', t('moderation.bannerRegionAria'));
+      if (micsLocked || chatPaused) {
+        let key;
+        if (micsLocked && chatPaused) {
+          key = isHost ? 'moderation.hostMicsAndChatBanner' : 'moderation.micsAndChatBanner';
+        } else if (micsLocked) {
+          key = isHost ? 'moderation.hostMicsLockedBanner' : 'moderation.micsLockedBanner';
+        } else {
+          key = isHost ? 'moderation.hostChatPausedBanner' : 'moderation.chatPausedBanner';
+        }
+        banner.textContent = t(key);
+        banner.dataset.micsLocked = String(micsLocked);
+        banner.dataset.chatPaused = String(chatPaused);
+        banner.hidden = false;
+      } else {
+        banner.textContent = '';
+        delete banner.dataset.micsLocked;
+        delete banner.dataset.chatPaused;
+        banner.hidden = true;
+      }
+    }
+
+    const chatBanner = chatPaused ? ensureChatPausedBanner() : chatPausedBanner;
+    if (chatBanner) {
+      if (chatPaused) {
+        chatBanner.textContent = t(
+          isHost ? 'moderation.chatPausedHostInline' : 'moderation.chatPausedInline',
+        );
+        chatBanner.hidden = false;
+      } else {
+        chatBanner.textContent = '';
+        chatBanner.hidden = true;
+      }
+    }
+  }
+
+  function resetRoomModerationUI() {
+    if (micButton) micButton.disabled = false;
+    if (touchPttButton) touchPttButton.disabled = false;
+    if (roomModerationBanner) {
+      roomModerationBanner.textContent = '';
+      delete roomModerationBanner.dataset.micsLocked;
+      delete roomModerationBanner.dataset.chatPaused;
+      roomModerationBanner.hidden = true;
+    }
+    if (chatPausedBanner) {
+      chatPausedBanner.textContent = '';
+      chatPausedBanner.hidden = true;
+    }
   }
 
   function requestHostMutePeer(targetId) {
@@ -2911,6 +3064,10 @@ export function createHudSession(bridge) {
   function activateTouchPtt(isStillActive) {
     if (quietMode) {
       notifyMicUnavailableInQuietMode();
+      return;
+    }
+    if (isRoomMicsLockedForSelf()) {
+      notifyMicLockedByHost();
       return;
     }
     const activeVoice = getVoice();
@@ -8954,11 +9111,15 @@ export function createHudSession(bridge) {
       topic: roomSettings.topic,
       resetDismissed: !isReconnect || isRoomSwitch,
     });
+    syncRoomModerationUI();
+    if (isRoomMicsLockedForSelf()) {
+      stopLocalMicForHostLock();
+    }
     syncRoomUrl(assignedRoomId);
     setChatEnabled(true);
     setRespawnEnabled(true);
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
-    const preservedMicActive = isRoomSwitch && micState === 'on';
+    const preservedMicActive = isRoomSwitch && micState === 'on' && !isRoomMicsLockedForSelf();
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
     const preservedStatusText = isRoomSwitch ? normalizeCustomStatusText(self?.statusText) : '';
     const preservedStatusEmoji = isRoomSwitch ? normalizeCustomStatusEmoji(self?.statusEmoji) : '';
@@ -9317,6 +9478,7 @@ export function createHudSession(bridge) {
     photoMoveEnabled = false;
     roomSettings = { ...DEFAULT_ROOM_SETTINGS };
     roomTopicNotice.reset();
+    resetRoomModerationUI();
     overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
     photoToolsOpen = false;
     document.body.classList.remove('photo-mode-move');
@@ -9599,20 +9761,20 @@ export function createHudSession(bridge) {
           break;
         case 'host_moderation': {
           if (packet.action === 'muted') {
-            const activeVoice = getVoice();
-            if (activeVoice?.stopMic) {
-              activeVoice.stopMic('', null, { notifyServer: false });
-            } else {
-              showMic('off');
-            }
+            stopLocalMicForHostLock();
             const title = t('moderation.mutedByHostTitle');
-            const detail = t('moderation.mutedByHostDetail');
+            const detail = packet.locked
+              ? t('moderation.mutedAndLockedByHostDetail')
+              : t('moderation.mutedByHostDetail');
             showToast(title, detail, {
               iconId: 'icon-mic-muted',
               key: 'host-muted',
               scope: 'room',
             });
             announcer.announcePolite(detail, { dedupeKey: 'host-moderation', forceRepeat: true });
+          } else if (packet.action === 'mic_locked') {
+            stopLocalMicForHostLock();
+            notifyMicLockedByHost();
           } else if (packet.action === 'hand_lowered') {
             showToast(
               t('moderation.handLoweredByHostTitle'),
@@ -9659,10 +9821,58 @@ export function createHudSession(bridge) {
         case 'room_settings': {
           const prevIsHost = Boolean(roomSettings.isHost);
           const prevHostId = roomSettings.hostId ?? null;
+          const prevMicsLocked = Boolean(roomSettings.micsLocked);
+          const prevChatPaused = Boolean(roomSettings.chatPaused);
           roomSettings = normalizeRoomSettings(packet.roomSettings);
           roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
+          syncRoomModerationUI();
+          if (isRoomMicsLockedForSelf() && (micState !== 'off' || getVoice()?.micOn)) {
+            stopLocalMicForHostLock();
+          }
           hudRoomController?.handleRoomSettingsUpdated();
           meetingRuntime?.syncPresenter();
+          if (prevMicsLocked !== Boolean(roomSettings.micsLocked)) {
+            const title = t(
+              roomSettings.micsLocked
+                ? 'moderation.micsLockedToastTitle'
+                : 'moderation.micsUnlockedToastTitle',
+            );
+            const detail = t(
+              roomSettings.micsLocked
+                ? 'moderation.micsLockedToastDetail'
+                : 'moderation.micsUnlockedToastDetail',
+            );
+            showToast(title, detail, {
+              iconId: roomSettings.micsLocked ? 'icon-mic-muted' : 'icon-mic',
+              key: 'room-mics-locked',
+              scope: 'room',
+            });
+            announcer.announcePolite(`${title}. ${detail}`, {
+              dedupeKey: 'room-mics-locked',
+              forceRepeat: true,
+            });
+          }
+          if (prevChatPaused !== Boolean(roomSettings.chatPaused)) {
+            const title = t(
+              roomSettings.chatPaused
+                ? 'moderation.chatPausedToastTitle'
+                : 'moderation.chatResumedToastTitle',
+            );
+            const detail = t(
+              roomSettings.chatPaused
+                ? 'moderation.chatPausedToastDetail'
+                : 'moderation.chatResumedToastDetail',
+            );
+            showToast(title, detail, {
+              iconId: 'icon-chat',
+              key: 'room-chat-paused',
+              scope: 'room',
+            });
+            announcer.announcePolite(`${title}. ${detail}`, {
+              dedupeKey: 'room-chat-paused',
+              forceRepeat: true,
+            });
+          }
           const hostChanged =
             prevIsHost !== Boolean(roomSettings.isHost) ||
             prevHostId !== (roomSettings.hostId ?? null);
@@ -10056,6 +10266,16 @@ export function createHudSession(bridge) {
               offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
             }
             showChatStatus(t('chat.recipientUnavailable'));
+          } else if (packet.code === 'chat_paused') {
+            if (typeof offlineChatOutbox !== 'undefined') {
+              offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+            }
+            const pausedNotice = t('chat.pausedByHost');
+            showChatStatus(pausedNotice);
+            announcer.announcePolite(pausedNotice, {
+              dedupeKey: 'chat-paused-error',
+              forceRepeat: true,
+            });
           } else if (packet.code === 'edit_window_expired') {
             showChatStatus(t('chat.editWindowExpired'));
             if (packet.messageId) {
@@ -10089,6 +10309,8 @@ export function createHudSession(bridge) {
   micButton.addEventListener('click', (event) => {
     if (quietMode) {
       notifyMicUnavailableInQuietMode();
+    } else if (isRoomMicsLockedForSelf()) {
+      notifyMicLockedByHost();
     } else {
       requestMicToggle({ trigger: micButton });
     }
@@ -10100,6 +10322,8 @@ export function createHudSession(bridge) {
       void getVoice()?.startTest();
     } else if (quietMode) {
       notifyMicUnavailableInQuietMode();
+    } else if (isRoomMicsLockedForSelf()) {
+      notifyMicLockedByHost();
     } else {
       void getVoice()?.toggle();
     }
@@ -10524,6 +10748,16 @@ export function createHudSession(bridge) {
       announcer.announcePolite(prompt, { dedupeKey: 'chat-dm-prompt', forceRepeat: true });
       return;
     }
+    if (!chatTarget && isRoomChatPausedForSelf()) {
+      stopLocalTyping({ send: true });
+      const pausedNotice = t('chat.pausedByHost');
+      showChatStatus(pausedNotice);
+      announcer.announcePolite(pausedNotice, {
+        dedupeKey: 'chat-paused-error',
+        forceRepeat: true,
+      });
+      return;
+    }
     const payload = chatTarget
       ? { type: 'chat', text, to: chatTarget.id }
       : { type: 'chat', text, scope: chatScope };
@@ -10736,6 +10970,10 @@ export function createHudSession(bridge) {
     toggleMic: () => {
       if (quietMode) {
         notifyMicUnavailableInQuietMode();
+        return;
+      }
+      if (isRoomMicsLockedForSelf()) {
+        notifyMicLockedByHost();
         return;
       }
       requestMicToggle();
@@ -11941,6 +12179,7 @@ export function createHudSession(bridge) {
       inviteShareModal.getInstance()?.refresh?.();
     }
     updateHudRoomBadge();
+    syncRoomModerationUI();
     onboardingChecklist?.refreshLocale();
   }
 
@@ -12133,6 +12372,12 @@ export function createHudSession(bridge) {
     },
     getMicTrigger() {
       return micButton;
+    },
+    isMicLocked() {
+      return isRoomMicsLockedForSelf();
+    },
+    notifyMicLocked() {
+      notifyMicLockedByHost();
     },
     notifyVoiceLoadError(onRetry = null) {
       if (self) {

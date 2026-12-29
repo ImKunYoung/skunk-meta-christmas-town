@@ -659,6 +659,8 @@ export const HOST_MODERATION_CONTROLS_HTML = `
     <button id="hud-room-gather-all" type="button" class="hud-room-secondary-btn hud-room-gather-btn" data-i18n="room.hostGatherAll">Gather everyone here</button>
     <button id="hud-room-mute-all" type="button" class="hud-room-secondary-btn" data-i18n="room.hostMuteAll">Mute all</button>
     <button id="hud-room-lower-all-hands" type="button" class="hud-room-secondary-btn" data-i18n="room.hostLowerAllHands">Lower all hands</button>
+    <button id="hud-room-mics-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostMicsLockToggle">Lock audience mics</button>
+    <button id="hud-room-chat-pause-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostChatPauseToggle">Pause room chat</button>
   </div>
   <p id="hud-room-gather-status" class="hud-room-note" hidden></p>
 </div>
