@@ -50,8 +50,66 @@ const UNSUPPORTED_MERGE_MATERIAL_EXTENSIONS = [
   'KHR_materials_volume',
 ];
 
+const NODE_TRS_PRECISION = 10_000;
+const QUATERNION_UNIT_TOLERANCE = 1e-4;
+
 function quantizePbrScalar(value) {
   return Math.round((Number.isFinite(value) ? value : 0) * 10_000);
+}
+
+function roundNodeFloat(value) {
+  const rounded =
+    Math.round((Number.isFinite(value) ? value : 0) * NODE_TRS_PRECISION) / NODE_TRS_PRECISION;
+  return rounded === 0 ? 0 : rounded;
+}
+
+function compactTranslation(translation) {
+  if (!Array.isArray(translation) || translation.length !== 3) return undefined;
+  const out = [
+    roundNodeFloat(translation[0]),
+    roundNodeFloat(translation[1]),
+    roundNodeFloat(translation[2]),
+  ];
+  if (out[0] === 0 && out[1] === 0 && out[2] === 0) return undefined;
+  return out;
+}
+
+function compactScale(scale) {
+  if (!Array.isArray(scale) || scale.length !== 3) return undefined;
+  const out = [roundNodeFloat(scale[0]), roundNodeFloat(scale[1]), roundNodeFloat(scale[2])];
+  if (out[0] === 1 && out[1] === 1 && out[2] === 1) return undefined;
+  return out;
+}
+
+function compactRotation(rotation) {
+  if (!Array.isArray(rotation) || rotation.length !== 4) return undefined;
+  let [x, y, z, w] = rotation;
+  const len = Math.hypot(x, y, z, w);
+  if (!Number.isFinite(len) || len === 0) return undefined;
+  if (Math.abs(len - 1) > QUATERNION_UNIT_TOLERANCE) {
+    x /= len;
+    y /= len;
+    z /= len;
+    w /= len;
+  }
+  const out = [roundNodeFloat(x), roundNodeFloat(y), roundNodeFloat(z), roundNodeFloat(w)];
+  const roundedLen = Math.hypot(out[0], out[1], out[2], out[3]);
+  if (Math.abs(roundedLen - 1) > QUATERNION_UNIT_TOLERANCE) {
+    let maxIdx = 0;
+    for (let i = 1; i < 4; i++) {
+      if (Math.abs(out[i]) > Math.abs(out[maxIdx])) maxIdx = i;
+    }
+    let sumOtherSq = 0;
+    for (let i = 0; i < 4; i++) {
+      if (i !== maxIdx) sumOtherSq += out[i] * out[i];
+    }
+    const sign = out[maxIdx] < 0 ? -1 : 1;
+    out[maxIdx] = roundNodeFloat(sign * Math.sqrt(Math.max(0, 1 - sumOtherSq)));
+  }
+  if (out[0] === 0 && out[1] === 0 && out[2] === 0 && (out[3] === 1 || out[3] === -1)) {
+    return undefined;
+  }
+  return out;
 }
 
 function clampUnit(value) {
@@ -2006,14 +2064,19 @@ export async function optimizeCityGlbBuffer(
   const outNodes = keptOldNodes.map((oldIdx) => {
     const oldNode = nodes[oldIdx];
     const next = {};
-    if (oldNode.name) next.name = oldNode.name;
+    if (oldNode.mesh === undefined && oldNode.name) {
+      next.name = oldNode.name;
+    }
     if (oldNode.mesh !== undefined) {
       next.mesh = oldMeshToNewMesh.get(oldNode.mesh);
     }
     if (oldNode.matrix) next.matrix = oldNode.matrix;
-    if (oldNode.translation) next.translation = oldNode.translation;
-    if (oldNode.rotation) next.rotation = oldNode.rotation;
-    if (oldNode.scale) next.scale = oldNode.scale;
+    const translation = compactTranslation(oldNode.translation);
+    if (translation) next.translation = translation;
+    const rotation = compactRotation(oldNode.rotation);
+    if (rotation) next.rotation = rotation;
+    const scale = compactScale(oldNode.scale);
+    if (scale) next.scale = scale;
     if (oldNode.children?.length) {
       const remappedChildren = oldNode.children
         .filter((c) => oldNodeToNewNode.has(c))
