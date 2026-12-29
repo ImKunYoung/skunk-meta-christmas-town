@@ -3366,7 +3366,7 @@ test('overlay manager calls releaseLook on pointer dismissal and canvas pointerd
   assert.ok(pointerDownMatch, 'Expected canvas pointerdown handler before pointerType branch');
   const guardBlock = pointerDownMatch[1];
   assert.match(guardBlock, /overlayManager\.hasOpenOverlay\(\)/);
-  assert.match(guardBlock, /isControlsHelpOpen\(\)/);
+  assert.match(guardBlock, /controlsHelpModal\.isOpen\(\)/);
   assert.match(guardBlock, /districtMap\?\.isOpen\(\)/);
   assert.match(guardBlock, /pendingMapOpen !== null/);
 });
@@ -5424,8 +5424,13 @@ test('hud-shell and hud-session wire invite-share dialog trigger, lazy overlay, 
   );
   assert.match(
     hudSessionSrc,
-    /overlayManager\.register\('invite-share',/,
-    'src/hud-session.js must register invite-share overlay',
+    /function registerLazyModalOverlay\([\s\S]*?overlayManager\.register\(id,/,
+    'src/hud-session.js must register lazy modal overlays via registerLazyModalOverlay',
+  );
+  assert.match(
+    hudSessionSrc,
+    /const inviteShareModal = registerLazyModalOverlay\(\{\s*id:\s*'invite-share',/,
+    'src/hud-session.js must register invite-share overlay via registerLazyModalOverlay',
   );
   assert.match(
     hudSessionSrc,
@@ -5434,8 +5439,8 @@ test('hud-shell and hud-session wire invite-share dialog trigger, lazy overlay, 
   );
   assert.match(
     hudSessionSrc,
-    /if \(getLocale\(\) !== 'en'\)\s*\{\s*applyStaticLocale\(inviteShare\.modal\);\s*\}/,
-    'ensureInviteShare() must localize #invite-share-modal on first mount when locale is not en',
+    /function registerLazyModalOverlay\([\s\S]*?if \(getLocale\(\) !== 'en'\)\s*\{\s*applyStaticLocale\(instance\.modal\);\s*\}/,
+    'registerLazyModalOverlay() must localize lazy modals on first mount when locale is not en',
   );
   assert.match(
     hudSessionSrc,

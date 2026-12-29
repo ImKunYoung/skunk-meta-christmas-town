@@ -15,6 +15,15 @@ const DEFAULT_LOCALE_DATA_LOADERS = {
   ko: () => import('./locale-data-ko.js'),
 };
 
+const npcDialogueData = { en: null, ko: null };
+let npcDialogueResetGen = 0;
+const npcDialoguePromises = new Map();
+
+const DEFAULT_NPC_DIALOGUE_LOADERS = {
+  en: () => import('./npc-dialogue-en.js'),
+  ko: () => import('./npc-dialogue-ko.js'),
+};
+
 function detectLocaleDataParts(data) {
   if (data.REGION_LABELS || data.STATION_LABELS || data.CABLECAR_LABELS || data.TROLLEY_LABELS) {
     loadedLocaleDataParts.add('shared');
@@ -140,6 +149,48 @@ export function loadAllLocaleData() {
   return Promise.all(
     ['shared', 'en', 'ko'].map((p) => loadLocaleDataPart(p, DEFAULT_LOCALE_DATA_LOADERS[p])),
   ).then(() => localeData);
+}
+
+export function registerNpcDialogue(locale, data) {
+  if (locale == null) {
+    npcDialogueResetGen += 1;
+    npcDialogueData.en = null;
+    npcDialogueData.ko = null;
+    npcDialoguePromises.clear();
+    return;
+  }
+  const targetLocale = locale === 'ko' ? 'ko' : 'en';
+  if (!data) {
+    npcDialogueResetGen += 1;
+    npcDialogueData[targetLocale] = null;
+    npcDialoguePromises.delete(targetLocale);
+    return;
+  }
+  npcDialogueData[targetLocale] =
+    targetLocale === 'ko' ? (data.NPC_DIALOGUE_KO ?? data) : (data.NPC_DIALOGUE_EN ?? data);
+}
+
+export function hasNpcDialogue(locale = currentLocale) {
+  if (locale === 'all') return npcDialogueData.en !== null && npcDialogueData.ko !== null;
+  const targetLocale = locale === 'ko' ? 'ko' : 'en';
+  return npcDialogueData[targetLocale] !== null;
+}
+
+export function loadNpcDialogue(locale = currentLocale, loader = null) {
+  const targetLocale = locale === 'ko' ? 'ko' : 'en';
+  const resolveLoader =
+    typeof loader === 'function' ? loader : DEFAULT_NPC_DIALOGUE_LOADERS[targetLocale];
+  return loadGenerationGuarded({
+    isLoaded: () => npcDialogueData[targetLocale] !== null,
+    getValue: () => npcDialogueData[targetLocale],
+    inFlight: npcDialoguePromises,
+    key: targetLocale,
+    getGen: () => npcDialogueResetGen,
+    loader: resolveLoader,
+    onResolved: (mod) => {
+      registerNpcDialogue(targetLocale, mod);
+    },
+  });
 }
 
 export function registerDistrictKoUrl(url) {
@@ -671,15 +722,23 @@ export function localizeRegion(area, locale = currentLocale) {
 
 export function localizeNpc(def, locale = currentLocale) {
   const id = def.id;
+  const targetLocale = locale === 'ko' ? 'ko' : 'en';
   const en = localeData?.NPC_EN?.[id];
-  const overlay = locale === 'en' ? en : localeData?.NPC_KO?.[id];
-  if (overlay) {
-    return { name: def.name, role: overlay.role, lines: overlay.lines, context: overlay.context };
+  const overlay = targetLocale === 'en' ? en : localeData?.NPC_KO?.[id];
+  const dialogue = npcDialogueData[targetLocale]?.[id];
+  const enDialogue = npcDialogueData.en?.[id];
+  if (overlay || dialogue) {
+    return {
+      name: def.name,
+      role: overlay?.role ?? def.role ?? en?.role ?? '',
+      lines: dialogue?.lines ?? overlay?.lines ?? [],
+      context: dialogue?.context ?? overlay?.context,
+    };
   }
   return {
     name: def.name,
     role: def.role ?? en?.role ?? '',
-    lines: def.lines ?? en?.lines ?? [],
+    lines: def.lines ?? enDialogue?.lines ?? en?.lines ?? [],
   };
 }
 

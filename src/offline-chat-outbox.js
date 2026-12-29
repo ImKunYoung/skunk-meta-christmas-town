@@ -1,4 +1,4 @@
-import { restoreFocusBeforeHide } from './focus.js';
+import { setElementHidden } from './focus.js';
 
 export const MAX_OFFLINE_CHAT_OUTBOX = 5;
 export const OFFLINE_CHAT_FLUSH_INTERVAL_MS = 450;
@@ -127,13 +127,10 @@ export function createOfflineChatOutboxController({
   function render() {
     if (!outboxEl) return;
     if (entries.length === 0) {
-      if (!outboxEl.hidden) {
-        restoreFocusBeforeHide(outboxEl, {
-          doc,
-          candidates: [chatInput],
-        });
-      }
-      outboxEl.hidden = true;
+      setElementHidden(outboxEl, true, {
+        doc,
+        candidates: [chatInput],
+      });
       delete outboxEl.dataset.state;
       return;
     }
@@ -162,14 +159,10 @@ export function createOfflineChatOutboxController({
       previewEl.textContent = formatEntryPreview(nextEntry);
     }
     if (sendBtn) {
-      const nextHidden = !pausedForRoomChange;
-      if (nextHidden && !sendBtn.hidden) {
-        restoreFocusBeforeHide(sendBtn, {
-          doc,
-          candidates: [clearBtn, chatInput],
-        });
-      }
-      sendBtn.hidden = nextHidden;
+      setElementHidden(sendBtn, !pausedForRoomChange, {
+        doc,
+        candidates: [clearBtn, chatInput],
+      });
       if (pausedForRoomChange) {
         const roomName = formatRoomName(pausedToRoomId || getActiveRoomId());
         sendBtn.textContent = t('chat.outboxSendAnyway');
@@ -415,7 +408,8 @@ export function createOfflineChatOutboxController({
     if (
       code === 'recipient_offline' ||
       code === 'recipient_unavailable' ||
-      code === 'reply_invalid'
+      code === 'reply_invalid' ||
+      code === 'chat_paused'
     ) {
       return restoreTextToInputIfEmpty(entry.payload?.text);
     }

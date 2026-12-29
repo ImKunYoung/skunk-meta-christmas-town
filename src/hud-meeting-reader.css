@@ -930,6 +930,10 @@ html[lang="ko"] .meeting-slide-reader {
   }
 }
 @media (pointer: coarse) and (max-height: 620px) {
+  #hud[data-meeting-drawer-open="true"] #emote-bar,
+  #hud[data-meeting-drawer-open="true"] .prompt-stack {
+    display: none;
+  }
   .hud-top:has(#meeting-slide-reader:not([hidden])) {
     max-height: min(58dvh, 330px);
     gap: 4px;
@@ -942,5 +946,11 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-poll-body,
   .meeting-notes-body {
     max-height: min(18dvh, 100px);
+  }
+}
+@media (pointer: coarse) and (max-width: 420px) {
+  #hud[data-meeting-drawer-open="true"] #emote-bar,
+  #hud[data-meeting-drawer-open="true"] .prompt-stack {
+    display: none;
   }
 }

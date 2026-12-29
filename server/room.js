@@ -1317,6 +1317,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
     let unlisted = isCustomRoom ? Boolean(options.unlisted) : false;
     let locked = false;
+    let micsLocked = false;
+    let chatPaused = false;
     let topic = isCustomRoom ? text(options.topic, ROOM_TOPIC_MAX_LENGTH) : '';
     let passcodeSalt =
       isCustomRoom && typeof options.passcodeSalt === 'string' && options.passcodeSalt
@@ -1379,7 +1381,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return target;
     }
 
-    function applyHostMute(targetSocket, targetPeer, byName, { all = false } = {}) {
+    function applyHostMute(targetSocket, targetPeer, byName, { all = false, locked = false } = {}) {
       targetPeer.player.mic = false;
       targetPeer.player.speaking = false;
       broadcast({
@@ -1394,9 +1396,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
           type: 'host_moderation',
           action: 'muted',
           ...(all ? { all: true } : null),
+          ...(locked ? { locked: true } : null),
           byName,
         }),
       );
+    }
+
+    function enforceMicsLockedForAudience(hostSocket, hostPeer) {
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket === hostSocket || targetPeer.player.id === hostPeer.player.id) continue;
+        if (!targetPeer.player.mic && !targetPeer.player.speaking) continue;
+        applyHostMute(targetSocket, targetPeer, hostPeer.player.name, { all: true, locked: true });
+      }
     }
 
     function applyHostLowerHand(
@@ -1446,6 +1457,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         isHost: isCustomRoom && Boolean(hostId && playerId === hostId),
         hostId: isCustomRoom ? hostId : null,
         topic,
+        micsLocked,
+        chatPaused,
       };
     }
 
@@ -1466,7 +1479,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
       send(socket, JSON.stringify({ type: 'room_settings_rejected', reason: 'rate_limited' }));
     }
 
-    function applyRoomSettingsFields({ nextUnlisted, nextLocked, nextTopic }) {
+    function applyRoomSettingsFields({
+      nextUnlisted,
+      nextLocked,
+      nextTopic,
+      nextMicsLocked,
+      nextChatPaused,
+    }) {
       let changed = false;
       if (nextUnlisted !== undefined && unlisted !== nextUnlisted) {
         unlisted = nextUnlisted;
@@ -1478,6 +1497,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (nextTopic !== undefined && topic !== nextTopic) {
         topic = nextTopic;
+        changed = true;
+      }
+      if (nextMicsLocked !== undefined && micsLocked !== nextMicsLocked) {
+        micsLocked = nextMicsLocked;
+        changed = true;
+      }
+      if (nextChatPaused !== undefined && chatPaused !== nextChatPaused) {
+        chatPaused = nextChatPaused;
         changed = true;
       }
       return changed;
@@ -2313,6 +2340,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function relayVoice(socket, peer, data) {
       if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
+      if (micsLocked && !isRoomHost(peer)) return;
       if (!consumeToken(peer.rateLimits.voice)) return;
       relayVoiceFrame(players, socket, peer, data, computeDirectionalVoiceVolume);
     }
@@ -2828,6 +2856,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'meeting_notes') handleMeetingNotes(socket, peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
+        if (nextMic && micsLocked && !isRoomHost(peer)) {
+          if (peer.player.mic || peer.player.speaking) {
+            peer.player.mic = false;
+            peer.player.speaking = false;
+            broadcast({
+              type: 'voice',
+              id: peer.player.id,
+              mic: false,
+              speaking: false,
+            });
+          }
+          if (consumeToken(peer.rateLimits.mic)) {
+            send(
+              socket,
+              JSON.stringify({
+                type: 'host_moderation',
+                action: 'mic_locked',
+              }),
+            );
+          }
+          return;
+        }
         const nextSpeaking = nextMic ? peer.player.speaking : false;
         if (peer.player.mic !== nextMic || peer.player.speaking !== nextSpeaking) {
           if (consumeToken(peer.rateLimits.mic)) {
@@ -2850,7 +2900,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'speaking' && typeof message.speaking === 'boolean') {
-        const nextSpeaking = peer.player.mic && message.speaking;
+        const nextSpeaking =
+          peer.player.mic && !(micsLocked && !isRoomHost(peer)) && message.speaking;
         if (peer.player.speaking !== nextSpeaking && consumeToken(peer.rateLimits.speaking)) {
           peer.player.speaking = nextSpeaking;
           broadcast({
@@ -2989,6 +3040,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
             'reply_invalid',
             'That message is no longer available to reply to.',
           );
+          return;
+        }
+        if (chatPaused && !isRoomHost(peer)) {
+          sendChatError(socket, 'chat_paused', 'Room chat is paused by the host.');
           return;
         }
         peer.chatAt = now;
@@ -3467,13 +3522,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'room_settings') {
-        if (!isCustomRoom || peer.player.id !== hostId) return;
+        if (!isRoomHost(peer)) return;
         const hasUnlisted =
           Object.hasOwn(message, 'unlisted') && typeof message.unlisted === 'boolean';
         const hasLocked = Object.hasOwn(message, 'locked') && typeof message.locked === 'boolean';
+        const hasMicsLocked =
+          Object.hasOwn(message, 'micsLocked') && typeof message.micsLocked === 'boolean';
+        const hasChatPaused =
+          Object.hasOwn(message, 'chatPaused') && typeof message.chatPaused === 'boolean';
         const hasPasscodeUpdate = Object.hasOwn(message, 'passcode');
         const hasTopicUpdate = Object.hasOwn(message, 'topic');
-        if (!hasUnlisted && !hasLocked && !hasPasscodeUpdate && !hasTopicUpdate) return;
+        if (
+          !hasUnlisted &&
+          !hasLocked &&
+          !hasMicsLocked &&
+          !hasChatPaused &&
+          !hasPasscodeUpdate &&
+          !hasTopicUpdate
+        ) {
+          return;
+        }
         if (hasPasscodeUpdate && !isValidNullableString(message.passcode, PASSCODE_MAX_LENGTH)) {
           return;
         }
@@ -3493,6 +3561,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const settingsUpdate = {
           nextUnlisted: hasUnlisted ? message.unlisted : undefined,
           nextLocked: hasLocked ? message.locked : undefined,
+          nextMicsLocked: hasMicsLocked ? message.micsLocked : undefined,
+          nextChatPaused: hasChatPaused ? message.chatPaused : undefined,
           nextTopic: hasTopicUpdate ? nextTopic : undefined,
         };
         const needsPasscodeHash = hasPasscodeUpdate && Boolean(nextPasscode);
@@ -3523,10 +3593,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
               ) {
                 return;
               }
+              const wasMicsLocked = micsLocked;
               applyRoomSettingsFields(settingsUpdate);
               passcodeSalt = hashed.salt;
               passcodeHash = hashed.hash;
               passcodeGeneration += 1;
+              if (!wasMicsLocked && micsLocked) {
+                enforceMicsLockedForAudience(socket, peer);
+              }
               broadcastRoomSettings();
             } catch (err) {
               if (
@@ -3546,12 +3620,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         if (!consumeToken(peer.rateLimits.roomSettings)) return;
+        const wasMicsLocked = micsLocked;
         let changed = applyRoomSettingsFields(settingsUpdate);
         if (hasPasscodeUpdate && (passcodeHash !== null || passcodeSalt !== null)) {
           passcodeSalt = null;
           passcodeHash = null;
           passcodeGeneration += 1;
           changed = true;
+        }
+        if (!wasMicsLocked && micsLocked) {
+          enforceMicsLockedForAudience(socket, peer);
         }
         if (changed) {
           broadcastRoomSettings();
@@ -3606,6 +3684,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const targetId = target.peer.player.id;
         const targetName = target.peer.player.name;
         hostId = targetId;
+        if (micsLocked && (peer.player.mic || peer.player.speaking)) {
+          applyHostMute(socket, peer, targetName, { all: true, locked: true });
+        }
         broadcastRoomSettings();
         sendModerationResult(socket, 'transfer_host', { targetId, targetName });
       }
@@ -3646,6 +3727,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       dmChatById.clear();
       unlisted = false;
       locked = false;
+      micsLocked = false;
+      chatPaused = false;
       topic = '';
       passcodeSalt = null;
       passcodeHash = null;
