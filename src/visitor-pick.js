@@ -116,11 +116,10 @@ export function pickVisitorFromRay({
       continue;
     }
 
-    const hx = ox + ndx * hitDist;
-    const hy = oy + ndy * hitDist;
-    const hz = oz + ndz * hitDist;
-
     if (typeof clipCameraSegment === 'function') {
+      const hx = ox + ndx * hitDist;
+      const hy = oy + ndy * hitDist;
+      const hz = oz + ndz * hitDist;
       const losClear = clipCameraSegment(
         ox,
         -oz,
@@ -137,7 +136,6 @@ export function pickVisitorFromRay({
     best = {
       id: actor.id,
       distance: hitDist,
-      point: { x: hx, north: -hz, floor: hy },
     };
   }
 
