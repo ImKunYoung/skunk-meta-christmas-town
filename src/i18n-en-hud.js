@@ -833,6 +833,8 @@ export const MESSAGES_EN_HUD = {
   'invite.urlLabel': 'Invite link',
   'invite.qrAria': 'Invite link QR code',
   'invite.qrCaption': 'Scan with a phone camera to join',
+  'invite.qrUnavailableTitle': 'QR code unavailable for this link.',
+  'invite.qrUnavailableHint': 'Copy or share the invite link below.',
   'invite.copyBtn': 'Copy link',
   'invite.shareBtn': 'Share…',
   'invite.shareTitle': 'Join me in Land of the Dead',
@@ -843,9 +845,13 @@ export const MESSAGES_EN_HUD = {
   'invite.sharedStatus': 'Invite link shared.',
   'invite.shareFailedStatus': 'Could not open share sheet — link selected above to copy.',
   'invite.noticeLocked': 'This room is locked — unlock it so guests can join.',
+  'invite.noticeLockedGuest':
+    'This room is locked. Ask the room host to unlock it so guests can join.',
   'invite.noticePasscode': 'Guests will need the room passcode to join.',
   'invite.noticeLockedPasscode':
     'This room is locked and requires a passcode — unlock it and share the passcode so guests can join.',
+  'invite.noticeLockedPasscodeGuest':
+    'This room is locked and requires a passcode. Ask the room host to unlock it and share the passcode so guests can join.',
   'invite.scheduleTitle': 'Schedule for later',
   'invite.scheduleEventTitleLabel': 'Event title',
   'invite.scheduleEventTitlePlaceholder': 'Land of the Dead meetup',
@@ -877,9 +883,13 @@ export const MESSAGES_EN_HUD = {
   'toast.inviteCopiedDetail': 'Share this link so friends arrive right at your location.',
   'toast.inviteRoomCopiedDetail': 'Share this link so friends arrive at the room entrance.',
   'toast.inviteCopiedLockedNote': 'Note: this room is locked — unlock it so guests can join.',
+  'toast.inviteCopiedLockedGuestNote':
+    'Note: this room is locked — ask the room host to unlock it so guests can join.',
   'toast.inviteCopiedPasscodeNote': 'Note: guests will need the room passcode to join.',
   'toast.inviteCopiedLockedPasscodeNote':
     'Note: this room is locked and requires a passcode — unlock it and share the passcode so guests can join.',
+  'toast.inviteCopiedLockedPasscodeGuestNote':
+    'Note: this room is locked and requires a passcode — ask the room host to unlock it and share the passcode so guests can join.',
   'toast.inviteCopyFallbackTitle': 'Copy invite URL',
   'toast.landmarkCopiedTitle': 'Landmark link copied',
   'toast.landmarkCopiedDetail': 'Share this link to meet at {name}.',
