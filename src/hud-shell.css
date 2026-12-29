@@ -3595,3 +3595,9 @@ html[lang="ko"] .route-waypoint {
     height: 15px;
   }
 }
+@media (pointer: coarse) and (max-width: 340px) {
+  /* Keep the message field at least 160px wide alongside the attach and send buttons on tiny phones. */
+  #chat-form .chat-emoji-toggle {
+    display: none;
+  }
+}
