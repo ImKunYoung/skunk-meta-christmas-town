@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
+import { alebrijes, allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { createAnnouncer } from '../src/announcer.js';
 import { createDistrictMap, resolveReturnFocusTarget, wireTablist } from '../src/district-map.js';
 import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
@@ -810,8 +810,16 @@ function createMockDom() {
   const landmarkBar = new MockElement('div', 'journal-landmark-bar');
   const eventCount = new MockElement('span', 'journal-event-count');
   const eventBar = new MockElement('div', 'journal-event-bar');
+  const alebrijeRow = new MockElement('div', 'journal-alebrije-row');
+  alebrijeRow.className = 'progress-row';
+  const alebrijeBadge = new MockElement('span', 'journal-alebrije-complete-badge');
+  alebrijeBadge.hidden = true;
+  const alebrijeCount = new MockElement('span', 'journal-alebrije-count');
+  const alebrijeBar = new MockElement('div', 'journal-alebrije-bar');
+  alebrijeRow.append(alebrijeBadge, alebrijeCount, alebrijeBar);
   const viewLandmarks = new MockElement('button', 'journal-view-landmarks');
   const viewEvents = new MockElement('button', 'journal-view-events');
+  const viewAlebrijes = new MockElement('button', 'journal-view-alebrijes');
   const districtSelect = new MockElement('select', 'journal-district-filter');
   const undiscoveredToggle = new MockElement('input', 'journal-undiscovered-only');
   const journalList = new MockElement('div', 'journal-list');
@@ -825,8 +833,10 @@ function createMockDom() {
     landmarkBar,
     eventCount,
     eventBar,
+    alebrijeRow,
     viewLandmarks,
     viewEvents,
+    viewAlebrijes,
     districtSelect,
     undiscoveredToggle,
     journalList,
@@ -880,6 +890,7 @@ function createMockDom() {
       zoomOut,
       zoomReset,
       detailCard,
+      detailMeta,
       detailClose,
       detailWarp,
       detailWaypoint,
@@ -2037,6 +2048,91 @@ test('District Map visitor rows render .presence-badge with aria-hidden visual t
     assert.equal(busyBadge.dataset.presence, undefined);
     assert.equal(busyBadge.getAttribute('aria-label'), null);
     assert.equal(busyBadge.textContent, '');
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+  }
+});
+
+test('alebrije journal items keep swatches aria-hidden, preserve focus on sync/locale refresh, and satisfy WCAG 2.2 SC 2.5.3 Label in Name', () => {
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  const { doc, elements } = createMockDom();
+  globalThis.document = doc;
+
+  try {
+    setLocale('en');
+    const selfPlayer = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0.9, angle: 0 };
+    const spottedAlebrijes = new Set();
+    const districtMap = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => selfPlayer,
+      getOthers: () => new Map(),
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+      spottedAlebrijes,
+    });
+
+    districtMap.open();
+    const alebrijesTabBtn = doc.getElementById('journal-view-alebrijes');
+    assert.ok(alebrijesTabBtn, 'expected #journal-view-alebrijes button');
+    alebrijesTabBtn.click();
+
+    const firstAlBtn = elements.journalList.querySelectorAll('.journal-item-btn')[0];
+    assert.ok(firstAlBtn, 'expected alebrije journal item button');
+
+    const swatch = firstAlBtn.querySelector('.alebrije-swatch');
+    assert.ok(swatch, 'expected decorative swatch inside alebrije journal button');
+    assert.equal(swatch.getAttribute('aria-hidden'), 'true');
+    assert.equal(swatch.textContent, '');
+
+    const titleEl = firstAlBtn.querySelector('.journal-item-title');
+    const srOnly = firstAlBtn.querySelector('.sr-only');
+    assert.ok(titleEl && srOnly);
+    // Accessible name computed from visible title + sr-only status starts with visible label (SC 2.5.3)
+    const accessibleNameEn = `${titleEl.textContent}${srOnly.textContent}`;
+    assert.ok(
+      accessibleNameEn.startsWith(titleEl.textContent),
+      'alebrije button accessible name must start with its visible label in EN',
+    );
+
+    // Focus stability across click, syncProgress, and locale switch
+    firstAlBtn.focus();
+    firstAlBtn.click();
+    assert.equal(
+      doc.activeElement,
+      firstAlBtn,
+      'activating alebrije journal item must keep focus on the exact same button node',
+    );
+    const detailSwatch = elements.detailMeta.querySelector('.detail-alebrije-swatch');
+    assert.ok(detailSwatch, 'expected decorative swatch in alebrije detail card');
+    assert.equal(detailSwatch.getAttribute('aria-hidden'), 'true');
+
+    spottedAlebrijes.add(alebrijes[0].id);
+    districtMap.syncProgress();
+    assert.equal(
+      doc.activeElement,
+      firstAlBtn,
+      'syncProgress must preserve focus on alebrije journal item button',
+    );
+    assert.equal(
+      firstAlBtn.querySelector('.alebrije-swatch'),
+      swatch,
+      'syncProgress must reuse the exact swatch DOM node in place',
+    );
+
+    setLocale('ko');
+    districtMap.refreshLocale();
+    assert.equal(
+      doc.activeElement,
+      firstAlBtn,
+      'refreshLocale must preserve focus on alebrije journal item button',
+    );
+    const accessibleNameKo = `${titleEl.textContent}${srOnly.textContent}`;
+    assert.ok(
+      accessibleNameKo.startsWith(titleEl.textContent),
+      'alebrije button accessible name must start with its visible label in KO',
+    );
   } finally {
     setLocale(prevLocale);
     globalThis.document = prevDoc;

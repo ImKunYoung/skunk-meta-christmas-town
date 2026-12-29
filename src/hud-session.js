@@ -4591,7 +4591,11 @@ export function createHudSession(bridge) {
           spottedIds: spottedAlebrijes,
         });
         if (sighting && !spottedAlebrijes.has(sighting.id)) {
+          const prevCount = spottedAlebrijes.size;
+          const total = alebrijes.length;
           spottedAlebrijes.add(sighting.id);
+          const completedAllAlebrijes =
+            total > 0 && prevCount < total && spottedAlebrijes.size === total;
           persistJournalProgress();
           districtMap?.syncProgress();
           const activeWaypoint = districtMap?.getWaypoint?.();
@@ -4607,7 +4611,6 @@ export function createHudSession(bridge) {
           const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
           cocoAudio.playAlebrijeSwoop?.(pan, sighting.def?.archetype ?? null);
           const locAl = localizeAlebrije(sighting.def);
-          const total = alebrijes.length;
           showToast(
             t('toast.alebrijeSpottedTitle', {
               name: locAl.name,
@@ -4623,6 +4626,14 @@ export function createHudSession(bridge) {
               total,
             }),
           );
+          if (completedAllAlebrijes) {
+            world.celebrate('alebrije_swoop', x, north, floor);
+            showToast(
+              t('toast.alebrijesCompleteTitle', { total }),
+              t('toast.alebrijesCompleteDetail'),
+            );
+            announcer.announcePolite(t('announce.alebrijesComplete', { total }));
+          }
         }
       }
     }
@@ -5082,12 +5093,16 @@ export function createHudSession(bridge) {
         });
         const npcId = act.npc?.def?.id ?? act.npc?.id;
         const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
+        const prevMetCount = metNpcs.size;
+        const totalNpcs = npcs.length;
         if (firstTime) {
           metNpcs.add(npcId);
           world.npcs?.syncMetNpcs?.(metNpcs);
           persistJournalProgress();
           districtMap?.syncProgress();
         }
+        const completedAllNpcs =
+          firstTime && totalNpcs > 0 && prevMetCount < totalNpcs && metNpcs.size === totalNpcs;
         const soundKind = speech.sound ?? speech.prop;
         const dx = act.npc.x - self.x;
         const dn = act.npc.north - self.north;
@@ -5098,7 +5113,7 @@ export function createHudSession(bridge) {
         const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
         cocoAudio.playNpcTalkChime(soundKind, pan);
         world.celebrate(
-          NPC_TALK_CELEBRATE[soundKind] ?? 'petal_whirl',
+          completedAllNpcs ? 'concert_finale' : (NPC_TALK_CELEBRATE[soundKind] ?? 'petal_whirl'),
           act.npc.x,
           act.npc.north,
           act.npc.floor,
@@ -5109,11 +5124,20 @@ export function createHudSession(bridge) {
                 name: speech.name,
                 role: speech.role,
                 count: metNpcs.size,
-                total: npcs.length,
+                total: totalNpcs,
               })
             : `${speech.name} (${speech.role})`,
           speech.text,
         );
+        if (completedAllNpcs) {
+          showToast(
+            t('toast.residentsCompleteTitle', { total: totalNpcs }),
+            t('toast.residentsCompleteDetail'),
+          );
+          if (typeof announcer !== 'undefined') {
+            announcer?.announcePolite?.(t('announce.residentsComplete', { total: totalNpcs }));
+          }
+        }
       };
       const dialogueLocale = typeof getLocale === 'function' ? getLocale() : 'en';
       const dialogueReady =
