@@ -5447,3 +5447,150 @@ test('hud-shell and hud-session wire invite-share dialog trigger, lazy overlay, 
     'invite buttons must open the invite-share overlay',
   );
 });
+
+test('createShortcutDispatcher toggles quick-jump on Cmd/Ctrl+K, respects photo mode, and blocks single-key shortcuts while open', () => {
+  let quickJumpOpen = false;
+  let photoMode = false;
+  let openCalls = 0;
+  let closeCalls = 0;
+  let mapOpens = 0;
+  let helpOpens = 0;
+  let emotesSent = 0;
+  let micToggles = 0;
+  let interactions = 0;
+  let chatOpens = 0;
+  const inputTarget = createMockElement('input', { id: 'chat-input' });
+  const canvasTarget = createMockElement('canvas', { id: 'world' });
+
+  const handleKeyDown = createShortcutDispatcher({
+    isInWorld: () => true,
+    isEditableTarget,
+    hasShortcutModifier: (e) => Boolean(e?.ctrlKey || e?.altKey || e?.metaKey),
+    canUseCharacterShortcuts: (e) => !(e?.ctrlKey || e?.altKey || e?.metaKey),
+    isCharacterShortcutsEnabled: () => true,
+    isPhotoMode: () => photoMode,
+    overlayManager: { handleEscape: () => false },
+    getActionCount: () => 2,
+    cycleAction: () => {},
+    emoteKeys: { Digit1: 'wave' },
+    sendEmote: () => {
+      emotesSent += 1;
+    },
+    toggleMic: () => {
+      micToggles += 1;
+    },
+    hasActiveAction: () => true,
+    triggerInteraction: () => {
+      interactions += 1;
+    },
+    openDistrictMap: () => {
+      mapOpens += 1;
+    },
+    isDistrictMapOpen: () => false,
+    closeDistrictMap: () => {},
+    openControlsHelp: () => {
+      helpOpens += 1;
+    },
+    isControlsHelpOpen: () => false,
+    closeControlsHelp: () => {},
+    openQuickJump: () => {
+      openCalls += 1;
+      quickJumpOpen = true;
+    },
+    isQuickJumpOpen: () => quickJumpOpen,
+    closeQuickJump: () => {
+      closeCalls += 1;
+      quickJumpOpen = false;
+    },
+    canOpenChatWithEnter: () => true,
+    openChat: () => {
+      chatOpens += 1;
+    },
+    lookKeys: new Set(),
+    resetCameraPitch: () => {},
+    handleLookKeyTap: () => {},
+    characterWalkKeys: new Set(['KeyW']),
+    navigationKeys: new Set(),
+    addKey: () => {},
+    hasKey: () => false,
+    releaseLook: () => {},
+    focusWorld: () => {},
+  });
+
+  // Photo mode blocks opening quick-jump
+  photoMode = true;
+  const photoEvent = makeKeyEvent({ metaKey: true, code: 'KeyK', key: 'k', target: canvasTarget });
+  assert.equal(handleKeyDown(photoEvent), false);
+  assert.equal(photoEvent.defaultPrevented, false);
+  assert.equal(openCalls, 0);
+  photoMode = false;
+
+  // Unrelated editable input blocks opening quick-jump
+  const editableEvent = makeKeyEvent({
+    ctrlKey: true,
+    code: 'KeyK',
+    key: 'k',
+    target: inputTarget,
+  });
+  assert.equal(handleKeyDown(editableEvent), false);
+  assert.equal(openCalls, 0);
+
+  // Cmd+K opens quick-jump and calls preventDefault()
+  const cmdK = makeKeyEvent({ metaKey: true, code: 'KeyK', key: 'k', target: canvasTarget });
+  assert.equal(handleKeyDown(cmdK), true);
+  assert.equal(cmdK.defaultPrevented, true);
+  assert.equal(openCalls, 1);
+  assert.equal(quickJumpOpen, true);
+
+  // Single-key shortcuts are blocked while quick-jump is open
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'KeyM', key: 'm', target: canvasTarget })),
+    false,
+  );
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'KeyH', key: 'h', target: canvasTarget })),
+    false,
+  );
+  assert.equal(handleKeyDown(makeKeyEvent({ key: '?', target: canvasTarget })), false);
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'Digit1', key: '1', target: canvasTarget })),
+    false,
+  );
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'KeyV', key: 'v', target: canvasTarget })),
+    false,
+  );
+  assert.equal(
+    handleKeyDown(makeKeyEvent({ code: 'KeyE', key: 'e', target: canvasTarget })),
+    false,
+  );
+  assert.equal(handleKeyDown(makeKeyEvent({ key: 'Enter', target: canvasTarget })), false);
+  assert.equal(mapOpens, 0);
+  assert.equal(helpOpens, 0);
+  assert.equal(emotesSent, 0);
+  assert.equal(micToggles, 0);
+  assert.equal(interactions, 0);
+  assert.equal(chatOpens, 0);
+
+  // Ctrl+K closes quick-jump even when focus is inside the palette's search input
+  const ctrlKClose = makeKeyEvent({ ctrlKey: true, code: 'KeyK', key: 'k', target: inputTarget });
+  assert.equal(handleKeyDown(ctrlKClose), true);
+  assert.equal(ctrlKClose.defaultPrevented, true);
+  assert.equal(closeCalls, 1);
+  assert.equal(quickJumpOpen, false);
+
+  // Shift+Cmd+K or Alt+Ctrl+K do not trigger quick-jump
+  assert.equal(
+    handleKeyDown(
+      makeKeyEvent({ metaKey: true, shiftKey: true, code: 'KeyK', key: 'K', target: canvasTarget }),
+    ),
+    false,
+  );
+  assert.equal(
+    handleKeyDown(
+      makeKeyEvent({ ctrlKey: true, altKey: true, code: 'KeyK', key: 'k', target: canvasTarget }),
+    ),
+    false,
+  );
+  assert.equal(openCalls, 1);
+});
