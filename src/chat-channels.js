@@ -398,26 +398,23 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
       evictedEntries,
       isVisibleInActiveTab,
       unreadIncremented,
-      totalUnread: getTotalUnread(),
     };
   }
 
   function addHistoryBatch(entries, { selfId = null } = {}) {
     if (!Array.isArray(entries) || entries.length === 0) {
-      return { addedCount: 0, addedToActiveView: false };
+      return { addedToActiveView: false };
     }
-    let addedCount = 0;
     let addedToActiveView = false;
     for (const entry of entries) {
       const { entry: stored } = appendToBuffer(entry);
-      addedCount += 1;
       if (
         isEntryVisibleInView(stored, { tab: activeTab, dmPartnerId: activeDmPartnerId, selfId })
       ) {
         addedToActiveView = true;
       }
     }
-    return { addedCount, addedToActiveView };
+    return { addedToActiveView };
   }
 
   function getMessages(
@@ -513,8 +510,6 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     }
     return {
       changed,
-      activeDmPartnerId,
-      totalUnread: getTotalUnread(),
     };
   }
 
@@ -550,14 +545,14 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
 
   function setActiveTab(nextTab, { chatOpen = true } = {}) {
     if (!isValidChatTab(nextTab)) {
-      return { changed: false, activeTab, totalUnread: getTotalUnread() };
+      return { changed: false, activeTab };
     }
     const changed = activeTab !== nextTab;
     activeTab = nextTab;
     if (chatOpen) {
       clearUnreadForTab(activeTab);
     }
-    return { changed, activeTab, totalUnread: getTotalUnread() };
+    return { changed, activeTab };
   }
 
   function getUnreadCounts() {

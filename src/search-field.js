@@ -72,7 +72,6 @@ export function createSearchFieldController({
 
     const summary = onQueryChange?.(rawQuery, {
       normalized: normalizedQuery,
-      previous: prevNormalized,
       source,
     });
 
