@@ -55,6 +55,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   let resetMeetingDeck = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckAsset = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckMemoryBytes = () => 0;
+  let authorizeChatAssetUpload = () => ({ status: 503, error: 'unavailable' });
   let uploadChatAsset = () => ({ status: 503, error: 'unavailable' });
   let getChatAsset = () => ({ status: 404, error: 'not_found' });
   let getChatAssetMemoryBytes = () => 0;
@@ -253,9 +254,24 @@ export function createCityServer(publicOrigin = null, options = {}) {
     });
   }
 
+  function gateChatAssetUpload(req, res, next) {
+    const auth = authorizeChatAssetUpload({
+      roomId: req.params.roomId,
+      sessionToken: res.locals.sessionToken,
+    });
+    if (auth.error) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    next();
+  }
+
   app.post(
     '/api/rooms/:roomId/chat-assets',
-    requireSameOriginDeckRequest,
+    requireSameOriginDeckOrigin,
+    requireDeckUploadRateLimit,
+    requireDeckSessionToken,
+    gateChatAssetUpload,
     parseChatAssetBody,
     (req, res) => {
       const result = uploadChatAsset({
@@ -294,6 +310,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   resetMeetingDeck = roomManager.resetMeetingDeck;
   getMeetingDeckAsset = roomManager.getMeetingDeckAsset;
   getMeetingDeckMemoryBytes = roomManager.getMeetingDeckMemoryBytes;
+  authorizeChatAssetUpload = roomManager.authorizeChatAssetUpload;
   uploadChatAsset = roomManager.uploadChatAsset;
   getChatAsset = roomManager.getChatAsset;
   getChatAssetMemoryBytes = roomManager.getChatAssetMemoryBytes;

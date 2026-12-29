@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
@@ -586,4 +587,190 @@ test('populateChatLine renders inline thumbnail with lightbox callback and omits
     findFirst(line, (n) => n.className === 'chat-attachment-btn'),
     null,
   );
+});
+
+test('POST /api/rooms/:roomId/chat-assets gates auth, room lookup, and per-peer rate limit before JSON body parsing', async (t) => {
+  const { origin, port } = await startServer(t);
+
+  // Unauthenticated POST (missing token) with malformed JSON returns 401 unauthorized (not 400 image_invalid).
+  const malformedUnauth = await fetch(`${origin}/api/rooms/main/chat-assets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+    },
+    body: '{not-valid-json',
+  });
+  assert.equal(malformedUnauth.status, 401);
+  assert.equal(malformedUnauth.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await malformedUnauth.json(), { error: 'unauthorized' });
+
+  // Invalid session token with malformed JSON returns 401 unauthorized before body parsing.
+  const invalidToken = await fetch(`${origin}/api/rooms/main/chat-assets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': 'dummy-unauth-token',
+    },
+    body: '{not-valid-json',
+  });
+  assert.equal(invalidToken.status, 401);
+  assert.equal(invalidToken.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await invalidToken.json(), { error: 'unauthorized' });
+
+  // Missing room with a session token and malformed JSON returns uniform 401 unauthorized before body parsing.
+  const missingRoom = await fetch(`${origin}/api/rooms/no-such-room/chat-assets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': 'fake-session-token',
+    },
+    body: '{not-valid-json',
+  });
+  assert.equal(missingRoom.status, 401);
+  assert.equal(missingRoom.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await missingRoom.json(), { error: 'unauthorized' });
+
+  // Syntactically invalid room ID with a session token and malformed JSON returns 400 invalid_room before body parsing.
+  const invalidRoom = await fetch(`${origin}/api/rooms/INVALID_ROOM/chat-assets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': 'fake-session-token',
+    },
+    body: '{not-valid-json',
+  });
+  assert.equal(invalidRoom.status, 400);
+  assert.equal(invalidRoom.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await invalidRoom.json(), { error: 'invalid_room' });
+
+  // Unauthenticated or invalid-token POST declaring a 4.5 MiB body responds immediately with 401
+  // without waiting for or buffering the request body (proving chatAssetJsonParser is not invoked).
+  function postUnconsumedHeaders(path, declaredContentLength, extraHeaders = {}) {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path,
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': declaredContentLength,
+            Origin: origin,
+            ...extraHeaders,
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (chunk) => chunks.push(chunk));
+          res.on('end', () => {
+            req.destroy();
+            resolve({
+              status: res.statusCode,
+              cacheControl: res.headers['cache-control'],
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+            });
+          });
+        },
+      );
+      req.on('error', (err) => {
+        if (req.res) return;
+        reject(err);
+      });
+      req.flushHeaders();
+    });
+  }
+
+  const oversizeNoToken = await postUnconsumedHeaders(
+    '/api/rooms/main/chat-assets',
+    Math.floor(4.5 * 1024 * 1024),
+  );
+  assert.equal(oversizeNoToken.status, 401);
+  assert.equal(oversizeNoToken.cacheControl, 'no-store');
+  assert.deepEqual(oversizeNoToken.body, { error: 'unauthorized' });
+
+  const oversizeBadToken = await postUnconsumedHeaders(
+    '/api/rooms/main/chat-assets',
+    Math.floor(3.5 * 1024 * 1024),
+    { 'X-Coco-Session-Token': 'fake-session-token' },
+  );
+  assert.equal(oversizeBadToken.status, 401);
+  assert.equal(oversizeBadToken.cacheControl, 'no-store');
+  assert.deepEqual(oversizeBadToken.body, { error: 'unauthorized' });
+
+  // Authenticated peer sending malformed JSON gets 400 image_invalid without consuming per-peer chatUpload quota.
+  const alice = await joinPeer(t, origin, 'Alice');
+  const malformedAuth = await fetch(`${origin}/api/rooms/main/chat-assets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': alice.welcome.resumeToken,
+    },
+    body: '{not-valid-json',
+  });
+  assert.equal(malformedAuth.status, 400);
+  assert.equal(malformedAuth.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await malformedAuth.json(), { error: 'image_invalid' });
+
+  // Alice still has her full burst of 3 valid uploads; after exhausting them, malformed JSON is rejected pre-parse with 429.
+  for (let i = 0; i < 3; i++) {
+    const okRes = await uploadImage(origin, 'main', alice.welcome.resumeToken, {
+      data: VALID_PNG_BYTES.toString('base64'),
+      mimeType: 'image/png',
+    });
+    assert.equal(okRes.status, 201);
+  }
+  const rateLimitedMalformed = await fetch(`${origin}/api/rooms/main/chat-assets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': alice.welcome.resumeToken,
+    },
+    body: '{not-valid-json',
+  });
+  assert.equal(rateLimitedMalformed.status, 429);
+  assert.equal(rateLimitedMalformed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await rateLimitedMalformed.json(), { error: 'rate_limited' });
+});
+
+test('per-IP rate limiting throttles repeated unauthenticated chat asset upload probes', async (t) => {
+  const { origin } = await startServer(t, {
+    deckUploadIpRateBurst: 3,
+    deckUploadIpRateIntervalMs: 60_000,
+  });
+  const malformedBody = Buffer.from('{not-json', 'utf8');
+
+  for (let i = 0; i < 3; i++) {
+    const res = await fetch(`${origin}/api/rooms/main/chat-assets`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        'X-Coco-Session-Token': 'dummy-unauth-token',
+      },
+      body: malformedBody,
+    });
+    assert.equal(res.status, 401);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await res.json(), { error: 'unauthorized' });
+  }
+
+  const throttled = await fetch(`${origin}/api/rooms/main/chat-assets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': 'dummy-unauth-token',
+    },
+    body: malformedBody,
+  });
+  assert.equal(throttled.status, 429);
+  assert.equal(throttled.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await throttled.json(), { error: 'rate_limited' });
 });
