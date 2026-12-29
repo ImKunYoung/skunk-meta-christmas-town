@@ -161,10 +161,12 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes chat reply/pin UI (#612) and quick-jump/wayfinding/invite updates (#657/#660/#664/#678) merged into hud-session after the lazy split.
+    // Budget includes the chat reply/pin UI (#612), the quick-jump command palette (#664), the
+    // emote catalog and diagnostics updates (#673/#674/#675), and room-scoped chat image upload
+    // (#689) merged into hud-session after the lazy split.
     assert.ok(
-      Buffer.byteLength(hudSessionJs, 'utf8') < 275_000,
-      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 275,000 B post-split budget`,
+      Buffer.byteLength(hudSessionJs, 'utf8') < 280_000,
+      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 280,000 B post-split budget`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
