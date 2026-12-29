@@ -210,7 +210,7 @@ test('every alebrije in shared/district.json has complete EN and KO name, lore, 
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 62);
+  assert.equal(district.spots.length, 64);
   const spotIds = district.spots.map((s) => s.id).sort();
   assert.deepEqual(
     Object.keys(SPOT_EN).sort(),

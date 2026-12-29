@@ -585,8 +585,8 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   );
   assert.match(
     updatePhotoBlock[0],
-    /photoShutter\.disabled\s*=\s*captureBlocked;/,
-    'updatePhotoUI must keep photoShutter enabled while countdown is running',
+    /syncPhotoCaptureControls\(\s*\{[\s\S]*?photoShutter[\s\S]*?\},\s*\{\s*captureBlocked,\s*countdownRunning\s*\}/,
+    'updatePhotoUI must keep photoShutter enabled while countdown is running via syncPhotoCaptureControls',
   );
   assert.match(
     updatePhotoBlock[0],
@@ -604,9 +604,9 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
     'updatePhotoUI must swap photoShutterLabel text during countdown',
   );
   assert.match(
-    updatePhotoBlock[0],
-    /photoCopy\.disabled\s*=\s*captureBlocked\s*\|\|\s*countdownRunning;/,
-    'updatePhotoUI must keep photoCopy disabled during capture, contextLost, or countdown',
+    hudSrc,
+    /const\s+copyDisabled\s*=\s*Boolean\(captureBlocked\s*\|\|\s*countdownRunning\)/,
+    'syncPhotoCaptureControls must keep photoCopy disabled during capture, contextLost, or countdown',
   );
   assert.match(
     cssSrc,

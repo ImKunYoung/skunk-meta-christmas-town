@@ -2223,3 +2223,116 @@ test('all 12 West Hills and East Hills terrace tier regions contain interactive 
     `Expected zero empty hillside tier regions, found: ${emptyTiers.join(', ')}`,
   );
 });
+
+const NPC_SEGMENT_FLOOR_TOLERANCE = 0.35;
+
+function validateAuthoredNpcs(npcs) {
+  const failures = [];
+  let totalWaypoints = 0;
+  let totalSegments = 0;
+
+  for (const npc of npcs) {
+    if (!Array.isArray(npc.path) || npc.path.length === 0) {
+      failures.push(`${npc.id}: empty authored path`);
+      continue;
+    }
+
+    for (let i = 0; i < npc.path.length; i++) {
+      totalWaypoints += 1;
+      const [x, north, floor] = npc.path[i];
+      if (!canStand(x, north, floor)) {
+        failures.push(
+          `${npc.id} wp[${i}] (${x}, ${north}, ${floor}): failed canStand (floorAt=${floorAt(x, north, floor)})`,
+        );
+      }
+    }
+
+    const isMoving = npc.path.length >= 2 && (npc.speed ?? 0) > 0.05;
+    if (!isMoving) continue;
+
+    for (let s = 0; s < npc.path.length; s++) {
+      totalSegments += 1;
+      const p0 = npc.path[s];
+      const p1 = npc.path[(s + 1) % npc.path.length];
+      const nextFloor = moveFloor(p0[0], p0[1], p1[0], p1[1], p0[2]);
+      if (nextFloor === undefined) {
+        failures.push(
+          `${npc.id} seg[${s}] (${p0.join(', ')}) -> (${p1.join(', ')}): direct moveFloor blocked`,
+        );
+      } else if (Math.abs(nextFloor - p1[2]) > NPC_SEGMENT_FLOOR_TOLERANCE) {
+        failures.push(
+          `${npc.id} seg[${s}] (${p0.join(', ')}) -> (${p1.join(', ')}): floor mismatch (landed ${nextFloor}, expected ${p1[2]})`,
+        );
+      }
+    }
+  }
+
+  return { failures, totalWaypoints, totalSegments };
+}
+
+test('authored NPCs: every waypoint passes canStand() without snapping and every moving segment passes direct moveFloor()', () => {
+  const { npcs } = district;
+  assert.equal(npcs.length, 85, `expected 85 authored NPCs, got ${npcs.length}`);
+
+  const { failures, totalWaypoints, totalSegments } = validateAuthoredNpcs(npcs);
+  assert.deepEqual(failures, [], `authored NPC navigation failures:\n${failures.join('\n')}`);
+  assert.equal(totalWaypoints, 178, `expected 178 authored waypoints, got ${totalWaypoints}`);
+  assert.equal(totalSegments, 146, `expected 146 directed moving segments, got ${totalSegments}`);
+
+  // Regression spot checks for Estación Central staircase and Arrival Gate walls
+  const valeria = npcs.find((n) => n.id === 'npc-station-commuter-1');
+  assert.ok(valeria, 'expected npc-station-commuter-1');
+  assert.ok(
+    valeria.path[0][1] > 109,
+    `npc-station-commuter-1 wp[0] must clear station-stair-west-lower (y > 109), got ${valeria.path[0][1]}`,
+  );
+  assert.equal(regionAt(...valeria.path[0])?.[0], 'Estación Central');
+
+  const customs = npcs.find((n) => n.id === 'npc-customs');
+  assert.ok(customs, 'expected npc-customs');
+  for (const wp of customs.path) {
+    assert.ok(
+      Math.abs(wp[0]) < 3.96,
+      `npc-customs wp (${wp.join(', ')}) must stay inside Arrival Gate walls`,
+    );
+    assert.equal(regionAt(...wp)?.[0], 'Arrival Gate');
+  }
+});
+
+test('authored NPC validator fails immediately when a blocked waypoint or blocked direct segment is injected', () => {
+  const blockedWaypoint = validateAuthoredNpcs([
+    {
+      id: 'npc-injected-stair',
+      speed: 1.35,
+      path: [
+        [106, 108, 2.7],
+        [106, 136, 2.7],
+      ],
+    },
+  ]);
+  assert.ok(
+    blockedWaypoint.failures.some(
+      (msg) =>
+        msg.includes('npc-injected-stair') && msg.includes('wp[0]') && msg.includes('canStand'),
+    ),
+    `expected blocked waypoint failure for npc-injected-stair wp[0], got: ${blockedWaypoint.failures.join('; ')}`,
+  );
+
+  const blockedSegment = validateAuthoredNpcs([
+    {
+      id: 'npc-injected-shelf',
+      speed: 1.25,
+      path: [
+        [81, 66, -3.6],
+        [86.5, 66, -3.6],
+      ],
+    },
+  ]);
+  assert.ok(
+    blockedSegment.failures.some(
+      (msg) =>
+        msg.includes('npc-injected-shelf') && msg.includes('seg[0]') && msg.includes('moveFloor'),
+    ),
+    `expected blocked segment failure for npc-injected-shelf seg[0], got: ${blockedSegment.failures.join('; ')}`,
+  );
+});

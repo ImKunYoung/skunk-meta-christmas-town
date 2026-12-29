@@ -12,7 +12,7 @@ This runbook configures and audits live GitHub protections for `ImKunYoung/skunk
 
 ## Quick Start (Recommended): Apply, lock, and verify end to end
 
-Use `ops/apply-github-protection.sh` to preview and idempotently apply both the `protect-main` branch ruleset (requiring only `ci-gate` with `strict_required_status_checks_policy: true`) and the `oci-production` deployment branch lock (`main` only), then configure `PROTECTION_AUDIT_TOKEN` and verify the drift-check workflow:
+Use `ops/apply-github-protection.sh` to preview and idempotently apply both the `protect-main` branch ruleset (requiring only `ci-gate` with `strict_required_status_checks_policy: true`) and the `oci-production` deployment branch lock (`main` only), then configure the read-only GitHub App credentials (`PROTECTION_AUDIT_APP_ID` and `PROTECTION_AUDIT_APP_PRIVATE_KEY`) and verify the drift-check workflow:
 
 1. Preview planned API mutations without modifying GitHub settings:
 
@@ -26,13 +26,16 @@ Use `ops/apply-github-protection.sh` to preview and idempotently apply both the 
 ./ops/apply-github-protection.sh
 ```
 
-3. Create a **read-only fine-grained personal access token** scoped only to `ImKunYoung/skunk-meta-christmas-town` with **Administration: `Read-only`** and **Metadata: `Read-only`** (no write permissions), and save it as the `PROTECTION_AUDIT_TOKEN` repository Actions secret:
+3. Register a dedicated **read-only GitHub App** installed only on `ImKunYoung/skunk-meta-christmas-town` with **Administration: `Read-only`** and **Metadata: `Read-only`** repository permissions (no write permissions), generate a private key (`.pem`), and store the App ID and private key:
 
 ```sh
-gh secret set PROTECTION_AUDIT_TOKEN --repo ImKunYoung/skunk-meta-christmas-town
+gh variable set PROTECTION_AUDIT_APP_ID --repo ImKunYoung/skunk-meta-christmas-town
+gh secret set PROTECTION_AUDIT_APP_PRIVATE_KEY --repo ImKunYoung/skunk-meta-christmas-town < path/to/private-key.pem
 ```
 
-4. Trigger a manual `workflow_dispatch` run of `.github/workflows/protection-drift-check.yml` and confirm it exits `0` with passing checks in `$GITHUB_STEP_SUMMARY`:
+(`PROTECTION_AUDIT_APP_ID` may alternatively be stored as a repository Actions secret via `gh secret set PROTECTION_AUDIT_APP_ID --repo ImKunYoung/skunk-meta-christmas-town`.)
+
+4. Trigger a manual `workflow_dispatch` run of `.github/workflows/protection-drift-check.yml` and confirm it mints a short-lived installation token, exits `0`, and prints all `[OK]` checks in `$GITHUB_STEP_SUMMARY`:
 
 ```sh
 gh workflow run protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town
@@ -295,41 +298,51 @@ gh api -H "Accept: application/vnd.github+json" /repos/ImKunYoung/skunk-meta-chr
 gh api -H "Accept: application/vnd.github+json" /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production/deployment-branch-policies
 ```
 
-## 5. Configure the scheduled drift-check workflow
+## 5. Configure the scheduled drift-check workflow (GitHub App)
 
-The `.github/workflows/protection-drift-check.yml` workflow runs `./ops/check-github-protection.sh` daily, on `workflow_dispatch`, and on pushes to `main` touching `.github/workflows/**` or `ops/**`. It verifies that `main` enforces `ci-gate` as the sole required status check with `strict_required_status_checks_policy: true` (failing if legacy checks or non-strict settings remain) and that `oci-production` restricts deployments exclusively to `main`. Because the default `GITHUB_TOKEN` cannot read repository rulesets or environment branch policies, configure a dedicated **read-only** token:
+The `.github/workflows/protection-drift-check.yml` workflow runs `./ops/check-github-protection.sh` daily, on `workflow_dispatch`, and on pushes to `main` touching `.github/workflows/**` or `ops/**`. It verifies that `main` enforces `ci-gate` as the sole required status check with `strict_required_status_checks_policy: true` (failing if legacy checks or non-strict settings remain) and that `oci-production` restricts deployments exclusively to `main`. Because the default `GITHUB_TOKEN` cannot read repository rulesets or environment branch policies, the workflow exchanges dedicated **read-only GitHub App** credentials for a short-lived installation token (automatically revoked when the job finishes), eliminating personal access token expiration and maintainer offboarding risk:
 
-1. Create a **fine-grained personal access token** scoped only to `ImKunYoung/skunk-meta-christmas-town` with **read-only** repository permissions:
-   - **Administration**: `Read-only`
-   - **Metadata**: `Read-only`
-   - Do **not** grant any write permissions. The drift-check workflow is strictly read-only and never modifies repository settings.
-2. Store the token as a repository Actions secret named `PROTECTION_AUDIT_TOKEN` (Settings → Secrets and variables → Actions → New repository secret, or via `gh secret set PROTECTION_AUDIT_TOKEN --repo ImKunYoung/skunk-meta-christmas-town`).
-3. Verify the workflow immediately after applying live protections by triggering a manual `workflow_dispatch` run:
+1. Register a dedicated **GitHub App** (GitHub Settings → Developer settings → GitHub Apps → New GitHub App):
+   - Disable **Webhook** (uncheck **Active**).
+   - Under **Repository permissions**, grant **only**:
+     - **Administration**: `Read-only`
+     - **Metadata**: `Read-only`
+   - Do **not** grant any write permissions. The drift-check workflow is strictly read-only and never modifies repository settings (`ops/apply-github-protection.sh` remains a manual admin operation).
+   - Under **Where can this GitHub App be installed?**, select **Only on this account**.
+2. Install the GitHub App on **Only select repositories** → `ImKunYoung/skunk-meta-christmas-town`.
+3. Note the numeric **App ID** on the App's General page, and click **Generate a private key** to download a `.pem` file.
+4. Store the App ID in `PROTECTION_AUDIT_APP_ID` (repository Actions variable, or repository Actions secret) and the private key in the `PROTECTION_AUDIT_APP_PRIVATE_KEY` repository Actions secret:
+
+```sh
+gh variable set PROTECTION_AUDIT_APP_ID --repo ImKunYoung/skunk-meta-christmas-town
+gh secret set PROTECTION_AUDIT_APP_PRIVATE_KEY --repo ImKunYoung/skunk-meta-christmas-town < path/to/private-key.pem
+```
+
+Delete the local `.pem` file once it has been uploaded to GitHub Actions secrets.
+
+5. Verify the workflow immediately after applying live protections by triggering a manual `workflow_dispatch` run:
 
 ```sh
 gh workflow run protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town
 ```
 
-4. Confirm the `workflow_dispatch` run exits `0` and inspect the **GitHub Protection Drift Check** step summary on the Actions run page to verify every branch ruleset (including strict status checks and no legacy checks) and `oci-production` deployment branch policy check passed:
+6. Confirm the `workflow_dispatch` run exits `0` and inspect the **GitHub Protection Drift Check** step summary on the Actions run page to verify every branch ruleset (including strict status checks and no legacy checks) and `oci-production` deployment branch policy check passed:
 
 ```sh
 gh run list --workflow protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town --limit 5
 ```
 
-If `PROTECTION_AUDIT_TOKEN` is missing or expired, or if live protections drift, the workflow fails strictly with a non-zero exit code and writes a diagnostic summary with remediation commands to the workflow step summary (`$GITHUB_STEP_SUMMARY`).
+If `PROTECTION_AUDIT_APP_ID` or `PROTECTION_AUDIT_APP_PRIVATE_KEY` is missing, if installation token minting fails, or if live protections drift, the workflow fails strictly with a non-zero exit code and writes a diagnostic summary with remediation commands to the workflow step summary (`$GITHUB_STEP_SUMMARY`).
 
-### Rotating `PROTECTION_AUDIT_TOKEN`
+### Rotating the GitHub App private key (`PROTECTION_AUDIT_APP_PRIVATE_KEY`)
 
-Fine-grained personal access tokens expire on their configured expiration date. Rotate `PROTECTION_AUDIT_TOKEN` before expiration (or immediately if a drift-check run reports an authentication error):
+GitHub App installation tokens are short-lived and minted per run, so there is no recurring personal token expiration. Rotate the App private key periodically according to your security policy (or immediately if key exposure is suspected or a drift-check run reports an authentication error):
 
-1. Generate a new **fine-grained personal access token** scoped only to `ImKunYoung/skunk-meta-christmas-town` with **read-only** repository permissions:
-   - **Administration**: `Read-only`
-   - **Metadata**: `Read-only`
-   - Do **not** grant any write permissions.
-2. Replace the `PROTECTION_AUDIT_TOKEN` repository Actions secret:
+1. Open the GitHub App settings (GitHub Settings → Developer settings → GitHub Apps → your drift-check App) and click **Generate a private key** to download a new `.pem` file. GitHub Apps support multiple active private keys simultaneously, allowing zero-downtime rotation.
+2. Replace the `PROTECTION_AUDIT_APP_PRIVATE_KEY` repository Actions secret with the new `.pem` file:
 
 ```sh
-gh secret set PROTECTION_AUDIT_TOKEN --repo ImKunYoung/skunk-meta-christmas-town
+gh secret set PROTECTION_AUDIT_APP_PRIVATE_KEY --repo ImKunYoung/skunk-meta-christmas-town < path/to/new-private-key.pem
 ```
 
 3. Trigger a `workflow_dispatch` run and confirm it exits `0` with a passing step summary:
@@ -338,4 +351,4 @@ gh secret set PROTECTION_AUDIT_TOKEN --repo ImKunYoung/skunk-meta-christmas-town
 gh workflow run protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town
 ```
 
-4. Revoke the superseded fine-grained personal access token in GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens.
+4. Delete (revoke) the superseded private key in the GitHub App settings page and remove the local `.pem` file.
