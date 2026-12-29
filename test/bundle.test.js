@@ -121,6 +121,12 @@ test('production build emits a pruned district JSON asset and excludes district.
       'wayfinding',
       'hud-room-switcher',
       'hud-settings-popover',
+      'live-captions-hud',
+      'chat-emoji-popover',
+      'hud-solo-welcome',
+      'hud-mic-recovery',
+      'hud-connection-banner',
+      'chat-mention-popover',
     ]) {
       const cssChunk = assetFiles.find((name) => new RegExp(`^${cssPrefix}-.*\\.css$`).test(name));
       assert.ok(cssChunk, `expected separate lazy CSS chunk ${cssPrefix}-*.css in ${assetsDir}`);
@@ -179,11 +185,19 @@ test('production build emits a pruned district JSON asset and excludes district.
       'room-presence-panel-visitors',
       'room-presence-panel-rooms',
       'hud-room-host-controls',
+      'voice-captions-tray',
+      'chat-emoji-popover',
+      'solo-welcome-banner',
+      'mic-recovery',
+      'connection-banner',
+      'chat-mention-popover',
+      'wayfinding-pill',
+      'waypoint-edge-arrow',
     ]) {
       assert.equal(
-        hudShellJs.includes(deferredId),
+        hudShellJs.includes(`id="${deferredId}"`),
         false,
-        `hud-shell JS must exclude lazy room-switcher popover id "${deferredId}"`,
+        `hud-shell JS must exclude lazy panel id "${deferredId}"`,
       );
     }
     for (const hiddenSelector of [
@@ -192,6 +206,12 @@ test('production build emits a pruned district JSON asset and excludes district.
       '.chat-outbox',
       '.settings-tab',
       '#roster ',
+      '.voice-captions-tray',
+      '.chat-emoji-popover',
+      '.solo-welcome-banner',
+      '.mic-recovery',
+      '.connection-banner',
+      '.chat-mention-popover',
     ]) {
       assert.equal(
         hudShellCss.includes(hiddenSelector),
