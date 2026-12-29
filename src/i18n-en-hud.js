@@ -1087,6 +1087,7 @@ export const MESSAGES_EN_HUD = {
   'map.nearestTransit': 'Nearest transit: {station} ({distance}m)',
   'map.journalAllDiscovered': 'Every item in this filter has been discovered!',
   'map.elevation': 'Elev. {value}m',
+  'map.skyAltitude': 'Sky alt. {value}m',
   'visitorCard.dialogAria': 'Visitor actions for {name}',
   'visitorCard.closeAria': 'Close visitor actions',
   'visitorCard.openNameplateAria': 'Open actions for {name}',

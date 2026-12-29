@@ -45,6 +45,7 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
             <g id="modal-map-npcs"></g>
             <g id="modal-map-alebrijes"></g>
             <g id="modal-map-visitors"></g>
+            <g id="modal-map-selection" class="map-selection-layer"></g>
             <g id="modal-map-waypoint"></g>
             <g id="modal-map-self" class="map-self-marker">
               <g class="pin-scale-group">
