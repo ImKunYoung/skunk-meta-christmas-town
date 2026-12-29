@@ -5177,6 +5177,7 @@ export function createHudSession(bridge) {
           district: allowContext ? matchedDistrict : '',
           repeat: allowRepeat,
         });
+        if (!speech?.text?.trim()) return;
         const npcId = act.npc?.def?.id ?? act.npc?.id;
         const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
         const prevMetCount = metNpcs.size;
@@ -5230,16 +5231,25 @@ export function createHudSession(bridge) {
         typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
       if (!dialogueReady && typeof loadNpcDialogue === 'function') {
         if (typeof npcTalkPending !== 'undefined') npcTalkPending = true;
-        void loadNpcDialogue(dialogueLocale).then(
-          () => {
+        void (async () => {
+          try {
+            let targetLocale = dialogueLocale;
+            while (true) {
+              await loadNpcDialogue(targetLocale);
+              if (!self) return;
+              const nextLocale = typeof getLocale === 'function' ? getLocale() : targetLocale;
+              if (nextLocale === targetLocale) break;
+              targetLocale = nextLocale;
+              if (typeof hasNpcDialogue === 'function' && hasNpcDialogue(targetLocale)) break;
+            }
+          } catch {
+            return;
+          } finally {
             if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
-            if (typeof getLocale === 'function' && getLocale() !== dialogueLocale) return;
-            finishNpcTalk();
-          },
-          () => {
-            if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
-          },
-        );
+          }
+          if (!self) return;
+          finishNpcTalk();
+        })();
         return;
       }
       finishNpcTalk();
