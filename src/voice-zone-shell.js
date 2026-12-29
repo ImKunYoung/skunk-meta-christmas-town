@@ -25,6 +25,7 @@ export function createVoiceZoneShellController({
   onBeforeReset = null,
   onReset = null,
 } = {}) {
+  let currentVoiceRangeHintEl = voiceRangeHintEl;
   let activeZone = null;
   let activeSpotlightZone = null;
   let hasRendered = false;
@@ -58,8 +59,8 @@ export function createVoiceZoneShellController({
           ? translate('voice.spotlightZoneBadge', { name: spotlightName })
           : '';
     }
-    if (voiceRangeHintEl) {
-      voiceRangeHintEl.textContent = zone
+    if (currentVoiceRangeHintEl) {
+      currentVoiceRangeHintEl.textContent = zone
         ? translate('voice.rangeHintPrivate', { name: zoneName })
         : spotlightZone
           ? translate('voice.rangeHintSpotlight', { name: spotlightName })
@@ -69,6 +70,13 @@ export function createVoiceZoneShellController({
             });
     }
     onRender?.(zone, spotlightZone);
+  }
+
+  function setVoiceRangeHintEl(el) {
+    currentVoiceRangeHintEl = el ?? null;
+    if (currentVoiceRangeHintEl) {
+      render(activeZone, activeSpotlightZone);
+    }
   }
 
   function setActiveZone(nextZone, nextSpotlightZone = null) {
@@ -158,6 +166,7 @@ export function createVoiceZoneShellController({
     getActiveZone: () => activeZone,
     getActiveSpotlightZone: () => activeSpotlightZone,
     setActiveZone,
+    setVoiceRangeHintEl,
     render: () => render(activeZone, activeSpotlightZone),
     sync,
     refreshLocale,

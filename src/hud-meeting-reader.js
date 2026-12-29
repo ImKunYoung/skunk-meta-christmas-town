@@ -36,12 +36,17 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <span class="meeting-section-toggle-label" data-i18n="meeting.notesTabLabel">Notes</span>
       <span id="meeting-notes-summary" class="meeting-notes-summary sr-only" data-state="empty" data-i18n="meeting.notesSummaryEmpty">Empty</span>
     </button>
+    <button id="meeting-board-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" role="tab" aria-selected="false" aria-controls="meeting-board-body" tabindex="-1">
+      <span class="meeting-section-toggle-label" data-i18n="meeting.boardTabLabel">Board</span>
+      <span id="meeting-board-summary" class="meeting-board-summary sr-only" data-state="empty" data-i18n="meeting.boardSummaryEmpty">Empty</span>
+    </button>
   </div>
   <div id="meeting-slide-body" class="meeting-slide-body" role="tabpanel" aria-labelledby="meeting-slide-toggle" tabindex="0" hidden>
     <div class="meeting-slide-deck-actions reflow-row">
       <input id="meeting-slide-deck-input" type="file" accept=".md,.markdown,text/markdown,image/png,image/jpeg,image/webp" multiple aria-label="Choose Markdown or image slide deck" data-i18n-aria-label="meeting.deckInputAria" hidden tabindex="-1" />
       <button id="meeting-slide-deck-upload" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.deckUpload">Upload deck</button>
       <button id="meeting-slide-deck-reset" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.deckReset" hidden>Reset deck</button>
+      <button id="meeting-slide-pointer-toggle" type="button" class="meeting-tool-btn meeting-slide-pointer-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.pointerToggle" aria-label="Toggle synced slide laser pointer" data-i18n-aria-label="meeting.pointerToggleAria">Pointer</button>
     </div>
     <p id="meeting-slide-deck-error" class="meeting-slide-deck-error" hidden></p>
     <figure id="meeting-slide-image-wrap" class="meeting-slide-image-wrap" hidden>
@@ -51,6 +56,12 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <p id="meeting-slide-subtitle" class="meeting-slide-subtitle"></p>
     <ul id="meeting-slide-bullets" class="meeting-slide-bullets"></ul>
     <p id="meeting-slide-footer" class="meeting-slide-footer"></p>
+    <div id="meeting-slide-pointer-overlay" class="meeting-slide-pointer-overlay" aria-hidden="true" hidden>
+      <div id="meeting-slide-pointer-cursor" class="meeting-slide-pointer-cursor">
+        <span id="meeting-slide-pointer-dot" class="meeting-slide-pointer-dot"></span>
+        <span id="meeting-slide-pointer-label" class="meeting-slide-pointer-label"></span>
+      </div>
+    </div>
   </div>
   <div id="meeting-timer-body" class="meeting-timer-body" role="tabpanel" aria-labelledby="meeting-timer-toggle" hidden>
     <div class="meeting-timer-presets reflow-row" role="group" aria-label="Timer presets" data-i18n-aria-label="meeting.timerPresetsAria">
@@ -144,6 +155,30 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <button id="meeting-notes-copy" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.notesCopyMarkdown">Copy Markdown</button>
       <button id="meeting-notes-clear" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.notesClear">Clear</button>
     </div>
+  </div>
+  <div id="meeting-board-body" class="meeting-board-body" role="tabpanel" aria-labelledby="meeting-board-toggle" hidden>
+    <p id="meeting-board-lock-notice" class="meeting-board-lock-notice" hidden></p>
+    <div class="meeting-board-toolbar reflow-row">
+      <div class="meeting-board-tools" role="group" aria-label="Whiteboard drawing tools" data-i18n-aria-label="meeting.boardToolsAria">
+        <button id="meeting-board-tool-pen" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="pen" aria-pressed="true" data-i18n="meeting.boardToolPen">Pen</button>
+        <button id="meeting-board-tool-eraser" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="eraser" aria-pressed="false" data-i18n="meeting.boardToolEraser">Eraser</button>
+      </div>
+      <div class="meeting-board-colors" role="group" aria-label="Stroke colors" data-i18n-aria-label="meeting.boardColorsAria">
+        <button type="button" class="meeting-board-swatch target-min reflow-btn" data-board-color="#3ce8c9" aria-pressed="true" aria-label="Mint cyan" data-i18n-aria-label="meeting.boardColorMint"><span class="meeting-board-swatch-dot" aria-hidden="true"></span></button>
+        <button type="button" class="meeting-board-swatch target-min reflow-btn" data-board-color="#fabc45" aria-pressed="false" aria-label="Warm amber" data-i18n-aria-label="meeting.boardColorAmber"><span class="meeting-board-swatch-dot" aria-hidden="true"></span></button>
+        <button type="button" class="meeting-board-swatch target-min reflow-btn" data-board-color="#ffb4ab" aria-pressed="false" aria-label="Coral rose" data-i18n-aria-label="meeting.boardColorCoral"><span class="meeting-board-swatch-dot" aria-hidden="true"></span></button>
+        <button type="button" class="meeting-board-swatch target-min reflow-btn" data-board-color="#e0e0fe" aria-pressed="false" aria-label="Soft white" data-i18n-aria-label="meeting.boardColorWhite"><span class="meeting-board-swatch-dot" aria-hidden="true"></span></button>
+      </div>
+      <div class="meeting-board-actions" role="group" aria-label="Whiteboard actions" data-i18n-aria-label="meeting.boardActionsAria">
+        <button id="meeting-board-undo" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardUndo" disabled>Undo</button>
+        <button id="meeting-board-clear" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardClear" disabled>Clear</button>
+        <button id="meeting-board-export" type="button" class="meeting-tool-btn meeting-board-export-btn target-min reflow-btn" data-i18n="meeting.boardExportPng">Export PNG</button>
+      </div>
+    </div>
+    <div class="meeting-board-stage">
+      <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria"></canvas>
+    </div>
+    <p id="meeting-board-status" class="meeting-board-status">Shared board · Empty · Synced</p>
   </div>
 </div>`;
 

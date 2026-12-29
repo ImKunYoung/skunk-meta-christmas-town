@@ -1,3 +1,5 @@
+@import "./hud-popover-tabs.css";
+
 .quiet-toggle[aria-pressed="true"] {
   background: linear-gradient(135deg, #f59e0b, #f6ba70);
   border-color: #ffddb8;

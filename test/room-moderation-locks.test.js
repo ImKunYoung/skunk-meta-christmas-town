@@ -4,8 +4,10 @@ import { test } from 'node:test';
 import WebSocket from 'ws';
 import { createCityServer } from '../server/index.js';
 import { VOICE_SAMPLES } from '../shared/voice.js';
-import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
-import { HOST_MODERATION_CONTROLS_HTML } from '../src/hud-shell.js';
+import {
+  createHudRoomSwitcherController,
+  HOST_MODERATION_CONTROLS_HTML,
+} from '../src/hud-room-switcher.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';

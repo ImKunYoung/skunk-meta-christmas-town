@@ -1,4 +1,5 @@
 import { collectTransitPlatforms, RUN_SPEED, WALK_SPEED } from './navigation-shared.js';
+import { deriveRuntimeColliders } from './overlay-colliders.js';
 
 export { RUN_SPEED, WALK_SPEED };
 
@@ -602,9 +603,10 @@ export function createNavigation(initialDistrict = null, options = null) {
 
     const walks = district.walks ?? [];
     const quads = district.quads ?? [];
-    boxes = district.boxes ?? [];
-    obbs = district.obbs ?? [];
-    circles = district.circles ?? [];
+    const derived = deriveRuntimeColliders(district);
+    boxes = derived.boxes;
+    obbs = derived.obbs;
+    circles = derived.circles;
 
     // Unified surfaces array: axis-aligned walks first, followed by curved/bumpy ribbon quads.
     // Quad format: [name, ax, ay, bx, by, cx, cy, dx, dy, h0, h1] where (a,b) is start edge at h0 and (d,c) is end edge at h1.

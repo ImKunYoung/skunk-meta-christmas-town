@@ -464,7 +464,11 @@ test('world.js adds voiceRangeHalo directly to scene (not localAvatar) and style
   const styleCss =
     readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
     '\n' +
-    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+    '\n' +
+    readFileSync(new URL('../src/hud-room-switcher.css', import.meta.url), 'utf8') +
+    '\n' +
+    readFileSync(new URL('../src/visitor-controls.css', import.meta.url), 'utf8');
 
   assert.match(worldJs, /import\('\.\/voice-range-halo\.js'\)/);
   assert.match(worldJs, /scene\.add\(voiceRangeHalo\.group\);/);

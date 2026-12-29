@@ -28,6 +28,25 @@ export const MEETING_DECK_ALLOWED_IMAGE_MIMES = Object.freeze([
   'image/webp',
 ]);
 
+export const MEETING_WHITEBOARD_MAX_STROKES = 200;
+export const MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE = 128;
+export const MEETING_WHITEBOARD_COLORS = Object.freeze([
+  '#3ce8c9',
+  '#fabc45',
+  '#ffb4ab',
+  '#e0e0fe',
+]);
+export const MEETING_WHITEBOARD_DEFAULT_COLOR = MEETING_WHITEBOARD_COLORS[0];
+export const MEETING_WHITEBOARD_TOOLS = Object.freeze(['pen', 'eraser']);
+export const MEETING_WHITEBOARD_MIN_WIDTH = 1;
+export const MEETING_WHITEBOARD_MAX_WIDTH = 16;
+export const MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH = 2.5;
+export const MEETING_WHITEBOARD_DEFAULT_ERASER_WIDTH = 12;
+export const MEETING_POINTER_THROTTLE_MS = 50;
+export const MEETING_POINTER_STALE_MS = 3_000;
+
+const MEETING_WHITEBOARD_COLOR_SET = new Set(MEETING_WHITEBOARD_COLORS);
+const MEETING_WHITEBOARD_TOOL_SET = new Set(MEETING_WHITEBOARD_TOOLS);
 const MEETING_DECK_ALLOWED_IMAGE_MIME_SET = new Set(MEETING_DECK_ALLOWED_IMAGE_MIMES);
 const MARKDOWN_SLIDE_SPLIT_RE = /^\s*(?:---+|\*\*\*+|___+)\s*$/m;
 const MARKDOWN_HEADING_RE = /^(#{1,6})\s+(.*)$/;
@@ -416,5 +435,172 @@ export function normalizeMeetingDeckMetadata(deck) {
     updatedById: typeof deck.updatedById === 'string' ? deck.updatedById : null,
     updatedByName: typeof deck.updatedByName === 'string' ? deck.updatedByName : '',
     updatedAt: Number.isFinite(deck.updatedAt) ? deck.updatedAt : null,
+  };
+}
+
+function roundNormalizedCoord(value) {
+  return Math.round(value * 10_000) / 10_000;
+}
+
+export function isAllowedMeetingWhiteboardColor(color) {
+  return typeof color === 'string' && MEETING_WHITEBOARD_COLOR_SET.has(color.toLowerCase());
+}
+
+export function createEmptyMeetingWhiteboard({ revision = 0 } = {}) {
+  return {
+    strokes: [],
+    revision: Number.isInteger(revision) && revision >= 0 ? revision : 0,
+    updatedById: null,
+    updatedByName: '',
+    updatedAt: null,
+  };
+}
+
+export function validateMeetingWhiteboardStroke(rawStroke) {
+  if (!rawStroke || typeof rawStroke !== 'object') {
+    return { ok: false, error: 'stroke_invalid' };
+  }
+  const tool = rawStroke.tool === undefined ? 'pen' : rawStroke.tool;
+  if (typeof tool !== 'string' || !MEETING_WHITEBOARD_TOOL_SET.has(tool)) {
+    return { ok: false, error: 'stroke_tool_invalid' };
+  }
+  let color = MEETING_WHITEBOARD_DEFAULT_COLOR;
+  if (rawStroke.color !== undefined) {
+    if (typeof rawStroke.color !== 'string') {
+      return { ok: false, error: 'stroke_color_invalid' };
+    }
+    const lowered = rawStroke.color.trim().toLowerCase();
+    if (!MEETING_WHITEBOARD_COLOR_SET.has(lowered)) {
+      return { ok: false, error: 'stroke_color_invalid' };
+    }
+    color = lowered;
+  }
+  const defaultWidth =
+    tool === 'eraser'
+      ? MEETING_WHITEBOARD_DEFAULT_ERASER_WIDTH
+      : MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH;
+  let width = defaultWidth;
+  if (rawStroke.width !== undefined) {
+    if (typeof rawStroke.width !== 'number' || !Number.isFinite(rawStroke.width)) {
+      return { ok: false, error: 'stroke_width_invalid' };
+    }
+    width =
+      Math.round(
+        Math.min(
+          MEETING_WHITEBOARD_MAX_WIDTH,
+          Math.max(MEETING_WHITEBOARD_MIN_WIDTH, rawStroke.width),
+        ) * 10,
+      ) / 10;
+  }
+  if (!Array.isArray(rawStroke.points) || rawStroke.points.length === 0) {
+    return { ok: false, error: 'stroke_points_empty' };
+  }
+  if (rawStroke.points.length > MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE) {
+    return { ok: false, error: 'stroke_points_limit' };
+  }
+  const points = [];
+  for (const rawPoint of rawStroke.points) {
+    let rawX;
+    let rawY;
+    if (Array.isArray(rawPoint) && rawPoint.length >= 2) {
+      rawX = rawPoint[0];
+      rawY = rawPoint[1];
+    } else if (rawPoint && typeof rawPoint === 'object') {
+      rawX = rawPoint.x;
+      rawY = rawPoint.y;
+    } else {
+      return { ok: false, error: 'stroke_point_invalid' };
+    }
+    if (
+      typeof rawX !== 'number' ||
+      typeof rawY !== 'number' ||
+      !Number.isFinite(rawX) ||
+      !Number.isFinite(rawY) ||
+      rawX < 0 ||
+      rawX > 1 ||
+      rawY < 0 ||
+      rawY > 1
+    ) {
+      return { ok: false, error: 'stroke_point_out_of_bounds' };
+    }
+    points.push([roundNormalizedCoord(rawX), roundNormalizedCoord(rawY)]);
+  }
+  return {
+    ok: true,
+    stroke: {
+      tool,
+      color,
+      width,
+      points,
+    },
+  };
+}
+
+export function normalizeMeetingWhiteboard(raw) {
+  if (!raw || typeof raw !== 'object') return createEmptyMeetingWhiteboard();
+  const revision = Number.isInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0;
+  const rawStrokes = Array.isArray(raw.strokes) ? raw.strokes : [];
+  const strokes = [];
+  const startIndex = Math.max(0, rawStrokes.length - MEETING_WHITEBOARD_MAX_STROKES);
+  for (let i = startIndex; i < rawStrokes.length; i += 1) {
+    const item = rawStrokes[i];
+    const validated = validateMeetingWhiteboardStroke(item);
+    if (!validated.ok) continue;
+    const id =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim().slice(0, 64)
+        : `stroke-${strokes.length + 1}`;
+    strokes.push({
+      id,
+      ...validated.stroke,
+      authorId: typeof item.authorId === 'string' && item.authorId ? item.authorId : null,
+      authorName: typeof item.authorName === 'string' ? item.authorName.trim() : '',
+      createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
+    });
+  }
+  return {
+    strokes,
+    revision,
+    updatedById: typeof raw.updatedById === 'string' && raw.updatedById ? raw.updatedById : null,
+    updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName.trim() : '',
+    updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : null,
+  };
+}
+
+export function validateMeetingPointerCoords(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'pointer_invalid' };
+  }
+  const { x, y } = raw;
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    x < 0 ||
+    x > 1 ||
+    y < 0 ||
+    y > 1
+  ) {
+    return { ok: false, error: 'pointer_out_of_bounds' };
+  }
+  return {
+    ok: true,
+    x: roundNormalizedCoord(x),
+    y: roundNormalizedCoord(y),
+  };
+}
+
+export function normalizeMeetingPointer(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (typeof raw.presenterId !== 'string' || !raw.presenterId) return null;
+  const coords = validateMeetingPointerCoords(raw);
+  if (!coords.ok) return null;
+  return {
+    presenterId: raw.presenterId,
+    presenterName: typeof raw.presenterName === 'string' ? raw.presenterName.trim() : '',
+    x: coords.x,
+    y: coords.y,
+    updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now(),
   };
 }

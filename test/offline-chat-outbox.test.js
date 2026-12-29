@@ -513,9 +513,12 @@ test('HUD_SHELL_HTML mounts #chat-outbox above #chat-form and hud-shell.css enfo
     /<div id="chat-outbox" class="chat-outbox" role="region" aria-label="Offline outbox" data-i18n-aria-label="chat\.outboxAria" hidden><\/div>\s*<form id="chat-form"/,
   );
 
-  const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
-  const btnRule = hudShellCss.match(/\.chat-outbox-btn\s*\{([^}]+)\}/);
-  assert.ok(btnRule, 'Expected .chat-outbox-btn rule in src/hud-shell.css');
+  const outboxCss = fs.readFileSync(
+    new URL('../src/offline-chat-outbox.css', import.meta.url),
+    'utf8',
+  );
+  const btnRule = outboxCss.match(/\.chat-outbox-btn\s*\{([^}]+)\}/);
+  assert.ok(btnRule, 'Expected .chat-outbox-btn rule in src/offline-chat-outbox.css');
   assert.match(btnRule[1], /min-width:\s*var\(--touch-min\)\s*;/);
   assert.match(btnRule[1], /min-height:\s*var\(--touch-min\)\s*;/);
 });
