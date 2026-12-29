@@ -52,11 +52,26 @@ function parseHexAlpha(ruleBody, selector) {
 
 function extractOverlayRegistration(src, id) {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = src.match(
+  const directMatch = src.match(
     new RegExp(`overlayManager\\.register\\('${escaped}',\\s*\\{([\\s\\S]*?)\\n  \\}\\);`),
   );
-  assert.ok(match, `expected overlayManager.register('${id}', ...) in src/hud-session.js`);
-  return match[1];
+  if (directMatch) return directMatch[1];
+
+  const lazyMatch = src.match(new RegExp(`registerLazyModalOverlay\\(\\{\\s*id:\\s*'${escaped}',`));
+  if (lazyMatch) {
+    const helperRegisterMatch = src.match(
+      /function registerLazyModalOverlay\([\s\S]*?overlayManager\.register\(id,\s*\{([\s\S]*?)\n {4}\}\);/,
+    );
+    assert.ok(
+      helperRegisterMatch,
+      `expected registerLazyModalOverlay() to call overlayManager.register(id, ...) for '${id}'`,
+    );
+    return helperRegisterMatch[1];
+  }
+
+  assert.fail(
+    `expected overlayManager.register('${id}', ...) or registerLazyModalOverlay({ id: '${id}', ... }) in src/hud-session.js`,
+  );
 }
 
 test('Full-screen modals (District Map and Controls Help) remove all backdrop-filter blur passes and preserve dark surface contrast', () => {
@@ -98,7 +113,7 @@ test('Full-screen modals (District Map and Controls Help) remove all backdrop-fi
 test('world exposes stepTransit and resetRenderInfo, and main gates ticks on overlayManager.hasRenderPausingOverlay without altering renderPaused', () => {
   assert.match(
     worldSrc,
-    /stepTransit\s*\(\s*simTime\s*,\s*simDt\s*,\s*ambientTime\s*=\s*simTime\s*,\s*syncInstances\s*=\s*true\s*\)\s*\{\s*transitSystem\?\.update\(simTime,\s*simDt,\s*stationChimeCb,\s*ambientTime,\s*syncInstances\);\s*\}/,
+    /stepTransit\s*\(\s*simTime\s*,\s*simDt\s*,\s*ambientTime\s*=\s*simTime\s*,\s*syncInstances\s*=\s*true\s*\)\s*\{\s*transitSystem\?\.update\(\s*simTime,\s*simDt,\s*handleStationChime,\s*ambientTime,\s*syncInstances,\s*handleCableCarArrival,?\s*\);\s*\}/,
     'src/world.js must expose stepTransit(simTime, simDt, ambientTime, syncInstances)',
   );
   assert.match(

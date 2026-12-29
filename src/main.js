@@ -26,6 +26,7 @@ import { loadGraphicsSettings } from './graphics.js';
 import { createHudPrewarmer } from './hud-prewarm.js';
 import {
   getLocale,
+  hasDistrictKoData,
   hasLocaleData,
   hasLocaleMessages,
   hasSpotLocale,
@@ -1220,6 +1221,10 @@ function collectVoiceTriggers(trigger, triggers) {
 }
 
 function requestMicToggle({ trigger = null } = {}) {
+  if (hudSession?.isMicLocked?.()) {
+    hudSession.notifyMicLocked?.();
+    return;
+  }
   if (voice) {
     void voice.toggle();
     return;
@@ -1602,6 +1607,9 @@ get('join-form').addEventListener('submit', async (event) => {
     if (!hasLocaleData(getLocale())) {
       void loadLocaleData(getLocale()).catch(() => {});
     }
+    if (getLocale() === 'ko' && !hasDistrictKoData()) {
+      void loadDistrictKo().catch(() => {});
+    }
     if (!voice && !voiceInitPromise) {
       void loadVoiceModule().catch(() => {});
     }
@@ -1818,11 +1826,9 @@ async function openDistrict() {
     const activeLocale = getLocale();
     const localeMessagesPromise =
       activeLocale === 'ko' ? loadLocaleMessages('ko', 'startup') : null;
-    const districtKoPromise = activeLocale === 'ko' ? loadDistrictKo() : null;
     const koLocaleDataPromise = activeLocale === 'ko' ? loadLocaleData('ko') : null;
     districtPromise.catch(() => {});
     localeMessagesPromise?.catch(() => {});
-    districtKoPromise?.catch(() => {});
     koLocaleDataPromise
       ?.then(() => {
         if (getLocale() === 'ko') applyLocale();
@@ -1847,7 +1853,6 @@ async function openDistrict() {
     const districtReady = Promise.all(
       localeMessagesPromise ? [districtPromise, localeMessagesPromise] : [districtPromise],
     ).then(async () => {
-      if (districtKoPromise) await districtKoPromise;
       districtLoaded = true;
       refreshDistrictLocale();
       await world.initDistrict();

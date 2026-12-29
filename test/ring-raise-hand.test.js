@@ -525,22 +525,62 @@ test('showRingToast includes primary Jump to beside secondary Locate for availab
   firstCall.opts.actions[1].onAction();
   assert.deepEqual(locateCalls, ['peer-sol']);
 
-  // 2. Caller enters Quiet mode AFTER toast renders -> clicking Jump to is a no-op
+  // 2. Caller enters Quiet mode AFTER toast renders -> clicking Jump to shows Quiet rejection toast
   others.get('peer-sol').quietMode = true;
   firstCall.opts.actions[0].onAction();
   assert.equal(teleportCalls.length, 1, 'must not teleport when caller entered Quiet mode');
+  assert.equal(toastCalls.at(-1).title, t('teleport.rejectedTitle'));
+  assert.equal(toastCalls.at(-1).detail, t('teleport.targetQuietDetail'));
 
-  // 3. Caller is blocked AFTER toast renders -> clicking Jump to is a no-op
+  // 2b. Caller switches to Busy (without Quiet mode) AFTER toast renders -> shows Busy rejection toast
   others.get('peer-sol').quietMode = false;
+  others.get('peer-sol').status = 'busy';
+  firstCall.opts.actions[0].onAction();
+  assert.equal(teleportCalls.length, 1, 'must not teleport when caller switched to Busy');
+  assert.equal(toastCalls.at(-1).title, t('teleport.rejectedTitle'));
+  assert.equal(toastCalls.at(-1).detail, t('teleport.targetBusyDetail'));
+
+  // 2c. Caller is both Busy and Quiet -> Quiet takes precedence in rejection toast
+  others.get('peer-sol').quietMode = true;
+  firstCall.opts.actions[0].onAction();
+  assert.equal(toastCalls.at(-1).title, t('teleport.rejectedTitle'));
+  assert.equal(toastCalls.at(-1).detail, t('teleport.targetQuietDetail'));
+
+  // 3. Caller is blocked AFTER toast renders -> shows unavailable rejection toast
+  others.get('peer-sol').quietMode = false;
+  others.get('peer-sol').status = 'active';
   blockedPeers.add('peer-sol');
   firstCall.opts.actions[0].onAction();
   assert.equal(teleportCalls.length, 1, 'must not teleport when caller was blocked');
+  assert.equal(toastCalls.at(-1).title, t('teleport.rejectedTitle'));
+  assert.equal(toastCalls.at(-1).detail, t('teleport.targetUnavailableDetail'));
   blockedPeers.delete('peer-sol');
 
-  // 4. Caller disconnects AFTER toast renders -> clicking Jump to is a no-op
+  // 4. Caller disconnects AFTER toast renders -> shows departed rejection toast
   others.delete('peer-sol');
   firstCall.opts.actions[0].onAction();
   assert.equal(teleportCalls.length, 1, 'must not teleport when caller disconnected');
+  assert.equal(toastCalls.at(-1).title, t('teleport.rejectedTitle'));
+  assert.equal(toastCalls.at(-1).detail, t('teleport.playerUnavailableDetail'));
+
+  // 4b. Verify Korean localized rejection toasts for stale ring clicks
+  try {
+    setLocale('ko');
+    others.set('peer-sol', { id: 'peer-sol', name: 'Sol', status: 'busy', quietMode: false });
+    firstCall.opts.actions[0].onAction();
+    assert.equal(toastCalls.at(-1).title, t('teleport.rejectedTitle'));
+    assert.equal(toastCalls.at(-1).detail, t('teleport.targetBusyDetail'));
+
+    others.get('peer-sol').quietMode = true;
+    firstCall.opts.actions[0].onAction();
+    assert.equal(toastCalls.at(-1).detail, t('teleport.targetQuietDetail'));
+
+    others.delete('peer-sol');
+    firstCall.opts.actions[0].onAction();
+    assert.equal(toastCalls.at(-1).detail, t('teleport.playerUnavailableDetail'));
+  } finally {
+    setLocale('en');
+  }
 
   // 5. Caller already disconnected at render time (e.g. background replay) -> omits Jump to, Locate is primary
   showRingToast({ fromId: 'peer-sol', fromName: 'Sol', rawArea: 'Lantern Street' });

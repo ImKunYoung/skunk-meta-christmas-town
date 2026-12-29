@@ -2,8 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { syncToggleButton } from '../src/audio-check-ui.js';
+import { createPrivateZoneHudController } from '../src/hud-meeting-runtime.js';
 import { t } from '../src/i18n.js';
 
+const meetingReaderCss = fs.readFileSync(
+  new URL('../src/hud-meeting-reader.css', import.meta.url),
+  'utf8',
+);
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
   '\n' +
@@ -152,4 +157,156 @@ test('touch mode toggle keeps static localized touch.modeTapPad label in both st
       assert.equal(button.getAttribute('aria-label'), null);
     }
   }
+});
+
+test('meeting drawer state attribute syncs on #hud across all 4 tabs and collapsePanels restores focus cleanly', () => {
+  function makeFocusNode(doc, { hidden = false } = {}) {
+    const attrs = new Map();
+    const children = [];
+    const node = {
+      ownerDocument: doc,
+      dataset: {},
+      hidden,
+      disabled: false,
+      isConnected: true,
+      tabIndex: 0,
+      children,
+      append(child) {
+        child.parentElement = node;
+        children.push(child);
+      },
+      contains(target) {
+        if (!target) return false;
+        if (target === node) return true;
+        return children.some((child) => child.contains?.(target));
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      focus() {
+        doc.activeElement = node;
+      },
+    };
+    return node;
+  }
+
+  const doc = {
+    activeElement: null,
+    contains: () => true,
+  };
+  const hudEl = makeFocusNode(doc);
+  const slideReaderEl = makeFocusNode(doc, { hidden: false });
+  const slideToggleEl = makeFocusNode(doc);
+  const slideBodyEl = makeFocusNode(doc, { hidden: true });
+  const timerToggleEl = makeFocusNode(doc);
+  const timerBodyEl = makeFocusNode(doc, { hidden: true });
+  const pollToggleEl = makeFocusNode(doc);
+  const pollBodyEl = makeFocusNode(doc, { hidden: true });
+  const notesToggleEl = makeFocusNode(doc);
+  const notesBodyEl = makeFocusNode(doc, { hidden: true });
+  const chatToggleEl = makeFocusNode(doc);
+
+  slideReaderEl.append(slideToggleEl);
+  slideReaderEl.append(slideBodyEl);
+  slideReaderEl.append(timerToggleEl);
+  slideReaderEl.append(timerBodyEl);
+  slideReaderEl.append(pollToggleEl);
+  slideReaderEl.append(pollBodyEl);
+  slideReaderEl.append(notesToggleEl);
+  slideReaderEl.append(notesBodyEl);
+
+  const controller = createPrivateZoneHudController({
+    hudEl,
+    slideReaderEl,
+    slideToggleEl,
+    slideBodyEl,
+    timerToggleEl,
+    timerBodyEl,
+    pollToggleEl,
+    pollBodyEl,
+    notesToggleEl,
+    notesBodyEl,
+    getSlide: () => ({ spotId: 'meeting-consejo', index: 0, total: 4, title: 'Agenda' }),
+  });
+
+  assert.equal(hudEl.dataset.meetingDrawerOpen, 'false');
+
+  // Opening each tab sets data-meeting-drawer-open="true"
+  controller.setSlideExpanded(true);
+  assert.equal(hudEl.dataset.meetingDrawerOpen, 'true');
+  assert.equal(slideBodyEl.hidden, false);
+
+  controller.setTimerExpanded(true);
+  assert.equal(hudEl.dataset.meetingDrawerOpen, 'true');
+  assert.equal(slideBodyEl.hidden, true);
+  assert.equal(timerBodyEl.hidden, false);
+
+  controller.setPollExpanded(true);
+  assert.equal(hudEl.dataset.meetingDrawerOpen, 'true');
+  assert.equal(timerBodyEl.hidden, true);
+  assert.equal(pollBodyEl.hidden, false);
+
+  controller.setNotesExpanded(true);
+  assert.equal(hudEl.dataset.meetingDrawerOpen, 'true');
+  assert.equal(pollBodyEl.hidden, true);
+  assert.equal(notesBodyEl.hidden, false);
+
+  // Collapsing active tab restores focus to its toggle and clears data-meeting-drawer-open
+  notesBodyEl.focus();
+  controller.setNotesExpanded(false);
+  assert.equal(hudEl.dataset.meetingDrawerOpen, 'false');
+  assert.equal(doc.activeElement, notesToggleEl);
+
+  // collapsePanels with restoreFocusTo moves focus out of #meeting-slide-reader to chatToggle
+  controller.setSlideExpanded(true);
+  slideBodyEl.focus();
+  controller.collapsePanels({ restoreFocusTo: [chatToggleEl] });
+  assert.equal(hudEl.dataset.meetingDrawerOpen, 'false');
+  assert.equal(slideBodyEl.hidden, true);
+  assert.equal(doc.activeElement, chatToggleEl);
+
+  // collapsePanels does not steal focus when focus is already outside #meeting-slide-reader
+  controller.setTimerExpanded(true);
+  chatToggleEl.focus();
+  controller.collapsePanels({ restoreFocusTo: [chatToggleEl] });
+  assert.equal(hudEl.dataset.meetingDrawerOpen, 'false');
+  assert.equal(timerBodyEl.hidden, true);
+  assert.equal(doc.activeElement, chatToggleEl);
+});
+
+test('narrow and short coarse-pointer CSS coordinates meeting drawer and chat drawer without fixed 116px offset', () => {
+  const narrowChatBlock = extractNarrowCoarse420Block(styleCss);
+  assert.match(narrowChatBlock, /#hud\[data-chat-open="true"\]\s+#meeting-slide-reader/);
+  assert.match(
+    narrowChatBlock,
+    /#hud\[data-chat-open="true"\]\s+\.side-panels\s*\{[^}]*grid-row:\s*2\s*\/\s*-1/,
+  );
+  assert.match(
+    narrowChatBlock,
+    /#hud\[data-chat-open="true"\]\s+\.side-panels\s*\{[^}]*max-height:\s*100%/,
+  );
+  assert.match(
+    narrowChatBlock,
+    /#hud\[data-chat-open="true"\]\s+\.chat\s*\{[^}]*max-height:\s*100%/,
+  );
+  assert.doesNotMatch(narrowChatBlock, /calc\(100dvh\s*-\s*116px\)/);
+
+  const shortMeetingBlock = meetingReaderCss.match(
+    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-height:\s*620px\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(shortMeetingBlock, 'expected @media (pointer: coarse) and (max-height: 620px) block');
+  assert.match(shortMeetingBlock[1], /#hud\[data-meeting-drawer-open="true"\]\s+#emote-bar/);
+  assert.match(shortMeetingBlock[1], /#hud\[data-meeting-drawer-open="true"\]\s+\.prompt-stack/);
+
+  const narrowMeetingBlock = extractNarrowCoarse420Block(meetingReaderCss);
+  assert.match(narrowMeetingBlock, /#hud\[data-meeting-drawer-open="true"\]\s+#emote-bar/);
+  assert.match(narrowMeetingBlock, /#hud\[data-meeting-drawer-open="true"\]\s+\.prompt-stack/);
+
+  const fnMatch = hudSessionJs.match(/function setChatOpen\(open\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(fnMatch, 'expected setChatOpen(open) in src/hud-session.js');
+  assert.match(fnMatch[1], /meetingRuntime\?\.collapsePanels\?\.\(/);
+  assert.match(fnMatch[1], /restoreFocusBeforeHide\(chatBody/);
 });

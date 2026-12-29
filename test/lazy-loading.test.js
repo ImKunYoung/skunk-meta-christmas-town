@@ -3,14 +3,17 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import district from '../shared/district.json' with { type: 'json' };
 import {
   getLocale,
   hasLocaleData,
   hasLocaleMessages,
+  hasNpcDialogue,
   loadAllLocaleData,
   loadLocaleData,
   loadLocaleMessages,
+  loadNpcDialogue,
   localizeAlebrije,
   localizeNpc,
   localizeRegion,
@@ -18,6 +21,7 @@ import {
   registerDistrictKoData,
   registerLocaleData,
   registerLocaleMessages,
+  registerNpcDialogue,
   setLocale,
   subscribe,
   t,
@@ -29,6 +33,8 @@ import { createSingleFlightLoader } from '../src/lazy-loader.js';
 import * as realLocaleDataEn from '../src/locale-data-en.js';
 import * as realLocaleDataKo from '../src/locale-data-ko.js';
 import * as realLocaleDataShared from '../src/locale-data-shared.js';
+import { NPC_DIALOGUE_EN } from '../src/npc-dialogue-en.js';
+import { NPC_DIALOGUE_KO } from '../src/npc-dialogue-ko.js';
 import {
   matchesAlebrijeSearch,
   matchesEventSearch,
@@ -501,6 +507,16 @@ test('bilingual search matches both EN and KO after loadAllLocaleData and openDi
     false,
     'openDistrict must defer Korean post-entry HUD translations until city entry',
   );
+  assert.equal(
+    openDistrictBody.includes('loadDistrictKo('),
+    false,
+    'openDistrict must not fetch district-ko before room join',
+  );
+  assert.equal(
+    openDistrictBody.includes('districtKoPromise'),
+    false,
+    'openDistrict must not gate districtReady or entryButton on districtKoPromise',
+  );
   const awaitReadyIdx = openDistrictBody.indexOf('await districtReady;');
   const enableEntryIdx = openDistrictBody.indexOf('entryButton.disabled = false;');
   assert.ok(awaitReadyIdx >= 0, 'openDistrict must await districtReady');
@@ -509,6 +525,14 @@ test('bilingual search matches both EN and KO after loadAllLocaleData and openDi
     'entryButton must remain disabled until districtReady resolves',
   );
   const hudSessionJs = await readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8');
+  assert.ok(
+    hudSessionJs.includes('loadDistrictKo()'),
+    'src/hud-session.js must lazily load district-ko on Korean room join',
+  );
+  assert.ok(
+    hudSessionJs.includes('loadNpcDialogue('),
+    'src/hud-session.js must prewarm and load NPC dialogue lazily',
+  );
   assert.equal(
     hudSessionJs.includes('loadAllLocaleData()'),
     false,
@@ -893,13 +917,14 @@ test('every key passed to createHudSession in src/main.js is read in src/hud-ses
   );
 });
 
-test('detectLocaleDataParts registers NPC_KO and localizeNpc falls back cleanly before locale-data-ko loads', () => {
+test('detectLocaleDataParts registers compact NPC_KO role and loadNpcDialogue merges lines and context lazily', async () => {
   const npc = district.npcs[0];
   const strippedNpc = { id: npc.id, name: npc.name };
   registerLocaleData(null);
   registerDistrictKoData(null);
+  registerNpcDialogue(null);
   try {
-    // Fallback to def.lines when NPC_KO is not loaded
+    // Fallback to def.lines when neither NPC_KO nor dialogue is loaded
     assert.deepEqual(localizeNpc(npc, 'ko').lines, npc.lines);
 
     // Safe fallback for stripped NPC before locale-data-ko loads (district-ko omits npcs)
@@ -910,21 +935,122 @@ test('detectLocaleDataParts registers NPC_KO and localizeNpc falls back cleanly 
       lines: [],
     });
 
-    // Registering NPC_KO alone detects the 'ko' locale data part and takes precedence
+    // Registering compact NPC_KO alone detects the 'ko' locale data part and returns role without dialogue
     registerLocaleData({ NPC_KO: realLocaleDataKo.NPC_KO });
     registerLocaleData(realLocaleDataShared, 'shared');
     assert.equal(hasLocaleData('ko'), true);
+    assert.equal(hasNpcDialogue('ko'), false);
+    const roleOnly = localizeNpc(strippedNpc, 'ko');
+    assert.equal(roleOnly.role, realLocaleDataKo.NPC_KO[npc.id].role);
+    assert.deepEqual(roleOnly.lines, []);
+    assert.equal(roleOnly.context, undefined);
+
+    // Loading lazy NPC dialogue merges lines and context with the compact role
+    await loadNpcDialogue('ko');
+    assert.equal(hasNpcDialogue('ko'), true);
     const localized = localizeNpc(strippedNpc, 'ko');
     assert.equal(localized.role, realLocaleDataKo.NPC_KO[npc.id].role);
-    assert.deepEqual(localized.lines, realLocaleDataKo.NPC_KO[npc.id].lines);
-    assert.deepEqual(localized.context, realLocaleDataKo.NPC_KO[npc.id].context);
+    assert.deepEqual(localized.lines, NPC_DIALOGUE_KO[npc.id].lines);
+    assert.deepEqual(localized.context, NPC_DIALOGUE_KO[npc.id].context);
   } finally {
     registerDistrictKoData(null);
     registerLocaleData(null);
+    registerNpcDialogue(null);
     registerLocaleData(realLocaleDataShared, 'shared');
     registerLocaleData(realLocaleDataEn, 'en');
     registerLocaleData(realLocaleDataKo, 'ko');
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
   }
+});
+
+test('triggerInteraction awaits loadNpcDialogue, blocks duplicate concurrent clicks, and allows retry after failure', async () => {
+  const hudSrc = await readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8');
+  const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
+
+  let dialogueLoaded = false;
+  let loadCalls = 0;
+  let resolveLoad = null;
+  let rejectLoad = null;
+  const toasts = [];
+  const npcAgent = {
+    def: { id: 'npc-hector' },
+    lineCursor: 0,
+    x: 2,
+    north: 2,
+    floor: 0,
+  };
+
+  const sandbox = {
+    self: { x: 0, north: 0, floor: 0, angle: 0 },
+    activeAction: { type: 'npc', npc: npcAgent },
+    npcTalkPending: false,
+    place: 'Marigold Bridge',
+    regionAt: () => ['Marigold Bridge'],
+    discoveredSpots: new Set(),
+    metNpcs: new Set(),
+    npcs: district.npcs,
+    NPC_TALK_CELEBRATE: {},
+    getLocale: () => 'en',
+    hasNpcDialogue: () => dialogueLoaded,
+    loadNpcDialogue: () => {
+      loadCalls += 1;
+      return new Promise((resolve, reject) => {
+        resolveLoad = resolve;
+        rejectLoad = reject;
+      });
+    },
+    world: {
+      npcs: {
+        talk(agent) {
+          agent.lineCursor += 1;
+          return {
+            name: 'Héctor',
+            role: 'Guide Guitarist',
+            sound: 'guitar',
+            text: `Line ${agent.lineCursor}`,
+          };
+        },
+      },
+      alebrijes: { hasNearby: () => false },
+      celebrate: () => {},
+    },
+    cocoAudio: { playNpcTalkChime: () => {} },
+    persistJournalProgress: () => {},
+    districtMap: { syncProgress: () => {} },
+    t,
+    showToast: (title, detail) => toasts.push({ title, detail }),
+  };
+
+  const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+  // First click starts loading; second concurrent click is ignored while pending.
+  triggerInteraction();
+  triggerInteraction();
+  assert.equal(loadCalls, 1);
+  assert.equal(sandbox.npcTalkPending, true);
+  assert.equal(npcAgent.lineCursor, 0);
+  assert.equal(toasts.length, 0);
+
+  // Simulate network failure: clears npcTalkPending without throwing or incrementing lineCursor.
+  rejectLoad(new Error('offline'));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(npcAgent.lineCursor, 0);
+  assert.equal(toasts.length, 0);
+
+  // Retry succeeds and fires talk() exactly once.
+  triggerInteraction();
+  assert.equal(loadCalls, 2);
+  assert.equal(sandbox.npcTalkPending, true);
+  dialogueLoaded = true;
+  resolveLoad();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(npcAgent.lineCursor, 1);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].detail, 'Line 1');
 });
 
 test('createDistrictSystemsLoader loads transit and npcs in parallel, applies latest scale/density/locale, reuses instances, and recovers from rejections', async () => {

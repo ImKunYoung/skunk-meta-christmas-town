@@ -1,5 +1,5 @@
 import { isAutoOverflowRoom } from '../shared/rooms.js';
-import { restoreFocusBeforeHide } from './focus.js';
+import { setElementHidden } from './focus.js';
 
 export function createRoomTopicNoticeController({
   bannerEl,
@@ -18,14 +18,11 @@ export function createRoomTopicNoticeController({
   function applyVisibility() {
     if (!bannerEl || !textEl) return;
     const visible = Boolean(activeTopic) && dismissedTopic !== activeTopic;
-    if (!visible && !bannerEl.hidden) {
-      restoreFocusBeforeHide(bannerEl, {
-        doc,
-        candidates: resolveFallbackCandidates(),
-      });
-    }
     textEl.textContent = visible ? activeTopic : '';
-    bannerEl.hidden = !visible;
+    setElementHidden(bannerEl, !visible, {
+      doc,
+      candidates: resolveFallbackCandidates(),
+    });
   }
 
   function sync({ roomId, topic, resetDismissed = false } = {}) {

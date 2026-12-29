@@ -67,6 +67,12 @@ function formatLocalizedElevation(floor) {
   return t('map.elevation', { value: `${sign}${rounded.toFixed(1)}` });
 }
 
+function formatLocalizedSkyAltitude(orbitFloor) {
+  const num = Number.isFinite(orbitFloor) ? orbitFloor : 0;
+  const rounded = Math.abs(num) < 0.05 ? 0 : Math.round(num * 10) / 10;
+  return t('map.skyAltitude', { value: rounded.toFixed(1) });
+}
+
 function visitorPresenceInfo(player) {
   const effective = resolveEffectivePresence(player?.status, player?.afk);
   if (effective === 'busy') {
@@ -113,6 +119,11 @@ const MIN_PIN_TOUCH_TARGET_PX = 44;
 const MIN_PIN_HIT_RADIUS = 11;
 const WAYPOINT_REACH_DIST = 5.5;
 const WAYPOINT_REACH_FLOOR = 3.2;
+const SELECTION_RETICLE_KINDS = new Set(['event', 'npc', 'alebrije']);
+
+function isAerialTarget(target) {
+  return Boolean(target && (target.kind === 'alebrije' || Number.isFinite(target.orbitFloor)));
+}
 
 export function resolveAlebrijeGroundPoint(alebrije) {
   const rawX = alebrije?.cx ?? 0;
@@ -227,6 +238,7 @@ export function createDistrictMap({
   const modalNpcsLayer = get('modal-map-npcs');
   const modalAlebrijesLayer = get('modal-map-alebrijes');
   const modalVisitorsLayer = get('modal-map-visitors');
+  let modalSelectionLayer = get('modal-map-selection');
   const modalWaypointLayer = get('modal-map-waypoint');
   const modalSelfGroup = get('modal-map-self');
   const modalSelfArrow = modalSelfGroup?.querySelector('.self-arrow') ?? null;
@@ -318,6 +330,9 @@ export function createDistrictMap({
   let lastHasDetailCard = null;
   let lastDetailCardHeight = '';
   let waypointModalGroup = null;
+  let selectionReticleGroup = null;
+  let lastSelectionReticleTransform = '';
+  let lastSelectionReticleKind = '';
   let waypointMiniRing = null;
   let waypointMiniDot = null;
   let lastWaypointModalTransform = '';
@@ -433,6 +448,7 @@ export function createDistrictMap({
     renderStaticPins();
     applyViewBox();
     updatePinStates();
+    renderSelectionReticle();
     syncProgress();
   }
 
@@ -1352,16 +1368,29 @@ export function createDistrictMap({
       return;
     }
 
-    const elevText = formatLocalizedElevation(selectedPin.floor);
+    const elevText =
+      selectedPin.kind === 'alebrije' && Number.isFinite(selectedPin.orbitFloor)
+        ? formatLocalizedSkyAltitude(selectedPin.orbitFloor)
+        : formatLocalizedElevation(selectedPin.floor);
     const statusTone = selectedPin.statusTone || 'muted';
     const isQuietVisitor = selectedPin.kind === 'visitor' && Boolean(selectedPin.quiet);
+    const unavailableReason =
+      selectedPin.kind === 'visitor'
+        ? (selectedPin.unavailableReason ?? (isQuietVisitor ? 'quiet' : null))
+        : null;
+    const unavailableTitle =
+      unavailableReason === 'quiet'
+        ? t('quiet.unavailableTitle')
+        : unavailableReason === 'busy'
+          ? t('presence.busyUnavailableTitle')
+          : '';
     const quietBadgeText = isQuietVisitor ? t('hud.quietBadge') : '';
     const metaKey = `${selectedPin.district}|${elevText}|${selectedPin.status}|${statusTone}|${quietBadgeText}`;
 
-    const extraText = isQuietVisitor
+    const extraText = unavailableTitle
       ? selectedPin.extra
-        ? `${t('quiet.unavailableTitle')} · ${selectedPin.extra}`
-        : t('quiet.unavailableTitle')
+        ? `${unavailableTitle} · ${selectedPin.extra}`
+        : unavailableTitle
       : (selectedPin.extra ?? '');
 
     const isCurrentWaypoint = Boolean(
@@ -1383,13 +1412,15 @@ export function createDistrictMap({
         ? t('follow.active')
         : t('follow.action')
       : '';
-    const followBtnTitle = followDisabled ? t('quiet.unavailableTitle') : '';
+    const followBtnTitle = followDisabled ? unavailableTitle : '';
     const followBtnAria = followVisible
       ? following
         ? t('follow.activeAria', { name: selectedPin.title })
         : canFollow
           ? t('follow.actionAria', { name: selectedPin.title })
-          : t('follow.actionQuietAria', { name: selectedPin.title })
+          : t(unavailableReason === 'busy' ? 'follow.actionBusyAria' : 'follow.actionQuietAria', {
+              name: selectedPin.title,
+            })
       : '';
 
     const canJump =
@@ -1404,16 +1435,19 @@ export function createDistrictMap({
           : ''
       : '';
     const warpBtnTitle =
-      detailWarpBtn && selectedPin.kind === 'visitor' && !canJump
-        ? t('quiet.unavailableTitle')
-        : '';
+      detailWarpBtn && selectedPin.kind === 'visitor' && !canJump ? unavailableTitle : '';
     const warpBtnAria = detailWarpBtn
       ? selectedPin.kind === 'spot' || selectedPin.kind === 'transit'
         ? t('teleport.warpToAria', { name: selectedPin.title })
         : selectedPin.kind === 'visitor'
           ? canJump
             ? t('teleport.jumpToAria', { name: selectedPin.title })
-            : t('teleport.jumpToQuietAria', { name: selectedPin.title })
+            : t(
+                unavailableReason === 'busy'
+                  ? 'teleport.jumpToBusyAria'
+                  : 'teleport.jumpToQuietAria',
+                { name: selectedPin.title },
+              )
           : ''
       : '';
 
@@ -1592,6 +1626,7 @@ export function createDistrictMap({
     detailReturnFocusTo = null;
     clearDetailCopyStatus();
     updatePinStates();
+    renderSelectionReticle();
     renderDetailCard();
     for (const entry of journalItemEls.values()) {
       entry.btn.classList.remove('is-selected');
@@ -1618,6 +1653,7 @@ export function createDistrictMap({
     clearDetailCopyStatus();
     if (center) focusCoordinates(pin.x, pin.north, Math.max(zoom, 2.3));
     updatePinStates();
+    renderSelectionReticle();
     renderDetailCard();
   }
 
@@ -1686,6 +1722,9 @@ export function createDistrictMap({
         title,
         district: localizedDistrict(entity.district),
         floor: entity.floor,
+        ...(kind === 'alebrije' && Number.isFinite(entity.orbitFloor)
+          ? { orbitFloor: entity.orbitFloor }
+          : {}),
         x: entity.x,
         north: entity.north,
         ...discoveryStatus(descriptor.discoveredSet.has(entity.id)),
@@ -1701,6 +1740,9 @@ export function createDistrictMap({
         x: entity.x,
         north: entity.north,
         floor: entity.floor,
+        ...(kind === 'alebrije' && Number.isFinite(entity.orbitFloor)
+          ? { orbitFloor: entity.orbitFloor }
+          : {}),
       });
     }
   }
@@ -1722,6 +1764,7 @@ export function createDistrictMap({
         status: presenceInfo.detailText,
         statusTone: presenceInfo.detailTone,
         quiet: availability.quiet,
+        unavailableReason: availability.unavailableReason,
         canFollow: availability.canFollow,
         canJump: availability.canJump,
         extra: formatNearestTransit(player.x, player.north, player.floor, ''),
@@ -1760,6 +1803,68 @@ export function createDistrictMap({
     renderWaypoint();
     renderDetailCard();
     onWaypointChange?.(null);
+  }
+
+  function renderSelectionReticle() {
+    const showReticle = Boolean(
+      selectedPin &&
+        SELECTION_RETICLE_KINDS.has(selectedPin.kind) &&
+        Number.isFinite(selectedPin.x) &&
+        Number.isFinite(selectedPin.north),
+    );
+    if (!showReticle) {
+      if (selectionReticleGroup) {
+        if (modalSelectionLayer) modalSelectionLayer.replaceChildren();
+        else removeNode(selectionReticleGroup);
+        selectionReticleGroup = null;
+        lastSelectionReticleTransform = '';
+        lastSelectionReticleKind = '';
+      }
+      return;
+    }
+    if (!modalSelectionLayer) {
+      modalSelectionLayer = get('modal-map-selection');
+      if (!modalSelectionLayer && mapSvg) {
+        modalSelectionLayer = svgEl('g', {
+          id: 'modal-map-selection',
+          class: 'map-selection-layer',
+        });
+        mapSvg.append(modalSelectionLayer);
+      }
+    }
+    if (!modalSelectionLayer) return;
+
+    const transform = `translate(${selectedPin.x.toFixed(2)} ${(-selectedPin.north).toFixed(2)})`;
+    if (!selectionReticleGroup) {
+      selectionReticleGroup = svgEl('g', {
+        class: 'map-selection-reticle',
+        'data-selection-kind': selectedPin.kind,
+        'aria-hidden': 'true',
+        transform,
+      });
+      const inner = svgEl('g', { class: 'pin-scale-group' });
+      inner.append(
+        svgEl('circle', { class: 'selection-reticle-pulse', r: '15', cx: '0', cy: '0' }),
+        svgEl('circle', { class: 'selection-reticle-ring', r: '10.5', cx: '0', cy: '0' }),
+        svgEl('path', {
+          class: 'selection-reticle-ticks',
+          d: 'M 0 -17 L 0 -12 M 0 12 L 0 17 M -17 0 L -12 0 M 12 0 L 17 0',
+        }),
+      );
+      selectionReticleGroup.append(inner);
+      modalSelectionLayer.append(selectionReticleGroup);
+      lastSelectionReticleTransform = transform;
+      lastSelectionReticleKind = selectedPin.kind;
+    } else {
+      if (lastSelectionReticleTransform !== transform) {
+        lastSelectionReticleTransform = transform;
+        selectionReticleGroup.setAttribute('transform', transform);
+      }
+      if (lastSelectionReticleKind !== selectedPin.kind) {
+        lastSelectionReticleKind = selectedPin.kind;
+        selectionReticleGroup.setAttribute('data-selection-kind', selectedPin.kind);
+      }
+    }
   }
 
   function renderWaypoint() {
@@ -1842,7 +1947,8 @@ export function createDistrictMap({
     }
     const dist = Math.hypot(self.x - waypoint.x, self.north - waypoint.north);
     const floorDiff = Math.abs((self.floor ?? 0) - (waypoint.floor ?? 0));
-    if (dist <= WAYPOINT_REACH_DIST && floorDiff <= WAYPOINT_REACH_FLOOR) {
+    const floorReached = isAerialTarget(waypoint) || floorDiff <= WAYPOINT_REACH_FLOOR;
+    if (dist <= WAYPOINT_REACH_DIST && floorReached) {
       const reached = waypoint;
       clearWaypoint();
       onWaypointReached?.(reached);
@@ -2101,6 +2207,7 @@ export function createDistrictMap({
       selectedPin.status !== presenceInfo.detailText ||
       selectedPin.statusTone !== presenceInfo.detailTone ||
       Boolean(selectedPin.quiet) !== Boolean(availability.quiet) ||
+      (selectedPin.unavailableReason ?? null) !== (availability.unavailableReason ?? null) ||
       Boolean(selectedPin.canFollow) !== Boolean(availability.canFollow) ||
       Boolean(selectedPin.canJump) !== Boolean(availability.canJump) ||
       (selectedPin.extra ?? '') !== (nextExtra ?? '');
@@ -2113,6 +2220,7 @@ export function createDistrictMap({
     selectedPin.status = presenceInfo.detailText;
     selectedPin.statusTone = presenceInfo.detailTone;
     selectedPin.quiet = availability.quiet;
+    selectedPin.unavailableReason = availability.unavailableReason;
     selectedPin.canFollow = availability.canFollow;
     selectedPin.canJump = availability.canJump;
     selectedPin.extra = nextExtra;
@@ -2387,13 +2495,14 @@ export function createDistrictMap({
     const jumpLabel = t('teleport.jumpTo');
     const quietBadgeLabel = t('hud.quietBadge');
     const quietUnavailableLabel = t('quiet.unavailableTitle');
+    const busyUnavailableLabel = t('presence.busyUnavailableTitle');
     const sidebarKey = groups
       .map(
         (group) =>
           `${localizedDistrict(group.district)}:${group.entries
             .map(
               (p) =>
-                `${p.id}|${p.own ? '1' : '0'}|${p.name}|${p.color}|${p.elevation}|${visitorPresenceInfo(p).effective}|${p.quietMode ? '1' : '0'}|${p.own ? youSuffix : ''}|${p.own ? hereLabel : locateLabel}|${jumpLabel}|${quietBadgeLabel}|${quietUnavailableLabel}`,
+                `${p.id}|${p.own ? '1' : '0'}|${p.name}|${p.color}|${p.elevation}|${visitorPresenceInfo(p).effective}|${p.quietMode ? '1' : '0'}|${p.own ? youSuffix : ''}|${p.own ? hereLabel : locateLabel}|${jumpLabel}|${quietBadgeLabel}|${quietUnavailableLabel}|${busyUnavailableLabel}`,
             )
             .join(',')}`,
       )
@@ -2423,12 +2532,22 @@ export function createDistrictMap({
             candidates: [primaryBtn, tabVisitorsBtn, mapSearchInput, closeBtn],
           });
           setTextIfChanged(btnEl, t('teleport.jumpTo'));
-          if (availability.quiet) {
-            setAttrIfChanged(btnEl, 'title', t('quiet.unavailableTitle'));
+          if (
+            availability.unavailableReason === 'quiet' ||
+            availability.unavailableReason === 'busy'
+          ) {
+            const isBusy = availability.unavailableReason === 'busy';
+            setAttrIfChanged(
+              btnEl,
+              'title',
+              isBusy ? t('presence.busyUnavailableTitle') : t('quiet.unavailableTitle'),
+            );
             setAttrIfChanged(
               btnEl,
               'aria-label',
-              t('teleport.jumpToQuietAria', { name: player.name }),
+              t(isBusy ? 'teleport.jumpToBusyAria' : 'teleport.jumpToQuietAria', {
+                name: player.name,
+              }),
             );
           } else {
             btnEl.removeAttribute('title');
@@ -2887,12 +3006,14 @@ export function createDistrictMap({
           title,
           district: localizedDistrict(al.district),
           floor: al.floor,
+          orbitFloor: al.orbitFloor,
           x: al.x,
           north: al.north,
           extra,
         });
       }
     }
+    renderSelectionReticle();
     cachedSvgRect = null;
     populateDistrictOptions();
     const focusTarget =
@@ -3163,6 +3284,7 @@ export function createDistrictMap({
         x: selectedPin.x,
         north: selectedPin.north,
         floor: selectedPin.floor,
+        ...(Number.isFinite(selectedPin.orbitFloor) ? { orbitFloor: selectedPin.orbitFloor } : {}),
       });
     }
   });

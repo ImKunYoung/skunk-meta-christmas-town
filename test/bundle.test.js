@@ -87,6 +87,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'locale-data-shared',
       'locale-data-en',
       'locale-data-ko',
+      'npc-dialogue-en',
+      'npc-dialogue-ko',
       'room-switcher',
       'hud-session',
       'hud-shell',
@@ -223,6 +225,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'locale-data-shared-',
       'locale-data-en-',
       'locale-data-ko-',
+      'npc-dialogue-en-',
+      'npc-dialogue-ko-',
       'hud-shell-',
       'expansion-overlays-',
       'npcs-',
@@ -284,6 +288,34 @@ test('production build emits a pruned district JSON asset and excludes district.
       koStartupJs.includes('이 필터의 모든 항목을 발견했습니다!'),
       false,
       'i18n-ko-startup chunk must exclude post-entry map.* Korean strings',
+    );
+
+    // Regression guard: locale-data-{en,ko} must ship only compact NPC roles and exclude NPC dialogue lines/context.
+    const localeDataEnChunkName = assetFiles.find((name) => /^locale-data-en-.*\.js$/.test(name));
+    const localeDataKoChunkName = assetFiles.find((name) => /^locale-data-ko-.*\.js$/.test(name));
+    const npcDialogueEnChunkName = assetFiles.find((name) => /^npc-dialogue-en-.*\.js$/.test(name));
+    const npcDialogueKoChunkName = assetFiles.find((name) => /^npc-dialogue-ko-.*\.js$/.test(name));
+    const localeDataEnJs = await readFile(path.join(assetsDir, localeDataEnChunkName), 'utf8');
+    const localeDataKoJs = await readFile(path.join(assetsDir, localeDataKoChunkName), 'utf8');
+    const npcDialogueEnJs = await readFile(path.join(assetsDir, npcDialogueEnChunkName), 'utf8');
+    const npcDialogueKoJs = await readFile(path.join(assetsDir, npcDialogueKoChunkName), 'utf8');
+    assert.equal(
+      localeDataEnJs.includes('Welcome across the Marigold Bridge'),
+      false,
+      'locale-data-en chunk must exclude lazy-loaded English NPC dialogue lines',
+    );
+    assert.equal(
+      localeDataKoJs.includes('마리골드 다리를 건너 환상의 도시에 온 걸 환영해!'),
+      false,
+      'locale-data-ko chunk must exclude lazy-loaded Korean NPC dialogue lines',
+    );
+    assert.ok(
+      npcDialogueEnJs.includes('Welcome across the Marigold Bridge'),
+      'npc-dialogue-en chunk must contain English NPC dialogue lines',
+    );
+    assert.ok(
+      npcDialogueKoJs.includes('마리골드 다리를 건너 환상의 도시에 온 걸 환영해!'),
+      'npc-dialogue-ko chunk must contain Korean NPC dialogue lines',
     );
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, and deferred features).

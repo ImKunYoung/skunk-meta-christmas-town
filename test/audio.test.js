@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { createServer } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
 import { canStand, floorAt, speakers } from '../shared/navigation.js';
 import {
   createCocoAudio,
   createSpeakerEvalState,
   evaluateSpeakersInto,
+  mergeDistrictSpeakers,
   NPC_AUDIO_MAX_DIST,
   NPC_AUDIO_REF_DIST,
   npcAttenuation,
+  resolveLandmarkTheme,
   speakerAttenuation,
   THEME_KEYS,
   VOICE_DUCK_ATTACK_SEC,
@@ -2777,4 +2782,233 @@ test('updateNpcs skips talking NPCs, frees npcNearSlots for non-talking neighbor
 
     unsub();
   });
+});
+
+test('resolveLandmarkTheme maps every spot kind and point overlay kind to a valid theme', () => {
+  const validThemes = new Set(THEME_KEYS);
+  const spotKinds = new Set(district.spots.map((s) => s.kind));
+  assert.ok(spotKinds.size >= 11, `expected >= 11 spot kinds, got ${spotKinds.size}`);
+  for (const kind of spotKinds) {
+    const theme = resolveLandmarkTheme(kind, false);
+    assert.ok(validThemes.has(theme), `spot kind "${kind}" mapped to invalid theme "${theme}"`);
+  }
+  assert.equal(resolveLandmarkTheme('concert', false), 'carnival_mercado');
+  assert.equal(resolveLandmarkTheme('shrine', false), 'panteon_serenade');
+  assert.equal(resolveLandmarkTheme('station', false), 'station_promenade');
+  assert.equal(resolveLandmarkTheme('cafe', false), 'cafe_bolero');
+  assert.ok(
+    validThemes.has(resolveLandmarkTheme('future-unknown-kind', false)),
+    'unknown future spot kinds must fall back to a valid theme',
+  );
+
+  assert.equal(resolveLandmarkTheme('lantern-pavilion', true), 'sky_carousel');
+  assert.equal(resolveLandmarkTheme('cafe-terrace', true), 'cafe_bolero');
+  assert.equal(resolveLandmarkTheme('plaza-kiosk', true), 'plaza_fiesta');
+  assert.equal(
+    resolveLandmarkTheme('station-stair', true),
+    null,
+    'structural non-point overlays must not map to a derived speaker theme',
+  );
+});
+
+test('mergeDistrictSpeakers covers all spots and east-overlook-pavilion while preserving explicit precedence and narrow radii', () => {
+  const merged = mergeDistrictSpeakers(district.speakers, district.spots, district.overlays);
+  assert.ok(
+    merged.length > district.speakers.length,
+    'expected derived speakers to be appended for uncovered landmarks',
+  );
+
+  // Explicit speakers keep their exact leading entries unchanged
+  for (let i = 0; i < district.speakers.length; i++) {
+    assert.equal(merged[i], district.speakers[i]);
+  }
+
+  // Every derived speaker must obey narrow-radius guardrails
+  const derived = merged.slice(district.speakers.length);
+  const validThemes = new Set(THEME_KEYS);
+  for (const spk of derived) {
+    assert.ok(validThemes.has(spk.theme), `${spk.id} has invalid theme ${spk.theme}`);
+    assert.ok(spk.radius <= 7.0, `${spk.id} radius ${spk.radius}m must be <= 7.0m`);
+    assert.ok(spk.refDist <= 1.5, `${spk.id} refDist ${spk.refDist}m must be <= 1.5m`);
+    assert.ok(spk.refDist < spk.radius, `${spk.id} refDist must be smaller than radius`);
+    assert.ok(spk.volume > 0 && spk.volume <= 1.0, `${spk.id} volume must be in (0, 1]`);
+  }
+
+  // Every spot in district.json must now have presence > 0, and all 22 already-covered spots
+  // must retain their exact original activeSpeaker and activeTheme without duplicate derived speakers
+  let explicitCoveredCount = 0;
+  const derivedIds = new Set(derived.map((s) => s.id));
+  for (const spot of district.spots) {
+    const pose = { x: spot.x, north: spot.north, floor: spot.floor, yaw: 0 };
+    const before = evalSpeakers(pose, district.speakers);
+    const after = evalSpeakers(pose, merged);
+    assert.ok(
+      after.presence > 0,
+      `spot ${spot.id} (${spot.kind}) must receive presence > 0 from merged speakers`,
+    );
+    if (before.presence > 0) {
+      explicitCoveredCount += 1;
+      assert.equal(
+        after.activeSpeaker,
+        before.activeSpeaker,
+        `explicitly covered spot ${spot.id} must retain activeSpeaker`,
+      );
+      assert.equal(
+        after.activeTheme,
+        before.activeTheme,
+        `explicitly covered spot ${spot.id} must retain activeTheme`,
+      );
+      assert.equal(
+        derivedIds.has(`derived-${spot.id}`),
+        false,
+        `explicitly covered spot ${spot.id} must not spawn a duplicate derived speaker`,
+      );
+    }
+  }
+  assert.equal(explicitCoveredCount, 22, 'expected 22 spots covered by explicit speakers');
+
+  // east-overlook-pavilion (and every coordinate-bearing overlay) must receive presence > 0
+  const eastPavilion = district.overlays.find((o) => o.id === 'east-overlook-pavilion');
+  assert.ok(eastPavilion, 'expected east-overlook-pavilion overlay');
+  const pavilionAfter = evalSpeakers(
+    { x: eastPavilion.x, north: eastPavilion.north, floor: eastPavilion.floor, yaw: 0 },
+    merged,
+  );
+  assert.ok(pavilionAfter.presence > 0, 'east-overlook-pavilion must receive presence > 0');
+  assert.equal(pavilionAfter.activeTheme, 'sky_carousel');
+
+  for (const overlay of district.overlays) {
+    if (
+      !Number.isFinite(overlay.x) ||
+      !Number.isFinite(overlay.north) ||
+      !Number.isFinite(overlay.floor)
+    ) {
+      continue;
+    }
+    const res = evalSpeakers(
+      { x: overlay.x, north: overlay.north, floor: overlay.floor, yaw: 0 },
+      merged,
+    );
+    assert.ok(res.presence > 0, `overlay ${overlay.id} must receive presence > 0`);
+  }
+});
+
+test('createCocoAudio invalidates cached merged speakers across loadDistrictArrival and loadDistrictNav', async () => {
+  const rootDir = fileURLToPath(new URL('..', import.meta.url));
+  const server = await createServer({
+    root: rootDir,
+    configFile: path.join(rootDir, 'vite.config.js'),
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+  });
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      const chunks = [];
+      let status = 200;
+      await new Promise((resolve, reject) => {
+        const req = { url: String(url), method: 'GET', headers: {} };
+        const res = {
+          setHeader() {},
+          getHeader() {},
+          writeHead(code) {
+            status = code;
+          },
+          set statusCode(code) {
+            status = code;
+          },
+          get statusCode() {
+            return status;
+          },
+          write(chunk) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          },
+          end(chunk) {
+            if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            resolve();
+          },
+        };
+        server.middlewares(req, res, (err) => {
+          if (err) reject(err);
+          else {
+            status = 404;
+            resolve();
+          }
+        });
+      });
+      const body = Buffer.concat(chunks);
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => JSON.parse(body.toString('utf8')),
+        arrayBuffer: async () =>
+          body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
+      };
+    };
+
+    const navMod = await server.ssrLoadModule('/shared/navigation-client.js');
+    const audioMod = await server.ssrLoadModule('/src/audio.js');
+    const { withMockWindow } = createMockAudioEnv();
+
+    await withMockWindow(async (env) => {
+      const audio = audioMod.createCocoAudio();
+      audio.unlock();
+
+      // Stage 1: Arrival-only state (spots loaded, explicit speakers not yet loaded).
+      // Derived speakers must wait until loadDistrictNav populates explicit speakers.
+      await navMod.loadDistrictArrival();
+      assert.equal(navMod.spots.length, district.spots.length);
+      assert.equal(navMod.speakers.length, 0);
+
+      const fiesta = district.spots.find((s) => s.id === 'fiesta-concert');
+      assert.ok(fiesta, 'expected fiesta-concert spot');
+      const stationaryPose = { x: fiesta.x, north: fiesta.north, floor: fiesta.floor, yaw: 0 };
+
+      audio.update(0.05, stationaryPose, []);
+      assert.equal(
+        audio.activeTheme,
+        '',
+        'arrival-only state must not activate derived speakers before explicit speakers load',
+      );
+
+      // Stage 2: Deferred nav resolves (populates explicit speakers and overlays).
+      // Next update at the exact same stationary pose must invalidate cache and activate theme.
+      await navMod.loadDistrictNav();
+      assert.equal(navMod.speakers.length, district.speakers.length);
+
+      env.advanceTo(0.2);
+      audio.update(0.05, stationaryPose, []);
+      assert.equal(
+        audio.activeTheme,
+        'carnival_mercado',
+        'stationary listener at fiesta-concert must activate derived theme immediately after loadDistrictNav',
+      );
+
+      // Verify explicit speaker precedence at plaza-ofrenda after split load
+      const ofrenda = district.spots.find((s) => s.id === 'plaza-ofrenda');
+      assert.ok(ofrenda, 'expected plaza-ofrenda spot');
+      const expectedOfrenda = evalSpeakers(
+        { x: ofrenda.x, north: ofrenda.north, floor: ofrenda.floor, yaw: 0 },
+        district.speakers,
+      );
+      env.advanceTo(0.4);
+      audio.update(0.05, { x: ofrenda.x, north: ofrenda.north, floor: ofrenda.floor, yaw: 0 }, []);
+      assert.equal(audio.activeSpeaker, expectedOfrenda.activeSpeaker);
+      assert.equal(audio.activeTheme, expectedOfrenda.activeTheme);
+
+      // Verify overlay coverage at east-overlook-pavilion after split load
+      const pavilion = district.overlays.find((o) => o.id === 'east-overlook-pavilion');
+      assert.ok(pavilion, 'expected east-overlook-pavilion overlay');
+      env.advanceTo(0.6);
+      audio.update(
+        0.05,
+        { x: pavilion.x, north: pavilion.north, floor: pavilion.floor, yaw: 0 },
+        [],
+      );
+      assert.equal(audio.activeTheme, 'sky_carousel');
+    });
+  } finally {
+    globalThis.fetch = prevFetch;
+    await server.close();
+  }
 });

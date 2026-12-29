@@ -82,9 +82,12 @@ export function projectVisitorAvailability(
   const busy = player?.status === 'busy';
   const actionable = Boolean(player) && !own && !isPeerBlocked;
   const available = actionable && !quiet && !busy;
+  const unavailableReason = isPeerBlocked ? 'blocked' : quiet ? 'quiet' : busy ? 'busy' : null;
   return {
     blocked: isPeerBlocked,
     quiet,
+    busy,
+    unavailableReason,
     canLocate: actionable,
     canFollow: available,
     canJump: available,

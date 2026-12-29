@@ -5,10 +5,12 @@ import draco3d from 'draco3dgltf';
 import * as THREE from 'three';
 import {
   buildGlb,
+  classifyGltfMaterial,
   inspectGlb,
   isFlatShadedPrimitive,
   optimizeCityGlbBuffer,
   parseGlb,
+  partitionMergedGeometryBySpatialGrid,
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
@@ -27,12 +29,12 @@ test('optimizeInstancingAsync + freezeStaticMatrices spatially batch ciudad.glb 
     if (obj.isMesh) initialMeshes++;
   });
   assert.ok(
-    initialMeshes >= 16_735,
-    `expected at least 16,735 static mesh instances in ciudad.glb, got ${initialMeshes}`,
+    initialMeshes >= 7_000,
+    `expected at least 7,000 static mesh instances in ciudad.glb, got ${initialMeshes}`,
   );
   assert.ok(
-    initialNodes > 17_000,
-    `expected >17,000 static nodes before batching, got ${initialNodes}`,
+    initialNodes > 8_000,
+    `expected >8,000 static nodes before batching, got ${initialNodes}`,
   );
 
   await optimizeInstancingAsync(city);
@@ -621,11 +623,15 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     0,
     `expected 0 duplicate Draco bufferViews in ciudad.glb, got ${stats.duplicateBufferViews}`,
   );
-  // Spatial chunking splits wide City_Static_Consolidated primitives into 140m XZ cells
-  // (893 instanced + ~452 spatially chunked consolidated primitives, ceiling <= 1,350).
+  // Offline material consolidation + 3-tier spatial chunking must stay under hard ceilings
+  // with at least 25% free headroom across primitives, unique vertices, raw bytes, and Brotli q9 bytes.
   assert.ok(
     stats.totalPrimitives <= 1_350,
     `expected spatially chunked primitive count <= 1,350, got ${stats.totalPrimitives}`,
+  );
+  assert.ok(
+    stats.totalPrimitives <= Math.floor(1_350 * 0.75),
+    `ciudad.glb primitives (${stats.totalPrimitives}) must keep at least 25% free headroom below 1,350`,
   );
   assert.equal(
     stats.totalDracoPrimitives,
@@ -637,6 +643,10 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     `expected raw GLB size under 2,400,000 B, got ${stats.rawBytes} B`,
   );
   assert.ok(
+    stats.rawBytes < Math.floor(2_400_000 * 0.75),
+    `ciudad.glb raw size (${stats.rawBytes} B) must keep at least 25% free headroom below 2,400,000 B`,
+  );
+  assert.ok(
     stats.jsonBytes < 813_152,
     `expected JSON chunk smaller than 813,152 B baseline, got ${stats.jsonBytes} B`,
   );
@@ -645,8 +655,16 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     `expected Brotli q9 size under 1,550,000 B, got ${stats.brotliBytes} B`,
   );
   assert.ok(
+    stats.brotliBytes < Math.floor(1_550_000 * 0.75),
+    `ciudad.glb Brotli q9 size (${stats.brotliBytes} B) must keep at least 25% free headroom below 1,550,000 B`,
+  );
+  assert.ok(
     stats.uniqueVertices <= 750_000,
     `expected welded unique vertex count <= 750,000, got ${stats.uniqueVertices}`,
+  );
+  assert.ok(
+    stats.uniqueVertices <= Math.floor(750_000 * 0.75),
+    `ciudad.glb unique vertices (${stats.uniqueVertices}) must keep at least 25% free headroom below 750,000`,
   );
   assert.ok(
     stats.uniquePrimitivesWithNormals >= 5 && stats.uniquePrimitivesWithNormals <= 100,
@@ -1321,7 +1339,8 @@ test('ciudad.glb runtime backface culling and PBR batch merging reduce draw call
     if (obj.isMesh) {
       originalByMesh.push({
         name: obj.material.name,
-        isOpenSheet: openSheetAllowlist.has(obj.material.name),
+        isOpenSheet:
+          openSheetAllowlist.has(obj.material.name) || obj.material.userData?.openSheet === true,
       });
     }
   });
@@ -1772,5 +1791,348 @@ test('isolating oversized primitives and scaling camera.far by preset cuts submi
   assert.ok(
     lowEastAlley < highEastAlley,
     `expected low preset (far=${GRAPHICS_PRESETS.low.drawDistance}) to cull distant triangles vs high (far=${GRAPHICS_PRESETS.high.drawDistance}): low=${lowEastAlley}, high=${highEastAlley}`,
+  );
+});
+
+test('weldPositions supports quantization-aware welding, removes degenerate triangles, and preserves COLOR_0 seams', () => {
+  // Triangle 0: valid unit triangle. Triangle 1: collapses to a degenerate line on 14-bit grid.
+  const positions = new Float32Array([
+    0, 0, 0, 100, 0, 0, 0, 100, 0,
+    // Near-coincident copies of (0,0,0) within 14-bit step (100 / 16383 = 0.0061)
+    0.001, 0, 0, 0.002, 0, 0, 50, 50, 0,
+  ]);
+  const indices = new Uint32Array([0, 1, 2, 3, 4, 5]);
+  const welded = weldPositions(positions, indices, { quantizationBits: 14 });
+  assert.equal(welded.indices.length, 3, 'degenerate triangle must be dropped after welding');
+  assert.equal(welded.positions.length / 3, 3, 'unreferenced vertices must be compacted away');
+
+  // Vertices at the exact same position with DIFFERENT colors must NOT be welded together.
+  const seamPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0]);
+  const seamIdx = new Uint32Array([0, 1, 2, 3, 4, 5]);
+  const seamColors = new Uint16Array([
+    65535, 0, 0, 65535, 65535, 0, 0, 65535, 65535, 0, 0, 65535, 0, 0, 65535, 65535, 0, 0, 65535,
+    65535, 0, 0, 65535, 65535,
+  ]);
+  const weldedSeam = weldPositions(seamPos, seamIdx, {
+    quantizationBits: 14,
+    colors: seamColors,
+    colorComponents: 4,
+  });
+  assert.equal(weldedSeam.indices.length, 6, 'both colored triangles must be preserved');
+  assert.equal(
+    weldedSeam.positions.length / 3,
+    6,
+    'coincident vertices with distinct COLOR_0 values must not be welded across material seams',
+  );
+  assert.equal(weldedSeam.colors.length, 24);
+});
+
+test('partitionMergedGeometryBySpatialGrid routes sparse cells through 2x2 coarse, 4x4 super-cells, and whole-bucket fallback', () => {
+  // Build triangles in distinct XZ cells:
+  // - Cell (0, 0): 6 tris -> meets minCellTriangles (5) -> fine cell f:0,0
+  // - Cells (2, 0) & (3, 0): 3 tris each -> 2x2 coarse c:1,0 has 6 tris -> meets minCoarseTriangles (5)
+  // - Cells (4, 0) & (6, 0): 3 tris each -> coarse c:2,0 (3) + c:3,0 (3) -> 4x4 super s:1,0 has 6 tris -> meets minSuperTriangles (5)
+  // - Cells (100, 100) & (-100, -100): 1 tri each -> super cells under floor -> whole-bucket fallback
+  const coords = [];
+  const indices = [];
+  function addTrisInCell(gx, gz, count) {
+    const baseX = gx * 100 + 10;
+    const baseZ = gz * 100 + 10;
+    for (let t = 0; t < count; t++) {
+      const v = coords.length / 3;
+      coords.push(baseX, 0, baseZ, baseX + 1, 0, baseZ, baseX, 1, baseZ);
+      indices.push(v, v + 1, v + 2);
+    }
+  }
+  addTrisInCell(0, 0, 6);
+  addTrisInCell(2, 0, 3);
+  addTrisInCell(3, 0, 3);
+  addTrisInCell(4, 0, 3);
+  addTrisInCell(6, 0, 3);
+  addTrisInCell(100, 100, 1);
+  addTrisInCell(-100, -100, 1);
+
+  const chunks = partitionMergedGeometryBySpatialGrid(
+    new Float32Array(coords),
+    null,
+    new Uint32Array(indices),
+    {
+      cellSize: 100,
+      minSplitTriangles: 5,
+      minCellTriangles: 5,
+      minCoarseTriangles: 5,
+      minSuperTriangles: 5,
+    },
+  );
+  const byTag = new Map(chunks.map((c) => [c.spatialCell, c.indices.length / 3]));
+  assert.equal(byTag.get('f:0,0'), 6, 'dense fine cell must stay fine');
+  assert.equal(byTag.get('c:1,0'), 6, 'adjacent sparse fine cells must merge into 2x2 coarse cell');
+  assert.equal(
+    byTag.get('s:1,0'),
+    6,
+    'adjacent sparse coarse cells must merge into 4x4 super-cell',
+  );
+  assert.equal(byTag.get('fallback'), 2, 'isolated tiny super-cells must merge into fallback');
+  assert.equal(chunks.length, 4);
+});
+
+test('optimizeCityGlbBuffer merges compatible flat PBR and proportional emissive materials into COLOR_0 primitives idempotently', async () => {
+  const encModule = await draco3d.createEncoderModule({});
+  const decModule = await draco3d.createDecoderModule({});
+
+  const triA = await encodeTestDracoMesh(
+    encModule,
+    new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]),
+    null,
+    new Uint32Array([0, 1, 2]),
+  );
+  const triB = await encodeTestDracoMesh(
+    encModule,
+    new Float32Array([3, 0, 0, 5, 0, 0, 3, 2, 0]),
+    null,
+    new Uint32Array([0, 1, 2]),
+  );
+
+  const materials = [
+    {
+      name: 'Coco | rose',
+      doubleSided: true,
+      pbrMetallicRoughness: { baseColorFactor: [0.8, 0.1, 0.2, 1], roughnessFactor: 0.8 },
+    },
+    {
+      name: 'Coco | blue',
+      doubleSided: true,
+      pbrMetallicRoughness: { baseColorFactor: [0.1, 0.2, 0.9, 1], roughnessFactor: 0.8 },
+    },
+    {
+      name: 'Coco | amber',
+      doubleSided: true,
+      pbrMetallicRoughness: { baseColorFactor: [1.0, 0.5, 0.1, 1], roughnessFactor: 0.3 },
+      emissiveFactor: [1.0, 0.5, 0.1],
+      extensions: { KHR_materials_emissive_strength: { emissiveStrength: 3.0 } },
+    },
+    {
+      name: 'Coco | aqua',
+      doubleSided: true,
+      pbrMetallicRoughness: { baseColorFactor: [0.1, 1.0, 0.9, 1], roughnessFactor: 0.3 },
+      emissiveFactor: [0.1, 1.0, 0.9],
+      extensions: { KHR_materials_emissive_strength: { emissiveStrength: 1.5 } },
+    },
+  ];
+  assert.equal(
+    classifyGltfMaterial(materials[0], 0).key,
+    classifyGltfMaterial(materials[1], 1).key,
+  );
+  assert.equal(
+    classifyGltfMaterial(materials[2], 2).key,
+    classifyGltfMaterial(materials[3], 3).key,
+  );
+
+  const input = buildSyntheticDracoGlb({
+    materials,
+    buffers: [triA.bytes, triB.bytes],
+    accessors: [
+      { componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [2, 2, 0] },
+      { componentType: 5123, count: 3, type: 'SCALAR' },
+      { componentType: 5126, count: 3, type: 'VEC3', min: [3, 0, 0], max: [5, 2, 0] },
+      { componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+    meshes: [
+      {
+        name: 'Archetype | TestSpire',
+        primitives: [
+          {
+            attributes: { POSITION: 0 },
+            indices: 1,
+            material: 0,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: triA.dracoAttrs },
+            },
+          },
+          {
+            attributes: { POSITION: 2 },
+            indices: 3,
+            material: 1,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 1, attributes: triB.dracoAttrs },
+            },
+          },
+          {
+            attributes: { POSITION: 0 },
+            indices: 1,
+            material: 2,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: triA.dracoAttrs },
+            },
+          },
+          {
+            attributes: { POSITION: 2 },
+            indices: 3,
+            material: 3,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 1, attributes: triB.dracoAttrs },
+            },
+          },
+        ],
+      },
+    ],
+    nodes: [
+      { name: 'Spire_1', mesh: 0, translation: [0, 0, 0] },
+      { name: 'Spire_2', mesh: 0, translation: [20, 0, 0] },
+    ],
+    sceneNodes: [0, 1],
+  });
+
+  const pass1 = await optimizeCityGlbBuffer(input);
+  const { gltf, bin } = parseGlb(pass1);
+  assert.equal(gltf.meshes.length, 1);
+  assert.equal(
+    gltf.meshes[0].primitives.length,
+    2,
+    'expected 4 compatible flat primitives merged into 2 COLOR_0 primitives (1 diffuse + 1 emissive)',
+  );
+  assert.equal(gltf.materials.length, 2, 'unused source materials must be pruned');
+
+  const emissivePrim = gltf.meshes[0].primitives.find(
+    (p) => gltf.materials[p.material].extras?.emissiveVColor === true,
+  );
+  assert.ok(emissivePrim, 'expected merged emissive COLOR_0 primitive');
+  assert.notEqual(emissivePrim.attributes.COLOR_0, undefined);
+  const emissiveMat = gltf.materials[emissivePrim.material];
+  assert.equal(emissiveMat.extensions.KHR_materials_emissive_strength.emissiveStrength, 3.0);
+
+  // Decode Draco COLOR_0 and verify normalized emissive scale in alpha (3.0/3.0=1.0 and 1.5/3.0=0.5).
+  const ext = emissivePrim.extensions.KHR_draco_mesh_compression;
+  const bv = gltf.bufferViews[ext.bufferView];
+  const bytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+  const decoder = new decModule.Decoder();
+  const decBuf = new decModule.DecoderBuffer();
+  const dmesh = new decModule.Mesh();
+  try {
+    decBuf.Init(new Int8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), bytes.byteLength);
+    assert.ok(decoder.DecodeBufferToMesh(decBuf, dmesh).ok());
+    const colAttr = decoder.GetAttributeByUniqueId(dmesh, ext.attributes.COLOR_0);
+    const colArr = new decModule.DracoUInt16Array();
+    try {
+      decoder.GetAttributeUInt16ForAllPoints(dmesh, colAttr, colArr);
+      const alphas = new Set();
+      for (let i = 0; i < dmesh.num_points(); i++) {
+        alphas.add(Math.round((colArr.GetValue(i * 4 + 3) / 65535) * 10) / 10);
+      }
+      assert.deepEqual(
+        [...alphas].sort(),
+        [0.5, 1],
+        'expected normalized emissive scales in alpha',
+      );
+    } finally {
+      decModule.destroy(colArr);
+    }
+  } finally {
+    decModule.destroy(dmesh);
+    decModule.destroy(decBuf);
+    decModule.destroy(decoder);
+  }
+
+  const pass2 = await optimizeCityGlbBuffer(pass1);
+  assert.equal(Buffer.compare(pass1, pass2), 0, 'offline COLOR_0 merging must be idempotent');
+});
+
+test('optimizeInstancingAsync wires emissive vColor shader for offline vertex-colored emissive materials and composes with BatchedMesh instance colors', async () => {
+  const root = new THREE.Group();
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const vCount = boxGeo.getAttribute('position').count;
+  const colArr = new Uint16Array(vCount * 4).fill(65535);
+  boxGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 4, true));
+
+  // Single offline vertex-colored emissive material -> stays on its own material with emissive shader hook applied.
+  const singleVColEmissive = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_Emissive_Double_r80_m100',
+    color: 0xffffff,
+    emissive: 0xffffff,
+    emissiveIntensity: 1.12,
+    roughness: 0.8,
+    metalness: 1,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
+  singleVColEmissive.userData = { offlineVertexColor: true, emissiveVColor: true, openSheet: true };
+
+  // Two compatible offline vertex-colored emissive materials with different emissiveIntensity -> merge at runtime
+  // while preserving vertexColors=true and passing (1, 1, 1, emissiveIntensity) via setColorAt().
+  const vcolLampA = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_Emissive_A',
+    color: 0xffffff,
+    emissive: 0xffffff,
+    emissiveIntensity: 2.7,
+    roughness: 0.3,
+    metalness: 1,
+    vertexColors: true,
+    side: THREE.FrontSide,
+  });
+  vcolLampA.userData = { offlineVertexColor: true, emissiveVColor: true };
+  const vcolLampB = new THREE.MeshStandardMaterial({
+    name: 'Coco | VCol_Emissive_B',
+    color: 0xffffff,
+    emissive: 0xffffff,
+    emissiveIntensity: 1.8,
+    roughness: 0.3,
+    metalness: 1,
+    vertexColors: true,
+    side: THREE.FrontSide,
+  });
+  vcolLampB.userData = { offlineVertexColor: true, emissiveVColor: true };
+
+  root.add(
+    new THREE.Mesh(boxGeo, singleVColEmissive),
+    new THREE.Mesh(boxGeo, vcolLampA),
+    new THREE.Mesh(boxGeo, vcolLampB),
+  );
+
+  await optimizeInstancingAsync(root);
+
+  const batches = [];
+  root.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+  });
+  assert.equal(
+    batches.length,
+    2,
+    `expected 2 batches (1 single + 1 merged), got ${batches.length}`,
+  );
+
+  const petalBatch = batches.find((b) => b.material === singleVColEmissive);
+  assert.ok(petalBatch, 'expected standalone offline vertex-colored emissive batch');
+  assert.equal(
+    petalBatch.material.side,
+    THREE.DoubleSide,
+    'openSheet userData must preserve DoubleSide',
+  );
+  const petalShader = { fragmentShader: '#include <emissivemap_fragment>' };
+  petalBatch.material.onBeforeCompile(petalShader);
+  assert.ok(
+    petalShader.fragmentShader.includes('totalEmissiveRadiance *= vColor.rgb * vColor.a;'),
+    'standalone offline vertex-colored emissive material must inject vColor emissive shader hook',
+  );
+
+  const mergedLampBatch = batches.find((b) => b.name.includes('Merged_Emissive_Front'));
+  assert.ok(mergedLampBatch, 'expected runtime-merged offline vertex-colored emissive batch');
+  assert.equal(mergedLampBatch.material.vertexColors, true, 'merged batch must keep vertexColors');
+  const c0 = new THREE.Vector4();
+  const c1 = new THREE.Vector4();
+  mergedLampBatch.getColorAt(0, c0);
+  mergedLampBatch.getColorAt(1, c1);
+  assert.ok(
+    Math.abs(c0.x - 1) < 1e-5 &&
+      Math.abs(c0.y - 1) < 1e-5 &&
+      Math.abs(c0.z - 1) < 1e-5 &&
+      Math.abs(c0.w - 2.7) < 1e-4,
+    `expected (1,1,1,2.7) instance color for vertex-colored emissive A, got ${c0.toArray()}`,
+  );
+  assert.ok(
+    Math.abs(c1.x - 1) < 1e-5 &&
+      Math.abs(c1.y - 1) < 1e-5 &&
+      Math.abs(c1.z - 1) < 1e-5 &&
+      Math.abs(c1.w - 1.8) < 1e-4,
+    `expected (1,1,1,1.8) instance color for vertex-colored emissive B, got ${c1.toArray()}`,
   );
 });
