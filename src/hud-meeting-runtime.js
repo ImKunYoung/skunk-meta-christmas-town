@@ -50,7 +50,7 @@ import {
 } from './focus.js';
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { setInlineStatusState } from './inline-status.js';
-import { sharedSlideImageLoader } from './slide-image-loader.js';
+import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
 import { createVoiceZoneShellController } from './voice-zone-shell.js';
 
@@ -463,9 +463,13 @@ export function createPrivateZoneHudController({
   getPointer = null,
   isLocalPointerEnabled = () => false,
   isDeckUploadInFlight = () => false,
-  slideImageLoader = sharedSlideImageLoader,
+  slideImageLoader = undefined,
   getSelfId = null,
   getIsRoomHost = null,
+  getSessionToken = null,
+  fetchFn = null,
+  createObjectURL = null,
+  revokeObjectURL = null,
   onVoteOption = null,
   onTimerComplete = null,
   onBoardCollapsed = null,
@@ -530,6 +534,27 @@ export function createPrivateZoneHudController({
   let lastTimerResetDisabled = null;
   const pollOptionMap = new Map();
   let previousPollOptionKeys = [];
+  const hasCustomImageLoaderOpts =
+    typeof getSessionToken === 'function' ||
+    typeof fetchFn === 'function' ||
+    typeof createObjectURL === 'function' ||
+    typeof revokeObjectURL === 'function';
+  const activeSlideImageLoader =
+    slideImageLoader ??
+    (hasCustomImageLoaderOpts
+      ? createSlideImageLoader({
+          getSessionToken,
+          fetchFn,
+          createObjectURL,
+          revokeObjectURL,
+        })
+      : sharedSlideImageLoader);
+
+  function clearSlideImageCache() {
+    activeSlideImageLoader?.clear?.();
+    resetSlideImageElements();
+  }
+
   let cachedSlideBodyRect = null;
 
   function invalidateSlideBodyRect() {
@@ -2325,9 +2350,15 @@ export function createPrivateZoneHudController({
         });
       }
       if (slideImageEl) {
-        slideImageEl.src = url;
-        slideImageEl.alt = alt;
-        slideImageEl.hidden = false;
+        if (url) {
+          slideImageEl.src = url;
+          slideImageEl.alt = alt;
+          slideImageEl.hidden = false;
+        } else {
+          slideImageEl.hidden = true;
+          slideImageEl.alt = '';
+          slideImageEl.removeAttribute?.('src');
+        }
       }
       if (announce && status === 'loaded') {
         announcer?.announcePolite?.(translate('meeting.slideImageLoadedAnnounce'), {
@@ -2396,8 +2427,8 @@ export function createPrivateZoneHudController({
   }
 
   function retrySlideImage() {
-    if (!activeSlideImageUrl || !slideImageLoader?.retry) return null;
-    return slideImageLoader.retry(activeSlideImageUrl);
+    if (!activeSlideImageUrl || !activeSlideImageLoader?.retry) return null;
+    return activeSlideImageLoader.retry(activeSlideImageUrl);
   }
 
   function renderSlide(zone, slideOverride = null) {
@@ -2500,23 +2531,26 @@ export function createPrivateZoneHudController({
         activeSlideImageUrl = url;
         activeSlideImageAlt = altText;
         unsubscribeSlideImage =
-          slideImageLoader?.subscribe?.(url, (state) => {
+          activeSlideImageLoader?.subscribe?.(url, (state) => {
             if (activeSlideImageUrl !== url) return;
             const changed = lastAnnouncedSlideImageState !== state.status;
             lastAnnouncedSlideImageState = state.status;
-            applySlideImageState(state.status, url, activeSlideImageAlt, { announce: changed });
+            applySlideImageState(state.status, state.src ?? '', activeSlideImageAlt, {
+              announce: changed,
+            });
           }) ?? null;
       } else {
         activeSlideImageAlt = altText;
       }
-      const imageState = slideImageLoader?.load?.(url) ?? {
+      const imageState = activeSlideImageLoader?.load?.(url) ?? {
         url,
+        src: url,
         status: 'idle',
         image: null,
         errorAt: null,
       };
       lastAnnouncedSlideImageState = imageState.status;
-      applySlideImageState(imageState.status, url, altText, { announce: false });
+      applySlideImageState(imageState.status, imageState.src ?? '', altText, { announce: false });
     } else {
       resetSlideImageElements();
     }
@@ -2887,7 +2921,9 @@ export function createPrivateZoneHudController({
     getSlideBodyRect,
     invalidateSlideBodyRect,
     refreshLocale: shell.refreshLocale,
-    reset: () => {
+    clearSlideImageCache,
+    reset() {
+      clearSlideImageCache();
       invalidateSlideBodyRect();
       shell.reset();
     },
@@ -3836,7 +3872,7 @@ export function createPrivateMeetingRuntime({
   getIsRoomHost = () => false,
   getWorld = () => null,
   getRoomId = () => null,
-  getSessionToken = () => null,
+  getSessionToken = null,
   triggerMeetingSlideAction = null,
   triggerMeetingDeckReset = null,
   triggerMeetingSlideAltUpdate = null,
@@ -3846,6 +3882,8 @@ export function createPrivateMeetingRuntime({
   triggerMeetingWhiteboardAction = null,
   triggerMeetingPointerAction = null,
   fetchFn = typeof fetch === 'function' ? (...args) => fetch(...args) : null,
+  createObjectURL = null,
+  revokeObjectURL = null,
   clearInput = null,
   checkInteractions = null,
   playBell = null,
@@ -3868,8 +3906,21 @@ export function createPrivateMeetingRuntime({
   cancelAnimationFrameFn = typeof cancelAnimationFrame === 'function'
     ? (id) => cancelAnimationFrame(id)
     : null,
-  slideImageLoader = sharedSlideImageLoader,
+  slideImageLoader = undefined,
 } = {}) {
+  const runtimeSlideImageLoader =
+    slideImageLoader ??
+    (createObjectURL || revokeObjectURL
+      ? createSlideImageLoader({
+          getSessionToken,
+          fetchFn,
+          createObjectURL,
+          revokeObjectURL,
+        })
+      : sharedSlideImageLoader);
+  if (!slideImageLoader && runtimeSlideImageLoader === sharedSlideImageLoader && getSessionToken) {
+    sharedSlideImageLoader.setSessionTokenProvider?.(getSessionToken);
+  }
   const meetingPresenters = new Map();
   const meetingPolls = new Map();
   const meetingTimers = new Map();
@@ -4267,7 +4318,7 @@ export function createPrivateMeetingRuntime({
     getPointer: getMeetingPointer,
     isLocalPointerEnabled: () => localPointerEnabled,
     isDeckUploadInFlight: () => deckUploadInFlight,
-    slideImageLoader,
+    slideImageLoader: runtimeSlideImageLoader,
     getSelfId: () => getSelf?.()?.id ?? null,
     getIsRoomHost: () => Boolean(getIsRoomHost?.()),
     onVoteOption: (spotId, optionIndex, pollId) => {
@@ -5308,6 +5359,7 @@ export function createPrivateMeetingRuntime({
 
   function hydrateWelcomeSnapshot(snapshot) {
     if (!snapshot) return;
+    controller.clearSlideImageCache?.();
     if (snapshot.meetingDecks && typeof snapshot.meetingDecks === 'object') {
       getWorld?.()?.setMeetingDecks?.(snapshot.meetingDecks, snapshot.meetingSlides ?? null);
     }
@@ -5437,6 +5489,7 @@ export function createPrivateMeetingRuntime({
           announcer: packetAnnouncer,
           onDeckUpdated: (_deck, slide, spot) => {
             setDeckErrorMessage('', { announce: false });
+            controller.clearSlideImageCache?.();
             controller.cancelDeckResetConfirm();
             controller.syncSlide(spot.id, slide);
           },
@@ -5719,6 +5772,7 @@ export function createPrivateMeetingRuntime({
       if (localPointerEnabled) disableLocalPointer({ emitHide: true });
       controller.collapsePanels(options);
     },
+    clearSlideImageCache: () => controller.clearSlideImageCache?.(),
     handleEscape: () => controller.handleEscape(),
     reset,
   };
