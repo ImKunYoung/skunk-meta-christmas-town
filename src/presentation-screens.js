@@ -1,0 +1,391 @@
+import * as THREE from 'three';
+import {
+  benchCount,
+  doorwayCount,
+  eventCount,
+  meetingScreens as meetingScreenDefs,
+  npcs as npcDefs,
+  spots as spotDefs,
+} from '../shared/navigation.js';
+import { getLocale } from './i18n-core.js';
+
+/**
+ * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
+ * Pressing [E] cycles live canvas-rendered slides right on the 3D conference room wall!
+ */
+function buildPresentationSlides(locale = getLocale()) {
+  const npcCount = npcDefs.length;
+  const cafeCount = spotDefs.filter((s) => s.kind === 'cafe').length;
+  const entranceCount = doorwayCount;
+
+  if (locale === 'ko') {
+    return [
+      {
+        title: 'CIUDAD DE LOS MUERTOS · 도시 안내',
+        subtitle: 'Casa del Consejo · 죽은 자들의 땅 마스터플랜',
+        bullets: [
+          `• 500m × 500m 야경 도시 · ${entranceCount}개 건물 입구 자유 입장`,
+          `• 구불구불한 골목길 & ${benchCount}개 휴식 벤치 · ${cafeCount}개 테마 카페`,
+          '• Estación Central 중앙역 · 순환 트램 3대 · 케이블카 2노선',
+          '• 슈퍼마켓 2곳 · 컨퍼런스 회의실 2곳 · 촛불 성소 · 수정 동굴',
+        ],
+        accent: '#ff66d9',
+        footer: (i, n) => `슬라이드 ${i + 1} / ${n}`,
+      },
+      {
+        title: '트램 & 스카이 케이블카 노선',
+        subtitle: '실시간 순환 트램 & Teleférico 운행 안내',
+        bullets: [
+          '• 트램 순환: 중앙역 → 동쪽 전망역 → 북쪽 성소역 → 서쪽 시장역',
+          '• 마리골드 다리 위 이중 철교를 가로지르는 파노라마 야경',
+          '• 케이블카 1호선: 왕관 전망대 ↔ 별빛 정상 (Mirador Estrellas)',
+          '• 케이블카 2호선: 왕관 전망대 ↔ 스카이 회의실 (Sala Mirador)',
+        ],
+        accent: '#45fff4',
+        footer: (i, n) => `슬라이드 ${i + 1} / ${n}`,
+      },
+      {
+        title: 'DÍA DE MUERTOS 축제 & 주민',
+        subtitle: '거리마다 펼쳐지는 인터랙티브 이벤트와 NPC',
+        bullets: [
+          `• ${npcCount}명의 개성 넘치는 해골 NPC (마리아치·바리스타·기관사·점장)`,
+          `• ${eventCount}개 거리 이벤트: 꽃잎 회오리·풍등·불꽃놀이·기타 세레나데`,
+          '• 슈퍼마켓 Pan de Muerto 시식 & Café de Olla 휴식 모드',
+          '• 회의실 테이블에 둘러앉아 근접 음성 채팅으로 실시간 회의!',
+        ],
+        accent: '#ffc845',
+        footer: (i, n) => `슬라이드 ${i + 1} / ${n}`,
+      },
+      {
+        title: '팀 브레인스토밍 · 회의 보드',
+        subtitle: '마이크를 켜고 동료들과 함께 대화해 보세요',
+        bullets: [
+          '• 안건 1: 오늘의 도시 탐험 코스 정하기 (트램 투어 추천!)',
+          '• 안건 2: 최고의 야경 카페 & 벤치 스팟 투표하기',
+          '• 안건 3: Mirador de las Estrellas에서 단체 불꽃놀이 보기',
+          '• E 키를 다시 누르면 다음 슬라이드로 전환됩니다 ✦',
+        ],
+        accent: '#a682ff',
+        footer: (i, n) => `슬라이드 ${i + 1} / ${n}`,
+      },
+    ];
+  }
+
+  return [
+    {
+      title: 'CIUDAD DE LOS MUERTOS · CITY OVERVIEW',
+      subtitle: 'Casa del Consejo · Land of the Dead Masterplan',
+      bullets: [
+        `• 500m × 500m illuminated city · ${entranceCount} enterable doorways`,
+        `• Winding alleys & ${benchCount} benches · ${cafeCount} themed cafés`,
+        '• Estación Central · 3 circulating trolleys · 2 cable car lines',
+        '• 2 markets · 2 conference rooms · Candle Sanctuary · Cenote Cave',
+      ],
+      accent: '#ff66d9',
+      footer: (i, n) => `SLIDE ${i + 1} / ${n}`,
+    },
+    {
+      title: 'TRANVÍA & TELEFÉRICO OPERATIONS',
+      subtitle: 'Live Circulating Trolley & Sky Cable Car Routes',
+      bullets: [
+        '• Trolley Loop: Central → East Overlook → North → West Market',
+        '• Panoramic double-viaduct crossing above Puente de Flores',
+        '• Cable Car 1: Crown Hub ↔ Mirador de las Estrellas Summit',
+        '• Cable Car 2: Crown Hub ↔ Sala Mirador Sky Conference',
+      ],
+      accent: '#45fff4',
+      footer: (i, n) => `SLIDE ${i + 1} / ${n}`,
+    },
+    {
+      title: 'DÍA DE MUERTOS FESTIVAL & RESIDENTS',
+      subtitle: 'Interactive Street Events & Skeleton NPCs City-Wide',
+      bullets: [
+        `• ${npcCount} animated skeleton NPCs (mariachis, baristas & conductors)`,
+        `• ${eventCount} street events: petal swirls, lanterns, fireworks & serenades`,
+        '• Pan de Muerto market checkout & Café de Olla lounge seating',
+        '• Pull up a conference chair and talk live with proximity voice!',
+      ],
+      accent: '#ffc845',
+      footer: (i, n) => `SLIDE ${i + 1} / ${n}`,
+    },
+    {
+      title: 'TEAM BRAINSTORMING · MEETING BOARD',
+      subtitle: 'Toggle Mic On to chat live with fellow visitors',
+      bullets: [
+        '• Agenda 1: Pick today’s walking & scenic trolley tour route',
+        '• Agenda 2: Vote on the best night-view café & bench spot',
+        '• Agenda 3: Watch the fireworks finale at Mirador de las Estrellas',
+        '• Press E again to advance to the next presentation slide ✦',
+      ],
+      accent: '#a682ff',
+      footer: (i, n) => `SLIDE ${i + 1} / ${n}`,
+    },
+  ];
+}
+
+function drawFittedText(ctx, text, x, y, maxWidth, fontSize, weight = '') {
+  let size = fontSize;
+  const prefix = weight ? `${weight} ` : '';
+  ctx.font = `${prefix}${size}px "Segoe UI", sans-serif`;
+  while (size > 12 && ctx.measureText(text).width > maxWidth) {
+    size -= 1;
+    ctx.font = `${prefix}${size}px "Segoe UI", sans-serif`;
+  }
+  ctx.fillText(text, x, y, maxWidth);
+}
+
+const DEFAULT_MEETING_SCREEN_MOUNTS = [
+  // Mount right in front of the back-wall screen frames inside BOTH Meeting Rooms!
+  // Casa del Consejo: (154, 64, -3.6), d=13.5 -> back wall screen at north = 64 + 6.75 - 0.58 = 70.17, y = -3.6 + 2.55 = -1.05
+  { spotId: 'meeting-consejo', x: 154, y: -1.05, north: 70.14 },
+  // Sala Mirador: (186, 182, 8.1), d=10.5 -> back wall screen at north = 182 + 5.25 - 0.58 = 186.67, y = 8.1 + 2.55 = 10.65
+  { spotId: 'meeting-mirador', x: 186, y: 10.65, north: 186.64 },
+];
+
+export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
+  const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
+  const screens = new Map();
+
+  function currentSlides() {
+    return buildPresentationSlides(getLocale());
+  }
+
+  function normalizeSlideIndex(index, length) {
+    const n = Number.isFinite(index) ? Math.trunc(index) : 0;
+    return ((n % length) + length) % length;
+  }
+
+  function stripBulletPrefix(line) {
+    return String(line ?? '').replace(/^\s*•\s*/, '');
+  }
+
+  function getScreenSlides(screen) {
+    return screen?.customDeck?.slides?.length ? screen.customDeck.slides : currentSlides();
+  }
+
+  function formatSlideFooter(slide, idx, total) {
+    if (typeof slide.footer === 'function') return slide.footer(idx, total);
+    return getLocale() === 'ko' ? `슬라이드 ${idx + 1} / ${total}` : `SLIDE ${idx + 1} / ${total}`;
+  }
+
+  function formatSlidePayload(screen, slides, idx) {
+    const s = slides[idx];
+    const isImage = s.kind === 'image';
+    return {
+      spotId: screen.spotId,
+      index: idx,
+      total: slides.length,
+      kind: isImage ? 'image' : 'text',
+      title: s.title || '',
+      subtitle: isImage ? '' : s.subtitle || '',
+      bullets: isImage || !Array.isArray(s.bullets) ? [] : s.bullets.map(stripBulletPrefix),
+      url: isImage ? s.url || null : null,
+      alt: isImage ? s.alt || '' : '',
+      footer: formatSlideFooter(s, idx, slides.length),
+      deckId: screen.customDeck?.id ?? null,
+      deckTitle: screen.customDeck?.title ?? '',
+      deckUpdatedByName: screen.customDeck?.updatedByName ?? '',
+      isCustomDeck: Boolean(screen.customDeck),
+    };
+  }
+
+  function renderScreen(screen) {
+    const slides = getScreenSlides(screen);
+    const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
+    screen.slideIdx = idx;
+    const s = slides[idx];
+    const { ctx, tex } = screen;
+    const accent = s.accent || '#45fff4';
+    const grad = ctx.createLinearGradient(0, 0, 768, 384);
+    grad.addColorStop(0, '#160d32');
+    grad.addColorStop(1, '#2b1854');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 768, 384);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(14, 14, 740, 356);
+    const footerText = formatSlideFooter(s, idx, slides.length);
+    if (s.kind === 'image' && s.url) {
+      const boxX = 28;
+      const boxY = 26;
+      const boxW = 712;
+      const boxH = 296;
+      ctx.fillStyle = '#0d0720';
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      let cached = screen.imageCache.get(s.url);
+      if (!cached && typeof Image === 'function') {
+        const deckId = screen.customDeck?.id ?? null;
+        const img = new Image();
+        cached = { img, status: 'loading' };
+        screen.imageCache.set(s.url, cached);
+        img.onload = () => {
+          cached.status = 'loaded';
+          if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
+            renderScreen(screen);
+          }
+        };
+        img.onerror = () => {
+          cached.status = 'error';
+          if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
+            renderScreen(screen);
+          }
+        };
+        img.src = s.url;
+      }
+      if (
+        cached?.status === 'loaded' &&
+        cached.img.naturalWidth > 0 &&
+        cached.img.naturalHeight > 0
+      ) {
+        const iw = cached.img.naturalWidth;
+        const ih = cached.img.naturalHeight;
+        const scale = Math.min(boxW / iw, boxH / ih);
+        const dw = Math.max(1, Math.round(iw * scale));
+        const dh = Math.max(1, Math.round(ih * scale));
+        const dx = boxX + Math.round((boxW - dw) / 2);
+        const dy = boxY + Math.round((boxH - dh) / 2);
+        ctx.drawImage?.(cached.img, dx, dy, dw, dh);
+      } else {
+        ctx.fillStyle = '#ffe5b0';
+        drawFittedText(ctx, s.alt || s.title || '', 48, 178, 672, 20);
+      }
+      ctx.fillStyle = accent;
+      drawFittedText(ctx, s.title || '', 34, 352, 550, 18, 'bold');
+      ctx.fillStyle = '#c8b2e8';
+      ctx.font = 'bold 16px "Segoe UI", sans-serif';
+      ctx.fillText(footerText, 605, 352, 125);
+    } else {
+      ctx.fillStyle = accent;
+      drawFittedText(ctx, s.title || '', 42, 68, 684, 26, 'bold');
+      ctx.fillStyle = '#ffe5b0';
+      if (s.subtitle) {
+        drawFittedText(ctx, s.subtitle, 42, 106, 684, 20);
+      }
+      ctx.fillStyle = '#f5e8ff';
+      const bullets = Array.isArray(s.bullets) ? s.bullets : [];
+      const bulletStep = bullets.length > 4 ? 32 : 44;
+      const bulletStartY = s.subtitle ? 156 : 126;
+      bullets.forEach((line, i) => {
+        const text = /^\s*•/.test(line) ? line : `• ${line}`;
+        drawFittedText(
+          ctx,
+          text,
+          44,
+          bulletStartY + i * bulletStep,
+          680,
+          bullets.length > 4 ? 17 : 19,
+        );
+      });
+      ctx.fillStyle = '#c8b2e8';
+      ctx.font = 'bold 16px "Segoe UI", sans-serif';
+      ctx.fillText(footerText, 605, 348, 125);
+    }
+    tex.needsUpdate = true;
+    return formatSlidePayload(screen, slides, idx);
+  }
+
+  function syncMounts(nextMounts) {
+    const list = nextMounts?.length ? nextMounts : DEFAULT_MEETING_SCREEN_MOUNTS;
+    for (const mount of list) {
+      if (!mount?.spotId || screens.has(mount.spotId)) continue;
+      const canvas = document.createElement('canvas');
+      canvas.width = 768;
+      canvas.height = 384;
+      const ctx = canvas.getContext('2d');
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: tex });
+      const mesh = new THREE.Mesh(planeGeo, mat);
+      mesh.position.set(mount.x, mount.y, -mount.north);
+      scene.add(mesh);
+      const screen = {
+        spotId: mount.spotId,
+        canvas,
+        ctx,
+        tex,
+        mat,
+        mesh,
+        slideIdx: 0,
+        customDeck: null,
+        imageCache: new Map(),
+      };
+      renderScreen(screen);
+      screens.set(mount.spotId, screen);
+    }
+  }
+
+  syncMounts(mounts);
+
+  function resolveScreen(spotId) {
+    if (spotId === undefined || spotId === null) {
+      return screens.values().next().value ?? null;
+    }
+    return typeof spotId === 'string' ? (screens.get(spotId) ?? null) : null;
+  }
+
+  return {
+    getSlide(spotId) {
+      const screen = resolveScreen(spotId);
+      if (!screen) return null;
+      const slides = getScreenSlides(screen);
+      const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
+      return formatSlidePayload(screen, slides, idx);
+    },
+    getSlides() {
+      const result = {};
+      for (const [spotId, screen] of screens) {
+        result[spotId] = screen.slideIdx;
+      }
+      return result;
+    },
+    setSlide(spotId, index) {
+      const screen = resolveScreen(spotId);
+      if (!screen) return null;
+      const slides = getScreenSlides(screen);
+      screen.slideIdx = normalizeSlideIndex(index, slides.length);
+      return renderScreen(screen);
+    },
+    setSlides(slideMap) {
+      for (const [spotId, screen] of screens) {
+        const slides = getScreenSlides(screen);
+        const raw = slideMap && typeof slideMap === 'object' ? slideMap[spotId] : 0;
+        screen.slideIdx = normalizeSlideIndex(Number.isInteger(raw) ? raw : 0, slides.length);
+        renderScreen(screen);
+      }
+    },
+    setDeck(spotId, deck, slideIndex = 0) {
+      const screen = resolveScreen(spotId);
+      if (!screen) return null;
+      screen.imageCache.clear();
+      screen.customDeck = deck?.slides?.length ? deck : null;
+      const slides = getScreenSlides(screen);
+      screen.slideIdx = normalizeSlideIndex(slideIndex, slides.length);
+      return renderScreen(screen);
+    },
+    setDecks(deckMap, slideMap = null) {
+      for (const [spotId, screen] of screens) {
+        screen.imageCache.clear();
+        const nextDeck = deckMap && typeof deckMap === 'object' ? deckMap[spotId] : null;
+        screen.customDeck = nextDeck?.slides?.length ? nextDeck : null;
+        const slides = getScreenSlides(screen);
+        const raw = slideMap && typeof slideMap === 'object' ? slideMap[spotId] : screen.slideIdx;
+        screen.slideIdx = normalizeSlideIndex(Number.isInteger(raw) ? raw : 0, slides.length);
+        renderScreen(screen);
+      }
+    },
+    stepSlide(spotId, delta = 1) {
+      const screen = resolveScreen(spotId);
+      if (!screen) return null;
+      const slides = getScreenSlides(screen);
+      const step = delta < 0 ? -1 : 1;
+      screen.slideIdx = normalizeSlideIndex(screen.slideIdx + step, slides.length);
+      return renderScreen(screen);
+    },
+    refreshLocale() {
+      for (const screen of screens.values()) {
+        renderScreen(screen);
+      }
+    },
+    syncMounts,
+  };
+}

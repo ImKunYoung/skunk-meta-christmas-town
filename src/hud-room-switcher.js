@@ -4,6 +4,7 @@ import { setFieldErrorState } from './field-error.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
 import { t } from './i18n-core.js';
+import { setInlineStatusState } from './inline-status.js';
 import {
   closeRoomSocketGracefully,
   deriveRoomOccupancySnapshot,
@@ -384,6 +385,7 @@ export function createHudRoomSwitcherController({
   let knockTokenSeq = 0;
   let gatherCooldownUntil = 0;
   let gatherCooldownTimer = null;
+  let lastGatherStatusMode = 'ready';
 
   function clearGatherCooldownTimer() {
     if (gatherCooldownTimer !== null) {
@@ -404,23 +406,31 @@ export function createHudRoomSwitcherController({
     });
   }
 
-  function syncGatherCooldownUI() {
+  function syncGatherCooldownUI({ announce = true } = {}) {
     clearGatherCooldownTimer();
     const remainingMs = Math.max(0, gatherCooldownUntil - now());
     const unavailable = isHostUnavailableForGather();
+    const prevMode = lastGatherStatusMode;
     if (remainingMs > 0) {
       const seconds = Math.max(1, Math.ceil(remainingMs / 1000));
+      const nextMode = unavailable ? 'unavailable' : 'cooldown';
+      const message = unavailable
+        ? t('room.hostGatherUnavailable')
+        : t('room.hostGatherCooldown', { seconds });
       disableGatherAllButton();
-      if (gatherStatusEl) {
-        gatherStatusEl.textContent = unavailable
-          ? t('room.hostGatherUnavailable')
-          : t('room.hostGatherCooldown', { seconds });
-        gatherStatusEl.hidden = false;
-      }
+      lastGatherStatusMode = nextMode;
+      setInlineStatusState({
+        statusEl: gatherStatusEl,
+        controls: gatherAllEl,
+        message,
+        announcer,
+        dedupeKey: 'hud-room-gather-status',
+        announce: announce && prevMode !== nextMode,
+      });
       const delayMs = remainingMs % 1000 || 1000;
       gatherCooldownTimer = setTimeoutFn(() => {
         gatherCooldownTimer = null;
-        syncGatherCooldownUI();
+        syncGatherCooldownUI({ announce: true });
       }, delayMs);
       gatherCooldownTimer?.unref?.();
       return;
@@ -428,24 +438,41 @@ export function createHudRoomSwitcherController({
     gatherCooldownUntil = 0;
     if (unavailable) {
       disableGatherAllButton();
-      if (gatherStatusEl) {
-        gatherStatusEl.textContent = t('room.hostGatherUnavailable');
-        gatherStatusEl.hidden = false;
-      }
+      lastGatherStatusMode = 'unavailable';
+      setInlineStatusState({
+        statusEl: gatherStatusEl,
+        controls: gatherAllEl,
+        message: t('room.hostGatherUnavailable'),
+        announcer,
+        dedupeKey: 'hud-room-gather-status',
+        announce: announce && prevMode !== 'unavailable',
+      });
       return;
     }
     if (gatherAllEl) {
       gatherAllEl.disabled = false;
     }
-    if (gatherStatusEl) {
-      gatherStatusEl.hidden = true;
-      gatherStatusEl.textContent = '';
+    lastGatherStatusMode = 'ready';
+    const finishedCooldown = announce && prevMode === 'cooldown';
+    setInlineStatusState({
+      statusEl: gatherStatusEl,
+      controls: gatherAllEl,
+      message: '',
+      announcer,
+      dedupeKey: 'hud-room-gather-status',
+      announce: false,
+      resetOnClear: !finishedCooldown,
+    });
+    if (finishedCooldown) {
+      announcer?.announcePolite?.(t('room.hostGatherReady'), {
+        dedupeKey: 'hud-room-gather-status',
+      });
     }
   }
 
-  function clearGatherCooldown() {
+  function clearGatherCooldown({ announce = false } = {}) {
     gatherCooldownUntil = 0;
-    syncGatherCooldownUI();
+    syncGatherCooldownUI({ announce });
   }
 
   function handleGatherCooldown(retryAfterMs) {
@@ -991,7 +1018,11 @@ export function createHudRoomSwitcherController({
     onAnnounce?.(t('toast.roomSwitchedTitle', { room: roomTitle }), 'room-switch');
   }
 
-  function renderHostControls(activeRoomId, roomSettings, { announceHostPasscode = false } = {}) {
+  function renderHostControls(
+    activeRoomId,
+    roomSettings,
+    { announce = true, announceHostPasscode = false } = {},
+  ) {
     if (!hostControlsEl) return;
     const isHostInCustom = !isAutoOverflowRoom(activeRoomId) && Boolean(roomSettings?.isHost);
     setElementHidden(hostControlsEl, !isHostInCustom, {
@@ -1000,7 +1031,7 @@ export function createHudRoomSwitcherController({
     });
     if (!isHostInCustom) {
       pendingHostPasscodeAction = null;
-      clearGatherCooldown();
+      clearGatherCooldown({ announce: false });
       clearHostPasscodeError();
       return;
     }
@@ -1085,7 +1116,7 @@ export function createHudRoomSwitcherController({
       chatPauseToggleEl.setAttribute('aria-pressed', String(isChatPaused));
       chatPauseToggleEl.classList.toggle('is-active', isChatPaused);
     }
-    syncGatherCooldownUI();
+    syncGatherCooldownUI({ announce });
   }
 
   function renderStatus({ announce = true } = {}) {
@@ -1138,7 +1169,7 @@ export function createHudRoomSwitcherController({
     const label = formatRoomName(activeRoomId);
     if (labelEl) labelEl.textContent = label;
     if (titleEl) titleEl.textContent = label;
-    renderHostControls(activeRoomId, roomSettings, { announceHostPasscode });
+    renderHostControls(activeRoomId, roomSettings, { announce, announceHostPasscode });
     if (promptTargetRoomId && passcodePromptLabelEl) {
       passcodePromptLabelEl.textContent = t('room.passcodePromptTitle', {
         room: formatRoomName(promptTargetRoomId),

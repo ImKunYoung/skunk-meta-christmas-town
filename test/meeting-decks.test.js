@@ -474,7 +474,7 @@ test('createPresentationScreens renders custom text and letterboxed image slides
   };
 
   try {
-    const { createPresentationScreens } = await import('../src/world.js');
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
     const screens = createPresentationScreens(new THREE.Scene());
     const slide1 = screens.setDeck(CONSEJO.id, {
       id: 'img-deck',
@@ -791,7 +791,7 @@ test('createPresentationScreens exposes deckUpdatedByName for custom decks', asy
     },
   };
   try {
-    const { createPresentationScreens } = await import('../src/world.js');
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
     const screens = createPresentationScreens(new THREE.Scene());
     const slide = screens.setDeck(CONSEJO.id, {
       id: 'deck-attr',
