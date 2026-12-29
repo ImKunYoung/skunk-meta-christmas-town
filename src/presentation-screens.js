@@ -8,6 +8,7 @@ import {
   spots as spotDefs,
 } from '../shared/navigation.js';
 import { getLocale } from './i18n-core.js';
+import { sharedSlideImageLoader } from './slide-image-loader.js';
 
 /**
  * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
@@ -142,9 +143,19 @@ const DEFAULT_MEETING_SCREEN_MOUNTS = [
   { spotId: 'meeting-mirador', x: 186, y: 10.65, north: 186.64 },
 ];
 
-export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
+export function createPresentationScreens(
+  scene,
+  mounts = meetingScreenDefs,
+  { imageLoader = sharedSlideImageLoader } = {},
+) {
   const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
   const screens = new Map();
+
+  function clearScreenImageSubscription(screen) {
+    screen.unsubscribeImage?.();
+    screen.unsubscribeImage = null;
+    screen.activeImageUrl = null;
+  }
 
   function currentSlides() {
     return buildPresentationSlides(getLocale());
@@ -212,42 +223,78 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
       const boxH = 296;
       ctx.fillStyle = '#0d0720';
       ctx.fillRect(boxX, boxY, boxW, boxH);
-      let cached = screen.imageCache.get(s.url);
-      if (!cached && typeof Image === 'function') {
-        const deckId = screen.customDeck?.id ?? null;
-        const img = new Image();
-        cached = { img, status: 'loading' };
-        screen.imageCache.set(s.url, cached);
-        img.onload = () => {
-          cached.status = 'loaded';
-          if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
+      const deckId = screen.customDeck?.id ?? null;
+      if (screen.activeImageUrl !== s.url || !screen.unsubscribeImage) {
+        clearScreenImageSubscription(screen);
+        screen.activeImageUrl = s.url;
+        screen.unsubscribeImage = imageLoader.subscribe(s.url, () => {
+          if (
+            (screen.customDeck?.id ?? null) === deckId &&
+            screen.slideIdx === idx &&
+            screen.activeImageUrl === s.url
+          ) {
             renderScreen(screen);
           }
-        };
-        img.onerror = () => {
-          cached.status = 'error';
-          if ((screen.customDeck?.id ?? null) === deckId && screen.slideIdx === idx) {
-            renderScreen(screen);
-          }
-        };
-        img.src = s.url;
+        });
       }
+      const imageState = imageLoader.load(s.url);
       if (
-        cached?.status === 'loaded' &&
-        cached.img.naturalWidth > 0 &&
-        cached.img.naturalHeight > 0
+        imageState.status === 'loaded' &&
+        imageState.image &&
+        imageState.image.naturalWidth > 0 &&
+        imageState.image.naturalHeight > 0
       ) {
-        const iw = cached.img.naturalWidth;
-        const ih = cached.img.naturalHeight;
+        const iw = imageState.image.naturalWidth;
+        const ih = imageState.image.naturalHeight;
         const scale = Math.min(boxW / iw, boxH / ih);
         const dw = Math.max(1, Math.round(iw * scale));
         const dh = Math.max(1, Math.round(ih * scale));
         const dx = boxX + Math.round((boxW - dw) / 2);
         const dy = boxY + Math.round((boxH - dh) / 2);
-        ctx.drawImage?.(cached.img, dx, dy, dw, dh);
+        ctx.drawImage?.(imageState.image, dx, dy, dw, dh);
+      } else if (imageState.status === 'error') {
+        const isKo = getLocale() === 'ko';
+        ctx.strokeStyle = '#ff7b9c';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(boxX + 4, boxY + 4, boxW - 8, boxH - 8);
+        ctx.fillStyle = '#ff9ab8';
+        drawFittedText(
+          ctx,
+          isKo ? '슬라이드 이미지를 불러오지 못했습니다' : 'Slide image failed to load',
+          48,
+          164,
+          672,
+          22,
+          'bold',
+        );
+        ctx.fillStyle = '#e6d8f5';
+        drawFittedText(
+          ctx,
+          isKo
+            ? '슬라이드 리더에서 다시 시도를 선택해 주세요'
+            : 'Select Retry in the slide reader to reload',
+          48,
+          202,
+          672,
+          16,
+        );
       } else {
-        ctx.fillStyle = '#ffe5b0';
-        drawFittedText(ctx, s.alt || s.title || '', 48, 178, 672, 20);
+        const isKo = getLocale() === 'ko';
+        ctx.fillStyle = '#8bf7e8';
+        drawFittedText(
+          ctx,
+          isKo ? '슬라이드 이미지 불러오는 중…' : 'Loading slide image…',
+          48,
+          164,
+          672,
+          20,
+          'bold',
+        );
+        const caption = s.alt || s.title || '';
+        if (caption) {
+          ctx.fillStyle = '#d6c4ec';
+          drawFittedText(ctx, caption, 48, 202, 672, 16);
+        }
       }
       ctx.fillStyle = accent;
       drawFittedText(ctx, s.title || '', 34, 352, 550, 18, 'bold');
@@ -255,6 +302,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
       ctx.font = 'bold 16px "Segoe UI", sans-serif';
       ctx.fillText(footerText, 605, 352, 125);
     } else {
+      clearScreenImageSubscription(screen);
       ctx.fillStyle = accent;
       drawFittedText(ctx, s.title || '', 42, 68, 684, 26, 'bold');
       ctx.fillStyle = '#ffe5b0';
@@ -307,7 +355,8 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
         mesh,
         slideIdx: 0,
         customDeck: null,
-        imageCache: new Map(),
+        activeImageUrl: null,
+        unsubscribeImage: null,
       };
       renderScreen(screen);
       screens.set(mount.spotId, screen);
@@ -356,15 +405,17 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs) {
     setDeck(spotId, deck, slideIndex = 0) {
       const screen = resolveScreen(spotId);
       if (!screen) return null;
-      screen.imageCache.clear();
+      clearScreenImageSubscription(screen);
+      imageLoader.clear();
       screen.customDeck = deck?.slides?.length ? deck : null;
       const slides = getScreenSlides(screen);
       screen.slideIdx = normalizeSlideIndex(slideIndex, slides.length);
       return renderScreen(screen);
     },
     setDecks(deckMap, slideMap = null) {
+      imageLoader.clear();
       for (const [spotId, screen] of screens) {
-        screen.imageCache.clear();
+        clearScreenImageSubscription(screen);
         const nextDeck = deckMap && typeof deckMap === 'object' ? deckMap[spotId] : null;
         screen.customDeck = nextDeck?.slides?.length ? nextDeck : null;
         const slides = getScreenSlides(screen);
