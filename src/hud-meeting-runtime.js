@@ -48,6 +48,7 @@ import {
   setElementHidden,
 } from './focus.js';
 import { getLocale, localizeSpot, t } from './i18n-core.js';
+import { setInlineStatusState } from './inline-status.js';
 import { createMeetingScreenShareController } from './meeting-screen-share.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
 import { createVoiceZoneShellController } from './voice-zone-shell.js';
@@ -58,6 +59,7 @@ export const MEETING_PRESENTER_ANNOUNCE_KEY = 'meeting-presenter';
 export const MEETING_POLL_ANNOUNCE_KEY = 'meeting-poll';
 export const MEETING_TIMER_ANNOUNCE_KEY = 'meeting-timer';
 export const MEETING_NOTES_ANNOUNCE_KEY = 'meeting-notes';
+const MEETING_NOTES_SAVE_STATE_ANNOUNCE_KEY = 'meeting-notes-save-state';
 export const MEETING_WHITEBOARD_ANNOUNCE_KEY = 'meeting-whiteboard';
 export const MEETING_POINTER_ANNOUNCE_KEY = 'meeting-pointer';
 
@@ -466,6 +468,7 @@ export function createPrivateZoneHudController({
   let pollComposerOpen = false;
   let notesDirty = false;
   let notesDraftZoneId = null;
+  let lastNotesSaveState = null;
   let timerTickHandle = null;
   let timerPendingCompleteKey = null;
   const timerCompletedKeys = new Set();
@@ -1285,7 +1288,7 @@ export function createPrivateZoneHudController({
     return poll;
   }
 
-  function syncNotesActionButtons(notes, isLockedByOther = false) {
+  function syncNotesActionButtons(notes, isLockedByOther = false, { announce = true } = {}) {
     const notesDoc = resolveDoc(
       notesSaveEl,
       notesClearEl,
@@ -1297,6 +1300,7 @@ export function createPrivateZoneHudController({
     const activeZone = shell.getActiveZone();
     const draft = activeZone ? (getNotesDraft?.(activeZone.id) ?? null) : null;
     const hasConflict = Boolean(draft?.conflict);
+    const isPendingOffline = Boolean(draft?.pendingOffline);
     const draftTitle = notesTitleInputEl ? notesTitleInputEl.value : notes.title;
     const draftBody = notesBodyInputEl ? notesBodyInputEl.value : notes.body;
     const normalizedDraftTitle = normalizeMeetingNoteTitle(draftTitle);
@@ -1343,19 +1347,37 @@ export function createPrivateZoneHudController({
       });
     }
     if (notesSaveStateEl) {
-      if (notesDirty && (draftChanged || hasConflict) && !isLockedByOther) {
-        notesSaveStateEl.hidden = false;
-        notesSaveStateEl.textContent = translate('meeting.notesStateUnsaved');
-        if (notesSaveStateEl.dataset) notesSaveStateEl.dataset.state = 'unsaved';
+      let nextState = null;
+      let nextMessage = '';
+      if (notesDirty && hasConflict && !isLockedByOther) {
+        nextState = 'conflict';
+        nextMessage = translate('meeting.notesStateConflict');
+      } else if (notesDirty && isPendingOffline && draftChanged && !isLockedByOther) {
+        nextState = 'offline';
+        nextMessage = translate('meeting.notesStateOffline');
+      } else if (notesDirty && draftChanged && !isLockedByOther) {
+        nextState = 'unsaved';
+        nextMessage = translate('meeting.notesStateUnsaved');
       } else if (!savedEmpty) {
-        notesSaveStateEl.hidden = false;
-        notesSaveStateEl.textContent = translate('meeting.notesStateSaved');
-        if (notesSaveStateEl.dataset) notesSaveStateEl.dataset.state = 'saved';
-      } else {
-        notesSaveStateEl.hidden = true;
-        notesSaveStateEl.textContent = '';
-        if (notesSaveStateEl.dataset) delete notesSaveStateEl.dataset.state;
+        nextState = 'saved';
+        nextMessage = translate('meeting.notesStateSaved');
       }
+      const stateChanged = nextState !== lastNotesSaveState;
+      const shouldAnnounce =
+        announce &&
+        stateChanged &&
+        Boolean(nextState) &&
+        !(lastNotesSaveState === null && nextState === 'saved');
+      lastNotesSaveState = nextState;
+      setInlineStatusState({
+        statusEl: notesSaveStateEl,
+        controls: notesSaveEl,
+        message: nextMessage,
+        state: nextState,
+        announcer,
+        dedupeKey: MEETING_NOTES_SAVE_STATE_ANNOUNCE_KEY,
+        announce: shouldAnnounce,
+      });
     }
   }
 
@@ -1372,6 +1394,7 @@ export function createPrivateZoneHudController({
       setNotesExpanded(false);
       notesDirty = false;
       notesDraftZoneId = null;
+      lastNotesSaveState = null;
       if (notesSummaryEl) {
         notesSummaryEl.textContent = translate('meeting.notesSummaryEmpty');
         if (notesSummaryEl.dataset) notesSummaryEl.dataset.state = 'empty';
@@ -1379,13 +1402,22 @@ export function createPrivateZoneHudController({
       if (notesToggleEl?.dataset) notesToggleEl.dataset.notesState = 'empty';
       if (notesMetaEl) notesMetaEl.textContent = translate('meeting.notesMetaEmpty');
       if (notesSaveStateEl) {
-        notesSaveStateEl.hidden = true;
-        notesSaveStateEl.textContent = '';
-        if (notesSaveStateEl.dataset) delete notesSaveStateEl.dataset.state;
+        setInlineStatusState({
+          statusEl: notesSaveStateEl,
+          controls: notesSaveEl,
+          message: '',
+          announcer,
+          dedupeKey: MEETING_NOTES_SAVE_STATE_ANNOUNCE_KEY,
+          announce: false,
+        });
       }
       if (notesLockNoticeEl) {
-        notesLockNoticeEl.hidden = true;
-        notesLockNoticeEl.textContent = '';
+        setInlineStatusState({
+          statusEl: notesLockNoticeEl,
+          controls: [notesTitleInputEl, notesBodyInputEl],
+          message: '',
+          announce: false,
+        });
       }
       if (notesTitleInputEl) {
         notesTitleInputEl.value = '';
@@ -1419,6 +1451,7 @@ export function createPrivateZoneHudController({
     const zoneChanged = notesDraftZoneId !== zone.id;
     if (zoneChanged) {
       notesDraftZoneId = zone.id;
+      lastNotesSaveState = null;
       if (draft) {
         notesDirty = true;
         if (notesTitleInputEl) notesTitleInputEl.value = draft.title;
@@ -1472,17 +1505,16 @@ export function createPrivateZoneHudController({
       }
     }
 
-    if (notesLockNoticeEl) {
-      if (isLockedByOther) {
-        notesLockNoticeEl.hidden = false;
-        notesLockNoticeEl.textContent = translate('meeting.notesLockedNotice', {
-          name: lock?.presenterName || '',
-        });
-      } else {
-        notesLockNoticeEl.hidden = true;
-        notesLockNoticeEl.textContent = '';
-      }
-    }
+    setInlineStatusState({
+      statusEl: notesLockNoticeEl,
+      controls: [notesTitleInputEl, notesBodyInputEl],
+      message: isLockedByOther
+        ? translate('meeting.notesLockedNotice', {
+            name: lock?.presenterName || '',
+          })
+        : '',
+      announce: false,
+    });
 
     setElementDisabled(notesTitleInputEl, isLockedByOther, {
       doc: notesDoc,
@@ -1911,8 +1943,14 @@ export function createPrivateZoneHudController({
         slideImageEl.removeAttribute?.('src');
       }
       if (slideDeckErrorEl) {
-        slideDeckErrorEl.textContent = '';
-        slideDeckErrorEl.hidden = true;
+        setFieldErrorState({
+          input: slideDeckUploadEl,
+          errorEl: slideDeckErrorEl,
+          message: null,
+          announcer,
+          dedupeKey: MEETING_DECK_ANNOUNCE_KEY,
+          announce: false,
+        });
       }
       clearSlideBullets();
       if (slideFooterEl) slideFooterEl.textContent = '';
@@ -2234,14 +2272,17 @@ export function createPrivateZoneHudController({
       pollComposerOpen = false;
       notesDirty = false;
       notesDraftZoneId = null;
+      lastNotesSaveState = null;
     },
     onReset: () => {
       if (slideReaderEl) {
         announcer?.resetKey?.(MEETING_SLIDE_ANNOUNCE_KEY);
+        announcer?.resetKey?.(MEETING_DECK_ANNOUNCE_KEY);
         announcer?.resetKey?.(MEETING_PRESENTER_ANNOUNCE_KEY);
         announcer?.resetKey?.(MEETING_POLL_ANNOUNCE_KEY);
         announcer?.resetKey?.(MEETING_TIMER_ANNOUNCE_KEY);
         announcer?.resetKey?.(MEETING_NOTES_ANNOUNCE_KEY);
+        announcer?.resetKey?.(MEETING_NOTES_SAVE_STATE_ANNOUNCE_KEY);
         announcer?.resetKey?.(MEETING_WHITEBOARD_ANNOUNCE_KEY);
         announcer?.resetKey?.(MEETING_POINTER_ANNOUNCE_KEY);
       }
@@ -3905,16 +3946,14 @@ export function createPrivateMeetingRuntime({
   }
 
   function setDeckErrorMessage(message, { announce = true } = {}) {
-    if (slideDeckErrorEl) {
-      slideDeckErrorEl.textContent = message || '';
-      slideDeckErrorEl.hidden = !message;
-    }
-    if (message && announce) {
-      announcer?.announcePolite?.(message, {
-        dedupeKey: MEETING_DECK_ANNOUNCE_KEY,
-        forceRepeat: true,
-      });
-    }
+    setFieldErrorState({
+      input: slideDeckUploadEl,
+      errorEl: slideDeckErrorEl,
+      message: message || null,
+      announcer,
+      dedupeKey: MEETING_DECK_ANNOUNCE_KEY,
+      announce,
+    });
   }
 
   function mapDeckErrorCode(errorCode) {
