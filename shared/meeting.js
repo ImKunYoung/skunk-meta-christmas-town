@@ -27,6 +27,9 @@ const MEETING_DECK_ALLOWED_IMAGE_MIMES = Object.freeze(['image/png', 'image/jpeg
 
 export const MEETING_WHITEBOARD_MAX_STROKES = 200;
 export const MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE = 128;
+export const MEETING_WHITEBOARD_MAX_ITEMS = 100;
+export const MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH = 160;
+export const MEETING_WHITEBOARD_MAX_HISTORY = 50;
 export const MEETING_WHITEBOARD_COLORS = Object.freeze([
   '#3ce8c9',
   '#fabc45',
@@ -35,6 +38,31 @@ export const MEETING_WHITEBOARD_COLORS = Object.freeze([
 ]);
 export const MEETING_WHITEBOARD_DEFAULT_COLOR = MEETING_WHITEBOARD_COLORS[0];
 const MEETING_WHITEBOARD_TOOLS = Object.freeze(['pen', 'eraser']);
+export const MEETING_WHITEBOARD_ITEM_TYPES = Object.freeze([
+  'sticky',
+  'text',
+  'rect',
+  'circle',
+  'arrow',
+]);
+export const MEETING_WHITEBOARD_INTERACTION_TOOLS = Object.freeze([
+  'select',
+  'pen',
+  'eraser',
+  'sticky',
+  'text',
+  'rect',
+  'circle',
+  'arrow',
+]);
+export const MEETING_WHITEBOARD_ITEM_DEFAULTS = Object.freeze({
+  sticky: Object.freeze({ w: 0.22, h: 0.2 }),
+  text: Object.freeze({ w: 0.22, h: 0.09 }),
+  rect: Object.freeze({ w: 0.18, h: 0.16 }),
+  circle: Object.freeze({ w: 0.16, h: 0.16 }),
+  arrow: Object.freeze({ dx: 0.18, dy: 0 }),
+});
+const MEETING_WHITEBOARD_ITEM_MIN_SIZE = 0.04;
 const MEETING_WHITEBOARD_MIN_WIDTH = 1;
 const MEETING_WHITEBOARD_MAX_WIDTH = 16;
 export const MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH = 2.5;
@@ -44,6 +72,7 @@ export const MEETING_POINTER_STALE_MS = 3_000;
 
 const MEETING_WHITEBOARD_COLOR_SET = new Set(MEETING_WHITEBOARD_COLORS);
 const MEETING_WHITEBOARD_TOOL_SET = new Set(MEETING_WHITEBOARD_TOOLS);
+const MEETING_WHITEBOARD_ITEM_TYPE_SET = new Set(MEETING_WHITEBOARD_ITEM_TYPES);
 const MEETING_DECK_ALLOWED_IMAGE_MIME_SET = new Set(MEETING_DECK_ALLOWED_IMAGE_MIMES);
 const MARKDOWN_SLIDE_SPLIT_RE = /^\s*(?:---+|\*\*\*+|___+)\s*$/m;
 const MARKDOWN_HEADING_RE = /^(#{1,6})\s+(.*)$/;
@@ -466,9 +495,21 @@ export function isAllowedMeetingWhiteboardColor(color) {
   return typeof color === 'string' && MEETING_WHITEBOARD_COLOR_SET.has(color.toLowerCase());
 }
 
+export function normalizeMeetingWhiteboardText(value) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value
+    .replace(/\r\n?/g, '\n')
+    .replace(/\t/g, ' ')
+    .replace(NOTES_DISALLOWED_CONTROL_RE, '')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.slice(0, MEETING_WHITEBOARD_ITEM_TEXT_MAX_LENGTH).trimEnd();
+}
+
 export function createEmptyMeetingWhiteboard({ revision = 0 } = {}) {
   return {
     strokes: [],
+    items: [],
     revision: Number.isInteger(revision) && revision >= 0 ? revision : 0,
     updatedById: null,
     updatedByName: '',
@@ -556,6 +597,119 @@ export function validateMeetingWhiteboardStroke(rawStroke) {
   };
 }
 
+function isValidNormalizedCoord(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+export function validateMeetingWhiteboardItem(rawItem) {
+  if (!rawItem || typeof rawItem !== 'object') {
+    return { ok: false, error: 'item_invalid' };
+  }
+  const type = rawItem.type;
+  if (typeof type !== 'string' || !MEETING_WHITEBOARD_ITEM_TYPE_SET.has(type)) {
+    return { ok: false, error: 'item_type_invalid' };
+  }
+  let color = MEETING_WHITEBOARD_DEFAULT_COLOR;
+  if (rawItem.color !== undefined) {
+    if (typeof rawItem.color !== 'string') {
+      return { ok: false, error: 'item_color_invalid' };
+    }
+    const lowered = rawItem.color.trim().toLowerCase();
+    if (!MEETING_WHITEBOARD_COLOR_SET.has(lowered)) {
+      return { ok: false, error: 'item_color_invalid' };
+    }
+    color = lowered;
+  }
+  if (!isValidNormalizedCoord(rawItem.x) || !isValidNormalizedCoord(rawItem.y)) {
+    return { ok: false, error: 'item_coord_invalid' };
+  }
+  if (rawItem.text !== undefined && typeof rawItem.text !== 'string') {
+    return { ok: false, error: 'item_text_invalid' };
+  }
+  const text = normalizeMeetingWhiteboardText(rawItem.text ?? '');
+  const x = roundNormalizedCoord(rawItem.x);
+  const y = roundNormalizedCoord(rawItem.y);
+
+  if (type === 'arrow') {
+    const rawX2 =
+      rawItem.x2 !== undefined
+        ? rawItem.x2
+        : Math.min(1, x + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx);
+    const rawY2 = rawItem.y2 !== undefined ? rawItem.y2 : y;
+    if (!isValidNormalizedCoord(rawX2) || !isValidNormalizedCoord(rawY2)) {
+      return { ok: false, error: 'item_coord_invalid' };
+    }
+    return {
+      ok: true,
+      item: {
+        type,
+        x,
+        y,
+        x2: roundNormalizedCoord(rawX2),
+        y2: roundNormalizedCoord(rawY2),
+        color,
+        text,
+      },
+    };
+  }
+
+  const defaults = MEETING_WHITEBOARD_ITEM_DEFAULTS[type];
+  const rawW = rawItem.w !== undefined ? rawItem.w : defaults.w;
+  const rawH = rawItem.h !== undefined ? rawItem.h : defaults.h;
+  if (
+    typeof rawW !== 'number' ||
+    typeof rawH !== 'number' ||
+    !Number.isFinite(rawW) ||
+    !Number.isFinite(rawH) ||
+    rawW < MEETING_WHITEBOARD_ITEM_MIN_SIZE ||
+    rawW > 1 ||
+    rawH < MEETING_WHITEBOARD_ITEM_MIN_SIZE ||
+    rawH > 1
+  ) {
+    return { ok: false, error: 'item_size_invalid' };
+  }
+  const w = roundNormalizedCoord(rawW);
+  const h = roundNormalizedCoord(rawH);
+  return {
+    ok: true,
+    item: {
+      type,
+      x: roundNormalizedCoord(Math.min(x, Math.max(0, 1 - w))),
+      y: roundNormalizedCoord(Math.min(y, Math.max(0, 1 - h))),
+      w,
+      h,
+      color,
+      text,
+    },
+  };
+}
+
+export function validateMeetingWhiteboardItemPatch(rawPatch, existingItem) {
+  if (
+    !rawPatch ||
+    typeof rawPatch !== 'object' ||
+    !existingItem ||
+    typeof existingItem !== 'object'
+  ) {
+    return { ok: false, error: 'item_patch_invalid' };
+  }
+  const merged = {
+    type: existingItem.type,
+    x: rawPatch.x !== undefined ? rawPatch.x : existingItem.x,
+    y: rawPatch.y !== undefined ? rawPatch.y : existingItem.y,
+    color: rawPatch.color !== undefined ? rawPatch.color : existingItem.color,
+    text: rawPatch.text !== undefined ? rawPatch.text : existingItem.text,
+  };
+  if (existingItem.type === 'arrow') {
+    merged.x2 = rawPatch.x2 !== undefined ? rawPatch.x2 : existingItem.x2;
+    merged.y2 = rawPatch.y2 !== undefined ? rawPatch.y2 : existingItem.y2;
+  } else {
+    merged.w = rawPatch.w !== undefined ? rawPatch.w : existingItem.w;
+    merged.h = rawPatch.h !== undefined ? rawPatch.h : existingItem.h;
+  }
+  return validateMeetingWhiteboardItem(merged);
+}
+
 export function normalizeMeetingWhiteboard(raw) {
   if (!raw || typeof raw !== 'object') return createEmptyMeetingWhiteboard();
   const revision = Number.isInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0;
@@ -578,8 +732,29 @@ export function normalizeMeetingWhiteboard(raw) {
       createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null,
     });
   }
+  const rawItems = Array.isArray(raw.items) ? raw.items : [];
+  const items = [];
+  const itemStartIndex = Math.max(0, rawItems.length - MEETING_WHITEBOARD_MAX_ITEMS);
+  for (let i = itemStartIndex; i < rawItems.length; i += 1) {
+    const rawItem = rawItems[i];
+    const validated = validateMeetingWhiteboardItem(rawItem);
+    if (!validated.ok) continue;
+    const id =
+      typeof rawItem.id === 'string' && rawItem.id.trim()
+        ? rawItem.id.trim().slice(0, 64)
+        : `item-${items.length + 1}`;
+    items.push({
+      id,
+      ...validated.item,
+      authorId: typeof rawItem.authorId === 'string' && rawItem.authorId ? rawItem.authorId : null,
+      authorName: typeof rawItem.authorName === 'string' ? rawItem.authorName.trim() : '',
+      createdAt: Number.isFinite(rawItem.createdAt) ? rawItem.createdAt : null,
+      updatedAt: Number.isFinite(rawItem.updatedAt) ? rawItem.updatedAt : null,
+    });
+  }
   return {
     strokes,
+    items,
     revision,
     updatedById: typeof raw.updatedById === 'string' && raw.updatedById ? raw.updatedById : null,
     updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName.trim() : '',
