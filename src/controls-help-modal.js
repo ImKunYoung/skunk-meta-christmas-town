@@ -136,6 +136,10 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
           <h3 class="help-card-title" data-i18n="help.groupMapHelp">Map &amp; Help</h3>
           <ul class="help-list">
             <li class="help-row">
+              <span class="help-keys"><kbd>Cmd/Ctrl</kbd><span class="help-sep">+</span><kbd>K</kbd></span>
+              <span class="help-desc" data-i18n="help.kbQuickJump">Quick jump palette</span>
+            </li>
+            <li class="help-row">
               <span class="help-keys"><kbd>M</kbd></span>
               <span class="help-desc" data-i18n="help.kbMap">District Map</span>
             </li>

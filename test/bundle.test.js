@@ -100,6 +100,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'expansion-overlays',
       'npcs',
       'transit',
+      'presentation-screens',
+      'city-batching',
     ]) {
       const dynamicChunk = assetFiles.find((name) =>
         new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
@@ -159,10 +161,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes the chat reply/pin UI (#612) merged into hud-session after the lazy split.
+    // Budget includes the chat reply/pin UI (#612), quick-jump/status helpers merged on main, and silent meeting deck sync.
     assert.ok(
-      Buffer.byteLength(hudSessionJs, 'utf8') < 272_000,
-      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 272,000 B post-split budget`,
+      Buffer.byteLength(hudSessionJs, 'utf8') < 274_000,
+      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 274,000 B post-split budget`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
@@ -212,6 +214,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'src/pathfinding.js',
       'shared/transit.js',
       'src/calavera.js',
+      'src/presentation-screens.js',
+      'src/city-batching.js',
     ]) {
       assert.equal(
         entryModuleIds.has(deferredModule),
@@ -342,6 +346,8 @@ test('production build emits a pruned district JSON asset and excludes district.
       'transit-',
       'calavera-',
       'pathfinding-',
+      'presentation-screens-',
+      'city-batching-',
     ]) {
       assert.equal(
         indexHtml.includes(prefix),
@@ -366,6 +372,11 @@ test('production build emits a pruned district JSON asset and excludes district.
       indexJs.includes('마리골드 꽃잎을 따라오세요.'),
       false,
       'index bundle must not embed Korean UI catalog strings from i18n-ko-startup.js',
+    );
+    assert.equal(
+      indexJs.includes('CIUDAD DE LOS MUERTOS · 도시 안내'),
+      false,
+      'index bundle must not embed Korean meeting slide strings from presentation-screens.js',
     );
     assert.equal(
       indexJs.includes('Guide Guitarist'),
