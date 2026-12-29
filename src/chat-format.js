@@ -589,6 +589,12 @@ function appendChatChannelBadge(line, container, { dm, scope, to, toName, id, se
   }
 }
 
+function formatReplyQuoteVisibleLabel(name, text) {
+  const author = typeof name === 'string' ? name : '';
+  const snippet = typeof text === 'string' ? text : '';
+  return author ? `${author} ${snippet}`.trim() : snippet;
+}
+
 export function populateChatLine(line, payload, ctx) {
   const {
     messageId,
@@ -690,12 +696,10 @@ export function populateChatLine(line, payload, ctx) {
     quoteBtn.dataset.replyToDeleted = String(isQuoteDeleted);
     quoteBtn.dataset.replyToName = replyTo.name ?? '';
     quoteBtn.dataset.replyToText = isQuoteDeleted ? '' : (replyTo.text ?? '');
-    quoteBtn.setAttribute(
-      'aria-label',
-      isQuoteDeleted
-        ? t('chat.quoteJumpDeletedAria')
-        : t('chat.quoteJumpAria', { name: replyTo.name ?? '', text: replyTo.text ?? '' }),
-    );
+    if (!isQuoteDeleted) {
+      const visibleLabel = formatReplyQuoteVisibleLabel(replyTo.name, replyTo.text);
+      quoteBtn.setAttribute('aria-label', t('chat.quoteJumpAria', { label: visibleLabel }));
+    }
     if (!isQuoteDeleted && replyTo.name) {
       const quoteAuthor = doc.createElement('span');
       quoteAuthor.className = 'chat-reply-quote-author';
@@ -1212,17 +1216,15 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const quoteBtn of chatLog.querySelectorAll('.chat-reply-quote')) {
     const isDeleted = quoteBtn.dataset?.replyToDeleted === 'true';
     if (isDeleted) {
-      quoteBtn.setAttribute('aria-label', t('chat.quoteJumpDeletedAria'));
+      quoteBtn.removeAttribute('aria-label');
       const textEl = quoteBtn.querySelectorAll?.('.chat-reply-quote-text')?.[0];
       if (textEl) textEl.textContent = t('chat.replyDeleted');
     } else {
-      quoteBtn.setAttribute(
-        'aria-label',
-        t('chat.quoteJumpAria', {
-          name: quoteBtn.dataset?.replyToName ?? '',
-          text: quoteBtn.dataset?.replyToText ?? '',
-        }),
+      const visibleLabel = formatReplyQuoteVisibleLabel(
+        quoteBtn.dataset?.replyToName,
+        quoteBtn.dataset?.replyToText,
       );
+      quoteBtn.setAttribute('aria-label', t('chat.quoteJumpAria', { label: visibleLabel }));
     }
   }
   for (const deleteBtn of chatLog.querySelectorAll('.chat-delete-btn')) {
