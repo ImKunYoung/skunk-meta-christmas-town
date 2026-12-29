@@ -1541,3 +1541,515 @@ test('disconnected peer attached assets are reclaimed under storage pressure and
   assert.ok(historyEntry, 'expected original message in history');
   assert.equal(historyEntry.attachment, undefined);
 });
+
+function createChatImagesTestHarness(
+  t,
+  { chatLogRect = { top: 0, bottom: 240, height: 240 } } = {},
+) {
+  const byId = new Map();
+  let blobSeq = 0;
+  const createdBlobUrls = [];
+  const revokedBlobUrls = [];
+  const prevCreateObjectURL = URL.createObjectURL;
+  const prevRevokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = () => {
+    blobSeq += 1;
+    const url = `blob:test-chat-image-${blobSeq}`;
+    createdBlobUrls.push(url);
+    return url;
+  };
+  URL.revokeObjectURL = (url) => {
+    revokedBlobUrls.push(url);
+  };
+  t.after(() => {
+    URL.createObjectURL = prevCreateObjectURL;
+    URL.revokeObjectURL = prevRevokeObjectURL;
+  });
+
+  function makeEl(tagName, { id = '', className = '', rect = null } = {}) {
+    const listeners = new Map();
+    const attrs = new Map();
+    const el = {
+      tagName: tagName.toUpperCase(),
+      id,
+      className,
+      hidden: false,
+      isConnected: true,
+      parentElement: null,
+      children: [],
+      dataset: {},
+      style: {
+        color: '',
+        removeProperty(prop) {
+          if (prop === 'color') this.color = '';
+        },
+      },
+      _rect: rect,
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+        if (name === 'src') delete el.src;
+      },
+      append(...nodes) {
+        for (const child of nodes) {
+          child.parentElement = el;
+          child.isConnected = el.isConnected;
+          el.children.push(child);
+        }
+      },
+      insertBefore(node, ref) {
+        node.parentElement = el;
+        node.isConnected = el.isConnected;
+        const idx = el.children.indexOf(ref);
+        if (idx === -1) el.children.push(node);
+        else el.children.splice(idx, 0, node);
+        return node;
+      },
+      replaceChildren(...nodes) {
+        for (const prev of el.children) {
+          prev.parentElement = null;
+          prev.isConnected = false;
+        }
+        el.children = [];
+        el.append(...nodes);
+      },
+      remove() {
+        if (el.parentElement) {
+          el.parentElement.children = el.parentElement.children.filter((c) => c !== el);
+          el.parentElement = null;
+        }
+        el.isConnected = false;
+      },
+      contains(target) {
+        if (!target) return false;
+        if (target === el) return true;
+        return el.children.some((child) => child.contains?.(target));
+      },
+      getBoundingClientRect() {
+        return el._rect ?? { top: 0, bottom: 0, height: 0, width: 0 };
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      click() {
+        for (const fn of listeners.get('click') ?? []) {
+          fn({ stopPropagation() {} });
+        }
+      },
+    };
+    if (id) byId.set(id, el);
+    return el;
+  }
+
+  const doc = {
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement: (tagName) => makeEl(tagName),
+    createElementNS: (_ns, tagName) => makeEl(tagName),
+  };
+
+  const hud = makeEl('div', { id: 'hud' });
+  const chatBody = makeEl('div', { id: 'chat-body' });
+  const chatLog = makeEl('ul', { id: 'chat-log', rect: chatLogRect });
+  const chatForm = makeEl('form', { id: 'chat-form' });
+  const chatInput = makeEl('input', { id: 'chat-input' });
+  const lightboxEl = makeEl('div', { id: 'chat-lightbox' });
+  lightboxEl.hidden = true;
+  const lightboxClose = makeEl('button', { id: 'chat-lightbox-close' });
+  const lightboxImg = makeEl('img', { id: 'chat-lightbox-img' });
+  const lightboxAuthor = makeEl('span', { id: 'chat-lightbox-author' });
+  const lightboxSep = makeEl('span', { id: 'chat-lightbox-sep' });
+  const lightboxCaption = makeEl('span', { id: 'chat-lightbox-caption' });
+  const lightboxTime = makeEl('time', { id: 'chat-lightbox-time' });
+
+  lightboxEl.append(
+    lightboxClose,
+    lightboxImg,
+    lightboxAuthor,
+    lightboxSep,
+    lightboxCaption,
+    lightboxTime,
+  );
+  chatForm.append(chatInput);
+  chatBody.append(chatLog, chatForm);
+  hud.append(chatBody, lightboxEl);
+
+  const observerInstances = [];
+  class MockIntersectionObserver {
+    constructor(callback, options) {
+      this.callback = callback;
+      this.options = options;
+      this.observed = new Set();
+      this.unobserved = [];
+      observerInstances.push(this);
+    }
+    observe(el) {
+      this.observed.add(el);
+    }
+    unobserve(el) {
+      this.observed.delete(el);
+      this.unobserved.push(el);
+    }
+    disconnect() {
+      this.observed.clear();
+    }
+    trigger(entries) {
+      this.callback(entries, this);
+    }
+  }
+
+  function findImg(root) {
+    if (!root) return null;
+    if (root.tagName === 'IMG') return root;
+    for (const child of root.children ?? []) {
+      const found = findImg(child);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function findBtn(root) {
+    if (!root) return null;
+    if (root.className === 'chat-attachment-btn') return root;
+    for (const child of root.children ?? []) {
+      const found = findBtn(child);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  return {
+    doc,
+    hud,
+    chatBody,
+    chatLog,
+    lightboxEl,
+    lightboxImg,
+    MockIntersectionObserver,
+    observerInstances,
+    createdBlobUrls,
+    revokedBlobUrls,
+    findImg,
+    findBtn,
+  };
+}
+
+test('chat image observer defers offscreen thumbnails, skips filter-hidden lines, and loads on unhide/scroll', async (t) => {
+  const harness = createChatImagesTestHarness(t);
+  const fetchCalls = [];
+  let fetchedBytes = 0;
+  const SIMULATED_IMAGE_BYTES = 2 * 1024 * 1024;
+
+  const controller = createChatImageController({
+    hud: harness.hud,
+    getSessionToken: () => 'tok-bench',
+    t: (key) => key,
+    formatChatTime: () => '9:42 PM',
+    doc: harness.doc,
+    wireFocusTrap: null,
+    IntersectionObserverCtor: harness.MockIntersectionObserver,
+    fetchFn: async (url, opts) => {
+      fetchCalls.push({ url, token: opts?.headers?.['X-Coco-Session-Token'] });
+      fetchedBytes += SIMULATED_IMAGE_BYTES;
+      return {
+        ok: true,
+        async blob() {
+          return new Blob([VALID_PNG_BYTES], { type: 'image/png' });
+        },
+      };
+    },
+  });
+
+  assert.equal(harness.observerInstances.length, 1);
+  const observer = harness.observerInstances[0];
+  assert.equal(observer.options.root, harness.chatLog);
+  assert.equal(observer.options.rootMargin, '120px 0px');
+
+  // 30-message history benchmark: 8 image attachments (2.0 MiB each), 7 filter-hidden lines, 1 visible.
+  const attachmentLines = [];
+  for (let i = 0; i < 30; i += 1) {
+    const li = harness.doc.createElement('li');
+    const hasImage = i < 8;
+    const isHidden = i < 7;
+    if (hasImage) {
+      controller.renderAttachment(
+        li,
+        {
+          messageId: `msg-${i}`,
+          name: 'Mateo',
+          text: `Image ${i}`,
+          timestamp: Date.now(),
+          attachment: {
+            assetId: `asset-${i}`,
+            url: `/api/rooms/main/chat-assets/asset-${i}`,
+            width: 320,
+            height: 180,
+            alt: `img-${i}.png`,
+          },
+        },
+        harness.doc,
+      );
+      attachmentLines.push(li);
+    }
+    li.hidden = isHidden;
+    harness.chatLog.append(li);
+  }
+
+  // Mount triggers 0 eager fetches; all 8 thumbnails are registered with the observer.
+  assert.equal(fetchCalls.length, 0);
+  assert.equal(fetchedBytes, 0);
+  assert.equal(controller.getObservedCount(), 8);
+
+  // Even if the observer fires for all 8 entries, the 7 hidden lines must NOT fetch.
+  const imgs = attachmentLines.map((li) => harness.findImg(li));
+  observer.trigger(imgs.map((target) => ({ target, isIntersecting: true })));
+  await new Promise((r) => setTimeout(r, 0));
+
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].url, '/api/rooms/main/chat-assets/asset-7');
+  assert.equal(fetchCalls[0].token, 'tok-bench');
+  assert.equal(fetchedBytes, SIMULATED_IMAGE_BYTES);
+  assert.ok(imgs[7].src.startsWith('blob:'));
+  for (let i = 0; i < 7; i += 1) {
+    assert.equal(imgs[i].src, undefined);
+  }
+  assert.equal(controller.getObservedCount(), 7);
+
+  // While #chat-body is hidden, unhiding a line and firing intersection still does not fetch.
+  harness.chatBody.hidden = true;
+  attachmentLines[0].hidden = false;
+  observer.trigger([{ target: imgs[0], isIntersecting: true }]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchCalls.length, 1);
+
+  // Opening #chat-body + syncVisibleAttachments re-observes unhydrated visible thumbnails.
+  harness.chatBody.hidden = false;
+  controller.syncVisibleAttachments();
+  observer.trigger([{ target: imgs[0], isIntersecting: true }]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchCalls.length, 2);
+  assert.equal(fetchCalls[1].url, '/api/rooms/main/chat-assets/asset-0');
+  assert.ok(imgs[0].src.startsWith('blob:'));
+
+  // Clicking an unloaded offscreen thumbnail opens lightbox and fetches immediately.
+  attachmentLines[1].hidden = false;
+  const thumbBtn1 = harness.findBtn(attachmentLines[1]);
+  thumbBtn1.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchCalls.length, 3);
+  assert.equal(fetchCalls[2].url, '/api/rooms/main/chat-assets/asset-1');
+  assert.equal(harness.lightboxEl.hidden, false);
+  assert.ok(harness.lightboxImg.src.startsWith('blob:'));
+
+  // Re-rendering a cached attachment (e.g. tab switch) sets img.src synchronously with 0 new fetches.
+  const rerenderLi = harness.doc.createElement('li');
+  controller.renderAttachment(
+    rerenderLi,
+    {
+      messageId: 'msg-1',
+      name: 'Mateo',
+      text: 'Image 1',
+      timestamp: Date.now(),
+      attachment: {
+        assetId: 'asset-1',
+        url: '/api/rooms/main/chat-assets/asset-1',
+      },
+    },
+    harness.doc,
+  );
+  const rerenderImg = harness.findImg(rerenderLi);
+  assert.equal(rerenderImg.src, harness.lightboxImg.src);
+  assert.equal(fetchCalls.length, 3);
+});
+
+test('chat image LRU blobCache bounds size, refreshes recency, protects visible/lightbox images, and re-observes evicted offscreen thumbnails', async (t) => {
+  const harness = createChatImagesTestHarness(t, {
+    chatLogRect: { top: 0, bottom: 200, height: 200 },
+  });
+  const fetchCalls = [];
+  const controller = createChatImageController({
+    hud: harness.hud,
+    getSessionToken: () => 'tok-lru',
+    t: (key) => key,
+    formatChatTime: () => '9:42 PM',
+    doc: harness.doc,
+    wireFocusTrap: null,
+    IntersectionObserverCtor: harness.MockIntersectionObserver,
+    maxBlobCacheEntries: 3,
+    fetchFn: async (url) => {
+      fetchCalls.push(url);
+      return {
+        ok: true,
+        async blob() {
+          return new Blob([VALID_PNG_BYTES], { type: 'image/png' });
+        },
+      };
+    },
+  });
+  const observer = harness.observerInstances[0];
+
+  const renderLine = (index, rect) => {
+    const li = harness.doc.createElement('li');
+    const payload = {
+      messageId: `lru-msg-${index}`,
+      name: 'Mateo',
+      text: `LRU ${index}`,
+      timestamp: Date.now(),
+      attachment: {
+        assetId: `lru-${index}`,
+        url: `/api/rooms/main/chat-assets/lru-${index}`,
+      },
+    };
+    controller.renderAttachment(li, payload, harness.doc);
+    const img = harness.findImg(li);
+    img._rect = rect;
+    harness.chatLog.append(li);
+    return { li, img, payload };
+  };
+
+  // img0 is visible in #chat-log, img1 is opened in lightbox, img2 is scrolled offscreen.
+  const item0 = renderLine(0, { top: 20, bottom: 120, height: 100 });
+  const item1 = renderLine(1, { top: -300, bottom: -200, height: 100 });
+  const item2 = renderLine(2, { top: -500, bottom: -400, height: 100 });
+  const item3 = renderLine(3, { top: 100, bottom: 180, height: 80 });
+
+  observer.trigger([
+    { target: item0.img, isIntersecting: true },
+    { target: item1.img, isIntersecting: true },
+    { target: item2.img, isIntersecting: true },
+  ]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(controller.getBlobCacheSize(), 3);
+  const img2InitialBlob = item2.img.src;
+  assert.ok(img2InitialBlob.startsWith('blob:'));
+
+  // Open item1 in lightbox so both item0 (visible) and item1 (lightbox) are protected.
+  controller.openLightbox(item1.payload);
+  assert.equal(harness.lightboxEl.hidden, false);
+
+  // Loading item3 exceeds cap (3): item0 and item1 are protected, so offscreen item2 is evicted.
+  observer.trigger([{ target: item3.img, isIntersecting: true }]);
+  await new Promise((r) => setTimeout(r, 0));
+
+  assert.equal(controller.getBlobCacheSize(), 3);
+  assert.ok(harness.revokedBlobUrls.includes(img2InitialBlob));
+  assert.equal(item2.img.src, undefined);
+  assert.equal(observer.observed.has(item2.img), true);
+  assert.ok(item0.img.src.startsWith('blob:'));
+  assert.ok(harness.lightboxImg.src.startsWith('blob:'));
+
+  // Scrolling evicted item2 back into view triggers a fresh fetch and repopulates item2.img.src.
+  const fetchesBeforeRehydrate = fetchCalls.length;
+  observer.trigger([{ target: item2.img, isIntersecting: true }]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchCalls.length, fetchesBeforeRehydrate + 1);
+  assert.equal(fetchCalls[fetchCalls.length - 1], item2.payload.attachment.url);
+  assert.ok(item2.img.src.startsWith('blob:'));
+  assert.notEqual(item2.img.src, img2InitialBlob);
+
+  // Unobserving evicted DOM lines and reset() clear observer registrations and cached blobs.
+  const extra = renderLine(4, { top: -800, bottom: -700, height: 100 });
+  assert.equal(observer.observed.has(extra.img), true);
+  controller.unobserveContainer(extra.li);
+  assert.equal(observer.observed.has(extra.img), false);
+
+  // Verify LRU recency refresh: touching the oldest offscreen entry keeps it cached when a new entry arrives.
+  controller.reset();
+  const off0 = renderLine(10, { top: -500, bottom: -400, height: 100 });
+  const off1 = renderLine(11, { top: -600, bottom: -500, height: 100 });
+  const off2 = renderLine(12, { top: -700, bottom: -600, height: 100 });
+  const off3 = renderLine(13, { top: -800, bottom: -700, height: 100 });
+  observer.trigger([
+    { target: off0.img, isIntersecting: true },
+    { target: off1.img, isIntersecting: true },
+    { target: off2.img, isIntersecting: true },
+  ]);
+  await new Promise((r) => setTimeout(r, 0));
+  const off0Blob = off0.img.src;
+  const off1Blob = off1.img.src;
+  // Touch off0 via cache hit so off1 becomes the least recently used entry.
+  assert.equal(controller.loadAttachmentSrc(off0.payload.attachment.url), off0Blob);
+  observer.trigger([{ target: off3.img, isIntersecting: true }]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(controller.getBlobCacheSize(), 3);
+  assert.ok(harness.revokedBlobUrls.includes(off1Blob));
+  assert.equal(harness.revokedBlobUrls.includes(off0Blob), false);
+  assert.equal(controller.loadAttachmentSrc(off0.payload.attachment.url), off0Blob);
+
+  controller.reset();
+  assert.equal(controller.getObservedCount(), 0);
+  assert.equal(controller.getBlobCacheSize(), 0);
+});
+
+test('chat image controller falls back to loading only non-hidden thumbnails when IntersectionObserver is unavailable', async (t) => {
+  const harness = createChatImagesTestHarness(t);
+  const fetchCalls = [];
+  const controller = createChatImageController({
+    hud: harness.hud,
+    getSessionToken: () => 'tok-fallback',
+    t: (key) => key,
+    formatChatTime: () => '9:42 PM',
+    doc: harness.doc,
+    wireFocusTrap: null,
+    IntersectionObserverCtor: null,
+    fetchFn: async (url) => {
+      fetchCalls.push(url);
+      return {
+        ok: true,
+        async blob() {
+          return new Blob([VALID_PNG_BYTES], { type: 'image/png' });
+        },
+      };
+    },
+  });
+
+  const hiddenLi = harness.doc.createElement('li');
+  hiddenLi.hidden = true;
+  controller.renderAttachment(
+    hiddenLi,
+    {
+      messageId: 'fb-hidden',
+      name: 'Mateo',
+      text: 'Hidden',
+      timestamp: Date.now(),
+      attachment: { assetId: 'fb-1', url: '/api/rooms/main/chat-assets/fb-1' },
+    },
+    harness.doc,
+  );
+  harness.chatLog.append(hiddenLi);
+
+  const visibleLi = harness.doc.createElement('li');
+  visibleLi.hidden = false;
+  controller.renderAttachment(
+    visibleLi,
+    {
+      messageId: 'fb-visible',
+      name: 'Mateo',
+      text: 'Visible',
+      timestamp: Date.now(),
+      attachment: { assetId: 'fb-2', url: '/api/rooms/main/chat-assets/fb-2' },
+    },
+    harness.doc,
+  );
+  harness.chatLog.append(visibleLi);
+
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(fetchCalls, ['/api/rooms/main/chat-assets/fb-2']);
+  assert.equal(harness.findImg(hiddenLi).src, undefined);
+  assert.ok(harness.findImg(visibleLi).src.startsWith('blob:'));
+
+  // Unhiding the filtered line and syncing loads it in fallback mode.
+  hiddenLi.hidden = false;
+  controller.syncVisibleAttachments();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(fetchCalls, [
+    '/api/rooms/main/chat-assets/fb-2',
+    '/api/rooms/main/chat-assets/fb-1',
+  ]);
+  assert.ok(harness.findImg(hiddenLi).src.startsWith('blob:'));
+});

@@ -15,6 +15,9 @@ function readFileAsDataUrl(file) {
   });
 }
 
+export const DEFAULT_CHAT_IMAGE_BLOB_CACHE_LIMIT = 24;
+export const DEFAULT_CHAT_IMAGE_OBSERVER_ROOT_MARGIN = '120px 0px';
+
 export function createChatImageController({
   hud,
   overlayManager,
@@ -29,16 +32,29 @@ export function createChatImageController({
   doc = document,
   fetchFn = globalThis.fetch?.bind(globalThis),
   wireFocusTrap = defaultWireFocusTrap,
+  IntersectionObserverCtor = globalThis.IntersectionObserver,
+  maxBlobCacheEntries = DEFAULT_CHAT_IMAGE_BLOB_CACHE_LIMIT,
+  observerRootMargin = DEFAULT_CHAT_IMAGE_OBSERVER_ROOT_MARGIN,
 } = {}) {
   const chatBody = doc.getElementById('chat-body');
+  const chatLog = doc.getElementById('chat-log');
   const chatForm = doc.getElementById('chat-form');
   const chatInput = doc.getElementById('chat-input');
   const chatImageInput = doc.getElementById('chat-image-input');
   const chatAttachBtn = doc.getElementById('chat-attach-btn');
+  const blobCacheLimit =
+    Number.isInteger(maxBlobCacheEntries) && maxBlobCacheEntries > 0
+      ? maxBlobCacheEntries
+      : DEFAULT_CHAT_IMAGE_BLOB_CACHE_LIMIT;
   let stagedChatImage = null;
   let uploading = false;
   const blobCache = new Map();
   const inFlight = new Map();
+  const trackedThumbs = new Set();
+  const observedThumbs = new Set();
+  const pendingFallback = new Set();
+  let fallbackFlushScheduled = false;
+  let cacheEpoch = 0;
   let activeLightboxMessageId = null;
 
   // Mount staged preview strip dynamically above #chat-form
@@ -78,6 +94,236 @@ export function createChatImageController({
   const lightboxSep = doc.getElementById('chat-lightbox-sep');
   const lightboxCaption = doc.getElementById('chat-lightbox-caption');
   const lightboxTime = doc.getElementById('chat-lightbox-time');
+  const isLightboxOpen = () => Boolean(lightboxEl && !lightboxEl.hidden);
+
+  function isThumbnailHidden(imgEl) {
+    if (!imgEl) return true;
+    if (chatBody?.hidden) return true;
+    let cur = imgEl;
+    while (cur) {
+      if (cur.hidden) return true;
+      if (cur === chatBody) break;
+      cur = cur.parentElement ?? null;
+    }
+    return false;
+  }
+
+  function isThumbnailConnected(imgEl) {
+    if (!imgEl) return false;
+    if (imgEl.isConnected === false) return false;
+    if (chatLog && typeof chatLog.contains === 'function') {
+      return chatLog.contains(imgEl);
+    }
+    return true;
+  }
+
+  function hasImageSrc(imgEl) {
+    if (!imgEl) return false;
+    if (typeof imgEl.getAttribute === 'function') {
+      const attr = imgEl.getAttribute('src');
+      if (typeof attr === 'string' && attr.length > 0) return true;
+    }
+    return typeof imgEl.src === 'string' && imgEl.src.length > 0;
+  }
+
+  function isThumbnailVisibleInChatLog(imgEl) {
+    if (!imgEl || !isThumbnailConnected(imgEl) || isThumbnailHidden(imgEl)) return false;
+    if (
+      typeof chatLog?.getBoundingClientRect !== 'function' ||
+      typeof imgEl.getBoundingClientRect !== 'function'
+    ) {
+      return false;
+    }
+    const chatRect = chatLog.getBoundingClientRect();
+    const imgRect = imgEl.getBoundingClientRect();
+    if (!chatRect || !imgRect || chatRect.height <= 0 || imgRect.height <= 0) {
+      return false;
+    }
+    return imgRect.bottom > chatRect.top && imgRect.top < chatRect.bottom;
+  }
+
+  function isAssetUrlProtected(assetUrl) {
+    if (isLightboxOpen() && lightboxImg?.dataset?.assetUrl === assetUrl) {
+      return true;
+    }
+    for (const img of trackedThumbs) {
+      if (img.dataset?.assetUrl !== assetUrl) continue;
+      if (isThumbnailVisibleInChatLog(img)) return true;
+    }
+    return false;
+  }
+
+  let thumbnailObserver = null;
+
+  function unobserveThumb(imgEl) {
+    if (!imgEl) return;
+    if (observedThumbs.has(imgEl)) {
+      thumbnailObserver?.unobserve?.(imgEl);
+      observedThumbs.delete(imgEl);
+    }
+    pendingFallback.delete(imgEl);
+  }
+
+  function untrackThumb(imgEl) {
+    unobserveThumb(imgEl);
+    trackedThumbs.delete(imgEl);
+  }
+
+  function scheduleFallbackFlush() {
+    if (fallbackFlushScheduled || pendingFallback.size === 0) return;
+    fallbackFlushScheduled = true;
+    queueMicrotask(() => {
+      fallbackFlushScheduled = false;
+      for (const img of [...pendingFallback]) {
+        if (!trackedThumbs.has(img)) {
+          pendingFallback.delete(img);
+          continue;
+        }
+        if (!isThumbnailConnected(img)) {
+          untrackThumb(img);
+          continue;
+        }
+        if (hasImageSrc(img)) {
+          pendingFallback.delete(img);
+          continue;
+        }
+        if (isThumbnailHidden(img)) {
+          continue;
+        }
+        pendingFallback.delete(img);
+        const assetUrl = img.dataset?.assetUrl;
+        if (!assetUrl) continue;
+        const resolved = loadAttachmentSrc(assetUrl, img);
+        if (resolved) img.src = resolved;
+      }
+    });
+  }
+
+  function observeThumb(imgEl) {
+    if (!imgEl) return;
+    trackedThumbs.add(imgEl);
+    if (thumbnailObserver) {
+      if (!observedThumbs.has(imgEl)) {
+        observedThumbs.add(imgEl);
+        thumbnailObserver.observe(imgEl);
+      }
+    } else {
+      pendingFallback.add(imgEl);
+      scheduleFallbackFlush();
+    }
+  }
+
+  function handleIntersectionEntries(entries) {
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries) {
+      if (!entry?.isIntersecting) continue;
+      const img = entry.target;
+      if (!img || !trackedThumbs.has(img)) continue;
+      if (!isThumbnailConnected(img)) {
+        untrackThumb(img);
+        continue;
+      }
+      if (isThumbnailHidden(img)) continue;
+      unobserveThumb(img);
+      const assetUrl = img.dataset?.assetUrl;
+      if (!assetUrl) continue;
+      const resolved = loadAttachmentSrc(assetUrl, img);
+      if (resolved) img.src = resolved;
+    }
+  }
+
+  if (typeof IntersectionObserverCtor === 'function') {
+    thumbnailObserver = new IntersectionObserverCtor(handleIntersectionEntries, {
+      root: chatLog ?? null,
+      rootMargin: observerRootMargin,
+    });
+  }
+
+  function touchBlobCache(assetUrl) {
+    if (!blobCache.has(assetUrl)) return '';
+    const blobUrl = blobCache.get(assetUrl);
+    blobCache.delete(assetUrl);
+    blobCache.set(assetUrl, blobUrl);
+    return blobUrl;
+  }
+
+  function handleEvictedAsset(assetUrl, blobUrl) {
+    URL.revokeObjectURL(blobUrl);
+    blobCache.delete(assetUrl);
+    for (const img of [...trackedThumbs]) {
+      if (img.dataset?.assetUrl !== assetUrl) continue;
+      if (!isThumbnailConnected(img)) {
+        untrackThumb(img);
+        continue;
+      }
+      img.removeAttribute?.('src');
+      if ('src' in img && img.src) img.src = '';
+      observeThumb(img);
+    }
+  }
+
+  function evictBlobCacheIfNeeded(protectedUrl = null) {
+    if (blobCache.size <= blobCacheLimit) return;
+    for (const [candidateUrl, candidateBlobUrl] of [...blobCache.entries()]) {
+      if (blobCache.size <= blobCacheLimit) break;
+      if (candidateUrl === protectedUrl) continue;
+      if (isAssetUrlProtected(candidateUrl)) continue;
+      handleEvictedAsset(candidateUrl, candidateBlobUrl);
+    }
+  }
+
+  function setBlobCache(assetUrl, blobUrl) {
+    const existing = blobCache.get(assetUrl);
+    if (existing && existing !== blobUrl) {
+      URL.revokeObjectURL(existing);
+    }
+    blobCache.delete(assetUrl);
+    blobCache.set(assetUrl, blobUrl);
+    evictBlobCacheIfNeeded(assetUrl);
+  }
+
+  function unobserveContainer(container) {
+    if (!container || trackedThumbs.size === 0) return;
+    for (const img of [...trackedThumbs]) {
+      if (container === img || container.contains?.(img)) {
+        untrackThumb(img);
+      }
+    }
+  }
+
+  function syncVisibleAttachments() {
+    for (const img of [...trackedThumbs]) {
+      if (!isThumbnailConnected(img)) {
+        untrackThumb(img);
+        continue;
+      }
+      if (hasImageSrc(img)) {
+        unobserveThumb(img);
+        continue;
+      }
+      if (isThumbnailHidden(img)) continue;
+      const assetUrl = img.dataset?.assetUrl;
+      if (!assetUrl) continue;
+      const cached = touchBlobCache(assetUrl);
+      if (cached) {
+        img.src = cached;
+        unobserveThumb(img);
+        continue;
+      }
+      if (thumbnailObserver) {
+        if (observedThumbs.has(img)) {
+          thumbnailObserver.unobserve?.(img);
+          observedThumbs.delete(img);
+        }
+        observedThumbs.add(img);
+        thumbnailObserver.observe(img);
+      } else {
+        pendingFallback.delete(img);
+        const resolved = loadAttachmentSrc(assetUrl, img);
+        if (resolved) img.src = resolved;
+      }
+    }
+  }
 
   function revokeAssetBlob(assetUrl) {
     if (typeof assetUrl !== 'string' || !assetUrl) return;
@@ -90,6 +336,7 @@ export function createChatImageController({
   }
 
   function clearBlobCache() {
+    cacheEpoch += 1;
     for (const blobUrl of blobCache.values()) {
       URL.revokeObjectURL(blobUrl);
     }
@@ -99,12 +346,13 @@ export function createChatImageController({
 
   function loadAttachmentSrc(assetUrl, imgEl) {
     if (typeof assetUrl !== 'string' || !assetUrl) return '';
-    const cached = blobCache.get(assetUrl);
+    const cached = touchBlobCache(assetUrl);
     if (cached) return cached;
     const token = getSessionToken?.();
     if (!token || !fetchFn) return '';
     let pending = inFlight.get(assetUrl);
     if (!pending) {
+      const requestEpoch = cacheEpoch;
       pending = fetchFn(assetUrl, {
         headers: {
           'X-Coco-Session-Token': token,
@@ -113,19 +361,26 @@ export function createChatImageController({
         .then((res) => (res.ok ? res.blob() : null))
         .then((blob) => {
           if (!blob) return null;
+          if (requestEpoch !== cacheEpoch || inFlight.get(assetUrl) !== pending) {
+            return null;
+          }
           const blobUrl = URL.createObjectURL(blob);
-          blobCache.set(assetUrl, blobUrl);
+          setBlobCache(assetUrl, blobUrl);
           return blobUrl;
         })
         .catch(() => null)
         .finally(() => {
-          inFlight.delete(assetUrl);
+          if (inFlight.get(assetUrl) === pending) {
+            inFlight.delete(assetUrl);
+          }
         });
       inFlight.set(assetUrl, pending);
     }
     pending.then((blobUrl) => {
       if (blobUrl && imgEl && imgEl.dataset?.assetUrl === assetUrl) {
-        imgEl.src = blobUrl;
+        if (imgEl === lightboxImg || isThumbnailConnected(imgEl)) {
+          imgEl.src = blobUrl;
+        }
       }
     });
     return '';
@@ -275,8 +530,6 @@ export function createChatImageController({
     }
   }
 
-  const isLightboxOpen = () => Boolean(lightboxEl && !lightboxEl.hidden);
-
   const lightboxShell = createModalDialogShell({
     modal: lightboxEl,
     backdrop: null,
@@ -303,6 +556,7 @@ export function createChatImageController({
         delete lightboxImg.dataset.assetUrl;
         lightboxImg.alt = '';
       }
+      evictBlobCacheIfNeeded();
     }
   }
 
@@ -451,8 +705,11 @@ export function createChatImageController({
     img.dataset.assetUrl = attachment.url;
     if (attachment.width) img.width = attachment.width;
     if (attachment.height) img.height = attachment.height;
-    const resolved = loadAttachmentSrc(attachment.url, img);
-    if (resolved) img.src = resolved;
+    trackedThumbs.add(img);
+    const cachedSrc = touchBlobCache(attachment.url);
+    if (cachedSrc) {
+      img.src = cachedSrc;
+    }
 
     const expandBadge = targetDoc.createElement('span');
     expandBadge.className = 'chat-attachment-expand';
@@ -475,11 +732,16 @@ export function createChatImageController({
     });
     mediaWrap.append(thumbBtn);
     if (!isSlot) container.append(mediaWrap);
+    if (!cachedSrc) {
+      observeThumb(img);
+    }
   }
 
   return {
     hasStaged: () => Boolean(stagedChatImage),
     isUploading: () => uploading,
+    getBlobCacheSize: () => blobCache.size,
+    getObservedCount: () => observedThumbs.size,
     stageFile,
     clearStaged,
     uploadStaged,
@@ -487,6 +749,8 @@ export function createChatImageController({
     loadAttachmentSrc,
     openLightbox,
     renderAttachment,
+    unobserveContainer,
+    syncVisibleAttachments,
     handleMessageDeleted(messageId, assetUrl) {
       if (assetUrl) revokeAssetBlob(assetUrl);
       if (activeLightboxMessageId && messageId === activeLightboxMessageId) {
@@ -494,6 +758,12 @@ export function createChatImageController({
       }
     },
     reset() {
+      for (const img of [...observedThumbs]) {
+        thumbnailObserver?.unobserve?.(img);
+      }
+      observedThumbs.clear();
+      pendingFallback.clear();
+      trackedThumbs.clear();
       clearStaged({ announce: false });
       clearBlobCache();
       overlayManager?.close('chat-lightbox', { reason: 'programmatic', restoreFocus: false });
