@@ -87,6 +87,11 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
         <span id="settings-desktop-alerts-label" data-i18n="hud.desktopAlerts">Desktop alerts</span>
       </button>
       <p id="settings-desktop-alerts-status" class="audio-field-note settings-desktop-alerts-status" hidden></p>
+      <button id="settings-captions-toggle" type="button" class="button-quiet settings-item captions-settings-toggle reflow-btn" data-state="off" aria-pressed="false" title="Live captions" data-i18n-title="hud.liveCaptions">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.2 10.2a2.2 2.2 0 1 0 0 3.6m6.2-3.6a2.2 2.2 0 1 0 0 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <span id="settings-captions-label" data-i18n="hud.liveCaptions">Live captions</span>
+      </button>
+      <p id="settings-captions-note" class="audio-field-note settings-captions-note" data-i18n="hud.liveCaptionsUnsupportedCapture" hidden>Live captions can be read here, but speaking captions requires a browser with Speech Recognition.</p>
     </div>
     <div class="settings-divider" role="separator"></div>
     <div class="settings-mixer">

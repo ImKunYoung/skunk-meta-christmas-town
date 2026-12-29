@@ -135,6 +135,10 @@ const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
 const SPEAKING_INTERVAL = 120;
 const SPEAKING_BURST = 4;
+const VOICE_CAPTION_INTERVAL = 250;
+const VOICE_CAPTION_BURST = 6;
+const VOICE_CAPTION_MAX_LENGTH = 240;
+const VOICE_CAPTION_RAW_MAX_LENGTH = 1024;
 const MIC_INTERVAL = 250;
 const MIC_BURST = 4;
 const STATUS_INTERVAL = 400;
@@ -245,6 +249,18 @@ function consumeToken(bucket, now = performance.now()) {
 function text(value, max) {
   if (typeof value !== 'string' || value.length > max) return '';
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
+}
+
+function sanitizeVoiceCaptionText(value) {
+  if (typeof value !== 'string' || value.length > VOICE_CAPTION_RAW_MAX_LENGTH) return '';
+  const cleaned = value
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > VOICE_CAPTION_MAX_LENGTH
+    ? cleaned.slice(0, VOICE_CAPTION_MAX_LENGTH).trimEnd()
+    : cleaned;
 }
 
 function sanitizePasscode(value) {
@@ -2291,6 +2307,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           move: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
           correction: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
           speaking: createTokenBucket(SPEAKING_BURST, SPEAKING_INTERVAL, now),
+          voiceCaption: createTokenBucket(VOICE_CAPTION_BURST, VOICE_CAPTION_INTERVAL, now),
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
           status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
@@ -2791,6 +2808,38 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (micsLocked && !isRoomHost(peer)) return;
       if (!consumeToken(peer.rateLimits.voice)) return;
       relayVoiceFrame(players, socket, peer, data, computeDirectionalVoiceVolume);
+    }
+
+    function handleVoiceCaption(socket, peer, message) {
+      if (!peer?.player.mic || peer.player.quietMode) return;
+      if (micsLocked && !isRoomHost(peer)) return;
+      if (!consumeToken(peer.rateLimits.voiceCaption)) return;
+      const captionText = sanitizeVoiceCaptionText(message.text);
+      if (!captionText) return;
+      const payload = {
+        type: 'voice_caption',
+        id: peer.player.id,
+        text: captionText,
+        isFinal: Boolean(message.isFinal),
+      };
+      if (Number.isInteger(message.seq) && message.seq >= 0) {
+        payload.seq = message.seq;
+      }
+      const spotlightZone = peer.spotlightVoiceZone ?? null;
+      if (spotlightZone?.id) {
+        payload.spotlightZoneId = spotlightZone.id;
+      }
+      const encoded = JSON.stringify(payload);
+      forEachNearbyPeer(
+        players,
+        socket,
+        peer,
+        (target) => {
+          send(target, encoded);
+        },
+        MAX_BACKLOG,
+        computeDirectionalVoiceVolume,
+      );
     }
 
     function resolveNearbyMeetingSpot(player, requestedSpotId) {
@@ -3510,6 +3559,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
             speaking: peer.player.speaking,
           });
         }
+      }
+      if (message.type === 'voice_caption') {
+        handleVoiceCaption(socket, peer, message);
       }
       if (message.type === 'quiet_mode' && typeof message.enabled === 'boolean') {
         const nextQuiet = message.enabled;

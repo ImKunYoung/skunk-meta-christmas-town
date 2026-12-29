@@ -163,6 +163,7 @@ const AUDIO_STORAGE_KEYS = {
   joinMuted: 'coco.joinMuted',
   chatAlerts: 'coco.chatAlerts',
   desktopAlerts: 'coco.desktopAlerts',
+  liveCaptions: 'coco.liveCaptions',
   echoCancellation: 'coco.voiceEchoCancellation',
   noiseSuppression: 'coco.voiceNoiseSuppression',
   autoGainControl: 'coco.voiceAutoGainControl',
@@ -1305,6 +1306,9 @@ function initVoiceForConnection(
         onSpeaking(speaking) {
           hudSession?.onVoiceSpeaking(speaking);
         },
+        onTransmitChange(active) {
+          hudSession?.onVoiceTransmitChange?.(active);
+        },
         onMutedSpeech({ mode }) {
           hudSession?.showMutedSpeechWarning(mode);
         },
@@ -1331,6 +1335,7 @@ function initVoiceForConnection(
           writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
           clearMicDeviceSelection();
           void refreshAudioDevices();
+          hudSession?.onVoiceMicFallback?.();
           if (hudSession?.hasSelf()) {
             hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'), {
               scope: 'session',
