@@ -2501,3 +2501,279 @@ test('meeting deck upload validates omitted MIME, disallowed MIME, invalid base6
   assert.equal(fetched.status, 200);
   assert.equal(fetched.headers.get('content-type'), 'image/png');
 });
+
+test('MEETING_SLIDE_READER_HTML accepts PDFs and includes inline PDF progress and page-cap markup', () => {
+  const inputMatch = MEETING_SLIDE_READER_HTML.match(
+    /<input\b[^>]*id="meeting-slide-deck-input"[^>]*>/,
+  );
+  assert.ok(inputMatch);
+  const acceptMatch = inputMatch[0].match(/accept="([^"]+)"/);
+  assert.ok(acceptMatch);
+  const accepted = acceptMatch[1].split(',');
+  for (const token of [
+    '.pdf',
+    'application/pdf',
+    '.md',
+    '.markdown',
+    'text/markdown',
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+  ]) {
+    assert.ok(accepted.includes(token), `expected #meeting-slide-deck-input to accept ${token}`);
+  }
+  for (const id of [
+    'meeting-deck-pdf-cap',
+    'meeting-deck-pdf-cap-confirm',
+    'meeting-deck-pdf-cap-cancel',
+    'meeting-deck-pdf-progress',
+    'meeting-deck-pdf-bar-track',
+    'meeting-deck-pdf-bar-fill',
+    'meeting-deck-pdf-cancel',
+    'meeting-deck-pdf-truncated',
+  ]) {
+    assert.ok(
+      MEETING_SLIDE_READER_HTML.includes(`id="${id}"`),
+      `expected #${id} in MEETING_SLIDE_READER_HTML`,
+    );
+  }
+});
+
+test('prepareCustomSlideDeckUpload rejects mixed selections containing a PDF file', async () => {
+  const pdfFile = {
+    name: 'slides.pdf',
+    type: 'application/pdf',
+    async arrayBuffer() {
+      return Buffer.from('%PDF-1.7\n').buffer;
+    },
+  };
+  const pngFile = {
+    name: 'diagram.png',
+    type: 'image/png',
+    async arrayBuffer() {
+      return VALID_PNG_BYTES.buffer.slice(
+        VALID_PNG_BYTES.byteOffset,
+        VALID_PNG_BYTES.byteOffset + VALID_PNG_BYTES.byteLength,
+      );
+    },
+  };
+  const mdFile = {
+    name: 'notes.md',
+    type: 'text/markdown',
+    async text() {
+      return '# Slide 1';
+    },
+  };
+
+  assert.deepEqual(await prepareCustomSlideDeckUpload([pdfFile, pngFile]), {
+    ok: false,
+    error: 'pdf_mixed_selection',
+  });
+  assert.deepEqual(await prepareCustomSlideDeckUpload([pdfFile, mdFile]), {
+    ok: false,
+    error: 'pdf_mixed_selection',
+  });
+  assert.deepEqual(await prepareCustomSlideDeckUpload([pdfFile, pdfFile]), {
+    ok: false,
+    error: 'pdf_mixed_selection',
+  });
+});
+
+test('meeting runtime renders inline PDF progress, supports mid-render Cancel, >20-page confirm, and localized PDF errors', async () => {
+  const makeEl = (id) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    return {
+      id,
+      hidden: id.includes('pdf') || id.includes('error'),
+      disabled: false,
+      textContent: '',
+      value: '',
+      files: [],
+      dataset: {},
+      style: {},
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatch(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn(event);
+        }
+      },
+      setAttribute(name, val) {
+        attrs.set(name, String(val));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      focus() {},
+      replaceChildren() {},
+    };
+  };
+
+  const ids = [
+    'meeting-slide-deck-upload',
+    'meeting-slide-deck-input',
+    'meeting-slide-deck-error',
+    'meeting-deck-pdf-cap',
+    'meeting-deck-pdf-cap-label',
+    'meeting-deck-pdf-cap-confirm',
+    'meeting-deck-pdf-cap-cancel',
+    'meeting-deck-pdf-progress',
+    'meeting-deck-pdf-name',
+    'meeting-deck-pdf-cancel',
+    'meeting-deck-pdf-bar-track',
+    'meeting-deck-pdf-bar-fill',
+    'meeting-deck-pdf-status',
+    'meeting-deck-pdf-bytes',
+    'meeting-deck-pdf-truncated',
+    'meeting-deck-pdf-truncated-label',
+  ];
+  const elements = new Map(ids.map((id) => [id, makeEl(id)]));
+  const fetchCalls = [];
+  const politeAnnouncements = [];
+  let activeRasterizeHandler = null;
+
+  createPrivateMeetingRuntime({
+    mountSlideReader: () => null,
+    getElementById: (id) => elements.get(id) ?? null,
+    getActiveZone: () => CONSEJO,
+    getSelf: () => ({ id: 'p1', name: 'Ana' }),
+    getRoomId: () => 'main',
+    getSessionToken: () => 'tok-pdf',
+    announcer: {
+      announcePolite: (text) => politeAnnouncements.push(text),
+      announceAssertive: () => {},
+    },
+    rasterizePdf: (file, opts) => activeRasterizeHandler(file, opts),
+    fetchFn: async (url, init) => {
+      fetchCalls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true };
+        },
+      };
+    },
+  });
+
+  const inputEl = elements.get('meeting-slide-deck-input');
+  const uploadEl = elements.get('meeting-slide-deck-upload');
+  const errorEl = elements.get('meeting-slide-deck-error');
+  const capEl = elements.get('meeting-deck-pdf-cap');
+  const capLabelEl = elements.get('meeting-deck-pdf-cap-label');
+  const capConfirmEl = elements.get('meeting-deck-pdf-cap-confirm');
+  const progressEl = elements.get('meeting-deck-pdf-progress');
+  const barTrackEl = elements.get('meeting-deck-pdf-bar-track');
+  const barFillEl = elements.get('meeting-deck-pdf-bar-fill');
+  const statusEl = elements.get('meeting-deck-pdf-status');
+  const bytesEl = elements.get('meeting-deck-pdf-bytes');
+  const cancelEl = elements.get('meeting-deck-pdf-cancel');
+  const truncatedEl = elements.get('meeting-deck-pdf-truncated');
+
+  const pdfFile = { name: 'Q4_Roadmap.pdf', type: 'application/pdf' };
+
+  // 1. Mid-render Cancel aborts cleanly, hides progress, re-enables Upload deck, and does not POST.
+  let releaseCancelWait;
+  const cancelDone = new Promise((resolve) => {
+    releaseCancelWait = resolve;
+  });
+  activeRasterizeHandler = async (_file, { signal, onProgress }) => {
+    onProgress({
+      currentPage: 2,
+      totalPages: 10,
+      sourcePages: 10,
+      totalBytes: 1024 * 1024,
+      maxBytes: MEETING_DECK_MAX_TOTAL_BYTES,
+      truncated: false,
+      fileName: 'Q4_Roadmap.pdf',
+    });
+    assert.equal(progressEl.hidden, false);
+    assert.equal(barTrackEl.getAttribute('aria-valuenow'), '20');
+    assert.equal(barFillEl.style.width, '20%');
+    assert.equal(statusEl.textContent, 'Rendering page 2 of 10 locally…');
+    assert.equal(bytesEl.textContent, '1.0 / 5.0 MB');
+    assert.equal(uploadEl.disabled, true);
+    cancelEl.dispatch('click');
+    assert.equal(signal.aborted, true);
+    releaseCancelWait();
+    return { ok: false, error: 'pdf_cancelled' };
+  };
+  inputEl.files = [pdfFile];
+  inputEl.dispatch('change');
+  await cancelDone;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchCalls.length, 0);
+  assert.equal(progressEl.hidden, true);
+  assert.equal(uploadEl.disabled, false);
+  assert.equal(errorEl.textContent, '');
+  assert.ok(politeAnnouncements.includes(translateHud('meeting.deckPdfCancelledAnnounce')));
+
+  // 2. >20-page PDF shows inline page-cap banner and uploads after presenter confirms.
+  let resolveUpload;
+  const uploadDone = new Promise((resolve) => {
+    resolveUpload = resolve;
+  });
+  activeRasterizeHandler = async (_file, { onPageCapExceeded, onProgress }) => {
+    const confirmedPromise = onPageCapExceeded({
+      totalPages: 28,
+      maxSlides: MEETING_DECK_MAX_SLIDES,
+      fileName: 'Q4_Roadmap.pdf',
+    });
+    assert.equal(capEl.hidden, false);
+    assert.match(capLabelEl.textContent, /28/);
+    assert.match(capLabelEl.textContent, /20/);
+    capConfirmEl.dispatch('click');
+    const confirmed = await confirmedPromise;
+    assert.equal(confirmed, true);
+    assert.equal(capEl.hidden, true);
+    onProgress({
+      currentPage: 13,
+      totalPages: 20,
+      sourcePages: 28,
+      totalBytes: Math.round(2.8 * 1024 * 1024),
+      maxBytes: MEETING_DECK_MAX_TOTAL_BYTES,
+      truncated: true,
+      fileName: 'Q4_Roadmap.pdf',
+    });
+    assert.equal(truncatedEl.hidden, false);
+    assert.equal(barTrackEl.getAttribute('aria-valuenow'), '65');
+    setTimeout(resolveUpload, 0);
+    return {
+      ok: true,
+      payload: {
+        title: 'Q4 Roadmap',
+        slides: [
+          {
+            kind: 'image',
+            title: 'Q4 Roadmap (1/20)',
+            alt: '',
+            mimeType: 'image/webp',
+            data: VALID_WEBP_BYTES.toString('base64'),
+          },
+        ],
+      },
+    };
+  };
+  inputEl.files = [pdfFile];
+  inputEl.dispatch('change');
+  await uploadDone;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(progressEl.hidden, true);
+  assert.equal(errorEl.textContent, '');
+
+  // 3. Encrypted PDF shows localized error in #meeting-slide-deck-error.
+  activeRasterizeHandler = async () => ({ ok: false, error: 'pdf_encrypted' });
+  inputEl.files = [pdfFile];
+  inputEl.dispatch('change');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(errorEl.textContent, translateHud('meeting.deckErrorPdfEncrypted'));
+  assert.equal(fetchCalls.length, 1);
+});

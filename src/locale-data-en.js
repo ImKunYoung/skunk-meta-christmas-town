@@ -737,6 +737,26 @@ export const EVENT_EN = {
     detail:
       'Beyond the east summit skywalk, quiet hearth embers and starlight candles welcome high-terrace travelers!',
   },
+  'evt-casa-w2-hearth': {
+    title: 'West Terrace 2 Hearth Casa',
+    detail:
+      'Stepping in from the lower west terrace, a glowing stone hearth and twin lanterns welcome explorers inside!',
+  },
+  'evt-casa-e2-hearth': {
+    title: 'East Terrace 2 Hearth Casa',
+    detail:
+      'Just off the lower east terrace steps, warm amber lantern light fills this cozy hearth parlor!',
+  },
+  'evt-casa-alebrijes-hearth': {
+    title: 'Alebrije Trail Hearth Parlor',
+    detail:
+      'Off the Alebrije trail, soft guitar chords drift beside a warm stone hearth inside this hillside Casa!',
+  },
+  'evt-casa-panteon-hearth': {
+    title: 'Panteón Road Hearth Shrine',
+    detail:
+      'Along the lane to the Panteón, marigold petals and gentle hearth candlelight glow in quiet remembrance!',
+  },
 };
 
 // Korean event title overrides for the 4 events that had English-only titles in district.json
@@ -1131,6 +1151,26 @@ export const SPOT_EN = {
     name: 'East Terrace 6 Summit Hearth Shrine',
     subtitle: 'Highest Terrace Lantern Sanctuary · Sixth-Tier Interior',
     action: 'Light a Summit Hearth Candle',
+  },
+  'casa-w2-hearth': {
+    name: 'West Terrace 2 Hearth Casa',
+    subtitle: 'Lower Terrace Lantern Hearth · Second-Tier Interior',
+    action: 'Warm Up by the West Terrace Hearth',
+  },
+  'casa-e2-hearth': {
+    name: 'East Terrace 2 Hearth Casa',
+    subtitle: 'Lower East Lantern Parlor · Second-Tier Interior',
+    action: 'Tend the East Terrace Hearth',
+  },
+  'casa-alebrijes-hearth': {
+    name: 'Alebrije Trail Hearth Parlor',
+    subtitle: 'Spirit-Guide Trail Hearth · Mid-Tier Lane Interior',
+    action: 'Listen to the Alebrije Trail Hearth Chords',
+  },
+  'casa-panteon-hearth': {
+    name: 'Panteón Road Hearth Shrine',
+    subtitle: 'Candlelight Lane Sanctuary · Panteón Lane Interior',
+    action: 'Light a Panteón Road Hearth Candle',
   },
 };
 

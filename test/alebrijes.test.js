@@ -1192,6 +1192,217 @@ test('querySighting uses orbit-aware overhead threshold from resolveAlebrijeGrou
   );
 });
 
+test('querySighting with requireLook enforces camera cone checks and disables overhead and swoop bypasses', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  alebrijes.update(2.5);
+  const defs = alebrijes.getDefinitions();
+  const targetDef = defs[0];
+  const otherIds = new Set(defs.filter((d) => d.id !== targetDef.id).map((d) => d.id));
+
+  // Locate current world position of targetDef via ambient overhead query
+  const ambient = alebrijes.querySighting({
+    x: targetDef.cx,
+    north: -targetDef.cz,
+    floor: 0,
+    spottedIds: otherIds,
+  });
+  assert.equal(ambient?.id, targetDef.id);
+
+  // Viewer well inside overhead radius (15m south of bird)
+  const viewerX = ambient.x;
+  const viewerNorth = ambient.north - 15;
+  const viewerFloor = 0;
+  const dx = ambient.x - viewerX;
+  const dy = ambient.y - (viewerFloor + 1.65);
+  const dz = ambient.z - -viewerNorth;
+  const aimYaw = Math.atan2(dx, -dz);
+  const aimPitch = Math.atan2(dy, Math.hypot(dx, dz));
+
+  // Framed bird inside cone is credited
+  const framed = alebrijes.querySighting({
+    x: viewerX,
+    north: viewerNorth,
+    floor: viewerFloor,
+    yaw: aimYaw,
+    pitch: aimPitch,
+    minCosAngle: 0.85,
+    spottedIds: otherIds,
+    requireLook: true,
+  });
+  assert.equal(framed?.id, targetDef.id, 'framed alebrije inside camera cone must be credited');
+
+  // Away-facing shot within overhead radius is rejected
+  const away = alebrijes.querySighting({
+    x: viewerX,
+    north: viewerNorth,
+    floor: viewerFloor,
+    yaw: aimYaw + Math.PI,
+    pitch: 0,
+    minCosAngle: 0.85,
+    spottedIds: otherIds,
+    requireLook: true,
+  });
+  assert.equal(away, null, 'away-facing shot within overhead radius must not credit alebrije');
+
+  // Downward shot within overhead radius is rejected
+  const downward = alebrijes.querySighting({
+    x: viewerX,
+    north: viewerNorth,
+    floor: viewerFloor,
+    yaw: aimYaw,
+    pitch: -0.4,
+    minCosAngle: 0.85,
+    spottedIds: otherIds,
+    requireLook: true,
+  });
+  assert.equal(downward, null, 'downward shot within overhead radius must not credit alebrije');
+
+  // Downward shots at every district alebrije orbit center are rejected
+  for (const al of district.alebrijes) {
+    const wp = resolveAlebrijeGroundPoint(al);
+    const nonAl = new Set(defs.filter((d) => d.id !== al.id).map((d) => d.id));
+    assert.equal(
+      alebrijes.querySighting({
+        x: wp.x,
+        north: wp.north,
+        floor: wp.floor,
+        yaw: 0,
+        pitch: -0.45,
+        minCosAngle: 0.75,
+        spottedIds: nonAl,
+        requireLook: true,
+      }),
+      null,
+      `downward Photo Mode shot at ${al.id} waypoint must return null`,
+    );
+  }
+
+  // Exact overhead (horiz === 0): level/downward rejected, straight-up credited
+  assert.equal(
+    alebrijes.querySighting({
+      x: ambient.x,
+      north: ambient.north,
+      floor: viewerFloor,
+      yaw: 0,
+      pitch: 0,
+      minCosAngle: 0.8,
+      spottedIds: otherIds,
+      requireLook: true,
+    }),
+    null,
+    'exact-overhead bird must not be credited when looking level',
+  );
+  assert.equal(
+    alebrijes.querySighting({
+      x: ambient.x,
+      north: ambient.north,
+      floor: viewerFloor,
+      yaw: 0,
+      pitch: Math.PI / 2,
+      minCosAngle: 0.8,
+      spottedIds: otherIds,
+      requireLook: true,
+    })?.id,
+    targetDef.id,
+    'exact-overhead bird must be credited when looking straight up',
+  );
+
+  // Non-finite yaw or pitch returns null instead of blind sighting
+  for (const badLook of [
+    { yaw: null, pitch: aimPitch },
+    { yaw: aimYaw, pitch: null },
+    { yaw: Number.NaN, pitch: aimPitch },
+    { yaw: aimYaw, pitch: Number.POSITIVE_INFINITY },
+    {},
+  ]) {
+    assert.equal(
+      alebrijes.querySighting({
+        x: ambient.x,
+        north: ambient.north,
+        floor: viewerFloor,
+        ...badLook,
+        minCosAngle: 0.68,
+        spottedIds: otherIds,
+        requireLook: true,
+      }),
+      null,
+      'non-finite yaw or pitch with requireLook must return null',
+    );
+  }
+
+  // Swooping bird 60m behind camera is spotted in ambient mode (even with overheadDist: 0) but rejected with requireLook: true
+  const waveRes = alebrijes.reactToEmote('wave', ambient.x, ambient.north, viewerFloor, {
+    actorId: 'cone-test',
+  });
+  assert.equal(waveRes?.type, 'swoop');
+  alebrijes.update(0.5);
+  const swoopId = waveRes.id;
+  const nonSwoopIds = new Set(defs.filter((d) => d.id !== swoopId).map((d) => d.id));
+  const swoopPos = alebrijes.querySighting({
+    x: ambient.x,
+    north: ambient.north,
+    floor: viewerFloor,
+    spottedIds: nonSwoopIds,
+  });
+  assert.equal(swoopPos?.id, swoopId);
+
+  const behindViewerX = swoopPos.x;
+  const behindViewerNorth = swoopPos.north - 60;
+  const sdx = swoopPos.x - behindViewerX;
+  const sdy = swoopPos.y - (viewerFloor + 1.65);
+  const sdz = swoopPos.z - -behindViewerNorth;
+  const swoopYaw = Math.atan2(sdx, -sdz);
+  const swoopPitch = Math.atan2(sdy, Math.hypot(sdx, sdz));
+
+  // Ambient query (requireLook: false) still spots swooping bird behind camera even with overheadDist: 0
+  assert.equal(
+    alebrijes.querySighting({
+      x: behindViewerX,
+      north: behindViewerNorth,
+      floor: viewerFloor,
+      yaw: swoopYaw + Math.PI,
+      pitch: 0,
+      overheadDist: 0,
+      spottedIds: nonSwoopIds,
+    })?.id,
+    swoopId,
+    'ambient querySighting keeps swoop spotting bypass when requireLook is false',
+  );
+
+  // Photo Mode (requireLook: true) rejects swooping bird behind camera
+  assert.equal(
+    alebrijes.querySighting({
+      x: behindViewerX,
+      north: behindViewerNorth,
+      floor: viewerFloor,
+      yaw: swoopYaw + Math.PI,
+      pitch: 0,
+      minCosAngle: 0.8,
+      spottedIds: nonSwoopIds,
+      requireLook: true,
+    }),
+    null,
+    'requireLook: true must reject swooping bird behind camera',
+  );
+
+  // Photo Mode (requireLook: true) credits swooping bird when framed
+  assert.equal(
+    alebrijes.querySighting({
+      x: behindViewerX,
+      north: behindViewerNorth,
+      floor: viewerFloor,
+      yaw: swoopYaw,
+      pitch: swoopPitch,
+      minCosAngle: 0.8,
+      spottedIds: nonSwoopIds,
+      requireLook: true,
+    })?.id,
+    swoopId,
+    'requireLook: true must credit swooping bird when framed inside camera cone',
+  );
+});
+
 test('reactToEmote responds to wave, clap, cheer, and heart with cooldown, range, reducedMotion, and 2-slot swoop bounds', () => {
   const scene = new THREE.Scene();
   const alebrijes = createSoaringAlebrijes(scene);
@@ -1503,8 +1714,10 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
     self: { id: 'me', x: 0, north: 78, floor: 0 },
     world: { yaw: 0 },
     cocoAudio: {
-      playAlebrijeSwoop: (pan, archetype) => swoopCalls.push({ pan, archetype }),
-      playAlebrijeChime: (pan, archetype) => chimeCalls.push({ pan, archetype }),
+      playAlebrijeSwoop: (pan, archetype, gainScale) =>
+        swoopCalls.push({ pan, archetype, gainScale }),
+      playAlebrijeChime: (pan, archetype, gainScale) =>
+        chimeCalls.push({ pan, archetype, gainScale }),
     },
     Math,
     Number,
@@ -1515,7 +1728,10 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
     sandbox,
   );
 
-  // Local swoop to the east at yaw=0 pans right (+0.75) with matching archetype
+  const expectedCurve = (dist) =>
+    dist >= 96 ? 0 : dist <= 18 ? 1 : (1 - (dist - 18) / (96 - 18)) ** 2.2;
+
+  // Local swoop to the east at 20m pans right (+0.75) with matching archetype and slight attenuation
   assert.equal(
     playAlebrijeEmoteAudio(
       {
@@ -1534,8 +1750,9 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   assert.equal(swoopCalls.length, 1);
   assert.equal(swoopCalls[0].archetype, 'jaguar');
   assert.ok(Math.abs(swoopCalls[0].pan - 0.75) < 1e-6);
+  assert.ok(Math.abs(swoopCalls[0].gainScale - expectedCurve(20)) < 1e-6);
 
-  // Local stardust burst (clap/heart/Reduced Motion) to the west pans left (-0.75) via playAlebrijeChime
+  // Local stardust burst (clap/heart/Reduced Motion) at 18m reference distance plays at full gain (1.0)
   assert.equal(
     playAlebrijeEmoteAudio(
       {
@@ -1554,8 +1771,9 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   assert.equal(chimeCalls.length, 1);
   assert.equal(chimeCalls[0].archetype, 'owl');
   assert.ok(Math.abs(chimeCalls[0].pan - -0.75) < 1e-6);
+  assert.equal(chimeCalls[0].gainScale, 1);
 
-  // Nearby remote reaction within audible range plays panned audio
+  // Mid-range remote reaction (40m) plays panned audio attenuated along the power curve
   assert.equal(
     playAlebrijeEmoteAudio(
       {
@@ -1573,6 +1791,26 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   );
   assert.equal(swoopCalls.length, 2);
   assert.equal(swoopCalls[1].archetype, 'quetzal');
+  assert.ok(Math.abs(swoopCalls[1].gainScale - expectedCurve(40)) < 1e-6);
+  assert.ok(swoopCalls[1].gainScale < 0.6 && swoopCalls[1].gainScale > 0.4);
+
+  // Near-cutoff remote reaction (85m, rawGain ~= 0.013 < 0.03 audibility floor) stays silent
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-canal-owl',
+        type: 'stardust',
+        emote: 'heart',
+        archetype: 'owl',
+        x: 85,
+        y: 28,
+        north: 78,
+      },
+      true,
+    ),
+    false,
+  );
+  assert.equal(chimeCalls.length, 1, 'sub-floor remote reaction must not play audio');
 
   // Distant remote reaction outside audible range stays silent
   assert.equal(
@@ -1593,6 +1831,43 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   assert.equal(swoopCalls.length, 2, 'out-of-range remote reaction must not play audio');
   assert.equal(chimeCalls.length, 1);
 
+  // Distant local reactions (> 96m, e.g. 130m) remain softly audible at the 0.15 minimum floor
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-summit-eagle',
+        type: 'swoop',
+        emote: 'wave',
+        archetype: 'eagle',
+        x: 130,
+        y: 46,
+        north: 78,
+      },
+      false,
+    ),
+    true,
+  );
+  assert.equal(swoopCalls.length, 3);
+  assert.equal(swoopCalls[2].gainScale, 0.15);
+
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-summit-eagle',
+        type: 'stardust',
+        emote: 'clap',
+        archetype: 'eagle',
+        x: -130,
+        y: 46,
+        north: 78,
+      },
+      false,
+    ),
+    true,
+  );
+  assert.equal(chimeCalls.length, 2);
+  assert.equal(chimeCalls[1].gainScale, 0.15);
+
   // Verify case 'emote' invokes playAlebrijeEmoteAudio for both local and remote emotes
   assert.match(
     hudSrc,
@@ -1602,4 +1877,213 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
     hudSrc,
     /const reaction = world\.triggerEmote\(packet\.id,\s*packet\.emote,\s*others\.get\(packet\.id\)\);\s*playAlebrijeEmoteAudio\(reaction,\s*true\);/,
   );
+});
+
+test('getPositionById returns live coordinates without allocating, supports custom out target, and refreshes after syncDefinitions', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene, district.alebrijes);
+  alebrijes.update(2.25);
+
+  const allPositions = alebrijes.getPositions();
+  assert.ok(allPositions.length > 1);
+  const firstExpected = allPositions[0];
+  const secondExpected = allPositions[1];
+
+  const firstRef = alebrijes.getPositionById(firstExpected.id);
+  assert.ok(firstRef);
+  assert.deepEqual(firstRef, firstExpected);
+
+  // Subsequent lookup reuses the same scratch object reference (0 heap allocations)
+  const secondRef = alebrijes.getPositionById(secondExpected.id);
+  assert.equal(secondRef, firstRef, 'default getPositionById must reuse scratch object');
+  assert.deepEqual(secondRef, secondExpected);
+
+  // Explicit out target is populated and returned without mutating the internal scratch object
+  const customOut = { id: '', x: 0, north: 0, floor: 0 };
+  const returnedCustom = alebrijes.getPositionById(firstExpected.id, customOut);
+  assert.equal(returnedCustom, customOut);
+  assert.deepEqual(customOut, firstExpected);
+  assert.equal(secondRef.id, secondExpected.id);
+
+  // Unknown or missing IDs return null
+  assert.equal(alebrijes.getPositionById('alebrije-does-not-exist'), null);
+  assert.equal(alebrijes.getPositionById(null), null);
+  assert.equal(alebrijes.getPositionById(''), null);
+
+  // syncDefinitions refreshes the ID lookup map
+  const renamedDefs = district.alebrijes.map((def, idx) =>
+    idx === 0 ? { ...def, id: 'alebrije-renamed-test' } : { ...def },
+  );
+  assert.equal(alebrijes.syncDefinitions(renamedDefs), true);
+  assert.equal(alebrijes.getPositionById(firstExpected.id), null);
+  const renamedPos = alebrijes.getPositionById('alebrije-renamed-test');
+  assert.ok(renamedPos);
+  assert.equal(renamedPos.id, 'alebrije-renamed-test');
+  assert.ok(Number.isFinite(renamedPos.x) && Number.isFinite(renamedPos.north));
+
+  alebrijes.dispose();
+});
+
+test('alebrije swoop wing phase integrates over dtTime so per-frame wing delta and cycle count stay bounded from 0s to 300s', () => {
+  const jaguarDef = district.alebrijes.find((d) => d.id === 'alebrije-plaza-jaguar');
+  assert.ok(jaguarDef, 'expected alebrije-plaza-jaguar in shared/district.json');
+
+  const dt = 1 / 60;
+  const swoopWindow = 5.2;
+  const steps = Math.round(swoopWindow / dt);
+  const maxFlapRate = jaguarDef.wingBeatRate * 1.45;
+  const maxAmplitude = 0.58 + 0.14;
+  // Theoretical peak per-frame flap delta: amplitude * maxFlapRate * dt + envelope derivative term
+  const maxAllowedDelta = maxAmplitude * maxFlapRate * dt + 0.01;
+  const expectedHalfCycles = (jaguarDef.wingBeatRate * swoopWindow * (1 + 0.9 / Math.PI)) / Math.PI;
+
+  const mBody = new THREE.Matrix4();
+  const mBodyInv = new THREE.Matrix4();
+  const mLeft = new THREE.Matrix4();
+  const mRight = new THREE.Matrix4();
+  const mLocal = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+  function readLeftFlap(bodies, wings, idx) {
+    bodies.getMatrixAt(idx, mBody);
+    wings.getMatrixAt(idx * 2, mLeft);
+    wings.getMatrixAt(idx * 2 + 1, mRight);
+    assert.ok(mLeft.determinant() > 0, 'left wing determinant must stay positive');
+    assert.ok(mRight.determinant() > 0, 'right wing determinant must stay positive');
+    mBodyInv.copy(mBody).invert();
+    mLocal.multiplyMatrices(mBodyInv, mLeft);
+    mLocal.decompose(pos, quat, scale);
+    euler.setFromQuaternion(quat, 'XYZ');
+    assert.ok(Number.isFinite(euler.z), 'wing flap angle must remain finite');
+    return euler.z;
+  }
+
+  const results = [];
+  for (const startTime of [0, 30, 120, 300]) {
+    const scene = new THREE.Scene();
+    const alebrijes = createSoaringAlebrijes(scene, [jaguarDef]);
+    const { instancedMeshes } = collectBatches(scene);
+    const bodies = instancedMeshes.find(
+      (m) => m.count === 1 && m.material.emissiveIntensity === 1.65,
+    );
+    const wings = instancedMeshes.find((m) => m.count === 2);
+    assert.ok(bodies && wings);
+
+    if (startTime > 0) {
+      alebrijes.update(startTime);
+    }
+    const startPos = alebrijes.getPositionById(jaguarDef.id);
+    assert.ok(startPos);
+    const triggered = alebrijes.triggerSwoop(startPos.x, startPos.north, 0);
+    assert.deepEqual(triggered, [jaguarDef.id]);
+
+    let prevFlap = readLeftFlap(bodies, wings, 0);
+    let maxDelta = 0;
+    let halfCycles = 0;
+    for (let step = 1; step <= steps; step++) {
+      alebrijes.update(startTime + step * dt, dt);
+      const flap = readLeftFlap(bodies, wings, 0);
+      const delta = Math.abs(flap - prevFlap);
+      if (delta > maxDelta) maxDelta = delta;
+      if ((prevFlap <= 0 && flap > 0) || (prevFlap >= 0 && flap < 0)) {
+        halfCycles += 1;
+      }
+      prevFlap = flap;
+    }
+
+    assert.ok(
+      maxDelta > 0.05 && maxDelta <= maxAllowedDelta,
+      `startTime=${startTime}s peak wing delta ${maxDelta.toFixed(4)} rad exceeded bound ${maxAllowedDelta.toFixed(4)} rad`,
+    );
+    assert.ok(
+      Math.abs(halfCycles - expectedHalfCycles) <= 1.5,
+      `startTime=${startTime}s produced ${halfCycles} half-cycles (expected ~${expectedHalfCycles.toFixed(1)})`,
+    );
+    results.push({ startTime, maxDelta, halfCycles });
+    alebrijes.dispose();
+  }
+
+  const deltaSpread =
+    Math.max(...results.map((r) => r.maxDelta)) - Math.min(...results.map((r) => r.maxDelta));
+  assert.ok(
+    deltaSpread < 0.01,
+    `peak wing delta must be independent of session duration, got spread ${deltaSpread.toFixed(4)} rad`,
+  );
+});
+
+test('reduced-motion frozen ticks skip instanceMatrix uploads and syncDefinitions/negative dt keep wing phase finite without jumping', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene, district.alebrijes);
+  const { instancedMeshes } = collectBatches(scene);
+  const bodies = instancedMeshes.find(
+    (m) => m.count === district.alebrijes.length && m.material.emissiveIntensity === 1.65,
+  );
+  const wings = instancedMeshes.find((m) => m.count === district.alebrijes.length * 2);
+  const tails = instancedMeshes.find(
+    (m) => m.count === district.alebrijes.length && m.material.emissiveIntensity === 1.85,
+  );
+  assert.ok(bodies && wings && tails);
+
+  const mBody = new THREE.Matrix4();
+  const mBodyInv = new THREE.Matrix4();
+  const mWing = new THREE.Matrix4();
+  const mLocal = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+  function readFlap(idx) {
+    bodies.getMatrixAt(idx, mBody);
+    wings.getMatrixAt(idx * 2, mWing);
+    assert.ok(mWing.determinant() > 0);
+    mBodyInv.copy(mBody).invert();
+    mLocal.multiplyMatrices(mBodyInv, mWing);
+    mLocal.decompose(pos, quat, scale);
+    euler.setFromQuaternion(quat, 'XYZ');
+    return euler.z;
+  }
+
+  alebrijes.update(45.0, 0.016);
+  const flapAt45 = readFlap(0);
+  const versionsBeforeFrozen = [
+    bodies.instanceMatrix.version,
+    wings.instanceMatrix.version,
+    tails.instanceMatrix.version,
+  ];
+
+  // Frozen ticks (time === lastTime) with realDt = 0 and realDt > 0 must skip instanceMatrix uploads
+  for (let i = 0; i < 10; i++) {
+    alebrijes.update(45.0, i % 2 === 0 ? 0 : 0.016);
+  }
+  assert.deepEqual(
+    [bodies.instanceMatrix.version, wings.instanceMatrix.version, tails.instanceMatrix.version],
+    versionsBeforeFrozen,
+    'reduced-motion frozen ticks must skip instanceMatrix uploads',
+  );
+  assert.ok(Math.abs(readFlap(0) - flapAt45) < 1e-6);
+
+  // syncDefinitions resets lastTime = NaN before calling update(syncTime); wingPhase must stay finite and continuous
+  const clonedDefs = district.alebrijes.map((def) => ({ ...def }));
+  assert.equal(alebrijes.syncDefinitions(clonedDefs), true);
+  const flapAfterSync = readFlap(0);
+  assert.ok(Number.isFinite(flapAfterSync), 'wing flap must stay finite after syncDefinitions');
+  assert.ok(
+    Math.abs(flapAfterSync - flapAt45) < 1e-6,
+    `syncDefinitions must not jump wing phase (${flapAt45} vs ${flapAfterSync})`,
+  );
+
+  // Negative time delta clamps dtTime to 0 so wing phase does not jump or become NaN
+  alebrijes.update(44.5, 0.016);
+  const flapAfterBackward = readFlap(0);
+  assert.ok(Number.isFinite(flapAfterBackward), 'wing flap must stay finite on negative dt');
+  assert.ok(
+    Math.abs(flapAfterBackward - flapAfterSync) < 1e-6,
+    `negative dt must not jump wing phase (${flapAfterSync} vs ${flapAfterBackward})`,
+  );
+
+  alebrijes.dispose();
 });

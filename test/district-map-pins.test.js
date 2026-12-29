@@ -1141,7 +1141,7 @@ test('src/hud-session.js arrive() syncs visitors once via updatePresence on room
   );
 });
 
-test('unified transit hub pins render 65 non-station landmarks + 10 transit pins and reflect station discovery state', () => {
+test('unified transit hub pins render 71 non-station landmarks + 10 transit pins and reflect station discovery state', () => {
   const { doc, byId } = createMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
@@ -1166,7 +1166,7 @@ test('unified transit hub pins render 65 non-station landmarks + 10 transit pins
       districtData.spots.filter((s) => s.kind === 'station').map((s) => s.id),
     );
     assert.equal(stationSpotIds.size, 11);
-    assert.equal(landmarkPins.length, 67, 'modalLandmarksLayer must contain 67 non-station pins');
+    assert.equal(landmarkPins.length, 71, 'modalLandmarksLayer must contain 71 non-station pins');
     assert.equal(transitPins.length, 12, 'modalTransitLayer must contain 12 transit hub pins');
     for (const pin of landmarkPins) {
       assert.equal(
@@ -1183,7 +1183,7 @@ test('unified transit hub pins render 65 non-station landmarks + 10 transit pins
       const label = pin.getAttribute('aria-label') ?? '';
       assert.ok(label.includes('Undiscovered'), `expected Undiscovered in aria-label: ${label}`);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 78');
+    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 82');
 
     // Discovering multi-platform station-crown-hub updates both Crown Hub cable-car pins and journal count
     discoveredSpots.add('station-crown-hub');
@@ -1216,7 +1216,7 @@ test('unified transit hub pins render 65 non-station landmarks + 10 transit pins
       assert.ok(label.includes('Discovered'), `expected Discovered in: ${label}`);
       assert.equal(label.includes('Undiscovered'), false);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 78');
+    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 82');
 
     // SVG painter's order must render modal-map-transit after modal-map-landmarks
     const landmarksLayerIdx = DISTRICT_MAP_MODAL_HTML.indexOf('id="modal-map-landmarks"');
@@ -1650,5 +1650,168 @@ test('isolated pins select directly, stacked picker sorts by elevation, updates 
   } finally {
     setLocale('en');
     globalThis.document = prevDoc;
+  }
+});
+
+test('250ms character pin refreshes on Residents and Alebrijes views perform 0 static-pin DOM calls and 0 window.matchMedia calls', () => {
+  const { doc, byId } = createMockDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  let matchMediaCalls = 0;
+  globalThis.document = doc;
+  globalThis.window = {
+    matchMedia: () => {
+      matchMediaCalls += 1;
+      return { matches: false, addEventListener() {}, removeEventListener() {} };
+    },
+  };
+
+  try {
+    const svg = byId.get('district-map-svg');
+    for (const layerId of ['modal-map-npcs', 'modal-map-alebrijes']) {
+      if (!byId.get(layerId)) {
+        const layer = doc.createElementNS('http://www.w3.org/2000/svg', 'g');
+        layer.setAttribute('id', layerId);
+        svg.append(layer);
+      }
+    }
+    const filterBar = byId.get('map-filter-bar');
+    for (const filterId of ['all', 'npcs', 'alebrijes']) {
+      const chip = doc.createElement('button');
+      chip.classList.add('map-filter-chip');
+      chip.dataset.filter = filterId;
+      chip.closest = (sel) => (sel === '.map-filter-chip' ? chip : null);
+      filterBar.append(chip);
+    }
+    filterBar.querySelectorAll = (sel) => (sel === '.map-filter-chip' ? filterBar.children : []);
+
+    const self = {
+      id: 'self',
+      name: 'Miguel',
+      color: '#ffd166',
+      x: 0,
+      north: 74,
+      floor: 0.9,
+      angle: 0,
+    };
+    const liveNpcs = districtData.npcs.map((n) => ({
+      id: n.id,
+      x: n.path?.[0]?.[0] ?? n.x ?? 0,
+      north: n.path?.[0]?.[1] ?? n.north ?? 0,
+      floor: n.floor ?? 0,
+    }));
+    const liveAlebrijes = districtData.alebrijes.map((a) => ({
+      id: a.id,
+      x: a.cx,
+      north: -a.cz,
+      floor: a.cy,
+    }));
+
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => new Map(),
+      getNpcs: () => liveNpcs,
+      getAlebrijes: () => liveAlebrijes,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    map.open();
+
+    // Instrument every rendered static landmark and transit pin for DOM mutations/queries
+    let staticPinDomOps = 0;
+    const instrumentStaticPin = (el) => {
+      const origToggle = el.classList.toggle.bind(el.classList);
+      el.classList.toggle = (...args) => {
+        staticPinDomOps += 1;
+        return origToggle(...args);
+      };
+      const origSetAttr = el.setAttribute.bind(el);
+      el.setAttribute = (...args) => {
+        staticPinDomOps += 1;
+        return origSetAttr(...args);
+      };
+      const origRemoveAttr = el.removeAttribute.bind(el);
+      el.removeAttribute = (...args) => {
+        staticPinDomOps += 1;
+        return origRemoveAttr(...args);
+      };
+      const origQuery = el.querySelector.bind(el);
+      el.querySelector = (...args) => {
+        staticPinDomOps += 1;
+        return origQuery(...args);
+      };
+    };
+    const landmarksLayer = byId.get('modal-map-landmarks');
+    const transitLayer = byId.get('modal-map-transit');
+    assert.ok(landmarksLayer.children.length > 0);
+    assert.ok(transitLayer.children.length > 0);
+    for (const el of landmarksLayer.children) instrumentStaticPin(el);
+    for (const el of transitLayer.children) instrumentStaticPin(el);
+
+    // 1. Residents view 250ms refresh
+    const npcsChip = filterBar.children.find((c) => c.dataset.filter === 'npcs');
+    filterBar.dispatchEvent('click', { target: npcsChip });
+    const npcPin = byId
+      .get('modal-map-npcs')
+      .children.find((c) => c.getAttribute('data-pin-id') === liveNpcs[0].id);
+    assert.ok(npcPin, 'expected rendered Resident pin');
+
+    staticPinDomOps = 0;
+    matchMediaCalls = 0;
+    liveNpcs[0].x += 3.5;
+    liveNpcs[0].north -= 2.25;
+    map.flushVisitorMoves(1000);
+    assert.equal(
+      npcPin.getAttribute('transform'),
+      `translate(${liveNpcs[0].x.toFixed(2)} ${(-liveNpcs[0].north).toFixed(2)})`,
+      'Resident pin transform must update on 250ms refresh',
+    );
+    assert.equal(
+      staticPinDomOps,
+      0,
+      'Residents 250ms pin refresh must perform 0 static-pin DOM calls',
+    );
+    assert.equal(
+      matchMediaCalls,
+      0,
+      'Residents 250ms pin refresh must perform 0 window.matchMedia calls',
+    );
+
+    // 2. Alebrijes view 250ms refresh
+    const alebrijesChip = filterBar.children.find((c) => c.dataset.filter === 'alebrijes');
+    filterBar.dispatchEvent('click', { target: alebrijesChip });
+    const alPin = byId
+      .get('modal-map-alebrijes')
+      .children.find((c) => c.getAttribute('data-pin-id') === liveAlebrijes[0].id);
+    assert.ok(alPin, 'expected rendered Alebrije pin');
+    const beforeAlTransform = alPin.getAttribute('transform');
+
+    staticPinDomOps = 0;
+    matchMediaCalls = 0;
+    liveAlebrijes[0].x = districtData.spots[0].x;
+    liveAlebrijes[0].north = districtData.spots[0].north;
+    liveAlebrijes[0].floor += 2.0;
+    map.flushVisitorMoves(1300);
+    assert.notEqual(
+      alPin.getAttribute('transform'),
+      beforeAlTransform,
+      'Alebrije pin transform must update on 250ms refresh',
+    );
+    assert.equal(
+      staticPinDomOps,
+      0,
+      'Alebrijes 250ms pin refresh must perform 0 static-pin DOM calls',
+    );
+    assert.equal(
+      matchMediaCalls,
+      0,
+      'Alebrijes 250ms pin refresh must perform 0 window.matchMedia calls',
+    );
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });

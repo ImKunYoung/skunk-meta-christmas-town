@@ -179,6 +179,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
 
   const color = new THREE.Color();
   const flock = [];
+  const flockById = new Map();
+  const positionScratch = { id: '', x: 0, north: 0, floor: 0 };
   for (let i = 0; i < count; i++) {
     const s = specs[i];
     const profile = getArchetypeProfile(s.archetype);
@@ -187,9 +189,10 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     wings.setColorAt(i * 2, color);
     wings.setColorAt(i * 2 + 1, color);
     tails.setColorAt(i, color);
-    flock.push({
+    const member = {
       s,
       phase: i * 1.13,
+      wingPhase: i * 1.13,
       profile,
       scale: profile.scale,
       x: s.cx + s.rx,
@@ -197,7 +200,9 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       z: s.cz,
       swoop: null,
       emoteCooldownUntil: -Infinity,
-    });
+    };
+    flock.push(member);
+    if (s.id) flockById.set(s.id, member);
   }
 
   if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
@@ -335,6 +340,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
         return;
       }
     }
+    const dtTime =
+      Number.isFinite(lastTime) && Number.isFinite(time) && time > lastTime ? time - lastTime : 0;
     lastTime = time;
     const eps = 0.05;
 
@@ -400,7 +407,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       tails.setMatrixAt(i, childMatrix);
 
       const flapRate = (f.s.wingBeatRate ?? 5.2) * (1 + swoopBoost * 0.45);
-      const flap = Math.sin(time * flapRate + f.phase) * (0.58 + swoopBoost * 0.14);
+      f.wingPhase = (f.wingPhase + flapRate * dtTime) % (Math.PI * 2);
+      const flap = Math.sin(f.wingPhase) * (0.58 + swoopBoost * 0.14);
       wingHelper.scale.set(wing[0], wing[1], wing[2]);
       wingHelper.rotation.set(0, wingSweep, flap);
       wingHelper.updateMatrix();
@@ -618,6 +626,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     maxHorizDist = 85,
     overheadDist,
     minCosAngle = 0.68,
+    requireLook = false,
   } = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(north)) return null;
     const hasExplicitOverhead = Number.isFinite(overheadDist);
@@ -625,6 +634,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     const eyeY = (Number.isFinite(floor) ? floor : 0) + 1.65;
     const tz = -north;
     const hasLook = Number.isFinite(yaw) && Number.isFinite(pitch);
+    if (requireLook && !hasLook) return null;
     const cosPitch = hasLook ? Math.cos(pitch) : 0;
     const fx = hasLook ? Math.sin(yaw) * cosPitch : 0;
     const fy = hasLook ? Math.sin(pitch) : 0;
@@ -645,7 +655,9 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       const effectiveOverhead = hasExplicitOverhead
         ? baseOverhead
         : Math.max(baseOverhead, Math.max(f.s.rx || 0, f.s.rz || 0) + 2);
-      const isOverhead = horiz <= effectiveOverhead || Boolean(f.swoop && horiz <= maxHorizDist);
+      const isOverhead = requireLook
+        ? false
+        : horiz <= effectiveOverhead || Boolean(f.swoop && horiz <= maxHorizDist);
       let isLookedAt = false;
       if (!isOverhead && hasLook) {
         const dot = (dx * fx + dy * fy + dz * fz) / dist;
@@ -674,12 +686,14 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     }
     if (nextDefs === specs) return true;
     specs = nextDefs;
+    flockById.clear();
     for (let i = 0; i < count; i++) {
       const s = specs[i];
       const profile = getArchetypeProfile(s.archetype);
       flock[i].s = s;
       flock[i].profile = profile;
       flock[i].scale = profile.scale;
+      if (s.id) flockById.set(s.id, flock[i]);
       bodies.setColorAt(i, color.setHex(s.colA));
       color.setHex(s.colB);
       wings.setColorAt(i * 2, color);
@@ -703,6 +717,17 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       north: -f.z,
       floor: f.y,
     }));
+  }
+
+  function getPositionById(id, out = positionScratch) {
+    if (!id) return null;
+    const member = flockById.get(id);
+    if (!member) return null;
+    out.id = member.s.id;
+    out.x = member.x;
+    out.north = -member.z;
+    out.floor = member.y;
+    return out;
   }
 
   function dispose() {
@@ -733,6 +758,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     setScale: (scale) => stardust.setScale(scale),
     getDefinitions: () => specs.slice(),
     getPositions,
+    getPositionById,
     stardust,
   };
 }

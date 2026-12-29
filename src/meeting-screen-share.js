@@ -11,6 +11,42 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const STATS_POLL_INTERVAL_MS = 2_000;
 
+function streamHasActiveAudio(stream) {
+  if (!stream) return false;
+  const audioTracks =
+    typeof stream.getAudioTracks === 'function'
+      ? stream.getAudioTracks()
+      : typeof stream.getTracks === 'function'
+        ? stream.getTracks().filter((track) => track?.kind === 'audio')
+        : [];
+  return audioTracks.some((track) => track && track.readyState !== 'ended');
+}
+
+function streamHasTrack(stream, track) {
+  if (!stream || !track) return false;
+  const tracks = typeof stream.getTracks === 'function' ? stream.getTracks() : [];
+  return tracks.some((existing) => existing === track || (track.id && existing?.id === track.id));
+}
+
+function createFallbackMediaStream(initialTracks = []) {
+  const tracks = initialTracks.filter(Boolean);
+  return {
+    addTrack(track) {
+      if (!track || streamHasTrack(this, track)) return;
+      tracks.push(track);
+    },
+    getTracks() {
+      return [...tracks];
+    },
+    getVideoTracks() {
+      return tracks.filter((track) => track?.kind === 'video');
+    },
+    getAudioTracks() {
+      return tracks.filter((track) => track?.kind === 'audio');
+    },
+  };
+}
+
 export function isScreenShareSupported(
   win = typeof window !== 'undefined' ? window : null,
   nav = typeof navigator !== 'undefined' ? navigator : null,
@@ -96,6 +132,7 @@ export function createMeetingScreenShareController({
 
   function getState() {
     const support = isScreenShareSupported(win, nav);
+    const activeStream = role === 'presenter' ? localStream : remoteStream;
     return {
       role,
       status,
@@ -103,7 +140,8 @@ export function createMeetingScreenShareController({
       sessionId,
       presenterId,
       presenterName,
-      stream: role === 'presenter' ? localStream : remoteStream,
+      stream: activeStream,
+      hasAudio: streamHasActiveAudio(activeStream),
       viewerCount: role === 'presenter' ? presenterPeers.size : 0,
       fps,
       errorReason,
@@ -303,11 +341,16 @@ export function createMeetingScreenShareController({
     const currentSessionId = sessionId;
     const pc = new PC({ iceServers: resolveIceServers() });
     const videoTrack = localStream.getVideoTracks?.()[0] ?? null;
+    const audioTrack = localStream.getAudioTracks?.()[0] ?? null;
     let sender = null;
+    let audioSender = null;
     if (videoTrack && typeof pc.addTrack === 'function') {
       sender = pc.addTrack(videoTrack, localStream);
     }
-    const entry = { pc, sender, pendingIce: [] };
+    if (audioTrack && typeof pc.addTrack === 'function') {
+      audioSender = pc.addTrack(audioTrack, localStream);
+    }
+    const entry = { pc, sender, audioSender, pendingIce: [] };
     presenterPeers.set(viewerId, entry);
     rebalancePresenterBitrates();
     emitState();
@@ -379,14 +422,32 @@ export function createMeetingScreenShareController({
 
     pc.ontrack = (event) => {
       if (currentGen !== generation || role !== 'viewer') return;
-      const incoming =
-        event?.streams?.[0] ??
-        (event?.track && typeof MediaStream !== 'undefined'
-          ? new MediaStream([event.track])
-          : null);
-      if (!incoming) return;
+      const eventStream = event?.streams?.[0] ?? null;
+      const incomingTrack = event?.track ?? null;
+      if (!eventStream && !incomingTrack) return;
+      if (!remoteStream) {
+        if (eventStream) {
+          remoteStream = eventStream;
+        } else if (typeof MediaStream !== 'undefined') {
+          remoteStream = new MediaStream([incomingTrack]);
+        } else {
+          remoteStream = createFallbackMediaStream([incomingTrack]);
+        }
+      }
+      if (
+        incomingTrack &&
+        typeof remoteStream.addTrack === 'function' &&
+        !streamHasTrack(remoteStream, incomingTrack)
+      ) {
+        remoteStream.addTrack(incomingTrack);
+      }
+      if (incomingTrack?.kind === 'audio') {
+        incomingTrack.onended = () => {
+          if (currentGen !== generation || role !== 'viewer') return;
+          emitState();
+        };
+      }
       clearConnectTimer();
-      remoteStream = incoming;
       status = 'live';
       errorReason = null;
       fps = MEETING_SCREEN_DEFAULT_FPS;
@@ -441,7 +502,7 @@ export function createMeetingScreenShareController({
     }
   }
 
-  async function startShare(targetSpotId = getActiveZoneId?.()) {
+  async function startShare(targetSpotId = getActiveZoneId?.(), { audio = true } = {}) {
     if (!targetSpotId) return { ok: false, reason: 'no_spot' };
     const support = isScreenShareSupported(win, nav);
     if (!support.supported) {
@@ -460,13 +521,15 @@ export function createMeetingScreenShareController({
       return { ok: false, reason: 'unsupported_browser' };
     }
 
+    const wantAudio = Boolean(audio);
+    const videoConstraints = {
+      frameRate: { ideal: MEETING_SCREEN_DEFAULT_FPS, max: MEETING_SCREEN_DEFAULT_FPS },
+    };
     let capturedStream;
     try {
       capturedStream = await devices.getDisplayMedia({
-        video: {
-          frameRate: { ideal: MEETING_SCREEN_DEFAULT_FPS, max: MEETING_SCREEN_DEFAULT_FPS },
-        },
-        audio: false,
+        video: videoConstraints,
+        audio: wantAudio,
       });
     } catch (err) {
       const name = err?.name ?? '';
@@ -476,11 +539,33 @@ export function createMeetingScreenShareController({
         emitState();
         return { ok: false, reason: 'cancelled' };
       }
-      errorReason = 'capture_failed';
-      status = 'failed';
-      spotId = targetSpotId;
-      emitState();
-      return { ok: false, reason: 'capture_failed' };
+      if (wantAudio && (name === 'OverconstrainedError' || name === 'TypeError')) {
+        try {
+          capturedStream = await devices.getDisplayMedia({
+            video: videoConstraints,
+            audio: false,
+          });
+        } catch (fallbackErr) {
+          const fallbackName = fallbackErr?.name ?? '';
+          if (fallbackName === 'AbortError' || fallbackName === 'NotAllowedError') {
+            errorReason = null;
+            if (role === 'idle') status = 'idle';
+            emitState();
+            return { ok: false, reason: 'cancelled' };
+          }
+          errorReason = 'capture_failed';
+          status = 'failed';
+          spotId = targetSpotId;
+          emitState();
+          return { ok: false, reason: 'capture_failed' };
+        }
+      } else {
+        errorReason = 'capture_failed';
+        status = 'failed';
+        spotId = targetSpotId;
+        emitState();
+        return { ok: false, reason: 'capture_failed' };
+      }
     }
 
     const videoTrack = capturedStream?.getVideoTracks?.()[0] ?? null;
@@ -512,6 +597,13 @@ export function createMeetingScreenShareController({
       if (currentGen !== generation || role !== 'presenter') return;
       teardown({ emitStop: true });
     };
+    const audioTrack = capturedStream?.getAudioTracks?.()[0] ?? null;
+    if (audioTrack) {
+      audioTrack.onended = () => {
+        if (currentGen !== generation || role !== 'presenter') return;
+        emitState();
+      };
+    }
 
     const sent = sendScreenAction(targetSpotId, { action: 'start' });
     if (!sent) {
@@ -716,6 +808,23 @@ export function createMeetingScreenShareController({
     }
   }
 
+  function handlePeerBlocked(peerId) {
+    if (typeof peerId !== 'string' || !peerId) return false;
+    if (role === 'presenter') {
+      if (closePresenterPeer(peerId)) {
+        rebalancePresenterBitrates();
+        emitState();
+        return true;
+      }
+      return false;
+    }
+    if (role === 'viewer' && presenterId === peerId) {
+      teardown({ emitStop: false });
+      return true;
+    }
+    return false;
+  }
+
   function reset() {
     teardown({ emitStop: false });
   }
@@ -729,6 +838,7 @@ export function createMeetingScreenShareController({
     handleSignalPacket,
     hydrateFromWelcome,
     handleZoneExit,
+    handlePeerBlocked,
     reset,
   };
 }

@@ -21,12 +21,15 @@ import {
   localizeAlebrije,
   localizeEvent,
   localizeNpc,
+  localizeRegion,
   localizeSpot,
   localizeStation,
   setLocale,
   t,
 } from '../src/i18n.js';
+import { districtOf } from '../src/journal.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
+import { matchesAlebrijeSearch } from '../src/search.js';
 
 function createMockElement(tagName, { id = '', ns = null } = {}) {
   const attrs = new Map();
@@ -205,6 +208,8 @@ function setupDistrictMapHarness({
   getNpcs = null,
   getNpcById = null,
   getAlebrijes = null,
+  getAlebrijeById = null,
+  projectAlebrijeGround = undefined,
   discoveredSpots = new Set(),
   triggeredEvents = new Set(),
   metNpcs = new Set(),
@@ -343,6 +348,8 @@ function setupDistrictMapHarness({
     getNpcs,
     getNpcById,
     getAlebrijes,
+    getAlebrijeById,
+    ...(projectAlebrijeGround ? { projectAlebrijeGround } : {}),
     discoveredSpots,
     triggeredEvents,
     metNpcs,
@@ -1414,7 +1421,7 @@ test('District Map enables Warp button on all 12 transit pins and invokes onTele
   }
 });
 
-test('all alebrije waypoints resolve to standable ground with orbitFloor preserved and complete on arrival', () => {
+test('all alebrije waypoints resolve to standable ground with orbitFloor preserved and stay active on ground proximity', () => {
   const reached = [];
   const harness = setupDistrictMapHarness({
     onWaypointReached: (target) => reached.push(target),
@@ -1500,7 +1507,7 @@ test('all alebrije waypoints resolve to standable ground with orbitFloor preserv
         `active waypoint for ${wp.id} must be at ground floor, got ${wp.floor} vs ${ground}`,
       );
 
-      // Stand at the resolved ground waypoint -> checkWaypointReached clears and fires callback
+      // Stand at the resolved ground waypoint -> checkWaypointReached keeps aerial waypoint active until sighting or manual clear
       harness.setSelf({
         id: 'self',
         name: 'Miguel',
@@ -1512,13 +1519,17 @@ test('all alebrije waypoints resolve to standable ground with orbitFloor preserv
       });
       assert.equal(
         map.checkWaypointReached(),
-        true,
-        `standing at ${wp.id} waypoint must complete arrival`,
+        false,
+        `standing at ${wp.id} ground point must not auto-clear aerial waypoint`,
       );
-      assert.equal(map.getWaypoint(), null, `${wp.id} waypoint must clear on arrival`);
+      assert.equal(
+        map.getWaypoint()?.id,
+        wp.id,
+        `${wp.id} waypoint must stay active on ground proximity`,
+      );
     }
 
-    assert.equal(reached.length, alebrijes.length);
+    assert.equal(reached.length, 0);
   } finally {
     setLocale('en');
     harness.cleanup();
@@ -1545,10 +1556,10 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
 
     const landmarkPins = byId.get('modal-map-landmarks').children;
     const transitPins = byId.get('modal-map-transit').children;
-    assert.equal(landmarkPins.length, 67);
+    assert.equal(landmarkPins.length, 71);
     assert.equal(transitPins.length, 12);
 
-    // Transit filter dims all 65 non-station landmarks and leaves all 12 transit hub pins unobstructed
+    // Transit filter dims all 71 non-station landmarks and leaves all 12 transit hub pins unobstructed
     const filterBar = byId.get('map-filter-bar');
     const transitChip = filterBar
       .querySelectorAll('.map-filter-chip')
@@ -1558,7 +1569,7 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     assert.equal(
       landmarkPins.every((pin) => pin.classList.contains('is-dimmed')),
       true,
-      'Transit filter must dim all 65 non-station landmark pins',
+      'Transit filter must dim all 71 non-station landmark pins',
     );
     assert.equal(
       transitPins.every((pin) => !pin.classList.contains('is-dimmed')),
@@ -1624,7 +1635,7 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const crownSpot = spots.find((s) => s.id === 'station-crown-hub');
     const crownTitle = localizeSpot(crownSpot).name;
     const journalBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
-    assert.equal(journalBtns.length, 78, 'Exploration Journal must keep all 78 landmarks');
+    assert.equal(journalBtns.length, 82, 'Exploration Journal must keep all 82 landmarks');
     assert.ok(
       landmarkPins.some((pin) => pin.getAttribute('data-pin-id') === 'east-overlook-pavilion'),
       'expected east-overlook-pavilion landmark pin on district map',
@@ -1854,7 +1865,7 @@ test('Resident and Alebrije map pins are opt-in, refresh live snapshot coordinat
   }
 });
 
-test('alebrije detail card shows localized sky altitude, sets orbitFloor on waypoint, and clears on horizontal arrival regardless of floor delta', () => {
+test('alebrije detail card shows localized sky altitude, sets orbitFloor on waypoint, and keeps aerial waypoint active on ground proximity', () => {
   const reached = [];
   const harness = setupDistrictMapHarness({
     onWaypointReached: (target) => reached.push(target),
@@ -1901,7 +1912,7 @@ test('alebrije detail card shows localized sky altitude, sets orbitFloor on wayp
     assert.equal(wp?.orbitFloor, targetAl.cy);
     assert.ok(wp.floor < wp.orbitFloor - 10, 'waypoint floor must remain ground viewing floor');
 
-    // Standing within 5.5m horizontally clears the aerial waypoint even if floor differs by >3.2m
+    // Standing within 5.5m horizontally keeps the aerial waypoint active (regardless of floor delta)
     harness.setSelf({
       id: 'self',
       name: 'Miguel',
@@ -1913,11 +1924,11 @@ test('alebrije detail card shows localized sky altitude, sets orbitFloor on wayp
     });
     assert.equal(
       map.checkWaypointReached(),
-      true,
-      'aerial waypoint must clear on horizontal arrival even when floorDiff > 3.2m',
+      false,
+      'aerial waypoint must stay active on ground proximity even within 5.5m horizontally',
     );
-    assert.equal(map.getWaypoint(), null);
-    assert.equal(reached.length, 1);
+    assert.equal(map.getWaypoint()?.id, wp.id);
+    assert.equal(reached.length, 0);
 
     // Ground landmark waypoint still enforces WAYPOINT_REACH_FLOOR (3.2m)
     const landmarkPin = byId.get('modal-map-landmarks').children[0];
@@ -2358,14 +2369,14 @@ test('live Resident and Alebrije waypoints sync on movement, ignore sub-threshol
     assert.equal(map.getWaypoint().x, expectedB.x);
     assert.equal(map.getWaypoint().north, expectedB.north);
 
-    // Player reaching live snapped ground point under Alebrije triggers arrival
+    // Player reaching live snapped ground point under Alebrije keeps aerial waypoint active until sighting or manual clear
     self.x = expectedB.x;
     self.north = expectedB.north;
     self.floor = expectedB.floor;
     map.syncSelf();
-    assert.equal(waypointReaches.length, 1);
-    assert.equal(waypointReaches[0].kind, 'alebrije');
-    assert.equal(map.getWaypoint(), null);
+    assert.equal(waypointReaches.length, 0);
+    assert.equal(map.getWaypoint()?.kind, 'alebrije');
+    assert.equal(map.getWaypoint()?.id, targetAl.id);
   } finally {
     harness.cleanup();
   }
@@ -2588,6 +2599,360 @@ test('Active NPC waypoint live-tracks patrolling residents with SVG threshold gu
     assert.equal(waypointChanges.at(-1), null);
   } finally {
     setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('exploration frame waypoint sync performs 1 getNpcById and 0 getNpcs calls per frame for Residents', () => {
+  const patrollingNpc = npcs.find((n) => Array.isArray(n.path) && n.path.length > 1) ?? npcs[0];
+  const staticStart = patrollingNpc.path?.[0] ?? [patrollingNpc.x, patrollingNpc.north];
+  const self = {
+    id: 'self',
+    name: 'Miguel',
+    color: '#ffd166',
+    x: staticStart[0] + 120,
+    north: staticStart[1] + 120,
+    floor: 0,
+    angle: 0,
+  };
+  const liveAgent = {
+    id: patrollingNpc.id,
+    x: staticStart[0],
+    north: staticStart[1],
+    floor: patrollingNpc.floor ?? 0,
+  };
+  let getNpcsCalls = 0;
+  let getNpcByIdCalls = 0;
+
+  const harness = setupDistrictMapHarness({
+    self,
+    getNpcs: () => {
+      getNpcsCalls += 1;
+      return [liveAgent];
+    },
+    getNpcById: (id) => {
+      getNpcByIdCalls += 1;
+      return liveAgent.id === id ? liveAgent : null;
+    },
+  });
+  const { map } = harness;
+
+  try {
+    map.setWaypoint({
+      kind: 'npc',
+      id: patrollingNpc.id,
+      title: localizeNpc(patrollingNpc, 'en').name,
+      x: liveAgent.x,
+      north: liveAgent.north,
+      floor: liveAgent.floor,
+    });
+    getNpcsCalls = 0;
+    getNpcByIdCalls = 0;
+
+    // Simulate 10 exploration frames: flushVisitorMoves({ syncCharacterWaypoint: false }), world moves NPC, syncTrackedNpcWaypoint()
+    for (let f = 0; f < 10; f += 1) {
+      map.flushVisitorMoves({ syncCharacterWaypoint: false });
+      liveAgent.x += 0.4;
+      map.syncTrackedNpcWaypoint();
+    }
+
+    assert.equal(getNpcsCalls, 0, 'exploration frames must make 0 getNpcs() scans');
+    assert.equal(
+      getNpcByIdCalls,
+      10,
+      'exploration frames must make exactly 1 getNpcById() call per frame',
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('tracked Alebrije waypoint uses getAlebrijeById with 0 getAlebrijes calls, skips sub-threshold projection, projects cumulative slow movement, and updates orbitFloor over void', () => {
+  const targetAl = alebrijes[0];
+  const staticPoint = resolveAlebrijeGroundPoint(targetAl);
+  const spotA = spots[0];
+  const self = {
+    id: 'self',
+    name: 'Miguel',
+    color: '#ffd166',
+    x: spotA.x + 150,
+    north: spotA.north + 150,
+    floor: 0,
+    angle: 0,
+  };
+  const liveAl = {
+    id: targetAl.id,
+    x: spotA.x,
+    north: spotA.north,
+    floor: 32.0,
+  };
+
+  let getAlebrijesCalls = 0;
+  let getAlebrijeByIdCalls = 0;
+  let projectCalls = 0;
+
+  const harness = setupDistrictMapHarness({
+    self,
+    getAlebrijes: () => {
+      getAlebrijesCalls += 1;
+      return [liveAl];
+    },
+    getAlebrijeById: (id) => {
+      getAlebrijeByIdCalls += 1;
+      return liveAl.id === id ? liveAl : null;
+    },
+    projectAlebrijeGround: (rx, rn, orbitFloor, fallback) => {
+      projectCalls += 1;
+      return projectAlebrijeGroundPoint(rx, rn, orbitFloor, fallback);
+    },
+  });
+  const { map } = harness;
+
+  try {
+    map.setWaypoint({
+      kind: 'alebrije',
+      id: targetAl.id,
+      title: localizeAlebrije(targetAl, 'en').name,
+      x: staticPoint.x,
+      north: staticPoint.north,
+      floor: staticPoint.floor,
+      orbitFloor: targetAl.cy,
+    });
+
+    // First exploration sync projects once via getAlebrijeById (0 getAlebrijes calls)
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(
+      getAlebrijesCalls,
+      0,
+      'must make 0 getAlebrijes() calls when getAlebrijeById is provided',
+    );
+    assert.equal(getAlebrijeByIdCalls, 1);
+    assert.equal(projectCalls, 1);
+
+    // Sub-threshold slow movements (< 0.25 m cumulative) skip projectAlebrijeGroundPoint
+    liveAl.x += 0.1;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 1, '0.1 m delta must skip ground projection');
+
+    liveAl.x += 0.1;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 1, '0.2 m cumulative delta must still skip ground projection');
+
+    // Crossing 0.25 m cumulative delta from last projected raw coordinates triggers projection
+    liveAl.x += 0.1;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 2, '0.3 m cumulative delta must trigger ground projection');
+    assert.equal(getAlebrijesCalls, 0);
+
+    // Moving over unstandable void falls back to static standable coordinates while updating orbitFloor
+    liveAl.x = 9999;
+    liveAl.north = 9999;
+    liveAl.floor = 41.5;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 3);
+    assert.equal(map.getWaypoint().x, staticPoint.x);
+    assert.equal(map.getWaypoint().north, staticPoint.north);
+    assert.equal(map.getWaypoint().floor, staticPoint.floor);
+    assert.equal(map.getWaypoint().orbitFloor, 41.5);
+
+    // Subsequent altitude-only change over void still updates orbitFloor once >= 0.25 m
+    liveAl.floor = 44.0;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 4);
+    assert.equal(map.getWaypoint().x, staticPoint.x);
+    assert.equal(map.getWaypoint().north, staticPoint.north);
+    assert.equal(map.getWaypoint().floor, staticPoint.floor);
+    assert.equal(map.getWaypoint().orbitFloor, 44.0);
+    assert.equal(getAlebrijesCalls, 0);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('live Alebrije orbit drift moves pins and waypoints while preserving staticDistrict across journal, detail card, ARIA, and search', () => {
+  const targetAl = alebrijes.find((a) => a.id === 'alebrije-plaza-jaguar');
+  assert.ok(targetAl, 'expected alebrije-plaza-jaguar in shared/district.json');
+  const homeDistrict = targetAl.district;
+  assert.ok(homeDistrict, 'expected declared home district on alebrije-plaza-jaguar');
+
+  const staticPoint = resolveAlebrijeGroundPoint(targetAl);
+  let driftedOrbit = null;
+  for (let i = 0; i < 72; i++) {
+    const angle = (i / 72) * Math.PI * 2;
+    const x = targetAl.cx + Math.cos(angle) * targetAl.rx;
+    const north = -(targetAl.cz + Math.sin(angle) * targetAl.rz);
+    const floor = targetAl.cy + 1.5;
+    const projected = projectAlebrijeGroundPoint(x, north, floor, staticPoint);
+    const projectedDistrict = districtOf(projected.x, projected.north, projected.floor);
+    if (
+      projectedDistrict !== homeDistrict &&
+      Math.hypot(projected.x - staticPoint.x, projected.north - staticPoint.north) > 2
+    ) {
+      driftedOrbit = { x, north, floor, projected, projectedDistrict };
+      break;
+    }
+  }
+  assert.ok(driftedOrbit, 'expected at least one drifted orbit sample for alebrije-plaza-jaguar');
+
+  let liveAlebrijes = [
+    {
+      id: targetAl.id,
+      x: staticPoint.x,
+      north: staticPoint.north,
+      floor: targetAl.cy,
+    },
+  ];
+
+  const harness = setupDistrictMapHarness({
+    getAlebrijes: () => liveAlebrijes,
+  });
+  const { map, byId } = harness;
+
+  try {
+    map.open();
+
+    // Activate Alebrijes map filter and Alebrijes journal view
+    const filterBar = byId.get('map-filter-bar');
+    const alebrijesChip = filterBar
+      .querySelectorAll('.map-filter-chip')
+      .find((c) => c.dataset.filter === 'alebrijes');
+    filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
+    byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
+
+    const districtSelect = byId.get('journal-district-filter');
+    const expectedDistrictOptions = Array.from(new Set(alebrijes.map((a) => a.district))).sort(
+      (a, b) => localizeRegion(a, 'en').location.localeCompare(localizeRegion(b, 'en').location),
+    );
+    districtSelect.value = homeDistrict;
+    districtSelect.dispatchEvent({ type: 'change' });
+
+    const alebrijesLayer = byId.get('modal-map-alebrijes');
+    const pin = alebrijesLayer.children.find((el) => el.dataset.pinId === targetAl.id);
+    assert.ok(pin, 'expected live alebrije pin');
+    pin.dispatchEvent({ type: 'click' });
+    byId.get('map-detail-waypoint').dispatchEvent({ type: 'click' });
+
+    const homeEn = localizeRegion(homeDistrict, 'en').location;
+    const homeKo = localizeRegion(homeDistrict, 'ko').location;
+    const driftedEn = localizeRegion(driftedOrbit.projectedDistrict, 'en').location;
+    const targetEnName = localizeAlebrije(targetAl, 'en').name;
+
+    // Move live alebrije onto the drifted orbit point over a neighboring district
+    liveAlebrijes = [
+      {
+        id: targetAl.id,
+        x: driftedOrbit.x,
+        north: driftedOrbit.north,
+        floor: driftedOrbit.floor,
+      },
+    ];
+    map.flushVisitorMoves(1000);
+
+    // 1. Live SVG pin and active waypoint track the projected drifted coordinates
+    assert.equal(
+      pin.getAttribute('transform'),
+      `translate(${driftedOrbit.projected.x.toFixed(2)} ${(-driftedOrbit.projected.north).toFixed(2)})`,
+      'SVG pin must move to live projected coordinates',
+    );
+    const wp = map.getWaypoint();
+    assert.equal(wp?.kind, 'alebrije');
+    assert.equal(wp?.x, driftedOrbit.projected.x);
+    assert.equal(wp?.north, driftedOrbit.projected.north);
+    assert.equal(wp?.floor, driftedOrbit.projected.floor);
+    assert.equal(wp?.orbitFloor, driftedOrbit.floor);
+
+    // 2. Pin ARIA label keeps the declared home district
+    const pinAria = pin.getAttribute('aria-label') ?? '';
+    assert.ok(
+      pinAria.includes(homeEn),
+      `expected pin ARIA label to include "${homeEn}", got "${pinAria}"`,
+    );
+    assert.equal(
+      pinAria.includes(driftedEn),
+      false,
+      `expected pin ARIA label not to drift to "${driftedEn}", got "${pinAria}"`,
+    );
+
+    // 3. Open detail card keeps the declared home district
+    const detailMeta = byId.get('map-detail-meta');
+    const detailMetaText = detailMeta.children.map((c) => c.textContent).join(' ');
+    assert.ok(
+      detailMetaText.includes(homeEn),
+      `expected detail card to include "${homeEn}", got "${detailMetaText}"`,
+    );
+    assert.equal(
+      detailMetaText.includes(driftedEn),
+      false,
+      `expected detail card not to drift to "${driftedEn}", got "${detailMetaText}"`,
+    );
+
+    // 4. Re-populating district options and rendering journal sidebar keeps homeDistrict and filter selection
+    byId.get('journal-view-landmarks').dispatchEvent({ type: 'click' });
+    byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
+    const optionValues = districtSelect.children
+      .map((opt) => opt.value)
+      .filter((val) => val !== 'all');
+    assert.deepEqual(optionValues, expectedDistrictOptions);
+
+    districtSelect.value = homeDistrict;
+    districtSelect.dispatchEvent({ type: 'change' });
+    assert.equal(districtSelect.value, homeDistrict);
+    const journalList = byId.get('journal-list');
+    const hasTargetRow = () =>
+      journalList
+        .querySelectorAll('.journal-item-btn')
+        .some((btn) =>
+          btn.querySelector('.journal-item-title')?.textContent.includes(targetEnName),
+        );
+    assert.equal(
+      hasTargetRow(),
+      true,
+      'alebrije must remain visible under its declared home district filter',
+    );
+    const groupHeadings = journalList
+      .querySelectorAll('.sidebar-group-title')
+      .map((el) => el.textContent);
+    assert.deepEqual(groupHeadings, [homeEn]);
+
+    // 5. Journal search still finds the alebrije by its EN and KO home district after drift
+    const searchInput = byId.get('map-search');
+    searchInput.value = homeEn;
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.equal(
+      hasTargetRow(),
+      true,
+      'journal search must match declared EN home district after live drift',
+    );
+    searchInput.value = homeKo;
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.equal(
+      hasTargetRow(),
+      true,
+      'journal search must match declared KO home district after live drift',
+    );
+
+    // 6. matchesAlebrijeSearch matches staticDistrict in EN and KO even when district differs,
+    // and continues working when staticDistrict equals district or is omitted
+    const mismatched = {
+      ...targetAl,
+      district: driftedOrbit.projectedDistrict,
+      staticDistrict: homeDistrict,
+    };
+    assert.equal(matchesAlebrijeSearch(mismatched, homeEn), true);
+    assert.equal(matchesAlebrijeSearch(mismatched, homeKo), true);
+    assert.equal(matchesAlebrijeSearch(mismatched, driftedEn), true);
+    assert.equal(
+      matchesAlebrijeSearch({ ...targetAl, staticDistrict: homeDistrict }, homeEn),
+      true,
+    );
+    assert.equal(matchesAlebrijeSearch({ ...targetAl, staticDistrict: undefined }, homeEn), true);
+  } finally {
     harness.cleanup();
   }
 });

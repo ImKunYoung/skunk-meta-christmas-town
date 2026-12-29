@@ -84,10 +84,27 @@ function isAerialTarget(target) {
   return Boolean(target && (target.kind === 'alebrije' || Number.isFinite(target.orbitFloor)));
 }
 
+const BEACON_BASE_HEIGHT = 28;
+
 function resolveBeaconFloor(target) {
   if (!target) return 0;
   if (Number.isFinite(target.groundFloor)) return target.groundFloor;
   return Number.isFinite(target.floor) ? target.floor : 0;
+}
+
+function resolveProjectionY(target) {
+  if (isAerialTarget(target) && Number.isFinite(target.orbitFloor)) {
+    return target.orbitFloor;
+  }
+  const floor = resolveBeaconFloor(target);
+  return floor + (target?.kind === 'visitor' ? 2.65 : 2.35);
+}
+
+function resolveBeamHeight(target, floor) {
+  if (isAerialTarget(target) && Number.isFinite(target.orbitFloor)) {
+    return Math.max(BEACON_BASE_HEIGHT, target.orbitFloor - floor);
+  }
+  return BEACON_BASE_HEIGHT;
 }
 
 export function computeWaypointMetrics(self, target) {
@@ -362,6 +379,7 @@ export function createWayfindingController({
   let arrowWpX = Number.NaN;
   let arrowWpNorth = Number.NaN;
   let arrowWpFloor = Number.NaN;
+  let arrowWpProjectionY = Number.NaN;
   let arrowFollowId = null;
   let arrowPhotoMode = false;
   let arrowMapOpen = false;
@@ -487,17 +505,17 @@ export function createWayfindingController({
     group.visible = false;
 
     const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.34, 28, 12, 1, true),
+      new THREE.CylinderGeometry(0.16, 0.34, BEACON_BASE_HEIGHT, 12, 1, true),
       createAdditiveBeaconMaterial('#f5a623', 0.26),
     );
-    beam.position.y = 14;
+    beam.position.y = BEACON_BASE_HEIGHT / 2;
     beam.renderOrder = 2;
 
     const core = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.11, 28, 8, 1, true),
+      new THREE.CylinderGeometry(0.05, 0.11, BEACON_BASE_HEIGHT, 8, 1, true),
       createAdditiveBeaconMaterial('#ffdf8e', 0.38),
     );
-    core.position.y = 14;
+    core.position.y = BEACON_BASE_HEIGHT / 2;
     core.renderOrder = 2;
 
     const ring = new THREE.Mesh(
@@ -533,7 +551,20 @@ export function createWayfindingController({
     let lastFloor = Number.NaN;
     let lastNorth = Number.NaN;
     let lastBaseY = Number.NaN;
+    let lastBeamHeight = BEACON_BASE_HEIGHT;
     let lastAmbientTime = Number.NaN;
+
+    function syncBeamHeight(target, floor) {
+      const nextHeight = resolveBeamHeight(target, floor);
+      if (nextHeight === lastBeamHeight) return;
+      const scaleY = nextHeight / BEACON_BASE_HEIGHT;
+      const centerY = nextHeight / 2;
+      beam.scale.y = scaleY;
+      beam.position.y = centerY;
+      core.scale.y = scaleY;
+      core.position.y = centerY;
+      lastBeamHeight = nextHeight;
+    }
 
     beacon = {
       camera: host.camera,
@@ -542,6 +573,7 @@ export function createWayfindingController({
         if (target && Number.isFinite(target.x) && Number.isFinite(target.north)) {
           const floor = resolveBeaconFloor(target);
           group.position.set(target.x, floor, -target.north);
+          syncBeamHeight(target, floor);
           const visible = !isPhotoMode() && Boolean(getSelf());
           group.visible = visible;
           lastVisible = visible;
@@ -574,6 +606,7 @@ export function createWayfindingController({
         const north = activeWaypoint.north;
         const floor = resolveBeaconFloor(activeWaypoint);
         const baseY = activeWaypoint.kind === 'visitor' ? 2.65 : 2.35;
+        const beamHeight = resolveBeamHeight(activeWaypoint, floor);
         if (
           lastVisible &&
           group.visible &&
@@ -581,6 +614,7 @@ export function createWayfindingController({
           lastFloor === floor &&
           lastNorth === north &&
           lastBaseY === baseY &&
+          lastBeamHeight === beamHeight &&
           lastAmbientTime === ambientTime
         ) {
           return;
@@ -595,6 +629,9 @@ export function createWayfindingController({
           lastFloor = floor;
           lastNorth = north;
         }
+        if (lastBeamHeight !== beamHeight) {
+          syncBeamHeight(activeWaypoint, floor);
+        }
         if (lastAmbientTime !== ambientTime || lastBaseY !== baseY) {
           const pulse = Math.sin(ambientTime * 2.4);
           diamond.position.y = baseY + pulse * 0.22;
@@ -607,8 +644,7 @@ export function createWayfindingController({
       },
       project(viewport = null) {
         if (!activeWaypoint || isPhotoMode()) return null;
-        const floor = resolveBeaconFloor(activeWaypoint);
-        const markerY = floor + (activeWaypoint.kind === 'visitor' ? 2.65 : 2.35);
+        const markerY = resolveProjectionY(activeWaypoint);
         worldPos.set(activeWaypoint.x, markerY, -activeWaypoint.north);
         viewPos.copy(worldPos).applyMatrix4(host.camera.matrixWorldInverse);
         ndcPos.copy(worldPos).project(host.camera);
@@ -834,6 +870,7 @@ export function createWayfindingController({
     const wpX = activeWaypoint.x ?? 0;
     const wpNorth = activeWaypoint.north ?? 0;
     const wpFloor = resolveBeaconFloor(activeWaypoint);
+    const wpProjectionY = resolveProjectionY(activeWaypoint);
     const followId = followState?.id ?? null;
 
     const camera = activeBeacon?.camera ?? null;
@@ -855,6 +892,7 @@ export function createWayfindingController({
       arrowWpX === wpX &&
       arrowWpNorth === wpNorth &&
       arrowWpFloor === wpFloor &&
+      arrowWpProjectionY === wpProjectionY &&
       arrowFollowId === followId &&
       arrowDistanceMeters === distanceMeters &&
       (!hasCamera ||
@@ -876,6 +914,7 @@ export function createWayfindingController({
     arrowWpX = wpX;
     arrowWpNorth = wpNorth;
     arrowWpFloor = wpFloor;
+    arrowWpProjectionY = wpProjectionY;
     arrowFollowId = followId;
     arrowDistanceMeters = distanceMeters;
     arrowWidth = width;
