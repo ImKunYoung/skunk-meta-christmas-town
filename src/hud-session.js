@@ -6360,6 +6360,7 @@ export function createHudSession(bridge) {
           t,
           getInviteContext: () => ({
             roomId: getActiveRoomId(),
+            topic: typeof roomSettings.topic === 'string' ? roomSettings.topic : '',
             locked: Boolean(roomSettings.locked),
             hasPasscode: Boolean(roomSettings.hasPasscode),
             buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),

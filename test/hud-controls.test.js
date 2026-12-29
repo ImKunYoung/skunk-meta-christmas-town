@@ -5529,4 +5529,222 @@ test('hud-shell and hud-session wire invite-share dialog trigger, lazy overlay, 
     /overlayManager\.open\('invite-share',\s*\{\s*opener\s*\}\)/,
     'invite buttons must open the invite-share overlay',
   );
+  assert.match(
+    hudSessionSrc,
+    /getInviteContext:\s*\(\)\s*=>\s*\(\{[\s\S]*?topic:\s*typeof roomSettings\.topic === 'string' \? roomSettings\.topic : ''/,
+    'getInviteContext must pass roomSettings.topic to createInviteShareModal',
+  );
+});
+
+test('invite-share modal supports schedule topic prefill, scope-synced .ics download, Google Calendar link, passcode note, and invalid-date fallback', async () => {
+  assert.ok(INVITE_SHARE_MODAL_HTML.includes('id="invite-schedule-section"'));
+  assert.ok(INVITE_SHARE_MODAL_HTML.includes('id="invite-schedule-title"'));
+  assert.ok(INVITE_SHARE_MODAL_HTML.includes('id="invite-schedule-start"'));
+  assert.ok(INVITE_SHARE_MODAL_HTML.includes('id="invite-schedule-duration"'));
+  assert.ok(INVITE_SHARE_MODAL_HTML.includes('id="invite-download-ics-btn"'));
+  assert.ok(INVITE_SHARE_MODAL_HTML.includes('id="invite-google-calendar-btn"'));
+
+  const mounted = new Map();
+  const createdAnchors = [];
+  const makeNode = (id = '') => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const classes = new Set();
+    return {
+      id,
+      hidden: true,
+      value: '',
+      textContent: '',
+      innerHTML: '',
+      clicked: false,
+      removed: false,
+      classList: {
+        toggle: (name, force) => {
+          if (force) classes.add(name);
+          else classes.delete(name);
+        },
+        contains: (name) => classes.has(name),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      addEventListener: (type, fn) => {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch: async (type, event = {}) => {
+        for (const fn of listeners.get(type) ?? []) {
+          await fn(event);
+        }
+      },
+      click() {
+        this.clicked = true;
+      },
+      remove() {
+        this.removed = true;
+      },
+      focus() {},
+      select() {},
+    };
+  };
+
+  const appendedToBody = [];
+  const container = {
+    append(node) {
+      mounted.set(node.id, node);
+    },
+  };
+  const fakeDoc = {
+    body: {
+      append(node) {
+        appendedToBody.push(node);
+      },
+    },
+    getElementById: (id) => mounted.get(id) ?? null,
+    createElement: (tag) => {
+      if (tag === 'a') {
+        const anchor = makeNode('download-anchor');
+        createdAnchors.push(anchor);
+        return anchor;
+      }
+      return {
+        set innerHTML(val) {
+          const idMatch = val.match(/id="([^"]+)"/);
+          const node = makeNode(idMatch ? idMatch[1] : '');
+          this.content = { firstElementChild: node };
+        },
+      };
+    },
+  };
+
+  for (const id of [
+    'invite-share-backdrop',
+    'invite-share-close',
+    'invite-scope-spot',
+    'invite-scope-room',
+    'invite-scope-hint',
+    'invite-access-notice',
+    'invite-qr-frame',
+    'invite-url-input',
+    'invite-copy-btn',
+    'invite-native-share-btn',
+    'invite-schedule-title',
+    'invite-schedule-start',
+    'invite-schedule-duration',
+    'invite-download-ics-btn',
+    'invite-google-calendar-btn',
+    'invite-share-status',
+  ]) {
+    mounted.set(id, makeNode(id));
+  }
+
+  const createdBlobs = [];
+  const revokedUrls = [];
+  const openedWindows = [];
+  const fixedNow = new Date('2026-12-28T14:10:00.000Z');
+  const state = {
+    topic: 'Weekly Design Critique',
+    hasPasscode: true,
+  };
+
+  const ctrl = createInviteShareModal({
+    container,
+    doc: fakeDoc,
+    win: {
+      open: (url, target, features) => {
+        openedWindows.push({ url, target, features });
+      },
+    },
+    urlApi: {
+      createObjectURL: (blob) => {
+        createdBlobs.push(blob);
+        return `blob:mock-${createdBlobs.length}`;
+      },
+      revokeObjectURL: (url) => {
+        revokedUrls.push(url);
+      },
+    },
+    nav: {},
+    now: () => fixedNow,
+    isOpen: () => !mounted.get('invite-share-modal').hidden,
+    onClose: () => {},
+    wireFocusTrap: () => {},
+    getInviteContext: () => ({
+      roomId: 'studio-sync',
+      topic: state.topic,
+      locked: false,
+      hasPasscode: state.hasPasscode,
+      buildUrl: (includeLocation) =>
+        includeLocation
+          ? 'https://coco.example.com/?room=studio-sync&spot=cafe-plaza-terrace'
+          : 'https://coco.example.com/?room=studio-sync',
+    }),
+    onCopy: async () => ({ copied: true }),
+    t,
+  });
+
+  ctrl.open();
+  const titleInput = mounted.get('invite-schedule-title');
+  const startInput = mounted.get('invite-schedule-start');
+  const durationSelect = mounted.get('invite-schedule-duration');
+  const statusEl = mounted.get('invite-share-status');
+
+  assert.equal(titleInput.value, 'Weekly Design Critique');
+  assert.equal(durationSelect.value, '60');
+  assert.match(startInput.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+
+  // Download .ics with exact spot scope and passcode reminder
+  durationSelect.value = '90';
+  await mounted.get('invite-download-ics-btn').dispatch('click');
+  assert.equal(createdBlobs.length, 1);
+  assert.equal(createdAnchors.length, 1);
+  assert.equal(createdAnchors[0].clicked, true);
+  assert.equal(createdAnchors[0].removed, true);
+  assert.equal(appendedToBody.length, 1);
+  assert.match(createdAnchors[0].download, /^weekly-design-critique-\d{8}-\d{4}\.ics$/);
+  const icsText = await createdBlobs[0].text();
+  assert.ok(icsText.includes('SUMMARY:Weekly Design Critique\r\n'));
+  assert.ok(
+    icsText.includes(
+      'LOCATION:https://coco.example.com/?room=studio-sync&spot=cafe-plaza-terrace\r\n',
+    ),
+  );
+  assert.ok(icsText.includes(t('invite.schedulePasscodeNote')));
+  assert.equal(statusEl.textContent, t('invite.icsDownloadedStatus'));
+
+  // Edit title, switch scope to room entrance, invalidate date, and open Google Calendar
+  titleInput.value = 'Town Hall';
+  await titleInput.dispatch('input');
+  await mounted.get('invite-scope-room').dispatch('click');
+  assert.equal(titleInput.value, 'Town Hall', 'user-edited title must survive scope switch');
+  startInput.value = 'invalid-date';
+  durationSelect.value = '30';
+  await mounted.get('invite-google-calendar-btn').dispatch('click');
+
+  assert.equal(openedWindows.length, 1);
+  assert.equal(openedWindows[0].target, '_blank');
+  assert.equal(openedWindows[0].features, 'noopener,noreferrer');
+  const gcalUrl = new URL(openedWindows[0].url);
+  assert.equal(gcalUrl.origin, 'https://calendar.google.com');
+  assert.equal(gcalUrl.searchParams.get('text'), 'Town Hall');
+  assert.equal(gcalUrl.searchParams.get('dates'), '20261228T143000Z/20261228T150000Z');
+  assert.equal(gcalUrl.searchParams.get('location'), 'https://coco.example.com/?room=studio-sync');
+  assert.ok(gcalUrl.searchParams.get('details').includes(t('invite.schedulePasscodeNote')));
+  assert.match(
+    startInput.value,
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/,
+    'invalid date must reset to fallback',
+  );
+  assert.equal(statusEl.textContent, t('invite.googleCalendarStatus'));
+
+  // Re-opening without a room topic falls back to localized default title and omits passcode note when false
+  state.topic = '';
+  state.hasPasscode = false;
+  ctrl.open();
+  assert.equal(titleInput.value, t('invite.scheduleDefaultTitle'));
+  await mounted.get('invite-google-calendar-btn').dispatch('click');
+  const gcalNoPass = new URL(openedWindows[1].url);
+  assert.equal(
+    gcalNoPass.searchParams.get('details').includes(t('invite.schedulePasscodeNote')),
+    false,
+  );
 });
