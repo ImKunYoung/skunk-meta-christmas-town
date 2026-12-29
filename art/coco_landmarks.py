@@ -300,6 +300,9 @@ def alebrije(mesh):
 def market_stall(mesh, x, y, z, cloth):
     mesh.layout.block(x, y, z, 2.56, 1.56, 2.14)
     mesh.layout.entrances.append((x, y - 1.52, z))
+    if mesh.inst_col is not None and mesh.archetypes is not None and cloth in mesh.archetypes.market_stalls:
+        mesh.spawn(mesh.archetypes.market_stalls[cloth], 'ms', (x, y, z))
+        return
     mesh.box(x, y, z + 0.40, 2.32, 1.29, 0.80, 'slate')
     mesh.box(x, y, z + 0.82, 2.56, 1.56, 0.115, 'sand')
     mesh.box(x, y - 0.67, z + 0.39, 2.10, 0.09, 0.55, cloth)

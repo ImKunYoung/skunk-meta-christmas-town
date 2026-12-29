@@ -582,10 +582,12 @@ test('finishNpcTalk scopes district and discovered flags, gates repeat until cor
     'repeat must remain false while lineCursor < def.lines.length',
   );
 
-  // Matching region, second discovered spot, and lineCursor >= localized core lines length
+  // Matching region, second discovered spot, and lineCursor >= coreLineCount
+  const coreLineCount = localizeNpc(npcDef).lines.length;
+  assert.ok(coreLineCount > 1, 'expected localized NPC core dialogue lines');
   playerRegion = 'Arrival Gate';
   discoveredSpots.add('cenote-cave');
-  npcAgent.lineCursor = localizeNpc(npcDef).lines.length;
+  npcAgent.lineCursor = coreLineCount;
   triggerInteraction();
   assert.equal(talkCalls[1].district, 'Arrival Gate');
   assert.equal(talkCalls[1].discovered, true);
