@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { canStand, moveFloor, regionAt, transit } from '../shared/navigation.js';
+import {
+  allTransitPlatforms,
+  canStand,
+  floorAt,
+  moveFloor,
+  regionAt,
+  spots,
+  transit,
+} from '../shared/navigation.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
@@ -13,6 +21,8 @@ import {
   TROLLEY_SPECS,
 } from '../shared/transit.js';
 import '../src/i18n.js';
+import { nearestTransitPlatform } from '../src/journal.js';
+import { createLocalPathfinder } from '../src/pathfinding.js';
 import { computeCableCarEta, createTransitSystem } from '../src/transit.js';
 
 function countGeometryTriangles(geom) {
@@ -937,8 +947,8 @@ test('nearestBoardable suppresses countdown ETAs and exposes instant station war
   assert.ok(central, 'expected central station');
   assert.equal(
     stations.length,
-    6,
-    'expected 6 trolley stations including NW and south infill stops',
+    8,
+    'expected 8 trolley stations including NW, West Mirador, South, and Lower City infill stops',
   );
 
   // Unpaused at Estación Central still returns a numeric ETA countdown
@@ -1281,12 +1291,12 @@ test('large frame delta crossing multiple trolley stations docks at the earliest
   assert.equal(byVehicle['trolley-gold'], 'west');
 });
 
-test('all six trolley stations support standability, platform matching, boarding, disembarking, ETA, and infill stair walking', () => {
+test('all eight trolley stations support standability, platform matching, boarding, disembarking, ETA, and infill stair walking', () => {
   const stations = transit.trolley.stations;
-  assert.equal(stations.length, 6, 'expected 6 trolley stations');
+  assert.equal(stations.length, 8, 'expected 8 trolley stations');
   const trolleyMeta = getTransitVehicle('trolley-red');
   assert.ok(trolleyMeta, 'expected trolley-red metadata');
-  assert.equal(trolleyMeta.platforms.length, 6, 'server vehicle metadata must sync all 6 stations');
+  assert.equal(trolleyMeta.platforms.length, 8, 'server vehicle metadata must sync all 8 stations');
 
   // Verify max nonstop leg length is strictly below 275 m
   const loopLen = trolleyMeta.sampler.length;
@@ -1330,7 +1340,7 @@ test('all six trolley stations support standability, platform matching, boarding
   const disembarkedIds = new Set();
 
   let simTime = 0;
-  for (let step = 0; step < 1200 && (boardedIds.size < 6 || waitedIds.size < 6); step++) {
+  for (let step = 0; step < 1200 && (boardedIds.size < 8 || waitedIds.size < 8); step++) {
     simTime += 0.25;
     sys.update(simTime, 0.25);
     scene.updateMatrixWorld(true);
@@ -1355,9 +1365,9 @@ test('all six trolley stations support standability, platform matching, boarding
     }
   }
 
-  assert.equal(boardedIds.size, 6, 'expected boarding at all 6 trolley stations');
-  assert.equal(disembarkedIds.size, 6, 'expected disembarking at all 6 trolley stations');
-  assert.equal(waitedIds.size, 6, 'expected waiting ETAs at all 6 trolley stations');
+  assert.equal(boardedIds.size, 8, 'expected boarding at all 8 trolley stations');
+  assert.equal(disembarkedIds.size, 8, 'expected disembarking at all 8 trolley stations');
+  assert.equal(waitedIds.size, 8, 'expected waiting ETAs at all 8 trolley stations');
 
   // Verify continuous walking down both infill stair towers from platform to street level
   const walkTo = (start, waypoints) => {
@@ -1785,6 +1795,48 @@ test('cable cars stay in 1.0-cycle opposition with 52s symmetric headways, <=32.
     assert.ok(
       Math.abs(headway - CABLE_CYCLE) <= stepDt + 1e-6,
       `expected ${CABLE_CYCLE}s headway at ${key}, got ${headway.toFixed(2)}s (${times.join(', ')})`,
+    );
+  }
+});
+
+test('West Mirador and Lower City infill stops provide < 60 m default-budget A* walking routes to nearby landmarks', () => {
+  const pathfinder = createLocalPathfinder({ floorAt, canStand, moveFloor });
+  const platforms = allTransitPlatforms();
+  assert.equal(platforms.length, 12, 'expected 12 transit platforms');
+
+  const cases = [
+    ['cafe-mirador-west', 'trolley:west-mirador'],
+    ['plaza-mirador-w', 'trolley:west-mirador'],
+    ['supermarket-grand', 'trolley:lower-city'],
+    ['meeting-consejo', 'trolley:lower-city'],
+  ];
+
+  for (const [spotId, expectedPlatformId] of cases) {
+    const spot = spots.find((s) => s.id === spotId);
+    assert.ok(spot, `expected spot ${spotId}`);
+    const nearest = nearestTransitPlatform(spot.x, spot.north, spot.floor, platforms);
+    assert.equal(
+      nearest?.id,
+      expectedPlatformId,
+      `expected ${spotId} nearest transit to be ${expectedPlatformId}, got ${nearest?.id}`,
+    );
+
+    const path = pathfinder.findPath(
+      { x: nearest.x, north: nearest.north, floor: nearest.floor },
+      { x: spot.x, north: spot.north, floor: spot.floor },
+    );
+    assert.ok(
+      Array.isArray(path) && path.length >= 2,
+      `expected default-budget A* path from ${nearest.id} to ${spotId}`,
+    );
+
+    let walkDist = 0;
+    for (let i = 1; i < path.length; i += 1) {
+      walkDist += Math.hypot(path[i].x - path[i - 1].x, path[i].north - path[i - 1].north);
+    }
+    assert.ok(
+      walkDist < 60,
+      `expected walking distance from ${nearest.id} to ${spotId} < 60 m, got ${walkDist.toFixed(1)} m`,
     );
   }
 });
