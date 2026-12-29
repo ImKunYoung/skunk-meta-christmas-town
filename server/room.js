@@ -2378,6 +2378,32 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function commitPlayerPose(
+      socket,
+      peer,
+      { x, north, floor, angle, sitting },
+      { syncPosition = false, checkChanged = false } = {},
+    ) {
+      const { player } = peer;
+      const changed = !checkChanged || !samePose(player, x, north, floor, angle, sitting);
+      player.x = x;
+      player.north = north;
+      player.floor = floor;
+      player.angle = angle;
+      if (sitting !== undefined) {
+        player.sitting = sitting;
+      }
+      refreshPeerVoiceZones(peer);
+      syncMeetingNotesForPeer(socket, peer);
+      releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
+      if (syncPosition) {
+        sendPosition(socket, player);
+      }
+      if (changed) {
+        queueMove(socket, peer);
+      }
+    }
+
     function move(socket, peer, { x, north, angle, sitting }) {
       if (peer.riding) return;
       if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
@@ -2406,15 +2432,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       takeToken(peer.rateLimits.move);
       peer.credit -= distance;
-      player.x = x;
-      player.north = north;
-      player.floor = floor;
-      player.angle = nextAngle;
-      player.sitting = nextSitting;
-      refreshPeerVoiceZones(peer);
-      syncMeetingNotesForPeer(socket, peer);
-      releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
-      queueMove(socket, peer);
+      commitPlayerPose(socket, peer, {
+        x,
+        north,
+        floor,
+        angle: nextAngle,
+        sitting: nextSitting,
+      });
     }
 
     function handleTransit(socket, peer, msg) {
@@ -2483,14 +2507,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           ? peer.riding.credit - distance
           : Math.min(maxCredit, Math.max(0, peer.riding.credit - distance));
         peer.riding.started = true;
-        player.x = x;
-        player.north = north;
-        player.floor = floor;
-        player.angle = nextAngle;
-        refreshPeerVoiceZones(peer);
-        syncMeetingNotesForPeer(socket, peer);
-        releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
-        queueMove(socket, peer);
+        commitPlayerPose(socket, peer, { x, north, floor, angle: nextAngle });
         return;
       }
       if (mode === 'warp') {
@@ -2518,26 +2535,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.moveAt = now;
         peer.credit = MAX_CREDIT;
         const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : player.angle;
-        const changed = !samePose(
-          player,
-          destPlat.x,
-          destPlat.north,
-          destPlat.floor,
-          nextAngle,
-          false,
+        commitPlayerPose(
+          socket,
+          peer,
+          {
+            x: destPlat.x,
+            north: destPlat.north,
+            floor: destPlat.floor,
+            angle: nextAngle,
+            sitting: false,
+          },
+          { syncPosition: true, checkChanged: true },
         );
-        player.x = destPlat.x;
-        player.north = destPlat.north;
-        player.floor = destPlat.floor;
-        player.angle = nextAngle;
-        player.sitting = false;
-        refreshPeerVoiceZones(peer);
-        syncMeetingNotesForPeer(socket, peer);
-        releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
-        sendPosition(socket, player);
-        if (changed) {
-          queueMove(socket, peer);
-        }
         return;
       }
       if (mode === 'disembark') {
@@ -2563,18 +2572,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!dest) dest = nearestPlat;
         if (dest) {
           const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : 0;
-          const changed = !samePose(player, dest.x, dest.north, dest.floor, nextAngle);
-          player.x = dest.x;
-          player.north = dest.north;
-          player.floor = dest.floor;
-          player.angle = nextAngle;
-          refreshPeerVoiceZones(peer);
-          syncMeetingNotesForPeer(socket, peer);
-          releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
-          sendPosition(socket, player);
-          if (changed) {
-            queueMove(socket, peer);
-          }
+          commitPlayerPose(
+            socket,
+            peer,
+            {
+              x: dest.x,
+              north: dest.north,
+              floor: dest.floor,
+              angle: nextAngle,
+            },
+            { syncPosition: true, checkChanged: true },
+          );
         }
       }
     }
