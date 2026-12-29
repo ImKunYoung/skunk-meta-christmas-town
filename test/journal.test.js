@@ -78,7 +78,7 @@ test('loadProgress handles corrupt JSON gracefully', () => {
 
 test('spotCategory maps every district landmark kind to a valid filter category', () => {
   const allowed = new Set(['transit', 'cafes', 'shrines', 'shops']);
-  assert.equal(spots.length, 63);
+  assert.equal(spots.length, 65);
   for (const spot of spots) {
     const cat = spotCategory(spot.kind);
     assert.ok(allowed.has(cat), `Unexpected category ${cat} for spot kind ${spot.kind}`);
@@ -92,16 +92,18 @@ test('spotCategory maps every district landmark kind to a valid filter category'
   const transitHubs = spots.filter((spot) => spotCategory(spot.kind) === 'transit');
   assert.equal(
     transitHubs.length,
-    7,
-    'expected all 7 unique physical transit terminals in transit',
+    9,
+    'expected all 9 unique physical transit terminals in transit',
   );
   assert.deepEqual(transitHubs.map((spot) => spot.id).sort(), [
     'grand-central-station',
+    'station-acantilado-noroeste',
     'station-crown-hub',
     'station-mercado-oeste',
     'station-mirador-este',
     'station-mirador-estrellas',
     'station-panteon-norte',
+    'station-puerta-sur',
     'station-sala-mirador',
   ]);
 });
@@ -134,17 +136,17 @@ test('districtOf, nearestTransitPlatform, and groupByDistrict work across all sp
 
   const grouped = groupByDistrict(spots, (s) => districtOf(s.x, s.north, s.floor));
   const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
-  assert.equal(total, 63);
+  assert.equal(total, 65);
 });
 
-test('loadProgress and saveProgress persist all 7 physical transit terminal spot IDs', () => {
+test('loadProgress and saveProgress persist all 9 physical transit terminal spot IDs', () => {
   const storage = createMemoryStorage();
   const validSpots = new Set(spots.map((s) => s.id));
   const validEvents = new Set(events.map((e) => e.id));
   const transitHubIds = spots
     .filter((spot) => spotCategory(spot.kind) === 'transit')
     .map((spot) => spot.id);
-  assert.equal(transitHubIds.length, 7);
+  assert.equal(transitHubIds.length, 9);
 
   saveProgress(new Set(transitHubIds), new Set(), storage);
   const loaded = loadProgress(validSpots, validEvents, storage);

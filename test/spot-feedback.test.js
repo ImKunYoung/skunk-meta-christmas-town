@@ -92,7 +92,7 @@ test('every street event in shared/district.json has a valid visual effect, firs
 });
 
 test('every spot in shared/district.json has a valid authored effect, discovery audio, and non-sit interaction feedback', () => {
-  assert.equal(district.spots.length, 63);
+  assert.equal(district.spots.length, 65);
   for (const spot of district.spots) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(spot.event),
@@ -245,11 +245,13 @@ test('cable-car terminals show localized cable-car boarding copy while trolley s
     'grand-central-station',
     'station-mirador-este',
     'station-panteon-norte',
+    'station-acantilado-noroeste',
     'station-mercado-oeste',
+    'station-puerta-sur',
   ]);
 
   const stations = district.spots.filter((s) => s.kind === 'station');
-  assert.equal(stations.length, 7);
+  assert.equal(stations.length, 9);
 
   for (const station of stations) {
     const mode = resolveStationMode(station, district.transit);
