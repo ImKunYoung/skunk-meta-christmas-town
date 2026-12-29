@@ -1564,10 +1564,18 @@ test('syncChatLineReactions reconciles pills in place, preserves focus, updates 
 });
 
 test('closeOpenChatReactBars restores focus before hiding and preserves unrelated focus on Escape', () => {
-  const closeMatch = hudSessionJs.match(/function closeOpenChatReactBars\([\s\S]*?\n {2}\}/);
-  const hasOpenMatch = hudSessionJs.match(/function hasOpenChatReactBar\([\s\S]*?\n {2}\}/);
-  assert.ok(closeMatch, 'expected closeOpenChatReactBars() in src/hud-session.js');
-  assert.ok(hasOpenMatch, 'expected hasOpenChatReactBar() in src/hud-session.js');
+  const chatComposerPopoversJs = readFileSync(
+    new URL('../src/chat-composer-popovers.js', import.meta.url),
+    'utf8',
+  );
+  const closeMatch = chatComposerPopoversJs.match(
+    /function closeOpenChatReactBars\([\s\S]*?\n {2}\}/,
+  );
+  const hasOpenMatch = chatComposerPopoversJs.match(
+    /function hasOpenChatReactBar\([\s\S]*?\n {2}\}/,
+  );
+  assert.ok(closeMatch, 'expected closeOpenChatReactBars() in src/chat-composer-popovers.js');
+  assert.ok(hasOpenMatch, 'expected hasOpenChatReactBar() in src/chat-composer-popovers.js');
 
   const doc = createFakeDom();
   doc.activeElement = null;
@@ -1613,6 +1621,7 @@ test('closeOpenChatReactBars restores focus before hiding and preserves unrelate
   const chatInput = makeNode('input');
 
   const sandbox = {
+    doc,
     document: doc,
     chatLog,
     restoreFocusBeforeHide,

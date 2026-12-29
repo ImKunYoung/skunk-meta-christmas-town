@@ -310,6 +310,7 @@ test('newly extracted lazy HUD panels mount idempotently and preserve #hud-stack
 
 test('src/hud-session.js defers optional subtree imports via createDeferredLoader and skips static imports of deferred helpers', () => {
   const hudSessionSrc = readFileSync(new URL('src/hud-session.js', root), 'utf8');
+  const chatComposerSrc = readFileSync(new URL('src/chat-composer-popovers.js', root), 'utf8');
 
   // No eager static imports of deferred subtree helper modules
   assert.doesNotMatch(hudSessionSrc, /from '\.\/onboarding-checklist\.js'/);
@@ -335,16 +336,22 @@ test('src/hud-session.js defers optional subtree imports via createDeferredLoade
     'ensureBackgroundAlerts',
     'ensureWayfinding',
     'ensureLiveCaptions',
-    'ensureChatEmojiPopover',
     'ensureSoloWelcomeBanner',
     'ensureMicRecovery',
     'ensureConnectionBanner',
-    'ensureChatMentionPopover',
   ]) {
     assert.match(
       hudSessionSrc,
       new RegExp(`const ${loaderName} = createDeferredLoader\\(`),
       `Expected ${loaderName} to use createDeferredLoader`,
+    );
+  }
+  // The chat composer popover loaders live in the lazy chat-composer-popovers chunk (#742 split).
+  for (const loaderName of ['ensureChatEmojiPopover', 'ensureChatMentionPopover']) {
+    assert.match(
+      chatComposerSrc,
+      new RegExp(`const ${loaderName} = createDeferredLoader\\(`),
+      `Expected ${loaderName} to use createDeferredLoader in chat-composer-popovers.js`,
     );
   }
 });
@@ -426,6 +433,7 @@ test('production build splits all 6 deferred HUD subtree chunks and shrinks hud-
 
 test('src/hud-session.js co-locates dynamic CSS imports in Promise.all with lazy HUD loaders', () => {
   const hudSessionSrc = readFileSync(new URL('src/hud-session.js', root), 'utf8');
+  const chatComposerSrc = readFileSync(new URL('src/chat-composer-popovers.js', root), 'utf8');
   const loaderCssPairs = [
     ['ensureMeetingSlideReader', './hud-meeting-reader.css', './hud-meeting-reader.js'],
     ['ensureHudRoomSwitcher', './hud-room-switcher.css', './hud-room-switcher.js'],
@@ -437,17 +445,30 @@ test('src/hud-session.js co-locates dynamic CSS imports in Promise.all with lazy
     ['ensureOfflineChatOutbox', './offline-chat-outbox.css', './offline-chat-outbox.js'],
     ['ensureWayfinding', './wayfinding.css', './wayfinding.js'],
     ['ensureLiveCaptions', './live-captions-hud.css', './live-captions-hud.js'],
-    ['ensureChatEmojiPopover', './chat-emoji-popover.css', './chat-emoji-popover.js'],
     ['ensureSoloWelcomeBanner', './hud-solo-welcome.css', './hud-solo-welcome.js'],
     ['ensureMicRecovery', './hud-mic-recovery.css', './hud-mic-recovery.js'],
     ['ensureConnectionBanner', './hud-connection-banner.css', './hud-connection-banner.js'],
-    ['ensureChatMentionPopover', './chat-mention-popover.css', './chat-mention-popover.js'],
   ];
   for (const [loaderName, cssPath, jsPath] of loaderCssPairs) {
     const escapedCss = cssPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const escapedJs = jsPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     assert.match(
       hudSessionSrc,
+      new RegExp(
+        `const ${loaderName} = createDeferredLoader\\([\\s\\S]*?Promise\\.all\\(\\[\\s*import\\('${escapedCss}'\\),\\s*import\\('${escapedJs}'\\),?\\s*\\]\\)`,
+      ),
+      `Expected ${loaderName} to load ${cssPath} and ${jsPath} in parallel via Promise.all`,
+    );
+  }
+  const chatPopoverCssPairs = [
+    ['ensureChatEmojiPopover', './chat-emoji-popover.css', './chat-emoji-popover.js'],
+    ['ensureChatMentionPopover', './chat-mention-popover.css', './chat-mention-popover.js'],
+  ];
+  for (const [loaderName, cssPath, jsPath] of chatPopoverCssPairs) {
+    const escapedCss = cssPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedJs = jsPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      chatComposerSrc,
       new RegExp(
         `const ${loaderName} = createDeferredLoader\\([\\s\\S]*?Promise\\.all\\(\\[\\s*import\\('${escapedCss}'\\),\\s*import\\('${escapedJs}'\\),?\\s*\\]\\)`,
       ),

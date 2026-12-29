@@ -8,7 +8,10 @@ const mainStyleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readAllHudMarkup();
 const chatFormatJs = fs.readFileSync(new URL('../src/chat-format.js', import.meta.url), 'utf8');
-const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+const chatPinnedBarJs = fs.readFileSync(
+  new URL('../src/chat-pinned-bar.js', import.meta.url),
+  'utf8',
+);
 const hudRosterUiJs = fs.readFileSync(new URL('../src/hud-roster-ui.js', import.meta.url), 'utf8');
 const visitorCardJs = fs.readFileSync(new URL('../src/visitor-card.js', import.meta.url), 'utf8');
 
@@ -164,10 +167,10 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
   );
   assert.match(chatFormatJs, /authorBtn\.className\s*=\s*'chat-author-btn'/);
   assert.match(
-    hudSessionJs,
+    chatPinnedBarJs,
     /chatPinnedJumpLatest\.className\s*=\s*'chat-pinned-summary target-min'/,
   );
-  assert.match(hudSessionJs, /jumpBtn\.className\s*=\s*'chat-pinned-item-jump target-min'/);
+  assert.match(chatPinnedBarJs, /jumpBtn\.className\s*=\s*'chat-pinned-item-jump target-min'/);
   assert.match(hudRosterUiJs, /btn\.className\s*=\s*'roster-btn target-min'/);
   assert.match(visitorCardJs, /volumeReset\.className\s*=\s*'roster-volume-reset target-min'/);
 });

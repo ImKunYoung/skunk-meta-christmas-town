@@ -1097,20 +1097,33 @@ test('hud-session gates music ducking on incoming voice audibility, keeps local 
   assert.match(voiceBtnMatch[0], /activeSpeakerHud\.sync\(\);/);
   assert.match(voiceBtnMatch[0], /syncMusicDucking\(\);/);
 
-  const voiceVolMatch = hudSrc.match(
+  const settingsPopoverSrc = readFileSync(
+    new URL('../src/hud-settings-popover.js', import.meta.url),
+    'utf8',
+  );
+  const voiceVolMatch = settingsPopoverSrc.match(
     /voiceVolumeInput\?\.addEventListener\('input',[\s\S]*?\n\s*\}\);/,
   );
-  assert.ok(voiceVolMatch, 'Expected voiceVolumeInput input handler in src/hud-session.js');
+  assert.ok(
+    voiceVolMatch,
+    'Expected voiceVolumeInput input handler in src/hud-settings-popover.js',
+  );
   assert.match(voiceVolMatch[0], /activeSpeakerHud\.sync\(\);/);
   assert.match(voiceVolMatch[0], /syncMusicDucking\(\);/);
 
-  // Extract and execute the real ducking helpers from src/hud-session.js.
+  // Extract and execute the real ducking helpers from src/hud-session.js and src/hud-settings-popover.js.
   const duckingBlockMatch = hudSrc.match(
     /function isIncomingVoiceAudible\(\) \{[\s\S]*?function syncMusicDucking\(\) \{[\s\S]*?\n {2}\}/,
   );
   assert.ok(duckingBlockMatch, 'Expected ducking helpers in src/hud-session.js');
-  const syncVolMatch = hudSrc.match(/function syncVolumeControls\(\) \{[\s\S]*?\n {2}\}/);
-  assert.ok(syncVolMatch, 'Expected syncVolumeControls in src/hud-session.js');
+  const renderDuckMatch = settingsPopoverSrc.match(
+    /function renderMusicDuckingStatus\(\) \{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(renderDuckMatch, 'Expected renderMusicDuckingStatus in src/hud-settings-popover.js');
+  const syncVolMatch = settingsPopoverSrc.match(
+    /function syncVolumeControls\(\) \{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(syncVolMatch, 'Expected syncVolumeControls in src/hud-settings-popover.js');
 
   const duckingCalls = [];
   const state = {
@@ -1131,6 +1144,8 @@ test('hud-session gates music ducking on incoming voice audibility, keeps local 
     getVoiceMuted: () => state.voiceMuted,
     getVoiceVolume: () => state.voiceVolume,
     getSavedMicMode: () => 'toggle',
+    getMusicDuckingEnabled: () => state.musicDuckingEnabled,
+    getMusicDuckingActive: () => state.musicDuckingActive,
     privateZoneHud: { getActiveZone: () => state.activeZone },
     cocoAudio: {
       musicVolume: 0.8,
@@ -1167,7 +1182,11 @@ test('hud-session gates music ducking on incoming voice audibility, keeps local 
   }
 
   vm.createContext(sandbox);
-  vm.runInContext(`${duckingBlockMatch[0]}\n${syncVolMatch[0]}`, sandbox);
+  vm.runInContext(`${duckingBlockMatch[0]}\n${renderDuckMatch[0]}\n${syncVolMatch[0]}`, sandbox);
+  sandbox.settingsPopoverController = {
+    renderMusicDuckingStatus: sandbox.renderMusicDuckingStatus,
+    syncVolumeControls: sandbox.syncVolumeControls,
+  };
 
   setLocale('en');
   try {

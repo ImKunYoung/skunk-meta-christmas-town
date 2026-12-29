@@ -10,11 +10,15 @@ import {
 } from '../shared/presence.js';
 import { VOICE_SAMPLES } from '../shared/voice.js';
 import { createBackgroundAlertController } from '../src/background-alerts.js';
-import { syncRosterRowActionControls } from '../src/hud-session.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
+import { syncRosterRowActionControls } from '../src/visitor-card.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 const hudSessionSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+const roomSwitcherSrc = fs.readFileSync(
+  new URL('../src/hud-room-switcher.js', import.meta.url),
+  'utf8',
+);
 const visitorCardSrc = fs.readFileSync(new URL('../src/visitor-card.js', import.meta.url), 'utf8');
 
 test('projectVisitorAvailability blocks follow, jump, message, and ring for busy and busy presets while keeping locate enabled', () => {
@@ -287,14 +291,14 @@ test('client handleIncomingRing, handleIncomingGatherInvite, applyHandRaisedStat
   const handFnMatch = hudSessionSrc.match(
     /function applyHandRaisedState\(id, raised, handRaisedAt = null\)\s*\{[\s\S]*?\n {2}\}/,
   );
-  const noticeFnMatch = hudSessionSrc.match(
+  const noticeFnMatch = roomSwitcherSrc.match(
     /function updatePresenceDndNotice\(\)\s*\{[\s\S]*?\n {2}\}/,
   );
   assert.ok(alertFnMatch, 'Expected handleIncomingAlert in src/hud-session.js');
   assert.ok(ringFnMatch, 'Expected handleIncomingRing in src/hud-session.js');
   assert.ok(gatherFnMatch, 'Expected handleIncomingGatherInvite in src/hud-session.js');
   assert.ok(handFnMatch, 'Expected applyHandRaisedState in src/hud-session.js');
-  assert.ok(noticeFnMatch, 'Expected updatePresenceDndNotice in src/hud-session.js');
+  assert.ok(noticeFnMatch, 'Expected updatePresenceDndNotice in src/hud-room-switcher.js');
 
   let ringSounds = 0;
   let ringToasts = 0;
@@ -315,6 +319,8 @@ test('client handleIncomingRing, handleIncomingGatherInvite, applyHandRaisedStat
 
   const sandbox = {
     self,
+    getSelf: () => sandbox.self,
+    getQuietMode: () => sandbox.quietMode,
     others: new Map([['peer-1', peer]]),
     blockedPeers: new Set(),
     quietMode: false,
