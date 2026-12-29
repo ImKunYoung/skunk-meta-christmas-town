@@ -49,8 +49,16 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <button id="meeting-slide-pointer-toggle" type="button" class="meeting-tool-btn meeting-slide-pointer-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.pointerToggle" aria-label="Toggle synced slide laser pointer" data-i18n-aria-label="meeting.pointerToggleAria">Pointer</button>
     </div>
     <p id="meeting-slide-deck-error" class="meeting-slide-deck-error" hidden></p>
-    <figure id="meeting-slide-image-wrap" class="meeting-slide-image-wrap" hidden>
-      <img id="meeting-slide-image" class="meeting-slide-image" alt="" />
+    <figure id="meeting-slide-image-wrap" class="meeting-slide-image-wrap" data-image-state="idle" hidden>
+      <img id="meeting-slide-image" class="meeting-slide-image" alt="" hidden />
+      <div id="meeting-slide-image-loading" class="meeting-slide-image-state meeting-slide-image-loading" hidden>
+        <span class="meeting-slide-image-spinner" aria-hidden="true"></span>
+        <span id="meeting-slide-image-loading-text" class="meeting-slide-image-state-text" data-i18n="meeting.slideImageLoading">Loading slide image…</span>
+      </div>
+      <div id="meeting-slide-image-error" class="meeting-slide-image-state meeting-slide-image-error" hidden>
+        <p id="meeting-slide-image-error-text" class="meeting-slide-image-error-text" data-i18n="meeting.slideImageError">Could not load slide image.</p>
+        <button id="meeting-slide-image-retry" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.slideImageRetry" aria-label="Retry loading slide image" data-i18n-aria-label="meeting.slideImageRetryAria">Retry</button>
+      </div>
     </figure>
     <h2 id="meeting-slide-title" class="meeting-slide-title"></h2>
     <p id="meeting-slide-subtitle" class="meeting-slide-subtitle"></p>
