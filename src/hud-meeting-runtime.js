@@ -26,6 +26,7 @@ import { spots } from '../shared/navigation.js';
 import { setFieldErrorState } from './field-error.js';
 import {
   findAdjacentEntry,
+  preserveFocusAcrossUpdate,
   reconcileChildren,
   resolveTablistNavigationIndex,
   setElementDisabled,
@@ -437,18 +438,22 @@ export function createPrivateZoneHudController({
   }
 
   function collapsePanels({ restoreFocusTo = null } = {}) {
+    const collapseAll = () => {
+      if (slideExpanded) setSlideExpanded(false);
+      if (timerExpanded) setTimerExpanded(false);
+      if (pollExpanded) setPollExpanded(false);
+      if (notesExpanded) setNotesExpanded(false);
+      syncMeetingDrawerState();
+    };
     if (Array.isArray(restoreFocusTo) && slideReaderEl) {
-      restoreFocusBeforeHide(slideReaderEl, {
+      preserveFocusAcrossUpdate(slideReaderEl, collapseAll, {
         doc: resolveDoc(slideReaderEl, slideToggleEl, timerToggleEl, pollToggleEl, notesToggleEl),
         candidates: restoreFocusTo,
         fallback: focusWorld,
       });
+      return;
     }
-    if (slideExpanded) setSlideExpanded(false);
-    if (timerExpanded) setTimerExpanded(false);
-    if (pollExpanded) setPollExpanded(false);
-    if (notesExpanded) setNotesExpanded(false);
-    syncMeetingDrawerState();
+    collapseAll();
   }
 
   function setSlideExpanded(expanded) {
