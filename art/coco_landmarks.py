@@ -888,7 +888,7 @@ def grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=
     place_bench(
         inst_col, mesh.layout, archetypes,
         'station-clock-bridge-bench', 'Estación Central Clock Bridge Bench',
-        cx + 4.5, cy + 1.0, z + 5.8, pi, 'Sit & Rest',
+        cx + 4.5, cy + 1.0, z + 5.8, 0.0, 'Sit & Rest', runtime=True,
     )
     mesh.layout.add_spot(
         'spot-station-clock-footbridge', 'Estación Central Clock Footbridge',
