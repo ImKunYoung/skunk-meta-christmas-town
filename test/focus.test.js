@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PerspectiveCamera, Scene, Vector3 } from 'three';
+import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
 import { projectNameplate } from '../src/calavera.js';
 import { createCharacterSystem } from '../src/character.js';
+import { createDistrictMap } from '../src/district-map.js';
 import {
   createBackgroundInertController,
   createHoverFocusAutoDismiss,
@@ -22,6 +24,8 @@ import {
   syncTabElementState,
   wireFocusTrap,
 } from '../src/focus.js';
+import { syncPhotoCaptureControls, syncRosterRowActionControls } from '../src/hud-session.js';
+import { buildMapGeometry } from '../src/map-geometry.js';
 import {
   beginNameplateFrame,
   flushNameplateFrame,
@@ -2156,6 +2160,680 @@ test('createModalDialogShell coordinates open/close ordering, close reasons, bac
     minimalShell.close();
     assert.equal(minimalModal.hidden, true);
   });
+});
+
+test('syncRosterRowActionControls preserves focus across volume reset, Quiet Mode, and block transitions', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const item = makeTyped('div', 'visitor-card');
+  const socialActionsRow = makeTyped('div', 'social-actions');
+  const locateBtn = makeTyped('button', 'locate-btn');
+  const followBtn = makeTyped('button', 'follow-btn');
+  const jumpBtn = makeTyped('button', 'jump-btn');
+  const messageBtn = makeTyped('button', 'message-btn');
+  const ringBtn = makeTyped('button', 'ring-btn');
+  socialActionsRow.insertBefore(locateBtn, null);
+  socialActionsRow.insertBefore(followBtn, null);
+  socialActionsRow.insertBefore(jumpBtn, null);
+  socialActionsRow.insertBefore(messageBtn, null);
+  socialActionsRow.insertBefore(ringBtn, null);
+
+  const muteButton = makeTyped('button', 'mute-btn');
+  const blockButton = makeTyped('button', 'block-btn');
+  const closeBtn = makeTyped('button', 'close-btn');
+
+  const volumeRow = makeTyped('div', 'volume-row');
+  const volumeSlider = makeTyped('input', 'volume-slider');
+  const volumeReset = makeTyped('button', 'volume-reset');
+  volumeRow.insertBefore(volumeSlider, null);
+  volumeRow.insertBefore(volumeReset, null);
+
+  item.insertBefore(socialActionsRow, null);
+  item.insertBefore(muteButton, null);
+  item.insertBefore(blockButton, null);
+  item.insertBefore(volumeRow, null);
+  item.insertBefore(closeBtn, null);
+  doc.body.insertBefore(item, null);
+
+  const row = {
+    item,
+    socialActionsRow,
+    locateBtn,
+    followBtn,
+    jumpBtn,
+    messageBtn,
+    ringBtn,
+    muteButton,
+    blockButton,
+    closeBtn,
+    volumeRow,
+    volumeSlider,
+    volumeReset,
+  };
+
+  const worldCanvas = makeTyped('canvas', 'world-canvas');
+  doc.body.insertBefore(worldCanvas, null);
+  let worldFocusCalls = 0;
+  const focusWorld = () => {
+    worldFocusCalls += 1;
+    worldCanvas.focus({ preventScroll: true });
+  };
+
+  const openState = {
+    blocked: false,
+    canLocate: true,
+    canFollow: true,
+    followingPeer: false,
+    canJump: true,
+    canMessage: true,
+    canRing: true,
+    volumeResetDisabled: false,
+  };
+  syncRosterRowActionControls(row, openState, { focusWorld, doc });
+
+  // 1. Activating volumeReset disables it and moves focus to volumeSlider
+  volumeReset.focus();
+  syncRosterRowActionControls(
+    row,
+    { ...openState, volumeResetDisabled: true },
+    { focusWorld, doc },
+  );
+  assert.equal(volumeReset.disabled, true);
+  assert.equal(doc.activeElement, volumeSlider);
+  assert.equal(worldFocusCalls, 0);
+
+  // 2. Peer entering Quiet Mode disables follow/jump/message/ring and moves focus to locateBtn
+  followBtn.focus();
+  syncRosterRowActionControls(
+    row,
+    {
+      ...openState,
+      canFollow: false,
+      canJump: false,
+      canMessage: false,
+      canRing: false,
+      volumeResetDisabled: true,
+    },
+    { focusWorld, doc },
+  );
+  assert.equal(followBtn.disabled, true);
+  assert.equal(jumpBtn.disabled, true);
+  assert.equal(messageBtn.disabled, true);
+  assert.equal(ringBtn.disabled, true);
+  assert.equal(doc.activeElement, locateBtn);
+
+  // 3. Blocking a peer hides socialActionsRow, muteButton, and volumeRow and moves focus to blockButton
+  locateBtn.focus();
+  syncRosterRowActionControls(
+    row,
+    {
+      blocked: true,
+      canLocate: false,
+      canFollow: false,
+      followingPeer: false,
+      canJump: false,
+      canMessage: false,
+      canRing: false,
+      volumeResetDisabled: true,
+    },
+    { focusWorld, doc },
+  );
+  assert.equal(socialActionsRow.hidden, true);
+  assert.equal(muteButton.hidden, true);
+  assert.equal(volumeRow.hidden, true);
+  assert.equal(doc.activeElement, blockButton);
+
+  // 4. Blocking while volumeSlider is focused moves focus to closeBtn if blockButton is disabled, else focusWorld
+  syncRosterRowActionControls(row, openState, { focusWorld, doc });
+  blockButton.disabled = true;
+  volumeSlider.focus();
+  syncRosterRowActionControls(
+    row,
+    {
+      blocked: true,
+      canLocate: false,
+      canFollow: false,
+      followingPeer: false,
+      canJump: false,
+      canMessage: false,
+      canRing: false,
+      volumeResetDisabled: true,
+    },
+    { focusWorld, doc },
+  );
+  assert.equal(doc.activeElement, closeBtn);
+
+  syncRosterRowActionControls(row, openState, { focusWorld, doc });
+  closeBtn.disabled = true;
+  messageBtn.focus();
+  syncRosterRowActionControls(
+    row,
+    {
+      blocked: true,
+      canLocate: false,
+      canFollow: false,
+      followingPeer: false,
+      canJump: false,
+      canMessage: false,
+      canRing: false,
+      volumeResetDisabled: true,
+    },
+    { focusWorld, doc },
+  );
+  assert.equal(worldFocusCalls, 1);
+  assert.equal(doc.activeElement, worldCanvas);
+});
+
+test('syncPhotoCaptureControls keeps keyboard focus inside Photo Mode toolbar during capture and countdown', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const photoBar = makeTyped('div', 'photo-bar');
+  const photoShutter = makeTyped('button', 'photo-shutter');
+  const photoCopy = makeTyped('button', 'photo-copy');
+  const photoTimerToggle = makeTyped('button', 'photo-timer-toggle');
+  const photoToolsToggle = makeTyped('button', 'photo-tools-toggle');
+  const photoExit = makeTyped('button', 'photo-exit');
+  for (const el of [photoShutter, photoCopy, photoTimerToggle, photoToolsToggle, photoExit]) {
+    photoBar.insertBefore(el, null);
+  }
+  doc.body.insertBefore(photoBar, null);
+
+  let worldFocusCalls = 0;
+  const focusWorld = () => {
+    worldFocusCalls += 1;
+  };
+  const controls = { photoShutter, photoCopy, photoTimerToggle, photoToolsToggle, photoExit };
+
+  // 1. Disabling photoShutter on capture moves focus to photoTimerToggle
+  photoShutter.focus();
+  syncPhotoCaptureControls(
+    controls,
+    { captureBlocked: true, countdownRunning: false },
+    { focusWorld, doc },
+  );
+  assert.equal(photoShutter.disabled, true);
+  assert.equal(photoCopy.disabled, true);
+  assert.equal(doc.activeElement, photoTimerToggle);
+
+  // 2. Starting countdown disables photoCopy while keeping photoShutter enabled -> focus moves to photoShutter
+  syncPhotoCaptureControls(
+    controls,
+    { captureBlocked: false, countdownRunning: false },
+    { focusWorld, doc },
+  );
+  photoCopy.focus();
+  syncPhotoCaptureControls(
+    controls,
+    { captureBlocked: false, countdownRunning: true },
+    { focusWorld, doc },
+  );
+  assert.equal(photoShutter.disabled, false);
+  assert.equal(photoCopy.disabled, true);
+  assert.equal(doc.activeElement, photoShutter);
+
+  // 3. Capturing while photoCopy is focused skips disabled photoShutter and moves focus to photoTimerToggle
+  syncPhotoCaptureControls(
+    controls,
+    { captureBlocked: false, countdownRunning: false },
+    { focusWorld, doc },
+  );
+  photoCopy.focus();
+  syncPhotoCaptureControls(
+    controls,
+    { captureBlocked: true, countdownRunning: false },
+    { focusWorld, doc },
+  );
+  assert.equal(photoShutter.disabled, true);
+  assert.equal(photoCopy.disabled, true);
+  assert.equal(doc.activeElement, photoTimerToggle);
+
+  // 4. Falls back to photoExit and then focusWorld when intermediate controls are disabled
+  syncPhotoCaptureControls(
+    controls,
+    { captureBlocked: false, countdownRunning: false },
+    { focusWorld, doc },
+  );
+  photoTimerToggle.disabled = true;
+  photoToolsToggle.disabled = true;
+  photoShutter.focus();
+  syncPhotoCaptureControls(
+    controls,
+    { captureBlocked: true, countdownRunning: false },
+    { focusWorld, doc },
+  );
+  assert.equal(doc.activeElement, photoExit);
+
+  syncPhotoCaptureControls(
+    controls,
+    { captureBlocked: false, countdownRunning: false },
+    { focusWorld, doc },
+  );
+  photoExit.disabled = true;
+  photoShutter.focus();
+  syncPhotoCaptureControls(
+    controls,
+    { captureBlocked: true, countdownRunning: false },
+    { focusWorld, doc },
+  );
+  assert.equal(worldFocusCalls, 1);
+});
+
+test('Settings popover controls route focus to adjacent panel controls, active tab, or summary trigger when disabled', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const details = makeTyped('details', 'audio-settings');
+  details.open = true;
+  const summary = makeTyped('summary', 'audio-settings-summary');
+  const tabGeneral = makeTyped('button', 'settings-tab-general');
+  const tabAudio = makeTyped('button', 'settings-tab-audio');
+  const respawnBtn = makeTyped('button', 'settings-respawn');
+  const controlsHelpBtn = makeTyped('button', 'controls-help-toggle');
+  const desktopAlertsBtn = makeTyped('button', 'settings-desktop-alerts-toggle');
+  const quietBtn = makeTyped('button', 'settings-quiet-toggle');
+
+  for (const el of [
+    summary,
+    tabGeneral,
+    tabAudio,
+    respawnBtn,
+    controlsHelpBtn,
+    desktopAlertsBtn,
+    quietBtn,
+  ]) {
+    details.insertBefore(el, null);
+  }
+  doc.body.insertBefore(details, null);
+
+  // 1. Desktop alerts disabled -> adjacent control in Audio panel
+  desktopAlertsBtn.focus();
+  assert.equal(
+    setElementDisabled(desktopAlertsBtn, true, {
+      doc,
+      candidates: [quietBtn, tabAudio, summary],
+    }),
+    true,
+  );
+  assert.equal(desktopAlertsBtn.disabled, true);
+  assert.equal(doc.activeElement, quietBtn);
+
+  // 2. Respawn disabled -> adjacent control in General panel, then summary when others are unavailable
+  respawnBtn.focus();
+  assert.equal(
+    setElementDisabled(respawnBtn, true, {
+      doc,
+      candidates: [controlsHelpBtn, tabGeneral, summary],
+    }),
+    true,
+  );
+  assert.equal(respawnBtn.disabled, true);
+  assert.equal(doc.activeElement, controlsHelpBtn);
+
+  respawnBtn.disabled = false;
+  controlsHelpBtn.disabled = true;
+  tabGeneral.disabled = true;
+  respawnBtn.focus();
+  assert.equal(
+    setElementDisabled(respawnBtn, true, {
+      doc,
+      candidates: [controlsHelpBtn, tabGeneral, summary],
+    }),
+    true,
+  );
+  assert.equal(doc.activeElement, summary);
+
+  // 3. Verify src/hud-session.js wires setElementDisabled / helpers across all three HUD surfaces
+  const hudSource = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSource, /setElementDisabled\(\s*settingsDesktopAlertsButton,\s*ui\.disabled,/);
+  assert.match(hudSource, /setElementDisabled\(\s*settingsRespawnButton,\s*!respawnEnabled,/);
+  assert.match(hudSource, /syncPhotoCaptureControls\(/);
+  assert.match(hudSource, /syncRosterRowActionControls\(/);
+  assert.doesNotMatch(hudSource, /settingsDesktopAlertsButton\.disabled\s*=/);
+  assert.doesNotMatch(hudSource, /settingsRespawnButton\.disabled\s*=/);
+  assert.doesNotMatch(hudSource, /photoShutter\.disabled\s*=/);
+  assert.doesNotMatch(hudSource, /photoCopy\.disabled\s*=/);
+});
+
+test('District Map preserves focus across detail card action disabling/hiding, visitor disconnect, and sidebar jump disabling', () => {
+  function createMapMockElement(tagName, { id = '', ns = null } = {}) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const classes = new Set();
+    const styles = new Map();
+    const el = {
+      tagName: ns ? tagName : tagName.toUpperCase(),
+      namespaceURI: ns,
+      id,
+      hidden: false,
+      disabled: false,
+      checked: false,
+      value: '',
+      type: '',
+      textContent: '',
+      inert: false,
+      dataset: {},
+      parentElement: null,
+      children: [],
+      get childNodes() {
+        return el.children;
+      },
+      classList: {
+        add(...tokens) {
+          for (const t of tokens) classes.add(t);
+        },
+        remove(...tokens) {
+          for (const t of tokens) classes.delete(t);
+        },
+        toggle(token, force) {
+          const next = force === undefined ? !classes.has(token) : Boolean(force);
+          if (next) classes.add(token);
+          else classes.delete(token);
+          return next;
+        },
+        contains(token) {
+          return classes.has(token);
+        },
+      },
+      style: {
+        width: '',
+        setProperty(name, value) {
+          styles.set(name, String(value));
+        },
+        getPropertyValue(name) {
+          return styles.get(name) ?? '';
+        },
+        removeProperty(name) {
+          styles.delete(name);
+        },
+      },
+      get className() {
+        return Array.from(classes).join(' ');
+      },
+      set className(value) {
+        classes.clear();
+        for (const part of String(value || '')
+          .split(/\s+/)
+          .filter(Boolean)) {
+          classes.add(part);
+        }
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+        if (name === 'disabled') el.disabled = true;
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+        if (name === 'disabled') el.disabled = false;
+      },
+      hasAttribute(name) {
+        if (name === 'disabled') return el.disabled || attrs.has('disabled');
+        return attrs.has(name);
+      },
+      append(...nodes) {
+        for (const node of nodes) {
+          if (node.parentElement) node.remove();
+          node.parentElement = el;
+          el.children.push(node);
+        }
+      },
+      insertBefore(node, referenceNode) {
+        if (node.parentElement) node.remove();
+        node.parentElement = el;
+        const idx = referenceNode ? el.children.indexOf(referenceNode) : -1;
+        if (idx === -1) el.children.push(node);
+        else el.children.splice(idx, 0, node);
+        return node;
+      },
+      removeChild(child) {
+        const idx = el.children.indexOf(child);
+        if (idx !== -1) {
+          el.children.splice(idx, 1);
+          child.parentElement = null;
+        }
+        return child;
+      },
+      remove() {
+        el.parentElement?.removeChild(el);
+      },
+      replaceChildren(...nodes) {
+        for (const child of el.children) child.parentElement = null;
+        el.children.length = 0;
+        el.append(...nodes);
+      },
+      contains(target) {
+        if (!target) return false;
+        if (target === el) return true;
+        return el.children.some((child) => child.contains(target));
+      },
+      matches(selector) {
+        if (selector.startsWith('.')) return classes.has(selector.slice(1));
+        if (selector.startsWith('#')) return el.id === selector.slice(1);
+        if (selector === '[hidden]') return el.hidden;
+        if (selector === '[inert]') return el.inert;
+        return el.tagName.toLowerCase() === selector.toLowerCase();
+      },
+      closest(selector) {
+        const parts = selector.split(',').map((s) => s.trim());
+        let cur = el;
+        while (cur) {
+          if (parts.some((p) => cur.matches(p))) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const out = [];
+        const visit = (node) => {
+          for (const child of node.children) {
+            if (child.matches(selector)) out.push(child);
+            visit(child);
+          }
+        };
+        visit(el);
+        return out;
+      },
+      querySelector(selector) {
+        return el.querySelectorAll(selector)[0] ?? null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const list = listeners.get(type);
+        if (!list) return;
+        const idx = list.indexOf(fn);
+        if (idx !== -1) list.splice(idx, 1);
+      },
+      dispatchEvent(event) {
+        for (const fn of listeners.get(event.type) ?? []) fn(event);
+      },
+      focus() {
+        globalThis.document.activeElement = el;
+      },
+      getBoundingClientRect() {
+        return { width: 800, height: 600, left: 0, top: 0, right: 800, bottom: 600 };
+      },
+      setPointerCapture() {},
+      releasePointerCapture() {},
+      hasPointerCapture() {
+        return false;
+      },
+    };
+    return el;
+  }
+
+  const byId = new Map();
+  const root = createMapMockElement('div');
+  const register = (tag, id, ns = null) => {
+    const el = createMapMockElement(tag, { id, ns });
+    if (id) byId.set(id, el);
+    return el;
+  };
+
+  const modal = register('div', 'district-map-modal');
+  modal.hidden = true;
+  root.append(modal);
+  modal.append(
+    register('div', 'district-map-backdrop'),
+    register('button', 'district-map-close'),
+    register('div', 'district-map-stage'),
+    register('svg', 'district-map-svg', 'http://www.w3.org/2000/svg'),
+    register('g', 'modal-map-regions', 'http://www.w3.org/2000/svg'),
+    register('g', 'modal-map-transit', 'http://www.w3.org/2000/svg'),
+    register('g', 'modal-map-landmarks', 'http://www.w3.org/2000/svg'),
+    register('g', 'modal-map-visitors', 'http://www.w3.org/2000/svg'),
+    register('g', 'modal-map-waypoint', 'http://www.w3.org/2000/svg'),
+  );
+  const selfGroup = register('g', 'modal-map-self', 'http://www.w3.org/2000/svg');
+  const selfArrow = createMapMockElement('path', { ns: 'http://www.w3.org/2000/svg' });
+  selfArrow.className = 'self-arrow';
+  selfGroup.append(selfArrow);
+  modal.append(
+    selfGroup,
+    register('div', 'map-filter-bar'),
+    register('button', 'map-pan-north'),
+    register('button', 'map-pan-south'),
+    register('button', 'map-pan-west'),
+    register('button', 'map-pan-east'),
+    register('button', 'map-zoom-in'),
+    register('button', 'map-zoom-out'),
+    register('button', 'map-zoom-reset'),
+  );
+
+  const detailCard = register('div', 'map-detail-card');
+  detailCard.hidden = true;
+  const detailFollowBtn = register('button', 'map-detail-follow');
+  const detailWarpBtn = register('button', 'map-detail-warp');
+  const detailWaypointBtn = register('button', 'map-detail-waypoint');
+  const detailCopyLinkBtn = register('button', 'map-detail-copy-link');
+  const detailCloseBtn = register('button', 'map-detail-close');
+  detailCard.append(
+    register('strong', 'map-detail-title'),
+    register('p', 'map-detail-meta'),
+    register('p', 'map-detail-extra'),
+    detailFollowBtn,
+    detailWarpBtn,
+    detailWaypointBtn,
+    detailCopyLinkBtn,
+    detailCloseBtn,
+  );
+  modal.append(detailCard);
+
+  const tabBar = createMapMockElement('div');
+  const tabJournalBtn = register('button', 'map-tab-journal');
+  const tabVisitorsBtn = register('button', 'map-tab-visitors');
+  tabBar.append(tabJournalBtn, tabVisitorsBtn);
+  modal.append(
+    tabBar,
+    register('input', 'map-search'),
+    register('button', 'map-search-clear'),
+    register('div', 'map-panel-journal'),
+    register('div', 'map-panel-visitors'),
+    register('span', 'journal-landmark-count'),
+    register('div', 'journal-landmark-bar'),
+    register('span', 'journal-event-count'),
+    register('div', 'journal-event-bar'),
+    register('button', 'journal-view-landmarks'),
+    register('button', 'journal-view-events'),
+    register('select', 'journal-district-filter'),
+    register('input', 'journal-undiscovered-only'),
+    register('div', 'journal-list'),
+    register('div', 'modal-visitors-list'),
+  );
+  root.append(
+    register('g', 'map-visitors', 'http://www.w3.org/2000/svg'),
+    register('g', 'map-waypoint', 'http://www.w3.org/2000/svg'),
+    register('span', 'route-waypoint'),
+    register('button', 'map-toggle'),
+  );
+
+  const prevDocument = globalThis.document;
+  const body = createMapMockElement('body');
+  globalThis.document = {
+    body,
+    documentElement: root,
+    activeElement: body,
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement: (tag) => createMapMockElement(tag),
+    createElementNS: (ns, tag) => createMapMockElement(tag, { ns }),
+    contains: (target) => root.contains(target),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const selfPlayer = { id: 'self', name: 'Elena', x: 0, north: 0, floor: 0, color: '#f4a261' };
+    const peer = {
+      id: 'p2',
+      name: 'Marisol',
+      x: 12,
+      north: 18,
+      floor: 0,
+      color: '#4ecdc4',
+      quietMode: false,
+    };
+    const others = new Map([[peer.id, peer]]);
+    const geometry = buildMapGeometry({ spots, events, platforms: allTransitPlatforms, transit });
+    const map = createDistrictMap({
+      geometry,
+      getSelf: () => selfPlayer,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    map.syncVisitors();
+    map.open({ tab: 'visitors', focusVisitorId: peer.id });
+    assert.equal(detailCard.hidden, false);
+    assert.equal(detailFollowBtn.disabled, false);
+    assert.equal(detailWarpBtn.disabled, false);
+
+    // 1. Peer enters Quiet Mode while detailFollowBtn is focused -> focus moves to detailWaypointBtn
+    detailFollowBtn.focus();
+    peer.quietMode = true;
+    map.syncVisitors();
+    assert.equal(detailFollowBtn.disabled, true);
+    assert.equal(detailWarpBtn.disabled, true);
+    assert.ok(
+      globalThis.document.activeElement === detailWaypointBtn,
+      'expected focus to move from disabled detailFollowBtn to detailWaypointBtn',
+    );
+
+    // 2. Sidebar jump button disabling moves focus to the visitor row primary button
+    peer.quietMode = false;
+    map.syncVisitors();
+    const visitorsList = byId.get('modal-visitors-list');
+    const peerRow = visitorsList.querySelector('.visitor-card-row');
+    assert.ok(peerRow, 'expected peer row in visitors sidebar');
+    const rowPrimaryBtn = peerRow.querySelector('.visitor-card-btn');
+    const rowJumpBtn = peerRow.querySelector('.visitor-card-jump');
+    assert.ok(rowPrimaryBtn && rowJumpBtn);
+    assert.equal(rowJumpBtn.disabled, false);
+
+    rowJumpBtn.focus();
+    peer.quietMode = true;
+    map.syncVisitors();
+    assert.equal(rowJumpBtn.disabled, true);
+    assert.ok(
+      globalThis.document.activeElement === rowPrimaryBtn,
+      'expected focus to move from disabled sidebar jump button to visitor row primary button',
+    );
+
+    // 3. Disconnecting the selected visitor while detailWaypointBtn is focused hides detailCard and restores focus inside modal
+    detailWaypointBtn.focus();
+    others.delete(peer.id);
+    map.syncVisitors();
+    assert.equal(detailCard.hidden, true);
+    assert.ok(globalThis.document.activeElement !== body, 'focus must not drop to document.body');
+    assert.ok(
+      globalThis.document.activeElement === tabVisitorsBtn ||
+        globalThis.document.activeElement === tabJournalBtn ||
+        globalThis.document.activeElement === byId.get('map-search'),
+      'expected focus to stay on District Map sidebar tab or search input after disconnect',
+    );
+  } finally {
+    globalThis.document = prevDocument;
+  }
 });
 
 test('migrated UI modules use setElementHidden/setElementDisabled instead of importing restoreFocusBeforeHide or restoreFocusBeforeDisable', () => {

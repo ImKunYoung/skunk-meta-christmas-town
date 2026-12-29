@@ -2624,8 +2624,8 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
   );
   assert.match(
     hudSessionSrc,
-    /function setRespawnEnabled\(enabled\)\s*\{\s*respawnEnabled = Boolean\(enabled\);\s*if \(settingsRespawnButton\) settingsRespawnButton\.disabled = !respawnEnabled;\s*\}/,
-    'Expected setRespawnEnabled helper toggling settingsRespawnButton.disabled',
+    /function syncSettingsRespawnDisabled\(\)\s*\{[\s\S]*?setElementDisabled\(settingsRespawnButton,\s*!respawnEnabled,[\s\S]*?function setRespawnEnabled\(enabled\)\s*\{\s*respawnEnabled = Boolean\(enabled\);\s*syncSettingsRespawnDisabled\(\);\s*\}/,
+    'Expected setRespawnEnabled helper toggling settingsRespawnButton via setElementDisabled',
   );
   assert.match(
     hudSessionSrc,

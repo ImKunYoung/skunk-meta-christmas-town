@@ -13,6 +13,7 @@ import {
 } from '../shared/presence.js';
 import { VOICE_SAMPLES } from '../shared/voice.js';
 import { createBackgroundAlertController } from '../src/background-alerts.js';
+import { syncRosterRowActionControls } from '../src/hud-session.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 
 const hudSessionSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
@@ -543,6 +544,8 @@ test('updateRosterRowVoice shows Busy inline note, tooltips, and ARIA labels whi
     isHostInCustomRoom: () => false,
     syncToggleButton: () => {},
     syncVisitorHostActions: () => {},
+    syncRosterRowActionControls,
+    document: null,
     wayfinding: { isFollowing: () => false },
     focusWorld: () => {},
     t,

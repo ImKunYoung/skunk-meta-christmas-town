@@ -448,6 +448,229 @@ export function shouldIgnoreWorldWheelTarget(
   return false;
 }
 
+export function syncRosterRowActionControls(
+  row,
+  {
+    blocked = false,
+    canLocate = false,
+    canFollow = false,
+    followingPeer = false,
+    canJump = false,
+    canMessage = false,
+    canRing = false,
+    volumeResetDisabled = false,
+  } = {},
+  { focusWorld = null, doc = null } = {},
+) {
+  if (!row) return;
+  const rowDoc =
+    doc ??
+    row.item?.ownerDocument ??
+    row.socialActionsRow?.ownerDocument ??
+    row.volumeRow?.ownerDocument ??
+    (typeof document !== 'undefined' ? document : null);
+
+  const socialActionsHidden = Boolean(blocked);
+  const muteHidden = Boolean(blocked);
+  const locateHidden = !canLocate;
+  const followHidden = !canLocate;
+  const followDisabled = !canFollow && !followingPeer;
+  const jumpHidden = Boolean(blocked);
+  const jumpDisabled = !canJump;
+  const messageHidden = Boolean(blocked);
+  const messageDisabled = !canMessage;
+  const ringHidden = Boolean(blocked);
+  const ringDisabled = !canRing;
+  const volumeRowHidden = Boolean(blocked);
+  const resetDisabled = Boolean(volumeResetDisabled);
+
+  // Enable or reveal controls first so they are focusable candidates before hiding/disabling siblings.
+  if (row.socialActionsRow && !socialActionsHidden) {
+    setElementHidden(row.socialActionsRow, false, { doc: rowDoc });
+  }
+  if (row.muteButton && !muteHidden) {
+    setElementHidden(row.muteButton, false, { doc: rowDoc });
+  }
+  if (row.locateBtn && !locateHidden) {
+    setElementHidden(row.locateBtn, false, { doc: rowDoc });
+  }
+  if (row.followBtn) {
+    if (!followHidden) setElementHidden(row.followBtn, false, { doc: rowDoc });
+    if (!followDisabled) setElementDisabled(row.followBtn, false, { doc: rowDoc });
+  }
+  if (row.jumpBtn) {
+    if (!jumpHidden) setElementHidden(row.jumpBtn, false, { doc: rowDoc });
+    if (!jumpDisabled) setElementDisabled(row.jumpBtn, false, { doc: rowDoc });
+  }
+  if (row.messageBtn) {
+    if (!messageHidden) setElementHidden(row.messageBtn, false, { doc: rowDoc });
+    if (!messageDisabled) setElementDisabled(row.messageBtn, false, { doc: rowDoc });
+  }
+  if (row.ringBtn) {
+    if (!ringHidden) setElementHidden(row.ringBtn, false, { doc: rowDoc });
+    if (!ringDisabled) setElementDisabled(row.ringBtn, false, { doc: rowDoc });
+  }
+  if (row.volumeRow && !volumeRowHidden) {
+    setElementHidden(row.volumeRow, false, { doc: rowDoc });
+  }
+  if (row.volumeReset && !resetDisabled) {
+    setElementDisabled(row.volumeReset, false, { doc: rowDoc });
+  }
+
+  // Hide or disable controls with explicit candidate chains so focus never drops to document.body.
+  const peerCandidates = [
+    row.locateBtn,
+    row.followBtn,
+    row.jumpBtn,
+    row.messageBtn,
+    row.ringBtn,
+    row.muteButton,
+    row.blockButton,
+    row.closeBtn,
+  ];
+  const containerCandidates = [row.muteButton, row.blockButton, row.closeBtn];
+
+  if (row.muteButton && muteHidden) {
+    setElementHidden(row.muteButton, true, {
+      doc: rowDoc,
+      candidates: [row.blockButton, row.closeBtn],
+      fallback: focusWorld,
+    });
+  }
+  if (row.socialActionsRow && socialActionsHidden) {
+    setElementHidden(row.socialActionsRow, true, {
+      doc: rowDoc,
+      candidates: containerCandidates,
+      fallback: focusWorld,
+    });
+  }
+  if (row.locateBtn && locateHidden) {
+    setElementHidden(row.locateBtn, true, {
+      doc: rowDoc,
+      candidates: peerCandidates,
+      fallback: focusWorld,
+    });
+  }
+  if (row.followBtn) {
+    if (followHidden) {
+      setElementHidden(row.followBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (followDisabled) {
+      setElementDisabled(row.followBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.jumpBtn) {
+    if (jumpHidden) {
+      setElementHidden(row.jumpBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (jumpDisabled) {
+      setElementDisabled(row.jumpBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.messageBtn) {
+    if (messageHidden) {
+      setElementHidden(row.messageBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (messageDisabled) {
+      setElementDisabled(row.messageBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.ringBtn) {
+    if (ringHidden) {
+      setElementHidden(row.ringBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (ringDisabled) {
+      setElementDisabled(row.ringBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.volumeRow && volumeRowHidden) {
+    setElementHidden(row.volumeRow, true, {
+      doc: rowDoc,
+      candidates: containerCandidates,
+      fallback: focusWorld,
+    });
+  }
+  if (row.volumeReset && resetDisabled) {
+    setElementDisabled(row.volumeReset, true, {
+      doc: rowDoc,
+      candidates: [row.volumeSlider, row.muteButton, row.blockButton, row.closeBtn],
+      fallback: focusWorld,
+    });
+  }
+}
+
+export function syncPhotoCaptureControls(
+  {
+    photoShutter = null,
+    photoCopy = null,
+    photoTimerToggle = null,
+    photoToolsToggle = null,
+    photoExit = null,
+  } = {},
+  { captureBlocked = false, countdownRunning = false } = {},
+  { focusWorld = null, doc = null } = {},
+) {
+  const controlDoc =
+    doc ??
+    photoShutter?.ownerDocument ??
+    photoCopy?.ownerDocument ??
+    (typeof document !== 'undefined' ? document : null);
+  const shutterDisabled = Boolean(captureBlocked);
+  const copyDisabled = Boolean(captureBlocked || countdownRunning);
+
+  if (photoShutter && !shutterDisabled) {
+    setElementDisabled(photoShutter, false, { doc: controlDoc });
+  }
+  if (photoCopy && !copyDisabled) {
+    setElementDisabled(photoCopy, false, { doc: controlDoc });
+  }
+  if (photoShutter && shutterDisabled) {
+    setElementDisabled(photoShutter, true, {
+      doc: controlDoc,
+      candidates: [photoTimerToggle, photoToolsToggle, photoExit],
+      fallback: focusWorld,
+    });
+  }
+  if (photoCopy && copyDisabled) {
+    setElementDisabled(photoCopy, true, {
+      doc: controlDoc,
+      candidates: [photoShutter, photoTimerToggle, photoExit],
+      fallback: focusWorld,
+    });
+  }
+}
 const defaultScheduleChatLiveFrame = (fn) => {
   if (typeof requestAnimationFrame === 'function') {
     return requestAnimationFrame(fn);
@@ -3171,7 +3394,17 @@ export function createHudSession(bridge) {
       ariaLabel: null,
       title: ui.enabled ? t('hud.desktopAlertsOnTitle') : t('hud.desktopAlertsOffTitle'),
     });
-    settingsDesktopAlertsButton.disabled = ui.disabled;
+    setElementDisabled(settingsDesktopAlertsButton, ui.disabled, {
+      doc: document,
+      candidates: [
+        settingsQuietButton,
+        micModeSelect,
+        settingsAudioButton,
+        settingsTabAudio,
+        audioSettingsSummary,
+      ],
+      fallback: focusWorld,
+    });
     if (settingsDesktopAlertsStatus) {
       if (ui.statusKey) {
         settingsDesktopAlertsStatus.textContent = t(ui.statusKey);
@@ -3579,8 +3812,12 @@ export function createHudSession(bridge) {
     photoBar.hidden = !photoMode;
     const countdownRunning = Boolean(photoCountdownTimer?.isRunning());
     const captureBlocked = photoCapturing || Boolean(world?.contextLost);
+    syncPhotoCaptureControls(
+      { photoShutter, photoCopy, photoTimerToggle, photoToolsToggle, photoExit },
+      { captureBlocked, countdownRunning },
+      { focusWorld, doc: document },
+    );
     if (photoShutter) {
-      photoShutter.disabled = captureBlocked;
       photoShutter.classList.toggle('is-cancelling', countdownRunning);
       photoShutter.setAttribute(
         'aria-label',
@@ -3591,9 +3828,6 @@ export function createHudSession(bridge) {
       photoShutterLabel.textContent = countdownRunning
         ? t('photo.cancelCountdown')
         : t('photo.shutter');
-    }
-    if (photoCopy) {
-      photoCopy.disabled = captureBlocked || countdownRunning;
     }
     if (photoTimerToggle) {
       photoTimerToggle.setAttribute('aria-pressed', String(photoTimerEnabled));
@@ -5336,7 +5570,7 @@ export function createHudSession(bridge) {
             updateShortcutsUI();
             updateCameraUI();
             updatePhotoUI();
-            if (settingsRespawnButton) settingsRespawnButton.disabled = !respawnEnabled;
+            syncSettingsRespawnDisabled();
             if (speakerDeviceSelect && speakerUnsupported) {
               const supported = Boolean(cocoAudio.supportsOutputDevice);
               speakerDeviceSelect.hidden = !supported;
@@ -8653,9 +8887,25 @@ export function createHudSession(bridge) {
     }
   }
 
+  function syncSettingsRespawnDisabled() {
+    if (!settingsRespawnButton) return;
+    setElementDisabled(settingsRespawnButton, !respawnEnabled, {
+      doc: document,
+      candidates: [
+        controlsHelpToggle,
+        onboardingReplayToggle,
+        navPadToggle,
+        shortcutsButton,
+        settingsTabGeneral,
+        audioSettingsSummary,
+      ],
+      fallback: focusWorld,
+    });
+  }
+
   function setRespawnEnabled(enabled) {
     respawnEnabled = Boolean(enabled);
-    if (settingsRespawnButton) settingsRespawnButton.disabled = !respawnEnabled;
+    syncSettingsRespawnDisabled();
   }
 
   const connectionBannerController = createConnectionBannerController({

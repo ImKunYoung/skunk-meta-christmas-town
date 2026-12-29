@@ -5,6 +5,7 @@ import {
 } from '../shared/presence.js';
 import { syncToggleButton } from './audio-check-ui.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
+import { syncRosterRowActionControls } from './hud-session.js';
 import { t as defaultTranslate } from './i18n-core.js';
 import { syncPresenceBadge } from './presence.js';
 import { syncRosterRowRange, syncRosterRowVoiceState } from './roster-perf.js';
@@ -905,9 +906,30 @@ export function updateVisitorRowVoice(
     row.blockedBadge.hidden = !blocked;
     if (refreshStatic) row.blockedBadge.textContent = t('roster.blockedBadge');
   }
-  if (row.socialActionsRow) {
-    row.socialActionsRow.hidden = blocked;
-  }
+  const followingPeer = Boolean(!own && isFollowing?.(player.id));
+  row.item.dataset.following = String(followingPeer);
+  const hasVolumeControls = Boolean(
+    row.volumeRow && row.volumeSlider && row.volumeValue && row.volumeReset,
+  );
+  const savedLevel = hasVolumeControls ? (voice?.getPeerVolume?.(player.id) ?? 1) : 1;
+  const savedPercent = Math.round(Math.max(0, Math.min(2, savedLevel)) * 100);
+  const displayPercent = state.muted ? 0 : savedPercent;
+  const volumeResetDisabled = !state.muted && displayPercent === 100;
+
+  syncRosterRowActionControls(
+    row,
+    {
+      blocked,
+      canLocate,
+      canFollow,
+      followingPeer,
+      canJump,
+      canMessage,
+      canRing,
+      volumeResetDisabled,
+    },
+    { focusWorld, doc: document },
+  );
   if (row.quietNote) {
     row.quietNote.hidden = !unavailableTitle;
     if (unavailableTitle && row.quietNote.textContent !== unavailableTitle) {
@@ -916,7 +938,6 @@ export function updateVisitorRowVoice(
   }
   if (row.muteButton) {
     const muteAria = t('hud.mutePeerAria', { name: player.name });
-    row.muteButton.hidden = blocked;
     syncToggleButton(row.muteButton, {
       pressed: state.muted,
       label: row.muteLabel ? t('hud.mutePeer') : undefined,
@@ -942,17 +963,12 @@ export function updateVisitorRowVoice(
     focusWorld,
   });
   if (row.locateBtn) {
-    row.locateBtn.hidden = !canLocate;
     if (refreshStatic) {
       row.locateBtn.textContent = t('hud.locate');
       row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
     }
   }
-  const followingPeer = Boolean(!own && isFollowing?.(player.id));
-  row.item.dataset.following = String(followingPeer);
   if (row.followBtn) {
-    row.followBtn.hidden = !canLocate;
-    row.followBtn.disabled = !canFollow && !followingPeer;
     row.followBtn.setAttribute('aria-pressed', String(followingPeer));
     row.followBtn.textContent = followingPeer ? t('follow.active') : t('follow.action');
     if (unavailableTitle && !followingPeer) {
@@ -974,8 +990,6 @@ export function updateVisitorRowVoice(
     }
   }
   if (row.jumpBtn) {
-    row.jumpBtn.hidden = blocked;
-    row.jumpBtn.disabled = !canJump;
     if (refreshStatic) row.jumpBtn.textContent = t('teleport.jumpTo');
     if (unavailableTitle) {
       row.jumpBtn.title = unavailableTitle;
@@ -991,8 +1005,6 @@ export function updateVisitorRowVoice(
     }
   }
   if (row.messageBtn) {
-    row.messageBtn.hidden = blocked;
-    row.messageBtn.disabled = !canMessage;
     if (refreshStatic) row.messageBtn.textContent = t('roster.message');
     if (unavailableTitle) {
       row.messageBtn.title = unavailableTitle;
@@ -1008,8 +1020,6 @@ export function updateVisitorRowVoice(
     }
   }
   if (row.ringBtn) {
-    row.ringBtn.hidden = blocked;
-    row.ringBtn.disabled = !canRing;
     if (refreshStatic && row.ringLabel) row.ringLabel.textContent = t('roster.ring');
     if (unavailableTitle) {
       row.ringBtn.title = unavailableTitle;
@@ -1024,11 +1034,7 @@ export function updateVisitorRowVoice(
       row.ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: player.name }));
     }
   }
-  if (row.volumeRow && row.volumeSlider && row.volumeValue && row.volumeReset) {
-    row.volumeRow.hidden = blocked;
-    const savedLevel = voice?.getPeerVolume?.(player.id) ?? 1;
-    const savedPercent = Math.round(Math.max(0, Math.min(2, savedLevel)) * 100);
-    const displayPercent = state.muted ? 0 : savedPercent;
+  if (hasVolumeControls) {
     row.volumeSlider.value = String(displayPercent);
     row.volumeSlider.style.setProperty('--volume-pct', `${displayPercent / 2}%`);
     row.volumeSlider.setAttribute('aria-valuetext', `${displayPercent}%`);
@@ -1040,7 +1046,6 @@ export function updateVisitorRowVoice(
       row.volumeReset.setAttribute('aria-label', resetAria);
       row.volumeReset.title = resetAria;
     }
-    row.volumeReset.disabled = !state.muted && displayPercent === 100;
   }
   if (refreshStatic) {
     row.staticLocale = locale;
