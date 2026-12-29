@@ -5639,6 +5639,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
           if (!consumeToken(peer.rateLimits.hostModeration)) return;
           let loweredCount = 0;
           for (const [targetSocket, targetPeer] of players) {
+            if (targetPeer.player.id !== peer.player.id && !canModerateTarget(peer, targetPeer)) {
+              continue;
+            }
             if (!targetPeer.player.handRaised) continue;
             loweredCount += 1;
             applyHostLowerHand(socket, targetSocket, targetPeer, peer.player.name, { all: true });
@@ -5646,7 +5649,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
           sendModerationResult(socket, 'lower_all_hands', { count: loweredCount });
           return;
         }
-        const target = resolveModerationTarget(peer, message, { allowSelf: true });
+        const target = resolveModerationTarget(peer, message, {
+          allowSelf: true,
+          enforceHierarchy: true,
+        });
         if (!target) return;
         if (!target.peer.player.handRaised) return;
         applyHostLowerHand(socket, target.socket, target.peer, peer.player.name);
