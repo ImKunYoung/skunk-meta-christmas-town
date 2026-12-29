@@ -4,6 +4,14 @@ import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  CHAT_IMAGE_MAX_BYTES,
+  CHAT_IMAGE_ROOM_MAX_BYTES,
+  isAllowedChatImageMime,
+  isValidChatAssetId,
+  normalizeChatAttachmentAlt,
+  normalizeChatImageDimension,
+} from '../shared/chat-attachments.js';
+import {
   CHAT_EDIT_WINDOW_MS,
   CHAT_PIN_LIMIT,
   CHAT_REACTION_RETENTION_LIMIT,
@@ -91,6 +99,8 @@ const CHAT_DELETE_INTERVAL = 500;
 const CHAT_DELETE_BURST = 4;
 const CHAT_PIN_INTERVAL = 500;
 const CHAT_PIN_BURST = 4;
+const CHAT_IMAGE_UPLOAD_INTERVAL = 1_500;
+const CHAT_IMAGE_UPLOAD_BURST = 3;
 const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
@@ -870,6 +880,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const roomChatById = new Map();
     const nearbyChatById = new Map();
     const dmChatById = new Map();
+    const chatAssets = new Map();
+    let chatAssetTotalBytes = 0;
+
+    function deleteChatAsset(assetId) {
+      if (typeof assetId !== 'string' || !assetId) return false;
+      const existing = chatAssets.get(assetId);
+      if (!existing) return false;
+      chatAssets.delete(assetId);
+      chatAssetTotalBytes = Math.max(0, chatAssetTotalBytes - existing.bytes);
+      return true;
+    }
+
+    function evictChatAssetsForBytes(incomingBytes) {
+      while (
+        chatAssets.size > 0 &&
+        chatAssetTotalBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES
+      ) {
+        const oldestAssetId = chatAssets.keys().next().value;
+        if (oldestAssetId === undefined) break;
+        deleteChatAsset(oldestAssetId);
+      }
+    }
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
 
@@ -920,8 +952,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           : (parentRecord.name ?? '');
       const parentText =
         parentRecord.scope === 'room'
-          ? (parentRecord.entry?.text ?? '')
-          : (parentRecord.text ?? '');
+          ? parentRecord.entry?.text ||
+            parentRecord.entry?.attachment?.alt ||
+            (parentRecord.entry?.attachment ? '[Image]' : '')
+          : parentRecord.text ||
+            parentRecord.attachmentAlt ||
+            (parentRecord.attachmentAssetId ? '[Image]' : '');
       return {
         ok: true,
         replyTo: {
@@ -1109,6 +1145,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       while (targetMap.size > CHAT_REACTION_RETENTION_LIMIT) {
         const oldestId = targetMap.keys().next().value;
         if (oldestId === undefined) break;
+        const evicted = targetMap.get(oldestId);
+        if (evicted?.attachmentAssetId) {
+          deleteChatAsset(evicted.attachmentAssetId);
+        }
         targetMap.delete(oldestId);
       }
     }
@@ -2571,6 +2611,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           chatEdit: createTokenBucket(CHAT_EDIT_BURST, CHAT_EDIT_INTERVAL, now),
           chatDelete: createTokenBucket(CHAT_DELETE_BURST, CHAT_DELETE_INTERVAL, now),
           chatPin: createTokenBucket(CHAT_PIN_BURST, CHAT_PIN_INTERVAL, now),
+          chatUpload: createTokenBucket(CHAT_IMAGE_UPLOAD_BURST, CHAT_IMAGE_UPLOAD_INTERVAL, now),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
           hostModeration: createTokenBucket(HOST_MODERATION_BURST, HOST_MODERATION_INTERVAL, now),
@@ -3445,6 +3486,103 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return sum;
     }
 
+    function uploadChatAsset(sessionToken, body) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { status: 401, error: 'unauthorized' };
+      const { peer } = entry;
+      if (!consumeToken(peer.rateLimits.chatUpload)) {
+        return { status: 429, error: 'rate_limited' };
+      }
+      if (!body || typeof body !== 'object') {
+        return { status: 400, error: 'image_invalid' };
+      }
+      const declaredMime = typeof body.mimeType === 'string' ? body.mimeType.trim() : '';
+      if (declaredMime && !isAllowedChatImageMime(declaredMime)) {
+        return { status: 415, error: 'unsupported_media_type' };
+      }
+      if (typeof body.data !== 'string' || !body.data.trim()) {
+        return { status: 400, error: 'image_invalid' };
+      }
+      const rawData = body.data.trim();
+      const commaIdx = rawData.indexOf(',');
+      const base64Payload =
+        rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
+      const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
+      if (estimatedBytes > CHAT_IMAGE_MAX_BYTES + 16) {
+        return { status: 413, error: 'image_too_large' };
+      }
+      const buffer = Buffer.from(base64Payload, 'base64');
+      if (buffer.length === 0) {
+        return { status: 400, error: 'image_invalid' };
+      }
+      if (buffer.length > CHAT_IMAGE_MAX_BYTES) {
+        return { status: 413, error: 'image_too_large' };
+      }
+      const detectedMime = detectImageMimeFromMagicBytes(buffer);
+      if (!detectedMime || (declaredMime && declaredMime !== detectedMime)) {
+        return { status: 415, error: 'unsupported_media_type' };
+      }
+      const width = normalizeChatImageDimension(body.width);
+      const height = normalizeChatImageDimension(body.height);
+      const alt = normalizeChatAttachmentAlt(body.alt ?? body.filename ?? '');
+      evictChatAssetsForBytes(buffer.length);
+      const assetId = randomUUID();
+      const encodedRoomId = encodeURIComponent(id);
+      const url = `/api/rooms/${encodedRoomId}/chat-assets/${assetId}`;
+      const record = {
+        assetId,
+        url,
+        buffer,
+        mimeType: detectedMime,
+        bytes: buffer.length,
+        width,
+        height,
+        alt,
+        uploaderId: peer.player.id,
+        attached: false,
+        messageId: null,
+        scope: null,
+        audienceIds: null,
+        createdAt: Date.now(),
+      };
+      chatAssets.set(assetId, record);
+      chatAssetTotalBytes += buffer.length;
+      return {
+        status: 201,
+        attachment: {
+          assetId,
+          url,
+          mimeType: detectedMime,
+          ...(width !== null ? { width } : {}),
+          ...(height !== null ? { height } : {}),
+          alt,
+        },
+      };
+    }
+
+    function getChatAsset(assetId, sessionToken) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { status: 401, error: 'unauthorized' };
+      if (!isValidChatAssetId(assetId)) return { status: 404, error: 'not_found' };
+      const asset = chatAssets.get(assetId);
+      if (!asset) return { status: 404, error: 'not_found' };
+      const viewerId = entry.peer.player.id;
+      if (!asset.attached) {
+        if (asset.uploaderId !== viewerId) {
+          return { status: 403, error: 'forbidden' };
+        }
+      } else if (asset.scope === 'dm' || asset.scope === 'nearby') {
+        if (!asset.audienceIds?.has(viewerId)) {
+          return { status: 403, error: 'forbidden' };
+        }
+      }
+      return { status: 200, asset };
+    }
+
+    function getChatAssetTotalBytes() {
+      return chatAssetTotalBytes;
+    }
+
     function handleMeetingPoll(peer, message) {
       const action = message.action;
       if (action !== 'create' && action !== 'vote' && action !== 'close' && action !== 'clear') {
@@ -3885,7 +4023,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'chat') {
         const line = text(message.text, 280);
-        if (!line) return;
+        const rawAttachment =
+          message.attachment && typeof message.attachment === 'object' ? message.attachment : null;
+        let pendingAsset = null;
+        if (rawAttachment) {
+          const requestedAssetId =
+            typeof rawAttachment.assetId === 'string' ? rawAttachment.assetId.trim() : '';
+          const candidate = isValidChatAssetId(requestedAssetId)
+            ? chatAssets.get(requestedAssetId)
+            : null;
+          if (!candidate || candidate.uploaderId !== peer.player.id || candidate.attached) {
+            sendChatError(
+              socket,
+              'attachment_invalid',
+              'That image attachment is no longer available. Please re-attach and try again.',
+            );
+            return;
+          }
+          pendingAsset = candidate;
+        }
+        if (!line && !pendingAsset) return;
         const now = performance.now();
         const remaining = CHAT_INTERVAL - (now - peer.chatAt);
         if (remaining > 0) {
@@ -3899,6 +4056,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
           );
           return;
         }
+        const finalizeAttachment = (messageId, scope, audienceIds = null) => {
+          if (!pendingAsset) return null;
+          if (typeof rawAttachment?.alt === 'string') {
+            const normalizedAlt = normalizeChatAttachmentAlt(rawAttachment.alt);
+            if (normalizedAlt) pendingAsset.alt = normalizedAlt;
+          }
+          pendingAsset.attached = true;
+          pendingAsset.messageId = messageId;
+          pendingAsset.scope = scope;
+          pendingAsset.audienceIds = audienceIds;
+          return {
+            assetId: pendingAsset.assetId,
+            url: pendingAsset.url,
+            mimeType: pendingAsset.mimeType,
+            ...(pendingAsset.width !== null ? { width: pendingAsset.width } : {}),
+            ...(pendingAsset.height !== null ? { height: pendingAsset.height } : {}),
+            alt: pendingAsset.alt,
+          };
+        };
         const hasTarget = message.to !== undefined && message.to !== null && message.to !== '';
         if (hasTarget) {
           const targetId = typeof message.to === 'string' ? message.to.trim() : '';
@@ -3936,6 +4112,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           clearPeerTyping(socket, peer);
           const messageId = randomUUID();
           const ts = Date.now();
+          const dmAudienceIds = new Set([peer.player.id, target.peer.player.id]);
+          const attachmentMeta = finalizeAttachment(messageId, 'dm', dmAudienceIds);
           rememberScopedChat(messageId, {
             scope: 'dm',
             id: peer.player.id,
@@ -3944,8 +4122,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
             ts,
             deleted: false,
             deletedByHost: false,
-            audienceIds: new Set([peer.player.id, target.peer.player.id]),
+            audienceIds: dmAudienceIds,
             reactions: new Map(),
+            ...(attachmentMeta
+              ? { attachmentAssetId: attachmentMeta.assetId, attachmentAlt: attachmentMeta.alt }
+              : {}),
           });
           const payload = JSON.stringify({
             type: 'chat',
@@ -3958,6 +4139,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             dm: true,
             to: target.peer.player.id,
             toName: target.peer.player.name,
+            ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
             ...(dmReply.replyTo ? { replyTo: dmReply.replyTo } : {}),
           });
           send(socket, payload);
@@ -3984,26 +4166,32 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.chatAt = now;
         clearPeerTyping(socket, peer);
         const messageId = randomUUID();
-        const entry = {
-          messageId,
-          id: peer.player.id,
-          name: peer.player.name,
-          color: peer.player.color,
-          text: line,
-          ts: Date.now(),
-          ...(scopedReply.replyTo ? { replyTo: scopedReply.replyTo } : {}),
-        };
         if (scope === 'nearby') {
+          const audienceIds = new Set([peer.player.id]);
+          const nearbyTargets = [];
+          forEachNearbyListener(socket, peer, (target, listener) => {
+            audienceIds.add(listener.player.id);
+            nearbyTargets.push(target);
+          });
+          const attachmentMeta = finalizeAttachment(messageId, 'nearby', audienceIds);
+          const entry = {
+            messageId,
+            id: peer.player.id,
+            name: peer.player.name,
+            color: peer.player.color,
+            text: line,
+            ts: Date.now(),
+            ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
+            ...(scopedReply.replyTo ? { replyTo: scopedReply.replyTo } : {}),
+          };
           const payload = Buffer.from(
             JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' }),
             'utf8',
           );
-          const audienceIds = new Set([peer.player.id]);
           send(socket, payload);
-          forEachNearbyListener(socket, peer, (target, listener) => {
-            audienceIds.add(listener.player.id);
+          for (const target of nearbyTargets) {
             send(target, payload);
-          });
+          }
           rememberScopedChat(messageId, {
             scope: 'nearby',
             id: peer.player.id,
@@ -4014,9 +4202,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
             deletedByHost: false,
             audienceIds,
             reactions: new Map(),
+            ...(attachmentMeta
+              ? { attachmentAssetId: attachmentMeta.assetId, attachmentAlt: attachmentMeta.alt }
+              : {}),
           });
           return;
         }
+        const attachmentMeta = finalizeAttachment(messageId, 'room', null);
+        const entry = {
+          messageId,
+          id: peer.player.id,
+          name: peer.player.name,
+          color: peer.player.color,
+          text: line,
+          ts: Date.now(),
+          ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
+          ...(scopedReply.replyTo ? { replyTo: scopedReply.replyTo } : {}),
+        };
         chatHistory.push(entry);
         roomChatById.set(messageId, {
           scope: 'room',
@@ -4026,6 +4228,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           deleted: false,
           deletedByHost: false,
           reactions: new Map(),
+          ...(attachmentMeta ? { attachmentAssetId: attachmentMeta.assetId } : {}),
         });
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
           chatHistory.shift();
@@ -4033,6 +4236,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         while (roomChatById.size > CHAT_REACTION_RETENTION_LIMIT) {
           const oldestId = roomChatById.keys().next().value;
           if (oldestId === undefined) break;
+          const evicted = roomChatById.get(oldestId);
+          if (evicted?.attachmentAssetId) {
+            deleteChatAsset(evicted.attachmentAssetId);
+          }
           roomChatById.delete(oldestId);
         }
         broadcast({ type: 'chat', ...entry });
@@ -4199,12 +4406,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
         record.deleted = true;
         record.deletedByHost = isRoomHostModerator;
         record.reactions.clear();
+        if (record.attachmentAssetId) {
+          deleteChatAsset(record.attachmentAssetId);
+          delete record.attachmentAssetId;
+          delete record.attachmentAlt;
+        }
         let wasPinned = false;
         if (record.scope === 'room' && record.entry) {
           record.entry.text = '';
           record.entry.deleted = true;
           record.entry.deletedByHost = isRoomHostModerator;
           delete record.entry.editedAt;
+          delete record.entry.attachment;
           updateHistoryReplyQuotes(messageId, { deleted: true });
           wasPinned = removePinnedMessage(messageId);
         } else {
@@ -4275,7 +4488,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           id: record.id,
           name: record.entry.name,
           color: record.entry.color,
-          text: truncateChatSnippet(record.entry.text, CHAT_SNIPPET_MAX_LENGTH),
+          text: truncateChatSnippet(
+            record.entry.text ||
+              record.entry.attachment?.alt ||
+              (record.entry.attachment ? '[Image]' : ''),
+            CHAT_SNIPPET_MAX_LENGTH,
+          ),
           ts: record.ts,
           pinnedAt: Date.now(),
           pinnedById: peer.player.id,
@@ -4801,6 +5019,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       roomChatById.clear();
       nearbyChatById.clear();
       dmChatById.clear();
+      chatAssets.clear();
+      chatAssetTotalBytes = 0;
       unlisted = false;
       locked = false;
       micsLocked = false;
@@ -4870,6 +5090,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       resetMeetingDeckByToken,
       getMeetingDeckAsset,
       getMeetingDeckTotalBytes,
+      uploadChatAsset,
+      getChatAsset,
+      getChatAssetTotalBytes,
       dispose,
     };
     rooms.set(id, instance);
@@ -5528,6 +5751,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return total;
   }
 
+  function uploadChatAsset({ roomId, sessionToken, body }) {
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.uploadChatAsset(sessionToken, body);
+  }
+
+  function getChatAsset({ roomId, assetId, sessionToken }) {
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.getChatAsset(assetId, sessionToken);
+  }
+
+  function getChatAssetMemoryBytes() {
+    let total = 0;
+    for (const roomInstance of rooms.values()) {
+      total += roomInstance.getChatAssetTotalBytes();
+    }
+    return total;
+  }
+
   return {
     close,
     getRoomsSummary,
@@ -5536,5 +5779,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
     resetMeetingDeck,
     getMeetingDeckAsset,
     getMeetingDeckMemoryBytes,
+    uploadChatAsset,
+    getChatAsset,
+    getChatAssetMemoryBytes,
   };
 }
