@@ -2926,15 +2926,15 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
     assert.ok(res.presence > 0, `overlay ${overlay.id} must receive presence > 0`);
   }
 
-  // Both trolley-infill-station overlays must derive station_promenade speakers from deck center
+  // All four trolley-infill-station overlays must derive station_promenade speakers from deck center
   // even when evaluated without spots
   const infillOverlays = district.overlays.filter((o) => o.kind === 'trolley-infill-station');
-  assert.equal(infillOverlays.length, 2, 'expected 2 trolley-infill-station overlays');
+  assert.equal(infillOverlays.length, 4, 'expected 4 trolley-infill-station overlays');
   const infillOnlyMerged = mergeDistrictSpeakers([], [], infillOverlays, []);
   assert.equal(
     infillOnlyMerged.length,
-    2,
-    'expected 2 derived speakers for trolley-infill-station overlays',
+    4,
+    'expected 4 derived speakers for trolley-infill-station overlays',
   );
   for (const ov of infillOverlays) {
     const cx = (ov.deck.x0 + ov.deck.x1) * 0.5;
