@@ -1169,6 +1169,10 @@ const INTERACTIVE_BORDER_ALLOWLIST = new Map([
     'desktop zoom cluster inherits outer group border',
   ],
   ['src/hud-meeting-reader.css::.meeting-slide-nav-btn', 'legacy teal alpha-hex nav button border'],
+  [
+    'src/hud-meeting-reader.css::.meeting-board-export-btn',
+    'legacy amber alpha-hex export button border',
+  ],
   ['src/hud-meeting-reader.css::.meeting-timer-input', 'legacy teal alpha-hex input border'],
   ['src/hud-meeting-reader.css::.meeting-poll-input', 'legacy teal alpha-hex input border'],
   [
