@@ -231,6 +231,7 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
     welcomeSnapshot = snapshot
       ? {
           meetingPresenters: snapshot.meetingPresenters ?? null,
+          meetingZoneLocks: snapshot.meetingZoneLocks ?? null,
           meetingPolls: snapshot.meetingPolls ?? null,
           meetingTimers: snapshot.meetingTimers ?? null,
           meetingNotes: snapshot.meetingNotes ?? null,
@@ -1378,6 +1379,8 @@ export function createHudSession(bridge) {
           triggerMeetingPointerAction,
           triggerMeetingScreenAction,
           triggerMeetingScreenSignal,
+          sendMeetingActionPacket,
+          onZoneLockChange: syncVoiceRangeHalo,
           clearInput,
           checkInteractions,
           playBell,
@@ -4092,6 +4095,10 @@ export function createHudSession(bridge) {
       reducedMotion: motion.paused,
       privateZone: privateZoneHud.getActiveZone(),
     });
+    const zone = privateZoneHud.getActiveZone();
+    if (zone && meetingRuntime?.isZoneLocked?.(zone.id)) {
+      world?.setVoiceRangeHalo?.({ privateZone: { ...zone, locked: true } });
+    }
     syncGroundRing(photoMode ? { hover: null } : undefined);
   }
 
@@ -4847,26 +4854,30 @@ export function createHudSession(bridge) {
     });
   }
 
-  function triggerMeetingPointerAction(spotId, payload) {
-    if (!spotId || !payload || typeof payload !== 'object') return false;
-    if (payload.action !== 'hide' && isMeetingSlideLockedByOther(spotId)) return false;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({ type: 'meeting_pointer', spotId, ...payload }));
+  function sendRawMeetingPacket(type, spotId, payload) {
+    if (
+      !spotId ||
+      !payload ||
+      typeof payload !== 'object' ||
+      socket?.readyState !== WebSocket.OPEN
+    ) {
+      return false;
+    }
+    socket.send(JSON.stringify({ type, spotId, ...payload }));
     return true;
+  }
+
+  function triggerMeetingPointerAction(spotId, payload) {
+    if (payload?.action !== 'hide' && isMeetingSlideLockedByOther(spotId)) return false;
+    return sendRawMeetingPacket('meeting_pointer', spotId, payload);
   }
 
   function triggerMeetingScreenAction(spotId, payload) {
-    if (!spotId || !payload || typeof payload !== 'object') return false;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({ type: 'meeting_screen', spotId, ...payload }));
-    return true;
+    return sendRawMeetingPacket('meeting_screen', spotId, payload);
   }
 
   function triggerMeetingScreenSignal(spotId, payload) {
-    if (!spotId || !payload || typeof payload !== 'object') return false;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({ type: 'meeting_screen_signal', spotId, ...payload }));
-    return true;
+    return sendRawMeetingPacket('meeting_screen_signal', spotId, payload);
   }
 
   function showMutedSpeechWarning(mode) {
@@ -10622,6 +10633,7 @@ export function createHudSession(bridge) {
       meetingSlides: welcomeMeetingSlides,
       meetingDecks: welcomeMeetingDecks,
       meetingPresenters: packet.meetingPresenters,
+      meetingZoneLocks: packet.meetingZoneLocks,
       meetingPolls: packet.meetingPolls,
       meetingTimers: packet.meetingTimers,
       meetingNotes: packet.meetingNotes,
@@ -11834,6 +11846,8 @@ export function createHudSession(bridge) {
         case 'meeting_pointer':
         case 'meeting_screen':
         case 'meeting_screen_signal':
+        case 'meeting_zone_lock':
+        case 'meeting_zone_knock':
           handleMeetingPacket(packet);
           break;
         case 'chat_rate_limited':

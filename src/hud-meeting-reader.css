@@ -1655,9 +1655,184 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-board-actions,
   .meeting-screen-actions,
   .meeting-screen-primary-actions,
-  .meeting-screen-view-actions {
+  .meeting-screen-view-actions,
+  .meeting-zone-knock-actions,
+  .meeting-zone-locked-actions {
     gap: var(--touch-gap);
   }
+}
+.meeting-zone-lock-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #10292e;
+  border: 1px solid #44e2cd;
+  color: #dcfff9;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.meeting-zone-lock-btn:hover {
+  background: #1a4b4f;
+  border-color: #7bf4e4;
+  color: #ffffff;
+}
+.meeting-zone-lock-btn[aria-pressed="true"] {
+  background: #33240d;
+  border-color: #fabc45;
+  color: #ffddb8;
+}
+.meeting-zone-lock-btn[aria-pressed="true"]:hover {
+  background: #473212;
+  border-color: #ffd070;
+  color: #ffffff;
+}
+.meeting-zone-lock-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.meeting-zone-lock-btn[hidden] {
+  display: none;
+}
+.meeting-zone-lock-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.meeting-zone-knock-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: #2b2010;
+  border: 1px solid #fabc45;
+  color: #f4ecff;
+}
+.meeting-zone-knock-strip[hidden] {
+  display: none;
+}
+.meeting-zone-knock-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.meeting-zone-knock-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #fabc45;
+}
+.meeting-zone-knock-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #fff6e5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.meeting-zone-knock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.meeting-zone-locked-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 2px;
+}
+.meeting-zone-locked-banner[hidden] {
+  display: none;
+}
+.meeting-zone-locked-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  color: #fabc45;
+}
+.meeting-zone-locked-copy .meeting-zone-lock-icon {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+.meeting-zone-locked-text-wrap {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.meeting-zone-locked-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #fff6e5;
+}
+.meeting-zone-locked-detail {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #d7dcf8;
+}
+.meeting-zone-locked-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.meeting-slide-reader[data-zone-access="locked"] {
+  border-color: #fabc45;
+}
+.meeting-slide-reader[data-zone-access="locked"] .meeting-slide-head,
+.meeting-slide-reader[data-zone-access="locked"] .meeting-zone-knock-strip,
+.meeting-slide-reader[data-zone-access="locked"] .meeting-tools-bar,
+.meeting-slide-reader[data-zone-access="locked"] .meeting-deck-panel,
+.meeting-slide-reader[data-zone-access="locked"] .meeting-slide-body,
+.meeting-slide-reader[data-zone-access="locked"] .meeting-screen-body,
+.meeting-slide-reader[data-zone-access="locked"] .meeting-timer-body,
+.meeting-slide-reader[data-zone-access="locked"] .meeting-poll-body,
+.meeting-slide-reader[data-zone-access="locked"] .meeting-notes-body,
+.meeting-slide-reader[data-zone-access="locked"] .meeting-board-body {
+  display: none;
+}
+.private-zone-badge[data-zone-locked="true"] {
+  border-color: #fabc45;
+}
+.private-zone-badge[data-zone-locked="true"] .private-zone-dot {
+  background: #fabc45;
+  box-shadow: 0 0 8px #fabc45;
+}
+.private-zone-lock-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #33240d;
+  border: 1px solid #fabc45;
+  color: #ffddb8;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.private-zone-lock-pill[hidden] {
+  display: none;
 }
 @media (pointer: coarse) and (max-height: 620px) {
   #hud[data-meeting-drawer-open="true"] #emote-bar,
