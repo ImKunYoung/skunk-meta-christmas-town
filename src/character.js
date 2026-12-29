@@ -1,5 +1,9 @@
 import { Color, Euler, Matrix4, MeshStandardMaterial, RingGeometry, Vector3 } from 'three';
-import { isValidChatReactionEmoji } from '../shared/chat-reactions.js';
+import {
+  getNamedEmoteForEmoji,
+  isValidChatReactionEmoji,
+  NAMED_EMOTE_EMOJIS,
+} from '../shared/chat-reactions.js';
 import {
   formatCustomStatus,
   normalizeCustomStatusEmoji,
@@ -42,12 +46,6 @@ const ringTone = new MeshStandardMaterial({
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const sharedCoatMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.81 });
 
-const EMOTE_BADGES = {
-  wave: '👋',
-  clap: '👏',
-  cheer: '🎉',
-  heart: '❤️',
-};
 const EMOTE_DURATION = 2.0;
 const CHAT_BUBBLE_MS = 5000;
 const EMOTE_BUBBLE_MS = 2500;
@@ -57,13 +55,13 @@ const REACTION_BUBBLE_GAP_PX = 8;
 const REACTION_FALLBACK_BUBBLE_HEIGHT = 38;
 const MAX_BUBBLE_CHARS = 80;
 
-function resolveEmoteReaction(emote) {
+export function resolveEmoteReaction(emote) {
   if (typeof emote !== 'string') return null;
-  if (Object.hasOwn(EMOTE_BADGES, emote)) {
-    return { badge: EMOTE_BADGES[emote], namedEmote: emote };
+  if (Object.hasOwn(NAMED_EMOTE_EMOJIS, emote)) {
+    return { badge: NAMED_EMOTE_EMOJIS[emote], namedEmote: emote };
   }
   if (isValidChatReactionEmoji(emote)) {
-    return { badge: emote, namedEmote: null };
+    return { badge: emote, namedEmote: getNamedEmoteForEmoji(emote) };
   }
   return null;
 }

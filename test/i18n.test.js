@@ -2285,6 +2285,7 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
 
   const startupKeys = [
     'arrival.copyDiagnostics',
+    'arrival.reportIssue',
     'arrival.diagnosticsCopied',
     'arrival.diagnosticsCopyFailed',
     'status.webglGuide',
@@ -2303,6 +2304,7 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
     'help.diagnosticsGuideTitle',
     'help.diagnosticsRoom',
     'help.diagnosticsConnection',
+    'help.diagnosticsLatency',
     'help.diagnosticsVoice',
     'help.diagnosticsMicPermission',
     'help.diagnosticsGraphics',
@@ -2311,9 +2313,15 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
     'help.diagnosticsLocale',
     'help.diagnosticsPrivacyNote',
     'help.diagnosticsCopy',
+    'help.diagnosticsTestConnection',
+    'help.diagnosticsSupportLink',
     'help.diagnosticsReload',
     'help.diagnosticsCopied',
     'help.diagnosticsCopyFailed',
+    'help.diagnosticsTestRunning',
+    'help.diagnosticsTestSuccess',
+    'help.diagnosticsTestOffline',
+    'help.diagnosticsTestTimeout',
     'help.diagnosticsTipAudio',
     'help.diagnosticsTipGraphics',
     'help.diagnosticsTipConnection',
@@ -2324,6 +2332,13 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
     assert.ok(!HANGUL.test(MESSAGES_EN_HUD[key]), `Hangul leaked in EN HUD key ${key}`);
     assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO HUD key ${key}`);
   }
+  const extractPlaceholders = (str) =>
+    [...str.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+  assert.deepEqual(
+    extractPlaceholders(MESSAGES_EN_HUD['help.diagnosticsTestSuccess']),
+    extractPlaceholders(MESSAGES_KO_HUD['help.diagnosticsTestSuccess']),
+    'Placeholder mismatch for help.diagnosticsTestSuccess',
+  );
 });
 
 test('spotlight stage zone HUD keys have complete EN/KO parity and matching placeholders', () => {

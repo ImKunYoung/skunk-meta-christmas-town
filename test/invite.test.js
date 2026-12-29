@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  buildCalendarInviteIcs,
+  buildGoogleCalendarUrl,
   buildInviteUrl,
   buildLandmarkUrl,
   findNearestSpot,
+  formatCalendarFilename,
+  getNextHalfHourDate,
   parseInviteSearch,
   sanitizeInvitePayload,
   stripInviteParams,
@@ -418,4 +422,120 @@ test('encodeQrMatrix and renderQrSvg generate deterministic ISO QR matrices and 
   assert.ok(svgA.includes('<path d="M'));
 
   assert.throws(() => encodeQrMatrix('x'.repeat(400)), RangeError);
+});
+
+test('getNextHalfHourDate rounds strictly forward to the next 30-minute boundary', () => {
+  assert.equal(
+    getNextHalfHourDate(new Date('2026-12-28T14:00:00.000Z')).toISOString(),
+    '2026-12-28T14:30:00.000Z',
+  );
+  assert.equal(
+    getNextHalfHourDate(new Date('2026-12-28T14:05:12.500Z')).toISOString(),
+    '2026-12-28T14:30:00.000Z',
+  );
+  assert.equal(
+    getNextHalfHourDate(new Date('2026-12-28T14:30:00.000Z')).toISOString(),
+    '2026-12-28T15:00:00.000Z',
+  );
+  assert.equal(
+    getNextHalfHourDate(new Date('2026-12-28T23:45:00.000Z')).toISOString(),
+    '2026-12-29T00:00:00.000Z',
+  );
+});
+
+test('buildCalendarInviteIcs emits RFC 5545 VCALENDAR with CRLF lines, UTC times, escaped fields, and join URL', () => {
+  const joinUrl = 'https://coco.example.com/?room=studio-sync&spot=cafe-plaza-terrace';
+  const now = new Date('2026-12-28T14:05:00.000Z');
+  const ics = buildCalendarInviteIcs({
+    title: 'Design; Review, Q4 \\ \x00Sync\x07\nExtra',
+    startTime: new Date('2026-12-29T22:00:00.000Z'),
+    durationMinutes: 90,
+    url: joinUrl,
+    description: 'Join us, bring slides; path C:\\demo\nNote: Ask host for passcode.',
+    now,
+  });
+
+  // Every line must use CRLF with no bare LF
+  assert.ok(ics.endsWith('\r\n'), 'ICS output must end with CRLF');
+  assert.equal(ics.replace(/\r\n/g, '').includes('\n'), false, 'ICS must not contain bare LF');
+
+  const lines = ics.split('\r\n').slice(0, -1);
+  assert.equal(lines[0], 'BEGIN:VCALENDAR');
+  assert.equal(lines[lines.length - 1], 'END:VCALENDAR');
+  assert.ok(lines.includes('VERSION:2.0'));
+  assert.ok(lines.includes('BEGIN:VEVENT'));
+  assert.ok(lines.includes('END:VEVENT'));
+  assert.ok(lines.includes('DTSTAMP:20261228T140500Z'));
+  assert.ok(lines.includes('DTSTART:20261229T220000Z'));
+  assert.ok(lines.includes('DTEND:20261229T233000Z'));
+  assert.ok(
+    lines.includes('SUMMARY:Design\\; Review\\, Q4 \\\\ Sync Extra'),
+    `unexpected SUMMARY line in: ${lines.join(' | ')}`,
+  );
+  assert.ok(lines.includes(`LOCATION:${joinUrl}`));
+  assert.ok(lines.includes(`URL:${joinUrl}`));
+  assert.ok(
+    lines.includes(
+      `DESCRIPTION:Join us\\, bring slides\\; path C:\\\\demo\\nNote: Ask host for passcode.\\n\\n${joinUrl}`,
+    ),
+    `unexpected DESCRIPTION line in: ${lines.join(' | ')}`,
+  );
+});
+
+test('buildCalendarInviteIcs falls back to next 30-minute boundary and 60 min on invalid inputs', () => {
+  const now = new Date('2026-12-28T14:12:34.000Z');
+  const ics = buildCalendarInviteIcs({
+    title: '   ',
+    startTime: 'not-a-valid-date',
+    durationMinutes: -15,
+    url: 'https://coco.example.com/?room=party-1',
+    now,
+  });
+
+  assert.ok(ics.includes('DTSTART:20261228T143000Z\r\n'));
+  assert.ok(ics.includes('DTEND:20261228T153000Z\r\n'));
+  assert.ok(ics.includes('SUMMARY:Land of the Dead meetup\r\n'));
+});
+
+test('buildGoogleCalendarUrl encodes template query parameters and handles invalid date fallback', () => {
+  const joinUrl = 'https://coco.example.com/?room=studio-sync&spot=starlight-summit';
+  const now = new Date('2026-12-28T14:10:00.000Z');
+  const href = buildGoogleCalendarUrl({
+    title: 'Weekly Design Critique\x00',
+    startTime: new Date('2026-12-29T18:00:00.000Z'),
+    durationMinutes: 30,
+    url: joinUrl,
+    description: 'Join me right at my current spot.',
+    now,
+  });
+  const parsed = new URL(href);
+  assert.equal(parsed.origin, 'https://calendar.google.com');
+  assert.equal(parsed.pathname, '/calendar/render');
+  assert.equal(parsed.searchParams.get('action'), 'TEMPLATE');
+  assert.equal(parsed.searchParams.get('text'), 'Weekly Design Critique');
+  assert.equal(parsed.searchParams.get('dates'), '20261229T180000Z/20261229T183000Z');
+  assert.equal(parsed.searchParams.get('location'), joinUrl);
+  assert.equal(
+    parsed.searchParams.get('details'),
+    `Join me right at my current spot.\n\n${joinUrl}`,
+  );
+
+  // Blank startTime falls back to next 30-minute boundary with default 60 min duration
+  const fallbackHref = buildGoogleCalendarUrl({
+    title: 'Fallback Meetup',
+    startTime: '',
+    url: joinUrl,
+    now,
+  });
+  const fallbackParsed = new URL(fallbackHref);
+  assert.equal(fallbackParsed.searchParams.get('dates'), '20261228T143000Z/20261228T153000Z');
+});
+
+test('formatCalendarFilename sanitizes title into an ASCII .ics filename with fallback slug', () => {
+  const start = new Date('2026-12-29T14:30:00.000Z');
+  assert.equal(
+    formatCalendarFilename('Weekly Design Critique!', start),
+    'weekly-design-critique-20261229-1430.ics',
+  );
+  assert.equal(formatCalendarFilename('🎉🎊', start), 'coco-invite-20261229-1430.ics');
 });
