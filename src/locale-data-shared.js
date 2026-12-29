@@ -13,9 +13,11 @@ export const STATION_LABELS = {
   central: { en: 'Estación Central', ko: '중앙역' },
   east: { en: 'Estación Mirador Este', ko: '동쪽 전망역' },
   north: { en: 'Estación Panteón Norte', ko: '북쪽 성소역' },
+  velas: { en: 'Estación Mirador Velas', ko: '촛불 전망역' },
   northwest: { en: 'Estación Acantilado Noroeste', ko: '북서쪽 절벽역' },
   'west-mirador': { en: 'Estación Mirador Oeste', ko: '서쪽 전망역' },
   west: { en: 'Estación Mercado Oeste', ko: '서쪽 시장역' },
+  'west-hills': { en: 'Estación Terrazas Oeste', ko: '서쪽 테라스역' },
   south: { en: 'Estación Puerta Sur', ko: '남쪽 관문역' },
   'lower-city': { en: 'Estación Ciudad Baja', ko: '아래 도시역' },
 };
@@ -105,6 +107,10 @@ export const REGION_LABELS = {
     en: ['Estación Panteón Norte', 'North Sanctuary Station'],
     ko: ['북쪽 성소역', '북쪽 성소역'],
   },
+  'Estación Mirador Velas': {
+    en: ['Estación Mirador Velas', 'Candle Sanctuary Station'],
+    ko: ['촛불 전망역', '촛불 전망역'],
+  },
   'Estación Acantilado Noroeste': {
     en: ['Estación Acantilado Noroeste', 'Northwest Cliff Station'],
     ko: ['북서쪽 절벽역', '북서쪽 절벽역'],
@@ -112,6 +118,10 @@ export const REGION_LABELS = {
   'Estación Mirador Oeste': {
     en: ['Estación Mirador Oeste', 'West Mirador Station'],
     ko: ['서쪽 전망역', '서쪽 전망역'],
+  },
+  'Estación Terrazas Oeste': {
+    en: ['Estación Terrazas Oeste', 'West Hills Terrace Station'],
+    ko: ['서쪽 테라스역', '서쪽 테라스역'],
   },
   'Estación Puerta Sur': {
     en: ['Estación Puerta Sur', 'South Gate Station'],

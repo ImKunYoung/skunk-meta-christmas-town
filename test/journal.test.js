@@ -78,7 +78,7 @@ test('loadProgress handles corrupt JSON gracefully', () => {
 
 test('spotCategory maps every district landmark kind to a valid filter category', () => {
   const allowed = new Set(['transit', 'cafes', 'shrines', 'shops']);
-  assert.equal(spots.length, 82);
+  assert.equal(spots.length, 84);
   for (const spot of spots) {
     const cat = spotCategory(spot.kind);
     assert.ok(allowed.has(cat), `Unexpected category ${cat} for spot kind ${spot.kind}`);
@@ -92,8 +92,8 @@ test('spotCategory maps every district landmark kind to a valid filter category'
   const transitHubs = spots.filter((spot) => spotCategory(spot.kind) === 'transit');
   assert.equal(
     transitHubs.length,
-    11,
-    'expected all 11 unique physical transit terminals in transit',
+    13,
+    'expected all 13 unique physical transit terminals in transit',
   );
   assert.deepEqual(transitHubs.map((spot) => spot.id).sort(), [
     'grand-central-station',
@@ -104,17 +104,21 @@ test('spotCategory maps every district landmark kind to a valid filter category'
     'station-mirador-este',
     'station-mirador-estrellas',
     'station-mirador-oeste',
+    'station-mirador-velas',
     'station-panteon-norte',
     'station-puerta-sur',
     'station-sala-mirador',
+    'station-terrazas-oeste',
   ]);
 });
 
 test('districtOf, nearestTransitPlatform, and groupByDistrict work across all spots and platforms', () => {
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 12);
+  assert.equal(platforms.length, 14);
 
   for (const [spotId, expectedPlatformId] of [
+    ['cafe-velas', 'trolley:velas'],
+    ['candlelit-shrine', 'trolley:velas'],
     ['cafe-mirador-west', 'trolley:west-mirador'],
     ['plaza-mirador-w', 'trolley:west-mirador'],
     ['supermarket-grand', 'trolley:lower-city'],
@@ -154,17 +158,17 @@ test('districtOf, nearestTransitPlatform, and groupByDistrict work across all sp
 
   const grouped = groupByDistrict(spots, (s) => districtOf(s.x, s.north, s.floor));
   const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
-  assert.equal(total, 82);
+  assert.equal(total, 84);
 });
 
-test('loadProgress and saveProgress persist all 11 physical transit terminal spot IDs', () => {
+test('loadProgress and saveProgress persist all 13 physical transit terminal spot IDs', () => {
   const storage = createMemoryStorage();
   const validSpots = new Set(spots.map((s) => s.id));
   const validEvents = new Set(events.map((e) => e.id));
   const transitHubIds = spots
     .filter((spot) => spotCategory(spot.kind) === 'transit')
     .map((spot) => spot.id);
-  assert.equal(transitHubIds.length, 11);
+  assert.equal(transitHubIds.length, 13);
 
   saveProgress(new Set(transitHubIds), new Set(), storage);
   const loaded = loadProgress(validSpots, validEvents, storage);
