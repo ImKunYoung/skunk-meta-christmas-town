@@ -147,9 +147,9 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   <div id="meeting-notes-body" class="meeting-notes-body" role="tabpanel" aria-labelledby="meeting-notes-toggle" hidden>
     <div class="meeting-notes-header reflow-row">
       <p id="meeting-notes-meta" class="meeting-notes-meta"></p>
-      <span id="meeting-notes-save-state" class="meeting-notes-save-state" hidden></span>
+      <span id="meeting-notes-save-state" class="meeting-notes-save-state" role="status" aria-live="polite" aria-atomic="true"></span>
     </div>
-    <p id="meeting-notes-lock-notice" class="meeting-notes-lock-notice" hidden></p>
+    <p id="meeting-notes-lock-notice" class="meeting-notes-lock-notice" role="status" aria-live="polite" aria-atomic="true"></p>
     <label for="meeting-notes-title-input" class="meeting-notes-field">
       <span class="meeting-notes-field-label" data-i18n="meeting.notesTitleLabel">Title</span>
       <input id="meeting-notes-title-input" class="meeting-notes-input" type="text" maxlength="100" autocomplete="off" placeholder="Agenda or meeting topic" data-i18n-placeholder="meeting.notesTitlePlaceholder" />
