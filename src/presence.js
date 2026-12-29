@@ -4,6 +4,7 @@ import {
   normalizeCustomStatusEmoji,
   normalizeCustomStatusText,
   normalizePresenceStatus,
+  normalizeStatusExpiresAt,
 } from '../shared/presence.js';
 
 export const PRESENCE_ANNOUNCE_DEDUPE_KEY = 'presence-status';
@@ -89,13 +90,21 @@ export function syncHostBadge(badge, isHost, label, srLabel = label) {
   if (srEl.textContent !== srText) srEl.textContent = srText;
 }
 
-export function syncPresenceSummary(dot, pill, sr, effective, label, badgeAria) {
+export function syncPresenceSummary(
+  dot,
+  pill,
+  sr,
+  effective,
+  label,
+  badgeAria,
+  { pillLabel = label } = {},
+) {
   if (dot) {
     dot.dataset.presence = effective;
-    dot.title = label;
+    dot.title = pillLabel || label;
   }
   if (sr) sr.textContent = badgeAria;
-  syncPresenceBadge(pill, effective, label);
+  syncPresenceBadge(pill, effective, pillLabel);
 }
 
 export function createAfkTracker({
@@ -177,6 +186,7 @@ export function applySinglePeerPresenceUpdate({
   afk,
   statusText,
   statusEmoji,
+  statusExpiresAt,
   self,
   others,
   world,
@@ -192,15 +202,21 @@ export function applySinglePeerPresenceUpdate({
   if (!target) return false;
   const prevStatusText = normalizeCustomStatusText(target.statusText);
   const prevStatusEmoji = normalizeCustomStatusEmoji(target.statusEmoji);
+  const prevStatusExpiresAt = normalizeStatusExpiresAt(target.statusExpiresAt);
   const nextStatusText =
     statusText !== undefined ? normalizeCustomStatusText(statusText) : prevStatusText;
   const nextStatusEmoji =
     statusEmoji !== undefined ? normalizeCustomStatusEmoji(statusEmoji) : prevStatusEmoji;
+  const rawNextStatusExpiresAt =
+    statusExpiresAt !== undefined ? normalizeStatusExpiresAt(statusExpiresAt) : prevStatusExpiresAt;
+  const nextStatusExpiresAt =
+    nextStatus === 'active' && !nextStatusText && !nextStatusEmoji ? null : rawNextStatusExpiresAt;
   if (
     target.status === nextStatus &&
     Boolean(target.afk) === nextAfk &&
     prevStatusText === nextStatusText &&
-    prevStatusEmoji === nextStatusEmoji
+    prevStatusEmoji === nextStatusEmoji &&
+    prevStatusExpiresAt === nextStatusExpiresAt
   ) {
     return false;
   }
@@ -208,6 +224,7 @@ export function applySinglePeerPresenceUpdate({
   target.afk = nextAfk;
   target.statusText = nextStatusText;
   target.statusEmoji = nextStatusEmoji;
+  target.statusExpiresAt = nextStatusExpiresAt;
   if (isSelf) {
     world?.setLocalPresence?.(self);
     updateStatusPickerUI?.();
@@ -217,6 +234,7 @@ export function applySinglePeerPresenceUpdate({
       afk: nextAfk,
       statusText: nextStatusText,
       statusEmoji: nextStatusEmoji,
+      statusExpiresAt: nextStatusExpiresAt,
     });
   }
   const row = rosterRows?.get(id);

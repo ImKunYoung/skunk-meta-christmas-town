@@ -1,5 +1,6 @@
 import {
   formatCustomStatus,
+  formatStatusRemaining,
   projectVisitorAvailability,
   resolveEffectivePresence,
 } from '../shared/presence.js';
@@ -976,12 +977,18 @@ export function updateVisitorRowPresence(row, player, { presenceLabelFor, t = de
   }
   if (!row.presenceBadge) return;
   const label = effective === 'active' ? '' : presenceLabelFor(effective);
-  syncPresenceBadge(
-    row.presenceBadge,
-    effective,
-    label,
-    label ? t('presence.badgeAria', { status: label }) : '',
-  );
+  const remaining =
+    effective === 'busy' || effective === 'away'
+      ? formatStatusRemaining(player.statusExpiresAt)
+      : '';
+  const badgeLabel = label && remaining ? `${label} · ${remaining}` : label;
+  const badgeAria =
+    label && remaining
+      ? t('presence.badgeAriaWithRemaining', { status: label, remaining })
+      : label
+        ? t('presence.badgeAria', { status: label })
+        : '';
+  syncPresenceBadge(row.presenceBadge, effective, badgeLabel, badgeAria);
 }
 
 export function updateVisitorRowRange(
