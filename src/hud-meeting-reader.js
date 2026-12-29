@@ -78,13 +78,43 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <div class="meeting-deck-panel-row reflow-row">
       <p id="meeting-deck-panel-meta" class="meeting-deck-panel-meta" data-i18n="meeting.deckDefaultAttribution">Default festival slides</p>
       <div class="meeting-deck-panel-actions reflow-row">
-        <input id="meeting-slide-deck-input" type="file" accept=".md,.markdown,text/markdown,image/png,image/jpeg,image/webp" multiple aria-label="Choose Markdown or image slide deck" data-i18n-aria-label="meeting.deckInputAria" hidden tabindex="-1" />
+        <input id="meeting-slide-deck-input" type="file" accept=".pdf,application/pdf,.md,.markdown,text/markdown,image/png,image/jpeg,image/webp" multiple aria-label="Choose PDF, Markdown, or image slide deck" data-i18n-aria-label="meeting.deckInputAria" hidden tabindex="-1" />
         <button id="meeting-slide-deck-upload" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.deckUpload">Upload deck</button>
         <button id="meeting-slide-deck-reset" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.deckReset" hidden>Reset deck</button>
         <button id="meeting-slide-pointer-toggle" type="button" class="meeting-tool-btn meeting-slide-pointer-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.pointerToggle" aria-label="Toggle synced slide laser pointer" data-i18n-aria-label="meeting.pointerToggleAria">Pointer</button>
       </div>
     </div>
-    <p id="meeting-deck-format-hint" class="meeting-deck-format-hint" data-i18n="meeting.deckFormatHint">Markdown (.md, split by ---) or PNG, JPEG, WebP · Up to 20 slides, 5 MB</p>
+    <p id="meeting-deck-format-hint" class="meeting-deck-format-hint" data-i18n="meeting.deckFormatHint">PDF, Markdown (.md, split by ---), or PNG, JPEG, WebP · Up to 20 slides, 5 MB</p>
+    <div id="meeting-deck-pdf-cap" class="meeting-deck-pdf-cap reflow-row" role="region" aria-label="PDF slide limit warning" data-i18n-aria-label="meeting.deckPdfCapBarAria" hidden>
+      <div class="meeting-deck-pdf-cap-message">
+        <svg class="meeting-deck-pdf-warn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Zm0 5.5v5.5m0 3.2h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span id="meeting-deck-pdf-cap-label" class="meeting-deck-pdf-cap-label"></span>
+      </div>
+      <div class="meeting-deck-pdf-cap-actions reflow-row">
+        <button id="meeting-deck-pdf-cap-confirm" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.deckPdfCapConfirm">Import first 20 pages</button>
+        <button id="meeting-deck-pdf-cap-cancel" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.deckPdfCancel">Cancel</button>
+      </div>
+    </div>
+    <div id="meeting-deck-pdf-progress" class="meeting-deck-pdf-progress" role="region" aria-label="PDF rasterization progress" data-i18n-aria-label="meeting.deckPdfProgressAria" hidden>
+      <div class="meeting-deck-pdf-progress-head reflow-row">
+        <div class="meeting-deck-pdf-file">
+          <svg class="meeting-deck-pdf-doc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Zm0 0v6h6M8 13h8M8 17h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="meeting-deck-pdf-name" class="meeting-deck-pdf-name"></span>
+        </div>
+        <button id="meeting-deck-pdf-cancel" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.deckPdfCancel">Cancel</button>
+      </div>
+      <div id="meeting-deck-pdf-bar-track" class="meeting-deck-pdf-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="meeting-deck-pdf-status">
+        <div id="meeting-deck-pdf-bar-fill" class="meeting-deck-pdf-fill"></div>
+      </div>
+      <div class="meeting-deck-pdf-meta reflow-row">
+        <span id="meeting-deck-pdf-status" class="meeting-deck-pdf-status"></span>
+        <span id="meeting-deck-pdf-bytes" class="meeting-deck-pdf-bytes"></span>
+      </div>
+      <div id="meeting-deck-pdf-truncated" class="meeting-deck-pdf-truncated" hidden>
+        <svg class="meeting-deck-pdf-warn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Zm0 5.5v5.5m0 3.2h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span id="meeting-deck-pdf-truncated-label" class="meeting-deck-pdf-truncated-label"></span>
+      </div>
+    </div>
     <div id="meeting-deck-reset-confirm" class="meeting-deck-reset-confirm reflow-row" role="group" aria-label="Confirm deck reset" data-i18n-aria-label="meeting.deckResetBarAria" hidden>
       <span id="meeting-deck-reset-confirm-label" class="meeting-deck-reset-confirm-label" data-i18n="meeting.deckResetConfirmPrompt">Reset to default slides for everyone?</span>
       <div class="meeting-deck-reset-confirm-actions reflow-row">
@@ -139,11 +169,25 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <p id="meeting-screen-overlay-title" class="meeting-screen-overlay-title" data-i18n="meeting.screenIdleTitle">Share your screen, window, or browser tab</p>
         <p id="meeting-screen-overlay-detail" class="meeting-screen-overlay-detail" data-i18n="meeting.screenIdleDetail">Live peer-to-peer video stays direct between participants in this meeting spot.</p>
       </div>
+      <div id="meeting-screen-autoplay-prompt" class="meeting-screen-autoplay-prompt" hidden>
+        <button id="meeting-screen-unmute-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary meeting-screen-unmute-btn target-min reflow-btn" data-i18n="meeting.screenUnmuteAudio" aria-label="Unmute audio for shared screen" data-i18n-aria-label="meeting.screenUnmuteAudioAria">Unmute audio</button>
+      </div>
     </div>
     <div class="meeting-screen-actions reflow-row">
       <div class="meeting-screen-primary-actions">
         <button id="meeting-screen-share-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.screenShareStart">Share screen</button>
+        <label id="meeting-screen-audio-toggle-label" for="meeting-screen-audio-toggle" class="meeting-tool-btn meeting-screen-audio-toggle target-min reflow-btn">
+          <input id="meeting-screen-audio-toggle" class="meeting-screen-audio-checkbox" type="checkbox" checked aria-label="Share audio from tab or system" data-i18n-aria-label="meeting.screenShareAudioToggleAria" />
+          <span data-i18n="meeting.screenShareAudioToggle">Share audio</span>
+        </label>
         <button id="meeting-screen-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenShareStop" hidden>Stop sharing</button>
+      </div>
+      <div id="meeting-screen-audio-controls" class="meeting-screen-audio-controls" role="group" aria-label="Shared screen audio controls" data-i18n-aria-label="meeting.screenAudioControlsAria" hidden>
+        <button id="meeting-screen-audio-mute-btn" type="button" class="meeting-tool-btn meeting-screen-audio-mute-btn target-min reflow-btn" aria-pressed="false" aria-label="Mute shared screen audio" data-i18n-aria-label="meeting.screenAudioMuteAria" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-voice"/><path class="meeting-screen-mute-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <span id="meeting-screen-audio-status" class="meeting-screen-audio-status" data-i18n="meeting.screenAudioNone">No audio</span>
+        <input id="meeting-screen-audio-volume" class="meeting-screen-audio-volume" type="range" min="0" max="100" step="1" value="75" aria-label="Shared screen audio volume" data-i18n-aria-label="meeting.screenAudioVolumeAria" aria-valuetext="75%" disabled />
       </div>
       <div class="meeting-screen-view-actions" role="group" aria-label="Screen view controls" data-i18n-aria-label="meeting.screenViewControlsAria">
         <button id="meeting-screen-fullscreen-btn" type="button" class="meeting-tool-btn meeting-screen-view-btn target-min reflow-btn" data-i18n="meeting.screenFullscreen" disabled>Fullscreen</button>

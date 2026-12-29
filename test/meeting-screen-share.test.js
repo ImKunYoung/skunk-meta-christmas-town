@@ -15,6 +15,8 @@ import {
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import { createPrivateZoneHudController } from '../src/hud-meeting-runtime.js';
+import { setLocale } from '../src/i18n.js';
 import {
   createMeetingScreenShareController,
   isScreenShareSupported,
@@ -504,12 +506,19 @@ test('isScreenShareSupported enforces HTTPS or loopback origin and meeting-scree
   assert.equal(viewerCtrl.getState().errorReason, 'ice_failed');
 });
 
-test('MEETING_SLIDE_READER_HTML exposes Screen tab, 16:9 video stage, and share/stop/fullscreen/PiP controls', () => {
+test('MEETING_SLIDE_READER_HTML exposes Screen tab, 16:9 video stage, and share/stop/audio/fullscreen/PiP controls', () => {
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-toggle"[^>]*role="tab"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-body"[^>]*role="tabpanel"/);
   assert.match(MEETING_SLIDE_READER_HTML, /<video[^>]*id="meeting-screen-video"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-share-btn"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-toggle"[^>]*type="checkbox"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-stop-btn"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-controls"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-mute-btn"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-status"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-audio-volume"[^>]*type="range"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-autoplay-prompt"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-unmute-btn"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-fullscreen-btn"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-screen-pip-btn"/);
 });
@@ -807,4 +816,371 @@ test('createMeetingScreenShareController.handlePeerBlocked tears down presenter 
   assert.equal(viewerCtrl.getState().stream, null);
   assert.equal(viewerActions.length, 0);
   assert.ok(viewerStates.length > viewerStateCountBefore);
+});
+
+test('meeting-screen-share controller captures optional audio, attaches both tracks while capping only video bitrate, merges viewer ontrack tracks, and stops all tracks on exit', async () => {
+  const displayMediaCalls = [];
+  const createdPcs = [];
+  let videoStopped = false;
+  let audioStopped = false;
+
+  const videoTrack = {
+    id: 'vid-1',
+    kind: 'video',
+    readyState: 'live',
+    onended: null,
+    getSettings: () => ({ frameRate: 30 }),
+    stop() {
+      videoStopped = true;
+      this.readyState = 'ended';
+    },
+  };
+  const audioTrack = {
+    id: 'aud-1',
+    kind: 'audio',
+    readyState: 'live',
+    onended: null,
+    stop() {
+      audioStopped = true;
+      this.readyState = 'ended';
+    },
+  };
+  const dualStream = {
+    getVideoTracks: () => [videoTrack],
+    getAudioTracks: () => [audioTrack],
+    getTracks: () => [videoTrack, audioTrack],
+  };
+
+  class AudioAwareMockPC {
+    constructor(config) {
+      this.config = config;
+      this.addedTracks = [];
+      this.senders = [];
+      this.localDescription = null;
+      this.remoteDescription = null;
+      this.iceConnectionState = 'connected';
+      this.connectionState = 'connected';
+      this.closed = false;
+      createdPcs.push(this);
+    }
+    addTrack(track, stream) {
+      this.addedTracks.push({ track, stream });
+      const sender = {
+        track,
+        setParametersCalls: 0,
+        params: { encodings: [{}] },
+        getParameters() {
+          return this.params;
+        },
+        async setParameters(next) {
+          this.setParametersCalls += 1;
+          this.params = next;
+        },
+      };
+      this.senders.push(sender);
+      return sender;
+    }
+    async createOffer() {
+      return { type: 'offer', sdp: 'v=0\r\nm=video\r\nm=audio\r\n' };
+    }
+    async createAnswer() {
+      return { type: 'answer', sdp: 'v=0\r\n' };
+    }
+    async setLocalDescription(desc) {
+      this.localDescription = desc;
+    }
+    async setRemoteDescription(desc) {
+      this.remoteDescription = desc;
+    }
+    async addIceCandidate() {}
+    close() {
+      this.closed = true;
+    }
+  }
+
+  const presenterCtrl = createMeetingScreenShareController({
+    getSelfId: () => 'p1',
+    getActiveZoneId: () => CONSEJO.id,
+    sendScreenAction: () => true,
+    sendScreenSignal: () => true,
+    mediaDevices: {
+      getDisplayMedia: async (constraints) => {
+        displayMediaCalls.push(constraints);
+        return constraints.audio
+          ? dualStream
+          : {
+              getVideoTracks: () => [videoTrack],
+              getAudioTracks: () => [],
+              getTracks: () => [videoTrack],
+            };
+      },
+    },
+    PeerConnection: AudioAwareMockPC,
+    win: { isSecureContext: true, location: { hostname: 'coco.example.com' } },
+    nav: { mediaDevices: { getDisplayMedia: async () => dualStream } },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  // 1. startShare with audio: true passes audio: true, exposes hasAudio: true, attaches both tracks
+  const startAudioRes = await presenterCtrl.startShare(CONSEJO.id, { audio: true });
+  assert.equal(startAudioRes.ok, true);
+  assert.equal(displayMediaCalls[0].audio, true);
+  assert.equal(presenterCtrl.getState().hasAudio, true);
+
+  presenterCtrl.handleScreenPacket({
+    type: 'meeting_screen',
+    action: 'start',
+    spotId: CONSEJO.id,
+    screen: { sessionId: 'sess-aud', presenterId: 'p1', presenterName: 'Maya', startedAt: 1000 },
+    viewerIds: ['v1'],
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(createdPcs.length, 1);
+  assert.deepEqual(
+    createdPcs[0].addedTracks.map((t) => t.track.kind),
+    ['video', 'audio'],
+  );
+  const videoSender = createdPcs[0].senders.find((s) => s.track.kind === 'video');
+  const audioSender = createdPcs[0].senders.find((s) => s.track.kind === 'audio');
+  assert.ok(videoSender.setParametersCalls >= 1, 'video sender must receive bitrate cap');
+  assert.equal(
+    audioSender.setParametersCalls,
+    0,
+    'audio sender must not receive video bitrate cap',
+  );
+
+  // Exiting the meeting spot stops both video and audio tracks
+  presenterCtrl.handleZoneExit(CONSEJO.id);
+  assert.equal(videoStopped, true);
+  assert.equal(audioStopped, true);
+  assert.equal(presenterCtrl.getState().hasAudio, false);
+
+  // 2. startShare with audio: false passes audio: false and reports hasAudio: false
+  videoTrack.readyState = 'live';
+  const startSilentRes = await presenterCtrl.startShare(CONSEJO.id, { audio: false });
+  assert.equal(startSilentRes.ok, true);
+  assert.equal(displayMediaCalls[1].audio, false);
+  assert.equal(presenterCtrl.getState().hasAudio, false);
+  presenterCtrl.stopShare({ emitStop: false });
+
+  // 3. Viewer pc.ontrack merges separate video & audio tracks when event.streams is absent
+  const viewerPcs = [];
+  class ViewerMultiTrackPC extends AudioAwareMockPC {
+    constructor(config) {
+      super(config);
+      viewerPcs.push(this);
+    }
+  }
+  const viewerCtrl = createMeetingScreenShareController({
+    getSelfId: () => 'v1',
+    getActiveZoneId: () => CONSEJO.id,
+    sendScreenAction: () => true,
+    sendScreenSignal: () => true,
+    PeerConnection: ViewerMultiTrackPC,
+    win: { isSecureContext: true, location: { hostname: 'coco.example.com' } },
+    nav: { mediaDevices: { getDisplayMedia: async () => dualStream } },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  viewerCtrl.handleScreenPacket({
+    type: 'meeting_screen',
+    action: 'start',
+    spotId: CONSEJO.id,
+    screen: { sessionId: 'sess-aud', presenterId: 'p1', presenterName: 'Maya', startedAt: 1000 },
+  });
+  viewerCtrl.handleSignalPacket({
+    type: 'meeting_screen_signal',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-aud',
+    fromId: 'p1',
+    signalType: 'offer',
+    sdp: { type: 'offer', sdp: 'v=0\r\n' },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(viewerPcs.length, 1);
+
+  const remoteVideoTrack = { id: 'rv-1', kind: 'video', readyState: 'live', onended: null };
+  const remoteAudioTrack = { id: 'ra-1', kind: 'audio', readyState: 'live', onended: null };
+  // Fire video track without event.streams
+  viewerPcs[0].ontrack({ track: remoteVideoTrack, streams: [] });
+  assert.equal(viewerCtrl.getState().status, 'live');
+  assert.equal(viewerCtrl.getState().hasAudio, false);
+  assert.equal(viewerCtrl.getState().stream.getVideoTracks().length, 1);
+
+  // Fire audio track without event.streams -> must merge into same stream without dropping video
+  viewerPcs[0].ontrack({ track: remoteAudioTrack, streams: [] });
+  const merged = viewerCtrl.getState().stream;
+  assert.equal(viewerCtrl.getState().hasAudio, true);
+  assert.equal(merged.getVideoTracks().length, 1);
+  assert.equal(merged.getAudioTracks().length, 1);
+
+  // Ending remote audio track updates hasAudio to false
+  remoteAudioTrack.readyState = 'ended';
+  remoteAudioTrack.onended?.();
+  assert.equal(viewerCtrl.getState().hasAudio, false);
+});
+
+test('createPrivateZoneHudController keeps presenter muted, enables viewer audio controls, and recovers from autoplay rejection', async () => {
+  setLocale('en');
+  function makeEl(initial = {}) {
+    const attrs = new Map();
+    const styles = new Map();
+    return {
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      value: '',
+      dataset: {},
+      style: {
+        setProperty(key, val) {
+          styles.set(key, val);
+        },
+        getPropertyValue(key) {
+          return styles.get(key) ?? '';
+        },
+      },
+      setAttribute(name, val) {
+        attrs.set(name, String(val));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      ...initial,
+    };
+  }
+
+  let rejectUnmutedPlay = false;
+  const playCalls = [];
+  const videoEl = makeEl({
+    srcObject: null,
+    muted: true,
+    volume: 1,
+    play() {
+      const wasMuted = Boolean(this.muted);
+      playCalls.push({ muted: wasMuted, volume: this.volume });
+      if (!wasMuted && rejectUnmutedPlay) {
+        return Promise.reject(
+          Object.assign(new Error('Autoplay blocked'), { name: 'NotAllowedError' }),
+        );
+      }
+      return Promise.resolve();
+    },
+  });
+
+  const telemetryEl = makeEl();
+  const shareBtnEl = makeEl();
+  const audioToggleLabelEl = makeEl();
+  const audioToggleEl = makeEl({ checked: true });
+  const stopBtnEl = makeEl({ hidden: true });
+  const audioControlsEl = makeEl({ hidden: true });
+  const audioMuteBtnEl = makeEl({ disabled: true });
+  const audioStatusEl = makeEl();
+  const audioVolumeEl = makeEl({ disabled: true, value: '75' });
+  const autoplayPromptEl = makeEl({ hidden: true });
+  const unmuteBtnEl = makeEl();
+
+  const fakeStream = { id: 'stream-1' };
+  let mockScreenState = {
+    role: 'presenter',
+    status: 'live',
+    spotId: CONSEJO.id,
+    sessionId: 'sess-ui-1',
+    presenterName: 'Maya',
+    stream: fakeStream,
+    hasAudio: true,
+    viewerCount: 2,
+    fps: 30,
+    errorReason: null,
+    isSupported: true,
+    supportReason: 'ok',
+  };
+
+  const controller = createPrivateZoneHudController({
+    screenTelemetryEl: telemetryEl,
+    screenVideoEl: videoEl,
+    screenShareBtnEl: shareBtnEl,
+    screenAudioToggleLabelEl: audioToggleLabelEl,
+    screenAudioToggleEl: audioToggleEl,
+    screenStopBtnEl: stopBtnEl,
+    screenAudioControlsEl: audioControlsEl,
+    screenAudioMuteBtnEl: audioMuteBtnEl,
+    screenAudioStatusEl: audioStatusEl,
+    screenAudioVolumeEl: audioVolumeEl,
+    screenAutoplayPromptEl: autoplayPromptEl,
+    screenUnmuteBtnEl: unmuteBtnEl,
+    getScreenState: () => mockScreenState,
+    getSelfId: () => 'p1',
+  });
+
+  controller.setActiveZone(CONSEJO);
+
+  // 1. Presenter preview stays strictly muted even when hasAudio is true, telemetry shows Audio
+  assert.equal(videoEl.muted, true);
+  assert.match(telemetryEl.textContent, /Audio/);
+  assert.equal(audioControlsEl.hidden, true);
+  assert.equal(autoplayPromptEl.hidden, true);
+
+  // 2. Viewer with video-only share keeps audio controls disabled with No audio status
+  mockScreenState = {
+    ...mockScreenState,
+    role: 'viewer',
+    sessionId: 'sess-ui-2',
+    stream: { id: 'stream-2' },
+    hasAudio: false,
+  };
+  controller.syncScreen(CONSEJO.id);
+  assert.equal(videoEl.muted, true);
+  assert.equal(audioControlsEl.hidden, false);
+  assert.equal(audioMuteBtnEl.disabled, true);
+  assert.equal(audioVolumeEl.disabled, true);
+  assert.equal(audioStatusEl.textContent, 'No audio');
+  assert.doesNotMatch(telemetryEl.textContent, /Audio/);
+
+  // 3. Viewer with audio when browser blocks unmuted autoplay -> falls back to muted + shows Unmute prompt
+  rejectUnmutedPlay = true;
+  playCalls.length = 0;
+  mockScreenState = {
+    ...mockScreenState,
+    role: 'viewer',
+    sessionId: 'sess-ui-3',
+    stream: { id: 'stream-3' },
+    hasAudio: true,
+  };
+  controller.syncScreen(CONSEJO.id);
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(playCalls[0].muted, false, 'first play attempt should try unmuted');
+  assert.equal(playCalls[1].muted, true, 'fallback play attempt should play muted');
+  assert.equal(videoEl.muted, true, 'video must fall back to muted when autoplay is blocked');
+  assert.equal(autoplayPromptEl.hidden, false, 'inline Unmute audio prompt must appear');
+  assert.match(telemetryEl.textContent, /Audio/);
+
+  // 4. Clicking Unmute audio recovers playback and hides the prompt
+  rejectUnmutedPlay = false;
+  controller.unmuteScreenAudioFromPrompt();
+  assert.equal(videoEl.muted, false);
+  assert.equal(autoplayPromptEl.hidden, true);
+  assert.equal(audioMuteBtnEl.disabled, false);
+  assert.equal(audioVolumeEl.disabled, false);
+  assert.equal(audioStatusEl.textContent, 'Tab audio on');
+  assert.equal(audioMuteBtnEl.getAttribute('aria-pressed'), 'false');
+
+  // 5. Viewer mute toggle and volume slider (0%-100%)
+  controller.toggleScreenAudioMute();
+  assert.equal(videoEl.muted, true);
+  assert.equal(audioStatusEl.textContent, 'Tab audio muted');
+  assert.equal(audioMuteBtnEl.getAttribute('aria-pressed'), 'true');
+
+  controller.setScreenAudioVolume(40);
+  assert.equal(videoEl.muted, false);
+  assert.equal(videoEl.volume, 0.4);
+  assert.equal(audioVolumeEl.value, '40');
+  assert.equal(audioStatusEl.textContent, 'Tab audio on');
+
+  controller.setScreenAudioVolume(0);
+  assert.equal(videoEl.muted, true);
+  assert.equal(videoEl.volume, 0);
+  assert.equal(audioStatusEl.textContent, 'Tab audio muted');
 });

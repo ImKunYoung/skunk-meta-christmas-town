@@ -1863,3 +1863,121 @@ test('syncFrame live-tracks moving NPC waypoints across 3D beacon, HUD distance 
     setLocale('en');
   }
 });
+
+test('aerial alebrije waypoints project offscreen arrows skyward to orbitFloor, hide when pitching up, scale sky beam, and refresh on orbitFloor updates', () => {
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0.9, angle: 0 };
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 200);
+  // Level camera looking north toward the ground anchor 20m away
+  camera.position.set(0, 2.5, 0);
+  camera.lookAt(0, 2.5, -20);
+  camera.updateMatrixWorld();
+
+  const h = createHudWayfindingHarness({ self, others: new Map(), scene, camera });
+  const arrow = h.byId.get('waypoint-edge-arrow');
+  const chevron = arrow.querySelector('.waypoint-edge-chevron');
+
+  try {
+    setLocale('en');
+    const aerialTarget = {
+      kind: 'alebrije',
+      id: 'alebrije-plaza-jaguar',
+      title: 'Turquoise Jaguar Guardian',
+      x: 0,
+      north: 20,
+      floor: 0.9,
+      orbitFloor: 36,
+    };
+
+    // 1. Level view at 20m horizontal distance: ground point is in frustum, but orbitFloor is overhead -> upward arrow visible
+    h.controller.handleWaypointChange(aerialTarget);
+    h.controller.syncFrame(0.5);
+
+    assert.equal(
+      arrow.hidden,
+      false,
+      'offscreen arrow must remain visible when looking level at ground point beneath soaring alebrije',
+    );
+    assert.equal(
+      chevron.style.transform,
+      'rotate(-90deg)',
+      `expected upward (-90deg) chevron rotation, got: ${chevron.style.transform}`,
+    );
+
+    // 3D beacon stays anchored on ground floor with ring at 0.06, while beam and core scale up to orbitFloor
+    const beaconGroup = scene.getObjectByName('waypoint-beacon');
+    assert.ok(beaconGroup);
+    assert.equal(beaconGroup.position.y, 0.9);
+    const beam = beaconGroup.children[0];
+    const core = beaconGroup.children[1];
+    const ring = beaconGroup.children[2];
+    assert.equal(ring.position.y, 0.06);
+    const expectedHeight = 36 - 0.9;
+    assert.ok(
+      Math.abs(beam.position.y - expectedHeight / 2) < 1e-6,
+      `expected beam center at ${expectedHeight / 2}, got ${beam.position.y}`,
+    );
+    assert.ok(
+      Math.abs(beam.scale.y - expectedHeight / 28) < 1e-6,
+      `expected beam scaleY ${expectedHeight / 28}, got ${beam.scale.y}`,
+    );
+    assert.ok(
+      Math.abs(core.position.y - expectedHeight / 2) < 1e-6,
+      `expected core center at ${expectedHeight / 2}, got ${core.position.y}`,
+    );
+    assert.ok(
+      Math.abs(core.scale.y - expectedHeight / 28) < 1e-6,
+      `expected core scaleY ${expectedHeight / 28}, got ${core.scale.y}`,
+    );
+
+    // 2. Pitching camera up to look directly at orbitFloor brings target into frustum and hides the arrow
+    camera.lookAt(0, 36, -20);
+    camera.updateMatrixWorld();
+    h.controller.syncFrame(0.6);
+    assert.equal(
+      arrow.hidden,
+      true,
+      'offscreen arrow must hide once camera pitches up to frame orbitFloor',
+    );
+
+    // 3. Updating orbitFloor while camera stays fixed invalidates arrow cache and updates sky beam immediately
+    camera.lookAt(0, 2.5, -20);
+    camera.updateMatrixWorld();
+    h.controller.handleWaypointChange({ ...aerialTarget, orbitFloor: 4 });
+    h.controller.syncFrame(0.7);
+    assert.equal(arrow.hidden, true, 'low orbitFloor inside level frustum hides arrow');
+
+    h.controller.handleWaypointChange({ ...aerialTarget, orbitFloor: 44 });
+    h.controller.syncFrame(0.8);
+    assert.equal(
+      arrow.hidden,
+      false,
+      'raising orbitFloor overhead must immediately invalidate arrow cache and show upward arrow',
+    );
+    assert.equal(chevron.style.transform, 'rotate(-90deg)');
+    const updatedHeight = 44 - 0.9;
+    assert.ok(Math.abs(beam.position.y - updatedHeight / 2) < 1e-6);
+    assert.ok(Math.abs(beam.scale.y - updatedHeight / 28) < 1e-6);
+
+    // 4. Missing/non-finite orbitFloor falls back cleanly to ground floor + 2.35 without NaN
+    h.controller.handleWaypointChange({
+      kind: 'alebrije',
+      id: 'alebrije-plaza-jaguar',
+      title: 'Turquoise Jaguar Guardian',
+      x: 0,
+      north: 20,
+      floor: 0.9,
+      orbitFloor: Number.NaN,
+    });
+    h.controller.syncFrame(0.9);
+    assert.equal(
+      arrow.hidden,
+      true,
+      'non-finite orbitFloor must fall back to ground floor + 2.35 (in frustum for level view)',
+    );
+    assert.equal(beam.scale.y, 1);
+    assert.equal(beam.position.y, 14);
+  } finally {
+    setLocale('en');
+  }
+});
