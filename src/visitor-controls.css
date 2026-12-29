@@ -205,6 +205,13 @@
 .roster-actions-host[hidden] {
   display: none;
 }
+.roster-actions-host-danger {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  padding-left: 8px;
+  border-left: 1px solid #e9b28629;
+}
 .roster-host-mute,
 .roster-host-lower-hand,
 .roster-host-kick {
