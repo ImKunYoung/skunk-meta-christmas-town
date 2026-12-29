@@ -1648,3 +1648,167 @@ test('getPositionById returns live coordinates without allocating, supports cust
 
   alebrijes.dispose();
 });
+
+test('alebrije swoop wing phase integrates over dtTime so per-frame wing delta and cycle count stay bounded from 0s to 300s', () => {
+  const jaguarDef = district.alebrijes.find((d) => d.id === 'alebrije-plaza-jaguar');
+  assert.ok(jaguarDef, 'expected alebrije-plaza-jaguar in shared/district.json');
+
+  const dt = 1 / 60;
+  const swoopWindow = 5.2;
+  const steps = Math.round(swoopWindow / dt);
+  const maxFlapRate = jaguarDef.wingBeatRate * 1.45;
+  const maxAmplitude = 0.58 + 0.14;
+  // Theoretical peak per-frame flap delta: amplitude * maxFlapRate * dt + envelope derivative term
+  const maxAllowedDelta = maxAmplitude * maxFlapRate * dt + 0.01;
+  const expectedHalfCycles = (jaguarDef.wingBeatRate * swoopWindow * (1 + 0.9 / Math.PI)) / Math.PI;
+
+  const mBody = new THREE.Matrix4();
+  const mBodyInv = new THREE.Matrix4();
+  const mLeft = new THREE.Matrix4();
+  const mRight = new THREE.Matrix4();
+  const mLocal = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+  function readLeftFlap(bodies, wings, idx) {
+    bodies.getMatrixAt(idx, mBody);
+    wings.getMatrixAt(idx * 2, mLeft);
+    wings.getMatrixAt(idx * 2 + 1, mRight);
+    assert.ok(mLeft.determinant() > 0, 'left wing determinant must stay positive');
+    assert.ok(mRight.determinant() > 0, 'right wing determinant must stay positive');
+    mBodyInv.copy(mBody).invert();
+    mLocal.multiplyMatrices(mBodyInv, mLeft);
+    mLocal.decompose(pos, quat, scale);
+    euler.setFromQuaternion(quat, 'XYZ');
+    assert.ok(Number.isFinite(euler.z), 'wing flap angle must remain finite');
+    return euler.z;
+  }
+
+  const results = [];
+  for (const startTime of [0, 30, 120, 300]) {
+    const scene = new THREE.Scene();
+    const alebrijes = createSoaringAlebrijes(scene, [jaguarDef]);
+    const { instancedMeshes } = collectBatches(scene);
+    const bodies = instancedMeshes.find(
+      (m) => m.count === 1 && m.material.emissiveIntensity === 1.65,
+    );
+    const wings = instancedMeshes.find((m) => m.count === 2);
+    assert.ok(bodies && wings);
+
+    if (startTime > 0) {
+      alebrijes.update(startTime);
+    }
+    const startPos = alebrijes.getPositionById(jaguarDef.id);
+    assert.ok(startPos);
+    const triggered = alebrijes.triggerSwoop(startPos.x, startPos.north, 0);
+    assert.deepEqual(triggered, [jaguarDef.id]);
+
+    let prevFlap = readLeftFlap(bodies, wings, 0);
+    let maxDelta = 0;
+    let halfCycles = 0;
+    for (let step = 1; step <= steps; step++) {
+      alebrijes.update(startTime + step * dt, dt);
+      const flap = readLeftFlap(bodies, wings, 0);
+      const delta = Math.abs(flap - prevFlap);
+      if (delta > maxDelta) maxDelta = delta;
+      if ((prevFlap <= 0 && flap > 0) || (prevFlap >= 0 && flap < 0)) {
+        halfCycles += 1;
+      }
+      prevFlap = flap;
+    }
+
+    assert.ok(
+      maxDelta > 0.05 && maxDelta <= maxAllowedDelta,
+      `startTime=${startTime}s peak wing delta ${maxDelta.toFixed(4)} rad exceeded bound ${maxAllowedDelta.toFixed(4)} rad`,
+    );
+    assert.ok(
+      Math.abs(halfCycles - expectedHalfCycles) <= 1.5,
+      `startTime=${startTime}s produced ${halfCycles} half-cycles (expected ~${expectedHalfCycles.toFixed(1)})`,
+    );
+    results.push({ startTime, maxDelta, halfCycles });
+    alebrijes.dispose();
+  }
+
+  const deltaSpread =
+    Math.max(...results.map((r) => r.maxDelta)) - Math.min(...results.map((r) => r.maxDelta));
+  assert.ok(
+    deltaSpread < 0.01,
+    `peak wing delta must be independent of session duration, got spread ${deltaSpread.toFixed(4)} rad`,
+  );
+});
+
+test('reduced-motion frozen ticks skip instanceMatrix uploads and syncDefinitions/negative dt keep wing phase finite without jumping', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene, district.alebrijes);
+  const { instancedMeshes } = collectBatches(scene);
+  const bodies = instancedMeshes.find(
+    (m) => m.count === district.alebrijes.length && m.material.emissiveIntensity === 1.65,
+  );
+  const wings = instancedMeshes.find((m) => m.count === district.alebrijes.length * 2);
+  const tails = instancedMeshes.find(
+    (m) => m.count === district.alebrijes.length && m.material.emissiveIntensity === 1.85,
+  );
+  assert.ok(bodies && wings && tails);
+
+  const mBody = new THREE.Matrix4();
+  const mBodyInv = new THREE.Matrix4();
+  const mWing = new THREE.Matrix4();
+  const mLocal = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+  function readFlap(idx) {
+    bodies.getMatrixAt(idx, mBody);
+    wings.getMatrixAt(idx * 2, mWing);
+    assert.ok(mWing.determinant() > 0);
+    mBodyInv.copy(mBody).invert();
+    mLocal.multiplyMatrices(mBodyInv, mWing);
+    mLocal.decompose(pos, quat, scale);
+    euler.setFromQuaternion(quat, 'XYZ');
+    return euler.z;
+  }
+
+  alebrijes.update(45.0, 0.016);
+  const flapAt45 = readFlap(0);
+  const versionsBeforeFrozen = [
+    bodies.instanceMatrix.version,
+    wings.instanceMatrix.version,
+    tails.instanceMatrix.version,
+  ];
+
+  // Frozen ticks (time === lastTime) with realDt = 0 and realDt > 0 must skip instanceMatrix uploads
+  for (let i = 0; i < 10; i++) {
+    alebrijes.update(45.0, i % 2 === 0 ? 0 : 0.016);
+  }
+  assert.deepEqual(
+    [bodies.instanceMatrix.version, wings.instanceMatrix.version, tails.instanceMatrix.version],
+    versionsBeforeFrozen,
+    'reduced-motion frozen ticks must skip instanceMatrix uploads',
+  );
+  assert.ok(Math.abs(readFlap(0) - flapAt45) < 1e-6);
+
+  // syncDefinitions resets lastTime = NaN before calling update(syncTime); wingPhase must stay finite and continuous
+  const clonedDefs = district.alebrijes.map((def) => ({ ...def }));
+  assert.equal(alebrijes.syncDefinitions(clonedDefs), true);
+  const flapAfterSync = readFlap(0);
+  assert.ok(Number.isFinite(flapAfterSync), 'wing flap must stay finite after syncDefinitions');
+  assert.ok(
+    Math.abs(flapAfterSync - flapAt45) < 1e-6,
+    `syncDefinitions must not jump wing phase (${flapAt45} vs ${flapAfterSync})`,
+  );
+
+  // Negative time delta clamps dtTime to 0 so wing phase does not jump or become NaN
+  alebrijes.update(44.5, 0.016);
+  const flapAfterBackward = readFlap(0);
+  assert.ok(Number.isFinite(flapAfterBackward), 'wing flap must stay finite on negative dt');
+  assert.ok(
+    Math.abs(flapAfterBackward - flapAfterSync) < 1e-6,
+    `negative dt must not jump wing phase (${flapAfterSync} vs ${flapAfterBackward})`,
+  );
+
+  alebrijes.dispose();
+});
