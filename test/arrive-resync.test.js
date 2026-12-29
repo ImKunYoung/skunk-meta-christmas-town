@@ -72,7 +72,11 @@ test('arrive() closes open @ mention popover during room-switch cleanup without 
 
   // Verify closeMentionPopover() clears candidates, hides popover, removes ARIA attrs,
   // and does not overwrite chatInput.value.
-  const closeMentionSrc = extractBlock(hudSessionSrc, 'function closeMentionPopover()');
+  const chatComposerPopoversSrc = readFileSync(
+    new URL('../src/chat-composer-popovers.js', import.meta.url),
+    'utf8',
+  );
+  const closeMentionSrc = extractBlock(chatComposerPopoversSrc, 'function closeMentionPopover()');
   assert.match(closeMentionSrc, /mentionCandidates\s*=\s*\[\]/);
   assert.match(closeMentionSrc, /chatMentionPopover\.hidden\s*=\s*true/);
   assert.match(closeMentionSrc, /chatMentionPopover\.replaceChildren\(\)/);

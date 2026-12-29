@@ -576,14 +576,18 @@ test('gather-all EN and KO localization keys are complete and well-formed', () =
 
 test('hud-session gates requestHostGatherAll, handles gather_rejected host_unavailable, and dismisses gather-invite on block', () => {
   const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const roomSwitcherSrc = fs.readFileSync(
+    new URL('../src/hud-room-switcher.js', import.meta.url),
+    'utf8',
+  );
 
-  const reqFn = hudSrc.match(/function requestHostGatherAll\(\)\s*\{[\s\S]*?\n {2}\}/);
-  assert.ok(reqFn, 'Expected requestHostGatherAll in src/hud-session.js');
+  const reqFn = roomSwitcherSrc.match(/function requestHostGatherAll\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(reqFn, 'Expected requestHostGatherAll in src/hud-room-switcher.js');
   assert.match(reqFn[0], /isLocalHostUnavailableForGather\(\)/);
   assert.match(reqFn[0], /gather\.hostUnavailableTitle/);
 
-  const rejectCase = hudSrc.match(/case 'gather_rejected':\s*\{[\s\S]*?break;\s*\}/);
-  assert.ok(rejectCase, 'Expected gather_rejected case in src/hud-session.js');
+  const rejectCase = roomSwitcherSrc.match(/case 'gather_rejected':\s*\{[\s\S]*?break;\s*\}/);
+  assert.ok(rejectCase, 'Expected gather_rejected case in src/hud-room-switcher.js');
   assert.match(rejectCase[0], /packet\.reason === 'host_unavailable'/);
   assert.match(rejectCase[0], /gather\.hostUnavailableTitle/);
   assert.match(rejectCase[0], /gather\.hostUnavailableDetail/);

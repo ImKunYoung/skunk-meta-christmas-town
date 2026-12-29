@@ -16,11 +16,12 @@ import { spots } from '../shared/navigation.js';
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import {
   applyMeetingNotesPacket,
+  createMeetingPacketBuffer,
   createPrivateMeetingRuntime,
+  dispatchMeetingActionPacket,
   MEETING_NOTES_ANNOUNCE_KEY,
   normalizeMeetingNotes,
 } from '../src/hud-meeting-runtime.js';
-import { createMeetingPacketBuffer, dispatchMeetingActionPacket } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
@@ -1429,10 +1430,13 @@ test('Meeting Notes preserves characters typed while autosave is in flight and s
 
 test('Meeting Notes surfaces offline toast/announcer and preserves unsaved state when WebSocket is closed', () => {
   setLocale('en');
-  const hudSessionSource = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const meetingRuntimeSource = readFileSync(
+    new URL('../src/hud-meeting-runtime.js', import.meta.url),
+    'utf8',
+  );
   assert.match(
-    hudSessionSource,
-    /function triggerMeetingNotesAction\(spotId, payload\) \{\s*return sendMeetingActionPacket\('meeting_notes', spotId, payload, \{\s*offlineTitleKey: 'meeting\.notesLabel',\s*offlineDedupeKey: 'meeting-notes',\s*\}\);\s*\}/,
+    meetingRuntimeSource,
+    /sendMeetingActionPacket\('meeting_notes', spotId, payload, \{\s*offlineTitleKey: 'meeting\.notesLabel',\s*offlineDedupeKey: 'meeting-notes',\s*\}\)/,
   );
 
   const consejo = spots.find((s) => s.id === 'meeting-consejo');

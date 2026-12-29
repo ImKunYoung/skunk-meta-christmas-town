@@ -5,8 +5,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { spots } from '../shared/navigation.js';
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
-import { createPrivateMeetingRuntime } from '../src/hud-meeting-runtime.js';
-import { createMeetingPacketBuffer, createVoiceZoneShellController } from '../src/hud-session.js';
+import {
+  createMeetingPacketBuffer,
+  createPrivateMeetingRuntime,
+} from '../src/hud-meeting-runtime.js';
+import { createVoiceZoneShellController } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 
 const root = new URL('../', import.meta.url);

@@ -1078,9 +1078,13 @@ test('hud-shell renders visible labels for room passcode inputs, avoids duplicat
   assert.match(hostStatusTag[0], /\bhidden\b/);
   assert.doesNotMatch(hostStatusTag[0], /\brole="(alert|status)"/);
   assert.doesNotMatch(hostStatusTag[0], /\baria-live=/);
+  const roomSwitcherSrc = fs.readFileSync(
+    new URL('../src/hud-room-switcher.js', import.meta.url),
+    'utf8',
+  );
   assert.match(
-    hudSrc,
-    /case 'room_settings':[\s\S]*?hudRoomController\?\.handleRoomSettingsUpdated\(\);/,
+    roomSwitcherSrc,
+    /function handleRoomSettingsPacket[\s\S]*?getHudRoomController\(\)\?\.handleRoomSettingsUpdated\(\);/,
   );
 
   const keys = [
@@ -1259,10 +1263,14 @@ test('hud-shell, main.js, hud-session.js, and EN/KO i18n wire locked arrival, in
   assert.doesNotMatch(hostErrorTag[0], /\brole="(alert|status)"/);
   assert.doesNotMatch(hostErrorTag[0], /\baria-live=/);
 
+  const roomSwitcherSrc = fs.readFileSync(
+    new URL('../src/hud-room-switcher.js', import.meta.url),
+    'utf8',
+  );
   assert.match(mainSrc, /else if \(current\.locked\)/);
   assert.match(mainSrc, /t\('room\.lockedNotice'/);
   assert.match(hudSrc, /case 'room_settings_rejected':/);
-  assert.match(hudSrc, /toast\.hostTransferredTitle/);
+  assert.match(roomSwitcherSrc, /toast\.hostTransferredTitle/);
   assert.match(hudSrc, /toast\.inviteCopiedLockedNote/);
   assert.match(hudSrc, /toast\.inviteCopiedPasscodeNote/);
   assert.match(hudSrc, /toast\.inviteCopiedLockedPasscodeNote/);

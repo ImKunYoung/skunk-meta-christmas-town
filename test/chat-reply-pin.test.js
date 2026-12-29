@@ -674,7 +674,7 @@ test('client renderer: shows Reply on all channels, renders inline quote & delet
 });
 
 test('pinned messages bar buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name in EN and KO', () => {
-  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/chat-pinned-bar.js', import.meta.url), 'utf8');
   const extractFunction = (name) => {
     const re = new RegExp(`function ${name}\\([\\s\\S]*?\\n {2}\\}`);
     const match = hudSrc.match(re);
@@ -988,7 +988,7 @@ function createInteractiveMockDocument() {
 }
 
 test('HUD renderPinnedMessagesBar preserves focus across expanded pin updates, last-item unpin, and 2->1 collapse', () => {
-  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/chat-pinned-bar.js', import.meta.url), 'utf8');
   const fnMatch = hudSrc.match(/function renderPinnedMessagesBar\(\) \{[\s\S]*?\n {2}\}/);
   assert.ok(fnMatch, 'Expected renderPinnedMessagesBar() in src/hud-session.js');
 
@@ -1124,7 +1124,7 @@ test('HUD renderPinnedMessagesBar preserves focus across expanded pin updates, l
 });
 
 test('HUD jumpToChatMessage transfers focus after search clear, tab switch, tombstone target, and missing line rerender', () => {
-  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/chat-pinned-bar.js', import.meta.url), 'utf8');
   const fnMatch = hudSrc.match(/function jumpToChatMessage\([\s\S]*?\n {2}\}/);
   assert.ok(fnMatch, 'Expected jumpToChatMessage() in src/hud-session.js');
 

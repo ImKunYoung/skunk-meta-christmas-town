@@ -732,6 +732,8 @@ test('startDirectMessage displays localized #chat-status and announces politely 
         setChatOpen: (open) => {
           chatOpened = open;
         },
+        roomPopoverController: null,
+        hudRoomSwitcher: null,
         roster: { closest: () => null },
         chatInput: {
           focus() {
@@ -1528,7 +1530,7 @@ test('updateMentionActiveOption toggles classes, aria-selected, and reuses the s
 });
 
 test('src/hud-session.js skips redundant mention rebuilds, patches active option in place, and coalesces/cancels rAF scrolling', () => {
-  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/chat-composer-popovers.js', import.meta.url), 'utf8');
   const fnNames = [
     'isMentionPopoverOpen',
     'cancelMentionScroll',
@@ -1541,8 +1543,9 @@ test('src/hud-session.js skips redundant mention rebuilds, patches active option
     'updateMentionAutocomplete',
   ];
   const extracted = fnNames.map((name) => {
-    const match = hudSrc.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n {2}\\}`));
-    assert.ok(match, `Expected ${name}() in src/hud-session.js`);
+    const indent = name === 'mentionCandidatesEqual' ? '' : '  ';
+    const match = hudSrc.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n${indent}\\}`));
+    assert.ok(match, `Expected ${name}() in src/chat-composer-popovers.js`);
     return match[0];
   });
   assert.match(
@@ -1552,7 +1555,7 @@ test('src/hud-session.js skips redundant mention rebuilds, patches active option
   );
   assert.match(
     hudSrc,
-    /else if \(event\.key === 'ArrowUp'\)[\s\S]*?updateMentionSelectionInPlace\(prevIndex, nextIndex\);/,
+    /if \(event\.key === 'ArrowUp'\)[\s\S]*?updateMentionSelectionInPlace\(prevIndex, nextIndex\);/,
     'ArrowUp handler must use updateMentionSelectionInPlace',
   );
 
@@ -1586,6 +1589,7 @@ test('src/hud-session.js skips redundant mention rebuilds, patches active option
   ]);
 
   const sandbox = {
+    doc,
     document: doc,
     chatMentionPopover,
     chatInput,
@@ -1600,9 +1604,11 @@ test('src/hud-session.js skips redundant mention rebuilds, patches active option
       return updateMentionActiveOption(...args);
     },
     self: { id: 'self-1', name: 'Alex' },
+    getSelf: () => sandbox.self,
     others,
     blockedPeers: new Set(),
     chatInputComposing: false,
+    isChatInputComposing: () => sandbox.chatInputComposing,
     mentionCandidates: [],
     mentionRange: null,
     mentionActiveIndex: 0,

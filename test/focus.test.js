@@ -26,7 +26,7 @@ import {
   wireFocusTrap,
 } from '../src/focus.js';
 import { createHudOverlayManager } from '../src/hud-controls.js';
-import { syncPhotoCaptureControls, syncRosterRowActionControls } from '../src/hud-session.js';
+import { syncPhotoCaptureControls } from '../src/hud-photo-shell.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
 import {
   beginNameplateFrame,
@@ -34,6 +34,7 @@ import {
   hideNameplate,
   positionNameplate,
 } from '../src/nameplate.js';
+import { syncRosterRowActionControls } from '../src/visitor-card.js';
 import { createLazyCharacterController } from '../src/world.js';
 
 function createFocusTrapHarness(elementIds = ['first', 'middle', 'last']) {
@@ -1158,20 +1159,25 @@ test('createLazyCharacterController forwards focusFallback to createCharacterSys
 
 test('src/hud-session.js wires focus restoration across custom status and visitor card hide paths', () => {
   const source = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const roomSwitcherSource = readFileSync(
+    new URL('../src/hud-room-switcher.js', import.meta.url),
+    'utf8',
+  );
   const visitorCardSource = readFileSync(
     new URL('../src/visitor-card.js', import.meta.url),
     'utf8',
   );
-  assert.doesNotMatch(source, /customStatusInput\.blur\s*\(/);
-  assert.match(source, /setElementHidden\(customStatusClear,/);
-  assert.match(source, /restoreFocusBeforeHide\(customStatusInput,/);
-  assert.match(source, /restoreFocusBeforeHide\(visitorCard\.item,/);
+  assert.doesNotMatch(roomSwitcherSource, /customStatusInput\.blur\s*\(/);
+  assert.match(roomSwitcherSource, /setElementHidden\(customStatusClear,/);
+  assert.match(roomSwitcherSource, /onDismissCustomStatusFocus\(customStatusInput,/);
+  assert.match(source, /onDismissCustomStatusFocus:\s*restoreFocusBeforeHide/);
+  assert.match(visitorCardSource, /restoreFocusBeforeHide\(visitorCard\.item,/);
   assert.match(
     visitorCardSource,
     /controls\.messageBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?startDirectMessage\(id\);\s*onAfterMessage\?\.\(id\);/,
   );
   assert.match(
-    source,
+    visitorCardSource,
     /bindVisitorControlHandlers\(visitorCard,\s*\{[\s\S]*?onAfterMessage:\s*\(\)\s*=>\s*\{\s*closeVisitorCard\(\{\s*restoreFocus:\s*false,\s*announce:\s*false\s*\}\);\s*\}/,
   );
 });
@@ -2076,12 +2082,16 @@ test('preserveFocusAcrossUpdate restores focus to resolved target, candidates, o
 
 test('src/hud-session.js wires shared focus helpers across Plaza chat dynamic flows', () => {
   const source = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const pinnedBarSource = readFileSync(
+    new URL('../src/chat-pinned-bar.js', import.meta.url),
+    'utf8',
+  );
   assert.match(source, /preserveFocusAcrossUpdate\(\s*chatDmThreads,/);
-  assert.match(source, /preserveFocusAcrossUpdate\(\s*chatPinnedList,/);
+  assert.match(pinnedBarSource, /preserveFocusAcrossUpdate\(\s*chatPinnedList,/);
   assert.match(source, /preserveFocusAcrossUpdate\(\s*chatLog,/);
   assert.match(source, /preserveFocusAcrossUpdate\(\s*line,/);
   assert.match(source, /preserveFocusAcrossUpdate\(\s*child,/);
-  assert.match(source, /focusElement\(\s*lineControl,/);
+  assert.match(pinnedBarSource, /focusElement\(\s*lineControl,/);
   assert.match(
     source,
     /createRoomTopicNoticeController\(\{[\s\S]*?fallbackCandidates:\s*\(\)\s*=>/,
@@ -2548,16 +2558,33 @@ test('Settings popover controls route focus to adjacent panel controls, active t
   );
   assert.equal(doc.activeElement, summary);
 
-  // 3. Verify src/hud-session.js wires setElementDisabled / helpers across all three HUD surfaces
-  const hudSource = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-  assert.match(hudSource, /setElementDisabled\(\s*settingsDesktopAlertsButton,\s*ui\.disabled,/);
-  assert.match(hudSource, /setElementDisabled\(\s*settingsRespawnButton,\s*!respawnEnabled,/);
-  assert.match(hudSource, /syncPhotoCaptureControls\(/);
-  assert.match(hudSource, /syncRosterRowActionControls\(/);
-  assert.doesNotMatch(hudSource, /settingsDesktopAlertsButton\.disabled\s*=/);
-  assert.doesNotMatch(hudSource, /settingsRespawnButton\.disabled\s*=/);
-  assert.doesNotMatch(hudSource, /photoShutter\.disabled\s*=/);
-  assert.doesNotMatch(hudSource, /photoCopy\.disabled\s*=/);
+  // 3. Verify HUD modules wire setElementDisabled / helpers across all three HUD surfaces
+  const settingsPopoverSource = readFileSync(
+    new URL('../src/hud-settings-popover.js', import.meta.url),
+    'utf8',
+  );
+  const photoShellSource = readFileSync(
+    new URL('../src/hud-photo-shell.js', import.meta.url),
+    'utf8',
+  );
+  const visitorCardSource = readFileSync(
+    new URL('../src/visitor-card.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    settingsPopoverSource,
+    /setElementDisabled\(\s*settingsDesktopAlertsButton,\s*ui\.disabled,/,
+  );
+  assert.match(
+    settingsPopoverSource,
+    /setElementDisabled\(\s*settingsRespawnButton,\s*!respawnEnabled,/,
+  );
+  assert.match(photoShellSource, /syncPhotoCaptureControls\(/);
+  assert.match(visitorCardSource, /syncRosterRowActionControls\(/);
+  assert.doesNotMatch(settingsPopoverSource, /settingsDesktopAlertsButton\.disabled\s*=/);
+  assert.doesNotMatch(settingsPopoverSource, /settingsRespawnButton\.disabled\s*=/);
+  assert.doesNotMatch(photoShellSource, /photoShutter\.disabled\s*=/);
+  assert.doesNotMatch(photoShellSource, /photoCopy\.disabled\s*=/);
 });
 
 test('District Map preserves focus across detail card action disabling/hiding, visitor disconnect, and sidebar jump disabling', () => {

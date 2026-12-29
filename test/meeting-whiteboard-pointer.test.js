@@ -20,12 +20,12 @@ import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import {
   applyMeetingPointerPacket,
   applyMeetingWhiteboardPacket,
+  createMeetingPacketBuffer,
   createPrivateMeetingRuntime,
   downsampleWhiteboardPoints,
   exportWhiteboardToPngDataUrl,
   renderWhiteboardCanvas,
 } from '../src/hud-meeting-runtime.js';
-import { createMeetingPacketBuffer } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
