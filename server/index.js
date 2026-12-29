@@ -3,11 +3,33 @@ import { isIPv4 } from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { listenerAuthorities } from './addresses.js';
-import { attachRoom } from './room.js';
+import {
+  attachRoom,
+  consumeToken,
+  createTokenBucket,
+  DEFAULT_FORWARDED_IP_HEADER,
+  refillTokenBucket,
+  resolveClientIp,
+} from './room.js';
 import { createStaticMiddleware } from './static.js';
 
+const DECK_UPLOAD_IP_RATE_INTERVAL_MS = 1_500;
+const DECK_UPLOAD_IP_RATE_BURST = 12;
+const MAX_DECK_UPLOAD_IP_RATE_ENTRIES = 1_024;
+
 export function createCityServer(publicOrigin = null, options = {}) {
-  const { distDir = fileURLToPath(new URL('../dist/', import.meta.url)), ...roomOptions } = options;
+  const {
+    distDir = fileURLToPath(new URL('../dist/', import.meta.url)),
+    deckUploadIpRateIntervalMs = DECK_UPLOAD_IP_RATE_INTERVAL_MS,
+    deckUploadIpRateBurst = DECK_UPLOAD_IP_RATE_BURST,
+    maxDeckUploadIpRateEntries = MAX_DECK_UPLOAD_IP_RATE_ENTRIES,
+    ...roomOptions
+  } = options;
+  const forwardedIpHeader = (
+    roomOptions.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
+  ).toLowerCase();
+  const maxDeckRateEntries = Math.max(1, maxDeckUploadIpRateEntries);
+  const deckUploadRateByIp = new Map();
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -28,6 +50,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
     capacityPerRoom: 24,
     maxRooms: 8,
   });
+  let authorizeMeetingDeckUpload = () => ({ status: 503, error: 'unavailable' });
   let uploadMeetingDeck = () => ({ status: 503, error: 'unavailable' });
   let resetMeetingDeck = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckAsset = () => null;
@@ -51,12 +74,16 @@ export function createCityServer(publicOrigin = null, options = {}) {
   });
   const MEETING_DECK_ROUTE = '/api/rooms/:roomId/meeting-spots/:spotId/deck';
 
-  function requireSameOriginDeckRequest(req, res, next) {
+  function requireSameOriginDeckOrigin(req, res, next) {
     res.setHeader('Cache-Control', 'no-store');
     if (!isSameOriginRequest(req)) {
       res.status(403).json({ error: 'forbidden_origin' });
       return;
     }
+    next();
+  }
+
+  function requireDeckSessionToken(req, res, next) {
     const sessionToken = req.get('x-coco-session-token');
     if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
       res.status(401).json({ error: 'unauthorized' });
@@ -64,6 +91,10 @@ export function createCityServer(publicOrigin = null, options = {}) {
     }
     res.locals.sessionToken = sessionToken;
     next();
+  }
+
+  function requireSameOriginDeckRequest(req, res, next) {
+    requireSameOriginDeckOrigin(req, res, () => requireDeckSessionToken(req, res, next));
   }
 
   function parseMeetingDeckBody(req, res, next) {
@@ -91,17 +122,82 @@ export function createCityServer(publicOrigin = null, options = {}) {
     );
   }
 
-  app.post(MEETING_DECK_ROUTE, requireSameOriginDeckRequest, parseMeetingDeckBody, (req, res) => {
-    sendMeetingDeckResult(
-      res,
-      uploadMeetingDeck({
-        roomId: req.params.roomId,
-        spotId: req.params.spotId,
-        sessionToken: res.locals.sessionToken,
-        body: req.body,
-      }),
-    );
-  });
+  function pruneDeckUploadRateEntries(now = performance.now(), maxEntries = maxDeckRateEntries) {
+    if (deckUploadIpRateIntervalMs <= 0 || deckUploadIpRateBurst <= 0) {
+      deckUploadRateByIp.clear();
+      return;
+    }
+    for (const [ip, bucket] of deckUploadRateByIp) {
+      refillTokenBucket(bucket, now);
+      if (bucket.tokens >= bucket.burst) {
+        deckUploadRateByIp.delete(ip);
+      }
+    }
+    while (deckUploadRateByIp.size > maxEntries) {
+      const oldestIp = deckUploadRateByIp.keys().next().value;
+      if (oldestIp === undefined) break;
+      deckUploadRateByIp.delete(oldestIp);
+    }
+  }
+
+  function consumeDeckUploadIpToken(ip, now = performance.now()) {
+    if (deckUploadIpRateIntervalMs <= 0 || deckUploadIpRateBurst <= 0) return true;
+    let bucket = deckUploadRateByIp.get(ip);
+    if (bucket) {
+      deckUploadRateByIp.delete(ip);
+      deckUploadRateByIp.set(ip, bucket);
+    } else {
+      if (deckUploadRateByIp.size >= maxDeckRateEntries) {
+        pruneDeckUploadRateEntries(now, maxDeckRateEntries - 1);
+      }
+      bucket = createTokenBucket(deckUploadIpRateBurst, deckUploadIpRateIntervalMs, now);
+      deckUploadRateByIp.set(ip, bucket);
+    }
+    return consumeToken(bucket, now);
+  }
+
+  function requireDeckUploadRateLimit(req, res, next) {
+    const proxied = Boolean(publicOrigin && req.headers.host === publicOrigin.host);
+    const ip = resolveClientIp(req, proxied, forwardedIpHeader);
+    if (!consumeDeckUploadIpToken(ip)) {
+      res.status(429).json({ error: 'rate_limited' });
+      return;
+    }
+    next();
+  }
+
+  function gateMeetingDeckUpload(req, res, next) {
+    const auth = authorizeMeetingDeckUpload({
+      roomId: req.params.roomId,
+      spotId: req.params.spotId,
+      sessionToken: res.locals.sessionToken,
+    });
+    if (auth.error) {
+      sendMeetingDeckResult(res, auth);
+      return;
+    }
+    next();
+  }
+
+  app.post(
+    MEETING_DECK_ROUTE,
+    requireSameOriginDeckOrigin,
+    requireDeckUploadRateLimit,
+    requireDeckSessionToken,
+    gateMeetingDeckUpload,
+    parseMeetingDeckBody,
+    (req, res) => {
+      sendMeetingDeckResult(
+        res,
+        uploadMeetingDeck({
+          roomId: req.params.roomId,
+          spotId: req.params.spotId,
+          sessionToken: res.locals.sessionToken,
+          body: req.body,
+        }),
+      );
+    },
+  );
   app.delete(MEETING_DECK_ROUTE, requireSameOriginDeckRequest, (req, res) => {
     sendMeetingDeckResult(
       res,
@@ -132,6 +228,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   const http = createServer(app);
   const roomManager = attachRoom(http, publicOrigin, roomOptions);
   getRoomsSummary = roomManager.getRoomsSummary;
+  authorizeMeetingDeckUpload = roomManager.authorizeMeetingDeckUpload;
   uploadMeetingDeck = roomManager.uploadMeetingDeck;
   resetMeetingDeck = roomManager.resetMeetingDeck;
   getMeetingDeckAsset = roomManager.getMeetingDeckAsset;
@@ -142,6 +239,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
       return getMeetingDeckMemoryBytes();
     },
     stop() {
+      deckUploadRateByIp.clear();
       roomManager.close();
       return new Promise((resolve) => http.close(resolve));
     },

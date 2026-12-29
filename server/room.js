@@ -202,7 +202,7 @@ const ROOM_IDLE_TTL_MS = 5_000;
 const JOIN_RATE_INTERVAL_MS = 2_000;
 const JOIN_RATE_BURST = 8;
 const MAX_JOIN_RATE_ENTRIES = 1_024;
-const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
+export const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
 const INVITE_RING_RADII = [0.9, 1.35, 1.85, 2.4, 3.0, 3.5];
 const INVITE_RING_SAMPLES = 16;
@@ -223,11 +223,11 @@ function samePose(player, x, north, floor, angle, sitting = Boolean(player.sitti
   );
 }
 
-function createTokenBucket(burst, interval, updatedAt, tokens = burst) {
+export function createTokenBucket(burst, interval, updatedAt, tokens = burst) {
   return { burst, interval, tokens, updatedAt };
 }
 
-function refillTokenBucket(bucket, now = performance.now()) {
+export function refillTokenBucket(bucket, now = performance.now()) {
   const elapsed = Math.max(0, now - bucket.updatedAt);
   bucket.tokens = Math.min(bucket.burst, bucket.tokens + elapsed / bucket.interval);
   bucket.updatedAt = now;
@@ -242,7 +242,7 @@ function takeToken(bucket) {
   bucket.tokens -= 1;
 }
 
-function consumeToken(bucket, now = performance.now()) {
+export function consumeToken(bucket, now = performance.now()) {
   if (!hasToken(bucket, now)) return false;
   takeToken(bucket);
   return true;
@@ -316,7 +316,7 @@ function isLoopback(ip) {
   return ip === '127.0.0.1' || ip === '::1';
 }
 
-function resolveClientIp(req, proxied, forwardedIpHeader) {
+export function resolveClientIp(req, proxied, forwardedIpHeader) {
   const remote = normalizeIp(req.socket?.remoteAddress) || 'unknown';
   if (!proxied || !isLoopback(remote) || !forwardedIpHeader) return remote;
   const raw = req.headers[forwardedIpHeader];
@@ -3221,7 +3221,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return spot;
     }
 
-    function authorizeMeetingDeckByToken(spotId, sessionToken, { allowHostBypass = false } = {}) {
+    function authorizeMeetingDeckByToken(
+      spotId,
+      sessionToken,
+      { allowHostBypass = false, consumeRateLimit = true } = {},
+    ) {
       const entry = findPeerBySessionToken(sessionToken);
       if (!entry) return { ok: false, response: { status: 401, error: 'unauthorized' } };
       const { peer } = entry;
@@ -3234,10 +3238,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
       ) {
         return { ok: false, response: { status: 403, error: 'presenter_locked' } };
       }
-      if (!consumeToken(peer.rateLimits.meetingDeck)) {
+      const allowed = consumeRateLimit
+        ? consumeToken(peer.rateLimits.meetingDeck)
+        : hasToken(peer.rateLimits.meetingDeck);
+      if (!allowed) {
         return { ok: false, response: { status: 429, error: 'rate_limited' } };
       }
       return { ok: true, peer, spot };
+    }
+
+    function authorizeMeetingDeckUpload(spotId, sessionToken) {
+      const auth = authorizeMeetingDeckByToken(spotId, sessionToken, { consumeRateLimit: false });
+      return auth.ok ? { status: 200 } : auth.response;
     }
 
     function handleMeetingSlide(peer, message) {
@@ -5015,6 +5027,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       remove,
       relayVoice,
       handleMessage,
+      authorizeMeetingDeckUpload,
       uploadMeetingDeck,
       resetMeetingDeckByToken,
       getMeetingDeckAsset,
@@ -5671,6 +5684,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return { ok: true, room };
   }
 
+  function authorizeMeetingDeckUpload({ roomId, spotId, sessionToken }) {
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.authorizeMeetingDeckUpload(spotId, sessionToken);
+  }
+
   function uploadMeetingDeck({ roomId, spotId, sessionToken, body }) {
     if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
       return { status: 401, error: 'unauthorized' };
@@ -5706,6 +5725,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   return {
     close,
     getRoomsSummary,
+    authorizeMeetingDeckUpload,
     uploadMeetingDeck,
     resetMeetingDeck,
     getMeetingDeckAsset,
