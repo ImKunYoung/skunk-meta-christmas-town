@@ -28,59 +28,6 @@ export function readWebglRendererInfo(gl) {
   }
 }
 
-function cleanField(value, fallback = 'unknown') {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed ? trimmed : fallback;
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value);
-  }
-  return fallback;
-}
-
-export function sanitizeDiagnosticsSnapshot(raw = {}) {
-  const source = raw && typeof raw === 'object' ? raw : {};
-  const snapshot = {
-    roomId: cleanField(source.roomId, 'main'),
-    connectionState: cleanField(source.connectionState, 'unknown'),
-    voiceStatus: cleanField(source.voiceStatus, 'unknown'),
-    micPermission: cleanField(source.micPermission, 'unknown'),
-    graphicsTier: cleanField(source.graphicsTier, 'unknown'),
-    bloom: typeof source.bloom === 'boolean' ? source.bloom : null,
-    webgl2: typeof source.webgl2 === 'boolean' ? source.webgl2 : null,
-    renderer: cleanField(source.renderer, 'unknown'),
-    viewport: cleanField(source.viewport, 'unknown'),
-    locale: cleanField(source.locale, 'unknown'),
-  };
-  if (typeof source.startupError === 'string' && source.startupError.trim()) {
-    snapshot.startupError = source.startupError.trim();
-  }
-  return snapshot;
-}
-
-export function formatDiagnosticsSnapshot(raw = {}) {
-  const s = sanitizeDiagnosticsSnapshot(raw);
-  const bloomText = s.bloom === null ? 'unknown' : s.bloom ? 'on' : 'off';
-  const webgl2Text = s.webgl2 === null ? 'unknown' : s.webgl2 ? 'yes' : 'no';
-  const lines = [
-    'Coco Land of the Dead - Diagnostics (non-PII)',
-    `Room: ${s.roomId}`,
-    `Connection: ${s.connectionState}`,
-    `Voice: ${s.voiceStatus}`,
-    `Mic permission: ${s.micPermission}`,
-    `Graphics: ${s.graphicsTier} (bloom: ${bloomText})`,
-    `WebGL 2: ${webgl2Text}`,
-    `Renderer: ${s.renderer}`,
-    `Viewport: ${s.viewport}`,
-    `Locale: ${s.locale}`,
-  ];
-  if (s.startupError) {
-    lines.push(`Startup error: ${s.startupError}`);
-  }
-  return lines.join('\n');
-}
-
 export async function copyTextToClipboard(
   text,
   {
@@ -131,50 +78,16 @@ export async function copyTextToClipboard(
   }
 }
 
-export function classifyStartupError(error, phase) {
-  const detail = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
-  if (phase === 'webgl' || detail.includes('webgl')) {
-    return {
-      retryable: true,
-      action: 'reload',
-      statusKey: 'status.webglError',
-      guideKey: 'status.webglGuide',
-      showDiagnostics: true,
-      errorCategory: 'webgl',
-    };
+export function formatViewportString(win = typeof window !== 'undefined' ? window : null) {
+  if (!win || !Number.isFinite(win.innerWidth) || !Number.isFinite(win.innerHeight)) {
+    return 'unknown';
   }
-  if (/draco|wasm|webassembly|decode/.test(detail)) {
-    return {
-      retryable: true,
-      action: 'retry',
-      statusKey: 'status.decodeError',
-      guideKey: null,
-      showDiagnostics: false,
-      errorCategory: 'decode',
-    };
-  }
-  if (
-    error instanceof TypeError ||
-    (typeof ProgressEvent !== 'undefined' && error instanceof ProgressEvent) ||
-    /fetch|network|http|status|load|abort|timeout/.test(detail)
-  ) {
-    return {
-      retryable: true,
-      action: 'retry',
-      statusKey: 'status.networkError',
-      guideKey: null,
-      showDiagnostics: false,
-      errorCategory: 'network',
-    };
-  }
-  return {
-    retryable: true,
-    action: 'retry',
-    statusKey: 'status.loadError',
-    guideKey: null,
-    showDiagnostics: false,
-    errorCategory: 'load',
-  };
+  const dpr =
+    Number.isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0 ? win.devicePixelRatio : 1;
+  const dprLabel = Number.isInteger(dpr)
+    ? String(dpr)
+    : dpr.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  return `${Math.round(win.innerWidth)}x${Math.round(win.innerHeight)} @${dprLabel}x`;
 }
 
 export function probeCanvasWebglInfo(doc = typeof document !== 'undefined' ? document : null) {
@@ -191,14 +104,10 @@ export function probeCanvasWebglInfo(doc = typeof document !== 'undefined' ? doc
   }
 }
 
-export function formatViewportString(win = typeof window !== 'undefined' ? window : null) {
-  if (!win || !Number.isFinite(win.innerWidth) || !Number.isFinite(win.innerHeight)) {
-    return 'unknown';
-  }
-  const dpr =
-    Number.isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0 ? win.devicePixelRatio : 1;
-  const dprLabel = Number.isInteger(dpr)
-    ? String(dpr)
-    : dpr.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
-  return `${Math.round(win.innerWidth)}x${Math.round(win.innerHeight)} @${dprLabel}x`;
-}
+export {
+  buildSupportIssueUrl,
+  classifyStartupError,
+  DEFAULT_SUPPORT_ISSUE_URL,
+  formatDiagnosticsSnapshot,
+  sanitizeDiagnosticsSnapshot,
+} from './diagnostics-report.js';

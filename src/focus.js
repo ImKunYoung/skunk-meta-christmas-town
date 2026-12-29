@@ -72,6 +72,17 @@ export function isFocusableElement(
   return true;
 }
 
+export function focusElement(
+  target,
+  { doc = typeof document !== 'undefined' ? document : null, preventScroll = true } = {},
+) {
+  const targetDoc =
+    doc ?? target?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  if (!isFocusableElement(target, targetDoc)) return false;
+  target.focus({ preventScroll });
+  return true;
+}
+
 export function restoreFocusBeforeHide(
   container,
   {
