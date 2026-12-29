@@ -1603,3 +1603,48 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
     /const reaction = world\.triggerEmote\(packet\.id,\s*packet\.emote,\s*others\.get\(packet\.id\)\);\s*playAlebrijeEmoteAudio\(reaction,\s*true\);/,
   );
 });
+
+test('getPositionById returns live coordinates without allocating, supports custom out target, and refreshes after syncDefinitions', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene, district.alebrijes);
+  alebrijes.update(2.25);
+
+  const allPositions = alebrijes.getPositions();
+  assert.ok(allPositions.length > 1);
+  const firstExpected = allPositions[0];
+  const secondExpected = allPositions[1];
+
+  const firstRef = alebrijes.getPositionById(firstExpected.id);
+  assert.ok(firstRef);
+  assert.deepEqual(firstRef, firstExpected);
+
+  // Subsequent lookup reuses the same scratch object reference (0 heap allocations)
+  const secondRef = alebrijes.getPositionById(secondExpected.id);
+  assert.equal(secondRef, firstRef, 'default getPositionById must reuse scratch object');
+  assert.deepEqual(secondRef, secondExpected);
+
+  // Explicit out target is populated and returned without mutating the internal scratch object
+  const customOut = { id: '', x: 0, north: 0, floor: 0 };
+  const returnedCustom = alebrijes.getPositionById(firstExpected.id, customOut);
+  assert.equal(returnedCustom, customOut);
+  assert.deepEqual(customOut, firstExpected);
+  assert.equal(secondRef.id, secondExpected.id);
+
+  // Unknown or missing IDs return null
+  assert.equal(alebrijes.getPositionById('alebrije-does-not-exist'), null);
+  assert.equal(alebrijes.getPositionById(null), null);
+  assert.equal(alebrijes.getPositionById(''), null);
+
+  // syncDefinitions refreshes the ID lookup map
+  const renamedDefs = district.alebrijes.map((def, idx) =>
+    idx === 0 ? { ...def, id: 'alebrije-renamed-test' } : { ...def },
+  );
+  assert.equal(alebrijes.syncDefinitions(renamedDefs), true);
+  assert.equal(alebrijes.getPositionById(firstExpected.id), null);
+  const renamedPos = alebrijes.getPositionById('alebrije-renamed-test');
+  assert.ok(renamedPos);
+  assert.equal(renamedPos.id, 'alebrije-renamed-test');
+  assert.ok(Number.isFinite(renamedPos.x) && Number.isFinite(renamedPos.north));
+
+  alebrijes.dispose();
+});

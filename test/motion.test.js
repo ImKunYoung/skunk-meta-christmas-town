@@ -355,3 +355,68 @@ test('executeTickStep invokes districtMap.syncTrackedNpcWaypoint after world.fra
 
   motion.dispose();
 });
+
+test('executeTickStep passes syncCharacterWaypoint: false to flushVisitorMoves during exploration only', () => {
+  const motion = createMotionController({ matchMedia: null });
+  const self = { x: 0, north: 0, floor: 0 };
+  const flushArgs = [];
+  const world = {
+    yaw: 0,
+    npcs: { getAgents: () => [] },
+    stepTransit() {},
+    resetRenderInfo() {},
+    frame() {},
+  };
+  const districtMap = {
+    flushVisitorMoves(...args) {
+      flushArgs.push(args);
+    },
+    syncTrackedNpcWaypoint() {},
+  };
+  const cocoAudio = { update() {} };
+
+  executeTickStep({
+    dt: 0.016,
+    time: 1000,
+    motion,
+    self,
+    riding: null,
+    modalOpen: false,
+    mapOpen: false,
+    world,
+    districtMap,
+    wayfinding: { syncFrame() {} },
+    cocoAudio,
+    voice: null,
+    others: null,
+    applyContinuousLook() {},
+    walk() {},
+    shouldCheckInteractions: () => false,
+    checkInteractions() {},
+  });
+  assert.deepEqual(flushArgs, [[{ syncCharacterWaypoint: false }]]);
+
+  flushArgs.length = 0;
+  executeTickStep({
+    dt: 0.016,
+    time: 1016,
+    motion,
+    self,
+    riding: null,
+    modalOpen: false,
+    mapOpen: true,
+    world,
+    districtMap,
+    wayfinding: { syncFrame() {} },
+    cocoAudio,
+    voice: null,
+    others: null,
+    applyContinuousLook() {},
+    walk() {},
+    shouldCheckInteractions: () => false,
+    checkInteractions() {},
+  });
+  assert.deepEqual(flushArgs, [[]]);
+
+  motion.dispose();
+});

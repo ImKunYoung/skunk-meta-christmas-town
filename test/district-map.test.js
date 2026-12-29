@@ -205,6 +205,8 @@ function setupDistrictMapHarness({
   getNpcs = null,
   getNpcById = null,
   getAlebrijes = null,
+  getAlebrijeById = null,
+  projectAlebrijeGround = undefined,
   discoveredSpots = new Set(),
   triggeredEvents = new Set(),
   metNpcs = new Set(),
@@ -343,6 +345,8 @@ function setupDistrictMapHarness({
     getNpcs,
     getNpcById,
     getAlebrijes,
+    getAlebrijeById,
+    ...(projectAlebrijeGround ? { projectAlebrijeGround } : {}),
     discoveredSpots,
     triggeredEvents,
     metNpcs,
@@ -2588,6 +2592,178 @@ test('Active NPC waypoint live-tracks patrolling residents with SVG threshold gu
     assert.equal(waypointChanges.at(-1), null);
   } finally {
     setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('exploration frame waypoint sync performs 1 getNpcById and 0 getNpcs calls per frame for Residents', () => {
+  const patrollingNpc = npcs.find((n) => Array.isArray(n.path) && n.path.length > 1) ?? npcs[0];
+  const staticStart = patrollingNpc.path?.[0] ?? [patrollingNpc.x, patrollingNpc.north];
+  const self = {
+    id: 'self',
+    name: 'Miguel',
+    color: '#ffd166',
+    x: staticStart[0] + 120,
+    north: staticStart[1] + 120,
+    floor: 0,
+    angle: 0,
+  };
+  const liveAgent = {
+    id: patrollingNpc.id,
+    x: staticStart[0],
+    north: staticStart[1],
+    floor: patrollingNpc.floor ?? 0,
+  };
+  let getNpcsCalls = 0;
+  let getNpcByIdCalls = 0;
+
+  const harness = setupDistrictMapHarness({
+    self,
+    getNpcs: () => {
+      getNpcsCalls += 1;
+      return [liveAgent];
+    },
+    getNpcById: (id) => {
+      getNpcByIdCalls += 1;
+      return liveAgent.id === id ? liveAgent : null;
+    },
+  });
+  const { map } = harness;
+
+  try {
+    map.setWaypoint({
+      kind: 'npc',
+      id: patrollingNpc.id,
+      title: localizeNpc(patrollingNpc, 'en').name,
+      x: liveAgent.x,
+      north: liveAgent.north,
+      floor: liveAgent.floor,
+    });
+    getNpcsCalls = 0;
+    getNpcByIdCalls = 0;
+
+    // Simulate 10 exploration frames: flushVisitorMoves({ syncCharacterWaypoint: false }), world moves NPC, syncTrackedNpcWaypoint()
+    for (let f = 0; f < 10; f += 1) {
+      map.flushVisitorMoves({ syncCharacterWaypoint: false });
+      liveAgent.x += 0.4;
+      map.syncTrackedNpcWaypoint();
+    }
+
+    assert.equal(getNpcsCalls, 0, 'exploration frames must make 0 getNpcs() scans');
+    assert.equal(
+      getNpcByIdCalls,
+      10,
+      'exploration frames must make exactly 1 getNpcById() call per frame',
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('tracked Alebrije waypoint uses getAlebrijeById with 0 getAlebrijes calls, skips sub-threshold projection, projects cumulative slow movement, and updates orbitFloor over void', () => {
+  const targetAl = alebrijes[0];
+  const staticPoint = resolveAlebrijeGroundPoint(targetAl);
+  const spotA = spots[0];
+  const self = {
+    id: 'self',
+    name: 'Miguel',
+    color: '#ffd166',
+    x: spotA.x + 150,
+    north: spotA.north + 150,
+    floor: 0,
+    angle: 0,
+  };
+  const liveAl = {
+    id: targetAl.id,
+    x: spotA.x,
+    north: spotA.north,
+    floor: 32.0,
+  };
+
+  let getAlebrijesCalls = 0;
+  let getAlebrijeByIdCalls = 0;
+  let projectCalls = 0;
+
+  const harness = setupDistrictMapHarness({
+    self,
+    getAlebrijes: () => {
+      getAlebrijesCalls += 1;
+      return [liveAl];
+    },
+    getAlebrijeById: (id) => {
+      getAlebrijeByIdCalls += 1;
+      return liveAl.id === id ? liveAl : null;
+    },
+    projectAlebrijeGround: (rx, rn, orbitFloor, fallback) => {
+      projectCalls += 1;
+      return projectAlebrijeGroundPoint(rx, rn, orbitFloor, fallback);
+    },
+  });
+  const { map } = harness;
+
+  try {
+    map.setWaypoint({
+      kind: 'alebrije',
+      id: targetAl.id,
+      title: localizeAlebrije(targetAl, 'en').name,
+      x: staticPoint.x,
+      north: staticPoint.north,
+      floor: staticPoint.floor,
+      orbitFloor: targetAl.cy,
+    });
+
+    // First exploration sync projects once via getAlebrijeById (0 getAlebrijes calls)
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(
+      getAlebrijesCalls,
+      0,
+      'must make 0 getAlebrijes() calls when getAlebrijeById is provided',
+    );
+    assert.equal(getAlebrijeByIdCalls, 1);
+    assert.equal(projectCalls, 1);
+
+    // Sub-threshold slow movements (< 0.25 m cumulative) skip projectAlebrijeGroundPoint
+    liveAl.x += 0.1;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 1, '0.1 m delta must skip ground projection');
+
+    liveAl.x += 0.1;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 1, '0.2 m cumulative delta must still skip ground projection');
+
+    // Crossing 0.25 m cumulative delta from last projected raw coordinates triggers projection
+    liveAl.x += 0.1;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 2, '0.3 m cumulative delta must trigger ground projection');
+    assert.equal(getAlebrijesCalls, 0);
+
+    // Moving over unstandable void falls back to static standable coordinates while updating orbitFloor
+    liveAl.x = 9999;
+    liveAl.north = 9999;
+    liveAl.floor = 41.5;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 3);
+    assert.equal(map.getWaypoint().x, staticPoint.x);
+    assert.equal(map.getWaypoint().north, staticPoint.north);
+    assert.equal(map.getWaypoint().floor, staticPoint.floor);
+    assert.equal(map.getWaypoint().orbitFloor, 41.5);
+
+    // Subsequent altitude-only change over void still updates orbitFloor once >= 0.25 m
+    liveAl.floor = 44.0;
+    map.flushVisitorMoves({ syncCharacterWaypoint: false });
+    map.syncTrackedNpcWaypoint();
+    assert.equal(projectCalls, 4);
+    assert.equal(map.getWaypoint().x, staticPoint.x);
+    assert.equal(map.getWaypoint().north, staticPoint.north);
+    assert.equal(map.getWaypoint().floor, staticPoint.floor);
+    assert.equal(map.getWaypoint().orbitFloor, 44.0);
+    assert.equal(getAlebrijesCalls, 0);
+  } finally {
     harness.cleanup();
   }
 });
