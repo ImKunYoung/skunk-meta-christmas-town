@@ -177,6 +177,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (maxConnectionsPerIp) roomOptions.maxConnectionsPerIp = maxConnectionsPerIp;
   const maxPlayersPerIp = parsePositiveInt(process.env.MAX_PLAYERS_PER_IP);
   if (maxPlayersPerIp) roomOptions.maxPlayersPerIp = maxPlayersPerIp;
+  if (process.env.WEBRTC_ICE_SERVERS) {
+    roomOptions.iceServers = process.env.WEBRTC_ICE_SERVERS;
+  } else if (process.env.WEBRTC_TURN_URL) {
+    const turnEntry = { urls: process.env.WEBRTC_TURN_URL };
+    if (process.env.WEBRTC_TURN_USERNAME) turnEntry.username = process.env.WEBRTC_TURN_USERNAME;
+    if (process.env.WEBRTC_TURN_CREDENTIAL) {
+      turnEntry.credential = process.env.WEBRTC_TURN_CREDENTIAL;
+    }
+    roomOptions.iceServers = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      turnEntry,
+    ];
+  }
   const port = Number(process.env.PORT ?? 4173);
   const { http, stop } = createCityServer(publicOrigin, roomOptions);
   http.listen(port, host, () =>

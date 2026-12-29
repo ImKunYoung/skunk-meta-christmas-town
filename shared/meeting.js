@@ -600,3 +600,206 @@ export function normalizeMeetingPointer(raw) {
     updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now(),
   };
 }
+
+export const MEETING_SCREEN_MAX_VIEWERS = 12;
+export const MEETING_SCREEN_MAX_TOTAL_BITRATE_BPS = 1_500_000;
+export const MEETING_SCREEN_MIN_VIEWER_BITRATE_BPS = 150_000;
+export const MEETING_SCREEN_DEFAULT_FPS = 30;
+export const MEETING_SCREEN_WS_NON_SIGNAL_MAX_BYTES = 2_048;
+export const MEETING_SCREEN_WS_MAX_PAYLOAD_BYTES = 16_384;
+export const MEETING_SCREEN_SDP_MAX_LENGTH = 12_000;
+export const MEETING_SCREEN_ICE_CANDIDATE_MAX_LENGTH = 2_048;
+export const MEETING_SCREEN_SESSION_ID_MAX_LENGTH = 64;
+export const MEETING_SCREEN_ACTIONS = Object.freeze(['start', 'stop', 'watch']);
+export const MEETING_SCREEN_SIGNAL_TYPES = Object.freeze(['offer', 'answer', 'ice']);
+export const DEFAULT_MEETING_ICE_SERVERS = Object.freeze([
+  Object.freeze({ urls: 'stun:stun.l.google.com:19302' }),
+  Object.freeze({ urls: 'stun:stun1.l.google.com:19302' }),
+]);
+
+const MEETING_SCREEN_ACTION_SET = new Set(MEETING_SCREEN_ACTIONS);
+const MEETING_SCREEN_SIGNAL_TYPE_SET = new Set(MEETING_SCREEN_SIGNAL_TYPES);
+const SAFE_ICE_URL_RE = /^(?:stuns?|turns?):[^\s]{1,256}$/i;
+
+function normalizeBoundedId(value, maxLength = MEETING_SCREEN_SESSION_ID_MAX_LENGTH) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLength) return '';
+  return trimmed;
+}
+
+export function validateMeetingScreenAction(message) {
+  if (!message || typeof message !== 'object') {
+    return { ok: false, error: 'screen_invalid' };
+  }
+  const action = message.action;
+  if (typeof action !== 'string' || !MEETING_SCREEN_ACTION_SET.has(action)) {
+    return { ok: false, error: 'screen_action_invalid' };
+  }
+  let sessionId = null;
+  if (message.sessionId !== undefined && message.sessionId !== null) {
+    const normalized = normalizeBoundedId(message.sessionId);
+    if (!normalized) {
+      return { ok: false, error: 'screen_session_invalid' };
+    }
+    sessionId = normalized;
+  }
+  return { ok: true, action, sessionId };
+}
+
+export function validateMeetingScreenSignal(message) {
+  if (!message || typeof message !== 'object') {
+    return { ok: false, error: 'signal_invalid' };
+  }
+  const targetId = normalizeBoundedId(message.targetId);
+  if (!targetId) {
+    return { ok: false, error: 'signal_target_invalid' };
+  }
+  const sessionId = normalizeBoundedId(message.sessionId);
+  if (!sessionId) {
+    return { ok: false, error: 'signal_session_invalid' };
+  }
+  const signalType = message.signalType;
+  if (typeof signalType !== 'string' || !MEETING_SCREEN_SIGNAL_TYPE_SET.has(signalType)) {
+    return { ok: false, error: 'signal_type_invalid' };
+  }
+  if (signalType === 'offer' || signalType === 'answer') {
+    const rawSdp = message.sdp;
+    if (!rawSdp || typeof rawSdp !== 'object') {
+      return { ok: false, error: 'signal_sdp_invalid' };
+    }
+    if (rawSdp.type !== signalType) {
+      return { ok: false, error: 'signal_sdp_type_mismatch' };
+    }
+    if (
+      typeof rawSdp.sdp !== 'string' ||
+      rawSdp.sdp.length === 0 ||
+      rawSdp.sdp.length > MEETING_SCREEN_SDP_MAX_LENGTH
+    ) {
+      return { ok: false, error: 'signal_sdp_size_invalid' };
+    }
+    return {
+      ok: true,
+      targetId,
+      sessionId,
+      signalType,
+      sdp: { type: signalType, sdp: rawSdp.sdp },
+    };
+  }
+  const rawCandidate = message.candidate;
+  if (rawCandidate === null) {
+    return {
+      ok: true,
+      targetId,
+      sessionId,
+      signalType: 'ice',
+      candidate: null,
+    };
+  }
+  if (!rawCandidate || typeof rawCandidate !== 'object') {
+    return { ok: false, error: 'signal_ice_invalid' };
+  }
+  if (
+    typeof rawCandidate.candidate !== 'string' ||
+    rawCandidate.candidate.length > MEETING_SCREEN_ICE_CANDIDATE_MAX_LENGTH
+  ) {
+    return { ok: false, error: 'signal_ice_size_invalid' };
+  }
+  let sdpMid = null;
+  if (rawCandidate.sdpMid !== undefined && rawCandidate.sdpMid !== null) {
+    if (typeof rawCandidate.sdpMid !== 'string' || rawCandidate.sdpMid.length > 64) {
+      return { ok: false, error: 'signal_ice_invalid' };
+    }
+    sdpMid = rawCandidate.sdpMid;
+  }
+  let sdpMLineIndex = null;
+  if (rawCandidate.sdpMLineIndex !== undefined && rawCandidate.sdpMLineIndex !== null) {
+    if (
+      !Number.isInteger(rawCandidate.sdpMLineIndex) ||
+      rawCandidate.sdpMLineIndex < 0 ||
+      rawCandidate.sdpMLineIndex > 32
+    ) {
+      return { ok: false, error: 'signal_ice_invalid' };
+    }
+    sdpMLineIndex = rawCandidate.sdpMLineIndex;
+  }
+  return {
+    ok: true,
+    targetId,
+    sessionId,
+    signalType: 'ice',
+    candidate: {
+      candidate: rawCandidate.candidate,
+      sdpMid,
+      sdpMLineIndex,
+    },
+  };
+}
+
+export function computeScreenShareViewerBitrate(
+  viewerCount,
+  totalBitrateBps = MEETING_SCREEN_MAX_TOTAL_BITRATE_BPS,
+) {
+  const safeTotal =
+    Number.isFinite(totalBitrateBps) && totalBitrateBps > 0
+      ? Math.round(totalBitrateBps)
+      : MEETING_SCREEN_MAX_TOTAL_BITRATE_BPS;
+  const count = Number.isFinite(viewerCount) && viewerCount >= 1 ? Math.floor(viewerCount) : 1;
+  const perViewer = Math.floor(safeTotal / count);
+  return Math.max(MEETING_SCREEN_MIN_VIEWER_BITRATE_BPS, Math.min(safeTotal, perViewer));
+}
+
+export function normalizeMeetingScreenShare(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const sessionId = normalizeBoundedId(raw.sessionId);
+  const presenterId = normalizeBoundedId(raw.presenterId);
+  if (!sessionId || !presenterId) return null;
+  return {
+    sessionId,
+    presenterId,
+    presenterName: typeof raw.presenterName === 'string' ? raw.presenterName.trim() : '',
+    startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : null,
+  };
+}
+
+function sanitizeIceServerEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const rawUrls = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+  const urls = rawUrls
+    .filter((u) => typeof u === 'string' && SAFE_ICE_URL_RE.test(u.trim()))
+    .map((u) => u.trim());
+  if (urls.length === 0) return null;
+  const sanitized = { urls: urls.length === 1 ? urls[0] : urls };
+  if (typeof entry.username === 'string' && entry.username.trim()) {
+    sanitized.username = entry.username.trim().slice(0, 256);
+  }
+  if (typeof entry.credential === 'string' && entry.credential.trim()) {
+    sanitized.credential = entry.credential.trim().slice(0, 256);
+  }
+  return sanitized;
+}
+
+export function parseIceServersConfig(raw) {
+  let list = null;
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      list = null;
+    }
+  }
+  if (!list) {
+    return DEFAULT_MEETING_ICE_SERVERS.map((entry) => ({ ...entry }));
+  }
+  const sanitized = [];
+  for (const item of list.slice(0, 8)) {
+    const clean = sanitizeIceServerEntry(item);
+    if (clean) sanitized.push(clean);
+  }
+  return sanitized.length > 0
+    ? sanitized
+    : DEFAULT_MEETING_ICE_SERVERS.map((entry) => ({ ...entry }));
+}
