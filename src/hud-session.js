@@ -114,9 +114,13 @@ import {
 import { createHudToastController } from './hud-toasts.js';
 import {
   getLocale,
+  hasDistrictKoData,
   hasLocaleData,
   hasLocaleMessages,
+  hasNpcDialogue,
+  loadDistrictKo,
   loadLocaleData,
+  loadNpcDialogue,
   localizeAlebrije,
   localizeBench,
   localizeCableCar,
@@ -1610,6 +1614,7 @@ export function createHudSession(bridge) {
   let drag;
   let stick;
   let activeAction = null;
+  let npcTalkPending = false;
   let actionCandidates = [];
   let activeActionIndex = -1;
   let manualSelectionId = null;
@@ -4357,6 +4362,12 @@ export function createHudSession(bridge) {
 
     // In-range Coco Skeleton NPCs
     const nearNpcs = world.npcs.nearbyNpcs(x, north, floor, 3.6);
+    if (nearNpcs.length > 0 && typeof loadNpcDialogue === 'function') {
+      const dialogueLocale = getLocale();
+      if (!hasNpcDialogue(dialogueLocale)) {
+        void loadNpcDialogue(dialogueLocale).catch(() => {});
+      }
+    }
     for (const npc of nearNpcs) {
       const locNpc = localizeNpc(npc.def);
       candidates.push({
@@ -4591,48 +4602,70 @@ export function createHudSession(bridge) {
     }
 
     if (act.type === 'npc') {
-      const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
-      const allowContext = act.npc.lineCursor > 0;
-      const speech = world.npcs.talk(act.npc, self.x, self.north, {
-        alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
-        discoveredSpots: allowContext ? discoveredSpots : null,
-        district: allowContext ? currentArea : '',
-        repeat: allowContext,
-      });
-      const npcId = act.npc?.def?.id ?? act.npc?.id;
-      const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
-      if (firstTime) {
-        metNpcs.add(npcId);
-        world.npcs?.syncMetNpcs?.(metNpcs);
-        persistJournalProgress();
-        districtMap?.syncProgress();
+      if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
+      const finishNpcTalk = () => {
+        if (!self) return;
+        const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
+        const allowContext = act.npc.lineCursor > 0;
+        const speech = world.npcs.talk(act.npc, self.x, self.north, {
+          alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
+          discoveredSpots: allowContext ? discoveredSpots : null,
+          district: allowContext ? currentArea : '',
+          repeat: allowContext,
+        });
+        const npcId = act.npc?.def?.id ?? act.npc?.id;
+        const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
+        if (firstTime) {
+          metNpcs.add(npcId);
+          world.npcs?.syncMetNpcs?.(metNpcs);
+          persistJournalProgress();
+          districtMap?.syncProgress();
+        }
+        const soundKind = speech.sound ?? speech.prop;
+        const dx = act.npc.x - self.x;
+        const dn = act.npc.north - self.north;
+        const horiz = Math.hypot(dx, dn);
+        const yaw = Number.isFinite(world.yaw) ? world.yaw : (self.angle ?? 0);
+        const rightX = Math.cos(yaw);
+        const rightN = -Math.sin(yaw);
+        const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
+        cocoAudio.playNpcTalkChime(soundKind, pan);
+        world.celebrate(
+          NPC_TALK_CELEBRATE[soundKind] ?? 'petal_whirl',
+          act.npc.x,
+          act.npc.north,
+          act.npc.floor,
+        );
+        showToast(
+          firstTime
+            ? t('toast.npcMetTitle', {
+                name: speech.name,
+                role: speech.role,
+                count: metNpcs.size,
+                total: npcs.length,
+              })
+            : `${speech.name} (${speech.role})`,
+          speech.text,
+        );
+      };
+      const dialogueLocale = typeof getLocale === 'function' ? getLocale() : 'en';
+      const dialogueReady =
+        typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
+      if (!dialogueReady && typeof loadNpcDialogue === 'function') {
+        if (typeof npcTalkPending !== 'undefined') npcTalkPending = true;
+        void loadNpcDialogue(dialogueLocale).then(
+          () => {
+            if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
+            if (typeof getLocale === 'function' && getLocale() !== dialogueLocale) return;
+            finishNpcTalk();
+          },
+          () => {
+            if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
+          },
+        );
+        return;
       }
-      const soundKind = speech.sound ?? speech.prop;
-      const dx = act.npc.x - self.x;
-      const dn = act.npc.north - self.north;
-      const horiz = Math.hypot(dx, dn);
-      const yaw = Number.isFinite(world.yaw) ? world.yaw : (self.angle ?? 0);
-      const rightX = Math.cos(yaw);
-      const rightN = -Math.sin(yaw);
-      const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-      cocoAudio.playNpcTalkChime(soundKind, pan);
-      world.celebrate(
-        NPC_TALK_CELEBRATE[soundKind] ?? 'petal_whirl',
-        act.npc.x,
-        act.npc.north,
-        act.npc.floor,
-      );
-      showToast(
-        firstTime
-          ? t('toast.npcMetTitle', {
-              name: speech.name,
-              role: speech.role,
-              count: metNpcs.size,
-              total: npcs.length,
-            })
-          : `${speech.name} (${speech.role})`,
-        speech.text,
-      );
+      finishNpcTalk();
       return;
     }
 
@@ -9426,10 +9459,18 @@ export function createHudSession(bridge) {
     if (!isReconnect) {
       setRequestedRoomOnJoin(currentRoomId);
     }
-    if (!hasLocaleData(getLocale())) {
-      void loadLocaleData(getLocale())
+    const activeLocale = getLocale();
+    if (!hasLocaleData(activeLocale)) {
+      void loadLocaleData(activeLocale)
         .then(() => {
           refreshHudDistrictLocale();
+        })
+        .catch(() => {});
+    }
+    if (activeLocale === 'ko' && !hasDistrictKoData()) {
+      void loadDistrictKo()
+        .then(() => {
+          if (getLocale() === 'ko') refreshHudDistrictLocale();
         })
         .catch(() => {});
     }
