@@ -619,7 +619,7 @@ test('updateRosterRowVoice shows Busy inline note, tooltips, and ARIA labels whi
 
 test('applyPresenceState routes Busy transitions to wayfinding.handlePeerBusy instead of handlePeerQuiet', () => {
   const fnMatch = hudSessionSrc.match(
-    /function applyPresenceState\(id, status, afk, statusText, statusEmoji\)\s*\{[\s\S]*?\n {2}\}/,
+    /function applyPresenceState\(id, status, afk, statusText, statusEmoji(?:, statusExpiresAt)?\)\s*\{[\s\S]*?\n {2}\}/,
   );
   assert.ok(fnMatch, 'Expected applyPresenceState in src/hud-session.js');
 

@@ -515,6 +515,11 @@ export const SPOT_KO = {
     subtitle: '북쪽 성소 순환 트램 승강장',
     action: '출발 종 울리고 트램 탑승 준비',
   },
+  'station-mirador-velas': {
+    name: 'Estación Mirador Velas 촛불 전망역',
+    subtitle: '촛불 성소 전망 계단 순환 트램 승강장',
+    action: '출발 종 울리고 트램 탑승 준비',
+  },
   'station-acantilado-noroeste': {
     name: 'Estación Acantilado Noroeste 북서쪽 절벽역',
     subtitle: '북서쪽 절벽 순환 트램 승강장',
@@ -528,6 +533,11 @@ export const SPOT_KO = {
   'station-mercado-oeste': {
     name: 'Estación Mercado Oeste 서쪽 시장역',
     subtitle: '서쪽 시장 순환 트램 승강장',
+    action: '출발 종 울리고 트램 탑승 준비',
+  },
+  'station-terrazas-oeste': {
+    name: 'Estación Terrazas Oeste 서쪽 테라스역',
+    subtitle: '서쪽 언덕 테라스 순환 트램 승강장',
     action: '출발 종 울리고 트램 탑승 준비',
   },
   'station-puerta-sur': {

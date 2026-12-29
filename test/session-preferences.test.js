@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { CUSTOM_STATUS_TEXT_MAX } from '../shared/presence.js';
+import { CUSTOM_STATUS_TEXT_MAX, MAX_STATUS_AUTO_CLEAR_MS } from '../shared/presence.js';
 import {
   DEFAULT_PRESENCE_STATUS,
   DEFAULT_QUIET_MODE,
   DEFAULT_STATUS_EMOJI,
+  DEFAULT_STATUS_EXPIRES_AT,
   DEFAULT_STATUS_TEXT,
   DEFAULT_TOUCH_MODE,
   loadSavedRooms,
@@ -16,6 +17,7 @@ import {
   parseSavedQuietMode,
   parseSavedRoomList,
   parseSavedStatusEmoji,
+  parseSavedStatusExpiresAt,
   parseSavedStatusText,
   parseSavedTouchMode,
   recordRecentRoom,
@@ -95,6 +97,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     status: DEFAULT_PRESENCE_STATUS,
     statusText: DEFAULT_STATUS_TEXT,
     statusEmoji: DEFAULT_STATUS_EMOJI,
+    statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
     touchMode: DEFAULT_TOUCH_MODE,
   });
 
@@ -120,6 +123,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     status: 'busy',
     statusText: 'Reviewing notes',
     statusEmoji: '🎯',
+    statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
     touchMode: 'pad',
   });
   assert.equal('afk' in loaded, false, 'Loaded preferences must never contain afk');
@@ -131,6 +135,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     status: 'busy',
     statusText: 'Reviewing notes',
     statusEmoji: '🎯',
+    statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
     touchMode: 'pad',
   });
 
@@ -144,6 +149,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     status: DEFAULT_PRESENCE_STATUS,
     statusText: 'Reviewing notes',
     statusEmoji: DEFAULT_STATUS_EMOJI,
+    statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
     touchMode: DEFAULT_TOUCH_MODE,
   });
 
@@ -153,6 +159,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     status: DEFAULT_PRESENCE_STATUS,
     statusText: DEFAULT_STATUS_TEXT,
     statusEmoji: DEFAULT_STATUS_EMOJI,
+    statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
     touchMode: DEFAULT_TOUCH_MODE,
   });
   assert.doesNotThrow(() =>
@@ -173,6 +180,7 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     status: DEFAULT_PRESENCE_STATUS,
     statusText: DEFAULT_STATUS_TEXT,
     statusEmoji: DEFAULT_STATUS_EMOJI,
+    statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
     touchMode: DEFAULT_TOUCH_MODE,
   });
   assert.doesNotThrow(() =>
@@ -184,6 +192,65 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
       touchMode: 'pad',
     }),
   );
+});
+
+test('loadSessionPreferences expires past statusExpiresAt on reload and clamps future values', () => {
+  const now = 1_700_000_000_000;
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+
+  assert.equal(parseSavedStatusExpiresAt(null, { now }), null);
+  assert.equal(parseSavedStatusExpiresAt('not-a-timestamp', { now }), null);
+  assert.equal(parseSavedStatusExpiresAt(String(now - 1000), { now }), null);
+  assert.equal(parseSavedStatusExpiresAt(String(now + 60_000), { now }), now + 60_000);
+  assert.equal(
+    parseSavedStatusExpiresAt(String(now + MAX_STATUS_AUTO_CLEAR_MS + 9999), { now }),
+    now + MAX_STATUS_AUTO_CLEAR_MS,
+  );
+
+  // Future expiry round-trips cleanly
+  saveSessionPreferences(
+    storage,
+    {
+      quietMode: true,
+      status: 'busy',
+      statusText: 'In a meeting',
+      statusEmoji: '📅',
+      statusExpiresAt: now + 30 * 60 * 1000,
+      touchMode: 'pad',
+    },
+    { now },
+  );
+  assert.equal(
+    store.get(SESSION_PREFERENCE_STORAGE_KEYS.statusExpiresAt),
+    String(now + 30 * 60 * 1000),
+  );
+  assert.deepEqual(loadSessionPreferences(storage, { now }), {
+    quietMode: true,
+    status: 'busy',
+    statusText: 'In a meeting',
+    statusEmoji: '📅',
+    statusExpiresAt: now + 30 * 60 * 1000,
+    touchMode: 'pad',
+  });
+
+  // Loading after expiry resets status, statusText, statusEmoji, and statusExpiresAt while keeping quietMode/touchMode
+  assert.deepEqual(loadSessionPreferences(storage, { now: now + 30 * 60 * 1000 }), {
+    quietMode: true,
+    status: DEFAULT_PRESENCE_STATUS,
+    statusText: DEFAULT_STATUS_TEXT,
+    statusEmoji: DEFAULT_STATUS_EMOJI,
+    statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+    touchMode: 'pad',
+  });
+
+  // Saving statusExpiresAt: null removes the storage key
+  saveSessionPreferences(storage, { statusExpiresAt: null }, { now });
+  assert.equal(store.has(SESSION_PREFERENCE_STORAGE_KEYS.statusExpiresAt), false);
 });
 
 test('hud-session.js hydrates saved preferences on fresh welcome without restoring stale afk or overwriting on disconnect/server updates', () => {
@@ -222,7 +289,7 @@ test('hud-session.js hydrates saved preferences on fresh welcome without restori
   );
   assert.match(
     sendPresenceSrc,
-    /if \(persist\)\s*\{\s*saveSessionPreferences\(getLocalStorage\(\),\s*\{\s*status,\s*statusText:\s*nextStatusText,\s*statusEmoji:\s*nextStatusEmoji,?\s*\}\);\s*\}/,
+    /if \(persist\)\s*\{\s*saveSessionPreferences\(getLocalStorage\(\),\s*\{\s*status,\s*statusText:\s*nextStatusText,\s*statusEmoji:\s*nextStatusEmoji,\s*statusExpiresAt:\s*nextStatusExpiresAt,?\s*\}\);\s*\}/,
   );
   assert.match(
     hudSessionSrc,
