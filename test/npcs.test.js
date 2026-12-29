@@ -3483,3 +3483,17 @@ test('all five instrument props preserve right-arm instrument poses during non-t
     }
   });
 });
+
+test('getAgentById returns live NPC agent reference in O(1) and null for unknown ids', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer);
+    const agents = sys.getAgents();
+    assert.ok(agents.length > 0);
+    for (const agent of agents) {
+      assert.equal(sys.getAgentById(agent.id), agent);
+    }
+    assert.equal(sys.getAgentById('npc-does-not-exist'), null);
+    assert.equal(sys.getAgentById(null), null);
+  });
+});

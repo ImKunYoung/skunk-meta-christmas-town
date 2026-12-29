@@ -163,6 +163,7 @@ import { loadSessionPreferences, saveSessionPreferences } from './session-prefer
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
+  isQuickJumpShortcut,
 } from './shortcuts.js';
 import {
   isCandleShrine,
@@ -1329,6 +1330,9 @@ export function createHudSession(bridge) {
       world?.setMeetingDeck?.(packet.spotId, nextDeck, nextIndex);
     }
     const needsFeedback = isMeetingPacketNearSelf(packet);
+    if (packet.type === 'meeting_pointer' && !needsFeedback && !privateZoneHud.getActiveZone()) {
+      return;
+    }
     meetingBuffer.enqueue(packet, {
       receivedAt: Date.now(),
       allowFeedback: needsFeedback,
@@ -5191,6 +5195,12 @@ export function createHudSession(bridge) {
           persistJournalProgress();
           districtMap?.syncProgress();
         }
+        if (npcId) {
+          const activeWaypoint = districtMap?.getWaypoint?.();
+          if (activeWaypoint?.kind === 'npc' && activeWaypoint.id === npcId) {
+            districtMap.clearWaypoint?.();
+          }
+        }
         const completedAllNpcs =
           firstTime && totalNpcs > 0 && prevMetCount < totalNpcs && metNpcs.size === totalNpcs;
         const soundKind = speech.sound ?? speech.prop;
@@ -5385,6 +5395,7 @@ export function createHudSession(bridge) {
           getSelf: () => self,
           getOthers: () => others,
           getNpcs: () => world.npcs?.getAgents() ?? [],
+          getNpcById: (id) => world.npcs?.getAgentById?.(id) ?? null,
           getAlebrijes: () => world.alebrijes?.getPositions?.() ?? [],
           isPeerBlocked: (id) => blockedPeers.has(id),
           discoveredSpots,
@@ -6350,6 +6361,7 @@ export function createHudSession(bridge) {
           t,
           getInviteContext: () => ({
             roomId: getActiveRoomId(),
+            topic: typeof roomSettings.topic === 'string' ? roomSettings.topic : '',
             locked: Boolean(roomSettings.locked),
             hasPasscode: Boolean(roomSettings.hasPasscode),
             buildUrl: (includeLocation) => buildCurrentInviteUrl({ includeLocation }),
@@ -6359,6 +6371,63 @@ export function createHudSession(bridge) {
       ),
     normalizeOpenOptions: ({ scope } = {}) => (scope ? { scope } : {}),
     openModal: (modal, options) => modal.open(options),
+  });
+
+  const quickJumpModal = registerLazyModalOverlay({
+    id: 'quick-jump',
+    controlsId: 'quick-jump-modal',
+    trigger: canvas,
+    getSyncTriggers: () => [],
+    getLoaderTriggers: () => [],
+    logLabel: 'quick jump',
+    errorPrefix: 'quickJump',
+    retryOpener: canvas,
+    loadModal: ({ isOpen, onClose }) =>
+      Promise.all([
+        import('./hud-modal-chrome.css'),
+        import('./quick-jump-modal.css'),
+        import('./quick-jump-modal.js'),
+      ]).then(([, , { createHudQuickJumpModal }]) =>
+        createHudQuickJumpModal({
+          container: hud,
+          isOpen,
+          onClose,
+          wireFocusTrap,
+          announcer,
+          t,
+          spots,
+          others,
+          blockedPeers,
+          getWayfinding: () => wayfinding,
+          getRoomSummary,
+          getActiveRoomId,
+          formatRoomName,
+          districtOf,
+          projectVisitorAvailability,
+          isOnline: () => Boolean(self && socket?.readyState === WebSocket.OPEN),
+          isQuietMode: () => Boolean(quietMode || self?.quietMode),
+          localizeSpot,
+          localizeRegion,
+          closeQuickJump: () => overlayManager.close('quick-jump', { reason: 'programmatic' }),
+          requestTeleport,
+          ensureDistrictMap,
+          toggleFollowVisitor,
+          ensureHudRoomSwitcher,
+          openRoomSwitcherRooms: (roomId) => {
+            overlayManager.open('room-switcher', { opener: hudRoomSummary });
+            void ensureHudRoomSwitcher().then((ctrl) => {
+              roomPresenceTabs?.selectTab?.('rooms');
+              ctrl?.switchRoom(roomId);
+            });
+          },
+        }),
+      ),
+    openModal: (modal, options) => {
+      modal.open(options);
+      void fetchRoomOccupancy().then(() => {
+        if (quickJumpModal.isOpen()) quickJumpModal.getInstance()?.refresh?.();
+      });
+    },
   });
 
   const visitorCardOverlay = overlayManager.register('visitor-action-card', {
@@ -6795,6 +6864,7 @@ export function createHudSession(bridge) {
       document.pointerLockElement === canvas ||
       controlsHelpModal.isOpen() ||
       inviteShareModal.isOpen() ||
+      quickJumpModal.isOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -11692,6 +11762,7 @@ export function createHudSession(bridge) {
         overlayManager.hasOpenOverlay() ||
         controlsHelpModal.isOpen() ||
         inviteShareModal.isOpen() ||
+        quickJumpModal.isOpen() ||
         districtMap?.isOpen() ||
         pendingMapOpen !== null
       )
@@ -11736,6 +11807,7 @@ export function createHudSession(bridge) {
     isInWorld: () => Boolean(self),
     isEditableTarget,
     hasShortcutModifier,
+    isQuickJumpShortcut,
     canUseCharacterShortcuts,
     isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
     isPhotoMode: () => photoMode,
@@ -11771,6 +11843,13 @@ export function createHudSession(bridge) {
     isControlsHelpOpen: controlsHelpModal.isOpen,
     closeControlsHelp: () => {
       overlayManager.close('controls-help', { reason: 'keyboard' });
+    },
+    openQuickJump: () => {
+      overlayManager.open('quick-jump', { opener: canvas });
+    },
+    isQuickJumpOpen: quickJumpModal.isOpen,
+    closeQuickJump: () => {
+      overlayManager.close('quick-jump', { reason: 'keyboard' });
     },
     canOpenChatWithEnter: (event) =>
       event.target === document.body || event.target === canvas || event.target === hudTitle,
@@ -11882,7 +11961,12 @@ export function createHudSession(bridge) {
       wayfinding.stopFollowing({ reason: 'escape' });
       return true;
     }
-    if (isEditableTarget(event.target) || controlsHelpModal.isOpen() || inviteShareModal.isOpen()) {
+    if (
+      isEditableTarget(event.target) ||
+      controlsHelpModal.isOpen() ||
+      inviteShareModal.isOpen() ||
+      (typeof quickJumpModal === 'object' && quickJumpModal?.isOpen())
+    ) {
       return false;
     }
     if (
@@ -12299,6 +12383,7 @@ export function createHudSession(bridge) {
         !overlayManager.hasOpenOverlay() &&
         !controlsHelpModal.isOpen() &&
         !inviteShareModal.isOpen() &&
+        !quickJumpModal.isOpen() &&
         !districtMap?.isOpen() &&
         pendingMapOpen === null,
     );
@@ -12377,6 +12462,7 @@ export function createHudSession(bridge) {
       overlayManager.hasOpenOverlay() ||
       controlsHelpModal.isOpen() ||
       inviteShareModal.isOpen() ||
+      quickJumpModal.isOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     ) {
@@ -12441,6 +12527,7 @@ export function createHudSession(bridge) {
           !overlayManager.hasOpenOverlay() &&
           !controlsHelpModal.isOpen() &&
           !inviteShareModal.isOpen() &&
+          !quickJumpModal.isOpen() &&
           !districtMap?.isOpen() &&
           pendingMapOpen === null
         ) {
@@ -12864,6 +12951,9 @@ export function createHudSession(bridge) {
     controlsHelpModal.getInstance()?.refreshDiagnostics?.();
     if (inviteShareModal.isOpen()) {
       inviteShareModal.getInstance()?.refresh?.();
+    }
+    if (quickJumpModal.isOpen()) {
+      quickJumpModal.getInstance()?.refresh?.();
     }
     updateHudRoomBadge();
     syncRoomModerationUI();

@@ -299,6 +299,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   } = options;
 
   const agents = [];
+  const agentsById = new Map();
   const musicalAgents = [];
   const batcher = createInstancedBatcher(scene, { colorMaterial: coatMat });
   const getBucketIndex = (geo, mat) => batcher.registerBucket(geo, mat);
@@ -382,6 +383,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       bF: 0,
     };
     agents.push(agent);
+    agentsById.set(agent.id, agent);
     if (isMusical) musicalAgents.push(agent);
   }
 
@@ -1179,6 +1181,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     return agents;
   }
 
+  function getAgentById(id) {
+    return agentsById.get(id) ?? null;
+  }
+
   function applySocialReaction(
     x,
     north,
@@ -1346,6 +1352,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     reactToTransitArrival,
     refreshLocale,
     getAgents,
+    getAgentById,
     isPlanningComplete,
     count: agents.length,
     setScale,
