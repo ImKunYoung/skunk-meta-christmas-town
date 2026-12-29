@@ -1142,7 +1142,7 @@ test('src/hud-session.js arrive() syncs visitors once via updatePresence on room
   );
 });
 
-test('unified transit hub pins render 65 non-station landmarks + 10 transit pins and reflect station discovery state', () => {
+test('unified transit hub pins render 71 non-station landmarks + 10 transit pins and reflect station discovery state', () => {
   const { doc, byId } = createMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;

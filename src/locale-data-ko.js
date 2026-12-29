@@ -515,6 +515,11 @@ export const SPOT_KO = {
     subtitle: '북쪽 성소 순환 트램 승강장',
     action: '출발 종 울리고 트램 탑승 준비',
   },
+  'station-mirador-velas': {
+    name: 'Estación Mirador Velas 촛불 전망역',
+    subtitle: '촛불 성소 전망 계단 순환 트램 승강장',
+    action: '출발 종 울리고 트램 탑승 준비',
+  },
   'station-acantilado-noroeste': {
     name: 'Estación Acantilado Noroeste 북서쪽 절벽역',
     subtitle: '북서쪽 절벽 순환 트램 승강장',
@@ -528,6 +533,11 @@ export const SPOT_KO = {
   'station-mercado-oeste': {
     name: 'Estación Mercado Oeste 서쪽 시장역',
     subtitle: '서쪽 시장 순환 트램 승강장',
+    action: '출발 종 울리고 트램 탑승 준비',
+  },
+  'station-terrazas-oeste': {
+    name: 'Estación Terrazas Oeste 서쪽 테라스역',
+    subtitle: '서쪽 언덕 테라스 순환 트램 승강장',
     action: '출발 종 울리고 트램 탑승 준비',
   },
   'station-puerta-sur': {
@@ -679,6 +689,26 @@ export const SPOT_KO = {
     name: '동쪽 6층 정상 테라스 별빛 화롯방',
     subtitle: '최상층 동쪽 카사 · 별빛 등불 화로 성소',
     action: '정상 화롯방 촛불 밝히기',
+  },
+  'casa-w2-hearth': {
+    name: '서쪽 2층 테라스 화롯방',
+    subtitle: '서쪽 2층 테라스 카사 · 따뜻한 돌화로 쉼터',
+    action: '서쪽 테라스 화로 곁에서 몸 녹이기',
+  },
+  'casa-e2-hearth': {
+    name: '동쪽 2층 테라스 화롯방',
+    subtitle: '동쪽 2층 테라스 카사 · 쌍등불 화로 사랑방',
+    action: '동쪽 테라스 화로 불꽃 돌보기',
+  },
+  'casa-alebrijes-hearth': {
+    name: '알레브리헤 길 화로 사랑방',
+    subtitle: '알레브리헤 오솔길 카사 · 기타 선율 화롯방',
+    action: '알레브리헤 길 화로 기타 화음 감상하기',
+  },
+  'casa-panteon-hearth': {
+    name: '판테온 길 화로 성소',
+    subtitle: '판테온 길목 카사 · 마리골드 촛불 성소',
+    action: '판테온 길 화로 촛불 밝히기',
   },
 };
 
@@ -861,4 +891,8 @@ export const BENCH_NAME_KO = {
   'casa-reloj-hearth-bench': '시계 골목 카사 화롯방 벤치',
   'casa-w6-hearth-bench': '서쪽 6층 정상 카사 화롯방 벤치',
   'casa-e6-hearth-bench': '동쪽 6층 정상 카사 화롯방 벤치',
+  'casa-w2-hearth-bench': '서쪽 2층 카사 화롯방 벤치',
+  'casa-e2-hearth-bench': '동쪽 2층 카사 화롯방 벤치',
+  'casa-alebrijes-hearth-bench': '알레브리헤 길 카사 화롯방 벤치',
+  'casa-panteon-hearth-bench': '판테온 길 카사 화로 벤치',
 };

@@ -949,7 +949,7 @@ test('nearestBoardable suppresses countdown ETAs and exposes instant station war
   assert.equal(
     stations.length,
     worldCounts.trolleyStations,
-    `expected ${worldCounts.trolleyStations} trolley stations including NW, West Mirador, South, and Lower City infill stops`,
+    `expected ${worldCounts.trolleyStations} trolley stations including Velas, NW, West Mirador, West Hills, South, and Lower City infill stops`,
   );
 
   // Unpaused at Estación Central still returns a numeric ETA countdown
@@ -1288,11 +1288,11 @@ test('large frame delta crossing multiple trolley stations docks at the earliest
 
   const byVehicle = Object.fromEntries(chimes);
   assert.equal(byVehicle['trolley-red'], 'central');
-  assert.equal(byVehicle['trolley-pink'], 'northwest');
+  assert.equal(byVehicle['trolley-pink'], 'velas');
   assert.equal(byVehicle['trolley-gold'], 'west');
 });
 
-test('all eight trolley stations support standability, platform matching, boarding, disembarking, ETA, and infill stair walking', () => {
+test('all ten trolley stations support standability, platform matching, boarding, disembarking, ETA, and infill stair walking', () => {
   const stations = transit.trolley.stations;
   assert.equal(
     stations.length,
@@ -1307,7 +1307,7 @@ test('all eight trolley stations support standability, platform matching, boardi
     `server vehicle metadata must sync all ${worldCounts.trolleyStations} stations`,
   );
 
-  // Verify max nonstop leg length is strictly below 275 m
+  // Verify max nonstop leg length is strictly below 205 m
   const loopLen = trolleyMeta.sampler.length;
   let maxLeg = 0;
   for (let i = 0; i < stations.length; i++) {
@@ -1317,7 +1317,7 @@ test('all eight trolley stations support standability, platform matching, boardi
     const leg = dt * loopLen;
     if (leg > maxLeg) maxLeg = leg;
   }
-  assert.ok(maxLeg < 275, `expected max nonstop leg < 275 m, got ${maxLeg.toFixed(1)} m`);
+  assert.ok(maxLeg < 205, `expected max nonstop leg < 205 m, got ${maxLeg.toFixed(1)} m`);
 
   // Verify canStand and findVehiclePlatform tolerances for every station
   for (const st of stations) {
@@ -1351,7 +1351,7 @@ test('all eight trolley stations support standability, platform matching, boardi
   let simTime = 0;
   for (
     let step = 0;
-    step < 1200 &&
+    step < 1400 &&
     (boardedIds.size < worldCounts.trolleyStations || waitedIds.size < worldCounts.trolleyStations);
     step++
   ) {
@@ -1462,6 +1462,39 @@ test('all eight trolley stations support standability, platform matching, boardi
   );
   assert.ok(Math.abs(southBottom.floor - 0) < 0.05);
   assert.equal(southBottom.region?.[0], 'Arrival Gate');
+
+  const velasBottom = walkTo(
+    [-2.0, 391.5, 23.8],
+    [
+      [-2.0, 387.4],
+      [-2.0, 372.2],
+      [-2.0, 357.0],
+      [-2.0, 341.0],
+      [-8.0, 341.0],
+    ],
+  );
+  assert.ok(Math.abs(velasBottom.floor - 11.7) < 0.05);
+  assert.equal(velasBottom.region?.[0], 'Gran Panteón de las Velas');
+
+  const westHillsBottom = walkTo(
+    [-148.5, 61.0, 10.8],
+    [
+      [-154.5, 61.0],
+      [-154.5, 65.2],
+      [-153.7, 79.8],
+      [-156.3, 79.8],
+      [-156.3, 65.2],
+      [-153.7, 65.2],
+      [-153.7, 79.8],
+      [-156.3, 79.8],
+      [-156.3, 65.2],
+      [-153.7, 65.2],
+      [-153.7, 80.5],
+      [-155.0, 83.0],
+    ],
+  );
+  assert.ok(Math.abs(westHillsBottom.floor - -3.6) < 0.05);
+  assert.equal(westHillsBottom.region?.[0], 'Plaza Abuelita');
 });
 
 test('riding a trolley or cable car into an undiscovered station discovers it and keeps disembark prompt intact', async () => {
@@ -1833,6 +1866,23 @@ test('West Mirador and Lower City infill stops provide < 60 m default-budget A* 
     worldCounts.transitPlatforms,
     `expected ${worldCounts.transitPlatforms} transit platforms`,
   );
+
+  // Verify cafe-velas and candlelit-shrine sit within 70 m (3D) of trolley:velas
+  const velasPlatform = platforms.find((p) => p.id === 'trolley:velas');
+  assert.ok(velasPlatform, 'expected trolley:velas platform');
+  for (const spotId of ['cafe-velas', 'candlelit-shrine']) {
+    const spot = spots.find((s) => s.id === spotId);
+    assert.ok(spot, `expected spot ${spotId}`);
+    const dist3d = Math.hypot(
+      spot.x - velasPlatform.x,
+      spot.north - velasPlatform.north,
+      spot.floor - velasPlatform.floor,
+    );
+    assert.ok(
+      dist3d < 70,
+      `expected ${spotId} within 70 m (3D) of trolley:velas, got ${dist3d.toFixed(1)} m`,
+    );
+  }
 
   const cases = [
     ['cafe-mirador-west', 'trolley:west-mirador'],

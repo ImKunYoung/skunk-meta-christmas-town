@@ -382,7 +382,7 @@ test('station-stair and terrace-bridge overlays pool into bounded draw calls wit
   assert.equal(built.group.children.length, 0);
 });
 
-test('trolley-infill-station overlays build pooled instanced station decks, canopies, and stairs for all four infill stops', () => {
+test('trolley-infill-station overlays build pooled instanced station decks, canopies, and stairs for all six infill stops', () => {
   const infillDefs = overlays.filter((o) => o.kind === 'trolley-infill-station');
   const expectedInfillCount = countOverlaysByKind('trolley-infill-station');
   assert.equal(

@@ -593,7 +593,7 @@ test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matchi
   assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
 });
 
-test('art/coco_world.py and art/coco_landmarks.py register all 34 runtime=True benches (12 hillside + 21 expansion + station-clock-bridge-bench) with exact ID parity against shared/district.json', () => {
+test('art/coco_world.py and art/coco_landmarks.py register all 38 runtime=True benches (12 hillside + 25 expansion + station-clock-bridge-bench) with exact ID parity against shared/district.json', () => {
   const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
   const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
   const expansionEntries = extractAssignedLiteral(cocoWorldSrc, 'EXPANSION_RUNTIME_BENCHES');

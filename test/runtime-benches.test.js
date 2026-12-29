@@ -45,7 +45,7 @@ test('createRuntimeBenches renders all runtime hillside, plaza, station balcony,
   assert.equal(scene.children.length, 0, 'dispose must remove runtime benches from scene');
 });
 
-test('createRuntimeBenches renders all 34 instances after Vite bench tuple compaction and expansion', () => {
+test('createRuntimeBenches renders all 38 instances after Vite bench tuple compaction and expansion', () => {
   const benchLabels = [];
   const labelIndex = new Map();
   const internLabel = (label) => {

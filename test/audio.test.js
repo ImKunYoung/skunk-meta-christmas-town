@@ -2940,7 +2940,7 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
     assert.ok(res.presence > 0, `overlay ${overlay.id} must receive presence > 0`);
   }
 
-  // All four trolley-infill-station overlays must derive station_promenade speakers from deck center
+  // All six trolley-infill-station overlays must derive station_promenade speakers from deck center
   // even when evaluated without spots
   const infillOverlays = district.overlays.filter((o) => o.kind === 'trolley-infill-station');
   const expectedInfillCount = countOverlaysByKind('trolley-infill-station');

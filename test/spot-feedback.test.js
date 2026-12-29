@@ -246,9 +246,11 @@ test('cable-car terminals show localized cable-car boarding copy while trolley s
     'grand-central-station',
     'station-mirador-este',
     'station-panteon-norte',
+    'station-mirador-velas',
     'station-acantilado-noroeste',
     'station-mirador-oeste',
     'station-mercado-oeste',
+    'station-terrazas-oeste',
     'station-puerta-sur',
     'station-ciudad-baja',
   ]);
