@@ -1240,3 +1240,415 @@ test('unified transit hub pins render 64 non-station landmarks + 10 transit pins
     globalThis.document = prevDoc;
   }
 });
+
+function createStackedPinHarness({ rect = { width: 744, height: 520 } } = {}) {
+  const { doc, byId } = createMockDom();
+  const extraIds = [
+    ['modal-map-clusters', 'g', false],
+    ['map-pin-picker', 'div', true],
+    ['map-pin-picker-title', 'strong', false],
+    ['map-pin-picker-close', 'button', false],
+    ['map-pin-picker-list', 'div', false],
+    ['map-search', 'input', false],
+    ['map-search-clear', 'button', true],
+    ['map-pan-north', 'button', false],
+    ['map-pan-south', 'button', false],
+    ['map-pan-west', 'button', false],
+    ['map-pan-east', 'button', false],
+  ];
+  for (const [id, tag, hidden] of extraIds) {
+    if (byId.has(id)) continue;
+    const el = doc.createElement(tag);
+    el.setAttribute('id', id);
+    el.hidden = hidden;
+    byId.set(id, el);
+    doc.body.append(el);
+  }
+  const modal = byId.get('district-map-modal');
+  const stage = byId.get('district-map-stage');
+  const svg = byId.get('district-map-svg');
+  const picker = byId.get('map-pin-picker');
+  const pickerList = byId.get('map-pin-picker-list');
+  const pickerClose = byId.get('map-pin-picker-close');
+  const pickerTitle = byId.get('map-pin-picker-title');
+  modal.append(stage, byId.get('map-filter-bar'), byId.get('map-search'));
+  stage.append(svg, picker, byId.get('map-detail-card'));
+  picker.append(pickerTitle, pickerClose, pickerList);
+  svg.append(
+    byId.get('modal-map-regions'),
+    byId.get('modal-map-landmarks'),
+    byId.get('modal-map-transit'),
+    byId.get('modal-map-clusters'),
+    byId.get('modal-map-visitors'),
+    byId.get('modal-map-waypoint'),
+    byId.get('modal-map-self'),
+  );
+
+  let currentRect = { left: 0, top: 0, ...rect };
+  svg.getBoundingClientRect = () => currentRect;
+  stage.getBoundingClientRect = () => currentRect;
+
+  // Populate filter chips so setFilter can toggle active state
+  const filterBar = byId.get('map-filter-bar');
+  for (const filterId of ['all', 'transit', 'cafes', 'shrines', 'shops']) {
+    const chip = doc.createElement('button');
+    chip.classList.add('map-filter-chip');
+    chip.dataset.filter = filterId;
+    chip.closest = (sel) => (sel === '.map-filter-chip' ? chip : null);
+    filterBar.append(chip);
+  }
+  filterBar.querySelectorAll = (sel) => (sel === '.map-filter-chip' ? filterBar.children : []);
+
+  return {
+    doc,
+    byId,
+    setRect(nextRect) {
+      currentRect = { left: 0, top: 0, ...nextRect };
+    },
+  };
+}
+
+function parseTranslateCoords(el) {
+  const match = (el.getAttribute('transform') ?? '').match(
+    /translate\(\s*([-\d.]+)\s+([-\d.]+)\s*\)/,
+  );
+  assert.ok(match, `expected translate() transform on pin ${el.getAttribute('data-pin-id')}`);
+  return { x: Number(match[1]), y: Number(match[2]) };
+}
+
+test('all static pins in shared/district.json are reachable at zoom 1.0, 2.3, and 6.0 on desktop (744x520) and touch (360x300)', () => {
+  const prevDoc = globalThis.document;
+  const geometry = buildMapGeometry();
+  const { vbW, vbH } = geometry.bounds;
+  const viewports = [
+    { name: 'desktop', width: 744, height: 520, isTouch: false },
+    { name: 'touch', width: 360, height: 300, isTouch: true },
+  ];
+  const zoomLevels = [1.0, 2.3, 6.0];
+  const mustVerifyIds = [
+    'spot-east-hills-central-overlook',
+    'spot-east-hills-lantern-step',
+    'spot-west-hills-summit-terrace',
+    'casa-arco-w',
+  ];
+
+  try {
+    setLocale('en');
+    for (const vp of viewports) {
+      const { doc, byId } = createStackedPinHarness({
+        rect: { width: vp.width, height: vp.height },
+      });
+      globalThis.document = doc;
+      const map = createDistrictMap({
+        geometry,
+        getSelf: () => ({
+          id: 'self',
+          name: 'Miguel',
+          color: '#ffd166',
+          x: 0,
+          north: 0,
+          floor: 0,
+          angle: 0,
+        }),
+        getOthers: () => new Map(),
+        discoveredSpots: new Set(),
+        triggeredEvents: new Set(),
+      });
+      map.open();
+
+      const landmarkPins = byId.get('modal-map-landmarks').children;
+      const transitPins = byId.get('modal-map-transit').children;
+      // Painter's order: landmarks painted first, transit painted on top
+      const paintedPins = [
+        ...landmarkPins.map((el) => ({
+          kind: 'spot',
+          id: el.getAttribute('data-pin-id'),
+          el,
+          hitRadius: 11,
+          ...parseTranslateCoords(el),
+        })),
+        ...transitPins.map((el) => ({
+          kind: 'transit',
+          id: el.getAttribute('data-pin-id'),
+          el,
+          hitRadius: 12,
+          ...parseTranslateCoords(el),
+        })),
+      ];
+      assert.ok(
+        paintedPins.length >= 65,
+        `expected at least 65 static pins, got ${paintedPins.length}`,
+      );
+
+      // Verify exact co-located East Hills landmarks fanned out deterministically with anchor ticks
+      const overlookPin = landmarkPins.find(
+        (p) => p.getAttribute('data-pin-id') === 'spot-east-hills-central-overlook',
+      );
+      const lanternPin = landmarkPins.find(
+        (p) => p.getAttribute('data-pin-id') === 'spot-east-hills-lantern-step',
+      );
+      assert.ok(overlookPin && lanternPin);
+      assert.notEqual(
+        overlookPin.getAttribute('transform'),
+        lanternPin.getAttribute('transform'),
+        'co-located East Hills landmarks must have distinct deterministic visual offsets',
+      );
+      assert.ok(
+        overlookPin.children.some((c) => c.classList.contains('pin-anchor-tick')),
+        'offset landmark pin must render an anchor tick back to its true coordinate',
+      );
+
+      for (const targetZoom of zoomLevels) {
+        // Reset and step zoom via zoom-in clicks until reaching targetZoom
+        byId.get('map-zoom-reset').dispatchEvent('click');
+        let curZoom = 1;
+        while (curZoom < targetZoom - 0.05) {
+          byId.get('map-zoom-in').dispatchEvent('click');
+          curZoom = Math.min(6, Number((curZoom * 1.4).toFixed(2)));
+        }
+
+        const svg = byId.get('district-map-svg');
+        const pinScale = Number(svg.style.getPropertyValue('--pin-scale') || '1');
+        const hitScale = Number(
+          svg.style.getPropertyValue(vp.isTouch ? '--pin-hit-scale' : '--pin-hit-scale-desktop') ||
+            '1',
+        );
+        const w = vbW / curZoom;
+        const h = vbH / curZoom;
+        assert.ok(w > 0 && h > 0);
+
+        const picker = byId.get('map-pin-picker');
+        const pickerList = byId.get('map-pin-picker-list');
+        const detailCard = byId.get('map-detail-card');
+        const detailTitle = byId.get('map-detail-title');
+
+        const verifiedMustIds = new Set();
+
+        for (const target of paintedPins) {
+          // Simulate pointer hit at target pin's center in SVG painter's order (topmost painted pin wins)
+          let topmostHit = null;
+          for (let i = paintedPins.length - 1; i >= 0; i -= 1) {
+            const candidate = paintedPins[i];
+            const effR = candidate.hitRadius * pinScale * hitScale;
+            if (Math.hypot(candidate.x - target.x, candidate.y - target.y) <= effR) {
+              topmostHit = candidate;
+              break;
+            }
+          }
+          assert.ok(
+            topmostHit,
+            `expected at least one hit circle covering ${target.id} at ${vp.name} zoom ${curZoom}`,
+          );
+
+          byId.get('district-map-stage').dispatchEvent('pointerdown', {
+            pointerType: vp.isTouch ? 'touch' : 'mouse',
+            button: 0,
+            target: topmostHit.el,
+          });
+          topmostHit.el.dispatchEvent('click');
+
+          if (picker.hidden) {
+            // Direct selection must have selected the target pin itself
+            assert.equal(detailCard.hidden, false);
+            assert.equal(
+              topmostHit.id,
+              target.id,
+              `direct click for ${target.id} at ${vp.name} zoom ${curZoom} must select ${target.id}, not ${topmostHit.id}`,
+            );
+          } else {
+            // Stacked picker must contain the target pin and selecting it opens its detail card
+            const matchingBtn = pickerList.children.find(
+              (btn) => btn.dataset.pinKind === target.kind && btn.dataset.pinId === target.id,
+            );
+            assert.ok(
+              matchingBtn,
+              `picker at ${vp.name} zoom ${curZoom} must list ${target.kind}:${target.id} when clicking topmost occluder ${topmostHit.id}`,
+            );
+            matchingBtn.dispatchEvent('click');
+            assert.equal(picker.hidden, true, 'selecting a picker item must close the picker');
+            assert.equal(detailCard.hidden, false, 'selecting a picker item must open detail card');
+            assert.ok(detailTitle.textContent.length > 0);
+          }
+
+          if (mustVerifyIds.includes(target.id)) {
+            verifiedMustIds.add(target.id);
+          }
+        }
+
+        for (const id of mustVerifyIds) {
+          assert.ok(
+            verifiedMustIds.has(id),
+            `must verify reachability of ${id} at ${vp.name} zoom ${curZoom}`,
+          );
+        }
+      }
+    }
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDoc;
+  }
+});
+
+test('isolated pins select directly, stacked picker sorts by elevation, updates badges on filter/search/zoom, and supports keyboard navigation and auto-dismiss', () => {
+  const prevDoc = globalThis.document;
+  const announcements = [];
+  try {
+    setLocale('en');
+    const { doc, byId } = createStackedPinHarness({ rect: { width: 744, height: 520 } });
+    globalThis.document = doc;
+    const discoveredSpots = new Set(['spot-east-hills-lantern-step']);
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => ({
+        id: 'self',
+        name: 'Miguel',
+        color: '#ffd166',
+        x: 0,
+        north: 0,
+        floor: 0,
+        angle: 0,
+      }),
+      getOthers: () => new Map(),
+      discoveredSpots,
+      triggeredEvents: new Set(),
+      announcer: {
+        announce(msg) {
+          announcements.push(msg);
+        },
+      },
+    });
+    map.open();
+
+    const picker = byId.get('map-pin-picker');
+    const pickerTitle = byId.get('map-pin-picker-title');
+    const pickerList = byId.get('map-pin-picker-list');
+    const detailCard = byId.get('map-detail-card');
+    const detailTitle = byId.get('map-detail-title');
+    const clustersLayer = byId.get('modal-map-clusters');
+    const landmarkPins = byId.get('modal-map-landmarks').children;
+
+    // 1. Stack indicator badges are rendered at default zoom
+    const initialBadgeCount = clustersLayer.children.length;
+    assert.ok(
+      initialBadgeCount > 0,
+      'expected compact stack indicator badges on overlapping clusters',
+    );
+
+    // 2. Clicking an isolated pin opens #map-detail-card directly without opening the picker
+    const isolatedPin = landmarkPins.find((p) => {
+      const label = p.getAttribute('aria-label') ?? '';
+      return !label.includes('overlapping');
+    });
+    assert.ok(isolatedPin, 'expected at least one isolated static pin at desktop zoom 1.0');
+    isolatedPin.dispatchEvent('click');
+    assert.equal(picker.hidden, true, 'isolated pin must not open stacked picker');
+    assert.equal(detailCard.hidden, false, 'isolated pin must open detail card directly');
+
+    // 3. Clicking East Hills co-located cluster opens elevation-sorted picker (12.6m above 1.8m)
+    const overlookPin = landmarkPins.find(
+      (p) => p.getAttribute('data-pin-id') === 'spot-east-hills-central-overlook',
+    );
+    assert.ok(overlookPin);
+    assert.ok(
+      (overlookPin.getAttribute('aria-label') ?? '').includes('Elev. +12.6m'),
+      'pin aria-label must announce formatted elevation',
+    );
+    assert.ok(
+      (overlookPin.getAttribute('aria-label') ?? '').includes('overlapping'),
+      'stacked pin aria-label must announce stack state',
+    );
+
+    overlookPin.dispatchEvent('click');
+    assert.equal(picker.hidden, false, 'overlapping cluster must open stacked picker');
+    assert.ok(pickerTitle.textContent.includes('By elevation'));
+
+    const itemIds = pickerList.children.map((btn) => btn.dataset.pinId);
+    const overlookIdx = itemIds.indexOf('spot-east-hills-central-overlook');
+    const lanternIdx = itemIds.indexOf('spot-east-hills-lantern-step');
+    assert.ok(
+      overlookIdx !== -1 && lanternIdx !== -1,
+      'picker must list both East Hills landmarks',
+    );
+    assert.ok(
+      overlookIdx < lanternIdx,
+      'higher-elevation East Hills Central Overlook (+12.6m) must appear above East Hills Lantern Step (+1.8m)',
+    );
+    assert.ok(
+      pickerList.children[overlookIdx].children[1].textContent.includes('+12.6m'),
+      'picker row must show formatted elevation',
+    );
+    assert.ok(
+      pickerList.children[lanternIdx].children[0].children[1].textContent.includes('Discovered'),
+      'picker row must show discovery status',
+    );
+    assert.equal(
+      doc.activeElement,
+      pickerList.children[0],
+      'opening picker must move focus to first entry',
+    );
+    assert.ok(
+      announcements.some((m) => m.includes('overlapping places')),
+      'opening picker must announce overlapping count',
+    );
+
+    // 4. Keyboard navigation: ArrowDown, ArrowUp, Escape restores focus to trigger pin
+    picker.dispatchEvent('keydown', { key: 'ArrowDown' });
+    assert.equal(doc.activeElement, pickerList.children[1], 'ArrowDown must advance focus');
+    picker.dispatchEvent('keydown', { key: 'ArrowUp' });
+    assert.equal(doc.activeElement, pickerList.children[0], 'ArrowUp must move focus back');
+    picker.dispatchEvent('keydown', { key: 'Escape' });
+    assert.equal(picker.hidden, true, 'Escape must close picker');
+    assert.equal(doc.activeElement, overlookPin, 'Escape must restore focus to triggering pin');
+
+    // 5. Enter on focused picker item selects it and opens detail card
+    overlookPin.dispatchEvent('keydown', { key: 'Enter' });
+    assert.equal(picker.hidden, false, 'Enter on stacked pin must open picker');
+    pickerList.children[overlookIdx].dispatchEvent('click');
+    assert.equal(picker.hidden, true);
+    assert.equal(detailCard.hidden, false);
+    assert.ok(detailTitle.textContent.includes('Overlook'));
+
+    // 6. Auto-dismiss on zoom, pan, filter change, outside click, and modal close
+    overlookPin.dispatchEvent('click');
+    assert.equal(picker.hidden, false);
+    byId.get('map-zoom-in').dispatchEvent('click');
+    assert.equal(picker.hidden, true, 'zoom must auto-dismiss picker');
+
+    overlookPin.dispatchEvent('click');
+    assert.equal(picker.hidden, false);
+    byId.get('map-pan-east').dispatchEvent('click');
+    assert.equal(picker.hidden, true, 'pan must auto-dismiss picker');
+
+    overlookPin.dispatchEvent('click');
+    assert.equal(picker.hidden, false);
+    const transitChip = byId
+      .get('map-filter-bar')
+      .children.find((c) => c.dataset.filter === 'transit');
+    byId.get('map-filter-bar').dispatchEvent('click', { target: transitChip });
+    assert.equal(picker.hidden, true, 'filter change must auto-dismiss picker');
+    assert.ok(
+      clustersLayer.children.length < initialBadgeCount,
+      'stack indicator badges must update when category filter changes',
+    );
+
+    // Restore All filter and test outside click + modal close dismissal
+    const allChip = byId.get('map-filter-bar').children.find((c) => c.dataset.filter === 'all');
+    byId.get('map-filter-bar').dispatchEvent('click', { target: allChip });
+    byId.get('map-zoom-reset').dispatchEvent('click');
+
+    overlookPin.dispatchEvent('click');
+    assert.equal(picker.hidden, false);
+    byId.get('district-map-modal').dispatchEvent('click', {
+      target: byId.get('district-map-stage'),
+    });
+    assert.equal(picker.hidden, true, 'outside click must auto-dismiss picker');
+
+    overlookPin.dispatchEvent('click');
+    assert.equal(picker.hidden, false);
+    map.close();
+    assert.equal(picker.hidden, true, 'modal close must auto-dismiss picker');
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDoc;
+  }
+});

@@ -2545,6 +2545,13 @@ test('private meeting spot anchors 6.2 m voice halo, hides badge and halo in Pho
     await page.locator('#map-toggle').dispatchEvent('click');
     await page.locator('#district-map-modal').waitFor({ state: 'visible', timeout: 20_000 });
     await page.locator(`[data-pin-id="${spotId}"]`).dispatchEvent('click');
+    const picker = page.locator('#map-pin-picker');
+    if (await picker.isVisible()) {
+      // Overlapping pins open the stacked pin picker; choose the requested pin from it.
+      await page
+        .locator(`#map-pin-picker-list [data-pin-id="${spotId}"]`)
+        .dispatchEvent('click', { timeout: 20_000 });
+    }
     await page.locator('#map-detail-warp').waitFor({ state: 'visible', timeout: 20_000 });
     await page.locator('#map-detail-warp').dispatchEvent('click');
     await page.locator('#district-map-modal').waitFor({ state: 'hidden', timeout: 20_000 });
