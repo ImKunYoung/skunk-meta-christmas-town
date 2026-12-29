@@ -278,3 +278,19 @@ export function applyReactionDelta(reactions, delta, { selfId = '', blockedPeers
   }
   return { reactions: next, changed: true };
 }
+
+export function computeReactionPan(listener, target, yaw, maxRange = Infinity) {
+  if (
+    !listener ||
+    !target ||
+    !Number.isFinite(listener.x + listener.north + target.x + target.north)
+  ) {
+    return null;
+  }
+  const dx = target.x - listener.x;
+  const dn = target.north - listener.north;
+  const horiz = Math.hypot(dx, dn);
+  if (horiz > maxRange) return null;
+  const viewYaw = Number.isFinite(yaw) ? yaw : 0;
+  return horiz > 0.01 ? ((dx * Math.cos(viewYaw) - dn * Math.sin(viewYaw)) / horiz) * 0.75 : 0;
+}

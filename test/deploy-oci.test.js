@@ -33,16 +33,27 @@ async function writeStub(binDir, name, script) {
   await chmod(filePath, 0o755);
 }
 
-async function createReleaseArchive(homeDir, sha) {
+const DEFAULT_PACKAGE_LOCK = '{"name":"coco-stub","lockfileVersion":3}\n';
+
+async function createReleaseArchive(homeDir, sha, { packageLock = DEFAULT_PACKAGE_LOCK } = {}) {
   const stageDir = await mkdtemp(path.join(tmpdir(), 'coco-stage-'));
   try {
     await writeFile(path.join(stageDir, 'package.json'), '{"name":"coco-stub"}\n', 'utf8');
+    await writeFile(path.join(stageDir, 'package-lock.json'), packageLock, 'utf8');
     const archivePath = path.join(homeDir, `.coco-${sha}.tgz`);
-    await execFileAsync('tar', ['-czf', archivePath, '-C', stageDir, 'package.json']);
+    await execFileAsync('tar', [
+      '-czf',
+      archivePath,
+      '-C',
+      stageDir,
+      'package.json',
+      'package-lock.json',
+    ]);
     const sha256 = createHash('sha256')
       .update(await readFile(archivePath))
       .digest('hex');
-    return { archivePath, sha256 };
+    const lockSha256 = createHash('sha256').update(packageLock).digest('hex');
+    return { archivePath, sha256, lockSha256 };
   } finally {
     await rm(stageDir, { recursive: true, force: true });
   }
@@ -61,11 +72,12 @@ async function createHarness({ curlScript = 'exit 0', extraStubs = {} } = {}) {
   const homeDir = path.join(sandbox, 'home');
   const binDir = path.join(sandbox, 'bin');
   const releasesDir = path.join(homeDir, 'coco', 'releases');
+  const depsCacheDir = path.join(homeDir, 'coco', 'deps-cache');
 
   await mkdir(homeDir, { recursive: true });
   await mkdir(binDir, { recursive: true });
 
-  await writeStub(binDir, 'npm', 'exit 0');
+  await writeStub(binDir, 'npm', 'mkdir -p node_modules\nexit 0');
   await writeStub(binDir, 'systemctl', 'exit 0');
   await writeStub(binDir, 'journalctl', 'exit 0');
   await writeStub(binDir, 'curl', curlScript);
@@ -79,6 +91,7 @@ async function createHarness({ curlScript = 'exit 0', extraStubs = {} } = {}) {
     homeDir,
     binDir,
     releasesDir,
+    depsCacheDir,
     currentLink: path.join(homeDir, 'coco', 'current'),
     orderFile: path.join(homeDir, 'coco', 'current-release-order'),
     async run(sha, expectedSha256, envOverrides = {}, releaseOrder = undefined) {
@@ -730,4 +743,299 @@ test('coco.yml deploy-oci enforces commit freshness before artifact download and
     /name: Install verified release on OCI\n\s+if:\s*steps\.freshness\.outputs\.should_deploy == 'true'/,
   );
   assert.match(deployJob, /bash -s -- \$\{GITHUB_SHA\} \$\{expected_sha256\} \$\{RELEASE_ORDER\}/);
+});
+
+test('reuses lockfile-keyed node_modules cache across deploys with zero npm invocations on cache hit', async () => {
+  const npmLog = 'npm.log';
+  const nodeMajor = process.versions.node.split('.')[0];
+  const harness = await createHarness({
+    extraStubs: {
+      npm: `printf '%s\\n' "$*" >> "$HOME/${npmLog}"
+mkdir -p node_modules/demo-pkg
+printf '%s\\n' "installed" > node_modules/demo-pkg/marker.txt
+exit 0`,
+    },
+  });
+  try {
+    const sha1 = makeSha('1');
+    const { sha256: digest1, lockSha256 } = await createReleaseArchive(harness.homeDir, sha1);
+    const res1 = await harness.run(sha1, digest1);
+    assert.equal(res1.code, 0, res1.stderr);
+
+    const expectedCacheKey = `node${nodeMajor}-${lockSha256}`;
+    const expectedCacheNodeModules = path.join(
+      harness.depsCacheDir,
+      expectedCacheKey,
+      'node_modules',
+    );
+    const active1 = await readlink(harness.currentLink);
+    assert.equal(await readlink(path.join(active1, 'node_modules')), expectedCacheNodeModules);
+    assert.equal(
+      (await readFile(path.join(active1, 'node_modules', 'demo-pkg', 'marker.txt'), 'utf8')).trim(),
+      'installed',
+    );
+
+    const npmCallsAfterFirst = (await readFile(path.join(harness.homeDir, npmLog), 'utf8'))
+      .trim()
+      .split('\n');
+    assert.deepEqual(npmCallsAfterFirst, ['ci --omit=dev --no-audit --no-fund']);
+
+    // Second deploy with identical package-lock.json must hit cache and skip npm completely
+    const sha2 = makeSha('2');
+    const { sha256: digest2 } = await createReleaseArchive(harness.homeDir, sha2);
+    const res2 = await harness.run(sha2, digest2);
+    assert.equal(res2.code, 0, res2.stderr);
+
+    const active2 = await readlink(harness.currentLink);
+    assert.notEqual(active2, active1);
+    assert.equal(await readlink(path.join(active2, 'node_modules')), expectedCacheNodeModules);
+    assert.equal(
+      (await readFile(path.join(active2, 'node_modules', 'demo-pkg', 'marker.txt'), 'utf8')).trim(),
+      'installed',
+    );
+
+    const npmCallsAfterSecond = (await readFile(path.join(harness.homeDir, npmLog), 'utf8'))
+      .trim()
+      .split('\n');
+    assert.equal(npmCallsAfterSecond.length, 1, 'expected zero npm invocations on cache hit');
+    assert.deepEqual(await readdir(harness.depsCacheDir), [expectedCacheKey]);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('populates a new cache entry on lockfile or Node major version change while retaining previous entries', async () => {
+  const npmLog = 'npm.log';
+  const harness = await createHarness({
+    extraStubs: {
+      node: `printf '%s\\n' "\${FAKE_NODE_MAJOR:-24}"`,
+      npm: `printf '%s\\n' "$*" >> "$HOME/${npmLog}"
+mkdir -p node_modules
+cp package-lock.json node_modules/lock-copy.json
+exit 0`,
+    },
+  });
+  try {
+    const lockV1 = '{"name":"coco-stub","lockfileVersion":3,"version":"1.0.0"}\n';
+    const lockV2 = '{"name":"coco-stub","lockfileVersion":3,"version":"2.0.0"}\n';
+
+    const sha1 = makeSha('1');
+    const { sha256: digest1, lockSha256: lockSha1 } = await createReleaseArchive(
+      harness.homeDir,
+      sha1,
+      { packageLock: lockV1 },
+    );
+    const res1 = await harness.run(sha1, digest1, { FAKE_NODE_MAJOR: '22', KEEP_RELEASES: '3' });
+    assert.equal(res1.code, 0, res1.stderr);
+    const active1 = await readlink(harness.currentLink);
+
+    // Modified package-lock.json creates a second cache entry
+    const sha2 = makeSha('2');
+    const { sha256: digest2, lockSha256: lockSha2 } = await createReleaseArchive(
+      harness.homeDir,
+      sha2,
+      { packageLock: lockV2 },
+    );
+    const res2 = await harness.run(sha2, digest2, { FAKE_NODE_MAJOR: '22', KEEP_RELEASES: '3' });
+    assert.equal(res2.code, 0, res2.stderr);
+    const active2 = await readlink(harness.currentLink);
+
+    // Same lockfile on a new Node major version creates a third cache entry
+    const sha3 = makeSha('3');
+    const { sha256: digest3 } = await createReleaseArchive(harness.homeDir, sha3, {
+      packageLock: lockV2,
+    });
+    const res3 = await harness.run(sha3, digest3, { FAKE_NODE_MAJOR: '24', KEEP_RELEASES: '3' });
+    assert.equal(res3.code, 0, res3.stderr);
+    const active3 = await readlink(harness.currentLink);
+
+    const key1 = `node22-${lockSha1}`;
+    const key2 = `node22-${lockSha2}`;
+    const key3 = `node24-${lockSha2}`;
+
+    assert.equal(
+      await readlink(path.join(active1, 'node_modules')),
+      path.join(harness.depsCacheDir, key1, 'node_modules'),
+    );
+    assert.equal(
+      await readlink(path.join(active2, 'node_modules')),
+      path.join(harness.depsCacheDir, key2, 'node_modules'),
+    );
+    assert.equal(
+      await readlink(path.join(active3, 'node_modules')),
+      path.join(harness.depsCacheDir, key3, 'node_modules'),
+    );
+
+    const cacheEntries = (await readdir(harness.depsCacheDir)).sort();
+    assert.deepEqual(cacheEntries, [key1, key2, key3].sort());
+
+    const npmCalls = (await readFile(path.join(harness.homeDir, npmLog), 'utf8'))
+      .trim()
+      .split('\n');
+    assert.equal(npmCalls.length, 3);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('removes temporary cache staging directory and leaves cache clean when npm ci fails', async () => {
+  const harness = await createHarness({
+    extraStubs: {
+      npm: `mkdir -p node_modules/partial-pkg
+echo "simulated npm ci failure" >&2
+exit 1`,
+    },
+  });
+  try {
+    const sha = makeSha('a');
+    const { sha256: digest } = await createReleaseArchive(harness.homeDir, sha);
+    const res = await harness.run(sha, digest);
+    assert.notEqual(res.code, 0);
+    assert.match(res.stderr, /simulated npm ci failure/);
+
+    assert.deepEqual(await readdir(harness.releasesDir), []);
+    assert.deepEqual(await readdir(harness.depsCacheDir), []);
+    const homeEntries = await readdir(harness.homeDir);
+    assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), false);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('preserves previous release node_modules cache on rollback after readiness probe failure', async () => {
+  const sha1 = makeSha('1');
+  const sha2 = makeSha('2');
+  const harness = await createHarness({
+    curlScript: `target=$(readlink -f "$HOME/coco/current")
+if [[ "$target" == */${sha2}.* ]]; then
+  exit 22
+fi
+test -f "$target/node_modules/pkg/ok.txt"
+exit 0`,
+    extraStubs: {
+      npm: `mkdir -p node_modules/pkg
+printf 'ok\\n' > node_modules/pkg/ok.txt
+exit 0`,
+    },
+  });
+  try {
+    const lockV1 = '{"name":"coco-stub","lockfileVersion":3,"rev":1}\n';
+    const lockV2 = '{"name":"coco-stub","lockfileVersion":3,"rev":2}\n';
+
+    const { sha256: digest1, lockSha256: lockSha1 } = await createReleaseArchive(
+      harness.homeDir,
+      sha1,
+      { packageLock: lockV1 },
+    );
+    const res1 = await harness.run(sha1, digest1, { KEEP_RELEASES: '1' });
+    assert.equal(res1.code, 0, res1.stderr);
+    const active1 = await readlink(harness.currentLink);
+
+    const { sha256: digest2, lockSha256: lockSha2 } = await createReleaseArchive(
+      harness.homeDir,
+      sha2,
+      { packageLock: lockV2 },
+    );
+    const res2 = await harness.run(sha2, digest2, { KEEP_RELEASES: '1' });
+    assert.equal(res2.code, 22);
+    assert.match(res2.stderr, /Rollback verified/);
+
+    // Current symlink rolled back and its cached node_modules still resolves cleanly
+    assert.equal(await readlink(harness.currentLink), active1);
+    assert.equal(
+      (await readFile(path.join(active1, 'node_modules', 'pkg', 'ok.txt'), 'utf8')).trim(),
+      'ok',
+    );
+
+    // No cache pruning runs on failed deploy; both cache entries remain until a healthy deploy
+    const nodeMajor = process.versions.node.split('.')[0];
+    const cacheEntries = (await readdir(harness.depsCacheDir)).sort();
+    assert.deepEqual(
+      cacheEntries,
+      [`node${nodeMajor}-${lockSha1}`, `node${nodeMajor}-${lockSha2}`].sort(),
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('prunes only unreferenced cache entries after health check and warns without failing on delete error', async () => {
+  const nodeMajor = process.versions.node.split('.')[0];
+  const staleUnremovable = `node${nodeMajor}-${'f'.repeat(64)}`;
+  const harness = await createHarness({
+    extraStubs: {
+      rm: `for arg in "$@"; do
+  if [[ "$arg" == */"${staleUnremovable}" ]]; then
+    echo "rm: cannot remove '$arg': Permission denied" >&2
+    exit 1
+  fi
+done
+exec /bin/rm "$@"`,
+    },
+  });
+  try {
+    const lockV1 = '{"name":"coco-stub","lockfileVersion":3,"rev":1}\n';
+    const lockV2 = '{"name":"coco-stub","lockfileVersion":3,"rev":2}\n';
+    const lockV3 = '{"name":"coco-stub","lockfileVersion":3,"rev":3}\n';
+
+    const sha1 = makeSha('1');
+    const { sha256: digest1, lockSha256: lockSha1 } = await createReleaseArchive(
+      harness.homeDir,
+      sha1,
+      { packageLock: lockV1 },
+    );
+    assert.equal((await harness.run(sha1, digest1, { KEEP_RELEASES: '1' })).code, 0);
+    const rel1 = await readlink(harness.currentLink);
+    await utimes(rel1, 1_700_000_100, 1_700_000_100);
+
+    const sha2 = makeSha('2');
+    const { sha256: digest2, lockSha256: lockSha2 } = await createReleaseArchive(
+      harness.homeDir,
+      sha2,
+      { packageLock: lockV2 },
+    );
+    assert.equal((await harness.run(sha2, digest2, { KEEP_RELEASES: '1' })).code, 0);
+    const rel2 = await readlink(harness.currentLink);
+    await utimes(rel2, 1_700_000_200, 1_700_000_200);
+
+    // Seed an unreferenced removable cache entry, an unremovable one, and an unrelated directory
+    const staleRemovable = `node${nodeMajor}-${'e'.repeat(64)}`;
+    await mkdir(path.join(harness.depsCacheDir, staleRemovable, 'node_modules'), {
+      recursive: true,
+    });
+    await mkdir(path.join(harness.depsCacheDir, staleUnremovable, 'node_modules'), {
+      recursive: true,
+    });
+    await mkdir(path.join(harness.depsCacheDir, 'manual-keep'), { recursive: true });
+
+    // Third deploy with KEEP_RELEASES=1 prunes rel1 -> lockSha1 becomes unreferenced and is pruned,
+    // while lockSha2 (retained rel2), lockSha3 (current rel3), and manual-keep are preserved.
+    const sha3 = makeSha('3');
+    const { sha256: digest3, lockSha256: lockSha3 } = await createReleaseArchive(
+      harness.homeDir,
+      sha3,
+      { packageLock: lockV3 },
+    );
+    const res3 = await harness.run(sha3, digest3, { KEEP_RELEASES: '1' });
+    assert.equal(res3.code, 0, res3.stderr);
+    assert.match(res3.stdout, new RegExp(`Deployed ${sha3}`));
+    assert.match(res3.stderr, /Warning: failed to remove unused deps cache/);
+
+    const active3 = await readlink(harness.currentLink);
+    assert.match(path.basename(active3), new RegExp(`^${sha3}\\..{6}$`));
+
+    const key1 = `node${nodeMajor}-${lockSha1}`;
+    const key2 = `node${nodeMajor}-${lockSha2}`;
+    const key3 = `node${nodeMajor}-${lockSha3}`;
+    const remainingCache = (await readdir(harness.depsCacheDir)).sort();
+    assert.equal(remainingCache.includes(key1), false, 'pruned release cache should be removed');
+    assert.equal(
+      remainingCache.includes(staleRemovable),
+      false,
+      'stale unreferenced cache should be removed',
+    );
+    assert.deepEqual(remainingCache, ['manual-keep', key2, key3, staleUnremovable].sort());
+  } finally {
+    await harness.cleanup();
+  }
 });
