@@ -328,6 +328,58 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
   );
   assert.deepEqual(queueFullWrongPass, missingErr);
 
+  // Concurrent burst exceeding maxConcurrentScrypt against both a locked passcode-protected
+  // unlisted room and a missing room must uniformly return room_not_found (close code 1008)
+  // and never leak join_rate_limited (close code 1013).
+  async function runConcurrentWrongPassKnocks(roomId, count, ip) {
+    const headers = { Host: 'town.example', 'X-Forwarded-For': ip };
+    const clients = [];
+    for (let i = 0; i < count; i += 1) {
+      const client = connectClient(srv.wsOrigin, pubOrigin, roomId, headers);
+      t.after(() => client.close(false));
+      clients.push(client);
+    }
+    await Promise.all(clients.map((client) => client.ready()));
+    return Promise.all(
+      clients.map(async (client, i) => {
+        const closePromise = once(client.ws, 'close');
+        const errPromise = client.nextPacket((p) => p.type === 'error');
+        client.send({
+          type: 'knock',
+          name: `BurstProbe${i}`,
+          passcode: 'wrong-passcode-marker',
+        });
+        const [err, [closeCode]] = await Promise.all([errPromise, closePromise]);
+        return { err, closeCode };
+      }),
+    );
+  }
+
+  // Default maxConcurrentScrypt is 2, so 3 concurrent knocks saturate scrypt slots
+  const burstCount = 3;
+  const unlistedBurst = await runConcurrentWrongPassKnocks(
+    'unlisted-locked-probe',
+    burstCount,
+    '10.0.9.5',
+  );
+  const missingBurst = await runConcurrentWrongPassKnocks(
+    'nonexistent-probe-room',
+    burstCount,
+    '10.0.9.6',
+  );
+  const unlistedOpenBurst = await runConcurrentWrongPassKnocks(
+    'unlisted-open-probe',
+    burstCount,
+    '10.0.9.7',
+  );
+  for (const results of [unlistedBurst, missingBurst, unlistedOpenBurst]) {
+    assert.equal(results.length, burstCount);
+    for (const { err, closeCode } of results) {
+      assert.deepEqual(err, missingErr);
+      assert.equal(closeCode, 1008);
+    }
+  }
+
   // Authorized knock with valid passcode sees real knock_queue_full after passcode verification
   const secondInvited = connectRoomClient(t, srv.origin, {
     roomId: 'unlisted-locked-probe',
@@ -370,6 +422,163 @@ test('unauthenticated knocks against unlisted rooms return uniform room_not_foun
   directJoin.send({ type: 'join', name: 'DirectGuest' });
   const directWelcome = await directJoin.nextPacket((p) => p.type === 'welcome');
   assert.equal(directWelcome.roomId, 'unlisted-open-probe');
+});
+
+test('missing and unlisted knocks equalize scrypt work only when passcode is non-empty and mask scrypt saturation', async (t) => {
+  const pubOrigin = 'https://town.example';
+  let verifyCalls = 0;
+  let releaseGate = null;
+  let gatePromise = null;
+  let targetVerifyCalls = 0;
+  let resolveTargetVerifyCalls = null;
+
+  function armGate(expectedCalls) {
+    targetVerifyCalls = expectedCalls;
+    gatePromise = new Promise((resolve) => {
+      releaseGate = resolve;
+    });
+    return new Promise((resolve) => {
+      resolveTargetVerifyCalls = resolve;
+    });
+  }
+
+  function disarmGate() {
+    const done = releaseGate;
+    releaseGate = null;
+    gatePromise = null;
+    targetVerifyCalls = 0;
+    resolveTargetVerifyCalls = null;
+    done?.();
+  }
+
+  const srv = await startTestServer({
+    publicOrigin: pubOrigin,
+    maxConcurrentScrypt: 2,
+    verifyPasscodeHash: async () => {
+      verifyCalls += 1;
+      if (targetVerifyCalls > 0 && verifyCalls >= targetVerifyCalls) {
+        const notify = resolveTargetVerifyCalls;
+        resolveTargetVerifyCalls = null;
+        targetVerifyCalls = 0;
+        notify?.();
+      }
+      if (gatePromise) {
+        await gatePromise;
+      }
+      return false;
+    },
+  });
+  t.after(() => srv.stop());
+  t.after(() => disarmGate());
+
+  const hostHeaders = { Host: 'town.example', 'X-Forwarded-For': '10.0.10.1' };
+  const unlistedHost = connectClient(srv.wsOrigin, pubOrigin, 'unlisted-scrypt-room', hostHeaders);
+  t.after(() => unlistedHost.close(true));
+  await unlistedHost.ready();
+  unlistedHost.send({ type: 'join', name: 'Host', unlisted: true, passcode: 'secret-pass' });
+  await unlistedHost.nextPacket((p) => p.type === 'welcome');
+  unlistedHost.send({ type: 'room_settings', locked: true });
+  await unlistedHost.nextPacket((p) => p.type === 'room_settings');
+
+  const listedHost = connectClient(srv.wsOrigin, pubOrigin, 'listed-scrypt-room', hostHeaders);
+  t.after(() => listedHost.close(true));
+  await listedHost.ready();
+  listedHost.send({ type: 'join', name: 'ListedHost', passcode: 'listed-pass' });
+  await listedHost.nextPacket((p) => p.type === 'welcome');
+  listedHost.send({ type: 'room_settings', locked: true });
+  await listedHost.nextPacket((p) => p.type === 'room_settings');
+
+  async function sendKnockAndWait(roomId, payload, ip) {
+    const client = connectClient(srv.wsOrigin, pubOrigin, roomId, {
+      Host: 'town.example',
+      'X-Forwarded-For': ip,
+    });
+    t.after(() => client.close(false));
+    await client.ready();
+    const closePromise = once(client.ws, 'close');
+    const errPromise = client.nextPacket((p) => p.type === 'error');
+    client.send({ type: 'knock', name: 'Probe', ...payload });
+    const [err, [closeCode]] = await Promise.all([errPromise, closePromise]);
+    return { err, closeCode };
+  }
+
+  // Empty passcode knocks on missing and unlisted rooms skip scrypt
+  verifyCalls = 0;
+  const emptyMissing = await sendKnockAndWait('nonexistent-scrypt-room', {}, '10.0.10.2');
+  const emptyUnlisted = await sendKnockAndWait(
+    'unlisted-scrypt-room',
+    { passcode: '   ' },
+    '10.0.10.2',
+  );
+  assert.equal(verifyCalls, 0);
+  assert.equal(emptyMissing.err.code, 'room_not_found');
+  assert.equal(emptyMissing.closeCode, 1008);
+  assert.equal(emptyUnlisted.err.code, 'room_not_found');
+  assert.equal(emptyUnlisted.closeCode, 1008);
+
+  // Non-empty passcode knock on missing room invokes dummy scrypt once
+  verifyCalls = 0;
+  const nonEmptyMissing = await sendKnockAndWait(
+    'nonexistent-scrypt-room',
+    { passcode: 'wrong-pass' },
+    '10.0.10.3',
+  );
+  assert.equal(verifyCalls, 1);
+  assert.equal(nonEmptyMissing.err.code, 'room_not_found');
+  assert.equal(nonEmptyMissing.closeCode, 1008);
+
+  // Helper to run maxConcurrentScrypt + 1 concurrent knocks while holding the scrypt gate
+  async function runSaturatedBurst(roomId, ip) {
+    verifyCalls = 0;
+    const slotsFilled = armGate(2);
+    const clients = [];
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        const client = connectClient(srv.wsOrigin, pubOrigin, roomId, {
+          Host: 'town.example',
+          'X-Forwarded-For': ip,
+        });
+        t.after(() => client.close(false));
+        clients.push(client);
+      }
+      await Promise.all(clients.map((client) => client.ready()));
+      const resultPromises = clients.map(async (client, i) => {
+        const closePromise = once(client.ws, 'close');
+        const errPromise = client.nextPacket((p) => p.type === 'error');
+        client.send({ type: 'knock', name: `Sat${i}`, passcode: 'wrong-pass' });
+        const [err, [closeCode]] = await Promise.all([errPromise, closePromise]);
+        return { code: err.code, closeCode };
+      });
+      // Wait deterministically until both scrypt slots are occupied and the 3rd
+      // overflow knock has already been rejected while the gate is still held.
+      await slotsFilled;
+      await Promise.race(resultPromises);
+      assert.equal(verifyCalls, 2);
+      disarmGate();
+      return await Promise.all(resultPromises);
+    } finally {
+      disarmGate();
+    }
+  }
+
+  const unlistedBurst = await runSaturatedBurst('unlisted-scrypt-room', '10.0.10.4');
+  assert.deepEqual(unlistedBurst, [
+    { code: 'room_not_found', closeCode: 1008 },
+    { code: 'room_not_found', closeCode: 1008 },
+    { code: 'room_not_found', closeCode: 1008 },
+  ]);
+
+  const missingBurst = await runSaturatedBurst('nonexistent-scrypt-room', '10.0.10.5');
+  assert.deepEqual(missingBurst, unlistedBurst);
+
+  // Listed locked passcode room still surfaces join_rate_limited (1013) on saturation
+  const listedBurst = await runSaturatedBurst('listed-scrypt-room', '10.0.10.6');
+  const listedSummary = listedBurst.map((r) => `${r.code}:${r.closeCode}`).sort();
+  assert.deepEqual(listedSummary, [
+    'invalid_passcode:1008',
+    'invalid_passcode:1008',
+    'join_rate_limited:1013',
+  ]);
 });
 
 test('kicked IP cannot knock on the room it was kicked from', async (t) => {

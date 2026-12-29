@@ -600,6 +600,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const playersByIp = new Map();
   const preJoinTimers = new Map();
   const missedPongs = new WeakMap();
+  const dummyKnockSalt = randomBytes(16).toString('hex');
+  const dummyKnockHash = randomBytes(32);
   let emptyRoomSeq = 0;
   let activeScryptOps = 0;
   let closed = false;
@@ -6293,19 +6295,41 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const rejectRoomNotFound = () => {
             rejectJoin(socket, 1008, 'room_not_found', 'This room is no longer available.');
           };
+          const passcode = sanitizePasscode(message.passcode);
+          const rejectRoomNotFoundTimingSafe = () => {
+            if (!passcode) {
+              rejectRoomNotFound();
+              return;
+            }
+            knockInFlight = true;
+            void (async () => {
+              try {
+                await runJoinScrypt(() =>
+                  verifyPasscodeHashBounded(passcode, dummyKnockSalt, dummyKnockHash),
+                );
+                if (closed || released || socket.readyState !== WebSocket.OPEN) return;
+                rejectRoomNotFound();
+              } catch {
+                if (!closed && !released && socket.readyState === WebSocket.OPEN) {
+                  rejectRoomNotFound();
+                }
+              } finally {
+                knockInFlight = false;
+              }
+            })();
+          };
           let existing = rooms.get(requestedRoomId);
           if (disposeRoomIfEmpty(existing)) {
             existing = undefined;
           }
           if (!existing || existing.players.size === 0) {
-            rejectRoomNotFound();
+            rejectRoomNotFoundTimingSafe();
             return;
           }
-          const passcode = sanitizePasscode(message.passcode);
           const isUnlistedRoom = existing.isUnlisted();
           if (isUnlistedRoom) {
             if (!existing.isLocked() || !existing.hasPasscode() || !passcode) {
-              rejectRoomNotFound();
+              rejectRoomNotFoundTimingSafe();
               return;
             }
           } else {
@@ -6368,6 +6392,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
                 const verified = await runJoinScrypt(() => existing.verifyPasscode(passcode));
                 if (closed || released || socket.readyState !== WebSocket.OPEN) return;
                 if (!verified.ok) {
+                  if (isUnlistedRoom || existing.isUnlisted()) {
+                    rejectRoomNotFound();
+                    return;
+                  }
                   rejectJoin(
                     socket,
                     verified.rejection.closeCode ?? 1013,
