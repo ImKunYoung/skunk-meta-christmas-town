@@ -716,6 +716,23 @@ export function createMeetingScreenShareController({
     }
   }
 
+  function handlePeerBlocked(peerId) {
+    if (typeof peerId !== 'string' || !peerId) return false;
+    if (role === 'presenter') {
+      if (closePresenterPeer(peerId)) {
+        rebalancePresenterBitrates();
+        emitState();
+        return true;
+      }
+      return false;
+    }
+    if (role === 'viewer' && presenterId === peerId) {
+      teardown({ emitStop: false });
+      return true;
+    }
+    return false;
+  }
+
   function reset() {
     teardown({ emitStop: false });
   }
@@ -729,6 +746,7 @@ export function createMeetingScreenShareController({
     handleSignalPacket,
     hydrateFromWelcome,
     handleZoneExit,
+    handlePeerBlocked,
     reset,
   };
 }

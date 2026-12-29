@@ -6229,6 +6229,9 @@ export function createPrivateMeetingRuntime({
     handleSelfAfk: () => {
       screenShare.stopShare({ emitStop: true });
     },
+    handlePeerBlocked: (peerId) => {
+      screenShare.handlePeerBlocked(peerId);
+    },
     setActiveZone: (zone) => {
       const prevZoneId = controller.getActiveZone()?.id ?? null;
       const nextZoneId = zone?.id ?? null;
