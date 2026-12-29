@@ -698,9 +698,9 @@ test('per-IP rate limiting throttles repeated unauthenticated chat asset upload 
 });
 
 test('chat asset upload validates omitted MIME, disallowed MIME, invalid base64, exact byte limit, and 4 MB JSON parser cap', async (t) => {
-  const { origin } = await startServer(t);
-  const p1 = await joinPeer(t, origin, 'P1');
-  const p2 = await joinPeer(t, origin, 'P2');
+  const { origin } = await startRoomServer(t);
+  const p1 = await joinRoomClient(t, origin, 'P1');
+  const p2 = await joinRoomClient(t, origin, 'P2');
 
   // Oversized JSON body (> 4 MB) -> 413 image_too_large from JSON body parser middleware.
   const parserTooLargeRes = await fetch(`${origin}/api/rooms/main/chat-assets`, {

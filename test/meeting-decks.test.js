@@ -2393,13 +2393,13 @@ test('meeting_deck update_alt broadcasts sanitized alt, preserves slide index, h
 });
 
 test('meeting deck upload validates omitted MIME, disallowed MIME, invalid base64, multi-slide cleanup, and JSON parser limits', async (t) => {
-  const { server, origin } = await startServer(t);
-  const p1 = await joinPeer(t, origin, 'P1');
-  const p2 = await joinPeer(t, origin, 'P2');
-  const p3 = await joinPeer(t, origin, 'P3');
-  await p1.teleportToSpot(CONSEJO.id);
-  await p2.teleportToSpot(CONSEJO.id);
-  await p3.teleportToSpot(CONSEJO.id);
+  const { server, origin } = await startRoomServer(t);
+  const p1 = await joinRoomClient(t, origin, 'P1');
+  const p2 = await joinRoomClient(t, origin, 'P2');
+  const p3 = await joinRoomClient(t, origin, 'P3');
+  await teleportToSpot(p1, CONSEJO.id);
+  await teleportToSpot(p2, CONSEJO.id);
+  await teleportToSpot(p3, CONSEJO.id);
 
   const postDeck = (peer, rawBody) =>
     fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
