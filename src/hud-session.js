@@ -1100,6 +1100,8 @@ export function createHudSession(bridge) {
   let settingsCaptionsButton = null;
   let settingsCaptionsLabel = null;
   let settingsCaptionsNote = null;
+  let settingsCaptionLanguageSelect = null;
+  let settingsCaptionLanguageError = null;
   let voiceRangeHint = null;
   const privateZoneBadge = get('private-zone-badge');
   const privateZoneLabel = get('private-zone-label');
@@ -1496,30 +1498,49 @@ export function createHudSession(bridge) {
     activeSpeakerHud.sync();
   });
   let liveCaptionsEnabled = readStorage(AUDIO_STORAGE_KEYS.liveCaptions) === 'on';
+  let captionLanguage = readStorage(AUDIO_STORAGE_KEYS.captionLanguage) || 'auto';
+  let captionLanguageUnsupportedTag = '';
   let liveCaptions = null;
   const ensureLiveCaptions = createDeferredLoader(
     () =>
-      import('./live-captions-hud.js').then(({ createLiveCaptionsSession }) => {
-        if (!liveCaptions) {
-          liveCaptions = createLiveCaptionsSession({
-            tray: voiceCaptionsTray,
-            list: voiceCaptionsList,
-            liveRegion: voiceCaptionsLive,
-            getSelf: () => self,
-            others,
-            getVoice: () => getVoice(),
-            getSocket: () => socket,
-            blockedPeers,
-            isQuietMode: () => quietMode,
-            isEnabled: () => liveCaptionsEnabled,
-            t,
-            getLocale,
-            localizeSpot,
-            doc: document,
-          });
-        }
-        return liveCaptions;
-      }),
+      Promise.all([import('./live-captions-hud.css'), import('./live-captions-hud.js')]).then(
+        ([, { createLiveCaptionsSession }]) => {
+          if (!liveCaptions) {
+            liveCaptions = createLiveCaptionsSession({
+              tray: voiceCaptionsTray,
+              list: voiceCaptionsList,
+              liveRegion: voiceCaptionsLive,
+              getSelf: () => self,
+              others,
+              getVoice: () => getVoice(),
+              getSocket: () => socket,
+              blockedPeers,
+              isQuietMode: () => quietMode,
+              isEnabled: () => liveCaptionsEnabled,
+              getLanguage: () => captionLanguage,
+              onLanguageChange: (val) => setCaptionLanguage(val),
+              onLanguageError: (tag) => {
+                captionLanguageUnsupportedTag = tag;
+                updateLiveCaptionsUI();
+              },
+              onReleaseFocus: releaseHudFocus,
+              onMountDrawer: (...els) => {
+                if (getLocale() !== 'en') {
+                  for (const el of els) {
+                    if (el) applyStaticLocale(el);
+                  }
+                }
+              },
+              onAnnounce: (msg) => announcer.announcePolite(msg),
+              t,
+              getLocale,
+              localizeSpot,
+              doc: document,
+            });
+          }
+          return liveCaptions;
+        },
+      ),
     { fallback: null, logLabel: 'live captions' },
   );
   if (liveCaptionsEnabled) {
@@ -3828,6 +3849,35 @@ export function createHudSession(bridge) {
         typeof (window.SpeechRecognition ?? window.webkitSpeechRecognition) === 'function';
       settingsCaptionsNote.hidden = supported;
       settingsCaptionsNote.textContent = t('hud.liveCaptionsUnsupportedCapture');
+    }
+    if (settingsCaptionLanguageSelect) {
+      settingsCaptionLanguageSelect.value = captionLanguage;
+    }
+    liveCaptions?.syncLanguageSelect(captionLanguage);
+    const errorMsg = captionLanguageUnsupportedTag
+      ? t('hud.captionLanguageUnsupported', { lang: captionLanguageUnsupportedTag })
+      : '';
+    if (settingsCaptionLanguageError) {
+      settingsCaptionLanguageError.textContent = errorMsg;
+      settingsCaptionLanguageError.hidden = !errorMsg;
+    }
+    liveCaptions?.hud.setLanguageError(errorMsg);
+  }
+
+  function setCaptionLanguage(nextLang) {
+    const normalized = typeof nextLang === 'string' && nextLang.trim() ? nextLang.trim() : 'auto';
+    const changed = captionLanguage !== normalized;
+    captionLanguage = normalized;
+    captionLanguageUnsupportedTag = '';
+    writeStorage(AUDIO_STORAGE_KEYS.captionLanguage, normalized);
+    updateLiveCaptionsUI();
+    liveCaptions?.capture.refreshLanguage();
+    if (changed) {
+      announcer.announcePolite(
+        t('hud.captionLanguageChangedAnnounce', {
+          lang: normalized === 'auto' ? t('hud.captionLanguageAuto') : normalized,
+        }),
+      );
     }
   }
 
@@ -6237,6 +6287,8 @@ export function createHudSession(bridge) {
             settingsCaptionsButton = get('settings-captions-toggle');
             settingsCaptionsLabel = get('settings-captions-label');
             settingsCaptionsNote = get('settings-captions-note');
+            settingsCaptionLanguageSelect = get('settings-caption-language');
+            settingsCaptionLanguageError = get('settings-caption-language-error');
             settingsPanelAudio = get('settings-panel-audio');
             settingsPanelDisplay = get('settings-panel-display');
             settingsRespawnButton = get('settings-respawn');
@@ -12044,6 +12096,9 @@ export function createHudSession(bridge) {
       setLiveCaptionsEnabled(!liveCaptionsEnabled);
       releaseHudFocus(event);
     });
+    settingsCaptionLanguageSelect?.addEventListener('change', () => {
+      setCaptionLanguage(settingsCaptionLanguageSelect.value);
+    });
     shortcutsButton?.addEventListener('click', (event) => {
       setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
       releaseHudFocus(event);
@@ -13849,6 +13904,7 @@ export function createHudSession(bridge) {
     updateTouchModeButton();
     privateZoneHud.refreshLocale();
     activeSpeakerHud.refreshLocale();
+    updateLiveCaptionsUI();
     liveCaptions?.hud.refreshLocale();
     liveCaptions?.capture.refreshLocale();
     showMic(micState, micMessage, micMessageKey);

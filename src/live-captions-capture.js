@@ -1,4 +1,24 @@
 export const CAPTION_MAX_LENGTH = 240;
+export const CAPTION_LANGUAGE_AUTO = 'auto';
+export const CAPTION_LANGUAGE_OPTIONS = Object.freeze([
+  { value: 'auto', labelKey: 'hud.captionLanguageAuto', defaultLabel: 'Auto (follow UI language)' },
+  { value: 'en-US', label: 'English (en-US)' },
+  { value: 'ko-KR', label: '한국어 (ko-KR)' },
+  { value: 'es-ES', label: 'Español (es-ES)' },
+  { value: 'es-MX', label: 'Español (es-MX)' },
+  { value: 'ja-JP', label: '日本語 (ja-JP)' },
+  { value: 'zh-CN', label: '中文 (zh-CN)' },
+  { value: 'fr-FR', label: 'Français (fr-FR)' },
+  { value: 'de-DE', label: 'Deutsch (de-DE)' },
+  { value: 'pt-BR', label: 'Português (pt-BR)' },
+]);
+const CAPTION_LANGUAGE_BY_LOWER = new Map(
+  CAPTION_LANGUAGE_OPTIONS.filter((opt) => opt.value !== CAPTION_LANGUAGE_AUTO).map((opt) => [
+    opt.value.toLowerCase(),
+    opt.value,
+  ]),
+);
+const BCP47_TAG_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
 const RESTART_DELAY_MS = 250;
 const FATAL_ERRORS = new Set(['not-allowed', 'service-not-allowed', 'language-not-supported']);
 
@@ -9,7 +29,31 @@ export function getSpeechRecognitionConstructor(
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
-export function resolveCaptionLocale(locale = 'en') {
+export function normalizeCaptionLanguage(value) {
+  if (typeof value !== 'string') return CAPTION_LANGUAGE_AUTO;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.toLowerCase() === CAPTION_LANGUAGE_AUTO) {
+    return CAPTION_LANGUAGE_AUTO;
+  }
+  const canonical = CAPTION_LANGUAGE_BY_LOWER.get(trimmed.toLowerCase());
+  if (canonical) return canonical;
+  if (!BCP47_TAG_RE.test(trimmed)) return CAPTION_LANGUAGE_AUTO;
+  const parts = trimmed.split('-');
+  return parts
+    .map((part, index) => {
+      if (index === 0) return part.toLowerCase();
+      if (part.length === 2) return part.toUpperCase();
+      if (part.length === 4) return part[0].toUpperCase() + part.slice(1).toLowerCase();
+      return part;
+    })
+    .join('-');
+}
+
+export function resolveCaptionLocale(locale = 'en', spokenLanguage = CAPTION_LANGUAGE_AUTO) {
+  const normalized = normalizeCaptionLanguage(spokenLanguage);
+  if (normalized !== CAPTION_LANGUAGE_AUTO) {
+    return normalized;
+  }
   return locale === 'ko' ? 'ko-KR' : 'en-US';
 }
 
@@ -30,6 +74,7 @@ export function sanitizeCaptionText(value, maxLength = CAPTION_MAX_LENGTH) {
 export function createVoiceCaptionCapture({
   getSpeechRecognition = () => getSpeechRecognitionConstructor(),
   getLocale = () => 'en',
+  getLanguage = () => CAPTION_LANGUAGE_AUTO,
   isEnabled = () => false,
   isTransmitting = () => false,
   sendCaption = () => {},
@@ -45,6 +90,11 @@ export function createVoiceCaptionCapture({
   let lastSentKey = '';
   let closed = false;
   let fatalError = false;
+  let fatalErrorCode = '';
+
+  function desiredLanguage() {
+    return resolveCaptionLocale(getLocale?.(), getLanguage?.());
+  }
 
   function isSupported() {
     return typeof getSpeechRecognition?.() === 'function';
@@ -101,7 +151,7 @@ export function createVoiceCaptionCapture({
     const RecognitionCtor = getSpeechRecognition?.();
     if (typeof RecognitionCtor !== 'function') return false;
 
-    const lang = resolveCaptionLocale(getLocale());
+    const lang = desiredLanguage();
     if (recognition && active && activeLang === lang) {
       return true;
     }
@@ -148,6 +198,7 @@ export function createVoiceCaptionCapture({
       const code = typeof event?.error === 'string' ? event.error : '';
       if (FATAL_ERRORS.has(code)) {
         fatalError = true;
+        fatalErrorCode = code;
         teardownRecognition({ abort: true });
       }
       onError?.(event);
@@ -183,7 +234,7 @@ export function createVoiceCaptionCapture({
 
   function sync() {
     if (shouldRun()) {
-      const desiredLang = resolveCaptionLocale(getLocale());
+      const desiredLang = desiredLanguage();
       if (!recognition || !active || activeLang !== desiredLang) {
         startRecognition();
       }
@@ -194,6 +245,7 @@ export function createVoiceCaptionCapture({
 
   function restart() {
     fatalError = false;
+    fatalErrorCode = '';
     if (!shouldRun()) {
       teardownRecognition({ abort: true });
       return false;
@@ -202,10 +254,36 @@ export function createVoiceCaptionCapture({
     return startRecognition();
   }
 
+  function refreshLanguage() {
+    if (fatalError && fatalErrorCode === 'language-not-supported') {
+      fatalError = false;
+      fatalErrorCode = '';
+    }
+    if (!shouldRun()) {
+      if (recognition || restartTimer !== null) {
+        teardownRecognition({ abort: false });
+      }
+      return false;
+    }
+    const nextLang = desiredLanguage();
+    if (!recognition || !active || activeLang !== nextLang) {
+      teardownRecognition({ abort: true });
+      return startRecognition();
+    }
+    return true;
+  }
+
   function refreshLocale() {
+    if (normalizeCaptionLanguage(getLanguage?.()) !== CAPTION_LANGUAGE_AUTO) {
+      return;
+    }
+    if (fatalError && fatalErrorCode === 'language-not-supported') {
+      fatalError = false;
+      fatalErrorCode = '';
+    }
     if (!shouldRun()) return;
-    const nextLang = resolveCaptionLocale(getLocale());
-    if (recognition && active && activeLang !== nextLang) {
+    const nextLang = desiredLanguage();
+    if (!recognition || !active || activeLang !== nextLang) {
       teardownRecognition({ abort: true });
       startRecognition();
     }
@@ -224,6 +302,7 @@ export function createVoiceCaptionCapture({
     isSupported,
     sync,
     restart,
+    refreshLanguage,
     refreshLocale,
     stop,
     close,
@@ -232,6 +311,9 @@ export function createVoiceCaptionCapture({
     },
     get lang() {
       return activeLang;
+    },
+    get errorCode() {
+      return fatalErrorCode;
     },
   };
 }
