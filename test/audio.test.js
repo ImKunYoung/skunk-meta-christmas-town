@@ -2910,7 +2910,7 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
       );
     }
   }
-  assert.equal(explicitCoveredCount, 22, 'expected 22 spots covered by explicit speakers');
+  assert.equal(explicitCoveredCount, 24, 'expected 24 spots covered by explicit speakers');
 
   // east-overlook-pavilion (and every coordinate-bearing overlay) must receive presence > 0
   const eastPavilion = district.overlays.find((o) => o.id === 'east-overlook-pavilion');
@@ -2962,7 +2962,7 @@ test('mergeDistrictSpeakers covers all spots, events, and infill overlays while 
   }
 
   // Every discovery event in district.json must evaluate to presence > 0 under merged speakers
-  assert.equal(district.events.length, 107, 'expected 107 discovery events');
+  assert.equal(district.events.length, 111, 'expected 111 discovery events');
   for (const ev of district.events) {
     const res = evalSpeakers({ x: ev.x, north: ev.north, floor: ev.floor, yaw: 0 }, merged);
     assert.ok(
@@ -3485,9 +3485,121 @@ test('playAlebrijeChime plays panned archetype voices without wing sweep, respec
   const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.match(
     mainSrc,
-    /playAlebrijeChime\(pan = 0, archetype = null\) \{\s*return engine\?\.playAlebrijeChime\(pan, archetype\);/,
+    /playAlebrijeChime\(pan = 0, archetype = null, gainScale = 1\) \{\s*return engine\?\.playAlebrijeChime\(pan, archetype, gainScale\);/,
     'expected lazy cocoAudio facade in src/main.js to forward playAlebrijeChime',
   );
+});
+
+test('playAlebrijeSwoop and playAlebrijeChime scale gains, clamp edge inputs, and skip allocation at zero gain', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ nodes, panners, scheduled, pannerUsageEvents, advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const extractPeakGains = (addedNodes) =>
+      addedNodes
+        .filter((n) => n.kind === 'GainNode')
+        .flatMap((n) =>
+          n.gain.events.filter((e) => e.method === 'linearRampToValueAtTime').map((e) => e.value),
+        );
+
+    let time = 0;
+
+    // Zero and negative gainScale return early before allocating nodes or panners
+    const nodesBeforeZero = nodes.length;
+    const schedBeforeZero = scheduled.length;
+    const panBeforeZero = pannerUsageEvents.length;
+    audio.playAlebrijeSwoop(0.2, 'jaguar', 0);
+    audio.playAlebrijeSwoop(0.2, 'jaguar', -0.5);
+    audio.playAlebrijeChime(-0.2, 'owl', 0);
+    audio.playAlebrijeChime(-0.2, 'owl', -1);
+    assert.equal(nodes.length, nodesBeforeZero, 'zero/negative gainScale must allocate zero nodes');
+    assert.equal(
+      scheduled.length,
+      schedBeforeZero,
+      'zero/negative gainScale must schedule zero sources',
+    );
+    assert.equal(
+      pannerUsageEvents.length,
+      panBeforeZero,
+      'zero/negative gainScale must not acquire panners',
+    );
+    assert.equal(panners.length, 0, 'zero/negative gainScale must not allocate pooled panners');
+
+    // Swoop: compare gainScale=1 vs 0.4, clamped >1, and non-finite fallback to 1
+    const swoopFullStart = nodes.length;
+    audio.playAlebrijeSwoop(0.25, 'jaguar', 1);
+    const swoopFullPeaks = extractPeakGains(nodes.slice(swoopFullStart));
+    assert.ok(swoopFullPeaks.length >= 5, 'expected wing sweep + voice gain envelopes for swoop');
+    time += 2.0;
+    advanceTo(time, { fireEnded: true });
+
+    const swoopScaledStart = nodes.length;
+    audio.playAlebrijeSwoop(0.25, 'jaguar', 0.4);
+    const swoopScaledPeaks = extractPeakGains(nodes.slice(swoopScaledStart));
+    assert.equal(swoopScaledPeaks.length, swoopFullPeaks.length);
+    for (let i = 0; i < swoopFullPeaks.length; i++) {
+      assert.ok(
+        Math.abs(swoopScaledPeaks[i] - swoopFullPeaks[i] * 0.4) < 1e-6,
+        `swoop peak[${i}] expected ${swoopFullPeaks[i] * 0.4}, got ${swoopScaledPeaks[i]}`,
+      );
+    }
+    time += 2.0;
+    advanceTo(time, { fireEnded: true });
+
+    for (const edgeScale of [2.5, Number.NaN, Number.POSITIVE_INFINITY, undefined]) {
+      const start = nodes.length;
+      audio.playAlebrijeSwoop(0.25, 'jaguar', edgeScale);
+      const peaks = extractPeakGains(nodes.slice(start));
+      assert.equal(peaks.length, swoopFullPeaks.length);
+      for (let i = 0; i < swoopFullPeaks.length; i++) {
+        assert.ok(Number.isFinite(peaks[i]), `swoop peak[${i}] must be finite for ${edgeScale}`);
+        assert.ok(
+          Math.abs(peaks[i] - swoopFullPeaks[i]) < 1e-6,
+          `swoop edge gainScale=${edgeScale} must resolve to 1`,
+        );
+      }
+      time += 2.0;
+      advanceTo(time, { fireEnded: true });
+    }
+
+    // Chime: compare gainScale=1 vs 0.25, clamped >1, and non-finite fallback to 1
+    const chimeFullStart = nodes.length;
+    audio.playAlebrijeChime(-0.3, 'owl', 1);
+    const chimeFullPeaks = extractPeakGains(nodes.slice(chimeFullStart));
+    assert.ok(chimeFullPeaks.length >= 3, 'expected voice gain envelopes for chime');
+    time += 2.0;
+    advanceTo(time, { fireEnded: true });
+
+    const chimeScaledStart = nodes.length;
+    audio.playAlebrijeChime(-0.3, 'owl', 0.25);
+    const chimeScaledPeaks = extractPeakGains(nodes.slice(chimeScaledStart));
+    assert.equal(chimeScaledPeaks.length, chimeFullPeaks.length);
+    for (let i = 0; i < chimeFullPeaks.length; i++) {
+      assert.ok(
+        Math.abs(chimeScaledPeaks[i] - chimeFullPeaks[i] * 0.25) < 1e-6,
+        `chime peak[${i}] expected ${chimeFullPeaks[i] * 0.25}, got ${chimeScaledPeaks[i]}`,
+      );
+    }
+    time += 2.0;
+    advanceTo(time, { fireEnded: true });
+
+    for (const edgeScale of [1.8, Number.NaN, Number.NEGATIVE_INFINITY]) {
+      const start = nodes.length;
+      audio.playAlebrijeChime(-0.3, 'owl', edgeScale);
+      const peaks = extractPeakGains(nodes.slice(start));
+      assert.equal(peaks.length, chimeFullPeaks.length);
+      for (let i = 0; i < chimeFullPeaks.length; i++) {
+        assert.ok(Number.isFinite(peaks[i]), `chime peak[${i}] must be finite for ${edgeScale}`);
+        assert.ok(
+          Math.abs(peaks[i] - chimeFullPeaks[i]) < 1e-6,
+          `chime edge gainScale=${edgeScale} must resolve to 1`,
+        );
+      }
+      time += 2.0;
+      advanceTo(time, { fireEnded: true });
+    }
+  });
 });
 
 function buildClusteredEnsembleAgents() {

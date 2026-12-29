@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { PerspectiveCamera, Scene } from 'three';
 import { createNavigation } from '../shared/navigation-core.js';
+import { createSoaringAlebrijes } from '../src/alebrijes.js';
 import {
   clampPhotoFov,
   PHOTO_FOV_DEFAULT,
@@ -1054,6 +1055,17 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
     blobSize = 128,
     initialSpottedIds = [],
     includeCelebrate = true,
+    camPose = {
+      x: 2,
+      north: 76,
+      floor: 1.2,
+      yaw: 0.4,
+      pitch: 0.35,
+      fov: 45,
+      minCosAngle: 0.82,
+    },
+    querySightingImpl = null,
+    alebrijesDefs = new Array(10).fill(sampleDef),
   }) {
     const spottedAlebrijes = new Set(initialSpottedIds);
     const toasts = [];
@@ -1071,20 +1083,12 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
       contextLost: false,
       yaw: 0,
       pitch: 0.1,
-      getCameraSightingPose: () => ({
-        x: 2,
-        north: 76,
-        floor: 1.2,
-        yaw: 0.4,
-        pitch: 0.35,
-        fov: 45,
-        minCosAngle: 0.82,
-      }),
+      getCameraSightingPose: () => camPose,
       captureFrame: async () => (blobSize > 0 ? { size: blobSize } : { size: 0 }),
       alebrijes: {
         querySighting: (args) => {
           queryArgs.push(args);
-          return sighting;
+          return querySightingImpl ? querySightingImpl(args) : sighting;
         },
       },
     };
@@ -1100,7 +1104,7 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
       getSpottedAlebrijes: () => spottedAlebrijes,
       photoCapturing: false,
       spottedAlebrijes,
-      alebrijes: new Array(10).fill(sampleDef),
+      alebrijes: alebrijesDefs,
       world,
       updatePhotoUI: () => {},
       loadPhotoModule: async () => ({
@@ -1174,6 +1178,7 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
   assert.equal(dl.queryArgs[0].yaw, 0.4);
   assert.equal(dl.queryArgs[0].pitch, 0.35);
   assert.equal(dl.queryArgs[0].minCosAngle, 0.82);
+  assert.equal(dl.queryArgs[0].requireLook, true);
   assert.equal(dl.spottedAlebrijes.has(sampleDef.id), true);
   assert.equal(dl.persistCalls, 1);
   assert.equal(dl.syncCalls, 1);
@@ -1267,4 +1272,74 @@ test('capturePhotoNow awards alebrije Journal credit using active camera pose (s
   assert.equal(empty.spottedAlebrijes.size, 0);
   assert.equal(empty.toasts.length, 1);
   assert.ok(empty.toasts[0].title.startsWith('photo.errorTitle:'));
+
+  // Real createSoaringAlebrijes frustum integration: away/downward shots beneath an alebrije must not credit, while framed shots must credit
+  const realScene = new Scene();
+  const realAlebrijes = createSoaringAlebrijes(realScene);
+  realAlebrijes.update(2.0);
+  const defs = realAlebrijes.getDefinitions();
+  const target = defs[0];
+  const otherIds = defs.filter((d) => d.id !== target.id).map((d) => d.id);
+  const targetPos = realAlebrijes.querySighting({
+    x: target.cx,
+    north: -target.cz,
+    floor: 0,
+    spottedIds: new Set(otherIds),
+  });
+  assert.equal(targetPos?.id, target.id);
+
+  const camX = targetPos.x;
+  const camNorth = targetPos.north - 15;
+  const camFloor = 0;
+  const dx = targetPos.x - camX;
+  const dy = targetPos.y - (camFloor + 1.65);
+  const dz = targetPos.z - -camNorth;
+  const aimYaw = Math.atan2(dx, -dz);
+  const aimPitch = Math.atan2(dy, Math.hypot(dx, dz));
+
+  const realAway = await runCapture({
+    mode: 'download',
+    initialSpottedIds: otherIds,
+    alebrijesDefs: defs,
+    camPose: {
+      x: camX,
+      north: camNorth,
+      floor: camFloor,
+      yaw: aimYaw + Math.PI,
+      pitch: -0.3,
+      fov: 45,
+      minCosAngle: 0.82,
+    },
+    querySightingImpl: (args) => realAlebrijes.querySighting(args),
+  });
+  assert.equal(realAway.queryArgs.length, 1);
+  assert.equal(realAway.queryArgs[0].requireLook, true);
+  assert.equal(
+    realAway.spottedAlebrijes.has(target.id),
+    false,
+    'away/downward photo must not credit overhead alebrije',
+  );
+
+  const realFramed = await runCapture({
+    mode: 'download',
+    initialSpottedIds: otherIds,
+    alebrijesDefs: defs,
+    camPose: {
+      x: camX,
+      north: camNorth,
+      floor: camFloor,
+      yaw: aimYaw,
+      pitch: aimPitch,
+      fov: 45,
+      minCosAngle: 0.82,
+    },
+    querySightingImpl: (args) => realAlebrijes.querySighting(args),
+  });
+  assert.equal(realFramed.queryArgs.length, 1);
+  assert.equal(realFramed.queryArgs[0].requireLook, true);
+  assert.equal(
+    realFramed.spottedAlebrijes.has(target.id),
+    true,
+    'framed photo aimed at alebrije must credit sighting',
+  );
 });
