@@ -2309,6 +2309,7 @@ html[lang="ko"] .route-waypoint {
   #hud-invite-label,
   #voice-label,
   #mic-label,
+  #camera-label,
   #captions-label,
   .audio-settings-label {
     position: absolute;
@@ -2903,6 +2904,9 @@ html[lang="ko"] .route-waypoint {
   }
 }
 @media (pointer: coarse) and (max-width: 420px) {
+  #captions-toggle {
+    display: none;
+  }
   .brand {
     padding: 1px;
   }
@@ -3115,9 +3119,6 @@ html[lang="ko"] .route-waypoint {
   #hud {
     --touch-inset: 6px;
   }
-  #captions-toggle {
-    display: none;
-  }
   .brand {
     padding: 1px;
   }
@@ -3195,6 +3196,11 @@ html[lang="ko"] .route-waypoint {
     display: block;
     width: 15px;
     height: 15px;
+  }
+}
+@media (pointer: coarse) and (max-width: 359px) {
+  #camera-toggle {
+    display: none;
   }
 }
 @media (max-width: 340px) and (pointer: coarse) {
