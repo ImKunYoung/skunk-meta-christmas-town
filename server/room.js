@@ -1999,6 +1999,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
       );
     }
 
+    function sendModerationRejected(socket, action, reason) {
+      send(
+        socket,
+        JSON.stringify({
+          type: 'host_moderation_rejected',
+          action,
+          reason,
+        }),
+      );
+    }
+
     function getRoomSettingsFor(playerId) {
       const isHost = isCustomRoom && Boolean(hostId && playerId === hostId);
       const isCoHost = isCustomRoom && Boolean(playerId) && coHostIds.has(playerId);
@@ -2018,7 +2029,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       };
     }
 
-    function broadcastRoomSettings() {
+    function broadcastRoomSettings(extra = null) {
       for (const [targetSocket, targetPeer] of players) {
         if (targetSocket.readyState !== WebSocket.OPEN) continue;
         send(
@@ -2026,6 +2037,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           JSON.stringify({
             type: 'room_settings',
             roomSettings: getRoomSettingsFor(targetPeer.player.id),
+            ...(extra ?? null),
           }),
         );
       }
@@ -4481,8 +4493,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
         });
       }
       if (message.type === 'transfer_host') {
-        const target = resolveModerationTarget(peer, message, { requirePrimaryHost: true });
-        if (!target) return;
+        if (!isRoomHost(peer)) {
+          sendModerationRejected(socket, 'transfer_host', 'not_host');
+          return;
+        }
+        const rawTargetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (!isValidPeerId(rawTargetId) || rawTargetId === peer.player.id) {
+          sendModerationRejected(socket, 'transfer_host', 'target_not_found');
+          return;
+        }
+        const target = findPeerById(rawTargetId);
+        if (!target) {
+          sendModerationRejected(socket, 'transfer_host', 'target_not_found');
+          return;
+        }
+        if (peer.blockedIds.has(rawTargetId)) {
+          sendModerationRejected(socket, 'transfer_host', 'target_blocked');
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.hostModeration)) {
+          sendModerationRejected(socket, 'transfer_host', 'rate_limited');
+          return;
+        }
         const targetId = target.peer.player.id;
         const targetName = target.peer.player.name;
         dismissPendingKnocksOnSocket(socket, 'host_changed');
@@ -4491,7 +4523,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (micsLocked && (peer.player.mic || peer.player.speaking)) {
           applyHostMute(socket, peer, targetName, { all: true, locked: true });
         }
-        broadcastRoomSettings();
+        broadcastRoomSettings({
+          hostTransfer: {
+            fromId: peer.player.id,
+            fromName: peer.player.name,
+            toId: targetId,
+            toName: targetName,
+          },
+        });
         forwardPendingKnocksToHost();
         sendModerationResult(socket, 'transfer_host', { targetId, targetName });
       }

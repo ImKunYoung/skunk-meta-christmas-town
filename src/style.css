@@ -396,6 +396,9 @@ button.avatar-name[aria-expanded="true"] {
   background: #7c4712;
   color: #fff7e6;
 }
+.roster-host-transfer[hidden] {
+  display: none;
+}
 .avatar-quiet-badge {
   display: none;
   align-items: center;
