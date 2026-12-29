@@ -183,3 +183,31 @@ export function expandDistrictArrival(arrival, arrivalBinary = null) {
   delete arrival.strings;
   return arrival;
 }
+
+const ENCLOSED_SPOT_KINDS = new Set(['cave', 'tunnel', 'fitness', 'meeting', 'supermarket']);
+const OUTDOOR_EXACT_REGIONS = new Set([
+  'café de la estación',
+  'cafe de la estacion',
+  'chocolatería del acantilado',
+  'chocolateria del acantilado',
+]);
+const ALWAYS_ENCLOSED_REGION_RE = /\b(?:casa|shop|gym|cave|tunnel)\b/i;
+const OUTDOOR_PREFIX_REGION_RE =
+  /^(?:plaza|callej[oó]n|mirador|paseo|avenida|camino|sendero|cuesta|puente|rampa|subida|acceso|estaci[oó]n)\s+/i;
+const ENCLOSED_BUILDING_REGION_RE =
+  /(?:^|[\s·&])(?:caf[eé]|chocolater[ií]a|panader[ií]a|supermercado|mercado express|mausoleo|palacio|sala|checkpoint|tower)(?=$|[\s·&])/i;
+
+/**
+ * Classifies whether a runtime location is enclosed (cave, tunnel, gym, or interior building)
+ * using existing region labels, mood state, and spot kinds without extra spatial assets.
+ */
+export function isEnclosedLocation({ regionName = '', mood = 'outdoor', spotKind = '' } = {}) {
+  if (mood === 'cave' || mood === 'tunnel') return true;
+  if (spotKind && ENCLOSED_SPOT_KINDS.has(spotKind)) return true;
+  const name = typeof regionName === 'string' ? regionName.trim().toLowerCase() : '';
+  if (!name) return false;
+  if (ALWAYS_ENCLOSED_REGION_RE.test(name)) return true;
+  if (OUTDOOR_EXACT_REGIONS.has(name)) return false;
+  if (OUTDOOR_PREFIX_REGION_RE.test(name)) return false;
+  return ENCLOSED_BUILDING_REGION_RE.test(name);
+}

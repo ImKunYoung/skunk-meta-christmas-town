@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
 import { clipCameraSegment, regionAt } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import { ARCHETYPE_PROFILES, createSoaringAlebrijes } from '../src/alebrijes.js';
 import { resolveAlebrijeGroundPoint } from '../src/district-map.js';
 import { localizeAlebrije } from '../src/i18n-core.js';
@@ -2310,4 +2311,273 @@ test('reduced-motion frozen ticks skip instanceMatrix uploads and syncDefinition
   );
 
   alebrijes.dispose();
+});
+
+test('isEnclosedLocation classifies caves, tunnels, gyms, and indoor buildings while allowing outdoor plazas and terraces', () => {
+  // Mood gates
+  assert.equal(isEnclosedLocation({ regionName: 'Plaza of Memories', mood: 'cave' }), true);
+  assert.equal(isEnclosedLocation({ regionName: 'Plaza of Memories', mood: 'tunnel' }), true);
+  assert.equal(isEnclosedLocation({ regionName: 'Plaza of Memories', mood: 'outdoor' }), false);
+
+  // Spot kind gates
+  for (const kind of ['cave', 'tunnel', 'fitness', 'meeting', 'supermarket']) {
+    assert.equal(
+      isEnclosedLocation({ regionName: '', mood: 'outdoor', spotKind: kind }),
+      true,
+      `expected spotKind=${kind} to be enclosed`,
+    );
+  }
+  for (const kind of ['cafe', 'shop', 'shrine', 'rest', 'concert', 'station']) {
+    assert.equal(
+      isEnclosedLocation({ regionName: '', mood: 'outdoor', spotKind: kind }),
+      false,
+      `expected mixed/outdoor spotKind=${kind} without enclosed region to stay unblocked`,
+    );
+  }
+
+  // Enclosed region patterns
+  const enclosedSamples = [
+    'Cenote Crystal Cave',
+    'Marigold Vault Tunnel',
+    'Plaza Fit Gym',
+    'Supermercado Cempasúchil · 코코 슈퍼마켓',
+    'Mercado Express · 서쪽 슈퍼마켓',
+    'Casa del Consejo · 대회의실 센터',
+    'Sala Mirador · 스카이 전망 회의실',
+    'West Terrace 1 Casa',
+    'Plaza Casa',
+    'Callejón de la Panadería Casa',
+    'Mirador del Acantilado Norte Casa',
+    'Lantern Street Shop',
+    'Café Marigold',
+    'Panadería & Café Abuelita',
+    'Café de la Estación · 중앙역 카페',
+    'Chocolatería del Acantilado · 절벽 초콜릿 카페',
+    'Café del Mirador · 서쪽 전망 카페',
+    'Mausoleo de las Velas',
+    'Palacio de los Recuerdos',
+    'Arrival Checkpoint',
+    'Crown Tower',
+  ];
+  for (const regionName of enclosedSamples) {
+    assert.equal(
+      isEnclosedLocation({ regionName }),
+      true,
+      `expected enclosed region "${regionName}" to be gated`,
+    );
+  }
+
+  // Outdoor exceptions sharing interior vocabulary
+  const outdoorSamples = [
+    'Plaza Supermercado',
+    'Callejón de la Panadería',
+    'Mirador del Café Oeste',
+    'Chocolatería del Acantilado',
+    'Café de la Estación',
+    'Plaza of Memories',
+    'Plaza Abuelita',
+    'Plaza del Consejo',
+    'Mirador del Consejo',
+    'Plaza Mercado Oeste',
+    'Mercado de Guitarras',
+    'Paseo del Gimnasio',
+    'Acceso Túnel',
+    'Rampa del Túnel Sur',
+    'Sendero del Cenote',
+    'Estación Central',
+    '',
+  ];
+  for (const regionName of outdoorSamples) {
+    assert.equal(
+      isEnclosedLocation({ regionName }),
+      false,
+      `expected outdoor region "${regionName}" to stay unblocked`,
+    );
+  }
+
+  // Verify coverage across all strictly indoor regions in district.interiors
+  const interiorRegions = new Set();
+  for (const pt of district.interiors) {
+    const [x, north, floor] = Array.isArray(pt) ? pt : [pt.x, pt.north, pt.floor];
+    const name = regionAt(x, north, floor)?.[0];
+    if (name && name !== 'Estación Central') interiorRegions.add(name);
+  }
+  for (const regionName of interiorRegions) {
+    assert.equal(
+      isEnclosedLocation({ regionName }),
+      true,
+      `expected interior region "${regionName}" to be classified as enclosed`,
+    );
+  }
+});
+
+test('checkInteractions computes mood before checkAlebrijeSighting and gates indoor/underground sky sightings while keeping outdoor plazas and transit unblocked', async () => {
+  const vm = await import('node:vm');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const recordMatch = hudSrc.match(/function recordAlebrijeSighting\([\s\S]*?\n {2}\}/);
+  assert.ok(recordMatch, 'expected recordAlebrijeSighting() in src/hud-session.js');
+  const fnMatch = hudSrc.match(/function checkInteractions\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'expected checkInteractions() in src/hud-session.js');
+  const idxSection4 = fnMatch[0].indexOf('// 4. Collect all in-range interaction candidates');
+  assert.ok(idxSection4 > 0, 'expected section 4 marker in checkInteractions');
+  const trimmedFn = `${fnMatch[0].slice(0, idxSection4)}\n  }`;
+
+  const targetDef = district.alebrijes[0];
+  let nowMs = 1000;
+  let queryCalls = 0;
+  const callOrder = [];
+  const spottedAlebrijes = new Set();
+
+  const sandbox = {
+    self: { x: 0, north: 0, floor: 0 },
+    riding: null,
+    motion: { paused: false },
+    sitting: false,
+    photoMode: false,
+    place: '',
+    events: [],
+    spots: district.spots,
+    alebrijes: district.alebrijes,
+    triggeredEvents: new Set(),
+    eventCooldowns: new Map(),
+    discoveredSpots: new Set(district.spots.map((s) => s.id)),
+    spottedAlebrijes,
+    lastAlebrijeSpotCheckAt: -Infinity,
+    manualSelectionOrigin: null,
+    manualSelectionId: null,
+    actionCandidates: [],
+    performance: { now: () => nowMs },
+    regionAt,
+    isEnclosedLocation,
+    setTransitEta: () => {},
+    localizeStation: (st) => st?.name ?? '',
+    localizeAlebrije: (def) => localizeAlebrije(def),
+    persistJournalProgress: () => {},
+    districtMap: {
+      syncProgress: () => {},
+      getWaypoint: () => null,
+      clearWaypoint: () => {},
+    },
+    world: {
+      yaw: 0,
+      pitch: 0.9,
+      setMood: (m) => {
+        callOrder.push(`mood:${m}`);
+      },
+      transit: {
+        getRiderPose: () => ({
+          x: 0,
+          north: 80,
+          floor: 10,
+          nearStation: null,
+          nextStation: null,
+        }),
+      },
+      alebrijes: {
+        querySighting: () => {
+          queryCalls += 1;
+          callOrder.push('querySighting');
+          return {
+            id: targetDef.id,
+            x: targetDef.cx,
+            north: -targetDef.cz,
+            def: targetDef,
+          };
+        },
+      },
+    },
+    cocoAudio: { playAlebrijeSwoop: () => {} },
+    showToast: () => {},
+    announcer: { announcePolite: () => {} },
+    setPrompt: () => {},
+    t: (k) => k,
+    Math,
+    Number,
+    Set,
+    Map,
+    Infinity,
+  };
+
+  const checkInteractions = vm.runInNewContext(
+    `(() => {\n${recordMatch[0]}\nreturn (${trimmedFn});\n})()`,
+    sandbox,
+  );
+
+  // 1. Cave, tunnel, gym, and every strictly enclosed indoor spot must trigger 0 sky sightings
+  const interiorRegionSet = new Set();
+  for (const pt of district.interiors) {
+    const [x, north, floor] = Array.isArray(pt) ? pt : [pt.x, pt.north, pt.floor];
+    const name = regionAt(x, north, floor)?.[0];
+    if (name && name !== 'Estación Central') interiorRegionSet.add(name);
+  }
+  const enclosedSpots = district.spots.filter((s) => {
+    const reg = regionAt(s.x, s.north, s.floor)?.[0] ?? '';
+    return (
+      interiorRegionSet.has(reg) || s.kind === 'cave' || s.kind === 'tunnel' || s.kind === 'fitness'
+    );
+  });
+  assert.equal(enclosedSpots.length, 40, 'expected 40 strictly enclosed/underground spots');
+
+  for (const spot of enclosedSpots) {
+    nowMs += 500;
+    sandbox.self = { x: spot.x, north: spot.north, floor: spot.floor };
+    sandbox.place = regionAt(spot.x, spot.north, spot.floor)?.[0] ?? '';
+    spottedAlebrijes.clear();
+    const before = queryCalls;
+    checkInteractions();
+    assert.equal(
+      queryCalls,
+      before,
+      `expected 0 sky sighting queries inside enclosed spot ${spot.id} (${sandbox.place})`,
+    );
+  }
+
+  // 2. Outdoor plazas and streets sharing interior vocabulary must set mood before querying sightings
+  const outdoorSpotIds = [
+    'spot-plaza-supermercado',
+    'plaza-mirador-w',
+    'plaza-acantilado',
+    'plaza-estacion',
+    'plaza-ofrenda',
+  ];
+  for (const id of outdoorSpotIds) {
+    const spot = district.spots.find((s) => s.id === id);
+    assert.ok(spot, `expected outdoor spot ${id}`);
+    nowMs += 500;
+    callOrder.length = 0;
+    spottedAlebrijes.clear();
+    sandbox.self = { x: spot.x, north: spot.north, floor: spot.floor };
+    sandbox.place = regionAt(spot.x, spot.north, spot.floor)?.[0] ?? '';
+    const before = queryCalls;
+    checkInteractions();
+    assert.equal(
+      queryCalls,
+      before + 1,
+      `expected outdoor spot ${id} (${sandbox.place}) to trigger sky sighting query`,
+    );
+    assert.deepEqual(
+      callOrder,
+      ['mood:outdoor', 'querySighting'],
+      `expected mood to be computed before querySighting at ${id}`,
+    );
+  }
+
+  // 3. Callejón de la Panadería outdoor street continues to trigger sky sightings
+  const panaderiaQuad = district.quads.find((q) => q[0] === 'Callejón de la Panadería');
+  assert.ok(panaderiaQuad, 'expected Callejón de la Panadería quad');
+  nowMs += 500;
+  spottedAlebrijes.clear();
+  sandbox.self = {
+    x: (panaderiaQuad[1] + panaderiaQuad[3] + panaderiaQuad[5] + panaderiaQuad[7]) / 4,
+    north: (panaderiaQuad[2] + panaderiaQuad[4] + panaderiaQuad[6] + panaderiaQuad[8]) / 4,
+    floor: (panaderiaQuad[9] + panaderiaQuad[10]) / 2,
+  };
+  sandbox.place = 'Callejón de la Panadería';
+  const beforePanaderia = queryCalls;
+  checkInteractions();
+  assert.equal(
+    queryCalls,
+    beforePanaderia + 1,
+    'expected Callejón de la Panadería to allow sky sighting queries',
+  );
 });

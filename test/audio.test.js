@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { createServer } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
 import { canStand, floorAt, npcs as navNpcs, regionAt, speakers } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import { createSoaringAlebrijes } from '../src/alebrijes.js';
 import {
   ALEBRIJE_FLYBY_MAX_DIST,
@@ -2497,6 +2498,7 @@ test('checkInteractions decouples station_bell and alebrije_swoop from ev.notes,
     manualSelectionId: null,
     performance: { now: () => nowMs },
     regionAt: () => ['Plaza of Memories', 'Central plaza'],
+    isEnclosedLocation,
     localizeEvent: (ev) => ({ title: ev.id, detail: ev.id }),
     localizeAlebrije: (def) => ({ name: def.name ?? def.id, lore: def.lore ?? '' }),
     persistJournalProgress: () => {},
@@ -4480,5 +4482,115 @@ test('updateNpcs reserves all 4 quartet slots for ensemble-npc-mariachi-1 even w
       'solo walker must not evict 4th quartet member when all 4 ensemble slots are active',
     );
     unsub();
+  });
+});
+
+test('audio.update suppresses alebrije flyby audio in caves, tunnels, gyms, and enclosed buildings while playing in outdoor plazas and streets', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ advanceTo, scheduled }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    audio.setMusicVolume(0);
+
+    let queryCalls = 0;
+    const mockFlock = {
+      queryNearestAudioTarget(x, north, floor, _maxHorizDist, out) {
+        queryCalls += 1;
+        Object.assign(out, {
+          id: 'alebrije-plaza-eagle',
+          archetype: 'eagle',
+          wingBeatRate: 4.0,
+          x: x + 10,
+          y: floor + 22,
+          z: -north,
+          north,
+          horizDist: 10,
+          dist: Math.hypot(10, 22 - 1.65),
+          swooping: false,
+        });
+        return out;
+      },
+    };
+
+    const interiorRegionSet = new Set();
+    for (const pt of district.interiors) {
+      const [x, north, floor] = Array.isArray(pt) ? pt : [pt.x, pt.north, pt.floor];
+      const name = regionAt(x, north, floor)?.[0];
+      if (name && name !== 'Estación Central') interiorRegionSet.add(name);
+    }
+    const enclosedSpots = district.spots.filter((s) => {
+      const reg = regionAt(s.x, s.north, s.floor)?.[0] ?? '';
+      return (
+        interiorRegionSet.has(reg) ||
+        s.kind === 'cave' ||
+        s.kind === 'tunnel' ||
+        s.kind === 'fitness'
+      );
+    });
+    assert.equal(enclosedSpots.length, 40, 'expected 40 strictly enclosed/underground spots');
+
+    let t = 1.0;
+    for (const spot of enclosedSpots) {
+      t += 10.0;
+      advanceTo(t, { fireEnded: true });
+      const queriesBefore = queryCalls;
+      const schedBefore = scheduled.length;
+      audio.update(
+        ALEBRIJE_SCAN_CADENCE_SEC + 0.05,
+        { x: spot.x, north: spot.north, floor: spot.floor, yaw: 0 },
+        [],
+        mockFlock,
+      );
+      assert.equal(
+        queryCalls,
+        queriesBefore,
+        `expected 0 flyby queries at enclosed spot ${spot.id}`,
+      );
+      assert.equal(
+        scheduled.length,
+        schedBefore,
+        `expected 0 flyby audio events at enclosed spot ${spot.id}`,
+      );
+    }
+
+    // Outdoor plazas and streets sharing interior vocabulary must play flyby audio
+    const outdoorLocations = [
+      district.spots.find((s) => s.id === 'spot-plaza-supermercado'),
+      district.spots.find((s) => s.id === 'plaza-mirador-w'),
+      district.spots.find((s) => s.id === 'plaza-acantilado'),
+      district.spots.find((s) => s.id === 'plaza-estacion'),
+      district.spots.find((s) => s.id === 'plaza-ofrenda'),
+    ];
+    const panaderiaQuad = district.quads.find((q) => q[0] === 'Callejón de la Panadería');
+    assert.ok(panaderiaQuad, 'expected Callejón de la Panadería quad');
+    outdoorLocations.push({
+      id: 'callejon-panaderia',
+      x: (panaderiaQuad[1] + panaderiaQuad[3] + panaderiaQuad[5] + panaderiaQuad[7]) / 4,
+      north: (panaderiaQuad[2] + panaderiaQuad[4] + panaderiaQuad[6] + panaderiaQuad[8]) / 4,
+      floor: (panaderiaQuad[9] + panaderiaQuad[10]) / 2,
+    });
+
+    for (const loc of outdoorLocations) {
+      assert.ok(loc, 'expected outdoor test location');
+      t += 10.0;
+      advanceTo(t, { fireEnded: true });
+      const queriesBefore = queryCalls;
+      const schedBefore = scheduled.length;
+      audio.update(
+        ALEBRIJE_SCAN_CADENCE_SEC + 0.05,
+        { x: loc.x, north: loc.north, floor: loc.floor, yaw: 0 },
+        [],
+        mockFlock,
+      );
+      assert.equal(
+        queryCalls,
+        queriesBefore + 1,
+        `expected flyby query at outdoor location ${loc.id}`,
+      );
+      assert.ok(
+        scheduled.length > schedBefore,
+        `expected flyby audio events at outdoor location ${loc.id}`,
+      );
+    }
   });
 });

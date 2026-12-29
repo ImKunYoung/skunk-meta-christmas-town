@@ -10,6 +10,7 @@ import {
   spots,
   transit,
 } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
@@ -1555,6 +1556,8 @@ test('riding a trolley or cable car into an undiscovered station discovers it an
     manualSelectionId: null,
     actionCandidates: [],
     performance: { now: () => nowMs },
+    regionAt,
+    isEnclosedLocation,
     setTransitEta: () => {},
     localizeStation: (st) => st?.name ?? '',
     localizeSpot: (s) => ({ name: s.name, subtitle: s.subtitle ?? '' }),

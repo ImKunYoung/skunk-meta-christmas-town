@@ -30,7 +30,7 @@ import {
   WALK_SPEED,
   walks,
 } from '../shared/navigation.js';
-import { quantizeMoveCoord } from '../shared/navigation-shared.js';
+import { isEnclosedLocation, quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   formatStatusRemaining,
   isStatusExpired,
@@ -4182,17 +4182,26 @@ export function createHudSession(bridge) {
     // 3. Collect all in-range Landmark Spots (and trigger first-time discovery for nearest)
     const { nearSpots, nearestSpot } = checkLandmarkDiscovery();
 
-    // 3b. Throttled sky sighting check for soaring alebrijes
-    checkAlebrijeSighting();
-
-    // Atmospheric mood for Cave & Tunnel
+    // 3b. Atmospheric mood for Cave & Tunnel (computed before sky sighting gate)
+    const regionName = regionAt(x, north, floor)?.[0] ?? place ?? '';
     const mood =
-      nearestSpot?.kind === 'cave' || place === 'Cenote Crystal Cave'
+      nearestSpot?.kind === 'cave' || regionName === 'Cenote Crystal Cave'
         ? 'cave'
-        : nearestSpot?.kind === 'tunnel' || place === 'Marigold Vault Tunnel'
+        : nearestSpot?.kind === 'tunnel' || regionName === 'Marigold Vault Tunnel'
           ? 'tunnel'
           : 'outdoor';
     world.setMood(mood);
+
+    // 3c. Throttled sky sighting check for soaring alebrijes (gated indoors and underground)
+    if (
+      !isEnclosedLocation({
+        regionName,
+        mood,
+        spotKind: nearestSpot?.kind,
+      })
+    ) {
+      checkAlebrijeSighting();
+    }
 
     // Clear manual cycle pin if the visitor walked away from where they cycled
     if (
