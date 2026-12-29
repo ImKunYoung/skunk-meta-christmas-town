@@ -4478,16 +4478,23 @@ export function createHudSession(bridge) {
     const dx = reaction.x - self.x;
     const dn = reaction.north - self.north;
     const horiz = Math.hypot(dx, dn);
-    if (remote && horiz > REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE) return false;
+    const rawGain =
+      horiz >= REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE
+        ? 0
+        : horiz <= 18
+          ? 1
+          : (1 - (horiz - 18) / (REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE - 18)) ** 2.2;
+    if (remote && rawGain < 0.03) return false;
+    const gainScale = remote ? rawGain : Math.max(0.15, rawGain);
     const viewYaw = Number.isFinite(world.yaw) ? world.yaw : 0;
     const pan =
       horiz > 0.01 ? ((dx * Math.cos(viewYaw) - dn * Math.sin(viewYaw)) / horiz) * 0.75 : 0;
     if (reaction.type === 'swoop') {
-      cocoAudio.playAlebrijeSwoop?.(pan, reaction.archetype ?? null);
+      cocoAudio.playAlebrijeSwoop?.(pan, reaction.archetype ?? null, gainScale);
       return true;
     }
     if (reaction.type === 'stardust') {
-      cocoAudio.playAlebrijeChime?.(pan, reaction.archetype ?? null);
+      cocoAudio.playAlebrijeChime?.(pan, reaction.archetype ?? null, gainScale);
       return true;
     }
     return false;
