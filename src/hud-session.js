@@ -981,7 +981,9 @@ export function createHudSession(bridge) {
   const chatScopeNearbyBtn = get('chat-scope-nearby');
   const chatOutboxBar = get('chat-outbox');
   const chatForm = get('chat-form');
+  const chatImageInput = get('chat-image-input');
   const chatInput = get('chat-input');
+  const chatAttachBtn = get('chat-attach-btn');
   const chatMentionPopover = get('chat-mention-popover');
   const chatEmojiToggle = get('chat-emoji-toggle');
   const chatEmojiPopover = get('chat-emoji-popover');
@@ -6080,6 +6082,45 @@ export function createHudSession(bridge) {
     },
   });
 
+  let chatImageController = null;
+  let chatImageControllerPromise = null;
+  function ensureChatImageController() {
+    if (chatImageController) return Promise.resolve(chatImageController);
+    if (!chatImageControllerPromise) {
+      chatImageControllerPromise = import('./chat-images.js')
+        .then(({ createChatImageController }) => {
+          chatImageController = createChatImageController({
+            hud,
+            overlayManager,
+            isChatComposerBlocked,
+            getActiveRoomId,
+            getSessionToken: () => resumeToken,
+            showChatStatus,
+            clearChatStatus,
+            announcer,
+            t,
+            formatChatTime,
+          });
+          return chatImageController;
+        })
+        .catch(() => {
+          chatImageControllerPromise = null;
+          return null;
+        });
+    }
+    return chatImageControllerPromise;
+  }
+  function renderChatAttachment(container, payload, doc) {
+    if (chatImageController) {
+      chatImageController.renderAttachment(container, payload, doc);
+      return;
+    }
+    const slot = doc.createElement('div');
+    slot.className = 'chat-attachment';
+    container.append(slot);
+    void ensureChatImageController().then((ctrl) => ctrl?.renderAttachment(slot, payload, doc));
+  }
+
   overlayManager.register('chat-emoji-popover', {
     element: chatEmojiPopover,
     trigger: chatEmojiToggle,
@@ -8745,6 +8786,9 @@ export function createHudSession(bridge) {
   }
 
   function applyChatDeletePacket(packet) {
+    const existingEntry =
+      typeof packet?.messageId === 'string' ? chatChannels.getMessageById(packet.messageId) : null;
+    chatImageController?.handleMessageDeleted(packet?.messageId, existingEntry?.attachment?.url);
     let deleteResult = null;
     const updated = applyChatLineMutationPacket(packet, (messageId) => {
       deleteResult = chatChannels.deleteMessage(messageId, {
@@ -8832,6 +8876,8 @@ export function createHudSession(bridge) {
       onReact: typeof sendChatReaction === 'function' ? sendChatReaction : undefined,
       onEdit: typeof sendChatEdit === 'function' ? sendChatEdit : undefined,
       onDelete: typeof sendChatDelete === 'function' ? sendChatDelete : undefined,
+      renderAttachment:
+        typeof renderChatAttachment === 'function' ? renderChatAttachment : undefined,
     };
   }
 
@@ -8852,6 +8898,7 @@ export function createHudSession(bridge) {
       editedAt,
       deleted = false,
       deletedByHost = false,
+      attachment = null,
     },
     { fromHistory = false } = {},
   ) {
@@ -8866,7 +8913,7 @@ export function createHudSession(bridge) {
       id,
       name,
       color,
-      text,
+      text: typeof text === 'string' ? text : '',
       timestamp,
       dm,
       to,
@@ -8877,6 +8924,7 @@ export function createHudSession(bridge) {
       editedAt,
       deleted,
       deletedByHost,
+      ...(attachment ? { attachment } : {}),
       isRemoteLive,
     };
     const storeResult = chatChannels.addMessage(payload, {
@@ -9583,6 +9631,7 @@ export function createHudSession(bridge) {
       renderChatDmThreads();
     }
     renderedChatKeys.clear();
+    chatImageController?.reset();
     if (clearOfflineOutbox) {
       clearOfflineChatOutbox();
     }
@@ -11486,11 +11535,60 @@ export function createHudSession(bridge) {
       }
     }
   });
+  function announceChatStatus(msg, dedupeKey) {
+    showChatStatus(msg);
+    announcer.announcePolite(msg, { dedupeKey, forceRepeat: true });
+  }
+  chatAttachBtn?.addEventListener('click', () => {
+    if (chatImageController?.isUploading()) return;
+    if (isChatComposerBlocked()) {
+      announceChatStatus(t('chat.dmPrompt'), 'chat-dm-prompt');
+      return;
+    }
+    void ensureChatImageController();
+    chatImageInput?.click();
+  });
+  chatImageInput?.addEventListener('change', () => {
+    const file = chatImageInput.files?.[0];
+    if (file) void ensureChatImageController().then((ctrl) => ctrl?.stageFile(file));
+  });
+  chatInput.addEventListener('paste', (event) => {
+    const cd = event.clipboardData;
+    const item =
+      cd && [...(cd.items || [])].find((i) => i.kind === 'file' && i.type?.startsWith('image/'));
+    const imageFile =
+      item?.getAsFile() || [...(cd?.files || [])].find((f) => f.type?.startsWith('image/'));
+    if (imageFile) {
+      event.preventDefault();
+      void ensureChatImageController().then((ctrl) => ctrl?.stageFile(imageFile));
+    }
+  });
+  function completeSentChatMessage({ target, scope }) {
+    lastMessage = performance.now();
+    offlineChatOutbox?.clearLastFlushed();
+    markLocalActivity();
+    clearChatStatus();
+    closeMentionPopover();
+    setEmojiPopoverOpen(false);
+    stopLocalTyping({ send: false });
+    clearChatReplyTarget({ announce: false });
+    completeOnboardingStep('communicate');
+    if (!target && scope === 'nearby' && getNearbyChatCount() === 0) {
+      const privateZone = getActivePrivateZone();
+      showChatStatus(
+        privateZone
+          ? t('chat.privateEmptyStatus', { name: localizeSpot(privateZone).name })
+          : t('chat.nearbyEmptyStatus', { metres: SILENT_METRES }),
+      );
+    }
+    chatInput.value = '';
+  }
   chatForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (chatInputComposing) return;
+    if (chatInputComposing || chatImageController?.isUploading()) return;
     const text = chatInput.value.trim();
-    if (!text) return;
+    const hasPendingImage = Boolean(chatImageController?.hasStaged());
+    if (!text && !hasPendingImage) return;
     if (isChatComposerBlocked()) {
       stopLocalTyping({ send: true });
       const prompt = t('chat.dmPrompt');
@@ -11509,11 +11607,15 @@ export function createHudSession(bridge) {
       });
       return;
     }
-    const payload = chatTarget
-      ? { type: 'chat', text, to: chatTarget.id, ...(replyToId ? { replyTo: replyToId } : {}) }
-      : { type: 'chat', text, scope: chatScope, ...(replyToId ? { replyTo: replyToId } : {}) };
     if (socket?.readyState !== WebSocket.OPEN) {
       if (!self) return;
+      if (hasPendingImage) {
+        announceChatStatus(t('chat.imageOfflineRejected'), 'chat-image-offline');
+        return;
+      }
+      const payload = chatTarget
+        ? { type: 'chat', text, to: chatTarget.id, ...(replyToId ? { replyTo: replyToId } : {}) }
+        : { type: 'chat', text, scope: chatScope, ...(replyToId ? { replyTo: replyToId } : {}) };
       const targetLabel = chatTarget
         ? chatTarget.name
         : chatScope === 'nearby'
@@ -11555,25 +11657,24 @@ export function createHudSession(bridge) {
       showChatStatus(t('chat.rateLimited'));
       return;
     }
-    lastMessage = now;
-    offlineChatOutbox?.clearLastFlushed();
-    markLocalActivity();
-    clearChatStatus();
-    closeMentionPopover();
-    setEmojiPopoverOpen(false);
-    stopLocalTyping({ send: false });
-    socket.send(JSON.stringify(payload));
-    clearChatReplyTarget({ announce: false });
-    completeOnboardingStep('communicate');
-    if (!chatTarget && chatScope === 'nearby' && getNearbyChatCount() === 0) {
-      const privateZone = getActivePrivateZone();
-      showChatStatus(
-        privateZone
-          ? t('chat.privateEmptyStatus', { name: localizeSpot(privateZone).name })
-          : t('chat.nearbyEmptyStatus', { metres: SILENT_METRES }),
-      );
+    if (hasPendingImage) {
+      void chatImageController.submitStaged({
+        text,
+        target: chatTarget ? { ...chatTarget } : null,
+        scope: chatScope,
+        replyToId,
+        chatSubmit,
+        isSocketOpen: () => socket?.readyState === WebSocket.OPEN,
+        sendPayload: (p) => socket.send(JSON.stringify(p)),
+        onSent: completeSentChatMessage,
+      });
+      return;
     }
-    chatInput.value = '';
+    const payload = chatTarget
+      ? { type: 'chat', text, to: chatTarget.id, ...(replyToId ? { replyTo: replyToId } : {}) }
+      : { type: 'chat', text, scope: chatScope, ...(replyToId ? { replyTo: replyToId } : {}) };
+    socket.send(JSON.stringify(payload));
+    completeSentChatMessage({ target: chatTarget, scope: chatScope });
   });
   chatToggle.addEventListener('click', (event) => {
     setChatOpen(chatBody.hidden);
