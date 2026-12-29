@@ -30,6 +30,7 @@ import {
   invalidateNameplateSize,
   positionReaction,
 } from './nameplate.js';
+import { syncHostBadge } from './presence.js';
 import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
@@ -264,10 +265,7 @@ function applyHostDataset(label, isHost = false) {
   const nextVal = String(active);
   const badge = label.querySelector?.('.avatar-host-badge');
   if (badge) {
-    badge.hidden = !active;
-    badge.textContent = active ? t('roster.hostBadge') : '';
-    if (active) badge.setAttribute?.('aria-label', t('roster.hostBadgeAria'));
-    else badge.removeAttribute?.('aria-label');
+    syncHostBadge(badge, active, t('roster.hostBadge'), t('roster.hostBadgeAria'));
   }
   if (label.dataset.host !== nextVal) {
     label.dataset.host = nextVal;
@@ -278,8 +276,7 @@ function applyHostDataset(label, isHost = false) {
 function refreshHostBadgeLocale(label) {
   const badge = label.querySelector?.('.avatar-host-badge');
   if (badge && label.dataset?.host === 'true') {
-    badge.textContent = t('roster.hostBadge');
-    badge.setAttribute?.('aria-label', t('roster.hostBadgeAria'));
+    syncHostBadge(badge, true, t('roster.hostBadge'), t('roster.hostBadgeAria'));
     invalidateNameplateSize(label);
   }
 }
@@ -335,11 +332,12 @@ function createNameplateLabel(names, player, { interactive = false } = {}) {
     nameText.textContent = player.name;
     const hostBadge = document.createElement('span');
     hostBadge.className = 'avatar-host-badge';
-    hostBadge.hidden = !player.isHost;
-    hostBadge.textContent = player.isHost ? t('roster.hostBadge') : '';
-    if (player.isHost) {
-      hostBadge.setAttribute?.('aria-label', t('roster.hostBadgeAria'));
-    }
+    syncHostBadge(
+      hostBadge,
+      Boolean(player.isHost),
+      t('roster.hostBadge'),
+      t('roster.hostBadgeAria'),
+    );
     const coHostBadge = document.createElement('span');
     coHostBadge.className = 'avatar-cohost-badge';
     coHostBadge.hidden = !player.isCoHost;

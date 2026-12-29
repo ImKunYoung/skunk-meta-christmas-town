@@ -5240,14 +5240,26 @@ export function createHudSession(bridge) {
       if (typeof npcTalkPending !== 'undefined' && npcTalkPending) return;
       const finishNpcTalk = () => {
         if (!self) return;
-        const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? place;
+        const currentArea = regionAt(self.x, self.north, self.floor)?.[0] ?? '';
+        const npcArea = regionAt(act.npc.x, act.npc.north, act.npc.floor)?.[0] ?? '';
+        const matchedDistrict =
+          currentArea && npcArea && currentArea === npcArea ? currentArea : '';
         const allowContext = act.npc.lineCursor > 0;
+        const coreLineCount =
+          act.npc?.def && typeof localizeNpc === 'function'
+            ? (localizeNpc(act.npc.def)?.lines?.length ?? act.npc.def.lines?.length ?? 0)
+            : (act.npc?.def?.lines?.length ?? 0);
+        const allowRepeat =
+          allowContext && coreLineCount > 0 && act.npc.lineCursor >= coreLineCount;
+        const hasMeaningfulDiscovery =
+          discoveredSpots.size > (discoveredSpots.has('arrival-checkpoint') ? 1 : 0);
         const speech = world.npcs.talk(act.npc, self.x, self.north, {
-          alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north)),
-          discoveredSpots: allowContext ? discoveredSpots : null,
-          district: allowContext ? currentArea : '',
-          repeat: allowContext,
+          alebrije: allowContext && Boolean(world.alebrijes?.hasNearby?.(self.x, self.north, 92)),
+          discovered: allowContext && hasMeaningfulDiscovery,
+          district: allowContext ? matchedDistrict : '',
+          repeat: allowRepeat,
         });
+        if (!speech?.text?.trim()) return;
         const npcId = act.npc?.def?.id ?? act.npc?.id;
         const firstTime = Boolean(npcId) && !metNpcs.has(npcId);
         const prevMetCount = metNpcs.size;
@@ -5301,16 +5313,25 @@ export function createHudSession(bridge) {
         typeof hasNpcDialogue === 'function' ? hasNpcDialogue(dialogueLocale) : true;
       if (!dialogueReady && typeof loadNpcDialogue === 'function') {
         if (typeof npcTalkPending !== 'undefined') npcTalkPending = true;
-        void loadNpcDialogue(dialogueLocale).then(
-          () => {
+        void (async () => {
+          try {
+            let targetLocale = dialogueLocale;
+            while (true) {
+              await loadNpcDialogue(targetLocale);
+              if (!self) return;
+              const nextLocale = typeof getLocale === 'function' ? getLocale() : targetLocale;
+              if (nextLocale === targetLocale) break;
+              targetLocale = nextLocale;
+              if (typeof hasNpcDialogue === 'function' && hasNpcDialogue(targetLocale)) break;
+            }
+          } catch {
+            return;
+          } finally {
             if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
-            if (typeof getLocale === 'function' && getLocale() !== dialogueLocale) return;
-            finishNpcTalk();
-          },
-          () => {
-            if (typeof npcTalkPending !== 'undefined') npcTalkPending = false;
-          },
-        );
+          }
+          if (!self) return;
+          finishNpcTalk();
+        })();
         return;
       }
       finishNpcTalk();
@@ -8264,7 +8285,7 @@ export function createHudSession(bridge) {
     chatPinnedJumpLatest = document.createElement('button');
     chatPinnedJumpLatest.type = 'button';
     chatPinnedJumpLatest.id = 'chat-pinned-jump-latest';
-    chatPinnedJumpLatest.className = 'chat-pinned-summary';
+    chatPinnedJumpLatest.className = 'chat-pinned-summary target-min';
     chatPinnedJumpLatest.addEventListener('click', () => {
       const messageId = chatPinnedJumpLatest.dataset?.messageId;
       if (messageId) jumpToChatMessage(messageId);
@@ -8526,7 +8547,7 @@ export function createHudSession(bridge) {
 
           const jumpBtn = document.createElement('button');
           jumpBtn.type = 'button';
-          jumpBtn.className = 'chat-pinned-item-jump';
+          jumpBtn.className = 'chat-pinned-item-jump target-min';
           jumpBtn.setAttribute(
             'aria-label',
             t('chat.pinnedJumpAria', { name: item.name ?? '', text: item.text ?? '' }),
@@ -11081,7 +11102,7 @@ export function createHudSession(bridge) {
             }
             showChatStatus(t('chat.recipientUnavailable'));
           } else if (packet.code === 'chat_paused') {
-            if (typeof offlineChatOutbox !== 'undefined') {
+            if (!packet.messageId && typeof offlineChatOutbox !== 'undefined') {
               offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
             }
             const pausedNotice = t('chat.pausedByHost');
@@ -11090,6 +11111,13 @@ export function createHudSession(bridge) {
               dedupeKey: 'chat-paused-error',
               forceRepeat: true,
             });
+            if (packet.messageId) {
+              const entry = chatChannels.getMessageById(packet.messageId);
+              const line = findRenderedChatLineById(packet.messageId);
+              if (entry && line) {
+                populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
+              }
+            }
           } else if (
             packet.code === 'edit_window_expired' ||
             packet.code === 'edit_expired' ||

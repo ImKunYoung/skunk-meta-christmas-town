@@ -7,8 +7,10 @@ import { syncToggleButton } from './audio-check-ui.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { syncRosterRowActionControls } from './hud-session.js';
 import { t as defaultTranslate } from './i18n-core.js';
-import { syncPresenceBadge } from './presence.js';
+import { syncHostBadge, syncPresenceBadge } from './presence.js';
 import { syncRosterRowRange, syncRosterRowVoiceState } from './roster-perf.js';
+
+export { syncHostBadge };
 
 export function computeVisitorCardPosition({
   anchorX = 0,
@@ -371,9 +373,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
 
   const hostBadge = doc.createElement('span');
   hostBadge.className = 'roster-host-badge';
-  hostBadge.textContent = t('roster.hostBadge');
-  hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
-  hostBadge.hidden = true;
+  syncHostBadge(hostBadge, false, t('roster.hostBadge'), t('roster.hostBadgeAria'));
 
   const coHostBadge = doc.createElement('span');
   coHostBadge.className = 'roster-cohost-badge';
@@ -1050,11 +1050,7 @@ export function updateVisitorRowVoice(
   const coHostStr = String(isPeerCoHost);
   if (row.item.dataset.cohost !== coHostStr) row.item.dataset.cohost = coHostStr;
   if (row.hostBadge) {
-    row.hostBadge.hidden = !isPeerHost;
-    if (refreshStatic) {
-      row.hostBadge.textContent = t('roster.hostBadge');
-      row.hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
-    }
+    syncHostBadge(row.hostBadge, isPeerHost, t('roster.hostBadge'), t('roster.hostBadgeAria'));
   }
   if (row.coHostBadge) {
     row.coHostBadge.hidden = !isPeerCoHost;
