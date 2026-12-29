@@ -180,6 +180,8 @@ test('production build emits a pruned district JSON asset and excludes district.
     const districtKoJsonText = await readFile(path.join(assetsDir, districtKoAssetName), 'utf8');
 
     // Arrival district JSON + binary polyline sidecar must stay under the 26 KiB raw budget with >= 25% free headroom, and both must be preloaded in index.html.
+    // (Raised from 25 KiB when the hillside expansion overlays and the two runtime infill
+    // trolley stops both landed on main: 6 trolley stations + 64 spots total.)
     const arrivalJsonBytes = Buffer.byteLength(districtArrivalJsonText, 'utf8');
     const arrivalBytes = arrivalJsonBytes + districtArrivalBinBytes.byteLength;
     assert.ok(

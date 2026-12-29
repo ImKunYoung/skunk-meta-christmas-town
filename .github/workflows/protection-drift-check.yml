@@ -25,10 +25,76 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate GitHub App credentials
+        id: validate-credentials
+        shell: bash
+        env:
+          APP_ID: ${{ vars.PROTECTION_AUDIT_APP_ID || secrets.PROTECTION_AUDIT_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.PROTECTION_AUDIT_APP_PRIVATE_KEY }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          write_summary() {
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              cat >> "$GITHUB_STEP_SUMMARY"
+            else
+              cat >/dev/null
+            fi
+          }
+
+          missing=()
+          if [[ -z "${APP_ID:-}" ]]; then
+            missing+=("PROTECTION_AUDIT_APP_ID")
+          fi
+          if [[ -z "${APP_PRIVATE_KEY:-}" ]]; then
+            missing+=("PROTECTION_AUDIT_APP_PRIVATE_KEY")
+          fi
+
+          if (( ${#missing[@]} > 0 )); then
+            missing_list=$(IFS=', '; printf '%s' "${missing[*]}")
+            printf 'Missing GitHub App credential(s): %s (read-only GitHub App with Administration: Read-only and Metadata: Read-only). See ops/github-protection-runbook.md.\n' "$missing_list" >&2
+            write_summary <<EOF
+          ## GitHub Protection Drift Check
+
+          - **Status**: Failed — missing GitHub App credential(s): \`${missing_list}\`
+          - **Repository**: \`${REPO}\`
+
+          ### Diagnostic
+
+          Required GitHub App credentials (\`${missing_list}\`) are not configured. Because the default \`GITHUB_TOKEN\` cannot read repository rulesets or environment deployment branch policies, this workflow mints a short-lived installation token from a dedicated **read-only** GitHub App installed only on \`${REPO}\` with:
+
+          - **Administration**: \`Read-only\`
+          - **Metadata**: \`Read-only\`
+
+          ### Remediation
+
+          1. Register a dedicated read-only GitHub App installed only on \`${REPO}\`, generate a private key, and store the App ID and private key:
+             \`\`\`sh
+             gh variable set PROTECTION_AUDIT_APP_ID --repo ${REPO}
+             gh secret set PROTECTION_AUDIT_APP_PRIVATE_KEY --repo ${REPO} < path/to/private-key.pem
+             \`\`\`
+             (\`PROTECTION_AUDIT_APP_ID\` may also be stored as a repository Actions secret via \`gh secret set PROTECTION_AUDIT_APP_ID --repo ${REPO}\`.)
+          2. Trigger a manual verification run via \`workflow_dispatch\`:
+             \`\`\`sh
+             gh workflow run protection-drift-check.yml --repo ${REPO}
+             \`\`\`
+          3. See \`ops/github-protection-runbook.md\` for full GitHub App provisioning, secret configuration, and private key rotation instructions.
+          EOF
+            exit 1
+          fi
+      - name: Mint read-only GitHub App installation token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.PROTECTION_AUDIT_APP_ID || secrets.PROTECTION_AUDIT_APP_ID }}
+          private-key: ${{ secrets.PROTECTION_AUDIT_APP_PRIVATE_KEY }}
+          permission-administration: read
+          permission-metadata: read
       - name: Verify live GitHub branch and environment protections
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.PROTECTION_AUDIT_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -42,31 +108,24 @@ jobs:
           }
 
           if [[ -z "${GH_TOKEN:-}" ]]; then
-            printf 'Missing PROTECTION_AUDIT_TOKEN repository secret (read-only fine-grained PAT with Administration: Read and Metadata: Read). See ops/github-protection-runbook.md.\n' >&2
+            printf 'GitHub App token minting returned an empty GH_TOKEN. Verify PROTECTION_AUDIT_APP_ID, PROTECTION_AUDIT_APP_PRIVATE_KEY, and App installation on %s. See ops/github-protection-runbook.md.\n' "$REPO" >&2
             write_summary <<EOF
           ## GitHub Protection Drift Check
 
-          - **Status**: Failed — missing \`PROTECTION_AUDIT_TOKEN\` secret
+          - **Status**: Failed — empty GitHub App installation token
           - **Repository**: \`${REPO}\`
 
           ### Diagnostic
 
-          The \`PROTECTION_AUDIT_TOKEN\` repository Actions secret is not configured. Because the default \`GITHUB_TOKEN\` cannot read repository rulesets or environment deployment branch policies, this workflow requires a dedicated **read-only** fine-grained PAT scoped only to \`${REPO}\` with:
-
-          - **Administration**: \`Read-only\`
-          - **Metadata**: \`Read-only\`
+          The \`actions/create-github-app-token\` step did not provide a non-empty \`GH_TOKEN\`. Verify that the GitHub App is installed on \`${REPO}\` with **Administration: \`Read-only\`** and **Metadata: \`Read-only\`**, and that \`PROTECTION_AUDIT_APP_ID\` and \`PROTECTION_AUDIT_APP_PRIVATE_KEY\` are valid.
 
           ### Remediation
 
-          1. Create a read-only fine-grained PAT and store it as \`PROTECTION_AUDIT_TOKEN\`:
-             \`\`\`sh
-             gh secret set PROTECTION_AUDIT_TOKEN --repo ${REPO}
-             \`\`\`
-          2. Trigger a manual verification run via \`workflow_dispatch\`:
+          1. Confirm the GitHub App configuration and credentials in \`ops/github-protection-runbook.md\`.
+          2. Re-run this workflow via \`workflow_dispatch\`:
              \`\`\`sh
              gh workflow run protection-drift-check.yml --repo ${REPO}
              \`\`\`
-          3. See \`ops/github-protection-runbook.md\` for full setup and token rotation instructions.
           EOF
             exit 1
           fi
@@ -148,7 +207,7 @@ jobs:
                 cat <<'EOF'
           ```
 
-          See `ops/github-protection-runbook.md` for full instructions, including `PROTECTION_AUDIT_TOKEN` rotation if API authentication failed.
+          See `ops/github-protection-runbook.md` for full instructions, including GitHub App private key rotation (`PROTECTION_AUDIT_APP_PRIVATE_KEY`) if API authentication failed.
           EOF
               fi
             } >> "$GITHUB_STEP_SUMMARY"
