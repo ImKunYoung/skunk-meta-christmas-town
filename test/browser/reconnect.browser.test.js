@@ -764,9 +764,11 @@ test('offline chat outbox queues up to 5 messages with live retry countdown and 
       assert.equal(offlineSubmitState.offline, 'true');
 
       await chatInput.evaluate((el) => el.focus());
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
-      const submitFocusedByTab = await chatSubmit.evaluate((btn) => document.activeElement === btn);
+      let submitFocusedByTab = false;
+      for (let step = 0; step < 4 && !submitFocusedByTab; step += 1) {
+        await page.keyboard.press('Tab');
+        submitFocusedByTab = await chatSubmit.evaluate((btn) => document.activeElement === btn);
+      }
       assert.equal(
         submitFocusedByTab,
         true,

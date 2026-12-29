@@ -25,6 +25,7 @@ import {
   syncTabElementState,
   wireFocusTrap,
 } from '../src/focus.js';
+import { createHudOverlayManager } from '../src/hud-controls.js';
 import { syncPhotoCaptureControls, syncRosterRowActionControls } from '../src/hud-session.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
 import {
@@ -2903,6 +2904,114 @@ test('District Map preserves focus across detail card action disabling/hiding, v
   } finally {
     globalThis.document = prevDocument;
   }
+});
+
+test('emote picker restores focus to toggle on keyboard reaction activation and world canvas on pointer click', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const emoteBar = makeTyped('div', 'emote-bar');
+  const emotePickerToggle = makeTyped('button', 'emote-picker-toggle');
+  const emotePickerPopover = makeTyped('div', 'emote-picker-popover');
+  emotePickerPopover.hidden = true;
+  const reactionBtn = makeTyped('button', 'emote-reaction-btn');
+  emotePickerPopover.insertBefore(reactionBtn, null);
+  const otherHudControl = makeTyped('button', 'other-hud-btn');
+  const worldCanvas = makeTyped('canvas', 'world-canvas');
+
+  emoteBar.insertBefore(emotePickerToggle, null);
+  emoteBar.insertBefore(emotePickerPopover, null);
+  doc.body.insertBefore(emoteBar, null);
+  doc.body.insertBefore(otherHudControl, null);
+  doc.body.insertBefore(worldCanvas, null);
+
+  let worldFocusCalls = 0;
+  const focusWorld = () => {
+    worldFocusCalls += 1;
+    worldCanvas.focus({ preventScroll: true });
+  };
+  const releaseHudFocus = (event) => {
+    if (event.detail > 0) focusWorld();
+  };
+
+  const applyEmotePickerState = (open) => {
+    const next = Boolean(open);
+    setElementHidden(emotePickerPopover, !next, {
+      doc,
+      candidates: [emotePickerToggle],
+      fallback: focusWorld,
+    });
+  };
+
+  const overlayManager = createHudOverlayManager({
+    doc,
+    focusWorld,
+  });
+  overlayManager.register('emote-picker-popover', {
+    element: emotePickerPopover,
+    trigger: emotePickerToggle,
+    isOpen: () => !emotePickerPopover.hidden,
+    open: () => applyEmotePickerState(true),
+    close: () => applyEmotePickerState(false),
+  });
+
+  // 1. Keyboard activation (event.detail === 0) restores focus to emotePickerToggle
+  overlayManager.open('emote-picker-popover', { opener: emotePickerToggle });
+  reactionBtn.focus();
+  assert.equal(doc.activeElement, reactionBtn);
+
+  const keyboardEvent = { detail: 0 };
+  overlayManager.close('emote-picker-popover', {
+    reason: 'programmatic',
+    restoreFocus: keyboardEvent.detail === 0,
+  });
+  releaseHudFocus(keyboardEvent);
+  assert.equal(emotePickerPopover.hidden, true);
+  assert.equal(doc.activeElement, emotePickerToggle);
+  assert.equal(worldFocusCalls, 0);
+
+  // 2. Pointer activation (event.detail > 0) closes popover and moves focus to world canvas
+  overlayManager.open('emote-picker-popover', { opener: emotePickerToggle });
+  reactionBtn.focus();
+  const pointerEvent = { detail: 1 };
+  overlayManager.close('emote-picker-popover', {
+    reason: 'programmatic',
+    restoreFocus: pointerEvent.detail === 0,
+  });
+  releaseHudFocus(pointerEvent);
+  assert.equal(emotePickerPopover.hidden, true);
+  assert.equal(doc.activeElement, worldCanvas);
+  assert.equal(worldFocusCalls, 1);
+
+  // 3. Focus moving to another HUD control (focusout dismissal) does not steal focus back to toggle
+  overlayManager.open('emote-picker-popover', { opener: emotePickerToggle });
+  otherHudControl.focus();
+  overlayManager.close('emote-picker-popover', {
+    reason: 'programmatic',
+    restoreFocus: false,
+  });
+  assert.equal(emotePickerPopover.hidden, true);
+  assert.equal(doc.activeElement, otherHudControl);
+  assert.equal(worldFocusCalls, 1);
+
+  // 4. Direct close when emotePickerToggle is disabled falls back to focusWorld
+  overlayManager.open('emote-picker-popover', { opener: emotePickerToggle });
+  emotePickerToggle.disabled = true;
+  reactionBtn.focus();
+  applyEmotePickerState(false);
+  assert.equal(emotePickerPopover.hidden, true);
+  assert.equal(doc.activeElement, worldCanvas);
+  assert.equal(worldFocusCalls, 2);
+
+  // 5. Verify src/hud-session.js wires setElementHidden and keyboard restoreFocus
+  const hudSource = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSource,
+    /setElementHidden\(\s*emotePickerPopover,\s*!next,\s*\{\s*doc:\s*document,\s*candidates:\s*\[emotePickerToggle\],\s*fallback:\s*focusWorld,?\s*\}\s*\)/,
+  );
+  assert.doesNotMatch(hudSource, /emotePickerPopover\.hidden\s*=/);
+  assert.match(
+    hudSource,
+    /const isKeyboard = event\.detail === 0;\s*overlayManager\.close\(\s*'emote-picker-popover',\s*\{\s*reason:\s*isKeyboard \? 'keyboard' : 'programmatic',\s*restoreFocus:\s*isKeyboard,?\s*\}\s*\)/,
+  );
 });
 
 test('migrated UI modules use setElementHidden/setElementDisabled instead of importing restoreFocusBeforeHide or restoreFocusBeforeDisable', () => {
