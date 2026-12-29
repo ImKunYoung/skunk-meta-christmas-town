@@ -743,3 +743,127 @@ test('activating #meeting-slide-deck-upload synchronously triggers #meeting-slid
   assert.equal(payload.title, 'agenda');
   assert.match(payload.markdown, /# Agenda/);
 });
+
+test('unauthenticated and unauthorized deck uploads are rejected before JSON body parsing', async (t) => {
+  const { origin } = await startServer(t);
+  const malformedBody = Buffer.from('{not-json', 'utf8');
+  const oversizedBody = Buffer.from(
+    `{"title":"probe","markdown":"${'a'.repeat(8 * 1024 * 1024 + 1024)}"}`,
+    'utf8',
+  );
+
+  // Cross-origin requests still fail with 403 forbidden_origin before auth or parsing.
+  const crossOriginRes = await fetch(
+    `${origin}/api/rooms/nonexistent-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example',
+      },
+      body: malformedBody,
+    },
+  );
+  assert.equal(crossOriginRes.status, 403);
+  assert.equal(crossOriginRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await crossOriginRes.json(), { error: 'forbidden_origin' });
+
+  // Nonexistent room with no Origin / no session token returns 404 before body parsing.
+  const missingRoomMalformed = await fetch(
+    `${origin}/api/rooms/nonexistent-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: malformedBody,
+    },
+  );
+  assert.equal(missingRoomMalformed.status, 404);
+  assert.equal(missingRoomMalformed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await missingRoomMalformed.json(), { error: 'room_not_found' });
+
+  const missingRoomOversized = await fetch(
+    `${origin}/api/rooms/nonexistent-room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: oversizedBody,
+    },
+  );
+  assert.equal(missingRoomOversized.status, 404);
+  assert.equal(missingRoomOversized.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await missingRoomOversized.json(), { error: 'room_not_found' });
+
+  // Existing room with no session token returns 401 before body parsing.
+  const unauthMalformed = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: malformedBody,
+  });
+  assert.equal(unauthMalformed.status, 401);
+  assert.equal(unauthMalformed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await unauthMalformed.json(), { error: 'unauthorized' });
+
+  const unauthOversized = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: oversizedBody,
+  });
+  assert.equal(unauthOversized.status, 401);
+  assert.equal(unauthOversized.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await unauthOversized.json(), { error: 'unauthorized' });
+
+  // Invalid roomId returns 400 invalid_room before body parsing.
+  const invalidRoomRes = await fetch(
+    `${origin}/api/rooms/bad!room/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: malformedBody,
+    },
+  );
+  assert.equal(invalidRoomRes.status, 400);
+  assert.equal(invalidRoomRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await invalidRoomRes.json(), { error: 'invalid_room' });
+
+  // Authenticated peer outside the meeting spot gets 403 not_in_spot before JSON parsing.
+  const outsider = await joinPeer(t, origin, 'Outsider');
+  const outsideRes = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      'X-Coco-Session-Token': outsider.welcome.resumeToken,
+    },
+    body: malformedBody,
+  });
+  assert.equal(outsideRes.status, 403);
+  assert.equal(outsideRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await outsideRes.json(), { error: 'not_in_spot' });
+});
+
+test('per-IP rate limiting throttles repeated unauthenticated deck upload probes', async (t) => {
+  const { origin } = await startServer(t, {
+    deckUploadIpRateBurst: 3,
+    deckUploadIpRateIntervalMs: 60_000,
+  });
+  const malformedBody = Buffer.from('{not-json', 'utf8');
+
+  for (let i = 0; i < 3; i++) {
+    const res = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: malformedBody,
+    });
+    assert.equal(res.status, 401);
+    assert.deepEqual(await res.json(), { error: 'unauthorized' });
+  }
+
+  const throttled = await fetch(`${origin}/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: malformedBody,
+  });
+  assert.equal(throttled.status, 429);
+  assert.equal(throttled.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await throttled.json(), { error: 'rate_limited' });
+});
