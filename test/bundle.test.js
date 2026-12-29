@@ -161,10 +161,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes the chat reply/pin UI (#612) and subsequent HUD features (#623, #664, #678, #681) merged into hud-session after the lazy split.
+    // Budget includes the chat reply/pin UI (#612) and subsequent HUD features (#623, #664, #673, #674, #675, #678, #681, #683, #687) merged into hud-session after the lazy split.
     assert.ok(
-      Buffer.byteLength(hudSessionJs, 'utf8') < 274_000,
-      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 274,000 B post-split budget`,
+      Buffer.byteLength(hudSessionJs, 'utf8') < 278_000,
+      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 278,000 B post-split budget`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
