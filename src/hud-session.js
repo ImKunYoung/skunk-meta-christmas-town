@@ -1542,6 +1542,25 @@ export function createHudSession(bridge) {
     });
   }
 
+  function renderSettingsWebcamUI() {
+    if (webcamRuntime) {
+      webcamRuntime.refreshLocale();
+      return;
+    }
+    if (webcamPreviewToggle) {
+      syncToggleButton(webcamPreviewToggle, {
+        pressed: false,
+        state: 'off',
+        label: t('arrival.testCamera'),
+        labelEl: webcamPreviewLabel,
+        ariaLabel: null,
+      });
+    }
+    if (webcamLowBandwidthInput) {
+      webcamLowBandwidthInput.checked = Boolean(getSavedWebcamLowBandwidth());
+    }
+  }
+
   function ensureWebcamRuntime() {
     if (webcamRuntime) return Promise.resolve(webcamRuntime);
     if (webcamRuntimePromise) return webcamRuntimePromise;
