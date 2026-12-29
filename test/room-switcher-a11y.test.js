@@ -8,6 +8,14 @@ import { createRoomChipReconciler } from '../src/room-switcher.js';
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+const hudRoomSwitcherSrc = fs.readFileSync(
+  new URL('../src/hud-room-switcher.js', import.meta.url),
+  'utf8',
+);
+const hudRoomSwitcherCss = fs.readFileSync(
+  new URL('../src/hud-room-switcher.css', import.meta.url),
+  'utf8',
+);
 
 function createMockDom({ blurOnInsertBefore = false } = {}) {
   const doc = {
@@ -636,4 +644,68 @@ test('createRoomChipReconciler renders star/remove action buttons and restores f
   assert.equal(roomList.childNodes.length, 0);
   assert.equal(doc.activeElement, summary, 'emptying list must restore focus to fallback');
   assert.ok(critRemove);
+});
+
+test('HUD_ROOM_KNOCK_PROMPT_HTML pairs #hud-room-knock-passcode-label with #hud-room-knock-passcode-input and coarse-pointer CSS enforces 44px targets', () => {
+  const knockPromptMatch = hudRoomSwitcherSrc.match(
+    /const HUD_ROOM_KNOCK_PROMPT_HTML\s*=\s*`([\s\S]*?)`;/,
+  );
+  assert.ok(knockPromptMatch, 'expected HUD_ROOM_KNOCK_PROMPT_HTML in src/hud-room-switcher.js');
+  const knockHtml = knockPromptMatch[1];
+
+  const rowMatch = knockHtml.match(
+    /<div\b[^>]*id="hud-room-knock-passcode-row"[^>]*>[\s\S]*?<\/div>\s*<\/div>/,
+  );
+  assert.ok(
+    rowMatch,
+    'expected #hud-room-knock-passcode-row wrapper in HUD_ROOM_KNOCK_PROMPT_HTML',
+  );
+  assert.match(
+    rowMatch[0],
+    /<div\b[^>]*id="hud-room-knock-passcode-row"[^>]*class="room-custom-group"[^>]*\bhidden\b/,
+    '#hud-room-knock-passcode-row must use .room-custom-group and start hidden',
+  );
+
+  const labelMatch = rowMatch[0].match(/<label\b[^>]*id="hud-room-knock-passcode-label"[^>]*>/);
+  assert.ok(labelMatch, 'expected #hud-room-knock-passcode-label inside passcode row');
+  assert.match(
+    labelMatch[0],
+    /\bfor="hud-room-knock-passcode-input"/,
+    '#hud-room-knock-passcode-label must associate with #hud-room-knock-passcode-input via for',
+  );
+  assert.match(
+    labelMatch[0],
+    /\bclass="eyebrow"/,
+    '#hud-room-knock-passcode-label must use .eyebrow class',
+  );
+  assert.doesNotMatch(
+    labelMatch[0],
+    /\bdata-i18n=/,
+    '#hud-room-knock-passcode-label must not set data-i18n that would overwrite interpolated {room} text',
+  );
+  assert.match(
+    rowMatch[0],
+    /<div\b[^>]*class="room-custom-row"[^>]*>[\s\S]*?<input\b[^>]*id="hud-room-knock-passcode-input"[^>]*>/,
+    '#hud-room-knock-passcode-input must remain inside .room-custom-row for flex input styling',
+  );
+
+  const coarseRuleMatch = hudRoomSwitcherCss.match(
+    /@media \(pointer: coarse\)\s*\{[\s\S]*?min-width:\s*var\(--touch-min\);\s*min-height:\s*var\(--touch-min\);/,
+  );
+  assert.ok(coarseRuleMatch, 'expected @media (pointer: coarse) var(--touch-min) rule');
+  assert.match(
+    coarseRuleMatch[0],
+    /#hud-room-knock-passcode-input\b/,
+    'coarse-pointer touch target rule must include #hud-room-knock-passcode-input',
+  );
+  assert.match(
+    coarseRuleMatch[0],
+    /#hud-room-knock-send\b/,
+    'coarse-pointer touch target rule must include #hud-room-knock-send',
+  );
+  assert.match(
+    coarseRuleMatch[0],
+    /#hud-room-knock-cancel\b/,
+    'coarse-pointer touch target rule must include #hud-room-knock-cancel',
+  );
 });

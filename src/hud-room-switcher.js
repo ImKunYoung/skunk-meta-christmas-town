@@ -301,8 +301,11 @@ export function mountRoomSwitcherPopover(switcherEl = null, doc = document) {
 
 const HUD_ROOM_KNOCK_PROMPT_HTML = `<form id="hud-room-knock-prompt" class="hud-room-knock-prompt" novalidate hidden>
   <p id="hud-room-knock-message" class="hud-room-knock-message"></p>
-  <div id="hud-room-knock-passcode-row" class="room-custom-row" hidden>
-    <input id="hud-room-knock-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Enter room passcode" data-i18n-placeholder="room.passcodeInputPlaceholder" />
+  <div id="hud-room-knock-passcode-row" class="room-custom-group" hidden>
+    <label id="hud-room-knock-passcode-label" for="hud-room-knock-passcode-input" class="eyebrow"></label>
+    <div class="room-custom-row">
+      <input id="hud-room-knock-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Enter room passcode" data-i18n-placeholder="room.passcodeInputPlaceholder" />
+    </div>
   </div>
   <div class="hud-room-knock-actions">
     <button id="hud-room-knock-send" type="submit" class="room-custom-apply" data-i18n="room.knockButton">Knock to enter</button>
@@ -371,6 +374,7 @@ export function createHudRoomSwitcherController({
   const knockPromptEl = byIdEl('hud-room-knock-prompt');
   const knockMessageEl = byIdEl('hud-room-knock-message');
   const knockPasscodeRowEl = byIdEl('hud-room-knock-passcode-row');
+  const knockPasscodeLabelEl = byIdEl('hud-room-knock-passcode-label');
   const knockPasscodeInputEl = byIdEl('hud-room-knock-passcode-input');
   const knockSendEl = byIdEl('hud-room-knock-send');
   const knockCancelEl = byIdEl('hud-room-knock-cancel');
@@ -699,11 +703,17 @@ export function createHudRoomSwitcherController({
     if (!knockPromptEl) return;
     if (knockSendEl) knockSendEl.textContent = t('room.knockButton');
     if (knockCancelEl) knockCancelEl.textContent = t('room.knockCancel');
+    if (knockPasscodeLabelEl) {
+      knockPasscodeLabelEl.textContent = t('room.hostPasscodeLabel');
+    }
     if (knockPasscodeInputEl) {
       knockPasscodeInputEl.placeholder = t('room.passcodeInputPlaceholder');
     }
     if (!knockPromptTargetRoomId) return;
     const roomLabel = formatRoomName(knockPromptTargetRoomId);
+    if (knockPasscodeLabelEl) {
+      knockPasscodeLabelEl.textContent = t('room.passcodePromptTitle', { room: roomLabel });
+    }
     if (knockMessageEl) {
       knockMessageEl.textContent =
         pendingKnock?.targetRoomId === knockPromptTargetRoomId
