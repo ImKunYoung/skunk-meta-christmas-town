@@ -16,6 +16,53 @@ export const CHAT_REACTION_EMOJIS = Object.freeze([
 export const QUICK_REACTION_EMOJIS = Object.freeze(['❤️', '😂', '👏', '🎉', '🔥']);
 export const CHAT_EDIT_WINDOW_MS = 900_000;
 export const CHAT_REACTION_RETENTION_LIMIT = 80;
+export const CHAT_PIN_LIMIT = 5;
+export const CHAT_SNIPPET_MAX_LENGTH = 140;
+
+export function truncateChatSnippet(value, maxLength = CHAT_SNIPPET_MAX_LENGTH) {
+  const limit = Number.isInteger(maxLength) && maxLength > 1 ? maxLength : CHAT_SNIPPET_MAX_LENGTH;
+  const normalized = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (normalized.length <= limit) return normalized;
+  return `${normalized.slice(0, limit - 1).trimEnd()}…`;
+}
+
+export function normalizeReplyTo(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const messageId = typeof raw.messageId === 'string' ? raw.messageId.trim() : '';
+  if (!messageId) return null;
+  const deleted = Boolean(raw.deleted);
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  const text = deleted ? '' : truncateChatSnippet(raw.text ?? '', CHAT_SNIPPET_MAX_LENGTH);
+  return deleted ? { messageId, id, name, text: '', deleted: true } : { messageId, id, name, text };
+}
+
+export function normalizePinnedMessage(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const messageId = typeof raw.messageId === 'string' ? raw.messageId.trim() : '';
+  if (!messageId) return null;
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  const color = typeof raw.color === 'string' ? raw.color : '';
+  const text = truncateChatSnippet(raw.text ?? '', CHAT_SNIPPET_MAX_LENGTH);
+  const ts = Number.isFinite(raw.ts) ? raw.ts : Date.now();
+  const pinnedAt = Number.isFinite(raw.pinnedAt) ? raw.pinnedAt : ts;
+  const pinnedById = typeof raw.pinnedById === 'string' ? raw.pinnedById.trim() : '';
+  const pinnedByName = typeof raw.pinnedByName === 'string' ? raw.pinnedByName.trim() : '';
+  return {
+    messageId,
+    id,
+    name,
+    color,
+    text,
+    ts,
+    pinnedAt,
+    pinnedById,
+    pinnedByName,
+  };
+}
 
 const ALLOWED_EMOJI_SET = new Set(CHAT_REACTION_EMOJIS.map((item) => item.emoji));
 const LABEL_KEY_BY_EMOJI = new Map(CHAT_REACTION_EMOJIS.map((item) => [item.emoji, item.labelKey]));

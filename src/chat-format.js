@@ -601,6 +601,7 @@ export function populateChatLine(line, payload, ctx) {
     toName,
     scope = 'room',
     reactions = null,
+    replyTo = null,
     editedAt = null,
     deleted = false,
     deletedByHost = false,
@@ -613,11 +614,15 @@ export function populateChatLine(line, payload, ctx) {
     mentionNames = null,
     blockedPeers,
     isHost = false,
+    isMessagePinned = null,
     now = Date.now(),
     editWindowMs = CHAT_EDIT_WINDOW_MS,
     t,
     formatChatTime,
     onReply,
+    onQuoteReply,
+    onJumpToMessage,
+    onTogglePin,
     onReplyUnavailable,
     onFeedback,
     onReact,
@@ -667,6 +672,44 @@ export function populateChatLine(line, payload, ctx) {
   const useInlineRow = isIncomingDm || hasMessageId;
   const contentContainer = useInlineRow ? doc.createElement('div') : line;
   if (useInlineRow) contentContainer.className = 'chat-line-body';
+
+  if (
+    replyTo &&
+    typeof replyTo === 'object' &&
+    typeof replyTo.messageId === 'string' &&
+    replyTo.messageId
+  ) {
+    const isQuoteDeleted = Boolean(replyTo.deleted);
+    const quoteBtn = doc.createElement('button');
+    quoteBtn.type = 'button';
+    quoteBtn.className = isQuoteDeleted ? 'chat-reply-quote is-deleted' : 'chat-reply-quote';
+    quoteBtn.dataset.replyToId = replyTo.messageId;
+    quoteBtn.dataset.replyToDeleted = String(isQuoteDeleted);
+    quoteBtn.dataset.replyToName = replyTo.name ?? '';
+    quoteBtn.dataset.replyToText = isQuoteDeleted ? '' : (replyTo.text ?? '');
+    quoteBtn.setAttribute(
+      'aria-label',
+      isQuoteDeleted
+        ? t('chat.quoteJumpDeletedAria')
+        : t('chat.quoteJumpAria', { name: replyTo.name ?? '', text: replyTo.text ?? '' }),
+    );
+    if (!isQuoteDeleted && replyTo.name) {
+      const quoteAuthor = doc.createElement('span');
+      quoteAuthor.className = 'chat-reply-quote-author';
+      quoteAuthor.textContent = replyTo.name;
+      quoteBtn.append(quoteAuthor);
+    }
+    const quoteText = doc.createElement('span');
+    quoteText.className = 'chat-reply-quote-text';
+    quoteText.textContent = isQuoteDeleted ? t('chat.replyDeleted') : (replyTo.text ?? '');
+    quoteBtn.append(quoteText);
+    quoteBtn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      onJumpToMessage?.(replyTo.messageId, { deleted: isQuoteDeleted });
+    });
+    contentContainer.append(quoteBtn);
+  }
+
   contentContainer.append(timeEl);
   appendChatChannelBadge(line, contentContainer, { dm, scope, to, toName, id, selfId, t, doc });
 
@@ -720,7 +763,8 @@ export function populateChatLine(line, payload, ctx) {
   if (useInlineRow) {
     const actionsContainer = doc.createElement('div');
     actionsContainer.className = 'chat-line-actions';
-    if (isIncomingDm) {
+    const canQuoteReply = Boolean(hasMessageId && typeof onQuoteReply === 'function');
+    if (isIncomingDm || canQuoteReply) {
       const replyBtn = doc.createElement('button');
       replyBtn.type = 'button';
       replyBtn.className = 'chat-reply-btn target-min';
@@ -728,7 +772,26 @@ export function populateChatLine(line, payload, ctx) {
       replyBtn.dataset.dmSenderName = name ?? '';
       replyBtn.textContent = t('chat.reply');
       replyBtn.setAttribute('aria-label', t('chat.replyAria', { name: name ?? '' }));
-      replyBtn.addEventListener('click', handleIncomingDmReply);
+      replyBtn.addEventListener('click', (event) => {
+        event?.stopPropagation?.();
+        if (isIncomingDm) {
+          if (id && blockedPeers?.has(id)) {
+            onReplyUnavailable?.('blocked', { id, name });
+            return;
+          }
+          if (!id || !others?.has(id)) {
+            onReplyUnavailable?.('offline', { id, name });
+            return;
+          }
+          if (canQuoteReply) {
+            onQuoteReply(payload);
+            return;
+          }
+          onReply?.(id);
+          return;
+        }
+        onQuoteReply(payload);
+      });
       actionsContainer.append(replyBtn);
     }
     if (hasMessageId) {
@@ -749,6 +812,10 @@ export function populateChatLine(line, payload, ctx) {
     const isAuthor = Boolean(selfId && id && id === selfId);
     const isRoomChannel = !dm && scope !== 'nearby';
     const withinEditWindow = Number.isFinite(timestamp) && now - timestamp <= editWindowMs;
+    const isPinned = Boolean(
+      typeof isMessagePinned === 'function' ? isMessagePinned(messageId) : payload.pinned,
+    );
+    const canPin = Boolean(isHost && isRoomChannel && typeof onTogglePin === 'function');
     const canEdit = Boolean(isAuthor && withinEditWindow && typeof onEdit === 'function');
     const canDelete = Boolean(
       (isAuthor || (isHost && isRoomChannel)) && typeof onDelete === 'function',
@@ -780,11 +847,30 @@ export function populateChatLine(line, payload, ctx) {
       reactBar.append(btn);
     }
 
-    if (canEdit || canDelete) {
+    if (canPin || canEdit || canDelete) {
       const sep = doc.createElement('span');
       sep.className = 'chat-action-sep';
       sep.setAttribute('aria-hidden', 'true');
       reactBar.append(sep);
+    }
+
+    if (canPin) {
+      const pinBtn = doc.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'chat-pin-btn target-min';
+      pinBtn.dataset.pinned = String(isPinned);
+      pinBtn.setAttribute('aria-pressed', String(isPinned));
+      pinBtn.textContent = t(isPinned ? 'chat.unpin' : 'chat.pin');
+      pinBtn.setAttribute('aria-label', t(isPinned ? 'chat.unpinAria' : 'chat.pinAria'));
+      pinBtn.addEventListener('click', (event) => {
+        event?.stopPropagation?.();
+        if (event?.detail > 0) pinBtn.blur?.();
+        onTogglePin(messageId, !isPinned);
+        line.classList?.remove?.('is-react-open');
+        reactTrigger?.setAttribute('aria-expanded', 'false');
+        if (event?.detail === 0) reactTrigger?.focus?.();
+      });
+      reactBar.append(pinBtn);
     }
 
     if (canEdit) {
@@ -966,6 +1052,7 @@ export function findFocusableChatLineControl(
     '.chat-react-trigger',
     '.chat-reply-btn',
     '.chat-author-btn',
+    '.chat-reply-quote',
     '.chat-reaction-pill',
   ];
   for (const selector of selectors) {
@@ -1102,6 +1189,27 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const editBtn of chatLog.querySelectorAll('.chat-edit-btn')) {
     editBtn.textContent = t('chat.edit');
     editBtn.setAttribute('aria-label', t('chat.editAria'));
+  }
+  for (const pinBtn of chatLog.querySelectorAll('.chat-pin-btn')) {
+    const pinned = pinBtn.dataset?.pinned === 'true';
+    pinBtn.textContent = t(pinned ? 'chat.unpin' : 'chat.pin');
+    pinBtn.setAttribute('aria-label', t(pinned ? 'chat.unpinAria' : 'chat.pinAria'));
+  }
+  for (const quoteBtn of chatLog.querySelectorAll('.chat-reply-quote')) {
+    const isDeleted = quoteBtn.dataset?.replyToDeleted === 'true';
+    if (isDeleted) {
+      quoteBtn.setAttribute('aria-label', t('chat.quoteJumpDeletedAria'));
+      const textEl = quoteBtn.querySelectorAll?.('.chat-reply-quote-text')?.[0];
+      if (textEl) textEl.textContent = t('chat.replyDeleted');
+    } else {
+      quoteBtn.setAttribute(
+        'aria-label',
+        t('chat.quoteJumpAria', {
+          name: quoteBtn.dataset?.replyToName ?? '',
+          text: quoteBtn.dataset?.replyToText ?? '',
+        }),
+      );
+    }
   }
   for (const deleteBtn of chatLog.querySelectorAll('.chat-delete-btn')) {
     const isHostMod = deleteBtn.dataset?.hostMod === 'true';

@@ -5,8 +5,11 @@ import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   CHAT_EDIT_WINDOW_MS,
+  CHAT_PIN_LIMIT,
   CHAT_REACTION_RETENTION_LIMIT,
+  CHAT_SNIPPET_MAX_LENGTH,
   isValidChatReactionEmoji,
+  truncateChatSnippet,
 } from '../shared/chat-reactions.js';
 import { sanitizeInvitePayload } from '../shared/invite.js';
 import {
@@ -82,6 +85,8 @@ const CHAT_EDIT_INTERVAL = 500;
 const CHAT_EDIT_BURST = 4;
 const CHAT_DELETE_INTERVAL = 500;
 const CHAT_DELETE_BURST = 4;
+const CHAT_PIN_INTERVAL = 500;
+const CHAT_PIN_BURST = 4;
 const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
@@ -764,6 +769,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   function createRoomInstance(id, options = {}) {
     const players = new Map();
     const chatHistory = [];
+    const pinnedMessages = [];
     const roomChatById = new Map();
     const nearbyChatById = new Map();
     const dmChatById = new Map();
@@ -774,6 +780,92 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return (
         roomChatById.get(messageId) ?? nearbyChatById.get(messageId) ?? dmChatById.get(messageId)
       );
+    }
+
+    function serializePinnedMessages() {
+      return pinnedMessages.map((entry) => ({ ...entry }));
+    }
+
+    function resolveReplyToSnapshot(rawReplyTo, { scope, peerId, targetId = null }) {
+      if (rawReplyTo === undefined || rawReplyTo === null || rawReplyTo === '') {
+        return { ok: true, replyTo: null };
+      }
+      if (typeof rawReplyTo !== 'string') {
+        return { ok: false, replyTo: null };
+      }
+      const parentId = rawReplyTo.trim();
+      if (!parentId || parentId.length > CHAT_MESSAGE_ID_MAX) {
+        return { ok: false, replyTo: null };
+      }
+      const parentRecord = getChatRecordById(parentId);
+      if (!parentRecord || parentRecord.deleted) {
+        return { ok: false, replyTo: null };
+      }
+      if (parentRecord.scope !== scope) {
+        return { ok: false, replyTo: null };
+      }
+      if (scope === 'dm') {
+        if (
+          !parentRecord.audienceIds?.has(peerId) ||
+          !targetId ||
+          !parentRecord.audienceIds?.has(targetId)
+        ) {
+          return { ok: false, replyTo: null };
+        }
+      } else if (scope === 'nearby') {
+        if (!parentRecord.audienceIds?.has(peerId)) {
+          return { ok: false, replyTo: null };
+        }
+      }
+      const parentName =
+        parentRecord.scope === 'room'
+          ? (parentRecord.entry?.name ?? '')
+          : (parentRecord.name ?? '');
+      const parentText =
+        parentRecord.scope === 'room'
+          ? (parentRecord.entry?.text ?? '')
+          : (parentRecord.text ?? '');
+      return {
+        ok: true,
+        replyTo: {
+          messageId: parentId,
+          id: parentRecord.id,
+          name: parentName,
+          text: truncateChatSnippet(parentText, CHAT_SNIPPET_MAX_LENGTH),
+        },
+      };
+    }
+
+    function updatePinnedMessageText(messageId, nextText) {
+      const pinned = pinnedMessages.find((item) => item.messageId === messageId);
+      if (!pinned) return false;
+      pinned.text = truncateChatSnippet(nextText, CHAT_SNIPPET_MAX_LENGTH);
+      return true;
+    }
+
+    function removePinnedMessage(messageId) {
+      const idx = pinnedMessages.findIndex((item) => item.messageId === messageId);
+      if (idx === -1) return false;
+      pinnedMessages.splice(idx, 1);
+      return true;
+    }
+
+    function updateHistoryReplyQuotes(messageId, { text: nextText = null, deleted = false } = {}) {
+      for (const entry of chatHistory) {
+        if (entry.replyTo?.messageId !== messageId) continue;
+        if (deleted) {
+          entry.replyTo = {
+            ...entry.replyTo,
+            text: '',
+            deleted: true,
+          };
+        } else if (typeof nextText === 'string') {
+          entry.replyTo = {
+            ...entry.replyTo,
+            text: truncateChatSnippet(nextText, CHAT_SNIPPET_MAX_LENGTH),
+          };
+        }
+      }
     }
 
     function toggleReaction(reactionsMap, emoji, peerId) {
@@ -1775,6 +1867,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           chatReact: createTokenBucket(CHAT_REACT_BURST, CHAT_REACT_INTERVAL, now),
           chatEdit: createTokenBucket(CHAT_EDIT_BURST, CHAT_EDIT_INTERVAL, now),
           chatDelete: createTokenBucket(CHAT_DELETE_BURST, CHAT_DELETE_INTERVAL, now),
+          chatPin: createTokenBucket(CHAT_PIN_BURST, CHAT_PIN_INTERVAL, now),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
           hostModeration: createTokenBucket(HOST_MODERATION_BURST, HOST_MODERATION_INTERVAL, now),
@@ -1816,6 +1909,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           players: existing,
           blockedIds: [...blockedIds],
           history: serializeChatHistory(player.id, blockedIds),
+          pinnedMessages: serializePinnedMessages(),
           meetingSlides: { ...meetingSlides },
           meetingDecks: serializeMeetingDecks(),
           meetingPresenters: serializeMeetingPresenters(),
@@ -2890,6 +2984,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
             );
             return;
           }
+          const dmReply = resolveReplyToSnapshot(message.replyTo, {
+            scope: 'dm',
+            peerId: peer.player.id,
+            targetId: target.peer.player.id,
+          });
+          if (!dmReply.ok) {
+            sendChatError(
+              socket,
+              'reply_invalid',
+              'That message is no longer available to reply to.',
+            );
+            return;
+          }
           peer.chatAt = now;
           clearPeerTyping(socket, peer);
           const messageId = randomUUID();
@@ -2897,6 +3004,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           rememberScopedChat(messageId, {
             scope: 'dm',
             id: peer.player.id,
+            name: peer.player.name,
+            text: line,
             ts,
             deleted: false,
             deletedByHost: false,
@@ -2914,9 +3023,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
             dm: true,
             to: target.peer.player.id,
             toName: target.peer.player.name,
+            ...(dmReply.replyTo ? { replyTo: dmReply.replyTo } : {}),
           });
           send(socket, payload);
           send(target.socket, payload);
+          return;
+        }
+        const scope = message.scope === 'nearby' ? 'nearby' : 'room';
+        const scopedReply = resolveReplyToSnapshot(message.replyTo, {
+          scope,
+          peerId: peer.player.id,
+        });
+        if (!scopedReply.ok) {
+          sendChatError(
+            socket,
+            'reply_invalid',
+            'That message is no longer available to reply to.',
+          );
           return;
         }
         if (chatPaused && !isRoomHost(peer)) {
@@ -2925,7 +3048,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         peer.chatAt = now;
         clearPeerTyping(socket, peer);
-        const scope = message.scope === 'nearby' ? 'nearby' : 'room';
         const messageId = randomUUID();
         const entry = {
           messageId,
@@ -2934,6 +3056,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           color: peer.player.color,
           text: line,
           ts: Date.now(),
+          ...(scopedReply.replyTo ? { replyTo: scopedReply.replyTo } : {}),
         };
         if (scope === 'nearby') {
           const payload = Buffer.from(
@@ -2949,6 +3072,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           rememberScopedChat(messageId, {
             scope: 'nearby',
             id: peer.player.id,
+            name: peer.player.name,
+            text: line,
             ts: entry.ts,
             deleted: false,
             deletedByHost: false,
@@ -3060,6 +3185,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (record.scope === 'room' && record.entry) {
           record.entry.text = line;
           record.entry.editedAt = nowMs;
+          updatePinnedMessageText(messageId, line);
+          updateHistoryReplyQuotes(messageId, { text: line });
+        } else {
+          record.text = line;
         }
 
         const payload = {
@@ -3087,11 +3216,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
         record.deleted = true;
         record.deletedByHost = isRoomHostModerator;
         record.reactions.clear();
+        let wasPinned = false;
         if (record.scope === 'room' && record.entry) {
           record.entry.text = '';
           record.entry.deleted = true;
           record.entry.deletedByHost = isRoomHostModerator;
           delete record.entry.editedAt;
+          updateHistoryReplyQuotes(messageId, { deleted: true });
+          wasPinned = removePinnedMessage(messageId);
+        } else {
+          record.text = '';
         }
 
         const payload = {
@@ -3101,6 +3235,77 @@ export function attachRoom(http, publicOrigin, options = {}) {
           deletedByHost: isRoomHostModerator,
         };
         deliverScopedChatUpdate(record, socket, peer, payload, { skipBlockedInRoom: false });
+        if (wasPinned) {
+          broadcast({
+            type: 'chat_pin',
+            action: 'unpin',
+            messageId,
+            pin: null,
+            pinnedMessages: serializePinnedMessages(),
+          });
+        }
+      }
+      if (message.type === 'chat_pin') {
+        if (!isCustomRoom || peer.player.id !== hostId) {
+          sendChatError(socket, 'pin_host_only', 'Only the room host can pin messages.');
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.chatPin)) {
+          sendChatError(
+            socket,
+            'pin_rate_limited',
+            'Please wait a moment before updating pinned messages.',
+          );
+          return;
+        }
+        const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
+        if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
+        const currentlyPinned = pinnedMessages.some((item) => item.messageId === messageId);
+        const wantPinned = typeof message.pinned === 'boolean' ? message.pinned : !currentlyPinned;
+        if (!wantPinned) {
+          if (!removePinnedMessage(messageId)) return;
+          broadcast({
+            type: 'chat_pin',
+            action: 'unpin',
+            messageId,
+            pin: null,
+            pinnedMessages: serializePinnedMessages(),
+          });
+          return;
+        }
+        if (currentlyPinned) return;
+        const record = roomChatById.get(messageId);
+        if (!record || record.deleted || !record.entry) {
+          sendChatError(socket, 'pin_unavailable', 'Only active room messages can be pinned.');
+          return;
+        }
+        if (pinnedMessages.length >= CHAT_PIN_LIMIT) {
+          sendChatError(
+            socket,
+            'pin_limit_reached',
+            `You can pin up to ${CHAT_PIN_LIMIT} messages in a room.`,
+          );
+          return;
+        }
+        const pinEntry = {
+          messageId,
+          id: record.id,
+          name: record.entry.name,
+          color: record.entry.color,
+          text: truncateChatSnippet(record.entry.text, CHAT_SNIPPET_MAX_LENGTH),
+          ts: record.ts,
+          pinnedAt: Date.now(),
+          pinnedById: peer.player.id,
+          pinnedByName: peer.player.name,
+        };
+        pinnedMessages.unshift(pinEntry);
+        broadcast({
+          type: 'chat_pin',
+          action: 'pin',
+          messageId,
+          pin: { ...pinEntry },
+          pinnedMessages: serializePinnedMessages(),
+        });
       }
       if (message.type === 'typing' && typeof message.typing === 'boolean') {
         if (!consumeToken(peer.rateLimits.typing)) return;

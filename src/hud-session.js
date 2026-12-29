@@ -1,7 +1,10 @@
 import {
+  CHAT_PIN_LIMIT,
   CHAT_REACTION_EMOJIS,
+  CHAT_SNIPPET_MAX_LENGTH,
   getChatReactionLabelKey,
   isValidChatReactionEmoji,
+  truncateChatSnippet,
 } from '../shared/chat-reactions.js';
 import {
   buildInviteUrl,
@@ -715,9 +718,20 @@ export function createHudSession(bridge) {
   const chatSearchInput = get('chat-search');
   const chatSearchClear = get('chat-search-clear');
   const chatDmThreads = get('chat-dm-threads');
+  let chatPinnedBar = document.getElementById?.('chat-pinned-bar') ?? null;
+  let chatPinnedBadge = null;
+  let chatPinnedJumpLatest = null;
+  let chatPinnedLatestText = null;
+  let chatPinnedUnpinLatest = null;
+  let chatPinnedToggle = null;
+  let chatPinnedList = null;
   const chatTargetBar = get('chat-target');
   const chatTargetLabel = get('chat-target-label');
   const chatTargetClear = get('chat-target-clear');
+  let chatReplyTargetBar = document.getElementById?.('chat-reply-target') ?? null;
+  let chatReplyTargetLabel = null;
+  let chatReplyTargetSnippet = null;
+  let chatReplyTargetClear = null;
   const chatScopeBar = get('chat-scope');
   const chatScopePills = get('chat-scope-pills');
   const chatScopeStatus = get('chat-scope-status');
@@ -1265,6 +1279,10 @@ export function createHudSession(bridge) {
   const chatChannels = createChatChannelStore();
   let lastAnnouncedUnreadCount = 0;
   let chatTarget = null;
+  let chatReplyTarget = null;
+  let pinnedBarExpanded = false;
+  let chatJumpHighlightTimer = null;
+  let chatJumpHighlightedLine = null;
   let chatScope = 'room';
   let chatQuery = '';
   const renderedChatKeys = new Set();
@@ -1977,6 +1995,9 @@ export function createHudSession(bridge) {
     const normalized = nextScope === 'nearby' ? 'nearby' : 'room';
     const changed = chatScope !== normalized;
     chatScope = normalized;
+    if (changed && chatReplyTarget && (chatReplyTarget.dm || chatReplyTarget.scope !== chatScope)) {
+      clearChatReplyTarget({ announce: false });
+    }
     if (changed && !chatTarget && localTypingActive) {
       stopLocalTyping({ send: true });
       if (chatInput.value.trim().length > 0) {
@@ -2049,6 +2070,13 @@ export function createHudSession(bridge) {
     if (localTypingActive && prevTargetId !== player.id) {
       stopLocalTyping();
     }
+    if (
+      chatReplyTarget &&
+      (!chatReplyTarget.dm ||
+        (chatReplyTarget.partnerId && chatReplyTarget.partnerId !== player.id))
+    ) {
+      clearChatReplyTarget({ announce: false });
+    }
     chatTarget = { id: player.id, name: player.name, color: player.color };
     const partnerResult = chatChannels.setActiveDmPartner?.(player.id, {
       chatOpen: !chatBody.hidden,
@@ -2083,6 +2111,9 @@ export function createHudSession(bridge) {
     const hadTarget = chatTarget !== null;
     if (localTypingActive && hadTarget) {
       stopLocalTyping();
+    }
+    if (chatReplyTarget?.dm) {
+      clearChatReplyTarget({ announce: false });
     }
     chatTarget = null;
     const partnerResult = chatChannels.setActiveDmPartner?.(null, {
@@ -2199,6 +2230,12 @@ export function createHudSession(bridge) {
     }
     updateChatAlertButton();
     renderChatTarget();
+    if (typeof renderChatReplyTarget === 'function') {
+      renderChatReplyTarget();
+    }
+    if (typeof renderPinnedMessagesBar === 'function') {
+      renderPinnedMessagesBar();
+    }
     if (typeof renderChatDmThreads === 'function') {
       renderChatDmThreads();
     }
@@ -7496,6 +7533,494 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'chat_delete', messageId }));
   }
 
+  function sendChatPin(messageId, pinned) {
+    if (typeof messageId !== 'string' || !messageId) return;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'chat_pin', messageId, pinned: Boolean(pinned) }));
+  }
+
+  function ensureReplyTargetDom() {
+    if (!chatReplyTargetBar && chatBody) {
+      chatReplyTargetBar = document.createElement('div');
+      chatReplyTargetBar.id = 'chat-reply-target';
+      chatReplyTargetBar.className = 'chat-reply-target';
+      chatReplyTargetBar.setAttribute('role', 'region');
+      chatReplyTargetBar.hidden = true;
+      if (chatOutboxBar?.parentNode === chatBody) {
+        chatBody.insertBefore(chatReplyTargetBar, chatOutboxBar);
+      } else if (chatForm?.parentNode === chatBody) {
+        chatBody.insertBefore(chatReplyTargetBar, chatForm);
+      } else {
+        chatBody.append(chatReplyTargetBar);
+      }
+    }
+    if (!chatReplyTargetBar || chatReplyTargetLabel) return;
+    const contentEl = document.createElement('div');
+    contentEl.className = 'chat-reply-target-content';
+
+    chatReplyTargetLabel = document.createElement('span');
+    chatReplyTargetLabel.id = 'chat-reply-target-label';
+    chatReplyTargetLabel.className = 'chat-reply-target-label';
+
+    chatReplyTargetSnippet = document.createElement('span');
+    chatReplyTargetSnippet.id = 'chat-reply-target-snippet';
+    chatReplyTargetSnippet.className = 'chat-reply-target-snippet';
+
+    contentEl.append(chatReplyTargetLabel, chatReplyTargetSnippet);
+
+    chatReplyTargetClear = document.createElement('button');
+    chatReplyTargetClear.type = 'button';
+    chatReplyTargetClear.id = 'chat-reply-target-clear';
+    chatReplyTargetClear.className = 'chat-reply-target-clear target-min';
+    chatReplyTargetClear.textContent = '×';
+    chatReplyTargetClear.addEventListener('click', () => {
+      clearChatReplyTarget({ announce: true, restoreFocus: true });
+    });
+
+    chatReplyTargetBar.append(contentEl, chatReplyTargetClear);
+  }
+
+  function ensurePinnedBarDom() {
+    if (!chatPinnedBar && chatBody) {
+      chatPinnedBar = document.createElement('div');
+      chatPinnedBar.id = 'chat-pinned-bar';
+      chatPinnedBar.className = 'chat-pinned-bar';
+      chatPinnedBar.setAttribute('role', 'region');
+      chatPinnedBar.hidden = true;
+      if (chatTabpanel?.parentNode === chatBody) {
+        chatBody.insertBefore(chatPinnedBar, chatTabpanel);
+      } else {
+        chatBody.prepend(chatPinnedBar);
+      }
+    }
+    if (!chatPinnedBar || chatPinnedJumpLatest) return;
+    const headerEl = document.createElement('div');
+    headerEl.className = 'chat-pinned-header';
+
+    chatPinnedJumpLatest = document.createElement('button');
+    chatPinnedJumpLatest.type = 'button';
+    chatPinnedJumpLatest.id = 'chat-pinned-jump-latest';
+    chatPinnedJumpLatest.className = 'chat-pinned-summary';
+    chatPinnedJumpLatest.addEventListener('click', () => {
+      const messageId = chatPinnedJumpLatest.dataset?.messageId;
+      if (messageId) jumpToChatMessage(messageId);
+    });
+
+    chatPinnedBadge = document.createElement('span');
+    chatPinnedBadge.className = 'chat-pinned-badge';
+
+    chatPinnedLatestText = document.createElement('span');
+    chatPinnedLatestText.id = 'chat-pinned-latest-text';
+    chatPinnedLatestText.className = 'chat-pinned-latest-text';
+
+    chatPinnedJumpLatest.append(chatPinnedBadge, chatPinnedLatestText);
+
+    chatPinnedUnpinLatest = document.createElement('button');
+    chatPinnedUnpinLatest.type = 'button';
+    chatPinnedUnpinLatest.id = 'chat-pinned-unpin-latest';
+    chatPinnedUnpinLatest.className = 'chat-pinned-unpin target-min';
+    chatPinnedUnpinLatest.textContent = '×';
+    chatPinnedUnpinLatest.hidden = true;
+    chatPinnedUnpinLatest.addEventListener('click', () => {
+      const messageId = chatPinnedUnpinLatest.dataset?.messageId;
+      if (messageId) sendChatPin(messageId, false);
+    });
+
+    chatPinnedToggle = document.createElement('button');
+    chatPinnedToggle.type = 'button';
+    chatPinnedToggle.id = 'chat-pinned-toggle';
+    chatPinnedToggle.className = 'chat-pinned-toggle target-min';
+    chatPinnedToggle.setAttribute('aria-expanded', 'false');
+    chatPinnedToggle.setAttribute('aria-controls', 'chat-pinned-list');
+    chatPinnedToggle.hidden = true;
+    chatPinnedToggle.addEventListener('click', () => {
+      pinnedBarExpanded = !pinnedBarExpanded;
+      renderPinnedMessagesBar();
+    });
+
+    headerEl.append(chatPinnedJumpLatest, chatPinnedUnpinLatest, chatPinnedToggle);
+
+    chatPinnedList = document.createElement('ol');
+    chatPinnedList.id = 'chat-pinned-list';
+    chatPinnedList.className = 'chat-pinned-list';
+    chatPinnedList.hidden = true;
+
+    chatPinnedBar.append(headerEl, chatPinnedList);
+  }
+
+  function renderChatReplyTarget() {
+    if (!chatReplyTarget) {
+      if (!chatReplyTargetBar) return;
+      if (!chatReplyTargetBar.hidden) {
+        restoreFocusBeforeHide(chatReplyTargetBar, {
+          doc: document,
+          candidates: [chatInput, chatLog],
+        });
+      }
+      chatReplyTargetBar.hidden = true;
+      if (chatReplyTargetLabel) chatReplyTargetLabel.textContent = '';
+      if (chatReplyTargetSnippet) chatReplyTargetSnippet.textContent = '';
+      return;
+    }
+    ensureReplyTargetDom();
+    if (!chatReplyTargetBar) return;
+    chatReplyTargetBar.hidden = false;
+    chatReplyTargetBar.setAttribute('aria-label', t('chat.replyTargetAria'));
+    if (chatReplyTargetLabel) {
+      chatReplyTargetLabel.textContent = t('chat.replyTargetLabel', {
+        name: chatReplyTarget.name ?? '',
+      });
+    }
+    if (chatReplyTargetSnippet) {
+      chatReplyTargetSnippet.textContent = chatReplyTarget.text ?? '';
+    }
+    if (chatReplyTargetClear) {
+      const clearLabel = t('chat.replyTargetClearAria');
+      chatReplyTargetClear.setAttribute('aria-label', clearLabel);
+      chatReplyTargetClear.setAttribute('title', clearLabel);
+    }
+  }
+
+  function clearChatReplyTarget({ announce = false, restoreFocus = false } = {}) {
+    const hadReply = chatReplyTarget !== null;
+    chatReplyTarget = null;
+    renderChatReplyTarget();
+    if (restoreFocus) {
+      chatInput?.focus?.();
+    }
+    if (announce && hadReply) {
+      announcer.announcePolite(t('chat.replyTargetCleared'), {
+        dedupeKey: 'chat-reply-target',
+        forceRepeat: true,
+      });
+    }
+  }
+
+  function setChatReplyTarget(entry, { announce = true } = {}) {
+    if (!entry || typeof entry.messageId !== 'string' || !entry.messageId || entry.deleted) return;
+    const isDm = Boolean(entry.dm);
+    const scope = !isDm && entry.scope === 'nearby' ? 'nearby' : 'room';
+    let partnerId = null;
+    if (isDm) {
+      partnerId = self && entry.id === self.id ? (entry.to ?? null) : (entry.id ?? null);
+      if (!partnerId) {
+        reportUnavailableDm('offline', entry.name ?? '');
+        return;
+      }
+      const partner = others.get(partnerId);
+      if (!partner) {
+        reportUnavailableDm('offline', entry.name ?? '');
+        return;
+      }
+      const availability = projectVisitorAvailability(partner, { blockedPeers });
+      if (!availability.canMessage) {
+        const reason = availability.blocked
+          ? 'blocked'
+          : availability.quiet
+            ? 'quiet'
+            : 'unavailable';
+        reportUnavailableDm(reason, partner.name);
+        return;
+      }
+      chatReplyTarget = {
+        messageId: entry.messageId,
+        id: entry.id ?? '',
+        name: entry.name ?? '',
+        text: truncateChatSnippet(entry.text ?? '', CHAT_SNIPPET_MAX_LENGTH),
+        dm: true,
+        scope: 'room',
+        partnerId,
+      };
+      setChatTarget(partner, { announce: false });
+    } else {
+      chatReplyTarget = {
+        messageId: entry.messageId,
+        id: entry.id ?? '',
+        name: entry.name ?? '',
+        text: truncateChatSnippet(entry.text ?? '', CHAT_SNIPPET_MAX_LENGTH),
+        dm: false,
+        scope,
+        partnerId: null,
+      };
+      if (chatTarget) {
+        clearChatTarget({ announce: false });
+      }
+      if (chatScope !== scope) {
+        setChatScope(scope, { announce: false });
+      }
+    }
+    renderChatReplyTarget();
+    setChatOpen(true);
+    chatInput?.focus?.();
+    if (announce) {
+      announcer.announcePolite(t('chat.replyingToAnnounce', { name: chatReplyTarget.name }), {
+        dedupeKey: 'chat-reply-target',
+        forceRepeat: true,
+      });
+    }
+  }
+
+  function renderPinnedMessagesBar() {
+    const pins = chatChannels.getPinnedMessages?.() ?? [];
+    if (pins.length === 0) {
+      pinnedBarExpanded = false;
+      if (!chatPinnedBar) return;
+      if (!chatPinnedBar.hidden) {
+        restoreFocusBeforeHide(chatPinnedBar, {
+          doc: document,
+          candidates: [chatLog, chatInput],
+        });
+      }
+      chatPinnedBar.hidden = true;
+      if (chatPinnedList) {
+        chatPinnedList.hidden = true;
+        chatPinnedList.replaceChildren();
+      }
+      if (chatPinnedToggle) {
+        chatPinnedToggle.hidden = true;
+        chatPinnedToggle.setAttribute('aria-expanded', 'false');
+      }
+      if (chatPinnedUnpinLatest) {
+        chatPinnedUnpinLatest.hidden = true;
+      }
+      return;
+    }
+    const isHost = typeof roomSettings !== 'undefined' && Boolean(roomSettings?.isHost);
+    const latest = pins[0];
+    if (pins.length <= 1) {
+      pinnedBarExpanded = false;
+    }
+    ensurePinnedBarDom();
+    if (!chatPinnedBar) return;
+    chatPinnedBar.hidden = false;
+    chatPinnedBar.setAttribute('aria-label', t('chat.pinnedBarAria'));
+    if (chatPinnedBadge) {
+      chatPinnedBadge.textContent = t('chat.pinnedBadge');
+    }
+    if (chatPinnedLatestText) {
+      chatPinnedLatestText.textContent = latest.name
+        ? `${latest.name}: ${latest.text}`
+        : latest.text;
+    }
+    if (chatPinnedJumpLatest) {
+      chatPinnedJumpLatest.dataset.messageId = latest.messageId;
+      chatPinnedJumpLatest.setAttribute(
+        'aria-label',
+        t('chat.pinnedJumpAria', { name: latest.name ?? '', text: latest.text ?? '' }),
+      );
+    }
+    if (chatPinnedUnpinLatest) {
+      const showSingleUnpin = isHost && pins.length === 1;
+      if (!showSingleUnpin && !chatPinnedUnpinLatest.hidden) {
+        restoreFocusBeforeHide(chatPinnedUnpinLatest, {
+          doc: document,
+          candidates: [chatPinnedJumpLatest, chatLog],
+        });
+      }
+      chatPinnedUnpinLatest.hidden = !showSingleUnpin;
+      chatPinnedUnpinLatest.dataset.messageId = latest.messageId;
+      const unpinLabel = t('chat.unpinAria');
+      chatPinnedUnpinLatest.setAttribute('aria-label', unpinLabel);
+      chatPinnedUnpinLatest.setAttribute('title', unpinLabel);
+    }
+    if (chatPinnedToggle) {
+      const showToggle = pins.length > 1;
+      if (!showToggle && !chatPinnedToggle.hidden) {
+        restoreFocusBeforeHide(chatPinnedToggle, {
+          doc: document,
+          candidates: [chatPinnedJumpLatest, chatLog],
+        });
+      }
+      chatPinnedToggle.hidden = !showToggle;
+      if (showToggle) {
+        chatPinnedToggle.setAttribute('aria-expanded', String(pinnedBarExpanded));
+        chatPinnedToggle.textContent = `${t('chat.pinnedCount', { count: pins.length })} ${pinnedBarExpanded ? '▴' : '▾'}`;
+        chatPinnedToggle.setAttribute(
+          'aria-label',
+          pinnedBarExpanded
+            ? t('chat.pinnedCollapseAria')
+            : t('chat.pinnedExpandAria', { count: pins.length }),
+        );
+      }
+    }
+    if (chatPinnedList) {
+      const showList = pins.length > 1 && pinnedBarExpanded;
+      if (!showList && !chatPinnedList.hidden) {
+        restoreFocusBeforeHide(chatPinnedList, {
+          doc: document,
+          candidates: [chatPinnedToggle, chatPinnedJumpLatest, chatLog],
+        });
+      }
+      chatPinnedList.hidden = !showList;
+      chatPinnedList.setAttribute('aria-label', t('chat.pinnedListAria'));
+      chatPinnedList.replaceChildren();
+      if (showList) {
+        for (const item of pins) {
+          const li = document.createElement('li');
+          li.className = 'chat-pinned-item';
+          li.dataset.messageId = item.messageId;
+
+          const jumpBtn = document.createElement('button');
+          jumpBtn.type = 'button';
+          jumpBtn.className = 'chat-pinned-item-jump';
+          jumpBtn.setAttribute(
+            'aria-label',
+            t('chat.pinnedJumpAria', { name: item.name ?? '', text: item.text ?? '' }),
+          );
+          if (item.name) {
+            const authorEl = document.createElement('strong');
+            authorEl.className = 'chat-pinned-item-author';
+            authorEl.textContent = `${item.name}: `;
+            if (item.color) authorEl.style.setProperty('--avatar-color', item.color);
+            jumpBtn.append(authorEl);
+          }
+          const snippetEl = document.createElement('span');
+          snippetEl.className = 'chat-pinned-item-text';
+          snippetEl.textContent = item.text;
+          jumpBtn.append(snippetEl);
+          jumpBtn.addEventListener('click', () => {
+            jumpToChatMessage(item.messageId);
+          });
+          li.append(jumpBtn);
+
+          if (isHost) {
+            const unpinBtn = document.createElement('button');
+            unpinBtn.type = 'button';
+            unpinBtn.className = 'chat-pinned-unpin target-min';
+            unpinBtn.textContent = '×';
+            const unpinLabel = t('chat.unpinAria');
+            unpinBtn.setAttribute('aria-label', unpinLabel);
+            unpinBtn.setAttribute('title', unpinLabel);
+            unpinBtn.addEventListener('click', (event) => {
+              event.stopPropagation();
+              sendChatPin(item.messageId, false);
+            });
+            li.append(unpinBtn);
+          }
+          chatPinnedList.append(li);
+        }
+      }
+    }
+  }
+
+  function applyChatPinPacket(packet) {
+    if (!packet || typeof packet !== 'object') return false;
+    const result = chatChannels.applyPinUpdate(packet);
+    renderPinnedMessagesBar();
+    if (typeof packet.messageId === 'string' && packet.messageId) {
+      const entry = chatChannels.getMessageById(packet.messageId);
+      const line = findRenderedChatLineById(packet.messageId);
+      if (entry && line && !chatBody.hidden && line.dataset?.editing !== 'true') {
+        preserveFocusAcrossUpdate(
+          line,
+          () => {
+            populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
+          },
+          {
+            doc: document,
+            resolveTarget: () =>
+              findFocusableChatLineControl(line, document) ??
+              findAdjacentChatLineControl(chatLog, { referenceLine: line, doc: document }),
+            candidates: [chatLog],
+          },
+        );
+      }
+    } else {
+      refreshVisibleChatControls();
+    }
+    if (result.changed && (packet.action === 'pin' || packet.action === 'unpin')) {
+      announcer.announcePolite(
+        t(packet.action === 'pin' ? 'chat.pinnedAddedAnnounce' : 'chat.pinnedRemovedAnnounce'),
+        { dedupeKey: 'chat-pin', forceRepeat: true },
+      );
+    }
+    return result.changed;
+  }
+
+  function jumpToChatMessage(messageId, { deleted = false } = {}) {
+    if (typeof messageId !== 'string' || !messageId) return false;
+    const entry = chatChannels.getMessageById(messageId);
+    if (!entry) {
+      const msg = t(deleted ? 'chat.quoteDeletedStatus' : 'chat.quoteUnavailableStatus');
+      showChatStatus(msg);
+      announcer.announcePolite(msg, { dedupeKey: 'chat-quote-jump', forceRepeat: true });
+      return false;
+    }
+    setChatOpen(true);
+    if (typeof chatQuery === 'string' && chatQuery.trim()) {
+      clearChatSearch();
+    }
+    const activeTab = chatChannels.getActiveTab();
+    if (activeTab !== 'all' && activeTab !== entry.channel) {
+      chatTabsController.setActiveTab(entry.channel, { focus: false, notify: false });
+      applyChatTabSelection(entry.channel, { announce: false });
+    } else if (chatLogDirty) {
+      renderChatLogForActiveTab();
+    }
+    const line = findRenderedChatLineById(messageId);
+    if (!line) {
+      const msg = t('chat.quoteUnavailableStatus');
+      showChatStatus(msg);
+      announcer.announcePolite(msg, { dedupeKey: 'chat-quote-jump', forceRepeat: true });
+      return false;
+    }
+    const prefersReducedMotion =
+      motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    line.scrollIntoView?.({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'center',
+    });
+    if (chatJumpHighlightedLine && chatJumpHighlightedLine !== line) {
+      chatJumpHighlightedLine.classList.remove('is-jump-highlight');
+    }
+    if (chatJumpHighlightTimer !== null) {
+      clearTimeout(chatJumpHighlightTimer);
+      chatJumpHighlightTimer = null;
+    }
+    line.classList.remove('is-jump-highlight');
+    void line.offsetWidth;
+    line.classList.add('is-jump-highlight');
+    chatJumpHighlightedLine = line;
+    chatJumpHighlightTimer = setTimeout(() => {
+      line.classList.remove('is-jump-highlight');
+      if (chatJumpHighlightedLine === line) chatJumpHighlightedLine = null;
+      chatJumpHighlightTimer = null;
+    }, 1800);
+    announcer.announcePolite(t('chat.quoteJumpedAnnounce', { name: entry.name ?? '' }), {
+      dedupeKey: 'chat-quote-jump',
+      forceRepeat: true,
+    });
+    return true;
+  }
+
+  function refreshAffectedChatLines(messageIds) {
+    if (!Array.isArray(messageIds) || messageIds.length === 0) return;
+    if (chatBody.hidden) {
+      chatLogDirty = true;
+      return;
+    }
+    const ctx = makeChatCtx();
+    for (const id of messageIds) {
+      const entry = chatChannels.getMessageById(id);
+      const line = findRenderedChatLineById(id);
+      if (entry && line && line.dataset?.editing !== 'true') {
+        preserveFocusAcrossUpdate(
+          line,
+          () => {
+            populateChatLine(line, { ...entry, isRemoteLive: false }, ctx);
+          },
+          {
+            doc: document,
+            resolveTarget: () =>
+              findFocusableChatLineControl(line, document) ??
+              findAdjacentChatLineControl(chatLog, { referenceLine: line, doc: document }),
+            candidates: [chatLog],
+          },
+        );
+      }
+    }
+  }
+
   function findRenderedChatLineById(messageId) {
     if (typeof messageId !== 'string' || !messageId) return null;
     if (typeof renderedChatLinesById !== 'undefined') {
@@ -7625,23 +8150,53 @@ export function createHudSession(bridge) {
   }
 
   function applyChatEditPacket(packet) {
-    return applyChatLineMutationPacket(
+    let editResult = null;
+    const updated = applyChatLineMutationPacket(
       packet,
-      (messageId) =>
-        chatChannels.editMessage(messageId, {
+      (messageId) => {
+        editResult = chatChannels.editMessage(messageId, {
           text: packet.text,
           editedAt: packet.editedAt,
-        }),
+        });
+        return editResult;
+      },
       { rerenderOnActiveQuery: true, focusUpdatedLine: true },
     );
+    if (editResult?.affectedReplyIds?.length) {
+      refreshAffectedChatLines(editResult.affectedReplyIds);
+    }
+    if (editResult?.pinUpdated) {
+      renderPinnedMessagesBar();
+    }
+    if (
+      chatReplyTarget &&
+      packet?.messageId === chatReplyTarget.messageId &&
+      typeof packet.text === 'string'
+    ) {
+      chatReplyTarget.text = truncateChatSnippet(packet.text, CHAT_SNIPPET_MAX_LENGTH);
+      renderChatReplyTarget();
+    }
+    return updated || Boolean(editResult?.pinUpdated || editResult?.affectedReplyIds?.length);
   }
 
   function applyChatDeletePacket(packet) {
-    return applyChatLineMutationPacket(packet, (messageId) =>
-      chatChannels.deleteMessage(messageId, {
+    let deleteResult = null;
+    const updated = applyChatLineMutationPacket(packet, (messageId) => {
+      deleteResult = chatChannels.deleteMessage(messageId, {
         deletedByHost: Boolean(packet.deletedByHost),
-      }),
-    );
+      });
+      return deleteResult;
+    });
+    if (deleteResult?.affectedReplyIds?.length) {
+      refreshAffectedChatLines(deleteResult.affectedReplyIds);
+    }
+    if (deleteResult?.pinUpdated) {
+      renderPinnedMessagesBar();
+    }
+    if (chatReplyTarget && packet?.messageId === chatReplyTarget.messageId) {
+      clearChatReplyTarget({ announce: false });
+    }
+    return updated || Boolean(deleteResult?.pinUpdated || deleteResult?.affectedReplyIds?.length);
   }
 
   function refreshVisibleChatControls() {
@@ -7698,9 +8253,16 @@ export function createHudSession(bridge) {
       mentionNames: getMentionNames(),
       blockedPeers,
       isHost: typeof roomSettings !== 'undefined' && Boolean(roomSettings?.isHost),
+      isMessagePinned:
+        typeof chatChannels !== 'undefined' && typeof chatChannels?.isMessagePinned === 'function'
+          ? (messageId) => chatChannels.isMessagePinned(messageId)
+          : undefined,
       t,
       formatChatTime,
       onReply: startDirectMessage,
+      onQuoteReply: typeof setChatReplyTarget === 'function' ? setChatReplyTarget : undefined,
+      onJumpToMessage: typeof jumpToChatMessage === 'function' ? jumpToChatMessage : undefined,
+      onTogglePin: typeof sendChatPin === 'function' ? sendChatPin : undefined,
       onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? ''),
       onReact: typeof sendChatReaction === 'function' ? sendChatReaction : undefined,
       onEdit: typeof sendChatEdit === 'function' ? sendChatEdit : undefined,
@@ -7721,6 +8283,7 @@ export function createHudSession(bridge) {
       toName,
       scope,
       reactions,
+      replyTo,
       editedAt,
       deleted = false,
       deletedByHost = false,
@@ -7745,6 +8308,7 @@ export function createHudSession(bridge) {
       toName,
       scope: normalizedScope,
       reactions,
+      replyTo,
       editedAt,
       deleted,
       deletedByHost,
@@ -8295,6 +8859,9 @@ export function createHudSession(bridge) {
       chatLog.replaceChildren();
     });
     clearRenderedChatLines();
+    clearChatReplyTarget({ announce: false });
+    pinnedBarExpanded = false;
+    renderPinnedMessagesBar();
     updateChatEmptyState();
     renderChatTarget();
     resetUnread();
@@ -8542,6 +9109,11 @@ export function createHudSession(bridge) {
       clearChatTarget({ announce: true });
     }
     replayChatHistory(packet.history);
+    chatChannels.setPinnedMessages(packet.pinnedMessages ?? []);
+    if (!isReconnect || isRoomSwitch || roomChanged) {
+      pinnedBarExpanded = false;
+    }
+    renderPinnedMessagesBar();
     lookController.syncPitch();
     updatePresence({ refreshExisting: isReconnect });
     updatePlace();
@@ -9124,6 +9696,7 @@ export function createHudSession(bridge) {
             prevHostId !== (roomSettings.hostId ?? null);
           if (hostChanged) {
             refreshVisibleChatControls();
+            renderPinnedMessagesBar();
             refreshHostModerationUI();
             if (!prevIsHost && roomSettings.isHost) {
               const title = t('toast.hostTransferredTitle');
@@ -9465,6 +10038,9 @@ export function createHudSession(bridge) {
         case 'chat_delete':
           applyChatDeletePacket(packet);
           break;
+        case 'chat_pin':
+          applyChatPinPacket(packet);
+          break;
         case 'typing':
           if (!packet.id || (self && packet.id === self.id) || blockedPeers.has(packet.id)) break;
           if (packet.typing) {
@@ -9537,6 +10113,20 @@ export function createHudSession(bridge) {
             showChatStatus(t('chat.reactionExpired'));
           } else if (packet.code === 'reaction_blocked') {
             showChatStatus(t('chat.reactionBlocked'));
+          } else if (packet.code === 'reply_invalid') {
+            if (typeof offlineChatOutbox !== 'undefined') {
+              offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
+            }
+            clearChatReplyTarget({ announce: false });
+            showChatStatus(t('chat.replyInvalid'));
+          } else if (packet.code === 'pin_host_only') {
+            showChatStatus(t('chat.pinHostOnly'));
+          } else if (packet.code === 'pin_rate_limited') {
+            showChatStatus(t('chat.pinRateLimited'));
+          } else if (packet.code === 'pin_unavailable') {
+            showChatStatus(t('chat.pinUnavailable'));
+          } else if (packet.code === 'pin_limit_reached') {
+            showChatStatus(t('chat.pinLimitReached', { max: CHAT_PIN_LIMIT }));
           } else {
             if (typeof offlineChatOutbox !== 'undefined' && offlineChatOutbox) {
               offlineChatOutbox.handleServerChatError({ type: 'chat_error', code: packet.code });
@@ -9996,6 +10586,7 @@ export function createHudSession(bridge) {
       announcer.announcePolite(prompt, { dedupeKey: 'chat-dm-prompt', forceRepeat: true });
       return;
     }
+    const replyToId = chatReplyTarget?.messageId ?? null;
     if (!chatTarget && isRoomChatPausedForSelf()) {
       stopLocalTyping({ send: true });
       const pausedNotice = t('chat.pausedByHost');
@@ -10007,8 +10598,8 @@ export function createHudSession(bridge) {
       return;
     }
     const payload = chatTarget
-      ? { type: 'chat', text, to: chatTarget.id }
-      : { type: 'chat', text, scope: chatScope };
+      ? { type: 'chat', text, to: chatTarget.id, ...(replyToId ? { replyTo: replyToId } : {}) }
+      : { type: 'chat', text, scope: chatScope, ...(replyToId ? { replyTo: replyToId } : {}) };
     if (socket?.readyState !== WebSocket.OPEN) {
       if (!self) return;
       const targetLabel = chatTarget
@@ -10034,6 +10625,7 @@ export function createHudSession(bridge) {
       closeMentionPopover();
       setEmojiPopoverOpen(false);
       stopLocalTyping({ send: false });
+      clearChatReplyTarget({ announce: false });
       chatInput.value = '';
       const queuedNotice = t('chat.offlineQueued', {
         count: queued.count,
@@ -10059,6 +10651,7 @@ export function createHudSession(bridge) {
     setEmojiPopoverOpen(false);
     stopLocalTyping({ send: false });
     socket.send(JSON.stringify(payload));
+    clearChatReplyTarget({ announce: false });
     completeOnboardingStep('communicate');
     if (!chatTarget && chatScope === 'nearby' && getNearbyChatCount() === 0) {
       const privateZone = getActivePrivateZone();
@@ -10301,6 +10894,11 @@ export function createHudSession(bridge) {
     ) {
       event.preventDefault();
       closeOpenChatReactBars({ restoreFocus: true });
+      return true;
+    }
+    if (event.key === 'Escape' && document.activeElement === chatInput && chatReplyTarget) {
+      event.preventDefault();
+      clearChatReplyTarget({ announce: true, restoreFocus: true });
       return true;
     }
     if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {
