@@ -1,0 +1,584 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  isWebcamSignalType,
+  validateCameraStateMessage,
+  validateWebcamRtcSignal,
+  WEBCAM_DEFAULT_FPS,
+  WEBCAM_DEFAULT_HEIGHT,
+  WEBCAM_DEFAULT_MAX_BITRATE_BPS,
+  WEBCAM_DEFAULT_WIDTH,
+  WEBCAM_LOW_BW_FPS,
+  WEBCAM_LOW_BW_HEIGHT,
+  WEBCAM_LOW_BW_MAX_BITRATE_BPS,
+  WEBCAM_LOW_BW_WIDTH,
+  WEBCAM_MAX_REMOTE_DESKTOP,
+  WEBCAM_MAX_REMOTE_NARROW,
+} from '../shared/webcam.js';
+import {
+  buildWebcamConstraints,
+  classifyWebcamError,
+  getWebcamVideoProfile,
+  openWebcamStream,
+  stopWebcamStream,
+} from '../src/webcam.js';
+import { createWebcamBubblesHudController } from '../src/webcam-bubbles-hud.js';
+import { createProximityWebcamController } from '../src/webcam-rtc.js';
+import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+
+function createFakeTrack(kind = 'video') {
+  return {
+    kind,
+    readyState: 'live',
+    stopped: false,
+    onended: null,
+    stop() {
+      this.stopped = true;
+      this.readyState = 'ended';
+    },
+  };
+}
+
+function createFakeStream(tracks = [createFakeTrack('video')]) {
+  return {
+    _tracks: tracks,
+    getTracks() {
+      return [...this._tracks];
+    },
+    getVideoTracks() {
+      return this._tracks.filter((t) => t.kind === 'video');
+    },
+  };
+}
+
+function createMockElement(tagName = 'div') {
+  const attrs = new Map();
+  const classes = new Set();
+  const listeners = new Map();
+  const styleProps = new Map();
+  const el = {
+    tagName: tagName.toUpperCase(),
+    className: '',
+    textContent: '',
+    hidden: false,
+    disabled: false,
+    srcObject: null,
+    autoplay: false,
+    muted: false,
+    playsInline: false,
+    dataset: {},
+    style: {
+      setProperty(k, v) {
+        styleProps.set(k, v);
+      },
+      getPropertyValue(k) {
+        return styleProps.get(k) ?? '';
+      },
+    },
+    children: [],
+    parentElement: null,
+    classList: {
+      add(...names) {
+        for (const n of names) classes.add(n);
+      },
+      remove(...names) {
+        for (const n of names) classes.delete(n);
+      },
+      toggle(name, force) {
+        if (force === undefined) {
+          if (classes.has(name)) {
+            classes.delete(name);
+            return false;
+          }
+          classes.add(name);
+          return true;
+        }
+        if (force) classes.add(name);
+        else classes.delete(name);
+        return Boolean(force);
+      },
+      contains(name) {
+        return classes.has(name) || el.className.split(/\s+/).includes(name);
+      },
+    },
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatch(type, event = {}) {
+      const ev = {
+        stopPropagation() {},
+        preventDefault() {},
+        ...event,
+      };
+      for (const fn of listeners.get(type) ?? []) {
+        fn(ev);
+      }
+    },
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n && typeof n === 'object') {
+          n.parentElement = el;
+          el.children.push(n);
+        }
+      }
+    },
+    appendChild(child) {
+      child.parentElement = el;
+      el.children.push(child);
+      return child;
+    },
+    remove() {
+      if (el.parentElement) {
+        el.parentElement.children = el.parentElement.children.filter((c) => c !== el);
+        el.parentElement = null;
+      }
+    },
+    replaceChildren(...nodes) {
+      for (const c of el.children) c.parentElement = null;
+      el.children = [];
+      for (const n of nodes) el.appendChild(n);
+    },
+    play() {
+      return Promise.resolve();
+    },
+  };
+  return el;
+}
+
+class FakeRTCPeerConnection {
+  constructor(config) {
+    this.config = config;
+    this.signalingState = 'stable';
+    this.connectionState = 'new';
+    this.localDescription = null;
+    this.remoteDescription = null;
+    this.senders = [];
+    this.closed = false;
+    this.iceCandidatesAdded = [];
+    this.onicecandidate = null;
+    this.ontrack = null;
+    this.onnegotiationneeded = null;
+    this.onconnectionstatechange = null;
+  }
+
+  addTrack(track, stream) {
+    let params = { encodings: [{}] };
+    const sender = {
+      track,
+      stream,
+      getParameters: () => params,
+      setParameters: async (next) => {
+        params = next;
+      },
+      replaceTrack: async (nextTrack) => {
+        sender.track = nextTrack;
+      },
+    };
+    this.senders.push(sender);
+    return sender;
+  }
+
+  getSenders() {
+    return [...this.senders];
+  }
+
+  async createOffer() {
+    return { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=offer\r\n' };
+  }
+
+  async createAnswer() {
+    return { type: 'answer', sdp: 'v=0\r\no=- 2 1 IN IP4 127.0.0.1\r\ns=answer\r\n' };
+  }
+
+  async setLocalDescription(desc) {
+    this.localDescription = desc ?? (await this.createOffer());
+    this.signalingState = this.localDescription.type === 'offer' ? 'have-local-offer' : 'stable';
+  }
+
+  async setRemoteDescription(desc) {
+    this.remoteDescription = desc;
+    this.signalingState = desc.type === 'offer' ? 'have-remote-offer' : 'stable';
+  }
+
+  async addIceCandidate(candidate) {
+    this.iceCandidatesAdded.push(candidate);
+  }
+
+  close() {
+    this.closed = true;
+    this.connectionState = 'closed';
+  }
+}
+
+test('shared/webcam validates camera_state and WebRTC signaling payloads', () => {
+  assert.equal(isWebcamSignalType('rtc_offer'), true);
+  assert.equal(isWebcamSignalType('rtc_answer'), true);
+  assert.equal(isWebcamSignalType('rtc_ice'), true);
+  assert.equal(isWebcamSignalType('camera_state'), false);
+
+  assert.deepEqual(validateCameraStateMessage({ type: 'camera_state', enabled: true }), {
+    ok: true,
+    enabled: true,
+  });
+  assert.deepEqual(validateCameraStateMessage({ type: 'camera_state', enabled: 'yes' }), {
+    ok: false,
+    error: 'camera_state_enabled_invalid',
+  });
+
+  const peerId = randomUUID();
+  const validOffer = validateWebcamRtcSignal({
+    type: 'rtc_offer',
+    targetId: peerId,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=test\r\n' },
+  });
+  assert.equal(validOffer.ok, true);
+  assert.equal(validOffer.targetId, peerId);
+  assert.equal(validOffer.type, 'rtc_offer');
+
+  assert.equal(
+    validateWebcamRtcSignal({
+      type: 'rtc_offer',
+      targetId: peerId,
+      sdp: { type: 'offer', sdp: '' },
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateWebcamRtcSignal({
+      type: 'rtc_ice',
+      targetId: peerId,
+      candidate: {
+        candidate: 'candidate:1 1 UDP 1 127.0.0.1 9999 typ host',
+        sdpMid: '0',
+        sdpMLineIndex: 0,
+      },
+    }).ok,
+    true,
+  );
+  assert.equal(
+    validateWebcamRtcSignal({ type: 'rtc_ice', targetId: peerId, candidate: {} }).ok,
+    false,
+  );
+});
+
+test('src/webcam profiles, constraints, error classification, and stream stop cleanup', async () => {
+  const std = getWebcamVideoProfile({ lowBandwidth: false });
+  assert.equal(std.width, WEBCAM_DEFAULT_WIDTH);
+  assert.equal(std.height, WEBCAM_DEFAULT_HEIGHT);
+  assert.equal(std.frameRate, WEBCAM_DEFAULT_FPS);
+  assert.equal(std.maxBitrateBps, WEBCAM_DEFAULT_MAX_BITRATE_BPS);
+
+  const low = getWebcamVideoProfile({ lowBandwidth: true });
+  assert.equal(low.width, WEBCAM_LOW_BW_WIDTH);
+  assert.equal(low.height, WEBCAM_LOW_BW_HEIGHT);
+  assert.equal(low.frameRate, WEBCAM_LOW_BW_FPS);
+  assert.equal(low.maxBitrateBps, WEBCAM_LOW_BW_MAX_BITRATE_BPS);
+
+  const constraints = buildWebcamConstraints({ deviceId: 'cam-1', lowBandwidth: true });
+  assert.equal(constraints.audio, false);
+  assert.deepEqual(constraints.video.deviceId, { exact: 'cam-1' });
+  assert.equal(constraints.video.height.ideal, WEBCAM_LOW_BW_HEIGHT);
+
+  assert.equal(classifyWebcamError({ name: 'NotAllowedError' }), 'denied');
+  assert.equal(classifyWebcamError({ name: 'NotFoundError' }), 'not_found');
+  assert.equal(classifyWebcamError({ name: 'NotReadableError' }), 'busy');
+
+  const track = createFakeTrack('video');
+  const fakeStream = createFakeStream([track]);
+  const res = await openWebcamStream({
+    mediaDevices: {
+      async getUserMedia(c) {
+        assert.equal(c.audio, false);
+        return fakeStream;
+      },
+    },
+    win: { isSecureContext: true },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.stream, fakeStream);
+  stopWebcamStream(res.stream);
+  assert.equal(track.stopped, true);
+  assert.equal(track.readyState, 'ended');
+});
+
+test('createProximityWebcamController opens, negotiates, switches tracks, and tears down peers on range/block/disable', async () => {
+  const sentSignals = [];
+  const cameraStates = [];
+  const createdPcs = [];
+  const selfId = '00000000-0000-4000-8000-000000000002';
+  const peerId = '00000000-0000-4000-8000-000000000001';
+  const localPeer = { id: selfId, x: 0, north: 0, floor: 0, camera: false };
+  const others = new Map([[peerId, { id: peerId, x: 2, north: 0, floor: 0, camera: true }]]);
+  const blockedPeers = new Set();
+  const track1 = createFakeTrack('video');
+  const track2 = createFakeTrack('video');
+  let openCount = 0;
+
+  const controller = createProximityWebcamController({
+    getSelf: () => localPeer,
+    others,
+    blockedPeers,
+    getIceServers: () => [],
+    sendCameraState: (enabled) => {
+      cameraStates.push(enabled);
+      localPeer.camera = enabled;
+      return true;
+    },
+    sendRtcSignal: (payload) => {
+      sentSignals.push(payload);
+      return true;
+    },
+    mediaDevices: {
+      async getUserMedia() {
+        openCount += 1;
+        return createFakeStream([openCount === 1 ? track1 : track2]);
+      },
+    },
+    win: { isSecureContext: true },
+    PeerConnection: class extends FakeRTCPeerConnection {
+      constructor(cfg) {
+        super(cfg);
+        createdPcs.push(this);
+      }
+    },
+  });
+
+  const enabled = await controller.enable();
+  assert.equal(enabled.ok, true);
+  assert.deepEqual(cameraStates, [true]);
+  assert.equal(createdPcs.length, 1, 'should open RTCPeerConnection for in-range peer with camera');
+  assert.equal(createdPcs[0].getSenders().length, 1);
+
+  // Incoming rtc_offer receives an rtc_answer
+  await controller.handleSignal({
+    type: 'rtc_offer',
+    fromId: peerId,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=remote-offer\r\n' },
+  });
+  const answer = sentSignals.find((s) => s.type === 'rtc_answer' && s.targetId === peerId);
+  assert.ok(answer, 'should reply with rtc_answer to incoming rtc_offer');
+
+  // Switching camera device replaces track in-place and stops the old track
+  const switched = await controller.setDeviceId('cam-2');
+  assert.equal(switched.ok, true);
+  assert.equal(createdPcs.length, 1, 'camera switch should reuse existing RTCPeerConnection');
+  assert.equal(createdPcs[0].getSenders()[0].track, track2);
+  assert.equal(track1.stopped, true);
+
+  // Moving beyond 12m tears down the peer connection immediately
+  others.get(peerId).x = 20;
+  controller.reconcilePeers();
+  assert.equal(
+    createdPcs[0].closed,
+    true,
+    'moving out of 12m proximity must close RTCPeerConnection',
+  );
+
+  // Moving back in range opens a new connection, and blocking tears it down
+  others.get(peerId).x = 2;
+  controller.reconcilePeers();
+  assert.equal(createdPcs.length, 2);
+  blockedPeers.add(peerId);
+  controller.reconcilePeers();
+  assert.equal(createdPcs[1].closed, true, 'blocking a peer must close RTCPeerConnection');
+
+  // Resetting stops the active local video track immediately
+  controller.reset();
+  assert.equal(track2.stopped, true);
+});
+
+test('createWebcamBubblesHudController enforces desktop/narrow caps, ordering, pin, overflow, and locate', () => {
+  const mockDoc = {
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (_ns, tag) => createMockElement(tag),
+  };
+  let narrow = false;
+  const strip = createMockElement('div');
+  const localStream = createFakeStream();
+  const remoteStreams = new Map();
+  const peers = new Map();
+  for (let i = 1; i <= 6; i += 1) {
+    const id = `peer-${i}`;
+    peers.set(id, {
+      id,
+      name: `Visitor ${i}`,
+      x: i * 1.5,
+      north: 0,
+      floor: 0,
+      camera: true,
+      mic: true,
+      speaking: i === 5,
+    });
+    remoteStreams.set(id, createFakeStream());
+  }
+  const located = [];
+
+  const hud = createWebcamBubblesHudController({
+    strip,
+    doc: mockDoc,
+    getSelf: () => ({ id: 'self', name: 'Alma', x: 0, north: 0, floor: 0, camera: true }),
+    others: peers,
+    getWebcam: () => ({
+      enabled: true,
+      localStream,
+      mirrored: true,
+      getRemoteStreams: () => remoteStreams,
+    }),
+    isNarrowViewport: () => narrow,
+    onLocateVisitor: (id) => located.push(id),
+  });
+
+  const desktopState = hud.sync();
+  assert.equal(strip.hidden, false);
+  assert.equal(desktopState.hasSelf, true);
+  assert.equal(desktopState.visibleRemote.length, WEBCAM_MAX_REMOTE_DESKTOP);
+  assert.equal(desktopState.visibleRemote[0].id, 'peer-5', 'active speaker must be ordered first');
+  assert.equal(desktopState.overflowCount, 2);
+  const overflowBtn = strip.children.find((c) => c.classList.contains('webcam-bubble-overflow'));
+  assert.ok(overflowBtn, 'expected +N overflow button when >4 remote feeds');
+  assert.equal(overflowBtn.textContent, '+2');
+
+  // Clicking remote bubble locate button triggers onLocateVisitor
+  const firstRemoteTile = strip.children.find((c) => c.dataset.peerId === 'peer-5');
+  const locateBtn = firstRemoteTile.children.find((c) => c.classList.contains('webcam-bubble-hit'));
+  locateBtn.dispatch('click');
+  assert.deepEqual(located, ['peer-5']);
+
+  // Pinning peer-6 puts it first ahead of active speaker
+  const pinnedState = hud.setPinnedPeer('peer-6');
+  assert.equal(pinnedState.visibleRemote[0].id, 'peer-6');
+  assert.equal(pinnedState.visibleRemote[1].id, 'peer-5');
+
+  // Narrow viewport caps remote bubbles at 2
+  narrow = true;
+  const narrowState = hud.sync();
+  assert.equal(narrowState.visibleRemote.length, WEBCAM_MAX_REMOTE_NARROW);
+  assert.equal(narrowState.overflowCount, 4);
+
+  // Clicking +N toggles compact expanded gallery state while keeping hard feed cap
+  const narrowOverflow = strip.children.find((c) => c.classList.contains('webcam-bubble-overflow'));
+  assert.equal(narrowOverflow.textContent, '+4');
+  narrowOverflow.dispatch('click');
+  assert.equal(hud.galleryExpanded, true);
+  assert.equal(strip.dataset.expanded, 'true');
+});
+
+test('room server forwards camera_state & WebRTC signaling within 12m, isolates private zones, respects blocks, and enforces camerasLocked', async (t) => {
+  const { origin } = await startRoomServer(t, {
+    maxPlayersPerIp: 6,
+    maxConnectionsPerIp: 8,
+    resolvePrivateVoiceZone: (player) => (player.north >= 3.3 ? { id: 'booth-1' } : null),
+  });
+
+  const a = await joinRoomClient(t, origin, 'Alma', { roomId: 'webcam-room' });
+  const b = await joinRoomClient(t, origin, 'Beto', { roomId: 'webcam-room' });
+  await a.nextPacket('join');
+
+  // Camera defaults to off in welcome payload
+  assert.equal(a.welcome.self.camera, false);
+  assert.equal(b.welcome.players[0].camera, false);
+
+  // Alma enables camera -> both Alma and Beto receive camera_state
+  a.send({ type: 'camera_state', enabled: true });
+  assert.deepEqual(await a.nextPacket('camera_state'), {
+    type: 'camera_state',
+    id: a.welcome.self.id,
+    enabled: true,
+  });
+  const camOn = await b.nextPacket('camera_state');
+  assert.deepEqual(camOn, { type: 'camera_state', id: a.welcome.self.id, enabled: true });
+
+  // Alma sends rtc_offer to Beto -> Beto receives it with `fromId`
+  a.send({
+    type: 'rtc_offer',
+    targetId: b.welcome.self.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=offer\r\n' },
+  });
+  const offer = await b.nextPacket('rtc_offer');
+  assert.equal(offer.fromId, a.welcome.self.id);
+  assert.deepEqual(offer.sdp, { type: 'offer', sdp: 'v=0\r\ns=offer\r\n' });
+
+  // Beto replies with rtc_answer
+  b.send({
+    type: 'rtc_answer',
+    targetId: a.welcome.self.id,
+    sdp: { type: 'answer', sdp: 'v=0\r\ns=answer\r\n' },
+  });
+  const answer = await a.nextPacket('rtc_answer');
+  assert.equal(answer.fromId, b.welcome.self.id);
+
+  // Private zone isolation: Alma steps north into booth-1 (north >= 3.3)
+  a.send({ type: 'move', x: a.welcome.self.x, north: 3.4, angle: 0 });
+  // Beto (outside booth-1) should see Alma's camera turn off
+  const hiddenCam = await b.nextPacket('camera_state');
+  assert.deepEqual(hiddenCam, { type: 'camera_state', id: a.welcome.self.id, enabled: false });
+
+  // Signaling across private zone boundary must be dropped
+  a.send({
+    type: 'rtc_offer',
+    targetId: b.welcome.self.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=blocked-cross-zone\r\n' },
+  });
+  await assert.rejects(() => b.nextPacket('rtc_offer', 180));
+
+  // Beto steps north into booth-1 -> Beto receives Alma's active camera_state and can exchange signaling
+  b.send({ type: 'move', x: b.welcome.self.x, north: 3.4, angle: 0 });
+  const syncedCam = await b.nextPacket('camera_state');
+  assert.deepEqual(syncedCam, { type: 'camera_state', id: a.welcome.self.id, enabled: true });
+
+  a.send({
+    type: 'rtc_offer',
+    targetId: b.welcome.self.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=in-zone\r\n' },
+  });
+  const inZoneOffer = await b.nextPacket('rtc_offer');
+  assert.equal(inZoneOffer.sdp.sdp, 'v=0\r\ns=in-zone\r\n');
+
+  // Host moderation: Alma (host) locks cameras -> Beto's camera is forced off and cannot re-enable
+  b.send({ type: 'camera_state', enabled: true });
+  assert.equal((await a.nextPacket('camera_state')).enabled, true);
+
+  a.send({ type: 'room_settings', camerasLocked: true });
+  const settingsUpdate = await b.nextPacket('room_settings');
+  assert.equal(settingsUpdate.roomSettings.camerasLocked, true);
+  const forcedModeration = await b.nextPacket('host_moderation');
+  assert.equal(forcedModeration.action, 'camera_locked');
+  const forcedOffForHost = await a.nextPacket('camera_state');
+  assert.deepEqual(forcedOffForHost, {
+    type: 'camera_state',
+    id: b.welcome.self.id,
+    enabled: false,
+  });
+
+  // Non-host Beto trying to enable camera while locked gets host_moderation camera_locked
+  b.send({ type: 'camera_state', enabled: true });
+  const rejected = await b.nextPacket('host_moderation');
+  assert.equal(rejected.action, 'camera_locked');
+
+  // Unlock cameras & test block list enforcement
+  a.send({ type: 'room_settings', camerasLocked: false });
+  await b.nextPacket('room_settings');
+  b.send({ type: 'block_peer', targetId: a.welcome.self.id, blocked: true });
+  await delay(40);
+  a.send({
+    type: 'rtc_offer',
+    targetId: b.welcome.self.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=blocked-user\r\n' },
+  });
+  await assert.rejects(() => b.nextPacket('rtc_offer', 180));
+});

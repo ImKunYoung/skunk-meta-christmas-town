@@ -194,6 +194,31 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
         </div>
         <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
       </div>
+      <div class="settings-divider" role="separator"></div>
+      <div class="settings-webcam" role="group" aria-labelledby="settings-webcam-heading">
+        <div id="settings-webcam-heading" class="settings-section-title" data-i18n="hud.webcamSection">Webcam video</div>
+        <div class="audio-field">
+          <div class="audio-field-head">
+            <label for="webcam-device" data-i18n="hud.cameraDevice">Camera</label>
+            <button id="webcam-preview-toggle" type="button" class="button-quiet audio-action-btn" data-state="off" aria-pressed="false" title="Preview camera" data-i18n-title="arrival.testCamera">
+              <span id="webcam-preview-label" data-i18n="arrival.testCamera">Preview camera</span>
+            </button>
+          </div>
+          <select id="webcam-device" name="webcam-device">
+            <option value="" data-i18n="hud.defaultCamera">Default camera</option>
+          </select>
+          <div id="webcam-settings-preview" class="camera-preview-frame" hidden>
+            <video id="webcam-settings-preview-video" class="camera-preview-video" autoplay muted playsinline aria-label="Local camera preview" data-i18n-aria-label="arrival.cameraPreviewAria"></video>
+          </div>
+          <p id="webcam-settings-status" class="audio-field-note" hidden></p>
+          <p id="webcam-settings-recovery" class="audio-field-note entry-audio-recovery" hidden></p>
+        </div>
+        <label class="settings-checkbox" for="webcam-low-bandwidth">
+          <input id="webcam-low-bandwidth" name="webcam-low-bandwidth" type="checkbox" />
+          <span data-i18n="hud.webcamLowBandwidth">Low-bandwidth video (180p · 15 fps)</span>
+        </label>
+        <p class="audio-field-note" data-i18n="hud.webcamLowBandwidthHint">Reduces video resolution and bitrate for smoother 3D frame rates.</p>
+      </div>
     </div>
   </div>
   <div id="settings-panel-display" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-display" hidden>

@@ -71,7 +71,6 @@ function createMockTabButton(id) {
 
 test('Settings popover defines three ARIA tabs (General, Audio, Display) with grouped General sections and redistributed Audio/Display controls', () => {
   for (const removedId of [
-    'camera-toggle',
     'photo-toggle',
     'quiet-toggle',
     'audio-toggle',
@@ -84,6 +83,11 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with gr
       `#${removedId} must be removed from HUD shell`,
     );
   }
+  assert.match(
+    indexHtml,
+    /<button[^>]*id="camera-toggle"[^>]*data-i18n-title="hud\.webcam"/,
+    '#camera-toggle in .audio-quick-group must be the webcam toggle',
+  );
   for (const alwaysVisibleId of [
     'settings-audio-toggle',
     'settings-quiet-toggle',

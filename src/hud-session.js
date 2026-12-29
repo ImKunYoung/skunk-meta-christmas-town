@@ -855,6 +855,14 @@ export function createHudSession(bridge) {
     setSavedMicDeviceId,
     getSavedMicMode,
     getSavedJoinMuted,
+    getSavedCameraDeviceId,
+    setSavedCameraDeviceId,
+    getSavedWebcamLowBandwidth,
+    setSavedWebcamLowBandwidth,
+    getArrivalJoinCameraOff,
+    resetArrivalJoinCameraOff,
+    refreshCameraDevices,
+    stopArrivalCameraPreview,
     getSavedAudioProcessing,
     setSavedAudioProcessing,
     setMicTestState,
@@ -1080,6 +1088,22 @@ export function createHudSession(bridge) {
 
   const micButton = get('mic-toggle');
   const micLabel = get('mic-label');
+  const cameraButton = get('camera-toggle');
+  const cameraLabel = get('camera-label');
+  const webcamBubbleStrip = get('webcam-bubble-strip');
+  const cameraRecovery = get('camera-recovery');
+  const cameraRecoveryTitle = get('camera-recovery-title');
+  const cameraRecoverySteps = get('camera-recovery-steps');
+  const cameraRetryButton = get('camera-retry');
+  const cameraDismissButton = get('camera-dismiss');
+  let webcamDeviceSelect = null;
+  let webcamPreviewToggle = null;
+  let webcamPreviewLabel = null;
+  let webcamSettingsPreview = null;
+  let webcamSettingsPreviewVideo = null;
+  let webcamSettingsStatus = null;
+  let webcamSettingsRecovery = null;
+  let webcamLowBandwidthInput = null;
   const micStatus = get('mic-status');
   const micRecovery = get('mic-recovery');
   const micRecoveryTitle = get('mic-recovery-title');
@@ -1314,6 +1338,7 @@ export function createHudSession(bridge) {
     } else if (self && activeSpeakerHud.needsRangeSync()) {
       activeSpeakerHud.sync();
     }
+    syncWebcamProximity();
     if (syncDucking) {
       syncMusicDucking();
     }
@@ -1494,6 +1519,111 @@ export function createHudSession(bridge) {
   });
   narrowActiveSpeakerQuery?.addEventListener?.('change', () => {
     activeSpeakerHud.sync();
+    webcamRuntime?.syncProximity();
+  });
+
+  const narrowWebcamQuery = window.matchMedia?.('(max-width: 768px)') ?? null;
+  let webcamRuntime = null;
+  let webcamRuntimePromise = null;
+
+  function updateCameraButton() {
+    if (!cameraButton) return;
+    const locked = isRoomCamerasLockedForSelf();
+    const active = Boolean(webcamRuntime?.rtc.enabled);
+    const pending = Boolean(webcamRuntime?.rtc.pending);
+    cameraButton.disabled = locked && !active;
+    syncToggleButton(cameraButton, {
+      pressed: active,
+      state: active ? 'on' : pending ? 'pending' : 'off',
+      label: t('hud.webcam'),
+      labelEl: cameraLabel,
+      ariaLabel: null,
+      title: locked ? t('moderation.cameraLockedTitle') : t('hud.webcam'),
+    });
+  }
+
+  function ensureWebcamRuntime() {
+    if (webcamRuntime) return Promise.resolve(webcamRuntime);
+    if (webcamRuntimePromise) return webcamRuntimePromise;
+    webcamRuntimePromise = import('./webcam-runtime.js')
+      .then((mod) => {
+        if (webcamRuntime) return webcamRuntime;
+        webcamRuntime = mod.createWebcamRuntime({
+          strip: webcamBubbleStrip,
+          cameraRecovery,
+          cameraRecoveryTitle,
+          cameraRecoverySteps,
+          cameraRetryButton,
+          webcamPreviewToggle,
+          webcamPreviewLabel,
+          webcamSettingsPreview,
+          webcamSettingsPreviewVideo,
+          webcamSettingsStatus,
+          webcamSettingsRecovery,
+          webcamLowBandwidthInput,
+          syncToggleButton,
+          getSelf: () => self,
+          others,
+          getVoice: () => getVoice(),
+          blockedPeers,
+          isQuietMode: () => quietMode,
+          narrowWebcamQuery,
+          getIceServers: () => meetingIceServers,
+          isCamerasLockedForSelf: () => isRoomCamerasLockedForSelf(),
+          getSavedCameraDeviceId,
+          getSavedWebcamLowBandwidth,
+          refreshCameraDevices,
+          sendCameraState: (enabled) => {
+            if (socket?.readyState !== WebSocket.OPEN) return false;
+            socket.send(JSON.stringify({ type: 'camera_state', enabled: Boolean(enabled) }));
+            return true;
+          },
+          sendRtcSignal: (payload) => {
+            if (socket?.readyState !== WebSocket.OPEN) return false;
+            socket.send(JSON.stringify(payload));
+            return true;
+          },
+          onButtonSync: updateCameraButton,
+          onCameraLockedByHost: notifyCameraLockedByHost,
+          onLocateVisitor: (id) => locateVisitor(id),
+          announcer,
+          t,
+          doc: document,
+        });
+        return webcamRuntime;
+      })
+      .finally(() => {
+        webcamRuntimePromise = null;
+      });
+    return webcamRuntimePromise;
+  }
+
+  function syncWebcamProximity() {
+    if (!self) return;
+    if (!webcamRuntime) {
+      for (const peer of others.values()) {
+        if (peer?.camera === true) {
+          void ensureWebcamRuntime().then((rt) => rt?.syncProximity());
+          break;
+        }
+      }
+      return;
+    }
+    webcamRuntime.syncProximity();
+  }
+
+  cameraButton?.addEventListener('click', (event) => {
+    if (self) void ensureWebcamRuntime().then((rt) => rt.toggleCamera());
+    releaseHudFocus(event);
+  });
+  cameraDismissButton?.addEventListener('click', (event) => {
+    webcamRuntime?.hideRecovery();
+    releaseHudFocus(event);
+  });
+  cameraRetryButton?.addEventListener('click', (event) => {
+    webcamRuntime?.hideRecovery();
+    void ensureWebcamRuntime().then((rt) => rt.rtc.enable());
+    releaseHudFocus(event);
   });
   let liveCaptionsEnabled = readStorage(AUDIO_STORAGE_KEYS.liveCaptions) === 'on';
   let liveCaptions = null;
@@ -2802,6 +2932,7 @@ export function createHudSession(bridge) {
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   };
   let roomSettings = { ...DEFAULT_ROOM_SETTINGS };
@@ -2840,6 +2971,7 @@ export function createHudSession(bridge) {
       bannedList,
       topic: trimStr(raw.topic),
       micsLocked: Boolean(raw.micsLocked),
+      camerasLocked: Boolean(raw.camerasLocked),
       chatPaused: Boolean(raw.chatPaused),
     };
   }
@@ -2892,6 +3024,36 @@ export function createHudSession(bridge) {
       Boolean(roomSettings.micsLocked) &&
       !isModeratorInCustomRoom()
     );
+  }
+
+  function isRoomCamerasLockedForSelf() {
+    return (
+      !isAutoOverflowRoom(getActiveRoomId()) &&
+      Boolean(roomSettings.camerasLocked) &&
+      !isModeratorInCustomRoom()
+    );
+  }
+
+  function stopLocalCameraForHostLock() {
+    webcamRuntime?.stopSettingsPreview({ clearError: true });
+    if (webcamRuntime?.rtc.enabled || webcamRuntime?.rtc.pending) {
+      webcamRuntime.rtc.disable({ notifyServer: false });
+    }
+    updateCameraButton();
+  }
+
+  function notifyCameraLockedByHost() {
+    const title = t('moderation.cameraLockedTitle');
+    const detail = t('moderation.cameraLockedDetail');
+    showToast(title, detail, {
+      iconId: 'icon-webcam',
+      key: 'camera-locked',
+      scope: 'room',
+    });
+    announcer.announcePolite(`${title}. ${detail}`, {
+      dedupeKey: 'camera-locked',
+      forceRepeat: true,
+    });
   }
 
   function isRoomChatPausedForSelf() {
@@ -3928,6 +4090,7 @@ export function createHudSession(bridge) {
     updateQuietModeUI();
     hudRoomController?.render({ announce: false });
     activeSpeakerHud.sync();
+    syncWebcamProximity();
     liveCaptions?.hud.sync();
     liveCaptions?.capture.sync();
     syncMusicDucking();
@@ -3975,6 +4138,7 @@ export function createHudSession(bridge) {
     getVoice()?.setPeerBlocked?.(id, blocked);
     const peer = others.get(id);
     if (blocked) {
+      webcamRuntime?.rtc.handlePeerBlockedOrMuted(id);
       world.clearBubble?.(id);
       wayfinding?.handlePeerBlocked(id);
       meetingRuntime?.handlePeerBlocked?.(id);
@@ -3994,6 +4158,7 @@ export function createHudSession(bridge) {
     if (peer) syncVisitorMute(id);
     else {
       activeSpeakerHud.sync();
+      webcamRuntime?.bubblesHud.sync();
       liveCaptions?.hud.sync();
     }
     if (syncServer && socket?.readyState === WebSocket.OPEN) {
@@ -6275,6 +6440,14 @@ export function createHudSession(bridge) {
             sfxVolumeValue = get('sfx-volume-value');
             voiceVolumeInput = get('voice-volume');
             voiceVolumeValue = get('voice-volume-value');
+            webcamDeviceSelect = get('webcam-device');
+            webcamPreviewToggle = get('webcam-preview-toggle');
+            webcamPreviewLabel = get('webcam-preview-label');
+            webcamSettingsPreview = get('webcam-settings-preview');
+            webcamSettingsPreviewVideo = get('webcam-settings-preview-video');
+            webcamSettingsStatus = get('webcam-settings-status');
+            webcamSettingsRecovery = get('webcam-settings-recovery');
+            webcamLowBandwidthInput = get('webcam-low-bandwidth');
             lookSensitivityInput = get('look-sensitivity');
             lookSensitivityValue = get('look-sensitivity-value');
             invertYInput = get('invert-y');
@@ -6318,6 +6491,8 @@ export function createHudSession(bridge) {
             settingsPopoverMounted = true;
 
             syncVolumeControls();
+            renderSettingsWebcamUI();
+            void refreshCameraDevices();
             syncCameraControls();
             syncGraphicsControls();
             syncAudioProcessingControls();
@@ -7121,6 +7296,12 @@ export function createHudSession(bridge) {
     rosterUi?.updatePeerVoice(id, peer);
     syncOpenVisitorCard(id);
     activeSpeakerHud.sync();
+    if (muted) {
+      webcamRuntime?.rtc.handlePeerBlockedOrMuted(id);
+    } else {
+      webcamRuntime?.rtc.reconcilePeers();
+    }
+    webcamRuntime?.bubblesHud.sync();
     liveCaptions?.hud.sync();
   }
 
@@ -7661,6 +7842,9 @@ export function createHudSession(bridge) {
     syncOpenVisitorCard(id);
     if (changed && (!self || id !== self.id)) {
       activeSpeakerHud.sync();
+    }
+    if (changed) {
+      webcamRuntime?.bubblesHud.sync();
     }
   }
 
@@ -10648,6 +10832,7 @@ export function createHudSession(bridge) {
     for (const player of packet.players) {
       const normalizedPlayer = {
         ...player,
+        camera: Boolean(player.camera),
         statusText: normalizeCustomStatusText(player.statusText),
         statusEmoji: normalizeCustomStatusEmoji(player.statusEmoji),
         sitting: Boolean(player.sitting),
@@ -10737,6 +10922,9 @@ export function createHudSession(bridge) {
       if (!savedJoinMuted) {
         requestMicToggle();
       }
+      if (!getArrivalJoinCameraOff() && !isRoomCamerasLockedForSelf()) {
+        void ensureWebcamRuntime().then((rt) => rt.rtc.enable());
+      }
     } else {
       updateHudRoomBadge();
       showConnectionBanner(
@@ -10750,6 +10938,8 @@ export function createHudSession(bridge) {
       pendingVoiceLoadError = null;
       showVoiceLoadErrorToast(retryVoice);
     }
+    updateCameraButton();
+    syncWebcamProximity();
     rttProbe.start({ reset: true });
     if (isReconnect) {
       if (offlineChatOutbox) {
@@ -10892,6 +11082,9 @@ export function createHudSession(bridge) {
     setRespawnEnabled(true);
     cocoAudio.suspend();
     pendingVoiceLoadError = null;
+    webcamRuntime?.reset({ notifyServer: false });
+    stopArrivalCameraPreview({ clearError: true });
+    resetArrivalJoinCameraOff();
     clearVoice();
     clearSpeakerTest();
     if (arrivalAudioCheck) {
@@ -11202,6 +11395,9 @@ export function createHudSession(bridge) {
           } else if (packet.action === 'mic_locked') {
             stopLocalMicForHostLock();
             notifyMicLockedByHost();
+          } else if (packet.action === 'camera_locked') {
+            stopLocalCameraForHostLock();
+            notifyCameraLockedByHost();
           } else if (packet.action === 'hand_lowered') {
             showToast(
               t('moderation.handLoweredByHostTitle'),
@@ -11358,12 +11554,20 @@ export function createHudSession(bridge) {
           const prevHostId = roomSettings.hostId ?? null;
           const prevCoHostKey = roomSettings.coHostIds.join(',');
           const prevMicsLocked = Boolean(roomSettings.micsLocked);
+          const prevCamerasLocked = Boolean(roomSettings.camerasLocked);
           const prevChatPaused = Boolean(roomSettings.chatPaused);
           roomSettings = normalizeRoomSettings(packet.roomSettings);
           roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
           syncRoomModerationUI();
+          updateCameraButton();
           if (isRoomMicsLockedForSelf() && (micState !== 'off' || getVoice()?.micOn)) {
             stopLocalMicForHostLock();
+          }
+          if (
+            isRoomCamerasLockedForSelf() &&
+            (webcamRuntime?.rtc.enabled || webcamRuntime?.rtc.pending)
+          ) {
+            stopLocalCameraForHostLock();
           }
           hudRoomController?.handleRoomSettingsUpdated();
           meetingRuntime?.syncPresenter();
@@ -11388,6 +11592,27 @@ export function createHudSession(bridge) {
             });
             announcer.announcePolite(`${title}. ${detail}`, {
               dedupeKey: 'room-mics-locked',
+              forceRepeat: true,
+            });
+          }
+          if (prevCamerasLocked !== Boolean(roomSettings.camerasLocked)) {
+            const title = t(
+              roomSettings.camerasLocked
+                ? 'moderation.camerasLockedToastTitle'
+                : 'moderation.camerasUnlockedToastTitle',
+            );
+            const detail = t(
+              roomSettings.camerasLocked
+                ? 'moderation.camerasLockedToastDetail'
+                : 'moderation.camerasUnlockedToastDetail',
+            );
+            showToast(title, detail, {
+              iconId: 'icon-webcam',
+              key: 'room-cameras-locked',
+              scope: 'room',
+            });
+            announcer.announcePolite(`${title}. ${detail}`, {
+              dedupeKey: 'room-cameras-locked',
               forceRepeat: true,
             });
           }
@@ -11469,6 +11694,7 @@ export function createHudSession(bridge) {
         case 'join': {
           const joinedPlayer = {
             ...packet.player,
+            camera: Boolean(packet.player.camera),
             statusText: normalizeCustomStatusText(packet.player.statusText),
             statusEmoji: normalizeCustomStatusEmoji(packet.player.statusEmoji),
             sitting: Boolean(packet.player.sitting),
@@ -11522,6 +11748,7 @@ export function createHudSession(bridge) {
             wayfinding?.handleRemoteMove(remote);
             scheduleRosterRefresh();
             districtMap?.markVisitorDirty(packet.id);
+            syncWebcamProximity();
           }
           world.update(packet);
           break;
@@ -11545,11 +11772,35 @@ export function createHudSession(bridge) {
           }
           if (updated) {
             scheduleRosterRefresh();
+            syncWebcamProximity();
           }
           break;
         }
         case 'voice':
           applyVoiceState(packet.id, packet.mic, packet.speaking);
+          break;
+        case 'camera_state': {
+          if (self && packet.id === self.id) {
+            self.camera = Boolean(packet.enabled);
+          } else {
+            const remote = others.get(packet.id);
+            if (remote) {
+              remote.camera = Boolean(packet.enabled);
+              if (remote.camera || webcamRuntime) {
+                void ensureWebcamRuntime().then((rt) => {
+                  rt.rtc.handlePeerCameraState(packet.id, remote.camera);
+                  rt.bubblesHud.sync();
+                });
+              }
+            }
+          }
+          webcamRuntime?.bubblesHud.sync();
+          break;
+        }
+        case 'rtc_offer':
+        case 'rtc_answer':
+        case 'rtc_ice':
+          void ensureWebcamRuntime().then((rt) => rt.rtc.handleSignal(packet));
           break;
         case 'status':
           applyPresenceState(
@@ -11668,6 +11919,8 @@ export function createHudSession(bridge) {
           world.remove(packet.id);
           wayfinding?.handlePeerLeft(packet.id);
           activeSpeakerHud.handlePeerLeft(packet.id);
+          webcamRuntime?.rtc.handlePeerLeft(packet.id);
+          webcamRuntime?.bubblesHud.sync();
           liveCaptions?.hud.handlePeerLeft(packet.id);
           clearRemotePeerTyping(packet.id);
           dismissToastByKey(`hand-raise:${packet.id}`);
@@ -12075,6 +12328,32 @@ export function createHudSession(bridge) {
       writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(nextVolume));
       activeSpeakerHud.sync();
       syncMusicDucking();
+    });
+    webcamDeviceSelect?.addEventListener('change', () => {
+      const nextId = webcamDeviceSelect.value || '';
+      setSavedCameraDeviceId(nextId);
+      webcamRuntime?.handleDeviceChange(nextId);
+    });
+    webcamPreviewToggle?.addEventListener('click', (event) => {
+      void ensureWebcamRuntime().then((rt) => rt.toggleSettingsPreview());
+      releaseHudFocus(event);
+    });
+    webcamLowBandwidthInput?.addEventListener('change', () => {
+      const next = Boolean(webcamLowBandwidthInput.checked);
+      setSavedWebcamLowBandwidth(next);
+      void webcamRuntime?.rtc.setLowBandwidth(next);
+    });
+    audioSettings?.addEventListener('toggle', () => {
+      if (audioSettings.open) {
+        if (webcamLowBandwidthInput) {
+          webcamLowBandwidthInput.checked = Boolean(
+            webcamRuntime ? webcamRuntime.rtc.lowBandwidth : getSavedWebcamLowBandwidth(),
+          );
+        }
+        void refreshCameraDevices();
+      } else {
+        webcamRuntime?.stopSettingsPreview({ clearError: false });
+      }
     });
     lookSensitivityInput?.addEventListener('input', () => {
       const nextSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);
@@ -13849,6 +14128,8 @@ export function createHudSession(bridge) {
     updateTouchModeButton();
     privateZoneHud.refreshLocale();
     activeSpeakerHud.refreshLocale();
+    webcamRuntime?.refreshLocale();
+    updateCameraButton();
     liveCaptions?.hud.refreshLocale();
     liveCaptions?.capture.refreshLocale();
     showMic(micState, micMessage, micMessageKey);
@@ -14031,6 +14312,10 @@ export function createHudSession(bridge) {
       if (!speakerDeviceSelect) return;
       bridge.populateAudioDeviceSelect(speakerDeviceSelect, devices, defaultLabel, activeId);
     },
+    populateHudCameraDevices(devices, defaultLabel, activeId) {
+      if (!webcamDeviceSelect) return;
+      bridge.populateAudioDeviceSelect(webcamDeviceSelect, devices, defaultLabel, activeId);
+    },
     setHudSpeakerTestButtonState(playing, label) {
       if (!speakerTestButton) return;
       if (playing) speakerTestButton.dataset.state = 'playing';
@@ -14140,6 +14425,7 @@ export function createHudSession(bridge) {
         shouldCheckInteractions: (now) => {
           if (now - lastInteractionCheck >= 150) {
             lastInteractionCheck = now;
+            syncWebcamProximity();
             return true;
           }
           return false;
