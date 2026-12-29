@@ -1195,7 +1195,10 @@ const INTERACTIVE_BORDER_ALLOWLIST = new Map([
   ['src/hud-shell.css::.chat-edit-input', 'legacy violet alpha-hex inline edit input'],
   ['src/hud-shell.css::.chat-scope-btn', 'inactive scope tab inside bordered .chat-scope-pills'],
   ['src/offline-chat-outbox.css::.chat-outbox-btn', 'legacy accent alpha-hex outbox retry button'],
-  ['src/hud-shell.css::#chat-form .chat-emoji-item', 'legacy borderless chat emoji button'],
+  [
+    'src/chat-emoji-popover.css::#chat-form .chat-emoji-item',
+    'legacy borderless chat emoji button',
+  ],
   [
     'src/hud-shell.css::.event-toast-action-secondary',
     'legacy accent alpha-hex toast secondary action',

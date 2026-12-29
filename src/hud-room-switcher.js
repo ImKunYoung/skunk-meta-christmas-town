@@ -1,5 +1,5 @@
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
-import { formatCooldownClock } from './connection-banner.js';
+import { formatCooldownClock } from './cooldown-clock.js';
 import { setFieldErrorState } from './field-error.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { mountTemplateRoot } from './hud-template-mount.js';

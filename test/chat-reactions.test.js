@@ -33,7 +33,6 @@ import { restoreFocusBeforeHide } from '../src/focus.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
-const hudShellJs = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
 const hudShellCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 const hudSessionJs = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
@@ -143,8 +142,12 @@ function createFakeDom() {
 }
 
 test('shared/chat-reactions.js allowlist matches every emoji in the chat picker and rejects custom strings', () => {
+  const chatEmojiPopoverJs = readFileSync(
+    new URL('../src/chat-emoji-popover.js', import.meta.url),
+    'utf8',
+  );
   const pickerEmojis = [
-    ...hudShellJs.matchAll(/class="chat-emoji-item"\s+data-emoji="([^"]+)"/g),
+    ...chatEmojiPopoverJs.matchAll(/class="chat-emoji-item"\s+data-emoji="([^"]+)"/g),
   ].map((m) => m[1]);
   assert.equal(pickerEmojis.length, 12);
   assert.deepEqual(
