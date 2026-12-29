@@ -1,4 +1,5 @@
 import {
+  buildSupportIssueUrl,
   copyTextToClipboard,
   formatDiagnosticsSnapshot,
   sanitizeDiagnosticsSnapshot,
@@ -248,6 +249,10 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
               <span id="diagnostics-connection" class="help-diag-val">unknown</span>
             </li>
             <li class="help-row">
+              <span class="help-desc" data-i18n="help.diagnosticsLatency">Latency</span>
+              <span id="diagnostics-latency" class="help-diag-val">unknown</span>
+            </li>
+            <li class="help-row">
               <span class="help-desc" data-i18n="help.diagnosticsVoice">Voice</span>
               <span id="diagnostics-voice" class="help-diag-val">unknown</span>
             </li>
@@ -281,6 +286,8 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
           <p class="help-diag-note" data-i18n="help.diagnosticsPrivacyNote">Copied diagnostics exclude visitor names, chat messages, IP addresses, and invite or session tokens.</p>
           <div class="help-diag-actions">
             <button id="diagnostics-copy" type="button" class="help-diag-btn help-diag-btn-primary" data-i18n="help.diagnosticsCopy">Copy diagnostics</button>
+            <button id="diagnostics-test-connection" type="button" class="help-diag-btn" data-i18n="help.diagnosticsTestConnection">Test connection</button>
+            <a id="diagnostics-support-link" class="help-diag-btn help-diag-link" target="_blank" rel="noopener noreferrer" data-i18n="help.diagnosticsSupportLink" hidden>Report an issue</a>
             <button id="diagnostics-reload" type="button" class="help-diag-btn" data-i18n="help.diagnosticsReload">Reload page</button>
           </div>
           <p id="diagnostics-copy-status" class="help-diag-status" hidden></p>
@@ -291,7 +298,7 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
           <ul class="help-diag-tips">
             <li data-i18n="help.diagnosticsTipAudio">No audio or mic? Check browser site permissions and run Audio check in Settings.</li>
             <li data-i18n="help.diagnosticsTipGraphics">Low FPS or visual glitches? Lower Graphics quality or disable Bloom in Settings -&gt; Display.</li>
-            <li data-i18n="help.diagnosticsTipConnection">Stuck loading or disconnected? Copy diagnostics for support, then reload the page.</li>
+            <li data-i18n="help.diagnosticsTipConnection">Stuck loading or disconnected? Run Test connection, copy diagnostics or report an issue, then reload the page.</li>
           </ul>
         </section>
       </div>
@@ -355,6 +362,12 @@ const DIAGNOSTIC_LOCALE_KEYS = Object.freeze({
   unknown: 'help.diagnosticsValueUnknown',
 });
 
+const DIAGNOSTIC_QUALITY_KEYS = Object.freeze({
+  good: 'connection.signalGood',
+  fair: 'connection.signalFair',
+  poor: 'connection.signalPoor',
+});
+
 export function createControlsHelpModal({
   container,
   doc = document,
@@ -362,6 +375,8 @@ export function createControlsHelpModal({
   onClose,
   wireFocusTrap,
   getDiagnostics = null,
+  runConnectionCheck = null,
+  supportUrl = undefined,
   copyText = null,
   reload = () => window.location.reload(),
   announcer = null,
@@ -377,11 +392,14 @@ export function createControlsHelpModal({
   const panelTouch = doc.getElementById('controls-panel-touch');
   const panelDiagnostics = doc.getElementById('controls-panel-diagnostics');
   const copyBtn = doc.getElementById('diagnostics-copy');
+  const testConnectionBtn = doc.getElementById('diagnostics-test-connection');
+  const supportLink = doc.getElementById('diagnostics-support-link');
   const copyStatusEl = doc.getElementById('diagnostics-copy-status');
   const reloadBtn = doc.getElementById('diagnostics-reload');
   const diagEls = {
     room: doc.getElementById('diagnostics-room'),
     connection: doc.getElementById('diagnostics-connection'),
+    latency: doc.getElementById('diagnostics-latency'),
     voice: doc.getElementById('diagnostics-voice'),
     micPermission: doc.getElementById('diagnostics-mic-permission'),
     graphics: doc.getElementById('diagnostics-graphics'),
@@ -396,6 +414,8 @@ export function createControlsHelpModal({
     diagnostics: { btn: tabDiagnostics, panel: panelDiagnostics },
   };
   let copyStatusKey = null;
+  let copyStatusParams = null;
+  let testingConnection = false;
 
   function translateDiagnostic(key, fallback) {
     if (!key) return fallback;
@@ -413,6 +433,24 @@ export function createControlsHelpModal({
     return String(value ?? '').toLowerCase() === 'unknown'
       ? translateDiagnostic('help.diagnosticsValueUnknown', 'unknown')
       : value;
+  }
+
+  function formatLatencyDisplay(snapshot, unknownLabel) {
+    if (snapshot.rttMs === null) return unknownLabel;
+    if (!snapshot.connectionQuality) return `${snapshot.rttMs} ms`;
+    const qualityLabel = localizeEnum(snapshot.connectionQuality, DIAGNOSTIC_QUALITY_KEYS);
+    return `${snapshot.rttMs} ms · ${qualityLabel}`;
+  }
+
+  function setStatusMessage(key, params = null) {
+    copyStatusKey = key;
+    copyStatusParams = params;
+    const statusText = params ? t(key, params) : t(key);
+    if (copyStatusEl) {
+      copyStatusEl.textContent = statusText;
+      copyStatusEl.hidden = false;
+    }
+    return statusText;
   }
 
   function refreshDiagnostics() {
@@ -443,6 +481,9 @@ export function createControlsHelpModal({
         DIAGNOSTIC_CONNECTION_KEYS,
       );
     }
+    if (diagEls.latency) {
+      diagEls.latency.textContent = formatLatencyDisplay(snapshot, unknownLabel);
+    }
     if (diagEls.voice) {
       diagEls.voice.textContent = localizeEnum(snapshot.voiceStatus, DIAGNOSTIC_VOICE_KEYS);
     }
@@ -458,8 +499,21 @@ export function createControlsHelpModal({
     if (diagEls.locale) {
       diagEls.locale.textContent = localizeEnum(snapshot.locale, DIAGNOSTIC_LOCALE_KEYS);
     }
+    if (supportLink) {
+      const issueUrl = buildSupportIssueUrl(snapshot, supportUrl);
+      if (issueUrl) {
+        supportLink.href = issueUrl;
+        supportLink.setAttribute?.('href', issueUrl);
+        supportLink.hidden = false;
+      } else {
+        supportLink.removeAttribute?.('href');
+        supportLink.hidden = true;
+      }
+    }
     if (copyStatusEl && copyStatusKey) {
-      copyStatusEl.textContent = t(copyStatusKey);
+      copyStatusEl.textContent = copyStatusParams
+        ? t(copyStatusKey, copyStatusParams)
+        : t(copyStatusKey);
     }
     return snapshot;
   }
@@ -499,13 +553,47 @@ export function createControlsHelpModal({
     const copied = copyText
       ? Boolean(await copyText(formatted))
       : await copyTextToClipboard(formatted, { doc });
-    copyStatusKey = copied ? 'help.diagnosticsCopied' : 'help.diagnosticsCopyFailed';
-    const statusText = t(copyStatusKey);
-    if (copyStatusEl) {
-      copyStatusEl.textContent = statusText;
-      copyStatusEl.hidden = false;
-    }
+    const statusText = setStatusMessage(
+      copied ? 'help.diagnosticsCopied' : 'help.diagnosticsCopyFailed',
+    );
     announcer?.announcePolite?.(statusText);
+  });
+  testConnectionBtn?.addEventListener('click', async () => {
+    if (testingConnection) return;
+    testingConnection = true;
+    testConnectionBtn.disabled = true;
+    testConnectionBtn.setAttribute?.('aria-busy', 'true');
+    const runningText = setStatusMessage('help.diagnosticsTestRunning');
+    announcer?.announcePolite?.(runningText);
+    try {
+      const result = runConnectionCheck
+        ? await runConnectionCheck()
+        : { status: 'offline', rttMs: null, quality: null };
+      refreshDiagnostics();
+      let statusText;
+      if (result?.status === 'ok' && Number.isFinite(result.rttMs)) {
+        const qualityLabel = result.quality
+          ? localizeEnum(result.quality, DIAGNOSTIC_QUALITY_KEYS)
+          : translateDiagnostic('help.diagnosticsValueUnknown', 'unknown');
+        statusText = setStatusMessage('help.diagnosticsTestSuccess', {
+          rtt: Math.round(result.rttMs),
+          quality: qualityLabel,
+        });
+      } else if (result?.status === 'timeout') {
+        statusText = setStatusMessage('help.diagnosticsTestTimeout');
+      } else {
+        statusText = setStatusMessage('help.diagnosticsTestOffline');
+      }
+      announcer?.announcePolite?.(statusText);
+    } catch {
+      refreshDiagnostics();
+      const statusText = setStatusMessage('help.diagnosticsTestOffline');
+      announcer?.announcePolite?.(statusText);
+    } finally {
+      testingConnection = false;
+      testConnectionBtn.disabled = false;
+      testConnectionBtn.removeAttribute?.('aria-busy');
+    }
   });
   reloadBtn?.addEventListener('click', () => {
     reload();
@@ -516,6 +604,7 @@ export function createControlsHelpModal({
     refreshDiagnostics,
     open(tab) {
       copyStatusKey = null;
+      copyStatusParams = null;
       if (copyStatusEl) {
         copyStatusEl.textContent = '';
         copyStatusEl.hidden = true;

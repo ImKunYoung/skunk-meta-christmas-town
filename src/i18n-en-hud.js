@@ -1090,6 +1090,7 @@ export const MESSAGES_EN_HUD = {
   'help.diagnosticsGuideTitle': 'Quick Recovery Checklist',
   'help.diagnosticsRoom': 'Room',
   'help.diagnosticsConnection': 'Connection',
+  'help.diagnosticsLatency': 'Latency',
   'help.diagnosticsVoice': 'Voice',
   'help.diagnosticsMicPermission': 'Mic permission',
   'help.diagnosticsGraphics': 'Graphics',
@@ -1125,15 +1126,21 @@ export const MESSAGES_EN_HUD = {
   'help.diagnosticsPrivacyNote':
     'Copied diagnostics exclude visitor names, chat messages, IP addresses, and invite or session tokens.',
   'help.diagnosticsCopy': 'Copy diagnostics',
+  'help.diagnosticsTestConnection': 'Test connection',
+  'help.diagnosticsSupportLink': 'Report an issue',
   'help.diagnosticsReload': 'Reload page',
   'help.diagnosticsCopied': 'Diagnostics copied to clipboard.',
   'help.diagnosticsCopyFailed': 'Could not copy diagnostics automatically.',
+  'help.diagnosticsTestRunning': 'Testing connection…',
+  'help.diagnosticsTestSuccess': 'Connection test succeeded: {rtt} ms ({quality}).',
+  'help.diagnosticsTestOffline': 'Connection test unavailable while offline.',
+  'help.diagnosticsTestTimeout': 'Connection test timed out. Check your network and try again.',
   'help.diagnosticsTipAudio':
     'No audio or mic? Check browser site permissions and run Audio check in Settings.',
   'help.diagnosticsTipGraphics':
     'Low FPS or visual glitches? Lower Graphics quality or disable Bloom in Settings -> Display.',
   'help.diagnosticsTipConnection':
-    'Stuck loading or disconnected? Copy diagnostics for support, then reload the page.',
+    'Stuck loading or disconnected? Run Test connection, copy diagnostics or report an issue, then reload the page.',
   'help.groupMovement': 'Movement & Look',
   'help.groupActions': 'Actions & Emotes',
   'help.groupCamera': 'Camera & Photo',
