@@ -2,6 +2,8 @@ import { spots as defaultSpots } from '../shared/navigation.js';
 import { createModalDialogShell } from './focus.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
 import {
+  hasLocaleData as defaultHasLocaleData,
+  loadAllLocaleData as defaultLoadAllLocaleData,
   localizeRegion as defaultLocalizeRegion,
   localizeSpot as defaultLocalizeSpot,
 } from './i18n-core.js';
@@ -80,6 +82,8 @@ export function createQuickJumpModal({
   isQuietMode = () => false,
   localizeSpot = defaultLocalizeSpot,
   localizeRegion = defaultLocalizeRegion,
+  hasLocaleData = defaultHasLocaleData,
+  loadAllLocaleData = defaultLoadAllLocaleData,
   onWarpSpot = null,
   onSetSpotWaypoint = null,
   onWarpVisitor = null,
@@ -99,6 +103,33 @@ export function createQuickJumpModal({
   let items = [];
   let rowElements = [];
   let activeIndex = -1;
+  let localeLoadPromise = null;
+
+  function isModalOpen() {
+    return typeof isOpen === 'function' ? Boolean(isOpen()) : Boolean(modal && !modal.hidden);
+  }
+
+  function ensureAllLocaleData() {
+    if (hasLocaleData?.('all')) return;
+    if (localeLoadPromise) return;
+    if (typeof loadAllLocaleData !== 'function') return;
+    let pending;
+    try {
+      pending = Promise.resolve(loadAllLocaleData());
+    } catch {
+      return;
+    }
+    localeLoadPromise = pending
+      .then(() => {
+        localeLoadPromise = null;
+        if (isModalOpen()) {
+          render({ preserveActiveKey: true });
+        }
+      })
+      .catch(() => {
+        localeLoadPromise = null;
+      });
+  }
 
   function resolveSpotTitle(spot) {
     return localizeSpot?.(spot)?.name || spot?.name || spot?.id || '';
@@ -114,7 +145,8 @@ export function createQuickJumpModal({
     const quiet = Boolean(isQuietMode?.());
     const sections = [];
 
-    const rawSpots = Array.isArray(getSpots?.()) ? getSpots() : [];
+    const candidateSpots = getSpots?.();
+    const rawSpots = Array.isArray(candidateSpots) ? candidateSpots : [];
     const spotItems = rawSpots
       .filter((spot) => spot && matchesSpotSearch(spot, query))
       .map((spot) => {
@@ -495,8 +527,7 @@ export function createQuickJumpModal({
 
   function handleKeyDown(event) {
     if (!event) return;
-    const open = typeof isOpen === 'function' ? isOpen() : Boolean(modal && !modal.hidden);
-    if (!open) return;
+    if (!isModalOpen()) return;
 
     if (event.key === 'Escape') {
       event.preventDefault?.();
@@ -560,8 +591,13 @@ export function createQuickJumpModal({
 
   modal?.addEventListener?.('keydown', handleKeyDown);
 
+  searchInput?.addEventListener?.('focus', () => {
+    ensureAllLocaleData();
+  });
+
   searchInput?.addEventListener?.('input', () => {
     query = searchInput.value ?? '';
+    ensureAllLocaleData();
     render({ preserveActiveKey: false });
   });
 
@@ -582,6 +618,7 @@ export function createQuickJumpModal({
     setQuery(nextQuery) {
       query = String(nextQuery ?? '');
       if (searchInput) searchInput.value = query;
+      ensureAllLocaleData();
       return render({ preserveActiveKey: false });
     },
     refresh() {
@@ -593,6 +630,7 @@ export function createQuickJumpModal({
       render({ preserveActiveKey: false });
       shell.open();
       searchInput?.select?.();
+      ensureAllLocaleData();
     },
     close() {
       shell.close();
@@ -608,7 +646,8 @@ export function createHudQuickJumpModal({
   wireFocusTrap,
   announcer = null,
   t = (key) => key,
-  spots = defaultSpots,
+  spots,
+  getSpots,
   others,
   blockedPeers,
   getWayfinding,
@@ -628,6 +667,25 @@ export function createHudQuickJumpModal({
   ensureHudRoomSwitcher,
   openRoomSwitcherRooms,
 }) {
+  let cachedSpotsRef = null;
+  let cachedEnrichedSpots = [];
+  function getEnrichedSpots() {
+    const sourceSpots =
+      typeof getSpots === 'function' ? getSpots() : spots === undefined ? defaultSpots : spots;
+    if (!Array.isArray(sourceSpots)) return [];
+    if (sourceSpots === cachedSpotsRef) return cachedEnrichedSpots;
+    cachedSpotsRef = sourceSpots;
+    cachedEnrichedSpots =
+      typeof districtOf === 'function'
+        ? sourceSpots.map((spot) =>
+            spot && !spot.district
+              ? { ...spot, district: districtOf(spot.x, spot.north, spot.floor) }
+              : spot,
+          )
+        : sourceSpots;
+    return cachedEnrichedSpots;
+  }
+
   return createQuickJumpModal({
     container,
     doc,
@@ -636,7 +694,7 @@ export function createHudQuickJumpModal({
     wireFocusTrap,
     announcer,
     t,
-    getSpots: () => spots,
+    getSpots: getEnrichedSpots,
     getVisitors: () => {
       const list = [];
       for (const peer of others?.values?.() ?? []) {
