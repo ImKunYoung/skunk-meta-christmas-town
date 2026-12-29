@@ -406,11 +406,11 @@ test('headless art/build_city.py:build() matches shared/district.json across all
     'headless dry-run must not write to art/ciudad.blend, public/assets/ciudad.glb, or shared/district.json',
   );
 
-  assert.equal(exported.spots.length, 69, 'expected 69 spots');
+  assert.equal(exported.spots.length, 73, 'expected 73 spots');
   assert.equal(exported.npcs.length, 85, 'expected 85 NPCs');
   assert.equal(exported.transit.trolley.stations.length, 6, 'expected 6 trolley stations');
   assert.equal(exported.walks.length, 865, 'expected 865 walkable surfaces');
-  assert.equal(exported.benches.length, 204, 'expected 204 benches');
+  assert.equal(exported.benches.length, 208, 'expected 208 benches');
   assert.equal(exported.boxes.length, 1719, 'expected 1719 collision boxes');
 
   const clockBridgeBench = exported.benches.find((b) => b.id === 'station-clock-bridge-bench');
@@ -581,7 +581,7 @@ test('art/coco_world.py registers runtime=True benches (12 HILLSIDE_OVERLOOK_BEN
   );
 
   assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
-  assert.equal(expansionBenches.length, 15, 'expected 15 expansion runtime benches');
+  assert.equal(expansionBenches.length, 19, 'expected 19 expansion runtime benches');
   for (const bench of [...hillsideBenches, ...expansionBenches]) {
     assert.equal(
       districtRuntimeBenchesById.get(bench.id),
@@ -620,7 +620,7 @@ test('art/coco_world.py defines east-overlook-pavilion spot and every OVERLAYS e
   );
 
   const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-  assert.equal(overlays.length, 31, 'expected 31 overlays in art/coco_world.py OVERLAYS');
+  assert.equal(overlays.length, 35, 'expected 35 overlays in art/coco_world.py OVERLAYS');
   const spotIds = new Set(district.spots.map((s) => s.id));
   const transitPlatformIds = new Set(allTransitPlatforms().map((p) => p.id));
   for (const overlay of overlays) {
