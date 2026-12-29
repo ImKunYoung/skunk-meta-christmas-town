@@ -1090,9 +1090,14 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     agent.dwellTimer = 0;
     const loc = localizeNpc(agent.def);
     const lines = loc.lines;
-    const ctxMap = agent.lineCursor > 0 && context && loc.context;
+    const coreDone = agent.lineCursor >= lines.length;
+    const canServeContext =
+      agent.lineCursor > 0 &&
+      context &&
+      loc.context &&
+      (coreDone || (!agent._lastWasCtx && (agent._coreCtxCount ?? 0) < 1));
     let text;
-    if (ctxMap) {
+    if (canServeContext) {
       if (!agent._sc) agent._sc = new Set();
       const locKey = getLocale();
       const hits = {
@@ -1102,13 +1107,15 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           context.discoveredCount > 0 ||
           (context.discoveredSpots?.size ?? context.discoveredSpots?.length ?? 0) > 0,
         district: context.district || context.area,
-        repeat: context.repeat ?? agent.lineCursor > 0,
+        repeat: coreDone && (context.repeat ?? true),
       };
       for (const k in hits) {
         const tag = `${locKey}:${k}`;
-        if (hits[k] && ctxMap[k] && !agent._sc.has(tag)) {
+        if (hits[k] && loc.context[k] && !agent._sc.has(tag)) {
           agent._sc.add(tag);
-          text = ctxMap[k];
+          text = loc.context[k];
+          agent._lastWasCtx = true;
+          if (!coreDone) agent._coreCtxCount = (agent._coreCtxCount ?? 0) + 1;
           break;
         }
       }
@@ -1116,6 +1123,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     if (!text) {
       text = lines.length ? lines[agent.lineCursor % lines.length] : '';
       agent.lineCursor += 1;
+      agent._lastWasCtx = false;
     }
     return { name: loc.name, role: loc.role, text, prop: agent.def.prop, sound: agent.def.sound };
   }

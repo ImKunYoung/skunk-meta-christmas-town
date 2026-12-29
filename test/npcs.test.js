@@ -334,14 +334,14 @@ test('nearbyNpcs and talk preserve baseline interaction contract', () => {
   });
 });
 
-test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after Talk 1 without skipping base lines', async () => {
+test('talk gates Talk 1 to lines[0], interleaves context so all core lore finishes within 4 talks, and gates repeat until core lines complete', async () => {
   const { getLocale, setLocale } = await import('../src/i18n.js');
   const prevLocale = getLocale();
   try {
     withMockDom(({ namesContainer }) => {
       const scene = new THREE.Scene();
       const sys = createNpcSystem(scene, namesContainer);
-      const [a0, a1, a2] = sys.getAgents();
+      const [a0, a1, a2, a3] = sys.getAgents();
 
       // Without context: rotates baseline lines in order
       setLocale('en');
@@ -361,41 +361,37 @@ test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after 
       assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.lines[0]);
       assert.equal(a1.lineCursor, 1);
 
-      // After Talk 1, selects alebrije -> discovered -> district -> repeat without advancing lineCursor
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
-        enLoc1.context.alebrije,
-      );
-      assert.equal(a1.lineCursor, 1);
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, { discoveredSpots: new Set(['cenote-cave']) }).text,
-        enLoc1.context.discovered,
-      );
-      assert.equal(a1.lineCursor, 1);
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, { district: 'Plaza de los Recuerdos' }).text,
-        enLoc1.context.district,
-      );
-      assert.equal(a1.lineCursor, 1);
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, { repeat: true }).text,
-        enLoc1.context.repeat,
-      );
+      // Talk 2 serves one environmental context line (alebrije) without advancing lineCursor
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.alebrije);
       assert.equal(a1.lineCursor, 1);
 
-      // Once all active contextual lines have been seen in EN, continues at lines[1] then lines[2]
-      assert.equal(
-        sys.talk(a1, a1.x + 1, a1.north + 1, {
-          alebrije: true,
-          discovered: true,
-          district: 'Plaza de los Recuerdos',
-          repeat: true,
-        }).text,
-        enLoc1.lines[1],
-      );
+      // Talk 3 immediately resumes lines[1] and Talk 4 reaches lines[2] even with all context active
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.lines[1]);
       assert.equal(a1.lineCursor, 2);
-      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1).text, enLoc1.lines[2]);
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.lines[2]);
       assert.equal(a1.lineCursor, 3);
+
+      // Once all core lines are done (lineCursor >= lines.length), remaining EN context lines fire including repeat
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.discovered);
+      assert.equal(a1.lineCursor, 3);
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.district);
+      assert.equal(a1.lineCursor, 3);
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.repeat);
+      assert.equal(a1.lineCursor, 3);
+
+      // repeat must not fire before lineCursor >= lines.length even when passed explicitly alone
+      const enLoc3 = localizeNpc(a3.def, 'en');
+      assert.equal(sys.talk(a3, a3.x + 1, a3.north + 1, { repeat: true }).text, enLoc3.lines[0]);
+      assert.equal(a3.lineCursor, 1);
+      assert.equal(sys.talk(a3, a3.x + 1, a3.north + 1, { repeat: true }).text, enLoc3.lines[1]);
+      assert.equal(a3.lineCursor, 2);
+      assert.equal(sys.talk(a3, a3.x + 1, a3.north + 1, { repeat: true }).text, enLoc3.lines[2]);
+      assert.equal(a3.lineCursor, 3);
+      assert.equal(
+        sys.talk(a3, a3.x + 1, a3.north + 1, { repeat: true }).text,
+        enLoc3.context.repeat,
+      );
+      assert.equal(a3.lineCursor, 3);
 
       // Talk 1 returns lines[0] in KO even when all contextual flags are active
       setLocale('ko');
@@ -403,7 +399,7 @@ test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after 
       assert.equal(sys.talk(a2, a2.x + 1, a2.north + 1, fullCtx).text, koLoc2.lines[0]);
       assert.equal(a2.lineCursor, 1);
 
-      // Switching to KO on a1 (already past Talk 1) serves matching Korean contextual lines without advancing lineCursor
+      // Switching to KO on a1 (already past all core lines) serves matching Korean contextual lines without advancing lineCursor
       const koLoc1 = localizeNpc(a1.def, 'ko');
       assert.equal(
         sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text,
@@ -423,8 +419,8 @@ test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after 
       );
       assert.equal(a1.lineCursor, 3);
 
-      // Across all 85 residents in both EN and KO: Talk 1 serves lines[0] even with context,
-      // Talk 2 serves contextual overlay if present, and subsequent turns deliver lines[1] and lines[2] without skipping
+      // Across all 85 residents in both EN and KO: with all context flags active on every talk,
+      // Talk 1 serves lines[0], Talk 2 serves one contextual line, Talk 3 serves lines[1], and Talk 4 serves lines[2]
       for (const locale of ['en', 'ko']) {
         setLocale(locale);
         const cycleSys = createNpcSystem(new THREE.Scene(), namesContainer, {
@@ -433,35 +429,31 @@ test('talk gates Talk 1 to lines[0] in EN and KO, serves contextual lines after 
         assert.equal(cycleSys.getAgents().length, 85);
         for (const agent of cycleSys.getAgents()) {
           const loc = localizeNpc(agent.def, locale);
-          assert.ok(loc.lines.length >= 2, `expected >= 2 ${locale} lines for ${agent.def.id}`);
+          assert.equal(loc.lines.length, 3, `expected 3 ${locale} lines for ${agent.def.id}`);
+          const t1 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
           assert.equal(
-            cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text,
+            t1,
             loc.lines[0],
             `expected ${agent.def.id} Talk 1 to return ${locale} lines[0] even with context`,
           );
           assert.equal(agent.lineCursor, 1);
-          if (loc.context?.discovered) {
-            assert.equal(
-              cycleSys.talk(agent, agent.x + 1, agent.north + 1, {
-                discoveredSpots: new Set(['cenote-cave']),
-              }).text,
-              loc.context.discovered,
-              `expected ${agent.def.id} Talk 2 to return ${locale} contextual line`,
-            );
-            assert.equal(agent.lineCursor, 1);
-          }
-          assert.equal(
-            cycleSys.talk(agent, agent.x + 1, agent.north + 1).text,
-            loc.lines[1],
-            `expected ${agent.def.id} to deliver ${locale} lines[1] without skipping`,
+          const t2 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
+          const t3 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
+          const t4 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
+          const firstFour = [t1, t2, t3, t4];
+          assert.ok(
+            firstFour.includes(loc.lines[1]),
+            `expected ${agent.def.id} to reach ${locale} lines[1] within 4 talks`,
           );
-          if (loc.lines.length >= 3) {
-            assert.equal(
-              cycleSys.talk(agent, agent.x + 1, agent.north + 1).text,
-              loc.lines[2],
-              `expected ${agent.def.id} to deliver ${locale} lines[2] without skipping`,
-            );
-          }
+          assert.ok(
+            firstFour.includes(loc.lines[2]),
+            `expected ${agent.def.id} to reach ${locale} lines[2] within 4 talks`,
+          );
+          assert.equal(agent.lineCursor, 3);
+          assert.ok(
+            !firstFour.includes(loc.context?.repeat),
+            `expected ${agent.def.id} not to fire ${locale} context.repeat before core lines finish`,
+          );
         }
       }
     });
