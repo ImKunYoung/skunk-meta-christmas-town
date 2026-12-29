@@ -4557,6 +4557,7 @@ export function createHudSession(bridge) {
           pitch: viewPitch,
           minCosAngle: camPose?.minCosAngle,
           spottedIds: spottedAlebrijes,
+          requireLook: true,
         });
         sightingRecord = recordAlebrijeSighting(sighting, {
           x: viewX,
