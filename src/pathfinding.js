@@ -4,11 +4,19 @@ const { isFinite: isFin, isNaN: isNumNaN } = Number;
 const DEFAULT_GRID_RESOLUTION = 0.5;
 const DEFAULT_GRID_PADDING = 8;
 const DEFAULT_MAX_EXPANSIONS = 2000;
+const DEFAULT_CROSS_FLOOR_PADDING = 24;
+const DEFAULT_CROSS_FLOOR_MAX_EXPANSIONS = 16000;
+const DEFAULT_MAX_SEARCH_LAYERS = 16;
 const DEFAULT_TILE_CELLS = 8;
 const DEFAULT_MAX_TILES = 256;
 
 const FLOOR_LEVEL_SIZE = 2;
 const FLOOR_MATCH_TOLERANCE = 0.35;
+const CROSS_LEVEL_STEP_TOLERANCE = 0.75;
+// Navigation moveFloor allows at most SWEEP_RISE / SWEEP_SPACING = 0.14 / 0.16 = 0.875 m vertical
+// per 1 m horizontal, so 1 / 0.875 (~1.1428) horizontal meters per vertical meter is admissible
+// for district navigation; using 1.0 stays strictly admissible even on 45-degree synthetic ramps.
+const VERTICAL_HEURISTIC_SCALE = 1;
 const UNCOMPUTED = Number.NEGATIVE_INFINITY;
 const OCTILE_DIAG_DELTA = SQRT2 - 1;
 const HEURISTIC_TIE_BREAK = 1.001;
@@ -52,10 +60,13 @@ function floorLevelOf(floor) {
   return mathFloor(floor / FLOOR_LEVEL_SIZE);
 }
 
-function octileDistance(gx, gn, goalGx, goalGn) {
+function heuristic3D(gx, gn, floor, goalGx, goalGn, goalFloor, invCellStep) {
   const dx = abs(gx - goalGx);
   const dn = abs(gn - goalGn);
-  return (max(dx, dn) + OCTILE_DIAG_DELTA * min(dx, dn)) * HEURISTIC_TIE_BREAK;
+  const h2d = max(dx, dn) + OCTILE_DIAG_DELTA * min(dx, dn);
+  const df = abs(floor - goalFloor);
+  const hVert = df > FLOOR_MATCH_TOLERANCE ? df * VERTICAL_HEURISTIC_SCALE * invCellStep : 0;
+  return max(h2d, hVert) * HEURISTIC_TIE_BREAK;
 }
 
 function isFinitePt(p) {
@@ -139,7 +150,7 @@ function createMinHeap() {
 }
 
 /**
- * Creates a lazy local 2D A* pathfinder backed by authoritative navigation queries
+ * Creates a lazy local 3D layer-slab A* pathfinder backed by authoritative navigation queries
  * (`floorAt`, `canStand`, `moveFloor`) and a bounded LRU tile cache.
  */
 export function createLocalPathfinder({
@@ -150,6 +161,9 @@ export function createLocalPathfinder({
   resolution = DEFAULT_GRID_RESOLUTION,
   padding = DEFAULT_GRID_PADDING,
   maxExpansions = DEFAULT_MAX_EXPANSIONS,
+  crossFloorPadding = DEFAULT_CROSS_FLOOR_PADDING,
+  crossFloorMaxExpansions = DEFAULT_CROSS_FLOOR_MAX_EXPANSIONS,
+  maxSearchLayers = DEFAULT_MAX_SEARCH_LAYERS,
   tileCells = DEFAULT_TILE_CELLS,
   maxTiles = DEFAULT_MAX_TILES,
 } = {}) {
@@ -163,6 +177,20 @@ export function createLocalPathfinder({
   const nodeBudget = max(
     16,
     mathFloor(isFin(maxExpansions) ? maxExpansions : DEFAULT_MAX_EXPANSIONS),
+  );
+  const crossFloorPadMeters = max(
+    padMeters,
+    isFin(crossFloorPadding) ? crossFloorPadding : DEFAULT_CROSS_FLOOR_PADDING,
+  );
+  const crossFloorNodeBudget = max(
+    nodeBudget,
+    mathFloor(
+      isFin(crossFloorMaxExpansions) ? crossFloorMaxExpansions : DEFAULT_CROSS_FLOOR_MAX_EXPANSIONS,
+    ),
+  );
+  const defaultLayerLimit = max(
+    1,
+    mathFloor(isFin(maxSearchLayers) ? maxSearchLayers : DEFAULT_MAX_SEARCH_LAYERS),
   );
   const tileSize = max(2, mathFloor(tileCells));
   const tileCapacity = max(8, mathFloor(maxTiles));
@@ -178,15 +206,22 @@ export function createLocalPathfinder({
   let nodeFloor = new Float32Array(0);
   let closedStamp = new Uint32Array(0);
   let gScoreStamp = new Uint32Array(0);
+  let layerLevels = new Int32Array(defaultLayerLimit);
   let searchGen = 0;
   let activeSearchToken = null;
   const open = createMinHeap();
   const card = new Int8Array(4);
 
-  function ensureScratch(gridSize) {
-    if (gridSize > scratchCapacity) {
+  function ensureLayerTable(limit) {
+    if (limit > layerLevels.length) {
+      layerLevels = new Int32Array(limit);
+    }
+  }
+
+  function beginSearchScratch(requiredSize) {
+    if (requiredSize > scratchCapacity) {
       let nextCap = scratchCapacity > 0 ? scratchCapacity : 1024;
-      while (nextCap < gridSize) {
+      while (nextCap < requiredSize) {
         nextCap *= 2;
       }
       gScore = new Float32Array(nextCap);
@@ -204,6 +239,33 @@ export function createLocalPathfinder({
       searchGen = 1;
     }
     return searchGen;
+  }
+
+  function growScratchPreserve(requiredSize, usedSize) {
+    if (requiredSize <= scratchCapacity) return;
+    let nextCap = scratchCapacity > 0 ? scratchCapacity : 1024;
+    while (nextCap < requiredSize) {
+      nextCap *= 2;
+    }
+    const nextGScore = new Float32Array(nextCap);
+    const nextCameFrom = new Int32Array(nextCap);
+    const nextNodeFloor = new Float32Array(nextCap);
+    const nextClosedStamp = new Uint32Array(nextCap);
+    const nextGScoreStamp = new Uint32Array(nextCap);
+    const copyLen = min(usedSize, scratchCapacity);
+    if (copyLen > 0) {
+      nextGScore.set(gScore.subarray(0, copyLen));
+      nextCameFrom.set(cameFrom.subarray(0, copyLen));
+      nextNodeFloor.set(nodeFloor.subarray(0, copyLen));
+      nextClosedStamp.set(closedStamp.subarray(0, copyLen));
+      nextGScoreStamp.set(gScoreStamp.subarray(0, copyLen));
+    }
+    gScore = nextGScore;
+    cameFrom = nextCameFrom;
+    nodeFloor = nextNodeFloor;
+    closedStamp = nextClosedStamp;
+    gScoreStamp = nextGScoreStamp;
+    scratchCapacity = nextCap;
   }
 
   function syncDistrictVersion() {
@@ -330,15 +392,22 @@ export function createLocalPathfinder({
       nextGn * cellStep,
       curFloor,
     );
-    curTile.c[curSlot] |= bit;
     const passable = nextFloor !== undefined && isFin(nextFloor);
-    if (passable) {
-      curTile.p[curSlot] |= bit;
-    }
-
-    // Cache the symmetric reverse edge when both endpoints share the same floor level.
     const targetLevel = passable ? floorLevelOf(nextFloor) : floorLevelOf(approxNextFloor);
-    if (targetLevel === curLevel) {
+
+    // Only cache edges that stay within curLevel and match the cached neighbor surface height,
+    // so cross-level transitions always resolve exact nextFloor via moveFloor.
+    const sameLevelEdge =
+      targetLevel === curLevel &&
+      (!passable ||
+        (!isNumNaN(approxNextFloor) && abs(nextFloor - approxNextFloor) <= FLOOR_MATCH_TOLERANCE));
+    if (sameLevelEdge) {
+      curTile.c[curSlot] |= bit;
+      if (passable) {
+        curTile.p[curSlot] |= bit;
+      }
+
+      // Cache the symmetric reverse edge when both endpoints share the same floor level.
       const nextTx = mathFloor(nextGx / tileSize);
       const nextTn = mathFloor(nextGn / tileSize);
       const destTile =
@@ -366,16 +435,16 @@ export function createLocalPathfinder({
   function segmentHitsCachedObstacle(a, b) {
     const dx = b.x - a.x;
     const dn = b.north - a.north;
+    const df = b.floor - a.floor;
     const steps = mathFloor(hypot(dx, dn) * invCellStep);
     if (steps <= 1) return false;
-    const refFloor = (a.floor + b.floor) * 0.5;
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
       if (
         isCachedBlocked(
           round((a.x + dx * t) * invCellStep),
           round((a.north + dn * t) * invCellStep),
-          refFloor,
+          a.floor + df * t,
         )
       ) {
         return true;
@@ -456,10 +525,29 @@ export function createLocalPathfinder({
   function createPathSearch(start, goal, options = {}) {
     const token = {};
     const skipDirectCheck = Boolean(options.skipDirectCheck);
-    const localPad = isFin(options.padding) ? max(1, options.padding) : padMeters;
+    const isCrossFloor =
+      isFinitePt(start) &&
+      isFinitePt(goal) &&
+      abs(goal.floor - start.floor) > FLOOR_MATCH_TOLERANCE;
+    const effectiveCrossPad = isFin(options.crossFloorPadding)
+      ? max(padMeters, options.crossFloorPadding)
+      : crossFloorPadMeters;
+    const effectiveCrossBudget = isFin(options.crossFloorMaxExpansions)
+      ? max(nodeBudget, mathFloor(options.crossFloorMaxExpansions))
+      : crossFloorNodeBudget;
+    const localPad = isFin(options.padding)
+      ? max(1, options.padding)
+      : isCrossFloor
+        ? effectiveCrossPad
+        : padMeters;
     const budget = isFin(options.maxExpansions)
       ? max(16, mathFloor(options.maxExpansions))
-      : nodeBudget;
+      : isCrossFloor
+        ? effectiveCrossBudget
+        : nodeBudget;
+    const layerLimit = isFin(options.maxSearchLayers)
+      ? max(1, mathFloor(options.maxSearchLayers))
+      : defaultLayerLimit;
 
     let initialized = false;
     let done = false;
@@ -470,12 +558,27 @@ export function createLocalPathfinder({
     let minGn = 0;
     let maxGn = 0;
     let gridWidth = 0;
+    let grid2D = 0;
+    let activeLayerCount = 0;
     let goalGx = 0;
     let goalGn = 0;
-    let goalIdx = -1;
+    let goalCell2D = -1;
     let goalFloor = 0;
     let expansions = 0;
     let foundIdx = -1;
+
+    function getOrAssignLayer(level) {
+      for (let i = 0; i < activeLayerCount; i++) {
+        if (layerLevels[i] === level) return i;
+      }
+      if (activeLayerCount >= layerLimit) return -1;
+      const prevUsed = activeLayerCount * grid2D;
+      const slot = activeLayerCount;
+      layerLevels[slot] = level;
+      activeLayerCount += 1;
+      growScratchPreserve(activeLayerCount * grid2D, prevUsed);
+      return slot;
+    }
 
     function finish(path) {
       if (activeSearchToken === token) activeSearchToken = null;
@@ -536,13 +639,17 @@ export function createLocalPathfinder({
       minGn = mathFloor((min(start.north, goal.north) - localPad) * invCellStep);
       maxGn = ceil((max(start.north, goal.north) + localPad) * invCellStep);
       gridWidth = maxGx - minGx + 1;
+      grid2D = gridWidth * (maxGn - minGn + 1);
 
-      gen = ensureScratch(gridWidth * (maxGn - minGn + 1));
+      ensureLayerTable(layerLimit);
+      activeLayerCount = 1;
+      layerLevels[0] = floorLevelOf(sc[4]);
+      gen = beginSearchScratch(grid2D);
       activeSearchToken = token;
 
       const startIdx = (sc[1] - minGn) * gridWidth + (sc[0] - minGx);
       [goalGx, goalGn, , , goalFloor] = gc;
-      goalIdx = (goalGn - minGn) * gridWidth + (goalGx - minGx);
+      goalCell2D = (goalGn - minGn) * gridWidth + (goalGx - minGx);
       expansions = 0;
 
       open.reset();
@@ -550,7 +657,7 @@ export function createLocalPathfinder({
       gScoreStamp[startIdx] = gen;
       cameFrom[startIdx] = -1;
       nodeFloor[startIdx] = sc[4];
-      open.push(startIdx, octileDistance(sc[0], sc[1], goalGx, goalGn));
+      open.push(startIdx, heuristic3D(sc[0], sc[1], sc[4], goalGx, goalGn, goalFloor, invCellStep));
     }
 
     function step(deadlineMs = Infinity) {
@@ -581,7 +688,10 @@ export function createLocalPathfinder({
           closedStamp[curIdx] = gen;
 
           const curFloor = nodeFloor[curIdx];
-          if (curIdx === goalIdx && abs(curFloor - goalFloor) <= FLOOR_MATCH_TOLERANCE) {
+          const curLayerSlot = curIdx < grid2D ? 0 : (curIdx / grid2D) | 0;
+          const curLayerBase = curLayerSlot * grid2D;
+          const curCell2D = curIdx - curLayerBase;
+          if (curCell2D === goalCell2D && abs(curFloor - goalFloor) <= FLOOR_MATCH_TOLERANCE) {
             foundIdx = curIdx;
             break;
           }
@@ -589,14 +699,18 @@ export function createLocalPathfinder({
           expansions += 1;
           stepExpansions += 1;
           const curG = gScore[curIdx];
-          const curGn = ((curIdx / gridWidth) | 0) + minGn;
-          const curGx = curIdx - (curGn - minGn) * gridWidth + minGx;
+          const curGn = ((curCell2D / gridWidth) | 0) + minGn;
+          const curGx = curCell2D - (curGn - minGn) * gridWidth + minGx;
 
           const curTx = mathFloor(curGx / tileSize);
           const curTn = mathFloor(curGn / tileSize);
-          const curLevel = floorLevelOf(curFloor);
+          const curLevel = layerLevels[curLayerSlot];
           const curTile = getOrCreateTile(curTx, curTn, curLevel);
           const curSlot = (curGn - curTn * tileSize) * tileSize + (curGx - curTx * tileSize);
+          const cachedCurFloor = curTile.f[curSlot];
+          const canUseTileCache =
+            cachedCurFloor === UNCOMPUTED ||
+            (!isNumNaN(cachedCurFloor) && abs(cachedCurFloor - curFloor) <= FLOOR_MATCH_TOLERANCE);
 
           card.fill(-1);
           for (let d = 0; d < 8; d++) {
@@ -606,69 +720,156 @@ export function createLocalPathfinder({
             const ngn = curGn + dn;
             if (ngx < minGx || ngx > maxGx || ngn < minGn || ngn > maxGn) continue;
 
-            const nextIdx = (ngn - minGn) * gridWidth + (ngx - minGx);
-            if (closedStamp[nextIdx] === gen) continue;
-
+            const nextCell2D = (ngn - minGn) * gridWidth + (ngx - minGx);
             const tentativeG = curG + DIR_COST[d];
-            if (gScoreStamp[nextIdx] === gen && tentativeG >= gScore[nextIdx]) continue;
-
-            const approxFloor = sampleCellFloorWithHint(
-              ngx,
-              ngn,
-              curFloor,
-              curTile,
-              curTx,
-              curTn,
-              curLevel,
-            );
-            const isBlocked = isNumNaN(approxFloor);
-            if (d < 4) card[d] = isBlocked ? 0 : 1;
-            if (isBlocked) continue;
-
-            if (d >= 4) {
-              const xci = dx > 0 ? 0 : 1;
-              if (card[xci] === -1) {
-                card[xci] = isNumNaN(
-                  sampleCellFloorWithHint(
-                    curGx + dx,
-                    curGn,
-                    curFloor,
-                    curTile,
-                    curTx,
-                    curTn,
-                    curLevel,
-                  ),
-                )
-                  ? 0
-                  : 1;
-              }
-              if (card[xci] === 0) continue;
-
-              const nci = dn > 0 ? 2 : 3;
-              if (card[nci] === -1) {
-                card[nci] = isNumNaN(
-                  sampleCellFloorWithHint(
-                    curGx,
-                    curGn + dn,
-                    curFloor,
-                    curTile,
-                    curTx,
-                    curTn,
-                    curLevel,
-                  ),
-                )
-                  ? 0
-                  : 1;
-              }
-              if (card[nci] === 0) continue;
-            }
-
             const bit = 1 << d;
             let nextFloor;
-            if ((curTile.c[curSlot] & bit) !== 0) {
+
+            if (canUseTileCache && (curTile.c[curSlot] & bit) !== 0) {
               if ((curTile.p[curSlot] & bit) === 0) continue;
+              const sameIdx = curLayerBase + nextCell2D;
+              if (closedStamp[sameIdx] === gen) continue;
+              if (gScoreStamp[sameIdx] === gen && tentativeG >= gScore[sameIdx]) continue;
+
+              const approxFloor = sampleCellFloorWithHint(
+                ngx,
+                ngn,
+                curFloor,
+                curTile,
+                curTx,
+                curTn,
+                curLevel,
+              );
+              const isBlocked = isNumNaN(approxFloor);
+              if (d < 4) card[d] = isBlocked ? 0 : 1;
+              if (isBlocked) continue;
+
+              if (d >= 4) {
+                const xci = dx > 0 ? 0 : 1;
+                if (card[xci] === -1) {
+                  card[xci] = isNumNaN(
+                    sampleCellFloorWithHint(
+                      curGx + dx,
+                      curGn,
+                      curFloor,
+                      curTile,
+                      curTx,
+                      curTn,
+                      curLevel,
+                    ),
+                  )
+                    ? 0
+                    : 1;
+                }
+                if (card[xci] === 0) continue;
+
+                const nci = dn > 0 ? 2 : 3;
+                if (card[nci] === -1) {
+                  card[nci] = isNumNaN(
+                    sampleCellFloorWithHint(
+                      curGx,
+                      curGn + dn,
+                      curFloor,
+                      curTile,
+                      curTx,
+                      curTn,
+                      curLevel,
+                    ),
+                  )
+                    ? 0
+                    : 1;
+                }
+                if (card[nci] === 0) continue;
+              }
+
               nextFloor = approxFloor;
-            } else {
+              gScore[sameIdx] = tentativeG;
+              gScoreStamp[sameIdx] = gen;
+              cameFrom[sameIdx] = curIdx;
+              nodeFloor[sameIdx] = nextFloor;
+              open.push(
+                sameIdx,
+                tentativeG +
+                  heuristic3D(ngx, ngn, nextFloor, goalGx, goalGn, goalFloor, invCellStep),
+              );
+              continue;
+            }
+
+            if (canUseTileCache) {
+              const approxFloor = sampleCellFloorWithHint(
+                ngx,
+                ngn,
+                curFloor,
+                curTile,
+                curTx,
+                curTn,
+                curLevel,
+              );
+              const isBlocked = isNumNaN(approxFloor);
+              if (d < 4) card[d] = isBlocked ? 0 : 1;
+
+              // If the curLevel tile cached a blocked cell while curFloor is near the upper
+              // edge of the 2m bucket, check whether stepping enters curLevel + 1 (e.g. stairs
+              // rising above a ground-floor obstacle).
+              let resolvedApprox = approxFloor;
+              if (isBlocked) {
+                if (
+                  curFloor - curLevel * FLOOR_LEVEL_SIZE <
+                  FLOOR_LEVEL_SIZE - CROSS_LEVEL_STEP_TOLERANCE
+                ) {
+                  continue;
+                }
+                resolvedApprox = sampleCellFloor(ngx, ngn, curFloor + CROSS_LEVEL_STEP_TOLERANCE);
+                if (isNumNaN(resolvedApprox)) continue;
+              }
+
+              if (
+                abs(resolvedApprox - curFloor) <= CROSS_LEVEL_STEP_TOLERANCE &&
+                floorLevelOf(resolvedApprox) === curLevel
+              ) {
+                const sameIdx = curLayerBase + nextCell2D;
+                if (closedStamp[sameIdx] === gen) continue;
+                if (gScoreStamp[sameIdx] === gen && tentativeG >= gScore[sameIdx]) continue;
+              }
+
+              if (d >= 4) {
+                const xci = dx > 0 ? 0 : 1;
+                if (card[xci] === -1) {
+                  card[xci] = isNumNaN(
+                    sampleCellFloorWithHint(
+                      curGx + dx,
+                      curGn,
+                      curFloor,
+                      curTile,
+                      curTx,
+                      curTn,
+                      curLevel,
+                    ),
+                  )
+                    ? 0
+                    : 1;
+                }
+                if (card[xci] === 0) continue;
+
+                const nci = dn > 0 ? 2 : 3;
+                if (card[nci] === -1) {
+                  card[nci] = isNumNaN(
+                    sampleCellFloorWithHint(
+                      curGx,
+                      curGn + dn,
+                      curFloor,
+                      curTile,
+                      curTx,
+                      curTn,
+                      curLevel,
+                    ),
+                  )
+                    ? 0
+                    : 1;
+                }
+                if (card[nci] === 0) continue;
+              }
+
               nextFloor = canTraverseEdge(
                 curTile,
                 curSlot,
@@ -681,16 +882,56 @@ export function createLocalPathfinder({
                 d,
                 ngx,
                 ngn,
-                approxFloor,
+                resolvedApprox,
               );
               if (nextFloor === undefined) continue;
+            } else {
+              // Overlapping surface in the same 2m bucket: bypass tile cache and query moveFloor.
+              if (d >= 4) {
+                const xStep = moveFloor(
+                  curGx * cellStep,
+                  curGn * cellStep,
+                  (curGx + dx) * cellStep,
+                  curGn * cellStep,
+                  curFloor,
+                );
+                if (xStep === undefined || !isFin(xStep)) continue;
+                const nStep = moveFloor(
+                  curGx * cellStep,
+                  curGn * cellStep,
+                  curGx * cellStep,
+                  (curGn + dn) * cellStep,
+                  curFloor,
+                );
+                if (nStep === undefined || !isFin(nStep)) continue;
+              }
+              nextFloor = moveFloor(
+                curGx * cellStep,
+                curGn * cellStep,
+                ngx * cellStep,
+                ngn * cellStep,
+                curFloor,
+              );
+              if (nextFloor === undefined || !isFin(nextFloor)) continue;
             }
+
+            const nextLevel = floorLevelOf(nextFloor);
+            const nextLayerSlot =
+              nextLevel === curLevel ? curLayerSlot : getOrAssignLayer(nextLevel);
+            if (nextLayerSlot < 0) continue;
+
+            const nextIdx = nextLayerSlot * grid2D + nextCell2D;
+            if (closedStamp[nextIdx] === gen) continue;
+            if (gScoreStamp[nextIdx] === gen && tentativeG >= gScore[nextIdx]) continue;
 
             gScore[nextIdx] = tentativeG;
             gScoreStamp[nextIdx] = gen;
             cameFrom[nextIdx] = curIdx;
             nodeFloor[nextIdx] = nextFloor;
-            open.push(nextIdx, tentativeG + octileDistance(ngx, ngn, goalGx, goalGn));
+            open.push(
+              nextIdx,
+              tentativeG + heuristic3D(ngx, ngn, nextFloor, goalGx, goalGn, goalFloor, invCellStep),
+            );
           }
         }
 
@@ -700,9 +941,10 @@ export function createLocalPathfinder({
 
       const reversed = [];
       for (let cursor = foundIdx; cursor !== -1; cursor = cameFrom[cursor]) {
-        const gn = mathFloor(cursor / gridWidth) + minGn;
+        const cell2D = cursor < grid2D ? cursor : cursor % grid2D;
+        const gn = ((cell2D / gridWidth) | 0) + minGn;
         reversed.push({
-          x: (cursor - (gn - minGn) * gridWidth + minGx) * cellStep,
+          x: (cell2D - (gn - minGn) * gridWidth + minGx) * cellStep,
           north: gn * cellStep,
           floor: nodeFloor[cursor],
         });
@@ -711,10 +953,18 @@ export function createLocalPathfinder({
       const rawPoints = [{ x: start.x, north: start.north, floor: start.floor }];
       for (const pt of reversed) {
         const prev = rawPoints[rawPoints.length - 1];
-        if (hypot(pt.x - prev.x, pt.north - prev.north) > 1e-4) rawPoints.push(pt);
+        if (
+          hypot(pt.x - prev.x, pt.north - prev.north) > 1e-4 ||
+          abs(pt.floor - prev.floor) > FLOOR_MATCH_TOLERANCE
+        ) {
+          rawPoints.push(pt);
+        }
       }
       const tail = rawPoints[rawPoints.length - 1];
-      if (hypot(goal.x - tail.x, goal.north - tail.north) > 1e-4) {
+      if (
+        hypot(goal.x - tail.x, goal.north - tail.north) > 1e-4 ||
+        abs(goal.floor - tail.floor) > FLOOR_MATCH_TOLERANCE
+      ) {
         rawPoints.push({ x: goal.x, north: goal.north, floor: goal.floor });
       }
       return finish(smoothPath(rawPoints));

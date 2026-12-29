@@ -1416,3 +1416,266 @@ test('preparePointerRay skips redundant camera.updateMatrixWorld() and hud-sessi
     'hud-session.js pointerleave must reset cached hover pick coordinates',
   );
 });
+
+test('createLocalPathfinder resolves all 5 named stacked-floor and switchback-stair routes in shared/district.json without floor teleportation', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const nav = createNavigation(district);
+  let districtVersion = 1;
+  const pathfinder = createLocalPathfinder({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    getDistrictVersion: () => districtVersion,
+  });
+
+  const spotById = new Map(district.spots.map((s) => [s.id, s]));
+  const namedRoutes = [
+    ['casa-w5-parlor', 'casa-w6-hearth'],
+    ['casa-e5-study', 'casa-e6-hearth'],
+    ['spot-west-hills-skybridge-terrace', 'spot-west-hills-summit-terrace'],
+    ['grand-central-station', 'spot-station-clock-footbridge'],
+    ['arrival-checkpoint', 'station-puerta-sur'],
+  ];
+
+  for (const [startId, goalId] of namedRoutes) {
+    const startSpot = spotById.get(startId);
+    const goalSpot = spotById.get(goalId);
+    assert.ok(startSpot, `Expected spot ${startId} in shared/district.json`);
+    assert.ok(goalSpot, `Expected spot ${goalId} in shared/district.json`);
+
+    const start = { x: startSpot.x, north: startSpot.north ?? startSpot.z, floor: startSpot.floor };
+    const goal = { x: goalSpot.x, north: goalSpot.north ?? goalSpot.z, floor: goalSpot.floor };
+    const path = pathfinder.findPath(start, goal);
+    assert.ok(path && path.length >= 2, `Expected walkable 3D path from ${startId} to ${goalId}`);
+
+    let cursor = start;
+    for (let i = 0; i < path.length; i++) {
+      const wp = path[i];
+      assert.equal(
+        nav.canStand(wp.x, wp.north, wp.floor),
+        true,
+        `Waypoint ${i} on ${startId} -> ${goalId} must be standable`,
+      );
+      const arrivedFloor = nav.moveFloor(cursor.x, cursor.north, wp.x, wp.north, cursor.floor);
+      assert.notEqual(
+        arrivedFloor,
+        undefined,
+        `Segment ${i} on ${startId} -> ${goalId} must pass moveFloor without teleporting`,
+      );
+      assert.ok(
+        Math.abs(arrivedFloor - wp.floor) <= 0.35,
+        `Segment ${i} on ${startId} -> ${goalId} floor mismatch (${arrivedFloor} vs ${wp.floor})`,
+      );
+      cursor = wp;
+    }
+
+    assert.ok(
+      Math.hypot(cursor.x - goal.x, cursor.north - goal.north) <= 0.1,
+      `Final waypoint XY on ${startId} -> ${goalId} must match goal`,
+    );
+    assert.ok(
+      Math.abs(cursor.floor - goal.floor) <= 0.35,
+      `Final waypoint floor on ${startId} -> ${goalId} must match goal`,
+    );
+  }
+
+  // Verify resumable cross-floor createPathSearch().step(deadline) and district version invalidation.
+  const casaStart = spotById.get('casa-w5-parlor');
+  const casaGoal = spotById.get('casa-w6-hearth');
+  const s = { x: casaStart.x, north: casaStart.north ?? casaStart.z, floor: casaStart.floor };
+  const g = { x: casaGoal.x, north: casaGoal.north ?? casaGoal.z, floor: casaGoal.floor };
+  const syncPath = pathfinder.findPath(s, g);
+  assert.ok(syncPath && syncPath.length >= 2);
+
+  const search = pathfinder.createPathSearch(s, g);
+  let res = search.step(performance.now() - 1);
+  assert.equal(res.done, false, 'Expected immediate deadline to yield before finishing');
+  districtVersion += 1;
+  res = search.step(Infinity);
+  assert.equal(res.done, true);
+  assert.deepEqual(
+    res.path,
+    syncPath,
+    'Resumed cross-floor search after district version bump must match synchronous findPath',
+  );
+
+  // Verify maxSearchLayers cap bounds vertical slab exploration.
+  const capped = pathfinder.findPath(s, g, { maxSearchLayers: 1 });
+  assert.equal(capped, null, 'maxSearchLayers=1 must block crossing into a second floorLevel slab');
+});
+
+test('createClickToMoveController does not fire onArrived on 0.0m-XY stacked target until avatar climbs to target floor', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const nav = createNavigation(district);
+  const spotById = new Map(district.spots.map((s) => [s.id, s]));
+  const lower = spotById.get('casa-w5-parlor');
+  const upper = spotById.get('casa-w6-hearth');
+  const start = { x: lower.x, north: lower.north ?? lower.z, floor: lower.floor };
+  const goal = { x: upper.x, north: upper.north ?? upper.z, floor: upper.floor };
+  assert.equal(Math.hypot(goal.x - start.x, goal.north - start.north), 0);
+
+  const controller = createClickToMoveController({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    resolveSlidingStep,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+  });
+
+  const plannedTarget = controller.setTarget(goal, { from: start, running: true });
+  assert.ok(plannedTarget, 'Expected setTarget to plan stacked-floor route');
+  assert.ok(
+    controller.getWaypoints().length >= 2,
+    'Expected multi-waypoint stairwell route for stacked 0.0m-XY target',
+  );
+
+  const self = { ...start };
+  let yaw = 0;
+  let arrivedAt = null;
+  let stalled = false;
+  let steps = 0;
+
+  while (controller.isActive() && steps < 400) {
+    steps += 1;
+    const status = controller.step({
+      dt: 0.1,
+      self,
+      currentYaw: yaw,
+      onStepMoved: (next) => {
+        self.x = next.x;
+        self.north = next.north;
+        self.floor = next.floor;
+        yaw = next.yaw;
+      },
+      onArrived: (reached) => {
+        arrivedAt = { ...self, targetFloor: reached.floor };
+      },
+      onStalled: () => {
+        stalled = true;
+      },
+    });
+    if (steps === 1) {
+      assert.equal(
+        status,
+        'moving',
+        'First step at 0.0m-XY on lower floor must move toward stairwell rather than arriving early',
+      );
+      assert.equal(arrivedAt, null);
+    }
+  }
+
+  assert.equal(stalled, false, 'Avatar must climb switchback stairs without stalling');
+  assert.ok(arrivedAt, 'Avatar must eventually arrive at upper stacked floor');
+  assert.ok(
+    Math.hypot(arrivedAt.x - goal.x, arrivedAt.north - goal.north) <= ARRIVAL_RADIUS + 0.05,
+    'Arrival XY must match upper target',
+  );
+  assert.ok(
+    Math.abs(arrivedAt.floor - goal.floor) <= 0.38,
+    `Arrival floor (${arrivedAt.floor}) must match upper target floor (${goal.floor})`,
+  );
+});
+
+test('createClickToMoveController requires floor elevation match for intermediate waypoint advancement and arrival checks', () => {
+  // Synthetic custom pathfinder returning stacked overlapping waypoints (floor 0 -> floor 4 at same XY).
+  const scriptedWaypoints = [
+    { x: 0, north: 0, floor: 4 },
+    { x: 4, north: 0, floor: 4 },
+  ];
+  const controller = createClickToMoveController({
+    pathfinder: {
+      findPath: () => scriptedWaypoints.map((wp) => ({ ...wp })),
+    },
+    moveFloor: (_x0, _n0, _x1, _n1, f) => f,
+    resolveSlidingStep: (x, north, floor, angle, dist) => ({
+      x: x + Math.sin(angle) * dist,
+      north: north + Math.cos(angle) * dist,
+      floor,
+      moved: dist,
+    }),
+    walkSpeed: 4,
+    runSpeed: 6,
+  });
+
+  const self = { x: 0, north: 0, floor: 0 };
+  const target = { x: 4, north: 0, floor: 4 };
+  controller.setTarget(target, { from: self });
+
+  // At (0, 0, floor=0), waypoint 0 is at (0, 0, floor=4): XY matches, but floor differs -> must NOT skip waypoint 0.
+  let arrived = false;
+  const statusOnLower = controller.step({
+    dt: 0.05,
+    self,
+    currentYaw: 0,
+    onArrived: () => {
+      arrived = true;
+    },
+  });
+  assert.notEqual(statusOnLower, 'arrived');
+  assert.equal(arrived, false);
+  assert.equal(
+    controller.getWaypoints().length,
+    2,
+    'Intermediate waypoint at matching XY on a different floor must not be skipped',
+  );
+
+  // Once avatar is on floor 4 at (0, 0), waypoint 0 advances and avatar moves toward (4, 0, floor=4).
+  self.floor = 4;
+  const statusOnUpper = controller.step({
+    dt: 0.1,
+    self,
+    currentYaw: 0,
+    onStepMoved: (next) => {
+      self.x = next.x;
+      self.north = next.north;
+      self.floor = next.floor;
+    },
+    onArrived: () => {
+      arrived = true;
+    },
+  });
+  assert.equal(statusOnUpper, 'moving');
+  assert.equal(
+    controller.getWaypoints().length,
+    1,
+    'Intermediate waypoint must advance once both XY and floor match',
+  );
+
+  // Moving to final XY on the wrong floor must NOT trigger post-step or pre-step arrival.
+  self.x = 3.9;
+  self.north = 0;
+  self.floor = 0;
+  const wrongFloorFinal = controller.step({
+    dt: 0.1,
+    self,
+    currentYaw: 0,
+    onStepMoved: (next) => {
+      self.x = next.x;
+      self.north = next.north;
+      self.floor = next.floor;
+    },
+    onArrived: () => {
+      arrived = true;
+    },
+  });
+  assert.notEqual(wrongFloorFinal, 'arrived');
+  assert.equal(arrived, false, 'Post-step arrival must not fire on wrong floor');
+
+  // Now match floor at target XY -> pre-step arrival fires.
+  self.floor = 4;
+  const rightFloorFinal = controller.step({
+    dt: 0.1,
+    self,
+    currentYaw: 0,
+    onArrived: () => {
+      arrived = true;
+    },
+  });
+  assert.equal(rightFloorFinal, 'arrived');
+  assert.equal(arrived, true, 'Arrival must fire once both XY and floor match');
+});
