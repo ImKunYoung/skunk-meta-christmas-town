@@ -2478,8 +2478,8 @@ test('derived runtime colliders block all 54 solid overlay prop footprints and a
 
   assert.equal(
     solidProps.length,
-    54,
-    'expected 54 solid overlay prop footprints across 10 overlays',
+    74,
+    'expected 74 solid overlay prop footprints across 12 overlays',
   );
 
   // Verify server navigation (shared/navigation.js) blocks all 54 solid overlay props.
