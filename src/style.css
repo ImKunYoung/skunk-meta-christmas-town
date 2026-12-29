@@ -1484,6 +1484,19 @@ input::placeholder {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+#webcam-device,
+#arrival-camera-device {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+  background: #140e20;
+  color: var(--cream);
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .mic-test-row {
   display: flex;
   align-items: center;
@@ -1783,6 +1796,7 @@ body.in-world .webgl-notice {
   #arrival-mic-mode,
   #arrival-mic-device,
   #arrival-speaker-device,
+  #arrival-camera-device,
   .entry-audio-check .audio-action-btn,
   .entry-switch-field {
     min-width: var(--touch-min);

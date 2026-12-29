@@ -185,6 +185,10 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           <span id="mic-label" data-i18n="hud.mic">Mic</span>
         </button>
+        <button id="camera-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false" title="Camera" data-i18n-title="hud.webcam">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="13" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m16 10 5-2.6v9.2L16 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path class="camera-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          <span id="camera-label" data-i18n="hud.webcam">Camera</span>
+        </button>
         <button id="captions-toggle" type="button" class="plaque button-quiet captions-toggle" data-state="off" aria-pressed="false" aria-label="Live captions CC" data-i18n-aria-label="hud.captionsToggleAria" title="Live captions" data-i18n-title="hud.liveCaptions">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.2 10.2a2.2 2.2 0 1 0 0 3.6m6.2-3.6a2.2 2.2 0 1 0 0 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           <span id="captions-label" data-i18n="hud.captionsShort">CC</span>
@@ -200,6 +204,8 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
     </div>
   </header>
 
+  <section id="webcam-bubble-strip" class="webcam-bubble-strip" role="region" aria-label="Nearby webcam videos" data-i18n-aria-label="webcam.stripAria" data-expanded="false" hidden></section>
+
   <div id="hud-stack" class="hud-stack" role="region" aria-label="Status notices" data-i18n-aria-label="hud.stackAria">
     <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
     <div id="private-zone-badge" class="private-zone-badge plaque" hidden>
@@ -212,6 +218,16 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
     </div>
     <div id="active-speaker-pill" class="active-speaker-pill plaque reflow-row" role="region" aria-label="Active speakers" data-i18n-aria-label="activeSpeakers.regionAria" hidden></div>
     <p id="mic-status" class="plaque"></p>
+    <div id="camera-recovery" class="mic-recovery plaque" role="region" aria-label="Camera recovery" data-i18n-aria-label="webcam.recoveryRegionAria" hidden>
+      <div class="mic-recovery-copy">
+        <p id="camera-recovery-title" class="mic-recovery-title"></p>
+        <p id="camera-recovery-steps" class="mic-recovery-steps"></p>
+      </div>
+      <div class="mic-recovery-actions">
+        <button id="camera-dismiss" type="button" class="button-quiet mic-dismiss" data-i18n="voice.dismiss">Dismiss</button>
+        <button id="camera-retry" type="button" class="mic-retry" data-i18n="webcam.retry">Retry camera</button>
+      </div>
+    </div>
   </div>
 </div>
 

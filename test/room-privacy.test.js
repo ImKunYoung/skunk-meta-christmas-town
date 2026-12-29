@@ -32,6 +32,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
 
@@ -57,6 +58,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
 
@@ -78,6 +80,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
 
@@ -99,6 +102,7 @@ test('unlisted custom rooms stay hidden from GET /api/rooms and totalPlayers whi
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
 
@@ -229,6 +233,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
   assert.deepEqual(guestLocked.roomSettings, {
@@ -242,6 +247,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
 
@@ -291,6 +297,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
   const bothRestrictedSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
@@ -315,6 +322,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
   const passcodeOnlySummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
@@ -339,6 +347,7 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
   const quietVisitor = connectRoomClient(t, srv.origin, { roomId: 'club-noche' });
@@ -413,6 +422,7 @@ test('reclaiming an empty custom room resets unlisted, locked, and passcode stat
     bannedList: [],
     topic: '',
     micsLocked: false,
+    camerasLocked: false,
     chatPaused: false,
   });
 

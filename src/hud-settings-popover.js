@@ -203,6 +203,31 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
         </div>
         <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
       </div>
+      <div class="settings-divider" role="separator"></div>
+      <div class="settings-webcam" role="group" aria-labelledby="settings-webcam-heading">
+        <div id="settings-webcam-heading" class="settings-section-title" data-i18n="hud.webcamSection">Webcam video</div>
+        <div class="audio-field">
+          <div class="audio-field-head">
+            <label for="webcam-device" data-i18n="hud.cameraDevice">Camera</label>
+            <button id="webcam-preview-toggle" type="button" class="button-quiet audio-action-btn" data-state="off" aria-pressed="false" title="Preview camera" data-i18n-title="arrival.testCamera">
+              <span id="webcam-preview-label" data-i18n="arrival.testCamera">Preview camera</span>
+            </button>
+          </div>
+          <select id="webcam-device" name="webcam-device">
+            <option value="" data-i18n="hud.defaultCamera">Default camera</option>
+          </select>
+          <div id="webcam-settings-preview" class="camera-preview-frame" hidden>
+            <video id="webcam-settings-preview-video" class="camera-preview-video" autoplay muted playsinline aria-label="Local camera preview" data-i18n-aria-label="arrival.cameraPreviewAria"></video>
+          </div>
+          <p id="webcam-settings-status" class="audio-field-note" hidden></p>
+          <p id="webcam-settings-recovery" class="audio-field-note entry-audio-recovery" hidden></p>
+        </div>
+        <label class="settings-checkbox" for="webcam-low-bandwidth">
+          <input id="webcam-low-bandwidth" name="webcam-low-bandwidth" type="checkbox" />
+          <span data-i18n="hud.webcamLowBandwidth">Low-bandwidth video (180p · 15 fps)</span>
+        </label>
+        <p class="audio-field-note" data-i18n="hud.webcamLowBandwidthHint">Reduces video resolution and bitrate for smoother 3D frame rates.</p>
+      </div>
     </div>
   </div>
   <div id="settings-panel-display" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-display" hidden>
@@ -452,6 +477,12 @@ export function createHudSettingsPopoverController(bridge) {
     announcer,
     renderMicTestUI,
     renderSpeakerStatus,
+    ensureWebcamRuntime,
+    getWebcamRuntime,
+    setSavedCameraDeviceId,
+    getSavedWebcamLowBandwidth,
+    setSavedWebcamLowBandwidth,
+    refreshCameraDevices,
   } = bridge;
 
   const popoverEl = mountSettingsPopover(audioSettings);
@@ -507,6 +538,9 @@ export function createHudSettingsPopoverController(bridge) {
   const sfxVolumeValue = get('sfx-volume-value');
   const voiceVolumeInput = get('voice-volume');
   const voiceVolumeValue = get('voice-volume-value');
+  const webcamDeviceSelect = get('webcam-device');
+  const webcamPreviewToggle = get('webcam-preview-toggle');
+  const webcamLowBandwidthInput = get('webcam-low-bandwidth');
   const lookSensitivityInput = get('look-sensitivity');
   const lookSensitivityValue = get('look-sensitivity-value');
   const invertYInput = get('invert-y');
@@ -845,6 +879,34 @@ export function createHudSettingsPopoverController(bridge) {
     writeStorage(audioStorageKeys.voiceVolume, String(nextVolume));
     activeSpeakerHud.sync();
     syncMusicDucking();
+  });
+  webcamDeviceSelect?.addEventListener('change', () => {
+    const nextId = webcamDeviceSelect.value || '';
+    setSavedCameraDeviceId?.(nextId);
+    getWebcamRuntime?.()?.handleDeviceChange(nextId);
+  });
+  webcamPreviewToggle?.addEventListener('click', (event) => {
+    void ensureWebcamRuntime?.().then((rt) => rt?.toggleSettingsPreview());
+    releaseHudFocus(event);
+  });
+  webcamLowBandwidthInput?.addEventListener('change', () => {
+    const next = Boolean(webcamLowBandwidthInput.checked);
+    setSavedWebcamLowBandwidth?.(next);
+    void getWebcamRuntime?.()?.rtc.setLowBandwidth(next);
+  });
+  audioSettings?.addEventListener('toggle', () => {
+    if (audioSettings.open) {
+      if (webcamLowBandwidthInput) {
+        webcamLowBandwidthInput.checked = Boolean(
+          getWebcamRuntime?.()
+            ? getWebcamRuntime().rtc.lowBandwidth
+            : getSavedWebcamLowBandwidth?.(),
+        );
+      }
+      void refreshCameraDevices?.();
+    } else {
+      getWebcamRuntime?.()?.stopSettingsPreview({ clearError: false });
+    }
   });
   lookSensitivityInput?.addEventListener('input', () => {
     const nextSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);

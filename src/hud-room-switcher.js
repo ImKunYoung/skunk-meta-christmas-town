@@ -288,6 +288,7 @@ export const HOST_MODERATION_CONTROLS_HTML = `
     <button id="hud-room-mute-all" type="button" class="hud-room-secondary-btn" data-i18n="room.hostMuteAll">Mute all</button>
     <button id="hud-room-lower-all-hands" type="button" class="hud-room-secondary-btn" data-i18n="room.hostLowerAllHands">Lower all hands</button>
     <button id="hud-room-mics-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostMicsLockToggle">Lock audience mics</button>
+    <button id="hud-room-cameras-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostCamerasLockToggle">Lock audience cameras</button>
     <button id="hud-room-chat-pause-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostChatPauseToggle">Pause room chat</button>
   </div>
   <p id="hud-room-gather-status" class="hud-room-note" hidden></p>
@@ -431,6 +432,7 @@ export function createHudRoomSwitcherController({
   const muteAllEl = byIdEl('hud-room-mute-all');
   const lowerAllHandsEl = byIdEl('hud-room-lower-all-hands');
   const micsLockToggleEl = byIdEl('hud-room-mics-lock-toggle');
+  const camerasLockToggleEl = byIdEl('hud-room-cameras-lock-toggle');
   const chatPauseToggleEl = byIdEl('hud-room-chat-pause-toggle');
   if (
     hostControlsEl &&
@@ -1311,6 +1313,7 @@ export function createHudRoomSwitcherController({
     const isUnlisted = Boolean(roomSettings?.unlisted);
     const isLocked = Boolean(roomSettings?.locked);
     const isMicsLocked = Boolean(roomSettings?.micsLocked);
+    const isCamerasLocked = Boolean(roomSettings?.camerasLocked);
     const isChatPaused = Boolean(roomSettings?.chatPaused);
     const hasPasscode = Boolean(roomSettings?.hasPasscode);
     const currentTopic = typeof roomSettings?.topic === 'string' ? roomSettings.topic : '';
@@ -1385,6 +1388,11 @@ export function createHudRoomSwitcherController({
       micsLockToggleEl.textContent = t('room.hostMicsLockToggle');
       micsLockToggleEl.setAttribute('aria-pressed', String(isMicsLocked));
       micsLockToggleEl.classList.toggle('is-active', isMicsLocked);
+    }
+    if (camerasLockToggleEl) {
+      camerasLockToggleEl.textContent = t('room.hostCamerasLockToggle');
+      camerasLockToggleEl.setAttribute('aria-pressed', String(isCamerasLocked));
+      camerasLockToggleEl.classList.toggle('is-active', isCamerasLocked);
     }
     if (chatPauseToggleEl) {
       chatPauseToggleEl.textContent = t('room.hostChatPauseToggle');
@@ -1651,6 +1659,11 @@ export function createHudRoomSwitcherController({
     onUpdateRoomSettings?.({ micsLocked: !current });
   });
 
+  camerasLockToggleEl?.addEventListener('click', () => {
+    const current = Boolean(getState()?.roomSettings?.camerasLocked);
+    onUpdateRoomSettings?.({ camerasLocked: !current });
+  });
+
   chatPauseToggleEl?.addEventListener('click', () => {
     const current = Boolean(getState()?.roomSettings?.chatPaused);
     onUpdateRoomSettings?.({ chatPaused: !current });
@@ -1779,6 +1792,11 @@ export function createHudRoomModerationController(bridge) {
     markLocalActivity,
     stopLocalMicForHostLock,
     notifyMicLockedByHost,
+    stopLocalCameraForHostLock,
+    notifyCameraLockedByHost,
+    isRoomCamerasLockedForSelf,
+    updateCameraButton,
+    getWebcamRuntime,
     showToast,
     toastController,
     announcer,
@@ -2011,8 +2029,15 @@ export function createHudRoomModerationController(bridge) {
     const self = getSelf();
     roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
     syncRoomModerationUI();
+    updateCameraButton?.();
     if (isRoomMicsLockedForSelf() && (getMicState() !== 'off' || getVoice()?.micOn)) {
       stopLocalMicForHostLock();
+    }
+    if (
+      isRoomCamerasLockedForSelf?.() &&
+      (getWebcamRuntime?.()?.rtc.enabled || getWebcamRuntime?.()?.rtc.pending)
+    ) {
+      stopLocalCameraForHostLock?.();
     }
     getHudRoomController()?.handleRoomSettingsUpdated();
     getMeetingRuntime()?.syncPresenter();
@@ -2037,6 +2062,27 @@ export function createHudRoomModerationController(bridge) {
       });
       announcer.announcePolite(`${title}. ${detail}`, {
         dedupeKey: 'room-mics-locked',
+        forceRepeat: true,
+      });
+    }
+    if (prev.camerasLocked !== Boolean(roomSettings.camerasLocked)) {
+      const title = t(
+        roomSettings.camerasLocked
+          ? 'moderation.camerasLockedToastTitle'
+          : 'moderation.camerasUnlockedToastTitle',
+      );
+      const detail = t(
+        roomSettings.camerasLocked
+          ? 'moderation.camerasLockedToastDetail'
+          : 'moderation.camerasUnlockedToastDetail',
+      );
+      showToast(title, detail, {
+        iconId: 'icon-webcam',
+        key: 'room-cameras-locked',
+        scope: 'room',
+      });
+      announcer.announcePolite(`${title}. ${detail}`, {
+        dedupeKey: 'room-cameras-locked',
         forceRepeat: true,
       });
     }
@@ -2129,6 +2175,9 @@ export function createHudRoomModerationController(bridge) {
         } else if (packet.action === 'mic_locked') {
           stopLocalMicForHostLock();
           notifyMicLockedByHost();
+        } else if (packet.action === 'camera_locked') {
+          stopLocalCameraForHostLock?.();
+          notifyCameraLockedByHost?.();
         } else if (packet.action === 'hand_lowered') {
           showToast(
             t('moderation.handLoweredByHostTitle'),
