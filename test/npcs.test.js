@@ -2655,6 +2655,91 @@ test('reactToTransitArrival triggers platform NPCs within 20m and talkTimer keep
   });
 });
 
+test('social reaction hooks handle non-finite coordinates, zero-distance yaw/pitch fallbacks, and transit sparkPulseLevel scaling', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+    const target = agents.find((a) => !a.isMoving);
+    const musician = agents.find((a) => a.isMusical && !a.isMoving);
+    assert.ok(target && musician, 'expected stationary and musical NPCs');
+
+    // Non-finite coordinates must return 0 without mutating any agent
+    assert.equal(sys.reactToEmote('wave', Number.NaN, target.north, target.floor), 0);
+    assert.equal(
+      sys.reactToCelebration('concert_finale', target.x, Number.POSITIVE_INFINITY, target.floor),
+      0,
+    );
+    assert.equal(sys.reactToTransitArrival('trolley', target.x, target.north, undefined), 0);
+    assert.equal(target.reactTimer, 0, 'non-finite coordinates must not set reactTimer');
+    assert.equal(target.reactCooldown, 0, 'non-finite coordinates must not set reactCooldown');
+    assert.equal(target.waveTimer, 0, 'non-finite coordinates must not set waveTimer');
+    assert.equal(target.phrasePulse, 0, 'non-finite coordinates must not set phrasePulse');
+
+    // Zero-distance (dSq <= 1e-6) preserves agent yaw and uses close-range emote pitch (0.06 + pitchBonus)
+    target.yaw = 1.234;
+    const cheerCount = sys.reactToEmote('cheer', target.x, target.north, target.floor);
+    assert.ok(cheerCount >= 1, 'expected zero-distance cheer emote to react');
+    assert.equal(target.reactYaw, 1.234, 'zero-distance reaction must preserve agent yaw');
+    assert.ok(
+      Math.abs(target.reactPitch - 0.14) < 1e-9,
+      `expected zero-distance cheer reactPitch to be 0.06 + 0.08 = 0.14, got ${target.reactPitch}`,
+    );
+
+    // Zero-distance wave emote uses 0.06 + 0
+    target.reactCooldown = 0;
+    target.yaw = -0.75;
+    sys.reactToEmote('wave', target.x, target.north, target.floor);
+    assert.equal(target.reactYaw, -0.75, 'zero-distance wave reaction must preserve agent yaw');
+    assert.ok(
+      Math.abs(target.reactPitch - 0.06) < 1e-9,
+      `expected zero-distance wave reactPitch to be 0.06, got ${target.reactPitch}`,
+    );
+
+    // Musical sparkPulseLevel scaling: transit arrival scales pulse by 0.8 (0.65 * 0.8 = 0.52) vs wave emote (0.65)
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(musician.x, musician.floor + 1.6, -musician.north + 5);
+    camera.lookAt(musician.x, musician.floor + 1.2, -musician.north);
+    camera.updateMatrixWorld();
+
+    const sceneTransit = new THREE.Scene();
+    const sysTransit = createNpcSystem(sceneTransit, namesContainer, { isIndexed: () => false });
+    const transitMusician = sysTransit.getAgents().find((a) => a.def.id === musician.def.id);
+    const transitSize = sysTransit.musicSparks.material.uniforms.uSize;
+    sysTransit.update(0, 0, camera, 1440, 900);
+    const baseSize = transitSize.value;
+    sysTransit.reactToTransitArrival(
+      'trolley',
+      transitMusician.x,
+      transitMusician.north,
+      transitMusician.floor,
+    );
+    // Clear agent phrasePulse so update(0, 0, ...) exposes sparkPulseLevel directly via uSize
+    for (const a of sysTransit.getAgents()) a.phrasePulse = 0;
+    sysTransit.update(0, 0, camera, 1440, 900);
+    const transitSparkLevel = (transitSize.value / baseSize - 1) / 0.55;
+
+    const sceneWave = new THREE.Scene();
+    const sysWave = createNpcSystem(sceneWave, namesContainer, { isIndexed: () => false });
+    const waveMusician = sysWave.getAgents().find((a) => a.def.id === musician.def.id);
+    const waveSize = sysWave.musicSparks.material.uniforms.uSize;
+    sysWave.update(0, 0, camera, 1440, 900);
+    sysWave.reactToEmote('wave', waveMusician.x, waveMusician.north, waveMusician.floor);
+    for (const a of sysWave.getAgents()) a.phrasePulse = 0;
+    sysWave.update(0, 0, camera, 1440, 900);
+    const waveSparkLevel = (waveSize.value / baseSize - 1) / 0.55;
+
+    assert.ok(
+      Math.abs(transitSparkLevel - 0.65 * 0.8) < 1e-6,
+      `expected transit sparkPulseLevel to equal 0.65 * 0.8 = 0.52, got ${transitSparkLevel}`,
+    );
+    assert.ok(
+      Math.abs(waveSparkLevel - 0.65) < 1e-6,
+      `expected wave sparkPulseLevel to equal 0.65, got ${waveSparkLevel}`,
+    );
+  });
+});
+
 test('src/world.js and src/hud-session.js forward emotes, celebrations, and transit arrivals to npcSystem lazily', async () => {
   const { readFile } = await import('node:fs/promises');
   const [worldSrc, hudSrc] = await Promise.all([

@@ -1149,8 +1149,49 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     return agents;
   }
 
-  function reactToEmote(emote, x, north, floor) {
+  function applySocialReaction(
+    x,
+    north,
+    floor,
+    maxDistSq,
+    duration,
+    wave,
+    pulse,
+    sparkPulse,
+    fixedPitch,
+    pitchBonus = 0,
+  ) {
     if (!Number.isFinite(x + north + floor)) return 0;
+    let count = 0;
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
+      if (abs(floor - a.floor) > REACT_FLOOR_TOL) continue;
+      const dx = x - a.x;
+      const dn = north - a.north;
+      const dSq = dx * dx + dn * dn;
+      if (dSq > maxDistSq) continue;
+
+      a.reactYaw = dSq > 1e-6 ? -atan2(dx, dn) : a.yaw;
+      if (fixedPitch === null) {
+        const dist = sqrt(dSq);
+        a.reactPitch =
+          (dist > 0.2 ? clamp(atan2(floor - a.floor + 0.26, dist), -0.25, 0.28) : 0.06) +
+          pitchBonus;
+      } else {
+        a.reactPitch = fixedPitch;
+      }
+      a.reactTimer = max(a.reactTimer, duration);
+      a.reactCooldown = duration + REACT_COOLDOWN_PAD;
+      a.waveTimer = max(a.waveTimer, wave);
+      a.phrasePulse = max(a.phrasePulse, pulse);
+      if (a.isMusical) sparkPulseLevel = max(sparkPulseLevel, sparkPulse);
+      count += 1;
+    }
+    return count;
+  }
+
+  function reactToEmote(emote, x, north, floor) {
     let duration = 1.8;
     let wave = 1.6;
     let pulse = 0.6;
@@ -1173,33 +1214,21 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       wave = 1.7;
       pulse = 0.8;
     }
-
-    let count = 0;
-    for (let i = 0; i < agents.length; i++) {
-      const a = agents[i];
-      if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
-      if (abs(floor - a.floor) > REACT_FLOOR_TOL) continue;
-      const dx = x - a.x;
-      const dn = north - a.north;
-      const dSq = dx * dx + dn * dn;
-      if (dSq > EMOTE_REACT_DIST_SQ) continue;
-
-      const dist = sqrt(dSq);
-      a.reactYaw = dSq > 1e-6 ? -atan2(dx, dn) : a.yaw;
-      a.reactPitch =
-        (dist > 0.2 ? clamp(atan2(floor - a.floor + 0.26, dist), -0.25, 0.28) : 0.06) + pitchBonus;
-      a.reactTimer = max(a.reactTimer, duration);
-      a.reactCooldown = duration + REACT_COOLDOWN_PAD;
-      a.waveTimer = max(a.waveTimer, wave);
-      a.phrasePulse = max(a.phrasePulse, pulse);
-      if (a.isMusical) sparkPulseLevel = max(sparkPulseLevel, pulse);
-      count += 1;
-    }
-    return count;
+    return applySocialReaction(
+      x,
+      north,
+      floor,
+      EMOTE_REACT_DIST_SQ,
+      duration,
+      wave,
+      pulse,
+      pulse,
+      null,
+      pitchBonus,
+    );
   }
 
   function reactToCelebration(kind, x, north, floor) {
-    if (!Number.isFinite(x + north + floor)) return 0;
     const isLocalBurst =
       kind === 'crystal_shimmer' ||
       kind === 'tunnel_glow' ||
@@ -1211,56 +1240,35 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     const wave = isLocalBurst ? 1.6 : 2.0;
     const pulse = isLocalBurst ? 0.75 : 0.9;
     const pitch = isLocalBurst ? 0.28 : 0.42;
-
-    let count = 0;
-    for (let i = 0; i < agents.length; i++) {
-      const a = agents[i];
-      if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
-      if (abs(floor - a.floor) > REACT_FLOOR_TOL) continue;
-      const dx = x - a.x;
-      const dn = north - a.north;
-      const dSq = dx * dx + dn * dn;
-      if (dSq > CELEBRATION_REACT_DIST_SQ) continue;
-
-      a.reactYaw = dSq > 1e-6 ? -atan2(dx, dn) : a.yaw;
-      a.reactPitch = pitch;
-      a.reactTimer = max(a.reactTimer, duration);
-      a.reactCooldown = duration + REACT_COOLDOWN_PAD;
-      a.waveTimer = max(a.waveTimer, wave);
-      a.phrasePulse = max(a.phrasePulse, pulse);
-      if (a.isMusical) sparkPulseLevel = max(sparkPulseLevel, pulse);
-      count += 1;
-    }
-    return count;
+    return applySocialReaction(
+      x,
+      north,
+      floor,
+      CELEBRATION_REACT_DIST_SQ,
+      duration,
+      wave,
+      pulse,
+      pulse,
+      pitch,
+    );
   }
 
   function reactToTransitArrival(vehicleKind, x, north, floor) {
-    if (!Number.isFinite(x + north + floor)) return 0;
     const duration = 2.2;
     const wave = 2.0;
     const pulse = 0.65;
     const pitch = vehicleKind === 'cablecar' ? 0.16 : 0.06;
-
-    let count = 0;
-    for (let i = 0; i < agents.length; i++) {
-      const a = agents[i];
-      if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
-      if (abs(floor - a.floor) > REACT_FLOOR_TOL) continue;
-      const dx = x - a.x;
-      const dn = north - a.north;
-      const dSq = dx * dx + dn * dn;
-      if (dSq > TRANSIT_REACT_DIST_SQ) continue;
-
-      a.reactYaw = dSq > 1e-6 ? -atan2(dx, dn) : a.yaw;
-      a.reactPitch = pitch;
-      a.reactTimer = max(a.reactTimer, duration);
-      a.reactCooldown = duration + REACT_COOLDOWN_PAD;
-      a.waveTimer = max(a.waveTimer, wave);
-      a.phrasePulse = max(a.phrasePulse, pulse);
-      if (a.isMusical) sparkPulseLevel = max(sparkPulseLevel, pulse * 0.8);
-      count += 1;
-    }
-    return count;
+    return applySocialReaction(
+      x,
+      north,
+      floor,
+      TRANSIT_REACT_DIST_SQ,
+      duration,
+      wave,
+      pulse,
+      pulse * 0.8,
+      pitch,
+    );
   }
 
   function pulsePhrase(agent, _soundKind, gainAmt) {
