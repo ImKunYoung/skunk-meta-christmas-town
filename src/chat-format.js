@@ -1047,7 +1047,7 @@ export function findFocusableChatLineControl(
   line,
   doc = typeof document !== 'undefined' ? document : null,
 ) {
-  if (!line) return null;
+  if (!line || line.hidden) return null;
   const selectors = [
     '.chat-react-trigger',
     '.chat-reply-btn',

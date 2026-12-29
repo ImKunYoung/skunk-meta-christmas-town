@@ -22,6 +22,14 @@ const DISTRICT_ASSETS = [
     contentType: JSON_CONTENT_TYPE,
   },
   {
+    key: 'arrivalBin',
+    virtualId: 'virtual:district-arrival-bin-url',
+    devPath: '/assets/district-arrival.bin',
+    filePrefix: 'district-arrival',
+    ext: 'bin',
+    contentType: 'application/octet-stream',
+  },
+  {
     key: 'nav',
     virtualId: 'virtual:district-nav-url',
     devPath: '/assets/district-nav.json',
@@ -126,6 +134,8 @@ function readCityGlbMetadata(base = '/') {
   };
 }
 
+const ARRIVAL_BINARY_MAGIC = 0x31524143; // 'CAR1' little-endian
+const ARRIVAL_BINARY_HEADER_BYTES = 16;
 const NAV_BINARY_MAGIC = 0x31564e43; // 'CNV1' little-endian
 const NAV_BINARY_HEADER_BYTES = 24;
 const WALK_AXIS_FLAGS = new Map([
@@ -140,6 +150,53 @@ function pushZigzagVarint(out, n) {
     u >>>= 7;
   }
   out.push(u);
+}
+
+function writeDeltaPoints(out, points) {
+  const list = Array.isArray(points) ? points : [];
+  pushZigzagVarint(out, list.length | 0);
+  let prevX = 0;
+  let prevN = 0;
+  let prevF = 0;
+  for (let i = 0; i < list.length; i++) {
+    const pt = list[i];
+    const x = Math.round((pt[0] ?? 0) * 100) | 0;
+    const n = Math.round((pt[1] ?? 0) * 100) | 0;
+    const f = Math.round((pt[2] ?? 0) * 100) | 0;
+    pushZigzagVarint(out, x - prevX);
+    pushZigzagVarint(out, n - prevN);
+    pushZigzagVarint(out, f - prevF);
+    prevX = x;
+    prevN = n;
+    prevF = f;
+  }
+}
+
+function packArrivalBinaryPolylines({ transit, npcs }) {
+  const body = [];
+  const hasTrolley = transit?.trolley ? 1 : 0;
+  const cablecars = Array.isArray(transit?.cablecars) ? transit.cablecars : [];
+  const npcList = Array.isArray(npcs) ? npcs : [];
+
+  if (hasTrolley) {
+    writeDeltaPoints(body, transit.trolley.points);
+  }
+  for (let i = 0; i < cablecars.length; i++) {
+    writeDeltaPoints(body, cablecars[i].points);
+  }
+  for (let i = 0; i < npcList.length; i++) {
+    writeDeltaPoints(body, npcList[i].path);
+  }
+
+  const buffer = Buffer.allocUnsafe(ARRIVAL_BINARY_HEADER_BYTES + body.length);
+  buffer.writeUInt32LE(ARRIVAL_BINARY_MAGIC, 0);
+  buffer.writeUInt32LE(hasTrolley, 4);
+  buffer.writeUInt32LE(cablecars.length, 8);
+  buffer.writeUInt32LE(npcList.length, 12);
+  for (let i = 0; i < body.length; i++) {
+    buffer[ARRIVAL_BINARY_HEADER_BYTES + i] = body[i];
+  }
+  return buffer;
 }
 
 function packNavBinaryTables({ walks, quads, boxes, obbs, circles }) {
@@ -355,7 +412,6 @@ function buildPrunedDistrictAsset() {
           internArrivalString(npc.color),
           internArrivalString(npc.hat),
           internArrivalString(npc.prop),
-          Array.isArray(npc.path) ? npc.path : [],
           npc.floor,
           npc.speed,
         ];
@@ -364,13 +420,73 @@ function buildPrunedDistrictAsset() {
       })
     : [];
 
+  const compactFountains = Array.isArray(data.fountains)
+    ? data.fountains.map((f) => [f.x, f.north, f.floor, f.radius, internArrivalString(f.color)])
+    : [];
+
+  const compactMeetingScreens = Array.isArray(data.meetingScreens)
+    ? data.meetingScreens.map((m) => [m.spotId, m.x, m.y, m.north])
+    : [];
+
+  const packCablecarEndpoint = (ep) => {
+    const pos = ep.pos ?? [0, 0, 0];
+    const tuple = [internArrivalString(ep.name), pos[0], pos[1], pos[2]];
+    const platform = ep.platform;
+    if (
+      Array.isArray(platform) &&
+      (platform[0] !== pos[0] || platform[1] !== pos[1] || platform[2] !== pos[2])
+    ) {
+      tuple.push(platform[0], platform[1], platform[2]);
+    }
+    return tuple;
+  };
+
+  const rawTransit = data.transit ?? { trolley: null, cablecars: [] };
+  const compactTrolley = rawTransit.trolley
+    ? [
+        (rawTransit.trolley.stations ?? []).map((st) => [
+          st.id,
+          st.name,
+          st.t,
+          st.track[0],
+          st.track[1],
+          st.track[2],
+          st.platform[0],
+          st.platform[1],
+          st.platform[2],
+        ]),
+        (rawTransit.trolley.vehicles ?? []).map((v) => [
+          v.id,
+          v.name,
+          v.body,
+          v.trim,
+          v.stripe,
+          v.offset,
+        ]),
+      ]
+    : null;
+  const compactCablecars = Array.isArray(rawTransit.cablecars)
+    ? rawTransit.cablecars.map((c) => [
+        c.id,
+        c.name,
+        packCablecarEndpoint(c.start),
+        packCablecarEndpoint(c.end),
+        internArrivalString(c.color),
+      ])
+    : [];
+
+  const arrivalBinSource = packArrivalBinaryPolylines({
+    transit: rawTransit,
+    npcs: data.npcs ?? [],
+  });
+
   const arrivalData = {
     strings: arrivalStrings,
     spots: compactSpots,
     npcs: compactNpcs,
-    fountains: data.fountains ?? [],
-    meetingScreens: data.meetingScreens ?? [],
-    transit: data.transit ?? { trolley: null, cablecars: [] },
+    fountains: compactFountains,
+    meetingScreens: compactMeetingScreens,
+    transit: [compactTrolley, compactCablecars],
     doorwayCount,
     benchCount: Array.isArray(data.benches) ? data.benches.length : 0,
     eventCount: Array.isArray(data.events) ? data.events.length : 0,
@@ -395,6 +511,7 @@ function buildPrunedDistrictAsset() {
 
   return {
     arrival: createDistrictAsset('arrival', JSON.stringify(arrivalData)),
+    arrivalBin: createDistrictAsset('arrivalBin', arrivalBinSource),
     nav: createDistrictAsset('nav', JSON.stringify(navData)),
     navBin: createDistrictAsset('navBin', navBinSource),
     ko: createDistrictAsset('ko', JSON.stringify({ events: koEvents, alebrijes: koAlebrijes })),
@@ -547,6 +664,7 @@ function districtClientPlugin() {
         }
         const preloadFileNames = [
           emittedAsset?.arrival?.fileName,
+          emittedAsset?.arrivalBin?.fileName,
           ...findGltfDracoAssetFileNames(ctx.bundle),
         ].filter(Boolean);
         const headLinks = preloadFileNames.map(

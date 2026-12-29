@@ -9,8 +9,13 @@ import { createServer } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
 import { canStand, floorAt, speakers } from '../shared/navigation.js';
 import {
+  ALEBRIJE_FLYBY_MAX_HORIZ_DIST,
+  ALEBRIJE_SCAN_CADENCE_SEC,
+  ALEBRIJE_VOICE_PALETTES,
+  alebrijeFlybyAttenuation,
   createCocoAudio,
   createSpeakerEvalState,
+  DEFAULT_ALEBRIJE_VOICE,
   evaluateSpeakersInto,
   mergeDistrictSpeakers,
   NPC_AUDIO_MAX_DIST,
@@ -3011,4 +3016,213 @@ test('createCocoAudio invalidates cached merged speakers across loadDistrictArri
     globalThis.fetch = prevFetch;
     await server.close();
   }
+});
+
+test('playAlebrijeSwoop produces 10 distinct archetype voices and preserves default celesta fallback when archetype is omitted', () => {
+  const archetypes = [
+    'jaguar',
+    'owl',
+    'hummingbird',
+    'serpent',
+    'dragonfly',
+    'moth',
+    'eagle',
+    'quetzal',
+    'falcon',
+    'xolo',
+  ];
+  assert.deepEqual(Object.keys(ALEBRIJE_VOICE_PALETTES).sort(), [...archetypes].sort());
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ nodes, scheduled, advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const signatures = new Set();
+    let time = 0;
+    for (const arch of archetypes) {
+      const nodesBefore = nodes.length;
+      const schedBefore = scheduled.length;
+      audio.playAlebrijeSwoop(0.15, arch);
+
+      const addedNodes = nodes.slice(nodesBefore);
+      const addedSources = scheduled.slice(schedBefore);
+      const bp = addedNodes.find((n) => n.kind === 'BiquadFilterNode' && n.type === 'bandpass');
+      const oscs = addedNodes.filter((n) => n.kind === 'OscillatorNode');
+      assert.ok(bp, `expected bandpass wing sweep for ${arch}`);
+      assert.ok(oscs.length >= 4, `expected melodic oscillators for ${arch}`);
+      assert.ok(addedSources.length >= 5, `expected scheduled sources for ${arch}`);
+
+      const palette = ALEBRIJE_VOICE_PALETTES[arch];
+      assert.equal(bp.Q.value, palette.sweep[3], `expected bandpass Q for ${arch}`);
+
+      const oscTypes = [...new Set(oscs.map((o) => o.type))].sort().join(',');
+      const oscFreqs = oscs
+        .slice(0, 4)
+        .map((o) => Math.round(o.frequency.value))
+        .join(',');
+      const sig = `${palette.voice}|${palette.sweep.join(',')}|${oscTypes}|${oscFreqs}`;
+      signatures.add(sig);
+
+      time += 2.5;
+      advanceTo(time, { fireEnded: true });
+    }
+
+    assert.equal(
+      signatures.size,
+      10,
+      'all 10 alebrije archetypes must produce distinct synthesis parameter signatures',
+    );
+
+    // Omitting archetype (or passing unknown string) preserves default celesta + bandpass sweep (420 -> 1850 -> 520, Q=1.6)
+    const beforeDefault = nodes.length;
+    audio.playAlebrijeSwoop(0);
+    const defaultNodes = nodes.slice(beforeDefault);
+    const defaultBp = defaultNodes.find((n) => n.kind === 'BiquadFilterNode');
+    assert.ok(defaultBp);
+    assert.equal(defaultBp.type, 'bandpass');
+    assert.equal(defaultBp.Q.value, DEFAULT_ALEBRIJE_VOICE.sweep[3]);
+    const defaultOscs = defaultNodes.filter((n) => n.kind === 'OscillatorNode');
+    assert.ok(
+      defaultOscs.length >= 8,
+      'default celesta 4-note arpeggio uses 2 oscillators per note',
+    );
+    assert.ok(
+      defaultOscs.every((o) => o.type === 'sine'),
+      'default celesta fallback uses sine oscillators',
+    );
+  });
+});
+
+test('update(dt, listener, agents, alebrijes) schedules panned overhead flybys on cadence, respects cooldowns and wingBeatRate, releases panners, and resets on suspend', () => {
+  assert.ok(ALEBRIJE_SCAN_CADENCE_SEC >= 0.16);
+  assert.ok(alebrijeFlybyAttenuation(18) === 1);
+  assert.ok(alebrijeFlybyAttenuation(30) > 0 && alebrijeFlybyAttenuation(30) < 1);
+  assert.equal(alebrijeFlybyAttenuation(60), 0);
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ nodes, panners, scheduled, pannerUsageEvents, advanceTo }) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    // Place listener far from any district speakers so only alebrije flyby schedules nodes
+    const listener = { x: 5000, north: 5000, floor: 0, yaw: 0 };
+
+    // 1. alebrijes == null is a safe no-op
+    advanceTo(0.2);
+    const beforeNull = scheduled.length;
+    audio.update(0.2, listener, [], null);
+    assert.equal(scheduled.length, beforeNull, 'alebrijes=null must not schedule flyby audio');
+
+    // Mock flock returning an overhead hummingbird to the right (x + 15)
+    let mockTarget = {
+      id: 'alebrije-terrace-hummingbird',
+      archetype: 'hummingbird',
+      wingBeatRate: 7.4,
+      x: 5015,
+      y: 28,
+      z: -5000,
+      north: 5000,
+      horizDist: 15,
+      dist: Math.hypot(15, 28 - 1.65),
+      swooping: false,
+    };
+    let queryCalls = 0;
+    const mockFlock = {
+      queryNearestAudioTarget(_x, _north, _floor, maxHorizDist, out) {
+        queryCalls += 1;
+        assert.equal(maxHorizDist, ALEBRIJE_FLYBY_MAX_HORIZ_DIST);
+        if (!mockTarget) return null;
+        Object.assign(out, mockTarget);
+        return out;
+      },
+    };
+
+    // 2. Sub-cadence dt does not scan yet
+    advanceTo(0.28);
+    audio.update(0.08, listener, [], mockFlock);
+    assert.equal(queryCalls, 0, 'must not scan alebrijes before cadence interval');
+
+    // 3. Crossing cadence triggers a right-panned overhead flyby
+    const nodesBefore = nodes.length;
+    const schedBefore = scheduled.length;
+    advanceTo(0.4);
+    audio.update(0.1, listener, [], mockFlock);
+    assert.equal(queryCalls, 1, 'must scan alebrijes once cadence elapses');
+
+    const addedNodes = nodes.slice(nodesBefore);
+    const addedSources = scheduled.slice(schedBefore);
+    const wingSources = addedNodes.filter((n) => n.kind === 'AudioBufferSourceNode');
+    assert.equal(wingSources.length, 2, 'expected 2 wingbeat noise pulses per flyby');
+    assert.ok(addedSources.length >= 4, 'expected wingbeat pulses + harmonic shimmer');
+    assert.ok(pannerUsageEvents.at(-1).pan > 0.5, 'alebrije to the east at yaw=0 must pan right');
+
+    // 4. Per-alebrije cooldown blocks re-triggering within 4 seconds
+    advanceTo(4.0, { fireEnded: true });
+    for (const src of addedSources) {
+      assert.equal(src.disconnectCalls, 1, 'flyby sources must disconnect on ended');
+    }
+    const schedDuringCooldown = scheduled.length;
+    audio.update(0.2, listener, [], mockFlock);
+    assert.equal(
+      scheduled.length,
+      schedDuringCooldown,
+      'per-alebrije cooldown (5-8s) must suppress repeat flyby at 4s',
+    );
+
+    // 5. After > 8s cooldown, flyby re-triggers and reuses pooled panner
+    const pannersBeforeReuse = panners.length;
+    advanceTo(9.0, { fireEnded: true });
+    const schedAfterCooldown = scheduled.length;
+    audio.update(0.2, listener, [], mockFlock);
+    assert.ok(
+      scheduled.length > schedAfterCooldown,
+      'flyby must re-trigger after 5-8s cooldown expires',
+    );
+    assert.equal(panners.length, pannersBeforeReuse, 'flyby must reuse pooled sfx panner');
+
+    // 6. sfxVolume === 0 suppresses flyby triggers completely
+    audio.setSfxVolume(0);
+    advanceTo(18.0, { fireEnded: true });
+    const queriesBeforeMute = queryCalls;
+    const schedBeforeMute = scheduled.length;
+    audio.update(0.2, listener, [], mockFlock);
+    assert.equal(queryCalls, queriesBeforeMute, 'sfxVolume=0 must skip alebrije flyby scan');
+    assert.equal(scheduled.length, schedBeforeMute, 'sfxVolume=0 must not schedule flyby audio');
+    audio.setSfxVolume(1);
+
+    // 7. suspend() clears flyby timers so immediate flyby can trigger after resume
+    advanceTo(20.0, { fireEnded: true });
+    audio.update(0.2, listener, [], mockFlock); // triggers and sets cooldown until ~25-28s
+    audio.suspend();
+    audio.unlock();
+    advanceTo(21.0, { fireEnded: true });
+    const schedAfterSuspend = scheduled.length;
+    audio.update(0.2, listener, [], mockFlock);
+    assert.ok(
+      scheduled.length > schedAfterSuspend,
+      'suspend() must clear alebrije flyby cooldown timers',
+    );
+
+    // 8. Slow wingBeatRate (eagle 3.5) spaces wing pulses wider than fast wingBeatRate (hummingbird 7.4)
+    mockTarget = {
+      ...mockTarget,
+      id: 'alebrije-summit-eagle',
+      archetype: 'eagle',
+      wingBeatRate: 3.5,
+      x: 4985, // west -> negative pan
+    };
+    advanceTo(22.0, { fireEnded: true });
+    const eagleBefore = nodes.length;
+    audio.update(0.2, listener, [], mockFlock);
+    const eagleAdded = nodes.slice(eagleBefore);
+    const eagleWings = eagleAdded.filter((n) => n.kind === 'AudioBufferSourceNode');
+    assert.equal(eagleWings.length, 2);
+    assert.ok(pannerUsageEvents.at(-1).pan < -0.5, 'alebrije to the west at yaw=0 must pan left');
+    assert.ok(
+      eagleWings[1].startTime - eagleWings[0].startTime >
+        wingSources[1].startTime - wingSources[0].startTime,
+      'slower eagle wingBeatRate (3.5) must space wingbeat pulses wider than hummingbird (7.4)',
+    );
+  });
 });
