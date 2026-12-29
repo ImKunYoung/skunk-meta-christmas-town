@@ -8026,17 +8026,25 @@ export function createHudSession(bridge) {
   }
 
   function sendChatEdit(messageId, text) {
-    if (typeof messageId !== 'string' || !messageId || typeof text !== 'string') return;
+    if (typeof messageId !== 'string' || !messageId || typeof text !== 'string') return false;
     const trimmed = text.trim();
-    if (!trimmed) return;
-    if (socket?.readyState !== WebSocket.OPEN) return;
+    if (!trimmed) return false;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      showChatStatus(t('chat.editOffline'));
+      return false;
+    }
     socket.send(JSON.stringify({ type: 'chat_edit', messageId, text: trimmed }));
+    return true;
   }
 
   function sendChatDelete(messageId) {
-    if (typeof messageId !== 'string' || !messageId) return;
-    if (socket?.readyState !== WebSocket.OPEN) return;
+    if (typeof messageId !== 'string' || !messageId) return false;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      showChatStatus(t('chat.deleteOffline'));
+      return false;
+    }
     socket.send(JSON.stringify({ type: 'chat_delete', messageId }));
+    return true;
   }
 
   function sendChatPin(messageId, pinned) {
@@ -10811,8 +10819,18 @@ export function createHudSession(bridge) {
               dedupeKey: 'chat-paused-error',
               forceRepeat: true,
             });
-          } else if (packet.code === 'edit_window_expired') {
-            showChatStatus(t('chat.editWindowExpired'));
+          } else if (
+            packet.code === 'edit_window_expired' ||
+            packet.code === 'edit_expired' ||
+            packet.code === 'edit_forbidden'
+          ) {
+            const editErrorKey =
+              packet.code === 'edit_window_expired'
+                ? 'chat.editWindowExpired'
+                : packet.code === 'edit_expired'
+                  ? 'chat.editExpired'
+                  : 'chat.editForbidden';
+            showChatStatus(t(editErrorKey));
             if (packet.messageId) {
               const entry = chatChannels.getMessageById(packet.messageId);
               const line = findRenderedChatLineById(packet.messageId);
@@ -10820,6 +10838,22 @@ export function createHudSession(bridge) {
                 populateChatLine(line, { ...entry, isRemoteLive: false }, makeChatCtx());
               }
             }
+          } else if (packet.code === 'edit_rate_limited') {
+            showChatStatus(t('chat.editRateLimited'));
+            if (packet.messageId) {
+              const line = findRenderedChatLineById(packet.messageId);
+              const editInput = line?.querySelector?.('.chat-edit-input');
+              if (line && editInput) {
+                line.dataset.editing = 'true';
+                editInput.focus?.();
+              }
+            }
+          } else if (packet.code === 'delete_rate_limited') {
+            showChatStatus(t('chat.deleteRateLimited'));
+          } else if (packet.code === 'delete_expired') {
+            showChatStatus(t('chat.deleteExpired'));
+          } else if (packet.code === 'delete_forbidden') {
+            showChatStatus(t('chat.deleteForbidden'));
           } else if (packet.code === 'reaction_rate_limited') {
             showChatStatus(t('chat.reactionRateLimited'));
           } else if (packet.code === 'reaction_expired') {
@@ -11150,20 +11184,38 @@ export function createHudSession(bridge) {
   );
   function hasOpenChatReactBar() {
     for (const child of chatLog.children) {
-      if (child.classList.contains('is-react-open')) return true;
+      if (
+        child.classList.contains('is-react-open') ||
+        child.querySelector('.chat-delete-confirm')
+      ) {
+        return true;
+      }
     }
     return false;
   }
   function closeOpenChatReactBars({ except = null, restoreFocus = false } = {}) {
     let closed = false;
     for (const child of chatLog.children) {
-      if (child === except || !child.classList.contains('is-react-open')) continue;
+      if (child === except) continue;
+      const isOpen = child.classList.contains('is-react-open');
+      const confirmBar = child.querySelector('.chat-delete-confirm');
+      if (!isOpen && !confirmBar) continue;
       const trigger = child.querySelector('.chat-react-trigger');
       const reactBar = child.querySelector('.chat-react-bar');
+      const focusCandidates = [trigger, child.querySelector('.chat-reaction-pill'), chatLog];
+      if (confirmBar) {
+        if (restoreFocus) {
+          restoreFocusBeforeHide(confirmBar, {
+            doc: document,
+            candidates: focusCandidates,
+          });
+        }
+        confirmBar.remove();
+      }
       if (restoreFocus && reactBar) {
         restoreFocusBeforeHide(reactBar, {
           doc: document,
-          candidates: [trigger, child.querySelector('.chat-reaction-pill'), chatLog],
+          candidates: focusCandidates,
         });
       }
       child.classList.remove('is-react-open');
@@ -11192,7 +11244,7 @@ export function createHudSession(bridge) {
     if (!line) return;
     const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
     const willOpen = !line.classList.contains('is-react-open');
-    closeOpenChatReactBars({ except: line });
+    closeOpenChatReactBars({ except: willOpen ? line : null });
     line.classList.toggle('is-react-open', willOpen);
     reactTrigger.setAttribute('aria-expanded', String(willOpen));
     if (willOpen && wasNearBottom) {
@@ -11306,11 +11358,11 @@ export function createHudSession(bridge) {
     }
     if (hasOpenChatReactBar() && event.target instanceof Node) {
       const targetEl = event.target.nodeType === 3 ? event.target.parentElement : event.target;
-      const inReactControl = targetEl?.closest?.(
-        '.chat-react-trigger, .chat-react-bar, .chat-delete-confirm',
-      );
-      const keepLine = inReactControl?.closest?.('li.is-react-open') ?? null;
-      closeOpenChatReactBars({ except: keepLine });
+      if (!targetEl?.closest?.('.chat-react-trigger')) {
+        const inReactControl = targetEl?.closest?.('.chat-react-bar, .chat-delete-confirm');
+        const keepLine = inReactControl?.closest?.('li.is-react-open') ?? null;
+        closeOpenChatReactBars({ except: keepLine });
+      }
     }
   });
   chatForm.addEventListener('submit', (event) => {

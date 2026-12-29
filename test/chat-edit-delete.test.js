@@ -1012,3 +1012,182 @@ test('delete confirmBtn restores focus before removing confirmBar and adjacent c
     setLocale(prevLocale);
   }
 });
+
+test('server: chat_edit emits structured chat_error for edit_forbidden, edit_expired, and edit_rate_limited', async (t) => {
+  const { origin } = await startServer(t);
+  const alice = await connectClient(origin, 'Alice');
+  const bob = await connectClient(origin, 'Bob');
+  t.after(() => {
+    alice.wire.close();
+    bob.wire.close();
+  });
+
+  alice.send({ type: 'chat', text: 'Original line' });
+  const msg = await alice.take('chat');
+  await bob.take('chat');
+
+  // Non-author edit -> edit_forbidden with messageId
+  bob.send({ type: 'chat_edit', messageId: msg.messageId, text: 'Unauthorized edit' });
+  const forbiddenErr = await bob.take('chat_error');
+  assert.equal(forbiddenErr.code, 'edit_forbidden');
+  assert.equal(forbiddenErr.messageId, msg.messageId);
+
+  // Missing message -> edit_expired with messageId
+  alice.send({ type: 'chat_edit', messageId: 'missing-msg-id', text: 'Ghost edit' });
+  const missingErr = await alice.take('chat_error');
+  assert.equal(missingErr.code, 'edit_expired');
+  assert.equal(missingErr.messageId, 'missing-msg-id');
+
+  // Burst edits past CHAT_EDIT_BURST -> edit_rate_limited with messageId
+  for (let i = 1; i <= 6; i += 1) {
+    alice.send({ type: 'chat_edit', messageId: msg.messageId, text: `Burst ${i}` });
+  }
+  const rateErr = await alice.take('chat_error', 2_000, (p) => p.code === 'edit_rate_limited');
+  assert.equal(rateErr.code, 'edit_rate_limited');
+  assert.equal(rateErr.messageId, msg.messageId);
+
+  // Deleted message -> edit_expired with messageId (after bucket refills)
+  alice.send({ type: 'chat_delete', messageId: msg.messageId });
+  await alice.take('chat_delete');
+  await delay(1_100);
+  alice.send({ type: 'chat_edit', messageId: msg.messageId, text: 'Edit after delete' });
+  const deletedErr = await alice.take('chat_error', 2_000, (p) => p.code === 'edit_expired');
+  assert.equal(deletedErr.code, 'edit_expired');
+  assert.equal(deletedErr.messageId, msg.messageId);
+});
+
+test('server: chat_delete emits structured chat_error for delete_forbidden, delete_expired, and delete_rate_limited', async (t) => {
+  const { origin } = await startServer(t);
+  const alice = await connectClient(origin, 'Alice');
+  const bob = await connectClient(origin, 'Bob');
+  t.after(() => {
+    alice.wire.close();
+    bob.wire.close();
+  });
+
+  alice.send({ type: 'chat', text: 'Keep me' });
+  const msg = await alice.take('chat');
+  await bob.take('chat');
+
+  // Non-author delete in public room -> delete_forbidden with messageId
+  bob.send({ type: 'chat_delete', messageId: msg.messageId });
+  const forbiddenErr = await bob.take('chat_error');
+  assert.equal(forbiddenErr.code, 'delete_forbidden');
+  assert.equal(forbiddenErr.messageId, msg.messageId);
+
+  // Missing message -> delete_expired with messageId
+  alice.send({ type: 'chat_delete', messageId: 'missing-delete-id' });
+  const missingErr = await alice.take('chat_error');
+  assert.equal(missingErr.code, 'delete_expired');
+  assert.equal(missingErr.messageId, 'missing-delete-id');
+
+  // Already deleted message -> delete_expired with messageId
+  alice.send({ type: 'chat_delete', messageId: msg.messageId });
+  await alice.take('chat_delete');
+  alice.send({ type: 'chat_delete', messageId: msg.messageId });
+  const alreadyDeletedErr = await alice.take(
+    'chat_error',
+    2_000,
+    (p) => p.code === 'delete_expired',
+  );
+  assert.equal(alreadyDeletedErr.code, 'delete_expired');
+  assert.equal(alreadyDeletedErr.messageId, msg.messageId);
+
+  // Burst deletes past CHAT_DELETE_BURST -> delete_rate_limited with messageId
+  for (let i = 1; i <= 6; i += 1) {
+    alice.send({ type: 'chat_delete', messageId: msg.messageId });
+  }
+  const rateErr = await alice.take('chat_error', 2_000, (p) => p.code === 'delete_rate_limited');
+  assert.equal(rateErr.code, 'delete_rate_limited');
+  assert.equal(rateErr.messageId, msg.messageId);
+});
+
+test('populateChatLine submitEdit keeps form open and focused when onEdit returns false', () => {
+  const prevLocale = getLocale();
+  setLocale('en');
+  try {
+    const doc = createFakeDom();
+    let shouldSucceed = false;
+    const attempts = [];
+    const ctx = {
+      selfId: 'self-1',
+      selfName: 'Alice',
+      others: new Map(),
+      blockedPeers: new Set(),
+      isHost: false,
+      now: 10_000,
+      t: realT,
+      formatChatTime: () => '12:00',
+      onEdit: (id, text) => {
+        attempts.push({ id, text });
+        return shouldSucceed;
+      },
+      doc,
+    };
+
+    const line = doc.createElement('li');
+    populateChatLine(
+      line,
+      {
+        messageId: 'msg-offline-1',
+        id: 'self-1',
+        name: 'Alice',
+        color: '#fff',
+        text: 'Before edit',
+        timestamp: 5_000,
+        scope: 'room',
+      },
+      ctx,
+    );
+
+    line.querySelectorAll('.chat-edit-btn')[0].listeners.click({});
+    const editInput = line.querySelectorAll('.chat-edit-input')[0];
+    editInput.value = 'Draft while offline';
+    editInput.focused = false;
+
+    editInput.listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(attempts, [{ id: 'msg-offline-1', text: 'Draft while offline' }]);
+    assert.equal(line.dataset.editing, 'true');
+    assert.equal(line.querySelectorAll('.chat-edit-form').length, 1);
+    assert.equal(line.querySelectorAll('.chat-edit-input')[0].value, 'Draft while offline');
+    assert.equal(editInput.focused, true);
+
+    // Retry once back online -> clears dataset.editing
+    shouldSucceed = true;
+    editInput.listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    assert.equal(attempts.length, 2);
+    assert.equal(line.dataset.editing, undefined);
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('chat edit and delete error localization keys exist in EN and KO', () => {
+  const prevLocale = getLocale();
+  const keys = [
+    'chat.editOffline',
+    'chat.editRateLimited',
+    'chat.editExpired',
+    'chat.editForbidden',
+    'chat.deleteOffline',
+    'chat.deleteRateLimited',
+    'chat.deleteExpired',
+    'chat.deleteForbidden',
+  ];
+  try {
+    setLocale('en');
+    for (const key of keys) {
+      const val = realT(key);
+      assert.ok(val && val !== key, `Missing EN translation for ${key}`);
+      assert.equal(/[가-힣]/.test(val), false, `Unexpected Hangul in EN ${key}: ${val}`);
+    }
+    setLocale('ko');
+    for (const key of keys) {
+      const val = realT(key);
+      assert.ok(val && val !== key, `Missing KO translation for ${key}`);
+      assert.equal(/[가-힣]/.test(val), true, `Expected Hangul in KO ${key}: ${val}`);
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+});

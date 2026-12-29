@@ -3431,14 +3431,33 @@ export function attachRoom(http, publicOrigin, options = {}) {
         });
       }
       if (message.type === 'chat_edit') {
-        if (!consumeToken(peer.rateLimits.chatEdit)) return;
         const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
+        if (!consumeToken(peer.rateLimits.chatEdit)) {
+          sendChatError(
+            socket,
+            'edit_rate_limited',
+            'Please wait a moment before editing messages again.',
+            messageId && messageId.length <= CHAT_MESSAGE_ID_MAX ? { messageId } : undefined,
+          );
+          return;
+        }
         if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
         const line = text(message.text, 280);
         if (!line) return;
 
         const record = getChatRecordById(messageId);
-        if (!record || record.deleted || record.id !== peer.player.id) return;
+        if (!record || record.deleted) {
+          sendChatError(socket, 'edit_expired', 'That message is no longer available to edit.', {
+            messageId,
+          });
+          return;
+        }
+        if (record.id !== peer.player.id) {
+          sendChatError(socket, 'edit_forbidden', 'You can only edit your own messages.', {
+            messageId,
+          });
+          return;
+        }
 
         const nowMs = Date.now();
         if (nowMs - record.ts > chatEditWindowMs) {
@@ -3471,17 +3490,41 @@ export function attachRoom(http, publicOrigin, options = {}) {
         deliverScopedChatUpdate(record, socket, peer, payload);
       }
       if (message.type === 'chat_delete') {
-        if (!consumeToken(peer.rateLimits.chatDelete)) return;
         const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
+        if (!consumeToken(peer.rateLimits.chatDelete)) {
+          sendChatError(
+            socket,
+            'delete_rate_limited',
+            'Please wait a moment before deleting more messages.',
+            messageId && messageId.length <= CHAT_MESSAGE_ID_MAX ? { messageId } : undefined,
+          );
+          return;
+        }
         if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
 
         const record = getChatRecordById(messageId);
-        if (!record || record.deleted) return;
+        if (!record || record.deleted) {
+          sendChatError(
+            socket,
+            'delete_expired',
+            'That message is no longer available to delete.',
+            { messageId },
+          );
+          return;
+        }
 
         const isAuthor = record.id === peer.player.id;
         const isRoomHostModerator =
           !isAuthor && record.scope === 'room' && isCustomRoom && peer.player.id === hostId;
-        if (!isAuthor && !isRoomHostModerator) return;
+        if (!isAuthor && !isRoomHostModerator) {
+          sendChatError(
+            socket,
+            'delete_forbidden',
+            'You do not have permission to delete that message.',
+            { messageId },
+          );
+          return;
+        }
 
         record.deleted = true;
         record.deletedByHost = isRoomHostModerator;
