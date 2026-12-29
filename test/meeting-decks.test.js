@@ -49,7 +49,7 @@ async function startServer(t, roomOptions = {}) {
   return { server, origin, port };
 }
 
-async function joinPeer(t, origin, name, roomId = 'main') {
+async function joinPeer(t, origin, name, roomId = 'main', joinOptions = {}) {
   const url = `${origin.replace('http:', 'ws:')}/room?room=${encodeURIComponent(roomId)}`;
   const ws = new WebSocket(url, { origin });
   const queue = [];
@@ -89,7 +89,7 @@ async function joinPeer(t, origin, name, roomId = 'main') {
       waiters.push({ pred, resolve, timer });
     });
   }
-  ws.send(JSON.stringify({ type: 'join', name }));
+  ws.send(JSON.stringify({ type: 'join', name, ...joinOptions }));
   const welcome = await take('welcome');
   return {
     ws,
@@ -761,7 +761,7 @@ test('POST meeting deck gates auth, room lookup, spot, lock, and rate limit befo
   assert.equal(malformedUnauth.status, 401);
   assert.deepEqual(await malformedUnauth.json(), { error: 'unauthorized' });
 
-  // Missing room with malformed JSON returns 404 room_not_found before body parsing.
+  // Missing room with a session token and malformed JSON returns uniform 401 unauthorized before body parsing.
   const missingRoom = await fetch(
     `${origin}/api/rooms/no-such-room/meeting-spots/${CONSEJO.id}/deck`,
     {
@@ -769,16 +769,33 @@ test('POST meeting deck gates auth, room lookup, spot, lock, and rate limit befo
       headers: {
         'Content-Type': 'application/json',
         Origin: origin,
+        'X-Coco-Session-Token': 'fake-session-token',
       },
       body: '{not-valid-json',
     },
   );
-  assert.equal(missingRoom.status, 404);
-  assert.deepEqual(await missingRoom.json(), { error: 'room_not_found' });
+  assert.equal(missingRoom.status, 401);
+  assert.deepEqual(await missingRoom.json(), { error: 'unauthorized' });
 
-  // Unauthenticated POST declaring an 8.5 MiB or 7.5 MiB body responds immediately with 401
+  // Syntactically invalid room ID with a session token and malformed JSON returns 400 invalid_room before body parsing.
+  const invalidRoom = await fetch(
+    `${origin}/api/rooms/INVALID_ROOM/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        'X-Coco-Session-Token': 'fake-session-token',
+      },
+      body: '{not-valid-json',
+    },
+  );
+  assert.equal(invalidRoom.status, 400);
+  assert.deepEqual(await invalidRoom.json(), { error: 'invalid_room' });
+
+  // Unauthenticated or invalid-token POST declaring an 8.5 MiB or 7.5 MiB body responds immediately with 401
   // without waiting for or buffering the request body (proving deckJsonParser is not invoked).
-  function postUnconsumedHeaders(path, declaredContentLength) {
+  function postUnconsumedHeaders(path, declaredContentLength, extraHeaders = {}) {
     return new Promise((resolve, reject) => {
       const req = http.request(
         {
@@ -790,6 +807,7 @@ test('POST meeting deck gates auth, room lookup, spot, lock, and rate limit befo
             'Content-Type': 'application/json',
             'Content-Length': declaredContentLength,
             Origin: origin,
+            ...extraHeaders,
           },
         },
         (res) => {
@@ -822,6 +840,7 @@ test('POST meeting deck gates auth, room lookup, spot, lock, and rate limit befo
   const unauth75 = await postUnconsumedHeaders(
     `/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`,
     Math.floor(7.5 * 1024 * 1024),
+    { 'X-Coco-Session-Token': 'fake-session-token' },
   );
   assert.equal(unauth75.status, 401);
   assert.deepEqual(unauth75.body, { error: 'unauthorized' });
@@ -959,4 +978,93 @@ test('parseMarkdownSlideDeck exits early once slide slots fill and preserves exa
       'Bullet only 6',
     ],
   });
+});
+
+test('unauthenticated and unauthorized deck requests return uniform 401 responses for existing unlisted and nonexistent rooms', async (t) => {
+  const { origin } = await startServer(t);
+  await joinPeer(t, origin, 'Host', 'secret-standup', { unlisted: true });
+  const peerRoomA = await joinPeer(t, origin, 'Alice', 'room-alpha');
+
+  // Confirm the unlisted custom room is hidden from GET /api/rooms.
+  const roomsRes = await fetch(`${origin}/api/rooms`);
+  assert.equal(roomsRes.status, 200);
+  const roomsBody = await roomsRes.json();
+  assert.equal(
+    roomsBody.rooms.some((r) => r.id === 'secret-standup'),
+    false,
+  );
+
+  // 1. Missing X-Coco-Session-Token returns 401 unauthorized (with Cache-Control: no-store)
+  // identically for an active unlisted room, a nonexistent room, and even malformed JSON / invalid room IDs.
+  for (const roomId of ['secret-standup', 'nonexistent-standup', 'INVALID_ROOM']) {
+    const delRes = await fetch(`${origin}/api/rooms/${roomId}/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'DELETE',
+    });
+    assert.equal(delRes.status, 401);
+    assert.equal(delRes.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await delRes.json(), { error: 'unauthorized' });
+
+    const postRes = await fetch(`${origin}/api/rooms/${roomId}/meeting-spots/${CONSEJO.id}/deck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(postRes.status, 401);
+    assert.equal(postRes.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await postRes.json(), { error: 'unauthorized' });
+  }
+
+  // Missing token is rejected before JSON body parsing, so invalid JSON still yields 401.
+  const malformedNoToken = await fetch(
+    `${origin}/api/rooms/secret-standup/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{not-valid-json',
+    },
+  );
+  assert.equal(malformedNoToken.status, 401);
+  assert.equal(malformedNoToken.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await malformedNoToken.json(), { error: 'unauthorized' });
+
+  // 2. Fake session token or a valid peer's token from room A returns identical 401 unauthorized
+  // for both an active unlisted room (room C) and a nonexistent room (room B).
+  for (const token of ['fake-session-token', peerRoomA.welcome.resumeToken]) {
+    for (const roomId of ['secret-standup', 'nonexistent-standup']) {
+      const delRes = await fetch(`${origin}/api/rooms/${roomId}/meeting-spots/${CONSEJO.id}/deck`, {
+        method: 'DELETE',
+        headers: { 'X-Coco-Session-Token': token },
+      });
+      assert.equal(delRes.status, 401);
+      assert.equal(delRes.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await delRes.json(), { error: 'unauthorized' });
+
+      const postRes = await fetch(
+        `${origin}/api/rooms/${roomId}/meeting-spots/${CONSEJO.id}/deck`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Coco-Session-Token': token,
+          },
+          body: '{}',
+        },
+      );
+      assert.equal(postRes.status, 401);
+      assert.equal(postRes.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await postRes.json(), { error: 'unauthorized' });
+    }
+  }
+
+  // 3. Syntactically invalid room ID with a present session token still returns 400 invalid_room.
+  const invalidRoomRes = await fetch(
+    `${origin}/api/rooms/INVALID_ROOM/meeting-spots/${CONSEJO.id}/deck`,
+    {
+      method: 'DELETE',
+      headers: { 'X-Coco-Session-Token': peerRoomA.welcome.resumeToken },
+    },
+  );
+  assert.equal(invalidRoomRes.status, 400);
+  assert.equal(invalidRoomRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await invalidRoomRes.json(), { error: 'invalid_room' });
 });
