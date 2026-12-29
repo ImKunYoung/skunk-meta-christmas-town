@@ -116,7 +116,7 @@ def build():
         ('10 | High Sky-Bridges', lambda m: build_dense_coco_skyline(m, sky_col, archetypes)),
     ]
     for name, generate in stages:
-        mesh = Mesh(name, layout)
+        mesh = Mesh(name, layout, inst_col=inst_col, archetypes=archetypes)
         generate(mesh)
         mesh.finish(collection, materials)
 

@@ -349,12 +349,18 @@ class Layout:
 class Mesh:
     """Fast pure-Python Blender mesh builder supporting multi-material faces."""
 
-    def __init__(self, name, layout=None):
+    def __init__(self, name, layout=None, inst_col=None, archetypes=None):
         self.name = name
         self.layout = layout
+        self.inst_col = inst_col
+        self.archetypes = archetypes
         self.verts = []
         self.faces = []
         self.shades = []
+
+    def spawn(self, datablock, prefix, loc, rot_z=0.0, scale=(1.0, 1.0, 1.0)):
+        idx = self.archetypes.next_id()
+        return spawn_instance(self.inst_col, datablock, f'{prefix}{idx}', loc, rot_z, scale)
 
     def add(self, points, faces, shade):
         i = len(self.verts)
@@ -547,6 +553,18 @@ def aqueduct(mesh, x, y, end_x, end_y, deck, base, width, spans, theme, glow_tri
             mesh.box(*point(length / 2, side * (width / 2 + 0.03), deck - 0.22), length, 0.08, 0.09, glow_trim, angle)
 
 
+_RAIL_RUN_SPACING = 1.8
+
+
+def _spawn_rail_post(mesh, x, y, z, angle, lamp_color, capped):
+    if capped and lamp_color in mesh.archetypes.rail_post_capped:
+        mesh.spawn(mesh.archetypes.rail_post_capped[lamp_color], 'rc', (x, y, z), angle)
+    else:
+        mesh.box(x, y, z + 0.48, 0.13, 0.13, 0.96, 'iron', angle)
+        if capped:
+            mesh.box(x, y, z + 1.03, 0.14, 0.14, 0.14, lamp_color, angle)
+
+
 def rail(mesh, x, y, end_x, end_y, z, end_z=None, lamp_color='aqua', sparse=False):
     dist = sqrt((end_x - x) ** 2 + (end_y - y) ** 2)
     if dist < 0.08:
@@ -563,6 +581,50 @@ def rail(mesh, x, y, end_x, end_y, z, end_z=None, lamp_color='aqua', sparse=Fals
         mesh.strip(point, floor, top, w, shade)
     step = 2.4 if sparse else 1.75
     count = max(1, round(dist / step))
+    use_inst = mesh.inst_col is not None and mesh.archetypes is not None
+    if use_inst:
+        actual_step = dist / count
+        sx = actual_step / _RAIL_RUN_SPACING
+        can_batch = (
+            abs(end_z - z) < 1e-4
+            and lamp_color in mesh.archetypes.rail_post_runs[4]
+            and 0.65 <= sx <= 1.6
+        )
+        n_posts = count + 1
+        i = 0
+        while i < n_posts:
+            rem = n_posts - i
+            t = i / count
+            a, b, h = point(t * dist, 0, z * (1 - t) + end_z * t)
+            if can_batch and i % 2 == 0:
+                if rem >= 8:
+                    mesh.spawn(mesh.archetypes.rail_post_runs[8][lamp_color], 'r8', (a, b, h), angle, (sx, 1.0, 1.0))
+                    i += 8
+                    continue
+                if rem == 5:
+                    mesh.spawn(mesh.archetypes.rail_post_runs[5][lamp_color], 'r5', (a, b, h), angle, (sx, 1.0, 1.0))
+                    i += 5
+                    continue
+                if rem >= 4:
+                    mesh.spawn(mesh.archetypes.rail_post_runs[4][lamp_color], 'r4', (a, b, h), angle, (sx, 1.0, 1.0))
+                    i += 4
+                    continue
+                if rem == 3:
+                    mesh.spawn(mesh.archetypes.rail_post_runs[3][lamp_color], 'r3', (a, b, h), angle, (sx, 1.0, 1.0))
+                    i += 3
+                    continue
+                if rem >= 2:
+                    mesh.spawn(mesh.archetypes.rail_post_runs[2][lamp_color], 'r2', (a, b, h), angle, (sx, 1.0, 1.0))
+                    i += 2
+                    continue
+            if abs(end_z - z) < 1e-4:
+                _spawn_rail_post(mesh, a, b, h, angle, lamp_color, i % 2 == 0)
+            else:
+                mesh.box(a, b, h + 0.48, 0.13, 0.13, 0.96, 'iron', angle)
+                if i % 2 == 0:
+                    mesh.box(a, b, h + 1.03, 0.14, 0.14, 0.14, lamp_color, angle)
+            i += 1
+        return
     for i in range(count + 1):
         t = i / count
         a, b, h = point(t * dist, 0, z * (1 - t) + end_z * t)
@@ -637,6 +699,12 @@ def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
         cum.append(cum[-1] + sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2))
     total = cum[-1]
     count = max(1, round(total / step))
+    use_inst = (
+        mesh.inst_col is not None
+        and mesh.archetypes is not None
+        and lamp_color in mesh.archetypes.rail_post_runs[4]
+    )
+    posts = []
     seg_i = 0
     for k in range(count + 1):
         target = (k / count) * total
@@ -649,9 +717,48 @@ def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
         py = a[1] + (b[1] - a[1]) * t
         pz = a[2] + (b[2] - a[2]) * t
         ang = atan2(b[1] - a[1], b[0] - a[0])
+        posts.append((px, py, pz, ang))
+
+    def _can_batch_poly(start, run_len):
+        if start + run_len > len(posts):
+            return None
+        x0, y0, z0, ang0 = posts[start]
+        x1, y1, z1, _ = posts[start + run_len - 1]
+        if abs(z1 - z0) > 0.02:
+            return None
+        actual_step = sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2) / (run_len - 1)
+        sx = actual_step / _RAIL_RUN_SPACING
+        if not (0.65 <= sx <= 1.6):
+            return None
+        c, s = cos(ang0), sin(ang0)
+        for m in range(1, run_len):
+            xm, ym, zm, angm = posts[start + m]
+            if abs(zm - z0) > 0.02 or abs(angm - ang0) > 0.04:
+                return None
+            ex = x0 + m * actual_step * c
+            ey = y0 + m * actual_step * s
+            if (xm - ex) ** 2 + (ym - ey) ** 2 > 0.01:
+                return None
+        return sx
+
+    k = 0
+    while k < len(posts):
+        px, py, pz, ang = posts[k]
+        if use_inst and k % 2 == 0:
+            sx8 = _can_batch_poly(k, 8)
+            if sx8 is not None:
+                mesh.spawn(mesh.archetypes.rail_post_runs[8][lamp_color], 'r8', (px, py, pz), ang, (sx8, 1.0, 1.0))
+                k += 8
+                continue
+            sx4 = _can_batch_poly(k, 4)
+            if sx4 is not None:
+                mesh.spawn(mesh.archetypes.rail_post_runs[4][lamp_color], 'r4', (px, py, pz), ang, (sx4, 1.0, 1.0))
+                k += 4
+                continue
         mesh.box(px, py, pz + 0.48, 0.13, 0.13, 0.96, 'iron', ang)
         if k % 2 == 0:
             mesh.box(px, py, pz + 1.03, 0.14, 0.14, 0.14, lamp_color, ang)
+        k += 1
 
 
 def deck_rails(mesh, x0, x1, y0, y1, z, openings=None, lamp_color='amber', sparse=False):
@@ -685,11 +792,22 @@ def deck_rails(mesh, x0, x1, y0, y1, z, openings=None, lamp_color='amber', spars
     emit('east', x1 - inset, y0 + inset, y1 - inset)
 
 
-def build_fountain(mesh, x, y, z, radius=2.45, accent='aqua'):
-    """Magical glowing Coco plaza fountain with turquoise-gold water tiers & floating marigolds."""
-    if mesh.layout is not None:
-        mesh.layout.circles.append((x, y, radius + 0.12, z, z + 3.4))
-        mesh.layout.add_fountain(x, y, z, radius, accent)
+def _advance_flower_rng(count):
+    """Consume the exact global RNG draws of `flowers(..., count)` to preserve downstream determinism."""
+    first_angle = 0.0
+    for i in range(count):
+        RNG.random()
+        ang = RNG.random() * 2 * pi
+        if i == 0:
+            first_angle = ang
+        RNG.uniform(0.01, 0.13)
+        RNG.uniform(0.075, 0.18)
+        RNG.random()
+        RNG.choice(PETALS)
+    return first_angle
+
+
+def _add_fountain_parts(mesh, x, y, z, radius=2.45, accent='aqua', rng=None):
     mesh.drum(x, y, z + 0.24, radius, radius, 0.48, 'basalt', 14)
     mesh.hoop(x, y, z + 0.50, radius + 0.05, 0.24, 0.14, 'stone', 14)
     mesh.hoop(x, y, z + 0.58, radius + 0.03, 0.07, 0.05, 'neon-gold', 14)
@@ -706,35 +824,56 @@ def build_fountain(mesh, x, y, z, radius=2.45, accent='aqua'):
         ang = i * 2 * pi / 8
         rx, ry = x + (radius - 0.10) * cos(ang), y + (radius - 0.10) * sin(ang)
         if i % 2 == 0:
-            flowers(mesh, rx, ry, z + 0.58, 0.22, 8)
+            _add_flowers_parts(mesh, rx, ry, z + 0.58, 0.22, 8, rng=rng)
         else:
             candle(mesh, rx, ry, z + 0.57, 0.20, 0.05)
 
 
-def build_planter(mesh, x, y, z, angle=0.0, w=1.5):
-    """Colorful Talavera flower planter bursting with glowing marigold blooms & warm candle."""
+def build_fountain(mesh, x, y, z, radius=2.45, accent='aqua'):
+    """Magical glowing Coco plaza fountain with turquoise-gold water tiers & floating marigolds."""
+    if mesh.layout is not None:
+        mesh.layout.circles.append((x, y, radius + 0.12, z, z + 3.4))
+        mesh.layout.add_fountain(x, y, z, radius, accent)
+    if mesh.inst_col is not None and mesh.archetypes is not None and accent in mesh.archetypes.fountains:
+        _advance_flower_rng(4 * 8)
+        base_r, db = mesh.archetypes.fountains[accent]
+        s = radius / base_r
+        mesh.spawn(db, 'fn', (x, y, z), scale=(s, s, 1.0))
+        return
+    _add_fountain_parts(mesh, x, y, z, radius, accent)
+
+
+def _add_planter_parts(mesh, x, y, z, angle=0.0, w=1.5, rng=None):
     pt = frame(x, y, angle)
     mesh.box(x, y, z + 0.24, w, 0.62, 0.48, 'terracotta', angle)
     mesh.box(x, y, z + 0.50, w + 0.08, 0.68, 0.08, 'gold', angle)
     for u in (-w * 0.30, 0.0, w * 0.30):
         px, py, _ = pt(u, 0.0, z)
-        flowers(mesh, px, py, z + 0.54, 0.26, 10)
+        _add_flowers_parts(mesh, px, py, z + 0.54, 0.26, 10, rng=rng)
     candle(mesh, x, y, z + 0.54, 0.22, 0.05)
 
 
-def build_pergola(mesh, x, y, z, w=7.2, d=5.2, angle=0.0, accent='neon-gold', fairy='fuchsia'):
-    """Open-air fairy-light café patio pergola (slim perimeter posts + glowing overhead canopy)."""
+def build_planter(mesh, x, y, z, angle=0.0, w=1.5):
+    """Colorful Talavera flower planter bursting with glowing marigold blooms & warm candle."""
+    if mesh.inst_col is not None and mesh.archetypes is not None:
+        _advance_flower_rng(3 * 10)
+        base_w, db = mesh.archetypes.planter
+        mesh.spawn(db, 'pl', (x, y, z), rot_z=angle, scale=(w / base_w, 1.0, 1.0))
+        return
+    _add_planter_parts(mesh, x, y, z, angle, w)
+
+
+def _add_pergola_post_parts(mesh, x, y, z, angle=0.0):
+    h = 3.25
+    mesh.box(x, y, z + h * 0.5, 0.16, 0.16, h, 'iron', angle)
+    mesh.box(x, y, z + 0.22, 0.28, 0.28, 0.44, 'bronze', angle)
+    _add_lantern_parts(mesh, x, y, z + h - 0.55, 'amber', 0.52)
+
+
+def _add_pergola_canopy_parts(mesh, x, y, z, w=7.2, d=5.2, angle=0.0, accent='neon-gold', fairy='fuchsia'):
     pt = frame(x, y, angle)
     h = 3.25
     hw, hd = w * 0.5, d * 0.5
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            px, py, _ = pt(sx * hw, sy * hd, z)
-            mesh.box(px, py, z + h * 0.5, 0.16, 0.16, h, 'iron', angle)
-            mesh.box(px, py, z + 0.22, 0.28, 0.28, 0.44, 'bronze', angle)
-            lantern(mesh, px, py, z + h - 0.55, 'amber', 0.52)
-            if mesh.layout is not None:
-                mesh.layout.circles.append((px, py, 0.22, z, z + h))
     # Perimeter beams + decorative trellis rafters + hanging fairy lights
     for sy in (-1, 1):
         mesh.box(*pt(0, sy * hd, z + h), w + 0.3, 0.14, 0.16, 'wood-dark', angle)
@@ -752,6 +891,35 @@ def build_pergola(mesh, x, y, z, w=7.2, d=5.2, angle=0.0, accent='neon-gold', fa
                         fairy if (i // 2) % 2 == 0 else 'amber', spacing=1.05, bulb_r=0.07)
 
 
+def build_pergola(mesh, x, y, z, w=7.2, d=5.2, angle=0.0, accent='neon-gold', fairy='fuchsia'):
+    """Open-air fairy-light café patio pergola (slim perimeter posts + glowing overhead canopy)."""
+    pt = frame(x, y, angle)
+    h = 3.25
+    hw, hd = w * 0.5, d * 0.5
+    if mesh.layout is not None:
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                px, py, _ = pt(sx * hw, sy * hd, z)
+                mesh.layout.circles.append((px, py, 0.22, z, z + h))
+    if mesh.inst_col is not None and mesh.archetypes is not None:
+        key = (accent, fairy)
+        if key in mesh.archetypes.pergolas:
+            w0, d0, db = mesh.archetypes.pergolas[key]
+            mesh.spawn(db, 'pg', (x, y, z), rot_z=angle, scale=(w / w0, d / d0, 1.0))
+            return
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                px, py, _ = pt(sx * hw, sy * hd, z)
+                mesh.spawn(mesh.archetypes.pergola_post, 'pp', (px, py, z), rot_z=angle)
+        _add_pergola_canopy_parts(mesh, x, y, z, w, d, angle, accent, fairy)
+        return
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            px, py, _ = pt(sx * hw, sy * hd, z)
+            _add_pergola_post_parts(mesh, px, py, z, angle)
+    _add_pergola_canopy_parts(mesh, x, y, z, w, d, angle, accent, fairy)
+
+
 def petal(mesh, x, y, z, size, angle, shade):
     point = frame(x, y, angle)
     corners = [(-0.77, -0.28), (-0.26, -0.58), (0.77, -0.41), (0.97, 0.13), (0.29, 0.51), (-0.72, 0.26)]
@@ -759,16 +927,28 @@ def petal(mesh, x, y, z, size, angle, shade):
     mesh.add(vertices + [point(0, 0, z + 0.02)], [(i, (i + 1) % 6, 6) for i in range(6)], shade)
 
 
-def flowers(mesh, x, y, z, size, count):
+def _add_flowers_parts(mesh, x, y, z, size, count, rng=None):
+    rsrc = RNG if rng is None else rng
     for _ in range(count):
-        r = size * sqrt(RNG.random())
-        angle = RNG.random() * 2 * pi
+        r = size * sqrt(rsrc.random())
+        angle = rsrc.random() * 2 * pi
         a, b = x + r * cos(angle), y + r * sin(angle)
-        h = z + (1 - r / size) * size * 0.48 + RNG.uniform(0.01, 0.13)
-        petal(mesh, a, b, h, RNG.uniform(0.075, 0.18), RNG.random() * 2 * pi, RNG.choice(PETALS))
+        h = z + (1 - r / size) * size * 0.48 + rsrc.uniform(0.01, 0.13)
+        petal(mesh, a, b, h, rsrc.uniform(0.075, 0.18), rsrc.random() * 2 * pi, rsrc.choice(PETALS))
 
 
-def lantern(mesh, x, y, z, color='amber', scale=1.0):
+def flowers(mesh, x, y, z, size, count):
+    if mesh.inst_col is not None and mesh.archetypes is not None:
+        rot = _advance_flower_rng(count)
+        tier = 6 if count <= 8 else (12 if count <= 15 else 18)
+        base_size, db = mesh.archetypes.flower_clusters[tier]
+        s = size / base_size
+        mesh.spawn(db, 'fl', (x, y, z), rot_z=rot, scale=(s, s, 1.0))
+        return
+    _add_flowers_parts(mesh, x, y, z, size, count)
+
+
+def _add_lantern_parts(mesh, x, y, z, color='amber', scale=1.0):
     def drum(h, r, depth, shade, taper=1):
         mesh.drum(x, y, z + h * scale, r * scale, r * scale, depth * scale, shade, 6, taper)
     drum(0, 0.18, 0.10, 'bronze')
@@ -777,18 +957,28 @@ def lantern(mesh, x, y, z, color='amber', scale=1.0):
     drum(0.53, 0.21, 0.15, 'bronze', 0.56)
 
 
+def lantern(mesh, x, y, z, color='amber', scale=1.0):
+    if mesh.inst_col is not None and mesh.archetypes is not None and color in mesh.archetypes.lanterns:
+        mesh.spawn(mesh.archetypes.lanterns[color], 'lt', (x, y, z), scale=(scale, scale, scale))
+        return
+    _add_lantern_parts(mesh, x, y, z, color, scale)
+
+
 def _add_street_lamp_parts(mesh, x, y, floor, color='amber', lantern_scale=1.0):
     mesh.drum(x, y, floor + 0.16, 0.28, 0.28, 0.32, 'basalt', 8, 0.82)
     mesh.hoop(x, y, floor + 0.33, 0.25, 0.05, 0.05, 'gold', 8)
     mesh.drum(x, y, floor + 0.48, 0.12, 0.12, 0.56, 'iron', 8, 0.64)
     mesh.drum(x, y, floor + 1.78, 0.058, 0.058, 2.40, 'verdigris', 8, 0.75)
     mesh.drum(x, y, floor + 2.89, 0.14, 0.14, 0.12, 'gold', 8)
-    lantern(mesh, x, y, floor + 2.94, color, lantern_scale)
+    _add_lantern_parts(mesh, x, y, floor + 2.94, color, lantern_scale)
 
 
 def lamp(mesh, x, y, floor, color='amber', collide=True):
     if collide and mesh.layout is not None:
         mesh.layout.circles.append((x, y, 0.26, floor, floor + 2.91))
+    if mesh.inst_col is not None and mesh.archetypes is not None and color in mesh.archetypes.lamps:
+        mesh.spawn(mesh.archetypes.lamps[color], 'lm', (x, y, floor))
+        return
     _add_street_lamp_parts(mesh, x, y, floor, color)
 
 
@@ -1148,6 +1338,97 @@ def build_street_lamp_datablock(materials, glow='amber'):
     return m.to_datablock(materials)
 
 
+def build_lantern_datablock(materials, color='amber'):
+    m = Mesh(f'Archetype | Lantern_{color}')
+    _add_lantern_parts(m, 0, 0, 0, color, 1.0)
+    return m.to_datablock(materials)
+
+
+def build_rail_post_datablock(materials, lamp_color=None):
+    tag = f'Capped_{lamp_color}' if lamp_color else 'Plain'
+    m = Mesh(f'Archetype | RailPost_{tag}')
+    m.box(0, 0, 0.48, 0.13, 0.13, 0.96, 'iron')
+    if lamp_color:
+        m.box(0, 0, 1.03, 0.14, 0.14, 0.14, lamp_color)
+    return m.to_datablock(materials)
+
+
+def build_rail_post_run_datablock(materials, count, lamp_color, spacing=_RAIL_RUN_SPACING):
+    m = Mesh(f'Archetype | RailRun{count}_{lamp_color}')
+    for k in range(count):
+        u = k * spacing
+        m.box(u, 0, 0.48, 0.13, 0.13, 0.96, 'iron')
+        if k % 2 == 0:
+            m.box(u, 0, 1.03, 0.14, 0.14, 0.14, lamp_color)
+    return m.to_datablock(materials)
+
+
+def build_fountain_datablock(materials, radius=2.1, accent='aqua'):
+    m = Mesh(f'Archetype | Fountain_{accent}')
+    local_rng = random.Random(31041 + sum(ord(c) for c in accent))
+    _add_fountain_parts(m, 0, 0, 0, radius, accent, rng=local_rng)
+    return m.to_datablock(materials)
+
+
+def build_planter_datablock(materials, w=1.3):
+    m = Mesh('Archetype | Planter')
+    local_rng = random.Random(42073)
+    _add_planter_parts(m, 0, 0, 0, 0.0, w, rng=local_rng)
+    return m.to_datablock(materials)
+
+
+def build_pergola_post_datablock(materials):
+    m = Mesh('Archetype | PergolaPost')
+    _add_pergola_post_parts(m, 0, 0, 0, 0.0)
+    return m.to_datablock(materials)
+
+
+def build_pergola_datablock(materials, w, d, accent, fairy):
+    m = Mesh(f'Archetype | Pergola_{accent}_{fairy}')
+    hw, hd = w * 0.5, d * 0.5
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            _add_pergola_post_parts(m, sx * hw, sy * hd, 0.0, 0.0)
+    _add_pergola_canopy_parts(m, 0, 0, 0, w, d, 0.0, accent, fairy)
+    return m.to_datablock(materials)
+
+
+def build_flower_cluster_datablock(materials, count, base_size, seed):
+    m = Mesh(f'Archetype | Flowers_{count}')
+    local_rng = random.Random(seed)
+    _add_flowers_parts(m, 0, 0, 0, base_size, count, rng=local_rng)
+    return m.to_datablock(materials)
+
+
+def _add_market_stall_parts(mesh, x, y, z, cloth):
+    mesh.box(x, y, z + 0.40, 2.32, 1.29, 0.80, 'slate')
+    mesh.box(x, y, z + 0.82, 2.56, 1.56, 0.115, 'sand')
+    mesh.box(x, y - 0.67, z + 0.39, 2.10, 0.09, 0.55, cloth)
+    for s in (-1, 1):
+        for a in (-1, 1):
+            mesh.box(x + s * 1.16, y + a * 0.68, z + 1.14, 0.10, 0.10, 2.28, 'bronze')
+    for i in range(8):
+        a = x + (i - 4) * 0.36
+        b = a + 0.365
+        for side in (-1, 1):
+            low = y - 0.95 if side < 0 else y
+            high = y if side < 0 else y + 0.95
+            f = z + 2.14 if side < 0 else z + 2.46
+            r = z + 2.46 if side < 0 else z + 2.14
+            lower = [(a, low, f), (b, low, f), (b, high, r), (a, high, r)]
+            mesh.prism(lower, [(u, v, h + 0.065) for u, v, h in lower], cloth if i % 2 else 'ivory')
+    for i, xx in enumerate((x - 0.74, x, x + 0.74)):
+        mesh.drum(xx, y - 0.12, z + 0.92, 0.33, 0.245, 0.12, 'bronze', 8, 0.85)
+        mesh.gem(xx, y - 0.12, z + 1.07, 0.22, 0.18, 0.14, ('petal3', 'mint', 'coral')[i], 6, 3)
+    _add_lantern_parts(mesh, x + 0.86, y - 0.62, z + 1.75, 'peach', 0.52)
+
+
+def build_market_stall_datablock(materials, cloth):
+    m = Mesh(f'Archetype | MarketStall_{cloth}')
+    _add_market_stall_parts(m, 0, 0, 0, cloth)
+    return m.to_datablock(materials)
+
+
 def build_enterable_house_archetype(materials, spec):
     """
     Creates ONE shared Blender Mesh datablock for a fully hollow, enterable, furnished Coco house!
@@ -1495,10 +1776,31 @@ class Archetypes:
 
     def __init__(self, materials):
         self.materials = materials
+        self._id_counter = 0
         self.bench = build_bench_datablock(materials)
         self.bistro = build_bistro_set_datablock(materials)
         self.gazebo_bench = build_gazebo_bench_datablock(materials)
         self.lamps = {c: build_street_lamp_datablock(materials, c) for c in ('amber', 'aqua', 'peach', 'fuchsia')}
+        self.lanterns = {c: build_lantern_datablock(materials, c) for c in ('amber', 'aqua', 'peach')}
+        rail_colors = ('aqua', 'amber', 'peach', 'fuchsia', 'neon-gold')
+        self.rail_post_capped = {c: build_rail_post_datablock(materials, c) for c in rail_colors}
+        self.rail_post_runs = {
+            n: {c: build_rail_post_run_datablock(materials, n, c) for c in rail_colors}
+            for n in (2, 3, 4, 5, 8)
+        }
+        self.fountains = {acc: (2.1, build_fountain_datablock(materials, 2.1, acc)) for acc in ('aqua', 'amber', 'fuchsia')}
+        self.planter = (1.3, build_planter_datablock(materials, 1.3))
+        self.pergola_post = build_pergola_post_datablock(materials)
+        self.pergolas = {
+            ('neon-gold', 'amber'): (8.2, 3.6, build_pergola_datablock(materials, 8.2, 3.6, 'neon-gold', 'amber')),
+            ('neon-gold', 'fuchsia'): (7.2, 5.2, build_pergola_datablock(materials, 7.2, 5.2, 'neon-gold', 'fuchsia')),
+        }
+        self.flower_clusters = {
+            6: (0.24, build_flower_cluster_datablock(materials, 6, 0.24, 61001)),
+            12: (0.28, build_flower_cluster_datablock(materials, 12, 0.28, 61002)),
+            18: (0.32, build_flower_cluster_datablock(materials, 18, 0.32, 61003)),
+        }
+        self.market_stalls = {c: build_market_stall_datablock(materials, c) for c in ('indigo', 'pink', 'teal')}
         self.houses = []
         self.wide_houses = []
         for spec in HOUSE_SPECS:
@@ -1515,6 +1817,11 @@ class Archetypes:
         self.clusters = build_barrio_cluster_archetypes(materials, count=6)
         self.spire_radii = [max(sqrt(v.co.x ** 2 + v.co.y ** 2) for v in db.vertices) for db in self.spires]
         self.cluster_radii = [max(sqrt(v.co.x ** 2 + v.co.y ** 2) for v in db.vertices) for db in self.clusters]
+
+    def next_id(self):
+        val = self._id_counter
+        self._id_counter += 1
+        return val
 
 
 def place_enterable_house(collection, layout, archetypes, x, y, z, angle=0.0, wide=False,
