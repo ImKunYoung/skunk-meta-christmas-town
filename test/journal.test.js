@@ -78,7 +78,7 @@ test('loadProgress handles corrupt JSON gracefully', () => {
 
 test('spotCategory maps every district landmark kind to a valid filter category', () => {
   const allowed = new Set(['transit', 'cafes', 'shrines', 'shops']);
-  assert.equal(spots.length, 80);
+  assert.equal(spots.length, 84);
   for (const spot of spots) {
     const cat = spotCategory(spot.kind);
     assert.ok(allowed.has(cat), `Unexpected category ${cat} for spot kind ${spot.kind}`);
@@ -158,7 +158,7 @@ test('districtOf, nearestTransitPlatform, and groupByDistrict work across all sp
 
   const grouped = groupByDistrict(spots, (s) => districtOf(s.x, s.north, s.floor));
   const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
-  assert.equal(total, 80);
+  assert.equal(total, 84);
 });
 
 test('loadProgress and saveProgress persist all 13 physical transit terminal spot IDs', () => {
@@ -761,6 +761,82 @@ test('finishNpcTalk wired to createNpcSystem().talk delivers EN and KO context.r
     fallbackAgent.lineCursor = 1;
     triggerFallback();
     assert.equal(fallbackTalkCalls[1].repeat, false);
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('finishNpcTalk unlocks Talk 1 context.repeat for syncMetNpcs-restored residents and resumes core and district lines', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
+
+  const prevLocale = getLocale();
+  try {
+    withMockDom(({ namesContainer }) => {
+      for (const locale of ['en', 'ko']) {
+        setLocale(locale);
+        const scene = new THREE.Scene();
+        const npcSystem = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+        const target = npcSystem.getAgents()[0];
+        const localized = localizeNpc(target.def, locale);
+        const metNpcs = new Set([target.id]);
+        npcSystem.syncMetNpcs(metNpcs);
+
+        const toasts = [];
+        const sandbox = {
+          self: { x: target.x + 1, north: target.north, floor: target.floor, angle: 0 },
+          activeAction: { type: 'npc', npc: target },
+          place: 'Arrival Gate',
+          regionAt: () => ['Arrival Gate'],
+          discoveredSpots: new Set(['arrival-checkpoint', 'cenote-cave']),
+          metNpcs,
+          npcs,
+          NPC_TALK_CELEBRATE: {},
+          world: {
+            npcs: npcSystem,
+            alebrijes: { hasNearby: () => true },
+            celebrate: () => {},
+          },
+          cocoAudio: { playNpcTalkChime: () => {} },
+          persistJournalProgress: () => {},
+          districtMap: { syncProgress: () => {} },
+          getLocale,
+          hasNpcDialogue: () => true,
+          localizeNpc,
+          t,
+          showToast: (title, detail) => toasts.push({ title, detail }),
+        };
+
+        const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+        // Talk 1 on restored met resident plays context.repeat once
+        triggerInteraction();
+        assert.equal(
+          toasts[0].detail,
+          localized.context.repeat,
+          `expected ${locale} context.repeat on Talk 1 for restored met resident`,
+        );
+        assert.equal(target.lineCursor, 0);
+
+        // Talk 2 plays lines[0], Talk 3 plays context.district, Talks 4-5 finish lines[1] and lines[2]
+        triggerInteraction();
+        assert.equal(toasts[1].detail, localized.lines[0]);
+        assert.equal(target.lineCursor, 1);
+
+        triggerInteraction();
+        assert.equal(toasts[2].detail, localized.context.district);
+        assert.equal(target.lineCursor, 1);
+
+        triggerInteraction();
+        assert.equal(toasts[3].detail, localized.lines[1]);
+        assert.equal(target.lineCursor, 2);
+
+        triggerInteraction();
+        assert.equal(toasts[4].detail, localized.lines[2]);
+        assert.equal(target.lineCursor, 3);
+      }
+    });
   } finally {
     setLocale(prevLocale);
   }

@@ -77,6 +77,7 @@ const CELEBRATION_REACT_DIST_SQ = 18 * 18;
 const TRANSIT_REACT_DIST_SQ = 20 * 20;
 const REACT_FLOOR_TOL = 1.8;
 const REACT_COOLDOWN_PAD = 0.8;
+const ALEBRIJE_COOLDOWN_TALKS = 2;
 const DEFAULT_PATHFINDER_OPTIONS = {
   maxExpansions: 4000,
   padding: 10,
@@ -302,6 +303,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const agents = [];
   const agentsById = new Map();
   const musicalAgents = [];
+  let alebrijeCooldown = 0;
   const batcher = createInstancedBatcher(scene, { colorMaterial: coatMat });
   const getBucketIndex = (geo, mat) => batcher.registerBucket(geo, mat);
 
@@ -348,6 +350,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       coatColor: new THREE.Color(def.color),
       label,
       met: false,
+      restoredMet: false,
+      _talked: false,
       isMusical,
       isMoving,
       seg: 0,
@@ -1143,22 +1147,38 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     const loc = localizeNpc(agent.def);
     const lines = loc.lines;
     const coreDone = agent.lineCursor >= lines.length;
+    const isRestoredRepeat =
+      Boolean(agent.restoredMet) &&
+      agent.lineCursor === 0 &&
+      Boolean(context) &&
+      Boolean(loc.context?.repeat) &&
+      (context.repeat ?? true);
     const canServeContext =
       agent.lineCursor > 0 &&
       context &&
       loc.context &&
       (coreDone || (!agent._lastWasCtx && (agent._coreCtxCount ?? 0) < 1));
     let text;
-    if (canServeContext) {
+    let servedAlebrije = false;
+    if (isRestoredRepeat) {
+      if (!agent._sc) agent._sc = new Set();
+      const tag = `${getLocale()}:repeat`;
+      if (!agent._sc.has(tag)) {
+        agent._sc.add(tag);
+        text = loc.context.repeat;
+        agent._lastWasCtx = true;
+      }
+      agent.restoredMet = false;
+    } else if (canServeContext) {
       if (!agent._sc) agent._sc = new Set();
       const locKey = getLocale();
       const hits = {
-        alebrije: context.alebrije,
+        district: context.district || context.area,
         discovered:
           context.discovered ||
           context.discoveredCount > 0 ||
           (context.discoveredSpots?.size ?? context.discoveredSpots?.length ?? 0) > 0,
-        district: context.district || context.area,
+        alebrije: Boolean(context.alebrije) && alebrijeCooldown === 0,
         repeat: coreDone && (context.repeat ?? true),
       };
       for (const k in hits) {
@@ -1167,6 +1187,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           agent._sc.add(tag);
           text = loc.context[k];
           agent._lastWasCtx = true;
+          if (k === 'alebrije') servedAlebrije = true;
           if (!coreDone) agent._coreCtxCount = (agent._coreCtxCount ?? 0) + 1;
           break;
         }
@@ -1180,6 +1201,15 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         text = '';
       }
       agent._lastWasCtx = false;
+    }
+    if (text) {
+      agent._talked = true;
+      agent.restoredMet = false;
+      if (servedAlebrije) {
+        alebrijeCooldown = ALEBRIJE_COOLDOWN_TALKS;
+      } else if (alebrijeCooldown > 0) {
+        alebrijeCooldown -= 1;
+      }
     }
     return { name: loc.name, role: loc.role, text, prop: agent.def.prop, sound: agent.def.sound };
   }
@@ -1198,6 +1228,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         a.label.setAttribute?.('data-met', isMet ? 'true' : 'false');
         invalidateNameplateSize(a.label);
       }
+      a.restoredMet = isMet && a.lineCursor === 0 && !a._talked;
     }
   }
 

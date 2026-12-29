@@ -35,8 +35,14 @@ export function matchesSpotSearch(spot, query) {
   const ko = localizeSpot(spot, 'ko');
   return matchesSearchFields(query, [
     spot?.name,
+    spot?.subtitle,
+    spot?.action,
     en?.name,
+    en?.subtitle,
+    en?.action,
     ko?.name,
+    ko?.subtitle,
+    ko?.action,
     ...districtSearchFields(spot?.district),
   ]);
 }
@@ -47,8 +53,11 @@ export function matchesEventSearch(ev, query) {
   const ko = localizeEvent(ev, 'ko');
   return matchesSearchFields(query, [
     ev?.title,
+    ev?.detail,
     en?.title,
+    en?.detail,
     ko?.title,
+    ko?.detail,
     ...districtSearchFields(ev?.district),
   ]);
 }
@@ -71,6 +80,10 @@ export function matchesAlebrijeSearch(alebrije, query) {
   if (!normalizeSearchQuery(query)) return true;
   const en = localizeAlebrije(alebrije, 'en');
   const ko = localizeAlebrije(alebrije, 'ko');
+  const staticDistrictFields =
+    alebrije?.staticDistrict && alebrije.staticDistrict !== alebrije?.district
+      ? districtSearchFields(alebrije.staticDistrict)
+      : [];
   return matchesSearchFields(query, [
     alebrije?.name,
     alebrije?.archetype,
@@ -81,6 +94,7 @@ export function matchesAlebrijeSearch(alebrije, query) {
     ko?.archetype,
     ko?.lore,
     ...districtSearchFields(alebrije?.district),
+    ...staticDistrictFields,
   ]);
 }
 

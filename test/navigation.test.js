@@ -2374,6 +2374,46 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
       spotId: 'casa-e6-hearth',
       overlayId: 'casa-hearth-e6',
     },
+    {
+      region: 'West Terrace 2 Casa',
+      floor: 1.8,
+      terraceStart: [-36.05, 160.2],
+      roomCenter: [-36.05, 164.15],
+      eventId: 'evt-casa-w2-hearth',
+      benchId: 'casa-w2-hearth-bench',
+      spotId: 'casa-w2-hearth',
+      overlayId: 'casa-hearth-w2',
+    },
+    {
+      region: 'East Terrace 2 Casa',
+      floor: 1.8,
+      terraceStart: [85.11, 199.2],
+      roomCenter: [85.11, 203.15],
+      eventId: 'evt-casa-e2-hearth',
+      benchId: 'casa-e2-hearth-bench',
+      spotId: 'casa-e2-hearth',
+      overlayId: 'casa-hearth-e2',
+    },
+    {
+      region: 'Sendero de los Alebrijes Casa',
+      floor: 8.8473,
+      terraceStart: [-120.89, 245.73],
+      roomCenter: [-125.61, 245.2],
+      eventId: 'evt-casa-alebrijes-hearth',
+      benchId: 'casa-alebrijes-hearth-bench',
+      spotId: 'casa-alebrijes-hearth',
+      overlayId: 'casa-hearth-alebrijes',
+    },
+    {
+      region: 'Camino del Panteón Casa',
+      floor: 10.3731,
+      terraceStart: [-0.36, 228.04],
+      roomCenter: [-5.01, 229.04],
+      eventId: 'evt-casa-panteon-hearth',
+      benchId: 'casa-panteon-hearth-bench',
+      spotId: 'casa-panteon-hearth',
+      overlayId: 'casa-hearth-panteon',
+    },
   ];
 
   for (const anchor of casaAnchors) {
@@ -2570,7 +2610,7 @@ test('Terrace 6 summit skywalks allow continuous walking from n=158 to n=240.15 
   }
 });
 
-test('derived runtime colliders block all 112 solid overlay prop footprints and all 34 runtime benches on both client and server', () => {
+test('derived runtime colliders block all 124 solid overlay prop footprints and all 38 runtime benches on both client and server', () => {
   const solidProps = [];
   for (const overlay of district.overlays) {
     if (overlay.kind === 'lantern-pavilion') {
@@ -2680,11 +2720,11 @@ test('derived runtime colliders block all 112 solid overlay prop footprints and 
 
   assert.equal(
     solidProps.length,
-    112,
-    'expected 112 solid overlay prop footprints across 20 overlays',
+    124,
+    'expected 124 solid overlay prop footprints across 24 overlays',
   );
 
-  // Verify server navigation (shared/navigation.js) blocks all 112 solid overlay props.
+  // Verify server navigation (shared/navigation.js) blocks all 124 solid overlay props.
   for (const prop of solidProps) {
     assert.equal(
       canStand(prop.x, prop.north, prop.floor),
@@ -2693,9 +2733,9 @@ test('derived runtime colliders block all 112 solid overlay prop footprints and 
     );
   }
 
-  // Verify server navigation blocks all 34 runtime: true benches.
+  // Verify server navigation blocks all 38 runtime: true benches.
   const runtimeBenches = district.benches.filter((b) => b.runtime);
-  assert.equal(runtimeBenches.length, 34, 'expected 34 runtime benches');
+  assert.equal(runtimeBenches.length, 38, 'expected 38 runtime benches');
   for (const b of runtimeBenches) {
     assert.equal(
       canStand(b.x, b.north, b.floor),

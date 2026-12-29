@@ -12,7 +12,9 @@ import {
   EVENT_EN,
   getLocale,
   hasDistrictKoData,
+  hasLocaleData,
   hasNpcDialogue,
+  loadAllLocaleData,
   loadDistrictKo,
   loadNpcDialogue,
   localizeAlebrije,
@@ -31,6 +33,7 @@ import {
   NPC_EN,
   NPC_KO,
   registerDistrictKoData,
+  registerLocaleData,
   registerNpcDialogue,
   SPOT_EN,
   SPOT_KO,
@@ -41,7 +44,7 @@ import {
   t,
   toggleLocale,
 } from '../src/i18n.js';
-import { matchesAlebrijeSearch, matchesEventSearch } from '../src/search.js';
+import { matchesAlebrijeSearch, matchesEventSearch, matchesSpotSearch } from '../src/search.js';
 
 const HANGUL = /[가-힣]/;
 
@@ -157,7 +160,7 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
 });
 
 test('every street event in shared/district.json has complete EN and clean KO localization', () => {
-  assert.equal(district.events.length, 107);
+  assert.equal(district.events.length, 111);
   assert.deepEqual(
     Object.keys(EVENT_EN).sort(),
     district.events.map((e) => e.id).sort(),
@@ -229,7 +232,7 @@ test('every alebrije in shared/district.json has complete EN and KO name, lore, 
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 80);
+  assert.equal(district.spots.length, 84);
   const spotIds = district.spots.map((s) => s.id).sort();
   assert.deepEqual(
     Object.keys(SPOT_EN).sort(),
@@ -285,7 +288,7 @@ test('all entity locale overlay maps contain zero stale keys absent from shared/
 });
 
 test('every bench has complete EN and KO localization with zero untranslated names', () => {
-  assert.equal(district.benches.length, 210);
+  assert.equal(district.benches.length, 214);
   assert.ok(Object.keys(BENCH_NAME_KO).length > 0, 'Expected custom BENCH_NAME_KO entries');
   const koBenches = district.benches.filter((b) => HANGUL.test(b.name));
   assert.equal(koBenches.length, 36);
@@ -1534,45 +1537,54 @@ test('compacted spots, NPCs, events, and alebrijes localize cleanly in EN before
       assert.ok(en.title.length > 0 && en.detail.length > 0);
       assert.equal(matchesEventSearch(ev, en.title), true);
       const koBefore = localizeEvent(ev, 'ko');
-      assert.equal(typeof koBefore.title, 'string');
-      assert.equal(typeof koBefore.detail, 'string');
+      assert.ok(koBefore.title.length > 0, `Expected non-empty KO fallback title for ${ev.id}`);
+      assert.ok(koBefore.detail.length > 0, `Expected non-empty KO fallback detail for ${ev.id}`);
     }
     for (const al of strippedAlebrijes) {
       const en = localizeAlebrije(al, 'en');
       assert.ok(en.name.length > 0 && en.lore.length > 0);
       assert.equal(matchesAlebrijeSearch(al, en.name), true);
       const koBefore = localizeAlebrije(al, 'ko');
-      assert.equal(typeof koBefore.name, 'string');
-      assert.equal(typeof koBefore.lore, 'string');
+      assert.ok(koBefore.name.length > 0, `Expected non-empty KO fallback name for ${al.id}`);
+      assert.ok(koBefore.lore.length > 0, `Expected non-empty KO fallback lore for ${al.id}`);
     }
 
-    // loadDistrictKo clears failed promise cache so a subsequent retry succeeds.
+    // loadDistrictKo retries transient failures up to the configured cap and clears failed promise cache so a subsequent retry succeeds.
     let attempts = 0;
     await assert.rejects(
       () =>
-        loadDistrictKo(async () => {
-          attempts += 1;
-          throw new Error('simulated district-ko failure');
-        }),
+        loadDistrictKo(
+          async () => {
+            attempts += 1;
+            throw new Error('simulated district-ko failure');
+          },
+          { retryDelayMs: 0 },
+        ),
       /simulated district-ko failure/,
     );
-    assert.equal(attempts, 1);
+    assert.equal(attempts, 3);
     assert.equal(hasDistrictKoData(), false);
 
-    const loaded = await loadDistrictKo(async () => {
-      attempts += 1;
-      return koPayload;
-    });
-    assert.equal(attempts, 2);
+    const loaded = await loadDistrictKo(
+      async () => {
+        attempts += 1;
+        return koPayload;
+      },
+      { retryDelayMs: 0 },
+    );
+    assert.equal(attempts, 4);
     assert.equal(loaded, koPayload);
     assert.equal(hasDistrictKoData(), true);
 
     // Subsequent call returns cached data without re-invoking loader.
-    const cached = await loadDistrictKo(async () => {
-      attempts += 1;
-      throw new Error('should not re-fetch cached district-ko');
-    });
-    assert.equal(attempts, 2);
+    const cached = await loadDistrictKo(
+      async () => {
+        attempts += 1;
+        throw new Error('should not re-fetch cached district-ko');
+      },
+      { retryDelayMs: 0 },
+    );
+    assert.equal(attempts, 4);
     assert.equal(cached, koPayload);
 
     // After loadDistrictKo(): every stripped NPC uses loaded NPC_KO overlay and every event/alebrije matches full Korean copy.
@@ -1596,6 +1608,153 @@ test('compacted spots, NPCs, events, and alebrijes localize cleanly in EN before
       assert.equal(ko.name, district.alebrijes[i].name);
       assert.equal(ko.lore, district.alebrijes[i].lore);
       assert.equal(matchesAlebrijeSearch(strippedAlebrijes[i], ko.name), true);
+    }
+  } finally {
+    registerDistrictKoData(null);
+  }
+});
+
+test('localizeEvent provides non-empty fallbacks before any locale chunk loads and loadDistrictKo recovers or falls back to EN', async () => {
+  const prevLocale = getLocale();
+  const strippedEvents = district.events.map(({ title: _t, detail: _d, ...rest }) => rest);
+  const koPayload = {
+    events: Object.fromEntries(
+      district.events.map((e) => [e.id, { title: e.title, detail: e.detail }]),
+    ),
+    alebrijes: {},
+  };
+
+  try {
+    // 1. Before any locale data or district-ko loads: humanized ev.id or district fallback prevents blank titles.
+    registerDistrictKoData(null);
+    registerLocaleData(null);
+    assert.equal(hasLocaleData('en'), false);
+    for (const ev of strippedEvents) {
+      const koEmpty = localizeEvent(ev, 'ko');
+      assert.ok(
+        koEmpty.title.length > 0,
+        `Expected non-empty humanized title for ${ev.id} before locale data loads`,
+      );
+      const enEmpty = localizeEvent(ev, 'en');
+      assert.ok(
+        enEmpty.title.length > 0,
+        `Expected non-empty humanized EN title for ${ev.id} before locale data loads`,
+      );
+    }
+    assert.equal(
+      localizeEvent({ id: '', district: 'Marigold Bridge' }, 'ko').title,
+      'Marigold Bridge',
+    );
+
+    // 2. Transient fetch errors recover automatically within bounded retries.
+    let transientAttempts = 0;
+    const recovered = await loadDistrictKo(
+      async () => {
+        transientAttempts += 1;
+        if (transientAttempts < 3) {
+          throw new Error(`transient failure ${transientAttempts}`);
+        }
+        return koPayload;
+      },
+      { maxRetries: 2, retryDelayMs: 0 },
+    );
+    assert.equal(transientAttempts, 3);
+    assert.equal(recovered, koPayload);
+    assert.equal(hasDistrictKoData(), true);
+
+    // 3. Exhausted retries in Korean locale clear cache, load EVENT_EN, and notify listeners.
+    registerDistrictKoData(null);
+    registerLocaleData(null);
+    setLocale('ko');
+    let notifications = 0;
+    const unsubscribe = subscribe(() => {
+      notifications += 1;
+    });
+    try {
+      let exhaustedAttempts = 0;
+      await assert.rejects(
+        () =>
+          loadDistrictKo(
+            async () => {
+              exhaustedAttempts += 1;
+              throw new Error('persistent district-ko failure');
+            },
+            { maxRetries: 2, retryDelayMs: 0 },
+          ),
+        /persistent district-ko failure/,
+      );
+      assert.equal(exhaustedAttempts, 3);
+      assert.equal(hasDistrictKoData(), false);
+
+      // Wait for triggered loadLocaleData('en') and notifyListeners() microtasks.
+      for (let i = 0; i < 40 && (!hasLocaleData('en') || notifications === 0); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(hasLocaleData('en'), true, 'Expected English locale data fallback to load');
+      assert.ok(notifications > 0, 'Expected Korean listeners to refresh after EN fallback loads');
+
+      for (const ev of strippedEvents) {
+        const fallback = localizeEvent(ev, 'ko');
+        assert.ok(
+          fallback.title.length > 0,
+          `Expected non-empty title after district-ko failure for ${ev.id}`,
+        );
+        assert.ok(
+          fallback.detail.length > 0,
+          `Expected non-empty detail after district-ko failure for ${ev.id}`,
+        );
+      }
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    registerDistrictKoData(null);
+    await loadAllLocaleData();
+    setLocale(prevLocale);
+  }
+});
+
+test('matchesSpotSearch and matchesEventSearch return results for cultural EN and KO queries', () => {
+  const koPayload = {
+    events: Object.fromEntries(
+      district.events.map((e) => [e.id, { title: e.title, detail: e.detail }]),
+    ),
+    alebrijes: {},
+  };
+  const strippedSpots = district.spots.map(
+    ({ name: _n, subtitle: _s, action: _a, ...rest }) => rest,
+  );
+  const strippedEvents = district.events.map(({ title: _t, detail: _d, ...rest }) => rest);
+
+  registerDistrictKoData(koPayload);
+  try {
+    const culturalQueries = [
+      'pan de muerto',
+      'churro',
+      '츄러스',
+      'mariachi',
+      '마리아치',
+      'cocoa',
+      '핫초코',
+      'slide',
+      '슬라이드',
+      'workout',
+      '운동',
+    ];
+    for (const query of culturalQueries) {
+      const spotHits = strippedSpots.filter((spot) => matchesSpotSearch(spot, query));
+      assert.ok(
+        spotHits.length > 0,
+        `Expected matchesSpotSearch to find landmarks for cultural query "${query}"`,
+      );
+    }
+
+    for (const query of ['pan de muerto', 'mariachi', '마리아치', '핫초코']) {
+      const eventHits = strippedEvents.filter((ev) => matchesEventSearch(ev, query));
+      assert.ok(
+        eventHits.length > 0,
+        `Expected matchesEventSearch to find events by detail for query "${query}"`,
+      );
     }
   } finally {
     registerDistrictKoData(null);
