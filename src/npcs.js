@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getNpcEmojiReactionProfile } from '../shared/chat-reactions.js';
 import {
   canStand as defaultCanStand,
   findStandableOffset as defaultFindStandableOffset,
@@ -53,6 +54,7 @@ const paperMat = stdMat({ color: 0xf5eadc, roughness: 0.7 });
 const coatMat = stdMat({ color: 0xffffff, roughness: 0.72 });
 
 const MUSICAL_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
+const INSTRUMENT_PROPS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas']);
 
 const LABEL_DIST_SQ = 15 * 15;
 const DEFAULT_PLAN_BUDGET_PER_FRAME = 2;
@@ -66,10 +68,10 @@ const TALK_PAUSE_DURATION = 5.0;
 const ENSEMBLE_DIST_SQ = 12 * 12;
 const ENSEMBLE_FLOOR_TOL = 1.5;
 const ENSEMBLE_TEMPO = 4.8;
-const GREET_DIST_SQ = 2.4 * 2.4;
+const GREET_DIST_SQ = 3.2 * 3.2;
 const GREET_FLOOR_TOL = 0.8;
-const GREET_DURATION = 1.6;
-const GREET_COOLDOWN = 14.0;
+const GREET_DURATION = 1.5;
+const GREET_COOLDOWN = 16.0;
 const EMOTE_REACT_DIST_SQ = 10 * 10;
 const CELEBRATION_REACT_DIST_SQ = 18 * 18;
 const TRANSIT_REACT_DIST_SQ = 20 * 20;
@@ -340,6 +342,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       def,
       pieces,
       hasAccordion,
+      hasInstrument: INSTRUMENT_PROPS.has(def.prop),
       coatColor: new THREE.Color(def.color),
       label,
       met: false,
@@ -752,7 +755,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         if (a.isMusical && a.phrasePulse > maxPhrasePulse) maxPhrasePulse = a.phrasePulse;
 
         // Always advance unpaused moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
-        if (canMoveDef(a.def) && a.talkTimer <= 0 && a.greetTimer <= 0) {
+        if (canMoveDef(a.def) && a.talkTimer <= 0 && a.greetTimer <= 0 && a.reactTimer <= 0) {
           if (a.dwellTimer > 0) {
             if (dt > 0) a.dwellTimer = decTimer(a.dwellTimer, dt);
           } else if (dt > 0) {
@@ -854,7 +857,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           if (isBusy(a)) continue;
           for (let j = i + 1; j < agents.length; j++) {
             const b = agents[j];
-            if (isBusy(b) || abs(a.floor - b.floor) > GREET_FLOOR_TOL) continue;
+            if (isBusy(b) || (!a.isMoving && !b.isMoving)) continue;
+            if (abs(a.floor - b.floor) > GREET_FLOOR_TOL) continue;
             const dx = b.x - a.x;
             const dn = b.north - a.north;
             if (dx * dx + dn * dn > GREET_DIST_SQ) continue;
@@ -865,6 +869,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             b.greetYaw = -atan2(-dx, -dn);
             a.waveTimer = max(a.waveTimer, 1.4);
             b.waveTimer = max(b.waveTimer, 1.4);
+            if (a.hasInstrument) {
+              a.phrasePulse = max(a.phrasePulse, 0.55);
+            }
+            if (b.hasInstrument) {
+              b.phrasePulse = max(b.phrasePulse, 0.55);
+            }
             a.dwellTimer = b.dwellTimer = 0;
             break;
           }
@@ -883,11 +893,14 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const greetT = a.greetTimer;
         const dwellT = a.dwellTimer;
         const canMove = canMoveDef(a.def);
-        const moving = canMove && talkT <= 0 && greetT <= 0 && dwellT <= 0 ? 1 : 0;
+        const moving = canMove && talkT <= 0 && greetT <= 0 && reactT <= 0 && dwellT <= 0 ? 1 : 0;
+        const holdingInstrument = talkT <= 0 && a.hasInstrument;
 
         if (dt > 0) {
           let targetHeadYaw = 0;
           let targetHeadPitch = 0;
+          const instrumentWaveNod =
+            holdingInstrument && a.waveTimer > 0 ? sin(time * 8.5 + a.rhythmPhase) * 0.14 : 0;
           if (talkT > 0) {
             a.yaw += shortestAngleDiff(a.tY, a.yaw) * talkYawLerp;
             targetHeadYaw =
@@ -898,11 +911,15 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
               a.yaw += shortestAngleDiff(a.reactYaw, a.yaw) * idleYawLerp;
             }
             targetHeadYaw = clamp(shortestAngleDiff(a.reactYaw, a.yaw), -0.65, 0.65);
-            targetHeadPitch = clamp(a.reactPitch + sin(time * 4.6 + a.stride) * 0.04, -0.35, 0.55);
+            targetHeadPitch = clamp(
+              a.reactPitch + sin(time * 4.6 + a.stride) * 0.04 + instrumentWaveNod,
+              -0.35,
+              0.55,
+            );
           } else if (greetT > 0) {
             a.yaw += shortestAngleDiff(a.greetYaw, a.yaw) * idleYawLerp;
             targetHeadYaw = clamp(shortestAngleDiff(a.greetYaw, a.yaw), -0.55, 0.55);
-            targetHeadPitch = sin(time * 6.0 + a.stride) * 0.12 + 0.04;
+            targetHeadPitch = sin(time * 6.0 + a.stride) * 0.12 + 0.04 + instrumentWaveNod;
           } else {
             if (!canMove) {
               // Stationary lively musician / barista / host sways warmly around derived baseYaw!
@@ -921,9 +938,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
                 if (abs(relYaw) <= 1.57) {
                   targetHeadYaw = clamp(relYaw, -0.65, 0.65);
                   targetHeadPitch = clamp(
-                    atan2(player.floor - a.floor + 0.26, sqrt(pdSq)),
+                    atan2(player.floor - a.floor + 0.26, sqrt(pdSq)) + instrumentWaveNod,
                     -0.25,
-                    0.28,
+                    0.32,
                   );
                   trackedPlayer = true;
                 }
@@ -932,12 +949,13 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             if (!trackedPlayer) {
               if (dwellT > 0) {
                 targetHeadYaw = sin(dwellT * 2.2 + a.stride) * 0.38;
-                targetHeadPitch = sin(dwellT * 1.4 + a.stride) * 0.06;
+                targetHeadPitch = sin(dwellT * 1.4 + a.stride) * 0.06 + instrumentWaveNod;
               } else if (a.isMusical) {
                 targetHeadYaw = sin(a.rhythmPhase * 0.5) * 0.08;
-                targetHeadPitch = sin(a.rhythmPhase) * 0.12;
+                targetHeadPitch = sin(a.rhythmPhase) * 0.12 + instrumentWaveNod;
               } else {
                 targetHeadYaw = sin(time * 0.8 + a.stride) * 0.06;
+                targetHeadPitch = instrumentWaveNod;
               }
             }
           }
@@ -1006,7 +1024,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           } else {
             armRx = sin(time * 2.2 + a.stride) * 0.08;
           }
-          if (a.waveTimer > 0 && side > 0) {
+          if (a.waveTimer > 0 && side > 0 && !holdingInstrument) {
             armRx = -2.35 + sin(time * 14) * 0.35;
             armRz = side * 0.12;
           }
@@ -1192,27 +1210,39 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   }
 
   function reactToEmote(emote, x, north, floor) {
+    const emojiProfile = getNpcEmojiReactionProfile(emote);
     let duration = 1.8;
     let wave = 1.6;
     let pulse = 0.6;
+    let sparkPulse = 0.6;
     let pitchBonus = 0;
-    if (emote === 'wave') {
+    if (emojiProfile) {
+      duration = emojiProfile.duration;
+      wave = emojiProfile.wave;
+      pulse = emojiProfile.pulse;
+      sparkPulse = emojiProfile.sparkPulse;
+      pitchBonus = emojiProfile.pitchBonus;
+    } else if (emote === 'wave') {
       duration = 2.0;
       wave = 1.8;
       pulse = 0.65;
+      sparkPulse = 0.65;
     } else if (emote === 'cheer') {
       duration = 2.4;
       wave = 2.2;
       pulse = 0.85;
+      sparkPulse = 0.85;
       pitchBonus = 0.08;
     } else if (emote === 'clap') {
       duration = 2.0;
       wave = 1.6;
       pulse = 0.75;
+      sparkPulse = 0.75;
     } else if (emote === 'heart') {
       duration = 2.2;
       wave = 1.7;
       pulse = 0.8;
+      sparkPulse = 0.8;
     }
     return applySocialReaction(
       x,
@@ -1222,7 +1252,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       duration,
       wave,
       pulse,
-      pulse,
+      sparkPulse,
       null,
       pitchBonus,
     );
