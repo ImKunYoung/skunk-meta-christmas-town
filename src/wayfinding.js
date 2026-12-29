@@ -18,6 +18,8 @@ export const WAYFINDING_MESSAGES = {
     'follow.disconnectedDetail': '{name} is no longer in the district.',
     'follow.quietTitle': 'Follow ended',
     'follow.quietDetail': '{name} enabled Quiet mode.',
+    'follow.busyTitle': 'Follow ended',
+    'follow.busyDetail': '{name} switched to Busy.',
     'follow.ridingTitle': 'Follow unavailable',
     'follow.ridingDetail': 'Follow mode is unavailable while riding transit.',
     'follow.blockedTitle': 'Path blocked',
@@ -43,6 +45,8 @@ export const WAYFINDING_MESSAGES = {
     'follow.disconnectedDetail': '{name} 님이 도시를 떠났습니다.',
     'follow.quietTitle': '따라가기 종료',
     'follow.quietDetail': '{name} 님이 조용한 모드를 켰습니다.',
+    'follow.busyTitle': '따라가기 종료',
+    'follow.busyDetail': '{name} 님이 바쁨 상태로 전환했습니다.',
     'follow.ridingTitle': '따라가기 불가',
     'follow.ridingDetail': '교통 탑승 중에는 따라가기 모드를 사용할 수 없습니다.',
     'follow.blockedTitle': '경로가 막혀 일시정지됨',
@@ -927,6 +931,10 @@ export function createWayfindingController({
         const detail = wt('follow.quietDetail', { name: prev.name });
         showToast(wt('follow.quietTitle'), detail);
         announcer.announcePolite(detail);
+      } else if (reason === 'busy') {
+        const detail = wt('follow.busyDetail', { name: prev.name });
+        showToast(wt('follow.busyTitle'), detail);
+        announcer.announcePolite(detail);
       } else {
         announcer.announcePolite(wt('follow.stoppedAnnounce', { name: prev.name }));
       }
@@ -1021,8 +1029,12 @@ export function createWayfindingController({
       stopFollowing({ reason: 'disconnected', clearWaypoint: true });
       return;
     }
-    if (!projectVisitorAvailability(target, { blockedPeers }).canFollow) {
-      stopFollowing({ reason: 'quiet', clearWaypoint: true });
+    const availability = projectVisitorAvailability(target, { blockedPeers });
+    if (!availability.canFollow) {
+      stopFollowing({
+        reason: availability.unavailableReason === 'busy' ? 'busy' : 'quiet',
+        clearWaypoint: true,
+      });
       return;
     }
     if (!canStand(target.x, target.north, target.floor)) {
@@ -1169,6 +1181,13 @@ export function createWayfindingController({
     handlePeerQuiet(id, enabled) {
       if (enabled && followState?.id === id) {
         stopFollowing({ reason: 'quiet', clearWaypoint: true });
+      }
+    },
+    handlePeerBusy(id, enabled) {
+      if (enabled && followState?.id === id) {
+        const target = getOthers().get(id);
+        const reason = target?.quietMode ? 'quiet' : 'busy';
+        stopFollowing({ reason, clearWaypoint: true });
       }
     },
     setPhotoMode(active) {

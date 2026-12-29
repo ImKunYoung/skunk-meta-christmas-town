@@ -2253,11 +2253,7 @@ export function createHudSession(bridge) {
       if (availability.canMessage) {
         canReply = true;
       } else {
-        unavailableReason = availability.blocked
-          ? 'blocked'
-          : availability.quiet
-            ? 'quiet'
-            : 'unavailable';
+        unavailableReason = availability.unavailableReason ?? 'unavailable';
         unavailableName = target.name;
       }
     } else {
@@ -2478,6 +2474,7 @@ export function createHudSession(bridge) {
       return name ? t('chat.recipientBlocked', { name }) : t('chat.recipientUnavailable');
     }
     if (reason === 'quiet') return t('quiet.unavailableTitle');
+    if (reason === 'busy') return t('presence.busyUnavailableTitle');
     if (reason === 'offline') return t('chat.recipientOffline');
     return t('chat.recipientUnavailable');
   }
@@ -2499,12 +2496,7 @@ export function createHudSession(bridge) {
     }
     const availability = projectVisitorAvailability(target, { blockedPeers });
     if (!availability.canMessage) {
-      const reason = availability.blocked
-        ? 'blocked'
-        : availability.quiet
-          ? 'quiet'
-          : 'unavailable';
-      reportUnavailableDm(reason, target.name);
+      reportUnavailableDm(availability.unavailableReason ?? 'unavailable', target.name);
       return;
     }
     setChatTarget(target, { announce: true });
@@ -6011,7 +6003,22 @@ export function createHudSession(bridge) {
   function updateRosterRowVoice(row, player) {
     const own = Boolean(self && self.id === player.id);
     const availability = projectVisitorAvailability(player, { own, blockedPeers });
-    const { blocked, quiet, canLocate, canFollow, canJump, canMessage, canRing } = availability;
+    const {
+      blocked,
+      quiet,
+      unavailableReason,
+      canLocate,
+      canFollow,
+      canJump,
+      canMessage,
+      canRing,
+    } = availability;
+    const unavailableTitle =
+      unavailableReason === 'quiet'
+        ? t('quiet.unavailableTitle')
+        : unavailableReason === 'busy'
+          ? t('presence.busyUnavailableTitle')
+          : '';
     const rosterLocaleKey = getRosterLocaleKey();
     const refreshStatic = row.staticLocale !== rosterLocaleKey || row.staticName !== player.name;
     const range = syncRosterRowRange({
@@ -6067,8 +6074,10 @@ export function createHudSession(bridge) {
       row.socialActionsRow.hidden = blocked;
     }
     if (row.quietNote) {
-      row.quietNote.hidden = !quiet || blocked;
-      if (refreshStatic) row.quietNote.textContent = t('quiet.unavailableTitle');
+      row.quietNote.hidden = !unavailableTitle;
+      if (unavailableTitle && row.quietNote.textContent !== unavailableTitle) {
+        row.quietNote.textContent = unavailableTitle;
+      }
     }
     if (row.muteButton) {
       const muteAria = t('hud.mutePeerAria', { name: player.name });
@@ -6111,11 +6120,13 @@ export function createHudSession(bridge) {
       row.followBtn.disabled = !canFollow && !followingPeer;
       row.followBtn.setAttribute('aria-pressed', String(followingPeer));
       row.followBtn.textContent = followingPeer ? t('follow.active') : t('follow.action');
-      if (quiet && !blocked && !followingPeer) {
-        row.followBtn.title = t('quiet.unavailableTitle');
+      if (unavailableTitle && !followingPeer) {
+        row.followBtn.title = unavailableTitle;
         row.followBtn.setAttribute(
           'aria-label',
-          t('follow.actionQuietAria', { name: player.name }),
+          t(unavailableReason === 'busy' ? 'follow.actionBusyAria' : 'follow.actionQuietAria', {
+            name: player.name,
+          }),
         );
       } else {
         row.followBtn.removeAttribute('title');
@@ -6131,11 +6142,13 @@ export function createHudSession(bridge) {
       row.jumpBtn.hidden = blocked;
       row.jumpBtn.disabled = !canJump;
       if (refreshStatic) row.jumpBtn.textContent = t('teleport.jumpTo');
-      if (quiet && !blocked) {
-        row.jumpBtn.title = t('quiet.unavailableTitle');
+      if (unavailableTitle) {
+        row.jumpBtn.title = unavailableTitle;
         row.jumpBtn.setAttribute(
           'aria-label',
-          t('teleport.jumpToQuietAria', { name: player.name }),
+          t(unavailableReason === 'busy' ? 'teleport.jumpToBusyAria' : 'teleport.jumpToQuietAria', {
+            name: player.name,
+          }),
         );
       } else {
         row.jumpBtn.removeAttribute('title');
@@ -6146,11 +6159,13 @@ export function createHudSession(bridge) {
       row.messageBtn.hidden = blocked;
       row.messageBtn.disabled = !canMessage;
       if (refreshStatic) row.messageBtn.textContent = t('roster.message');
-      if (quiet && !blocked) {
-        row.messageBtn.title = t('quiet.unavailableTitle');
+      if (unavailableTitle) {
+        row.messageBtn.title = unavailableTitle;
         row.messageBtn.setAttribute(
           'aria-label',
-          t('roster.messageQuietAria', { name: player.name }),
+          t(unavailableReason === 'busy' ? 'roster.messageBusyAria' : 'roster.messageQuietAria', {
+            name: player.name,
+          }),
         );
       } else {
         row.messageBtn.removeAttribute('title');
@@ -6161,9 +6176,14 @@ export function createHudSession(bridge) {
       row.ringBtn.hidden = blocked;
       row.ringBtn.disabled = !canRing;
       if (refreshStatic && row.ringLabel) row.ringLabel.textContent = t('roster.ring');
-      if (quiet && !blocked) {
-        row.ringBtn.title = t('quiet.unavailableTitle');
-        row.ringBtn.setAttribute('aria-label', t('roster.ringQuietAria', { name: player.name }));
+      if (unavailableTitle) {
+        row.ringBtn.title = unavailableTitle;
+        row.ringBtn.setAttribute(
+          'aria-label',
+          t(unavailableReason === 'busy' ? 'roster.ringBusyAria' : 'roster.ringQuietAria', {
+            name: player.name,
+          }),
+        );
       } else {
         row.ringBtn.removeAttribute('title');
         row.ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: player.name }));
@@ -7058,7 +7078,7 @@ export function createHudSession(bridge) {
       if (wasBusy !== isBusy) {
         const row = rosterRows.get(id);
         if (row) updateRosterRowVoice(row, peer);
-        if (isBusy) wayfinding?.handlePeerQuiet?.(id, true);
+        if (isBusy) wayfinding?.handlePeerBusy?.(id, true);
       }
     }
     if (self && id === self.id) {
@@ -7908,7 +7928,19 @@ export function createHudSession(bridge) {
         ariaLabel: t('teleport.jumpToAria', { name: fromName }),
         onAction: () => {
           const current = others.get(fromId);
-          if (!current || !projectVisitorAvailability(current, { blockedPeers }).canJump) {
+          if (!current) {
+            showToast(t('teleport.rejectedTitle'), t('teleport.playerUnavailableDetail'));
+            return;
+          }
+          const availability = projectVisitorAvailability(current, { blockedPeers });
+          if (!availability.canJump) {
+            const detail =
+              availability.unavailableReason === 'quiet'
+                ? t('teleport.targetQuietDetail')
+                : availability.unavailableReason === 'busy'
+                  ? t('teleport.targetBusyDetail')
+                  : t('teleport.targetUnavailableDetail');
+            showToast(t('teleport.rejectedTitle'), detail);
             return;
           }
           requestTeleport({ targetType: 'player', playerId: fromId });

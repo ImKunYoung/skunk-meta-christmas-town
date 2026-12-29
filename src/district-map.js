@@ -1369,13 +1369,23 @@ export function createDistrictMap({
         : formatLocalizedElevation(selectedPin.floor);
     const statusTone = selectedPin.statusTone || 'muted';
     const isQuietVisitor = selectedPin.kind === 'visitor' && Boolean(selectedPin.quiet);
+    const unavailableReason =
+      selectedPin.kind === 'visitor'
+        ? (selectedPin.unavailableReason ?? (isQuietVisitor ? 'quiet' : null))
+        : null;
+    const unavailableTitle =
+      unavailableReason === 'quiet'
+        ? t('quiet.unavailableTitle')
+        : unavailableReason === 'busy'
+          ? t('presence.busyUnavailableTitle')
+          : '';
     const quietBadgeText = isQuietVisitor ? t('hud.quietBadge') : '';
     const metaKey = `${selectedPin.district}|${elevText}|${selectedPin.status}|${statusTone}|${quietBadgeText}`;
 
-    const extraText = isQuietVisitor
+    const extraText = unavailableTitle
       ? selectedPin.extra
-        ? `${t('quiet.unavailableTitle')} · ${selectedPin.extra}`
-        : t('quiet.unavailableTitle')
+        ? `${unavailableTitle} · ${selectedPin.extra}`
+        : unavailableTitle
       : (selectedPin.extra ?? '');
 
     const isCurrentWaypoint = Boolean(
@@ -1397,13 +1407,15 @@ export function createDistrictMap({
         ? t('follow.active')
         : t('follow.action')
       : '';
-    const followBtnTitle = followDisabled ? t('quiet.unavailableTitle') : '';
+    const followBtnTitle = followDisabled ? unavailableTitle : '';
     const followBtnAria = followVisible
       ? following
         ? t('follow.activeAria', { name: selectedPin.title })
         : canFollow
           ? t('follow.actionAria', { name: selectedPin.title })
-          : t('follow.actionQuietAria', { name: selectedPin.title })
+          : t(unavailableReason === 'busy' ? 'follow.actionBusyAria' : 'follow.actionQuietAria', {
+              name: selectedPin.title,
+            })
       : '';
 
     const canJump =
@@ -1418,16 +1430,19 @@ export function createDistrictMap({
           : ''
       : '';
     const warpBtnTitle =
-      detailWarpBtn && selectedPin.kind === 'visitor' && !canJump
-        ? t('quiet.unavailableTitle')
-        : '';
+      detailWarpBtn && selectedPin.kind === 'visitor' && !canJump ? unavailableTitle : '';
     const warpBtnAria = detailWarpBtn
       ? selectedPin.kind === 'spot' || selectedPin.kind === 'transit'
         ? t('teleport.warpToAria', { name: selectedPin.title })
         : selectedPin.kind === 'visitor'
           ? canJump
             ? t('teleport.jumpToAria', { name: selectedPin.title })
-            : t('teleport.jumpToQuietAria', { name: selectedPin.title })
+            : t(
+                unavailableReason === 'busy'
+                  ? 'teleport.jumpToBusyAria'
+                  : 'teleport.jumpToQuietAria',
+                { name: selectedPin.title },
+              )
           : ''
       : '';
 
@@ -1714,6 +1729,7 @@ export function createDistrictMap({
         status: presenceInfo.detailText,
         statusTone: presenceInfo.detailTone,
         quiet: availability.quiet,
+        unavailableReason: availability.unavailableReason,
         canFollow: availability.canFollow,
         canJump: availability.canJump,
         extra: formatNearestTransit(player.x, player.north, player.floor, ''),
@@ -2156,6 +2172,7 @@ export function createDistrictMap({
       selectedPin.status !== presenceInfo.detailText ||
       selectedPin.statusTone !== presenceInfo.detailTone ||
       Boolean(selectedPin.quiet) !== Boolean(availability.quiet) ||
+      (selectedPin.unavailableReason ?? null) !== (availability.unavailableReason ?? null) ||
       Boolean(selectedPin.canFollow) !== Boolean(availability.canFollow) ||
       Boolean(selectedPin.canJump) !== Boolean(availability.canJump) ||
       (selectedPin.extra ?? '') !== (nextExtra ?? '');
@@ -2168,6 +2185,7 @@ export function createDistrictMap({
     selectedPin.status = presenceInfo.detailText;
     selectedPin.statusTone = presenceInfo.detailTone;
     selectedPin.quiet = availability.quiet;
+    selectedPin.unavailableReason = availability.unavailableReason;
     selectedPin.canFollow = availability.canFollow;
     selectedPin.canJump = availability.canJump;
     selectedPin.extra = nextExtra;
@@ -2442,13 +2460,14 @@ export function createDistrictMap({
     const jumpLabel = t('teleport.jumpTo');
     const quietBadgeLabel = t('hud.quietBadge');
     const quietUnavailableLabel = t('quiet.unavailableTitle');
+    const busyUnavailableLabel = t('presence.busyUnavailableTitle');
     const sidebarKey = groups
       .map(
         (group) =>
           `${localizedDistrict(group.district)}:${group.entries
             .map(
               (p) =>
-                `${p.id}|${p.own ? '1' : '0'}|${p.name}|${p.color}|${p.elevation}|${visitorPresenceInfo(p).effective}|${p.quietMode ? '1' : '0'}|${p.own ? youSuffix : ''}|${p.own ? hereLabel : locateLabel}|${jumpLabel}|${quietBadgeLabel}|${quietUnavailableLabel}`,
+                `${p.id}|${p.own ? '1' : '0'}|${p.name}|${p.color}|${p.elevation}|${visitorPresenceInfo(p).effective}|${p.quietMode ? '1' : '0'}|${p.own ? youSuffix : ''}|${p.own ? hereLabel : locateLabel}|${jumpLabel}|${quietBadgeLabel}|${quietUnavailableLabel}|${busyUnavailableLabel}`,
             )
             .join(',')}`,
       )
@@ -2476,12 +2495,22 @@ export function createDistrictMap({
         const syncJumpButton = (btnEl) => {
           btnEl.disabled = !availability.canJump;
           setTextIfChanged(btnEl, t('teleport.jumpTo'));
-          if (availability.quiet) {
-            setAttrIfChanged(btnEl, 'title', t('quiet.unavailableTitle'));
+          if (
+            availability.unavailableReason === 'quiet' ||
+            availability.unavailableReason === 'busy'
+          ) {
+            const isBusy = availability.unavailableReason === 'busy';
+            setAttrIfChanged(
+              btnEl,
+              'title',
+              isBusy ? t('presence.busyUnavailableTitle') : t('quiet.unavailableTitle'),
+            );
             setAttrIfChanged(
               btnEl,
               'aria-label',
-              t('teleport.jumpToQuietAria', { name: player.name }),
+              t(isBusy ? 'teleport.jumpToBusyAria' : 'teleport.jumpToQuietAria', {
+                name: player.name,
+              }),
             );
           } else {
             btnEl.removeAttribute('title');

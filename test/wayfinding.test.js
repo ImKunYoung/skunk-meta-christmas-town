@@ -817,6 +817,88 @@ test('Quiet Mode blocks startFollowing, stops active Follow Mode via handlePeerQ
   assert.equal(h.announcements.length, 1);
 });
 
+test('Busy status stops active Follow Mode via handlePeerBusy and stepFollow with Busy copy in EN and KO, while Quiet takes precedence', () => {
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const mateo = {
+    id: 'p2',
+    name: 'Mateo',
+    x: 0,
+    north: 12,
+    floor: 0,
+    angle: 0,
+    status: 'active',
+    quietMode: false,
+  };
+  const others = new Map([[mateo.id, mateo]]);
+  const h = createHudWayfindingHarness({ self, others });
+
+  try {
+    for (const locale of ['en', 'ko']) {
+      setLocale(locale);
+
+      // 1. Mid-follow Busy transition via handlePeerBusy stops, clears waypoint, and announces Busy copy
+      mateo.status = 'active';
+      mateo.quietMode = false;
+      assert.equal(h.controller.startFollowing(mateo.id), true);
+      h.toasts.length = 0;
+      h.announcements.length = 0;
+
+      mateo.status = 'busy';
+      h.controller.handlePeerBusy(mateo.id, true);
+      assert.equal(h.controller.isFollowingAny(), false);
+      assert.equal(h.controller.hasActiveWaypoint(), false);
+      assert.equal(h.toasts.length, 1);
+      assert.equal(h.toasts[0].title, WAYFINDING_MESSAGES[locale]['follow.busyTitle']);
+      const expectedBusy = WAYFINDING_MESSAGES[locale]['follow.busyDetail'].replace(
+        '{name}',
+        'Mateo',
+      );
+      assert.equal(h.toasts[0].detail, expectedBusy);
+      assert.deepEqual(h.announcements, [expectedBusy]);
+      assert.doesNotMatch(h.toasts[0].detail, /Quiet|조용한/);
+
+      // 2. stepFollow also stops with Busy copy if peer becomes Busy without handlePeerBusy
+      mateo.status = 'active';
+      mateo.quietMode = false;
+      assert.equal(h.controller.startFollowing(mateo.id), true);
+      h.toasts.length = 0;
+      h.announcements.length = 0;
+      mateo.status = 'busy';
+      h.controller.stepFollow({
+        dt: 0.2,
+        time: 1000,
+        moveFloor: (_x0, _n0, _x1, _n1, floor) => floor,
+        resolveSlidingStep,
+        canStand: () => true,
+        walkSpeed: WALK_SPEED,
+        runSpeed: RUN_SPEED,
+        onStepMoved: () => {},
+      });
+      assert.equal(h.controller.isFollowingAny(), false);
+      assert.equal(h.toasts[0].detail, expectedBusy);
+      assert.deepEqual(h.announcements, [expectedBusy]);
+
+      // 3. When both Busy and Quiet are active, Quiet copy takes precedence
+      mateo.status = 'active';
+      mateo.quietMode = false;
+      assert.equal(h.controller.startFollowing(mateo.id), true);
+      h.toasts.length = 0;
+      h.announcements.length = 0;
+      mateo.status = 'busy';
+      mateo.quietMode = true;
+      h.controller.handlePeerBusy(mateo.id, true);
+      const expectedQuiet = WAYFINDING_MESSAGES[locale]['follow.quietDetail'].replace(
+        '{name}',
+        'Mateo',
+      );
+      assert.equal(h.toasts[0].detail, expectedQuiet);
+      assert.deepEqual(h.announcements, [expectedQuiet]);
+    }
+  } finally {
+    setLocale('en');
+  }
+});
+
 test('startFollowing while riding transit returns false and emits localized toast and polite announcement', () => {
   const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
   const mateo = { id: 'p2', name: 'Mateo', x: 0, north: 12, floor: 0, angle: 0, quietMode: false };
