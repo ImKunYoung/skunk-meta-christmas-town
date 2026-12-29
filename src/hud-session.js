@@ -4515,16 +4515,23 @@ export function createHudSession(bridge) {
     const dx = reaction.x - self.x;
     const dn = reaction.north - self.north;
     const horiz = Math.hypot(dx, dn);
-    if (remote && horiz > REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE) return false;
+    const rawGain =
+      horiz >= REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE
+        ? 0
+        : horiz <= 18
+          ? 1
+          : (1 - (horiz - 18) / (REMOTE_ALEBRIJE_REACTION_AUDIBLE_RANGE - 18)) ** 2.2;
+    if (remote && rawGain < 0.03) return false;
+    const gainScale = remote ? rawGain : Math.max(0.15, rawGain);
     const viewYaw = Number.isFinite(world.yaw) ? world.yaw : 0;
     const pan =
       horiz > 0.01 ? ((dx * Math.cos(viewYaw) - dn * Math.sin(viewYaw)) / horiz) * 0.75 : 0;
     if (reaction.type === 'swoop') {
-      cocoAudio.playAlebrijeSwoop?.(pan, reaction.archetype ?? null);
+      cocoAudio.playAlebrijeSwoop?.(pan, reaction.archetype ?? null, gainScale);
       return true;
     }
     if (reaction.type === 'stardust') {
-      cocoAudio.playAlebrijeChime?.(pan, reaction.archetype ?? null);
+      cocoAudio.playAlebrijeChime?.(pan, reaction.archetype ?? null, gainScale);
       return true;
     }
     return false;
@@ -4587,6 +4594,7 @@ export function createHudSession(bridge) {
           pitch: viewPitch,
           minCosAngle: camPose?.minCosAngle,
           spottedIds: spottedAlebrijes,
+          requireLook: true,
         });
         sightingRecord = recordAlebrijeSighting(sighting, {
           x: viewX,
@@ -5598,7 +5606,9 @@ export function createHudSession(bridge) {
             : 0) ||
           (act.npc?.def?.lines?.length ?? 0);
         const allowRepeat =
-          allowContext && coreLineCount > 0 && act.npc.lineCursor >= coreLineCount;
+          coreLineCount > 0 &&
+          ((Boolean(act.npc.restoredMet) && act.npc.lineCursor === 0) ||
+            (allowContext && act.npc.lineCursor >= coreLineCount));
         const hasMeaningfulDiscovery =
           discoveredSpots.size > (discoveredSpots.has('arrival-checkpoint') ? 1 : 0);
         const speech = world.npcs.talk(act.npc, self.x, self.north, {
