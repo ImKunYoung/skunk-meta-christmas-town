@@ -1,6 +1,7 @@
 import {
   CHAT_PIN_LIMIT,
   CHAT_SNIPPET_MAX_LENGTH,
+  computeReactionPan,
   EMOTE_PICKER_REACTIONS,
   getChatReactionLabelKey,
   getNamedEmoteForEmoji,
@@ -4493,6 +4494,20 @@ export function createHudSession(bridge) {
     return false;
   }
 
+  const REMOTE_NPC_REACTION_AUDIBLE_RANGE = 24;
+
+  function playNpcEmoteAudio(npcReaction, remote = false) {
+    const pan = computeReactionPan(
+      self,
+      npcReaction,
+      world.yaw,
+      remote ? REMOTE_NPC_REACTION_AUDIBLE_RANGE : Infinity,
+    );
+    if (pan === null) return false;
+    cocoAudio.playNpcTalkChime?.(npcReaction.soundKind, pan);
+    return true;
+  }
+
   async function capturePhotoNow(mode = 'download') {
     if (!self || !world || photoCapturing) return;
     if (world.contextLost) {
@@ -7320,7 +7335,7 @@ export function createHudSession(bridge) {
     });
   }
 
-  const namesOverlay = document.getElementById('names');
+  const namesOverlay = get('names');
   namesOverlay?.addEventListener('click', (event) => {
     const btn =
       event.target instanceof Element
@@ -10441,9 +10456,9 @@ export function createHudSession(bridge) {
     stopOccupancyPolling();
     resumeToken = packet.resumeToken ?? null;
     roomSettings = normalizeRoomSettings(packet.roomSettings);
-    const arrivalPasscodeField = document.getElementById('room-passcode-field');
-    const arrivalPasscodeInput = document.getElementById('room-passcode-input');
-    const arrivalPasscodeError = document.getElementById('room-passcode-error');
+    const arrivalPasscodeField = get('room-passcode-field');
+    const arrivalPasscodeInput = get('room-passcode-input');
+    const arrivalPasscodeError = get('room-passcode-error');
     if (arrivalPasscodeField) {
       arrivalPasscodeField.hidden = true;
       delete arrivalPasscodeField.dataset.required;
@@ -10971,9 +10986,9 @@ export function createHudSession(bridge) {
     }
     setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null, announcer });
     if (errorCode === 'passcode_required' || errorCode === 'invalid_passcode') {
-      const passcodeField = document.getElementById('room-passcode-field');
-      const passcodeInput = document.getElementById('room-passcode-input');
-      const passcodeError = document.getElementById('room-passcode-error');
+      const passcodeField = get('room-passcode-field');
+      const passcodeInput = get('room-passcode-input');
+      const passcodeError = get('room-passcode-error');
       if (passcodeField) {
         passcodeField.hidden = false;
         passcodeField.dataset.required = '1';
@@ -11085,8 +11100,7 @@ export function createHudSession(bridge) {
         : getPendingInvite()
           ? { type: 'join', name, invite: getPendingInvite() }
           : { type: 'join', name };
-      const effectivePasscode =
-        passcode || document.getElementById('room-passcode-input')?.value.trim() || '';
+      const effectivePasscode = passcode || get('room-passcode-input')?.value.trim() || '';
       const effectiveAdmissionToken = admissionToken || handoff?.admissionToken || '';
       if (!resumeToken && effectivePasscode) payload.passcode = effectivePasscode;
       if (!resumeToken && effectiveAdmissionToken) {
@@ -11814,6 +11828,7 @@ export function createHudSession(bridge) {
           if (packet.id && self && packet.id === self.id) {
             const reaction = world.triggerLocalEmote(packet.emote, self);
             playAlebrijeEmoteAudio(reaction, false);
+            playNpcEmoteAudio(reaction?.npcReaction, false);
             if (world.cameraMode === 'third-person') {
               highlightEmoteButton(packet.emote);
             } else {
@@ -11822,6 +11837,7 @@ export function createHudSession(bridge) {
           } else if (packet.id) {
             const reaction = world.triggerEmote(packet.id, packet.emote, others.get(packet.id));
             playAlebrijeEmoteAudio(reaction, true);
+            playNpcEmoteAudio(reaction?.npcReaction, true);
           }
           break;
         case 'meeting_slide':
