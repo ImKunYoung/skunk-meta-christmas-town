@@ -12,6 +12,7 @@ import {
   createVisitorBadges,
   createVisitorVolumeRow,
   syncHostBadge,
+  syncRoleBadge,
   updateVisitorRowPresence,
   updateVisitorRowRange,
   updateVisitorRowVoice,
@@ -206,9 +207,13 @@ export function createHudRosterUiController({
     syncHostBadge(hostBadge, false, t('roster.hostBadge'), t('roster.hostBadgeAria'));
     const coHostBadge = doc.createElement('span');
     coHostBadge.className = 'roster-cohost-badge';
-    coHostBadge.textContent = t('roster.coHostBadge');
-    coHostBadge.setAttribute('aria-label', t('roster.coHostBadgeAria'));
-    coHostBadge.hidden = true;
+    syncRoleBadge(
+      coHostBadge,
+      false,
+      t('roster.coHostBadge'),
+      t('roster.coHostBadgeAria'),
+      'cohost-badge-text',
+    );
     const presenceBadge = doc.createElement('span');
     presenceBadge.className = 'presence-badge';
     presenceBadge.hidden = true;

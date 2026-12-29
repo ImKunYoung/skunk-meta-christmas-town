@@ -6,13 +6,16 @@ import {
   createHudRoomSwitcherController,
   mountRoomSwitcherPopover,
 } from '../src/hud-room-switcher.js';
+import { createHudRosterUiController } from '../src/hud-roster-ui.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 import {
   bindVisitorControlHandlers,
   createVisitorCardElement,
+  syncRoleBadge,
   syncVisitorHostActions,
+  updateVisitorRowVoice,
 } from '../src/visitor-card.js';
 import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
@@ -909,14 +912,267 @@ test('character nameplate co-host badge toggles cleanly and refreshes locale', (
       assert.equal(label.dataset.cohost, 'true');
       const badge = label.querySelector('.avatar-cohost-badge');
       assert.ok(badge);
-      assert.equal(badge.textContent, t('roster.coHostBadge'));
+      assert.equal(badge.hidden, false);
+      assert.equal(badge.getAttribute('aria-label'), null);
+      const visualEl = badge.querySelector('.cohost-badge-text');
+      const srEl = badge.querySelector('.sr-only');
+      assert.ok(visualEl, 'expected .cohost-badge-text child span');
+      assert.ok(srEl, 'expected .sr-only child span');
+      assert.equal(visualEl.getAttribute('aria-hidden'), 'true');
+      assert.equal(visualEl.textContent, t('roster.coHostBadge'));
+      assert.equal(srEl.textContent, t('roster.coHostBadgeAria'));
 
       setLocale('ko');
       ch.setCoHost(true);
-      assert.equal(badge.textContent, t('roster.coHostBadge'));
+      assert.equal(badge.hidden, false);
+      assert.equal(badge.getAttribute('aria-label'), null);
+      assert.equal(badge.querySelector('.cohost-badge-text'), visualEl);
+      assert.equal(badge.querySelector('.sr-only'), srEl);
+      assert.equal(visualEl.textContent, t('roster.coHostBadge'));
+      assert.equal(srEl.textContent, t('roster.coHostBadgeAria'));
 
       ch.setCoHost(false);
       assert.equal(label.dataset.cohost, 'false');
+      assert.equal(badge.hidden, true);
+      assert.equal(badge.getAttribute('aria-label'), null);
+      assert.equal(badge.textContent, '');
+      assert.equal(badge.children.length, 0);
+    } finally {
+      setLocale('en');
+    }
+  });
+});
+
+test('syncRoleBadge and visitor card / HUD roster co-host badges render sr-only text without aria-label across locales and hide transitions', () => {
+  setLocale('en');
+  withTestDom((doc) => {
+    try {
+      // Direct syncRoleBadge coverage including stale aria-label removal, span reuse, and minimal mock DOM fallback
+      const standaloneBadge = doc.createElement('span');
+      standaloneBadge.className = 'roster-cohost-badge';
+      standaloneBadge.setAttribute('aria-label', 'Stale prohibited label');
+      syncRoleBadge(
+        standaloneBadge,
+        true,
+        t('roster.coHostBadge'),
+        t('roster.coHostBadgeAria'),
+        'cohost-badge-text',
+      );
+      assert.equal(standaloneBadge.hidden, false);
+      assert.equal(standaloneBadge.getAttribute('aria-label'), null);
+      const standaloneVisual = standaloneBadge.querySelector('.cohost-badge-text');
+      const standaloneSr = standaloneBadge.querySelector('.sr-only');
+      assert.ok(standaloneVisual);
+      assert.ok(standaloneSr);
+      assert.equal(standaloneVisual.getAttribute('aria-hidden'), 'true');
+      assert.equal(standaloneVisual.textContent, 'Co-host');
+      assert.equal(standaloneSr.textContent, 'Room co-host');
+
+      syncRoleBadge(
+        standaloneBadge,
+        false,
+        t('roster.coHostBadge'),
+        t('roster.coHostBadgeAria'),
+        'cohost-badge-text',
+      );
+      assert.equal(standaloneBadge.hidden, true);
+      assert.equal(standaloneBadge.getAttribute('aria-label'), null);
+      assert.equal(standaloneBadge.textContent, '');
+      assert.equal(standaloneBadge.children.length, 0);
+
+      const prevDocument = globalThis.document;
+      delete globalThis.document;
+      try {
+        const minimalAttrs = new Map([['aria-label', 'Stale']]);
+        const minimalBadge = {
+          hidden: true,
+          textContent: '',
+          removeAttribute(name) {
+            minimalAttrs.delete(name);
+          },
+          getAttribute(name) {
+            return minimalAttrs.get(name) ?? null;
+          },
+        };
+        syncRoleBadge(minimalBadge, true, 'Co-host', 'Room co-host', 'cohost-badge-text');
+        assert.equal(minimalBadge.hidden, false);
+        assert.equal(minimalBadge.getAttribute('aria-label'), null);
+        assert.equal(minimalBadge.textContent, 'Room co-host');
+      } finally {
+        globalThis.document = prevDocument;
+      }
+
+      const createVoiceIcon = (id, cls) => {
+        const el = doc.createElement('svg');
+        el.className = cls;
+        el.dataset.icon = id;
+        return el;
+      };
+      const createVoiceIconGroup = () => [doc.createElement('svg')];
+
+      // Visitor card co-host badge across EN/KO and hide transition
+      const card = createVisitorCardElement(doc, {
+        t,
+        createVoiceIcon,
+        createVoiceIconGroup,
+      });
+      assert.equal(card.coHostBadge.hidden, true);
+      assert.equal(card.coHostBadge.getAttribute('aria-label'), null);
+
+      const self = { id: 'self-1', name: 'Guest', color: '#88ccff', x: 0, north: 0 };
+      const peer = {
+        id: 'cohost-1',
+        name: 'Sofia',
+        color: '#ff9966',
+        mic: false,
+        handRaised: false,
+        x: 1,
+        north: 1,
+      };
+
+      updateVisitorRowVoice(card, peer, {
+        self,
+        blockedPeers: new Set(),
+        voice: null,
+        t,
+        locale: 'en',
+        isPlayerRoomHost: () => false,
+        isPlayerRoomCoHost: (id) => id === peer.id,
+        isHostInCustomRoom: () => false,
+      });
+      assert.equal(card.coHostBadge.hidden, false);
+      assert.equal(card.coHostBadge.getAttribute('aria-label'), null);
+      const cardVisual = card.coHostBadge.querySelector('.cohost-badge-text');
+      const cardSr = card.coHostBadge.querySelector('.sr-only');
+      assert.ok(cardVisual);
+      assert.ok(cardSr);
+      assert.equal(cardVisual.getAttribute('aria-hidden'), 'true');
+      assert.equal(cardVisual.textContent, 'Co-host');
+      assert.equal(cardSr.textContent, 'Room co-host');
+
+      setLocale('ko');
+      updateVisitorRowVoice(card, peer, {
+        self,
+        blockedPeers: new Set(),
+        voice: null,
+        t,
+        locale: 'ko',
+        isPlayerRoomHost: () => false,
+        isPlayerRoomCoHost: (id) => id === peer.id,
+        isHostInCustomRoom: () => false,
+      });
+      assert.equal(card.coHostBadge.hidden, false);
+      assert.equal(card.coHostBadge.getAttribute('aria-label'), null);
+      assert.equal(card.coHostBadge.querySelector('.cohost-badge-text'), cardVisual);
+      assert.equal(card.coHostBadge.querySelector('.sr-only'), cardSr);
+      assert.equal(cardVisual.textContent, '공동 호스트');
+      assert.equal(cardSr.textContent, '방 공동 호스트');
+
+      updateVisitorRowVoice(card, peer, {
+        self,
+        blockedPeers: new Set(),
+        voice: null,
+        t,
+        locale: 'ko',
+        isPlayerRoomHost: () => false,
+        isPlayerRoomCoHost: () => false,
+        isHostInCustomRoom: () => false,
+      });
+      assert.equal(card.coHostBadge.hidden, true);
+      assert.equal(card.coHostBadge.getAttribute('aria-label'), null);
+      assert.equal(card.coHostBadge.textContent, '');
+      assert.equal(card.coHostBadge.children.length, 0);
+
+      // HUD roster row co-host badge across EN/KO and hide transition
+      setLocale('en');
+      let localeKey = 'en';
+      let peerIsCoHost = true;
+      const others = new Map([[peer.id, peer]]);
+      const rosterEl = doc.createElement('div');
+      const rosterSearchInput = doc.createElement('input');
+      const rosterSearchClear = doc.createElement('button');
+      const rosterEmpty = doc.createElement('div');
+      const rosterSoloEmpty = doc.createElement('div');
+
+      const rosterCtrl = createHudRosterUiController({
+        doc,
+        rosterEl,
+        rosterSearchInput,
+        rosterSearchClear,
+        rosterEmpty,
+        rosterSoloEmpty,
+        getSelf: () => self,
+        getOthers: () => others,
+        blockedPeers: new Set(),
+        getVoice: () => null,
+        getWayfinding: () => null,
+        getMicState: () => false,
+        t,
+        getRosterLocaleKey: () => localeKey,
+        presenceLabelFor: () => '',
+        districtOf: () => 'plaza',
+        localizeRegion: () => 'Plaza',
+        areaFor: () => 'Plaza',
+        createVoiceIcon,
+        createVoiceIconGroup,
+        isPlayerRoomHost: () => false,
+        isPlayerRoomCoHost: (id) => peerIsCoHost && id === peer.id,
+        isHostInCustomRoom: () => false,
+        isModeratorInCustomRoom: () => false,
+        getCoHostCount: () => (peerIsCoHost ? 1 : 0),
+        focusWorld: () => {},
+        clearInput: () => {},
+        announcer: { announce() {} },
+        onOpenDistrictMap: () => {},
+        onUpdatePresenceHandBadge: () => {},
+        onRenderChatScope: () => {},
+        onRenderMicStatus: () => {},
+        onSyncActiveSpeakerHud: () => {},
+        onSyncOpenVisitorCard: () => {},
+        locateVisitor: () => {},
+        toggleFollowVisitor: () => {},
+        requestTeleport: () => {},
+        startDirectMessage: () => {},
+        requestRing: () => {},
+        syncVisitorMute: () => {},
+        setPeerBlocked: () => {},
+        requestHostMutePeer: () => {},
+        requestHostLowerHand: () => {},
+        requestHostSetCoHost: () => {},
+        requestHostTransfer: () => {},
+        requestHostKickPeer: () => {},
+        requestHostBanPeer: () => {},
+      });
+
+      rosterCtrl.syncPresence();
+      const peerRow = rosterCtrl.rosterRows.get(peer.id);
+      assert.ok(peerRow);
+      assert.equal(peerRow.coHostBadge.hidden, false);
+      assert.equal(peerRow.coHostBadge.getAttribute('aria-label'), null);
+      const rosterVisual = peerRow.coHostBadge.querySelector('.cohost-badge-text');
+      const rosterSr = peerRow.coHostBadge.querySelector('.sr-only');
+      assert.ok(rosterVisual);
+      assert.ok(rosterSr);
+      assert.equal(rosterVisual.getAttribute('aria-hidden'), 'true');
+      assert.equal(rosterVisual.textContent, 'Co-host');
+      assert.equal(rosterSr.textContent, 'Room co-host');
+
+      setLocale('ko');
+      localeKey = 'ko';
+      rosterCtrl.syncPresence();
+      assert.equal(peerRow.coHostBadge.hidden, false);
+      assert.equal(peerRow.coHostBadge.getAttribute('aria-label'), null);
+      assert.equal(peerRow.coHostBadge.querySelector('.cohost-badge-text'), rosterVisual);
+      assert.equal(peerRow.coHostBadge.querySelector('.sr-only'), rosterSr);
+      assert.equal(rosterVisual.textContent, '공동 호스트');
+      assert.equal(rosterSr.textContent, '방 공동 호스트');
+
+      peerIsCoHost = false;
+      rosterCtrl.updateAllVoices();
+      assert.equal(peerRow.coHostBadge.hidden, true);
+      assert.equal(peerRow.coHostBadge.getAttribute('aria-label'), null);
+      assert.equal(peerRow.coHostBadge.textContent, '');
+      assert.equal(peerRow.coHostBadge.children.length, 0);
     } finally {
       setLocale('en');
     }

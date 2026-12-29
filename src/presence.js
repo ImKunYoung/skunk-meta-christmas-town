@@ -54,9 +54,15 @@ export function syncPresenceBadge(badge, effective, label, badgeAria) {
   if (srEl.textContent !== srText) srEl.textContent = srText;
 }
 
-export function syncHostBadge(badge, isHost, label, srLabel = label) {
+export function syncRoleBadge(
+  badge,
+  isActive,
+  label,
+  srLabel = label,
+  visualClass = 'role-badge-text',
+) {
   if (!badge) return;
-  const active = Boolean(isHost) && Boolean(label);
+  const active = Boolean(isActive) && Boolean(label);
   badge.removeAttribute?.('aria-label');
   badge.hidden = !active;
 
@@ -66,7 +72,7 @@ export function syncHostBadge(badge, isHost, label, srLabel = label) {
   }
 
   const srText = srLabel || label;
-  let visualEl = badge.querySelector?.('.host-badge-text') ?? null;
+  let visualEl = badge.querySelector?.(`.${visualClass}`) ?? null;
   let srEl = badge.querySelector?.('.sr-only') ?? null;
   if (!visualEl || !srEl) {
     const doc = badge.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
@@ -75,7 +81,7 @@ export function syncHostBadge(badge, isHost, label, srLabel = label) {
       return;
     }
     visualEl = doc.createElement('span');
-    visualEl.className = 'host-badge-text';
+    visualEl.className = visualClass;
     visualEl.setAttribute?.('aria-hidden', 'true');
     srEl = doc.createElement('span');
     srEl.className = 'sr-only';
@@ -88,6 +94,10 @@ export function syncHostBadge(badge, isHost, label, srLabel = label) {
   }
   if (visualEl.textContent !== label) visualEl.textContent = label;
   if (srEl.textContent !== srText) srEl.textContent = srText;
+}
+
+export function syncHostBadge(badge, isHost, label, srLabel = label) {
+  syncRoleBadge(badge, isHost, label, srLabel, 'host-badge-text');
 }
 
 export function syncPresenceSummary(
