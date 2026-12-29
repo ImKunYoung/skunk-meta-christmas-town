@@ -315,11 +315,11 @@ function createLazyCocoAudio() {
     playNpcTalkChime(soundKind, pan = 0) {
       return engine?.playNpcTalkChime(soundKind, pan);
     },
-    playAlebrijeSwoop(pan = 0, archetype = null) {
-      return engine?.playAlebrijeSwoop(pan, archetype);
+    playAlebrijeSwoop(pan = 0, archetype = null, gainScale = 1) {
+      return engine?.playAlebrijeSwoop(pan, archetype, gainScale);
     },
-    playAlebrijeChime(pan = 0, archetype = null) {
-      return engine?.playAlebrijeChime(pan, archetype);
+    playAlebrijeChime(pan = 0, archetype = null, gainScale = 1) {
+      return engine?.playAlebrijeChime(pan, archetype, gainScale);
     },
     onNpcPhrase(fn) {
       const off = engine?.onNpcPhrase(fn);

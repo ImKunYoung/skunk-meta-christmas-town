@@ -212,7 +212,13 @@ export function hasDistrictKoData() {
   return districtKoData !== null;
 }
 
-export function loadDistrictKo(loader) {
+const DISTRICT_KO_MAX_RETRIES = 2;
+const DISTRICT_KO_BASE_DELAY_MS = 250;
+
+export function loadDistrictKo(
+  loader,
+  { maxRetries = DISTRICT_KO_MAX_RETRIES, retryDelayMs = DISTRICT_KO_BASE_DELAY_MS } = {},
+) {
   if (districtKoData) return Promise.resolve(districtKoData);
   const resolveData =
     typeof loader === 'function'
@@ -228,16 +234,36 @@ export function loadDistrictKo(loader) {
         : null;
   if (!resolveData) return Promise.resolve(null);
   if (!districtKoPromise) {
-    districtKoPromise = Promise.resolve()
-      .then(() => resolveData())
-      .then((data) => {
-        registerDistrictKoData(data);
-        return data;
-      })
-      .catch((error) => {
+    const totalAttempts = Math.max(1, Math.floor(maxRetries) + 1);
+    const delayBase = Math.max(0, Number(retryDelayMs) || 0);
+    let pending;
+    pending = (async () => {
+      let lastError;
+      for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
+        try {
+          const data = await resolveData();
+          registerDistrictKoData(data);
+          return data;
+        } catch (error) {
+          lastError = error;
+          if (attempt + 1 < totalAttempts && delayBase > 0) {
+            await new Promise((resolve) => setTimeout(resolve, delayBase * 2 ** attempt));
+          }
+        }
+      }
+      if (districtKoPromise === pending) {
         districtKoPromise = null;
-        throw error;
-      });
+      }
+      if (currentLocale === 'ko') {
+        void loadLocaleData('en')
+          .then(() => {
+            if (currentLocale === 'ko') notifyListeners();
+          })
+          .catch(() => {});
+      }
+      throw lastError;
+    })();
+    districtKoPromise = pending;
   }
   return districtKoPromise;
 }
@@ -799,17 +825,32 @@ export function localizeNpc(def, locale = currentLocale) {
   };
 }
 
+function humanizeEventFallback(ev, locale) {
+  if (typeof ev?.id === 'string' && ev.id) {
+    const cleaned = ev.id.replace(/^evt-/, '').replace(/[-_]+/g, ' ').trim();
+    if (cleaned) {
+      return cleaned.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+    }
+  }
+  if (ev?.district) {
+    return localizeRegion(ev.district, locale).location;
+  }
+  return '';
+}
+
 export function localizeEvent(ev, locale = currentLocale) {
   const ko = districtKoData?.events?.[ev.id];
+  const en = localeData?.EVENT_EN?.[ev.id];
   const rawTitle = ko?.title ?? ev.title ?? '';
   const rawDetail = ko?.detail ?? ev.detail ?? '';
   if (locale === 'en') {
-    const overlay = localeData?.EVENT_EN?.[ev.id];
-    if (overlay) return overlay;
-    return { title: stripKoreanSuffix(rawTitle), detail: rawDetail };
+    if (en) return en;
+    const title = stripKoreanSuffix(rawTitle) || humanizeEventFallback(ev, 'en');
+    return { title, detail: rawDetail };
   }
+  const detail = rawDetail || en?.detail || '';
   if (localeData?.EVENT_KO_TITLE?.[ev.id]) {
-    return { title: localeData.EVENT_KO_TITLE[ev.id], detail: rawDetail };
+    return { title: localeData.EVENT_KO_TITLE[ev.id], detail };
   }
   // Remove mixed "Spanish · Korean" concatenation in Korean locale by keeping the Korean title.
   const parts = rawTitle.split(' · ');
@@ -817,7 +858,8 @@ export function localizeEvent(ev, locale = currentLocale) {
     parts.length > 1 && /[가-힣]/.test(parts[parts.length - 1])
       ? parts[parts.length - 1].trim()
       : rawTitle;
-  return { title: koTitle, detail: rawDetail };
+  const title = koTitle || en?.title || humanizeEventFallback(ev, 'ko');
+  return { title, detail };
 }
 
 export function localizeSpot(spot, locale = currentLocale) {
