@@ -305,6 +305,9 @@ function createLazyCocoAudio() {
     playAlebrijeSwoop(pan = 0, archetype = null) {
       return engine?.playAlebrijeSwoop(pan, archetype);
     },
+    playAlebrijeChime(pan = 0, archetype = null) {
+      return engine?.playAlebrijeChime(pan, archetype);
+    },
     onNpcPhrase(fn) {
       const off = engine?.onNpcPhrase(fn);
       npcPhraseListeners.set(fn, off);

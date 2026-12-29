@@ -2144,6 +2144,34 @@ export function createCocoAudio() {
     }
   }
 
+  function playAlebrijeChime(pan = 0, archetype = null) {
+    if (sfxVolume <= 0) return;
+    const c = ensureContext();
+    if (!c) return;
+    const safePan = Number.isFinite(pan) ? pan : 0;
+    const dest = makePannedDest(sfxBus, safePan, 0.36);
+    if (!dest) return;
+    const now = c.currentTime + 0.01;
+    const palette = resolveAlebrijePalette(archetype);
+
+    try {
+      const { voice, notes, step, dur, vol } = palette;
+      const count = Math.min(3, notes.length);
+      for (let i = 0; i < count; i++) {
+        playAlebrijeVoice(
+          voice,
+          midi(notes[i]),
+          now + i * (step * 0.85),
+          dur * 0.65 + i * 0.05,
+          vol * 0.72,
+          dest,
+        );
+      }
+    } finally {
+      finishPannedDest(dest);
+    }
+  }
+
   function playChatAlert(kind = 'dm') {
     if (ctx?.state !== 'running' || !alertBus) return false;
     const now = ctx.currentTime + 0.01;
@@ -2331,6 +2359,7 @@ export function createCocoAudio() {
     playBell,
     playNpcTalkChime,
     playAlebrijeSwoop,
+    playAlebrijeChime,
     playChatAlert,
     playRingAlert,
     playHandRaiseAlert,
