@@ -2261,7 +2261,7 @@ test('invite deep links spawn guests beside live hosts, at nearest transit platf
   );
 });
 
-test('all 71 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
+test('all 75 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
   const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 75, maxPlayersPerIp: 75 });
   const centerBlockedIds = new Set([
     'cafe-plaza-terrace',
@@ -2271,7 +2271,7 @@ test('all 71 district spots including center-blocked spots spawn guests safely o
     'guitar-bazaar',
     'cafe-cantina-musica',
   ]);
-  assert.equal(spots.length, 71);
+  assert.equal(spots.length, 75);
 
   for (const spot of spots) {
     const client = await connect(origin, 'SpotGuest', undefined, undefined, { spotId: spot.id });

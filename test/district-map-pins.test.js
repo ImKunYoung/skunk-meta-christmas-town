@@ -1141,7 +1141,7 @@ test('src/hud-session.js arrive() syncs visitors once via updatePresence on room
   );
 });
 
-test('unified transit hub pins render 60 non-station landmarks + 10 transit pins and reflect station discovery state', () => {
+test('unified transit hub pins render 64 non-station landmarks + 10 transit pins and reflect station discovery state', () => {
   const { doc, byId } = createMockDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
@@ -1166,7 +1166,7 @@ test('unified transit hub pins render 60 non-station landmarks + 10 transit pins
       districtData.spots.filter((s) => s.kind === 'station').map((s) => s.id),
     );
     assert.equal(stationSpotIds.size, 11);
-    assert.equal(landmarkPins.length, 60, 'modalLandmarksLayer must contain 60 non-station pins');
+    assert.equal(landmarkPins.length, 64, 'modalLandmarksLayer must contain 64 non-station pins');
     assert.equal(transitPins.length, 12, 'modalTransitLayer must contain 12 transit hub pins');
     for (const pin of landmarkPins) {
       assert.equal(
@@ -1183,7 +1183,7 @@ test('unified transit hub pins render 60 non-station landmarks + 10 transit pins
       const label = pin.getAttribute('aria-label') ?? '';
       assert.ok(label.includes('Undiscovered'), `expected Undiscovered in aria-label: ${label}`);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 71');
+    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 75');
 
     // Discovering multi-platform station-crown-hub updates both Crown Hub cable-car pins and journal count
     discoveredSpots.add('station-crown-hub');
@@ -1216,7 +1216,7 @@ test('unified transit hub pins render 60 non-station landmarks + 10 transit pins
       assert.ok(label.includes('Discovered'), `expected Discovered in: ${label}`);
       assert.equal(label.includes('Undiscovered'), false);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 71');
+    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 75');
 
     // SVG painter's order must render modal-map-transit after modal-map-landmarks
     const landmarksLayerIdx = DISTRICT_MAP_MODAL_HTML.indexOf('id="modal-map-landmarks"');

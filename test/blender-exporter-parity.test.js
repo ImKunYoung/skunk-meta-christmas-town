@@ -411,11 +411,11 @@ test('headless art/build_city.py:build() matches shared/district.json across all
     'headless dry-run must not write to art/ciudad.blend, public/assets/ciudad.glb, or shared/district.json',
   );
 
-  assert.equal(exported.spots.length, 71, 'expected 71 spots');
+  assert.equal(exported.spots.length, 75, 'expected 75 spots');
   assert.equal(exported.npcs.length, 85, 'expected 85 NPCs');
   assert.equal(exported.transit.trolley.stations.length, 8, 'expected 8 trolley stations');
   assert.equal(exported.walks.length, 884, 'expected 884 walkable surfaces');
-  assert.equal(exported.benches.length, 204, 'expected 204 benches');
+  assert.equal(exported.benches.length, 208, 'expected 208 benches');
   assert.equal(exported.boxes.length, 1719, 'expected 1719 collision boxes');
 
   const clockBridgeBench = exported.benches.find((b) => b.id === 'station-clock-bridge-bench');
@@ -576,7 +576,7 @@ test('art/coco_world.py populates alebrijes, meetingScreens, and overlays matchi
   assert.match(populateBody, /layout\.overlays\.extend\([\s\S]*?OVERLAYS/);
 });
 
-test('art/coco_world.py and art/coco_landmarks.py register all 28 runtime=True benches (12 hillside + 15 expansion + station-clock-bridge-bench) with exact ID parity against shared/district.json', () => {
+test('art/coco_world.py and art/coco_landmarks.py register all 32 runtime=True benches (12 hillside + 19 expansion + station-clock-bridge-bench) with exact ID parity against shared/district.json', () => {
   const hillsideEntries = extractAssignedLiteral(cocoWorldSrc, 'HILLSIDE_OVERLOOK_BENCHES');
   const hillsideBenches = hillsideEntries.map(([, [id, name]]) => ({ id, name }));
   const expansionEntries = extractAssignedLiteral(cocoWorldSrc, 'EXPANSION_RUNTIME_BENCHES');
@@ -596,7 +596,7 @@ test('art/coco_world.py and art/coco_landmarks.py register all 28 runtime=True b
   );
 
   assert.equal(hillsideBenches.length, 12, 'expected 12 hillside overlook benches');
-  assert.equal(expansionBenches.length, 15, 'expected 15 expansion runtime benches');
+  assert.equal(expansionBenches.length, 19, 'expected 19 expansion runtime benches');
   assert.equal(
     landmarkRuntimeBenches.length,
     1,
@@ -604,8 +604,8 @@ test('art/coco_world.py and art/coco_landmarks.py register all 28 runtime=True b
   );
   assert.equal(
     districtRuntimeBenchesById.size,
-    28,
-    `expected 28 runtime: true benches in shared/district.json, got ${districtRuntimeBenchesById.size}`,
+    32,
+    `expected 32 runtime: true benches in shared/district.json, got ${districtRuntimeBenchesById.size}`,
   );
 
   const allPythonRuntimeBenches = [
@@ -658,7 +658,7 @@ test('art/coco_world.py and art/coco_landmarks.py register all 28 runtime=True b
 
 test('every OVERLAYS kind in art/coco_world.py has both a registered Three.js builder and a collider derivation rule', () => {
   const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-  assert.equal(overlays.length, 33, 'expected 33 overlays in art/coco_world.py OVERLAYS');
+  assert.equal(overlays.length, 37, 'expected 37 overlays in art/coco_world.py OVERLAYS');
 
   const registry = createExpansionOverlayRegistry();
   const colliderKinds = new Set(OVERLAY_COLLIDER_KINDS);
@@ -787,13 +787,13 @@ print(json.dumps({
   );
   assert.equal(
     report.preview_overlay_count,
-    33,
-    'preview collection must include all 33 overlay proxies',
+    37,
+    'preview collection must include all 37 overlay proxies',
   );
   assert.equal(
     report.preview_bench_count,
-    28,
-    'preview collection must include all 28 runtime bench preview instances',
+    32,
+    'preview collection must include all 32 runtime bench preview instances',
   );
   assert.equal(
     report.nav_equal,
@@ -827,7 +827,7 @@ test('art/coco_world.py defines east-overlook-pavilion spot and every OVERLAYS e
   );
 
   const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-  assert.equal(overlays.length, 33, 'expected 33 overlays in art/coco_world.py OVERLAYS');
+  assert.equal(overlays.length, 37, 'expected 37 overlays in art/coco_world.py OVERLAYS');
   const spotIds = new Set(district.spots.map((s) => s.id));
   const transitPlatformIds = new Set(allTransitPlatforms().map((p) => p.id));
   for (const overlay of overlays) {

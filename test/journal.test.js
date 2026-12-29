@@ -78,7 +78,7 @@ test('loadProgress handles corrupt JSON gracefully', () => {
 
 test('spotCategory maps every district landmark kind to a valid filter category', () => {
   const allowed = new Set(['transit', 'cafes', 'shrines', 'shops']);
-  assert.equal(spots.length, 71);
+  assert.equal(spots.length, 75);
   for (const spot of spots) {
     const cat = spotCategory(spot.kind);
     assert.ok(allowed.has(cat), `Unexpected category ${cat} for spot kind ${spot.kind}`);
@@ -154,7 +154,7 @@ test('districtOf, nearestTransitPlatform, and groupByDistrict work across all sp
 
   const grouped = groupByDistrict(spots, (s) => districtOf(s.x, s.north, s.floor));
   const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
-  assert.equal(total, 71);
+  assert.equal(total, 75);
 });
 
 test('loadProgress and saveProgress persist all 11 physical transit terminal spot IDs', () => {

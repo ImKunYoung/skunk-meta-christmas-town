@@ -2314,6 +2314,46 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
       spotId: 'casa-e5-study',
       overlayId: 'casa-hearth-e5',
     },
+    {
+      region: 'Camino de las Linternas Casa',
+      floor: 8.3909,
+      terraceStart: [179.87, 241.41],
+      roomCenter: [184.62, 241.48],
+      eventId: 'evt-casa-linternas-hearth',
+      benchId: 'casa-linternas-hearth-bench',
+      spotId: 'casa-linternas-hearth',
+      overlayId: 'casa-hearth-linternas',
+    },
+    {
+      region: 'Mirador del Acantilado Norte Casa',
+      floor: 10.5295,
+      terraceStart: [-139.94, 291.82],
+      roomCenter: [-136.53, 288.52],
+      eventId: 'evt-casa-acantilado-n-hearth',
+      benchId: 'casa-acantilado-n-bench',
+      spotId: 'casa-acantilado-n-hearth',
+      overlayId: 'casa-hearth-acantilado-n',
+    },
+    {
+      region: 'Arco de las Estrellas Este Casa',
+      floor: 11.9808,
+      terraceStart: [149.18, 397.83],
+      roomCenter: [150.4, 393.24],
+      eventId: 'evt-casa-arco-e-hearth',
+      benchId: 'casa-arco-e-hearth-bench',
+      spotId: 'casa-arco-e-hearth',
+      overlayId: 'casa-hearth-arco-e',
+    },
+    {
+      region: 'Callejón del Reloj Casa',
+      floor: 3.0441,
+      terraceStart: [183.35, 123.03],
+      roomCenter: [183.96, 118.32],
+      eventId: 'evt-casa-reloj-hearth',
+      benchId: 'casa-reloj-hearth-bench',
+      spotId: 'casa-reloj-hearth',
+      overlayId: 'casa-hearth-reloj',
+    },
   ];
 
   for (const anchor of casaAnchors) {
@@ -2352,15 +2392,20 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
       ['overlay', overlay],
     ]) {
       const solid = label === 'bench' || label === 'overlay';
+      assert.ok(
+        Math.abs(item.floor - anchor.floor) < 0.005,
+        `${anchor.region} ${label} (${item.id}) floor ${item.floor} must match room floor ${anchor.floor}`,
+      );
+      const checkFloor = label === 'event' ? anchor.floor : item.floor;
       assert.equal(
-        canStand(item.x, item.north, item.floor),
+        canStand(item.x, item.north, checkFloor),
         !solid,
         solid
           ? `${anchor.region} ${label} (${item.id}) must carry a derived solid collider`
           : `${anchor.region} ${label} (${item.id}) must sit inside walkable room bounds`,
       );
       assert.equal(
-        regionAt(item.x, item.north, item.floor)?.[0],
+        regionAt(item.x, item.north, checkFloor)?.[0],
         anchor.region,
         `${anchor.region} ${label} (${item.id}) must resolve inside ${anchor.region}`,
       );
@@ -2368,7 +2413,7 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
   }
 });
 
-test('derived runtime colliders block all 54 solid overlay prop footprints and all 28 runtime benches on both client and server', () => {
+test('derived runtime colliders block all 86 solid overlay prop footprints and all 32 runtime benches on both client and server', () => {
   const solidProps = [];
   for (const overlay of district.overlays) {
     if (overlay.kind === 'lantern-pavilion') {
@@ -2478,11 +2523,11 @@ test('derived runtime colliders block all 54 solid overlay prop footprints and a
 
   assert.equal(
     solidProps.length,
-    74,
-    'expected 74 solid overlay prop footprints across 12 overlays',
+    86,
+    'expected 86 solid overlay prop footprints across 16 overlays',
   );
 
-  // Verify server navigation (shared/navigation.js) blocks all 54 solid overlay props.
+  // Verify server navigation (shared/navigation.js) blocks all 86 solid overlay props.
   for (const prop of solidProps) {
     assert.equal(
       canStand(prop.x, prop.north, prop.floor),
@@ -2491,9 +2536,9 @@ test('derived runtime colliders block all 54 solid overlay prop footprints and a
     );
   }
 
-  // Verify server navigation blocks all 28 runtime: true benches.
+  // Verify server navigation blocks all 32 runtime: true benches.
   const runtimeBenches = district.benches.filter((b) => b.runtime);
-  assert.equal(runtimeBenches.length, 28, 'expected 28 runtime benches');
+  assert.equal(runtimeBenches.length, 32, 'expected 32 runtime benches');
   for (const b of runtimeBenches) {
     assert.equal(
       canStand(b.x, b.north, b.floor),
