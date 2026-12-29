@@ -19,7 +19,7 @@ export const ONBOARDING_CHECKLIST_HTML = `<section id="onboarding-checklist" cla
       <button id="onboarding-dismiss-btn" type="button" class="onboarding-dismiss-btn target-min reflow-btn" data-i18n="onboarding.dismiss">Dismiss</button>
     </div>
   </div>
-  <div id="onboarding-checklist-body" class="onboarding-body" role="region" aria-labelledby="onboarding-checklist-title" tabindex="0">
+  <div id="onboarding-checklist-body" class="onboarding-body">
   <ol class="onboarding-steps">
     <li id="onboarding-step-move" class="onboarding-step" data-step="move" data-done="false">
       <svg class="onboarding-step-icon" viewBox="0 0 24 24" aria-hidden="true"><use id="onboarding-step-move-icon" href="#icon-circle"/></svg>

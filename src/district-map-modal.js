@@ -224,16 +224,22 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
               </div>
               <div class="progress-track"><div id="journal-event-bar" class="progress-fill-teal"></div></div>
             </div>
-            <div class="progress-row">
+            <div id="journal-npc-row" class="progress-row">
               <div class="progress-labels">
-                <span data-i18n="map.journalResidents">Residents</span>
+                <span class="progress-label-group">
+                  <span data-i18n="map.journalResidents">Residents</span>
+                  <span id="journal-npc-complete-badge" class="progress-complete-badge" data-i18n="map.journalCompleteBadge" hidden>Complete</span>
+                </span>
                 <span id="journal-npc-count" class="progress-value-rose">0 / 85</span>
               </div>
               <div class="progress-track"><div id="journal-npc-bar" class="progress-fill-rose"></div></div>
             </div>
-            <div class="progress-row">
+            <div id="journal-alebrije-row" class="progress-row">
               <div class="progress-labels">
-                <span data-i18n="map.journalAlebrijes">Alebrijes</span>
+                <span class="progress-label-group">
+                  <span data-i18n="map.journalAlebrijes">Alebrijes</span>
+                  <span id="journal-alebrije-complete-badge" class="progress-complete-badge" data-i18n="map.journalCompleteBadge" hidden>Complete</span>
+                </span>
                 <span id="journal-alebrije-count" class="progress-value-violet">0 / 10</span>
               </div>
               <div class="progress-track"><div id="journal-alebrije-bar" class="progress-fill-violet"></div></div>

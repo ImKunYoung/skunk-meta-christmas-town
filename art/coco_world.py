@@ -1494,23 +1494,60 @@ def build_transit_network(mesh):
             mesh.box(u, 12.0 + sy, z_arch + col_h * 0.5, 0.32, 0.32, col_h, 'iron')
             mesh.box(u, 12.0 + sy, z_arch + col_h * 0.5, 0.14, 0.38, 0.24, 'gold')
 
-    # Find exact spline index for each of the 4 Trolley Stations
+    # Find exact spline index (or explicit continuous t) for each of the 6 Trolley Stations
     station_defs = [
-        ('central', 'Estación Central (중앙역)', 122.0, 122.0, 2.7, 114.5, 122.0, 2.7),
-        ('east', 'Estación Mirador Este (동쪽 전망역)', 211.5, 218.0, 8.1, 204.5, 218.0, 8.1),
-        ('north', 'Estación Panteón Norte (북쪽 성소역)', 92.0, 345.0, 11.7, 84.0, 345.0, 11.7),
-        ('west', 'Estación Mercado Oeste (서쪽 시장역)', -150.0, 122.0, 2.7, -144.5, 122.0, 2.7),
+        ('central', 'Estación Central (중앙역)', 122.0, 122.0, 2.7, 114.5, 122.0, 2.7, None),
+        ('east', 'Estación Mirador Este (동쪽 전망역)', 211.5, 218.0, 8.1, 204.5, 218.0, 8.1, None),
+        ('north', 'Estación Panteón Norte (북쪽 성소역)', 92.0, 345.0, 11.7, 84.0, 345.0, 11.7, None),
+        ('northwest', 'Estación Acantilado Noroeste (북서쪽 절벽역)', -123.39, 356.28, 25.16, -120.5, 350.0, 25.16, 0.512),
+        ('west', 'Estación Mercado Oeste (서쪽 시장역)', -150.0, 122.0, 2.7, -144.5, 122.0, 2.7, None),
+        ('south', 'Estación Puerta Sur (남쪽 관문역)', -0.02, 11.99, 19.2, 0.0, 18.0, 19.2, 0.869),
     ]
     stations_out = []
-    for sid, sname, tx, ty, tz, px, py, pz in station_defs:
-        best_i = min(range(n), key=lambda k: (pts[k][0] - tx) ** 2 + (pts[k][1] - ty) ** 2)
+    for sid, sname, tx, ty, tz, px, py, pz, explicit_t in station_defs:
+        if explicit_t is None:
+            best_i = min(range(n), key=lambda k: (pts[k][0] - tx) ** 2 + (pts[k][1] - ty) ** 2)
+            station_t = round(best_i / n, 5)
+        else:
+            station_t = explicit_t
         stations_out.append({
             'id': sid,
             'name': sname,
-            't': round(best_i / n, 5),
+            't': station_t,
             'track': [round(tx, 2), round(ty, 2), round(tz, 2)],
             'platform': [round(px, 2), round(py, 2), round(pz, 2)],
         })
+
+    # Infill station boarding platforms and switchback stair towers (PR #586)
+    mesh.layout.walks.extend([
+        ('Estación Puerta Sur', -7.0, 4.2, 15.5, 21.5, 19.2),
+        ('Estación Puerta Sur', 4.2, 9.0, 17.3, 19.5, 19.2),
+        ('Estación Puerta Sur', 6.7, 9.0, 19.5, 25.9, 19.2, 16.46, 'y'),
+        ('Estación Puerta Sur', 4.2, 9.0, 25.9, 28.1, 16.46),
+        ('Estación Puerta Sur', 4.2, 6.5, 19.5, 25.9, 13.71, 16.46, 'y'),
+        ('Estación Puerta Sur', 4.2, 9.0, 17.3, 19.5, 13.71),
+        ('Estación Puerta Sur', 6.7, 9.0, 19.5, 25.9, 13.71, 10.97, 'y'),
+        ('Estación Puerta Sur', 4.2, 9.0, 25.9, 28.1, 10.97),
+        ('Estación Puerta Sur', 4.2, 6.5, 19.5, 25.9, 8.23, 10.97, 'y'),
+        ('Estación Puerta Sur', 4.2, 9.0, 17.3, 19.5, 8.23),
+        ('Estación Puerta Sur', 6.7, 9.0, 19.5, 25.9, 8.23, 5.49, 'y'),
+        ('Estación Puerta Sur', 4.2, 9.0, 25.9, 28.1, 5.49),
+        ('Estación Puerta Sur', 4.2, 6.5, 19.5, 25.9, 2.74, 5.49, 'y'),
+        ('Estación Puerta Sur', 4.2, 9.0, 17.3, 19.5, 2.74),
+        ('Estación Puerta Sur', 6.7, 9.0, 19.5, 25.9, 2.74, 0.0, 'y'),
+        ('Estación Puerta Sur', 3.8, 9.0, 25.9, 28.1, 0.0),
+        ('Estación Acantilado Noroeste', -125.0, -118.0, 344.0, 356.0, 25.16),
+        ('Estación Acantilado Noroeste', -118.0, -112.0, 348.3, 350.8, 25.16, 22.46, 'x'),
+        ('Estación Acantilado Noroeste', -112.0, -109.8, 345.6, 350.8, 22.46),
+        ('Estación Acantilado Noroeste', -118.0, -112.0, 345.6, 348.1, 19.77, 22.46, 'x'),
+        ('Estación Acantilado Noroeste', -119.8, -118.0, 345.6, 350.8, 19.77),
+        ('Estación Acantilado Noroeste', -118.0, -112.0, 348.3, 350.8, 19.77, 17.08, 'x'),
+        ('Estación Acantilado Noroeste', -112.0, -109.8, 345.6, 350.8, 17.08),
+        ('Estación Acantilado Noroeste', -118.0, -112.0, 345.6, 348.1, 14.39, 17.08, 'x'),
+        ('Estación Acantilado Noroeste', -119.8, -118.0, 345.6, 350.8, 14.39),
+        ('Estación Acantilado Noroeste', -118.0, -112.0, 348.3, 350.8, 14.39, 11.7, 'x'),
+        ('Estación Acantilado Noroeste', -112.0, -109.8, 345.6, 350.8, 11.7),
+    ])
 
     mesh.layout.transit['trolley'] = {
         'points': [[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in pts],
@@ -2505,10 +2542,137 @@ def populate_npcs_and_path_events(layout):
           '♪ 동쪽 언덕 최고층 6층 테라스 정복을 축하하는 트럼펫 팡파르입니다!',
           '정상 전망 벤치에 앉아 코코 타운의 모든 지붕과 은하수를 감상해 보세요.',
           '이 드높은 테라스에 서면 도시 전체가 축제로 들썩이는 소리가 다 들려요.'], 0.9, 'trumpet'),
+        # Zero-GLB Micro-Expansion NPCs: Plazas, Curved Corridors, and Flagship Casas (PR #576)
+        ('npc-acantilado-host', 'Doña Valeria', '절벽 테라스 호스트', '#d35400', 'crown', 'coffee',
+         [(-170.0, 278.0, 10.2)], 10.2,
+         [
+          '절벽 위 노천 테라스에 오신 걸 환영해요! 따뜻한 핫초콜릿 향이 밤바람을 타고 퍼지죠.',
+          '실내 카페에 들어가기 전에 등불 퍼걸러 아래에서 서쪽 협곡 야경을 감상해 보세요.',
+          '벤치에 앉아 잠시 숨을 고르면 저 아래 도시의 등불이 별빛처럼 반짝인답니다.'], 0.0, 'coffee'),
+        ('npc-estacion-host', 'Don Ramiro', '중앙역 광장 바리스타', '#2980b9', 'fedora', 'coffee',
+         [(152.0, 114.0, 2.7)], 2.7,
+         [
+          '트램을 기다리는 동안 야외 키오스크에서 진한 에스프레소 한 잔 어떠세요?',
+          '중앙역 카페 광장은 동쪽 언덕과 트램 승강장이 만나는 활기찬 쉼터예요.',
+          '따뜻한 잔을 들고 벤치에 앉아 지나가는 빨간 트램 종소리를 들어보세요.'], 0.0, 'coffee'),
+        ('npc-mirador-w-host', 'Luciana', '서쪽 전망 테라스 안내원', '#9b59b6', 'crown', 'lantern',
+         [(-202.0, 206.0, 8.1)], 8.1,
+         [
+          '서쪽 전망 카페 테라스에서는 노을빛 협곡과 마리골드 다리가 한눈에 펼쳐져요.',
+          '등불 아래 비스트로 테이블에서 Café de Olla를 마시며 쉬어가세요.',
+          '푸엔테 델 오카소에서 올라온 여행객들이 가장 좋아하는 야외 휴식처랍니다.'], 0.0, 'lantern'),
+        ('npc-lower-musician', 'Trovador Mateo', '하부 도시 정자 기타리스트', '#f39c12', 'sombrero', 'guitar',
+         [(-36.5, 34.0, -3.6)], -3.6,
+         [
+          '♪ 하부 도시 등불 정자에 울려 퍼지는 어쿠스틱 기타 선율을 들어보세요!',
+          '위쪽 광장들의 축제 소리가 이곳 아치 아래까지 은은하게 내려온답니다.',
+          '정자 벤치에 앉아 잠시 쉬어가시면 다음 계단을 오를 힘이 생길 거예요.'], 0.0, 'guitar'),
+        ('npc-arco-w', 'Vigilante Aurora', '서쪽 별빛 아치 순찰대원', '#3498db', 'cap', 'lantern',
+         [(-205.0, 445.0, 16.591932), (-174.6, 457.1, 16.739339), (-142.4, 462.3, 17.551922), (-174.6, 457.1, 16.739339)], 16.5919,
+         [
+          '서쪽 별빛 아치 곡선로를 따라 정상 전망대까지 등불을 점검하며 순찰하고 있어요.',
+          '이 높은 곡선 회랑에서는 도시 전체의 네온 지붕이 파노라마처럼 펼쳐집니다.',
+          '발걸음을 조금만 늦추고 아치 너머 별빛 바람을 느껴보세요.'], 1.25, 'lantern'),
+        ('npc-arco-e', 'Sereno Joaquín', '동쪽 별빛 아치 등불지기', '#e67e22', 'sombrero', 'lantern',
+         [(194.6, 445.7, 15.362034), (168.1, 464.5, 16.848086), (136.8, 472.5, 17.584683), (168.1, 464.5, 16.848086)], 15.362,
+         [
+          '동쪽 별빛 아치의 모든 등불이 밤새 꺼지지 않도록 오가며 살피고 있습니다.',
+          '곡선 길을 따라 서쪽으로 걸어가면 곧 Mirador de las Estrellas 정상이에요!',
+          '맑은 밤에는 저 멀리 케이블카 불빛이 별똥별처럼 반짝인답니다.'], 1.25, 'lantern'),
+        ('npc-linternas', 'Farolera Sofía', '등불의 길 안내원', '#e84393', 'crown', 'lantern',
+         [(191.2, 284.5, 9.592354), (209.5, 300.4, 10.330606), (224.3, 319.6, 10.427327), (209.5, 300.4, 10.330606)], 9.5924,
+         [
+          'Camino de las Linternas는 밤마다 호박빛 등불이 물결치는 산책로예요.',
+          '굽이치는 길을 따라 걸으면 동쪽 전망대와 별빛 아치가 자연스럽게 이어집니다.',
+          '등불마다 가족들의 따뜻한 이야기가 담겨 있으니 천천히 감상해 보세요.'], 1.2, 'lantern'),
+        ('npc-reloj', 'Relojero Félix', '시계 골목 순회 기술자', '#16a085', 'tophat', 'briefcase',
+         [(236.5, 149.7, 5.628098), (247.6, 179.6, 6.491019), (242.9, 211.7, 7.209768), (247.6, 179.6, 6.491019)], 5.6281,
+         [
+          'Callejón del Reloj를 오가며 시계탑 톱니와 가로등 타이머를 맞추고 있어요.',
+          '중앙역 카페에서 출발해 동쪽 스카이 테라스로 올라가는 가장 운치 있는 길이지요.',
+          '매시 정각이면 이 곡선 골목 전체에 맑은 종소리가 울려 퍼집니다.'], 1.3, 'conductor'),
+        ('npc-alebrijes', 'Guía Mariposa', '알레브리헤 오솔길 관찰자', '#a55eea', 'crown', 'marigold',
+         [(-96.3, 196.5, 6.524671), (-116.1, 222.0, 7.878273), (-121.2, 253.6, 9.194754), (-116.1, 222.0, 7.878273)], 6.5247,
+         [
+          'Sendero de los Alebrijes는 네온 날개 영혼들이 가장 자주 스쳐 가는 오솔길이에요.',
+          '마리골드 꽃잎을 들고 걸으면 알레브리헤가 반짝이는 가루를 뿌리며 인사하곤 하죠.',
+          '구불구불한 언덕길을 따라 북쪽으로 가면 별빛 아치 입구와 맞닿아 있어요.'], 1.2, 'maracas'),
+        ('npc-panteon', 'Cantor Emiliano', '성소 산책로 바이올리니스트', '#c0392b', 'fedora', 'violin',
+         [(-5.3, 199.0, 9.533641), (-0.2, 227.9, 10.371069), (4.5, 257.2, 10.831743), (-0.2, 227.9, 10.371069)], 9.5336,
+         [
+          '♪ 왕관 전망대에서 촛불 성소로 이어지는 길을 바이올린 선율로 채우고 있습니다.',
+          'Camino del Panteón을 걸을 때는 발걸음마저 차분한 왈츠가 되는 기분이에요.',
+          '촛불 바다의 황금빛이 보일 때까지 저와 함께 천천히 걸어보세요.'], 1.15, 'violin'),
+        ('npc-flores', 'Florista Carmen', '꽃의 언덕길 마리골드 정원사', '#ff9f43', 'crown', 'marigold',
+         [(-172.0, 158.4, -3.152513), (-202.8, 168.8, 0.413108), (-234.7, 177.8, 3.001431), (-202.8, 168.8, 0.413108)], -3.1525,
+         [
+          'Cuesta de las Flores의 구불구불한 언덕마다 신선한 cempasúchil 꽃잎을 뿌리고 있어요.',
+          '하부 서쪽 시장에서 서쪽 전망 카페까지 이어지는 향기로운 오르막길이랍니다.',
+          '꽃향기를 따라 한 굽이씩 오르다 보면 어느새 탁 트인 절벽 전망이 나타나요!'], 1.15, 'maracas'),
+        ('npc-ocaso', 'Caminante Diego', '노을 다리 산책 안내원', '#1abc9c', 'sombrero', 'guitar',
+         [(-116.5, 178.5, 6.113504), (-135.0, 189.6, 6.533622), (-153.4, 200.8, 7.52227), (-135.0, 189.6, 6.533622)], 6.1135,
+         [
+          'Puente del Ocaso 위에서는 서쪽 하늘과 협곡 등불이 동시에 빛나는 장관을 볼 수 있어요.',
+          '기타를 메고 다리를 건널 때마다 바람이 화음을 실어 날라 줍니다.',
+          '다리 끝에서 서쪽 전망 카페 테라스로 이어지니 꼭 들러 보세요!'], 1.2, 'guitar'),
+        ('npc-casa-plaza', 'Abuela Beatriz', '추억 광장 카사 안주인', '#d63078', 'crown', 'marigold',
+         [(-16.2, 70.8, 0.9)], 0.9,
+         [
+          '우리 Plaza Casa에 들어와 주셔서 반가워요! 가족 제단에 촛불 하나 밝혀 보시겠어요?',
+          '창밖으로 추억 광장의 마리아치 음악이 은은하게 들려오는 아늑한 방이랍니다.',
+          '벤치에 앉아 잠시 쉬며 선조들의 사진과 마리골드 장식을 구경해 보세요.'], 0.0, 'lantern'),
+        ('npc-casa-belfry', 'Artesano Lorenzo', '종탑 안뜰 카사 공예가', '#0984e3', 'fedora', 'clipboard',
+         [(-9.8, 102.6, 2.7)], 2.7,
+         [
+          '종탑 안뜰 공방 카사에 어서 오세요! 여기서는 축제용 Papel Picado를 직접 오린답니다.',
+          '종소리가 울릴 때마다 작업대 위의 색종이들이 살짝 흔들리는 게 참 정겨워요.',
+          '공예 테이블을 둘러보시고 안쪽 벤치에서 잠시 쉬어가세요.'], 0.0, 'conductor'),
+        ('npc-casa-balcony', 'Poeta Clara', '등불 발코니 카사 시인', '#6c5ce7', 'crown', 'lantern',
+         [(-13.4, 57.8, 9.0)], 9.0,
+         [
+          '등불 발코니 위 작은 서재 카사에 오신 걸 환영해요! 노래 가사와 시집을 모아 두고 있어요.',
+          '높은 발코니 창가로 불어오는 밤바람을 맞으며 읽는 시 한 구절은 정말 특별하죠.',
+          '독서 벤치에 앉아 도시의 오래된 축가들을 천천히 넘겨보세요.'], 0.0, 'singer'),
+        ('npc-casa-arco-w', 'Astrónoma Elena', '별빛 아치 카사 별지기', '#00cec9', 'tophat', 'lantern',
+         [(-121.2, 351.6, 11.9335)], 11.9335,
+         [
+          '별빛 아치 서쪽 카사 성소까지 올라오셨군요! 따뜻한 등불 아래서 숨을 돌리세요.',
+          '이곳 제단에는 별빛 아치를 건너는 여행객들의 소원 마리골드가 모여 있어요.',
+          '잠시 벤치에서 쉬신 뒤 아치 길을 따라 정상 전망대까지 올라가 보세요.'], 0.0, 'crystal'),
     ]
 
     for rec in npc_defs:
         layout.add_npc(*rec)
+
+    # Zero-GLB Micro-Expansion Spots: Plazas & Flagship Casas (PR #576)
+    expansion_spot_defs = [
+        ('plaza-acantilado', 'Chocolatería del Acantilado Terrace',
+         '절벽 초콜릿 광장 노천 테라스 · Cliffside Cocoa & Marigold Breeze',
+         -174.0, 278.0, 10.2, 3.2, 'cafe', 'Sip Hot Chocolate on the Cliff Terrace', True, 'firework_warm'),
+        ('plaza-estacion', 'Café de la Estación Plaza Kiosk',
+         '중앙역 카페 광장 키오스크 · Open-Air Espresso & Trolley View',
+         148.0, 117.0, 2.7, 3.2, 'cafe', 'Order Espresso at the Station Kiosk', True, 'firework_warm'),
+        ('plaza-mirador-w', 'Mirador del Café Oeste Terrace',
+         '서쪽 전망 카페 노천 테라스 · Sunset Overlook & Café de Olla',
+         -206.0, 209.0, 8.1, 3.2, 'cafe', 'Relax at the West Overlook Café Terrace', True, 'firework_warm'),
+        ('lower-city-rest', 'Lower City Lantern Pavilion',
+         '하부 도시 등불 정자 · Promenade Rest & Guitar Echoes',
+         -40.0, 34.0, -3.6, 3.2, 'rest', 'Rest Beneath the Lower City Lanterns', True, 'lanterns'),
+        ('casa-plaza', 'Plaza Casa Ofrenda',
+         '추억 광장 카사 제단 · Candlelit Family Shrine & Portraits',
+         -18.4, 70.0, 0.9, 2.2, 'shrine', 'Light a Candle at the Plaza Casa Shrine', False, 'shrine_lanterns'),
+        ('casa-belfry', 'Belfry Court Casa Workshop',
+         '종탑 안뜰 카사 공방 · Papel Picado & Lantern Craft Table',
+         -10.8, 105.0, 2.7, 2.2, 'rest', 'Admire the Papel Picado Craft Table', False, 'lanterns'),
+        ('casa-balcony', 'Lantern Balcony Casa Salon',
+         '등불 발코니 카사 서재 · Quiet Reading Nook & Songbooks',
+         -15.8, 58.6, 9.0, 2.2, 'rest', 'Browse the Lantern Balcony Songbooks', True, 'lanterns'),
+        ('casa-arco-w', 'Arco de las Estrellas Casa Shrine',
+         '별빛 아치 카사 성소 · Starlight Candle Altar & Keepsakes',
+         -123.6, 352.6, 11.9335, 2.2, 'shrine', 'Offer a Marigold at the Starlight Casa Shrine', False, 'shrine_lanterns'),
+    ]
+    for srec in expansion_spot_defs:
+        layout.add_spot(*srec)
 
     layout.alebrijes.extend(dict(item) for item in ALEBRIJES)
     layout.meetingScreens.extend(dict(item) for item in MEETING_SCREENS)

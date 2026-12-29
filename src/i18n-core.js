@@ -832,11 +832,19 @@ export function localizeTerminal(lineId, endKey, fallbackName = '', locale = cur
 
 export function localizeAlebrije(al, locale = currentLocale) {
   const id = al?.id;
+  const rawArchetype = typeof al?.archetype === 'string' ? al.archetype : '';
+  const archKey = rawArchetype ? `map.alebrijeArchetype.${rawArchetype}` : '';
+  const target = locale === 'ko' ? 'ko' : 'en';
+  const archetype =
+    (archKey && (MESSAGES[target]?.[archKey] ?? MESSAGES.en?.[archKey])) || rawArchetype;
   const en = localeData?.ALEBRIJE_EN?.[id];
-  if (locale === 'en' && en) return en;
+  if (locale === 'en' && en) {
+    return { name: en.name, lore: en.lore, archetype };
+  }
   const ko = districtKoData?.alebrijes?.[id];
   return {
     name: ko?.name ?? al?.name ?? en?.name ?? '',
     lore: ko?.lore ?? al?.lore ?? en?.lore ?? '',
+    archetype,
   };
 }
