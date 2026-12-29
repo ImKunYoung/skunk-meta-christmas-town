@@ -155,7 +155,6 @@ import {
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
   syncPresenceSummary,
 } from './presence.js';
-import { formatPttKeyLabel, parseSavedPttKey } from './ptt-key.js';
 import { createReconnectController } from './reconnect.js';
 import { closeRoomSocketGracefully, openRoomWebSocket } from './room-occupancy.js';
 import { createRoomTopicNoticeController } from './room-topic-notice.js';
@@ -792,7 +791,6 @@ export function createHudSession(bridge) {
     applyOutputDevice,
     refreshAudioDevices,
     applyMicModeSelection,
-    applyPttKeySelection,
     applyMicDeviceSelection,
     runSpeakerTest,
     clearSpeakerTest,
@@ -811,7 +809,6 @@ export function createHudSession(bridge) {
     getSavedMicDeviceId,
     setSavedMicDeviceId,
     getSavedMicMode,
-    getSavedPttKey,
     getSavedJoinMuted,
     getSavedAudioProcessing,
     setSavedAudioProcessing,
@@ -1080,8 +1077,27 @@ export function createHudSession(bridge) {
   let onboardingReplayToggle = null;
   let micModeSelect = null;
   let pttKeyController = null;
-  const getActivePttKey = () => parseSavedPttKey(getSavedPttKey?.());
-  const getActivePttKeyLabel = () => formatPttKeyLabel(getActivePttKey());
+  const rawSavedPttKey = readStorage(AUDIO_STORAGE_KEYS.pttKey);
+  let activePttKey =
+    typeof rawSavedPttKey === 'string' && /^[A-Za-z][A-Za-z0-9]{0,31}$/.test(rawSavedPttKey)
+      ? rawSavedPttKey
+      : 'KeyB';
+  let activePttKeyLabel = '';
+  const getActivePttKey = () => activePttKey;
+  const getActivePttKeyLabel = () =>
+    activePttKeyLabel ||
+    (activePttKey === 'CapsLock' ? 'Caps Lock' : activePttKey.replace(/^(Key|Digit|Arrow)/, ''));
+  function applyPttKeySelection(code, label = '') {
+    activePttKey = typeof code === 'string' && code ? code : 'KeyB';
+    activePttKeyLabel = label;
+    writeStorage(AUDIO_STORAGE_KEYS.pttKey, activePttKey);
+    getVoice()?.setPushToTalk(false);
+    syncHudMicModeOptionLabel();
+    pttKeyController?.sync();
+    updateMicHint();
+    renderMicStatus({ announce: false });
+    controlsHelpModal.getInstance()?.syncPttKey?.();
+  }
   let micDeviceSelect = null;
   let micTestToggle = null;
   let micTestLabel = null;
@@ -13024,14 +13040,6 @@ export function createHudSession(bridge) {
       pttKeyController?.sync();
       updateMicHint();
       syncTouchPttUI();
-    },
-    onPttKeyChanged() {
-      getVoice()?.setPushToTalk(false);
-      syncHudMicModeOptionLabel();
-      pttKeyController?.sync();
-      updateMicHint();
-      renderMicStatus({ announce: false });
-      controlsHelpModal.getInstance()?.syncPttKey?.();
     },
     syncMicModeOptionLabel: syncHudMicModeOptionLabel,
     onMotionChanged() {
