@@ -647,19 +647,30 @@ export const MESSAGES_EN_HUD = {
   'meeting.notesStateSaved': 'Saved',
   'meeting.notesStateUnsaved': 'Unsaved',
   'meeting.notesStateOffline': 'Offline · queued',
-  'meeting.notesStateConflict': 'Conflict · review and save',
+  'meeting.notesStateConflict': 'Conflict',
   'meeting.notesLockedNotice': 'Presenter lock active ({name}). Notes are read-only.',
+  'meeting.notesConflictBannerUpdated':
+    '{name} updated these notes at {time}. Autosave is paused and your local draft is kept.',
+  'meeting.notesConflictBannerUpdatedNoTime':
+    '{name} updated these notes. Autosave is paused and your local draft is kept.',
+  'meeting.notesConflictBannerUpdatedNoName':
+    'Notes were updated at {time}. Autosave is paused and your local draft is kept.',
+  'meeting.notesConflictBannerGeneric':
+    'Someone else updated these notes. Autosave is paused and your local draft is kept.',
+  'meeting.notesLoadLatest': 'Load latest',
   'meeting.notesTitleLabel': 'Title',
   'meeting.notesTitlePlaceholder': 'Agenda or meeting topic',
   'meeting.notesBodyLabel': 'Notes',
   'meeting.notesBodyPlaceholder': 'Capture agenda items, decisions, and next steps...',
   'meeting.notesSave': 'Save',
+  'meeting.notesOverwrite': 'Overwrite shared notes',
   'meeting.notesCopyMarkdown': 'Copy Markdown',
   'meeting.notesClear': 'Clear',
   'meeting.notesUpdatedToast': '{name} updated the meeting notes.',
   'meeting.notesClearedToast': '{name} cleared the meeting notes.',
   'meeting.notesConflictToast':
-    'Notes were updated by someone else. Refreshed to the latest version.',
+    'Notes were updated by someone else. Autosave is paused and your local draft was kept.',
+  'meeting.notesLoadedLatestToast': 'Loaded the latest shared notes. Autosave resumed.',
   'meeting.notesCopiedToast': 'Meeting notes copied as Markdown.',
   'meeting.notesCopyFailedToast': 'Could not copy notes to the clipboard.',
   'meeting.boardLabel': 'Board',

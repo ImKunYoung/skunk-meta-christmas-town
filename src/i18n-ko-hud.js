@@ -648,18 +648,31 @@ export const MESSAGES_KO_HUD = {
   'meeting.notesStateSaved': '저장됨',
   'meeting.notesStateUnsaved': '수정 중',
   'meeting.notesStateOffline': '오프라인 · 대기 중',
-  'meeting.notesStateConflict': '충돌 · 확인 후 저장',
+  'meeting.notesStateConflict': '충돌',
   'meeting.notesLockedNotice': '발표자 잠금 중 ({name}). 노트는 읽기 전용입니다.',
+  'meeting.notesConflictBannerUpdated':
+    '{name}님이 {time}에 이 노트를 수정했습니다. 자동 저장이 일시 중지되었으며 로컬 초안을 유지했습니다.',
+  'meeting.notesConflictBannerUpdatedNoTime':
+    '{name}님이 이 노트를 수정했습니다. 자동 저장이 일시 중지되었으며 로컬 초안을 유지했습니다.',
+  'meeting.notesConflictBannerUpdatedNoName':
+    '{time}에 노트가 수정되었습니다. 자동 저장이 일시 중지되었으며 로컬 초안을 유지했습니다.',
+  'meeting.notesConflictBannerGeneric':
+    '다른 참여자가 이 노트를 수정했습니다. 자동 저장이 일시 중지되었으며 로컬 초안을 유지했습니다.',
+  'meeting.notesLoadLatest': '최신 내용 불러오기',
   'meeting.notesTitleLabel': '제목',
   'meeting.notesTitlePlaceholder': '안건 또는 회의 주제',
   'meeting.notesBodyLabel': '노트',
   'meeting.notesBodyPlaceholder': '안건, 결정 사항, 다음 할 일을 기록해 보세요...',
   'meeting.notesSave': '저장',
+  'meeting.notesOverwrite': '공유 노트 덮어쓰기',
   'meeting.notesCopyMarkdown': '마크다운 복사',
   'meeting.notesClear': '지우기',
   'meeting.notesUpdatedToast': '{name}님이 회의 노트를 업데이트했습니다.',
   'meeting.notesClearedToast': '{name}님이 회의 노트를 지웠습니다.',
-  'meeting.notesConflictToast': '다른 참여자가 노트를 수정하여 최신 내용으로 새로고침했습니다.',
+  'meeting.notesConflictToast':
+    '다른 참여자가 노트를 수정했습니다. 자동 저장이 일시 중지되었으며 작성 중인 초안을 유지했습니다.',
+  'meeting.notesLoadedLatestToast':
+    '최신 공유 노트를 불러왔습니다. 자동 저장이 다시 활성화되었습니다.',
   'meeting.notesCopiedToast': '회의 노트를 마크다운으로 복사했습니다.',
   'meeting.notesCopyFailedToast': '클립보드에 노트를 복사하지 못했습니다.',
   'meeting.boardLabel': '보드',
