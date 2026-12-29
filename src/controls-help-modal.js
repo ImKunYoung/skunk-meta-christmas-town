@@ -118,7 +118,7 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
               <span class="help-desc" data-i18n="help.kbMic">Toggle mic</span>
             </li>
             <li class="help-row">
-              <span class="help-keys"><kbd data-i18n="help.keyHoldB">Hold B</kbd></span>
+              <span class="help-keys"><kbd id="help-ptt-key">Hold B</kbd></span>
               <span class="help-desc" data-i18n="help.kbPtt">Push-to-talk</span>
             </li>
             <li class="help-row">
@@ -366,10 +366,12 @@ export function createControlsHelpModal({
   reload = () => window.location.reload(),
   announcer = null,
   t = (key) => key,
+  getPttKeyLabel = () => 'B',
 }) {
   const modal = mountControlsHelpModal(container, doc);
   const backdrop = doc.getElementById('controls-help-backdrop');
   const closeBtn = doc.getElementById('controls-help-close');
+  const pttKeyEl = doc.getElementById('help-ptt-key');
   const tabKeyboard = doc.getElementById('controls-tab-keyboard');
   const tabTouch = doc.getElementById('controls-tab-touch');
   const tabDiagnostics = doc.getElementById('controls-tab-diagnostics');
@@ -510,16 +512,25 @@ export function createControlsHelpModal({
   reloadBtn?.addEventListener('click', () => {
     reload();
   });
+  function syncPttKey() {
+    if (pttKeyEl) {
+      pttKeyEl.textContent = t('help.keyHoldB', { key: getPttKeyLabel() });
+    }
+  }
+  syncPttKey();
+
   return {
     modal,
     getActiveTab: () => tablist.getActiveTab(),
     refreshDiagnostics,
+    syncPttKey,
     open(tab) {
       copyStatusKey = null;
       if (copyStatusEl) {
         copyStatusEl.textContent = '';
         copyStatusEl.hidden = true;
       }
+      syncPttKey();
       setTab(tab);
       shell.open();
     },

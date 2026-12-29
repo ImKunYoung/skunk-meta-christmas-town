@@ -44,7 +44,7 @@ export const MESSAGES_KO_STARTUP = {
   'hud.motionPause': '모션 일시정지',
   'hud.micMode': '마이크 모드',
   'hud.micModeToggle': '토글 (V)',
-  'hud.micModePtt': '누르고 말하기 (B 누르기)',
+  'hud.micModePtt': '누르고 말하기 ({key} 누르기)',
   'hud.micModePttTouch': '누르고 말하기 (버튼 누르기)',
   'hud.micDevice': '마이크 장치',
   'hud.defaultMic': '기본 마이크',

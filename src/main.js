@@ -160,6 +160,7 @@ const AUDIO_STORAGE_KEYS = {
   micDeviceId: 'coco.micDeviceId',
   speakerDeviceId: 'coco.speakerDeviceId',
   micMode: 'coco.micMode',
+  pttKey: 'coco.pttKey',
   joinMuted: 'coco.joinMuted',
   chatAlerts: 'coco.chatAlerts',
   desktopAlerts: 'coco.desktopAlerts',
@@ -374,6 +375,7 @@ let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
+let savedPttKey = readStorage(AUDIO_STORAGE_KEYS.pttKey) || 'KeyB';
 let savedJoinMuted = parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
 let savedAudioProcessing = {
   echoCancellation: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.echoCancellation)),
@@ -447,8 +449,19 @@ function updateLocaleButtons() {
   }
 }
 
-function syncMicModeOptionLabel() {
-  const label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
+function syncMicModeOptionLabel(keyLabel = null) {
+  const displayKey =
+    keyLabel ??
+    (savedPttKey === 'Space'
+      ? 'Space'
+      : savedPttKey === 'CapsLock'
+        ? 'Caps Lock'
+        : /^Key([A-Z])$/.test(savedPttKey)
+          ? savedPttKey.slice(3)
+          : savedPttKey || 'B');
+  const label = coarsePointer.matches
+    ? t('hud.micModePttTouch')
+    : t('hud.micModePtt', { key: displayKey });
   const pttOption = arrivalMicModeSelect?.querySelector('option[value="ptt"]');
   if (pttOption) pttOption.textContent = label;
   hudSession?.syncMicModeOptionLabel?.(label);
@@ -1155,6 +1168,13 @@ function applyMicModeSelection(value) {
   hudSession?.onMicModeChanged(savedMicMode);
 }
 
+function applyPttKeySelection(code, keyLabel = null) {
+  savedPttKey = typeof code === 'string' && code ? code : 'KeyB';
+  writeStorage(AUDIO_STORAGE_KEYS.pttKey, savedPttKey);
+  syncMicModeOptionLabel(keyLabel);
+  hudSession?.onPttKeyChanged?.(savedPttKey);
+}
+
 function applyMicDeviceSelection(deviceId) {
   savedMicDeviceId = typeof deviceId === 'string' ? deviceId : '';
   writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
@@ -1480,6 +1500,7 @@ const ensureHudSession = createSingleFlightLoader(
           populateAudioDeviceSelect,
           refreshAudioDevices,
           applyMicModeSelection,
+          applyPttKeySelection,
           applyMicDeviceSelection,
           runSpeakerTest,
           clearSpeakerTest,
@@ -1510,6 +1531,7 @@ const ensureHudSession = createSingleFlightLoader(
             savedMicDeviceId = value;
           },
           getSavedMicMode: () => savedMicMode,
+          getSavedPttKey: () => savedPttKey,
           getSavedJoinMuted: () => savedJoinMuted,
           getSavedAudioProcessing: () => savedAudioProcessing,
           setSavedAudioProcessing: (value) => {
