@@ -8125,7 +8125,12 @@ export function createHudSession(bridge) {
     setMainPlazaDisabled: (disabled) => connectionBannerCtrl?.setMainPlazaDisabled(disabled),
     hide() {
       connectionBannerSeq += 1;
-      connectionBannerCtrl?.hide();
+      if (connectionBannerCtrl) {
+        connectionBannerCtrl.hide();
+      } else if (connectionBanner) {
+        connectionBanner.hidden = true;
+        connectionBanner.removeAttribute('data-state');
+      }
     },
     hideIfState(state) {
       if (connectionBannerCtrl) connectionBannerCtrl.hideIfState(state);
@@ -8137,8 +8142,17 @@ export function createHudSession(bridge) {
         return;
       }
       void ensureConnectionBanner().then((ctrl) => {
-        if (ctrl && seq === connectionBannerSeq) {
+        if (seq !== connectionBannerSeq) return;
+        if (ctrl) {
           ctrl.show(state, message, options);
+          return;
+        }
+        if (connectionBanner) {
+          connectionBanner.dataset.state = state;
+          connectionBanner.hidden = false;
+        }
+        if (connectionMessage && typeof message === 'string') {
+          connectionMessage.textContent = message;
         }
       });
     },
@@ -8529,6 +8543,7 @@ export function createHudSession(bridge) {
     setChatEnabled(true);
     setRespawnEnabled(true);
     setEmotesEnabled(true);
+    void ensureConnectionBanner({ silent: true });
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
     const preservedMicActive = isRoomSwitch && micState === 'on' && !isRoomMicsLockedForSelf();
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
