@@ -658,7 +658,7 @@ test('art/coco_world.py and art/coco_landmarks.py register all 28 runtime=True b
 
 test('every OVERLAYS kind in art/coco_world.py has both a registered Three.js builder and a collider derivation rule', () => {
   const overlays = extractAssignedLiteral(cocoWorldSrc, 'OVERLAYS');
-  assert.equal(overlays.length, 31, 'expected 31 overlays in art/coco_world.py OVERLAYS');
+  assert.equal(overlays.length, 33, 'expected 33 overlays in art/coco_world.py OVERLAYS');
 
   const registry = createExpansionOverlayRegistry();
   const colliderKinds = new Set(OVERLAY_COLLIDER_KINDS);
@@ -787,8 +787,8 @@ print(json.dumps({
   );
   assert.equal(
     report.preview_overlay_count,
-    31,
-    'preview collection must include all 31 overlay proxies',
+    33,
+    'preview collection must include all 33 overlay proxies',
   );
   assert.equal(
     report.preview_bench_count,
