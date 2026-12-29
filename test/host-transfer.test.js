@@ -247,6 +247,11 @@ function createMockDom() {
         if (!listeners.has(type)) listeners.set(type, []);
         listeners.get(type).push(fn);
       },
+      dispatchEvent(event) {
+        for (const fn of listeners.get(event.type) ?? []) {
+          fn(event);
+        }
+      },
       click() {
         if (el.disabled) return;
         for (const fn of listeners.get('click') ?? []) {
@@ -433,7 +438,7 @@ test('in-flight async passcode hash aborts safely when host transfers ownership 
   assert.equal(room.locked, false);
 });
 
-test('Make host button uses 2-click 4-second confirmation and restores focus when hostActionsRow hides', async () => {
+test('Make host button uses 2-click confirmation and restores focus when hostActionsRow hides', async () => {
   setLocale('en');
   const { doc, makeEl } = createMockDom();
   const createVoiceIcon = (id, cls) => {
@@ -589,6 +594,7 @@ test('host transfer and badge i18n keys exist in EN/KO and satisfy WCAG SC 2.5.3
     'moderation.makeHostAria',
     'moderation.makeHostConfirm',
     'moderation.makeHostConfirmAria',
+    'moderation.confirmCancelled',
     'moderation.hostTransferredPeer',
     'moderation.hostTransferFailedTitle',
     'moderation.hostTransferFailedDetail',
@@ -627,7 +633,7 @@ test('host transfer and badge i18n keys exist in EN/KO and satisfy WCAG SC 2.5.3
   }
 });
 
-test('host transfer confirmation preserves same-peer sync, resets on peer switch or 4000 ms timeout, and keeps callback order', (ctx) => {
+test('host transfer confirmation persists past 4000 ms, cancels on Escape or blur, clears sibling, and keeps callback order', (ctx) => {
   ctx.mock.timers.enable({ apis: ['setTimeout'] });
   setLocale('en');
   const { doc, makeEl } = createMockDom();
@@ -651,6 +657,7 @@ test('host transfer confirmation preserves same-peer sync, resets on peer switch
   ]);
   let activePeerId = peerA.id;
   const events = [];
+  const announcements = [];
 
   bindVisitorControlHandlers(card, {
     getPeerId: () => activePeerId,
@@ -669,22 +676,46 @@ test('host transfer confirmation preserves same-peer sync, resets on peer switch
     onBeforeTransferHost: (id) => events.push(['before_transfer', id]),
     requestHostTransfer: (id) => events.push(['transfer', id]),
     translate: t,
+    announcer: {
+      announcePolite(text, opts) {
+        announcements.push({ text, opts });
+      },
+    },
   });
 
   syncVisitorHostActions(card, peerA, { own: false, isHost: true, translate: t, doc });
   const initialTitle = card.hostTransferButton.title;
 
   // Arm transfer for peerA and confirm same-peer sync preserves confirmation state
+  card.hostTransferButton.focus();
   card.hostTransferButton.click();
   syncVisitorHostActions(card, peerA, { own: false, isHost: true, translate: t, doc });
   assert.equal(card.hostTransferButton.dataset.confirm, 'true');
   assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
   assert.equal(card.hostTransferButton.textContent, t('moderation.makeHostConfirm'));
 
-  // Expiry at 4000 ms restores label and aria-label without overwriting title
-  ctx.mock.timers.tick(3999);
+  // Remains armed beyond 4000 ms (no auto-expiry timer)
+  ctx.mock.timers.tick(60_000);
   assert.equal(card.hostTransferButton.dataset.confirm, 'true');
-  ctx.mock.timers.tick(1);
+  assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
+  assert.equal(card.hostTransferButton.textContent, t('moderation.makeHostConfirm'));
+
+  // Escape while armed cancels confirmation, stops propagation, keeps focus, and announces politely
+  let prevented = false;
+  let stopped = false;
+  card.hostTransferButton.dispatchEvent({
+    type: 'keydown',
+    key: 'Escape',
+    preventDefault() {
+      prevented = true;
+    },
+    stopPropagation() {
+      stopped = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(doc.activeElement, card.hostTransferButton);
   assert.equal(card.hostTransferButton.dataset.confirm, undefined);
   assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
   assert.equal(card.hostTransferButton.textContent, t('moderation.makeHost'));
@@ -693,6 +724,40 @@ test('host transfer confirmation preserves same-peer sync, resets on peer switch
     t('moderation.makeHostAria', { name: peerA.name }),
   );
   assert.equal(card.hostTransferButton.title, initialTitle);
+  assert.equal(announcements.at(-1).text, t('moderation.confirmCancelled'));
+  assert.equal(announcements.at(-1).opts.dedupeKey, 'host-transfer-confirm-cancel');
+
+  // Second Escape when not armed does not intercept or announce
+  const announceCountAfterCancel = announcements.length;
+  let secondPrevented = false;
+  let secondStopped = false;
+  card.hostTransferButton.dispatchEvent({
+    type: 'keydown',
+    key: 'Escape',
+    preventDefault() {
+      secondPrevented = true;
+    },
+    stopPropagation() {
+      secondStopped = true;
+    },
+  });
+  assert.equal(secondPrevented, false);
+  assert.equal(secondStopped, false);
+  assert.equal(announcements.length, announceCountAfterCancel);
+
+  // Blur while armed cancels confirmation silently without announcing
+  card.hostTransferButton.click();
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  const announceCountAfterRearm = announcements.length;
+  card.hostTransferButton.dispatchEvent({ type: 'blur' });
+  assert.equal(card.hostTransferButton.dataset.confirm, undefined);
+  assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
+  assert.equal(card.hostTransferButton.textContent, t('moderation.makeHost'));
+  assert.equal(
+    card.hostTransferButton.getAttribute('aria-label'),
+    t('moderation.makeHostAria', { name: peerA.name }),
+  );
+  assert.equal(announcements.length, announceCountAfterRearm);
 
   // Re-arm for peerA, switch active peer to peerB, and verify click re-arms for peerB instead of confirming peerA
   card.hostTransferButton.click();
