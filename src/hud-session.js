@@ -1372,14 +1372,10 @@ export function createHudSession(bridge) {
           triggerMeetingSlideAction,
           triggerMeetingDeckReset,
           triggerMeetingSlideAltUpdate,
-          triggerMeetingPollAction,
-          triggerMeetingTimerAction,
           triggerMeetingNotesAction,
-          triggerMeetingWhiteboardAction,
           triggerMeetingPointerAction,
-          triggerMeetingScreenAction,
-          triggerMeetingScreenSignal,
           sendMeetingActionPacket,
+          sendRawMeetingPacket,
           onZoneLockChange: syncVoiceRangeHalo,
           clearInput,
           checkInteractions,
@@ -4831,34 +4827,10 @@ export function createHudSession(bridge) {
     });
   }
 
-  function triggerMeetingPollAction(spotId, payload) {
-    return sendMeetingActionPacket('meeting_poll', spotId, payload, {
-      allowWhenLocked: payload?.action === 'vote',
-      offlineTitleKey: 'meeting.pollLabel',
-      offlineDedupeKey: 'meeting-poll',
-    });
-  }
-
-  function triggerMeetingTimerAction(spotId, payload) {
-    return sendMeetingActionPacket('meeting_timer', spotId, payload, {
-      offlineTitleKey: 'meeting.timerLabel',
-      offlineDedupeKey: 'meeting-timer',
-    });
-  }
-
   function triggerMeetingNotesAction(spotId, payload) {
     return sendMeetingActionPacket('meeting_notes', spotId, payload, {
       offlineTitleKey: 'meeting.notesLabel',
       offlineDedupeKey: 'meeting-notes',
-    });
-  }
-
-  function triggerMeetingWhiteboardAction(spotId, payload) {
-    const allowHostClear = payload?.action === 'clear' && isModeratorInCustomRoom();
-    return sendMeetingActionPacket('meeting_whiteboard', spotId, payload, {
-      allowWhenLocked: allowHostClear,
-      offlineTitleKey: 'meeting.boardLabel',
-      offlineDedupeKey: 'meeting-whiteboard',
     });
   }
 
@@ -4878,14 +4850,6 @@ export function createHudSession(bridge) {
   function triggerMeetingPointerAction(spotId, payload) {
     if (payload?.action !== 'hide' && isMeetingSlideLockedByOther(spotId)) return false;
     return sendRawMeetingPacket('meeting_pointer', spotId, payload);
-  }
-
-  function triggerMeetingScreenAction(spotId, payload) {
-    return sendRawMeetingPacket('meeting_screen', spotId, payload);
-  }
-
-  function triggerMeetingScreenSignal(spotId, payload) {
-    return sendRawMeetingPacket('meeting_screen_signal', spotId, payload);
   }
 
   function showMutedSpeechWarning(mode) {

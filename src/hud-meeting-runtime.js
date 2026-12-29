@@ -4489,14 +4489,39 @@ export function createPrivateMeetingRuntime({
   triggerMeetingSlideAction = null,
   triggerMeetingDeckReset = null,
   triggerMeetingSlideAltUpdate = null,
-  triggerMeetingPollAction = null,
-  triggerMeetingTimerAction = null,
-  triggerMeetingNotesAction = null,
-  triggerMeetingWhiteboardAction = null,
-  triggerMeetingPointerAction = null,
-  triggerMeetingScreenAction = null,
-  triggerMeetingScreenSignal = null,
   sendMeetingActionPacket = null,
+  sendRawMeetingPacket = null,
+  triggerMeetingPollAction = sendMeetingActionPacket
+    ? (spotId, payload) =>
+        sendMeetingActionPacket('meeting_poll', spotId, payload, {
+          allowWhenLocked: payload?.action === 'vote',
+          offlineTitleKey: 'meeting.pollLabel',
+          offlineDedupeKey: 'meeting-poll',
+        })
+    : null,
+  triggerMeetingTimerAction = sendMeetingActionPacket
+    ? (spotId, payload) =>
+        sendMeetingActionPacket('meeting_timer', spotId, payload, {
+          offlineTitleKey: 'meeting.timerLabel',
+          offlineDedupeKey: 'meeting-timer',
+        })
+    : null,
+  triggerMeetingNotesAction = null,
+  triggerMeetingWhiteboardAction = sendMeetingActionPacket
+    ? (spotId, payload) =>
+        sendMeetingActionPacket('meeting_whiteboard', spotId, payload, {
+          allowWhenLocked: payload?.action === 'clear' && Boolean(getIsRoomHost()),
+          offlineTitleKey: 'meeting.boardLabel',
+          offlineDedupeKey: 'meeting-whiteboard',
+        })
+    : null,
+  triggerMeetingPointerAction = null,
+  triggerMeetingScreenAction = sendRawMeetingPacket
+    ? (spotId, payload) => sendRawMeetingPacket('meeting_screen', spotId, payload)
+    : null,
+  triggerMeetingScreenSignal = sendRawMeetingPacket
+    ? (spotId, payload) => sendRawMeetingPacket('meeting_screen_signal', spotId, payload)
+    : null,
   onZoneLockChange = null,
   fetchFn = typeof fetch === 'function' ? (...args) => fetch(...args) : null,
   createObjectURL = null,
