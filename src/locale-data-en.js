@@ -987,6 +987,11 @@ export const SPOT_EN = {
     subtitle: 'North Sanctuary Trolley Station · Upper Terrace Platform',
     action: 'Ring Departure Bell & Board Trolley',
   },
+  'station-mirador-velas': {
+    name: 'Estación Mirador Velas',
+    subtitle: 'Candle Sanctuary Trolley Station · Gran Panteón Stairway Platform',
+    action: 'Ring Departure Bell & Board Trolley',
+  },
   'station-acantilado-noroeste': {
     name: 'Estación Acantilado Noroeste',
     subtitle: 'Northwest Cliff Trolley Station · Elevated Tower Platform',
@@ -1000,6 +1005,11 @@ export const SPOT_EN = {
   'station-mercado-oeste': {
     name: 'Estación Mercado Oeste',
     subtitle: 'West Market Trolley Station · Mercado Platform',
+    action: 'Ring Departure Bell & Board Trolley',
+  },
+  'station-terrazas-oeste': {
+    name: 'Estación Terrazas Oeste',
+    subtitle: 'West Hills Terrace Trolley Station · Southwest Switchback Platform',
     action: 'Ring Departure Bell & Board Trolley',
   },
   'station-puerta-sur': {

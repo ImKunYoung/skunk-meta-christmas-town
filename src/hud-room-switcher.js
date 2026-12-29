@@ -172,6 +172,24 @@ export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-p
             <span data-i18n="presence.presetListening">Listening</span>
           </button>
         </div>
+        <div class="status-auto-clear-row">
+          <div class="status-auto-clear-field">
+            <label class="status-auto-clear-label" for="status-auto-clear" data-i18n="presence.clearAfterLabel">Clear after</label>
+            <select
+              id="status-auto-clear"
+              class="status-auto-clear-select target-min"
+              aria-label="Clear status after"
+              data-i18n-aria-label="presence.clearAfterAria"
+            >
+              <option value="none" data-i18n="presence.clearNone">Don't clear</option>
+              <option value="30m" data-i18n="presence.clear30m">30 minutes</option>
+              <option value="1h" data-i18n="presence.clear1h">1 hour</option>
+              <option value="4h" data-i18n="presence.clear4h">4 hours</option>
+              <option value="today" data-i18n="presence.clearToday">Today</option>
+            </select>
+          </div>
+          <span id="status-expiry-hint" class="status-expiry-hint" hidden></span>
+        </div>
       </div>
     </div>
     <div id="roster" role="region" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></div>

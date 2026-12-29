@@ -162,10 +162,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671, #655, #662, #667, #679, #682, #684, #689, #690, #692, #644, #691, alebrije emote audio, and proximity webcam lazy bridge/moderation).
+    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671, #655, #662, #667, #679, #682, #684, #689, #690, #692, #644, #691, alebrije emote audio, chat inline Markdown, status auto-clear timer, and proximity webcam lazy bridge/moderation).
     assert.ok(
-      Buffer.byteLength(hudSessionJs, 'utf8') < 296_000,
-      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 296,000 B post-split budget`,
+      Buffer.byteLength(hudSessionJs, 'utf8') < 300_000,
+      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 300,000 B post-split budget`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 38_500,

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getNpcEmojiReactionProfile } from '../shared/chat-reactions.js';
+import { getNpcEmojiReactionProfile, NAMED_EMOTE_EMOJIS } from '../shared/chat-reactions.js';
 import {
   canStand as defaultCanStand,
   findStandableOffset as defaultFindStandableOffset,
@@ -28,7 +28,9 @@ import {
   flushNameplateFrame,
   hideNameplate,
   invalidateNameplateSize,
+  positionReaction,
 } from './nameplate.js';
+import { isMusicalPerformer } from './npc-performers.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 import { createLocalPathfinder } from './pathfinding.js';
 
@@ -53,7 +55,6 @@ const paperMat = stdMat({ color: 0xf5eadc, roughness: 0.7 });
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const coatMat = stdMat({ color: 0xffffff, roughness: 0.72 });
 
-const MUSICAL_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
 const INSTRUMENT_PROPS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas']);
 
 const LABEL_DIST_SQ = 15 * 15;
@@ -77,6 +78,8 @@ const CELEBRATION_REACT_DIST_SQ = 18 * 18;
 const TRANSIT_REACT_DIST_SQ = 20 * 20;
 const REACT_FLOOR_TOL = 1.8;
 const REACT_COOLDOWN_PAD = 0.8;
+const REACTION_FLOAT_PX = 18;
+const REACTION_FADE_DURATION = 0.45;
 const ALEBRIJE_COOLDOWN_TALKS = 2;
 const DEFAULT_PATHFINDER_OPTIONS = {
   maxExpansions: 4000,
@@ -334,7 +337,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     label.className = 'npc-tag';
     label.setAttribute?.('aria-hidden', 'true');
     label.setAttribute?.('data-met', 'false');
-    const isMusical = MUSICAL_SOUNDS.has(def.sound) || MUSICAL_SOUNDS.has(def.prop);
+    const isMusical = isMusicalPerformer(def);
     const loc = localizeNpc(def);
     label.textContent = `${isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
     label.style.setProperty('--avatar-color', def.color);
@@ -372,6 +375,11 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       reactCooldown: 0,
       reactYaw: 0,
       reactPitch: 0,
+      reactionBadge: '',
+      reactionBadgeTimer: 0,
+      reactionBadgeDuration: 0,
+      reactionEl: null,
+      reactionHidden: true,
       phrasePulse: 0,
       headYaw: 0,
       headPitch: 0,
@@ -515,6 +523,45 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   let sparkPosUploaded = false;
   let stationaryMusicalDirty = false;
   let sparkPulseLevel = 0;
+  let lastEmoteReaction = null;
+
+  function resolveNpcEmoteBadge(emote, emojiProfile) {
+    if (typeof emote !== 'string') return '';
+    if (Object.hasOwn(NAMED_EMOTE_EMOJIS, emote)) return NAMED_EMOTE_EMOJIS[emote];
+    if (emojiProfile) return emote;
+    return '';
+  }
+
+  function setReactionBadge(agent, badge, duration) {
+    const clean = typeof badge === 'string' ? badge.trim() : '';
+    if (!clean || !(duration > 0)) return;
+    agent.reactionBadge = clean;
+    const nextDuration = max(agent.reactionBadgeTimer, duration);
+    agent.reactionBadgeTimer = nextDuration;
+    agent.reactionBadgeDuration = nextDuration;
+  }
+
+  function clearReactionBadge(agent) {
+    agent.reactionBadge = '';
+    agent.reactionBadgeTimer = 0;
+    agent.reactionBadgeDuration = 0;
+    if (agent.reactionEl && !agent.reactionHidden) {
+      agent.reactionHidden = true;
+      hideNameplate(agent.reactionEl);
+    }
+  }
+
+  function ensureReactionEl(agent) {
+    if (agent.reactionEl) return agent.reactionEl;
+    const el = document.createElement('div');
+    el.className = 'avatar-reaction';
+    el.setAttribute?.('aria-hidden', 'true');
+    el.hidden = true;
+    namesContainer.append(el);
+    agent.reactionEl = el;
+    agent.reactionHidden = true;
+    return el;
+  }
 
   // Lazy navigation state (stays dormant while isIndexed() === false)
   let navInitialized = false;
@@ -779,6 +826,13 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           a.greetCooldown = decTimer(a.greetCooldown, interactDt);
           a.reactTimer = decTimer(a.reactTimer, interactDt);
           a.reactCooldown = decTimer(a.reactCooldown, interactDt);
+          if (a.reactionBadgeTimer > 0) {
+            a.reactionBadgeTimer = decTimer(a.reactionBadgeTimer, interactDt);
+            if (a.reactionBadgeTimer <= 0) {
+              a.reactionBadge = '';
+              a.reactionBadgeDuration = 0;
+            }
+          }
           a.phrasePulse = decTimer(a.phrasePulse, interactDt * 2.2);
         }
         if (a.isMusical && a.phrasePulse > maxPhrasePulse) maxPhrasePulse = a.phrasePulse;
@@ -898,6 +952,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             b.greetYaw = -atan2(-dx, -dn);
             a.waveTimer = max(a.waveTimer, 1.4);
             b.waveTimer = max(b.waveTimer, 1.4);
+            setReactionBadge(a, '👋', GREET_DURATION);
+            setReactionBadge(b, '👋', GREET_DURATION);
             if (a.hasInstrument) {
               a.phrasePulse = max(a.phrasePulse, 0.55);
             }
@@ -930,8 +986,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           let targetHeadYaw = 0;
           let targetHeadPitch = 0;
           const instrumentWaveNod =
-            dt > 0 && holdingInstrument && a.waveTimer > 0
-              ? sin(time * 8.5 + a.rhythmPhase) * 0.14
+            holdingInstrument && a.waveTimer > 0
+              ? dt > 0
+                ? sin(time * 8.5 + a.rhythmPhase) * 0.14
+                : 0.14
               : 0;
           if (talkT > 0) {
             a.yaw += shortestAngleDiff(a.tY, a.yaw) * talkYawLerp;
@@ -1001,6 +1059,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         // Squared-distance (180m) + frustum culling
         if (!batcher.isVisible(a.x, a.floor, -a.north)) {
           hideNameplate(a.label);
+          if (a.reactionEl && !a.reactionHidden) {
+            a.reactionHidden = true;
+            hideNameplate(a.reactionEl);
+          }
           continue;
         }
 
@@ -1083,7 +1145,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         batcher.packPieces(a.pieces, slotMats, a.coatColor);
 
         // Project floating NPC nameplate when player is within 15 metres (dirty-checked)
-        projectNameplate(
+        const labelVisible = projectNameplate(
           a.label,
           a.x,
           a.floor + 1.98,
@@ -1094,6 +1156,28 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           LABEL_DIST_SQ,
           projected,
         );
+
+        if (labelVisible && a.reactionBadgeTimer > 0 && a.reactionBadge) {
+          const reactionEl = ensureReactionEl(a);
+          if (reactionEl.textContent !== a.reactionBadge) {
+            reactionEl.textContent = a.reactionBadge;
+          }
+          a.reactionHidden = false;
+          const rx = Math.round((projected.x * 0.5 + 0.5) * frameW);
+          let floatOffset = 0;
+          if (dt > 0 && a.reactionBadgeDuration > 0) {
+            const progress = clamp(1 - a.reactionBadgeTimer / a.reactionBadgeDuration, 0, 1);
+            const eased = 1 - (1 - progress) * (1 - progress);
+            floatOffset = Math.round(eased * REACTION_FLOAT_PX);
+          }
+          const baseY = (0.5 - projected.y * 0.5) * frameH - 30 - floatOffset;
+          const opacityRatio = clamp(a.reactionBadgeTimer / REACTION_FADE_DURATION, 0, 1);
+          const nextOpacity = String(Math.round(opacityRatio * 100) / 100);
+          positionReaction(reactionEl, rx, baseY, nextOpacity, frameW);
+        } else if (a.reactionEl && !a.reactionHidden) {
+          a.reactionHidden = true;
+          hideNameplate(a.reactionEl);
+        }
       }
       // Finalize phrase pulse scalar for musicSparks size boost
       if (interactDt > 0) sparkPulseLevel = decTimer(sparkPulseLevel, interactDt * 2.2);
@@ -1144,6 +1228,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     agent.greetTimer = 0;
     agent.reactTimer = 0;
     agent.dwellTimer = 0;
+    clearReactionBadge(agent);
     const loc = localizeNpc(agent.def);
     const lines = loc.lines;
     const coreDone = agent.lineCursor >= lines.length;
@@ -1259,9 +1344,16 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     sparkPulse,
     fixedPitch,
     pitchBonus = 0,
+    badge = '',
+    emoteKey = null,
   ) {
-    if (!Number.isFinite(x + north + floor)) return 0;
+    if (!Number.isFinite(x + north + floor)) {
+      if (emoteKey !== null) lastEmoteReaction = null;
+      return 0;
+    }
     let count = 0;
+    let nearest = null;
+    let nearestDistSq = Infinity;
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (a.talkTimer > 0 || a.reactCooldown > 0) continue;
@@ -1284,14 +1376,34 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       a.reactCooldown = duration + REACT_COOLDOWN_PAD;
       a.waveTimer = max(a.waveTimer, wave);
       a.phrasePulse = max(a.phrasePulse, pulse);
+      if (badge) setReactionBadge(a, badge, duration);
       if (a.isMusical) sparkPulseLevel = max(sparkPulseLevel, sparkPulse);
+      if (dSq < nearestDistSq) {
+        nearestDistSq = dSq;
+        nearest = a;
+      }
       count += 1;
+    }
+    if (emoteKey !== null) {
+      lastEmoteReaction =
+        count > 0 && nearest
+          ? {
+              id: nearest.id,
+              soundKind: nearest.def.sound ?? nearest.def.prop ?? 'voice',
+              x: nearest.x,
+              north: nearest.north,
+              floor: nearest.floor,
+              count,
+              emote: emoteKey,
+            }
+          : null;
     }
     return count;
   }
 
   function reactToEmote(emote, x, north, floor) {
     const emojiProfile = getNpcEmojiReactionProfile(emote);
+    const badge = resolveNpcEmoteBadge(emote, emojiProfile);
     let duration = 1.8;
     let wave = 1.6;
     let pulse = 0.6;
@@ -1336,6 +1448,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       sparkPulse,
       null,
       pitchBonus,
+      badge,
+      emote,
     );
   }
 
@@ -1411,6 +1525,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     syncMetNpcs,
     pulsePhrase,
     reactToEmote,
+    getLastEmoteReaction: () => lastEmoteReaction,
     reactToCelebration,
     reactToTransitArrival,
     refreshLocale,
