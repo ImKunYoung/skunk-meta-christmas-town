@@ -9,8 +9,12 @@ import {
 } from '../src/connection-quality.js';
 import { setLocale, t } from '../src/i18n.js';
 
-const hudShellSrc = fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
-const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+const hudShellSrc =
+  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
+  fs.readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
+const hudShellCss =
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+  fs.readFileSync(new URL('../src/hud-room-switcher.css', import.meta.url), 'utf8');
 
 test('classifyRttQuality maps latency thresholds to good, fair, and poor tiers', () => {
   assert.equal(classifyRttQuality(0), 'good');

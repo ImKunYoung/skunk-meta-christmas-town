@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
-import { meetingScreens, overlays } from '../shared/navigation.js';
+import { allTransitPlatforms, meetingScreens, overlays, spots } from '../shared/navigation.js';
+import { OVERLAY_COLLIDER_KINDS, validateOverlayDiscovery } from '../shared/overlay-colliders.js';
 import { getTrolleySpecs, normalizeTrolleySpecs } from '../shared/transit.js';
 import {
   buildExpansionOverlays,
   createExpansionOverlayRegistry,
 } from '../src/expansion-overlays.js';
 import '../src/i18n.js';
+import { SPOT_EN } from '../src/locale-data-en.js';
+import { SPOT_KO } from '../src/locale-data-ko.js';
 import { CABLE_CAR_ACCENT_PALETTE, resolveCableCarAccentColor } from '../src/transit.js';
 
 test('normalizeTrolleySpecs computes evenly spaced route offsets when entries omit offset', () => {
@@ -392,4 +395,51 @@ test('casa-hearth overlays furnish bridged upper terrace Casas using shared Inst
   built.dispose();
   assert.equal(built.getStats().drawCalls, 0);
   assert.equal(built.getStats().overlays, 0);
+});
+
+test('all 31 expansion overlays satisfy the spot/transit/structural discovery contract and east-overlook-pavilion is localized', () => {
+  assert.equal(overlays.length, 31, 'expected 31 overlays in shared/district.json');
+  const registry = createExpansionOverlayRegistry();
+  for (const kind of OVERLAY_COLLIDER_KINDS) {
+    assert.ok(registry.get(kind), `expected overlay builder for kind "${kind}"`);
+  }
+
+  const spotIds = new Set(spots.map((s) => s.id));
+  const transitPlatformIds = new Set(allTransitPlatforms().map((p) => p.id));
+
+  assert.ok(
+    spotIds.has('east-overlook-pavilion'),
+    'expected east-overlook-pavilion in district.spots',
+  );
+  assert.ok(
+    SPOT_EN['east-overlook-pavilion']?.name &&
+      SPOT_EN['east-overlook-pavilion']?.subtitle &&
+      SPOT_EN['east-overlook-pavilion']?.action,
+    'expected complete EN locale entry for east-overlook-pavilion',
+  );
+  assert.ok(
+    SPOT_KO['east-overlook-pavilion']?.name &&
+      SPOT_KO['east-overlook-pavilion']?.subtitle &&
+      SPOT_KO['east-overlook-pavilion']?.action,
+    'expected complete KO locale entry for east-overlook-pavilion',
+  );
+
+  for (const overlay of overlays) {
+    const errors = validateOverlayDiscovery(overlay, { spotIds, transitPlatformIds });
+    assert.deepEqual(
+      errors,
+      [],
+      `overlay "${overlay.id}" failed discovery contract: ${errors.join('; ')}`,
+    );
+    if (overlay.discovery.type === 'spot') {
+      assert.ok(
+        SPOT_EN[overlay.discovery.id]?.name,
+        `overlay "${overlay.id}" spot "${overlay.discovery.id}" must have EN localization`,
+      );
+      assert.ok(
+        SPOT_KO[overlay.discovery.id]?.name,
+        `overlay "${overlay.id}" spot "${overlay.discovery.id}" must have KO localization`,
+      );
+    }
+  }
 });

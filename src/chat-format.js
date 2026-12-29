@@ -930,8 +930,13 @@ export function populateChatLine(line, payload, ctx) {
             restoreLine({ focusEdit: true });
             return;
           }
+          const sent = onEdit(messageId, nextText);
+          if (sent === false) {
+            line.dataset.editing = 'true';
+            editInput.focus?.();
+            return;
+          }
           delete line.dataset.editing;
-          onEdit(messageId, nextText);
         };
 
         editForm.addEventListener('submit', (submitEvent) => {

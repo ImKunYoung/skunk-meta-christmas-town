@@ -1154,6 +1154,14 @@ html[lang="ko"] .journal-item-title {
 .visitor-card-btn[data-presence="afk"] .visitor-card-name {
   color: #d8c8b6;
 }
+.visitor-card-btn .roster-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--avatar-color);
+  flex: none;
+  box-shadow: 0 0 6px var(--avatar-color);
+}
 .visitor-card-btn[data-presence="away"] .roster-dot,
 .visitor-card-btn[data-presence="afk"] .roster-dot {
   opacity: 0.65;

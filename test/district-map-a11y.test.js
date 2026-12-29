@@ -6,6 +6,7 @@ import { createAnnouncer } from '../src/announcer.js';
 import { createDistrictMap, resolveReturnFocusTarget, wireTablist } from '../src/district-map.js';
 import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
 import { getFocusableWithin, isLiveRegionElement } from '../src/focus.js';
+import { ROOM_SWITCHER_POPOVER_HTML } from '../src/hud-room-switcher.js';
 import { HUD_SHELL_HTML, HUD_SVG_SYMBOLS_HTML } from '../src/hud-shell.js';
 import {
   getLocale,
@@ -32,6 +33,8 @@ const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
   '\n' +
   HUD_SHELL_HTML +
+  '\n' +
+  ROOM_SWITCHER_POPOVER_HTML +
   '\n' +
   DISTRICT_MAP_MODAL_HTML;
 const styleCss =

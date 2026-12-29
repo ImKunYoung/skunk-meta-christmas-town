@@ -136,7 +136,11 @@ test('HTML sprite, CSS rules, and shared imports keep roster and nameplate voice
   const css =
     readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
     '\n' +
-    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+    '\n' +
+    readFileSync(new URL('../src/hud-room-switcher.css', import.meta.url), 'utf8') +
+    '\n' +
+    readFileSync(new URL('../src/visitor-controls.css', import.meta.url), 'utf8');
   const hudJs = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const characterJs = readFileSync(new URL('../src/character.js', import.meta.url), 'utf8');
 

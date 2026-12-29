@@ -15,7 +15,12 @@ import {
   spawns,
   spots,
 } from '../shared/navigation.js';
-import { createNavigation } from '../shared/navigation-core.js';
+import { createNavigation, expandDistrictNav } from '../shared/navigation-core.js';
+import {
+  deriveOverlayColliders,
+  deriveRuntimeBenchColliders,
+  deriveRuntimeColliders,
+} from '../shared/overlay-colliders.js';
 
 const FLOOR_EPSILON = 1e-6;
 
@@ -1186,9 +1191,10 @@ function createReferenceNavigation(data) {
   const ON = [0, 0, -PR, PR, -diag, diag, -diag, diag];
   const walks = data.walks ?? [];
   const quads = data.quads ?? [];
-  const boxes = data.boxes ?? [];
-  const obbs = data.obbs ?? [];
-  const circles = data.circles ?? [];
+  const derived = deriveRuntimeColliders(data);
+  const boxes = derived.boxes;
+  const obbs = derived.obbs;
+  const circles = derived.circles;
   const all = [...walks, ...quads];
 
   const ptInQuad = (r, x, n) => {
@@ -2250,7 +2256,20 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
     for (const id of tier.benchIds) {
       const bench = district.benches.find((b) => b.id === id && b.runtime);
       assert.ok(bench, `missing runtime bench ${id}`);
-      assert.ok(canStand(bench.x, bench.north, bench.floor), `bench ${id} must be standable`);
+      assert.equal(
+        canStand(bench.x, bench.north, bench.floor),
+        false,
+        `runtime bench ${id} must carry its own derived collider`,
+      );
+      assert.ok(
+        [
+          [0.9, 0],
+          [-0.9, 0],
+          [0, 0.9],
+          [0, -0.9],
+        ].some(([dx, dn]) => canStand(bench.x + dx, bench.north + dn, bench.floor)),
+        `runtime bench ${id} must have a standable approach point`,
+      );
       assert.equal(regionAt(bench.x, bench.north, bench.floor)?.[0], 'Estación Central');
       assert.ok(Math.abs(bench.floor - tier.z) < 0.05);
     }
@@ -2332,9 +2351,13 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
       ['spot', spot],
       ['overlay', overlay],
     ]) {
-      assert.ok(
+      const solid = label === 'bench' || label === 'overlay';
+      assert.equal(
         canStand(item.x, item.north, item.floor),
-        `${anchor.region} ${label} (${item.id}) must sit inside walkable room bounds`,
+        !solid,
+        solid
+          ? `${anchor.region} ${label} (${item.id}) must carry a derived solid collider`
+          : `${anchor.region} ${label} (${item.id}) must sit inside walkable room bounds`,
       );
       assert.equal(
         regionAt(item.x, item.north, item.floor)?.[0],
@@ -2343,6 +2366,223 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
       );
     }
   }
+});
+
+test('derived runtime colliders block all 54 solid overlay prop footprints and all 28 runtime benches on both client and server', () => {
+  const solidProps = [];
+  for (const overlay of district.overlays) {
+    if (overlay.kind === 'lantern-pavilion') {
+      const r = overlay.radius > 0 ? overlay.radius : 4.0;
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        solidProps.push({
+          label: `${overlay.id} pillar ${i}`,
+          x: overlay.x + Math.cos(a) * r,
+          north: overlay.north - Math.sin(a) * r,
+          floor: overlay.floor,
+        });
+      }
+    } else if (overlay.kind === 'plaza-kiosk') {
+      solidProps.push({
+        label: `${overlay.id} base`,
+        x: overlay.x,
+        north: overlay.north,
+        floor: overlay.floor,
+      });
+    } else if (overlay.kind === 'cafe-terrace') {
+      const w = overlay.width > 0 ? overlay.width : 4.8;
+      const d = overlay.depth > 0 ? overlay.depth : 3.6;
+      const yaw = overlay.yaw ?? 0;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const toW = (lx, lz) => [
+        overlay.x + lx * cosY + lz * sinY,
+        overlay.north + lx * sinY - lz * cosY,
+      ];
+      const hw = w * 0.5;
+      const hd = d * 0.5;
+      for (const [lx, lz] of [
+        [-hw, -hd],
+        [hw, -hd],
+        [hw, hd],
+        [-hw, hd],
+      ]) {
+        const [cx, cn] = toW(lx, lz);
+        solidProps.push({ label: `${overlay.id} pillar`, x: cx, north: cn, floor: overlay.floor });
+      }
+      for (const side of [-1, 1]) {
+        const [tx, tn] = toW(side * w * 0.24, 0);
+        solidProps.push({ label: `${overlay.id} table`, x: tx, north: tn, floor: overlay.floor });
+      }
+    } else if (overlay.kind === 'trolley-infill-station') {
+      const { x0, x1, n0, n1 } = overlay.deck;
+      const deckW = Math.max(1, x1 - x0);
+      const deckD = Math.max(1, n1 - n0);
+      const ix = Math.min(0.6, deckW * 0.12);
+      const in_ = Math.min(0.6, deckD * 0.12);
+      for (const px of [x0 + ix, x1 - ix]) {
+        for (const pn of [n0 + in_, n1 - in_]) {
+          solidProps.push({
+            label: `${overlay.id} canopy`,
+            x: px,
+            north: pn,
+            floor: overlay.floor,
+          });
+          solidProps.push({
+            label: `${overlay.id} pier`,
+            x: px,
+            north: pn,
+            floor: overlay.groundFloor,
+          });
+        }
+      }
+      if (overlay.towerBounds) {
+        const [tx0, tx1, tn0, tn1] = overlay.towerBounds;
+        for (const tx of [tx0 + 0.16, tx1 - 0.16]) {
+          for (const tn of [tn0 + 0.16, tn1 - 0.16]) {
+            solidProps.push({
+              label: `${overlay.id} tower`,
+              x: tx,
+              north: tn,
+              floor: overlay.groundFloor,
+            });
+          }
+        }
+      }
+    } else if (overlay.kind === 'casa-hearth') {
+      const yaw = overlay.yaw ?? 0;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      solidProps.push({
+        label: `${overlay.id} hearth plinth`,
+        x: overlay.x,
+        north: overlay.north,
+        floor: overlay.floor,
+      });
+      for (const sx of [-0.62, 0.62]) {
+        solidProps.push({
+          label: `${overlay.id} hearth jamb`,
+          x: overlay.x + sx * cosY,
+          north: overlay.north + sx * sinY,
+          floor: overlay.floor,
+        });
+      }
+    } else {
+      // Structural overlays (station-stair, terrace-bridge) must emit zero derived colliders.
+      const zero = deriveOverlayColliders([overlay]);
+      assert.equal(zero.boxes.length, 0, `${overlay.id} must emit 0 boxes`);
+      assert.equal(zero.obbs.length, 0, `${overlay.id} must emit 0 obbs`);
+      assert.equal(zero.circles.length, 0, `${overlay.id} must emit 0 circles`);
+    }
+  }
+
+  assert.equal(
+    solidProps.length,
+    54,
+    'expected 54 solid overlay prop footprints across 10 overlays',
+  );
+
+  // Verify server navigation (shared/navigation.js) blocks all 54 solid overlay props.
+  for (const prop of solidProps) {
+    assert.equal(
+      canStand(prop.x, prop.north, prop.floor),
+      false,
+      `server canStand must block ${prop.label} at (${prop.x}, ${prop.north}, ${prop.floor})`,
+    );
+  }
+
+  // Verify server navigation blocks all 28 runtime: true benches.
+  const runtimeBenches = district.benches.filter((b) => b.runtime);
+  assert.equal(runtimeBenches.length, 28, 'expected 28 runtime benches');
+  for (const b of runtimeBenches) {
+    assert.equal(
+      canStand(b.x, b.north, b.floor),
+      false,
+      `server canStand must block runtime bench ${b.id} at (${b.x}, ${b.north}, ${b.floor})`,
+    );
+  }
+
+  // Verify east-overlook-pavilion center spot is standable.
+  const eastPavilionSpot = spots.find((s) => s.id === 'east-overlook-pavilion');
+  assert.ok(eastPavilionSpot, 'expected east-overlook-pavilion spot');
+  assert.equal(
+    canStand(eastPavilionSpot.x, eastPavilionSpot.north, eastPavilionSpot.floor),
+    true,
+    'east-overlook-pavilion center must remain standable',
+  );
+
+  // Verify client expanded nav (expandDistrictNav + createNavigation) matches server 1:1.
+  const benchLabels = [];
+  const labelIdx = new Map();
+  const internLabel = (label) => {
+    let idx = labelIdx.get(label);
+    if (idx === undefined) {
+      idx = benchLabels.length;
+      benchLabels.push(label);
+      labelIdx.set(label, idx);
+    }
+    return idx;
+  };
+  const compactBenches = district.benches.map((b) => {
+    const tuple = [b.id, b.name, b.x, b.north, b.floor, b.yaw, internLabel(b.label)];
+    if (b.runtime) tuple.push(1);
+    return tuple;
+  });
+  const expanded = expandDistrictNav({
+    walks: district.walks,
+    quads: district.quads,
+    boxes: district.boxes,
+    obbs: district.obbs,
+    circles: district.circles,
+    benches: compactBenches,
+    benchLabels,
+    overlays: district.overlays,
+  });
+  const clientNav = createNavigation(expanded);
+  for (const prop of solidProps) {
+    assert.equal(
+      clientNav.canStand(prop.x, prop.north, prop.floor),
+      false,
+      `client canStand must block ${prop.label}`,
+    );
+  }
+  for (const b of runtimeBenches) {
+    assert.equal(
+      clientNav.canStand(b.x, b.north, b.floor),
+      false,
+      `client canStand must block runtime bench ${b.id}`,
+    );
+  }
+});
+
+test('deriveRuntimeBenchColliders deduplicates against pre-baked static boxes and OBBs', () => {
+  const sampleBenches = [
+    { id: 'b-axis', x: 10, north: 20, floor: 0.9, yaw: 0, runtime: true },
+    { id: 'b-rot', x: -122.4, north: 350.9, floor: 11.93, yaw: 0.3, runtime: true },
+  ];
+  const first = deriveRuntimeBenchColliders(sampleBenches, [], []);
+  assert.equal(first.boxes.length, 1);
+  assert.equal(first.obbs.length, 1);
+
+  // Re-deriving with static boxes/OBBs matching the first pass must emit zero duplicates.
+  const dedupedExact = deriveRuntimeBenchColliders(sampleBenches, first.boxes, first.obbs);
+  assert.equal(dedupedExact.boxes.length, 0);
+  assert.equal(dedupedExact.obbs.length, 0);
+
+  // Opposite-sign (c, s) OBB representation and 2-decimal rounded values must also deduplicate.
+  const flippedObb = [
+    first.obbs[0][0],
+    first.obbs[0][1],
+    first.obbs[0][2],
+    first.obbs[0][3],
+    -first.obbs[0][4],
+    -first.obbs[0][5],
+    first.obbs[0][6],
+    first.obbs[0][7],
+  ];
+  const dedupedFlipped = deriveRuntimeBenchColliders(sampleBenches, first.boxes, [flippedObb]);
+  assert.equal(dedupedFlipped.boxes.length, 0);
+  assert.equal(dedupedFlipped.obbs.length, 0);
 });
 
 const NPC_SEGMENT_FLOOR_TOLERANCE = 0.35;

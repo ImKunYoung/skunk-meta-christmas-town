@@ -1090,17 +1090,21 @@ test('createLazyCharacterController forwards focusFallback to createCharacterSys
 
 test('src/hud-session.js wires focus restoration across custom status and visitor card hide paths', () => {
   const source = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const visitorCardSource = readFileSync(
+    new URL('../src/visitor-card.js', import.meta.url),
+    'utf8',
+  );
   assert.doesNotMatch(source, /customStatusInput\.blur\s*\(/);
   assert.match(source, /setElementHidden\(customStatusClear,/);
   assert.match(source, /restoreFocusBeforeHide\(customStatusInput,/);
   assert.match(source, /restoreFocusBeforeHide\(visitorCard\.item,/);
   assert.match(
-    source,
+    visitorCardSource,
     /controls\.messageBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?startDirectMessage\(id\);\s*onAfterMessage\?\.\(id\);/,
   );
   assert.match(
     source,
-    /bindSessionVisitorControls\(visitorCard,\s*\{[\s\S]*?onAfterMessage:\s*\(\)\s*=>\s*\{\s*closeVisitorCard\(\{\s*restoreFocus:\s*false,\s*announce:\s*false\s*\}\);\s*\}/,
+    /bindVisitorControlHandlers\(visitorCard,\s*\{[\s\S]*?onAfterMessage:\s*\(\)\s*=>\s*\{\s*closeVisitorCard\(\{\s*restoreFocus:\s*false,\s*announce:\s*false\s*\}\);\s*\}/,
   );
 });
 

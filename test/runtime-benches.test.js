@@ -15,6 +15,12 @@ test('createRuntimeBenches renders all runtime hillside, plaza, station balcony,
   assert.equal(handle.count, runtimeDefs.length);
   assert.equal(handle.mesh.isInstancedMesh, true);
   assert.equal(handle.mesh.count, runtimeDefs.length);
+  assert.equal(handle.mesh.frustumCulled, true, 'runtime benches must enable frustum culling');
+  assert.ok(handle.mesh.boundingSphere, 'runtime benches must compute a bounding sphere');
+  assert.ok(
+    Number.isFinite(handle.mesh.boundingSphere.radius) && handle.mesh.boundingSphere.radius > 0,
+    `expected finite positive boundingSphere.radius, got ${handle.mesh.boundingSphere?.radius}`,
+  );
   assert.equal(scene.children.length, 1, 'all runtime benches must share one InstancedMesh');
 
   const mat = new THREE.Matrix4();

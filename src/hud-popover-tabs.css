@@ -1,0 +1,51 @@
+.settings-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  height: auto;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: #140e20;
+  color: var(--dim);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: center;
+  line-height: 1.25;
+  min-width: 0;
+  transition:
+    color 0.15s,
+    background 0.15s,
+    border-color 0.15s;
+}
+.settings-tab:hover {
+  color: var(--cream);
+  background: #221636;
+}
+.settings-tab.is-active {
+  background: #2b1e3d;
+  border-color: #f6ba7088;
+  color: #ffda98;
+  box-shadow: 0 2px 8px #0b061f66;
+}
+.settings-tabpanel {
+  display: grid;
+  gap: 10px;
+}
+.settings-tabpanel[hidden] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .settings-tab {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+  .settings-tabpanel {
+    gap: 8px;
+  }
+}
