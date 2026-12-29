@@ -362,8 +362,8 @@ test('talk gates Talk 1 to lines[0], interleaves context so all core lore finish
       assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.lines[0]);
       assert.equal(a1.lineCursor, 1);
 
-      // Talk 2 serves one environmental context line (alebrije) without advancing lineCursor
-      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.alebrije);
+      // Talk 2 serves authored district lore first without advancing lineCursor
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.district);
       assert.equal(a1.lineCursor, 1);
 
       // Talk 3 immediately resumes lines[1] and Talk 4 reaches lines[2] even with all context active
@@ -372,10 +372,10 @@ test('talk gates Talk 1 to lines[0], interleaves context so all core lore finish
       assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.lines[2]);
       assert.equal(a1.lineCursor, 3);
 
-      // Once all core lines are done (lineCursor >= lines.length), remaining EN context lines fire including repeat
+      // Once all core lines are done (lineCursor >= lines.length), remaining EN context lines fire in priority order
       assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.discovered);
       assert.equal(a1.lineCursor, 3);
-      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.district);
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.alebrije);
       assert.equal(a1.lineCursor, 3);
       assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, fullCtx).text, enLoc1.context.repeat);
       assert.equal(a1.lineCursor, 3);
@@ -421,7 +421,7 @@ test('talk gates Talk 1 to lines[0], interleaves context so all core lore finish
       assert.equal(a1.lineCursor, 3);
 
       // Across all 92 residents in both EN and KO: with all context flags active on every talk,
-      // Talk 1 serves lines[0], Talk 2 serves one contextual line, Talk 3 serves lines[1], and Talk 4 serves lines[2]
+      // Talk 1 serves lines[0], Talk 2 serves context.district, Talk 3 serves lines[1], and Talk 4 serves lines[2]
       for (const locale of ['en', 'ko']) {
         setLocale(locale);
         const cycleSys = createNpcSystem(new THREE.Scene(), namesContainer, {
@@ -439,16 +439,23 @@ test('talk gates Talk 1 to lines[0], interleaves context so all core lore finish
           );
           assert.equal(agent.lineCursor, 1);
           const t2 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
+          assert.equal(
+            t2,
+            loc.context.district,
+            `expected ${agent.def.id} Talk 2 to return ${locale} context.district when regions match`,
+          );
           const t3 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
           const t4 = cycleSys.talk(agent, agent.x + 1, agent.north + 1, fullCtx).text;
           const firstFour = [t1, t2, t3, t4];
-          assert.ok(
-            firstFour.includes(loc.lines[1]),
-            `expected ${agent.def.id} to reach ${locale} lines[1] within 4 talks`,
+          assert.equal(
+            t3,
+            loc.lines[1],
+            `expected ${agent.def.id} Talk 3 to return ${locale} lines[1]`,
           );
-          assert.ok(
-            firstFour.includes(loc.lines[2]),
-            `expected ${agent.def.id} to reach ${locale} lines[2] within 4 talks`,
+          assert.equal(
+            t4,
+            loc.lines[2],
+            `expected ${agent.def.id} Talk 4 to return ${locale} lines[2]`,
           );
           assert.equal(agent.lineCursor, 3);
           assert.ok(
@@ -456,6 +463,143 @@ test('talk gates Talk 1 to lines[0], interleaves context so all core lore finish
             `expected ${agent.def.id} not to fire ${locale} context.repeat before core lines finish`,
           );
         }
+      }
+    });
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('talk enforces session-wide alebrije cooldown across back-to-back residents while keeping outer NPCs reachable', async () => {
+  const { getLocale, setLocale } = await import('../src/i18n.js');
+  const prevLocale = getLocale();
+  try {
+    withMockDom(({ namesContainer }) => {
+      setLocale('en');
+      const sys = createNpcSystem(new THREE.Scene(), namesContainer, { isIndexed: () => false });
+      const [a0, a1, a2] = sys.getAgents();
+      const loc0 = localizeNpc(a0.def, 'en');
+      const loc1 = localizeNpc(a1.def, 'en');
+      const loc2 = localizeNpc(a2.def, 'en');
+
+      // Resident 0: Talk 1 -> lines[0], Talk 2 -> context.alebrije (starts session-wide cooldown)
+      assert.equal(sys.talk(a0, a0.x + 1, a0.north + 1, { alebrije: true }).text, loc0.lines[0]);
+      assert.equal(
+        sys.talk(a0, a0.x + 1, a0.north + 1, { alebrije: true }).text,
+        loc0.context.alebrije,
+      );
+
+      // Resident 1 immediately after: Talk 1 -> lines[0] (cooldown 2 -> 1), Talk 2 -> lines[1] (blocked, cooldown 1 -> 0)
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text, loc1.lines[0]);
+      assert.equal(sys.talk(a1, a1.x + 1, a1.north + 1, { alebrije: true }).text, loc1.lines[1]);
+
+      // Resident 2 after cooldown clears: Talk 1 -> lines[0], Talk 2 -> context.alebrije
+      assert.equal(sys.talk(a2, a2.x + 1, a2.north + 1, { alebrije: true }).text, loc2.lines[0]);
+      assert.equal(
+        sys.talk(a2, a2.x + 1, a2.north + 1, { alebrije: true }).text,
+        loc2.context.alebrije,
+      );
+
+      // All four outer NPCs still trigger context.alebrije in EN and KO once cooldown allows
+      const outerIds = [
+        'npc-arco-w',
+        'npc-hill-w-upper-t6',
+        'npc-crown-musician',
+        'npc-crown-guide',
+      ];
+      for (const locale of ['en', 'ko']) {
+        setLocale(locale);
+        const outerSys = createNpcSystem(new THREE.Scene(), namesContainer, {
+          isIndexed: () => false,
+        });
+        for (const id of outerIds) {
+          const agent = outerSys.getAgentById(id);
+          assert.ok(agent, `expected outer resident ${id}`);
+          const loc = localizeNpc(agent.def, locale);
+          // Complete core lines (3 non-alebrije talks guarantees cooldown is clear)
+          assert.equal(outerSys.talk(agent, agent.x + 1, agent.north + 1).text, loc.lines[0]);
+          assert.equal(outerSys.talk(agent, agent.x + 1, agent.north + 1).text, loc.lines[1]);
+          assert.equal(outerSys.talk(agent, agent.x + 1, agent.north + 1).text, loc.lines[2]);
+          assert.equal(
+            outerSys.talk(agent, agent.x + 1, agent.north + 1, { alebrije: true }).text,
+            loc.context.alebrije,
+            `expected outer resident ${id} to deliver ${locale} context.alebrije when cooldown allows`,
+          );
+        }
+      }
+    });
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('syncMetNpcs unlocks Talk 1 context.repeat once for restored met NPCs without blocking subsequent core lines', async () => {
+  const { getLocale, setLocale } = await import('../src/i18n.js');
+  const prevLocale = getLocale();
+  try {
+    withMockDom(({ namesContainer }) => {
+      const fullCtx = {
+        alebrije: true,
+        discoveredSpots: new Set(['cenote-cave']),
+        district: 'Plaza de los Recuerdos',
+        repeat: true,
+      };
+      for (const locale of ['en', 'ko']) {
+        setLocale(locale);
+        const sys = createNpcSystem(new THREE.Scene(), namesContainer, { isIndexed: () => false });
+        const [restored, unmet] = sys.getAgents();
+        const restoredLoc = localizeNpc(restored.def, locale);
+        const unmetLoc = localizeNpc(unmet.def, locale);
+
+        sys.syncMetNpcs(new Set([restored.id]));
+        assert.equal(restored.met, true);
+        assert.equal(restored.restoredMet, true);
+        assert.equal(unmet.met, false);
+        assert.equal(unmet.restoredMet, false);
+
+        // Talk 1 on restored met NPC returns context.repeat once in active locale
+        assert.equal(
+          sys.talk(restored, restored.x + 1, restored.north + 1, fullCtx).text,
+          restoredLoc.context.repeat,
+          `expected restored met NPC Talk 1 to return ${locale} context.repeat`,
+        );
+        assert.equal(restored.lineCursor, 0);
+        assert.equal(restored.restoredMet, false);
+
+        // Re-running syncMetNpcs (e.g. after meeting another resident) must not re-arm restoredMet
+        sys.syncMetNpcs(new Set([restored.id, unmet.id]));
+        assert.equal(restored.restoredMet, false);
+
+        // Follow-up talks resume core and contextual rotation without blocking core lines
+        assert.equal(
+          sys.talk(restored, restored.x + 1, restored.north + 1, fullCtx).text,
+          restoredLoc.lines[0],
+        );
+        assert.equal(restored.lineCursor, 1);
+        assert.equal(
+          sys.talk(restored, restored.x + 1, restored.north + 1, fullCtx).text,
+          restoredLoc.context.district,
+        );
+        assert.equal(
+          sys.talk(restored, restored.x + 1, restored.north + 1, fullCtx).text,
+          restoredLoc.lines[1],
+        );
+        assert.equal(
+          sys.talk(restored, restored.x + 1, restored.north + 1, fullCtx).text,
+          restoredLoc.lines[2],
+        );
+        assert.equal(restored.lineCursor, 3);
+
+        // Unmet NPC in fresh session still starts with lines[0] on Talk 1
+        const freshSys = createNpcSystem(new THREE.Scene(), namesContainer, {
+          isIndexed: () => false,
+        });
+        const freshUnmet = freshSys.getAgents()[1];
+        assert.equal(
+          freshSys.talk(freshUnmet, freshUnmet.x + 1, freshUnmet.north + 1, fullCtx).text,
+          unmetLoc.lines[0],
+        );
+        assert.equal(freshUnmet.lineCursor, 1);
       }
     });
   } finally {
