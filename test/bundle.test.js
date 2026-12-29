@@ -170,7 +170,7 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Arrival district JSON must stay under the 26 KiB raw budget with >= 25% free headroom.
     // (Raised from 25 KiB when the hillside expansion overlays and the two runtime infill
-    // trolley stops both landed on main: 6 trolley stations + 62 spots total.)
+    // trolley stops both landed on main: 6 trolley stations + 64 spots total.)
     const arrivalBytes = Buffer.byteLength(districtArrivalJsonText, 'utf8');
     assert.ok(
       arrivalBytes < 26 * 1024,

@@ -1165,7 +1165,7 @@ test('unified transit hub pins render 55 non-station landmarks + 10 transit pins
     const stationSpotIds = new Set(
       districtData.spots.filter((s) => s.kind === 'station').map((s) => s.id),
     );
-    assert.equal(stationSpotIds.size, 7);
+    assert.equal(stationSpotIds.size, 9);
     assert.equal(landmarkPins.length, 55, 'modalLandmarksLayer must contain 55 non-station pins');
     assert.equal(transitPins.length, 10, 'modalTransitLayer must contain 10 transit hub pins');
     for (const pin of landmarkPins) {
@@ -1176,20 +1176,14 @@ test('unified transit hub pins render 55 non-station landmarks + 10 transit pins
       );
     }
 
-    // All 8 spot-linked transit pins start undiscovered and include station type + Undiscovered
-    // in aria-label; the 2 runtime infill stops (northwest/south) have no linked station spot.
-    const unlinkedPlatformIds = new Set(['trolley:northwest', 'trolley:south']);
+    // All 10 transit pins link to a station spot, start undiscovered, and include Undiscovered
+    // in aria-label.
     for (const pin of transitPins) {
       assert.equal(pin.classList.contains('is-discovered'), false);
       const label = pin.getAttribute('aria-label') ?? '';
-      if (unlinkedPlatformIds.has(pin.getAttribute('data-pin-id'))) {
-        assert.equal(label.includes('Undiscovered'), false);
-        assert.ok(label.includes('Trolley Station'), `expected Trolley Station in: ${label}`);
-      } else {
-        assert.ok(label.includes('Undiscovered'), `expected Undiscovered in aria-label: ${label}`);
-      }
+      assert.ok(label.includes('Undiscovered'), `expected Undiscovered in aria-label: ${label}`);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 62');
+    assert.equal(byId.get('journal-landmark-count').textContent, '0 / 64');
 
     // Discovering multi-platform station-crown-hub updates both Crown Hub cable-car pins and journal count
     discoveredSpots.add('station-crown-hub');
@@ -1222,7 +1216,7 @@ test('unified transit hub pins render 55 non-station landmarks + 10 transit pins
       assert.ok(label.includes('Discovered'), `expected Discovered in: ${label}`);
       assert.equal(label.includes('Undiscovered'), false);
     }
-    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 62');
+    assert.equal(byId.get('journal-landmark-count').textContent, '1 / 64');
 
     // SVG painter's order must render modal-map-transit after modal-map-landmarks
     const landmarksLayerIdx = DISTRICT_MAP_MODAL_HTML.indexOf('id="modal-map-landmarks"');
