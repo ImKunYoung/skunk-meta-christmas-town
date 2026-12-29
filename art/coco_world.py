@@ -2020,6 +2020,9 @@ def populate_npcs_and_path_events(layout):
         ('evt-hill-east-step-t2', '동쪽 언덕 둘째 테라스',
          '동쪽 2층 테라스 골목에 잔잔한 어쿠스틱 기타 선율이 울려 퍼집니다!',
          44.5, 160.0, 1.8, 6.5, 'guitar_serenade', [329.63, 415.30, 493.88]),
+        ('evt-hill-east-skybridge-t5', '동쪽 언덕 5층 등불 전망대',
+         '동쪽 5층 테라스에서 피에스타 광장과 스카이 회의실의 화려한 야경이 한눈에 펼쳐집니다!',
+         85.5, 199.0, 18.0, 6.5, 'lanterns', [349.23, 440.0, 523.25]),
         # Curated Interior Walking Events (Lantern Street Shop, Crown Tower, Hillside Casa)
         ('evt-lantern-shop-west', 'Taller de Faroles · 종이 등불 공방',
          '선반 가득 매달린 종이 등불들이 발걸음에 맞춰 황금빛으로 출렁입니다!',
@@ -2116,6 +2119,9 @@ def populate_npcs_and_path_events(layout):
         ('spot-east-hills-lantern-step', 'East Hills Lantern Step',
          '동쪽 언덕 등불 계단 테라스 · Second-Tier Music Porch',
          44.5, 160.0, 1.8, 2.4, 'rest', 'Listen to the Hillside Guitar Echo', False, 'guitar_serenade'),
+        ('spot-east-hills-north-terrace', 'East Hills North Overlook',
+         '동쪽 언덕 5층 등불 전망대 · Fifth-Tier Lantern Overlook',
+         85.5, 199.0, 18.0, 2.4, 'rest', 'Gaze Across the Illuminated East Skyline', False, 'lanterns'),
         # Plaza of Memories Central Ofrenda Shrine & Curated Interior Spots
         ('plaza-ofrenda', 'Plaza of Memories Ofrenda',
          '추억 광장 중앙 오프렌다 · Central Remembrance Altar',

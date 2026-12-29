@@ -411,7 +411,7 @@ test('headless art/build_city.py:build() matches shared/district.json across all
     'headless dry-run must not write to art/ciudad.blend, public/assets/ciudad.glb, or shared/district.json',
   );
 
-  assert.equal(exported.spots.length, 75, 'expected 75 spots');
+  assert.equal(exported.spots.length, 76, 'expected 76 spots');
   assert.equal(exported.npcs.length, 85, 'expected 85 NPCs');
   assert.equal(exported.transit.trolley.stations.length, 8, 'expected 8 trolley stations');
   assert.equal(exported.walks.length, 884, 'expected 884 walkable surfaces');

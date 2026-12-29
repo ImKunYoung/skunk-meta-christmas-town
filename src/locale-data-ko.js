@@ -604,6 +604,11 @@ export const SPOT_KO = {
     subtitle: '동쪽 2층 음악 테라스 · 언덕 전망길',
     action: '언덕 기타 선율 감상하기',
   },
+  'spot-east-hills-north-terrace': {
+    name: '동쪽 언덕 5층 전망대',
+    subtitle: '동쪽 5층 등불 테라스 · 스카이라인 전망',
+    action: '동쪽 언덕 야경 감상하기',
+  },
   'station-upper-balcony': {
     name: '중앙역 최상층 철제 발코니',
     subtitle: '보랏빛 유리 아치 전망대 · 최상층 회랑',

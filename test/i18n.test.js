@@ -157,7 +157,7 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
 });
 
 test('every street event in shared/district.json has complete EN and clean KO localization', () => {
-  assert.equal(district.events.length, 104);
+  assert.equal(district.events.length, 105);
   assert.deepEqual(
     Object.keys(EVENT_EN).sort(),
     district.events.map((e) => e.id).sort(),
@@ -229,7 +229,7 @@ test('every alebrije in shared/district.json has complete EN and KO name, lore, 
 });
 
 test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
-  assert.equal(district.spots.length, 75);
+  assert.equal(district.spots.length, 76);
   const spotIds = district.spots.map((s) => s.id).sort();
   assert.deepEqual(
     Object.keys(SPOT_EN).sort(),

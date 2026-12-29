@@ -1,4 +1,5 @@
 import {
+  events as eventDefs,
   overlays as overlayDefs,
   speakers as speakerDefs,
   spots as spotDefs,
@@ -446,6 +447,22 @@ const OVERLAY_KIND_THEME = {
   'cafe-terrace': 'cafe_bolero',
   'lantern-pavilion': 'sky_carousel',
   'plaza-kiosk': 'plaza_fiesta',
+  'trolley-infill-station': 'station_promenade',
+};
+
+const EVENT_EFFECT_THEME = {
+  alebrije_swoop: 'sky_carousel',
+  concert_finale: 'carnival_mercado',
+  confetti_swirl: 'plaza_fiesta',
+  crystal_shimmer: 'cenote_mystic',
+  firework_festive: 'plaza_fiesta',
+  firework_warm: 'bridge_overture',
+  guitar_serenade: 'cafe_bolero',
+  lanterns: 'sky_carousel',
+  petal_whirl: 'bridge_overture',
+  shrine_lanterns: 'panteon_serenade',
+  station_bell: 'station_promenade',
+  tunnel_glow: 'cenote_mystic',
 };
 export const NPC_AUDIO_MAX_DIST = 4.5;
 export const NPC_AUDIO_REF_DIST = 0.8;
@@ -704,7 +721,16 @@ export function resolveLandmarkTheme(kind, isOverlay = false) {
   return Object.hasOwn(SPOT_KIND_THEME, kind) ? SPOT_KIND_THEME[kind] : 'plaza_fiesta';
 }
 
-export function mergeDistrictSpeakers(explicitSpeakers = [], spotList = [], overlayList = []) {
+export function resolveEventTheme(effect) {
+  return Object.hasOwn(EVENT_EFFECT_THEME, effect) ? EVENT_EFFECT_THEME[effect] : 'plaza_fiesta';
+}
+
+export function mergeDistrictSpeakers(
+  explicitSpeakers = [],
+  spotList = [],
+  overlayList = [],
+  eventList = [],
+) {
   const explicit = Array.isArray(explicitSpeakers) ? explicitSpeakers : [];
   const merged = explicit.slice();
   const evalState = createSpeakerEvalState();
@@ -747,19 +773,28 @@ export function mergeDistrictSpeakers(explicitSpeakers = [], spotList = [], over
   if (Array.isArray(overlayList)) {
     for (let i = 0; i < overlayList.length; i++) {
       const overlay = overlayList[i];
-      if (
-        !overlay ||
-        !Number.isFinite(overlay.x) ||
-        !Number.isFinite(overlay.north) ||
-        !Number.isFinite(overlay.floor)
-      ) {
-        continue;
-      }
+      if (!overlay || !Number.isFinite(overlay.floor)) continue;
+
       const theme = resolveLandmarkTheme(overlay.kind, true);
       if (!theme || THEME_INDEX[theme] === undefined) continue;
 
-      probe.x = overlay.x;
-      probe.north = overlay.north;
+      let ox = overlay.x;
+      let onorth = overlay.north;
+      if (
+        (!Number.isFinite(ox) || !Number.isFinite(onorth)) &&
+        overlay.deck &&
+        Number.isFinite(overlay.deck.x0) &&
+        Number.isFinite(overlay.deck.x1) &&
+        Number.isFinite(overlay.deck.n0) &&
+        Number.isFinite(overlay.deck.n1)
+      ) {
+        ox = (overlay.deck.x0 + overlay.deck.x1) * 0.5;
+        onorth = (overlay.deck.n0 + overlay.deck.n1) * 0.5;
+      }
+      if (!Number.isFinite(ox) || !Number.isFinite(onorth)) continue;
+
+      probe.x = ox;
+      probe.north = onorth;
       probe.floor = overlay.floor;
       evaluateSpeakersInto(probe, merged, evalState);
       if (evalState.presence > 0) continue;
@@ -769,9 +804,43 @@ export function mergeDistrictSpeakers(explicitSpeakers = [], spotList = [], over
         id: `derived-${id}`,
         name: overlay.name || id,
         theme,
-        x: overlay.x,
-        north: overlay.north,
+        x: ox,
+        north: onorth,
         floor: overlay.floor,
+        radius: DERIVED_SPEAKER_RADIUS,
+        refDist: DERIVED_SPEAKER_REF_DIST,
+        volume: DERIVED_SPEAKER_VOLUME,
+      });
+    }
+  }
+
+  if (Array.isArray(eventList)) {
+    for (let i = 0; i < eventList.length; i++) {
+      const ev = eventList[i];
+      if (
+        !ev ||
+        !Number.isFinite(ev.x) ||
+        !Number.isFinite(ev.north) ||
+        !Number.isFinite(ev.floor)
+      ) {
+        continue;
+      }
+      probe.x = ev.x;
+      probe.north = ev.north;
+      probe.floor = ev.floor;
+      evaluateSpeakersInto(probe, merged, evalState);
+      if (evalState.presence > 0) continue;
+
+      const theme = resolveEventTheme(ev.effect);
+      if (!theme || THEME_INDEX[theme] === undefined) continue;
+      const id = ev.id ?? `event-${i}`;
+      merged.push({
+        id: `derived-${id}`,
+        name: ev.title || id,
+        theme,
+        x: ev.x,
+        north: ev.north,
+        floor: ev.floor,
         radius: DERIVED_SPEAKER_RADIUS,
         refDist: DERIVED_SPEAKER_REF_DIST,
         volume: DERIVED_SPEAKER_VOLUME,
@@ -870,6 +939,7 @@ export function createCocoAudio() {
   let cachedSpeakerDefs = null;
   let cachedSpotDefs = null;
   let cachedOverlayDefs = null;
+  let cachedEventDefs = null;
   let mergedSpeakerDefs = [];
   let npcScanElapsed = 0;
   let alebrijeScanElapsed = 0;
@@ -878,14 +948,16 @@ export function createCocoAudio() {
     if (
       speakerDefs !== cachedSpeakerDefs ||
       spotDefs !== cachedSpotDefs ||
-      overlayDefs !== cachedOverlayDefs
+      overlayDefs !== cachedOverlayDefs ||
+      eventDefs !== cachedEventDefs
     ) {
       cachedSpeakerDefs = speakerDefs;
       cachedSpotDefs = spotDefs;
       cachedOverlayDefs = overlayDefs;
+      cachedEventDefs = eventDefs;
       mergedSpeakerDefs =
         speakerDefs.length > 0
-          ? mergeDistrictSpeakers(speakerDefs, spotDefs, overlayDefs)
+          ? mergeDistrictSpeakers(speakerDefs, spotDefs, overlayDefs, eventDefs)
           : speakerDefs;
       listenerPoseValid = false;
     }
