@@ -63,11 +63,14 @@ import {
 import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CUSTOM_STATUS_TEXT_MAX,
+  isStatusExpired,
   isValidCustomStatusEmoji,
   isValidPresenceStatus,
+  MAX_STATUS_AUTO_CLEAR_MS,
   normalizeCustomStatusEmoji,
   normalizeCustomStatusText,
   normalizePresenceStatus,
+  normalizeStatusExpiresAt,
 } from '../shared/presence.js';
 import {
   DEFAULT_ROOM_ID,
@@ -2956,6 +2959,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         status: normalizePresenceStatus(peer.player.status),
         statusText: normalizeCustomStatusText(peer.player.statusText),
         statusEmoji: normalizeCustomStatusEmoji(peer.player.statusEmoji),
+        statusExpiresAt: normalizeStatusExpiresAt(peer.player.statusExpiresAt, {
+          now: Date.now(),
+          maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+        }),
         ridingVehicleId: peer.riding?.vehicle?.id ?? null,
         quietMode: Boolean(peer.player.quietMode),
         handRaised: Boolean(peer.player.handRaised),
@@ -3076,10 +3083,53 @@ export function attachRoom(http, publicOrigin, options = {}) {
       forEachNearbyPeer(players, socket, peer, callback, maxBacklog, computeDirectionalVoiceVolume);
     }
 
+    function clearPeerStatusExpiryTimer(peer) {
+      if (peer?.statusExpiryTimer) {
+        clearTimeout(peer.statusExpiryTimer);
+        peer.statusExpiryTimer = null;
+      }
+    }
+
+    function schedulePeerStatusExpiryTimer(socket, peer) {
+      clearPeerStatusExpiryTimer(peer);
+      if (disposed || !peer || players.get(socket) !== peer) return;
+      const now = Date.now();
+      const expiresAt = normalizeStatusExpiresAt(peer.player.statusExpiresAt, {
+        now,
+        maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+      });
+      peer.player.statusExpiresAt = expiresAt;
+      if (expiresAt === null) return;
+      const delayMs = Math.max(0, expiresAt - now);
+      const timer = setTimeout(() => {
+        if (peer.statusExpiryTimer === timer) {
+          peer.statusExpiryTimer = null;
+        }
+        if (disposed || players.get(socket) !== peer) return;
+        if (peer.player.statusExpiresAt !== expiresAt) return;
+        peer.player.status = 'active';
+        peer.player.statusText = '';
+        peer.player.statusEmoji = '';
+        peer.player.statusExpiresAt = null;
+        broadcast({
+          type: 'status',
+          id: peer.player.id,
+          status: peer.player.status,
+          afk: peer.player.afk,
+          statusText: peer.player.statusText,
+          statusEmoji: peer.player.statusEmoji,
+          statusExpiresAt: peer.player.statusExpiresAt,
+        });
+      }, delayMs);
+      timer.unref?.();
+      peer.statusExpiryTimer = timer;
+    }
+
     function remove(socket, { explicitLeave = false } = {}) {
       clearDirtyMove(socket);
       const peer = players.get(socket);
       if (!peer) return;
+      clearPeerStatusExpiryTimer(peer);
       cancelAllPendingWhiteboardSyncs(peer);
       clearPeerTyping(socket, peer);
       players.delete(socket);
@@ -3137,6 +3187,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let status = 'active';
       let statusText = '';
       let statusEmoji = '';
+      let statusExpiresAt = null;
       let quietMode = false;
       let handRaised = false;
       let handRaisedAt = null;
@@ -3147,9 +3198,24 @@ export function attachRoom(http, publicOrigin, options = {}) {
         pose = resolveResumePose(record, existing);
         playerId = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
         color = record.color || pickVisitorColor(existing);
-        status = normalizePresenceStatus(record.status);
-        statusText = normalizeCustomStatusText(record.statusText);
-        statusEmoji = normalizeCustomStatusEmoji(record.statusEmoji);
+        const resumeNow = Date.now();
+        if (isStatusExpired(record.statusExpiresAt, { now: resumeNow })) {
+          status = 'active';
+          statusText = '';
+          statusEmoji = '';
+          statusExpiresAt = null;
+        } else {
+          status = normalizePresenceStatus(record.status);
+          statusText = normalizeCustomStatusText(record.statusText);
+          statusEmoji = normalizeCustomStatusEmoji(record.statusEmoji);
+          statusExpiresAt =
+            status === 'active' && !statusText && !statusEmoji
+              ? null
+              : normalizeStatusExpiresAt(record.statusExpiresAt, {
+                  now: resumeNow,
+                  maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+                });
+        }
         quietMode = Boolean(record.quietMode);
         handRaised = Boolean(record.handRaised);
         handRaisedAt =
@@ -3184,6 +3250,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         afk: false,
         statusText,
         statusEmoji,
+        statusExpiresAt,
         quietMode,
         handRaised,
         handRaisedAt,
@@ -3276,11 +3343,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
         ),
         pendingWhiteboardSyncs: new Map(),
         passcodeUpdateInFlight: false,
+        statusExpiryTimer: null,
       };
       const { welcomeSlides, welcomeDecks, syncedDeckState } = buildWelcomeMeetingDeckState(player);
       peer.syncedDeckState = syncedDeckState;
       refreshPeerVoiceZones(peer);
       players.set(socket, peer);
+      if (player.statusExpiresAt !== null) {
+        schedulePeerStatusExpiryTimer(socket, peer);
+      }
       socketToRoom.set(socket, instance);
       increment(playersByIp, ip);
       if (isCustomRoom && !hostId) {
@@ -5547,7 +5618,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           Object.hasOwn(message, 'statusText') && message.statusText !== undefined;
         const hasStatusEmoji =
           Object.hasOwn(message, 'statusEmoji') && message.statusEmoji !== undefined;
-        if (!hasStatus && !hasAfk && !hasStatusText && !hasStatusEmoji) return;
+        const hasStatusExpiresAt =
+          Object.hasOwn(message, 'statusExpiresAt') && message.statusExpiresAt !== undefined;
+        if (!hasStatus && !hasAfk && !hasStatusText && !hasStatusEmoji && !hasStatusExpiresAt) {
+          return;
+        }
         if (hasStatus && !isValidPresenceStatus(message.status)) return;
         if (hasAfk && typeof message.afk !== 'boolean') return;
         if (hasStatusText && typeof message.statusText !== 'string') return;
@@ -5556,6 +5631,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const trimmedEmoji = message.statusEmoji.trim();
           if (trimmedEmoji !== '' && !isValidCustomStatusEmoji(trimmedEmoji)) return;
         }
+        if (
+          hasStatusExpiresAt &&
+          message.statusExpiresAt !== null &&
+          (typeof message.statusExpiresAt !== 'number' || !Number.isFinite(message.statusExpiresAt))
+        ) {
+          return;
+        }
+        const nowMs = Date.now();
         const nextStatus = hasStatus ? message.status : peer.player.status;
         const nextAfk = hasAfk ? message.afk : peer.player.afk;
         const nextStatusText = hasStatusText
@@ -5564,11 +5647,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const nextStatusEmoji = hasStatusEmoji
           ? normalizeCustomStatusEmoji(message.statusEmoji)
           : peer.player.statusEmoji;
+        const rawNextStatusExpiresAt = hasStatusExpiresAt
+          ? normalizeStatusExpiresAt(message.statusExpiresAt, {
+              now: nowMs,
+              maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+            })
+          : normalizeStatusExpiresAt(peer.player.statusExpiresAt, {
+              now: nowMs,
+              maxMs: MAX_STATUS_AUTO_CLEAR_MS,
+            });
+        const nextStatusExpiresAt =
+          nextStatus === 'active' && !nextStatusText && !nextStatusEmoji
+            ? null
+            : rawNextStatusExpiresAt;
         if (
           peer.player.status === nextStatus &&
           peer.player.afk === nextAfk &&
           peer.player.statusText === nextStatusText &&
-          peer.player.statusEmoji === nextStatusEmoji
+          peer.player.statusEmoji === nextStatusEmoji &&
+          peer.player.statusExpiresAt === nextStatusExpiresAt
         ) {
           return;
         }
@@ -5578,6 +5675,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.player.afk = nextAfk;
         peer.player.statusText = nextStatusText;
         peer.player.statusEmoji = nextStatusEmoji;
+        peer.player.statusExpiresAt = nextStatusExpiresAt;
+        schedulePeerStatusExpiryTimer(socket, peer);
         broadcast({
           type: 'status',
           id: peer.player.id,
@@ -5585,6 +5684,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           afk: peer.player.afk,
           statusText: peer.player.statusText,
           statusEmoji: peer.player.statusEmoji,
+          statusExpiresAt: peer.player.statusExpiresAt,
         });
         if (becameAfk) {
           releasePresenterLocksForPeer(peer);
@@ -5975,6 +6075,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function dispose() {
       disposed = true;
       for (const peer of players.values()) {
+        clearPeerStatusExpiryTimer(peer);
         cancelAllPendingWhiteboardSyncs(peer);
       }
       cancelIdleReclaim();

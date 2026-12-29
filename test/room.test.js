@@ -3028,6 +3028,7 @@ test('presence status and AFK sync across room, validate inputs, and rate-limit 
     afk: false,
     statusText: '',
     statusEmoji: '',
+    statusExpiresAt: null,
   });
   assert.deepEqual(busyForA, busyForB);
 
@@ -3041,6 +3042,7 @@ test('presence status and AFK sync across room, validate inputs, and rate-limit 
     afk: true,
     statusText: '',
     statusEmoji: '',
+    statusExpiresAt: null,
   });
 
   // New joiners receive the latest status and afk in welcome.players.
@@ -3135,6 +3137,100 @@ test('custom status text and emoji sanitize, reject invalid emojis, preserve on 
     spamReceived.length <= 4,
     `expected status rate limit to cap custom status burst <= 4, got ${spamReceived.length}`,
   );
+});
+
+test('statusExpiresAt validates/clamps, auto-reverts on server timer to unblock rings, and clears expired resume sessions', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const a = await joinRoomClient(t, origin, 'Marisol');
+  const b = await joinRoomClient(t, origin, 'Mateo');
+  await a.nextPacket('join');
+
+  assert.equal(a.welcome.self.statusExpiresAt, null);
+
+  // Non-numeric statusExpiresAt is ignored.
+  a.send({ type: 'status', status: 'busy', statusExpiresAt: 'soon' });
+
+  // Far-future timestamp (>24h) is clamped to <= 24h from server Date.now().
+  const farFuture = Date.now() + 72 * 60 * 60 * 1000;
+  a.send({
+    type: 'status',
+    status: 'busy',
+    statusEmoji: '📅',
+    statusText: 'In a meeting',
+    statusExpiresAt: farFuture,
+  });
+  const clampedForB = await b.nextPacket('status');
+  await a.nextPacket('status');
+  assert.equal(clampedForB.status, 'busy');
+  assert.ok(
+    typeof clampedForB.statusExpiresAt === 'number' &&
+      clampedForB.statusExpiresAt <= Date.now() + 24 * 60 * 60 * 1000 + 1000,
+    'expected statusExpiresAt to be clamped to 24h',
+  );
+
+  // While busy, ringing Marisol is rejected as target_unavailable.
+  b.send({ type: 'ring', targetId: a.welcome.self.id });
+  const rejected = await b.nextPacket('ring_rejected');
+  assert.equal(rejected.reason, 'target_unavailable');
+
+  // Short expiry auto-reverts on the server without any client message and unblocks rings.
+  const shortExpiry = Date.now() + 120;
+  a.send({
+    type: 'status',
+    status: 'busy',
+    statusEmoji: '🎯',
+    statusText: 'Quick focus',
+    statusExpiresAt: shortExpiry,
+  });
+  const setForB = await b.nextPacket('status');
+  await a.nextPacket('status');
+  assert.equal(setForB.status, 'busy');
+  assert.equal(setForB.statusExpiresAt, shortExpiry);
+
+  const autoClearedForB = await b.nextPacket('status');
+  const autoClearedForA = await a.nextPacket('status');
+  assert.deepEqual(autoClearedForB, {
+    type: 'status',
+    id: a.welcome.self.id,
+    status: 'active',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+    statusExpiresAt: null,
+  });
+  assert.deepEqual(autoClearedForA, autoClearedForB);
+
+  // Now that the server auto-reverted Marisol to active, Mateo can ring her.
+  b.send({ type: 'ring', targetId: a.welcome.self.id });
+  const ringForA = await a.nextPacket('ring');
+  assert.equal(ringForA.fromId, b.welcome.self.id);
+
+  // Disconnecting before expiry and resuming AFTER expiry resets status, custom text, emoji, and statusExpiresAt.
+  const resumeExpiry = Date.now() + 140;
+  a.send({
+    type: 'status',
+    status: 'away',
+    statusEmoji: '☕',
+    statusText: 'Coffee break',
+    statusExpiresAt: resumeExpiry,
+  });
+  await b.nextPacket('status');
+  await a.nextPacket('status');
+
+  const token = a.welcome.resumeToken;
+  const closed = once(a.ws, 'close');
+  a.ws.terminate();
+  await closed;
+  await b.nextPacket('leave');
+
+  await delay(180);
+
+  const resumed = await joinRoomClient(t, origin, 'Marisol', { resumeToken: token });
+  assert.equal(resumed.welcome.resumed, true);
+  assert.equal(resumed.welcome.self.status, 'active');
+  assert.equal(resumed.welcome.self.statusText, '');
+  assert.equal(resumed.welcome.self.statusEmoji, '');
+  assert.equal(resumed.welcome.self.statusExpiresAt, null);
 });
 
 test('reconnecting with a valid resumeToken preserves manual status and resets afk to false', async (t) => {

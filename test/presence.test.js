@@ -5,21 +5,28 @@ import {
   CUSTOM_STATUS_EMOJIS,
   CUSTOM_STATUS_PRESETS,
   CUSTOM_STATUS_TEXT_MAX,
+  computeStatusExpiresAt,
   formatCustomStatus,
+  formatStatusRemaining,
   HIDDEN_AFK_MS,
   IDLE_AFK_MS,
+  isStatusExpired,
   isValidCustomStatusEmoji,
   isValidPresenceStatus,
+  MAX_STATUS_AUTO_CLEAR_MS,
   normalizeCustomStatusEmoji,
   normalizeCustomStatusText,
   normalizePresenceStatus,
+  normalizeStatusExpiresAt,
   PRESENCE_STATUSES,
   resolveEffectivePresence,
+  STATUS_AUTO_CLEAR_DURATIONS,
 } from '../shared/presence.js';
 import { createAnnouncer } from '../src/announcer.js';
 import { applyPresenceDataset } from '../src/character.js';
 import { t } from '../src/i18n.js';
 import {
+  applySinglePeerPresenceUpdate,
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
   syncPresenceBadge,
@@ -591,4 +598,133 @@ test('applyPresenceDataset updates .avatar-custom-status on 3D avatar nameplates
   assert.equal(customEl.hidden, true);
   assert.equal(customEl.textContent, '');
   assert.equal(customEl.title, '');
+});
+
+test('shared/presence normalizes statusExpiresAt, computes durations with 24h cap, and formats remaining time', () => {
+  const now = 1_700_000_000_000;
+  assert.equal(MAX_STATUS_AUTO_CLEAR_MS, 24 * 60 * 60 * 1000);
+  assert.deepEqual(
+    STATUS_AUTO_CLEAR_DURATIONS.map((entry) => entry.id),
+    ['none', '30m', '1h', '4h', 'today'],
+  );
+  for (const duration of STATUS_AUTO_CLEAR_DURATIONS) {
+    assert.ok(t(duration.labelKey, null, 'en').length > 0);
+    assert.ok(t(duration.labelKey, null, 'ko').length > 0);
+  }
+
+  const presetById = new Map(CUSTOM_STATUS_PRESETS.map((p) => [p.id, p]));
+  assert.equal(presetById.get('meeting')?.defaultDuration, '1h');
+  assert.equal(presetById.get('focusing')?.defaultDuration, '1h');
+  assert.equal(presetById.get('coffee')?.defaultDuration, '30m');
+  assert.equal(presetById.get('listening')?.defaultDuration, 'none');
+
+  // normalizeStatusExpiresAt rejects non-numbers, past/equal timestamps, and clamps >24h
+  assert.equal(normalizeStatusExpiresAt(null, { now }), null);
+  assert.equal(normalizeStatusExpiresAt(undefined, { now }), null);
+  assert.equal(normalizeStatusExpiresAt('1700003600000', { now }), null);
+  assert.equal(normalizeStatusExpiresAt(NaN, { now }), null);
+  assert.equal(normalizeStatusExpiresAt(now, { now }), null);
+  assert.equal(normalizeStatusExpiresAt(now - 1000, { now }), null);
+  assert.equal(normalizeStatusExpiresAt(now + 1234.9, { now }), now + 1234);
+  assert.equal(
+    normalizeStatusExpiresAt(now + MAX_STATUS_AUTO_CLEAR_MS + 60_000, { now }),
+    now + MAX_STATUS_AUTO_CLEAR_MS,
+  );
+
+  // computeStatusExpiresAt
+  assert.equal(computeStatusExpiresAt('none', { now }), null);
+  assert.equal(computeStatusExpiresAt('invalid', { now }), null);
+  assert.equal(computeStatusExpiresAt('30m', { now }), now + 30 * 60 * 1000);
+  assert.equal(computeStatusExpiresAt('1h', { now }), now + 60 * 60 * 1000);
+  assert.equal(computeStatusExpiresAt('4h', { now }), now + 4 * 60 * 60 * 1000);
+  const todayExpiry = computeStatusExpiresAt('today', { now });
+  assert.ok(todayExpiry > now && todayExpiry <= now + MAX_STATUS_AUTO_CLEAR_MS);
+
+  // isStatusExpired
+  assert.equal(isStatusExpired(null, { now }), false);
+  assert.equal(isStatusExpired(now + 1, { now }), false);
+  assert.equal(isStatusExpired(now, { now }), true);
+  assert.equal(isStatusExpired(now - 5000, { now }), true);
+
+  // formatStatusRemaining
+  assert.equal(formatStatusRemaining(null, { now }), '');
+  assert.equal(formatStatusRemaining(now, { now }), '');
+  assert.equal(formatStatusRemaining(now + 30_000, { now }), '<1m');
+  assert.equal(formatStatusRemaining(now + 58 * 60 * 1000, { now }), '58m');
+  assert.equal(formatStatusRemaining(now + 60 * 60 * 1000, { now }), '1h');
+  assert.equal(formatStatusRemaining(now + 90 * 60 * 1000, { now }), '1h 30m');
+  assert.equal(formatStatusRemaining(now + 4 * 60 * 60 * 1000, { now }), '4h');
+});
+
+test('syncPresenceSummary renders remaining countdown in pillLabel and applySinglePeerPresenceUpdate syncs statusExpiresAt', () => {
+  const dot = { dataset: {}, title: '' };
+  const pill = { dataset: {}, hidden: true, textContent: '' };
+  const sr = { textContent: '' };
+  const label = t('presence.busy', null, 'en');
+  const pillLabel = `${label} · 58m`;
+  const badgeAria = t('presence.badgeAriaWithRemaining', { status: label, remaining: '58m' }, 'en');
+  syncPresenceSummary(dot, pill, sr, 'busy', label, badgeAria, { pillLabel });
+  assert.equal(pill.hidden, false);
+  assert.equal(pill.textContent, 'Busy · 58m');
+  assert.equal(dot.title, 'Busy · 58m');
+  assert.equal(sr.textContent, 'Status: Busy, clears in 58m');
+
+  const futureExpiry = Date.now() + 30 * 60 * 1000;
+  const self = {
+    id: 'self-1',
+    status: 'active',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+    statusExpiresAt: null,
+  };
+  const others = new Map();
+  let pickerUpdates = 0;
+  const changed = applySinglePeerPresenceUpdate({
+    id: 'self-1',
+    status: 'busy',
+    afk: false,
+    statusText: 'In a meeting',
+    statusEmoji: '📅',
+    statusExpiresAt: futureExpiry,
+    self,
+    others,
+    updateStatusPickerUI: () => {
+      pickerUpdates += 1;
+    },
+  });
+  assert.equal(changed, true);
+  assert.equal(self.statusExpiresAt, futureExpiry);
+  assert.equal(pickerUpdates, 1);
+
+  // Reverting to active with empty custom status clears statusExpiresAt
+  const reverted = applySinglePeerPresenceUpdate({
+    id: 'self-1',
+    status: 'active',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+    statusExpiresAt: futureExpiry,
+    self,
+    others,
+    updateStatusPickerUI: () => {
+      pickerUpdates += 1;
+    },
+  });
+  assert.equal(reverted, true);
+  assert.equal(self.statusExpiresAt, null);
+  assert.equal(pickerUpdates, 2);
+});
+
+test('hud-room-switcher renders #status-auto-clear selector with duration options and #status-expiry-hint', () => {
+  const html = readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
+  assert.match(html, /id="status-auto-clear"/);
+  assert.match(html, /id="status-expiry-hint"/);
+  for (const duration of STATUS_AUTO_CLEAR_DURATIONS) {
+    assert.match(
+      html,
+      new RegExp(`<option value="${duration.id}"[^>]*data-i18n="${duration.labelKey}"`),
+      `expected option for ${duration.id}`,
+    );
+  }
 });
