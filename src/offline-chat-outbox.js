@@ -412,7 +412,11 @@ export function createOfflineChatOutboxController({
       return false;
     }
 
-    if (code === 'recipient_offline' || code === 'recipient_unavailable') {
+    if (
+      code === 'recipient_offline' ||
+      code === 'recipient_unavailable' ||
+      code === 'reply_invalid'
+    ) {
       return restoreTextToInputIfEmpty(entry.payload?.text);
     }
 

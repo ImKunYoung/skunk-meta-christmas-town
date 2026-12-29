@@ -1400,6 +1400,7 @@ const ensureHudSession = createSingleFlightLoader(
       import('./hud-session.js'),
       import('./hud-shell.js'),
       import('./hud-shell.css'),
+      import('./chat-reply-pin.css'),
       loadDistrictNav(),
       loadLocaleMessages(activeLocale === 'ko' ? 'ko' : 'en', 'hud'),
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
