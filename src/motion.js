@@ -128,6 +128,7 @@ export function executeTickStep({
       }
     }
     world.frame(ambientTime, ambientDt, dt, self, simTime, simDt);
+    districtMap?.syncTrackedNpcWaypoint?.();
     wayfinding?.syncFrame(ambientTime);
   }
   if (self) {

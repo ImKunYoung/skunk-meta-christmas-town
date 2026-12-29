@@ -1,5 +1,9 @@
 import { Color, Euler, Matrix4, MeshStandardMaterial, RingGeometry, Vector3 } from 'three';
-import { isValidChatReactionEmoji } from '../shared/chat-reactions.js';
+import {
+  getNamedEmoteForEmoji,
+  isValidChatReactionEmoji,
+  NAMED_EMOTE_EMOJIS,
+} from '../shared/chat-reactions.js';
 import {
   formatCustomStatus,
   normalizeCustomStatusEmoji,
@@ -30,6 +34,7 @@ import {
   invalidateNameplateSize,
   positionReaction,
 } from './nameplate.js';
+import { syncHostBadge } from './presence.js';
 import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
@@ -41,12 +46,6 @@ const ringTone = new MeshStandardMaterial({
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const sharedCoatMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.81 });
 
-const EMOTE_BADGES = {
-  wave: '👋',
-  clap: '👏',
-  cheer: '🎉',
-  heart: '❤️',
-};
 const EMOTE_DURATION = 2.0;
 const CHAT_BUBBLE_MS = 5000;
 const EMOTE_BUBBLE_MS = 2500;
@@ -56,13 +55,13 @@ const REACTION_BUBBLE_GAP_PX = 8;
 const REACTION_FALLBACK_BUBBLE_HEIGHT = 38;
 const MAX_BUBBLE_CHARS = 80;
 
-function resolveEmoteReaction(emote) {
+export function resolveEmoteReaction(emote) {
   if (typeof emote !== 'string') return null;
-  if (Object.hasOwn(EMOTE_BADGES, emote)) {
-    return { badge: EMOTE_BADGES[emote], namedEmote: emote };
+  if (Object.hasOwn(NAMED_EMOTE_EMOJIS, emote)) {
+    return { badge: NAMED_EMOTE_EMOJIS[emote], namedEmote: emote };
   }
   if (isValidChatReactionEmoji(emote)) {
-    return { badge: emote, namedEmote: null };
+    return { badge: emote, namedEmote: getNamedEmoteForEmoji(emote) };
   }
   return null;
 }
@@ -264,10 +263,7 @@ function applyHostDataset(label, isHost = false) {
   const nextVal = String(active);
   const badge = label.querySelector?.('.avatar-host-badge');
   if (badge) {
-    badge.hidden = !active;
-    badge.textContent = active ? t('roster.hostBadge') : '';
-    if (active) badge.setAttribute?.('aria-label', t('roster.hostBadgeAria'));
-    else badge.removeAttribute?.('aria-label');
+    syncHostBadge(badge, active, t('roster.hostBadge'), t('roster.hostBadgeAria'));
   }
   if (label.dataset.host !== nextVal) {
     label.dataset.host = nextVal;
@@ -278,8 +274,7 @@ function applyHostDataset(label, isHost = false) {
 function refreshHostBadgeLocale(label) {
   const badge = label.querySelector?.('.avatar-host-badge');
   if (badge && label.dataset?.host === 'true') {
-    badge.textContent = t('roster.hostBadge');
-    badge.setAttribute?.('aria-label', t('roster.hostBadgeAria'));
+    syncHostBadge(badge, true, t('roster.hostBadge'), t('roster.hostBadgeAria'));
     invalidateNameplateSize(label);
   }
 }
@@ -309,11 +304,12 @@ function createNameplateLabel(names, player, { interactive = false } = {}) {
     nameText.textContent = player.name;
     const hostBadge = document.createElement('span');
     hostBadge.className = 'avatar-host-badge';
-    hostBadge.hidden = !player.isHost;
-    hostBadge.textContent = player.isHost ? t('roster.hostBadge') : '';
-    if (player.isHost) {
-      hostBadge.setAttribute?.('aria-label', t('roster.hostBadgeAria'));
-    }
+    syncHostBadge(
+      hostBadge,
+      Boolean(player.isHost),
+      t('roster.hostBadge'),
+      t('roster.hostBadgeAria'),
+    );
     const presenceTag = document.createElement('span');
     presenceTag.className = 'avatar-presence-tag';
     presenceTag.hidden = true;
