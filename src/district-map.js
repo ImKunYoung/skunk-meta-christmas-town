@@ -143,6 +143,8 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 6;
 const PAN_STEP_RATIO = 0.2;
 const PAN_BOUNDARY_EPS = 0.01;
+const NPC_WAYPOINT_SVG_MOVE_EPS = 0.05;
+const NPC_WAYPOINT_SVG_MOVE_EPS_SQ = NPC_WAYPOINT_SVG_MOVE_EPS * NPC_WAYPOINT_SVG_MOVE_EPS;
 const PIN_VISIBILITY_MARGIN_RATIO = 0.08;
 const PIN_OVERLAY_BUFFER_PX = 14;
 const MIN_PIN_TARGET_PX = 24;
@@ -234,6 +236,7 @@ export function createDistrictMap({
   getSelf,
   getOthers,
   getNpcs = null,
+  getNpcById = null,
   getAlebrijes = null,
   isPeerBlocked = null,
   blockedPeers = null,
@@ -374,6 +377,9 @@ export function createDistrictMap({
   let lastWaypointModalTransform = '';
   let lastWaypointMiniX = '';
   let lastWaypointMiniY = '';
+  let lastWaypointSvgX = Number.NaN;
+  let lastWaypointSvgNorth = Number.NaN;
+  let trackedNpcAgent = null;
   const backgroundInert = createBackgroundInertController(modal, { levels: 2 });
 
   const spotPinEls = new Map();
@@ -516,6 +522,38 @@ export function createDistrictMap({
       npc.vy = -npc.north;
       npc.district = districtOf(npc.x, npc.north, npc.floor);
     }
+    trackedNpcAgent = waypoint?.kind === 'npc' ? (liveById?.get(waypoint.id) ?? null) : null;
+  }
+
+  function resolveLiveNpc(id) {
+    if (typeof getNpcById === 'function') {
+      return getNpcById(id) ?? null;
+    }
+    if (trackedNpcAgent && trackedNpcAgent.id === id) {
+      return trackedNpcAgent;
+    }
+    if (typeof getNpcs !== 'function') return null;
+    const raw = getNpcs();
+    if (!raw) return null;
+    if (Array.isArray(raw)) {
+      for (let i = 0; i < raw.length; i++) {
+        const item = raw[i];
+        if (item && item.id === id) {
+          trackedNpcAgent = item;
+          return item;
+        }
+      }
+      return null;
+    }
+    if (typeof raw[Symbol.iterator] === 'function') {
+      for (const item of raw) {
+        if (item && item.id === id) {
+          trackedNpcAgent = item;
+          return item;
+        }
+      }
+    }
+    return null;
   }
 
   function refreshAlebrijeSnapshot() {
@@ -1847,6 +1885,7 @@ export function createDistrictMap({
       clearWaypoint();
       return;
     }
+    trackedNpcAgent = null;
     waypoint = { ...target };
     renderWaypoint();
     renderDetailCard();
@@ -1856,6 +1895,7 @@ export function createDistrictMap({
   function clearWaypoint() {
     if (!waypoint) return;
     waypoint = null;
+    trackedNpcAgent = null;
     renderWaypoint();
     renderDetailCard();
     onWaypointChange?.(null);
@@ -1937,9 +1977,13 @@ export function createDistrictMap({
       lastWaypointModalTransform = '';
       lastWaypointMiniX = '';
       lastWaypointMiniY = '';
+      lastWaypointSvgX = Number.NaN;
+      lastWaypointSvgNorth = Number.NaN;
       syncRouteWaypointLabel();
       return;
     }
+    lastWaypointSvgX = waypoint.x;
+    lastWaypointSvgNorth = waypoint.north;
     const xStr = waypoint.x.toFixed(2);
     const northStr = waypoint.north.toFixed(2);
     const modalTransform = `translate(${xStr} ${(-waypoint.north).toFixed(2)})`;
@@ -2242,6 +2286,35 @@ export function createDistrictMap({
     waypoint.title = player.name;
     renderWaypoint();
     onWaypointChange?.(waypoint);
+  }
+
+  function syncTrackedNpcWaypoint(forceRender = false) {
+    if (waypoint?.kind !== 'npc') return false;
+    const live = resolveLiveNpc(waypoint.id);
+    if (!live || !Number.isFinite(live.x) || !Number.isFinite(live.north)) {
+      return false;
+    }
+    const nextFloor = Number.isFinite(live.floor) ? live.floor : waypoint.floor;
+    const moved =
+      waypoint.x !== live.x || waypoint.north !== live.north || waypoint.floor !== nextFloor;
+    if (moved) {
+      waypoint.x = live.x;
+      waypoint.north = live.north;
+      waypoint.floor = nextFloor;
+      if (checkWaypointReached()) return true;
+    }
+    const dx = waypoint.x - lastWaypointSvgX;
+    const dn = waypoint.north - lastWaypointSvgNorth;
+    if (
+      forceRender ||
+      !Number.isFinite(dx) ||
+      !Number.isFinite(dn) ||
+      dx * dx + dn * dn >= NPC_WAYPOINT_SVG_MOVE_EPS_SQ
+    ) {
+      renderWaypoint();
+      return true;
+    }
+    return false;
   }
 
   function syncTrackedVisitorDetail(player, precomputedDistrict = null) {
@@ -3078,6 +3151,7 @@ export function createDistrictMap({
     }
     ensureDistrictInitialized();
     refreshNpcSnapshot();
+    syncTrackedNpcWaypoint(true);
     refreshAlebrijeSnapshot();
     if (selectedPin?.kind === 'npc') {
       const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
@@ -3715,6 +3789,7 @@ export function createDistrictMap({
     syncVisitorBlock,
     markVisitorDirty,
     flushVisitorMoves,
+    syncTrackedNpcWaypoint,
     syncProgress,
     refreshLocale,
     refreshFollowState() {

@@ -53,6 +53,42 @@ export function syncPresenceBadge(badge, effective, label, badgeAria) {
   if (srEl.textContent !== srText) srEl.textContent = srText;
 }
 
+export function syncHostBadge(badge, isHost, label, srLabel = label) {
+  if (!badge) return;
+  const active = Boolean(isHost) && Boolean(label);
+  badge.removeAttribute?.('aria-label');
+  badge.hidden = !active;
+
+  if (!active) {
+    badge.textContent = '';
+    return;
+  }
+
+  const srText = srLabel || label;
+  let visualEl = badge.querySelector?.('.host-badge-text') ?? null;
+  let srEl = badge.querySelector?.('.sr-only') ?? null;
+  if (!visualEl || !srEl) {
+    const doc = badge.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc?.createElement) {
+      badge.textContent = srText;
+      return;
+    }
+    visualEl = doc.createElement('span');
+    visualEl.className = 'host-badge-text';
+    visualEl.setAttribute?.('aria-hidden', 'true');
+    srEl = doc.createElement('span');
+    srEl.className = 'sr-only';
+    if (typeof badge.replaceChildren === 'function') {
+      badge.replaceChildren(visualEl, srEl);
+    } else {
+      badge.textContent = '';
+      badge.append?.(visualEl, srEl);
+    }
+  }
+  if (visualEl.textContent !== label) visualEl.textContent = label;
+  if (srEl.textContent !== srText) srEl.textContent = srText;
+}
+
 export function syncPresenceSummary(dot, pill, sr, effective, label, badgeAria) {
   if (dot) {
     dot.dataset.presence = effective;

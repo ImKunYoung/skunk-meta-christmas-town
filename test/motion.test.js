@@ -279,3 +279,79 @@ test('executeTickStep forwards world.alebrijes to cocoAudio.update when active a
 
   motion.dispose();
 });
+
+test('executeTickStep invokes districtMap.syncTrackedNpcWaypoint after world.frame and before wayfinding.syncFrame on active ticks only', () => {
+  const motion = createMotionController({ matchMedia: null });
+  const self = { x: 0, north: 0, floor: 0 };
+  const callOrder = [];
+  const world = {
+    yaw: 0,
+    npcs: { getAgents: () => [] },
+    stepTransit() {},
+    resetRenderInfo() {},
+    frame() {
+      callOrder.push('world.frame');
+    },
+  };
+  const districtMap = {
+    flushVisitorMoves() {},
+    syncTrackedNpcWaypoint() {
+      callOrder.push('districtMap.syncTrackedNpcWaypoint');
+    },
+  };
+  const wayfinding = {
+    syncFrame() {
+      callOrder.push('wayfinding.syncFrame');
+    },
+  };
+  const cocoAudio = { update() {} };
+
+  executeTickStep({
+    dt: 0.016,
+    time: 1000,
+    motion,
+    self,
+    riding: null,
+    modalOpen: false,
+    mapOpen: false,
+    world,
+    districtMap,
+    wayfinding,
+    cocoAudio,
+    voice: null,
+    others: null,
+    applyContinuousLook() {},
+    walk() {},
+    shouldCheckInteractions: () => false,
+    checkInteractions() {},
+  });
+  assert.deepEqual(callOrder, [
+    'world.frame',
+    'districtMap.syncTrackedNpcWaypoint',
+    'wayfinding.syncFrame',
+  ]);
+
+  callOrder.length = 0;
+  executeTickStep({
+    dt: 0.016,
+    time: 1016,
+    motion,
+    self,
+    riding: null,
+    modalOpen: true,
+    mapOpen: false,
+    world,
+    districtMap,
+    wayfinding,
+    cocoAudio,
+    voice: null,
+    others: null,
+    applyContinuousLook() {},
+    walk() {},
+    shouldCheckInteractions: () => false,
+    checkInteractions() {},
+  });
+  assert.deepEqual(callOrder, []);
+
+  motion.dispose();
+});

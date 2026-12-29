@@ -1,6 +1,32 @@
+import {
+  buildCalendarInviteIcs,
+  buildGoogleCalendarUrl,
+  formatCalendarFilename,
+  getNextHalfHourDate,
+} from '../shared/invite-calendar.js';
 import { renderQrSvg } from '../shared/qr-svg.js';
 import { createModalDialogShell } from './focus.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function formatDateTimeLocalValue(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function downloadTextBlob(content, filename, doc, urlApi) {
+  const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
+  const objectUrl = urlApi.createObjectURL(blob);
+  const link = doc.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  doc.body?.append?.(link);
+  link.click?.();
+  link.remove?.();
+  setTimeout(() => urlApi.revokeObjectURL(objectUrl), 1000);
+}
 
 export const INVITE_SHARE_MODAL_HTML = `<div id="invite-share-modal" class="invite-modal" role="dialog" aria-modal="true" aria-labelledby="invite-share-title" hidden>
   <div id="invite-share-backdrop" class="invite-modal-backdrop"></div>
@@ -48,6 +74,40 @@ export const INVITE_SHARE_MODAL_HTML = `<div id="invite-share-modal" class="invi
         </button>
       </div>
 
+      <div class="invite-schedule-divider" aria-hidden="true"></div>
+
+      <section id="invite-schedule-section" class="invite-schedule-card" aria-labelledby="invite-schedule-heading">
+        <h3 id="invite-schedule-heading" class="invite-field-label invite-schedule-heading" data-i18n="invite.scheduleTitle">Schedule for later</h3>
+        <div class="invite-schedule-field">
+          <label for="invite-schedule-title" class="invite-schedule-label" data-i18n="invite.scheduleEventTitleLabel">Event title</label>
+          <input id="invite-schedule-title" class="invite-schedule-input" type="text" maxlength="120" autocomplete="off" placeholder="Land of the Dead meetup" data-i18n-placeholder="invite.scheduleEventTitlePlaceholder" />
+        </div>
+        <div class="invite-schedule-row">
+          <div class="invite-schedule-field">
+            <label for="invite-schedule-start" class="invite-schedule-label" data-i18n="invite.scheduleStartLabel">Start time</label>
+            <input id="invite-schedule-start" class="invite-schedule-input invite-schedule-input-mono" type="datetime-local" />
+          </div>
+          <div class="invite-schedule-field">
+            <label for="invite-schedule-duration" class="invite-schedule-label" data-i18n="invite.scheduleDurationLabel">Duration</label>
+            <select id="invite-schedule-duration" class="invite-schedule-select">
+              <option value="30" data-i18n="invite.scheduleDuration30">30 min</option>
+              <option value="60" selected data-i18n="invite.scheduleDuration60">60 min</option>
+              <option value="90" data-i18n="invite.scheduleDuration90">90 min</option>
+            </select>
+          </div>
+        </div>
+        <div class="invite-schedule-actions">
+          <button id="invite-download-ics-btn" type="button" class="invite-schedule-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+            <span data-i18n="invite.downloadIcsBtn">Download .ics</span>
+          </button>
+          <button id="invite-google-calendar-btn" type="button" class="invite-schedule-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>
+            <span data-i18n="invite.googleCalendarBtn">Google Calendar</span>
+          </button>
+        </div>
+      </section>
+
       <p id="invite-share-status" class="invite-share-status" hidden></p>
     </div>
   </div>
@@ -65,7 +125,10 @@ export function mountInviteShareModal(container, doc = document) {
 export function createInviteShareModal({
   container,
   doc = document,
+  win = typeof window !== 'undefined' ? window : null,
+  urlApi = typeof URL !== 'undefined' ? URL : null,
   nav = typeof navigator !== 'undefined' ? navigator : null,
+  now = () => new Date(),
   isOpen,
   onClose,
   wireFocusTrap,
@@ -85,11 +148,19 @@ export function createInviteShareModal({
   const urlInput = doc.getElementById('invite-url-input');
   const copyBtn = doc.getElementById('invite-copy-btn');
   const nativeShareBtn = doc.getElementById('invite-native-share-btn');
+  const scheduleTitleInput = doc.getElementById('invite-schedule-title');
+  const scheduleStartInput = doc.getElementById('invite-schedule-start');
+  const scheduleDurationSelect = doc.getElementById('invite-schedule-duration');
+  const downloadIcsBtn = doc.getElementById('invite-download-ics-btn');
+  const googleCalendarBtn = doc.getElementById('invite-google-calendar-btn');
   const statusEl = doc.getElementById('invite-share-status');
 
   let activeScope = 'spot';
   let currentUrl = '';
+  let currentContext = {};
   let statusKey = null;
+  let titleTouched = false;
+  let startTouched = false;
 
   function canNativeShare() {
     return typeof nav?.share === 'function';
@@ -141,6 +212,61 @@ export function createInviteShareModal({
     }
   }
 
+  function resolveDefaultTitle(context) {
+    const topic = typeof context?.topic === 'string' ? context.topic.trim() : '';
+    return topic || t('invite.scheduleDefaultTitle');
+  }
+
+  function syncScheduleDefaults(context, { reset = false } = {}) {
+    if (scheduleTitleInput && (reset || !titleTouched)) {
+      scheduleTitleInput.value = resolveDefaultTitle(context);
+    }
+    if (scheduleStartInput && (reset || !startTouched || !scheduleStartInput.value)) {
+      scheduleStartInput.value = formatDateTimeLocalValue(getNextHalfHourDate(now()));
+    }
+    if (scheduleDurationSelect && (reset || !scheduleDurationSelect.value)) {
+      scheduleDurationSelect.value = '60';
+    }
+  }
+
+  function resolveStartInputDate() {
+    const raw =
+      typeof scheduleStartInput?.value === 'string' ? scheduleStartInput.value.trim() : '';
+    if (raw) {
+      const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(raw)
+        ? raw.replace(' ', 'T')
+        : raw;
+      const parsed = new Date(normalized);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed;
+      }
+    }
+    const fallback = getNextHalfHourDate(now());
+    if (scheduleStartInput) {
+      scheduleStartInput.value = formatDateTimeLocalValue(fallback);
+    }
+    return fallback;
+  }
+
+  function buildCalendarPayload() {
+    const context = currentContext ?? {};
+    const title = scheduleTitleInput?.value?.trim() || resolveDefaultTitle(context);
+    const startDate = resolveStartInputDate();
+    const durationMinutes = Number(scheduleDurationSelect?.value) || 60;
+    const baseText = t(activeScope === 'spot' ? 'invite.shareTextSpot' : 'invite.shareTextRoom');
+    const description = context.hasPasscode
+      ? `${baseText}\n${t('invite.schedulePasscodeNote')}`
+      : baseText;
+    return {
+      title,
+      startTime: startDate,
+      durationMinutes,
+      url: currentUrl,
+      description,
+      now: now(),
+    };
+  }
+
   function renderQr(url) {
     if (!qrFrameEl) return;
     if (!url) {
@@ -159,10 +285,12 @@ export function createInviteShareModal({
   function refresh() {
     const includeLocation = activeScope === 'spot';
     const context = getInviteContext?.() ?? {};
+    currentContext = context;
     currentUrl =
       typeof context.buildUrl === 'function' ? String(context.buildUrl(includeLocation) ?? '') : '';
     syncScopeButtons();
     syncAccessNotice(context);
+    syncScheduleDefaults(context);
     if (urlInput) {
       urlInput.value = currentUrl;
     }
@@ -208,6 +336,15 @@ export function createInviteShareModal({
   urlInput?.addEventListener('click', () => {
     urlInput.select?.();
   });
+  scheduleTitleInput?.addEventListener('input', () => {
+    titleTouched = true;
+  });
+  scheduleStartInput?.addEventListener('input', () => {
+    startTouched = true;
+  });
+  scheduleStartInput?.addEventListener('change', () => {
+    startTouched = true;
+  });
 
   copyBtn?.addEventListener('click', async () => {
     const includeLocation = activeScope === 'spot';
@@ -238,14 +375,33 @@ export function createInviteShareModal({
     }
   });
 
+  downloadIcsBtn?.addEventListener('click', () => {
+    if (!urlApi?.createObjectURL) return;
+    const payload = buildCalendarPayload();
+    const ics = buildCalendarInviteIcs(payload);
+    const filename = formatCalendarFilename(payload.title, payload.startTime, payload.now);
+    downloadTextBlob(ics, filename, doc, urlApi);
+    setStatus('invite.icsDownloadedStatus');
+  });
+
+  googleCalendarBtn?.addEventListener('click', () => {
+    const payload = buildCalendarPayload();
+    const googleUrl = buildGoogleCalendarUrl(payload);
+    win?.open?.(googleUrl, '_blank', 'noopener,noreferrer');
+    setStatus('invite.googleCalendarStatus');
+  });
+
   return {
     modal,
     getScope: () => activeScope,
     refresh,
     open({ scope = 'spot' } = {}) {
       activeScope = scope === 'room' ? 'room' : 'spot';
+      titleTouched = false;
+      startTouched = false;
       setStatus(null);
       refresh();
+      syncScheduleDefaults(currentContext, { reset: true });
       shell.open();
     },
     close() {
