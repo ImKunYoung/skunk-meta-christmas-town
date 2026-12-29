@@ -1332,6 +1332,9 @@ export function createHudSession(bridge) {
       world?.setMeetingDeck?.(packet.spotId, nextDeck, nextIndex);
     }
     const needsFeedback = isMeetingPacketNearSelf(packet);
+    if (packet.type === 'meeting_pointer' && !needsFeedback && !privateZoneHud.getActiveZone()) {
+      return;
+    }
     meetingBuffer.enqueue(packet, {
       receivedAt: Date.now(),
       allowFeedback: needsFeedback,
