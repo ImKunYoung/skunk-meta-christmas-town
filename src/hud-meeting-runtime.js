@@ -3509,6 +3509,12 @@ function isMarkdownDeckFile(file) {
   );
 }
 
+function isPdfDeckFile(file) {
+  const type = String(file?.type ?? '').toLowerCase();
+  const name = String(file?.name ?? '').toLowerCase();
+  return type === 'application/pdf' || type === 'application/x-pdf' || name.endsWith('.pdf');
+}
+
 function bytesToBase64(bytes) {
   if (typeof Buffer !== 'undefined') {
     return Buffer.from(bytes).toString('base64');
@@ -3600,7 +3606,15 @@ async function downscaleImageFileForDeck(file) {
 
 export async function prepareCustomSlideDeckUpload(
   fileList,
-  { downscaleImage = downscaleImageFileForDeck, descriptions = null } = {},
+  {
+    downscaleImage = downscaleImageFileForDeck,
+    descriptions = null,
+    rasterizePdf = null,
+    signal = null,
+    onPdfProgress = null,
+    onPdfPageCapExceeded = null,
+    allowPdfTruncate = false,
+  } = {},
 ) {
   const files = Array.from(fileList ?? []).filter(Boolean);
   if (files.length === 0) {
@@ -3610,6 +3624,27 @@ export async function prepareCustomSlideDeckUpload(
     if (isDisallowedDeckFile(file)) {
       return { ok: false, error: 'unsupported_media_type' };
     }
+  }
+  const hasPdf = files.some(isPdfDeckFile);
+  if (hasPdf) {
+    if (files.length > 1) {
+      return { ok: false, error: 'pdf_mixed_selection' };
+    }
+    const pdfFile = files[0];
+    const rasterize =
+      typeof rasterizePdf === 'function'
+        ? rasterizePdf
+        : (await import('./pdf-deck-rasterizer.js')).rasterizePdfDeck;
+    return rasterize(pdfFile, {
+      maxSlides: MEETING_DECK_MAX_SLIDES,
+      maxTotalBytes: MEETING_DECK_MAX_TOTAL_BYTES,
+      maxImageWidth: MEETING_DECK_MAX_IMAGE_WIDTH,
+      maxImageHeight: MEETING_DECK_MAX_IMAGE_HEIGHT,
+      signal,
+      onProgress: onPdfProgress,
+      onPageCapExceeded: onPdfPageCapExceeded,
+      allowTruncate: allowPdfTruncate,
+    });
   }
   const hasMarkdown = files.some(isMarkdownDeckFile);
   if (hasMarkdown) {
@@ -4233,6 +4268,7 @@ export function createPrivateMeetingRuntime({
     ? (id) => cancelAnimationFrame(id)
     : null,
   slideImageLoader = undefined,
+  rasterizePdf = null,
 } = {}) {
   const runtimeSlideImageLoader =
     slideImageLoader ??
@@ -4448,6 +4484,19 @@ export function createPrivateMeetingRuntime({
   const slideDeckResetConfirmWrapEl = getElementById('meeting-deck-reset-confirm');
   const slideDeckResetConfirmEl = getElementById('meeting-slide-deck-reset-confirm');
   const slideDeckResetCancelEl = getElementById('meeting-slide-deck-reset-cancel');
+  const slideDeckPdfCapEl = getElementById('meeting-deck-pdf-cap');
+  const slideDeckPdfCapLabelEl = getElementById('meeting-deck-pdf-cap-label');
+  const slideDeckPdfCapConfirmEl = getElementById('meeting-deck-pdf-cap-confirm');
+  const slideDeckPdfCapCancelEl = getElementById('meeting-deck-pdf-cap-cancel');
+  const slideDeckPdfProgressEl = getElementById('meeting-deck-pdf-progress');
+  const slideDeckPdfNameEl = getElementById('meeting-deck-pdf-name');
+  const slideDeckPdfCancelEl = getElementById('meeting-deck-pdf-cancel');
+  const slideDeckPdfBarTrackEl = getElementById('meeting-deck-pdf-bar-track');
+  const slideDeckPdfBarFillEl = getElementById('meeting-deck-pdf-bar-fill');
+  const slideDeckPdfStatusEl = getElementById('meeting-deck-pdf-status');
+  const slideDeckPdfBytesEl = getElementById('meeting-deck-pdf-bytes');
+  const slideDeckPdfTruncatedEl = getElementById('meeting-deck-pdf-truncated');
+  const slideDeckPdfTruncatedLabelEl = getElementById('meeting-deck-pdf-truncated-label');
   const slideDeckErrorEl = getElementById('meeting-slide-deck-error');
   const slidePointerToggleEl = getElementById('meeting-slide-pointer-toggle');
   const slidePointerOverlayEl = getElementById('meeting-slide-pointer-overlay');
@@ -4832,6 +4881,12 @@ export function createPrivateMeetingRuntime({
         return translate('meeting.deckErrorTooMany');
       case 'deck_too_large':
         return translate('meeting.deckErrorTooLarge');
+      case 'pdf_encrypted':
+        return translate('meeting.deckErrorPdfEncrypted');
+      case 'pdf_invalid':
+        return translate('meeting.deckErrorPdfInvalid');
+      case 'pdf_mixed_selection':
+        return translate('meeting.deckErrorPdfMixed');
       case 'presenter_locked':
         return translate('meeting.deckErrorLocked');
       case 'rate_limited':
@@ -4844,6 +4899,137 @@ export function createPrivateMeetingRuntime({
   }
 
   let deckUploadInFlight = false;
+  let deckUploadAbortController = null;
+  let pendingPdfCapResolve = null;
+
+  function hidePdfCapBanner({ restoreFocus = false } = {}) {
+    if (!slideDeckPdfCapEl) return;
+    setElementHidden(slideDeckPdfCapEl, true, {
+      doc: resolveDoc(slideDeckPdfCapEl, slideDeckUploadEl, slideDeckToggleEl, slideToggleEl),
+      candidates: restoreFocus
+        ? [slideDeckUploadEl, slideDeckToggleEl, slideToggleEl, slideBodyEl]
+        : [slideDeckToggleEl, slideToggleEl, slideBodyEl],
+      fallback: focusWorld,
+    });
+  }
+
+  function hidePdfProgressCard({ restoreFocus = false } = {}) {
+    if (slideDeckPdfTruncatedEl) {
+      slideDeckPdfTruncatedEl.hidden = true;
+    }
+    if (slideDeckPdfBarTrackEl) {
+      slideDeckPdfBarTrackEl.setAttribute?.('aria-valuenow', '0');
+    }
+    if (slideDeckPdfBarFillEl?.style) {
+      slideDeckPdfBarFillEl.style.width = '0%';
+    }
+    if (!slideDeckPdfProgressEl) return;
+    setElementHidden(slideDeckPdfProgressEl, true, {
+      doc: resolveDoc(slideDeckPdfProgressEl, slideDeckUploadEl, slideDeckToggleEl, slideToggleEl),
+      candidates: restoreFocus
+        ? [slideDeckUploadEl, slideDeckToggleEl, slideToggleEl, slideBodyEl]
+        : [slideDeckToggleEl, slideToggleEl, slideBodyEl],
+      fallback: focusWorld,
+    });
+  }
+
+  function cancelActivePdfImport({ announce = true, restoreFocus = true } = {}) {
+    const resolveCap = pendingPdfCapResolve;
+    pendingPdfCapResolve = null;
+    if (resolveCap) {
+      resolveCap(false);
+    }
+    if (deckUploadAbortController && !deckUploadAbortController.signal.aborted) {
+      deckUploadAbortController.abort();
+    }
+    hidePdfCapBanner({ restoreFocus });
+    hidePdfProgressCard({ restoreFocus });
+    if (announce) {
+      announcer?.announcePolite?.(translate('meeting.deckPdfCancelledAnnounce'), {
+        dedupeKey: MEETING_DECK_ANNOUNCE_KEY,
+        forceRepeat: true,
+      });
+    }
+  }
+
+  function requestPdfPageCapConfirmation({ totalPages, maxSlides }) {
+    if (!slideDeckPdfCapEl) {
+      return Promise.resolve(false);
+    }
+    hidePdfProgressCard({ restoreFocus: false });
+    if (slideDeckPdfCapLabelEl) {
+      slideDeckPdfCapLabelEl.textContent = translate('meeting.deckPdfCapPrompt', {
+        total: totalPages,
+        max: maxSlides,
+      });
+    }
+    if (slideDeckPdfCapConfirmEl) {
+      slideDeckPdfCapConfirmEl.textContent = translate('meeting.deckPdfCapConfirm', {
+        max: maxSlides,
+      });
+    }
+    slideDeckPdfCapEl.hidden = false;
+    slideDeckPdfCapConfirmEl?.focus?.();
+    return new Promise((resolve) => {
+      pendingPdfCapResolve = resolve;
+    });
+  }
+
+  function updatePdfProgressUI({
+    currentPage,
+    totalPages,
+    sourcePages,
+    totalBytes,
+    maxBytes,
+    truncated,
+    fileName,
+  }) {
+    hidePdfCapBanner({ restoreFocus: false });
+    if (slideDeckPdfProgressEl) {
+      slideDeckPdfProgressEl.hidden = false;
+    }
+    if (slideDeckPdfNameEl) {
+      slideDeckPdfNameEl.textContent = translate('meeting.deckPdfFileSummary', {
+        name: fileName,
+        count: sourcePages,
+      });
+    }
+    const pct = Math.max(
+      0,
+      Math.min(100, Math.round((currentPage / Math.max(1, totalPages)) * 100)),
+    );
+    slideDeckPdfBarTrackEl?.setAttribute?.('aria-valuenow', String(pct));
+    if (slideDeckPdfBarFillEl?.style) {
+      slideDeckPdfBarFillEl.style.width = `${pct}%`;
+    }
+    if (slideDeckPdfStatusEl) {
+      slideDeckPdfStatusEl.textContent = translate('meeting.deckPdfRendering', {
+        current: currentPage,
+        total: totalPages,
+      });
+    }
+    if (slideDeckPdfBytesEl) {
+      const usedMb = (Math.max(0, totalBytes) / (1024 * 1024)).toFixed(1);
+      const maxMb = (Math.max(1, maxBytes) / (1024 * 1024)).toFixed(1);
+      slideDeckPdfBytesEl.textContent = translate('meeting.deckPdfBytes', {
+        used: usedMb,
+        max: maxMb,
+      });
+    }
+    if (slideDeckPdfTruncatedEl) {
+      if (truncated) {
+        if (slideDeckPdfTruncatedLabelEl) {
+          slideDeckPdfTruncatedLabelEl.textContent = translate('meeting.deckPdfTruncatedNotice', {
+            max: totalPages,
+            total: sourcePages,
+          });
+        }
+        slideDeckPdfTruncatedEl.hidden = false;
+      } else {
+        slideDeckPdfTruncatedEl.hidden = true;
+      }
+    }
+  }
 
   async function handleDeckFileSelection(fileList) {
     if (deckUploadInFlight) return;
@@ -4861,6 +5047,8 @@ export function createPrivateMeetingRuntime({
       return;
     }
     deckUploadInFlight = true;
+    deckUploadAbortController =
+      typeof AbortController === 'function' ? new AbortController() : null;
     const syncedStart = controller.syncPresenter(activeZone.id);
     if (!syncedStart && slideDeckUploadEl) {
       setElementDisabled(slideDeckUploadEl, true, {
@@ -4871,9 +5059,28 @@ export function createPrivateMeetingRuntime({
       slideDeckUploadEl.textContent = translate('meeting.deckUploading');
     }
     try {
-      const prepared = await prepareCustomSlideDeckUpload(fileList);
+      const prepared = await prepareCustomSlideDeckUpload(fileList, {
+        rasterizePdf,
+        signal: deckUploadAbortController?.signal ?? null,
+        onPdfProgress: updatePdfProgressUI,
+        onPdfPageCapExceeded: requestPdfPageCapConfirmation,
+      });
       if (!prepared.ok) {
+        if (prepared.error === 'pdf_cancelled') {
+          return;
+        }
         setDeckErrorMessage(mapDeckErrorCode(prepared.error));
+        return;
+      }
+      if (deckUploadAbortController?.signal?.aborted) {
+        return;
+      }
+      const currentZone = getActiveZone();
+      if (!currentZone || currentZone.id !== activeZone.id) {
+        return;
+      }
+      if (isSlideLockedByOther(activeZone.id)) {
+        setDeckErrorMessage(mapDeckErrorCode('presenter_locked'));
         return;
       }
       const url = `/api/rooms/${encodeURIComponent(roomId)}/meeting-spots/${encodeURIComponent(activeZone.id)}/deck`;
@@ -4901,9 +5108,15 @@ export function createPrivateMeetingRuntime({
       }
       setDeckErrorMessage('', { announce: false });
     } catch {
-      setDeckErrorMessage(mapDeckErrorCode('deck_failed'));
+      if (!deckUploadAbortController?.signal?.aborted) {
+        setDeckErrorMessage(mapDeckErrorCode('deck_failed'));
+      }
     } finally {
+      pendingPdfCapResolve = null;
+      deckUploadAbortController = null;
       deckUploadInFlight = false;
+      hidePdfCapBanner({ restoreFocus: false });
+      hidePdfProgressCard({ restoreFocus: false });
       const syncedEnd = controller.syncPresenter(activeZone.id);
       if (!syncedEnd && slideDeckUploadEl) {
         slideDeckUploadEl.disabled = false;
@@ -5048,6 +5261,18 @@ export function createPrivateMeetingRuntime({
     });
     slideDeckResetCancelEl?.addEventListener('click', () => {
       controller.setDeckResetConfirmOpen(false, { restoreFocus: true });
+    });
+    slideDeckPdfCancelEl?.addEventListener('click', () => {
+      cancelActivePdfImport({ announce: true, restoreFocus: true });
+    });
+    slideDeckPdfCapCancelEl?.addEventListener('click', () => {
+      cancelActivePdfImport({ announce: true, restoreFocus: true });
+    });
+    slideDeckPdfCapConfirmEl?.addEventListener('click', () => {
+      const resolveCap = pendingPdfCapResolve;
+      pendingPdfCapResolve = null;
+      hidePdfCapBanner({ restoreFocus: false });
+      resolveCap?.(true);
     });
     slideDeckResetConfirmEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();
