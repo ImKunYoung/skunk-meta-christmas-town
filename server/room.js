@@ -1238,23 +1238,42 @@ export function attachRoom(http, publicOrigin, options = {}) {
       );
     }
 
-    function clearMeetingPointerForSpot(spotId) {
+    function broadcastMeetingPointer(spot, message, exceptSocket = null) {
+      if (!spot || players.size === 0) return;
+      if (players.size === 1 && exceptSocket && players.has(exceptSocket)) return;
+      let data = null;
+      const getData = () => {
+        if (data === null) {
+          data = Buffer.from(JSON.stringify(message), 'utf8');
+        }
+        return data;
+      };
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket === exceptSocket) continue;
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        if (targetSocket.bufferedAmount >= MOVE_BACKLOG) continue;
+        if (!isPlayerInMeetingNoteRadius(targetPeer.player, spot)) continue;
+        send(targetSocket, getData());
+      }
+    }
+
+    function clearMeetingPointerForSpot(spotId, exceptSocket = null) {
       const existing = meetingPointers[spotId];
       if (!existing) return;
       meetingPointers[spotId] = null;
-      if (players.size > 0) {
-        broadcast(
-          {
-            type: 'meeting_pointer',
-            action: 'hide',
-            spotId,
-            presenterId: existing.presenterId,
-            presenterName: existing.presenterName,
-          },
-          null,
-          { droppable: true },
-        );
-      }
+      const spot = SPOTS_BY_ID.get(spotId);
+      if (!spot) return;
+      broadcastMeetingPointer(
+        spot,
+        {
+          type: 'meeting_pointer',
+          action: 'hide',
+          spotId,
+          presenterId: existing.presenterId,
+          presenterName: existing.presenterName,
+        },
+        exceptSocket,
+      );
     }
 
     function clearMeetingPointersForPeer(peer, { onlyIfOutsideZone = false } = {}) {
@@ -3609,7 +3628,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function handleMeetingPointer(peer, message) {
+    function handleMeetingPointer(socket, peer, message) {
       const action = message.action;
       if (action !== 'move' && action !== 'hide') return;
 
@@ -3627,7 +3646,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const active = meetingPointers[spotId];
         if (!active || active.presenterId !== peer.player.id) return;
         if (!consumeToken(peer.rateLimits.meetingPointer)) return;
-        clearMeetingPointerForSpot(spotId);
+        clearMeetingPointerForSpot(spotId, socket);
         return;
       }
 
@@ -3644,7 +3663,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         y: coords.y,
         updatedAt: Date.now(),
       };
-      broadcast(
+      broadcastMeetingPointer(
+        spot,
         {
           type: 'meeting_pointer',
           action: 'move',
@@ -3654,8 +3674,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           x: coords.x,
           y: coords.y,
         },
-        null,
-        { droppable: true },
+        socket,
       );
     }
 
@@ -3669,7 +3688,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'meeting_timer') handleMeetingTimer(peer, message);
       if (message.type === 'meeting_notes') handleMeetingNotes(socket, peer, message);
       if (message.type === 'meeting_whiteboard') handleMeetingWhiteboard(socket, peer, message);
-      if (message.type === 'meeting_pointer') handleMeetingPointer(peer, message);
+      if (message.type === 'meeting_pointer') handleMeetingPointer(socket, peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
         if (nextMic && micsLocked && !isRoomHost(peer)) {
@@ -4000,6 +4019,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         if (record.id !== peer.player.id) {
           sendChatError(socket, 'edit_forbidden', 'You can only edit your own messages.', {
+            messageId,
+          });
+          return;
+        }
+        if (record.scope !== 'dm' && chatPaused && !isRoomHost(peer)) {
+          sendChatError(socket, 'chat_paused', 'Room chat is paused by the host.', {
             messageId,
           });
           return;
@@ -5333,17 +5358,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return { ok: false, response: { status: 400, error: 'invalid_room' } };
     }
     const room = rooms.get(roomId);
-    if (!room) return { ok: false, response: { status: 404, error: 'room_not_found' } };
+    if (!room) return { ok: false, response: { status: 401, error: 'unauthorized' } };
     return { ok: true, room };
   }
 
   function uploadMeetingDeck({ roomId, spotId, sessionToken, body }) {
+    if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
+      return { status: 401, error: 'unauthorized' };
+    }
     const resolved = resolveMeetingDeckRoom(roomId);
     if (!resolved.ok) return resolved.response;
     return resolved.room.uploadMeetingDeck(spotId, sessionToken, body);
   }
 
   function resetMeetingDeck({ roomId, spotId, sessionToken }) {
+    if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
+      return { status: 401, error: 'unauthorized' };
+    }
     const resolved = resolveMeetingDeckRoom(roomId);
     if (!resolved.ok) return resolved.response;
     return resolved.room.resetMeetingDeckByToken(spotId, sessionToken);
