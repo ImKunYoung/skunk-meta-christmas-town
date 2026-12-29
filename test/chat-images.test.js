@@ -836,3 +836,268 @@ test('chat asset upload validates omitted MIME, disallowed MIME, invalid base64,
   const omittedBody = await omittedMimeRes.json();
   assert.equal(omittedBody.attachment.mimeType, 'image/png');
 });
+
+test('non-moderator unattached uploads during chatPaused cannot evict attached room images and are capped per peer', async (t) => {
+  const { server, origin } = await startServer(t, {
+    maxConnectionsPerIp: 16,
+    maxPlayersPerIp: 16,
+    deckUploadIpRateBurst: 40,
+  });
+  const roomId = 'protect-attached-room';
+  const host = await joinPeer(t, origin, 'Host', roomId);
+  const visitor = await joinPeer(t, origin, 'Visitor', roomId);
+
+  // 1. Host uploads and attaches a 1x1 PNG, verifies GET -> 200, then pauses chat.
+  const hostUpload = await uploadImage(origin, roomId, host.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    alt: 'host-pinned.png',
+  });
+  assert.equal(hostUpload.status, 201);
+  const hostAttachment = (await hostUpload.json()).attachment;
+
+  host.send({
+    type: 'chat',
+    text: 'Host announcement image',
+    scope: 'room',
+    attachment: { assetId: hostAttachment.assetId },
+  });
+  await visitor.take((m) => m.type === 'chat' && m.attachment?.assetId === hostAttachment.assetId);
+
+  const hostInitialGet = await fetch(`${origin}${hostAttachment.url}`, {
+    headers: { 'X-Coco-Session-Token': host.welcome.resumeToken },
+  });
+  assert.equal(hostInitialGet.status, 200);
+
+  host.send({ type: 'room_settings', chatPaused: true });
+  await visitor.take((m) => m.type === 'room_settings' && m.roomSettings?.chatPaused === true);
+
+  // 2. Non-moderator uploads 9 unattached 2 MiB PNGs.
+  const padded2MiB = Buffer.concat([
+    VALID_PNG_BYTES,
+    Buffer.alloc(CHAT_IMAGE_MAX_BYTES - VALID_PNG_BYTES.length, 0x42),
+  ]);
+  const paddedB64 = padded2MiB.toString('base64');
+
+  const visitorUrls = [];
+  for (let i = 0; i < 9; i++) {
+    let res = await uploadImage(origin, roomId, visitor.welcome.resumeToken, {
+      data: paddedB64,
+      mimeType: 'image/png',
+      alt: `pad-${i}.png`,
+    });
+    if (res.status === 429) {
+      await new Promise((r) => setTimeout(r, 1600));
+      res = await uploadImage(origin, roomId, visitor.welcome.resumeToken, {
+        data: paddedB64,
+        mimeType: 'image/png',
+        alt: `pad-${i}.png`,
+      });
+    }
+    assert.equal(res.status, 201);
+    const { attachment } = await res.json();
+    visitorUrls.push(attachment.url);
+    // Per-peer unattached cap keeps visitor footprint bounded to 1 unattached asset (2 MiB).
+    assert.equal(server.getChatAssetMemoryBytes(), VALID_PNG_BYTES.length + CHAT_IMAGE_MAX_BYTES);
+  }
+
+  // Host's attached image is still present (200), while visitor's superseded drafts were evicted (404).
+  const hostAfterGet = await fetch(`${origin}${hostAttachment.url}`, {
+    headers: { 'X-Coco-Session-Token': host.welcome.resumeToken },
+  });
+  assert.equal(hostAfterGet.status, 200);
+
+  const firstDraftGet = await fetch(`${origin}${visitorUrls[0]}`, {
+    headers: { 'X-Coco-Session-Token': visitor.welcome.resumeToken },
+  });
+  assert.equal(firstDraftGet.status, 404);
+
+  const latestDraftGet = await fetch(`${origin}${visitorUrls[8]}`, {
+    headers: { 'X-Coco-Session-Token': visitor.welcome.resumeToken },
+  });
+  assert.equal(latestDraftGet.status, 200);
+
+  // 3. Multiple distinct non-moderators uploading > 16 MiB unattached still only evict oldest unattached drafts.
+  const crowd = [];
+  const crowdUrls = [];
+  for (let i = 0; i < 8; i++) {
+    const peer = await joinPeer(t, origin, `Crowd${i}`, roomId);
+    crowd.push(peer);
+    const res = await uploadImage(origin, roomId, peer.welcome.resumeToken, {
+      data: paddedB64,
+      mimeType: 'image/png',
+      alt: `crowd-${i}.png`,
+    });
+    assert.equal(res.status, 201);
+    crowdUrls.push((await res.json()).attachment.url);
+  }
+  assert.ok(server.getChatAssetMemoryBytes() <= CHAT_IMAGE_ROOM_MAX_BYTES);
+
+  // Host's attached image is STILL intact; visitor's older unattached draft was evicted instead.
+  const hostAfterCrowdGet = await fetch(`${origin}${hostAttachment.url}`, {
+    headers: { 'X-Coco-Session-Token': host.welcome.resumeToken },
+  });
+  assert.equal(hostAfterCrowdGet.status, 200);
+
+  const visitorEvictedGet = await fetch(`${origin}${visitorUrls[8]}`, {
+    headers: { 'X-Coco-Session-Token': visitor.welcome.resumeToken },
+  });
+  assert.equal(visitorEvictedGet.status, 404);
+
+  // 4. Legitimate DM image upload still works while chatPaused is true.
+  await new Promise((r) => setTimeout(r, 1600));
+  const dmRes = await uploadImage(origin, roomId, visitor.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    alt: 'paused-dm.png',
+  });
+  assert.equal(dmRes.status, 201);
+  const dmAttachment = (await dmRes.json()).attachment;
+  visitor.send({
+    type: 'chat',
+    text: 'DM while paused',
+    to: host.welcome.self.id,
+    attachment: { assetId: dmAttachment.assetId },
+  });
+  const hostDm = await host.take(
+    (m) => m.type === 'chat' && m.dm && m.attachment?.assetId === dmAttachment.assetId,
+  );
+  assert.equal(hostDm.text, 'DM while paused');
+});
+
+test('room full of attached images rejects unattached uploads with 507 without evicting attached images', async (t) => {
+  const { server, origin } = await startServer(t, {
+    maxConnectionsPerIp: 16,
+    maxPlayersPerIp: 16,
+  });
+  const roomId = 'full-attached-room';
+
+  // Join 4 peers so we can upload & attach 8 x 2 MiB = 16 MiB without hitting per-peer burst limits.
+  const senders = [
+    await joinPeer(t, origin, 'Sender0', roomId),
+    await joinPeer(t, origin, 'Sender1', roomId),
+    await joinPeer(t, origin, 'Sender2', roomId),
+    await joinPeer(t, origin, 'Sender3', roomId),
+  ];
+  const visitor = await joinPeer(t, origin, 'Visitor', roomId);
+
+  const chunk2MiB = Buffer.concat([
+    VALID_PNG_BYTES,
+    Buffer.alloc(CHAT_IMAGE_MAX_BYTES - VALID_PNG_BYTES.length, 0x43),
+  ]);
+  const b64 = chunk2MiB.toString('base64');
+
+  const attachedUrls = [];
+  for (let i = 0; i < 8; i++) {
+    const sender = senders[i % senders.length];
+    if (i >= senders.length) {
+      await new Promise((r) => setTimeout(r, 450));
+    }
+    const res = await uploadImage(origin, roomId, sender.welcome.resumeToken, {
+      data: b64,
+      mimeType: 'image/png',
+      alt: `attached-${i}.png`,
+    });
+    assert.equal(res.status, 201);
+    const { attachment } = await res.json();
+    sender.send({
+      type: 'chat',
+      text: `Attached ${i}`,
+      scope: 'room',
+      attachment: { assetId: attachment.assetId },
+    });
+    await visitor.take((m) => m.type === 'chat' && m.attachment?.assetId === attachment.assetId);
+    attachedUrls.push(attachment.url);
+  }
+
+  assert.equal(server.getChatAssetMemoryBytes(), CHAT_IMAGE_ROOM_MAX_BYTES);
+
+  // Unattached upload must be rejected with 507 chat_storage_full and leave all attached images intact.
+  const rejectedRes = await uploadImage(origin, roomId, visitor.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    alt: 'overflow.png',
+  });
+  assert.equal(rejectedRes.status, 507);
+  assert.deepEqual(await rejectedRes.json(), { error: 'chat_storage_full' });
+  assert.equal(server.getChatAssetMemoryBytes(), CHAT_IMAGE_ROOM_MAX_BYTES);
+
+  for (const url of attachedUrls) {
+    const getRes = await fetch(`${origin}${url}`, {
+      headers: { 'X-Coco-Session-Token': visitor.welcome.resumeToken },
+    });
+    assert.equal(getRes.status, 200);
+  }
+});
+
+test('abandoned unattached chat assets are cleaned up on chat_paused error and peer disconnect while attached assets survive', async (t) => {
+  const { server, origin } = await startServer(t);
+  const roomId = 'cleanup-unattached-room';
+  const host = await joinPeer(t, origin, 'Host', roomId);
+  const bob = await joinPeer(t, origin, 'Bob', roomId);
+
+  // Bob attaches one room image first.
+  const attachedUpload = await uploadImage(origin, roomId, bob.welcome.resumeToken, {
+    data: VALID_PNG_BYTES.toString('base64'),
+    mimeType: 'image/png',
+    alt: 'bob-attached.png',
+  });
+  assert.equal(attachedUpload.status, 201);
+  const bobAttached = (await attachedUpload.json()).attachment;
+  bob.send({
+    type: 'chat',
+    text: 'Bob attached image',
+    scope: 'room',
+    attachment: { assetId: bobAttached.assetId },
+  });
+  await host.take((m) => m.type === 'chat' && m.attachment?.assetId === bobAttached.assetId);
+  assert.equal(server.getChatAssetMemoryBytes(), VALID_PNG_BYTES.length);
+
+  // Host pauses chat; Bob uploads a draft and tries to send in room chat -> chat_paused cleans up draft.
+  host.send({ type: 'room_settings', chatPaused: true });
+  await bob.take((m) => m.type === 'room_settings' && m.roomSettings?.chatPaused === true);
+
+  await new Promise((r) => setTimeout(r, 450));
+  const pausedDraftUpload = await uploadImage(origin, roomId, bob.welcome.resumeToken, {
+    data: VALID_JPEG_BYTES.toString('base64'),
+    mimeType: 'image/jpeg',
+    alt: 'paused-draft.jpg',
+  });
+  assert.equal(pausedDraftUpload.status, 201);
+  const pausedDraft = (await pausedDraftUpload.json()).attachment;
+  assert.equal(server.getChatAssetMemoryBytes(), VALID_PNG_BYTES.length + VALID_JPEG_BYTES.length);
+
+  bob.send({
+    type: 'chat',
+    text: 'Blocked while paused',
+    scope: 'room',
+    attachment: { assetId: pausedDraft.assetId },
+  });
+  const pausedErr = await bob.take((m) => m.type === 'chat_error');
+  assert.equal(pausedErr.code, 'chat_paused');
+
+  // Abandoned draft is immediately purged from memory.
+  assert.equal(server.getChatAssetMemoryBytes(), VALID_PNG_BYTES.length);
+  const pausedDraftGet = await fetch(`${origin}${pausedDraft.url}`, {
+    headers: { 'X-Coco-Session-Token': bob.welcome.resumeToken },
+  });
+  assert.equal(pausedDraftGet.status, 404);
+
+  // Bob uploads another unattached draft and then disconnects -> unattached draft is purged, attached image survives.
+  const disconnectDraftUpload = await uploadImage(origin, roomId, bob.welcome.resumeToken, {
+    data: VALID_WEBP_BYTES.toString('base64'),
+    mimeType: 'image/webp',
+    alt: 'disconnect-draft.webp',
+  });
+  assert.equal(disconnectDraftUpload.status, 201);
+  assert.equal(server.getChatAssetMemoryBytes(), VALID_PNG_BYTES.length + VALID_WEBP_BYTES.length);
+
+  bob.close();
+  await host.take((m) => m.type === 'leave' && m.id === bob.welcome.self.id);
+
+  assert.equal(server.getChatAssetMemoryBytes(), VALID_PNG_BYTES.length);
+  const bobAttachedGet = await fetch(`${origin}${bobAttached.url}`, {
+    headers: { 'X-Coco-Session-Token': host.welcome.resumeToken },
+  });
+  assert.equal(bobAttachedGet.status, 200);
+});

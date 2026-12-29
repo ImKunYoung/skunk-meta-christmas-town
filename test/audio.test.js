@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import * as THREE from 'three';
 import { createServer } from 'vite';
 import district from '../shared/district.json' with { type: 'json' };
-import { canStand, floorAt, regionAt, speakers } from '../shared/navigation.js';
+import { canStand, floorAt, npcs as navNpcs, regionAt, speakers } from '../shared/navigation.js';
 import { createSoaringAlebrijes } from '../src/alebrijes.js';
 import {
   ALEBRIJE_FLYBY_MAX_DIST,
@@ -23,6 +23,9 @@ import {
   mergeDistrictSpeakers,
   NPC_AUDIO_MAX_DIST,
   NPC_AUDIO_REF_DIST,
+  NPC_ENSEMBLE_AUDIO_MAX_DIST,
+  NPC_ENSEMBLE_AUDIO_REF_DIST,
+  NPC_ENSEMBLE_BEAT_INTERVAL_SEC,
   npcAttenuation,
   resolveEventTheme,
   resolveLandmarkTheme,
@@ -3479,4 +3482,347 @@ test('playAlebrijeChime plays panned archetype voices without wing sweep, respec
     /playAlebrijeChime\(pan = 0, archetype = null\) \{\s*return engine\?\.playAlebrijeChime\(pan, archetype\);/,
     'expected lazy cocoAudio facade in src/main.js to forward playAlebrijeChime',
   );
+});
+
+function buildClusteredEnsembleAgents() {
+  const musicalSounds = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
+  const musicians = navNpcs.filter(
+    (def) => musicalSounds.has(def.sound) || musicalSounds.has(def.prop),
+  );
+  const centroids = musicians.map((def) => {
+    let sx = 0;
+    let sn = 0;
+    let sf = 0;
+    for (const pt of def.path) {
+      sx += pt[0];
+      sn += pt[1];
+      sf += pt[2];
+    }
+    return [sx / def.path.length, sn / def.path.length, sf / def.path.length];
+  });
+  const visited = new Uint8Array(musicians.length);
+  const clusters = [];
+  for (let i = 0; i < musicians.length; i++) {
+    if (visited[i]) continue;
+    visited[i] = 1;
+    const cluster = [i];
+    for (let head = 0; head < cluster.length; head++) {
+      const c0 = centroids[cluster[head]];
+      for (let j = 0; j < musicians.length; j++) {
+        if (visited[j]) continue;
+        const c1 = centroids[j];
+        if (Math.abs(c0[2] - c1[2]) <= 1.5 && Math.hypot(c0[0] - c1[0], c0[1] - c1[1]) <= 12) {
+          visited[j] = 1;
+          cluster.push(j);
+        }
+      }
+    }
+    if (cluster.length >= 2) {
+      const ensembleId = `ensemble-${musicians[cluster[0]].id}`;
+      let cx = 0;
+      let cn = 0;
+      let cf = 0;
+      for (const idx of cluster) {
+        cx += centroids[idx][0];
+        cn += centroids[idx][1];
+        cf += centroids[idx][2];
+      }
+      const ensembleCentroid = Object.freeze({
+        x: cx / cluster.length,
+        north: cn / cluster.length,
+        floor: cf / cluster.length,
+      });
+      const members = cluster.map((idx) => {
+        const def = musicians[idx];
+        const start = def.path[0];
+        return {
+          id: def.id,
+          def,
+          x: start[0],
+          north: start[1],
+          floor: start[2],
+          talkTimer: 0,
+          ensembleId,
+          ensembleCentroid,
+        };
+      });
+      clusters.push({ ensembleId, centroid: ensembleCentroid, members });
+    }
+  }
+  return clusters;
+}
+
+test('Plaza of Memories and Fiesta Plaza ensembles are all audible simultaneously at their centroids while solo NPCs outside 4.5m stay silent', () => {
+  const clusters = buildClusteredEnsembleAgents();
+  assert.equal(clusters.length, 5, 'expected 5 clustered ensembles in shared/navigation.js');
+
+  const plazaCluster = clusters.find((c) => c.members.some((m) => m.id === 'npc-mariachi-1'));
+  const fiestaCluster = clusters.find((c) => c.members.some((m) => m.id === 'npc-fiesta-star'));
+  assert.ok(plazaCluster && fiestaCluster);
+  assert.equal(plazaCluster.members.length, 4);
+  assert.equal(fiestaCluster.members.length, 4);
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    audio.setMuted(true); // isolate NPC proximity audio from BGM
+
+    const events = [];
+    const unsub = audio.onNpcPhrase((agent, kind, gain) => {
+      events.push({ id: agent.def.id, kind, gain, time: env.ctx.currentTime });
+    });
+
+    // 1. Plaza of Memories trio centroid & cluster centroid: all 4 members audible with atten >= 0.03
+    const soloOutside = {
+      id: 'npc-solo-far',
+      def: { id: 'npc-solo-far', sound: 'guitar', prop: 'guitar' },
+      x: plazaCluster.centroid.x + 5.0,
+      north: plazaCluster.centroid.north,
+      floor: plazaCluster.centroid.floor,
+      talkTimer: 0,
+      ensembleId: null,
+      ensembleCentroid: null,
+    };
+
+    const plazaTrioCentroid = {
+      x: 0,
+      north: (73.5 + 73.5 + 69.2) / 3,
+      floor: 0.9,
+      yaw: 0,
+    };
+    env.advanceTo(1.0);
+    audio.update(0.1, plazaTrioCentroid, [...plazaCluster.members, soloOutside]);
+    env.trackStartedSources();
+
+    const plazaHeard = new Map(events.map((e) => [e.id, e]));
+    for (const member of plazaCluster.members) {
+      const evt = plazaHeard.get(member.id);
+      assert.ok(evt, `expected ${member.id} to trigger at Plaza of Memories trio centroid`);
+      assert.ok(
+        evt.gain >= 0.03,
+        `expected ${member.id} atten >= 0.03 at Plaza of Memories centroid, got ${evt.gain}`,
+      );
+    }
+    assert.equal(
+      plazaHeard.has('npc-solo-far'),
+      false,
+      'solo NPC at 5.0m (> 4.5m) must remain completely silent',
+    );
+
+    // 2. Fiesta Plaza band centroid: all 4 members audible concurrently with distinct stereo pans
+    events.length = 0;
+    const pansBefore = env.pannerUsageEvents.length;
+    const fiestaListener = {
+      x: fiestaCluster.centroid.x,
+      north: fiestaCluster.centroid.north,
+      floor: fiestaCluster.centroid.floor,
+      yaw: 0,
+    };
+    env.advanceTo(2.0);
+    audio.update(0.1, fiestaListener, fiestaCluster.members);
+    env.trackStartedSources();
+
+    const fiestaHeard = new Map(events.map((e) => [e.id, e]));
+    for (const member of fiestaCluster.members) {
+      const evt = fiestaHeard.get(member.id);
+      assert.ok(evt, `expected ${member.id} to trigger at Fiesta Plaza band centroid`);
+      assert.ok(
+        evt.gain >= 0.03,
+        `expected ${member.id} atten >= 0.03 at Fiesta Plaza centroid, got ${evt.gain}`,
+      );
+    }
+    const fiestaPans = env.pannerUsageEvents.slice(pansBefore).map((e) => e.pan);
+    assert.equal(fiestaPans.length, 4, 'expected 4 distinct panner leases for 4-piece band');
+    assert.ok(
+      fiestaPans.some((p) => p < -0.1) && fiestaPans.some((p) => p > 0.1),
+      `expected left and right stereo placement across Fiesta Plaza band, got ${JSON.stringify(fiestaPans)}`,
+    );
+
+    // Verify expanded ensemble hearing range constant covers 11.65m span with atten >= 0.03
+    assert.ok(
+      npcAttenuation(11.65, NPC_ENSEMBLE_AUDIO_MAX_DIST, NPC_ENSEMBLE_AUDIO_REF_DIST) >= 0.03,
+      'ensemble attenuation must remain >= 0.03 across 11.65m plaza span',
+    );
+
+    env.advanceTo(5.0);
+    unsub();
+  });
+});
+
+test('all 5 clustered ensembles trigger co-located members on identical beat timestamps with 0.00s drift over 8+ steps', () => {
+  const clusters = buildClusteredEnsembleAgents();
+  assert.equal(clusters.length, 5);
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    audio.setMuted(true);
+
+    const triggersById = new Map();
+    const unsub = audio.onNpcPhrase((agent) => {
+      let arr = triggersById.get(agent.def.id);
+      if (!arr) {
+        arr = [];
+        triggersById.set(agent.def.id, arr);
+      }
+      arr.push(env.ctx.currentTime);
+    });
+
+    const dt = 0.05;
+    let t = 0;
+
+    for (const cluster of clusters) {
+      triggersById.clear();
+      // Place members co-located near their cluster centroid (simulating active ensemble performance)
+      const activeMembers = cluster.members.map((m, idx) => ({
+        ...m,
+        x: cluster.centroid.x + (idx - (cluster.members.length - 1) / 2) * 2.5,
+        north: cluster.centroid.north + (idx % 2 === 0 ? 1.5 : -1.5),
+        floor: cluster.centroid.floor,
+        talkTimer: 0,
+      }));
+      const listener = {
+        x: cluster.centroid.x,
+        north: cluster.centroid.north,
+        floor: cluster.centroid.floor,
+        yaw: 0,
+      };
+
+      // Step through 10+ ensemble beats
+      const totalSteps = Math.ceil((NPC_ENSEMBLE_BEAT_INTERVAL_SEC * 10) / dt);
+      for (let f = 0; f < totalSteps; f++) {
+        t += dt;
+        env.advanceTo(t);
+        audio.update(dt, listener, activeMembers);
+        env.trackStartedSources();
+      }
+
+      const referenceTimes = triggersById.get(activeMembers[0].id) ?? [];
+      assert.ok(
+        referenceTimes.length >= 8,
+        `expected >= 8 consecutive beats for ${cluster.ensembleId}, got ${referenceTimes.length}`,
+      );
+
+      for (let m = 1; m < activeMembers.length; m++) {
+        const memberTimes = triggersById.get(activeMembers[m].id) ?? [];
+        assert.equal(
+          memberTimes.length,
+          referenceTimes.length,
+          `expected identical beat count for ${activeMembers[m].id} in ${cluster.ensembleId}`,
+        );
+        for (let step = 0; step < 8; step++) {
+          const drift = Math.abs(memberTimes[step] - referenceTimes[step]);
+          assert.equal(
+            drift,
+            0,
+            `expected 0.00s drift at step ${step} for ${activeMembers[m].id} in ${cluster.ensembleId}, got ${drift}s`,
+          );
+        }
+      }
+    }
+
+    // Drain all scheduled voices and verify panner pool bounds and zero leaked nodes
+    t += 3.0;
+    env.advanceTo(t);
+    assert.ok(env.panners.length < 32, `expected live panners < 32, got ${env.panners.length}`);
+    const totalDisconnects = env.nodes.reduce((sum, n) => sum + n.disconnectCalls, 0);
+    const livePanners = env.panners.filter((p) => p.disconnectCalls === 0).length;
+    assert.equal(
+      env.nodes.length - totalDisconnects,
+      9 + 2 * livePanners,
+      'every finished ensemble voice node must be disconnected with zero leaks',
+    );
+
+    unsub();
+  });
+});
+
+test('talking to one ensemble member silences only that musician and resumes on the shared ensemble beat', () => {
+  const clusters = buildClusteredEnsembleAgents();
+  const fiestaCluster = clusters.find((c) => c.members.some((m) => m.id === 'npc-fiesta-star'));
+  assert.ok(fiestaCluster && fiestaCluster.members.length === 4);
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    audio.setMuted(true);
+
+    const events = [];
+    const unsub = audio.onNpcPhrase((agent) => {
+      events.push({ id: agent.def.id, time: env.ctx.currentTime });
+    });
+
+    const members = fiestaCluster.members.map((m) => ({ ...m, talkTimer: 0 }));
+    const talkingMember = members.find((m) => m.id === 'npc-fiesta-trumpet');
+    assert.ok(talkingMember);
+    const listener = {
+      x: fiestaCluster.centroid.x,
+      north: fiestaCluster.centroid.north,
+      floor: fiestaCluster.centroid.floor,
+      yaw: 0,
+    };
+
+    const dt = 0.05;
+    let t = 0;
+
+    // 1. Silence only the trumpeter via talkTimer > 0
+    talkingMember.talkTimer = 5.0;
+    for (let f = 0; f < 40; f++) {
+      t += dt;
+      env.advanceTo(t);
+      audio.update(dt, listener, members);
+      env.trackStartedSources();
+    }
+
+    assert.equal(
+      events.some((e) => e.id === talkingMember.id),
+      false,
+      'talking ensemble member must remain silent while talkTimer > 0',
+    );
+    const remainingIds = members.filter((m) => m.id !== talkingMember.id).map((m) => m.id);
+    const timesById = new Map(remainingIds.map((id) => [id, []]));
+    for (const evt of events) {
+      timesById.get(evt.id)?.push(evt.time);
+    }
+    const baseTimes = timesById.get(remainingIds[0]);
+    assert.ok(baseTimes.length >= 4, `expected >= 4 beats while talking, got ${baseTimes.length}`);
+    for (const id of remainingIds.slice(1)) {
+      assert.deepEqual(
+        timesById.get(id),
+        baseTimes,
+        'remaining 3 ensemble members must stay locked to identical beat timestamps',
+      );
+    }
+
+    // 2. Expire talkTimer and verify trumpeter resumes on the exact shared beat with the other 3
+    talkingMember.talkTimer = 0;
+    const beforeResume = events.length;
+    for (let f = 0; f < 30; f++) {
+      t += dt;
+      env.advanceTo(t);
+      audio.update(dt, listener, members);
+      env.trackStartedSources();
+    }
+
+    const resumedEvents = events.slice(beforeResume);
+    const resumedTrumpetTimes = resumedEvents
+      .filter((e) => e.id === talkingMember.id)
+      .map((e) => e.time);
+    const resumedStarTimes = resumedEvents
+      .filter((e) => e.id === 'npc-fiesta-star')
+      .map((e) => e.time);
+    assert.ok(resumedTrumpetTimes.length >= 2, 'trumpeter must resume after talkTimer reaches 0');
+    assert.deepEqual(
+      resumedTrumpetTimes,
+      resumedStarTimes,
+      'resumed ensemble member must re-enter on the exact shared ensemble beat timestamps',
+    );
+
+    t += 3.0;
+    env.advanceTo(t);
+    unsub();
+  });
 });
