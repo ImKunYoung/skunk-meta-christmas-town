@@ -40,8 +40,8 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
             <g transform="scale(1 -1)">
               <g id="modal-map-regions"></g>
             </g>
-            <g id="modal-map-transit"></g>
             <g id="modal-map-landmarks"></g>
+            <g id="modal-map-transit"></g>
             <g id="modal-map-npcs"></g>
             <g id="modal-map-alebrijes"></g>
             <g id="modal-map-visitors"></g>

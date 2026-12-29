@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { loadDistrict } from '../shared/navigation.js';
 import { createDistrictMap } from '../src/district-map.js';
+import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
 import { applyVoiceStateUpdate } from '../src/hud-controls.js';
 import { setLocale } from '../src/i18n.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
@@ -1199,7 +1200,22 @@ test('unified transit hub pins render 55 non-station landmarks + 10 transit pins
       return id === 'teleferico-norte:start' || id === 'teleferico-este:start';
     });
     assert.equal(crownPins.length, 2, 'expected both Crown Hub cable-car line pins');
+    const crownTransforms = new Set(crownPins.map((pin) => pin.getAttribute('transform')));
+    assert.equal(
+      crownTransforms.size,
+      2,
+      'Crown Hub twin Cable Car pins must be horizontally offset at distinct positions',
+    );
+    const hasPinLabel = (node) =>
+      node.classList.contains('pin-label') || node.children.some((child) => hasPinLabel(child));
+    const crownLabels = crownPins.filter((pin) => hasPinLabel(pin));
+    assert.equal(
+      crownLabels.length,
+      1,
+      'Crown Hub twin Cable Car pins must render exactly one shared hub label',
+    );
     for (const pin of crownPins) {
+      assert.equal(pin.getAttribute('tabindex'), '0');
       assert.equal(pin.classList.contains('is-discovered'), true);
       const label = pin.getAttribute('aria-label') ?? '';
       assert.ok(label.includes('Cable Car Terminal'), `expected station type in: ${label}`);
@@ -1207,6 +1223,15 @@ test('unified transit hub pins render 55 non-station landmarks + 10 transit pins
       assert.equal(label.includes('Undiscovered'), false);
     }
     assert.equal(byId.get('journal-landmark-count').textContent, '1 / 62');
+
+    // SVG painter's order must render modal-map-transit after modal-map-landmarks
+    const landmarksLayerIdx = DISTRICT_MAP_MODAL_HTML.indexOf('id="modal-map-landmarks"');
+    const transitLayerIdx = DISTRICT_MAP_MODAL_HTML.indexOf('id="modal-map-transit"');
+    assert.ok(landmarksLayerIdx !== -1 && transitLayerIdx !== -1);
+    assert.ok(
+      landmarksLayerIdx < transitLayerIdx,
+      'modal-map-transit must appear after modal-map-landmarks so transit pins paint and receive pointer events above landmarks',
+    );
 
     // Undiscovered stations remain unmarked
     const centralPin = transitPins.find(
