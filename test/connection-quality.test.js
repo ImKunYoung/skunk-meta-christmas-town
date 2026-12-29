@@ -96,6 +96,38 @@ test('createRttProbe sends periodic pings, smooths pong samples, and resets on s
   assert.deepEqual(samples.at(-1), { rttMs: null, rawRttMs: null, quality: null });
 });
 
+test('createRttProbe exposes probeOnce to trigger an immediate ping without resetting the periodic timer', () => {
+  let clock = 2_000;
+  const sentPings = [];
+  let scheduleCalls = 0;
+  let unscheduleCalls = 0;
+
+  const probe = createRttProbe({
+    sendPing: (ts) => sentPings.push(ts),
+    now: () => clock,
+    schedule: () => {
+      scheduleCalls += 1;
+      return 101;
+    },
+    unschedule: () => {
+      unscheduleCalls += 1;
+    },
+  });
+
+  probe.start();
+  assert.equal(scheduleCalls, 1);
+  assert.equal(unscheduleCalls, 0);
+  assert.deepEqual(sentPings, [2_000]);
+
+  clock = 3_500;
+  const pingTs = probe.probeOnce();
+  assert.equal(pingTs, 3_500);
+  assert.deepEqual(sentPings, [2_000, 3_500]);
+  assert.equal(scheduleCalls, 1, 'probeOnce must not reschedule the periodic timer');
+  assert.equal(unscheduleCalls, 0, 'probeOnce must not clear the periodic timer');
+  assert.equal(probe.isRunning(), true);
+});
+
 test('connection quality and degraded voice warning render in both English and Korean', () => {
   try {
     setLocale('en');
