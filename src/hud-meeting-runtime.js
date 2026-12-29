@@ -11,6 +11,7 @@ import {
   isAllowedMeetingWhiteboardColor,
   MEETING_DECK_MAX_IMAGE_HEIGHT,
   MEETING_DECK_MAX_IMAGE_WIDTH,
+  MEETING_DECK_MAX_MARKDOWN_BYTES,
   MEETING_DECK_MAX_SLIDES,
   MEETING_DECK_MAX_TOTAL_BYTES,
   MEETING_NOTES_AUTOSAVE_DEBOUNCE_MS,
@@ -49,10 +50,12 @@ import {
 } from './focus.js';
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { setInlineStatusState } from './inline-status.js';
+import { sharedSlideImageLoader } from './slide-image-loader.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
 import { createVoiceZoneShellController } from './voice-zone-shell.js';
 
 export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
+const MEETING_SLIDE_IMAGE_ANNOUNCE_KEY = 'meeting-slide-image';
 const MEETING_DECK_ANNOUNCE_KEY = 'meeting-deck';
 export const MEETING_PRESENTER_ANNOUNCE_KEY = 'meeting-presenter';
 export const MEETING_POLL_ANNOUNCE_KEY = 'meeting-poll';
@@ -373,6 +376,9 @@ export function createPrivateZoneHudController({
   slideAltFormEl = null,
   slideAltInputEl = null,
   slideAltSaveEl = null,
+  slideImageLoadingEl = null,
+  slideImageErrorEl = null,
+  slideImageRetryEl = null,
   slideDeckToggleEl = null,
   slideDeckPanelEl = null,
   slideDeckPanelMetaEl = null,
@@ -456,6 +462,8 @@ export function createPrivateZoneHudController({
   getWhiteboardColor = () => MEETING_WHITEBOARD_DEFAULT_COLOR,
   getPointer = null,
   isLocalPointerEnabled = () => false,
+  isDeckUploadInFlight = () => false,
+  slideImageLoader = sharedSlideImageLoader,
   getSelfId = null,
   getIsRoomHost = null,
   onVoteOption = null,
@@ -494,6 +502,10 @@ export function createPrivateZoneHudController({
   let selectedDurationDirty = false;
   let lastTimerClock = null;
   let lastTimerState = null;
+  let activeSlideImageUrl = null;
+  let activeSlideImageAlt = '';
+  let unsubscribeSlideImage = null;
+  let lastAnnouncedSlideImageState = null;
   let boardBackingCanvas = null;
   let boardBackingCtx = null;
   let boardCacheZoneId = null;
@@ -2137,6 +2149,7 @@ export function createPrivateZoneHudController({
       slideNextEl,
       slideToggleEl,
     );
+    const uploadInFlight = Boolean(isDeckUploadInFlight?.());
     if (!zone) {
       if (slidePresenterInlineEl?.dataset) {
         slidePresenterInlineEl.dataset.presenterState = 'none';
@@ -2171,7 +2184,14 @@ export function createPrivateZoneHudController({
       if (slideNextEl) slideNextEl.disabled = false;
       if (slideDeckUploadEl) {
         slideDeckUploadEl.hidden = false;
-        slideDeckUploadEl.disabled = false;
+        setElementDisabled(slideDeckUploadEl, uploadInFlight, {
+          doc: slideDoc,
+          candidates: [slideToggleEl, slideBodyEl],
+          fallback: focusWorld,
+        });
+        slideDeckUploadEl.textContent = translate(
+          uploadInFlight ? 'meeting.deckUploading' : 'meeting.deckUpload',
+        );
       }
       if (slideDeckResetEl) {
         slideDeckResetEl.hidden = true;
@@ -2264,12 +2284,15 @@ export function createPrivateZoneHudController({
       slideDeckToggleEl.setAttribute('aria-expanded', String(canManageDeck && deckPanelOpen));
     }
     if (slideDeckUploadEl) {
+      slideDeckUploadEl.textContent = translate(
+        uploadInFlight ? 'meeting.deckUploading' : 'meeting.deckUpload',
+      );
       setElementHidden(slideDeckUploadEl, !canUpload, {
         doc: slideDoc,
         candidates: [slideDeckResetEl, slideDeckToggleEl, slideToggleEl, slideBodyEl],
         fallback: focusWorld,
       });
-      setElementDisabled(slideDeckUploadEl, !canUpload, {
+      setElementDisabled(slideDeckUploadEl, !canUpload || uploadInFlight, {
         doc: slideDoc,
         candidates: [slideDeckResetEl, slideDeckToggleEl, slideToggleEl, slideBodyEl],
         fallback: focusWorld,
@@ -2277,6 +2300,104 @@ export function createPrivateZoneHudController({
     }
     syncDeckResetConfirmVisibility();
     syncSlideAltEditor(zone, slideOverride);
+  }
+
+  function clearSlideImageSubscription() {
+    unsubscribeSlideImage?.();
+    unsubscribeSlideImage = null;
+    activeSlideImageUrl = null;
+    activeSlideImageAlt = '';
+    lastAnnouncedSlideImageState = null;
+  }
+
+  function applySlideImageState(status, url, alt, { announce = false } = {}) {
+    const imageDoc = resolveDoc(slideImageWrapEl, slideImageRetryEl, slideToggleEl, slideBodyEl);
+    if (slideImageWrapEl?.dataset) {
+      slideImageWrapEl.dataset.imageState = status;
+    }
+    if (status === 'loaded' || status === 'idle') {
+      if (slideImageLoadingEl) slideImageLoadingEl.hidden = true;
+      if (slideImageErrorEl) {
+        setElementHidden(slideImageErrorEl, true, {
+          doc: imageDoc,
+          candidates: [slideToggleEl, slideBodyEl],
+          fallback: focusWorld,
+        });
+      }
+      if (slideImageEl) {
+        slideImageEl.src = url;
+        slideImageEl.alt = alt;
+        slideImageEl.hidden = false;
+      }
+      if (announce && status === 'loaded') {
+        announcer?.announcePolite?.(translate('meeting.slideImageLoadedAnnounce'), {
+          dedupeKey: MEETING_SLIDE_IMAGE_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+      }
+      return;
+    }
+    if (status === 'error') {
+      if (slideImageEl) {
+        slideImageEl.hidden = true;
+        slideImageEl.alt = '';
+        slideImageEl.removeAttribute?.('src');
+      }
+      if (slideImageLoadingEl) slideImageLoadingEl.hidden = true;
+      if (slideImageErrorEl) slideImageErrorEl.hidden = false;
+      if (announce) {
+        announcer?.announcePolite?.(translate('meeting.slideImageErrorAnnounce'), {
+          dedupeKey: MEETING_SLIDE_IMAGE_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+      }
+      return;
+    }
+    if (slideImageEl) {
+      slideImageEl.hidden = true;
+      slideImageEl.alt = '';
+      slideImageEl.removeAttribute?.('src');
+    }
+    if (slideImageErrorEl) {
+      setElementHidden(slideImageErrorEl, true, {
+        doc: imageDoc,
+        candidates: [slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
+    }
+    if (slideImageLoadingEl) slideImageLoadingEl.hidden = false;
+    if (announce) {
+      announcer?.announcePolite?.(translate('meeting.slideImageLoadingAnnounce'), {
+        dedupeKey: MEETING_SLIDE_IMAGE_ANNOUNCE_KEY,
+        forceRepeat: true,
+      });
+    }
+  }
+
+  function resetSlideImageElements() {
+    clearSlideImageSubscription();
+    if (slideImageWrapEl) {
+      slideImageWrapEl.hidden = true;
+      if (slideImageWrapEl.dataset) slideImageWrapEl.dataset.imageState = 'idle';
+    }
+    if (slideImageLoadingEl) slideImageLoadingEl.hidden = true;
+    if (slideImageErrorEl) {
+      setElementHidden(slideImageErrorEl, true, {
+        doc: resolveDoc(slideImageErrorEl, slideImageRetryEl, slideToggleEl, slideBodyEl),
+        candidates: [slideToggleEl, slideBodyEl],
+        fallback: focusWorld,
+      });
+    }
+    if (slideImageEl) {
+      slideImageEl.hidden = true;
+      slideImageEl.alt = '';
+      slideImageEl.removeAttribute?.('src');
+    }
+  }
+
+  function retrySlideImage() {
+    if (!activeSlideImageUrl || !slideImageLoader?.retry) return null;
+    return slideImageLoader.retry(activeSlideImageUrl);
   }
 
   function renderSlide(zone, slideOverride = null) {
@@ -2303,17 +2424,13 @@ export function createPrivateZoneHudController({
         slideSubtitleEl.textContent = '';
         slideSubtitleEl.hidden = true;
       }
+      resetSlideImageElements();
       if (slideDeckAttributionEl) {
         slideDeckAttributionEl.textContent = '';
         slideDeckAttributionEl.hidden = true;
       }
       if (slideDeckPanelMetaEl) {
         slideDeckPanelMetaEl.textContent = translate('meeting.deckDefaultAttribution');
-      }
-      if (slideImageWrapEl) slideImageWrapEl.hidden = true;
-      if (slideImageEl) {
-        slideImageEl.alt = '';
-        slideImageEl.removeAttribute?.('src');
       }
       if (slideDeckErrorEl) {
         setFieldErrorState({
@@ -2338,6 +2455,7 @@ export function createPrivateZoneHudController({
         fallback: focusWorld,
       });
       if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
+      resetSlideImageElements();
       if (slideDeckAttributionEl) {
         slideDeckAttributionEl.textContent = '';
         slideDeckAttributionEl.hidden = true;
@@ -2371,19 +2489,36 @@ export function createPrivateZoneHudController({
       slideDeckPanelMetaEl.textContent = attribution || translate('meeting.deckDefaultAttribution');
     }
     const isImageSlide = slide.kind === 'image' && typeof slide.url === 'string' && slide.url;
-    if (slideImageWrapEl) {
-      slideImageWrapEl.hidden = !isImageSlide;
-    }
-    if (slideImageEl) {
-      if (isImageSlide) {
-        slideImageEl.src = slide.url;
-        const normalizedTitle = typeof slide.title === 'string' ? slide.title.trim() : '';
-        const normalizedAlt = typeof slide.alt === 'string' ? slide.alt.trim() : '';
-        slideImageEl.alt = normalizedAlt && normalizedAlt !== normalizedTitle ? normalizedAlt : '';
+    if (isImageSlide) {
+      if (slideImageWrapEl) slideImageWrapEl.hidden = false;
+      const normalizedTitle = typeof slide.title === 'string' ? slide.title.trim() : '';
+      const normalizedAlt = typeof slide.alt === 'string' ? slide.alt.trim() : '';
+      const altText = normalizedAlt && normalizedAlt !== normalizedTitle ? normalizedAlt : '';
+      const url = slide.url;
+      if (activeSlideImageUrl !== url || !unsubscribeSlideImage) {
+        clearSlideImageSubscription();
+        activeSlideImageUrl = url;
+        activeSlideImageAlt = altText;
+        unsubscribeSlideImage =
+          slideImageLoader?.subscribe?.(url, (state) => {
+            if (activeSlideImageUrl !== url) return;
+            const changed = lastAnnouncedSlideImageState !== state.status;
+            lastAnnouncedSlideImageState = state.status;
+            applySlideImageState(state.status, url, activeSlideImageAlt, { announce: changed });
+          }) ?? null;
       } else {
-        slideImageEl.alt = '';
-        slideImageEl.removeAttribute?.('src');
+        activeSlideImageAlt = altText;
       }
+      const imageState = slideImageLoader?.load?.(url) ?? {
+        url,
+        status: 'idle',
+        image: null,
+        errorAt: null,
+      };
+      lastAnnouncedSlideImageState = imageState.status;
+      applySlideImageState(imageState.status, url, altText, { announce: false });
+    } else {
+      resetSlideImageElements();
     }
     if (slideSubtitleEl) {
       slideSubtitleEl.textContent = isImageSlide ? '' : slide.subtitle || '';
@@ -2594,6 +2729,13 @@ export function createPrivateZoneHudController({
     if (elements.slideAltFormEl !== undefined) slideAltFormEl = elements.slideAltFormEl;
     if (elements.slideAltInputEl !== undefined) slideAltInputEl = elements.slideAltInputEl;
     if (elements.slideAltSaveEl !== undefined) slideAltSaveEl = elements.slideAltSaveEl;
+    if (elements.slideImageWrapEl !== undefined) slideImageWrapEl = elements.slideImageWrapEl;
+    if (elements.slideImageEl !== undefined) slideImageEl = elements.slideImageEl;
+    if (elements.slideImageLoadingEl !== undefined) {
+      slideImageLoadingEl = elements.slideImageLoadingEl;
+    }
+    if (elements.slideImageErrorEl !== undefined) slideImageErrorEl = elements.slideImageErrorEl;
+    if (elements.slideImageRetryEl !== undefined) slideImageRetryEl = elements.slideImageRetryEl;
     if (elements.slidePresenterInlineEl !== undefined) {
       slidePresenterInlineEl = elements.slidePresenterInlineEl;
     }
@@ -2734,6 +2876,7 @@ export function createPrivateZoneHudController({
     isSelectedDurationDirty: () => selectedDurationDirty,
     sync: shell.sync,
     syncSlide,
+    retrySlideImage,
     syncPresenter,
     syncPoll,
     syncTimer,
@@ -3115,9 +3258,12 @@ export async function prepareCustomSlideDeckUpload(
       return { ok: false, error: 'unsupported_media_type' };
     }
     const mdFile = files[0];
+    if (typeof mdFile.size === 'number' && mdFile.size > MEETING_DECK_MAX_MARKDOWN_BYTES) {
+      return { ok: false, error: 'deck_too_large' };
+    }
     const markdown = await mdFile.text();
     const rawBytes = new TextEncoder().encode(markdown).byteLength;
-    if (rawBytes > MEETING_DECK_MAX_TOTAL_BYTES) {
+    if (rawBytes > MEETING_DECK_MAX_MARKDOWN_BYTES) {
       return { ok: false, error: 'deck_too_large' };
     }
     const deckTitle = stripFileExtension(mdFile.name);
@@ -3722,6 +3868,7 @@ export function createPrivateMeetingRuntime({
   cancelAnimationFrameFn = typeof cancelAnimationFrame === 'function'
     ? (id) => cancelAnimationFrame(id)
     : null,
+  slideImageLoader = sharedSlideImageLoader,
 } = {}) {
   const meetingPresenters = new Map();
   const meetingPolls = new Map();
@@ -3911,6 +4058,9 @@ export function createPrivateMeetingRuntime({
   const slideAltFormEl = getElementById('meeting-slide-alt-form');
   const slideAltInputEl = getElementById('meeting-slide-alt-input');
   const slideAltSaveEl = getElementById('meeting-slide-alt-save');
+  const slideImageLoadingEl = getElementById('meeting-slide-image-loading');
+  const slideImageErrorEl = getElementById('meeting-slide-image-error');
+  const slideImageRetryEl = getElementById('meeting-slide-image-retry');
   const slideDeckToggleEl = getElementById('meeting-deck-toggle');
   const slideDeckPanelEl = getElementById('meeting-deck-panel');
   const slideDeckPanelMetaEl = getElementById('meeting-deck-panel-meta');
@@ -4029,6 +4179,9 @@ export function createPrivateMeetingRuntime({
     slideAltFormEl,
     slideAltInputEl,
     slideAltSaveEl,
+    slideImageLoadingEl,
+    slideImageErrorEl,
+    slideImageRetryEl,
     slideDeckToggleEl,
     slideDeckPanelEl,
     slideDeckPanelMetaEl,
@@ -4113,6 +4266,8 @@ export function createPrivateMeetingRuntime({
     getWhiteboardColor: () => boardColor,
     getPointer: getMeetingPointer,
     isLocalPointerEnabled: () => localPointerEnabled,
+    isDeckUploadInFlight: () => deckUploadInFlight,
+    slideImageLoader,
     getSelfId: () => getSelf?.()?.id ?? null,
     getIsRoomHost: () => Boolean(getIsRoomHost?.()),
     onVoteOption: (spotId, optionIndex, pollId) => {
@@ -4282,7 +4437,8 @@ export function createPrivateMeetingRuntime({
       return;
     }
     deckUploadInFlight = true;
-    if (slideDeckUploadEl) {
+    const syncedStart = controller.syncPresenter(activeZone.id);
+    if (!syncedStart && slideDeckUploadEl) {
       setElementDisabled(slideDeckUploadEl, true, {
         doc: resolveDoc(slideDeckUploadEl, slideToggleEl, slideBodyEl),
         candidates: [slideToggleEl, slideBodyEl],
@@ -4324,10 +4480,11 @@ export function createPrivateMeetingRuntime({
       setDeckErrorMessage(mapDeckErrorCode('deck_failed'));
     } finally {
       deckUploadInFlight = false;
-      if (slideDeckUploadEl) {
+      const syncedEnd = controller.syncPresenter(activeZone.id);
+      if (!syncedEnd && slideDeckUploadEl) {
+        slideDeckUploadEl.disabled = false;
         slideDeckUploadEl.textContent = translate('meeting.deckUpload');
       }
-      controller.syncPresenter(activeZone.id);
     }
   }
 
@@ -4502,6 +4659,9 @@ export function createPrivateMeetingRuntime({
       if (slideAltInputEl) slideAltInputEl.value = nextAlt;
       setDeckErrorMessage('', { announce: false });
       triggerMeetingSlideAltUpdate?.(activeZone.id, activeSlide.index, nextAlt);
+    });
+    slideImageRetryEl?.addEventListener('click', () => {
+      controller.retrySlideImage();
     });
     slidePrevEl?.addEventListener('click', () => {
       const activeZone = getActiveZone();

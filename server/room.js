@@ -28,6 +28,7 @@ import {
   createIdleMeetingTimer,
   detectImageMimeFromMagicBytes,
   isAllowedMeetingDeckImageMime,
+  MEETING_DECK_MAX_MARKDOWN_BYTES,
   MEETING_DECK_MAX_SLIDES,
   MEETING_DECK_MAX_TOTAL_BYTES,
   MEETING_DEFAULT_SLIDE_COUNT,
@@ -3467,8 +3468,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function uploadMeetingDeck(spotId, sessionToken, body) {
-      const auth = authorizeMeetingDeckByToken(spotId, sessionToken);
+    function uploadMeetingDeck(spotId, sessionToken, body, { consumeRateLimit = true } = {}) {
+      const auth = authorizeMeetingDeckByToken(spotId, sessionToken, { consumeRateLimit });
       if (!auth.ok) return auth.response;
       const { peer, spot } = auth;
       if (!body || typeof body !== 'object') {
@@ -3483,7 +3484,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (typeof body.markdown === 'string') {
         const rawBytes = Buffer.byteLength(body.markdown, 'utf8');
-        if (rawBytes > MEETING_DECK_MAX_TOTAL_BYTES) {
+        if (rawBytes > MEETING_DECK_MAX_MARKDOWN_BYTES) {
           return { status: 413, error: 'deck_too_large' };
         }
         const parsed = parseMarkdownSlideDeck(body.markdown, {
@@ -5984,18 +5985,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
   }
 
   function authorizeMeetingDeckUpload({ roomId, spotId, sessionToken }) {
-    const resolved = resolveMeetingDeckRoom(roomId);
-    if (!resolved.ok) return resolved.response;
-    return resolved.room.authorizeMeetingDeckUpload(spotId, sessionToken);
-  }
-
-  function uploadMeetingDeck({ roomId, spotId, sessionToken, body }) {
     if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
       return { status: 401, error: 'unauthorized' };
     }
     const resolved = resolveMeetingDeckRoom(roomId);
     if (!resolved.ok) return resolved.response;
-    return resolved.room.uploadMeetingDeck(spotId, sessionToken, body);
+    return resolved.room.authorizeMeetingDeckUpload(spotId, sessionToken);
+  }
+
+  function uploadMeetingDeck({ roomId, spotId, sessionToken, body, preAuthorized = false }) {
+    if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
+      return { status: 401, error: 'unauthorized' };
+    }
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.uploadMeetingDeck(spotId, sessionToken, body, {
+      consumeRateLimit: !preAuthorized,
+    });
   }
 
   function resetMeetingDeck({ roomId, spotId, sessionToken }) {
