@@ -156,6 +156,9 @@ const CO_LOCATED_LANDMARK_EPS = 0.01;
 const LANDMARK_OFFSET_RADIUS = 4.5;
 const WAYPOINT_REACH_DIST = 5.5;
 const WAYPOINT_REACH_FLOOR = 3.2;
+const CHARACTER_WAYPOINT_MOVE_EPS = 0.25;
+const CHARACTER_SNAPSHOT_EPS = 0.005;
+const CHARACTER_PIN_REFRESH_MS = 250;
 const SELECTION_RETICLE_KINDS = new Set(['event', 'npc', 'alebrije']);
 
 export function computeCoLocatedLandmarkOffsets(rawSpots) {
@@ -198,16 +201,43 @@ function isAerialTarget(target) {
   return Boolean(target && (target.kind === 'alebrije' || Number.isFinite(target.orbitFloor)));
 }
 
+export function projectAlebrijeGroundPoint(rawX, rawNorth, orbitFloor = 0, fallback = null) {
+  const groundFloor = floorAt(rawX, rawNorth, 0);
+  const standable = findStandableOffset(rawX, rawNorth, groundFloor ?? 0);
+  if (standable) {
+    return {
+      x: standable.x,
+      north: standable.north,
+      floor: standable.floor,
+      orbitFloor,
+    };
+  }
+  if (
+    fallback &&
+    Number.isFinite(fallback.x) &&
+    Number.isFinite(fallback.north) &&
+    Number.isFinite(fallback.floor)
+  ) {
+    return {
+      x: fallback.x,
+      north: fallback.north,
+      floor: fallback.floor,
+      orbitFloor,
+    };
+  }
+  return {
+    x: rawX,
+    north: rawNorth,
+    floor: groundFloor ?? 0,
+    orbitFloor,
+  };
+}
+
 export function resolveAlebrijeGroundPoint(alebrije) {
   const rawX = alebrije?.cx ?? 0;
   const rawNorth = -(alebrije?.cz ?? 0);
   const orbitFloor = alebrije?.cy ?? 0;
-  const groundFloor = floorAt(rawX, rawNorth, 0);
-  const standable = findStandableOffset(rawX, rawNorth, groundFloor ?? 0);
-  const x = standable?.x ?? rawX;
-  const north = standable?.north ?? rawNorth;
-  const floor = standable?.floor ?? groundFloor ?? 0;
-  return { x, north, floor, orbitFloor };
+  return projectAlebrijeGroundPoint(rawX, rawNorth, orbitFloor);
 }
 
 export function resolveReturnFocusTarget(opener, activeElement, fallback) {
@@ -448,6 +478,7 @@ export function createDistrictMap({
   let journalEmptyEl = null;
   let lastSidebarKey = '';
   let pendingSidebarRefresh = false;
+  let lastCharacterPinRefreshAt = -Infinity;
   let visitorsEmptyEl = null;
   let localeRevision = 0;
 
@@ -564,25 +595,43 @@ export function createDistrictMap({
     return map;
   }
 
+  function findLivePositionById(raw, id) {
+    if (!id || !raw || typeof raw[Symbol.iterator] !== 'function') return null;
+    for (const item of raw) {
+      if (item?.id === id && Number.isFinite(item.x) && Number.isFinite(item.north)) {
+        return item;
+      }
+    }
+    return null;
+  }
+
   function refreshNpcSnapshot() {
-    if (!districtInitialized || enrichedNpcs.length === 0) return;
+    if (!districtInitialized || enrichedNpcs.length === 0) return false;
     const liveById = typeof getNpcs === 'function' ? buildLivePositionMap(getNpcs()) : null;
+    let changed = false;
     for (const npc of enrichedNpcs) {
       const live = liveById?.get(npc.id);
-      if (live) {
-        npc.x = live.x;
-        npc.north = live.north;
-        npc.floor = Number.isFinite(live.floor) ? live.floor : npc.staticFloor;
-      } else {
-        npc.x = npc.staticX;
-        npc.north = npc.staticNorth;
-        npc.floor = npc.staticFloor;
+      const nextX = live ? live.x : npc.staticX;
+      const nextNorth = live ? live.north : npc.staticNorth;
+      const nextFloor = live && Number.isFinite(live.floor) ? live.floor : npc.staticFloor;
+      const nextDistrict = districtOf(nextX, nextNorth, nextFloor);
+      if (
+        Math.abs(npc.x - nextX) >= CHARACTER_SNAPSHOT_EPS ||
+        Math.abs(npc.north - nextNorth) >= CHARACTER_SNAPSHOT_EPS ||
+        Math.abs(npc.floor - nextFloor) >= CHARACTER_SNAPSHOT_EPS ||
+        npc.district !== nextDistrict
+      ) {
+        changed = true;
       }
-      npc.vx = npc.x;
-      npc.vy = -npc.north;
-      npc.district = districtOf(npc.x, npc.north, npc.floor);
+      npc.x = nextX;
+      npc.north = nextNorth;
+      npc.floor = nextFloor;
+      npc.vx = nextX;
+      npc.vy = -nextNorth;
+      npc.district = nextDistrict;
     }
     trackedNpcAgent = waypoint?.kind === 'npc' ? (liveById?.get(waypoint.id) ?? null) : null;
+    return changed;
   }
 
   function resolveLiveNpc(id) {
@@ -617,28 +666,54 @@ export function createDistrictMap({
   }
 
   function refreshAlebrijeSnapshot() {
-    if (!districtInitialized || enrichedAlebrijes.length === 0) return;
+    if (!districtInitialized || enrichedAlebrijes.length === 0) return false;
     const liveById =
       typeof getAlebrijes === 'function' ? buildLivePositionMap(getAlebrijes()) : null;
+    let changed = false;
     for (const al of enrichedAlebrijes) {
       const live = liveById?.get(al.id);
+      let nextX;
+      let nextNorth;
+      let nextFloor;
+      let nextOrbitFloor;
+      let nextDistrict;
       if (live) {
-        al.x = live.x;
-        al.north = live.north;
-        const groundFloor = floorAt(live.x, live.north, 0);
-        al.floor = Number.isFinite(groundFloor) ? groundFloor : al.staticFloor;
-        al.orbitFloor = Number.isFinite(live.floor) ? live.floor : al.staticOrbitFloor;
-        al.district = districtOf(al.x, al.north, al.floor);
+        const orbitFloor = Number.isFinite(live.floor) ? live.floor : al.staticOrbitFloor;
+        const projected = projectAlebrijeGroundPoint(live.x, live.north, orbitFloor, {
+          x: al.staticX,
+          north: al.staticNorth,
+          floor: al.staticFloor,
+        });
+        nextX = projected.x;
+        nextNorth = projected.north;
+        nextFloor = projected.floor;
+        nextOrbitFloor = projected.orbitFloor;
+        nextDistrict = districtOf(nextX, nextNorth, nextFloor);
       } else {
-        al.x = al.staticX;
-        al.north = al.staticNorth;
-        al.floor = al.staticFloor;
-        al.orbitFloor = al.staticOrbitFloor;
-        al.district = al.staticDistrict;
+        nextX = al.staticX;
+        nextNorth = al.staticNorth;
+        nextFloor = al.staticFloor;
+        nextOrbitFloor = al.staticOrbitFloor;
+        nextDistrict = al.staticDistrict;
       }
-      al.vx = al.x;
-      al.vy = -al.north;
+      if (
+        Math.abs(al.x - nextX) >= CHARACTER_SNAPSHOT_EPS ||
+        Math.abs(al.north - nextNorth) >= CHARACTER_SNAPSHOT_EPS ||
+        Math.abs(al.floor - nextFloor) >= CHARACTER_SNAPSHOT_EPS ||
+        Math.abs((al.orbitFloor ?? 0) - (nextOrbitFloor ?? 0)) >= CHARACTER_SNAPSHOT_EPS ||
+        al.district !== nextDistrict
+      ) {
+        changed = true;
+      }
+      al.x = nextX;
+      al.north = nextNorth;
+      al.floor = nextFloor;
+      al.orbitFloor = nextOrbitFloor;
+      al.district = nextDistrict;
+      al.vx = nextX;
+      al.vy = -nextNorth;
     }
+    return changed;
   }
 
   function ensureDistrictInitialized() {
@@ -2527,6 +2602,9 @@ export function createDistrictMap({
   }
 
   function checkWaypointReached() {
+    if (waypoint && (waypoint.kind === 'npc' || waypoint.kind === 'alebrije')) {
+      syncTrackedCharacterWaypoint();
+    }
     const self = getSelf();
     if (!waypoint || !self) return false;
     if (waypoint.kind === 'visitor' && isFollowingVisitor?.(waypoint.id)) {
@@ -2775,6 +2853,105 @@ export function createDistrictMap({
     onWaypointChange?.(waypoint);
   }
 
+  function syncTrackedCharacterWaypoint() {
+    if (!waypoint || (waypoint.kind !== 'npc' && waypoint.kind !== 'alebrije')) return false;
+    let nextX;
+    let nextNorth;
+    let nextFloor;
+    let nextOrbitFloor;
+    if (waypoint.kind === 'npc') {
+      if (typeof getNpcs !== 'function') return false;
+      const live = findLivePositionById(getNpcs(), waypoint.id);
+      if (!live) return false;
+      nextX = live.x;
+      nextNorth = live.north;
+      nextFloor = Number.isFinite(live.floor) ? live.floor : (waypoint.floor ?? 0);
+    } else {
+      if (typeof getAlebrijes !== 'function') return false;
+      const live = findLivePositionById(getAlebrijes(), waypoint.id);
+      if (!live) return false;
+      const al = enrichedAlebrijes.find((a) => a.id === waypoint.id);
+      const fallback = al
+        ? { x: al.staticX, north: al.staticNorth, floor: al.staticFloor }
+        : { x: waypoint.x, north: waypoint.north, floor: waypoint.floor ?? 0 };
+      const orbitFloor = Number.isFinite(live.floor)
+        ? live.floor
+        : (al?.staticOrbitFloor ?? waypoint.orbitFloor ?? 0);
+      const projected = projectAlebrijeGroundPoint(live.x, live.north, orbitFloor, fallback);
+      nextX = projected.x;
+      nextNorth = projected.north;
+      nextFloor = projected.floor;
+      nextOrbitFloor = projected.orbitFloor;
+    }
+    const movedHorizontally =
+      Math.hypot(nextX - waypoint.x, nextNorth - waypoint.north) >= CHARACTER_WAYPOINT_MOVE_EPS;
+    const movedVertically =
+      Math.abs(nextFloor - (waypoint.floor ?? 0)) >= CHARACTER_WAYPOINT_MOVE_EPS;
+    if (!movedHorizontally && !movedVertically) return false;
+    waypoint.x = nextX;
+    waypoint.north = nextNorth;
+    waypoint.floor = nextFloor;
+    if (waypoint.kind === 'alebrije' && Number.isFinite(nextOrbitFloor)) {
+      waypoint.orbitFloor = nextOrbitFloor;
+    }
+    renderWaypoint();
+    onWaypointChange?.(waypoint);
+    return true;
+  }
+
+  function syncSelectedCharacterPin() {
+    if (selectedPin?.kind === 'npc') {
+      const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
+      if (!npc) return false;
+      const { title, extra } = JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc);
+      const nextDistrict = localizedDistrict(npc.district);
+      const detailChanged =
+        selectedPin.title !== title ||
+        selectedPin.district !== nextDistrict ||
+        selectedPin.floor !== npc.floor ||
+        selectedPin.extra !== extra;
+      Object.assign(selectedPin, {
+        title,
+        district: nextDistrict,
+        floor: npc.floor,
+        x: npc.x,
+        north: npc.north,
+        extra,
+      });
+      return detailChanged;
+    }
+    if (selectedPin?.kind === 'alebrije') {
+      const al = enrichedAlebrijes.find((a) => a.id === selectedPin.id);
+      if (!al) return false;
+      const { title, extra, archetype, colA, colB } =
+        JOURNAL_ENTITY_DESCRIPTORS.alebrije.resolve(al);
+      const nextDistrict = localizedDistrict(al.district);
+      const detailChanged =
+        selectedPin.title !== title ||
+        selectedPin.archetype !== archetype ||
+        selectedPin.colA !== colA ||
+        selectedPin.colB !== colB ||
+        selectedPin.district !== nextDistrict ||
+        selectedPin.floor !== al.floor ||
+        selectedPin.orbitFloor !== al.orbitFloor ||
+        selectedPin.extra !== extra;
+      Object.assign(selectedPin, {
+        title,
+        archetype,
+        colA,
+        colB,
+        district: nextDistrict,
+        floor: al.floor,
+        orbitFloor: al.orbitFloor,
+        x: al.x,
+        north: al.north,
+        extra,
+      });
+      return detailChanged;
+    }
+    return false;
+  }
+
   function syncTrackedNpcWaypoint(forceRender = false) {
     if (waypoint?.kind !== 'npc') return false;
     const live = resolveLiveNpc(waypoint.id);
@@ -2802,6 +2979,30 @@ export function createDistrictMap({
       return true;
     }
     return false;
+  }
+
+  function refreshOpenCharacterPins(now = performance.now()) {
+    if (modal.hidden || !districtInitialized) return false;
+    const npcsActive =
+      activeFilter === 'npcs' ||
+      selectedPin?.kind === 'npc' ||
+      (modalNpcsLayer?.children?.length ?? 0) > 0;
+    const alebrijesActive =
+      activeFilter === 'alebrijes' ||
+      selectedPin?.kind === 'alebrije' ||
+      (modalAlebrijesLayer?.children?.length ?? 0) > 0;
+    if (!npcsActive && !alebrijesActive) return false;
+    if (now - lastCharacterPinRefreshAt < CHARACTER_PIN_REFRESH_MS) return false;
+    lastCharacterPinRefreshAt = now;
+    let changed = false;
+    if (npcsActive && refreshNpcSnapshot()) changed = true;
+    if (alebrijesActive && refreshAlebrijeSnapshot()) changed = true;
+    if (!changed) return false;
+    const selectedDetailChanged = syncSelectedCharacterPin();
+    updatePinStates();
+    renderSelectionReticle();
+    if (selectedDetailChanged) renderDetailCard();
+    return true;
   }
 
   function syncTrackedVisitorDetail(player, precomputedDistrict = null) {
@@ -2903,9 +3104,11 @@ export function createDistrictMap({
     pinCoalescer.markDirty(id);
   }
 
-  function flushVisitorMoves() {
+  function flushVisitorMoves(now = performance.now()) {
     pendingSidebarRefresh = false;
     const writes = pinCoalescer.flush();
+    syncTrackedCharacterWaypoint();
+    refreshOpenCharacterPins(now);
     if (!modal.hidden && pendingSidebarRefresh) {
       pendingSidebarRefresh = false;
       renderVisitorsSidebar();
@@ -3645,38 +3848,7 @@ export function createDistrictMap({
     refreshNpcSnapshot();
     syncTrackedNpcWaypoint(true);
     refreshAlebrijeSnapshot();
-    if (selectedPin?.kind === 'npc') {
-      const npc = enrichedNpcs.find((n) => n.id === selectedPin.id);
-      if (npc) {
-        const { title, extra } = JOURNAL_ENTITY_DESCRIPTORS.npc.resolve(npc);
-        Object.assign(selectedPin, {
-          title,
-          district: localizedDistrict(npc.district),
-          floor: npc.floor,
-          x: npc.x,
-          north: npc.north,
-          extra,
-        });
-      }
-    } else if (selectedPin?.kind === 'alebrije') {
-      const al = enrichedAlebrijes.find((a) => a.id === selectedPin.id);
-      if (al) {
-        const { title, extra, archetype, colA, colB } =
-          JOURNAL_ENTITY_DESCRIPTORS.alebrije.resolve(al);
-        Object.assign(selectedPin, {
-          title,
-          archetype,
-          colA,
-          colB,
-          district: localizedDistrict(al.district),
-          floor: al.floor,
-          orbitFloor: al.orbitFloor,
-          x: al.x,
-          north: al.north,
-          extra,
-        });
-      }
-    }
+    syncSelectedCharacterPin();
     renderSelectionReticle();
     cachedSvgRect = null;
     lastClusterSignature = '';

@@ -865,6 +865,477 @@ test('client runtime handles whiteboard drawing, downsampling, undo, clear, expo
   setLocale('en');
 });
 
+test('whiteboard caches committed strokes offscreen, coalesces pointermove redraws with rAF, and avoids toolbar DOM writes and reflows during drag', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { doc, byId, swatches, getElementById } = createFakeMeetingDom();
+
+  const createdCanvases = [];
+  const origCreateElement = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    if (tag === 'canvas') createdCanvases.push(el);
+    return el;
+  };
+
+  let toolbarDomWrites = 0;
+  const instrumentToolbarEl = (el) => {
+    let textContent = el.textContent;
+    let hidden = el.hidden;
+    let disabled = el.disabled;
+    const origSetAttr = el.setAttribute.bind(el);
+    el.setAttribute = (name, value) => {
+      toolbarDomWrites += 1;
+      return origSetAttr(name, value);
+    };
+    el.dataset = new Proxy(el.dataset, {
+      set(target, prop, value) {
+        toolbarDomWrites += 1;
+        target[prop] = value;
+        return true;
+      },
+    });
+    Object.defineProperties(el, {
+      textContent: {
+        get: () => textContent,
+        set: (value) => {
+          toolbarDomWrites += 1;
+          textContent = value;
+        },
+        configurable: true,
+      },
+      hidden: {
+        get: () => hidden,
+        set: (value) => {
+          toolbarDomWrites += 1;
+          hidden = value;
+        },
+        configurable: true,
+      },
+      disabled: {
+        get: () => disabled,
+        set: (value) => {
+          toolbarDomWrites += 1;
+          disabled = value;
+        },
+        configurable: true,
+      },
+    });
+  };
+  for (const id of [
+    'meeting-board-toggle',
+    'meeting-board-summary',
+    'meeting-board-lock-notice',
+    'meeting-board-tool-pen',
+    'meeting-board-tool-eraser',
+    'meeting-board-undo',
+    'meeting-board-clear',
+    'meeting-board-export',
+    'meeting-board-status',
+  ]) {
+    instrumentToolbarEl(byId.get(id));
+  }
+  for (const swatch of swatches) instrumentToolbarEl(swatch);
+
+  const canvas = byId.get('meeting-board-canvas');
+  let rectCalls = 0;
+  const origGetRect = canvas.getBoundingClientRect.bind(canvas);
+  canvas.getBoundingClientRect = () => {
+    rectCalls += 1;
+    return origGetRect();
+  };
+
+  let nextRafId = 1;
+  const pendingFrames = new Map();
+  const cancelledFrames = [];
+  const flushOneFrame = () => {
+    const entries = [...pendingFrames.entries()];
+    pendingFrames.clear();
+    for (const [, fn] of entries) fn();
+  };
+
+  const committedStrokes = Array.from({ length: 50 }, (_, i) => ({
+    id: `committed-${i}`,
+    tool: 'pen',
+    color: MEETING_WHITEBOARD_COLORS[i % MEETING_WHITEBOARD_COLORS.length],
+    width: 3,
+    authorId: 'other-1',
+    authorName: 'Carlos',
+    createdAt: 1_000 + i,
+    points: [
+      [0.05, Math.min(0.95, 0.02 * (i % 45) + 0.02)],
+      [0.95, Math.min(0.95, 0.02 * (i % 45) + 0.02)],
+    ],
+  }));
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    requestAnimationFrameFn: (fn) => {
+      const id = nextRafId++;
+      pendingFrames.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrameFn: (id) => {
+      cancelledFrames.push(id);
+      pendingFrames.delete(id);
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.hydrateWelcomeSnapshot({
+    meetingWhiteboards: {
+      [consejo.id]: { revision: 50, strokes: committedStrokes },
+    },
+  });
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-board-toggle').click();
+
+  assert.equal(createdCanvases.length, 1, 'Expected a single offscreen backing canvas');
+  const backingCanvas = createdCanvases[0];
+  assert.equal(
+    backingCanvas._ctx.calls.filter((c) => c[0] === 'stroke').length,
+    50,
+    'Committed strokes should render once onto the offscreen backing canvas',
+  );
+
+  // Start drag on pointerdown
+  toolbarDomWrites = 0;
+  rectCalls = 0;
+  canvas._ctx.calls.length = 0;
+  backingCanvas._ctx.calls.length = 0;
+
+  canvas.dispatchEvent({
+    type: 'pointerdown',
+    button: 0,
+    pointerId: 7,
+    clientX: 24,
+    clientY: 24,
+    preventDefault() {},
+  });
+  assert.equal(toolbarDomWrites, 0, 'pointerdown must not write to toolbar DOM');
+  assert.equal(rectCalls, 1, 'pointerdown should snapshot getBoundingClientRect once');
+
+  // Dispatch 20 pointermove events before flushing one animation frame
+  rectCalls = 0;
+  toolbarDomWrites = 0;
+  canvas._ctx.calls.length = 0;
+  backingCanvas._ctx.calls.length = 0;
+
+  for (let i = 1; i <= 20; i += 1) {
+    canvas.dispatchEvent({
+      type: 'pointermove',
+      pointerId: 7,
+      clientX: 24 + i * 16,
+      clientY: 24 + (i % 5) * 14,
+    });
+  }
+
+  assert.equal(toolbarDomWrites, 0, 'pointermove must perform 0 toolbar DOM writes');
+  assert.equal(rectCalls, 0, 'pointermove must perform 0 getBoundingClientRect() calls');
+  assert.equal(pendingFrames.size, 1, '20 pointermove events must coalesce into 1 rAF frame');
+  assert.equal(canvas._ctx.calls.length, 0, 'No canvas draw should happen before rAF flush');
+
+  flushOneFrame();
+
+  assert.equal(toolbarDomWrites, 0, 'Flushing preview frame must perform 0 toolbar DOM writes');
+  assert.equal(rectCalls, 0, 'Flushing preview frame must perform 0 getBoundingClientRect() calls');
+  assert.equal(
+    backingCanvas._ctx.calls.length,
+    0,
+    'Committed strokes must not re-render onto the backing canvas during preview',
+  );
+  assert.equal(
+    canvas._ctx.calls.filter((c) => c[0] === 'clearRect').length,
+    1,
+    'Expected 1 clearRect on preview frame',
+  );
+  assert.equal(
+    canvas._ctx.calls.filter((c) => c[0] === 'drawImage').length,
+    1,
+    'Expected 1 drawImage blit on preview frame',
+  );
+  assert.equal(
+    canvas._ctx.calls.filter((c) => c[0] === 'stroke').length,
+    1,
+    'Expected 1 preview ctx.stroke() call on preview frame',
+  );
+
+  // Finish pen stroke, then test eraser preview compositing on populated board
+  canvas.dispatchEvent({ type: 'pointerup', pointerId: 7 });
+  byId.get('meeting-board-tool-eraser').click();
+  canvas._ctx.calls.length = 0;
+  backingCanvas._ctx.calls.length = 0;
+
+  canvas.dispatchEvent({
+    type: 'pointerdown',
+    button: 0,
+    pointerId: 8,
+    clientX: 40,
+    clientY: 40,
+    preventDefault() {},
+  });
+  canvas._ctx.calls.length = 0;
+  canvas.dispatchEvent({
+    type: 'pointermove',
+    pointerId: 8,
+    clientX: 160,
+    clientY: 120,
+  });
+  flushOneFrame();
+
+  const drawImageIdx = canvas._ctx.calls.findIndex((c) => c[0] === 'drawImage');
+  const eraserStrokeIdx = canvas._ctx.calls.findIndex(
+    (c) => c[0] === 'stroke' && c[1] === 'destination-out',
+  );
+  assert.ok(drawImageIdx >= 0, 'Expected committed backing canvas blit before eraser preview');
+  assert.ok(
+    eraserStrokeIdx > drawImageIdx,
+    'Expected destination-out eraser preview stroke on visible canvas after drawImage blit',
+  );
+  assert.equal(
+    backingCanvas._ctx.calls.length,
+    0,
+    'Eraser preview must not mutate or redraw committed backing canvas',
+  );
+  canvas.dispatchEvent({ type: 'pointercancel', pointerId: 8 });
+  assert.equal(cancelledFrames.length, 0);
+});
+
+test('whiteboard cancels pending rAF and clears preview stroke on pointercancel, zone switch, presenter lock, panel collapse, and reset', () => {
+  setLocale('en');
+  const meetingZones = spots.filter((s) => s.kind === 'meeting');
+  assert.ok(meetingZones.length >= 2);
+  const [zoneA, zoneB] = meetingZones;
+  let activeZone = zoneA;
+
+  const { byId, getElementById } = createFakeMeetingDom();
+  const canvas = byId.get('meeting-board-canvas');
+
+  let nextRafId = 1;
+  const pendingFrames = new Map();
+  const cancelledFrames = [];
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => activeZone,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: activeZone?.x ?? 0,
+      north: activeZone?.north ?? 0,
+      floor: activeZone?.floor ?? 0,
+    }),
+    requestAnimationFrameFn: (fn) => {
+      const id = nextRafId++;
+      pendingFrames.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrameFn: (id) => {
+      cancelledFrames.push(id);
+      pendingFrames.delete(id);
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  const startStrokeWithPendingFrame = (pointerId) => {
+    canvas.dispatchEvent({
+      type: 'pointerdown',
+      button: 0,
+      pointerId,
+      clientX: 40,
+      clientY: 40,
+      preventDefault() {},
+    });
+    canvas.dispatchEvent({
+      type: 'pointermove',
+      pointerId,
+      clientX: 120,
+      clientY: 90,
+    });
+    assert.equal(pendingFrames.size, 1);
+    const [[rafId, rafFn]] = [...pendingFrames.entries()];
+    return { rafId, rafFn };
+  };
+
+  runtime.setActiveZone(zoneA);
+  byId.get('meeting-board-toggle').click();
+
+  // 1. pointercancel cancels pending frame and renders no stale preview stroke
+  {
+    const { rafId, rafFn } = startStrokeWithPendingFrame(1);
+    canvas._ctx.calls.length = 0;
+    canvas.dispatchEvent({ type: 'pointercancel', pointerId: 1 });
+    assert.ok(cancelledFrames.includes(rafId), 'pointercancel must cancel pending rAF');
+    assert.equal(pendingFrames.size, 0);
+    canvas._ctx.calls.length = 0;
+    rafFn();
+    assert.equal(
+      canvas._ctx.calls.filter((c) => c[0] === 'stroke').length,
+      0,
+      'Stale rAF callback after pointercancel must not draw a preview stroke',
+    );
+  }
+
+  // 2. zone switch cancels pending frame and renders no stale preview stroke
+  {
+    const { rafId, rafFn } = startStrokeWithPendingFrame(2);
+    activeZone = zoneB;
+    runtime.setActiveZone(zoneB);
+    assert.ok(cancelledFrames.includes(rafId), 'Zone switch must cancel pending rAF');
+    assert.equal(pendingFrames.size, 0);
+    canvas._ctx.calls.length = 0;
+    rafFn();
+    assert.equal(
+      canvas._ctx.calls.filter((c) => c[0] === 'stroke').length,
+      0,
+      'Stale rAF callback after zone switch must not draw a preview stroke',
+    );
+  }
+
+  // 3. presenter lock by another user cancels pending frame
+  {
+    const { rafId } = startStrokeWithPendingFrame(3);
+    runtime.applyPacket({
+      type: 'meeting_presenter',
+      spotId: zoneB.id,
+      presenterId: 'other-2',
+      presenterName: 'Carlos',
+    });
+    assert.ok(cancelledFrames.includes(rafId), 'Presenter lock must cancel pending rAF');
+    assert.equal(pendingFrames.size, 0);
+    // Unlock so we can test collapse & reset
+    runtime.applyPacket({
+      type: 'meeting_presenter',
+      spotId: zoneB.id,
+      presenterId: null,
+      presenterName: '',
+    });
+  }
+
+  // 4. panel collapse cancels pending frame
+  {
+    const { rafId } = startStrokeWithPendingFrame(4);
+    runtime.collapsePanels();
+    assert.ok(cancelledFrames.includes(rafId), 'collapsePanels must cancel pending rAF');
+    assert.equal(pendingFrames.size, 0);
+  }
+
+  // 5. reset() cancels pending frame
+  {
+    byId.get('meeting-board-toggle').click();
+    const { rafId } = startStrokeWithPendingFrame(5);
+    runtime.reset();
+    assert.ok(cancelledFrames.includes(rafId), 'reset() must cancel pending rAF');
+    assert.equal(pendingFrames.size, 0);
+  }
+});
+
+test('whiteboard bounds preview points to <= 256 during a 600-move drag and submits a valid <= 128-point stroke on pointerup', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+  const { byId, getElementById } = createFakeMeetingDom();
+  const canvas = byId.get('meeting-board-canvas');
+
+  let nextRafId = 1;
+  const pendingFrames = new Map();
+  const submitted = [];
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    triggerMeetingWhiteboardAction: (_spotId, payload) => {
+      submitted.push(payload);
+      return true;
+    },
+    requestAnimationFrameFn: (fn) => {
+      const id = nextRafId++;
+      pendingFrames.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrameFn: (id) => {
+      pendingFrames.delete(id);
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => 'en',
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-board-toggle').click();
+
+  canvas.dispatchEvent({
+    type: 'pointerdown',
+    button: 0,
+    pointerId: 11,
+    clientX: 12,
+    clientY: 12,
+    preventDefault() {},
+  });
+
+  let maxObservedPreviewPoints = 0;
+  for (let i = 1; i <= 600; i += 1) {
+    canvas.dispatchEvent({
+      type: 'pointermove',
+      pointerId: 11,
+      clientX: 12 + (i % 440),
+      clientY: 12 + ((i * 7) % 240),
+    });
+    if (i % 2 === 0) {
+      canvas._ctx.calls.length = 0;
+      const entries = [...pendingFrames.entries()];
+      pendingFrames.clear();
+      for (const [, fn] of entries) fn();
+      const lineToCount = canvas._ctx.calls.filter((c) => c[0] === 'lineTo').length;
+      const previewPointCount = lineToCount + 1;
+      if (previewPointCount > maxObservedPreviewPoints) {
+        maxObservedPreviewPoints = previewPointCount;
+      }
+      assert.ok(
+        previewPointCount <= 256,
+        `Expected preview point count <= 256 during drag, got ${previewPointCount}`,
+      );
+    }
+  }
+
+  assert.ok(
+    maxObservedPreviewPoints > 128 && maxObservedPreviewPoints <= 256,
+    `Expected compacted preview points between 129 and 256, got ${maxObservedPreviewPoints}`,
+  );
+
+  canvas.dispatchEvent({ type: 'pointerup', pointerId: 11 });
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].action, 'stroke');
+  assert.ok(submitted[0].stroke.points.length <= MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE);
+  assert.equal(validateMeetingWhiteboardStroke(submitted[0].stroke).ok, true);
+});
+
 test('server scopes live whiteboard broadcasts to nearby peers and syncs on entry and reconnect', async (tCtx) => {
   const { origin } = await startServer(tCtx);
   const alice = await connectClient(origin, 'Alice');

@@ -4,6 +4,14 @@ import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  CHAT_IMAGE_MAX_BYTES,
+  CHAT_IMAGE_ROOM_MAX_BYTES,
+  isAllowedChatImageMime,
+  isValidChatAssetId,
+  normalizeChatAttachmentAlt,
+  normalizeChatImageDimension,
+} from '../shared/chat-attachments.js';
+import {
   CHAT_EDIT_WINDOW_MS,
   CHAT_PIN_LIMIT,
   CHAT_REACTION_RETENTION_LIMIT,
@@ -91,6 +99,8 @@ const CHAT_DELETE_INTERVAL = 500;
 const CHAT_DELETE_BURST = 4;
 const CHAT_PIN_INTERVAL = 500;
 const CHAT_PIN_BURST = 4;
+const CHAT_IMAGE_UPLOAD_INTERVAL = 1_500;
+const CHAT_IMAGE_UPLOAD_BURST = 3;
 const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
@@ -167,6 +177,8 @@ const HOST_MODERATION_INTERVAL = 400;
 const HOST_MODERATION_BURST = 6;
 const KICK_COOLDOWN_MS = 5 * 60_000;
 const MAX_KICKED_IPS = 128;
+const MAX_COHOSTS = 5;
+const MAX_BANNED_ENTRIES = 128;
 const MAX_PENDING_KNOCKS_PER_ROOM = 16;
 const KNOCK_TTL_MS = 60_000;
 const KNOCK_ADMISSION_TTL_MS = 45_000;
@@ -870,6 +882,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const roomChatById = new Map();
     const nearbyChatById = new Map();
     const dmChatById = new Map();
+    const chatAssets = new Map();
+    let chatAssetTotalBytes = 0;
+
+    function deleteChatAsset(assetId) {
+      if (typeof assetId !== 'string' || !assetId) return false;
+      const existing = chatAssets.get(assetId);
+      if (!existing) return false;
+      chatAssets.delete(assetId);
+      chatAssetTotalBytes = Math.max(0, chatAssetTotalBytes - existing.bytes);
+      return true;
+    }
+
+    function evictChatAssetsForBytes(incomingBytes) {
+      while (
+        chatAssets.size > 0 &&
+        chatAssetTotalBytes + incomingBytes > CHAT_IMAGE_ROOM_MAX_BYTES
+      ) {
+        const oldestAssetId = chatAssets.keys().next().value;
+        if (oldestAssetId === undefined) break;
+        deleteChatAsset(oldestAssetId);
+      }
+    }
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
 
@@ -920,8 +954,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           : (parentRecord.name ?? '');
       const parentText =
         parentRecord.scope === 'room'
-          ? (parentRecord.entry?.text ?? '')
-          : (parentRecord.text ?? '');
+          ? parentRecord.entry?.text ||
+            parentRecord.entry?.attachment?.alt ||
+            (parentRecord.entry?.attachment ? '[Image]' : '')
+          : parentRecord.text ||
+            parentRecord.attachmentAlt ||
+            (parentRecord.attachmentAssetId ? '[Image]' : '');
       return {
         ok: true,
         replyTo: {
@@ -1109,6 +1147,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       while (targetMap.size > CHAT_REACTION_RETENTION_LIMIT) {
         const oldestId = targetMap.keys().next().value;
         if (oldestId === undefined) break;
+        const evicted = targetMap.get(oldestId);
+        if (evicted?.attachmentAssetId) {
+          deleteChatAsset(evicted.attachmentAssetId);
+        }
         targetMap.delete(oldestId);
       }
     }
@@ -1725,6 +1767,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
     let passcodeGeneration = 0;
     let disposed = false;
     let hostId = null;
+    const coHostIds = new Set();
+    const bannedEntries = new Map();
+    const bannedIdByIp = new Map();
     const kickedByIp = new Map();
     const pendingKnocks = new Map();
     const admissionTokens = new Map();
@@ -1737,6 +1782,90 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function isRoomHost(peer) {
       return isCustomRoom && Boolean(hostId) && peer?.player?.id === hostId;
+    }
+
+    function isRoomCoHost(peer) {
+      return isCustomRoom && Boolean(peer?.player?.id) && coHostIds.has(peer.player.id);
+    }
+
+    function isRoomModerator(peer) {
+      return isRoomHost(peer) || isRoomCoHost(peer);
+    }
+
+    function canModerateTarget(actorPeer, targetPeer) {
+      if (!actorPeer?.player?.id || !targetPeer?.player?.id) return false;
+      if (actorPeer.player.id === targetPeer.player.id) return false;
+      if (isRoomHost(actorPeer)) return true;
+      if (isRoomCoHost(actorPeer)) return !isRoomModerator(targetPeer);
+      return false;
+    }
+
+    function recordSessionBan(ip, targetName = '', byName = '', nowMs = Date.now()) {
+      const normalizedIp = typeof ip === 'string' && ip && ip !== 'unknown' ? ip : null;
+      if (normalizedIp) {
+        const existingId = bannedIdByIp.get(normalizedIp);
+        if (existingId) {
+          bannedEntries.delete(existingId);
+          bannedIdByIp.delete(normalizedIp);
+        }
+      }
+      while (bannedEntries.size >= MAX_BANNED_ENTRIES) {
+        const oldest = bannedEntries.entries().next().value;
+        if (!oldest) break;
+        const [oldestId, oldestEntry] = oldest;
+        bannedEntries.delete(oldestId);
+        if (oldestEntry.ip && bannedIdByIp.get(oldestEntry.ip) === oldestId) {
+          bannedIdByIp.delete(oldestEntry.ip);
+        }
+      }
+      const banId = randomUUID();
+      const entry = {
+        banId,
+        ip: normalizedIp,
+        name: targetName,
+        byName,
+        bannedAt: nowMs,
+      };
+      bannedEntries.set(banId, entry);
+      if (normalizedIp) {
+        bannedIdByIp.set(normalizedIp, banId);
+      }
+      return entry;
+    }
+
+    function isIpBanned(ip) {
+      return Boolean(typeof ip === 'string' && ip && ip !== 'unknown' && bannedIdByIp.has(ip));
+    }
+
+    function clearSessionBan(banId) {
+      if (typeof banId !== 'string' || !banId || banId.length > 64) return null;
+      const entry = bannedEntries.get(banId);
+      if (!entry) return null;
+      bannedEntries.delete(banId);
+      if (entry.ip && bannedIdByIp.get(entry.ip) === banId) {
+        bannedIdByIp.delete(entry.ip);
+      }
+      if (entry.ip) {
+        const kickRecord = kickedByIp.get(entry.ip);
+        if (kickRecord) {
+          kickedByIp.delete(entry.ip);
+          kickedById.delete(kickRecord.id);
+        }
+      }
+      return { banId: entry.banId, targetName: entry.name || '' };
+    }
+
+    function getSanitizedBannedList() {
+      const list = [];
+      for (const entry of bannedEntries.values()) {
+        list.push({
+          banId: entry.banId,
+          name: entry.name,
+          byName: entry.byName,
+          bannedAt: entry.bannedAt,
+        });
+      }
+      return list;
     }
 
     function pruneExpiredKicks(nowMs = Date.now()) {
@@ -2057,12 +2186,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return true;
     }
 
-    function resolveModerationTarget(peer, message, { allowSelf = false } = {}) {
-      if (!isRoomHost(peer)) return null;
+    function resolveModerationTarget(
+      peer,
+      message,
+      { allowSelf = false, requirePrimaryHost = false, enforceHierarchy = false } = {},
+    ) {
+      if (requirePrimaryHost ? !isRoomHost(peer) : !isRoomModerator(peer)) return null;
       const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
       if (!isValidPeerId(targetId) || (!allowSelf && targetId === peer.player.id)) return null;
       const target = findPeerById(targetId);
       if (!target) return null;
+      if (
+        enforceHierarchy &&
+        target.peer.player.id !== peer.player.id &&
+        !canModerateTarget(peer, target.peer)
+      ) {
+        return null;
+      }
       if (!consumeToken(peer.rateLimits.hostModeration)) return null;
       return target;
     }
@@ -2091,6 +2231,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function enforceMicsLockedForAudience(hostSocket, hostPeer) {
       for (const [targetSocket, targetPeer] of players) {
         if (targetSocket === hostSocket || targetPeer.player.id === hostPeer.player.id) continue;
+        if (isRoomModerator(targetPeer)) continue;
         if (!targetPeer.player.mic && !targetPeer.player.speaking) continue;
         applyHostMute(targetSocket, targetPeer, hostPeer.player.name, { all: true, locked: true });
       }
@@ -2147,12 +2288,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function getRoomSettingsFor(playerId) {
+      const isHost = isCustomRoom && Boolean(hostId && playerId === hostId);
+      const isCoHost = isCustomRoom && Boolean(playerId) && coHostIds.has(playerId);
+      const isModerator = isHost || isCoHost;
       return {
         unlisted,
         locked,
         hasPasscode: Boolean(passcodeHash),
-        isHost: isCustomRoom && Boolean(hostId && playerId === hostId),
+        isHost,
+        isCoHost,
         hostId: isCustomRoom ? hostId : null,
+        coHostIds: isCustomRoom ? [...coHostIds] : [],
+        bannedList: isModerator ? getSanitizedBannedList() : [],
         topic,
         micsLocked,
         chatPaused,
@@ -2444,9 +2591,22 @@ export function attachRoom(http, publicOrigin, options = {}) {
       clearPeerTyping(socket, peer);
       players.delete(socket);
       const wasHost = isCustomRoom && hostId === peer.player.id;
+      const wasCoHost = isCustomRoom && coHostIds.delete(peer.player.id);
       if (wasHost) {
-        const nextPeer = players.values().next().value ?? null;
+        let nextPeer = null;
+        for (const candidatePeer of players.values()) {
+          if (coHostIds.has(candidatePeer.player.id)) {
+            nextPeer = candidatePeer;
+            break;
+          }
+        }
+        if (!nextPeer) {
+          nextPeer = players.values().next().value ?? null;
+        }
         hostId = nextPeer ? nextPeer.player.id : null;
+        if (hostId) {
+          coHostIds.delete(hostId);
+        }
       }
       if (players.size === 0) emptyOrder = ++emptyRoomSeq;
       socketToRoom.delete(socket);
@@ -2462,6 +2622,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       } else if (wasHost) {
         broadcastRoomSettings();
         forwardPendingKnocksToHost();
+      } else if (wasCoHost) {
+        broadcastRoomSettings();
       }
       scheduleIdleReclaim();
     }
@@ -2571,6 +2733,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           chatEdit: createTokenBucket(CHAT_EDIT_BURST, CHAT_EDIT_INTERVAL, now),
           chatDelete: createTokenBucket(CHAT_DELETE_BURST, CHAT_DELETE_INTERVAL, now),
           chatPin: createTokenBucket(CHAT_PIN_BURST, CHAT_PIN_INTERVAL, now),
+          chatUpload: createTokenBucket(CHAT_IMAGE_UPLOAD_BURST, CHAT_IMAGE_UPLOAD_INTERVAL, now),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
           hostModeration: createTokenBucket(HOST_MODERATION_BURST, HOST_MODERATION_INTERVAL, now),
@@ -3069,7 +3232,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function relayVoice(socket, peer, data) {
       if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
-      if (micsLocked && !isRoomHost(peer)) return;
+      if (micsLocked && !isRoomModerator(peer)) return;
       if (!consumeToken(peer.rateLimits.voice)) return;
       relayVoiceFrame(players, socket, peer, data, computeDirectionalVoiceVolume);
     }
@@ -3141,7 +3304,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (
         checkLock &&
         isMeetingSpotLockedByOther(spot.id, peer.player.id) &&
-        !(allowHostBypass && isRoomHost(peer))
+        !(allowHostBypass && isRoomModerator(peer))
       ) {
         return null;
       }
@@ -3161,7 +3324,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!spot) return { ok: false, response: { status: 403, error: 'not_in_spot' } };
       if (
         isMeetingSpotLockedByOther(spot.id, peer.player.id) &&
-        !(allowHostBypass && isRoomHost(peer))
+        !(allowHostBypass && isRoomModerator(peer))
       ) {
         return { ok: false, response: { status: 403, error: 'presenter_locked' } };
       }
@@ -3196,7 +3359,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
       if (action === 'release') {
-        const host = isRoomHost(peer);
+        const host = isRoomModerator(peer);
         let spotId = null;
         if (message.spotId !== undefined) {
           if (typeof message.spotId !== 'string' || !message.spotId) return;
@@ -3443,6 +3606,103 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       return sum;
+    }
+
+    function uploadChatAsset(sessionToken, body) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { status: 401, error: 'unauthorized' };
+      const { peer } = entry;
+      if (!consumeToken(peer.rateLimits.chatUpload)) {
+        return { status: 429, error: 'rate_limited' };
+      }
+      if (!body || typeof body !== 'object') {
+        return { status: 400, error: 'image_invalid' };
+      }
+      const declaredMime = typeof body.mimeType === 'string' ? body.mimeType.trim() : '';
+      if (declaredMime && !isAllowedChatImageMime(declaredMime)) {
+        return { status: 415, error: 'unsupported_media_type' };
+      }
+      if (typeof body.data !== 'string' || !body.data.trim()) {
+        return { status: 400, error: 'image_invalid' };
+      }
+      const rawData = body.data.trim();
+      const commaIdx = rawData.indexOf(',');
+      const base64Payload =
+        rawData.startsWith('data:') && commaIdx !== -1 ? rawData.slice(commaIdx + 1) : rawData;
+      const estimatedBytes = Math.ceil((base64Payload.length * 3) / 4);
+      if (estimatedBytes > CHAT_IMAGE_MAX_BYTES + 16) {
+        return { status: 413, error: 'image_too_large' };
+      }
+      const buffer = Buffer.from(base64Payload, 'base64');
+      if (buffer.length === 0) {
+        return { status: 400, error: 'image_invalid' };
+      }
+      if (buffer.length > CHAT_IMAGE_MAX_BYTES) {
+        return { status: 413, error: 'image_too_large' };
+      }
+      const detectedMime = detectImageMimeFromMagicBytes(buffer);
+      if (!detectedMime || (declaredMime && declaredMime !== detectedMime)) {
+        return { status: 415, error: 'unsupported_media_type' };
+      }
+      const width = normalizeChatImageDimension(body.width);
+      const height = normalizeChatImageDimension(body.height);
+      const alt = normalizeChatAttachmentAlt(body.alt ?? body.filename ?? '');
+      evictChatAssetsForBytes(buffer.length);
+      const assetId = randomUUID();
+      const encodedRoomId = encodeURIComponent(id);
+      const url = `/api/rooms/${encodedRoomId}/chat-assets/${assetId}`;
+      const record = {
+        assetId,
+        url,
+        buffer,
+        mimeType: detectedMime,
+        bytes: buffer.length,
+        width,
+        height,
+        alt,
+        uploaderId: peer.player.id,
+        attached: false,
+        messageId: null,
+        scope: null,
+        audienceIds: null,
+        createdAt: Date.now(),
+      };
+      chatAssets.set(assetId, record);
+      chatAssetTotalBytes += buffer.length;
+      return {
+        status: 201,
+        attachment: {
+          assetId,
+          url,
+          mimeType: detectedMime,
+          ...(width !== null ? { width } : {}),
+          ...(height !== null ? { height } : {}),
+          alt,
+        },
+      };
+    }
+
+    function getChatAsset(assetId, sessionToken) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { status: 401, error: 'unauthorized' };
+      if (!isValidChatAssetId(assetId)) return { status: 404, error: 'not_found' };
+      const asset = chatAssets.get(assetId);
+      if (!asset) return { status: 404, error: 'not_found' };
+      const viewerId = entry.peer.player.id;
+      if (!asset.attached) {
+        if (asset.uploaderId !== viewerId) {
+          return { status: 403, error: 'forbidden' };
+        }
+      } else if (asset.scope === 'dm' || asset.scope === 'nearby') {
+        if (!asset.audienceIds?.has(viewerId)) {
+          return { status: 403, error: 'forbidden' };
+        }
+      }
+      return { status: 200, asset };
+    }
+
+    function getChatAssetTotalBytes() {
+      return chatAssetTotalBytes;
     }
 
     function handleMeetingPoll(peer, message) {
@@ -3788,7 +4048,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'meeting_pointer') handleMeetingPointer(socket, peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
-        if (nextMic && micsLocked && !isRoomHost(peer)) {
+        if (nextMic && micsLocked && !isRoomModerator(peer)) {
           if (peer.player.mic || peer.player.speaking) {
             peer.player.mic = false;
             peer.player.speaking = false;
@@ -3833,7 +4093,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'speaking' && typeof message.speaking === 'boolean') {
         const nextSpeaking =
-          peer.player.mic && !(micsLocked && !isRoomHost(peer)) && message.speaking;
+          peer.player.mic && !(micsLocked && !isRoomModerator(peer)) && message.speaking;
         if (peer.player.speaking !== nextSpeaking && consumeToken(peer.rateLimits.speaking)) {
           peer.player.speaking = nextSpeaking;
           broadcast({
@@ -3885,7 +4145,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'chat') {
         const line = text(message.text, 280);
-        if (!line) return;
+        const rawAttachment =
+          message.attachment && typeof message.attachment === 'object' ? message.attachment : null;
+        let pendingAsset = null;
+        if (rawAttachment) {
+          const requestedAssetId =
+            typeof rawAttachment.assetId === 'string' ? rawAttachment.assetId.trim() : '';
+          const candidate = isValidChatAssetId(requestedAssetId)
+            ? chatAssets.get(requestedAssetId)
+            : null;
+          if (!candidate || candidate.uploaderId !== peer.player.id || candidate.attached) {
+            sendChatError(
+              socket,
+              'attachment_invalid',
+              'That image attachment is no longer available. Please re-attach and try again.',
+            );
+            return;
+          }
+          pendingAsset = candidate;
+        }
+        if (!line && !pendingAsset) return;
         const now = performance.now();
         const remaining = CHAT_INTERVAL - (now - peer.chatAt);
         if (remaining > 0) {
@@ -3899,6 +4178,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
           );
           return;
         }
+        const finalizeAttachment = (messageId, scope, audienceIds = null) => {
+          if (!pendingAsset) return null;
+          if (typeof rawAttachment?.alt === 'string') {
+            const normalizedAlt = normalizeChatAttachmentAlt(rawAttachment.alt);
+            if (normalizedAlt) pendingAsset.alt = normalizedAlt;
+          }
+          pendingAsset.attached = true;
+          pendingAsset.messageId = messageId;
+          pendingAsset.scope = scope;
+          pendingAsset.audienceIds = audienceIds;
+          return {
+            assetId: pendingAsset.assetId,
+            url: pendingAsset.url,
+            mimeType: pendingAsset.mimeType,
+            ...(pendingAsset.width !== null ? { width: pendingAsset.width } : {}),
+            ...(pendingAsset.height !== null ? { height: pendingAsset.height } : {}),
+            alt: pendingAsset.alt,
+          };
+        };
         const hasTarget = message.to !== undefined && message.to !== null && message.to !== '';
         if (hasTarget) {
           const targetId = typeof message.to === 'string' ? message.to.trim() : '';
@@ -3936,6 +4234,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           clearPeerTyping(socket, peer);
           const messageId = randomUUID();
           const ts = Date.now();
+          const dmAudienceIds = new Set([peer.player.id, target.peer.player.id]);
+          const attachmentMeta = finalizeAttachment(messageId, 'dm', dmAudienceIds);
           rememberScopedChat(messageId, {
             scope: 'dm',
             id: peer.player.id,
@@ -3944,8 +4244,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
             ts,
             deleted: false,
             deletedByHost: false,
-            audienceIds: new Set([peer.player.id, target.peer.player.id]),
+            audienceIds: dmAudienceIds,
             reactions: new Map(),
+            ...(attachmentMeta
+              ? { attachmentAssetId: attachmentMeta.assetId, attachmentAlt: attachmentMeta.alt }
+              : {}),
           });
           const payload = JSON.stringify({
             type: 'chat',
@@ -3958,6 +4261,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             dm: true,
             to: target.peer.player.id,
             toName: target.peer.player.name,
+            ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
             ...(dmReply.replyTo ? { replyTo: dmReply.replyTo } : {}),
           });
           send(socket, payload);
@@ -3977,33 +4281,39 @@ export function attachRoom(http, publicOrigin, options = {}) {
           );
           return;
         }
-        if (chatPaused && !isRoomHost(peer)) {
+        if (chatPaused && !isRoomModerator(peer)) {
           sendChatError(socket, 'chat_paused', 'Room chat is paused by the host.');
           return;
         }
         peer.chatAt = now;
         clearPeerTyping(socket, peer);
         const messageId = randomUUID();
-        const entry = {
-          messageId,
-          id: peer.player.id,
-          name: peer.player.name,
-          color: peer.player.color,
-          text: line,
-          ts: Date.now(),
-          ...(scopedReply.replyTo ? { replyTo: scopedReply.replyTo } : {}),
-        };
         if (scope === 'nearby') {
+          const audienceIds = new Set([peer.player.id]);
+          const nearbyTargets = [];
+          forEachNearbyListener(socket, peer, (target, listener) => {
+            audienceIds.add(listener.player.id);
+            nearbyTargets.push(target);
+          });
+          const attachmentMeta = finalizeAttachment(messageId, 'nearby', audienceIds);
+          const entry = {
+            messageId,
+            id: peer.player.id,
+            name: peer.player.name,
+            color: peer.player.color,
+            text: line,
+            ts: Date.now(),
+            ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
+            ...(scopedReply.replyTo ? { replyTo: scopedReply.replyTo } : {}),
+          };
           const payload = Buffer.from(
             JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' }),
             'utf8',
           );
-          const audienceIds = new Set([peer.player.id]);
           send(socket, payload);
-          forEachNearbyListener(socket, peer, (target, listener) => {
-            audienceIds.add(listener.player.id);
+          for (const target of nearbyTargets) {
             send(target, payload);
-          });
+          }
           rememberScopedChat(messageId, {
             scope: 'nearby',
             id: peer.player.id,
@@ -4014,9 +4324,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
             deletedByHost: false,
             audienceIds,
             reactions: new Map(),
+            ...(attachmentMeta
+              ? { attachmentAssetId: attachmentMeta.assetId, attachmentAlt: attachmentMeta.alt }
+              : {}),
           });
           return;
         }
+        const attachmentMeta = finalizeAttachment(messageId, 'room', null);
+        const entry = {
+          messageId,
+          id: peer.player.id,
+          name: peer.player.name,
+          color: peer.player.color,
+          text: line,
+          ts: Date.now(),
+          ...(attachmentMeta ? { attachment: attachmentMeta } : {}),
+          ...(scopedReply.replyTo ? { replyTo: scopedReply.replyTo } : {}),
+        };
         chatHistory.push(entry);
         roomChatById.set(messageId, {
           scope: 'room',
@@ -4026,6 +4350,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           deleted: false,
           deletedByHost: false,
           reactions: new Map(),
+          ...(attachmentMeta ? { attachmentAssetId: attachmentMeta.assetId } : {}),
         });
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
           chatHistory.shift();
@@ -4033,6 +4358,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         while (roomChatById.size > CHAT_REACTION_RETENTION_LIMIT) {
           const oldestId = roomChatById.keys().next().value;
           if (oldestId === undefined) break;
+          const evicted = roomChatById.get(oldestId);
+          if (evicted?.attachmentAssetId) {
+            deleteChatAsset(evicted.attachmentAssetId);
+          }
           roomChatById.delete(oldestId);
         }
         broadcast({ type: 'chat', ...entry });
@@ -4185,7 +4514,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
 
         const isAuthor = record.id === peer.player.id;
-        const isRoomHostModerator = !isAuthor && record.scope === 'room' && isRoomHost(peer);
+        const isRoomHostModerator = !isAuthor && record.scope === 'room' && isRoomModerator(peer);
         if (!isAuthor && !isRoomHostModerator) {
           sendChatError(
             socket,
@@ -4199,12 +4528,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
         record.deleted = true;
         record.deletedByHost = isRoomHostModerator;
         record.reactions.clear();
+        if (record.attachmentAssetId) {
+          deleteChatAsset(record.attachmentAssetId);
+          delete record.attachmentAssetId;
+          delete record.attachmentAlt;
+        }
         let wasPinned = false;
         if (record.scope === 'room' && record.entry) {
           record.entry.text = '';
           record.entry.deleted = true;
           record.entry.deletedByHost = isRoomHostModerator;
           delete record.entry.editedAt;
+          delete record.entry.attachment;
           updateHistoryReplyQuotes(messageId, { deleted: true });
           wasPinned = removePinnedMessage(messageId);
         } else {
@@ -4275,7 +4610,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           id: record.id,
           name: record.entry.name,
           color: record.entry.color,
-          text: truncateChatSnippet(record.entry.text, CHAT_SNIPPET_MAX_LENGTH),
+          text: truncateChatSnippet(
+            record.entry.text ||
+              record.entry.attachment?.alt ||
+              (record.entry.attachment ? '[Image]' : ''),
+            CHAT_SNIPPET_MAX_LENGTH,
+          ),
           ts: record.ts,
           pinnedAt: Date.now(),
           pinnedById: peer.player.id,
@@ -4401,7 +4741,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         );
       }
       if (message.type === 'gather_all') {
-        if (!isRoomHost(peer)) {
+        if (!isRoomModerator(peer)) {
           sendGatherRejected(socket, 'not_host');
           return;
         }
@@ -4505,7 +4845,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'room_settings') {
-        if (!isRoomHost(peer)) return;
+        if (!isRoomModerator(peer)) return;
         const hasUnlisted =
           Object.hasOwn(message, 'unlisted') && typeof message.unlisted === 'boolean';
         const hasLocked = Object.hasOwn(message, 'locked') && typeof message.locked === 'boolean';
@@ -4523,6 +4863,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           !hasPasscodeUpdate &&
           !hasTopicUpdate
         ) {
+          return;
+        }
+        const touchesOwnerOnlySettings =
+          hasUnlisted || hasLocked || hasPasscodeUpdate || hasTopicUpdate;
+        if (touchesOwnerOnlySettings && !isRoomHost(peer)) {
           return;
         }
         if (hasPasscodeUpdate && !isValidNullableString(message.passcode, PASSCODE_MAX_LENGTH)) {
@@ -4627,7 +4972,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'mute_peer') {
-        const target = resolveModerationTarget(peer, message);
+        const target = resolveModerationTarget(peer, message, { enforceHierarchy: true });
         if (!target) return;
         applyHostMute(target.socket, target.peer, peer.player.name);
         sendModerationResult(socket, 'mute_peer', {
@@ -4636,11 +4981,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         });
       }
       if (message.type === 'mute_all') {
-        if (!isRoomHost(peer)) return;
+        if (!isRoomModerator(peer)) return;
         if (!consumeToken(peer.rateLimits.hostModeration)) return;
         let mutedCount = 0;
         for (const [targetSocket, targetPeer] of players) {
           if (targetSocket === socket || targetPeer.player.id === peer.player.id) continue;
+          if (!canModerateTarget(peer, targetPeer)) continue;
           if (!targetPeer.player.mic && !targetPeer.player.speaking) continue;
           mutedCount += 1;
           applyHostMute(targetSocket, targetPeer, peer.player.name, { all: true });
@@ -4648,7 +4994,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         sendModerationResult(socket, 'mute_all', { count: mutedCount });
       }
       if (message.type === 'lower_hand') {
-        if (!isRoomHost(peer)) return;
+        if (!isRoomModerator(peer)) return;
         if (message.all === true) {
           if (!consumeToken(peer.rateLimits.hostModeration)) return;
           let loweredCount = 0;
@@ -4696,6 +5042,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const targetName = target.peer.player.name;
         dismissPendingKnocksOnSocket(socket, 'host_changed');
         hostId = targetId;
+        coHostIds.delete(targetId);
         if (micsLocked && (peer.player.mic || peer.player.speaking)) {
           applyHostMute(socket, peer, targetName, { all: true, locked: true });
         }
@@ -4709,6 +5056,48 @@ export function attachRoom(http, publicOrigin, options = {}) {
         });
         forwardPendingKnocksToHost();
         sendModerationResult(socket, 'transfer_host', { targetId, targetName });
+      }
+      if (message.type === 'set_cohost' && typeof message.enabled === 'boolean') {
+        const target = resolveModerationTarget(peer, message, { requirePrimaryHost: true });
+        if (!target) return;
+        const targetId = target.peer.player.id;
+        const targetName = target.peer.player.name;
+        const enable = message.enabled;
+        if (enable) {
+          if (coHostIds.has(targetId)) return;
+          if (coHostIds.size >= MAX_COHOSTS) {
+            sendModerationResult(socket, 'set_cohost_limit', {
+              targetId,
+              targetName,
+              maxCoHosts: MAX_COHOSTS,
+            });
+            return;
+          }
+          coHostIds.add(targetId);
+        } else {
+          if (!coHostIds.has(targetId)) return;
+          coHostIds.delete(targetId);
+          if (micsLocked && (target.peer.player.mic || target.peer.player.speaking)) {
+            applyHostMute(target.socket, target.peer, peer.player.name, {
+              all: true,
+              locked: true,
+            });
+          }
+        }
+        broadcastRoomSettings();
+        send(
+          target.socket,
+          JSON.stringify({
+            type: 'host_moderation',
+            action: enable ? 'cohost_granted' : 'cohost_revoked',
+            byName: peer.player.name,
+          }),
+        );
+        sendModerationResult(socket, 'set_cohost', {
+          targetId,
+          targetName,
+          enabled: enable,
+        });
       }
       if (message.type === 'knock_decision') {
         if (!isRoomHost(peer)) return;
@@ -4745,7 +5134,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'kick') {
-        const target = resolveModerationTarget(peer, message);
+        const target = resolveModerationTarget(peer, message, { enforceHierarchy: true });
         if (!target) return;
         const targetId = target.peer.player.id;
         const targetName = target.peer.player.name;
@@ -4772,7 +5161,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         sendModerationResult(socket, 'kick', resultDetails);
       }
       if (message.type === 'unkick') {
-        if (!isRoomHost(peer)) return;
+        if (!isRoomModerator(peer)) return;
         if (!consumeToken(peer.rateLimits.hostModeration)) return;
         const kickId = typeof message.kickId === 'string' ? message.kickId.trim() : '';
         if (!kickId || kickId.length > 64) return;
@@ -4780,6 +5169,45 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!cleared) return;
         sendModerationResult(socket, 'unkick', {
           kickId: cleared.kickId,
+          targetName: cleared.targetName,
+        });
+      }
+      if (message.type === 'ban_peer') {
+        const target = resolveModerationTarget(peer, message, { enforceHierarchy: true });
+        if (!target) return;
+        const targetId = target.peer.player.id;
+        const targetName = target.peer.player.name;
+        const banEntry = recordSessionBan(target.peer.ip, targetName, peer.player.name);
+        coHostIds.delete(targetId);
+        remove(target.socket, { explicitLeave: true });
+        send(
+          target.socket,
+          JSON.stringify({
+            type: 'error',
+            code: 'banned_by_host',
+            message: 'You were banned from this room for this session.',
+          }),
+        );
+        if (target.socket.readyState === WebSocket.OPEN) {
+          target.socket.close(1008, 'Banned by host');
+        }
+        broadcastRoomSettings();
+        sendModerationResult(socket, 'ban_peer', {
+          targetId,
+          targetName,
+          banId: banEntry.banId,
+        });
+      }
+      if (message.type === 'unban_peer') {
+        if (!isRoomModerator(peer)) return;
+        if (!consumeToken(peer.rateLimits.hostModeration)) return;
+        const banId = typeof message.banId === 'string' ? message.banId.trim() : '';
+        if (!banId || banId.length > 64) return;
+        const cleared = clearSessionBan(banId);
+        if (!cleared) return;
+        broadcastRoomSettings();
+        sendModerationResult(socket, 'unban_peer', {
+          banId: cleared.banId,
           targetName: cleared.targetName,
         });
       }
@@ -4801,6 +5229,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       roomChatById.clear();
       nearbyChatById.clear();
       dmChatById.clear();
+      chatAssets.clear();
+      chatAssetTotalBytes = 0;
       unlisted = false;
       locked = false;
       micsLocked = false;
@@ -4810,6 +5240,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       passcodeHash = null;
       passcodeGeneration += 1;
       hostId = null;
+      coHostIds.clear();
+      bannedEntries.clear();
+      bannedIdByIp.clear();
       for (const spot of MEETING_SPOTS) {
         clearMeetingDeck(spot.id);
       }
@@ -4842,6 +5275,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       hasPasscode: () => Boolean(passcodeHash),
       getPasscodeGeneration: () => passcodeGeneration,
       isIpKicked: (ip) => isIpKicked(ip),
+      isIpBanned: (ip) => isIpBanned(ip),
       isKnockDenyCoolingDown: (ip) => isKnockDenyCoolingDown(ip),
       getPendingKnockCount: () => pendingKnocks.size,
       addPendingKnock,
@@ -4870,6 +5304,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       resetMeetingDeckByToken,
       getMeetingDeckAsset,
       getMeetingDeckTotalBytes,
+      uploadChatAsset,
+      getChatAsset,
+      getChatAssetTotalBytes,
       dispose,
     };
     rooms.set(id, instance);
@@ -4879,6 +5316,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
   createRoomInstance(DEFAULT_ROOM_ID);
 
   async function validateExistingCustomRoom(existing, requestedRoomId, joinOptions, isSocketOpen) {
+    if (existing.isIpBanned(joinOptions.ip)) {
+      return createJoinRejection(
+        'banned_by_host',
+        'You were banned from this room for this session.',
+        1008,
+      );
+    }
     const initialKickRemainingMs = existing.getKickCooldownRemainingMs(joinOptions.ip);
     if (initialKickRemainingMs > 0) {
       return createJoinRejection(
@@ -4919,6 +5363,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
               'join_rate_limited',
               'Room state changed. Try again shortly.',
               1013,
+            );
+          }
+          if (existing.isIpBanned(joinOptions.ip)) {
+            return createJoinRejection(
+              'banned_by_host',
+              'You were banned from this room for this session.',
+              1008,
             );
           }
           const postScryptKickRemainingMs = existing.getKickCooldownRemainingMs(joinOptions.ip);
@@ -5166,6 +5617,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
             );
             return;
           }
+          if (existing.isIpBanned(ip)) {
+            rejectJoin(
+              socket,
+              1008,
+              'banned_by_host',
+              'You were banned from this room for this session.',
+            );
+            return;
+          }
           if (existing.isIpKicked(ip)) {
             rejectJoin(
               socket,
@@ -5211,6 +5671,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
                 1008,
                 'room_not_locked',
                 'This room is open. You can join directly.',
+              );
+              return;
+            }
+            if (targetRoom.isIpBanned(ip)) {
+              rejectJoin(
+                socket,
+                1008,
+                'banned_by_host',
+                'You were banned from this room for this session.',
               );
               return;
             }
@@ -5528,6 +5997,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return total;
   }
 
+  function uploadChatAsset({ roomId, sessionToken, body }) {
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.uploadChatAsset(sessionToken, body);
+  }
+
+  function getChatAsset({ roomId, assetId, sessionToken }) {
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.getChatAsset(assetId, sessionToken);
+  }
+
+  function getChatAssetMemoryBytes() {
+    let total = 0;
+    for (const roomInstance of rooms.values()) {
+      total += roomInstance.getChatAssetTotalBytes();
+    }
+    return total;
+  }
+
   return {
     close,
     getRoomsSummary,
@@ -5536,5 +6025,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
     resetMeetingDeck,
     getMeetingDeckAsset,
     getMeetingDeckMemoryBytes,
+    uploadChatAsset,
+    getChatAsset,
+    getChatAssetMemoryBytes,
   };
 }
