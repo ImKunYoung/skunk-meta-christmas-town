@@ -14,9 +14,10 @@ import {
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
 import district from '../shared/district.json' with { type: 'json' };
+import { optimizeInstancingAsync } from '../src/city-batching.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
-import { freezeStaticMatrices, optimizeInstancingAsync } from '../src/world.js';
+import { freezeStaticMatrices } from '../src/world.js';
 import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
 
 const rootDir = new URL('../', import.meta.url);

@@ -10,6 +10,7 @@ const indexHtml =
   fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
   fs.readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
 const chatFormatJs = fs.readFileSync(new URL('../src/chat-format.js', import.meta.url), 'utf8');
+const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const hudRosterUiJs = fs.readFileSync(new URL('../src/hud-roster-ui.js', import.meta.url), 'utf8');
 const visitorCardJs = fs.readFileSync(new URL('../src/visitor-card.js', import.meta.url), 'utf8');
 
@@ -65,6 +66,13 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
     '.chat-reply-btn',
     '.chat-react-trigger',
     '.chat-target-clear',
+    '.chat-pinned-summary',
+    '.chat-pinned-toggle',
+    '.chat-pinned-unpin',
+    '.chat-pinned-item-jump',
+    '.chat-reply-quote',
+    '.chat-pin-btn',
+    '.chat-reply-target-clear',
     '.map-toggle',
     '.event-toast-action',
     '.event-toast-dismiss',
@@ -100,6 +108,14 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
   const chatActionsRule = baseCss.match(/(?:^|\n)\.chat-header-actions\s*\{([^}]+)\}/);
   assert.ok(chatActionsRule, 'expected base .chat-header-actions rule');
   assert.match(chatActionsRule[1], /gap:\s*var\(--target-gap\)\s*;/);
+
+  const chatPinnedListRule = baseCss.match(/(?:^|\n)\.chat-pinned-list\s*\{([^}]+)\}/);
+  assert.ok(chatPinnedListRule, 'expected base .chat-pinned-list rule');
+  assert.match(chatPinnedListRule[1], /gap:\s*var\(--target-gap\)\s*;/);
+
+  const chatReplyQuoteRule = baseCss.match(/(?:^|\n)\.chat-reply-quote\s*\{([^}]+)\}/);
+  assert.ok(chatReplyQuoteRule, 'expected base .chat-reply-quote rule');
+  assert.match(chatReplyQuoteRule[1], /margin:\s*0\s+0\s+var\(--target-gap\)\s*;/);
 
   // Narrow-viewport media query must not shrink .wayfinding-btn or .map-toggle below 24px
   const narrow650 = mainStyleCss.match(/@media\s*\(max-width:\s*650px\)\s*\{([\s\S]*?)\n\}/);
@@ -144,7 +160,16 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
   }
   assert.match(chatFormatJs, /replyBtn\.className\s*=\s*'chat-reply-btn target-min'/);
   assert.match(chatFormatJs, /reactTrigger\.className\s*=\s*'chat-react-trigger target-min'/);
+  assert.match(
+    chatFormatJs,
+    /quoteBtn\.className\s*=\s*isQuoteDeleted\s*\?\s*'chat-reply-quote target-min is-deleted'\s*:\s*'chat-reply-quote target-min'/,
+  );
   assert.match(chatFormatJs, /authorBtn\.className\s*=\s*'chat-author-btn'/);
+  assert.match(
+    hudSessionJs,
+    /chatPinnedJumpLatest\.className\s*=\s*'chat-pinned-summary target-min'/,
+  );
+  assert.match(hudSessionJs, /jumpBtn\.className\s*=\s*'chat-pinned-item-jump target-min'/);
   assert.match(hudRosterUiJs, /btn\.className\s*=\s*'roster-btn target-min'/);
   assert.match(visitorCardJs, /volumeReset\.className\s*=\s*'roster-volume-reset target-min'/);
 });
@@ -177,6 +202,13 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
     '.chat-reply-btn',
     '.chat-react-trigger',
     '.chat-target-clear',
+    '.chat-pinned-summary',
+    '.chat-pinned-toggle',
+    '.chat-pinned-unpin',
+    '.chat-pinned-item-jump',
+    '.chat-reply-quote',
+    '.chat-pin-btn',
+    '.chat-reply-target-clear',
     '.emote-btn',
     '.solo-btn-primary',
     '.solo-btn-secondary',
@@ -197,6 +229,10 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
       `expected coarse-pointer touch target rule for ${selector}`,
     );
   }
+
+  const coarsePinnedList = coarseCss.match(/\.chat-pinned-list\s*\{([^}]+)\}/);
+  assert.ok(coarsePinnedList, 'expected coarse-pointer .chat-pinned-list rule');
+  assert.match(coarsePinnedList[1], /gap:\s*var\(--touch-gap\)\s*;/);
 
   const coarseHelpDiagBtn = coarseCss.match(/\.help-diag-btn\s*\{([^}]+)\}/);
   assert.ok(coarseHelpDiagBtn, 'expected coarse-pointer .help-diag-btn rule');

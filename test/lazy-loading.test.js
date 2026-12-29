@@ -43,7 +43,7 @@ import {
   matchesStationSearch,
   matchesVisitorSearch,
 } from '../src/search.js';
-import { createDistrictSystemsLoader } from '../src/world.js';
+import { createDistrictSystemsLoader, createLazyPresentationScreens } from '../src/world.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -920,12 +920,14 @@ test('every key passed to createHudSession in src/main.js is read in src/hud-ses
 test('detectLocaleDataParts registers compact NPC_KO role and loadNpcDialogue merges lines and context lazily', async () => {
   const npc = district.npcs[0];
   const strippedNpc = { id: npc.id, name: npc.name };
+  const npcWithLines = { ...npc, lines: NPC_DIALOGUE_KO[npc.id].lines };
   registerLocaleData(null);
   registerDistrictKoData(null);
   registerNpcDialogue(null);
   try {
     // Fallback to def.lines when neither NPC_KO nor dialogue is loaded
-    assert.deepEqual(localizeNpc(npc, 'ko').lines, npc.lines);
+    assert.deepEqual(localizeNpc(npcWithLines, 'ko').lines, npcWithLines.lines);
+    assert.deepEqual(localizeNpc(npc, 'ko').lines, []);
 
     // Safe fallback for stripped NPC before locale-data-ko loads (district-ko omits npcs)
     registerDistrictKoData({ events: {}, alebrijes: {} });
@@ -935,7 +937,7 @@ test('detectLocaleDataParts registers compact NPC_KO role and loadNpcDialogue me
       lines: [],
     });
 
-    // Registering compact NPC_KO alone detects the 'ko' locale data part and returns role without dialogue
+    // Registering compact NPC_KO alone detects the 'ko' locale data part and preserves def.lines fallback
     registerLocaleData({ NPC_KO: realLocaleDataKo.NPC_KO });
     registerLocaleData(realLocaleDataShared, 'shared');
     assert.equal(hasLocaleData('ko'), true);
@@ -944,6 +946,7 @@ test('detectLocaleDataParts registers compact NPC_KO role and loadNpcDialogue me
     assert.equal(roleOnly.role, realLocaleDataKo.NPC_KO[npc.id].role);
     assert.deepEqual(roleOnly.lines, []);
     assert.equal(roleOnly.context, undefined);
+    assert.deepEqual(localizeNpc(npcWithLines, 'ko').lines, npcWithLines.lines);
 
     // Loading lazy NPC dialogue merges lines and context with the compact role
     await loadNpcDialogue('ko');
@@ -1051,6 +1054,130 @@ test('triggerInteraction awaits loadNpcDialogue, blocks duplicate concurrent cli
   assert.equal(npcAgent.lineCursor, 1);
   assert.equal(toasts.length, 1);
   assert.equal(toasts[0].detail, 'Line 1');
+});
+
+test('triggerInteraction finishes NPC talk after mid-load locale switches, handles rapid switches, guards room leave, and skips empty speech', async () => {
+  const hudSrc = await readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8');
+  const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
+
+  let activeLocale = 'en';
+  const loadedLocales = new Set();
+  const loadRequests = [];
+  const pendingResolvers = new Map();
+  const toasts = [];
+  let nextSpeechText = null;
+  const npcAgent = {
+    def: { id: 'npc-hector' },
+    lineCursor: 0,
+    x: 2,
+    north: 2,
+    floor: 0,
+  };
+
+  const sandbox = {
+    self: { x: 0, north: 0, floor: 0, angle: 0 },
+    activeAction: { type: 'npc', npc: npcAgent },
+    npcTalkPending: false,
+    place: 'Marigold Bridge',
+    regionAt: () => ['Marigold Bridge'],
+    discoveredSpots: new Set(),
+    metNpcs: new Set(),
+    npcs: district.npcs,
+    NPC_TALK_CELEBRATE: {},
+    getLocale: () => activeLocale,
+    hasNpcDialogue: (loc) => loadedLocales.has(loc),
+    loadNpcDialogue: (loc) => {
+      loadRequests.push(loc);
+      return new Promise((resolve) => {
+        pendingResolvers.set(loc, () => {
+          loadedLocales.add(loc);
+          resolve();
+        });
+      });
+    },
+    world: {
+      npcs: {
+        talk(agent) {
+          agent.lineCursor += 1;
+          return {
+            name: 'Héctor',
+            role: activeLocale === 'ko' ? '길잡이 기타리스트' : 'Guide Guitarist',
+            sound: 'guitar',
+            text: nextSpeechText ?? `${activeLocale}:Line ${agent.lineCursor}`,
+          };
+        },
+      },
+      alebrijes: { hasNearby: () => false },
+      celebrate: () => {},
+    },
+    cocoAudio: { playNpcTalkChime: () => {} },
+    persistJournalProgress: () => {},
+    districtMap: { syncProgress: () => {} },
+    t,
+    showToast: (title, detail) => toasts.push({ title, detail }),
+  };
+
+  const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+  // 1. Mid-load locale switch (en -> ko): awaits ko dialogue and completes talk in ko.
+  triggerInteraction();
+  assert.deepEqual(loadRequests, ['en']);
+  assert.equal(sandbox.npcTalkPending, true);
+  activeLocale = 'ko';
+  pendingResolvers.get('en')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(loadRequests, ['en', 'ko']);
+  assert.equal(sandbox.npcTalkPending, true);
+  assert.equal(toasts.length, 0);
+  pendingResolvers.get('ko')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].detail, 'ko:Line 1');
+
+  // 2. Rapid switches (ko -> en -> ko) while loading: clears npcTalkPending cleanly and finishes once stabilized.
+  loadedLocales.clear();
+  loadRequests.length = 0;
+  pendingResolvers.clear();
+  activeLocale = 'ko';
+  triggerInteraction();
+  activeLocale = 'en';
+  pendingResolvers.get('ko')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(loadRequests, ['ko', 'en']);
+  assert.equal(sandbox.npcTalkPending, true);
+  activeLocale = 'ko';
+  pendingResolvers.get('en')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(toasts.length, 2);
+  assert.equal(toasts[1].detail, 'ko:Line 2');
+
+  // 3. Player leaves room (self becomes null) mid-load: clears npcTalkPending and skips finishNpcTalk.
+  loadedLocales.clear();
+  loadRequests.length = 0;
+  pendingResolvers.clear();
+  activeLocale = 'en';
+  triggerInteraction();
+  assert.equal(sandbox.npcTalkPending, true);
+  sandbox.self = null;
+  activeLocale = 'ko';
+  pendingResolvers.get('en')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(loadRequests, ['en']);
+  assert.equal(sandbox.npcTalkPending, false);
+  assert.equal(toasts.length, 2);
+
+  // 4. Empty speech text is skipped without showing a toast or marking NPC met.
+  sandbox.self = { x: 0, north: 0, floor: 0, angle: 0 };
+  sandbox.metNpcs.clear();
+  loadedLocales.add('en');
+  activeLocale = 'en';
+  nextSpeechText = '   ';
+  triggerInteraction();
+  assert.equal(toasts.length, 2);
+  assert.equal(sandbox.metNpcs.size, 0);
 });
 
 test('createDistrictSystemsLoader loads transit and npcs in parallel, applies latest scale/density/locale, reuses instances, and recovers from rejections', async () => {
@@ -1197,5 +1324,181 @@ test('createDistrictSystemsLoader loads transit and npcs in parallel, applies la
   assert.ok(
     mainJs.includes('await world.initDistrict();'),
     'src/main.js openDistrict() must await world.initDistrict() before enabling entry',
+  );
+});
+
+test('createLazyPresentationScreens buffers slide, deck, step, and locale updates before hydration and replays deterministically', async () => {
+  const THREE = await import('three');
+  const { createPresentationScreens } = await import('../src/presentation-screens.js');
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  const canvases = [];
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      const calls = [];
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 0,
+        font: '',
+        createLinearGradient: () => ({ addColorStop() {} }),
+        fillRect() {},
+        strokeRect() {},
+        measureText: (text) => ({ width: String(text).length * 8 }),
+        fillText(text) {
+          calls.push(String(text));
+        },
+        drawImage() {},
+      };
+      const canvas = {
+        width: 0,
+        height: 0,
+        calls,
+        getContext(kind) {
+          assert.equal(kind, '2d');
+          return ctx;
+        },
+      };
+      canvases.push(canvas);
+      return canvas;
+    },
+  };
+
+  try {
+    setLocale('en');
+    const scene = new THREE.Scene();
+    let loadCalls = 0;
+    let resolveLoad;
+    const screens = createLazyPresentationScreens(scene, {
+      loadModule: () => {
+        loadCalls += 1;
+        return new Promise((resolve) => {
+          resolveLoad = resolve;
+        });
+      },
+    });
+
+    // Safe fallback before hydration and no eager load on refreshLocale alone
+    assert.equal(screens.getSlide('meeting-consejo'), null);
+    assert.equal(screens.getSlide('meeting-mirador'), null);
+    assert.deepEqual(screens.getSlides(), {});
+    screens.refreshLocale();
+    assert.equal(loadCalls, 0, 'refreshLocale before hydration must not trigger eager chunk load');
+
+    // Buffer all mutation types before chunk resolves
+    const customDeck = {
+      id: 'deck-alpha',
+      title: 'Q4 Plan',
+      slides: [
+        { kind: 'text', title: 'Custom 1', subtitle: 'Sub 1', bullets: ['A'] },
+        { kind: 'text', title: 'Custom 2', subtitle: 'Sub 2', bullets: ['B'] },
+        { kind: 'text', title: 'Custom 3', subtitle: 'Sub 3', bullets: ['C'] },
+      ],
+    };
+    const slideMap = { 'meeting-consejo': 1, 'meeting-mirador': 2 };
+    screens.setSlides(slideMap);
+    // Mutating caller object after call must not alter buffered replay
+    slideMap['meeting-consejo'] = 0;
+    screens.setDecks(
+      { 'meeting-consejo': customDeck },
+      { 'meeting-consejo': 0, 'meeting-mirador': 2 },
+    );
+    assert.equal(screens.stepSlide('meeting-consejo', 1), null);
+    assert.equal(screens.setSlide('meeting-mirador', 3), null);
+    assert.equal(screens.setDeck('meeting-mirador', null, 1), null);
+    assert.equal(screens.stepSlide('meeting-mirador', 1), null);
+    assert.equal(
+      loadCalls,
+      1,
+      'concurrent pre-hydration mutations must share a single-flight load',
+    );
+    assert.equal(canvases.length, 0, 'no canvases should be created before hydration completes');
+
+    setLocale('ko');
+    screens.refreshLocale();
+
+    resolveLoad({ createPresentationScreens });
+    await screens.ensure();
+
+    assert.equal(canvases.length, 2, 'both meeting room canvases should mount after hydration');
+    const consejo = screens.getSlide('meeting-consejo');
+    const mirador = screens.getSlide('meeting-mirador');
+    assert.equal(consejo.deckId, 'deck-alpha');
+    assert.equal(consejo.index, 1);
+    assert.equal(consejo.title, 'Custom 2');
+    assert.equal(consejo.footer, '슬라이드 2 / 3');
+    assert.equal(mirador.isCustomDeck, false);
+    assert.equal(mirador.index, 2);
+    assert.equal(mirador.footer, '슬라이드 3 / 4');
+    assert.ok(
+      canvases[0].calls.includes('Custom 2'),
+      'expected replayed custom slide title drawn on meeting-consejo canvas',
+    );
+    assert.ok(
+      canvases[1].calls.includes('슬라이드 3 / 4'),
+      'expected replayed localized slide footer drawn on meeting-mirador canvas',
+    );
+
+    // Failure recovery preserves buffered state for retry
+    let attempts = 0;
+    const errors = [];
+    const retryScene = new THREE.Scene();
+    const retryScreens = createLazyPresentationScreens(retryScene, {
+      loadModule: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('simulated screens chunk error');
+        return { createPresentationScreens };
+      },
+      onError: (err) => errors.push(err.message),
+    });
+    retryScreens.setSlide('meeting-consejo', 2);
+    await retryScreens.ensure();
+    assert.deepEqual(errors, ['simulated screens chunk error']);
+    assert.equal(retryScreens.getSlide('meeting-consejo'), null);
+
+    retryScreens.stepSlide('meeting-consejo', 1);
+    await retryScreens.ensure();
+    assert.equal(attempts, 2);
+    assert.equal(retryScreens.getSlide('meeting-consejo').index, 3);
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+  }
+});
+
+test('src/world.js keeps presentation-screens and city-batching dynamic and overlaps city-batching import with ciudad.glb', async () => {
+  const worldJs = await readFile(path.join(rootDir, 'src/world.js'), 'utf8');
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/presentation-screens\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically import ./presentation-screens.js',
+  );
+  assert.equal(
+    /export\s+[\s\S]*?from\s+['"]\.\/presentation-screens\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically re-export ./presentation-screens.js',
+  );
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/city-batching\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically import ./city-batching.js',
+  );
+  assert.equal(
+    /export\s+[\s\S]*?from\s+['"]\.\/city-batching\.js['"]/.test(worldJs),
+    false,
+    'src/world.js must not statically re-export ./city-batching.js',
+  );
+
+  const loadMatch = worldJs.match(/async load\([\s\S]*?finally\s*\{/);
+  assert.ok(loadMatch, 'expected async load() in src/world.js');
+  const loadBody = loadMatch[0];
+  assert.ok(
+    loadBody.includes("import('./city-batching.js')"),
+    'world.load() must dynamically import ./city-batching.js',
+  );
+  assert.ok(
+    loadBody.includes('Promise.all([') && loadBody.includes('promise'),
+    'world.load() must overlap ./city-batching.js import with pendingCity.promise via Promise.all',
   );
 });
