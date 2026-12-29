@@ -192,6 +192,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
       local.quietMode !== undefined && localAvatar.setQuietMode?.(local.quietMode);
       local.handRaised !== undefined && localAvatar.setHandRaised?.(local.handRaised);
       local.isHost !== undefined && localAvatar.setHost?.(local.isHost);
+      local.isCoHost !== undefined && localAvatar.setCoHost?.(local.isCoHost);
       local.emote !== null && localAvatar.triggerEmote?.(local.emote);
       local.bubble !== null && localAvatar.showBubble?.(local.bubble.text, local.bubble.kind);
       syncLocalVisible(getCameraMode() === 'third-person');
@@ -214,6 +215,9 @@ export function createLazyCharacterController(scene, names, options = {}) {
         }
         if (entry.isHost !== undefined) {
           actors.setHost(entry.player.id, entry.isHost);
+        }
+        if (entry.isCoHost !== undefined) {
+          actors.setCoHost(entry.player.id, entry.isCoHost);
         }
         if (entry.voice !== null) {
           actors.setVoice(entry.player.id, entry.voice);
@@ -330,6 +334,13 @@ export function createLazyCharacterController(scene, names, options = {}) {
         pendingLocal.isHost = Boolean(isHost);
       }
     },
+    setLocalCoHost(isCoHost) {
+      if (localAvatar) {
+        localAvatar.setCoHost?.(isCoHost);
+      } else if (pendingLocal) {
+        pendingLocal.isCoHost = Boolean(isCoHost);
+      }
+    },
     add(player) {
       if (!player || player.id === undefined) return;
       if (actors) {
@@ -346,6 +357,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
         quietMode: undefined,
         handRaised: undefined,
         isHost: undefined,
+        isCoHost: undefined,
         bubble: null,
         emote: null,
       });
@@ -418,6 +430,15 @@ export function createLazyCharacterController(scene, names, options = {}) {
       const entry = pendingRemotes.get(id);
       if (!entry) return;
       entry.isHost = Boolean(isHost);
+    },
+    setCoHost(id, isCoHost) {
+      if (actors) {
+        actors.setCoHost(id, isCoHost);
+        return;
+      }
+      const entry = pendingRemotes.get(id);
+      if (!entry) return;
+      entry.isCoHost = Boolean(isCoHost);
     },
     showBubble(id, text, kind = 'chat') {
       if (actors) {
@@ -1549,6 +1570,9 @@ export function createWorld(canvas, names, initialGraphics) {
     setLocalHost(isHost) {
       characters.setLocalHost(isHost);
     },
+    setLocalCoHost(isCoHost) {
+      characters.setLocalCoHost(isCoHost);
+    },
     setVoiceRangeHalo({ micState, photoMode, reducedMotion, privateZone } = {}) {
       if (micState !== undefined) voiceRangeState.micState = micState;
       if (photoMode !== undefined) voiceRangeState.photoMode = Boolean(photoMode);
@@ -1792,6 +1816,9 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     setHost(id, isHost) {
       characters.setHost(id, isHost);
+    },
+    setCoHost(id, isCoHost) {
+      characters.setCoHost(id, isCoHost);
     },
     clearBubble(id) {
       characters.clearBubble(id);

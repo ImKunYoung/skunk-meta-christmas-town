@@ -221,7 +221,12 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     if (!isEntryVisibleInView(entry, { tab, dmPartnerId, selfId })) return false;
     const normalizedQuery = normalizeSearchQuery(query);
     if (!normalizedQuery) return true;
-    return matchesSearchFields(normalizedQuery, [entry.text, entry.name, entry.toName]);
+    return matchesSearchFields(normalizedQuery, [
+      entry.text,
+      entry.name,
+      entry.toName,
+      entry.attachment?.alt,
+    ]);
   }
 
   function appendToBuffer(entry) {
@@ -237,12 +242,21 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     const deletedByHost = deleted && Boolean(entry.deletedByHost);
     const editedAt = !deleted && Number.isFinite(entry.editedAt) ? entry.editedAt : undefined;
     const replyTo = !deleted ? normalizeReplyTo(entry.replyTo) : null;
+    const rawAtt = !deleted && entry.attachment;
+    const attachment =
+      typeof rawAtt?.assetId === 'string' &&
+      rawAtt.assetId &&
+      typeof rawAtt.url === 'string' &&
+      rawAtt.url.startsWith('/api/rooms/')
+        ? { ...rawAtt }
+        : null;
     const stored = {
       ...entry,
       ...(messageId ? { messageId } : {}),
       ...(editedAt !== undefined ? { editedAt } : {}),
       ...(replyTo ? { replyTo } : {}),
-      text: deleted ? '' : entry.text,
+      ...(attachment ? { attachment } : {}),
+      text: deleted ? '' : (entry.text ?? ''),
       deleted,
       deletedByHost,
       reactions: deleted ? {} : normalizeReactionsMap(entry.reactions),
@@ -254,6 +268,9 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     };
     if (!replyTo) {
       delete stored.replyTo;
+    }
+    if (!attachment) {
+      delete stored.attachment;
     }
     const bucket = buffers[channel];
     bucket.push(stored);
@@ -344,6 +361,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
         entry.reactions = {};
         delete entry.editedAt;
         delete entry.replyTo;
+        delete entry.attachment;
       },
       { allowDeleted: true },
     );

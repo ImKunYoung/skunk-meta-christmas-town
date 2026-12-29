@@ -279,6 +279,32 @@ function refreshHostBadgeLocale(label) {
   }
 }
 
+function applyCoHostDataset(label, isCoHost = false) {
+  if (!label.dataset) return;
+  const active = Boolean(isCoHost);
+  const nextVal = String(active);
+  const badge = label.querySelector?.('.avatar-cohost-badge');
+  if (badge) {
+    badge.hidden = !active;
+    badge.textContent = active ? t('roster.coHostBadge') : '';
+    if (active) badge.setAttribute?.('aria-label', t('roster.coHostBadgeAria'));
+    else badge.removeAttribute?.('aria-label');
+  }
+  if (label.dataset.cohost !== nextVal) {
+    label.dataset.cohost = nextVal;
+    invalidateNameplateSize(label);
+  }
+}
+
+function refreshCoHostBadgeLocale(label) {
+  const badge = label.querySelector?.('.avatar-cohost-badge');
+  if (badge && label.dataset?.cohost === 'true') {
+    badge.textContent = t('roster.coHostBadge');
+    badge.setAttribute?.('aria-label', t('roster.coHostBadgeAria'));
+    invalidateNameplateSize(label);
+  }
+}
+
 function createNameplateLabel(names, player, { interactive = false } = {}) {
   const label = document.createElement(interactive ? 'button' : 'span');
   if (interactive) {
@@ -310,6 +336,13 @@ function createNameplateLabel(names, player, { interactive = false } = {}) {
       t('roster.hostBadge'),
       t('roster.hostBadgeAria'),
     );
+    const coHostBadge = document.createElement('span');
+    coHostBadge.className = 'avatar-cohost-badge';
+    coHostBadge.hidden = !player.isCoHost;
+    coHostBadge.textContent = player.isCoHost ? t('roster.coHostBadge') : '';
+    if (player.isCoHost) {
+      coHostBadge.setAttribute?.('aria-label', t('roster.coHostBadgeAria'));
+    }
     const presenceTag = document.createElement('span');
     presenceTag.className = 'avatar-presence-tag';
     presenceTag.hidden = true;
@@ -332,6 +365,7 @@ function createNameplateLabel(names, player, { interactive = false } = {}) {
       presenceDot,
       nameText,
       hostBadge,
+      coHostBadge,
       presenceTag,
       customStatus,
       quietBadge,
@@ -346,6 +380,7 @@ function createNameplateLabel(names, player, { interactive = false } = {}) {
   applyQuietDataset(label, player.quietMode);
   applyHandRaisedDataset(label, player.handRaised);
   applyHostDataset(label, player.isHost);
+  applyCoHostDataset(label, player.isCoHost);
   label.hidden = true;
   names.append(label);
   return label;
@@ -824,11 +859,15 @@ export function createCharacterSystem(scene, names, options = {}) {
       setHost(isHost) {
         applyHostDataset(actor.label, isHost);
       },
+      setCoHost(isCoHost) {
+        applyCoHostDataset(actor.label, isCoHost);
+      },
       refreshLocale() {
         applyPresenceDataset(actor.label, actor);
         refreshQuietBadgeLocale(actor.label);
         refreshHandRaisedBadgeLocale(actor.label);
         refreshHostBadgeLocale(actor.label);
+        refreshCoHostBadgeLocale(actor.label);
       },
       showBubble(text, kind = 'chat') {
         createBubbleDisplay(actor, names, actor.color, text, kind);
@@ -903,6 +942,12 @@ export function createCharacterSystem(scene, names, options = {}) {
     applyHostDataset(actor.label, isHost);
   }
 
+  function setCoHost(id, isCoHost) {
+    const actor = actors.get(id);
+    if (!actor) return;
+    applyCoHostDataset(actor.label, isCoHost);
+  }
+
   function clearBubble(id) {
     const actor = actors.get(id);
     if (!actor) return;
@@ -932,6 +977,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       refreshQuietBadgeLocale(actor.label);
       refreshHandRaisedBadgeLocale(actor.label);
       refreshHostBadgeLocale(actor.label);
+      refreshCoHostBadgeLocale(actor.label);
     }
   }
 
@@ -1167,6 +1213,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     setQuietMode,
     setHandRaised,
     setHost,
+    setCoHost,
     clearBubble,
     refreshLocale,
     setNameplateExpanded,
@@ -1240,11 +1287,16 @@ export function createCharacter(scene, names, player) {
     applyHostDataset(label, isHost);
   }
 
+  function setCoHost(isCoHost) {
+    applyCoHostDataset(label, isCoHost);
+  }
+
   function refreshLocale() {
     applyPresenceDataset(label, presenceState);
     refreshQuietBadgeLocale(label);
     refreshHandRaisedBadgeLocale(label);
     refreshHostBadgeLocale(label);
+    refreshCoHostBadgeLocale(label);
   }
 
   const bubbleState = {
@@ -1336,6 +1388,7 @@ export function createCharacter(scene, names, player) {
     setQuietMode,
     setHandRaised,
     setHost,
+    setCoHost,
     refreshLocale,
     showBubble,
     triggerEmote,

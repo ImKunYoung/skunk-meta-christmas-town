@@ -55,6 +55,9 @@ export function createCityServer(publicOrigin = null, options = {}) {
   let resetMeetingDeck = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckAsset = () => ({ status: 503, error: 'unavailable' });
   let getMeetingDeckMemoryBytes = () => 0;
+  let uploadChatAsset = () => ({ status: 503, error: 'unavailable' });
+  let getChatAsset = () => ({ status: 404, error: 'not_found' });
+  let getChatAssetMemoryBytes = () => 0;
 
   function isSameOriginRequest(req) {
     const { host, origin } = req.headers;
@@ -67,6 +70,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
   }
 
   const deckJsonParser = express.json({ limit: '8mb' });
+  const chatAssetJsonParser = express.json({ limit: '4mb' });
 
   app.get('/api/rooms', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -234,6 +238,53 @@ export function createCityServer(publicOrigin = null, options = {}) {
     res.setHeader('Content-Type', result.asset.mimeType);
     res.send(result.asset.buffer);
   });
+
+  function parseChatAssetBody(req, res, next) {
+    chatAssetJsonParser(req, res, (err) => {
+      if (err) {
+        if (err.type === 'entity.too.large' || err.status === 413) {
+          res.status(413).json({ error: 'image_too_large' });
+          return;
+        }
+        res.status(400).json({ error: 'image_invalid' });
+        return;
+      }
+      next();
+    });
+  }
+
+  app.post(
+    '/api/rooms/:roomId/chat-assets',
+    requireSameOriginDeckRequest,
+    parseChatAssetBody,
+    (req, res) => {
+      const result = uploadChatAsset({
+        roomId: req.params.roomId,
+        sessionToken: res.locals.sessionToken,
+        body: req.body,
+      });
+      res
+        .status(result.status)
+        .json(result.error ? { error: result.error } : { attachment: result.attachment });
+    },
+  );
+
+  app.get('/api/rooms/:roomId/chat-assets/:assetId', (req, res) => {
+    const sessionToken = req.get('x-coco-session-token') ?? '';
+    const result = getChatAsset({
+      roomId: req.params.roomId,
+      assetId: req.params.assetId,
+      sessionToken,
+    });
+    if (!result || result.error || !result.asset) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(result?.status ?? 404).json({ error: result?.error ?? 'not_found' });
+      return;
+    }
+    res.setHeader('Content-Type', result.asset.mimeType);
+    res.setHeader('Cache-Control', 'private, max-age=3600, immutable');
+    res.send(result.asset.buffer);
+  });
   app.use(createStaticMiddleware(distDir));
   const http = createServer(app);
   const roomManager = attachRoom(http, publicOrigin, roomOptions);
@@ -243,10 +294,16 @@ export function createCityServer(publicOrigin = null, options = {}) {
   resetMeetingDeck = roomManager.resetMeetingDeck;
   getMeetingDeckAsset = roomManager.getMeetingDeckAsset;
   getMeetingDeckMemoryBytes = roomManager.getMeetingDeckMemoryBytes;
+  uploadChatAsset = roomManager.uploadChatAsset;
+  getChatAsset = roomManager.getChatAsset;
+  getChatAssetMemoryBytes = roomManager.getChatAssetMemoryBytes;
   return {
     http,
     getMeetingDeckMemoryBytes() {
       return getMeetingDeckMemoryBytes();
+    },
+    getChatAssetMemoryBytes() {
+      return getChatAssetMemoryBytes();
     },
     stop() {
       deckUploadRateByIp.clear();
