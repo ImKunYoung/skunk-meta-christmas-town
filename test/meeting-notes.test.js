@@ -185,6 +185,9 @@ function createFakeMeetingDom() {
     'meeting-notes-meta',
     'meeting-notes-save-state',
     'meeting-notes-lock-notice',
+    'meeting-notes-conflict-banner',
+    'meeting-notes-conflict-text',
+    'meeting-notes-load-latest',
     'meeting-notes-title-input',
     'meeting-notes-body-input',
     'meeting-notes-save',
@@ -197,6 +200,7 @@ function createFakeMeetingDom() {
   byId.get('meeting-timer-body').hidden = true;
   byId.get('meeting-poll-body').hidden = true;
   byId.get('meeting-notes-body').hidden = true;
+  byId.get('meeting-notes-conflict-banner').hidden = true;
   return { doc, byId, getElementById: (id) => byId.get(id) ?? null };
 }
 
@@ -257,6 +261,9 @@ test('MEETING_SLIDE_READER_HTML includes the collapsible notes toggle, inputs, a
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-notes-toggle"/);
   assert.match(MEETING_SLIDE_READER_HTML, /aria-controls="meeting-notes-body"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-notes-body"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-notes-conflict-banner"[^>]*hidden/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-notes-conflict-text"/);
+  assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-notes-load-latest"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-notes-title-input"[^>]*maxlength="100"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-notes-body-input"[^>]*maxlength="2000"/);
   assert.match(MEETING_SLIDE_READER_HTML, /id="meeting-notes-save"/);
@@ -1297,11 +1304,18 @@ test('Meeting Notes tracks draft baseRevision for concurrent conflict detection,
 
   runtime.applyPacket(conflictPacket);
 
-  // Local inputs stay intact, persistent conflict indicator and conflict toast show, autosave stays paused.
+  // Local inputs stay intact, conflict badge/banner and conflict toast show, autosave stays paused.
   assert.equal(byId.get('meeting-notes-title-input').value, 'Alma Draft');
   assert.equal(byId.get('meeting-notes-body-input').value, 'Alma local edits');
   assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'conflict');
+  assert.equal(byId.get('meeting-notes-save-state').textContent, t('meeting.notesStateConflict'));
+  assert.equal(byId.get('meeting-notes-conflict-banner').hidden, false);
+  assert.match(byId.get('meeting-notes-conflict-text').textContent, /Beto/);
   assert.equal(byId.get('meeting-notes-save').disabled, false);
+  assert.equal(byId.get('meeting-notes-save').textContent, t('meeting.notesOverwrite'));
+  assert.equal(byId.get('meeting-notes-save').dataset.conflict, 'true');
+  assert.equal(byId.get('meeting-notes-clear').disabled, true);
+  assert.equal(byId.get('meeting-notes-copy').disabled, false);
   assert.equal(toasts.at(-1).detail, t('meeting.notesConflictToast'));
   assert.equal(announcements.at(-1).opts.dedupeKey, MEETING_NOTES_ANNOUNCE_KEY);
   assert.equal(timers.size, 0);
@@ -1311,7 +1325,7 @@ test('Meeting Notes tracks draft baseRevision for concurrent conflict detection,
   byId.get('meeting-notes-body-input').dispatchEvent({ type: 'input' });
   assert.equal(timers.size, 0);
 
-  // Explicit Save advances baseRevision to 1 and succeeds.
+  // Explicit Save (Overwrite shared notes) advances baseRevision to 1 and succeeds.
   byId.get('meeting-notes-save').click();
   assert.equal(sentPayloads.length, 2);
   assert.equal(sentPayloads[1].payload.baseRevision, 1);
@@ -1326,6 +1340,10 @@ test('Meeting Notes tracks draft baseRevision for concurrent conflict detection,
   runtime.applyPacket(ackForA);
   assert.equal(runtime.controller.isNotesDirty(), false);
   assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'saved');
+  assert.equal(byId.get('meeting-notes-conflict-banner').hidden, true);
+  assert.equal(byId.get('meeting-notes-save').textContent, t('meeting.notesSave'));
+  assert.equal(byId.get('meeting-notes-save').dataset.conflict, undefined);
+  assert.equal(byId.get('meeting-notes-clear').disabled, false);
 
   userA.wire.close();
   userB.wire.close();
@@ -1636,6 +1654,10 @@ test('Meeting Notes preserves offline drafts across hydrateWelcomeSnapshot, repl
   assert.equal(byId.get('meeting-notes-title-input').value, 'Offline Conflict Draft');
   assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'conflict');
   assert.equal(byId.get('meeting-notes-save-state').textContent, t('meeting.notesStateConflict'));
+  assert.equal(byId.get('meeting-notes-conflict-banner').hidden, false);
+  assert.match(byId.get('meeting-notes-conflict-text').textContent, /Beto/);
+  assert.equal(byId.get('meeting-notes-save').textContent, t('meeting.notesOverwrite'));
+  assert.equal(byId.get('meeting-notes-clear').disabled, true);
   assert.equal(toasts.at(-1).detail, t('meeting.notesConflictToast'));
   assert.equal(announcements.at(-1).opts.dedupeKey, MEETING_NOTES_ANNOUNCE_KEY);
 
@@ -1765,6 +1787,172 @@ test('Meeting Notes flushes immediately on spot switch when online, restores off
   assert.equal(byId.get('meeting-notes-title-input').value, 'Mirador Offline Draft');
   assert.equal(byId.get('meeting-notes-body-input').value, 'Keep me safe');
   assert.equal(runtime.controller.isNotesDirty(), true);
+
+  runtime.reset();
+});
+
+test('Meeting Notes conflict banner supports Load latest recovery, Copy Markdown of local draft, zone re-entry persistence, presenter lock hiding, and Korean locale', async () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { byId, getElementById } = createFakeMeetingDom();
+  let activeZone = consejo;
+  const actions = [];
+  const toasts = [];
+  const announcements = [];
+  const copied = [];
+  const timers = new Map();
+  let nextTimerId = 1;
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => activeZone,
+    getSelf: () => ({
+      id: 'p-self',
+      name: 'Alma',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    triggerMeetingNotesAction: (spotId, payload) => {
+      actions.push({ spotId, payload });
+      return true;
+    },
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    announcer: {
+      announcePolite: (text, opts) => announcements.push({ text, opts }),
+      resetKey: () => {},
+    },
+    copyText: async (text) => {
+      copied.push(text);
+    },
+    t,
+    localizeSpot,
+    setTimeoutFn: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeoutFn: (id) => timers.delete(id),
+  });
+
+  runtime.setActiveZone(consejo);
+
+  // User starts editing a local draft.
+  byId.get('meeting-notes-title-input').value = 'Alma Local Title';
+  byId.get('meeting-notes-title-input').dispatchEvent({ type: 'input' });
+  byId.get('meeting-notes-body-input').value = 'Alma local bullets';
+  byId.get('meeting-notes-body-input').dispatchEvent({ type: 'input' });
+  timers.clear();
+
+  // Server sends conflict sync with Marisol's newer revision.
+  runtime.applyPacket({
+    type: 'meeting_notes',
+    action: 'sync',
+    conflict: true,
+    spotId: 'meeting-consejo',
+    notes: {
+      title: 'Marisol Server Title',
+      body: 'Marisol server notes',
+      revision: 3,
+      updatedById: 'p-marisol',
+      updatedByName: 'Marisol',
+      updatedAt: Date.UTC(2026, 11, 27, 14, 14),
+    },
+  });
+
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'conflict');
+  assert.equal(byId.get('meeting-notes-conflict-banner').hidden, false);
+  assert.match(byId.get('meeting-notes-conflict-text').textContent, /Marisol/);
+  assert.equal(byId.get('meeting-notes-load-latest').disabled, false);
+  assert.equal(byId.get('meeting-notes-save').textContent, t('meeting.notesOverwrite'));
+  assert.equal(byId.get('meeting-notes-clear').disabled, true);
+  assert.equal(byId.get('meeting-notes-copy').disabled, false);
+
+  // Copy Markdown copies the local draft while Clear is disabled.
+  byId.get('meeting-notes-copy').click();
+  await Promise.resolve();
+  assert.equal(copied.length, 1);
+  assert.match(copied[0], /## Alma Local Title/);
+  assert.match(copied[0], /Alma local bullets/);
+
+  // Clicking Clear during conflict is ignored and sends no clear packet.
+  byId.get('meeting-notes-clear').click();
+  assert.equal(actions.length, 0);
+
+  // Presenter lock by another participant hides the conflict banner while locked, then restores it on unlock.
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: 'p-marisol',
+    presenterName: 'Marisol',
+  });
+  assert.equal(byId.get('meeting-notes-lock-notice').hidden, false);
+  assert.equal(byId.get('meeting-notes-conflict-banner').hidden, true);
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'conflict');
+
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: null,
+    presenterName: '',
+  });
+  assert.equal(byId.get('meeting-notes-lock-notice').hidden, true);
+  assert.equal(byId.get('meeting-notes-conflict-banner').hidden, false);
+
+  // Leaving and re-entering the meeting zone while unresolved still shows Conflict badge and banner.
+  activeZone = null;
+  runtime.setActiveZone(null);
+  assert.equal(byId.get('meeting-notes-conflict-banner').hidden, true);
+  assert.equal(actions.length, 0);
+
+  activeZone = consejo;
+  runtime.setActiveZone(consejo);
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Alma Local Title');
+  assert.equal(byId.get('meeting-notes-body-input').value, 'Alma local bullets');
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'conflict');
+  assert.equal(byId.get('meeting-notes-conflict-banner').hidden, false);
+  assert.equal(byId.get('meeting-notes-save').textContent, t('meeting.notesOverwrite'));
+
+  // Korean locale renders localized conflict badge, banner, Load latest, and Overwrite labels.
+  setLocale('ko');
+  runtime.refreshLocale();
+  assert.equal(byId.get('meeting-notes-save-state').textContent, t('meeting.notesStateConflict'));
+  assert.equal(byId.get('meeting-notes-load-latest').textContent, t('meeting.notesLoadLatest'));
+  assert.equal(byId.get('meeting-notes-save').textContent, t('meeting.notesOverwrite'));
+  assert.match(byId.get('meeting-notes-conflict-text').textContent, /Marisol/);
+
+  setLocale('en');
+  runtime.refreshLocale();
+
+  // Clicking Load latest replaces inputs with server notes, hides banner, sets Saved badge, and restores autosave.
+  byId.get('meeting-notes-load-latest').click();
+  assert.equal(byId.get('meeting-notes-title-input').value, 'Marisol Server Title');
+  assert.equal(byId.get('meeting-notes-body-input').value, 'Marisol server notes');
+  assert.equal(byId.get('meeting-notes-conflict-banner').hidden, true);
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'saved');
+  assert.equal(byId.get('meeting-notes-save-state').textContent, t('meeting.notesStateSaved'));
+  assert.equal(byId.get('meeting-notes-save').textContent, t('meeting.notesSave'));
+  assert.equal(byId.get('meeting-notes-save').dataset.conflict, undefined);
+  assert.equal(byId.get('meeting-notes-clear').disabled, false);
+  assert.equal(runtime.controller.isNotesDirty(), false);
+  assert.equal(toasts.at(-1).detail, t('meeting.notesLoadedLatestToast'));
+  assert.equal(announcements.at(-1).text, t('meeting.notesLoadedLatestToast'));
+  assert.equal(announcements.at(-1).opts.dedupeKey, MEETING_NOTES_ANNOUNCE_KEY);
+
+  // Future edits resume autosave automatically based on revision 3.
+  byId.get('meeting-notes-body-input').value = 'Marisol server notes\n+ Alma follow-up';
+  byId.get('meeting-notes-body-input').dispatchEvent({ type: 'input' });
+  assert.equal(timers.size, 1);
+  assert.equal(byId.get('meeting-notes-save-state').dataset.state, 'unsaved');
+  const [resumedTimer] = [...timers.values()];
+  timers.clear();
+  resumedTimer.fn();
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].payload.baseRevision, 3);
+  assert.equal(actions[0].payload.body, 'Marisol server notes\n+ Alma follow-up');
 
   runtime.reset();
 });

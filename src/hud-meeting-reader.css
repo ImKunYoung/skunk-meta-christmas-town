@@ -228,6 +228,17 @@
   border-color: #8bf7e8;
   color: #ffffff;
 }
+.meeting-tool-btn-primary[data-conflict="true"] {
+  background: #f5a623;
+  border-color: #ffd080;
+  color: #1a0d00;
+  font-weight: 700;
+}
+.meeting-tool-btn-primary[data-conflict="true"]:hover:not(:disabled) {
+  background: #ffb95f;
+  border-color: #ffe2a8;
+  color: #1a0d00;
+}
 .meeting-slide-lock-btn[hidden],
 .meeting-slide-deck-btn[hidden],
 .meeting-tool-btn[hidden] {
@@ -1005,9 +1016,9 @@
   color: #e4d2ff;
 }
 .meeting-notes-save-state[data-state="conflict"] {
-  background: #3a1724;
-  border-color: #ff7c9c99;
-  color: #ffd0dc;
+  background: #361f0d;
+  border-color: #f5a623cc;
+  color: #ffe2a8;
 }
 .meeting-notes-save-state:empty {
   padding: 0;
@@ -1035,6 +1046,43 @@
 }
 .meeting-notes-lock-notice[hidden] {
   display: none;
+}
+.meeting-notes-conflict-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #2e1d10;
+  border: 1px solid #f5a62399;
+  border-left: 3px solid #f5a623;
+  min-width: 0;
+}
+.meeting-notes-conflict-banner[hidden] {
+  display: none;
+}
+.meeting-notes-conflict-text {
+  margin: 0;
+  flex: 1 1 160px;
+  min-width: 0;
+  color: #fff0d1;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.meeting-notes-load-latest-btn {
+  flex: none;
+  background: #241936;
+  border-color: #f5a623;
+  color: #ffe2a8;
+}
+.meeting-notes-load-latest-btn:hover:not(:disabled) {
+  background: #3b2615;
+  border-color: #ffd080;
+  color: #ffffff;
 }
 .meeting-notes-field {
   display: flex;
@@ -1374,6 +1422,7 @@ html[lang="ko"] .meeting-slide-reader {
   .meeting-poll-options,
   .meeting-poll-option-inputs,
   .meeting-poll-option-row,
+  .meeting-notes-conflict-banner,
   .meeting-board-toolbar,
   .meeting-board-tools,
   .meeting-board-colors,
