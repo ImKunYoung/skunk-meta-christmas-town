@@ -100,6 +100,8 @@ import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.j
 import { setFieldErrorState } from './field-error.js';
 import {
   createBackgroundInertController,
+  findAdjacentEntry,
+  focusElement,
   getFocusableWithin,
   preserveFocusAcrossUpdate,
   restoreFocusBeforeHide,
@@ -8509,61 +8511,103 @@ export function createHudSession(bridge) {
     }
     if (chatPinnedList) {
       const showList = pins.length > 1 && pinnedBarExpanded;
-      if (!showList && !chatPinnedList.hidden) {
-        restoreFocusBeforeHide(chatPinnedList, {
+      const nextEntries = new Map();
+      preserveFocusAcrossUpdate(
+        chatPinnedList,
+        () => {
+          chatPinnedList.hidden = !showList;
+          chatPinnedList.setAttribute('aria-label', t('chat.pinnedListAria'));
+          chatPinnedList.replaceChildren();
+          if (showList) {
+            for (const item of pins) {
+              const li = document.createElement('li');
+              li.className = 'chat-pinned-item';
+              li.dataset.messageId = item.messageId;
+
+              const jumpBtn = document.createElement('button');
+              jumpBtn.type = 'button';
+              jumpBtn.className = 'chat-pinned-item-jump target-min';
+              jumpBtn.setAttribute(
+                'aria-label',
+                t('chat.pinnedJumpAria', { name: item.name ?? '', text: item.text ?? '' }),
+              );
+              if (item.name) {
+                const authorEl = document.createElement('strong');
+                authorEl.className = 'chat-pinned-item-author';
+                authorEl.textContent = `${item.name}: `;
+                if (item.color) authorEl.style.setProperty('--avatar-color', item.color);
+                jumpBtn.append(authorEl);
+              }
+              const snippetEl = document.createElement('span');
+              snippetEl.className = 'chat-pinned-item-text';
+              snippetEl.textContent = item.text;
+              jumpBtn.append(snippetEl);
+              jumpBtn.addEventListener('click', () => {
+                jumpToChatMessage(item.messageId);
+              });
+              li.append(jumpBtn);
+
+              let unpinBtn = null;
+              if (isHost) {
+                unpinBtn = document.createElement('button');
+                unpinBtn.type = 'button';
+                unpinBtn.className = 'chat-pinned-unpin target-min';
+                unpinBtn.textContent = '×';
+                const unpinLabel = t('chat.unpinAria');
+                unpinBtn.setAttribute('aria-label', unpinLabel);
+                unpinBtn.setAttribute('title', unpinLabel);
+                unpinBtn.addEventListener('click', (event) => {
+                  event.stopPropagation();
+                  sendChatPin(item.messageId, false);
+                });
+                li.append(unpinBtn);
+              }
+              nextEntries.set(item.messageId, { jumpBtn, unpinBtn });
+              chatPinnedList.append(li);
+            }
+          }
+        },
+        {
           doc: document,
+          capture: (active) => {
+            const itemEl = active?.closest?.('.chat-pinned-item') ?? null;
+            const messageId = itemEl?.dataset?.messageId ?? null;
+            const isUnpin = Boolean(
+              active?.classList?.contains?.('chat-pinned-unpin') ||
+                active?.closest?.('.chat-pinned-unpin'),
+            );
+            const previousKeys = [];
+            for (const child of chatPinnedList.children ?? []) {
+              const id = child?.dataset?.messageId;
+              if (id) previousKeys.push(id);
+            }
+            return {
+              messageId,
+              role: isUnpin ? 'unpin' : 'jump',
+              previousKeys,
+            };
+          },
+          resolveTarget: (captured) => {
+            if (!showList || chatPinnedList.hidden || !captured?.messageId) return null;
+            const pickButton = (entry) => {
+              if (!entry) return null;
+              if (captured.role === 'unpin') {
+                return entry.unpinBtn ?? entry.jumpBtn ?? null;
+              }
+              return entry.jumpBtn ?? entry.unpinBtn ?? null;
+            };
+            const exact = nextEntries.get(captured.messageId);
+            if (exact) return pickButton(exact);
+            const adjacent = findAdjacentEntry(
+              captured.previousKeys,
+              captured.messageId,
+              nextEntries,
+            );
+            return pickButton(adjacent);
+          },
           candidates: [chatPinnedToggle, chatPinnedJumpLatest, chatLog],
-        });
-      }
-      chatPinnedList.hidden = !showList;
-      chatPinnedList.setAttribute('aria-label', t('chat.pinnedListAria'));
-      chatPinnedList.replaceChildren();
-      if (showList) {
-        for (const item of pins) {
-          const li = document.createElement('li');
-          li.className = 'chat-pinned-item';
-          li.dataset.messageId = item.messageId;
-
-          const jumpBtn = document.createElement('button');
-          jumpBtn.type = 'button';
-          jumpBtn.className = 'chat-pinned-item-jump target-min';
-          jumpBtn.setAttribute(
-            'aria-label',
-            t('chat.pinnedJumpAria', { name: item.name ?? '', text: item.text ?? '' }),
-          );
-          if (item.name) {
-            const authorEl = document.createElement('strong');
-            authorEl.className = 'chat-pinned-item-author';
-            authorEl.textContent = `${item.name}: `;
-            if (item.color) authorEl.style.setProperty('--avatar-color', item.color);
-            jumpBtn.append(authorEl);
-          }
-          const snippetEl = document.createElement('span');
-          snippetEl.className = 'chat-pinned-item-text';
-          snippetEl.textContent = item.text;
-          jumpBtn.append(snippetEl);
-          jumpBtn.addEventListener('click', () => {
-            jumpToChatMessage(item.messageId);
-          });
-          li.append(jumpBtn);
-
-          if (isHost) {
-            const unpinBtn = document.createElement('button');
-            unpinBtn.type = 'button';
-            unpinBtn.className = 'chat-pinned-unpin target-min';
-            unpinBtn.textContent = '×';
-            const unpinLabel = t('chat.unpinAria');
-            unpinBtn.setAttribute('aria-label', unpinLabel);
-            unpinBtn.setAttribute('title', unpinLabel);
-            unpinBtn.addEventListener('click', (event) => {
-              event.stopPropagation();
-              sendChatPin(item.messageId, false);
-            });
-            li.append(unpinBtn);
-          }
-          chatPinnedList.append(li);
-        }
-      }
+        },
+      );
     }
   }
 
@@ -8610,6 +8654,12 @@ export function createHudSession(bridge) {
       announcer.announcePolite(msg, { dedupeKey: 'chat-quote-jump', forceRepeat: true });
       return false;
     }
+    const activeBeforeRerender = document.activeElement ?? null;
+    const hadChatLogFocus = Boolean(
+      activeBeforeRerender &&
+        typeof chatLog?.contains === 'function' &&
+        chatLog.contains(activeBeforeRerender),
+    );
     setChatOpen(true);
     if (typeof chatQuery === 'string' && chatQuery.trim()) {
       clearChatSearch();
@@ -8623,17 +8673,37 @@ export function createHudSession(bridge) {
     }
     const line = findRenderedChatLineById(messageId);
     if (!line) {
+      const activeNow = document.activeElement ?? null;
+      const focusDetached =
+        hadChatLogFocus &&
+        (!activeNow ||
+          activeNow === document.body ||
+          activeNow.isConnected === false ||
+          (typeof document.contains === 'function' && !document.contains(activeNow)));
+      if (focusDetached) {
+        if (!focusElement(chatLog, { doc: document, preventScroll: true })) {
+          focusElement(chatInput, { doc: document, preventScroll: true });
+        }
+      }
       const msg = t('chat.quoteUnavailableStatus');
       showChatStatus(msg);
       announcer.announcePolite(msg, { dedupeKey: 'chat-quote-jump', forceRepeat: true });
       return false;
     }
+    cancelScheduledChatScroll();
     const prefersReducedMotion =
       motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
     line.scrollIntoView?.({
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
       block: 'center',
     });
+    const lineControl = findFocusableChatLineControl(line, document);
+    if (!focusElement(lineControl, { doc: document, preventScroll: true })) {
+      line.setAttribute?.('tabindex', '-1');
+      if (!focusElement(line, { doc: document, preventScroll: true })) {
+        focusElement(chatLog, { doc: document, preventScroll: true });
+      }
+    }
     if (chatJumpHighlightedLine && chatJumpHighlightedLine !== line) {
       chatJumpHighlightedLine.classList.remove('is-jump-highlight');
     }
