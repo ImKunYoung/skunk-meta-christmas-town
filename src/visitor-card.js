@@ -217,6 +217,18 @@ export function createVisitorActionRows(
     );
   }
 
+  const hostCoHostButton = doc.createElement('button');
+  hostCoHostButton.type = 'button';
+  hostCoHostButton.className = 'roster-action roster-host-cohost';
+  hostCoHostButton.textContent = t('moderation.makeCoHost');
+  hostCoHostButton.hidden = true;
+  if (playerName != null) {
+    hostCoHostButton.setAttribute(
+      'aria-label',
+      t('moderation.makeCoHostAria', { name: playerName }),
+    );
+  }
+
   const hostTransferButton = doc.createElement('button');
   hostTransferButton.type = 'button';
   hostTransferButton.className = 'roster-action roster-host-transfer';
@@ -236,7 +248,22 @@ export function createVisitorActionRows(
     hostKickButton.setAttribute('aria-label', t('moderation.kickAria', { name: playerName }));
   }
 
-  hostActionsRow.append(hostMuteButton, hostLowerHandButton, hostTransferButton, hostKickButton);
+  const hostBanButton = doc.createElement('button');
+  hostBanButton.type = 'button';
+  hostBanButton.className = 'roster-action roster-host-ban';
+  hostBanButton.textContent = t('moderation.ban');
+  if (playerName != null) {
+    hostBanButton.setAttribute('aria-label', t('moderation.banAria', { name: playerName }));
+  }
+
+  hostActionsRow.append(
+    hostMuteButton,
+    hostLowerHandButton,
+    hostCoHostButton,
+    hostTransferButton,
+    hostKickButton,
+    hostBanButton,
+  );
   actions.append(socialActionsRow, quietNote, safetyActionsRow, hostActionsRow);
 
   return {
@@ -250,8 +277,10 @@ export function createVisitorActionRows(
     hostActionsRow,
     hostMuteButton,
     hostLowerHandButton,
+    hostCoHostButton,
     hostTransferButton,
     hostKickButton,
+    hostBanButton,
     locateBtn,
     followBtn,
     jumpBtn,
@@ -346,6 +375,12 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
   hostBadge.hidden = true;
 
+  const coHostBadge = doc.createElement('span');
+  coHostBadge.className = 'roster-cohost-badge';
+  coHostBadge.textContent = t('roster.coHostBadge');
+  coHostBadge.setAttribute('aria-label', t('roster.coHostBadgeAria'));
+  coHostBadge.hidden = true;
+
   const presenceBadge = doc.createElement('span');
   presenceBadge.className = 'presence-badge';
   presenceBadge.hidden = true;
@@ -355,7 +390,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   blockedBadge.textContent = t('roster.blockedBadge');
   blockedBadge.hidden = true;
 
-  nameRow.append(nameEl, hostBadge, presenceBadge, blockedBadge);
+  nameRow.append(nameEl, hostBadge, coHostBadge, presenceBadge, blockedBadge);
 
   const customStatusEl = doc.createElement('span');
   customStatusEl.className = 'roster-custom-status';
@@ -395,8 +430,10 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     hostActionsRow,
     hostMuteButton,
     hostLowerHandButton,
+    hostCoHostButton,
     hostTransferButton,
     hostKickButton,
+    hostBanButton,
     locateBtn,
     followBtn,
     jumpBtn,
@@ -423,6 +460,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     dot,
     nameEl,
     hostBadge,
+    coHostBadge,
     presenceBadge,
     customStatusEl,
     areaEl,
@@ -442,8 +480,10 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     hostActionsRow,
     hostMuteButton,
     hostLowerHandButton,
+    hostCoHostButton,
     hostTransferButton,
     hostKickButton,
+    hostBanButton,
     locateBtn,
     followBtn,
     jumpBtn,
@@ -547,6 +587,11 @@ export function syncVisitorHostActions(
   {
     own = false,
     isHost = false,
+    isModerator = Boolean(isHost),
+    targetIsHost = false,
+    targetIsCoHost = false,
+    coHostCount = 0,
+    maxCoHosts = 5,
     refreshStatic = false,
     translate = defaultTranslate,
     focusWorld = null,
@@ -556,7 +601,9 @@ export function syncVisitorHostActions(
   if (!row?.hostActionsRow) return;
   const rowDoc =
     doc ?? row.hostActionsRow.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
-  const showHostActions = !own && Boolean(isHost);
+  const canModeratePeer =
+    !own && (Boolean(isHost) || (Boolean(isModerator) && !targetIsHost && !targetIsCoHost));
+  const showHostActions = canModeratePeer;
   setElementHidden(row.hostActionsRow, !showHostActions, {
     doc: rowDoc,
     candidates: [row.blockButton, row.muteButton, row.closeBtn],
@@ -568,6 +615,8 @@ export function syncVisitorHostActions(
     }
     const muteDisabled = !player?.mic;
     const lowerHandHidden = !player?.handRaised;
+    const ownerOnlyHidden = !isHost;
+    const coHostAtLimit = !targetIsCoHost && coHostCount >= maxCoHosts;
 
     // Enable or reveal controls first so they are focusable candidates before hiding/disabling siblings.
     if (row.hostMuteButton && !muteDisabled) {
@@ -575,6 +624,16 @@ export function syncVisitorHostActions(
     }
     if (row.hostLowerHandButton && !lowerHandHidden) {
       setElementHidden(row.hostLowerHandButton, false, { doc: rowDoc });
+    }
+    if (row.hostCoHostButton && !ownerOnlyHidden) {
+      setElementHidden(row.hostCoHostButton, false, { doc: rowDoc });
+      if (!coHostAtLimit && row.hostCoHostButton.dataset.limitDisabled === 'true') {
+        delete row.hostCoHostButton.dataset.limitDisabled;
+        setElementDisabled(row.hostCoHostButton, false, { doc: rowDoc });
+      }
+    }
+    if (row.hostTransferButton && !ownerOnlyHidden) {
+      setElementHidden(row.hostTransferButton, false, { doc: rowDoc });
     }
 
     if (row.hostMuteButton) {
@@ -584,7 +643,9 @@ export function syncVisitorHostActions(
           candidates: [
             row.hostLowerHandButton,
             row.hostKickButton,
+            row.hostCoHostButton,
             row.hostTransferButton,
+            row.hostBanButton,
             row.blockButton,
             row.muteButton,
             row.closeBtn,
@@ -603,7 +664,9 @@ export function syncVisitorHostActions(
           doc: rowDoc,
           candidates: [
             row.hostKickButton,
+            row.hostCoHostButton,
             row.hostTransferButton,
+            row.hostBanButton,
             row.hostMuteButton,
             row.blockButton,
             row.muteButton,
@@ -617,17 +680,86 @@ export function syncVisitorHostActions(
       row.hostLowerHandButton.setAttribute('aria-label', lowerAria);
       row.hostLowerHandButton.title = lowerAria;
     }
-    syncHostConfirmButton(row.hostTransferButton, player, translate, {
-      labelKey: 'moderation.makeHost',
-      ariaKey: 'moderation.makeHostAria',
-    });
+    if (row.hostCoHostButton) {
+      if (ownerOnlyHidden) {
+        setElementHidden(row.hostCoHostButton, true, {
+          doc: rowDoc,
+          candidates: [
+            row.hostKickButton,
+            row.hostBanButton,
+            row.hostMuteButton,
+            row.blockButton,
+            row.muteButton,
+            row.closeBtn,
+          ],
+          fallback: focusWorld,
+        });
+      } else {
+        if (coHostAtLimit) {
+          row.hostCoHostButton.dataset.limitDisabled = 'true';
+          setElementDisabled(row.hostCoHostButton, true, {
+            doc: rowDoc,
+            candidates: [
+              row.hostTransferButton,
+              row.hostKickButton,
+              row.hostBanButton,
+              row.hostMuteButton,
+              row.blockButton,
+              row.muteButton,
+              row.closeBtn,
+            ],
+            fallback: focusWorld,
+          });
+        }
+        row.hostCoHostButton.dataset.cohost = String(Boolean(targetIsCoHost));
+        const coHostLabel = translate(
+          targetIsCoHost ? 'moderation.removeCoHost' : 'moderation.makeCoHost',
+        );
+        const coHostAria = translate(
+          targetIsCoHost ? 'moderation.removeCoHostAria' : 'moderation.makeCoHostAria',
+          { name: player.name },
+        );
+        row.hostCoHostButton.textContent = coHostLabel;
+        row.hostCoHostButton.setAttribute('aria-label', coHostAria);
+        row.hostCoHostButton.title = coHostAtLimit
+          ? translate('moderation.coHostLimitReached', { max: maxCoHosts })
+          : coHostAria;
+      }
+    }
+    if (row.hostTransferButton) {
+      if (ownerOnlyHidden) {
+        clearHostConfirmDataset(row.hostTransferButton);
+        setElementHidden(row.hostTransferButton, true, {
+          doc: rowDoc,
+          candidates: [
+            row.hostKickButton,
+            row.hostBanButton,
+            row.hostMuteButton,
+            row.blockButton,
+            row.muteButton,
+            row.closeBtn,
+          ],
+          fallback: focusWorld,
+        });
+      } else {
+        syncHostConfirmButton(row.hostTransferButton, player, translate, {
+          labelKey: 'moderation.makeHost',
+          ariaKey: 'moderation.makeHostAria',
+        });
+      }
+    }
     syncHostConfirmButton(row.hostKickButton, player, translate, {
       labelKey: 'moderation.kick',
       ariaKey: 'moderation.kickAria',
     });
+    syncHostConfirmButton(row.hostBanButton, player, translate, {
+      labelKey: 'moderation.ban',
+      ariaKey: 'moderation.banAria',
+    });
   } else {
     clearHostConfirmDataset(row.hostTransferButton);
     clearHostConfirmDataset(row.hostKickButton);
+    clearHostConfirmDataset(row.hostBanButton);
   }
 }
 
@@ -649,12 +781,16 @@ export function bindVisitorControlHandlers(
     syncVisitorVolume,
     requestHostMutePeer = null,
     requestHostLowerHand = null,
+    requestHostSetCoHost = null,
     requestHostTransfer = null,
     requestHostKickPeer = null,
+    requestHostBanPeer = null,
+    isPlayerRoomCoHost = null,
     onBeforeJump,
     onAfterMessage,
     onBeforeTransferHost = null,
     onBeforeKick = null,
+    onBeforeBan = null,
     translate = null,
     announcer = null,
   },
@@ -712,6 +848,15 @@ export function bindVisitorControlHandlers(
     const id = getPeerId();
     if (id) requestHostLowerHand?.(id);
   });
+  controls.hostCoHostButton?.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const currentlyCoHost =
+      typeof isPlayerRoomCoHost === 'function'
+        ? Boolean(isPlayerRoomCoHost(id))
+        : controls.hostCoHostButton.dataset.cohost === 'true';
+    requestHostSetCoHost?.(id, !currentlyCoHost);
+  });
   bindTwoStepHostAction({
     button: controls.hostTransferButton,
     getPeerId,
@@ -739,6 +884,20 @@ export function bindVisitorControlHandlers(
     confirmLabelKey: 'moderation.kickConfirm',
     confirmAriaKey: 'moderation.kickConfirmAria',
     dedupeKey: 'host-kick-confirm',
+  });
+  bindTwoStepHostAction({
+    button: controls.hostBanButton,
+    getPeerId,
+    others,
+    translate,
+    announcer,
+    onBefore: onBeforeBan,
+    onConfirm: requestHostBanPeer,
+    labelKey: 'moderation.ban',
+    ariaKey: 'moderation.banAria',
+    confirmLabelKey: 'moderation.banConfirm',
+    confirmAriaKey: 'moderation.banConfirmAria',
+    dedupeKey: 'host-ban-confirm',
   });
   controls.volumeSlider.addEventListener('input', () => {
     const id = getPeerId();
@@ -830,7 +989,10 @@ export function updateVisitorRowVoice(
     locale,
     activeVoiceRangeSnapshot = null,
     isPlayerRoomHost,
+    isPlayerRoomCoHost = null,
     isHostInCustomRoom,
+    isModeratorInCustomRoom = null,
+    getCoHostCount = null,
     isFollowing,
     focusWorld,
   },
@@ -882,13 +1044,23 @@ export function updateVisitorRowVoice(
     if (refreshStatic && row.quietBadgeText) row.quietBadgeText.textContent = t('hud.quietBadge');
   }
   const isPeerHost = isPlayerRoomHost(player.id);
+  const isPeerCoHost = Boolean(!isPeerHost && isPlayerRoomCoHost?.(player.id));
   const hostStr = String(isPeerHost);
   if (row.item.dataset.host !== hostStr) row.item.dataset.host = hostStr;
+  const coHostStr = String(isPeerCoHost);
+  if (row.item.dataset.cohost !== coHostStr) row.item.dataset.cohost = coHostStr;
   if (row.hostBadge) {
     row.hostBadge.hidden = !isPeerHost;
     if (refreshStatic) {
       row.hostBadge.textContent = t('roster.hostBadge');
       row.hostBadge.setAttribute('aria-label', t('roster.hostBadgeAria'));
+    }
+  }
+  if (row.coHostBadge) {
+    row.coHostBadge.hidden = !isPeerCoHost;
+    if (refreshStatic) {
+      row.coHostBadge.textContent = t('roster.coHostBadge');
+      row.coHostBadge.setAttribute('aria-label', t('roster.coHostBadgeAria'));
     }
   }
   if (row.blockedBadge) {
@@ -944,9 +1116,15 @@ export function updateVisitorRowVoice(
       title: blockAria,
     });
   }
+  const selfIsHost = Boolean(isHostInCustomRoom());
+  const selfIsModerator = isModeratorInCustomRoom ? Boolean(isModeratorInCustomRoom()) : selfIsHost;
   syncVisitorHostActions(row, player, {
     own,
-    isHost: isHostInCustomRoom(),
+    isHost: selfIsHost,
+    isModerator: selfIsModerator,
+    targetIsHost: isPeerHost,
+    targetIsCoHost: isPeerCoHost,
+    coHostCount: typeof getCoHostCount === 'function' ? getCoHostCount() : 0,
     refreshStatic,
     translate: t,
     focusWorld,

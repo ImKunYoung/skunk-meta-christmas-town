@@ -217,17 +217,37 @@
   font-weight: 600;
   cursor: pointer;
 }
+.roster-host-cohost,
+.roster-host-ban {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--control-border);
+  background: #221635e6;
+  color: var(--cream);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
 .roster-host-mute:hover:not(:disabled),
-.roster-host-lower-hand:hover:not(:disabled) {
+.roster-host-lower-hand:hover:not(:disabled),
+.roster-host-cohost:hover:not(:disabled) {
   border-color: #f6ba70a6;
   background: #2f1f48;
 }
-.roster-host-mute:disabled {
+.roster-host-mute:disabled,
+.roster-host-cohost:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.roster-host-lower-hand[hidden] {
+.roster-host-lower-hand[hidden],
+.roster-host-cohost[hidden],
+.roster-host-transfer[hidden] {
   display: none;
+}
+.roster-host-cohost[data-cohost="true"] {
+  border-color: #f6ba7088;
+  background: #362519e6;
+  color: #ffe299;
 }
 .roster-host-kick {
   border-color: var(--control-border-danger);
@@ -241,6 +261,20 @@
 .roster-host-kick[data-confirm="true"] {
   border-color: #ff9c94;
   background: #8c2432;
+  color: #fff3f1;
+}
+.roster-host-ban {
+  border-color: var(--control-border-danger);
+  background: #61121ee6;
+  color: #ffdad6;
+}
+.roster-host-ban:hover {
+  border-color: #ffb4ab;
+  background: #7c1828;
+}
+.roster-host-ban[data-confirm="true"] {
+  border-color: #ff9c94;
+  background: #9e1b2e;
   color: #fff3f1;
 }
 .roster-quiet-note {

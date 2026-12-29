@@ -193,17 +193,87 @@
   min-width: 0;
   gap: 8px;
 }
+.hud-room-host-privacy-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 8px;
+}
+.hud-room-host-privacy-section[hidden] {
+  display: none;
+}
 .hud-room-host-toggles,
 .hud-room-host-moderation {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.hud-room-host-moderation-section {
+.hud-room-host-moderation-section,
+.hud-room-mgmt-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 6px;
+}
+.hud-room-mgmt-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  max-height: 156px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.hud-room-mgmt-list[hidden] {
+  display: none;
+}
+.hud-room-mgmt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid #e9b28629;
+  background: #140e20c7;
+  min-width: 0;
+}
+.hud-room-mgmt-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.hud-room-mgmt-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.hud-room-mgmt-name {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--cream);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.hud-room-mgmt-meta {
+  font-size: 0.68rem;
+  line-height: 1.3;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hud-room-mgmt-action {
+  flex: none;
+  padding: 4px 8px;
+  font-size: 0.7rem;
 }
 .hud-room-toggle-btn {
   flex: 1 1 auto;

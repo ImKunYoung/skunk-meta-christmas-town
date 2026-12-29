@@ -198,21 +198,23 @@ export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-p
     </form>
     <div id="hud-room-host-controls" class="hud-room-host-controls" hidden>
       <div class="hud-room-divider" aria-hidden="true"></div>
-      <div class="room-list-label eyebrow" data-i18n="room.hostControlsLabel">Host privacy controls</div>
-      <div class="hud-room-host-toggles">
-        <button id="hud-room-unlisted-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostUnlistedToggle">Unlisted room</button>
-        <button id="hud-room-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostLockToggle">Lock room</button>
-      </div>
-      <form id="hud-room-host-passcode-form" class="room-custom-group" novalidate>
-        <label for="hud-room-host-passcode-input" class="eyebrow" data-i18n="room.hostPasscodeLabel">Room passcode</label>
-        <div class="room-custom-row">
-          <input id="hud-room-host-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Set or change passcode" data-i18n-placeholder="room.hostPasscodePlaceholder" />
-          <button id="hud-room-host-passcode-save" type="submit" class="room-custom-apply" data-i18n="room.hostPasscodeSave">Save</button>
-          <button id="hud-room-host-passcode-clear" type="button" class="hud-room-secondary-btn" data-i18n="room.hostPasscodeClear" hidden>Clear</button>
+      <div id="hud-room-host-privacy-section" class="hud-room-host-privacy-section">
+        <div class="room-list-label eyebrow" data-i18n="room.hostControlsLabel">Host privacy controls</div>
+        <div class="hud-room-host-toggles">
+          <button id="hud-room-unlisted-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostUnlistedToggle">Unlisted room</button>
+          <button id="hud-room-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostLockToggle">Lock room</button>
         </div>
-        <p id="hud-room-host-passcode-status" class="hud-room-note" data-i18n="room.hostPasscodeActive" hidden>Passcode enabled</p>
-        <p id="hud-room-host-passcode-error" class="room-slug-error" hidden></p>
-      </form>
+        <form id="hud-room-host-passcode-form" class="room-custom-group" novalidate>
+          <label for="hud-room-host-passcode-input" class="eyebrow" data-i18n="room.hostPasscodeLabel">Room passcode</label>
+          <div class="room-custom-row">
+            <input id="hud-room-host-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Set or change passcode" data-i18n-placeholder="room.hostPasscodePlaceholder" />
+            <button id="hud-room-host-passcode-save" type="submit" class="room-custom-apply" data-i18n="room.hostPasscodeSave">Save</button>
+            <button id="hud-room-host-passcode-clear" type="button" class="hud-room-secondary-btn" data-i18n="room.hostPasscodeClear" hidden>Clear</button>
+          </div>
+          <p id="hud-room-host-passcode-status" class="hud-room-note" data-i18n="room.hostPasscodeActive" hidden>Passcode enabled</p>
+          <p id="hud-room-host-passcode-error" class="room-slug-error" hidden></p>
+        </form>
+      </div>
     </div>
     <div class="hud-room-divider" aria-hidden="true"></div>
     <form id="hud-room-custom-form" class="room-custom-group" novalidate>
@@ -248,6 +250,21 @@ export const HOST_MODERATION_CONTROLS_HTML = `
   <p id="hud-room-gather-status" class="hud-room-note" hidden></p>
 </div>
 `;
+
+export const HOST_COHOSTS_AND_BANS_HTML = `
+<div id="hud-room-cohosts-section" class="hud-room-mgmt-section">
+  <div id="hud-room-cohosts-label" class="room-list-label eyebrow"></div>
+  <ul id="hud-room-cohosts-list" class="hud-room-mgmt-list" hidden></ul>
+  <p id="hud-room-cohosts-empty" class="hud-room-note" data-i18n="room.coHostsEmpty">No co-hosts appointed yet.</p>
+</div>
+<div id="hud-room-banned-section" class="hud-room-mgmt-section">
+  <div id="hud-room-banned-label" class="room-list-label eyebrow"></div>
+  <ul id="hud-room-banned-list" class="hud-room-mgmt-list" hidden></ul>
+  <p id="hud-room-banned-empty" class="hud-room-note" data-i18n="room.bannedEmpty">No banned visitors this session.</p>
+</div>
+`;
+
+const MAX_COHOSTS = 5;
 
 export const HOST_TOPIC_CONTROLS_HTML = `
 <form id="hud-room-host-topic-form" class="room-custom-group" novalidate>
@@ -298,6 +315,8 @@ export function createHudRoomSwitcherController({
   onGatherAll = null,
   onMuteAll = null,
   onLowerAllHands = null,
+  onRemoveCoHost = null,
+  onUnbanPeer = null,
   onShowToast = null,
   onAnnounce = null,
   announcer = null,
@@ -337,6 +356,7 @@ export function createHudRoomSwitcherController({
   const knockSendEl = byIdEl('hud-room-knock-send');
   const knockCancelEl = byIdEl('hud-room-knock-cancel');
   const hostControlsEl = byIdEl('hud-room-host-controls');
+  const hostPrivacySectionEl = byIdEl('hud-room-host-privacy-section');
   const unlistedToggleEl = byIdEl('hud-room-unlisted-toggle');
   const lockToggleEl = byIdEl('hud-room-lock-toggle');
   const hostPasscodeFormEl = byIdEl('hud-room-host-passcode-form');
@@ -358,6 +378,19 @@ export function createHudRoomSwitcherController({
   const lowerAllHandsEl = byIdEl('hud-room-lower-all-hands');
   const micsLockToggleEl = byIdEl('hud-room-mics-lock-toggle');
   const chatPauseToggleEl = byIdEl('hud-room-chat-pause-toggle');
+  if (
+    hostControlsEl &&
+    !byIdEl('hud-room-cohosts-section') &&
+    typeof hostControlsEl.insertAdjacentHTML === 'function'
+  ) {
+    hostControlsEl.insertAdjacentHTML('beforeend', HOST_COHOSTS_AND_BANS_HTML);
+  }
+  const coHostsLabelEl = byIdEl('hud-room-cohosts-label');
+  const coHostsListEl = byIdEl('hud-room-cohosts-list');
+  const coHostsEmptyEl = byIdEl('hud-room-cohosts-empty');
+  const bannedLabelEl = byIdEl('hud-room-banned-label');
+  const bannedListEl = byIdEl('hud-room-banned-list');
+  const bannedEmptyEl = byIdEl('hud-room-banned-empty');
   if (
     hostControlsEl &&
     !byIdEl('hud-room-host-topic-form') &&
@@ -738,6 +771,8 @@ export function createHudRoomSwitcherController({
           failKnock({ key: 'room.invalidPasscode', needPasscode: true });
         } else if (packet.code === 'kicked_by_host') {
           failKnock({ key: 'room.kickedError' });
+        } else if (packet.code === 'banned_by_host') {
+          failKnock({ key: 'room.bannedError' });
         } else if (packet.code === 'knock_rate_limited') {
           failKnock({ key: 'knock.rateLimited' });
         } else if (packet.code === 'knock_denied_cooldown') {
@@ -965,6 +1000,8 @@ export function createHudRoomSwitcherController({
           } else {
             fail({ key: 'room.kickedError' });
           }
+        } else if (packet.code === 'banned_by_host') {
+          fail({ key: 'room.bannedError' });
         } else {
           fail({ rawMessage: packet.message || null });
         }
@@ -991,18 +1028,182 @@ export function createHudRoomSwitcherController({
     onAnnounce?.(t('toast.roomSwitchedTitle', { room: roomTitle }), 'room-switch');
   }
 
+  function captureFocusedMgmtAction(listEl, dataAttr) {
+    const doc = getDoc();
+    const active = doc?.activeElement ?? null;
+    if (!listEl || !active || (typeof listEl.contains === 'function' && !listEl.contains(active))) {
+      return null;
+    }
+    const buttons =
+      typeof listEl.querySelectorAll === 'function' ? [...listEl.querySelectorAll('button')] : [];
+    const index = buttons.indexOf(active);
+    const id = active.getAttribute?.(dataAttr) ?? null;
+    return { id, index };
+  }
+
+  function restoreFocusedMgmtAction(listEl, dataAttr, focusState) {
+    if (!focusState || !listEl) return;
+    const buttons =
+      typeof listEl.querySelectorAll === 'function' ? [...listEl.querySelectorAll('button')] : [];
+    const byId = focusState.id
+      ? buttons.find((btn) => btn.getAttribute?.(dataAttr) === focusState.id)
+      : null;
+    if (byId) {
+      byId.focus?.();
+      return;
+    }
+    if (buttons.length > 0) {
+      const nextIndex = Math.min(Math.max(0, focusState.index), buttons.length - 1);
+      buttons[nextIndex]?.focus?.();
+      return;
+    }
+    (muteAllEl || gatherAllEl || summaryEl)?.focus?.();
+  }
+
+  function renderCoHostsAndBans(roomSettings, { isPrimaryHost, sessionName, coHosts }) {
+    const doc = getDoc();
+    const coHostEntries = Array.isArray(coHosts)
+      ? coHosts
+      : Array.isArray(roomSettings?.coHostIds)
+        ? roomSettings.coHostIds.map((id) => ({ id, name: id }))
+        : [];
+    if (coHostsLabelEl) {
+      coHostsLabelEl.textContent = t('room.coHostsLabel', {
+        count: coHostEntries.length,
+        max: MAX_COHOSTS,
+      });
+    }
+    if (coHostsListEl && doc?.createElement) {
+      const focusState = captureFocusedMgmtAction(coHostsListEl, 'data-cohost-remove-id');
+      coHostsListEl.textContent = '';
+      for (const entry of coHostEntries) {
+        const li = doc.createElement('li');
+        li.className = 'hud-room-mgmt-row';
+        li.dataset.playerId = entry.id;
+        const info = doc.createElement('div');
+        info.className = 'hud-room-mgmt-info';
+        const nameRow = doc.createElement('div');
+        nameRow.className = 'hud-room-mgmt-name-row';
+        const nameEl = doc.createElement('span');
+        nameEl.className = 'hud-room-mgmt-name';
+        nameEl.textContent = entry.name || entry.id;
+        const badgeEl = doc.createElement('span');
+        badgeEl.className = 'roster-cohost-badge';
+        badgeEl.textContent = t('roster.coHostBadge');
+        nameRow.append(nameEl, badgeEl);
+        info.append(nameRow);
+        li.append(info);
+        if (isPrimaryHost) {
+          const removeBtn = doc.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'hud-room-secondary-btn hud-room-mgmt-action';
+          removeBtn.setAttribute('data-cohost-remove-id', entry.id);
+          removeBtn.textContent = t('room.coHostRemove');
+          removeBtn.setAttribute(
+            'aria-label',
+            t('room.coHostRemoveAria', { name: entry.name || entry.id }),
+          );
+          li.append(removeBtn);
+        }
+        coHostsListEl.append(li);
+      }
+      coHostsListEl.hidden = coHostEntries.length === 0;
+      restoreFocusedMgmtAction(coHostsListEl, 'data-cohost-remove-id', focusState);
+    }
+    if (coHostsEmptyEl) {
+      coHostsEmptyEl.textContent = t('room.coHostsEmpty');
+      coHostsEmptyEl.hidden = coHostEntries.length > 0;
+    }
+
+    const bannedList = Array.isArray(roomSettings?.bannedList) ? roomSettings.bannedList : [];
+    if (bannedLabelEl) {
+      bannedLabelEl.textContent = t('room.bannedLabel', { count: bannedList.length });
+    }
+    if (bannedListEl && doc?.createElement) {
+      const focusState = captureFocusedMgmtAction(bannedListEl, 'data-unban-id');
+      bannedListEl.textContent = '';
+      for (const entry of bannedList) {
+        const li = doc.createElement('li');
+        li.className = 'hud-room-mgmt-row';
+        li.dataset.banId = entry.banId;
+        const info = doc.createElement('div');
+        info.className = 'hud-room-mgmt-info';
+        const nameEl = doc.createElement('span');
+        nameEl.className = 'hud-room-mgmt-name';
+        nameEl.textContent = entry.name || entry.banId;
+        const metaEl = doc.createElement('span');
+        metaEl.className = 'hud-room-mgmt-meta';
+        const byDisplay =
+          entry.byName && sessionName && entry.byName === sessionName
+            ? t('room.bannedByYou')
+            : entry.byName || t('roster.hostBadge');
+        metaEl.textContent = t('room.bannedMeta', { byName: byDisplay });
+        info.append(nameEl, metaEl);
+        const unbanBtn = doc.createElement('button');
+        unbanBtn.type = 'button';
+        unbanBtn.className = 'hud-room-secondary-btn hud-room-mgmt-action';
+        unbanBtn.setAttribute('data-unban-id', entry.banId);
+        unbanBtn.textContent = t('room.unban');
+        unbanBtn.setAttribute(
+          'aria-label',
+          t('room.unbanAria', { name: entry.name || entry.banId }),
+        );
+        li.append(info, unbanBtn);
+        bannedListEl.append(li);
+      }
+      bannedListEl.hidden = bannedList.length === 0;
+      restoreFocusedMgmtAction(bannedListEl, 'data-unban-id', focusState);
+    }
+    if (bannedEmptyEl) {
+      bannedEmptyEl.textContent = t('room.bannedEmpty');
+      bannedEmptyEl.hidden = bannedList.length > 0;
+    }
+  }
+
   function renderHostControls(activeRoomId, roomSettings, { announceHostPasscode = false } = {}) {
     if (!hostControlsEl) return;
-    const isHostInCustom = !isAutoOverflowRoom(activeRoomId) && Boolean(roomSettings?.isHost);
-    setElementHidden(hostControlsEl, !isHostInCustom, {
+    const isCustomRoom = !isAutoOverflowRoom(activeRoomId);
+    const isPrimaryHost = isCustomRoom && Boolean(roomSettings?.isHost);
+    const isCoHost = isCustomRoom && !isPrimaryHost && Boolean(roomSettings?.isCoHost);
+    const isModeratorInCustom = isPrimaryHost || isCoHost;
+    setElementHidden(hostControlsEl, !isModeratorInCustom, {
       doc: getDoc(),
       candidates: [inputEl, summaryEl],
     });
-    if (!isHostInCustom) {
+    if (!isModeratorInCustom) {
       pendingHostPasscodeAction = null;
       clearGatherCooldown();
       clearHostPasscodeError();
       return;
+    }
+    if (hostPrivacySectionEl) {
+      setElementHidden(hostPrivacySectionEl, !isPrimaryHost, {
+        doc: getDoc(),
+        candidates: [gatherAllEl, muteAllEl, summaryEl],
+      });
+    } else {
+      setElementHidden(unlistedToggleEl, !isPrimaryHost, {
+        doc: getDoc(),
+        candidates: [gatherAllEl, muteAllEl, summaryEl],
+      });
+      setElementHidden(lockToggleEl, !isPrimaryHost, {
+        doc: getDoc(),
+        candidates: [gatherAllEl, muteAllEl, summaryEl],
+      });
+      setElementHidden(hostPasscodeFormEl, !isPrimaryHost, {
+        doc: getDoc(),
+        candidates: [gatherAllEl, muteAllEl, summaryEl],
+      });
+    }
+    if (hostTopicFormEl) {
+      setElementHidden(hostTopicFormEl, !isPrimaryHost, {
+        doc: getDoc(),
+        candidates: [gatherAllEl, muteAllEl, summaryEl],
+      });
+    }
+    if (!isPrimaryHost) {
+      pendingHostPasscodeAction = null;
+      clearHostPasscodeError();
     }
     const isUnlisted = Boolean(roomSettings?.unlisted);
     const isLocked = Boolean(roomSettings?.locked);
@@ -1010,58 +1211,60 @@ export function createHudRoomSwitcherController({
     const isChatPaused = Boolean(roomSettings?.chatPaused);
     const hasPasscode = Boolean(roomSettings?.hasPasscode);
     const currentTopic = typeof roomSettings?.topic === 'string' ? roomSettings.topic : '';
-    if (unlistedToggleEl) {
-      unlistedToggleEl.setAttribute('aria-pressed', String(isUnlisted));
-      unlistedToggleEl.classList.toggle('is-active', isUnlisted);
-    }
-    if (lockToggleEl) {
-      lockToggleEl.setAttribute('aria-pressed', String(isLocked));
-      lockToggleEl.classList.toggle('is-active', isLocked);
-    }
-    setElementHidden(hostPasscodeClearEl, !hasPasscode, {
-      doc: getDoc(),
-      candidates: [hostPasscodeInputEl, lockToggleEl, summaryEl],
-    });
-    if (hostPasscodeStatusEl) {
-      hostPasscodeStatusEl.hidden = !hasPasscode;
-    }
-    if (announceHostPasscode && pendingHostPasscodeAction) {
-      if (pendingHostPasscodeAction === 'save' && hasPasscode) {
-        pendingHostPasscodeAction = null;
-        clearHostPasscodeError();
-        if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
-        announcer?.announcePolite(t('room.hostPasscodeSaved'), {
-          dedupeKey: 'hud-room-host-passcode',
-          forceRepeat: true,
-        });
-      } else if (pendingHostPasscodeAction === 'clear' && !hasPasscode) {
-        pendingHostPasscodeAction = null;
-        clearHostPasscodeError();
-        if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
-        announcer?.announcePolite(t('room.hostPasscodeCleared'), {
-          dedupeKey: 'hud-room-host-passcode',
-          forceRepeat: true,
-        });
+    if (isPrimaryHost) {
+      if (unlistedToggleEl) {
+        unlistedToggleEl.setAttribute('aria-pressed', String(isUnlisted));
+        unlistedToggleEl.classList.toggle('is-active', isUnlisted);
       }
-    }
-    if (hostTopicLabelEl) {
-      hostTopicLabelEl.textContent = t('room.hostTopicLabel');
-    }
-    if (hostTopicInputEl) {
-      hostTopicInputEl.placeholder = t('room.hostTopicPlaceholder');
-      if (globalThis.document?.activeElement !== hostTopicInputEl) {
-        hostTopicInputEl.value = currentTopic;
+      if (lockToggleEl) {
+        lockToggleEl.setAttribute('aria-pressed', String(isLocked));
+        lockToggleEl.classList.toggle('is-active', isLocked);
       }
-    }
-    if (hostTopicSaveEl) {
-      hostTopicSaveEl.textContent = t('room.hostTopicSave');
-    }
-    if (hostTopicClearEl) {
-      hostTopicClearEl.textContent = t('room.hostTopicClear');
-      setElementHidden(hostTopicClearEl, !currentTopic, {
+      setElementHidden(hostPasscodeClearEl, !hasPasscode, {
         doc: getDoc(),
-        candidates: [hostTopicInputEl, hostTopicSaveEl, summaryEl],
+        candidates: [hostPasscodeInputEl, lockToggleEl, summaryEl],
       });
+      if (hostPasscodeStatusEl) {
+        hostPasscodeStatusEl.hidden = !hasPasscode;
+      }
+      if (announceHostPasscode && pendingHostPasscodeAction) {
+        if (pendingHostPasscodeAction === 'save' && hasPasscode) {
+          pendingHostPasscodeAction = null;
+          clearHostPasscodeError();
+          if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
+          announcer?.announcePolite(t('room.hostPasscodeSaved'), {
+            dedupeKey: 'hud-room-host-passcode',
+            forceRepeat: true,
+          });
+        } else if (pendingHostPasscodeAction === 'clear' && !hasPasscode) {
+          pendingHostPasscodeAction = null;
+          clearHostPasscodeError();
+          if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
+          announcer?.announcePolite(t('room.hostPasscodeCleared'), {
+            dedupeKey: 'hud-room-host-passcode',
+            forceRepeat: true,
+          });
+        }
+      }
+      if (hostTopicLabelEl) {
+        hostTopicLabelEl.textContent = t('room.hostTopicLabel');
+      }
+      if (hostTopicInputEl) {
+        hostTopicInputEl.placeholder = t('room.hostTopicPlaceholder');
+        if (globalThis.document?.activeElement !== hostTopicInputEl) {
+          hostTopicInputEl.value = currentTopic;
+        }
+      }
+      if (hostTopicSaveEl) {
+        hostTopicSaveEl.textContent = t('room.hostTopicSave');
+      }
+      if (hostTopicClearEl) {
+        hostTopicClearEl.textContent = t('room.hostTopicClear');
+        setElementHidden(hostTopicClearEl, !currentTopic, {
+          doc: getDoc(),
+          candidates: [hostTopicInputEl, hostTopicSaveEl, summaryEl],
+        });
+      }
     }
     if (hostModerationLabelEl) {
       hostModerationLabelEl.textContent = t('room.hostModerationLabel');
@@ -1085,6 +1288,12 @@ export function createHudRoomSwitcherController({
       chatPauseToggleEl.setAttribute('aria-pressed', String(isChatPaused));
       chatPauseToggleEl.classList.toggle('is-active', isChatPaused);
     }
+    const state = getState?.() ?? {};
+    renderCoHostsAndBans(roomSettings, {
+      isPrimaryHost,
+      sessionName: state.sessionName ?? '',
+      coHosts: state.coHosts ?? null,
+    });
     syncGatherCooldownUI();
   }
 
@@ -1319,6 +1528,22 @@ export function createHudRoomSwitcherController({
   chatPauseToggleEl?.addEventListener('click', () => {
     const current = Boolean(getState()?.roomSettings?.chatPaused);
     onUpdateRoomSettings?.({ chatPaused: !current });
+  });
+
+  coHostsListEl?.addEventListener('click', (event) => {
+    const btn = event.target?.closest?.('[data-cohost-remove-id]');
+    const targetId = btn?.getAttribute?.('data-cohost-remove-id');
+    if (targetId) {
+      onRemoveCoHost?.(targetId);
+    }
+  });
+
+  bannedListEl?.addEventListener('click', (event) => {
+    const btn = event.target?.closest?.('[data-unban-id]');
+    const banId = btn?.getAttribute?.('data-unban-id');
+    if (banId) {
+      onUnbanPeer?.(banId);
+    }
   });
 
   hostPasscodeFormEl?.addEventListener('submit', (event) => {

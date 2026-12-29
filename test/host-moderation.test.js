@@ -878,8 +878,10 @@ test('syncVisitorHostActions keeps focus inside Visitor Action Card using closeB
   syncVisitorHostActions(card, peer, { own: false, isHost: true, translate: t, focusWorld, doc });
 
   // 1. Hiding hostLowerHandButton when other row buttons are disabled moves focus to card.closeBtn
+  card.hostCoHostButton.disabled = true;
   card.hostTransferButton.disabled = true;
   card.hostKickButton.disabled = true;
+  card.hostBanButton.disabled = true;
   card.blockButton.disabled = true;
   card.muteButton.hidden = true;
   card.hostLowerHandButton.focus();
