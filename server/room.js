@@ -4042,6 +4042,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return sum;
     }
 
+    function authorizeChatAssetUpload(sessionToken) {
+      const entry = findPeerBySessionToken(sessionToken);
+      if (!entry) return { status: 401, error: 'unauthorized' };
+      if (!hasToken(entry.peer.rateLimits.chatUpload)) {
+        return { status: 429, error: 'rate_limited' };
+      }
+      return { status: 200 };
+    }
+
     function uploadChatAsset(sessionToken, body) {
       const entry = findPeerBySessionToken(sessionToken);
       if (!entry) return { status: 401, error: 'unauthorized' };
@@ -5932,6 +5941,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       resetMeetingDeckByToken,
       getMeetingDeckAsset,
       getMeetingDeckTotalBytes,
+      authorizeChatAssetUpload,
       uploadChatAsset,
       getChatAsset,
       getChatAssetTotalBytes,
@@ -6595,6 +6605,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return total;
   }
 
+  function authorizeChatAssetUpload({ roomId, sessionToken }) {
+    if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
+      return { status: 401, error: 'unauthorized' };
+    }
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.authorizeChatAssetUpload(sessionToken);
+  }
+
   function uploadChatAsset({ roomId, sessionToken, body }) {
     const resolved = resolveMeetingDeckRoom(roomId);
     if (!resolved.ok) return resolved.response;
@@ -6623,6 +6642,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     resetMeetingDeck,
     getMeetingDeckAsset,
     getMeetingDeckMemoryBytes,
+    authorizeChatAssetUpload,
     uploadChatAsset,
     getChatAsset,
     getChatAssetMemoryBytes,
