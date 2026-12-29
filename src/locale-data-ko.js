@@ -680,6 +680,26 @@ export const SPOT_KO = {
     subtitle: '최상층 동쪽 카사 · 별빛 등불 화로 성소',
     action: '정상 화롯방 촛불 밝히기',
   },
+  'casa-w2-hearth': {
+    name: '서쪽 2층 테라스 화롯방',
+    subtitle: '서쪽 2층 테라스 카사 · 따뜻한 돌화로 쉼터',
+    action: '서쪽 테라스 화로 곁에서 몸 녹이기',
+  },
+  'casa-e2-hearth': {
+    name: '동쪽 2층 테라스 화롯방',
+    subtitle: '동쪽 2층 테라스 카사 · 쌍등불 화로 사랑방',
+    action: '동쪽 테라스 화로 불꽃 돌보기',
+  },
+  'casa-alebrijes-hearth': {
+    name: '알레브리헤 길 화로 사랑방',
+    subtitle: '알레브리헤 오솔길 카사 · 기타 선율 화롯방',
+    action: '알레브리헤 길 화로 기타 화음 감상하기',
+  },
+  'casa-panteon-hearth': {
+    name: '판테온 길 화로 성소',
+    subtitle: '판테온 길목 카사 · 마리골드 촛불 성소',
+    action: '판테온 길 화로 촛불 밝히기',
+  },
 };
 
 export const BENCH_LABEL_KO = {
@@ -861,4 +881,8 @@ export const BENCH_NAME_KO = {
   'casa-reloj-hearth-bench': '시계 골목 카사 화롯방 벤치',
   'casa-w6-hearth-bench': '서쪽 6층 정상 카사 화롯방 벤치',
   'casa-e6-hearth-bench': '동쪽 6층 정상 카사 화롯방 벤치',
+  'casa-w2-hearth-bench': '서쪽 2층 카사 화롯방 벤치',
+  'casa-e2-hearth-bench': '동쪽 2층 카사 화롯방 벤치',
+  'casa-alebrijes-hearth-bench': '알레브리헤 길 카사 화롯방 벤치',
+  'casa-panteon-hearth-bench': '판테온 길 카사 화로 벤치',
 };
