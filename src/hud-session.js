@@ -1329,6 +1329,9 @@ export function createHudSession(bridge) {
       world?.setMeetingDeck?.(packet.spotId, nextDeck, nextIndex);
     }
     const needsFeedback = isMeetingPacketNearSelf(packet);
+    if (packet.type === 'meeting_pointer' && !needsFeedback && !privateZoneHud.getActiveZone()) {
+      return;
+    }
     meetingBuffer.enqueue(packet, {
       receivedAt: Date.now(),
       allowFeedback: needsFeedback,
@@ -5270,6 +5273,12 @@ export function createHudSession(bridge) {
           persistJournalProgress();
           districtMap?.syncProgress();
         }
+        if (npcId) {
+          const activeWaypoint = districtMap?.getWaypoint?.();
+          if (activeWaypoint?.kind === 'npc' && activeWaypoint.id === npcId) {
+            districtMap.clearWaypoint?.();
+          }
+        }
         const completedAllNpcs =
           firstTime && totalNpcs > 0 && prevMetCount < totalNpcs && metNpcs.size === totalNpcs;
         const soundKind = speech.sound ?? speech.prop;
@@ -5464,6 +5473,7 @@ export function createHudSession(bridge) {
           getSelf: () => self,
           getOthers: () => others,
           getNpcs: () => world.npcs?.getAgents() ?? [],
+          getNpcById: (id) => world.npcs?.getAgentById?.(id) ?? null,
           getAlebrijes: () => world.alebrijes?.getPositions?.() ?? [],
           isPeerBlocked: (id) => blockedPeers.has(id),
           discoveredSpots,

@@ -498,8 +498,6 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   };
 }
 
-const HOST_CONFIRM_TIMEOUT_MS = 4000;
-
 function clearHostConfirmDataset(button) {
   if (!button) return;
   delete button.dataset.confirm;
@@ -524,6 +522,7 @@ function bindTwoStepHostAction({
   others,
   translate,
   announcer,
+  onArm = null,
   onBefore,
   onConfirm,
   labelKey,
@@ -531,16 +530,12 @@ function bindTwoStepHostAction({
   confirmLabelKey,
   confirmAriaKey,
   dedupeKey,
-  timeoutMs = HOST_CONFIRM_TIMEOUT_MS,
+  cancelDedupeKey = `${dedupeKey}-cancel`,
 }) {
-  if (!button) return;
-  let confirmTimer = null;
+  if (!button) return () => {};
 
   function clearConfirm() {
-    if (confirmTimer !== null) {
-      clearTimeout(confirmTimer);
-      confirmTimer = null;
-    }
+    if (button.dataset.confirm !== 'true' && button.dataset.confirmId === undefined) return;
     clearHostConfirmDataset(button);
     const id = getPeerId();
     const live = id ? others.get(id) : null;
@@ -561,10 +556,7 @@ function bindTwoStepHostAction({
       onConfirm?.(id);
       return;
     }
-    if (confirmTimer !== null) {
-      clearTimeout(confirmTimer);
-      confirmTimer = null;
-    }
+    onArm?.();
     const live = others.get(id);
     button.dataset.confirm = 'true';
     button.dataset.confirmId = id;
@@ -574,11 +566,27 @@ function bindTwoStepHostAction({
       button.setAttribute('aria-label', aria);
       announcer?.announcePolite?.(aria, { dedupeKey, forceRepeat: true });
     }
-    confirmTimer = setTimeout(() => {
-      confirmTimer = null;
-      clearConfirm();
-    }, timeoutMs);
   });
+
+  button.addEventListener('keydown', (event) => {
+    if (event?.key !== 'Escape' || button.dataset.confirm !== 'true') return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    clearConfirm();
+    if (translate) {
+      announcer?.announcePolite?.(translate('moderation.confirmCancelled'), {
+        dedupeKey: cancelDedupeKey,
+        forceRepeat: true,
+      });
+    }
+  });
+
+  button.addEventListener('blur', () => {
+    if (button.dataset.confirm !== 'true') return;
+    clearConfirm();
+  });
+
+  return clearConfirm;
 }
 
 export function syncVisitorHostActions(
@@ -857,12 +865,19 @@ export function bindVisitorControlHandlers(
         : controls.hostCoHostButton.dataset.cohost === 'true';
     requestHostSetCoHost?.(id, !currentlyCoHost);
   });
-  bindTwoStepHostAction({
+  let clearTransferConfirm = () => {};
+  let clearKickConfirm = () => {};
+  let clearBanConfirm = () => {};
+  clearTransferConfirm = bindTwoStepHostAction({
     button: controls.hostTransferButton,
     getPeerId,
     others,
     translate,
     announcer,
+    onArm: () => {
+      clearKickConfirm();
+      clearBanConfirm();
+    },
     onBefore: onBeforeTransferHost,
     onConfirm: requestHostTransfer,
     labelKey: 'moderation.makeHost',
@@ -871,12 +886,16 @@ export function bindVisitorControlHandlers(
     confirmAriaKey: 'moderation.makeHostConfirmAria',
     dedupeKey: 'host-transfer-confirm',
   });
-  bindTwoStepHostAction({
+  clearKickConfirm = bindTwoStepHostAction({
     button: controls.hostKickButton,
     getPeerId,
     others,
     translate,
     announcer,
+    onArm: () => {
+      clearTransferConfirm();
+      clearBanConfirm();
+    },
     onBefore: onBeforeKick,
     onConfirm: requestHostKickPeer,
     labelKey: 'moderation.kick',
@@ -885,12 +904,16 @@ export function bindVisitorControlHandlers(
     confirmAriaKey: 'moderation.kickConfirmAria',
     dedupeKey: 'host-kick-confirm',
   });
-  bindTwoStepHostAction({
+  clearBanConfirm = bindTwoStepHostAction({
     button: controls.hostBanButton,
     getPeerId,
     others,
     translate,
     announcer,
+    onArm: () => {
+      clearTransferConfirm();
+      clearKickConfirm();
+    },
     onBefore: onBeforeBan,
     onConfirm: requestHostBanPeer,
     labelKey: 'moderation.ban',

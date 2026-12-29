@@ -5195,6 +5195,89 @@ test('triggerInteraction in src/hud-session.js records met residents from agent 
   assert.equal(syncProgressCalls, 2);
 });
 
+test('triggerInteraction clears matching active NPC waypoint on both first-time and repeat talks without clearing unrelated waypoints', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function triggerInteraction\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected triggerInteraction in src/hud-session.js');
+
+  const metNpcs = new Set();
+  const discoveredSpots = new Set();
+  let activeWaypoint = { kind: 'npc', id: 'resident-frida', title: 'Barista Frida' };
+  let clearCalls = 0;
+
+  const npcAgent = {
+    def: { id: 'resident-frida' },
+    lineCursor: 0,
+    x: 12,
+    north: -4,
+    floor: 0,
+  };
+
+  const sandbox = {
+    self: { x: 10, north: -4, floor: 0, angle: 0 },
+    activeAction: { type: 'npc', npc: npcAgent },
+    place: 'Plaza of Memories',
+    regionAt: () => ['Café Marigold'],
+    discoveredSpots,
+    metNpcs,
+    npcs: new Array(85).fill(null),
+    NPC_TALK_CELEBRATE: { guitar: 'petal_whirl' },
+    world: {
+      npcs: {
+        talk(agent) {
+          agent.lineCursor += 1;
+          return {
+            name: 'Barista Frida',
+            role: 'Coffee Maker',
+            sound: 'guitar',
+            text: agent.lineCursor === 1 ? 'Welcome!' : 'Good to see you again!',
+          };
+        },
+      },
+      alebrijes: { hasNearby: () => false },
+      celebrate() {},
+    },
+    cocoAudio: { playNpcTalkChime() {} },
+    persistJournalProgress() {},
+    districtMap: {
+      syncProgress() {},
+      getWaypoint: () => activeWaypoint,
+      clearWaypoint: () => {
+        clearCalls += 1;
+        activeWaypoint = null;
+      },
+    },
+    t,
+    showToast() {},
+  };
+
+  const triggerInteraction = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+  // First-time talk clears matching NPC waypoint
+  triggerInteraction();
+  assert.equal(metNpcs.has('resident-frida'), true);
+  assert.equal(clearCalls, 1);
+  assert.equal(activeWaypoint, null);
+
+  // Repeat talk also clears matching NPC waypoint
+  activeWaypoint = { kind: 'npc', id: 'resident-frida', title: 'Barista Frida' };
+  triggerInteraction();
+  assert.equal(clearCalls, 2);
+  assert.equal(activeWaypoint, null);
+
+  // Waypoint to a different NPC is preserved
+  activeWaypoint = { kind: 'npc', id: 'resident-other', title: 'Other Resident' };
+  triggerInteraction();
+  assert.equal(clearCalls, 2);
+  assert.equal(activeWaypoint?.id, 'resident-other');
+
+  // Waypoint to a non-NPC entity with the same id is preserved
+  activeWaypoint = { kind: 'spot', id: 'resident-frida', title: 'Spot' };
+  triggerInteraction();
+  assert.equal(clearCalls, 2);
+  assert.equal(activeWaypoint?.kind, 'spot');
+});
+
 test('invite-share modal supports idempotent mount, scope toggle, QR updates, room notices, focus trap, clipboard fallback, and conditional navigator.share', async () => {
   assert.ok(INVITE_SHARE_MODAL_HTML.includes('id="invite-share-modal"'));
   assert.ok(INVITE_SHARE_MODAL_HTML.includes('role="dialog"'));
