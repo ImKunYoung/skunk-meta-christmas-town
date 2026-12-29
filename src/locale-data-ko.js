@@ -629,6 +629,26 @@ export const SPOT_KO = {
     subtitle: '상층 테라스 촛불 방 · 고요한 별빛 쉼터',
     action: '별빛 서재 촛불 밝히기',
   },
+  'casa-linternas-hearth': {
+    name: '등불 길 화로 사랑방',
+    subtitle: '등불 길 카사 · 쌍등불 돌화로 쉼터',
+    action: '등불 길 화로 불꽃 돌보기',
+  },
+  'casa-acantilado-n-hearth': {
+    name: '북쪽 절벽 전망 화롯방',
+    subtitle: '북쪽 절벽 카사 · 따뜻한 불꽃 안식처',
+    action: '절벽 화로 곁에서 몸 녹이기',
+  },
+  'casa-arco-e-hearth': {
+    name: '동쪽 별빛 아치 화로 성소',
+    subtitle: '별빛 아치 동쪽 카사 · 마리골드 촛불 방',
+    action: '별빛 아치 화로 촛불 밝히기',
+  },
+  'casa-reloj-hearth': {
+    name: '시계 골목 기타 화롯방',
+    subtitle: '시계 골목 카사 · 아늑한 선율의 화로 방',
+    action: '시계 골목 화로 기타 화음 감상하기',
+  },
 };
 
 export const BENCH_LABEL_KO = {
@@ -804,4 +824,8 @@ export const BENCH_NAME_KO = {
   'casa-e4-hearth-bench': '동쪽 4층 카사 화롯방 벤치',
   'casa-w5-parlor-bench': '서쪽 5층 카사 사랑방 벤치',
   'casa-e5-study-bench': '동쪽 5층 카사 별빛 서재 벤치',
+  'casa-linternas-hearth-bench': '등불 길 카사 화롯방 벤치',
+  'casa-acantilado-n-bench': '북쪽 절벽 카사 화롯방 벤치',
+  'casa-arco-e-hearth-bench': '동쪽 별빛 아치 카사 화로 벤치',
+  'casa-reloj-hearth-bench': '시계 골목 카사 화롯방 벤치',
 };

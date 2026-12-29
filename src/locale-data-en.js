@@ -686,6 +686,26 @@ export const EVENT_EN = {
     detail:
       'Past the upper east terrace bridge, glowing candles illuminate a peaceful starlight study!',
   },
+  'evt-casa-linternas-hearth': {
+    title: 'Camino de las Linternas Hearth Casa',
+    detail:
+      'Stepping off the lantern alley, twin mantel lanterns and a warm stone hearth glow softly inside!',
+  },
+  'evt-casa-acantilado-n-hearth': {
+    title: 'North Cliff Overlook Hearth Casa',
+    detail:
+      'Sheltered from the northern cliff breeze, warm hearth embers crackle inside this cozy hillside Casa!',
+  },
+  'evt-casa-arco-e-hearth': {
+    title: 'East Star Arch Hearth Shrine',
+    detail:
+      'Beneath the eastern starlight arch, marigold petals and hearth candlelight fill this quiet room!',
+  },
+  'evt-casa-reloj-hearth': {
+    title: 'Clock Alley Hearth Parlor',
+    detail:
+      'Tucked off Clockmaker Alley, gentle guitar chords drift beside a glowing stone hearth!',
+  },
 };
 
 // Korean event title overrides for the 4 events that had English-only titles in district.json
@@ -1050,6 +1070,26 @@ export const SPOT_EN = {
     name: 'East Terrace 5 Starlight Study',
     subtitle: 'Upper Terrace Candle Nook · Fifth-Tier Interior',
     action: 'Light a Starlight Study Candle',
+  },
+  'casa-linternas-hearth': {
+    name: 'Camino de las Linternas Hearth Casa',
+    subtitle: 'Lantern Walk Hearth Parlor · Mid-Tier Interior',
+    action: 'Tend the Lantern Walk Hearth',
+  },
+  'casa-acantilado-n-hearth': {
+    name: 'North Cliff Overlook Hearth Casa',
+    subtitle: 'Cliffside Ember Sanctuary · North Cliff Interior',
+    action: 'Warm Up by the Cliffside Hearth',
+  },
+  'casa-arco-e-hearth': {
+    name: 'East Star Arch Hearth Shrine',
+    subtitle: 'Starlight Arch Candle Room · East Arch Interior',
+    action: 'Light a Star Arch Hearth Candle',
+  },
+  'casa-reloj-hearth': {
+    name: 'Clock Alley Hearth Parlor',
+    subtitle: 'Clockmaker Alley Music Nook · Alley Interior',
+    action: 'Listen to the Clock Alley Hearth Chords',
   },
 };
 

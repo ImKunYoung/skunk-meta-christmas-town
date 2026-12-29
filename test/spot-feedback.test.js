@@ -62,7 +62,7 @@ function resolveLocalizedToast(toast, locale) {
 }
 
 test('every street event in shared/district.json has a valid visual effect, first-time audio, and silent cooldown replay', () => {
-  assert.equal(district.events.length, 101);
+  assert.equal(district.events.length, 105);
   for (const ev of district.events) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(ev.effect),
@@ -92,7 +92,7 @@ test('every street event in shared/district.json has a valid visual effect, firs
 });
 
 test('every spot in shared/district.json has a valid authored effect, discovery audio, and non-sit interaction feedback', () => {
-  assert.equal(district.spots.length, 72);
+  assert.equal(district.spots.length, 76);
   for (const spot of district.spots) {
     assert.ok(
       SUPPORTED_EFFECT_SET.has(spot.event),
@@ -204,7 +204,7 @@ test('summit and beacon shrines trigger authored effects without forcing shrine_
     'crown-tower-gallery',
   ]);
   const shrines = district.spots.filter((s) => s.kind === 'shrine');
-  assert.equal(shrines.length, 12);
+  assert.equal(shrines.length, 13);
 
   let candleCount = 0;
   let summitCount = 0;
@@ -232,7 +232,7 @@ test('summit and beacon shrines trigger authored effects without forcing shrine_
     }
   }
   assert.equal(summitCount, 4);
-  assert.equal(candleCount, 8);
+  assert.equal(candleCount, 9);
 });
 
 test('cable-car terminals show localized cable-car boarding copy while trolley stations keep trolley copy', () => {

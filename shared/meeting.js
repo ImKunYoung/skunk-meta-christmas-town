@@ -14,6 +14,7 @@ export const MEETING_NOTES_AUTOSAVE_DEBOUNCE_MS = 800;
 export const MEETING_DEFAULT_SLIDE_COUNT = 4;
 export const MEETING_DECK_MAX_SLIDES = 20;
 export const MEETING_DECK_MAX_TOTAL_BYTES = 5 * 1024 * 1024;
+export const MEETING_DECK_MAX_MARKDOWN_BYTES = 64 * 1024;
 export const MEETING_DECK_MAX_IMAGE_WIDTH = 1536;
 export const MEETING_DECK_MAX_IMAGE_HEIGHT = 768;
 const MEETING_DECK_TITLE_MAX_LENGTH = 100;
@@ -47,6 +48,13 @@ const MEETING_DECK_ALLOWED_IMAGE_MIME_SET = new Set(MEETING_DECK_ALLOWED_IMAGE_M
 const MARKDOWN_SLIDE_SPLIT_RE = /^\s*(?:---+|\*\*\*+|___+)\s*$/m;
 const MARKDOWN_HEADING_RE = /^(#{1,6})\s+(.*)$/;
 const MARKDOWN_BULLET_RE = /^(?:[-*+]|\d+[.)])\s+(.*)$/;
+const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\([^)]*\)/g;
+const MARKDOWN_LINK_RE = /\[([^\]]+)\]\([^)]*\)/g;
+const MARKDOWN_CODE_RE = /`([^`]+)`/g;
+const MARKDOWN_STRONG_STAR_RE = /\*\*([^*]+)\*\*/g;
+const MARKDOWN_STRONG_UNDER_RE = /__([^_]+)__/g;
+const MARKDOWN_EM_STAR_RE = /\*([^*]+)\*/g;
+const MARKDOWN_EM_UNDER_RE = /_([^_]+)_/g;
 const SAFE_DECK_ASSET_URL_RE =
   /^\/api\/rooms\/[A-Za-z0-9._~%-]+\/meeting-spots\/[A-Za-z0-9._~%-]+\/deck\/[A-Za-z0-9-]+\/assets\/[A-Za-z0-9-]+$/;
 
@@ -233,21 +241,26 @@ export function normalizeMeetingSlideText(value, maxLength) {
 }
 
 function stripInlineMarkdown(value) {
-  return String(value ?? '')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/__([^_]+)__/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/_([^_]+)_/g, '$1');
+  let result = String(value ?? '');
+  if (result.includes('![')) result = result.replace(MARKDOWN_IMAGE_RE, '$1');
+  if (result.includes('[')) result = result.replace(MARKDOWN_LINK_RE, '$1');
+  if (result.includes('`')) result = result.replace(MARKDOWN_CODE_RE, '$1');
+  if (result.includes('*')) {
+    result = result.replace(MARKDOWN_STRONG_STAR_RE, '$1').replace(MARKDOWN_EM_STAR_RE, '$1');
+  }
+  if (result.includes('_')) {
+    result = result.replace(MARKDOWN_STRONG_UNDER_RE, '$1').replace(MARKDOWN_EM_UNDER_RE, '$1');
+  }
+  return result;
 }
 
 export function parseMarkdownSlideDeck(markdownText, { deckTitle = '' } = {}) {
   if (typeof markdownText !== 'string') {
     return { ok: false, error: 'deck_invalid' };
   }
-  const normalizedRaw = markdownText.replace(/\r\n?/g, '\n');
+  const normalizedRaw = markdownText.includes('\r')
+    ? markdownText.replace(/\r\n?/g, '\n')
+    : markdownText;
   const rawSections = normalizedRaw
     .split(MARKDOWN_SLIDE_SPLIT_RE)
     .map((section) => section.trim())
@@ -260,14 +273,19 @@ export function parseMarkdownSlideDeck(markdownText, { deckTitle = '' } = {}) {
   }
   const slides = [];
   for (let i = 0; i < rawSections.length; i++) {
-    const lines = rawSections[i]
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const section = rawSections[i];
+    const sectionLength = section.length;
     let title = '';
     let subtitle = '';
     const bullets = [];
-    for (const line of lines) {
+    let lineStart = 0;
+    while (lineStart < sectionLength) {
+      if (title && bullets.length >= MEETING_SLIDE_MAX_BULLETS) break;
+      const newlineIdx = section.indexOf('\n', lineStart);
+      const lineEnd = newlineIdx === -1 ? sectionLength : newlineIdx;
+      const line = section.slice(lineStart, lineEnd).trim();
+      lineStart = lineEnd + 1;
+      if (!line) continue;
       const headingMatch = MARKDOWN_HEADING_RE.exec(line);
       if (headingMatch) {
         const cleaned = normalizeMeetingSlideText(
@@ -286,29 +304,35 @@ export function parseMarkdownSlideDeck(markdownText, { deckTitle = '' } = {}) {
       }
       const bulletMatch = MARKDOWN_BULLET_RE.exec(line);
       if (bulletMatch) {
+        if (bullets.length >= MEETING_SLIDE_MAX_BULLETS) continue;
         const cleaned = normalizeMeetingSlideText(
           stripInlineMarkdown(bulletMatch[1]),
           MEETING_SLIDE_BULLET_MAX_LENGTH,
         );
-        if (cleaned && bullets.length < MEETING_SLIDE_MAX_BULLETS) {
+        if (cleaned) {
           bullets.push(cleaned);
         }
         continue;
       }
+      const canSetTitle = !title;
+      const canSetSubtitle = !canSetTitle && !subtitle && bullets.length === 0;
+      const canAddBullet =
+        !canSetTitle && !canSetSubtitle && bullets.length < MEETING_SLIDE_MAX_BULLETS;
+      if (!canSetTitle && !canSetSubtitle && !canAddBullet) continue;
       const cleaned = normalizeMeetingSlideText(
         stripInlineMarkdown(line),
-        !title
+        canSetTitle
           ? MEETING_SLIDE_TITLE_MAX_LENGTH
-          : !subtitle && bullets.length === 0
+          : canSetSubtitle
             ? MEETING_SLIDE_SUBTITLE_MAX_LENGTH
             : MEETING_SLIDE_BULLET_MAX_LENGTH,
       );
       if (!cleaned) continue;
-      if (!title) {
+      if (canSetTitle) {
         title = cleaned;
-      } else if (!subtitle && bullets.length === 0) {
+      } else if (canSetSubtitle) {
         subtitle = cleaned;
-      } else if (bullets.length < MEETING_SLIDE_MAX_BULLETS) {
+      } else {
         bullets.push(cleaned);
       }
     }
