@@ -879,18 +879,137 @@ test('hud-session.js wires meeting-zone onboarding deferral, zone-exit reveal, r
   );
 });
 
-test('makes #onboarding-checklist-body a keyboard-focusable scrollable region with a visible focus ring', () => {
+test('keeps #onboarding-checklist as the sole region landmark and omits static tabindex on #onboarding-checklist-body while retaining :focus-visible', () => {
+  const sectionTag = hudOnboardingJs.match(/<section\b[^>]*id="onboarding-checklist"[^>]*>/);
+  assert.ok(sectionTag, 'expected <section id="onboarding-checklist"> in src/hud-onboarding.js');
+  assert.match(sectionTag[0], /\baria-labelledby="onboarding-checklist-title"/);
+
   const bodyTag = hudOnboardingJs.match(/<div\b[^>]*id="onboarding-checklist-body"[^>]*>/);
   assert.ok(bodyTag, 'expected #onboarding-checklist-body in src/hud-onboarding.js');
-  assert.match(bodyTag[0], /\btabindex="0"/);
-  assert.match(bodyTag[0], /\brole="region"/);
-  assert.match(bodyTag[0], /\baria-labelledby="onboarding-checklist-title"/);
+  assert.doesNotMatch(bodyTag[0], /\brole="region"/);
+  assert.doesNotMatch(bodyTag[0], /\baria-labelledby=/);
+  assert.doesNotMatch(bodyTag[0], /\btabindex=/);
 
   assert.match(
     hudShellCss,
     /#onboarding-checklist-body:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;[^}]*border-radius:\s*10px;/,
     'expected :focus-visible outline rule for #onboarding-checklist-body in src/hud-onboarding.css',
   );
+});
+
+test('hud-session.js wires observeScrollableFocusability for #onboarding-checklist-body with sync calls and pagehide/dispose cleanup', () => {
+  assert.match(
+    hudSessionJs,
+    /onboardingBodyScrollObserver = observeScrollableFocusability\(onboardingBodyEl\);/,
+    'expected ensureOnboardingChecklist to attach observeScrollableFocusability to onboardingBodyEl',
+  );
+  assert.match(
+    hudSessionJs,
+    /window\.addEventListener\('pagehide',\s*cleanupOnboardingBodyScrollObserver\);/,
+    'expected pagehide cleanup listener for onboardingBodyScrollObserver',
+  );
+  assert.match(
+    hudSessionJs,
+    /onboardingToggleBtn\?\.addEventListener\('click',[\s\S]*?onboardingChecklist\?\.toggleCollapsed\(\);\s*onboardingBodyScrollObserver\?\.sync\(\);/,
+    'expected toggleCollapsed click handler to sync onboardingBodyScrollObserver',
+  );
+  assert.match(
+    hudSessionJs,
+    /compactOnboardingMedia\?\.addEventListener\?\.\('change',[\s\S]*?onboardingChecklist\?\.setCompactLayout\(isCompactOnboardingViewport\(\)\);\s*onboardingBodyScrollObserver\?\.sync\(\);/,
+    'expected compact layout change handler to sync onboardingBodyScrollObserver',
+  );
+  assert.match(
+    hudSessionJs,
+    /dispose\(\)\s*\{[^}]*cleanupOnboardingBodyScrollObserver\(\);[^}]*\}/,
+    'expected hud-session dispose() to clean up onboardingBodyScrollObserver',
+  );
+});
+
+test('observeScrollableFocusability toggles tabindex="0" on #onboarding-checklist-body only on vertical overflow and preserves focus until blur (WCAG F55)', async () => {
+  const { observeScrollableFocusability } = await import('../src/hud-session.js');
+
+  const attrs = new Map();
+  const listeners = new Map();
+  const fakeDoc = { activeElement: null };
+  let scrollHeight = 101;
+  let clientHeight = 101;
+  const fakeBody = {
+    id: 'onboarding-checklist-body',
+    children: [{ className: 'onboarding-steps' }],
+    get scrollHeight() {
+      return scrollHeight;
+    },
+    get clientHeight() {
+      return clientHeight;
+    },
+    ownerDocument: fakeDoc,
+    getAttribute(name) {
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    hasAttribute(name) {
+      return attrs.has(name);
+    },
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    },
+  };
+
+  let resizeDisconnected = false;
+  class FakeResizeObserver {
+    observe() {}
+    disconnect() {
+      resizeDisconnected = true;
+    }
+  }
+
+  const observer = observeScrollableFocusability(fakeBody, {
+    doc: fakeDoc,
+    ResizeObserverCtor: FakeResizeObserver,
+    requestAnimationFrameFn: null,
+    cancelAnimationFrameFn: null,
+  });
+
+  // Desktop / non-overflowing state: no tabindex
+  assert.equal(fakeBody.hasAttribute('tabindex'), false);
+  assert.equal(observer.isScrollable(), false);
+
+  // Short touch viewport overflow: gains tabindex="0"
+  scrollHeight = 220;
+  clientHeight = 80;
+  assert.equal(observer.sync(), true);
+  assert.equal(fakeBody.getAttribute('tabindex'), '0');
+
+  // Overflow disappears while focused: retains tabindex="0" until blur (WCAG F55)
+  fakeDoc.activeElement = fakeBody;
+  scrollHeight = 80;
+  clientHeight = 80;
+  assert.equal(observer.sync(), false);
+  assert.equal(fakeBody.getAttribute('tabindex'), '0');
+
+  // On blur, tabindex is removed
+  fakeDoc.activeElement = null;
+  listeners.get('blur')();
+  assert.equal(fakeBody.hasAttribute('tabindex'), false);
+
+  // Collapsed/hidden state reports scrollHeight === 0 and omits tabindex
+  scrollHeight = 0;
+  clientHeight = 0;
+  assert.equal(observer.sync(), false);
+  assert.equal(fakeBody.hasAttribute('tabindex'), false);
+
+  // Cleanup disconnects ResizeObserver and removes blur listener
+  observer.disconnect();
+  assert.equal(resizeDisconnected, true);
+  assert.equal(listeners.has('blur'), false);
 });
 
 test('collapsing onboarding checklist while #onboarding-checklist-body is focused restores focus to #onboarding-toggle-btn', () => {

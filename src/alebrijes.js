@@ -513,6 +513,66 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     return { id: f.s.id ?? bestIdx, type: 'stardust', emote };
   }
 
+  const nearestAudioScratch = {
+    id: '',
+    archetype: null,
+    wingBeatRate: 5.2,
+    x: 0,
+    y: 0,
+    z: 0,
+    north: 0,
+    horizDist: 0,
+    dist: 0,
+    swooping: false,
+  };
+
+  function queryNearestAudioTarget(x, north, floor = 0, maxHorizDist = 42, out = null) {
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(north) ||
+      typeof maxHorizDist !== 'number' ||
+      Number.isNaN(maxHorizDist) ||
+      maxHorizDist <= 0
+    ) {
+      return null;
+    }
+    const eyeY = (Number.isFinite(floor) ? floor : 0) + 1.65;
+    const tz = -north;
+    const maxHorizSq = maxHorizDist === Infinity ? Infinity : maxHorizDist * maxHorizDist;
+
+    let best = null;
+    let bestDistSq = Infinity;
+    let bestHorizSq = Infinity;
+    for (let i = 0; i < flock.length; i++) {
+      const f = flock[i];
+      const dx = f.x - x;
+      const dz = f.z - tz;
+      const horizSq = dx * dx + dz * dz;
+      if (horizSq > maxHorizSq) continue;
+      const dy = f.y - eyeY;
+      const distSq = horizSq + dy * dy;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestHorizSq = horizSq;
+        best = f;
+      }
+    }
+    if (!best) return null;
+
+    const target = out ?? nearestAudioScratch;
+    target.id = best.s.id ?? '';
+    target.archetype = best.s.archetype ?? null;
+    target.wingBeatRate = Number.isFinite(best.s.wingBeatRate) ? best.s.wingBeatRate : 5.2;
+    target.x = best.x;
+    target.y = best.y;
+    target.z = best.z;
+    target.north = -best.z;
+    target.horizDist = Math.sqrt(bestHorizSq);
+    target.dist = Math.sqrt(bestDistSq);
+    target.swooping = Boolean(best.swoop);
+    return target;
+  }
+
   function hasNearby(x, north, maxDist = 52) {
     const tz = -north;
     for (let i = 0; i < flock.length; i++) {
@@ -643,6 +703,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     reactToEmote,
     hasNearby,
     querySighting,
+    queryNearestAudioTarget,
     syncDefinitions,
     dispose,
     setDensity: (density) => stardust.setDensity(density),

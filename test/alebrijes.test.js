@@ -1264,3 +1264,55 @@ test('reactToEmote responds to wave, clap, cheer, and heart with cooldown, range
     'src/world.js triggerEmote must forward remote emotes to alebrijes.reactToEmote',
   );
 });
+
+test('queryNearestAudioTarget returns closest creature in range, populates caller scratch without allocating, reflects swoops, and returns null outside range', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+
+  const scratch = {
+    id: '',
+    archetype: null,
+    wingBeatRate: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    north: 0,
+    horizDist: 0,
+    dist: 0,
+    swooping: false,
+  };
+
+  // First alebrije (plaza jaguar) starts at x=32, y=26, z=-78 (north=78)
+  const hit = alebrijes.queryNearestAudioTarget(32, 78, 0, 42, scratch);
+  assert.equal(hit, scratch, 'must return the caller-owned scratch object directly');
+  assert.equal(hit.id, district.alebrijes[0].id);
+  assert.equal(hit.archetype, 'jaguar');
+  assert.equal(hit.wingBeatRate, district.alebrijes[0].wingBeatRate);
+  assert.ok(Math.abs(hit.x - 32) < 1e-4);
+  assert.ok(Math.abs(hit.y - 26) < 1e-4);
+  assert.ok(Math.abs(hit.z - -78) < 1e-4);
+  assert.ok(Math.abs(hit.north - 78) < 1e-4);
+  assert.ok(hit.horizDist < 1e-4, `expected ~0 horizDist, got ${hit.horizDist}`);
+  assert.ok(Math.abs(hit.dist - (26 - 1.65)) < 1e-3, `expected 3D dist from eyeY, got ${hit.dist}`);
+  assert.equal(hit.swooping, false);
+
+  // Far away from all orbits returns null
+  assert.equal(alebrijes.queryNearestAudioTarget(2000, 2000, 0, 42, scratch), null);
+
+  // Non-finite or non-positive range returns null
+  assert.equal(alebrijes.queryNearestAudioTarget(Number.NaN, 78, 0, 42, scratch), null);
+  assert.equal(alebrijes.queryNearestAudioTarget(32, 78, 0, 0, scratch), null);
+
+  // Triggering a swoop near (32, 78) marks the target as swooping and lowers its 3D distance
+  const distBeforeSwoop = hit.dist;
+  const triggered = alebrijes.triggerSwoop(32, 78, 0);
+  assert.ok(triggered.length >= 1);
+  alebrijes.update(2.2, 2.2);
+  const swoopHit = alebrijes.queryNearestAudioTarget(32, 78, 0, 42, scratch);
+  assert.equal(swoopHit, scratch, 'must continue reusing caller scratch during swoop');
+  assert.equal(swoopHit.swooping, true, 'must reflect active swoop dive state');
+  assert.ok(
+    swoopHit.dist < distBeforeSwoop,
+    `expected diving alebrije 3D distance (${swoopHit.dist}) < orbit distance (${distBeforeSwoop})`,
+  );
+});
