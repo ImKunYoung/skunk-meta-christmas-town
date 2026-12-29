@@ -1316,3 +1316,45 @@ test('queryNearestAudioTarget returns closest creature in range, populates calle
     `expected diving alebrije 3D distance (${swoopHit.dist}) < orbit distance (${distBeforeSwoop})`,
   );
 });
+
+test('hasNearby with 92m sightline threshold reaches all 4 previously stranded NPCs while default 52m contract stays unchanged', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const strandedIds = [
+    'npc-arco-w',
+    'npc-hill-w-upper-t6',
+    'npc-crown-musician',
+    'npc-crown-guide',
+  ];
+  const targets = strandedIds.map((id) => {
+    const def = district.npcs.find((n) => n.id === id);
+    assert.ok(def, `expected ${id} in shared/district.json`);
+    return def;
+  });
+
+  const reachedAt92 = new Set();
+  const reachedAtDefault52 = new Set();
+  // Sample 90s of soaring orbits in 0.5s increments across each NPC's patrol waypoints
+  for (let step = 0; step <= 180; step++) {
+    alebrijes.update(step * 0.5, 0.5);
+    for (const def of targets) {
+      for (const [x, north] of def.path) {
+        if (alebrijes.hasNearby(x, north, 92)) reachedAt92.add(def.id);
+        if (alebrijes.hasNearby(x, north)) reachedAtDefault52.add(def.id);
+      }
+    }
+  }
+
+  for (const id of strandedIds) {
+    assert.equal(
+      reachedAt92.has(id),
+      true,
+      `expected ${id} to be reachable via hasNearby(x, north, 92) at closest alebrije approach`,
+    );
+    assert.equal(
+      reachedAtDefault52.has(id),
+      false,
+      `expected default hasNearby(x, north) (52m) contract to remain unchanged for ${id}`,
+    );
+  }
+});
