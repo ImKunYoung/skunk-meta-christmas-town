@@ -442,6 +442,151 @@ test('co-hosts can moderate guests and toggle micsLocked/chatPaused, but cannot 
   assert.equal(demotedMute.locked, true);
 });
 
+test('co-host lower_hand respects moderation hierarchy for targeted and bulk actions while preserving self-lower', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'cohost-lower-hand-room');
+  const cohostA = connectClient(srv.wsOrigin, srv.origin, 'cohost-lower-hand-room');
+  const cohostB = connectClient(srv.wsOrigin, srv.origin, 'cohost-lower-hand-room');
+  const guest = connectClient(srv.wsOrigin, srv.origin, 'cohost-lower-hand-room');
+  t.after(() => host.close(true));
+  t.after(() => cohostA.close(true));
+  t.after(() => cohostB.close(true));
+  t.after(() => guest.close(true));
+
+  await Promise.all([host.ready(), cohostA.ready(), cohostB.ready(), guest.ready()]);
+  host.send({ type: 'join', name: 'Host' });
+  const hostW = await host.nextPacket((p) => p.type === 'welcome');
+  cohostA.send({ type: 'join', name: 'CoHostA' });
+  const cohostAW = await cohostA.nextPacket((p) => p.type === 'welcome');
+  cohostB.send({ type: 'join', name: 'CoHostB' });
+  const cohostBW = await cohostB.nextPacket((p) => p.type === 'welcome');
+  guest.send({ type: 'join', name: 'Guest' });
+  const guestW = await guest.nextPacket((p) => p.type === 'welcome');
+
+  // Appoint CoHostA and CoHostB
+  host.send({ type: 'set_cohost', targetId: cohostAW.self.id, enabled: true });
+  await Promise.all([
+    cohostA.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost),
+    host.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings.coHostIds.includes(cohostAW.self.id),
+    ),
+  ]);
+  host.send({ type: 'set_cohost', targetId: cohostBW.self.id, enabled: true });
+  await Promise.all([
+    cohostB.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.isCoHost),
+    host.nextPacket(
+      (p) => p.type === 'room_settings' && p.roomSettings.coHostIds.includes(cohostBW.self.id),
+    ),
+  ]);
+
+  // Host and CoHostB raise hands
+  host.send({ type: 'raise_hand', raised: true });
+  cohostB.send({ type: 'raise_hand', raised: true });
+  await cohostA.nextPacket((p) => p.type === 'raise_hand' && p.id === hostW.self.id && p.raised);
+  await cohostA.nextPacket((p) => p.type === 'raise_hand' && p.id === cohostBW.self.id && p.raised);
+
+  // CoHostA CANNOT lower the primary host's or peer co-host's hand via targeted lower_hand
+  cohostA.send({ type: 'lower_hand', targetId: hostW.self.id });
+  cohostA.send({ type: 'lower_hand', targetId: cohostBW.self.id });
+  await assert.rejects(
+    () => cohostA.nextPacket((p) => p.type === 'host_moderation_result', 150),
+    /Timed out/,
+  );
+  await assert.rejects(
+    () => host.nextPacket((p) => p.type === 'host_moderation' && p.action === 'hand_lowered', 150),
+    /Timed out/,
+  );
+  await assert.rejects(
+    () =>
+      cohostB.nextPacket((p) => p.type === 'host_moderation' && p.action === 'hand_lowered', 150),
+    /Timed out/,
+  );
+
+  // Bulk lower_hand when only host and peer co-host have raised hands yields count: 0
+  cohostA.send({ type: 'lower_hand', all: true });
+  const emptyBulkRes = await cohostA.nextPacket(
+    (p) => p.type === 'host_moderation_result' && p.action === 'lower_all_hands',
+  );
+  assert.equal(emptyBulkRes.count, 0);
+
+  // Guest raises hand; CoHostA bulk lower_hand lowers only Guest (count: 1)
+  guest.send({ type: 'raise_hand', raised: true });
+  await cohostA.nextPacket((p) => p.type === 'raise_hand' && p.id === guestW.self.id && p.raised);
+
+  cohostA.send({ type: 'lower_hand', all: true });
+  const [bulkRes, guestLoweredNotice, guestHandBroadcast] = await Promise.all([
+    cohostA.nextPacket(
+      (p) => p.type === 'host_moderation_result' && p.action === 'lower_all_hands',
+    ),
+    guest.nextPacket(
+      (p) => p.type === 'host_moderation' && p.action === 'hand_lowered' && p.all === true,
+    ),
+    host.nextPacket((p) => p.type === 'raise_hand' && p.id === guestW.self.id && !p.raised),
+  ]);
+  assert.equal(bulkRes.count, 1);
+  assert.equal(guestLoweredNotice.byName, 'CoHostA');
+  assert.equal(guestHandBroadcast.raised, false);
+
+  // Host and CoHostB hands remain raised (no hand_lowered notices received)
+  await assert.rejects(
+    () => host.nextPacket((p) => p.type === 'host_moderation' && p.action === 'hand_lowered', 150),
+    /Timed out/,
+  );
+  await assert.rejects(
+    () =>
+      cohostB.nextPacket((p) => p.type === 'host_moderation' && p.action === 'hand_lowered', 150),
+    /Timed out/,
+  );
+
+  // CoHostA CAN lower a regular guest's hand via targeted lower_hand
+  guest.send({ type: 'raise_hand', raised: true });
+  await cohostA.nextPacket((p) => p.type === 'raise_hand' && p.id === guestW.self.id && p.raised);
+  cohostA.send({ type: 'lower_hand', targetId: guestW.self.id });
+  const [guestTargetedRes, guestTargetedNotice] = await Promise.all([
+    cohostA.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'lower_hand'),
+    guest.nextPacket((p) => p.type === 'host_moderation' && p.action === 'hand_lowered'),
+  ]);
+  assert.equal(guestTargetedRes.targetId, guestW.self.id);
+  assert.equal(guestTargetedNotice.byName, 'CoHostA');
+
+  // CoHostA CAN lower their own hand via targeted lower_hand
+  cohostA.send({ type: 'raise_hand', raised: true });
+  await cohostA.nextPacket((p) => p.type === 'raise_hand' && p.id === cohostAW.self.id && p.raised);
+  cohostA.send({ type: 'lower_hand', targetId: cohostAW.self.id });
+  const [selfTargetedRes, selfTargetedBroadcast] = await Promise.all([
+    cohostA.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'lower_hand'),
+    host.nextPacket((p) => p.type === 'raise_hand' && p.id === cohostAW.self.id && !p.raised),
+  ]);
+  assert.equal(selfTargetedRes.targetId, cohostAW.self.id);
+  assert.equal(selfTargetedBroadcast.raised, false);
+
+  // CoHostA CAN lower their own hand via bulk lower_hand (still skipping host and CoHostB)
+  cohostA.send({ type: 'raise_hand', raised: true });
+  await cohostA.nextPacket((p) => p.type === 'raise_hand' && p.id === cohostAW.self.id && p.raised);
+  cohostA.send({ type: 'lower_hand', all: true });
+  const [selfBulkRes, selfBulkBroadcast] = await Promise.all([
+    cohostA.nextPacket(
+      (p) => p.type === 'host_moderation_result' && p.action === 'lower_all_hands',
+    ),
+    host.nextPacket((p) => p.type === 'raise_hand' && p.id === cohostAW.self.id && !p.raised),
+  ]);
+  assert.equal(selfBulkRes.count, 1);
+  assert.equal(selfBulkBroadcast.raised, false);
+
+  // Primary host CAN still lower both their own hand and CoHostB's still-raised hand via bulk lower_hand
+  host.send({ type: 'lower_hand', all: true });
+  const [hostBulkRes, cohostBLowered] = await Promise.all([
+    host.nextPacket((p) => p.type === 'host_moderation_result' && p.action === 'lower_all_hands'),
+    cohostB.nextPacket(
+      (p) => p.type === 'host_moderation' && p.action === 'hand_lowered' && p.all === true,
+    ),
+  ]);
+  assert.equal(hostBulkRes.count, 2);
+  assert.equal(cohostBLowered.byName, 'Host');
+});
+
 test('primary host departure promotes earliest connected co-host ahead of earlier regular guests', async (t) => {
   const srv = await startTestServer();
   t.after(() => srv.stop());
