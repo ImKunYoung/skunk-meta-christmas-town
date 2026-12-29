@@ -841,6 +841,15 @@ html[lang="ko"] .hud-room-note {
     padding: 6px 10px;
     font-size: 11.5px;
   }
+  .status-auto-clear-row {
+    gap: var(--touch-gap);
+  }
+  .status-auto-clear-select {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 6px 10px;
+    font-size: 12px;
+  }
 }
 
 #roster:focus:not(:focus-visible) {
