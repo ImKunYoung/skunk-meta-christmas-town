@@ -1,3 +1,19 @@
+export function syncAriaDescribedByToken(el, id, on) {
+  if (!el || !id) return;
+  const hasGet = typeof el.getAttribute === 'function';
+  const raw = hasGet ? el.getAttribute('aria-describedby') : '';
+  const list = String(raw ?? '')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (on) {
+    if (!list.includes(id)) el.setAttribute?.('aria-describedby', [...list, id].join(' '));
+    return;
+  }
+  const next = list.filter((t) => t !== id);
+  if (next.length) el.setAttribute?.('aria-describedby', next.join(' '));
+  else if (raw != null || !hasGet) el.removeAttribute?.('aria-describedby');
+}
+
 export function setFieldErrorState({
   input,
   errorEl,
@@ -12,13 +28,13 @@ export function setFieldErrorState({
       errorEl.hidden = false;
     }
     if (input) {
-      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute?.('aria-invalid', 'true');
       if (errorEl?.id) {
-        input.setAttribute('aria-describedby', errorEl.id);
+        syncAriaDescribedByToken(input, errorEl.id, true);
       }
     }
     if (announce && announcer) {
-      announcer.announceAssertive(message, { dedupeKey, forceRepeat: true });
+      announcer.announceAssertive?.(message, { dedupeKey, forceRepeat: true });
     }
     return;
   }
@@ -28,10 +44,14 @@ export function setFieldErrorState({
     errorEl.textContent = '';
   }
   if (input) {
-    input.removeAttribute('aria-invalid');
-    input.removeAttribute('aria-describedby');
+    input.removeAttribute?.('aria-invalid');
+    if (errorEl?.id) {
+      syncAriaDescribedByToken(input, errorEl.id, false);
+    } else {
+      input.removeAttribute?.('aria-describedby');
+    }
   }
   if (announcer && dedupeKey) {
-    announcer.resetKey(dedupeKey);
+    announcer.resetKey?.(dedupeKey);
   }
 }

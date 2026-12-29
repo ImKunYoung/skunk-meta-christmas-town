@@ -103,6 +103,7 @@ export const MESSAGES_KO_STARTUP = {
   'arrival.loadingProgressAria': '도시 로딩 진행률',
   'arrival.retryLoad': '다시 시도',
   'arrival.copyDiagnostics': '진단 정보 복사',
+  'arrival.reportIssue': '문제 신고',
   'arrival.diagnosticsCopied': '진단 정보를 클립보드에 복사했습니다.',
   'arrival.diagnosticsCopyFailed': '진단 정보를 자동으로 복사하지 못했습니다.',
   'status.webglGuide':

@@ -310,18 +310,18 @@ test('arrival boot keeps spatial index unbuilt and defers modal paths/pins until
     );
     assert.equal(
       byId.get('modal-map-transit').children.length,
-      10,
-      'expected all 10 transit platforms',
+      12,
+      'expected all 12 transit platforms',
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,
       64,
-      'expected all 64 non-station landmark spots (9 stations unified into transit hub pins)',
+      'expected all 64 non-station landmark spots (11 stations unified into transit hub pins)',
     );
     assert.equal(
       byId.get('journal-landmark-count').textContent,
-      '0 / 73',
-      'expected all 73 landmarks in journal count',
+      '0 / 75',
+      'expected all 75 landmarks in journal count',
     );
     assert.equal(byId.get('journal-event-count').textContent, '0 / 104', 'expected all 104 events');
 

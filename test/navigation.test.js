@@ -2413,7 +2413,7 @@ test('Estación Central upper balconies (z=7.1, z=11.1) and all 3 bridged upper 
   }
 });
 
-test('derived runtime colliders block all 66 solid overlay prop footprints and all 32 runtime benches on both client and server', () => {
+test('derived runtime colliders block all 86 solid overlay prop footprints and all 32 runtime benches on both client and server', () => {
   const solidProps = [];
   for (const overlay of district.overlays) {
     if (overlay.kind === 'lantern-pavilion') {
@@ -2523,11 +2523,11 @@ test('derived runtime colliders block all 66 solid overlay prop footprints and a
 
   assert.equal(
     solidProps.length,
-    66,
-    'expected 66 solid overlay prop footprints across 14 overlays',
+    86,
+    'expected 86 solid overlay prop footprints across 16 overlays',
   );
 
-  // Verify server navigation (shared/navigation.js) blocks all 66 solid overlay props.
+  // Verify server navigation (shared/navigation.js) blocks all 86 solid overlay props.
   for (const prop of solidProps) {
     assert.equal(
       canStand(prop.x, prop.north, prop.floor),

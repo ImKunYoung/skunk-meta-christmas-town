@@ -936,6 +936,11 @@ export const SPOT_EN = {
     subtitle: 'Northwest Cliff Trolley Station · Elevated Tower Platform',
     action: 'Ring Departure Bell & Board Trolley',
   },
+  'station-mirador-oeste': {
+    name: 'Estación Mirador Oeste',
+    subtitle: 'West Mirador Trolley Station · Sunset Terrace Platform',
+    action: 'Ring Departure Bell & Board Trolley',
+  },
   'station-mercado-oeste': {
     name: 'Estación Mercado Oeste',
     subtitle: 'West Market Trolley Station · Mercado Platform',
@@ -944,6 +949,11 @@ export const SPOT_EN = {
   'station-puerta-sur': {
     name: 'Estación Puerta Sur',
     subtitle: 'South Gate Trolley Station · Arrival Overpass Platform',
+    action: 'Ring Departure Bell & Board Trolley',
+  },
+  'station-ciudad-baja': {
+    name: 'Estación Ciudad Baja',
+    subtitle: 'Lower City Trolley Station · Twin-Wing Plaza Platform',
     action: 'Ring Departure Bell & Board Trolley',
   },
   'station-crown-hub': {
