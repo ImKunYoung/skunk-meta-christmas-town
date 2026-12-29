@@ -58,29 +58,48 @@ test('every NPC in shared/district.json has complete EN/KO overlays with baselin
     npcIds,
     'NPC_KO must have no missing or orphan keys',
   );
+  assert.deepEqual(
+    Object.keys(NPC_DIALOGUE_EN).sort(),
+    npcIds,
+    'NPC_DIALOGUE_EN must have no missing or orphan keys',
+  );
+  assert.deepEqual(
+    Object.keys(NPC_DIALOGUE_KO).sort(),
+    npcIds,
+    'NPC_DIALOGUE_KO must have no missing or orphan keys',
+  );
   const expectedContextKeys = ['alebrije', 'discovered', 'district', 'repeat'];
   for (const npc of district.npcs) {
     assert.ok(NPC_EN[npc.id], `Missing NPC_EN overlay for ${npc.id}`);
     assert.ok(NPC_KO[npc.id], `Missing NPC_KO overlay for ${npc.id}`);
+    assert.equal(
+      npc.lines,
+      undefined,
+      `shared/district.json must not duplicate Korean lines for ${npc.id}`,
+    );
     const en = localizeNpc(npc, 'en');
     const ko = localizeNpc(npc, 'ko');
 
     assert.ok(en.role.trim().length > 0, `Empty English role for ${npc.id}`);
     assert.ok(ko.role.trim().length > 0, `Empty Korean role for ${npc.id}`);
     assert.equal(ko.role, npc.role, `Korean role mismatch for ${npc.id}`);
-    assert.deepEqual(ko.lines, npc.lines, `Korean lines mismatch for ${npc.id}`);
+    assert.deepEqual(
+      en.lines,
+      NPC_DIALOGUE_EN[npc.id].lines,
+      `English lines mismatch for ${npc.id}`,
+    );
+    assert.deepEqual(
+      ko.lines,
+      NPC_DIALOGUE_KO[npc.id].lines,
+      `Korean lines mismatch for ${npc.id}`,
+    );
     assert.ok(!HANGUL.test(en.name), `Hangul leaked in EN name for ${npc.id}: ${en.name}`);
     assert.ok(!HANGUL.test(en.role), `Hangul leaked in EN role for ${npc.id}: ${en.role}`);
     assert.ok(HANGUL.test(ko.role), `Expected Korean role for ${npc.id}: ${ko.role}`);
 
     assert.ok(
-      Array.isArray(npc.lines) && npc.lines.length >= 2,
-      `Expected >= 2 base KO lines in shared/district.json for ${npc.id}`,
-    );
-    assert.equal(
-      npc.lines.length,
-      en.lines.length,
-      `Base district.json vs EN line count mismatch for ${npc.id}`,
+      Array.isArray(NPC_DIALOGUE_KO[npc.id].lines) && NPC_DIALOGUE_KO[npc.id].lines.length >= 3,
+      `Expected >= 3 KO baseline lines in NPC_DIALOGUE_KO for ${npc.id}`,
     );
     assert.ok(en.lines.length >= 3, `Expected >= 3 EN baseline lines for ${npc.id}`);
     assert.equal(en.lines.length, ko.lines.length, `EN/KO line count mismatch for ${npc.id}`);
@@ -1663,6 +1682,85 @@ test('loadNpcDialogue lazily loads EN/KO NPC dialogue, deduplicates in-flight ca
   } finally {
     registerNpcDialogue('en', NPC_DIALOGUE_EN);
     registerNpcDialogue('ko', NPC_DIALOGUE_KO);
+  }
+});
+
+test('localizeNpc preserves fallback lines when compact role metadata loads before dialogue without leaking Hangul into EN', () => {
+  const npc = district.npcs[0];
+  const strippedNpc = { id: npc.id, name: npc.name };
+  const npcWithCustomLines = { id: npc.id, name: npc.name, lines: ['Fallback line 1'] };
+  registerNpcDialogue(null);
+
+  try {
+    // Compact role metadata is already registered (overlay exists, dialogue does not):
+    // def.lines fallback must still work for both KO and EN.
+    assert.deepEqual(localizeNpc(npcWithCustomLines, 'ko').lines, ['Fallback line 1']);
+    assert.deepEqual(localizeNpc(npcWithCustomLines, 'en').lines, ['Fallback line 1']);
+
+    // When EN dialogue is loaded but KO dialogue is not, KO falls back to EN dialogue lines.
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    assert.deepEqual(localizeNpc(strippedNpc, 'ko').lines, NPC_DIALOGUE_EN[npc.id].lines);
+    assert.deepEqual(localizeNpc(npcWithCustomLines, 'ko').lines, ['Fallback line 1']);
+
+    // When KO dialogue is loaded but EN dialogue is not, EN must never fall back to KO lines.
+    registerNpcDialogue(null);
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
+    const enFallback = localizeNpc(strippedNpc, 'en');
+    assert.deepEqual(enFallback.lines, []);
+    assert.ok(!HANGUL.test(enFallback.role), `Hangul leaked in EN role: ${enFallback.role}`);
+  } finally {
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
+  }
+});
+
+test('setLocale prefetches NPC dialogue only when dialogue is already active and notifies listeners on resolve', async () => {
+  const prevLocale = getLocale();
+  registerNpcDialogue(null);
+  const events = [];
+  const unsubscribe = subscribe((loc) => events.push(loc));
+
+  try {
+    // Inactive (e.g. arrival screen before approaching any NPC): toggling locale must not load dialogue.
+    setLocale('en');
+    setLocale('ko');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(hasNpcDialogue('en'), false);
+    assert.equal(hasNpcDialogue('ko'), false);
+
+    // Active (previous locale dialogue loaded): switching locale prefetches next locale and notifies listeners.
+    setLocale('en');
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    events.length = 0;
+    setLocale('ko');
+    assert.deepEqual(events, ['ko']);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(hasNpcDialogue('ko'), true);
+    assert.deepEqual(events, ['ko', 'ko']);
+
+    // Active (previous locale dialogue in-flight): switching locale prefetches next locale too.
+    registerNpcDialogue(null);
+    setLocale('en');
+    let resolveEn;
+    const pendingEn = loadNpcDialogue(
+      'en',
+      () =>
+        new Promise((resolve) => {
+          resolveEn = resolve;
+        }),
+    );
+    events.length = 0;
+    setLocale('ko');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(hasNpcDialogue('ko'), true);
+    assert.deepEqual(events, ['ko', 'ko']);
+    resolveEn({ NPC_DIALOGUE_EN });
+    await pendingEn;
+  } finally {
+    unsubscribe();
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
+    setLocale(prevLocale);
   }
 });
 
