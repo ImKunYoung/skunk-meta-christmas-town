@@ -6314,6 +6314,8 @@ export function createHudSession(bridge) {
             return {
               roomId: getActiveRoomId() || 'main',
               connectionState,
+              rttMs: latestRttSample.rttMs,
+              connectionQuality: latestRttSample.quality,
               voiceStatus: micState,
               micPermission: getVoice()?.permissionState ?? 'unknown',
               graphicsTier: graphics?.preset ?? 'unknown',
@@ -6324,6 +6326,7 @@ export function createHudSession(bridge) {
               locale: getLocale(),
             };
           },
+          runConnectionCheck,
         }),
       ),
     normalizeOpenOptions: ({ tab } = {}) => ({
@@ -9593,15 +9596,56 @@ export function createHudSession(bridge) {
     }
   }
 
+  const CONNECTION_CHECK_TIMEOUT_MS = 4_000;
+  let pendingConnectionCheck = null;
+
+  function settlePendingConnectionCheck(result) {
+    if (!pendingConnectionCheck) return;
+    const pending = pendingConnectionCheck;
+    pendingConnectionCheck = null;
+    clearTimeout(pending.timer);
+    pending.resolve(result);
+  }
+
+  function runConnectionCheck() {
+    if (socket?.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({ status: 'offline', rttMs: null, quality: null });
+    }
+    if (pendingConnectionCheck) {
+      return pendingConnectionCheck.promise;
+    }
+    let resolveFn;
+    const promise = new Promise((resolve) => {
+      resolveFn = resolve;
+    });
+    const timer = setTimeout(() => {
+      settlePendingConnectionCheck({ status: 'timeout', rttMs: null, quality: null });
+    }, CONNECTION_CHECK_TIMEOUT_MS);
+    pendingConnectionCheck = { promise, resolve: resolveFn, timer };
+    rttProbe.probeOnce();
+    return promise;
+  }
+
   const rttProbe = createRttProbe({
     sendPing(ts) {
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: 'ping', ts }));
       }
     },
-    onSample({ rttMs, quality }) {
+    onSample({ rttMs, rawRttMs, quality }) {
       latestRttSample = { rttMs, quality };
       renderConnectionQuality();
+      if (rttMs !== null) {
+        settlePendingConnectionCheck({ status: 'ok', rttMs, rawRttMs, quality });
+      } else {
+        settlePendingConnectionCheck({ status: 'offline', rttMs: null, quality: null });
+      }
+      if (
+        controlsHelpModal.isOpen() &&
+        controlsHelpModal.getInstance()?.getActiveTab?.() === 'diagnostics'
+      ) {
+        controlsHelpModal.getInstance()?.refreshDiagnostics?.();
+      }
     },
   });
 
@@ -10377,6 +10421,7 @@ export function createHudSession(bridge) {
       socket = undefined;
       cancelPendingGroundClick();
       rttProbe.stop({ reset: true });
+      settlePendingConnectionCheck({ status: 'offline', rttMs: null, quality: null });
       if (!self) {
         returnToLanding('status.unreachable');
         return;

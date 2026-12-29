@@ -1244,6 +1244,15 @@ input::placeholder {
   background: #36264b;
   border-color: #ffc17499;
 }
+.entry-support-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.entry-support-link[hidden] {
+  display: none;
+}
 .entry-webgl-guide {
   margin: 8px 0 0;
   font-size: 0.75rem;
