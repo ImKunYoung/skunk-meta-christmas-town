@@ -192,6 +192,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
     const member = {
       s,
       phase: i * 1.13,
+      wingPhase: i * 1.13,
       profile,
       scale: profile.scale,
       x: s.cx + s.rx,
@@ -339,6 +340,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
         return;
       }
     }
+    const dtTime =
+      Number.isFinite(lastTime) && Number.isFinite(time) && time > lastTime ? time - lastTime : 0;
     lastTime = time;
     const eps = 0.05;
 
@@ -404,7 +407,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       tails.setMatrixAt(i, childMatrix);
 
       const flapRate = (f.s.wingBeatRate ?? 5.2) * (1 + swoopBoost * 0.45);
-      const flap = Math.sin(time * flapRate + f.phase) * (0.58 + swoopBoost * 0.14);
+      f.wingPhase = (f.wingPhase + flapRate * dtTime) % (Math.PI * 2);
+      const flap = Math.sin(f.wingPhase) * (0.58 + swoopBoost * 0.14);
       wingHelper.scale.set(wing[0], wing[1], wing[2]);
       wingHelper.rotation.set(0, wingSweep, flap);
       wingHelper.updateMatrix();
