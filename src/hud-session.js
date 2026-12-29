@@ -4644,6 +4644,26 @@ export function createHudSession(bridge) {
     const { x, north, floor } = self;
     const nowMs = performance.now();
 
+    function resolveAlebrijeArchetypeAt(px, pnorth, pfloor) {
+      if (typeof world.alebrijes?.queryNearestAudioTarget === 'function') {
+        const nearest = world.alebrijes.queryNearestAudioTarget(px, pnorth, pfloor, Infinity);
+        if (nearest?.archetype) return nearest.archetype;
+      }
+      let bestArch = null;
+      let bestDistSq = Infinity;
+      for (let i = 0; i < alebrijes.length; i++) {
+        const a = alebrijes[i];
+        const dx = (a.cx ?? 0) - px;
+        const dn = -(a.cz ?? 0) - pnorth;
+        const dSq = dx * dx + dn * dn;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestArch = a.archetype ?? null;
+        }
+      }
+      return bestArch;
+    }
+
     function checkLandmarkDiscovery(nearStation = null) {
       const nearSpots = [];
       let nearestSpot = null;
@@ -4674,6 +4694,10 @@ export function createHudSession(bridge) {
         const feedback = resolveSpotDiscoveryFeedback(nearestSpot, {
           player: { x, north },
           yaw: world.yaw,
+          archetype:
+            nearestSpot.event === 'alebrije_swoop'
+              ? resolveAlebrijeArchetypeAt(x, north, floor)
+              : null,
         });
         world.celebrate(feedback.effect, x, north, floor);
         playFeedbackAudio(cocoAudio, feedback.audio);
@@ -4714,7 +4738,7 @@ export function createHudSession(bridge) {
           const rightX = Math.cos(yaw);
           const rightN = -Math.sin(yaw);
           const pan = horiz > 0.01 ? ((dx * rightX + dn * rightN) / horiz) * 0.75 : 0;
-          cocoAudio.playAlebrijeSwoop?.(pan);
+          cocoAudio.playAlebrijeSwoop?.(pan, sighting.def?.archetype ?? null);
           const locAl = localizeAlebrije(sighting.def);
           const total = alebrijes.length;
           showToast(
@@ -4823,6 +4847,8 @@ export function createHudSession(bridge) {
             firstTime: true,
             player: { x, north },
             yaw: world.yaw,
+            archetype:
+              ev.effect === 'alebrije_swoop' ? resolveAlebrijeArchetypeAt(x, north, floor) : null,
           });
           world.celebrate(feedback.effect, x, north, floor);
           playFeedbackAudio(cocoAudio, feedback.audio);
@@ -4837,6 +4863,8 @@ export function createHudSession(bridge) {
             firstTime: false,
             player: { x, north },
             yaw: world.yaw,
+            archetype:
+              ev.effect === 'alebrije_swoop' ? resolveAlebrijeArchetypeAt(x, north, floor) : null,
           });
           world.celebrate(feedback.effect, x, north, floor);
           playFeedbackAudio(cocoAudio, feedback.extraAudio);
@@ -5268,12 +5296,37 @@ export function createHudSession(bridge) {
         triggerMeetingSlideAction(spot.id, action);
         return;
       }
+      let spotArchetype = null;
+      if (spot.event === 'alebrije_swoop') {
+        const nearest = world.alebrijes?.queryNearestAudioTarget?.(
+          self.x,
+          self.north,
+          self.floor,
+          Infinity,
+        );
+        if (nearest?.archetype) {
+          spotArchetype = nearest.archetype;
+        } else {
+          let bestDistSq = Infinity;
+          for (let i = 0; i < alebrijes.length; i++) {
+            const a = alebrijes[i];
+            const dx = (a.cx ?? 0) - self.x;
+            const dn = -(a.cz ?? 0) - self.north;
+            const dSq = dx * dx + dn * dn;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              spotArchetype = a.archetype ?? null;
+            }
+          }
+        }
+      }
       const feedback = resolveSpotInteractionFeedback(spot, {
         locSpot,
         transit,
         counters: { gymReps, candlesLit, marketSamples },
         player: self,
         yaw: world.yaw,
+        archetype: spotArchetype,
       });
       gymReps = feedback.counters.gymReps;
       candlesLit = feedback.counters.candlesLit;
