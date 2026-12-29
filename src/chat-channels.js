@@ -1,7 +1,12 @@
 import {
   applyReactionDelta as applyReactionDeltaToMap,
+  CHAT_PIN_LIMIT,
   CHAT_REACTION_RETENTION_LIMIT,
+  CHAT_SNIPPET_MAX_LENGTH,
+  normalizePinnedMessage,
   normalizeReactionsMap,
+  normalizeReplyTo,
+  truncateChatSnippet,
 } from '../shared/chat-reactions.js';
 import { createTablistController } from './focus.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
@@ -84,9 +89,99 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
   const dmUnreadByPartner = new Map();
   let dmUnreadFallback = 0;
   const entriesById = new Map();
+  let pinnedMessages = [];
   let activeTab = 'all';
   let activeDmPartnerId = null;
   let seq = 0;
+
+  function setPinnedMessages(list) {
+    if (!Array.isArray(list)) {
+      pinnedMessages = [];
+      return [];
+    }
+    const next = [];
+    const seen = new Set();
+    for (const raw of list) {
+      const normalized = normalizePinnedMessage(raw);
+      if (!normalized || seen.has(normalized.messageId)) continue;
+      seen.add(normalized.messageId);
+      next.push(normalized);
+      if (next.length >= CHAT_PIN_LIMIT) break;
+    }
+    pinnedMessages = next;
+    return getPinnedMessages();
+  }
+
+  function getPinnedMessages() {
+    return pinnedMessages.map((item) => ({ ...item }));
+  }
+
+  function isMessagePinned(messageId) {
+    if (typeof messageId !== 'string' || !messageId) return false;
+    return pinnedMessages.some((item) => item.messageId === messageId);
+  }
+
+  function applyPinUpdate(update) {
+    if (!update || typeof update !== 'object') {
+      return { changed: false, pinnedMessages: getPinnedMessages() };
+    }
+    if (Array.isArray(update.pinnedMessages)) {
+      const prevSignature = pinnedMessages
+        .map((item) => `${item.messageId}:${item.text}`)
+        .join('\n');
+      const next = setPinnedMessages(update.pinnedMessages);
+      const nextSignature = next.map((item) => `${item.messageId}:${item.text}`).join('\n');
+      return { changed: prevSignature !== nextSignature, pinnedMessages: next };
+    }
+    if (update.action === 'pin' && update.pin) {
+      const normalized = normalizePinnedMessage(update.pin);
+      if (!normalized) {
+        return { changed: false, pinnedMessages: getPinnedMessages() };
+      }
+      const existingIdx = pinnedMessages.findIndex(
+        (item) => item.messageId === normalized.messageId,
+      );
+      if (existingIdx !== -1) {
+        pinnedMessages.splice(existingIdx, 1);
+      }
+      pinnedMessages.unshift(normalized);
+      if (pinnedMessages.length > CHAT_PIN_LIMIT) {
+        pinnedMessages.length = CHAT_PIN_LIMIT;
+      }
+      return { changed: true, pinnedMessages: getPinnedMessages() };
+    }
+    if (update.action === 'unpin' && typeof update.messageId === 'string' && update.messageId) {
+      const idx = pinnedMessages.findIndex((item) => item.messageId === update.messageId);
+      if (idx === -1) {
+        return { changed: false, pinnedMessages: getPinnedMessages() };
+      }
+      pinnedMessages.splice(idx, 1);
+      return { changed: true, pinnedMessages: getPinnedMessages() };
+    }
+    return { changed: false, pinnedMessages: getPinnedMessages() };
+  }
+
+  function updateQuotesForParent(messageId, { text = null, deleted = false } = {}) {
+    if (typeof messageId !== 'string' || !messageId) return [];
+    const affectedIds = [];
+    for (const bucket of [buffers.room, buffers.nearby, buffers.dm]) {
+      for (const item of bucket) {
+        if (item.replyTo?.messageId !== messageId) continue;
+        if (deleted) {
+          item.replyTo = { ...item.replyTo, text: '', deleted: true };
+        } else if (typeof text === 'string') {
+          item.replyTo = {
+            ...item.replyTo,
+            text: truncateChatSnippet(text, CHAT_SNIPPET_MAX_LENGTH),
+          };
+        }
+        if (item.messageId) {
+          affectedIds.push(item.messageId);
+        }
+      }
+    }
+    return affectedIds;
+  }
 
   function syncDmUnreadTotal() {
     let sum = dmUnreadFallback;
@@ -141,10 +236,12 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     const deleted = Boolean(entry.deleted);
     const deletedByHost = deleted && Boolean(entry.deletedByHost);
     const editedAt = !deleted && Number.isFinite(entry.editedAt) ? entry.editedAt : undefined;
+    const replyTo = !deleted ? normalizeReplyTo(entry.replyTo) : null;
     const stored = {
       ...entry,
       ...(messageId ? { messageId } : {}),
       ...(editedAt !== undefined ? { editedAt } : {}),
+      ...(replyTo ? { replyTo } : {}),
       text: deleted ? '' : entry.text,
       deleted,
       deletedByHost,
@@ -155,6 +252,9 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
       channel,
       _seq: ++seq,
     };
+    if (!replyTo) {
+      delete stored.replyTo;
+    }
     const bucket = buffers[channel];
     bucket.push(stored);
     if (messageId) {
@@ -209,16 +309,31 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
   }
 
   function editMessage(messageId, { text, editedAt } = {}) {
-    return mutateMessageById(messageId, (entry) => {
+    const result = mutateMessageById(messageId, (entry) => {
       if (typeof text === 'string') {
         entry.text = text;
       }
       entry.editedAt = Number.isFinite(editedAt) ? editedAt : Date.now();
     });
+    const affectedReplyIds =
+      typeof text === 'string' ? updateQuotesForParent(messageId, { text }) : [];
+    let pinUpdated = false;
+    if (typeof messageId === 'string' && messageId && typeof text === 'string') {
+      const pinned = pinnedMessages.find((item) => item.messageId === messageId);
+      if (pinned) {
+        pinned.text = truncateChatSnippet(text, CHAT_SNIPPET_MAX_LENGTH);
+        pinUpdated = true;
+      }
+    }
+    return {
+      ...result,
+      affectedReplyIds,
+      pinUpdated,
+    };
   }
 
   function deleteMessage(messageId, { deletedByHost = false } = {}) {
-    return mutateMessageById(
+    const result = mutateMessageById(
       messageId,
       (entry) => {
         entry.text = '';
@@ -226,9 +341,24 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
         entry.deletedByHost = Boolean(deletedByHost);
         entry.reactions = {};
         delete entry.editedAt;
+        delete entry.replyTo;
       },
       { allowDeleted: true },
     );
+    const affectedReplyIds = updateQuotesForParent(messageId, { deleted: true });
+    let pinUpdated = false;
+    if (typeof messageId === 'string' && messageId) {
+      const idx = pinnedMessages.findIndex((item) => item.messageId === messageId);
+      if (idx !== -1) {
+        pinnedMessages.splice(idx, 1);
+        pinUpdated = true;
+      }
+    }
+    return {
+      ...result,
+      affectedReplyIds,
+      pinUpdated,
+    };
   }
 
   function getMessageById(messageId) {
@@ -453,6 +583,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     dmUnreadByPartner.clear();
     dmUnreadFallback = 0;
     entriesById.clear();
+    pinnedMessages = [];
     activeTab = 'all';
     activeDmPartnerId = null;
     seq = 0;
@@ -465,6 +596,10 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     applyReactionDelta,
     editMessage,
     deleteMessage,
+    setPinnedMessages,
+    applyPinUpdate,
+    getPinnedMessages,
+    isMessagePinned,
     getMessageById,
     getMessages,
     matchesMessage,
