@@ -1152,7 +1152,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         event_spec={
             'id': 'evt-pasarela-estacion', 'title': 'Pasarela de la Estación · 중앙역 북쪽 구름다리',
             'detail': '중앙역 유리 돔을 올려다보며 동쪽 전망 라운지로 이어지는 환상의 구름다리입니다!',
-            'effect': 'crystal_shimmer',
+            'effect': 'alebrije_swoop',
         },
     )
     # Connect North Tunnel Plaza North edge (56, 146, 5.4) -> East Rest Lounge West edge (74, 157, 5.4)
@@ -1198,7 +1198,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         event_spec={
             'id': 'evt-reloj-cliff', 'title': 'Callejón del Reloj · 시계탑 절벽 골목',
             'detail': '동쪽 절벽 끝 구불구불한 골목에서 화려한 코코 불꽃놀이가 펼쳐집니다!',
-            'effect': 'firework_festive', 'notes': [293.66, 369.99, 440.0, 587.33],
+            'effect': 'alebrije_swoop', 'notes': [293.66, 369.99, 440.0, 587.33],
         },
     )
     # Direct elevated sky-walk arcing cleanly OVER the northbound Trolley exit (z=3.2 at x=132 -> 5.6m clearance!)
@@ -1345,7 +1345,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         event_spec={
             'id': 'evt-linternas-ne', 'title': 'Camino de las Linternas · 동북부 등불 절벽길',
             'detail': '수십 개의 주황빛 풍등이 절벽 너머로 환상적인 물결을 이룹니다!',
-            'effect': 'lanterns',
+            'effect': 'alebrije_swoop',
         },
     )
 

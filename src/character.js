@@ -28,6 +28,7 @@ import {
   flushNameplateFrame,
   hideNameplate,
   invalidateNameplateSize,
+  positionReaction,
 } from './nameplate.js';
 import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 
@@ -372,6 +373,7 @@ function updateBubbleState(state, labelVisible, now, frameWidth, frameHeight, pr
         bubble.hidden = true;
       }
       if (bubble.textContent !== '') bubble.textContent = '';
+      invalidateNameplateSize(bubble);
       return;
     }
 
@@ -419,6 +421,7 @@ function createBubbleDisplay(state, names, color, text, kind = 'chat') {
   state.bubble.textContent =
     clean.length > MAX_BUBBLE_CHARS ? `${clean.slice(0, MAX_BUBBLE_CHARS - 1)}…` : clean;
   state.bubble.dataset.kind = kind;
+  invalidateNameplateSize(state.bubble);
   state.bubbleEndsAt = performance.now() + (kind === 'emote' ? EMOTE_BUBBLE_MS : CHAT_BUBBLE_MS);
   if (state.bubbleOpacity !== '1') {
     state.bubbleOpacity = '1';
@@ -444,55 +447,45 @@ function updateReactionState(
       state.reactionEndsAt = 0;
       if (!state.reactionHidden) {
         state.reactionHidden = true;
-        reaction.hidden = true;
+        hideNameplate(reaction);
       }
       if (reaction.textContent !== '') reaction.textContent = '';
       return;
     }
 
-    const nextHidden = !labelVisible;
-    if (state.reactionHidden !== nextHidden) {
-      state.reactionHidden = nextHidden;
-      reaction.hidden = nextHidden;
+    if (!labelVisible) {
+      if (!state.reactionHidden) {
+        state.reactionHidden = true;
+        hideNameplate(reaction);
+      }
+      return;
     }
-    if (labelVisible) {
-      const rx = Math.round((projected.x * 0.5 + 0.5) * frameWidth);
-      const chatBubbleActive = Boolean(
-        state.bubble && state.bubbleEndsAt > 0 && !state.bubbleHidden,
-      );
-      const bubbleHeight =
-        chatBubbleActive &&
-        Number.isFinite(state.bubble.offsetHeight) &&
-        state.bubble.offsetHeight > 0
-          ? state.bubble.offsetHeight
-          : REACTION_FALLBACK_BUBBLE_HEIGHT;
-      const bubbleOffset = chatBubbleActive ? bubbleHeight + REACTION_BUBBLE_GAP_PX : 0;
-      let floatOffset = 0;
-      if (!reducedMotion) {
-        const progress = Math.min(
-          1,
-          Math.max(0, (now - state.reactionStartedAt) / EMOTE_BUBBLE_MS),
-        );
-        const eased = 1 - (1 - progress) * (1 - progress);
-        floatOffset = Math.round(eased * REACTION_FLOAT_PX);
-      }
-      const ry = Math.round(
-        (0.5 - projected.y * 0.5) * frameHeight - 30 - bubbleOffset - floatOffset,
-      );
-      if (rx !== state.reactionX || ry !== state.reactionY) {
-        state.reactionX = rx;
-        state.reactionY = ry;
-        reaction.style.transform = `translate3d(${rx}px,${ry}px,0) translate(-50%,-100%)`;
-      }
-      const nextOpacity = quantizeOpacity(remaining);
-      if (nextOpacity !== state.reactionOpacity) {
-        state.reactionOpacity = nextOpacity;
-        reaction.style.opacity = nextOpacity;
-      }
+
+    state.reactionHidden = false;
+    const rx = Math.round((projected.x * 0.5 + 0.5) * frameWidth);
+    const chatBubble =
+      state.bubble && state.bubbleEndsAt > 0 && !state.bubbleHidden ? state.bubble : null;
+    let floatOffset = 0;
+    if (!reducedMotion) {
+      const progress = Math.min(1, Math.max(0, (now - state.reactionStartedAt) / EMOTE_BUBBLE_MS));
+      const eased = 1 - (1 - progress) * (1 - progress);
+      floatOffset = Math.round(eased * REACTION_FLOAT_PX);
     }
+    const baseY = (0.5 - projected.y * 0.5) * frameHeight - 30 - floatOffset;
+    const nextOpacity = quantizeOpacity(remaining);
+    positionReaction(
+      reaction,
+      rx,
+      baseY,
+      nextOpacity,
+      frameWidth,
+      chatBubble,
+      REACTION_BUBBLE_GAP_PX,
+      REACTION_FALLBACK_BUBBLE_HEIGHT,
+    );
   } else if (!state.reactionHidden) {
     state.reactionHidden = true;
-    reaction.hidden = true;
+    hideNameplate(reaction);
   }
 }
 
@@ -508,17 +501,13 @@ function createReactionDisplay(state, names, color, badge) {
     names.append(el);
     state.reaction = el;
     state.reactionHidden = true;
-    state.reactionX = NaN;
-    state.reactionY = NaN;
-    state.reactionOpacity = '';
   }
   const now = performance.now();
   state.reaction.textContent = clean;
   state.reaction.dataset.kind = 'emote';
   state.reactionStartedAt = now;
   state.reactionEndsAt = now + EMOTE_BUBBLE_MS;
-  if (state.reactionOpacity !== '1') {
-    state.reactionOpacity = '1';
+  if (state.reaction.style.opacity !== '1') {
     state.reaction.style.opacity = '1';
   }
 }
@@ -727,9 +716,6 @@ export function createCharacterSystem(scene, names, options = {}) {
       bubbleEndsAt: 0,
       reaction: null,
       reactionHidden: true,
-      reactionX: NaN,
-      reactionY: NaN,
-      reactionOpacity: '',
       reactionStartedAt: 0,
       reactionEndsAt: 0,
       x: player.x,
@@ -931,6 +917,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       actor.bubbleHidden = true;
       actor.bubble.hidden = true;
       actor.bubble.textContent = '';
+      invalidateNameplateSize(actor.bubble);
     }
     if (actor.reaction) {
       actor.reactionHidden = true;
@@ -1273,9 +1260,6 @@ export function createCharacter(scene, names, player) {
     bubbleEndsAt: 0,
     reaction: null,
     reactionHidden: true,
-    reactionX: NaN,
-    reactionY: NaN,
-    reactionOpacity: '',
     reactionStartedAt: 0,
     reactionEndsAt: 0,
   };

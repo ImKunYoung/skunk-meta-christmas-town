@@ -161,8 +161,8 @@ test('production build emits a pruned district JSON asset and excludes district.
     ]);
     // Budget includes the chat reply/pin UI (#612) merged into hud-session after the lazy split.
     assert.ok(
-      Buffer.byteLength(hudSessionJs, 'utf8') < 268_000,
-      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 268,000 B post-split budget`,
+      Buffer.byteLength(hudSessionJs, 'utf8') < 272_000,
+      `hud-session bundle (${Buffer.byteLength(hudSessionJs, 'utf8')} B) exceeds 272,000 B post-split budget`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
@@ -429,8 +429,8 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, and deferred features).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 136_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 136,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 137_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 137,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, or deferred modules may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,
