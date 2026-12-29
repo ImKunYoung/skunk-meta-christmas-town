@@ -206,7 +206,9 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
         name: 'musicSparks',
         points: npcSystem.musicSparks,
         expectedCount: worldCounts.musicalNpcs * 4,
-        expectedAttribute: 'attribute vec2 aSpark;',
+        expectedAttribute: 'attribute vec3 aSpark;',
+        expectedSizeLine:
+          'gl_PointSize = (uSize * sparkSizeScale) * (uScale / max(0.001, -mvPosition.z));',
       },
       {
         name: 'alebrijeStardust',
@@ -216,7 +218,13 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       },
     ];
 
-    for (const { name, points, expectedCount, expectedAttribute } of systems) {
+    for (const {
+      name,
+      points,
+      expectedCount,
+      expectedAttribute,
+      expectedSizeLine = 'gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));',
+    } of systems) {
       assert.ok(points instanceof THREE.Points, `${name} must be a single THREE.Points draw call`);
       assert.equal(
         points.geometry.attributes.position.count,
@@ -255,7 +263,7 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
         `${name} vertex shader needs projection math`,
       );
       assert.ok(
-        mat.vertexShader.includes('gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));'),
+        mat.vertexShader.includes(expectedSizeLine),
         `${name} vertex shader needs point size math`,
       );
       assert.ok(

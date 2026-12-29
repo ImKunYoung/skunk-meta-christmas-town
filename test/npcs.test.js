@@ -14,7 +14,10 @@ import {
 import { withMockDom } from './helpers/mock-dom.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
-const { createNpcSystem } = await import('../src/npcs.js');
+const { createNpcSystem, ENSEMBLE_BEAT_INTERVAL_SEC, ENSEMBLE_TEMPO } = await import(
+  '../src/npcs.js'
+);
+const { NPC_ENSEMBLE_BEAT_INTERVAL_SEC } = await import('../src/audio.js');
 const { localizeNpc } = await import('../src/i18n.js');
 const { createLocalPathfinder } = await import('../src/pathfinding.js');
 
@@ -1403,11 +1406,11 @@ test('co-located musician ensembles cluster by path centroid, share rhythmPhase,
       'npc-plaza-super-musician should not be in an ensemble',
     );
 
-    // All cluster members start with synchronized rhythmPhase and shared rhythmTempo
+    // All cluster members start with synchronized rhythmPhase and shared beat-locked rhythmTempo
     for (const cluster of clusters) {
       const basePhase = cluster[0].rhythmPhase;
       for (const member of cluster) {
-        assert.equal(member.rhythmTempo, 4.8);
+        assert.equal(member.rhythmTempo, ENSEMBLE_TEMPO);
         assert.equal(
           member.rhythmPhase,
           basePhase,
@@ -1416,7 +1419,7 @@ test('co-located musician ensembles cluster by path centroid, share rhythmPhase,
       }
     }
 
-    // Moving ensemble member must walk at 7.5 stride rate while rhythmPhase advances at 4.8
+    // Moving ensemble member must walk at 7.5 stride rate while rhythmPhase advances at ENSEMBLE_TEMPO
     const fiestaStar = byId.get('npc-fiesta-star');
     const fiestaDancer = byId.get('npc-fiesta-dancer');
     assert.ok(fiestaStar.isMoving && fiestaDancer.isMoving);
@@ -1435,8 +1438,8 @@ test('co-located musician ensembles cluster by path centroid, share rhythmPhase,
       `expected moving musician stride delta ${stepDt * 7.5}, got ${fiestaStar.stride - starStride0}`,
     );
     assert.ok(
-      Math.abs(fiestaStar.rhythmPhase - starRhythm0 - stepDt * 4.8) < 1e-9,
-      `expected rhythmPhase delta ${stepDt * 4.8}, got ${fiestaStar.rhythmPhase - starRhythm0}`,
+      Math.abs(fiestaStar.rhythmPhase - starRhythm0 - stepDt * ENSEMBLE_TEMPO) < 1e-9,
+      `expected rhythmPhase delta ${stepDt * ENSEMBLE_TEMPO}, got ${fiestaStar.rhythmPhase - starRhythm0}`,
     );
 
     // Step across many ticks with camera focused on only one area (so other ensembles are culled)
@@ -1635,15 +1638,16 @@ test('reduced-motion / paused ticks (dt === 0) freeze social timers, movement, a
   });
 });
 
-test('pulsePhrase sets decaying agent.phrasePulse and boosts musicSparks uSize without touching sparkPosAttr', () => {
+test('pulsePhrase sets decaying agent.phrasePulse and boosts localized musicSparks uGroupPulse without touching sparkPosAttr or global uSize', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
     const posAttr = sys.musicSparks.geometry.attributes.position;
     const uSize = sys.musicSparks.material.uniforms.uSize;
+    const uGroupPulse = sys.musicSparks.material.uniforms.uGroupPulse.value;
 
     const musician = sys.getAgents().find((a) => a.isMusical && !a.isMoving);
-    assert.ok(musician, 'expected a stationary musical NPC');
+    assert.ok(musician && musician.sparkGroup >= 0, 'expected a stationary musical NPC');
 
     const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
     camera.position.set(musician.x, musician.floor + 2, -musician.north + 6);
@@ -1660,22 +1664,30 @@ test('pulsePhrase sets decaying agent.phrasePulse and boosts musicSparks uSize w
     assert.equal(musician.phrasePulse, 0.9);
     assert.equal(posAttr.version, posVersionBefore, 'pulsePhrase must not touch sparkPosAttr');
 
-    // Update with dt=0 preserves pulse and boosts uSize immediately
+    // Update with dt=0 preserves pulse and boosts localized group pulse immediately without altering global uSize
     sys.update(0.1, 0, camera, 1440, 900);
-    assert.ok(uSize.value > baseSize, `expected uSize ${uSize.value} > base ${baseSize}`);
+    assert.equal(uSize.value, baseSize, 'global uSize must remain constant at BASE_SPARK_SIZE');
+    assert.ok(
+      uGroupPulse[musician.sparkGroup] > 0.85,
+      `expected group pulse ${uGroupPulse[musician.sparkGroup]} > 0.85`,
+    );
     assert.equal(posAttr.version, posVersionBefore);
 
-    // Advance with dt > 0 so pulse decays smoothly back to 0 and uSize returns to base
-    const boostedSize = uSize.value;
+    // Advance with dt > 0 so pulse decays smoothly back to 0
+    const boostedPulse = uGroupPulse[musician.sparkGroup];
     sys.update(0.2, 0.1, camera, 1440, 900);
     assert.ok(musician.phrasePulse > 0 && musician.phrasePulse < 0.9, 'phrasePulse should decay');
-    assert.ok(uSize.value < boostedSize && uSize.value > baseSize, 'uSize should decay smoothly');
+    assert.ok(
+      uGroupPulse[musician.sparkGroup] < boostedPulse && uGroupPulse[musician.sparkGroup] > 0,
+      'group pulse should decay smoothly',
+    );
 
     for (let f = 0; f < 20; f++) {
       sys.update(0.3 + f * 0.05, 0.05, camera, 1440, 900);
     }
     assert.equal(musician.phrasePulse, 0, 'phrasePulse should settle to 0');
-    assert.ok(Math.abs(uSize.value - baseSize) < 1e-6, 'uSize should return to base size');
+    assert.equal(uGroupPulse[musician.sparkGroup], 0, 'group pulse should return to 0');
+    assert.equal(uSize.value, baseSize, 'uSize should remain at base size');
   });
 });
 
@@ -1827,7 +1839,7 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
           Math.abs(leftArm.x - -0.82) < 1e-3 && Math.abs(rightArm.x - -0.82) < 1e-3,
           `moving accordionist arms must hold accordion (-0.82), got L=${leftArm.x} R=${rightArm.x}`,
         );
-        const expectedRz = 0.2 + Math.sin(time * 5.6 + npc.rhythmPhase) * 0.12;
+        const expectedRz = 0.2 + Math.sin(npc.rhythmPhase * 0.5) * 0.12;
         assert.ok(
           Math.abs(leftArm.z - -expectedRz) < 1e-3 && Math.abs(rightArm.z - expectedRz) < 1e-3,
           `moving accordionist armRz must track SLOT_ACCORDION (${expectedRz}), got L=${leftArm.z} R=${rightArm.z}`,
@@ -1979,8 +1991,8 @@ test('moving singer and marigold-prop maracas musicians animate rhythmic arm pos
           `${label} right arm must keep marigold prop raised and clear of torso, got rx=${rightArm.x} rz=${rightArm.z}`,
         );
       } else {
-        const expLeftRx = -1.15 + Math.sin(time * 12 + npc.rhythmPhase - 1.4) * 0.42;
-        const expRightRx = -1.15 + Math.sin(time * 12 + npc.rhythmPhase + 1.4) * 0.42;
+        const expLeftRx = -1.15 + Math.sin(npc.rhythmPhase * 2 - 1.4) * 0.42;
+        const expRightRx = -1.15 + Math.sin(npc.rhythmPhase * 2 + 1.4) * 0.42;
         assert.ok(
           Math.abs(leftArm.x - expLeftRx) < 1e-3 && Math.abs(rightArm.x - expRightRx) < 1e-3,
           `${label} arms must match maracas shaker pose, got L=${leftArm.x} (${expLeftRx}) R=${rightArm.x} (${expRightRx})`,
@@ -2689,7 +2701,7 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
       );
       if (prop === 'accordion') {
         const accResumed = extractSlotTransform(npc, 5, accordionPos);
-        const expectedScaleX = 1.0 + Math.sin(tResume * 5.6 + npc.rhythmPhase) * 0.24;
+        const expectedScaleX = 1.0 + Math.sin(npc.rhythmPhase * 0.5) * 0.24;
         assert.ok(
           Math.abs(accResumed.scale.x - expectedScaleX) < 1e-3,
           `accordion bellows must resume oscillating after talkTimer expires, got ${accResumed.scale.x} vs ${expectedScaleX}`,
@@ -2864,11 +2876,12 @@ test('singers (marigold and lantern) and marigold maracas percussionists relax p
   });
 });
 
-test('non-musical pulsePhrase updates agent.phrasePulse without swelling musicSparks uSize', () => {
+test('non-musical pulsePhrase updates agent.phrasePulse without swelling musicSparks uGroupPulse', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
     const uSize = sys.musicSparks.material.uniforms.uSize;
+    const uGroupPulse = sys.musicSparks.material.uniforms.uGroupPulse.value;
     const posAttr = sys.musicSparks.geometry.attributes.position;
 
     const nonMusical = sys.getAgents().find((a) => !a.isMusical);
@@ -2886,16 +2899,16 @@ test('non-musical pulsePhrase updates agent.phrasePulse without swelling musicSp
     const baseSize = uSize.value;
     const posVersionBefore = posAttr.version;
 
-    // Triggering pulsePhrase on a non-musical NPC must bounce agent.phrasePulse locally but leave musicSparks uSize unchanged
+    // Triggering pulsePhrase on a non-musical NPC must bounce agent.phrasePulse locally but leave all sparkle pulses at 0
     sys.pulsePhrase(nonMusical, 'coffee', 0.95);
     assert.equal(nonMusical.phrasePulse, 0.95);
     assert.equal(posAttr.version, posVersionBefore, 'pulsePhrase must not touch sparkPosAttr');
 
     sys.update(0.1, 0, camera, 1440, 900);
-    assert.equal(
-      uSize.value,
-      baseSize,
-      `non-musical pulsePhrase must not change musicSparks uSize (got ${uSize.value} vs base ${baseSize})`,
+    assert.equal(uSize.value, baseSize);
+    assert.ok(
+      uGroupPulse.every((v) => v === 0),
+      'non-musical pulsePhrase must leave all uGroupPulse entries at 0',
     );
 
     sys.update(0.2, 0.1, camera, 1440, 900);
@@ -2903,18 +2916,17 @@ test('non-musical pulsePhrase updates agent.phrasePulse without swelling musicSp
       nonMusical.phrasePulse > 0 && nonMusical.phrasePulse < 0.95,
       'non-musical phrasePulse should still decay smoothly',
     );
-    assert.equal(
-      uSize.value,
-      baseSize,
-      'non-musical phrasePulse decay must keep musicSparks uSize at base size',
+    assert.ok(
+      uGroupPulse.every((v) => v === 0),
+      'non-musical phrasePulse decay must keep all uGroupPulse entries at 0',
     );
 
-    // Musical NPC pulsePhrase must still boost musicSparks uSize
+    // Musical NPC pulsePhrase must boost only its own uGroupPulse slot
     sys.pulsePhrase(musical, 'guitar', 0.9);
     sys.update(0.2, 0, camera, 1440, 900);
     assert.ok(
-      uSize.value > baseSize,
-      `musical pulsePhrase must still boost musicSparks uSize (got ${uSize.value} vs base ${baseSize})`,
+      uGroupPulse[musical.sparkGroup] > 0.85,
+      `musical pulsePhrase must boost uGroupPulse[${musical.sparkGroup}] (got ${uGroupPulse[musical.sparkGroup]})`,
     );
   });
 });
@@ -3077,22 +3089,26 @@ test('reactToCelebration pitches nearby NPCs within 18m upward, triggers phraseP
     );
     assert.equal(farNpc.reactTimer, 0, 'NPC > 18m away must not react to celebration');
 
-    // Update frames: musicSparks uSize boosts during the burst and headPitch rises above 0
+    // Update frames: localized uGroupPulse boosts during the burst and headPitch rises above 0
+    const uGroupPulse = sys.musicSparks.material.uniforms.uGroupPulse.value;
     let t = 0;
-    let peakSparkSize = baseSparkSize;
+    let peakGroupPulse = 0;
     for (let f = 0; f < 10; f++) {
       t += 0.05;
       sys.update(t, 0.05, camera, 1440, 900);
-      if (uSize.value > peakSparkSize) peakSparkSize = uSize.value;
+      if (uGroupPulse[musician.sparkGroup] > peakGroupPulse) {
+        peakGroupPulse = uGroupPulse[musician.sparkGroup];
+      }
     }
     assert.ok(
       musician.headPitch > 0.2,
       `expected celebration to pitch nearby NPC head upward, got headPitch=${musician.headPitch}`,
     );
     assert.ok(
-      peakSparkSize > baseSparkSize,
-      `expected musician sparkPulseLevel to boost musicSparks uSize (${peakSparkSize} vs ${baseSparkSize})`,
+      peakGroupPulse > 0.5,
+      `expected musician sparkPulse to boost uGroupPulse[${musician.sparkGroup}] (got ${peakGroupPulse})`,
     );
+    assert.equal(uSize.value, baseSparkSize, 'global uSize must remain constant');
   });
 });
 
@@ -3219,29 +3235,28 @@ test('social reaction hooks handle non-finite coordinates, zero-distance yaw/pit
     const sceneTransit = new THREE.Scene();
     const sysTransit = createNpcSystem(sceneTransit, namesContainer, { isIndexed: () => false });
     const transitMusician = sysTransit.getAgents().find((a) => a.def.id === musician.def.id);
-    const transitSize = sysTransit.musicSparks.material.uniforms.uSize;
+    const transitPulses = sysTransit.musicSparks.material.uniforms.uGroupPulse.value;
     sysTransit.update(0, 0, camera, 1440, 900);
-    const baseSize = transitSize.value;
     sysTransit.reactToTransitArrival(
       'trolley',
       transitMusician.x,
       transitMusician.north,
       transitMusician.floor,
     );
-    // Clear agent phrasePulse so update(0, 0, ...) exposes sparkPulseLevel directly via uSize
+    // Clear agent phrasePulse so update(0, 0, ...) exposes sparkPulse directly via uGroupPulse
     for (const a of sysTransit.getAgents()) a.phrasePulse = 0;
     sysTransit.update(0, 0, camera, 1440, 900);
-    const transitSparkLevel = (transitSize.value / baseSize - 1) / 0.55;
+    const transitSparkLevel = transitPulses[transitMusician.sparkGroup];
 
     const sceneWave = new THREE.Scene();
     const sysWave = createNpcSystem(sceneWave, namesContainer, { isIndexed: () => false });
     const waveMusician = sysWave.getAgents().find((a) => a.def.id === musician.def.id);
-    const waveSize = sysWave.musicSparks.material.uniforms.uSize;
+    const wavePulses = sysWave.musicSparks.material.uniforms.uGroupPulse.value;
     sysWave.update(0, 0, camera, 1440, 900);
     sysWave.reactToEmote('wave', waveMusician.x, waveMusician.north, waveMusician.floor);
     for (const a of sysWave.getAgents()) a.phrasePulse = 0;
     sysWave.update(0, 0, camera, 1440, 900);
-    const waveSparkLevel = (waveSize.value / baseSize - 1) / 0.55;
+    const waveSparkLevel = wavePulses[waveMusician.sparkGroup];
 
     assert.ok(
       Math.abs(transitSparkLevel - 0.65 * 0.8) < 1e-6,
@@ -3571,13 +3586,12 @@ test('every CHAT_REACTION_EMOJIS entry triggers its mapped reactToEmote profile 
       const s = new THREE.Scene();
       const testSys = createNpcSystem(s, namesContainer, { isIndexed: () => false });
       const m = testSys.getAgents().find((a) => a.def.id === musician.def.id);
-      const uSize = testSys.musicSparks.material.uniforms.uSize;
+      const uGroupPulse = testSys.musicSparks.material.uniforms.uGroupPulse.value;
       testSys.update(0, 0, camera, 1440, 900);
-      const baseSize = uSize.value;
       testSys.reactToEmote(emote, m.x, m.north, m.floor);
       for (const a of testSys.getAgents()) a.phrasePulse = 0;
       testSys.update(0, 0, camera, 1440, 900);
-      return (uSize.value / baseSize - 1) / 0.55;
+      return uGroupPulse[m.sparkGroup];
     };
 
     const waveSpark = measureSparkLevel('👋');
@@ -3939,20 +3953,27 @@ test('reduced-motion ticks (ambientDt === 0, interactionDt > 0) turn reacting NP
       'dwell head panning must not run when ambientDt === 0',
     );
 
-    // 3. Musical pulsePhrase decays phrasePulse and musicSparks uSize to BASE_SPARK_SIZE with 0 uploads
+    // 3. Musical pulsePhrase decays phrasePulse and localized uGroupPulse to 0 with 0 uploads
+    const uGroupPulse = sys.musicSparks.material.uniforms.uGroupPulse.value;
     sys.pulsePhrase(musician, 'guitar', 1.0);
     assert.equal(musician.phrasePulse, 1.0);
     sys.update(ambientTime, 0, camera, 1440, 900, null, 0);
-    assert.ok(uSize.value > baseSize * 1.5, `expected boosted uSize, got ${uSize.value}`);
+    assert.equal(uSize.value, baseSize, 'global uSize must remain at BASE_SPARK_SIZE');
+    assert.ok(
+      uGroupPulse[musician.sparkGroup] >= 0.99,
+      `expected boosted uGroupPulse[${musician.sparkGroup}], got ${uGroupPulse[musician.sparkGroup]}`,
+    );
 
     for (let f = 0; f < 600; f++) {
       sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
     }
     assert.equal(musician.phrasePulse, 0, 'phrasePulse must decay to 0 under Reduced Motion');
-    assert.ok(
-      Math.abs(uSize.value - baseSize) < 1e-6,
-      `uSize must return to BASE_SPARK_SIZE (${baseSize}), got ${uSize.value}`,
+    assert.equal(
+      uGroupPulse[musician.sparkGroup],
+      0,
+      `uGroupPulse[${musician.sparkGroup}] must decay to 0, got ${uGroupPulse[musician.sparkGroup]}`,
     );
+    assert.equal(uSize.value, baseSize, 'uSize must stay at BASE_SPARK_SIZE');
     assert.equal(
       posAttr.version,
       versionAfterWarmup,
@@ -4006,7 +4027,7 @@ test('clustered musical ensembles expose stable ensembleId and ensembleCentroid 
       assert.equal(a.ensembleId, b.ensembleId, `expected stable ensembleId for ${a.id}`);
       if (a.ensembleId !== null) {
         assert.ok(a.isMusical, `non-musical agent ${a.id} must not belong to an ensemble`);
-        assert.equal(a.rhythmTempo, 4.8);
+        assert.equal(a.rhythmTempo, ENSEMBLE_TEMPO);
         assert.ok(a.ensembleCentroid && Object.isFrozen(a.ensembleCentroid));
         assert.deepEqual(a.ensembleCentroid, b.ensembleCentroid);
         if (!ensembles.has(a.ensembleId)) ensembles.set(a.ensembleId, []);
@@ -4639,5 +4660,189 @@ test('forward-cone polite yield: turn-to-face, early release, anti-deadlock cool
 
     // 8. Zero nav calls throughout entire unindexed test
     assert.equal(navCalls, 0, 'expected 0 navigation calls while !isIndexed()');
+  });
+});
+
+test('beat-locked ENSEMBLE_TEMPO matches 0.45s audio beat period, instrument strokes have zero time*K drift, and pulsePhrase gently phase-locks rhythmPhase', () => {
+  assert.equal(ENSEMBLE_BEAT_INTERVAL_SEC, NPC_ENSEMBLE_BEAT_INTERVAL_SEC);
+  assert.ok(
+    Math.abs(ENSEMBLE_TEMPO * NPC_ENSEMBLE_BEAT_INTERVAL_SEC - Math.PI * 2) < 1e-12,
+    `expected ENSEMBLE_TEMPO * 0.45s = 2*PI, got ${ENSEMBLE_TEMPO * NPC_ENSEMBLE_BEAT_INTERVAL_SEC}`,
+  );
+
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    assert.ok(batches.length <= 27, `expected <= 27 InstancedMesh buckets, got ${batches.length}`);
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    const rightArmPos = new THREE.Vector3(0.23, 1.22, 0);
+    const mat = new THREE.Matrix4();
+    const bodyMat = new THREE.Matrix4();
+    const invBody = new THREE.Matrix4();
+    const localMat = new THREE.Matrix4();
+    const localQuat = new THREE.Quaternion();
+    const localPos = new THREE.Vector3();
+    const localScale = new THREE.Vector3();
+    const euler = new THREE.Euler(0, 0, 0, 'XYZ');
+
+    function readRightArmRx(agent) {
+      const piece = agent.pieces.find((p) => p.slot === 4);
+      assert.ok(piece, `missing right arm piece for ${agent.id}`);
+      const batch = batches[piece.bucketIndex];
+      const invPiece = piece.localMatrix.clone().invert();
+      const slotMat = new THREE.Matrix4();
+      const rPhase = agent.isMusical ? agent.rhythmPhase : agent.stride;
+      const bodyY = Math.abs(Math.sin(rPhase)) * 0.02 + agent.phrasePulse * 0.024;
+      bodyMat.makeRotationY(agent.yaw);
+      bodyMat.setPosition(agent.x, agent.floor + bodyY, -agent.north);
+      invBody.copy(bodyMat).invert();
+      for (let i = 0; i < batch.count; i++) {
+        batch.getMatrixAt(i, mat);
+        slotMat.multiplyMatrices(mat, invPiece);
+        localMat.multiplyMatrices(invBody, slotMat);
+        localMat.decompose(localPos, localQuat, localScale);
+        if (localPos.distanceTo(rightArmPos) < 0.05) {
+          euler.setFromQuaternion(localQuat, 'XYZ');
+          return euler.x;
+        }
+      }
+      assert.fail(`failed to locate right arm instance for ${agent.id}`);
+    }
+
+    // Verify stationary guitar, violin, trumpet, and maracas strokes depend strictly on rhythmPhase (no time*K drift)
+    for (const prop of ['guitar', 'violin', 'trumpet', 'maracas']) {
+      const npc = agents.find((a) => !a.isMoving && a.def.prop === prop);
+      if (!npc) continue;
+      camera.position.set(npc.x, npc.floor + 1.8, -npc.north + 5);
+      camera.lookAt(npc.x, npc.floor + 1.2, -npc.north);
+      camera.updateMatrixWorld();
+
+      npc.talkTimer = 0;
+      npc.waveTimer = 0;
+      npc.phrasePulse = 0;
+      npc.rhythmPhase = 1.1;
+
+      sys.update(0.5, 0, camera, 1280, 720);
+      const rxAtT0 = readRightArmRx(npc);
+
+      // Jump wall-clock `time` forward by 17.3s with dt=0 (rhythmPhase unchanged): pose must be bit-identical
+      sys.update(17.8, 0, camera, 1280, 720);
+      const rxAtT1 = readRightArmRx(npc);
+      assert.ok(
+        Math.abs(rxAtT1 - rxAtT0) < 1e-6,
+        `expected ${prop} stroke to be independent of unsynced time*K (t=0.5: ${rxAtT0}, t=17.8: ${rxAtT1})`,
+      );
+    }
+
+    // Verify rhythmPhase advances by exactly 2*PI over one 0.45s beat period
+    const mariachi = agents.find((a) => a.ensembleId === 'ensemble-npc-mariachi-1');
+    assert.ok(mariachi, 'expected ensemble-npc-mariachi-1 member');
+    const phaseStart = mariachi.rhythmPhase;
+    const steps = 9;
+    const stepDt = NPC_ENSEMBLE_BEAT_INTERVAL_SEC / steps;
+    for (let s = 1; s <= steps; s++) {
+      sys.update(s * stepDt, stepDt, camera, 1280, 720);
+    }
+    assert.ok(
+      Math.abs(mariachi.rhythmPhase - phaseStart - Math.PI * 2) < 1e-9,
+      `expected 2*PI phase advance over 0.45s beat, got ${mariachi.rhythmPhase - phaseStart}`,
+    );
+
+    // Verify pulsePhrase gently pulls drifted rhythmPhase toward the nearest 2*PI beat without hard snapping
+    mariachi.rhythmPhase = Math.PI * 2 + 0.6;
+    sys.pulsePhrase(mariachi, 'guitar', 0.8);
+    const errAfter1 = mariachi.rhythmPhase - Math.PI * 2;
+    assert.ok(
+      errAfter1 > 0 && errAfter1 < 0.6,
+      `expected gentle phase-lock contraction (0 < err < 0.6), got ${errAfter1}`,
+    );
+    for (let k = 0; k < 8; k++) {
+      sys.pulsePhrase(mariachi, 'guitar', 0.8);
+    }
+    assert.ok(
+      Math.abs(mariachi.rhythmPhase - Math.PI * 2) < 0.03,
+      `expected repeated beat callbacks to lock rhythmPhase onto 2*PI, got err=${mariachi.rhythmPhase - Math.PI * 2}`,
+    );
+  });
+});
+
+test('localized musicSparks uGroupPulse isolates ensembles and solo musicians with 0 sparkPosAttr uploads when dt === 0', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const agents = sys.getAgents();
+    const posAttr = sys.musicSparks.geometry.attributes.position;
+    const aSpark = sys.musicSparks.geometry.attributes.aSpark;
+    const uSize = sys.musicSparks.material.uniforms.uSize;
+    const uGroupPulse = sys.musicSparks.material.uniforms.uGroupPulse.value;
+
+    assert.equal(aSpark.itemSize, 3, 'aSpark must pack (phaseOffset, angleOffset, sparkGroup)');
+
+    const plazaMembers = agents.filter((a) => a.ensembleId === 'ensemble-npc-mariachi-1');
+    const fiestaMembers = agents.filter((a) => a.ensembleId === 'ensemble-npc-fiesta-star');
+    const soloMusician = agents.find((a) => a.isMusical && a.ensembleId === null);
+    assert.equal(plazaMembers.length, 4);
+    assert.equal(fiestaMembers.length, 4);
+    assert.ok(soloMusician, 'expected a solo musical NPC');
+
+    // All members of an ensemble share one sparkGroup; distinct ensembles and solo musicians get distinct groups
+    const plazaGroup = plazaMembers[0].sparkGroup;
+    const fiestaGroup = fiestaMembers[0].sparkGroup;
+    const soloGroup = soloMusician.sparkGroup;
+    assert.ok(plazaGroup >= 0 && fiestaGroup >= 0 && soloGroup >= 0);
+    assert.notEqual(plazaGroup, fiestaGroup);
+    assert.notEqual(plazaGroup, soloGroup);
+    assert.notEqual(fiestaGroup, soloGroup);
+    for (const m of plazaMembers) assert.equal(m.sparkGroup, plazaGroup);
+    for (const m of fiestaMembers) assert.equal(m.sparkGroup, fiestaGroup);
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(plazaMembers[0].x, plazaMembers[0].floor + 2, -plazaMembers[0].north + 6);
+    camera.lookAt(plazaMembers[0].x, plazaMembers[0].floor + 1, -plazaMembers[0].north);
+    camera.updateMatrixWorld();
+
+    // Warm up initial sparkPosAttr upload
+    sys.update(0.1, 0, camera, 1440, 900);
+    const versionAfterWarmup = posAttr.version;
+    const baseSize = uSize.value;
+
+    // 1. Pulsing Plaza Mariachi boosts only plazaGroup, leaving Fiesta Plaza and solo musicians untouched
+    sys.pulsePhrase(plazaMembers[0], 'guitar', 0.9);
+    sys.update(0.1, 0, camera, 1440, 900);
+    assert.equal(uSize.value, baseSize, 'global uSize must stay constant');
+    assert.ok(uGroupPulse[plazaGroup] > 0.85, 'expected plazaGroup pulse > 0.85');
+    assert.equal(uGroupPulse[fiestaGroup], 0, 'unrelated ensemble group must remain 0');
+    assert.equal(uGroupPulse[soloGroup], 0, 'unrelated solo musician group must remain 0');
+    assert.equal(
+      posAttr.version,
+      versionAfterWarmup,
+      'sparkPosAttr must perform 0 uploads when dt === 0',
+    );
+
+    // Decay back to 0
+    for (let f = 0; f < 30; f++) {
+      sys.update(0.1, 0, camera, 1440, 900, null, 0.05);
+    }
+    assert.equal(uGroupPulse[plazaGroup], 0);
+    assert.equal(
+      posAttr.version,
+      versionAfterWarmup,
+      'sparkPosAttr must perform 0 uploads during dt === 0 decay',
+    );
+
+    // 2. Pulsing a solo musician boosts only soloGroup, leaving ensembles at 0
+    sys.pulsePhrase(soloMusician, 'guitar', 0.85);
+    sys.update(0.1, 0, camera, 1440, 900);
+    assert.ok(uGroupPulse[soloGroup] > 0.8, 'expected soloGroup pulse > 0.8');
+    assert.equal(uGroupPulse[plazaGroup], 0, 'plaza ensemble must stay 0 when solo pulses');
+    assert.equal(uGroupPulse[fiestaGroup], 0, 'fiesta ensemble must stay 0 when solo pulses');
+    assert.equal(posAttr.version, versionAfterWarmup, '0 sparkPosAttr uploads when dt === 0');
   });
 });

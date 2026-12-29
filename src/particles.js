@@ -15,13 +15,20 @@ void main() {
 }
 `;
 
-export function buildParticleVertexShader({ attributes = '', body, colorExpression = 'color' }) {
+export function buildParticleVertexShader({
+  attributes = '',
+  uniforms = '',
+  body,
+  colorExpression = 'color',
+  sizeExpression = 'uSize',
+}) {
   const customAttributes = attributes.trim();
+  const customUniforms = uniforms.trim();
   return /* glsl */ `
 uniform float uTime;
 uniform float uSize;
 uniform float uScale;
-attribute vec3 color;
+${customUniforms ? `${customUniforms}\n` : ''}attribute vec3 color;
 ${customAttributes ? `${customAttributes}\n` : ''}varying vec3 vColor;
 #include <fog_pars_vertex>
 
@@ -30,13 +37,18 @@ ${body}
   vColor = ${colorExpression};
   vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mvPosition;
-  gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));
+  gl_PointSize = ${sizeExpression} * (uScale / max(0.001, -mvPosition.z));
   #include <fog_vertex>
 }
 `;
 }
 
-export function createParticleShaderMaterial({ size, opacity, vertexShader }) {
+export function createParticleShaderMaterial({
+  size,
+  opacity,
+  vertexShader,
+  extraUniforms = null,
+}) {
   return new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.fog,
@@ -46,6 +58,7 @@ export function createParticleShaderMaterial({ size, opacity, vertexShader }) {
         uScale: { value: 450 },
         uOpacity: { value: opacity },
       },
+      ...(extraUniforms ? [extraUniforms] : []),
     ]),
     vertexShader,
     fragmentShader: PARTICLE_FRAGMENT_SHADER,

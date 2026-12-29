@@ -20,6 +20,9 @@ import {
   createCocoAudio,
   createSpeakerEvalState,
   DEFAULT_ALEBRIJE_VOICE,
+  ENSEMBLE_DUCK_ATTACK_SEC,
+  ENSEMBLE_DUCK_MIN_GAIN,
+  ENSEMBLE_DUCK_RELEASE_SEC,
   evaluateSpeakersInto,
   mergeDistrictSpeakers,
   NPC_AUDIO_MAX_DIST,
@@ -4260,5 +4263,222 @@ test('walking from outside a landmark speaker into its radius smoothly blends fr
       Math.abs(returnPans.at(-1).pan) < 0.05,
       `leaving speaker radius must crossfade pan smoothly back to 0, got ${returnPans.at(-1).pan}`,
     );
+  });
+});
+
+test('unmuted BGM ducks smoothly near active ensembles, honors VOICE_DUCK_GAIN precedence, and recovers on range exit, empty agents, or sfxVolume === 0', () => {
+  const clusters = buildClusteredEnsembleAgents();
+  const plazaCluster = clusters.find((c) => c.ensembleId === 'ensemble-npc-mariachi-1');
+  assert.ok(plazaCluster && plazaCluster.members.length === 4);
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const bgmBus = env.gainNodes[1];
+    const bgmReverbSend = env.gainNodes[5];
+    assert.ok(Math.abs(bgmBus.gain.value - 0.34) < 1e-6);
+
+    // 1. Approach Plaza Mariachi unmuted -> bgmBus and bgmReverbSend duck smoothly below 0.34
+    const nearPose = {
+      x: plazaCluster.centroid.x,
+      north: plazaCluster.centroid.north,
+      floor: plazaCluster.centroid.floor,
+      yaw: 0,
+    };
+    let t = 0.2;
+    env.advanceTo(t);
+    audio.update(0.1, nearPose, plazaCluster.members);
+    const duckedTarget = bgmBus.gain.value;
+    assert.ok(
+      duckedTarget < 0.34 && duckedTarget >= 0.34 * ENSEMBLE_DUCK_MIN_GAIN - 1e-6,
+      `expected bgmBus to duck below 0.34 near ensemble, got ${duckedTarget}`,
+    );
+    assert.ok(
+      Math.abs(bgmReverbSend.gain.value - duckedTarget) < 1e-6,
+      'bgmReverbSend must track ensemble-ducked bgmBus gain',
+    );
+    assert.equal(bgmBus.gain.targets.at(-1).constant, ENSEMBLE_DUCK_ATTACK_SEC);
+
+    // 2. Voice chat takes strict precedence (VOICE_DUCK_GAIN) over ensemble ducking
+    audio.setVoiceDucking(true);
+    const voiceTarget = 0.34 * VOICE_DUCK_GAIN;
+    assert.ok(
+      Math.abs(bgmBus.gain.value - voiceTarget) < 1e-6,
+      `expected VOICE_DUCK_GAIN precedence (${voiceTarget}), got ${bgmBus.gain.value}`,
+    );
+    t += 0.2;
+    env.advanceTo(t);
+    audio.update(0.1, nearPose, plazaCluster.members);
+    assert.ok(
+      Math.abs(bgmBus.gain.value - voiceTarget) < 1e-6,
+      'ensemble update must not override active voice ducking',
+    );
+
+    // Releasing voice ducking while still near ensemble returns to ensemble-ducked level
+    audio.setVoiceDucking(false);
+    assert.ok(
+      Math.abs(bgmBus.gain.value - duckedTarget) < 1e-6,
+      `expected return to ensemble-ducked gain (${duckedTarget}) after voice ends, got ${bgmBus.gain.value}`,
+    );
+
+    // 3. Leaving ensemble range (> 20m) recovers smoothly to 0.34
+    const farPose = {
+      x: plazaCluster.centroid.x + 35,
+      north: plazaCluster.centroid.north + 35,
+      floor: plazaCluster.centroid.floor,
+      yaw: 0,
+    };
+    t += 0.2;
+    env.advanceTo(t);
+    audio.update(0.1, farPose, plazaCluster.members);
+    assert.ok(
+      Math.abs(bgmBus.gain.value - 0.34) < 1e-6,
+      `expected bgmBus to recover to 0.34 after leaving range, got ${bgmBus.gain.value}`,
+    );
+    assert.ok(Math.abs(bgmReverbSend.gain.value - 0.34) < 1e-6);
+    assert.equal(bgmBus.gain.targets.at(-1).constant, ENSEMBLE_DUCK_RELEASE_SEC);
+
+    // 4. Empty agents releases ducking back to 0.34
+    t += 0.2;
+    env.advanceTo(t);
+    audio.update(0.1, nearPose, plazaCluster.members);
+    assert.ok(bgmBus.gain.value < 0.34);
+    t += 0.2;
+    env.advanceTo(t);
+    audio.update(0.1, nearPose, []);
+    assert.ok(
+      Math.abs(bgmBus.gain.value - 0.34) < 1e-6,
+      `expected empty agents to release ducking to 0.34, got ${bgmBus.gain.value}`,
+    );
+
+    // 5. Setting sfxVolume === 0 releases ensemble ducking back to 0.34
+    t += 0.2;
+    env.advanceTo(t);
+    audio.update(0.1, nearPose, plazaCluster.members);
+    assert.ok(bgmBus.gain.value < 0.34);
+    audio.setSfxVolume(0);
+    assert.ok(
+      Math.abs(bgmBus.gain.value - 0.34) < 1e-6,
+      `expected sfxVolume=0 to release ensemble ducking to 0.34, got ${bgmBus.gain.value}`,
+    );
+  });
+});
+
+test('guitarist holds each NPC_RIFFS.guitar chord riff for 8 consecutive ensemble steps', () => {
+  const chord0PitchClasses = new Set([2, 6, 9]); // D, F#, A (D major riff [62,66,69,74,78,74,69,66])
+  const chord1PitchClasses = new Set([7, 11, 2, 6]); // G, B, D, F# (G major riff [67,71,74,79,78,74,71,67])
+  const midiFromFreq = (f) => Math.round(69 + 12 * Math.log2(f / 440));
+  const pc = (m) => ((m % 12) + 12) % 12;
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    audio.setMuted(true); // isolate guitar oscillators from BGM
+
+    const centroid = Object.freeze({ x: 0, north: 70, floor: 0.9 });
+    const guitarist = {
+      id: 'npc-mariachi-1',
+      def: { id: 'npc-mariachi-1', sound: 'guitar', prop: 'guitar' },
+      x: 0,
+      north: 70,
+      floor: 0.9,
+      talkTimer: 0,
+      ensembleId: 'ensemble-npc-mariachi-1',
+      ensembleCentroid: centroid,
+    };
+    const listener = { x: 0, north: 71, floor: 0.9, yaw: 0 };
+
+    const stepMidis = [];
+    let t = 0;
+    const dt = 0.05;
+    for (let f = 0; f < 100 && stepMidis.length < 10; f++) {
+      const nodesBefore = env.nodes.length;
+      t += dt;
+      env.advanceTo(t, { fireEnded: true });
+      audio.update(dt, listener, [guitarist]);
+      env.trackStartedSources();
+      const newOscs = env.nodes
+        .slice(nodesBefore)
+        .filter((n) => n.kind === 'OscillatorNode' && n.frequency?.value > 100);
+      if (newOscs.length > 0) {
+        stepMidis.push(newOscs.map((o) => midiFromFreq(o.frequency.value)));
+      }
+    }
+
+    assert.ok(stepMidis.length >= 10, `expected >= 10 guitar steps, got ${stepMidis.length}`);
+    // Steps 0..7 must all belong to chord 0 (D major: D, F#, A)
+    for (let s = 0; s < 8; s++) {
+      for (const m of stepMidis[s]) {
+        assert.ok(
+          chord0PitchClasses.has(pc(m)),
+          `step ${s} played MIDI ${m} (pc ${pc(m)}) outside D-major chord 0 riff (all notes: ${JSON.stringify(stepMidis[s])})`,
+        );
+      }
+    }
+    // Step 8 must switch to chord 1 (G major: starts on G=67, pc 7)
+    assert.ok(
+      stepMidis[8].some((m) => pc(m) === 7) &&
+        stepMidis[8].every((m) => chord1PitchClasses.has(pc(m))),
+      `expected step 8 to transition to G-major chord 1 riff, got MIDI ${JSON.stringify(stepMidis[8])}`,
+    );
+  });
+});
+
+test('updateNpcs reserves all 4 quartet slots for ensemble-npc-mariachi-1 even when solo npc-plaza-walker-1 is 1.5m from the listener', () => {
+  const clusters = buildClusteredEnsembleAgents();
+  const plazaCluster = clusters.find((c) => c.ensembleId === 'ensemble-npc-mariachi-1');
+  assert.ok(plazaCluster && plazaCluster.members.length === 4);
+
+  const walkerDef = navNpcs.find((n) => n.id === 'npc-plaza-walker-1');
+  assert.ok(walkerDef, 'expected npc-plaza-walker-1 in shared/navigation.js');
+
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const listener = {
+      x: plazaCluster.centroid.x,
+      north: plazaCluster.centroid.north,
+      floor: plazaCluster.centroid.floor,
+      yaw: 0,
+    };
+
+    // Place solo walker 1.5m from listener (closer than every quartet member)
+    const soloWalker = {
+      id: walkerDef.id,
+      def: walkerDef,
+      x: listener.x + 1.5,
+      north: listener.north,
+      floor: listener.floor,
+      talkTimer: 0,
+      ensembleId: null,
+      ensembleCentroid: null,
+    };
+
+    const triggered = new Set();
+    const unsub = audio.onNpcPhrase((agent) => {
+      triggered.add(agent.def.id);
+    });
+
+    env.advanceTo(1.0);
+    audio.update(0.1, listener, [soloWalker, ...plazaCluster.members]);
+    env.trackStartedSources();
+
+    for (const member of plazaCluster.members) {
+      assert.ok(
+        triggered.has(member.id),
+        `expected quartet member ${member.id} to trigger without eviction by npc-plaza-walker-1`,
+      );
+    }
+    assert.equal(
+      triggered.has('npc-plaza-walker-1'),
+      false,
+      'solo walker must not evict 4th quartet member when all 4 ensemble slots are active',
+    );
+    unsub();
   });
 });

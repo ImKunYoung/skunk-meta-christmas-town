@@ -68,7 +68,10 @@ const HEAD_PIVOT_Y = 1.38;
 const TALK_PAUSE_DURATION = 5.0;
 const ENSEMBLE_DIST_SQ = 12 * 12;
 const ENSEMBLE_FLOOR_TOL = 1.5;
-const ENSEMBLE_TEMPO = 4.8;
+export const ENSEMBLE_BEAT_INTERVAL_SEC = 0.45;
+export const ENSEMBLE_TEMPO = (Math.PI * 2) / ENSEMBLE_BEAT_INTERVAL_SEC;
+const PHASE_LOCK_GAIN = 0.35;
+const SPARK_PULSE_GROUP_COUNT = 48;
 const GREET_DIST_SQ = 3.2 * 3.2;
 const GREET_FLOOR_TOL = 0.8;
 const GREET_DURATION = 1.5;
@@ -375,6 +378,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       rhythmTempo: 0,
       ensembleId: null,
       ensembleCentroid: null,
+      sparkGroup: -1,
       waveTimer: 0,
       talkTimer: 0,
       tY: 0,
@@ -478,6 +482,28 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   }
   const orderedMusical = [...stationaryMusical, ...movingMusical];
 
+  // Assign each musical NPC a static sparkle pulse group index:
+  // ensemble members share a group index; solo musicians each receive their own index.
+  const ensembleSparkGroups = new Map();
+  let sparkGroupCount = 0;
+  for (let m = 0; m < orderedMusical.length; m++) {
+    const a = orderedMusical[m];
+    if (a.ensembleId) {
+      let groupIdx = ensembleSparkGroups.get(a.ensembleId);
+      if (groupIdx === undefined) {
+        groupIdx =
+          sparkGroupCount < SPARK_PULSE_GROUP_COUNT
+            ? sparkGroupCount++
+            : SPARK_PULSE_GROUP_COUNT - 1;
+        ensembleSparkGroups.set(a.ensembleId, groupIdx);
+      }
+      a.sparkGroup = groupIdx;
+    } else {
+      a.sparkGroup =
+        sparkGroupCount < SPARK_PULSE_GROUP_COUNT ? sparkGroupCount++ : SPARK_PULSE_GROUP_COUNT - 1;
+    }
+  }
+
   // Allocate one InstancedMesh per (geometry, material) bucket
   batcher.allocate(1);
 
@@ -486,12 +512,13 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const sparkCount = max(1, orderedMusical.length * sparksPerMusician);
   const sparkPos = new Float32Array(sparkCount * 3);
   const sparkCol = new Float32Array(sparkCount * 3);
-  // aSpark: x = phaseOffset, y = angleOffset
-  const sparkParams = new Float32Array(sparkCount * 2);
+  // aSpark: x = phaseOffset, y = angleOffset, z = static pulse group index
+  const sparkParams = new Float32Array(sparkCount * 3);
   const sparkPalette = [0xffd452, 0xff5ae8, 0x45fff4, 0xff9d42].map((c) => new THREE.Color(c));
   if (!orderedMusical.length) sparkPos[1] = -9999;
   syncSparkAnchors(orderedMusical, 0);
   for (let m = 0; m < orderedMusical.length; m++) {
+    const groupIdx = orderedMusical[m].sparkGroup;
     for (let k = 0; k < sparksPerMusician; k++) {
       const idx = m * sparksPerMusician + k;
       const c = sparkPalette[idx & 3];
@@ -499,15 +526,16 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       sparkCol[o] = c.r * 1.7;
       sparkCol[o + 1] = c.g * 1.7;
       sparkCol[o + 2] = c.b * 1.7;
-      sparkParams[idx * 2] = m * 0.43 + k / sparksPerMusician;
-      sparkParams[idx * 2 + 1] = k * 1.7;
+      sparkParams[o] = m * 0.43 + k / sparksPerMusician;
+      sparkParams[o + 1] = k * 1.7;
+      sparkParams[o + 2] = groupIdx;
     }
   }
   const sparkGeo = new THREE.BufferGeometry();
   const sparkPosAttr = new THREE.BufferAttribute(sparkPos, 3);
   sparkGeo.setAttribute('position', sparkPosAttr);
   sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
-  sparkGeo.setAttribute('aSpark', new THREE.BufferAttribute(sparkParams, 2));
+  sparkGeo.setAttribute('aSpark', new THREE.BufferAttribute(sparkParams, 3));
   if (orderedMusical.length > 0) {
     const sparkIndices = new Uint16Array(sparkCount);
     for (let k = 0; k < sparksPerMusician; k++) {
@@ -521,11 +549,17 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const sparkMat = createParticleShaderMaterial({
     size: BASE_SPARK_SIZE,
     opacity: 0.88,
+    extraUniforms: {
+      uGroupPulse: { value: new Float32Array(SPARK_PULSE_GROUP_COUNT) },
+    },
     vertexShader: buildParticleVertexShader({
-      attributes: 'attribute vec2 aSpark;',
-      body: /* glsl */ `float phase=fract(uTime*0.65+aSpark.x);float angle=phase*10.995574287564276+aSpark.y;float rad=0.25+phase*0.42;vec3 p=position+vec3(cos(angle)*rad,1.45+phase*1.35,sin(angle)*rad);`,
+      attributes: 'attribute vec3 aSpark;',
+      uniforms: `uniform float uGroupPulse[${SPARK_PULSE_GROUP_COUNT}];`,
+      sizeExpression: '(uSize * sparkSizeScale)',
+      body: /* glsl */ `float phase=fract(uTime*0.65+aSpark.x);float angle=phase*10.995574287564276+aSpark.y;float rad=0.25+phase*0.42;vec3 p=position+vec3(cos(angle)*rad,1.45+phase*1.35,sin(angle)*rad);int groupIdx=int(clamp(floor(aSpark.z+0.5),0.0,${SPARK_PULSE_GROUP_COUNT - 1}.0));float sparkSizeScale=1.0+uGroupPulse[groupIdx]*0.55;`,
     }),
   });
+  const sparkGroupPulse = sparkMat.uniforms.uGroupPulse.value;
   const musicSparks = new THREE.Points(sparkGeo, sparkMat);
   musicSparks.frustumCulled = false;
   musicSparks.visible = orderedMusical.length > 0;
@@ -536,7 +570,6 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const movingFloatCount = movingMusical.length * sparksPerMusician * 3;
   let sparkPosUploaded = false;
   let stationaryMusicalDirty = false;
-  let sparkPulseLevel = 0;
   let lastEmoteReaction = null;
 
   function resolveNpcEmoteBadge(emote, emojiProfile) {
@@ -828,7 +861,13 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
     try {
       // Phase 1: Advance timers, movement, waypoint dwells, and synchronized stride phases
-      let maxPhrasePulse = 0;
+      if (interactDt > 0) {
+        for (let g = 0; g < sparkGroupCount; g++) {
+          if (sparkGroupPulse[g] > 0) {
+            sparkGroupPulse[g] = decTimer(sparkGroupPulse[g], interactDt * 2.2);
+          }
+        }
+      }
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i];
         let moving = 0;
@@ -852,7 +891,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         if (dt > 0) {
           a.yieldCooldown = decTimer(a.yieldCooldown, dt);
         }
-        if (a.isMusical && a.phrasePulse > maxPhrasePulse) maxPhrasePulse = a.phrasePulse;
+        if (a.isMusical && a.sparkGroup >= 0 && a.phrasePulse > sparkGroupPulse[a.sparkGroup]) {
+          sparkGroupPulse[a.sparkGroup] = a.phrasePulse;
+        }
 
         // Always advance unpaused moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
         if (canMoveDef(a.def) && a.talkTimer <= 0 && a.greetTimer <= 0 && a.reactTimer <= 0) {
@@ -1055,11 +1096,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           let targetHeadYaw = 0;
           let targetHeadPitch = 0;
           const instrumentWaveNod =
-            holdingInstrument && a.waveTimer > 0
-              ? dt > 0
-                ? sin(time * 8.5 + a.rhythmPhase) * 0.14
-                : 0.14
-              : 0;
+            holdingInstrument && a.waveTimer > 0 ? (dt > 0 ? sin(a.rhythmPhase) * 0.14 : 0.14) : 0;
           if (talkT > 0) {
             a.yaw += shortestAngleDiff(a.tY, a.yaw) * talkYawLerp;
             targetHeadYaw =
@@ -1086,10 +1123,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
               a.yaw += shortestAngleDiff(a.yieldYaw, a.yaw) * idleYawLerp;
             } else if (!canMove) {
               // Stationary lively musician / barista / host sways warmly around derived baseYaw!
-              const swayPhase = a.isMusical ? a.rhythmPhase : a.stride;
-              a.yaw +=
-                shortestAngleDiff(a.baseYaw + sin(time * 0.9 + swayPhase) * 0.24, a.yaw) *
-                idleYawLerp;
+              const swayAngle = a.isMusical
+                ? sin(a.rhythmPhase * 0.25) * 0.24
+                : sin(time * 0.9 + a.stride) * 0.24;
+              a.yaw += shortestAngleDiff(a.baseYaw + swayAngle, a.yaw) * idleYawLerp;
             }
             let trackedPlayer = false;
             if (hasPlayer && abs(player.floor - a.floor) <= 1.6) {
@@ -1155,7 +1192,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
         // Optional accordion transform
         if (a.hasAccordion) {
-          const accScaleX = talkT > 0 ? 1.0 : 1.0 + sin(time * 5.6 + rPhase) * 0.24;
+          const accScaleX = talkT > 0 ? 1.0 : 1.0 + sin(rPhase * 0.5) * 0.24;
           tmpLocalMat.makeScale(accScaleX, 1, 1);
           tmpLocalMat.setPosition(0, 1.04, -0.26);
           slotMats[SLOT_ACCORDION].multiplyMatrices(bodyMat, tmpLocalMat);
@@ -1173,20 +1210,20 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
           if (talkT <= 0 && prop === 'guitar') {
             if (side > 0) {
-              armRx = -0.75 + sin(time * 9 + rPhase) * 0.22;
+              armRx = -0.75 + sin(rPhase) * 0.22;
             } else {
               armRx = -0.95;
               armRz = 0.16;
             }
           } else if (talkT <= 0 && prop === 'violin') {
-            armRx = side > 0 ? -1.25 + sin(time * 7.8 + rPhase) * 0.36 : -1.15;
+            armRx = side > 0 ? -1.25 + sin(rPhase) * 0.36 : -1.15;
           } else if (talkT <= 0 && prop === 'trumpet') {
-            armRx = -1.52 + sin(time * 3.5 + rPhase) * 0.08;
+            armRx = -1.52 + sin(rPhase * 0.5) * 0.08;
           } else if (talkT <= 0 && prop === 'accordion') {
             armRx = -0.82;
-            armRz = side * (0.2 + sin(time * 5.6 + rPhase) * 0.12);
+            armRz = side * (0.2 + sin(rPhase * 0.5) * 0.12);
           } else if (talkT <= 0 && (prop === 'maracas' || sound === 'maracas')) {
-            armRx = -1.15 + sin(time * 12 + rPhase + side * 1.4) * 0.42;
+            armRx = -1.15 + sin(rPhase * 2 + side * 1.4) * 0.42;
           } else if (talkT <= 0 && sound === 'singer') {
             armRx = -0.95 + sin(rPhase + side * 0.5) * 0.24 - a.phrasePulse * 0.28;
             armRz = side * (0.28 + sin(rPhase * 0.5) * 0.1 + a.phrasePulse * 0.14);
@@ -1250,9 +1287,6 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           hideNameplate(a.reactionEl);
         }
       }
-      // Finalize phrase pulse scalar for musicSparks size boost
-      if (interactDt > 0) sparkPulseLevel = decTimer(sparkPulseLevel, interactDt * 2.2);
-      sparkPulseLevel = max(sparkPulseLevel, maxPhrasePulse);
     } finally {
       flushNameplateFrame();
     }
@@ -1263,7 +1297,6 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     // Animate rising glowing musical sparkle motes on GPU; copy only moving musician anchors
     // (plus stationary musician anchors once if nav snapping shifts a stationary musician).
     sparkMat.uniforms.uTime.value = time;
-    sparkMat.uniforms.uSize.value = BASE_SPARK_SIZE * (1 + sparkPulseLevel * 0.55);
     const uploadMoving = movingFloatCount > 0 && (!sparkPosUploaded || movingMusicalMoved);
     if (stationaryMusicalDirty || uploadMoving) {
       if (stationaryMusicalDirty) syncSparkAnchors(stationaryMusical, 0);
@@ -1450,7 +1483,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       a.waveTimer = max(a.waveTimer, wave);
       a.phrasePulse = max(a.phrasePulse, pulse);
       if (badge) setReactionBadge(a, badge, duration);
-      if (a.isMusical) sparkPulseLevel = max(sparkPulseLevel, sparkPulse);
+      if (a.isMusical && a.sparkGroup >= 0) {
+        sparkGroupPulse[a.sparkGroup] = max(sparkGroupPulse[a.sparkGroup], sparkPulse);
+      }
       if (dSq < nearestDistSq) {
         nearestDistSq = dSq;
         nearest = a;
@@ -1573,7 +1608,14 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     if (!agent) return;
     const strength = clamp(Number.isFinite(gainAmt) ? gainAmt : 0.6, 0.15, 1);
     agent.phrasePulse = max(agent.phrasePulse ?? 0, strength);
-    if (agent.isMusical) sparkPulseLevel = max(sparkPulseLevel, strength);
+    if (agent.isMusical) {
+      if (agent.sparkGroup >= 0) {
+        sparkGroupPulse[agent.sparkGroup] = max(sparkGroupPulse[agent.sparkGroup], strength);
+      }
+      if (Number.isFinite(agent.rhythmPhase)) {
+        agent.rhythmPhase += shortestAngleDiff(0, agent.rhythmPhase) * PHASE_LOCK_GAIN;
+      }
+    }
   }
 
   function setScale(scale) {
