@@ -173,6 +173,7 @@ const AUDIO_STORAGE_KEYS = {
   chatAlerts: 'coco.chatAlerts',
   desktopAlerts: 'coco.desktopAlerts',
   liveCaptions: 'coco.liveCaptions',
+  captionLanguage: 'coco.captionLanguage',
   echoCancellation: 'coco.voiceEchoCancellation',
   noiseSuppression: 'coco.voiceNoiseSuppression',
   autoGainControl: 'coco.voiceAutoGainControl',

@@ -1190,6 +1190,8 @@ export function createHudSession(bridge) {
     releaseHudFocus(event);
   });
   let liveCaptionsEnabled = readStorage(AUDIO_STORAGE_KEYS.liveCaptions) === 'on';
+  let captionLanguage = readStorage(AUDIO_STORAGE_KEYS.captionLanguage) || 'auto';
+  let captionLanguageUnsupportedTag = '';
   let liveCaptions = null;
   const ensureLiveCaptions = createDeferredLoader(
     () =>
@@ -1217,6 +1219,21 @@ export function createHudSession(bridge) {
               blockedPeers,
               isQuietMode: () => quietMode,
               isEnabled: () => liveCaptionsEnabled,
+              getLanguage: () => captionLanguage,
+              onLanguageChange: (val) => setCaptionLanguage(val),
+              onLanguageError: (tag) => {
+                captionLanguageUnsupportedTag = tag;
+                updateLiveCaptionsUI();
+              },
+              onReleaseFocus: releaseHudFocus,
+              onMountDrawer: (...els) => {
+                if (getLocale() !== 'en') {
+                  for (const el of els) {
+                    if (el) applyStaticLocale(el);
+                  }
+                }
+              },
+              onAnnounce: (msg) => announcer.announcePolite(msg),
               t,
               getLocale,
               localizeSpot,
@@ -3074,6 +3091,23 @@ export function createHudSession(bridge) {
       title,
     });
     settingsPopoverController?.updateLiveCaptionsUI();
+  }
+
+  function setCaptionLanguage(nextLang) {
+    const normalized = typeof nextLang === 'string' && nextLang.trim() ? nextLang.trim() : 'auto';
+    const changed = captionLanguage !== normalized;
+    captionLanguage = normalized;
+    captionLanguageUnsupportedTag = '';
+    writeStorage(AUDIO_STORAGE_KEYS.captionLanguage, normalized);
+    updateLiveCaptionsUI();
+    liveCaptions?.capture.refreshLanguage();
+    if (changed) {
+      announcer.announcePolite(
+        t('hud.captionLanguageChangedAnnounce', {
+          lang: normalized === 'auto' ? t('hud.captionLanguageAuto') : normalized,
+        }),
+      );
+    }
   }
 
   function setLiveCaptionsEnabled(next, { persist = true, announce = true } = {}) {
@@ -5274,6 +5308,10 @@ export function createHudSession(bridge) {
               setQuietMode,
               getLiveCaptionsEnabled: () => liveCaptionsEnabled,
               setLiveCaptionsEnabled,
+              getCaptionLanguage: () => captionLanguage,
+              getCaptionLanguageError: () => captionLanguageUnsupportedTag,
+              getLiveCaptions: () => liveCaptions,
+              onCaptionLanguageChange: (next) => setCaptionLanguage(next),
               getCharacterShortcutsEnabled: () => characterShortcutsEnabled,
               setCharacterShortcuts,
               getPhotoMode: () => photoMode,
@@ -11425,6 +11463,7 @@ export function createHudSession(bridge) {
     activeSpeakerHud.refreshLocale();
     webcamRuntime?.refreshLocale();
     updateCameraButton();
+    updateLiveCaptionsUI();
     liveCaptions?.hud.refreshLocale();
     liveCaptions?.capture.refreshLocale();
     showMic(micState, micMessage, micMessageKey);

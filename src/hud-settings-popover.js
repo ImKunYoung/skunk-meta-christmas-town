@@ -102,6 +102,22 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
         <span id="settings-captions-label" data-i18n="hud.liveCaptions">Live captions</span>
       </button>
       <p id="settings-captions-note" class="audio-field-note settings-captions-note" data-i18n="hud.liveCaptionsUnsupportedCapture" hidden>Live captions can be read here, but speaking captions requires a browser with Speech Recognition.</p>
+      <div class="audio-field settings-caption-language-field">
+        <label for="settings-caption-language" data-i18n="hud.captionLanguage">Spoken language</label>
+        <select id="settings-caption-language" name="settings-caption-language">
+          <option value="auto" data-i18n="hud.captionLanguageAuto">Auto (follow UI language)</option>
+          <option value="en-US">English (en-US)</option>
+          <option value="ko-KR">Korean (ko-KR)</option>
+          <option value="es-ES">Spanish (es-ES)</option>
+          <option value="es-MX">Spanish (es-MX)</option>
+          <option value="ja-JP">Japanese (ja-JP)</option>
+          <option value="zh-CN">Chinese (zh-CN)</option>
+          <option value="fr-FR">French (fr-FR)</option>
+          <option value="de-DE">German (de-DE)</option>
+          <option value="pt-BR">Portuguese (pt-BR)</option>
+        </select>
+        <p id="settings-caption-language-error" class="audio-field-note settings-captions-error" hidden></p>
+      </div>
     </div>
     <div class="settings-divider" role="separator"></div>
     <div class="settings-mixer">
@@ -456,6 +472,10 @@ export function createHudSettingsPopoverController(bridge) {
     setQuietMode,
     getLiveCaptionsEnabled,
     setLiveCaptionsEnabled,
+    getCaptionLanguage = () => 'auto',
+    getCaptionLanguageError = () => '',
+    getLiveCaptions = () => null,
+    onCaptionLanguageChange = () => {},
     getCharacterShortcutsEnabled,
     setCharacterShortcuts,
     getPhotoMode,
@@ -500,6 +520,8 @@ export function createHudSettingsPopoverController(bridge) {
   const settingsCaptionsButton = get('settings-captions-toggle');
   const settingsCaptionsLabel = get('settings-captions-label');
   const settingsCaptionsNote = get('settings-captions-note');
+  const settingsCaptionLanguageSelect = get('settings-caption-language');
+  const settingsCaptionLanguageError = get('settings-caption-language-error');
   const settingsPanelAudio = get('settings-panel-audio');
   const settingsPanelDisplay = get('settings-panel-display');
   const settingsRespawnButton = get('settings-respawn');
@@ -680,6 +702,21 @@ export function createHudSettingsPopoverController(bridge) {
       settingsCaptionsNote.hidden = supported;
       settingsCaptionsNote.textContent = t('hud.liveCaptionsUnsupportedCapture');
     }
+    const captionLanguage = getCaptionLanguage();
+    if (settingsCaptionLanguageSelect) {
+      settingsCaptionLanguageSelect.value = captionLanguage;
+    }
+    const liveCaptions = getLiveCaptions();
+    liveCaptions?.syncLanguageSelect(captionLanguage);
+    const unsupportedTag = getCaptionLanguageError();
+    const errorMsg = unsupportedTag
+      ? t('hud.captionLanguageUnsupported', { lang: unsupportedTag })
+      : '';
+    if (settingsCaptionLanguageError) {
+      settingsCaptionLanguageError.textContent = errorMsg;
+      settingsCaptionLanguageError.hidden = !errorMsg;
+    }
+    liveCaptions?.hud.setLanguageError(errorMsg);
   }
 
   function updateDesktopAlertsUI() {
@@ -847,6 +884,9 @@ export function createHudSettingsPopoverController(bridge) {
   settingsCaptionsButton?.addEventListener('click', (event) => {
     setLiveCaptionsEnabled(!getLiveCaptionsEnabled());
     releaseHudFocus(event);
+  });
+  settingsCaptionLanguageSelect?.addEventListener('change', () => {
+    onCaptionLanguageChange(settingsCaptionLanguageSelect.value);
   });
   shortcutsButton?.addEventListener('click', (event) => {
     setCharacterShortcuts(!getCharacterShortcutsEnabled(), { persist: true });
