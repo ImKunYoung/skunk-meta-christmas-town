@@ -727,11 +727,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     }
   }
 
-  function update(time, dt, camera, frameW, frameH, player = null) {
+  function update(time, dt, camera, frameW, frameH, player = null, interactionDt = dt) {
     batcher.beginFrame(camera);
     beginNameplateFrame();
     let movingMusicalMoved = false;
     const hasPlayer = Number.isFinite(player?.x + player?.north + player?.floor);
+    const interactDt = Number.isFinite(interactionDt) && interactionDt > 0 ? interactionDt : 0;
 
     if (!navInitialized && isIndexed()) {
       initNavigationPaths();
@@ -746,14 +747,14 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const a = agents[i];
         let moving = 0;
 
-        if (dt > 0) {
-          a.talkTimer = decTimer(a.talkTimer, dt);
-          a.waveTimer = decTimer(a.waveTimer, dt);
-          a.greetTimer = decTimer(a.greetTimer, dt);
-          a.greetCooldown = decTimer(a.greetCooldown, dt);
-          a.reactTimer = decTimer(a.reactTimer, dt);
-          a.reactCooldown = decTimer(a.reactCooldown, dt);
-          a.phrasePulse = decTimer(a.phrasePulse, dt * 2.2);
+        if (interactDt > 0) {
+          a.talkTimer = decTimer(a.talkTimer, interactDt);
+          a.waveTimer = decTimer(a.waveTimer, interactDt);
+          a.greetTimer = decTimer(a.greetTimer, interactDt);
+          a.greetCooldown = decTimer(a.greetCooldown, interactDt);
+          a.reactTimer = decTimer(a.reactTimer, interactDt);
+          a.reactCooldown = decTimer(a.reactCooldown, interactDt);
+          a.phrasePulse = decTimer(a.phrasePulse, interactDt * 2.2);
         }
         if (a.isMusical && a.phrasePulse > maxPhrasePulse) maxPhrasePulse = a.phrasePulse;
 
@@ -885,9 +886,10 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       }
 
       // Phase 2: Facing, head pose, culling, rig slot matrices, and nameplates
-      const headLerp = dt > 0 ? min(1, dt * 10) : 0;
-      const talkYawLerp = dt > 0 ? min(1, dt * 8) : 0;
-      const idleYawLerp = dt > 0 ? min(1, dt * 6) : 0;
+      const poseDt = dt > 0 ? dt : interactDt;
+      const headLerp = poseDt > 0 ? min(1, poseDt * 10) : 0;
+      const talkYawLerp = poseDt > 0 ? min(1, poseDt * 8) : 0;
+      const idleYawLerp = poseDt > 0 ? min(1, poseDt * 6) : 0;
 
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i];
@@ -899,31 +901,35 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const moving = canMove && talkT <= 0 && greetT <= 0 && reactT <= 0 && dwellT <= 0 ? 1 : 0;
         const holdingInstrument = talkT <= 0 && a.hasInstrument;
 
-        if (dt > 0) {
+        if (poseDt > 0) {
           let targetHeadYaw = 0;
           let targetHeadPitch = 0;
           const instrumentWaveNod =
-            holdingInstrument && a.waveTimer > 0 ? sin(time * 8.5 + a.rhythmPhase) * 0.14 : 0;
+            dt > 0 && holdingInstrument && a.waveTimer > 0
+              ? sin(time * 8.5 + a.rhythmPhase) * 0.14
+              : 0;
           if (talkT > 0) {
             a.yaw += shortestAngleDiff(a.tY, a.yaw) * talkYawLerp;
             targetHeadYaw =
-              clamp(shortestAngleDiff(a.tY, a.yaw), -0.5, 0.5) + cos(time * 2.1 + a.stride) * 0.07;
-            targetHeadPitch = sin(time * 5.2 + a.stride + 0.4) * 0.11 + 0.06;
+              clamp(shortestAngleDiff(a.tY, a.yaw), -0.5, 0.5) +
+              (dt > 0 ? cos(time * 2.1 + a.stride) * 0.07 : 0);
+            targetHeadPitch = dt > 0 ? sin(time * 5.2 + a.stride + 0.4) * 0.11 + 0.06 : 0.06;
           } else if (reactT > 0) {
             if (!moving) {
               a.yaw += shortestAngleDiff(a.reactYaw, a.yaw) * idleYawLerp;
             }
             targetHeadYaw = clamp(shortestAngleDiff(a.reactYaw, a.yaw), -0.65, 0.65);
             targetHeadPitch = clamp(
-              a.reactPitch + sin(time * 4.6 + a.stride) * 0.04 + instrumentWaveNod,
+              a.reactPitch + (dt > 0 ? sin(time * 4.6 + a.stride) * 0.04 : 0) + instrumentWaveNod,
               -0.35,
               0.55,
             );
           } else if (greetT > 0) {
             a.yaw += shortestAngleDiff(a.greetYaw, a.yaw) * idleYawLerp;
             targetHeadYaw = clamp(shortestAngleDiff(a.greetYaw, a.yaw), -0.55, 0.55);
-            targetHeadPitch = sin(time * 6.0 + a.stride) * 0.12 + 0.04 + instrumentWaveNod;
-          } else {
+            targetHeadPitch =
+              (dt > 0 ? sin(time * 6.0 + a.stride) * 0.12 : 0) + 0.04 + instrumentWaveNod;
+          } else if (dt > 0) {
             if (!canMove) {
               // Stationary lively musician / barista / host sways warmly around derived baseYaw!
               const swayPhase = a.isMusical ? a.rhythmPhase : a.stride;
@@ -1032,7 +1038,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             armRx = sin(time * 2.2 + a.stride) * 0.08;
           }
           if (a.waveTimer > 0 && side > 0 && !holdingInstrument) {
-            armRx = -2.35 + sin(time * 14) * 0.35;
+            armRx = dt > 0 ? -2.35 + sin(time * 14) * 0.35 : -2.35;
             armRz = side * 0.12;
           }
 
@@ -1065,7 +1071,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         );
       }
       // Finalize phrase pulse scalar for musicSparks size boost
-      if (dt > 0) sparkPulseLevel = decTimer(sparkPulseLevel, dt * 2.2);
+      if (interactDt > 0) sparkPulseLevel = decTimer(sparkPulseLevel, interactDt * 2.2);
       sparkPulseLevel = max(sparkPulseLevel, maxPhrasePulse);
     } finally {
       flushNameplateFrame();
