@@ -686,6 +686,81 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
   );
 });
 
+test('public/assets/ciudad.glb omits instanced node names, rounds TRS floats to 4 decimals, omits identity TRS, and keeps unit quaternions', () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const stats = inspectGlb(buf);
+  const { gltf } = parseGlb(buf);
+
+  assert.ok(
+    stats.rawBytes < 1_550_000,
+    `expected compact ciudad.glb raw size < 1,550,000 B, got ${stats.rawBytes} B`,
+  );
+
+  const consolidatedNodes = [];
+  let instancedNodeCount = 0;
+  let rotationCount = 0;
+
+  for (const node of gltf.nodes ?? []) {
+    if (node.name === 'City_Static_Consolidated') {
+      consolidatedNodes.push(node);
+    } else if (node.mesh !== undefined) {
+      instancedNodeCount += 1;
+      assert.equal(
+        node.name,
+        undefined,
+        `expected instanced node for mesh ${node.mesh} to omit name, got ${JSON.stringify(node.name)}`,
+      );
+    }
+
+    for (const field of ['translation', 'rotation', 'scale']) {
+      const values = node[field];
+      if (!values) continue;
+      for (const value of values) {
+        assert.ok(!Object.is(value, -0), `expected ${field} to normalize -0 to 0`);
+        const str = String(value);
+        const dotIdx = str.indexOf('.');
+        const fracDigits = dotIdx === -1 ? 0 : str.length - dotIdx - 1;
+        assert.ok(
+          fracDigits <= 4,
+          `expected ${field} value ${value} to have at most 4 fractional digits, got ${fracDigits}`,
+        );
+      }
+    }
+
+    if (node.translation) {
+      assert.notDeepEqual(
+        node.translation,
+        [0, 0, 0],
+        'expected identity translation [0, 0, 0] to be omitted',
+      );
+    }
+    if (node.scale) {
+      assert.notDeepEqual(node.scale, [1, 1, 1], 'expected identity scale [1, 1, 1] to be omitted');
+    }
+    if (node.rotation) {
+      rotationCount += 1;
+      const [x, y, z, w] = node.rotation;
+      assert.ok(
+        !(x === 0 && y === 0 && z === 0 && (w === 1 || w === -1)),
+        'expected identity rotation quaternion to be omitted',
+      );
+      const norm = Math.hypot(x, y, z, w);
+      assert.ok(
+        Math.abs(norm - 1) <= 1e-4,
+        `expected unit-length quaternion within 1e-4, got norm=${norm} for ${JSON.stringify(node.rotation)}`,
+      );
+    }
+  }
+
+  assert.equal(
+    consolidatedNodes.length,
+    1,
+    `expected exactly 1 City_Static_Consolidated node, got ${consolidatedNodes.length}`,
+  );
+  assert.ok(instancedNodeCount > 0, 'expected instanced mesh nodes in ciudad.glb');
+  assert.ok(rotationCount > 0, 'expected rotated instanced nodes in ciudad.glb');
+});
+
 test('public/assets/ciudad.glb strips NORMAL from all flat-shaded primitives and preserves NORMAL on the 5 smooth primitives', async () => {
   const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
   const { gltf, bin } = parseGlb(buf);
@@ -965,6 +1040,76 @@ test('optimizeCityGlbBuffer handles instanced pass-through with bufferView dedup
   const bv = gltf.bufferViews[0];
   const outBytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
   assert.equal(Buffer.compare(outBytes, encoded.bytes), 0);
+});
+
+test('optimizeCityGlbBuffer omits instanced node names, rounds TRS to 4 decimals, omits identity TRS, and preserves unit-length quaternions idempotently', async () => {
+  const encModule = await draco3d.createEncoderModule({});
+  const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const triNorm = new Float32Array([0, 0, 1, 0.3, 0, 0.9539392, 0, 0.3, 0.9539392]);
+  const triIdx = new Uint32Array([0, 1, 2]);
+  const encoded = await encodeTestDracoMesh(encModule, triPos, triNorm, triIdx);
+
+  const input = buildSyntheticDracoGlb({
+    materials: [{ name: 'mat_compact' }],
+    buffers: [encoded.bytes],
+    accessors: [
+      { componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+      { componentType: 5126, count: 3, type: 'VEC3' },
+      { componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+    meshes: [
+      {
+        name: 'Instanced_Compact_Prop',
+        primitives: [
+          {
+            attributes: { POSITION: 0, NORMAL: 1 },
+            indices: 2,
+            material: 0,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: encoded.dracoAttrs },
+            },
+          },
+        ],
+      },
+    ],
+    nodes: [
+      {
+        name: 'Inst_Identity',
+        mesh: 0,
+        translation: [-0.00001, 0, -0],
+        rotation: [0.00001, -0.00001, 0, 0.99999999],
+        scale: [1.00002, 0.99998, 1],
+      },
+      {
+        name: 'Inst_Transformed',
+        mesh: 0,
+        translation: [-3.819999933242798, -0.00004, 6.123456789],
+        rotation: [0, 1, 0, Math.sqrt(3)],
+        scale: [0.5699999928474426, 1.234567, 0.5699999928474426],
+      },
+    ],
+    sceneNodes: [0, 1],
+  });
+
+  const pass1 = await optimizeCityGlbBuffer(input);
+  const { gltf } = parseGlb(pass1);
+
+  assert.equal(gltf.nodes.length, 2);
+  assert.deepEqual(gltf.nodes[0], { mesh: 0 });
+  assert.equal(gltf.nodes[1].name, undefined);
+  assert.deepEqual(gltf.nodes[1].translation, [-3.82, 0, 6.1235]);
+  assert.deepEqual(gltf.nodes[1].scale, [0.57, 1.2346, 0.57]);
+  assert.deepEqual(gltf.nodes[1].rotation, [0, 0.5, 0, 0.866]);
+  assert.ok(!Object.is(gltf.nodes[1].translation[1], -0));
+  const norm = Math.hypot(...gltf.nodes[1].rotation);
+  assert.ok(Math.abs(norm - 1) <= 1e-4, `expected unit-length quaternion, got ${norm}`);
+
+  const pass2 = await optimizeCityGlbBuffer(pass1);
+  assert.equal(
+    Buffer.compare(pass1, pass2),
+    0,
+    'expected second optimizeCityGlbBuffer pass to produce identical bytes',
+  );
 });
 
 test('optimizeCityGlbBuffer passes through smooth single-use identity-matrix primitives without re-encoding', async () => {
