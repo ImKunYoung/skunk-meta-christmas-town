@@ -2918,8 +2918,39 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'lower_hand', all: true }));
   }
 
+  function showHostTransferRejected(reason) {
+    let detailKey = 'moderation.hostTransferFailedDetail';
+    if (reason === 'offline') detailKey = 'moderation.hostTransferOfflineDetail';
+    else if (reason === 'rate_limited') detailKey = 'moderation.hostTransferRateLimitedDetail';
+    else if (reason === 'target_not_found') detailKey = 'moderation.hostTransferDepartedDetail';
+    else if (reason === 'target_blocked') detailKey = 'moderation.hostTransferBlockedDetail';
+    else if (reason === 'not_host') detailKey = 'moderation.hostTransferNotHostDetail';
+    const title = t('moderation.hostTransferFailedTitle');
+    const detail = t(detailKey);
+    showToast(title, detail, {
+      key: 'host-transfer-rejected',
+      scope: 'room',
+    });
+    announcer.announcePolite(`${title}. ${detail}`, {
+      dedupeKey: 'host-transfer-rejected',
+      forceRepeat: true,
+    });
+  }
+
   function requestHostTransfer(targetId) {
-    if (!isHostInCustomRoom() || !targetId || socket?.readyState !== WebSocket.OPEN) return;
+    if (!targetId) return;
+    if (!isHostInCustomRoom()) {
+      showHostTransferRejected('not_host');
+      return;
+    }
+    if (blockedPeers.has(targetId)) {
+      showHostTransferRejected('target_blocked');
+      return;
+    }
+    if (socket?.readyState !== WebSocket.OPEN) {
+      showHostTransferRejected('offline');
+      return;
+    }
     socket.send(JSON.stringify({ type: 'transfer_host', targetId }));
   }
 
@@ -10871,6 +10902,12 @@ export function createHudSession(bridge) {
           }
           break;
         }
+        case 'host_moderation_rejected': {
+          if (packet.action === 'transfer_host') {
+            showHostTransferRejected(packet.reason);
+          }
+          break;
+        }
         case 'knock_request': {
           const knockId = typeof packet.knockId === 'string' ? packet.knockId.trim() : '';
           if (!knockId) break;
@@ -10972,9 +11009,19 @@ export function createHudSession(bridge) {
             refreshVisibleChatControls();
             renderPinnedMessagesBar();
             refreshHostModerationUI();
+            const manualTransfer =
+              packet.hostTransfer && typeof packet.hostTransfer === 'object'
+                ? packet.hostTransfer
+                : null;
+            const fromName =
+              typeof manualTransfer?.fromName === 'string' ? manualTransfer.fromName.trim() : '';
+            const toName =
+              typeof manualTransfer?.toName === 'string' ? manualTransfer.toName.trim() : '';
             if (!prevIsHost && roomSettings.isHost) {
               const title = t('toast.hostTransferredTitle');
-              const detail = t('toast.hostTransferredDetail');
+              const detail = fromName
+                ? t('toast.hostTransferredByDetail', { name: fromName })
+                : t('toast.hostTransferredDetail');
               showToast(title, detail, {
                 key: 'host-transferred',
                 scope: 'room',
@@ -10983,6 +11030,22 @@ export function createHudSession(bridge) {
                 dedupeKey: 'host-transferred',
                 forceRepeat: true,
               });
+            } else {
+              const isFormerHost =
+                prevIsHost ||
+                Boolean(manualTransfer?.fromId && self?.id && manualTransfer.fromId === self.id);
+              if (!isFormerHost && toName) {
+                const title = t('toast.hostChangedTitle', { name: toName });
+                const detail = fromName ? t('toast.hostChangedByDetail', { fromName, toName }) : '';
+                showToast(title, detail, {
+                  key: 'host-transferred',
+                  scope: 'room',
+                });
+                announcer.announcePolite(detail ? `${title}. ${detail}` : title, {
+                  dedupeKey: 'host-transferred',
+                  forceRepeat: true,
+                });
+              }
             }
           }
           break;
