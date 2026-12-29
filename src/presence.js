@@ -1,4 +1,10 @@
-import { HIDDEN_AFK_MS, IDLE_AFK_MS } from '../shared/presence.js';
+import {
+  HIDDEN_AFK_MS,
+  IDLE_AFK_MS,
+  normalizeCustomStatusEmoji,
+  normalizeCustomStatusText,
+  normalizePresenceStatus,
+} from '../shared/presence.js';
 
 export const PRESENCE_ANNOUNCE_DEDUPE_KEY = 'presence-status';
 
@@ -127,4 +133,60 @@ export function createAfkTracker({
     handleVisibilityChange,
     isAfk: () => afk,
   };
+}
+
+export function applySinglePeerPresenceUpdate({
+  id,
+  status,
+  afk,
+  statusText,
+  statusEmoji,
+  self,
+  others,
+  world,
+  rosterRows,
+  updateStatusPickerUI,
+  updateRosterRowPresence,
+  districtMap = null,
+}) {
+  const nextStatus = normalizePresenceStatus(status);
+  const nextAfk = Boolean(afk);
+  const isSelf = Boolean(self && self.id === id);
+  const target = isSelf ? self : others.get(id);
+  if (!target) return false;
+  const prevStatusText = normalizeCustomStatusText(target.statusText);
+  const prevStatusEmoji = normalizeCustomStatusEmoji(target.statusEmoji);
+  const nextStatusText =
+    statusText !== undefined ? normalizeCustomStatusText(statusText) : prevStatusText;
+  const nextStatusEmoji =
+    statusEmoji !== undefined ? normalizeCustomStatusEmoji(statusEmoji) : prevStatusEmoji;
+  if (
+    target.status === nextStatus &&
+    Boolean(target.afk) === nextAfk &&
+    prevStatusText === nextStatusText &&
+    prevStatusEmoji === nextStatusEmoji
+  ) {
+    return false;
+  }
+  target.status = nextStatus;
+  target.afk = nextAfk;
+  target.statusText = nextStatusText;
+  target.statusEmoji = nextStatusEmoji;
+  if (isSelf) {
+    world?.setLocalPresence?.(self);
+    updateStatusPickerUI?.();
+  } else {
+    world?.setPresence?.(id, {
+      status: nextStatus,
+      afk: nextAfk,
+      statusText: nextStatusText,
+      statusEmoji: nextStatusEmoji,
+    });
+  }
+  const row = rosterRows?.get(id);
+  if (row) updateRosterRowPresence?.(row, target);
+  if (districtMap?.isOpen?.()) {
+    districtMap.syncVisitors();
+  }
+  return true;
 }

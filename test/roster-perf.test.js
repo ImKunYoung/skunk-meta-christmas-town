@@ -637,16 +637,20 @@ test('districtMap.syncVisitorBlock hides and restores a single peer pin in O(1) 
 test('src/hud-session.js gates refreshRosterAreas on presenceCard.open, flushes on open, and avoids full updatePresence on single-peer toggles', () => {
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
+  const flushFn = hudSrc.match(/function flushPendingRosterSync\(\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(flushFn, 'expected flushPendingRosterSync in src/hud-session.js');
+  assert.match(flushFn[1], /else if\s*\(rosterAreasDirty\)/);
+  assert.match(flushFn[1], /refreshRosterAreas\(\)/);
+
   const presenceOverlay = hudSrc.match(
     /overlayManager\.register\('room-switcher',\s*\{([\s\S]*?)\n {2}\}\);/,
   );
   assert.ok(presenceOverlay, 'expected room-switcher overlay registration in src/hud-session.js');
-  assert.match(presenceOverlay[1], /onOpen:\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(rosterAreasDirty\)/);
-  assert.match(presenceOverlay[1], /refreshRosterAreas\(\)/);
+  assert.match(presenceOverlay[1], /onOpen:\s*\(\)\s*=>\s*\{[\s\S]*?flushPendingRosterSync\(\)/);
 
   const refreshFn = hudSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n {2}\}/);
   assert.ok(refreshFn, 'expected refreshRosterAreas in src/hud-session.js');
-  assert.match(refreshFn[1], /if\s*\(!presenceCard\?\.open\)/);
+  assert.match(refreshFn[1], /if\s*\(!presenceCard\?\.open \|\| !rosterUi\)/);
   assert.match(refreshFn[1], /rosterAreasDirty\s*=\s*true/);
   assert.doesNotMatch(refreshFn[1], /updateRosterRowVoice\(/);
 
@@ -670,37 +674,38 @@ test('src/hud-session.js gates refreshRosterAreas on presenceCard.open, flushes 
 
   const applyVoiceFn = hudSrc.match(/function applyVoiceState\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/);
   assert.ok(applyVoiceFn, 'expected applyVoiceState in src/hud-session.js');
-  assert.match(applyVoiceFn[1], /updateRosterRowVoice:\s*updateRosterRowVoiceState/);
+  assert.match(
+    applyVoiceFn[1],
+    /updateRosterRowVoice:\s*\(row,\s*player\)\s*=>\s*rosterUi\?\.updateRowVoiceState\(row,\s*player\)/,
+  );
 });
 
 test('src/hud-session.js refreshes existing roster rows in place on WebSocket reconnect without regressing incremental join/leave', () => {
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const rosterUiSrc = readFileSync(new URL('../src/hud-roster-ui.js', import.meta.url), 'utf8');
 
-  const syncSnapshotFn = hudSrc.match(
+  const syncSnapshotFn = rosterUiSrc.match(
     /function syncRosterVoiceRangeSnapshot\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/,
   );
-  assert.ok(syncSnapshotFn, 'expected syncRosterVoiceRangeSnapshot in src/hud-session.js');
+  assert.ok(syncSnapshotFn, 'expected syncRosterVoiceRangeSnapshot in src/hud-roster-ui.js');
   assert.match(syncSnapshotFn[1], /for \(const player of others\.values\(\)\)/);
   assert.match(syncSnapshotFn[1], /onPeer\?\.\(player, range\)/);
 
-  const updatePresenceFn = hudSrc.match(
-    /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{([\s\S]*?)\n {2}\}/,
+  const syncPresenceFn = rosterUiSrc.match(
+    /function syncPresence\(\{[\s\S]*?\}\s*=\s*\{\}\)\s*\{([\s\S]*?)\n {2}\}/,
   );
-  assert.ok(
-    updatePresenceFn,
-    'expected updatePresence({ syncMap = true, refreshExisting = false } = {}) in src/hud-session.js',
-  );
-  const body = updatePresenceFn[1];
+  assert.ok(syncPresenceFn, 'expected syncPresence in src/hud-roster-ui.js');
+  const body = syncPresenceFn[1];
   assert.match(body, /const shouldRefreshRows = refreshStaticLabels \|\| refreshExisting;/);
   assert.match(
     body,
-    /else if \(shouldRefreshRows\)\s*\{[\s\S]*?selfRow\.nameEl\.textContent[\s\S]*?selfRow\.dot && self\.color[\s\S]*?setProperty\('--avatar-color', self\.color\)[\s\S]*?updateRosterRowArea\(self, true\)[\s\S]*?updateRosterRowVoice\(selfRow, self\)[\s\S]*?updateRosterRowPresence\(selfRow, self\)/,
+    /else if \(shouldRefreshRows\)\s*\{[\s\S]*?selfRow\.nameEl\.textContent[\s\S]*?selfRow\.dot && self\.color[\s\S]*?setProperty\('--avatar-color', self\.color\)[\s\S]*?updateRowArea\(self, true\)[\s\S]*?updateRowVoice\(selfRow, self\)[\s\S]*?updateRowPresence\(selfRow, self\)/,
   );
   assert.match(
     body,
-    /syncRosterVoiceRangeSnapshot\(\{[\s\S]*?onPeer\(player,\s*range\)\s*\{[\s\S]*?else if \(shouldRefreshRows\)\s*\{[\s\S]*?row\.nameEl\.textContent = player\.name;[\s\S]*?row\.dot && player\.color[\s\S]*?setProperty\('--avatar-color', player\.color\)[\s\S]*?updateRosterRowArea\(player, false\)[\s\S]*?updateRosterRowVoice\(row, player\)[\s\S]*?updateRosterRowPresence\(row, player\)[\s\S]*?updateRosterRowRange\(row, player, range\)/,
+    /syncRosterVoiceRangeSnapshot\(\{[\s\S]*?onPeer\(player,\s*range\)\s*\{[\s\S]*?else if \(shouldRefreshRows\)\s*\{[\s\S]*?row\.nameEl\.textContent = player\.name;[\s\S]*?row\.dot && player\.color[\s\S]*?setProperty\('--avatar-color', player\.color\)[\s\S]*?updateRowArea\(player, false\)[\s\S]*?updateRowVoice\(row, player\)[\s\S]*?updateRowPresence\(row, player\)[\s\S]*?updateRowRange\(row, player, range\)/,
   );
-  assert.match(body, /if \(shouldRefreshRows\)\s*\{\s*rosterAreasDirty = false;\s*\}/);
+  assert.match(body, /if \(shouldRefreshRows\) onAfterPeers\?\.\(\);/);
 
   const arriveFn = hudSrc.match(/function arrive\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/);
   assert.ok(arriveFn, 'expected arrive() in src/hud-session.js');
@@ -938,75 +943,80 @@ test('src/hud-session.js uses single-pass rangeByPeer snapshots, in-place reconc
     /^ {2}/gm,
     '',
   );
+  const rosterUiSrc = readFileSync(
+    new URL('../src/hud-roster-ui.js', import.meta.url),
+    'utf8',
+  ).replace(/^ {2}/gm, '');
 
-  const syncGroupsFn = mainSrc.match(
+  const syncGroupsFn = rosterUiSrc.match(
     /function syncRosterGroups\(\{ rangeByPeer = null \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
   );
   assert.ok(
     syncGroupsFn,
-    'expected syncRosterGroups({ rangeByPeer = null } = {}) in src/hud-session.js',
+    'expected syncRosterGroups({ rangeByPeer = null } = {}) in src/hud-roster-ui.js',
   );
   assert.match(syncGroupsFn[1], /quantizeMetres:\s*true/);
-  assert.match(syncGroupsFn[1], /reconcileChildren\(roster, desired, document\)/);
-  assert.doesNotMatch(syncGroupsFn[1], /roster\.replaceChildren\(/);
+  assert.match(syncGroupsFn[1], /reconcileChildren\(rosterEl, desired, doc\)/);
+  assert.doesNotMatch(syncGroupsFn[1], /rosterEl\.replaceChildren\(/);
   assert.match(syncGroupsFn[1], /activeEl\.focus\(\{ preventScroll: true \}\)/);
 
   const indexHtml =
     readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
-    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
   assert.match(
     indexHtml,
     /<div\s+id="roster"\s+role="region"\s+aria-label="Visitors in the district"\s+data-i18n-aria-label="hud\.rosterAria"><\/div>/,
     'expected #roster to be a semantic role="region" container in index.html',
   );
   assert.match(
-    mainSrc,
-    /rosterInRangeHeading\s*=\s*document\.createElement\('h2'\)/,
+    rosterUiSrc,
+    /rosterInRangeHeading\s*=\s*doc\.createElement\('h2'\)/,
     'expected rosterInRangeHeading to be an <h2> element',
   );
   assert.match(
-    mainSrc,
-    /rosterOutOfRangeHeading\s*=\s*document\.createElement\('h2'\)/,
+    rosterUiSrc,
+    /rosterOutOfRangeHeading\s*=\s*doc\.createElement\('h2'\)/,
     'expected rosterOutOfRangeHeading to be an <h2> element',
   );
   assert.match(
-    mainSrc,
+    rosterUiSrc,
     /rosterInRangeList\.setAttribute\('aria-labelledby', rosterInRangeHeading\.id\)/,
     'expected rosterInRangeList to reference rosterInRangeHeading via aria-labelledby',
   );
   assert.match(
-    mainSrc,
+    rosterUiSrc,
     /rosterOutOfRangeList\.setAttribute\('aria-labelledby', rosterOutOfRangeHeading\.id\)/,
     'expected rosterOutOfRangeList to reference rosterOutOfRangeHeading via aria-labelledby',
   );
   assert.doesNotMatch(
-    mainSrc,
+    rosterUiSrc,
     /roster(?:InRange|OutOfRange)Heading\.setAttribute\('role',\s*'presentation'\)/,
     'roster group headings must not use role="presentation"',
   );
 
-  const syncSnapshotFn = mainSrc.match(
+  const syncSnapshotFn = rosterUiSrc.match(
     /function syncRosterVoiceRangeSnapshot\([^)]*\)\s*\{([\s\S]*?)\n\}/,
   );
-  assert.ok(syncSnapshotFn, 'expected syncRosterVoiceRangeSnapshot in src/hud-session.js');
+  assert.ok(syncSnapshotFn, 'expected syncRosterVoiceRangeSnapshot in src/hud-roster-ui.js');
   assert.match(syncSnapshotFn[1], /const rangeByPeer = new Map\(\);/);
   assert.match(syncSnapshotFn[1], /activeVoiceRangeSnapshot = rangeByPeer;/);
   assert.match(syncSnapshotFn[1], /finally\s*\{\s*activeVoiceRangeSnapshot = null;\s*\}/);
   assert.match(syncSnapshotFn[1], /syncRosterGroups\(\{ rangeByPeer \}\);/);
-  assert.match(syncSnapshotFn[1], /renderMicStatus\(\{ announce: false, inRangeCount \}\);/);
+  assert.match(syncSnapshotFn[1], /onRenderMicStatus\(\{ announce: false, inRangeCount \}\);/);
 
-  const snapshotAssignments = mainSrc.match(/activeVoiceRangeSnapshot = rangeByPeer;/g) ?? [];
+  const snapshotAssignments = rosterUiSrc.match(/activeVoiceRangeSnapshot = rangeByPeer;/g) ?? [];
   assert.equal(
     snapshotAssignments.length,
     1,
-    'expected only one activeVoiceRangeSnapshot = rangeByPeer assignment in src/hud-session.js',
+    'expected only one activeVoiceRangeSnapshot = rangeByPeer assignment in src/hud-roster-ui.js',
   );
   const snapshotResets =
-    mainSrc.match(/finally\s*\{\s*activeVoiceRangeSnapshot = null;\s*\}/g) ?? [];
+    rosterUiSrc.match(/finally\s*\{\s*activeVoiceRangeSnapshot = null;\s*\}/g) ?? [];
   assert.equal(
     snapshotResets.length,
     1,
-    'expected only one finally { activeVoiceRangeSnapshot = null; } guard in src/hud-session.js',
+    'expected only one finally { activeVoiceRangeSnapshot = null; } guard in src/hud-roster-ui.js',
   );
 
   const closedSyncFn = mainSrc.match(/function syncClosedRosterVoiceRange\(\)\s*\{([\s\S]*?)\n\}/);
@@ -1016,7 +1026,7 @@ test('src/hud-session.js uses single-pass rangeByPeer snapshots, in-place reconc
   const refreshFn = mainSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(refreshFn, 'expected refreshRosterAreas in src/hud-session.js');
   assert.match(refreshFn[1], /syncClosedRosterVoiceRange\(\);/);
-  assert.match(refreshFn[1], /syncRosterVoiceRangeSnapshot\(/);
+  assert.match(refreshFn[1], /rosterUi\.refreshAreas\(/);
 
   const micFn = mainSrc.match(
     /function renderMicStatus\(\{ announce = true, inRangeCount = undefined \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
@@ -1297,6 +1307,10 @@ test('src/hud-session.js dirty-checks renderChatScope and reuses single-pass voi
     /^ {2}/gm,
     '',
   );
+  const rosterUiSrc = readFileSync(
+    new URL('../src/hud-roster-ui.js', import.meta.url),
+    'utf8',
+  ).replace(/^ {2}/gm, '');
 
   const renderScopeFn = hudSrc.match(
     /function renderChatScope\(\{ nearbyCount = undefined \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
@@ -1309,11 +1323,11 @@ test('src/hud-session.js dirty-checks renderChatScope and reuses single-pass voi
   assert.match(renderScopeFn[1], /syncChatScopeControls\(/);
   assert.match(renderScopeFn[1], /locale:\s*getRosterLocaleKey\(\)/);
 
-  const syncSnapshotFn = hudSrc.match(
+  const syncSnapshotFn = rosterUiSrc.match(
     /function syncRosterVoiceRangeSnapshot\([^)]*\)\s*\{([\s\S]*?)\n\}/,
   );
-  assert.ok(syncSnapshotFn, 'expected syncRosterVoiceRangeSnapshot in src/hud-session.js');
-  assert.match(syncSnapshotFn[1], /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
+  assert.ok(syncSnapshotFn, 'expected syncRosterVoiceRangeSnapshot in src/hud-roster-ui.js');
+  assert.match(syncSnapshotFn[1], /onRenderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
   assert.doesNotMatch(syncSnapshotFn[1], /renderChatScope\(\)/);
 
   const closedSyncFn = hudSrc.match(/function syncClosedRosterVoiceRange\(\)\s*\{([\s\S]*?)\n\}/);
@@ -1328,7 +1342,7 @@ test('src/hud-session.js dirty-checks renderChatScope and reuses single-pass voi
   const refreshFn = hudSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(refreshFn, 'expected refreshRosterAreas in src/hud-session.js');
   assert.match(refreshFn[1], /syncClosedRosterVoiceRange\(\);/);
-  assert.match(refreshFn[1], /syncRosterVoiceRangeSnapshot\(/);
+  assert.match(refreshFn[1], /rosterUi\.refreshAreas\(/);
   assert.doesNotMatch(refreshFn[1], /renderChatScope\(\)/);
 
   const updatePresenceFn = hudSrc.match(
@@ -1336,7 +1350,7 @@ test('src/hud-session.js dirty-checks renderChatScope and reuses single-pass voi
   );
   assert.ok(updatePresenceFn, 'expected updatePresence in src/hud-session.js');
   assert.match(updatePresenceFn[1], /syncClosedRosterVoiceRange\(\);/);
-  assert.match(updatePresenceFn[1], /syncRosterVoiceRangeSnapshot\(/);
+  assert.match(updatePresenceFn[1], /rosterUi\.syncPresence\(/);
   assert.doesNotMatch(updatePresenceFn[1], /renderChatScope\(\)/);
 
   const blockFn = hudSrc.match(/function setPeerBlocked\([^)]*\)\s*\{([\s\S]*?)\n\}/);
@@ -1505,11 +1519,11 @@ test('countVoiceRangePeers hoists selfZone once per batch and skips zone scans o
   assert.equal(spotChecks, 0);
 
   // Verify syncRosterVoiceRangeSnapshot hoists selfZone before iterating peers.
-  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8').replace(
-    /^ {2}/gm,
-    '',
-  );
-  const syncSnapshotFn = hudSrc.match(
+  const rosterUiSrc = readFileSync(
+    new URL('../src/hud-roster-ui.js', import.meta.url),
+    'utf8',
+  ).replace(/^ {2}/gm, '');
+  const syncSnapshotFn = rosterUiSrc.match(
     /function syncRosterVoiceRangeSnapshot\([^)]*\)\s*\{([\s\S]*?)\n\}/,
   );
   assert.ok(syncSnapshotFn);
@@ -1531,25 +1545,29 @@ test('src/hud-session.js gates updatePresence roster DOM rebuilds behind presenc
     'expected session teardown to reset rosterPresenceDirty and rosterRefreshExistingDirty',
   );
 
+  const flushFn = hudSrc.match(/function flushPendingRosterSync\(\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(flushFn, 'expected flushPendingRosterSync in src/hud-session.js');
+  const flushBody = flushFn[1];
+  const presenceDirtyIdx = flushBody.indexOf('if (rosterPresenceDirty)');
+  const areasDirtyIdx = flushBody.indexOf('else if (rosterAreasDirty)');
+  assert.ok(
+    presenceDirtyIdx !== -1 && areasDirtyIdx !== -1 && presenceDirtyIdx < areasDirtyIdx,
+    'expected flushPendingRosterSync to check rosterPresenceDirty before rosterAreasDirty',
+  );
+  assert.match(
+    flushBody,
+    /const refreshExisting = rosterRefreshExistingDirty \|\| rosterAreasDirty;/,
+  );
+  assert.match(flushBody, /rosterPresenceDirty = false;/);
+  assert.match(flushBody, /rosterAreasDirty = false;/);
+  assert.match(flushBody, /rosterRefreshExistingDirty = false;/);
+  assert.match(flushBody, /updatePresence\(\{\s*syncMap:\s*false,\s*refreshExisting\s*\}\);/);
+
   const presenceOverlay = hudSrc.match(
     /overlayManager\.register\('room-switcher',\s*\{([\s\S]*?)\n {2}\}\);/,
   );
   assert.ok(presenceOverlay, 'expected room-switcher overlay registration in src/hud-session.js');
-  const onOpenBody = presenceOverlay[1];
-  const presenceDirtyIdx = onOpenBody.indexOf('if (rosterPresenceDirty)');
-  const areasDirtyIdx = onOpenBody.indexOf('else if (rosterAreasDirty)');
-  assert.ok(
-    presenceDirtyIdx !== -1 && areasDirtyIdx !== -1 && presenceDirtyIdx < areasDirtyIdx,
-    'expected onOpen to check rosterPresenceDirty before rosterAreasDirty',
-  );
-  assert.match(
-    onOpenBody,
-    /const refreshExisting = rosterRefreshExistingDirty \|\| rosterAreasDirty;/,
-  );
-  assert.match(onOpenBody, /rosterPresenceDirty = false;/);
-  assert.match(onOpenBody, /rosterAreasDirty = false;/);
-  assert.match(onOpenBody, /rosterRefreshExistingDirty = false;/);
-  assert.match(onOpenBody, /updatePresence\(\{\s*syncMap:\s*false,\s*refreshExisting\s*\}\);/);
+  assert.match(presenceOverlay[1], /flushPendingRosterSync\(\);/);
 
   const updatePresenceFn = hudSrc.match(
     /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{([\s\S]*?)\n {2}\}/,
@@ -1557,14 +1575,15 @@ test('src/hud-session.js gates updatePresence roster DOM rebuilds behind presenc
   assert.ok(updatePresenceFn, 'expected updatePresence in src/hud-session.js');
   const body = updatePresenceFn[1];
 
-  const fastPathIdx = body.indexOf('if (!presenceCard?.open)');
-  const lastLocaleIdx = body.indexOf('lastRosterLocale = rosterLocaleKey;');
-  const rosterRowsIdx = body.indexOf('for (const [id, row] of rosterRows)');
-  const snapshotIdx = body.indexOf('syncRosterVoiceRangeSnapshot(');
-  assert.ok(fastPathIdx !== -1, 'expected !presenceCard?.open fast path in updatePresence');
+  const fastPathIdx = body.indexOf('if (!presenceCard?.open || !rosterUi)');
+  const syncPresenceIdx = body.indexOf('rosterUi.syncPresence(');
   assert.ok(
-    fastPathIdx < lastLocaleIdx && fastPathIdx < rosterRowsIdx && fastPathIdx < snapshotIdx,
-    'expected !presenceCard?.open early return before lastRosterLocale, rosterRows mutations, and syncRosterVoiceRangeSnapshot',
+    fastPathIdx !== -1,
+    'expected !presenceCard?.open || !rosterUi fast path in updatePresence',
+  );
+  assert.ok(
+    fastPathIdx < syncPresenceIdx,
+    'expected !presenceCard?.open || !rosterUi early return before rosterUi.syncPresence',
   );
 
   const closedSyncFn = hudSrc.match(
@@ -1578,7 +1597,7 @@ test('src/hud-session.js gates updatePresence roster DOM rebuilds behind presenc
   assert.match(closedSyncFn[1], /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
   assert.match(closedSyncFn[1], /renderMicStatus\(\{\s*announce:\s*false,\s*inRangeCount\s*\}\)/);
 
-  const fastPathBlock = body.slice(fastPathIdx, lastLocaleIdx);
+  const fastPathBlock = body.slice(fastPathIdx, syncPresenceIdx);
   assert.match(fastPathBlock, /rosterPresenceDirty = true;/);
   assert.match(
     fastPathBlock,
@@ -1598,17 +1617,24 @@ test('src/hud-session.js gates updatePresence roster DOM rebuilds behind presenc
 
 test('updatePresence closed-drawer fast path skips hidden DOM work and flushes membership, reconnect, movement, and locale changes on open', () => {
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const rosterUiSrc = readFileSync(new URL('../src/hud-roster-ui.js', import.meta.url), 'utf8');
   const closedSyncMatch = hudSrc.match(
     /function syncClosedRosterVoiceRange\(\)\s*\{[\s\S]*?\n {2}\}/,
   );
+  const flushMatch = hudSrc.match(/function flushPendingRosterSync\(\)\s*\{[\s\S]*?\n {2}\}/);
   const updatePresenceMatch = hudSrc.match(
     /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  const syncPresenceMatch = rosterUiSrc.match(
+    /function syncPresence\(\{[\s\S]*?\}\s*=\s*\{\}\)\s*\{[\s\S]*?\n {2}\}/,
   );
   const onOpenMatch = hudSrc.match(
     /overlayManager\.register\('room-switcher',\s*\{[\s\S]*?onOpen:\s*(\(\)\s*=>\s*\{[\s\S]*?\n {4}\}),/,
   );
   assert.ok(closedSyncMatch, 'expected syncClosedRosterVoiceRange source');
+  assert.ok(flushMatch, 'expected flushPendingRosterSync source');
   assert.ok(updatePresenceMatch, 'expected updatePresence source');
+  assert.ok(syncPresenceMatch, 'expected syncPresence source');
   assert.ok(onOpenMatch, 'expected room-switcher onOpen source');
 
   const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0, color: '#ffffff' };
@@ -1704,10 +1730,12 @@ test('updatePresence closed-drawer fast path skips hidden DOM work and flushes m
           item: { removed: false, remove() { this.removed = true; } },
         };
       };
-      const updateRosterRowArea = (player, own) => calls.rowArea.push([player.id, own]);
-      const updateRosterRowVoice = (_row, player) => calls.rowVoice.push(player.id);
-      const updateRosterRowPresence = (_row, player) => calls.rowPresence.push(player.id);
-      const updateRosterRowRange = (_row, player, range) => calls.rowRange.push([player.id, range.inRange]);
+      const getSelf = () => self;
+      const getOthers = () => others;
+      const updateRowArea = (player, own) => calls.rowArea.push([player.id, own]);
+      const updateRowVoice = (_row, player) => calls.rowVoice.push(player.id);
+      const updateRowPresence = (_row, player) => calls.rowPresence.push(player.id);
+      const updateRowRange = (_row, player, range) => calls.rowRange.push([player.id, range.inRange]);
       const refreshRosterAreas = () => { calls.refreshAreas += 1; };
       const ensureHudRoomSwitcher = () => Promise.resolve(null);
       const startOccupancyPolling = () => {};
@@ -1721,6 +1749,8 @@ test('updatePresence closed-drawer fast path skips hidden DOM work and flushes m
         afterGroups?.();
         afterChatScope?.();
       };
+      ${syncPresenceMatch[0]}
+      const rosterUi = { syncPresence };
       const trackedCountVoiceRangePeers = (...args) => {
         calls.countVoiceRange += 1;
         return countVoiceRangePeers(...args);
@@ -1728,6 +1758,7 @@ test('updatePresence closed-drawer fast path skips hidden DOM work and flushes m
       let micState = getMicState();
       const syncEnv = () => { micState = getMicState(); };
       ${closedSyncMatch[0].replace('countVoiceRangePeers(', 'trackedCountVoiceRangePeers(')}
+      ${flushMatch[0]}
       ${updatePresenceMatch[0]}
       const onOpen = ${onOpenMatch[1]};
       return {

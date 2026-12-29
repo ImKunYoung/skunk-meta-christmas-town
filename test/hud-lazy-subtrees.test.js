@@ -8,6 +8,7 @@ import { MEETING_SLIDE_READER_HTML, mountMeetingSlideReader } from '../src/hud-m
 import { mountNavPad, NAV_PAD_HTML } from '../src/hud-nav-pad.js';
 import { mountOnboardingChecklist, ONBOARDING_CHECKLIST_HTML } from '../src/hud-onboarding.js';
 import { mountPhotoShell, PHOTO_SHELL_HTML } from '../src/hud-photo-shell.js';
+import { mountRoomSwitcherPopover, ROOM_SWITCHER_POPOVER_HTML } from '../src/hud-room-switcher.js';
 import { mountSettingsPopover, SETTINGS_POPOVER_HTML } from '../src/hud-settings-popover.js';
 import { HUD_SHELL_HTML } from '../src/hud-shell.js';
 import { mountTouchControls, TOUCH_CONTROLS_HTML } from '../src/hud-touch-controls.js';
@@ -100,6 +101,9 @@ test('HUD_SHELL_HTML excludes all 5 lazy HUD subtrees while deferred modules own
     ['id="touch-controls"', TOUCH_CONTROLS_HTML],
     ['id="nav-pad"', NAV_PAD_HTML],
     ['id="meeting-slide-reader"', MEETING_SLIDE_READER_HTML],
+    ['id="room-presence-panel-visitors"', ROOM_SWITCHER_POPOVER_HTML],
+    ['id="room-presence-panel-rooms"', ROOM_SWITCHER_POPOVER_HTML],
+    ['id="hud-room-host-controls"', ROOM_SWITCHER_POPOVER_HTML],
   ];
 
   for (const [marker, deferredHtml] of deferredMarkers) {
@@ -129,11 +133,12 @@ test('all 6 deferred mount helpers are idempotent and preserve anchor ordering',
   const app = makeNode('app');
   const hud = makeNode('hud');
   const audioSettings = makeNode('audio-settings');
+  const hudRoomSwitcher = makeNode('hud-room-switcher');
   const hudStack = makeNode('hud-stack');
   const activeSpeakerPill = makeNode('active-speaker-pill');
   const wayfindingPill = makeNode('wayfinding-pill');
   hudStack.append(activeSpeakerPill, wayfindingPill);
-  hud.append(audioSettings, hudStack);
+  hud.append(audioSettings, hudRoomSwitcher, hudStack);
   app.append(hud);
 
   // 1. Photo shell
@@ -154,6 +159,12 @@ test('all 6 deferred mount helpers are idempotent and preserve anchor ordering',
   const settingsB = mountSettingsPopover(audioSettings, doc);
   assert.equal(settingsA, settingsB, 'mountSettingsPopover must be idempotent');
   assert.equal(audioSettings.children.length, 1);
+
+  // 2b. Room switcher popover
+  const roomPopoverA = mountRoomSwitcherPopover(hudRoomSwitcher, doc);
+  const roomPopoverB = mountRoomSwitcherPopover(hudRoomSwitcher, doc);
+  assert.equal(roomPopoverA, roomPopoverB, 'mountRoomSwitcherPopover must be idempotent');
+  assert.equal(hudRoomSwitcher.children.length, 1);
 
   // 3. Onboarding checklist mounts inside #hud-stack, not as a top-level #hud grid child
   const onboardingA = mountOnboardingChecklist(hudStack, doc);
@@ -202,8 +213,12 @@ test('src/hud-session.js defers optional subtree imports via createDeferredLoade
   assert.doesNotMatch(hudSessionSrc, /from '\.\/photo-zoom\.js'/);
   assert.doesNotMatch(hudSessionSrc, /from '\.\/diagnostics\.js'/);
   assert.doesNotMatch(hudSessionSrc, /from '\.\/graphics\.js'/);
+  assert.doesNotMatch(hudSessionSrc, /from '\.\/visitor-card\.js'/);
+  assert.doesNotMatch(hudSessionSrc, /from '\.\/offline-chat-outbox\.js'/);
+  assert.doesNotMatch(hudSessionSrc, /from '\.\/background-alerts\.js'/);
+  assert.doesNotMatch(hudSessionSrc, /from '\.\/roster-perf\.js'/);
 
-  // All 6 subtree loaders route through createDeferredLoader
+  // All deferred subtree and panel loaders route through createDeferredLoader
   for (const loaderName of [
     'ensurePhotoShell',
     'ensureSettingsPopover',
@@ -211,6 +226,11 @@ test('src/hud-session.js defers optional subtree imports via createDeferredLoade
     'ensureTouchControls',
     'ensureNavPad',
     'ensureMeetingSlideReader',
+    'ensureHudRoomSwitcher',
+    'ensureVisitorCard',
+    'ensureOfflineChatOutbox',
+    'ensureBackgroundAlerts',
+    'ensureWayfinding',
   ]) {
     assert.match(
       hudSessionSrc,
@@ -237,6 +257,10 @@ test('production build splits all 6 deferred HUD subtree chunks and shrinks hud-
     'hud-touch-controls',
     'hud-nav-pad',
     'hud-meeting-reader',
+    'hud-room-switcher',
+    'visitor-card',
+    'offline-chat-outbox',
+    'background-alerts',
   ]) {
     const chunk = assetFiles.find((name) => new RegExp(`^${prefix}-.*\\.js$`).test(name));
     assert.ok(chunk, `expected async chunk ${prefix}-*.js in dist/assets`);
@@ -251,13 +275,16 @@ test('production build splits all 6 deferred HUD subtree chunks and shrinks hud-
     `Expected ${hudShellJsName} brotli size (${brotliBytes} B) to stay under 10,000 B`,
   );
 
-  // All 5 co-located lazy HUD CSS chunks and their pre-compressed .br assets must be emitted separately.
+  // All co-located lazy HUD CSS chunks and their pre-compressed .br assets must be emitted separately.
   for (const prefix of [
     'hud-meeting-reader',
     'hud-onboarding',
     'hud-nav-controls',
     'hud-settings-popover',
     'hud-room-switcher',
+    'visitor-card',
+    'offline-chat-outbox',
+    'wayfinding',
   ]) {
     const cssChunk = assetFiles.find((name) => new RegExp(`^${prefix}-.*\\.css$`).test(name));
     assert.ok(cssChunk, `expected async CSS chunk ${prefix}-*.css in dist/assets`);
@@ -273,16 +300,16 @@ test('production build splits all 6 deferred HUD subtree chunks and shrinks hud-
   const hudShellCssRawBytes = hudShellCssBuf.length;
   const hudShellCssBrBytes = brotliCompressSync(hudShellCssBuf).length;
   assert.ok(
-    hudShellCssRawBytes < 76_000,
-    `Expected ${hudShellCssName} raw size (${hudShellCssRawBytes} B) to stay under 76,000 B`,
+    hudShellCssRawBytes < 56_600,
+    `Expected ${hudShellCssName} raw size (${hudShellCssRawBytes} B) to stay under 56,600 B`,
   );
   assert.ok(
-    hudShellCssBrBytes < 12_000,
-    `Expected ${hudShellCssName} brotli size (${hudShellCssBrBytes} B) to stay under 12,000 B`,
+    hudShellCssBrBytes < 10_000,
+    `Expected ${hudShellCssName} brotli size (${hudShellCssBrBytes} B) to stay under 10,000 B`,
   );
 });
 
-test('src/hud-session.js co-locates dynamic CSS imports in Promise.all with all five lazy HUD loaders', () => {
+test('src/hud-session.js co-locates dynamic CSS imports in Promise.all with lazy HUD loaders', () => {
   const hudSessionSrc = readFileSync(new URL('src/hud-session.js', root), 'utf8');
   const loaderCssPairs = [
     ['ensureMeetingSlideReader', './hud-meeting-reader.css', './hud-meeting-reader.js'],
@@ -291,6 +318,9 @@ test('src/hud-session.js co-locates dynamic CSS imports in Promise.all with all 
     ['ensureSettingsPopover', './hud-settings-popover.css', './hud-settings-popover.js'],
     ['ensureNavPad', './hud-nav-controls.css', './hud-nav-pad.js'],
     ['ensureTouchControls', './hud-nav-controls.css', './hud-touch-controls.js'],
+    ['ensureVisitorCard', './visitor-card.css', './visitor-card.js'],
+    ['ensureOfflineChatOutbox', './offline-chat-outbox.css', './offline-chat-outbox.js'],
+    ['ensureWayfinding', './wayfinding.css', './wayfinding.js'],
   ];
   for (const [loaderName, cssPath, jsPath] of loaderCssPairs) {
     const escapedCss = cssPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

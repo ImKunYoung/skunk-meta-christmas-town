@@ -7,6 +7,7 @@ export const HUD_MARKUP_FILES = [
   'src/hud-shell.js',
   'src/hud-photo-shell.js',
   'src/hud-settings-popover.js',
+  'src/hud-room-switcher.js',
   'src/hud-onboarding.js',
   'src/hud-touch-controls.js',
   'src/hud-nav-pad.js',

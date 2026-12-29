@@ -853,7 +853,7 @@ export function applyVoiceStateUpdate({
     if (self.mic === nextMic && self.speaking === nextSpeaking) return false;
     self.mic = nextMic;
     self.speaking = nextSpeaking;
-    const row = rosterRows.get(self.id);
+    const row = rosterRows?.get(self.id);
     if (row) updateRosterRowVoice(row, self);
     return true;
   }
@@ -868,7 +868,7 @@ export function applyVoiceStateUpdate({
     speaking: peer.speaking && !blocked,
     muted: Boolean(voice?.isPeerMuted?.(id)) || blocked,
   });
-  const row = rosterRows.get(id);
+  const row = rosterRows?.get(id);
   if (row) updateRosterRowVoice(row, peer);
   return true;
 }

@@ -321,7 +321,7 @@ test('all six deferred HUD loaders use createDeferredLoader with room form guard
     readFile(path.join(rootDir, 'src/main.js'), 'utf8'),
   ]);
 
-  // All 6 loaders migrated to createDeferredLoader
+  // All deferred HUD loaders use createDeferredLoader
   assert.match(hudSrc, /const loadPhotoModule = createDeferredLoader\(/);
   assert.match(hudSrc, /const loadPhotoStyle = createDeferredLoader\([\s\S]*?rethrow:\s*true/);
   assert.match(hudSrc, /const ensureHudRoomSwitcher = createDeferredLoader\(/);
@@ -335,12 +335,15 @@ test('all six deferred HUD loaders use createDeferredLoader with room form guard
     /const controlsHelpModal = registerLazyModalOverlay\(\{\s*id:\s*'controls-help',/,
   );
   assert.match(hudSrc, /const ensureWayfinding = createDeferredLoader\(/);
+  assert.match(hudSrc, /const ensureVisitorCard = createDeferredLoader\(/);
+  assert.match(hudSrc, /const ensureOfflineChatOutbox = createDeferredLoader\(/);
+  assert.match(hudSrc, /const ensureBackgroundAlerts = createDeferredLoader\(/);
   assert.match(mainSrc, /const loadVoiceModule = createDeferredLoader\(/);
 
-  // Room switcher custom form blocks native submit before controller binds
+  // Room switcher popover (and custom room form) is mounted lazily inside ensureHudRoomSwitcher
   assert.match(
     hudSrc,
-    /hudRoomCustomForm\?\.addEventListener\('submit',\s*\(event\)\s*=>\s*\{\s*if\s*\(hudRoomController\)\s*return;\s*event\.preventDefault\(\);/,
+    /const ensureHudRoomSwitcher = createDeferredLoader\([\s\S]*?mountRoomSwitcherPopover\(hudRoomSwitcher\)[\s\S]*?hudRoomController = createHudRoomSwitcherController\(/,
   );
 
   // In-world voice retry paths re-invoke initVoiceForConnection when voice & voiceInitPromise are null

@@ -1,0 +1,169 @@
+.wayfinding-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: min(560px, calc(100vw - 24px));
+  min-width: 0;
+  height: auto;
+  padding: 6px 10px 6px 13px;
+  border-radius: 16px;
+  background: #170f27eb;
+  border: 1px solid #f5a62377;
+  box-shadow:
+    0 6px 22px #0b061fb0,
+    0 0 14px #f5a62328;
+  color: #f4ecff;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: auto;
+}
+.wayfinding-pill[hidden] {
+  display: none;
+}
+.wayfinding-pill[data-mode="follow"] {
+  border-color: #44e2cd70;
+  box-shadow:
+    0 6px 22px #0b061fb0,
+    0 0 14px #2dd4bf38;
+}
+.wayfinding-pill[data-paused="true"] {
+  border-color: #f5a623aa;
+  box-shadow:
+    0 6px 22px #0b061fb0,
+    0 0 14px #f5a62344;
+}
+.wayfinding-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #f5a623;
+  box-shadow: 0 0 8px #f5a623aa;
+}
+.wayfinding-pill[data-mode="follow"] .wayfinding-dot {
+  background: #44e2cd;
+  box-shadow: 0 0 8px #44e2cdaa;
+}
+.wayfinding-pill[data-paused="true"] .wayfinding-dot {
+  background: #ffc880;
+  box-shadow: 0 0 8px #f5a623cc;
+}
+.wayfinding-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  color: #f4ecff;
+}
+html[lang="ko"] .wayfinding-text {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+.wayfinding-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  height: auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.3;
+}
+.wayfinding-action {
+  background: #2e263f;
+  border: 1px solid var(--control-border);
+  color: #f0dfd0;
+}
+.wayfinding-action:hover {
+  background: #3c3152;
+  border-color: #ffcf87;
+  color: #fff6e8;
+}
+.wayfinding-jump {
+  background: #13383b;
+  border: 1px solid #44e2cd88;
+  color: #8bf7e8;
+}
+.wayfinding-jump:hover {
+  background: #1a4b4f;
+  border-color: #44e2cd;
+  color: #eafffc;
+}
+.waypoint-edge-arrow {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px 5px 7px;
+  border-radius: 999px;
+  background: #170f27e8;
+  border: 1px solid #f5a623aa;
+  box-shadow:
+    0 6px 18px #0b061fcc,
+    0 0 14px #f5a62344;
+  color: #ffc96f;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  will-change: transform;
+}
+.waypoint-edge-arrow[hidden] {
+  display: none;
+}
+.waypoint-edge-arrow[data-mode="follow"] {
+  border-color: #44e2cdaa;
+  box-shadow:
+    0 6px 18px #0b061fcc,
+    0 0 14px #44e2cd44;
+  color: #62fae3;
+}
+.waypoint-edge-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.waypoint-edge-chevron svg {
+  width: 16px;
+  height: 16px;
+}
+.waypoint-edge-distance {
+  white-space: nowrap;
+  color: #f4ecff;
+}
+
+@media (max-width: 650px) {
+  .wayfinding-pill {
+    width: min(342px, 100%);
+    max-width: 100%;
+    height: auto;
+    padding: 6px 10px;
+    gap: 6px;
+    border-radius: 14px;
+    font-size: 11px;
+  }
+  .wayfinding-text {
+    flex: 1 1 140px;
+  }
+}
+
+@media (pointer: coarse) {
+  .wayfinding-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+}

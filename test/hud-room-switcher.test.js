@@ -8,7 +8,8 @@ import { createRoomTopicNoticeController } from '../src/room-topic-notice.js';
 
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
-  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
+  fs.readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const hudRoomSwitcherSrc = fs.readFileSync(

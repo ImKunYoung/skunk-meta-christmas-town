@@ -1600,7 +1600,8 @@ test('entering photo mode closes every registered overlay via overlayManager.clo
 test('top-bar Invite pill and solo-room empty-state markup IDs are present in index.html', () => {
   const html =
     readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
-    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
   const css =
     readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
     readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
@@ -1975,13 +1976,11 @@ test('roster block and mute toggles keep stable localized labels and Label in Na
   }
 });
 
-test('updateRosterRowVoice in src/hud-session.js routes muteButton and blockButton through syncToggleButton without swapping block labels', () => {
-  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-  const fnMatch = hudSrc.match(
-    /function updateRosterRowVoice\(row, player\)\s*\{([\s\S]*?)\n {2}function syncVisitorMute\(/,
-  );
-  assert.ok(fnMatch, 'expected updateRosterRowVoice in src/hud-session.js');
-  const body = fnMatch[1];
+test('updateVisitorRowVoice in src/visitor-card.js routes muteButton and blockButton through syncToggleButton without swapping block labels', () => {
+  const visitorCardSrc = readFileSync(new URL('../src/visitor-card.js', import.meta.url), 'utf8');
+  const fnMatch = visitorCardSrc.match(/export function updateVisitorRowVoice\([\s\S]*?\n\}/);
+  assert.ok(fnMatch, 'expected updateVisitorRowVoice in src/visitor-card.js');
+  const body = fnMatch[0];
 
   assert.match(
     body,

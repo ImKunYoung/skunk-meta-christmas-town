@@ -3,11 +3,11 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Scene } from 'three';
 import { createCharacter, createCharacterSystem, SIT_BODY_DROP } from '../src/character.js';
-import { bindVisitorControlHandlers } from '../src/hud-session.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 import {
+  bindVisitorControlHandlers,
   computeVisitorCardPosition,
   createVisitorActionRows,
   createVisitorBadges,
@@ -393,10 +393,10 @@ test('hud-session registers visitor-action-card in overlayManager without manual
   );
 });
 
-test('hud-shell.css upgrades .visitor-card-close to var(--touch-min) on coarse pointers while keeping desktop fine-pointer sizing', () => {
-  const hudShellCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+test('visitor-card.css upgrades .visitor-card-close to var(--touch-min) on coarse pointers while keeping desktop fine-pointer sizing', () => {
+  const visitorCardCss = readFileSync(new URL('../src/visitor-card.css', import.meta.url), 'utf8');
   const coarseBlocks = [
-    ...hudShellCss.matchAll(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/g),
+    ...visitorCardCss.matchAll(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/g),
   ]
     .map((m) => m[1])
     .join('\n');
@@ -405,7 +405,7 @@ test('hud-shell.css upgrades .visitor-card-close to var(--touch-min) on coarse p
   assert.match(coarseCloseRule[1], /min-width:\s*var\(--touch-min\)\s*;/);
   assert.match(coarseCloseRule[1], /min-height:\s*var\(--touch-min\)\s*;/);
 
-  const baseCss = hudShellCss.replace(/@media\s+[^{]+\{[\s\S]*?\n\}/g, '');
+  const baseCss = visitorCardCss.replace(/@media\s+[^{]+\{[\s\S]*?\n\}/g, '');
   const baseCloseRule = baseCss.match(/(?:^|\n)\.visitor-card-close\s*\{([^}]+)\}/);
   assert.ok(baseCloseRule, 'expected base .visitor-card-close rule');
   assert.doesNotMatch(
@@ -569,16 +569,16 @@ test('createVisitorCardElement exposes exact 30-property shape and hud-session r
     ];
     assert.deepEqual(Object.keys(card), [...expectedSharedKeys, 'closeBtn']);
 
-    const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-    const visitorRowMatch = hudSessionSrc.match(
+    const rosterUiSrc = readFileSync(new URL('../src/hud-roster-ui.js', import.meta.url), 'utf8');
+    const visitorRowMatch = rosterUiSrc.match(
       /function visitorRow\(player, own\)\s*\{[\s\S]*?\n {2}\}/,
     );
-    assert.ok(visitorRowMatch, 'expected visitorRow(player, own) in src/hud-session.js');
+    assert.ok(visitorRowMatch, 'expected visitorRow(player, own) in src/hud-roster-ui.js');
     const visitorRowBody = visitorRowMatch[0];
     assert.match(visitorRowBody, /createVisitorBadges\(/);
     assert.match(visitorRowBody, /createVisitorActionRows\(/);
     assert.match(visitorRowBody, /createVisitorVolumeRow\(/);
-    assert.match(visitorRowBody, /bindSessionVisitorControls\(row,/);
+    assert.match(visitorRowBody, /bindVisitorControlHandlers\(row,/);
 
     const rowLiteralMatch = visitorRowBody.match(/const row = \{([\s\S]*?)\};/);
     assert.ok(rowLiteralMatch, 'expected row object literal in visitorRow');
