@@ -185,7 +185,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           <span id="mic-label" data-i18n="hud.mic">Mic</span>
         </button>
-        <button id="captions-toggle" type="button" class="plaque button-quiet captions-toggle" data-state="off" aria-pressed="false" aria-label="Live captions (CC)" data-i18n-aria-label="hud.captionsToggleAria" title="Live captions" data-i18n-title="hud.liveCaptions">
+        <button id="captions-toggle" type="button" class="plaque button-quiet captions-toggle" data-state="off" aria-pressed="false" aria-label="Live captions CC" data-i18n-aria-label="hud.captionsToggleAria" title="Live captions" data-i18n-title="hud.liveCaptions">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.2 10.2a2.2 2.2 0 1 0 0 3.6m6.2-3.6a2.2 2.2 0 1 0 0 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           <span id="captions-label" data-i18n="hud.captionsShort">CC</span>
         </button>

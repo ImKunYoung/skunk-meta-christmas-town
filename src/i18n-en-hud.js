@@ -37,7 +37,7 @@ export const MESSAGES_EN_HUD = {
   'hud.mic': 'Mic',
   'hud.captionsShort': 'CC',
   'hud.liveCaptions': 'Live captions',
-  'hud.captionsToggleAria': 'Live captions (CC)',
+  'hud.captionsToggleAria': 'Live captions CC',
   'hud.liveCaptionsOnTitle': 'Live captions on',
   'hud.liveCaptionsOffTitle': 'Live captions off',
   'hud.liveCaptionsEnabledAnnounce': 'Live captions enabled',

@@ -3572,6 +3572,9 @@ html[lang="ko"] .route-waypoint {
   #hud {
     --touch-inset: 6px;
   }
+  #captions-toggle {
+    display: none;
+  }
   .brand {
     padding: 1px;
   }
