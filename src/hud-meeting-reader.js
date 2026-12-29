@@ -309,6 +309,7 @@ export function mountMeetingSlideReader(hudStack = null, doc = document) {
     existingId: 'meeting-slide-reader',
     html: MEETING_SLIDE_READER_HTML,
     anchorId: 'wayfinding-pill',
+    fallbackAnchorIds: ['solo-welcome-banner', 'onboarding-checklist', 'mic-status'],
     doc,
   });
 }

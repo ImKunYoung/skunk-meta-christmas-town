@@ -2382,11 +2382,13 @@ test('join rejection startup keys and HUD reconnect/chat error fallback keys hav
 });
 
 test('all 12 chat emoji picker buttons have localized EN and KO aria-label keys and matching markup', async () => {
-  const [{ MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }, { HUD_SHELL_HTML }] = await Promise.all([
-    import('../src/i18n-en-hud.js'),
-    import('../src/i18n-ko-hud.js'),
-    import('../src/hud-shell.js'),
-  ]);
+  const [{ MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }, { CHAT_EMOJI_POPOVER_HTML }] = await Promise.all(
+    [
+      import('../src/i18n-en-hud.js'),
+      import('../src/i18n-ko-hud.js'),
+      import('../src/chat-emoji-popover.js'),
+    ],
+  );
 
   const expectedEmojis = [
     ['👋', 'chat.emojiWaveAria'],
@@ -2404,7 +2406,9 @@ test('all 12 chat emoji picker buttons have localized EN and KO aria-label keys 
   ];
 
   const emojiButtons = [
-    ...HUD_SHELL_HTML.matchAll(/<button\b([^>]*\bclass="chat-emoji-item"[^>]*)>([^<]+)<\/button>/g),
+    ...CHAT_EMOJI_POPOVER_HTML.matchAll(
+      /<button\b([^>]*\bclass="chat-emoji-item"[^>]*)>([^<]+)<\/button>/g,
+    ),
   ];
   assert.equal(emojiButtons.length, expectedEmojis.length, 'Expected 12 .chat-emoji-item buttons');
 

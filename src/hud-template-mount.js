@@ -6,14 +6,23 @@ function resolveMountTarget(container, containerId, fallbackToBody, doc) {
   return target;
 }
 
-export function insertBeforeAnchor(container, node, anchorId = null, doc = document) {
+export function insertBeforeAnchor(
+  container,
+  node,
+  anchorId = null,
+  doc = document,
+  fallbackAnchorIds = [],
+) {
   if (!container || !node) return;
-  const anchor = anchorId ? doc.getElementById(anchorId) : null;
-  if (anchor && anchor.parentNode === container && typeof container.insertBefore === 'function') {
-    container.insertBefore(node, anchor);
-  } else {
-    container.append(node);
+  const candidateIds = anchorId ? [anchorId, ...fallbackAnchorIds] : fallbackAnchorIds;
+  for (const id of candidateIds) {
+    const anchor = id ? doc.getElementById(id) : null;
+    if (anchor && anchor.parentNode === container && typeof container.insertBefore === 'function') {
+      container.insertBefore(node, anchor);
+      return;
+    }
   }
+  container.append(node);
 }
 
 export function mountTemplateRoot({
@@ -24,6 +33,7 @@ export function mountTemplateRoot({
   existingSelector = null,
   html,
   anchorId = null,
+  fallbackAnchorIds = [],
   doc = document,
 }) {
   const target = resolveMountTarget(container, containerId, fallbackToBody, doc);
@@ -37,7 +47,7 @@ export function mountTemplateRoot({
     tpl.innerHTML = html;
     root = tpl.content.firstElementChild ?? null;
     if (root) {
-      insertBeforeAnchor(target, root, anchorId, doc);
+      insertBeforeAnchor(target, root, anchorId, doc, fallbackAnchorIds);
     }
   }
   return root;

@@ -1,10 +1,34 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
+import { mountTemplateNodes } from './hud-template-mount.js';
 import { createVoiceCaptionCapture } from './live-captions-capture.js';
 import {
   computePeerVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
   DEFAULT_SPOTLIGHT_VOICE_ZONES,
 } from './voice-range.js';
+
+export const LIVE_CAPTIONS_HTML = `<div id="voice-captions-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="voice-captions-tray" class="voice-captions-tray plaque" role="region" aria-label="Live voice captions" data-i18n-aria-label="captions.regionAria" hidden>
+  <div id="voice-captions-list" class="voice-captions-list"></div>
+</div>`;
+
+export function mountLiveCaptionsTray(container = null, doc = document) {
+  const target = container ?? doc.querySelector?.('.hud-bottom-center') ?? null;
+  mountTemplateNodes({
+    container: target,
+    containerId: null,
+    fallbackToBody: false,
+    existingId: 'voice-captions-tray',
+    html: LIVE_CAPTIONS_HTML,
+    anchorId: 'emote-self-badge',
+    doc,
+  });
+  return {
+    tray: doc.getElementById('voice-captions-tray'),
+    list: doc.getElementById('voice-captions-list'),
+    liveRegion: doc.getElementById('voice-captions-live'),
+  };
+}
 
 export const CAPTION_HOLD_MS = 6_000;
 export const CAPTION_FADE_LEAD_MS = 900;
