@@ -121,6 +121,12 @@ test('production build emits a pruned district JSON asset and excludes district.
       'wayfinding',
       'hud-room-switcher',
       'hud-settings-popover',
+      'live-captions-hud',
+      'chat-emoji-popover',
+      'hud-solo-welcome',
+      'hud-mic-recovery',
+      'hud-connection-banner',
+      'chat-mention-popover',
     ]) {
       const cssChunk = assetFiles.find((name) => new RegExp(`^${cssPrefix}-.*\\.css$`).test(name));
       assert.ok(cssChunk, `expected separate lazy CSS chunk ${cssPrefix}-*.css in ${assetsDir}`);
@@ -172,15 +178,15 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671, #655, #662, #667, #679, #682, #684, #689, #690, #692, #644, #691, and alebrije emote audio).
+    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671, #655, #662, #667, #679, #682, #684, #689, #690, #692, #644, #691, alebrije emote audio, #722, #726, chat inline Markdown, status auto-clear timer, meeting polls, and per-zone privacy lock controls).
     const hudSessionBytes = Buffer.byteLength(hudSessionJs, 'utf8');
     assert.ok(
-      hudSessionBytes < 260_000,
-      `hud-session bundle (${hudSessionBytes} B) exceeds 260,000 B post-split budget`,
+      hudSessionBytes < 262_000,
+      `hud-session bundle (${hudSessionBytes} B) exceeds 262,000 B post-split budget`,
     );
     assert.ok(
-      hudSessionBytes <= Math.floor(260_000 * 0.9),
-      `hud-session bundle (${hudSessionBytes} B) must keep at least 10% free headroom below 260,000 B`,
+      hudSessionBytes <= Math.floor(262_000 * 0.9),
+      `hud-session bundle (${hudSessionBytes} B) must keep at least 10% free headroom below 262,000 B`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
@@ -194,11 +200,19 @@ test('production build emits a pruned district JSON asset and excludes district.
       'room-presence-panel-visitors',
       'room-presence-panel-rooms',
       'hud-room-host-controls',
+      'voice-captions-tray',
+      'chat-emoji-popover',
+      'solo-welcome-banner',
+      'mic-recovery',
+      'connection-banner',
+      'chat-mention-popover',
+      'wayfinding-pill',
+      'waypoint-edge-arrow',
     ]) {
       assert.equal(
-        hudShellJs.includes(deferredId),
+        hudShellJs.includes(`id="${deferredId}"`),
         false,
-        `hud-shell JS must exclude lazy room-switcher popover id "${deferredId}"`,
+        `hud-shell JS must exclude lazy panel id "${deferredId}"`,
       );
     }
     for (const hiddenSelector of [
@@ -207,6 +221,12 @@ test('production build emits a pruned district JSON asset and excludes district.
       '.chat-outbox',
       '.settings-tab',
       '#roster ',
+      '.voice-captions-tray',
+      '.chat-emoji-popover',
+      '.solo-welcome-banner',
+      '.mic-recovery',
+      '.connection-banner',
+      '.chat-mention-popover',
     ]) {
       assert.equal(
         hudShellCss.includes(hiddenSelector),

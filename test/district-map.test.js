@@ -34,6 +34,7 @@ import { districtOf } from '../src/journal.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
 import { isMusicalPerformer, resolveNpcSoundCategory } from '../src/npc-performers.js';
 import { matchesAlebrijeSearch } from '../src/search.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 function createMockElement(tagName, { id = '', ns = null } = {}) {
   const attrs = new Map();
@@ -1368,7 +1369,7 @@ test('District Map tracks Residents and Alebrijes progress, subtabs, selection, 
 test('District Map enables Warp button on all 14 transit pins and invokes onTeleport with targetType transit', async () => {
   const { allTransitPlatforms } = await import('../shared/navigation.js');
   const expectedPlatforms = allTransitPlatforms();
-  assert.equal(expectedPlatforms.length, 14);
+  assert.equal(expectedPlatforms.length, worldCounts.transitPlatforms);
 
   const teleports = [];
   const harness = setupDistrictMapHarness({
@@ -1562,8 +1563,8 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
 
     const landmarkPins = byId.get('modal-map-landmarks').children;
     const transitPins = byId.get('modal-map-transit').children;
-    assert.equal(landmarkPins.length, 71);
-    assert.equal(transitPins.length, 14);
+    assert.equal(landmarkPins.length, worldCounts.nonStationSpots);
+    assert.equal(transitPins.length, worldCounts.transitPlatforms);
 
     // Transit filter dims all 71 non-station landmarks and leaves all 14 transit hub pins unobstructed
     const filterBar = byId.get('map-filter-bar');
@@ -1643,7 +1644,11 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const crownSpot = spots.find((s) => s.id === 'station-crown-hub');
     const crownTitle = localizeSpot(crownSpot).name;
     const journalBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
-    assert.equal(journalBtns.length, 84, 'Exploration Journal must keep all 84 landmarks');
+    assert.equal(
+      journalBtns.length,
+      worldCounts.spots,
+      `Exploration Journal must keep all ${worldCounts.spots} landmarks`,
+    );
     assert.ok(
       landmarkPins.some((pin) => pin.getAttribute('data-pin-id') === 'east-overlook-pavilion'),
       'expected east-overlook-pavilion landmark pin on district map',

@@ -1,0 +1,625 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { spots } from '../shared/navigation.js';
+import {
+  getPrivateVoiceZones,
+  resolvePrivateVoiceZone,
+  VOICE_HEADER_BYTES,
+  VOICE_SAMPLES,
+} from '../shared/voice.js';
+import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
+import { createPrivateMeetingRuntime } from '../src/hud-meeting-runtime.js';
+import { setLocale } from '../src/i18n.js';
+import { connectRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+
+const CONSEJO = spots.find((s) => s.id === 'meeting-consejo');
+const OUTSIDE_SPOT_ID = 'cafe-plaza-terrace';
+
+const SERVER_OPTIONS = {
+  maxConnectionsPerIp: 40,
+  maxPlayersPerIp: 40,
+  joinRateBurst: 64,
+  joinRateIntervalMs: 500,
+  teleportIntervalMs: 0,
+  zoneKnockTtlMs: 5_000,
+  zoneKnockDenyCooldownMs: 600,
+  zoneKnockRateBurst: 8,
+  zoneKnockRateIntervalMs: 1_000,
+  maxPendingKnocksPerZone: 4,
+};
+
+async function teleportToSpot(client, spotId) {
+  client.send({ type: 'teleport', targetType: 'spot', spotId });
+  return client.nextPacket('teleport');
+}
+
+async function joinPeer(t, origin, name, spotId = null, roomId = 'zone-lock-test') {
+  const client = connectRoomClient(t, origin, { roomId });
+  t.after(() => client.close(true));
+  await client.ready();
+  client.send({ type: 'join', name });
+  const welcome = await client.nextPacket('welcome');
+  if (spotId) {
+    await teleportToSpot(client, spotId);
+  }
+  return { client, welcome, id: welcome.self.id };
+}
+
+function makeVoiceFrame() {
+  const buf = Buffer.alloc(VOICE_SAMPLES);
+  buf.fill(0x55);
+  return buf;
+}
+
+test('shared/voice.js resolvePrivateVoiceZone gates locked zones via admittedIds', () => {
+  const baseZones = getPrivateVoiceZones(spots);
+  const pos = { x: CONSEJO.x, north: CONSEJO.north, floor: CONSEJO.floor ?? 0, id: 'peer-a' };
+
+  assert.equal(resolvePrivateVoiceZone(pos, baseZones)?.id, 'meeting-consejo');
+
+  const lockedZones = baseZones.map((z) =>
+    z.id === 'meeting-consejo' ? { ...z, locked: true, admittedIds: new Set(['peer-b']) } : z,
+  );
+  assert.equal(resolvePrivateVoiceZone(pos, lockedZones), null);
+
+  const admittedPos = { ...pos, id: 'peer-b' };
+  assert.equal(resolvePrivateVoiceZone(admittedPos, lockedZones)?.id, 'meeting-consejo');
+});
+
+test('locking a private zone seeds current non-riding occupants and stays independent from presenter slide lock', async (t) => {
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
+  const host = await joinPeer(t, srv.origin, 'Diego', 'meeting-consejo');
+  const guest = await joinPeer(t, srv.origin, 'Elena', 'meeting-consejo');
+  const outsider = await joinPeer(t, srv.origin, 'Maya', OUTSIDE_SPOT_ID);
+
+  // Outsider cannot lock a zone they are not inside (silently ignored).
+  outsider.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await host.client.expectNone((p) => p.type === 'meeting_zone_lock', 80);
+
+  // Host locks meeting-consejo; both Diego and Elena (inside radius) are seeded as admitted.
+  host.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  const hostLockPkt = await host.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === true,
+  );
+  const guestLockPkt = await guest.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === true,
+  );
+  const outsiderLockPkt = await outsider.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === true,
+  );
+  assert.equal(hostLockPkt.lockedById, host.id);
+  assert.equal(hostLockPkt.lockedByName, 'Diego');
+  assert.equal(hostLockPkt.admittedCount, 2);
+  assert.equal(hostLockPkt.admitted, true);
+  assert.equal(guestLockPkt.admitted, true);
+  assert.equal(outsiderLockPkt.admitted, false);
+
+  // Presenter slide lock (meeting_slide claim/release) is completely separate from zone lock.
+  host.client.send({ type: 'meeting_slide', spotId: 'meeting-consejo', action: 'claim' });
+  const slideClaim = await host.client.nextPacket(
+    (p) =>
+      p.type === 'meeting_presenter' && p.spotId === 'meeting-consejo' && p.presenterId === host.id,
+  );
+  assert.equal(slideClaim.presenterId, host.id);
+
+  host.client.send({ type: 'meeting_slide', spotId: 'meeting-consejo', action: 'release' });
+  const slideRelease = await host.client.nextPacket(
+    (p) =>
+      p.type === 'meeting_presenter' && p.spotId === 'meeting-consejo' && p.presenterId === null,
+  );
+  assert.equal(slideRelease.presenterId, null);
+
+  // Zone remains locked after presenter lock is released, and meeting-mirador stays unlocked.
+  const lateJoiner = await joinPeer(t, srv.origin, 'Late', null);
+  assert.equal(lateJoiner.welcome.meetingZoneLocks?.['meeting-consejo']?.locked, true);
+  assert.equal(lateJoiner.welcome.meetingZoneLocks?.['meeting-consejo']?.admitted, false);
+  assert.equal(lateJoiner.welcome.meetingZoneLocks?.['meeting-mirador']?.locked, false);
+});
+
+test('locked zone blocks voice frames, voice captions, nearby chat, and meeting content/mutations for unadmitted peers while preserving audio outside radius', async (t) => {
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
+  const alice = await joinPeer(t, srv.origin, 'Alice', 'meeting-consejo', 'iso-room');
+  const bob = await joinPeer(t, srv.origin, 'Bob', 'meeting-consejo', 'iso-room');
+  const outsider = await joinPeer(t, srv.origin, 'Outsider', OUTSIDE_SPOT_ID, 'iso-room');
+  const bystander = await joinPeer(t, srv.origin, 'Bystander', OUTSIDE_SPOT_ID, 'iso-room');
+
+  // Alice locks meeting-consejo.
+  alice.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await alice.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await bob.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await outsider.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  // Outsider moves physically inside meeting-consejo radius (movement is not blocked).
+  await teleportToSpot(outsider.client, 'meeting-consejo');
+
+  // 1. Voice frames: Alice -> Bob flows, Alice -> Outsider is blocked.
+  alice.client.send({ type: 'mic', enabled: true });
+  await bob.client.nextPacket((p) => p.type === 'voice' && p.id === alice.id && p.mic === true);
+  alice.client.ws.send(makeVoiceFrame());
+  const bobVoice = await bob.client.nextBinary();
+  assert.ok(bobVoice.length >= VOICE_HEADER_BYTES + VOICE_SAMPLES);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(
+    outsider.client.binaryFrames.length,
+    0,
+    'Unadmitted peer must not receive voice frames',
+  );
+
+  // 2. Voice captions: Alice -> Bob flows, Alice -> Outsider is blocked.
+  alice.client.send({ type: 'voice_caption', text: 'Secret agenda item', final: true });
+  const bobCaption = await bob.client.nextPacket((p) => p.type === 'voice_caption');
+  assert.equal(bobCaption.text, 'Secret agenda item');
+  await outsider.client.expectNone((p) => p.type === 'voice_caption', 100);
+
+  // 3. Nearby chat: Alice -> Bob flows, Alice -> Outsider is blocked.
+  alice.client.send({ type: 'chat', text: 'Confidential note', scope: 'nearby' });
+  const bobChat = await bob.client.nextPacket(
+    (p) => p.type === 'chat' && p.text === 'Confidential note',
+  );
+  assert.equal(bobChat.text, 'Confidential note');
+  await outsider.client.expectNone((p) => p.type === 'chat' && p.text === 'Confidential note', 100);
+
+  // 4. Meeting mutations & sync: Alice edits notes; Bob gets them, Outsider does NOT.
+  alice.client.send({
+    type: 'meeting_notes',
+    spotId: 'meeting-consejo',
+    action: 'update',
+    title: 'Minutes',
+    body: 'Private minutes',
+  });
+  const bobNotes = await bob.client.nextPacket(
+    (p) => p.type === 'meeting_notes' && p.spotId === 'meeting-consejo',
+  );
+  assert.equal(bobNotes.notes.body, 'Private minutes');
+  await outsider.client.expectNone(
+    (p) => p.type === 'meeting_notes' && p.spotId === 'meeting-consejo',
+    100,
+  );
+
+  // Outsider attempting to mutate notes or slides is blocked (no broadcast reaches Bob).
+  outsider.client.send({
+    type: 'meeting_notes',
+    spotId: 'meeting-consejo',
+    action: 'update',
+    title: 'Hack',
+    body: 'Hacked minutes',
+  });
+  outsider.client.send({ type: 'meeting_slide', spotId: 'meeting-consejo', action: 'next' });
+  await bob.client.expectNone(
+    (p) =>
+      (p.type === 'meeting_notes' && p.notes?.body === 'Hacked minutes') ||
+      (p.type === 'meeting_slide' && p.spotId === 'meeting-consejo'),
+    100,
+  );
+
+  // 5. Audio outside the 6.2m radius is unaffected: move outsider back outside near bystander.
+  await teleportToSpot(outsider.client, OUTSIDE_SPOT_ID);
+  outsider.client.send({ type: 'mic', enabled: true });
+  await bystander.client.nextPacket(
+    (p) => p.type === 'voice' && p.id === outsider.id && p.mic === true,
+  );
+  outsider.client.ws.send(makeVoiceFrame());
+  const bystanderVoice = await bystander.client.nextBinary();
+  assert.ok(bystanderVoice.length >= VOICE_HEADER_BYTES + VOICE_SAMPLES);
+
+  // 6. Sala Mirador remains completely unlocked and accessible.
+  await teleportToSpot(outsider.client, 'meeting-mirador');
+  outsider.client.send({
+    type: 'meeting_notes',
+    spotId: 'meeting-mirador',
+    action: 'update',
+    title: 'Mirador',
+    body: 'Mirador open notes',
+  });
+  const miradorNotes = await outsider.client.nextPacket(
+    (p) =>
+      p.type === 'meeting_notes' &&
+      p.spotId === 'meeting-mirador' &&
+      p.action === 'update' &&
+      p.notes?.revision >= 1,
+  );
+  assert.equal(miradorNotes.spotId, 'meeting-mirador');
+});
+
+test('knock-to-enter flow: cancel, decline + cooldown, blocked-peer suppression, admit + immediate voice & content sync', async (t) => {
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    zoneKnockDenyCooldownMs: 350,
+  });
+  const alice = await joinPeer(t, srv.origin, 'Alice', 'meeting-consejo', 'knock-room');
+  const bob = await joinPeer(t, srv.origin, 'Bob', 'meeting-consejo', 'knock-room');
+  const maya = await joinPeer(t, srv.origin, 'Maya', OUTSIDE_SPOT_ID, 'knock-room');
+
+  // Lock meeting-consejo and write private notes while locked.
+  alice.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await alice.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await bob.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await maya.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  alice.client.send({
+    type: 'meeting_notes',
+    spotId: 'meeting-consejo',
+    action: 'update',
+    title: 'Board',
+    body: 'Board agenda v2',
+  });
+  await bob.client.nextPacket(
+    (p) => p.type === 'meeting_notes' && p.notes?.body === 'Board agenda v2',
+  );
+
+  // Maya walks to the zone and knocks, then cancels.
+  await teleportToSpot(maya.client, 'meeting-consejo');
+
+  maya.client.send({ type: 'meeting_zone_knock', spotId: 'meeting-consejo', action: 'knock' });
+  const pending1 = await maya.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'pending',
+  );
+  assert.equal(pending1.spotId, 'meeting-consejo');
+  const aliceReq1 = await alice.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+  );
+  const bobReq1 = await bob.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'request',
+  );
+  assert.equal(aliceReq1.requesterName, 'Maya');
+  assert.equal(bobReq1.knockId, pending1.knockId);
+
+  maya.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'cancel',
+    knockId: pending1.knockId,
+  });
+  const cancelled = await alice.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'resolved' && p.reason === 'cancelled',
+  );
+  assert.equal(cancelled.knockId, pending1.knockId);
+
+  // Alice blocks Maya; Bob does NOT block Maya.
+  alice.client.send({ type: 'block_peer', targetId: maya.id, blocked: true });
+  await new Promise((r) => setTimeout(r, 35));
+
+  // Maya knocks again: Bob receives request, Alice does NOT (blocked-peer suppression).
+  maya.client.send({ type: 'meeting_zone_knock', spotId: 'meeting-consejo', action: 'knock' });
+  const pending2 = await maya.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'pending',
+  );
+  const bobReq2 = await bob.client.nextPacket(
+    (p) =>
+      p.type === 'meeting_zone_knock' && p.action === 'request' && p.knockId === pending2.knockId,
+  );
+  assert.equal(bobReq2.requesterId, maya.id);
+  await alice.client.expectNone(
+    (p) =>
+      p.type === 'meeting_zone_knock' && p.action === 'request' && p.knockId === pending2.knockId,
+    100,
+  );
+
+  // Bob declines Maya -> Maya gets declined and immediate re-knock hits denied_cooldown.
+  bob.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'decline',
+    knockId: pending2.knockId,
+  });
+  const declined = await maya.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'declined',
+  );
+  assert.equal(declined.knockId, pending2.knockId);
+
+  maya.client.send({ type: 'meeting_zone_knock', spotId: 'meeting-consejo', action: 'knock' });
+  const cooldownErr = await maya.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'error' && p.code === 'denied_cooldown',
+  );
+  assert.equal(cooldownErr.code, 'denied_cooldown');
+
+  // Wait for cooldown to expire, then knock again and Bob admits Maya.
+  await new Promise((r) => setTimeout(r, 400));
+  maya.client.send({ type: 'meeting_zone_knock', spotId: 'meeting-consejo', action: 'knock' });
+  const pending3 = await maya.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'pending',
+  );
+  await bob.client.nextPacket(
+    (p) =>
+      p.type === 'meeting_zone_knock' && p.action === 'request' && p.knockId === pending3.knockId,
+  );
+
+  bob.client.send({
+    type: 'meeting_zone_knock',
+    spotId: 'meeting-consejo',
+    action: 'admit',
+    knockId: pending3.knockId,
+  });
+  const admitted = await maya.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'admitted',
+  );
+  assert.equal(admitted.knockId, pending3.knockId);
+
+  // Maya immediately receives synced private notes and updated zone lock with admitted: true.
+  const syncedNotes = await maya.client.nextPacket(
+    (p) =>
+      p.type === 'meeting_notes' &&
+      p.spotId === 'meeting-consejo' &&
+      p.notes?.body === 'Board agenda v2',
+  );
+  assert.equal(syncedNotes.notes.body, 'Board agenda v2');
+
+  const updatedLock = await maya.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.admitted === true,
+  );
+  assert.equal(updatedLock.admittedCount, 3);
+
+  // Voice frames from Bob now reach Maya immediately.
+  bob.client.send({ type: 'mic', enabled: true });
+  await maya.client.nextPacket((p) => p.type === 'voice' && p.id === bob.id && p.mic === true);
+  bob.client.ws.send(makeVoiceFrame());
+  const mayaVoice = await maya.client.nextBinary();
+  assert.ok(mayaVoice.length >= VOICE_HEADER_BYTES + VOICE_SAMPLES);
+});
+
+test('knock expires automatically after TTL', async (t) => {
+  const srv = await startRoomServer(t, {
+    ...SERVER_OPTIONS,
+    zoneKnockTtlMs: 120,
+  });
+  const alice = await joinPeer(t, srv.origin, 'Alice', 'meeting-consejo', 'ttl-room');
+  const maya = await joinPeer(t, srv.origin, 'Maya', OUTSIDE_SPOT_ID, 'ttl-room');
+
+  alice.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await alice.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  // Maya moves to the zone to knock.
+  await teleportToSpot(maya.client, 'meeting-consejo');
+  maya.client.send({ type: 'meeting_zone_knock', spotId: 'meeting-consejo', action: 'knock' });
+  const pending = await maya.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'pending',
+  );
+
+  const expired = await maya.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'expired',
+  );
+  assert.equal(expired.knockId, pending.knockId);
+});
+
+test('auto-unlocks when last admitted occupant leaves or disconnects, and supports moderator force-unlock', async (t) => {
+  const srv = await startRoomServer(t, SERVER_OPTIONS);
+  const host = await joinPeer(t, srv.origin, 'Host', OUTSIDE_SPOT_ID, 'auto-room');
+  const occupant = await joinPeer(t, srv.origin, 'Occupant', 'meeting-consejo', 'auto-room');
+  const knocker = await joinPeer(t, srv.origin, 'Knocker', OUTSIDE_SPOT_ID, 'auto-room');
+
+  // 1. Occupant locks zone, Knocker moves near and knocks, then Occupant leaves -> auto-unlocks & clears knock.
+  occupant.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await occupant.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+  await host.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  await teleportToSpot(knocker.client, 'meeting-consejo');
+  knocker.client.send({ type: 'meeting_zone_knock', spotId: 'meeting-consejo', action: 'knock' });
+  await knocker.client.nextPacket((p) => p.type === 'meeting_zone_knock' && p.action === 'pending');
+
+  await teleportToSpot(occupant.client, OUTSIDE_SPOT_ID);
+  const autoUnlocked = await host.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === false,
+  );
+  assert.equal(autoUnlocked.locked, false);
+
+  const knockResolved = await knocker.client.nextPacket(
+    (p) => p.type === 'meeting_zone_knock' && p.action === 'resolved' && p.reason === 'empty',
+  );
+  assert.equal(knockResolved.spotId, 'meeting-consejo');
+
+  // 2. Move knocker outside so occupant is sole admitted occupant; occupant re-enters and locks; Host (moderator, outside zone) force-unlocks.
+  await teleportToSpot(knocker.client, OUTSIDE_SPOT_ID);
+  await teleportToSpot(occupant.client, 'meeting-consejo');
+  occupant.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await host.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  host.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'unlock' });
+  const forceUnlocked = await occupant.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === false,
+  );
+  assert.equal(forceUnlocked.locked, false);
+  await host.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === false,
+  );
+
+  // 3. Occupant locks again and disconnects -> auto-unlocks.
+  occupant.client.send({ type: 'meeting_zone_lock', spotId: 'meeting-consejo', action: 'lock' });
+  await host.client.nextPacket((p) => p.type === 'meeting_zone_lock' && p.locked === true);
+
+  occupant.client.close(true);
+  const disconnectUnlocked = await host.client.nextPacket(
+    (p) => p.type === 'meeting_zone_lock' && p.spotId === 'meeting-consejo' && p.locked === false,
+  );
+  assert.equal(disconnectUnlocked.locked, false);
+});
+
+test('hud-meeting-reader template includes dedicated zone lock controls separate from presenter lock', () => {
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-slide-lock-toggle"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-zone-lock-toggle"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-zone-knock-strip"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-zone-locked-banner"'));
+  assert.ok(MEETING_SLIDE_READER_HTML.includes('id="meeting-zone-knock-btn"'));
+});
+
+test('createPrivateMeetingRuntime wires zone lock toggle, knock strip, and locked outsider banner', () => {
+  setLocale('en');
+  const elements = new Map();
+  function makeEl(id, tag = 'div') {
+    const listeners = new Map();
+    const attrs = new Map();
+    const el = {
+      id,
+      tagName: tag.toUpperCase(),
+      hidden: true,
+      disabled: false,
+      textContent: '',
+      className: '',
+      dataset: {},
+      children: [],
+      style: {},
+      get ownerDocument() {
+        return globalThis.document;
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      click() {
+        for (const fn of listeners.get('click') ?? [])
+          fn({ currentTarget: el, preventDefault() {} });
+      },
+      appendChild(child) {
+        this.children.push(child);
+        if (child.id) elements.set(child.id, child);
+        return child;
+      },
+      querySelector(sel) {
+        if (sel.startsWith('#')) return elements.get(sel.slice(1)) ?? null;
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      closest() {
+        return null;
+      },
+      contains() {
+        return false;
+      },
+    };
+    if (id) elements.set(id, el);
+    return el;
+  }
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    getElementById: (id) => elements.get(id) ?? null,
+    createElement: (tag) => makeEl('', tag),
+  };
+
+  try {
+    const readerEl = makeEl('meeting-slide-reader');
+    const zoneLockBtn = makeEl('meeting-zone-lock-toggle', 'button');
+    const knockStrip = makeEl('meeting-zone-knock-strip');
+    const knockText = makeEl('meeting-zone-knock-text');
+    const knockAdmitBtn = makeEl('meeting-zone-knock-admit', 'button');
+    const knockDeclineBtn = makeEl('meeting-zone-knock-decline', 'button');
+    const lockedBanner = makeEl('meeting-zone-locked-banner');
+    const lockedTitle = makeEl('meeting-zone-locked-title');
+    const lockedDetail = makeEl('meeting-zone-locked-detail');
+    const knockBtn = makeEl('meeting-zone-knock-btn', 'button');
+    const knockCancelBtn = makeEl('meeting-zone-knock-cancel-btn', 'button');
+    const forceUnlockBtn = makeEl('meeting-zone-force-unlock-btn', 'button');
+    const badgeEl = makeEl('private-zone-badge');
+
+    const sentPackets = [];
+    let isHost = false;
+    const activeZone = { id: 'meeting-consejo', name: 'Casa del Consejo' };
+
+    const runtime = createPrivateMeetingRuntime({
+      mountSlideReader: () => readerEl,
+      getElementById: (id) => elements.get(id) ?? null,
+      getActiveZone: () => activeZone,
+      getSelf: () => ({ id: 'peer-host' }),
+      getIsRoomHost: () => isHost,
+      getBlockedPeers: () => new Set(),
+      sendMeetingActionPacket: (type, spotId, payload) =>
+        sentPackets.push({ type, spotId, ...payload }),
+    });
+
+    runtime.setActiveZone(activeZone);
+
+    // Click zone lock toggle while unlocked -> sends lock packet.
+    zoneLockBtn.click();
+    assert.deepEqual(sentPackets.at(-1), {
+      type: 'meeting_zone_lock',
+      spotId: 'meeting-consejo',
+      action: 'lock',
+    });
+
+    // Server broadcasts locked state with admitted: true.
+    runtime.applyPacket({
+      type: 'meeting_zone_lock',
+      spotId: 'meeting-consejo',
+      locked: true,
+      lockedById: 'peer-host',
+      lockedByName: 'Diego',
+      admitted: true,
+      admittedCount: 2,
+    });
+    assert.equal(zoneLockBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(readerEl.dataset.zoneAccess, undefined);
+    assert.equal(lockedBanner.hidden, true);
+    assert.equal(badgeEl.dataset.zoneLocked, 'true');
+    assert.equal(elements.get('private-zone-lock-pill')?.textContent, 'Locked · 2');
+
+    // Incoming knock appears in inline knock strip and Admit sends admit packet.
+    runtime.applyPacket({
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'request',
+      knockId: 'k-1',
+      requesterId: 'peer-maya',
+      requesterName: 'Maya',
+    });
+    assert.equal(knockStrip.hidden, false);
+    assert.ok(knockText.textContent.includes('Maya'));
+    knockAdmitBtn.click();
+    assert.deepEqual(sentPackets.at(-1), {
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'admit',
+      knockId: 'k-1',
+    });
+    assert.ok(knockDeclineBtn);
+
+    // Switch perspective to an unadmitted outsider inside the locked zone.
+    runtime.applyPacket({
+      type: 'meeting_zone_lock',
+      spotId: 'meeting-consejo',
+      locked: true,
+      lockedById: 'peer-host',
+      lockedByName: 'Diego',
+      admitted: false,
+      admittedCount: 2,
+    });
+    assert.equal(readerEl.dataset.zoneAccess, 'locked');
+    assert.equal(lockedBanner.hidden, false);
+    assert.ok(lockedTitle.textContent.includes('Casa del Consejo'));
+    assert.ok(lockedDetail.textContent.length > 0);
+    assert.equal(knockBtn.hidden, false);
+    assert.equal(knockCancelBtn.hidden, true);
+    assert.equal(forceUnlockBtn.hidden, true);
+
+    // Clicking Knock to join sends knock packet.
+    knockBtn.click();
+    assert.deepEqual(sentPackets.at(-1), {
+      type: 'meeting_zone_knock',
+      spotId: 'meeting-consejo',
+      action: 'knock',
+    });
+
+    // Moderator sees force-unlock button.
+    isHost = true;
+    runtime.setActiveZone(activeZone);
+    assert.equal(forceUnlockBtn.hidden, false);
+    forceUnlockBtn.click();
+    assert.deepEqual(sentPackets.at(-1), {
+      type: 'meeting_zone_lock',
+      spotId: 'meeting-consejo',
+      action: 'unlock',
+    });
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

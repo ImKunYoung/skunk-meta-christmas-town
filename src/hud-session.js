@@ -32,9 +32,12 @@ import {
 } from '../shared/navigation.js';
 import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
+  formatStatusRemaining,
+  isStatusExpired,
   normalizeCustomStatusEmoji,
   normalizeCustomStatusText,
   normalizePresenceStatus,
+  normalizeStatusExpiresAt,
   projectVisitorAvailability,
   resolveEffectivePresence,
 } from '../shared/presence.js';
@@ -82,6 +85,7 @@ import {
   syncChatScopeControls,
 } from './chat-scope.js';
 import { createRttProbe } from './connection-quality.js';
+import { formatCooldownClock } from './cooldown-clock.js';
 import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.js';
 import { setFieldErrorState } from './field-error.js';
 import {
@@ -535,10 +539,10 @@ export function createHudSession(bridge) {
   const presenceCard = get('presence-menu') ?? hudRoomSwitcher;
   const presenceSummary = presenceCard?.querySelector('summary') ?? hudRoomSummary;
   const hudInviteButton = get('hud-invite-btn');
-  const soloWelcomeBanner = get('solo-welcome-banner');
-  const soloWelcomeInvite = get('solo-welcome-invite');
-  const soloWelcomeMap = get('solo-welcome-map');
-  const soloWelcomeDismiss = get('solo-welcome-dismiss');
+  let soloWelcomeBanner = null;
+  let soloWelcomeInvite = null;
+  let soloWelcomeMap = null;
+  let soloWelcomeDismiss = null;
   const ONBOARDING_STORAGE_KEY = 'coco.onboardingDone';
   let onboardingChecklistEl = null;
   let onboardingTitleEl = null;
@@ -567,6 +571,7 @@ export function createHudSession(bridge) {
   const presenceHandCount = get('presence-hand-count');
   const presenceHandSr = get('presence-hand-sr');
   const presenceStatusSr = get('presence-status-sr');
+  let selectedStatusDuration = 'none';
   const hudStack = get('hud-stack');
   const hudStackScrollObserver = observeScrollableFocusability(hudStack);
   const cleanupHudStackScrollObserver = () => {
@@ -625,9 +630,7 @@ export function createHudSession(bridge) {
   const chatImageInput = get('chat-image-input');
   const chatInput = get('chat-input');
   const chatAttachBtn = get('chat-attach-btn');
-  const chatMentionPopover = get('chat-mention-popover');
   const chatEmojiToggle = get('chat-emoji-toggle');
-  const chatEmojiPopover = get('chat-emoji-popover');
   const chatSubmit = chatForm.querySelector('button[type="submit"]');
   const chatStatus = get('chat-status');
   const chatBody = get('chat-body');
@@ -666,20 +669,15 @@ export function createHudSession(bridge) {
   const micButton = get('mic-toggle');
   const micLabel = get('mic-label');
   const micStatus = get('mic-status');
-  const micRecovery = get('mic-recovery');
-  const micRecoveryTitle = get('mic-recovery-title');
-  const micRecoverySteps = get('mic-recovery-steps');
-  const micRetryButton = get('mic-retry');
-  const micDismissButton = get('mic-dismiss');
   const audioButton = get('audio-toggle');
   const audioLabel = get('audio-label');
   const voiceButton = get('voice-toggle');
   const voiceLabel = get('voice-label');
   const captionsButton = get('captions-toggle');
   const captionsLabel = get('captions-label');
-  const voiceCaptionsTray = get('voice-captions-tray');
-  const voiceCaptionsList = get('voice-captions-list');
-  const voiceCaptionsLive = get('voice-captions-live');
+  let voiceCaptionsTray = null;
+  let voiceCaptionsList = null;
+  let voiceCaptionsLive = null;
   const privateZoneBadge = get('private-zone-badge');
   const privateZoneLabel = get('private-zone-label');
   const spotlightZoneBadge = get('spotlight-zone-badge');
@@ -725,12 +723,6 @@ export function createHudSession(bridge) {
   const promptBar = get('prompt-bar');
   const spotAction = get('spot-action');
 
-  const connectionBanner = get('connection-banner');
-  const connectionMessage = get('connection-message');
-  const connectionActions = get('connection-actions');
-  const joinMainPlazaButton = get('join-main-plaza');
-  const retryConnectButton = get('retry-connect');
-  const returnArrivalButton = get('return-arrival');
   const connectionPoorBadge = get('connection-poor-badge');
   const spotCycle = get('spot-cycle');
   const transitEta = get('transit-eta');
@@ -894,6 +886,7 @@ export function createHudSession(bridge) {
           getSessionToken: () => resumeToken,
           getSocket: () => socket,
           getIceServers: () => meetingIceServers,
+          onZoneLockChange: syncVoiceRangeHalo,
           clearInput,
           checkInteractions,
           playBell,
@@ -1051,27 +1044,39 @@ export function createHudSession(bridge) {
   let liveCaptions = null;
   const ensureLiveCaptions = createDeferredLoader(
     () =>
-      import('./live-captions-hud.js').then(({ createLiveCaptionsSession }) => {
-        if (!liveCaptions) {
-          liveCaptions = createLiveCaptionsSession({
-            tray: voiceCaptionsTray,
-            list: voiceCaptionsList,
-            liveRegion: voiceCaptionsLive,
-            getSelf: () => self,
-            others,
-            getVoice: () => getVoice(),
-            getSocket: () => socket,
-            blockedPeers,
-            isQuietMode: () => quietMode,
-            isEnabled: () => liveCaptionsEnabled,
-            t,
-            getLocale,
-            localizeSpot,
-            doc: document,
-          });
-        }
-        return liveCaptions;
-      }),
+      Promise.all([import('./live-captions-hud.css'), import('./live-captions-hud.js')]).then(
+        ([, { createLiveCaptionsSession, mountLiveCaptionsTray }]) => {
+          if (!liveCaptions) {
+            const mounted = mountLiveCaptionsTray(
+              hud?.querySelector?.('.hud-bottom-center') ?? null,
+              document,
+            );
+            voiceCaptionsTray = mounted.tray;
+            voiceCaptionsList = mounted.list;
+            voiceCaptionsLive = mounted.liveRegion;
+            if (voiceCaptionsTray && getLocale() !== 'en') {
+              applyStaticLocale(voiceCaptionsTray);
+            }
+            liveCaptions = createLiveCaptionsSession({
+              tray: voiceCaptionsTray,
+              list: voiceCaptionsList,
+              liveRegion: voiceCaptionsLive,
+              getSelf: () => self,
+              others,
+              getVoice: () => getVoice(),
+              getSocket: () => socket,
+              blockedPeers,
+              isQuietMode: () => quietMode,
+              isEnabled: () => liveCaptionsEnabled,
+              t,
+              getLocale,
+              localizeSpot,
+              doc: document,
+            });
+          }
+          return liveCaptions;
+        },
+      ),
     { fallback: null, logLabel: 'live captions' },
   );
   if (liveCaptionsEnabled) {
@@ -1175,10 +1180,15 @@ export function createHudSession(bridge) {
           chatComposerPopovers = createChatComposerPopoversController({
             chatInput,
             chatLog,
-            chatMentionPopover,
-            chatEmojiPopover,
+            chatForm,
             chatEmojiToggle,
             overlayManager,
+            getLocale,
+            applyStaticLocale,
+            onEmojiPopoverMounted: (el) => {
+              chatEmojiPopover = el;
+              chatEmojiOverlay.element = el;
+            },
             others,
             blockedPeers,
             getSelf: () => self,
@@ -1232,8 +1242,6 @@ export function createHudSession(bridge) {
   let micState = 'off';
   let micMessage = '';
   let micMessageKey = null;
-
-  let micRecoverySource = null;
 
   let dirty = false;
   let positionDirty = false;
@@ -2554,6 +2562,10 @@ export function createHudSession(bridge) {
               announcePresenceStatus,
               getSelf: () => self,
               getQuietMode: () => quietMode,
+              getStatusDuration: () => selectedStatusDuration,
+              setStatusDuration: (value) => {
+                selectedStatusDuration = value || 'none';
+              },
               rosterBridge: {
                 getSelf: () => self,
                 getOthers: () => others,
@@ -3050,44 +3062,92 @@ export function createHudSession(bridge) {
     if (micStatus.textContent !== message) micStatus.textContent = message;
   }
 
+  let micRecoveryController = null;
+  let pendingMicRecovery = null;
+  const ensureMicRecovery = createDeferredLoader(
+    () =>
+      Promise.all([import('./hud-mic-recovery.css'), import('./hud-mic-recovery.js')]).then(
+        ([, { createMicRecoveryController }]) => {
+          if (!micRecoveryController) {
+            micRecoveryController = createMicRecoveryController({
+              hudStack,
+              doc: document,
+              getLocale,
+              applyStaticLocale,
+              guides: MIC_RECOVERY_GUIDES,
+              t,
+              setMicStatusText,
+              announcer,
+              syncMicDescribedBy,
+              onRestoreFocus(source) {
+                const micTestBtn = settingsPopoverController?.getMicTestToggle?.() ?? null;
+                if (
+                  source === 'test' &&
+                  audioSettings?.open &&
+                  micTestBtn &&
+                  !micTestBtn.hidden &&
+                  !micTestBtn.disabled
+                ) {
+                  micTestBtn.focus({ preventScroll: true });
+                } else if (!hud.hidden && !micButton.hidden && !micButton.disabled) {
+                  micButton.focus({ preventScroll: true });
+                } else {
+                  focusWorld();
+                }
+              },
+              onRetry(source, event) {
+                if (source === 'test') {
+                  if (audioSettings && !audioSettings.open) overlayManager.open('audio-settings');
+                  void getVoice()?.startTest();
+                } else if (quietMode) {
+                  notifyMicUnavailableInQuietMode();
+                } else if (isRoomMicsLockedForSelf()) {
+                  notifyMicLockedByHost();
+                } else {
+                  void getVoice()?.toggle();
+                }
+                releaseHudFocus(event);
+              },
+              onDismiss(source, event) {
+                if (source !== 'test') {
+                  micMessage = '';
+                  micMessageKey = null;
+                }
+                const testMessageKey = getMicTestMessageKey();
+                if (testMessageKey && MIC_RECOVERY_GUIDES[testMessageKey]) {
+                  setMicTestMessage('');
+                  setMicTestMessageKey(null);
+                  renderMicTestUI({ announce: false });
+                }
+                renderMicStatus();
+                releaseHudFocus(event);
+              },
+            });
+          }
+          return micRecoveryController;
+        },
+      ),
+    { fallback: null, logLabel: 'mic recovery' },
+  );
+
   function hideMicRecovery() {
-    const active = document.activeElement;
-    if (!micRecovery.hidden && active && micRecovery.contains(active)) {
-      const micTestBtn = settingsPopoverController?.getMicTestToggle?.() ?? null;
-      if (
-        micRecoverySource === 'test' &&
-        audioSettings?.open &&
-        micTestBtn &&
-        !micTestBtn.hidden &&
-        !micTestBtn.disabled
-      ) {
-        micTestBtn.focus({ preventScroll: true });
-      } else if (!hud.hidden && !micButton.hidden && !micButton.disabled) {
-        micButton.focus({ preventScroll: true });
-      } else {
-        focusWorld();
-      }
-    }
-    micRecoverySource = null;
-    if (!micRecovery.hidden) micRecovery.hidden = true;
+    pendingMicRecovery = null;
+    micRecoveryController?.hide();
   }
 
-  function showMicRecoveryCard(messageKey, message, source, { announce = true } = {}) {
-    const guideKey = MIC_RECOVERY_GUIDES[messageKey];
-    const steps = t(guideKey);
-    setMicStatusText(null, '');
-    micRecoveryTitle.textContent = message;
-    micRecoverySteps.textContent = steps;
-    const hideRetry = messageKey === 'voice.unsupported';
-    if (hideRetry && document.activeElement === micRetryButton) {
-      micDismissButton.focus({ preventScroll: true });
+  function showMicRecoveryCard(messageKey, message, source, options = {}) {
+    if (micRecoveryController) {
+      pendingMicRecovery = null;
+      micRecoveryController.show(messageKey, message, source, options);
+      return;
     }
-    micRetryButton.hidden = hideRetry;
-    micRecovery.dataset.reason = messageKey.slice('voice.'.length);
-    micRecoverySource = source;
-    micRecovery.hidden = false;
-    if (announce) announcer.announceAssertive(`${message} ${steps}`, { dedupeKey: 'mic-status' });
-    syncMicDescribedBy();
+    pendingMicRecovery = { messageKey, message, source, options };
+    void ensureMicRecovery().then((ctrl) => {
+      if (!ctrl || !pendingMicRecovery) return;
+      const req = pendingMicRecovery;
+      pendingMicRecovery = null;
+      ctrl.show(req.messageKey, req.message, req.source, req.options);
+    });
   }
 
   function syncVoiceRangeHalo() {
@@ -3097,6 +3157,10 @@ export function createHudSession(bridge) {
       reducedMotion: motion.paused,
       privateZone: privateZoneHud.getActiveZone(),
     });
+    const zone = privateZoneHud.getActiveZone();
+    if (zone && meetingRuntime?.isZoneLocked?.(zone.id)) {
+      world?.setVoiceRangeHalo?.({ privateZone: { ...zone, locked: true } });
+    }
     syncGroundRing(photoMode ? { hover: null } : undefined);
   }
 
@@ -4682,11 +4746,82 @@ export function createHudSession(bridge) {
     },
   });
 
-  const soloBannerController = createSoloBannerController({
-    element: soloWelcomeBanner,
-    doc: document,
-    onRestoreFocus: focusWorld,
-  });
+  let soloBannerInstance = null;
+  let soloBannerDismissedBeforeMount = false;
+  let pendingSoloBannerShow = null;
+  const ensureSoloWelcomeBanner = createDeferredLoader(
+    () =>
+      Promise.all([import('./hud-solo-welcome.css'), import('./hud-solo-welcome.js')]).then(
+        ([, { mountSoloWelcomeBanner }]) => {
+          if (!soloBannerInstance) {
+            soloWelcomeBanner = mountSoloWelcomeBanner(hudStack);
+            if (soloWelcomeBanner && getLocale() !== 'en') {
+              applyStaticLocale(soloWelcomeBanner);
+            }
+            soloWelcomeInvite = get('solo-welcome-invite');
+            soloWelcomeMap = get('solo-welcome-map');
+            soloWelcomeDismiss = get('solo-welcome-dismiss');
+            if (soloWelcomeInvite) {
+              overlayManager.attachTrigger('invite-share', soloWelcomeInvite);
+              inviteShareModal.syncTriggers();
+              soloWelcomeInvite.addEventListener('click', handleInviteClick);
+            }
+            soloWelcomeMap?.addEventListener('click', (event) => {
+              event.stopPropagation();
+              overlayManager.open('district-map', { opener: soloWelcomeMap });
+            });
+            soloWelcomeDismiss?.addEventListener('click', (event) => {
+              soloBannerController.dismiss();
+              releaseHudFocus(event);
+            });
+            soloBannerInstance = createSoloBannerController({
+              element: soloWelcomeBanner,
+              doc: document,
+              onRestoreFocus: focusWorld,
+            });
+            if (soloBannerDismissedBeforeMount) {
+              soloBannerInstance.dismiss();
+            }
+          }
+          return soloBannerInstance;
+        },
+      ),
+    { fallback: null, logLabel: 'solo welcome banner' },
+  );
+
+  const soloBannerController = {
+    show(opts = {}) {
+      if (soloBannerInstance) {
+        soloBannerInstance.show(opts);
+        return;
+      }
+      if (opts.hasOthers || opts.isReconnect || soloBannerDismissedBeforeMount) {
+        pendingSoloBannerShow = null;
+        return;
+      }
+      pendingSoloBannerShow = opts;
+      void ensureSoloWelcomeBanner().then((ctrl) => {
+        if (!ctrl || !pendingSoloBannerShow) return;
+        const next = pendingSoloBannerShow;
+        pendingSoloBannerShow = null;
+        ctrl.show(next);
+      });
+    },
+    syncPresence(count) {
+      if (count > 0) pendingSoloBannerShow = null;
+      soloBannerInstance?.syncPresence(count);
+    },
+    dismiss() {
+      pendingSoloBannerShow = null;
+      soloBannerDismissedBeforeMount = true;
+      soloBannerInstance?.dismiss();
+    },
+    reset() {
+      pendingSoloBannerShow = null;
+      soloBannerDismissedBeforeMount = false;
+      soloBannerInstance?.reset();
+    },
+  };
 
   function formatPresenceAlertSegment(kind, visitors) {
     if (visitors.length === 1) {
@@ -5226,10 +5361,11 @@ export function createHudSession(bridge) {
     void ensureChatImageController().then((ctrl) => ctrl?.renderAttachment(slot, payload, doc));
   }
 
-  overlayManager.register('chat-emoji-popover', {
+  let chatEmojiPopover = null;
+  const chatEmojiOverlay = overlayManager.register('chat-emoji-popover', {
     element: chatEmojiPopover,
     trigger: chatEmojiToggle,
-    isOpen: () => Boolean(chatEmojiPopover && !chatEmojiPopover.hidden),
+    isOpen: () => Boolean(chatComposerPopovers?.isEmojiPopoverOpen?.()),
     open: () => {
       applyEmojiPopoverState(true);
     },
@@ -5597,8 +5733,13 @@ export function createHudSession(bridge) {
   const ensureWayfinding = createDeferredLoader(
     () =>
       Promise.all([import('./wayfinding.css'), import('./wayfinding.js')]).then(
-        ([, { createWayfindingController }]) => {
+        ([, { createWayfindingController, mountWayfindingHud }]) => {
           pendingWayfindingRetry = null;
+          const mounted = mountWayfindingHud(hudStack, hud);
+          if (getLocale() !== 'en') {
+            if (mounted.pill) applyStaticLocale(mounted.pill);
+            if (mounted.edgeArrow) applyStaticLocale(mounted.edgeArrow);
+          }
           wayfinding = createWayfindingController({
             getSelf: () => self,
             getOthers: () => others,
@@ -5683,17 +5824,31 @@ export function createHudSession(bridge) {
     const afk = Boolean(self?.afk);
     const statusText = normalizeCustomStatusText(self?.statusText);
     const statusEmoji = normalizeCustomStatusEmoji(self?.statusEmoji);
+    const statusExpiresAt = normalizeStatusExpiresAt(self?.statusExpiresAt);
     const effective = resolveEffectivePresence(status, afk);
     const label = presenceLabelFor(effective);
+    const remaining = formatStatusRemaining(statusExpiresAt);
+    const showPillRemaining = Boolean(remaining && (effective === 'busy' || effective === 'away'));
+    const pillLabel = showPillRemaining ? `${label} · ${remaining}` : label;
+    const badgeAria = showPillRemaining
+      ? t('presence.badgeAriaWithRemaining', { status: label, remaining })
+      : t('presence.badgeAria', { status: label });
     syncPresenceSummary(
       presenceDot,
       presenceStatusPill,
       presenceStatusSr,
       effective,
       label,
-      t('presence.badgeAria', { status: label }),
+      badgeAria,
+      { pillLabel },
     );
-    roomPopoverController?.updateStatusPickerControls({ status, statusText, statusEmoji });
+    roomPopoverController?.updateStatusPickerControls({
+      status,
+      statusText,
+      statusEmoji,
+      statusExpiresAt,
+      remaining,
+    });
     updatePresenceDndNotice();
   }
 
@@ -6044,7 +6199,7 @@ export function createHudSession(bridge) {
     return { copied, url, statusText };
   }
 
-  function applyPresenceState(id, status, afk, statusText, statusEmoji) {
+  function applyPresenceState(id, status, afk, statusText, statusEmoji, statusExpiresAt) {
     const peer = others.get(id);
     const wasBusy = peer?.status === 'busy';
     applySinglePeerPresenceUpdate({
@@ -6053,6 +6208,7 @@ export function createHudSession(bridge) {
       afk,
       statusText,
       statusEmoji,
+      statusExpiresAt,
       self,
       others,
       world,
@@ -6069,47 +6225,115 @@ export function createHudSession(bridge) {
       }
     }
     if (self && id === self.id) {
+      if (!self.statusExpiresAt) {
+        selectedStatusDuration = 'none';
+      }
+      scheduleStatusExpiryTimer();
       hudRoomController?.render({ announce: false });
     }
     syncOpenVisitorCard(id);
   }
 
+  let statusExpiryTimer = null;
+  let statusCountdownTimer = null;
   function clearCustomStatusDebounce() {
     roomPopoverController?.clearCustomStatusDebounce();
+  }
+
+  function clearStatusExpiryTimers() {
+    if (statusExpiryTimer !== null) {
+      clearTimeout(statusExpiryTimer);
+      statusExpiryTimer = null;
+    }
+    if (statusCountdownTimer !== null) {
+      clearTimeout(statusCountdownTimer);
+      statusCountdownTimer = null;
+    }
+  }
+
+  function handleLocalStatusExpired() {
+    clearStatusExpiryTimers();
+    if (!self) return;
+    selectedStatusDuration = 'none';
+    sendPresenceStatus('active', false, {
+      statusText: '',
+      statusEmoji: '',
+      statusExpiresAt: null,
+      persist: true,
+    });
+    announcer.announcePolite(t('presence.autoClearedAnnounced'), {
+      dedupeKey: PRESENCE_ANNOUNCE_DEDUPE_KEY,
+    });
+  }
+
+  function scheduleStatusExpiryTimer() {
+    clearStatusExpiryTimers();
+    if (!self || self.statusExpiresAt === null || self.statusExpiresAt === undefined) return;
+    const now = Date.now();
+    if (isStatusExpired(self.statusExpiresAt, { now })) {
+      handleLocalStatusExpired();
+      return;
+    }
+    const remainingMs = Math.max(0, self.statusExpiresAt - now);
+    statusExpiryTimer = setTimeout(() => {
+      statusExpiryTimer = null;
+      handleLocalStatusExpired();
+    }, remainingMs);
+    const nextTickMs = Math.min(remainingMs, remainingMs % 60_000 || 60_000);
+    if (nextTickMs < remainingMs) {
+      statusCountdownTimer = setTimeout(() => {
+        statusCountdownTimer = null;
+        if (!self) return;
+        updateStatusPickerUI();
+        rosterUi?.updatePeerPresence(self.id, self);
+        scheduleStatusExpiryTimer();
+      }, nextTickMs);
+    }
   }
 
   function sendPresenceStatus(
     nextStatus,
     nextAfk,
-    { statusText, statusEmoji, persist = true } = {},
+    { statusText, statusEmoji, statusExpiresAt, persist = true } = {},
   ) {
     if (!self) return;
     const status = normalizePresenceStatus(nextStatus);
     const afk = Boolean(nextAfk);
     const prevStatusText = normalizeCustomStatusText(self.statusText);
     const prevStatusEmoji = normalizeCustomStatusEmoji(self.statusEmoji);
+    const prevStatusExpiresAt = normalizeStatusExpiresAt(self.statusExpiresAt);
     const nextStatusText =
       statusText !== undefined ? normalizeCustomStatusText(statusText) : prevStatusText;
     const nextStatusEmoji =
       statusEmoji !== undefined ? normalizeCustomStatusEmoji(statusEmoji) : prevStatusEmoji;
+    const rawNextStatusExpiresAt =
+      statusExpiresAt !== undefined
+        ? normalizeStatusExpiresAt(statusExpiresAt)
+        : prevStatusExpiresAt;
+    const nextStatusExpiresAt =
+      status === 'active' && !nextStatusText && !nextStatusEmoji ? null : rawNextStatusExpiresAt;
     const changed =
       self.status !== status ||
       Boolean(self.afk) !== afk ||
       prevStatusText !== nextStatusText ||
-      prevStatusEmoji !== nextStatusEmoji;
+      prevStatusEmoji !== nextStatusEmoji ||
+      prevStatusExpiresAt !== nextStatusExpiresAt;
     self.status = status;
     self.afk = afk;
     self.statusText = nextStatusText;
     self.statusEmoji = nextStatusEmoji;
+    self.statusExpiresAt = nextStatusExpiresAt;
     if (persist) {
       saveSessionPreferences(getLocalStorage(), {
         status,
         statusText: nextStatusText,
         statusEmoji: nextStatusEmoji,
+        statusExpiresAt: nextStatusExpiresAt,
       });
     }
     world.setLocalPresence(self);
     updateStatusPickerUI();
+    scheduleStatusExpiryTimer();
     hudRoomController?.render({ announce: false });
     rosterUi?.updatePeerPresence(self.id, self);
     if (districtMap?.isOpen()) districtMap.syncVisitors();
@@ -6121,6 +6345,7 @@ export function createHudSession(bridge) {
           afk,
           statusText: nextStatusText,
           statusEmoji: nextStatusEmoji,
+          statusExpiresAt: nextStatusExpiresAt,
         }),
       );
     }
@@ -6313,13 +6538,7 @@ export function createHudSession(bridge) {
       chatComposerPopovers.updateMentionAutocomplete();
       return;
     }
-    if (
-      !chatMentionPopover ||
-      !self ||
-      chatInputComposing ||
-      chatInput.disabled ||
-      !chatInput.value.includes('@')
-    ) {
+    if (!self || chatInputComposing || chatInput.disabled || !chatInput.value.includes('@')) {
       return;
     }
     void ensureChatComposerPopovers().then((ctrl) => {
@@ -6332,7 +6551,7 @@ export function createHudSession(bridge) {
       chatComposerPopovers.applyEmojiPopoverState(open);
       return;
     }
-    if (!open || !chatEmojiPopover || !chatEmojiToggle) return;
+    if (!open || !chatEmojiToggle) return;
     void ensureChatComposerPopovers().then((ctrl) => {
       ctrl?.applyEmojiPopoverState(true);
     });
@@ -6343,7 +6562,7 @@ export function createHudSession(bridge) {
       chatComposerPopovers.setEmojiPopoverOpen(open, options);
       return;
     }
-    if (!open || !chatEmojiPopover || !chatEmojiToggle) return;
+    if (!open || !chatEmojiToggle) return;
     void ensureChatComposerPopovers().then((ctrl) => {
       ctrl?.setEmojiPopoverOpen(true, options);
     });
@@ -8080,28 +8299,21 @@ export function createHudSession(bridge) {
     syncSettingsRespawnDisabled();
   }
 
-  function formatCooldownClock(totalSeconds) {
-    const clamped = Math.max(0, Math.ceil(Number(totalSeconds) || 0));
-    const minutes = Math.floor(clamped / 60);
-    const seconds = clamped % 60;
-    return `${minutes}:${String(seconds).padStart(2, '0')}`;
-  }
-  function isAriaDisabled(el) {
-    return Boolean(el && (el.disabled || el.getAttribute?.('aria-disabled') === 'true'));
-  }
-  let connectionBannerCtrl = null;
-  let connectionBannerSeq = 0;
+  let connectionBannerSession = null;
+  let pendingConnectionBannerOp = null;
   const ensureConnectionBanner = createDeferredLoader(
     () =>
-      import('./connection-banner.js').then(({ createConnectionBannerController }) => {
-        if (!connectionBannerCtrl) {
-          connectionBannerCtrl = createConnectionBannerController({
-            bannerEl: connectionBanner,
-            messageEl: connectionMessage,
-            actionsEl: connectionActions,
-            retryButtonEl: retryConnectButton,
-            mainPlazaButtonEl: joinMainPlazaButton,
+      Promise.all([
+        import('./hud-connection-banner.css'),
+        import('./hud-connection-banner.js'),
+      ]).then(([, { createHudConnectionBannerSession }]) => {
+        if (!connectionBannerSession) {
+          connectionBannerSession = createHudConnectionBannerSession({
+            hudStack,
             doc: document,
+            t,
+            getLocale,
+            applyStaticLocale,
             focusFallback: () => {
               if (hudTitle && !hud.hidden) {
                 hudTitle.focus({ preventScroll: true });
@@ -8110,52 +8322,59 @@ export function createHudSession(bridge) {
               }
             },
             announcer,
+            canAct: () => Boolean(self && sessionName),
+            onJoinMainPlaza() {
+              reconnect.cancel();
+              disconnectSocket(false);
+              resumeToken = null;
+              setRequestedRoomOnJoin(DEFAULT_ROOM_ID);
+              setActiveRoomId(DEFAULT_ROOM_ID);
+              syncRoomUrl(DEFAULT_ROOM_ID);
+              connectRoom(sessionName, { isReconnect: false, isRoomSwitch: true });
+            },
+            onRetryKicked() {
+              connectRoom(sessionName, { isReconnect: true });
+            },
+            onRetryNow() {
+              reconnect.retryNow();
+            },
+            onReturnArrival() {
+              returnToLanding('status.connectionLost');
+            },
           });
         }
-        return connectionBannerCtrl;
+        return connectionBannerSession;
       }),
     { fallback: null, logLabel: 'connection banner' },
   );
+
+  function dispatchConnectionBannerOp(op) {
+    if (connectionBannerSession) {
+      pendingConnectionBannerOp = null;
+      op.run(connectionBannerSession);
+      return;
+    }
+    pendingConnectionBannerOp = op;
+    void ensureConnectionBanner().then((ctrl) => {
+      if (!ctrl || pendingConnectionBannerOp !== op) return;
+      pendingConnectionBannerOp = null;
+      op.run(ctrl);
+    });
+  }
+
   const connectionBannerController = {
-    isHidden: () => (connectionBannerCtrl ? connectionBannerCtrl.isHidden() : true),
-    getPayload: () => connectionBannerCtrl?.getPayload() ?? null,
-    getState: () => connectionBannerCtrl?.getState() ?? null,
-    updateMessage: (msg) => connectionBannerCtrl?.updateMessage(msg),
-    updateRetryLabel: (label) => connectionBannerCtrl?.updateRetryLabel(label),
-    setMainPlazaDisabled: (disabled) => connectionBannerCtrl?.setMainPlazaDisabled(disabled),
-    hide() {
-      connectionBannerSeq += 1;
-      if (connectionBannerCtrl) {
-        connectionBannerCtrl.hide();
-      } else if (connectionBanner) {
-        connectionBanner.hidden = true;
-        connectionBanner.removeAttribute('data-state');
-      }
-    },
     hideIfState(state) {
-      if (connectionBannerCtrl) connectionBannerCtrl.hideIfState(state);
-    },
-    show(state, message, options) {
-      const seq = ++connectionBannerSeq;
-      if (connectionBannerCtrl) {
-        connectionBannerCtrl.show(state, message, options);
-        return;
+      if (pendingConnectionBannerOp?.state === state) {
+        pendingConnectionBannerOp = null;
       }
-      void ensureConnectionBanner().then((ctrl) => {
-        if (seq !== connectionBannerSeq) return;
-        if (ctrl) {
-          ctrl.show(state, message, options);
-          return;
-        }
-        if (connectionBanner) {
-          connectionBanner.dataset.state = state;
-          connectionBanner.hidden = false;
-        }
-        if (connectionMessage && typeof message === 'string') {
-          connectionMessage.textContent = message;
-        }
-      });
+      return connectionBannerSession?.hideIfState(state) ?? false;
     },
+    getPayload: () =>
+      connectionBannerSession?.getPayload() ?? pendingConnectionBannerOp?.payload ?? null,
+    isHidden: () =>
+      connectionBannerSession
+        ? connectionBannerSession.isHidden()
+        : pendingConnectionBannerOp === null,
   };
 
   const JOIN_ERROR_KEYS = {
@@ -8177,123 +8396,28 @@ export function createHudSession(bridge) {
       : fallbackKey;
   }
 
-  function resolveConnectionBannerMessage(payload) {
-    if (!payload?.key) return '';
-    return t(payload.key, payload.vars ?? null);
-  }
-
   function renderConnectionBanner() {
-    const payload = connectionBannerController.getPayload();
-    if (!payload || connectionBannerController.isHidden()) return;
-    connectionBannerController.updateMessage(resolveConnectionBannerMessage(payload));
-    const retryLabelKey = payload.retryLabelKey || 'connection.retryNow';
-    connectionBannerController.updateRetryLabel(t(retryLabelKey, payload.vars ?? null));
+    connectionBannerSession?.renderLocale();
   }
 
   function hideConnectionBanner() {
-    connectionBannerController.hide();
-    connectionBannerController.updateRetryLabel(t('connection.retryNow'));
+    pendingConnectionBannerOp = null;
+    connectionBannerSession?.hide();
   }
 
-  function showConnectionBanner(
-    state,
-    { key = null, vars = null } = {},
-    {
-      showActions = state !== 'degraded',
-      retryDisabled = false,
-      autoDismissMs = 0,
-      countdownSeconds = 0,
-    } = {},
-  ) {
-    const normalizedSeconds =
-      typeof countdownSeconds === 'number' && Number.isFinite(countdownSeconds)
-        ? Math.max(0, Math.ceil(countdownSeconds))
-        : 0;
-    const payload = {
+  function showConnectionBanner(state, msgSpec = {}, options = {}) {
+    dispatchConnectionBannerOp({
       state,
-      key,
-      vars: normalizedSeconds > 0 ? { ...(vars ?? {}), seconds: normalizedSeconds } : vars,
-      retryLabelKey: 'connection.retryNow',
-    };
-    const message = resolveConnectionBannerMessage(payload);
-    connectionBannerController.show(state, message, {
-      showActions,
-      showMainPlaza: false,
-      retryDisabled,
-      retryLabel: t('connection.retryNow'),
-      autoDismissMs,
-      payload,
-      countdownSeconds: normalizedSeconds,
-      formatCountdown:
-        normalizedSeconds > 0
-          ? (seconds) => {
-              payload.vars = { ...(payload.vars ?? {}), seconds };
-              return resolveConnectionBannerMessage(payload);
-            }
-          : null,
+      payload: { state, ...msgSpec },
+      run: (ctrl) => ctrl.show(state, msgSpec, options),
     });
   }
 
   function showKickedBanner(retryAfterMs = 0) {
-    const normalizedMs =
-      typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs)
-        ? Math.max(0, retryAfterMs)
-        : 0;
-    const countdownSeconds = normalizedMs > 0 ? Math.max(1, Math.ceil(normalizedMs / 1_000)) : 0;
-    if (countdownSeconds > 0) {
-      const initialTime = formatCooldownClock(countdownSeconds);
-      const payload = {
-        state: 'kicked',
-        key: 'connection.kickedCooldown',
-        vars: { time: initialTime },
-        retryLabelKey: 'connection.rejoinIn',
-      };
-      connectionBannerController.show('kicked', resolveConnectionBannerMessage(payload), {
-        showActions: true,
-        showMainPlaza: true,
-        retryDisabled: true,
-        enableRetryOnCountdownEnd: true,
-        payload,
-        countdownSeconds,
-        formatCountdown: (seconds) => {
-          if (seconds <= 0) {
-            payload.key = 'connection.kickedReady';
-            payload.vars = null;
-            return resolveConnectionBannerMessage(payload);
-          }
-          payload.key = 'connection.kickedCooldown';
-          payload.vars = { time: formatCooldownClock(seconds) };
-          return resolveConnectionBannerMessage(payload);
-        },
-        formatRetryLabel: (seconds) => {
-          if (seconds <= 0) {
-            payload.retryLabelKey = 'connection.rejoinRoom';
-            return t('connection.rejoinRoom');
-          }
-          payload.retryLabelKey = 'connection.rejoinIn';
-          return t('connection.rejoinIn', { time: formatCooldownClock(seconds) });
-        },
-        onCountdownEnd: () => {
-          payload.key = 'connection.kickedReady';
-          payload.vars = null;
-          payload.retryLabelKey = 'connection.rejoinRoom';
-          announcer.announcePolite(t('connection.kickedReady'));
-        },
-      });
-      return;
-    }
-    const payload = {
+    dispatchConnectionBannerOp({
       state: 'kicked',
-      key: 'connection.kickedReady',
-      vars: null,
-      retryLabelKey: 'connection.rejoinRoom',
-    };
-    connectionBannerController.show('kicked', resolveConnectionBannerMessage(payload), {
-      showActions: true,
-      showMainPlaza: true,
-      retryDisabled: false,
-      retryLabel: t('connection.rejoinRoom'),
-      payload,
+      payload: { state: 'kicked' },
+      run: (ctrl) => ctrl.showKicked(retryAfterMs),
     });
   }
 
@@ -8312,17 +8436,10 @@ export function createHudSession(bridge) {
 
   function handleBannedByHost() {
     suspendForHostRemoval();
-    const payload = {
+    dispatchConnectionBannerOp({
       state: 'kicked',
-      key: 'connection.bannedByHost',
-      vars: null,
-      retryLabelKey: 'connection.retryNow',
-    };
-    connectionBannerController.show('kicked', resolveConnectionBannerMessage(payload), {
-      showActions: true,
-      showMainPlaza: true,
-      retryDisabled: true,
-      payload,
+      payload: { state: 'kicked' },
+      run: (ctrl) => ctrl.showBanned(),
     });
   }
 
@@ -8408,6 +8525,7 @@ export function createHudSession(bridge) {
   function resetSessionState({ preserveCameraMode = false } = {}) {
     closeVisitorCard({ restoreFocus: false, announce: false });
     clearCustomStatusDebounce();
+    clearStatusExpiryTimers();
     others.clear();
     invalidateMentionNamesCache();
     cancelClickToMove({ clearHover: true });
@@ -8549,6 +8667,9 @@ export function createHudSession(bridge) {
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
     const preservedStatusText = isRoomSwitch ? normalizeCustomStatusText(self?.statusText) : '';
     const preservedStatusEmoji = isRoomSwitch ? normalizeCustomStatusEmoji(self?.statusEmoji) : '';
+    const preservedStatusExpiresAt = isRoomSwitch
+      ? normalizeStatusExpiresAt(self?.statusExpiresAt)
+      : null;
     const isFreshArrival = !isReconnect && !isRoomSwitch;
     const savedSessionPrefs = isFreshArrival ? loadSessionPreferences(getLocalStorage()) : null;
     const targetTouchMode =
@@ -8593,6 +8714,9 @@ export function createHudSession(bridge) {
       statusEmoji: isRoomSwitch
         ? preservedStatusEmoji
         : normalizeCustomStatusEmoji(packet.self?.statusEmoji),
+      statusExpiresAt: isRoomSwitch
+        ? preservedStatusExpiresAt
+        : normalizeStatusExpiresAt(packet.self?.statusExpiresAt),
       sitting: Boolean(packet.self?.sitting),
       handRaised: Boolean(packet.self?.handRaised),
       handRaisedAt: normalizeHandRaisedAt(packet.self?.handRaised, packet.self?.handRaisedAt),
@@ -8614,6 +8738,7 @@ export function createHudSession(bridge) {
       self.afk = false;
       self.statusText = savedSessionPrefs.statusText;
       self.statusEmoji = savedSessionPrefs.statusEmoji;
+      self.statusExpiresAt = savedSessionPrefs.statusExpiresAt;
     }
     if (targetTouchMode === 'pad') {
       setTouchMode('pad', { persist: false });
@@ -8637,6 +8762,7 @@ export function createHudSession(bridge) {
             afk: false,
             statusText: self.statusText,
             statusEmoji: self.statusEmoji,
+            statusExpiresAt: self.statusExpiresAt,
           }),
         );
       }
@@ -8645,14 +8771,22 @@ export function createHudSession(bridge) {
       if (quietMode) socket.send(JSON.stringify({ type: 'quiet_mode', enabled: true }));
       if (preservedMicActive) socket.send(JSON.stringify({ type: 'mic', enabled: true }));
       if (preservedStatus !== 'active') {
-        socket.send(JSON.stringify({ type: 'status', status: preservedStatus, afk: false }));
+        socket.send(
+          JSON.stringify({
+            type: 'status',
+            status: preservedStatus,
+            afk: false,
+            statusExpiresAt: preservedStatusExpiresAt,
+          }),
+        );
       }
-      if (preservedStatusText || preservedStatusEmoji) {
+      if (preservedStatusText || preservedStatusEmoji || preservedStatusExpiresAt !== null) {
         socket.send(
           JSON.stringify({
             type: 'status',
             statusText: preservedStatusText,
             statusEmoji: preservedStatusEmoji,
+            statusExpiresAt: preservedStatusExpiresAt,
           }),
         );
       }
@@ -8682,6 +8816,7 @@ export function createHudSession(bridge) {
       meetingSlides: welcomeMeetingSlides,
       meetingDecks: welcomeMeetingDecks,
       meetingPresenters: packet.meetingPresenters,
+      meetingZoneLocks: packet.meetingZoneLocks,
       meetingPolls: packet.meetingPolls,
       meetingTimers: packet.meetingTimers,
       meetingNotes: packet.meetingNotes,
@@ -8697,6 +8832,7 @@ export function createHudSession(bridge) {
     }
     updateQuietModeUI();
     updateStatusPickerUI();
+    scheduleStatusExpiryTimer();
     updateRaiseHandUI();
     afkTracker.start();
     updateCameraUI();
@@ -8710,6 +8846,7 @@ export function createHudSession(bridge) {
         ...player,
         statusText: normalizeCustomStatusText(player.statusText),
         statusEmoji: normalizeCustomStatusEmoji(player.statusEmoji),
+        statusExpiresAt: normalizeStatusExpiresAt(player.statusExpiresAt),
         sitting: Boolean(player.sitting),
         handRaised: Boolean(player.handRaised),
         handRaisedAt: normalizeHandRaisedAt(player.handRaised, player.handRaisedAt),
@@ -8811,6 +8948,11 @@ export function createHudSession(bridge) {
       showVoiceLoadErrorToast(retryVoice);
     }
     rttProbe.start({ reset: true });
+    // Warm the deferred connection banner while the server is reachable so an unexpected
+    // disconnect or server stop can render it immediately without a network fetch.
+    if (!connectionBannerSession) {
+      void ensureConnectionBanner();
+    }
     if (isReconnect) {
       if (offlineChatOutbox) {
         offlineChatOutbox.handleReconnect({
@@ -9266,6 +9408,7 @@ export function createHudSession(bridge) {
             ...packet.player,
             statusText: normalizeCustomStatusText(packet.player.statusText),
             statusEmoji: normalizeCustomStatusEmoji(packet.player.statusEmoji),
+            statusExpiresAt: normalizeStatusExpiresAt(packet.player.statusExpiresAt),
             sitting: Boolean(packet.player.sitting),
             handRaised: Boolean(packet.player.handRaised),
             handRaisedAt: normalizeHandRaisedAt(
@@ -9353,6 +9496,7 @@ export function createHudSession(bridge) {
             packet.afk,
             packet.statusText,
             packet.statusEmoji,
+            packet.statusExpiresAt,
           );
           break;
         case 'quiet_mode':
@@ -9585,6 +9729,8 @@ export function createHudSession(bridge) {
         case 'meeting_pointer':
         case 'meeting_screen':
         case 'meeting_screen_signal':
+        case 'meeting_zone_lock':
+        case 'meeting_zone_knock':
           handleMeetingPacket(packet);
           break;
         case 'chat_rate_limited':
@@ -9702,33 +9848,6 @@ export function createHudSession(bridge) {
     }
     releaseHudFocus(event);
   });
-  micRetryButton.addEventListener('click', (event) => {
-    if (micRecoverySource === 'test') {
-      if (audioSettings && !audioSettings.open) overlayManager.open('audio-settings');
-      void getVoice()?.startTest();
-    } else if (quietMode) {
-      notifyMicUnavailableInQuietMode();
-    } else if (isRoomMicsLockedForSelf()) {
-      notifyMicLockedByHost();
-    } else {
-      void getVoice()?.toggle();
-    }
-    releaseHudFocus(event);
-  });
-  micDismissButton.addEventListener('click', (event) => {
-    if (micRecoverySource !== 'test') {
-      micMessage = '';
-      micMessageKey = null;
-    }
-    const testMessageKey = getMicTestMessageKey();
-    if (testMessageKey && MIC_RECOVERY_GUIDES[testMessageKey]) {
-      setMicTestMessage('');
-      setMicTestMessageKey(null);
-      renderMicTestUI({ announce: false });
-    }
-    renderMicStatus();
-    releaseHudFocus(event);
-  });
   const handleAudioToggleClick = (event) => {
     cocoAudio.toggleMute();
     updateAudioButton();
@@ -9764,38 +9883,6 @@ export function createHudSession(bridge) {
 
   window.addEventListener('online', () => {
     if (self && sessionName) reconnect.handleOnline();
-  });
-
-  joinMainPlazaButton?.addEventListener('click', () => {
-    if (isAriaDisabled(joinMainPlazaButton)) return;
-    if (!self || !sessionName) return;
-    connectionBannerController.setMainPlazaDisabled(true);
-    reconnect.cancel();
-    disconnectSocket(false);
-    resumeToken = null;
-    setRequestedRoomOnJoin(DEFAULT_ROOM_ID);
-    setActiveRoomId(DEFAULT_ROOM_ID);
-    syncRoomUrl(DEFAULT_ROOM_ID);
-    connectRoom(sessionName, { isReconnect: false, isRoomSwitch: true });
-  });
-
-  retryConnectButton.addEventListener('click', () => {
-    if (isAriaDisabled(retryConnectButton)) return;
-    if (!self || !sessionName) return;
-    if (connectionBannerController.getState() === 'kicked') {
-      showConnectionBanner(
-        'reconnecting',
-        { key: 'connection.connecting', vars: { attempt: 1, maxAttempts: 1 } },
-        { showActions: true, retryDisabled: true },
-      );
-      connectRoom(sessionName, { isReconnect: true });
-      return;
-    }
-    reconnect.retryNow();
-  });
-
-  returnArrivalButton.addEventListener('click', () => {
-    returnToLanding('status.connectionLost');
   });
 
   get('leave').addEventListener('click', () => {
@@ -10116,15 +10203,6 @@ export function createHudSession(bridge) {
     overlayManager.open('invite-share', { opener });
   };
   hudInviteButton?.addEventListener('click', handleInviteClick);
-  soloWelcomeInvite?.addEventListener('click', handleInviteClick);
-  soloWelcomeMap?.addEventListener('click', (event) => {
-    event.stopPropagation();
-    overlayManager.open('district-map', { opener: soloWelcomeMap });
-  });
-  soloWelcomeDismiss?.addEventListener('click', (event) => {
-    soloBannerController.dismiss();
-    releaseHudFocus(event);
-  });
   mapToggle.addEventListener('click', (event) => {
     event.stopPropagation();
     overlayManager.open('district-map', { opener: mapToggle });
@@ -10147,7 +10225,7 @@ export function createHudSession(bridge) {
       if (
         event.target instanceof Node &&
         (chatLog.contains(event.target) ||
-          chatMentionPopover?.contains(event.target) ||
+          chatComposerPopovers?.getChatMentionPopover?.()?.contains?.(event.target) ||
           (!meetingRuntime?.getBoardBodyEl?.()?.hidden &&
             meetingRuntime?.getBoardBodyEl?.()?.contains?.(event.target)) ||
           shouldIgnoreWorldWheelTarget(event.target, {
@@ -11159,6 +11237,16 @@ export function createHudSession(bridge) {
     void refreshAudioDevices();
   } else {
     settingsPopoverController?.setHudSpeakerSupport(Boolean(cocoAudio.supportsOutputDevice));
+  }
+  // Warm the offline- and permission-critical banners once the browser is idle so
+  // they stay available even when the network or microphone permission drops.
+  if (typeof window !== 'undefined' && typeof requestIdleCallback === 'function') {
+    requestIdleCallback(
+      () => {
+        void ensureConnectionBanner().then(() => ensureMicRecovery());
+      },
+      { timeout: 1500 },
+    );
   }
 
   return {

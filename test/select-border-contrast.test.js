@@ -312,11 +312,18 @@ test('all 14 audited components and audio action buttons reference semantic bord
 
 test('all select elements in index.html are covered by --input-border CSS rules', () => {
   const selectTags = [...indexHtml.matchAll(/<select\b([^>]*)>/g)];
-  assert.equal(selectTags.length, 9, 'expected all nine <select> elements in index.html');
+  assert.equal(selectTags.length, 10, 'expected all ten <select> elements in index.html');
 
   const customStatusEmojiRule = styleCss.match(/\.custom-status-emoji\s*\{([^}]+)\}/);
   assert.ok(customStatusEmojiRule, 'expected .custom-status-emoji CSS rule in src/hud-shell.css');
   assert.match(customStatusEmojiRule[1], /border:\s*1px solid var\(--input-border\)/);
+
+  const statusAutoClearRule = styleCss.match(/\.status-auto-clear-select\s*\{([^}]+)\}/);
+  assert.ok(
+    statusAutoClearRule,
+    'expected .status-auto-clear-select CSS rule in src/hud-room-switcher.css',
+  );
+  assert.match(statusAutoClearRule[1], /border:\s*1px solid var\(--input-border\)/);
 
   const coveredIds = new Set([
     'mic-mode',
@@ -327,6 +334,7 @@ test('all select elements in index.html are covered by --input-border CSS rules'
     'arrival-mic-device',
     'arrival-speaker-device',
     'custom-status-emoji',
+    'status-auto-clear',
   ]);
   for (const [, attrs] of selectTags) {
     const idMatch = attrs.match(/\bid="([^"]+)"/);
@@ -1195,7 +1203,10 @@ const INTERACTIVE_BORDER_ALLOWLIST = new Map([
   ['src/hud-shell.css::.chat-edit-input', 'legacy violet alpha-hex inline edit input'],
   ['src/hud-shell.css::.chat-scope-btn', 'inactive scope tab inside bordered .chat-scope-pills'],
   ['src/offline-chat-outbox.css::.chat-outbox-btn', 'legacy accent alpha-hex outbox retry button'],
-  ['src/hud-shell.css::#chat-form .chat-emoji-item', 'legacy borderless chat emoji button'],
+  [
+    'src/chat-emoji-popover.css::#chat-form .chat-emoji-item',
+    'legacy borderless chat emoji button',
+  ],
   [
     'src/hud-shell.css::.event-toast-action-secondary',
     'legacy accent alpha-hex toast secondary action',

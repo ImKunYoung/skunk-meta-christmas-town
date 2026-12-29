@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { isIndexed } from '../shared/navigation.js';
 import { createDistrictMap } from '../src/district-map.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
+import { formatProgress, worldCounts } from './helpers/world-manifest.js';
 
 function createFakeElement(tag = 'div', id = '') {
   const attrs = new Map();
@@ -310,20 +311,24 @@ test('arrival boot keeps spatial index unbuilt and defers modal paths/pins until
     );
     assert.equal(
       byId.get('modal-map-transit').children.length,
-      14,
-      'expected all 14 transit platforms',
+      worldCounts.transitPlatforms,
+      `expected all ${worldCounts.transitPlatforms} transit platforms`,
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,
-      71,
-      'expected all 71 non-station landmark spots (13 stations unified into transit hub pins)',
+      worldCounts.nonStationSpots,
+      `expected all ${worldCounts.nonStationSpots} non-station landmark spots (${worldCounts.stationSpots} stations unified into transit hub pins)`,
     );
     assert.equal(
       byId.get('journal-landmark-count').textContent,
-      '0 / 84',
-      'expected all 84 landmarks in journal count',
+      formatProgress(0, worldCounts.spots),
+      `expected all ${worldCounts.spots} landmarks in journal count`,
     );
-    assert.equal(byId.get('journal-event-count').textContent, '0 / 111', 'expected all 111 events');
+    assert.equal(
+      byId.get('journal-event-count').textContent,
+      formatProgress(0, worldCounts.events),
+      `expected all ${worldCounts.events} events`,
+    );
 
     // Second open() must NOT rebuild base paths or static pins
     const regionsBuildsAfterFirstOpen = byId.get('modal-map-regions').replaceChildrenCalls;
@@ -506,8 +511,8 @@ test('createDistrictMap reuses pre-built cached geometry without mutating it and
     );
     assert.equal(
       byId.get('modal-map-landmarks').children.length,
-      71,
-      'passing cached geometry must populate all 71 non-station landmark pins',
+      worldCounts.nonStationSpots,
+      `passing cached geometry must populate all ${worldCounts.nonStationSpots} non-station landmark pins`,
     );
 
     districtMap.open();

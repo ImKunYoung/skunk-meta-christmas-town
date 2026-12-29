@@ -1,6 +1,20 @@
 import { mountTemplateRoot } from './hud-template-mount.js';
 
 export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="meeting-slide-reader plaque" role="region" aria-label="Meeting presentation slide" data-i18n-aria-label="meeting.readerRegionAria" hidden>
+  <div id="meeting-zone-locked-banner" class="meeting-zone-locked-banner reflow-row" hidden>
+    <div class="meeting-zone-locked-copy">
+      <svg class="meeting-zone-lock-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2Zm-7-3a2 2 0 0 1 4 0v3h-4V7Z"/></svg>
+      <div class="meeting-zone-locked-text-wrap">
+        <p id="meeting-zone-locked-title" class="meeting-zone-locked-title"></p>
+        <p id="meeting-zone-locked-detail" class="meeting-zone-locked-detail"></p>
+      </div>
+    </div>
+    <div class="meeting-zone-locked-actions reflow-row">
+      <button id="meeting-zone-knock-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.zoneKnockBtn">Knock to join</button>
+      <button id="meeting-zone-knock-cancel-btn" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.zoneKnockCancelBtn" hidden>Cancel</button>
+      <button id="meeting-zone-force-unlock-btn" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.zoneForceUnlockBtn" hidden>Unlock zone</button>
+    </div>
+  </div>
   <div class="meeting-slide-head reflow-row">
     <span id="meeting-slide-counter" class="meeting-slide-counter"></span>
     <span id="meeting-slide-summary-title" class="meeting-slide-summary-title" hidden></span>
@@ -9,6 +23,10 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <span class="meeting-presenter-sep" aria-hidden="true">|</span>
       <button id="meeting-slide-lock-toggle" type="button" class="meeting-slide-lock-btn target-min reflow-btn" aria-pressed="false" data-i18n="meeting.claimPresenter" aria-label="Lock presenter controls" data-i18n-aria-label="meeting.claimPresenterAria">Lock</button>
     </div>
+    <button id="meeting-zone-lock-toggle" type="button" class="meeting-zone-lock-btn target-min reflow-btn" aria-pressed="false" aria-label="Lock zone for private meeting" data-i18n-aria-label="meeting.zoneLockBtnAria">
+      <svg class="meeting-zone-lock-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2Zm-7-3a2 2 0 0 1 4 0v3h-4V7Z"/></svg>
+      <span id="meeting-zone-lock-label" data-i18n="meeting.zoneLockBtn">Lock zone</span>
+    </button>
     <button id="meeting-deck-toggle" type="button" class="meeting-slide-deck-btn target-min reflow-btn" aria-expanded="false" aria-controls="meeting-deck-panel" data-i18n="meeting.deckToggle" aria-label="Manage slide deck" data-i18n-aria-label="meeting.deckToggleAria">Deck</button>
     <div class="meeting-slide-controls" role="group" aria-label="Presentation slide controls" data-i18n-aria-label="meeting.controlsAria">
       <button id="meeting-slide-prev" type="button" class="meeting-slide-nav-btn target-min reflow-btn" aria-label="Previous presentation slide" data-i18n-aria-label="prompt.prevSlide" title="Previous presentation slide" data-i18n-title="prompt.prevSlide">
@@ -19,6 +37,16 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <span class="meeting-slide-nav-label" data-i18n="meeting.nextShort">Next</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-right"/></svg>
       </button>
+    </div>
+  </div>
+  <div id="meeting-zone-knock-strip" class="meeting-zone-knock-strip reflow-row" hidden>
+    <div class="meeting-zone-knock-info">
+      <span class="meeting-zone-knock-dot" aria-hidden="true"></span>
+      <p id="meeting-zone-knock-text" class="meeting-zone-knock-text"></p>
+    </div>
+    <div class="meeting-zone-knock-actions reflow-row">
+      <button id="meeting-zone-knock-admit" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.zoneKnockAdmit">Admit</button>
+      <button id="meeting-zone-knock-decline" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.zoneKnockDecline">Decline</button>
     </div>
   </div>
   <div id="meeting-drawer-tabs" class="meeting-tools-bar reflow-row" role="tablist" aria-label="Meeting tools" data-i18n-aria-label="meeting.tabsAria">
@@ -201,7 +229,9 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
       <p id="meeting-poll-meta" class="meeting-poll-meta"></p>
       <div id="meeting-poll-options" class="meeting-poll-options" role="group" aria-label="Poll choices" data-i18n-aria-label="meeting.pollOptionsAria"></div>
+      <p id="meeting-poll-privacy-note" class="meeting-poll-privacy-note" hidden></p>
       <div class="meeting-poll-manage reflow-row">
+        <button id="meeting-poll-copy" type="button" class="meeting-tool-btn meeting-poll-copy-btn target-min reflow-btn" data-i18n="meeting.pollCopyResults">Copy results</button>
         <button id="meeting-poll-close" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.pollClose">Close poll</button>
         <button id="meeting-poll-new" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.pollNew" hidden>New poll</button>
         <button id="meeting-poll-clear" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.pollClear">Clear</button>
@@ -231,6 +261,16 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
           <input id="meeting-poll-option-3" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Option 4" />
           <button type="button" class="meeting-poll-remove-btn target-min reflow-btn" data-remove-option="3" aria-label="Remove option 4" data-i18n-aria-label="meeting.pollRemoveOption4">×</button>
         </div>
+      </div>
+      <div class="meeting-poll-toggles reflow-row">
+        <label for="meeting-poll-multiselect" class="meeting-poll-toggle target-min">
+          <input id="meeting-poll-multiselect" class="meeting-poll-toggle-input" type="checkbox" />
+          <span data-i18n="meeting.pollAllowMultiple">Allow multiple choices</span>
+        </label>
+        <label for="meeting-poll-anonymous" class="meeting-poll-toggle target-min">
+          <input id="meeting-poll-anonymous" class="meeting-poll-toggle-input" type="checkbox" />
+          <span data-i18n="meeting.pollAnonymous">Anonymous voting</span>
+        </label>
       </div>
       <p id="meeting-poll-error" class="meeting-poll-error" hidden></p>
       <div class="meeting-poll-form-actions reflow-row">
@@ -268,8 +308,14 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <p id="meeting-board-lock-notice" class="meeting-board-lock-notice" hidden></p>
     <div class="meeting-board-toolbar reflow-row">
       <div class="meeting-board-tools" role="group" aria-label="Whiteboard drawing tools" data-i18n-aria-label="meeting.boardToolsAria">
+        <button id="meeting-board-tool-select" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="select" aria-pressed="false" data-i18n="meeting.boardToolSelect">Select</button>
         <button id="meeting-board-tool-pen" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="pen" aria-pressed="true" data-i18n="meeting.boardToolPen">Pen</button>
         <button id="meeting-board-tool-eraser" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="eraser" aria-pressed="false" data-i18n="meeting.boardToolEraser">Eraser</button>
+        <button id="meeting-board-tool-sticky" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="sticky" aria-pressed="false" data-i18n="meeting.boardToolSticky">Sticky</button>
+        <button id="meeting-board-tool-text" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="text" aria-pressed="false" data-i18n="meeting.boardToolText">Text</button>
+        <button id="meeting-board-tool-rect" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="rect" aria-pressed="false" data-i18n="meeting.boardToolRect">Rect</button>
+        <button id="meeting-board-tool-circle" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="circle" aria-pressed="false" data-i18n="meeting.boardToolCircle">Circle</button>
+        <button id="meeting-board-tool-arrow" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="arrow" aria-pressed="false" data-i18n="meeting.boardToolArrow">Arrow</button>
       </div>
       <div class="meeting-board-colors" role="group" aria-label="Stroke colors" data-i18n-aria-label="meeting.boardColorsAria">
         <button type="button" class="meeting-board-swatch target-min reflow-btn" data-board-color="#3ce8c9" aria-pressed="true" aria-label="Mint cyan" data-i18n-aria-label="meeting.boardColorMint"><span class="meeting-board-swatch-dot" aria-hidden="true"></span></button>
@@ -278,15 +324,21 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button type="button" class="meeting-board-swatch target-min reflow-btn" data-board-color="#e0e0fe" aria-pressed="false" aria-label="Soft white" data-i18n-aria-label="meeting.boardColorWhite"><span class="meeting-board-swatch-dot" aria-hidden="true"></span></button>
       </div>
       <div class="meeting-board-actions" role="group" aria-label="Whiteboard actions" data-i18n-aria-label="meeting.boardActionsAria">
+        <button id="meeting-board-add-center" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardAddAtCenter" aria-label="Add at center of whiteboard" data-i18n-aria-label="meeting.boardAddAtCenterAria">Add at center</button>
         <button id="meeting-board-undo" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardUndo" disabled>Undo</button>
+        <button id="meeting-board-redo" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardRedo" disabled>Redo</button>
         <button id="meeting-board-clear" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardClear" disabled>Clear</button>
         <button id="meeting-board-export" type="button" class="meeting-tool-btn meeting-board-export-btn target-min reflow-btn" data-i18n="meeting.boardExportPng">Export PNG</button>
       </div>
     </div>
-    <div class="meeting-board-stage">
-      <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria"></canvas>
+    <div id="meeting-board-stage" class="meeting-board-stage">
+      <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria"></canvas>
+      <div id="meeting-board-items-layer" class="meeting-board-items-layer" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
     </div>
-    <p id="meeting-board-status" class="meeting-board-status">Shared board · Empty · Synced</p>
+    <div class="meeting-board-footer reflow-row">
+      <p id="meeting-board-status" class="meeting-board-status">Shared board · Empty · Synced</p>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Enter to add · Arrows to nudge</span>
+    </div>
   </div>
 </div>`;
 
@@ -297,6 +349,7 @@ export function mountMeetingSlideReader(hudStack = null, doc = document) {
     existingId: 'meeting-slide-reader',
     html: MEETING_SLIDE_READER_HTML,
     anchorId: 'wayfinding-pill',
+    fallbackAnchorIds: ['solo-welcome-banner', 'onboarding-checklist', 'mic-status'],
     doc,
   });
 }

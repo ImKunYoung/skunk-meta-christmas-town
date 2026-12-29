@@ -1,0 +1,58 @@
+.chat-emoji-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border-radius: 10px;
+  background: #1c132b;
+  border: 1px solid #f6ba7059;
+  box-shadow: 0 8px 24px #0b061fcc;
+}
+.chat-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+#chat-form .chat-emoji-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: #261b38;
+  color: var(--cream);
+  font-size: 16px;
+  line-height: 1;
+}
+#chat-form .chat-emoji-item:hover {
+  background: #36274d;
+  border-color: #f6ba7066;
+}
+#chat-form .chat-emoji-item:focus-visible {
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .chat-emoji-grid {
+    gap: var(--touch-gap);
+  }
+  #chat-form .chat-emoji-item {
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    font-size: 18px;
+  }
+}
+@media (pointer: coarse) and (max-width: 420px) {
+  #hud[data-chat-open="true"] .chat-emoji-popover {
+    right: 0;
+    left: auto;
+    bottom: calc(100% + 6px);
+    max-width: 100%;
+  }
+}

@@ -12,6 +12,13 @@ export const HUD_MARKUP_FILES = [
   'src/hud-touch-controls.js',
   'src/hud-nav-pad.js',
   'src/hud-meeting-reader.js',
+  'src/live-captions-hud.js',
+  'src/chat-emoji-popover.js',
+  'src/hud-solo-welcome.js',
+  'src/hud-mic-recovery.js',
+  'src/hud-connection-banner.js',
+  'src/chat-mention-popover.js',
+  'src/wayfinding.js',
 ];
 
 export const HUD_STYLE_FILES = readdirSync(srcDir)

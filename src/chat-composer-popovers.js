@@ -7,6 +7,7 @@ import {
   renderMentionSuggestions,
   updateMentionActiveOption,
 } from './chat-format.js';
+import { createDeferredLoader } from './deferred-loader.js';
 import { getFocusableWithin, restoreFocusBeforeHide } from './focus.js';
 
 function mentionCandidatesEqual(prev, next) {
@@ -27,8 +28,7 @@ export function createChatComposerPopoversController(bridge) {
   const {
     chatInput,
     chatLog,
-    chatMentionPopover,
-    chatEmojiPopover,
+    chatForm = null,
     chatEmojiToggle,
     overlayManager,
     others,
@@ -39,9 +39,15 @@ export function createChatComposerPopoversController(bridge) {
     isChatScrollScheduled,
     isChatLogNearBottom,
     scheduleChatScrollToBottom,
+    getLocale = null,
+    applyStaticLocale = null,
+    onEmojiPopoverMounted = null,
     doc = document,
   } = bridge;
 
+  let chatMentionPopover = null;
+  let chatEmojiPopover = null;
+  let pendingEmojiPopoverOpen = false;
   let mentionCandidates = [];
   let mentionRange = null;
   let mentionActiveIndex = 0;
@@ -68,6 +74,74 @@ export function createChatComposerPopoversController(bridge) {
       chatMentionPopover && !chatMentionPopover.hidden && mentionCandidates.length > 0,
     );
   }
+
+  function isEmojiPopoverOpen() {
+    return Boolean((chatEmojiPopover && !chatEmojiPopover.hidden) || pendingEmojiPopoverOpen);
+  }
+
+  function getChatMentionPopover() {
+    return chatMentionPopover;
+  }
+
+  const ensureChatMentionPopover = createDeferredLoader(
+    () =>
+      Promise.all([import('./chat-mention-popover.css'), import('./chat-mention-popover.js')]).then(
+        ([, { mountChatMentionPopover }]) => {
+          if (!chatMentionPopover) {
+            chatMentionPopover = mountChatMentionPopover(chatForm, doc);
+            if (chatMentionPopover && getLocale?.() !== 'en') {
+              applyStaticLocale?.(chatMentionPopover);
+            }
+            chatMentionPopover?.addEventListener('pointerdown', (event) => {
+              event.preventDefault();
+            });
+            chatMentionPopover?.addEventListener('mousedown', (event) => {
+              event.preventDefault();
+            });
+            chatMentionPopover?.addEventListener('click', (event) => {
+              const option = event.target.closest('[data-mention-index]');
+              if (!option) return;
+              selectMentionCandidate(Number(option.dataset.mentionIndex));
+            });
+          }
+          return chatMentionPopover;
+        },
+      ),
+    { fallback: null, logLabel: 'chat mention popover' },
+  );
+
+  const ensureChatEmojiPopover = createDeferredLoader(
+    () =>
+      Promise.all([import('./chat-emoji-popover.css'), import('./chat-emoji-popover.js')]).then(
+        ([, { mountChatEmojiPopover }]) => {
+          if (!chatEmojiPopover) {
+            chatEmojiPopover = mountChatEmojiPopover(chatForm, doc);
+            if (chatEmojiPopover && getLocale?.() !== 'en') {
+              applyStaticLocale?.(chatEmojiPopover);
+            }
+            onEmojiPopoverMounted?.(chatEmojiPopover);
+            chatEmojiPopover?.addEventListener('focusout', handleEmojiFocusOut);
+            chatEmojiPopover?.addEventListener('click', (event) => {
+              const btn = event.target.closest('.chat-emoji-item');
+              if (!btn) return;
+              const emoji = btn.dataset.emoji ?? btn.textContent ?? '';
+              const start = chatInput.selectionStart ?? chatInput.value.length;
+              const end = chatInput.selectionEnd ?? start;
+              const result = insertEmojiAtCursor(
+                chatInput.value,
+                emoji,
+                start,
+                end,
+                getChatInputMaxLength(),
+              );
+              applyChatInputInsertion(result);
+            });
+          }
+          return chatEmojiPopover;
+        },
+      ),
+    { fallback: null, logLabel: 'chat emoji popover' },
+  );
 
   function cancelMentionScroll() {
     pendingMentionScrollId = '';
@@ -126,20 +200,34 @@ export function createChatComposerPopoversController(bridge) {
   }
 
   function applyEmojiPopoverState(open) {
-    if (!chatEmojiPopover || !chatEmojiToggle) return;
+    if (!chatEmojiToggle) return;
     const next = Boolean(open);
-    if (next) closeMentionPopover();
-    chatEmojiPopover.hidden = !next;
+    if (next) {
+      closeMentionPopover();
+      if (!chatEmojiPopover) {
+        pendingEmojiPopoverOpen = true;
+        chatEmojiToggle.setAttribute('aria-expanded', 'true');
+        chatEmojiToggle.dataset.open = 'true';
+        void ensureChatEmojiPopover().then((el) => {
+          if (!el || !pendingEmojiPopoverOpen) return;
+          pendingEmojiPopoverOpen = false;
+          applyEmojiPopoverState(true);
+        });
+        return;
+      }
+    }
+    pendingEmojiPopoverOpen = false;
+    if (chatEmojiPopover) chatEmojiPopover.hidden = !next;
     chatEmojiToggle.setAttribute('aria-expanded', String(next));
     chatEmojiToggle.dataset.open = next ? 'true' : 'false';
-    if (next) {
+    if (next && chatEmojiPopover) {
       const [firstItem] = getFocusableWithin(chatEmojiPopover);
       firstItem?.focus({ preventScroll: true });
     }
   }
 
   function setEmojiPopoverOpen(open, { restoreFocus = false, reason } = {}) {
-    if (!chatEmojiPopover || !chatEmojiToggle) return;
+    if (!chatEmojiToggle) return;
     const next = Boolean(open);
     if (next) {
       overlayManager.open('chat-emoji-popover', {
@@ -198,7 +286,7 @@ export function createChatComposerPopoversController(bridge) {
   function updateMentionAutocomplete() {
     const self = getSelf();
     const composing = isChatInputComposing();
-    if (!chatMentionPopover || !self || composing || chatInput.disabled) {
+    if (!self || composing || chatInput.disabled) {
       if (!composing) closeMentionPopover();
       return;
     }
@@ -225,6 +313,13 @@ export function createChatComposerPopoversController(bridge) {
     const preservedIndex = prevActiveId ? candidates.findIndex((c) => c.id === prevActiveId) : -1;
     const nextActiveIndex = Math.max(preservedIndex, 0);
     mentionActiveIndex = nextActiveIndex;
+    if (!chatMentionPopover) {
+      void ensureChatMentionPopover().then((el) => {
+        if (!el || mentionCandidates.length === 0) return;
+        renderMentionPopover();
+      });
+      return;
+    }
     if (
       wasOpen &&
       mentionCandidatesEqual(prevCandidates, candidates) &&
@@ -375,18 +470,6 @@ export function createChatComposerPopoversController(bridge) {
     }
   }
 
-  chatMentionPopover?.addEventListener('pointerdown', (event) => {
-    event.preventDefault();
-  });
-  chatMentionPopover?.addEventListener('mousedown', (event) => {
-    event.preventDefault();
-  });
-  chatMentionPopover?.addEventListener('click', (event) => {
-    const option = event.target.closest('[data-mention-index]');
-    if (!option) return;
-    selectMentionCandidate(Number(option.dataset.mentionIndex));
-  });
-
   const handleEmojiFocusOut = (event) => {
     if (!chatEmojiPopover || chatEmojiPopover.hidden) return;
     const next = event.relatedTarget;
@@ -394,20 +477,12 @@ export function createChatComposerPopoversController(bridge) {
     if (chatEmojiPopover.contains(next) || chatEmojiToggle?.contains(next)) return;
     overlayManager.close('chat-emoji-popover', { reason: 'programmatic', restoreFocus: false });
   };
-  chatEmojiPopover?.addEventListener('focusout', handleEmojiFocusOut);
   chatEmojiToggle?.addEventListener('focusout', handleEmojiFocusOut);
-  chatEmojiPopover?.addEventListener('click', (event) => {
-    const btn = event.target.closest('.chat-emoji-item');
-    if (!btn) return;
-    const emoji = btn.dataset.emoji ?? btn.textContent ?? '';
-    const start = chatInput.selectionStart ?? chatInput.value.length;
-    const end = chatInput.selectionEnd ?? start;
-    const result = insertEmojiAtCursor(chatInput.value, emoji, start, end, getChatInputMaxLength());
-    applyChatInputInsertion(result);
-  });
 
   return {
     isMentionPopoverOpen,
+    isEmojiPopoverOpen,
+    getChatMentionPopover,
     closeMentionPopover,
     updateMentionAutocomplete,
     selectMentionCandidate,

@@ -35,6 +35,7 @@ import {
 } from '../shared/voice.js';
 import { createCharacter, createCharacterSystem } from '../src/character.js';
 import { buildRoomWsUrl, joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 async function openRaw(origin, options = {}, roomId) {
   const wire = new WebSocket(buildRoomWsUrl(origin, roomId), { origin, ...options });
@@ -1629,7 +1630,7 @@ test('transit teleport validates platformId across all 14 platforms, rejects unk
   assert.equal((await a.nextPacket('teleport_rejected')).reason, 'unknown_transit');
 
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 14);
+  assert.equal(platforms.length, worldCounts.transitPlatforms);
 
   // Every platform returned by allTransitPlatforms() (including both Crown Hub IDs) lands safely
   for (let i = 0; i < platforms.length; i += 1) {
@@ -2224,8 +2225,11 @@ test('invite deep links spawn guests beside live hosts, at nearest transit platf
   );
 });
 
-test('all 84 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
-  const { origin } = await startRoomServer(t, { maxConnectionsPerIp: 84, maxPlayersPerIp: 84 });
+test('all district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
+  const { origin } = await startRoomServer(t, {
+    maxConnectionsPerIp: worldCounts.spots,
+    maxPlayersPerIp: worldCounts.spots,
+  });
   const centerBlockedIds = new Set([
     'cafe-plaza-terrace',
     'cafe-gallery-west',
@@ -2234,7 +2238,7 @@ test('all 84 district spots including center-blocked spots spawn guests safely o
     'guitar-bazaar',
     'cafe-cantina-musica',
   ]);
-  assert.equal(spots.length, 84);
+  assert.equal(spots.length, worldCounts.spots);
 
   for (const spot of spots) {
     const client = await joinRoomClient(t, origin, 'SpotGuest', { invite: { spotId: spot.id } });
@@ -3028,6 +3032,7 @@ test('presence status and AFK sync across room, validate inputs, and rate-limit 
     afk: false,
     statusText: '',
     statusEmoji: '',
+    statusExpiresAt: null,
   });
   assert.deepEqual(busyForA, busyForB);
 
@@ -3041,6 +3046,7 @@ test('presence status and AFK sync across room, validate inputs, and rate-limit 
     afk: true,
     statusText: '',
     statusEmoji: '',
+    statusExpiresAt: null,
   });
 
   // New joiners receive the latest status and afk in welcome.players.
@@ -3135,6 +3141,100 @@ test('custom status text and emoji sanitize, reject invalid emojis, preserve on 
     spamReceived.length <= 4,
     `expected status rate limit to cap custom status burst <= 4, got ${spamReceived.length}`,
   );
+});
+
+test('statusExpiresAt validates/clamps, auto-reverts on server timer to unblock rings, and clears expired resume sessions', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const a = await joinRoomClient(t, origin, 'Marisol');
+  const b = await joinRoomClient(t, origin, 'Mateo');
+  await a.nextPacket('join');
+
+  assert.equal(a.welcome.self.statusExpiresAt, null);
+
+  // Non-numeric statusExpiresAt is ignored.
+  a.send({ type: 'status', status: 'busy', statusExpiresAt: 'soon' });
+
+  // Far-future timestamp (>24h) is clamped to <= 24h from server Date.now().
+  const farFuture = Date.now() + 72 * 60 * 60 * 1000;
+  a.send({
+    type: 'status',
+    status: 'busy',
+    statusEmoji: '📅',
+    statusText: 'In a meeting',
+    statusExpiresAt: farFuture,
+  });
+  const clampedForB = await b.nextPacket('status');
+  await a.nextPacket('status');
+  assert.equal(clampedForB.status, 'busy');
+  assert.ok(
+    typeof clampedForB.statusExpiresAt === 'number' &&
+      clampedForB.statusExpiresAt <= Date.now() + 24 * 60 * 60 * 1000 + 1000,
+    'expected statusExpiresAt to be clamped to 24h',
+  );
+
+  // While busy, ringing Marisol is rejected as target_unavailable.
+  b.send({ type: 'ring', targetId: a.welcome.self.id });
+  const rejected = await b.nextPacket('ring_rejected');
+  assert.equal(rejected.reason, 'target_unavailable');
+
+  // Short expiry auto-reverts on the server without any client message and unblocks rings.
+  const shortExpiry = Date.now() + 120;
+  a.send({
+    type: 'status',
+    status: 'busy',
+    statusEmoji: '🎯',
+    statusText: 'Quick focus',
+    statusExpiresAt: shortExpiry,
+  });
+  const setForB = await b.nextPacket('status');
+  await a.nextPacket('status');
+  assert.equal(setForB.status, 'busy');
+  assert.equal(setForB.statusExpiresAt, shortExpiry);
+
+  const autoClearedForB = await b.nextPacket('status');
+  const autoClearedForA = await a.nextPacket('status');
+  assert.deepEqual(autoClearedForB, {
+    type: 'status',
+    id: a.welcome.self.id,
+    status: 'active',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+    statusExpiresAt: null,
+  });
+  assert.deepEqual(autoClearedForA, autoClearedForB);
+
+  // Now that the server auto-reverted Marisol to active, Mateo can ring her.
+  b.send({ type: 'ring', targetId: a.welcome.self.id });
+  const ringForA = await a.nextPacket('ring');
+  assert.equal(ringForA.fromId, b.welcome.self.id);
+
+  // Disconnecting before expiry and resuming AFTER expiry resets status, custom text, emoji, and statusExpiresAt.
+  const resumeExpiry = Date.now() + 140;
+  a.send({
+    type: 'status',
+    status: 'away',
+    statusEmoji: '☕',
+    statusText: 'Coffee break',
+    statusExpiresAt: resumeExpiry,
+  });
+  await b.nextPacket('status');
+  await a.nextPacket('status');
+
+  const token = a.welcome.resumeToken;
+  const closed = once(a.ws, 'close');
+  a.ws.terminate();
+  await closed;
+  await b.nextPacket('leave');
+
+  await delay(180);
+
+  const resumed = await joinRoomClient(t, origin, 'Marisol', { resumeToken: token });
+  assert.equal(resumed.welcome.resumed, true);
+  assert.equal(resumed.welcome.self.status, 'active');
+  assert.equal(resumed.welcome.self.statusText, '');
+  assert.equal(resumed.welcome.self.statusEmoji, '');
+  assert.equal(resumed.welcome.self.statusExpiresAt, null);
 });
 
 test('reconnecting with a valid resumeToken preserves manual status and resets afk to false', async (t) => {

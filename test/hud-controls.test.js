@@ -1601,10 +1601,12 @@ test('top-bar Invite pill and solo-room empty-state markup IDs are present in in
   const html =
     readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
     readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
-    readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-solo-welcome.js', import.meta.url), 'utf8');
   const css =
     readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
-    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-solo-welcome.css', import.meta.url), 'utf8');
 
   assert.match(
     html,
@@ -3107,6 +3109,10 @@ test('syncNavZoomButtons transfers keyboard focus before disabling zoom buttons 
 
 test('chat emoji picker uses role="dialog", sits adjacent to its toggle before submit, and wires overlayManager + focusout', () => {
   const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const emojiPopoverSrc = readFileSync(
+    new URL('../src/chat-emoji-popover.js', import.meta.url),
+    'utf8',
+  );
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const chatPopoversSrc = readFileSync(
     new URL('../src/chat-composer-popovers.js', import.meta.url),
@@ -3118,20 +3124,25 @@ test('chat emoji picker uses role="dialog", sits adjacent to its toggle before s
   const formHtml = formMatch[1];
 
   const toggleIdx = formHtml.indexOf('id="chat-emoji-toggle"');
-  const popoverIdx = formHtml.indexOf('id="chat-emoji-popover"');
   const submitIdx = formHtml.indexOf('type="submit"');
   assert.ok(
-    toggleIdx >= 0 && popoverIdx > toggleIdx,
-    '#chat-emoji-popover must follow #chat-emoji-toggle',
+    toggleIdx >= 0 && submitIdx > toggleIdx,
+    '#chat-emoji-toggle must appear before the submit button in #chat-form',
   );
-  assert.ok(
-    submitIdx > popoverIdx,
-    '#chat-emoji-popover must appear before the submit button for sequential Tab order',
+  assert.equal(
+    formHtml.includes('id="chat-emoji-popover"'),
+    false,
+    '#chat-emoji-popover must be lazily mounted instead of eagerly inlined in #chat-form',
   );
   assert.match(
-    formHtml,
+    emojiPopoverSrc,
     /<div id="chat-emoji-popover" class="chat-emoji-popover" role="dialog"[^>]*data-i18n-aria-label="chat\.emojiPickerAria"/,
     '#chat-emoji-popover must declare role="dialog" to match aria-haspopup="dialog"',
+  );
+  assert.match(
+    emojiPopoverSrc,
+    /target\.querySelector\?\.\('button\[type="submit"\]'\)[\s\S]*?target\.insertBefore\(root,\s*submitBtn\)/,
+    'mountChatEmojiPopover must insert #chat-emoji-popover before the submit button for sequential Tab order',
   );
 
   assert.match(

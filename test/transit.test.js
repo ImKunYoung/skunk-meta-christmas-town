@@ -24,6 +24,7 @@ import '../src/i18n.js';
 import { nearestTransitPlatform } from '../src/journal.js';
 import { createLocalPathfinder } from '../src/pathfinding.js';
 import { computeCableCarEta, createTransitSystem } from '../src/transit.js';
+import { worldCounts } from './helpers/world-manifest.js';
 
 function countGeometryTriangles(geom) {
   return geom.index ? geom.index.count / 3 : geom.attributes.position.count / 3;
@@ -947,8 +948,8 @@ test('nearestBoardable suppresses countdown ETAs and exposes instant station war
   assert.ok(central, 'expected central station');
   assert.equal(
     stations.length,
-    10,
-    'expected 10 trolley stations including Velas, NW, West Mirador, West Hills, South, and Lower City infill stops',
+    worldCounts.trolleyStations,
+    `expected ${worldCounts.trolleyStations} trolley stations including Velas, NW, West Mirador, West Hills, South, and Lower City infill stops`,
   );
 
   // Unpaused at Estación Central still returns a numeric ETA countdown
@@ -1293,13 +1294,17 @@ test('large frame delta crossing multiple trolley stations docks at the earliest
 
 test('all ten trolley stations support standability, platform matching, boarding, disembarking, ETA, and infill stair walking', () => {
   const stations = transit.trolley.stations;
-  assert.equal(stations.length, 10, 'expected 10 trolley stations');
+  assert.equal(
+    stations.length,
+    worldCounts.trolleyStations,
+    `expected ${worldCounts.trolleyStations} trolley stations`,
+  );
   const trolleyMeta = getTransitVehicle('trolley-red');
   assert.ok(trolleyMeta, 'expected trolley-red metadata');
   assert.equal(
     trolleyMeta.platforms.length,
-    10,
-    'server vehicle metadata must sync all 10 stations',
+    worldCounts.trolleyStations,
+    `server vehicle metadata must sync all ${worldCounts.trolleyStations} stations`,
   );
 
   // Verify max nonstop leg length is strictly below 205 m
@@ -1344,7 +1349,12 @@ test('all ten trolley stations support standability, platform matching, boarding
   const disembarkedIds = new Set();
 
   let simTime = 0;
-  for (let step = 0; step < 1400 && (boardedIds.size < 10 || waitedIds.size < 10); step++) {
+  for (
+    let step = 0;
+    step < 1400 &&
+    (boardedIds.size < worldCounts.trolleyStations || waitedIds.size < worldCounts.trolleyStations);
+    step++
+  ) {
     simTime += 0.25;
     sys.update(simTime, 0.25);
     scene.updateMatrixWorld(true);
@@ -1369,9 +1379,21 @@ test('all ten trolley stations support standability, platform matching, boarding
     }
   }
 
-  assert.equal(boardedIds.size, 10, 'expected boarding at all 10 trolley stations');
-  assert.equal(disembarkedIds.size, 10, 'expected disembarking at all 10 trolley stations');
-  assert.equal(waitedIds.size, 10, 'expected waiting ETAs at all 10 trolley stations');
+  assert.equal(
+    boardedIds.size,
+    worldCounts.trolleyStations,
+    `expected boarding at all ${worldCounts.trolleyStations} trolley stations`,
+  );
+  assert.equal(
+    disembarkedIds.size,
+    worldCounts.trolleyStations,
+    `expected disembarking at all ${worldCounts.trolleyStations} trolley stations`,
+  );
+  assert.equal(
+    waitedIds.size,
+    worldCounts.trolleyStations,
+    `expected waiting ETAs at all ${worldCounts.trolleyStations} trolley stations`,
+  );
 
   // Verify continuous walking down both infill stair towers from platform to street level
   const walkTo = (start, waypoints) => {
@@ -1843,7 +1865,11 @@ test('cable cars stay in 1.0-cycle opposition with 52s symmetric headways, <=32.
 test('West Mirador and Lower City infill stops provide < 60 m default-budget A* walking routes to nearby landmarks', () => {
   const pathfinder = createLocalPathfinder({ floorAt, canStand, moveFloor });
   const platforms = allTransitPlatforms();
-  assert.equal(platforms.length, 14, 'expected 14 transit platforms');
+  assert.equal(
+    platforms.length,
+    worldCounts.transitPlatforms,
+    `expected ${worldCounts.transitPlatforms} transit platforms`,
+  );
 
   // Verify cafe-velas and candlelit-shrine sit within 70 m (3D) of trolley:velas
   const velasPlatform = platforms.find((p) => p.id === 'trolley:velas');

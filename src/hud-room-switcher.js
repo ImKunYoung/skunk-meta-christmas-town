@@ -1,13 +1,15 @@
 import {
   CUSTOM_STATUS_PRESETS,
+  computeStatusExpiresAt,
   isValidPresenceStatus,
   normalizeCustomStatusEmoji,
   normalizeCustomStatusText,
   normalizePresenceStatus,
+  normalizeStatusExpiresAt,
   resolveEffectivePresence,
 } from '../shared/presence.js';
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
-import { formatCooldownClock } from './connection-banner.js';
+import { formatCooldownClock } from './cooldown-clock.js';
 import { setFieldErrorState } from './field-error.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { createSettingsTabsController } from './hud-controls.js';
@@ -181,6 +183,24 @@ export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-p
             <span aria-hidden="true">🎧</span>
             <span data-i18n="presence.presetListening">Listening</span>
           </button>
+        </div>
+        <div class="status-auto-clear-row">
+          <div class="status-auto-clear-field">
+            <label class="status-auto-clear-label" for="status-auto-clear" data-i18n="presence.clearAfterLabel">Clear after</label>
+            <select
+              id="status-auto-clear"
+              class="status-auto-clear-select target-min"
+              aria-label="Clear status after"
+              data-i18n-aria-label="presence.clearAfterAria"
+            >
+              <option value="none" data-i18n="presence.clearNone">Don't clear</option>
+              <option value="30m" data-i18n="presence.clear30m">30 minutes</option>
+              <option value="1h" data-i18n="presence.clear1h">1 hour</option>
+              <option value="4h" data-i18n="presence.clear4h">4 hours</option>
+              <option value="today" data-i18n="presence.clearToday">Today</option>
+            </select>
+          </div>
+          <span id="status-expiry-hint" class="status-expiry-hint" hidden></span>
         </div>
       </div>
     </div>
@@ -2353,6 +2373,8 @@ export function createHudRoomPopoverController(bridge) {
     announcePresenceStatus,
     getSelf,
     getQuietMode,
+    getStatusDuration = () => 'none',
+    setStatusDuration = () => {},
     rosterBridge,
     switcherBridge,
   } = bridge;
@@ -2385,6 +2407,8 @@ export function createHudRoomPopoverController(bridge) {
   const customStatusPresetButtons = customStatusPresets
     ? Array.from(customStatusPresets.querySelectorAll('[data-preset-id]'))
     : [];
+  const statusAutoClear = get('status-auto-clear');
+  const statusExpiryHint = get('status-expiry-hint');
   const voiceRangeHint = get('voice-range-hint');
   const quietRosterHint = get('quiet-roster-hint');
   const connectionQuality = get('connection-quality');
@@ -2428,8 +2452,27 @@ export function createHudRoomPopoverController(bridge) {
     const nextStatus = btn.dataset.status;
     if (!isValidPresenceStatus(nextStatus)) return;
     markLocalActivity();
-    sendPresenceStatus(nextStatus, false);
+    if (nextStatus === 'active') {
+      setStatusDuration('none');
+      sendPresenceStatus(nextStatus, false, { statusExpiresAt: null });
+    } else {
+      const currentDuration = getStatusDuration();
+      const nextStatusExpiresAt =
+        currentDuration !== 'none'
+          ? computeStatusExpiresAt(currentDuration)
+          : normalizeStatusExpiresAt(self.statusExpiresAt);
+      sendPresenceStatus(nextStatus, false, { statusExpiresAt: nextStatusExpiresAt });
+    }
     announcePresenceStatus(nextStatus);
+  });
+  statusAutoClear?.addEventListener('change', () => {
+    const self = getSelf();
+    if (!self) return;
+    markLocalActivity();
+    clearCustomStatusDebounce();
+    setStatusDuration(statusAutoClear.value || 'none');
+    const nextStatusExpiresAt = computeStatusExpiresAt(getStatusDuration());
+    sendPresenceStatus(self.status, false, { statusExpiresAt: nextStatusExpiresAt });
   });
   customStatusEmoji?.addEventListener('change', () => {
     const self = getSelf();
@@ -2503,7 +2546,15 @@ export function createHudRoomPopoverController(bridge) {
     clearCustomStatusDebounce();
     if (customStatusInput) customStatusInput.value = '';
     if (customStatusEmoji) customStatusEmoji.value = '';
-    sendPresenceStatus(self.status, false, { statusText: '', statusEmoji: '' });
+    const clearExpiry = normalizePresenceStatus(self.status) === 'active';
+    if (clearExpiry) {
+      setStatusDuration('none');
+    }
+    sendPresenceStatus(self.status, false, {
+      statusText: '',
+      statusEmoji: '',
+      ...(clearExpiry ? { statusExpiresAt: null } : null),
+    });
   });
   customStatusPresets?.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-preset-id]');
@@ -2516,10 +2567,13 @@ export function createHudRoomPopoverController(bridge) {
     const presetText = t(preset.labelKey);
     if (customStatusInput) customStatusInput.value = presetText;
     if (customStatusEmoji) customStatusEmoji.value = preset.emoji;
+    setStatusDuration(preset.defaultDuration ?? 'none');
+    const nextStatusExpiresAt = computeStatusExpiresAt(getStatusDuration());
     const prevEffective = resolveEffectivePresence(self.status, self.afk);
     sendPresenceStatus(preset.status, false, {
       statusText: presetText,
       statusEmoji: preset.emoji,
+      statusExpiresAt: nextStatusExpiresAt,
     });
     const nextEffective = resolveEffectivePresence(self.status, self.afk);
     if (nextEffective !== prevEffective) {
@@ -2545,7 +2599,13 @@ export function createHudRoomPopoverController(bridge) {
     titleEl: hudRoomPopoverTitle,
   });
 
-  function updateStatusPickerControls({ status, statusText, statusEmoji }) {
+  function updateStatusPickerControls({
+    status,
+    statusText,
+    statusEmoji,
+    statusExpiresAt = null,
+    remaining = '',
+  }) {
     for (const btn of statusPickerButtons) {
       const active = btn.dataset.status === status;
       btn.setAttribute('aria-pressed', String(active));
@@ -2577,6 +2637,34 @@ export function createHudRoomPopoverController(bridge) {
       const active = Boolean(preset && statusEmoji === preset.emoji && statusText === presetText);
       btn.setAttribute('aria-pressed', String(active));
       btn.classList.toggle('is-active', active);
+    }
+    if (statusAutoClear) {
+      let targetDuration = getStatusDuration();
+      if (!statusExpiresAt && (status !== 'active' || statusText || statusEmoji)) {
+        targetDuration = 'none';
+        setStatusDuration('none');
+      } else if (statusExpiresAt && targetDuration === 'none') {
+        const remainingMs = statusExpiresAt - Date.now();
+        targetDuration =
+          remainingMs <= 30 * 60 * 1000
+            ? '30m'
+            : remainingMs <= 60 * 60 * 1000
+              ? '1h'
+              : remainingMs <= 4 * 60 * 60 * 1000
+                ? '4h'
+                : 'today';
+        setStatusDuration(targetDuration);
+      }
+      if (statusAutoClear.value !== targetDuration) {
+        statusAutoClear.value = targetDuration;
+      }
+    }
+    if (statusExpiryHint) {
+      statusExpiryHint.hidden = !remaining;
+      const nextHint = remaining ? t('presence.clearsIn', { remaining }) : '';
+      if (statusExpiryHint.textContent !== nextHint) {
+        statusExpiryHint.textContent = nextHint;
+      }
     }
   }
 

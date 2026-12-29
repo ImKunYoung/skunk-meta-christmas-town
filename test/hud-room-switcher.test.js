@@ -705,15 +705,20 @@ test('src/hud-session.js wires onSwitchFailed reconnect recovery, preserves stat
   );
   assert.match(
     arriveSrc,
+    /const preservedStatusExpiresAt = isRoomSwitch\s*\?\s*normalizeStatusExpiresAt\(self\?\.statusExpiresAt\)\s*:\s*null;/,
+  );
+  assert.match(
+    arriveSrc,
     /status:\s*isRoomSwitch \? preservedStatus : normalizePresenceStatus\(packet\.self\?\.status\),/,
   );
   assert.match(arriveSrc, /afk:\s*isRoomSwitch \? false : Boolean\(packet\.self\?\.afk\),/);
   assert.match(
     arriveSrc,
-    /if \(preservedStatus !== 'active'\)\s*\{\s*socket\.send\(JSON\.stringify\(\{ type: 'status', status: preservedStatus, afk: false \}\)\);/,
+    /if \(preservedStatus !== 'active'\)\s*\{\s*socket\.send\(\s*JSON\.stringify\(\{\s*type:\s*'status',\s*status:\s*preservedStatus,\s*afk:\s*false,\s*statusExpiresAt:\s*preservedStatusExpiresAt,?\s*\}\),\s*\);/,
   );
   assert.match(arriveSrc, /world\.setLocalPresence\(self\);/);
   assert.match(arriveSrc, /updateStatusPickerUI\(\);/);
+  assert.match(arriveSrc, /scheduleStatusExpiryTimer\(\);/);
 
   // Requirement 5: unconditional blockedPeers.clear() before packet.blockedIds, update voice, zero block_peer sends
   const clearIdx = arriveSrc.indexOf('blockedPeers.clear();');

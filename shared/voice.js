@@ -59,7 +59,7 @@ function resolveClosestVoiceZone(
   let closest = null;
   let closestDistSq = Infinity;
   for (const spot of zones) {
-    const radius = getZoneRadius(spot);
+    const radius = getZoneRadius(spot, position);
     if (!Number.isFinite(radius)) continue;
     if (!Number.isFinite(spot.x) || !Number.isFinite(spot.north)) continue;
     const spotFloor = Number.isFinite(spot.floor) ? spot.floor : 0;
@@ -75,8 +75,19 @@ function resolveClosestVoiceZone(
   return closest;
 }
 
-function getPrivateZoneRadius(spot) {
+function isPrivateZoneAccessible(spot, position) {
+  if (!spot?.locked) return true;
+  const peerId = typeof position?.id === 'string' && position.id ? position.id : null;
+  if (!peerId) return false;
+  const admitted = spot.admittedIds;
+  if (admitted instanceof Set) return admitted.has(peerId);
+  if (Array.isArray(admitted)) return admitted.includes(peerId);
+  return false;
+}
+
+function getPrivateZoneRadius(spot, position) {
   if (spot?.kind !== 'meeting') return null;
+  if (!isPrivateZoneAccessible(spot, position)) return null;
   return Number.isFinite(spot.radius) ? spot.radius : null;
 }
 
