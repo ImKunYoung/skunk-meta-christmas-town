@@ -145,7 +145,12 @@ import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
-import { createAfkTracker, PRESENCE_ANNOUNCE_DEDUPE_KEY, syncPresenceSummary } from './presence.js';
+import {
+  applySinglePeerPresenceUpdate,
+  createAfkTracker,
+  PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  syncPresenceSummary,
+} from './presence.js';
 import { createReconnectController } from './reconnect.js';
 import { closeRoomSocketGracefully, openRoomWebSocket } from './room-occupancy.js';
 import { createRoomTopicNoticeController } from './room-topic-notice.js';
@@ -6807,9 +6812,9 @@ export function createHudSession(bridge) {
       self,
       others,
       world,
-      rosterRows,
+      rosterRows: rosterUi?.rosterRows,
       updateStatusPickerUI,
-      updateRosterRowPresence,
+      updateRosterRowPresence: (row, player) => rosterUi?.updateRowPresence(row, player),
       districtMap,
     });
     if (peer) {
