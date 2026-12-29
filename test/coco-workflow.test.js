@@ -76,7 +76,7 @@ function extractStepBlocks(jobBlock) {
   return stepsBody.split(/\n(?= {6}- )/);
 }
 
-test('dependabot.yml monitors github-actions and npm, and coco.yml runs a production npm audit', async () => {
+test('dependabot.yml monitors github-actions and npm while isolating pdfjs-dist, and coco.yml runs a full npm audit', async () => {
   const [dependabot, workflow] = await Promise.all([
     readFile(dependabotPath, 'utf8'),
     readFile(cocoWorkflowPath, 'utf8'),
@@ -85,13 +85,16 @@ test('dependabot.yml monitors github-actions and npm, and coco.yml runs a produc
   assert.match(dependabot, /package-ecosystem:\s*"github-actions"/);
   assert.match(dependabot, /package-ecosystem:\s*"npm"/);
   assert.match(dependabot, /open-pull-requests-limit:\s*5/);
-  assert.match(dependabot, /development-dependencies:/);
+  assert.match(
+    dependabot,
+    /development-dependencies:\n\s+dependency-type:\s*"development"\n\s+exclude-patterns:\n\s+-\s*"pdfjs-dist"/,
+  );
   assert.match(dependabot, /production-minor-and-patch:/);
 
   const verifyJob = extractJobBlock(workflow, 'verify');
   assert.match(
     verifyJob,
-    /- name: Audit production dependencies\n\s+if: matrix\.node-version == '24'\n\s+run: npm audit --omit=dev --audit-level=high/,
+    /- name: Audit npm dependencies\n\s+if: matrix\.node-version == '24'\n\s+run: npm audit --audit-level=high/,
   );
 });
 
@@ -252,7 +255,7 @@ test('AGENTS.md and README.md stay in parity with coco.yml verify commands and b
     'npm run check',
     'shellcheck',
     'actionlint',
-    'npm audit --omit=dev --audit-level=high',
+    'npm audit --audit-level=high',
     'AGENTS.md',
   ]) {
     assert.ok(readmeDoc.includes(requiredEntry), `Expected README.md to document ${requiredEntry}`);
