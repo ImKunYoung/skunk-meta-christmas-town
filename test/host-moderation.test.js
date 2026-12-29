@@ -916,3 +916,205 @@ test('syncVisitorHostActions keeps focus inside Visitor Action Card using closeB
   assert.equal(focusWorldCalls, 1);
   assert.equal(doc.activeElement, canvas);
 });
+
+test('host confirmation helpers preserve same-peer state, reset on peer switch, keep independent timers, and expire at 4000 ms', (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  setLocale('en');
+  const { doc, makeEl } = createFocusableHostModDom();
+  const createVoiceIcon = (id, cls) => {
+    const el = makeEl('svg');
+    el.className = cls;
+    el.dataset.icon = id;
+    return el;
+  };
+  const card = createVisitorCardElement(doc, {
+    t,
+    createVoiceIcon,
+    createVoiceIconGroup: () => [makeEl('svg')],
+  });
+
+  const peerA = { id: 'peer-a', name: 'Carlos', mic: true, handRaised: false };
+  const peerB = { id: 'peer-b', name: 'Elena', mic: false, handRaised: false };
+  const others = new Map([
+    [peerA.id, peerA],
+    [peerB.id, peerB],
+  ]);
+  let activePeerId = peerA.id;
+  const log = [];
+  const announcements = [];
+
+  bindVisitorControlHandlers(card, {
+    getPeerId: () => activePeerId,
+    others,
+    blockedPeers: new Set(),
+    getVoice: () => null,
+    isFollowing: () => false,
+    locateVisitor: () => {},
+    toggleFollowVisitor: () => {},
+    requestTeleport: () => {},
+    startDirectMessage: () => {},
+    requestRing: () => {},
+    syncVisitorMute: () => {},
+    setPeerBlocked: () => {},
+    syncVisitorVolume: () => {},
+    requestHostTransfer: (id) => log.push(['transfer', id]),
+    requestHostKickPeer: (id) => log.push(['kick', id]),
+    onBeforeTransferHost: (id) => log.push(['before_transfer', id]),
+    onBeforeKick: (id) => log.push(['before_kick', id]),
+    translate: t,
+    announcer: {
+      announcePolite(text, opts) {
+        announcements.push({ text, opts });
+      },
+    },
+  });
+
+  syncVisitorHostActions(card, peerA, { own: false, isHost: true, translate: t, doc });
+  const initialTransferTitle = card.hostTransferButton.title;
+  const initialKickTitle = card.hostKickButton.title;
+
+  // Arm transfer at t = 0
+  card.hostTransferButton.click();
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
+  assert.equal(card.hostKickButton.dataset.confirm, undefined);
+  assert.equal(announcements.at(-1).opts.dedupeKey, 'host-transfer-confirm');
+
+  // Re-syncing for the same peer preserves armed confirmation state
+  syncVisitorHostActions(card, peerA, { own: false, isHost: true, translate: t, doc });
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  assert.equal(card.hostTransferButton.dataset.confirmId, peerA.id);
+  assert.equal(card.hostTransferButton.textContent, t('moderation.makeHostConfirm'));
+
+  // Advance 2000 ms and arm kick; transfer timer must not be cancelled or extended
+  ctx.mock.timers.tick(2000);
+  card.hostKickButton.click();
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+  assert.equal(card.hostKickButton.dataset.confirmId, peerA.id);
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  assert.equal(announcements.at(-1).opts.dedupeKey, 'host-kick-confirm');
+
+  // At t = 3999 ms both controls are still armed
+  ctx.mock.timers.tick(1999);
+  assert.equal(card.hostTransferButton.dataset.confirm, 'true');
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+
+  // At t = 4000 ms transfer expires while kick remains armed; timer reset preserves button.title
+  ctx.mock.timers.tick(1);
+  assert.equal(card.hostTransferButton.dataset.confirm, undefined);
+  assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
+  assert.equal(card.hostTransferButton.textContent, t('moderation.makeHost'));
+  assert.equal(
+    card.hostTransferButton.getAttribute('aria-label'),
+    t('moderation.makeHostAria', { name: peerA.name }),
+  );
+  assert.equal(card.hostTransferButton.title, initialTransferTitle);
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+  assert.equal(card.hostKickButton.dataset.confirmId, peerA.id);
+
+  // At t = 6000 ms kick expires independently without touching button.title
+  ctx.mock.timers.tick(2000);
+  assert.equal(card.hostKickButton.dataset.confirm, undefined);
+  assert.equal(card.hostKickButton.dataset.confirmId, undefined);
+  assert.equal(card.hostKickButton.textContent, t('moderation.kick'));
+  assert.equal(
+    card.hostKickButton.getAttribute('aria-label'),
+    t('moderation.kickAria', { name: peerA.name }),
+  );
+  assert.equal(card.hostKickButton.title, initialKickTitle);
+
+  // Re-arm kick for peerA, then switch sync to peerB -> resets confirmation state
+  card.hostKickButton.click();
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+  assert.equal(card.hostKickButton.dataset.confirmId, peerA.id);
+  activePeerId = peerB.id;
+  syncVisitorHostActions(card, peerB, { own: false, isHost: true, translate: t, doc });
+  assert.equal(card.hostKickButton.dataset.confirm, undefined);
+  assert.equal(card.hostKickButton.dataset.confirmId, undefined);
+  assert.equal(card.hostKickButton.textContent, t('moderation.kick'));
+  assert.equal(
+    card.hostKickButton.getAttribute('aria-label'),
+    t('moderation.kickAria', { name: peerB.name }),
+  );
+  assert.equal(card.hostKickButton.title, t('moderation.kickAria', { name: peerB.name }));
+
+  // Arm both for peerB, then lose host privileges -> dataset cleared on both buttons
+  card.hostTransferButton.click();
+  card.hostKickButton.click();
+  syncVisitorHostActions(card, peerB, { own: false, isHost: false, translate: t, doc });
+  assert.equal(card.hostTransferButton.dataset.confirm, undefined);
+  assert.equal(card.hostTransferButton.dataset.confirmId, undefined);
+  assert.equal(card.hostKickButton.dataset.confirm, undefined);
+  assert.equal(card.hostKickButton.dataset.confirmId, undefined);
+  assert.deepEqual(log, []);
+});
+
+test('host confirmation click handler preserves null guards when translate, announcer, or live peer is missing', (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  setLocale('en');
+  const { doc, makeEl } = createFocusableHostModDom();
+  const createVoiceIcon = (id, cls) => {
+    const el = makeEl('svg');
+    el.className = cls;
+    el.dataset.icon = id;
+    return el;
+  };
+  const card = createVisitorCardElement(doc, {
+    t,
+    createVoiceIcon,
+    createVoiceIconGroup: () => [makeEl('svg')],
+  });
+
+  const others = new Map([['peer-nameless', { id: 'peer-nameless' }]]);
+  let activePeerId = 'peer-nameless';
+  const kicks = [];
+
+  // Bind without translate or announcer and with missing hostTransferButton
+  bindVisitorControlHandlers(
+    { ...card, hostTransferButton: null },
+    {
+      getPeerId: () => activePeerId,
+      others,
+      blockedPeers: new Set(),
+      getVoice: () => null,
+      isFollowing: () => false,
+      locateVisitor: () => {},
+      toggleFollowVisitor: () => {},
+      requestTeleport: () => {},
+      startDirectMessage: () => {},
+      requestRing: () => {},
+      syncVisitorMute: () => {},
+      setPeerBlocked: () => {},
+      syncVisitorVolume: () => {},
+      requestHostKickPeer: (id) => kicks.push(id),
+      translate: null,
+      announcer: null,
+    },
+  );
+
+  card.hostKickButton.textContent = 'Custom Kick';
+  card.hostKickButton.setAttribute('aria-label', 'Custom Kick Aria');
+  card.hostKickButton.title = 'Custom Kick Title';
+
+  // Arming without translate still sets dataset and starts 4000 ms timer
+  card.hostKickButton.click();
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+  assert.equal(card.hostKickButton.dataset.confirmId, 'peer-nameless');
+  assert.equal(card.hostKickButton.textContent, 'Custom Kick');
+  assert.equal(card.hostKickButton.getAttribute('aria-label'), 'Custom Kick Aria');
+
+  // Timeout resets dataset without overwriting text, aria-label, or title
+  ctx.mock.timers.tick(4000);
+  assert.equal(card.hostKickButton.dataset.confirm, undefined);
+  assert.equal(card.hostKickButton.dataset.confirmId, undefined);
+  assert.equal(card.hostKickButton.textContent, 'Custom Kick');
+  assert.equal(card.hostKickButton.getAttribute('aria-label'), 'Custom Kick Aria');
+  assert.equal(card.hostKickButton.title, 'Custom Kick Title');
+
+  // Missing live peer in others map: two clicks still confirm cleanly
+  activePeerId = 'peer-missing';
+  card.hostKickButton.click();
+  assert.equal(card.hostKickButton.dataset.confirm, 'true');
+  card.hostKickButton.click();
+  assert.deepEqual(kicks, ['peer-missing']);
+});
