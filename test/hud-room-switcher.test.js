@@ -1581,3 +1581,116 @@ test('createHudRoomSwitcherController restores focus across passcode prompt canc
     globalThis.WebSocket = prevWebSocket;
   }
 });
+
+test('HUD room switcher renders Favorites and Recent sections with live/idle occupancy, star/remove controls, and hides when empty', () => {
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    activeElement: null,
+    createElement: (tag) => createMockElement(tag),
+  };
+  setLocale('en');
+
+  try {
+    const switcherEl = createMockElement('details', 'hud-room-switcher');
+    switcherEl.open = true;
+    const summaryEl = createMockElement('summary', 'hud-room-trigger');
+    const savedSectionEl = createMockElement('div', 'hud-room-saved-section');
+    savedSectionEl.hidden = true;
+    const favoritesGroupEl = createMockElement('div', 'hud-room-favorites-group');
+    favoritesGroupEl.hidden = true;
+    const favoritesListEl = createMockElement('div', 'hud-room-favorites-list');
+    favoritesGroupEl.append(favoritesListEl);
+    const recentGroupEl = createMockElement('div', 'hud-room-recent-group');
+    recentGroupEl.hidden = true;
+    const recentListEl = createMockElement('div', 'hud-room-recent-list');
+    recentGroupEl.append(recentListEl);
+    savedSectionEl.append(favoritesGroupEl, recentGroupEl);
+    const listEl = createMockElement('div', 'hud-room-list');
+    switcherEl.append(summaryEl, savedSectionEl, listEl);
+
+    const switched = [];
+    const state = {
+      hasSelf: true,
+      sessionName: 'Mateo',
+      activeRoomId: 'main',
+      roomSummary: {
+        rooms: [
+          { id: 'main', players: 12, capacity: 24, isOverflow: false },
+          { id: 'team-fiesta', players: 4, capacity: 24, isOverflow: false },
+        ],
+        totalPlayers: 16,
+        capacityPerRoom: 24,
+      },
+      roomFetchFailed: false,
+      favoriteRooms: [],
+      recentRooms: [],
+    };
+
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      formatRoomName: (id) => (id === 'main' ? 'Main District' : id),
+      findNextOpenOverflowRoom: () => null,
+      onSwitchRoom: (roomId) => switched.push(roomId),
+      onToggleFavoriteRoom: (roomId) => {
+        if (state.favoriteRooms.includes(roomId)) {
+          state.favoriteRooms = state.favoriteRooms.filter((id) => id !== roomId);
+        } else {
+          state.favoriteRooms = [roomId, ...state.favoriteRooms];
+        }
+        ctrl.render({ announce: false });
+      },
+      onRemoveSavedRoom: (roomId, { scope = 'all' } = {}) => {
+        if (scope === 'all' || scope === 'favorite') {
+          state.favoriteRooms = state.favoriteRooms.filter((id) => id !== roomId);
+        }
+        if (scope === 'all' || scope === 'recent') {
+          state.recentRooms = state.recentRooms.filter((id) => id !== roomId);
+        }
+        ctrl.render({ announce: false });
+      },
+      getState: () => state,
+    });
+
+    // Empty saved lists keep the saved section hidden.
+    assert.equal(savedSectionEl.hidden, true);
+    assert.equal(favoritesGroupEl.hidden, true);
+    assert.equal(recentGroupEl.hidden, true);
+
+    // Populating favorites (one live, one idle/unlisted) and recents reveals both groups.
+    state.favoriteRooms = ['team-fiesta', 'design-crit'];
+    state.recentRooms = ['team-fiesta', 'friday-hangout'];
+    ctrl.render({ announce: false });
+
+    assert.equal(savedSectionEl.hidden, false);
+    assert.equal(favoritesGroupEl.hidden, false);
+    assert.equal(recentGroupEl.hidden, false);
+    assert.equal(favoritesListEl.childNodes.length, 2);
+    assert.equal(recentListEl.childNodes.length, 1);
+
+    const [fiestaFavItem, critFavItem] = favoritesListEl.childNodes;
+    const [, fiestaFavChip] = fiestaFavItem.childNodes;
+    const [, critFavChip, critFavRemove] = critFavItem.childNodes;
+    assert.match(fiestaFavChip.textContent, /4\/24/);
+    assert.match(critFavChip.textContent, /0\/24/);
+
+    // Clicking an idle favorite chip triggers one-click room switch.
+    critFavChip.click();
+    assert.deepEqual(switched, ['design-crit']);
+
+    // Starring a recent room moves it into Favorites and hides the now-empty Recent group.
+    const [recentItem] = recentListEl.childNodes;
+    const [recentStar] = recentItem.childNodes;
+    assert.equal(recentStar.getAttribute('aria-pressed'), 'false');
+    recentStar.click();
+    assert.equal(recentGroupEl.hidden, true);
+    assert.equal(favoritesListEl.childNodes.length, 3);
+
+    // Removing a favorite removes it cleanly.
+    critFavRemove.click();
+    assert.equal(favoritesListEl.childNodes.length, 2);
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDocument;
+  }
+});

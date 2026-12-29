@@ -3,6 +3,21 @@ import {
   normalizeCustomStatusText,
   normalizePresenceStatus,
 } from '../shared/presence.js';
+import { SAVED_ROOM_STORAGE_KEYS } from './saved-rooms.js';
+
+export {
+  loadSavedRooms,
+  MAX_FAVORITE_ROOMS,
+  MAX_RECENT_ROOMS,
+  parseSavedRoomList,
+  recordRecentRoom,
+  recordRecentRoomVisit,
+  removeSavedRoom,
+  removeSavedRoomFromStorage,
+  saveSavedRooms,
+  toggleFavoriteRoom,
+  toggleFavoriteRoomInStorage,
+} from './saved-rooms.js';
 
 export const SESSION_PREFERENCE_STORAGE_KEYS = {
   quietMode: 'coco.quietMode',
@@ -10,6 +25,8 @@ export const SESSION_PREFERENCE_STORAGE_KEYS = {
   statusText: 'coco.presenceStatusText',
   statusEmoji: 'coco.presenceStatusEmoji',
   touchMode: 'coco.touchMode',
+  recentRooms: SAVED_ROOM_STORAGE_KEYS.recentRooms,
+  favoriteRooms: SAVED_ROOM_STORAGE_KEYS.favoriteRooms,
 };
 
 export const DEFAULT_QUIET_MODE = false;

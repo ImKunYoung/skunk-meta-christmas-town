@@ -11,7 +11,9 @@ import {
   applyReactionDelta,
   CHAT_REACTION_EMOJIS,
   CHAT_REACTION_RETENTION_LIMIT,
+  getNpcEmojiReactionProfile,
   isValidChatReactionEmoji,
+  NPC_EMOJI_REACTION_PROFILES,
   normalizeReactionsMap,
   QUICK_REACTION_EMOJIS,
   summarizeVisibleReactions,
@@ -188,6 +190,20 @@ test('shared/chat-reactions.js allowlist matches every emoji in the chat picker 
   assert.equal(isValidChatReactionEmoji('💩'), false);
   assert.equal(isValidChatReactionEmoji('custom'), false);
   assert.equal(isValidChatReactionEmoji(''), false);
+
+  assert.equal(Object.keys(NPC_EMOJI_REACTION_PROFILES).length, CHAT_REACTION_EMOJIS.length);
+  for (const { emoji } of CHAT_REACTION_EMOJIS) {
+    const profile = getNpcEmojiReactionProfile(emoji);
+    assert.ok(profile, `expected reaction profile for ${emoji}`);
+    assert.equal(Object.isFrozen(profile), true);
+    assert.ok(Number.isFinite(profile.duration) && profile.duration > 0);
+    assert.ok(Number.isFinite(profile.wave) && profile.wave >= 0);
+    assert.ok(Number.isFinite(profile.pulse) && profile.pulse > 0);
+    assert.ok(Number.isFinite(profile.sparkPulse) && profile.sparkPulse > 0);
+    assert.ok(Number.isFinite(profile.pitchBonus));
+  }
+  assert.equal(getNpcEmojiReactionProfile('💩'), null);
+  assert.equal(getNpcEmojiReactionProfile('__proto__'), null);
 
   assert.equal(CHAT_REACTION_RETENTION_LIMIT, 80);
   assert.equal(CHAT_CHANNEL_BUFFER_LIMIT, CHAT_REACTION_RETENTION_LIMIT);

@@ -4,6 +4,7 @@ import {
   buildRoomWebSocketUrl,
   closeRoomSocketGracefully,
   deriveRoomOccupancySnapshot,
+  deriveSavedRoomChips,
   getRoomDotState,
   openRoomWebSocket,
 } from '../src/room-occupancy.js';
@@ -335,4 +336,79 @@ test('deriveRoomOccupancySnapshot merges localOccupancy and roomSettings for unl
   // Original summary entry remains unmutated
   assert.equal(roomSummary.rooms[0].players, 1);
   assert.equal(roomSummary.rooms[0].hasPasscode, undefined);
+});
+
+test('deriveSavedRoomChips merges live occupancy, falls back to 0 / capacity for idle/unlisted rooms, and deduplicates favorites from recents', () => {
+  const roomSummary = {
+    rooms: [
+      { id: 'main', players: 12, capacity: 24, isOverflow: false },
+      { id: 'team-fiesta', players: 4, capacity: 24, isOverflow: false },
+      { id: 'coffee-chat', players: 2, capacity: 24, isOverflow: false },
+    ],
+    totalPlayers: 18,
+    capacityPerRoom: 24,
+  };
+
+  const { favoriteChips, recentChips } = deriveSavedRoomChips({
+    roomSummary,
+    favoriteRooms: ['team-fiesta', 'design-crit'],
+    recentRooms: ['team-fiesta', 'friday-hangout', 'coffee-chat'],
+    activeRoomId: 'main',
+  });
+
+  assert.deepEqual(
+    favoriteChips.map((r) => ({
+      id: r.id,
+      players: r.players,
+      capacity: r.capacity,
+      isFavorite: r.isFavorite,
+      isIdle: r.isIdle,
+    })),
+    [
+      { id: 'team-fiesta', players: 4, capacity: 24, isFavorite: true, isIdle: false },
+      { id: 'design-crit', players: 0, capacity: 24, isFavorite: true, isIdle: true },
+    ],
+  );
+
+  // team-fiesta is deduplicated out of recents because it is already in favorites.
+  assert.deepEqual(
+    recentChips.map((r) => ({
+      id: r.id,
+      players: r.players,
+      capacity: r.capacity,
+      isFavorite: r.isFavorite,
+      isIdle: r.isIdle,
+    })),
+    [
+      { id: 'friday-hangout', players: 0, capacity: 24, isFavorite: false, isIdle: true },
+      { id: 'coffee-chat', players: 2, capacity: 24, isFavorite: false, isIdle: false },
+    ],
+  );
+
+  // Active unlisted favorite merges localOccupancy and roomSettings instead of showing 0 / capacity.
+  const activeUnlisted = deriveSavedRoomChips({
+    roomSummary,
+    favoriteRooms: ['design-crit'],
+    recentRooms: [],
+    activeRoomId: 'design-crit',
+    localOccupancy: { players: 3, occupantPreview: ['Maya', 'Mateo', 'Sofia'] },
+    roomSettings: { unlisted: true, locked: false, hasPasscode: true },
+  });
+  assert.equal(activeUnlisted.favoriteChips[0].players, 3);
+  assert.equal(activeUnlisted.favoriteChips[0].unlisted, true);
+  assert.equal(activeUnlisted.favoriteChips[0].hasPasscode, true);
+  assert.equal(activeUnlisted.favoriteChips[0].isIdle, false);
+
+  // Works when roomSummary is null (falls back to 0 / 24).
+  const offlineSaved = deriveSavedRoomChips({
+    roomSummary: null,
+    favoriteRooms: ['design-crit'],
+    recentRooms: ['friday-hangout'],
+  });
+  assert.equal(offlineSaved.favoriteChips[0].players, 0);
+  assert.equal(offlineSaved.favoriteChips[0].capacity, 24);
+  assert.equal(offlineSaved.favoriteChips[0].isIdle, true);
+  assert.equal(offlineSaved.recentChips[0].players, 0);
+  assert.equal(offlineSaved.recentChips[0].capacity, 24);
+  assert.equal(offlineSaved.recentChips[0].isIdle, true);
 });

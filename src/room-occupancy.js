@@ -109,6 +109,8 @@ export function deriveRoomOccupancySnapshot({
   return { capacity, byId, current, isFull, dotState, nextOverflow, chipRooms };
 }
 
+export { deriveSavedRoomChips } from './saved-rooms.js';
+
 export function buildRoomWebSocketUrl(roomId, baseHref = window.location.href) {
   const wsUrl = new URL('/room', baseHref);
   if (roomId && roomId !== DEFAULT_ROOM_ID) {
