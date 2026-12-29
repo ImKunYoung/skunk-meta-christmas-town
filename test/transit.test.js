@@ -13,7 +13,7 @@ import {
   TROLLEY_SPECS,
 } from '../shared/transit.js';
 import '../src/i18n.js';
-import { createTransitSystem } from '../src/transit.js';
+import { computeCableCarEta, createTransitSystem } from '../src/transit.js';
 
 function countGeometryTriangles(geom) {
   return geom.index ? geom.index.count / 3 : geom.attributes.position.count / 3;
@@ -928,8 +928,8 @@ test('nearestBoardable suppresses countdown ETAs and exposes instant station war
   const scene = new THREE.Scene();
   const sys = createTransitSystem(scene);
 
-  // Advance to a mid-route state where no trolley is docked at Estación Central and no cable car is at Crown Hub start
-  sys.update(CABLE_CYCLE * 0.5, 0.016, null, 0);
+  // Advance to a mid-route state (t = 13s) where no trolley is docked at Estación Central and no cable car is at Crown Hub start
+  sys.update(CABLE_CYCLE * 0.25, 0.016, null, 0);
   scene.updateMatrixWorld(true);
 
   const stations = transit.trolley.stations;
@@ -993,16 +993,32 @@ test('nearestBoardable suppresses countdown ETAs and exposes instant station war
     assert.ok(m.warpLabel?.startsWith('Go to '));
   }
 
-  // Docked vehicles remain boardable even when motionPaused is true
+  // Docked vehicles remain boardable even when motionPaused is true, while the staggered line still offers instant warp
   sys.update(0, 0.016, null, 0);
   scene.updateMatrixWorld(true);
-  const crownDockedPaused = sys.nearestBoardable(-24, 158, 8.1, { motionPaused: true });
-  assert.equal(crownDockedPaused.length, 2);
-  for (const m of crownDockedPaused) {
-    assert.equal(m.boardable, true);
-    assert.equal(m.etaSeconds, 0);
-    assert.ok(m.vehicle);
-  }
+  const crownDockedAtZero = sys.nearestBoardable(-24, 158, 8.1, { motionPaused: true });
+  assert.equal(crownDockedAtZero.length, 2);
+  const norteAtZero = crownDockedAtZero.find((m) => m.lineId === 'teleferico-norte');
+  const esteAtZero = crownDockedAtZero.find((m) => m.lineId === 'teleferico-este');
+  assert.equal(norteAtZero?.boardable, true);
+  assert.equal(norteAtZero?.etaSeconds, 0);
+  assert.ok(norteAtZero?.vehicle);
+  assert.equal(esteAtZero?.boardable, false);
+  assert.equal(esteAtZero?.paused, true);
+  assert.equal(esteAtZero?.warpTarget?.id, 'teleferico-este:end');
+
+  sys.update(CABLE_CYCLE * 0.5, 0.016, null, 0);
+  scene.updateMatrixWorld(true);
+  const crownDockedAtHalf = sys.nearestBoardable(-24, 158, 8.1, { motionPaused: true });
+  assert.equal(crownDockedAtHalf.length, 2);
+  const norteAtHalf = crownDockedAtHalf.find((m) => m.lineId === 'teleferico-norte');
+  const esteAtHalf = crownDockedAtHalf.find((m) => m.lineId === 'teleferico-este');
+  assert.equal(esteAtHalf?.boardable, true);
+  assert.equal(esteAtHalf?.etaSeconds, 0);
+  assert.ok(esteAtHalf?.vehicle);
+  assert.equal(norteAtHalf?.boardable, false);
+  assert.equal(norteAtHalf?.paused, true);
+  assert.equal(norteAtHalf?.warpTarget?.id, 'teleferico-norte:end');
 });
 
 test('route sampler getPointAtInto and getTangentAtInto match allocating helpers across closed and open curves', () => {
@@ -1595,6 +1611,135 @@ test('cable car terminal hold entry fires onCableCarArrival once per arrival at 
     assert.ok(
       Array.isArray(arrival.platform) && arrival.platform.length === 3,
       `expected [x, north, floor] platform coordinates on ${arrival.id}`,
+    );
+  }
+});
+
+test('cable cars stay in 1.0-cycle opposition with 52s symmetric headways, <=32.2s ETA, and >25m Crown Hub separation', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  const norteLine = transit.cablecars.find((l) => l.id === 'teleferico-norte');
+  const esteLine = transit.cablecars.find((l) => l.id === 'teleferico-este');
+  assert.ok(norteLine && esteLine, 'expected both teleferico-norte and teleferico-este');
+
+  // At t = 0: teleferico-norte-0 is docked at Crown Hub start, teleferico-norte-1 is docked at end
+  sys.update(0, 0, null, 0);
+  const norte0 = sys
+    .nearestBoardable(...norteLine.start.platform)
+    .find((m) => m.lineId === 'teleferico-norte' && m.boardable)?.vehicle;
+  const norte1 = sys
+    .nearestBoardable(...norteLine.end.platform)
+    .find((m) => m.lineId === 'teleferico-norte' && m.boardable)?.vehicle;
+  assert.equal(norte0?.id, 'teleferico-norte-0');
+  assert.equal(norte1?.id, 'teleferico-norte-1');
+
+  // At t = 26s: teleferico-este docks at Crown Hub start & end while teleferico-norte passes at u = 0.5
+  sys.update(CABLE_CYCLE * 0.5, 0, null, CABLE_CYCLE * 0.5);
+  const esteCrown = sys
+    .nearestBoardable(...esteLine.start.platform)
+    .find((m) => m.lineId === 'teleferico-este' && m.boardable)?.vehicle;
+  const esteEnd = sys
+    .nearestBoardable(...esteLine.end.platform)
+    .find((m) => m.lineId === 'teleferico-este' && m.boardable)?.vehicle;
+  assert.ok(esteCrown && esteEnd, 'expected both teleferico-este cabins docked at t = 26s');
+  assert.ok(Math.abs(norte0.u - 0.5) < 1e-9, `expected norte-0 at u=0.5 at t=26s, got ${norte0.u}`);
+  assert.ok(Math.abs(norte1.u - 0.5) < 1e-9, `expected norte-1 at u=0.5 at t=26s, got ${norte1.u}`);
+
+  const este0 = esteCrown.id.endsWith('-0') ? esteCrown : esteEnd;
+  const este1 = este0 === esteCrown ? esteEnd : esteCrown;
+
+  // Re-check t = 0: both teleferico-este cabins pass at u = 0.5000 while teleferico-norte-0 is docked at Crown Hub
+  sys.update(0, 0, null, 0);
+  assert.equal(norte0.u, 0);
+  assert.equal(norte1.u, 1);
+  assert.ok(Math.abs(este0.u - 0.5) < 1e-9, `expected este-0 at u=0.5 at t=0, got ${este0.u}`);
+  assert.ok(Math.abs(este1.u - 0.5) < 1e-9, `expected este-1 at u=0.5 at t=0, got ${este1.u}`);
+
+  // All 4 cabins keep distinct sway phases so gondolas never sway in lockstep
+  const phases = new Set([norte0, norte1, este0, este1].map((cc) => Number(cc.phase.toFixed(6))));
+  assert.equal(phases.size, 4, 'expected 4 distinct gondola sway phases');
+
+  // Sample a full 104s (2 * CABLE_CYCLE) round trip at 0.1s steps
+  const norteCars = [norte0, norte1];
+  const esteCars = [este0, este1];
+  let minCrossLineDist = Infinity;
+  let maxEta = 0;
+
+  const arrivalTimes = {
+    'teleferico-norte:start': [],
+    'teleferico-norte:end': [],
+    'teleferico-este:start': [],
+    'teleferico-este:end': [],
+  };
+  const arrivalSys = createTransitSystem(new THREE.Scene());
+  const onArrival = (cc, terminal) => {
+    const endKey = terminal === cc.start ? 'start' : 'end';
+    arrivalTimes[`${cc.lineId}:${endKey}`].push(currentTime);
+  };
+  let currentTime = 0;
+  arrivalSys.update(0, 0, null, 0, true, onArrival);
+
+  const stepDt = 0.1;
+  const steps = Math.round((2 * CABLE_CYCLE) / stepDt);
+  for (let i = 0; i <= steps; i++) {
+    const tSec = Number((i * stepDt).toFixed(4));
+    sys.update(tSec, stepDt, null, tSec);
+
+    if (i > 0) {
+      currentTime = tSec;
+      arrivalSys.update(tSec, stepDt, null, tSec, true, onArrival);
+    }
+
+    // Exact 1.0-cycle opposition on each line
+    for (const [c0, c1] of [norteCars, esteCars]) {
+      const cycleDiff = (((c1.cycle - c0.cycle) % 2) + 2) % 2;
+      assert.ok(
+        Math.abs(cycleDiff - 1.0) < 1e-9,
+        `expected 1.0-cycle opposition on ${c0.lineId} at t=${tSec}, got ${cycleDiff}`,
+      );
+      // Midpoint passing: whenever cabins meet (|u0 - u1| < 1e-6), both are at u = 0.5000
+      if (Math.abs(c0.u - c1.u) < 1e-6) {
+        assert.ok(
+          Math.abs(c0.u - 0.5) < 1e-6,
+          `expected ${c0.lineId} midpoint passing at u=0.5 at t=${tSec}, got ${c0.u}`,
+        );
+      }
+    }
+
+    // ETA never exceeds 32.2s for either line at either terminal
+    for (const lineCars of [norteCars, esteCars]) {
+      for (const endKey of ['start', 'end']) {
+        const eta = computeCableCarEta(lineCars, endKey);
+        if (eta > maxEta) maxEta = eta;
+        assert.ok(
+          eta <= 32.2,
+          `expected ETA <= 32.2s for ${lineCars[0].lineId}:${endKey} at t=${tSec}, got ${eta}`,
+        );
+      }
+    }
+
+    // Minimum 3D distance between any teleferico-norte and any teleferico-este gondola stays > 25m
+    for (const nCar of norteCars) {
+      for (const eCar of esteCars) {
+        const dist = nCar.pos.distanceTo(eCar.pos);
+        if (dist < minCrossLineDist) minCrossLineDist = dist;
+      }
+    }
+  }
+
+  assert.ok(
+    minCrossLineDist > 25,
+    `expected minimum 3D inter-line gondola separation > 25m, got ${minCrossLineDist.toFixed(2)}m`,
+  );
+  assert.ok(maxEta <= 32.2, `expected max ETA <= 32.2s, got ${maxEta.toFixed(2)}s`);
+
+  // Verify symmetric 52.00s headways at start and end terminals on both lines
+  for (const [key, times] of Object.entries(arrivalTimes)) {
+    assert.equal(times.length, 2, `expected 2 arrivals at ${key} per 104s cycle, got ${times}`);
+    const headway = times[1] - times[0];
+    assert.ok(
+      Math.abs(headway - CABLE_CYCLE) <= stepDt + 1e-6,
+      `expected ${CABLE_CYCLE}s headway at ${key}, got ${headway.toFixed(2)}s (${times.join(', ')})`,
     );
   }
 });

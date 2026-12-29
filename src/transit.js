@@ -374,7 +374,9 @@ export function createTransitSystem(scene) {
       }
 
       let sharedIndex = 0;
-      for (const { line, cars } of lineEntries) {
+      for (let entryIndex = 0; entryIndex < lineEntries.length; entryIndex++) {
+        const { line, cars } = lineEntries[entryIndex];
+        const lineCycleOffset = entryIndex / lineEntries.length;
         const accentHex = resolveCableCarAccentColor(line.color);
         const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
         const accentMesh = makeInstancedMesh(gondolaTemplates.accent, accentMat, cars.length);
@@ -384,6 +386,10 @@ export function createTransitSystem(scene) {
 
         for (let lineIndex = 0; lineIndex < cars.length; lineIndex++) {
           const { id, k, meta } = cars[lineIndex];
+          const cycleOffset = (lineCycleOffset + k) % 2;
+          const initialRaw = cycleOffset <= 1 ? cycleOffset : 2 - cycleOffset;
+          const initialLinearU = THREE.MathUtils.clamp((initialRaw - 0.08) / 0.84, 0, 1);
+          const initialU = initialLinearU * initialLinearU * (3 - 2 * initialLinearU);
           const mesh = new THREE.Object3D();
           cablecars.push({
             id,
@@ -397,9 +403,10 @@ export function createTransitSystem(scene) {
             accentMesh,
             accentIndex,
             lineIndex,
-            phase: k * Math.PI,
-            cycle: (k * 0.5) % 2,
-            u: k,
+            cycleOffset,
+            phase: cycleOffset * Math.PI,
+            cycle: cycleOffset,
+            u: initialU,
             yaw: 0,
             lastPoseU: Number.NaN,
             lastPoseSwayTime: Number.NaN,
@@ -492,7 +499,7 @@ export function createTransitSystem(scene) {
     // Update all 4 swaying Sky Cable Cars (Teleférico Gondolas)
     let gondolaSharedDirty = false;
     for (const cc of cablecars) {
-      const cycle = (time / CABLE_CYCLE + cc.phase / (Math.PI * 2)) % 2;
+      const cycle = (((time / CABLE_CYCLE + cc.cycleOffset) % 2) + 2) % 2;
       cc.cycle = cycle;
       // Smooth sine-eased motion with brief terminal pause
       const raw = cycle <= 1 ? cycle : 2 - cycle;
