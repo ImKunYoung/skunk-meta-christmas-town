@@ -43,7 +43,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   </div>
   <div id="meeting-lock-banner" class="meeting-lock-banner" hidden>
     <svg class="meeting-lock-banner-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <p id="meeting-lock-banner-text" class="meeting-lock-banner-text"></p>
+    <p id="meeting-lock-banner-text" class="meeting-lock-banner-text" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
   <div id="meeting-slide-body" class="meeting-slide-body" role="tabpanel" aria-labelledby="meeting-slide-toggle" tabindex="0" hidden>
     <div class="meeting-slide-deck-actions reflow-row">
@@ -150,7 +150,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   <div id="meeting-notes-body" class="meeting-notes-body" role="tabpanel" aria-labelledby="meeting-notes-toggle" hidden>
     <div class="meeting-notes-header reflow-row">
       <p id="meeting-notes-meta" class="meeting-notes-meta"></p>
-      <span id="meeting-notes-save-state" class="meeting-notes-save-state" hidden></span>
+      <span id="meeting-notes-save-state" class="meeting-notes-save-state" role="status" aria-live="polite" aria-atomic="true"></span>
     </div>
     <label for="meeting-notes-title-input" class="meeting-notes-field">
       <span class="meeting-notes-field-label" data-i18n="meeting.notesTitleLabel">Title</span>

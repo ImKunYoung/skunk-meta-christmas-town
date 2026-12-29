@@ -271,9 +271,9 @@
   align-items: center;
   gap: 5px;
   transform: translate(-6px, -6px);
+  will-change: transform;
   transition:
-    left 45ms linear,
-    top 45ms linear,
+    transform 45ms linear,
     opacity 180ms ease;
 }
 .meeting-slide-pointer-dot {
@@ -886,6 +886,21 @@
   border-color: #f5a62388;
   color: #ffda98;
 }
+.meeting-notes-save-state[data-state="offline"] {
+  background: #2b2238;
+  border-color: #c79cff88;
+  color: #e4d2ff;
+}
+.meeting-notes-save-state[data-state="conflict"] {
+  background: #3a1724;
+  border-color: #ff7c9c99;
+  color: #ffd0dc;
+}
+.meeting-notes-save-state:empty {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
 .meeting-notes-save-state[hidden] {
   display: none;
 }
@@ -899,6 +914,11 @@
   font-size: 11px;
   font-weight: 600;
   line-height: 1.35;
+}
+.meeting-notes-lock-notice:empty {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .meeting-notes-lock-notice[hidden] {
   display: none;

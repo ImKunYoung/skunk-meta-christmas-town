@@ -375,6 +375,147 @@ test('host chatPaused blocks non-host room and nearby chat with chat_paused, per
   assert.equal(guest2Chat.text, 'Thanks!');
 });
 
+test('host chatPaused blocks non-host room and nearby chat_edit while preserving DM, host, and promoted-host edits', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.stop());
+
+  const host = connectClient(srv.wsOrigin, srv.origin, 'edit-pause-hall');
+  const guest1 = connectClient(srv.wsOrigin, srv.origin, 'edit-pause-hall');
+  const guest2 = connectClient(srv.wsOrigin, srv.origin, 'edit-pause-hall');
+  t.after(() => host.close(true));
+  t.after(() => guest1.close(true));
+  t.after(() => guest2.close(true));
+
+  await host.ready();
+  host.send({ type: 'join', name: 'HostElena' });
+  const hostWelcome = await host.nextPacket((p) => p.type === 'welcome');
+
+  await guest1.ready();
+  guest1.send({ type: 'join', name: 'GuestMateo' });
+  const g1Welcome = await guest1.nextPacket((p) => p.type === 'welcome');
+
+  await guest2.ready();
+  guest2.send({ type: 'join', name: 'GuestSofia' });
+  const g2Welcome = await guest2.nextPacket((p) => p.type === 'welcome');
+
+  // Send room, nearby, and DM messages before pausing chat
+  host.send({ type: 'chat', text: 'Host schedule', scope: 'room' });
+  const hostRoomMsg = await host.nextPacket(
+    (p) => p.type === 'chat' && p.id === hostWelcome.self.id,
+  );
+  await guest1.nextPacket((p) => p.type === 'chat' && p.messageId === hostRoomMsg.messageId);
+  await guest2.nextPacket((p) => p.type === 'chat' && p.messageId === hostRoomMsg.messageId);
+
+  guest1.send({ type: 'chat', text: 'before pause room', scope: 'room' });
+  const guestRoomMsg = await guest1.nextPacket(
+    (p) => p.type === 'chat' && p.text === 'before pause room',
+  );
+  await host.nextPacket((p) => p.type === 'chat' && p.messageId === guestRoomMsg.messageId);
+  await guest2.nextPacket((p) => p.type === 'chat' && p.messageId === guestRoomMsg.messageId);
+
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  guest1.send({ type: 'chat', text: 'before pause nearby', scope: 'nearby' });
+  const guestNearbyMsg = await guest1.nextPacket(
+    (p) => p.type === 'chat' && p.text === 'before pause nearby',
+  );
+  await guest2.nextPacket((p) => p.type === 'chat' && p.messageId === guestNearbyMsg.messageId);
+
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  guest1.send({ type: 'chat', text: 'before pause dm', to: g2Welcome.self.id });
+  const guestDmMsg = await guest1.nextPacket(
+    (p) => p.type === 'chat' && p.dm === true && p.text === 'before pause dm',
+  );
+  await guest2.nextPacket((p) => p.type === 'chat' && p.messageId === guestDmMsg.messageId);
+
+  // Host pauses room chat
+  host.send({ type: 'room_settings', chatPaused: true });
+  await Promise.all([
+    host.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.chatPaused === true),
+    guest1.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.chatPaused === true),
+    guest2.nextPacket((p) => p.type === 'room_settings' && p.roomSettings.chatPaused === true),
+  ]);
+
+  // Non-host editing another peer's message still gets edit_forbidden (ownership checked first)
+  guest1.send({ type: 'chat_edit', messageId: hostRoomMsg.messageId, text: 'Not mine' });
+  const forbiddenErr = await guest1.nextPacket((p) => p.type === 'chat_error');
+  assert.equal(forbiddenErr.code, 'edit_forbidden');
+  assert.equal(forbiddenErr.messageId, hostRoomMsg.messageId);
+
+  // Non-host room chat_edit is blocked with chat_paused and not broadcast
+  guest1.send({
+    type: 'chat_edit',
+    messageId: guestRoomMsg.messageId,
+    text: 'edited room while paused',
+  });
+  const roomEditErr = await guest1.nextPacket((p) => p.type === 'chat_error');
+  assert.equal(roomEditErr.code, 'chat_paused');
+  assert.equal(roomEditErr.messageId, guestRoomMsg.messageId);
+  await assert.rejects(
+    () => guest2.nextPacket((p) => p.type === 'chat_edit', 250),
+    /Timed out waiting for WebSocket packet/,
+  );
+
+  // Non-host nearby chat_edit is blocked with chat_paused and not broadcast
+  guest1.send({
+    type: 'chat_edit',
+    messageId: guestNearbyMsg.messageId,
+    text: 'edited nearby while paused',
+  });
+  const nearbyEditErr = await guest1.nextPacket((p) => p.type === 'chat_error');
+  assert.equal(nearbyEditErr.code, 'chat_paused');
+  assert.equal(nearbyEditErr.messageId, guestNearbyMsg.messageId);
+  await assert.rejects(
+    () => guest2.nextPacket((p) => p.type === 'chat_edit', 250),
+    /Timed out waiting for WebSocket packet/,
+  );
+
+  // Non-host DM chat_edit still succeeds while chatPaused is true
+  guest1.send({
+    type: 'chat_edit',
+    messageId: guestDmMsg.messageId,
+    text: 'edited dm while paused',
+  });
+  const [g1DmEdit, g2DmEdit] = await Promise.all([
+    guest1.nextPacket((p) => p.type === 'chat_edit' && p.messageId === guestDmMsg.messageId),
+    guest2.nextPacket((p) => p.type === 'chat_edit' && p.messageId === guestDmMsg.messageId),
+  ]);
+  assert.equal(g1DmEdit.text, 'edited dm while paused');
+  assert.equal(g2DmEdit.text, 'edited dm while paused');
+
+  // Host room chat_edit still succeeds while chatPaused is true
+  host.send({
+    type: 'chat_edit',
+    messageId: hostRoomMsg.messageId,
+    text: 'Host schedule updated',
+  });
+  const [hostEdit, g2HostEdit] = await Promise.all([
+    host.nextPacket((p) => p.type === 'chat_edit' && p.messageId === hostRoomMsg.messageId),
+    guest2.nextPacket((p) => p.type === 'chat_edit' && p.messageId === hostRoomMsg.messageId),
+  ]);
+  assert.equal(hostEdit.text, 'Host schedule updated');
+  assert.equal(g2HostEdit.text, 'Host schedule updated');
+
+  // Host disconnects -> guest1 becomes host and can edit their prior room message while still paused
+  await host.close(true);
+  const promoted = await guest1.nextPacket(
+    (p) => p.type === 'room_settings' && p.roomSettings.isHost === true,
+  );
+  assert.equal(promoted.roomSettings.chatPaused, true);
+
+  guest1.send({
+    type: 'chat_edit',
+    messageId: guestRoomMsg.messageId,
+    text: 'edited after becoming host',
+  });
+  const promotedEdit = await guest2.nextPacket(
+    (p) =>
+      p.type === 'chat_edit' &&
+      p.messageId === guestRoomMsg.messageId &&
+      p.id === g1Welcome.self.id,
+  );
+  assert.equal(promotedEdit.text, 'edited after becoming host');
+});
+
 test('public auto-overflow rooms ignore micsLocked and chatPaused updates', async (t) => {
   const srv = await startTestServer();
   t.after(() => srv.stop());
