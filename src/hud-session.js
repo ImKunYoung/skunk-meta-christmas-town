@@ -243,6 +243,7 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
           meetingPolls: snapshot.meetingPolls ?? null,
           meetingTimers: snapshot.meetingTimers ?? null,
           meetingNotes: snapshot.meetingNotes ?? null,
+          meetingWhiteboards: snapshot.meetingWhiteboards ?? null,
           serverNow: snapshot.serverNow ?? null,
           receivedAt,
         }
@@ -254,12 +255,9 @@ export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
     if (!packet || typeof packet !== 'object') return false;
     const spotId =
       typeof packet.spotId === 'string' && packet.spotId ? packet.spotId : '__unknown__';
-    if (packet.type === 'meeting_notes') {
+    if (packet.type === 'meeting_notes' || packet.type === 'meeting_pointer') {
       for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
-        if (
-          queuedPackets[i].spotId === spotId &&
-          queuedPackets[i].packet?.type === 'meeting_notes'
-        ) {
+        if (queuedPackets[i].spotId === spotId && queuedPackets[i].packet?.type === packet.type) {
           queuedPackets.splice(i, 1);
         }
       }
@@ -446,6 +444,7 @@ export function shouldIgnoreWorldWheelTarget(
     meetingSlideBody = null,
     meetingTimerBody = null,
     meetingPollBody = null,
+    meetingBoardBody = null,
     hudStack = null,
     isHudStackScrollable = undefined,
   } = {},
@@ -459,7 +458,8 @@ export function shouldIgnoreWorldWheelTarget(
   if (
     (meetingSlideBody && !meetingSlideBody.hidden && meetingSlideBody.contains?.(target)) ||
     (meetingTimerBody && !meetingTimerBody.hidden && meetingTimerBody.contains?.(target)) ||
-    (meetingPollBody && !meetingPollBody.hidden && meetingPollBody.contains?.(target))
+    (meetingPollBody && !meetingPollBody.hidden && meetingPollBody.contains?.(target)) ||
+    (meetingBoardBody && !meetingBoardBody.hidden && meetingBoardBody.contains?.(target))
   ) {
     return true;
   }
@@ -1406,6 +1406,8 @@ export function createHudSession(bridge) {
           triggerMeetingPollAction,
           triggerMeetingTimerAction,
           triggerMeetingNotesAction,
+          triggerMeetingWhiteboardAction,
+          triggerMeetingPointerAction,
           clearInput,
           checkInteractions,
           playBell,
@@ -4116,6 +4118,23 @@ export function createHudSession(bridge) {
       offlineTitleKey: 'meeting.notesLabel',
       offlineDedupeKey: 'meeting-notes',
     });
+  }
+
+  function triggerMeetingWhiteboardAction(spotId, payload) {
+    const allowHostClear = payload?.action === 'clear' && Boolean(roomSettings.isHost);
+    return sendMeetingActionPacket('meeting_whiteboard', spotId, payload, {
+      allowWhenLocked: allowHostClear,
+      offlineTitleKey: 'meeting.boardLabel',
+      offlineDedupeKey: 'meeting-whiteboard',
+    });
+  }
+
+  function triggerMeetingPointerAction(spotId, payload) {
+    if (!spotId || !payload || typeof payload !== 'object') return false;
+    if (payload.action !== 'hide' && isMeetingSlideLockedByOther(spotId)) return false;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({ type: 'meeting_pointer', spotId, ...payload }));
+    return true;
   }
 
   function showMutedSpeechWarning(mode) {
@@ -9835,6 +9854,7 @@ export function createHudSession(bridge) {
       meetingPolls: packet.meetingPolls,
       meetingTimers: packet.meetingTimers,
       meetingNotes: packet.meetingNotes,
+      meetingWhiteboards: packet.meetingWhiteboards,
       serverNow: packet.serverNow,
       receivedAt: Date.now(),
     };
@@ -10835,6 +10855,8 @@ export function createHudSession(bridge) {
         case 'meeting_poll':
         case 'meeting_timer':
         case 'meeting_notes':
+        case 'meeting_whiteboard':
+        case 'meeting_pointer':
           handleMeetingPacket(packet);
           break;
         case 'chat_rate_limited':
@@ -11530,6 +11552,8 @@ export function createHudSession(bridge) {
         event.target instanceof Node &&
         (chatLog.contains(event.target) ||
           chatMentionPopover?.contains(event.target) ||
+          (!meetingRuntime?.getBoardBodyEl?.()?.hidden &&
+            meetingRuntime?.getBoardBodyEl?.()?.contains?.(event.target)) ||
           shouldIgnoreWorldWheelTarget(event.target, {
             meetingSlideBody: meetingRuntime?.getSlideBodyEl?.() ?? null,
             meetingTimerBody: meetingRuntime?.getTimerBodyEl?.() ?? null,
