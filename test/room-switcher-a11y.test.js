@@ -567,3 +567,73 @@ test('setFieldErrorState routes assertive announcements with forceRepeat, respec
   setFieldErrorState({ input, errorEl, message: null, announcer });
   assert.deepEqual(resets, ['visitor-name-error']);
 });
+
+test('createRoomChipReconciler renders star/remove action buttons and restores focus when a saved chip is removed', () => {
+  const { doc, makeEl } = createMockDom();
+  const roomList = makeEl('div', 'room-favorites-list');
+  const summary = makeEl('summary');
+  doc.body.append(summary, roomList);
+
+  const selected = [];
+  const starred = new Set(['team-fiesta', 'design-crit']);
+  let rooms = [
+    { id: 'team-fiesta', players: 4, capacity: 24, isFavorite: true },
+    { id: 'design-crit', players: 0, capacity: 24, isFavorite: true, isIdle: true },
+  ];
+
+  const reconciler = createRoomChipReconciler({
+    roomList,
+    focusFallback: summary,
+    onSelect: (id) => selected.push(id),
+    onToggleFavorite: (id) => {
+      if (starred.has(id)) starred.delete(id);
+      else starred.add(id);
+      rooms = rooms.filter((r) => starred.has(r.id));
+      reconciler.render(rooms, 'main');
+    },
+    onRemove: (id) => {
+      starred.delete(id);
+      rooms = rooms.filter((r) => r.id !== id);
+      reconciler.render(rooms, 'main');
+    },
+    isFavorite: (id) => starred.has(id),
+    formatRoomName: (id) => `Room ${id}`,
+    getFullLabel: () => 'Full',
+    doc,
+  });
+
+  reconciler.render(rooms, 'main');
+  assert.equal(roomList.childNodes.length, 2);
+
+  const [fiestaItem, critItem] = roomList.childNodes;
+  assert.equal(fiestaItem.classList.contains('room-chip-item'), true);
+  assert.equal(critItem.classList.contains('is-idle'), true);
+
+  const [fiestaStar, fiestaChip, fiestaRemove] = fiestaItem.childNodes;
+  const [critStar, critChip, critRemove] = critItem.childNodes;
+  assert.equal(fiestaStar.getAttribute('aria-pressed'), 'true');
+  assert.equal(fiestaStar.getAttribute('aria-label'), 'Unfavorite Room team-fiesta');
+  assert.equal(fiestaRemove.getAttribute('aria-label'), 'Remove Room team-fiesta');
+  assert.match(critChip.textContent, /0\/24/);
+
+  // Clicking chip selects the room.
+  fiestaChip.click();
+  assert.deepEqual(selected, ['team-fiesta']);
+
+  // Focusing the remove button and activating it moves focus to the surviving adjacent chip.
+  fiestaRemove.focus();
+  fiestaRemove.click();
+  assert.equal(roomList.childNodes.length, 1);
+  assert.equal(
+    doc.activeElement,
+    critChip,
+    'removing focused chip must move focus to adjacent chip',
+  );
+
+  // Focusing the star button on the last chip and unstarring moves focus to focusFallback.
+  critStar.focus();
+  critStar.click();
+  assert.equal(roomList.childNodes.length, 0);
+  assert.equal(doc.activeElement, summary, 'emptying list must restore focus to fallback');
+  assert.ok(critRemove);
+});

@@ -139,6 +139,10 @@ const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
 const SPEAKING_INTERVAL = 120;
 const SPEAKING_BURST = 4;
+const VOICE_CAPTION_INTERVAL = 250;
+const VOICE_CAPTION_BURST = 6;
+const VOICE_CAPTION_MAX_LENGTH = 240;
+const VOICE_CAPTION_RAW_MAX_LENGTH = 1024;
 const MIC_INTERVAL = 250;
 const MIC_BURST = 4;
 const STATUS_INTERVAL = 400;
@@ -200,7 +204,7 @@ const ROOM_IDLE_TTL_MS = 5_000;
 const JOIN_RATE_INTERVAL_MS = 2_000;
 const JOIN_RATE_BURST = 8;
 const MAX_JOIN_RATE_ENTRIES = 1_024;
-const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
+export const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
 const INVITE_RING_RADII = [0.9, 1.35, 1.85, 2.4, 3.0, 3.5];
 const INVITE_RING_SAMPLES = 16;
@@ -221,11 +225,11 @@ function samePose(player, x, north, floor, angle, sitting = Boolean(player.sitti
   );
 }
 
-function createTokenBucket(burst, interval, updatedAt, tokens = burst) {
+export function createTokenBucket(burst, interval, updatedAt, tokens = burst) {
   return { burst, interval, tokens, updatedAt };
 }
 
-function refillTokenBucket(bucket, now = performance.now()) {
+export function refillTokenBucket(bucket, now = performance.now()) {
   const elapsed = Math.max(0, now - bucket.updatedAt);
   bucket.tokens = Math.min(bucket.burst, bucket.tokens + elapsed / bucket.interval);
   bucket.updatedAt = now;
@@ -240,7 +244,7 @@ function takeToken(bucket) {
   bucket.tokens -= 1;
 }
 
-function consumeToken(bucket, now = performance.now()) {
+export function consumeToken(bucket, now = performance.now()) {
   if (!hasToken(bucket, now)) return false;
   takeToken(bucket);
   return true;
@@ -249,6 +253,18 @@ function consumeToken(bucket, now = performance.now()) {
 function text(value, max) {
   if (typeof value !== 'string' || value.length > max) return '';
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
+}
+
+function sanitizeVoiceCaptionText(value) {
+  if (typeof value !== 'string' || value.length > VOICE_CAPTION_RAW_MAX_LENGTH) return '';
+  const cleaned = value
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > VOICE_CAPTION_MAX_LENGTH
+    ? cleaned.slice(0, VOICE_CAPTION_MAX_LENGTH).trimEnd()
+    : cleaned;
 }
 
 function sanitizePasscode(value) {
@@ -314,7 +330,7 @@ function isLoopback(ip) {
   return ip === '127.0.0.1' || ip === '::1';
 }
 
-function resolveClientIp(req, proxied, forwardedIpHeader) {
+export function resolveClientIp(req, proxied, forwardedIpHeader) {
   const remote = normalizeIp(req.socket?.remoteAddress) || 'unknown';
   if (!proxied || !isLoopback(remote) || !forwardedIpHeader) return remote;
   const raw = req.headers[forwardedIpHeader];
@@ -2544,6 +2560,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           move: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
           correction: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
           speaking: createTokenBucket(SPEAKING_BURST, SPEAKING_INTERVAL, now),
+          voiceCaption: createTokenBucket(VOICE_CAPTION_BURST, VOICE_CAPTION_INTERVAL, now),
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
           status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
@@ -3057,6 +3074,38 @@ export function attachRoom(http, publicOrigin, options = {}) {
       relayVoiceFrame(players, socket, peer, data, computeDirectionalVoiceVolume);
     }
 
+    function handleVoiceCaption(socket, peer, message) {
+      if (!peer?.player.mic || peer.player.quietMode) return;
+      if (micsLocked && !isRoomHost(peer)) return;
+      if (!consumeToken(peer.rateLimits.voiceCaption)) return;
+      const captionText = sanitizeVoiceCaptionText(message.text);
+      if (!captionText) return;
+      const payload = {
+        type: 'voice_caption',
+        id: peer.player.id,
+        text: captionText,
+        isFinal: Boolean(message.isFinal),
+      };
+      if (Number.isInteger(message.seq) && message.seq >= 0) {
+        payload.seq = message.seq;
+      }
+      const spotlightZone = peer.spotlightVoiceZone ?? null;
+      if (spotlightZone?.id) {
+        payload.spotlightZoneId = spotlightZone.id;
+      }
+      const encoded = JSON.stringify(payload);
+      forEachNearbyPeer(
+        players,
+        socket,
+        peer,
+        (target) => {
+          send(target, encoded);
+        },
+        MAX_BACKLOG,
+        computeDirectionalVoiceVolume,
+      );
+    }
+
     function resolveNearbyMeetingSpot(player, requestedSpotId) {
       if (requestedSpotId !== undefined) {
         if (typeof requestedSpotId !== 'string' || !requestedSpotId) return null;
@@ -3099,7 +3148,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return spot;
     }
 
-    function authorizeMeetingDeckByToken(spotId, sessionToken, { allowHostBypass = false } = {}) {
+    function authorizeMeetingDeckByToken(
+      spotId,
+      sessionToken,
+      { allowHostBypass = false, consumeRateLimit = true } = {},
+    ) {
       const entry = findPeerBySessionToken(sessionToken);
       if (!entry) return { ok: false, response: { status: 401, error: 'unauthorized' } };
       const { peer } = entry;
@@ -3112,10 +3165,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
       ) {
         return { ok: false, response: { status: 403, error: 'presenter_locked' } };
       }
-      if (!consumeToken(peer.rateLimits.meetingDeck)) {
+      const allowed = consumeRateLimit
+        ? consumeToken(peer.rateLimits.meetingDeck)
+        : hasToken(peer.rateLimits.meetingDeck);
+      if (!allowed) {
         return { ok: false, response: { status: 429, error: 'rate_limited' } };
       }
       return { ok: true, peer, spot };
+    }
+
+    function authorizeMeetingDeckUpload(spotId, sessionToken) {
+      const auth = authorizeMeetingDeckByToken(spotId, sessionToken, { consumeRateLimit: false });
+      return auth.ok ? { status: 200 } : auth.response;
     }
 
     function handleMeetingSlide(peer, message) {
@@ -3782,6 +3843,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
             speaking: peer.player.speaking,
           });
         }
+      }
+      if (message.type === 'voice_caption') {
+        handleVoiceCaption(socket, peer, message);
       }
       if (message.type === 'quiet_mode' && typeof message.enabled === 'boolean') {
         const nextQuiet = message.enabled;
@@ -4801,6 +4865,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       remove,
       relayVoice,
       handleMessage,
+      authorizeMeetingDeckUpload,
       uploadMeetingDeck,
       resetMeetingDeckByToken,
       getMeetingDeckAsset,
@@ -5425,6 +5490,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return { ok: true, room };
   }
 
+  function authorizeMeetingDeckUpload({ roomId, spotId, sessionToken }) {
+    const resolved = resolveMeetingDeckRoom(roomId);
+    if (!resolved.ok) return resolved.response;
+    return resolved.room.authorizeMeetingDeckUpload(spotId, sessionToken);
+  }
+
   function uploadMeetingDeck({ roomId, spotId, sessionToken, body }) {
     if (typeof sessionToken !== 'string' || !sessionToken.trim()) {
       return { status: 401, error: 'unauthorized' };
@@ -5460,6 +5531,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   return {
     close,
     getRoomsSummary,
+    authorizeMeetingDeckUpload,
     uploadMeetingDeck,
     resetMeetingDeck,
     getMeetingDeckAsset,
