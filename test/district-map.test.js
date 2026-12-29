@@ -1357,8 +1357,6 @@ test('District Map enables Warp button on all 10 transit pins and invokes onTele
     const copyBtn = byId.get('map-detail-copy-link');
     const transitPins = byId.get('modal-map-transit').children;
     assert.equal(transitPins.length, expectedPlatforms.length);
-    // Infill trolley stops (northwest/south) are runtime platforms without a linked station spot.
-    const unlinkedPlatformIds = new Set(['trolley:northwest', 'trolley:south']);
 
     for (const pin of transitPins) {
       const platformId = pin.getAttribute('data-pin-id');
@@ -1372,8 +1370,8 @@ test('District Map enables Warp button on all 10 transit pins and invokes onTele
       );
       assert.equal(
         copyBtn.hidden,
-        unlinkedPlatformIds.has(platformId),
-        `Copy link visibility for transit pin ${platformId} must follow linked station spot presence`,
+        false,
+        `Copy link button must be visible for linked transit pin ${platformId}`,
       );
       warpBtn.dispatchEvent({ type: 'click' });
     }
@@ -1559,7 +1557,9 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
       'trolley:central': 'grand-central-station',
       'trolley:east': 'station-mirador-este',
       'trolley:north': 'station-panteon-norte',
+      'trolley:northwest': 'station-acantilado-noroeste',
       'trolley:west': 'station-mercado-oeste',
+      'trolley:south': 'station-puerta-sur',
       'teleferico-norte:start': 'station-crown-hub',
       'teleferico-norte:end': 'station-mirador-estrellas',
       'teleferico-este:start': 'station-crown-hub',
@@ -1571,36 +1571,27 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const detailMeta = byId.get('map-detail-meta');
     const detailExtra = byId.get('map-detail-extra');
 
-    const stationTypeLabels = new Set([t('map.trolleyStation'), t('map.cableCarTerminal')]);
     for (const pin of transitPins) {
       const platformId = pin.getAttribute('data-pin-id');
       const linkedStationId = expectedStationByPlatform[platformId];
+      assert.ok(linkedStationId, `expected linked station spot for ${platformId}`);
       pin.dispatchEvent({ type: 'click' });
       assert.equal(byId.get('map-detail-card').hidden, false);
       assert.equal(warpBtn.hidden, false);
       assert.equal(waypointBtn.hidden, false);
-      if (linkedStationId) {
-        assert.equal(copyBtn.hidden, false);
-        assert.ok(detailMeta.children.some((c) => c.textContent === t('map.undiscovered')));
-        assert.ok(
-          detailExtra.textContent === t('map.trolleyStation') ||
-            detailExtra.textContent === t('map.cableCarTerminal'),
-          `expected station type in detailExtra, got: ${detailExtra.textContent}`,
-        );
-        copyBtn.dispatchEvent({ type: 'click' });
-        assert.equal(
-          copiedLinks.at(-1)?.spotId,
-          linkedStationId,
-          `Copy link for ${platformId} must use linked station spotId`,
-        );
-      } else {
-        // Unlinked infill platform: station type is shown as the status, and no Copy link.
-        assert.equal(copyBtn.hidden, true);
-        assert.ok(
-          detailMeta.children.some((c) => stationTypeLabels.has(c.textContent)),
-          `expected station type in detail meta for ${platformId}`,
-        );
-      }
+      assert.equal(copyBtn.hidden, false);
+      assert.ok(detailMeta.children.some((c) => c.textContent === t('map.undiscovered')));
+      assert.ok(
+        detailExtra.textContent === t('map.trolleyStation') ||
+          detailExtra.textContent === t('map.cableCarTerminal'),
+        `expected station type in detailExtra, got: ${detailExtra.textContent}`,
+      );
+      copyBtn.dispatchEvent({ type: 'click' });
+      assert.equal(
+        copiedLinks.at(-1)?.spotId,
+        linkedStationId,
+        `Copy link for ${platformId} must use linked station spotId`,
+      );
     }
 
     // Discovering the currently selected hub updates both detail card and .transit-pin state
@@ -1617,7 +1608,7 @@ test('unified transit hub pins show discovery status, station type, Warp, Waypoi
     const crownSpot = spots.find((s) => s.id === 'station-crown-hub');
     const crownTitle = localizeSpot(crownSpot).name;
     const journalBtns = byId.get('journal-list').querySelectorAll('.journal-item-btn');
-    assert.equal(journalBtns.length, 62, 'Exploration Journal must keep all 62 landmarks');
+    assert.equal(journalBtns.length, 64, 'Exploration Journal must keep all 64 landmarks');
     const crownJournalBtn = journalBtns.find(
       (btn) => btn.querySelector('.journal-item-title')?.textContent === crownTitle,
     );
