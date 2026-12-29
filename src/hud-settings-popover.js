@@ -1,10 +1,19 @@
+import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
+import { clampLookSensitivity, saveCameraSettings } from './camera-settings.js';
+import { setElementDisabled } from './focus.js';
+import { saveGraphicsSettings } from './graphics.js';
+import { createSettingsTabsController } from './hud-controls.js';
 import { mountTemplateRoot } from './hud-template-mount.js';
+import { getLocale, t } from './i18n-core.js';
 import { formatPttKeyLabel, parseSavedPttKey, validatePttKeyEvent } from './ptt-key.js';
 
-export { createMicLevelRenderer } from './audio-check-ui.js';
-export { clampLookSensitivity, saveCameraSettings } from './camera-settings.js';
-export { saveGraphicsSettings } from './graphics.js';
-export { createSettingsTabsController } from './hud-controls.js';
+export {
+  clampLookSensitivity,
+  createMicLevelRenderer,
+  createSettingsTabsController,
+  saveCameraSettings,
+  saveGraphicsSettings,
+};
 
 export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover" role="group" aria-label="Settings menu" data-i18n-aria-label="hud.settingsGroupAria">
   <div class="settings-tabs" role="tablist" aria-label="Settings sections" data-i18n-aria-label="hud.settingsTabsAria">
@@ -386,5 +395,690 @@ export function createPttKeyController({
     stopCapture,
     handleKeyDown,
     isCapturing: () => capturing,
+  };
+}
+
+export function createHudSettingsPopoverController(bridge) {
+  const {
+    doc = typeof document !== 'undefined' ? document : null,
+    get,
+    audioSettings,
+    audioSettingsSummary,
+    motionButton,
+    coarsePointer,
+    applyStaticLocale,
+    bindLocaleButton,
+    cocoAudio,
+    audioStorageKeys,
+    musicDuckingStorageKey,
+    writeStorage,
+    getLocalStorage,
+    getSelf,
+    getSocket,
+    getWorld,
+    getVoice,
+    getVoiceInitPromise,
+    initVoiceForConnection,
+    getVoiceVolume,
+    setVoiceVolume,
+    getLookSensitivity,
+    setLookSensitivity,
+    getInvertY,
+    setInvertY,
+    getGraphicsSettings,
+    setGraphicsSettings,
+    getSavedAudioProcessing,
+    setSavedAudioProcessing,
+    getSavedMicMode,
+    getActivePttKey,
+    getActivePttKeyLabel,
+    applyPttKeySelection,
+    applyMicModeSelection,
+    applyMicDeviceSelection,
+    applyOutputDevice,
+    runSpeakerTest,
+    getSpeakerStatusKey,
+    populateAudioDeviceSelect,
+    getMusicDuckingEnabled,
+    setMusicDuckingEnabled,
+    getMusicDuckingActive,
+    syncMusicDucking,
+    getQuietMode,
+    setQuietMode,
+    getLiveCaptionsEnabled,
+    setLiveCaptionsEnabled,
+    getCaptionLanguage,
+    setCaptionLanguage,
+    getCaptionLanguageError,
+    getCharacterShortcutsEnabled,
+    setCharacterShortcuts,
+    getPhotoMode,
+    setPhotoMode,
+    getRespawnEnabled,
+    getBackgroundAlerts,
+    ensureBackgroundAlerts,
+    handleAudioToggleClick,
+    toggleCameraView,
+    requestTeleport,
+    overlayManager,
+    activeSpeakerHud,
+    soloBannerController,
+    clearDeferredOnboarding,
+    ensureOnboardingChecklist,
+    getOnboardingBodyScrollObserver,
+    focusWorld,
+    releaseHudFocus,
+    announcer,
+    renderMicTestUI,
+    renderSpeakerStatus,
+  } = bridge;
+
+  const popoverEl = mountSettingsPopover(audioSettings);
+  if (popoverEl && getLocale() !== 'en') {
+    applyStaticLocale(popoverEl);
+  }
+
+  const settingsTabGeneral = get('settings-tab-general');
+  const settingsTabAudio = get('settings-tab-audio');
+  const settingsTabDisplay = get('settings-tab-display');
+  const settingsPanelGeneral = get('settings-panel-general');
+  const settingsDesktopAlertsButton = get('settings-desktop-alerts-toggle');
+  const settingsDesktopAlertsLabel = get('settings-desktop-alerts-label');
+  const settingsDesktopAlertsStatus = get('settings-desktop-alerts-status');
+  const settingsCaptionsButton = get('settings-captions-toggle');
+  const settingsCaptionsLabel = get('settings-captions-label');
+  const settingsCaptionsNote = get('settings-captions-note');
+  const settingsCaptionLanguageSelect = get('settings-caption-language');
+  const settingsCaptionLanguageError = get('settings-caption-language-error');
+  const settingsPanelAudio = get('settings-panel-audio');
+  const settingsPanelDisplay = get('settings-panel-display');
+  const settingsRespawnButton = get('settings-respawn');
+  const navPadToggle = get('nav-pad-toggle');
+  const controlsHelpToggle = get('controls-help-toggle');
+  const onboardingReplayToggle = get('onboarding-replay-toggle');
+  const settingsCameraButton = get('settings-camera-toggle');
+  const settingsCameraLabel = get('settings-camera-label');
+  const settingsPhotoButton = get('settings-photo-toggle');
+  const settingsPhotoLabel = get('settings-photo-label');
+  const settingsAudioButton = get('settings-audio-toggle');
+  const settingsAudioLabel = get('settings-audio-label');
+  const settingsQuietButton = get('settings-quiet-toggle');
+  const settingsQuietLabel = get('settings-quiet-label');
+  const shortcutsButton = get('shortcuts-toggle');
+  const shortcutsLabel = get('shortcuts-label');
+  const micModeSelect = get('mic-mode');
+  const micDeviceSelect = get('mic-device');
+  const micTestToggle = get('mic-test-toggle');
+  const micTestLabel = get('mic-test-label');
+  const micLevelMeter = get('mic-level-meter');
+  const micLevelFill = get('mic-level-fill');
+  const micTestStatus = get('mic-test-status');
+  const voiceEchoCancellationInput = get('voice-echo-cancellation');
+  const voiceNoiseSuppressionInput = get('voice-noise-suppression');
+  const voiceAutoGainControlInput = get('voice-auto-gain-control');
+  const speakerDeviceSelect = get('speaker-device');
+  const speakerTestButton = get('speaker-test');
+  const speakerUnsupported = get('speaker-unsupported');
+  const speakerStatus = get('speaker-status');
+  const musicVolumeInput = get('music-volume');
+  const musicVolumeValue = get('music-volume-value');
+  const musicDuckingInput = get('music-ducking');
+  const musicDuckingStatus = get('music-ducking-status');
+  const sfxVolumeInput = get('sfx-volume');
+  const sfxVolumeValue = get('sfx-volume-value');
+  const voiceVolumeInput = get('voice-volume');
+  const voiceVolumeValue = get('voice-volume-value');
+  const lookSensitivityInput = get('look-sensitivity');
+  const lookSensitivityValue = get('look-sensitivity-value');
+  const invertYInput = get('invert-y');
+  const graphicsPresetSelect = get('graphics-preset');
+  const graphicsBloomInput = get('graphics-bloom');
+
+  bindLocaleButton?.(get('hud-locale-toggle'));
+  const hudMicLevelRenderer = createMicLevelRenderer([
+    { container: audioSettings, fill: micLevelFill, meter: micLevelMeter },
+  ]);
+  createSettingsTabsController({
+    initialTab: 'general',
+    tabs: [
+      { id: 'general', button: settingsTabGeneral, panel: settingsPanelGeneral },
+      { id: 'audio', button: settingsTabAudio, panel: settingsPanelAudio },
+      { id: 'display', button: settingsTabDisplay, panel: settingsPanelDisplay },
+    ],
+  });
+
+  function attachMotionButton() {
+    if (motionButton) {
+      settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
+    }
+  }
+  if (getSelf()) {
+    attachMotionButton();
+  }
+
+  function renderMusicDuckingStatus() {
+    if (!musicDuckingStatus) return;
+    const musicDuckingActive = Boolean(getMusicDuckingActive());
+    musicDuckingStatus.hidden = !musicDuckingActive;
+    musicDuckingStatus.textContent = musicDuckingActive ? t('hud.musicDuckingActive') : '';
+    if (musicDuckingActive) {
+      musicDuckingStatus.dataset.tone = 'active';
+    } else {
+      delete musicDuckingStatus.dataset.tone;
+    }
+  }
+
+  function syncVolumeControls() {
+    const musicPct = Math.round(cocoAudio.musicVolume * 100);
+    if (musicVolumeInput) musicVolumeInput.value = String(musicPct);
+    if (musicVolumeValue) musicVolumeValue.textContent = `${musicPct}%`;
+    if (musicDuckingInput) musicDuckingInput.checked = Boolean(getMusicDuckingEnabled());
+    renderMusicDuckingStatus();
+    const sfxPct = Math.round(cocoAudio.sfxVolume * 100);
+    if (sfxVolumeInput) sfxVolumeInput.value = String(sfxPct);
+    if (sfxVolumeValue) sfxVolumeValue.textContent = `${sfxPct}%`;
+    const voicePct = Math.round(getVoiceVolume() * 100);
+    if (voiceVolumeInput) voiceVolumeInput.value = String(voicePct);
+    if (voiceVolumeValue) voiceVolumeValue.textContent = `${voicePct}%`;
+    if (micModeSelect) micModeSelect.value = getSavedMicMode();
+  }
+
+  function syncCameraControls() {
+    const pct = Math.round(getLookSensitivity() * 100);
+    if (lookSensitivityInput) lookSensitivityInput.value = String(pct);
+    if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
+    if (invertYInput) invertYInput.checked = getInvertY();
+  }
+
+  function syncGraphicsControls() {
+    const graphicsSettings = getGraphicsSettings();
+    if (graphicsPresetSelect) graphicsPresetSelect.value = graphicsSettings.preset;
+    if (graphicsBloomInput) graphicsBloomInput.checked = graphicsSettings.bloom;
+  }
+
+  function syncAudioProcessingControls() {
+    const savedAudioProcessing = getSavedAudioProcessing();
+    if (voiceEchoCancellationInput) {
+      voiceEchoCancellationInput.checked = savedAudioProcessing.echoCancellation;
+    }
+    if (voiceNoiseSuppressionInput) {
+      voiceNoiseSuppressionInput.checked = savedAudioProcessing.noiseSuppression;
+    }
+    if (voiceAutoGainControlInput) {
+      voiceAutoGainControlInput.checked = savedAudioProcessing.autoGainControl;
+    }
+  }
+
+  function applyAudioProcessingChange(key, enabled) {
+    const nextValue = Boolean(enabled);
+    setSavedAudioProcessing({ ...getSavedAudioProcessing(), [key]: nextValue });
+    writeStorage(audioStorageKeys[key], String(nextValue));
+    syncAudioProcessingControls();
+    void getVoice()?.setAudioProcessing({ [key]: nextValue });
+  }
+
+  function syncHudMicModeOptionLabel(
+    label = coarsePointer.matches
+      ? t('hud.micModePttTouch')
+      : t('hud.micModePtt', { key: getActivePttKeyLabel() }),
+  ) {
+    const pttOption = micModeSelect?.querySelector('option[value="ptt"]');
+    if (pttOption) pttOption.textContent = label;
+  }
+
+  function updateAudioButton() {
+    const on = cocoAudio.active;
+    syncToggleButton(settingsAudioButton, {
+      pressed: on,
+      state: on ? 'on' : 'off',
+      label: t('hud.music'),
+      labelEl: settingsAudioLabel,
+      ariaLabel: null,
+    });
+  }
+
+  function updateQuietModeUI() {
+    const on = Boolean(getQuietMode());
+    syncToggleButton(settingsQuietButton, {
+      pressed: on,
+      state: on ? 'on' : 'off',
+      label: t('hud.quietMode'),
+      labelEl: settingsQuietLabel,
+      ariaLabel: null,
+    });
+  }
+
+  function updateLiveCaptionsUI() {
+    const on = Boolean(getLiveCaptionsEnabled());
+    const state = on ? 'on' : 'off';
+    const title = on ? t('hud.liveCaptionsOnTitle') : t('hud.liveCaptionsOffTitle');
+    syncToggleButton(settingsCaptionsButton, {
+      pressed: on,
+      state,
+      label: t('hud.liveCaptions'),
+      labelEl: settingsCaptionsLabel,
+      ariaLabel: null,
+      title,
+    });
+    if (settingsCaptionsNote) {
+      const supported =
+        typeof window !== 'undefined' &&
+        typeof (window.SpeechRecognition ?? window.webkitSpeechRecognition) === 'function';
+      settingsCaptionsNote.hidden = supported;
+      settingsCaptionsNote.textContent = t('hud.liveCaptionsUnsupportedCapture');
+    }
+    if (settingsCaptionLanguageSelect) {
+      settingsCaptionLanguageSelect.value = getCaptionLanguage?.() ?? 'auto';
+    }
+    if (settingsCaptionLanguageError) {
+      const errorMsg = getCaptionLanguageError?.() ?? '';
+      settingsCaptionLanguageError.textContent = errorMsg;
+      settingsCaptionLanguageError.hidden = !errorMsg;
+    }
+  }
+
+  function updateDesktopAlertsUI() {
+    const backgroundAlerts = getBackgroundAlerts();
+    if (!settingsDesktopAlertsButton || !backgroundAlerts) return;
+    const ui = backgroundAlerts.getUiState();
+    const label = t('hud.desktopAlerts');
+    syncToggleButton(settingsDesktopAlertsButton, {
+      pressed: ui.enabled,
+      state: ui.state,
+      label,
+      labelEl: settingsDesktopAlertsLabel,
+      ariaLabel: null,
+      title: ui.enabled ? t('hud.desktopAlertsOnTitle') : t('hud.desktopAlertsOffTitle'),
+    });
+    setElementDisabled(settingsDesktopAlertsButton, ui.disabled, {
+      doc,
+      candidates: [
+        settingsQuietButton,
+        micModeSelect,
+        settingsAudioButton,
+        settingsTabAudio,
+        audioSettingsSummary,
+      ],
+      fallback: focusWorld,
+    });
+    if (settingsDesktopAlertsStatus) {
+      if (ui.statusKey) {
+        settingsDesktopAlertsStatus.textContent = t(ui.statusKey);
+        if (ui.tone) settingsDesktopAlertsStatus.dataset.tone = ui.tone;
+        else delete settingsDesktopAlertsStatus.dataset.tone;
+        settingsDesktopAlertsStatus.hidden = false;
+      } else {
+        settingsDesktopAlertsStatus.textContent = '';
+        delete settingsDesktopAlertsStatus.dataset.tone;
+        settingsDesktopAlertsStatus.hidden = true;
+      }
+    }
+  }
+
+  function updateShortcutsUI() {
+    const on = Boolean(getCharacterShortcutsEnabled());
+    syncToggleButton(shortcutsButton, {
+      pressed: on,
+      state: on ? 'on' : 'off',
+      label: t('hud.shortcuts'),
+      labelEl: shortcutsLabel,
+      ariaLabel: null,
+    });
+  }
+
+  function updateCameraUI() {
+    const mode = getWorld()?.cameraMode ?? 'first-person';
+    const isThird = mode === 'third-person';
+    if (settingsCameraButton) {
+      settingsCameraButton.dataset.mode = mode;
+      syncToggleButton(settingsCameraButton, {
+        pressed: isThird,
+        label: t('hud.cameraThirdPerson'),
+        labelEl: settingsCameraLabel,
+        title: t('hud.cameraThirdPersonTitle'),
+        ariaLabel: null,
+      });
+    }
+  }
+
+  function syncSettingsPhotoButton() {
+    const photoAria = t('hud.photoModeAria');
+    const photoText = t('hud.photoMode');
+    if (settingsPhotoButton) {
+      settingsPhotoButton.setAttribute('aria-pressed', String(Boolean(getPhotoMode())));
+      settingsPhotoButton.setAttribute('aria-label', photoAria);
+      settingsPhotoButton.title = photoAria;
+    }
+    if (settingsPhotoLabel) {
+      settingsPhotoLabel.textContent = photoText;
+    }
+  }
+
+  function syncSettingsRespawnDisabled() {
+    if (!settingsRespawnButton) return;
+    const respawnEnabled = Boolean(getRespawnEnabled());
+    setElementDisabled(settingsRespawnButton, !respawnEnabled, {
+      doc,
+      candidates: [
+        controlsHelpToggle,
+        onboardingReplayToggle,
+        navPadToggle,
+        shortcutsButton,
+        settingsTabGeneral,
+        audioSettingsSummary,
+      ],
+      fallback: focusWorld,
+    });
+  }
+
+  function refreshLocaleDefaults() {
+    if (micDeviceSelect?.options[0]?.value === '') {
+      micDeviceSelect.options[0].textContent = t('hud.defaultMic');
+    }
+    if (speakerDeviceSelect?.options[0]?.value === '') {
+      speakerDeviceSelect.options[0].textContent = t('hud.defaultSpeaker');
+    }
+    if (speakerTestButton) {
+      speakerTestButton.textContent =
+        speakerTestButton.dataset.state === 'playing'
+          ? t('hud.speakerTestPlaying')
+          : t('hud.speakerTest');
+    }
+  }
+
+  function renderHudMicTestUI({ active, pending, noteText, tone }) {
+    if (!micTestToggle) return;
+    syncToggleButton(micTestToggle, {
+      pressed: active,
+      state: pending ? 'pending' : active ? 'on' : 'off',
+      label: t('hud.micTest'),
+      labelEl: micTestLabel,
+      ariaLabel: null,
+      describedBy: noteText ? 'mic-test-status' : null,
+    });
+    if (!micTestStatus) return;
+    if (!noteText) {
+      micTestStatus.hidden = true;
+      micTestStatus.textContent = '';
+      delete micTestStatus.dataset.tone;
+    } else {
+      micTestStatus.hidden = false;
+      if (tone) micTestStatus.dataset.tone = tone;
+      else delete micTestStatus.dataset.tone;
+      micTestStatus.textContent = noteText;
+    }
+  }
+
+  function renderHudSpeakerStatus() {
+    if (!speakerStatus) return;
+    const statusKey = getSpeakerStatusKey?.();
+    if (!statusKey) {
+      speakerStatus.hidden = true;
+      speakerStatus.textContent = '';
+      delete speakerStatus.dataset.tone;
+    } else {
+      speakerStatus.hidden = false;
+      speakerStatus.dataset.tone = 'warning';
+      speakerStatus.textContent = t(statusKey);
+    }
+  }
+
+  settingsAudioButton?.addEventListener('click', handleAudioToggleClick);
+  settingsQuietButton?.addEventListener('click', (event) => {
+    setQuietMode(!getQuietMode());
+    releaseHudFocus(event);
+  });
+  settingsDesktopAlertsButton?.addEventListener('click', (event) => {
+    void ensureBackgroundAlerts()
+      .then((ctrl) => ctrl?.toggleDesktopAlerts())
+      .then((result) => {
+        updateDesktopAlertsUI();
+        if (result?.announceKey) {
+          announcer.announcePolite(t(result.announceKey));
+        }
+      });
+    releaseHudFocus(event);
+  });
+  settingsCaptionsButton?.addEventListener('click', (event) => {
+    setLiveCaptionsEnabled(!getLiveCaptionsEnabled());
+    releaseHudFocus(event);
+  });
+  settingsCaptionLanguageSelect?.addEventListener('change', () => {
+    setCaptionLanguage?.(settingsCaptionLanguageSelect.value);
+  });
+  shortcutsButton?.addEventListener('click', (event) => {
+    setCharacterShortcuts(!getCharacterShortcutsEnabled(), { persist: true });
+    releaseHudFocus(event);
+  });
+  musicVolumeInput?.addEventListener('input', () => {
+    const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
+    const pct = Math.round(level * 100);
+    if (musicVolumeValue) musicVolumeValue.textContent = `${pct}%`;
+    writeStorage(audioStorageKeys.musicVolume, String(level));
+  });
+  musicDuckingInput?.addEventListener('change', () => {
+    setMusicDuckingEnabled(Boolean(musicDuckingInput.checked));
+    writeStorage(musicDuckingStorageKey, String(Boolean(musicDuckingInput.checked)));
+    syncMusicDucking();
+  });
+  sfxVolumeInput?.addEventListener('input', () => {
+    const level = cocoAudio.setSfxVolume(Number(sfxVolumeInput.value) / 100);
+    const pct = Math.round(level * 100);
+    if (sfxVolumeValue) sfxVolumeValue.textContent = `${pct}%`;
+    writeStorage(audioStorageKeys.sfxVolume, String(level));
+  });
+  voiceVolumeInput?.addEventListener('input', () => {
+    const num = Number(voiceVolumeInput.value) / 100;
+    const nextVolume = Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : getVoiceVolume();
+    setVoiceVolume(nextVolume);
+    getVoice()?.setVolume(nextVolume);
+    const pct = Math.round(nextVolume * 100);
+    if (voiceVolumeValue) voiceVolumeValue.textContent = `${pct}%`;
+    writeStorage(audioStorageKeys.voiceVolume, String(nextVolume));
+    activeSpeakerHud.sync();
+    syncMusicDucking();
+  });
+  lookSensitivityInput?.addEventListener('input', () => {
+    const nextSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);
+    setLookSensitivity(nextSensitivity);
+    getWorld()?.setLookConfig({ sensitivity: nextSensitivity });
+    const pct = Math.round(nextSensitivity * 100);
+    if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
+    saveCameraSettings(getLocalStorage(), { sensitivity: nextSensitivity });
+  });
+  invertYInput?.addEventListener('change', () => {
+    const nextInvertY = Boolean(invertYInput.checked);
+    setInvertY(nextInvertY);
+    getWorld()?.setLookConfig({ invertY: nextInvertY });
+    saveCameraSettings(getLocalStorage(), { invertY: nextInvertY });
+  });
+  micModeSelect?.addEventListener('change', () => {
+    applyMicModeSelection(micModeSelect.value);
+  });
+  micDeviceSelect?.addEventListener('change', () => {
+    applyMicDeviceSelection(micDeviceSelect.value);
+  });
+  micTestToggle?.addEventListener('click', async () => {
+    const socket = getSocket();
+    const voiceInitPromise =
+      getVoiceInitPromise() ??
+      (getSelf() || socket
+        ? initVoiceForConnection(socket, {
+            trigger: micTestToggle,
+            onRetry: () => micTestToggle?.click(),
+          })
+        : null);
+    const controller = getVoice() ?? (voiceInitPromise ? await voiceInitPromise : null);
+    if (controller && getSelf() && controller === getVoice()) void controller.toggleTest();
+  });
+  voiceEchoCancellationInput?.addEventListener('change', () => {
+    applyAudioProcessingChange('echoCancellation', voiceEchoCancellationInput.checked);
+  });
+  voiceNoiseSuppressionInput?.addEventListener('change', () => {
+    applyAudioProcessingChange('noiseSuppression', voiceNoiseSuppressionInput.checked);
+  });
+  voiceAutoGainControlInput?.addEventListener('change', () => {
+    applyAudioProcessingChange('autoGainControl', voiceAutoGainControlInput.checked);
+  });
+  speakerDeviceSelect?.addEventListener('change', () => {
+    void applyOutputDevice(speakerDeviceSelect.value);
+  });
+  speakerTestButton?.addEventListener('click', () => {
+    void runSpeakerTest();
+  });
+  graphicsPresetSelect?.addEventListener('change', () => {
+    const nextGraphics = saveGraphicsSettings(
+      { preset: graphicsPresetSelect.value },
+      getLocalStorage(),
+    );
+    setGraphicsSettings(nextGraphics);
+    syncGraphicsControls();
+    getWorld()?.setGraphicsQuality(nextGraphics);
+  });
+  graphicsBloomInput?.addEventListener('change', () => {
+    const nextGraphics = saveGraphicsSettings(
+      {
+        preset: getGraphicsSettings().preset,
+        bloom: graphicsBloomInput.checked,
+      },
+      getLocalStorage(),
+    );
+    setGraphicsSettings(nextGraphics);
+    syncGraphicsControls();
+    getWorld()?.setGraphicsQuality(nextGraphics);
+  });
+  settingsRespawnButton?.addEventListener('click', (event) => {
+    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+    if (requestTeleport({ targetType: 'spawn' })) {
+      overlayManager.close('audio-settings', { reason });
+    }
+  });
+  settingsCameraButton?.addEventListener('click', (event) => {
+    toggleCameraView();
+    releaseHudFocus(event);
+  });
+  settingsPhotoButton?.addEventListener('click', (event) => {
+    const reason = event.detail === 0 ? 'keyboard' : 'pointer';
+    setPhotoMode(!getPhotoMode(), {
+      reason,
+      opener: reason === 'keyboard' ? audioSettingsSummary : null,
+    });
+  });
+  controlsHelpToggle?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    overlayManager.open('controls-help', { opener: audioSettingsSummary });
+  });
+  onboardingReplayToggle?.addEventListener('click', (event) => {
+    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+    overlayManager.close('audio-settings', { reason });
+    soloBannerController.dismiss();
+    clearDeferredOnboarding();
+    void ensureOnboardingChecklist({ trigger: audioSettingsSummary }).then((ctrl) => {
+      if (ctrl && getSelf()) {
+        ctrl.replay();
+        getOnboardingBodyScrollObserver()?.sync();
+      }
+    });
+    if (reason === 'pointer') {
+      releaseHudFocus(event);
+    }
+  });
+
+  const pttKeyController = createPttKeyController({
+    root: popoverEl,
+    isVisible: () => !coarsePointer.matches && getSavedMicMode() === 'ptt',
+    getActiveKey: getActivePttKey,
+    onSelectKey: applyPttKeySelection,
+    onReleasePtt: () => getVoice()?.setPushToTalk(false),
+    t,
+    announcer,
+  });
+
+  syncVolumeControls();
+  syncCameraControls();
+  syncGraphicsControls();
+  syncAudioProcessingControls();
+  syncHudMicModeOptionLabel();
+  updateAudioButton();
+  updateQuietModeUI();
+  updateLiveCaptionsUI();
+  if (getBackgroundAlerts()) {
+    updateDesktopAlertsUI();
+  } else {
+    void ensureBackgroundAlerts().then(() => updateDesktopAlertsUI());
+  }
+  updateShortcutsUI();
+  updateCameraUI();
+  syncSettingsPhotoButton();
+  syncSettingsRespawnDisabled();
+  if (speakerDeviceSelect && speakerUnsupported) {
+    const supported = Boolean(cocoAudio.supportsOutputDevice);
+    speakerDeviceSelect.hidden = !supported;
+    speakerUnsupported.hidden = supported;
+  }
+  if (speakerTestButton) {
+    speakerTestButton.textContent =
+      speakerTestButton.dataset.state === 'playing'
+        ? t('hud.speakerTestPlaying')
+        : t('hud.speakerTest');
+  }
+  renderMicTestUI({ announce: false });
+  renderSpeakerStatus({ announce: false });
+
+  return {
+    pttKeyController,
+    getControlsHelpToggle: () => controlsHelpToggle,
+    getNavPadToggle: () => navPadToggle,
+    getSettingsPhotoButton: () => settingsPhotoButton,
+    getMicTestToggle: () => micTestToggle,
+    getOnboardingReplayToggle: () => onboardingReplayToggle,
+    attachMotionButton,
+    renderMusicDuckingStatus,
+    syncVolumeControls,
+    syncCameraControls,
+    syncGraphicsControls,
+    syncAudioProcessingControls,
+    syncHudMicModeOptionLabel,
+    updateAudioButton,
+    updateQuietModeUI,
+    updateLiveCaptionsUI,
+    updateDesktopAlertsUI,
+    updateShortcutsUI,
+    updateCameraUI,
+    syncSettingsPhotoButton,
+    syncSettingsRespawnDisabled,
+    refreshLocaleDefaults,
+    renderMicLevel: (level, options) => hudMicLevelRenderer.render(level, options),
+    flushMicLevel: () => hudMicLevelRenderer.flush(),
+    resetMicLevel: () => hudMicLevelRenderer.reset(),
+    renderHudMicTestUI,
+    renderHudSpeakerStatus,
+    setHudSpeakerDeviceValue: (value) => {
+      if (speakerDeviceSelect) speakerDeviceSelect.value = value;
+    },
+    setHudMicDeviceValue: (value) => {
+      if (micDeviceSelect) micDeviceSelect.value = value;
+    },
+    setHudSpeakerSupport: (supported) => {
+      if (speakerDeviceSelect) speakerDeviceSelect.hidden = !supported;
+      if (speakerUnsupported) speakerUnsupported.hidden = supported;
+    },
+    populateHudMicDevices: (devices, defaultLabel, activeId) => {
+      if (!micDeviceSelect) return;
+      populateAudioDeviceSelect(micDeviceSelect, devices, defaultLabel, activeId);
+    },
+    populateHudOutputDevices: (devices, defaultLabel, activeId) => {
+      if (!speakerDeviceSelect) return;
+      populateAudioDeviceSelect(speakerDeviceSelect, devices, defaultLabel, activeId);
+    },
+    setHudSpeakerTestButtonState: (playing, label) => {
+      if (!speakerTestButton) return;
+      if (playing) speakerTestButton.dataset.state = 'playing';
+      else delete speakerTestButton.dataset.state;
+      speakerTestButton.textContent = label;
+    },
+    setMicModeValue: (mode) => {
+      if (micModeSelect) micModeSelect.value = mode;
+    },
   };
 }

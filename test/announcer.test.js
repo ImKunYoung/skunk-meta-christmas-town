@@ -566,6 +566,7 @@ test('index.html and src/hud-shell.js remove live-region roles from all seven hi
 test('src/main.js and src/hud-session.js route room overflow, photo countdown, and chat typing through shared announcer', () => {
   const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const hudPhotoSrc = readFileSync(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8');
 
   // Room overflow notice: polite announce with dedupeKey, resetKey on hide, suppressed on locale refresh
   assert.match(
@@ -577,11 +578,11 @@ test('src/main.js and src/hud-session.js route room overflow, photo countdown, a
 
   // Photo countdown: assertive announce with forceRepeat, resetKey in hidePhotoCountdown
   assert.match(
-    hudSrc,
+    hudPhotoSrc,
     /function hidePhotoCountdown\(\)\s*\{\s*announcer\.resetKey\('photo-countdown'\);/,
   );
   assert.match(
-    hudSrc,
+    hudPhotoSrc,
     /announcer\.announceAssertive\(text,\s*\{\s*dedupeKey:\s*'photo-countdown',\s*forceRepeat:\s*true,\s*\}\)/,
   );
 

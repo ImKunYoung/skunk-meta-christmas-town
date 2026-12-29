@@ -386,7 +386,7 @@ test('playFeedbackAudio dispatches all cue types and respects sfxVolume mute gat
 
 test('hud-session.js delegates street discovery, spot discovery, and spot interactions to spot-feedback.js', () => {
   const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-  assert.ok(hudSrc.includes("from './spot-feedback.js'"));
+  assert.ok(hudSrc.includes("import('./spot-feedback.js')"));
   assert.ok(hudSrc.includes('resolveStreetEventFeedback('));
   assert.ok(hudSrc.includes('resolveSpotDiscoveryFeedback('));
   assert.ok(hudSrc.includes('resolveSpotInteractionFeedback('));

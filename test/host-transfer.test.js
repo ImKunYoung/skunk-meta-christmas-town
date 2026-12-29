@@ -818,15 +818,18 @@ test('blocking a visitor hides hostTransferButton with safe focus fallback and s
 
 test('hud-session requestHostTransfer, host_moderation_rejected, and room_settings handle offline/blocked/server errors and room-wide transfer notices', () => {
   setLocale('en');
-  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const roomSwitcherSrc = readFileSync(
+    new URL('../src/hud-room-switcher.js', import.meta.url),
+    'utf8',
+  );
 
-  const reqStart = hudSrc.indexOf('  function showHostTransferRejected(reason)');
-  const reqEnd = hudSrc.indexOf('\n  function requestHostKickPeer(', reqStart);
+  const reqStart = roomSwitcherSrc.indexOf('  function showHostTransferRejected(reason)');
+  const reqEnd = roomSwitcherSrc.indexOf('\n  function requestHostKickPeer(', reqStart);
   assert.ok(
     reqStart !== -1 && reqEnd !== -1,
     'expected showHostTransferRejected + requestHostTransfer',
   );
-  const reqSnippet = hudSrc.slice(reqStart, reqEnd);
+  const reqSnippet = roomSwitcherSrc.slice(reqStart, reqEnd);
 
   const toasts = [];
   const announcements = [];
@@ -840,12 +843,10 @@ test('hud-session requestHostTransfer, host_moderation_rejected, and room_settin
     blockedPeers,
     WebSocket: { OPEN: 1, CLOSED: 3 },
     isHostInCustomRoom: () => isHostFlag,
-    get socket() {
-      return {
-        readyState: socketState,
-        send: (payload) => sent.push(JSON.parse(payload)),
-      };
-    },
+    getSocket: () => ({
+      readyState: socketState,
+      send: (payload) => sent.push(JSON.parse(payload)),
+    }),
     showToast: (title, detail, opts) => toasts.push({ title, detail, opts }),
     announcer: {
       announcePolite: (text, opts) => announcements.push({ text, opts }),
@@ -889,14 +890,14 @@ test('hud-session requestHostTransfer, host_moderation_rejected, and room_settin
   ctx.requestHostTransfer('peer-2');
   assert.deepEqual(sent, [{ type: 'transfer_host', targetId: 'peer-2' }]);
 
-  // Verify switch handlers exist in hud-session.js
+  // Verify switch handlers exist in hud-room-switcher.js
   assert.match(
-    hudSrc,
+    roomSwitcherSrc,
     /case 'host_moderation_rejected':\s*\{\s*if \(packet\.action === 'transfer_host'\)\s*\{\s*showHostTransferRejected\(packet\.reason\);/,
   );
-  assert.match(hudSrc, /toast\.hostTransferredByDetail/);
-  assert.match(hudSrc, /toast\.hostChangedTitle/);
-  assert.match(hudSrc, /toast\.hostChangedByDetail/);
+  assert.match(roomSwitcherSrc, /toast\.hostTransferredByDetail/);
+  assert.match(roomSwitcherSrc, /toast\.hostChangedTitle/);
+  assert.match(roomSwitcherSrc, /toast\.hostChangedByDetail/);
 });
 
 test('syncHostBadge renders aria-hidden visual text and .sr-only status without aria-label, reuses child spans, and falls back cleanly', () => {

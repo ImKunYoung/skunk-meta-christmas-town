@@ -6,12 +6,194 @@ import {
 } from '../shared/presence.js';
 import { syncToggleButton } from './audio-check-ui.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
-import { syncRosterRowActionControls } from './hud-session.js';
 import { t as defaultTranslate } from './i18n-core.js';
 import { syncHostBadge, syncPresenceBadge } from './presence.js';
 import { syncRosterRowRange, syncRosterRowVoiceState } from './roster-perf.js';
 
 export { syncHostBadge };
+
+export function syncRosterRowActionControls(
+  row,
+  {
+    blocked = false,
+    canLocate = false,
+    canFollow = false,
+    followingPeer = false,
+    canJump = false,
+    canMessage = false,
+    canRing = false,
+    volumeResetDisabled = false,
+  } = {},
+  { focusWorld = null, doc = null } = {},
+) {
+  if (!row) return;
+  const rowDoc =
+    doc ??
+    row.item?.ownerDocument ??
+    row.socialActionsRow?.ownerDocument ??
+    row.volumeRow?.ownerDocument ??
+    (typeof document !== 'undefined' ? document : null);
+
+  const socialActionsHidden = Boolean(blocked);
+  const muteHidden = Boolean(blocked);
+  const locateHidden = !canLocate;
+  const followHidden = !canLocate;
+  const followDisabled = !canFollow && !followingPeer;
+  const jumpHidden = Boolean(blocked);
+  const jumpDisabled = !canJump;
+  const messageHidden = Boolean(blocked);
+  const messageDisabled = !canMessage;
+  const ringHidden = Boolean(blocked);
+  const ringDisabled = !canRing;
+  const volumeRowHidden = Boolean(blocked);
+  const resetDisabled = Boolean(volumeResetDisabled);
+
+  // Enable or reveal controls first so they are focusable candidates before hiding/disabling siblings.
+  if (row.socialActionsRow && !socialActionsHidden) {
+    setElementHidden(row.socialActionsRow, false, { doc: rowDoc });
+  }
+  if (row.muteButton && !muteHidden) {
+    setElementHidden(row.muteButton, false, { doc: rowDoc });
+  }
+  if (row.locateBtn && !locateHidden) {
+    setElementHidden(row.locateBtn, false, { doc: rowDoc });
+  }
+  if (row.followBtn) {
+    if (!followHidden) setElementHidden(row.followBtn, false, { doc: rowDoc });
+    if (!followDisabled) setElementDisabled(row.followBtn, false, { doc: rowDoc });
+  }
+  if (row.jumpBtn) {
+    if (!jumpHidden) setElementHidden(row.jumpBtn, false, { doc: rowDoc });
+    if (!jumpDisabled) setElementDisabled(row.jumpBtn, false, { doc: rowDoc });
+  }
+  if (row.messageBtn) {
+    if (!messageHidden) setElementHidden(row.messageBtn, false, { doc: rowDoc });
+    if (!messageDisabled) setElementDisabled(row.messageBtn, false, { doc: rowDoc });
+  }
+  if (row.ringBtn) {
+    if (!ringHidden) setElementHidden(row.ringBtn, false, { doc: rowDoc });
+    if (!ringDisabled) setElementDisabled(row.ringBtn, false, { doc: rowDoc });
+  }
+  if (row.volumeRow && !volumeRowHidden) {
+    setElementHidden(row.volumeRow, false, { doc: rowDoc });
+  }
+  if (row.volumeReset && !resetDisabled) {
+    setElementDisabled(row.volumeReset, false, { doc: rowDoc });
+  }
+
+  // Hide or disable controls with explicit candidate chains so focus never drops to document.body.
+  const peerCandidates = [
+    row.locateBtn,
+    row.followBtn,
+    row.jumpBtn,
+    row.messageBtn,
+    row.ringBtn,
+    row.muteButton,
+    row.blockButton,
+    row.closeBtn,
+  ];
+  const containerCandidates = [row.muteButton, row.blockButton, row.closeBtn];
+
+  if (row.muteButton && muteHidden) {
+    setElementHidden(row.muteButton, true, {
+      doc: rowDoc,
+      candidates: [row.blockButton, row.closeBtn],
+      fallback: focusWorld,
+    });
+  }
+  if (row.socialActionsRow && socialActionsHidden) {
+    setElementHidden(row.socialActionsRow, true, {
+      doc: rowDoc,
+      candidates: containerCandidates,
+      fallback: focusWorld,
+    });
+  }
+  if (row.locateBtn && locateHidden) {
+    setElementHidden(row.locateBtn, true, {
+      doc: rowDoc,
+      candidates: peerCandidates,
+      fallback: focusWorld,
+    });
+  }
+  if (row.followBtn) {
+    if (followHidden) {
+      setElementHidden(row.followBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (followDisabled) {
+      setElementDisabled(row.followBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.jumpBtn) {
+    if (jumpHidden) {
+      setElementHidden(row.jumpBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (jumpDisabled) {
+      setElementDisabled(row.jumpBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.messageBtn) {
+    if (messageHidden) {
+      setElementHidden(row.messageBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (messageDisabled) {
+      setElementDisabled(row.messageBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.ringBtn) {
+    if (ringHidden) {
+      setElementHidden(row.ringBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+    if (ringDisabled) {
+      setElementDisabled(row.ringBtn, true, {
+        doc: rowDoc,
+        candidates: peerCandidates,
+        fallback: focusWorld,
+      });
+    }
+  }
+  if (row.volumeRow && volumeRowHidden) {
+    setElementHidden(row.volumeRow, true, {
+      doc: rowDoc,
+      candidates: containerCandidates,
+      fallback: focusWorld,
+    });
+  }
+  if (row.volumeReset && resetDisabled) {
+    setElementDisabled(row.volumeReset, true, {
+      doc: rowDoc,
+      candidates: [row.volumeSlider, row.muteButton, row.blockButton, row.closeBtn],
+      fallback: focusWorld,
+    });
+  }
+}
 
 export function computeVisitorCardPosition({
   anchorX = 0,
@@ -1253,4 +1435,242 @@ export function updateVisitorRowVoice(
     row.staticLocale = locale;
     row.staticName = player.name;
   }
+}
+
+export function createHudVisitorCardController(bridge) {
+  const {
+    doc = document,
+    hud,
+    overlay,
+    t,
+    createVoiceIcon,
+    createVoiceIconGroup,
+    others,
+    blockedPeers,
+    getSelf,
+    getVoice,
+    isFollowing,
+    locateVisitor,
+    toggleFollowVisitor,
+    requestTeleport,
+    startDirectMessage,
+    requestRing,
+    syncVisitorMute,
+    setPeerBlocked,
+    syncVisitorVolume,
+    requestHostMutePeer,
+    requestHostLowerHand,
+    requestHostTransfer,
+    requestHostSetCoHost,
+    requestHostKickPeer,
+    requestHostBanPeer,
+    announcer,
+    areaFor,
+    getRosterLocaleKey,
+    isPlayerRoomHost,
+    isPlayerRoomCoHost,
+    isHostInCustomRoom,
+    isModeratorInCustomRoom,
+    getCoHostCount,
+    focusWorld,
+    presenceLabelFor,
+    syncGroundRing,
+    world,
+    getFocusableWithin,
+    restoreFocusBeforeHide,
+    closeVisitorCard,
+  } = bridge;
+
+  let activeVisitorCardId = null;
+  let activeVisitorCardAnchor = null;
+  let activeVisitorCardOpener = null;
+  let pendingVisitorCardCloseAnnounce = null;
+
+  const visitorCard = createVisitorCardElement(doc, {
+    t,
+    createVoiceIcon,
+    createVoiceIconGroup,
+  });
+  hud.append(visitorCard.item);
+  if (overlay) overlay.element = visitorCard.item;
+  visitorCard.closeBtn.addEventListener('click', () => {
+    closeVisitorCard({ restoreFocus: true, announce: true });
+  });
+  bindVisitorControlHandlers(visitorCard, {
+    getPeerId: () => activeVisitorCardId,
+    others,
+    blockedPeers,
+    getVoice,
+    isFollowing,
+    locateVisitor,
+    toggleFollowVisitor,
+    requestTeleport,
+    startDirectMessage,
+    requestRing,
+    syncVisitorMute,
+    setPeerBlocked,
+    syncVisitorVolume,
+    requestHostMutePeer,
+    requestHostLowerHand,
+    requestHostTransfer,
+    requestHostSetCoHost,
+    requestHostKickPeer,
+    requestHostBanPeer,
+    onBeforeJump: () => {
+      closeVisitorCard({ restoreFocus: false, announce: false });
+    },
+    onAfterMessage: () => {
+      closeVisitorCard({ restoreFocus: false, announce: false });
+    },
+    onBeforeKick: () => {
+      closeVisitorCard({ restoreFocus: false, announce: false });
+    },
+    onBeforeBan: () => {
+      closeVisitorCard({ restoreFocus: false, announce: false });
+    },
+    translate: t,
+    announcer,
+  });
+
+  function isOpen() {
+    return Boolean(visitorCard && activeVisitorCardId !== null && !visitorCard.item.hidden);
+  }
+
+  function position() {
+    if (!isOpen()) return;
+    const anchor = activeVisitorCardAnchor ?? {};
+    const cardRect = visitorCard.item.getBoundingClientRect();
+    const pos = computeVisitorCardPosition({
+      anchorX: anchor.anchorX,
+      anchorY: anchor.anchorY,
+      anchorRect: anchor.anchorRect ?? null,
+      cardWidth: cardRect.width || 296,
+      cardHeight: cardRect.height || 210,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
+    visitorCard.item.style.left = `${pos.left}px`;
+    visitorCard.item.style.top = `${pos.top}px`;
+  }
+
+  function syncOpen(targetId = null, precomputedRange = undefined) {
+    if (!isOpen()) return;
+    if (targetId !== null && targetId !== activeVisitorCardId) return;
+    const peer = others.get(activeVisitorCardId);
+    if (!peer) {
+      closeVisitorCard({ restoreFocus: false, announce: false });
+      return;
+    }
+    visitorCard.item.dataset.id = peer.id;
+    visitorCard.item.dataset.playerId = peer.id;
+    visitorCard.item.setAttribute('aria-label', t('visitorCard.dialogAria', { name: peer.name }));
+    visitorCard.closeBtn.setAttribute('aria-label', t('visitorCard.closeAria'));
+    if (visitorCard.nameEl.textContent !== peer.name) {
+      visitorCard.nameEl.textContent = peer.name;
+    }
+    if (peer.color) {
+      visitorCard.dot.style.setProperty('--avatar-color', peer.color);
+    }
+    const nextArea = areaFor(peer, false);
+    if (visitorCard.areaEl.textContent !== nextArea) {
+      visitorCard.areaEl.textContent = nextArea;
+    }
+    const locale = getRosterLocaleKey();
+    const self = getSelf();
+    if (precomputedRange !== undefined) {
+      updateVisitorRowRange(visitorCard, peer, {
+        self,
+        blockedPeers,
+        voice: getVoice(),
+        t,
+        locale,
+        precomputedRange,
+      });
+    }
+    updateVisitorRowVoice(visitorCard, peer, {
+      self,
+      blockedPeers,
+      voice: getVoice(),
+      t,
+      locale,
+      isPlayerRoomHost,
+      isPlayerRoomCoHost,
+      isHostInCustomRoom,
+      isModeratorInCustomRoom,
+      coHostCount: getCoHostCount(),
+      isFollowing,
+      focusWorld,
+    });
+    updateVisitorRowPresence(visitorCard, peer, { presenceLabelFor, t });
+  }
+
+  function showLoaded({ id, anchorX, anchorY, anchorRect = null, opener = null } = {}) {
+    const livePeer = others.get(id);
+    if (!livePeer) return;
+    activeVisitorCardId = id;
+    activeVisitorCardAnchor = { anchorX, anchorY, anchorRect };
+    activeVisitorCardOpener = opener;
+    syncGroundRing({ hover: null });
+    visitorCard.item.hidden = false;
+    world?.setVisitorNameplateExpanded?.(id);
+    syncOpen(id);
+    position();
+    const focusables = getFocusableWithin(visitorCard.item);
+    const focusTarget = focusables.find((el) => el !== visitorCard.closeBtn) ?? focusables[0];
+    (focusTarget ?? visitorCard.item).focus({ preventScroll: true });
+    announcer.announcePolite(t('visitorCard.openedAnnounce', { name: livePeer.name }));
+  }
+
+  function handleOverlayClose({ reason = 'programmatic' } = {}) {
+    if (!isOpen()) {
+      activeVisitorCardId = null;
+      activeVisitorCardAnchor = null;
+      activeVisitorCardOpener = null;
+      return;
+    }
+    const opener = activeVisitorCardOpener;
+    activeVisitorCardId = null;
+    activeVisitorCardAnchor = null;
+    activeVisitorCardOpener = null;
+    if (reason !== 'mutual-exclusion' && reason !== 'pointer') {
+      restoreFocusBeforeHide(visitorCard.item, {
+        doc,
+        candidates: [opener],
+        fallback: focusWorld,
+      });
+    }
+    visitorCard.item.hidden = true;
+    world?.setVisitorNameplateExpanded?.(null);
+    const shouldAnnounce = pendingVisitorCardCloseAnnounce ?? reason === 'keyboard';
+    if (shouldAnnounce) {
+      announcer.announcePolite(t('visitorCard.closedAnnounce'));
+    }
+  }
+
+  function clearConfirmDatasets() {
+    clearHostConfirmDataset(visitorCard.hostTransferButton);
+    clearHostConfirmDataset(visitorCard.hostKickButton);
+    clearHostConfirmDataset(visitorCard.hostBanButton);
+  }
+
+  function resetClosedState() {
+    activeVisitorCardId = null;
+    activeVisitorCardAnchor = null;
+    activeVisitorCardOpener = null;
+  }
+
+  return {
+    getActiveId: () => activeVisitorCardId,
+    getOpener: () => activeVisitorCardOpener,
+    isOpen,
+    position,
+    syncOpen,
+    showLoaded,
+    handleOverlayClose,
+    clearConfirmDatasets,
+    resetClosedState,
+    setPendingCloseAnnounce: (val) => {
+      pendingVisitorCardCloseAnnounce = val;
+    },
+  };
 }

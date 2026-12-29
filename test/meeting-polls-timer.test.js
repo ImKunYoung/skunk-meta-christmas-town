@@ -23,10 +23,11 @@ import {
   applyMeetingTimerPacket,
   createPrivateMeetingRuntime,
   createPrivateZoneHudController,
+  dispatchMeetingActionPacket,
   MEETING_POLL_ANNOUNCE_KEY,
   MEETING_TIMER_ANNOUNCE_KEY,
 } from '../src/hud-meeting-runtime.js';
-import { dispatchMeetingActionPacket, shouldIgnoreWorldWheelTarget } from '../src/hud-session.js';
+import { shouldIgnoreWorldWheelTarget } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 

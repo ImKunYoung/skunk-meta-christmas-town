@@ -344,9 +344,18 @@ test('all six deferred HUD loaders use createDeferredLoader with room form guard
   assert.match(mainSrc, /const loadVoiceModule = createDeferredLoader\(/);
 
   // Room switcher popover (and custom room form) is mounted lazily inside ensureHudRoomSwitcher
+  const [roomSwitcherSrc, touchControlsSrc, settingsPopoverSrc] = await Promise.all([
+    readFile(path.join(rootDir, 'src/hud-room-switcher.js'), 'utf8'),
+    readFile(path.join(rootDir, 'src/hud-touch-controls.js'), 'utf8'),
+    readFile(path.join(rootDir, 'src/hud-settings-popover.js'), 'utf8'),
+  ]);
   assert.match(
     hudSrc,
-    /const ensureHudRoomSwitcher = createDeferredLoader\([\s\S]*?mountRoomSwitcherPopover\(hudRoomSwitcher\)[\s\S]*?hudRoomController = createHudRoomSwitcherController\(/,
+    /const ensureHudRoomSwitcher = createDeferredLoader\([\s\S]*?createHudRoomPopoverController\(/,
+  );
+  assert.match(
+    roomSwitcherSrc,
+    /mountRoomSwitcherPopover\(hudRoomSwitcher\)[\s\S]*?createHudRoomSwitcherController\(/,
   );
 
   // In-world voice retry paths re-invoke initVoiceForConnection when voice & voiceInitPromise are null
@@ -355,11 +364,11 @@ test('all six deferred HUD loaders use createDeferredLoader with room form guard
     /function requestMicToggle\([\s\S]*?if \(voiceInitPromise\)[\s\S]*?initVoiceForConnection\(/,
   );
   assert.match(
-    hudSrc,
+    touchControlsSrc,
     /function activateTouchPtt\([\s\S]*?getVoiceInitPromise\(\) \?\?[\s\S]*?initVoiceForConnection\(/,
   );
   assert.match(
-    hudSrc,
+    settingsPopoverSrc,
     /micTestToggle\??\.addEventListener\('click',\s*async\s*\(\)\s*=>\s*\{[\s\S]*?getVoiceInitPromise\(\) \?\?[\s\S]*?initVoiceForConnection\(/,
   );
 

@@ -32,11 +32,8 @@ import {
 } from '../shared/navigation.js';
 import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
-  CUSTOM_STATUS_PRESETS,
-  computeStatusExpiresAt,
   formatStatusRemaining,
   isStatusExpired,
-  isValidPresenceStatus,
   normalizeCustomStatusEmoji,
   normalizeCustomStatusText,
   normalizePresenceStatus,
@@ -51,12 +48,10 @@ import {
   resolveSpotlightVoiceZone,
   SILENT_METRES,
 } from '../shared/voice.js';
-import { createActiveSpeakerHudController } from './active-speaker-hud.js';
 import { formatToastAnnouncement } from './announcer.js';
 import { syncToggleButton } from './audio-check-ui.js';
 import {
   CAMERA_ZOOM_BUTTON_DELTA_Y,
-  clampPhotoFov,
   loadCameraSettings,
   MAX_CAMERA_ZOOM_DISTANCE,
   PHOTO_FOV_DEFAULT,
@@ -70,26 +65,19 @@ import {
   formatUnreadBadgeCount,
 } from './chat-channels.js';
 import {
-  applyMentionSelection,
   buildMentionNames,
-  CHAT_MAX_LENGTH,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
-  filterMentionCandidates,
   findAdjacentChatLineControl,
   findFocusableChatLineControl,
-  findMentionQuery,
   formatTypingIndicator,
-  insertEmojiAtCursor,
   isChatNearBottom,
   populateChatLine,
   refreshChatLogLocale,
   renderChatHistoryFragment,
-  renderMentionSuggestions,
   resolveChatLandmarkWarp,
   shouldAutoScrollChat,
   syncChatLineReactions,
   tokenizeChatText,
-  updateMentionActiveOption,
 } from './chat-format.js';
 import {
   countVoiceRangePeers,
@@ -102,12 +90,9 @@ import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.j
 import { setFieldErrorState } from './field-error.js';
 import {
   createBackgroundInertController,
-  findAdjacentEntry,
-  focusElement,
   getFocusableWithin,
   preserveFocusAcrossUpdate,
   restoreFocusBeforeHide,
-  setElementDisabled,
   setElementHidden,
   wireFocusTrap,
 } from './focus.js';
@@ -116,15 +101,12 @@ import {
   createHudOverlayManager,
   createPhotoModeController,
   createPresenceAlertQueue,
-  createSettingsTabsController,
   createShortcutDispatcher,
   createSoloBannerController,
   isEditableTarget,
   releaseHudFocusOnClick,
   syncLazyOverlayTriggers,
-  syncNavZoomButtons,
 } from './hud-controls.js';
-import { createHudToastController } from './hud-toasts.js';
 import {
   getLocale,
   hasDistrictKoData,
@@ -176,13 +158,6 @@ import {
   hasShortcutModifier,
   isQuickJumpShortcut,
 } from './shortcuts.js';
-import {
-  isCandleShrine,
-  playFeedbackAudio,
-  resolveSpotDiscoveryFeedback,
-  resolveSpotInteractionFeedback,
-  resolveStreetEventFeedback,
-} from './spot-feedback.js';
 import { createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 import {
   countVisitorsInVoiceRange,
@@ -193,151 +168,44 @@ import { createVoiceZoneShellController } from './voice-zone-shell.js';
 
 export { createVoiceZoneShellController };
 
-export function dispatchMeetingActionPacket({
-  type,
-  spotId,
-  payload,
-  allowWhenLocked = false,
-  isLockedByOther = false,
-  socket = null,
-  openReadyState = typeof WebSocket !== 'undefined' ? WebSocket.OPEN : 1,
-  offlineTitleKey = null,
-  offlineDedupeKey = null,
-  showToast = null,
-  announcer = null,
-  t: translate = t,
-} = {}) {
-  if (!spotId || !payload?.action) return false;
-  if (!allowWhenLocked && isLockedByOther) return false;
-  if (socket?.readyState === openReadyState) {
-    socket.send(JSON.stringify({ type, spotId, ...payload }));
-    return true;
-  }
-  if (offlineTitleKey) {
-    const detail = translate('meeting.offlineDetail');
-    showToast?.(translate(offlineTitleKey), detail, { announce: false });
-    announcer?.announcePolite?.(detail, {
-      dedupeKey: offlineDedupeKey ?? `meeting-offline-${type}`,
-      forceRepeat: true,
-    });
-  }
-  return false;
-}
-
-export function createMeetingPacketBuffer({ maxPacketsPerSpot = 24 } = {}) {
+function createMeetingPacketBuffer() {
   let welcomeSnapshot = null;
   const queuedPackets = [];
-
-  function setWelcomeSnapshot(snapshot, receivedAt = Date.now()) {
-    welcomeSnapshot = snapshot
-      ? {
-          meetingPresenters: snapshot.meetingPresenters ?? null,
-          meetingZoneLocks: snapshot.meetingZoneLocks ?? null,
-          meetingPolls: snapshot.meetingPolls ?? null,
-          meetingTimers: snapshot.meetingTimers ?? null,
-          meetingNotes: snapshot.meetingNotes ?? null,
-          meetingWhiteboards: snapshot.meetingWhiteboards ?? null,
-          meetingScreens: snapshot.meetingScreens ?? null,
-          serverNow: snapshot.serverNow ?? null,
-          receivedAt,
-        }
-      : null;
-    queuedPackets.length = 0;
-  }
-
-  function enqueue(packet, { receivedAt = Date.now(), allowFeedback = false } = {}) {
-    if (!packet || typeof packet !== 'object') return false;
-    const spotId =
-      typeof packet.spotId === 'string' && packet.spotId ? packet.spotId : '__unknown__';
-    if (packet.type === 'meeting_notes' || packet.type === 'meeting_pointer') {
-      for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
-        if (queuedPackets[i].spotId === spotId && queuedPackets[i].packet?.type === packet.type) {
-          queuedPackets.splice(i, 1);
-        }
-      }
-    } else if (packet.type === 'meeting_whiteboard' && packet.action === 'sync') {
-      const incomingRevision = Number.isInteger(packet.revision) ? packet.revision : null;
-      const isMultiChunk = Number.isInteger(packet.chunkCount) && packet.chunkCount > 1;
-      const incomingChunkIndex =
-        isMultiChunk && Number.isInteger(packet.chunkIndex) ? packet.chunkIndex : null;
-      if (incomingRevision !== null) {
-        for (let i = 0; i < queuedPackets.length; i += 1) {
-          const existing = queuedPackets[i];
-          if (
-            existing.spotId === spotId &&
-            existing.packet?.type === 'meeting_whiteboard' &&
-            existing.packet?.action === 'sync' &&
-            Number.isInteger(existing.packet.revision) &&
-            existing.packet.revision > incomingRevision
-          ) {
-            return false;
-          }
-        }
-      }
-      for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
-        const existing = queuedPackets[i];
-        if (existing.spotId !== spotId || existing.packet?.type !== 'meeting_whiteboard') continue;
-        if (
-          isMultiChunk &&
-          existing.packet.action === 'sync' &&
-          existing.packet.revision === incomingRevision &&
-          existing.packet.chunkCount === packet.chunkCount &&
-          existing.packet.chunkIndex !== incomingChunkIndex
-        ) {
-          continue;
-        }
-        queuedPackets.splice(i, 1);
-      }
-    }
-    let spotCount = 0;
-    let oldestIndex = -1;
-    for (let i = 0; i < queuedPackets.length; i += 1) {
-      if (queuedPackets[i].spotId === spotId) {
-        if (oldestIndex === -1) oldestIndex = i;
-        spotCount += 1;
-      }
-    }
-    if (spotCount >= maxPacketsPerSpot && oldestIndex !== -1) {
-      queuedPackets.splice(oldestIndex, 1);
-    }
-    queuedPackets.push({ spotId, packet, receivedAt, allowFeedback: Boolean(allowFeedback) });
-    return true;
-  }
-
-  function getBufferedPresenterId(spotId) {
-    if (!spotId) return null;
-    for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
-      const entry = queuedPackets[i];
-      if (entry.packet?.type === 'meeting_presenter' && entry.spotId === spotId) {
-        return typeof entry.packet.presenterId === 'string' && entry.packet.presenterId
-          ? entry.packet.presenterId
-          : null;
-      }
-    }
-    const raw = welcomeSnapshot?.meetingPresenters?.[spotId];
-    return typeof raw?.presenterId === 'string' && raw.presenterId ? raw.presenterId : null;
-  }
-
-  function clear() {
-    welcomeSnapshot = null;
-    queuedPackets.length = 0;
-  }
-
-  function drain() {
-    const drained = {
-      welcomeSnapshot,
-      packets: queuedPackets.splice(0, queuedPackets.length),
-    };
-    welcomeSnapshot = null;
-    return drained;
-  }
-
   return {
-    setWelcomeSnapshot,
-    enqueue,
-    getBufferedPresenterId,
-    clear,
-    drain,
+    setWelcomeSnapshot(snapshot, receivedAt = Date.now()) {
+      welcomeSnapshot = snapshot ? { ...snapshot, receivedAt } : null;
+      queuedPackets.length = 0;
+    },
+    enqueue(packet, { receivedAt = Date.now(), allowFeedback = false } = {}) {
+      if (!packet || typeof packet !== 'object') return false;
+      const spotId =
+        typeof packet.spotId === 'string' && packet.spotId ? packet.spotId : '__unknown__';
+      if (queuedPackets.length >= 256) queuedPackets.shift();
+      queuedPackets.push({ spotId, packet, receivedAt, allowFeedback: Boolean(allowFeedback) });
+      return true;
+    },
+    getBufferedPresenterId(spotId) {
+      if (!spotId) return null;
+      for (let i = queuedPackets.length - 1; i >= 0; i -= 1) {
+        const entry = queuedPackets[i];
+        if (entry.packet?.type === 'meeting_presenter' && entry.spotId === spotId) {
+          return typeof entry.packet.presenterId === 'string' && entry.packet.presenterId
+            ? entry.packet.presenterId
+            : null;
+        }
+      }
+      const raw = welcomeSnapshot?.meetingPresenters?.[spotId];
+      return typeof raw?.presenterId === 'string' && raw.presenterId ? raw.presenterId : null;
+    },
+    clear() {
+      welcomeSnapshot = null;
+      queuedPackets.length = 0;
+    },
+    drain() {
+      const drained = { welcomeSnapshot, packets: queuedPackets.splice(0, queuedPackets.length) };
+      welcomeSnapshot = null;
+      return drained;
+    },
     hasPending: () => Boolean(welcomeSnapshot || queuedPackets.length > 0),
     size: () => queuedPackets.length,
   };
@@ -504,229 +372,6 @@ export function shouldIgnoreWorldWheelTarget(
   return false;
 }
 
-export function syncRosterRowActionControls(
-  row,
-  {
-    blocked = false,
-    canLocate = false,
-    canFollow = false,
-    followingPeer = false,
-    canJump = false,
-    canMessage = false,
-    canRing = false,
-    volumeResetDisabled = false,
-  } = {},
-  { focusWorld = null, doc = null } = {},
-) {
-  if (!row) return;
-  const rowDoc =
-    doc ??
-    row.item?.ownerDocument ??
-    row.socialActionsRow?.ownerDocument ??
-    row.volumeRow?.ownerDocument ??
-    (typeof document !== 'undefined' ? document : null);
-
-  const socialActionsHidden = Boolean(blocked);
-  const muteHidden = Boolean(blocked);
-  const locateHidden = !canLocate;
-  const followHidden = !canLocate;
-  const followDisabled = !canFollow && !followingPeer;
-  const jumpHidden = Boolean(blocked);
-  const jumpDisabled = !canJump;
-  const messageHidden = Boolean(blocked);
-  const messageDisabled = !canMessage;
-  const ringHidden = Boolean(blocked);
-  const ringDisabled = !canRing;
-  const volumeRowHidden = Boolean(blocked);
-  const resetDisabled = Boolean(volumeResetDisabled);
-
-  // Enable or reveal controls first so they are focusable candidates before hiding/disabling siblings.
-  if (row.socialActionsRow && !socialActionsHidden) {
-    setElementHidden(row.socialActionsRow, false, { doc: rowDoc });
-  }
-  if (row.muteButton && !muteHidden) {
-    setElementHidden(row.muteButton, false, { doc: rowDoc });
-  }
-  if (row.locateBtn && !locateHidden) {
-    setElementHidden(row.locateBtn, false, { doc: rowDoc });
-  }
-  if (row.followBtn) {
-    if (!followHidden) setElementHidden(row.followBtn, false, { doc: rowDoc });
-    if (!followDisabled) setElementDisabled(row.followBtn, false, { doc: rowDoc });
-  }
-  if (row.jumpBtn) {
-    if (!jumpHidden) setElementHidden(row.jumpBtn, false, { doc: rowDoc });
-    if (!jumpDisabled) setElementDisabled(row.jumpBtn, false, { doc: rowDoc });
-  }
-  if (row.messageBtn) {
-    if (!messageHidden) setElementHidden(row.messageBtn, false, { doc: rowDoc });
-    if (!messageDisabled) setElementDisabled(row.messageBtn, false, { doc: rowDoc });
-  }
-  if (row.ringBtn) {
-    if (!ringHidden) setElementHidden(row.ringBtn, false, { doc: rowDoc });
-    if (!ringDisabled) setElementDisabled(row.ringBtn, false, { doc: rowDoc });
-  }
-  if (row.volumeRow && !volumeRowHidden) {
-    setElementHidden(row.volumeRow, false, { doc: rowDoc });
-  }
-  if (row.volumeReset && !resetDisabled) {
-    setElementDisabled(row.volumeReset, false, { doc: rowDoc });
-  }
-
-  // Hide or disable controls with explicit candidate chains so focus never drops to document.body.
-  const peerCandidates = [
-    row.locateBtn,
-    row.followBtn,
-    row.jumpBtn,
-    row.messageBtn,
-    row.ringBtn,
-    row.muteButton,
-    row.blockButton,
-    row.closeBtn,
-  ];
-  const containerCandidates = [row.muteButton, row.blockButton, row.closeBtn];
-
-  if (row.muteButton && muteHidden) {
-    setElementHidden(row.muteButton, true, {
-      doc: rowDoc,
-      candidates: [row.blockButton, row.closeBtn],
-      fallback: focusWorld,
-    });
-  }
-  if (row.socialActionsRow && socialActionsHidden) {
-    setElementHidden(row.socialActionsRow, true, {
-      doc: rowDoc,
-      candidates: containerCandidates,
-      fallback: focusWorld,
-    });
-  }
-  if (row.locateBtn && locateHidden) {
-    setElementHidden(row.locateBtn, true, {
-      doc: rowDoc,
-      candidates: peerCandidates,
-      fallback: focusWorld,
-    });
-  }
-  if (row.followBtn) {
-    if (followHidden) {
-      setElementHidden(row.followBtn, true, {
-        doc: rowDoc,
-        candidates: peerCandidates,
-        fallback: focusWorld,
-      });
-    }
-    if (followDisabled) {
-      setElementDisabled(row.followBtn, true, {
-        doc: rowDoc,
-        candidates: peerCandidates,
-        fallback: focusWorld,
-      });
-    }
-  }
-  if (row.jumpBtn) {
-    if (jumpHidden) {
-      setElementHidden(row.jumpBtn, true, {
-        doc: rowDoc,
-        candidates: peerCandidates,
-        fallback: focusWorld,
-      });
-    }
-    if (jumpDisabled) {
-      setElementDisabled(row.jumpBtn, true, {
-        doc: rowDoc,
-        candidates: peerCandidates,
-        fallback: focusWorld,
-      });
-    }
-  }
-  if (row.messageBtn) {
-    if (messageHidden) {
-      setElementHidden(row.messageBtn, true, {
-        doc: rowDoc,
-        candidates: peerCandidates,
-        fallback: focusWorld,
-      });
-    }
-    if (messageDisabled) {
-      setElementDisabled(row.messageBtn, true, {
-        doc: rowDoc,
-        candidates: peerCandidates,
-        fallback: focusWorld,
-      });
-    }
-  }
-  if (row.ringBtn) {
-    if (ringHidden) {
-      setElementHidden(row.ringBtn, true, {
-        doc: rowDoc,
-        candidates: peerCandidates,
-        fallback: focusWorld,
-      });
-    }
-    if (ringDisabled) {
-      setElementDisabled(row.ringBtn, true, {
-        doc: rowDoc,
-        candidates: peerCandidates,
-        fallback: focusWorld,
-      });
-    }
-  }
-  if (row.volumeRow && volumeRowHidden) {
-    setElementHidden(row.volumeRow, true, {
-      doc: rowDoc,
-      candidates: containerCandidates,
-      fallback: focusWorld,
-    });
-  }
-  if (row.volumeReset && resetDisabled) {
-    setElementDisabled(row.volumeReset, true, {
-      doc: rowDoc,
-      candidates: [row.volumeSlider, row.muteButton, row.blockButton, row.closeBtn],
-      fallback: focusWorld,
-    });
-  }
-}
-
-export function syncPhotoCaptureControls(
-  {
-    photoShutter = null,
-    photoCopy = null,
-    photoTimerToggle = null,
-    photoToolsToggle = null,
-    photoExit = null,
-  } = {},
-  { captureBlocked = false, countdownRunning = false } = {},
-  { focusWorld = null, doc = null } = {},
-) {
-  const controlDoc =
-    doc ??
-    photoShutter?.ownerDocument ??
-    photoCopy?.ownerDocument ??
-    (typeof document !== 'undefined' ? document : null);
-  const shutterDisabled = Boolean(captureBlocked);
-  const copyDisabled = Boolean(captureBlocked || countdownRunning);
-
-  if (photoShutter && !shutterDisabled) {
-    setElementDisabled(photoShutter, false, { doc: controlDoc });
-  }
-  if (photoCopy && !copyDisabled) {
-    setElementDisabled(photoCopy, false, { doc: controlDoc });
-  }
-  if (photoShutter && shutterDisabled) {
-    setElementDisabled(photoShutter, true, {
-      doc: controlDoc,
-      candidates: [photoTimerToggle, photoToolsToggle, photoExit],
-      fallback: focusWorld,
-    });
-  }
-  if (photoCopy && copyDisabled) {
-    setElementDisabled(photoCopy, true, {
-      doc: controlDoc,
-      candidates: [photoShutter, photoTimerToggle, photoExit],
-      fallback: focusWorld,
-    });
-  }
-}
 const defaultScheduleChatLiveFrame = (fn) => {
   if (typeof requestAnimationFrame === 'function') {
     return requestAnimationFrame(fn);
@@ -890,20 +535,7 @@ export function createHudSession(bridge) {
   const hudRoomSwitcher = get('hud-room-switcher');
   const hudRoomSummary = get('hud-room-trigger');
   const hudRoomLabel = get('hud-room-label');
-  let hudRoomPopoverTitle = null;
-  let roomPresenceTabVisitors = null;
-  let roomPresenceTabRooms = null;
-  let roomPresencePanelVisitors = null;
-  let roomPresencePanelRooms = null;
-  let roomPresenceTabs = null;
-
-  let roster = null;
-  let rosterSearchInput = null;
-  let rosterSearchClear = null;
-  let rosterEmpty = null;
-  let rosterSoloEmpty = null;
   let rosterSoloInvite = null;
-  let rosterSoloMap = null;
   const presenceCard = get('presence-menu') ?? hudRoomSwitcher;
   const presenceSummary = presenceCard?.querySelector('summary') ?? hudRoomSummary;
   const hudInviteButton = get('hud-invite-btn');
@@ -939,19 +571,7 @@ export function createHudSession(bridge) {
   const presenceHandCount = get('presence-hand-count');
   const presenceHandSr = get('presence-hand-sr');
   const presenceStatusSr = get('presence-status-sr');
-  let statusPicker = null;
-  let statusPickerButtons = [];
-  let customStatusEmoji = null;
-  let customStatusInput = null;
-  let customStatusClear = null;
-  let customStatusPresets = null;
-  let customStatusPresetButtons = [];
-  let statusAutoClear = null;
-  let statusExpiryHint = null;
   let selectedStatusDuration = 'none';
-  const customStatusPresetById = new Map(
-    CUSTOM_STATUS_PRESETS.map((preset) => [preset.id, preset]),
-  );
   const hudStack = get('hud-stack');
   const hudStackScrollObserver = observeScrollableFocusability(hudStack);
   const cleanupHudStackScrollObserver = () => {
@@ -970,29 +590,8 @@ export function createHudSession(bridge) {
   const routeCard = get('route-card');
   const lookHint = get('look-hint');
   const routeName = get('route-name');
-  let settingsCameraButton = null;
-  let settingsCameraLabel = null;
   let settingsPhotoButton = null;
-  let settingsPhotoLabel = null;
-  let photoBar = null;
-  let photoShutter = null;
-  let photoShutterLabel = null;
-  let photoTimerToggle = null;
-  let photoZoom = null;
-  let photoZoomValue = null;
-  let photoPoseGroup = null;
-  let photoRaiseHand = null;
-  let photoCopy = null;
-  let photoViewToggle = null;
-  let photoViewLabel = null;
-  let photoSelfieToggle = null;
-  let photoMoveToggle = null;
-  let photoToolsToggle = null;
-  let photoToolsDrawer = null;
-  let photoExit = null;
-  let photoCountdown = null;
-  let photoFlash = null;
-  let photoZoomHelpers = null;
+  let photoController = null;
   const chatTabpanel = get('chat-tabpanel');
   const chatLog = get('chat-log');
   const chatLogLiveRegion = createChatLogLiveRegionController(chatLog);
@@ -1011,13 +610,7 @@ export function createHudSession(bridge) {
   const chatSearchInput = get('chat-search');
   const chatSearchClear = get('chat-search-clear');
   const chatDmThreads = get('chat-dm-threads');
-  let chatPinnedBar = document.getElementById?.('chat-pinned-bar') ?? null;
-  let chatPinnedBadge = null;
-  let chatPinnedJumpLatest = null;
-  let chatPinnedLatestText = null;
-  let chatPinnedUnpinLatest = null;
-  let chatPinnedToggle = null;
-  let chatPinnedList = null;
+  let chatPinnedBarController = null;
   const chatTargetBar = get('chat-target');
   const chatTargetLabel = get('chat-target-label');
   const chatTargetClear = get('chat-target-clear');
@@ -1037,9 +630,7 @@ export function createHudSession(bridge) {
   const chatImageInput = get('chat-image-input');
   const chatInput = get('chat-input');
   const chatAttachBtn = get('chat-attach-btn');
-  let chatMentionPopover = null;
   const chatEmojiToggle = get('chat-emoji-toggle');
-  let chatEmojiPopover = null;
   const chatSubmit = chatForm.querySelector('button[type="submit"]');
   const chatStatus = get('chat-status');
   const chatBody = get('chat-body');
@@ -1068,19 +659,11 @@ export function createHudSession(bridge) {
   const raiseHandBtn = get('raise-hand-btn');
   const raiseHandLabel = get('raise-hand-label');
   const emoteSelfBadge = get('emote-self-badge');
-  let joystick = null;
-  let joystickThumb = null;
-  let touchControls = null;
-  let touchPttButton = null;
-  let touchPttLabel = null;
+  let touchControlsController = null;
   let touchModeToggle = null;
   let navPad = null;
+  let navPadController = null;
   let navPadToggle = null;
-  let navPadClose = null;
-  let navRunToggle = null;
-  let navZoomIn = null;
-  let navZoomOut = null;
-  let navPadButtons = [];
   let pendingNavPadOpen = null;
 
   const micButton = get('mic-toggle');
@@ -1088,8 +671,6 @@ export function createHudSession(bridge) {
   const micStatus = get('mic-status');
   const audioButton = get('audio-toggle');
   const audioLabel = get('audio-label');
-  let settingsAudioButton = null;
-  let settingsAudioLabel = null;
   const voiceButton = get('voice-toggle');
   const voiceLabel = get('voice-label');
   const captionsButton = get('captions-toggle');
@@ -1097,22 +678,11 @@ export function createHudSession(bridge) {
   let voiceCaptionsTray = null;
   let voiceCaptionsList = null;
   let voiceCaptionsLive = null;
-  let settingsCaptionsButton = null;
-  let settingsCaptionsLabel = null;
-  let settingsCaptionsNote = null;
-  let settingsCaptionLanguageSelect = null;
-  let settingsCaptionLanguageError = null;
-  let voiceRangeHint = null;
   const privateZoneBadge = get('private-zone-badge');
   const privateZoneLabel = get('private-zone-label');
   const spotlightZoneBadge = get('spotlight-zone-badge');
   const spotlightZoneLabel = get('spotlight-zone-label');
   const activeSpeakerPill = get('active-speaker-pill');
-  let settingsQuietButton = null;
-  let settingsQuietLabel = null;
-  let quietRosterHint = null;
-  let shortcutsButton = null;
-  let shortcutsLabel = null;
   const walkHint = get('walk-hint');
   const micHint = get('mic-hint');
   const charShortcutHints = Array.from(
@@ -1122,20 +692,9 @@ export function createHudSession(bridge) {
 
   const audioSettings = get('audio-settings');
   const audioSettingsSummary = audioSettings?.querySelector('summary') ?? null;
-  let settingsTabGeneral = null;
-  let settingsTabAudio = null;
-  let settingsTabDisplay = null;
-  let settingsPanelGeneral = null;
-  let settingsDesktopAlertsButton = null;
-  let settingsDesktopAlertsLabel = null;
-  let settingsDesktopAlertsStatus = null;
-  let settingsPanelAudio = null;
-  let settingsPanelDisplay = null;
-  let settingsRespawnButton = null;
+  let settingsPopoverController = null;
   let respawnEnabled = true;
   let controlsHelpToggle = null;
-  let onboardingReplayToggle = null;
-  let micModeSelect = null;
   let pttKeyController = null;
   const rawSavedPttKey = readStorage(AUDIO_STORAGE_KEYS.pttKey);
   let activePttKey =
@@ -1158,43 +717,12 @@ export function createHudSession(bridge) {
     renderMicStatus({ announce: false });
     controlsHelpModal.getInstance()?.syncPttKey?.();
   }
-  let micDeviceSelect = null;
-  let micTestToggle = null;
-  let micTestLabel = null;
-  let micLevelMeter = null;
-  let micLevelFill = null;
-  let micTestStatus = null;
-  let voiceEchoCancellationInput = null;
-  let voiceNoiseSuppressionInput = null;
-  let voiceAutoGainControlInput = null;
-  let speakerDeviceSelect = null;
-  let speakerTestButton = null;
-  let speakerUnsupported = null;
-  let speakerStatus = null;
-
-  let musicVolumeInput = null;
-  let musicVolumeValue = null;
-  let musicDuckingInput = null;
-  let musicDuckingStatus = null;
-  let sfxVolumeInput = null;
-  let sfxVolumeValue = null;
-  let voiceVolumeInput = null;
-  let voiceVolumeValue = null;
-  let lookSensitivityInput = null;
-  let lookSensitivityValue = null;
-  let invertYInput = null;
-  let graphicsPresetSelect = null;
-  let graphicsBloomInput = null;
-  let hudMicLevelRenderer = null;
   const interactiveToast = get('interactive-toast');
   const eventToast = get('event-toast');
   const promptStatus = get('prompt-status');
   const promptBar = get('prompt-bar');
   const spotAction = get('spot-action');
 
-  let connectionQuality = null;
-  let connectionQualityTier = null;
-  let connectionQualityRtt = null;
   const connectionPoorBadge = get('connection-poor-badge');
   const spotCycle = get('spot-cycle');
   const transitEta = get('transit-eta');
@@ -1212,14 +740,7 @@ export function createHudSession(bridge) {
   }
 
   function renderMusicDuckingStatus() {
-    if (!musicDuckingStatus) return;
-    musicDuckingStatus.hidden = !musicDuckingActive;
-    musicDuckingStatus.textContent = musicDuckingActive ? t('hud.musicDuckingActive') : '';
-    if (musicDuckingActive) {
-      musicDuckingStatus.dataset.tone = 'active';
-    } else {
-      delete musicDuckingStatus.dataset.tone;
-    }
+    settingsPopoverController?.renderMusicDuckingStatus();
   }
 
   function syncMusicDucking() {
@@ -1267,7 +788,7 @@ export function createHudSession(bridge) {
     labelEl: privateZoneLabel,
     spotlightBadgeEl: spotlightZoneBadge,
     spotlightLabelEl: spotlightZoneLabel,
-    voiceRangeHintEl: voiceRangeHint,
+    voiceRangeHintEl: null,
     announcer,
     t,
     localizeSpot,
@@ -1363,14 +884,8 @@ export function createHudSession(bridge) {
           getWorld: () => world,
           getRoomId: () => getActiveRoomId(),
           getSessionToken: () => resumeToken,
+          getSocket: () => socket,
           getIceServers: () => meetingIceServers,
-          triggerMeetingSlideAction,
-          triggerMeetingDeckReset,
-          triggerMeetingSlideAltUpdate,
-          triggerMeetingNotesAction,
-          triggerMeetingPointerAction,
-          sendMeetingActionPacket,
-          sendRawMeetingPacket,
           onZoneLockChange: syncVoiceRangeHalo,
           clearInput,
           checkInteractions,
@@ -1438,7 +953,8 @@ export function createHudSession(bridge) {
   const keys = new Set();
   const others = new Map();
   let rosterUi = null;
-  let roomSwitcherPopoverMounted = false;
+  let roomPopoverController = null;
+  let roomModerationController = null;
   const blockedPeers = new Set();
   const initialSessionPreferences = loadSessionPreferences(getLocalStorage());
   let quietMode = initialSessionPreferences.quietMode;
@@ -1456,36 +972,71 @@ export function createHudSession(bridge) {
     renderRoomOccupancy({ announce: false });
   }
   const narrowActiveSpeakerQuery = window.matchMedia?.('(max-width: 650px)') ?? null;
-  const activeSpeakerHud = createActiveSpeakerHudController({
-    pill: activeSpeakerPill,
-    getSelf: () => self,
-    others,
-    getVoice: () => getVoice(),
-    blockedPeers,
-    isQuietMode: () => quietMode,
-    isVoiceMuted: () => !isIncomingVoiceAudible(),
-    isNarrowViewport: () => Boolean(narrowActiveSpeakerQuery?.matches),
-    onLocateVisitor: (id) => locateVisitor(id),
-    onOpenRoster: (opener) => {
-      overlayManager.open('room-switcher', { opener });
-      void ensureHudRoomSwitcher().then(() => {
-        roomPresenceTabs?.selectTab?.('visitors');
-        if (roster) {
-          if (!roster.hasAttribute?.('tabindex')) roster.tabIndex = -1;
-          roster.focus?.({ preventScroll: true });
+  let activeSpeakerHudCtrl = null;
+  const ensureActiveSpeakerHud = createDeferredLoader(
+    () =>
+      import('./active-speaker-hud.js').then(({ createActiveSpeakerHudController }) => {
+        if (!activeSpeakerHudCtrl) {
+          activeSpeakerHudCtrl = createActiveSpeakerHudController({
+            pill: activeSpeakerPill,
+            getSelf: () => self,
+            others,
+            getVoice: () => getVoice(),
+            blockedPeers,
+            isQuietMode: () => quietMode,
+            isVoiceMuted: () => !isIncomingVoiceAudible(),
+            isNarrowViewport: () => Boolean(narrowActiveSpeakerQuery?.matches),
+            onLocateVisitor: (id) => locateVisitor(id),
+            onOpenRoster: (opener) => {
+              overlayManager.open('room-switcher', { opener });
+              void ensureHudRoomSwitcher().then(() => {
+                roomPopoverController?.selectTab('visitors');
+                const rosterEl = roomPopoverController?.getRoster?.();
+                if (rosterEl) {
+                  if (!rosterEl.hasAttribute?.('tabindex')) rosterEl.tabIndex = -1;
+                  rosterEl.focus?.({ preventScroll: true });
+                }
+              });
+            },
+            onActiveSpeakersChange: (active) => {
+              hasAudibleRemoteSpeakers = Boolean(active);
+              syncMusicDucking();
+            },
+            onRestoreFocus: focusWorld,
+            t,
+            getLocale,
+            localizeSpot,
+            doc: document,
+          });
         }
-      });
+        return activeSpeakerHudCtrl;
+      }),
+    { fallback: null, logLabel: 'active speaker hud' },
+  );
+  const activeSpeakerHud = {
+    sync(options) {
+      if (activeSpeakerHudCtrl) {
+        activeSpeakerHudCtrl.sync(options);
+        return;
+      }
+      let hasSpeaker = Boolean(self?.speaking);
+      if (!hasSpeaker) {
+        for (const [id, peer] of others) {
+          if (peer?.speaking && !blockedPeers.has(id)) {
+            hasSpeaker = true;
+            break;
+          }
+        }
+      }
+      if (hasSpeaker) {
+        void ensureActiveSpeakerHud().then((ctrl) => ctrl?.sync(options));
+      }
     },
-    onActiveSpeakersChange: (active) => {
-      hasAudibleRemoteSpeakers = Boolean(active);
-      syncMusicDucking();
-    },
-    onRestoreFocus: focusWorld,
-    t,
-    getLocale,
-    localizeSpot,
-    doc: document,
-  });
+    needsRangeSync: () => Boolean(activeSpeakerHudCtrl?.needsRangeSync()),
+    handlePeerLeft: (id) => activeSpeakerHudCtrl?.handlePeerLeft(id),
+    reset: () => activeSpeakerHudCtrl?.reset(),
+    refreshLocale: () => activeSpeakerHudCtrl?.refreshLocale(),
+  };
   narrowActiveSpeakerQuery?.addEventListener?.('change', () => {
     activeSpeakerHud.sync();
   });
@@ -1637,12 +1188,40 @@ export function createHudSession(bridge) {
     void ensureBackgroundAlerts();
   }
   let cachedMentionNames = null;
-  let mentionCandidates = [];
-  let mentionRange = null;
-  let mentionActiveIndex = 0;
-  let mentionScrollRafId = null;
-  let pendingMentionScrollId = '';
   let chatInputComposing = false;
+  let chatComposerPopovers = null;
+  let pendingChatEmojiOpen = false;
+  const ensureChatComposerPopovers = createDeferredLoader(
+    () =>
+      import('./chat-composer-popovers.js').then(({ createChatComposerPopoversController }) => {
+        if (!chatComposerPopovers) {
+          chatComposerPopovers = createChatComposerPopoversController({
+            chatInput,
+            chatLog,
+            chatForm,
+            chatEmojiToggle,
+            overlayManager,
+            getLocale,
+            applyStaticLocale,
+            onEmojiPopoverMounted: (el) => {
+              chatEmojiPopover = el;
+              chatEmojiOverlay.element = el;
+            },
+            others,
+            blockedPeers,
+            getSelf: () => self,
+            isChatInputComposing: () => chatInputComposing,
+            handleLocalChatInput,
+            isChatScrollScheduled: () => chatScrollRafId !== null,
+            isChatLogNearBottom,
+            scheduleChatScrollToBottom,
+            doc: document,
+          });
+        }
+        return chatComposerPopovers;
+      }),
+    { fallback: null, logLabel: 'chat composer popovers' },
+  );
   let scrolledUpUnreadCount = 0;
   let chatLogDirty = false;
   let chatScrollRafId = null;
@@ -1699,9 +1278,6 @@ export function createHudSession(bridge) {
   let chatTarget = null;
   let deferDmChipSync = false;
   let chatReplyTarget = null;
-  let pinnedBarExpanded = false;
-  let chatJumpHighlightTimer = null;
-  let chatJumpHighlightedLine = null;
   let chatScope = 'room';
   let chatQuery = '';
   const renderedChatKeys = new Set();
@@ -1710,7 +1286,6 @@ export function createHudSession(bridge) {
   let activeSelfEmote = null;
   let place;
   let drag;
-  let stick;
   let activeAction = null;
   let npcTalkPending = false;
   let actionCandidates = [];
@@ -1728,15 +1303,9 @@ export function createHudSession(bridge) {
   let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
   let sitting = false;
   let photoMode = false;
-  let photoMoveEnabled = false;
-  let photoToolsOpen = false;
-  let photoCapturing = false;
-  let photoTimerEnabled = false;
   let photoZoomFov = PHOTO_FOV_DEFAULT;
   let photoStyleLoaded = false;
   let pendingPhotoOpen = null;
-  let photoCountdownTimer = null;
-  let photoCaptureToken = 0;
 
   const loadPhotoModule = createDeferredLoader(() => import('./photo.js'), {
     rethrow: true,
@@ -1756,121 +1325,38 @@ export function createHudSession(bridge) {
     },
   );
 
-  function wirePhotoBarListeners() {
-    photoShutter?.addEventListener('click', (event) => {
-      if (photoCountdownTimer?.isRunning()) {
-        cancelPhotoCountdown({ notify: true });
-      } else {
-        void takePhoto('download');
-      }
-      releaseHudFocus(event);
-    });
-    photoTimerToggle?.addEventListener('click', (event) => {
-      photoTimerEnabled = !photoTimerEnabled;
-      if (!photoTimerEnabled && photoCountdownTimer?.isRunning()) {
-        cancelPhotoCountdown({ notify: true });
-      }
-      updatePhotoUI();
-      releaseHudFocus(event);
-    });
-    photoZoom?.addEventListener('input', () => {
-      if (!photoZoomHelpers) return;
-      const targetFov = photoZoomHelpers.photoZoomToFov(Number(photoZoom.value));
-      const nextFov = world ? world.setPhotoFov(targetFov) : targetFov;
-      syncPhotoZoomUI(nextFov);
-    });
-    photoCopy?.addEventListener('click', (event) => {
-      void takePhoto('copy');
-      releaseHudFocus(event);
-    });
-    photoViewToggle?.addEventListener('click', (event) => {
-      toggleCameraView();
-      releaseHudFocus(event);
-    });
-    photoSelfieToggle?.addEventListener('click', (event) => {
-      toggleSelfieOrbit();
-      releaseHudFocus(event);
-    });
-    photoPoseGroup?.addEventListener('click', handleEmoteActionClick);
-    photoMoveToggle?.addEventListener('click', (event) => {
-      photoMoveEnabled = !photoMoveEnabled;
-      if (photoMoveEnabled) {
-        overlayManager.close('photo-tools', { reason: 'mutual-exclusion', restoreFocus: false });
-      }
-      document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
-      updatePhotoUI();
-      releaseHudFocus(event);
-    });
-    photoToolsToggle?.addEventListener('click', (event) => {
-      if (!photoMode) return;
-      const reason = event.detail === 0 ? 'keyboard' : 'pointer';
-      overlayManager.toggle('photo-tools', { reason, opener: photoToolsToggle });
-      releaseHudFocus(event);
-    });
-    photoExit?.addEventListener('click', (event) => {
-      const reason = event.detail === 0 ? 'keyboard' : 'pointer';
-      setPhotoMode(false, { reason });
-    });
-  }
-
   const ensurePhotoShell = createDeferredLoader(
     () =>
       import('./hud-photo-shell.js').then((mod) => {
-        photoZoomHelpers = mod;
-        if (!photoBar) {
-          const { photoRoot } = mod.mountPhotoShell();
-          photoBar = photoRoot;
-          if (photoBar && getLocale() !== 'en') {
-            applyStaticLocale(photoBar);
-          }
-          photoShutter = get('photo-shutter');
-          photoShutterLabel = get('photo-shutter-label');
-          photoTimerToggle = get('photo-timer-toggle');
-          photoZoom = get('photo-zoom');
-          photoZoomValue = get('photo-zoom-value');
-          photoPoseGroup = get('photo-pose-group');
-          photoRaiseHand = get('photo-raise-hand');
-          photoCopy = get('photo-copy');
-          photoViewToggle = get('photo-view-toggle');
-          photoViewLabel = get('photo-view-label');
-          photoSelfieToggle = get('photo-selfie-toggle');
-          photoMoveToggle = get('photo-move-toggle');
-          photoToolsToggle = get('photo-tools-toggle');
-          photoToolsDrawer = get('photo-tools-drawer');
-          photoExit = get('photo-exit');
-          photoCountdown = get('photo-countdown');
-          photoFlash = get('photo-flash');
-          photoModeController.setElements({
-            photoBar,
-            primaryFocus: photoShutter,
-            fallbackFocus: [
-              photoToolsToggle,
-              photoTimerToggle,
-              photoCopy,
-              photoViewToggle,
-              photoSelfieToggle,
-              photoExit,
-            ],
-          });
-          overlayManager.register('photo-tools', {
-            element: photoToolsDrawer,
-            trigger: photoToolsToggle,
-            isOpen: () => Boolean(photoMode && photoToolsOpen),
-            open: () => {
-              if (!photoMode) return;
-              photoToolsOpen = true;
-              if (photoMoveEnabled) {
-                photoMoveEnabled = false;
-                document.body.classList.toggle('photo-mode-move', false);
-              }
-              updatePhotoUI();
+        if (!photoController) {
+          photoController = mod.createHudPhotoController({
+            doc: document,
+            get,
+            getLocale,
+            applyStaticLocale,
+            getSelf: () => self,
+            getWorld: () => world,
+            getPhotoMode: () => photoMode,
+            setPhotoMode,
+            getPhotoZoomFov: () => photoZoomFov,
+            setPhotoZoomFov: (fov) => {
+              photoZoomFov = fov;
             },
-            close: () => {
-              photoToolsOpen = false;
-              updatePhotoUI();
-            },
+            photoModeController,
+            overlayManager,
+            loadPhotoModule,
+            getAlebrijes: () => alebrijes,
+            getSpottedAlebrijes: () => spottedAlebrijes,
+            recordAlebrijeSighting,
+            toggleCameraView,
+            toggleSelfieOrbit,
+            handleEmoteActionClick,
+            showToast,
+            announcer,
+            focusWorld,
+            releaseHudFocus,
+            onSyncSettingsPhotoButton: syncSettingsPhotoButton,
           });
-          wirePhotoBarListeners();
           updateCameraUI();
           updateRaiseHandUI();
           updatePhotoUI();
@@ -2750,7 +2236,7 @@ export function createHudSession(bridge) {
     }
     setChatTarget(target, { announce: true });
     setChatOpen(true);
-    const details = roster.closest('details');
+    const details = roomPopoverController?.getRoster?.()?.closest('details') ?? hudRoomSwitcher;
     if (details) details.open = false;
     chatInput.focus();
   }
@@ -2924,45 +2410,6 @@ export function createHudSession(bridge) {
     );
   }
 
-  let roomModerationBanner = null;
-  let chatPausedBanner = null;
-
-  function ensureRoomModerationBanner() {
-    if (roomModerationBanner) return roomModerationBanner;
-    if (!hudStack || typeof document?.createElement !== 'function') return null;
-    const el = document.createElement('div');
-    el.id = 'room-moderation-banner';
-    el.className = 'chat-room-topic chat-room-topic-text room-moderation-banner plaque';
-    el.setAttribute('role', 'region');
-    el.setAttribute('aria-label', t('moderation.bannerRegionAria'));
-    el.hidden = true;
-    const anchor = spotlightZoneBadge?.nextSibling ?? activeSpeakerPill ?? null;
-    if (anchor && anchor.parentNode === hudStack) {
-      hudStack.insertBefore(el, anchor);
-    } else {
-      hudStack.append(el);
-    }
-    roomModerationBanner = el;
-    return el;
-  }
-
-  function ensureChatPausedBanner() {
-    if (chatPausedBanner) return chatPausedBanner;
-    if (!chatBody || typeof document?.createElement !== 'function') return null;
-    const el = document.createElement('p');
-    el.id = 'chat-paused-banner';
-    el.className = 'chat-room-topic chat-room-topic-text chat-paused-banner';
-    el.hidden = true;
-    const anchor = chatOutboxBar?.parentNode === chatBody ? chatOutboxBar : chatForm;
-    if (anchor && anchor.parentNode === chatBody) {
-      chatBody.insertBefore(el, anchor);
-    } else {
-      chatBody.append(el);
-    }
-    chatPausedBanner = el;
-    return el;
-  }
-
   function stopLocalMicForHostLock() {
     releaseTouchPttHold('all');
     const activeVoice = getVoice();
@@ -2984,168 +2431,68 @@ export function createHudSession(bridge) {
     announcer.announcePolite(detail, { dedupeKey: 'host-mic-locked', forceRepeat: true });
   }
 
+  function runRoomModeration(fn) {
+    if (roomModerationController) {
+      fn(roomModerationController);
+      return;
+    }
+    void ensureHudRoomSwitcher().then(() => {
+      if (roomModerationController) fn(roomModerationController);
+    });
+  }
+
   function syncRoomModerationUI() {
-    const customRoom = !isAutoOverflowRoom(getActiveRoomId());
-    const micsLocked = customRoom && Boolean(roomSettings.micsLocked);
-    const chatPaused = customRoom && Boolean(roomSettings.chatPaused);
-    const isHost = customRoom && (Boolean(roomSettings.isHost) || Boolean(roomSettings.isCoHost));
-    const micLockedForSelf = micsLocked && !isHost;
-
-    if (micButton) {
-      setElementDisabled(micButton, micLockedForSelf, {
-        doc: document,
-        candidates: [voiceButton, audioButton, hudTitle],
-      });
-    }
-    if (touchPttButton) {
-      setElementDisabled(touchPttButton, micLockedForSelf, {
-        doc: document,
-        candidates: [voiceButton, audioButton, hudTitle],
-      });
-    }
-
-    const banner = micsLocked || chatPaused ? ensureRoomModerationBanner() : roomModerationBanner;
-    if (banner) {
-      banner.setAttribute('aria-label', t('moderation.bannerRegionAria'));
-      if (micsLocked || chatPaused) {
-        let key;
-        if (micsLocked && chatPaused) {
-          key = isHost ? 'moderation.hostMicsAndChatBanner' : 'moderation.micsAndChatBanner';
-        } else if (micsLocked) {
-          key = isHost ? 'moderation.hostMicsLockedBanner' : 'moderation.micsLockedBanner';
-        } else {
-          key = isHost ? 'moderation.hostChatPausedBanner' : 'moderation.chatPausedBanner';
-        }
-        banner.textContent = t(key);
-        banner.dataset.micsLocked = String(micsLocked);
-        banner.dataset.chatPaused = String(chatPaused);
-        banner.hidden = false;
-      } else {
-        banner.textContent = '';
-        delete banner.dataset.micsLocked;
-        delete banner.dataset.chatPaused;
-        banner.hidden = true;
-      }
-    }
-
-    const chatBanner = chatPaused ? ensureChatPausedBanner() : chatPausedBanner;
-    if (chatBanner) {
-      if (chatPaused) {
-        chatBanner.textContent = t(
-          isHost ? 'moderation.chatPausedHostInline' : 'moderation.chatPausedInline',
-        );
-        chatBanner.hidden = false;
-      } else {
-        chatBanner.textContent = '';
-        chatBanner.hidden = true;
-      }
+    if (
+      roomModerationController ||
+      (!isAutoOverflowRoom(getActiveRoomId()) &&
+        (roomSettings.micsLocked || roomSettings.chatPaused))
+    ) {
+      runRoomModeration((mod) => mod.syncRoomModerationUI());
     }
   }
 
   function resetRoomModerationUI() {
-    if (micButton) micButton.disabled = false;
-    if (touchPttButton) touchPttButton.disabled = false;
-    if (roomModerationBanner) {
-      roomModerationBanner.textContent = '';
-      delete roomModerationBanner.dataset.micsLocked;
-      delete roomModerationBanner.dataset.chatPaused;
-      roomModerationBanner.hidden = true;
-    }
-    if (chatPausedBanner) {
-      chatPausedBanner.textContent = '';
-      chatPausedBanner.hidden = true;
-    }
-  }
-
-  function sendModPacket(payload, ownerOnly = false) {
-    if (!(ownerOnly ? isHostInCustomRoom() : isModeratorInCustomRoom())) return;
-    if (socket?.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify(payload));
+    roomModerationController?.resetRoomModerationUI();
   }
 
   function requestHostMutePeer(targetId) {
-    if (targetId) sendModPacket({ type: 'mute_peer', targetId });
+    if (targetId) runRoomModeration((mod) => mod.requestHostMutePeer(targetId));
   }
 
   function requestHostMuteAll() {
-    sendModPacket({ type: 'mute_all' });
-  }
-
-  function isLocalHostUnavailableForGather() {
-    return Boolean(quietMode || self?.quietMode || self?.status === 'busy');
+    runRoomModeration((mod) => mod.requestHostMuteAll());
   }
 
   function requestHostGatherAll() {
-    if (!isModeratorInCustomRoom() || socket?.readyState !== WebSocket.OPEN) return;
-    if (isLocalHostUnavailableForGather()) {
-      showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
-        key: 'gather-rejected',
-        scope: 'room',
-      });
-      return;
-    }
-    markLocalActivity();
-    socket.send(JSON.stringify({ type: 'gather_all' }));
+    runRoomModeration((mod) => mod.requestHostGatherAll());
   }
 
   function requestHostLowerHand(targetId) {
-    if (targetId) sendModPacket({ type: 'lower_hand', targetId });
+    if (targetId) runRoomModeration((mod) => mod.requestHostLowerHand(targetId));
   }
 
   function requestHostLowerAllHands() {
-    sendModPacket({ type: 'lower_hand', all: true });
-  }
-
-  function showHostTransferRejected(reason) {
-    let detailKey = 'moderation.hostTransferFailedDetail';
-    if (reason === 'offline') detailKey = 'moderation.hostTransferOfflineDetail';
-    else if (reason === 'rate_limited') detailKey = 'moderation.hostTransferRateLimitedDetail';
-    else if (reason === 'target_not_found') detailKey = 'moderation.hostTransferDepartedDetail';
-    else if (reason === 'target_blocked') detailKey = 'moderation.hostTransferBlockedDetail';
-    else if (reason === 'not_host') detailKey = 'moderation.hostTransferNotHostDetail';
-    const title = t('moderation.hostTransferFailedTitle');
-    const detail = t(detailKey);
-    showToast(title, detail, {
-      key: 'host-transfer-rejected',
-      scope: 'room',
-    });
-    announcer.announcePolite(`${title}. ${detail}`, {
-      dedupeKey: 'host-transfer-rejected',
-      forceRepeat: true,
-    });
+    runRoomModeration((mod) => mod.requestHostLowerAllHands());
   }
 
   function requestHostTransfer(targetId) {
-    if (!targetId) return;
-    if (!isHostInCustomRoom()) {
-      showHostTransferRejected('not_host');
-      return;
-    }
-    if (blockedPeers.has(targetId)) {
-      showHostTransferRejected('target_blocked');
-      return;
-    }
-    if (socket?.readyState !== WebSocket.OPEN) {
-      showHostTransferRejected('offline');
-      return;
-    }
-    socket.send(JSON.stringify({ type: 'transfer_host', targetId }));
+    if (targetId) runRoomModeration((mod) => mod.requestHostTransfer(targetId));
   }
 
   function requestHostSetCoHost(targetId, enabled) {
-    if (targetId) sendModPacket({ type: 'set_cohost', targetId, enabled: Boolean(enabled) }, true);
+    if (targetId) runRoomModeration((mod) => mod.requestHostSetCoHost(targetId, enabled));
   }
 
   function requestHostKickPeer(targetId) {
-    if (targetId) sendModPacket({ type: 'kick', targetId });
+    if (targetId) runRoomModeration((mod) => mod.requestHostKickPeer(targetId));
   }
 
   function requestHostBanPeer(targetId) {
-    if (targetId) sendModPacket({ type: 'ban_peer', targetId });
+    if (targetId) runRoomModeration((mod) => mod.requestHostBanPeer(targetId));
   }
 
   function requestHostUnbanPeer(banId) {
-    if (banId) sendModPacket({ type: 'unban_peer', banId });
+    if (banId) runRoomModeration((mod) => mod.requestHostUnbanPeer(banId));
   }
 
   function syncHostNameplates() {
@@ -3165,318 +2512,188 @@ export function createHudSession(bridge) {
     syncHostNameplates();
   }
 
-  function wireRoomSwitcherPopoverListeners() {
-    rosterSoloInvite?.addEventListener('click', handleInviteClick);
-    rosterSoloMap?.addEventListener('click', (event) => {
-      event.stopPropagation();
-      overlayManager.open('district-map', { opener: presenceSummary ?? mapToggle });
-    });
-    statusPicker?.addEventListener('click', (event) => {
-      const btn = event.target.closest('[data-status]');
-      if (!btn || !self) return;
-      const nextStatus = btn.dataset.status;
-      if (!isValidPresenceStatus(nextStatus)) return;
-      markLocalActivity();
-      if (nextStatus === 'active') {
-        selectedStatusDuration = 'none';
-        sendPresenceStatus(nextStatus, false, { statusExpiresAt: null });
-      } else {
-        const nextStatusExpiresAt =
-          selectedStatusDuration !== 'none'
-            ? computeStatusExpiresAt(selectedStatusDuration)
-            : normalizeStatusExpiresAt(self.statusExpiresAt);
-        sendPresenceStatus(nextStatus, false, { statusExpiresAt: nextStatusExpiresAt });
-      }
-      announcePresenceStatus(nextStatus);
-    });
-    statusAutoClear?.addEventListener('change', () => {
-      if (!self) return;
-      markLocalActivity();
-      clearCustomStatusDebounce();
-      selectedStatusDuration = statusAutoClear.value || 'none';
-      const nextStatusExpiresAt = computeStatusExpiresAt(selectedStatusDuration);
-      sendPresenceStatus(self.status, false, { statusExpiresAt: nextStatusExpiresAt });
-    });
-    customStatusEmoji?.addEventListener('change', () => {
-      if (!self) return;
-      markLocalActivity();
-      clearCustomStatusDebounce();
-      sendPresenceStatus(self.status, false, {
-        statusEmoji: customStatusEmoji.value,
-        statusText: customStatusInput ? customStatusInput.value : self.statusText,
-      });
-    });
-    customStatusInput?.addEventListener('focus', () => {
-      clearInput();
-    });
-    customStatusInput?.addEventListener('input', () => {
-      if (!self) return;
-      markLocalActivity();
-      if (customStatusClear) {
-        const hasDraft = Boolean(
-          normalizeCustomStatusEmoji(customStatusEmoji?.value ?? self.statusEmoji) ||
-            normalizeCustomStatusText(customStatusInput.value),
-        );
-        setElementHidden(customStatusClear, !hasDraft, {
-          doc: document,
-          candidates: [customStatusInput],
-          fallback: focusWorld,
-        });
-      }
-      clearCustomStatusDebounce();
-      customStatusDebounceTimer = setTimeout(() => {
-        customStatusDebounceTimer = null;
-        if (!self) return;
-        sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
-      }, 350);
-    });
-    customStatusInput?.addEventListener('blur', () => {
-      if (!self) return;
-      clearCustomStatusDebounce();
-      sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
-    });
-    customStatusInput?.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        clearCustomStatusDebounce();
-        if (self) {
-          sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
-        }
-        restoreFocusBeforeHide(customStatusInput, {
-          doc: document,
-          candidates: [presenceSummary, customStatusEmoji, ...statusPickerButtons],
-          fallback: focusWorld,
-        });
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        restoreFocusBeforeHide(customStatusInput, {
-          doc: document,
-          candidates: [presenceSummary, customStatusEmoji, ...statusPickerButtons],
-          fallback: focusWorld,
-        });
-      }
-    });
-    customStatusClear?.addEventListener('click', () => {
-      if (!self) return;
-      markLocalActivity();
-      clearCustomStatusDebounce();
-      if (customStatusInput) customStatusInput.value = '';
-      if (customStatusEmoji) customStatusEmoji.value = '';
-      const clearExpiry = normalizePresenceStatus(self.status) === 'active';
-      if (clearExpiry) {
-        selectedStatusDuration = 'none';
-      }
-      sendPresenceStatus(self.status, false, {
-        statusText: '',
-        statusEmoji: '',
-        ...(clearExpiry ? { statusExpiresAt: null } : null),
-      });
-    });
-    customStatusPresets?.addEventListener('click', (event) => {
-      const btn = event.target.closest('[data-preset-id]');
-      if (!btn || !self) return;
-      const preset = customStatusPresetById.get(btn.dataset.presetId);
-      if (!preset) return;
-      markLocalActivity();
-      clearCustomStatusDebounce();
-      const presetText = t(preset.labelKey);
-      if (customStatusInput) customStatusInput.value = presetText;
-      if (customStatusEmoji) customStatusEmoji.value = preset.emoji;
-      selectedStatusDuration = preset.defaultDuration ?? 'none';
-      const nextStatusExpiresAt = computeStatusExpiresAt(selectedStatusDuration);
-      const prevEffective = resolveEffectivePresence(self.status, self.afk);
-      sendPresenceStatus(preset.status, false, {
-        statusText: presetText,
-        statusEmoji: preset.emoji,
-        statusExpiresAt: nextStatusExpiresAt,
-      });
-      const nextEffective = resolveEffectivePresence(self.status, self.afk);
-      if (nextEffective !== prevEffective) {
-        announcePresenceStatus(nextEffective);
-      }
-    });
-  }
-
   const ensureHudRoomSwitcher = createDeferredLoader(
     () =>
       Promise.all([import('./hud-room-switcher.css'), import('./hud-room-switcher.js')]).then(
-        ([
-          ,
-          {
-            mountRoomSwitcherPopover,
-            createHudRoomSwitcherController,
-            createHudRosterUiController,
-          },
-        ]) => {
-          if (!roomSwitcherPopoverMounted) {
-            const popoverEl = mountRoomSwitcherPopover(hudRoomSwitcher);
-            if (popoverEl && getLocale() !== 'en') {
-              applyStaticLocale(popoverEl);
-            }
-            hudRoomPopoverTitle = get('hud-room-popover-title');
-            roomPresenceTabVisitors = get('room-presence-tab-visitors');
-            roomPresenceTabRooms = get('room-presence-tab-rooms');
-            roomPresencePanelVisitors = get('room-presence-panel-visitors');
-            roomPresencePanelRooms = get('room-presence-panel-rooms');
-            roster = get('roster');
-            rosterSearchInput = get('roster-search');
-            rosterSearchClear = get('roster-search-clear');
-            rosterEmpty = get('roster-empty');
-            rosterSoloEmpty = get('roster-solo-empty');
-            rosterSoloInvite = get('roster-solo-invite');
-            rosterSoloMap = get('roster-solo-map');
-            statusPicker = get('status-picker');
-            statusPickerButtons = statusPicker
-              ? Array.from(statusPicker.querySelectorAll('[data-status]'))
-              : [];
-            customStatusEmoji = get('custom-status-emoji');
-            customStatusInput = get('custom-status-input');
-            customStatusClear = get('custom-status-clear');
-            customStatusPresets = get('custom-status-presets');
-            customStatusPresetButtons = customStatusPresets
-              ? Array.from(customStatusPresets.querySelectorAll('[data-preset-id]'))
-              : [];
-            statusAutoClear = get('status-auto-clear');
-            statusExpiryHint = get('status-expiry-hint');
-            voiceRangeHint = get('voice-range-hint');
-            quietRosterHint = get('quiet-roster-hint');
-            connectionQuality = get('connection-quality');
-            connectionQualityTier = get('connection-quality-tier');
-            connectionQualityRtt = get('connection-quality-rtt');
-
-            roomPresenceTabs = createSettingsTabsController({
-              initialTab: 'visitors',
-              tabs: [
-                {
-                  id: 'visitors',
-                  button: roomPresenceTabVisitors,
-                  panel: roomPresencePanelVisitors,
-                },
-                { id: 'rooms', button: roomPresenceTabRooms, panel: roomPresencePanelRooms },
-              ],
-            });
-            privateZoneHud.setVoiceRangeHintEl(voiceRangeHint);
-            if (rosterSoloInvite) {
-              overlayManager.attachTrigger('invite-share', rosterSoloInvite);
-            }
-            wireRoomSwitcherPopoverListeners();
-
-            rosterUi = createHudRosterUiController({
+        ([, { createHudRoomModerationController, createHudRoomPopoverController }]) => {
+          if (!roomPopoverController) {
+            roomModerationController = createHudRoomModerationController({
               doc: document,
-              rosterEl: roster,
-              rosterSearchInput,
-              rosterSearchClear,
-              rosterEmpty,
-              rosterSoloEmpty,
-              getSelf: () => self,
-              getOthers: () => others,
+              maxCoHosts: MAX_COHOSTS,
+              hudStack,
+              spotlightZoneBadge,
+              activeSpeakerPill,
+              chatBody,
+              chatOutboxBar,
+              chatForm,
+              micButton,
+              touchPttButton: touchControlsController?.getTouchPttButton?.() ?? null,
+              voiceButton,
+              audioButton,
+              hudTitle,
               blockedPeers,
-              getVoice,
-              getWayfinding: () => wayfinding,
+              getSelf: () => self,
+              getSocket: () => socket,
+              getRoomSettings: () => roomSettings,
+              getActiveRoomId,
+              getQuietMode: () => quietMode,
               getMicState: () => micState,
-              t,
-              getRosterLocaleKey,
-              presenceLabelFor,
-              districtOf,
-              localizeRegion,
-              areaFor,
-              createVoiceIcon,
-              createVoiceIconGroup,
-              isPlayerRoomHost,
-              isPlayerRoomCoHost,
+              getVoice,
               isHostInCustomRoom,
               isModeratorInCustomRoom,
-              getCoHostCount,
-              focusWorld,
-              clearInput,
-              announcer,
-              onOpenDistrictMap: ({ focusVisitorId }) => {
-                overlayManager.open('district-map', {
-                  focusVisitorId,
-                  tab: 'visitors',
-                  opener: mapToggle,
-                });
-              },
-              onUpdatePresenceHandBadge: updatePresenceHandBadge,
-              onRenderChatScope: (opts) => renderChatScope(opts),
-              onRenderMicStatus: (opts) => renderMicStatus(opts),
-              onSyncActiveSpeakerHud: (opts) => activeSpeakerHud.sync(opts),
-              onSyncOpenVisitorCard: (id) => syncOpenVisitorCard(id),
-              locateVisitor,
-              toggleFollowVisitor,
-              requestTeleport,
-              startDirectMessage,
-              requestRing,
-              syncVisitorMute,
-              setPeerBlocked,
-              requestHostMutePeer,
-              requestHostLowerHand,
-              requestHostTransfer,
-              requestHostSetCoHost,
-              requestHostKickPeer,
-              requestHostBanPeer,
-            });
-
-            hudRoomController = createHudRoomSwitcherController({
-              switcherEl: hudRoomSwitcher,
-              summaryEl: hudRoomSummary,
-              labelEl: hudRoomLabel,
-              titleEl: hudRoomPopoverTitle,
+              isRoomMicsLockedForSelf,
               formatRoomName,
-              findNextOpenOverflowRoom,
-              onCancelReconnect: () => reconnect.cancel(),
-              onSwitchFailed: () => {
-                if (self && (!socket || socket.readyState !== WebSocket.OPEN)) {
-                  reconnect.handleDisconnect();
-                }
-              },
-              onClosePopover: () =>
-                overlayManager.close('room-switcher', { reason: 'programmatic' }),
-              onPromoteSocket: promoteRoomSocket,
-              onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
-              onUpdateRoomSettings: (patch) => {
-                if (socket?.readyState === WebSocket.OPEN && patch && typeof patch === 'object') {
-                  socket.send(JSON.stringify({ type: 'room_settings', ...patch }));
-                }
-              },
-              onGatherAll: requestHostGatherAll,
-              onMuteAll: requestHostMuteAll,
-              onLowerAllHands: requestHostLowerAllHands,
-              onRemoveCoHost: (targetId) => requestHostSetCoHost(targetId, false),
-              onUnbanPeer: requestHostUnbanPeer,
-              onToggleFavoriteRoom: toggleFavoriteRoom,
-              onRemoveSavedRoom: removeSavedRoom,
-              onShowToast: showToast,
-              onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
+              markLocalActivity,
+              stopLocalMicForHostLock,
+              notifyMicLockedByHost,
+              showToast,
+              toastController,
               announcer,
-              getState: () => {
-                savedRoomsState = loadSavedRooms(getLocalStorage());
-                return {
-                  hasSelf: Boolean(self),
-                  sessionName,
-                  activeRoomId: getActiveRoomId(),
-                  roomSummary: getRoomSummary(),
-                  roomFetchFailed: getRoomFetchFailed(),
-                  roomSettings,
-                  coHosts: getConnectedCoHosts(),
-                  favoriteRooms: savedRoomsState.favoriteRooms,
-                  recentRooms: savedRoomsState.recentRooms,
-                  quietMode: Boolean(quietMode || self?.quietMode),
-                  selfStatus: self?.status ?? 'active',
-                  localOccupancy: self
-                    ? {
-                        players: 1 + others.size,
-                        occupantPreview: [self.name, ...Array.from(others.values(), (p) => p.name)]
-                          .filter((name) => typeof name === 'string' && name.trim())
-                          .slice(0, 4),
-                      }
-                    : null,
-                };
+              cocoAudio,
+              roomTopicNotice,
+              getHudRoomController: () => hudRoomController,
+              getMeetingRuntime: () => meetingRuntime,
+              inviteShareModal,
+              refreshVisibleChatControls,
+              renderPinnedMessagesBar,
+              refreshHostModerationUI,
+            });
+
+            roomPopoverController = createHudRoomPopoverController({
+              doc: document,
+              get,
+              hudRoomSwitcher,
+              hudRoomSummary,
+              hudRoomLabel,
+              presenceSummary,
+              mapToggle,
+              connectionPoorBadge,
+              applyStaticLocale,
+              overlayManager,
+              privateZoneHud,
+              handleInviteClick,
+              focusWorld,
+              onDismissCustomStatusFocus: restoreFocusBeforeHide,
+              clearInput,
+              markLocalActivity,
+              sendPresenceStatus,
+              announcePresenceStatus,
+              getSelf: () => self,
+              getQuietMode: () => quietMode,
+              getStatusDuration: () => selectedStatusDuration,
+              setStatusDuration: (value) => {
+                selectedStatusDuration = value || 'none';
+              },
+              rosterBridge: {
+                getSelf: () => self,
+                getOthers: () => others,
+                blockedPeers,
+                getVoice,
+                getWayfinding: () => wayfinding,
+                getMicState: () => micState,
+                t,
+                getRosterLocaleKey,
+                presenceLabelFor,
+                districtOf,
+                localizeRegion,
+                areaFor,
+                createVoiceIcon,
+                createVoiceIconGroup,
+                isPlayerRoomHost,
+                isPlayerRoomCoHost,
+                isHostInCustomRoom,
+                isModeratorInCustomRoom,
+                getCoHostCount,
+                focusWorld,
+                clearInput,
+                announcer,
+                onOpenDistrictMap: ({ focusVisitorId }) => {
+                  overlayManager.open('district-map', {
+                    focusVisitorId,
+                    tab: 'visitors',
+                    opener: mapToggle,
+                  });
+                },
+                onUpdatePresenceHandBadge: updatePresenceHandBadge,
+                onRenderChatScope: (opts) => renderChatScope(opts),
+                onRenderMicStatus: (opts) => renderMicStatus(opts),
+                onSyncActiveSpeakerHud: (opts) => activeSpeakerHud.sync(opts),
+                onSyncOpenVisitorCard: (id) => syncOpenVisitorCard(id),
+                locateVisitor,
+                toggleFollowVisitor,
+                requestTeleport,
+                startDirectMessage,
+                requestRing,
+                syncVisitorMute,
+                setPeerBlocked,
+                requestHostMutePeer,
+                requestHostLowerHand,
+                requestHostTransfer,
+                requestHostSetCoHost,
+                requestHostKickPeer,
+                requestHostBanPeer,
+              },
+              switcherBridge: {
+                formatRoomName,
+                findNextOpenOverflowRoom,
+                onCancelReconnect: () => reconnect.cancel(),
+                onSwitchFailed: () => {
+                  if (self && (!socket || socket.readyState !== WebSocket.OPEN)) {
+                    reconnect.handleDisconnect();
+                  }
+                },
+                onClosePopover: () =>
+                  overlayManager.close('room-switcher', { reason: 'programmatic' }),
+                onPromoteSocket: promoteRoomSocket,
+                onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
+                onUpdateRoomSettings: (patch) => {
+                  if (socket?.readyState === WebSocket.OPEN && patch && typeof patch === 'object') {
+                    socket.send(JSON.stringify({ type: 'room_settings', ...patch }));
+                  }
+                },
+                onGatherAll: requestHostGatherAll,
+                onMuteAll: requestHostMuteAll,
+                onLowerAllHands: requestHostLowerAllHands,
+                onRemoveCoHost: (targetId) => requestHostSetCoHost(targetId, false),
+                onUnbanPeer: requestHostUnbanPeer,
+                onToggleFavoriteRoom: toggleFavoriteRoom,
+                onRemoveSavedRoom: removeSavedRoom,
+                onShowToast: showToast,
+                onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
+                announcer,
+                getState: () => {
+                  savedRoomsState = loadSavedRooms(getLocalStorage());
+                  return {
+                    hasSelf: Boolean(self),
+                    sessionName,
+                    activeRoomId: getActiveRoomId(),
+                    roomSummary: getRoomSummary(),
+                    roomFetchFailed: getRoomFetchFailed(),
+                    roomSettings,
+                    coHosts: getConnectedCoHosts(),
+                    favoriteRooms: savedRoomsState.favoriteRooms,
+                    recentRooms: savedRoomsState.recentRooms,
+                    quietMode: Boolean(quietMode || self?.quietMode),
+                    selfStatus: self?.status ?? 'active',
+                    localOccupancy: self
+                      ? {
+                          players: 1 + others.size,
+                          occupantPreview: [
+                            self.name,
+                            ...Array.from(others.values(), (p) => p.name),
+                          ]
+                            .filter((name) => typeof name === 'string' && name.trim())
+                            .slice(0, 4),
+                        }
+                      : null,
+                  };
+                },
               },
             });
 
-            roomSwitcherPopoverMounted = true;
+            rosterUi = roomPopoverController.rosterUi;
+            hudRoomController = roomPopoverController.hudRoomController;
+            rosterSoloInvite = roomPopoverController.getRosterSoloInvite();
             updateStatusPickerUI();
             updateQuietModeUI();
             renderConnectionQuality();
@@ -3506,7 +2723,7 @@ export function createHudSession(bridge) {
     }
     const label = formatRoomName(getActiveRoomId());
     if (hudRoomLabel) hudRoomLabel.textContent = label;
-    if (hudRoomPopoverTitle) hudRoomPopoverTitle.textContent = label;
+    roomPopoverController?.setTitle(label);
   }
 
   function loadCharacterShortcutsPref() {
@@ -3533,13 +2750,7 @@ export function createHudSession(bridge) {
 
   function updateShortcutsUI() {
     const on = characterShortcutsEnabled;
-    syncToggleButton(shortcutsButton, {
-      pressed: on,
-      state: on ? 'on' : 'off',
-      label: t('hud.shortcuts'),
-      labelEl: shortcutsLabel,
-      ariaLabel: null,
-    });
+    settingsPopoverController?.updateShortcutsUI();
     walkHint.replaceChildren();
     if (on) {
       for (const key of ['W', 'A', 'S', 'D']) {
@@ -3608,174 +2819,30 @@ export function createHudSession(bridge) {
         ariaLabel: null,
       });
     }
-    syncToggleButton(settingsAudioButton, {
-      pressed: on,
-      state,
-      label,
-      labelEl: settingsAudioLabel,
-      ariaLabel: null,
-    });
+    settingsPopoverController?.updateAudioButton();
   }
   cocoAudio.onStateChange(updateAudioButton);
   cocoAudio.onNpcPhrase?.((agent, kind, gain) => world.npcs?.pulsePhrase(agent, kind, gain));
   updateAudioButton();
 
   function syncVolumeControls() {
-    const musicPct = Math.round(cocoAudio.musicVolume * 100);
-    if (musicVolumeInput) musicVolumeInput.value = String(musicPct);
-    if (musicVolumeValue) musicVolumeValue.textContent = `${musicPct}%`;
-    if (musicDuckingInput) musicDuckingInput.checked = musicDuckingEnabled;
-    renderMusicDuckingStatus();
-    const sfxPct = Math.round(cocoAudio.sfxVolume * 100);
-    if (sfxVolumeInput) sfxVolumeInput.value = String(sfxPct);
-    if (sfxVolumeValue) sfxVolumeValue.textContent = `${sfxPct}%`;
-    const voicePct = Math.round(getVoiceVolume() * 100);
-    if (voiceVolumeInput) voiceVolumeInput.value = String(voicePct);
-    if (voiceVolumeValue) voiceVolumeValue.textContent = `${voicePct}%`;
-    if (micModeSelect) micModeSelect.value = getSavedMicMode();
+    settingsPopoverController?.syncVolumeControls();
   }
 
   function syncCameraControls() {
-    const pct = Math.round(getLookSensitivity() * 100);
-    if (lookSensitivityInput) lookSensitivityInput.value = String(pct);
-    if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
-    if (invertYInput) invertYInput.checked = getInvertY();
-  }
-
-  let touchPttPointerId = null;
-  let touchPttKeyHeld = false;
-  let touchPttToggled = false;
-  let suppressTouchPttClick = false;
-  let suppressTouchPttClickTimer = null;
-  let lastTouchPttLive = false;
-
-  function clearTouchPttClickSuppression() {
-    if (suppressTouchPttClickTimer !== null) {
-      clearTimeout(suppressTouchPttClickTimer);
-      suppressTouchPttClickTimer = null;
-    }
-    suppressTouchPttClick = false;
-  }
-
-  function scheduleTouchPttClickSuppressionReset() {
-    if (suppressTouchPttClickTimer !== null) {
-      clearTimeout(suppressTouchPttClickTimer);
-    }
-    suppressTouchPttClickTimer = setTimeout(() => {
-      suppressTouchPttClickTimer = null;
-      suppressTouchPttClick = false;
-    }, 0);
+    settingsPopoverController?.syncCameraControls();
   }
 
   function notifyMicUnavailableInQuietMode() {
     showMic('off', t('quiet.unavailableTitle'), 'quiet.unavailableTitle');
   }
 
-  function activateTouchPtt(isStillActive) {
-    if (quietMode) {
-      notifyMicUnavailableInQuietMode();
-      return;
-    }
-    if (isRoomMicsLockedForSelf()) {
-      notifyMicLockedByHost();
-      return;
-    }
-    const activeVoice = getVoice();
-    if (activeVoice) {
-      activeVoice.setPushToTalk(true);
-    } else {
-      const pending =
-        getVoiceInitPromise() ??
-        (self || socket
-          ? initVoiceForConnection(socket, {
-              trigger: touchPttButton,
-              onRetry: () => {
-                void initVoiceForConnection(socket, { trigger: touchPttButton });
-              },
-            })
-          : null);
-      void pending?.then((v) => {
-        if (v && isStillActive()) v.setPushToTalk(true);
-      });
-    }
-  }
-
-  function isTouchPttKey(event) {
-    return event.code === 'Space' || event.key === ' ' || event.key === 'Enter';
-  }
-
-  function releaseTouchPttHold(scope = 'all', pointerId = touchPttPointerId) {
-    const releasePointer = scope === 'all' || scope === 'pointer';
-    const releaseKeyboard = scope === 'all' || scope === 'keyboard';
-    const releaseToggle = scope === 'all' || scope === 'toggle';
-    let released = false;
-
-    if (releasePointer && touchPttPointerId !== null) {
-      if (pointerId === null || pointerId === touchPttPointerId) {
-        const activeId = touchPttPointerId;
-        touchPttPointerId = null;
-        released = true;
-        try {
-          if (touchPttButton?.hasPointerCapture?.(activeId)) {
-            touchPttButton.releasePointerCapture(activeId);
-          }
-        } catch {}
-      }
-    }
-
-    if (releaseKeyboard && touchPttKeyHeld) {
-      touchPttKeyHeld = false;
-      released = true;
-    }
-
-    if (releaseToggle && touchPttToggled) {
-      touchPttToggled = false;
-      released = true;
-    }
-
-    if (scope === 'all') {
-      clearTouchPttClickSuppression();
-    } else if (released && suppressTouchPttClick) {
-      scheduleTouchPttClickSuppressionReset();
-    }
-
-    if (!released) return;
-    if (touchPttPointerId === null && !touchPttKeyHeld && !touchPttToggled) {
-      getVoice()?.setPushToTalk(false);
-    }
+  function releaseTouchPttHold(scope = 'all', pointerId = null) {
+    touchControlsController?.releaseTouchPttHold(scope, pointerId);
   }
 
   function syncTouchPttUI() {
-    const visible = coarsePointer.matches && getSavedMicMode() === 'ptt';
-    if (touchPttButton) touchPttButton.hidden = !visible;
-    if (!visible) {
-      if (
-        touchPttPointerId !== null ||
-        touchPttKeyHeld ||
-        touchPttToggled ||
-        suppressTouchPttClick
-      ) {
-        releaseTouchPttHold('all');
-      }
-      lastTouchPttLive = false;
-      announcer.resetKey('touch-ptt');
-    }
-    const isLive = micState === 'on';
-    if (touchPttButton) {
-      touchPttButton.dataset.state = micState;
-      touchPttButton.setAttribute('aria-pressed', String(isLive));
-    }
-    if (touchPttLabel) touchPttLabel.textContent = t('touch.pttHold');
-    if (visible && isLive !== lastTouchPttLive) {
-      lastTouchPttLive = isLive;
-      if (isLive) {
-        announcer.announcePolite(t('touch.pttLive'), { dedupeKey: 'touch-ptt' });
-      } else if (micState === 'standby') {
-        announcer.announcePolite(t('voice.pttStandbyTouch'), { dedupeKey: 'touch-ptt' });
-      } else {
-        announcer.resetKey('touch-ptt');
-      }
-    }
+    touchControlsController?.syncTouchPttUI();
   }
 
   function updateMicHint() {
@@ -3796,28 +2863,17 @@ export function createHudSession(bridge) {
   }
 
   const micLevelRenderer = {
-    render: (level, options) => hudMicLevelRenderer?.render(level, options),
-    flush: () => hudMicLevelRenderer?.flush(),
-    reset: () => hudMicLevelRenderer?.reset(),
+    render: (level, options) => settingsPopoverController?.renderMicLevel(level, options),
+    flush: () => settingsPopoverController?.flushMicLevel(),
+    reset: () => settingsPopoverController?.resetMicLevel(),
   };
 
   function syncGraphicsControls() {
-    const graphicsSettings = getGraphicsSettings();
-    if (graphicsPresetSelect) graphicsPresetSelect.value = graphicsSettings.preset;
-    if (graphicsBloomInput) graphicsBloomInput.checked = graphicsSettings.bloom;
+    settingsPopoverController?.syncGraphicsControls();
   }
 
   function syncAudioProcessingControls() {
-    const savedAudioProcessing = getSavedAudioProcessing();
-    if (voiceEchoCancellationInput) {
-      voiceEchoCancellationInput.checked = savedAudioProcessing.echoCancellation;
-    }
-    if (voiceNoiseSuppressionInput) {
-      voiceNoiseSuppressionInput.checked = savedAudioProcessing.noiseSuppression;
-    }
-    if (voiceAutoGainControlInput) {
-      voiceAutoGainControlInput.checked = savedAudioProcessing.autoGainControl;
-    }
+    settingsPopoverController?.syncAudioProcessingControls();
   }
 
   function updateVoiceButton() {
@@ -3833,25 +2889,13 @@ export function createHudSession(bridge) {
   }
 
   function updatePresenceDndNotice() {
-    if (!quietRosterHint) return;
-    const quietOn = Boolean(quietMode);
-    const busyOn = !quietOn && normalizePresenceStatus(self?.status) === 'busy';
-    if (quietOn) {
-      quietRosterHint.hidden = false;
-      quietRosterHint.dataset.mode = 'quiet';
-      quietRosterHint.dataset.i18n = 'hud.quietRosterHint';
-      quietRosterHint.textContent = t('hud.quietRosterHint');
-    } else if (busyOn) {
-      quietRosterHint.hidden = false;
-      quietRosterHint.dataset.mode = 'busy';
-      quietRosterHint.dataset.i18n = 'presence.busyNotice';
-      quietRosterHint.textContent = t('presence.busyNotice');
-    } else {
-      quietRosterHint.hidden = true;
-      delete quietRosterHint.dataset.mode;
-      quietRosterHint.dataset.i18n = 'hud.quietRosterHint';
-      quietRosterHint.textContent = t('hud.quietRosterHint');
-    }
+    roomPopoverController?.updatePresenceDndNotice();
+  }
+
+  function getCaptionLanguageError() {
+    return captionLanguageUnsupportedTag
+      ? t('hud.captionLanguageUnsupported', { lang: captionLanguageUnsupportedTag })
+      : '';
   }
 
   function updateLiveCaptionsUI() {
@@ -3866,33 +2910,9 @@ export function createHudSession(bridge) {
       ariaLabel: t('hud.captionsToggleAria'),
       title,
     });
-    syncToggleButton(settingsCaptionsButton, {
-      pressed: on,
-      state,
-      label: t('hud.liveCaptions'),
-      labelEl: settingsCaptionsLabel,
-      ariaLabel: null,
-      title,
-    });
-    if (settingsCaptionsNote) {
-      const supported =
-        typeof window !== 'undefined' &&
-        typeof (window.SpeechRecognition ?? window.webkitSpeechRecognition) === 'function';
-      settingsCaptionsNote.hidden = supported;
-      settingsCaptionsNote.textContent = t('hud.liveCaptionsUnsupportedCapture');
-    }
-    if (settingsCaptionLanguageSelect) {
-      settingsCaptionLanguageSelect.value = captionLanguage;
-    }
+    settingsPopoverController?.updateLiveCaptionsUI();
     liveCaptions?.syncLanguageSelect(captionLanguage);
-    const errorMsg = captionLanguageUnsupportedTag
-      ? t('hud.captionLanguageUnsupported', { lang: captionLanguageUnsupportedTag })
-      : '';
-    if (settingsCaptionLanguageError) {
-      settingsCaptionLanguageError.textContent = errorMsg;
-      settingsCaptionLanguageError.hidden = !errorMsg;
-    }
-    liveCaptions?.hud.setLanguageError(errorMsg);
+    liveCaptions?.hud.setLanguageError(getCaptionLanguageError());
   }
 
   function setCaptionLanguage(nextLang) {
@@ -3937,54 +2957,12 @@ export function createHudSession(bridge) {
   }
 
   function updateQuietModeUI() {
-    const on = Boolean(quietMode);
-    const state = on ? 'on' : 'off';
-    const label = t('hud.quietMode');
-    syncToggleButton(settingsQuietButton, {
-      pressed: on,
-      state,
-      label,
-      labelEl: settingsQuietLabel,
-      ariaLabel: null,
-    });
+    settingsPopoverController?.updateQuietModeUI();
     updatePresenceDndNotice();
   }
 
   function updateDesktopAlertsUI() {
-    if (!settingsDesktopAlertsButton || !backgroundAlerts) return;
-    const ui = backgroundAlerts.getUiState();
-    const label = t('hud.desktopAlerts');
-    syncToggleButton(settingsDesktopAlertsButton, {
-      pressed: ui.enabled,
-      state: ui.state,
-      label,
-      labelEl: settingsDesktopAlertsLabel,
-      ariaLabel: null,
-      title: ui.enabled ? t('hud.desktopAlertsOnTitle') : t('hud.desktopAlertsOffTitle'),
-    });
-    setElementDisabled(settingsDesktopAlertsButton, ui.disabled, {
-      doc: document,
-      candidates: [
-        settingsQuietButton,
-        micModeSelect,
-        settingsAudioButton,
-        settingsTabAudio,
-        audioSettingsSummary,
-      ],
-      fallback: focusWorld,
-    });
-    if (settingsDesktopAlertsStatus) {
-      if (ui.statusKey) {
-        settingsDesktopAlertsStatus.textContent = t(ui.statusKey);
-        if (ui.tone) settingsDesktopAlertsStatus.dataset.tone = ui.tone;
-        else delete settingsDesktopAlertsStatus.dataset.tone;
-        settingsDesktopAlertsStatus.hidden = false;
-      } else {
-        settingsDesktopAlertsStatus.textContent = '';
-        delete settingsDesktopAlertsStatus.dataset.tone;
-        settingsDesktopAlertsStatus.hidden = true;
-      }
-    }
+    settingsPopoverController?.updateDesktopAlertsUI();
   }
 
   function setQuietMode(next, { syncServer = true, notify = true, persist = syncServer } = {}) {
@@ -4145,14 +3123,15 @@ export function createHudSession(bridge) {
               announcer,
               syncMicDescribedBy,
               onRestoreFocus(source) {
+                const micTestBtn = settingsPopoverController?.getMicTestToggle?.() ?? null;
                 if (
                   source === 'test' &&
                   audioSettings?.open &&
-                  micTestToggle &&
-                  !micTestToggle.hidden &&
-                  !micTestToggle.disabled
+                  micTestBtn &&
+                  !micTestBtn.hidden &&
+                  !micTestBtn.disabled
                 ) {
-                  micTestToggle.focus({ preventScroll: true });
+                  micTestBtn.focus({ preventScroll: true });
                 } else if (!hud.hidden && !micButton.hidden && !micButton.disabled) {
                   micButton.focus({ preventScroll: true });
                 } else {
@@ -4322,43 +3301,12 @@ export function createHudSession(bridge) {
   function updateCameraUI() {
     const mode = world?.cameraMode ?? 'first-person';
     const isThird = mode === 'third-person';
-    const label = t('hud.cameraThirdPerson');
-    const title = t('hud.cameraThirdPersonTitle');
-    if (settingsCameraButton) {
-      settingsCameraButton.dataset.mode = mode;
-      syncToggleButton(settingsCameraButton, {
-        pressed: isThird,
-        label,
-        labelEl: settingsCameraLabel,
-        title,
-        ariaLabel: null,
-      });
-    }
-    if (photoViewToggle) {
-      syncToggleButton(photoViewToggle, {
-        pressed: isThird,
-        label: t('photo.thirdPerson'),
-        labelEl: photoViewLabel,
-        title,
-        ariaLabel: null,
-      });
-    }
-    const selfie = Boolean(world?.selfieOrbit);
-    if (photoSelfieToggle) {
-      photoSelfieToggle.setAttribute('aria-pressed', String(selfie));
-      photoSelfieToggle.title = t('photo.selfieOrbitAria');
-    }
+    settingsPopoverController?.updateCameraUI();
+    photoController?.syncCameraUI();
     const zoomDistance = world?.cameraZoomDistance ?? 0;
     const atMinZoom = !isThird;
     const atMaxZoom = isThird && zoomDistance >= MAX_CAMERA_ZOOM_DISTANCE - 1e-6;
-    syncNavZoomButtons({
-      navZoomIn,
-      navZoomOut,
-      fallbackTarget: navRunToggle,
-      atMinZoom,
-      atMaxZoom,
-      doc: document,
-    });
+    navPadController?.syncZoomButtons({ atMinZoom, atMaxZoom });
   }
 
   function stepWorldZoom(direction) {
@@ -4380,86 +3328,20 @@ export function createHudSession(bridge) {
     return zoomResult;
   }
 
-  function syncPhotoZoomUI(fov = photoZoomFov) {
-    const clamped = clampPhotoFov(fov);
-    photoZoomFov = clamped;
-    if (!photoZoomHelpers) return;
-    const zoom = photoZoomHelpers.fovToPhotoZoom(clamped);
-    const label = photoZoomHelpers.formatPhotoZoom(zoom);
-    if (photoZoom) {
-      photoZoom.value = String(zoom);
-      photoZoom.setAttribute('aria-valuetext', label);
-    }
-    if (photoZoomValue) {
-      photoZoomValue.textContent = label;
-    }
+  function syncSettingsPhotoButton() {
+    settingsPopoverController?.syncSettingsPhotoButton();
   }
 
   function stepPhotoZoom(direction) {
-    if (!self || !photoMode || !photoZoomHelpers || (direction !== -1 && direction !== 1)) {
-      return null;
-    }
-    const nextZoom = photoZoomHelpers.clampPhotoZoom(
-      Math.round(
-        (photoZoomHelpers.fovToPhotoZoom(photoZoomFov) +
-          direction * photoZoomHelpers.PHOTO_ZOOM_STEP) *
-          100,
-      ) / 100,
-    );
-    const targetFov = photoZoomHelpers.photoZoomToFov(nextZoom);
-    const nextFov = world ? world.setPhotoFov(targetFov) : targetFov;
-    syncPhotoZoomUI(nextFov);
-    const label = photoZoomHelpers.formatPhotoZoom(photoZoomHelpers.fovToPhotoZoom(nextFov));
-    announcer.announcePolite(`${t('photo.zoom')} ${label}`, { dedupeKey: 'photo-zoom' });
-    return nextFov;
+    return photoController?.stepZoom(direction) ?? null;
   }
 
   function updatePhotoUI() {
-    const photoAria = t('hud.photoModeAria');
-    const photoText = t('hud.photoMode');
-    if (settingsPhotoButton) {
-      settingsPhotoButton.setAttribute('aria-pressed', String(photoMode));
-      settingsPhotoButton.setAttribute('aria-label', photoAria);
-      settingsPhotoButton.title = photoAria;
+    if (photoController) {
+      photoController.updateUI();
+      return;
     }
-    if (settingsPhotoLabel) {
-      settingsPhotoLabel.textContent = photoText;
-    }
-    if (!photoBar) return;
-    photoBar.hidden = !photoMode;
-    const countdownRunning = Boolean(photoCountdownTimer?.isRunning());
-    const captureBlocked = photoCapturing || Boolean(world?.contextLost);
-    syncPhotoCaptureControls(
-      { photoShutter, photoCopy, photoTimerToggle, photoToolsToggle, photoExit },
-      { captureBlocked, countdownRunning },
-      { focusWorld, doc: document },
-    );
-    if (photoShutter) {
-      photoShutter.classList.toggle('is-cancelling', countdownRunning);
-      photoShutter.setAttribute(
-        'aria-label',
-        countdownRunning ? t('photo.cancelCountdownAria') : t('photo.shutterAria'),
-      );
-    }
-    if (photoShutterLabel) {
-      photoShutterLabel.textContent = countdownRunning
-        ? t('photo.cancelCountdown')
-        : t('photo.shutter');
-    }
-    if (photoTimerToggle) {
-      photoTimerToggle.setAttribute('aria-pressed', String(photoTimerEnabled));
-    }
-    if (photoMoveToggle) {
-      photoMoveToggle.setAttribute('aria-pressed', String(photoMode && photoMoveEnabled));
-    }
-    const toolsOpen = photoMode && photoToolsOpen;
-    if (photoToolsToggle) {
-      photoToolsToggle.setAttribute('aria-expanded', String(toolsOpen));
-    }
-    if (photoToolsDrawer) {
-      photoToolsDrawer.dataset.open = String(toolsOpen);
-    }
-    syncPhotoZoomUI();
+    syncSettingsPhotoButton();
   }
 
   function setPhotoMode(active, options = {}) {
@@ -4523,32 +3405,12 @@ export function createHudSession(bridge) {
     }
   }
 
-  function triggerPhotoFlash() {
-    if (!photoFlash) return;
-    photoFlash.classList.remove('is-flashing');
-    // Force reflow so rapid captures retrigger the CSS animation cleanly.
-    void photoFlash.offsetWidth;
-    photoFlash.classList.add('is-flashing');
+  function cancelPhotoCountdown(options) {
+    return Boolean(photoController?.cancelCountdown(options));
   }
 
-  function hidePhotoCountdown() {
-    announcer.resetKey('photo-countdown');
-    if (!photoCountdown) return;
-    photoCountdown.hidden = true;
-    photoCountdown.textContent = '';
-  }
-
-  function cancelPhotoCountdown({ notify = false } = {}) {
-    photoCaptureToken += 1;
-    const cancelled = Boolean(photoCountdownTimer?.cancel('cancelled'));
-    hidePhotoCountdown();
-    if (cancelled) {
-      updatePhotoUI();
-      if (notify) {
-        showToast(t('photo.countdownCancelledTitle'), t('photo.countdownCancelledDetail'));
-      }
-    }
-    return cancelled;
+  function takePhoto(mode = 'download') {
+    return photoController?.takePhoto(mode);
   }
 
   function recordAlebrijeSighting(
@@ -4647,162 +3509,6 @@ export function createHudSession(bridge) {
     return true;
   }
 
-  async function capturePhotoNow(mode = 'download') {
-    if (!self || !world || photoCapturing) return;
-    if (world.contextLost) {
-      showToast(t('photo.errorTitle'), t('photo.errorContextLost'));
-      return;
-    }
-    photoCapturing = true;
-    updatePhotoUI();
-    try {
-      let photoMod;
-      try {
-        photoMod = await loadPhotoModule();
-      } catch (error) {
-        console.error('Could not load photo module:', error);
-        showToast(t('photo.errorTitle'), t('photo.errorLoadDetail'));
-        return;
-      }
-      const { copyOrDownloadPhotoBlob, downloadPhotoBlob, formatPhotoFilename } = photoMod;
-      let blob;
-      try {
-        blob = await world.captureFrame();
-      } catch (error) {
-        console.error('Could not capture photo frame:', error);
-        showToast(
-          t('photo.errorTitle'),
-          world.contextLost ? t('photo.errorContextLost') : t('photo.errorFailed'),
-        );
-        return;
-      }
-      if (!blob || blob.size === 0) {
-        showToast(
-          t('photo.errorTitle'),
-          world.contextLost ? t('photo.errorContextLost') : t('photo.errorFailed'),
-        );
-        return;
-      }
-      triggerPhotoFlash();
-      let sightingRecord = null;
-      if (
-        self &&
-        spottedAlebrijes.size < alebrijes.length &&
-        typeof world.alebrijes?.querySighting === 'function'
-      ) {
-        const camPose = world.getCameraSightingPose?.();
-        const viewX = camPose?.x ?? self.x;
-        const viewNorth = camPose?.north ?? self.north;
-        const viewFloor = camPose?.floor ?? self.floor;
-        const viewYaw = camPose?.yaw ?? world.yaw;
-        const viewPitch = camPose?.pitch ?? world.pitch;
-        const sighting = world.alebrijes.querySighting({
-          x: viewX,
-          north: viewNorth,
-          floor: viewFloor,
-          yaw: viewYaw,
-          pitch: viewPitch,
-          minCosAngle: camPose?.minCosAngle,
-          spottedIds: spottedAlebrijes,
-          requireLook: true,
-        });
-        sightingRecord = recordAlebrijeSighting(sighting, {
-          x: viewX,
-          north: viewNorth,
-          yaw: viewYaw,
-          celebratePos: self,
-          showSpottedToast: false,
-          deferComplete: true,
-        });
-      }
-      const spottedAlebrije = sightingRecord?.spotted ?? null;
-      const filename = formatPhotoFilename(new Date());
-      if (mode === 'copy') {
-        const result = await copyOrDownloadPhotoBlob(blob, {
-          filename,
-          downloadBlob: downloadPhotoBlob,
-        });
-        if (result.method === 'clipboard') {
-          showToast(
-            t('photo.copiedTitle'),
-            spottedAlebrije
-              ? t('photo.copiedAlebrijeDetail', spottedAlebrije)
-              : t('photo.copiedDetail'),
-          );
-        } else {
-          showToast(
-            t('photo.copyFallbackTitle'),
-            spottedAlebrije
-              ? t('photo.copyFallbackAlebrijeDetail', { filename, ...spottedAlebrije })
-              : t('photo.copyFallbackDetail', { filename }),
-          );
-        }
-        sightingRecord?.finish();
-        return;
-      }
-      downloadPhotoBlob(blob, filename);
-      showToast(
-        t('photo.savedTitle'),
-        spottedAlebrije
-          ? t('photo.savedAlebrijeDetail', { filename, ...spottedAlebrije })
-          : t('photo.savedDetail', { filename }),
-      );
-      sightingRecord?.finish();
-    } finally {
-      photoCapturing = false;
-      updatePhotoUI();
-    }
-  }
-
-  async function takePhoto(mode = 'download') {
-    if (!self || !world || photoCapturing || photoCountdownTimer?.isRunning()) return;
-    if (world.contextLost) {
-      showToast(t('photo.errorTitle'), t('photo.errorContextLost'));
-      return;
-    }
-    if (photoTimerEnabled) {
-      const token = ++photoCaptureToken;
-      let photoMod;
-      try {
-        photoMod = await loadPhotoModule();
-      } catch (error) {
-        console.error('Could not load photo module:', error);
-        if (token === photoCaptureToken && self && photoMode) {
-          showToast(t('photo.errorTitle'), t('photo.errorLoadDetail'));
-        }
-        return;
-      }
-      if (token !== photoCaptureToken || !self || !world || world.contextLost || !photoMode) return;
-      const { createPhotoCountdown } = photoMod;
-      overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
-      photoCountdownTimer ??= createPhotoCountdown();
-      photoCountdownTimer.start({
-        onTick: (remaining) => {
-          const text = String(remaining);
-          if (photoCountdown) {
-            photoCountdown.textContent = text;
-            photoCountdown.hidden = false;
-          }
-          announcer.announceAssertive(text, {
-            dedupeKey: 'photo-countdown',
-            forceRepeat: true,
-          });
-        },
-        onComplete: () => {
-          hidePhotoCountdown();
-          updatePhotoUI();
-          void capturePhotoNow(mode);
-        },
-        onCancel: () => {
-          hidePhotoCountdown();
-        },
-      });
-      updatePhotoUI();
-      return;
-    }
-    await capturePhotoNow(mode);
-  }
-
   function isTrackableToastReturnFocus(el) {
     return (
       el instanceof HTMLElement &&
@@ -4815,24 +3521,49 @@ export function createHudSession(bridge) {
     );
   }
 
-  const toastController = createHudToastController({
-    statusToast: eventToast,
-    interactiveToast,
-    doc: document,
-    announcer,
-    t,
-    buildLangNodes,
-    segmentText,
-    createVoiceIcon,
-    restoreFocusBeforeHide,
-    isTrackableToastReturnFocus,
-    focusWorld,
-    onStatusCleared: () => {
-      mutedSpeechToastActive = false;
-      presenceToastActive = false;
-      emoteFeedbackToastActive = false;
+  let toastCtrl = null;
+  const ensureToastController = createDeferredLoader(
+    () =>
+      import('./hud-toasts.js').then(({ createHudToastController }) => {
+        if (!toastCtrl) {
+          toastCtrl = createHudToastController({
+            statusToast: eventToast,
+            interactiveToast,
+            doc: document,
+            announcer,
+            t,
+            buildLangNodes,
+            segmentText,
+            createVoiceIcon,
+            restoreFocusBeforeHide,
+            isTrackableToastReturnFocus,
+            focusWorld,
+            onStatusCleared: () => {
+              mutedSpeechToastActive = false;
+              presenceToastActive = false;
+              emoteFeedbackToastActive = false;
+            },
+          });
+        }
+        return toastCtrl;
+      }),
+    { fallback: null, logLabel: 'hud toasts' },
+  );
+  const toastController = {
+    hasActiveInteractive: () => Boolean(toastCtrl?.hasActiveInteractive()),
+    refreshInteractiveLocale: () => toastCtrl?.refreshInteractiveLocale(),
+    dismissToast: (options) => toastCtrl?.dismissToast(options),
+    dismissByKey: (key, options) => Boolean(toastCtrl?.dismissByKey(key, options)),
+    setInteractivePaused: (paused, options) => toastCtrl?.setInteractivePaused(paused, options),
+    dismissStatus: () => toastCtrl?.dismissStatus(),
+    dismissByScope: (scope, options) => toastCtrl?.dismissByScope(scope, options),
+    dismissAll: (options) => toastCtrl?.dismissAll(options),
+    showToast(title, detail, options) {
+      if (toastCtrl) return toastCtrl.showToast(title, detail, options);
+      void ensureToastController().then((ctrl) => ctrl?.showToast(title, detail, options));
+      return true;
     },
-  });
+  };
 
   function hasActiveInteractiveToast() {
     return toastController.hasActiveInteractive();
@@ -4882,118 +3613,6 @@ export function createHudSession(bridge) {
         if (self) onRetry();
       },
     });
-  }
-
-  function triggerMeetingSlideAction(spotId, action) {
-    if (!spotId) return;
-    void ensureMeetingRuntime();
-    if (action === 'claim' || action === 'release') {
-      if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'meeting_slide', action, spotId }));
-      }
-      return;
-    }
-    if (isMeetingSlideLockedByOther(spotId)) return;
-    const normalizedAction = action === 'prev' ? 'prev' : 'next';
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'meeting_slide', action: normalizedAction, spotId }));
-      return;
-    }
-    const slide = world?.stepMeetingSlide?.(spotId, normalizedAction === 'prev' ? -1 : 1);
-    if (!slide) return;
-    playBell();
-    if (self) {
-      world?.celebrate?.('meeting_slide', self.x, self.north, self.floor);
-    }
-    showToast(t('toast.meetingTitle'), t('toast.meetingDetail', { title: slide.title }), {
-      announce: false,
-    });
-    if (meetingRuntime) {
-      meetingRuntime.handleLocalSlideStep(spotId, slide);
-    } else {
-      void ensureMeetingRuntime().then((runtime) => {
-        runtime?.handleLocalSlideStep(spotId, slide);
-      });
-    }
-  }
-
-  function triggerMeetingDeckReset(spotId) {
-    if (!spotId) return false;
-    void ensureMeetingRuntime();
-    const canResetWhenLocked = isModeratorInCustomRoom();
-    if (!canResetWhenLocked && isMeetingSlideLockedByOther(spotId)) return false;
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'meeting_deck', action: 'reset', spotId }));
-      return true;
-    }
-    showToast(t('toast.meetingTitle'), t('meeting.deckResetErrorOffline'));
-    return false;
-  }
-
-  function triggerMeetingSlideAltUpdate(spotId, slideIndex, alt) {
-    if (!spotId || !Number.isInteger(slideIndex) || slideIndex < 0) return false;
-    void ensureMeetingRuntime();
-    if (isMeetingSlideLockedByOther(spotId)) return false;
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(
-        JSON.stringify({
-          type: 'meeting_deck',
-          action: 'update_alt',
-          spotId,
-          slideIndex,
-          alt: typeof alt === 'string' ? alt : '',
-        }),
-      );
-      return true;
-    }
-    showToast(t('toast.meetingTitle'), t('meeting.deckErrorOffline'));
-    return false;
-  }
-
-  function sendMeetingActionPacket(
-    type,
-    spotId,
-    payload,
-    { allowWhenLocked = false, offlineTitleKey = null, offlineDedupeKey = null } = {},
-  ) {
-    return dispatchMeetingActionPacket({
-      type,
-      spotId,
-      payload,
-      allowWhenLocked,
-      isLockedByOther: !allowWhenLocked && Boolean(spotId) && isMeetingSlideLockedByOther(spotId),
-      socket,
-      offlineTitleKey,
-      offlineDedupeKey,
-      showToast,
-      announcer,
-      t,
-    });
-  }
-
-  function triggerMeetingNotesAction(spotId, payload) {
-    return sendMeetingActionPacket('meeting_notes', spotId, payload, {
-      offlineTitleKey: 'meeting.notesLabel',
-      offlineDedupeKey: 'meeting-notes',
-    });
-  }
-
-  function sendRawMeetingPacket(type, spotId, payload) {
-    if (
-      !spotId ||
-      !payload ||
-      typeof payload !== 'object' ||
-      socket?.readyState !== WebSocket.OPEN
-    ) {
-      return false;
-    }
-    socket.send(JSON.stringify({ type, spotId, ...payload }));
-    return true;
-  }
-
-  function triggerMeetingPointerAction(spotId, payload) {
-    if (payload?.action !== 'hide' && isMeetingSlideLockedByOther(spotId)) return false;
-    return sendRawMeetingPacket('meeting_pointer', spotId, payload);
   }
 
   function showMutedSpeechWarning(mode) {
@@ -5106,13 +3725,8 @@ export function createHudSession(bridge) {
     setPrompt(next, nextIdx, count);
   }
 
-  function syncHudMicModeOptionLabel(
-    label = coarsePointer.matches
-      ? t('hud.micModePttTouch')
-      : t('hud.micModePtt', { key: getActivePttKeyLabel() }),
-  ) {
-    const pttOption = micModeSelect?.querySelector('option[value="ptt"]');
-    if (pttOption) pttOption.textContent = label;
+  function syncHudMicModeOptionLabel(label) {
+    settingsPopoverController?.syncHudMicModeOptionLabel(label);
   }
 
   const compactOnboardingMedia =
@@ -5136,6 +3750,12 @@ export function createHudSession(bridge) {
   compactOnboardingMedia?.addEventListener?.('change', () => {
     onboardingChecklist?.setCompactLayout(isCompactOnboardingViewport());
     onboardingBodyScrollObserver?.sync();
+  });
+
+  const isCandleShrine = (spot) => spot?.kind === 'shrine' && spot?.event === 'shrine_lanterns';
+  const ensureSpotFeedback = createDeferredLoader(() => import('./spot-feedback.js'), {
+    fallback: null,
+    logLabel: 'spot feedback',
   });
 
   function checkInteractions() {
@@ -5190,16 +3810,23 @@ export function createHudSession(bridge) {
         discoveredSpots.add(nearestSpot.id);
         persistJournalProgress();
         districtMap?.syncProgress();
-        const feedback = resolveSpotDiscoveryFeedback(nearestSpot, {
-          player: { x, north },
-          yaw: world.yaw,
-          archetype:
-            nearestSpot.event === 'alebrije_swoop'
-              ? resolveAlebrijeArchetypeAt(x, north, floor)
-              : null,
+        const spotSnapshot = nearestSpot;
+        const px = x;
+        const pn = north;
+        const pf = floor;
+        const yaw = world.yaw;
+        const archetype =
+          spotSnapshot.event === 'alebrije_swoop' ? resolveAlebrijeArchetypeAt(px, pn, pf) : null;
+        void ensureSpotFeedback().then((mod) => {
+          if (!mod) return;
+          const feedback = mod.resolveSpotDiscoveryFeedback(spotSnapshot, {
+            player: { x: px, north: pn },
+            yaw,
+            archetype,
+          });
+          world.celebrate(feedback.effect, px, pn, pf);
+          mod.playFeedbackAudio(cocoAudio, feedback.audio);
         });
-        world.celebrate(feedback.effect, x, north, floor);
-        playFeedbackAudio(cocoAudio, feedback.audio);
         const locSpot = localizeSpot(nearestSpot);
         showToast(`${locSpot.name} (${discoveredSpots.size}/${spots.length})`, locSpot.subtitle);
       }
@@ -5309,31 +3936,49 @@ export function createHudSession(bridge) {
           persistJournalProgress();
           districtMap?.syncProgress();
           eventCooldowns.set(ev.id, nowMs);
-          const feedback = resolveStreetEventFeedback(ev, {
-            firstTime: true,
-            player: { x, north },
-            yaw: world.yaw,
-            archetype:
-              ev.effect === 'alebrije_swoop' ? resolveAlebrijeArchetypeAt(x, north, floor) : null,
+          const evSnapshot = ev;
+          const px = x;
+          const pn = north;
+          const pf = floor;
+          const yaw = world.yaw;
+          const archetype =
+            evSnapshot.effect === 'alebrije_swoop' ? resolveAlebrijeArchetypeAt(px, pn, pf) : null;
+          void ensureSpotFeedback().then((mod) => {
+            if (!mod) return;
+            const feedback = mod.resolveStreetEventFeedback(evSnapshot, {
+              firstTime: true,
+              player: { x: px, north: pn },
+              yaw,
+              archetype,
+            });
+            world.celebrate(feedback.effect, px, pn, pf);
+            mod.playFeedbackAudio(cocoAudio, feedback.audio);
+            mod.playFeedbackAudio(cocoAudio, feedback.extraAudio);
           });
-          world.celebrate(feedback.effect, x, north, floor);
-          playFeedbackAudio(cocoAudio, feedback.audio);
-          playFeedbackAudio(cocoAudio, feedback.extraAudio);
           const locEv = localizeEvent(ev);
           showToast(`${locEv.title} (${triggeredEvents.size}/${events.length})`, locEv.detail);
           break;
         } else if (nowMs - lastAt > 42_000) {
           // Re-visiting any street gently replays its magical visual swirl so every walk stays alive!
           eventCooldowns.set(ev.id, nowMs);
-          const feedback = resolveStreetEventFeedback(ev, {
-            firstTime: false,
-            player: { x, north },
-            yaw: world.yaw,
-            archetype:
-              ev.effect === 'alebrije_swoop' ? resolveAlebrijeArchetypeAt(x, north, floor) : null,
+          const evSnapshot = ev;
+          const px = x;
+          const pn = north;
+          const pf = floor;
+          const yaw = world.yaw;
+          const archetype =
+            evSnapshot.effect === 'alebrije_swoop' ? resolveAlebrijeArchetypeAt(px, pn, pf) : null;
+          void ensureSpotFeedback().then((mod) => {
+            if (!mod) return;
+            const feedback = mod.resolveStreetEventFeedback(evSnapshot, {
+              firstTime: false,
+              player: { x: px, north: pn },
+              yaw,
+              archetype,
+            });
+            world.celebrate(feedback.effect, px, pn, pf);
+            mod.playFeedbackAudio(cocoAudio, feedback.extraAudio);
           });
-          world.celebrate(feedback.effect, x, north, floor);
-          playFeedbackAudio(cocoAudio, feedback.extraAudio);
           break;
         }
       }
@@ -5820,7 +4465,13 @@ export function createHudSession(bridge) {
       }
       if (spot.kind === 'meeting') {
         const action = act.slideAction === 'prev' ? 'prev' : 'next';
-        triggerMeetingSlideAction(spot.id, action);
+        if (meetingRuntime) {
+          meetingRuntime.triggerSlideAction(spot.id, action);
+        } else {
+          void ensureMeetingRuntime().then((runtime) => {
+            runtime?.triggerSlideAction(spot.id, action);
+          });
+        }
         return;
       }
       let spotArchetype = null;
@@ -5847,29 +4498,36 @@ export function createHudSession(bridge) {
           }
         }
       }
-      const feedback = resolveSpotInteractionFeedback(spot, {
-        locSpot,
-        transit,
-        counters: { gymReps, candlesLit, marketSamples },
-        player: self,
-        yaw: world.yaw,
-        archetype: spotArchetype,
+      const px = self.x;
+      const pn = self.north;
+      const pf = self.floor;
+      const yaw = world.yaw;
+      void ensureSpotFeedback().then((mod) => {
+        if (!mod || !self) return;
+        const feedback = mod.resolveSpotInteractionFeedback(spot, {
+          locSpot,
+          transit,
+          counters: { gymReps, candlesLit, marketSamples },
+          player: self,
+          yaw,
+          archetype: spotArchetype,
+        });
+        gymReps = feedback.counters.gymReps;
+        candlesLit = feedback.counters.candlesLit;
+        marketSamples = feedback.counters.marketSamples;
+        mod.playFeedbackAudio(cocoAudio, feedback.audio);
+        if (feedback.effect) {
+          world.celebrate(feedback.effect, px, pn, pf);
+        }
+        const toastTitle = feedback.toast.titleKey
+          ? t(feedback.toast.titleKey, feedback.toast.titleParams)
+          : feedback.toast.title;
+        const toastDetail = feedback.toast.detailKey
+          ? t(feedback.toast.detailKey, feedback.toast.detailParams)
+          : feedback.toast.detail;
+        showToast(toastTitle, toastDetail);
+        if (feedback.refreshInteractions) checkInteractions();
       });
-      gymReps = feedback.counters.gymReps;
-      candlesLit = feedback.counters.candlesLit;
-      marketSamples = feedback.counters.marketSamples;
-      playFeedbackAudio(cocoAudio, feedback.audio);
-      if (feedback.effect) {
-        world.celebrate(feedback.effect, self.x, self.north, self.floor);
-      }
-      const toastTitle = feedback.toast.titleKey
-        ? t(feedback.toast.titleKey, feedback.toast.titleParams)
-        : feedback.toast.title;
-      const toastDetail = feedback.toast.detailKey
-        ? t(feedback.toast.detailKey, feedback.toast.detailParams)
-        : feedback.toast.detail;
-      showToast(toastTitle, toastDetail);
-      if (feedback.refreshInteractions) checkInteractions();
     }
   }
 
@@ -6036,16 +4694,9 @@ export function createHudSession(bridge) {
     doc: document,
     canvas,
     trigger: audioSettingsSummary,
-    photoBar,
-    primaryFocus: photoShutter,
-    fallbackFocus: [
-      photoToolsToggle,
-      photoTimerToggle,
-      photoCopy,
-      photoViewToggle,
-      photoSelfieToggle,
-      photoExit,
-    ],
+    photoBar: null,
+    primaryFocus: null,
+    fallbackFocus: [],
     overlayManager,
     canEnter: () => Boolean(self),
     focusWorld,
@@ -6053,13 +4704,11 @@ export function createHudSession(bridge) {
     onStateChange: (active) => {
       overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
       photoMode = active;
-      photoToolsOpen = false;
+      photoController?.resetToolsOpen();
       if (!photoMode) {
-        cancelPhotoCountdown();
-        photoMoveEnabled = false;
         photoZoomFov = PHOTO_FOV_DEFAULT;
         world?.resetPhotoFov?.();
-        syncPhotoZoomUI(PHOTO_FOV_DEFAULT);
+        photoController?.resetForExit();
         if (world?.selfieOrbit) {
           world.setSelfieOrbit(false);
           updateCameraUI();
@@ -6075,7 +4724,10 @@ export function createHudSession(bridge) {
         void loadPhotoModule().catch(() => {});
       }
       document.body.classList.toggle('photo-mode', photoMode);
-      document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
+      document.body.classList.toggle(
+        'photo-mode-move',
+        photoMode && Boolean(photoController?.isMoveEnabled()),
+      );
       if (!photoMode) {
         setInteractiveToastsPaused(false);
       }
@@ -6401,7 +5053,10 @@ export function createHudSession(bridge) {
       ),
     {
       fallback: null,
-      triggers: () => [onboardingReplayToggle, audioSettingsSummary].filter(Boolean),
+      triggers: () =>
+        [settingsPopoverController?.getOnboardingReplayToggle?.(), audioSettingsSummary].filter(
+          Boolean,
+        ),
       logLabel: 'onboarding checklist',
       onError() {
         pendingOnboardingSteps.clear();
@@ -6417,88 +5072,90 @@ export function createHudSession(bridge) {
     },
   );
 
-  let settingsPopoverMounted = false;
-
   const ensureSettingsPopover = createDeferredLoader(
     () =>
       Promise.all([import('./hud-settings-popover.css'), import('./hud-settings-popover.js')]).then(
         ([, mod]) => {
-          if (!settingsPopoverMounted) {
-            const popoverEl = mod.mountSettingsPopover(audioSettings);
-            if (popoverEl && getLocale() !== 'en') {
-              applyStaticLocale(popoverEl);
-            }
-            settingsTabGeneral = get('settings-tab-general');
-            settingsTabAudio = get('settings-tab-audio');
-            settingsTabDisplay = get('settings-tab-display');
-            settingsPanelGeneral = get('settings-panel-general');
-            settingsDesktopAlertsButton = get('settings-desktop-alerts-toggle');
-            settingsDesktopAlertsLabel = get('settings-desktop-alerts-label');
-            settingsDesktopAlertsStatus = get('settings-desktop-alerts-status');
-            settingsCaptionsButton = get('settings-captions-toggle');
-            settingsCaptionsLabel = get('settings-captions-label');
-            settingsCaptionsNote = get('settings-captions-note');
-            settingsCaptionLanguageSelect = get('settings-caption-language');
-            settingsCaptionLanguageError = get('settings-caption-language-error');
-            settingsPanelAudio = get('settings-panel-audio');
-            settingsPanelDisplay = get('settings-panel-display');
-            settingsRespawnButton = get('settings-respawn');
-            navPadToggle = get('nav-pad-toggle');
-            controlsHelpToggle = get('controls-help-toggle');
-            onboardingReplayToggle = get('onboarding-replay-toggle');
-            settingsCameraButton = get('settings-camera-toggle');
-            settingsCameraLabel = get('settings-camera-label');
-            settingsPhotoButton = get('settings-photo-toggle');
-            settingsPhotoLabel = get('settings-photo-label');
-            settingsAudioButton = get('settings-audio-toggle');
-            settingsAudioLabel = get('settings-audio-label');
-            settingsQuietButton = get('settings-quiet-toggle');
-            settingsQuietLabel = get('settings-quiet-label');
-            shortcutsButton = get('shortcuts-toggle');
-            shortcutsLabel = get('shortcuts-label');
-            micModeSelect = get('mic-mode');
-            micDeviceSelect = get('mic-device');
-            micTestToggle = get('mic-test-toggle');
-            micTestLabel = get('mic-test-label');
-            micLevelMeter = get('mic-level-meter');
-            micLevelFill = get('mic-level-fill');
-            micTestStatus = get('mic-test-status');
-            voiceEchoCancellationInput = get('voice-echo-cancellation');
-            voiceNoiseSuppressionInput = get('voice-noise-suppression');
-            voiceAutoGainControlInput = get('voice-auto-gain-control');
-            speakerDeviceSelect = get('speaker-device');
-            speakerTestButton = get('speaker-test');
-            speakerUnsupported = get('speaker-unsupported');
-            speakerStatus = get('speaker-status');
-            musicVolumeInput = get('music-volume');
-            musicVolumeValue = get('music-volume-value');
-            musicDuckingInput = get('music-ducking');
-            musicDuckingStatus = get('music-ducking-status');
-            sfxVolumeInput = get('sfx-volume');
-            sfxVolumeValue = get('sfx-volume-value');
-            voiceVolumeInput = get('voice-volume');
-            voiceVolumeValue = get('voice-volume-value');
-            lookSensitivityInput = get('look-sensitivity');
-            lookSensitivityValue = get('look-sensitivity-value');
-            invertYInput = get('invert-y');
-            graphicsPresetSelect = get('graphics-preset');
-            graphicsBloomInput = get('graphics-bloom');
-
-            bindLocaleButton?.(get('hud-locale-toggle'));
-            hudMicLevelRenderer = mod.createMicLevelRenderer([
-              { container: audioSettings, fill: micLevelFill, meter: micLevelMeter },
-            ]);
-            mod.createSettingsTabsController({
-              initialTab: 'general',
-              tabs: [
-                { id: 'general', button: settingsTabGeneral, panel: settingsPanelGeneral },
-                { id: 'audio', button: settingsTabAudio, panel: settingsPanelAudio },
-                { id: 'display', button: settingsTabDisplay, panel: settingsPanelDisplay },
-              ],
+          if (!settingsPopoverController) {
+            settingsPopoverController = mod.createHudSettingsPopoverController({
+              doc: document,
+              get,
+              audioSettings,
+              audioSettingsSummary,
+              motionButton,
+              coarsePointer,
+              applyStaticLocale,
+              bindLocaleButton,
+              cocoAudio,
+              audioStorageKeys: AUDIO_STORAGE_KEYS,
+              musicDuckingStorageKey: MUSIC_DUCKING_STORAGE_KEY,
+              writeStorage,
+              getLocalStorage,
+              getSelf: () => self,
+              getSocket: () => socket,
+              getWorld: () => world,
+              getVoice,
+              getVoiceInitPromise,
+              initVoiceForConnection,
+              getVoiceVolume,
+              setVoiceVolume,
+              getLookSensitivity,
+              setLookSensitivity,
+              getInvertY,
+              setInvertY,
+              getGraphicsSettings,
+              setGraphicsSettings,
+              getSavedAudioProcessing,
+              setSavedAudioProcessing,
+              getSavedMicMode,
+              getActivePttKey,
+              getActivePttKeyLabel,
+              applyPttKeySelection,
+              applyMicModeSelection,
+              applyMicDeviceSelection,
+              applyOutputDevice,
+              runSpeakerTest,
+              getSpeakerStatusKey: () => bridge.getSpeakerStatusKey?.(),
+              populateAudioDeviceSelect: bridge.populateAudioDeviceSelect,
+              getMusicDuckingEnabled: () => musicDuckingEnabled,
+              setMusicDuckingEnabled: (value) => {
+                musicDuckingEnabled = Boolean(value);
+              },
+              getMusicDuckingActive: () => musicDuckingActive,
+              syncMusicDucking,
+              getQuietMode: () => quietMode,
+              setQuietMode,
+              getLiveCaptionsEnabled: () => liveCaptionsEnabled,
+              setLiveCaptionsEnabled,
+              getCaptionLanguage: () => captionLanguage,
+              setCaptionLanguage,
+              getCaptionLanguageError,
+              getCharacterShortcutsEnabled: () => characterShortcutsEnabled,
+              setCharacterShortcuts,
+              getPhotoMode: () => photoMode,
+              setPhotoMode,
+              getRespawnEnabled: () => respawnEnabled,
+              getBackgroundAlerts: () => backgroundAlerts,
+              ensureBackgroundAlerts,
+              handleAudioToggleClick,
+              toggleCameraView,
+              requestTeleport,
+              overlayManager,
+              activeSpeakerHud,
+              soloBannerController,
+              clearDeferredOnboarding,
+              ensureOnboardingChecklist,
+              getOnboardingBodyScrollObserver: () => onboardingBodyScrollObserver,
+              focusWorld,
+              releaseHudFocus,
+              announcer,
+              renderMicTestUI,
+              renderSpeakerStatus,
             });
-            if (self) {
-              settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
-            }
+            pttKeyController = settingsPopoverController.pttKeyController;
+            controlsHelpToggle = settingsPopoverController.getControlsHelpToggle();
+            navPadToggle = settingsPopoverController.getNavPadToggle();
+            settingsPhotoButton = settingsPopoverController.getSettingsPhotoButton();
             overlayManager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true });
             controlsHelpModal.syncTriggers();
             if (navPadToggle) {
@@ -6517,48 +5174,6 @@ export function createHudSession(bridge) {
                 }
               });
             }
-            wireSettingsPopoverListeners(mod);
-            settingsPopoverMounted = true;
-
-            syncVolumeControls();
-            syncCameraControls();
-            syncGraphicsControls();
-            syncAudioProcessingControls();
-            syncHudMicModeOptionLabel();
-            pttKeyController = mod.createPttKeyController({
-              root: popoverEl,
-              isVisible: () => !coarsePointer.matches && getSavedMicMode() === 'ptt',
-              getActiveKey: getActivePttKey,
-              onSelectKey: applyPttKeySelection,
-              onReleasePtt: () => getVoice()?.setPushToTalk(false),
-              t,
-              announcer,
-            });
-            updateAudioButton();
-            updateQuietModeUI();
-            updateLiveCaptionsUI();
-            if (backgroundAlerts) {
-              updateDesktopAlertsUI();
-            } else {
-              void ensureBackgroundAlerts().then(() => updateDesktopAlertsUI());
-            }
-            updateShortcutsUI();
-            updateCameraUI();
-            updatePhotoUI();
-            syncSettingsRespawnDisabled();
-            if (speakerDeviceSelect && speakerUnsupported) {
-              const supported = Boolean(cocoAudio.supportsOutputDevice);
-              speakerDeviceSelect.hidden = !supported;
-              speakerUnsupported.hidden = supported;
-            }
-            if (speakerTestButton) {
-              speakerTestButton.textContent =
-                speakerTestButton.dataset.state === 'playing'
-                  ? t('hud.speakerTestPlaying')
-                  : t('hud.speakerTest');
-            }
-            renderMicTestUI({ announce: false });
-            renderSpeakerStatus({ announce: false });
           }
           return mod;
         },
@@ -6613,28 +5228,36 @@ export function createHudSession(bridge) {
     syncNavPadTriggers(true);
     if (options?.reason === 'keyboard') {
       navPad.scrollTop = 0;
-      navPadClose?.focus({ preventScroll: true });
+      navPadController?.focusClose();
     }
   }
 
   const ensureNavPad = createDeferredLoader(
     () =>
       Promise.all([import('./hud-nav-controls.css'), import('./hud-nav-pad.js')]).then(
-        ([, { mountNavPad }]) => {
-          if (!navPad) {
-            navPad = mountNavPad(hud);
-            if (navPad && getLocale() !== 'en') {
-              applyStaticLocale(navPad);
-            }
-            navPadClose = get('nav-pad-close');
-            navRunToggle = get('nav-run-toggle');
-            navZoomIn = get('nav-zoom-in');
-            navZoomOut = get('nav-zoom-out');
-            navPadButtons = Array.from(navPad.querySelectorAll('[data-nav-action]'));
+        ([, { createHudNavPadController }]) => {
+          if (!navPadController) {
+            navPadController = createHudNavPadController({
+              doc: document,
+              get,
+              hud,
+              chatInput,
+              navInput,
+              holdDelayMs: HOLD_DELAY_MS,
+              padTapYaw: PAD_TAP_YAW,
+              padTapPitch: PAD_TAP_PITCH,
+              padTapStep: PAD_TAP_STEP,
+              applyStaticLocale,
+              getSelf: () => self,
+              applyTurn,
+              resetCameraPitch,
+              stepWorldZoom,
+              overlayManager,
+              releaseHudFocus,
+            });
+            navPad = navPadController.element;
             navPadOverlay.element = navPad;
             syncNavPadTriggers();
-            wireNavPadListeners();
-            setPadRun(navInput.padRun);
             updateCameraUI();
           }
           return navPad;
@@ -6662,23 +5285,41 @@ export function createHudSession(bridge) {
   const ensureTouchControls = createDeferredLoader(
     () =>
       Promise.all([import('./hud-nav-controls.css'), import('./hud-touch-controls.js')]).then(
-        ([, { mountTouchControls }]) => {
-          if (!touchControls) {
-            touchControls = mountTouchControls(hud);
-            if (touchControls && getLocale() !== 'en') {
-              applyStaticLocale(touchControls);
-            }
-            joystick = get('joystick');
-            joystickThumb = get('joystick-thumb');
-            touchPttButton = get('touch-ptt');
-            touchPttLabel = get('touch-ptt-label');
-            touchModeToggle = get('touch-mode-toggle');
+        ([, { createHudTouchControlsController }]) => {
+          if (!touchControlsController) {
+            touchControlsController = createHudTouchControlsController({
+              doc: document,
+              get,
+              hud,
+              chatInput,
+              coarsePointer,
+              navInput,
+              walkSpeed: WALK_SPEED,
+              runSpeed: RUN_SPEED,
+              applyStaticLocale,
+              getSelf: () => self,
+              getSocket: () => socket,
+              getVoice,
+              getVoiceInitPromise,
+              initVoiceForConnection,
+              getSavedMicMode,
+              getMicState: () => micState,
+              getQuietMode: () => quietMode,
+              notifyMicUnavailableInQuietMode,
+              isRoomMicsLockedForSelf,
+              notifyMicLockedByHost,
+              hasActiveOrPendingClickToMove,
+              cancelClickToMove,
+              setTouchMode,
+              releaseHudFocus,
+              announcer,
+            });
+            touchModeToggle = touchControlsController.getTouchModeToggle();
             overlayManager.attachTrigger('nav-pad', touchModeToggle);
-            wireTouchControlsListeners();
             syncTouchModeUI(navInput.touchMode);
             syncTouchPttUI();
           }
-          return touchControls;
+          return touchControlsController.element;
         },
       ),
     {
@@ -6766,45 +5407,11 @@ export function createHudSession(bridge) {
     void ensureChatImageController().then((ctrl) => ctrl?.renderAttachment(slot, payload, doc));
   }
 
-  let pendingEmojiPopoverOpen = false;
-  const ensureChatEmojiPopover = createDeferredLoader(
-    () =>
-      Promise.all([import('./chat-emoji-popover.css'), import('./chat-emoji-popover.js')]).then(
-        ([, { mountChatEmojiPopover }]) => {
-          if (!chatEmojiPopover) {
-            chatEmojiPopover = mountChatEmojiPopover(chatForm);
-            if (chatEmojiPopover && getLocale() !== 'en') {
-              applyStaticLocale(chatEmojiPopover);
-            }
-            chatEmojiOverlay.element = chatEmojiPopover;
-            chatEmojiPopover?.addEventListener('focusout', handleEmojiFocusOut);
-            chatEmojiPopover?.addEventListener('click', (event) => {
-              const btn = event.target.closest('.chat-emoji-item');
-              if (!btn) return;
-              const emoji = btn.dataset.emoji ?? btn.textContent ?? '';
-              const start = chatInput.selectionStart ?? chatInput.value.length;
-              const end = chatInput.selectionEnd ?? start;
-              const result = insertEmojiAtCursor(
-                chatInput.value,
-                emoji,
-                start,
-                end,
-                getChatInputMaxLength(),
-              );
-              applyChatInputInsertion(result);
-            });
-          }
-          return chatEmojiPopover;
-        },
-      ),
-    { fallback: null, logLabel: 'chat emoji popover' },
-  );
-
+  let chatEmojiPopover = null;
   const chatEmojiOverlay = overlayManager.register('chat-emoji-popover', {
     element: chatEmojiPopover,
     trigger: chatEmojiToggle,
-    isOpen: () =>
-      Boolean((chatEmojiPopover && !chatEmojiPopover.hidden) || pendingEmojiPopoverOpen),
+    isOpen: () => Boolean(pendingChatEmojiOpen || chatComposerPopovers?.isEmojiPopoverOpen?.()),
     open: () => {
       applyEmojiPopoverState(true);
     },
@@ -7111,7 +5718,7 @@ export function createHudSession(bridge) {
           openRoomSwitcherRooms: (roomId) => {
             overlayManager.open('room-switcher', { opener: hudRoomSummary });
             void ensureHudRoomSwitcher().then((ctrl) => {
-              roomPresenceTabs?.selectTab?.('rooms');
+              roomPopoverController?.selectTab('rooms');
               ctrl?.switchRoom(roomId);
             });
           },
@@ -7133,61 +5740,23 @@ export function createHudSession(bridge) {
     open: ({ id, anchorX, anchorY, anchorRect = null, opener = null } = {}) => {
       const peer = id ? others.get(id) : null;
       if (!peer) return;
-      const showLoadedVisitorCard = () => {
-        const livePeer = others.get(id);
-        if (!visitorCard || !livePeer) return;
-        activeVisitorCardId = id;
-        activeVisitorCardAnchor = { anchorX, anchorY, anchorRect };
-        activeVisitorCardOpener = opener;
-        syncGroundRing({ hover: null });
-        visitorCard.item.hidden = false;
-        world?.setVisitorNameplateExpanded?.(id);
-        syncOpenVisitorCard(id);
-        positionVisitorCard();
-        const focusables = getFocusableWithin(visitorCard.item);
-        const focusTarget = focusables.find((el) => el !== visitorCard.closeBtn) ?? focusables[0];
-        (focusTarget ?? visitorCard.item).focus({ preventScroll: true });
-        announcer.announcePolite(t('visitorCard.openedAnnounce', { name: livePeer.name }));
-      };
-      if (visitorCard) {
+      if (visitorCardController) {
         pendingVisitorCardOpen = null;
-        showLoadedVisitorCard();
+        visitorCardController.showLoaded({ id, anchorX, anchorY, anchorRect, opener });
         return;
       }
       const request = { id, anchorX, anchorY, anchorRect, opener };
       pendingVisitorCardOpen = request;
-      void ensureVisitorCard().then((card) => {
-        if (!card || pendingVisitorCardOpen !== request) return;
+      void ensureVisitorCard().then((ctrl) => {
+        if (!ctrl || pendingVisitorCardOpen !== request) return;
         pendingVisitorCardOpen = null;
         if (!self || photoMode || riding || document.pointerLockElement === canvas) return;
-        showLoadedVisitorCard();
+        ctrl.showLoaded(request);
       });
     },
     close: ({ reason = 'programmatic' } = {}) => {
       pendingVisitorCardOpen = null;
-      if (!isVisitorCardOpen()) {
-        activeVisitorCardId = null;
-        activeVisitorCardAnchor = null;
-        activeVisitorCardOpener = null;
-        return;
-      }
-      const opener = activeVisitorCardOpener;
-      activeVisitorCardId = null;
-      activeVisitorCardAnchor = null;
-      activeVisitorCardOpener = null;
-      if (reason !== 'mutual-exclusion' && reason !== 'pointer') {
-        restoreFocusBeforeHide(visitorCard.item, {
-          doc: document,
-          candidates: [opener],
-          fallback: focusWorld,
-        });
-      }
-      visitorCard.item.hidden = true;
-      world?.setVisitorNameplateExpanded?.(null);
-      const shouldAnnounce = pendingVisitorCardCloseAnnounce ?? reason === 'keyboard';
-      if (shouldAnnounce) {
-        announcer.announcePolite(t('visitorCard.closedAnnounce'));
-      }
+      visitorCardController?.handleOverlayClose({ reason });
     },
   });
 
@@ -7319,66 +5888,13 @@ export function createHudSession(bridge) {
       badgeAria,
       { pillLabel },
     );
-    for (const btn of statusPickerButtons) {
-      const active = btn.dataset.status === status;
-      btn.setAttribute('aria-pressed', String(active));
-      btn.classList.toggle('is-active', active);
-    }
-    if (customStatusEmoji && customStatusEmoji.value !== statusEmoji) {
-      customStatusEmoji.value = statusEmoji;
-    }
-    if (
-      customStatusInput &&
-      document.activeElement !== customStatusInput &&
-      customStatusInput.value !== statusText
-    ) {
-      customStatusInput.value = statusText;
-    }
-    if (customStatusClear) {
-      const hasDraft = Boolean(
-        statusEmoji || statusText || normalizeCustomStatusText(customStatusInput?.value ?? ''),
-      );
-      setElementHidden(customStatusClear, !hasDraft, {
-        doc: document,
-        candidates: [customStatusInput],
-        fallback: focusWorld,
-      });
-    }
-    for (const btn of customStatusPresetButtons) {
-      const preset = customStatusPresetById.get(btn.dataset.presetId);
-      const presetText = preset ? t(preset.labelKey) : '';
-      const active = Boolean(preset && statusEmoji === preset.emoji && statusText === presetText);
-      btn.setAttribute('aria-pressed', String(active));
-      btn.classList.toggle('is-active', active);
-    }
-    if (statusAutoClear) {
-      let targetDuration = selectedStatusDuration;
-      if (!statusExpiresAt && (status !== 'active' || statusText || statusEmoji)) {
-        targetDuration = 'none';
-        selectedStatusDuration = 'none';
-      } else if (statusExpiresAt && targetDuration === 'none') {
-        const remainingMs = statusExpiresAt - Date.now();
-        targetDuration =
-          remainingMs <= 30 * 60 * 1000
-            ? '30m'
-            : remainingMs <= 60 * 60 * 1000
-              ? '1h'
-              : remainingMs <= 4 * 60 * 60 * 1000
-                ? '4h'
-                : 'today';
-        selectedStatusDuration = targetDuration;
-      }
-      if (statusAutoClear.value !== targetDuration) {
-        statusAutoClear.value = targetDuration;
-      }
-    }
-    if (statusExpiryHint) {
-      statusExpiryHint.hidden = !remaining;
-      const nextHint = remaining ? t('presence.clearsIn', { remaining }) : '';
-      if (statusExpiryHint.textContent !== nextHint) {
-        statusExpiryHint.textContent = nextHint;
-      }
-    }
+    roomPopoverController?.updateStatusPickerControls({
+      status,
+      statusText,
+      statusEmoji,
+      statusExpiresAt,
+      remaining,
+    });
     updatePresenceDndNotice();
   }
 
@@ -7403,33 +5919,23 @@ export function createHudSession(bridge) {
     liveCaptions?.hud.sync();
   }
 
-  let visitorCard = null;
-  let visitorCardModule = null;
+  let visitorCardController = null;
   let pendingVisitorCardOpen = null;
-  let activeVisitorCardId = null;
-  let activeVisitorCardAnchor = null;
-  let activeVisitorCardOpener = null;
-  let pendingVisitorCardCloseAnnounce = null;
 
   const ensureVisitorCard = createDeferredLoader(
     () =>
       Promise.all([import('./visitor-card.css'), import('./visitor-card.js')]).then(([, mod]) => {
-        visitorCardModule = mod;
-        if (!visitorCard) {
-          visitorCard = mod.createVisitorCardElement(document, {
+        if (!visitorCardController) {
+          visitorCardController = mod.createHudVisitorCardController({
+            doc: document,
+            hud,
+            overlay: visitorCardOverlay,
             t,
             createVoiceIcon,
             createVoiceIconGroup,
-          });
-          hud.append(visitorCard.item);
-          visitorCardOverlay.element = visitorCard.item;
-          visitorCard.closeBtn.addEventListener('click', () => {
-            closeVisitorCard({ restoreFocus: true, announce: true });
-          });
-          mod.bindVisitorControlHandlers(visitorCard, {
-            getPeerId: () => activeVisitorCardId,
             others,
             blockedPeers,
+            getSelf: () => self,
             getVoice,
             isFollowing: (id) => Boolean(wayfinding?.isFollowing(id)),
             locateVisitor,
@@ -7451,27 +5957,29 @@ export function createHudSession(bridge) {
             requestHostSetCoHost,
             requestHostKickPeer,
             requestHostBanPeer,
-            onBeforeJump: () => {
-              closeVisitorCard({ restoreFocus: false, announce: false });
-            },
-            onAfterMessage: () => {
-              closeVisitorCard({ restoreFocus: false, announce: false });
-            },
-            onBeforeKick: () => {
-              closeVisitorCard({ restoreFocus: false, announce: false });
-            },
-            onBeforeBan: () => {
-              closeVisitorCard({ restoreFocus: false, announce: false });
-            },
-            translate: t,
             announcer,
+            areaFor,
+            getRosterLocaleKey,
+            isPlayerRoomHost,
+            isPlayerRoomCoHost,
+            isHostInCustomRoom,
+            isModeratorInCustomRoom,
+            getCoHostCount,
+            focusWorld,
+            presenceLabelFor,
+            syncGroundRing,
+            world,
+            getFocusableWithin,
+            restoreFocusBeforeHide,
+            closeVisitorCard,
           });
         }
-        return visitorCard;
+        return visitorCardController;
       }),
     {
       fallback: null,
-      triggers: () => [pendingVisitorCardOpen?.opener ?? activeVisitorCardOpener].filter(Boolean),
+      triggers: () =>
+        [pendingVisitorCardOpen?.opener ?? visitorCardController?.getOpener?.()].filter(Boolean),
       logLabel: 'visitor card',
       onError() {
         const failed = pendingVisitorCardOpen;
@@ -7484,105 +5992,33 @@ export function createHudSession(bridge) {
   );
 
   function isVisitorCardOpen() {
-    return Boolean(visitorCard && activeVisitorCardId !== null && !visitorCard.item.hidden);
+    return Boolean(visitorCardController?.isOpen());
   }
 
   function positionVisitorCard() {
-    if (!isVisitorCardOpen() || !visitorCardModule) return;
-    const anchor = activeVisitorCardAnchor ?? {};
-    const cardRect = visitorCard.item.getBoundingClientRect();
-    const pos = visitorCardModule.computeVisitorCardPosition({
-      anchorX: anchor.anchorX,
-      anchorY: anchor.anchorY,
-      anchorRect: anchor.anchorRect ?? null,
-      cardWidth: cardRect.width || 296,
-      cardHeight: cardRect.height || 210,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-    });
-    visitorCard.item.style.left = `${pos.left}px`;
-    visitorCard.item.style.top = `${pos.top}px`;
+    visitorCardController?.position();
   }
 
   function syncOpenVisitorCard(targetId = null, precomputedRange = undefined) {
-    if (!isVisitorCardOpen() || !visitorCardModule) return;
-    if (targetId !== null && targetId !== activeVisitorCardId) return;
-    const peer = others.get(activeVisitorCardId);
-    if (!peer) {
-      closeVisitorCard({ restoreFocus: false, announce: false });
-      return;
-    }
-    visitorCard.item.dataset.id = peer.id;
-    visitorCard.item.dataset.playerId = peer.id;
-    visitorCard.item.setAttribute('aria-label', t('visitorCard.dialogAria', { name: peer.name }));
-    visitorCard.closeBtn.setAttribute('aria-label', t('visitorCard.closeAria'));
-    if (visitorCard.nameEl.textContent !== peer.name) {
-      visitorCard.nameEl.textContent = peer.name;
-    }
-    if (peer.color) {
-      visitorCard.dot.style.setProperty('--avatar-color', peer.color);
-    }
-    const nextArea = areaFor(peer, false);
-    if (visitorCard.areaEl.textContent !== nextArea) {
-      visitorCard.areaEl.textContent = nextArea;
-    }
-    const locale = getRosterLocaleKey();
-    if (precomputedRange !== undefined) {
-      visitorCardModule.updateVisitorRowRange(visitorCard, peer, {
-        self,
-        blockedPeers,
-        voice: getVoice(),
-        t,
-        locale,
-        precomputedRange,
-      });
-    }
-    visitorCardModule.updateVisitorRowVoice(visitorCard, peer, {
-      self,
-      blockedPeers,
-      voice: getVoice(),
-      t,
-      locale,
-      isPlayerRoomHost,
-      isPlayerRoomCoHost,
-      isHostInCustomRoom,
-      isModeratorInCustomRoom,
-      coHostCount: getCoHostCount(),
-      isFollowing: (id) => Boolean(wayfinding?.isFollowing(id)),
-      focusWorld,
-    });
-    visitorCardModule.updateVisitorRowPresence(visitorCard, peer, { presenceLabelFor, t });
+    visitorCardController?.syncOpen(targetId, precomputedRange);
   }
 
   function closeVisitorCard({ reason, restoreFocus = false, announce = false } = {}) {
     pendingVisitorCardOpen = null;
-    if (visitorCard?.hostTransferButton) {
-      delete visitorCard.hostTransferButton.dataset.confirm;
-      delete visitorCard.hostTransferButton.dataset.confirmId;
-    }
-    if (visitorCard?.hostKickButton) {
-      delete visitorCard.hostKickButton.dataset.confirm;
-      delete visitorCard.hostKickButton.dataset.confirmId;
-    }
-    if (visitorCard?.hostBanButton) {
-      delete visitorCard.hostBanButton.dataset.confirm;
-      delete visitorCard.hostBanButton.dataset.confirmId;
-    }
+    visitorCardController?.clearConfirmDatasets();
     if (!isVisitorCardOpen()) {
-      activeVisitorCardId = null;
-      activeVisitorCardAnchor = null;
-      activeVisitorCardOpener = null;
+      visitorCardController?.resetClosedState();
       return false;
     }
     const closeReason = reason ?? (restoreFocus ? 'keyboard' : 'programmatic');
-    pendingVisitorCardCloseAnnounce = Boolean(announce);
+    visitorCardController.setPendingCloseAnnounce(Boolean(announce));
     try {
       return overlayManager.close('visitor-action-card', {
         reason: closeReason,
         restoreFocus,
       });
     } finally {
-      pendingVisitorCardCloseAnnounce = null;
+      visitorCardController?.setPendingCloseAnnounce(null);
     }
   }
 
@@ -7621,7 +6057,7 @@ export function createHudSession(bridge) {
     }
     const id = btn.dataset.visitorId;
     if (!id) return;
-    if (isVisitorCardOpen() && activeVisitorCardId === id) {
+    if (isVisitorCardOpen() && visitorCardController.getActiveId() === id) {
       closeVisitorCard({ restoreFocus: true, announce: true });
       return;
     }
@@ -7662,7 +6098,7 @@ export function createHudSession(bridge) {
     rosterAreasDirty = false;
     rosterUi.refreshAreas({
       onPeerRange(player, range) {
-        if (player.id === activeVisitorCardId) {
+        if (player.id === visitorCardController?.getActiveId()) {
           syncOpenVisitorCard(player.id, range);
         }
       },
@@ -7844,15 +6280,10 @@ export function createHudSession(bridge) {
     syncOpenVisitorCard(id);
   }
 
-  let customStatusDebounceTimer = null;
   let statusExpiryTimer = null;
   let statusCountdownTimer = null;
-
   function clearCustomStatusDebounce() {
-    if (customStatusDebounceTimer !== null) {
-      clearTimeout(customStatusDebounceTimer);
-      customStatusDebounceTimer = null;
-    }
+    roomPopoverController?.clearCustomStatusDebounce();
   }
 
   function clearStatusExpiryTimers() {
@@ -8141,283 +6572,60 @@ export function createHudSession(bridge) {
   }
 
   function isMentionPopoverOpen() {
-    return Boolean(
-      chatMentionPopover && !chatMentionPopover.hidden && mentionCandidates.length > 0,
-    );
-  }
-
-  function cancelMentionScroll() {
-    pendingMentionScrollId = '';
-    if (mentionScrollRafId !== null) {
-      if (typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(mentionScrollRafId);
-      }
-      mentionScrollRafId = null;
-    }
-  }
-
-  function scheduleMentionScroll(activeId) {
-    if (!activeId) {
-      cancelMentionScroll();
-      return;
-    }
-    if (typeof requestAnimationFrame !== 'function') {
-      const activeEl = document.getElementById(activeId);
-      activeEl?.scrollIntoView?.({ block: 'nearest' });
-      return;
-    }
-    pendingMentionScrollId = activeId;
-    if (mentionScrollRafId !== null) return;
-    mentionScrollRafId = requestAnimationFrame(() => {
-      mentionScrollRafId = null;
-      const targetId = pendingMentionScrollId;
-      pendingMentionScrollId = '';
-      if (!targetId || !isMentionPopoverOpen()) return;
-      const activeEl = document.getElementById(targetId);
-      activeEl?.scrollIntoView?.({ block: 'nearest' });
-    });
-  }
-
-  function syncMentionActiveDescendant(activeId) {
-    if (activeId) {
-      chatInput.setAttribute('aria-activedescendant', activeId);
-      scheduleMentionScroll(activeId);
-    } else {
-      cancelMentionScroll();
-      chatInput.removeAttribute('aria-activedescendant');
-    }
-  }
-
-  function mentionCandidatesEqual(prev, next) {
-    if (prev.length !== next.length) return false;
-    for (let i = 0; i < prev.length; i += 1) {
-      if (
-        prev[i].id !== next[i].id ||
-        prev[i].name !== next[i].name ||
-        prev[i].color !== next[i].color
-      ) {
-        return false;
-      }
-    }
-    return true;
+    return Boolean(chatComposerPopovers?.isMentionPopoverOpen());
   }
 
   function closeMentionPopover() {
-    cancelMentionScroll();
-    mentionCandidates = [];
-    mentionRange = null;
-    mentionActiveIndex = 0;
-    if (chatMentionPopover) {
-      chatMentionPopover.hidden = true;
-      chatMentionPopover.replaceChildren();
-    }
-    chatInput.removeAttribute('role');
-    chatInput.removeAttribute('aria-expanded');
-    chatInput.removeAttribute('aria-activedescendant');
+    chatComposerPopovers?.closeMentionPopover();
   }
-
-  function renderMentionPopover() {
-    if (!chatMentionPopover) return;
-    if (mentionCandidates.length === 0) {
-      closeMentionPopover();
-      return;
-    }
-    const clamped = Math.max(0, Math.min(mentionCandidates.length - 1, mentionActiveIndex));
-    mentionActiveIndex = clamped;
-    const activeId = renderMentionSuggestions(
-      chatMentionPopover,
-      mentionCandidates,
-      clamped,
-      document,
-    );
-    setEmojiPopoverOpen(false);
-    chatMentionPopover.hidden = false;
-    chatInput.setAttribute('role', 'combobox');
-    chatInput.setAttribute('aria-expanded', 'true');
-    syncMentionActiveDescendant(activeId);
-  }
-
-  function updateMentionSelectionInPlace(previousIndex, nextIndex) {
-    if (!chatMentionPopover || mentionCandidates.length === 0) {
-      closeMentionPopover();
-      return;
-    }
-    const clamped = Math.max(0, Math.min(mentionCandidates.length - 1, nextIndex));
-    mentionActiveIndex = clamped;
-    if (
-      chatMentionPopover.hidden ||
-      chatMentionPopover.children.length !== mentionCandidates.length
-    ) {
-      renderMentionPopover();
-      return;
-    }
-    const activeId = updateMentionActiveOption(
-      chatMentionPopover,
-      previousIndex,
-      clamped,
-      document,
-    );
-    if (!activeId) {
-      renderMentionPopover();
-      return;
-    }
-    syncMentionActiveDescendant(activeId);
-  }
-
-  const ensureChatMentionPopover = createDeferredLoader(
-    () =>
-      Promise.all([import('./chat-mention-popover.css'), import('./chat-mention-popover.js')]).then(
-        ([, { mountChatMentionPopover }]) => {
-          if (!chatMentionPopover) {
-            chatMentionPopover = mountChatMentionPopover(chatForm);
-            if (chatMentionPopover && getLocale() !== 'en') {
-              applyStaticLocale(chatMentionPopover);
-            }
-            chatMentionPopover?.addEventListener('pointerdown', (event) => {
-              event.preventDefault();
-            });
-            chatMentionPopover?.addEventListener('mousedown', (event) => {
-              event.preventDefault();
-            });
-            chatMentionPopover?.addEventListener('click', (event) => {
-              const option = event.target.closest('[data-mention-index]');
-              if (!option) return;
-              selectMentionCandidate(Number(option.dataset.mentionIndex));
-            });
-          }
-          return chatMentionPopover;
-        },
-      ),
-    { fallback: null, logLabel: 'chat mention popover' },
-  );
 
   function updateMentionAutocomplete() {
-    if (!self || chatInputComposing || chatInput.disabled) {
-      if (!chatInputComposing) closeMentionPopover();
+    if (chatComposerPopovers) {
+      chatComposerPopovers.updateMentionAutocomplete();
       return;
     }
-    const cursor = chatInput.selectionStart ?? chatInput.value.length;
-    const range = findMentionQuery(chatInput.value, cursor);
-    if (!range) {
-      closeMentionPopover();
+    if (!self || chatInputComposing || chatInput.disabled || !chatInput.value.includes('@')) {
       return;
     }
-    const candidates = filterMentionCandidates(others, range.query, {
-      blockedPeers,
-      selfId: self.id,
+    void ensureChatComposerPopovers().then((ctrl) => {
+      ctrl?.updateMentionAutocomplete();
     });
-    if (candidates.length === 0) {
-      closeMentionPopover();
-      return;
-    }
-    const wasOpen = isMentionPopoverOpen();
-    const prevCandidates = mentionCandidates;
-    const prevActiveIndex = mentionActiveIndex;
-    const prevActiveId = prevCandidates[prevActiveIndex]?.id ?? null;
-    mentionRange = range;
-    mentionCandidates = candidates;
-    const preservedIndex = prevActiveId ? candidates.findIndex((c) => c.id === prevActiveId) : -1;
-    const nextActiveIndex = Math.max(preservedIndex, 0);
-    mentionActiveIndex = nextActiveIndex;
-    if (!chatMentionPopover) {
-      void ensureChatMentionPopover().then((el) => {
-        if (!el || mentionCandidates.length === 0) return;
-        renderMentionPopover();
-      });
-      return;
-    }
-    if (
-      wasOpen &&
-      mentionCandidatesEqual(prevCandidates, candidates) &&
-      chatMentionPopover.children.length === candidates.length
-    ) {
-      if (nextActiveIndex !== prevActiveIndex) {
-        updateMentionSelectionInPlace(prevActiveIndex, nextActiveIndex);
-      }
-      return;
-    }
-    renderMentionPopover();
-  }
-
-  function getChatInputMaxLength() {
-    return Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
-  }
-
-  function applyChatInputInsertion(result) {
-    if (result.inserted) {
-      chatInput.value = result.value;
-      chatInput.focus();
-      chatInput.setSelectionRange(result.cursor, result.cursor);
-      handleLocalChatInput();
-    } else {
-      chatInput.focus();
-    }
-  }
-
-  function selectMentionCandidate(index) {
-    if (!mentionRange) {
-      closeMentionPopover();
-      return;
-    }
-    const candidate = mentionCandidates[index];
-    if (!candidate) {
-      closeMentionPopover();
-      return;
-    }
-    const result = applyMentionSelection(
-      chatInput.value,
-      mentionRange,
-      candidate.name,
-      getChatInputMaxLength(),
-    );
-    closeMentionPopover();
-    applyChatInputInsertion(result);
   }
 
   function applyEmojiPopoverState(open) {
-    if (!chatEmojiToggle) return;
-    const next = Boolean(open);
-    if (next) {
-      closeMentionPopover();
-      if (!chatEmojiPopover) {
-        pendingEmojiPopoverOpen = true;
-        chatEmojiToggle.setAttribute('aria-expanded', 'true');
-        chatEmojiToggle.dataset.open = 'true';
-        void ensureChatEmojiPopover().then((el) => {
-          if (!el || !pendingEmojiPopoverOpen) return;
-          pendingEmojiPopoverOpen = false;
-          applyEmojiPopoverState(true);
-        });
-        return;
-      }
-    }
-    pendingEmojiPopoverOpen = false;
-    if (chatEmojiPopover) chatEmojiPopover.hidden = !next;
-    chatEmojiToggle.setAttribute('aria-expanded', String(next));
-    chatEmojiToggle.dataset.open = next ? 'true' : 'false';
-    if (next && chatEmojiPopover) {
-      const [firstItem] = getFocusableWithin(chatEmojiPopover);
-      firstItem?.focus({ preventScroll: true });
-    }
-  }
-
-  function setEmojiPopoverOpen(open, { restoreFocus = false, reason } = {}) {
-    if (!chatEmojiToggle) return;
-    const next = Boolean(open);
-    if (next) {
-      overlayManager.open('chat-emoji-popover', {
-        opener: chatEmojiToggle,
-        reason: reason ?? 'keyboard',
-      });
+    if (chatComposerPopovers) {
+      pendingChatEmojiOpen = false;
+      chatComposerPopovers.applyEmojiPopoverState(open);
       return;
     }
-    const closed = overlayManager.close('chat-emoji-popover', {
-      reason: reason ?? (restoreFocus ? 'keyboard' : 'programmatic'),
-      restoreFocus,
-    });
-    if (!closed) {
-      applyEmojiPopoverState(false);
+    if (!open || !chatEmojiToggle) {
+      pendingChatEmojiOpen = false;
+      return;
     }
+    pendingChatEmojiOpen = true;
+    void ensureChatComposerPopovers().then((ctrl) => {
+      if (!pendingChatEmojiOpen) return;
+      pendingChatEmojiOpen = false;
+      ctrl?.applyEmojiPopoverState(true);
+    });
+  }
+
+  function setEmojiPopoverOpen(open, options = {}) {
+    if (chatComposerPopovers) {
+      pendingChatEmojiOpen = false;
+      chatComposerPopovers.setEmojiPopoverOpen(open, options);
+      return;
+    }
+    if (!open || !chatEmojiToggle) {
+      pendingChatEmojiOpen = false;
+      return;
+    }
+    pendingChatEmojiOpen = true;
+    void ensureChatComposerPopovers().then((ctrl) => {
+      if (!pendingChatEmojiOpen) return;
+      pendingChatEmojiOpen = false;
+      ctrl?.setEmojiPopoverOpen(true, options);
+    });
   }
 
   function sendTypingPacket(typing, targetId = chatTarget?.id ?? null, scope = chatScope) {
@@ -8593,7 +6801,11 @@ export function createHudSession(bridge) {
       ? emote
       : getNamedEmoteForEmoji(emote);
     if (namedEmote) {
-      for (const container of [emoteBar, photoPoseGroup]) {
+      const photoPoseGroupEl =
+        typeof photoController !== 'undefined'
+          ? (photoController?.getPhotoPoseGroup() ?? null)
+          : null;
+      for (const container of [emoteBar, photoPoseGroupEl]) {
         const activeBtn = container?.querySelector(`[data-emote="${namedEmote}"]`);
         if (activeBtn) {
           activeBtn.dataset.active = 'true';
@@ -8641,13 +6853,7 @@ export function createHudSession(bridge) {
         title: aria,
       });
     }
-    if (photoRaiseHand) {
-      syncToggleButton(photoRaiseHand, {
-        pressed: raised,
-        ariaLabel: aria,
-        title: aria,
-      });
-    }
+    photoController?.syncRaiseHandUI(raised, aria);
     syncEmoteSelfBadge();
   }
 
@@ -8679,10 +6885,14 @@ export function createHudSession(bridge) {
         delete emoteBar.dataset.cooldown;
       }
     }
+    const photoPoseGroupEl =
+      typeof photoController !== 'undefined'
+        ? (photoController?.getPhotoPoseGroup() ?? null)
+        : null;
     const controls = [
       ...(emoteBar ? emoteBar.querySelectorAll('[data-emote], [data-emote-reaction]') : []),
       ...(emotePickerToggle ? [emotePickerToggle] : []),
-      ...(photoPoseGroup ? photoPoseGroup.querySelectorAll('[data-emote]') : []),
+      ...(photoPoseGroupEl ? photoPoseGroupEl.querySelectorAll('[data-emote]') : []),
     ];
     for (const control of controls) {
       if (disabled) {
@@ -9109,26 +7319,18 @@ export function createHudSession(bridge) {
 
   function setPadRun(enabled) {
     navInput.padRun = Boolean(enabled);
-    navRunToggle?.setAttribute('aria-pressed', String(navInput.padRun));
+    navPadController?.setPadRun(navInput.padRun);
   }
 
   function updateTouchModeButton() {
-    if (!touchModeToggle) return;
-    const usingPad = navInput.touchMode === 'pad';
-    syncToggleButton(touchModeToggle, {
-      pressed: usingPad,
-      state: usingPad ? 'on' : 'off',
-      label: t('touch.modeTapPad'),
-      ariaLabel: null,
-    });
+    touchControlsController?.updateTouchModeButton();
   }
 
   function syncTouchModeUI(mode) {
     const next = mode === 'pad' ? 'pad' : 'joystick';
     navInput.touchMode = next;
-    if (touchControls) touchControls.dataset.mode = next;
     hud.dataset.touchMode = next;
-    updateTouchModeButton();
+    touchControlsController?.syncTouchModeUI(next);
   }
 
   function setNavPadOpen(open, { reason = 'programmatic' } = {}) {
@@ -9230,74 +7432,37 @@ export function createHudSession(bridge) {
     chatReplyTargetBar.append(contentEl, chatReplyTargetClear);
   }
 
-  function ensurePinnedBarDom() {
-    const ce = (tag) => document.createElement(tag);
-    if (!chatPinnedBar && chatBody) {
-      chatPinnedBar = ce('div');
-      chatPinnedBar.id = 'chat-pinned-bar';
-      chatPinnedBar.className = 'chat-pinned-bar';
-      chatPinnedBar.setAttribute('role', 'region');
-      chatPinnedBar.hidden = true;
-      if (chatTabpanel?.parentNode === chatBody) {
-        chatBody.insertBefore(chatPinnedBar, chatTabpanel);
-      } else {
-        chatBody.prepend(chatPinnedBar);
-      }
-    }
-    if (!chatPinnedBar || chatPinnedJumpLatest) return;
-    const headerEl = ce('div');
-    headerEl.className = 'chat-pinned-header';
-
-    chatPinnedJumpLatest = ce('button');
-    chatPinnedJumpLatest.type = 'button';
-    chatPinnedJumpLatest.id = 'chat-pinned-jump-latest';
-    chatPinnedJumpLatest.className = 'chat-pinned-summary target-min';
-    chatPinnedJumpLatest.addEventListener('click', () => {
-      const messageId = chatPinnedJumpLatest.dataset?.messageId;
-      if (messageId) jumpToChatMessage(messageId);
-    });
-
-    chatPinnedBadge = ce('span');
-    chatPinnedBadge.className = 'chat-pinned-badge';
-
-    chatPinnedLatestText = ce('span');
-    chatPinnedLatestText.id = 'chat-pinned-latest-text';
-    chatPinnedLatestText.className = 'chat-pinned-latest-text';
-
-    chatPinnedJumpLatest.append(chatPinnedBadge, chatPinnedLatestText);
-
-    chatPinnedUnpinLatest = ce('button');
-    chatPinnedUnpinLatest.type = 'button';
-    chatPinnedUnpinLatest.id = 'chat-pinned-unpin-latest';
-    chatPinnedUnpinLatest.className = 'chat-pinned-unpin target-min';
-    chatPinnedUnpinLatest.textContent = '×';
-    chatPinnedUnpinLatest.hidden = true;
-    chatPinnedUnpinLatest.addEventListener('click', () => {
-      const messageId = chatPinnedUnpinLatest.dataset?.messageId;
-      if (messageId) sendChatPin(messageId, false);
-    });
-
-    chatPinnedToggle = ce('button');
-    chatPinnedToggle.type = 'button';
-    chatPinnedToggle.id = 'chat-pinned-toggle';
-    chatPinnedToggle.className = 'chat-pinned-toggle target-min';
-    chatPinnedToggle.setAttribute('aria-expanded', 'false');
-    chatPinnedToggle.setAttribute('aria-controls', 'chat-pinned-list');
-    chatPinnedToggle.hidden = true;
-    chatPinnedToggle.addEventListener('click', () => {
-      pinnedBarExpanded = !pinnedBarExpanded;
-      renderPinnedMessagesBar();
-    });
-
-    headerEl.append(chatPinnedJumpLatest, chatPinnedUnpinLatest, chatPinnedToggle);
-
-    chatPinnedList = ce('ol');
-    chatPinnedList.id = 'chat-pinned-list';
-    chatPinnedList.className = 'chat-pinned-list';
-    chatPinnedList.hidden = true;
-
-    chatPinnedBar.append(headerEl, chatPinnedList);
-  }
+  const ensureChatPinnedBar = createDeferredLoader(
+    () =>
+      import('./chat-pinned-bar.js').then(({ createChatPinnedBarController }) => {
+        if (!chatPinnedBarController) {
+          chatPinnedBarController = createChatPinnedBarController({
+            doc: document,
+            chatBody,
+            chatTabpanel,
+            chatLog,
+            chatInput,
+            chatChannels,
+            chatTabsController,
+            getRoomSettings: () => roomSettings,
+            getChatQuery: () => chatQuery,
+            getChatLogDirty: () => chatLogDirty,
+            setChatOpen,
+            clearChatSearch,
+            applyChatTabSelection,
+            renderChatLogForActiveTab,
+            findRenderedChatLineById,
+            cancelScheduledChatScroll,
+            showChatStatus,
+            sendChatPin,
+            motion,
+            announcer,
+          });
+        }
+        return chatPinnedBarController;
+      }),
+    { fallback: null, logLabel: 'pinned chat bar' },
+  );
 
   function renderChatReplyTarget() {
     if (!chatReplyTarget) {
@@ -9413,189 +7578,12 @@ export function createHudSession(bridge) {
 
   function renderPinnedMessagesBar() {
     const pins = chatChannels.getPinnedMessages?.() ?? [];
-    if (pins.length === 0) {
-      pinnedBarExpanded = false;
-      if (!chatPinnedBar) return;
-      if (!chatPinnedBar.hidden) {
-        restoreFocusBeforeHide(chatPinnedBar, {
-          doc: document,
-          candidates: [chatLog, chatInput],
-        });
-      }
-      chatPinnedBar.hidden = true;
-      if (chatPinnedList) {
-        chatPinnedList.hidden = true;
-        chatPinnedList.replaceChildren();
-      }
-      if (chatPinnedToggle) {
-        chatPinnedToggle.hidden = true;
-        chatPinnedToggle.setAttribute('aria-expanded', 'false');
-      }
-      if (chatPinnedUnpinLatest) {
-        chatPinnedUnpinLatest.hidden = true;
-      }
+    if (chatPinnedBarController) {
+      chatPinnedBarController.renderPinnedMessagesBar();
       return;
     }
-    const isHost = typeof roomSettings !== 'undefined' && Boolean(roomSettings?.isHost);
-    const latest = pins[0];
-    if (pins.length <= 1) {
-      pinnedBarExpanded = false;
-    }
-    ensurePinnedBarDom();
-    if (!chatPinnedBar) return;
-    chatPinnedBar.hidden = false;
-    chatPinnedBar.setAttribute('aria-label', t('chat.pinnedBarAria'));
-    if (chatPinnedBadge) {
-      chatPinnedBadge.textContent = t('chat.pinnedBadge');
-    }
-    const visibleSummary = latest.name
-      ? `${latest.name}: ${latest.text ?? ''}`
-      : (latest.text ?? '');
-    if (chatPinnedLatestText) {
-      chatPinnedLatestText.textContent = visibleSummary;
-    }
-    if (chatPinnedJumpLatest) {
-      chatPinnedJumpLatest.dataset.messageId = latest.messageId;
-      const latestLabel = `${t('chat.pinnedBadge')} ${visibleSummary}`.trim();
-      chatPinnedJumpLatest.setAttribute(
-        'aria-label',
-        t('chat.pinnedJumpAria', { label: latestLabel }),
-      );
-    }
-    if (chatPinnedUnpinLatest) {
-      const showSingleUnpin = isHost && pins.length === 1;
-      if (!showSingleUnpin && !chatPinnedUnpinLatest.hidden) {
-        restoreFocusBeforeHide(chatPinnedUnpinLatest, {
-          doc: document,
-          candidates: [chatPinnedJumpLatest, chatLog],
-        });
-      }
-      chatPinnedUnpinLatest.hidden = !showSingleUnpin;
-      chatPinnedUnpinLatest.dataset.messageId = latest.messageId;
-      const unpinLabel = t('chat.unpinAria');
-      chatPinnedUnpinLatest.setAttribute('aria-label', unpinLabel);
-      chatPinnedUnpinLatest.setAttribute('title', unpinLabel);
-    }
-    if (chatPinnedToggle) {
-      const showToggle = pins.length > 1;
-      if (!showToggle && !chatPinnedToggle.hidden) {
-        restoreFocusBeforeHide(chatPinnedToggle, {
-          doc: document,
-          candidates: [chatPinnedJumpLatest, chatLog],
-        });
-      }
-      chatPinnedToggle.hidden = !showToggle;
-      if (showToggle) {
-        chatPinnedToggle.setAttribute('aria-expanded', String(pinnedBarExpanded));
-        chatPinnedToggle.textContent = `${t('chat.pinnedCount', { count: pins.length })} ${pinnedBarExpanded ? '▴' : '▾'}`;
-        chatPinnedToggle.setAttribute(
-          'aria-label',
-          pinnedBarExpanded
-            ? t('chat.pinnedCollapseAria', { count: pins.length })
-            : t('chat.pinnedExpandAria', { count: pins.length }),
-        );
-      }
-    }
-    if (chatPinnedList) {
-      const showList = pins.length > 1 && pinnedBarExpanded;
-      const nextEntries = new Map();
-      preserveFocusAcrossUpdate(
-        chatPinnedList,
-        () => {
-          chatPinnedList.hidden = !showList;
-          chatPinnedList.setAttribute('aria-label', t('chat.pinnedListAria'));
-          chatPinnedList.replaceChildren();
-          if (showList) {
-            for (const item of pins) {
-              const li = document.createElement('li');
-              li.className = 'chat-pinned-item';
-              li.dataset.messageId = item.messageId;
-
-              const jumpBtn = document.createElement('button');
-              jumpBtn.type = 'button';
-              jumpBtn.className = 'chat-pinned-item-jump target-min';
-              const visibleLabel = item.name
-                ? `${item.name}: ${item.text ?? ''}`
-                : (item.text ?? '');
-              jumpBtn.setAttribute('aria-label', t('chat.pinnedJumpAria', { label: visibleLabel }));
-              if (item.name) {
-                const authorEl = document.createElement('strong');
-                authorEl.className = 'chat-pinned-item-author';
-                authorEl.textContent = `${item.name}: `;
-                if (item.color) authorEl.style.setProperty('--avatar-color', item.color);
-                jumpBtn.append(authorEl);
-              }
-              const snippetEl = document.createElement('span');
-              snippetEl.className = 'chat-pinned-item-text';
-              snippetEl.textContent = item.text ?? '';
-              jumpBtn.append(snippetEl);
-              jumpBtn.addEventListener('click', () => {
-                jumpToChatMessage(item.messageId);
-              });
-              li.append(jumpBtn);
-
-              let unpinBtn = null;
-              if (isHost) {
-                unpinBtn = document.createElement('button');
-                unpinBtn.type = 'button';
-                unpinBtn.className = 'chat-pinned-unpin target-min';
-                unpinBtn.textContent = '×';
-                const unpinLabel = t('chat.unpinAria');
-                unpinBtn.setAttribute('aria-label', unpinLabel);
-                unpinBtn.setAttribute('title', unpinLabel);
-                unpinBtn.addEventListener('click', (event) => {
-                  event.stopPropagation();
-                  sendChatPin(item.messageId, false);
-                });
-                li.append(unpinBtn);
-              }
-              nextEntries.set(item.messageId, { jumpBtn, unpinBtn });
-              chatPinnedList.append(li);
-            }
-          }
-        },
-        {
-          doc: document,
-          capture: (active) => {
-            const itemEl = active?.closest?.('.chat-pinned-item') ?? null;
-            const messageId = itemEl?.dataset?.messageId ?? null;
-            const isUnpin = Boolean(
-              active?.classList?.contains?.('chat-pinned-unpin') ||
-                active?.closest?.('.chat-pinned-unpin'),
-            );
-            const previousKeys = [];
-            for (const child of chatPinnedList.children ?? []) {
-              const id = child?.dataset?.messageId;
-              if (id) previousKeys.push(id);
-            }
-            return {
-              messageId,
-              role: isUnpin ? 'unpin' : 'jump',
-              previousKeys,
-            };
-          },
-          resolveTarget: (captured) => {
-            if (!showList || chatPinnedList.hidden || !captured?.messageId) return null;
-            const pickButton = (entry) => {
-              if (!entry) return null;
-              if (captured.role === 'unpin') {
-                return entry.unpinBtn ?? entry.jumpBtn ?? null;
-              }
-              return entry.jumpBtn ?? entry.unpinBtn ?? null;
-            };
-            const exact = nextEntries.get(captured.messageId);
-            if (exact) return pickButton(exact);
-            const adjacent = findAdjacentEntry(
-              captured.previousKeys,
-              captured.messageId,
-              nextEntries,
-            );
-            return pickButton(adjacent);
-          },
-          candidates: [chatPinnedToggle, chatPinnedJumpLatest, chatLog],
-        },
-      );
-    }
+    if (pins.length === 0) return;
+    void ensureChatPinnedBar().then((ctrl) => ctrl?.renderPinnedMessagesBar());
   }
 
   function applyChatPinPacket(packet) {
@@ -9632,86 +7620,12 @@ export function createHudSession(bridge) {
     return result.changed;
   }
 
-  function jumpToChatMessage(messageId, { deleted = false } = {}) {
-    if (typeof messageId !== 'string' || !messageId) return false;
-    const entry = chatChannels.getMessageById(messageId);
-    if (!entry) {
-      const msg = t(deleted ? 'chat.quoteDeletedStatus' : 'chat.quoteUnavailableStatus');
-      showChatStatus(msg);
-      announcer.announcePolite(msg, { dedupeKey: 'chat-quote-jump', forceRepeat: true });
-      return false;
+  function jumpToChatMessage(messageId, options = {}) {
+    if (chatPinnedBarController) {
+      return chatPinnedBarController.jumpToChatMessage(messageId, options);
     }
-    const activeBeforeRerender = document.activeElement ?? null;
-    const hadChatLogFocus = Boolean(
-      activeBeforeRerender &&
-        typeof chatLog?.contains === 'function' &&
-        chatLog.contains(activeBeforeRerender),
-    );
-    setChatOpen(true);
-    if (typeof chatQuery === 'string' && chatQuery.trim()) {
-      clearChatSearch();
-    }
-    const activeTab = chatChannels.getActiveTab();
-    if (activeTab !== 'all' && activeTab !== entry.channel) {
-      chatTabsController.setActiveTab(entry.channel, { focus: false, notify: false });
-      applyChatTabSelection(entry.channel, { announce: false });
-    } else if (chatLogDirty) {
-      renderChatLogForActiveTab();
-    }
-    const line = findRenderedChatLineById(messageId);
-    if (!line) {
-      const activeNow = document.activeElement ?? null;
-      const focusDetached =
-        hadChatLogFocus &&
-        (!activeNow ||
-          activeNow === document.body ||
-          activeNow.isConnected === false ||
-          (typeof document.contains === 'function' && !document.contains(activeNow)));
-      if (focusDetached) {
-        if (!focusElement(chatLog, { doc: document, preventScroll: true })) {
-          focusElement(chatInput, { doc: document, preventScroll: true });
-        }
-      }
-      const msg = t('chat.quoteUnavailableStatus');
-      showChatStatus(msg);
-      announcer.announcePolite(msg, { dedupeKey: 'chat-quote-jump', forceRepeat: true });
-      return false;
-    }
-    cancelScheduledChatScroll();
-    const prefersReducedMotion =
-      motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    line.scrollIntoView?.({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      block: 'center',
-    });
-    const lineControl = findFocusableChatLineControl(line, document);
-    if (!focusElement(lineControl, { doc: document, preventScroll: true })) {
-      line.setAttribute?.('tabindex', '-1');
-      if (!focusElement(line, { doc: document, preventScroll: true })) {
-        focusElement(chatLog, { doc: document, preventScroll: true });
-      }
-    }
-    if (chatJumpHighlightedLine && chatJumpHighlightedLine !== line) {
-      chatJumpHighlightedLine.classList.remove('is-jump-highlight');
-    }
-    if (chatJumpHighlightTimer !== null) {
-      clearTimeout(chatJumpHighlightTimer);
-      chatJumpHighlightTimer = null;
-    }
-    line.classList.remove('is-jump-highlight');
-    void line.offsetWidth;
-    line.classList.add('is-jump-highlight');
-    chatJumpHighlightedLine = line;
-    chatJumpHighlightTimer = setTimeout(() => {
-      line.classList.remove('is-jump-highlight');
-      if (chatJumpHighlightedLine === line) chatJumpHighlightedLine = null;
-      chatJumpHighlightTimer = null;
-    }, 1800);
-    announcer.announcePolite(t('chat.quoteJumpedAnnounce', { name: entry.name ?? '' }), {
-      dedupeKey: 'chat-quote-jump',
-      forceRepeat: true,
-    });
-    return true;
+    void ensureChatPinnedBar().then((ctrl) => ctrl?.jumpToChatMessage(messageId, options));
+    return false;
   }
 
   function refreshAffectedChatLines(messageIds) {
@@ -10437,19 +8351,7 @@ export function createHudSession(bridge) {
   }
 
   function syncSettingsRespawnDisabled() {
-    if (!settingsRespawnButton) return;
-    setElementDisabled(settingsRespawnButton, !respawnEnabled, {
-      doc: document,
-      candidates: [
-        controlsHelpToggle,
-        onboardingReplayToggle,
-        navPadToggle,
-        shortcutsButton,
-        settingsTabGeneral,
-        audioSettingsSummary,
-      ],
-      fallback: focusWorld,
-    });
+    settingsPopoverController?.syncSettingsRespawnDisabled();
   }
 
   function setRespawnEnabled(enabled) {
@@ -10612,34 +8514,10 @@ export function createHudSession(bridge) {
     });
   }
 
-  const SIGNAL_TIER_KEYS = {
-    good: 'connection.signalGood',
-    fair: 'connection.signalFair',
-    poor: 'connection.signalPoor',
-  };
-
   let latestRttSample = { rttMs: null, quality: null };
 
   function renderConnectionQuality() {
-    if (!connectionQuality) return;
-    const { rttMs, quality } = latestRttSample;
-    if (rttMs === null || !quality || !self) {
-      connectionQuality.hidden = true;
-      if (connectionPoorBadge) connectionPoorBadge.hidden = true;
-      return;
-    }
-    const tierLabel = t(SIGNAL_TIER_KEYS[quality] ?? SIGNAL_TIER_KEYS.good);
-    const badgeAria = t('connection.signalBadgeAria', { tier: tierLabel, rtt: rttMs });
-    connectionQuality.dataset.quality = quality;
-    connectionQuality.setAttribute('aria-label', badgeAria);
-    connectionQuality.title = badgeAria;
-    if (connectionQualityTier) connectionQualityTier.textContent = tierLabel;
-    if (connectionQualityRtt) connectionQualityRtt.textContent = `${rttMs} ms`;
-    connectionQuality.hidden = false;
-    if (connectionPoorBadge) {
-      connectionPoorBadge.hidden = quality !== 'poor';
-      connectionPoorBadge.title = quality === 'poor' ? badgeAria : '';
-    }
+    roomPopoverController?.renderConnectionQuality(latestRttSample);
   }
 
   const CONNECTION_CHECK_TIMEOUT_MS = 4_000;
@@ -10776,7 +8654,7 @@ export function createHudSession(bridge) {
     });
     clearRenderedChatLines();
     clearChatReplyTarget({ announce: false });
-    pinnedBarExpanded = false;
+    chatPinnedBarController?.resetExpanded();
     renderPinnedMessagesBar();
     updateChatEmptyState();
     renderChatTarget();
@@ -10843,6 +8721,7 @@ export function createHudSession(bridge) {
     setChatEnabled(true);
     setRespawnEnabled(true);
     setEmotesEnabled(true);
+    void ensureConnectionBanner({ silent: true });
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
     const preservedMicActive = isRoomSwitch && micState === 'on' && !isRoomMicsLockedForSelf();
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
@@ -11057,7 +8936,7 @@ export function createHudSession(bridge) {
     replayChatHistory(packet.history);
     chatChannels.setPinnedMessages(packet.pinnedMessages ?? []);
     if (!isReconnect || isRoomSwitch || roomChanged) {
-      pinnedBarExpanded = false;
+      chatPinnedBarController?.resetExpanded();
     }
     renderPinnedMessagesBar();
     lookController.syncPitch();
@@ -11089,7 +8968,7 @@ export function createHudSession(bridge) {
         );
       }
       setChatOpen(!coarsePointer.matches);
-      settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
+      settingsPopoverController?.attachMotionButton();
       arrival.hidden = true;
       arrivalBackgroundInert.setActive(false);
       hud.hidden = false;
@@ -11248,12 +9127,11 @@ export function createHudSession(bridge) {
   });
 
   function returnToLanding(statusKey, { errorCode = null } = {}) {
-    photoMoveEnabled = false;
+    photoController?.resetForExit?.();
     roomSettings = { ...DEFAULT_ROOM_SETTINGS };
     roomTopicNotice.reset();
     resetRoomModerationUI();
     overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
-    photoToolsOpen = false;
     document.body.classList.remove('photo-mode-move');
     setPhotoMode(false, { reason: 'programmatic', announce: false });
     overlayManager.closeAll({ reason: 'programmatic', restoreFocus: false });
@@ -11321,7 +9199,7 @@ export function createHudSession(bridge) {
     onboardingChecklist?.hide();
     clearDeferredOnboarding();
     onboardingBodyScrollObserver?.sync();
-    if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
+    roomPopoverController?.hideSoloEmpty();
     lastMessage = -Infinity;
     lastEmote = -Infinity;
     backgroundAlerts?.reset();
@@ -11407,13 +9285,6 @@ export function createHudSession(bridge) {
     updateVoiceButton();
     reconnect.markConnected();
     arrive(packet, { isReconnect: false, isRoomSwitch: true });
-  }
-
-  function sendKnockDecision(knockId, decision) {
-    if (!knockId || (decision !== 'admit' && decision !== 'deny')) return;
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'knock_decision', knockId, decision }));
-    }
   }
 
   function connectRoom(
@@ -11568,280 +9439,24 @@ export function createHudSession(bridge) {
             reconnect.fail(resolveErrorKey(packet.code, 'connection.error'));
           }
           break;
-        case 'host_moderation': {
-          if (packet.action === 'muted') {
-            stopLocalMicForHostLock();
-            const title = t('moderation.mutedByHostTitle');
-            const detail = packet.locked
-              ? t('moderation.mutedAndLockedByHostDetail')
-              : t('moderation.mutedByHostDetail');
-            showToast(title, detail, {
-              iconId: 'icon-mic-muted',
-              key: 'host-muted',
-              scope: 'room',
-            });
-            announcer.announcePolite(detail, { dedupeKey: 'host-moderation', forceRepeat: true });
-          } else if (packet.action === 'mic_locked') {
-            stopLocalMicForHostLock();
-            notifyMicLockedByHost();
-          } else if (packet.action === 'hand_lowered') {
-            showToast(
-              t('moderation.handLoweredByHostTitle'),
-              t('moderation.handLoweredByHostDetail'),
-              {
-                iconId: 'icon-hand',
-                key: 'host-lowered-hand',
-                scope: 'room',
-              },
-            );
-          } else if (packet.action === 'cohost_granted' || packet.action === 'cohost_revoked') {
-            const granted = packet.action === 'cohost_granted';
-            const title = t(
-              granted ? 'moderation.coHostGrantedTitle' : 'moderation.coHostRevokedTitle',
-            );
-            const detail = t(
-              granted ? 'moderation.coHostGrantedDetail' : 'moderation.coHostRevokedDetail',
-              { name: packet.byName || '' },
-            );
-            showToast(title, detail, { key: `host-${packet.action}`, scope: 'room' });
-            announcer.announcePolite(`${title}. ${detail}`, {
-              dedupeKey: 'host-cohost-status',
-              forceRepeat: true,
-            });
-          }
+        case 'host_moderation':
+        case 'host_moderation_result':
+        case 'host_moderation_rejected':
+        case 'knock_request':
+        case 'knock_resolved':
+          runRoomModeration((mod) => mod.handleSocketPacket(packet));
           break;
-        }
-        case 'host_moderation_result': {
-          let message = '';
-          if (packet.action === 'mute_peer') {
-            message = t('moderation.hostMutedPeer', { name: packet.targetName || '' });
-          } else if (packet.action === 'mute_all') {
-            message =
-              packet.count > 0
-                ? t('moderation.hostMutedAll', { count: packet.count })
-                : t('moderation.hostMutedAllNone');
-          } else if (packet.action === 'lower_hand') {
-            message = t('moderation.hostLoweredHand', { name: packet.targetName || '' });
-          } else if (packet.action === 'lower_all_hands') {
-            message =
-              packet.count > 0
-                ? t('moderation.hostLoweredAllHands', { count: packet.count })
-                : t('moderation.hostLoweredAllHandsNone');
-          } else if (packet.action === 'kick') {
-            const targetName = packet.targetName || '';
-            const kickId = typeof packet.kickId === 'string' ? packet.kickId.trim() : '';
-            const retryAfterMs =
-              typeof packet.retryAfterMs === 'number' && Number.isFinite(packet.retryAfterMs)
-                ? Math.max(0, packet.retryAfterMs)
-                : 0;
-            const title = t('moderation.hostKickedPeer', { name: targetName });
-            if (kickId) {
-              const detail =
-                retryAfterMs > 0
-                  ? t('moderation.hostKickedDetail', {
-                      time: formatCooldownClock(Math.ceil(retryAfterMs / 1_000)),
-                    })
-                  : '';
-              showToast(title, detail, {
-                key: 'host-mod-result:kick',
-                scope: 'room',
-                actionLabel: t('moderation.undoKick'),
-                actionAriaLabel: t('moderation.undoKickAria', { name: targetName }),
-                onAction: () => {
-                  if (socket?.readyState === WebSocket.OPEN) {
-                    socket.send(JSON.stringify({ type: 'unkick', kickId }));
-                  }
-                },
-              });
-              break;
-            }
-            message = title;
-          } else if (packet.action === 'unkick') {
-            message = t('moderation.hostUnkickedPeer', { name: packet.targetName || '' });
-          } else if (packet.action === 'transfer_host') {
-            message = t('moderation.hostTransferredPeer', { name: packet.targetName || '' });
-          } else if (packet.action === 'set_cohost') {
-            message = t(
-              packet.enabled ? 'moderation.hostAddedCoHost' : 'moderation.hostRemovedCoHost',
-              { name: packet.targetName || '' },
-            );
-          } else if (packet.action === 'set_cohost_limit') {
-            message = t('moderation.coHostLimitToast', {
-              max: packet.maxCoHosts || MAX_COHOSTS,
-            });
-          } else if (packet.action === 'ban_peer') {
-            message = t('moderation.hostBannedPeer', { name: packet.targetName || '' });
-          } else if (packet.action === 'unban_peer') {
-            message = t('moderation.hostUnbannedPeer', { name: packet.targetName || '' });
-          } else if (packet.action === 'knock_admit') {
-            message = t('knock.hostAdmittedToast', { name: packet.targetName || '' });
-          } else if (packet.action === 'knock_deny') {
-            message = t('knock.hostDeniedToast', { name: packet.targetName || '' });
-          } else if (packet.action === 'knock_room_full') {
-            message = t('knock.hostRoomFullToast', { name: packet.targetName || '' });
-          }
-          if (message) {
-            showToast(message, '', { key: `host-mod-result:${packet.action}`, scope: 'room' });
-            announcer.announcePolite(message, {
-              dedupeKey: 'host-moderation-result',
-              forceRepeat: true,
-            });
-          }
-          break;
-        }
-        case 'host_moderation_rejected': {
-          if (packet.action === 'transfer_host') {
-            showHostTransferRejected(packet.reason);
-          }
-          break;
-        }
-        case 'knock_request': {
-          const knockId = typeof packet.knockId === 'string' ? packet.knockId.trim() : '';
-          if (!knockId) break;
-          const visitorName = typeof packet.name === 'string' ? packet.name.trim() : '';
-          const roomLabel = formatRoomName(packet.roomId || getActiveRoomId());
-          showToast(
-            t('knock.toastTitle', { name: visitorName }),
-            t('knock.toastDetail', { room: roomLabel }),
-            {
-              iconId: 'icon-bell',
-              key: `knock:${knockId}`,
-              scope: 'room',
-              actions: [
-                {
-                  label: t('knock.admitAction'),
-                  ariaLabel: t('knock.admitActionAria', { name: visitorName }),
-                  onAction: () => sendKnockDecision(knockId, 'admit'),
-                },
-                {
-                  label: t('knock.denyAction'),
-                  ariaLabel: t('knock.denyActionAria', { name: visitorName }),
-                  secondary: true,
-                  onAction: () => sendKnockDecision(knockId, 'deny'),
-                },
-              ],
-            },
-          );
-          if (!quietMode && !self?.quietMode && self?.status !== 'busy') {
-            cocoAudio.playPresenceAlert?.();
-          }
-          break;
-        }
-        case 'knock_resolved': {
-          const knockId = typeof packet.knockId === 'string' ? packet.knockId.trim() : '';
-          if (knockId) {
-            toastController.dismissByKey(`knock:${knockId}`);
-          }
-          break;
-        }
         case 'room_settings': {
-          const prevIsHost = Boolean(roomSettings.isHost);
-          const prevIsCoHost = Boolean(roomSettings.isCoHost);
-          const prevHostId = roomSettings.hostId ?? null;
-          const prevCoHostKey = roomSettings.coHostIds.join(',');
-          const prevMicsLocked = Boolean(roomSettings.micsLocked);
-          const prevChatPaused = Boolean(roomSettings.chatPaused);
+          const prev = {
+            isHost: Boolean(roomSettings.isHost),
+            isCoHost: Boolean(roomSettings.isCoHost),
+            hostId: roomSettings.hostId ?? null,
+            coHostKey: roomSettings.coHostIds.join(','),
+            micsLocked: Boolean(roomSettings.micsLocked),
+            chatPaused: Boolean(roomSettings.chatPaused),
+          };
           roomSettings = normalizeRoomSettings(packet.roomSettings);
-          roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
-          syncRoomModerationUI();
-          if (isRoomMicsLockedForSelf() && (micState !== 'off' || getVoice()?.micOn)) {
-            stopLocalMicForHostLock();
-          }
-          hudRoomController?.handleRoomSettingsUpdated();
-          meetingRuntime?.syncPresenter();
-          if (inviteShareModal.isOpen()) {
-            inviteShareModal.getInstance()?.refresh?.();
-          }
-          if (prevMicsLocked !== Boolean(roomSettings.micsLocked)) {
-            const title = t(
-              roomSettings.micsLocked
-                ? 'moderation.micsLockedToastTitle'
-                : 'moderation.micsUnlockedToastTitle',
-            );
-            const detail = t(
-              roomSettings.micsLocked
-                ? 'moderation.micsLockedToastDetail'
-                : 'moderation.micsUnlockedToastDetail',
-            );
-            showToast(title, detail, {
-              iconId: roomSettings.micsLocked ? 'icon-mic-muted' : 'icon-mic',
-              key: 'room-mics-locked',
-              scope: 'room',
-            });
-            announcer.announcePolite(`${title}. ${detail}`, {
-              dedupeKey: 'room-mics-locked',
-              forceRepeat: true,
-            });
-          }
-          if (prevChatPaused !== Boolean(roomSettings.chatPaused)) {
-            const title = t(
-              roomSettings.chatPaused
-                ? 'moderation.chatPausedToastTitle'
-                : 'moderation.chatResumedToastTitle',
-            );
-            const detail = t(
-              roomSettings.chatPaused
-                ? 'moderation.chatPausedToastDetail'
-                : 'moderation.chatResumedToastDetail',
-            );
-            showToast(title, detail, {
-              iconId: 'icon-chat',
-              key: 'room-chat-paused',
-              scope: 'room',
-            });
-            announcer.announcePolite(`${title}. ${detail}`, {
-              dedupeKey: 'room-chat-paused',
-              forceRepeat: true,
-            });
-          }
-          const roleChanged =
-            prevIsHost !== Boolean(roomSettings.isHost) ||
-            prevIsCoHost !== Boolean(roomSettings.isCoHost) ||
-            prevHostId !== (roomSettings.hostId ?? null) ||
-            prevCoHostKey !== roomSettings.coHostIds.join(',');
-          if (roleChanged) {
-            refreshVisibleChatControls();
-            renderPinnedMessagesBar();
-            refreshHostModerationUI();
-            const manualTransfer =
-              packet.hostTransfer && typeof packet.hostTransfer === 'object'
-                ? packet.hostTransfer
-                : null;
-            const fromName =
-              typeof manualTransfer?.fromName === 'string' ? manualTransfer.fromName.trim() : '';
-            const toName =
-              typeof manualTransfer?.toName === 'string' ? manualTransfer.toName.trim() : '';
-            if (!prevIsHost && roomSettings.isHost) {
-              const title = t('toast.hostTransferredTitle');
-              const detail = fromName
-                ? t('toast.hostTransferredByDetail', { name: fromName })
-                : t('toast.hostTransferredDetail');
-              showToast(title, detail, {
-                key: 'host-transferred',
-                scope: 'room',
-              });
-              announcer.announcePolite(`${title}. ${detail}`, {
-                dedupeKey: 'host-transferred',
-                forceRepeat: true,
-              });
-            } else {
-              const isFormerHost =
-                prevIsHost ||
-                Boolean(manualTransfer?.fromId && self?.id && manualTransfer.fromId === self.id);
-              if (!isFormerHost && toName) {
-                const title = t('toast.hostChangedTitle', { name: toName });
-                const detail = fromName ? t('toast.hostChangedByDetail', { fromName, toName }) : '';
-                showToast(title, detail, {
-                  key: 'host-transferred',
-                  scope: 'room',
-                });
-                announcer.announcePolite(detail ? `${title}. ${detail}` : title, {
-                  dedupeKey: 'host-transferred',
-                  forceRepeat: true,
-                });
-              }
-            }
-          }
+          runRoomModeration((mod) => mod.handleRoomSettingsPacket(packet, prev));
           break;
         }
         case 'room_settings_rejected': {
@@ -11974,56 +9589,10 @@ export function createHudSession(bridge) {
         case 'gather_invite':
           handleIncomingGatherInvite(packet);
           break;
-        case 'gather_sent': {
-          const invited = Number.isFinite(packet.invitedCount)
-            ? Math.max(0, packet.invitedCount)
-            : 0;
-          const skipped = Number.isFinite(packet.skippedCount)
-            ? Math.max(0, packet.skippedCount)
-            : 0;
-          const cooldownMs = Number.isFinite(packet.cooldownMs) ? packet.cooldownMs : 30_000;
-          hudRoomController?.handleGatherCooldown?.(cooldownMs);
-          let detail;
-          if (invited === 0) {
-            detail = t('gather.sentNoneDetail');
-          } else if (skipped > 0) {
-            detail =
-              invited === 1
-                ? t('gather.sentDetailWithSkippedOne', { skipped })
-                : t('gather.sentDetailWithSkipped', { invited, skipped });
-          } else {
-            detail =
-              invited === 1 ? t('gather.sentDetailOne') : t('gather.sentDetail', { invited });
-          }
-          showToast(t('gather.sentTitle'), detail, { key: 'gather-sent', scope: 'room' });
-          announcer.announcePolite(`${t('gather.sentTitle')}. ${detail}`, {
-            dedupeKey: 'gather-sent',
-            forceRepeat: true,
-          });
+        case 'gather_sent':
+        case 'gather_rejected':
+          runRoomModeration((mod) => mod.handleSocketPacket(packet));
           break;
-        }
-        case 'gather_rejected': {
-          if (packet.reason === 'cooldown') {
-            const retryAfterMs = Number.isFinite(packet.retryAfterMs) ? packet.retryAfterMs : 1000;
-            const seconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
-            hudRoomController?.handleGatherCooldown?.(retryAfterMs);
-            showToast(t('gather.cooldownTitle'), t('gather.cooldownDetail', { seconds }), {
-              key: 'gather-rejected',
-              scope: 'room',
-            });
-          } else if (packet.reason === 'host_unavailable') {
-            showToast(t('gather.hostUnavailableTitle'), t('gather.hostUnavailableDetail'), {
-              key: 'gather-rejected',
-              scope: 'room',
-            });
-          } else {
-            showToast(t('gather.notHostTitle'), t('gather.notHostDetail'), {
-              key: 'gather-rejected',
-              scope: 'room',
-            });
-          }
-          break;
-        }
         case 'voice_caption':
           if (liveCaptionsEnabled && !quietMode) {
             if (liveCaptions) {
@@ -12046,7 +9615,7 @@ export function createHudSession(bridge) {
           const departed = others.get(packet.id);
           others.delete(packet.id);
           invalidateMentionNamesCache();
-          if (activeVisitorCardId === packet.id) {
+          if (visitorCardController?.getActiveId() === packet.id) {
             closeVisitorCard({ restoreFocus: false, announce: true });
           }
           world.remove(packet.id);
@@ -12372,180 +9941,6 @@ export function createHudSession(bridge) {
   window.addEventListener('pointerdown', unlockAudio, { passive: true });
   window.addEventListener('keydown', unlockAudio, { passive: true });
 
-  function applyAudioProcessingChange(key, enabled) {
-    const nextValue = Boolean(enabled);
-    setSavedAudioProcessing({ ...getSavedAudioProcessing(), [key]: nextValue });
-    writeStorage(AUDIO_STORAGE_KEYS[key], String(nextValue));
-    syncAudioProcessingControls();
-    void getVoice()?.setAudioProcessing({ [key]: nextValue });
-  }
-
-  function wireSettingsPopoverListeners({
-    clampLookSensitivity,
-    saveCameraSettings,
-    saveGraphicsSettings,
-  }) {
-    settingsAudioButton?.addEventListener('click', handleAudioToggleClick);
-    settingsQuietButton?.addEventListener('click', (event) => {
-      setQuietMode(!quietMode);
-      releaseHudFocus(event);
-    });
-    settingsDesktopAlertsButton?.addEventListener('click', (event) => {
-      void ensureBackgroundAlerts()
-        .then((ctrl) => ctrl?.toggleDesktopAlerts())
-        .then((result) => {
-          updateDesktopAlertsUI();
-          if (result?.announceKey) {
-            announcer.announcePolite(t(result.announceKey));
-          }
-        });
-      releaseHudFocus(event);
-    });
-    settingsCaptionsButton?.addEventListener('click', (event) => {
-      setLiveCaptionsEnabled(!liveCaptionsEnabled);
-      releaseHudFocus(event);
-    });
-    settingsCaptionLanguageSelect?.addEventListener('change', () => {
-      setCaptionLanguage(settingsCaptionLanguageSelect.value);
-    });
-    shortcutsButton?.addEventListener('click', (event) => {
-      setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
-      releaseHudFocus(event);
-    });
-    musicVolumeInput?.addEventListener('input', () => {
-      const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
-      const pct = Math.round(level * 100);
-      if (musicVolumeValue) musicVolumeValue.textContent = `${pct}%`;
-      writeStorage(AUDIO_STORAGE_KEYS.musicVolume, String(level));
-    });
-    musicDuckingInput?.addEventListener('change', () => {
-      musicDuckingEnabled = Boolean(musicDuckingInput.checked);
-      writeStorage(MUSIC_DUCKING_STORAGE_KEY, String(musicDuckingEnabled));
-      syncMusicDucking();
-    });
-    sfxVolumeInput?.addEventListener('input', () => {
-      const level = cocoAudio.setSfxVolume(Number(sfxVolumeInput.value) / 100);
-      const pct = Math.round(level * 100);
-      if (sfxVolumeValue) sfxVolumeValue.textContent = `${pct}%`;
-      writeStorage(AUDIO_STORAGE_KEYS.sfxVolume, String(level));
-    });
-    voiceVolumeInput?.addEventListener('input', () => {
-      const num = Number(voiceVolumeInput.value) / 100;
-      const nextVolume = Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : getVoiceVolume();
-      setVoiceVolume(nextVolume);
-      getVoice()?.setVolume(nextVolume);
-      const pct = Math.round(nextVolume * 100);
-      if (voiceVolumeValue) voiceVolumeValue.textContent = `${pct}%`;
-      writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(nextVolume));
-      activeSpeakerHud.sync();
-      syncMusicDucking();
-    });
-    lookSensitivityInput?.addEventListener('input', () => {
-      const nextSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);
-      setLookSensitivity(nextSensitivity);
-      world?.setLookConfig({ sensitivity: nextSensitivity });
-      const pct = Math.round(nextSensitivity * 100);
-      if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
-      saveCameraSettings(getLocalStorage(), { sensitivity: nextSensitivity });
-    });
-    invertYInput?.addEventListener('change', () => {
-      const nextInvertY = Boolean(invertYInput.checked);
-      setInvertY(nextInvertY);
-      world?.setLookConfig({ invertY: nextInvertY });
-      saveCameraSettings(getLocalStorage(), { invertY: nextInvertY });
-    });
-    micModeSelect?.addEventListener('change', () => {
-      applyMicModeSelection(micModeSelect.value);
-    });
-    micDeviceSelect?.addEventListener('change', () => {
-      applyMicDeviceSelection(micDeviceSelect.value);
-    });
-    micTestToggle?.addEventListener('click', async () => {
-      const voiceInitPromise =
-        getVoiceInitPromise() ??
-        (self || socket
-          ? initVoiceForConnection(socket, {
-              trigger: micTestToggle,
-              onRetry: () => micTestToggle?.click(),
-            })
-          : null);
-      const controller = getVoice() ?? (voiceInitPromise ? await voiceInitPromise : null);
-      if (controller && self && controller === getVoice()) void controller.toggleTest();
-    });
-    voiceEchoCancellationInput?.addEventListener('change', () => {
-      applyAudioProcessingChange('echoCancellation', voiceEchoCancellationInput.checked);
-    });
-    voiceNoiseSuppressionInput?.addEventListener('change', () => {
-      applyAudioProcessingChange('noiseSuppression', voiceNoiseSuppressionInput.checked);
-    });
-    voiceAutoGainControlInput?.addEventListener('change', () => {
-      applyAudioProcessingChange('autoGainControl', voiceAutoGainControlInput.checked);
-    });
-    speakerDeviceSelect?.addEventListener('change', () => {
-      void applyOutputDevice(speakerDeviceSelect.value);
-    });
-    speakerTestButton?.addEventListener('click', () => {
-      void runSpeakerTest();
-    });
-    graphicsPresetSelect?.addEventListener('change', () => {
-      const nextGraphics = saveGraphicsSettings(
-        { preset: graphicsPresetSelect.value },
-        getLocalStorage(),
-      );
-      setGraphicsSettings(nextGraphics);
-      syncGraphicsControls();
-      world?.setGraphicsQuality(nextGraphics);
-    });
-    graphicsBloomInput?.addEventListener('change', () => {
-      const nextGraphics = saveGraphicsSettings(
-        {
-          preset: getGraphicsSettings().preset,
-          bloom: graphicsBloomInput.checked,
-        },
-        getLocalStorage(),
-      );
-      setGraphicsSettings(nextGraphics);
-      syncGraphicsControls();
-      world?.setGraphicsQuality(nextGraphics);
-    });
-    settingsRespawnButton?.addEventListener('click', (event) => {
-      const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-      if (requestTeleport({ targetType: 'spawn' })) {
-        overlayManager.close('audio-settings', { reason });
-      }
-    });
-    settingsCameraButton?.addEventListener('click', (event) => {
-      toggleCameraView();
-      releaseHudFocus(event);
-    });
-    settingsPhotoButton?.addEventListener('click', (event) => {
-      const reason = event.detail === 0 ? 'keyboard' : 'pointer';
-      setPhotoMode(!photoMode, {
-        reason,
-        opener: reason === 'keyboard' ? audioSettingsSummary : null,
-      });
-    });
-    controlsHelpToggle?.addEventListener('click', (event) => {
-      event.stopPropagation();
-      overlayManager.open('controls-help', { opener: audioSettingsSummary });
-    });
-    onboardingReplayToggle?.addEventListener('click', (event) => {
-      const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-      overlayManager.close('audio-settings', { reason });
-      soloBannerController.dismiss();
-      clearDeferredOnboarding();
-      void ensureOnboardingChecklist({ trigger: audioSettingsSummary }).then((ctrl) => {
-        if (ctrl && self) {
-          ctrl.replay();
-          onboardingBodyScrollObserver?.sync();
-        }
-      });
-      if (reason === 'pointer') {
-        releaseHudFocus(event);
-      }
-    });
-  }
-
   window.addEventListener('online', () => {
     if (self && sessionName) reconnect.handleOnline();
   });
@@ -12576,47 +9971,10 @@ export function createHudSession(bridge) {
     { passive: true },
   );
   function hasOpenChatReactBar() {
-    for (const child of chatLog.children) {
-      if (
-        child.classList.contains('is-react-open') ||
-        child.querySelector('.chat-delete-confirm')
-      ) {
-        return true;
-      }
-    }
-    return false;
+    return Boolean(chatComposerPopovers?.hasOpenChatReactBar());
   }
-  function closeOpenChatReactBars({ except = null, restoreFocus = false } = {}) {
-    let closed = false;
-    for (const child of chatLog.children) {
-      if (child === except) continue;
-      const isOpen = child.classList.contains('is-react-open');
-      const confirmBar = child.querySelector('.chat-delete-confirm');
-      if (!isOpen && !confirmBar) continue;
-      const deleteBtn = child.querySelector('.chat-delete-btn');
-      const trigger = child.querySelector('.chat-react-trigger');
-      const reactBar = child.querySelector('.chat-react-bar');
-      const focusCandidates = [trigger, child.querySelector('.chat-reaction-pill'), chatLog];
-      if (confirmBar) {
-        if (restoreFocus) {
-          restoreFocusBeforeHide(confirmBar, {
-            doc: document,
-            candidates: [deleteBtn, ...focusCandidates],
-          });
-        }
-        confirmBar.remove();
-      }
-      if (restoreFocus && reactBar) {
-        restoreFocusBeforeHide(reactBar, {
-          doc: document,
-          candidates: focusCandidates,
-        });
-      }
-      child.classList.remove('is-react-open');
-      trigger?.setAttribute('aria-expanded', 'false');
-      closed = true;
-    }
-    return closed;
+  function closeOpenChatReactBars(options = {}) {
+    return Boolean(chatComposerPopovers?.closeOpenChatReactBars(options));
   }
   chatLog.addEventListener('click', (event) => {
     const warp = resolveChatLandmarkWarp(event, {
@@ -12634,18 +9992,12 @@ export function createHudSession(bridge) {
     const targetEl = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
     const reactTrigger = targetEl?.closest?.('.chat-react-trigger');
     if (!reactTrigger) return;
-    const line = reactTrigger.closest('li[data-message-id]');
-    if (!line) return;
-    const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
-    const willOpen = !line.classList.contains('is-react-open');
-    closeOpenChatReactBars({ except: willOpen ? line : null });
-    if (willOpen) {
-      line.querySelector('.chat-delete-confirm')?.remove();
-    }
-    line.classList.toggle('is-react-open', willOpen);
-    reactTrigger.setAttribute('aria-expanded', String(willOpen));
-    if (willOpen && wasNearBottom) {
-      scheduleChatScrollToBottom();
+    if (chatComposerPopovers) {
+      chatComposerPopovers.handleChatReactTriggerClick(reactTrigger);
+    } else {
+      void ensureChatComposerPopovers().then((ctrl) => {
+        ctrl?.handleChatReactTriggerClick(reactTrigger);
+      });
     }
   });
   chatJumpLatest?.addEventListener('click', (event) => {
@@ -12685,65 +10037,15 @@ export function createHudSession(bridge) {
   });
   chatInput.addEventListener('keydown', (event) => {
     if (chatInputComposing || event.isComposing || event.keyCode === 229) return;
-    if (!isMentionPopoverOpen()) return;
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      event.stopPropagation();
-      const prevIndex = mentionActiveIndex;
-      const nextIndex = (prevIndex + 1) % mentionCandidates.length;
-      updateMentionSelectionInPlace(prevIndex, nextIndex);
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      event.stopPropagation();
-      const prevIndex = mentionActiveIndex;
-      const nextIndex = (prevIndex - 1 + mentionCandidates.length) % mentionCandidates.length;
-      updateMentionSelectionInPlace(prevIndex, nextIndex);
-    } else if (event.key === 'Enter' || event.key === 'Tab') {
-      event.preventDefault();
-      event.stopPropagation();
-      selectMentionCandidate(mentionActiveIndex);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMentionPopover();
-    }
+    chatComposerPopovers?.handleMentionKeyDown(event);
   });
   chatEmojiToggle?.addEventListener('click', (event) => {
     event.stopPropagation();
-    overlayManager.toggle('chat-emoji-popover', {
-      opener: chatEmojiToggle,
-      reason: event.detail === 0 ? 'keyboard' : 'programmatic',
-    });
+    const reason = event.detail === 0 ? 'keyboard' : 'programmatic';
+    overlayManager.toggle('chat-emoji-popover', { opener: chatEmojiToggle, reason });
   });
-  const handleEmojiFocusOut = (event) => {
-    if (!chatEmojiPopover || chatEmojiPopover.hidden) return;
-    const next = event.relatedTarget;
-    if (!(next instanceof Node)) return;
-    if (chatEmojiPopover.contains(next) || chatEmojiToggle?.contains(next)) return;
-    overlayManager.close('chat-emoji-popover', { reason: 'programmatic', restoreFocus: false });
-  };
-  chatEmojiToggle?.addEventListener('focusout', handleEmojiFocusOut);
   document.addEventListener('pointerdown', (event) => {
-    if (
-      isMentionPopoverOpen() &&
-      event.target instanceof Node &&
-      !chatMentionPopover.contains(event.target) &&
-      !chatInput.contains(event.target)
-    ) {
-      closeMentionPopover();
-    }
-    if (hasOpenChatReactBar() && event.target instanceof Node) {
-      const targetEl = event.target.nodeType === 3 ? event.target.parentElement : event.target;
-      const actionTrigger = targetEl?.closest?.('.chat-react-trigger, .chat-delete-btn');
-      if (actionTrigger) {
-        const triggerLine = actionTrigger.closest?.('li[data-message-id]') ?? null;
-        closeOpenChatReactBars({ except: triggerLine });
-      } else {
-        const inReactControl = targetEl?.closest?.('.chat-react-bar, .chat-delete-confirm');
-        const keepLine = inReactControl?.closest?.('li[data-message-id]') ?? null;
-        closeOpenChatReactBars({ except: keepLine });
-      }
-    }
+    chatComposerPopovers?.handleDocumentPointerDown(event);
   });
   function announceChatStatus(msg, dedupeKey) {
     showChatStatus(msg);
@@ -12977,7 +10279,7 @@ export function createHudSession(bridge) {
       if (
         event.target instanceof Node &&
         (chatLog.contains(event.target) ||
-          chatMentionPopover?.contains(event.target) ||
+          chatComposerPopovers?.getChatMentionPopover?.()?.contains?.(event.target) ||
           (!meetingRuntime?.getBoardBodyEl?.()?.hidden &&
             meetingRuntime?.getBoardBodyEl?.()?.contains?.(event.target)) ||
           shouldIgnoreWorldWheelTarget(event.target, {
@@ -13101,7 +10403,7 @@ export function createHudSession(bridge) {
         event.preventDefault();
         return true;
       }
-      if (photoCountdownTimer?.isRunning()) {
+      if (photoController?.isCountdownRunning()) {
         cancelPhotoCountdown({ notify: true });
         event.preventDefault();
         return true;
@@ -13276,118 +10578,15 @@ export function createHudSession(bridge) {
     if (typeof handleBackgroundVisibilityChange === 'function') handleBackgroundVisibilityChange();
   });
 
-  function releasePadHold(pointerId) {
-    const hold = navInput.holds.get(pointerId);
-    if (!hold) return;
-    clearTimeout(hold.timer);
-    navInput.holds.delete(pointerId);
-    navInput.held.delete(hold.action);
-    delete hold.button.dataset.active;
-    if (hold.continuous) {
-      navInput.suppressClickButton = hold.button;
-    }
-    try {
-      if (hold.button.hasPointerCapture?.(pointerId)) hold.button.releasePointerCapture(pointerId);
-    } catch {}
-  }
-
   function releasePadHolds() {
-    for (const pointerId of Array.from(navInput.holds.keys())) releasePadHold(pointerId);
+    navPadController?.releasePadHolds();
     navInput.held.clear();
     navInput.pendingWalk = null;
     navInput.suppressClickButton = null;
-    for (const btn of navPadButtons) delete btn.dataset.active;
   }
 
-  function runPadStep(action) {
-    if (!self) return;
-    switch (action) {
-      case 'turn-left':
-        applyTurn(-PAD_TAP_YAW, 0);
-        break;
-      case 'turn-right':
-        applyTurn(PAD_TAP_YAW, 0);
-        break;
-      case 'look-up':
-        applyTurn(0, PAD_TAP_PITCH);
-        break;
-      case 'look-down':
-        applyTurn(0, -PAD_TAP_PITCH);
-        break;
-      case 'level-view':
-        resetCameraPitch();
-        break;
-      case 'move-forward':
-        navInput.pendingWalk = { forward: 1, right: 0, remaining: PAD_TAP_STEP };
-        break;
-      case 'move-back':
-        navInput.pendingWalk = { forward: -1, right: 0, remaining: PAD_TAP_STEP };
-        break;
-      case 'strafe-left':
-        navInput.pendingWalk = { forward: 0, right: -1, remaining: PAD_TAP_STEP };
-        break;
-      case 'strafe-right':
-        navInput.pendingWalk = { forward: 0, right: 1, remaining: PAD_TAP_STEP };
-        break;
-      case 'zoom-in':
-        stepWorldZoom(-1);
-        break;
-      case 'zoom-out':
-        stepWorldZoom(1);
-        break;
-    }
-  }
-
-  function wireNavPadListeners() {
-    navPadClose?.addEventListener('click', (event) => {
-      const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-      overlayManager.close('nav-pad', { reason });
-    });
-    navRunToggle?.addEventListener('click', (event) => {
-      setPadRun(!navInput.padRun);
-      releaseHudFocus(event);
-    });
-    for (const btn of navPadButtons) {
-      const action = btn.dataset.navAction;
-      btn.addEventListener('pointerdown', (event) => {
-        if (
-          !self ||
-          event.button !== 0 ||
-          action === 'level-view' ||
-          action === 'zoom-in' ||
-          action === 'zoom-out'
-        )
-          return;
-        navInput.suppressClickButton = null;
-        if (document.activeElement === chatInput) chatInput.blur();
-        try {
-          btn.setPointerCapture?.(event.pointerId);
-        } catch {}
-        const hold = {
-          button: btn,
-          action,
-          continuous: false,
-          timer: setTimeout(() => {
-            if (!navInput.holds.has(event.pointerId)) return;
-            hold.continuous = true;
-            navInput.pendingWalk = null;
-            navInput.held.add(action);
-            btn.dataset.active = 'true';
-          }, HOLD_DELAY_MS),
-        };
-        navInput.holds.set(event.pointerId, hold);
-      });
-      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-        btn.addEventListener(type, (event) => releasePadHold(event.pointerId));
-      }
-      btn.addEventListener('click', () => {
-        if (navInput.suppressClickButton === btn) {
-          navInput.suppressClickButton = null;
-          return;
-        }
-        runPadStep(action);
-      });
-    }
+  function releaseStick() {
+    touchControlsController?.releaseStick();
   }
 
   function clearInput() {
@@ -13398,129 +10597,6 @@ export function createHudSession(bridge) {
     releaseTouchPttHold('all');
     pttKeyController?.stopCapture({ clearError: true });
     getVoice()?.setPushToTalk(false);
-  }
-
-  function moveStick(event) {
-    if (stick?.id !== event.pointerId || !joystickThumb) return;
-    const dx = event.clientX - stick.x;
-    const dy = event.clientY - stick.y;
-    const distance = Math.hypot(dx, dy);
-    const travel = Math.min(distance / stick.radius, 1);
-    const scale = distance > stick.radius ? stick.radius / distance : 1;
-    joystickThumb.style.translate = `${dx * scale}px ${dy * scale}px`;
-    const deadZone = 0.15;
-    stick.speed =
-      travel <= deadZone
-        ? 0
-        : WALK_SPEED + ((RUN_SPEED - WALK_SPEED) * (travel - deadZone)) / (1 - deadZone);
-    stick.angle = Math.atan2(dx, -dy);
-  }
-
-  function releaseStick() {
-    if (!stick) return;
-    const { id } = stick;
-    stick = undefined;
-    if (joystickThumb) joystickThumb.style.translate = '';
-    try {
-      if (joystick?.hasPointerCapture?.(id)) joystick.releasePointerCapture(id);
-    } catch {}
-  }
-
-  function wireTouchControlsListeners() {
-    touchModeToggle?.addEventListener('click', (event) => {
-      setTouchMode(navInput.touchMode === 'pad' ? 'joystick' : 'pad');
-      releaseHudFocus(event);
-    });
-    touchPttButton?.addEventListener('pointerdown', (event) => {
-      if (!self || getSavedMicMode() !== 'ptt' || touchPttPointerId !== null || event.button !== 0)
-        return;
-      event.preventDefault();
-      if (document.activeElement === chatInput) chatInput.blur();
-      clearTouchPttClickSuppression();
-      suppressTouchPttClick = true;
-      touchPttToggled = false;
-      touchPttPointerId = event.pointerId;
-      try {
-        touchPttButton.setPointerCapture?.(event.pointerId);
-      } catch {}
-      activateTouchPtt(() => touchPttPointerId === event.pointerId);
-    });
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      touchPttButton?.addEventListener(type, (event) => {
-        releaseTouchPttHold('pointer', event.pointerId);
-      });
-    }
-    touchPttButton?.addEventListener('keydown', (event) => {
-      if (
-        !self ||
-        getSavedMicMode() !== 'ptt' ||
-        hasShortcutModifier(event) ||
-        !isTouchPttKey(event)
-      ) {
-        return;
-      }
-      event.preventDefault();
-      if (event.repeat || touchPttKeyHeld) return;
-      clearTouchPttClickSuppression();
-      suppressTouchPttClick = true;
-      touchPttToggled = false;
-      touchPttKeyHeld = true;
-      activateTouchPtt(() => touchPttKeyHeld);
-    });
-    touchPttButton?.addEventListener('keyup', (event) => {
-      if (!touchPttKeyHeld || !isTouchPttKey(event)) return;
-      event.preventDefault();
-      releaseTouchPttHold('keyboard');
-    });
-    touchPttButton?.addEventListener('blur', () => {
-      releaseTouchPttHold('keyboard');
-    });
-    touchPttButton?.addEventListener('click', () => {
-      if (suppressTouchPttClick) {
-        clearTouchPttClickSuppression();
-        return;
-      }
-      if (!self || getSavedMicMode() !== 'ptt') return;
-      if (touchPttPointerId !== null || touchPttKeyHeld) return;
-      if (quietMode) {
-        touchPttToggled = false;
-        notifyMicUnavailableInQuietMode();
-        return;
-      }
-      touchPttToggled = !touchPttToggled;
-      if (touchPttToggled) {
-        activateTouchPtt(() => touchPttToggled);
-      } else {
-        getVoice()?.setPushToTalk(false);
-      }
-    });
-    touchPttButton?.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-    });
-
-    joystick?.addEventListener('pointerdown', (event) => {
-      if (!self || stick || event.button !== 0 || event.pointerType === 'mouse') return;
-      event.preventDefault();
-      if (hasActiveOrPendingClickToMove()) cancelClickToMove();
-      if (document.activeElement === chatInput) chatInput.blur();
-      const rect = joystick.getBoundingClientRect();
-      try {
-        joystick.setPointerCapture?.(event.pointerId);
-      } catch {}
-      stick = {
-        id: event.pointerId,
-        x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2,
-        radius: (joystick.clientWidth - (joystickThumb?.offsetWidth ?? 0)) / 2,
-      };
-      moveStick(event);
-    });
-    joystick?.addEventListener('pointermove', moveStick);
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      joystick?.addEventListener(type, (event) => {
-        if (stick?.id === event.pointerId) releaseStick();
-      });
-    }
   }
 
   const activeCanvasTouches = new Map();
@@ -13635,7 +10711,7 @@ export function createHudSession(bridge) {
     if (gesture !== 'click') return;
     const pickedVisitor = world?.pickVisitor?.(endX, endY) ?? null;
     if (pickedVisitor) {
-      if (isVisitorCardOpen() && activeVisitorCardId === pickedVisitor.id) {
+      if (isVisitorCardOpen() && visitorCardController.getActiveId() === pickedVisitor.id) {
         closeVisitorCard({ restoreFocus: false, announce: true });
       } else {
         openVisitorCard(pickedVisitor.id, {
@@ -13899,6 +10975,7 @@ export function createHudSession(bridge) {
   }
 
   function walk(dt, time) {
+    const stick = touchControlsController?.getStick?.();
     // Smooth scenic ride synchronization when aboard a Trolley or Cable Car!
     if (riding) {
       const pose = world.transit.getRiderPose(riding);
@@ -14120,19 +11197,7 @@ export function createHudSession(bridge) {
   }
 
   function applyHudLocale() {
-    if (micDeviceSelect?.options[0]?.value === '') {
-      micDeviceSelect.options[0].textContent = t('hud.defaultMic');
-    }
-    if (speakerDeviceSelect?.options[0]?.value === '') {
-      speakerDeviceSelect.options[0].textContent = t('hud.defaultSpeaker');
-    }
-    if (speakerTestButton) {
-      const speakerTestText =
-        speakerTestButton.dataset.state === 'playing'
-          ? t('hud.speakerTestPlaying')
-          : t('hud.speakerTest');
-      speakerTestButton.textContent = speakerTestText;
-    }
+    settingsPopoverController?.refreshLocaleDefaults();
     lookHint.textContent = t(lookHintKey);
     updateAudioButton();
     updateVoiceButton();
@@ -14225,10 +11290,8 @@ export function createHudSession(bridge) {
   }
   if (getVoice()) {
     void refreshAudioDevices();
-  } else if (speakerDeviceSelect && speakerUnsupported) {
-    const supported = Boolean(cocoAudio.supportsOutputDevice);
-    speakerDeviceSelect.hidden = !supported;
-    speakerUnsupported.hidden = supported;
+  } else {
+    settingsPopoverController?.setHudSpeakerSupport(Boolean(cocoAudio.supportsOutputDevice));
   }
   // Warm the offline- and permission-critical banners once the browser is idle so
   // they stay available even when the network or microphone permission drops.
@@ -14289,69 +11352,34 @@ export function createHudSession(bridge) {
       return true;
     },
     renderMicLevel(level, options) {
-      hudMicLevelRenderer?.render(level, options);
+      settingsPopoverController?.renderMicLevel(level, options);
     },
-    renderHudMicTestUI({ active, pending, noteText, tone }) {
-      if (!micTestToggle) return;
-      syncToggleButton(micTestToggle, {
-        pressed: active,
-        state: pending ? 'pending' : active ? 'on' : 'off',
-        label: t('hud.micTest'),
-        labelEl: micTestLabel,
-        ariaLabel: null,
-        describedBy: noteText ? 'mic-test-status' : null,
-      });
-      if (!micTestStatus) return;
-      if (!noteText) {
-        micTestStatus.hidden = true;
-        micTestStatus.textContent = '';
-        delete micTestStatus.dataset.tone;
-      } else {
-        micTestStatus.hidden = false;
-        if (tone) micTestStatus.dataset.tone = tone;
-        else delete micTestStatus.dataset.tone;
-        micTestStatus.textContent = noteText;
-      }
+    renderHudMicTestUI(state) {
+      settingsPopoverController?.renderHudMicTestUI(state);
     },
     renderHudSpeakerStatus() {
-      if (!speakerStatus) return;
-      const statusKey = bridge.getSpeakerStatusKey?.();
-      if (!statusKey) {
-        speakerStatus.hidden = true;
-        speakerStatus.textContent = '';
-        delete speakerStatus.dataset.tone;
-      } else {
-        speakerStatus.hidden = false;
-        speakerStatus.dataset.tone = 'warning';
-        speakerStatus.textContent = t(statusKey);
-      }
+      settingsPopoverController?.renderHudSpeakerStatus();
     },
     setHudSpeakerDeviceValue(value) {
-      if (speakerDeviceSelect) speakerDeviceSelect.value = value;
+      settingsPopoverController?.setHudSpeakerDeviceValue(value);
     },
     setHudMicDeviceValue(value) {
-      if (micDeviceSelect) micDeviceSelect.value = value;
+      settingsPopoverController?.setHudMicDeviceValue(value);
     },
     setHudSpeakerSupport(supported) {
-      if (speakerDeviceSelect) speakerDeviceSelect.hidden = !supported;
-      if (speakerUnsupported) speakerUnsupported.hidden = supported;
+      settingsPopoverController?.setHudSpeakerSupport(supported);
     },
     populateHudMicDevices(devices, defaultLabel, activeId) {
-      if (!micDeviceSelect) return;
-      bridge.populateAudioDeviceSelect(micDeviceSelect, devices, defaultLabel, activeId);
+      settingsPopoverController?.populateHudMicDevices(devices, defaultLabel, activeId);
     },
     populateHudOutputDevices(devices, defaultLabel, activeId) {
-      if (!speakerDeviceSelect) return;
-      bridge.populateAudioDeviceSelect(speakerDeviceSelect, devices, defaultLabel, activeId);
+      settingsPopoverController?.populateHudOutputDevices(devices, defaultLabel, activeId);
     },
     setHudSpeakerTestButtonState(playing, label) {
-      if (!speakerTestButton) return;
-      if (playing) speakerTestButton.dataset.state = 'playing';
-      else delete speakerTestButton.dataset.state;
-      speakerTestButton.textContent = label;
+      settingsPopoverController?.setHudSpeakerTestButtonState(playing, label);
     },
     onMicModeChanged(mode) {
-      if (micModeSelect) micModeSelect.value = mode;
+      settingsPopoverController?.setMicModeValue(mode);
       if (mode !== 'ptt') {
         releaseTouchPttHold('all');
         pttKeyController?.stopCapture({ clearError: true });

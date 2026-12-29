@@ -862,8 +862,12 @@ test('hud-session.js wires meeting-zone onboarding deferral, zone-exit reveal, r
     /function completeOnboardingStep\(stepId\)\s*\{\s*if\s*\(onboardingDeferredInMeetingZone\)\s*\{\s*pendingOnboardingSteps\.add\(stepId\);/,
     'expected completeOnboardingStep to buffer steps while deferred in a meeting zone',
   );
+  const hudSettingsPopoverJs = fs.readFileSync(
+    new URL('../src/hud-settings-popover.js', import.meta.url),
+    'utf8',
+  );
   assert.match(
-    hudSessionJs,
+    hudSettingsPopoverJs,
     /onboardingReplayToggle\?\.addEventListener\('click',[\s\S]*?clearDeferredOnboarding\(\);[\s\S]*?ensureOnboardingChecklist\(/,
     'expected Settings replay button to cancel deferred onboarding before replaying',
   );
