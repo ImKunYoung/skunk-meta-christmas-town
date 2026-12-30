@@ -719,7 +719,21 @@ test('syncPresenceSummary renders remaining countdown in pillLabel and applySing
 
 test('hud-room-switcher renders #status-auto-clear selector with duration options and #status-expiry-hint', () => {
   const html = readFileSync(new URL('../src/hud-room-switcher.js', import.meta.url), 'utf8');
-  assert.match(html, /id="status-auto-clear"/);
+  assert.match(
+    html,
+    /<label\b[^>]*\bfor="status-auto-clear"[^>]*\bdata-i18n="presence\.clearAfterLabel"[^>]*>/,
+    'expected explicit <label for="status-auto-clear"> bound to presence.clearAfterLabel',
+  );
+  const selectMatch = html.match(/<select\b[^>]*\bid="status-auto-clear"[^>]*>/);
+  assert.ok(selectMatch, 'expected <select id="status-auto-clear"> in hud-room-switcher.js');
+  assert.ok(
+    !/\baria-label=/.test(selectMatch[0]),
+    '#status-auto-clear must not declare aria-label (Technique G211)',
+  );
+  assert.ok(
+    !/\bdata-i18n-aria-label=/.test(selectMatch[0]),
+    '#status-auto-clear must not declare data-i18n-aria-label (Technique G211)',
+  );
   assert.match(html, /id="status-expiry-hint"/);
   for (const duration of STATUS_AUTO_CLEAR_DURATIONS) {
     assert.match(
