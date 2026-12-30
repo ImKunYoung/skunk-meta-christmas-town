@@ -5,10 +5,8 @@ import express from 'express';
 import { listenerAuthorities } from './addresses.js';
 import {
   attachRoom,
-  consumeToken,
-  createTokenBucket,
+  createIpRateLimiter,
   DEFAULT_FORWARDED_IP_HEADER,
-  refillTokenBucket,
   resolveClientIp,
 } from './room.js';
 import { createStaticMiddleware } from './static.js';
@@ -45,7 +43,11 @@ export function createCityServer(publicOrigin = null, options = {}) {
     roomOptions.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
   ).toLowerCase();
   const maxDeckRateEntries = Math.max(1, maxDeckUploadIpRateEntries);
-  const deckUploadRateByIp = new Map();
+  const deckUploadRateLimiter = createIpRateLimiter(
+    deckUploadIpRateIntervalMs,
+    deckUploadIpRateBurst,
+    maxDeckRateEntries,
+  );
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -134,44 +136,10 @@ export function createCityServer(publicOrigin = null, options = {}) {
     );
   }
 
-  function pruneDeckUploadRateEntries(now = performance.now(), maxEntries = maxDeckRateEntries) {
-    if (deckUploadIpRateIntervalMs <= 0 || deckUploadIpRateBurst <= 0) {
-      deckUploadRateByIp.clear();
-      return;
-    }
-    for (const [ip, bucket] of deckUploadRateByIp) {
-      refillTokenBucket(bucket, now);
-      if (bucket.tokens >= bucket.burst) {
-        deckUploadRateByIp.delete(ip);
-      }
-    }
-    while (deckUploadRateByIp.size > maxEntries) {
-      const oldestIp = deckUploadRateByIp.keys().next().value;
-      if (oldestIp === undefined) break;
-      deckUploadRateByIp.delete(oldestIp);
-    }
-  }
-
-  function consumeDeckUploadIpToken(ip, now = performance.now()) {
-    if (deckUploadIpRateIntervalMs <= 0 || deckUploadIpRateBurst <= 0) return true;
-    let bucket = deckUploadRateByIp.get(ip);
-    if (bucket) {
-      deckUploadRateByIp.delete(ip);
-      deckUploadRateByIp.set(ip, bucket);
-    } else {
-      if (deckUploadRateByIp.size >= maxDeckRateEntries) {
-        pruneDeckUploadRateEntries(now, maxDeckRateEntries - 1);
-      }
-      bucket = createTokenBucket(deckUploadIpRateBurst, deckUploadIpRateIntervalMs, now);
-      deckUploadRateByIp.set(ip, bucket);
-    }
-    return consumeToken(bucket, now);
-  }
-
   function requireDeckUploadRateLimit(req, res, next) {
     const proxied = Boolean(publicOrigin && req.headers.host === publicOrigin.host);
     const ip = resolveClientIp(req, proxied, forwardedIpHeader);
-    if (!consumeDeckUploadIpToken(ip)) {
+    if (!deckUploadRateLimiter.consume(ip)) {
       res.status(429).json({ error: 'rate_limited' });
       return;
     }
@@ -321,7 +289,7 @@ export function createCityServer(publicOrigin = null, options = {}) {
       return getChatAssetMemoryBytes();
     },
     stop() {
-      deckUploadRateByIp.clear();
+      deckUploadRateLimiter.clear();
       roomManager.close();
       return new Promise((resolve) => http.close(resolve));
     },
