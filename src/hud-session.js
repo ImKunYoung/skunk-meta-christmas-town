@@ -1341,6 +1341,7 @@ export function createHudSession(bridge) {
             t,
             onReplayRing: (ring) => showRingToast(ring),
             onReplayGather: (invite) => showGatherInviteToast(invite),
+            onReplayFollowInvite: (invite) => runFollowInvite('show', invite),
             onLocateVisitor: (id) => locateVisitor(id),
             onOpenChat: () => setChatOpen(true),
           });
@@ -2848,6 +2849,8 @@ export function createHudSession(bridge) {
                 onSyncOpenVisitorCard: (id) => syncOpenVisitorCard(id),
                 locateVisitor,
                 toggleFollowVisitor,
+                requestFollowInvite,
+                getFollowInviteCooldownRemaining,
                 requestTeleport,
                 startDirectMessage,
                 requestRing,
@@ -6221,8 +6224,10 @@ export function createHudSession(bridge) {
             getSelf: () => self,
             getVoice,
             isFollowing: (id) => Boolean(wayfinding?.isFollowing(id)),
+            getFollowInviteCooldownRemaining,
             locateVisitor,
             toggleFollowVisitor,
+            requestFollowInvite,
             requestTeleport,
             startDirectMessage,
             requestRing,
@@ -7440,6 +7445,45 @@ export function createHudSession(bridge) {
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'ring', targetId }));
   }
+
+  let followInviteController = null;
+  const ensureFollowInvite = createDeferredLoader(
+    () =>
+      import('./follow-invite.js').then((mod) => {
+        if (!followInviteController) {
+          followInviteController = mod.default([
+            () => self,
+            others,
+            blockedPeers,
+            () => socket,
+            () => quietMode,
+            ensureWayfinding,
+            t,
+            localizeRegion,
+            showToast,
+            markLocalActivity,
+            requestTeleport,
+            handleIncomingAlert,
+            ensureBackgroundAlerts,
+            (id) => {
+              const peer = others.get(id);
+              if (peer) rosterUi?.updatePeerVoice(id, peer);
+              syncOpenVisitorCard(id);
+            },
+          ]);
+        }
+        return followInviteController;
+      }),
+    { fallback: null, logLabel: 'follow invite' },
+  );
+
+  function runFollowInvite(method, arg) {
+    if (followInviteController) followInviteController[method](arg);
+    else void ensureFollowInvite().then((ctrl) => ctrl?.[method](arg));
+  }
+
+  const getFollowInviteCooldownRemaining = (targetId) => followInviteController?.cd(targetId) ?? 0;
+  const requestFollowInvite = (targetId) => runFollowInvite('req', targetId);
 
   function showRingToast({ fromId = '', fromName = '', rawArea = '' }) {
     const area = rawArea ? localizeRegion(rawArea).location : '';
@@ -8965,6 +9009,7 @@ export function createHudSession(bridge) {
     closeVisitorCard({ restoreFocus: false, announce: false });
     clearCustomStatusDebounce();
     clearStatusExpiryTimers();
+    followInviteController?.clrAll();
     others.clear();
     invalidateMentionNamesCache();
     cancelClickToMove({ clearHover: true });
@@ -10027,6 +10072,7 @@ export function createHudSession(bridge) {
           break;
         case 'leave': {
           getVoice()?.forget(packet.id);
+          followInviteController?.clr(packet.id);
           const departed = others.get(packet.id);
           others.delete(packet.id);
           invalidateMentionNamesCache();
@@ -10300,6 +10346,9 @@ export function createHudSession(bridge) {
               showChatStatus(t('chat.errorGeneric'));
             }
           }
+          break;
+        default:
+          if (packet.type?.startsWith('follow_invite')) runFollowInvite('pkt', packet);
           break;
       }
     };
