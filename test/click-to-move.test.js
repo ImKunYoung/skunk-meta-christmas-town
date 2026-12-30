@@ -13,6 +13,7 @@ import {
 } from '../shared/navigation.js';
 import { createNavigation } from '../shared/navigation-core.js';
 import {
+  APPROACH_SLOWDOWN_RADIUS,
   ARRIVAL_RADIUS,
   CLICK_MAX_DURATION_MS,
   CLICK_MAX_MOVE_PX,
@@ -1678,4 +1679,106 @@ test('createClickToMoveController requires floor elevation match for intermediat
   });
   assert.equal(rightFloorFinal, 'arrived');
   assert.equal(arrived, true, 'Arrival must fire once both XY and floor match');
+});
+
+test('click-to-move slows smoothly inside APPROACH_SLOWDOWN_RADIUS and arrives without false stalls across frame rates', () => {
+  for (const dt of [0.05, 1 / 60, 1 / 120]) {
+    const controller = createClickToMoveController({
+      moveFloor,
+      resolveSlidingStep,
+      walkSpeed: WALK_SPEED,
+      runSpeed: RUN_SPEED,
+      angleLerp: lerpAngle,
+    });
+
+    const self = { x: 0, north: 0, floor: 0 };
+    const goal = { x: 0, north: 3, floor: 0 };
+    controller.setTarget(goal, { running: false });
+
+    const farSpeeds = [];
+    const approachSpeeds = [];
+    let arrived = false;
+    let stalled = false;
+    let blockedCount = 0;
+
+    for (let i = 0; i < 600 && controller.isActive(); i++) {
+      const remainingBefore = Math.hypot(goal.x - self.x, goal.north - self.north);
+      const status = controller.step({
+        dt,
+        self,
+        currentYaw: 0,
+        onStepMoved: ({ x, north, floor, moved }) => {
+          const stepSpeed = moved / dt;
+          if (remainingBefore > APPROACH_SLOWDOWN_RADIUS + 0.1) {
+            farSpeeds.push(stepSpeed);
+          } else if (remainingBefore < APPROACH_SLOWDOWN_RADIUS - 0.05) {
+            approachSpeeds.push(stepSpeed);
+          }
+          self.x = x;
+          self.north = north;
+          self.floor = floor;
+        },
+        onArrived: () => {
+          arrived = true;
+        },
+        onStalled: () => {
+          stalled = true;
+        },
+      });
+      if (status === 'blocked') blockedCount += 1;
+    }
+
+    assert.equal(arrived, true, `Expected arrival at dt=${dt}`);
+    assert.equal(stalled, false, `Must not false-stall at dt=${dt}`);
+    assert.equal(blockedCount, 0, `Must not register blocked frames during slowdown at dt=${dt}`);
+    assert.ok(
+      Math.hypot(self.x - goal.x, self.north - goal.north) <= ARRIVAL_RADIUS + 0.01,
+      `Expected stop within ARRIVAL_RADIUS at dt=${dt}`,
+    );
+    assert.ok(farSpeeds.length > 0 && approachSpeeds.length >= 2);
+    assert.ok(
+      approachSpeeds[approachSpeeds.length - 1] < farSpeeds[0] - 0.5,
+      `Expected approach speed (${approachSpeeds[approachSpeeds.length - 1]}) to slow below cruise (${farSpeeds[0]}) at dt=${dt}`,
+    );
+    // Speeds inside approach zone decrease monotonically.
+    for (let j = 1; j < approachSpeeds.length; j++) {
+      assert.ok(
+        approachSpeeds[j] <= approachSpeeds[j - 1] + 1e-6,
+        `Approach speed should decrease monotonically at dt=${dt}`,
+      );
+    }
+  }
+});
+
+test('click-to-move skips arrival easing when reducedMotion is active', () => {
+  const controller = createClickToMoveController({
+    moveFloor,
+    resolveSlidingStep,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    angleLerp: lerpAngle,
+  });
+
+  const self = { x: 0, north: 0, floor: 0 };
+  const goal = { x: 0, north: 0.9, floor: 0 }; // Starts inside APPROACH_SLOWDOWN_RADIUS (1.28m)
+  controller.setTarget(goal, { running: false });
+
+  let measuredSpeed = 0;
+  controller.step({
+    dt: 0.05,
+    self,
+    currentYaw: 0,
+    reducedMotion: true,
+    onStepMoved: ({ x, north, floor, moved }) => {
+      measuredSpeed = moved / 0.05;
+      self.x = x;
+      self.north = north;
+      self.floor = floor;
+    },
+  });
+
+  assert.ok(
+    Math.abs(measuredSpeed - WALK_SPEED) < 0.05,
+    `Expected constant WALK_SPEED under reducedMotion, got ${measuredSpeed}`,
+  );
 });

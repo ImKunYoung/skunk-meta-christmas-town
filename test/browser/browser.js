@@ -2116,7 +2116,10 @@ async function touchWalk({ page, context }) {
   await resting();
   await touch('touchMove', point(0, -10));
   const slow = await touchSpeed(page);
-  assert.ok(Math.abs(slow - WALK_SPEED) < 0.5, `Near-center drag: ${slow} units/s`);
+  assert.ok(
+    slow > 0 && slow < WALK_SPEED - 0.5,
+    `Near-center drag should micro-position slower than walk speed: ${slow} units/s`,
+  );
   await recentre();
   await touch('touchMove', point(0, -80));
   const fast = await touchSpeed(page);
