@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { createPostProcessing, RENDERER_OPTIONS } from '../src/world.js';
+import { BLOOM_CONFIG, createPostProcessing, firmament, RENDERER_OPTIONS } from '../src/world.js';
 
 function createMockRenderer(pixelRatio = 1.4, width = 1, height = 1) {
   let pr = pixelRatio;
@@ -49,12 +49,48 @@ test('createPostProcessing keeps EffectComposer at DPR resolution and UnrealBloo
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.085, 1400);
 
-  const { post, bloomPass, setSize } = createPostProcessing(renderer, scene, camera);
+  const { post, renderPass, bloomPass, outputPass, setSize } = createPostProcessing(
+    renderer,
+    scene,
+    camera,
+  );
 
-  // Preserve existing bloom parameters
-  assert.equal(bloomPass.strength, 0.28);
-  assert.equal(bloomPass.radius, 0.38);
-  assert.equal(bloomPass.threshold, 1.2);
+  // Composer stays at 3 passes (RenderPass, UnrealBloomPass, OutputPass)
+  assert.deepEqual(post.passes, [renderPass, bloomPass, outputPass]);
+
+  // Calibrated bloom parameters: higher threshold, lower strength, tighter radius, wider soft knee
+  assert.equal(bloomPass.strength, BLOOM_CONFIG.strength);
+  assert.equal(bloomPass.radius, BLOOM_CONFIG.radius);
+  assert.equal(bloomPass.threshold, BLOOM_CONFIG.threshold);
+  assert.equal(bloomPass.highPassUniforms.smoothWidth.value, BLOOM_CONFIG.smoothWidth);
+  assert.ok(bloomPass.threshold > 1.2, 'threshold should exceed legacy 1.20');
+  assert.ok(bloomPass.strength < 0.28, 'strength should be reduced below legacy 0.28');
+  assert.ok(bloomPass.radius < 0.38, 'radius should be tighter than legacy 0.38');
+  assert.ok(
+    bloomPass.highPassUniforms.smoothWidth.value > 0.01,
+    'highPassUniforms.smoothWidth should widen the soft knee above Three.js default 0.01',
+  );
+
+  // Wide Gaussian mips (mips 3-5, indices 2-4) are attenuated to prevent full-frame bloom haze
+  assert.equal(bloomPass.bloomTintColors.length, BLOOM_CONFIG.mipWeights.length);
+  for (let i = 0; i < BLOOM_CONFIG.mipWeights.length; i++) {
+    const expected = BLOOM_CONFIG.mipWeights[i];
+    const tint = bloomPass.bloomTintColors[i];
+    assert.ok(Math.abs(tint.x - expected) < 1e-9, `mip ${i} tint.x`);
+    assert.ok(Math.abs(tint.y - expected) < 1e-9, `mip ${i} tint.y`);
+    assert.ok(Math.abs(tint.z - expected) < 1e-9, `mip ${i} tint.z`);
+  }
+  assert.ok(
+    bloomPass.bloomTintColors[2].x < 0.5 &&
+      bloomPass.bloomTintColors[3].x < bloomPass.bloomTintColors[2].x &&
+      bloomPass.bloomTintColors[4].x < bloomPass.bloomTintColors[3].x,
+    'wide mips 3-5 must be progressively attenuated below 0.5',
+  );
+  assert.equal(
+    bloomPass.compositeMaterial.uniforms.bloomTintColors.value,
+    bloomPass.bloomTintColors,
+    'compositeMaterial must reference attenuated bloomTintColors',
+  );
 
   // Resize to 1920x1080 at dpr = 1.4
   setSize(1920, 1080);
@@ -285,4 +321,26 @@ test('createWorld manages postProcessing lazily and disposes targets when bloom 
     /if\s*\(\s*graphics\.bloom\s*\)\s*\{\s*ensurePostProcessing\(\)\.post\.render\(0\);/,
   );
   assert.match(captureFrameMatch[0], /renderer\.render\(scene,\s*camera\)/);
+});
+
+test('firmament sky dome enables ACESFilmic tone mapping for bloom-on and bloom-off parity', () => {
+  const sky = firmament();
+  assert.equal(sky.material.toneMapped, true, 'firmament ShaderMaterial must set toneMapped: true');
+
+  const fs = sky.material.fragmentShader;
+  const toneIdx = fs.indexOf('#include <tonemapping_fragment>');
+  const colorIdx = fs.indexOf('#include <colorspace_fragment>');
+  assert.ok(toneIdx !== -1, 'firmament fragmentShader must include tonemapping_fragment');
+  assert.ok(colorIdx !== -1, 'firmament fragmentShader must include colorspace_fragment');
+  assert.ok(
+    toneIdx < colorIdx,
+    'firmament fragmentShader must apply tonemapping_fragment before colorspace_fragment',
+  );
+
+  const source = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  assert.match(
+    source,
+    /renderer\.toneMapping\s*=\s*THREE\.ACESFilmicToneMapping\s*;/,
+    'createWorld must keep THREE.ACESFilmicToneMapping for direct and OutputPass parity',
+  );
 });
