@@ -342,14 +342,14 @@ function extractAssignedLiteral(source, name) {
   return parsePythonLiteral(source, match.index + match[0].length);
 }
 
-test('art/build_city.py serializes all 18 top-level keys present in shared/district.json', () => {
+test('art/build_city.py serializes all 19 top-level keys present in shared/district.json', () => {
   const exportedKeys = extractNavPayloadKeys(buildCitySrc);
   const districtKeys = Object.keys(district);
 
   assert.equal(
     exportedKeys.length,
-    18,
-    `expected art/build_city.py to serialize 18 top-level keys, got ${exportedKeys.length}`,
+    19,
+    `expected art/build_city.py to serialize 19 top-level keys, got ${exportedKeys.length}`,
   );
   assert.deepEqual(
     exportedKeys,
@@ -359,9 +359,9 @@ test('art/build_city.py serializes all 18 top-level keys present in shared/distr
   assert.match(
     buildCitySrc,
     /def export\([\s\S]*?nav\s*=\s*build_nav_payload\(layout\)/,
-    'export() must delegate 18-key serialization to build_nav_payload(layout)',
+    'export() must delegate 19-key serialization to build_nav_payload(layout)',
   );
-  for (const requiredKey of ['alebrijes', 'meetingScreens', 'overlays']) {
+  for (const requiredKey of ['alebrijes', 'meetingScreens', 'overlays', 'gothicModules']) {
     assert.ok(
       exportedKeys.includes(requiredKey),
       `missing "${requiredKey}" in art/build_city.py export dictionary`,
