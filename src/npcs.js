@@ -6,9 +6,11 @@ import {
   floorAt as defaultFloorAt,
   isIndexed as defaultIsIndexed,
   moveFloor as defaultMoveFloor,
+  regionAt as defaultRegionAt,
   spots as defaultSpots,
   npcs as npcDefs,
 } from '../shared/navigation.js';
+import { isEnclosedLocation } from '../shared/navigation-shared.js';
 import {
   boneMat,
   boxGeo,
@@ -429,6 +431,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     canStand = defaultCanStand,
     floorAt = defaultFloorAt,
     moveFloor = defaultMoveFloor,
+    regionAt = defaultRegionAt,
     findStandableOffset = defaultFindStandableOffset,
     npcs = npcDefs,
     spots: providedSpots = null,
@@ -441,7 +444,18 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const agents = [];
   const agentsById = new Map();
   const musicalAgents = [];
+  const regionLookupScratch = { regionName: '' };
   let alebrijeCooldown = 0;
+
+  function syncAgentRegion(agent) {
+    const region = regionAt(agent.x, agent.north, agent.floor);
+    const regionName = region?.[0] ?? '';
+    if (regionName !== agent.regionName) {
+      agent.regionName = regionName;
+      regionLookupScratch.regionName = regionName;
+      agent.enclosed = isEnclosedLocation(regionLookupScratch);
+    }
+  }
   let disposed = false;
   const assets = createNpcAssets();
   const batcher = createInstancedBatcher(scene, { colorMaterial: assets.coatMat });
@@ -502,6 +516,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       rhythmTempo: 0,
       ensembleId: null,
       ensembleCentroid: null,
+      regionName: '',
+      enclosed: false,
       sparkGroup: -1,
       waveTimer: 0,
       talkTimer: 0,
@@ -541,21 +557,39 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     };
     agents.push(agent);
     agentsById.set(agent.id, agent);
-    if (isMusical) musicalAgents.push(agent);
+    if (isMusical) {
+      syncAgentRegion(agent);
+      musicalAgents.push(agent);
+    }
   }
 
-  // Cluster co-located musical NPCs within 12m by path centroid on the same floor so each ensemble
-  // shares a synchronized rhythmPhase and rhythmTempo without altering walking stride cadence.
+  // Cluster co-located musical NPCs within 12m by path centroid on the same floor and matching
+  // enclosure state (requiring identical region names when enclosed) so each ensemble shares a
+  // synchronized rhythmPhase and rhythmTempo without bleeding across indoor boundaries.
   const musicalCentroids = musicalAgents.map((a) => computePathCentroid(a.def));
+  const musicalCentroidRegions = musicalCentroids.map((c) => {
+    const regionName = regionAt(c[0], c[1], c[2])?.[0] ?? '';
+    regionLookupScratch.regionName = regionName;
+    return { regionName, enclosed: isEnclosedLocation(regionLookupScratch) };
+  });
   const visitedMusical = new Uint8Array(musicalAgents.length);
   for (let i = 0; i < musicalAgents.length; i++) {
     if (visitedMusical[i]) continue;
     visitedMusical[i] = 1;
     const cluster = [i];
     for (let head = 0; head < cluster.length; head++) {
-      const currC = musicalCentroids[cluster[head]];
+      const currIdx = cluster[head];
+      const currC = musicalCentroids[currIdx];
+      const currSpace = musicalCentroidRegions[currIdx];
       for (let j = 0; j < musicalAgents.length; j++) {
         if (visitedMusical[j]) continue;
+        const candSpace = musicalCentroidRegions[j];
+        if (
+          currSpace.enclosed !== candSpace.enclosed ||
+          (currSpace.enclosed && currSpace.regionName !== candSpace.regionName)
+        ) {
+          continue;
+        }
         const candC = musicalCentroids[j];
         const dx = currC[0] - candC[0];
         const dn = currC[1] - candC[1];
@@ -835,6 +869,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       ) {
         [a.x, a.north, a.floor] = sp0;
         if (!a.isMoving && a.isMusical) stationaryMusicalDirty = true;
+      }
+      if (a.isMusical) {
+        syncAgentRegion(a);
       }
       if (!a.isMoving) {
         const { x, north, floor } = a;
@@ -1210,6 +1247,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
                 a.isMusical &&
                 (a.x !== prevX || a.north !== prevNorth || a.floor !== prevFloor)
               ) {
+                syncAgentRegion(a);
                 movingMusicalMoved = true;
               }
 
