@@ -1,18 +1,24 @@
 import { mountTemplateRoot } from './hud-template-mount.js';
 
 export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="meeting-slide-reader plaque" role="region" aria-label="Meeting presentation slide" data-i18n-aria-label="meeting.readerRegionAria" hidden>
-  <div id="meeting-zone-locked-banner" class="meeting-zone-locked-banner reflow-row" hidden>
-    <div class="meeting-zone-locked-copy">
-      <svg class="meeting-zone-lock-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2Zm-7-3a2 2 0 0 1 4 0v3h-4V7Z"/></svg>
-      <div class="meeting-zone-locked-text-wrap">
-        <p id="meeting-zone-locked-title" class="meeting-zone-locked-title"></p>
-        <p id="meeting-zone-locked-detail" class="meeting-zone-locked-detail"></p>
+  <div id="meeting-zone-locked-banner" class="meeting-zone-locked-banner" hidden>
+    <div class="meeting-zone-locked-top reflow-row">
+      <div class="meeting-zone-locked-copy">
+        <svg class="meeting-zone-lock-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2Zm-7-3a2 2 0 0 1 4 0v3h-4V7Z"/></svg>
+        <div class="meeting-zone-locked-text-wrap">
+          <p id="meeting-zone-locked-title" class="meeting-zone-locked-title"></p>
+          <p id="meeting-zone-locked-detail" class="meeting-zone-locked-detail"></p>
+        </div>
+      </div>
+      <div class="meeting-zone-locked-actions reflow-row">
+        <button id="meeting-zone-knock-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.zoneKnockBtn">Knock to join</button>
+        <button id="meeting-zone-knock-cancel-btn" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.zoneKnockCancelBtn" hidden>Cancel</button>
+        <button id="meeting-zone-force-unlock-btn" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.zoneForceUnlockBtn" hidden>Unlock zone</button>
       </div>
     </div>
-    <div class="meeting-zone-locked-actions reflow-row">
-      <button id="meeting-zone-knock-btn" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.zoneKnockBtn">Knock to join</button>
-      <button id="meeting-zone-knock-cancel-btn" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.zoneKnockCancelBtn" hidden>Cancel</button>
-      <button id="meeting-zone-force-unlock-btn" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.zoneForceUnlockBtn" hidden>Unlock zone</button>
+    <div id="meeting-zone-knock-note-wrap" class="meeting-zone-knock-note-wrap">
+      <label for="meeting-zone-knock-note" class="meeting-zone-knock-note-label" data-i18n="meeting.zoneKnockNoteLabel">Add a short note (optional, 120 chars)</label>
+      <input id="meeting-zone-knock-note" type="text" class="meeting-zone-knock-note-input" maxlength="120" autocomplete="off" placeholder="e.g. Quick question on Q4 slides" data-i18n-placeholder="meeting.zoneKnockNotePlaceholder" />
     </div>
   </div>
   <div class="meeting-slide-head reflow-row">
@@ -39,14 +45,30 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </button>
     </div>
   </div>
-  <div id="meeting-zone-knock-strip" class="meeting-zone-knock-strip reflow-row" hidden>
-    <div class="meeting-zone-knock-info">
-      <span class="meeting-zone-knock-dot" aria-hidden="true"></span>
-      <p id="meeting-zone-knock-text" class="meeting-zone-knock-text"></p>
+  <div id="meeting-zone-knock-strip" class="meeting-zone-knock-strip" hidden>
+    <div class="meeting-zone-knock-main reflow-row">
+      <div class="meeting-zone-knock-info">
+        <span class="meeting-zone-knock-dot" aria-hidden="true"></span>
+        <div class="meeting-zone-knock-copy">
+          <p id="meeting-zone-knock-text" class="meeting-zone-knock-text"></p>
+          <p id="meeting-zone-knock-note-text" class="meeting-zone-knock-note-text" hidden></p>
+        </div>
+      </div>
+      <div class="meeting-zone-knock-actions reflow-row">
+        <button id="meeting-zone-knock-admit" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.zoneKnockAdmit">Admit</button>
+        <button id="meeting-zone-knock-decline" type="button" class="meeting-tool-btn target-min reflow-btn" aria-expanded="false" aria-controls="meeting-zone-knock-decline-bar" data-i18n="meeting.zoneKnockDecline">Decline</button>
+      </div>
     </div>
-    <div class="meeting-zone-knock-actions reflow-row">
-      <button id="meeting-zone-knock-admit" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.zoneKnockAdmit">Admit</button>
-      <button id="meeting-zone-knock-decline" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.zoneKnockDecline">Decline</button>
+    <div id="meeting-zone-knock-decline-bar" class="meeting-zone-knock-decline-bar reflow-row" hidden>
+      <div class="meeting-zone-knock-reason-chips reflow-row">
+        <button id="meeting-zone-knock-reason-wrapping" type="button" class="meeting-zone-knock-reason-chip target-min reflow-btn" aria-pressed="false" data-zone-knock-reason-key="meeting.zoneKnockReasonWrappingUp" data-i18n="meeting.zoneKnockReasonWrappingUp">Wrapping up in 5m</button>
+        <button id="meeting-zone-knock-reason-private" type="button" class="meeting-zone-knock-reason-chip target-min reflow-btn" aria-pressed="false" data-zone-knock-reason-key="meeting.zoneKnockReasonPrivate" data-i18n="meeting.zoneKnockReasonPrivate">Private 1:1</button>
+        <button id="meeting-zone-knock-reason-busy" type="button" class="meeting-zone-knock-reason-chip target-min reflow-btn" aria-pressed="false" data-zone-knock-reason-key="meeting.zoneKnockReasonBusy" data-i18n="meeting.zoneKnockReasonBusy">Busy right now</button>
+      </div>
+      <div class="meeting-zone-knock-decline-input-wrap reflow-row">
+        <input id="meeting-zone-knock-decline-input" type="text" class="meeting-zone-knock-decline-input" maxlength="120" autocomplete="off" placeholder="Or type a short reason…" data-i18n-placeholder="meeting.zoneKnockReasonPlaceholder" aria-label="Or type a short reason…" data-i18n-aria-label="meeting.zoneKnockReasonPlaceholder" />
+        <button id="meeting-zone-knock-decline-send" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.zoneKnockDeclineSend">Send decline</button>
+      </div>
     </div>
   </div>
   <div id="meeting-drawer-tabs" class="meeting-tools-bar reflow-row" role="tablist" aria-label="Meeting tools" data-i18n-aria-label="meeting.tabsAria">
@@ -73,6 +95,10 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <span class="meeting-section-toggle-label" data-i18n="meeting.boardTabLabel">Board</span>
       <span id="meeting-board-summary" class="meeting-board-summary sr-only" data-state="empty" data-i18n="meeting.boardSummaryEmpty">Empty</span>
     </button>
+  </div>
+  <div id="meeting-lock-banner" class="meeting-lock-banner" hidden>
+    <svg class="meeting-lock-banner-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <p id="meeting-lock-banner-text" class="meeting-lock-banner-text" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
   <div id="meeting-deck-panel" class="meeting-deck-panel" role="region" aria-label="Slide deck management" data-i18n-aria-label="meeting.deckPanelAria" hidden>
     <div class="meeting-deck-panel-row reflow-row">
@@ -157,15 +183,19 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   </div>
   <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" hidden>
     <div class="meeting-screen-meta-row reflow-row">
-      <span id="meeting-screen-live-pill" class="meeting-screen-live-pill" data-state="idle">
+      <span id="meeting-screen-live-pill" class="meeting-screen-live-pill" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
         <span class="meeting-screen-live-dot" aria-hidden="true"></span>
         <span id="meeting-screen-live-label" data-i18n="meeting.screenStatusIdle">Ready</span>
       </span>
       <span id="meeting-screen-telemetry" class="meeting-screen-telemetry"></span>
     </div>
+    <div id="meeting-screen-switcher" class="meeting-screen-switcher reflow-row" hidden>
+      <div id="meeting-screen-sharer-tabs" class="meeting-screen-sharer-tabs" role="tablist" aria-label="Active screen shares" data-i18n-aria-label="meeting.screenSharerTabsAria"></div>
+      <span id="meeting-screen-switcher-hint" class="meeting-screen-switcher-hint"></span>
+    </div>
     <div id="meeting-screen-stage" class="meeting-screen-stage" data-state="idle">
       <video id="meeting-screen-video" class="meeting-screen-video" autoplay playsinline muted aria-label="Live shared screen video" data-i18n-aria-label="meeting.screenVideoAria"></video>
-      <div id="meeting-screen-overlay" class="meeting-screen-overlay" data-state="idle">
+      <div id="meeting-screen-overlay" class="meeting-screen-overlay" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
         <p id="meeting-screen-overlay-title" class="meeting-screen-overlay-title" data-i18n="meeting.screenIdleTitle">Share your screen, window, or browser tab</p>
         <p id="meeting-screen-overlay-detail" class="meeting-screen-overlay-detail" data-i18n="meeting.screenIdleDetail">Live peer-to-peer video stays direct between participants in this meeting spot.</p>
       </div>
@@ -181,6 +211,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
           <span data-i18n="meeting.screenShareAudioToggle">Share audio</span>
         </label>
         <button id="meeting-screen-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenShareStop" hidden>Stop sharing</button>
+        <button id="meeting-screen-force-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenHostForceStop" hidden>Force stop</button>
       </div>
       <div id="meeting-screen-audio-controls" class="meeting-screen-audio-controls" role="group" aria-label="Shared screen audio controls" data-i18n-aria-label="meeting.screenAudioControlsAria" hidden>
         <button id="meeting-screen-audio-mute-btn" type="button" class="meeting-tool-btn meeting-screen-audio-mute-btn target-min reflow-btn" aria-pressed="false" aria-label="Mute shared screen audio" data-i18n-aria-label="meeting.screenAudioMuteAria" disabled>
@@ -222,6 +253,13 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
   </div>
   <div id="meeting-poll-body" class="meeting-poll-body" role="tabpanel" aria-labelledby="meeting-poll-toggle" hidden>
+    <div id="meeting-poll-empty" class="meeting-poll-empty" hidden>
+      <div class="meeting-poll-empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="12" width="4" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="10" y="6" width="4" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="16" y="10" width="4" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      </div>
+      <h2 id="meeting-poll-empty-title" class="meeting-poll-empty-title" data-i18n="meeting.pollEmptyTitle">No active poll yet</h2>
+      <p id="meeting-poll-empty-detail" class="meeting-poll-empty-detail"></p>
+    </div>
     <div id="meeting-poll-active" class="meeting-poll-active" hidden>
       <div class="meeting-poll-header reflow-row">
         <h2 id="meeting-poll-question" class="meeting-poll-question"></h2>
@@ -285,7 +323,6 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       <p id="meeting-notes-meta" class="meeting-notes-meta"></p>
       <span id="meeting-notes-save-state" class="meeting-notes-save-state" role="status" aria-live="polite" aria-atomic="true"></span>
     </div>
-    <p id="meeting-notes-lock-notice" class="meeting-notes-lock-notice" role="status" aria-live="polite" aria-atomic="true"></p>
     <div id="meeting-notes-conflict-banner" class="meeting-notes-conflict-banner reflow-row" hidden>
       <p id="meeting-notes-conflict-text" class="meeting-notes-conflict-text"></p>
       <button id="meeting-notes-load-latest" type="button" class="meeting-tool-btn meeting-notes-load-latest-btn target-min reflow-btn" data-i18n="meeting.notesLoadLatest">Load latest</button>
@@ -305,7 +342,6 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
   </div>
   <div id="meeting-board-body" class="meeting-board-body" role="tabpanel" aria-labelledby="meeting-board-toggle" hidden>
-    <p id="meeting-board-lock-notice" class="meeting-board-lock-notice" hidden></p>
     <div class="meeting-board-toolbar reflow-row">
       <div class="meeting-board-tools" role="group" aria-label="Whiteboard drawing tools" data-i18n-aria-label="meeting.boardToolsAria">
         <button id="meeting-board-tool-select" type="button" class="meeting-board-tool-btn target-min reflow-btn" data-board-tool="select" aria-pressed="false" data-i18n="meeting.boardToolSelect">Select</button>
@@ -339,12 +375,12 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
     </div>
     <div id="meeting-board-stage" class="meeting-board-stage">
-      <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria"></canvas>
+      <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria" aria-describedby="meeting-board-hint"></canvas>
       <div id="meeting-board-items-layer" class="meeting-board-items-layer" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
     </div>
     <div class="meeting-board-footer reflow-row">
       <p id="meeting-board-status" class="meeting-board-status" role="status" aria-live="polite" aria-atomic="true" data-state="synced">Shared board · Empty · Synced</p>
-      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Enter to add · Arrows to nudge</span>
+      <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Arrows to move · Space/Enter to draw · Esc to cancel</span>
     </div>
   </div>
 </div>`;

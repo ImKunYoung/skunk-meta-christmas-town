@@ -6,7 +6,7 @@ import {
   insertEmojiAtCursor,
   renderMentionSuggestions,
   updateMentionActiveOption,
-} from './chat-format.js';
+} from './chat-mention-autocomplete.js';
 import { createDeferredLoader } from './deferred-loader.js';
 import { getFocusableWithin, restoreFocusBeforeHide } from './focus.js';
 
@@ -16,7 +16,9 @@ function mentionCandidatesEqual(prev, next) {
     if (
       prev[i].id !== next[i].id ||
       prev[i].name !== next[i].name ||
-      prev[i].color !== next[i].color
+      prev[i].color !== next[i].color ||
+      prev[i].kind !== next[i].kind ||
+      prev[i].description !== next[i].description
     ) {
       return false;
     }
@@ -34,6 +36,8 @@ export function createChatComposerPopoversController(bridge) {
     others,
     blockedPeers,
     getSelf,
+    getChatChannel = null,
+    t = null,
     isChatInputComposing,
     handleLocalChatInput,
     isChatScrollScheduled,
@@ -296,9 +300,12 @@ export function createChatComposerPopoversController(bridge) {
       closeMentionPopover();
       return;
     }
+    const channel = typeof getChatChannel === 'function' ? getChatChannel() : null;
     const candidates = filterMentionCandidates(others, range.query, {
       blockedPeers,
       selfId: self.id,
+      channel,
+      t: typeof t === 'function' ? t : null,
     });
     if (candidates.length === 0) {
       closeMentionPopover();
