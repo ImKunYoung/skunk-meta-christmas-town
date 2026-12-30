@@ -280,6 +280,7 @@ function buildLanternPavilion(def, { geometries, materials }) {
 
   const pillarCount = LANTERN_PAVILION_SPEC.pillarCount;
   const collector = createInstanceCollector();
+  const farCollector = createInstanceCollector();
   const span = radius * Math.SQRT2;
   const corners = [];
   const beamCenterY = floor + 3.55;
@@ -287,17 +288,18 @@ function buildLanternPavilion(def, { geometries, materials }) {
   const lanternCenterY = floor + 3.15;
   const lanternTopY = lanternCenterY + 0.24 * 1.25;
   const cordSpan = spanBetween(lanternTopY, beamBottomY, 0.11, 0.11);
+  const farPillarWidth = OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom * 2;
 
   for (let i = 0; i < pillarCount; i++) {
     const [px, pn] = getLanternPavilionCornerXN(x, north, radius, i);
     const pz = -pn;
     corners.push([px, pz]);
 
-    collector.push(pillarGeo, stoneMat, [
-      px,
-      anchorOnTop(floor, LANTERN_PAVILION_SPEC.pillarHeight),
-      pz,
-    ]);
+    const pillarCenterY = anchorOnTop(floor, LANTERN_PAVILION_SPEC.pillarHeight);
+    collector.push(pillarGeo, stoneMat, [px, pillarCenterY, pz]);
+    farCollector.push(postGeo, stoneMat, [px, pillarCenterY, pz], {
+      scale: [farPillarWidth, LANTERN_PAVILION_SPEC.pillarHeight, farPillarWidth],
+    });
     collector.push(
       plinthGeo,
       stoneMat,
@@ -313,15 +315,24 @@ function buildLanternPavilion(def, { geometries, materials }) {
       collector.push(pillarGeo, stoneMat, [px, underPier.centerY, pz], {
         scale: [1.3, underPier.height / OVERLAY_GEOMETRY_SPECS.pillar.height, 1.3],
       });
+      farCollector.push(postGeo, stoneMat, [px, underPier.centerY, pz], {
+        scale: [farPillarWidth * 1.3, underPier.height, farPillarWidth * 1.3],
+      });
     }
 
     const [nx, nn] = getLanternPavilionCornerXN(x, north, radius, i + 1);
     const nz = -nn;
     const beamLen = i % 2 === 1 ? Math.max(0.2, span - 0.18) : span;
-    collector.push(beamGeo, trimMat, [(px + nx) * 0.5, beamCenterY, (pz + nz) * 0.5], {
-      rotation: [0, -Math.atan2(nz - pz, nx - px), 0],
+    const beamPos = [(px + nx) * 0.5, beamCenterY, (pz + nz) * 0.5];
+    const beamRot = [0, -Math.atan2(nz - pz, nx - px), 0];
+    collector.push(beamGeo, trimMat, beamPos, {
+      rotation: beamRot,
       scale: [beamLen, 1, 1],
       color: i % 2 === 0 ? accent : secondary,
+    });
+    farCollector.push(beamGeo, stoneMat, beamPos, {
+      rotation: beamRot,
+      scale: [beamLen, 1, 1],
     });
   }
 
@@ -349,6 +360,7 @@ function buildLanternPavilion(def, { geometries, materials }) {
   return {
     id: def.id ?? 'lantern-pavilion',
     instances: collector.instances,
+    farInstances: farCollector.instances,
     instanceCount: collector.instances.length,
   };
 }
@@ -368,12 +380,18 @@ function buildPlazaKiosk(def, { geometries, materials }) {
   const trimMat = getSharedMaterial(materials, 'trim');
 
   const collector = createInstanceCollector();
+  const farCollector = createInstanceCollector();
 
   const baseHeight = PLAZA_KIOSK_SPEC.baseHeight;
   const baseTop = floor + baseHeight;
   const roofHeight = OVERLAY_GEOMETRY_SPECS.kioskRoof.height;
   const roofBottom = floor + PLAZA_KIOSK_SPEC.roofCenterY - roofHeight * 0.5;
-  collector.push(baseGeo, stoneMat, [x, anchorOnTop(floor, baseHeight), z], {
+  const basePos = [x, anchorOnTop(floor, baseHeight), z];
+  collector.push(baseGeo, stoneMat, basePos, {
+    rotation: [0, yaw, 0],
+    scale: [1, 1, 1],
+  });
+  farCollector.push(baseGeo, stoneMat, basePos, {
     rotation: [0, yaw, 0],
     scale: [1, 1, 1],
   });
@@ -391,15 +409,21 @@ function buildPlazaKiosk(def, { geometries, materials }) {
     });
   }
 
-  collector.push(roofGeo, trimMat, [x, anchorOnTop(roofBottom, roofHeight), z], {
+  const roofPos = [x, anchorOnTop(roofBottom, roofHeight), z];
+  collector.push(roofGeo, trimMat, roofPos, {
     rotation: [0, yaw + Math.PI / 4, 0],
     scale: [1, 1, 1],
     color: accent,
+  });
+  farCollector.push(roofGeo, stoneMat, roofPos, {
+    rotation: [0, yaw + Math.PI / 4, 0],
+    scale: [1, 1, 1],
   });
 
   return {
     id: def.id ?? 'plaza-kiosk',
     instances: collector.instances,
+    farInstances: farCollector.instances,
     instanceCount: collector.instances.length,
   };
 }
@@ -425,6 +449,7 @@ function buildStationStair(def, { geometries, materials }) {
   const lanternMat = getSharedMaterial(materials, 'lantern-glow');
 
   const collector = createInstanceCollector(boxGeo);
+  const farCollector = createInstanceCollector(boxGeo);
 
   const dx = Math.abs(x1 - x0);
   const dn = Math.abs(n1 - n0);
@@ -465,11 +490,28 @@ function buildStationStair(def, { geometries, materials }) {
   const halfW = width * 0.5 - 0.06;
   const pitch = axis === 'y' ? Math.atan2(rise, n1 - n0) : Math.atan2(rise, x1 - x0);
 
+  // Far-tier simplified stair silhouette: sloped ramp slab + twin stringers (omits individual treads & lanterns)
+  if (axis === 'y') {
+    farCollector.push(barZGeo, ironMat, [midX, midY - 0.14, -midN], {
+      rotation: [pitch, 0, 0],
+      scale: [treadWidth, 0.16, slopeLen],
+    });
+  } else {
+    farCollector.push(barXGeo, ironMat, [midX, midY - 0.14, -midN], {
+      rotation: [0, 0, pitch],
+      scale: [slopeLen, 0.16, treadWidth],
+    });
+  }
+
   for (const side of [-1, 1]) {
     if (axis === 'y') {
       const sx = midX + side * halfW;
       const rotation = [pitch, 0, 0];
       collector.push(barZGeo, ironMat, [sx, midY - 0.14, -midN], {
+        rotation,
+        scale: [0.12, 0.24, slopeLen],
+      });
+      farCollector.push(barZGeo, ironMat, [sx, midY - 0.14, -midN], {
         rotation,
         scale: [0.12, 0.24, slopeLen],
       });
@@ -486,6 +528,10 @@ function buildStationStair(def, { geometries, materials }) {
       const sz = -midN + side * halfW;
       const rotation = [0, 0, pitch];
       collector.push(barXGeo, ironMat, [midX, midY - 0.14, sz], {
+        rotation,
+        scale: [slopeLen, 0.24, 0.12],
+      });
+      farCollector.push(barXGeo, ironMat, [midX, midY - 0.14, sz], {
         rotation,
         scale: [slopeLen, 0.24, 0.12],
       });
@@ -543,11 +589,13 @@ function buildStationStair(def, { geometries, materials }) {
       const lw = maxLx - minLx;
       const ld = maxLn - minLn;
 
-      collector.pushBox(
-        [(minLx + maxLx) * 0.5, anchorBelow(lz, slabThick), -(minLn + maxLn) * 0.5],
-        [lw, slabThick, ld],
-        ironMat,
-      );
+      const landingPos = [
+        (minLx + maxLx) * 0.5,
+        anchorBelow(lz, slabThick),
+        -(minLn + maxLn) * 0.5,
+      ];
+      collector.pushBox(landingPos, [lw, slabThick, ld], ironMat);
+      farCollector.pushBox(landingPos, [lw, slabThick, ld], ironMat);
 
       // Supporting vertical piers descending from landing underside (lz - slabThick)
       const pierBottom = Number.isFinite(land.groundFloor)
@@ -625,6 +673,7 @@ function buildStationStair(def, { geometries, materials }) {
   return {
     id: def.id ?? 'station-stair',
     instances: collector.instances,
+    farInstances: farCollector.instances,
     instanceCount: collector.instances.length,
   };
 }
@@ -763,6 +812,7 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
   const lanternMat = getSharedMaterial(materials, 'lantern-glow');
 
   const collector = createInstanceCollector(boxGeo);
+  const farCollector = createInstanceCollector(boxGeo);
 
   const minX = Math.min(x0, x1);
   const maxX = Math.max(x0, x1);
@@ -841,7 +891,9 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
 
   // Main iron deck slab and gilded edge trim (offset >= 0.02m outward from deck sides)
   const deckThick = 0.28;
-  collector.pushBox([cx, anchorBelow(floor, deckThick), cz], [dx, deckThick, dn], ironMat);
+  const deckPos = [cx, anchorBelow(floor, deckThick), cz];
+  collector.pushBox(deckPos, [dx, deckThick, dn], ironMat);
+  farCollector.pushBox(deckPos, [dx, deckThick, dn], ironMat);
 
   // Underside longitudinal girders, transverse cross-bracing, and end abutments / piers
   const girderHalfW = Math.max(0.2, width * 0.5 - 0.28);
@@ -852,8 +904,14 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
       collector.push(barXGeo, ironMat, [cx, girderCenterY, cz + side * girderHalfW], {
         scale: [girderLen, 0.34, 0.18],
       });
+      farCollector.push(barXGeo, ironMat, [cx, girderCenterY, cz + side * girderHalfW], {
+        scale: [girderLen, 0.34, 0.18],
+      });
     } else {
       collector.push(barZGeo, ironMat, [cx + side * girderHalfW, girderCenterY, cz], {
+        scale: [0.18, 0.34, girderLen],
+      });
+      farCollector.push(barZGeo, ironMat, [cx + side * girderHalfW, girderCenterY, cz], {
         scale: [0.18, 0.34, girderLen],
       });
     }
@@ -1030,6 +1088,7 @@ function buildTerraceBridge(def, { geometries, materials, terraceBridges = [] })
   return {
     id: def.id ?? 'terrace-bridge',
     instances: collector.instances,
+    farInstances: farCollector.instances,
     instanceCount: collector.instances.length,
   };
 }
@@ -1061,6 +1120,7 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   const lanternMat = getSharedMaterial(materials, 'lantern-glow');
 
   const collector = createInstanceCollector(boxGeo);
+  const farCollector = createInstanceCollector(boxGeo);
 
   const pushPillar = (cx, yBottom, yTop, cz, radiusScale = 1) => {
     const height = Math.max(0.4, yTop - yBottom);
@@ -1083,11 +1143,9 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
 
   // Platform deck slab + luminous gold safety curb recessed 0.02m below stone top
   const deckThick = 0.44;
-  collector.pushBox(
-    [deckCx, anchorBelow(floor, deckThick), deckCz],
-    [deckW, deckThick, deckD],
-    stoneMat,
-  );
+  const deckSlabPos = [deckCx, anchorBelow(floor, deckThick), deckCz];
+  collector.pushBox(deckSlabPos, [deckW, deckThick, deckD], stoneMat);
+  farCollector.pushBox(deckSlabPos, [deckW, deckThick, deckD], stoneMat);
   collector.pushBox(
     [deckCx, anchorRecessedBelow(floor, 0.1, STRUCTURAL_CLEARANCE), deckCz],
     [deckW + 0.18, 0.1, deckD + 0.18],
@@ -1131,16 +1189,22 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
         pz,
         TROLLEY_INFILL_STATION_SPEC.pierRadiusScale,
       );
+      const farColSpan = spanBetween(pierFloor, floor + canopyH);
+      const farColWidth =
+        OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom *
+        2 *
+        TROLLEY_INFILL_STATION_SPEC.canopyColumnRadiusScale;
+      farCollector.push(postGeo, stoneMat, [px, farColSpan.centerY, pz], {
+        scale: [farColWidth, farColSpan.height, farColWidth],
+      });
       const lx = px + Math.sign(deckCx - px) * lanternInwardX;
       const lz = pz + Math.sign(deckCz - pz) * lanternInwardZ;
       pushLantern(lx, canopyLanternY, lz, accent);
     }
   }
-  collector.pushBox(
-    [deckCx, anchorOnTop(floor + canopyH, 0.24), deckCz],
-    [deckW + 0.4, 0.24, deckD + 0.4],
-    stoneMat,
-  );
+  const canopyRoofPos = [deckCx, anchorOnTop(floor + canopyH, 0.24), deckCz];
+  collector.pushBox(canopyRoofPos, [deckW + 0.4, 0.24, deckD + 0.4], stoneMat);
+  farCollector.pushBox(canopyRoofPos, [deckW + 0.4, 0.24, deckD + 0.4], stoneMat);
   collector.pushBox([deckCx, fasciaCenterY, deckCz], [deckW + 0.52, 0.12, deckD + 0.52], trimMat, {
     color: secondary,
   });
@@ -1171,7 +1235,9 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
     const lcx = (lMinX + lMaxX) * 0.5;
     const lcz = -((lMinN + lMaxN) * 0.5);
     const ly = l[4];
-    collector.pushBox([lcx, anchorBelow(ly, 0.32), lcz], [lw, 0.32, ld], stoneMat);
+    const landSlabPos = [lcx, anchorBelow(ly, 0.32), lcz];
+    collector.pushBox(landSlabPos, [lw, 0.32, ld], stoneMat);
+    farCollector.pushBox(landSlabPos, [lw, 0.32, ld], stoneMat);
     collector.pushBox(
       [lcx, anchorRecessedBelow(ly, 0.08, STRUCTURAL_CLEARANCE), lcz],
       [lw + 0.1, 0.08, ld + 0.1],
@@ -1381,6 +1447,7 @@ function buildTrolleyInfillStation(def, { geometries, materials }) {
   return {
     id: def.id ?? 'trolley-infill-station',
     instances: collector.instances,
+    farInstances: farCollector.instances,
     instanceCount: collector.instances.length,
   };
 }
@@ -1402,6 +1469,7 @@ function buildCafeTerrace(def, { geometries, materials }) {
   const beamGeo = getSharedGeometry(geometries, 'beam');
   const lanternGeo = getSharedGeometry(geometries, 'lantern');
   const tableGeo = getSharedGeometry(geometries, 'cafe-table');
+  const postGeo = getSharedGeometry(geometries, 'post-prism');
 
   const stoneMat = getSharedMaterial(materials, 'stone');
   const trimMat = getSharedMaterial(materials, 'trim');
@@ -1419,10 +1487,15 @@ function buildCafeTerrace(def, { geometries, materials }) {
   ];
 
   const collector = createInstanceCollector();
+  const farCollector = createInstanceCollector();
   const pillarHeight = OVERLAY_GEOMETRY_SPECS.pillar.height * CAFE_TERRACE_SPEC.pillarScale[1];
   const pillarCenterY = anchorOnTop(floor, pillarHeight);
   const plinthHeight = OVERLAY_GEOMETRY_SPECS.plinth.height * CAFE_TERRACE_SPEC.plinthScale[1];
   const plinthCenterY = anchorOnTop(floor, plinthHeight);
+  const farPillarW =
+    OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom * 2 * CAFE_TERRACE_SPEC.pillarScale[0];
+  const farPillarD =
+    OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom * 2 * CAFE_TERRACE_SPEC.pillarScale[2];
 
   for (let i = 0; i < corners.length; i++) {
     const [cx, cz] = toWorld(corners[i][0], corners[i][1]);
@@ -1430,6 +1503,10 @@ function buildCafeTerrace(def, { geometries, materials }) {
     collector.push(pillarGeo, stoneMat, [cx, pillarCenterY, cz], {
       rotation: [0, yaw, 0],
       scale: CAFE_TERRACE_SPEC.pillarScale,
+    });
+    farCollector.push(postGeo, stoneMat, [cx, pillarCenterY, cz], {
+      rotation: [0, yaw, 0],
+      scale: [farPillarW, pillarHeight, farPillarD],
     });
 
     collector.push(plinthGeo, stoneMat, [cx, plinthCenterY, cz], {
@@ -1441,10 +1518,16 @@ function buildCafeTerrace(def, { geometries, materials }) {
     const [nx, nz] = toWorld(next[0], next[1]);
     const span = Math.hypot(nx - cx, nz - cz);
     const beamLen = i % 2 === 1 ? Math.max(0.2, span - 0.18) : span;
-    collector.push(beamGeo, trimMat, [(cx + nx) * 0.5, floor + 3.02, (cz + nz) * 0.5], {
-      rotation: [0, -Math.atan2(nz - cz, nx - cx), 0],
+    const beamPos = [(cx + nx) * 0.5, floor + 3.02, (cz + nz) * 0.5];
+    const beamRot = [0, -Math.atan2(nz - cz, nx - cx), 0];
+    collector.push(beamGeo, trimMat, beamPos, {
+      rotation: beamRot,
       scale: [beamLen, 1, 1],
       color: i % 2 === 0 ? accent : secondary,
+    });
+    farCollector.push(beamGeo, stoneMat, beamPos, {
+      rotation: beamRot,
+      scale: [beamLen, 1, 1],
     });
   }
 
@@ -1488,6 +1571,7 @@ function buildCafeTerrace(def, { geometries, materials }) {
   return {
     id: def.id ?? 'cafe-terrace',
     instances: collector.instances,
+    farInstances: farCollector.instances,
     instanceCount: collector.instances.length,
   };
 }
@@ -1516,20 +1600,33 @@ function buildCasaHearth(def, { geometries, materials }) {
   const toWorld = (lx, lz) => localToWorldXZ(x, north, rotY, lx, lz);
 
   const collector = createInstanceCollector(boxGeo);
+  const farCollector = createInstanceCollector(boxGeo);
 
   // Central stone hearth plinth base
   const plinthTop = floor + CASA_HEARTH_SPEC.plinthHeight;
-  collector.push(plinthGeo, stoneMat, [x, anchorOnTop(floor, CASA_HEARTH_SPEC.plinthHeight), z], {
+  const plinthPos = [x, anchorOnTop(floor, CASA_HEARTH_SPEC.plinthHeight), z];
+  collector.push(plinthGeo, stoneMat, plinthPos, {
+    rotation: [0, rotY, 0],
+    scale: CASA_HEARTH_SPEC.plinthScale,
+  });
+  farCollector.push(plinthGeo, stoneMat, plinthPos, {
     rotation: [0, rotY, 0],
     scale: CASA_HEARTH_SPEC.plinthScale,
   });
 
   // Two slender stone framing jambs flanking the hearth opening
+  const farJambW = OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom * 2 * CASA_HEARTH_SPEC.jambScale[0];
+  const farJambD = OVERLAY_GEOMETRY_SPECS.pillar.radiusBottom * 2 * CASA_HEARTH_SPEC.jambScale[2];
   for (const sx of CASA_HEARTH_SPEC.jambOffsetsX) {
     const [px, pz] = toWorld(sx, 0);
-    collector.push(pillarGeo, stoneMat, [px, anchorOnTop(floor, CASA_HEARTH_SPEC.jambHeight), pz], {
+    const jambY = anchorOnTop(floor, CASA_HEARTH_SPEC.jambHeight);
+    collector.push(pillarGeo, stoneMat, [px, jambY, pz], {
       rotation: [0, rotY, 0],
       scale: CASA_HEARTH_SPEC.jambScale,
+    });
+    farCollector.push(postGeo, stoneMat, [px, jambY, pz], {
+      rotation: [0, rotY, 0],
+      scale: [farJambW, CASA_HEARTH_SPEC.jambHeight, farJambD],
     });
   }
 
@@ -1559,6 +1656,10 @@ function buildCasaHearth(def, { geometries, materials }) {
       color,
     });
   }
+  farCollector.push(beamGeo, stoneMat, [x, mantelCenterY, z], {
+    rotation: [0, rotY, 0],
+    scale: [1.6, 0.9, 1.85],
+  });
 
   // Grounded stone ember grate seating the ember brazier onto the plinth (bridges 0.480 -> 0.492)
   const [ex, ez] = toWorld(0, -0.06);
@@ -1586,6 +1687,7 @@ function buildCasaHearth(def, { geometries, materials }) {
   return {
     id: def.id ?? 'casa-hearth',
     instances: collector.instances,
+    farInstances: farCollector.instances,
     instanceCount: collector.instances.length,
   };
 }
@@ -1664,8 +1766,15 @@ export function buildExpansionOverlays(
   let farChunks = 0;
   let culledChunks = 0;
 
+  const LOD_MOVE_THRESHOLD_SQ = 4; // 2 m movement threshold avoids redundant per-frame cell checks
+  let lastLodCamX = Number.NaN;
+  let lastLodCamZ = Number.NaN;
+  let lastLodDist = Number.NaN;
+  let lastCullDist = Number.NaN;
+
   const tempColor = new THREE.Color();
   const tempBox = new THREE.Box3();
+  const tempSphere = new THREE.Sphere();
 
   function addInstanceToRawCells(inst, tier) {
     if (!inst?.geometry || !inst?.material || !inst?.matrix) return false;
@@ -1696,6 +1805,7 @@ export function buildExpansionOverlays(
         gx,
         gz,
         totalInstances: 0,
+        nearInstances: 0,
         buckets: new Map(),
       };
       rawCells.set(cellKey, rawCell);
@@ -1731,33 +1841,93 @@ export function buildExpansionOverlays(
     }
     rawBucket.revision += 1;
     rawCell.totalInstances += 1;
+    if (tier === 'near') rawCell.nearInstances += 1;
     return true;
   }
 
   function computeSpatialCellKeys() {
-    let rawBucketCount = 0;
-    for (const rawCell of rawCells.values()) {
-      rawBucketCount += rawCell.buckets.size;
-    }
-
+    const MAX_MERGED_SPHERE_RADIUS = 120;
     const cellKeyMap = new Map();
-    if (rawBucketCount <= maxChunks) {
-      for (const [key, rawCell] of rawCells) {
-        cellKeyMap.set(key, `${rawCell.gx},${rawCell.gz}`);
+    const cellBounds = new Map();
+    const populatedKeys = [];
+    const sparseKeys = [];
+
+    for (const [key, rawCell] of rawCells) {
+      const bounds = new THREE.Box3().makeEmpty();
+      for (const rb of rawCell.buckets.values()) {
+        if (!rb.bounds.isEmpty()) bounds.union(rb.bounds);
       }
-      return cellKeyMap;
+      cellBounds.set(key, bounds);
+      const effectiveInstances =
+        rawCell.nearInstances > 0 ? rawCell.nearInstances : rawCell.totalInstances;
+      if (effectiveInstances < minCellInstances) {
+        sparseKeys.push(key);
+      } else {
+        populatedKeys.push(key);
+      }
     }
 
     const coords = new Map();
-    for (const [key, rawCell] of rawCells) {
-      if (rawCell.totalInstances < minCellInstances) {
-        coords.set(key, {
-          kx: Math.floor(rawCell.gx / 2),
-          kz: Math.floor(rawCell.gz / 2),
-          level: 1,
-        });
+    const mergedBoundsByPopulated = new Map();
+    for (const key of populatedKeys) {
+      const rawCell = rawCells.get(key);
+      coords.set(key, { kx: rawCell.gx, kz: rawCell.gz, level: 0 });
+      mergedBoundsByPopulated.set(key, cellBounds.get(key).clone());
+    }
+
+    // Merge sparse outlier cells into the best 8-connected adjacent populated cell
+    // even when rawBucketCount <= maxChunks, keeping merged spheres compact (< 120 m).
+    for (const sparseKey of sparseKeys) {
+      const sparseCell = rawCells.get(sparseKey);
+      const sparseBounds = cellBounds.get(sparseKey);
+      const sCx = sparseBounds.isEmpty()
+        ? (sparseCell.gx + 0.5) * cellSize
+        : (sparseBounds.min.x + sparseBounds.max.x) * 0.5;
+      const sCz = sparseBounds.isEmpty()
+        ? (sparseCell.gz + 0.5) * cellSize
+        : (sparseBounds.min.z + sparseBounds.max.z) * 0.5;
+
+      let bestPopKey = null;
+      let bestRadius = Number.POSITIVE_INFINITY;
+      let bestDistSq = Number.POSITIVE_INFINITY;
+
+      for (const popKey of populatedKeys) {
+        const popCell = rawCells.get(popKey);
+        if (Math.abs(popCell.gx - sparseCell.gx) > 1 || Math.abs(popCell.gz - sparseCell.gz) > 1) {
+          continue;
+        }
+        const popBounds = mergedBoundsByPopulated.get(popKey);
+        tempBox.copy(popBounds);
+        if (!sparseBounds.isEmpty()) tempBox.union(sparseBounds);
+        const radius = tempBox.isEmpty() ? 0 : tempBox.getBoundingSphere(tempSphere).radius;
+        if (radius >= MAX_MERGED_SPHERE_RADIUS) continue;
+
+        const pCx = popBounds.isEmpty()
+          ? (popCell.gx + 0.5) * cellSize
+          : (popBounds.min.x + popBounds.max.x) * 0.5;
+        const pCz = popBounds.isEmpty()
+          ? (popCell.gz + 0.5) * cellSize
+          : (popBounds.min.z + popBounds.max.z) * 0.5;
+        const distSq = (pCx - sCx) * (pCx - sCx) + (pCz - sCz) * (pCz - sCz);
+
+        if (
+          radius < bestRadius - 1e-3 ||
+          (Math.abs(radius - bestRadius) <= 1e-3 && distSq < bestDistSq)
+        ) {
+          bestRadius = radius;
+          bestDistSq = distSq;
+          bestPopKey = popKey;
+        }
+      }
+
+      if (bestPopKey) {
+        const targetCell = rawCells.get(bestPopKey);
+        coords.set(sparseKey, { kx: targetCell.gx, kz: targetCell.gz, level: 0 });
+        if (!sparseBounds.isEmpty()) {
+          mergedBoundsByPopulated.get(bestPopKey).union(sparseBounds);
+        }
       } else {
-        coords.set(key, { kx: rawCell.gx, kz: rawCell.gz, level: 0 });
+        coords.set(sparseKey, { kx: sparseCell.gx, kz: sparseCell.gz, level: 0 });
       }
     }
 
@@ -1776,6 +1946,18 @@ export function buildExpansionOverlays(
     };
 
     let mergedCount = countMergedBuckets();
+    if (mergedCount > maxChunks) {
+      for (const sparseKey of sparseKeys) {
+        const c = coords.get(sparseKey);
+        if (c.level === 0) {
+          c.kx = Math.floor(c.kx / 2);
+          c.kz = Math.floor(c.kz / 2);
+          c.level = 1;
+        }
+      }
+      mergedCount = countMergedBuckets();
+    }
+
     while (mergedCount > maxChunks) {
       for (const c of coords.values()) {
         c.kx = Math.floor(c.kx / 2);
@@ -1938,6 +2120,10 @@ export function buildExpansionOverlays(
     }
 
     drawCalls = nearChunks + farChunks + directMeshes.length;
+    lastLodCamX = Number.NaN;
+    lastLodCamZ = Number.NaN;
+    lastLodDist = Number.NaN;
+    lastCullDist = Number.NaN;
   }
 
   function rebuildDirtyChunks() {
@@ -2009,11 +2195,11 @@ export function buildExpansionOverlays(
     syncSpatialCells();
   }
 
-  function updateLod(cameraPosition, graphicsSettings) {
-    if (!cameraPosition || spatialCells.length === 0) return;
+  function updateLod(cameraPosition, graphicsSettings, { force = false } = {}) {
+    if (!cameraPosition || spatialCells.length === 0) return false;
     const camX = cameraPosition.x;
     const camZ = cameraPosition.z;
-    if (!Number.isFinite(camX) || !Number.isFinite(camZ)) return;
+    if (!Number.isFinite(camX) || !Number.isFinite(camZ)) return false;
 
     const lodPreset = resolveOverlayLodPreset(graphicsSettings);
     const cullDist = Number.isFinite(lodPreset.overlayCullDistance)
@@ -2023,6 +2209,18 @@ export function buildExpansionOverlays(
       ? lodPreset.overlayLodDistance
       : GRAPHICS_PRESETS.high.overlayLodDistance;
     const lodDist = Math.min(rawLodDist, cullDist);
+
+    if (!force && lodDist === lastLodDist && cullDist === lastCullDist) {
+      const moveDx = camX - lastLodCamX;
+      const moveDz = camZ - lastLodCamZ;
+      if (moveDx * moveDx + moveDz * moveDz < LOD_MOVE_THRESHOLD_SQ) {
+        return false;
+      }
+    }
+    lastLodCamX = camX;
+    lastLodCamZ = camZ;
+    lastLodDist = lodDist;
+    lastCullDist = cullDist;
 
     let nextNear = 0;
     let nextFar = 0;
@@ -2095,6 +2293,7 @@ export function buildExpansionOverlays(
     farChunks = nextFar;
     culledChunks = nextCulled;
     drawCalls = nextNear + nextFar + directMeshes.length;
+    return true;
   }
 
   function mount(defs) {
@@ -2211,6 +2410,10 @@ export function buildExpansionOverlays(
       nearChunks = 0;
       farChunks = 0;
       culledChunks = 0;
+      lastLodCamX = Number.NaN;
+      lastLodCamZ = Number.NaN;
+      lastLodDist = Number.NaN;
+      lastCullDist = Number.NaN;
     },
   };
 }

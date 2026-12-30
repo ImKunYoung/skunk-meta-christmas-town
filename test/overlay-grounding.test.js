@@ -135,7 +135,7 @@ function extractBucketBounds(built) {
   const scale = new THREE.Vector3();
   const out = [];
   for (const mesh of built.group.children) {
-    if (!mesh.isBatchedMesh) continue;
+    if (!mesh.isBatchedMesh || mesh.name.endsWith('_far')) continue;
     const matHex = mesh.material.color.getHex();
     const isLantern = mesh.material.emissiveIntensity === 1.25;
     const isTrim = !isLantern && mesh.material.emissive.getHex() === 0x3a2040;
