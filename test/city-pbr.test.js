@@ -74,10 +74,10 @@ test('configurePbrTexture sets sRGB vs NoColorSpace, trilinear mipmaps, repeat w
   assert.equal(normal.colorSpace, THREE.NoColorSpace);
   assert.equal(normal.anisotropy, 8);
 
-  assert.equal(clampTextureAnisotropy(getGraphicsPreset('low').maxAnisotropy, cap16Renderer), 1);
-  assert.equal(clampTextureAnisotropy(getGraphicsPreset('medium').maxAnisotropy, cap16Renderer), 4);
-  assert.equal(clampTextureAnisotropy(getGraphicsPreset('high').maxAnisotropy, cap16Renderer), 8);
-  assert.equal(clampTextureAnisotropy(getGraphicsPreset('high').maxAnisotropy, cap2Renderer), 2);
+  assert.equal(clampTextureAnisotropy(getGraphicsPreset('low').anisotropy, cap16Renderer), 2);
+  assert.equal(clampTextureAnisotropy(getGraphicsPreset('medium').anisotropy, cap16Renderer), 4);
+  assert.equal(clampTextureAnisotropy(getGraphicsPreset('high').anisotropy, cap16Renderer), 8);
+  assert.equal(clampTextureAnisotropy(getGraphicsPreset('high').anisotropy, cap2Renderer), 2);
 });
 
 test('createCityPbrManager applies shared PBR texture sets, updates anisotropy across presets, and disposes textures', async () => {

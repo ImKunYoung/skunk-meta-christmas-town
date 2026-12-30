@@ -37,6 +37,11 @@ import {
   createWonderlandFireflies,
 } from './particles.js';
 import {
+  applyObjectTextureFiltering,
+  clampAnisotropy,
+  getRendererMaxAnisotropy,
+} from './texture-filtering.js';
+import {
   shouldShowVoiceRangeHalo,
   VOICE_HALO_INNER_RADIUS,
   VOICE_HALO_OUTER_RADIUS,
@@ -736,7 +741,6 @@ export function firmament() {
     depthTest: true,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
-    toneMapped: false,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
   mesh.renderOrder = 1000;
@@ -766,6 +770,8 @@ export function createLazyPresentationScreens(scene, options = {}) {
       console.error('Could not load presentation screens:', error);
     },
     deferOffscreen = false,
+    getAnisotropy = null,
+    anisotropy,
   } = options;
 
   let instance = null;
@@ -778,10 +784,16 @@ export function createLazyPresentationScreens(scene, options = {}) {
   let hasPendingActiveSpot = false;
   let pendingTokenProvider = null;
   let hasPendingTokenProvider = false;
+  let pendingAnisotropy = anisotropy;
+  let hasPendingAnisotropy = false;
   const pendingOps = [];
 
   function replayBufferedState() {
     if (!instance) return;
+    if (hasPendingAnisotropy) {
+      hasPendingAnisotropy = false;
+      instance.setAnisotropy?.(pendingAnisotropy);
+    }
     if (hasPendingViewer) {
       hasPendingViewer = false;
       instance.setViewer?.(pendingViewer);
@@ -810,7 +822,17 @@ export function createLazyPresentationScreens(scene, options = {}) {
           const initialMounts = hasPendingMounts ? pendingMounts : undefined;
           hasPendingMounts = false;
           pendingMounts = undefined;
-          instance = mod.createPresentationScreens(scene, initialMounts, { deferOffscreen });
+          const screenOpts = { deferOffscreen };
+          if (typeof getAnisotropy === 'function') {
+            screenOpts.getAnisotropy = getAnisotropy;
+          }
+          if (hasPendingAnisotropy) {
+            screenOpts.anisotropy = pendingAnisotropy;
+            hasPendingAnisotropy = false;
+          } else if (Number.isFinite(anisotropy)) {
+            screenOpts.anisotropy = anisotropy;
+          }
+          instance = mod.createPresentationScreens(scene, initialMounts, screenOpts);
           if (hasPendingTokenProvider) {
             instance.setSessionTokenProvider(pendingTokenProvider);
             hasPendingTokenProvider = false;
@@ -884,6 +906,14 @@ export function createLazyPresentationScreens(scene, options = {}) {
         void ensureScreens();
       }
     },
+    setAnisotropy(nextAnisotropy) {
+      if (instance) {
+        return instance.setAnisotropy?.(nextAnisotropy) ?? 0;
+      }
+      pendingAnisotropy = nextAnisotropy;
+      hasPendingAnisotropy = true;
+      return 0;
+    },
     refreshLocale() {
       if (instance) {
         instance.refreshLocale();
@@ -919,7 +949,7 @@ function makePrng(seed) {
   };
 }
 
-function driftingPetals() {
+export function driftingPetals() {
   const size = 1800;
   const points = new Float32Array(size * 3);
   const seeds = new Float32Array(size);
@@ -958,6 +988,7 @@ function driftingPetals() {
       float l = length(gl_PointCoord-.5);
       vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
       gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
+      #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`,
     transparent: true,
@@ -1042,6 +1073,9 @@ export function createWorld(canvas, names, initialGraphics) {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, graphics.pixelRatioCap));
   }
   applyPixelRatio();
+  const maxAnisotropy = getRendererMaxAnisotropy(renderer);
+  let effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, maxAnisotropy);
+  const surfaceTextureTargets = new Set();
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   let cityStats = { batches: 0, nodes: 0 };
@@ -1056,6 +1090,8 @@ export function createWorld(canvas, names, initialGraphics) {
     pixelRatio: renderer.getPixelRatio(),
     graphicsPreset: graphics.preset,
     bloom: graphics.bloom,
+    anisotropy: effectiveAnisotropy,
+    maxAnisotropy,
     voiceRangeHalo: getVoiceRangeHaloState(),
   });
 
@@ -1089,7 +1125,10 @@ export function createWorld(canvas, names, initialGraphics) {
   const fireflies = createWonderlandFireflies();
   scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
 
-  const screens = createLazyPresentationScreens(scene, { deferOffscreen: true });
+  const screens = createLazyPresentationScreens(scene, {
+    deferOffscreen: true,
+    getAnisotropy: () => effectiveAnisotropy,
+  });
   let voiceRangeHalo = null;
   let voiceRangeState = {
     micState: 'off',
@@ -1213,6 +1252,14 @@ export function createWorld(canvas, names, initialGraphics) {
     npcSystem?.setDensity(graphics.particleDensity);
   }
   applyParticleDensity();
+
+  function applyTextureFiltering() {
+    effectiveAnisotropy = clampAnisotropy(graphics.anisotropy, maxAnisotropy);
+    screens.setAnisotropy(effectiveAnisotropy);
+    for (const target of surfaceTextureTargets) {
+      applyObjectTextureFiltering(target, effectiveAnisotropy, maxAnisotropy);
+    }
+  }
 
   const outdoorFog = new THREE.Color('#251858');
   const caveFog = new THREE.Color('#123d5c');
@@ -1517,7 +1564,8 @@ export function createWorld(canvas, names, initialGraphics) {
       graphics = resolveGraphicsSettings({ preset: nextPreset, bloom: nextBloom });
       applyPixelRatio();
       applyParticleDensity();
-      cityPbr?.setMaxAnisotropy(graphics.maxAnisotropy);
+      applyTextureFiltering();
+      cityPbr?.setMaxAnisotropy(effectiveAnisotropy);
       if (camera.far !== graphics.drawDistance) {
         camera.far = graphics.drawDistance;
         camera.updateProjectionMatrix();
@@ -1786,7 +1834,7 @@ export function createWorld(canvas, names, initialGraphics) {
         cityPbr?.dispose();
         cityPbr = createCityPbrManager({
           renderer,
-          maxAnisotropy: graphics.maxAnisotropy,
+          maxAnisotropy: effectiveAnisotropy,
           ktx2Loader: ktx2 ?? null,
         });
         await cityPbr.applyToScene(city);
@@ -1798,6 +1846,8 @@ export function createWorld(canvas, names, initialGraphics) {
           },
         });
         freezeStaticMatrices(city);
+        surfaceTextureTargets.add(city);
+        applyObjectTextureFiltering(city, effectiveAnisotropy, maxAnisotropy);
         let batches = 0;
         let nodes = 0;
         city.traverse((obj) => {
