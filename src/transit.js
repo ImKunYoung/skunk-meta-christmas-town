@@ -131,6 +131,7 @@ function buildTemplateGeometriesFromParts(parts, bucketKeys) {
     let g;
     if (part.kind === 'box') {
       g = new THREE.BoxGeometry(part.w, part.h, part.d);
+      if (part.rotateX) g.rotateX(part.rotateX);
     } else if (part.kind === 'cylinder') {
       g = new THREE.CylinderGeometry(
         part.radiusTop,
@@ -150,8 +151,8 @@ function buildTemplateGeometriesFromParts(parts, bucketKeys) {
 
 export function getTrolleyTemplateParts() {
   const parts = [];
-  const addBox = (name, w, h, d, x, y, z, bucket) => {
-    parts.push({ name, kind: 'box', w, h, d, x, y, z, bucket });
+  const addBox = (name, w, h, d, x, y, z, bucket, rotateX = 0) => {
+    parts.push({ name, kind: 'box', w, h, d, x, y, z, bucket, rotateX });
   };
   const addCylinder = (
     name,
@@ -264,10 +265,23 @@ export function getTrolleyTemplateParts() {
   addBox('cabin-lower', 2.38, cabinLowerHeight, 4.6, 0, cabinLowerY, 0, 'body');
   addBox('cabin-belt-trim', 2.44, 0.14, 4.7, 0, 1.88, 0, 'trim');
 
-  // Glowing cabin windows along both sides & full-height side pillars reaching roofBottomY (3.230)
+  // Glowing cabin windows along both sides, side window header beams, & full-height side pillars
   const pillarZs = [-1.94, -0.94, 0.06, 1.06, 1.94];
+  const sideHeaderBottomY = 2.86;
+  const sideHeaderTopY = 3.24;
+  const sideHeaderHeight = sideHeaderTopY - sideHeaderBottomY; // 0.380 (closes gap to roof at 3.230)
   for (const sx of [-1.18, 1.18]) {
     const sideLabel = sx < 0 ? 'left' : 'right';
+    addBox(
+      `side-header-${sideLabel}`,
+      0.1,
+      sideHeaderHeight,
+      4.44,
+      sx,
+      (sideHeaderBottomY + sideHeaderTopY) / 2,
+      0,
+      'body',
+    );
     for (const wz of [-1.5, -0.5, 0.5, 1.5]) {
       addBox(`side-window-${sideLabel}-${wz}`, 0.08, 0.96, 0.74, sx, 2.38, wz, 'winGlow');
     }
@@ -337,10 +351,79 @@ export function getTrolleyTemplateParts() {
     addBox(`dest-sign-${endLabel}`, 1.4, 0.26, 0.12, 0, 3.45, sz * 4.1, 'lampGlow');
   }
 
-  // Overhead trolley pantograph & glowing roof bell seated on clerestoryTopY (3.790)
-  addBox('pantograph-mast', 0.12, 0.95, 0.12, 0, 4.15, 0, 'iron');
-  addBox('pantograph-bar', 1.4, 0.1, 0.12, 0, 4.65, 0, 'trim');
+  // Articulated scissor pantograph connecting base insulator (y = 3.790) to collector shoe (y = 4.650)
+  const pantoBaseHeight = 0.08;
+  const pantoBasePivotY = clerestoryTopY + 0.06; // 3.850
+  const pantoKnuckleY = 4.25;
+  const pantoKnuckleZ = 0.38;
+  const pantoTopPivotY = 4.62;
+  const lowerDy = pantoKnuckleY - pantoBasePivotY; // 0.400
+  const lowerLen = Math.hypot(lowerDy, pantoKnuckleZ) + 0.04;
+  const lowerAngle = Math.atan2(pantoKnuckleZ, lowerDy);
+  const upperDy = pantoTopPivotY - pantoKnuckleY; // 0.370
+  const upperLen = Math.hypot(upperDy, pantoKnuckleZ) + 0.04;
+  const upperAngle = Math.atan2(pantoKnuckleZ, upperDy);
+
+  addBox(
+    'pantograph-base',
+    0.56,
+    pantoBaseHeight,
+    0.44,
+    0,
+    clerestoryTopY + pantoBaseHeight / 2,
+    0,
+    'iron',
+  );
+  addBox(
+    'pantograph-lower-rear',
+    0.06,
+    lowerLen,
+    0.06,
+    0,
+    (pantoBasePivotY + pantoKnuckleY) / 2,
+    -pantoKnuckleZ / 2,
+    'iron',
+    -lowerAngle,
+  );
+  addBox(
+    'pantograph-lower-front',
+    0.06,
+    lowerLen,
+    0.06,
+    0,
+    (pantoBasePivotY + pantoKnuckleY) / 2,
+    pantoKnuckleZ / 2,
+    'iron',
+    lowerAngle,
+  );
+  addBox(
+    'pantograph-upper-rear',
+    0.06,
+    upperLen,
+    0.06,
+    0,
+    (pantoKnuckleY + pantoTopPivotY) / 2,
+    -pantoKnuckleZ / 2,
+    'iron',
+    upperAngle,
+  );
+  addBox(
+    'pantograph-upper-front',
+    0.06,
+    upperLen,
+    0.06,
+    0,
+    (pantoKnuckleY + pantoTopPivotY) / 2,
+    pantoKnuckleZ / 2,
+    'iron',
+    -upperAngle,
+  );
+  addBox('pantograph-shoe', 1.4, 0.08, 0.14, 0, 4.65, 0, 'trim');
+
+  // Roof bell seated on clerestoryTopY (3.790) inside a mounting yoke at z = 2.6
   const bellHeight = 0.24;
+  const bellZ = 2.6;
+  const yokePostHeight = 0.3;
   addCylinder(
     'roof-bell',
     0.12,
@@ -349,9 +432,22 @@ export function getTrolleyTemplateParts() {
     8,
     0,
     clerestoryTopY + bellHeight / 2,
-    2.6,
+    bellZ,
     'trim',
   );
+  for (const dx of [-0.23, 0.23]) {
+    addBox(
+      `bell-yoke-${dx < 0 ? 'left' : 'right'}`,
+      0.05,
+      yokePostHeight,
+      0.06,
+      dx,
+      clerestoryTopY + yokePostHeight / 2,
+      bellZ,
+      'iron',
+    );
+  }
+  addBox('bell-yoke-top', 0.51, 0.05, 0.06, 0, clerestoryTopY + bellHeight + 0.025, bellZ, 'iron');
 
   // Skeleton Conductor on front deck anchored to deckTopY (0.810)
   const condX = -0.55;
@@ -400,6 +496,18 @@ export function getTrolleyTemplateParts() {
     condZ,
     'iron',
   );
+  for (const dx of [-0.22, 0.22]) {
+    addBox(
+      `conductor-arm-${dx < 0 ? 'left' : 'right'}`,
+      0.09,
+      0.52,
+      0.1,
+      condX + dx,
+      1.6,
+      condZ,
+      'iron',
+    );
+  }
   addBox('conductor-neck', 0.1, neckHeight, 0.1, condX, torsoTopY + neckHeight / 2, condZ, 'ivory');
   addSphere('conductor-head', headRadius, 8, 7, condX, headCenterY, condZ, 'ivory');
   addCylinder('conductor-hat', 0.2, 0.23, 0.14, 8, condX, 2.36, condZ, 'trim');
@@ -432,6 +540,32 @@ export function getGondolaTemplateParts() {
   const addBox = (name, w, h, d, x, y, z, bucket) => {
     parts.push({ name, kind: 'box', w, h, d, x, y, z, bucket });
   };
+  const addCylinder = (
+    name,
+    radiusTop,
+    radiusBottom,
+    height,
+    radialSegments,
+    x,
+    y,
+    z,
+    bucket,
+    rotateZ = 0,
+  ) => {
+    parts.push({
+      name,
+      kind: 'cylinder',
+      radiusTop,
+      radiusBottom,
+      height,
+      radialSegments,
+      x,
+      y,
+      z,
+      bucket,
+      rotateZ,
+    });
+  };
   const addSphere = (name, radius, widthSegments, heightSegments, x, y, z, bucket) => {
     parts.push({
       name,
@@ -454,13 +588,26 @@ export function getGondolaTemplateParts() {
   const floorCenterY = floorTopY - floorHeight / 2; // -4.160
   const lanternRadius = 0.2;
   const lanternCenterY = -2.1;
-  const lanternTopY = lanternCenterY + lanternRadius; // -1.900
-  const rodTopY = roofBottomY + 0.01; // -1.830 (embeds cleanly into cabin roof)
-  const rodBottomY = lanternTopY - 0.01; // -1.910 (embeds cleanly into lantern sphere)
-  const rodHeight = rodTopY - rodBottomY; // 0.080
+  const rodTopY = roofBottomY + 0.02; // -1.820 (embeds cleanly into cabin roof)
+  const rodBottomY = lanternCenterY + 0.1; // -2.000 (embeds cleanly into lantern sphere)
+  const rodHeight = rodTopY - rodBottomY; // 0.180
 
-  // Overhead cable clamp wheel & suspension hanger arm
+  // Overhead cable clamp, cylindrical cable sheaves at z = ±0.38, y = 0.05, & suspension hanger arm
   addBox('cable-clamp', 0.45, 0.32, 1.15, 0, 0.05, 0, 'gold');
+  for (const sz of [-0.38, 0.38]) {
+    addCylinder(
+      `cable-sheave-${sz < 0 ? 'rear' : 'front'}`,
+      0.22,
+      0.22,
+      0.14,
+      12,
+      0,
+      0.05,
+      sz,
+      'iron',
+      Math.PI / 2,
+    );
+  }
   addBox('hanger-arm', 0.14, 1.65, 0.14, 0, -0.82, 0, 'iron');
   // Ornate cabin roof with glowing fairy lights
   addBox('cabin-roof', 2.55, roofHeight, 2.75, 0, roofCenterY, 0, 'cabin');

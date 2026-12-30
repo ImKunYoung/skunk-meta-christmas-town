@@ -62,7 +62,7 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   }
 
   // Temporary primitive geometries must be disposed after merging template buckets
-  const expectedDisposed = (trolleyCount > 0 ? 73 : 0) + (cableLineCount > 0 ? 15 : 0);
+  const expectedDisposed = (trolleyCount > 0 ? 84 : 0) + (cableLineCount > 0 ? 17 : 0);
   assert.equal(
     disposedTempCount,
     expectedDisposed,
@@ -200,14 +200,14 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
     assert.equal(tmpColor.getHex(), trolleySpecs[i].trim);
   }
 
-  // Verify exact per-trolley triangle count (8 instanced buckets + 1 stripe bucket = 1,400)
+  // Verify exact per-trolley triangle count (8 instanced buckets + 1 stripe bucket = 1,532)
   const trolleyGeometries = new Set([stripeGeo, ...trolleyInstanced.map((im) => im.geometry)]);
   assert.equal(trolleyGeometries.size, 9, 'expected 9 unique template geometries per trolley');
   let trolleyTris = 0;
   for (const g of trolleyGeometries) {
     trolleyTris += countGeometryTriangles(g);
   }
-  assert.equal(trolleyTris, 1400, 'each trolley must preserve exact 1,400 triangle count');
+  assert.equal(trolleyTris, 1532, 'each trolley must preserve exact 1,532 triangle count');
 
   // Verify gondola accent buckets share template geometry with distinct per-line materials
   for (let i = 1; i < gondolaAccentInstanced.length; i++) {
@@ -223,7 +223,7 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
     );
   }
 
-  // Verify exact per-gondola triangle count (4 shared instanced buckets + 1 accent bucket = 248)
+  // Verify exact per-gondola triangle count (4 shared instanced buckets + 1 accent bucket = 344)
   const gondolaGeometries = new Set([
     gondolaAccentInstanced[0].geometry,
     ...gondolaSharedInstanced.map((im) => im.geometry),
@@ -233,7 +233,7 @@ test('createTransitSystem instances shared vehicle parts proportionally to confi
   for (const g of gondolaGeometries) {
     gondolaTris += countGeometryTriangles(g);
   }
-  assert.equal(gondolaTris, 248, 'each gondola must preserve exact 248 triangle count');
+  assert.equal(gondolaTris, 344, 'each gondola must preserve exact 344 triangle count');
 });
 
 test('update and getRiderPose perform zero Vector3.clone calls and zero per-call Vector3 allocations', () => {
@@ -2010,13 +2010,17 @@ test('opposing cable car gondolas maintain >= 1.0 m horizontal clearance across 
 test('trolley and gondola templates have zero floating parts, zero wheel embedding, complete pillars, and 0.00 m rider deck float', () => {
   const partToAabb = (p) => {
     if (p.kind === 'box') {
+      const c = Math.abs(Math.cos(p.rotateX ?? 0));
+      const s = Math.abs(Math.sin(p.rotateX ?? 0));
+      const halfY = (p.h * c + p.d * s) / 2;
+      const halfZ = (p.h * s + p.d * c) / 2;
       return {
         minX: p.x - p.w / 2,
         maxX: p.x + p.w / 2,
-        minY: p.y - p.h / 2,
-        maxY: p.y + p.h / 2,
-        minZ: p.z - p.d / 2,
-        maxZ: p.z + p.d / 2,
+        minY: p.y - halfY,
+        maxY: p.y + halfY,
+        minZ: p.z - halfZ,
+        maxZ: p.z + halfZ,
       };
     }
     if (p.kind === 'sphere') {
@@ -2115,9 +2119,16 @@ test('trolley and gondola templates have zero floating parts, zero wheel embeddi
     }
   }
 
-  // Side pillars reach roof bottom (Y = 3.230) and include rear pillar at z = +1.94
+  // Side pillars reach roof bottom (Y = 3.230), include rear pillar at z = +1.94,
+  // and side window header beams close the gap above the side windows up to the roof
   const expectedPillarZs = [-1.94, -0.94, 0.06, 1.06, 1.94];
   for (const side of ['left', 'right']) {
+    const header = trolleyByName.get(`side-header-${side}`);
+    assert.ok(header, `missing side-header-${side}`);
+    assert.ok(
+      header.minY <= 2.87 && header.maxY >= mainRoof.minY,
+      `side-header-${side} [${header.minY}, ${header.maxY}] must close window-to-roof gap`,
+    );
     for (const pz of expectedPillarZs) {
       const pillar = trolleyByName.get(`side-pillar-${side}-${pz}`);
       assert.ok(pillar, `missing side-pillar-${side}-${pz}`);
@@ -2128,33 +2139,67 @@ test('trolley and gondola templates have zero floating parts, zero wheel embeddi
     }
   }
 
-  // Roof bell seated flush on clerestory roof (Y = 3.790)
+  // Articulated scissor pantograph connects base insulator (Y = 3.790) to collector shoe (Y = 4.650)
+  const pantoBase = trolleyByName.get('pantograph-base');
+  const pantoShoe = trolleyByName.get('pantograph-shoe');
+  assert.ok(pantoBase && pantoShoe, 'expected pantograph base insulator and collector shoe');
+  assert.ok(
+    Math.abs(pantoBase.minY - clerestoryRoof.maxY) < 1e-9,
+    `pantograph base (${pantoBase.minY}) must sit on clerestory top (${clerestoryRoof.maxY})`,
+  );
+  assert.ok(
+    pantoShoe.minY <= 4.65 && pantoShoe.maxY >= 4.65,
+    `pantograph shoe [${pantoShoe.minY}, ${pantoShoe.maxY}] must span collector height 4.65`,
+  );
+  for (const strutName of [
+    'pantograph-lower-rear',
+    'pantograph-lower-front',
+    'pantograph-upper-rear',
+    'pantograph-upper-front',
+  ]) {
+    assert.ok(trolleyByName.get(strutName), `missing scissor pantograph strut ${strutName}`);
+  }
+
+  // Roof bell seated flush on clerestory roof (Y = 3.790) inside mounting yoke at z = 2.6
   assert.ok(
     Math.abs(roofBell.minY - clerestoryRoof.maxY) < 1e-9,
     `roof bell bottom (${roofBell.minY}) must sit flush on clerestory top (${clerestoryRoof.maxY})`,
   );
+  for (const yokeName of ['bell-yoke-left', 'bell-yoke-right']) {
+    const yokePost = trolleyByName.get(yokeName);
+    assert.ok(yokePost, `missing ${yokeName}`);
+    assert.ok(
+      Math.abs(yokePost.minY - clerestoryRoof.maxY) < 1e-9,
+      `${yokeName} must attach to clerestory top (${clerestoryRoof.maxY})`,
+    );
+  }
+  const yokeTop = trolleyByName.get('bell-yoke-top');
+  assert.ok(yokeTop && aabbTouches(yokeTop, roofBell), 'bell-yoke-top must frame roof-bell');
 
-  // Conductor boots anchored to wood deck (Y = 0.810) with legs and neck connecting torso to head
+  // Conductor boots anchored to wood deck (Y = 0.810) with legs, arms, and neck connecting torso to head
+  const conductorTorso = trolleyByName.get('conductor-torso');
   for (const side of ['left', 'right']) {
     const boot = trolleyByName.get(`conductor-boot-${side}`);
     const leg = trolleyByName.get(`conductor-leg-${side}`);
-    assert.ok(boot && leg, `expected conductor ${side} boot and leg`);
+    const arm = trolleyByName.get(`conductor-arm-${side}`);
+    assert.ok(boot && leg && arm, `expected conductor ${side} boot, leg, and arm`);
     assert.ok(
       Math.abs(boot.minY - woodDeck.maxY) < 1e-9,
       `conductor ${side} boot must rest on wood deck`,
     );
     assert.ok(Math.abs(leg.minY - boot.maxY) < 1e-9, `conductor ${side} leg must meet boot top`);
     assert.ok(
-      Math.abs(leg.maxY - trolleyByName.get('conductor-torso').minY) < 1e-9,
+      Math.abs(leg.maxY - conductorTorso.minY) < 1e-9,
       `conductor ${side} leg must meet torso bottom`,
+    );
+    assert.ok(
+      aabbTouches(arm, conductorTorso),
+      `conductor ${side} arm must attach to torso shoulder`,
     );
   }
   const neck = trolleyByName.get('conductor-neck');
   assert.ok(neck, 'expected conductor neck');
-  assert.ok(
-    Math.abs(neck.minY - trolleyByName.get('conductor-torso').maxY) < 1e-9,
-    'conductor neck must meet torso top',
-  );
+  assert.ok(Math.abs(neck.minY - conductorTorso.maxY) < 1e-9, 'conductor neck must meet torso top');
   assert.ok(
     neck.maxY >= trolleyByName.get('conductor-head').minY,
     'conductor neck must reach conductor head',
@@ -2206,4 +2251,20 @@ test('trolley and gondola templates have zero floating parts, zero wheel embeddi
     lanternRod.minY <= lantern.maxY,
     'lantern rod must reach interior lantern top (-1.900)',
   );
+
+  // Two cylindrical cable sheaves at z = ±0.38, y = 0.05 engage the overhead cable clamp
+  const cableClamp = gondolaByName.get('cable-clamp');
+  for (const [label, expectedZ] of [
+    ['cable-sheave-rear', -0.38],
+    ['cable-sheave-front', 0.38],
+  ]) {
+    const sheavePart = gondolaParts.find((p) => p.name === label);
+    assert.ok(sheavePart && sheavePart.kind === 'cylinder', `expected cylindrical ${label}`);
+    assert.ok(Math.abs(sheavePart.z - expectedZ) < 1e-9, `${label} must sit at z = ${expectedZ}`);
+    assert.ok(Math.abs(sheavePart.y - 0.05) < 1e-9, `${label} must sit at y = 0.05`);
+    assert.ok(
+      aabbTouches(partToAabb(sheavePart), cableClamp),
+      `${label} must attach to cable-clamp`,
+    );
+  }
 });

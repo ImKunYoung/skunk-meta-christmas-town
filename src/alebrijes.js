@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { alebrijes as alebrijeDefs, clipCameraSegment } from '../shared/navigation.js';
 import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import { applyFresnelRimShader, FRESNEL_RIM_PRESETS } from './fresnel-rim.js';
@@ -162,13 +163,34 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
         );
   const count = specs.length;
 
-  const bodyGeo = new THREE.ConeGeometry(0.42, 2.4, 6);
-  bodyGeo.rotateX(Math.PI / 2);
+  const torsoGeo = new THREE.ConeGeometry(0.42, 2.4, 6);
+  torsoGeo.rotateX(Math.PI / 2);
+  const headGeo = new THREE.SphereGeometry(0.28, 6, 5);
+  headGeo.scale(0.95, 0.9, 1.15);
+  headGeo.translate(0, 0.08, 1.12);
+  const snoutGeo = new THREE.ConeGeometry(0.14, 0.56, 5);
+  snoutGeo.rotateX(Math.PI / 2);
+  snoutGeo.translate(0, 0.04, 1.56);
+  const crestGeo = new THREE.ConeGeometry(0.14, 0.52, 4);
+  crestGeo.rotateX(-0.35);
+  crestGeo.translate(0, 0.36, 0.92);
+  const bodyParts = [torsoGeo, headGeo, snoutGeo, crestGeo];
+  let bodyGeo;
+  try {
+    bodyGeo = mergeGeometries(bodyParts, false);
+    if (!bodyGeo) {
+      throw new Error('Failed to merge alebrije body geometries');
+    }
+  } finally {
+    for (const part of bodyParts) {
+      part.dispose();
+    }
+  }
   const wingGeo = new THREE.BoxGeometry(2.6, 0.08, 1.15);
   wingGeo.translate(1.3, 0, 0);
   const tailGeo = new THREE.ConeGeometry(0.18, 2.2, 5);
   tailGeo.rotateX(-Math.PI / 2);
-  tailGeo.translate(0, 0, -1.9);
+  tailGeo.translate(0, 0, -1.1);
 
   const matA = createAlebrijeMaterial(1.65);
   const matB = createAlebrijeMaterial(1.85);
@@ -432,16 +454,6 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       bodyHelper.updateMatrix();
       bodies.setMatrixAt(i, bodyHelper.matrix);
 
-      tailHelper.rotation.set(
-        Math.sin(time * 3.1 + f.phase) * 0.12,
-        Math.sin(time * 4.4 + f.phase) * 0.24,
-        0,
-      );
-      tailHelper.scale.set(tail[0], tail[1], tail[2]);
-      tailHelper.updateMatrix();
-      childMatrix.multiplyMatrices(bodyHelper.matrix, tailHelper.matrix);
-      tails.setMatrixAt(i, childMatrix);
-
       const flapRate = (f.s.wingBeatRate ?? 5.2) * (1 + swoopBoost * 0.45);
       f.wingPhase = (f.wingPhase + flapRate * dtTime) % (Math.PI * 2);
       const flap = Math.sin(f.wingPhase) * (0.58 + swoopBoost * 0.14);
@@ -456,6 +468,20 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       wingHelper.updateMatrix();
       childMatrix.multiplyMatrices(bodyHelper.matrix, wingHelper.matrix);
       wings.setMatrixAt(i * 2 + 1, childMatrix);
+
+      // Pivot tail at body rear (0, 0, -1.2 * body[2]) in uniform-scaled body frame to prevent shear.
+      bodyHelper.scale.set(scale, scale, scale);
+      bodyHelper.updateMatrix();
+      tailHelper.position.set(0, 0, -1.2 * body[2]);
+      tailHelper.rotation.set(
+        Math.sin(time * 3.1 + f.phase) * 0.12,
+        Math.sin(time * 4.4 + f.phase) * 0.24,
+        0,
+      );
+      tailHelper.scale.set(tail[0], tail[1], tail[2]);
+      tailHelper.updateMatrix();
+      childMatrix.multiplyMatrices(bodyHelper.matrix, tailHelper.matrix);
+      tails.setMatrixAt(i, childMatrix);
     }
 
     bodies.instanceMatrix.needsUpdate = true;
