@@ -1570,4 +1570,106 @@ export const NPC_DIALOGUE_EN = {
         'Watch the glow above the eastern viaduct—an Alebrije just swooped right past the Ciudad Baja platform!',
     },
   },
+  'npc-station-mirador-velas': {
+    lines: [
+      'All aboard at Estación Mirador Velas! Our northern ridge platform gazes out over the golden candles of Gran Panteón.',
+      'Wait right here on the deck and the next trolley will carry you westward toward the northwest cliff or east to the sanctuary.',
+      'Take a moment by the railing—the summit lanterns and candlelit terraces shimmer together from this height.',
+    ],
+    context: {
+      repeat:
+        'Back on the Mirador Velas platform? Step clear of the track—the next trolley bell is echoing across the northern ridge!',
+      district:
+        'Estación Mirador Velas crowns the high northern trolley span directly above the candle sanctuary and starlight arches.',
+      discovered:
+        'You have already uncovered so many high-altitude landmarks—riding the northern crest from Velas completes the vista!',
+      alebrije:
+        'Look above the northern canopy—an Alebrije is drifting right past the Mirador Velas lanterns!',
+    },
+  },
+  'npc-station-terrazas-oeste': {
+    lines: [
+      'Welcome to Estación Terrazas Oeste! This hillside platform links the western terraces directly to the elevated trolley ring.',
+      'Have your ticket ready on the boarding deck—our trolley glides smoothly from here toward Puerta Sur and the western market.',
+      'If you feel like exploring on foot, the nearby staircases wind straight down toward the Lower City and West Hills.',
+    ],
+    context: {
+      repeat:
+        'Catching another ride from Terrazas Oeste? Right on schedule—our next car is rounding the southwest curve!',
+      district:
+        'Estación Terrazas Oeste perches above the southwestern hillside, connecting the terraced neighborhoods to the sky loop.',
+      discovered:
+        'Your exploration journal spans the entire town—hopping aboard at Terrazas Oeste is the smoothest way to revisit your favorites!',
+      alebrije:
+        'Watch the twilight over the western slope—an Alebrije just banked right alongside our Terrazas Oeste platform!',
+    },
+  },
+  'npc-casa-w2-hearth': {
+    lines: [
+      'Welcome into our West Terrace 2 Hearth Casa! Step out of the evening breeze and warm your hands beside the amber fire.',
+      'From this lower hillside terrace, the lantern light from the western avenues drifts right up to our doorway.',
+      'Take a quiet pause on the hearth bench before climbing onward to the higher western skywalks.',
+    ],
+    context: {
+      repeat:
+        'Back in our West Terrace 2 parlor? The hearth embers are glowing steady and the doorway lanterns are freshly lit!',
+      district:
+        'West Terrace 2 Hearth Casa offers a cozy lower-tier refuge just above the western plaza stairways.',
+      discovered:
+        'You have wandered far across Coco Town—I am delighted our lower western hearth made it into your journal!',
+      alebrije:
+        'Glance out past the doorway—an Alebrije just trailed glowing sparks across the West Hills outside!',
+    },
+  },
+  'npc-casa-e2-hearth': {
+    lines: [
+      'Come inside East Terrace 2 Hearth Casa! A warm fire and fresh cinnamon Café de Olla are waiting by the hearth.',
+      'Neighbors strolling between Estación Central and the eastern hillside stairs often stop here to trade festival stories.',
+      'Rest a moment on our wooden bench before exploring the upper eastern terraces and clock alley.',
+    ],
+    context: {
+      repeat:
+        'Stopped by our East Terrace 2 hearth again? Pull up a seat—the embers are crackling bright for you!',
+      district:
+        'East Terrace 2 Hearth Casa nestles on the lower eastern hillside, greeting climbers with warm hearthlight.',
+      discovered:
+        'With so many landmarks already discovered, you have earned a peaceful cup by our eastern hearth!',
+      alebrije:
+        'Listen near the threshold—an Alebrije just swept its luminous wings above the lower East Hills!',
+    },
+  },
+  'npc-casa-alebrijes-hearth': {
+    lines: [
+      'Welcome to the Alebrije Trail Hearth Parlor! Travelers following Sendero de los Alebrijes gather here to share sightings.',
+      'I lay fresh marigold petals near the hearth so the warm scent drifts out onto the winding hillside trail.',
+      'Rest on the hearth bench for a spell, then step outside to watch neon wings glide overhead.',
+    ],
+    context: {
+      repeat:
+        'Back from Sendero de los Alebrijes? Warm up by our hearth and tell me which glowing wings you spotted!',
+      district:
+        'Alebrije Trail Hearth Parlor sits tucked beside the curving western trail where spirit guides soar closest.',
+      discovered:
+        'An explorer with keen eyes! Finding this tucked-away trail parlor proves you follow every winding path.',
+      alebrije:
+        'Look through the open door—an Alebrije is hovering right above Sendero de los Alebrijes outside!',
+    },
+  },
+  'npc-casa-panteon-hearth': {
+    lines: [
+      'Welcome to the Panteón Road Hearth Shrine—a quiet candlelit shelter along Camino del Panteón.',
+      'Pilgrims walking up toward Gran Panteón de las Velas pause by this hearth to light a remembrance candle.',
+      'Sit gently on the shrine bench and listen to the distant violin notes drifting down the candle road.',
+    ],
+    context: {
+      repeat:
+        'Returning to our Panteón Road shrine? Every candle you kindled beside the hearth still burns bright.',
+      district:
+        'Panteón Road Hearth Shrine watches quietly over the winding northern promenade leading to the candle sanctuary.',
+      discovered:
+        'You have walked nearly every avenue in Coco Town—may this peaceful candlelit hearth bless the rest of your journey.',
+      alebrije:
+        'Step to the doorway and gaze upward—an Alebrije is gliding softly over Camino del Panteón!',
+    },
+  },
 };

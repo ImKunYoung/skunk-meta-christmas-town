@@ -43,6 +43,7 @@ import {
   MEETING_WHITEBOARD_MAX_ITEMS,
   MEETING_WHITEBOARD_MAX_PAGES,
   MEETING_WHITEBOARD_MAX_STROKES,
+  MEETING_WHITEBOARD_VIEWPORT_SYNC_MIN_INTERVAL_MS,
   normalizeMeetingDeckTitle,
   normalizeMeetingSlideText,
   normalizeMeetingWhiteboardPageTitle,
@@ -57,6 +58,7 @@ import {
   validateMeetingWhiteboardItem,
   validateMeetingWhiteboardItemPatch,
   validateMeetingWhiteboardStroke,
+  validateMeetingWhiteboardViewport,
   validatePollDraft,
   validateTextSlideDeck,
 } from '../shared/meeting.js';
@@ -2944,6 +2946,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function broadcastMeetingWhiteboardViewport(spot, authorSocket, peer, viewport) {
+      if (!spot || players.size === 0) return;
+      const data = Buffer.from(
+        JSON.stringify({
+          type: 'meeting_whiteboard',
+          action: 'viewport_sync',
+          spotId: spot.id,
+          viewport,
+          actorId: peer.player.id,
+          actorName: peer.player.name,
+        }),
+        'utf8',
+      );
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket === authorSocket) continue;
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        if (!isPeerAdmittedToMeetingSpot(spot.id, targetPeer.player.id)) continue;
+        if (!isPlayerInMeetingNoteRadius(targetPeer.player, spot)) continue;
+        send(targetSocket, data);
+      }
+    }
+
     function syncMeetingWhiteboardsForPeer(socket, peer) {
       if (socket.readyState !== WebSocket.OPEN) return;
       const { player, syncedWhiteboardRevisions, pendingWhiteboardSyncs } = peer;
@@ -4194,6 +4218,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
         blockedIds,
+        lastWhiteboardViewportSyncAt: 0,
         mic: false,
         typing: false,
         typingTo: null,
@@ -5537,6 +5562,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         action !== 'undo' &&
         action !== 'redo' &&
         action !== 'clear' &&
+        action !== 'viewport_sync' &&
         action !== 'page_add' &&
         action !== 'page_rename' &&
         action !== 'page_delete' &&
@@ -5566,6 +5592,22 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
       const { spot } = auth;
+
+      if (action === 'viewport_sync') {
+        const validated = validateMeetingWhiteboardViewport(message.viewport);
+        if (!validated.ok) return;
+        const nowMs = Date.now();
+        if (
+          nowMs - (peer.lastWhiteboardViewportSyncAt ?? 0) <
+          MEETING_WHITEBOARD_VIEWPORT_SYNC_MIN_INTERVAL_MS
+        ) {
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        peer.lastWhiteboardViewportSyncAt = nowMs;
+        broadcastMeetingWhiteboardViewport(spot, socket, peer, validated.viewport);
+        return;
+      }
 
       const board = ensureMeetingWhiteboardPages(
         meetingWhiteboards[spot.id] ?? createEmptyMeetingWhiteboard(),

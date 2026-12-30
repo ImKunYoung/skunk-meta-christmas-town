@@ -853,63 +853,65 @@ test('production build emits a pruned district JSON asset and excludes district.
       `expected an emitted JS chunk to reference ${dracoWrapperFiles[0]}`,
     );
 
-    // MediaPipe selfie-segmentation assets must be emitted in a deterministic hashed directory
+    // MediaPipe tasks-vision assets must be emitted in a deterministic hashed directory
     // and that exact base path must be injected into the built webcam-blur chunk.
     assert.equal(
-      assetFiles.includes('selfie-segmentation'),
+      assetFiles.includes('tasks-vision'),
       false,
-      'production build must not emit unhashed assets/selfie-segmentation/ directory',
+      'production build must not emit unhashed assets/tasks-vision/ directory',
     );
-    const selfieSegmentationDirs = assetFiles.filter((name) =>
-      /^selfie-segmentation-[0-9a-f]{8}$/.test(name),
-    );
+    const tasksVisionDirs = assetFiles.filter((name) => /^tasks-vision-[0-9a-f]{8}$/.test(name));
     assert.equal(
-      selfieSegmentationDirs.length,
+      tasksVisionDirs.length,
       1,
-      `expected 1 hashed selfie-segmentation-<hash> directory, found ${selfieSegmentationDirs.join(', ')}`,
+      `expected 1 hashed tasks-vision-<hash> directory, found ${tasksVisionDirs.join(', ')}`,
     );
-    const selfieSegmentationDir = selfieSegmentationDirs[0];
-    const expectedSelfieFiles = [
-      'selfie_segmentation.binarypb',
-      'selfie_segmentation.js',
-      'selfie_segmentation_landscape.tflite',
-      'selfie_segmentation_solution_simd_wasm_bin.data',
-      'selfie_segmentation_solution_simd_wasm_bin.js',
-      'selfie_segmentation_solution_simd_wasm_bin.wasm',
-      'selfie_segmentation_solution_wasm_bin.js',
-      'selfie_segmentation_solution_wasm_bin.wasm',
+    const tasksVisionDir = tasksVisionDirs[0];
+    const expectedTasksVisionFiles = [
+      'selfie_segmenter_landscape.tflite',
+      'vision_wasm_internal.js',
+      'vision_wasm_internal.wasm',
     ];
-    const emittedSelfieFiles = (await readdir(path.join(assetsDir, selfieSegmentationDir))).sort();
+    const emittedTasksVisionFiles = (await readdir(path.join(assetsDir, tasksVisionDir))).sort();
     assert.deepEqual(
-      emittedSelfieFiles,
-      expectedSelfieFiles,
-      `expected all 8 selfie-segmentation files in assets/${selfieSegmentationDir}/`,
+      emittedTasksVisionFiles,
+      expectedTasksVisionFiles,
+      `expected all 3 tasks-vision files in assets/${tasksVisionDir}/`,
     );
-    const selfieSrcDir = path.join(rootDir, 'node_modules/@mediapipe/selfie_segmentation');
-    const selfieHash = createHash('sha256');
-    for (const fileName of expectedSelfieFiles) {
-      selfieHash.update(fileName);
-      selfieHash.update('\0');
-      selfieHash.update(await readFile(path.join(selfieSrcDir, fileName)));
-      selfieHash.update('\0');
+    const tasksVisionSrcDirs = {
+      'selfie_segmenter_landscape.tflite': path.join(rootDir, 'src/assets/tasks-vision'),
+      'vision_wasm_internal.js': path.join(rootDir, 'node_modules/@mediapipe/tasks-vision/wasm'),
+      'vision_wasm_internal.wasm': path.join(rootDir, 'node_modules/@mediapipe/tasks-vision/wasm'),
+    };
+    const tasksVisionHash = createHash('sha256');
+    for (const fileName of expectedTasksVisionFiles) {
+      tasksVisionHash.update(fileName);
+      tasksVisionHash.update('\0');
+      tasksVisionHash.update(await readFile(path.join(tasksVisionSrcDirs[fileName], fileName)));
+      tasksVisionHash.update('\0');
     }
     assert.equal(
-      selfieSegmentationDir,
-      `selfie-segmentation-${selfieHash.digest('hex').slice(0, 8)}`,
-      'selfie-segmentation directory hash must match deterministic SHA-256 over sorted filenames and contents',
+      tasksVisionDir,
+      `tasks-vision-${tasksVisionHash.digest('hex').slice(0, 8)}`,
+      'tasks-vision directory hash must match deterministic SHA-256 over sorted filenames and contents',
     );
-    const expectedSelfieBase = `/assets/${selfieSegmentationDir}/`;
+    const expectedTasksVisionBase = `/assets/${tasksVisionDir}/`;
     const webcamBlurBundleName = assetFiles.find((name) => /^webcam-blur-.*\.js$/.test(name));
     assert.ok(webcamBlurBundleName, `expected webcam-blur-*.js chunk in ${assetsDir}`);
     const webcamBlurJs = await readFile(path.join(assetsDir, webcamBlurBundleName), 'utf8');
     assert.ok(
-      webcamBlurJs.includes(expectedSelfieBase),
-      `expected ${webcamBlurBundleName} to embed hashed base path ${expectedSelfieBase}`,
+      webcamBlurJs.includes(expectedTasksVisionBase),
+      `expected ${webcamBlurBundleName} to embed hashed base path ${expectedTasksVisionBase}`,
     );
     assert.equal(
-      webcamBlurJs.includes('/assets/selfie-segmentation/'),
+      webcamBlurJs.includes('/assets/tasks-vision/'),
       false,
-      `${webcamBlurBundleName} must not embed unhashed /assets/selfie-segmentation/ fallback in production build`,
+      `${webcamBlurBundleName} must not embed unhashed /assets/tasks-vision/ fallback in production build`,
+    );
+    assert.equal(
+      webcamBlurJs.includes('odml.pa.googleapis.com'),
+      false,
+      `${webcamBlurBundleName} must not embed external odml.pa.googleapis.com telemetry endpoint`,
     );
   } finally {
     await rm(outDir, { recursive: true, force: true });

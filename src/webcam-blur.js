@@ -1,11 +1,12 @@
+import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
 import { normalizeWebcamBlurMode } from '../shared/webcam.js';
 import { getWebcamVideoProfile, stopWebcamStream } from './webcam.js';
 
-const SELFIE_SEGMENTATION_ASSET_BASE =
-  typeof __SELFIE_SEGMENTATION_ASSET_BASE__ === 'string' && __SELFIE_SEGMENTATION_ASSET_BASE__
-    ? __SELFIE_SEGMENTATION_ASSET_BASE__
-    : '/assets/selfie-segmentation/';
-const SELFIE_SEGMENTATION_SCRIPT_URL = `${SELFIE_SEGMENTATION_ASSET_BASE}selfie_segmentation.js`;
+const TASKS_VISION_ASSET_BASE =
+  typeof __TASKS_VISION_ASSET_BASE__ === 'string' && __TASKS_VISION_ASSET_BASE__
+    ? __TASKS_VISION_ASSET_BASE__
+    : '/assets/tasks-vision/';
+const SELFIE_SEGMENTER_MODEL_FILE = 'selfie_segmenter_landscape.tflite';
 const INIT_TIMEOUT_MS = 12_000;
 const BLUR_CANVAS_SCALE = 0.25;
 const DUPLICATE_FRAME_RETRY_MS = 16;
@@ -16,79 +17,73 @@ export const WEBCAM_BLUR_RADIUS_PX = Object.freeze({
   strong: 16,
 });
 
-let selfieSegmentationCtorPromise = null;
-
-function resolveGlobalSelfieSegmentation(win) {
-  return win?.SelfieSegmentation ?? globalThis?.SelfieSegmentation ?? null;
+function normalizeAssetBaseUrl(assetBaseUrl = TASKS_VISION_ASSET_BASE) {
+  const base =
+    typeof assetBaseUrl === 'string' && assetBaseUrl.trim()
+      ? assetBaseUrl.trim()
+      : TASKS_VISION_ASSET_BASE;
+  return base.endsWith('/') ? base : `${base}/`;
 }
 
-export function loadSelfieSegmentationCtor({
-  doc = typeof document !== 'undefined' ? document : null,
-  win = typeof window !== 'undefined' ? window : null,
-  scriptUrl = SELFIE_SEGMENTATION_SCRIPT_URL,
+export async function defaultCreateSegmenter({
+  assetBaseUrl = TASKS_VISION_ASSET_BASE,
+  filesetResolver = FilesetResolver,
+  imageSegmenterClass = ImageSegmenter,
 } = {}) {
-  const existing = resolveGlobalSelfieSegmentation(win);
-  if (typeof existing === 'function') {
-    return Promise.resolve(existing);
-  }
-  if (selfieSegmentationCtorPromise) {
-    return selfieSegmentationCtorPromise;
-  }
-  if (!doc || typeof doc.createElement !== 'function') {
-    return Promise.reject(new Error('selfie_segmentation_dom_unavailable'));
-  }
+  const normalizedBase = normalizeAssetBaseUrl(assetBaseUrl);
+  const wasmBase = normalizedBase.replace(/\/+$/, '') || '/assets/tasks-vision';
+  const modelAssetPath = `${normalizedBase}${SELFIE_SEGMENTER_MODEL_FILE}`;
+  const vision = await filesetResolver.forVisionTasks(wasmBase);
 
-  selfieSegmentationCtorPromise = new Promise((resolve, reject) => {
-    const script = doc.createElement('script');
-    script.src = scriptUrl;
-    script.async = true;
-    const cleanup = () => {
-      script.onload = null;
-      script.onerror = null;
-    };
-    script.onload = () => {
-      cleanup();
-      const ctor = resolveGlobalSelfieSegmentation(win);
-      if (typeof ctor === 'function') {
-        resolve(ctor);
-      } else {
-        selfieSegmentationCtorPromise = null;
-        reject(new Error('selfie_segmentation_ctor_missing'));
+  const buildOptions = (delegate) => ({
+    baseOptions: {
+      modelAssetPath,
+      delegate,
+    },
+    runningMode: 'VIDEO',
+    outputCategoryMask: false,
+    outputConfidenceMasks: true,
+  });
+
+  try {
+    return await imageSegmenterClass.createFromOptions(vision, buildOptions('GPU'));
+  } catch {
+    return imageSegmenterClass.createFromOptions(vision, buildOptions('CPU'));
+  }
+}
+
+function closeSegmentationResult(result) {
+  if (!result || typeof result !== 'object') return;
+  if (typeof result.close === 'function') {
+    try {
+      result.close();
+    } catch {
+      // Ignore mask disposal errors.
+    }
+    return;
+  }
+  if (Array.isArray(result.confidenceMasks)) {
+    for (const mask of result.confidenceMasks) {
+      try {
+        mask?.close?.();
+      } catch {
+        // Ignore mask disposal errors.
       }
-    };
-    script.onerror = () => {
-      cleanup();
-      selfieSegmentationCtorPromise = null;
-      reject(new Error('selfie_segmentation_script_load_failed'));
-    };
-    (doc.head ?? doc.documentElement ?? doc.body)?.appendChild?.(script);
-  });
-
-  return selfieSegmentationCtorPromise;
+    }
+  }
+  try {
+    result.categoryMask?.close?.();
+  } catch {
+    // Ignore mask disposal errors.
+  }
 }
 
-export function resetSelfieSegmentationLoaderForTests() {
-  selfieSegmentationCtorPromise = null;
-}
-
-async function defaultCreateSegmenter({
-  assetBaseUrl = SELFIE_SEGMENTATION_ASSET_BASE,
-  doc = typeof document !== 'undefined' ? document : null,
-  win = typeof window !== 'undefined' ? window : null,
-} = {}) {
-  const SelfieSegmentation = await loadSelfieSegmentationCtor({
-    doc,
-    win,
-    scriptUrl: `${assetBaseUrl}selfie_segmentation.js`,
-  });
-  const segmenter = new SelfieSegmentation({
-    locateFile: (file) => `${assetBaseUrl}${file}`,
-  });
-  segmenter.setOptions({
-    modelSelection: 1,
-    selfieMode: false,
-  });
-  return segmenter;
+function selectPersonConfidenceMask(result) {
+  const masks = result?.confidenceMasks;
+  if (!Array.isArray(masks) || masks.length === 0) return null;
+  // SelfieSegmenter (landscape) outputs either 1 confidence mask (person) or 2 masks
+  // ([background, person]); select the person mask in both cases.
+  return masks.length > 1 ? (masks[1] ?? null) : (masks[0] ?? null);
 }
 
 function waitForVideoReady(video, timeoutMs = 4000) {
@@ -154,11 +149,15 @@ export function createWebcamBlurProcessor({
   let outputCtx = null;
   let blurCanvas = null;
   let blurCtx = null;
+  let maskCanvas = null;
+  let maskCtx = null;
+  let maskImageData = null;
   let outputStream = null;
   let timerId = null;
   let vfcId = null;
   let lastFrameStartMs = null;
   let lastSegmentedVideoTime = null;
+  let lastSegmentTimestampMs = -1;
   let stopped = false;
   let processingFrame = false;
   let firstFrameResolve = null;
@@ -166,6 +165,73 @@ export function createWebcamBlurProcessor({
   let firstFrameSettled = false;
   let webglContextLostHandler = null;
   let webglCanvasListenerTarget = null;
+
+  function nextSegmentTimestampMs(nowMs = getNow()) {
+    const candidate = Math.floor(Number.isFinite(nowMs) ? nowMs : 0);
+    const next = candidate > lastSegmentTimestampMs ? candidate : lastSegmentTimestampMs + 1;
+    lastSegmentTimestampMs = next;
+    return next;
+  }
+
+  function rasterizeConfidenceMask(personMask) {
+    if (!personMask || !maskCanvas || !maskCtx) return null;
+    const maskWidth = Math.floor(Number(personMask.width) || 0);
+    const maskHeight = Math.floor(Number(personMask.height) || 0);
+    if (maskWidth <= 0 || maskHeight <= 0) return null;
+
+    const pixelCount = maskWidth * maskHeight;
+    let floats = null;
+    let bytes = null;
+    if (typeof personMask.getAsFloat32Array === 'function') {
+      floats = personMask.getAsFloat32Array();
+    } else if (typeof personMask.getAsUint8Array === 'function') {
+      bytes = personMask.getAsUint8Array();
+    }
+    if (floats && floats.length < pixelCount) floats = null;
+    if (bytes && bytes.length < pixelCount) bytes = null;
+    if (!floats && !bytes) return null;
+
+    if (
+      !maskImageData ||
+      maskCanvas.width !== maskWidth ||
+      maskCanvas.height !== maskHeight ||
+      maskImageData.width !== maskWidth ||
+      maskImageData.height !== maskHeight
+    ) {
+      maskCanvas.width = maskWidth;
+      maskCanvas.height = maskHeight;
+      maskImageData = maskCtx.createImageData(maskWidth, maskHeight);
+    }
+
+    const data = maskImageData.data;
+    if (floats) {
+      for (let i = 0; i < pixelCount; i += 1) {
+        const value = floats[i];
+        data[i * 4 + 3] = value <= 0 ? 0 : value >= 1 ? 255 : (value * 255 + 0.5) | 0;
+      }
+    } else {
+      for (let i = 0; i < pixelCount; i += 1) {
+        data[i * 4 + 3] = bytes[i];
+      }
+    }
+
+    maskCtx.putImageData(maskImageData, 0, 0);
+    return maskCanvas;
+  }
+
+  async function runSegmentationPass(nowMs = getNow()) {
+    const timestampMs = nextSegmentTimestampMs(nowMs);
+    let result = null;
+    try {
+      result = await segmenter.segmentForVideo(sourceVideo, timestampMs);
+      if (stopped) return;
+      const personMask = selectPersonConfidenceMask(result);
+      const alphaMask = rasterizeConfidenceMask(personMask);
+      compositeFrame({ image: sourceVideo, segmentationMask: alphaMask });
+    } finally {
+      closeSegmentationResult(result);
+    }
+  }
 
   function resolveFirstFrame() {
     if (firstFrameSettled) return;
@@ -347,12 +413,13 @@ export function createWebcamBlurProcessor({
       return;
     }
     processingFrame = true;
-    lastFrameStartMs = getNow();
+    const frameNowMs = getNow();
+    lastFrameStartMs = frameNowMs;
     if (currentVideoTime !== null) {
       lastSegmentedVideoTime = currentVideoTime;
     }
     try {
-      await segmenter.send({ image: sourceVideo });
+      await runSegmentationPass(frameNowMs);
     } catch (err) {
       processingFrame = false;
       failAndStop('blur_process_failed', err);
@@ -375,11 +442,20 @@ export function createWebcamBlurProcessor({
 
     outputCanvas = doc.createElement('canvas');
     blurCanvas = doc.createElement('canvas');
+    maskCanvas = doc.createElement('canvas');
     applyCanvasDimensions();
 
     outputCtx = outputCanvas.getContext?.('2d');
     blurCtx = blurCanvas.getContext?.('2d');
-    if (!outputCtx || !blurCtx || typeof outputCanvas.captureStream !== 'function') {
+    maskCtx = maskCanvas.getContext?.('2d');
+    if (
+      !outputCtx ||
+      !blurCtx ||
+      !maskCtx ||
+      typeof maskCtx.createImageData !== 'function' ||
+      typeof maskCtx.putImageData !== 'function' ||
+      typeof outputCanvas.captureStream !== 'function'
+    ) {
       stop();
       throw new Error('webcam_blur_canvas_unsupported');
     }
@@ -410,7 +486,7 @@ export function createWebcamBlurProcessor({
     }
 
     segmenter = await createSegmenter({
-      assetBaseUrl: SELFIE_SEGMENTATION_ASSET_BASE,
+      assetBaseUrl: TASKS_VISION_ASSET_BASE,
       doc,
       win,
     });
@@ -423,11 +499,7 @@ export function createWebcamBlurProcessor({
       segmenter = null;
       throw new Error('webcam_blur_cancelled');
     }
-    if (
-      !segmenter ||
-      typeof segmenter.onResults !== 'function' ||
-      typeof segmenter.send !== 'function'
-    ) {
+    if (!segmenter || typeof segmenter.segmentForVideo !== 'function') {
       stop();
       throw new Error('webcam_blur_invalid_segmenter');
     }
@@ -440,24 +512,16 @@ export function createWebcamBlurProcessor({
       rejectFirstFrame(new Error('webcam_blur_init_timeout'));
     }, INIT_TIMEOUT_MS);
 
-    segmenter.onResults((results) => {
-      compositeFrame(results);
-    });
-
     try {
-      await segmenter.initialize?.();
-      if (stopped) {
-        clearTimeoutFn(initTimer);
-        throw new Error('webcam_blur_cancelled');
-      }
       // Run the first segmentation pass and wait for the composited frame before exposing outputStream
       // so zero raw-room frames leak to previews or WebRTC peers.
-      lastFrameStartMs = getNow();
+      const initialNowMs = getNow();
+      lastFrameStartMs = initialNowMs;
       const initialVideoTime = readVideoCurrentTime(sourceVideo);
       if (initialVideoTime !== null) {
         lastSegmentedVideoTime = initialVideoTime;
       }
-      await segmenter.send({ image: sourceVideo });
+      await runSegmentationPass(initialNowMs);
       await firstFramePromise;
       clearTimeoutFn(initTimer);
     } catch (err) {
@@ -531,6 +595,9 @@ export function createWebcamBlurProcessor({
     outputCtx = null;
     blurCanvas = null;
     blurCtx = null;
+    maskCanvas = null;
+    maskCtx = null;
+    maskImageData = null;
   }
 
   return {

@@ -1359,7 +1359,7 @@ test('adaptive pickGroundPoint and grid-accelerated LOS match baseline on bridge
   // Rays starting above maxFloor and aiming upward exit immediately with zero floorAt calls.
   let aboveEnvelopeCalls = 0;
   const aboveHit = pickGroundPoint({
-    origin: { x: 0, y: 28, z: 0 },
+    origin: { x: 0, y: 66, z: 0 },
     direction: { x: 0, y: 0.05, z: -1 },
     floorAt: () => {
       aboveEnvelopeCalls += 1;
@@ -1369,6 +1369,21 @@ test('adaptive pickGroundPoint and grid-accelerated LOS match baseline on bridge
   });
   assert.equal(aboveHit, null);
   assert.equal(aboveEnvelopeCalls, 0);
+
+  // Explicit maxFloor override still rejects rays starting above it with zero floorAt calls.
+  let aboveExplicitCalls = 0;
+  const aboveExplicitHit = pickGroundPoint({
+    origin: { x: 0, y: 28, z: 0 },
+    direction: { x: 0, y: 0.05, z: -1 },
+    maxFloor: 26,
+    floorAt: () => {
+      aboveExplicitCalls += 1;
+      return 0;
+    },
+    canStand: () => true,
+  });
+  assert.equal(aboveExplicitHit, null);
+  assert.equal(aboveExplicitCalls, 0);
 
   // Narrow walkable curb (0.9m deep) and elevated bridge are hit without being stepped over.
   const curbNav = createNavigation({
@@ -2041,4 +2056,149 @@ test('createLocalPathfinder defaults to 2048 tiles and uses O(1) Map LRU evictio
   const pathA = boundedPf.findPath({ x: -12, north: 0, floor: 0 }, { x: 12, north: 0, floor: 0 });
   assert.ok(pathA && pathA.length >= 2);
   assert.equal(boundedPf.getCacheStats().tileCount, 8);
+});
+
+function createSwitchbackTowerDistrict(targetHeight, flightRise = 2, flightRun = 4) {
+  const walks = [];
+  const flightCount = Math.round(targetHeight / flightRise);
+  // Ground landing at x in [-2, 2], north in [-2, 2], floor 0
+  walks.push(['tower-base', -2, 2, -2, 2, 0]);
+  for (let i = 0; i < flightCount; i++) {
+    const h0 = i * flightRise;
+    const h1 = (i + 1) * flightRise;
+    const goingEast = i % 2 === 0;
+    const laneN0 = goingEast ? -2 : 2;
+    const laneN1 = goingEast ? 2 : 6;
+    if (goingEast) {
+      // Ramp east from x = 2 to x = 2 + flightRun
+      walks.push([`ramp-${i}`, 2, 2 + flightRun, laneN0, laneN1, h0, h1, 'x']);
+      // East landing connecting north to the return lane
+      walks.push([`landing-${i}`, 2 + flightRun, 6 + flightRun, -2, 6, h1]);
+    } else {
+      // Ramp west from x = 2 + flightRun back to x = 2
+      walks.push([`ramp-${i}`, 2, 2 + flightRun, laneN0, laneN1, h1, h0, 'x']);
+      // West landing connecting south to the next outbound lane
+      walks.push([`landing-${i}`, -2, 2, -2, 6, h1]);
+    }
+  }
+  const topGoingEast = (flightCount - 1) % 2 === 0;
+  const goal = topGoingEast
+    ? { x: 4 + flightRun, north: 2, floor: targetHeight }
+    : { x: 0, north: 2, floor: targetHeight };
+  return {
+    district: { walks, boxes: [], obbs: [], circles: [] },
+    start: { x: 0, north: 0, floor: 0 },
+    goal,
+  };
+}
+
+test('createLocalPathfinder navigates 32 m, 40 m, and 54 m switchback towers under defaults and respects explicit maxSearchLayers', () => {
+  for (const height of [32, 40, 54]) {
+    const { district, start, goal } = createSwitchbackTowerDistrict(height);
+    const nav = createNavigation(district);
+    assert.equal(nav.canStand(start.x, start.north, start.floor), true);
+    assert.equal(nav.canStand(goal.x, goal.north, goal.floor), true);
+
+    // Default pathfinder without getFloorBounds succeeds using raised default + start-to-goal dynamic span.
+    const defaultPf = createLocalPathfinder({
+      floorAt: nav.floorAt,
+      canStand: nav.canStand,
+      moveFloor: nav.moveFloor,
+    });
+    const defaultPath = defaultPf.findPath(start, goal);
+    assert.ok(
+      defaultPath && defaultPath.length >= 2,
+      `expected default pathfinder to solve ${height} m switchback tower`,
+    );
+    const tail = defaultPath[defaultPath.length - 1];
+    assert.ok(
+      Math.hypot(tail.x - goal.x, tail.north - goal.north) <= 0.6 &&
+        Math.abs(tail.floor - goal.floor) <= 0.5,
+      `expected ${height} m path to reach goal`,
+    );
+
+    // Pathfinder wired with live getFloorBounds also succeeds.
+    const boundedPf = createLocalPathfinder({
+      floorAt: nav.floorAt,
+      canStand: nav.canStand,
+      moveFloor: nav.moveFloor,
+      getFloorBounds: nav.getFloorBounds,
+    });
+    const boundedPath = boundedPf.findPath(start, goal);
+    assert.ok(
+      boundedPath && boundedPath.length >= 2,
+      `expected getFloorBounds pathfinder to solve ${height} m switchback tower`,
+    );
+  }
+
+  // Unindexed getFloorBounds (maxH < minH) falls back cleanly to default vertical span.
+  const { district: tower32, start: s32, goal: g32 } = createSwitchbackTowerDistrict(32);
+  const nav32 = createNavigation(tower32);
+  const unindexedPf = createLocalPathfinder({
+    floorAt: nav32.floorAt,
+    canStand: nav32.canStand,
+    moveFloor: nav32.moveFloor,
+    getFloorBounds: () => ({ minH: 0, maxH: -1, minFloor: Infinity, maxFloor: -Infinity }),
+  });
+  assert.ok(unindexedPf.findPath(s32, g32), 'unindexed getFloorBounds must fall back cleanly');
+
+  // Explicit maxSearchLayers override (both per-call and constructor) is strictly respected.
+  const cappedByOption = unindexedPf.findPath(s32, g32, { maxSearchLayers: 6 });
+  assert.equal(cappedByOption, null, 'per-call maxSearchLayers=6 must cap 32 m climb');
+
+  const cappedByCtor = createLocalPathfinder({
+    floorAt: nav32.floorAt,
+    canStand: nav32.canStand,
+    moveFloor: nav32.moveFloor,
+    getFloorBounds: nav32.getFloorBounds,
+    maxSearchLayers: 6,
+  });
+  assert.equal(
+    cappedByCtor.findPath(s32, g32),
+    null,
+    'constructor maxSearchLayers=6 must cap climb',
+  );
+});
+
+test('pickGroundPoint picks 30 m to 60 m decks by default and higher decks via dynamic floor bounds', () => {
+  for (const deckHeight of [30, 45, 60]) {
+    const nav = createNavigation({
+      walks: [['tower-deck', -8, 8, -8, 8, deckHeight]],
+      boxes: [],
+      obbs: [],
+      circles: [],
+    });
+    const hit = pickGroundPoint({
+      origin: { x: 0, y: deckHeight + 4, z: 4 },
+      direction: { x: 0, y: -1, z: -1 },
+      floorAt: nav.floorAt,
+      canStand: nav.canStand,
+    });
+    assert.ok(hit, `expected default pickGroundPoint to hit ${deckHeight} m deck`);
+    assert.ok(
+      Math.abs(hit.floor - deckHeight) < 0.05,
+      `expected hit floor ~${deckHeight} m, got ${hit.floor}`,
+    );
+  }
+
+  // Above the 64 m standalone fallback, passing dynamic bounds from getFloorBounds() succeeds.
+  const nav72 = createNavigation({
+    walks: [['spire-deck', -8, 8, -8, 8, 72]],
+    boxes: [],
+    obbs: [],
+    circles: [],
+  });
+  assert.equal(nav72.floorAt(0, 0, 72), 72);
+  const bounds = nav72.getFloorBounds();
+  assert.ok(bounds.maxH >= bounds.minH && bounds.maxFloor >= 72);
+  const highHit = pickGroundPoint({
+    origin: { x: 0, y: 76, z: 4 },
+    direction: { x: 0, y: -1, z: -1 },
+    floorAt: nav72.floorAt,
+    canStand: nav72.canStand,
+    minFloor: bounds.minFloor - 4,
+    maxFloor: bounds.maxFloor + 4,
+  });
+  assert.ok(highHit, 'expected pickGroundPoint with dynamic getFloorBounds to hit 72 m deck');
+  assert.ok(Math.abs(highHit.floor - 72) < 0.05);
 });

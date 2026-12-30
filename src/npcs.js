@@ -4,6 +4,7 @@ import {
   canStand as defaultCanStand,
   findStandableOffset as defaultFindStandableOffset,
   floorAt as defaultFloorAt,
+  getFloorBounds as defaultGetFloorBounds,
   isIndexed as defaultIsIndexed,
   moveFloor as defaultMoveFloor,
   regionAt as defaultRegionAt,
@@ -211,7 +212,7 @@ const MIN_BLEND_DURATION = 0.15;
 const MAX_BLEND_DURATION = 0.5;
 const HEAD_PIVOT_Y = 1.38;
 const BASE_NAMEPLATE_Y = 1.98;
-const NAMEPLATE_HAT_CLEARANCE = 0.1;
+const NAMEPLATE_HAT_CLEARANCE = 0.13;
 const TALK_PAUSE_DURATION = 5.0;
 const ENSEMBLE_DIST_SQ = 12 * 12;
 const ENSEMBLE_FLOOR_TOL = 1.5;
@@ -432,6 +433,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     isIndexed = defaultIsIndexed,
     canStand = defaultCanStand,
     floorAt = defaultFloorAt,
+    getFloorBounds = defaultGetFloorBounds,
     moveFloor = defaultMoveFloor,
     regionAt = defaultRegionAt,
     findStandableOffset = defaultFindStandableOffset,
@@ -492,7 +494,16 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     label.setAttribute?.('data-met', 'false');
     const isMusical = isMusicalPerformer(def);
     const loc = localizeNpc(def);
-    label.textContent = `${isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
+    const initialLabelText = `${isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
+    let labelText = null;
+    if (typeof label.append === 'function') {
+      labelText = document.createElement('span');
+      labelText.className = 'npc-tag-text';
+      labelText.textContent = initialLabelText;
+      label.append(labelText);
+    } else {
+      label.textContent = initialLabelText;
+    }
     label.style.setProperty('--avatar-color', def.color);
     label.hidden = true;
     namesContainer.append(label);
@@ -506,6 +517,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       nameplateY: assets.hatNameplateY[def.hat] ?? BASE_NAMEPLATE_Y,
       coatColor: new THREE.Color(def.color),
       label,
+      labelText,
       met: false,
       restoredMet: false,
       _talked: false,
@@ -844,6 +856,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         floorAt,
         canStand,
         moveFloor,
+        getFloorBounds,
         ...pathfinderOptions,
       });
     }
@@ -1522,19 +1535,21 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           const reactionEl = ensureReactionEl(a);
           if (reactionEl.textContent !== a.reactionBadge) {
             reactionEl.textContent = a.reactionBadge;
+            invalidateNameplateSize(reactionEl);
           }
           a.reactionHidden = false;
-          const rx = Math.round((projected.x * 0.5 + 0.5) * frameW);
           let floatOffset = 0;
           if (dt > 0 && a.reactionBadgeDuration > 0) {
             const progress = clamp(1 - a.reactionBadgeTimer / a.reactionBadgeDuration, 0, 1);
             const eased = 1 - (1 - progress) * (1 - progress);
             floatOffset = Math.round(eased * REACTION_FLOAT_PX);
           }
-          const baseY = (0.5 - projected.y * 0.5) * frameH - 30 - floatOffset;
           const opacityRatio = clamp(a.reactionBadgeTimer / REACTION_FADE_DURATION, 0, 1);
           const nextOpacity = String(Math.round(opacityRatio * 100) / 100);
-          positionReaction(reactionEl, rx, baseY, nextOpacity, frameW);
+          positionReaction(reactionEl, projected, nextOpacity, frameW, frameH, {
+            anchorLabel: a.label,
+            floatOffset,
+          });
         } else if (a.reactionEl && !a.reactionHidden) {
           a.reactionHidden = true;
           hideNameplate(a.reactionEl);
@@ -1679,7 +1694,12 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   function refreshLocale() {
     for (const a of agents) {
       const loc = localizeNpc(a.def);
-      a.label.textContent = `${a.isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
+      const nextText = `${a.isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
+      if (a.labelText) {
+        a.labelText.textContent = nextText;
+      } else {
+        a.label.textContent = nextText;
+      }
       invalidateNameplateSize(a.label);
     }
   }
@@ -1923,6 +1943,8 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     setScale,
     setDensity,
     musicSparks,
+    beginNameplateFrame,
+    flushNameplateFrame,
     dispose,
   };
 }

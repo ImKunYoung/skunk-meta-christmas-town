@@ -6,6 +6,8 @@ export const ELEVATION_TIER_THRESHOLDS = Object.freeze({
   streetMax: 2.7,
   midMax: 10.0,
   upperMax: 20.0,
+  summitMax: 35.0,
+  battlementMax: 50.0,
 });
 
 export const ELEVATION_TIERS = Object.freeze([
@@ -37,6 +39,20 @@ export const ELEVATION_TIERS = Object.freeze([
     labelKey: 'map.tierSummit',
     legendKey: 'map.legendTierSummit',
   }),
+  Object.freeze({
+    id: 'battlement',
+    className: 'walk-route elevation-tier-path tier-battlement',
+    patternId: 'map-tier-battlement-diag',
+    labelKey: 'map.tierBattlement',
+    legendKey: 'map.legendTierBattlement',
+  }),
+  Object.freeze({
+    id: 'spire',
+    className: 'walk-route elevation-tier-path tier-spire',
+    patternId: 'map-tier-spire-diamond',
+    labelKey: 'map.tierSpire',
+    legendKey: 'map.legendTierSpire',
+  }),
 ]);
 
 export const VALID_ELEVATION_TIERS = new Set(['all', ...ELEVATION_TIERS.map((tier) => tier.id)]);
@@ -46,7 +62,9 @@ export function classifyElevationTier(z) {
   if (elev <= ELEVATION_TIER_THRESHOLDS.streetMax) return 'street';
   if (elev <= ELEVATION_TIER_THRESHOLDS.midMax) return 'mid';
   if (elev <= ELEVATION_TIER_THRESHOLDS.upperMax) return 'upper';
-  return 'summit';
+  if (elev <= ELEVATION_TIER_THRESHOLDS.summitMax) return 'summit';
+  if (elev <= ELEVATION_TIER_THRESHOLDS.battlementMax) return 'battlement';
+  return 'spire';
 }
 
 export function matchesElevationTier(z, activeTier = 'all') {
@@ -68,12 +86,7 @@ export function buildElevationMapGeometry(baseGeometry = null) {
   let south = Infinity;
   let north = -Infinity;
 
-  const outlinesByTier = {
-    street: new Set(),
-    mid: new Set(),
-    upper: new Set(),
-    summit: new Set(),
-  };
+  const outlinesByTier = Object.fromEntries(ELEVATION_TIERS.map((tier) => [tier.id, new Set()]));
 
   for (const [, x0, x1, n0, n1, floor, end = floor] of walks) {
     if (!baseGeometry?.bounds) {

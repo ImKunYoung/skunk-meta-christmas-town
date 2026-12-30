@@ -2449,7 +2449,7 @@ def populate_npcs_and_path_events(layout):
         ('npc-reloj', 'Relojero Félix', '시계 골목 순회 기술자', '#16a085', 'tophat', 'briefcase',
          [(236.5, 149.7, 5.628098), (247.6, 179.6, 6.491019), (242.9, 211.7, 7.209768), (247.6, 179.6, 6.491019)], 5.6281, 1.3, 'conductor'),
         ('npc-alebrijes', 'Guía Mariposa', '알레브리헤 오솔길 관찰자', '#a55eea', 'crown', 'marigold',
-         [(-96.3, 196.5, 6.524671), (-116.1, 222.0, 7.878273), (-121.2, 253.6, 9.194754), (-116.1, 222.0, 7.878273)], 6.5247, 1.2, 'maracas'),
+         [(-96.3, 196.5, 6.524671), (-116.1, 222.0, 7.878273), (-122.7, 253.6, 9.205067), (-116.1, 222.0, 7.878273)], 6.5247, 1.2, 'maracas'),
         ('npc-panteon', 'Cantor Emiliano', '성소 산책로 바이올리니스트', '#c0392b', 'fedora', 'violin',
          [(-5.5, 199.0, 9.533674), (-1.0, 227.9, 10.364115), (3.5, 257.2, 10.834174), (-1.0, 227.9, 10.364115)], 9.5336, 1.15, 'violin'),
         ('npc-flores', 'Florista Carmen', '꽃의 언덕길 마리골드 정원사', '#ff9f43', 'crown', 'marigold',
@@ -2496,6 +2496,19 @@ def populate_npcs_and_path_events(layout):
          [(-175.5, 217.5, 15.9), (-175.5, 222.5, 15.9)], 15.9, 1.15, 'conductor'),
         ('npc-station-ciudad-baja', 'Conductor Miguel', '아래 도시역 역무원', '#e84393', 'cap', 'clipboard',
          [(127.2, 62.5, 9.5), (127.2, 69.5, 9.5)], 9.5, 1.15, 'conductor'),
+        # Infill Trolley Station Conductors & Remaining Hearth Casa Hosts
+        ('npc-station-mirador-velas', 'Conductora Ximena', '촛불 전망역 역무원', '#f39c12', 'cap', 'lantern',
+         [(-5.0, 391.5, 23.8), (1.0, 391.5, 23.8)], 23.8, 1.15, 'conductor'),
+        ('npc-station-terrazas-oeste', 'Conductor Julián', '서쪽 테라스역 역무원', '#1abc9c', 'cap', 'clipboard',
+         [(-154.0, 61.0, 10.8), (-148.0, 61.0, 10.8)], 10.8, 1.15, 'conductor'),
+        ('npc-casa-w2-hearth', 'Doña Ofelia', '서쪽 2층 화롯방 안주인', '#e67e22', 'crown', 'lantern',
+         [(-34.75, 164.15, 1.8)], 1.8, 0.0, 'lantern'),
+        ('npc-casa-e2-hearth', 'Don Octavio', '동쪽 2층 화롯방 지킴이', '#0984e3', 'fedora', 'coffee',
+         [(86.41, 203.15, 1.8)], 1.8, 0.0, 'coffee'),
+        ('npc-casa-alebrijes-hearth', 'Guardiana Nayeli', '알레브리헤 길 화로 사랑방 안주인', '#a55eea', 'crown', 'marigold',
+         [(-124.13, 245.46, 8.8473)], 8.8473, 0.0, 'crystal'),
+        ('npc-casa-panteon-hearth', 'Velador Patricio', '판테온 길 화로 성소 지킴이', '#6c5ce7', 'tophat', 'lantern',
+         [(-3.56, 229.04, 10.3731)], 10.3731, 0.0, 'lantern'),
     ]
 
     for rec in npc_defs:

@@ -6,7 +6,9 @@ const DEFAULT_GRID_PADDING = 8;
 const DEFAULT_MAX_EXPANSIONS = 2000;
 const DEFAULT_CROSS_FLOOR_PADDING = 24;
 const DEFAULT_CROSS_FLOOR_MAX_EXPANSIONS = 16000;
-const DEFAULT_MAX_SEARCH_LAYERS = 16;
+const DEFAULT_MAX_SEARCH_LAYERS = 40;
+const MAX_DYNAMIC_SEARCH_LAYERS = 128;
+const DYNAMIC_LAYER_MARGIN = 4;
 const DEFAULT_TILE_CELLS = 8;
 const DEFAULT_MAX_TILES = 2048;
 
@@ -158,12 +160,13 @@ export function createLocalPathfinder({
   canStand,
   moveFloor,
   getDistrictVersion = null,
+  getFloorBounds = null,
   resolution = DEFAULT_GRID_RESOLUTION,
   padding = DEFAULT_GRID_PADDING,
   maxExpansions = DEFAULT_MAX_EXPANSIONS,
   crossFloorPadding = DEFAULT_CROSS_FLOOR_PADDING,
   crossFloorMaxExpansions = DEFAULT_CROSS_FLOOR_MAX_EXPANSIONS,
-  maxSearchLayers = DEFAULT_MAX_SEARCH_LAYERS,
+  maxSearchLayers = null,
   tileCells = DEFAULT_TILE_CELLS,
   maxTiles = DEFAULT_MAX_TILES,
 } = {}) {
@@ -188,9 +191,10 @@ export function createLocalPathfinder({
       isFin(crossFloorMaxExpansions) ? crossFloorMaxExpansions : DEFAULT_CROSS_FLOOR_MAX_EXPANSIONS,
     ),
   );
+  const hasExplicitMaxSearchLayers = isFin(maxSearchLayers);
   const defaultLayerLimit = max(
     1,
-    mathFloor(isFin(maxSearchLayers) ? maxSearchLayers : DEFAULT_MAX_SEARCH_LAYERS),
+    mathFloor(hasExplicitMaxSearchLayers ? maxSearchLayers : DEFAULT_MAX_SEARCH_LAYERS),
   );
   const tileSize = max(2, mathFloor(tileCells));
   const tileCapacity = max(8, mathFloor(maxTiles));
@@ -536,9 +540,27 @@ export function createLocalPathfinder({
       : isCrossFloor
         ? effectiveCrossBudget
         : nodeBudget;
-    const layerLimit = isFin(options.maxSearchLayers)
-      ? max(1, mathFloor(options.maxSearchLayers))
-      : defaultLayerLimit;
+    let layerLimit;
+    if (isFin(options.maxSearchLayers)) {
+      layerLimit = max(1, mathFloor(options.maxSearchLayers));
+    } else if (hasExplicitMaxSearchLayers) {
+      layerLimit = defaultLayerLimit;
+    } else {
+      let dynamicLimit = defaultLayerLimit;
+      if (isFinitePt(start) && isFinitePt(goal)) {
+        const startGoalSpan =
+          abs(floorLevelOf(goal.floor) - floorLevelOf(start.floor)) + 1 + DYNAMIC_LAYER_MARGIN;
+        dynamicLimit = max(dynamicLimit, startGoalSpan);
+      }
+      if (typeof getFloorBounds === 'function') {
+        const bounds = getFloorBounds();
+        if (bounds && isFin(bounds.minH) && isFin(bounds.maxH) && bounds.maxH >= bounds.minH) {
+          const boundsSpan = bounds.maxH - bounds.minH + 1 + DYNAMIC_LAYER_MARGIN;
+          dynamicLimit = max(dynamicLimit, boundsSpan);
+        }
+      }
+      layerLimit = min(MAX_DYNAMIC_SEARCH_LAYERS, max(1, mathFloor(dynamicLimit)));
+    }
 
     let initialized = false;
     let done = false;
