@@ -85,6 +85,7 @@ export function createWebcamBubblesHudController({
 } = {}) {
   let galleryExpanded = false;
   let pinnedPeerId = null;
+  let selfControlsOpen = false;
   // Map<key, { el, video, nameEl, micIcon, pinBtn, cache }>
   const tileNodes = new Map();
   let overflowBtn = null;
@@ -98,8 +99,35 @@ export function createWebcamBubblesHudController({
     ariaLabel: null,
   };
 
+  function handleDocumentClick(event) {
+    if (!selfControlsOpen) return;
+    const selfTile = tileNodes.get('self');
+    if (selfTile?.el?.contains?.(event?.target)) return;
+    selfControlsOpen = false;
+    sync();
+  }
+  doc?.addEventListener?.('click', handleDocumentClick);
+
+  function resolveSelfBlurUiState(webcam) {
+    const blurPending = Boolean(webcam?.blurPending || webcam?.blurState === 'preparing');
+    const blurPaused = Boolean(webcam?.blurPaused || webcam?.blurState === 'blur_failed_paused');
+    const blurActive = Boolean(
+      !blurPending && !blurPaused && webcam?.blurMode && webcam.blurMode !== 'off',
+    );
+    const blurStatus = blurPaused ? 'paused' : blurPending ? 'pending' : blurActive ? 'on' : 'off';
+    const blurLabel = blurPending
+      ? t('webcam.blurPreparing')
+      : blurPaused
+        ? t('webcam.blurPaused')
+        : blurActive
+          ? t('webcam.blurToggleOff')
+          : t('webcam.blurToggleOn');
+    return { blurPending, blurPaused, blurActive, blurStatus, blurLabel };
+  }
+
   function clearAll() {
     if (!strip) return;
+    selfControlsOpen = false;
     for (const tile of tileNodes.values()) {
       if (tile.video) tile.video.srcObject = null;
     }
@@ -126,6 +154,13 @@ export function createWebcamBubblesHudController({
     const wrapper = doc.createElement('div');
     wrapper.className = 'webcam-bubble webcam-bubble-self';
     wrapper.dataset.peerId = 'self';
+    const controlsOpenStr = String(selfControlsOpen);
+    wrapper.dataset.controlsOpen = controlsOpenStr;
+    wrapper.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      selfControlsOpen = !selfControlsOpen;
+      sync();
+    });
 
     const video = doc.createElement('video');
     video.className = 'webcam-bubble-video';
@@ -152,13 +187,15 @@ export function createWebcamBubblesHudController({
       onToggleMirror();
     });
 
-    const blurActive = Boolean(webcam?.blurMode && webcam.blurMode !== 'off');
+    const { blurPending, blurActive, blurStatus, blurLabel } = resolveSelfBlurUiState(webcam);
     const blurBtn = doc.createElement('button');
     blurBtn.type = 'button';
     blurBtn.className = 'webcam-bubble-action webcam-bubble-blur';
-    const blurLabel = blurActive ? t('webcam.blurToggleOff') : t('webcam.blurToggleOn');
     blurBtn.setAttribute('aria-label', blurLabel);
     blurBtn.setAttribute('aria-pressed', String(blurActive));
+    blurBtn.setAttribute('aria-busy', String(blurPending));
+    blurBtn.dataset.blurState = blurStatus;
+    blurBtn.disabled = blurPending;
     blurBtn.title = blurLabel;
     blurBtn.append(createSvgIcon(doc, 'icon-blur', 'webcam-bubble-action-icon'));
     blurBtn.addEventListener('click', (event) => {
@@ -201,8 +238,11 @@ export function createWebcamBubblesHudController({
         mirrored: isMirrored,
         speaking: null,
         pinned: null,
+        controlsOpen: controlsOpenStr,
         flipLabel,
         blurActive,
+        blurPending,
+        blurStatus,
         blurLabel,
         selfPreviewAria,
         micOn: null,
@@ -443,6 +483,11 @@ export function createWebcamBubblesHudController({
         tile.el.dataset.pinned = 'false';
         cache.pinned = 'false';
       }
+      const controlsOpenStr = String(selfControlsOpen);
+      if (cache.controlsOpen !== controlsOpenStr) {
+        tile.el.dataset.controlsOpen = controlsOpenStr;
+        cache.controlsOpen = controlsOpenStr;
+      }
       if (tile.flipBtn) {
         const flipLabel = t('webcam.flipSelfView');
         if (cache.flipLabel !== flipLabel) {
@@ -452,11 +497,19 @@ export function createWebcamBubblesHudController({
         }
       }
       if (tile.blurBtn) {
-        const blurActive = Boolean(webcam?.blurMode && webcam.blurMode !== 'off');
-        const blurLabel = blurActive ? t('webcam.blurToggleOff') : t('webcam.blurToggleOn');
+        const { blurPending, blurActive, blurStatus, blurLabel } = resolveSelfBlurUiState(webcam);
         if (cache.blurActive !== blurActive) {
           tile.blurBtn.setAttribute('aria-pressed', String(blurActive));
           cache.blurActive = blurActive;
+        }
+        if (cache.blurPending !== blurPending) {
+          tile.blurBtn.setAttribute('aria-busy', String(blurPending));
+          tile.blurBtn.disabled = blurPending;
+          cache.blurPending = blurPending;
+        }
+        if (cache.blurStatus !== blurStatus) {
+          tile.blurBtn.dataset.blurState = blurStatus;
+          cache.blurStatus = blurStatus;
         }
         if (cache.blurLabel !== blurLabel) {
           tile.blurBtn.setAttribute('aria-label', blurLabel);
@@ -651,6 +704,7 @@ export function createWebcamBubblesHudController({
   function reset() {
     galleryExpanded = false;
     pinnedPeerId = null;
+    selfControlsOpen = false;
     stripState.hidden = null;
     stripState.expanded = null;
     stripState.privateZone = null;
