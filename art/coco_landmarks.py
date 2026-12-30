@@ -380,8 +380,12 @@ def district(mesh, collection, inst_col, materials, archetypes):
         if slope:
             other = slope[0]
             stairs(mesh, x0, x1, y0, y1, min(h, other), max(h, other), 'x', h > other)
-        elif name != 'Belfry Walk':
+        elif name in ('West Lookout', 'East Lookout'):
             mesh.box((x0 + x1) / 2, (y0 + y1) / 2, h - 0.625, x1 - x0, y1 - y0, 1.25, 'basalt')
+    # Non-overlapping basalt slabs for Lantern Street, Plaza of Memories, and West/East Passages (z=0.9)
+    for x0, x1, y0, y1 in [(-6.5, 6.5, 56, 68.1), (-15, 15, 68.1, 92), (-7, 7, 92, 95.5),
+                           (-19, -15, 73, 87), (15, 19, 73, 87)]:
+        mesh.box((x0 + x1) / 2, (y0 + y1) / 2, 0.9 - 0.625, x1 - x0, y1 - y0, 1.25, 'basalt')
     cobbles(mesh, -6.5, 6.5, 56, 68.1, 0.9)
     for x0, x1, y0, y1 in [(-15, 15, 68.1, 92), (-7, 7, 92, 95.5),
                            (-19, -15, 73, 87), (15, 19, 73, 87)]:
@@ -525,7 +529,7 @@ def district(mesh, collection, inst_col, materials, archetypes):
         header_pad=0.10, lining_inset=0.5, lining_h_inset=0.5,
         room_name='Palacio de los Recuerdos', extra_thresh=1.1,
     )
-    mesh.box(px, py, pz + 0.055, pw - 3.2, pd - 2.4, 0.02, 'carpet')
+    mesh.box(px, py, pz + 0.140, pw - 3.2, pd - 2.4, 0.02, 'carpet')
     # Grand open portal frame & glowing chandeliers inside
     for s in (-1, 1):
         mesh.box(px + s * 1.32, py - pd / 2 - 0.06, pz + 1.65, 0.24, 0.22, 3.3, 'gold')
@@ -1069,11 +1073,12 @@ def meeting_center(mesh, collection, materials, spot_id, label, cx, cy, z,
         wall_t=0.32, door_w=3.0, door_h=2.7,
         wall_mat='indigo', floor_mat='wood-floor', ceiling_mat='wood-dark',
         side_lining_mat='interior-wall', back_lining_mat='interior-wall',
+        floor_z=0.088, floor_t=0.04, floor_inset=0.52,
         ceiling_t=0.24, header_pad=0.20, lining_inset=0.5, lining_h_inset=0.3,
         room_name=label, extra_thresh=1.35, add_default_interior=False,
     )
     # Plush carpet & tall glowing arched glass windows
-    mesh.box(*pt(0, 0.4, z + 0.055), w - 3.6, d - 3.4, 0.02, 'carpet', angle)
+    mesh.box(*pt(0, 0.4, z + 0.140), w - 3.6, d - 3.4, 0.02, 'carpet', angle)
     for side in (-1, 1):
         mesh.box(*pt(side * (w / 2 + 0.04), 0, z + 2.5), 0.10, d * 0.58, 2.6, 'glass-violet', angle)
         mesh.box(*pt(side * (w / 2 - 0.36), 0, z + 2.5), 0.06, d * 0.56, 2.5, 'glass-aqua', angle)
@@ -1148,6 +1153,7 @@ def bespoke_cafe(mesh, collection, inst_col, materials, archetypes, spot_id, lab
         wall_t=0.28, door_w=2.3, door_h=2.5,
         wall_mat=accent, floor_mat='wood-floor', ceiling_mat='wood-dark',
         side_lining_mat='interior-warm', back_lining_mat='interior-warm',
+        floor_z=0.088, floor_t=0.04, floor_inset=0.48,
         ceiling_z=h - 0.12, ceiling_t=0.22, header_pad=0.20, lining_inset=0.4, lining_h_inset=0.3,
         room_name=label, extra_thresh=1.25,
     )

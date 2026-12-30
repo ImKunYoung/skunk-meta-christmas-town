@@ -140,9 +140,9 @@ function encodeDraco(encModule, decModule, geom) {
 
     encoder.SetEncodingMethod(encModule.MESH_EDGEBREAKER_ENCODING);
     encoder.SetSpeedOptions(0, 0);
-    encoder.SetAttributeQuantization(encModule.POSITION, 13);
+    encoder.SetAttributeQuantization(encModule.POSITION, 16);
     if (geom.normals) {
-      encoder.SetAttributeQuantization(encModule.NORMAL, 8);
+      encoder.SetAttributeQuantization(encModule.NORMAL, 10);
     }
 
     const len = encoder.EncodeMeshToDracoBuffer(mesh, encodedData);

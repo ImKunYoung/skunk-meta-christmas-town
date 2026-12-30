@@ -16,6 +16,7 @@ import {
   parseGlb,
   partitionMergedGeometryBySpatialGrid,
   pruneDegenerateTriangles,
+  sanitizeVertexNormals,
   THIN_TRIM_WELD_GRID_STEP,
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
@@ -3375,6 +3376,122 @@ test('pruneDegenerateTriangles and weldPositions drop collinear triangles and ci
     degenerateCount,
     0,
     `expected 0 degenerate triangles in City_Static_Consolidated, found ${degenerateCount}`,
+  );
+});
+
+test('sanitizeVertexNormals flips inverted normals and all meshes in public/assets/ciudad.glb have 0 zero-area triangles and 0 inverted vertex normals', async () => {
+  // Unit test: CCW triangle with geometric normal (0, 0, +1) but vertex 0 has inverted normal (0, 0, -1).
+  const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const mixedNormals = new Float32Array([0, 0, -1, 0, 0, 1, 0, 0, 1]);
+  const triIdx = new Uint32Array([0, 1, 2]);
+  const fixed = sanitizeVertexNormals(triPos, mixedNormals, triIdx);
+  assert.equal(fixed.flippedCount, 1, 'expected exactly 1 inverted vertex normal flipped');
+  assert.equal(fixed.normals[2], 1, 'expected vertex 0 normal Z to be flipped to +1');
+  assert.equal(fixed.normals[5], 1, 'expected vertex 1 valid normal Z preserved');
+
+  // Re-running sanitizeVertexNormals must be idempotent (0 further flips).
+  const fixedAgain = sanitizeVertexNormals(triPos, fixed.normals, triIdx);
+  assert.equal(fixedAgain.flippedCount, 0, 'expected second pass to flip 0 normals');
+
+  // Full-asset regression check across ALL meshes (consolidated + instanced) in public/assets/ciudad.glb.
+  const decModule = await draco3d.createDecoderModule({});
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const { gltf, bin } = parseGlb(buf);
+
+  let zeroAreaCount = 0;
+  let invertedNormalCount = 0;
+  for (const meshDef of gltf.meshes ?? []) {
+    for (const prim of meshDef.primitives ?? []) {
+      const ext = prim.extensions?.KHR_draco_mesh_compression;
+      if (!ext) continue;
+      const bv = gltf.bufferViews[ext.bufferView];
+      const bytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+      const decoder = new decModule.Decoder();
+      const dbuf = new decModule.DecoderBuffer();
+      const mesh = new decModule.Mesh();
+      try {
+        dbuf.Init(
+          new Int8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+          bytes.byteLength,
+        );
+        decoder.DecodeBufferToMesh(dbuf, mesh);
+        const nPts = mesh.num_points();
+        const nFaces = mesh.num_faces();
+        const posAttr = decoder.GetAttributeByUniqueId(mesh, ext.attributes.POSITION);
+        const pos = new Float32Array(nPts * 3);
+        const fa = new decModule.DracoFloat32Array();
+        decoder.GetAttributeFloatForAllPoints(mesh, posAttr, fa);
+        for (let i = 0; i < nPts * 3; i++) pos[i] = fa.GetValue(i);
+        decModule.destroy(fa);
+
+        let norm = null;
+        if (ext.attributes.NORMAL !== undefined) {
+          const normAttr = decoder.GetAttributeByUniqueId(mesh, ext.attributes.NORMAL);
+          if (normAttr) {
+            norm = new Float32Array(nPts * 3);
+            const na = new decModule.DracoFloat32Array();
+            decoder.GetAttributeFloatForAllPoints(mesh, normAttr, na);
+            for (let i = 0; i < nPts * 3; i++) norm[i] = na.GetValue(i);
+            decModule.destroy(na);
+          }
+        }
+
+        const ia = new decModule.DracoInt32Array();
+        for (let f = 0; f < nFaces; f++) {
+          decoder.GetFaceFromMesh(mesh, f, ia);
+          const a = ia.GetValue(0);
+          const b = ia.GetValue(1);
+          const c = ia.GetValue(2);
+          const ax = pos[a * 3];
+          const ay = pos[a * 3 + 1];
+          const az = pos[a * 3 + 2];
+          const abx = pos[b * 3] - ax;
+          const aby = pos[b * 3 + 1] - ay;
+          const abz = pos[b * 3 + 2] - az;
+          const acx = pos[c * 3] - ax;
+          const acy = pos[c * 3 + 1] - ay;
+          const acz = pos[c * 3 + 2] - az;
+          const crx = aby * acz - abz * acy;
+          const cry = abz * acx - abx * acz;
+          const crz = abx * acy - aby * acx;
+          const crossLen = Math.hypot(crx, cry, crz);
+          if (a === b || b === c || c === a || 0.5 * crossLen <= 1e-8) {
+            zeroAreaCount += 1;
+            continue;
+          }
+          if (norm) {
+            const fnx = crx / crossLen;
+            const fny = cry / crossLen;
+            const fnz = crz / crossLen;
+            for (const vi of [a, b, c]) {
+              const nx = norm[vi * 3];
+              const ny = norm[vi * 3 + 1];
+              const nz = norm[vi * 3 + 2];
+              const nLen = Math.hypot(nx, ny, nz);
+              if (nLen > 1e-6 && (nx * fnx + ny * fny + nz * fnz) / nLen < -0.5) {
+                invertedNormalCount += 1;
+              }
+            }
+          }
+        }
+        decModule.destroy(ia);
+      } finally {
+        decModule.destroy(mesh);
+        decModule.destroy(dbuf);
+        decModule.destroy(decoder);
+      }
+    }
+  }
+
+  assert.equal(
+    zeroAreaCount,
+    0,
+    `expected 0 zero-area triangles across all meshes in ciudad.glb, found ${zeroAreaCount}`,
+  );
+  assert.equal(
+    invertedNormalCount,
+    0,
+    `expected 0 inverted vertex normals across all meshes in ciudad.glb, found ${invertedNormalCount}`,
   );
 });
 
