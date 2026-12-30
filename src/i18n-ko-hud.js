@@ -920,8 +920,6 @@ export const MESSAGES_KO_HUD = {
   'meeting.boardPageRenameInputAria': '페이지 제목',
   'meeting.boardPageDeleteAria': '{title} 삭제',
   'meeting.boardZoomControlsAria': '화이트보드 확대/축소 제어',
-  'meeting.boardZoomOutAria': '축소',
-  'meeting.boardZoomInAria': '확대',
   'meeting.boardZoomReset': '재설정',
   'meeting.boardZoomResetAria': '화면 재설정',
   'meeting.boardColorMint': '민트 시안',
@@ -940,6 +938,14 @@ export const MESSAGES_KO_HUD = {
   'meeting.boardExportPng': 'PNG 저장',
   'meeting.boardCanvasAria':
     '공유 회의 화이트보드 캔버스. 방향키로 커서 이동, Shift+방향키로 미세 이동, Home으로 중앙 이동, Space 또는 Enter로 그리기, Escape로 취소할 수 있습니다.',
+  'meeting.boardViewportAria': '화이트보드 화면 제어',
+  'meeting.boardZoomOutAria': '축소',
+  'meeting.boardZoomInAria': '확대',
+  'meeting.boardFit': '맞춤',
+  'meeting.boardFollow': '따라가기',
+  'meeting.boardFollowing': '{name} 따라가는 중',
+  'meeting.boardFollowingGeneric': '따라가는 중',
+  'meeting.boardMinimapAria': '화이트보드 미니맵',
   'meeting.boardItemDeleteAria': '보드 항목 삭제',
   'meeting.boardItemEditPlaceholder': '메모나 라벨 입력…',
   'meeting.boardKeyboardHint':

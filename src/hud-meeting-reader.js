@@ -395,12 +395,16 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     <div id="meeting-board-stage" class="meeting-board-stage">
       <canvas id="meeting-board-canvas" class="meeting-board-canvas" width="960" height="540" tabindex="0" role="img" aria-label="Shared meeting whiteboard canvas" data-i18n-aria-label="meeting.boardCanvasAria" aria-describedby="meeting-board-hint"></canvas>
       <div id="meeting-board-items-layer" class="meeting-board-items-layer" data-passthrough="true" aria-label="Whiteboard items" data-i18n-aria-label="meeting.boardItemsAria"></div>
-      <div id="meeting-board-zoom-controls" class="meeting-board-zoom-pill" role="group" aria-label="Whiteboard zoom controls" data-i18n-aria-label="meeting.boardZoomControlsAria">
-        <button id="meeting-board-zoom-out" type="button" class="meeting-board-zoom-btn target-min" aria-label="Zoom out" data-i18n-aria-label="meeting.boardZoomOutAria"><span aria-hidden="true">-</span></button>
-        <span id="meeting-board-zoom-level" class="meeting-board-zoom-level">100%</span>
-        <button id="meeting-board-zoom-in" type="button" class="meeting-board-zoom-btn target-min" aria-label="Zoom in" data-i18n-aria-label="meeting.boardZoomInAria"><span aria-hidden="true">+</span></button>
-        <span class="meeting-board-zoom-divider" aria-hidden="true"></span>
-        <button id="meeting-board-zoom-reset" type="button" class="meeting-board-zoom-reset-btn target-min" data-i18n="meeting.boardZoomReset" aria-label="Reset view" data-i18n-aria-label="meeting.boardZoomResetAria">Reset</button>
+      <div id="meeting-board-viewport-controls" class="meeting-board-viewport-controls" role="group" aria-label="Whiteboard viewport controls" data-i18n-aria-label="meeting.boardViewportAria">
+        <button id="meeting-board-zoom-out" type="button" class="meeting-board-viewport-btn target-min" aria-label="Zoom out" data-i18n-aria-label="meeting.boardZoomOutAria">−</button>
+        <span id="meeting-board-zoom-label" class="meeting-board-zoom-label">100%</span>
+        <button id="meeting-board-zoom-in" type="button" class="meeting-board-viewport-btn target-min" aria-label="Zoom in" data-i18n-aria-label="meeting.boardZoomInAria">+</button>
+        <button id="meeting-board-fit" type="button" class="meeting-board-viewport-btn meeting-board-fit-btn target-min" data-i18n="meeting.boardFit">Fit</button>
+        <span class="meeting-board-viewport-divider" aria-hidden="true"></span>
+        <button id="meeting-board-follow" type="button" class="meeting-board-viewport-btn meeting-board-follow-btn target-min" aria-pressed="false" data-i18n="meeting.boardFollow">Follow</button>
+      </div>
+      <div id="meeting-board-minimap" class="meeting-board-minimap" role="region" aria-label="Whiteboard minimap" data-i18n-aria-label="meeting.boardMinimapAria">
+        <canvas id="meeting-board-minimap-canvas" class="meeting-board-minimap-canvas" width="160" height="96"></canvas>
       </div>
     </div>
     <div class="meeting-board-footer reflow-row">
