@@ -11,6 +11,7 @@ import {
   normalizePresenceStatus,
   resolveEffectivePresence,
 } from '../shared/presence.js';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
 import {
   addPiece,
   boneMat,
@@ -44,21 +45,25 @@ import { syncHostBadge, syncRoleBadge } from './presence.js';
 import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
-const ringTone = new MeshStandardMaterial({
-  color: 0xffc378,
-  emissive: 0xe19e6e,
-  emissiveIntensity: 0.5,
-});
+const ringTone = applyAtmosphericFogShader(
+  new MeshStandardMaterial({
+    color: 0xffc378,
+    emissive: 0xe19e6e,
+    emissiveIntensity: 0.5,
+  }),
+);
 const { fabric: fabricPbr } = getCharacterPbrTextures();
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
-const sharedCoatMat = new MeshStandardMaterial({
-  color: 0xffffff,
-  roughness: 0.81,
-  map: fabricPbr.map,
-  roughnessMap: fabricPbr.roughnessMap,
-  bumpMap: fabricPbr.bumpMap,
-  bumpScale: 0.018,
-});
+const sharedCoatMat = applyAtmosphericFogShader(
+  new MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.81,
+    map: fabricPbr.map,
+    roughnessMap: fabricPbr.roughnessMap,
+    bumpMap: fabricPbr.bumpMap,
+    bumpScale: 0.018,
+  }),
+);
 
 const EMOTE_DURATION = 2.0;
 const CHAT_BUBBLE_MS = 5000;
@@ -1284,14 +1289,16 @@ export function createCharacterSystem(scene, names, options = {}) {
 }
 
 export function createCharacter(scene, names, player) {
-  const coat = new MeshStandardMaterial({
-    color: player.color,
-    roughness: 0.81,
-    map: fabricPbr.map,
-    roughnessMap: fabricPbr.roughnessMap,
-    bumpMap: fabricPbr.bumpMap,
-    bumpScale: 0.018,
-  });
+  const coat = applyAtmosphericFogShader(
+    new MeshStandardMaterial({
+      color: player.color,
+      roughness: 0.81,
+      map: fabricPbr.map,
+      roughnessMap: fabricPbr.roughnessMap,
+      bumpMap: fabricPbr.bumpMap,
+      bumpScale: 0.018,
+    }),
+  );
   const { root, body, limbs } = buildCalaveraRig(coat);
   root.position.set(player.x, player.floor, -player.north);
   scene.add(root);
