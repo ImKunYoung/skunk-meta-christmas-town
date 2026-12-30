@@ -992,6 +992,10 @@ html[lang="ko"] .hud-room-note {
   .profile-save-btn {
     min-height: var(--touch-min);
   }
+  .profile-text-input,
+  .profile-save-btn {
+    min-width: var(--touch-min);
+  }
   .profile-save-btn {
     padding: 8px 14px;
     font-size: 12px;
