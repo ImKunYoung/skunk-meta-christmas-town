@@ -6294,3 +6294,102 @@ test('overhead emoji reactions render in .avatar-reaction above active chat bubb
     }
   }
 });
+
+test('server clears mic and speaking on AFK or Away and suppresses voice frames and captions until active', async (t) => {
+  const { origin } = await startRoomServer(t);
+  const speaker = await joinRoomClient(t, origin, 'Marisol');
+  const listener = await joinRoomClient(t, origin, 'Mateo');
+  await speaker.nextPacket('join');
+
+  // Enable mic and speaking on speaker
+  speaker.send({ type: 'mic', enabled: true });
+  const micOn = await listener.nextPacket('voice');
+  assert.equal(micOn.id, speaker.welcome.self.id);
+  assert.equal(micOn.mic, true);
+  speaker.send({ type: 'speaking', speaking: true });
+  const speakingOn = await listener.nextPacket('voice');
+  assert.equal(speakingOn.speaking, true);
+
+  // Transition to AFK clears mic & speaking and broadcasts voice update
+  speaker.send({ type: 'status', afk: true });
+  const afkStatus = await listener.nextPacket('status');
+  assert.equal(afkStatus.afk, true);
+  const afkVoiceOff = await listener.nextPacket('voice');
+  assert.deepEqual(afkVoiceOff, {
+    type: 'voice',
+    id: speaker.welcome.self.id,
+    mic: false,
+    speaking: false,
+  });
+
+  // Even if a client sends mic: true while AFK, relayVoice and handleVoiceCaption suppress output
+  speaker.send({ type: 'mic', enabled: true });
+  await listener.nextPacket('voice');
+  const heardWhileAfk = [];
+  const onBinary = (data, isBinary) => {
+    if (isBinary) heardWhileAfk.push(data);
+  };
+  listener.ws.on('message', onBinary);
+  speaker.ws.send(Buffer.alloc(VOICE_SAMPLES, 0x41));
+  speaker.send({ type: 'voice_caption', text: 'Should be suppressed while AFK', isFinal: true });
+  await delay(80);
+  assert.equal(heardWhileAfk.length, 0, 'voice frames must be suppressed while AFK');
+  assert.equal(
+    listener.inbox.filter((m) => m.type === 'voice_caption').length,
+    0,
+    'voice captions must be suppressed while AFK',
+  );
+
+  // Returning from AFK keeps mic muted until explicit unmute; re-enabling while Active restores relay
+  speaker.send({ type: 'mic', enabled: false });
+  await listener.nextPacket('voice');
+  speaker.send({ type: 'status', afk: false });
+  const activeAgain = await listener.nextPacket('status');
+  assert.equal(activeAgain.afk, false);
+
+  speaker.send({ type: 'mic', enabled: true });
+  await listener.nextPacket('voice');
+  speaker.ws.send(Buffer.alloc(VOICE_SAMPLES, 0x42));
+  speaker.send({ type: 'voice_caption', text: 'Back and audible', isFinal: true });
+  const captionActive = await listener.nextPacket('voice_caption');
+  assert.equal(captionActive.text, 'Back and audible');
+  await delay(60);
+  assert.ok(heardWhileAfk.length >= 1, 'voice frames should relay once active and unmuted');
+
+  // Use a fresh speaker to verify Away clears mic & speaking and suppresses relay without hitting mic burst limits
+  const awaySpeaker = await joinRoomClient(t, origin, 'Elena');
+  await listener.nextPacket('join');
+  const beforeAwayCount = heardWhileAfk.length;
+  awaySpeaker.send({ type: 'mic', enabled: true });
+  await listener.nextPacket('voice');
+  awaySpeaker.send({ type: 'speaking', speaking: true });
+  await listener.nextPacket('voice');
+  awaySpeaker.send({ type: 'status', status: 'away', afk: false });
+  const awayStatus = await listener.nextPacket('status');
+  assert.equal(awayStatus.status, 'away');
+  const awayVoiceOff = await listener.nextPacket('voice');
+  assert.deepEqual(awayVoiceOff, {
+    type: 'voice',
+    id: awaySpeaker.welcome.self.id,
+    mic: false,
+    speaking: false,
+  });
+
+  // Even if mic: true is sent while Away, relayVoice and handleVoiceCaption suppress output
+  awaySpeaker.send({ type: 'mic', enabled: true });
+  await listener.nextPacket('voice');
+  awaySpeaker.ws.send(Buffer.alloc(VOICE_SAMPLES, 0x43));
+  awaySpeaker.send({
+    type: 'voice_caption',
+    text: 'Should be suppressed while Away',
+    isFinal: true,
+  });
+  await delay(80);
+  assert.equal(heardWhileAfk.length, beforeAwayCount, 'voice frames must be suppressed while Away');
+  assert.equal(
+    listener.inbox.filter((m) => m.type === 'voice_caption' && m.text.includes('Away')).length,
+    0,
+    'voice captions must be suppressed while Away',
+  );
+  listener.ws.off('message', onBinary);
+});

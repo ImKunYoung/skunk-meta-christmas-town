@@ -99,6 +99,12 @@ export const MESSAGES_KO_HUD = {
   'quiet.toastOffTitle': '조용한 모드 꺼짐',
   'quiet.toastOffDetail': '수신 귓속말, 음성, 이동 요청을 다시 받을 수 있습니다.',
   'quiet.unavailableTitle': '조용한 모드에서는 이용할 수 없습니다',
+  'presence.autoMuteAwayTitle': '자리 비움으로 마이크 꺼짐',
+  'presence.autoMuteAwayDetail':
+    '마이크가 자동으로 음소거되었습니다. 돌아오면 직접 마이크를 다시 켜 주세요.',
+  'presence.autoMuteAfkTitle': '부재중으로 마이크 꺼짐',
+  'presence.autoMuteAfkDetail':
+    '마이크가 자동으로 음소거되었습니다. 돌아오면 직접 마이크를 다시 켜 주세요.',
   'hud.desktopAlerts': '데스크톱 알림',
   'hud.desktopAlertsOnTitle': '데스크톱 알림 켜짐',
   'hud.desktopAlertsOffTitle': '데스크톱 알림 꺼짐',

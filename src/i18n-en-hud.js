@@ -99,6 +99,12 @@ export const MESSAGES_EN_HUD = {
   'quiet.toastOffTitle': 'Quiet mode off',
   'quiet.toastOffDetail': 'Incoming DMs, voice, and teleports are enabled again.',
   'quiet.unavailableTitle': 'Unavailable in Quiet mode',
+  'presence.autoMuteAwayTitle': 'Mic muted while Away',
+  'presence.autoMuteAwayDetail':
+    'Your microphone was muted automatically. Unmute manually when you return.',
+  'presence.autoMuteAfkTitle': 'Mic muted while AFK',
+  'presence.autoMuteAfkDetail':
+    'Your microphone was muted automatically. Unmute manually when you return.',
   'hud.desktopAlerts': 'Desktop alerts',
   'hud.desktopAlertsOnTitle': 'Desktop alerts on',
   'hud.desktopAlertsOffTitle': 'Desktop alerts off',
