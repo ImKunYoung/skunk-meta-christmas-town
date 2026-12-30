@@ -373,7 +373,7 @@ function makeVisitor(index, overrides = {}) {
   };
 }
 
-test('createCharacterSystem batches 23 remote visitors into 11 InstancedMeshes, 0 uninstanced Meshes, and 7 materials', () => {
+test('createCharacterSystem batches 23 remote visitors into 12 InstancedMeshes, 0 uninstanced Meshes, and 8 materials', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new Scene();
     const sys = createCharacterSystem(scene, namesContainer);
@@ -411,13 +411,13 @@ test('createCharacterSystem batches 23 remote visitors into 11 InstancedMeshes, 
       }
     });
 
-    assert.equal(instancedMeshes, 11, 'expected exactly 11 InstancedMesh draw calls');
+    assert.equal(instancedMeshes, 12, 'expected exactly 12 InstancedMesh draw calls');
     assert.equal(uninstancedMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
-    assert.equal(materials.size, 7, 'expected 7 distinct materials across all remote visitors');
+    assert.equal(materials.size, 8, 'expected 8 distinct materials across all remote visitors');
     assert.equal(
       totalInstances,
-      23 * 23,
-      'expected 23 pieces * 23 visible visitors = 529 packed instances',
+      23 * 24,
+      'expected 24 pieces * 23 visible visitors = 552 packed instances',
     );
   });
 });
@@ -468,8 +468,8 @@ test('createCharacterSystem applies 180m distance and frustum culling while cont
 
     assert.equal(
       batches.reduce((s, im) => s + im.count, 0),
-      23,
-      'expected 23 active instances when in view',
+      24,
+      'expected 24 active instances when in view',
     );
     assert.ok(
       batches.every((im) => im.visible),
@@ -584,8 +584,8 @@ test('createCharacterSystem grows instance buffers safely when occupancy exceeds
         totalInstances += obj.count;
       }
     });
-    assert.equal(batchCount, 11, 'expected still 11 InstancedMesh batches after capacity growth');
-    assert.equal(totalInstances, 5 * 23, 'expected all 5 visitors * 23 pieces packed after growth');
+    assert.equal(batchCount, 12, 'expected still 12 InstancedMesh batches after capacity growth');
+    assert.equal(totalInstances, 5 * 24, 'expected all 5 visitors * 24 pieces packed after growth');
   });
 });
 
@@ -654,8 +654,8 @@ test('createCharacterSystem matches createCharacter piece world matrices across 
           }
         });
 
-        assert.equal(refMatrices.length, 23);
-        assert.equal(batchMatrices.length, 23);
+        assert.equal(refMatrices.length, 24);
+        assert.equal(batchMatrices.length, 24);
 
         // Every reference mesh world matrix must match a unique batched instance matrix
         const used = new Set();
@@ -741,8 +741,8 @@ test('createCharacter and createCharacterSystem handle dt === 0 without NaN and 
         }
       });
 
-      assert.equal(refMatrices.length, 23);
-      assert.equal(batchMatrices.length, 23);
+      assert.equal(refMatrices.length, 24);
+      assert.equal(batchMatrices.length, 24);
 
       const used = new Set();
       for (const rm of refMatrices) {
@@ -835,12 +835,12 @@ test('emotes expire past EMOTE_DURATION in both createCharacter and createCharac
         }
       });
 
-      assert.equal(refMatrices.length, 23);
-      assert.equal(neutralMatrices.length, 23);
-      assert.equal(batchMatrices.length, 23);
+      assert.equal(refMatrices.length, 24);
+      assert.equal(neutralMatrices.length, 24);
+      assert.equal(batchMatrices.length, 24);
 
       // Both createCharacter and createCharacterSystem must return to the exact neutral pose
-      for (let i = 0; i < 23; i++) {
+      for (let i = 0; i < 24; i++) {
         for (let e = 0; e < 16; e++) {
           assert.ok(
             Math.abs(refMatrices[i].elements[e] - neutralMatrices[i].elements[e]) <= 1e-5,
@@ -951,7 +951,7 @@ test('culled remote visitors continue locomotion and emote decay while off-scree
         }
       });
 
-      assert.equal(batchMatrices.length, 23);
+      assert.equal(batchMatrices.length, 24);
       const used = new Set();
       for (const rm of refMatrices) {
         const matchIdx = batchMatrices.findIndex((bm, idx) => {
@@ -1115,7 +1115,7 @@ test('createCharacterSystem remove() and clear() clean up DOM nodes, hide empty 
       scene.traverse((obj) => {
         if (obj.isInstancedMesh) batches.push(obj);
       });
-      assert.equal(batches.length, 11);
+      assert.equal(batches.length, 12);
       assert.ok(
         batches.every((im) => im.count === 0 && !im.visible),
         'clear() must hide all empty batches',
@@ -2380,7 +2380,7 @@ test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions ac
   });
 });
 
-test('createCharacterSystem batches local avatar with remote visitors in 11 InstancedMeshes and 0 uninstanced meshes, including solo third-person', () => {
+test('createCharacterSystem batches local avatar with remote visitors in 12 InstancedMeshes and 0 uninstanced meshes, including solo third-person', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new Scene();
     const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
@@ -2401,7 +2401,7 @@ test('createCharacterSystem batches local avatar with remote visitors in 11 Inst
     });
     local.setVisible(true, { showNameplate: false });
 
-    // Solo third-person (0 remote visitors) must render 23 instanced pieces and 0 uninstanced meshes
+    // Solo third-person (0 remote visitors) must render 24 instanced pieces and 0 uninstanced meshes
     assert.equal(sys.size, 0, 'local avatar must stay outside remote actors size');
     assert.equal(sys.getActors().size, 0, 'local avatar must stay outside getActors()');
     sys.animate(camera, 1280, 720, 0.016, false);
@@ -2417,11 +2417,11 @@ test('createCharacterSystem batches local avatar with remote visitors in 11 Inst
         regularMeshes += 1;
       }
     });
-    assert.equal(instancedMeshes, 11, 'expected exactly 11 InstancedMesh buckets');
+    assert.equal(instancedMeshes, 12, 'expected exactly 12 InstancedMesh buckets');
     assert.equal(regularMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
-    assert.equal(totalInstances, 23, 'expected 23 instanced pieces for solo local avatar');
+    assert.equal(totalInstances, 24, 'expected 24 instanced pieces for solo local avatar');
 
-    // Adding 2 remote visitors grows capacity to fit 2 remotes + 1 local = 3 units (69 instances)
+    // Adding 2 remote visitors grows capacity to fit 2 remotes + 1 local = 3 units (72 instances)
     sys.add({
       id: 'r1',
       name: 'Hector',
@@ -2455,9 +2455,9 @@ test('createCharacterSystem batches local avatar with remote visitors in 11 Inst
         regularMeshes += 1;
       }
     });
-    assert.equal(instancedMeshes, 11);
+    assert.equal(instancedMeshes, 12);
     assert.equal(regularMeshes, 0);
-    assert.equal(totalInstances, 3 * 23, 'expected 2 remotes + 1 local = 69 instanced pieces');
+    assert.equal(totalInstances, 3 * 24, 'expected 2 remotes + 1 local = 72 instanced pieces');
 
     // Disposing only local slot must keep remote visitors intact
     local.dispose();
@@ -2467,7 +2467,7 @@ test('createCharacterSystem batches local avatar with remote visitors in 11 Inst
     scene.traverse((obj) => {
       if (obj.isInstancedMesh) totalInstances += obj.count;
     });
-    assert.equal(totalInstances, 2 * 23);
+    assert.equal(totalInstances, 2 * 24);
 
     sys.dispose();
   });
