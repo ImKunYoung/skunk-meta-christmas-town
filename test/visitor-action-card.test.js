@@ -13,6 +13,7 @@ import {
   createVisitorBadges,
   createVisitorCardElement,
   createVisitorVolumeRow,
+  updateVisitorCardProfile,
 } from '../src/visitor-card.js';
 import {
   pickVisitorFromRay,
@@ -576,7 +577,14 @@ test('createVisitorCardElement exposes exact 30-property shape and hud-session r
       'volumeValue',
       'volumeReset',
     ];
-    assert.deepEqual(Object.keys(card), [...expectedSharedKeys, 'closeBtn']);
+    assert.deepEqual(Object.keys(card), [
+      ...expectedSharedKeys,
+      'closeBtn',
+      'roleEl',
+      'profileSection',
+      'bioEl',
+      'linksEl',
+    ]);
 
     const rosterUiSrc = readFileSync(new URL('../src/hud-roster-ui.js', import.meta.url), 'utf8');
     const visitorRowMatch = rosterUiSrc.match(
@@ -755,5 +763,125 @@ test('bindVisitorControlHandlers preserves availability checks, volume clamping,
     controls.volumeSlider.dispatchEvent({ type: 'input' });
     controls.volumeReset.click();
     assert.deepEqual(eventsLog, []);
+  });
+});
+
+test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides empty fields, and hides bio/links for blocked peers', () => {
+  setLocale('en');
+  withMockDocument(() => {
+    const createVoiceIcon = (id, cls) => {
+      const el = makeMockElement('svg');
+      el.className = cls;
+      el.dataset.icon = id;
+      return el;
+    };
+    const card = createVisitorCardElement(document, {
+      t,
+      createVoiceIcon,
+      createVoiceIconGroup: () => [makeMockElement('svg')],
+    });
+
+    // Empty profile keeps role, bio, links, and profile section hidden for compact layout
+    const initialChanged = updateVisitorCardProfile(
+      card,
+      { id: 'peer-1', name: 'Maya', profile: { role: '', bio: '', links: [] } },
+      { blocked: false, t, doc: document, createVoiceIcon },
+    );
+    assert.equal(initialChanged, false);
+    assert.equal(card.roleEl.hidden, true);
+    assert.equal(card.bioEl.hidden, true);
+    assert.equal(card.linksEl.hidden, true);
+    assert.equal(card.profileSection.hidden, true);
+
+    // Populated profile renders role & bio via textContent and only sanitized HTTPS links with target/rel
+    const populatedChanged = updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: {
+          role: '<b>Product Designer</b>',
+          bio: '<script>alert(1)</script> Building 3D galleries',
+          links: [
+            { label: 'Evil', url: 'javascript:alert(1)' },
+            { label: 'Portfolio', url: 'https://maya.design' },
+            { label: 'GitHub', url: 'https://github.com/maya' },
+          ],
+        },
+      },
+      { blocked: false, t, doc: document, createVoiceIcon },
+    );
+    assert.equal(populatedChanged, true);
+    assert.equal(card.roleEl.hidden, false);
+    assert.equal(card.roleEl.textContent, '<b>Product Designer</b>');
+    assert.equal(card.bioEl.hidden, false);
+    assert.equal(card.bioEl.textContent, '<script>alert(1)</script> Building 3D galleries');
+    assert.equal(card.linksEl.hidden, false);
+    assert.equal(card.profileSection.hidden, false);
+    assert.equal(card.linksEl.children.length, 2);
+    const [firstLink, secondLink] = card.linksEl.children;
+    assert.equal(firstLink.tagName, 'A');
+    assert.equal(firstLink.getAttribute('href'), 'https://maya.design/');
+    assert.equal(firstLink.getAttribute('target'), '_blank');
+    assert.equal(firstLink.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(firstLink.children[0].textContent, 'Portfolio');
+    assert.equal(secondLink.getAttribute('href'), 'https://github.com/maya');
+
+    // Re-syncing identical profile returns false (no redundant layout/position work)
+    const unchanged = updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: {
+          role: '<b>Product Designer</b>',
+          bio: '<script>alert(1)</script> Building 3D galleries',
+          links: [
+            { label: 'Portfolio', url: 'https://maya.design' },
+            { label: 'GitHub', url: 'https://github.com/maya' },
+          ],
+        },
+      },
+      { blocked: false, t, doc: document, createVoiceIcon },
+    );
+    assert.equal(unchanged, false);
+
+    // Blocked peers hide bio and links cleanly
+    const blockedChanged = updateVisitorCardProfile(
+      card,
+      {
+        id: 'peer-1',
+        name: 'Maya',
+        profile: {
+          role: 'Product Designer',
+          bio: 'Building 3D galleries',
+          links: [{ label: 'Portfolio', url: 'https://maya.design' }],
+        },
+      },
+      { blocked: true, t, doc: document, createVoiceIcon },
+    );
+    assert.equal(blockedChanged, true);
+    assert.equal(card.bioEl.hidden, true);
+    assert.equal(card.bioEl.textContent, '');
+    assert.equal(card.linksEl.hidden, true);
+    assert.equal(card.linksEl.children.length, 0);
+    assert.equal(card.profileSection.hidden, true);
+
+    // Profile i18n keys exist in both EN and KO HUD catalogs
+    for (const key of [
+      'visitorCard.linksAria',
+      'visitorCard.linkOpensNewTabAria',
+      'profile.sectionTitle',
+      'profile.roleLabel',
+      'profile.bioLabel',
+      'profile.linksLabel',
+      'profile.saveButton',
+      'profile.invalidLinkUrl',
+      'profile.savedAnnounce',
+    ]) {
+      assert.ok(MESSAGES_EN_HUD[key], `Missing EN key: ${key}`);
+      assert.ok(MESSAGES_KO_HUD[key], `Missing KO key: ${key}`);
+      assert.match(MESSAGES_KO_HUD[key], HANGUL, `Expected Korean copy for ${key}`);
+    }
   });
 });
