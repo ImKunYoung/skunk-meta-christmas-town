@@ -104,6 +104,7 @@ export const MEETING_NOTES_ANNOUNCE_KEY = 'meeting-notes';
 const MEETING_NOTES_SAVE_STATE_ANNOUNCE_KEY = 'meeting-notes-save-state';
 const MEETING_WHITEBOARD_ANNOUNCE_KEY = 'meeting-whiteboard';
 const MEETING_POINTER_ANNOUNCE_KEY = 'meeting-pointer';
+export const MEETING_SCREEN_ANNOUNCE_KEY = 'meeting-screen';
 
 const WHITEBOARD_BASE_WIDTH = 480;
 const WHITEBOARD_PREVIEW_MAX_POINTS = MEETING_WHITEBOARD_MAX_POINTS_PER_STROKE * 2;
@@ -834,6 +835,10 @@ export function createPrivateZoneHudController({
   let screenAudioLastVolume = 0.75;
   let screenAutoplayBlocked = false;
   let lastScreenSessionKey = null;
+  let lastScreenZoneId = null;
+  let lastScreenRole = null;
+  let lastScreenStatus = null;
+  let lastScreenErrorReason = null;
   let deckPanelOpen = false;
   let deckResetConfirmOpen = false;
   let lastDeckZoneId = null;
@@ -3459,7 +3464,7 @@ export function createPrivateZoneHudController({
     return slide;
   }
 
-  function renderScreen(zone) {
+  function renderScreen(zone, { announce = true } = {}) {
     const screenDoc = resolveDoc(
       screenToggleEl,
       screenBodyEl,
@@ -3474,10 +3479,18 @@ export function createPrivateZoneHudController({
       setScreenExpanded(false);
       screenAutoplayBlocked = false;
       lastScreenSessionKey = null;
+      lastScreenZoneId = null;
+      lastScreenRole = null;
+      lastScreenStatus = null;
+      lastScreenErrorReason = null;
       if (screenToggleEl?.dataset) screenToggleEl.dataset.screenState = 'idle';
       if (screenSummaryEl) {
         screenSummaryEl.textContent = translate('meeting.screenSummaryIdle');
         if (screenSummaryEl.dataset) screenSummaryEl.dataset.state = 'idle';
+      }
+      if (screenOverlayEl) {
+        screenOverlayEl.setAttribute?.('role', 'status');
+        screenOverlayEl.setAttribute?.('aria-live', 'polite');
       }
       if (screenVideoEl) {
         screenVideoEl.muted = true;
@@ -3542,18 +3555,16 @@ export function createPrivateZoneHudController({
     }
 
     const pillState = isLive ? 'live' : isConnecting ? 'connecting' : isFailed ? 'failed' : 'idle';
+    const labelKey = isLive
+      ? 'meeting.screenStatusLive'
+      : isConnecting
+        ? 'meeting.screenStatusConnecting'
+        : isFailed
+          ? 'meeting.screenStatusFailed'
+          : 'meeting.screenStatusIdle';
+    const pillLabelText = translate(labelKey);
     if (screenLivePillEl?.dataset) {
       screenLivePillEl.dataset.state = pillState;
-    }
-    if (screenLiveLabelEl) {
-      const labelKey = isLive
-        ? 'meeting.screenStatusLive'
-        : isConnecting
-          ? 'meeting.screenStatusConnecting'
-          : isFailed
-            ? 'meeting.screenStatusFailed'
-            : 'meeting.screenStatusIdle';
-      screenLiveLabelEl.textContent = translate(labelKey);
     }
 
     if (screenTelemetryEl) {
@@ -3651,61 +3662,118 @@ export function createPrivateZoneHudController({
       if (screenOverlayEl.dataset) {
         screenOverlayEl.dataset.state = pillState;
       }
+      screenOverlayEl.setAttribute?.('role', isFailed ? 'alert' : 'status');
+      screenOverlayEl.setAttribute?.('aria-live', isFailed ? 'assertive' : 'polite');
     }
-    if (showOverlay && (screenOverlayTitleEl || screenOverlayDetailEl)) {
-      let titleText = translate('meeting.screenIdleTitle');
-      let detailText = translate('meeting.screenIdleDetail');
+    let overlayTitleText = '';
+    let overlayDetailText = '';
+    if (showOverlay) {
+      overlayTitleText = translate('meeting.screenIdleTitle');
+      overlayDetailText = translate('meeting.screenIdleDetail');
       if (isConnecting) {
-        titleText = translate('meeting.screenConnectingTitle', {
+        overlayTitleText = translate('meeting.screenConnectingTitle', {
           name:
             state.presenterName || lock?.presenterName || translate('meeting.presenterFallback'),
         });
-        detailText = translate('meeting.screenConnectingDetail');
+        overlayDetailText = translate('meeting.screenConnectingDetail');
       } else if (isFailed) {
         const reason = state.errorReason;
         if (reason === 'insecure_origin') {
-          titleText = translate('meeting.screenInsecureTitle');
-          detailText = translate('meeting.screenInsecureDetail');
+          overlayTitleText = translate('meeting.screenInsecureTitle');
+          overlayDetailText = translate('meeting.screenInsecureDetail');
         } else if (reason === 'unsupported_browser') {
-          titleText = translate('meeting.screenUnsupportedTitle');
-          detailText = translate('meeting.screenUnsupportedDetail');
+          overlayTitleText = translate('meeting.screenUnsupportedTitle');
+          overlayDetailText = translate('meeting.screenUnsupportedDetail');
         } else if (reason === 'presenter_locked') {
-          titleText = translate('meeting.screenLockedTitle', {
+          overlayTitleText = translate('meeting.screenLockedTitle', {
             name: lock?.presenterName || translate('meeting.presenterFallback'),
           });
-          detailText = translate('meeting.screenLockedDetail');
+          overlayDetailText = translate('meeting.screenLockedDetail');
         } else if (reason === 'viewer_limit') {
-          titleText = translate('meeting.screenViewerLimitTitle');
-          detailText = translate('meeting.screenViewerLimitDetail', {
+          overlayTitleText = translate('meeting.screenViewerLimitTitle');
+          overlayDetailText = translate('meeting.screenViewerLimitDetail', {
             max: MEETING_SCREEN_MAX_VIEWERS,
           });
         } else if (reason === 'capture_failed') {
-          titleText = translate('meeting.screenCaptureFailedTitle');
-          detailText = translate('meeting.screenCaptureFailedDetail');
+          overlayTitleText = translate('meeting.screenCaptureFailedTitle');
+          overlayDetailText = translate('meeting.screenCaptureFailedDetail');
         } else if (reason === 'offline') {
-          titleText = translate('meeting.screenOfflineTitle');
-          detailText = translate('meeting.screenOfflineDetail');
+          overlayTitleText = translate('meeting.screenOfflineTitle');
+          overlayDetailText = translate('meeting.screenOfflineDetail');
         } else {
-          titleText = translate('meeting.screenIceFailedTitle');
-          detailText = translate('meeting.screenIceFailedDetail');
+          overlayTitleText = translate('meeting.screenIceFailedTitle');
+          overlayDetailText = translate('meeting.screenIceFailedDetail');
         }
       } else if (state.isSupported === false) {
         const isInsecure = state.supportReason === 'insecure_origin';
-        titleText = translate(
+        overlayTitleText = translate(
           isInsecure ? 'meeting.screenInsecureTitle' : 'meeting.screenUnsupportedTitle',
         );
-        detailText = translate(
+        overlayDetailText = translate(
           isInsecure ? 'meeting.screenInsecureDetail' : 'meeting.screenUnsupportedDetail',
         );
       } else if (isLockedByOther) {
-        titleText = translate('meeting.screenLockedTitle', {
+        overlayTitleText = translate('meeting.screenLockedTitle', {
           name: lock?.presenterName || translate('meeting.presenterFallback'),
         });
-        detailText = translate('meeting.screenLockedDetail');
+        overlayDetailText = translate('meeting.screenLockedDetail');
       }
-      if (screenOverlayTitleEl) screenOverlayTitleEl.textContent = titleText;
-      if (screenOverlayDetailEl) screenOverlayDetailEl.textContent = detailText;
+      if (screenOverlayTitleEl) screenOverlayTitleEl.textContent = overlayTitleText;
+      if (screenOverlayDetailEl) screenOverlayDetailEl.textContent = overlayDetailText;
     }
+
+    const zoneChanged = zone.id !== lastScreenZoneId;
+    if (zoneChanged) {
+      lastScreenZoneId = zone.id;
+      lastScreenRole = null;
+      lastScreenStatus = null;
+      lastScreenErrorReason = null;
+    }
+    const prevWasLocalPresenterLive =
+      lastScreenRole === 'presenter' &&
+      (lastScreenStatus === 'live' || lastScreenStatus === 'starting');
+    const isLocalPresenterLive = effectiveRole === 'presenter' && isLive;
+    const effectiveErrorReason = isFailed
+      ? (state.errorReason ?? (effectiveStatus === 'viewer_limit' ? 'viewer_limit' : 'ice_failed'))
+      : null;
+    const failureChanged =
+      isFailed &&
+      (lastScreenStatus !== effectiveStatus || lastScreenErrorReason !== effectiveErrorReason);
+    const localStarted = !zoneChanged && !prevWasLocalPresenterLive && isLocalPresenterLive;
+    const localStopped =
+      !zoneChanged && prevWasLocalPresenterLive && !isLocalPresenterLive && !isFailed;
+
+    lastScreenRole = effectiveRole;
+    lastScreenStatus = effectiveStatus;
+    lastScreenErrorReason = effectiveErrorReason;
+
+    let screenAnnouncement = null;
+    let screenPoliteness = 'polite';
+    if (announce) {
+      if (failureChanged) {
+        screenPoliteness = 'assertive';
+        screenAnnouncement = overlayDetailText
+          ? `${overlayTitleText}. ${overlayDetailText}`
+          : overlayTitleText;
+      } else if (localStarted) {
+        screenAnnouncement = translate('meeting.screenLocalStartedAnnounce');
+      } else if (localStopped) {
+        screenAnnouncement = translate('meeting.screenStoppedAnnounce');
+      }
+    }
+
+    setInlineStatusState({
+      statusEl: screenLiveLabelEl,
+      message: pillLabelText,
+      state: pillState,
+      announcer,
+      politeness: screenPoliteness,
+      dedupeKey: MEETING_SCREEN_ANNOUNCE_KEY,
+      forceRepeat: Boolean(screenAnnouncement),
+      announce: Boolean(screenAnnouncement),
+      announcement: screenAnnouncement,
+      toggleHidden: false,
+    });
 
     const showStopBtn = effectiveRole === 'presenter' || canHostForceStop;
     const showShareBtn =
@@ -3947,6 +4015,10 @@ export function createPrivateZoneHudController({
       notesDraftZoneId = null;
       altEditorSlideKey = null;
       lastNotesSaveState = null;
+      lastScreenZoneId = null;
+      lastScreenRole = null;
+      lastScreenStatus = null;
+      lastScreenErrorReason = null;
     },
     onReset: () => {
       if (slideReaderEl) {
@@ -3959,6 +4031,7 @@ export function createPrivateZoneHudController({
         announcer?.resetKey?.(MEETING_NOTES_SAVE_STATE_ANNOUNCE_KEY);
         announcer?.resetKey?.(MEETING_WHITEBOARD_ANNOUNCE_KEY);
         announcer?.resetKey?.(MEETING_POINTER_ANNOUNCE_KEY);
+        announcer?.resetKey?.(MEETING_SCREEN_ANNOUNCE_KEY);
       }
       syncMeetingDrawerState();
     },
@@ -4045,14 +4118,17 @@ export function createPrivateZoneHudController({
     return renderPointer(activeZone);
   }
 
-  function syncScreen(spotId = shell.getActiveZone()?.id, { autoExpand = false } = {}) {
+  function syncScreen(
+    spotId = shell.getActiveZone()?.id,
+    { autoExpand = false, announce = true } = {},
+  ) {
     const activeZone = shell.getActiveZone();
     if (!activeZone) return null;
     if (spotId && spotId !== activeZone.id) return null;
     if (autoExpand) {
       setScreenExpanded(true);
     }
-    return renderScreen(activeZone);
+    return renderScreen(activeZone, { announce });
   }
 
   function setNotesDirty(dirty) {
@@ -6085,6 +6161,7 @@ export function createPrivateMeetingRuntime({
   }
 
   let controller = null;
+  let suppressScreenStateAnnounce = false;
   const screenShare = createMeetingScreenShareController({
     getSelfId: () => getSelf?.()?.id ?? null,
     getActiveZoneId: () => getActiveZone?.()?.id ?? null,
@@ -6092,7 +6169,7 @@ export function createPrivateMeetingRuntime({
     sendScreenAction: (spotId, payload) => Boolean(triggerMeetingScreenAction?.(spotId, payload)),
     sendScreenSignal: (spotId, payload) => Boolean(triggerMeetingScreenSignal?.(spotId, payload)),
     onStateChange: () => {
-      controller?.syncScreen();
+      controller?.syncScreen(undefined, { announce: !suppressScreenStateAnnounce });
     },
     setTimeoutFn,
     clearTimeoutFn,
@@ -8168,11 +8245,16 @@ export function createPrivateMeetingRuntime({
     if (snapshot.meetingScreens && typeof snapshot.meetingScreens === 'object') {
       const activeZoneId = getActiveZone()?.id ?? null;
       if (activeZoneId && snapshot.meetingScreens[activeZoneId]) {
-        screenShare.hydrateFromWelcome(activeZoneId, snapshot.meetingScreens[activeZoneId]);
+        suppressScreenStateAnnounce = true;
+        try {
+          screenShare.hydrateFromWelcome(activeZoneId, snapshot.meetingScreens[activeZoneId]);
+        } finally {
+          suppressScreenStateAnnounce = false;
+        }
       }
     }
     controller.syncSlide();
-    controller.syncScreen();
+    controller.syncScreen(undefined, { announce: false });
     controller.syncPoll(undefined, { autoExpand: true });
     controller.syncTimer();
     controller.syncNotes(undefined, { forceSync: false });
@@ -8707,14 +8789,25 @@ export function createPrivateMeetingRuntime({
         });
       }
       case 'meeting_screen': {
-        const handled = screenShare.handleScreenPacket(packet);
+        const shouldSuppressStateAnnounce = packet.action === 'start' || packet.action === 'stop';
+        let handled = false;
+        if (shouldSuppressStateAnnounce) {
+          suppressScreenStateAnnounce = true;
+        }
+        try {
+          handled = screenShare.handleScreenPacket(packet);
+        } finally {
+          if (shouldSuppressStateAnnounce) {
+            suppressScreenStateAnnounce = false;
+          }
+        }
         const activeZoneId = getActiveZone()?.id ?? null;
         if (packet.action === 'start' && packet.spotId === activeZoneId) {
           const presenterId = packet.screen?.presenterId ?? null;
           const presenterName =
             packet.screen?.presenterName || translate('meeting.presenterFallback');
           const isSelfPresenter = Boolean(self?.id && presenterId === self.id);
-          controller.syncScreen(packet.spotId, { autoExpand: true });
+          controller.syncScreen(packet.spotId, { autoExpand: true, announce: false });
           if (
             !isSelfPresenter &&
             allowFeedback &&
@@ -8728,12 +8821,15 @@ export function createPrivateMeetingRuntime({
             );
             packetAnnouncer?.announcePolite?.(
               translate('meeting.screenStartedAnnounce', { name: presenterName }),
-              { dedupeKey: 'meeting-screen', forceRepeat: true },
+              { dedupeKey: MEETING_SCREEN_ANNOUNCE_KEY, forceRepeat: true },
             );
           }
         } else if (packet.action === 'stop' && packet.spotId === activeZoneId) {
-          controller.syncScreen(packet.spotId);
+          controller.syncScreen(packet.spotId, { announce: false });
           if (allowFeedback && !quietMode) {
+            const isSelfStop = Boolean(
+              self?.id && packet.actorId === self.id && packet.reason !== 'host_stopped',
+            );
             const detail =
               packet.reason === 'host_stopped'
                 ? translate('meeting.screenHostStoppedToast')
@@ -8741,13 +8837,15 @@ export function createPrivateMeetingRuntime({
                   ? translate('meeting.screenStoppedToast', { name: packet.actorName })
                   : translate('meeting.screenStoppedAnnounce');
             packetShowToast?.(translate('toast.meetingTitle'), detail, { announce: false });
-            packetAnnouncer?.announcePolite?.(translate('meeting.screenStoppedAnnounce'), {
-              dedupeKey: 'meeting-screen',
-              forceRepeat: true,
-            });
+            if (!isSelfStop) {
+              packetAnnouncer?.announcePolite?.(translate('meeting.screenStoppedAnnounce'), {
+                dedupeKey: MEETING_SCREEN_ANNOUNCE_KEY,
+                forceRepeat: true,
+              });
+            }
           }
         } else {
-          controller.syncScreen(packet.spotId);
+          controller.syncScreen(packet.spotId, { announce: false });
         }
         return handled;
       }
@@ -8846,7 +8944,17 @@ export function createPrivateMeetingRuntime({
       screenShare.stopShare({ emitStop: true });
     },
     handlePeerBlocked: (peerId) => {
-      screenShare.handlePeerBlocked(peerId);
+      const screenState = screenShare.getState();
+      const wasViewingBlockedPeer = Boolean(
+        peerId && screenState.role === 'viewer' && screenState.presenterId === peerId,
+      );
+      const tornDown = screenShare.handlePeerBlocked(peerId);
+      if (wasViewingBlockedPeer && tornDown) {
+        announcer?.announcePolite?.(translate('meeting.screenStoppedAnnounce'), {
+          dedupeKey: MEETING_SCREEN_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+      }
       if (peerId) {
         for (const [spotId, spotMap] of incomingZoneKnocks.entries()) {
           for (const [knockId, knock] of [...spotMap.entries()]) {

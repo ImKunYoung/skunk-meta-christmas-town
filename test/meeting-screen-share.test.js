@@ -15,7 +15,11 @@ import {
 } from '../shared/meeting.js';
 import { spots } from '../shared/navigation.js';
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
-import { createPrivateZoneHudController } from '../src/hud-meeting-runtime.js';
+import {
+  createPrivateMeetingRuntime,
+  createPrivateZoneHudController,
+  MEETING_SCREEN_ANNOUNCE_KEY,
+} from '../src/hud-meeting-runtime.js';
 import { setLocale } from '../src/i18n.js';
 import {
   createMeetingScreenShareController,
@@ -1183,4 +1187,506 @@ test('createPrivateZoneHudController keeps presenter muted, enables viewer audio
   assert.equal(videoEl.muted, true);
   assert.equal(videoEl.volume, 0);
   assert.equal(audioStatusEl.textContent, 'Tab audio muted');
+});
+
+test('MEETING_SLIDE_READER_HTML wires live-region attributes on screen pill and overlay while keeping telemetry silent', () => {
+  const pillMatch = MEETING_SLIDE_READER_HTML.match(
+    /<span[^>]*id="meeting-screen-live-pill"[^>]*>/,
+  );
+  assert.ok(pillMatch, 'expected #meeting-screen-live-pill');
+  assert.match(pillMatch[0], /\brole="status"/);
+  assert.match(pillMatch[0], /\baria-live="polite"/);
+  assert.match(pillMatch[0], /\baria-atomic="true"/);
+
+  const overlayMatch = MEETING_SLIDE_READER_HTML.match(
+    /<div[^>]*id="meeting-screen-overlay"[^>]*>/,
+  );
+  assert.ok(overlayMatch, 'expected #meeting-screen-overlay');
+  assert.match(overlayMatch[0], /\brole="status"/);
+  assert.match(overlayMatch[0], /\baria-live="polite"/);
+  assert.match(overlayMatch[0], /\baria-atomic="true"/);
+
+  const telemetryMatch = MEETING_SLIDE_READER_HTML.match(
+    /<span[^>]*id="meeting-screen-telemetry"[^>]*>/,
+  );
+  assert.ok(telemetryMatch, 'expected #meeting-screen-telemetry');
+  assert.doesNotMatch(telemetryMatch[0], /\brole=/);
+  assert.doesNotMatch(telemetryMatch[0], /\baria-live=/);
+  assert.doesNotMatch(telemetryMatch[0], /\baria-atomic=/);
+});
+
+test('createPrivateZoneHudController announces local screen share transitions and all failure reasons without spamming idle or telemetry ticks', () => {
+  setLocale('en');
+  function makeEl(id = '', initial = {}) {
+    const attrs = new Map();
+    return {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      dataset: {},
+      setAttribute(name, val) {
+        attrs.set(name, String(val));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      ...initial,
+    };
+  }
+
+  const announcements = [];
+  const resetKeys = [];
+  const announcer = {
+    announcePolite(text, opts = {}) {
+      announcements.push({ politeness: 'polite', text, opts });
+    },
+    announceAssertive(text, opts = {}) {
+      announcements.push({ politeness: 'assertive', text, opts });
+    },
+    resetKey(key) {
+      resetKeys.push(key);
+    },
+  };
+
+  const slideReaderEl = makeEl('meeting-slide-reader');
+  const livePillEl = makeEl('meeting-screen-live-pill');
+  const liveLabelEl = makeEl('meeting-screen-live-label');
+  const telemetryEl = makeEl('meeting-screen-telemetry');
+  const overlayEl = makeEl('meeting-screen-overlay');
+  const overlayTitleEl = makeEl('meeting-screen-overlay-title');
+  const overlayDetailEl = makeEl('meeting-screen-overlay-detail');
+
+  let mockState = {
+    role: 'idle',
+    status: 'idle',
+    spotId: null,
+    sessionId: null,
+    presenterName: '',
+    stream: null,
+    hasAudio: false,
+    viewerCount: 0,
+    fps: null,
+    errorReason: null,
+    isSupported: true,
+    supportReason: 'ok',
+  };
+
+  const controller = createPrivateZoneHudController({
+    slideReaderEl,
+    screenLivePillEl: livePillEl,
+    screenLiveLabelEl: liveLabelEl,
+    screenTelemetryEl: telemetryEl,
+    screenOverlayEl: overlayEl,
+    screenOverlayTitleEl: overlayTitleEl,
+    screenOverlayDetailEl: overlayDetailEl,
+    getScreenState: () => mockState,
+    getPresenter: () => ({ presenterId: 'p2', presenterName: 'Maya' }),
+    getSelfId: () => 'p1',
+    announcer,
+  });
+
+  // 1. Initial idle mount stays silent and uses polite status role
+  controller.setActiveZone(CONSEJO);
+  assert.equal(announcements.length, 0);
+  assert.equal(liveLabelEl.textContent, 'Ready');
+  assert.equal(liveLabelEl.hidden, false);
+  assert.equal(overlayEl.getAttribute('role'), 'status');
+  assert.equal(overlayEl.getAttribute('aria-live'), 'polite');
+
+  // 2. Local presenter start announces politely once; starting->live and telemetry ticks stay silent
+  mockState = {
+    ...mockState,
+    role: 'presenter',
+    status: 'starting',
+    spotId: CONSEJO.id,
+    stream: { id: 'local-1' },
+    fps: 15,
+    viewerCount: 0,
+  };
+  controller.syncScreen(CONSEJO.id);
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].politeness, 'polite');
+  assert.equal(announcements[0].text, 'Screen sharing started.');
+  assert.equal(announcements[0].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
+  assert.equal(liveLabelEl.textContent, 'Live');
+
+  mockState = { ...mockState, status: 'live', sessionId: 'sess-1', fps: 24, viewerCount: 1 };
+  controller.syncScreen(CONSEJO.id);
+  mockState = { ...mockState, fps: 30, viewerCount: 2 };
+  controller.syncScreen(CONSEJO.id);
+  assert.equal(announcements.length, 1, 'starting->live and telemetry ticks must not re-announce');
+
+  // 3. Local presenter stop announces politely once
+  mockState = {
+    ...mockState,
+    role: 'idle',
+    status: 'idle',
+    spotId: null,
+    sessionId: null,
+    stream: null,
+    fps: null,
+    viewerCount: 0,
+  };
+  controller.syncScreen(CONSEJO.id);
+  assert.equal(announcements.length, 2);
+  assert.equal(announcements[1].politeness, 'polite');
+  assert.equal(announcements[1].text, 'Screen sharing ended.');
+  assert.equal(announcements[1].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
+
+  // 4. All 7 failure reasons switch overlay to role="alert" / aria-live="assertive" and announce title + detail assertively
+  const failureCases = [
+    {
+      status: 'failed',
+      errorReason: 'insecure_origin',
+      expectedTitle: 'HTTPS required for screen sharing',
+    },
+    {
+      status: 'failed',
+      errorReason: 'unsupported_browser',
+      expectedTitle: 'Screen sharing unsupported',
+    },
+    {
+      status: 'failed',
+      errorReason: 'presenter_locked',
+      expectedTitle: 'Presenter lock active (Maya)',
+    },
+    { status: 'viewer_limit', errorReason: 'viewer_limit', expectedTitle: 'Viewer limit reached' },
+    { status: 'failed', errorReason: 'capture_failed', expectedTitle: 'Screen capture failed' },
+    { status: 'failed', errorReason: 'offline', expectedTitle: 'Reconnecting to room' },
+    { status: 'failed', errorReason: 'ice_failed', expectedTitle: 'Peer connection failed' },
+  ];
+
+  for (const failure of failureCases) {
+    announcements.length = 0;
+    mockState = {
+      ...mockState,
+      role: failure.status === 'viewer_limit' ? 'viewer' : 'idle',
+      status: failure.status,
+      spotId: CONSEJO.id,
+      errorReason: failure.errorReason,
+    };
+    controller.syncScreen(CONSEJO.id);
+    assert.equal(
+      overlayEl.getAttribute('role'),
+      'alert',
+      `role="alert" for ${failure.errorReason}`,
+    );
+    assert.equal(
+      overlayEl.getAttribute('aria-live'),
+      'assertive',
+      `aria-live="assertive" for ${failure.errorReason}`,
+    );
+    assert.equal(liveLabelEl.textContent, 'Unavailable');
+    assert.equal(
+      announcements.length,
+      1,
+      `expected assertive announcement for ${failure.errorReason}`,
+    );
+    assert.equal(announcements[0].politeness, 'assertive');
+    assert.equal(announcements[0].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
+    assert.ok(
+      announcements[0].text.includes(failure.expectedTitle),
+      `expected title "${failure.expectedTitle}" in "${announcements[0].text}"`,
+    );
+    assert.ok(
+      announcements[0].text.includes(overlayDetailEl.textContent),
+      `expected detail "${overlayDetailEl.textContent}" in "${announcements[0].text}"`,
+    );
+  }
+
+  // 5. Recovering to idle restores role="status" / aria-live="polite" without announcing
+  announcements.length = 0;
+  mockState = {
+    ...mockState,
+    role: 'idle',
+    status: 'idle',
+    spotId: null,
+    errorReason: null,
+  };
+  controller.syncScreen(CONSEJO.id);
+  assert.equal(overlayEl.getAttribute('role'), 'status');
+  assert.equal(overlayEl.getAttribute('aria-live'), 'polite');
+  assert.equal(announcements.length, 0);
+
+  // 6. Korean locale announces localized Hangul string on local start
+  setLocale('ko');
+  mockState = {
+    ...mockState,
+    role: 'presenter',
+    status: 'starting',
+    spotId: CONSEJO.id,
+    stream: { id: 'local-ko' },
+  };
+  controller.syncScreen(CONSEJO.id);
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].text, '화면 공유를 시작했습니다.');
+  setLocale('en');
+
+  // 7. Leaving zone and reset clear announce key
+  controller.setActiveZone(null);
+  assert.equal(overlayEl.getAttribute('role'), 'status');
+  assert.equal(overlayEl.getAttribute('aria-live'), 'polite');
+  controller.reset();
+  assert.ok(resetKeys.includes(MEETING_SCREEN_ANNOUNCE_KEY));
+});
+
+test('createPrivateMeetingRuntime announces peer-block teardown, track onended, and AFK stop without duplicating remote packets', async () => {
+  setLocale('en');
+  function makeMockEl(id) {
+    const attrs = new Map();
+    const listeners = new Map();
+    return {
+      id,
+      hidden: false,
+      disabled: false,
+      checked: false,
+      textContent: '',
+      value: '',
+      dataset: {},
+      setAttribute(name, val) {
+        attrs.set(name, String(val));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(event) {
+        for (const fn of listeners.get(event.type) ?? []) fn(event);
+      },
+      click() {
+        this.dispatchEvent({ type: 'click' });
+      },
+    };
+  }
+
+  const elements = new Map();
+  for (const id of [
+    'hud',
+    'meeting-slide-reader',
+    'meeting-screen-toggle',
+    'meeting-screen-summary',
+    'meeting-screen-body',
+    'meeting-screen-live-pill',
+    'meeting-screen-live-label',
+    'meeting-screen-telemetry',
+    'meeting-screen-stage',
+    'meeting-screen-video',
+    'meeting-screen-overlay',
+    'meeting-screen-overlay-title',
+    'meeting-screen-overlay-detail',
+    'meeting-screen-share-btn',
+    'meeting-screen-stop-btn',
+  ]) {
+    elements.set(id, makeMockEl(id));
+  }
+
+  const announcements = [];
+  const announcer = {
+    announcePolite(text, opts = {}) {
+      announcements.push({ politeness: 'polite', text, opts });
+    },
+    announceAssertive(text, opts = {}) {
+      announcements.push({ politeness: 'assertive', text, opts });
+    },
+    resetKey() {},
+  };
+
+  let activeVideoTrack = null;
+  const origWindow = globalThis.window;
+  const origNavigator = globalThis.navigator;
+  const origRTCPeerConnection = globalThis.RTCPeerConnection;
+  class MinimalMockPC {
+    close() {}
+  }
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { isSecureContext: true, location: { hostname: 'localhost' } },
+  });
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getDisplayMedia: async () => {
+          activeVideoTrack = {
+            id: 'vt-1',
+            kind: 'video',
+            readyState: 'live',
+            onended: null,
+            stop() {
+              this.readyState = 'ended';
+            },
+            getSettings() {
+              return { frameRate: 15 };
+            },
+          };
+          return {
+            getVideoTracks: () => [activeVideoTrack],
+            getAudioTracks: () => [],
+            getTracks: () => [activeVideoTrack],
+          };
+        },
+      },
+    },
+  });
+  Object.defineProperty(globalThis, 'RTCPeerConnection', {
+    configurable: true,
+    value: MinimalMockPC,
+  });
+
+  try {
+    const runtime = createPrivateMeetingRuntime({
+      getElementById: (id) => elements.get(id) ?? null,
+      getActiveZone: () => CONSEJO,
+      getSelf: () => ({ id: 'self-1', name: 'Alex' }),
+      getSocket: () => ({ readyState: 1, send() {} }),
+      announcer,
+      showToast: () => {},
+      setIntervalFn: () => 1,
+      clearIntervalFn: () => {},
+      setTimeoutFn: () => 1,
+      clearTimeoutFn: () => {},
+    });
+
+    runtime.setActiveZone(CONSEJO);
+    assert.equal(announcements.length, 0, 'initial zone entry must stay silent');
+
+    // 1. Welcome hydration of active remote share stays silent
+    runtime.hydrateWelcomeSnapshot({
+      meetingScreens: {
+        [CONSEJO.id]: {
+          sessionId: 'sess-welcome',
+          presenterId: 'peer-remote',
+          presenterName: 'Maya',
+          startedAt: 1000,
+        },
+      },
+    });
+    assert.equal(announcements.length, 0, 'welcome hydration must stay silent');
+
+    // 2. Blocking an unrelated peer while viewing peer-remote must NOT announce
+    runtime.handlePeerBlocked('peer-other');
+    assert.equal(announcements.length, 0);
+
+    // 3. Blocking the active presenter tears down and announces politely once
+    runtime.handlePeerBlocked('peer-remote');
+    assert.equal(announcements.length, 1);
+    assert.equal(announcements[0].politeness, 'polite');
+    assert.equal(announcements[0].text, 'Screen sharing ended.');
+    assert.equal(announcements[0].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
+
+    // 4. Remote meeting_screen start and stop packets announce once each (no double-announce)
+    announcements.length = 0;
+    runtime.applyPacket(
+      {
+        type: 'meeting_screen',
+        action: 'start',
+        spotId: CONSEJO.id,
+        screen: {
+          sessionId: 'sess-r2',
+          presenterId: 'peer-2',
+          presenterName: 'Sofia',
+          startedAt: 2000,
+        },
+      },
+      { allowFeedback: true },
+    );
+    assert.equal(announcements.length, 1);
+    assert.equal(announcements[0].text, 'Sofia started sharing their screen.');
+    assert.equal(announcements[0].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
+
+    runtime.applyPacket(
+      {
+        type: 'meeting_screen',
+        action: 'stop',
+        spotId: CONSEJO.id,
+        sessionId: 'sess-r2',
+        presenterId: 'peer-2',
+        actorId: 'peer-2',
+        actorName: 'Sofia',
+        reason: 'stopped',
+      },
+      { allowFeedback: true },
+    );
+    assert.equal(announcements.length, 2);
+    assert.equal(announcements[1].text, 'Screen sharing ended.');
+    assert.equal(announcements[1].opts.dedupeKey, MEETING_SCREEN_ANNOUNCE_KEY);
+
+    // 5. Local share button start -> track onended announces stop; self-echo stop packet does not duplicate
+    announcements.length = 0;
+    elements.get('meeting-screen-share-btn').click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(announcements.length, 1);
+    assert.equal(announcements[0].text, 'Screen sharing started.');
+
+    // Simulate server start echo for self -> no duplicate
+    runtime.applyPacket(
+      {
+        type: 'meeting_screen',
+        action: 'start',
+        spotId: CONSEJO.id,
+        screen: {
+          sessionId: 'sess-self-1',
+          presenterId: 'self-1',
+          presenterName: 'Alex',
+          startedAt: 3000,
+        },
+        viewerIds: [],
+      },
+      { allowFeedback: true },
+    );
+    assert.equal(announcements.length, 1, 'self start echo must not double-announce');
+
+    // Simulate browser native Stop sharing bar (videoTrack.onended)
+    activeVideoTrack.onended();
+    assert.equal(announcements.length, 2);
+    assert.equal(announcements[1].text, 'Screen sharing ended.');
+
+    // Simulate server stop echo for self -> no duplicate
+    runtime.applyPacket(
+      {
+        type: 'meeting_screen',
+        action: 'stop',
+        spotId: CONSEJO.id,
+        sessionId: 'sess-self-1',
+        presenterId: 'self-1',
+        actorId: 'self-1',
+        actorName: 'Alex',
+        reason: 'stopped',
+      },
+      { allowFeedback: true },
+    );
+    assert.equal(announcements.length, 2, 'self stop echo must not double-announce');
+
+    // 6. Local share start -> handleSelfAfk announces stop
+    announcements.length = 0;
+    elements.get('meeting-screen-share-btn').click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(announcements.length, 1);
+    assert.equal(announcements[0].text, 'Screen sharing started.');
+
+    runtime.handleSelfAfk();
+    assert.equal(announcements.length, 2);
+    assert.equal(announcements[1].text, 'Screen sharing ended.');
+  } finally {
+    if (origWindow === undefined) delete globalThis.window;
+    else Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
+    if (origNavigator === undefined) delete globalThis.navigator;
+    else {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNavigator });
+    }
+    if (origRTCPeerConnection === undefined) delete globalThis.RTCPeerConnection;
+    else {
+      Object.defineProperty(globalThis, 'RTCPeerConnection', {
+        configurable: true,
+        value: origRTCPeerConnection,
+      });
+    }
+  }
 });
