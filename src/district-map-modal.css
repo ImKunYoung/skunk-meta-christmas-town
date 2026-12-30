@@ -242,6 +242,22 @@
   stroke-dasharray: 8 2 2 2;
   vector-effect: non-scaling-stroke;
 }
+.map-canvas-svg .tier-battlement,
+.legend-swatch .tier-battlement {
+  fill: url(#map-tier-battlement-diag);
+  stroke: #ff96c5d9;
+  stroke-width: 1.4;
+  stroke-dasharray: 5 2;
+  vector-effect: non-scaling-stroke;
+}
+.map-canvas-svg .tier-spire,
+.legend-swatch .tier-spire {
+  fill: url(#map-tier-spire-diamond);
+  stroke: #ffe082e0;
+  stroke-width: 1.45;
+  stroke-dasharray: 2 2;
+  vector-effect: non-scaling-stroke;
+}
 .map-canvas-svg .elevation-tier-path {
   transition: opacity 0.16s;
 }

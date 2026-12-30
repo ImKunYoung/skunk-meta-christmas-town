@@ -37,6 +37,7 @@ import {
   flushNameplateFrame,
   hideNameplate,
   invalidateNameplateSize,
+  positionBubble,
   positionReaction,
 } from './nameplate.js';
 import { syncHostBadge, syncRoleBadge } from './presence.js';
@@ -422,7 +423,15 @@ function quantizeOpacity(remaining) {
   return String(Math.round(ratio * 100) / 100);
 }
 
-function updateBubbleState(state, labelVisible, now, frameWidth, frameHeight, projected) {
+function updateBubbleState(
+  state,
+  labelVisible,
+  now,
+  frameWidth,
+  frameHeight,
+  projected,
+  anchorLabel = null,
+) {
   const bubble = state.bubble;
   if (!bubble) return;
 
@@ -432,35 +441,30 @@ function updateBubbleState(state, labelVisible, now, frameWidth, frameHeight, pr
       state.bubbleEndsAt = 0;
       if (!state.bubbleHidden) {
         state.bubbleHidden = true;
-        bubble.hidden = true;
+        hideNameplate(bubble);
       }
       if (bubble.textContent !== '') bubble.textContent = '';
       invalidateNameplateSize(bubble);
       return;
     }
 
-    const nextHidden = !labelVisible;
-    if (state.bubbleHidden !== nextHidden) {
-      state.bubbleHidden = nextHidden;
-      bubble.hidden = nextHidden;
-    }
-    if (labelVisible) {
-      const bx = Math.round((projected.x * 0.5 + 0.5) * frameWidth);
-      const by = Math.round((0.5 - projected.y * 0.5) * frameHeight - 30);
-      if (bx !== state.bubbleX || by !== state.bubbleY) {
-        state.bubbleX = bx;
-        state.bubbleY = by;
-        bubble.style.transform = `translate3d(${bx}px,${by}px,0) translate(-50%,-100%)`;
+    if (!labelVisible) {
+      if (!state.bubbleHidden) {
+        state.bubbleHidden = true;
+        hideNameplate(bubble);
       }
-      const nextOpacity = quantizeOpacity(remaining);
-      if (nextOpacity !== state.bubbleOpacity) {
-        state.bubbleOpacity = nextOpacity;
-        bubble.style.opacity = nextOpacity;
-      }
+      return;
     }
+
+    state.bubbleHidden = false;
+    const nextOpacity = quantizeOpacity(remaining);
+    state.bubbleOpacity = nextOpacity;
+    positionBubble(bubble, projected, nextOpacity, frameWidth, frameHeight, {
+      anchorLabel,
+    });
   } else if (!state.bubbleHidden) {
     state.bubbleHidden = true;
-    bubble.hidden = true;
+    hideNameplate(bubble);
   }
 }
 
@@ -499,6 +503,7 @@ function updateReactionState(
   frameHeight,
   projected,
   reducedMotion = false,
+  anchorLabel = null,
 ) {
   const reaction = state.reaction;
   if (!reaction) return;
@@ -524,7 +529,6 @@ function updateReactionState(
     }
 
     state.reactionHidden = false;
-    const rx = Math.round((projected.x * 0.5 + 0.5) * frameWidth);
     const chatBubble =
       state.bubble && state.bubbleEndsAt > 0 && !state.bubbleHidden ? state.bubble : null;
     let floatOffset = 0;
@@ -533,18 +537,14 @@ function updateReactionState(
       const eased = 1 - (1 - progress) * (1 - progress);
       floatOffset = Math.round(eased * REACTION_FLOAT_PX);
     }
-    const baseY = (0.5 - projected.y * 0.5) * frameHeight - 30 - floatOffset;
     const nextOpacity = quantizeOpacity(remaining);
-    positionReaction(
-      reaction,
-      rx,
-      baseY,
-      nextOpacity,
-      frameWidth,
-      chatBubble,
-      REACTION_BUBBLE_GAP_PX,
-      REACTION_FALLBACK_BUBBLE_HEIGHT,
-    );
+    positionReaction(reaction, projected, nextOpacity, frameWidth, frameHeight, {
+      anchorLabel,
+      bubble: chatBubble,
+      bubbleGap: REACTION_BUBBLE_GAP_PX,
+      fallbackBubbleHeight: REACTION_FALLBACK_BUBBLE_HEIGHT,
+      floatOffset,
+    });
   } else if (!state.reactionHidden) {
     state.reactionHidden = true;
     hideNameplate(reaction);
@@ -565,7 +565,10 @@ function createReactionDisplay(state, names, color, badge) {
     state.reactionHidden = true;
   }
   const now = performance.now();
-  state.reaction.textContent = clean;
+  if (state.reaction.textContent !== clean) {
+    state.reaction.textContent = clean;
+    invalidateNameplateSize(state.reaction);
+  }
   state.reaction.dataset.kind = 'emote';
   state.reactionStartedAt = now;
   state.reactionEndsAt = now + EMOTE_BUBBLE_MS;
@@ -581,6 +584,7 @@ function createEmoteScratch() {
 function createPoseScratch() {
   return {
     bodyY: 0,
+    emoteBounce: 0,
     bodyTilt: 0,
     legX: [0, 0],
     armX: [0, 0],
@@ -675,10 +679,10 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
     bodyBounce = Math.abs(Math.sin(emoteElapsed * 5.5)) * 0.08 * emoteEnv;
   }
 
+  const emoteBounce = bodyBounce * (1 - 0.5 * sitBlend);
+  outPose.emoteBounce = emoteBounce;
   outPose.bodyY =
-    Math.abs(Math.sin(stride)) * pace * 0.029 * walkWeight -
-    SIT_BODY_DROP * sitBlend +
-    bodyBounce * (1 - 0.5 * sitBlend);
+    Math.abs(Math.sin(stride)) * pace * 0.029 * walkWeight - SIT_BODY_DROP * sitBlend + emoteBounce;
   outPose.bodyTilt = bodyTilt;
 
   const sinStride = Math.sin(stride);
@@ -1173,9 +1177,11 @@ export function createCharacterSystem(scene, names, options = {}) {
         visibleIndex += 1;
 
         // Dirty-checked nameplate and chat/emote bubble projection
-        const labelY = actor.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * actor.sitBlend;
+        const emoteBounce = canSkipPack ? 0 : poseScratch.emoteBounce;
+        const labelY = actor.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * actor.sitBlend + emoteBounce;
+        const anchorLabel = !isLocal || actor.nameplateEnabled ? actor.label : null;
         let bubbleAnchorVisible;
-        if (!isLocal || actor.nameplateEnabled) {
+        if (anchorLabel) {
           bubbleAnchorVisible = projectNameplate(
             actor.label,
             actor.x,
@@ -1204,7 +1210,15 @@ export function createCharacterSystem(scene, names, options = {}) {
             bubbleAnchorVisible = false;
           }
         }
-        updateBubbleState(actor, bubbleAnchorVisible, now, frameWidth, frameHeight, projected);
+        updateBubbleState(
+          actor,
+          bubbleAnchorVisible,
+          now,
+          frameWidth,
+          frameHeight,
+          projected,
+          anchorLabel,
+        );
         updateReactionState(
           actor,
           bubbleAnchorVisible,
@@ -1213,6 +1227,7 @@ export function createCharacterSystem(scene, names, options = {}) {
           frameHeight,
           projected,
           reducedMotion,
+          anchorLabel,
         );
       };
 
@@ -1263,6 +1278,8 @@ export function createCharacterSystem(scene, names, options = {}) {
     getActors() {
       return actors;
     },
+    beginNameplateFrame,
+    flushNameplateFrame,
   };
 }
 
@@ -1483,9 +1500,14 @@ export function createCharacter(scene, names, player) {
         arm.rotation.z = poseScratch.armZ[idx];
       }
 
-      const labelY = root.position.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * motion.sitBlend;
+      const labelY =
+        root.position.y +
+        NAMEPLATE_BASE_Y -
+        SIT_BODY_DROP * motion.sitBlend +
+        poseScratch.emoteBounce;
+      const anchorLabel = nameplateEnabled ? label : null;
       let bubbleAnchorVisible;
-      if (nameplateEnabled) {
+      if (anchorLabel) {
         bubbleAnchorVisible = projectNameplate(
           label,
           root.position.x,
@@ -1513,7 +1535,15 @@ export function createCharacter(scene, names, player) {
           bubbleAnchorVisible = false;
         }
       }
-      updateBubbleState(bubbleState, bubbleAnchorVisible, now, frameWidth, frameHeight, projected);
+      updateBubbleState(
+        bubbleState,
+        bubbleAnchorVisible,
+        now,
+        frameWidth,
+        frameHeight,
+        projected,
+        anchorLabel,
+      );
       updateReactionState(
         bubbleState,
         bubbleAnchorVisible,
@@ -1522,6 +1552,7 @@ export function createCharacter(scene, names, player) {
         frameHeight,
         projected,
         reducedMotion,
+        anchorLabel,
       );
     },
     dispose() {
