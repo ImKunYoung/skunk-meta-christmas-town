@@ -353,7 +353,7 @@ export function addPiece(parent, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) {
 }
 
 export const CALAVERA_LEG_PIVOT = Object.freeze({ x: 0.106, y: 0.741, z: 0 });
-export const CALAVERA_KNEE_PIVOT = Object.freeze({ x: 0, y: -0.34, z: 0 });
+export const CALAVERA_KNEE_PIVOT = Object.freeze({ x: 0, y: -0.33, z: 0 });
 export const CALAVERA_ARM_PIVOT = Object.freeze({ x: 0.229, y: 1.227, z: 0 });
 
 export function getCalaveraRigDescriptors(coatMaterial, options = {}) {
@@ -428,20 +428,20 @@ export function getCalaveraRigDescriptors(coatMaterial, options = {}) {
         geo: boxGeo,
         mat: pants,
         position: [0, -0.175, 0],
-        scale: [0.15, 0.36, 0.16],
+        scale: [0.15, 0.37, 0.16],
       },
       {
         slot: shinSlot,
         geo: boxGeo,
         mat: pants,
-        position: [0, -0.145, 0],
-        scale: [0.142, 0.34, 0.152],
+        position: [0, -0.15, 0],
+        scale: [0.142, 0.36, 0.152],
       },
       {
         slot: shinSlot,
         geo: boxGeo,
         mat: shoe,
-        position: [0, -0.35, -0.057],
+        position: [0, -0.36, -0.057],
         scale: [0.181, 0.102, 0.27],
       },
       {

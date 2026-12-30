@@ -7,7 +7,7 @@ import {
 import { parseInviteSearch } from '../shared/invite.js';
 import { parseRoomSearch } from '../shared/rooms.js';
 import { syncToggleButton } from './audio-check-ui.js';
-import { resolveMessageChannel } from './chat-channels.js';
+import { normalizeClientLinkPreview, resolveMessageChannel } from './chat-channels.js';
 import { CHAT_MAX_LENGTH, GROUP_MENTIONS_BY_CHANNEL } from './chat-mention-autocomplete.js';
 import { setFieldErrorState } from './field-error.js';
 import {
@@ -836,6 +836,7 @@ export function populateChatLine(line, payload, ctx) {
     deleted = false,
     deletedByHost = false,
     attachment = null,
+    linkPreview = null,
     isRemoteLive = false,
   } = payload;
   const {
@@ -1061,6 +1062,34 @@ export function populateChatLine(line, payload, ctx) {
       actionsContainer.append(reactTrigger);
     }
     line.append(contentContainer, actionsContainer);
+  }
+
+  const normalizedPreview = normalizeClientLinkPreview(linkPreview);
+  if (normalizedPreview) {
+    const card = doc.createElement('a');
+    card.className = 'chat-link-preview';
+    card.href = normalizedPreview.url;
+    card.target = '_blank';
+    card.rel = 'noopener noreferrer';
+
+    const domainEl = doc.createElement('span');
+    domainEl.className = 'chat-link-preview-domain';
+    domainEl.textContent = normalizedPreview.domain;
+    card.append(domainEl);
+
+    const titleEl = doc.createElement('span');
+    titleEl.className = 'chat-link-preview-title';
+    titleEl.textContent = normalizedPreview.title;
+    card.append(titleEl);
+
+    if (normalizedPreview.description) {
+      const descEl = doc.createElement('span');
+      descEl.className = 'chat-link-preview-desc';
+      descEl.textContent = normalizedPreview.description;
+      card.append(descEl);
+    }
+
+    line.append(card);
   }
 
   if (hasMessageId) {
