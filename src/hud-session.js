@@ -1152,8 +1152,12 @@ export function createHudSession(bridge) {
   function ensureWebcamRuntime() {
     if (webcamRuntime) return Promise.resolve(webcamRuntime);
     if (webcamRuntimePromise) return webcamRuntimePromise;
-    webcamRuntimePromise = import('./webcam-runtime.js')
-      .then((mod) => {
+    webcamRuntimePromise = Promise.all([
+      import('./webcam-bubbles.css'),
+      import('./camera-preview.css'),
+      import('./webcam-runtime.js'),
+    ])
+      .then(([, , mod]) => {
         if (webcamRuntime) return webcamRuntime;
         webcamRuntime = mod.createWebcamRuntime({
           strip: webcamBubbleStrip,

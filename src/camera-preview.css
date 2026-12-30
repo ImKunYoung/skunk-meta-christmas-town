@@ -1,0 +1,24 @@
+/* Arrival & settings webcam preview */
+.camera-preview-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 156px;
+  margin-top: 8px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--input-border);
+  background: rgba(16, 10, 26, 0.94);
+}
+
+.camera-preview-frame[hidden] {
+  display: none;
+}
+
+.camera-preview-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transform: scaleX(-1);
+}
