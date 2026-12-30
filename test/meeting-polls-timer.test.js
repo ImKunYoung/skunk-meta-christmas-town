@@ -2861,18 +2861,171 @@ test('meeting_poll anonymous mode redacts votesByPlayer and actor identity acros
   assert.deepEqual(welcomePoll.selfVotes, []);
   assert.equal(Object.hasOwn(welcomePoll, 'votesByPlayer'), false);
 
-  // When Alma disconnects on an open anonymous poll, prune broadcast omits actorId, actorName, and votesByPlayer.
+  // When Alma disconnects on an open anonymous poll, her ballot is retained with no correlated poll broadcast.
   a.ws.close();
   await once(a.ws, 'close');
-  const prunedB = await b.nextPacket('meeting_poll');
-  assert.equal(prunedB.action, 'vote');
-  assert.equal(Object.hasOwn(prunedB, 'actorId'), false);
-  assert.equal(Object.hasOwn(prunedB, 'actorName'), false);
-  assert.equal(Object.hasOwn(prunedB.poll, 'votesByPlayer'), false);
-  assert.equal(prunedB.poll.totalVoters, 1);
-  assert.equal(prunedB.poll.options[0].votes, 0);
-  assert.equal(prunedB.poll.options[1].votes, 1);
-  assert.deepEqual(prunedB.poll.selfVotes, [1]);
+  await b.nextPacket((p) => p.type === 'leave' && p.id === a.welcome.self.id);
+  await observer.nextPacket((p) => p.type === 'leave' && p.id === a.welcome.self.id);
+  await b.expectNone('meeting_poll');
+  await observer.expectNone('meeting_poll');
+
+  // Newly joining observer still sees both cast ballots with no votesByPlayer disclosure.
+  const lateJoiner = await joinRoomClient(testCtx, origin, 'Diego');
+  const retainedPoll = lateJoiner.welcome.meetingPolls['meeting-consejo'];
+  assert.equal(retainedPoll.anonymous, true);
+  assert.equal(retainedPoll.totalVoters, 2);
+  assert.equal(retainedPoll.totalVotes, 2);
+  assert.equal(retainedPoll.options[0].votes, 1);
+  assert.equal(retainedPoll.options[1].votes, 1);
+  assert.deepEqual(retainedPoll.selfVotes, []);
+  assert.equal(Object.hasOwn(retainedPoll, 'votesByPlayer'), false);
+
+  // Closing the poll preserves all retained ballots and keeps Beto's selfVotes intact.
+  b.send({ type: 'meeting_poll', action: 'close', spotId: 'meeting-consejo' });
+  const closedB = await b.nextPacket('meeting_poll');
+  assert.equal(closedB.action, 'close');
+  assert.equal(closedB.poll.status, 'closed');
+  assert.equal(closedB.poll.totalVoters, 2);
+  assert.equal(closedB.poll.options[0].votes, 1);
+  assert.equal(closedB.poll.options[1].votes, 1);
+  assert.deepEqual(closedB.poll.selfVotes, [1]);
+  assert.equal(Object.hasOwn(closedB.poll, 'votesByPlayer'), false);
+});
+
+test('meeting_poll anonymous mode retains votes when a voter is kicked and compacts departed ballots under churn', async (testCtx) => {
+  const { origin } = await startRoomServer(testCtx, {
+    teleportIntervalMs: 0,
+    joinRateIntervalMs: 0,
+    maxPlayersPerIp: 32,
+  });
+
+  const roomId = 'anon-kick-churn';
+  const host = await joinRoomClient(testCtx, origin, 'Host', { roomId });
+  const voter = await joinRoomClient(testCtx, origin, 'Voter', { roomId });
+  const observer = await joinRoomClient(testCtx, origin, 'Observer', { roomId });
+
+  await teleportToSpot(host, 'meeting-consejo');
+  await teleportToSpot(voter, 'meeting-consejo');
+  await teleportToSpot(observer, 'meeting-consejo');
+
+  host.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Feedback?',
+    options: ['Alpha', 'Beta', 'Gamma'],
+    allowMultiple: true,
+    anonymous: true,
+  });
+  const created = await host.nextPacket('meeting_poll');
+  await voter.nextPacket('meeting_poll');
+  await observer.nextPacket('meeting_poll');
+
+  // Host votes option 0; voter votes options 1 and 2.
+  host.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 0,
+    pollId: created.poll.id,
+  });
+  await host.nextPacket('meeting_poll');
+  await voter.nextPacket('meeting_poll');
+  await observer.nextPacket('meeting_poll');
+
+  voter.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 1,
+    pollId: created.poll.id,
+  });
+  await host.nextPacket('meeting_poll');
+  await voter.nextPacket('meeting_poll');
+  await observer.nextPacket('meeting_poll');
+
+  voter.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 2,
+    pollId: created.poll.id,
+  });
+  await host.nextPacket('meeting_poll');
+  await voter.nextPacket('meeting_poll');
+  const beforeKick = await observer.nextPacket('meeting_poll');
+  assert.deepEqual(
+    beforeKick.poll.options.map((opt) => opt.votes),
+    [1, 1, 1],
+  );
+  assert.equal(beforeKick.poll.totalVoters, 2);
+
+  // Kicking voter emits leave without any correlated meeting_poll vote update.
+  host.send({ type: 'kick', targetId: voter.welcome.self.id });
+  await observer.nextPacket((p) => p.type === 'leave' && p.id === voter.welcome.self.id);
+  await host.nextPacket((p) => p.type === 'leave' && p.id === voter.welcome.self.id);
+  await observer.expectNone('meeting_poll');
+  await host.expectNone('meeting_poll');
+
+  // Churn 28 more join-vote-leave cycles (> ROOM_CAPACITY) in a fresh public room to verify compaction.
+  const churnHost = await joinRoomClient(testCtx, origin, 'ChurnHost');
+  await teleportToSpot(churnHost, 'meeting-consejo');
+  churnHost.send({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    question: 'Churn poll?',
+    options: ['Yes', 'No'],
+    anonymous: true,
+  });
+  const churnCreated = await churnHost.nextPacket('meeting_poll');
+
+  churnHost.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 0,
+    pollId: churnCreated.poll.id,
+  });
+  await churnHost.nextPacket('meeting_poll');
+
+  for (let i = 0; i < 28; i += 1) {
+    const tempVoter = await joinRoomClient(testCtx, origin, `Anon-${i}`);
+    await teleportToSpot(tempVoter, 'meeting-consejo');
+    tempVoter.send({
+      type: 'meeting_poll',
+      action: 'vote',
+      spotId: 'meeting-consejo',
+      optionIndex: 1,
+      pollId: churnCreated.poll.id,
+    });
+    const afterVote = await churnHost.nextPacket('meeting_poll');
+    assert.equal(afterVote.poll.totalVoters, i + 2);
+    assert.equal(afterVote.poll.options[1].votes, i + 1);
+
+    tempVoter.ws.close();
+    await once(tempVoter.ws, 'close');
+    await churnHost.nextPacket((p) => p.type === 'leave' && p.id === tempVoter.welcome.self.id);
+  }
+  await churnHost.expectNone('meeting_poll');
+
+  // Active member joining after > ROOM_CAPACITY departed ballots is not blocked from voting.
+  const activeVoter = await joinRoomClient(testCtx, origin, 'ActiveAfterChurn');
+  await teleportToSpot(activeVoter, 'meeting-consejo');
+  activeVoter.send({
+    type: 'meeting_poll',
+    action: 'vote',
+    spotId: 'meeting-consejo',
+    optionIndex: 0,
+    pollId: churnCreated.poll.id,
+  });
+  const afterActiveVote = await activeVoter.nextPacket('meeting_poll');
+  assert.equal(afterActiveVote.poll.totalVoters, 30);
+  assert.equal(afterActiveVote.poll.totalVotes, 30);
+  assert.equal(afterActiveVote.poll.options[0].votes, 2);
+  assert.equal(afterActiveVote.poll.options[1].votes, 28);
+  assert.deepEqual(afterActiveVote.poll.selfVotes, [0]);
+  assert.equal(Object.hasOwn(afterActiveVote.poll, 'votesByPlayer'), false);
 });
 
 test('meeting poll HUD renders multi-select/anonymous UI, submits mode flags, resets toggles, and copies Markdown with failure guard', async () => {

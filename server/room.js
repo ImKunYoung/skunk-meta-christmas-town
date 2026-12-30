@@ -1832,14 +1832,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function serializeMeetingPoll(poll, viewerId = null) {
       if (!poll) return null;
-      const counts = new Array(poll.options.length).fill(0);
+      const counts = Array.isArray(poll.archivedCounts)
+        ? poll.options.map((_, index) => {
+            const archived = poll.archivedCounts[index];
+            return Number.isInteger(archived) && archived > 0 ? archived : 0;
+          })
+        : new Array(poll.options.length).fill(0);
       const votesByPlayer = {};
       const activePlayerIds = new Set();
       for (const activePeer of players.values()) {
         activePlayerIds.add(activePeer.player.id);
       }
-      let totalVotes = 0;
-      let totalVoters = 0;
+      let totalVotes = counts.reduce((sum, count) => sum + count, 0);
+      let totalVoters =
+        Number.isInteger(poll.archivedVoters) && poll.archivedVoters > 0 ? poll.archivedVoters : 0;
       let selfVotes = [];
       const allowMultiple = Boolean(poll.allowMultiple);
       const anonymous = Boolean(poll.anonymous);
@@ -3035,12 +3041,51 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function compactDepartedAnonymousVotes(poll) {
+      if (!poll?.anonymous || !poll.votes?.size) return;
+      if (!Array.isArray(poll.archivedCounts)) {
+        poll.archivedCounts = new Array(poll.options.length).fill(0);
+      }
+      if (!Number.isInteger(poll.archivedVoters)) {
+        poll.archivedVoters = 0;
+      }
+      const activePlayerIds = new Set();
+      for (const activePeer of players.values()) {
+        activePlayerIds.add(activePeer.player.id);
+      }
+      for (const [voterId, selection] of poll.votes.entries()) {
+        if (activePlayerIds.has(voterId)) continue;
+        poll.votes.delete(voterId);
+        const rawIndices =
+          selection instanceof Set
+            ? Array.from(selection)
+            : Number.isInteger(selection)
+              ? [selection]
+              : [];
+        let hasValidVote = false;
+        for (const optionIndex of rawIndices) {
+          if (
+            Number.isInteger(optionIndex) &&
+            optionIndex >= 0 &&
+            optionIndex < poll.options.length
+          ) {
+            poll.archivedCounts[optionIndex] += 1;
+            hasValidVote = true;
+          }
+        }
+        if (hasValidVote) {
+          poll.archivedVoters += 1;
+        }
+      }
+    }
+
     function prunePollVotesForPeer(peer) {
       const peerId = peer?.player?.id;
       if (!peerId) return;
       for (const spot of MEETING_SPOTS) {
         const poll = meetingPolls[spot.id];
         if (poll?.status !== 'open') continue;
+        if (poll.anonymous) continue;
         if (!poll.votes.delete(peerId)) continue;
         if (players.size > 0) {
           broadcastMeetingPoll('vote', spot.id, peer, poll);
@@ -5337,6 +5382,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           allowMultiple: validated.allowMultiple,
           anonymous: validated.anonymous,
           votes: new Map(),
+          archivedCounts: validated.options.map(() => 0),
+          archivedVoters: 0,
           status: 'open',
           createdById: peer.player.id,
           createdByName: peer.player.name,
@@ -5365,6 +5412,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         const existingSet = current.votes.get(peer.player.id) ?? null;
+        if (!existingSet && current.anonymous && current.votes.size >= ROOM_CAPACITY) {
+          compactDepartedAnonymousVotes(current);
+        }
         if (current.allowMultiple) {
           if (existingSet?.has(optionIndex)) {
             if (!consumeToken(peer.rateLimits.meetingPoll)) return;
