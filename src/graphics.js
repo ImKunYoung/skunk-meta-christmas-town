@@ -11,7 +11,7 @@ export const GRAPHICS_PRESETS = Object.freeze({
     pixelRatioCap: 0.75,
     bloom: false,
     particleDensity: 0.25,
-    drawDistance: 550,
+    drawDistance: 720,
     environmentIntensity: 0.55,
     anisotropy: 2,
   }),
