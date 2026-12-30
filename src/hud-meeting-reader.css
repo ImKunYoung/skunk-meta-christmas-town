@@ -1647,8 +1647,13 @@
   background-color: #0a0c21;
   background-image: radial-gradient(rgba(60, 232, 201, 0.16) 1px, transparent 1px);
   background-size: 16px 16px;
-  border: 1px solid #44e2cd44;
+  border: 1px solid var(--meeting-stage-border);
   overflow: hidden;
+}
+@media (prefers-contrast: more) {
+  .meeting-board-stage {
+    border-color: #44e2cd;
+  }
 }
 .meeting-board-canvas {
   display: block;

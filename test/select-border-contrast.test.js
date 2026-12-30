@@ -1357,3 +1357,76 @@ test('static CSS guardrail rejects unallowlisted low-contrast, alpha-hex, or tra
   assert.match(syntheticViolations[1], /\.bad-alpha-btn.*alpha border/);
   assert.match(syntheticViolations[2], /\.bad-transparent-btn.*transparent border/);
 });
+
+test('whiteboard stage border uses opaque --meeting-stage-border token with WCAG 2.2 SC 1.4.11 contrast', () => {
+  const stageBorder = readRootToken('--meeting-stage-border');
+  assertOpaqueHex('--meeting-stage-border', stageBorder);
+
+  const meetingReaderEntry = styleEntries.find(
+    (entry) => entry.file === 'src/hud-meeting-reader.css',
+  );
+  assert.ok(meetingReaderEntry, 'expected src/hud-meeting-reader.css entry');
+  const meetingReaderCss = meetingReaderEntry.css;
+
+  const readerRule = meetingReaderCss.match(/(?:^|\n)\.meeting-slide-reader\s*\{([^}]+)\}/);
+  assert.ok(readerRule, 'expected .meeting-slide-reader rule in src/hud-meeting-reader.css');
+  const readerBg = readerRule[1].match(/background:\s*(#[0-9a-fA-F]{6,8})/)?.[1];
+  assert.ok(readerBg, 'expected background hex on .meeting-slide-reader');
+
+  const stageRule = meetingReaderCss.match(/(?:^|\n)\.meeting-board-stage\s*\{([^}]+)\}/);
+  assert.ok(stageRule, 'expected .meeting-board-stage rule in src/hud-meeting-reader.css');
+  const stageBg = stageRule[1].match(/background-color:\s*(#[0-9a-fA-F]{6})/)?.[1];
+  assert.equal(stageBg?.toLowerCase(), '#0a0c21', 'expected .meeting-board-stage fill #0a0c21');
+
+  assert.match(
+    stageRule[1],
+    /border:\s*1px solid var\(--meeting-stage-border\)\s*;/,
+    'expected .meeting-board-stage to use border: 1px solid var(--meeting-stage-border)',
+  );
+  assert.doesNotMatch(
+    stageRule[1],
+    /border(?:-color)?:\s*[^;]*#[0-9a-fA-F]{8}/,
+    'expected .meeting-board-stage not to use an alpha-hex border',
+  );
+
+  // WCAG 2.2 SC 1.4.11 Non-text Contrast (>= 3:1 against interior, exterior, and worst-case white backdrop)
+  const surfaces = [
+    { label: '.meeting-board-stage fill (#0a0c21)', hex: '#0a0c21' },
+    { label: '.meeting-slide-reader base (#111324)', hex: '#111324' },
+    {
+      label: '.meeting-slide-reader (#111324f0) composited over #ffffff',
+      hex: compositeOver(readerBg, '#ffffff'),
+    },
+  ];
+  for (const { label, hex } of surfaces) {
+    const ratio = contrastRatio(stageBorder, hex);
+    assert.ok(
+      ratio >= 3,
+      `expected --meeting-stage-border (${stageBorder}) vs ${label} (${hex}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+
+  // High-contrast preference override sets #44e2cd on .meeting-board-stage
+  const moreContrastRule = meetingReaderCss.match(
+    /@media\s*\(prefers-contrast:\s*more\)\s*\{\s*\.meeting-board-stage\s*\{([^}]+)\}\s*\}/,
+  );
+  assert.ok(
+    moreContrastRule,
+    'expected @media (prefers-contrast: more) rule for .meeting-board-stage in src/hud-meeting-reader.css',
+  );
+  const highContrastBorder = moreContrastRule[1].match(
+    /border-color:\s*(#[0-9a-fA-F]{6})\s*;/,
+  )?.[1];
+  assert.equal(
+    highContrastBorder?.toLowerCase(),
+    '#44e2cd',
+    'expected prefers-contrast: more .meeting-board-stage border-color #44e2cd',
+  );
+  for (const bg of ['#0a0c21', '#111324']) {
+    const ratio = contrastRatio(highContrastBorder, bg);
+    assert.ok(
+      ratio >= 11,
+      `expected prefers-contrast: more border (${highContrastBorder}) vs ${bg} >= 11:1, got ${ratio.toFixed(2)}:1`,
+    );
+  }
+});
