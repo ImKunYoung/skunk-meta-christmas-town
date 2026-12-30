@@ -1,4 +1,12 @@
-import { Color, Euler, Matrix4, MeshStandardMaterial, RingGeometry, Vector3 } from 'three';
+import {
+  Color,
+  DoubleSide,
+  Euler,
+  Matrix4,
+  MeshStandardMaterial,
+  RingGeometry,
+  Vector3,
+} from 'three';
 import {
   getNamedEmoteForEmoji,
   isValidChatReactionEmoji,
@@ -18,6 +26,7 @@ import {
   boxGeo,
   buildCalaveraRig,
   CALAVERA_ARM_PIVOT,
+  CALAVERA_KNEE_PIVOT,
   CALAVERA_LEG_PIVOT,
   cheekMat,
   createInstancedBatcher,
@@ -51,6 +60,7 @@ const ringTone = applyAtmosphericFogShader(
     color: 0xffc378,
     emissive: 0xe19e6e,
     emissiveIntensity: 0.5,
+    side: DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -98,8 +108,9 @@ const POS_EPSILON = 1e-4;
 const YAW_EPSILON = 1e-4;
 const PACE_EPSILON = 0.001;
 export const NAMEPLATE_BASE_Y = 1.91;
-export const SIT_BODY_DROP = 0.52;
+export const SIT_BODY_DROP = 0.155;
 export const SIT_LEG_PITCH = 1.42;
+export const SIT_KNEE_PITCH = -1.35;
 export const SIT_ARM_PITCH = 0.42;
 
 // Transform slot indices per remote visitor
@@ -107,14 +118,18 @@ const SLOT_ROOT = 0;
 const SLOT_BODY = 1;
 const SLOT_LEG_L = 2;
 const SLOT_LEG_R = 3;
-const SLOT_ARM_L = 4;
-const SLOT_ARM_R = 5;
+const SLOT_SHIN_L = 4;
+const SLOT_SHIN_R = 5;
+const SLOT_ARM_L = 6;
+const SLOT_ARM_R = 7;
 
 const SLOT_BY_NAME = {
   root: SLOT_ROOT,
   body: SLOT_BODY,
   legL: SLOT_LEG_L,
   legR: SLOT_LEG_R,
+  shinL: SLOT_SHIN_L,
+  shinR: SLOT_SHIN_R,
   armL: SLOT_ARM_L,
   armR: SLOT_ARM_R,
 };
@@ -168,7 +183,7 @@ function getVisitorAccessoryDescriptors(coatMaterial) {
   ];
 }
 
-// Build 24-piece remote visitor descriptor grouped into 12 (geometry, material) buckets
+// Build 26-piece remote visitor descriptor grouped into 12 (geometry, material) buckets
 function buildVisitorPieces(registerBucket) {
   const descriptors = [
     ...getCalaveraRigDescriptors(sharedCoatMat),
@@ -599,6 +614,7 @@ function createPoseScratch() {
     emoteBounce: 0,
     bodyTilt: 0,
     legX: [0, 0],
+    kneeX: [0, 0],
     armX: [0, 0],
     armZ: [0, 0],
   };
@@ -702,6 +718,9 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
     const side = li === 0 ? -1 : 1;
     const swing = sinStride * pace * side;
     outPose.legX[li] = swing * 0.58 * walkWeight + SIT_LEG_PITCH * sitBlend;
+    if (outPose.kneeX) {
+      outPose.kneeX[li] = sitBlend > 0 ? SIT_KNEE_PITCH * sitBlend : 0;
+    }
     const restArmX = -swing * 0.43 * walkWeight + SIT_ARM_PITCH * sitBlend;
     const baseArmZ = side * 0.12;
     let armX = restArmX;
@@ -713,8 +732,8 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
       armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (activeEmote === 'clap') {
-      const targetX = 1.35;
-      const targetZ = side * (-0.34 + Math.abs(Math.sin(emoteElapsed * 9)) * 0.28);
+      const targetX = 1.55;
+      const targetZ = side * (0.08 + Math.abs(Math.sin(emoteElapsed * 9)) * 0.28);
       armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (activeEmote === 'cheer') {
@@ -723,8 +742,8 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
       armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (activeEmote === 'heart') {
-      const targetX = 2.15;
-      const targetZ = -side * (0.28 + Math.sin(emoteElapsed * 5.5) * 0.06);
+      const targetX = 2.45;
+      const targetZ = side * (0.18 + Math.sin(emoteElapsed * 5.5) * 0.08);
       armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (!activeEmote && state.handRaised && side === 1) {
@@ -773,6 +792,8 @@ export function createCharacterSystem(scene, names, options = {}) {
     new Matrix4(), // SLOT_BODY
     new Matrix4(), // SLOT_LEG_L
     new Matrix4(), // SLOT_LEG_R
+    new Matrix4(), // SLOT_SHIN_L
+    new Matrix4(), // SLOT_SHIN_R
     new Matrix4(), // SLOT_ARM_L
     new Matrix4(), // SLOT_ARM_R
   ];
@@ -1158,7 +1179,17 @@ export function createCharacterSystem(scene, names, options = {}) {
               CALAVERA_LEG_PIVOT.y,
               CALAVERA_LEG_PIVOT.z,
             );
-            slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R].multiplyMatrices(bodyMat, tmpLocalMat);
+            const legMat = slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R];
+            legMat.multiplyMatrices(bodyMat, tmpLocalMat);
+
+            // Shin world matrix (knee child of leg)
+            tmpLocalMat.makeRotationX(poseScratch.kneeX[li]);
+            tmpLocalMat.setPosition(
+              CALAVERA_KNEE_PIVOT.x,
+              CALAVERA_KNEE_PIVOT.y,
+              CALAVERA_KNEE_PIVOT.z,
+            );
+            slotMats[li === 0 ? SLOT_SHIN_L : SLOT_SHIN_R].multiplyMatrices(legMat, tmpLocalMat);
 
             // Arm world matrix
             tmpEuler.set(poseScratch.armX[li], 0, poseScratch.armZ[li], 'XYZ');
@@ -1510,9 +1541,10 @@ export function createCharacter(scene, names, player) {
       body.rotation.z = poseScratch.bodyTilt;
 
       for (let li = 0; li < limbs.length; li++) {
-        const [leg, arm, side] = limbs[li];
+        const [leg, arm, side, shin] = limbs[li];
         const idx = side < 0 ? 0 : 1;
         leg.rotation.x = poseScratch.legX[idx];
+        if (shin) shin.rotation.x = poseScratch.kneeX[idx];
         arm.rotation.x = poseScratch.armX[idx];
         arm.rotation.z = poseScratch.armZ[idx];
       }

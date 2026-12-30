@@ -1,5 +1,5 @@
 import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
-import { normalizeWebcamBlurMode } from '../shared/webcam.js';
+import { normalizeWebcamBlurMode, WEBCAM_BLUR_INIT_TIMEOUT_MS } from '../shared/webcam.js';
 import { getWebcamVideoProfile, stopWebcamStream } from './webcam.js';
 
 const TASKS_VISION_ASSET_BASE =
@@ -7,7 +7,7 @@ const TASKS_VISION_ASSET_BASE =
     ? __TASKS_VISION_ASSET_BASE__
     : '/assets/tasks-vision/';
 const SELFIE_SEGMENTER_MODEL_FILE = 'selfie_segmenter_landscape.tflite';
-const INIT_TIMEOUT_MS = 12_000;
+const INIT_TIMEOUT_MS = WEBCAM_BLUR_INIT_TIMEOUT_MS;
 const BLUR_CANVAS_SCALE = 0.25;
 const DUPLICATE_FRAME_RETRY_MS = 16;
 
