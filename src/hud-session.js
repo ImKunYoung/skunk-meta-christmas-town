@@ -3133,9 +3133,12 @@ export function createHudSession(bridge) {
     }
     updateLiveCaptionsUI();
     if (enabled) {
+      captionLanguageUnsupportedTag = '';
       void ensureLiveCaptions().then((lc) => {
-        lc?.hud.sync();
-        lc?.capture.sync();
+        if (!lc) return;
+        lc.hud.clearDismissedNotice?.();
+        lc.capture.restart();
+        lc.hud.sync();
       });
     } else if (liveCaptions) {
       liveCaptions.hud.sync();
