@@ -1,3 +1,4 @@
+import { deriveGothicColliders } from './gothic-colliders.js';
 import { collectTransitPlatforms, RUN_SPEED, WALK_SPEED } from './navigation-shared.js';
 import { deriveRuntimeColliders } from './overlay-colliders.js';
 
@@ -606,12 +607,15 @@ export function createNavigation(initialDistrict = null, options = null) {
     if (indexed) return;
     if (!district) throw new Error('District navigation data has not been loaded.');
 
-    const walks = district.walks ?? [];
-    const quads = district.quads ?? [];
+    const staticWalks = district.walks ?? [];
+    const staticQuads = district.quads ?? [];
     const derived = deriveRuntimeColliders(district);
-    boxes = derived.boxes;
-    obbs = derived.obbs;
-    circles = derived.circles;
+    const gothic = deriveGothicColliders(district.gothicModules);
+    const walks = gothic.walks.length ? [...staticWalks, ...gothic.walks] : staticWalks;
+    const quads = gothic.quads.length ? [...staticQuads, ...gothic.quads] : staticQuads;
+    boxes = gothic.boxes.length ? [...derived.boxes, ...gothic.boxes] : derived.boxes;
+    obbs = gothic.obbs.length ? [...derived.obbs, ...gothic.obbs] : derived.obbs;
+    circles = gothic.circles.length ? [...derived.circles, ...gothic.circles] : derived.circles;
 
     // Unified surfaces array: axis-aligned walks first, followed by curved/bumpy ribbon quads.
     // Quad format: [name, ax, ay, bx, by, cx, cy, dx, dy, h0, h1] where (a,b) is start edge at h0 and (d,c) is end edge at h1.

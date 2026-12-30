@@ -16,6 +16,7 @@ export const fountains = district.fountains ?? [];
 export const alebrijes = district.alebrijes ?? [];
 export const meetingScreens = district.meetingScreens ?? [];
 export const overlays = district.overlays ?? [];
+export const gothicModules = district.gothicModules ?? [];
 export const transit = district.transit ?? { trolley: null, cablecars: [] };
 
 export { RUN_SPEED, WALK_SPEED };

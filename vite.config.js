@@ -373,6 +373,9 @@ function buildPrunedDistrictAsset() {
   if (Array.isArray(data.overlays)) {
     data.overlays = roundNumbersDeep(data.overlays, 2);
   }
+  if (Array.isArray(data.gothicModules)) {
+    data.gothicModules = roundNumbersDeep(data.gothicModules, 2);
+  }
   if (data.transit) {
     data.transit = roundNumbersDeep(data.transit, 2);
   }
@@ -507,6 +510,9 @@ function buildPrunedDistrictAsset() {
     regions: data.regions ?? [],
     alebrijes: data.alebrijes ?? [],
     overlays: data.overlays ?? [],
+    ...(Array.isArray(data.gothicModules) && data.gothicModules.length > 0
+      ? { gothicModules: data.gothicModules }
+      : {}),
   };
 
   return {

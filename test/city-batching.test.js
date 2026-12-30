@@ -21,6 +21,13 @@ import {
   buildFresnelRimCacheKey,
   FRESNEL_RIM_PRESETS,
 } from '../src/fresnel-rim.js';
+import {
+  buildGothicCastleModules,
+  GOTHIC_DRAW_CALL_CEILING,
+  GOTHIC_MATERIAL_CEILING,
+  GOTHIC_MODULE_KINDS,
+  GOTHIC_TRIANGLE_CEILING,
+} from '../src/gothic-castle-modules.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { freezeStaticMatrices } from '../src/world.js';
 import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
@@ -3202,4 +3209,83 @@ test('public/assets/ciudad.glb carries valid glTF 2.0 metallicFactor values for 
     0,
     'optimizeCityGlbBuffer must be byte-identical on patched public/assets/ciudad.glb',
   );
+});
+
+test('dedicated Gothic castle district module stays within isolated triangle, draw-call, and shared material ceilings', () => {
+  const castleDefs = [
+    { id: 'ci-arch-1', kind: 'pointed-archway', x: 0, north: 0, floor: 0 },
+    { id: 'ci-arch-2', kind: 'pointed-archway', x: 0, north: 24, floor: 0 },
+    { id: 'ci-corridor-1', kind: 'ribbed-corridor', x: 0, north: 12, floor: 0, length: 16 },
+    { id: 'ci-corridor-2', kind: 'ribbed-corridor', x: 18, north: 12, floor: 3.6, length: 14 },
+    { id: 'ci-stair-1', kind: 'gothic-staircase', x: 9, north: 12, floor: 0, run: 7.2, rise: 3.6 },
+    { id: 'ci-stair-2', kind: 'gothic-staircase', x: -9, north: 12, floor: 0, run: 7.2, rise: 3.6 },
+    { id: 'ci-balcony-1', kind: 'gothic-balcony', x: 9, north: 20, floor: 3.6 },
+    { id: 'ci-balcony-2', kind: 'gothic-balcony', x: -9, north: 20, floor: 3.6 },
+    { id: 'ci-turret-nw', kind: 'conical-turret', x: -20, north: 28, floor: 0 },
+    { id: 'ci-turret-ne', kind: 'conical-turret', x: 20, north: 28, floor: 0 },
+    { id: 'ci-turret-sw', kind: 'conical-turret', x: -20, north: -4, floor: 0 },
+    { id: 'ci-turret-se', kind: 'conical-turret', x: 20, north: -4, floor: 0 },
+    {
+      id: 'ci-parapet-n',
+      kind: 'crenellated-parapet',
+      x: 0,
+      north: 30,
+      floor: 3.6,
+      length: 24,
+      walkwayWidth: 2.2,
+    },
+    {
+      id: 'ci-parapet-s',
+      kind: 'crenellated-parapet',
+      x: 0,
+      north: -6,
+      floor: 3.6,
+      length: 24,
+      walkwayWidth: 2.2,
+    },
+    { id: 'ci-window-1', kind: 'stained-glass-window', x: -12, north: 12, floor: 0 },
+    { id: 'ci-window-2', kind: 'stained-glass-window', x: 12, north: 12, floor: 0 },
+    { id: 'ci-clock-tower', kind: 'clock-astronomy-tower', x: 0, north: 36, floor: 0 },
+  ];
+
+  // Ensure every registered Gothic primitive kind is represented in the CI budget check.
+  const presentKinds = new Set(castleDefs.map((d) => d.kind));
+  for (const kind of GOTHIC_MODULE_KINDS) {
+    assert.ok(presentKinds.has(kind), `expected Gothic kind "${kind}" in CI budget fixture`);
+  }
+
+  const scene = new THREE.Scene();
+  const castle = buildGothicCastleModules(scene, castleDefs);
+  try {
+    const stats = castle.getStats();
+    let batchedDrawCalls = 0;
+    let batchedTriangles = 0;
+    castle.group.traverse((obj) => {
+      if (obj.isBatchedMesh) {
+        batchedDrawCalls += 1;
+        for (let i = 0; i < obj.instanceCount; i++) {
+          const range = obj.getGeometryRangeAt(obj.getGeometryIdAt(i));
+          if (range) batchedTriangles += range.count / 3;
+        }
+      }
+    });
+
+    assert.equal(stats.modules, castleDefs.length);
+    assert.equal(stats.drawCalls, batchedDrawCalls);
+    assert.equal(stats.triangles, batchedTriangles);
+    assert.ok(
+      stats.sharedMaterials > 0 && stats.sharedMaterials <= GOTHIC_MATERIAL_CEILING,
+      `expected Gothic shared materials in (0, ${GOTHIC_MATERIAL_CEILING}], got ${stats.sharedMaterials}`,
+    );
+    assert.ok(
+      batchedDrawCalls > 0 && batchedDrawCalls <= GOTHIC_DRAW_CALL_CEILING,
+      `expected Gothic BatchedMesh draw calls in (0, ${GOTHIC_DRAW_CALL_CEILING}], got ${batchedDrawCalls}`,
+    );
+    assert.ok(
+      batchedTriangles > 0 && batchedTriangles <= GOTHIC_TRIANGLE_CEILING,
+      `expected Gothic district triangles in (0, ${GOTHIC_TRIANGLE_CEILING}], got ${batchedTriangles}`,
+    );
+  } finally {
+    castle.dispose();
+  }
 });
