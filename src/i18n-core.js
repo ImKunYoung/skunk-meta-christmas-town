@@ -318,6 +318,12 @@ export const MESSAGES_EN_STARTUP = {
     'Camera requires HTTPS or a local loopback address. Voice audio stays active.',
   'webcam.errorUnsupported': 'Camera capture is not supported in this browser.',
   'webcam.errorFailed': 'Could not start the camera. Try selecting another device or retrying.',
+  'webcam.blurLabel': 'Background blur',
+  'webcam.blurOff': 'Off',
+  'webcam.blurLight': 'Light blur',
+  'webcam.blurStrong': 'Strong blur',
+  'webcam.blurFallback':
+    'Background blur could not start on this device. Continuing with normal video.',
   'locale.toggleAria': 'EN / KO, switch language between English and Korean',
   'status.loading': 'Lighting the city…',
   'status.downloading': 'Downloading city…',

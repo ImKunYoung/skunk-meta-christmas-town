@@ -13,6 +13,11 @@ const INLINE_ICON_PATHS = {
     'M4 9a7 7 0 0 1 12.6-3.2L18 7.5M20 15a7 7 0 0 1-12.6 3.2L6 16.5',
     'M18 4v3.5h-3.5M6 20v-3.5h3.5',
   ],
+  'icon-blur': [
+    'M12 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
+    'M6.5 19a5.5 5.5 0 0 1 11 0',
+    'M4 5h.01M4 10h.01M4 15h.01M20 5h.01M20 10h.01M20 15h.01',
+  ],
   'icon-pin': ['M14.5 4.5 19.5 9.5 16 13l-1 4-4-4-4.5 4.5M11 13l-4-4 4-1 3.5-3.5'],
 };
 
@@ -65,6 +70,7 @@ export function createWebcamBubblesHudController({
   isNarrowViewport = () => false,
   onLocateVisitor = () => {},
   onToggleMirror = () => {},
+  onToggleBlur = () => {},
   t = (key) => key,
   zones = DEFAULT_PRIVATE_VOICE_ZONES,
   spotlightZones = DEFAULT_SPOTLIGHT_VOICE_ZONES,
@@ -104,6 +110,9 @@ export function createWebcamBubblesHudController({
     video.setAttribute('muted', '');
     video.setAttribute('aria-label', t('webcam.selfPreviewAria'));
 
+    const actions = doc.createElement('div');
+    actions.className = 'webcam-bubble-actions';
+
     const flipBtn = doc.createElement('button');
     flipBtn.type = 'button';
     flipBtn.className = 'webcam-bubble-action webcam-bubble-flip';
@@ -115,6 +124,22 @@ export function createWebcamBubblesHudController({
       event?.stopPropagation?.();
       onToggleMirror();
     });
+
+    const blurActive = Boolean(webcam?.blurMode && webcam.blurMode !== 'off');
+    const blurBtn = doc.createElement('button');
+    blurBtn.type = 'button';
+    blurBtn.className = 'webcam-bubble-action webcam-bubble-blur';
+    const blurLabel = blurActive ? t('webcam.blurToggleOff') : t('webcam.blurToggleOn');
+    blurBtn.setAttribute('aria-label', blurLabel);
+    blurBtn.setAttribute('aria-pressed', String(blurActive));
+    blurBtn.title = blurLabel;
+    blurBtn.append(createSvgIcon(doc, 'icon-blur', 'webcam-bubble-action-icon'));
+    blurBtn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      onToggleBlur();
+    });
+
+    actions.append(flipBtn, blurBtn);
 
     const footer = doc.createElement('div');
     footer.className = 'webcam-bubble-footer';
@@ -130,11 +155,11 @@ export function createWebcamBubblesHudController({
     );
 
     footer.append(nameEl, micIcon);
-    wrapper.append(video, flipBtn, footer);
+    wrapper.append(video, actions, footer);
     if (webcam?.mirrored !== false) {
       video.classList.add('is-mirrored');
     }
-    return { el: wrapper, video, nameEl, micIcon, flipBtn, pinBtn: null };
+    return { el: wrapper, video, nameEl, micIcon, flipBtn, blurBtn, pinBtn: null };
   }
 
   function createRemoteTile(peer) {
@@ -297,6 +322,18 @@ export function createWebcamBubblesHudController({
       tile.video.classList?.toggle?.('is-mirrored', webcam.mirrored !== false);
       tile.el.dataset.speaking = String(Boolean(self.mic && self.speaking));
       tile.el.dataset.pinned = 'false';
+      if (tile.flipBtn) {
+        const flipLabel = t('webcam.flipSelfView');
+        tile.flipBtn.setAttribute('aria-label', flipLabel);
+        tile.flipBtn.title = flipLabel;
+      }
+      if (tile.blurBtn) {
+        const blurActive = Boolean(webcam?.blurMode && webcam.blurMode !== 'off');
+        const blurLabel = blurActive ? t('webcam.blurToggleOff') : t('webcam.blurToggleOn');
+        tile.blurBtn.setAttribute('aria-pressed', String(blurActive));
+        tile.blurBtn.setAttribute('aria-label', blurLabel);
+        tile.blurBtn.title = blurLabel;
+      }
       updateMicIcon(tile.micIcon, Boolean(self.mic), Boolean(self.speaking));
       attachStreamToVideo(tile.video, webcam.localStream);
       orderedNodes.push(tile.el);
