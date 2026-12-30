@@ -34,6 +34,7 @@ export const {
   moveFloor,
   regionAt,
   resolveSlidingStep,
+  surfaceNormalAt,
 } = navigation;
 
 export async function loadDistrictArrival() {

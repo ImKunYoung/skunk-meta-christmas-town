@@ -16,6 +16,7 @@ import {
   resolveSlidingStep,
   spawns,
   spots,
+  surfaceNormalAt,
 } from '../shared/navigation.js';
 import { createNavigation, expandDistrictNav } from '../shared/navigation-core.js';
 import {
@@ -1174,6 +1175,7 @@ test('shared/navigation-client.js exports all navigation functions matching shar
     moveFloor,
     regionAt,
     resolveSlidingStep,
+    surfaceNormalAt,
   };
   assert.deepEqual(Object.keys(exportedFunctions).sort(), serverExports);
   for (const [name, fn] of Object.entries(exportedFunctions)) {

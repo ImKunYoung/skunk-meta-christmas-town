@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { createGroundLayer } from './ground-layer.js';
+import { surfaceNormalAt } from '../shared/navigation.js';
+import { alignGroundGroupToNormal, createGroundLayer } from './ground-layer.js';
 
 export const BLOCKED_RING_DURATION_MS = 600;
 
@@ -18,9 +19,10 @@ function buildChevronGeometry() {
   return new THREE.ShapeGeometry(shape);
 }
 
-export function createGroundRing() {
+export function createGroundRing({ getSurfaceNormal = surfaceNormalAt } = {}) {
   const group = new THREE.Group();
   group.name = 'click-to-move-ground-ring';
+  const normalVec = new THREE.Vector3();
 
   // Hover reticle: subtle marigold ring on valid walkable ground.
   const hoverGroup = new THREE.Group();
@@ -33,7 +35,7 @@ export function createGroundRing() {
     color: 0xf59e0b,
     opacity: 0.09,
     polygonOffset: -1,
-    renderOrder: 4,
+    renderOrder: 5,
   });
   const hoverRing = createGroundLayer({
     geometry: new THREE.RingGeometry(0.31, 0.365, 48),
@@ -41,7 +43,7 @@ export function createGroundRing() {
     color: 0xffc640,
     opacity: 0.48,
     polygonOffset: -2,
-    renderOrder: 5,
+    renderOrder: 6,
   });
   hoverGroup.add(hoverFill.mesh, hoverRing.mesh);
 
@@ -56,7 +58,7 @@ export function createGroundRing() {
     color: 0x1a1028,
     opacity: 0.34,
     polygonOffset: -1,
-    renderOrder: 3,
+    renderOrder: 7,
   });
   const targetGlow = createGroundLayer({
     geometry: new THREE.CircleGeometry(0.58, 64),
@@ -64,7 +66,7 @@ export function createGroundRing() {
     color: 0xf59e0b,
     opacity: 0.18,
     polygonOffset: -1,
-    renderOrder: 4,
+    renderOrder: 8,
   });
   const targetInnerRing = createGroundLayer({
     geometry: new THREE.RingGeometry(0.24, 0.31, 64),
@@ -72,7 +74,7 @@ export function createGroundRing() {
     color: 0xfff0b8,
     opacity: 0.94,
     polygonOffset: -2,
-    renderOrder: 5,
+    renderOrder: 9,
   });
   const targetOuterRing = createGroundLayer({
     geometry: new THREE.RingGeometry(0.49, 0.59, 64),
@@ -80,7 +82,7 @@ export function createGroundRing() {
     color: 0xffd15c,
     opacity: 0.96,
     polygonOffset: -2,
-    renderOrder: 6,
+    renderOrder: 10,
   });
   const targetRipple = createGroundLayer({
     geometry: new THREE.RingGeometry(0.52, 0.6, 64),
@@ -88,7 +90,7 @@ export function createGroundRing() {
     color: 0xffe082,
     opacity: 0.72,
     polygonOffset: -3,
-    renderOrder: 6,
+    renderOrder: 11,
   });
 
   const chevronGeo = buildChevronGeometry();
@@ -104,7 +106,7 @@ export function createGroundRing() {
   const chevronMesh = new THREE.Mesh(chevronGeo, chevronMat);
   chevronMesh.name = 'ground-destination-chevron';
   chevronMesh.position.set(0, CHEVRON_BASE_HEIGHT, 0);
-  chevronMesh.renderOrder = 7;
+  chevronMesh.renderOrder = 12;
 
   targetGroup.add(
     targetBacking.mesh,
@@ -126,7 +128,7 @@ export function createGroundRing() {
     color: 0x260c12,
     opacity: 0.36,
     polygonOffset: -1,
-    renderOrder: 3,
+    renderOrder: 13,
   });
   const blockedFill = createGroundLayer({
     geometry: new THREE.CircleGeometry(0.5, 48),
@@ -134,7 +136,7 @@ export function createGroundRing() {
     color: 0xff5a5f,
     opacity: 0.18,
     polygonOffset: -1,
-    renderOrder: 4,
+    renderOrder: 14,
   });
   const blockedRing = createGroundLayer({
     geometry: new THREE.RingGeometry(0.39, 0.5, 48),
@@ -142,7 +144,7 @@ export function createGroundRing() {
     color: 0xff6b6b,
     opacity: 0.94,
     polygonOffset: -2,
-    renderOrder: 6,
+    renderOrder: 15,
   });
   const blockedCrossA = createGroundLayer({
     geometry: new THREE.PlaneGeometry(0.38, 0.075),
@@ -150,7 +152,7 @@ export function createGroundRing() {
     color: 0xffb4b4,
     opacity: 0.94,
     polygonOffset: -3,
-    renderOrder: 7,
+    renderOrder: 16,
   });
   blockedCrossA.mesh.rotation.z = Math.PI / 4;
   const blockedCrossB = createGroundLayer({
@@ -159,7 +161,7 @@ export function createGroundRing() {
     color: 0xffb4b4,
     opacity: 0.94,
     polygonOffset: -3,
-    renderOrder: 7,
+    renderOrder: 17,
   });
   blockedCrossB.mesh.rotation.z = -Math.PI / 4;
   blockedGroup.add(
@@ -217,6 +219,8 @@ export function createGroundRing() {
     hoverGroup.visible = showHover;
     if (showHover) {
       hoverGroup.position.set(hover.x, hover.floor + RING_FLOOR_OFFSET, -hover.north);
+      const hoverNormal = hover.normal ?? getSurfaceNormal?.(hover.x, hover.north, hover.floor);
+      alignGroundGroupToNormal(hoverGroup, hoverNormal, normalVec);
     }
 
     const showTarget = Boolean(target);
@@ -227,6 +231,9 @@ export function createGroundRing() {
     if (showTarget) {
       const running = Boolean(target.running);
       targetGroup.position.set(target.x, target.floor + RING_FLOOR_OFFSET, -target.north);
+      const targetNormal =
+        target.normal ?? getSurfaceNormal?.(target.x, target.north, target.floor);
+      alignGroundGroupToNormal(targetGroup, targetNormal, normalVec);
 
       if (reducedMotion) {
         rippleScale = 1.28;
@@ -305,6 +312,10 @@ export function createGroundRing() {
         activeBlocked.floor + RING_FLOOR_OFFSET,
         -activeBlocked.north,
       );
+      const blockedNormal =
+        activeBlocked.normal ??
+        getSurfaceNormal?.(activeBlocked.x, activeBlocked.north, activeBlocked.floor);
+      alignGroundGroupToNormal(blockedGroup, blockedNormal, normalVec);
       const fade = hasProgress ? Math.max(0, 1 - Math.max(0, (progress - 0.55) / 0.45)) : 1;
 
       if (reducedMotion) {

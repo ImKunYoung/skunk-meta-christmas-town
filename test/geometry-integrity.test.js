@@ -1,0 +1,464 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import district from '../shared/district.json' with { type: 'json' };
+import { canStand, floorAt, surfaceNormalAt } from '../shared/navigation.js';
+import {
+  deriveOverlayColliders,
+  deriveRuntimeBenchColliders,
+} from '../shared/overlay-colliders.js';
+import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
+import { GRAPHICS_PRESETS } from '../src/graphics.js';
+import { createGroundRing } from '../src/ground-ring.js';
+import { createVoiceRangeHalo } from '../src/voice-range-halo.js';
+import { CLOSEUP_VIEWS, parseCloseupCliArgs } from './browser/geometry-closeups.js';
+import {
+  auditCoplanarRenderOrders,
+  auditGeometryTriangles,
+  auditOverlayAndBenchGrounding,
+  auditOverlayColliderParity,
+  auditRuntimeBenchColliderParity,
+  auditTransformDeterminants,
+  auditWalkableSurfaceGrounding,
+  computeDepthBufferStepMm,
+  decodeCiudadGlb,
+} from './helpers/geometry-audit.js';
+import { diffPngBuffers, encodePngRgba } from './helpers/image-diff.js';
+import { decodePng } from './helpers/photometrics.js';
+
+const rootDir = new URL('../', import.meta.url);
+
+// Explicit ratchet ceiling for pre-existing ciudad.glb walkable-surface elevation deltas (> 0.15 m)
+// until Blender stair/terrace geometry fixes land; new regressions above this ceiling fail CI.
+const CIUDAD_WALKABLE_DELTA_RATCHET_MAX = 200;
+const BENCH_SIDE_LAMP_OVERHANG_RATCHET_M = 0.4;
+
+test('ciudad.glb passes degenerate-triangle, positive-determinant, and walkable-surface grounding ratchet audits', async () => {
+  const glbBuffer = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const decoded = await decodeCiudadGlb(glbBuffer, { excludeBenchMesh: true });
+  try {
+    let totalTriangles = 0;
+    let totalDegenerate = 0;
+    let totalNonFinite = 0;
+
+    for (let m = 0; m < decoded.meshGeos.length; m += 1) {
+      for (let p = 0; p < decoded.meshGeos[m].length; p += 1) {
+        const result = auditGeometryTriangles(decoded.meshGeos[m][p], {
+          label: `ciudad-mesh-${m}-prim-${p}`,
+        });
+        totalTriangles += result.triangleCount;
+        totalDegenerate += result.degenerateCount;
+        totalNonFinite += result.nonFiniteCount;
+      }
+    }
+
+    assert.ok(
+      totalTriangles > 100_000,
+      `expected >100k triangles in ciudad.glb, got ${totalTriangles}`,
+    );
+    assert.equal(totalNonFinite, 0, `ciudad.glb has ${totalNonFinite} non-finite triangles`);
+    assert.equal(
+      totalDegenerate,
+      0,
+      `ciudad.glb has ${totalDegenerate} degenerate zero-area triangles`,
+    );
+
+    const detAudit = auditTransformDeterminants(decoded.root, { label: 'ciudad.glb' });
+    assert.equal(
+      detAudit.negativeDeterminants.length,
+      0,
+      `ciudad.glb has negative-determinant transforms: ${JSON.stringify(detAudit.negativeDeterminants.slice(0, 5))}`,
+    );
+
+    const grounding = auditWalkableSurfaceGrounding({
+      ciudadRoot: decoded.root,
+      walks: district.walks,
+      quads: district.quads,
+      maxDeltaM: 0.15,
+    });
+    assert.ok(grounding.auditedCount > 0, 'expected walkable surfaces to audit');
+    assert.ok(
+      grounding.mismatches.length <= CIUDAD_WALKABLE_DELTA_RATCHET_MAX,
+      `ciudad.glb walkable elevation deltas (${grounding.mismatches.length}) exceeded ratchet ceiling (${CIUDAD_WALKABLE_DELTA_RATCHET_MAX}); sample: ${JSON.stringify(grounding.mismatches.slice(0, 5))}`,
+    );
+  } finally {
+    decoded.dispose();
+  }
+});
+
+test('expansion overlays and runtime benches pass grounding, collider parity, winding, and determinant audits', () => {
+  const grounding = auditOverlayAndBenchGrounding({
+    overlays: district.overlays,
+    benches: district.benches,
+    floorAt,
+    maxDeltaM: 0.15,
+  });
+  assert.equal(
+    grounding.overlayDeltas.length,
+    0,
+    `overlay grounding deltas > 0.15 m: ${JSON.stringify(grounding.overlayDeltas)}`,
+  );
+  assert.equal(
+    grounding.benchDeltas.length,
+    0,
+    `runtime bench grounding deltas > 0.15 m: ${JSON.stringify(grounding.benchDeltas)}`,
+  );
+
+  const overlayScene = new THREE.Scene();
+  const overlayBuilt = buildExpansionOverlays(overlayScene, district.overlays);
+  const overlayDets = auditTransformDeterminants(overlayBuilt.group, {
+    label: 'expansion-overlays',
+  });
+  overlayBuilt.dispose();
+  assert.equal(
+    overlayDets.negativeDeterminants.length,
+    0,
+    `expansion overlays contain negative-determinant transforms: ${JSON.stringify(overlayDets.negativeDeterminants.slice(0, 5))}`,
+  );
+
+  const overlayParity = auditOverlayColliderParity({
+    overlays: district.overlays,
+    buildOverlayScene: buildExpansionOverlays,
+    deriveOverlayColliders,
+    maxDriftM: 0.05,
+  });
+  assert.equal(
+    overlayParity.drifts.length,
+    0,
+    `overlay collider drift > 0.05 m: ${JSON.stringify(overlayParity.drifts.slice(0, 5))}`,
+  );
+
+  const benchScene = new THREE.Scene();
+  const benchBuilt = createRuntimeBenches(benchScene, district.benches);
+  assert.ok(benchBuilt, 'expected runtime benches to build');
+  try {
+    const benchDets = auditTransformDeterminants(benchBuilt.mesh, { label: 'runtime-benches' });
+    assert.equal(
+      benchDets.negativeDeterminants.length,
+      0,
+      `runtime benches contain negative-determinant transforms: ${JSON.stringify(benchDets.negativeDeterminants.slice(0, 5))}`,
+    );
+
+    const benchTriAudit = auditGeometryTriangles(benchBuilt.mesh.geometry, {
+      label: 'runtime-bench-geometry',
+      checkOutwardWinding: true,
+    });
+    assert.equal(
+      benchTriAudit.degenerateCount,
+      0,
+      'runtime bench geometry has degenerate triangles',
+    );
+    assert.equal(
+      benchTriAudit.nonFiniteCount,
+      0,
+      'runtime bench geometry has non-finite triangles',
+    );
+    assert.equal(
+      benchTriAudit.invertedWinding,
+      false,
+      'runtime bench geometry has inverted face winding',
+    );
+
+    const derivedBenches = deriveRuntimeBenchColliders(district.benches, [], []);
+    const benchParity = auditRuntimeBenchColliderParity({
+      benches: district.benches,
+      benchMesh: benchBuilt.mesh,
+      derivedBenchColliders: derivedBenches,
+      maxCenterDriftM: 0.02,
+      maxOverhangM: BENCH_SIDE_LAMP_OVERHANG_RATCHET_M,
+    });
+    assert.equal(
+      benchParity.centerDrifts.length,
+      0,
+      `runtime bench collider center/yaw drifts: ${JSON.stringify(benchParity.centerDrifts.slice(0, 5))}`,
+    );
+    assert.equal(
+      benchParity.overhangs.length,
+      0,
+      `runtime bench collider overhangs exceeded ${BENCH_SIDE_LAMP_OVERHANG_RATCHET_M} m: ${JSON.stringify(benchParity.overhangs.slice(0, 5))}`,
+    );
+  } finally {
+    benchBuilt.dispose();
+  }
+});
+
+test('ground-ring and voice-range-halo have zero degenerate triangles and strictly unique coplanar renderOrder values', () => {
+  const ring = createGroundRing();
+  const halo = createVoiceRangeHalo();
+  try {
+    const decalAudit = auditCoplanarRenderOrders([ring.group, halo.group]);
+    assert.ok(
+      decalAudit.checkedMeshes >= 10,
+      'expected to inspect ground ring and voice halo meshes',
+    );
+    assert.equal(
+      decalAudit.collisions.length,
+      0,
+      `coplanar decal renderOrder collisions: ${JSON.stringify(decalAudit.collisions)}`,
+    );
+
+    // Also verify no renderOrder collisions across both decal systems combined.
+    const combinedGroup = new THREE.Group();
+    combinedGroup.name = 'combined-ground-decals';
+    combinedGroup.add(ring.group, halo.group);
+    const combinedAudit = auditCoplanarRenderOrders([combinedGroup]);
+    assert.equal(
+      combinedAudit.collisions.length,
+      0,
+      `cross-system coplanar decal renderOrder collisions: ${JSON.stringify(combinedAudit.collisions)}`,
+    );
+
+    for (const root of [ring.group, halo.group]) {
+      root.traverse((node) => {
+        if (!node.isMesh) return;
+        const triAudit = auditGeometryTriangles(node.geometry, { label: node.name });
+        assert.equal(triAudit.degenerateCount, 0, `${node.name} has degenerate triangles`);
+        assert.equal(triAudit.nonFiniteCount, 0, `${node.name} has non-finite triangles`);
+      });
+    }
+  } finally {
+    ring.dispose();
+    halo.dispose();
+  }
+});
+
+test('ground-ring and voice-range-halo align to the 28.8 degree Estación Central ramp normal without clipping', () => {
+  // Estación Central 28.8° ramp: x in [105, 106.8], north in [101, 109], floor 2.7 -> 7.1 along north.
+  const x = 105.9;
+  const north = 105.0;
+  const rampFloor = floorAt(x, north, 4.9);
+  assert.ok(Math.abs(rampFloor - 4.9) < 1e-4, `expected ramp floor 4.9, got ${rampFloor}`);
+
+  const normal = surfaceNormalAt(x, north, rampFloor);
+  const expectedSlope = (7.1 - 2.7) / (109 - 101); // 0.55 => atan(0.55) = 28.81°
+  const expectedLen = Math.hypot(0, 1, expectedSlope);
+  assert.ok(Math.abs(normal.x) < 1e-6, `expected normal.x = 0, got ${normal.x}`);
+  assert.ok(
+    Math.abs(normal.y - 1 / expectedLen) < 1e-5,
+    `expected normal.y ≈ ${(1 / expectedLen).toFixed(5)}, got ${normal.y}`,
+  );
+  assert.ok(
+    Math.abs(normal.z - expectedSlope / expectedLen) < 1e-5,
+    `expected normal.z ≈ ${(expectedSlope / expectedLen).toFixed(5)}, got ${normal.z}`,
+  );
+
+  const expectedNormalVec = new THREE.Vector3(normal.x, normal.y, normal.z);
+  const ring = createGroundRing();
+  const halo = createVoiceRangeHalo();
+  try {
+    ring.update({
+      hover: { x, north, floor: rampFloor },
+      target: { x, north, floor: rampFloor, running: false },
+      blocked: { x, north, floor: rampFloor, progress: 0.2 },
+      reducedMotion: true,
+    });
+    halo.update({
+      player: { x, north, floor: rampFloor },
+      visible: true,
+      reducedMotion: true,
+    });
+
+    ring.group.updateMatrixWorld(true);
+    halo.group.updateMatrixWorld(true);
+
+    // Check every ground ring subgroup + voice halo aligns its local +Y to the ramp normal.
+    for (const subGroup of [...ring.group.children, halo.group]) {
+      const alignedUp = new THREE.Vector3(0, 1, 0).applyQuaternion(subGroup.quaternion).normalize();
+      assert.ok(
+        alignedUp.dot(expectedNormalVec) > 0.9999,
+        `${subGroup.name} up vector (${alignedUp.toArray().map((n) => n.toFixed(4))}) did not align with ramp normal`,
+      );
+    }
+
+    // Verify perimeter vertices on the ramp stay above the ramp plane with zero clipping and
+    // within 0.05 m perpendicular distance (or exact nominal clearance) from the walkable surface.
+    const upSlopeLocal = new THREE.Vector3(0, 0, -0.64);
+    const downSlopeLocal = new THREE.Vector3(0, 0, 0.64);
+    const targetGroup = ring.group.getObjectByName('ground-destination-ring');
+    for (const localPt of [upSlopeLocal, downSlopeLocal]) {
+      const worldPt = localPt.clone().applyMatrix4(targetGroup.matrixWorld);
+      const surfaceAtPt = 2.7 + ((-worldPt.z - 101) / 8) * 4.4;
+      const verticalClearance = worldPt.y - surfaceAtPt;
+      const perpClearance = verticalClearance * expectedNormalVec.y;
+      assert.ok(
+        verticalClearance > 0,
+        `ground-destination-ring clipped below 28.8° ramp by ${(-verticalClearance).toFixed(4)} m`,
+      );
+      assert.ok(
+        perpClearance <= 0.05,
+        `ground-destination-ring perpendicular clearance ${perpClearance.toFixed(4)} m exceeded 0.05 m`,
+      );
+    }
+
+    // Verify voice-range-halo 3 m inner ring stays parallel to the 28.8° ramp with zero clipping.
+    for (const localPt of [new THREE.Vector3(0, 0, -3.0), new THREE.Vector3(0, 0, 3.0)]) {
+      const worldPt = localPt.clone().applyMatrix4(halo.group.matrixWorld);
+      const rampPlaneY = 2.7 + ((-worldPt.z - 101) / 8) * 4.4;
+      const verticalClearance = worldPt.y - rampPlaneY;
+      assert.ok(
+        verticalClearance > 0,
+        `voice-range-halo clipped below 28.8° ramp by ${(-verticalClearance).toFixed(4)} m`,
+      );
+      assert.ok(
+        Math.abs(verticalClearance - 0.06) < 0.005,
+        `voice-range-halo deviated from ramp plane: clearance=${verticalClearance.toFixed(4)} m`,
+      );
+    }
+  } finally {
+    ring.dispose();
+    halo.dispose();
+  }
+});
+
+test('camera frustum keeps 24-bit Z-buffer step size below 6 mm at 150 m across all graphics presets without clipping', () => {
+  const worldSource = readFileSync(new URL('src/world.js', rootDir), 'utf8');
+  const nearMatch = worldSource.match(
+    /new\s+THREE\.PerspectiveCamera\(\s*VISTA_FOV\s*,\s*1\s*,\s*([0-9.]+)\s*,\s*graphics\.drawDistance\s*\)/,
+  );
+  assert.ok(nearMatch, 'expected PerspectiveCamera initialization in src/world.js');
+  const cameraNear = Number(nearMatch[1]);
+
+  const marginMatch = worldSource.match(/const\s+CAMERA_COLLISION_MARGIN\s*=\s*([0-9.]+);/);
+  const floorClearMatch = worldSource.match(/const\s+CAMERA_MIN_FLOOR_CLEARANCE\s*=\s*([0-9.]+);/);
+  assert.ok(marginMatch && floorClearMatch, 'expected camera clearance constants in src/world.js');
+
+  const collisionMargin = Number(marginMatch[1]);
+  const floorClearance = Number(floorClearMatch[1]);
+  assert.ok(
+    cameraNear < collisionMargin,
+    `camera.near (${cameraNear}) must stay below CAMERA_COLLISION_MARGIN (${collisionMargin})`,
+  );
+  assert.ok(
+    cameraNear < floorClearance,
+    `camera.near (${cameraNear}) must stay below CAMERA_MIN_FLOOR_CLEARANCE (${floorClearance})`,
+  );
+
+  for (const [presetName, preset] of Object.entries(GRAPHICS_PRESETS)) {
+    const stepAt150mMm = computeDepthBufferStepMm(150, cameraNear, preset.drawDistance, 24);
+    assert.ok(
+      stepAt150mMm < 6.0,
+      `preset "${presetName}" (near=${cameraNear}, far=${preset.drawDistance}) has 24-bit Z-buffer step ${stepAt150mMm.toFixed(2)} mm >= 6 mm at 150 m`,
+    );
+  }
+});
+
+test('geometry audit helpers detect deliberate collider offset, inverted scale transform, zero-area triangle, and duplicate decal renderOrder', () => {
+  // 1. Deliberate collider offset
+  const benchDef = { id: 'synthetic-bench', x: 10, north: 20, floor: 0, yaw: 0, runtime: true };
+  const benchScene = new THREE.Scene();
+  const benchBuilt = createRuntimeBenches(benchScene, [benchDef]);
+  try {
+    const shiftedColliders = {
+      boxes: [[11.5 - 0.86, 11.5 + 0.86, 20 - 0.22, 20 + 0.22, 0, 0.95]],
+      obbs: [],
+    };
+    const parityResult = auditRuntimeBenchColliderParity({
+      benches: [benchDef],
+      benchMesh: benchBuilt.mesh,
+      derivedBenchColliders: shiftedColliders,
+      maxCenterDriftM: 0.05,
+    });
+    assert.equal(parityResult.centerDrifts.length, 1);
+    assert.equal(parityResult.centerDrifts[0].id, 'synthetic-bench');
+    assert.ok(parityResult.centerDrifts[0].centerDriftM >= 1.4);
+  } finally {
+    benchBuilt.dispose();
+  }
+
+  // 2. Deliberate negative-scale (inverted winding) transform
+  const negGroup = new THREE.Group();
+  negGroup.name = 'inverted-root';
+  const badMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  badMesh.name = 'mirrored-box';
+  badMesh.scale.set(-1, 1, 1);
+  negGroup.add(badMesh);
+  const detResult = auditTransformDeterminants(negGroup, { label: 'synthetic' });
+  badMesh.geometry.dispose();
+  badMesh.material.dispose();
+  assert.equal(detResult.negativeDeterminants.length, 1);
+  assert.equal(detResult.negativeDeterminants[0].label, 'mirrored-box');
+  assert.ok(detResult.negativeDeterminants[0].determinant < 0);
+
+  // 3. Deliberate zero-area degenerate triangle
+  const degenGeo = new THREE.BufferGeometry();
+  degenGeo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 2, 0, 0], 3),
+  );
+  const triResult = auditGeometryTriangles(degenGeo, { label: 'collinear-tri' });
+  degenGeo.dispose();
+  assert.equal(triResult.degenerateCount, 1);
+
+  // 4. Deliberate duplicate coplanar renderOrder
+  const dupGroup = new THREE.Group();
+  dupGroup.name = 'duplicate-decal-group';
+  const planeGeo = new THREE.PlaneGeometry(1, 1);
+  const mat = new THREE.MeshBasicMaterial();
+  const layerA = new THREE.Mesh(planeGeo, mat);
+  layerA.name = 'layer-a';
+  layerA.renderOrder = 6;
+  const layerB = new THREE.Mesh(planeGeo, mat);
+  layerB.name = 'layer-b';
+  layerB.renderOrder = 6;
+  dupGroup.add(layerA, layerB);
+  const orderResult = auditCoplanarRenderOrders([dupGroup]);
+  planeGeo.dispose();
+  mat.dispose();
+  assert.equal(orderResult.collisions.length, 1);
+  assert.equal(orderResult.collisions[0].renderOrder, 6);
+  assert.deepEqual(orderResult.collisions[0].meshNames, ['layer-a', 'layer-b']);
+});
+
+test('close-up harness covers multi-angle standable viewpoints for ramps, benches, hearths, and bridges, and pixel-diff detects changes', () => {
+  const countsByCategory = {};
+  for (const view of CLOSEUP_VIEWS) {
+    countsByCategory[view.category] = (countsByCategory[view.category] ?? 0) + 1;
+    const params = new URLSearchParams(view.query);
+    const x = Number(params.get('x'));
+    const north = Number(params.get('z'));
+    const floor = Number(params.get('floor'));
+    const resolvedFloor = floorAt(x, north, floor);
+    assert.ok(
+      resolvedFloor !== undefined && canStand(x, north, resolvedFloor),
+      `close-up view "${view.name}" (${view.query}) is not standable`,
+    );
+  }
+
+  for (const category of ['ramp', 'bench', 'hearth', 'bridge']) {
+    assert.ok(
+      (countsByCategory[category] ?? 0) >= 2,
+      `expected >= 2 close-up angles for "${category}", got ${countsByCategory[category] ?? 0}`,
+    );
+  }
+
+  const parsed = parseCloseupCliArgs(
+    ['--out', '/tmp/out', '--baseline', '/tmp/base', '--max-diff-ratio', '0.02', '--no-assert'],
+    {},
+  );
+  assert.equal(parsed.maxDiffRatio, 0.02);
+  assert.equal(parsed.assertDiff, false);
+  assert.ok(parsed.outDir.endsWith('/out'));
+  assert.ok(parsed.baselineDir.endsWith('/base'));
+
+  // Pixel diff helper round-trip
+  const baseRgba = new Uint8Array(4 * 4 * 4).fill(120);
+  const curRgba = new Uint8Array(baseRgba);
+  curRgba[0] = 200; // change pixel (0, 0) red channel by 80
+  const basePng = encodePngRgba(baseRgba, 4, 4);
+  const curPng = encodePngRgba(curRgba, 4, 4);
+
+  const sameDiff = diffPngBuffers(basePng, basePng, { channelTolerance: 2 });
+  assert.equal(sameDiff.changedPixels, 0);
+  assert.equal(sameDiff.changedRatio, 0);
+  assert.equal(sameDiff.maxChannelDelta, 0);
+
+  const changedDiff = diffPngBuffers(curPng, basePng, { channelTolerance: 2 });
+  assert.equal(changedDiff.changedPixels, 1);
+  assert.equal(changedDiff.totalPixels, 16);
+  assert.equal(changedDiff.maxChannelDelta, 80);
+  assert.ok(changedDiff.diffPng instanceof Uint8Array);
+  const decodedDiff = decodePng(changedDiff.diffPng);
+  assert.equal(decodedDiff.width, 4);
+  assert.equal(decodedDiff.height, 4);
+});

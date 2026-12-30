@@ -336,7 +336,7 @@ test('createVoiceRangeHalo builds concentric 3 m and 12 m rings at floor + 0.06 
       color: 0xffc58a,
       opacity: 0.68,
       polygonOffset: -2,
-      renderOrder: 3,
+      renderOrder: 4,
     },
   ];
 

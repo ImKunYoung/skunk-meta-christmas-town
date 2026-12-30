@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { createGroundLayer } from './ground-layer.js';
+import { surfaceNormalAt } from '../shared/navigation.js';
+import { alignGroundGroupToNormal, createGroundLayer } from './ground-layer.js';
 import {
   VOICE_HALO_FLOOR_OFFSET,
   VOICE_HALO_INNER_RADIUS,
@@ -62,10 +63,11 @@ function isValidPrivateZone(zone) {
   );
 }
 
-export function createVoiceRangeHalo() {
+export function createVoiceRangeHalo({ getSurfaceNormal = surfaceNormalAt } = {}) {
   const group = new THREE.Group();
   group.name = 'voice-range-halo';
   group.visible = false;
+  const normalVec = new THREE.Vector3();
 
   const innerFillLayer = createGroundLayer({
     geometry: new THREE.CircleGeometry(VOICE_HALO_INNER_RADIUS, 72),
@@ -108,7 +110,7 @@ export function createVoiceRangeHalo() {
     color: 0xffc58a,
     opacity: 0.68,
     polygonOffset: -2,
-    renderOrder: 3,
+    renderOrder: 4,
   });
 
   const layers = [innerFillLayer, innerRingLayer, fadeZoneLayer, outerRingLayer];
@@ -165,14 +167,19 @@ export function createVoiceRangeHalo() {
     }
 
     const x = isPrivateZone ? privateZone.x : player.x;
+    const north = isPrivateZone ? privateZone.north : player.north;
     const baseFloor = isPrivateZone
       ? Number.isFinite(privateZone.floor)
         ? privateZone.floor
         : (player.floor ?? 0)
       : (player.floor ?? 0);
     const y = baseFloor + VOICE_HALO_FLOOR_OFFSET;
-    const z = -(isPrivateZone ? privateZone.north : player.north);
+    const z = -north;
     group.position.set(x, y, z);
+    const surfaceNormal =
+      (isPrivateZone ? privateZone.normal : player.normal) ??
+      getSurfaceNormal?.(x, north, baseFloor);
+    alignGroundGroupToNormal(group, surfaceNormal, normalVec);
 
     const toneScale = standby ? 0.68 : 1;
     let pulseScale = 1;
