@@ -5141,3 +5141,366 @@ test('NPC rig geometry anchors violin bow & clipboard to handR, grounds shoes wi
     );
   });
 });
+
+test('remote visitor buffer: strolling NPCs yield for remote actors, track nearest visitor, enforce exit radius, cooldown, priority, Reduced Motion, and 0 spark/nameplate churn', () => {
+  withMockDom((dom) => {
+    const baseWalker = district.npcs.find((n) => n.id === 'npc-alebrije-guide');
+    const baseMusician = district.npcs.find(
+      (n) => n.path.length >= 2 && n.speed > 0.05 && n.sound && n.sound !== 'voice',
+    );
+    assert.ok(baseWalker && baseMusician);
+
+    const synthDefs = [
+      {
+        ...baseWalker,
+        id: 'synth-remote-yield-walker',
+        path: [
+          [0, 0, 0],
+          [0, 20, 0],
+        ],
+        speed: 1.0,
+      },
+      {
+        ...baseMusician,
+        id: 'synth-remote-yield-musician',
+        path: [
+          [20, 0, 0],
+          [20, 20, 0],
+        ],
+        speed: 1.0,
+      },
+    ];
+
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, dom.namesContainer, {
+      isIndexed: () => false,
+      npcs: synthDefs,
+    });
+
+    let instancedMeshes = 0;
+    let uninstancedMeshes = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) instancedMeshes += 1;
+      else if (obj.isMesh) uninstancedMeshes += 1;
+    });
+    assert.ok(
+      instancedMeshes > 0 && instancedMeshes <= 28,
+      `expected <= 28 InstancedMeshes, got ${instancedMeshes}`,
+    );
+    assert.equal(uninstancedMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
+
+    const [walker, musician] = sys.getAgents();
+    const sparkPosAttr = sys.musicSparks.geometry.getAttribute('position');
+    let sparkUploads = 0;
+    Object.defineProperty(sparkPosAttr, 'needsUpdate', {
+      set(v) {
+        if (v) sparkUploads += 1;
+      },
+      get() {
+        return false;
+      },
+      configurable: true,
+    });
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 1.6, 5);
+    camera.lookAt(0, 1.2, -5);
+    camera.updateMatrixWorld();
+
+    const dt = 1 / 60;
+    let t = 0;
+
+    // 1. Advance 1 tick with null player and empty remoteActors so walker is facing north (yaw ~ 0)
+    const emptyRemotes = new Map();
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, null, dt, emptyRemotes);
+    assert.equal(walker.yieldTimer, 0, 'empty remoteActors must not trigger yield');
+    assert.ok(walker.segT > 0, 'walker should advance when no visitors are nearby');
+
+    // 2. Remote actor in forward cone (z = -north) triggers yield even when local player is null
+    const remoteCone = new Map([
+      ['r1', { x: walker.x + 0.8, y: walker.floor, z: -(walker.north + 1.5) }],
+    ]);
+    const expectedConeYaw = -Math.atan2(0.8, 1.5);
+    const segTAtYield = walker.segT;
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, null, dt, remoteCone);
+    assert.ok(walker.yieldTimer > 0, 'remote actor in forward cone must trigger yield');
+    assert.equal(walker.segT, segTAtYield, 'walker must pause immediately for remote visitor');
+    assert.ok(
+      Math.abs(angleDiff(walker.yieldYaw, expectedConeYaw)) < 1e-4,
+      `expected yieldYaw toward remote actor (${expectedConeYaw.toFixed(3)}), got ${walker.yieldYaw.toFixed(3)}`,
+    );
+
+    // Steady yield frames produce 0 redundant nameplate writes and rotate body yaw toward remote
+    dom.resetHiddenWrites();
+    const yawBeforeTurn = walker.yaw;
+    for (let f = 0; f < 25; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900, null, dt, remoteCone);
+    }
+    assert.equal(walker.segT, segTAtYield, 'walker must remain paused while remote stays in cone');
+    assert.ok(
+      Math.abs(angleDiff(walker.yaw, expectedConeYaw)) <
+        Math.abs(angleDiff(yawBeforeTurn, expectedConeYaw)),
+      'body yaw must turn smoothly toward remote actor while yielding',
+    );
+    assert.equal(
+      dom.getHiddenWrites(),
+      0,
+      'expected 0 redundant label.hidden writes while yielding for remote actor',
+    );
+
+    // 3. Reduced Motion (dt === 0) freezes yieldTimer, yaw, headYaw, headPitch for remote visitors
+    const frozenTimer = walker.yieldTimer;
+    const frozenYaw = walker.yaw;
+    const frozenHeadYaw = walker.headYaw;
+    const frozenHeadPitch = walker.headPitch;
+    const movedRemote = new Map([
+      ['r1', { x: walker.x - 1.2, y: walker.floor, z: -(walker.north + 1.0) }],
+    ]);
+    sparkUploads = 0;
+    for (let f = 0; f < 10; f++) {
+      sys.update(t, 0, camera, 1440, 900, null, 0, movedRemote);
+    }
+    assert.equal(walker.yieldTimer, frozenTimer, 'dt === 0 must freeze yieldTimer for remote');
+    assert.equal(walker.yaw, frozenYaw, 'dt === 0 must freeze yaw for remote');
+    assert.equal(walker.headYaw, frozenHeadYaw, 'dt === 0 must freeze headYaw for remote');
+    assert.equal(walker.headPitch, frozenHeadPitch, 'dt === 0 must freeze headPitch for remote');
+    assert.equal(sparkUploads, 0, 'dt === 0 must trigger 0 spark uploads');
+
+    // Also verify dt === 0 with interactionDt > 0 keeps yieldTimer and yield body yaw frozen
+    for (let f = 0; f < 10; f++) {
+      sys.update(t, 0, camera, 1440, 900, null, dt, movedRemote);
+    }
+    assert.equal(
+      walker.yieldTimer,
+      frozenTimer,
+      'dt === 0 with interactionDt > 0 must freeze yieldTimer for remote',
+    );
+    assert.equal(
+      walker.yaw,
+      frozenYaw,
+      'dt === 0 with interactionDt > 0 must freeze yaw for remote',
+    );
+    assert.equal(sparkUploads, 0, 'dt === 0 with interactionDt > 0 must trigger 0 spark uploads');
+
+    // 4. Multi-visitor exit radius: local player + remote both inside exit radius;
+    //    when local exits, remote keeps yield active and yieldYaw switches to nearest remaining visitor;
+    //    when remote also exits, yield releases early without cooldown
+    const nearLocal = { x: walker.x - 0.6, north: walker.north + 0.8, floor: walker.floor };
+    const fartherRemote = new Map([
+      ['r1', { x: walker.x + 1.4, y: walker.floor, z: -(walker.north + 1.4) }],
+    ]);
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, nearLocal, dt, fartherRemote);
+    const expectedLocalYaw = -Math.atan2(-0.6, 0.8);
+    assert.ok(
+      Math.abs(angleDiff(walker.yieldYaw, expectedLocalYaw)) < 1e-4,
+      'while yielding, yieldYaw must face the nearest visitor (local)',
+    );
+
+    const farLocal = { x: walker.x, north: walker.north + 10.0, floor: walker.floor };
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, farLocal, dt, fartherRemote);
+    assert.ok(
+      walker.yieldTimer > 0,
+      'yieldTimer must stay active when local exits but remote remains inside YIELD_EXIT_DIST_SQ',
+    );
+    const expectedRemoteYaw = -Math.atan2(1.4, 1.4);
+    assert.ok(
+      Math.abs(angleDiff(walker.yieldYaw, expectedRemoteYaw)) < 1e-4,
+      'yieldYaw must switch to remaining remote visitor inside exit radius',
+    );
+
+    const exitedRemote = new Map([
+      ['r1', { x: walker.x, y: walker.floor, z: -(walker.north + 3.0) }],
+    ]);
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, farLocal, dt, exitedRemote);
+    assert.equal(walker.yieldTimer, 0, 'yieldTimer must clear once all visitors exit radius');
+    assert.equal(walker.yieldCooldown, 0, 'early release must not trigger anti-deadlock cooldown');
+    assert.ok(walker.segT > segTAtYield, 'walker must resume patrol after all visitors exit');
+
+    // 5. Near-buffer (<= 1.1m behind NPC) triggers yield for remote actor and anti-deadlock expires after 3.5s
+    const nearBehindRemote = new Map([
+      ['r1', { x: walker.x, y: walker.floor, z: -(walker.north - 0.8) }],
+    ]);
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, farLocal, dt, nearBehindRemote);
+    assert.ok(walker.yieldTimer > 0, 'remote actor within 1.1m near buffer must trigger yield');
+    const segTAtBlock = walker.segT;
+    for (let f = 0; f < 216; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900, farLocal, dt, nearBehindRemote);
+    }
+    assert.equal(walker.yieldTimer, 0, 'remote yield must expire after YIELD_DURATION');
+    assert.ok(walker.yieldCooldown > 0, 'anti-deadlock cooldown must activate after remote yield');
+    assert.ok(walker.segT > segTAtBlock, 'walker must resume patrol after cooldown starts');
+
+    // 6. Moving musician yields for remote actor with 0 sparkPosAttr GPU uploads while paused
+    musician.yieldTimer = 0;
+    musician.yieldCooldown = 0;
+    const musicianRemote = new Map([
+      ['rm1', { x: musician.x, y: musician.floor, z: -(musician.north + 1.4) }],
+    ]);
+    t += dt;
+    sys.update(t, dt, camera, 1440, 900, null, dt, musicianRemote);
+    assert.ok(musician.yieldTimer > 0, 'moving musician must yield for remote actor ahead');
+    sparkUploads = 0;
+    for (let f = 0; f < 20; f++) {
+      t += dt;
+      sys.update(t, dt, camera, 1440, 900, null, dt, musicianRemote);
+    }
+    assert.equal(sparkUploads, 0, 'expected 0 sparkPosAttr GPU uploads during remote yield');
+  });
+});
+
+test('remote visitor buffer: stationary NPC head tracking tracks nearest qualifying visitor, respects bounds/priority/Reduced Motion, ignores non-finite actors, and grows capacity past 32', async () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+
+    const npc = sys.getAgents().find((a) => !a.isMoving && !a.isMusical);
+    assert.ok(npc, 'expected a stationary non-musical NPC');
+    npc.baseYaw = 0;
+    npc.yaw = 0;
+    npc.headYaw = 0;
+    npc.headPitch = 0;
+
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
+    camera.position.set(npc.x, npc.floor + 1.6, -npc.north + 5);
+    camera.lookAt(npc.x, npc.floor + 1.2, -npc.north);
+    camera.updateMatrixWorld();
+
+    // 1. Remote actor ahead and east (x + 1.5, north + 3.0 -> z = -(north + 3.0)), player is null
+    const eastRemote = new Map([
+      ['r-east', { x: npc.x + 1.5, y: npc.floor, z: -(npc.north + 3.0) }],
+    ]);
+    const expectedEastYaw = angleDiff(-Math.atan2(1.5, 3.0), npc.yaw);
+    let t = 0;
+    for (let f = 0; f < 30; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, eastRemote);
+    }
+    assert.ok(
+      Math.sign(npc.headYaw) === Math.sign(expectedEastYaw) && Math.abs(npc.headYaw) > 0.2,
+      `expected headYaw to track remote actor (${expectedEastYaw.toFixed(2)}), got ${npc.headYaw.toFixed(2)}`,
+    );
+    assert.ok(Math.abs(npc.headYaw) <= 0.65 + 1e-6, 'headYaw must stay within +/-0.65 rad');
+    assert.ok(
+      npc.headPitch >= -0.25 - 1e-6 && npc.headPitch <= 0.32 + 1e-6 && npc.headPitch > 0.01,
+      `expected clamped positive headPitch toward remote actor, got ${npc.headPitch}`,
+    );
+
+    // 2. Reduced Motion (dt === 0) freezes headYaw and headPitch even when remote moves to opposite side
+    const frozenHeadYaw = npc.headYaw;
+    const frozenHeadPitch = npc.headPitch;
+    const westRemote = new Map([
+      ['r-west', { x: npc.x - 2.5, y: npc.floor, z: -(npc.north + 1.5) }],
+    ]);
+    for (let f = 0; f < 10; f++) {
+      sys.update(t, 0, camera, 1440, 900, null, 0, westRemote);
+    }
+    assert.equal(npc.headYaw, frozenHeadYaw, 'dt === 0 must freeze remote headYaw');
+    assert.equal(npc.headPitch, frozenHeadPitch, 'dt === 0 must freeze remote headPitch');
+
+    // 3. Multi-visitor nearest selection: closer remote west beats farther local east;
+    //    closer non-qualifying remote behind NPC does NOT shadow qualifying remote in front
+    const farEastLocal = { x: npc.x + 3.5, north: npc.north + 3.5, floor: npc.floor };
+    const multiRemotes = new Map([
+      ['r-behind-close', { x: npc.x, y: npc.floor, z: -(npc.north - 1.0) }],
+      ['r-west-near', { x: npc.x - 2.0, y: npc.floor, z: -(npc.north + 1.5) }],
+    ]);
+    for (let f = 0; f < 35; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, farEastLocal, 0.05, multiRemotes);
+    }
+    assert.ok(
+      npc.headYaw > 0.4 && npc.headYaw <= 0.65 + 1e-6,
+      `expected nearest qualifying west remote to win over behind remote and farther east local, got ${npc.headYaw}`,
+    );
+
+    // 4. Out-of-range (> 6.5m), behind NPC, and other floor (> 1.6m) return headYaw to idle
+    for (const [label, map] of [
+      ['out-of-range', new Map([['r', { x: npc.x - 8.0, y: npc.floor, z: -(npc.north + 4.0) }]])],
+      ['behind', new Map([['r', { x: npc.x, y: npc.floor, z: -(npc.north - 3.0) }]])],
+      [
+        'other-floor',
+        new Map([['r', { x: npc.x - 2.0, y: npc.floor + 3.0, z: -(npc.north + 1.5) }]]),
+      ],
+    ]) {
+      for (let f = 0; f < 40; f++) {
+        t += 0.05;
+        sys.update(t, 0.05, camera, 1440, 900, null, 0.05, map);
+      }
+      assert.ok(
+        Math.abs(npc.headYaw) < 0.12,
+        `expected headYaw to return to idle when remote is ${label}, got ${npc.headYaw}`,
+      );
+      // Re-acquire before next case
+      for (let f = 0; f < 30; f++) {
+        t += 0.05;
+        sys.update(t, 0.05, camera, 1440, 900, null, 0.05, westRemote);
+      }
+      assert.ok(npc.headYaw > 0.45);
+    }
+
+    // 5. talkTimer, reactTimer, and greetTimer override passive remote head tracking
+    sys.talk(npc, npc.x, npc.north + 3.0);
+    for (let f = 0; f < 15; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, westRemote);
+    }
+    assert.ok(Math.abs(npc.headYaw) < 0.2, 'talkTimer must override passive remote gaze');
+    npc.talkTimer = 0;
+
+    npc.reactTimer = 1.5;
+    npc.reactYaw = 0;
+    npc.reactPitch = 0;
+    npc.yaw = 0;
+    for (let f = 0; f < 15; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, westRemote);
+    }
+    assert.ok(Math.abs(npc.headYaw) < 0.1, 'reactTimer must override passive remote gaze');
+    npc.reactTimer = 0;
+
+    npc.greetTimer = 1.5;
+    npc.greetYaw = 0;
+    npc.yaw = 0;
+    for (let f = 0; f < 15; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, westRemote);
+    }
+    assert.ok(Math.abs(npc.headYaw) < 0.1, 'greetTimer must override passive remote gaze');
+    npc.greetTimer = 0;
+
+    // 6. Coordinate safety (non-finite / null entries ignored) & buffer growth past initial 32 capacity
+    const crowdedRemotes = new Map();
+    crowdedRemotes.set('bad-nan', { x: Number.NaN, y: npc.floor, z: -(npc.north + 1.0) });
+    crowdedRemotes.set('bad-inf', { x: npc.x, y: Number.POSITIVE_INFINITY, z: -(npc.north + 1.0) });
+    crowdedRemotes.set('bad-null', null);
+    for (let k = 0; k < 38; k++) {
+      crowdedRemotes.set(`far-${k}`, { x: npc.x + 50 + k, y: npc.floor, z: -(npc.north + 50) });
+    }
+    crowdedRemotes.set('near-40th', { x: npc.x + 2.2, y: npc.floor, z: -(npc.north + 1.8) });
+    for (let f = 0; f < 30; f++) {
+      t += 0.05;
+      sys.update(t, 0.05, camera, 1440, 900, null, 0.05, crowdedRemotes);
+    }
+    assert.ok(
+      Number.isFinite(npc.headYaw) && npc.headYaw < -0.35,
+      `expected 40th remote actor past initial buffer capacity to be tracked cleanly, got headYaw=${npc.headYaw}`,
+    );
+  });
+
+  // 7. Verify src/world.js passes characters.getActors() to npcSystem?.update(...)
+  const { readFile } = await import('node:fs/promises');
+  const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
+  assert.match(
+    worldSrc,
+    /npcSystem\?\.update\(\s*ambientTime,\s*ambientDt,\s*camera,\s*width,\s*height,\s*player,\s*dt,\s*characters\.getActors\(\),?\s*\)/,
+    'src/world.js must pass characters.getActors() to npcSystem?.update',
+  );
+});

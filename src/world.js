@@ -2398,8 +2398,9 @@ export function createWorld(canvas, names, initialGraphics) {
       const moodColor =
         targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
       const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
-      scene.fog.color.lerp(moodColor, Math.min(1, dt * 3.5));
-      scene.fog.density += (moodDensity - scene.fog.density) * Math.min(1, dt * 3.5);
+      const fogStep = Math.min(1, dt * 3.5);
+      scene.fog.color.lerp(moodColor, fogStep);
+      scene.fog.density += (moodDensity - scene.fog.density) * fogStep;
       syncCameraMatrix();
 
       sky.position.copy(camera.position);
@@ -2411,7 +2412,16 @@ export function createWorld(canvas, names, initialGraphics) {
       fireflies.update(ambientTime);
       beginNameplateFrame();
       try {
-        npcSystem?.update(ambientTime, ambientDt, camera, width, height, player, dt);
+        npcSystem?.update(
+          ambientTime,
+          ambientDt,
+          camera,
+          width,
+          height,
+          player,
+          dt,
+          characters.getActors(),
+        );
         const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
         localAvatarUpdate.sitting = sitting;
         characters.animateLocal(
