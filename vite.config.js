@@ -723,8 +723,66 @@ function stripUnusedDracoDecodersPlugin() {
   };
 }
 
+const SELFIE_SEGMENTATION_DIR = path.resolve(
+  rootDir,
+  'node_modules/@mediapipe/selfie_segmentation',
+);
+const SELFIE_SEGMENTATION_FILES = [
+  'selfie_segmentation.js',
+  'selfie_segmentation.binarypb',
+  'selfie_segmentation_landscape.tflite',
+  'selfie_segmentation_solution_simd_wasm_bin.js',
+  'selfie_segmentation_solution_simd_wasm_bin.wasm',
+  'selfie_segmentation_solution_simd_wasm_bin.data',
+  'selfie_segmentation_solution_wasm_bin.js',
+  'selfie_segmentation_solution_wasm_bin.wasm',
+];
+const SELFIE_SEGMENTATION_CONTENT_TYPES = {
+  '.js': 'application/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.tflite': 'application/octet-stream',
+  '.binarypb': 'application/octet-stream',
+  '.data': 'application/octet-stream',
+};
+
+function selfieSegmentationAssetsPlugin() {
+  let command = 'serve';
+  return {
+    name: 'selfie-segmentation-assets',
+    configResolved(config) {
+      command = config.command;
+    },
+    buildStart() {
+      if (command !== 'build') return;
+      for (const fileName of SELFIE_SEGMENTATION_FILES) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `assets/selfie-segmentation/${fileName}`,
+          source: readFileSync(path.join(SELFIE_SEGMENTATION_DIR, fileName)),
+        });
+      }
+    },
+    configureServer(server) {
+      for (const fileName of SELFIE_SEGMENTATION_FILES) {
+        const ext = path.extname(fileName).toLowerCase();
+        const contentType = SELFIE_SEGMENTATION_CONTENT_TYPES[ext] || 'application/octet-stream';
+        server.middlewares.use(`/assets/selfie-segmentation/${fileName}`, (_req, res) => {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', contentType);
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(readFileSync(path.join(SELFIE_SEGMENTATION_DIR, fileName)));
+        });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [districtClientPlugin(), stripUnusedDracoDecodersPlugin()],
+  plugins: [
+    districtClientPlugin(),
+    stripUnusedDracoDecodersPlugin(),
+    selfieSegmentationAssetsPlugin(),
+  ],
   build: {
     rolldownOptions: {
       output: {

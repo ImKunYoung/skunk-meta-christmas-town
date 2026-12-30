@@ -82,6 +82,86 @@
   font-weight: 700;
 }
 
+.map-elevation-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: none;
+}
+.map-elevation-chip {
+  min-width: var(--target-min, 24px);
+  min-height: var(--target-min, 24px);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border: 1px solid var(--control-border);
+  background: #201828cc;
+  color: #ebdef4;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+.map-elevation-chip:hover {
+  color: #ffc174;
+  border-color: #ffc174;
+}
+.map-elevation-chip:focus-visible,
+.map-elevation-show-all-btn:focus-visible {
+  outline: 2px solid #ffc174;
+  outline-offset: 1px;
+}
+.map-elevation-chip.is-active {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  color: #2a1700;
+  font-weight: 700;
+}
+.map-elevation-my-level {
+  margin-left: auto;
+  color: #8bf7e8;
+}
+.map-elevation-my-level.is-active {
+  background: #45e3ce;
+  border-color: #45e3ce;
+  color: #0c1f24;
+  font-weight: 700;
+}
+.map-elevation-search-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--control-border);
+  background: #201828;
+  color: #ffebd2;
+  font-size: 12px;
+  flex: none;
+}
+.map-elevation-search-hint[hidden] {
+  display: none;
+}
+.map-elevation-show-all-btn {
+  min-width: var(--target-min, 24px);
+  min-height: var(--target-min, 24px);
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid #f59e0b;
+  background: #f59e0b;
+  color: #2a1700;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.map-elevation-show-all-btn:hover {
+  filter: brightness(1.08);
+}
+
 .map-stage-wrap {
   position: relative;
   flex: 1;
@@ -130,6 +210,48 @@
   stroke-width: 1.2;
   stroke-dasharray: 3 2;
   vector-effect: non-scaling-stroke;
+}
+.map-canvas-svg .tier-street,
+.legend-swatch .tier-street {
+  fill: #e0828a38;
+  stroke: #e0828acc;
+  stroke-width: 1.1;
+  vector-effect: non-scaling-stroke;
+}
+.map-canvas-svg .tier-mid,
+.legend-swatch .tier-mid {
+  fill: url(#map-tier-mid-dots);
+  stroke: #f4b860cc;
+  stroke-width: 1.2;
+  stroke-dasharray: 6 3;
+  vector-effect: non-scaling-stroke;
+}
+.map-canvas-svg .tier-upper,
+.legend-swatch .tier-upper {
+  fill: url(#map-skyway-hatch);
+  stroke: #45e3ced9;
+  stroke-width: 1.25;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+}
+.map-canvas-svg .tier-summit,
+.legend-swatch .tier-summit {
+  fill: url(#map-tier-summit-cross);
+  stroke: #c49bffd9;
+  stroke-width: 1.35;
+  stroke-dasharray: 8 2 2 2;
+  vector-effect: non-scaling-stroke;
+}
+.map-canvas-svg .elevation-tier-path {
+  transition: opacity 0.16s;
+}
+.map-canvas-svg .elevation-tier-path.is-tier-active {
+  opacity: 1;
+  stroke-width: 1.75;
+}
+.map-canvas-svg .elevation-tier-path.is-tier-dimmed {
+  opacity: 0.18;
+  fill: none;
 }
 .map-canvas-svg .transit-route,
 .legend-swatch .transit-route {
@@ -1493,17 +1615,20 @@ html[lang="ko"] .journal-item-title {
 
 /* Coarse-pointer touch adaptations for District Map modal */
 @media (pointer: coarse) {
-  .map-filter-bar {
+  .map-filter-bar,
+  .map-elevation-bar {
     flex-wrap: nowrap;
     overflow-x: auto;
     gap: var(--touch-gap);
     padding-bottom: 2px;
     scrollbar-width: none;
   }
-  .map-filter-bar::-webkit-scrollbar {
+  .map-filter-bar::-webkit-scrollbar,
+  .map-elevation-bar::-webkit-scrollbar {
     display: none;
   }
-  .map-filter-chip {
+  .map-filter-chip,
+  .map-elevation-chip {
     flex: none;
     min-width: var(--touch-min);
     min-height: var(--touch-min);
@@ -1513,6 +1638,14 @@ html[lang="ko"] .journal-item-title {
     justify-content: center;
     white-space: nowrap;
     font-size: 13px;
+  }
+  .map-elevation-my-level {
+    margin-left: 0;
+  }
+  .map-elevation-show-all-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 0 14px;
   }
   .map-stage {
     min-height: 280px;

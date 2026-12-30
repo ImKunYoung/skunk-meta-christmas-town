@@ -280,6 +280,30 @@ export const NPC_EN = {
   'npc-station-acantilado-nw': {
     role: 'Northwest Cliff Station Attendant',
   },
+  'npc-casa-w6-hearth': {
+    role: 'West Terrace 6 Hearth Hostess',
+  },
+  'npc-casa-e6-hearth': {
+    role: 'East Terrace 6 Summit Hearth Keeper',
+  },
+  'npc-casa-linternas-hearth': {
+    role: 'Lantern Walk Hearth Hostess',
+  },
+  'npc-casa-acantilado-n-hearth': {
+    role: 'North Cliff Hearth Keeper',
+  },
+  'npc-casa-arco-e-hearth': {
+    role: 'East Star Arch Hearth Keeper',
+  },
+  'npc-casa-reloj-hearth': {
+    role: 'Clock Alley Hearth Guitarist',
+  },
+  'npc-station-mirador-oeste': {
+    role: 'West Mirador Station Attendant',
+  },
+  'npc-station-ciudad-baja': {
+    role: 'Lower City Station Attendant',
+  },
 };
 
 export const EVENT_EN = {

@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@mediapipe/selfie_segmentation": "^0.1.1675465747",
     "axe-core": "^4.14.1",
     "draco3dgltf": "^1.5.9",
     "lefthook": "2.3.3",

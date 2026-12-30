@@ -1497,6 +1497,59 @@ input::placeholder {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.webcam-blur-field {
+  display: grid;
+  gap: 5px;
+  margin-top: 6px;
+}
+.webcam-blur-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cream);
+  letter-spacing: 0.02em;
+}
+.webcam-blur-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #140e20;
+  border: 1px solid var(--input-border);
+}
+.webcam-blur-option {
+  min-width: 0;
+  min-height: 28px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+.webcam-blur-option:hover {
+  color: var(--cream);
+  background: #26193b;
+}
+.webcam-blur-option[aria-pressed="true"] {
+  background: #f5a623;
+  color: #291800;
+  border-color: #ffc640;
+  font-weight: 700;
+}
+.webcam-blur-option[aria-pressed="true"]:hover {
+  background: #ffc880;
+  color: #291800;
+}
 .mic-test-row {
   display: flex;
   align-items: center;
@@ -1798,7 +1851,8 @@ body.in-world .webgl-notice {
   #arrival-speaker-device,
   #arrival-camera-device,
   .entry-audio-check .audio-action-btn,
-  .entry-switch-field {
+  .entry-switch-field,
+  .webcam-blur-option {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
   }

@@ -163,6 +163,10 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </span>
       <span id="meeting-screen-telemetry" class="meeting-screen-telemetry"></span>
     </div>
+    <div id="meeting-screen-switcher" class="meeting-screen-switcher reflow-row" hidden>
+      <div id="meeting-screen-sharer-tabs" class="meeting-screen-sharer-tabs" role="tablist" aria-label="Active screen shares" data-i18n-aria-label="meeting.screenSharerTabsAria"></div>
+      <span id="meeting-screen-switcher-hint" class="meeting-screen-switcher-hint"></span>
+    </div>
     <div id="meeting-screen-stage" class="meeting-screen-stage" data-state="idle">
       <video id="meeting-screen-video" class="meeting-screen-video" autoplay playsinline muted aria-label="Live shared screen video" data-i18n-aria-label="meeting.screenVideoAria"></video>
       <div id="meeting-screen-overlay" class="meeting-screen-overlay" data-state="idle">
@@ -181,6 +185,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
           <span data-i18n="meeting.screenShareAudioToggle">Share audio</span>
         </label>
         <button id="meeting-screen-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenShareStop" hidden>Stop sharing</button>
+        <button id="meeting-screen-force-stop-btn" type="button" class="meeting-tool-btn meeting-screen-stop-btn target-min reflow-btn" data-i18n="meeting.screenHostForceStop" hidden>Force stop</button>
       </div>
       <div id="meeting-screen-audio-controls" class="meeting-screen-audio-controls" role="group" aria-label="Shared screen audio controls" data-i18n-aria-label="meeting.screenAudioControlsAria" hidden>
         <button id="meeting-screen-audio-mute-btn" type="button" class="meeting-tool-btn meeting-screen-audio-mute-btn target-min reflow-btn" aria-pressed="false" aria-label="Mute shared screen audio" data-i18n-aria-label="meeting.screenAudioMuteAria" disabled>
@@ -328,8 +333,15 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
         <button id="meeting-board-add-center" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardAddAtCenter" aria-label="Add at center of whiteboard" data-i18n-aria-label="meeting.boardAddAtCenterAria">Add at center</button>
         <button id="meeting-board-undo" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardUndo" disabled>Undo</button>
         <button id="meeting-board-redo" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardRedo" disabled>Redo</button>
-        <button id="meeting-board-clear" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardClear" disabled>Clear</button>
+        <button id="meeting-board-clear" type="button" class="meeting-tool-btn meeting-board-clear-btn target-min reflow-btn" aria-expanded="false" aria-controls="meeting-board-clear-confirm" data-i18n="meeting.boardClear" disabled>Clear</button>
         <button id="meeting-board-export" type="button" class="meeting-tool-btn meeting-board-export-btn target-min reflow-btn" data-i18n="meeting.boardExportPng">Export PNG</button>
+      </div>
+    </div>
+    <div id="meeting-board-clear-confirm" class="meeting-board-clear-confirm reflow-row" role="group" aria-label="Confirm board clear" data-i18n-aria-label="meeting.boardClearBarAria" hidden>
+      <span id="meeting-board-clear-confirm-label" class="meeting-board-clear-confirm-label" data-i18n="meeting.boardClearConfirmPrompt">Clear shared board for everyone?</span>
+      <div class="meeting-board-clear-confirm-actions reflow-row">
+        <button id="meeting-board-clear-confirm-btn" type="button" class="meeting-tool-btn meeting-tool-btn-danger target-min reflow-btn" data-i18n="meeting.boardClearConfirm">Confirm clear</button>
+        <button id="meeting-board-clear-cancel" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.boardClearCancel">Cancel</button>
       </div>
     </div>
     <div id="meeting-board-stage" class="meeting-board-stage">
@@ -348,7 +360,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
       </div>
     </div>
     <div class="meeting-board-footer reflow-row">
-      <p id="meeting-board-status" class="meeting-board-status">Shared board · Empty · Synced</p>
+      <p id="meeting-board-status" class="meeting-board-status" role="status" aria-live="polite" aria-atomic="true" data-state="synced">Shared board · Empty · Synced</p>
       <span id="meeting-board-hint" class="meeting-board-hint" data-i18n="meeting.boardKeyboardHint">Space + drag to pan · Drag minimap to jump</span>
     </div>
   </div>

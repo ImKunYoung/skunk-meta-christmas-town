@@ -11,6 +11,8 @@ export function createSlideImageLoader({
 } = {}) {
   const entries = new Map();
   const subscribers = new Map();
+  const scopeUrls = new Map();
+  const urlRefCounts = new Map();
   let nextAttempt = 0;
   let tokenProvider = typeof getSessionToken === 'function' ? getSessionToken : null;
 
@@ -275,11 +277,53 @@ export function createSlideImageLoader({
     return true;
   }
 
+  function setScopeUrls(scopeKey, urls) {
+    if (typeof scopeKey !== 'string' || !scopeKey) return;
+    const nextSet = new Set();
+    if (urls && typeof urls[Symbol.iterator] === 'function') {
+      for (const url of urls) {
+        if (typeof url === 'string' && url) {
+          nextSet.add(url);
+        }
+      }
+    }
+    const prevSet = scopeUrls.get(scopeKey) ?? null;
+    for (const url of nextSet) {
+      if (!prevSet?.has(url)) {
+        urlRefCounts.set(url, (urlRefCounts.get(url) ?? 0) + 1);
+      }
+    }
+    if (prevSet) {
+      for (const url of prevSet) {
+        if (!nextSet.has(url)) {
+          const remaining = (urlRefCounts.get(url) ?? 1) - 1;
+          if (remaining <= 0) {
+            urlRefCounts.delete(url);
+            invalidate(url);
+          } else {
+            urlRefCounts.set(url, remaining);
+          }
+        }
+      }
+    }
+    if (nextSet.size > 0) {
+      scopeUrls.set(scopeKey, nextSet);
+    } else {
+      scopeUrls.delete(scopeKey);
+    }
+  }
+
+  function releaseScope(scopeKey) {
+    setScopeUrls(scopeKey, null);
+  }
+
   function clear() {
     for (const entry of entries.values()) {
       detachImage(entry);
     }
     entries.clear();
+    scopeUrls.clear();
+    urlRefCounts.clear();
   }
 
   function size() {
@@ -296,6 +340,8 @@ export function createSlideImageLoader({
     retry,
     subscribe,
     invalidate,
+    setScopeUrls,
+    releaseScope,
     clear,
     size,
     setSessionTokenProvider,
