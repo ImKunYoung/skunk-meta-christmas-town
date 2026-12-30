@@ -1091,3 +1091,161 @@ export function createCityFarLodController(root) {
     },
   };
 }
+
+const MIRADOR_NORTH_Z = -489.96;
+const MIRADOR_DECK_Y = 18.9;
+const MIRADOR_PORTAL_HALF_W = 4.8;
+const MIRADOR_RAIL_RUN_SPAN = 19.1786;
+const CASTLE_CORRIDOR_HALF_X = 95;
+const CASTLE_CORRIDOR_NORTH_Z = -505;
+
+function splitMiradorNorthRailBarGeometry(geometry, portalHalfW) {
+  const pos = geometry?.getAttribute?.('position');
+  if (!pos || pos.count < 3) return 0;
+  const index = geometry.getIndex();
+  const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
+  const spanningTris = [];
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = index ? index.getX(t * 3) : t * 3;
+    const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    const y0 = pos.getY(i0);
+    const y1 = pos.getY(i1);
+    const y2 = pos.getY(i2);
+    if (y0 < 19.2 || y0 > 20.1 || y1 < 19.2 || y1 > 20.1 || y2 < 19.2 || y2 > 20.1) {
+      continue;
+    }
+    const z0 = pos.getZ(i0);
+    const z1 = pos.getZ(i1);
+    const z2 = pos.getZ(i2);
+    if (z0 < -490.2 || z0 > -489.7 || z1 < -490.2 || z1 > -489.7 || z2 < -490.2 || z2 > -489.7) {
+      continue;
+    }
+    const x0 = pos.getX(i0);
+    const x1 = pos.getX(i1);
+    const x2 = pos.getX(i2);
+    if (Math.min(x0, x1, x2) < -10 && Math.max(x0, x1, x2) > 10) {
+      spanningTris.push([t, i0, i1, i2]);
+    }
+  }
+  if (spanningTris.length === 0) return 0;
+
+  // Clone vertices that need clamped X copies (-portalHalfW for left run, +portalHalfW for right run).
+  const oldCount = pos.count;
+  const extraVerts = [];
+  const leftCloneMap = new Map();
+  const rightCloneMap = new Map();
+  const getClonedIndex = (origIdx, targetX, map) => {
+    let cloned = map.get(origIdx);
+    if (cloned === undefined) {
+      cloned = oldCount + extraVerts.length;
+      extraVerts.push({ origIdx, targetX });
+      map.set(origIdx, cloned);
+    }
+    return cloned;
+  };
+
+  const newIndices = index
+    ? Array.from(index.array)
+    : Array.from({ length: pos.count }, (_, i) => i);
+  for (const [t, i0, i1, i2] of spanningTris) {
+    const verts = [i0, i1, i2];
+    const leftTri = verts.map((vi) =>
+      pos.getX(vi) > 0 ? getClonedIndex(vi, -portalHalfW, leftCloneMap) : vi,
+    );
+    const rightTri = verts.map((vi) =>
+      pos.getX(vi) < 0 ? getClonedIndex(vi, portalHalfW, rightCloneMap) : vi,
+    );
+    newIndices[t * 3] = leftTri[0];
+    newIndices[t * 3 + 1] = leftTri[1];
+    newIndices[t * 3 + 2] = leftTri[2];
+    newIndices.push(rightTri[0], rightTri[1], rightTri[2]);
+  }
+
+  const nextCount = oldCount + extraVerts.length;
+  for (const [attrName, attr] of Object.entries(geometry.attributes)) {
+    const itemSize = attr.itemSize;
+    const TypedArrayCtor = attr.array.constructor;
+    const nextArray = new TypedArrayCtor(nextCount * itemSize);
+    nextArray.set(attr.array);
+    for (let i = 0; i < extraVerts.length; i++) {
+      const { origIdx, targetX } = extraVerts[i];
+      const dstBase = (oldCount + i) * itemSize;
+      const srcBase = origIdx * itemSize;
+      for (let k = 0; k < itemSize; k++) {
+        nextArray[dstBase + k] = attr.array[srcBase + k];
+      }
+      if (attrName === 'position') {
+        nextArray[dstBase] = targetX;
+      }
+    }
+    geometry.setAttribute(
+      attrName,
+      new THREE.BufferAttribute(nextArray, itemSize, attr.normalized),
+    );
+  }
+
+  const IndexCtor = nextCount > 65535 ? Uint32Array : Uint16Array;
+  geometry.setIndex(new THREE.BufferAttribute(new IndexCtor(newIndices), 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return spanningTris.length;
+}
+
+/**
+ * Opens the centered north portal (x in [-4.8, +4.8]) in the Mirador de las
+ * Estrellas railing and hides outer northern CocoSpire instances inside the
+ * Gothic castle corridor before static batching, without modifying ciudad.glb.
+ */
+export function clearGothicCastleCorridor(city) {
+  let trimmedRails = 0;
+  let clearedSpires = 0;
+  let splitRailTris = 0;
+  if (!city) return { trimmedRails, clearedSpires, splitRailTris };
+
+  city.traverse((node) => {
+    if (node === city || !node.visible) return;
+    const { x, y, z } = node.position;
+
+    // 1. Trim the two central Mirador de las Estrellas north railing runs to open [-4.8, +4.8].
+    if (Math.abs(y - MIRADOR_DECK_Y) < 0.25 && Math.abs(z - MIRADOR_NORTH_Z) < 0.5) {
+      if (x > -18.0 && x < -15.0 && node.scale.x > 1.0) {
+        const targetSpan = Math.max(0.5, -MIRADOR_PORTAL_HALF_W - x);
+        node.scale.x *= targetSpan / MIRADOR_RAIL_RUN_SPAN;
+        node.updateMatrix();
+        trimmedRails += 1;
+      } else if (x > 1.0 && x < 4.0 && node.scale.x > 1.0) {
+        const rightEnd = x + MIRADOR_RAIL_RUN_SPAN;
+        const targetSpan = Math.max(0.5, rightEnd - MIRADOR_PORTAL_HALF_W);
+        node.position.x = MIRADOR_PORTAL_HALF_W;
+        node.scale.x *= targetSpan / MIRADOR_RAIL_RUN_SPAN;
+        node.updateMatrix();
+        trimmedRails += 1;
+      }
+      return;
+    }
+
+    // 2. Hide blocking northern CocoSpire instances rooted on the abyss plane (y = -20) in the castle corridor.
+    if (
+      Math.abs(y - -20) < 1.0 &&
+      z <= CASTLE_CORRIDOR_NORTH_Z &&
+      Math.abs(x) <= CASTLE_CORRIDOR_HALF_X &&
+      (node.isGroup || node.isMesh)
+    ) {
+      node.visible = false;
+      clearedSpires += 1;
+      return;
+    }
+
+    // 3. Split the continuous horizontal Mirador north rail bars inside City_Static_Consolidated across [-4.8, +4.8].
+    if (node.isMesh && node.geometry && x === 0 && y === 0 && z === 0) {
+      splitRailTris += splitMiradorNorthRailBarGeometry(node.geometry, MIRADOR_PORTAL_HALF_W);
+    }
+  });
+
+  if (trimmedRails > 0 || clearedSpires > 0 || splitRailTris > 0) {
+    city.updateMatrixWorld(true);
+  }
+  return { trimmedRails, clearedSpires, splitRailTris };
+}
