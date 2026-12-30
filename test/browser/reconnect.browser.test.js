@@ -129,6 +129,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   // --- Part 1: Desktop session ---
   const contextA = await browser.newContext({
     viewport: { width: 1280, height: 760 },
+    deviceScaleFactor: 0.25,
     permissions: ['microphone'],
   });
   const pageA = await contextA.newPage();
@@ -702,6 +703,7 @@ test('offline chat outbox queues up to 5 messages with live retry countdown and 
 
   const context = await browser.newContext({
     viewport: { width: 1280, height: 760 },
+    deviceScaleFactor: 0.25,
   });
   const page = await context.newPage();
   const errors = [];
