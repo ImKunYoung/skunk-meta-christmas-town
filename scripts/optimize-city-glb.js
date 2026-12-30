@@ -1198,6 +1198,71 @@ export function pruneDegenerateTriangles(
   return { ...compacted, droppedCount: dropped };
 }
 
+export function sanitizeVertexNormals(positions, normals, indices) {
+  if (!normals || !indices || indices.length < 3) {
+    return { normals, flippedCount: 0 };
+  }
+  const numVerts = positions.length / 3;
+  const faceSum = new Float64Array(numVerts * 3);
+
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i];
+    const b = indices[i + 1];
+    const c = indices[i + 2];
+    const ax = positions[a * 3];
+    const ay = positions[a * 3 + 1];
+    const az = positions[a * 3 + 2];
+    const abx = positions[b * 3] - ax;
+    const aby = positions[b * 3 + 1] - ay;
+    const abz = positions[b * 3 + 2] - az;
+    const acx = positions[c * 3] - ax;
+    const acy = positions[c * 3 + 1] - ay;
+    const acz = positions[c * 3 + 2] - az;
+    const crx = aby * acz - abz * acy;
+    const cry = abz * acx - abx * acz;
+    const crz = abx * acy - aby * acx;
+    if (0.5 * Math.hypot(crx, cry, crz) <= DEGENERATE_TRIANGLE_AREA_EPSILON) continue;
+    faceSum[a * 3] += crx;
+    faceSum[a * 3 + 1] += cry;
+    faceSum[a * 3 + 2] += crz;
+    faceSum[b * 3] += crx;
+    faceSum[b * 3 + 1] += cry;
+    faceSum[b * 3 + 2] += crz;
+    faceSum[c * 3] += crx;
+    faceSum[c * 3 + 1] += cry;
+    faceSum[c * 3 + 2] += crz;
+  }
+
+  let outNormals = null;
+  let flippedCount = 0;
+  for (let vi = 0; vi < numVerts; vi++) {
+    const fx = faceSum[vi * 3];
+    const fy = faceSum[vi * 3 + 1];
+    const fz = faceSum[vi * 3 + 2];
+    const fLen = Math.hypot(fx, fy, fz);
+    if (fLen <= 1e-12) continue;
+    const nx = normals[vi * 3];
+    const ny = normals[vi * 3 + 1];
+    const nz = normals[vi * 3 + 2];
+    const nLen = Math.hypot(nx, ny, nz);
+    if (nLen <= 1e-6) {
+      if (!outNormals) outNormals = new Float32Array(normals);
+      outNormals[vi * 3] = fx / fLen;
+      outNormals[vi * 3 + 1] = fy / fLen;
+      outNormals[vi * 3 + 2] = fz / fLen;
+      flippedCount += 1;
+    } else if (nx * fx + ny * fy + nz * fz < 0) {
+      if (!outNormals) outNormals = new Float32Array(normals);
+      outNormals[vi * 3] = -nx;
+      outNormals[vi * 3 + 1] = -ny;
+      outNormals[vi * 3 + 2] = -nz;
+      flippedCount += 1;
+    }
+  }
+
+  return { normals: outNormals ?? normals, flippedCount };
+}
+
 function clipPoly2D(subject, clip) {
   let out = subject;
   for (let i = 0; i < clip.length; i++) {
@@ -1495,7 +1560,7 @@ function separateCoplanarCrossMaterialFaces(
             bnz * (other.cz - target.cz);
           const qErr =
             (qSteps[target.ci] + qSteps[other.ci]) *
-            0.55 *
+            0.75 *
             (Math.abs(bnx) + Math.abs(bny) + Math.abs(bnz));
           const clearance =
             Math.max(COPLANAR_MIN_BIAS, qErr + COPLANAR_PLANE_TOLERANCE + 0.002) * clearanceScale;
@@ -2084,7 +2149,7 @@ function createOfflineMergedMaterialDef(group) {
   if (group.pbrSet) extras.pbrSet = group.pbrSet;
 
   const matDef = {
-    name: `Coco | VCol_${isEmissive ? 'Emissive' : 'PBR'}_${sideTag}_r${rTag}_m${mTag}${pbrTag}`,
+    name: `Coco | VCol_${isEmissive ? 'Emissive' : 'PBR'}_${sideTag}${pbrTag}_r${rTag}_m${mTag}`,
     pbrMetallicRoughness,
     extras,
   };
@@ -2497,7 +2562,31 @@ export async function optimizeCityGlbBuffer(
             ? encodeDracoPrimitive(encModule, decModule, welded.positions, null, welded.indices)
             : null;
       } else {
-        cached = null;
+        const pruned = pruneDegenerateTriangles(decoded.positions, decoded.indices, {
+          normals: decoded.normals,
+          colors: decoded.colors,
+          uvs: decoded.uvs,
+          uv1s: decoded.uv1s,
+          quantizationBits: 0,
+        });
+        const normCheck = sanitizeVertexNormals(pruned.positions, pruned.normals, pruned.indices);
+        const fixNormals =
+          normCheck.flippedCount > 0 &&
+          !isFlatShadedPrimitive(pruned.positions, normCheck.normals, pruned.indices);
+        if ((pruned.droppedCount > 0 || fixNormals) && pruned.indices.length > 0) {
+          cached = encodeDracoPrimitive(
+            encModule,
+            decModule,
+            pruned.positions,
+            fixNormals ? normCheck.normals : pruned.normals,
+            pruned.indices,
+            pruned.colors ?? null,
+            pruned.uvs ?? null,
+            pruned.uv1s ?? null,
+          );
+        } else {
+          cached = null;
+        }
       }
       strippedDracoCache.set(cacheKey, cached);
     }
@@ -2930,7 +3019,7 @@ export async function optimizeCityGlbBuffer(
 
       if (bucket.mode === 4 && !normals) {
         const welded = weldPositions(positions, indices, {
-          minGridStep: 0.065,
+          minGridStep: 0.015,
           colors,
           colorComponents: 4,
           uvs,
@@ -2987,7 +3076,14 @@ export async function optimizeCityGlbBuffer(
           });
           chunkPos = pruned.positions;
           chunkIndices = pruned.indices;
-          if (chunkNorm) chunkNorm = pruned.normals;
+          if (chunkNorm) {
+            const normCheck = sanitizeVertexNormals(chunkPos, pruned.normals, chunkIndices);
+            chunkNorm =
+              normCheck.flippedCount > 0 &&
+              !isFlatShadedPrimitive(chunkPos, normCheck.normals, chunkIndices)
+                ? normCheck.normals
+                : pruned.normals;
+          }
           if (chunkColors) chunkColors = pruned.colors;
           if (chunkUvs) chunkUvs = pruned.uvs;
           if (chunkUv1s) chunkUv1s = pruned.uv1s;

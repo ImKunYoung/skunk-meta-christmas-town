@@ -268,6 +268,8 @@ def make_materials():
         roughness = spec[2] if len(spec) > 2 else 0.80
         metallic = spec[3] if len(spec) > 3 else 0.0
         mat = bpy.data.materials.get('Coco | ' + name) or bpy.data.materials.new('Coco | ' + name)
+        if hasattr(mat, 'use_nodes'):
+            mat.use_nodes = True
         col = rgb(hex_color)
         mat.diffuse_color = col
         shader = next(node for node in mat.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
@@ -578,9 +580,14 @@ class Mesh:
 
     def strip(self, point, bottom, top, depth, shade):
         points = [
-            point(x, side * depth / 2, z)
-            for (x, z), (_, high) in zip(bottom, top)
-            for side, z in [(-1, z), (-1, high), (1, high), (1, z)]
+            point(px, side * depth / 2, pz)
+            for (x_bot, z_bot), (x_top, z_top) in zip(bottom, top)
+            for side, px, pz in [
+                (-1, x_bot, z_bot),
+                (-1, x_top, z_top),
+                (1, x_top, z_top),
+                (1, x_bot, z_bot),
+            ]
         ]
         self.quad_tube(points, shade)
 
@@ -718,12 +725,12 @@ def aqueduct(mesh, x, y, end_x, end_y, deck, base, width, spans, theme, glow_tri
         sides = [(i * span, spring), *section, ((i + 1) * span, spring)]
         mesh.strip(point, sides, [(a, deck - 0.25) for a, _ in sides], width * 0.77, body)
         arch(mesh, point, u, spring - 0.025, rx - 0.023, rz - 0.02, span * 0.041, width * 0.8, trim, segs=10)
-    mesh.box(*point(length / 2, 0, deck - 0.165), length, width, 0.19, trim, angle)
-    mesh.box(*point(length / 2, 0, deck - 0.035), length, width - 0.08, 0.07, crest, angle)
+    mesh.box(*point(length / 2, 0, deck - 0.19), length, width, 0.18, trim, angle)
+    mesh.box(*point(length / 2, 0, deck - 0.035), length, width - 0.12, 0.07, crest, angle)
     for side in (-1, 1):
-        mesh.box(*point(length / 2, side * (width / 2 - 0.055), deck - 0.115), length, 0.11, 0.12, crest, angle)
+        mesh.box(*point(length / 2, side * (width / 2 + 0.02), deck - 0.125), length, 0.09, 0.09, crest, angle)
         if glow_trim:
-            mesh.box(*point(length / 2, side * (width / 2 + 0.03), deck - 0.22), length, 0.08, 0.09, glow_trim, angle)
+            mesh.box(*point(length / 2, side * (width / 2 + 0.08), deck - 0.23), length, 0.07, 0.08, glow_trim, angle)
 
 
 _RAIL_RUN_SPACING = 1.8
@@ -984,8 +991,8 @@ def _add_fountain_parts(mesh, x, y, z, radius=2.45, accent='aqua', rng=None):
     mesh.drum(x, y, z + 0.24, radius, radius, 0.48, 'basalt', 14)
     mesh.hoop(x, y, z + 0.50, radius + 0.05, 0.24, 0.14, 'stone', 14)
     mesh.hoop(x, y, z + 0.58, radius + 0.03, 0.07, 0.05, 'neon-gold', 14)
-    # Shimmering glowing water pool
-    mesh.drum(x, y, z + 0.44, radius - 0.18, radius - 0.18, 0.08, accent, 14)
+    # Shimmering glowing water pool (raised cleanly above basalt base top at z+0.48)
+    mesh.drum(x, y, z + 0.48, radius - 0.18, radius - 0.18, 0.08, accent, 14)
     # Tiered stone-and-gold fountain column & bowls
     mesh.drum(x, y, z + 1.05, 0.52, 0.52, 1.25, 'verdigris', 10, 0.72)
     mesh.drum(x, y, z + 1.62, radius * 0.48, radius * 0.48, 0.18, 'gold', 12, 1.18)
@@ -1156,7 +1163,7 @@ def lamp(mesh, x, y, floor, color='amber', collide=True):
 
 
 def paving(mesh, x0, x1, y0, y1, height, tile=2.1):
-    """Lightweight textured paving tiles raised +2.4cm above basalt slab to eliminate coplanar Z-fighting."""
+    """Lightweight textured paving tiles raised cleanly above basalt slab to eliminate coplanar Z-fighting."""
     w, d = x1 - x0, y1 - y0
     if w < 0.1 or d < 0.1:
         return
@@ -1166,7 +1173,7 @@ def paving(mesh, x0, x1, y0, y1, height, tile=2.1):
         parts = max(1, min(16, round(w / tile) + j % 2))
         dx = w / parts
         for i in range(parts):
-            mesh.box(x0 + dx * (i + 0.5), y0 + dy * (j + 0.5), height + 0.010, dx - 0.03, dy - 0.03, 0.028,
+            mesh.box(x0 + dx * (i + 0.5), y0 + dy * (j + 0.5), height + 0.040, dx - 0.03, dy - 0.03, 0.024,
                      RNG.choice(FLOORS))
 
 
@@ -1179,8 +1186,9 @@ def cobbles(mesh, x0, x1, y0, y1, height, tile=0.72):
         for i in range(count):
             x, y = x0 + (i + 0.5) * dx, y0 + (j + 0.5) * dy
             w, d = dx * 0.46, dy * 0.46
-            top = height + RNG.uniform(0.014, 0.042)
-            mesh.box(x, y, (height - 0.01 + top) / 2, w * 1.9, d * 1.9, top - (height - 0.01),
+            top = height + RNG.uniform(0.046, 0.068)
+            bot = height + 0.028
+            mesh.box(x, y, (bot + top) / 2, w * 1.9, d * 1.9, top - bot,
                      RNG.choice(FLOORS), RNG.uniform(-0.08, 0.08))
 
 
@@ -1205,14 +1213,15 @@ def stairs(mesh, x0, x1, y0, y1, low, high, axis, flip=False, suspended=False):
         else:
             w = (x1 - x0) / count
             x, y, d = x0 + (i + 0.5) * w, (y0 + y1) / 2, y1 - y0
-        if not suspended:
-            mesh.box(x, y, (h + low - 1) / 2, w, d, h - low + 1, 'slate')
         thickness = 0.22 if suspended else 0.08
+        if not suspended:
+            slate_h = max(0.05, h - low + 1 - thickness - 0.01)
+            mesh.box(x, y, low - 1 + slate_h / 2, max(0.05, w - 0.02), max(0.05, d - 0.02), slate_h, 'slate')
         mesh.box(x, y, h - thickness / 2, w + 0.012, d + 0.012, thickness, 'stone')
         if axis == 'y':
-            mesh.box(x, y - d / 2 + 0.038, h - 0.018, w - 0.12, 0.075, 0.04, 'gold')
+            mesh.box(x, y - d / 2 + 0.018, h + 0.005, w - 0.12, 0.075, 0.04, 'gold')
         else:
-            mesh.box(x + (-1 if not flip else 1) * (w / 2 - 0.04), y, h - 0.018, 0.08, d - 0.12, 0.04, 'gold')
+            mesh.box(x + (-1 if not flip else 1) * (w / 2 - 0.018), y, h + 0.005, 0.08, d - 0.12, 0.04, 'gold')
 
 
 def mirrored(side, x0, x1):
@@ -1343,9 +1352,9 @@ def build_hollow_room_shell(
     side_lining_mat=None,
     back_lining_mat=None,
     front_lining_mat=None,
-    floor_z=0.02,
-    floor_t=0.05,
-    floor_inset=0.10,
+    floor_z=0.088,
+    floor_t=0.04,
+    floor_inset=0.28,
     ceiling_z=None,
     ceiling_t=0.22,
     ceiling_inset=None,
@@ -1394,8 +1403,8 @@ def build_hollow_room_shell(
         mesh.box(*pt(u, -d / 2 + wall_t / 2, z + wall_h / 2), seg, wall_t, wall_h, front_mat, angle)
         if front_lining_mat is not None:
             mesh.box(
-                *pt(u, -d / 2 + wall_t + 0.02, z + wall_h / 2),
-                seg - front_lining_inset, 0.04, wall_h - lining_h_inset, front_lining_mat, angle,
+                *pt(u, -d / 2 + wall_t + 0.045, z + wall_h / 2),
+                seg - front_lining_inset, 0.03, wall_h - lining_h_inset, front_lining_mat, angle,
             )
 
     # Header above open doorway
@@ -1411,16 +1420,16 @@ def build_hollow_room_shell(
         mesh.box(*pt(side * (w / 2 - wall_t / 2), 0, z + wall_h / 2), wall_t, d, wall_h, side_mat, angle)
         if side_lining_mat is not None:
             mesh.box(
-                *pt(side * (w / 2 - wall_t - 0.02), 0, z + wall_h / 2),
-                0.04, d - lining_inset, wall_h - lining_h_inset, side_lining_mat, angle,
+                *pt(side * (w / 2 - wall_t - 0.045), 0, z + wall_h / 2),
+                0.03, d - lining_inset, wall_h - lining_h_inset, side_lining_mat, angle,
             )
 
     # Back wall + optional back interior lining
     mesh.box(*pt(0, d / 2 - wall_t / 2, z + wall_h / 2), w, wall_t, wall_h, back_mat, angle)
     if back_lining_mat is not None:
         mesh.box(
-            *pt(0, d / 2 - wall_t - 0.02, z + wall_h / 2),
-            w - lining_inset, 0.04, wall_h - lining_h_inset, back_lining_mat, angle,
+            *pt(0, d / 2 - wall_t - 0.045, z + wall_h / 2),
+            w - lining_inset, 0.03, wall_h - lining_h_inset, back_lining_mat, angle,
         )
 
 
@@ -1625,22 +1634,22 @@ def build_enterable_house_archetype(materials, spec):
 
     m = Mesh(f'Archetype | House_{name}')
 
-    # Ground-floor hollow room shell (cleanly raised above +0.024m deck paving; collision registered per instance)
+    # Ground-floor hollow room shell (cleanly raised above deck paving; collision registered per instance)
     build_hollow_room_shell(
         m, 0, 0, 0, w, d, story,
         wall_t=wall_t, door_w=door_w, door_h=door_h,
         wall_mat=paint, floor_mat='wood-floor', ceiling_mat='wood-dark',
         side_lining_mat=interior_wall, back_lining_mat=interior_wall, front_lining_mat=interior_wall,
-        floor_z=0.024, floor_t=0.04, floor_inset=0.10,
+        floor_z=0.088, floor_t=0.04, floor_inset=0.44,
         ceiling_z=story - 0.10, ceiling_t=0.18,
         lining_inset=0.45, lining_h_inset=0.2, front_lining_inset=0.18,
         register_room=False,
     )
-    # Plinth base outside (split around doorway)
+    # Plinth base outside (split around doorway, offset slightly above z=0 to avoid coplanar bottom with walls)
     seg = (w - door_w) / 2
     for side in (-1, 1):
         u = side * (door_w / 2 + seg / 2)
-        m.box(u, -d / 2 - 0.04, 0.18, seg + 0.06, 0.14, 0.36, 'basalt')
+        m.box(u, -d / 2 - 0.04, 0.19, seg + 0.06, 0.14, 0.34, 'basalt')
     # Ornate arched doorway jambs & glowing porch lantern
     for side in (-1, 1):
         m.box(side * (door_w / 2 + 0.09), -d / 2 - 0.05, door_h / 2, 0.18, 0.18, door_h + 0.16, trim)
@@ -1652,8 +1661,8 @@ def build_enterable_house_archetype(materials, spec):
     m.drum(0, 0.0, story - 0.62, 0.22, 0.22, 0.26, 'amber', 6, 1.15)
     m.drum(0, 0.0, story - 0.47, 0.28, 0.28, 0.07, 'gold', 6)
 
-    # Interior rug in center (walkable, cleanly above +0.044m wood floor!)
-    m.box(0, -0.05, 0.056, min(2.1, w - 1.8), min(1.8, d - 1.8), 0.02, 'carpet')
+    # Interior rug in center (walkable, cleanly above +0.108m wood floor!)
+    m.box(0, -0.05, 0.140, min(2.1, w - 1.8), min(1.8, d - 1.8), 0.02, 'carpet')
 
     # Furnishings tucked near back wall (y > d/2 - 1.1) and side corners so center stays 100% navigable!
     by = d / 2 - 0.68
@@ -1729,10 +1738,10 @@ def build_enterable_house_archetype(materials, spec):
     # Upper floors (solid stylish upper stories with balconies, windows, domes & Coco fairy lights!)
     if floors > 1:
         uh = (floors - 1) * story
-        m.box(0, 0, story + uh / 2, w, d, uh, paint)
+        m.box(0, 0, story + 0.03 + (uh - 0.03) / 2, w - 0.06, d - 0.06, uh - 0.03, paint)
         for st in range(1, floors):
             tz = st * story
-            m.box(0, 0, tz - 0.06, w + 0.18, d + 0.18, 0.12, trim)
+            m.box(0, 0, tz - 0.09, w + 0.18, d + 0.18, 0.12, trim)
             # Front windows + Juliet balcony on 2nd floor
             for u in (-w * 0.27, 0.0, w * 0.27):
                 wcol = RNG.choice(WINDOWS[:7])
@@ -1748,23 +1757,23 @@ def build_enterable_house_archetype(materials, spec):
                 m.box(side * w * 0.24, d / 2 + 0.04, tz + 1.52, 0.72, 0.09, 1.12, RNG.choice(WINDOWS[:7]))
 
     # Roof cornice, parapet, optional cupola/dome & SIGNATURE COCO FAIRY-LIGHT EAVE OUTLINES!
-    m.box(0, 0, h - 0.08, w + 0.24, d + 0.24, 0.16, trim)
-    m.box(0, 0, h + 0.14, w + 0.52, d + 0.50, 0.28, roof)
+    m.box(0, 0, h - 0.12, w + 0.24, d + 0.24, 0.16, trim)
+    m.box(0, 0, h + 0.17, w + 0.52, d + 0.50, 0.28, roof)
     # Glowing fairy-light neon strips & corner bulbs tracing ALL 4 roof eaves (signature Images 2, 3, 9, 10!)
-    hw, hd = w / 2 + 0.28, d / 2 + 0.27
-    m.box(0, -hd, h + 0.14, w + 0.58, 0.09, 0.11, fairy)
-    m.box(0, hd, h + 0.14, w + 0.58, 0.09, 0.11, fairy)
-    m.box(-hw, 0, h + 0.14, 0.09, d + 0.54, 0.11, fairy)
-    m.box(hw, 0, h + 0.14, 0.09, d + 0.54, 0.11, fairy)
+    hw, hd = w / 2 + 0.31, d / 2 + 0.30
+    m.box(0, -hd, h + 0.18, w + 0.58, 0.09, 0.11, fairy)
+    m.box(0, hd, h + 0.18, w + 0.58, 0.09, 0.11, fairy)
+    m.box(-hw, 0, h + 0.18, 0.09, d + 0.44, 0.11, fairy)
+    m.box(hw, 0, h + 0.18, 0.09, d + 0.44, 0.11, fairy)
     # Rooftop turret or cupola dome on half the archetypes
     if spec.get('dome'):
         m.drum(0, 0.1, h + 0.72, w * 0.26, d * 0.26, 0.92, trim, 8, 0.88)
         m.gem(0, 0.1, h + 1.48, w * 0.25, d * 0.25, 0.65, spec['dome'], 8, 4)
         m.box(0, 0.1, h + 2.22, 0.18, 0.18, 0.22, 'neon-gold')
     elif spec.get('penthouse'):
-        m.box(w * 0.12, d * 0.12, h + 0.78, w * 0.54, d * 0.52, 1.05, spec['penthouse'])
-        m.box(w * 0.12, d * 0.12, h + 1.34, w * 0.60, d * 0.58, 0.14, roof)
-        m.box(w * 0.12, d * 0.12 - d * 0.29, h + 1.34, w * 0.62, 0.08, 0.09, 'neon-gold')
+        m.box(w * 0.12, d * 0.12, h + 0.80, w * 0.54, d * 0.52, 1.02, spec['penthouse'])
+        m.box(w * 0.12, d * 0.12, h + 1.38, w * 0.60, d * 0.58, 0.14, roof)
+        m.box(w * 0.12, d * 0.12 - d * 0.33, h + 1.39, w * 0.62, 0.08, 0.09, 'neon-gold')
     # Warm exterior porch lantern beside entrance
     lantern(m, door_w / 2 + 0.36, -d / 2 - 0.22, 2.15, 'amber', 0.65)
     return m.to_datablock(materials)
@@ -1858,10 +1867,10 @@ def build_skyline_tower_archetypes(materials, count=10):
             tier_h = 8.5 + local_rng.uniform(-1.0, 2.5)
             # Supporting iron/stone platform slab + cantilevered struts
             m.box(0, 0, z - 0.4, spread * 1.9, spread * 1.9, 0.8, 'slate')
-            m.box(0, 0, z - 0.4, spread * 1.96, spread * 1.96, 0.18,
+            m.box(0, 0, z - 0.42, spread * 1.98, spread * 1.98, 0.18,
                   FAIRY_LIGHTS[(idx + t) % len(FAIRY_LIGHTS)])
-            # Central structural core column
-            m.box(0, 0, z + tier_h * 0.5, spread * 0.95, spread * 0.95, tier_h, 'basalt')
+            # Central structural core column (offset above platform slab to avoid coplanar faces)
+            m.box(0, 0, z + 0.04 + (tier_h - 0.08) * 0.5, spread * 0.95, spread * 0.95, tier_h - 0.08, 'basalt')
             # Cluster of 6-9 crooked colorful glowing houses wrapped tightly around this tier!
             n_houses = 6 + (t % 3)
             for k in range(n_houses):
@@ -1873,10 +1882,10 @@ def build_skyline_tower_archetypes(materials, count=10):
                 hh = local_rng.uniform(5.2, 9.2)
                 paint = local_rng.choice(FACADES)
                 fairy = local_rng.choice(FAIRY_LIGHTS)
-                hz = z + local_rng.uniform(0.0, 1.6)
+                hz = z + 0.06 + k * 0.06 + local_rng.uniform(0.0, 1.5)
                 m.box(hx, hy, hz + hh / 2, hw, hd, hh, paint, ang)
                 # Signature Coco glowing neon fairy-light roofline!
-                m.box(hx, hy, hz + hh + 0.12, hw + 0.36, hd + 0.36, 0.24, fairy, ang)
+                m.box(hx, hy, hz + hh + 0.16, hw + 0.36, hd + 0.36, 0.24, fairy, ang)
                 # Glowing windows on outer faces
                 pt = frame(hx, hy, ang)
                 for wy in (-hd * 0.51, hd * 0.51):
@@ -1926,16 +1935,17 @@ def build_barrio_cluster_archetypes(materials, count=6):
                 hy = spread * sin(ang) * local_rng.uniform(0.55, 0.95)
                 hw = local_rng.uniform(3.8, 5.4)
                 hd = local_rng.uniform(3.4, 4.8)
-                hh = local_rng.uniform(4.2, 6.8)
+                hh = local_rng.uniform(4.1, 4.95)
                 paint = local_rng.choice(FACADES)
                 fairy = local_rng.choice(FAIRY_LIGHTS)
-                m.box(hx, hy, z + hh / 2, hw, hd, hh, paint, ang)
-                m.box(hx, hy, z + hh + 0.10, hw + 0.30, hd + 0.30, 0.20, fairy, ang)
+                hz = z + 0.08 + tier * 0.11 + k * 0.07
+                m.box(hx, hy, hz + hh / 2, hw, hd, hh, paint, ang)
+                m.box(hx, hy, hz + hh + 0.14, hw + 0.30, hd + 0.30, 0.20, fairy, ang)
                 pt = frame(hx, hy, ang)
                 for wy in (-hd * 0.51, hd * 0.51):
-                    m.box(*pt(0, wy, z + hh * 0.55), 0.9, 0.12, 1.2, local_rng.choice(WINDOWS[:7]), ang)
+                    m.box(*pt(0, wy, hz + hh * 0.55), 0.9, 0.12, 1.2, local_rng.choice(WINDOWS[:7]), ang)
                 for wx in (-hw * 0.51, hw * 0.51):
-                    m.box(*pt(wx, 0, z + hh * 0.55), 0.12, 0.9, 1.2, local_rng.choice(WINDOWS[:7]), ang)
+                    m.box(*pt(wx, 0, hz + hh * 0.55), 0.12, 0.9, 1.2, local_rng.choice(WINDOWS[:7]), ang)
             z += 5.4
         m.drum(0, 0, z + 1.4, 2.2, 2.2, 2.4, 'gold', 8, 0.85)
         m.gem(0, 0, z + 3.8, 2.0, 2.0, 1.9, local_rng.choice(('rose', 'teal', 'indigo', 'magenta')), 8, 4)
