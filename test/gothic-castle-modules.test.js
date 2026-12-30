@@ -9,7 +9,9 @@ import {
   validateGothicModule,
   validateGothicModules,
 } from '../shared/gothic-colliders.js';
+import * as serverNav from '../shared/navigation.js';
 import { createNavigation } from '../shared/navigation-core.js';
+import { clearGothicCastleCorridor } from '../src/city-batching.js';
 import {
   buildGothicCastleModules,
   createGothicCastleRegistry,
@@ -103,6 +105,38 @@ function createSampleCastleDistrict() {
       shaftHeight: 10.8,
       entrySide: 'south',
     },
+    {
+      id: 'castle-arched-viaduct',
+      kind: 'arched-viaduct',
+      x: 0,
+      north: -30,
+      floor: 0,
+      width: 6.8,
+      length: 42,
+      pierBase: -20.25,
+      archBays: 3,
+    },
+    {
+      id: 'castle-courtyard-plaza',
+      kind: 'castle-courtyard',
+      x: 0,
+      north: 56,
+      floor: 0,
+      width: 24,
+      depth: 20,
+      pierBase: -20.25,
+    },
+    {
+      id: 'castle-candlelit-nave',
+      kind: 'candlelit-hall',
+      x: 0,
+      north: 78,
+      floor: 0,
+      width: 10,
+      length: 20,
+      height: 8,
+      pierBase: -20.25,
+    },
   ];
 }
 
@@ -126,14 +160,14 @@ function countGroupTriangles(group) {
   return tris;
 }
 
-test('shared/gothic-colliders.js has zero Three.js dependencies and registers all 8 Gothic kinds', () => {
+test('shared/gothic-colliders.js has zero Three.js dependencies and registers all 11 Gothic kinds', () => {
   const source = readFileSync(new URL('../shared/gothic-colliders.js', import.meta.url), 'utf8');
   assert.equal(
     /from\s+['"]three['"]|import\s+\*\s+as\s+THREE/.test(source),
     false,
     'shared/gothic-colliders.js must not import Three.js',
   );
-  assert.equal(GOTHIC_MODULE_KINDS.length, 8);
+  assert.equal(GOTHIC_MODULE_KINDS.length, 11);
   const registry = createGothicCastleRegistry();
   for (const kind of GOTHIC_MODULE_KINDS) {
     assert.ok(registry.get(kind), `expected visual builder for Gothic kind "${kind}"`);
@@ -194,7 +228,7 @@ test('buildGothicCastleModules builds all 8 primitive categories into pooled Bat
   const built = buildGothicCastleModules(scene, defs);
 
   const stats = built.getStats();
-  assert.equal(stats.modules, 8);
+  assert.equal(stats.modules, 11);
   assert.ok(
     stats.totalInstances >= 80,
     `expected rich instanced Gothic parts, got ${stats.totalInstances}`,
@@ -236,7 +270,7 @@ test('buildGothicCastleModules builds all 8 primitive categories into pooled Bat
   assert.equal(batchedCount, stats.drawCalls);
 
   // Duplicate mount is a no-op
-  assert.equal(built.mount(defs), 8);
+  assert.equal(built.mount(defs), 11);
 
   // Distance culling via updateLod hides distant chunks and restores them when camera approaches
   built.updateLod(new THREE.Vector3(2000, 0, -2000), 'low');
@@ -396,4 +430,167 @@ test('src/world.js lazily mounts gothic-castle-modules via createSingleFlightLoa
     worldSrc.includes('gothicCastle?.dispose()'),
     'src/world.js must dispose gothicCastle cleanly on world teardown',
   );
+});
+
+test('live shared/district.json Gothic castle & viaduct provide continuous multi-level navigation north of Mirador de las Estrellas with client/server parity', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  assert.ok(
+    Array.isArray(district.gothicModules) && district.gothicModules.length >= 15,
+    'shared/district.json must populate the northern Gothic castle & viaduct district',
+  );
+  const validation = validateGothicModules(district.gothicModules);
+  assert.equal(
+    validation.valid,
+    true,
+    `live district gothicModules must be valid, got: ${validation.errors.join('; ')}`,
+  );
+
+  // Measure walkable area strictly north of Mirador de las Estrellas (north > 490 m).
+  const derived = deriveGothicColliders(district.gothicModules);
+  let northWalkArea = 0;
+  for (const w of derived.walks) {
+    if (w[4] > 490) {
+      northWalkArea += (w[2] - w[1]) * (w[4] - Math.max(490, w[3]));
+    }
+  }
+  assert.ok(
+    northWalkArea > 1_500,
+    `expected substantial Gothic walkable area north of 490m, got ${northWalkArea.toFixed(1)} m²`,
+  );
+  assert.ok(derived.quads.length >= 3, 'expected sloped Gothic staircases in derived quads');
+
+  // Verify continuous multi-level walk from Mirador de las Estrellas -> Viaduct -> Courtyard -> Candlelit Hall -> Level 2 -> Balconies -> Clock Tower.
+  const walkSegment = (x0, n0, x1, n1, startFloor, label) => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, n1 - n0) / 0.35));
+    let cx = x0;
+    let cn = n0;
+    let cf = startFloor;
+    for (let i = 1; i <= steps; i++) {
+      const nx = x0 + ((x1 - x0) * i) / steps;
+      const nn = n0 + ((n1 - n0) * i) / steps;
+      const nf = serverNav.moveFloor(cx, cn, nx, nn, cf);
+      assert.ok(
+        nf !== undefined,
+        `expected unobstructed movement on "${label}" at (${nx.toFixed(2)}, ${nn.toFixed(2)}, floor=${cf.toFixed(2)})`,
+      );
+      cx = nx;
+      cn = nn;
+      cf = nf;
+    }
+    return cf;
+  };
+
+  let f = walkSegment(0, 474, 0, 604, 18.9, 'Mirador -> Viaduct -> Courtyard -> Candlelit Hall');
+  assert.ok(Math.abs(f - 18.9) < 0.05);
+  f = walkSegment(0, 566, -13.5, 566, 18.9, 'Courtyard -> West Stair');
+  f = walkSegment(-13.5, 566, -13.5, 608.1, f, 'West Stair -> West Gallery -> North Rampart');
+  assert.ok(Math.abs(f - 23.7) < 0.05);
+  f = walkSegment(-13.5, 608.1, -17.0, 608.1, f, 'North Rampart -> West Balcony');
+  f = walkSegment(-17.0, 608.1, 0, 608.1, f, 'West Balcony -> Tower Stair Base');
+  f = walkSegment(0, 608.1, 0, 625.0, f, 'Tower Stair -> Clock & Astronomy Observatory Deck');
+  assert.ok(Math.abs(f - 29.7) < 0.05);
+  f = walkSegment(0, 608.1, 17.0, 608.1, 23.7, 'Tower Stair Base -> East Balcony');
+  f = walkSegment(13.5, 608.1, 13.5, 566, 23.7, 'East Gallery -> East Stair -> Courtyard');
+  assert.ok(Math.abs(f - 18.9) < 0.05);
+
+  // Client vs server navigation parity across every viaduct and castle surface.
+  const clientNav = createNavigation(district);
+  const probePoints = [
+    [0, 490.0, 18.9],
+    [0, 518.0, 18.9],
+    [3.8, 518.0, 18.9],
+    [0, 547.0, 18.9],
+    [0, 563.0, 18.9],
+    [0, 595.0, 18.9],
+    [-13.5, 584.8, 21.3],
+    [-13.5, 599.2, 23.7],
+    [-17.0, 608.1, 23.7],
+    [17.0, 608.1, 23.7],
+    [0, 613.5, 26.7],
+    [0, 625.0, 29.7],
+    [0, 630.5, 29.7],
+  ];
+  for (const [px, pn, pf] of probePoints) {
+    assert.equal(
+      clientNav.floorAt(px, pn, pf),
+      serverNav.floorAt(px, pn, pf),
+      `floorAt mismatch at (${px}, ${pn}, ${pf})`,
+    );
+    assert.equal(
+      clientNav.canStand(px, pn, pf),
+      serverNav.canStand(px, pn, pf),
+      `canStand mismatch at (${px}, ${pn}, ${pf})`,
+    );
+    const camClient = clientNav.clipCameraSegment(px, pn, pf + 1.6, px, pn - 3.2, pf + 2.1);
+    const camServer = serverNav.clipCameraSegment(px, pn, pf + 1.6, px, pn - 3.2, pf + 2.1);
+    assert.equal(camClient, camServer, `clipCameraSegment mismatch at (${px}, ${pn}, ${pf})`);
+  }
+});
+
+test('live Gothic castle chunks switch to far LOD silhouettes from southern plazas and cull on low preset within budgets', () => {
+  const district = JSON.parse(
+    readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+  );
+  const scene = new THREE.Scene();
+  const built = buildGothicCastleModules(scene, district.gothicModules, undefined, {
+    cellSize: 48,
+  });
+  try {
+    built.updateLod(new THREE.Vector3(0, 18.9, -560), 'high');
+    const nearStats = built.getStats();
+    assert.ok(nearStats.triangles > 0 && nearStats.triangles <= GOTHIC_TRIANGLE_CEILING);
+    assert.ok(nearStats.drawCalls > 0 && nearStats.drawCalls <= GOTHIC_DRAW_CALL_CEILING);
+    assert.ok(nearStats.sharedMaterials <= GOTHIC_MATERIAL_CEILING);
+    assert.ok(nearStats.nearChunks > 0, 'expected near chunks active when standing inside castle');
+
+    // From southern town plaza (north = 60m -> z = -60m): high/medium switch distant towers to far LOD; low culls all chunks.
+    const plazaCam = new THREE.Vector3(0, 5, -60);
+    built.updateLod(plazaCam, 'high');
+    const highPlaza = built.getStats();
+    assert.ok(highPlaza.farChunks > 0, 'expected far LOD tower silhouettes from plaza on high');
+    assert.ok(highPlaza.visibleTriangles < nearStats.visibleTriangles);
+
+    built.updateLod(plazaCam, 'medium');
+    const medPlaza = built.getStats();
+    assert.ok(medPlaza.farChunks > 0, 'expected far LOD silhouettes from plaza on medium');
+    assert.ok(medPlaza.visibleTriangles <= highPlaza.visibleTriangles);
+
+    built.updateLod(plazaCam, 'low');
+    const lowPlaza = built.getStats();
+    assert.equal(lowPlaza.drawCalls, 0, 'expected 0 castle draw calls from southern plaza on low');
+    assert.equal(lowPlaza.culledChunks, lowPlaza.chunks);
+  } finally {
+    built.dispose();
+  }
+});
+
+test('clearGothicCastleCorridor trims central Mirador north rails and removes blocking northern CocoSpires', () => {
+  const city = new THREE.Group();
+  const westRail = new THREE.Group();
+  westRail.position.set(-16.7813, 18.9, -489.96);
+  westRail.scale.set(1.3319, 1, 1);
+  const eastRail = new THREE.Group();
+  eastRail.position.set(2.3973, 18.9, -489.96);
+  eastRail.scale.set(1.3319, 1, 1);
+  const blockingSpire = new THREE.Group();
+  blockingSpire.position.set(26.3, -20, -542);
+  const flankingSpire = new THREE.Group();
+  flankingSpire.position.set(150, -20, -542);
+  city.add(westRail, eastRail, blockingSpire, flankingSpire);
+
+  const res = clearGothicCastleCorridor(city);
+  assert.equal(res.trimmedRails, 2);
+  assert.equal(res.clearedSpires, 1);
+  assert.ok(westRail.scale.x < 1.0, 'west center rail must be trimmed to stop at x=-4.8');
+  assert.equal(eastRail.position.x, 4.8, 'east center rail must shift to start at x=+4.8');
+  assert.equal(blockingSpire.parent, null, 'central north spire must be removed from the city');
+  assert.equal(
+    city.children.includes(blockingSpire),
+    false,
+    'central north spire must leave the scene graph',
+  );
+  assert.equal(flankingSpire.parent, city, 'outer flanking spire must remain attached');
+  assert.equal(flankingSpire.visible, true, 'outer flanking spire must remain visible');
 });

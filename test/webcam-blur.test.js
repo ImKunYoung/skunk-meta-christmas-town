@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import {
   normalizeWebcamBlurMode,
@@ -898,51 +897,148 @@ test('createProximityWebcamController keeps Off zero-overhead, lazy-loads blur, 
   assert.equal(createdProcessors.at(-1).stopped, true);
 });
 
-test('createProximityWebcamController falls back cleanly to raw stream on segmentation load failure', async () => {
-  const selfId = randomUUID();
+test('createProximityWebcamController fails closed to blur_failed_paused on startup and live toggle failure until explicit user choice', async () => {
+  const selfId = '00000000-0000-4000-8000-000000000001';
+  const peerId = '00000000-0000-4000-8000-000000000002';
+  const others = new Map([
+    [peerId, { id: peerId, name: 'Elena', x: 1, north: 0, floor: 0, camera: true }],
+  ]);
   const fallbacks = [];
-  const rawStream = createFakeStream('raw-fallback');
+  const cameraStates = [];
+  const pcs = [];
+  let rawCount = 0;
+  const rawStreams = [];
+  let resolveBlurStart = null;
 
   const controller = createProximityWebcamController({
-    getSelf: () => ({ id: selfId, x: 0, z: 0 }),
-    others: new Map(),
+    getSelf: () => ({ id: selfId, x: 0, north: 0, floor: 0 }),
+    others,
+    sendCameraState: (enabled) => {
+      cameraStates.push(enabled);
+      return true;
+    },
     onBlurFallback: (reason) => fallbacks.push(reason),
     mediaDevices: {
       async getUserMedia() {
-        return rawStream;
+        const s = createFakeStream(`raw-fallback-${++rawCount}`);
+        rawStreams.push(s);
+        return s;
       },
+    },
+    PeerConnection: class extends FakeRTCPeerConnection {
+      constructor() {
+        super();
+        pcs.push(this);
+      }
     },
     win: { isSecureContext: true, location: { hostname: '127.0.0.1' } },
     loadBlurProcessor: async () => () => ({
       async start() {
+        if (resolveBlurStart) {
+          await new Promise((resolve) => {
+            resolveBlurStart = resolve;
+          });
+        }
         throw new Error('simulated_model_load_failure');
       },
       stop() {},
     }),
   });
 
+  // 1. Hold blur startup in flight: pending stays true, camera is not published
+  resolveBlurStart = () => {};
   await controller.setBlurMode('light');
-  const res = await controller.enable();
-  assert.equal(res.ok, true);
-  assert.equal(controller.blurMode, 'off', 'blur mode must reset to off on failure');
-  assert.equal(controller.localStream, rawStream, 'must fall back cleanly to raw camera stream');
+  const pendingEnable = controller.enable();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(controller.pending, true, 'pending must remain true during blur initialization');
+  assert.equal(controller.blurPending, true, 'blurPending must be true during blur initialization');
+  assert.equal(controller.blurState, 'preparing');
+  assert.equal(controller.enabled, false, 'camera must not publish before blur resolves');
+  assert.equal(controller.localStream, null, 'localStream must stay null before blur resolves');
+  assert.equal(
+    controller.rawStream,
+    rawStreams[0],
+    'rawStream is available for local-only preview',
+  );
+  assert.deepEqual(cameraStates, [], 'sendCameraState(true) must not fire during blur startup');
+  assert.equal(pcs.length, 0, 'no RTCPeerConnection should attach raw track during blur startup');
+
+  // Resolve blur failure -> enters blur_failed_paused without publishing raw track
+  const release = resolveBlurStart;
+  resolveBlurStart = null;
+  release();
+  const res = await pendingEnable;
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, 'blur_failed_paused');
+  assert.equal(res.paused, true);
+  assert.equal(controller.enabled, false);
+  assert.equal(controller.pending, false);
+  assert.equal(controller.blurPending, false);
+  assert.equal(controller.blurState, 'blur_failed_paused');
+  assert.equal(controller.blurPaused, true);
+  assert.equal(
+    controller.localStream,
+    null,
+    'raw track must not become localStream on blur failure',
+  );
+  assert.equal(controller.rawStream, rawStreams[0], 'local preview stays open until user chooses');
+  assert.deepEqual(cameraStates, [], 'sendCameraState(true) must never fire on blur failure');
+  assert.equal(pcs.length, 0, 'no peer track may be attached on blur failure');
   assert.deepEqual(fallbacks, ['simulated_model_load_failure']);
+
+  // 2. Explicit "Stream without blur" clears blurMode and publishes raw track
+  const confirmed = controller.confirmStreamWithoutBlur();
+  assert.equal(confirmed.ok, true);
+  assert.equal(controller.enabled, true);
+  assert.equal(controller.blurMode, 'off');
+  assert.equal(controller.blurState, 'idle');
+  assert.equal(controller.localStream, rawStreams[0]);
+  assert.deepEqual(cameraStates, [true]);
+  assert.equal(pcs.length, 1);
+  assert.equal(pcs[0].addTrackCalls[0].track, rawStreams[0].getVideoTracks()[0]);
+
+  // 3. Live toggle to blur that fails -> pauses outbound peer track (replaceTrack(null)) and notifies camera off
+  const liveBlurRes = await controller.setBlurMode('strong');
+  assert.equal(liveBlurRes.ok, false);
+  assert.equal(liveBlurRes.reason, 'blur_failed_paused');
+  assert.equal(controller.enabled, false);
+  assert.equal(controller.blurState, 'blur_failed_paused');
+  assert.equal(controller.localStream, null);
+  assert.equal(
+    pcs[0].replaceTrackCalls.at(-1),
+    null,
+    'live blur failure must pause outbound peer video track',
+  );
+  assert.deepEqual(cameraStates, [true, false]);
+
+  // 4. Choosing "Keep camera off" (disable) stops hardware camera immediately
   controller.disable();
+  assert.equal(rawStreams[0].getVideoTracks()[0].stopped, true);
+  assert.equal(controller.blurState, 'idle');
+  assert.equal(controller.rawStream, null);
 });
 
-test('createWebcamBubblesHudController renders quick blur toggle on self tile with aria-pressed and tooltip sync', () => {
+test('createWebcamBubblesHudController renders blurPending, blurPaused, aria-pressed, and tap-to-reveal self controls', () => {
   const strip = createMockDomElement('div');
   const doc = {
     createElement: (tag) => createMockDomElement(tag),
     createElementNS: (_ns, tag) => createMockDomElement(tag),
   };
   let blurMode = 'off';
+  let blurPending = false;
+  let blurPaused = false;
   const webcam = {
     enabled: true,
     mirrored: true,
     localStream: createFakeStream('self-stream'),
     get blurMode() {
       return blurMode;
+    },
+    get blurPending() {
+      return blurPending;
+    },
+    get blurPaused() {
+      return blurPaused;
     },
     getRemoteStreams: () => new Map(),
   };
@@ -967,16 +1063,84 @@ test('createWebcamBubblesHudController renders quick blur toggle on self tile wi
   const blurBtn = actions.children.find((c) => c.className.includes('webcam-bubble-blur'));
   assert.ok(flipBtn, 'expected mirror flip button');
   assert.ok(blurBtn, 'expected background blur toggle button');
+  assert.equal(selfTile.dataset.controlsOpen, 'false');
   assert.equal(blurBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(blurBtn.getAttribute('aria-busy'), 'false');
+  assert.equal(blurBtn.dataset.blurState, 'off');
   assert.equal(blurBtn.getAttribute('aria-label'), 'webcam.blurToggleOn');
   assert.equal(blurBtn.title, 'webcam.blurToggleOn');
 
+  // Pending blur must keep aria-pressed="false", set aria-busy="true", and disable duplicate clicks
+  blurPending = true;
+  hud.sync();
+  assert.equal(blurBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(blurBtn.getAttribute('aria-busy'), 'true');
+  assert.equal(blurBtn.dataset.blurState, 'pending');
+  assert.equal(blurBtn.disabled, true);
+  assert.equal(blurBtn.getAttribute('aria-label'), 'webcam.blurPreparing');
+
+  // Paused blur must keep aria-pressed="false" and reflect paused state
+  blurPending = false;
+  blurPaused = true;
+  hud.sync();
+  assert.equal(blurBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(blurBtn.getAttribute('aria-busy'), 'false');
+  assert.equal(blurBtn.dataset.blurState, 'paused');
+  assert.equal(blurBtn.disabled, false);
+  assert.equal(blurBtn.getAttribute('aria-label'), 'webcam.blurPaused');
+
+  // Active blur sets aria-pressed="true"
+  blurPaused = false;
   blurBtn.dispatch('click');
   assert.equal(blurBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(blurBtn.dataset.blurState, 'on');
   assert.equal(blurBtn.getAttribute('aria-label'), 'webcam.blurToggleOff');
   assert.equal(blurBtn.title, 'webcam.blurToggleOff');
 
   blurBtn.dispatch('click');
   assert.equal(blurBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(blurBtn.dataset.blurState, 'off');
   assert.equal(blurBtn.getAttribute('aria-label'), 'webcam.blurToggleOn');
+
+  // Tapping self-bubble toggles tap-to-reveal action tray
+  selfTile.dispatch('click');
+  assert.equal(selfTile.dataset.controlsOpen, 'true');
+  selfTile.dispatch('click');
+  assert.equal(selfTile.dataset.controlsOpen, 'false');
+});
+
+test('createProximityWebcamController fails closed into blur_failed_paused when blur module load rejects', async () => {
+  const rawStream = createFakeStream('raw-chunk-fail');
+  const sentStates = [];
+  const fallbacks = [];
+
+  const rtc = createProximityWebcamController({
+    getSelf: () => ({ id: 'self', x: 0, y: 0, z: 0, camera: false }),
+    others: new Map(),
+    sendCameraState: (enabled) => sentStates.push(enabled),
+    sendSignal: () => {},
+    mediaDevices: { getUserMedia: async () => rawStream },
+    PeerConnection: FakeRTCPeerConnection,
+    win: { isSecureContext: true, location: { hostname: '127.0.0.1' } },
+    onBlurFallback: (reason) => fallbacks.push(reason),
+    loadBlurProcessor: async () => {
+      throw new Error('Failed to fetch dynamically imported module');
+    },
+  });
+
+  await rtc.setBlurMode('light');
+  const result = await rtc.enable();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'blur_failed_paused');
+  assert.equal(rtc.pending, false);
+  assert.equal(rtc.enabled, false);
+  assert.equal(rtc.blurPaused, true);
+  assert.equal(rtc.blurState, 'blur_failed_paused');
+  assert.equal(rtc.localStream, null);
+  assert.equal(rtc.rawStream, rawStream);
+  assert.deepEqual(sentStates, []);
+  assert.deepEqual(fallbacks, ['Failed to fetch dynamically imported module']);
+
+  rtc.disable();
+  assert.equal(rawStream.getTracks()[0].stopped, true);
 });

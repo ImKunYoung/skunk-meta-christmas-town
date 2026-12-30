@@ -31,6 +31,9 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     preset: 'low',
     pixelRatioCap: 0.75,
     bloom: false,
+    bloomStrength: 0.075,
+    bloomRadius: 0.14,
+    bloomThreshold: 1.75,
     particleDensity: 0.25,
     drawDistance: 720,
     overlayLodDistance: 180,
@@ -42,6 +45,9 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     preset: 'medium',
     pixelRatioCap: 1.0,
     bloom: true,
+    bloomStrength: 0.08,
+    bloomRadius: 0.14,
+    bloomThreshold: 1.7,
     particleDensity: 0.5,
     drawDistance: 850,
     overlayLodDistance: 280,
@@ -53,6 +59,9 @@ test('graphics presets define expected DPR caps, default bloom flags, particle d
     preset: 'high',
     pixelRatioCap: 1.4,
     bloom: true,
+    bloomStrength: 0.095,
+    bloomRadius: 0.16,
+    bloomThreshold: 1.6,
     particleDensity: 1.0,
     drawDistance: 1400,
     overlayLodDistance: 420,
@@ -110,6 +119,9 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     environmentIntensity: 0.55,
     anisotropy: 2,
     bloom: true,
+    bloomStrength: 0.075,
+    bloomRadius: 0.14,
+    bloomThreshold: 1.75,
   });
   assert.deepEqual(resolveGraphicsSettings({ preset: 'high', bloom: false }), {
     preset: 'high',
@@ -121,6 +133,9 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: false,
+    bloomStrength: 0.095,
+    bloomRadius: 0.16,
+    bloomThreshold: 1.6,
   });
   assert.deepEqual(resolveGraphicsSettings({ preset: 'invalid', bloom: 'nope' }), {
     preset: 'high',
@@ -132,6 +147,9 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: true,
+    bloomStrength: 0.095,
+    bloomRadius: 0.16,
+    bloomThreshold: 1.6,
   });
 
   const store = new Map();
@@ -150,6 +168,9 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: true,
+    bloomStrength: 0.095,
+    bloomRadius: 0.16,
+    bloomThreshold: 1.6,
   });
 
   saveGraphicsSettings({ preset: 'medium', bloom: false }, mockStorage);
@@ -165,6 +186,9 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     environmentIntensity: 0.8,
     anisotropy: 4,
     bloom: false,
+    bloomStrength: 0.08,
+    bloomRadius: 0.14,
+    bloomThreshold: 1.7,
   });
 
   assert.deepEqual(loadGraphicsSettings(null), {
@@ -177,6 +201,9 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: true,
+    bloomStrength: 0.095,
+    bloomRadius: 0.16,
+    bloomThreshold: 1.6,
   });
   assert.deepEqual(saveGraphicsSettings({ preset: 'low', bloom: true }, null), {
     preset: 'low',
@@ -188,6 +215,9 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     environmentIntensity: 0.55,
     anisotropy: 2,
     bloom: true,
+    bloomStrength: 0.075,
+    bloomRadius: 0.14,
+    bloomThreshold: 1.75,
   });
 
   const throwingStorage = {
@@ -208,6 +238,9 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     environmentIntensity: 1.0,
     anisotropy: 8,
     bloom: true,
+    bloomStrength: 0.095,
+    bloomRadius: 0.16,
+    bloomThreshold: 1.6,
   });
   assert.deepEqual(saveGraphicsSettings({ preset: 'low', bloom: true }, throwingStorage), {
     preset: 'low',
@@ -219,6 +252,9 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     environmentIntensity: 0.55,
     anisotropy: 2,
     bloom: true,
+    bloomStrength: 0.075,
+    bloomRadius: 0.14,
+    bloomThreshold: 1.75,
   });
 });
 
