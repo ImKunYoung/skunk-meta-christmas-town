@@ -1,4 +1,12 @@
-import { Color, Euler, Matrix4, MeshStandardMaterial, RingGeometry, Vector3 } from 'three';
+import {
+  Color,
+  DoubleSide,
+  Euler,
+  Matrix4,
+  MeshStandardMaterial,
+  RingGeometry,
+  Vector3,
+} from 'three';
 import {
   getNamedEmoteForEmoji,
   isValidChatReactionEmoji,
@@ -52,6 +60,7 @@ const ringTone = applyAtmosphericFogShader(
     color: 0xffc378,
     emissive: 0xe19e6e,
     emissiveIntensity: 0.5,
+    side: DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -723,8 +732,8 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
       armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (activeEmote === 'clap') {
-      const targetX = 1.35;
-      const targetZ = side * (-0.34 + Math.abs(Math.sin(emoteElapsed * 9)) * 0.28);
+      const targetX = 1.55;
+      const targetZ = side * (0.08 + Math.abs(Math.sin(emoteElapsed * 9)) * 0.28);
       armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (activeEmote === 'cheer') {
@@ -733,8 +742,8 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
       armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (activeEmote === 'heart') {
-      const targetX = 2.15;
-      const targetZ = -side * (0.28 + Math.sin(emoteElapsed * 5.5) * 0.06);
+      const targetX = 2.45;
+      const targetZ = side * (0.18 + Math.sin(emoteElapsed * 5.5) * 0.08);
       armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (!activeEmote && state.handRaised && side === 1) {

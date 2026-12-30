@@ -3239,6 +3239,17 @@ test('dedicated Gothic castle district module stays within isolated triangle, dr
     { id: 'ci-window-1', kind: 'stained-glass-window', x: -12, north: 12, floor: 0 },
     { id: 'ci-window-2', kind: 'stained-glass-window', x: 12, north: 12, floor: 0 },
     { id: 'ci-clock-tower', kind: 'clock-astronomy-tower', x: 0, north: 36, floor: 0 },
+    { id: 'ci-viaduct', kind: 'arched-viaduct', x: 0, north: -34, floor: 0, length: 42 },
+    {
+      id: 'ci-courtyard',
+      kind: 'castle-courtyard',
+      x: 0,
+      north: 58,
+      floor: 0,
+      width: 22,
+      depth: 18,
+    },
+    { id: 'ci-candlelit-hall', kind: 'candlelit-hall', x: 0, north: 80, floor: 0, length: 18 },
   ];
 
   // Ensure every registered Gothic primitive kind is represented in the CI budget check.

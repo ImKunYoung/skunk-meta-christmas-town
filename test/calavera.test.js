@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Color, Matrix4, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3 } from 'three';
+import {
+  Box3,
+  Color,
+  DoubleSide,
+  Euler,
+  Matrix4,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  Scene,
+  Vector3,
+} from 'three';
 import {
   addPiece,
   boneMat,
@@ -1570,8 +1580,8 @@ test('computeAvatarPose lowers torso, bends legs forward, relaxes arms, suppress
   assert.ok(Math.abs(pose.legX[0] - SIT_LEG_PITCH) < 1e-6, 'legs remain seated during wave');
 
   computeAvatarPose({ activeEmote: 'clap', stride: 0, pace: 0, sitBlend: 1 }, fullEmote, pose);
-  assert.ok(Math.abs(pose.armX[0] - 1.35) < 1e-6, 'left arm must clap while seated');
-  assert.ok(Math.abs(pose.armX[1] - 1.35) < 1e-6, 'right arm must clap while seated');
+  assert.ok(Math.abs(pose.armX[0] - 1.55) < 1e-6, 'left arm must clap while seated');
+  assert.ok(Math.abs(pose.armX[1] - 1.55) < 1e-6, 'right arm must clap while seated');
 });
 
 test('createCharacter and createCharacterSystem render seated pose, snap under reducedMotion, and lower nameplate anchor', () => {
@@ -2824,5 +2834,77 @@ test('calavera rig grounds shoe soles at y=0.000m, closes ankle/knee seams, rest
 
     refChar.dispose();
     batchSys.dispose();
+  });
+});
+
+test('clap and heart emotes clear the torso across their full cycle and floor ring uses DoubleSide', () => {
+  const torsoBox = new Box3(new Vector3(-0.235, 0.757, -0.1692), new Vector3(0.235, 1.287, 0.1692));
+  const pose = {
+    bodyY: 0,
+    emoteBounce: 0,
+    bodyTilt: 0,
+    legX: [0, 0],
+    kneeX: [0, 0],
+    armX: [0, 0],
+    armZ: [0, 0],
+  };
+
+  for (const emote of ['clap', 'heart']) {
+    for (let step = 0; step <= 16; step++) {
+      const elapsed = (step / 16) * 2.0;
+      computeAvatarPose(
+        { activeEmote: emote, stride: 0, pace: 0, sitBlend: 0 },
+        { elapsed, env: 1 },
+        pose,
+      );
+      for (let li = 0; li < 2; li++) {
+        const side = li === 0 ? -1 : 1;
+        assert.ok(
+          side * pose.armZ[li] > 0,
+          `expected ${emote} armZ (${pose.armZ[li]}) to abduct outward for side=${side}`,
+        );
+        const armMat = new Matrix4().makeRotationFromEuler(
+          new Euler(pose.armX[li], 0, pose.armZ[li], 'XYZ'),
+        );
+        armMat.setPosition(side * CALAVERA_ARM_PIVOT.x, CALAVERA_ARM_PIVOT.y, CALAVERA_ARM_PIVOT.z);
+        const armWorld = new Matrix4().multiplyMatrices(
+          armMat,
+          makePieceMatrix(side * 0.022, -0.222, 0, 0.124, 0.49, 0.141),
+        );
+        const armBox = new Box3()
+          .setFromBufferAttribute(boxGeo.attributes.position)
+          .applyMatrix4(armWorld);
+        const overlap = armBox.clone().intersect(torsoBox);
+        const overlapX = overlap.isEmpty() ? 0 : overlap.max.x - overlap.min.x;
+        assert.ok(
+          overlapX <= 0.06,
+          `expected ${emote} arm torso overlapX <= 0.06m (shoulder socket only), got ${overlapX.toFixed(4)}m`,
+        );
+      }
+    }
+  }
+
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const local = createCharacter(scene, namesContainer, {
+      id: 'ring-check',
+      name: 'RingCheck',
+      color: '#ff9933',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+    });
+    let ringMesh = null;
+    scene.traverse((obj) => {
+      if (obj.isMesh && obj.geometry.type === 'RingGeometry') ringMesh = obj;
+    });
+    assert.ok(ringMesh, 'expected floor RingGeometry mesh');
+    assert.equal(
+      ringMesh.material.side,
+      DoubleSide,
+      'expected floor ring material to be DoubleSide',
+    );
+    local.dispose();
   });
 });
