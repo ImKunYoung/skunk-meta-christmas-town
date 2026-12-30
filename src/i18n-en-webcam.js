@@ -35,7 +35,7 @@ export const MESSAGES_EN_WEBCAM = {
   'webcam.locatePeerAria': 'Locate {name}',
   'webcam.pinSpeaker': 'Pin speaker',
   'webcam.unpinSpeaker': 'Unpin speaker',
-  'webcam.overflowAria': 'Show {count} more cameras in meeting gallery',
+  'webcam.overflowAria': '+{count} more cameras in meeting gallery',
   'webcam.expandGallery': 'Expand meeting gallery',
   'webcam.collapseGallery': 'Collapse meeting gallery',
   'webcam.cameraOnAnnounce': 'Camera turned on.',

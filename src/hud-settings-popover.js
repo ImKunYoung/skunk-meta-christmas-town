@@ -235,8 +235,8 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
           <div id="webcam-settings-preview" class="camera-preview-frame" hidden>
             <video id="webcam-settings-preview-video" class="camera-preview-video" autoplay muted playsinline aria-label="Local camera preview" data-i18n-aria-label="arrival.cameraPreviewAria"></video>
           </div>
-          <p id="webcam-settings-status" class="audio-field-note" hidden></p>
-          <p id="webcam-settings-recovery" class="audio-field-note entry-audio-recovery" hidden></p>
+          <p id="webcam-settings-status" class="audio-field-note" role="status" aria-live="polite" aria-atomic="true"></p>
+          <p id="webcam-settings-recovery" class="audio-field-note entry-audio-recovery" role="alert" aria-live="assertive" aria-atomic="true"></p>
         </div>
         <div class="webcam-blur-field">
           <span id="webcam-blur-label" class="webcam-blur-label" data-i18n="webcam.blurLabel">Background blur</span>
@@ -964,12 +964,20 @@ export function createHudSettingsPopoverController(bridge) {
         ? t('webcam.previewActive')
         : '';
     if (webcamPreviewToggle) {
+      const describedByIds = [];
+      if (statusText && webcamSettingsStatus) {
+        describedByIds.push(webcamSettingsStatus.id || 'webcam-settings-status');
+      }
+      if (errorText && webcamSettingsRecovery) {
+        describedByIds.push(webcamSettingsRecovery.id || 'webcam-settings-recovery');
+      }
       syncToggleButton(webcamPreviewToggle, {
         pressed: active,
         state: snapshot.state || 'off',
         label: active ? t('arrival.stopCameraPreview') : t('arrival.testCamera'),
         labelEl: webcamPreviewLabel,
         ariaLabel: null,
+        describedBy: describedByIds.length > 0 ? describedByIds.join(' ') : null,
       });
     }
     if (webcamSettingsPreview) {

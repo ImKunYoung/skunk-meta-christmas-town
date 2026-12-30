@@ -66,6 +66,13 @@
     0 6px 22px rgba(8, 4, 18, 0.58);
 }
 
+.webcam-bubble:has(.webcam-bubble-hit:focus-visible) {
+  border-color: #ffcf87;
+  box-shadow:
+    0 0 0 2px rgba(255, 207, 135, 0.35),
+    0 6px 20px rgba(8, 4, 18, 0.52);
+}
+
 .webcam-bubble-hit {
   position: absolute;
   inset: 0;
@@ -76,6 +83,13 @@
   background: transparent;
   cursor: pointer;
   display: block;
+}
+
+.webcam-bubble-hit:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: -3px;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 4px rgba(14, 7, 24, 0.72);
 }
 
 .webcam-bubble-video {
@@ -153,6 +167,11 @@
   color: #ffc640;
   border-color: #ffc640;
   background: rgba(45, 28, 62, 0.96);
+}
+
+.webcam-bubble-action:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: 1px;
 }
 
 .webcam-bubble-blur[aria-pressed="true"] {

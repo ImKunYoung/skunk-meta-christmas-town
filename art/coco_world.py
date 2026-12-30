@@ -321,7 +321,7 @@ def winding_alley(
             return (p0[0] + (p1[0] - p0[0]) * u, p0[1] + (p1[1] - p0[1]) * u, p0[2] + (p1[2] - p0[2]) * u)
 
         for u0, u1 in ((0.06, 0.34), (0.37, 0.63), (0.66, 0.94)):
-            ch = RNG.uniform(0.018, 0.036)
+            ch = RNG.uniform(0.048, 0.068)
             a0 = _interp(l0, r0, u0)
             b0 = _interp(l0, r0, u1)
             b1 = _interp(l1, r1, u1)
@@ -330,7 +330,7 @@ def winding_alley(
             p_b0 = _interp(b0, b1, 0.08)
             p_b1 = _interp(b0, b1, 0.92)
             p_a1 = _interp(a0, a1, 0.92)
-            lo = [(p[0], p[1], p[2] - 0.005) for p in (p_a0, p_b0, p_b1, p_a1)]
+            lo = [(p[0], p[1], p[2] + 0.028) for p in (p_a0, p_b0, p_b1, p_a1)]
             hi = [(p[0], p[1], p[2] + ch) for p in (p_a0, p_b0, p_b1, p_a1)]
             mesh.prism(lo, hi, RNG.choice(('pave1', 'pave3', 'cobble-warm', 'cobble-gold')))
 
@@ -498,7 +498,7 @@ def hillside(mesh, inst_col, archetypes, x, y, span, tiers):
             v0, v1 = (y + 0.15, y + 4.75) if j > 0 else (y - 8.6, y - 4)
             end = x1 - n_houses * pitch - 0.32 if n_houses else x1
             if n_houses:
-                slab(mesh, end, x1, v0, v1, z, pave=False)
+                slab(mesh, end, x1, v0, v1, z, pave=False, fascia=False)
                 if not top:
                     py_post = v1 - 0.24 if j > 0 else v0 + 0.24
                     mesh.box(x1 - 0.30, py_post, z + (HILL_RISE - 0.52) / 2,
@@ -650,7 +650,7 @@ def lower_city_and_hills(mesh, collection, inst_col, materials, archetypes):
         rectangles.append((*mirrored(s, gx1, gx1 + 3.5), 34 - half_width, gy1))
         rectangles.append((*mirrored(s, spine - half_width, spine + half_width),
                            34 - half_width, 229 + half_width))
-        aqueduct(mesh, s * spine, 34, s * spine, 229, LOWER_CITY - 0.22, -20, 3.0, 26,
+        aqueduct(mesh, s * spine, 34, s * spine, 229, LOWER_CITY - 0.56, -20, 3.0, 26,
                  ('basalt', 'indigo', 'bronze'), glow_trim='violet')
     for y, plots in blocks.items():
         n = y - 11
@@ -672,7 +672,7 @@ def lower_city_and_hills(mesh, collection, inst_col, materials, archetypes):
             gaps['y', y - 1.9].append((a, a + FLIGHT_WIDTH))
     street_decks(mesh, rectangles, gaps)
     for a, b, n in roads:
-        aqueduct(mesh, a, n, b, n, LOWER_CITY - 0.20, -20, 2.97, max(2, round((b - a) / 7.5)),
+        aqueduct(mesh, a, n, b, n, LOWER_CITY - 0.62, -20, 2.97, max(2, round((b - a) / 7.5)),
                  ('basalt', 'wine', 'bronze'))
 
     # Build enterable hillside terraces into one clean mesh per row
