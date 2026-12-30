@@ -351,6 +351,50 @@ export function consumeToken(bucket, now = performance.now()) {
   return true;
 }
 
+export function createIpRateLimiter(intervalMs, burst, maxEntries) {
+  const entries = new Map();
+
+  function prune(now = performance.now(), limit = maxEntries) {
+    if (intervalMs <= 0 || burst <= 0) {
+      entries.clear();
+      return;
+    }
+    for (const [ip, bucket] of entries) {
+      refillTokenBucket(bucket, now);
+      if (bucket.tokens >= bucket.burst) {
+        entries.delete(ip);
+      }
+    }
+    while (entries.size > limit) {
+      const oldestIp = entries.keys().next().value;
+      if (oldestIp === undefined) break;
+      entries.delete(oldestIp);
+    }
+  }
+
+  function consume(ip, now = performance.now()) {
+    if (intervalMs <= 0 || burst <= 0) return true;
+    let bucket = entries.get(ip);
+    if (bucket) {
+      entries.delete(ip);
+      entries.set(ip, bucket);
+    } else {
+      if (entries.size >= maxEntries) {
+        prune(now, maxEntries - 1);
+      }
+      bucket = createTokenBucket(burst, intervalMs, now);
+      entries.set(ip, bucket);
+    }
+    return consumeToken(bucket, now);
+  }
+
+  function clear() {
+    entries.clear();
+  }
+
+  return { consume, prune, clear };
+}
+
 function text(value, max) {
   if (typeof value !== 'string' || value.length > max) return '';
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
@@ -904,50 +948,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
       };
     }
     return { ...pickSpawnPose(existing), sitting: false };
-  }
-
-  function createIpRateLimiter(intervalMs, burst, maxEntries) {
-    const entries = new Map();
-
-    function prune(now = performance.now(), limit = maxEntries) {
-      if (intervalMs <= 0 || burst <= 0) {
-        entries.clear();
-        return;
-      }
-      for (const [ip, bucket] of entries) {
-        refillTokenBucket(bucket, now);
-        if (bucket.tokens >= bucket.burst) {
-          entries.delete(ip);
-        }
-      }
-      while (entries.size > limit) {
-        const oldestIp = entries.keys().next().value;
-        if (oldestIp === undefined) break;
-        entries.delete(oldestIp);
-      }
-    }
-
-    function consume(ip, now = performance.now()) {
-      if (intervalMs <= 0 || burst <= 0) return true;
-      let bucket = entries.get(ip);
-      if (bucket) {
-        entries.delete(ip);
-        entries.set(ip, bucket);
-      } else {
-        if (entries.size >= maxEntries) {
-          prune(now, maxEntries - 1);
-        }
-        bucket = createTokenBucket(burst, intervalMs, now);
-        entries.set(ip, bucket);
-      }
-      return consumeToken(bucket, now);
-    }
-
-    function clear() {
-      entries.clear();
-    }
-
-    return { consume, prune, clear };
   }
 
   const joinRateLimiter = createIpRateLimiter(

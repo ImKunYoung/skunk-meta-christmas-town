@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import * as THREE from 'three';
+import { createIpRateLimiter } from '../server/room.js';
 import {
   detectImageMimeFromMagicBytes,
   MEETING_DECK_MAX_MARKDOWN_BYTES,
@@ -2079,6 +2080,129 @@ test('per-IP rate limiting throttles repeated unauthenticated deck upload probes
   assert.equal(throttled.status, 429);
   assert.equal(throttled.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await throttled.json(), { error: 'rate_limited' });
+});
+
+test('createIpRateLimiter handles burst, refill, full-bucket pruning, LRU eviction, clear, and disabled limits', () => {
+  const disabledInterval = createIpRateLimiter(0, 2, 2);
+  assert.equal(disabledInterval.consume('203.0.113.1', 1_000), true);
+  assert.equal(disabledInterval.consume('203.0.113.1', 1_000), true);
+  assert.equal(disabledInterval.consume('203.0.113.1', 1_000), true);
+  disabledInterval.prune(1_000);
+
+  const disabledBurst = createIpRateLimiter(1_000, 0, 2);
+  assert.equal(disabledBurst.consume('203.0.113.1', 1_000), true);
+  assert.equal(disabledBurst.consume('203.0.113.1', 1_000), true);
+  disabledBurst.prune(1_000);
+
+  const limiter = createIpRateLimiter(1_000, 2, 2);
+
+  // IP A spends 1 token (full at t=2000); IP B spends both tokens at t=1500 (0 left, full at t=3500).
+  assert.equal(limiter.consume('203.0.113.10', 1_000), true);
+  assert.equal(limiter.consume('203.0.113.11', 1_500), true);
+  assert.equal(limiter.consume('203.0.113.11', 1_500), true);
+  assert.equal(limiter.consume('203.0.113.11', 1_500), false);
+
+  // At t=2000, IP A is refilled to burst while IP B only has 0.5 tokens.
+  // Adding IP C at capacity prunes full IP A and preserves throttled IP B.
+  assert.equal(limiter.consume('203.0.113.12', 2_000), true);
+  assert.equal(limiter.consume('203.0.113.11', 2_000), false);
+
+  // Drain IP C at t=2100 so map order is [IP B (oldest), IP C (most recent)].
+  assert.equal(limiter.consume('203.0.113.12', 2_100), true);
+  assert.equal(limiter.consume('203.0.113.12', 2_100), false);
+
+  // Adding IP D at capacity evicts LRU IP B while keeping active throttled IP C.
+  assert.equal(limiter.consume('203.0.113.13', 2_100), true);
+  assert.equal(limiter.consume('203.0.113.12', 2_100), false);
+  // Evicted IP B gets a fresh bucket.
+  assert.equal(limiter.consume('203.0.113.11', 2_100), true);
+
+  // clear() drops all tracked buckets so throttled IPs can immediately consume again.
+  assert.equal(limiter.consume('203.0.113.11', 2_100), true);
+  assert.equal(limiter.consume('203.0.113.11', 2_100), false);
+  limiter.clear();
+  assert.equal(limiter.consume('203.0.113.11', 2_100), true);
+});
+
+test('HTTP upload per-IP rate limiter prunes full buckets before LRU eviction and preserves throttled IPs', async (t) => {
+  let fakeNow = 600_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const front = new URL('https://district.example:8443');
+  const { port } = await startRoomServer(t, {
+    publicOrigin: front,
+    deckUploadIpRateBurst: 2,
+    deckUploadIpRateIntervalMs: 1_000,
+    maxDeckUploadIpRateEntries: 2,
+  });
+
+  function postDeckProbe(ip) {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: `/api/rooms/main/meeting-spots/${CONSEJO.id}/deck`,
+          method: 'POST',
+          headers: {
+            Host: front.host,
+            Origin: front.origin,
+            'X-Forwarded-For': ip,
+            'Content-Type': 'application/json',
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (chunk) => chunks.push(chunk));
+          res.on('end', () => {
+            resolve({
+              status: res.statusCode,
+              cacheControl: res.headers['cache-control'],
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+            });
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end('{}');
+    });
+  }
+
+  // Phase 1: Full-bucket pruning before LRU eviction.
+  // IP A consumes 1 token (1 left; full after +1000ms).
+  assert.equal((await postDeckProbe('203.0.113.90')).status, 401);
+  fakeNow += 500;
+  // IP B consumes both tokens (0 left; needs +2000ms to be full).
+  assert.equal((await postDeckProbe('203.0.113.91')).status, 401);
+  assert.equal((await postDeckProbe('203.0.113.91')).status, 401);
+
+  // At +1000ms from IP A's request, IP A is full while IP B has 0.5 tokens.
+  fakeNow += 500;
+  // IP C arrives at capacity (2/2): IP A is pruned as full, keeping IP B throttled.
+  assert.equal((await postDeckProbe('203.0.113.92')).status, 401);
+
+  const ipBThrottled = await postDeckProbe('203.0.113.91');
+  assert.equal(ipBThrottled.status, 429);
+  assert.equal(ipBThrottled.cacheControl, 'no-store');
+  assert.deepEqual(ipBThrottled.body, { error: 'rate_limited' });
+
+  // Phase 2: LRU eviction keeps recently active throttled IP C and evicts oldest IP B.
+  fakeNow += 100;
+  assert.equal((await postDeckProbe('203.0.113.92')).status, 401);
+  const ipCThrottled = await postDeckProbe('203.0.113.92');
+  assert.equal(ipCThrottled.status, 429);
+
+  // IP D arrives at capacity: IP B (oldest) is evicted while IP C remains throttled.
+  assert.equal((await postDeckProbe('203.0.113.93')).status, 401);
+
+  const ipCStillThrottled = await postDeckProbe('203.0.113.92');
+  assert.equal(ipCStillThrottled.status, 429);
+  assert.equal(ipCStillThrottled.cacheControl, 'no-store');
+  assert.deepEqual(ipCStillThrottled.body, { error: 'rate_limited' });
+
+  // Evicted IP B gets a fresh bucket and passes rate limiting (reaching 401 auth check).
+  const ipBFresh = await postDeckProbe('203.0.113.91');
+  assert.equal(ipBFresh.status, 401);
 });
 
 test('prepareCustomSlideDeckUpload leaves alt empty by default and normalizes optional descriptions', async () => {
