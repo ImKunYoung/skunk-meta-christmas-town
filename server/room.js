@@ -48,6 +48,7 @@ import {
   validateMeetingNotesDraft,
   validateMeetingPointerCoords,
   validateMeetingScreenAction,
+  validateMeetingScreenAnnotation,
   validateMeetingScreenSignal,
   validateMeetingWhiteboardItem,
   validateMeetingWhiteboardItemPatch,
@@ -168,6 +169,8 @@ const MEETING_SCREEN_CONTROL_INTERVAL = 500;
 const MEETING_SCREEN_CONTROL_BURST = 4;
 const MEETING_SCREEN_SIGNAL_INTERVAL = 40;
 const MEETING_SCREEN_SIGNAL_BURST = 48;
+const MEETING_SCREEN_ANNOTATION_INTERVAL = 40;
+const MEETING_SCREEN_ANNOTATION_BURST = 24;
 const MEETING_NOTES_FEEDBACK_HALO = 4;
 const MEETING_SCREEN_VISIBILITY_HALO = 24;
 const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
@@ -629,6 +632,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const meetingScreenSignalIntervalMs =
     options.meetingScreenSignalIntervalMs ?? MEETING_SCREEN_SIGNAL_INTERVAL;
   const meetingScreenSignalBurst = options.meetingScreenSignalBurst ?? MEETING_SCREEN_SIGNAL_BURST;
+  const meetingScreenAnnotationIntervalMs =
+    options.meetingScreenAnnotationIntervalMs ?? MEETING_SCREEN_ANNOTATION_INTERVAL;
+  const meetingScreenAnnotationBurst =
+    options.meetingScreenAnnotationBurst ?? MEETING_SCREEN_ANNOTATION_BURST;
 
   function refreshPeerVoiceZones(peer, isZoneAdmitted = null) {
     const candidate = resolvePrivateZone(peer.player, MEETING_SPOTS);
@@ -4052,6 +4059,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
             meetingScreenSignalIntervalMs,
             now,
           ),
+          meetingScreenAnnotation: createTokenBucket(
+            meetingScreenAnnotationBurst,
+            meetingScreenAnnotationIntervalMs,
+            now,
+          ),
           cameraState: createTokenBucket(CAMERA_STATE_BURST, CAMERA_STATE_INTERVAL, now),
           rtcSignal: createTokenBucket(WEBCAM_RTC_SIGNAL_BURST, WEBCAM_RTC_SIGNAL_INTERVAL, now),
           meetingZoneLock: createTokenBucket(
@@ -6140,6 +6152,48 @@ export function attachRoom(http, publicOrigin, options = {}) {
       send(targetEntry.socket, JSON.stringify(relay));
     }
 
+    function handleMeetingScreenAnnotation(socket, peer, message) {
+      if (peer.riding || peer.player.afk) return;
+      const validated = validateMeetingScreenAnnotation(message);
+      if (!validated.ok) return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+      if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) return;
+      const active = findSpotScreenBySession(spot.id, validated.sessionId);
+      if (!active) return;
+      const senderId = peer.player.id;
+      if (senderId !== active.presenterId && !active.viewers.has(senderId)) return;
+      if (!consumeToken(peer.rateLimits.meetingScreenAnnotation)) return;
+
+      const relay = {
+        type: 'meeting_screen_annotation',
+        spotId: spot.id,
+        sessionId: active.sessionId,
+        action: validated.action,
+        authorId: senderId,
+        authorName: peer.player.name,
+      };
+      if (validated.action === 'pointer') {
+        relay.x = validated.x;
+        relay.y = validated.y;
+        relay.color = validated.color;
+      } else if (validated.action === 'stroke') {
+        relay.stroke = validated.stroke;
+        if (validated.strokeId) relay.strokeId = validated.strokeId;
+        relay.final = validated.final;
+      }
+      const encoded = JSON.stringify(relay);
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket === socket || targetSocket.readyState !== WebSocket.OPEN) continue;
+        const targetId = targetPeer.player.id;
+        if (targetId !== active.presenterId && !active.viewers.has(targetId)) continue;
+        if (targetPeer.riding || meetingSpotDistance(targetPeer.player, spot) === null) continue;
+        if (!isPeerAdmittedToMeetingSpot(spot.id, targetId)) continue;
+        if (peer.blockedIds.has(targetId) || targetPeer.blockedIds.has(senderId)) continue;
+        send(targetSocket, encoded);
+      }
+    }
+
     function canSeeCameraState(senderPeer, targetPeer) {
       const senderZone = senderPeer.privateVoiceZone ?? null;
       const targetZone = targetPeer.privateVoiceZone ?? null;
@@ -6596,6 +6650,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'meeting_screen') handleMeetingScreen(socket, peer, message);
       if (message.type === 'meeting_screen_signal') {
         handleMeetingScreenSignal(socket, peer, message);
+      }
+      if (message.type === 'meeting_screen_annotation') {
+        handleMeetingScreenAnnotation(socket, peer, message);
       }
       if (message.type === 'camera_state') {
         handleCameraState(socket, peer, message);

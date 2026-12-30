@@ -964,7 +964,11 @@ export function createHudSession(bridge) {
       packet.action === 'sync' &&
       !packet.conflict;
     const needsFeedback = !isSilentSync && isMeetingPacketNearSelf(packet);
-    if (packet.type === 'meeting_pointer' && !needsFeedback && !privateZoneHud.getActiveZone()) {
+    if (
+      (packet.type === 'meeting_pointer' || packet.type === 'meeting_screen_annotation') &&
+      !needsFeedback &&
+      !privateZoneHud.getActiveZone()
+    ) {
       return;
     }
     meetingBuffer.enqueue(packet, {
@@ -10155,6 +10159,7 @@ export function createHudSession(bridge) {
         case 'meeting_pointer':
         case 'meeting_screen':
         case 'meeting_screen_signal':
+        case 'meeting_screen_annotation':
         case 'meeting_zone_lock':
         case 'meeting_zone_knock':
           handleMeetingPacket(packet);

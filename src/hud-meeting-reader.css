@@ -2054,9 +2054,107 @@
   object-fit: contain;
   background: #090c21;
 }
+.meeting-screen-annotation-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
+.meeting-screen-stage[data-annotation-mode="pointer"] .meeting-screen-annotation-canvas,
+.meeting-screen-stage[data-annotation-mode="draw"] .meeting-screen-annotation-canvas {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+.meeting-screen-pointers-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+.meeting-screen-pointer-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transform: translate(-6px, -6px);
+  will-change: transform;
+  pointer-events: none;
+  transition: transform 45ms linear;
+}
+.meeting-screen-pointer-dot-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.meeting-screen-pointer-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--pointer-color, #fabc45);
+  border: 2px solid #090c21;
+  box-shadow: 0 0 12px var(--pointer-glow, rgba(255, 185, 95, 0.72));
+  flex: none;
+}
+.meeting-screen-pointer-ring {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--pointer-glow, rgba(255, 185, 95, 0.35));
+  opacity: 0.45;
+  animation: meeting-screen-pointer-pulse 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+.meeting-screen-pointer-label {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--pointer-pill-bg, #ee9800);
+  color: var(--pointer-pill-text, #2a1700);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(9, 12, 33, 0.65);
+}
+.meeting-screen-pointer-label[hidden] {
+  display: none;
+}
+@keyframes meeting-screen-pointer-pulse {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meeting-screen-pointer-ring {
+    animation: none;
+    display: none;
+  }
+  .meeting-screen-pointer-cursor {
+    transition: none;
+  }
+}
 .meeting-screen-overlay {
   position: absolute;
   inset: 0;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2094,7 +2192,7 @@
   justify-content: center;
   padding: 0 12px;
   pointer-events: none;
-  z-index: 2;
+  z-index: 4;
 }
 .meeting-screen-autoplay-prompt[hidden] {
   display: none;
@@ -2112,6 +2210,7 @@
   min-width: 0;
 }
 .meeting-screen-primary-actions,
+.meeting-screen-annotation-controls,
 .meeting-screen-audio-controls,
 .meeting-screen-view-actions {
   display: inline-flex;
@@ -2119,6 +2218,61 @@
   align-items: center;
   gap: var(--target-gap);
   min-width: 0;
+}
+.meeting-screen-annotation-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: #151b2b;
+  border: 1px solid #3c4a46;
+}
+.meeting-screen-annotate-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--control-border);
+  background: #151b2b;
+  color: #bacac5;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.meeting-screen-annotate-btn:hover:not(:disabled) {
+  color: #ffffff;
+  background: #232a3a;
+  border-color: #44e2cd;
+}
+.meeting-screen-annotate-btn[aria-pressed="true"] {
+  background: #2dd4bf;
+  border-color: #57f1db;
+  color: #00201c;
+  font-weight: 700;
+  box-shadow: 0 0 10px rgba(45, 212, 191, 0.3);
+}
+.meeting-screen-annotate-btn[data-annotate-mode="off"][aria-pressed="true"] {
+  background: #232a3a;
+  border-color: #44e2cd;
+  color: #dce2f8;
+  box-shadow: none;
+}
+.meeting-screen-annotate-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.meeting-screen-annotate-hint {
+  color: #bacac5;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 .meeting-screen-audio-controls[hidden],
 .meeting-screen-primary-actions:not(:has(> :not([hidden]))) {

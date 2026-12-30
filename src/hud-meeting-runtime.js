@@ -20,6 +20,12 @@ import {
   MEETING_POINTER_THROTTLE_MS,
   MEETING_POLL_MAX_OPTIONS,
   MEETING_POLL_MIN_OPTIONS,
+  MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR,
+  MEETING_SCREEN_ANNOTATION_DEFAULT_STROKE_COLOR,
+  MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT,
+  MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS,
+  MEETING_SCREEN_ANNOTATION_POINTER_THROTTLE_MS,
+  MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS,
   MEETING_SCREEN_DEFAULT_FPS,
   MEETING_SCREEN_MAX_SHARERS,
   MEETING_SCREEN_MAX_VIEWERS,
@@ -43,6 +49,7 @@ import {
   parseMarkdownSlideDeck,
   validateMeetingNotesDraft,
   validateMeetingPointerCoords,
+  validateMeetingScreenAnnotation,
   validateMeetingWhiteboardItem,
   validateMeetingWhiteboardStroke,
   validatePollDraft,
@@ -60,6 +67,13 @@ import {
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { setInlineStatusState } from './inline-status.js';
 import { createKeyboard2DSurfaceController } from './meeting-keyboard-surface.js';
+import {
+  clientPointToVideoNormalized,
+  computeVideoContentRect,
+  createScreenAnnotationStore,
+  renderScreenAnnotationCanvas,
+  renderScreenPointersLayer,
+} from './meeting-screen-annotation.js';
 import { createMeetingScreenShareController } from './meeting-screen-share.js';
 import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
@@ -832,6 +846,8 @@ export function createPrivateZoneHudController({
   screenSwitcherHintEl = null,
   screenStageEl = null,
   screenVideoEl = null,
+  screenAnnotationCanvasEl = null,
+  screenPointersLayerEl = null,
   screenOverlayEl = null,
   screenOverlayTitleEl = null,
   screenOverlayDetailEl = null,
@@ -840,6 +856,9 @@ export function createPrivateZoneHudController({
   screenAudioToggleEl = null,
   screenStopBtnEl = null,
   screenForceStopBtnEl = null,
+  screenAnnotateOffEl = null,
+  screenAnnotatePointerEl = null,
+  screenAnnotateDrawEl = null,
   screenAudioControlsEl = null,
   screenAudioMuteBtnEl = null,
   screenAudioStatusEl = null,
@@ -849,6 +868,8 @@ export function createPrivateZoneHudController({
   screenFullscreenBtnEl = null,
   screenPipBtnEl = null,
   onSelectScreenShare = null,
+  getScreenAnnotationMode = () => 'off',
+  onScreenSessionChange = null,
   getSlide = null,
   getPresenter = null,
   getPoll = null,
@@ -3658,7 +3679,10 @@ export function createPrivateZoneHudController({
     if (!zone) {
       setScreenExpanded(false);
       screenAutoplayBlocked = false;
-      lastScreenSessionKey = null;
+      if (lastScreenSessionKey !== null) {
+        lastScreenSessionKey = null;
+        onScreenSessionChange?.(null);
+      }
       lastScreenZoneId = null;
       lastScreenRole = null;
       lastScreenStatus = null;
@@ -3669,6 +3693,9 @@ export function createPrivateZoneHudController({
         screenSummaryEl.textContent = translate('meeting.screenSummaryIdle');
         if (screenSummaryEl.dataset) screenSummaryEl.dataset.state = 'idle';
       }
+      if (screenStageEl?.dataset) {
+        screenStageEl.dataset.annotationMode = 'off';
+      }
       if (screenOverlayEl) {
         screenOverlayEl.setAttribute?.('role', 'status');
         screenOverlayEl.setAttribute?.('aria-live', 'polite');
@@ -3678,6 +3705,15 @@ export function createPrivateZoneHudController({
         if (screenVideoEl.srcObject !== null) {
           screenVideoEl.srcObject = null;
         }
+      }
+      for (const [mode, btn] of [
+        ['off', screenAnnotateOffEl],
+        ['pointer', screenAnnotatePointerEl],
+        ['draw', screenAnnotateDrawEl],
+      ]) {
+        if (!btn) continue;
+        btn.setAttribute?.('aria-pressed', mode === 'off' ? 'true' : 'false');
+        btn.disabled = true;
       }
       if (screenSwitcherEl) screenSwitcherEl.hidden = true;
       if (screenSharerTabsEl) screenSharerTabsEl.textContent = '';
@@ -3728,6 +3764,7 @@ export function createPrivateZoneHudController({
     if (sessionKey !== lastScreenSessionKey) {
       lastScreenSessionKey = sessionKey;
       screenAutoplayBlocked = false;
+      onScreenSessionChange?.(sessionKey);
     }
     if (!hasAudio) {
       screenAutoplayBlocked = false;
@@ -4156,6 +4193,23 @@ export function createPrivateZoneHudController({
     }
 
     const hasActiveVideo = Boolean(isLive && effectiveStream);
+    const activeAnnotationMode = hasActiveVideo ? getScreenAnnotationMode?.() || 'off' : 'off';
+    if (screenStageEl?.dataset) {
+      screenStageEl.dataset.annotationMode = activeAnnotationMode;
+    }
+    for (const [mode, btn] of [
+      ['off', screenAnnotateOffEl],
+      ['pointer', screenAnnotatePointerEl],
+      ['draw', screenAnnotateDrawEl],
+    ]) {
+      if (!btn) continue;
+      btn.setAttribute?.('aria-pressed', activeAnnotationMode === mode ? 'true' : 'false');
+      setElementDisabled(btn, !hasActiveVideo, {
+        doc: screenDoc,
+        candidates: [screenStopBtnEl, screenShareBtnEl, screenToggleEl],
+        fallback: focusWorld,
+      });
+    }
     if (screenFullscreenBtnEl) {
       const fsSupported = typeof screenStageEl?.requestFullscreen === 'function';
       const isFs = Boolean(
@@ -4619,6 +4673,12 @@ export function createPrivateZoneHudController({
     }
     if (elements.screenStageEl !== undefined) screenStageEl = elements.screenStageEl;
     if (elements.screenVideoEl !== undefined) screenVideoEl = elements.screenVideoEl;
+    if (elements.screenAnnotationCanvasEl !== undefined) {
+      screenAnnotationCanvasEl = elements.screenAnnotationCanvasEl;
+    }
+    if (elements.screenPointersLayerEl !== undefined) {
+      screenPointersLayerEl = elements.screenPointersLayerEl;
+    }
     if (elements.screenOverlayEl !== undefined) screenOverlayEl = elements.screenOverlayEl;
     if (elements.screenOverlayTitleEl !== undefined) {
       screenOverlayTitleEl = elements.screenOverlayTitleEl;
@@ -4636,6 +4696,15 @@ export function createPrivateZoneHudController({
     if (elements.screenStopBtnEl !== undefined) screenStopBtnEl = elements.screenStopBtnEl;
     if (elements.screenForceStopBtnEl !== undefined) {
       screenForceStopBtnEl = elements.screenForceStopBtnEl;
+    }
+    if (elements.screenAnnotateOffEl !== undefined) {
+      screenAnnotateOffEl = elements.screenAnnotateOffEl;
+    }
+    if (elements.screenAnnotatePointerEl !== undefined) {
+      screenAnnotatePointerEl = elements.screenAnnotatePointerEl;
+    }
+    if (elements.screenAnnotateDrawEl !== undefined) {
+      screenAnnotateDrawEl = elements.screenAnnotateDrawEl;
     }
     if (elements.screenAudioControlsEl !== undefined) {
       screenAudioControlsEl = elements.screenAudioControlsEl;
@@ -5846,6 +5915,7 @@ export function createPrivateMeetingRuntime({
   triggerMeetingPointerAction: triggerMeetingPointerActionOverride = null,
   triggerMeetingScreenAction: triggerMeetingScreenActionOverride = null,
   triggerMeetingScreenSignal: triggerMeetingScreenSignalOverride = null,
+  triggerMeetingScreenAnnotation: triggerMeetingScreenAnnotationOverride = null,
   sendMeetingActionPacket: sendMeetingActionPacketOverride = null,
   onZoneLockChange = null,
   fetchFn = typeof fetch === 'function' ? (...args) => fetch(...args) : null,
@@ -6061,6 +6131,16 @@ export function createPrivateMeetingRuntime({
       const socket = getSocket?.() ?? null;
       if (!socket || socket.readyState !== openSocketReadyState) return false;
       socket.send(JSON.stringify({ type: 'meeting_screen_signal', spotId, ...payload }));
+      return true;
+    });
+
+  const triggerMeetingScreenAnnotation =
+    triggerMeetingScreenAnnotationOverride ??
+    ((spotId, payload) => {
+      if (!spotId || !payload || typeof payload !== 'object') return false;
+      const socket = getSocket?.() ?? null;
+      if (!socket || socket.readyState !== openSocketReadyState) return false;
+      socket.send(JSON.stringify({ type: 'meeting_screen_annotation', spotId, ...payload }));
       return true;
     });
   let notesAutoSaveTimer = null;
@@ -6471,6 +6551,8 @@ export function createPrivateMeetingRuntime({
   const screenSwitcherHintEl = getElementById('meeting-screen-switcher-hint');
   const screenStageEl = getElementById('meeting-screen-stage');
   const screenVideoEl = getElementById('meeting-screen-video');
+  const screenAnnotationCanvasEl = getElementById('meeting-screen-annotation-canvas');
+  const screenPointersLayerEl = getElementById('meeting-screen-pointers-layer');
   const screenOverlayEl = getElementById('meeting-screen-overlay');
   const screenOverlayTitleEl = getElementById('meeting-screen-overlay-title');
   const screenOverlayDetailEl = getElementById('meeting-screen-overlay-detail');
@@ -6479,6 +6561,9 @@ export function createPrivateMeetingRuntime({
   const screenAudioToggleEl = getElementById('meeting-screen-audio-toggle');
   const screenStopBtnEl = getElementById('meeting-screen-stop-btn');
   const screenForceStopBtnEl = getElementById('meeting-screen-force-stop-btn');
+  const screenAnnotateOffEl = getElementById('meeting-screen-annotate-off');
+  const screenAnnotatePointerEl = getElementById('meeting-screen-annotate-pointer');
+  const screenAnnotateDrawEl = getElementById('meeting-screen-annotate-draw');
   const screenAudioControlsEl = getElementById('meeting-screen-audio-controls');
   const screenAudioMuteBtnEl = getElementById('meeting-screen-audio-mute-btn');
   const screenAudioStatusEl = getElementById('meeting-screen-audio-status');
@@ -6511,6 +6596,205 @@ export function createPrivateMeetingRuntime({
   }
 
   let controller = null;
+  const screenAnnotationStore = createScreenAnnotationStore({
+    nowFn,
+    fadeMs: MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS,
+    pointerIdleMs: MEETING_SCREEN_ANNOTATION_POINTER_IDLE_MS,
+  });
+  let screenAnnotationMode = 'off';
+  let screenAnnotationRafId = null;
+  let screenAnnotationTimerId = null;
+  let lastScreenPointerSentAt = -Infinity;
+  let localScreenPointerVisible = false;
+  let activeScreenStroke = null;
+  let screenStrokeSeq = 0;
+
+  function getActiveScreenSession() {
+    const activeZone = getActiveZone?.() ?? null;
+    if (!activeZone) return null;
+    const state = screenShare.getState();
+    const isLive =
+      state.status === 'live' || (state.role === 'presenter' && state.status === 'starting');
+    if (!isLive || !state.stream || !state.sessionId) return null;
+    if (state.spotId && state.spotId !== activeZone.id) return null;
+    return { spotId: activeZone.id, sessionId: state.sessionId, state };
+  }
+
+  function getScreenVideoContentRect() {
+    const rect = screenStageEl?.getBoundingClientRect?.() ?? null;
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      return { left: 0, top: 0, width: 0, height: 0 };
+    }
+    return computeVideoContentRect(
+      rect.width,
+      rect.height,
+      screenVideoEl?.videoWidth ?? 0,
+      screenVideoEl?.videoHeight ?? 0,
+    );
+  }
+
+  function cancelScreenAnnotationFrame() {
+    if (screenAnnotationRafId !== null) {
+      cancelAnimationFrameFn?.(screenAnnotationRafId);
+      screenAnnotationRafId = null;
+    }
+    if (screenAnnotationTimerId !== null) {
+      clearTimeoutFn?.(screenAnnotationTimerId);
+      screenAnnotationTimerId = null;
+    }
+  }
+
+  function renderScreenAnnotationsFrame(now = nowFn()) {
+    screenAnnotationRafId = null;
+    screenAnnotationTimerId = null;
+    const { hasActive } = screenAnnotationStore.prune(now);
+    const contentRect = getScreenVideoContentRect();
+    renderScreenAnnotationCanvas(
+      screenAnnotationCanvasEl,
+      screenAnnotationStore.getStrokes(now),
+      contentRect,
+      now,
+      { fadeMs: MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS },
+    );
+    renderScreenPointersLayer(
+      screenPointersLayerEl,
+      screenAnnotationStore.getPointers(now),
+      contentRect,
+    );
+    if (hasActive) {
+      scheduleScreenAnnotationFrame();
+    }
+  }
+
+  function scheduleScreenAnnotationFrame() {
+    if (screenAnnotationRafId !== null || screenAnnotationTimerId !== null) return;
+    if (typeof requestAnimationFrameFn === 'function') {
+      screenAnnotationRafId = requestAnimationFrameFn(() => {
+        renderScreenAnnotationsFrame(nowFn());
+      });
+    } else if (typeof setTimeoutFn === 'function') {
+      screenAnnotationTimerId = setTimeoutFn(() => {
+        renderScreenAnnotationsFrame(nowFn());
+      }, 32);
+    }
+  }
+
+  function hideLocalScreenPointer({ emitHide = true, spotId = null, sessionId = null } = {}) {
+    const selfId = getSelf?.()?.id ?? null;
+    const wasVisible = localScreenPointerVisible;
+    localScreenPointerVisible = false;
+    if (selfId) {
+      screenAnnotationStore.hidePointer(selfId);
+    }
+    if (emitHide && wasVisible) {
+      const active = getActiveScreenSession();
+      const targetSpotId = spotId ?? active?.spotId ?? null;
+      const targetSessionId = sessionId ?? active?.sessionId ?? null;
+      if (targetSpotId && targetSessionId) {
+        triggerMeetingScreenAnnotation?.(targetSpotId, {
+          action: 'pointer_hide',
+          sessionId: targetSessionId,
+        });
+      }
+    }
+    renderScreenAnnotationsFrame(nowFn());
+  }
+
+  function flushActiveScreenStroke({ final = false, emit = true } = {}) {
+    if (!activeScreenStroke) return;
+    const current = activeScreenStroke;
+    const pointsToSend = current.pendingPoints.slice();
+    const now = nowFn();
+    if (pointsToSend.length > 0) {
+      const lastPoint = pointsToSend[pointsToSend.length - 1];
+      current.pendingPoints = final ? [] : [lastPoint];
+      current.lastFlushAt = now;
+      if (emit) {
+        triggerMeetingScreenAnnotation?.(current.spotId, {
+          action: 'stroke',
+          sessionId: current.sessionId,
+          strokeId: current.strokeId,
+          final,
+          stroke: {
+            tool: 'pen',
+            color: current.color,
+            width: MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH,
+            points: pointsToSend,
+          },
+        });
+      }
+    }
+    if (final) {
+      screenAnnotationStore.addStrokeSegment({
+        id: current.strokeId,
+        authorId: current.authorId,
+        authorName: current.authorName,
+        stroke: {
+          color: current.color,
+          width: MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH,
+          points: current.lastPoint ? [current.lastPoint] : [],
+        },
+        final: true,
+        now,
+      });
+      if (current.pointerId !== null && current.pointerId !== undefined) {
+        try {
+          screenAnnotationCanvasEl?.releasePointerCapture?.(current.pointerId);
+        } catch {
+          // Pointer capture may already be released.
+        }
+      }
+      activeScreenStroke = null;
+      renderScreenAnnotationsFrame(now);
+    }
+  }
+
+  function clearScreenAnnotations({ resetMode = true, emitHide = false } = {}) {
+    cancelScreenAnnotationFrame();
+    if (activeScreenStroke) {
+      const { pointerId } = activeScreenStroke;
+      activeScreenStroke = null;
+      if (pointerId !== null && pointerId !== undefined) {
+        try {
+          screenAnnotationCanvasEl?.releasePointerCapture?.(pointerId);
+        } catch {
+          // Pointer capture may already be released.
+        }
+      }
+    }
+    if (emitHide && localScreenPointerVisible) {
+      const active = getActiveScreenSession();
+      if (active) {
+        triggerMeetingScreenAnnotation?.(active.spotId, {
+          action: 'pointer_hide',
+          sessionId: active.sessionId,
+        });
+      }
+    }
+    localScreenPointerVisible = false;
+    lastScreenPointerSentAt = -Infinity;
+    if (resetMode) {
+      screenAnnotationMode = 'off';
+    }
+    screenAnnotationStore.clear();
+    renderScreenAnnotationsFrame(nowFn());
+  }
+
+  function setScreenAnnotationMode(nextMode) {
+    const normalized = nextMode === 'pointer' || nextMode === 'draw' ? nextMode : 'off';
+    const active = getActiveScreenSession();
+    const targetMode = active ? normalized : 'off';
+    if (screenAnnotationMode === 'pointer' && targetMode !== 'pointer') {
+      hideLocalScreenPointer({ emitHide: true });
+    }
+    if (screenAnnotationMode === 'draw' && targetMode !== 'draw' && activeScreenStroke) {
+      flushActiveScreenStroke({ final: true, emit: Boolean(active) });
+    }
+    screenAnnotationMode = targetMode;
+    controller?.syncScreen();
+    renderScreenAnnotationsFrame(nowFn());
+  }
+
   let suppressScreenStateAnnounce = false;
   const screenShare = createMeetingScreenShareController({
     getSelfId: () => getSelf?.()?.id ?? null,
@@ -6647,6 +6931,8 @@ export function createPrivateMeetingRuntime({
     screenSwitcherHintEl,
     screenStageEl,
     screenVideoEl,
+    screenAnnotationCanvasEl,
+    screenPointersLayerEl,
     screenOverlayEl,
     screenOverlayTitleEl,
     screenOverlayDetailEl,
@@ -6655,6 +6941,9 @@ export function createPrivateMeetingRuntime({
     screenAudioToggleEl,
     screenStopBtnEl,
     screenForceStopBtnEl,
+    screenAnnotateOffEl,
+    screenAnnotatePointerEl,
+    screenAnnotateDrawEl,
     screenAudioControlsEl,
     screenAudioMuteBtnEl,
     screenAudioStatusEl,
@@ -6664,6 +6953,10 @@ export function createPrivateMeetingRuntime({
     screenFullscreenBtnEl,
     screenPipBtnEl,
     onSelectScreenShare: (sessionId) => screenShare.selectShare(sessionId),
+    getScreenAnnotationMode: () => screenAnnotationMode,
+    onScreenSessionChange: () => {
+      clearScreenAnnotations({ resetMode: true, emitHide: false });
+    },
     getScreenState: () => screenShare.getState(),
     getSlide: (spotId) => getWorld?.()?.getMeetingSlide?.(spotId) ?? null,
     getPresenter: getMeetingPresenter,
@@ -7761,6 +8054,188 @@ export function createPrivateMeetingRuntime({
     });
     screenStageEl?.ownerDocument?.addEventListener?.('fullscreenchange', () => {
       controller.syncScreen();
+      renderScreenAnnotationsFrame(nowFn());
+    });
+    screenVideoEl?.addEventListener?.('loadedmetadata', () => {
+      renderScreenAnnotationsFrame(nowFn());
+    });
+    screenVideoEl?.addEventListener?.('resize', () => {
+      renderScreenAnnotationsFrame(nowFn());
+    });
+    if (typeof ResizeObserver === 'function' && screenStageEl) {
+      const observer = new ResizeObserver(() => {
+        renderScreenAnnotationsFrame(nowFn());
+      });
+      observer.observe(screenStageEl);
+    }
+    for (const [mode, btn] of [
+      ['off', screenAnnotateOffEl],
+      ['pointer', screenAnnotatePointerEl],
+      ['draw', screenAnnotateDrawEl],
+    ]) {
+      btn?.addEventListener?.('click', () => {
+        setScreenAnnotationMode(mode);
+      });
+    }
+    screenAnnotationCanvasEl?.addEventListener?.('pointerdown', (event) => {
+      if (screenAnnotationMode !== 'draw') return;
+      if (event.button !== undefined && event.button !== 0) return;
+      const active = getActiveScreenSession();
+      const self = getSelf?.() ?? null;
+      if (!active || !self?.id) return;
+      const stageRect = screenStageEl?.getBoundingClientRect?.();
+      const coords = clientPointToVideoNormalized(
+        event.clientX,
+        event.clientY,
+        stageRect,
+        screenVideoEl?.videoWidth ?? 0,
+        screenVideoEl?.videoHeight ?? 0,
+        { clamp: false },
+      );
+      if (!coords) return;
+      event.preventDefault?.();
+      screenStrokeSeq += 1;
+      const strokeId = `${self.id}-${screenStrokeSeq}`;
+      const color = MEETING_SCREEN_ANNOTATION_DEFAULT_STROKE_COLOR;
+      const point = [coords.x, coords.y];
+      const now = nowFn();
+      activeScreenStroke = {
+        strokeId,
+        spotId: active.spotId,
+        sessionId: active.sessionId,
+        authorId: self.id,
+        authorName: self.name || '',
+        color,
+        pointerId: event.pointerId ?? null,
+        pendingPoints: [point],
+        lastPoint: point,
+        lastFlushAt: now,
+      };
+      if (event.pointerId !== undefined) {
+        try {
+          screenAnnotationCanvasEl.setPointerCapture?.(event.pointerId);
+        } catch {
+          // Ignore environments without pointer capture.
+        }
+      }
+      screenAnnotationStore.addStrokeSegment({
+        id: strokeId,
+        authorId: self.id,
+        authorName: self.name || '',
+        stroke: {
+          color,
+          width: MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH,
+          points: [point],
+        },
+        final: false,
+        now,
+      });
+      renderScreenAnnotationsFrame(now);
+    });
+    screenAnnotationCanvasEl?.addEventListener?.('pointermove', (event) => {
+      const active = getActiveScreenSession();
+      const self = getSelf?.() ?? null;
+      if (!active || !self?.id) return;
+      const stageRect = screenStageEl?.getBoundingClientRect?.();
+      if (screenAnnotationMode === 'pointer') {
+        const coords = clientPointToVideoNormalized(
+          event.clientX,
+          event.clientY,
+          stageRect,
+          screenVideoEl?.videoWidth ?? 0,
+          screenVideoEl?.videoHeight ?? 0,
+          { clamp: false },
+        );
+        if (!coords) {
+          if (localScreenPointerVisible) hideLocalScreenPointer({ emitHide: true });
+          return;
+        }
+        const now = nowFn();
+        const color = MEETING_SCREEN_ANNOTATION_DEFAULT_POINTER_COLOR;
+        localScreenPointerVisible = true;
+        screenAnnotationStore.setPointer({
+          authorId: self.id,
+          authorName: self.name || '',
+          x: coords.x,
+          y: coords.y,
+          color,
+          now,
+        });
+        renderScreenAnnotationsFrame(now);
+        if (now - lastScreenPointerSentAt >= MEETING_SCREEN_ANNOTATION_POINTER_THROTTLE_MS) {
+          lastScreenPointerSentAt = now;
+          triggerMeetingScreenAnnotation?.(active.spotId, {
+            action: 'pointer',
+            sessionId: active.sessionId,
+            x: coords.x,
+            y: coords.y,
+            color,
+          });
+        }
+        return;
+      }
+      if (screenAnnotationMode === 'draw' && activeScreenStroke) {
+        if (
+          activeScreenStroke.pointerId !== null &&
+          event.pointerId !== undefined &&
+          event.pointerId !== activeScreenStroke.pointerId
+        ) {
+          return;
+        }
+        const coords = clientPointToVideoNormalized(
+          event.clientX,
+          event.clientY,
+          stageRect,
+          screenVideoEl?.videoWidth ?? 0,
+          screenVideoEl?.videoHeight ?? 0,
+          { clamp: true },
+        );
+        if (!coords) return;
+        const last = activeScreenStroke.lastPoint;
+        if (last && Math.hypot(coords.x - last[0], coords.y - last[1]) < 0.002) return;
+        const point = [coords.x, coords.y];
+        const now = nowFn();
+        activeScreenStroke.lastPoint = point;
+        activeScreenStroke.pendingPoints.push(point);
+        screenAnnotationStore.addStrokeSegment({
+          id: activeScreenStroke.strokeId,
+          authorId: activeScreenStroke.authorId,
+          authorName: activeScreenStroke.authorName,
+          stroke: {
+            color: activeScreenStroke.color,
+            width: MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH,
+            points: [point],
+          },
+          final: false,
+          now,
+        });
+        if (
+          activeScreenStroke.pendingPoints.length >=
+            MEETING_SCREEN_ANNOTATION_MAX_POINTS_PER_SEGMENT ||
+          now - activeScreenStroke.lastFlushAt >= 80
+        ) {
+          flushActiveScreenStroke({ final: false, emit: true });
+        }
+        renderScreenAnnotationsFrame(now);
+      }
+    });
+    const finishActiveScreenStroke = (event) => {
+      if (!activeScreenStroke) return;
+      if (
+        activeScreenStroke.pointerId !== null &&
+        event?.pointerId !== undefined &&
+        event.pointerId !== activeScreenStroke.pointerId
+      ) {
+        return;
+      }
+      flushActiveScreenStroke({ final: true, emit: Boolean(getActiveScreenSession()) });
+    };
+    screenAnnotationCanvasEl?.addEventListener?.('pointerup', finishActiveScreenStroke);
+    screenAnnotationCanvasEl?.addEventListener?.('pointercancel', finishActiveScreenStroke);
+    screenAnnotationCanvasEl?.addEventListener?.('pointerleave', () => {
+      if (screenAnnotationMode === 'pointer' && localScreenPointerVisible) {
+        hideLocalScreenPointer({ emitHide: true });
+      }
     });
     screenVideoEl?.addEventListener?.('enterpictureinpicture', () => {
       controller.syncScreen();
@@ -9584,6 +10059,7 @@ export function createPrivateMeetingRuntime({
             );
           }
         } else if (packet.action === 'stop' && packet.spotId === activeZoneId) {
+          clearScreenAnnotations({ resetMode: true, emitHide: false });
           controller.syncScreen(packet.spotId, { announce: false });
           if (allowFeedback && !quietMode) {
             const isSelfStop = Boolean(
@@ -9615,12 +10091,50 @@ export function createPrivateMeetingRuntime({
             );
           }
         } else {
+          if (packet.action === 'stop') {
+            clearScreenAnnotations({ resetMode: true, emitHide: false });
+          }
           controller.syncScreen(packet.spotId, { announce: false });
         }
         return handled;
       }
       case 'meeting_screen_signal':
         return screenShare.handleSignalPacket(packet);
+      case 'meeting_screen_annotation': {
+        const active = getActiveScreenSession();
+        if (!active || packet.spotId !== active.spotId || packet.sessionId !== active.sessionId) {
+          return false;
+        }
+        const authorId = typeof packet.authorId === 'string' ? packet.authorId : '';
+        if (!authorId || blockedPeers?.has?.(authorId)) return false;
+        const validated = validateMeetingScreenAnnotation(packet);
+        if (!validated.ok) return false;
+        const now = Number.isFinite(receivedAt) ? receivedAt : nowFn();
+        const authorName = resolveMeetingActorName(packet.authorName, authorId, others, self);
+        if (validated.action === 'pointer') {
+          screenAnnotationStore.setPointer({
+            authorId,
+            authorName,
+            x: validated.x,
+            y: validated.y,
+            color: validated.color,
+            now,
+          });
+        } else if (validated.action === 'pointer_hide') {
+          screenAnnotationStore.hidePointer(authorId);
+        } else if (validated.action === 'stroke') {
+          screenAnnotationStore.addStrokeSegment({
+            id: validated.strokeId,
+            authorId,
+            authorName,
+            stroke: validated.stroke,
+            final: validated.final,
+            now,
+          });
+        }
+        renderScreenAnnotationsFrame(now);
+        return true;
+      }
       default:
         return false;
     }
@@ -9672,6 +10186,7 @@ export function createPrivateMeetingRuntime({
     cancelNotesAutoSave();
     cancelPendingPointerRender();
     clearAllPointerStaleTimers();
+    clearScreenAnnotations({ resetMode: true, emitHide: false });
     screenShare.reset();
     clearActiveBoardStroke();
     releaseSlidePointerCapture();
@@ -9730,6 +10245,9 @@ export function createPrivateMeetingRuntime({
         });
       }
       if (peerId) {
+        if (screenAnnotationStore.removeAuthor(peerId)) {
+          renderScreenAnnotationsFrame(nowFn());
+        }
         for (const [spotId, spotMap] of incomingZoneKnocks.entries()) {
           for (const [knockId, knock] of [...spotMap.entries()]) {
             if (knock.requesterId === peerId) spotMap.delete(knockId);
@@ -9745,6 +10263,7 @@ export function createPrivateMeetingRuntime({
       if (prevZoneId !== nextZoneId) {
         if (prevZoneId) {
           flushNotesDraftForZone(prevZoneId);
+          clearScreenAnnotations({ resetMode: true, emitHide: false });
           screenShare.handleZoneExit(prevZoneId);
           if (localPointerEnabled) {
             disableLocalPointer({ emitHide: true, spotId: prevZoneId });
@@ -9771,6 +10290,7 @@ export function createPrivateMeetingRuntime({
     },
     collapsePanels: (options) => {
       clearActiveBoardStroke();
+      clearScreenAnnotations({ resetMode: true, emitHide: true });
       if (localPointerEnabled) disableLocalPointer({ emitHide: true });
       controller.collapsePanels(options);
     },
