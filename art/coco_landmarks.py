@@ -422,12 +422,16 @@ def district(mesh, collection, inst_col, materials, archetypes):
                                   name_prefix='BelfryCasa', room_label='Belfry Court Casa')
             cypress(mesh, s * (7.32 + i * 5.05), 105.55, 2.7, 4.4 + i % 2 * 1.5)
         for i in range(6):
-            flowers(mesh, s * (6.45 + 1.02 * i), 92.81, 0.95, 0.31, 22)
+            flowers(mesh, s * (6.45 + 1.02 * i), 91.45, 0.95, 0.31, 22)
 
     # Connect West & East Lantern Balconies with a magical glowing Sky-Bridge right over Lantern Street!
     deck(mesh, 'Lantern Balcony', -10.0, 10.0, 54.8, 58.2, 9.0, pave=True)
     rail(mesh, -9.96, 54.84, 9.96, 54.84, 9.0, lamp_color='neon-gold')
     rail(mesh, -9.96, 58.16, 9.96, 58.16, 9.0, lamp_color='fuchsia')
+    for side in (-1, 1):
+        mesh.box(side * 3.68, 56.5, 9.0 + 0.61, 0.42, 0.44, 1.22, 'bronze')
+        mesh.box(side * 3.68, 56.5, 9.0 + 0.11, 0.54, 0.54, 0.22, 'basalt')
+        mesh.box(side * 3.68, 56.5, 9.0 + 1.20, 0.48, 0.48, 0.12, 'gold')
     arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.6, 2.9, 0.24, 0.34, 'bronze', segs=12)
     arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.48, 2.78, 0.08, 0.14, 'neon-gold', segs=12)
     place_bench(inst_col, mesh.layout, archetypes, 'balcony-bridge-w', 'Lantern Sky-Bridge Bench West',
@@ -838,8 +842,8 @@ def grand_central_station(
             # Multi-level ornate side galleries / balconies inside the station (Images 5, 7!)
             if i < 8:
                 for gz in (z + 4.4, z + 8.4):
-                    mesh.box(cx + side * (hw - 1.8), ry + 2.75, gz, 2.4, 5.4, 0.24, 'iron')
-                    mesh.box(cx + side * (hw - 3.0), ry + 2.75, gz + 0.52, 0.12, 5.4, 0.9, 'bronze')
+                    mesh.box(cx + side * (hw - 1.8), ry + 2.75, gz - 0.12, 2.4, 5.4, 0.24, 'iron')
+                    mesh.box(cx + side * (hw - 3.0), ry + 2.75, gz + 0.47, 0.12, 5.4, 0.94, 'bronze')
                     mesh.box(cx + side * (hw - 2.9), ry + 2.75, gz + 1.02, 0.14, 5.4, 0.10, 'amber')
         # Vaulted iron arch ribs overhead
         arch(mesh, frame(cx, ry, 0), 0, z + vault_h, hw - 0.6, 10.5, 0.45, 0.52, 'iron', segs=14)
@@ -866,9 +870,9 @@ def grand_central_station(
 
     # Overhead Golden Clock Pedestrian Bridge spanning the tracks (Images 5 & 7!)
     bz = z + 5.8
-    mesh.box(cx, cy, bz, hw * 2 - 2.0, 3.2, 0.42, 'iron')
+    mesh.box(cx, cy, bz - 0.21, hw * 2 - 2.0, 3.2, 0.42, 'iron')
     for sy in (-1.55, 1.55):
-        mesh.box(cx, cy + sy, bz + 0.55, hw * 2 - 2.0, 0.12, 0.95, 'bronze')
+        mesh.box(cx, cy + sy, bz + 0.49, hw * 2 - 2.0, 0.12, 0.98, 'bronze')
         mesh.box(cx, cy + sy, bz + 1.05, hw * 2 - 2.0, 0.14, 0.12, 'neon-gold')
     # Iconic Giant Glowing Station Clock suspended from center of bridge!
     mesh.drum(cx, cy - 1.85, bz + 0.8, 1.55, 0.35, 1.55, 'bronze', 12)
@@ -1256,6 +1260,11 @@ def cenote_cave(mesh, cx=-82.0, cy=165.0, z=5.4):
     for ry in (cy - 9.2, cy - 6.0, cy + 6.0, cy + 9.2):
         arch(mesh, frame(cx, ry, 0), 0, z, 9.2, 7.8, 1.35, 3.2, 'basalt', segs=10)
     # Raised central lantern vault overhead spanning cleanly across West/East openings (spring at z+4.2!)
+    # Side basalt piers outside the [cy-2.2, cy+2.2] west/east portal openings + springer beams supporting central vault arches
+    for side in (-1, 1):
+        for py_pier in (cy - 3.4, cy + 3.4):
+            mesh.box(cx + side * 9.65, py_pier, z + 2.15, 1.50, 1.40, 4.30, 'basalt')
+        mesh.box(cx + side * 9.65, cy, z + 4.25, 1.50, 8.20, 0.60, 'basalt')
     for ry in (cy - 1.8, cy + 1.8):
         arch(mesh, frame(cx, ry, 0), 0, z + 4.2, 9.2, 4.6, 1.15, 3.4, 'basalt', segs=10)
         arch(mesh, frame(cx, ry, 0), 0, z + 4.1, 8.9, 4.4, 0.14, 0.22, 'aqua', segs=10)
