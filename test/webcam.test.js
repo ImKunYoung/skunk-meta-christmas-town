@@ -10,12 +10,14 @@ import {
   WEBCAM_DEFAULT_HEIGHT,
   WEBCAM_DEFAULT_MAX_BITRATE_BPS,
   WEBCAM_DEFAULT_WIDTH,
+  WEBCAM_ICE_CANDIDATE_MAX_LENGTH,
   WEBCAM_LOW_BW_FPS,
   WEBCAM_LOW_BW_HEIGHT,
   WEBCAM_LOW_BW_MAX_BITRATE_BPS,
   WEBCAM_LOW_BW_WIDTH,
   WEBCAM_MAX_REMOTE_DESKTOP,
   WEBCAM_MAX_REMOTE_NARROW,
+  WEBCAM_SDP_MAX_LENGTH,
 } from '../shared/webcam.js';
 import {
   buildWebcamConstraints,
@@ -250,15 +252,47 @@ test('shared/webcam validates camera_state and WebRTC signaling payloads', () =>
   assert.equal(validOffer.targetId, peerId);
   assert.equal(validOffer.type, 'rtc_offer');
 
-  assert.equal(
+  assert.deepEqual(
     validateWebcamRtcSignal({
       type: 'rtc_offer',
       targetId: peerId,
       sdp: { type: 'offer', sdp: '' },
-    }).ok,
-    false,
+    }),
+    { ok: false, error: 'signal_sdp_size_invalid' },
   );
-  assert.equal(
+  assert.deepEqual(
+    validateWebcamRtcSignal({
+      type: 'rtc_offer',
+      targetId: peerId,
+      sdp: null,
+    }),
+    { ok: false, error: 'signal_sdp_invalid' },
+  );
+  assert.deepEqual(
+    validateWebcamRtcSignal({
+      type: 'rtc_offer',
+      targetId: peerId,
+      sdp: { type: 'answer', sdp: 'v=0' },
+    }),
+    { ok: false, error: 'signal_sdp_invalid' },
+  );
+  assert.deepEqual(
+    validateWebcamRtcSignal({
+      type: 'rtc_answer',
+      targetId: peerId,
+      sdp: { type: 'answer', sdp: 42 },
+    }),
+    { ok: false, error: 'signal_sdp_invalid' },
+  );
+  assert.deepEqual(
+    validateWebcamRtcSignal({
+      type: 'rtc_answer',
+      targetId: peerId,
+      sdp: { type: 'answer', sdp: 'a'.repeat(WEBCAM_SDP_MAX_LENGTH + 1) },
+    }),
+    { ok: false, error: 'signal_sdp_size_invalid' },
+  );
+  assert.deepEqual(
     validateWebcamRtcSignal({
       type: 'rtc_ice',
       targetId: peerId,
@@ -267,12 +301,66 @@ test('shared/webcam validates camera_state and WebRTC signaling payloads', () =>
         sdpMid: '0',
         sdpMLineIndex: 0,
       },
-    }).ok,
-    true,
+    }),
+    {
+      ok: true,
+      type: 'rtc_ice',
+      targetId: peerId,
+      candidate: {
+        candidate: 'candidate:1 1 UDP 1 127.0.0.1 9999 typ host',
+        sdpMid: '0',
+        sdpMLineIndex: 0,
+      },
+    },
   );
-  assert.equal(
-    validateWebcamRtcSignal({ type: 'rtc_ice', targetId: peerId, candidate: {} }).ok,
-    false,
+  assert.deepEqual(
+    validateWebcamRtcSignal({
+      type: 'rtc_ice',
+      targetId: peerId,
+      candidate: null,
+    }),
+    {
+      ok: true,
+      type: 'rtc_ice',
+      targetId: peerId,
+      candidate: null,
+    },
+  );
+  assert.deepEqual(validateWebcamRtcSignal({ type: 'rtc_ice', targetId: peerId, candidate: {} }), {
+    ok: false,
+    error: 'signal_ice_size_invalid',
+  });
+  assert.deepEqual(
+    validateWebcamRtcSignal({
+      type: 'rtc_ice',
+      targetId: peerId,
+      candidate: { candidate: 'c'.repeat(WEBCAM_ICE_CANDIDATE_MAX_LENGTH + 1) },
+    }),
+    { ok: false, error: 'signal_ice_size_invalid' },
+  );
+  assert.deepEqual(
+    validateWebcamRtcSignal({
+      type: 'rtc_ice',
+      targetId: peerId,
+      candidate: 'not-an-object',
+    }),
+    { ok: false, error: 'signal_ice_invalid' },
+  );
+  assert.deepEqual(
+    validateWebcamRtcSignal({
+      type: 'rtc_ice',
+      targetId: peerId,
+      candidate: { candidate: 'candidate:1', sdpMid: 'm'.repeat(65) },
+    }),
+    { ok: false, error: 'signal_ice_invalid' },
+  );
+  assert.deepEqual(
+    validateWebcamRtcSignal({
+      type: 'rtc_ice',
+      targetId: peerId,
+      candidate: { candidate: 'candidate:1', sdpMLineIndex: 33 },
+    }),
+    { ok: false, error: 'signal_ice_invalid' },
   );
 });
 

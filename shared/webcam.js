@@ -1,3 +1,5 @@
+import { validateIceCandidatePayload, validateSdpPayload } from './webrtc-signal.js';
+
 const PEER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const WEBCAM_DEFAULT_WIDTH = 640;
@@ -52,69 +54,31 @@ export function validateWebcamRtcSignal(message) {
   }
 
   if (message.type === 'rtc_offer' || message.type === 'rtc_answer') {
-    const expectedSdpType = message.type === 'rtc_offer' ? 'offer' : 'answer';
-    const rawSdp = message.sdp;
-    if (!rawSdp || typeof rawSdp !== 'object') {
-      return { ok: false, error: 'signal_sdp_invalid' };
-    }
-    if (rawSdp.type !== expectedSdpType || typeof rawSdp.sdp !== 'string') {
-      return { ok: false, error: 'signal_sdp_invalid' };
-    }
-    if (rawSdp.sdp.length === 0 || rawSdp.sdp.length > WEBCAM_SDP_MAX_LENGTH) {
-      return { ok: false, error: 'signal_sdp_size_invalid' };
+    const validatedSdp = validateSdpPayload(message.sdp, {
+      expectedType: message.type === 'rtc_offer' ? 'offer' : 'answer',
+      maxLength: WEBCAM_SDP_MAX_LENGTH,
+    });
+    if (!validatedSdp.ok) {
+      return validatedSdp;
     }
     return {
       ok: true,
       type: message.type,
       targetId,
-      sdp: { type: expectedSdpType, sdp: rawSdp.sdp },
+      sdp: validatedSdp.sdp,
     };
   }
 
-  const rawCandidate = message.candidate;
-  if (rawCandidate === null) {
-    return {
-      ok: true,
-      type: 'rtc_ice',
-      targetId,
-      candidate: null,
-    };
-  }
-  if (!rawCandidate || typeof rawCandidate !== 'object') {
-    return { ok: false, error: 'signal_ice_invalid' };
-  }
-  if (
-    typeof rawCandidate.candidate !== 'string' ||
-    rawCandidate.candidate.length > WEBCAM_ICE_CANDIDATE_MAX_LENGTH
-  ) {
-    return { ok: false, error: 'signal_ice_size_invalid' };
-  }
-  let sdpMid = null;
-  if (rawCandidate.sdpMid !== undefined && rawCandidate.sdpMid !== null) {
-    if (typeof rawCandidate.sdpMid !== 'string' || rawCandidate.sdpMid.length > 64) {
-      return { ok: false, error: 'signal_ice_invalid' };
-    }
-    sdpMid = rawCandidate.sdpMid;
-  }
-  let sdpMLineIndex = null;
-  if (rawCandidate.sdpMLineIndex !== undefined && rawCandidate.sdpMLineIndex !== null) {
-    if (
-      !Number.isInteger(rawCandidate.sdpMLineIndex) ||
-      rawCandidate.sdpMLineIndex < 0 ||
-      rawCandidate.sdpMLineIndex > 32
-    ) {
-      return { ok: false, error: 'signal_ice_invalid' };
-    }
-    sdpMLineIndex = rawCandidate.sdpMLineIndex;
+  const validatedCandidate = validateIceCandidatePayload(message.candidate, {
+    maxLength: WEBCAM_ICE_CANDIDATE_MAX_LENGTH,
+  });
+  if (!validatedCandidate.ok) {
+    return validatedCandidate;
   }
   return {
     ok: true,
     type: 'rtc_ice',
     targetId,
-    candidate: {
-      candidate: rawCandidate.candidate,
-      sdpMid,
-      sdpMLineIndex,
-    },
+    candidate: validatedCandidate.candidate,
   };
 }

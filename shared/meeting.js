@@ -1,3 +1,5 @@
+import { validateIceCandidatePayload, validateSdpPayload } from './webrtc-signal.js';
+
 export const MEETING_POLL_QUESTION_MAX_LENGTH = 120;
 export const MEETING_POLL_OPTION_MAX_LENGTH = 60;
 export const MEETING_POLL_MIN_OPTIONS = 2;
@@ -1094,75 +1096,35 @@ export function validateMeetingScreenSignal(message) {
     return { ok: false, error: 'signal_type_invalid' };
   }
   if (signalType === 'offer' || signalType === 'answer') {
-    const rawSdp = message.sdp;
-    if (!rawSdp || typeof rawSdp !== 'object') {
-      return { ok: false, error: 'signal_sdp_invalid' };
-    }
-    if (rawSdp.type !== signalType) {
-      return { ok: false, error: 'signal_sdp_type_mismatch' };
-    }
-    if (
-      typeof rawSdp.sdp !== 'string' ||
-      rawSdp.sdp.length === 0 ||
-      rawSdp.sdp.length > MEETING_SCREEN_SDP_MAX_LENGTH
-    ) {
-      return { ok: false, error: 'signal_sdp_size_invalid' };
+    const validatedSdp = validateSdpPayload(message.sdp, {
+      expectedType: signalType,
+      maxLength: MEETING_SCREEN_SDP_MAX_LENGTH,
+      typeMismatchError: 'signal_sdp_type_mismatch',
+      nonStringError: 'signal_sdp_size_invalid',
+    });
+    if (!validatedSdp.ok) {
+      return validatedSdp;
     }
     return {
       ok: true,
       targetId,
       sessionId,
       signalType,
-      sdp: { type: signalType, sdp: rawSdp.sdp },
+      sdp: validatedSdp.sdp,
     };
   }
-  const rawCandidate = message.candidate;
-  if (rawCandidate === null) {
-    return {
-      ok: true,
-      targetId,
-      sessionId,
-      signalType: 'ice',
-      candidate: null,
-    };
-  }
-  if (!rawCandidate || typeof rawCandidate !== 'object') {
-    return { ok: false, error: 'signal_ice_invalid' };
-  }
-  if (
-    typeof rawCandidate.candidate !== 'string' ||
-    rawCandidate.candidate.length > MEETING_SCREEN_ICE_CANDIDATE_MAX_LENGTH
-  ) {
-    return { ok: false, error: 'signal_ice_size_invalid' };
-  }
-  let sdpMid = null;
-  if (rawCandidate.sdpMid !== undefined && rawCandidate.sdpMid !== null) {
-    if (typeof rawCandidate.sdpMid !== 'string' || rawCandidate.sdpMid.length > 64) {
-      return { ok: false, error: 'signal_ice_invalid' };
-    }
-    sdpMid = rawCandidate.sdpMid;
-  }
-  let sdpMLineIndex = null;
-  if (rawCandidate.sdpMLineIndex !== undefined && rawCandidate.sdpMLineIndex !== null) {
-    if (
-      !Number.isInteger(rawCandidate.sdpMLineIndex) ||
-      rawCandidate.sdpMLineIndex < 0 ||
-      rawCandidate.sdpMLineIndex > 32
-    ) {
-      return { ok: false, error: 'signal_ice_invalid' };
-    }
-    sdpMLineIndex = rawCandidate.sdpMLineIndex;
+  const validatedCandidate = validateIceCandidatePayload(message.candidate, {
+    maxLength: MEETING_SCREEN_ICE_CANDIDATE_MAX_LENGTH,
+  });
+  if (!validatedCandidate.ok) {
+    return validatedCandidate;
   }
   return {
     ok: true,
     targetId,
     sessionId,
     signalType: 'ice',
-    candidate: {
-      candidate: rawCandidate.candidate,
-      sdpMid,
-      sdpMLineIndex,
-    },
+    candidate: validatedCandidate.candidate,
   };
 }
 

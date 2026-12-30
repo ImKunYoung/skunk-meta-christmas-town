@@ -74,30 +74,52 @@ test('shared/meeting.js validates screen share actions, SDP/ICE signals, bitrate
   assert.equal(validOffer.ok, true);
   assert.equal(validOffer.signalType, 'offer');
 
+  // Missing/non-object SDP rejected
+  assert.deepEqual(
+    validateMeetingScreenSignal({
+      targetId: 'peer-2',
+      sessionId: 'sess-1',
+      signalType: 'offer',
+      sdp: null,
+    }),
+    { ok: false, error: 'signal_sdp_invalid' },
+  );
+
   // Mismatched SDP type rejected
-  assert.equal(
+  assert.deepEqual(
     validateMeetingScreenSignal({
       targetId: 'peer-2',
       sessionId: 'sess-1',
       signalType: 'offer',
       sdp: { type: 'answer', sdp: 'v=0' },
-    }).ok,
-    false,
+    }),
+    { ok: false, error: 'signal_sdp_type_mismatch' },
+  );
+
+  // Non-string SDP rejected with signal_sdp_size_invalid
+  assert.deepEqual(
+    validateMeetingScreenSignal({
+      targetId: 'peer-2',
+      sessionId: 'sess-1',
+      signalType: 'answer',
+      sdp: { type: 'answer', sdp: 123 },
+    }),
+    { ok: false, error: 'signal_sdp_size_invalid' },
   );
 
   // Oversized SDP rejected
-  assert.equal(
+  assert.deepEqual(
     validateMeetingScreenSignal({
       targetId: 'peer-2',
       sessionId: 'sess-1',
       signalType: 'offer',
       sdp: { type: 'offer', sdp: 'a'.repeat(MEETING_SCREEN_SDP_MAX_LENGTH + 1) },
-    }).ok,
-    false,
+    }),
+    { ok: false, error: 'signal_sdp_size_invalid' },
   );
 
   // Valid ICE candidate & null end-of-candidates
-  assert.equal(
+  assert.deepEqual(
     validateMeetingScreenSignal({
       targetId: 'peer-2',
       sessionId: 'sess-1',
@@ -107,28 +129,73 @@ test('shared/meeting.js validates screen share actions, SDP/ICE signals, bitrate
         sdpMid: '0',
         sdpMLineIndex: 0,
       },
-    }).ok,
-    true,
+    }),
+    {
+      ok: true,
+      targetId: 'peer-2',
+      sessionId: 'sess-1',
+      signalType: 'ice',
+      candidate: {
+        candidate: 'candidate:1 1 udp 2122260223 127.0.0.1 54321 typ host',
+        sdpMid: '0',
+        sdpMLineIndex: 0,
+      },
+    },
   );
-  assert.equal(
+  assert.deepEqual(
     validateMeetingScreenSignal({
       targetId: 'peer-2',
       sessionId: 'sess-1',
       signalType: 'ice',
       candidate: null,
-    }).ok,
-    true,
+    }),
+    {
+      ok: true,
+      targetId: 'peer-2',
+      sessionId: 'sess-1',
+      signalType: 'ice',
+      candidate: null,
+    },
   );
 
   // Oversized ICE candidate rejected
-  assert.equal(
+  assert.deepEqual(
     validateMeetingScreenSignal({
       targetId: 'peer-2',
       sessionId: 'sess-1',
       signalType: 'ice',
       candidate: { candidate: 'c'.repeat(MEETING_SCREEN_ICE_CANDIDATE_MAX_LENGTH + 1) },
-    }).ok,
-    false,
+    }),
+    { ok: false, error: 'signal_ice_size_invalid' },
+  );
+
+  // Invalid ICE candidate shape / sdpMid / sdpMLineIndex rejected
+  assert.deepEqual(
+    validateMeetingScreenSignal({
+      targetId: 'peer-2',
+      sessionId: 'sess-1',
+      signalType: 'ice',
+      candidate: 'bad',
+    }),
+    { ok: false, error: 'signal_ice_invalid' },
+  );
+  assert.deepEqual(
+    validateMeetingScreenSignal({
+      targetId: 'peer-2',
+      sessionId: 'sess-1',
+      signalType: 'ice',
+      candidate: { candidate: 'candidate:1', sdpMid: 'm'.repeat(65) },
+    }),
+    { ok: false, error: 'signal_ice_invalid' },
+  );
+  assert.deepEqual(
+    validateMeetingScreenSignal({
+      targetId: 'peer-2',
+      sessionId: 'sess-1',
+      signalType: 'ice',
+      candidate: { candidate: 'candidate:1', sdpMLineIndex: -1 },
+    }),
+    { ok: false, error: 'signal_ice_invalid' },
   );
 
   // Adaptive per-viewer bitrate scaling
