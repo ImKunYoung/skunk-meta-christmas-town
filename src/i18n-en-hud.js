@@ -32,6 +32,7 @@ export const MESSAGES_EN_HUD = {
   'presence.clear4h': '4 hours',
   'presence.clearToday': 'Today',
   'presence.clearsIn': 'Clears in {remaining}',
+  'presence.clearArmedHint': 'Starts when you set a status',
   'presence.badgeAriaWithRemaining': 'Status: {status}, clears in {remaining}',
   'presence.autoClearedAnnounced': 'Status cleared — now Active',
   'presence.busyNotice':
