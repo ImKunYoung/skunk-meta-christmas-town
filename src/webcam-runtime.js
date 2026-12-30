@@ -1,4 +1,10 @@
+import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
 import { normalizeWebcamBlurMode } from '../shared/webcam.js';
+import {
+  computePeerVoiceRange,
+  DEFAULT_PRIVATE_VOICE_ZONES,
+  DEFAULT_SPOTLIGHT_VOICE_ZONES,
+} from './voice-range.js';
 import { getWebcamVideoProfile, openWebcamStream, stopWebcamStream } from './webcam.js';
 import { createWebcamBubblesHudController } from './webcam-bubbles-hud.js';
 import { createProximityWebcamController } from './webcam-rtc.js';
@@ -51,6 +57,7 @@ export function createWebcamRuntime({
   announcer,
   t,
   doc,
+  computeRange = computePeerVoiceRange,
 }) {
   let settingsPreviewRawStream = null;
   let settingsPreviewBlurProcessor = null;
@@ -59,6 +66,8 @@ export function createWebcamRuntime({
   let settingsErrorKey = null;
   let settingsPreviewGen = 0;
   let bubblesHud = null;
+  let activeRangeByPeer = null;
+  let activeSelfZone;
 
   function hideRecovery() {
     if (!cameraRecovery) return;
@@ -97,6 +106,7 @@ export function createWebcamRuntime({
     isCamerasLockedForSelf,
     sendCameraState,
     sendRtcSignal,
+    computeRange,
     onStateChange: () => {
       onButtonSync?.();
       if (rtc.enabled) {
@@ -106,7 +116,11 @@ export function createWebcamRuntime({
         }
       }
       renderBlurButtons();
-      bubblesHud?.sync();
+      bubblesHud?.sync(
+        activeRangeByPeer
+          ? { rangeByPeer: activeRangeByPeer, selfZone: activeSelfZone }
+          : undefined,
+      );
     },
     onError: (reason) => {
       if (reason === 'locked') {
@@ -167,6 +181,7 @@ export function createWebcamRuntime({
     },
     t,
     doc,
+    computeRange,
   });
 
   function renderSettingsUI() {
@@ -397,10 +412,48 @@ export function createWebcamRuntime({
     }
   }
 
-  narrowWebcamQuery?.addEventListener?.('change', () => {
-    rtc.reconcilePeers();
-    bubblesHud.sync();
-  });
+  function computeSharedRange() {
+    const self = getSelf?.() ?? null;
+    if (!self || !others || isQuietMode?.()) {
+      return { rangeByPeer: null, selfZone: undefined };
+    }
+    const voice = getVoice?.() ?? null;
+    const selfZone = resolvePrivateVoiceZone(self, DEFAULT_PRIVATE_VOICE_ZONES);
+    const selfSpotlight = resolveSpotlightVoiceZone(self, DEFAULT_SPOTLIGHT_VOICE_ZONES);
+    const rangeOpts = {
+      zones: DEFAULT_PRIVATE_VOICE_ZONES,
+      selfZone,
+      spotlightZones: DEFAULT_SPOTLIGHT_VOICE_ZONES,
+      selfSpotlight,
+    };
+    const rangeByPeer = new Map();
+    const localEnabled = Boolean(rtc.enabled);
+    for (const peer of others.values()) {
+      if (!peer || peer.id === self.id) continue;
+      if (!localEnabled && peer.camera !== true) continue;
+      if (blockedPeers?.has?.(peer.id)) continue;
+      if (voice?.isPeerMuted?.(peer.id)) continue;
+      rangeByPeer.set(peer.id, computeRange(self, peer, rangeOpts));
+    }
+    return { rangeByPeer, selfZone };
+  }
+
+  function syncProximity() {
+    const { rangeByPeer, selfZone } = computeSharedRange();
+    const prevRangeByPeer = activeRangeByPeer;
+    const prevSelfZone = activeSelfZone;
+    activeRangeByPeer = rangeByPeer;
+    activeSelfZone = selfZone;
+    try {
+      rtc.reconcilePeers({ rangeByPeer });
+      bubblesHud.sync({ rangeByPeer, selfZone });
+    } finally {
+      activeRangeByPeer = prevRangeByPeer;
+      activeSelfZone = prevSelfZone;
+    }
+  }
+
+  narrowWebcamQuery?.addEventListener?.('change', syncProximity);
 
   return {
     rtc,
@@ -412,10 +465,7 @@ export function createWebcamRuntime({
     handleDeviceChange,
     handleBlurModeChange,
     handleLowBandwidthChange,
-    syncProximity() {
-      rtc.reconcilePeers();
-      bubblesHud.sync();
-    },
+    syncProximity,
     refreshLocale() {
       bubblesHud.refreshLocale();
       renderSettingsUI();

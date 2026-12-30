@@ -1106,6 +1106,7 @@ export function createHudSession(bridge) {
   const narrowWebcamQuery = window.matchMedia?.('(max-width: 768px)') ?? null;
   let webcamRuntime = null;
   let webcamRuntimePromise = null;
+  let webcamProximityDirty = false;
 
   function updateCameraButton() {
     if (!cameraButton) return;
@@ -1207,7 +1208,14 @@ export function createHudSession(bridge) {
     return webcamRuntimePromise;
   }
 
+  function markWebcamProximityDirty() {
+    if (!self) return;
+    if (!webcamRuntime && !webcamRuntimePromise) return;
+    webcamProximityDirty = true;
+  }
+
   function syncWebcamProximity() {
+    webcamProximityDirty = false;
     if (!self) return;
     if (!webcamRuntime) {
       for (const peer of others.values()) {
@@ -9792,6 +9800,7 @@ export function createHudSession(bridge) {
     setRespawnEnabled(true);
     cocoAudio.suspend();
     pendingVoiceLoadError = null;
+    webcamProximityDirty = false;
     webcamRuntime?.reset({ notifyServer: false });
     stopArrivalCameraPreview({ clearError: true });
     resetArrivalJoinCameraOff();
@@ -10170,7 +10179,7 @@ export function createHudSession(bridge) {
             wayfinding?.handleRemoteMove(remote);
             scheduleRosterRefresh();
             districtMap?.markVisitorDirty(packet.id);
-            syncWebcamProximity();
+            markWebcamProximityDirty();
           }
           world.update(packet);
           break;
@@ -10194,7 +10203,7 @@ export function createHudSession(bridge) {
           }
           if (updated) {
             scheduleRosterRefresh();
-            syncWebcamProximity();
+            markWebcamProximityDirty();
           }
           break;
         }
@@ -12241,7 +12250,9 @@ export function createHudSession(bridge) {
         shouldCheckInteractions: (now) => {
           if (now - lastInteractionCheck >= 150) {
             lastInteractionCheck = now;
-            syncWebcamProximity();
+            if (webcamProximityDirty || webcamRuntime) {
+              syncWebcamProximity();
+            }
             return true;
           }
           return false;
