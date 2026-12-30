@@ -161,7 +161,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
   </div>
   <div id="meeting-screen-body" class="meeting-screen-body" role="tabpanel" aria-labelledby="meeting-screen-toggle" hidden>
     <div class="meeting-screen-meta-row reflow-row">
-      <span id="meeting-screen-live-pill" class="meeting-screen-live-pill" data-state="idle">
+      <span id="meeting-screen-live-pill" class="meeting-screen-live-pill" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
         <span class="meeting-screen-live-dot" aria-hidden="true"></span>
         <span id="meeting-screen-live-label" data-i18n="meeting.screenStatusIdle">Ready</span>
       </span>
@@ -173,7 +173,7 @@ export const MEETING_SLIDE_READER_HTML = `<div id="meeting-slide-reader" class="
     </div>
     <div id="meeting-screen-stage" class="meeting-screen-stage" data-state="idle">
       <video id="meeting-screen-video" class="meeting-screen-video" autoplay playsinline muted aria-label="Live shared screen video" data-i18n-aria-label="meeting.screenVideoAria"></video>
-      <div id="meeting-screen-overlay" class="meeting-screen-overlay" data-state="idle">
+      <div id="meeting-screen-overlay" class="meeting-screen-overlay" role="status" aria-live="polite" aria-atomic="true" data-state="idle">
         <p id="meeting-screen-overlay-title" class="meeting-screen-overlay-title" data-i18n="meeting.screenIdleTitle">Share your screen, window, or browser tab</p>
         <p id="meeting-screen-overlay-detail" class="meeting-screen-overlay-detail" data-i18n="meeting.screenIdleDetail">Live peer-to-peer video stays direct between participants in this meeting spot.</p>
       </div>

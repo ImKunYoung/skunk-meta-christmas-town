@@ -973,6 +973,7 @@ export const MESSAGES_EN_HUD = {
   'meeting.screenStoppedToast': '{name} stopped sharing their screen.',
   'meeting.screenHostStoppedToast': 'The room host stopped the screen share.',
   'meeting.screenStartedAnnounce': '{name} started sharing their screen.',
+  'meeting.screenLocalStartedAnnounce': 'Screen sharing started.',
   'meeting.screenStoppedAnnounce': 'Screen sharing ended.',
   'toast.stoodUpTitle': 'You stood up',
   'toast.stoodUpDetail': 'Continue exploring the city of lights!',
