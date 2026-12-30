@@ -829,6 +829,13 @@ export default defineConfig({
               // and lazy-loaded HDRLoader stays in its own async chunk.
               test: /node_modules[\\/]three[\\/](?!examples[\\/]jsm[\\/]loaders[\\/]HDRLoader\.js)/,
             },
+            {
+              name: 'navigation-shared',
+              // Keep shared navigation helpers and movement constants together so lazy
+              // navigation-core and hud-session chunks do not pull entry index-* into a cycle
+              // that splits navigation-client out of the entry bundle.
+              test: /shared[\\/](?:navigation-shared|movement-constants)\.js$/,
+            },
           ],
         },
       },

@@ -1,6 +1,7 @@
 import './style.css';
 import districtKoUrl from 'virtual:district-ko-url';
 import { parseInviteSearch } from '../shared/invite-parse.js';
+import { MAX_FRAME_STEP_SECONDS } from '../shared/movement-constants.js';
 import { loadDistrictArrival, loadDistrictNav, regionAt, spots } from '../shared/navigation.js';
 import {
   DEFAULT_ROOM_ID,
@@ -1983,7 +1984,6 @@ document.addEventListener('visibilitychange', () => {
 // The server rejects any single move beyond its accumulated credit (MAX_CREDIT 1.15 units,
 // refilled at RUN_SPEED + 0.3 per second). Allowing up to 0.21 s per frame keeps movement
 // within that budget while still advancing at full speed when frames are slow.
-const MAX_FRAME_STEP_SECONDS = 0.21;
 let previous;
 function tick(time) {
   rafId = null;

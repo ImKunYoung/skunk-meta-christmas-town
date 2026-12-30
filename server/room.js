@@ -63,6 +63,7 @@ import {
   validatePollDraft,
   validateTextSlideDeck,
 } from '../shared/meeting.js';
+import { MAX_CREDIT, SIT_MOVE_TOLERANCE } from '../shared/movement-constants.js';
 import {
   allTransitPlatforms,
   canStand,
@@ -257,10 +258,8 @@ const OCCUPANT_PREVIEW_LIMIT = 4;
 const MAX_BLOCKED_PEERS = 64;
 const PEER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const POSE_EPSILON = 1e-4;
-const SIT_MOVE_TOLERANCE = 0.05;
 const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
-const MAX_CREDIT = 1.15;
 const VOICE_BURST = 5;
 const TEXT_FRAME_OPTIONS = { binary: false };
 const MAX_ROOMS = 8;

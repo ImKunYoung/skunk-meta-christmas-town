@@ -1,18 +1,21 @@
 import { deriveGothicColliders } from './gothic-colliders.js';
-import { collectTransitPlatforms, RUN_SPEED, WALK_SPEED } from './navigation-shared.js';
+import {
+  FLOOR_EPSILON,
+  PLAYER_HEIGHT,
+  PLAYER_RADIUS,
+  RUN_SPEED,
+  STEP_HEIGHT,
+  SUPPORT_RANGE,
+  SWEEP_RISE,
+  SWEEP_SPACING,
+  WALK_SPEED,
+} from './movement-constants.js';
+import { collectTransitPlatforms } from './navigation-shared.js';
 import { deriveRuntimeColliders } from './overlay-colliders.js';
 
 export { RUN_SPEED, WALK_SPEED };
 
-const PLAYER_RADIUS = 0.33;
 const PLAYER_RADIUS_SQ = PLAYER_RADIUS * PLAYER_RADIUS;
-
-const PLAYER_HEIGHT = 1.76;
-const STEP_HEIGHT = 0.18;
-const SWEEP_SPACING = 0.16;
-const SWEEP_RISE = 0.14;
-const SUPPORT_RANGE = 0.28;
-const FLOOR_EPSILON = 1e-6;
 const diagonal = PLAYER_RADIUS * Math.SQRT1_2;
 const OFFSET_X = [-PLAYER_RADIUS, PLAYER_RADIUS, 0, 0, -diagonal, -diagonal, diagonal, diagonal];
 const OFFSET_N = [0, 0, -PLAYER_RADIUS, PLAYER_RADIUS, -diagonal, diagonal, -diagonal, diagonal];
