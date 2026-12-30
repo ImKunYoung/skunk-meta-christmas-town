@@ -12,6 +12,7 @@ import {
   canStand,
   clipCameraSegment,
   floorAt,
+  getFloorBounds,
   meetingScreens as meetingScreenDefs,
   overlays as overlayDefs,
 } from '../shared/navigation.js';
@@ -29,7 +30,6 @@ import { GLB_BYTES, GLB_URL } from './city-glb-meta.js';
 import { isSoftwareWebglRenderer, readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
-import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
 import {
   ADDITIVE_FOG_FRAGMENT_GLSL,
   createFireworks,
@@ -58,6 +58,7 @@ const START_PITCH = 0.045;
 const THIRD_PERSON_DISTANCE = 3.5;
 const THIRD_PERSON_SIT_DISTANCE = 2.75;
 const THIRD_PERSON_SELFIE_DISTANCE = 2.55;
+const GROUND_PICK_FLOOR_PADDING = 4;
 const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
@@ -280,6 +281,9 @@ export function createLazyCharacterController(scene, names, options = {}) {
   return {
     get loaded() {
       return Boolean(characterModule && actors);
+    },
+    get nameplateBatch() {
+      return actors ?? null;
     },
     get localAvatar() {
       return localAvatar;
@@ -1221,6 +1225,9 @@ export function createWorld(canvas, names, initialGraphics) {
   let cityStats = { batches: 0, nodes: 0 };
   let cityRoot = null;
   let cityPbr = null;
+  let cityFarLod = null;
+  let resolveFogTarget = null;
+  const altitudeFogStrength = { value: 1 };
   canvas.__renderInfo = () => ({
     calls: renderer.info.render.calls,
     triangles: renderer.info.render.triangles,
@@ -1788,6 +1795,7 @@ export function createWorld(canvas, names, initialGraphics) {
         camera.far = graphics.drawDistance;
         camera.updateProjectionMatrix();
       }
+      cityFarLod?.update(camera.position, graphics.preset, { force: true });
       if (!graphics.bloom) {
         disposePostProcessing();
       }
@@ -1934,13 +1942,26 @@ export function createWorld(canvas, names, initialGraphics) {
     pickGround(clientX, clientY) {
       const ray = preparePointerRay(clientX, clientY, pickGroundPointFn);
       if (!ray) return null;
-      return pickGroundPointFn({
+      const bounds = getFloorBounds();
+      const pickOptions = {
         origin: ray.origin,
         direction: ray.direction,
         floorAt,
         canStand,
         clipCameraSegment,
-      });
+      };
+      if (
+        bounds &&
+        Number.isFinite(bounds.minH) &&
+        Number.isFinite(bounds.maxH) &&
+        bounds.maxH >= bounds.minH &&
+        Number.isFinite(bounds.minFloor) &&
+        Number.isFinite(bounds.maxFloor)
+      ) {
+        pickOptions.minFloor = bounds.minFloor - GROUND_PICK_FLOOR_PADDING;
+        pickOptions.maxFloor = bounds.maxFloor + GROUND_PICK_FLOOR_PADDING;
+      }
+      return pickGroundPointFn(pickOptions);
     },
     getCameraPoseVersion() {
       return cameraPoseVersion;
@@ -2045,8 +2066,17 @@ export function createWorld(canvas, names, initialGraphics) {
       const report = (update) => onProgress?.(update);
       try {
         setProgressListener?.(report);
-        const [{ scene: city }, { optimizeInstancingAsync }, { createCityPbrManager }] =
-          await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
+        const [
+          { scene: city },
+          {
+            optimizeInstancingAsync,
+            applyAltitudeFogToCity,
+            createCityFarLodController,
+            resolveMoodFogTarget,
+          },
+          { createCityPbrManager },
+        ] = await Promise.all([promise, cityBatchingPromise, cityPbrPromise]);
+        resolveFogTarget = resolveMoodFogTarget;
         setProgressListener?.(null);
         if (disposed) {
           disposeObjectSubtree(city);
@@ -2097,7 +2127,10 @@ export function createWorld(canvas, names, initialGraphics) {
             }
           }
         });
+        applyAltitudeFogToCity(city, altitudeFogStrength);
         syncDirectDithering();
+        cityFarLod = createCityFarLodController(city);
+        cityFarLod.update(camera.position, graphics.preset, { force: true });
         cityStats = { batches, nodes };
         cityRoot = city;
         scene.add(city);
@@ -2298,6 +2331,8 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.dispose();
 
       if (cityRoot) {
+        cityFarLod?.reset();
+        cityFarLod = null;
         disposeObjectSubtree(cityRoot);
         cityRoot = null;
         cityStats = { batches: 0, nodes: 0 };
@@ -2492,13 +2527,22 @@ export function createWorld(canvas, names, initialGraphics) {
         accentLight.position.set(0, 18, -50);
       }
 
+      syncCameraMatrix();
+      camera.getWorldDirection(sightingCamDir);
       const moodColor =
         targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
-      const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
+      const fogTarget = resolveFogTarget
+        ? resolveFogTarget({ mood: targetMood, player, cameraDir: sightingCamDir })
+        : {
+            density: targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0015,
+            altitudeStrength: targetMood === 'outdoor' ? 1 : 0,
+          };
       const fogStep = expSmoothingFactor(dt, 3.5);
       scene.fog.color.lerp(moodColor, fogStep);
-      scene.fog.density += (moodDensity - scene.fog.density) * fogStep;
-      syncCameraMatrix();
+      scene.fog.density += (fogTarget.density - scene.fog.density) * fogStep;
+      altitudeFogStrength.value +=
+        (fogTarget.altitudeStrength - altitudeFogStrength.value) * fogStep;
+      cityFarLod?.update(camera.position, graphics.preset);
 
       sky.position.copy(camera.position);
       sky.material.uniforms.elapsed.value = ambientTime;
@@ -2507,7 +2551,8 @@ export function createWorld(canvas, names, initialGraphics) {
       fireworks.update(ambientDt);
       fountainSparkles?.update(ambientTime);
       fireflies.update(ambientTime);
-      beginNameplateFrame();
+      const nameplateBatch = npcSystem ?? characters.nameplateBatch;
+      nameplateBatch?.beginNameplateFrame?.();
       try {
         npcSystem?.update(
           ambientTime,
@@ -2553,7 +2598,7 @@ export function createWorld(canvas, names, initialGraphics) {
         });
         characters.animateActors(camera, width, height, dt, reducedMotion);
       } finally {
-        flushNameplateFrame();
+        nameplateBatch?.flushNameplateFrame?.();
       }
       renderer.info.reset();
       renderScene(dt);

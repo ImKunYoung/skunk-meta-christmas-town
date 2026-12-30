@@ -11,7 +11,11 @@ import {
   WEBCAM_LOW_BW_HEIGHT,
   WEBCAM_LOW_BW_WIDTH,
 } from '../shared/webcam.js';
-import { createWebcamBlurProcessor, WEBCAM_BLUR_RADIUS_PX } from '../src/webcam-blur.js';
+import {
+  createWebcamBlurProcessor,
+  defaultCreateSegmenter,
+  WEBCAM_BLUR_RADIUS_PX,
+} from '../src/webcam-blur.js';
 import { createWebcamBubblesHudController } from '../src/webcam-bubbles-hud.js';
 import { createProximityWebcamController } from '../src/webcam-rtc.js';
 
@@ -128,6 +132,16 @@ function createMockCanvasEnv({ withVideoFrameCallback = false } = {}) {
           },
           drawImage(img, x, y, w, h) {
             ops.push(['drawImage', img, x, y, w, h, this.filter, this.globalCompositeOperation]);
+          },
+          createImageData(w, h) {
+            return {
+              width: w,
+              height: h,
+              data: new Uint8ClampedArray(w * h * 4),
+            };
+          },
+          putImageData(imageData, x, y) {
+            ops.push(['putImageData', imageData, x, y]);
           },
         };
         const canvas = {
@@ -303,12 +317,79 @@ test('normalizeWebcamBlurMode validates off, light, and strong modes', () => {
   assert.equal(normalizeWebcamBlurMode(undefined), 'off');
 });
 
-test('createWebcamBlurProcessor matches active profile, composites mask+blur, handles WebGL context loss, and cleans up timers/tracks', async () => {
+function createMockConfidenceMask({
+  width = 2,
+  height = 2,
+  values = [0, 0.5, 1, 1],
+  onClose = null,
+} = {}) {
+  const floatValues = Float32Array.from(values);
+  let closed = false;
+  return {
+    width,
+    height,
+    get closed() {
+      return closed;
+    },
+    getAsFloat32Array() {
+      return floatValues;
+    },
+    close() {
+      closed = true;
+      onClose?.();
+    },
+  };
+}
+
+test('defaultCreateSegmenter configures VIDEO confidence masks and falls back from GPU to CPU delegate', async () => {
+  const calls = [];
+  const fakeVision = { wasmLoaderPath: '/assets/tasks-vision/vision_wasm_internal.js' };
+  const fakeSegmenter = { segmentForVideo() {}, close() {} };
+  let resolvedWasmPath = null;
+
+  const segmenter = await defaultCreateSegmenter({
+    assetBaseUrl: '/assets/tasks-vision-deadbeef/',
+    filesetResolver: {
+      async forVisionTasks(basePath) {
+        resolvedWasmPath = basePath;
+        return fakeVision;
+      },
+    },
+    imageSegmenterClass: {
+      async createFromOptions(vision, options) {
+        calls.push({ vision, options });
+        if (options.baseOptions.delegate === 'GPU') {
+          throw new Error('gpu_delegate_unavailable');
+        }
+        return fakeSegmenter;
+      },
+    },
+  });
+
+  assert.equal(segmenter, fakeSegmenter);
+  assert.equal(resolvedWasmPath, '/assets/tasks-vision-deadbeef');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].vision, fakeVision);
+  assert.equal(calls[0].options.runningMode, 'VIDEO');
+  assert.equal(calls[0].options.outputConfidenceMasks, true);
+  assert.equal(calls[0].options.outputCategoryMask, false);
+  assert.equal(
+    calls[0].options.baseOptions.modelAssetPath,
+    '/assets/tasks-vision-deadbeef/selfie_segmenter_landscape.tflite',
+  );
+  assert.equal(calls[0].options.baseOptions.delegate, 'GPU');
+  assert.equal(calls[1].options.baseOptions.delegate, 'CPU');
+});
+
+test('createWebcamBlurProcessor matches active profile, composites mask+blur, disposes masks, handles WebGL context loss, and cleans up timers/tracks', async () => {
   const env = createMockCanvasEnv();
   const rawStream = createFakeStream('raw');
   const errors = [];
+  const timestamps = [];
   let closedSegmenter = false;
-  let onResultsCb = null;
+  let closedResults = 0;
+  let closedMasks = 0;
+  const nowMs = 100;
 
   const processor = createWebcamBlurProcessor({
     rawStream,
@@ -318,14 +399,23 @@ test('createWebcamBlurProcessor matches active profile, composites mask+blur, ha
     win: env.win,
     setTimeoutFn: env.setTimeoutFn,
     clearTimeoutFn: env.clearTimeoutFn,
+    nowFn: () => nowMs,
     onError: (reason) => errors.push(reason),
     createSegmenter: async () => ({
-      onResults(cb) {
-        onResultsCb = cb;
-      },
-      async initialize() {},
-      async send({ image }) {
-        onResultsCb?.({ image, segmentationMask: 'mock-mask' });
+      segmentForVideo(_video, timestampMs) {
+        timestamps.push(timestampMs);
+        const mask = createMockConfidenceMask({
+          onClose: () => {
+            closedMasks += 1;
+          },
+        });
+        return {
+          confidenceMasks: [mask],
+          close() {
+            closedResults += 1;
+            mask.close();
+          },
+        };
       },
       async close() {
         closedSegmenter = true;
@@ -340,15 +430,31 @@ test('createWebcamBlurProcessor matches active profile, composites mask+blur, ha
   assert.equal(env.canvases[0].height, WEBCAM_DEFAULT_HEIGHT);
   assert.equal(env.canvases[1].width, 160, 'blurCanvas width must be quarter-scale (160)');
   assert.equal(env.canvases[1].height, 90, 'blurCanvas height must be quarter-scale (90)');
+  assert.equal(env.canvases[2].width, 2, 'maskCanvas width must match confidence mask width');
+  assert.equal(env.canvases[2].height, 2, 'maskCanvas height must match confidence mask height');
   assert.equal(env.getCapturedFps(), WEBCAM_DEFAULT_FPS);
   assert.equal(env.scheduledTimers.size, 1, 'should schedule frame pacing timer');
   assert.equal(env.getRafCalls(), 0, 'must not chain requestAnimationFrame');
+  assert.equal(closedResults, 1, 'first segmentation result must be closed after compositing');
+  assert.equal(closedMasks, 1, 'first confidence mask must be disposed after compositing');
+
+  // Verify confidence mask alpha values were written to maskCanvas
+  const putOp = env.canvases[2].ctx.ops.find((op) => Array.isArray(op) && op[0] === 'putImageData');
+  assert.ok(putOp, 'expected confidence mask to be rasterized onto maskCanvas');
+  assert.deepEqual(
+    [putOp[1].data[3], putOp[1].data[7], putOp[1].data[11], putOp[1].data[15]],
+    [0, 128, 255, 255],
+  );
 
   // Verify blur filter used quarter-scaled light radius on quarter-scale blurCanvas and upscaled onto outputCanvas
   const blurDraw = env.canvases[1].ctx.ops.find((op) => Array.isArray(op) && op[0] === 'drawImage');
   assert.equal(blurDraw[4], 160);
   assert.equal(blurDraw[5], 90);
   assert.equal(blurDraw[6], 'blur(1.75px)');
+  const maskDraw = env.canvases[0].ctx.ops.find(
+    (op) => Array.isArray(op) && op[0] === 'drawImage' && op[1] === env.canvases[2],
+  );
+  assert.ok(maskDraw, 'expected outputCanvas to draw alpha maskCanvas');
   const outputUpscaleDraw = env.canvases[0].ctx.ops.find(
     (op) => Array.isArray(op) && op[0] === 'drawImage' && op[1] === env.canvases[1],
   );
@@ -369,15 +475,25 @@ test('createWebcamBlurProcessor matches active profile, composites mask+blur, ha
   assert.equal(env.canvases[1].width, 80, 'blurCanvas width must update to 80 for 320x180');
   assert.equal(env.canvases[1].height, 45, 'blurCanvas height must update to 45 for 320x180');
 
-  // Verify strong blur radius scales to 4px on 80x45 blurCanvas
+  // Verify strong blur radius scales to 4px on 80x45 blurCanvas and timestamps strictly increase
   env.canvases[1].ctx.ops.length = 0;
-  onResultsCb?.({ image: env.videos[0], segmentationMask: 'mock-mask' });
+  const [[nextTimerId, nextTimer]] = [...env.scheduledTimers.entries()];
+  env.scheduledTimers.delete(nextTimerId);
+  nextTimer.fn();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const strongBlurDraw = env.canvases[1].ctx.ops.find(
     (op) => Array.isArray(op) && op[0] === 'drawImage',
   );
   assert.equal(strongBlurDraw[4], 80);
   assert.equal(strongBlurDraw[5], 45);
   assert.equal(strongBlurDraw[6], 'blur(4px)');
+  assert.equal(timestamps.length, 2);
+  assert.ok(
+    timestamps[1] > timestamps[0],
+    `expected strictly increasing timestamps, got ${timestamps.join(', ')}`,
+  );
+  assert.equal(closedResults, 2, 'second segmentation result must be disposed');
+  assert.equal(closedMasks, 2, 'second confidence mask must be disposed');
 
   // Simulate WebGL context loss -> stops cleanly and notifies error callback
   env.win.dispatch('webglcontextlost', { preventDefault() {} });
@@ -388,10 +504,10 @@ test('createWebcamBlurProcessor matches active profile, composites mask+blur, ha
   assert.equal(closedSegmenter, true);
 });
 
-test('createWebcamBlurProcessor routes mask-missing privacy fallback through quarter-scale blurCanvas and clamps minimum dimensions to 1px', async () => {
+test('createWebcamBlurProcessor routes mask-missing privacy fallback through quarter-scale blurCanvas, disposes empty results, and clamps minimum dimensions to 1px', async () => {
   const env = createMockCanvasEnv();
   const rawStream = createFakeStream('raw-fallback-mask');
-  let onResultsCb = null;
+  let closedResults = 0;
 
   const processor = createWebcamBlurProcessor({
     rawStream,
@@ -402,19 +518,21 @@ test('createWebcamBlurProcessor routes mask-missing privacy fallback through qua
     setTimeoutFn: env.setTimeoutFn,
     clearTimeoutFn: env.clearTimeoutFn,
     createSegmenter: async () => ({
-      onResults(cb) {
-        onResultsCb = cb;
-      },
-      async initialize() {},
-      async send({ image }) {
-        // Omit segmentationMask to exercise privacy fallback
-        onResultsCb?.({ image, segmentationMask: null });
+      segmentForVideo() {
+        // Omit confidenceMasks to exercise full-frame blur privacy fallback
+        return {
+          confidenceMasks: [],
+          close() {
+            closedResults += 1;
+          },
+        };
       },
       async close() {},
     }),
   });
 
   await processor.start();
+  assert.equal(closedResults, 1, 'empty segmentation result must still be disposed');
 
   // blurCanvas must receive the quarter-scale blur(1.75px) draw
   const blurDraw = env.canvases[1].ctx.ops.find((op) => Array.isArray(op) && op[0] === 'drawImage');
@@ -444,7 +562,6 @@ test('createWebcamBlurProcessor uses requestVideoFrameCallback with deadline thr
   const env = createMockCanvasEnv({ withVideoFrameCallback: true });
   const rawStream = createFakeStream('raw-rvfc');
   let nowMs = 0;
-  let onResultsCb = null;
   let sendCount = 0;
 
   const processor = createWebcamBlurProcessor({
@@ -457,14 +574,16 @@ test('createWebcamBlurProcessor uses requestVideoFrameCallback with deadline thr
     clearTimeoutFn: env.clearTimeoutFn,
     nowFn: () => nowMs,
     createSegmenter: async () => ({
-      onResults(cb) {
-        onResultsCb = cb;
-      },
-      async initialize() {},
-      async send({ image }) {
+      segmentForVideo() {
         sendCount += 1;
         nowMs += 25;
-        onResultsCb?.({ image, segmentationMask: 'mock-mask' });
+        const mask = createMockConfidenceMask();
+        return {
+          confidenceMasks: [mask],
+          close() {
+            mask.close();
+          },
+        };
       },
       async close() {},
     }),
@@ -521,7 +640,6 @@ test('createWebcamBlurProcessor fallback uses deadline-compensated setTimeout wi
     const env = createMockCanvasEnv({ withVideoFrameCallback: false });
     const rawStream = createFakeStream('raw-fallback-pacing');
     let nowMs = 0;
-    let onResultsCb = null;
     const segmentedTimes = [];
     const timerQueue = [];
     let nextId = 1;
@@ -558,21 +676,24 @@ test('createWebcamBlurProcessor fallback uses deadline-compensated setTimeout wi
       setTimeoutFn,
       clearTimeoutFn,
       nowFn: () => nowMs,
-      createSegmenter: async () => ({
-        onResults(cb) {
-          onResultsCb = cb;
-        },
-        async initialize() {
-          updateVideoTime();
-        },
-        async send({ image }) {
-          segmentedTimes.push(image.currentTime);
-          nowMs += inferenceMs;
-          updateVideoTime();
-          onResultsCb?.({ image, segmentationMask: 'mock-mask' });
-        },
-        async close() {},
-      }),
+      createSegmenter: async () => {
+        updateVideoTime();
+        return {
+          segmentForVideo(image) {
+            segmentedTimes.push(image.currentTime);
+            nowMs += inferenceMs;
+            updateVideoTime();
+            const mask = createMockConfidenceMask();
+            return {
+              confidenceMasks: [mask],
+              close() {
+                mask.close();
+              },
+            };
+          },
+          async close() {},
+        };
+      },
     });
 
     await processor.start();

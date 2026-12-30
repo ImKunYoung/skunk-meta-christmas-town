@@ -19,11 +19,11 @@ import {
 import { spots } from '../shared/navigation.js';
 import { MEETING_SLIDE_READER_HTML } from '../src/hud-meeting-reader.js';
 import {
-  clampWhiteboardViewport,
-  computeZoomedWhiteboardViewport,
+  clampWhiteboardCamera,
   createPrivateMeetingRuntime,
   formatWhiteboardExportFilename,
-  unprojectWhiteboardPoint,
+  screenToWorld,
+  worldToScreen,
 } from '../src/hud-meeting-runtime.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
@@ -249,17 +249,25 @@ function createFakeDom() {
     'meeting-board-stage',
     'meeting-board-items-layer',
     'meeting-board-zoom-out',
-    'meeting-board-zoom-level',
+    'meeting-board-zoom-label',
     'meeting-board-zoom-in',
-    'meeting-board-zoom-reset',
+    'meeting-board-fit',
+    'meeting-board-follow',
     'meeting-board-status',
   ]) {
     register(
       id,
-      id.includes('tool') || id.includes('zoom') || id.includes('add') ? 'button' : 'div',
+      id.includes('tool') ||
+        id.includes('zoom') ||
+        id.includes('add') ||
+        id.includes('fit') ||
+        id.includes('follow')
+        ? 'button'
+        : 'div',
     );
   }
   register('meeting-board-canvas', 'canvas');
+  register('meeting-board-minimap-canvas', 'canvas');
   return { byId, doc, createdCanvases, createdAnchors };
 }
 
@@ -336,55 +344,55 @@ test('shared/meeting.js normalizes multi-page whiteboards, migrates legacy flat 
   assert.equal(normalized.pages.length, MEETING_WHITEBOARD_MAX_PAGES);
   assert.equal(normalized.activePageId, 'page-1');
   assert.equal(resolveMeetingWhiteboardPage(normalized, 'page-3').title, 'Board 3');
-  assert.equal(MEETING_WHITEBOARD_MAX_STROKES, 200);
-  assert.equal(MEETING_WHITEBOARD_MAX_ITEMS, 100);
+  assert.equal(MEETING_WHITEBOARD_MAX_STROKES, 600);
+  assert.equal(MEETING_WHITEBOARD_MAX_ITEMS, 250);
 });
 
-test('markup and CSS include Hand tool, multi-page tab strip, and bottom-right zoom pill', () => {
+test('markup and CSS include Hand tool, multi-page tab strip, viewport controls, and minimap', () => {
   for (const id of [
     'meeting-board-tool-hand',
     'meeting-board-pages-bar',
     'meeting-board-pages-tabs',
     'meeting-board-pages-count',
     'meeting-board-page-add',
-    'meeting-board-zoom-controls',
+    'meeting-board-viewport-controls',
     'meeting-board-zoom-out',
-    'meeting-board-zoom-level',
+    'meeting-board-zoom-label',
     'meeting-board-zoom-in',
-    'meeting-board-zoom-reset',
+    'meeting-board-fit',
+    'meeting-board-follow',
+    'meeting-board-minimap',
+    'meeting-board-minimap-canvas',
   ]) {
     assert.ok(MEETING_SLIDE_READER_HTML.includes(`id="${id}"`), `Missing #${id} in reader HTML`);
   }
   const css = readFileSync(new URL('../src/hud-meeting-reader.css', import.meta.url), 'utf8');
   assert.match(css, /\.meeting-board-pages-bar/);
-  assert.match(css, /\.meeting-board-zoom-pill/);
+  assert.match(css, /\.meeting-board-viewport-controls/);
+  assert.match(css, /\.meeting-board-minimap/);
   assert.match(css, /data-tool="hand"/);
-  assert.match(css, /data-pan-mode="dragging"/);
+  assert.match(css, /data-panning="active"/);
 });
 
-test('viewport math helpers enforce 50%-300% zoom, cursor-anchored zoom, inverse projection, and export filename', () => {
-  assert.deepEqual(clampWhiteboardViewport({ scale: 0.1, offsetX: 5, offsetY: -5 }), {
-    scale: MEETING_WHITEBOARD_MIN_ZOOM,
-    offsetX: 0.85,
-    offsetY: -0.35,
+test('camera math helpers enforce 25%-400% zoom, world/screen projection, and export filename', () => {
+  assert.deepEqual(clampWhiteboardCamera({ zoom: 0.1, centerX: 99, centerY: -99 }), {
+    zoom: MEETING_WHITEBOARD_MIN_ZOOM,
+    centerX: 5,
+    centerY: -4,
   });
-  assert.deepEqual(clampWhiteboardViewport({ scale: 9, offsetX: 0, offsetY: 0 }), {
-    scale: MEETING_WHITEBOARD_MAX_ZOOM,
-    offsetX: 0,
-    offsetY: 0,
+  assert.deepEqual(clampWhiteboardCamera({ zoom: 9, centerX: 0.5, centerY: 0.5 }), {
+    zoom: MEETING_WHITEBOARD_MAX_ZOOM,
+    centerX: 0.5,
+    centerY: 0.5,
   });
 
-  // Cursor-anchored zoom keeps board point under (0.25, 0.75) stationary
-  const initial = { scale: 1, offsetX: 0, offsetY: 0 };
-  const zoomed = computeZoomedWhiteboardViewport(initial, 2, 0.25, 0.75);
-  assert.equal(zoomed.scale, 2);
-  assert.equal(zoomed.offsetX, -0.25);
-  assert.equal(zoomed.offsetY, -0.75);
-
-  // Inverse projection at 200% zoom maps screen (0.25, 0.75) back to board (0.25, 0.75)
-  assert.deepEqual(unprojectWhiteboardPoint(0.25, 0.75, zoomed), [0.25, 0.75]);
-  // Screen (0.75, 0.75) at 200% zoom with offset (-0.25, -0.75) -> board ((0.75 - -0.25)/2, (0.75 - -0.75)/2) = (0.5, 0.75)
-  assert.deepEqual(unprojectWhiteboardPoint(0.75, 0.75, zoomed), [0.5, 0.75]);
+  // World/screen projection round-trip at 200% zoom
+  const cam = { centerX: 0.5, centerY: 0.5, zoom: 2 };
+  const [sx, sy] = worldToScreen(0.25, 0.75, cam, 480, 270);
+  assert.equal(sx, 0);
+  assert.equal(sy, 270);
+  assert.deepEqual(screenToWorld(240, 135, cam, 480, 270), [0.5, 0.5]);
+  assert.deepEqual(screenToWorld(360, 135, cam, 480, 270), [0.625, 0.5]);
 
   // Filename sanitization
   assert.equal(
@@ -610,29 +618,26 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
   const stage = byId.get('meeting-board-stage');
   const zoomIn = byId.get('meeting-board-zoom-in');
   const zoomOut = byId.get('meeting-board-zoom-out');
-  const zoomLevel = byId.get('meeting-board-zoom-level');
-  const zoomReset = byId.get('meeting-board-zoom-reset');
+  const zoomLabel = byId.get('meeting-board-zoom-label');
   const handBtn = byId.get('meeting-board-tool-hand');
   const penBtn = byId.get('meeting-board-tool-pen');
   const stickyBtn = byId.get('meeting-board-tool-sticky');
   const pagesTabs = byId.get('meeting-board-pages-tabs');
   const pagesCount = byId.get('meeting-board-pages-count');
   const pageAddBtn = byId.get('meeting-board-page-add');
-  const itemsLayer = byId.get('meeting-board-items-layer');
 
-  // Default state: 100%, Reset disabled, 1 / 6 pages
-  assert.equal(zoomLevel.textContent, '100%');
-  assert.equal(zoomReset.disabled, true);
+  // Default state: 100%, 1 / 6 pages
+  assert.equal(zoomLabel.textContent, '100%');
   assert.equal(pagesCount.textContent, '1 / 6 pages');
   assert.equal(pagesTabs.children.length, 1);
 
-  // Zoom in 4 times (+25% each -> 200%)
-  for (let i = 0; i < 4; i += 1) zoomIn.click();
-  assert.equal(zoomLevel.textContent, '200%');
-  assert.equal(zoomReset.disabled, false);
-  assert.match(itemsLayer.style.transform, /scale\(2\)/);
+  // Zoom in (x1.25 -> 125%, x1.25 -> 156%, x1.25 -> 195%)
+  zoomIn.click();
+  assert.equal(zoomLabel.textContent, '125%');
+  zoomOut.click();
+  assert.equal(zoomLabel.textContent, '100%');
 
-  // Hand tool drag pan works and updates transform
+  // Hand tool drag pan moves world camera center
   handBtn.click();
   assert.equal(canvas.dataset.tool, 'hand');
   canvas.dispatchEvent({
@@ -646,41 +651,39 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
   canvas.dispatchEvent({
     type: 'pointermove',
     pointerId: 1,
-    clientX: 288, // +0.10 of 480
-    clientY: 162, // +0.10 of 270
+    clientX: 288, // +0.10 of 480 -> centerX shifts by -0.10 -> 0.40
+    clientY: 162, // +0.10 of 270 -> centerY shifts by -0.10 -> 0.40
   });
   canvas.dispatchEvent({ type: 'pointerup', pointerId: 1, clientX: 288, clientY: 162 });
-  // Starting from centered 200% offset (-0.5, -0.5), pan (+0.1, +0.1) -> (-0.4, -0.4)
-  assert.equal(itemsLayer.style.transform, 'translate(-40%, -40%) scale(2)');
 
-  // Draw a stroke at 200% zoom & panned (-0.4, -0.4) -> inverse projection maps screen (0.4, 0.4) to board (0.4, 0.4)
-  // Screen (192, 108) on 480x270 => screen (0.4, 0.4) => board ((0.4 - -0.4)/2, (0.4 - -0.4)/2) = (0.4, 0.4)
-  // Screen (288, 162) on 480x270 => screen (0.6, 0.6) => board ((0.6 - -0.4)/2, (0.6 - -0.4)/2) = (0.5, 0.5)
+  // Draw a stroke while panned to center (0.4, 0.4) at 100% zoom:
+  // Screen (240, 135) is center -> world (0.4, 0.4)
+  // Screen (288, 162) is +0.10 -> world (0.5, 0.5)
   penBtn.click();
   canvas.dispatchEvent({
     type: 'pointerdown',
     button: 0,
     pointerId: 2,
-    clientX: 192,
-    clientY: 108,
+    clientX: 240,
+    clientY: 135,
     preventDefault() {},
   });
   canvas.dispatchEvent({ type: 'pointermove', pointerId: 2, clientX: 288, clientY: 162 });
   canvas.dispatchEvent({ type: 'pointerup', pointerId: 2, clientX: 288, clientY: 162 });
-  assert.equal(sentWhiteboard.length, 1);
-  assert.equal(sentWhiteboard[0].action, 'stroke');
-  assert.equal(sentWhiteboard[0].pageId, 'page-1');
-  assert.deepEqual(sentWhiteboard[0].stroke.points[0], [0.4, 0.4]);
-  assert.deepEqual(sentWhiteboard[0].stroke.points[1], [0.5, 0.5]);
+  const strokePackets = sentWhiteboard.filter((p) => p.action === 'stroke');
+  assert.equal(strokePackets.length, 1);
+  assert.equal(strokePackets[0].pageId, 'page-1');
+  assert.deepEqual(strokePackets[0].stroke.points[0], [0.4, 0.4]);
+  assert.deepEqual(strokePackets[0].stroke.points[1], [0.5, 0.5]);
 
-  // Keyboard shortcuts on canvas: -, +, 0
-  canvas.dispatchEvent({ type: 'keydown', key: '-', preventDefault() {}, stopPropagation() {} });
-  assert.equal(zoomLevel.textContent, '175%');
+  // Keyboard shortcuts on canvas: +, -, 0
   canvas.dispatchEvent({ type: 'keydown', key: '+', preventDefault() {}, stopPropagation() {} });
-  assert.equal(zoomLevel.textContent, '200%');
+  assert.equal(zoomLabel.textContent, '125%');
+  canvas.dispatchEvent({ type: 'keydown', key: '-', preventDefault() {}, stopPropagation() {} });
+  assert.equal(zoomLabel.textContent, '100%');
+  canvas.dispatchEvent({ type: 'keydown', key: '+', preventDefault() {}, stopPropagation() {} });
   canvas.dispatchEvent({ type: 'keydown', key: '0', preventDefault() {}, stopPropagation() {} });
-  assert.equal(zoomLevel.textContent, '100%');
-  assert.equal(zoomReset.disabled, true);
+  assert.equal(zoomLabel.textContent, '100%');
 
   // Cursor-anchored wheel zoom on stage
   stage.dispatchEvent({
@@ -690,9 +693,9 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
     clientY: 135,
     preventDefault() {},
   });
-  assert.equal(zoomLevel.textContent, '125%');
-  zoomOut.click();
-  assert.equal(zoomLevel.textContent, '100%');
+  assert.notEqual(zoomLabel.textContent, '100%');
+  canvas.dispatchEvent({ type: 'keydown', key: '0', preventDefault() {}, stopPropagation() {} });
+  assert.equal(zoomLabel.textContent, '100%');
 
   // Multi-page: hydrate 2 pages, test free local switching when unlocked
   runtime.applyPacket({
@@ -708,9 +711,9 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
   assert.equal(pagesCount.textContent, '2 / 6 pages');
   assert.equal(pagesTabs.children.length, 2);
 
-  // Add a sticky note on Page 2 while zoomed to 200%
-  for (let i = 0; i < 4; i += 1) zoomIn.click();
-  assert.equal(zoomLevel.textContent, '200%');
+  // Add a sticky note on Page 2 while zoomed in
+  zoomIn.click();
+  assert.equal(zoomLabel.textContent, '125%');
   stickyBtn.click();
   canvas.dispatchEvent({
     type: 'pointerdown',
@@ -723,7 +726,7 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
   assert.equal(sentWhiteboard[sentWhiteboard.length - 1].action, 'item_add');
   assert.equal(sentWhiteboard[sentWhiteboard.length - 1].pageId, 'page-2');
 
-  // Export PNG while zoomed 200% exports active page at full 960x540 with page name in filename
+  // Export PNG while zoomed exports active page at full 960x540 with page name in filename
   byId.get('meeting-board-export').click();
   assert.equal(createdAnchors.length, 1);
   assert.equal(createdAnchors[0].download, 'meeting-board-meeting-consejo-retro-board.png');
@@ -763,7 +766,7 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
     preventDefault() {},
     stopPropagation() {},
   });
-  assert.equal(canvas.dataset.panMode, 'ready');
+  assert.equal(canvas.dataset.panning, 'ready');
   canvas.dispatchEvent({
     type: 'pointerdown',
     button: 0,
@@ -772,8 +775,8 @@ test('client runtime supports zoom/pan, inverse pointer projection, local vs pre
     clientY: 135,
     preventDefault() {},
   });
-  assert.equal(canvas.dataset.panMode, 'dragging');
+  assert.equal(canvas.dataset.panning, 'active');
   canvas.dispatchEvent({ type: 'pointerup', pointerId: 4, clientX: 260, clientY: 145 });
   canvas.dispatchEvent({ type: 'keyup', key: ' ', code: 'Space' });
-  assert.equal(canvas.dataset.panMode, undefined);
+  assert.equal(canvas.dataset.panning, 'none');
 });
