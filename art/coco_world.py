@@ -1364,7 +1364,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     deck(mesh, 'Mirador de las Estrellas', -36.0, 36.0, 454.0, 490.0, 18.9, pave=True)
     deck_rails(
         mesh, -36.0, 36.0, 454.0, 490.0, 18.9,
-        openings={'west': [(467.6, 472.4)], 'east': [(467.6, 472.4)]},
+        openings={'west': [(467.6, 472.4)], 'east': [(467.6, 472.4)], 'north': [(-4.8, 4.8)]},
         lamp_color='fuchsia', sparse=True,
     )
     aqueduct(mesh, -34, 472, 34, 472, 18.4, -20, 8.0, 6, ('basalt', 'indigo', 'gold'), glow_trim='fuchsia')
@@ -1388,6 +1388,152 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         '별빛 정상 전망대 · 4배 확장 도시 파노라마 & 케이블카 종점',
         0.0, 474.0, 18.9, 9.0, 'shrine', 'Launch Grand Starlight Fireworks Finale', False, 'concert_finale',
     )
+    mesh.layout.gothicModules.extend([
+        {
+            'id': 'gothic-viaduct-north', 'kind': 'arched-viaduct',
+            'x': 0, 'north': 518, 'floor': 18.9, 'width': 6.8, 'length': 57,
+            'pierBase': -20.25, 'archBays': 4, 'glassColor': '#ffd27d', 'farLod': True,
+            'region': 'Viaducto Gótico',
+        },
+        {
+            'id': 'gothic-courtyard-gate', 'kind': 'pointed-archway',
+            'x': 0, 'north': 547, 'floor': 18.9, 'openingWidth': 6.4, 'height': 8.6,
+            'depth': 2.0, 'pierWidth': 1.0, 'glassColor': '#5c8cff',
+            'region': 'Portal del Castillo',
+        },
+        {
+            'id': 'gothic-grand-courtyard', 'kind': 'castle-courtyard',
+            'x': 0, 'north': 563, 'floor': 18.9, 'width': 36, 'depth': 34,
+            'pierBase': -20.25, 'southOpening': 6.8, 'northOpening': 30.2,
+            'glassColor': '#ffd27d', 'farLod': True, 'region': 'Patio del Castillo',
+        },
+        {
+            'id': 'gothic-courtyard-north-wall-w', 'kind': 'crenellated-parapet',
+            'x': -8.75, 'north': 580.3, 'floor': 18.9, 'length': 6.2,
+            'height': 1.45, 'thickness': 0.56,
+        },
+        {
+            'id': 'gothic-courtyard-north-wall-e', 'kind': 'crenellated-parapet',
+            'x': 8.75, 'north': 580.3, 'floor': 18.9, 'length': 6.2,
+            'height': 1.45, 'thickness': 0.56,
+        },
+        {
+            'id': 'gothic-hall-portal', 'kind': 'pointed-archway',
+            'x': 0, 'north': 580, 'floor': 18.9, 'openingWidth': 6.0, 'height': 7.8,
+            'depth': 1.8, 'pierWidth': 0.9, 'glassColor': '#d9487b',
+            'region': 'Salón de las Velas',
+        },
+        {
+            'id': 'gothic-candlelit-hall', 'kind': 'candlelit-hall',
+            'x': 0, 'north': 592.5, 'floor': 18.9, 'width': 10, 'length': 26,
+            'height': 8.4, 'pierBase': -20.25, 'glassColor': '#d9487b',
+            'secondaryColor': '#5c8cff', 'candleColor': '#ffd27d', 'farLod': True,
+            'region': 'Salón de las Velas',
+        },
+        {
+            'id': 'gothic-stair-west', 'kind': 'gothic-staircase',
+            'x': -13.5, 'north': 584.8, 'floor': 18.9, 'width': 3.0, 'run': 9.6,
+            'rise': 4.8, 'landingDepth': 2.0, 'glassColor': '#ffd27d',
+            'region': 'Escalera Oeste',
+        },
+        {
+            'id': 'gothic-stair-east', 'kind': 'gothic-staircase',
+            'x': 13.5, 'north': 584.8, 'floor': 18.9, 'width': 3.0, 'run': 9.6,
+            'rise': 4.8, 'landingDepth': 2.0, 'glassColor': '#ffd27d',
+            'region': 'Escalera Este',
+        },
+        {
+            'id': 'gothic-gallery-west', 'kind': 'ribbed-corridor',
+            'x': -13.5, 'north': 599.2, 'floor': 23.7, 'width': 3.6, 'length': 16.4,
+            'height': 4.8, 'openArcade': True, 'glassColor': '#d9487b',
+            'region': 'Galería Oeste',
+        },
+        {
+            'id': 'gothic-gallery-east', 'kind': 'ribbed-corridor',
+            'x': 13.5, 'north': 599.2, 'floor': 23.7, 'width': 3.6, 'length': 16.4,
+            'height': 4.8, 'openArcade': True, 'glassColor': '#5c8cff',
+            'region': 'Galería Este',
+        },
+        {
+            'id': 'gothic-rampart-north-west', 'kind': 'crenellated-parapet',
+            'x': -8.69, 'north': 610.2, 'floor': 23.7, 'length': 13.82,
+            'height': 1.45, 'thickness': 0.56, 'walkwayWidth': 3.6,
+            'region': 'Almena Norte',
+        },
+        {
+            'id': 'gothic-rampart-north-east', 'kind': 'crenellated-parapet',
+            'x': 8.69, 'north': 610.2, 'floor': 23.7, 'length': 13.82,
+            'height': 1.45, 'thickness': 0.56, 'walkwayWidth': 3.6,
+            'region': 'Almena Norte',
+        },
+        {
+            'id': 'gothic-balcony-west', 'kind': 'gothic-balcony',
+            'x': -17.0, 'north': 608.1, 'floor': 23.7, 'yaw': 1.5708,
+            'width': 3.2, 'depth': 3.2, 'region': 'Balcón Oeste',
+        },
+        {
+            'id': 'gothic-balcony-east', 'kind': 'gothic-balcony',
+            'x': 17.0, 'north': 608.1, 'floor': 23.7, 'yaw': -1.5708,
+            'width': 3.2, 'depth': 3.2, 'region': 'Balcón Este',
+        },
+        {
+            'id': 'gothic-stair-tower', 'kind': 'gothic-staircase',
+            'x': 0, 'north': 613.5, 'floor': 23.7, 'width': 3.8, 'run': 9.0,
+            'rise': 6.0, 'landingDepth': 2.8, 'glassColor': '#5c8cff',
+            'region': 'Escalera de la Torre',
+        },
+        {
+            'id': 'gothic-clock-tower', 'kind': 'clock-astronomy-tower',
+            'x': 0, 'north': 625, 'floor': 18.9, 'foundationBase': -20.25,
+            'width': 10.4, 'shaftHeight': 10.8, 'spireHeight': 16.0,
+            'entrySide': 'south', 'clockColor': '#ffd27d', 'glassColor': '#5c8cff',
+            'farLod': True, 'region': 'Torre del Reloj y Astronomía',
+        },
+        {
+            'id': 'gothic-turret-sw', 'kind': 'conical-turret',
+            'x': -18.8, 'north': 547, 'floor': 18.9, 'foundationBase': -20.25,
+            'radius': 3.2, 'shaftHeight': 14.0, 'spireHeight': 10.5,
+            'walkableDeck': False, 'glassColor': '#d9487b', 'farLod': True,
+        },
+        {
+            'id': 'gothic-turret-se', 'kind': 'conical-turret',
+            'x': 18.8, 'north': 547, 'floor': 18.9, 'foundationBase': -20.25,
+            'radius': 3.2, 'shaftHeight': 14.0, 'spireHeight': 10.5,
+            'walkableDeck': False, 'glassColor': '#5c8cff', 'farLod': True,
+        },
+        {
+            'id': 'gothic-turret-nw', 'kind': 'conical-turret',
+            'x': -18.8, 'north': 614, 'floor': 18.9, 'foundationBase': -20.25,
+            'radius': 3.4, 'shaftHeight': 16.5, 'spireHeight': 12.0,
+            'walkableDeck': False, 'glassColor': '#5c8cff', 'farLod': True,
+        },
+        {
+            'id': 'gothic-turret-ne', 'kind': 'conical-turret',
+            'x': 18.8, 'north': 614, 'floor': 18.9, 'foundationBase': -20.25,
+            'radius': 3.4, 'shaftHeight': 16.5, 'spireHeight': 12.0,
+            'walkableDeck': False, 'glassColor': '#d9487b', 'farLod': True,
+        },
+        {
+            'id': 'gothic-window-w1', 'kind': 'stained-glass-window',
+            'x': -18.4, 'north': 558, 'floor': 18.9, 'yaw': 1.5708,
+            'width': 3.0, 'height': 5.2, 'glassColor': '#d9487b', 'secondaryColor': '#5c8cff',
+        },
+        {
+            'id': 'gothic-window-w2', 'kind': 'stained-glass-window',
+            'x': -18.4, 'north': 570, 'floor': 18.9, 'yaw': 1.5708,
+            'width': 3.0, 'height': 5.2, 'glassColor': '#5c8cff', 'secondaryColor': '#ffd27d',
+        },
+        {
+            'id': 'gothic-window-e1', 'kind': 'stained-glass-window',
+            'x': 18.4, 'north': 558, 'floor': 18.9, 'yaw': -1.5708,
+            'width': 3.0, 'height': 5.2, 'glassColor': '#5c8cff', 'secondaryColor': '#d9487b',
+        },
+        {
+            'id': 'gothic-window-e2', 'kind': 'stained-glass-window',
+            'x': 18.4, 'north': 570, 'floor': 18.9, 'yaw': -1.5708,
+            'width': 3.0, 'height': 5.2, 'glassColor': '#d9487b', 'secondaryColor': '#ffd27d',
+        },
+    ])
 
     # Twin Far-North Bumpy Panoramic Climbing Loops connecting NW & NE Barrios up to Mirador de las Estrellas!
     winding_alley(
@@ -1799,6 +1945,9 @@ def build_dense_coco_skyline(mesh, inst_col, archetypes):
         for rx in range(-325, 335, 38):
             x = rx + RNG.uniform(-10, 10)
             y = ry + RNG.uniform(-10, 10)
+            # Keep the central northern Gothic castle & viaduct corridor clear of outer spires.
+            if abs(x) < 95.0 and y > 495.0:
+                continue
             peak = 1.0 + 0.5 * sin(rx * 0.022 + row_i) ** 2
             sxy = RNG.uniform(1.22, 1.65) + row_i * 0.14
             sz = (RNG.uniform(1.45, 2.05) + row_i * 0.30) * peak
@@ -1814,7 +1963,6 @@ def build_dense_coco_skyline(mesh, inst_col, archetypes):
         ((158, 315), (55, 258), 60.0),
         ((-220, 518), (-85, 518), 76.0),
         ((85, 518), (220, 518), 78.0),
-        ((-120, 565), (120, 565), 98.0),
         ((-270, 390), (-150, 390), 68.0),
         ((150, 390), (270, 390), 70.0),
     ]
