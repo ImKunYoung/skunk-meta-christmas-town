@@ -141,3 +141,43 @@ test('custom ShaderMaterials enable tone mapping with tonemapping_fragment befor
     );
   }
 });
+
+test('driftingPetals enables analytical additive fog attenuation and preserves point-size clamp', () => {
+  const petals = driftingPetals();
+  const { material } = petals;
+
+  assert.ok(material instanceof THREE.ShaderMaterial);
+  assert.equal(material.fog, true, 'driftingPetals must enable fog');
+  assert.equal(material.blending, THREE.AdditiveBlending);
+  assert.ok('elapsed' in material.uniforms);
+  assert.ok(
+    'fogColor' in material.uniforms &&
+      'fogDensity' in material.uniforms &&
+      'fogNear' in material.uniforms &&
+      'fogFar' in material.uniforms,
+    'driftingPetals must merge THREE.UniformsLib.fog',
+  );
+
+  const vs = material.vertexShader;
+  assert.match(vs, /^[ \t]*#include <fog_pars_vertex>[ \t]*$/m);
+  assert.match(vs, /^[ \t]*#include <fog_vertex>[ \t]*$/m);
+  assert.ok(vs.includes('vec4 mvPosition = modelViewMatrix * vec4(p,1.);'));
+  assert.ok(vs.includes('gl_PointSize = clamp('));
+
+  const fs = material.fragmentShader;
+  assert.match(fs, /^[ \t]*#include <fog_pars_fragment>[ \t]*$/m);
+  assert.ok(fs.includes('#ifdef USE_FOG') && fs.includes('#ifdef FOG_EXP2'));
+  assert.ok(fs.includes('1.0 - fogFactor'));
+  assert.ok(
+    !fs.includes('#include <fog_fragment>'),
+    'driftingPetals must not use #include <fog_fragment> with AdditiveBlending',
+  );
+
+  const fogIdx = fs.indexOf('1.0 - fogFactor');
+  const toneIdx = fs.indexOf('#include <tonemapping_fragment>');
+  const colorIdx = fs.indexOf('#include <colorspace_fragment>');
+  assert.ok(
+    fogIdx !== -1 && fogIdx < toneIdx && toneIdx < colorIdx,
+    'driftingPetals must attenuate linear radiance by (1.0 - fogFactor) before tonemapping and colorspace',
+  );
+});
