@@ -554,12 +554,22 @@ export function createTransitSystem(scene) {
         bumpMap: metalPbr.bumpMap,
         bumpScale: 0.016,
       });
-      ownedMaterials.push(bodyMat, trimMat, ...Object.values(trolleySharedMats));
+      const stripeMat = makeMat(0xffffff, 0xffffff, 0.65, 0.35);
+      stripeMat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <emissivemap_fragment>',
+          '#include <emissivemap_fragment>\n#ifdef USE_INSTANCING_COLOR\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
+        );
+      };
+      stripeMat.customProgramCacheKey = () => 'transit-instanced-emissive-stripe';
+      ownedMaterials.push(bodyMat, trimMat, stripeMat, ...Object.values(trolleySharedMats));
       const bodyInstanced = makeInstancedMesh(trolleyTemplates.body, bodyMat, count);
       const trimInstanced = makeInstancedMesh(trolleyTemplates.trim, trimMat, count);
+      const stripeInstanced = makeInstancedMesh(trolleyTemplates.stripe, stripeMat, count);
       trolleyInstancedMeshes.push(
         bodyInstanced,
         trimInstanced,
+        stripeInstanced,
         makeInstancedMesh(trolleyTemplates.iron, trolleySharedMats.iron, count),
         makeInstancedMesh(trolleyTemplates.roof, trolleySharedMats.roof, count),
         makeInstancedMesh(trolleyTemplates.winGlow, trolleySharedMats.winGlow, count),
@@ -576,12 +586,9 @@ export function createTransitSystem(scene) {
         const { spec: s, meta } = activeSpecs[i];
         bodyInstanced.setColorAt(i, tmpColor.setHex(s.body));
         trimInstanced.setColorAt(i, tmpColor.setHex(s.trim));
+        stripeInstanced.setColorAt(i, tmpColor.setHex(s.stripe));
 
-        const mesh = new THREE.Group();
-        const stripeMat = makeMat(s.stripe, s.stripe, 0.65, 0.35);
-        ownedMaterials.push(stripeMat);
-        mesh.add(new THREE.Mesh(trolleyTemplates.stripe, stripeMat));
-        scene.add(mesh);
+        const mesh = new THREE.Object3D();
 
         trolleys.push({
           ...s,
@@ -599,6 +606,7 @@ export function createTransitSystem(scene) {
       }
       if (bodyInstanced.instanceColor) bodyInstanced.instanceColor.needsUpdate = true;
       if (trimInstanced.instanceColor) trimInstanced.instanceColor.needsUpdate = true;
+      if (stripeInstanced.instanceColor) stripeInstanced.instanceColor.needsUpdate = true;
     }
   }
 

@@ -65,13 +65,35 @@ def crossing(mesh):
             skull_baluster(mesh, side * 4.21, -5.03 + i * 3.1, 0, -side * pi / 2)
         for _ in range(95):
             flowers(mesh, side * RNG.uniform(3.15, 4.10), RNG.uniform(-7.8, 37), 0.046, RNG.uniform(0.22, 0.44), 14)
-    # Lush glowing marigold petal carpet (tuned density for fast GLB + dazzling glow)
-    for _ in range(5200):
-        x = RNG.uniform(-4.06, 4.06)
-        y = RNG.uniform(-7.95, 37.4)
-        crest = 0.02 + 0.03 * sin(x * 3.7 + y * 0.34) ** 2
-        petal(mesh, x, y, crest + RNG.uniform(-0.01, 0.035), RNG.uniform(0.065, 0.175),
-              RNG.random() * 2 * pi, RNG.choice(PETALS))
+    # Lush glowing marigold petal carpet (instanced cluster archetypes for fast GLB + dazzling glow)
+    if mesh.inst_col is not None and mesh.archetypes is not None:
+        # Advance RNG identically to the legacy 5,200-petal loop so downstream layout/NPCs stay deterministic
+        for _ in range(5200):
+            RNG.uniform(-4.06, 4.06)
+            RNG.uniform(-7.95, 37.4)
+            RNG.uniform(-0.01, 0.035)
+            RNG.uniform(0.065, 0.175)
+            RNG.random()
+            RNG.choice(PETALS)
+        clusters = mesh.archetypes.bridge_petal_clusters
+        n_cols, n_rows = 3, 18
+        col_w = 8.12 / n_cols
+        row_l = (37.4 - (-7.95)) / n_rows
+        for row in range(n_rows):
+            cy = -7.95 + (row + 0.5) * row_l
+            for col in range(n_cols):
+                cx = -4.06 + (col + 0.5) * col_w
+                crest = 0.02 + 0.03 * sin(cx * 3.7 + cy * 0.34) ** 2
+                variant = (row * 5 + col * 7) % len(clusters)
+                rot = pi if ((row + col) % 2 == 1) else 0.0
+                mesh.spawn(clusters[variant], 'bp', (cx, cy, crest), rot_z=rot)
+    else:
+        for _ in range(5200):
+            x = RNG.uniform(-4.06, 4.06)
+            y = RNG.uniform(-7.95, 37.4)
+            crest = 0.02 + 0.03 * sin(x * 3.7 + y * 0.34) ** 2
+            petal(mesh, x, y, crest + RNG.uniform(-0.01, 0.035), RNG.uniform(0.065, 0.175),
+                  RNG.random() * 2 * pi, RNG.choice(PETALS))
     mesh.box(0, -7.95, 0.62, 8.3, 0.12, 0.14, 'bronze')
     rail(mesh, -4.15, -7.91, 4.15, -7.91, 0, lamp_color='peach')
     # Dramatic flanking distant marigold aqueducts framing the Marigold Bridge south of the city
@@ -809,12 +831,18 @@ def grand_central_station(
 
     # Checkered black-and-white marble floor on West Concourse Lobby (Image 6 bottom!)
     tile = 2.0
-    for ix in range(8):
-        for iy in range(22):
-            tx = cx - hw + 1.0 + ix * tile
-            ty = cy - hd + 2.0 + iy * tile
-            mesh.box(tx, ty, z + 0.015, tile - 0.02, tile - 0.02, 0.03,
-                     'marble-w' if (ix + iy) % 2 == 0 else 'marble-b')
+    if mesh.inst_col is not None and mesh.archetypes is not None:
+        strip_x = cx - hw + 8.0
+        for pair in range(11):
+            strip_y = cy - hd + 3.0 + pair * (tile * 2.0)
+            mesh.spawn(mesh.archetypes.checkered_floor_strip, 'gc_fl', (strip_x, strip_y, z))
+    else:
+        for ix in range(8):
+            for iy in range(22):
+                tx = cx - hw + 1.0 + ix * tile
+                ty = cy - hd + 2.0 + iy * tile
+                mesh.box(tx, ty, z + 0.015, tile - 0.02, tile - 0.02, 0.03,
+                         'marble-w' if (ix + iy) % 2 == 0 else 'marble-b')
     # Warm stone platform paving on East side
     paving(mesh, cx + 4.0, cx + hw, cy - hd, cy + hd, z, 2.4)
     # Perimeter guard rails on exposed North/South platform ends (leaving track bay & Pasarela Norte open!)
