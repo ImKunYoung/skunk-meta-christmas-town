@@ -455,7 +455,7 @@ test('src/hud-session.js co-locates dynamic CSS imports in Promise.all with lazy
     assert.match(
       hudSessionSrc,
       new RegExp(
-        `const ${loaderName} = createDeferredLoader\\([\\s\\S]*?Promise\\.all\\(\\[\\s*import\\('${escapedCss}'\\),\\s*import\\('${escapedJs}'\\),?\\s*\\]\\)`,
+        `const ${loaderName} = createDeferredLoader\\([\\s\\S]*?Promise\\.all\\(\\[\\s*import\\('${escapedCss}'\\),\\s*import\\('${escapedJs}'\\)(?:,\\s*loadFeatureLocale\\('[^']+'\\))?,?\\s*\\]\\)`,
       ),
       `Expected ${loaderName} to load ${cssPath} and ${jsPath} in parallel via Promise.all`,
     );

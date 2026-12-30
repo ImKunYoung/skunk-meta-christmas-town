@@ -936,34 +936,36 @@ function ensureHudLocaleForArrivalCamera() {
 
 const ensureArrivalCameraPreview = createSingleFlightLoader(
   () =>
-    Promise.all([import('./camera-preview.css'), import('./arrival-camera-preview.js')]).then(
-      ([, { createArrivalCameraPreviewController }]) => {
-        arrivalCameraPreviewController = createArrivalCameraPreviewController({
-          arrivalAudioCheck,
-          arrivalCameraDeviceSelect,
-          arrivalCameraTestToggle,
-          arrivalCameraTestLabel,
-          arrivalCameraPreview,
-          arrivalCameraPreviewVideo,
-          arrivalCameraTestStatus,
-          arrivalCameraRecoveryNote,
-          syncToggleButton,
-          populateAudioDeviceSelect,
-          announcer,
-          t,
-          getSavedCameraDeviceId: () => savedCameraDeviceId,
-          getSavedWebcamLowBandwidth: () => savedWebcamLowBandwidth,
-          getSavedWebcamBlur: () => savedWebcamBlur,
-          setSavedWebcamBlur: (value) => {
-            savedWebcamBlur = normalizeSavedWebcamBlur(value);
-            writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
-            renderArrivalCameraBlurUI();
-          },
-          getHudSession: () => hudSession,
-        });
-        return arrivalCameraPreviewController;
-      },
-    ),
+    Promise.all([
+      import('./camera-preview.css'),
+      import('./arrival-camera-preview.js'),
+      loadLocaleMessages(getLocale(), 'webcam'),
+    ]).then(([, { createArrivalCameraPreviewController }]) => {
+      arrivalCameraPreviewController = createArrivalCameraPreviewController({
+        arrivalAudioCheck,
+        arrivalCameraDeviceSelect,
+        arrivalCameraTestToggle,
+        arrivalCameraTestLabel,
+        arrivalCameraPreview,
+        arrivalCameraPreviewVideo,
+        arrivalCameraTestStatus,
+        arrivalCameraRecoveryNote,
+        syncToggleButton,
+        populateAudioDeviceSelect,
+        announcer,
+        t,
+        getSavedCameraDeviceId: () => savedCameraDeviceId,
+        getSavedWebcamLowBandwidth: () => savedWebcamLowBandwidth,
+        getSavedWebcamBlur: () => savedWebcamBlur,
+        setSavedWebcamBlur: (value) => {
+          savedWebcamBlur = normalizeSavedWebcamBlur(value);
+          writeStorage(AUDIO_STORAGE_KEYS.webcamBlur, savedWebcamBlur);
+          renderArrivalCameraBlurUI();
+        },
+        getHudSession: () => hudSession,
+      });
+      return arrivalCameraPreviewController;
+    }),
   {
     onError(error) {
       console.error('Could not load arrival camera preview:', error);

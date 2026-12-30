@@ -2065,12 +2065,12 @@ test('startup and post-entry (hud) message scopes are disjoint, have 100% EN/KO 
   const koOverlap = koHudKeys.filter((k) => koStartupSet.has(k));
   assert.deepEqual(koOverlap, [], `Startup and hud KO scopes must be disjoint: ${koOverlap}`);
 
-  const combinedKeys = [...enStartupKeys, ...enHudKeys].sort();
-  assert.deepEqual(
-    combinedKeys,
-    Object.keys(MESSAGES.en).sort(),
-    'Startup and hud scopes must partition the full MESSAGES catalog without gaps',
+  const combinedKeys = [...enStartupKeys, ...enHudKeys];
+  assert.ok(
+    combinedKeys.every((key) => key in MESSAGES.en),
+    'All startup and core hud keys must be registered in MESSAGES.en',
   );
+  const allKeySet = new Set(Object.keys(MESSAGES.en));
 
   // Every data-i18n* key outside #hud in index.html and every key referenced by src/main.js or src/voice.js
   // must exist in the startup scope so arrival UI never leaks raw keys before HUD loads.
@@ -2088,7 +2088,6 @@ test('startup and post-entry (hud) message scopes are disjoint, have 100% EN/KO 
       `Startup HTML references key "${match[1]}" missing from MESSAGES_EN_STARTUP`,
     );
   }
-  const allKeySet = new Set(combinedKeys);
   for (const [fileName, src] of [
     ['src/main.js', mainSrc],
     ['src/voice.js', voiceSrc],
@@ -2274,11 +2273,9 @@ test('every top-level data-i18n* container in index.html and hud-shell.js is pas
 });
 
 test('#photo-bar static labels, titles, and ARIA attributes update cleanly when switching between en and ko', async () => {
-  const [{ PHOTO_SHELL_HTML }, { MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }] = await Promise.all([
-    import('../src/hud-photo-shell.js'),
-    import('../src/i18n-en-hud.js'),
-    import('../src/i18n-ko-hud.js'),
-  ]);
+  const [{ PHOTO_SHELL_HTML }] = await Promise.all([import('../src/hud-photo-shell.js')]);
+  const MESSAGES_EN_HUD = MESSAGES.en;
+  const MESSAGES_KO_HUD = MESSAGES.ko;
 
   const photoBarElement = extractTopLevelElements(PHOTO_SHELL_HTML).find(
     (el) => el.id === 'photo-bar',
@@ -2497,14 +2494,16 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
   const [
     { MESSAGES_EN_STARTUP },
     { MESSAGES_KO_STARTUP },
-    { MESSAGES_EN_HUD },
-    { MESSAGES_KO_HUD },
+    { MESSAGES_EN_HELP },
+    { MESSAGES_KO_HELP },
   ] = await Promise.all([
     import('../src/i18n-core.js'),
     import('../src/i18n-ko-startup.js'),
-    import('../src/i18n-en-hud.js'),
-    import('../src/i18n-ko-hud.js'),
+    import('../src/i18n-en-help.js'),
+    import('../src/i18n-ko-help.js'),
   ]);
+  const MESSAGES_EN_HUD = MESSAGES_EN_HELP;
+  const MESSAGES_KO_HUD = MESSAGES_KO_HELP;
 
   const startupKeys = [
     'arrival.copyDiagnostics',
@@ -2619,10 +2618,8 @@ test('presence alert HUD keys have complete EN/KO parity and matching placeholde
 });
 
 test('interactive HUD aria-label strings satisfy WCAG 2.2 SC 2.5.3 Label in Name in EN and KO', async () => {
-  const [{ MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }] = await Promise.all([
-    import('../src/i18n-en-hud.js'),
-    import('../src/i18n-ko-hud.js'),
-  ]);
+  const MESSAGES_EN_HUD = MESSAGES.en;
+  const MESSAGES_KO_HUD = MESSAGES.ko;
 
   // Non-interactive elements whose <key> and <key>Aria strings do not label a UI control.
   const NON_INTERACTIVE_KEYS = new Set(['toast.queueBadge']);
@@ -2722,11 +2719,15 @@ test('interactive HUD aria-label strings satisfy WCAG 2.2 SC 2.5.3 Label in Name
 });
 
 test('combined photo+alebrije sighting HUD toast keys have EN/KO parity, matching placeholders, and stay in HUD chunks', async () => {
-  const [{ MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }, { MESSAGES_KO_STARTUP }] = await Promise.all([
-    import('../src/i18n-en-hud.js'),
-    import('../src/i18n-ko-hud.js'),
-    import('../src/i18n-ko-startup.js'),
-  ]);
+  const [{ MESSAGES_EN_PHOTO }, { MESSAGES_KO_PHOTO }, { MESSAGES_KO_STARTUP }] = await Promise.all(
+    [
+      import('../src/i18n-en-photo.js'),
+      import('../src/i18n-ko-photo.js'),
+      import('../src/i18n-ko-startup.js'),
+    ],
+  );
+  const MESSAGES_EN_HUD = MESSAGES_EN_PHOTO;
+  const MESSAGES_KO_HUD = MESSAGES_KO_PHOTO;
   const expectedPlaceholders = {
     'photo.savedAlebrijeDetail': ['count', 'filename', 'name', 'total'],
     'photo.copiedAlebrijeDetail': ['count', 'name', 'total'],
@@ -2937,5 +2938,263 @@ test('resident sound role labels, performer badge aria, and locked-story hint ha
     assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in KO key ${key}`);
     assert.equal(MESSAGES_EN_STARTUP[key], undefined, `${key} must stay out of EN startup catalog`);
     assert.equal(MESSAGES_KO_STARTUP[key], undefined, `${key} must stay out of KO startup catalog`);
+  }
+});
+
+test('core HUD locale catalogs exclude deferred feature namespaces while retaining eager trigger and shared lookup keys', async () => {
+  const [
+    { FEATURE_LOCALE_SCOPES, MESSAGES_EN_STARTUP },
+    { MESSAGES_EN_HUD },
+    { MESSAGES_KO_STARTUP },
+    { MESSAGES_KO_HUD },
+  ] = await Promise.all([
+    import('../src/i18n-core.js'),
+    import('../src/i18n-en-hud.js'),
+    import('../src/i18n-ko-startup.js'),
+    import('../src/i18n-ko-hud.js'),
+  ]);
+
+  const retainedCoreKeys = new Set([
+    'map.ariaLabel',
+    'map.caption',
+    'map.openAria',
+    'map.modalTitle',
+    'quickJump.openAria',
+    'quickJump.openTitle',
+    'webcam.stripAria',
+    'webcam.recoveryRegionAria',
+    'webcam.retry',
+    'photo.selfieOrbit',
+  ]);
+  const deferredSet = new Set(FEATURE_LOCALE_SCOPES);
+
+  for (const key of retainedCoreKeys) {
+    assert.ok(key in MESSAGES_EN_HUD, `Expected retained core key "${key}" in MESSAGES_EN_HUD`);
+    assert.ok(key in MESSAGES_KO_HUD, `Expected retained core key "${key}" in MESSAGES_KO_HUD`);
+  }
+  for (const al of district.alebrijes) {
+    const archKey = `map.alebrijeArchetype.${al.archetype}`;
+    assert.ok(archKey in MESSAGES_EN_HUD, `Expected ${archKey} in MESSAGES_EN_HUD`);
+    assert.ok(archKey in MESSAGES_KO_HUD, `Expected ${archKey} in MESSAGES_KO_HUD`);
+  }
+
+  for (const [label, dict] of [
+    ['MESSAGES_EN_HUD', MESSAGES_EN_HUD],
+    ['MESSAGES_KO_HUD', MESSAGES_KO_HUD],
+  ]) {
+    const leaked = Object.keys(dict).filter((key) => {
+      if (retainedCoreKeys.has(key) || key.startsWith('map.alebrijeArchetype.')) return false;
+      return deferredSet.has(key.split('.')[0]);
+    });
+    assert.deepEqual(leaked, [], `${label} must not retain deferred namespace keys: ${leaked}`);
+  }
+
+  // Verify all 10 feature modules are pairwise disjoint from startup, core hud, and each other,
+  // have 100% EN/KO key + placeholder parity, and partition MESSAGES completely.
+  const scopeModules = [
+    [
+      'meeting',
+      '../src/i18n-en-meeting.js',
+      '../src/i18n-ko-meeting.js',
+      'MESSAGES_EN_MEETING',
+      'MESSAGES_KO_MEETING',
+    ],
+    ['map', '../src/i18n-en-map.js', '../src/i18n-ko-map.js', 'MESSAGES_EN_MAP', 'MESSAGES_KO_MAP'],
+    [
+      'help',
+      '../src/i18n-en-help.js',
+      '../src/i18n-ko-help.js',
+      'MESSAGES_EN_HELP',
+      'MESSAGES_KO_HELP',
+    ],
+    [
+      'invite',
+      '../src/i18n-en-invite.js',
+      '../src/i18n-ko-invite.js',
+      'MESSAGES_EN_INVITE',
+      'MESSAGES_KO_INVITE',
+    ],
+    [
+      'photo',
+      '../src/i18n-en-photo.js',
+      '../src/i18n-ko-photo.js',
+      'MESSAGES_EN_PHOTO',
+      'MESSAGES_KO_PHOTO',
+    ],
+    [
+      'quickJump',
+      '../src/i18n-en-quick-jump.js',
+      '../src/i18n-ko-quick-jump.js',
+      'MESSAGES_EN_QUICK_JUMP',
+      'MESSAGES_KO_QUICK_JUMP',
+    ],
+    [
+      'onboarding',
+      '../src/i18n-en-onboarding.js',
+      '../src/i18n-ko-onboarding.js',
+      'MESSAGES_EN_ONBOARDING',
+      'MESSAGES_KO_ONBOARDING',
+    ],
+    [
+      'captions',
+      '../src/i18n-en-captions.js',
+      '../src/i18n-ko-captions.js',
+      'MESSAGES_EN_CAPTIONS',
+      'MESSAGES_KO_CAPTIONS',
+    ],
+    [
+      'webcam',
+      '../src/i18n-en-webcam.js',
+      '../src/i18n-ko-webcam.js',
+      'MESSAGES_EN_WEBCAM',
+      'MESSAGES_KO_WEBCAM',
+    ],
+    [
+      'wayfinding',
+      '../src/i18n-en-wayfinding.js',
+      '../src/i18n-ko-wayfinding.js',
+      'MESSAGES_EN_WAYFINDING',
+      'MESSAGES_KO_WAYFINDING',
+    ],
+  ];
+
+  const seenEn = new Set([...Object.keys(MESSAGES_EN_STARTUP), ...Object.keys(MESSAGES_EN_HUD)]);
+  const seenKo = new Set([...Object.keys(MESSAGES_KO_STARTUP), ...Object.keys(MESSAGES_KO_HUD)]);
+  const extractPlaceholders = (str) =>
+    [...str.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+
+  for (const [scope, enPath, koPath, enExport, koExport] of scopeModules) {
+    const [enMod, koMod] = await Promise.all([import(enPath), import(koPath)]);
+    const enTable = enMod[enExport];
+    const koTable = koMod[koExport];
+    const enKeys = Object.keys(enTable).sort();
+    const koKeys = Object.keys(koTable).sort();
+    assert.ok(enKeys.length > 0, `Expected non-empty feature scope ${scope}`);
+    assert.deepEqual(koKeys, enKeys, `EN/KO key mismatch in feature scope ${scope}`);
+    for (const key of enKeys) {
+      assert.equal(seenEn.has(key), false, `Duplicate EN key "${key}" in scope ${scope}`);
+      assert.equal(seenKo.has(key), false, `Duplicate KO key "${key}" in scope ${scope}`);
+      seenEn.add(key);
+      seenKo.add(key);
+      assert.ok(!HANGUL.test(enTable[key]), `Hangul leaked in EN ${scope}[${key}]`);
+      assert.deepEqual(
+        extractPlaceholders(koTable[key]),
+        extractPlaceholders(enTable[key]),
+        `Placeholder mismatch in ${scope}[${key}]`,
+      );
+    }
+  }
+
+  assert.deepEqual(
+    [...seenEn].sort(),
+    Object.keys(MESSAGES.en).sort(),
+    'startup + core hud + 10 feature scopes must partition MESSAGES.en without gaps',
+  );
+  assert.deepEqual(
+    [...seenKo].sort(),
+    Object.keys(MESSAGES.ko).sort(),
+    'startup + core hud + 10 feature scopes must partition MESSAGES.ko without gaps',
+  );
+});
+
+test('feature locale scopes load on demand and setLocale reloads only active scopes while notifying subscribers', async () => {
+  const { FEATURE_LOCALE_SCOPES, hasLocaleMessages, loadLocaleMessages, registerLocaleMessages } =
+    await import('../src/i18n-core.js');
+  const prevLocale = getLocale();
+  const prevEn = { ...MESSAGES.en };
+  const prevKo = { ...MESSAGES.ko };
+
+  try {
+    setLocale('en');
+    registerLocaleMessages('en', null, 'all');
+    registerLocaleMessages('ko', null, 'all');
+
+    assert.equal(hasLocaleMessages('en', 'hud'), false);
+    assert.equal(hasLocaleMessages('en', 'map'), false);
+    assert.equal(hasLocaleMessages('en', 'help'), false);
+    assert.equal(hasLocaleMessages('ko', 'map'), false);
+
+    // Load core hud + only 'map' feature scope in EN
+    await loadLocaleMessages('en', 'hud');
+    await loadLocaleMessages('en', 'map');
+    assert.equal(hasLocaleMessages('en', 'hud'), true);
+    assert.equal(hasLocaleMessages('en', 'map'), true);
+    assert.equal(hasLocaleMessages('en', 'help'), false);
+    assert.equal(hasLocaleMessages('ko', 'map'), false);
+    assert.equal(
+      t('map.journalAllDiscovered', null, 'en'),
+      'Every item in this filter has been discovered!',
+    );
+
+    // Switching to KO must reload startup, hud, and active 'map' scope, but NOT unopened scopes like 'help' or 'meeting'
+    const notifications = [];
+    const unsubscribe = subscribe((loc) => {
+      notifications.push({
+        loc,
+        koHud: hasLocaleMessages('ko', 'hud'),
+        koMap: hasLocaleMessages('ko', 'map'),
+        koHelp: hasLocaleMessages('ko', 'help'),
+      });
+    });
+    try {
+      setLocale('ko');
+      // Wait for async dynamic imports triggered by setLocale('ko') to settle
+      for (
+        let i = 0;
+        i < 40 && (!hasLocaleMessages('ko', 'hud') || !hasLocaleMessages('ko', 'map'));
+        i += 1
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(hasLocaleMessages('ko', 'startup'), true);
+      assert.equal(hasLocaleMessages('ko', 'hud'), true);
+      assert.equal(hasLocaleMessages('ko', 'map'), true);
+      assert.equal(
+        hasLocaleMessages('ko', 'help'),
+        false,
+        'Unopened help scope must not load on setLocale',
+      );
+      assert.equal(
+        hasLocaleMessages('ko', 'meeting'),
+        false,
+        'Unopened meeting scope must not load on setLocale',
+      );
+      assert.ok(
+        HANGUL.test(t('map.journalAllDiscovered', null, 'ko')),
+        'Active map scope must resolve Korean translations after setLocale',
+      );
+      assert.ok(
+        notifications.some((n) => n.loc === 'ko' && n.koMap),
+        'Subscribers must be notified once active feature scope resolves',
+      );
+
+      // Now open 'help' in KO and switch back to EN: EN 'help' must load, unopened 'meeting' must stay unloaded
+      await loadLocaleMessages('ko', 'help');
+      assert.equal(hasLocaleMessages('ko', 'help'), true);
+      assert.equal(hasLocaleMessages('en', 'help'), false);
+      setLocale('en');
+      for (let i = 0; i < 40 && !hasLocaleMessages('en', 'help'); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(hasLocaleMessages('en', 'help'), true);
+      assert.equal(
+        hasLocaleMessages('en', 'meeting'),
+        false,
+        'Unopened meeting scope must stay unloaded',
+      );
+      assert.equal(t('help.title', null, 'en'), 'Controls & Shortcuts');
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    // Restore full catalog registered by src/i18n.js for any subsequent tests
+    registerLocaleMessages('en', null, 'all');
+    registerLocaleMessages('ko', null, 'all');
+    registerLocaleMessages('en', prevEn, 'all');
+    registerLocaleMessages('ko', prevKo, 'all');
+    for (const scope of FEATURE_LOCALE_SCOPES) {
+      await Promise.all([loadLocaleMessages('en', scope), loadLocaleMessages('ko', scope)]);
+    }
+    setLocale(prevLocale);
   }
 });
