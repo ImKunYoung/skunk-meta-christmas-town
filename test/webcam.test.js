@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -19,6 +20,7 @@ import {
   WEBCAM_MAX_REMOTE_NARROW,
   WEBCAM_SDP_MAX_LENGTH,
 } from '../shared/webcam.js';
+import { computePeerVoiceRange } from '../src/voice-range.js';
 import {
   buildWebcamConstraints,
   classifyWebcamError,
@@ -28,6 +30,7 @@ import {
 } from '../src/webcam.js';
 import { createWebcamBubblesHudController } from '../src/webcam-bubbles-hud.js';
 import { createProximityWebcamController } from '../src/webcam-rtc.js';
+import { createWebcamRuntime } from '../src/webcam-runtime.js';
 import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
 
 function createFakeTrack(kind = 'video') {
@@ -669,4 +672,374 @@ test('room server forwards camera_state & WebRTC signaling within 12m, isolates 
     sdp: { type: 'offer', sdp: 'v=0\r\ns=blocked-user\r\n' },
   });
   await assert.rejects(() => b.nextPacket('rtc_offer', 180));
+});
+
+function createInstrumentedElement(tagName = 'div', counters) {
+  const base = createMockElement(tagName);
+  let _hidden = base.hidden;
+  let _textContent = base.textContent;
+  let _title = '';
+  let _srcObject = base.srcObject;
+  const datasetTarget = {};
+  const dataset = new Proxy(datasetTarget, {
+    set(target, prop, value) {
+      counters.domWrites += 1;
+      target[prop] = String(value);
+      return true;
+    },
+    deleteProperty(target, prop) {
+      counters.domWrites += 1;
+      delete target[prop];
+      return true;
+    },
+  });
+
+  const origSetProperty = base.style.setProperty;
+  const origSetAttribute = base.setAttribute;
+  const origRemoveAttribute = base.removeAttribute;
+  const origAdd = base.classList.add;
+  const origRemove = base.classList.remove;
+  const origToggle = base.classList.toggle;
+  const origReplaceChildren = base.replaceChildren;
+
+  base.dataset = dataset;
+  base.paused = false;
+  Object.defineProperty(base, 'hidden', {
+    get: () => _hidden,
+    set: (v) => {
+      counters.domWrites += 1;
+      _hidden = Boolean(v);
+    },
+  });
+  Object.defineProperty(base, 'textContent', {
+    get: () => _textContent,
+    set: (v) => {
+      counters.domWrites += 1;
+      _textContent = String(v);
+    },
+  });
+  Object.defineProperty(base, 'title', {
+    get: () => _title,
+    set: (v) => {
+      counters.domWrites += 1;
+      _title = String(v);
+    },
+  });
+  Object.defineProperty(base, 'srcObject', {
+    get: () => _srcObject,
+    set: (v) => {
+      counters.domWrites += 1;
+      _srcObject = v;
+    },
+  });
+  base.style.setProperty = (k, v) => {
+    counters.domWrites += 1;
+    return origSetProperty.call(base.style, k, v);
+  };
+  base.setAttribute = (name, value) => {
+    counters.domWrites += 1;
+    return origSetAttribute.call(base, name, value);
+  };
+  base.removeAttribute = (name) => {
+    counters.domWrites += 1;
+    return origRemoveAttribute.call(base, name);
+  };
+  base.classList.add = (...names) => {
+    counters.domWrites += 1;
+    return origAdd.call(base.classList, ...names);
+  };
+  base.classList.remove = (...names) => {
+    counters.domWrites += 1;
+    return origRemove.call(base.classList, ...names);
+  };
+  base.classList.toggle = (name, force) => {
+    counters.domWrites += 1;
+    return origToggle.call(base.classList, name, force);
+  };
+  base.replaceChildren = (...nodes) => {
+    counters.domWrites += 1;
+    return origReplaceChildren.call(base, ...nodes);
+  };
+  base.play = () => {
+    counters.playCalls += 1;
+    return Promise.resolve();
+  };
+  Object.defineProperty(base, 'firstChild', {
+    get: () => base.children[0] ?? null,
+  });
+  return base;
+}
+
+test('webcamRuntime.syncProximity and rtc.reconcilePeers compute peer voice range at most once per eligible peer', () => {
+  const peerCount = 12;
+  const self = { id: 'self', name: 'Alma', x: 0, north: 0, floor: 0, camera: false, mic: true };
+  const others = new Map();
+  for (let i = 1; i <= peerCount; i += 1) {
+    const id = `peer-${String(i).padStart(2, '0')}`;
+    others.set(id, {
+      id,
+      name: `Visitor ${i}`,
+      x: (i % 4) * 1.5,
+      north: Math.floor(i / 4) * 1.2,
+      floor: 0,
+      camera: true,
+      mic: true,
+      speaking: i === 2,
+      color: '#ffaa00',
+    });
+  }
+
+  let rangeCalls = 0;
+  let precomputedOptsCount = 0;
+  const trackedComputeRange = (s, p, opts) => {
+    rangeCalls += 1;
+    if (opts && 'selfZone' in opts && 'selfSpotlight' in opts) {
+      precomputedOptsCount += 1;
+    }
+    return computePeerVoiceRange(s, p, opts);
+  };
+
+  let narrowListener = null;
+  const narrowWebcamQuery = {
+    matches: false,
+    addEventListener: (type, fn) => {
+      if (type === 'change') narrowListener = fn;
+    },
+  };
+  const counters = { domWrites: 0, playCalls: 0 };
+  const mockDoc = {
+    createElement: (tag) => createInstrumentedElement(tag, counters),
+    createElementNS: (_ns, tag) => createInstrumentedElement(tag, counters),
+  };
+  const strip = createInstrumentedElement('div', counters);
+
+  const runtime = createWebcamRuntime({
+    strip,
+    getSelf: () => self,
+    others,
+    getVoice: () => null,
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    narrowWebcamQuery,
+    getIceServers: () => [],
+    isCamerasLockedForSelf: () => false,
+    sendCameraState: () => true,
+    sendRtcSignal: () => true,
+    announcer: { announcePolite() {} },
+    t: (k) => k,
+    doc: mockDoc,
+    computeRange: trackedComputeRange,
+  });
+
+  // First syncProximity computes range at most once per peer (shared between rtc and bubblesHud)
+  rangeCalls = 0;
+  precomputedOptsCount = 0;
+  runtime.syncProximity();
+  assert.equal(
+    rangeCalls,
+    peerCount,
+    'syncProximity must call computePeerVoiceRange once per peer',
+  );
+  assert.equal(
+    precomputedOptsCount,
+    peerCount,
+    'syncProximity must pass precomputed selfZone and selfSpotlight',
+  );
+
+  // Viewport change handler also shares one rangeByPeer pass
+  rangeCalls = 0;
+  narrowWebcamQuery.matches = true;
+  narrowListener?.();
+  assert.equal(
+    rangeCalls,
+    peerCount,
+    'viewport change handler must call computePeerVoiceRange once per peer',
+  );
+
+  // Direct rtc.reconcilePeers() without rangeByPeer still computes range once per peer with precomputed options
+  rangeCalls = 0;
+  precomputedOptsCount = 0;
+  runtime.rtc.reconcilePeers();
+  assert.equal(
+    rangeCalls,
+    peerCount,
+    'direct rtc.reconcilePeers() must compute range at most once per peer',
+  );
+  assert.equal(
+    precomputedOptsCount,
+    peerCount,
+    'direct rtc.reconcilePeers() must pass precomputed selfZone and selfSpotlight',
+  );
+});
+
+test('bubblesHud.sync performs zero DOM writes and zero play() calls in steady state, gates play() on stream/paused, and updates immediately on discrete changes', () => {
+  const counters = { domWrites: 0, playCalls: 0 };
+  const mockDoc = {
+    createElement: (tag) => createInstrumentedElement(tag, counters),
+    createElementNS: (_ns, tag) => createInstrumentedElement(tag, counters),
+  };
+  const strip = createInstrumentedElement('div', counters);
+  const localStream = createFakeStream();
+  const remoteStreams = new Map();
+  const peers = new Map();
+  for (let i = 1; i <= 6; i += 1) {
+    const id = `peer-${i}`;
+    peers.set(id, {
+      id,
+      name: `Visitor ${i}`,
+      x: i * 1.2,
+      north: 0,
+      floor: 0,
+      camera: true,
+      mic: true,
+      speaking: false,
+      color: '#44aa88',
+    });
+    remoteStreams.set(id, createFakeStream());
+  }
+  const self = { id: 'self', name: 'Alma', x: 0, north: 0, floor: 0, camera: true, mic: true };
+  let quiet = false;
+  let localEnabled = true;
+  let mirrored = true;
+  let blurMode = 'off';
+  let localePrefix = 'en:';
+
+  const hud = createWebcamBubblesHudController({
+    strip,
+    doc: mockDoc,
+    getSelf: () => self,
+    others: peers,
+    getWebcam: () => ({
+      enabled: localEnabled,
+      localStream: localEnabled ? localStream : null,
+      mirrored,
+      blurMode,
+      getRemoteStreams: () => remoteStreams,
+    }),
+    isQuietMode: () => quiet,
+    t: (key, params) => `${localePrefix}${key}${params?.count ? `:${params.count}` : ''}`,
+  });
+
+  // Initial sync populates DOM and calls play() for self + 4 visible remote tiles
+  hud.sync();
+  assert.equal(counters.playCalls, 5, 'initial sync should call play() once per active video');
+  assert.ok(counters.domWrites > 0);
+
+  // Steady-state sync with unchanged state must perform 0 DOM writes and 0 play() calls
+  counters.domWrites = 0;
+  counters.playCalls = 0;
+  hud.sync();
+  assert.equal(counters.domWrites, 0, 'steady-state sync must execute 0 DOM writes');
+  assert.equal(counters.playCalls, 0, 'steady-state sync must execute 0 videoEl.play() calls');
+
+  // If one video is paused, play() is called only for that video and no DOM attributes are rewritten
+  const firstRemoteTile = strip.children.find((c) => c.dataset.peerId === 'peer-1');
+  const firstRemoteVideo = firstRemoteTile.children[0].children[1];
+  firstRemoteVideo.paused = true;
+  counters.domWrites = 0;
+  counters.playCalls = 0;
+  hud.sync();
+  assert.equal(counters.domWrites, 0);
+  assert.equal(counters.playCalls, 1, 'paused video must trigger play()');
+  firstRemoteVideo.paused = false;
+
+  // Discrete change: peer speaking updates DOM immediately
+  peers.get('peer-1').speaking = true;
+  counters.domWrites = 0;
+  counters.playCalls = 0;
+  hud.sync();
+  assert.ok(counters.domWrites > 0, 'speaking change must update DOM immediately');
+  assert.equal(counters.playCalls, 0, 'speaking change must not replay unchanged streams');
+  assert.equal(firstRemoteTile.dataset.speaking, 'true');
+
+  // Discrete change: mirror toggle and blur toggle update self tile immediately
+  mirrored = false;
+  blurMode = 'light';
+  counters.domWrites = 0;
+  hud.sync();
+  assert.ok(counters.domWrites > 0, 'mirror/blur toggle must update DOM immediately');
+  const selfTile = strip.children.find((c) => c.dataset.peerId === 'self');
+  assert.equal(selfTile.children[0].classList.contains('is-mirrored'), false);
+
+  // Discrete change: pin and gallery expand update immediately
+  counters.domWrites = 0;
+  hud.setPinnedPeer('peer-2');
+  assert.ok(counters.domWrites > 0);
+  assert.equal(hud.pinnedPeerId, 'peer-2');
+
+  counters.domWrites = 0;
+  hud.setGalleryExpanded(true);
+  assert.ok(counters.domWrites > 0);
+  assert.equal(strip.dataset.expanded, 'true');
+
+  // Discrete change: locale switch via refreshLocale() invalidates cached labels and updates DOM
+  localePrefix = 'ko:';
+  counters.domWrites = 0;
+  hud.refreshLocale();
+  assert.ok(counters.domWrites > 0, 'refreshLocale() must update localized labels');
+  assert.equal(strip.getAttribute('aria-label'), 'ko:webcam.stripAria');
+  const overflowBtn = strip.children.find((c) => c.classList.contains('webcam-bubble-overflow'));
+  assert.equal(overflowBtn.getAttribute('aria-label'), 'ko:webcam.overflowAria:2');
+
+  // Discrete change: quiet mode removes remote tiles immediately
+  quiet = true;
+  const quietState = hud.sync();
+  assert.equal(quietState.visibleRemote.length, 0);
+  assert.equal(strip.children.length, 1, 'only self tile should remain in quiet mode');
+
+  // Disabling local camera as well triggers clearAll() and hides strip
+  localEnabled = false;
+  hud.sync();
+  assert.equal(strip.hidden, true);
+  assert.equal(strip.children.length, 0);
+
+  // Re-enabling local camera and leaving quiet mode re-renders cleanly after clearAll()
+  quiet = false;
+  localEnabled = true;
+  counters.playCalls = 0;
+  hud.sync();
+  assert.equal(strip.hidden, false);
+  assert.equal(
+    counters.playCalls,
+    5,
+    're-entering after clearAll() must re-attach and play videos',
+  );
+});
+
+test('hud-session coalesces move/moves webcam proximity syncs onto the 150ms interaction tick while keeping discrete events immediate', () => {
+  const hudSessionSource = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const moveBlockMatch = hudSessionSource.match(/case 'move': \{[\s\S]*?break;\s*\}/);
+  assert.ok(moveBlockMatch, "expected case 'move' handler in src/hud-session.js");
+  assert.match(
+    moveBlockMatch[0],
+    /markWebcamProximityDirty\(\);/,
+    "case 'move' must mark webcam proximity dirty instead of syncing synchronously",
+  );
+  assert.doesNotMatch(
+    moveBlockMatch[0],
+    /syncWebcamProximity\(\);/,
+    "case 'move' must not call syncWebcamProximity() synchronously",
+  );
+
+  const movesBlockMatch = hudSessionSource.match(/case 'moves': \{[\s\S]*?break;\s*\}/);
+  assert.ok(movesBlockMatch, "expected case 'moves' handler in src/hud-session.js");
+  assert.match(
+    movesBlockMatch[0],
+    /markWebcamProximityDirty\(\);/,
+    "case 'moves' must mark webcam proximity dirty instead of syncing synchronously",
+  );
+  assert.doesNotMatch(
+    movesBlockMatch[0],
+    /syncWebcamProximity\(\);/,
+    "case 'moves' must not call syncWebcamProximity() synchronously",
+  );
+
+  const tickMatch = hudSessionSource.match(
+    /shouldCheckInteractions:\s*\(now\)\s*=>\s*\{[\s\S]*?return false;\s*\}/,
+  );
+  assert.ok(tickMatch, 'expected shouldCheckInteractions in src/hud-session.js');
+  assert.match(tickMatch[0], /now - lastInteractionCheck >= 150/);
+  assert.match(tickMatch[0], /webcamProximityDirty/);
+  assert.match(tickMatch[0], /syncWebcamProximity\(\);/);
 });

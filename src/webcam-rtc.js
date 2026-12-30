@@ -1,9 +1,14 @@
+import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
 import {
   normalizeWebcamBlurMode,
   WEBCAM_MAX_REMOTE_DESKTOP,
   WEBCAM_MAX_REMOTE_NARROW,
 } from '../shared/webcam.js';
-import { computePeerVoiceRange } from './voice-range.js';
+import {
+  computePeerVoiceRange,
+  DEFAULT_PRIVATE_VOICE_ZONES,
+  DEFAULT_SPOTLIGHT_VOICE_ZONES,
+} from './voice-range.js';
 import { getWebcamVideoProfile, openWebcamStream, stopWebcamStream } from './webcam.js';
 
 const DEFAULT_WEBCAM_ICE_SERVERS = Object.freeze([
@@ -47,6 +52,7 @@ export function createProximityWebcamController({
   onBlurFallback = null,
   onTrackEnded = null,
   loadBlurProcessor = null,
+  computeRange = computePeerVoiceRange,
   mediaDevices = null,
   PeerConnection = null,
   win = typeof window !== 'undefined' ? window : null,
@@ -233,22 +239,28 @@ export function createProximityWebcamController({
     return false;
   }
 
-  function isPeerEligibleForVideo(self, peer, rangeByPeer = null) {
-    if (!self || !peer || peer.id === self.id) return false;
-    if (isQuietMode()) return false;
-    if (isPeerBlockedOrMuted(peer.id)) return false;
-    if (!enabled && peer.camera !== true) return false;
-    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer);
-    return Boolean(range.inRange || range.outboundInRange);
-  }
-
   function computeEligiblePeerIds(rangeByPeer = null) {
     const self = getSelf?.() ?? null;
     if (!self || !others || isQuietMode()) return new Set();
+    let rangeOpts;
     const candidates = [];
     for (const peer of others.values()) {
-      if (!isPeerEligibleForVideo(self, peer, rangeByPeer)) continue;
-      const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer);
+      if (!peer || peer.id === self.id) continue;
+      if (isPeerBlockedOrMuted(peer.id)) continue;
+      if (!enabled && peer.camera !== true) continue;
+      let range = rangeByPeer?.get?.(peer.id);
+      if (!range) {
+        if (rangeOpts === undefined) {
+          rangeOpts = {
+            zones: DEFAULT_PRIVATE_VOICE_ZONES,
+            selfZone: resolvePrivateVoiceZone(self, DEFAULT_PRIVATE_VOICE_ZONES),
+            spotlightZones: DEFAULT_SPOTLIGHT_VOICE_ZONES,
+            selfSpotlight: resolveSpotlightVoiceZone(self, DEFAULT_SPOTLIGHT_VOICE_ZONES),
+          };
+        }
+        range = computeRange(self, peer, rangeOpts);
+      }
+      if (!range.inRange && !range.outboundInRange) continue;
       candidates.push({ peer, range });
     }
     // Keep connections for peers who have camera on (capped by viewport + buffer) or when local camera is on
@@ -436,7 +448,7 @@ export function createProximityWebcamController({
     const peer = others?.get?.(fromId);
     if (!peer || isQuietMode() || isPeerBlockedOrMuted(fromId)) return;
 
-    const range = computePeerVoiceRange(self, peer);
+    const range = computeRange(self, peer);
     if (!range.inRange && !range.outboundInRange) return;
 
     if (packet.type === 'rtc_offer') {

@@ -48,10 +48,16 @@ function createSvgIcon(doc, symbolId, className = '') {
 
 function attachStreamToVideo(videoEl, stream) {
   if (!videoEl) return;
-  if (videoEl.srcObject !== stream) {
-    videoEl.srcObject = stream ?? null;
+  const nextStream = stream ?? null;
+  const streamChanged = videoEl.srcObject !== nextStream;
+  if (streamChanged) {
+    videoEl.srcObject = nextStream;
   }
-  if (stream && typeof videoEl.play === 'function') {
+  if (
+    nextStream &&
+    (streamChanged || videoEl.paused === true) &&
+    typeof videoEl.play === 'function'
+  ) {
     const playPromise = videoEl.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {});
@@ -74,14 +80,23 @@ export function createWebcamBubblesHudController({
   t = (key) => key,
   zones = DEFAULT_PRIVATE_VOICE_ZONES,
   spotlightZones = DEFAULT_SPOTLIGHT_VOICE_ZONES,
+  computeRange = computePeerVoiceRange,
   doc = typeof document !== 'undefined' ? document : null,
 } = {}) {
   let galleryExpanded = false;
   let pinnedPeerId = null;
-  // Map<key, { el, video, nameEl, micIcon, pinBtn }>
+  // Map<key, { el, video, nameEl, micIcon, pinBtn, cache }>
   const tileNodes = new Map();
   let overflowBtn = null;
+  let overflowCache = null;
   let collapseBtn = null;
+  let collapseCache = null;
+  const stripState = {
+    hidden: null,
+    expanded: null,
+    privateZone: null,
+    ariaLabel: null,
+  };
 
   function clearAll() {
     if (!strip) return;
@@ -90,10 +105,21 @@ export function createWebcamBubblesHudController({
     }
     tileNodes.clear();
     overflowBtn = null;
+    overflowCache = null;
     collapseBtn = null;
-    strip.hidden = true;
-    strip.dataset.expanded = 'false';
-    strip.replaceChildren?.();
+    collapseCache = null;
+    if (stripState.hidden !== true) {
+      strip.hidden = true;
+      stripState.hidden = true;
+    }
+    if (stripState.expanded !== 'false') {
+      strip.dataset.expanded = 'false';
+      stripState.expanded = 'false';
+    }
+    stripState.privateZone = null;
+    if (!strip.children || strip.children.length > 0) {
+      strip.replaceChildren?.();
+    }
   }
 
   function createSelfTile(self, webcam) {
@@ -108,7 +134,8 @@ export function createWebcamBubblesHudController({
     video.playsInline = true;
     video.setAttribute('playsinline', '');
     video.setAttribute('muted', '');
-    video.setAttribute('aria-label', t('webcam.selfPreviewAria'));
+    const selfPreviewAria = t('webcam.selfPreviewAria');
+    video.setAttribute('aria-label', selfPreviewAria);
 
     const actions = doc.createElement('div');
     actions.className = 'webcam-bubble-actions';
@@ -144,9 +171,10 @@ export function createWebcamBubblesHudController({
     const footer = doc.createElement('div');
     footer.className = 'webcam-bubble-footer';
 
+    const youLabel = t('webcam.youLabel');
     const nameEl = doc.createElement('span');
     nameEl.className = 'webcam-bubble-name';
-    nameEl.textContent = t('webcam.youLabel');
+    nameEl.textContent = youLabel;
 
     const micIcon = createSvgIcon(
       doc,
@@ -156,10 +184,31 @@ export function createWebcamBubblesHudController({
 
     footer.append(nameEl, micIcon);
     wrapper.append(video, actions, footer);
-    if (webcam?.mirrored !== false) {
+    const isMirrored = webcam?.mirrored !== false;
+    if (isMirrored) {
       video.classList.add('is-mirrored');
     }
-    return { el: wrapper, video, nameEl, micIcon, flipBtn, blurBtn, pinBtn: null };
+    return {
+      el: wrapper,
+      video,
+      nameEl,
+      micIcon,
+      flipBtn,
+      blurBtn,
+      pinBtn: null,
+      cache: {
+        name: youLabel,
+        mirrored: isMirrored,
+        speaking: null,
+        pinned: null,
+        flipLabel,
+        blurActive,
+        blurLabel,
+        selfPreviewAria,
+        micOn: null,
+        micSpeaking: null,
+      },
+    };
   }
 
   function createRemoteTile(peer) {
@@ -170,7 +219,8 @@ export function createWebcamBubblesHudController({
     const locateBtn = doc.createElement('button');
     locateBtn.type = 'button';
     locateBtn.className = 'webcam-bubble-hit';
-    const locateLabel = t('webcam.locatePeerAria', { name: String(peer.name ?? '') });
+    const peerName = String(peer.name ?? '');
+    const locateLabel = t('webcam.locatePeerAria', { name: peerName });
     locateBtn.setAttribute('aria-label', locateLabel);
     locateBtn.title = locateLabel;
     locateBtn.addEventListener('click', () => {
@@ -215,7 +265,7 @@ export function createWebcamBubblesHudController({
 
     const nameEl = doc.createElement('span');
     nameEl.className = 'webcam-bubble-name';
-    nameEl.textContent = String(peer.name ?? '');
+    nameEl.textContent = peerName;
 
     const micIcon = createSvgIcon(
       doc,
@@ -225,29 +275,56 @@ export function createWebcamBubblesHudController({
 
     footer.append(nameEl, micIcon);
     wrapper.append(locateBtn, pinBtn, footer);
-    return { el: wrapper, video, fallback, locateBtn, nameEl, micIcon, pinBtn };
+    return {
+      el: wrapper,
+      video,
+      fallback,
+      locateBtn,
+      nameEl,
+      micIcon,
+      pinBtn,
+      cache: {
+        name: peerName,
+        locateLabel,
+        speaking: null,
+        pinned: null,
+        hasStream: null,
+        avatarColor: null,
+        pinPressed: 'false',
+        pinLabel,
+        pinHidden: null,
+        micOn: null,
+        micSpeaking: null,
+      },
+    };
   }
 
-  function updateMicIcon(micIcon, isMicOn, isSpeaking) {
+  function updateMicIcon(micIcon, isMicOn, isSpeaking, cache = null) {
     if (!micIcon) return;
-    const use = micIcon.firstChild;
-    if (use && typeof use.setAttribute === 'function') {
-      use.setAttribute('href', isMicOn ? '#icon-mic' : '#icon-mic-muted');
+    const speakingActive = Boolean(isMicOn && isSpeaking);
+    if (!cache || cache.micOn !== isMicOn) {
+      const use = micIcon.firstChild;
+      if (use && typeof use.setAttribute === 'function') {
+        use.setAttribute('href', isMicOn ? '#icon-mic' : '#icon-mic-muted');
+      }
+      micIcon.classList?.toggle?.('is-muted', !isMicOn);
+      if (cache) cache.micOn = isMicOn;
     }
-    micIcon.classList?.toggle?.('is-speaking', Boolean(isMicOn && isSpeaking));
-    micIcon.classList?.toggle?.('is-muted', !isMicOn);
+    if (!cache || cache.micSpeaking !== speakingActive) {
+      micIcon.classList?.toggle?.('is-speaking', speakingActive);
+      if (cache) cache.micSpeaking = speakingActive;
+    }
   }
 
-  function getEligibleRemoteEntries({ rangeByPeer = null } = {}) {
+  function getEligibleRemoteEntries({ rangeByPeer = null, selfZone = undefined } = {}) {
     const self = getSelf?.() ?? null;
     if (!self || !others || isQuietMode()) return [];
     const voice = getVoice?.() ?? null;
     const webcam = getWebcam?.() ?? null;
     const remoteStreams = webcam?.getRemoteStreams?.() ?? new Map();
 
-    const selfZone = resolvePrivateVoiceZone(self, zones);
-    const selfSpotlight = resolveSpotlightVoiceZone(self, spotlightZones);
-    const rangeOpts = { zones, selfZone, spotlightZones, selfSpotlight };
+    let resolvedSelfZone = selfZone;
+    let rangeOpts;
 
     const entries = [];
     for (const peer of others.values()) {
@@ -255,7 +332,17 @@ export function createWebcamBubblesHudController({
       if (peer.camera !== true) continue;
       if (blockedPeers?.has?.(peer.id)) continue;
       if (voice?.isPeerMuted?.(peer.id)) continue;
-      const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer, rangeOpts);
+      let range = rangeByPeer?.get?.(peer.id);
+      if (!range) {
+        if (rangeOpts === undefined) {
+          if (resolvedSelfZone === undefined) {
+            resolvedSelfZone = resolvePrivateVoiceZone(self, zones);
+          }
+          const selfSpotlight = resolveSpotlightVoiceZone(self, spotlightZones);
+          rangeOpts = { zones, selfZone: resolvedSelfZone, spotlightZones, selfSpotlight };
+        }
+        range = computeRange(self, peer, rangeOpts);
+      }
       if (!range.inRange && !range.outboundInRange) continue;
       entries.push({
         peer,
@@ -282,12 +369,12 @@ export function createWebcamBubblesHudController({
     return entries;
   }
 
-  function sync({ rangeByPeer = null } = {}) {
+  function sync({ rangeByPeer = null, selfZone = undefined } = {}) {
     if (!strip || !doc) return { visibleRemote: [], overflowCount: 0, hasSelf: false };
     const self = getSelf?.() ?? null;
     const webcam = getWebcam?.() ?? null;
     const hasSelf = Boolean(self && webcam?.enabled && webcam?.localStream);
-    const remoteEntries = getEligibleRemoteEntries({ rangeByPeer });
+    const remoteEntries = getEligibleRemoteEntries({ rangeByPeer, selfZone });
 
     if (pinnedPeerId && !remoteEntries.some((entry) => entry.peer.id === pinnedPeerId)) {
       pinnedPeerId = null;
@@ -302,11 +389,24 @@ export function createWebcamBubblesHudController({
     const maxVisible = isNarrowViewport() ? WEBCAM_MAX_REMOTE_NARROW : WEBCAM_MAX_REMOTE_DESKTOP;
     const visibleRemote = remoteEntries.slice(0, maxVisible);
     const overflowCount = Math.max(0, remoteEntries.length - visibleRemote.length);
-    const inPrivateZone = Boolean(self && resolvePrivateVoiceZone(self, zones));
+    const resolvedSelfZone =
+      selfZone !== undefined ? selfZone : self ? resolvePrivateVoiceZone(self, zones) : null;
+    const inPrivateZone = Boolean(self && resolvedSelfZone);
 
-    strip.hidden = false;
-    strip.dataset.expanded = galleryExpanded ? 'true' : 'false';
-    strip.dataset.privateZone = inPrivateZone ? 'true' : 'false';
+    const expandedStr = galleryExpanded ? 'true' : 'false';
+    const privateZoneStr = inPrivateZone ? 'true' : 'false';
+    if (stripState.hidden !== false) {
+      strip.hidden = false;
+      stripState.hidden = false;
+    }
+    if (stripState.expanded !== expandedStr) {
+      strip.dataset.expanded = expandedStr;
+      stripState.expanded = expandedStr;
+    }
+    if (stripState.privateZone !== privateZoneStr) {
+      strip.dataset.privateZone = privateZoneStr;
+      stripState.privateZone = privateZoneStr;
+    }
 
     const nextKeys = new Set();
     const orderedNodes = [];
@@ -318,23 +418,53 @@ export function createWebcamBubblesHudController({
         tile = createSelfTile(self, webcam);
         tileNodes.set('self', tile);
       }
-      tile.nameEl.textContent = t('webcam.youLabel');
-      tile.video.classList?.toggle?.('is-mirrored', webcam.mirrored !== false);
-      tile.el.dataset.speaking = String(Boolean(self.mic && self.speaking));
-      tile.el.dataset.pinned = 'false';
+      const { cache } = tile;
+      const youLabel = t('webcam.youLabel');
+      if (cache.name !== youLabel) {
+        tile.nameEl.textContent = youLabel;
+        cache.name = youLabel;
+      }
+      const selfPreviewAria = t('webcam.selfPreviewAria');
+      if (cache.selfPreviewAria !== selfPreviewAria) {
+        tile.video.setAttribute('aria-label', selfPreviewAria);
+        cache.selfPreviewAria = selfPreviewAria;
+      }
+      const isMirrored = webcam.mirrored !== false;
+      if (cache.mirrored !== isMirrored) {
+        tile.video.classList?.toggle?.('is-mirrored', isMirrored);
+        cache.mirrored = isMirrored;
+      }
+      const speakingStr = String(Boolean(self.mic && self.speaking));
+      if (cache.speaking !== speakingStr) {
+        tile.el.dataset.speaking = speakingStr;
+        cache.speaking = speakingStr;
+      }
+      if (cache.pinned !== 'false') {
+        tile.el.dataset.pinned = 'false';
+        cache.pinned = 'false';
+      }
       if (tile.flipBtn) {
         const flipLabel = t('webcam.flipSelfView');
-        tile.flipBtn.setAttribute('aria-label', flipLabel);
-        tile.flipBtn.title = flipLabel;
+        if (cache.flipLabel !== flipLabel) {
+          tile.flipBtn.setAttribute('aria-label', flipLabel);
+          tile.flipBtn.title = flipLabel;
+          cache.flipLabel = flipLabel;
+        }
       }
       if (tile.blurBtn) {
         const blurActive = Boolean(webcam?.blurMode && webcam.blurMode !== 'off');
         const blurLabel = blurActive ? t('webcam.blurToggleOff') : t('webcam.blurToggleOn');
-        tile.blurBtn.setAttribute('aria-pressed', String(blurActive));
-        tile.blurBtn.setAttribute('aria-label', blurLabel);
-        tile.blurBtn.title = blurLabel;
+        if (cache.blurActive !== blurActive) {
+          tile.blurBtn.setAttribute('aria-pressed', String(blurActive));
+          cache.blurActive = blurActive;
+        }
+        if (cache.blurLabel !== blurLabel) {
+          tile.blurBtn.setAttribute('aria-label', blurLabel);
+          tile.blurBtn.title = blurLabel;
+          cache.blurLabel = blurLabel;
+        }
       }
-      updateMicIcon(tile.micIcon, Boolean(self.mic), Boolean(self.speaking));
+      updateMicIcon(tile.micIcon, Boolean(self.mic), Boolean(self.speaking), cache);
       attachStreamToVideo(tile.video, webcam.localStream);
       orderedNodes.push(tile.el);
     }
@@ -347,22 +477,59 @@ export function createWebcamBubblesHudController({
         tile = createRemoteTile(entry.peer);
         tileNodes.set(key, tile);
       }
+      const { cache } = tile;
       const isPinned = entry.peer.id === pinnedPeerId;
-      tile.nameEl.textContent = String(entry.peer.name ?? '');
-      tile.el.dataset.speaking = String(entry.speaking);
-      tile.el.dataset.pinned = String(isPinned);
-      tile.el.dataset.hasStream = String(Boolean(entry.stream));
-      if (entry.peer.color) {
-        tile.el.style?.setProperty?.('--avatar-color', entry.peer.color);
+      const peerName = String(entry.peer.name ?? '');
+      if (cache.name !== peerName) {
+        tile.nameEl.textContent = peerName;
+        cache.name = peerName;
+      }
+      if (tile.locateBtn) {
+        const locateLabel = t('webcam.locatePeerAria', { name: peerName });
+        if (cache.locateLabel !== locateLabel) {
+          tile.locateBtn.setAttribute('aria-label', locateLabel);
+          tile.locateBtn.title = locateLabel;
+          cache.locateLabel = locateLabel;
+        }
+      }
+      const speakingStr = String(entry.speaking);
+      if (cache.speaking !== speakingStr) {
+        tile.el.dataset.speaking = speakingStr;
+        cache.speaking = speakingStr;
+      }
+      const pinnedStr = String(isPinned);
+      if (cache.pinned !== pinnedStr) {
+        tile.el.dataset.pinned = pinnedStr;
+        cache.pinned = pinnedStr;
+      }
+      const hasStreamStr = String(Boolean(entry.stream));
+      if (cache.hasStream !== hasStreamStr) {
+        tile.el.dataset.hasStream = hasStreamStr;
+        cache.hasStream = hasStreamStr;
+      }
+      const avatarColor = entry.peer.color || null;
+      if (avatarColor && cache.avatarColor !== avatarColor) {
+        tile.el.style?.setProperty?.('--avatar-color', avatarColor);
+        cache.avatarColor = avatarColor;
       }
       if (tile.pinBtn) {
-        tile.pinBtn.setAttribute('aria-pressed', String(isPinned));
+        if (cache.pinPressed !== pinnedStr) {
+          tile.pinBtn.setAttribute('aria-pressed', pinnedStr);
+          cache.pinPressed = pinnedStr;
+        }
         const pinLabel = isPinned ? t('webcam.unpinSpeaker') : t('webcam.pinSpeaker');
-        tile.pinBtn.setAttribute('aria-label', pinLabel);
-        tile.pinBtn.title = pinLabel;
-        tile.pinBtn.hidden = !(galleryExpanded || inPrivateZone || isPinned);
+        if (cache.pinLabel !== pinLabel) {
+          tile.pinBtn.setAttribute('aria-label', pinLabel);
+          tile.pinBtn.title = pinLabel;
+          cache.pinLabel = pinLabel;
+        }
+        const pinHidden = !(galleryExpanded || inPrivateZone || isPinned);
+        if (cache.pinHidden !== pinHidden) {
+          tile.pinBtn.hidden = pinHidden;
+          cache.pinHidden = pinHidden;
+        }
       }
-      updateMicIcon(tile.micIcon, Boolean(entry.peer.mic), entry.speaking);
+      updateMicIcon(tile.micIcon, Boolean(entry.peer.mic), entry.speaking, cache);
       attachStreamToVideo(tile.video, entry.stream);
       orderedNodes.push(tile.el);
     }
@@ -384,12 +551,23 @@ export function createWebcamBubblesHudController({
           galleryExpanded = !galleryExpanded;
           sync();
         });
+        overflowCache = { text: null, label: null, expanded: null };
       }
-      overflowBtn.textContent = `+${overflowCount}`;
+      const overflowText = `+${overflowCount}`;
+      if (overflowCache.text !== overflowText) {
+        overflowBtn.textContent = overflowText;
+        overflowCache.text = overflowText;
+      }
       const label = t('webcam.overflowAria', { count: overflowCount });
-      overflowBtn.setAttribute('aria-label', label);
-      overflowBtn.setAttribute('aria-expanded', String(galleryExpanded));
-      overflowBtn.title = label;
+      if (overflowCache.label !== label) {
+        overflowBtn.setAttribute('aria-label', label);
+        overflowBtn.title = label;
+        overflowCache.label = label;
+      }
+      if (overflowCache.expanded !== expandedStr) {
+        overflowBtn.setAttribute('aria-expanded', expandedStr);
+        overflowCache.expanded = expandedStr;
+      }
       orderedNodes.push(overflowBtn);
     } else if (inPrivateZone && visibleRemote.length > 0) {
       if (!collapseBtn) {
@@ -402,11 +580,18 @@ export function createWebcamBubblesHudController({
           galleryExpanded = !galleryExpanded;
           sync();
         });
+        collapseCache = { label: null, expanded: null };
       }
       const expandLabel = galleryExpanded ? t('webcam.collapseGallery') : t('webcam.expandGallery');
-      collapseBtn.setAttribute('aria-label', expandLabel);
-      collapseBtn.setAttribute('aria-expanded', String(galleryExpanded));
-      collapseBtn.title = expandLabel;
+      if (collapseCache.label !== expandLabel) {
+        collapseBtn.setAttribute('aria-label', expandLabel);
+        collapseBtn.title = expandLabel;
+        collapseCache.label = expandLabel;
+      }
+      if (collapseCache.expanded !== expandedStr) {
+        collapseBtn.setAttribute('aria-expanded', expandedStr);
+        collapseCache.expanded = expandedStr;
+      }
       orderedNodes.push(collapseBtn);
     }
 
@@ -440,14 +625,36 @@ export function createWebcamBubblesHudController({
 
   function refreshLocale() {
     if (strip) {
-      strip.setAttribute('aria-label', t('webcam.stripAria'));
+      const stripAria = t('webcam.stripAria');
+      if (stripState.ariaLabel !== stripAria) {
+        strip.setAttribute('aria-label', stripAria);
+        stripState.ariaLabel = stripAria;
+      }
     }
+    for (const tile of tileNodes.values()) {
+      if (!tile.cache) continue;
+      if ('flipLabel' in tile.cache) {
+        tile.cache.name = null;
+        tile.cache.flipLabel = null;
+        tile.cache.blurLabel = null;
+        tile.cache.selfPreviewAria = null;
+      } else {
+        tile.cache.locateLabel = null;
+        tile.cache.pinLabel = null;
+      }
+    }
+    if (overflowCache) overflowCache.label = null;
+    if (collapseCache) collapseCache.label = null;
     sync();
   }
 
   function reset() {
     galleryExpanded = false;
     pinnedPeerId = null;
+    stripState.hidden = null;
+    stripState.expanded = null;
+    stripState.privateZone = null;
+    stripState.ariaLabel = null;
     clearAll();
   }
 
