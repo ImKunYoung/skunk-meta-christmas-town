@@ -301,3 +301,45 @@ test('createKnockSession ignores stale callbacks and uses closeStaleSocket on st
     assert.deepEqual(events, [['b-admitted', 'fresh-tok']]);
   });
 });
+
+test('createKnockSession sends optional sanitized note, truncates to 120 chars, omits empty notes, and forwards knock_denied reason', () => {
+  const { FakeWebSocket, sockets } = createFakeSocketHarness();
+  withMockBrowserGlobals(FakeWebSocket, () => {
+    const session = createKnockSession();
+    const deniedPackets = [];
+
+    // Whitespace-only note is omitted
+    session.start({ roomId: 'team-fiesta', name: 'Marisol', note: '   \n\t  ' });
+    sockets[0].emit('open');
+    assert.deepEqual(sockets[0].sent, [{ type: 'knock', name: 'Marisol' }]);
+
+    // Multi-line note longer than 120 chars is collapsed to single line and truncated
+    const longNote = `  Quick\nquestion   on\tQ4 slides ${'x'.repeat(130)}  `;
+    session.start({
+      roomId: 'team-fiesta',
+      name: 'Marisol',
+      note: longNote,
+      onDenied: (packet) => deniedPackets.push(packet),
+    });
+    sockets[1].emit('open');
+    assert.equal(sockets[1].sent.length, 1);
+    assert.equal(sockets[1].sent[0].type, 'knock');
+    assert.equal(sockets[1].sent[0].name, 'Marisol');
+    assert.equal(sockets[1].sent[0].note.length, 120);
+    assert.equal(sockets[1].sent[0].note.includes('\n'), false);
+    assert.equal(sockets[1].sent[0].note.startsWith('Quick question on Q4 slides '), true);
+
+    // knock_denied forwards optional reason on packet
+    sockets[1].emit('message', {
+      data: JSON.stringify({
+        type: 'knock_denied',
+        knockId: 'k-1',
+        roomId: 'team-fiesta',
+        reason: 'Wrapping up in 5m',
+      }),
+    });
+    assert.equal(session.isPending(), false);
+    assert.equal(deniedPackets.length, 1);
+    assert.equal(deniedPackets[0].reason, 'Wrapping up in 5m');
+  });
+});

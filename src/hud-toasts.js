@@ -19,11 +19,15 @@ function normalizeActions({
 }) {
   if (Array.isArray(actions) && actions.length > 0) {
     return actions
-      .filter((item) => item?.label && typeof item.onAction === 'function')
+      .filter((item) => item?.label && (typeof item.onAction === 'function' || item.declinePrompt))
       .map((item) => ({
         label: item.label,
         ariaLabel: item.ariaLabel ?? null,
-        onAction: item.onAction,
+        onAction: typeof item.onAction === 'function' ? item.onAction : null,
+        declinePrompt:
+          item.declinePrompt && typeof item.declinePrompt.onSubmit === 'function'
+            ? item.declinePrompt
+            : null,
         secondary: Boolean(item.secondary),
       }));
   }
@@ -214,6 +218,7 @@ export function createHudToastController({
     actions.className = 'event-toast-actions';
 
     const renderedActionBtns = [];
+    let declineRow = null;
     for (const action of entry.actions) {
       const actionBtn = doc.createElement('button');
       actionBtn.type = 'button';
@@ -224,11 +229,116 @@ export function createHudToastController({
       if (action.ariaLabel) {
         actionBtn.setAttribute('aria-label', action.ariaLabel);
       }
-      actionBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        dismissInteractive({ returnToWorld: true });
-        action.onAction();
-      });
+      if (action.declinePrompt) {
+        const prompt = action.declinePrompt;
+        const row = doc.createElement('div');
+        row.className = 'event-toast-decline-row';
+        row.hidden = true;
+        actionBtn.setAttribute('aria-expanded', 'false');
+
+        let selectedPreset = '';
+        const chipsWrap = doc.createElement('div');
+        chipsWrap.className = 'event-toast-reason-chips';
+        const chipButtons = [];
+
+        const inputWrap = doc.createElement('div');
+        inputWrap.className = 'event-toast-reason-input-wrap';
+        const reasonInput = doc.createElement('input');
+        reasonInput.type = 'text';
+        reasonInput.className = 'event-toast-reason-input';
+        reasonInput.maxLength = 120;
+        reasonInput.autocomplete = 'off';
+        if (prompt.placeholder) {
+          reasonInput.placeholder = prompt.placeholder;
+          reasonInput.setAttribute('aria-label', prompt.placeholder);
+        }
+
+        const submitDecline = () => {
+          const customReason = (reasonInput.value ?? '').trim();
+          const finalReason = customReason || selectedPreset;
+          dismissInteractive({ returnToWorld: true });
+          prompt.onSubmit(finalReason);
+        };
+
+        for (const presetText of Array.isArray(prompt.presets) ? prompt.presets : []) {
+          const chipBtn = doc.createElement('button');
+          chipBtn.type = 'button';
+          chipBtn.className = 'event-toast-reason-chip';
+          chipBtn.textContent = presetText;
+          chipBtn.setAttribute('aria-pressed', 'false');
+          chipBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const isSame = selectedPreset === presetText;
+            selectedPreset = isSame ? '' : presetText;
+            for (const other of chipButtons) {
+              const pressed = other === chipBtn && !isSame;
+              other.setAttribute('aria-pressed', String(pressed));
+              other.classList?.toggle?.('is-selected', pressed);
+            }
+            if (!isSame && reasonInput.value) {
+              reasonInput.value = '';
+            }
+          });
+          chipButtons.push(chipBtn);
+          chipsWrap.append(chipBtn);
+        }
+
+        reasonInput.addEventListener('input', () => {
+          if (selectedPreset && (reasonInput.value ?? '').trim()) {
+            selectedPreset = '';
+            for (const other of chipButtons) {
+              other.setAttribute('aria-pressed', 'false');
+              other.classList?.remove?.('is-selected');
+            }
+          }
+        });
+        reasonInput.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            event.stopPropagation();
+            submitDecline();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            row.hidden = true;
+            actionBtn.setAttribute('aria-expanded', 'false');
+            actionBtn.focus?.({ preventScroll: true });
+          }
+        });
+
+        const sendBtn = doc.createElement('button');
+        sendBtn.type = 'button';
+        sendBtn.className =
+          'event-toast-action event-toast-action-secondary event-toast-decline-send';
+        sendBtn.textContent = prompt.sendLabel || action.label;
+        if (prompt.sendAriaLabel) {
+          sendBtn.setAttribute('aria-label', prompt.sendAriaLabel);
+        }
+        sendBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          submitDecline();
+        });
+
+        inputWrap.append(reasonInput, sendBtn);
+        row.append(chipsWrap, inputWrap);
+        declineRow = row;
+
+        actionBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          const nextOpen = row.hidden;
+          row.hidden = !nextOpen;
+          actionBtn.setAttribute('aria-expanded', String(nextOpen));
+          if (nextOpen) {
+            (chipButtons[0] ?? reasonInput)?.focus?.({ preventScroll: true });
+          }
+        });
+      } else {
+        actionBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          dismissInteractive({ returnToWorld: true });
+          action.onAction?.();
+        });
+      }
       renderedActionBtns.push(actionBtn);
     }
 
@@ -243,7 +353,11 @@ export function createHudToastController({
     });
 
     actions.append(...renderedActionBtns, dismissBtn);
-    interactiveToast.append(copy, actions);
+    if (declineRow) {
+      interactiveToast.append(copy, actions, declineRow);
+    } else {
+      interactiveToast.append(copy, actions);
+    }
     interactiveToast.hidden = false;
     updateQueueBadge();
 
