@@ -1754,13 +1754,18 @@ export const MESSAGES_EN_HUD = {
   'map.elevation': 'Elev. {value}m',
   'map.skyAltitude': 'Sky alt. {value}m',
   'map.pickerHeading': '{count} places here · By elevation',
+  'map.pickerResidentsHeading': '{count} residents here · By elevation',
   'map.pickerAria': 'Choose a place at this location',
   'map.pickerCloseAria': 'Close place picker',
   'map.pickerOpenedAnnounce':
     '{count} overlapping places. Use arrow keys to choose, or Escape to close.',
+  'map.pickerResidentsOpenedAnnounce':
+    '{count} overlapping residents. Use arrow keys to choose, or Escape to close.',
   'map.pickerClosedAnnounce': 'Place picker closed.',
   'map.stackBadgeAriaSingular': '+1 overlapping place',
   'map.stackBadgeAriaPlural': '+{count} overlapping places',
+  'map.residentStackBadgeAriaSingular': '+1 overlapping resident',
+  'map.residentStackBadgeAriaPlural': '+{count} overlapping residents',
   'visitorCard.dialogAria': 'Visitor actions for {name}',
   'visitorCard.closeAria': 'Close visitor actions',
   'visitorCard.openNameplateAria': 'Open actions for {name}',

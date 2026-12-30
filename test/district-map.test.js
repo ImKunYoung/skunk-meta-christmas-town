@@ -241,6 +241,7 @@ function setupDistrictMapHarness({
   onWaypointChange = null,
   loadNpcDialogue = undefined,
   announcer = null,
+  withPinPicker = false,
 } = {}) {
   const byId = new Map();
   const register = (tag, id, ns = null) => {
@@ -329,6 +330,14 @@ function setupDistrictMapHarness({
   detailCopyStatus.setAttribute('aria-live', 'polite');
   register('button', 'map-detail-waypoint');
   register('button', 'map-detail-close');
+  if (withPinPicker) {
+    const pinPicker = register('div', 'map-pin-picker');
+    pinPicker.hidden = true;
+    const pinPickerTitle = register('h3', 'map-pin-picker-title');
+    const pinPickerClose = register('button', 'map-pin-picker-close');
+    const pinPickerList = register('div', 'map-pin-picker-list');
+    pinPicker.append(pinPickerTitle, pinPickerClose, pinPickerList);
+  }
 
   register('button', 'map-tab-journal');
   register('button', 'map-tab-visitors');
@@ -3545,15 +3554,30 @@ test('District Map elevation switcher highlights active tier paths, filters all 
 
     const alebrijesChip = filterBar.children.find((c) => c.dataset.filter === 'alebrijes');
     filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
-    for (const pin of byId.get('modal-map-alebrijes').children) {
+    const summitAlebrijePins = byId.get('modal-map-alebrijes').children;
+    assert.equal(
+      summitAlebrijePins.length,
+      alebrijes.length,
+      `expected all ${alebrijes.length} sky-tier alebrijes to render on Summit tier`,
+    );
+    for (const pin of summitAlebrijePins) {
       const al = alebrijes.find((a) => a.id === pin.getAttribute('data-pin-id'));
+      assert.ok(al, `unexpected alebrije pin ${pin.getAttribute('data-pin-id')}`);
       const ground = resolveAlebrijeGroundPoint(al);
-      assert.equal(
-        classifyElevationTier(ground.floor),
-        'summit',
-        `rendered alebrije ${al.id} must belong to summit tier`,
+      assert.ok(
+        ground.orbitFloor > 20,
+        `rendered alebrije ${al.id} must have sky orbitFloor above upper tier (got ${ground.orbitFloor})`,
       );
+      assert.equal(pin.classList.contains('is-dimmed'), false);
     }
+
+    const streetBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'street');
+    elevationBar.dispatchEvent({ type: 'click', target: streetBtn });
+    assert.equal(
+      byId.get('modal-map-alebrijes').children.length,
+      0,
+      'unselected sky-tier alebrijes must stay unmounted on Street tier',
+    );
   } finally {
     harness.cleanup();
   }
@@ -3672,6 +3696,316 @@ test('District Map My level toggle selects player floor tier, announces via poli
         `expected ${key} bound in DISTRICT_MAP_MODAL_HTML`,
       );
     }
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('District Map keeps selected off-tier resident and alebrije pins dimmed while unmounting unselected off-tier pins', () => {
+  const harness = setupDistrictMapHarness();
+  try {
+    const { map, byId } = harness;
+    map.open();
+
+    const filterBar = byId.get('map-filter-bar');
+    const elevationBar = byId.get('map-elevation-bar');
+    const npcsLayer = byId.get('modal-map-npcs');
+    const alebrijesLayer = byId.get('modal-map-alebrijes');
+    const detailCard = byId.get('map-detail-card');
+    const reticleLayer = byId.get('modal-map-selection');
+
+    const streetBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'street');
+    const summitBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'summit');
+    const npcsChip = filterBar.children.find((c) => c.dataset.filter === 'npcs');
+    const alebrijesChip = filterBar.children.find((c) => c.dataset.filter === 'alebrijes');
+
+    // Select a Street-tier resident and switch to Summit tier
+    filterBar.dispatchEvent({ type: 'click', target: npcsChip });
+    elevationBar.dispatchEvent({ type: 'click', target: streetBtn });
+    const streetNpc = npcs.find((n) => classifyElevationTier(n.floor) === 'street');
+    assert.ok(streetNpc, 'expected at least one Street-tier resident');
+    const streetNpcPin = npcsLayer.children.find(
+      (el) => el.getAttribute('data-pin-id') === streetNpc.id,
+    );
+    assert.ok(streetNpcPin, 'selected resident pin must be mounted on Street tier');
+    streetNpcPin.dispatchEvent({ type: 'click', target: streetNpcPin });
+    assert.equal(detailCard.hidden, false);
+    assert.ok(reticleLayer.children.length > 0, 'selection reticle must render for resident');
+
+    // Switch to Summit tier: selected Street resident stays mounted & dimmed; unselected Street residents unmount
+    elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
+    assert.equal(detailCard.hidden, false, 'detail card must stay open on tier switch');
+    assert.ok(
+      reticleLayer.children.length > 0,
+      'selection reticle must stay anchored on tier switch',
+    );
+    const selectedPinOnSummit = npcsLayer.children.find(
+      (el) => el.getAttribute('data-pin-id') === streetNpc.id,
+    );
+    assert.ok(selectedPinOnSummit, 'selected off-tier resident pin must remain mounted');
+    assert.equal(selectedPinOnSummit.classList.contains('is-selected'), true);
+    assert.equal(selectedPinOnSummit.classList.contains('is-dimmed'), true);
+    assert.equal(selectedPinOnSummit.getAttribute('tabindex'), '-1');
+    assert.equal(selectedPinOnSummit.getAttribute('aria-hidden'), 'true');
+    for (const pin of npcsLayer.children) {
+      const id = pin.getAttribute('data-pin-id');
+      if (id === streetNpc.id) continue;
+      const npc = npcs.find((n) => n.id === id);
+      assert.equal(
+        classifyElevationTier(npc.floor),
+        'summit',
+        `unselected off-tier resident ${id} must not stay mounted on Summit tier`,
+      );
+      assert.equal(pin.classList.contains('is-dimmed'), false);
+    }
+
+    // Switching back to Street restores active styling and interactivity
+    elevationBar.dispatchEvent({ type: 'click', target: streetBtn });
+    assert.equal(selectedPinOnSummit.classList.contains('is-dimmed'), false);
+    assert.equal(selectedPinOnSummit.getAttribute('tabindex'), '0');
+    assert.equal(selectedPinOnSummit.hasAttribute('aria-hidden'), false);
+
+    // Now select a sky-tier alebrije on Summit and switch to Street tier
+    filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
+    elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
+    assert.equal(alebrijesLayer.children.length, alebrijes.length);
+    const firstAlebrijePin = alebrijesLayer.children[0];
+    const selectedAlebrijeId = firstAlebrijePin.getAttribute('data-pin-id');
+    firstAlebrijePin.dispatchEvent({ type: 'click', target: firstAlebrijePin });
+    assert.equal(detailCard.hidden, false);
+    assert.ok(reticleLayer.children.length > 0, 'selection reticle must render for alebrije');
+
+    elevationBar.dispatchEvent({ type: 'click', target: streetBtn });
+    assert.equal(detailCard.hidden, false, 'alebrije detail card must stay open on tier switch');
+    assert.ok(
+      reticleLayer.children.length > 0,
+      'alebrije reticle must stay visible on tier switch',
+    );
+    assert.equal(
+      alebrijesLayer.children.length,
+      1,
+      'only the selected off-tier alebrije pin should remain mounted on Street tier',
+    );
+    const dimmedAlebrijePin = alebrijesLayer.children[0];
+    assert.equal(dimmedAlebrijePin.getAttribute('data-pin-id'), selectedAlebrijeId);
+    assert.equal(dimmedAlebrijePin.classList.contains('is-selected'), true);
+    assert.equal(dimmedAlebrijePin.classList.contains('is-dimmed'), true);
+    assert.equal(dimmedAlebrijePin.getAttribute('tabindex'), '-1');
+    assert.equal(dimmedAlebrijePin.getAttribute('aria-hidden'), 'true');
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('District Map keeps all 12 alebrijes stably on Summit tier across full live orbits while preserving ground-projected routing', () => {
+  let orbitPhase = 0;
+  const liveAlebrijes = () =>
+    alebrijes.map((al, i) => {
+      const a = orbitPhase + i * 1.13;
+      return {
+        id: al.id,
+        x: al.cx + Math.cos(a) * (al.rx ?? 24),
+        north: -(al.cz + Math.sin(a) * (al.rz ?? 24)),
+        floor: al.cy + Math.sin(a * 2.0 + i * 1.13) * 3.8,
+      };
+    });
+
+  let recordedWaypoint = null;
+  const harness = setupDistrictMapHarness({
+    getAlebrijes: liveAlebrijes,
+    onWaypointChange(wp) {
+      recordedWaypoint = wp;
+    },
+  });
+  try {
+    const { map, byId } = harness;
+    map.open();
+
+    const filterBar = byId.get('map-filter-bar');
+    const elevationBar = byId.get('map-elevation-bar');
+    const alebrijesLayer = byId.get('modal-map-alebrijes');
+    const alebrijesChip = filterBar.children.find((c) => c.dataset.filter === 'alebrijes');
+    const summitBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'summit');
+    const streetBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'street');
+
+    filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
+    elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
+    assert.equal(alebrijesLayer.children.length, 12);
+
+    // Advance across full orbit (8 steps around 2*PI) and verify zero flicker or tier drops
+    for (let step = 1; step <= 8; step += 1) {
+      orbitPhase = (step * Math.PI) / 4;
+      map.flushVisitorMoves(step * 1000);
+      assert.equal(
+        alebrijesLayer.children.length,
+        12,
+        `all 12 alebrijes must stay rendered on Summit tier at orbit step ${step}`,
+      );
+      for (const pin of alebrijesLayer.children) {
+        assert.equal(pin.classList.contains('is-dimmed'), false);
+      }
+    }
+
+    // Select an alebrije and verify detail card shows sky altitude while waypoint uses ground-projected floor
+    const targetPin = alebrijesLayer.children[0];
+    targetPin.dispatchEvent({ type: 'click', target: targetPin });
+    const detailMeta = byId.get('map-detail-meta');
+    const detailMetaText = detailMeta.children.map((c) => c.textContent).join(' ');
+    assert.match(detailMetaText, /Sky alt\./);
+    const waypointBtn = byId.get('map-detail-waypoint');
+    waypointBtn.dispatchEvent({ type: 'click', target: waypointBtn });
+    assert.ok(recordedWaypoint, 'expected waypoint to be set for selected alebrije');
+    assert.ok(
+      recordedWaypoint.orbitFloor > 20,
+      `expected sky orbitFloor > 20m, got ${recordedWaypoint.orbitFloor}`,
+    );
+    assert.ok(
+      recordedWaypoint.floor < recordedWaypoint.orbitFloor,
+      `expected ground-projected floor (${recordedWaypoint.floor}) below sky orbitFloor (${recordedWaypoint.orbitFloor})`,
+    );
+
+    // Searching for an alebrije on Street tier must report it in cross-tier search hint
+    elevationBar.dispatchEvent({ type: 'click', target: streetBtn });
+    const searchInput = byId.get('map-search');
+    const hintBox = byId.get('map-elevation-search-hint');
+    searchInput.value = localizeAlebrije(alebrijes[0]).name;
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(
+      hintBox.hidden,
+      false,
+      'alebrije on Summit sky tier must count as an off-tier search match when viewing Street tier',
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('District Map clusters overlapping Street-tier resident pins, opens #map-pin-picker in EN and KO, and refreshes clusters on live movement', () => {
+  const streetNpcs = npcs.filter((n) => classifyElevationTier(n.floor) === 'street');
+  assert.ok(streetNpcs.length >= 2, 'expected at least two Street-tier residents');
+  const [npcA, npcB] = streetNpcs;
+  let liveNpcPositions = [
+    { id: npcA.id, x: 10, north: 20, floor: 0.2 },
+    { id: npcB.id, x: 11.5, north: 20.5, floor: 1.4 },
+  ];
+  const announcements = [];
+  const harness = setupDistrictMapHarness({
+    withPinPicker: true,
+    getNpcs: () => liveNpcPositions,
+    announcer: {
+      announce(msg, opts) {
+        announcements.push({ msg, opts });
+      },
+    },
+  });
+  try {
+    const { map, byId } = harness;
+    map.open();
+
+    const filterBar = byId.get('map-filter-bar');
+    const elevationBar = byId.get('map-elevation-bar');
+    const npcsLayer = byId.get('modal-map-npcs');
+    const clustersLayer = byId.get('modal-map-clusters');
+    const pinPicker = byId.get('map-pin-picker');
+    const pinPickerTitle = byId.get('map-pin-picker-title');
+    const pinPickerList = byId.get('map-pin-picker-list');
+    const detailCard = byId.get('map-detail-card');
+    const detailTitle = byId.get('map-detail-title');
+
+    const npcsChip = filterBar.children.find((c) => c.dataset.filter === 'npcs');
+    const streetBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'street');
+    filterBar.dispatchEvent({ type: 'click', target: npcsChip });
+    elevationBar.dispatchEvent({ type: 'click', target: streetBtn });
+
+    // Verify cluster badge renders in #modal-map-clusters and resident ARIA labels include overlap count
+    assert.ok(
+      clustersLayer.children.length > 0,
+      'expected +N cluster badges for overlapping Street-tier residents',
+    );
+    const pinA = npcsLayer.children.find((el) => el.getAttribute('data-pin-id') === npcA.id);
+    const pinB = npcsLayer.children.find((el) => el.getAttribute('data-pin-id') === npcB.id);
+    assert.ok(pinA && pinB, 'overlapping Street-tier resident pins must be mounted');
+    assert.match(
+      pinA.getAttribute('aria-label'),
+      /\+\d+ overlapping resident/,
+      `expected EN resident overlap count in aria-label, got "${pinA.getAttribute('aria-label')}"`,
+    );
+
+    // Keyboard activation (Enter) opens #map-pin-picker sorted by elevation descending
+    pinA.dispatchEvent({
+      type: 'keydown',
+      key: 'Enter',
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assert.equal(
+      pinPicker.hidden,
+      false,
+      '#map-pin-picker must open on overlapping resident activation',
+    );
+    assert.equal(pinA.getAttribute('aria-expanded'), 'true');
+    assert.match(pinPickerTitle.textContent, /residents here · By elevation/);
+    assert.ok(pinPickerList.children.length >= 2);
+    assert.equal(
+      globalThis.document.activeElement,
+      pinPickerList.children[0],
+      'first resident picker option must receive keyboard focus',
+    );
+    assert.match(announcements.at(-1)?.msg ?? '', /overlapping residents/);
+
+    // Verify sorting (higher elevation npcB at 1.4m before npcA at 0.2m) and metadata (name, role, status, elevation)
+    const pickerIds = pinPickerList.children.map((btn) => btn.dataset.pinId);
+    assert.ok(
+      pickerIds.indexOf(npcB.id) < pickerIds.indexOf(npcA.id),
+      `expected higher-elevation ${npcB.id} before ${npcA.id} in picker, got ${pickerIds.join(', ')}`,
+    );
+    const optionB = pinPickerList.children.find((btn) => btn.dataset.pinId === npcB.id);
+    assert.equal(optionB.dataset.pinKind, 'npc');
+    assert.equal(
+      optionB.querySelector('.map-pin-picker-item-name')?.textContent,
+      localizeNpc(npcB).name,
+    );
+    assert.equal(
+      optionB.querySelector('.map-pin-picker-item-meta')?.textContent,
+      `${localizeNpc(npcB).role} · Undiscovered`,
+    );
+    assert.equal(optionB.querySelector('.map-pin-picker-item-elev')?.textContent, 'Elev. +1.4m');
+
+    // Switch locale to KO while picker is open and verify localized picker heading, metadata, and pin ARIA
+    setLocale('ko');
+    map.refreshLocale();
+    assert.match(pinPickerTitle.textContent, /이 위치 주민 \d+명 · 고도순/);
+    assert.match(pinA.getAttribute('aria-label'), /겹치는 주민 \d+명 더 있음/);
+    assert.equal(
+      optionB.querySelector('.map-pin-picker-item-name')?.textContent,
+      localizeNpc(npcB).name,
+    );
+    assert.ok(optionB.querySelector('.map-pin-picker-item-meta')?.textContent.includes('미발견'));
+    assert.equal(optionB.querySelector('.map-pin-picker-item-elev')?.textContent, '고도 +1.4m');
+
+    // Choosing a resident from #map-pin-picker closes the picker and opens their detail card
+    optionB.dispatchEvent({ type: 'click', target: optionB, stopPropagation() {} });
+    assert.equal(pinPicker.hidden, true, '#map-pin-picker must close after choosing a resident');
+    assert.equal(detailCard.hidden, false, 'detail card must open for chosen resident');
+    assert.equal(detailTitle.textContent, localizeNpc(npcB).name);
+
+    // Re-open picker in KO to verify Korean live-region announcement
+    pinA.dispatchEvent({ type: 'click', target: pinA });
+    assert.equal(pinPicker.hidden, false);
+    assert.match(announcements.at(-1)?.msg ?? '', /겹치는 주민 \d+명이 있습니다/);
+
+    // Move live residents far apart and call flushVisitorMoves -> overlap suffix clears
+    liveNpcPositions = [
+      { id: npcA.id, x: -160, north: 20, floor: 0.2 },
+      { id: npcB.id, x: 160, north: 20, floor: 1.4 },
+    ];
+    map.flushVisitorMoves(5000);
+    assert.doesNotMatch(
+      pinA.getAttribute('aria-label'),
+      /겹치는 주민/,
+      'overlap suffix must clear after live resident pins move apart',
+    );
   } finally {
     setLocale('en');
     harness.cleanup();

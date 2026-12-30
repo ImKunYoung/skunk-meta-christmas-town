@@ -164,6 +164,7 @@ const MIN_PIN_TARGET_PX = 24;
 const MIN_PIN_TOUCH_TARGET_PX = 44;
 const MIN_PIN_HIT_RADIUS = 11;
 const LANDMARK_HIT_RADIUS = 11;
+const NPC_HIT_RADIUS = 11;
 const TRANSIT_HIT_RADIUS = 12;
 const CO_LOCATED_LANDMARK_EPS = 0.01;
 const LANDMARK_OFFSET_RADIUS = 4.5;
@@ -461,6 +462,7 @@ export function createDistrictMap({
   let lastPinHitRectH = null;
   let lastPointerType = 'mouse';
   let lastClusterSignature = '';
+  let lastClusterUseTouchScale = null;
   let cachedSvgRect = null;
   let viewBoxRafId = 0;
   let cachedMapRect = null;
@@ -501,6 +503,8 @@ export function createDistrictMap({
   const spotPinEls = new Map();
   const transitPinEls = new Map();
   const pinStackCounts = new Map();
+  const pinStackResidentOnly = new Set();
+  const mountedNpcPinIds = new Set();
   const clusterBadgePool = [];
   const pickerItemPool = [];
   let openPickerState = null;
@@ -1200,11 +1204,14 @@ export function createDistrictMap({
   function formatPinStackSuffix(key) {
     const stackCount = pinStackCounts.get(key) ?? 0;
     if (stackCount <= 0) return '';
-    return `, ${
-      stackCount === 1
-        ? t('map.stackBadgeAriaSingular')
-        : t('map.stackBadgeAriaPlural', { count: stackCount })
-    }`;
+    const residentsOnly = pinStackResidentOnly.has(key);
+    const singularKey = residentsOnly
+      ? 'map.residentStackBadgeAriaSingular'
+      : 'map.stackBadgeAriaSingular';
+    const pluralKey = residentsOnly
+      ? 'map.residentStackBadgeAriaPlural'
+      : 'map.stackBadgeAriaPlural';
+    return `, ${stackCount === 1 ? t(singularKey) : t(pluralKey, { count: stackCount })}`;
   }
 
   function transitPinAriaLabel(p) {
@@ -1233,7 +1240,8 @@ export function createDistrictMap({
     const locNpc = localizeNpc(n);
     const locDistrict = localizedDistrict(n.district);
     const status = metNpcs.has(n.id) ? t('map.discovered') : t('map.undiscovered');
-    return t('map.residentPinAria', { name: locNpc.name, status, district: locDistrict });
+    const stackSuffix = formatPinStackSuffix(`npc:${n.id}`);
+    return `${t('map.residentPinAria', { name: locNpc.name, status, district: locDistrict })}${stackSuffix}`;
   }
 
   function alebrijePinAriaLabel(a) {
@@ -1285,7 +1293,10 @@ export function createDistrictMap({
         }),
         label,
       ],
-      onActivate: (el) => selectJournalEntity(entityKind, entity, { center: false, trigger: el }),
+      onActivate: (el) =>
+        entityKind === 'npc'
+          ? activateClusterPin('npc', entity, el)
+          : selectJournalEntity(entityKind, entity, { center: false, trigger: el }),
     });
     pinMap.set(entity.id, g);
     return g;
@@ -1298,7 +1309,7 @@ export function createDistrictMap({
     className: 'map-pin npc-pin',
     category: 'npcs',
     getAriaLabel: npcPinAriaLabel,
-    hitRadius: 11,
+    hitRadius: NPC_HIT_RADIUS,
     haloRadius: '10',
     symbolHref: '#map-pin-npc',
     entityKind: 'npc',
@@ -1332,7 +1343,32 @@ export function createDistrictMap({
     return baseRadius * lastPinScaleNum * hitScale;
   }
 
-  function getVisibleStaticPinEntries() {
+  function resolveAlebrijeElevationTier(al) {
+    const elev = Number.isFinite(al?.orbitFloor)
+      ? al.orbitFloor
+      : Number.isFinite(al?.staticOrbitFloor)
+        ? al.staticOrbitFloor
+        : al?.floor;
+    const tier = classifyElevationTier(elev);
+    if (
+      occupiedElevationTiers &&
+      occupiedElevationTiers.size > 0 &&
+      !occupiedElevationTiers.has(tier)
+    ) {
+      for (let i = ELEVATION_TIERS.length - 1; i >= 0; i -= 1) {
+        const candidate = ELEVATION_TIERS[i].id;
+        if (occupiedElevationTiers.has(candidate)) return candidate;
+      }
+    }
+    return tier;
+  }
+
+  function matchesAlebrijeElevationTier(al, activeTier = activeElevationTier) {
+    if (!activeTier || activeTier === 'all') return true;
+    return resolveAlebrijeElevationTier(al) === activeTier;
+  }
+
+  function getVisibleClusterPinEntries() {
     const entries = [];
     for (const s of enrichedSpots) {
       if (s.kind === 'station') continue;
@@ -1367,25 +1403,48 @@ export function createDistrictMap({
         hitRadius: TRANSIT_HIT_RADIUS,
       });
     }
+    if (mountedNpcPinIds.size > 0) {
+      for (const n of enrichedNpcs) {
+        if (!mountedNpcPinIds.has(n.id)) continue;
+        if (!matchesElevationTier(n.floor, activeElevationTier)) continue;
+        const el = npcPinEls.get(n.id);
+        if (!el || el.classList.contains('is-dimmed')) continue;
+        entries.push({
+          key: `npc:${n.id}`,
+          kind: 'npc',
+          id: n.id,
+          item: n,
+          el,
+          vx: n.vx,
+          vy: n.vy,
+          floor: n.floor ?? 0,
+          hitRadius: NPC_HIT_RADIUS,
+        });
+      }
+    }
     return entries;
   }
 
-  function sortStaticPinEntries(entries) {
+  function getPinEntryTitle(entry) {
+    if (entry.kind === 'transit') return localizeStation(entry.item);
+    if (entry.kind === 'npc') return localizeNpc(entry.item).name;
+    return localizeSpot(entry.item).name;
+  }
+
+  function sortPinEntries(entries) {
     return [...entries].sort((a, b) => {
       const floorDiff = (b.floor ?? 0) - (a.floor ?? 0);
       if (Math.abs(floorDiff) > 1e-6) return floorDiff;
-      const nameA = a.kind === 'transit' ? localizeStation(a.item) : localizeSpot(a.item).name;
-      const nameB = b.kind === 'transit' ? localizeStation(b.item) : localizeSpot(b.item).name;
-      return nameA.localeCompare(nameB);
+      return getPinEntryTitle(a).localeCompare(getPinEntryTitle(b));
     });
   }
 
-  function collectOverlappingStaticPins(
+  function collectOverlappingClusterPins(
     clickedKind,
     clickedId,
     { useTouchScale = shouldUseTouchHitScale() } = {},
   ) {
-    const visible = getVisibleStaticPinEntries();
+    const visible = getVisibleClusterPinEntries();
     const clicked = visible.find((entry) => entry.kind === clickedKind && entry.id === clickedId);
     if (!clicked) return [];
     const clickedR = getEffectivePinHitRadius(clicked.hitRadius, useTouchScale);
@@ -1400,7 +1459,7 @@ export function createDistrictMap({
         overlapping.push(entry);
       }
     }
-    return sortStaticPinEntries(overlapping);
+    return sortPinEntries(overlapping);
   }
 
   function ensureClusterBadgeNode(index) {
@@ -1428,19 +1487,31 @@ export function createDistrictMap({
     return badge;
   }
 
-  function syncPinClusters({ force = false } = {}) {
-    if (!districtInitialized || (spotPinEls.size === 0 && transitPinEls.size === 0)) return;
-    const useTouchScale = shouldUseTouchHitScale();
+  function syncPinClusters({ force = false, reuseTouchScale = false } = {}) {
+    if (
+      !districtInitialized ||
+      (spotPinEls.size === 0 && transitPinEls.size === 0 && npcPinEls.size === 0)
+    ) {
+      return;
+    }
+    const useTouchScale =
+      reuseTouchScale && typeof lastClusterUseTouchScale === 'boolean'
+        ? lastClusterUseTouchScale
+        : shouldUseTouchHitScale();
+    lastClusterUseTouchScale = useTouchScale;
     const hitScale = useTouchScale ? lastPinHitScaleNum : lastPinHitScaleDesktopNum;
-    const signature = `${zoom}|${hitScale.toFixed(4)}|${useTouchScale ? 1 : 0}|${activeFilter}|${activeElevationTier}|${searchQuery}`;
+    const selectedNpcKey = selectedPin?.kind === 'npc' ? selectedPin.id : '';
+    const signature = `${zoom}|${hitScale.toFixed(4)}|${useTouchScale ? 1 : 0}|${activeFilter}|${activeElevationTier}|${searchQuery}|${mountedNpcPinIds.size}|${selectedNpcKey}`;
     if (!force && signature === lastClusterSignature) return;
     lastClusterSignature = signature;
 
-    const visible = getVisibleStaticPinEntries();
+    const visible = getVisibleClusterPinEntries();
     const radii = visible.map((entry) => getEffectivePinHitRadius(entry.hitRadius, useTouchScale));
     const visited = new Uint8Array(visible.length);
     const prevCounts = new Map(pinStackCounts);
+    const prevResidentOnly = new Set(pinStackResidentOnly);
     pinStackCounts.clear();
+    pinStackResidentOnly.clear();
 
     const clusters = [];
     for (let i = 0; i < visible.length; i += 1) {
@@ -1462,10 +1533,12 @@ export function createDistrictMap({
       }
       if (members.length >= 2) {
         const extraCount = members.length - 1;
+        const residentsOnly = members.every((member) => member.kind === 'npc');
         for (const member of members) {
           pinStackCounts.set(member.key, extraCount);
+          if (residentsOnly) pinStackResidentOnly.add(member.key);
         }
-        // Anchor badge to the top-painted member in this cluster (transit after landmarks)
+        // Anchor badge to the top-painted member in this cluster (residents/transit after landmarks)
         const anchor = members[members.length - 1];
         clusters.push({ anchor, extraCount, size: members.length });
       }
@@ -1498,20 +1571,38 @@ export function createDistrictMap({
       }
     }
 
+    const stackChanged = (key) =>
+      (prevCounts.get(key) ?? 0) !== (pinStackCounts.get(key) ?? 0) ||
+      prevResidentOnly.has(key) !== pinStackResidentOnly.has(key);
+
     for (const s of enrichedSpots) {
       if (s.kind === 'station') continue;
-      const key = `spot:${s.id}`;
-      if ((prevCounts.get(key) ?? 0) !== (pinStackCounts.get(key) ?? 0)) {
+      if (stackChanged(`spot:${s.id}`)) {
         const el = spotPinEls.get(s.id);
         if (el) setAttrIfChanged(el, 'aria-label', spotPinAriaLabel(s));
       }
     }
     for (const p of platforms) {
-      const key = `transit:${p.id}`;
-      if ((prevCounts.get(key) ?? 0) !== (pinStackCounts.get(key) ?? 0)) {
+      if (stackChanged(`transit:${p.id}`)) {
         const el = transitPinEls.get(p.id);
         if (el) setAttrIfChanged(el, 'aria-label', transitPinAriaLabel(p));
       }
+    }
+    for (const n of enrichedNpcs) {
+      if (stackChanged(`npc:${n.id}`)) {
+        const el = npcPinEls.get(n.id);
+        if (el) setAttrIfChanged(el, 'aria-label', npcPinAriaLabel(n));
+      }
+    }
+  }
+
+  function selectClusterPinEntry(kind, item, triggerEl) {
+    if (kind === 'transit') {
+      selectTransitPlatform(item, { center: false, trigger: triggerEl });
+    } else if (kind === 'npc') {
+      selectJournalEntity('npc', item, { center: false, trigger: triggerEl });
+    } else {
+      selectJournalEntity('spot', item, { center: false, trigger: triggerEl });
     }
   }
 
@@ -1522,6 +1613,12 @@ export function createDistrictMap({
       if (!p.spotId) return typeLabel;
       const statusLabel = isPlatformDiscovered(p) ? t('map.discovered') : t('map.undiscovered');
       return `${typeLabel} · ${statusLabel}`;
+    }
+    if (entry.kind === 'npc') {
+      const n = entry.item;
+      const roleLabel = localizeNpc(n).role || t('map.legendResidents');
+      const statusLabel = metNpcs.has(n.id) ? t('map.discovered') : t('map.undiscovered');
+      return `${roleLabel} · ${statusLabel}`;
     }
     const s = entry.item;
     const categoryLabel = localizedCategoryLabel(s.category);
@@ -1552,11 +1649,7 @@ export function createDistrictMap({
       const trigger = openPickerState?.triggerEl ?? null;
       closePinPicker({ restoreFocus: false, announce: false });
       if (!targetEntry) return;
-      if (targetEntry.kind === 'transit') {
-        selectTransitPlatform(targetEntry.item, { center: false, trigger });
-      } else {
-        selectJournalEntity('spot', targetEntry.item, { center: false, trigger });
-      }
+      selectClusterPinEntry(targetEntry.kind, targetEntry.item, trigger);
     });
     pickerItemPool[index] = pooled;
     return pooled;
@@ -1603,16 +1696,20 @@ export function createDistrictMap({
   function renderPinPickerEntries(entries) {
     if (!pinPicker || !pinPickerList) return;
     if (pinPickerTitle) {
-      setTextIfChanged(pinPickerTitle, t('map.pickerHeading', { count: entries.length }));
+      const residentsOnly = entries.length > 0 && entries.every((entry) => entry.kind === 'npc');
+      setTextIfChanged(
+        pinPickerTitle,
+        t(residentsOnly ? 'map.pickerResidentsHeading' : 'map.pickerHeading', {
+          count: entries.length,
+        }),
+      );
     }
     const desiredButtons = [];
     for (let i = 0; i < entries.length; i += 1) {
       const entry = entries[i];
       const pooled = ensurePickerItemButton(i);
       pooled.entry = entry;
-      const title =
-        entry.kind === 'transit' ? localizeStation(entry.item) : localizeSpot(entry.item).name;
-      setTextIfChanged(pooled.nameEl, title);
+      setTextIfChanged(pooled.nameEl, getPinEntryTitle(entry));
       setTextIfChanged(pooled.metaEl, formatPickerEntryMeta(entry));
       setTextIfChanged(pooled.elevEl, formatLocalizedElevation(entry.floor));
       pooled.btn.dataset.pinKind = entry.kind;
@@ -1645,11 +1742,7 @@ export function createDistrictMap({
     if (!pinPicker || !pinPickerList || entries.length === 0) {
       const first = entries[0];
       if (!first) return;
-      if (first.kind === 'transit') {
-        selectTransitPlatform(first.item, { center: false, trigger: triggerEl });
-      } else {
-        selectJournalEntity('spot', first.item, { center: false, trigger: triggerEl });
-      }
+      selectClusterPinEntry(first.kind, first.item, triggerEl);
       return;
     }
     if (openPickerState?.triggerEl && openPickerState.triggerEl !== triggerEl) {
@@ -1661,28 +1754,26 @@ export function createDistrictMap({
     pinPicker.hidden = false;
     positionPinPicker(anchorX, anchorY);
     pinPickerList.children?.[0]?.focus?.({ preventScroll: true });
-    announcer?.announce?.(t('map.pickerOpenedAnnounce', { count: entries.length }), {
-      dedupeKey: 'map-pin-picker',
-    });
+    const residentsOnly = entries.every((entry) => entry.kind === 'npc');
+    announcer?.announce?.(
+      t(residentsOnly ? 'map.pickerResidentsOpenedAnnounce' : 'map.pickerOpenedAnnounce', {
+        count: entries.length,
+      }),
+      {
+        dedupeKey: 'map-pin-picker',
+      },
+    );
   }
 
-  function activateStaticPin(kind, item, triggerEl) {
+  function activateClusterPin(kind, item, triggerEl) {
     if (!pinPicker || !pinPickerList) {
-      if (kind === 'transit') {
-        selectTransitPlatform(item, { center: false, trigger: triggerEl });
-      } else {
-        selectJournalEntity('spot', item, { center: false, trigger: triggerEl });
-      }
+      selectClusterPinEntry(kind, item, triggerEl);
       return;
     }
-    const overlapping = collectOverlappingStaticPins(kind, item.id);
+    const overlapping = collectOverlappingClusterPins(kind, item.id);
     if (overlapping.length <= 1) {
       closePinPicker({ restoreFocus: false, announce: false });
-      if (kind === 'transit') {
-        selectTransitPlatform(item, { center: false, trigger: triggerEl });
-      } else {
-        selectJournalEntity('spot', item, { center: false, trigger: triggerEl });
-      }
+      selectClusterPinEntry(kind, item, triggerEl);
       return;
     }
     openPinPicker(overlapping, {
@@ -1729,7 +1820,7 @@ export function createDistrictMap({
         ariaLabel: transitPinAriaLabel(p),
         hitRadius: TRANSIT_HIT_RADIUS,
         children,
-        onActivate: (el) => activateStaticPin('transit', p, el),
+        onActivate: (el) => activateClusterPin('transit', p, el),
       });
       modalTransitLayer.append(g);
       transitPinEls.set(p.id, g);
@@ -1764,7 +1855,7 @@ export function createDistrictMap({
           }),
           label,
         ],
-        onActivate: (el) => activateStaticPin('spot', s, el),
+        onActivate: (el) => activateClusterPin('spot', s, el),
       });
       if (s.visualOffsetX || s.visualOffsetY) {
         const anchorDx = (-s.visualOffsetX).toFixed(2);
@@ -1953,6 +2044,7 @@ export function createDistrictMap({
       getAriaLabel: npcPinAriaLabel,
       getLabelText: (n) => localizeNpc(n).name,
       hasSearch,
+      mountedIds: mountedNpcPinIds,
     });
   }
 
@@ -1964,6 +2056,7 @@ export function createDistrictMap({
       filterKey: 'alebrijes',
       discoveredSet: spottedAlebrijes,
       matchesSearch: matchesAlebrijeSearch,
+      matchesTier: matchesAlebrijeElevationTier,
       ensurePin: (a) => ensureCharacterPin(a, alebrijePinConfig),
       getAriaLabel: alebrijePinAriaLabel,
       getLabelText: (a) => localizeAlebrije(a).name,
@@ -1978,23 +2071,26 @@ export function createDistrictMap({
     filterKey,
     discoveredSet,
     matchesSearch,
+    matchesTier = (entity, tier) => matchesElevationTier(entity.floor, tier),
     ensurePin,
     getAriaLabel,
     getLabelText,
     hasSearch,
+    mountedIds = null,
   }) {
     if (!layer || !districtInitialized || modal.hidden) return;
+    mountedIds?.clear();
     const desiredPins = [];
     for (const entity of entities) {
       const isSelected = selectedPin?.kind === kind && selectedPin.id === entity.id;
       const searchMatch = hasSearch && matchesSearch(entity, searchQuery);
-      const tierMatch = matchesElevationTier(entity.floor, activeElevationTier);
-      const visible =
-        tierMatch &&
-        ((activeFilter === filterKey && (!hasSearch || searchMatch)) ||
-          (activeFilter === 'all' && searchMatch) ||
-          isSelected);
-      if (!visible) continue;
+      const tierMatch = matchesTier(entity, activeElevationTier);
+      const filterMatch =
+        (activeFilter === filterKey && (!hasSearch || searchMatch)) ||
+        (activeFilter === 'all' && searchMatch);
+      const onTierVisible = tierMatch && (filterMatch || isSelected);
+      if (!onTierVisible && !isSelected) continue;
+      const dimmed = !tierMatch;
       const el = ensurePin(entity);
       setAttrIfChanged(
         el,
@@ -2003,13 +2099,14 @@ export function createDistrictMap({
       );
       el.classList.toggle('is-discovered', discoveredSet.has(entity.id));
       el.classList.toggle('is-selected', isSelected);
-      el.classList.toggle('is-dimmed', false);
-      el.classList.toggle('is-search-match', searchMatch);
+      el.classList.toggle('is-dimmed', dimmed);
+      el.classList.toggle('is-search-match', searchMatch && !dimmed);
       setAttrIfChanged(el, 'aria-label', getAriaLabel(entity));
       const label = el.querySelector('.pin-label');
       if (label) setTextIfChanged(label, getLabelText(entity));
-      setPinInteractive(el, true);
+      setPinInteractive(el, !dimmed);
       desiredPins.push(el);
+      if (mountedIds && !dimmed) mountedIds.add(entity.id);
     }
     if (desiredPins.length > 0 || (layer.children?.length ?? 0) > 0) {
       reconcileChildren(layer, desiredPins);
@@ -3190,7 +3287,10 @@ export function createDistrictMap({
     if (!npcChanged && !alebrijeChanged) return false;
     const selectedDetailChanged = syncSelectedCharacterPin();
     const hasSearch = searchQuery.length > 0;
-    if (npcChanged) syncNpcPinLayer(hasSearch);
+    if (npcChanged) {
+      syncNpcPinLayer(hasSearch);
+      syncPinClusters({ force: true, reuseTouchScale: true });
+    }
     if (alebrijeChanged) syncAlebrijePinLayer(hasSearch);
     renderSelectionReticle();
     if (selectedDetailChanged) renderDetailCard();
@@ -3906,10 +4006,11 @@ export function createDistrictMap({
             ) {
               setFilter('all');
             }
-            if (
-              activeElevationTier !== 'all' &&
-              !matchesElevationTier(itemEntry.item.floor, activeElevationTier)
-            ) {
+            const matchesTier =
+              itemEntry.view === 'alebrijes'
+                ? matchesAlebrijeElevationTier(itemEntry.item, activeElevationTier)
+                : matchesElevationTier(itemEntry.item.floor, activeElevationTier);
+            if (activeElevationTier !== 'all' && !matchesTier) {
               setElevationTier('all', { announce: false });
             }
             const linkedPlatform =
@@ -4038,7 +4139,7 @@ export function createDistrictMap({
     }
     syncVisitors();
     if (openPickerState) {
-      openPickerState.entries = sortStaticPinEntries(openPickerState.entries);
+      openPickerState.entries = sortPinEntries(openPickerState.entries);
       renderPinPickerEntries(openPickerState.entries);
     }
     syncElevationSearchHint();
@@ -4120,7 +4221,7 @@ export function createDistrictMap({
     }
     if (activeFilter === 'all' || activeFilter === 'alebrijes') {
       for (const a of enrichedAlebrijes) {
-        if (matchesElevationTier(a.floor, activeElevationTier)) continue;
+        if (matchesAlebrijeElevationTier(a, activeElevationTier)) continue;
         if (matchesAlebrijeSearch(a, searchQuery)) count += 1;
       }
     }
