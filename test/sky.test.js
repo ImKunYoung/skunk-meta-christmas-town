@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { firmament } from '../src/world.js';
+import { createParticleShaderMaterial } from '../src/particles.js';
+import { driftingPetals, firmament } from '../src/world.js';
 
 test('sky dome renders late in opaque pass with Early-Z far-plane depth configuration', () => {
   const sky = firmament();
@@ -17,7 +18,7 @@ test('sky dome renders late in opaque pass with Early-Z far-plane depth configur
   assert.equal(material.depthWrite, false);
   assert.equal(material.depthFunc, THREE.LessEqualDepth);
   assert.equal(material.side, THREE.BackSide);
-  assert.equal(material.toneMapped, false);
+  assert.equal(material.toneMapped, true);
 
   // Vertex shader pins projected depth to the far plane (z/w == 1.0).
   assert.match(material.vertexShader, /gl_Position\s*=\s*pos\.xyww\s*;/);
@@ -97,4 +98,46 @@ test('sky dome samples a pre-baked tileable 2D noise LUT with no runtime fbm loo
     4,
     `expected 4 noiseLut texture2D lookups, got ${lutLookups.length}`,
   );
+});
+
+test('custom ShaderMaterials enable tone mapping with tonemapping_fragment before colorspace_fragment', () => {
+  const sky = firmament();
+  const petals = driftingPetals();
+  const particleMaterial = createParticleShaderMaterial({
+    size: 1.0,
+    opacity: 0.9,
+    vertexShader: 'void main() { gl_Position = vec4(0.0); }',
+  });
+
+  assert.equal(petals.material.transparent, true);
+  assert.equal(petals.material.depthWrite, false);
+  assert.equal(petals.material.blending, THREE.AdditiveBlending);
+
+  const materials = [
+    ['firmament', sky.material],
+    ['driftingPetals', petals.material],
+    ['createParticleShaderMaterial', particleMaterial],
+  ];
+
+  for (const [name, material] of materials) {
+    assert.notEqual(material.toneMapped, false, `${name} must not disable toneMapped`);
+    assert.equal(material.toneMapped, true, `${name} should have toneMapped enabled`);
+
+    const fs = material.fragmentShader;
+    const toneIdx = fs.indexOf('#include <tonemapping_fragment>');
+    const colorIdx = fs.indexOf('#include <colorspace_fragment>');
+
+    assert.ok(
+      toneIdx !== -1,
+      `${name} fragment shader must include #include <tonemapping_fragment>`,
+    );
+    assert.ok(
+      colorIdx !== -1,
+      `${name} fragment shader must include #include <colorspace_fragment>`,
+    );
+    assert.ok(
+      toneIdx < colorIdx,
+      `${name} must place #include <tonemapping_fragment> before #include <colorspace_fragment>`,
+    );
+  }
 });
