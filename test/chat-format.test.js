@@ -25,102 +25,7 @@ import {
   updateMentionActiveOption,
 } from '../src/chat-format.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
-
-function createFakeDocument() {
-  class FakeNode {
-    constructor(nodeType, tagName = null) {
-      this.nodeType = nodeType;
-      this.tagName = tagName;
-      this.children = [];
-      this.parentNode = null;
-      this.dataset = {};
-      this.className = '';
-      this.attributes = {};
-      this.listeners = {};
-      this.style = {
-        props: {},
-        setProperty(name, value) {
-          this.props[name] = value;
-        },
-      };
-      this.classList = {
-        add: (...cls) => {
-          const set = new Set(this.className.split(/\s+/).filter(Boolean));
-          for (const c of cls) set.add(c);
-          this.className = [...set].join(' ');
-        },
-      };
-      this.href = '';
-      this.target = '';
-      this.rel = '';
-      this.text = '';
-      this.textContent = '';
-      this.innerHTMLUsed = false;
-    }
-    set innerHTML(_val) {
-      this.innerHTMLUsed = true;
-      throw new Error('innerHTML must never be used for chat rendering');
-    }
-    setAttribute(name, value) {
-      this.attributes[name] = String(value);
-    }
-    removeAttribute(name) {
-      delete this.attributes[name];
-    }
-    addEventListener(type, fn) {
-      this.listeners[type] = fn;
-    }
-    remove() {
-      if (!this.parentNode) return;
-      const idx = this.parentNode.children.indexOf(this);
-      if (idx !== -1) this.parentNode.children.splice(idx, 1);
-      this.parentNode = null;
-    }
-    replaceChildren(...items) {
-      for (const child of this.children) child.parentNode = null;
-      this.children = [];
-      this.append(...items);
-    }
-    append(...items) {
-      for (const item of items) {
-        if (item.parentNode) item.remove();
-        item.parentNode = this;
-        this.children.push(item);
-      }
-    }
-    querySelectorAll(selector) {
-      const results = [];
-      const match = (node) => {
-        const classes = (node.className || '').split(/\s+/).filter(Boolean);
-        if (selector === '.chat-time[data-ts]') {
-          return classes.includes('chat-time') && node.dataset.ts !== undefined;
-        }
-        return classes.includes(selector.slice(1));
-      };
-      const walk = (node) => {
-        for (const child of node.children || []) {
-          if (match(child)) results.push(child);
-          walk(child);
-        }
-      };
-      walk(this);
-      return results;
-    }
-  }
-  return {
-    createDocumentFragment() {
-      return new FakeNode(11, '#fragment');
-    },
-    createElement(tag) {
-      return new FakeNode(1, tag.toLowerCase());
-    },
-    createTextNode(value) {
-      const node = new FakeNode(3, '#text');
-      node.text = String(value);
-      return node;
-    },
-  };
-}
+import { createChatFakeDom } from './helpers/chat-fake-dom.js';
 
 test('tokenizeChatText highlights @self and active visitor mentions with word boundaries', () => {
   const result = tokenizeChatText('On my way @Alex and @Mateo, ignoring @Unknown and @Alexander!', {
@@ -260,7 +165,7 @@ test('tokenizeChatText rejects javascript: and data: schemes and does not split 
 });
 
 test('renderChatTokens builds safe DOM nodes with no innerHTML and proper link/mention attributes', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const { tokens } = tokenizeChatText('<b>hi</b> @Alex check https://coco.plaza/agenda', {
     selfName: 'Alex',
   });
@@ -291,7 +196,7 @@ test('renderChatTokens builds safe DOM nodes with no innerHTML and proper link/m
 });
 
 test('tokenizeChatText and renderChatTokens parse and render bold, italic, inline code, and strikethrough safely', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const result = tokenizeChatText(
     "**Action item:** run `npm test` before *today's release* ~~draft build~~",
   );
@@ -333,7 +238,7 @@ test('tokenizeChatText and renderChatTokens parse and render bold, italic, inlin
 });
 
 test('tokenizeChatText prioritizes inline code over mentions, links, and emphasis markers', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const result = tokenizeChatText(
     'Keep `@Alex`, `https://coco.plaza/agenda`, and `**not bold**` literal.',
     { selfName: 'Alex', activeNames: ['Marisol'] },
@@ -362,7 +267,7 @@ test('tokenizeChatText prioritizes inline code over mentions, links, and emphasi
 });
 
 test('tokenizeChatText and renderChatTokens support nested links, mentions, and inline code inside emphasis spans', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const result = tokenizeChatText(
     'Check **bold + @Alex** and *see https://coco.plaza/agenda* or ~~ping @Marisol with `a**b`~~',
     { selfName: 'Alex', activeNames: ['Marisol'] },
@@ -395,7 +300,7 @@ test('tokenizeChatText and renderChatTokens support nested links, mentions, and 
 });
 
 test('tokenizeChatText leaves unmatched delimiters, empty markers, underscore identifiers, and raw HTML as plain text', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const plainCases = [
     '2 * 3 = 6',
     '2 * 3 * 4 = 24',
@@ -427,7 +332,7 @@ test('tokenizeChatText leaves unmatched delimiters, empty markers, underscore id
 });
 
 test('populateChatLine renders inline Markdown in room, nearby, and DM rows while keeping author strong separate', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const line = doc.createElement('li');
   const feedbacks = [];
 
@@ -480,7 +385,7 @@ test('populateChatLine renders inline Markdown in room, nearby, and DM rows whil
 });
 
 test('populateChatLine renders incoming DM with clickable author, Reply button, and refreshChatLogLocale updates labels', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const chatLog = doc.createElement('ul');
   const line = doc.createElement('li');
   chatLog.append(line);
@@ -564,7 +469,7 @@ test('populateChatLine renders incoming DM with clickable author, Reply button, 
 });
 
 test('populateChatLine invokes onReplyUnavailable for blocked and offline senders without calling onReply', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const chatLog = doc.createElement('ul');
   const line = doc.createElement('li');
   chatLog.append(line);
@@ -806,7 +711,7 @@ test('startDirectMessage displays localized #chat-status and announces politely 
 });
 
 test('populateChatLine renders Nearby badge and row styling, and refreshChatLogLocale updates Nearby badge', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const chatLog = doc.createElement('ol');
   const line = doc.createElement('li');
   chatLog.append(line);
@@ -1022,7 +927,7 @@ test('applyMentionSelection inserts @<name> with trailing space and enforces max
 });
 
 test('renderMentionSuggestions builds accessible option nodes using text nodes only (no innerHTML)', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const popover = doc.createElement('div');
   const candidates = [
     { id: 'p1', name: '<b>민수</b>', color: '#f6ba70' },
@@ -1105,7 +1010,7 @@ test('tokenizeChatText fast-paths no-@ messages, accepts prebuilt mentionNames, 
 });
 
 test('populateChatLine reuses prebuilt mentionNames without iterating others', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const line = doc.createElement('li');
   const mentionNames = buildMentionNames('Alex', ['Elena']);
   const throwingOthers = {
@@ -1198,7 +1103,7 @@ test('replayChatHistory synchronously batches 30 rows into one fragment append, 
   const replaySrc = `${keyMatch[0]}\n${invalidateMatch[0]}\n${getMatch[0]}\n${ctxMatch[0]}\n${replayMatch[0]}`;
 
   function createTrackedChatDom() {
-    const baseDoc = createFakeDocument();
+    const baseDoc = createChatFakeDom();
     const counters = {
       liveAppends: 0,
       liveInsertBefores: 0,
@@ -1469,7 +1374,7 @@ test('filterMentionCandidates preserves case-insensitive, prefix-first, and Kore
 });
 
 test('updateMentionActiveOption toggles classes, aria-selected, and reuses the single kbd hint without allocating new options', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   let createdElements = 0;
   let createdTextNodes = 0;
   const origCreateElement = doc.createElement.bind(doc);
@@ -1559,7 +1464,7 @@ test('src/hud-session.js skips redundant mention rebuilds, patches active option
     'ArrowUp handler must use updateMentionSelectionInPlace',
   );
 
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const scrollCalls = [];
   const chatMentionPopover = doc.createElement('div');
   chatMentionPopover.hidden = true;
@@ -2052,7 +1957,7 @@ test('tokenizeChatText matches @everyone and @here in room, @nearby in nearby, a
 });
 
 test('renderChatTokens and populateChatLine style group mention pills and forward group feedback metadata', () => {
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const line = doc.createElement('li');
   const feedbackCalls = [];
 
@@ -2193,7 +2098,7 @@ test('filterMentionCandidates, renderMentionSuggestions, and updateMentionActive
     ['everyone'],
   );
 
-  const doc = createFakeDocument();
+  const doc = createChatFakeDom();
   const popover = doc.createElement('div');
   const activeId = renderMentionSuggestions(popover, roomMatches, 0, doc);
   assert.equal(activeId, 'chat-mention-option-0');
