@@ -18,13 +18,6 @@ export function createRosterFilterState() {
   };
 }
 
-export function resetRosterFilterState(state) {
-  state.active = false;
-  state.lastClearHidden = null;
-  state.lastEmptyHidden = null;
-  state.lastSoloHidden = null;
-}
-
 export function applyRosterFilterState({
   state,
   query,
@@ -275,35 +268,4 @@ export function syncRosterRowRange({
     row.rangeBadge.setAttribute('aria-label', t('roster.outOfRangeAria'));
   }
   return resolvedRange;
-}
-
-export function applySinglePeerQuietUpdate({
-  id,
-  enabled,
-  self,
-  others,
-  world,
-  rosterRows,
-  updateRosterRowVoice,
-  districtMap = null,
-  onSelfQuiet = null,
-  onPeerQuiet = null,
-}) {
-  const nextQuiet = Boolean(enabled);
-  if (self && self.id === id) {
-    onSelfQuiet?.(nextQuiet);
-    return true;
-  }
-  const peer = others.get(id);
-  if (!peer) return false;
-  if (Boolean(peer.quietMode) === nextQuiet) return false;
-  peer.quietMode = nextQuiet;
-  world?.setQuietMode?.(id, nextQuiet);
-  onPeerQuiet?.(id, nextQuiet);
-  const row = rosterRows.get(id);
-  if (row) updateRosterRowVoice(row, peer);
-  if (districtMap?.isOpen?.()) {
-    districtMap.syncVisitors();
-  }
-  return true;
 }

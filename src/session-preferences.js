@@ -103,12 +103,6 @@ function parseRawStatusExpiresAt(raw) {
   return null;
 }
 
-export function parseSavedStatusExpiresAt(raw, { now = Date.now() } = {}) {
-  const parsed = parseRawStatusExpiresAt(raw);
-  if (parsed === null) return DEFAULT_STATUS_EXPIRES_AT;
-  return normalizeStatusExpiresAt(parsed, { now });
-}
-
 export function parseSavedTouchMode(raw) {
   return raw === 'pad' ? 'pad' : DEFAULT_TOUCH_MODE;
 }

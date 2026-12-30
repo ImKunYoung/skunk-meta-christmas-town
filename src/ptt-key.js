@@ -1,12 +1,5 @@
 export const DEFAULT_PTT_KEY = 'KeyB';
 
-export const PTT_KEY_PRESETS = Object.freeze([
-  Object.freeze({ code: 'Space', label: 'Space' }),
-  Object.freeze({ code: 'KeyB', label: 'B' }),
-  Object.freeze({ code: 'KeyT', label: 'T' }),
-  Object.freeze({ code: 'CapsLock', label: 'Caps Lock' }),
-]);
-
 export const RESERVED_PTT_KEYS = new Set(
   'KeyW KeyA KeyS KeyD KeyV KeyE KeyQ KeyM KeyP KeyC KeyH Digit1 Digit2 Digit3 Digit4 Digit5 ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home Equal Minus NumpadAdd NumpadSubtract Enter NumpadEnter Tab Escape ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight OSLeft OSRight ContextMenu'.split(
     ' ',
@@ -36,10 +29,6 @@ const KEY_LABELS = {
   NumpadEnter: 'Enter',
   Escape: 'Esc',
 };
-
-export function isReservedPttKeyCode(code) {
-  return typeof code === 'string' && RESERVED_PTT_KEYS.has(code);
-}
 
 export function isValidPttKeyCode(code) {
   return (

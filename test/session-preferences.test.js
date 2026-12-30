@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { CUSTOM_STATUS_TEXT_MAX, MAX_STATUS_AUTO_CLEAR_MS } from '../shared/presence.js';
+import { CUSTOM_STATUS_TEXT_MAX } from '../shared/presence.js';
 import {
   normalizeProfileLinkUrl,
   normalizeVisitorProfile,
@@ -29,7 +29,6 @@ import {
   parseSavedQuietMode,
   parseSavedRoomList,
   parseSavedStatusEmoji,
-  parseSavedStatusExpiresAt,
   parseSavedStatusText,
   parseSavedTouchMode,
   recordRecentRoom,
@@ -232,15 +231,6 @@ test('loadSessionPreferences expires past statusExpiresAt on reload and clamps f
     setItem: (k, v) => store.set(k, String(v)),
     removeItem: (k) => store.delete(k),
   };
-
-  assert.equal(parseSavedStatusExpiresAt(null, { now }), null);
-  assert.equal(parseSavedStatusExpiresAt('not-a-timestamp', { now }), null);
-  assert.equal(parseSavedStatusExpiresAt(String(now - 1000), { now }), null);
-  assert.equal(parseSavedStatusExpiresAt(String(now + 60_000), { now }), now + 60_000);
-  assert.equal(
-    parseSavedStatusExpiresAt(String(now + MAX_STATUS_AUTO_CLEAR_MS + 9999), { now }),
-    now + MAX_STATUS_AUTO_CLEAR_MS,
-  );
 
   // Future expiry round-trips cleanly
   saveSessionPreferences(
