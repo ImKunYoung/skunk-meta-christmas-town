@@ -41,6 +41,7 @@ import {
   clampAnisotropy,
   getRendererMaxAnisotropy,
 } from './texture-filtering.js';
+import { createTwilightEnvironmentController } from './twilight-env.js';
 import {
   shouldShowVoiceRangeHalo,
   VOICE_HALO_INNER_RADIUS,
@@ -1147,6 +1148,7 @@ export function createWorld(canvas, names, initialGraphics) {
   });
 
   const scene = new THREE.Scene();
+  scene.environmentIntensity = graphics.environmentIntensity;
   // Rich deep Pixar Coco violet twilight mist tuned for 4x city depth (500m+ visibility!)
   scene.fog = new THREE.FogExp2('#251858', 0.0024);
 
@@ -1454,6 +1456,12 @@ export function createWorld(canvas, names, initialGraphics) {
   let height = 1;
   const canvasBounds = createCanvasBoundsCache(canvas);
   let contextLost = false;
+  const twilightEnv = createTwilightEnvironmentController({
+    renderer,
+    scene,
+    isContextLost: () => contextLost,
+  });
+  twilightEnv.load();
   let yaw = 0;
   let pitch = START_PITCH;
   let lookSensitivity = DEFAULT_LOOK_SENSITIVITY;
@@ -1580,6 +1588,7 @@ export function createWorld(canvas, names, initialGraphics) {
     contextLost = false;
     applyPixelRatio();
     resize();
+    twilightEnv.reload();
     try {
       renderer.compile(scene, camera);
     } catch {
@@ -1658,6 +1667,7 @@ export function createWorld(canvas, names, initialGraphics) {
             ? undefined
             : graphics.bloom;
       graphics = resolveGraphicsSettings({ preset: nextPreset, bloom: nextBloom });
+      scene.environmentIntensity = graphics.environmentIntensity;
       applyPixelRatio();
       applyParticleDensity();
       applyTextureFiltering();
@@ -2219,6 +2229,11 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     resetRenderInfo() {
       renderer.info.reset();
+    },
+    dispose() {
+      window.removeEventListener('resize', resize);
+      twilightEnv.dispose();
+      disposePostProcessing();
     },
     frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (disposed || contextLost) return;
