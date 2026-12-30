@@ -3575,12 +3575,39 @@ test('optimizeInstancingAsync injects shared triplanar shader on merged and sing
     CITY_TRIPLANAR_QUALITY.medium.detailStrength,
   );
 
+  syncCityTriplanarQuality('high', 8, { softwareRenderer: true });
+  assert.equal(SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value, 0);
+  assert.equal(SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value, 0);
+  assert.equal(luts.noiseLut.anisotropy, 1);
+
   syncCityTriplanarQuality('high', 8);
   assert.equal(
     SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value,
     CITY_TRIPLANAR_QUALITY.high.detailStrength,
   );
   assert.equal(luts.noiseLut.anisotropy, CITY_TRIPLANAR_QUALITY.high.anisotropy);
+
+  // Software-renderer bypass skips triplanar injection on both merged and single-material batches
+  const swRoot = new THREE.Group();
+  const swA = new THREE.MeshStandardMaterial({ name: 'sw-a', color: 0xc8b89a, roughness: 0.8 });
+  const swB = new THREE.MeshStandardMaterial({ name: 'sw-b', color: 0x9c8b70, roughness: 0.8 });
+  const swSingle = new THREE.MeshStandardMaterial({
+    name: 'sw-single',
+    color: 0xffffff,
+    roughness: 0.4,
+    metalness: 0.5,
+  });
+  swRoot.add(
+    new THREE.Mesh(boxGeo, swA),
+    new THREE.Mesh(boxGeo, swB),
+    new THREE.Mesh(boxGeo, swSingle),
+  );
+  await optimizeInstancingAsync(swRoot, { triplanar: false });
+  swRoot.traverse((obj) => {
+    if (obj.isBatchedMesh) {
+      assert.equal(obj.material.userData?.cityTriplanarShaderApplied, undefined);
+    }
+  });
 });
 
 test('getStaticWeldGridStep protects thin trim materials and ciudad.glb instances bridge petals, skull balusters, and Grand Central floor strips', () => {

@@ -52,6 +52,7 @@ export const SHARED_CITY_TRIPLANAR_UNIFORMS = Object.freeze({
 });
 
 let cachedTriplanarLuts = null;
+let syncedAnisotropy = CITY_TRIPLANAR_QUALITY.medium.anisotropy;
 
 function hash2PeriodicFast(ix, iy, period, seed) {
   const x = ((ix % period) + period) % period;
@@ -129,7 +130,7 @@ function configureTriplanarLut(texture, name) {
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.colorSpace = THREE.NoColorSpace;
-  texture.anisotropy = CITY_TRIPLANAR_QUALITY.medium.anisotropy;
+  texture.anisotropy = syncedAnisotropy;
   texture.needsUpdate = true;
   return texture;
 }
@@ -235,18 +236,32 @@ export function getCityTriplanarLuts() {
   return cachedTriplanarLuts;
 }
 
-export function syncCityTriplanarQuality(preset = 'high', maxAnisotropy = null) {
+export function syncCityTriplanarQuality(
+  preset = 'high',
+  maxAnisotropy = null,
+  { softwareRenderer = false } = {},
+) {
   const key = parseGraphicsPreset(preset);
   const tier = CITY_TRIPLANAR_QUALITY[key] ?? CITY_TRIPLANAR_QUALITY.high;
-  SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value = tier.detailStrength;
-  SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value = tier.normalStrength;
+  if (softwareRenderer) {
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value = 0;
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value = 0;
+  } else {
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriDetailStrength.value = tier.detailStrength;
+    SHARED_CITY_TRIPLANAR_UNIFORMS.uTriNormalStrength.value = tier.normalStrength;
+  }
   SHARED_CITY_TRIPLANAR_UNIFORMS.uTriMicroFade.value.set(tier.microFadeStart, tier.microFadeEnd);
   SHARED_CITY_TRIPLANAR_UNIFORMS.uTriMacroFade.value.set(tier.macroFadeStart, tier.macroFadeEnd);
 
+  const cap = softwareRenderer
+    ? 1
+    : Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1
+      ? maxAnisotropy
+      : tier.anisotropy;
+  const nextAniso = Math.max(1, Math.min(tier.anisotropy, cap));
+  syncedAnisotropy = nextAniso;
+
   if (cachedTriplanarLuts) {
-    const cap =
-      Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1 ? maxAnisotropy : tier.anisotropy;
-    const nextAniso = Math.max(1, Math.min(tier.anisotropy, cap));
     for (const tex of [cachedTriplanarLuts.noiseLut, cachedTriplanarLuts.normalLut]) {
       if (tex.anisotropy !== nextAniso) {
         tex.anisotropy = nextAniso;
@@ -306,55 +321,80 @@ varying vec3 vTriWorldPos;
   varying vec3 vTriWorldNormal;
 #endif
 vec4 sampleTriplanarLut( sampler2D lut, vec3 wPos, vec3 blend, float scale ) {
-  vec4 xS = texture2D( lut, wPos.zy * scale );
-  vec4 yS = texture2D( lut, wPos.xz * scale );
-  vec4 zS = texture2D( lut, wPos.xy * scale );
-  return xS * blend.x + yS * blend.y + zS * blend.z;
+  vec4 acc = vec4( 0.0 );
+  if ( blend.x > 0.01 ) acc += texture2D( lut, wPos.zy * scale ) * blend.x;
+  if ( blend.y > 0.01 ) acc += texture2D( lut, wPos.xz * scale ) * blend.y;
+  if ( blend.z > 0.01 ) acc += texture2D( lut, wPos.xy * scale ) * blend.z;
+  return acc;
 }`;
 
 const TRIPLANAR_COLOR_FRAGMENT = /* glsl */ `#include <color_fragment>
-#ifdef FLAT_SHADED
-  vec3 triGeoN = cross( dFdx( vTriWorldPos ), dFdy( vTriWorldPos ) );
-  float triGeoLenSq = dot( triGeoN, triGeoN );
-  vec3 triWorldN = triGeoLenSq > 1e-12 ? triGeoN * inversesqrt( triGeoLenSq ) : vec3( 0.0, 1.0, 0.0 );
-#else
-  float triNLenSq = dot( vTriWorldNormal, vTriWorldNormal );
-  vec3 triFallbackN = cross( dFdx( vTriWorldPos ), dFdy( vTriWorldPos ) );
-  float triFallbackLenSq = dot( triFallbackN, triFallbackN );
-  vec3 triWorldN = triNLenSq > 1e-8
-    ? vTriWorldNormal * inversesqrt( triNLenSq )
-    : ( triFallbackLenSq > 1e-12 ? triFallbackN * inversesqrt( triFallbackLenSq ) : vec3( 0.0, 1.0, 0.0 ) );
-#endif
-vec3 triBlend = pow( abs( triWorldN ), vec3( 4.0 ) );
-triBlend /= max( triBlend.x + triBlend.y + triBlend.z, 1e-5 );
-float triHorizMask = smoothstep( 0.55, 0.85, abs( triWorldN.y ) );
-float triCamDist = length( vViewPosition );
-float triMicroFade = 1.0 - smoothstep( uTriMicroFade.x, uTriMicroFade.y, triCamDist );
-float triMacroFade = 1.0 - smoothstep( uTriMacroFade.x, uTriMacroFade.y, triCamDist );
-float triFineScale = mix( 0.78, 0.48, triHorizMask );
-float triMacroScale = mix( 0.16, 0.11, triHorizMask );
-vec3 triMacroPos = vec3(
-  vTriWorldPos.x * 0.8660254 - vTriWorldPos.z * 0.5 + 13.7,
-  vTriWorldPos.y + 7.3,
-  vTriWorldPos.x * 0.5 + vTriWorldPos.z * 0.8660254 + 19.1
-);
-vec4 triFine = sampleTriplanarLut( uTriNoiseLut, vTriWorldPos, triBlend, triFineScale );
-vec4 triMacro = sampleTriplanarLut( uTriNoiseLut, triMacroPos, triBlend, triMacroScale );
-float triGrain = mix( triFine.r, mix( triFine.r, triFine.b, 0.55 ), triHorizMask );
-float triAlbedoDelta = ( ( triGrain - 0.5 ) * 0.18 * triMicroFade + ( triMacro.g - 0.5 ) * 0.14 * triMacroFade ) * uTriDetailStrength;
-diffuseColor.rgb *= clamp( 1.0 + triAlbedoDelta, 0.82, 1.18 );
-float triRoughnessDelta = ( ( triFine.a - 0.5 ) * mix( 0.16, 0.24, triHorizMask ) * triMicroFade + ( triMacro.a - 0.5 ) * 0.10 * triMacroFade ) * uTriDetailStrength;`;
+vec3 triWorldN = vec3( 0.0, 1.0, 0.0 );
+vec3 triBlend = vec3( 0.0, 1.0, 0.0 );
+float triHorizMask = 0.0;
+float triMicroFade = 0.0;
+float triFineScale = 0.5;
+float triRoughnessDelta = 0.0;
+if ( uTriDetailStrength > 0.001 ) {
+  float triCamDist = length( vViewPosition );
+  float triMacroFade = 1.0 - smoothstep( uTriMacroFade.x, uTriMacroFade.y, triCamDist );
+  if ( triMacroFade > 0.001 ) {
+    #ifdef FLAT_SHADED
+      vec3 triGeoN = cross( dFdx( vTriWorldPos ), dFdy( vTriWorldPos ) );
+      float triGeoLenSq = dot( triGeoN, triGeoN );
+      triWorldN = triGeoLenSq > 1e-12 ? triGeoN * inversesqrt( triGeoLenSq ) : vec3( 0.0, 1.0, 0.0 );
+    #else
+      float triNLenSq = dot( vTriWorldNormal, vTriWorldNormal );
+      vec3 triFallbackN = cross( dFdx( vTriWorldPos ), dFdy( vTriWorldPos ) );
+      float triFallbackLenSq = dot( triFallbackN, triFallbackN );
+      triWorldN = triNLenSq > 1e-8
+        ? vTriWorldNormal * inversesqrt( triNLenSq )
+        : ( triFallbackLenSq > 1e-12 ? triFallbackN * inversesqrt( triFallbackLenSq ) : vec3( 0.0, 1.0, 0.0 ) );
+    #endif
+    triBlend = pow( abs( triWorldN ), vec3( 4.0 ) );
+    triBlend /= max( triBlend.x + triBlend.y + triBlend.z, 1e-5 );
+    triHorizMask = smoothstep( 0.55, 0.85, abs( triWorldN.y ) );
+    triMicroFade = 1.0 - smoothstep( uTriMicroFade.x, uTriMicroFade.y, triCamDist );
+    triFineScale = mix( 0.78, 0.48, triHorizMask );
+    float triMacroScale = mix( 0.16, 0.11, triHorizMask );
+    vec3 triMacroPos = vec3(
+      vTriWorldPos.x * 0.8660254 - vTriWorldPos.z * 0.5 + 13.7,
+      vTriWorldPos.y + 7.3,
+      vTriWorldPos.x * 0.5 + vTriWorldPos.z * 0.8660254 + 19.1
+    );
+    vec4 triMacro = sampleTriplanarLut( uTriNoiseLut, triMacroPos, triBlend, triMacroScale );
+    float triAlbedoDelta = ( triMacro.g - 0.5 ) * 0.14 * triMacroFade;
+    float triRoughSum = ( triMacro.a - 0.5 ) * 0.10 * triMacroFade;
+    if ( triMicroFade > 0.001 ) {
+      vec4 triFine = sampleTriplanarLut( uTriNoiseLut, vTriWorldPos, triBlend, triFineScale );
+      float triGrain = mix( triFine.r, mix( triFine.r, triFine.b, 0.55 ), triHorizMask );
+      triAlbedoDelta += ( triGrain - 0.5 ) * 0.18 * triMicroFade;
+      triRoughSum += ( triFine.a - 0.5 ) * mix( 0.16, 0.24, triHorizMask ) * triMicroFade;
+    }
+    diffuseColor.rgb *= clamp( 1.0 + triAlbedoDelta * uTriDetailStrength, 0.82, 1.18 );
+    triRoughnessDelta = triRoughSum * uTriDetailStrength;
+  }
+}`;
 
-const TRIPLANAR_ROUGHNESS_AND_NORMAL_BEGIN = /* glsl */ `roughnessFactor = clamp( roughnessFactor + triRoughnessDelta, 0.08, 0.98 );
+const TRIPLANAR_ROUGHNESS_AND_NORMAL_BEGIN = /* glsl */ `if ( triRoughnessDelta != 0.0 ) {
+  roughnessFactor = clamp( roughnessFactor + triRoughnessDelta, 0.08, 0.98 );
+}
 #include <normal_fragment_begin>`;
 
 const TRIPLANAR_MICRO_NORMAL_FRAGMENT = /* glsl */ `if ( uTriNormalStrength * triMicroFade > 0.001 ) {
-  vec2 triNx = texture2D( uTriNormalLut, vTriWorldPos.zy * triFineScale ).xy * 2.0 - 1.0;
-  vec2 triNy = texture2D( uTriNormalLut, vTriWorldPos.xz * triFineScale ).xy * 2.0 - 1.0;
-  vec2 triNz = texture2D( uTriNormalLut, vTriWorldPos.xy * triFineScale ).xy * 2.0 - 1.0;
-  vec3 triPerturbW = vec3( 0.0, triNx.y, triNx.x ) * triBlend.x
-    + vec3( triNy.x, 0.0, triNy.y ) * triBlend.y
-    + vec3( triNz.x, triNz.y, 0.0 ) * triBlend.z;
+  vec3 triPerturbW = vec3( 0.0 );
+  if ( triBlend.x > 0.01 ) {
+    vec2 triNx = texture2D( uTriNormalLut, vTriWorldPos.zy * triFineScale ).xy * 2.0 - 1.0;
+    triPerturbW += vec3( 0.0, triNx.y, triNx.x ) * triBlend.x;
+  }
+  if ( triBlend.y > 0.01 ) {
+    vec2 triNy = texture2D( uTriNormalLut, vTriWorldPos.xz * triFineScale ).xy * 2.0 - 1.0;
+    triPerturbW += vec3( triNy.x, 0.0, triNy.y ) * triBlend.y;
+  }
+  if ( triBlend.z > 0.01 ) {
+    vec2 triNz = texture2D( uTriNormalLut, vTriWorldPos.xy * triFineScale ).xy * 2.0 - 1.0;
+    triPerturbW += vec3( triNz.x, triNz.y, 0.0 ) * triBlend.z;
+  }
   triPerturbW -= triWorldN * dot( triPerturbW, triWorldN );
   vec3 triPerturbV = ( viewMatrix * vec4( triPerturbW, 0.0 ) ).xyz;
   float triRelief = mix( 0.72, 1.15, triHorizMask ) * uTriNormalStrength * triMicroFade;
