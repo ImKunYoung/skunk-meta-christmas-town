@@ -1584,7 +1584,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       refreshPeerVoiceZones(peer, isPeerAdmittedToMeetingSpot);
     }
 
-    function serializeMeetingZoneLock(spotId, viewerId) {
+    function serializeMeetingZoneLock(spotId, viewerId, occupantCountOverride = null) {
       const lock = meetingZoneLocks[spotId];
       if (!lock) {
         return {
@@ -1596,7 +1596,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         };
       }
       const spot = SPOTS_BY_ID.get(spotId);
-      const occupantCount = spot ? countActiveAdmittedOccupants(spot) : lock.admittedIds.size;
+      const occupantCount =
+        occupantCountOverride !== null
+          ? occupantCountOverride
+          : spot
+            ? countActiveAdmittedOccupants(spot)
+            : lock.admittedIds.size;
       return {
         locked: true,
         lockedById: lock.lockedById,
@@ -1611,18 +1616,60 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return serializeMeetingSpotMap((spotId) => serializeMeetingZoneLock(spotId, viewerId));
     }
 
-    function broadcastMeetingZoneLock(spotId, extra = {}) {
+    function broadcastMeetingZoneLock(spotId, extra = {}, occupantCountOverride = null) {
+      if (players.size === 0) return;
+      const lock = meetingZoneLocks[spotId];
+      if (!lock) {
+        let unlockedFrame = null;
+        for (const [targetSocket] of players) {
+          if (targetSocket.readyState !== WebSocket.OPEN) continue;
+          unlockedFrame ??= Buffer.from(
+            JSON.stringify({
+              type: 'meeting_zone_lock',
+              spotId,
+              ...serializeMeetingZoneLock(spotId, null),
+              ...extra,
+            }),
+            'utf8',
+          );
+          send(targetSocket, unlockedFrame);
+        }
+        return;
+      }
+      const spot = SPOTS_BY_ID.get(spotId);
+      const occupantCount =
+        occupantCountOverride !== null
+          ? occupantCountOverride
+          : spot
+            ? countActiveAdmittedOccupants(spot)
+            : lock.admittedIds.size;
+      let admittedFrame = null;
+      let unadmittedFrame = null;
       for (const [targetSocket, targetPeer] of players) {
         if (targetSocket.readyState !== WebSocket.OPEN) continue;
-        send(
-          targetSocket,
-          JSON.stringify({
-            type: 'meeting_zone_lock',
-            spotId,
-            ...serializeMeetingZoneLock(spotId, targetPeer.player.id),
-            ...extra,
-          }),
-        );
+        if (lock.admittedIds.has(targetPeer.player.id)) {
+          admittedFrame ??= Buffer.from(
+            JSON.stringify({
+              type: 'meeting_zone_lock',
+              spotId,
+              ...serializeMeetingZoneLock(spotId, targetPeer.player.id, occupantCount),
+              ...extra,
+            }),
+            'utf8',
+          );
+          send(targetSocket, admittedFrame);
+        } else {
+          unadmittedFrame ??= Buffer.from(
+            JSON.stringify({
+              type: 'meeting_zone_lock',
+              spotId,
+              ...serializeMeetingZoneLock(spotId, targetPeer.player.id, occupantCount),
+              ...extra,
+            }),
+            'utf8',
+          );
+          send(targetSocket, unadmittedFrame);
+        }
       }
     }
 
@@ -1772,8 +1819,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return true;
     }
 
-    function syncMeetingZoneLocksOnMembershipChange({ movedPeer = null, movedSocket = null } = {}) {
-      for (const spot of MEETING_SPOTS) {
+    function syncMeetingZoneLocksOnMembershipChange({
+      movedPeer = null,
+      movedSocket = null,
+      enteredSpotId = null,
+      leftSpotId = null,
+    } = {}) {
+      let spotsToCheck = MEETING_SPOTS;
+      if (enteredSpotId !== null || leftSpotId !== null) {
+        spotsToCheck = [];
+        if (leftSpotId) {
+          const leftSpot = SPOTS_BY_ID.get(leftSpotId);
+          if (leftSpot) spotsToCheck.push(leftSpot);
+        }
+        if (enteredSpotId && enteredSpotId !== leftSpotId) {
+          const enteredSpot = SPOTS_BY_ID.get(enteredSpotId);
+          if (enteredSpot) spotsToCheck.push(enteredSpot);
+        }
+      }
+      for (const spot of spotsToCheck) {
         const lock = meetingZoneLocks[spot.id];
         if (!lock) continue;
         const occupantCount = countActiveAdmittedOccupants(spot);
@@ -1783,12 +1847,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         if (lock.lastBroadcastCount !== occupantCount) {
           lock.lastBroadcastCount = occupantCount;
-          broadcastMeetingZoneLock(spot.id, { reason: 'occupancy' });
+          broadcastMeetingZoneLock(spot.id, { reason: 'occupancy' }, occupantCount);
         }
         if (
           movedPeer &&
           movedSocket &&
           movedSocket.readyState === WebSocket.OPEN &&
+          spot.id === enteredSpotId &&
           lock.pendingKnocks.size > 0 &&
           lock.admittedIds.has(movedPeer.player.id) &&
           isPeerInsideMeetingSpot(movedPeer, spot)
@@ -4401,10 +4466,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       const prevPrivateZone = peer.privateVoiceZone ?? null;
       refreshRoomPeerVoiceZones(peer);
-      if ((prevPrivateZone?.id ?? null) !== (peer.privateVoiceZone?.id ?? null)) {
+      const prevPrivateZoneId = prevPrivateZone?.id ?? null;
+      const nextPrivateZoneId = peer.privateVoiceZone?.id ?? null;
+      if (prevPrivateZoneId !== nextPrivateZoneId) {
         syncPrivateZoneCamerasForPeer(socket, peer, prevPrivateZone);
+        syncMeetingZoneLocksOnMembershipChange({
+          movedPeer: peer,
+          movedSocket: socket,
+          enteredSpotId: nextPrivateZoneId,
+          leftSpotId: prevPrivateZoneId,
+        });
       }
-      syncMeetingZoneLocksOnMembershipChange({ movedPeer: peer, movedSocket: socket });
       syncMeetingNotesForPeer(socket, peer);
       syncMeetingDecksForPeer(socket, peer);
       syncMeetingWhiteboardsForPeer(socket, peer);
@@ -4860,6 +4932,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           ? normalizeAngle(pose.angle)
           : normalizeAngle(Math.hypot(dx, dn) > 1e-4 ? Math.atan2(dx, dn) : player.angle);
 
+      const prevPrivateZoneId = peer.riding ? null : (peer.privateVoiceZone?.id ?? null);
       peer.riding = null;
       peer.credit = MAX_CREDIT;
       peer.moveAt = now;
@@ -4874,7 +4947,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.angle = angle;
       player.sitting = false;
       refreshRoomPeerVoiceZones(peer);
-      syncMeetingZoneLocksOnMembershipChange({ movedPeer: peer, movedSocket: socket });
+      const nextPrivateZoneId = peer.privateVoiceZone?.id ?? null;
+      if (prevPrivateZoneId !== nextPrivateZoneId) {
+        syncMeetingZoneLocksOnMembershipChange({
+          movedPeer: peer,
+          movedSocket: socket,
+          enteredSpotId: nextPrivateZoneId,
+          leftSpotId: prevPrivateZoneId,
+        });
+      }
       releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
       syncMeetingScreenMembershipForPeer(socket, peer, { sendStartToViewer: true });
 
@@ -6900,11 +6981,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
           targetPeer.syncedNoteRevisions[spot.id] = -1;
           targetPeer.syncedWhiteboardRevisions[spot.id] = -1;
         }
-        broadcastMeetingZoneLock(spot.id, {
-          reason: 'locked',
-          actorId: peer.player.id,
-          actorName: peer.player.name,
-        });
+        broadcastMeetingZoneLock(
+          spot.id,
+          {
+            reason: 'locked',
+            actorId: peer.player.id,
+            actorName: peer.player.name,
+          },
+          admittedIds.size,
+        );
         return;
       }
       // action === 'unlock'
@@ -7111,11 +7196,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
         });
         const nextCount = countActiveAdmittedOccupants(spot);
         lock.lastBroadcastCount = nextCount;
-        broadcastMeetingZoneLock(spot.id, {
-          reason: 'admitted',
-          actorId: peer.player.id,
-          actorName: peer.player.name,
-        });
+        broadcastMeetingZoneLock(
+          spot.id,
+          {
+            reason: 'admitted',
+            actorId: peer.player.id,
+            actorName: peer.player.name,
+          },
+          nextCount,
+        );
         if (requesterEntry && requesterEntry.socket.readyState === WebSocket.OPEN) {
           syncAdmittedMeetingStateForPeer(requesterEntry.socket, requesterEntry.peer, spot.id);
         }
