@@ -856,6 +856,7 @@ export function normalizeMeetingPointer(raw) {
   };
 }
 
+export const MEETING_SCREEN_MAX_SHARERS = 4;
 export const MEETING_SCREEN_MAX_VIEWERS = 12;
 export const MEETING_SCREEN_MAX_TOTAL_BITRATE_BPS = 1_500_000;
 export const MEETING_SCREEN_MIN_VIEWER_BITRATE_BPS = 150_000;
@@ -865,7 +866,7 @@ export const MEETING_SCREEN_WS_MAX_PAYLOAD_BYTES = 16_384;
 export const MEETING_SCREEN_SDP_MAX_LENGTH = 12_000;
 export const MEETING_SCREEN_ICE_CANDIDATE_MAX_LENGTH = 2_048;
 export const MEETING_SCREEN_SESSION_ID_MAX_LENGTH = 64;
-export const MEETING_SCREEN_ACTIONS = Object.freeze(['start', 'stop', 'watch']);
+export const MEETING_SCREEN_ACTIONS = Object.freeze(['start', 'stop', 'watch', 'unwatch']);
 export const MEETING_SCREEN_SIGNAL_TYPES = Object.freeze(['offer', 'answer', 'ice']);
 export const MEETING_SCREEN_ANNOTATION_ACTIONS = Object.freeze([
   'pointer',
@@ -1083,8 +1084,8 @@ export function computeScreenShareViewerBitrate(
   return Math.max(MEETING_SCREEN_MIN_VIEWER_BITRATE_BPS, Math.min(safeTotal, perViewer));
 }
 
-export function normalizeMeetingScreenShare(raw) {
-  if (!raw || typeof raw !== 'object') return null;
+function normalizeSingleMeetingScreenShare(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const sessionId = normalizeBoundedId(raw.sessionId);
   const presenterId = normalizeBoundedId(raw.presenterId);
   if (!sessionId || !presenterId) return null;
@@ -1094,6 +1095,33 @@ export function normalizeMeetingScreenShare(raw) {
     presenterName: typeof raw.presenterName === 'string' ? raw.presenterName.trim() : '',
     startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : null,
   };
+}
+
+export function normalizeMeetingScreenShares(raw) {
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  const seenSessions = new Set();
+  const seenPresenters = new Set();
+  const result = [];
+  for (const item of list) {
+    if (result.length >= MEETING_SCREEN_MAX_SHARERS) break;
+    const normalized = normalizeSingleMeetingScreenShare(item);
+    if (!normalized) continue;
+    if (seenSessions.has(normalized.sessionId) || seenPresenters.has(normalized.presenterId)) {
+      continue;
+    }
+    seenSessions.add(normalized.sessionId);
+    seenPresenters.add(normalized.presenterId);
+    result.push(normalized);
+  }
+  return result;
+}
+
+export function normalizeMeetingScreenShare(raw) {
+  if (Array.isArray(raw)) {
+    return normalizeMeetingScreenShares(raw);
+  }
+  return normalizeSingleMeetingScreenShare(raw);
 }
 
 function sanitizeIceServerEntry(entry) {

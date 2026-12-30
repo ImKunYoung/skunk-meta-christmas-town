@@ -27,6 +27,7 @@ import {
   MEETING_SCREEN_ANNOTATION_POINTER_THROTTLE_MS,
   MEETING_SCREEN_ANNOTATION_STROKE_FADE_MS,
   MEETING_SCREEN_DEFAULT_FPS,
+  MEETING_SCREEN_MAX_SHARERS,
   MEETING_SCREEN_MAX_VIEWERS,
   MEETING_SLIDE_ALT_MAX_LENGTH,
   MEETING_TIMER_DEFAULT_DURATION_MS,
@@ -668,6 +669,8 @@ export function createPrivateZoneHudController({
   spotlightLabelEl = null,
   voiceRangeHintEl = null,
   slideReaderEl = null,
+  lockBannerEl = null,
+  lockBannerTextEl = null,
   slideToggleEl = null,
   slideBodyEl = null,
   slideCounterEl = null,
@@ -716,6 +719,9 @@ export function createPrivateZoneHudController({
   pollToggleEl = null,
   pollBodyEl = null,
   pollSummaryEl = null,
+  pollEmptyEl = null,
+  pollEmptyTitleEl = null,
+  pollEmptyDetailEl = null,
   pollActiveEl = null,
   pollQuestionEl = null,
   pollStatusBadgeEl = null,
@@ -775,6 +781,9 @@ export function createPrivateZoneHudController({
   screenLivePillEl = null,
   screenLiveLabelEl = null,
   screenTelemetryEl = null,
+  screenSwitcherEl = null,
+  screenSharerTabsEl = null,
+  screenSwitcherHintEl = null,
   screenStageEl = null,
   screenVideoEl = null,
   screenAnnotationCanvasEl = null,
@@ -786,6 +795,7 @@ export function createPrivateZoneHudController({
   screenAudioToggleLabelEl = null,
   screenAudioToggleEl = null,
   screenStopBtnEl = null,
+  screenForceStopBtnEl = null,
   screenAnnotateOffEl = null,
   screenAnnotatePointerEl = null,
   screenAnnotateDrawEl = null,
@@ -797,6 +807,7 @@ export function createPrivateZoneHudController({
   screenUnmuteBtnEl = null,
   screenFullscreenBtnEl = null,
   screenPipBtnEl = null,
+  onSelectScreenShare = null,
   getScreenAnnotationMode = () => 'off',
   onScreenSessionChange = null,
   getSlide = null,
@@ -855,6 +866,7 @@ export function createPrivateZoneHudController({
   let screenAudioLastVolume = 0.75;
   let screenAutoplayBlocked = false;
   let lastScreenSessionKey = null;
+  let lastScreenSwitcherKey = null;
   let deckPanelOpen = false;
   let deckResetConfirmOpen = false;
   let lastDeckZoneId = null;
@@ -1031,6 +1043,50 @@ export function createPrivateZoneHudController({
     );
   }
 
+  function getActiveMeetingTab() {
+    if (slideExpanded) return 'slide';
+    if (timerExpanded) return 'timer';
+    if (pollExpanded) return 'poll';
+    if (notesExpanded) return 'notes';
+    if (boardExpanded) return 'board';
+    return null;
+  }
+
+  function renderLockBanner(zone = shell.getActiveZone()) {
+    if (!lockBannerEl) return;
+    const textTarget =
+      lockBannerTextEl ?? lockBannerEl.querySelector?.('#meeting-lock-banner-text') ?? lockBannerEl;
+    const activeTab = getActiveMeetingTab();
+    if (!zone || !activeTab) {
+      lockBannerEl.hidden = true;
+      if (textTarget) textTarget.textContent = '';
+      if (lockBannerEl.dataset) delete lockBannerEl.dataset.tab;
+      return;
+    }
+    const { lock, isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
+    if (!isLockedByOther) {
+      lockBannerEl.hidden = true;
+      if (textTarget) textTarget.textContent = '';
+      if (lockBannerEl.dataset) delete lockBannerEl.dataset.tab;
+      return;
+    }
+    let key = 'meeting.lockBannerSlides';
+    if (activeTab === 'timer') {
+      key = 'meeting.lockBannerTimer';
+    } else if (activeTab === 'poll') {
+      key = 'meeting.lockBannerPoll';
+    } else if (activeTab === 'notes') {
+      key = 'meeting.notesLockedNotice';
+    } else if (activeTab === 'board') {
+      key = canHostUnlock ? 'meeting.boardLockedHostNotice' : 'meeting.boardLockedNotice';
+    }
+    lockBannerEl.hidden = false;
+    if (lockBannerEl.dataset) lockBannerEl.dataset.tab = activeTab;
+    if (textTarget) {
+      textTarget.textContent = translate(key, { name: lock?.presenterName || '' });
+    }
+  }
+
   function syncMeetingDrawerState() {
     const targetHud = resolveHudEl();
     if (!targetHud) return;
@@ -1101,6 +1157,7 @@ export function createPrivateZoneHudController({
     syncDisclosurePanel(toggleEl, bodyEl, nextExpanded);
     syncTabRovingState();
     syncMeetingDrawerState();
+    renderLockBanner();
     return nextExpanded;
   }
 
@@ -1453,6 +1510,7 @@ export function createPrivateZoneHudController({
         pollSummaryEl.textContent = '';
         if (pollSummaryEl.dataset) delete pollSummaryEl.dataset.state;
       }
+      if (pollEmptyEl) pollEmptyEl.hidden = true;
       setElementHidden(pollActiveEl, true, {
         doc: pollDoc,
         candidates: [pollToggleEl],
@@ -1472,11 +1530,12 @@ export function createPrivateZoneHudController({
         pollPrivacyNoteEl.textContent = '';
       }
       clearPollOptions();
+      renderLockBanner(null);
       return null;
     }
 
     const poll = getPoll?.(zone.id) ?? null;
-    const { isLockedByOther } = getPresenterLockState(zone);
+    const { lock, isLockedByOther } = getPresenterLockState(zone);
     if ((poll && poll.status === 'open') || isLockedByOther) {
       pollComposerOpen = false;
     }
@@ -1499,6 +1558,7 @@ export function createPrivateZoneHudController({
 
     if (!poll || showForm) {
       if (showForm) {
+        if (pollEmptyEl) pollEmptyEl.hidden = true;
         if (pollFormEl) pollFormEl.hidden = false;
         setElementHidden(pollCancelEl, !showCancel, {
           doc: pollDoc,
@@ -1526,10 +1586,28 @@ export function createPrivateZoneHudController({
           candidates: [pollQuestionInput, pollToggleEl],
           fallback: focusWorld,
         });
+        if (pollEmptyEl) {
+          pollEmptyEl.hidden = false;
+          const emptyTitleTarget =
+            pollEmptyTitleEl ?? pollEmptyEl.querySelector?.('#meeting-poll-empty-title') ?? null;
+          const emptyDetailTarget =
+            pollEmptyDetailEl ?? pollEmptyEl.querySelector?.('#meeting-poll-empty-detail') ?? null;
+          if (emptyTitleTarget) {
+            emptyTitleTarget.textContent = translate('meeting.pollEmptyTitle');
+          }
+          if (emptyDetailTarget) {
+            emptyDetailTarget.textContent = lock?.presenterName
+              ? translate('meeting.pollEmptyDetail', { name: lock.presenterName })
+              : translate('meeting.pollEmptyDetailUnnamed');
+          }
+        }
       }
       if (!poll) clearPollOptions();
+      renderLockBanner(zone);
       return poll;
     }
+
+    if (pollEmptyEl) pollEmptyEl.hidden = true;
 
     const selfId = getSelfId?.() ?? null;
     const selfVotesSet = new Set(Array.isArray(poll.selfVotes) ? poll.selfVotes : []);
@@ -1784,6 +1862,7 @@ export function createPrivateZoneHudController({
       candidates: [pollNewEl, pollCloseEl, pollToggleEl],
       fallback: focusWorld,
     });
+    renderLockBanner(zone);
     return poll;
   }
 
@@ -1973,6 +2052,7 @@ export function createPrivateZoneHudController({
         candidates: [notesToggleEl],
         fallback: focusWorld,
       });
+      renderLockBanner(null);
       return null;
     }
 
@@ -2093,6 +2173,7 @@ export function createPrivateZoneHudController({
       fallback: focusWorld,
     });
     syncNotesActionButtons(notes, isLockedByOther);
+    renderLockBanner(zone);
     return notes;
   }
 
@@ -3498,6 +3579,7 @@ export function createPrivateZoneHudController({
         lastScreenSessionKey = null;
         onScreenSessionChange?.(null);
       }
+      lastScreenSwitcherKey = null;
       if (screenToggleEl?.dataset) screenToggleEl.dataset.screenState = 'idle';
       if (screenSummaryEl) {
         screenSummaryEl.textContent = translate('meeting.screenSummaryIdle');
@@ -3521,6 +3603,9 @@ export function createPrivateZoneHudController({
         btn.setAttribute?.('aria-pressed', mode === 'off' ? 'true' : 'false');
         btn.disabled = true;
       }
+      if (screenSwitcherEl) screenSwitcherEl.hidden = true;
+      if (screenSharerTabsEl) screenSharerTabsEl.textContent = '';
+      if (screenSwitcherHintEl) screenSwitcherHintEl.textContent = '';
       if (screenAutoplayPromptEl) screenAutoplayPromptEl.hidden = true;
       if (screenAudioControlsEl) screenAudioControlsEl.hidden = true;
       if (screenAudioMuteBtnEl) screenAudioMuteBtnEl.disabled = true;
@@ -3546,6 +3631,18 @@ export function createPrivateZoneHudController({
     const effectiveRole = isForThisZone ? state.role : 'idle';
     const effectiveStream = isForThisZone ? (state.stream ?? null) : null;
     const hasAudio = Boolean(isForThisZone && state.hasAudio);
+    const shares = isForThisZone && Array.isArray(state.shares) ? state.shares : [];
+    const selectedSessionId = isForThisZone
+      ? (state.selectedSessionId ?? state.sessionId ?? null)
+      : null;
+    const isPresenting = Boolean(
+      isForThisZone && (state.isPresenting ?? effectiveRole === 'presenter'),
+    );
+    const maxSharers =
+      Number.isFinite(state.maxSharers) && state.maxSharers > 0
+        ? state.maxSharers
+        : MEETING_SCREEN_MAX_SHARERS;
+    const isShareLimitReached = !isPresenting && shares.length >= maxSharers;
     const isLive =
       effectiveStatus === 'live' ||
       (effectiveRole === 'presenter' && effectiveStatus === 'starting');
@@ -3560,21 +3657,22 @@ export function createPrivateZoneHudController({
     if (!hasAudio) {
       screenAutoplayBlocked = false;
     }
-    const { lock, isLockedByOther } = getPresenterLockState(zone);
+    const { lock } = getPresenterLockState(zone);
     const isHost = Boolean(getIsRoomHost?.());
     const canHostForceStop = Boolean(
       isHost && effectiveRole === 'viewer' && (isLive || isConnecting),
     );
+    const hasAnyActiveShare = isLive || isConnecting || shares.length > 0;
 
     if (screenToggleEl?.dataset) {
-      screenToggleEl.dataset.screenState = isLive || isConnecting ? 'live' : 'idle';
+      screenToggleEl.dataset.screenState = hasAnyActiveShare ? 'live' : 'idle';
     }
     if (screenSummaryEl) {
       screenSummaryEl.textContent = translate(
-        isLive || isConnecting ? 'meeting.screenSummaryLive' : 'meeting.screenSummaryIdle',
+        hasAnyActiveShare ? 'meeting.screenSummaryLive' : 'meeting.screenSummaryIdle',
       );
       if (screenSummaryEl.dataset) {
-        screenSummaryEl.dataset.state = isLive || isConnecting ? 'live' : 'idle';
+        screenSummaryEl.dataset.state = hasAnyActiveShare ? 'live' : 'idle';
       }
     }
 
@@ -3583,14 +3681,101 @@ export function createPrivateZoneHudController({
       screenLivePillEl.dataset.state = pillState;
     }
     if (screenLiveLabelEl) {
-      const labelKey = isLive
-        ? 'meeting.screenStatusLive'
-        : isConnecting
-          ? 'meeting.screenStatusConnecting'
-          : isFailed
-            ? 'meeting.screenStatusFailed'
-            : 'meeting.screenStatusIdle';
-      screenLiveLabelEl.textContent = translate(labelKey);
+      if (isLive && shares.length > 0) {
+        screenLiveLabelEl.textContent = translate('meeting.screenStatusLiveCount', {
+          count: shares.length,
+        });
+      } else {
+        const labelKey = isLive
+          ? 'meeting.screenStatusLive'
+          : isConnecting
+            ? 'meeting.screenStatusConnecting'
+            : isFailed
+              ? 'meeting.screenStatusFailed'
+              : 'meeting.screenStatusIdle';
+        screenLiveLabelEl.textContent = translate(labelKey);
+      }
+    }
+
+    if (screenSwitcherEl) {
+      const showSwitcher = shares.length > 0;
+      setElementHidden(screenSwitcherEl, !showSwitcher, {
+        doc: screenDoc,
+        candidates: [screenShareBtnEl, screenStopBtnEl, screenToggleEl],
+        fallback: focusWorld,
+      });
+      if (showSwitcher && screenSharerTabsEl && typeof screenDoc?.createElement === 'function') {
+        const selfId = getSelfId?.() ?? null;
+        const tabEntries = shares.map((share) => {
+          const rawName = share.presenterName || translate('meeting.presenterFallback');
+          const isSelfShare = Boolean(selfId && share.presenterId === selfId);
+          return {
+            sessionId: share.sessionId,
+            label: isSelfShare
+              ? translate('meeting.screenSharerSelfSuffix', { name: rawName })
+              : rawName,
+            isSelected: selectedSessionId === share.sessionId,
+          };
+        });
+        const switcherKey = tabEntries
+          .map((entry) => `${entry.sessionId}:${entry.label}`)
+          .join('|');
+        const existingTabs = Array.from(screenSharerTabsEl.children ?? []);
+        if (switcherKey === lastScreenSwitcherKey && existingTabs.length === tabEntries.length) {
+          for (let i = 0; i < tabEntries.length; i += 1) {
+            existingTabs[i]?.setAttribute?.(
+              'aria-selected',
+              tabEntries[i].isSelected ? 'true' : 'false',
+            );
+          }
+        } else {
+          lastScreenSwitcherKey = switcherKey;
+          const nextTabs = tabEntries.map((entry) => {
+            const btn = screenDoc.createElement('button');
+            btn.type = 'button';
+            btn.className = 'meeting-screen-sharer-tab target-min reflow-btn';
+            btn.setAttribute('role', 'tab');
+            btn.dataset.sessionId = entry.sessionId;
+            btn.setAttribute('aria-selected', entry.isSelected ? 'true' : 'false');
+            btn.textContent = entry.label;
+            if (typeof onSelectScreenShare === 'function') {
+              btn.addEventListener?.('click', () => onSelectScreenShare(entry.sessionId));
+            }
+            return btn;
+          });
+          if (typeof screenSharerTabsEl.replaceChildren === 'function') {
+            screenSharerTabsEl.replaceChildren(...nextTabs);
+          } else {
+            screenSharerTabsEl.textContent = '';
+            for (const tab of nextTabs) {
+              screenSharerTabsEl.appendChild?.(tab);
+            }
+          }
+        }
+      } else if (!showSwitcher && screenSharerTabsEl) {
+        lastScreenSwitcherKey = null;
+        screenSharerTabsEl.textContent = '';
+      }
+      if (screenSwitcherHintEl) {
+        if (!showSwitcher) {
+          screenSwitcherHintEl.textContent = '';
+          screenSwitcherHintEl.hidden = true;
+        } else if (isPresenting) {
+          screenSwitcherHintEl.textContent = translate('meeting.screenSwitcherSharing');
+          screenSwitcherHintEl.hidden = false;
+        } else if (isShareLimitReached) {
+          screenSwitcherHintEl.textContent = translate('meeting.screenSwitcherFull', {
+            max: maxSharers,
+          });
+          screenSwitcherHintEl.hidden = false;
+        } else if (state.isSupported !== false) {
+          screenSwitcherHintEl.textContent = translate('meeting.screenSwitcherCanShare');
+          screenSwitcherHintEl.hidden = false;
+        } else {
+          screenSwitcherHintEl.textContent = '';
+          screenSwitcherHintEl.hidden = true;
+        }
+      }
     }
 
     if (screenTelemetryEl) {
@@ -3706,6 +3891,11 @@ export function createPrivateZoneHudController({
         } else if (reason === 'unsupported_browser') {
           titleText = translate('meeting.screenUnsupportedTitle');
           detailText = translate('meeting.screenUnsupportedDetail');
+        } else if (reason === 'share_limit') {
+          titleText = translate('meeting.screenShareLimitTitle');
+          detailText = translate('meeting.screenShareLimitDetail', {
+            max: maxSharers,
+          });
         } else if (reason === 'presenter_locked') {
           titleText = translate('meeting.screenLockedTitle', {
             name: lock?.presenterName || translate('meeting.presenterFallback'),
@@ -3734,20 +3924,15 @@ export function createPrivateZoneHudController({
         detailText = translate(
           isInsecure ? 'meeting.screenInsecureDetail' : 'meeting.screenUnsupportedDetail',
         );
-      } else if (isLockedByOther) {
-        titleText = translate('meeting.screenLockedTitle', {
-          name: lock?.presenterName || translate('meeting.presenterFallback'),
-        });
-        detailText = translate('meeting.screenLockedDetail');
       }
       if (screenOverlayTitleEl) screenOverlayTitleEl.textContent = titleText;
       if (screenOverlayDetailEl) screenOverlayDetailEl.textContent = detailText;
     }
 
-    const showStopBtn = effectiveRole === 'presenter' || canHostForceStop;
-    const showShareBtn =
-      effectiveRole !== 'presenter' && !(effectiveRole === 'viewer' && (isLive || isConnecting));
-    const shareDisabled = state.isSupported === false || isLockedByOther;
+    const showStopBtn = isPresenting || canHostForceStop;
+    const showForceStopBtn = Boolean(isPresenting && canHostForceStop);
+    const showShareBtn = !isPresenting;
+    const shareDisabled = state.isSupported === false || isShareLimitReached;
     if (screenShareBtnEl) {
       setElementHidden(screenShareBtnEl, !showShareBtn, {
         doc: screenDoc,
@@ -3779,13 +3964,20 @@ export function createPrivateZoneHudController({
     }
     if (screenStopBtnEl) {
       screenStopBtnEl.textContent = translate(
-        canHostForceStop && effectiveRole !== 'presenter'
+        canHostForceStop && !isPresenting
           ? 'meeting.screenHostForceStop'
           : 'meeting.screenShareStop',
       );
       setElementHidden(screenStopBtnEl, !showStopBtn, {
         doc: screenDoc,
         candidates: [screenShareBtnEl, screenToggleEl],
+        fallback: focusWorld,
+      });
+    }
+    if (screenForceStopBtnEl) {
+      setElementHidden(screenForceStopBtnEl, !showForceStopBtn, {
+        doc: screenDoc,
+        candidates: [screenStopBtnEl, screenToggleEl],
         fallback: focusWorld,
       });
     }
@@ -3969,6 +4161,7 @@ export function createPrivateZoneHudController({
     renderNotes(zone);
     renderBoard(zone);
     renderPointer(zone);
+    renderLockBanner(zone);
   }
 
   const shell = createVoiceZoneShellController({
@@ -4046,6 +4239,7 @@ export function createPrivateZoneHudController({
     renderBoard(activeZone);
     renderPointer(activeZone);
     renderScreen(activeZone);
+    renderLockBanner(activeZone);
     return true;
   }
 
@@ -4159,6 +4353,8 @@ export function createPrivateZoneHudController({
 
   function bindMeetingElements(elements = {}) {
     if (elements.slideReaderEl !== undefined) slideReaderEl = elements.slideReaderEl;
+    if (elements.lockBannerEl !== undefined) lockBannerEl = elements.lockBannerEl;
+    if (elements.lockBannerTextEl !== undefined) lockBannerTextEl = elements.lockBannerTextEl;
     if (elements.slideToggleEl !== undefined) slideToggleEl = elements.slideToggleEl;
     if (elements.slideBodyEl !== undefined) slideBodyEl = elements.slideBodyEl;
     if (elements.slideCounterEl !== undefined) slideCounterEl = elements.slideCounterEl;
@@ -4201,6 +4397,9 @@ export function createPrivateZoneHudController({
     if (elements.pollToggleEl !== undefined) pollToggleEl = elements.pollToggleEl;
     if (elements.pollBodyEl !== undefined) pollBodyEl = elements.pollBodyEl;
     if (elements.pollSummaryEl !== undefined) pollSummaryEl = elements.pollSummaryEl;
+    if (elements.pollEmptyEl !== undefined) pollEmptyEl = elements.pollEmptyEl;
+    if (elements.pollEmptyTitleEl !== undefined) pollEmptyTitleEl = elements.pollEmptyTitleEl;
+    if (elements.pollEmptyDetailEl !== undefined) pollEmptyDetailEl = elements.pollEmptyDetailEl;
     if (elements.pollActiveEl !== undefined) pollActiveEl = elements.pollActiveEl;
     if (elements.pollQuestionEl !== undefined) pollQuestionEl = elements.pollQuestionEl;
     if (elements.pollStatusBadgeEl !== undefined) pollStatusBadgeEl = elements.pollStatusBadgeEl;
@@ -4289,6 +4488,13 @@ export function createPrivateZoneHudController({
     if (elements.screenLivePillEl !== undefined) screenLivePillEl = elements.screenLivePillEl;
     if (elements.screenLiveLabelEl !== undefined) screenLiveLabelEl = elements.screenLiveLabelEl;
     if (elements.screenTelemetryEl !== undefined) screenTelemetryEl = elements.screenTelemetryEl;
+    if (elements.screenSwitcherEl !== undefined) screenSwitcherEl = elements.screenSwitcherEl;
+    if (elements.screenSharerTabsEl !== undefined) {
+      screenSharerTabsEl = elements.screenSharerTabsEl;
+    }
+    if (elements.screenSwitcherHintEl !== undefined) {
+      screenSwitcherHintEl = elements.screenSwitcherHintEl;
+    }
     if (elements.screenStageEl !== undefined) screenStageEl = elements.screenStageEl;
     if (elements.screenVideoEl !== undefined) screenVideoEl = elements.screenVideoEl;
     if (elements.screenAnnotationCanvasEl !== undefined) {
@@ -4312,6 +4518,9 @@ export function createPrivateZoneHudController({
       screenAudioToggleEl = elements.screenAudioToggleEl;
     }
     if (elements.screenStopBtnEl !== undefined) screenStopBtnEl = elements.screenStopBtnEl;
+    if (elements.screenForceStopBtnEl !== undefined) {
+      screenForceStopBtnEl = elements.screenForceStopBtnEl;
+    }
     if (elements.screenAnnotateOffEl !== undefined) {
       screenAnnotateOffEl = elements.screenAnnotateOffEl;
     }
@@ -5980,6 +6189,8 @@ export function createPrivateMeetingRuntime({
     applyStaticLocale?.(slideReaderEl);
   }
 
+  const lockBannerEl = getElementById('meeting-lock-banner');
+  const lockBannerTextEl = getElementById('meeting-lock-banner-text');
   const slideToggleEl = getElementById('meeting-slide-toggle');
   const slideBodyEl = getElementById('meeting-slide-body');
   const slideCounterEl = getElementById('meeting-slide-counter');
@@ -6057,6 +6268,9 @@ export function createPrivateMeetingRuntime({
   const pollToggleEl = getElementById('meeting-poll-toggle');
   const pollBodyEl = getElementById('meeting-poll-body');
   const pollSummaryEl = getElementById('meeting-poll-summary');
+  const pollEmptyEl = getElementById('meeting-poll-empty');
+  const pollEmptyTitleEl = getElementById('meeting-poll-empty-title');
+  const pollEmptyDetailEl = getElementById('meeting-poll-empty-detail');
   const pollActiveEl = getElementById('meeting-poll-active');
   const pollQuestionEl = getElementById('meeting-poll-question');
   const pollStatusBadgeEl = getElementById('meeting-poll-status-badge');
@@ -6124,6 +6338,9 @@ export function createPrivateMeetingRuntime({
   const screenLivePillEl = getElementById('meeting-screen-live-pill');
   const screenLiveLabelEl = getElementById('meeting-screen-live-label');
   const screenTelemetryEl = getElementById('meeting-screen-telemetry');
+  const screenSwitcherEl = getElementById('meeting-screen-switcher');
+  const screenSharerTabsEl = getElementById('meeting-screen-sharer-tabs');
+  const screenSwitcherHintEl = getElementById('meeting-screen-switcher-hint');
   const screenStageEl = getElementById('meeting-screen-stage');
   const screenVideoEl = getElementById('meeting-screen-video');
   const screenAnnotationCanvasEl = getElementById('meeting-screen-annotation-canvas');
@@ -6135,6 +6352,7 @@ export function createPrivateMeetingRuntime({
   const screenAudioToggleLabelEl = getElementById('meeting-screen-audio-toggle-label');
   const screenAudioToggleEl = getElementById('meeting-screen-audio-toggle');
   const screenStopBtnEl = getElementById('meeting-screen-stop-btn');
+  const screenForceStopBtnEl = getElementById('meeting-screen-force-stop-btn');
   const screenAnnotateOffEl = getElementById('meeting-screen-annotate-off');
   const screenAnnotatePointerEl = getElementById('meeting-screen-annotate-pointer');
   const screenAnnotateDrawEl = getElementById('meeting-screen-annotate-draw');
@@ -6387,6 +6605,8 @@ export function createPrivateMeetingRuntime({
   controller = createPrivateZoneHudController({
     hudEl: hudEl ?? getElementById('hud'),
     slideReaderEl,
+    lockBannerEl,
+    lockBannerTextEl,
     slideToggleEl,
     slideBodyEl,
     slideCounterEl,
@@ -6435,6 +6655,9 @@ export function createPrivateMeetingRuntime({
     pollToggleEl,
     pollBodyEl,
     pollSummaryEl,
+    pollEmptyEl,
+    pollEmptyTitleEl,
+    pollEmptyDetailEl,
     pollActiveEl,
     pollQuestionEl,
     pollStatusBadgeEl,
@@ -6494,6 +6717,9 @@ export function createPrivateMeetingRuntime({
     screenLivePillEl,
     screenLiveLabelEl,
     screenTelemetryEl,
+    screenSwitcherEl,
+    screenSharerTabsEl,
+    screenSwitcherHintEl,
     screenStageEl,
     screenVideoEl,
     screenAnnotationCanvasEl,
@@ -6505,6 +6731,7 @@ export function createPrivateMeetingRuntime({
     screenAudioToggleLabelEl,
     screenAudioToggleEl,
     screenStopBtnEl,
+    screenForceStopBtnEl,
     screenAnnotateOffEl,
     screenAnnotatePointerEl,
     screenAnnotateDrawEl,
@@ -6516,6 +6743,7 @@ export function createPrivateMeetingRuntime({
     screenUnmuteBtnEl,
     screenFullscreenBtnEl,
     screenPipBtnEl,
+    onSelectScreenShare: (sessionId) => screenShare.selectShare(sessionId),
     getScreenAnnotationMode: () => screenAnnotationMode,
     onScreenSessionChange: () => {
       clearScreenAnnotations({ resetMode: true, emitHide: false });
@@ -7362,11 +7590,21 @@ export function createPrivateMeetingRuntime({
     });
     screenStopBtnEl?.addEventListener('click', () => {
       const state = screenShare.getState();
-      if (state.role === 'presenter') {
+      if (state.isPresenting) {
         screenShare.stopShare({ emitStop: true });
       } else if (getIsRoomHost?.()) {
         const activeZone = getActiveZone();
-        if (activeZone) screenShare.forceStopRemote(activeZone.id);
+        if (activeZone) {
+          screenShare.forceStopRemote(activeZone.id, state.selectedSessionId ?? state.sessionId);
+        }
+      }
+    });
+    screenForceStopBtnEl?.addEventListener('click', () => {
+      if (!getIsRoomHost?.()) return;
+      const activeZone = getActiveZone();
+      const state = screenShare.getState();
+      if (activeZone && state.isViewingRemote) {
+        screenShare.forceStopRemote(activeZone.id, state.selectedSessionId ?? state.sessionId);
       }
     });
     screenFullscreenBtnEl?.addEventListener('click', () => {
@@ -9221,6 +9459,17 @@ export function createPrivateMeetingRuntime({
               dedupeKey: 'meeting-screen',
               forceRepeat: true,
             });
+          }
+        } else if (packet.action === 'error' && packet.spotId === activeZoneId) {
+          controller.syncScreen(packet.spotId);
+          if (packet.reason === 'share_limit' && allowFeedback && !quietMode) {
+            packetShowToast?.(
+              translate('toast.meetingTitle'),
+              translate('meeting.screenShareLimitToast', {
+                max: packet.maxSharers ?? MEETING_SCREEN_MAX_SHARERS,
+              }),
+              { announce: true },
+            );
           }
         } else {
           if (packet.action === 'stop') {
