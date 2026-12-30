@@ -26,6 +26,7 @@ import {
   createEmptyMeetingNotes,
   createEmptyMeetingWhiteboard,
   createIdleMeetingTimer,
+  createMeetingWhiteboardPage,
   detectImageMimeFromMagicBytes,
   isAllowedMeetingDeckImageMime,
   MEETING_DECK_MAX_MARKDOWN_BYTES,
@@ -40,11 +41,14 @@ import {
   MEETING_SLIDE_TITLE_MAX_LENGTH,
   MEETING_WHITEBOARD_MAX_HISTORY,
   MEETING_WHITEBOARD_MAX_ITEMS,
+  MEETING_WHITEBOARD_MAX_PAGES,
   MEETING_WHITEBOARD_MAX_STROKES,
   normalizeMeetingDeckTitle,
   normalizeMeetingSlideText,
+  normalizeMeetingWhiteboardPageTitle,
   parseIceServersConfig,
   parseMarkdownSlideDeck,
+  resolveMeetingWhiteboardPage,
   validateMeetingNotesDraft,
   validateMeetingPointerCoords,
   validateMeetingScreenAction,
@@ -1979,28 +1983,42 @@ export function attachRoom(http, publicOrigin, options = {}) {
       };
     }
 
-    function getWhiteboardUserHistory(spotId, peerId) {
+    function getWhiteboardUserHistory(spotId, peerId, pageId) {
       let spotMap = meetingWhiteboardHistory[spotId];
       if (!spotMap) {
         spotMap = new Map();
         meetingWhiteboardHistory[spotId] = spotMap;
       }
-      let entry = spotMap.get(peerId);
+      let peerMap = spotMap.get(peerId);
+      if (!peerMap) {
+        peerMap = new Map();
+        spotMap.set(peerId, peerMap);
+      }
+      const key = typeof pageId === 'string' && pageId ? pageId : 'page-1';
+      let entry = peerMap.get(key);
       if (!entry) {
         entry = { undo: [], redo: [] };
-        spotMap.set(peerId, entry);
+        peerMap.set(key, entry);
       }
       return entry;
     }
 
-    function pushWhiteboardUserHistory(spotId, peerId, entry) {
-      const history = getWhiteboardUserHistory(spotId, peerId);
+    function pushWhiteboardUserHistory(spotId, peerId, pageId, entry) {
+      const history = getWhiteboardUserHistory(spotId, peerId, pageId);
       history.undo.push(entry);
       if (history.undo.length > MEETING_WHITEBOARD_MAX_HISTORY) {
         history.undo.splice(0, history.undo.length - MEETING_WHITEBOARD_MAX_HISTORY);
       }
       history.redo.length = 0;
       return history;
+    }
+
+    function clearWhiteboardHistoryForPage(spotId, pageId) {
+      const spotMap = meetingWhiteboardHistory[spotId];
+      if (!spotMap || !pageId) return;
+      for (const peerMap of spotMap.values()) {
+        peerMap.delete(pageId);
+      }
     }
 
     function clearWhiteboardHistoryForSpot(spotId) {
@@ -2014,24 +2032,56 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function serializeMeetingWhiteboard(board) {
-      const current = board ?? createEmptyMeetingWhiteboard();
+    function serializeMeetingWhiteboardStroke(stroke) {
       return {
-        strokes: Array.isArray(current.strokes)
-          ? current.strokes.map((stroke) => ({
-              id: stroke.id,
-              tool: stroke.tool,
-              color: stroke.color,
-              width: stroke.width,
-              points: stroke.points.map((pt) => [pt[0], pt[1]]),
-              authorId: stroke.authorId ?? null,
-              authorName: stroke.authorName ?? '',
-              createdAt: Number.isFinite(stroke.createdAt) ? stroke.createdAt : null,
-            }))
+        id: stroke.id,
+        tool: stroke.tool,
+        color: stroke.color,
+        width: stroke.width,
+        points: stroke.points.map((pt) => [pt[0], pt[1]]),
+        authorId: stroke.authorId ?? null,
+        authorName: stroke.authorName ?? '',
+        createdAt: Number.isFinite(stroke.createdAt) ? stroke.createdAt : null,
+      };
+    }
+
+    function ensureMeetingWhiteboardPages(board) {
+      const current = board ?? createEmptyMeetingWhiteboard();
+      if (!Array.isArray(current.pages) || current.pages.length === 0) {
+        const firstPage = createMeetingWhiteboardPage({
+          id: 'page-1',
+          title: 'Page 1',
+          strokes: Array.isArray(current.strokes) ? current.strokes : [],
+          items: Array.isArray(current.items) ? current.items : [],
+        });
+        current.pages = [firstPage];
+        current.activePageId = firstPage.id;
+      }
+      const activePage = resolveMeetingWhiteboardPage(current);
+      current.activePageId = activePage.id;
+      current.strokes = activePage.strokes;
+      current.items = activePage.items;
+      return current;
+    }
+
+    function serializeMeetingWhiteboard(board) {
+      const current = ensureMeetingWhiteboardPages(board ?? createEmptyMeetingWhiteboard());
+      const pages = current.pages.map((page, index) => ({
+        id: page.id,
+        title: normalizeMeetingWhiteboardPageTitle(page.title, index),
+        strokes: Array.isArray(page.strokes)
+          ? page.strokes.map((stroke) => serializeMeetingWhiteboardStroke(stroke))
           : [],
-        items: Array.isArray(current.items)
-          ? current.items.map((item) => serializeMeetingWhiteboardItem(item))
+        items: Array.isArray(page.items)
+          ? page.items.map((item) => serializeMeetingWhiteboardItem(item))
           : [],
+      }));
+      const activePage = pages.find((page) => page.id === current.activePageId) ?? pages[0];
+      return {
+        pages,
+        activePageId: activePage.id,
+        strokes: activePage.strokes,
+        items: activePage.items,
         revision:
           Number.isInteger(current.revision) && current.revision >= 0 ? current.revision : 0,
         updatedById: current.updatedById ?? null,
@@ -2041,12 +2091,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function serializeMeetingWhiteboardMetadata(board) {
-      const current = board ?? createEmptyMeetingWhiteboard();
+      const current = ensureMeetingWhiteboardPages(board ?? createEmptyMeetingWhiteboard());
+      let strokeCount = 0;
+      let itemCount = 0;
+      for (const page of current.pages) {
+        if (Array.isArray(page.strokes)) strokeCount += page.strokes.length;
+        if (Array.isArray(page.items)) itemCount += page.items.length;
+      }
       return {
         revision:
           Number.isInteger(current.revision) && current.revision >= 0 ? current.revision : 0,
-        strokeCount: Array.isArray(current.strokes) ? current.strokes.length : 0,
-        itemCount: Array.isArray(current.items) ? current.items.length : 0,
+        pageCount: current.pages.length,
+        activePageId: current.activePageId,
+        strokeCount,
+        itemCount,
         updatedById: current.updatedById ?? null,
         updatedByName: current.updatedByName ?? '',
         updatedAt: Number.isFinite(current.updatedAt) ? current.updatedAt : null,
@@ -2704,42 +2762,61 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function buildMeetingWhiteboardSyncChunks(spotId, serializedBoard) {
-      const strokes = Array.isArray(serializedBoard.strokes) ? serializedBoard.strokes : [];
-      const items = Array.isArray(serializedBoard.items) ? serializedBoard.items : [];
+      const pages =
+        Array.isArray(serializedBoard.pages) && serializedBoard.pages.length > 0
+          ? serializedBoard.pages
+          : [
+              {
+                id: 'page-1',
+                title: 'Page 1',
+                strokes: Array.isArray(serializedBoard.strokes) ? serializedBoard.strokes : [],
+                items: Array.isArray(serializedBoard.items) ? serializedBoard.items : [],
+              },
+            ];
+      const pagesMeta = pages.map((page) => ({ id: page.id, title: page.title }));
+      const baseOverhead = 256 + Buffer.byteLength(JSON.stringify(pagesMeta), 'utf8');
       const groups = [];
-      let currentGroup = { strokes: [], items: [] };
-      let currentBytes = 256;
-      for (let i = 0; i < strokes.length; i += 1) {
-        const stroke = strokes[i];
-        const strokeBytes = Buffer.byteLength(JSON.stringify(stroke), 'utf8') + 1;
-        if (
-          currentGroup.strokes.length > 0 &&
-          (currentGroup.strokes.length >= MEETING_WHITEBOARD_SYNC_CHUNK_MAX_STROKES ||
-            currentBytes + strokeBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES)
-        ) {
-          groups.push(currentGroup);
-          currentGroup = { strokes: [], items: [] };
-          currentBytes = 256;
+      for (let p = 0; p < pages.length; p += 1) {
+        const page = pages[p];
+        const strokes = Array.isArray(page.strokes) ? page.strokes : [];
+        const items = Array.isArray(page.items) ? page.items : [];
+        let currentGroup = { pageId: page.id, strokes: [], items: [] };
+        let currentBytes = baseOverhead;
+        for (let i = 0; i < strokes.length; i += 1) {
+          const stroke = strokes[i];
+          const strokeBytes = Buffer.byteLength(JSON.stringify(stroke), 'utf8') + 1;
+          if (
+            currentGroup.strokes.length > 0 &&
+            (currentGroup.strokes.length >= MEETING_WHITEBOARD_SYNC_CHUNK_MAX_STROKES ||
+              currentBytes + strokeBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES)
+          ) {
+            groups.push(currentGroup);
+            currentGroup = { pageId: page.id, strokes: [], items: [] };
+            currentBytes = baseOverhead;
+          }
+          currentGroup.strokes.push(stroke);
+          currentBytes += strokeBytes;
         }
-        currentGroup.strokes.push(stroke);
-        currentBytes += strokeBytes;
-      }
-      for (let i = 0; i < items.length; i += 1) {
-        const item = items[i];
-        const itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
-        if (
-          (currentGroup.strokes.length > 0 || currentGroup.items.length > 0) &&
-          currentBytes + itemBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES
-        ) {
-          groups.push(currentGroup);
-          currentGroup = { strokes: [], items: [] };
-          currentBytes = 256;
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          const itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+          if (
+            (currentGroup.strokes.length > 0 || currentGroup.items.length > 0) &&
+            currentBytes + itemBytes > MEETING_WHITEBOARD_SYNC_CHUNK_MAX_BYTES
+          ) {
+            groups.push(currentGroup);
+            currentGroup = { pageId: page.id, strokes: [], items: [] };
+            currentBytes = baseOverhead;
+          }
+          currentGroup.items.push(item);
+          currentBytes += itemBytes;
         }
-        currentGroup.items.push(item);
-        currentBytes += itemBytes;
+        if (currentGroup.strokes.length > 0 || currentGroup.items.length > 0) {
+          groups.push(currentGroup);
+        }
       }
-      if (currentGroup.strokes.length > 0 || currentGroup.items.length > 0 || groups.length === 0) {
-        groups.push(currentGroup);
+      if (groups.length === 0) {
+        groups.push({ pageId: pages[0].id, strokes: [], items: [] });
       }
       const chunkCount = groups.length;
       return groups.map((group, chunkIndex) =>
@@ -2751,6 +2828,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
             revision: serializedBoard.revision,
             chunkIndex,
             chunkCount,
+            pageId: group.pageId,
+            pagesMeta,
+            activePageId: serializedBoard.activePageId ?? pages[0].id,
             strokes: group.strokes,
             items: group.items,
             updatedById: serializedBoard.updatedById,
@@ -4134,11 +4214,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
         syncedWhiteboardRevisions: Object.fromEntries(
           MEETING_SPOTS.map((spot) => {
             const board = meetingWhiteboards[spot.id];
-            const hasStrokes = Boolean(board?.strokes?.length);
+            const hasPagesContent = Boolean(
+              board &&
+                ((Array.isArray(board.pages) &&
+                  (board.pages.length > 1 ||
+                    board.pages.some(
+                      (page) =>
+                        (Array.isArray(page.strokes) && page.strokes.length > 0) ||
+                        (Array.isArray(page.items) && page.items.length > 0) ||
+                        page.title !== 'Page 1',
+                    ))) ||
+                  board.strokes?.length ||
+                  board.items?.length),
+            );
             if (!isPeerAdmittedToMeetingSpot(spot.id, player.id)) {
               return [spot.id, -1];
             }
-            return [spot.id, hasStrokes ? -1 : (board?.revision ?? 0)];
+            return [spot.id, hasPagesContent ? -1 : (board?.revision ?? 0)];
           }),
         ),
         pendingWhiteboardSyncs: new Map(),
@@ -5444,7 +5536,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
         action !== 'item_delete' &&
         action !== 'undo' &&
         action !== 'redo' &&
-        action !== 'clear'
+        action !== 'clear' &&
+        action !== 'page_add' &&
+        action !== 'page_rename' &&
+        action !== 'page_delete' &&
+        action !== 'page_select'
       ) {
         return;
       }
@@ -5471,9 +5567,152 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       const { spot } = auth;
 
-      const board = meetingWhiteboards[spot.id] ?? createEmptyMeetingWhiteboard();
-      if (!Array.isArray(board.items)) board.items = [];
+      const board = ensureMeetingWhiteboardPages(
+        meetingWhiteboards[spot.id] ?? createEmptyMeetingWhiteboard(),
+      );
       meetingWhiteboards[spot.id] = board;
+
+      const syncBoardActiveRefs = () => {
+        const active = resolveMeetingWhiteboardPage(board);
+        board.activePageId = active.id;
+        board.strokes = active.strokes;
+        board.items = active.items;
+      };
+
+      if (action === 'page_add') {
+        if (board.pages.length >= MEETING_WHITEBOARD_MAX_PAGES) return;
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        const nowMs = Date.now();
+        const existingIds = new Set(board.pages.map((p) => p.id));
+        let nextPageId = `page-${randomUUID().slice(0, 8)}`;
+        while (existingIds.has(nextPageId)) {
+          nextPageId = `page-${randomUUID().slice(0, 8)}`;
+        }
+        const title = normalizeMeetingWhiteboardPageTitle(message.title, board.pages.length);
+        const page = createMeetingWhiteboardPage({
+          id: nextPageId,
+          title,
+          strokes: [],
+          items: [],
+        });
+        board.pages.push(page);
+        board.activePageId = page.id;
+        syncBoardActiveRefs();
+        board.revision += 1;
+        board.updatedById = peer.player.id;
+        board.updatedByName = peer.player.name;
+        board.updatedAt = nowMs;
+        broadcastMeetingWhiteboard(
+          'page_add',
+          spot,
+          socket,
+          peer,
+          {
+            page: { id: page.id, title: page.title, strokes: [], items: [] },
+            activePageId: board.activePageId,
+          },
+          board.revision,
+        );
+        return;
+      }
+
+      if (action === 'page_rename') {
+        const targetId = typeof message.pageId === 'string' ? message.pageId.trim() : '';
+        if (!targetId) return;
+        const pageIndex = board.pages.findIndex((p) => p.id === targetId);
+        if (pageIndex === -1) return;
+        if (typeof message.title !== 'string') return;
+        const nextTitle = normalizeMeetingWhiteboardPageTitle(message.title, pageIndex);
+        if (!nextTitle) return;
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        const nowMs = Date.now();
+        board.pages[pageIndex].title = nextTitle;
+        board.revision += 1;
+        board.updatedById = peer.player.id;
+        board.updatedByName = peer.player.name;
+        board.updatedAt = nowMs;
+        broadcastMeetingWhiteboard(
+          'page_rename',
+          spot,
+          socket,
+          peer,
+          {
+            pageId: targetId,
+            title: nextTitle,
+          },
+          board.revision,
+        );
+        return;
+      }
+
+      if (action === 'page_delete') {
+        if (board.pages.length <= 1) return;
+        const targetId = typeof message.pageId === 'string' ? message.pageId.trim() : '';
+        if (!targetId) return;
+        const pageIndex = board.pages.findIndex((p) => p.id === targetId);
+        if (pageIndex === -1) return;
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        const nowMs = Date.now();
+        board.pages.splice(pageIndex, 1);
+        clearWhiteboardHistoryForPage(spot.id, targetId);
+        if (board.activePageId === targetId) {
+          board.activePageId = board.pages[Math.max(0, pageIndex - 1)].id;
+        }
+        syncBoardActiveRefs();
+        board.revision += 1;
+        board.updatedById = peer.player.id;
+        board.updatedByName = peer.player.name;
+        board.updatedAt = nowMs;
+        broadcastMeetingWhiteboard(
+          'page_delete',
+          spot,
+          socket,
+          peer,
+          {
+            pageId: targetId,
+            activePageId: board.activePageId,
+          },
+          board.revision,
+        );
+        return;
+      }
+
+      if (action === 'page_select') {
+        const targetId = typeof message.pageId === 'string' ? message.pageId.trim() : '';
+        if (!targetId) return;
+        const targetPage = board.pages.find((p) => p.id === targetId);
+        if (!targetPage) return;
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        const nowMs = Date.now();
+        board.activePageId = targetPage.id;
+        syncBoardActiveRefs();
+        board.revision += 1;
+        board.updatedById = peer.player.id;
+        board.updatedByName = peer.player.name;
+        board.updatedAt = nowMs;
+        broadcastMeetingWhiteboard(
+          'page_select',
+          spot,
+          socket,
+          peer,
+          {
+            pageId: targetPage.id,
+            activePageId: board.activePageId,
+          },
+          board.revision,
+        );
+        return;
+      }
+
+      const requestedPageId =
+        typeof message.pageId === 'string' && message.pageId.trim() ? message.pageId.trim() : null;
+      const targetPage = requestedPageId
+        ? board.pages.find((p) => p.id === requestedPageId)
+        : resolveMeetingWhiteboardPage(board);
+      if (!targetPage) return;
+      if (!Array.isArray(targetPage.strokes)) targetPage.strokes = [];
+      if (!Array.isArray(targetPage.items)) targetPage.items = [];
+      const pageId = targetPage.id;
 
       if (action === 'stroke') {
         const validated = validateMeetingWhiteboardStroke(message.stroke);
@@ -5499,11 +5738,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           authorName: peer.player.name,
           createdAt: nowMs,
         };
-        board.strokes.push(stroke);
-        if (board.strokes.length > MEETING_WHITEBOARD_MAX_STROKES) {
-          board.strokes.splice(0, board.strokes.length - MEETING_WHITEBOARD_MAX_STROKES);
+        targetPage.strokes.push(stroke);
+        if (targetPage.strokes.length > MEETING_WHITEBOARD_MAX_STROKES) {
+          targetPage.strokes.splice(0, targetPage.strokes.length - MEETING_WHITEBOARD_MAX_STROKES);
         }
-        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, {
+        syncBoardActiveRefs();
+        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, pageId, {
           kind: 'stroke_add',
           stroke: {
             ...stroke,
@@ -5520,6 +5760,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           socket,
           peer,
           {
+            pageId,
             stroke,
             ...(clientStrokeId ? { clientStrokeId } : {}),
             actorCanUndo: history.undo.length > 0,
@@ -5549,11 +5790,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           createdAt: nowMs,
           updatedAt: nowMs,
         };
-        board.items.push(item);
-        if (board.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
-          board.items.splice(0, board.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
+        targetPage.items.push(item);
+        if (targetPage.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+          targetPage.items.splice(0, targetPage.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
         }
-        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, {
+        syncBoardActiveRefs();
+        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, pageId, {
           kind: 'item_add',
           item: serializeMeetingWhiteboardItem(item),
         });
@@ -5567,6 +5809,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           socket,
           peer,
           {
+            pageId,
             item: serializeMeetingWhiteboardItem(item),
             actorCanUndo: history.undo.length > 0,
             actorCanRedo: history.redo.length > 0,
@@ -5582,12 +5825,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_update' });
           return;
         }
-        const idx = board.items.findIndex((entry) => entry.id === itemId);
+        const idx = targetPage.items.findIndex((entry) => entry.id === itemId);
         if (idx === -1) {
           sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_update' });
           return;
         }
-        const existing = board.items[idx];
+        const existing = targetPage.items[idx];
         const validated = validateMeetingWhiteboardItemPatch(message.patch, existing);
         if (!validated.ok) {
           sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_update' });
@@ -5606,9 +5849,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
           ...validated.item,
           updatedAt: nowMs,
         };
-        board.items[idx] = updated;
+        targetPage.items[idx] = updated;
+        syncBoardActiveRefs();
         const after = serializeMeetingWhiteboardItem(updated);
-        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, {
+        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, pageId, {
           kind: 'item_update',
           itemId: existing.id,
           before,
@@ -5624,6 +5868,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           socket,
           peer,
           {
+            pageId,
             item: after,
             actorCanUndo: history.undo.length > 0,
             actorCanRedo: history.redo.length > 0,
@@ -5639,12 +5884,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
           sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_delete' });
           return;
         }
-        const idx = board.items.findIndex((entry) => entry.id === itemId);
+        const idx = targetPage.items.findIndex((entry) => entry.id === itemId);
         if (idx === -1) {
           sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_delete' });
           return;
         }
-        const existing = board.items[idx];
+        const existing = targetPage.items[idx];
         if (existing.authorId !== peer.player.id && !isRoomHost(peer)) {
           sendWhiteboardRejected(socket, spot.id, 'locked', { rejectedAction: 'item_delete' });
           return;
@@ -5657,8 +5902,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         const nowMs = Date.now();
         const removed = serializeMeetingWhiteboardItem(existing);
-        board.items.splice(idx, 1);
-        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, {
+        targetPage.items.splice(idx, 1);
+        syncBoardActiveRefs();
+        const history = pushWhiteboardUserHistory(spot.id, peer.player.id, pageId, {
           kind: 'item_delete',
           item: removed,
           index: idx,
@@ -5673,6 +5919,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           socket,
           peer,
           {
+            pageId,
             itemId: removed.id,
             actorCanUndo: history.undo.length > 0,
             actorCanRedo: history.redo.length > 0,
@@ -5683,39 +5930,39 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
 
       if (action === 'undo') {
-        const history = getWhiteboardUserHistory(spot.id, peer.player.id);
+        const history = getWhiteboardUserHistory(spot.id, peer.player.id, pageId);
         let appliedPayload = null;
         let consumedEntry = null;
         while (history.undo.length > 0) {
           const entry = history.undo[history.undo.length - 1];
           if (entry.kind === 'stroke_add') {
-            const idx = board.strokes.findIndex((s) => s.id === entry.stroke.id);
+            const idx = targetPage.strokes.findIndex((s) => s.id === entry.stroke.id);
             if (idx === -1) {
               history.undo.pop();
               continue;
             }
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.undo.pop();
-            board.strokes.splice(idx, 1);
+            targetPage.strokes.splice(idx, 1);
             consumedEntry = entry;
             appliedPayload = { strokeId: entry.stroke.id, undoKind: 'stroke_add' };
             break;
           }
           if (entry.kind === 'item_add') {
-            const idx = board.items.findIndex((item) => item.id === entry.item.id);
+            const idx = targetPage.items.findIndex((item) => item.id === entry.item.id);
             if (idx === -1) {
               history.undo.pop();
               continue;
             }
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.undo.pop();
-            board.items.splice(idx, 1);
+            targetPage.items.splice(idx, 1);
             consumedEntry = entry;
             appliedPayload = { itemId: entry.item.id, undoKind: 'item_add' };
             break;
           }
           if (entry.kind === 'item_update') {
-            const idx = board.items.findIndex((item) => item.id === entry.itemId);
+            const idx = targetPage.items.findIndex((item) => item.id === entry.itemId);
             if (idx === -1) {
               history.undo.pop();
               continue;
@@ -5723,13 +5970,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.undo.pop();
             const restored = serializeMeetingWhiteboardItem(entry.before);
-            board.items[idx] = restored;
+            targetPage.items[idx] = restored;
             consumedEntry = entry;
             appliedPayload = { item: restored, undoKind: 'item_update' };
             break;
           }
           if (entry.kind === 'item_delete') {
-            if (board.items.some((item) => item.id === entry.item.id)) {
+            if (targetPage.items.some((item) => item.id === entry.item.id)) {
               history.undo.pop();
               continue;
             }
@@ -5737,12 +5984,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
             history.undo.pop();
             const restored = serializeMeetingWhiteboardItem(entry.item);
             const insertAt = Math.min(
-              board.items.length,
-              Math.max(0, entry.index ?? board.items.length),
+              targetPage.items.length,
+              Math.max(0, entry.index ?? targetPage.items.length),
             );
-            board.items.splice(insertAt, 0, restored);
-            if (board.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
-              board.items.splice(0, board.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
+            targetPage.items.splice(insertAt, 0, restored);
+            if (targetPage.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+              targetPage.items.splice(0, targetPage.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
             }
             consumedEntry = entry;
             appliedPayload = { item: restored, undoKind: 'item_delete' };
@@ -5751,6 +5998,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           history.undo.pop();
         }
         if (!appliedPayload || !consumedEntry) return;
+        syncBoardActiveRefs();
         history.redo.push(consumedEntry);
         if (history.redo.length > MEETING_WHITEBOARD_MAX_HISTORY) {
           history.redo.splice(0, history.redo.length - MEETING_WHITEBOARD_MAX_HISTORY);
@@ -5766,6 +6014,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           socket,
           peer,
           {
+            pageId,
             ...appliedPayload,
             actorCanUndo: history.undo.length > 0,
             actorCanRedo: history.redo.length > 0,
@@ -5776,13 +6025,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
 
       if (action === 'redo') {
-        const history = getWhiteboardUserHistory(spot.id, peer.player.id);
+        const history = getWhiteboardUserHistory(spot.id, peer.player.id, pageId);
         let appliedPayload = null;
         let consumedEntry = null;
         while (history.redo.length > 0) {
           const entry = history.redo[history.redo.length - 1];
           if (entry.kind === 'stroke_add') {
-            if (board.strokes.some((s) => s.id === entry.stroke.id)) {
+            if (targetPage.strokes.some((s) => s.id === entry.stroke.id)) {
               history.redo.pop();
               continue;
             }
@@ -5792,32 +6041,35 @@ export function attachRoom(http, publicOrigin, options = {}) {
               ...entry.stroke,
               points: entry.stroke.points.map((pt) => [pt[0], pt[1]]),
             };
-            board.strokes.push(restoredStroke);
-            if (board.strokes.length > MEETING_WHITEBOARD_MAX_STROKES) {
-              board.strokes.splice(0, board.strokes.length - MEETING_WHITEBOARD_MAX_STROKES);
+            targetPage.strokes.push(restoredStroke);
+            if (targetPage.strokes.length > MEETING_WHITEBOARD_MAX_STROKES) {
+              targetPage.strokes.splice(
+                0,
+                targetPage.strokes.length - MEETING_WHITEBOARD_MAX_STROKES,
+              );
             }
             consumedEntry = entry;
             appliedPayload = { stroke: restoredStroke, redoKind: 'stroke_add' };
             break;
           }
           if (entry.kind === 'item_add') {
-            if (board.items.some((item) => item.id === entry.item.id)) {
+            if (targetPage.items.some((item) => item.id === entry.item.id)) {
               history.redo.pop();
               continue;
             }
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.redo.pop();
             const restored = serializeMeetingWhiteboardItem(entry.item);
-            board.items.push(restored);
-            if (board.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
-              board.items.splice(0, board.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
+            targetPage.items.push(restored);
+            if (targetPage.items.length > MEETING_WHITEBOARD_MAX_ITEMS) {
+              targetPage.items.splice(0, targetPage.items.length - MEETING_WHITEBOARD_MAX_ITEMS);
             }
             consumedEntry = entry;
             appliedPayload = { item: restored, redoKind: 'item_add' };
             break;
           }
           if (entry.kind === 'item_update') {
-            const idx = board.items.findIndex((item) => item.id === entry.itemId);
+            const idx = targetPage.items.findIndex((item) => item.id === entry.itemId);
             if (idx === -1) {
               history.redo.pop();
               continue;
@@ -5825,20 +6077,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.redo.pop();
             const restored = serializeMeetingWhiteboardItem(entry.after);
-            board.items[idx] = restored;
+            targetPage.items[idx] = restored;
             consumedEntry = entry;
             appliedPayload = { item: restored, redoKind: 'item_update' };
             break;
           }
           if (entry.kind === 'item_delete') {
-            const idx = board.items.findIndex((item) => item.id === entry.item.id);
+            const idx = targetPage.items.findIndex((item) => item.id === entry.item.id);
             if (idx === -1) {
               history.redo.pop();
               continue;
             }
             if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
             history.redo.pop();
-            board.items.splice(idx, 1);
+            targetPage.items.splice(idx, 1);
             consumedEntry = entry;
             appliedPayload = { itemId: entry.item.id, redoKind: 'item_delete' };
             break;
@@ -5846,6 +6098,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           history.redo.pop();
         }
         if (!appliedPayload || !consumedEntry) return;
+        syncBoardActiveRefs();
         history.undo.push(consumedEntry);
         if (history.undo.length > MEETING_WHITEBOARD_MAX_HISTORY) {
           history.undo.splice(0, history.undo.length - MEETING_WHITEBOARD_MAX_HISTORY);
@@ -5861,6 +6114,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           socket,
           peer,
           {
+            pageId,
             ...appliedPayload,
             actorCanUndo: history.undo.length > 0,
             actorCanRedo: history.redo.length > 0,
@@ -5871,15 +6125,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
 
       if (action === 'clear') {
-        if (board.strokes.length === 0 && board.items.length === 0) return;
+        if (targetPage.strokes.length === 0 && targetPage.items.length === 0) return;
         if (!consumeToken(peer.rateLimits.meetingWhiteboard)) {
           sendWhiteboardRejected(socket, spot.id, 'rate_limited', { rejectedAction: 'clear' });
           return;
         }
         const nowMs = Date.now();
-        board.strokes = [];
-        board.items = [];
-        clearWhiteboardHistoryForSpot(spot.id);
+        targetPage.strokes = [];
+        targetPage.items = [];
+        syncBoardActiveRefs();
+        clearWhiteboardHistoryForPage(spot.id, pageId);
         board.revision += 1;
         board.updatedById = peer.player.id;
         board.updatedByName = peer.player.name;
@@ -5889,7 +6144,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           spot,
           socket,
           peer,
-          { actorCanUndo: false, actorCanRedo: false },
+          { pageId, actorCanUndo: false, actorCanRedo: false },
           board.revision,
         );
       }
