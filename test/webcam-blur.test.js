@@ -95,14 +95,19 @@ class FakeRTCPeerConnection {
   }
 }
 
-function createMockCanvasEnv() {
+function createMockCanvasEnv({ withVideoFrameCallback = false } = {}) {
   const canvases = [];
+  const videos = [];
   const winListeners = new Map();
   let capturedFps = null;
   const outputTrack = createFakeTrack('blur-canvas-track');
   const outputStream = createFakeStream('blur-canvas-stream', [outputTrack]);
-  const scheduledTimers = new Set();
+  const scheduledTimers = new Map();
+  const pendingVfc = new Map();
+  const cancelledVfcIds = [];
+  let rafCalls = 0;
   let nextTimerId = 1;
+  let nextVfcId = 1;
 
   const doc = {
     createElement(tag) {
@@ -141,7 +146,7 @@ function createMockCanvasEnv() {
         return canvas;
       }
       if (tag === 'video') {
-        return {
+        const video = {
           muted: false,
           autoplay: false,
           playsInline: false,
@@ -159,12 +164,30 @@ function createMockCanvasEnv() {
           addEventListener() {},
           removeEventListener() {},
         };
+        if (withVideoFrameCallback) {
+          video.requestVideoFrameCallback = (cb) => {
+            const id = nextVfcId++;
+            pendingVfc.set(id, cb);
+            return id;
+          };
+          video.cancelVideoFrameCallback = (id) => {
+            cancelledVfcIds.push(id);
+            pendingVfc.delete(id);
+          };
+        }
+        videos.push(video);
+        return video;
       }
       return {};
     },
   };
 
   const win = {
+    requestAnimationFrame() {
+      rafCalls += 1;
+      return rafCalls;
+    },
+    cancelAnimationFrame() {},
     addEventListener(type, fn) {
       if (!winListeners.has(type)) winListeners.set(type, new Set());
       winListeners.get(type).add(fn);
@@ -179,9 +202,9 @@ function createMockCanvasEnv() {
     },
   };
 
-  const setTimeoutFn = (_fn) => {
+  const setTimeoutFn = (fn, delay = 0) => {
     const id = nextTimerId++;
-    scheduledTimers.add(id);
+    scheduledTimers.set(id, { fn, delay });
     return id;
   };
   const clearTimeoutFn = (id) => {
@@ -192,12 +215,16 @@ function createMockCanvasEnv() {
     doc,
     win,
     canvases,
+    videos,
     outputStream,
     outputTrack,
     scheduledTimers,
+    pendingVfc,
+    cancelledVfcIds,
     setTimeoutFn,
     clearTimeoutFn,
     getCapturedFps: () => capturedFps,
+    getRafCalls: () => rafCalls,
   };
 }
 
@@ -308,14 +335,27 @@ test('createWebcamBlurProcessor matches active profile, composites mask+blur, ha
 
   const stream = await processor.start();
   assert.equal(stream, env.outputStream);
+  assert.deepEqual(WEBCAM_BLUR_RADIUS_PX, { off: 0, light: 7, strong: 16 });
   assert.equal(env.canvases[0].width, WEBCAM_DEFAULT_WIDTH);
   assert.equal(env.canvases[0].height, WEBCAM_DEFAULT_HEIGHT);
+  assert.equal(env.canvases[1].width, 160, 'blurCanvas width must be quarter-scale (160)');
+  assert.equal(env.canvases[1].height, 90, 'blurCanvas height must be quarter-scale (90)');
   assert.equal(env.getCapturedFps(), WEBCAM_DEFAULT_FPS);
   assert.equal(env.scheduledTimers.size, 1, 'should schedule frame pacing timer');
+  assert.equal(env.getRafCalls(), 0, 'must not chain requestAnimationFrame');
 
-  // Verify blur filter used light radius
+  // Verify blur filter used quarter-scaled light radius on quarter-scale blurCanvas and upscaled onto outputCanvas
   const blurDraw = env.canvases[1].ctx.ops.find((op) => Array.isArray(op) && op[0] === 'drawImage');
-  assert.equal(blurDraw[6], `blur(${WEBCAM_BLUR_RADIUS_PX.light}px)`);
+  assert.equal(blurDraw[4], 160);
+  assert.equal(blurDraw[5], 90);
+  assert.equal(blurDraw[6], 'blur(1.75px)');
+  const outputUpscaleDraw = env.canvases[0].ctx.ops.find(
+    (op) => Array.isArray(op) && op[0] === 'drawImage' && op[1] === env.canvases[1],
+  );
+  assert.ok(outputUpscaleDraw, 'expected outputCanvas to upscale blurCanvas');
+  assert.equal(outputUpscaleDraw[4], WEBCAM_DEFAULT_WIDTH);
+  assert.equal(outputUpscaleDraw[5], WEBCAM_DEFAULT_HEIGHT);
+  assert.equal(outputUpscaleDraw[7], 'destination-over');
 
   // Switch to strong blur & low-bandwidth dimensions in-place
   assert.equal(processor.setBlurMode('strong'), 'strong');
@@ -326,6 +366,18 @@ test('createWebcamBlurProcessor matches active profile, composites mask+blur, ha
   });
   assert.equal(env.canvases[0].width, WEBCAM_LOW_BW_WIDTH);
   assert.equal(env.canvases[0].height, WEBCAM_LOW_BW_HEIGHT);
+  assert.equal(env.canvases[1].width, 80, 'blurCanvas width must update to 80 for 320x180');
+  assert.equal(env.canvases[1].height, 45, 'blurCanvas height must update to 45 for 320x180');
+
+  // Verify strong blur radius scales to 4px on 80x45 blurCanvas
+  env.canvases[1].ctx.ops.length = 0;
+  onResultsCb?.({ image: env.videos[0], segmentationMask: 'mock-mask' });
+  const strongBlurDraw = env.canvases[1].ctx.ops.find(
+    (op) => Array.isArray(op) && op[0] === 'drawImage',
+  );
+  assert.equal(strongBlurDraw[4], 80);
+  assert.equal(strongBlurDraw[5], 45);
+  assert.equal(strongBlurDraw[6], 'blur(4px)');
 
   // Simulate WebGL context loss -> stops cleanly and notifies error callback
   env.win.dispatch('webglcontextlost', { preventDefault() {} });
@@ -334,6 +386,262 @@ test('createWebcamBlurProcessor matches active profile, composites mask+blur, ha
   assert.equal(env.outputTrack.stopped, true);
   assert.equal(env.scheduledTimers.size, 0, 'timers must be cleared on stop');
   assert.equal(closedSegmenter, true);
+});
+
+test('createWebcamBlurProcessor routes mask-missing privacy fallback through quarter-scale blurCanvas and clamps minimum dimensions to 1px', async () => {
+  const env = createMockCanvasEnv();
+  const rawStream = createFakeStream('raw-fallback-mask');
+  let onResultsCb = null;
+
+  const processor = createWebcamBlurProcessor({
+    rawStream,
+    blurMode: 'light',
+    lowBandwidth: false,
+    doc: env.doc,
+    win: env.win,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+    createSegmenter: async () => ({
+      onResults(cb) {
+        onResultsCb = cb;
+      },
+      async initialize() {},
+      async send({ image }) {
+        // Omit segmentationMask to exercise privacy fallback
+        onResultsCb?.({ image, segmentationMask: null });
+      },
+      async close() {},
+    }),
+  });
+
+  await processor.start();
+
+  // blurCanvas must receive the quarter-scale blur(1.75px) draw
+  const blurDraw = env.canvases[1].ctx.ops.find((op) => Array.isArray(op) && op[0] === 'drawImage');
+  assert.equal(blurDraw[4], 160);
+  assert.equal(blurDraw[5], 90);
+  assert.equal(blurDraw[6], 'blur(1.75px)');
+
+  // outputCanvas must upscale blurCanvas without running a full-res filter on outputCtx
+  const outputDraws = env.canvases[0].ctx.ops.filter(
+    (op) => Array.isArray(op) && op[0] === 'drawImage',
+  );
+  assert.equal(outputDraws.length, 1);
+  assert.equal(outputDraws[0][1], env.canvases[1]);
+  assert.equal(outputDraws[0][4], WEBCAM_DEFAULT_WIDTH);
+  assert.equal(outputDraws[0][5], WEBCAM_DEFAULT_HEIGHT);
+  assert.equal(outputDraws[0][6], 'none', 'outputCtx must not run full-resolution CSS blur filter');
+
+  // Verify minimum 1px clamp for tiny profile dimensions
+  processor.setProfile({ width: 2, height: 1, frameRate: 15 });
+  assert.equal(env.canvases[1].width, 1);
+  assert.equal(env.canvases[1].height, 1);
+
+  processor.stop();
+});
+
+test('createWebcamBlurProcessor uses requestVideoFrameCallback with deadline throttling and cancels pending handles cleanly on stop', async () => {
+  const env = createMockCanvasEnv({ withVideoFrameCallback: true });
+  const rawStream = createFakeStream('raw-rvfc');
+  let nowMs = 0;
+  let onResultsCb = null;
+  let sendCount = 0;
+
+  const processor = createWebcamBlurProcessor({
+    rawStream,
+    blurMode: 'light',
+    lowBandwidth: false,
+    doc: env.doc,
+    win: env.win,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+    nowFn: () => nowMs,
+    createSegmenter: async () => ({
+      onResults(cb) {
+        onResultsCb = cb;
+      },
+      async initialize() {},
+      async send({ image }) {
+        sendCount += 1;
+        nowMs += 25;
+        onResultsCb?.({ image, segmentationMask: 'mock-mask' });
+      },
+      async close() {},
+    }),
+  });
+
+  await processor.start();
+  assert.equal(sendCount, 1);
+  assert.equal(env.pendingVfc.size, 1, 'should register requestVideoFrameCallback after start');
+  assert.equal(
+    env.scheduledTimers.size,
+    0,
+    'should not schedule fallback timer when rVFC is active',
+  );
+  assert.equal(env.getRafCalls(), 0, 'must not call requestAnimationFrame');
+
+  // Camera delivers an early frame at 33ms (< 42ms deadline for 24fps): must throttle for remaining 9ms
+  nowMs = 33;
+  const [[firstVfcId, firstVfcCb]] = [...env.pendingVfc.entries()];
+  env.pendingVfc.delete(firstVfcId);
+  firstVfcCb(nowMs);
+  assert.equal(sendCount, 1, 'early video frame must be throttled until profile deadline');
+  assert.equal(env.scheduledTimers.size, 1, 'should schedule deadline-compensated throttle timer');
+  const [[throttleTimerId, throttleTimer]] = [...env.scheduledTimers.entries()];
+  assert.equal(
+    throttleTimer.delay,
+    9,
+    'throttle delay must compensate for elapsed 33ms of 42ms interval',
+  );
+
+  // Fire throttle timer at 42ms -> triggers segmentation and re-arms rVFC
+  nowMs = 42;
+  env.scheduledTimers.delete(throttleTimerId);
+  throttleTimer.fn();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(sendCount, 2);
+  assert.equal(env.pendingVfc.size, 1, 'should re-arm requestVideoFrameCallback after frame');
+  assert.equal(env.getRafCalls(), 0, 'must never call requestAnimationFrame');
+
+  // Stop while rVFC is pending -> cancels handle cleanly with zero leaked callbacks
+  const [pendingHandle] = [...env.pendingVfc.keys()];
+  processor.stop();
+  assert.equal(env.pendingVfc.size, 0, 'rVFC handle must be cleared on stop');
+  assert.deepEqual(env.cancelledVfcIds, [pendingHandle]);
+  assert.equal(env.scheduledTimers.size, 0, 'timers must be cleared on stop');
+});
+
+test('createWebcamBlurProcessor fallback uses deadline-compensated setTimeout without rAF and skips duplicate frames via currentTime', async () => {
+  async function runVirtualClockBenchmark({
+    profileFps,
+    cameraFps,
+    inferenceMs,
+    durationMs = 1000,
+  }) {
+    const env = createMockCanvasEnv({ withVideoFrameCallback: false });
+    const rawStream = createFakeStream('raw-fallback-pacing');
+    let nowMs = 0;
+    let onResultsCb = null;
+    const segmentedTimes = [];
+    const timerQueue = [];
+    let nextId = 1;
+
+    const setTimeoutFn = (fn, delay = 0) => {
+      const id = nextId++;
+      timerQueue.push({ id, dueMs: nowMs + Math.max(0, delay), fn, delay, cancelled: false });
+      return id;
+    };
+    const clearTimeoutFn = (id) => {
+      for (const item of timerQueue) {
+        if (item.id === id) item.cancelled = true;
+      }
+    };
+
+    const cameraFrameIntervalMs = 1000 / cameraFps;
+    const updateVideoTime = () => {
+      const video = env.videos[0];
+      if (!video) return;
+      const frameIndex = Math.floor(nowMs / cameraFrameIntervalMs);
+      video.currentTime = (frameIndex * cameraFrameIntervalMs) / 1000;
+    };
+
+    const processor = createWebcamBlurProcessor({
+      rawStream,
+      blurMode: 'light',
+      profile: {
+        width: profileFps === 15 ? WEBCAM_LOW_BW_WIDTH : WEBCAM_DEFAULT_WIDTH,
+        height: profileFps === 15 ? WEBCAM_LOW_BW_HEIGHT : WEBCAM_DEFAULT_HEIGHT,
+        frameRate: profileFps,
+      },
+      doc: env.doc,
+      win: env.win,
+      setTimeoutFn,
+      clearTimeoutFn,
+      nowFn: () => nowMs,
+      createSegmenter: async () => ({
+        onResults(cb) {
+          onResultsCb = cb;
+        },
+        async initialize() {
+          updateVideoTime();
+        },
+        async send({ image }) {
+          segmentedTimes.push(image.currentTime);
+          nowMs += inferenceMs;
+          updateVideoTime();
+          onResultsCb?.({ image, segmentationMask: 'mock-mask' });
+        },
+        async close() {},
+      }),
+    });
+
+    await processor.start();
+
+    while (true) {
+      const pending = timerQueue.filter((item) => !item.cancelled && item.dueMs <= durationMs);
+      if (pending.length === 0) break;
+      pending.sort((a, b) => a.dueMs - b.dueMs || a.id - b.id);
+      const next = pending[0];
+      next.cancelled = true;
+      nowMs = next.dueMs;
+      updateVideoTime();
+      next.fn();
+      // Flush microtasks for async processSingleFrame
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+
+    processor.stop();
+    const uniqueFrames = new Set(segmentedTimes).size;
+    return {
+      totalPasses: segmentedTimes.length,
+      uniqueFrames,
+      duplicates: segmentedTimes.length - uniqueFrames,
+      rafCalls: env.getRafCalls(),
+    };
+  }
+
+  // 24 fps profile under 25 ms inference on 30 fps camera -> near 23.8 fps, zero rAF
+  const default24 = await runVirtualClockBenchmark({
+    profileFps: 24,
+    cameraFps: 30,
+    inferenceMs: 25,
+    durationMs: 1000,
+  });
+  assert.equal(default24.rafCalls, 0, 'fallback loop must not call requestAnimationFrame');
+  assert.ok(
+    default24.totalPasses >= 23 && default24.totalPasses <= 25,
+    `expected ~23.8 fps (23-25 frames/s), got ${default24.totalPasses}`,
+  );
+  assert.equal(default24.duplicates, 0);
+
+  // 15 fps profile under 25 ms inference on 30 fps camera -> near 14.9 fps, zero rAF
+  const lowBw15 = await runVirtualClockBenchmark({
+    profileFps: 15,
+    cameraFps: 30,
+    inferenceMs: 25,
+    durationMs: 1000,
+  });
+  assert.equal(lowBw15.rafCalls, 0);
+  assert.ok(
+    lowBw15.totalPasses >= 14 && lowBw15.totalPasses <= 16,
+    `expected ~14.9 fps (14-16 frames/s), got ${lowBw15.totalPasses}`,
+  );
+  assert.equal(lowBw15.duplicates, 0);
+
+  // 10 fps camera under 24 fps profile -> 0 duplicate segmentation passes
+  const slowCam10 = await runVirtualClockBenchmark({
+    profileFps: 24,
+    cameraFps: 10,
+    inferenceMs: 25,
+    durationMs: 1000,
+  });
+  assert.equal(slowCam10.rafCalls, 0);
+  assert.equal(slowCam10.duplicates, 0, 'must skip unchanged frames and produce 0 duplicates');
+  assert.ok(
+    slowCam10.uniqueFrames >= 10 && slowCam10.uniqueFrames <= 11,
+    `expected 10-11 unique frames on 10 fps camera, got ${slowCam10.uniqueFrames}`,
+  );
 });
 
 test('createProximityWebcamController keeps Off zero-overhead, lazy-loads blur, avoids raw leaks, swaps via replaceTrack, and stops both raw & blurred tracks', async () => {

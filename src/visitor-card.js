@@ -4,6 +4,7 @@ import {
   projectVisitorAvailability,
   resolveEffectivePresence,
 } from '../shared/presence.js';
+import { normalizeVisitorProfile } from '../shared/profile.js';
 import { syncToggleButton } from './audio-check-ui.js';
 import { setElementDisabled, setElementHidden } from './focus.js';
 import { t as defaultTranslate } from './i18n-core.js';
@@ -631,6 +632,10 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
 
   nameRow.append(nameEl, hostBadge, coHostBadge, presenceBadge, blockedBadge);
 
+  const roleEl = doc.createElement('span');
+  roleEl.className = 'visitor-card-role';
+  roleEl.hidden = true;
+
   const customStatusEl = doc.createElement('span');
   customStatusEl.className = 'roster-custom-status';
   customStatusEl.hidden = true;
@@ -638,7 +643,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   const areaEl = doc.createElement('span');
   areaEl.className = 'roster-district';
 
-  info.append(nameRow, customStatusEl, areaEl);
+  info.append(nameRow, roleEl, customStatusEl, areaEl);
   identity.append(dot, info);
 
   const headerMeta = doc.createElement('div');
@@ -648,6 +653,22 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     createVisitorBadges(doc, { t, createVoiceIcon, createVoiceIconGroup });
 
   headerMeta.append(handBadge, quietBadge, rangeBadge, voiceBadge);
+
+  const profileSection = doc.createElement('div');
+  profileSection.className = 'visitor-card-profile';
+  profileSection.hidden = true;
+
+  const bioEl = doc.createElement('p');
+  bioEl.className = 'visitor-card-bio';
+  bioEl.hidden = true;
+
+  const linksEl = doc.createElement('div');
+  linksEl.className = 'visitor-card-links';
+  linksEl.setAttribute('role', 'group');
+  linksEl.setAttribute('aria-label', t('visitorCard.linksAria'));
+  linksEl.hidden = true;
+
+  profileSection.append(bioEl, linksEl);
 
   const closeBtn = doc.createElement('button');
   closeBtn.id = 'visitor-card-close';
@@ -694,7 +715,7 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     volumeClassName: 'visitor-card-volume',
   });
 
-  card.append(header, headerMeta, actions, volumeRow);
+  card.append(header, headerMeta, profileSection, actions, volumeRow);
 
   return {
     item: card,
@@ -738,7 +759,117 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
     volumeValue,
     volumeReset,
     closeBtn,
+    roleEl,
+    profileSection,
+    bioEl,
+    linksEl,
   };
+}
+
+export function updateVisitorCardProfile(
+  card,
+  player,
+  { blocked = false, t = defaultTranslate, doc = null, createVoiceIcon = null } = {},
+) {
+  if (!card) return false;
+  const profile = normalizeVisitorProfile(player?.profile);
+  const hidePrivateFields = Boolean(blocked);
+  let changed = false;
+
+  if (card.roleEl) {
+    const nextRole = profile.role;
+    const nextHidden = !nextRole;
+    if (card.roleEl.textContent !== nextRole) {
+      card.roleEl.textContent = nextRole;
+      changed = true;
+    }
+    if (card.roleEl.hidden !== nextHidden) {
+      card.roleEl.hidden = nextHidden;
+      changed = true;
+    }
+  }
+
+  if (card.bioEl) {
+    const nextBio = hidePrivateFields ? '' : profile.bio;
+    const nextHidden = !nextBio;
+    if (card.bioEl.textContent !== nextBio) {
+      card.bioEl.textContent = nextBio;
+      changed = true;
+    }
+    if (card.bioEl.hidden !== nextHidden) {
+      card.bioEl.hidden = nextHidden;
+      changed = true;
+    }
+  }
+
+  if (card.linksEl) {
+    const visibleLinks = hidePrivateFields ? [] : profile.links;
+    const linksAria = t('visitorCard.linksAria');
+    if (card.linksEl.getAttribute?.('aria-label') !== linksAria) {
+      card.linksEl.setAttribute?.('aria-label', linksAria);
+    }
+    const nextKey = visibleLinks.map((link) => `${link.label}\0${link.url}`).join('\n');
+    const prevKey = card.linksEl.dataset?.profileLinksKey ?? '';
+    if (prevKey !== nextKey) {
+      if (card.linksEl.dataset) card.linksEl.dataset.profileLinksKey = nextKey;
+      const targetDoc =
+        doc ??
+        card.linksEl.ownerDocument ??
+        card.item?.ownerDocument ??
+        (typeof document !== 'undefined' ? document : null);
+      if (typeof card.linksEl.replaceChildren === 'function') {
+        card.linksEl.replaceChildren();
+      } else if (Array.isArray(card.linksEl.children)) {
+        card.linksEl.children.length = 0;
+      }
+      if (targetDoc && visibleLinks.length > 0) {
+        for (const link of visibleLinks) {
+          const anchor = targetDoc.createElement('a');
+          anchor.className = 'visitor-card-link';
+          anchor.href = link.url;
+          anchor.setAttribute('href', link.url);
+          anchor.target = '_blank';
+          anchor.setAttribute('target', '_blank');
+          anchor.rel = 'noopener noreferrer';
+          anchor.setAttribute('rel', 'noopener noreferrer');
+          anchor.setAttribute(
+            'aria-label',
+            t('visitorCard.linkOpensNewTabAria', { label: link.label }),
+          );
+          const labelSpan = targetDoc.createElement('span');
+          labelSpan.className = 'visitor-card-link-label';
+          labelSpan.textContent = link.label;
+          if (typeof createVoiceIcon === 'function') {
+            anchor.append(labelSpan, createVoiceIcon('icon-link', 'visitor-card-link-icon'));
+          } else {
+            const arrowSpan = targetDoc.createElement('span');
+            arrowSpan.className = 'visitor-card-link-icon';
+            arrowSpan.setAttribute('aria-hidden', 'true');
+            arrowSpan.textContent = '↗';
+            anchor.append(labelSpan, arrowSpan);
+          }
+          card.linksEl.append(anchor);
+        }
+      }
+      changed = true;
+    }
+    const nextHidden = visibleLinks.length === 0;
+    if (card.linksEl.hidden !== nextHidden) {
+      card.linksEl.hidden = nextHidden;
+      changed = true;
+    }
+  }
+
+  if (card.profileSection) {
+    const sectionHidden =
+      Boolean(card.bioEl?.hidden ?? true) && Boolean(card.linksEl?.hidden ?? true);
+    if (card.profileSection.hidden !== sectionHidden) {
+      card.profileSection.hidden = sectionHidden;
+      changed = true;
+    }
+  }
+
+  return changed;
 }
 
 function clearHostConfirmDataset(button) {
@@ -1808,6 +1939,15 @@ export function createHudVisitorCardController(bridge) {
       focusWorld,
     });
     updateVisitorRowPresence(visitorCard, peer, { presenceLabelFor, t });
+    const profileChanged = updateVisitorCardProfile(visitorCard, peer, {
+      blocked: blockedPeers.has(peer.id),
+      t,
+      doc: document,
+      createVoiceIcon,
+    });
+    if (profileChanged) {
+      position();
+    }
   }
 
   function showLoaded({ id, anchorX, anchorY, anchorRect = null, opener = null } = {}) {

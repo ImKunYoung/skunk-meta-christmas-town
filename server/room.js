@@ -78,6 +78,7 @@ import {
   normalizePresenceStatus,
   normalizeStatusExpiresAt,
 } from '../shared/presence.js';
+import { normalizeVisitorProfile, visitorProfilesEqual } from '../shared/profile.js';
 import {
   DEFAULT_ROOM_ID,
   isAutoOverflowRoom,
@@ -187,6 +188,8 @@ const MIC_INTERVAL = 250;
 const MIC_BURST = 4;
 const STATUS_INTERVAL = 400;
 const STATUS_BURST = 4;
+const PROFILE_INTERVAL = 500;
+const PROFILE_BURST = 4;
 const QUIET_INTERVAL = 250;
 const QUIET_BURST = 4;
 const BLOCK_PEER_INTERVAL = 250;
@@ -3730,6 +3733,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           peer.player.handRaised && Number.isFinite(peer.player.handRaisedAt)
             ? peer.player.handRaisedAt
             : null,
+        profile: normalizeVisitorProfile(peer.player.profile),
         blockedIds: [...peer.blockedIds],
         timer,
       });
@@ -3939,7 +3943,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       scheduleIdleReclaim();
     }
 
-    function join(socket, name, ip, resumeToken, invite = null) {
+    function join(socket, name, ip, resumeToken, invite = null, rawProfile = null) {
       cancelIdleReclaim();
       emptyOrder = null;
       const existingPeers = [...players.values()];
@@ -3957,6 +3961,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let quietMode = false;
       let handRaised = false;
       let handRaisedAt = null;
+      let profile = normalizeVisitorProfile(rawProfile);
       const blockedIds = new Set();
       if (record) {
         clearResumeSession(resumeToken);
@@ -3986,6 +3991,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         handRaised = Boolean(record.handRaised);
         handRaisedAt =
           handRaised && Number.isFinite(record.handRaisedAt) ? record.handRaisedAt : null;
+        profile = normalizeVisitorProfile(record.profile);
         if (Array.isArray(record.blockedIds)) {
           for (const blockedId of record.blockedIds) {
             if (blockedIds.size >= MAX_BLOCKED_PEERS) break;
@@ -4021,6 +4027,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         quietMode,
         handRaised,
         handRaisedAt,
+        profile,
       };
       const idBytes = Buffer.from(player.id, 'ascii');
       const nextResumeToken = randomUUID();
@@ -4056,6 +4063,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           voiceCaption: createTokenBucket(VOICE_CAPTION_BURST, VOICE_CAPTION_INTERVAL, now),
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
           status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
+          profile: createTokenBucket(PROFILE_BURST, PROFILE_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
           blockPeer: createTokenBucket(BLOCK_PEER_BURST, BLOCK_PEER_INTERVAL, now),
           raiseHand: createTokenBucket(RAISE_HAND_BURST, RAISE_HAND_INTERVAL, now),
@@ -7663,6 +7671,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
           releasePresenterLocksForPeer(peer);
         }
       }
+      if (message.type === 'profile') {
+        if (
+          !message.profile ||
+          typeof message.profile !== 'object' ||
+          Array.isArray(message.profile)
+        ) {
+          return;
+        }
+        const nextProfile = normalizeVisitorProfile(message.profile);
+        if (visitorProfilesEqual(peer.player.profile, nextProfile)) {
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.profile)) return;
+        peer.player.profile = nextProfile;
+        broadcast({
+          type: 'profile',
+          id: peer.player.id,
+          profile: peer.player.profile,
+        });
+      }
       if (message.type === 'room_settings') {
         if (!isRoomModerator(peer)) return;
         const hasUnlisted =
@@ -8734,6 +8762,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const passcode = sanitizePasscode(message.passcode);
           const topic = text(message.topic, ROOM_TOPIC_MAX_LENGTH);
           const invite = sanitizeInvitePayload(message.invite);
+          const profile = normalizeVisitorProfile(message.profile);
           joinInFlight = true;
           void (async () => {
             try {
@@ -8785,7 +8814,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
                 );
                 return;
               }
-              targetRoom.join(socket, name, ip, token, invite);
+              targetRoom.join(socket, name, ip, token, invite, profile);
             } catch {
               if (!closed && !released && socket.readyState === WebSocket.OPEN) {
                 rejectJoin(socket, 1011, 'server_error', 'Unable to join right now.');

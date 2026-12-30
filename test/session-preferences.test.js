@@ -3,7 +3,16 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { CUSTOM_STATUS_TEXT_MAX, MAX_STATUS_AUTO_CLEAR_MS } from '../shared/presence.js';
 import {
+  normalizeProfileLinkUrl,
+  normalizeVisitorProfile,
+  PROFILE_BIO_MAX,
+  PROFILE_MAX_LINKS,
+  PROFILE_ROLE_MAX,
+} from '../shared/profile.js';
+import {
   DEFAULT_PRESENCE_STATUS,
+  DEFAULT_PROFILE_BIO,
+  DEFAULT_PROFILE_ROLE,
   DEFAULT_QUIET_MODE,
   DEFAULT_STATUS_EMOJI,
   DEFAULT_STATUS_EXPIRES_AT,
@@ -14,6 +23,9 @@ import {
   MAX_FAVORITE_ROOMS,
   MAX_RECENT_ROOMS,
   parseSavedPresenceStatus,
+  parseSavedProfileBio,
+  parseSavedProfileLinks,
+  parseSavedProfileRole,
   parseSavedQuietMode,
   parseSavedRoomList,
   parseSavedStatusEmoji,
@@ -98,6 +110,9 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     statusText: DEFAULT_STATUS_TEXT,
     statusEmoji: DEFAULT_STATUS_EMOJI,
     statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+    profileRole: DEFAULT_PROFILE_ROLE,
+    profileBio: DEFAULT_PROFILE_BIO,
+    profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
   });
 
@@ -124,6 +139,9 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     statusText: 'Reviewing notes',
     statusEmoji: '🎯',
     statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+    profileRole: DEFAULT_PROFILE_ROLE,
+    profileBio: DEFAULT_PROFILE_BIO,
+    profileLinks: [],
     touchMode: 'pad',
   });
   assert.equal('afk' in loaded, false, 'Loaded preferences must never contain afk');
@@ -136,6 +154,9 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     statusText: 'Reviewing notes',
     statusEmoji: '🎯',
     statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+    profileRole: DEFAULT_PROFILE_ROLE,
+    profileBio: DEFAULT_PROFILE_BIO,
+    profileLinks: [],
     touchMode: 'pad',
   });
 
@@ -150,6 +171,9 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     statusText: 'Reviewing notes',
     statusEmoji: DEFAULT_STATUS_EMOJI,
     statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+    profileRole: DEFAULT_PROFILE_ROLE,
+    profileBio: DEFAULT_PROFILE_BIO,
+    profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
   });
 
@@ -160,6 +184,9 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     statusText: DEFAULT_STATUS_TEXT,
     statusEmoji: DEFAULT_STATUS_EMOJI,
     statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+    profileRole: DEFAULT_PROFILE_ROLE,
+    profileBio: DEFAULT_PROFILE_BIO,
+    profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
   });
   assert.doesNotThrow(() =>
@@ -181,6 +208,9 @@ test('loadSessionPreferences and saveSessionPreferences round-trip safely and ig
     statusText: DEFAULT_STATUS_TEXT,
     statusEmoji: DEFAULT_STATUS_EMOJI,
     statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+    profileRole: DEFAULT_PROFILE_ROLE,
+    profileBio: DEFAULT_PROFILE_BIO,
+    profileLinks: [],
     touchMode: DEFAULT_TOUCH_MODE,
   });
   assert.doesNotThrow(() =>
@@ -235,6 +265,9 @@ test('loadSessionPreferences expires past statusExpiresAt on reload and clamps f
     statusText: 'In a meeting',
     statusEmoji: '📅',
     statusExpiresAt: now + 30 * 60 * 1000,
+    profileRole: DEFAULT_PROFILE_ROLE,
+    profileBio: DEFAULT_PROFILE_BIO,
+    profileLinks: [],
     touchMode: 'pad',
   });
 
@@ -245,12 +278,91 @@ test('loadSessionPreferences expires past statusExpiresAt on reload and clamps f
     statusText: DEFAULT_STATUS_TEXT,
     statusEmoji: DEFAULT_STATUS_EMOJI,
     statusExpiresAt: DEFAULT_STATUS_EXPIRES_AT,
+    profileRole: DEFAULT_PROFILE_ROLE,
+    profileBio: DEFAULT_PROFILE_BIO,
+    profileLinks: [],
     touchMode: 'pad',
   });
 
   // Saving statusExpiresAt: null removes the storage key
   saveSessionPreferences(storage, { statusExpiresAt: null }, { now });
   assert.equal(store.has(SESSION_PREFERENCE_STORAGE_KEYS.statusExpiresAt), false);
+});
+
+test('visitor profile preferences sanitize control characters, truncate lengths, reject non-HTTPS URLs, and survive status expiry', () => {
+  const now = 1_700_000_000_000;
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+
+  assert.equal(
+    parseSavedProfileRole(`  Lead\u0000\tDesigner ${'x'.repeat(80)}`).length,
+    PROFILE_ROLE_MAX,
+  );
+  assert.equal(
+    parseSavedProfileBio(`  Building\n\tspaces ${'y'.repeat(200)}`).length,
+    PROFILE_BIO_MAX,
+  );
+
+  // Reject non-HTTPS schemes and embedded credentials
+  for (const badUrl of [
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'http://example.com',
+    'file:///etc/passwd',
+    'https://user:pass@example.com/path',
+    'not-a-url',
+  ]) {
+    assert.equal(normalizeProfileLinkUrl(badUrl), '', `expected ${badUrl} to be rejected`);
+  }
+
+  const normalized = normalizeVisitorProfile({
+    role: '  Product\tDesigner  ',
+    bio: '  Hosting\nFriday critiques  ',
+    links: [
+      { label: 'Bad JS', url: 'javascript:alert(1)' },
+      { label: 'Portfolio', url: 'https://maya.design/work' },
+      { label: 'Data', url: 'data:text/plain,hi' },
+      { label: '', url: 'https://www.github.com/maya' },
+      { label: 'Third', url: 'https://extra.example.com' },
+    ],
+  });
+  assert.equal(normalized.role, 'Product Designer');
+  assert.equal(normalized.bio, 'Hosting Friday critiques');
+  assert.equal(normalized.links.length, PROFILE_MAX_LINKS);
+  assert.deepEqual(normalized.links, [
+    { label: 'Portfolio', url: 'https://maya.design/work' },
+    { label: 'github.com', url: 'https://www.github.com/maya' },
+  ]);
+
+  saveSessionPreferences(
+    storage,
+    {
+      status: 'busy',
+      statusText: 'In review',
+      statusExpiresAt: now + 10_000,
+      profileRole: normalized.role,
+      profileBio: normalized.bio,
+      profileLinks: normalized.links,
+    },
+    { now },
+  );
+
+  // Profile persists even after temporary status expires
+  const afterExpiry = loadSessionPreferences(storage, { now: now + 20_000 });
+  assert.equal(afterExpiry.status, DEFAULT_PRESENCE_STATUS);
+  assert.equal(afterExpiry.statusText, DEFAULT_STATUS_TEXT);
+  assert.equal(afterExpiry.profileRole, 'Product Designer');
+  assert.equal(afterExpiry.profileBio, 'Hosting Friday critiques');
+  assert.deepEqual(afterExpiry.profileLinks, normalized.links);
+
+  // Corrupt JSON in profileLinks falls back cleanly to []
+  store.set(SESSION_PREFERENCE_STORAGE_KEYS.profileLinks, '{not-json');
+  assert.deepEqual(parseSavedProfileLinks('{not-json'), []);
+  assert.deepEqual(loadSessionPreferences(storage, { now: now + 20_000 }).profileLinks, []);
 });
 
 test('hud-session.js hydrates saved preferences on fresh welcome without restoring stale afk or overwriting on disconnect/server updates', () => {
