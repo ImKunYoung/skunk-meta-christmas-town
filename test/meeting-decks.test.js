@@ -2775,3 +2775,157 @@ test('meeting runtime renders inline PDF progress, supports mid-render Cancel, >
   assert.equal(errorEl.textContent, translateHud('meeting.deckErrorPdfEncrypted'));
   assert.equal(fetchCalls.length, 1);
 });
+
+test('receiving a meeting_deck packet for an inactive room does not clear sharedSlideImageLoader or reset the active room HUD image', async () => {
+  const prevDoc = globalThis.document;
+  const prevImage = globalThis.Image;
+  const createdImages = [];
+
+  globalThis.Image = class FakeImage {
+    constructor() {
+      this.naturalWidth = 1280;
+      this.naturalHeight = 720;
+      this.onload = null;
+      this.onerror = null;
+      this._src = '';
+      createdImages.push(this);
+    }
+    set src(val) {
+      this._src = val;
+    }
+    get src() {
+      return this._src;
+    }
+  };
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 0,
+            font: '',
+            createLinearGradient: () => ({ addColorStop() {} }),
+            fillRect() {},
+            strokeRect() {},
+            measureText: (txt) => ({ width: String(txt).length * 8 }),
+            fillText() {},
+            drawImage() {},
+          };
+        },
+      };
+    },
+  };
+
+  const { createPresentationScreens } = await import('../src/presentation-screens.js');
+  const { sharedSlideImageLoader } = await import('../src/slide-image-loader.js');
+  sharedSlideImageLoader.clear();
+  sharedSlideImageLoader.setSessionTokenProvider(null);
+
+  try {
+    const screens = createPresentationScreens(new THREE.Scene());
+    const makeEl = (id) => ({
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      alt: '',
+      src: '',
+      dataset: {},
+      attrs: new Map(),
+      addEventListener() {},
+      setAttribute(k, v) {
+        this.attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return this.attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        this.attrs.delete(k);
+        if (k === 'src') this.src = '';
+      },
+      replaceChildren() {},
+    });
+    const elements = new Map(
+      [
+        'meeting-slide-reader',
+        'meeting-slide-image-wrap',
+        'meeting-slide-image',
+        'meeting-slide-image-loading',
+        'meeting-slide-image-error',
+        'meeting-slide-deck-error',
+      ].map((id) => [id, makeEl(id)]),
+    );
+
+    const runtime = createPrivateMeetingRuntime({
+      mountSlideReader: () => elements.get('meeting-slide-reader'),
+      getElementById: (id) => elements.get(id) ?? null,
+      getActiveZone: () => CONSEJO,
+      getWorld: () => ({
+        getMeetingSlide: (spotId) => screens.getSlide(spotId),
+        setMeetingDeck: (spotId, deck, slideIndex) => screens.setDeck(spotId, deck, slideIndex),
+      }),
+    });
+
+    const consejoUrl = '/api/rooms/main/meeting-spots/meeting-consejo/deck/c1/assets/a1';
+    screens.setDeck(CONSEJO.id, {
+      id: 'c1',
+      title: 'Consejo Deck',
+      slides: [{ kind: 'image', title: 'Consejo Slide', alt: 'Consejo chart', url: consejoUrl }],
+    });
+    runtime.setActiveZone(CONSEJO);
+    assert.equal(createdImages.length, 1);
+    createdImages[0].onload();
+
+    assert.equal(sharedSlideImageLoader.size(), 1);
+    assert.equal(elements.get('meeting-slide-image-wrap').dataset.imageState, 'loaded');
+    assert.equal(elements.get('meeting-slide-image').hidden, false);
+    assert.equal(elements.get('meeting-slide-image').src, consejoUrl);
+
+    // Receive meeting_deck upload and reset packets for inactive room MIRADOR.
+    const miradorUrl = '/api/rooms/main/meeting-spots/meeting-mirador/deck/m1/assets/a1';
+    runtime.applyPacket({
+      type: 'meeting_deck',
+      action: 'upload',
+      spotId: MIRADOR.id,
+      slideIndex: 0,
+      presenterId: 'p2',
+      presenterName: 'Beto',
+      deck: {
+        id: 'm1',
+        title: 'Mirador Deck',
+        slides: [{ kind: 'image', title: 'Mirador Slide', alt: 'Mirador map', url: miradorUrl }],
+      },
+    });
+
+    assert.equal(sharedSlideImageLoader.getStatus(consejoUrl).status, 'loaded');
+    assert.equal(elements.get('meeting-slide-image-wrap').dataset.imageState, 'loaded');
+    assert.equal(elements.get('meeting-slide-image').hidden, false);
+    assert.equal(elements.get('meeting-slide-image').src, consejoUrl);
+
+    runtime.applyPacket({
+      type: 'meeting_deck',
+      action: 'reset',
+      spotId: MIRADOR.id,
+      slideIndex: 0,
+      presenterId: 'p2',
+      presenterName: 'Beto',
+      deck: null,
+    });
+
+    assert.equal(sharedSlideImageLoader.size(), 1);
+    assert.equal(sharedSlideImageLoader.getStatus(consejoUrl).status, 'loaded');
+    assert.equal(elements.get('meeting-slide-image-wrap').dataset.imageState, 'loaded');
+    assert.equal(elements.get('meeting-slide-image').hidden, false);
+    assert.equal(elements.get('meeting-slide-image').src, consejoUrl);
+  } finally {
+    sharedSlideImageLoader.clear();
+    sharedSlideImageLoader.setSessionTokenProvider(null);
+    globalThis.document = prevDoc;
+    globalThis.Image = prevImage;
+  }
+});

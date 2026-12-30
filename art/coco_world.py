@@ -2479,6 +2479,23 @@ def populate_npcs_and_path_events(layout):
          [(-4.5, 18.0, 19.2), (2.5, 18.0, 19.2)], 19.2, 1.15, 'conductor'),
         ('npc-station-acantilado-nw', 'Conductor Tomás', '북서쪽 절벽역 역무원', '#00b894', 'cap', 'clipboard',
          [(-121.5, 346.5, 25.16), (-121.5, 353.5, 25.16)], 25.16, 1.15, 'conductor'),
+        # Summit & Mid-Tier Hearth Casa Hosts and Outer Trolley Station Conductors
+        ('npc-casa-w6-hearth', 'Doña Consuelo', '서쪽 6층 정상 화롯방 안주인', '#e67e22', 'crown', 'marigold',
+         [(-31.5, 202.0, 23.4)], 23.4, 0.0, 'lantern'),
+        ('npc-casa-e6-hearth', 'Don Salvador', '동쪽 6층 정상 별빛 화롯방 지킴이', '#6c5ce7', 'tophat', 'lantern',
+         [(46.5, 241.0, 23.4)], 23.4, 0.0, 'crystal'),
+        ('npc-casa-linternas-hearth', 'Farolera Teresa', '등불 길 화로 사랑방 안주인', '#f39c12', 'crown', 'lantern',
+         [(183.22, 241.48, 8.3909)], 8.3909, 0.0, 'lantern'),
+        ('npc-casa-acantilado-n-hearth', 'Don Rodrigo', '북쪽 절벽 화롯방 지킴이', '#c0392b', 'fedora', 'coffee',
+         [(-137.93, 288.52, 10.5295)], 10.5295, 0.0, 'coffee'),
+        ('npc-casa-arco-e-hearth', 'Guardiana Amparo', '동쪽 별빛 아치 화로 성소 지킴이', '#00cec9', 'tophat', 'lantern',
+         [(149.0, 393.24, 11.9808)], 11.9808, 0.0, 'crystal'),
+        ('npc-casa-reloj-hearth', 'Trovador Alonso', '시계 골목 화롯방 기타리스트', '#d35400', 'sombrero', 'guitar',
+         [(182.56, 118.32, 3.0441)], 3.0441, 0.0, 'guitar'),
+        ('npc-station-mirador-oeste', 'Conductora Mariana', '서쪽 전망역 역무원', '#0984e3', 'cap', 'lantern',
+         [(-175.5, 217.5, 15.9), (-175.5, 222.5, 15.9)], 15.9, 1.15, 'conductor'),
+        ('npc-station-ciudad-baja', 'Conductor Miguel', '아래 도시역 역무원', '#e84393', 'cap', 'clipboard',
+         [(127.2, 62.5, 9.5), (127.2, 69.5, 9.5)], 9.5, 1.15, 'conductor'),
     ]
 
     for rec in npc_defs:

@@ -29,12 +29,34 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
           <button type="button" class="map-filter-chip" data-filter="visitors" aria-pressed="false" data-i18n="map.filterVisitors">Visitors</button>
         </div>
 
+        <div id="map-elevation-bar" class="map-elevation-bar" role="group" aria-label="Filter by elevation tier" data-i18n-aria-label="map.elevationFilterAria">
+          <button type="button" class="map-elevation-chip is-active" data-elevation-tier="all" aria-pressed="true" data-i18n="map.tierAll">All levels</button>
+          <button type="button" class="map-elevation-chip" data-elevation-tier="street" aria-pressed="false" data-i18n="map.tierStreet">Street</button>
+          <button type="button" class="map-elevation-chip" data-elevation-tier="mid" aria-pressed="false" data-i18n="map.tierMid">Mid</button>
+          <button type="button" class="map-elevation-chip" data-elevation-tier="upper" aria-pressed="false" data-i18n="map.tierUpper">Upper</button>
+          <button type="button" class="map-elevation-chip" data-elevation-tier="summit" aria-pressed="false" data-i18n="map.tierSummit">Summit</button>
+          <button id="map-elevation-my-level" type="button" class="map-elevation-chip map-elevation-my-level" data-elevation-action="my-level" aria-pressed="false" data-i18n="map.tierMyLevel">My level</button>
+        </div>
+        <p id="map-elevation-status" class="sr-only" role="status" aria-live="polite"></p>
+        <div id="map-elevation-search-hint" class="map-elevation-search-hint" role="status" aria-live="polite" hidden>
+          <span id="map-elevation-search-hint-text" class="map-elevation-search-hint-text"></span>
+          <button id="map-elevation-show-all" type="button" class="map-elevation-show-all-btn" data-i18n="map.elevationShowAll">Show all levels</button>
+        </div>
+
         <div class="map-stage-wrap">
           <div id="district-map-stage" class="map-stage" tabindex="0" role="region" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria" aria-describedby="map-legend-hint">
             <svg id="district-map-svg" class="map-canvas-svg" role="group" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria">
               <defs>
                 <pattern id="modal-map-grid" width="40" height="40" patternUnits="userSpaceOnUse">
                   <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#3a3142" stroke-opacity="0.4" stroke-width="0.8"/>
+                </pattern>
+                <pattern id="map-tier-mid-dots" width="7" height="7" patternUnits="userSpaceOnUse">
+                  <rect width="7" height="7" fill="#f4b860" fill-opacity="0.18"/>
+                  <circle cx="3.5" cy="3.5" r="1.2" fill="#f4b860" fill-opacity="0.72"/>
+                </pattern>
+                <pattern id="map-tier-summit-cross" width="7" height="7" patternUnits="userSpaceOnUse">
+                  <rect width="7" height="7" fill="#c49bff" fill-opacity="0.22"/>
+                  <path d="M0 0 L7 7 M7 0 L0 7" fill="none" stroke="#c49bff" stroke-opacity="0.72" stroke-width="1.1"/>
                 </pattern>
               </defs>
               <rect x="-400" y="-600" width="1200" height="1200" fill="url(#modal-map-grid)"/>
@@ -119,15 +141,27 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
           <div class="map-legend-items">
             <span class="legend-item">
               <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
-                <rect class="walk-route" x="1" y="2" width="22" height="8" rx="1.5"/>
+                <rect class="walk-route tier-street" x="1" y="2" width="22" height="8" rx="1.5"/>
               </svg>
-              <span data-i18n="map.legendWalkways">Walkways</span>
+              <span data-i18n="map.legendTierStreet">Street (≤2.7m)</span>
             </span>
             <span class="legend-item">
               <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
-                <rect class="walk-route high-route" x="1" y="2" width="22" height="8" rx="1.5" data-pattern="map-skyway-hatch"/>
+                <rect class="walk-route tier-mid" x="1" y="2" width="22" height="8" rx="1.5" data-pattern="map-tier-mid-dots"/>
               </svg>
-              <span data-i18n="map.legendSkyways">Skyways</span>
+              <span data-i18n="map.legendTierMid">Mid Terraces (2.7–10m)</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                <rect class="walk-route high-route tier-upper" x="1" y="2" width="22" height="8" rx="1.5" data-pattern="map-skyway-hatch"/>
+              </svg>
+              <span data-i18n="map.legendTierUpper">Upper Terraces (10–20m)</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                <rect class="walk-route tier-summit" x="1" y="2" width="22" height="8" rx="1.5" data-pattern="map-tier-summit-cross"/>
+              </svg>
+              <span data-i18n="map.legendTierSummit">Summit (>20m)</span>
             </span>
             <span class="legend-item">
               <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">

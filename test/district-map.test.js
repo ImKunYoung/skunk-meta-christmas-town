@@ -8,8 +8,10 @@ import {
   findStandableOffset,
   floorAt,
   npcs,
+  quads,
   spots,
   transit,
+  walks,
 } from '../shared/navigation.js';
 import {
   createDistrictMap,
@@ -18,12 +20,20 @@ import {
   resolveAlebrijeGroundPoint,
 } from '../src/district-map.js';
 import {
+  buildElevationMapGeometry,
+  classifyElevationTier,
+  ELEVATION_TIERS,
+  matchesElevationTier,
+} from '../src/district-map-elevation.js';
+import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
+import {
   localizeAlebrije,
   localizeEvent,
   localizeNpc,
   localizeRegion,
   localizeSpot,
   localizeStation,
+  MESSAGES,
   NPC_DIALOGUE_EN,
   NPC_DIALOGUE_KO,
   registerNpcDialogue,
@@ -143,6 +153,12 @@ function createMockElement(tagName, { id = '', ns = null } = {}) {
     matches(selector) {
       if (selector.startsWith('.')) return classes.has(selector.slice(1));
       if (selector.startsWith('#')) return el.id === selector.slice(1);
+      const attrMatch = selector.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+      if (attrMatch) {
+        const [, attrName, expected] = attrMatch;
+        if (expected === undefined) return attrs.has(attrName);
+        return attrs.get(attrName) === expected;
+      }
       return el.tagName.toLowerCase() === selector.toLowerCase();
     },
     closest(selector) {
@@ -224,6 +240,7 @@ function setupDistrictMapHarness({
   onWaypointReached = null,
   onWaypointChange = null,
   loadNpcDialogue = undefined,
+  announcer = null,
 } = {}) {
   const byId = new Map();
   const register = (tag, id, ns = null) => {
@@ -243,6 +260,7 @@ function setupDistrictMapHarness({
   register('g', 'modal-map-regions', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-transit', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-landmarks', 'http://www.w3.org/2000/svg');
+  register('g', 'modal-map-clusters', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-npcs', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-alebrijes', 'http://www.w3.org/2000/svg');
   register('g', 'modal-map-visitors', 'http://www.w3.org/2000/svg');
@@ -268,6 +286,30 @@ function setupDistrictMapHarness({
     chip.setAttribute('data-filter', filterId);
     filterBar.append(chip);
   }
+
+  const elevationBar = register('div', 'map-elevation-bar');
+  for (const tierId of ['all', 'street', 'mid', 'upper', 'summit']) {
+    const chip = createMockElement('button');
+    chip.className = tierId === 'all' ? 'map-elevation-chip is-active' : 'map-elevation-chip';
+    chip.setAttribute('data-elevation-tier', tierId);
+    chip.setAttribute('aria-pressed', tierId === 'all' ? 'true' : 'false');
+    elevationBar.append(chip);
+  }
+  const myLevelBtn = register('button', 'map-elevation-my-level');
+  myLevelBtn.className = 'map-elevation-chip map-elevation-my-level';
+  myLevelBtn.setAttribute('data-elevation-action', 'my-level');
+  myLevelBtn.setAttribute('aria-pressed', 'false');
+  elevationBar.append(myLevelBtn);
+
+  const elevationStatus = register('p', 'map-elevation-status');
+  elevationStatus.setAttribute('role', 'status');
+  elevationStatus.setAttribute('aria-live', 'polite');
+
+  const elevationSearchHint = register('div', 'map-elevation-search-hint');
+  elevationSearchHint.hidden = true;
+  const elevationSearchHintText = register('span', 'map-elevation-search-hint-text');
+  const elevationShowAllBtn = register('button', 'map-elevation-show-all');
+  elevationSearchHint.append(elevationSearchHintText, elevationShowAllBtn);
 
   register('button', 'map-zoom-in');
   register('button', 'map-zoom-out');
@@ -365,6 +407,7 @@ function setupDistrictMapHarness({
     onWaypointReached,
     onWaypointChange,
     ...(loadNpcDialogue ? { loadNpcDialogue } : {}),
+    ...(announcer ? { announcer } : {}),
   });
 
   return {
@@ -3259,6 +3302,351 @@ test('District Map modal Escape dismisses open #map-detail-card before allowing 
       'Escape from another modal element must keep focus unchanged',
     );
   } finally {
+    harness.cleanup();
+  }
+});
+
+test('buildElevationMapGeometry buckets all walks and quads into four non-overwriting elevation tiers', () => {
+  assert.equal(classifyElevationTier(-3.6), 'street');
+  assert.equal(classifyElevationTier(0), 'street');
+  assert.equal(classifyElevationTier(2.7), 'street');
+  assert.equal(classifyElevationTier(2.71), 'mid');
+  assert.equal(classifyElevationTier(10.0), 'mid');
+  assert.equal(classifyElevationTier(10.01), 'upper');
+  assert.equal(classifyElevationTier(20.0), 'upper');
+  assert.equal(classifyElevationTier(20.01), 'summit');
+  assert.equal(classifyElevationTier(25.16), 'summit');
+  assert.equal(matchesElevationTier(18, 'all'), true);
+  assert.equal(matchesElevationTier(18, 'upper'), true);
+  assert.equal(matchesElevationTier(18, 'summit'), false);
+
+  const elevGeom = buildElevationMapGeometry();
+  const baseGeom = buildMapGeometry();
+  assert.deepEqual(elevGeom.bounds, baseGeom.bounds);
+  assert.equal(elevGeom.trolleyPath, baseGeom.trolleyPath);
+  assert.deepEqual(elevGeom.cablePaths, baseGeom.cablePaths);
+
+  for (const tier of ELEVATION_TIERS) {
+    assert.ok(
+      elevGeom.tiers[tier.id].length > 0,
+      `expected non-empty SVG path for elevation tier "${tier.id}"`,
+    );
+    assert.ok(
+      elevGeom.tierCounts[tier.id] > 0,
+      `expected positive outline count for elevation tier "${tier.id}"`,
+    );
+  }
+
+  // Verify stacked walk footprints are preserved on every tier they occupy instead of overwritten globally
+  const walkTiersByOutline = new Map();
+  for (const [, x0, x1, n0, n1, floor, end = floor] of walks) {
+    const outline = `M${x0},${n0}H${x1}V${n1}H${x0}Z`;
+    const tierId = classifyElevationTier(Math.max(floor, end));
+    if (!walkTiersByOutline.has(outline)) walkTiersByOutline.set(outline, new Set());
+    walkTiersByOutline.get(outline).add(tierId);
+  }
+  let multiTierOutlineCount = 0;
+  for (const [outline, tierSet] of walkTiersByOutline) {
+    if (tierSet.size < 2) continue;
+    multiTierOutlineCount += 1;
+    for (const tierId of tierSet) {
+      assert.ok(
+        elevGeom.tiers[tierId].includes(outline),
+        `stacked walk outline ${outline} must be preserved on tier "${tierId}"`,
+      );
+    }
+  }
+  assert.ok(
+    multiTierOutlineCount >= 100,
+    `expected >= 100 stacked multi-tier walk outlines in shared/district.json, got ${multiTierOutlineCount}`,
+  );
+  assert.ok(walks.length > 0 && quads.length > 0);
+});
+
+test('District Map elevation switcher highlights active tier paths, filters all pin categories, and separates stacked landmark pairs', () => {
+  const streetVisitor = {
+    id: 'v-street',
+    name: 'Luna',
+    color: '#45e3ce',
+    x: 10,
+    north: 10,
+    floor: 0,
+  };
+  const summitVisitor = {
+    id: 'v-summit',
+    name: 'Mateo',
+    color: '#ffc174',
+    x: -30,
+    north: 200,
+    floor: 23.4,
+  };
+  const harness = setupDistrictMapHarness({
+    others: new Map([
+      [streetVisitor.id, streetVisitor],
+      [summitVisitor.id, summitVisitor],
+    ]),
+  });
+  try {
+    const { map, byId } = harness;
+    map.open();
+
+    const regions = byId.get('modal-map-regions');
+    const tierPaths = regions.children.filter((c) => c.getAttribute('data-elevation-tier'));
+    assert.deepEqual(
+      tierPaths.map((p) => p.getAttribute('data-elevation-tier')),
+      ['street', 'mid', 'upper', 'summit'],
+      'modal map regions must render all 4 elevation tiers in ascending order',
+    );
+
+    const landmarksLayer = byId.get('modal-map-landmarks');
+    const transitLayer = byId.get('modal-map-transit');
+    const findSpotPin = (id) =>
+      landmarksLayer.children.find((el) => el.getAttribute('data-pin-id') === id);
+
+    // Verify exact 0.0m-XY stacked pairs exist and collide when viewing All levels
+    const w5Parlor = findSpotPin('casa-w5-parlor'); // 18m (upper)
+    const w6Hearth = findSpotPin('casa-w6-hearth'); // 23.4m (summit)
+    const e5Study = findSpotPin('casa-e5-study'); // 18m (upper)
+    const e6Hearth = findSpotPin('casa-e6-hearth'); // 23.4m (summit)
+    const overlook = findSpotPin('spot-east-hills-central-overlook'); // 12.6m (upper)
+    const lanternStep = findSpotPin('spot-east-hills-lantern-step'); // 1.8m (street)
+    assert.ok(w5Parlor && w6Hearth && e5Study && e6Hearth && overlook && lanternStep);
+    assert.equal(w5Parlor.classList.contains('is-dimmed'), false);
+    assert.equal(w6Hearth.classList.contains('is-dimmed'), false);
+
+    // Zoom in so only nearby/stacked pins collide in All levels
+    const zoomInBtn = byId.get('map-zoom-in');
+    for (let i = 0; i < 5; i += 1) {
+      zoomInBtn.dispatchEvent({ type: 'click', target: zoomInBtn });
+    }
+    const allLevelsOverlapMatch = w5Parlor
+      .getAttribute('aria-label')
+      .match(/\+(\d+) overlapping place/);
+    assert.ok(
+      allLevelsOverlapMatch,
+      'casa-w5-parlor must report overlapping stacked places in All levels view',
+    );
+    const allLevelsOverlapCount = Number(allLevelsOverlapMatch[1]);
+    assert.match(
+      w6Hearth.getAttribute('aria-label'),
+      /\+\d+ overlapping place/,
+      'casa-w6-hearth must report overlapping stacked places in All levels view',
+    );
+
+    // Switch to Upper Terraces (10-20m) via elevation bar click
+    const elevationBar = byId.get('map-elevation-bar');
+    const upperBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'upper');
+    elevationBar.dispatchEvent({ type: 'click', target: upperBtn });
+
+    assert.equal(map.getElevationTier(), 'upper');
+    assert.equal(upperBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(
+      regions.children
+        .find((c) => c.getAttribute('data-elevation-tier') === 'upper')
+        .classList.contains('is-tier-active'),
+      true,
+    );
+    assert.equal(
+      regions.children
+        .find((c) => c.getAttribute('data-elevation-tier') === 'street')
+        .classList.contains('is-tier-dimmed'),
+      true,
+    );
+
+    // Upper pins visible, Summit and Street pins dimmed
+    assert.equal(w5Parlor.classList.contains('is-dimmed'), false);
+    assert.equal(w6Hearth.classList.contains('is-dimmed'), true);
+    assert.equal(e5Study.classList.contains('is-dimmed'), false);
+    assert.equal(e6Hearth.classList.contains('is-dimmed'), true);
+    assert.equal(overlook.classList.contains('is-dimmed'), false);
+    assert.equal(lanternStep.classList.contains('is-dimmed'), true);
+
+    // Cluster count drops on Upper Terraces when Summit/Street/Mid partners are filtered out
+    const upperOverlapMatch = w5Parlor
+      .getAttribute('aria-label')
+      .match(/\+(\d+) overlapping place/);
+    const upperOverlapCount = upperOverlapMatch ? Number(upperOverlapMatch[1]) : 0;
+    assert.ok(
+      upperOverlapCount < allLevelsOverlapCount,
+      `expected casa-w5-parlor overlap count (${upperOverlapCount}) to drop below All levels (${allLevelsOverlapCount})`,
+    );
+
+    // Transit platforms filter by elevation
+    const platforms = allTransitPlatforms();
+    for (const p of platforms) {
+      const pin = transitLayer.children.find((el) => el.getAttribute('data-pin-id') === p.id);
+      assert.ok(pin);
+      const expectedVisible = classifyElevationTier(p.floor) === 'upper';
+      assert.equal(
+        pin.classList.contains('is-dimmed'),
+        !expectedVisible,
+        `transit platform ${p.id} (floor ${p.floor}) visibility mismatch on upper tier`,
+      );
+    }
+
+    // Switch to Summit (>20m): casa-w6-hearth overlap count drops below All levels; summit visitor visible, street visitor dimmed
+    const summitBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'summit');
+    elevationBar.dispatchEvent({ type: 'click', target: summitBtn });
+    assert.equal(w6Hearth.classList.contains('is-dimmed'), false);
+    assert.equal(w5Parlor.classList.contains('is-dimmed'), true);
+    const summitOverlapMatch = w6Hearth
+      .getAttribute('aria-label')
+      .match(/\+(\d+) overlapping place/);
+    const summitOverlapCount = summitOverlapMatch ? Number(summitOverlapMatch[1]) : 0;
+    assert.ok(
+      summitOverlapCount < allLevelsOverlapCount,
+      `expected casa-w6-hearth overlap count (${summitOverlapCount}) to drop below All levels (${allLevelsOverlapCount})`,
+    );
+    const visitorsLayer = byId.get('modal-map-visitors');
+    const streetVisitorPin = visitorsLayer.children.find(
+      (el) => el.getAttribute('data-visitor-id') === streetVisitor.id,
+    );
+    const summitVisitorPin = visitorsLayer.children.find(
+      (el) => el.getAttribute('data-visitor-id') === summitVisitor.id,
+    );
+    assert.equal(streetVisitorPin.classList.contains('is-dimmed'), true);
+    assert.equal(summitVisitorPin.classList.contains('is-dimmed'), false);
+
+    // Residents & Alebrijes also respect activeElevationTier
+    const filterBar = byId.get('map-filter-bar');
+    const npcsChip = filterBar.children.find((c) => c.dataset.filter === 'npcs');
+    filterBar.dispatchEvent({ type: 'click', target: npcsChip });
+    for (const pin of byId.get('modal-map-npcs').children) {
+      const npc = npcs.find((n) => n.id === pin.getAttribute('data-pin-id'));
+      assert.equal(
+        classifyElevationTier(npc.floor),
+        'summit',
+        `rendered resident ${npc.id} must belong to summit tier`,
+      );
+    }
+
+    const alebrijesChip = filterBar.children.find((c) => c.dataset.filter === 'alebrijes');
+    filterBar.dispatchEvent({ type: 'click', target: alebrijesChip });
+    for (const pin of byId.get('modal-map-alebrijes').children) {
+      const al = alebrijes.find((a) => a.id === pin.getAttribute('data-pin-id'));
+      const ground = resolveAlebrijeGroundPoint(al);
+      assert.equal(
+        classifyElevationTier(ground.floor),
+        'summit',
+        `rendered alebrije ${al.id} must belong to summit tier`,
+      );
+    }
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('District Map My level toggle selects player floor tier, announces via polite live region, and supports cross-tier search reset in EN and KO', () => {
+  const announcements = [];
+  const harness = setupDistrictMapHarness({
+    self: {
+      id: 'self',
+      name: 'Miguel',
+      color: '#ffd166',
+      x: -30,
+      north: 200,
+      floor: 23.4,
+      angle: 0,
+    },
+    announcer: {
+      announce(msg, opts) {
+        announcements.push({ msg, opts });
+      },
+    },
+  });
+  try {
+    const { map, byId } = harness;
+    map.open();
+
+    const elevationBar = byId.get('map-elevation-bar');
+    const myLevelBtn = byId.get('map-elevation-my-level');
+    const statusEl = byId.get('map-elevation-status');
+
+    // Click "My level" while standing at 23.4m (Summit)
+    elevationBar.dispatchEvent({ type: 'click', target: myLevelBtn });
+    assert.equal(map.getElevationTier(), 'summit');
+    assert.equal(myLevelBtn.getAttribute('aria-pressed'), 'true');
+    const summitBtn = elevationBar.children.find((c) => c.dataset.elevationTier === 'summit');
+    assert.equal(summitBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(
+      statusEl.textContent.includes('Summit'),
+      `expected Summit announcement in #map-elevation-status, got "${statusEl.textContent}"`,
+    );
+    assert.equal(announcements.at(-1)?.msg, statusEl.textContent);
+
+    // Search for a landmark on Upper Terraces (casa-w5-parlor) while Summit is active -> cross-tier hint appears
+    const searchInput = byId.get('map-search');
+    const hintBox = byId.get('map-elevation-search-hint');
+    const hintText = byId.get('map-elevation-search-hint-text');
+    const showAllBtn = byId.get('map-elevation-show-all');
+
+    const parlorSpot = spots.find((s) => s.id === 'casa-w5-parlor');
+    const parlorName = localizeSpot(parlorSpot).name;
+    searchInput.value = parlorName;
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+
+    assert.equal(
+      hintBox.hidden,
+      false,
+      'cross-tier search hint must appear when search matches a pin on another elevation tier',
+    );
+    assert.ok(hintText.textContent.length > 0);
+
+    // Switch locale to Korean and verify hint & announcements update cleanly without missing keys
+    setLocale('ko');
+    map.refreshLocale();
+    assert.match(
+      hintText.textContent,
+      /[가-힣]/,
+      `expected Korean cross-tier search hint, got "${hintText.textContent}"`,
+    );
+
+    // Clicking "Show all levels" resets elevation tier to all and hides the hint
+    showAllBtn.dispatchEvent({ type: 'click', target: showAllBtn });
+    assert.equal(map.getElevationTier(), 'all');
+    assert.equal(hintBox.hidden, true);
+    assert.match(
+      statusEl.textContent,
+      /[가-힣]/,
+      `expected Korean announcement when resetting to all levels, got "${statusEl.textContent}"`,
+    );
+
+    // Clicking "My level" again in KO selects Summit and announces in Korean
+    elevationBar.dispatchEvent({ type: 'click', target: myLevelBtn });
+    assert.equal(map.getElevationTier(), 'summit');
+    assert.match(statusEl.textContent, /정상층/);
+
+    // Verify all elevation i18n keys exist in both EN and KO and KO contains Hangul
+    const elevationKeys = [
+      'map.elevationFilterAria',
+      'map.tierAll',
+      'map.tierStreet',
+      'map.tierMid',
+      'map.tierUpper',
+      'map.tierSummit',
+      'map.tierMyLevel',
+      'map.legendTierStreet',
+      'map.legendTierMid',
+      'map.legendTierUpper',
+      'map.legendTierSummit',
+      'map.elevationAnnounceAll',
+      'map.elevationAnnounceTier',
+      'map.elevationAnnounceMyLevel',
+      'map.elevationSearchHintSingular',
+      'map.elevationSearchHintPlural',
+      'map.elevationShowAll',
+    ];
+    for (const key of elevationKeys) {
+      assert.ok(MESSAGES.en[key], `missing EN key ${key}`);
+      assert.ok(MESSAGES.ko[key], `missing KO key ${key}`);
+      assert.match(MESSAGES.ko[key], /[가-힣]/, `KO key ${key} must contain Hangul`);
+      assert.ok(
+        !key.startsWith('map.tier') || DISTRICT_MAP_MODAL_HTML.includes(`data-i18n="${key}"`),
+        `expected ${key} bound in DISTRICT_MAP_MODAL_HTML`,
+      );
+    }
+  } finally {
+    setLocale('en');
     harness.cleanup();
   }
 });

@@ -403,15 +403,65 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
     }
   }
 
-  function applyDeck(screen, deck, slideIndex) {
+  function collectDeckImageUrls(deck) {
+    if (!deck?.slides?.length) return [];
+    const urls = [];
+    for (const slide of deck.slides) {
+      if (slide?.kind === 'image' && typeof slide.url === 'string' && slide.url) {
+        urls.push(slide.url);
+      }
+    }
+    return urls;
+  }
+
+  function screenScopeKey(screen) {
+    return `screen:${screen.spotId}`;
+  }
+
+  function updateScreenDeckState(screen, deck, slideIndex) {
     const nextDeck = deck?.slides?.length ? deck : null;
-    if (!nextDeck || screen.customDeck?.id !== nextDeck.id) {
+    const prevDeck = screen.customDeck;
+    const deckChanged = !nextDeck || prevDeck?.id !== nextDeck.id;
+    if (deckChanged) {
       clearScreenImageSubscription(screen);
-      imageLoader.clear();
     }
     screen.customDeck = nextDeck;
+    const nextUrls = collectDeckImageUrls(nextDeck);
+    if (typeof imageLoader.setScopeUrls === 'function') {
+      imageLoader.setScopeUrls(screenScopeKey(screen), nextUrls);
+    } else if (deckChanged && typeof imageLoader.invalidate === 'function') {
+      const prevUrls = collectDeckImageUrls(prevDeck);
+      if (prevUrls.length > 0) {
+        const retained = new Set();
+        for (const other of screens.values()) {
+          for (const url of collectDeckImageUrls(other.customDeck)) {
+            retained.add(url);
+          }
+        }
+        for (const url of prevUrls) {
+          if (!retained.has(url)) {
+            imageLoader.invalidate(url);
+          }
+        }
+      }
+    } else if (deckChanged && typeof imageLoader.clear === 'function') {
+      let anyImages = false;
+      for (const other of screens.values()) {
+        if (collectDeckImageUrls(other.customDeck).length > 0) {
+          anyImages = true;
+          break;
+        }
+      }
+      if (!anyImages) {
+        imageLoader.clear();
+      }
+    }
     const slides = getScreenSlides(screen);
     screen.slideIdx = normalizeSlideIndex(slideIndex, slides.length);
+  }
+
+  function applyDeck(screen, deck, slideIndex) {
+    updateScreenDeckState(screen, deck, slideIndex);
     return renderScreen(screen);
   }
 
@@ -459,10 +509,25 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
       return screen ? applyDeck(screen, deck, slideIndex) : null;
     },
     setDecks(deckMap, slideMap = null) {
+      const updates = [];
       for (const [spotId, screen] of screens) {
         const nextDeck = deckMap && typeof deckMap === 'object' ? deckMap[spotId] : null;
         const raw = slideMap && typeof slideMap === 'object' ? slideMap[spotId] : screen.slideIdx;
-        applyDeck(screen, nextDeck, Number.isInteger(raw) ? raw : 0);
+        updates.push({ screen, nextDeck, slideIndex: Number.isInteger(raw) ? raw : 0 });
+      }
+      // Register non-empty decks before clearing null/empty screens so shared or moved URLs stay retained.
+      for (const { screen, nextDeck, slideIndex } of updates) {
+        if (nextDeck?.slides?.length) {
+          updateScreenDeckState(screen, nextDeck, slideIndex);
+        }
+      }
+      for (const { screen, nextDeck, slideIndex } of updates) {
+        if (!nextDeck?.slides?.length) {
+          updateScreenDeckState(screen, nextDeck, slideIndex);
+        }
+      }
+      for (const { screen } of updates) {
+        renderScreen(screen);
       }
     },
     setSessionTokenProvider(provider) {
