@@ -162,13 +162,15 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
         );
   const count = specs.length;
 
-  const bodyGeo = new THREE.ConeGeometry(0.42, 2.4, 6);
+  const bodyHalfLength = 1.2;
+  const tailHalfLength = 1.1;
+  const bodyGeo = new THREE.ConeGeometry(0.42, bodyHalfLength * 2, 6);
   bodyGeo.rotateX(Math.PI / 2);
   const wingGeo = new THREE.BoxGeometry(2.6, 0.08, 1.15);
   wingGeo.translate(1.3, 0, 0);
-  const tailGeo = new THREE.ConeGeometry(0.18, 2.2, 5);
+  const tailGeo = new THREE.ConeGeometry(0.18, tailHalfLength * 2, 5);
   tailGeo.rotateX(-Math.PI / 2);
-  tailGeo.translate(0, 0, -1.9);
+  tailGeo.translate(0, 0, -tailHalfLength);
 
   const matA = createAlebrijeMaterial(1.65);
   const matB = createAlebrijeMaterial(1.85);
@@ -432,6 +434,7 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
       bodyHelper.updateMatrix();
       bodies.setMatrixAt(i, bodyHelper.matrix);
 
+      tailHelper.position.set(0, 0, -bodyHalfLength);
       tailHelper.rotation.set(
         Math.sin(time * 3.1 + f.phase) * 0.12,
         Math.sin(time * 4.4 + f.phase) * 0.24,
