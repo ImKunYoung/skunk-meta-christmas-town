@@ -674,6 +674,157 @@ test('room server forwards camera_state & WebRTC signaling within 12m, isolates 
   await assert.rejects(() => b.nextPacket('rtc_offer', 180));
 });
 
+test('room server enforces camerasLocked on co-host revocation and host transfer and gates webcam RTC signaling', async (t) => {
+  const { origin } = await startRoomServer(t, {
+    maxPlayersPerIp: 8,
+    maxConnectionsPerIp: 10,
+  });
+
+  // Scenario 1: set_cohost revocation while camerasLocked is true
+  const host = await joinRoomClient(t, origin, 'Host', { roomId: 'cam-lock-cohost' });
+  const cohost = await joinRoomClient(t, origin, 'CoHost', { roomId: 'cam-lock-cohost' });
+  const viewer = await joinRoomClient(t, origin, 'Viewer', { roomId: 'cam-lock-cohost' });
+  await host.nextPacket('join');
+  await host.nextPacket('join');
+  await cohost.nextPacket('join');
+
+  host.send({ type: 'set_cohost', targetId: cohost.welcome.self.id, enabled: true });
+  await cohost.nextPacket('room_settings');
+  const grantedMod = await cohost.nextPacket('host_moderation');
+  assert.equal(grantedMod.action, 'cohost_granted');
+  await viewer.nextPacket('room_settings');
+
+  host.send({ type: 'room_settings', camerasLocked: true });
+  await cohost.nextPacket('room_settings');
+  await viewer.nextPacket('room_settings');
+
+  // Co-host enables camera while camerasLocked is true -> allowed for moderators
+  cohost.send({ type: 'camera_state', enabled: true });
+  assert.deepEqual(await viewer.nextPacket('camera_state'), {
+    type: 'camera_state',
+    id: cohost.welcome.self.id,
+    enabled: true,
+  });
+  await cohost.nextPacket('camera_state');
+
+  // Non-moderator viewer can still answer/exchange ICE with an active moderator while camerasLocked is true
+  cohost.send({
+    type: 'rtc_offer',
+    targetId: viewer.welcome.self.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=mod-offer\r\n' },
+  });
+  assert.equal((await viewer.nextPacket('rtc_offer')).fromId, cohost.welcome.self.id);
+
+  viewer.send({
+    type: 'rtc_answer',
+    targetId: cohost.welcome.self.id,
+    sdp: { type: 'answer', sdp: 'v=0\r\ns=viewer-answer\r\n' },
+  });
+  assert.equal((await cohost.nextPacket('rtc_answer')).fromId, viewer.welcome.self.id);
+
+  viewer.send({
+    type: 'rtc_ice',
+    targetId: cohost.welcome.self.id,
+    candidate: { candidate: 'candidate:1 1 udp 1 127.0.0.1 9999 typ host' },
+  });
+  assert.equal((await cohost.nextPacket('rtc_ice')).fromId, viewer.welcome.self.id);
+
+  // Revoke co-host -> camera is forced off, camera_locked moderation emitted, and rtc_offer blocked
+  host.send({ type: 'set_cohost', targetId: cohost.welcome.self.id, enabled: false });
+  assert.deepEqual(await cohost.nextPacket('camera_state'), {
+    type: 'camera_state',
+    id: cohost.welcome.self.id,
+    enabled: false,
+  });
+  assert.deepEqual(await viewer.nextPacket('camera_state'), {
+    type: 'camera_state',
+    id: cohost.welcome.self.id,
+    enabled: false,
+  });
+  const cohostCamLocked = await cohost.nextPacket('host_moderation');
+  assert.equal(cohostCamLocked.action, 'camera_locked');
+  assert.equal(cohostCamLocked.byName, 'Host');
+  const cohostRevoked = await cohost.nextPacket('host_moderation');
+  assert.equal(cohostRevoked.action, 'cohost_revoked');
+
+  cohost.send({
+    type: 'rtc_offer',
+    targetId: viewer.welcome.self.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=proof-revoked-cohost-cam-bypass\r\n' },
+  });
+  await assert.rejects(() => viewer.nextPacket('rtc_offer', 180));
+
+  // Scenario 2: transfer_host while camerasLocked is true
+  const oldHost = await joinRoomClient(t, origin, 'OldHost', { roomId: 'cam-lock-transfer' });
+  const newHost = await joinRoomClient(t, origin, 'NewHost', { roomId: 'cam-lock-transfer' });
+  const viewer2 = await joinRoomClient(t, origin, 'Viewer2', { roomId: 'cam-lock-transfer' });
+  await oldHost.nextPacket('join');
+  await oldHost.nextPacket('join');
+  await newHost.nextPacket('join');
+
+  oldHost.send({ type: 'room_settings', camerasLocked: true });
+  await oldHost.nextPacket('room_settings');
+  await newHost.nextPacket('room_settings');
+  await viewer2.nextPacket('room_settings');
+
+  oldHost.send({ type: 'camera_state', enabled: true });
+  assert.deepEqual(await viewer2.nextPacket('camera_state'), {
+    type: 'camera_state',
+    id: oldHost.welcome.self.id,
+    enabled: true,
+  });
+  await oldHost.nextPacket('camera_state');
+
+  oldHost.send({ type: 'transfer_host', targetId: newHost.welcome.self.id });
+  assert.deepEqual(await oldHost.nextPacket('camera_state'), {
+    type: 'camera_state',
+    id: oldHost.welcome.self.id,
+    enabled: false,
+  });
+  assert.deepEqual(await viewer2.nextPacket('camera_state'), {
+    type: 'camera_state',
+    id: oldHost.welcome.self.id,
+    enabled: false,
+  });
+  const oldHostCamLocked = await oldHost.nextPacket('host_moderation');
+  assert.equal(oldHostCamLocked.action, 'camera_locked');
+  assert.equal(oldHostCamLocked.byName, 'NewHost');
+
+  oldHost.send({
+    type: 'rtc_offer',
+    targetId: viewer2.welcome.self.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=proof-demoted-host-cam-bypass\r\n' },
+  });
+  await assert.rejects(() => viewer2.nextPacket('rtc_offer', 180));
+
+  // Scenario 3: role demotion when camerasLocked is false must NOT disable the demoted peer's camera
+  newHost.send({ type: 'room_settings', camerasLocked: false });
+  await oldHost.nextPacket('room_settings');
+  await newHost.nextPacket('room_settings');
+  await viewer2.nextPacket('room_settings');
+
+  newHost.send({ type: 'set_cohost', targetId: oldHost.welcome.self.id, enabled: true });
+  await oldHost.nextPacket('room_settings');
+  await oldHost.nextPacket('host_moderation');
+
+  oldHost.send({ type: 'camera_state', enabled: true });
+  await oldHost.nextPacket('camera_state');
+  await viewer2.nextPacket('camera_state');
+
+  newHost.send({ type: 'set_cohost', targetId: oldHost.welcome.self.id, enabled: false });
+  const unlockedRevokeMod = await oldHost.nextPacket('host_moderation');
+  assert.equal(unlockedRevokeMod.action, 'cohost_revoked');
+  await assert.rejects(() => viewer2.nextPacket('camera_state', 150));
+
+  oldHost.send({
+    type: 'rtc_offer',
+    targetId: viewer2.welcome.self.id,
+    sdp: { type: 'offer', sdp: 'v=0\r\ns=unlocked-demoted-still-active\r\n' },
+  });
+  const unlockedOffer = await viewer2.nextPacket('rtc_offer');
+  assert.equal(unlockedOffer.fromId, oldHost.welcome.self.id);
+});
+
 function createInstrumentedElement(tagName = 'div', counters) {
   const base = createMockElement(tagName);
   let _hidden = base.hidden;

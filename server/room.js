@@ -3601,21 +3601,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function applyHostCameraLock(targetSocket, targetPeer, byName) {
+      targetPeer.player.camera = false;
+      broadcastCameraStateForPeer(targetSocket, targetPeer, false);
+      send(
+        targetSocket,
+        JSON.stringify({
+          type: 'host_moderation',
+          action: 'camera_locked',
+          byName,
+        }),
+      );
+    }
+
     function enforceCamerasLockedForAudience(hostSocket, hostPeer) {
       for (const [targetSocket, targetPeer] of players) {
         if (targetSocket === hostSocket || targetPeer.player.id === hostPeer.player.id) continue;
         if (isRoomModerator(targetPeer)) continue;
         if (!targetPeer.player.camera) continue;
-        targetPeer.player.camera = false;
-        broadcastCameraStateForPeer(targetSocket, targetPeer, false);
-        send(
-          targetSocket,
-          JSON.stringify({
-            type: 'host_moderation',
-            action: 'camera_locked',
-            byName: hostPeer.player.name,
-          }),
-        );
+        applyHostCameraLock(targetSocket, targetPeer, hostPeer.player.name);
       }
     }
 
@@ -6742,7 +6746,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const targetEntry = findPeerById(targetId);
       if (!targetEntry || targetEntry.socket.readyState !== WebSocket.OPEN) return;
       const targetPeer = targetEntry.peer;
-      if (!peer.player.camera && !targetPeer.player.camera) return;
+      const senderCamActive = peer.player.camera && (!camerasLocked || isRoomModerator(peer));
+      const targetCamActive =
+        targetPeer.player.camera && (!camerasLocked || isRoomModerator(targetPeer));
+      if (!senderCamActive && !targetCamActive) return;
       if (!canExchangeWebcamSignal(peer, targetPeer)) return;
 
       const relay = {
@@ -8266,6 +8273,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (micsLocked && (peer.player.mic || peer.player.speaking)) {
           applyHostMute(socket, peer, targetName, { all: true, locked: true });
         }
+        if (camerasLocked && peer.player.camera) {
+          applyHostCameraLock(socket, peer, targetName);
+        }
         broadcastRoomSettings({
           hostTransfer: {
             fromId: peer.player.id,
@@ -8305,6 +8315,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
               all: true,
               locked: true,
             });
+          }
+          if (camerasLocked && target.peer.player.camera) {
+            applyHostCameraLock(target.socket, target.peer, peer.player.name);
           }
         }
         broadcastRoomSettings();
