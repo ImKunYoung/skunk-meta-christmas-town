@@ -192,8 +192,8 @@ export function createSoaringAlebrijes(scene, defs = alebrijeDefs, options = {})
   tailGeo.rotateX(-Math.PI / 2);
   tailGeo.translate(0, 0, -1.1);
 
-  const matA = createAlebrijeMaterial(1.65);
-  const matB = createAlebrijeMaterial(1.85);
+  const matA = createAlebrijeMaterial(1.25);
+  const matB = createAlebrijeMaterial(1.4);
 
   const bodies = new THREE.InstancedMesh(bodyGeo, matA, count);
   const wings = new THREE.InstancedMesh(wingGeo, matB, count * 2);

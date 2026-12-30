@@ -5,6 +5,8 @@ import draco3d from 'draco3dgltf';
 import * as THREE from 'three';
 import {
   buildGlb,
+  CALIBRATED_EMISSIVE_PALETTE,
+  calibrateCityGlbEmissives,
   classifyGltfMaterial,
   inspectGlb,
   isFlatShadedPrimitive,
@@ -3362,5 +3364,45 @@ test('pruneDegenerateTriangles and weldPositions drop collinear triangles and ci
     degenerateCount,
     0,
     `expected 0 degenerate triangles in City_Static_Consolidated, found ${degenerateCount}`,
+  );
+});
+
+test('public/assets/ciudad.glb carries calibrated tiered emissive strengths across VCol buckets and standalone materials', async () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const { gltf } = parseGlb(buf);
+  const byName = new Map((gltf.materials ?? []).map((m) => [m.name, m]));
+
+  // Calibrated VCol bucket ceilings (r25_m0 max = candle 2.6, r30_m0 max = amber/fuchsia 1.7)
+  const r25 = byName.get('Coco | VCol_Emissive_Front_r25_m0');
+  const r30 = byName.get('Coco | VCol_Emissive_Front_r30_m0');
+  assert.ok(r25, 'expected VCol_Emissive_Front_r25_m0 bucket in ciudad.glb');
+  assert.ok(r30, 'expected VCol_Emissive_Front_r30_m0 bucket in ciudad.glb');
+  assert.equal(r25.extensions?.KHR_materials_emissive_strength?.emissiveStrength, 2.6);
+  assert.equal(r30.extensions?.KHR_materials_emissive_strength?.emissiveStrength, 1.7);
+
+  // Calibrated standalone emissive materials match CALIBRATED_EMISSIVE_PALETTE
+  for (const name of [
+    'Coco | candle',
+    'Coco | neon-gold',
+    'Coco | fuchsia',
+    'Coco | aqua',
+    'Coco | cream',
+    'Coco | screen-glow',
+  ]) {
+    const mat = byName.get(name);
+    assert.ok(mat, `expected ${name} in ciudad.glb`);
+    assert.equal(
+      mat.extensions?.KHR_materials_emissive_strength?.emissiveStrength,
+      CALIBRATED_EMISSIVE_PALETTE[name].strength,
+      `expected calibrated emissiveStrength on ${name}`,
+    );
+  }
+
+  // calibrateCityGlbEmissives + optimizeCityGlbBuffer is idempotent on calibrated ciudad.glb
+  const recalibrated = await optimizeCityGlbBuffer(await calibrateCityGlbEmissives(buf));
+  assert.equal(
+    recalibrated.equals(buf),
+    true,
+    'expected calibrateCityGlbEmissives + optimizeCityGlbBuffer to be byte-identical on ciudad.glb',
   );
 });
