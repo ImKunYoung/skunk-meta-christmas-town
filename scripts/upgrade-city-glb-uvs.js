@@ -14,10 +14,18 @@ const MATERIAL_PBR_SET = {
   'Coco | wood-dark': 'wood',
   'Coco | wood-floor': 'wood',
   'Coco | carpet': 'fabric',
-  'Coco | VCol_PBR_Front_r36_m0': 'paving',
-  'Coco | VCol_PBR_Front_r80_m0': 'masonry',
-  'Coco | VCol_PBR_Front_r36_m100': 'paving',
-  'Coco | VCol_PBR_Front_r80_m100': 'masonry',
+  'Coco | VCol_PBR_Front_plaster_r80_m0': 'plaster',
+  'Coco | VCol_PBR_Front_paving_r80_m0': 'paving',
+  'Coco | VCol_PBR_Front_masonry_r80_m0': 'masonry',
+  'Coco | VCol_PBR_Front_plaster_r80_m100': 'plaster',
+  'Coco | VCol_PBR_Front_paving_r80_m100': 'paving',
+  'Coco | VCol_PBR_Front_masonry_r80_m100': 'masonry',
+  'Coco | VCol_PBR_Front_r80_m0_plaster': 'plaster',
+  'Coco | VCol_PBR_Front_r80_m0_paving': 'paving',
+  'Coco | VCol_PBR_Front_r80_m0_masonry': 'masonry',
+  'Coco | VCol_PBR_Front_r80_m100_plaster': 'plaster',
+  'Coco | VCol_PBR_Front_r80_m100_paving': 'paving',
+  'Coco | VCol_PBR_Front_r80_m100_masonry': 'masonry',
 };
 
 function decodeDraco(decModule, bytes, dracoAttrs) {
