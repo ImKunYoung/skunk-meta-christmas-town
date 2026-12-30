@@ -151,6 +151,7 @@ import {
   createPresenceCountdownController,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
   resolveOfflineReconnectPresence,
+  resolveOfflineReconnectProfile,
   resolvePresenceAutoMute,
   syncPresenceSummary,
 } from './presence.js';
@@ -610,6 +611,8 @@ export function createHudSession(bridge) {
   const presenceStatusSr = get('presence-status-sr');
   let selectedStatusDuration = 'none';
   let presenceDirtyOffline = false;
+  let profileDirtyOffline = false;
+  let profileSaveState = null;
   const hudStack = get('hud-stack');
   const hudStackScrollObserver = observeScrollableFocusability(hudStack);
   const cleanupHudStackScrollObserver = () => {
@@ -2984,6 +2987,11 @@ export function createHudSession(bridge) {
               markLocalActivity,
               sendPresenceStatus,
               sendProfileUpdate,
+              clearProfileSaveState: () => {
+                if (profileSaveState !== 'pending') {
+                  profileSaveState = null;
+                }
+              },
               announcePresenceStatus,
               announceProfileSaved,
               getSelf: () => self,
@@ -6797,7 +6805,9 @@ export function createHudSession(bridge) {
   }
 
   function updateProfileEditorUI() {
-    roomPopoverController?.updateProfileEditorControls(getLocalProfilePayload());
+    roomPopoverController?.updateProfileEditorControls(getLocalProfilePayload(), {
+      saveState: profileSaveState,
+    });
   }
 
   function applyProfileState(id, rawProfile) {
@@ -6814,7 +6824,7 @@ export function createHudSession(bridge) {
   }
 
   function sendProfileUpdate(rawProfile) {
-    if (!self) return;
+    if (!self) return null;
     const nextProfile = normalizeVisitorProfile(rawProfile);
     const prevProfile = normalizeVisitorProfile(self.profile);
     const changed = !visitorProfilesEqual(prevProfile, nextProfile);
@@ -6824,19 +6834,34 @@ export function createHudSession(bridge) {
       profileBio: nextProfile.bio,
       profileLinks: nextProfile.links,
     });
-    updateProfileEditorUI();
-    if (changed && socket?.readyState === WebSocket.OPEN) {
-      socket.send(
-        JSON.stringify({
-          type: 'profile',
-          profile: nextProfile,
-        }),
-      );
+    const socketOpen = socket?.readyState === WebSocket.OPEN;
+    if (socketOpen) {
+      if (changed || profileDirtyOffline) {
+        profileDirtyOffline = false;
+        socket.send(
+          JSON.stringify({
+            type: 'profile',
+            profile: nextProfile,
+          }),
+        );
+      }
+      profileSaveState = 'saved';
+    } else {
+      profileDirtyOffline = true;
+      profileSaveState = 'pending';
     }
+    updateProfileEditorUI();
+    return profileSaveState;
   }
 
-  function announceProfileSaved() {
-    announcer.announcePolite(t('profile.savedAnnounce'));
+  function announceProfileSaved(state = 'saved') {
+    const key =
+      state === 'pending'
+        ? 'profile.statusPendingSync'
+        : state === 'synced'
+          ? 'profile.statusSynced'
+          : 'profile.savedAnnounce';
+    announcer.announcePolite(t(key));
   }
 
   function applyPresenceState(id, status, afk, statusText, statusEmoji, statusExpiresAt) {
@@ -9494,6 +9519,12 @@ export function createHudSession(bridge) {
       presenceDirtyOffline,
       self,
     });
+    const preservedOfflineProfile = resolveOfflineReconnectProfile({
+      isReconnect,
+      isRoomSwitch,
+      profileDirtyOffline,
+      self,
+    });
     if (preservedOfflinePresence?.expired) {
       selectedStatusDuration = 'none';
     }
@@ -9547,7 +9578,9 @@ export function createHudSession(bridge) {
       sitting: Boolean(packet.self?.sitting),
       handRaised: Boolean(packet.self?.handRaised),
       handRaisedAt: normalizeHandRaisedAt(packet.self?.handRaised, packet.self?.handRaisedAt),
-      profile: isRoomSwitch ? preservedProfile : normalizeVisitorProfile(packet.self?.profile),
+      profile: isRoomSwitch
+        ? preservedProfile
+        : (preservedOfflineProfile ?? normalizeVisitorProfile(packet.self?.profile)),
     };
     invalidateMentionNamesCache();
     syncMegaphoneToggle();
@@ -9658,6 +9691,22 @@ export function createHudSession(bridge) {
       );
     } else if (isFreshArrival || isRoomSwitch) {
       presenceDirtyOffline = false;
+    }
+    if (preservedOfflineProfile && socket?.readyState === WebSocket.OPEN) {
+      profileDirtyOffline = false;
+      profileSaveState = 'synced';
+      socket.send(
+        JSON.stringify({
+          type: 'profile',
+          profile: self.profile,
+        }),
+      );
+      announceProfileSaved('synced');
+    } else if (isFreshArrival || isRoomSwitch) {
+      profileDirtyOffline = false;
+      if (isFreshArrival) {
+        profileSaveState = null;
+      }
     }
     getVoice()?.setQuietMode?.(quietMode);
     getVoice()?.setBlockedPeers?.(blockedPeers);
@@ -10001,6 +10050,8 @@ export function createHudSession(bridge) {
     invalidateMentionNamesCache();
     selectedStatusDuration = 'none';
     presenceDirtyOffline = false;
+    profileDirtyOffline = false;
+    profileSaveState = null;
     resetSessionState();
     eventCooldowns.clear();
     presenceAlertQueue.reset();

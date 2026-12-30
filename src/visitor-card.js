@@ -777,7 +777,7 @@ export function updateVisitorCardProfile(
   let changed = false;
 
   if (card.roleEl) {
-    const nextRole = profile.role;
+    const nextRole = hidePrivateFields ? '' : profile.role;
     const nextHidden = !nextRole;
     if (card.roleEl.textContent !== nextRole) {
       card.roleEl.textContent = nextRole;
@@ -832,6 +832,8 @@ export function updateVisitorCardProfile(
           anchor.setAttribute('target', '_blank');
           anchor.rel = 'noopener noreferrer';
           anchor.setAttribute('rel', 'noopener noreferrer');
+          anchor.title = link.url;
+          anchor.setAttribute('title', link.url);
           anchor.setAttribute(
             'aria-label',
             t('visitorCard.linkOpensNewTabAria', { label: link.label }),
@@ -839,15 +841,29 @@ export function updateVisitorCardProfile(
           const labelSpan = targetDoc.createElement('span');
           labelSpan.className = 'visitor-card-link-label';
           labelSpan.textContent = link.label;
+          let host = '';
+          try {
+            host = new URL(link.url).hostname.replace(/^www\./i, '');
+          } catch {
+            host = '';
+          }
+          const nodes = [labelSpan];
+          if (host) {
+            const hostSpan = targetDoc.createElement('span');
+            hostSpan.className = 'visitor-card-link-host';
+            hostSpan.textContent = `· ${host}`;
+            nodes.push(hostSpan);
+          }
           if (typeof createVoiceIcon === 'function') {
-            anchor.append(labelSpan, createVoiceIcon('icon-link', 'visitor-card-link-icon'));
+            nodes.push(createVoiceIcon('icon-link', 'visitor-card-link-icon'));
           } else {
             const arrowSpan = targetDoc.createElement('span');
             arrowSpan.className = 'visitor-card-link-icon';
             arrowSpan.setAttribute('aria-hidden', 'true');
             arrowSpan.textContent = '↗';
-            anchor.append(labelSpan, arrowSpan);
+            nodes.push(arrowSpan);
           }
+          anchor.append(...nodes);
           card.linksEl.append(anchor);
         }
       }
