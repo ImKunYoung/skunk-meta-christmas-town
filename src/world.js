@@ -17,6 +17,11 @@ import {
   overlays as overlayDefs,
 } from '../shared/navigation.js';
 import {
+  createAtmosphericFogUniforms,
+  SHARED_ATMOSPHERIC_FOG_UNIFORMS,
+  updateAtmosphericFogUniforms,
+} from './atmospheric-fog.js';
+import {
   clampCameraZoomDistance,
   clampLookSensitivity,
   clampPhotoFov,
@@ -58,6 +63,13 @@ const START_PITCH = 0.045;
 const THIRD_PERSON_DISTANCE = 3.5;
 const THIRD_PERSON_SIT_DISTANCE = 2.75;
 const THIRD_PERSON_SELFIE_DISTANCE = 2.55;
+
+export {
+  createAtmosphericFogUniforms,
+  SHARED_ATMOSPHERIC_FOG_UNIFORMS,
+  updateAtmosphericFogUniforms,
+};
+
 const GROUND_PICK_FLOOR_PADDING = 4;
 const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
@@ -2538,6 +2550,7 @@ export function createWorld(canvas, names, initialGraphics) {
             altitudeStrength: targetMood === 'outdoor' ? 1 : 0,
           };
       const fogStep = expSmoothingFactor(dt, 3.5);
+      updateAtmosphericFogUniforms(SHARED_ATMOSPHERIC_FOG_UNIFORMS, targetMood, fogStep, null);
       scene.fog.color.lerp(moodColor, fogStep);
       scene.fog.density += (fogTarget.density - scene.fog.density) * fogStep;
       altitudeFogStrength.value +=
