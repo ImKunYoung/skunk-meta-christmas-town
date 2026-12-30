@@ -97,7 +97,7 @@ const SHARED_MATERIAL_PRESETS = {
   'lantern-glow': {
     color: 0xffffff,
     emissive: 0xffffff,
-    emissiveIntensity: 1.4,
+    emissiveIntensity: 1.25,
     roughness: 0.25,
   },
 };
