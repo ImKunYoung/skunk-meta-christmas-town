@@ -752,6 +752,34 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
   const tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
   const polySample = { x: 0, n: 0, f: 0, dx: 0, dn: 0 };
   const slotMats = Array.from({ length: SLOT_ROOT + 1 }, () => new THREE.Matrix4());
+  let visitorCoords = new Float32Array(32 * 3);
+  let visitorCount = 0;
+
+  function packVisitor(x, north, floor) {
+    const needed = (visitorCount + 1) * 3;
+    if (needed > visitorCoords.length) {
+      let nextLen = visitorCoords.length;
+      while (nextLen < needed) nextLen *= 2;
+      const next = new Float32Array(nextLen);
+      next.set(visitorCoords);
+      visitorCoords = next;
+    }
+    const off = visitorCount * 3;
+    visitorCoords[off] = x;
+    visitorCoords[off + 1] = north;
+    visitorCoords[off + 2] = floor;
+    visitorCount += 1;
+  }
+
+  function packRemoteActor(actor) {
+    if (!actor) return;
+    const x = actor.x;
+    const y = actor.y;
+    const z = actor.z;
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+      packVisitor(x, -z, y);
+    }
+  }
 
   function dirClearance(x, north, floor, yaw, maxDist = 5) {
     const ux = -sin(yaw);
@@ -970,13 +998,41 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
     }
   }
 
-  function update(time, dt, camera, frameW, frameH, player = null, interactionDt = dt) {
+  function update(
+    time,
+    dt,
+    camera,
+    frameW,
+    frameH,
+    player = null,
+    interactionDt = dt,
+    remoteActors = null,
+  ) {
     if (disposed) return;
     batcher.beginFrame(camera);
     beginNameplateFrame();
     let movingMusicalMoved = false;
-    const hasPlayer = Number.isFinite(player?.x + player?.north + player?.floor);
     const interactDt = Number.isFinite(interactionDt) && interactionDt > 0 ? interactionDt : 0;
+
+    visitorCount = 0;
+    if (dt > 0) {
+      if (
+        player !== null &&
+        player !== undefined &&
+        Number.isFinite(player.x) &&
+        Number.isFinite(player.north) &&
+        Number.isFinite(player.floor)
+      ) {
+        packVisitor(player.x, player.north, player.floor);
+      }
+      if (
+        remoteActors &&
+        typeof remoteActors.forEach === 'function' &&
+        (remoteActors.size === undefined || remoteActors.size > 0)
+      ) {
+        remoteActors.forEach(packRemoteActor);
+      }
+    }
 
     if (!navInitialized && isIndexed()) {
       initNavigationPaths();
@@ -1027,40 +1083,54 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
           } else if (dt > 0) {
             let yielding = false;
             if (a.yieldTimer > 0) {
-              if (!hasPlayer || abs(player.floor - a.floor) > YIELD_FLOOR_TOL) {
+              let bestSq = Infinity;
+              let bestDx = 0;
+              let bestDn = 0;
+              for (let v = 0; v < visitorCount; v++) {
+                const off = v * 3;
+                if (abs(visitorCoords[off + 2] - a.floor) > YIELD_FLOOR_TOL) continue;
+                const pdx = visitorCoords[off] - a.x;
+                const pdn = visitorCoords[off + 1] - a.north;
+                const pdSq = pdx * pdx + pdn * pdn;
+                if (pdSq <= YIELD_EXIT_DIST_SQ && pdSq < bestSq) {
+                  bestSq = pdSq;
+                  bestDx = pdx;
+                  bestDn = pdn;
+                }
+              }
+              if (bestSq === Infinity) {
                 a.yieldTimer = 0;
               } else {
-                const pdx = player.x - a.x;
-                const pdn = player.north - a.north;
-                const pdSq = pdx * pdx + pdn * pdn;
-                if (pdSq > YIELD_EXIT_DIST_SQ) {
-                  a.yieldTimer = 0;
+                a.yieldTimer = decTimer(a.yieldTimer, dt);
+                if (a.yieldTimer <= 0) {
+                  a.yieldCooldown = YIELD_COOLDOWN;
                 } else {
-                  a.yieldTimer = decTimer(a.yieldTimer, dt);
-                  if (a.yieldTimer <= 0) {
-                    a.yieldCooldown = YIELD_COOLDOWN;
-                  } else {
-                    if (pdSq > 1e-6) a.yieldYaw = -atan2(pdx, pdn);
-                    yielding = true;
+                  if (bestSq > 1e-6) a.yieldYaw = -atan2(bestDx, bestDn);
+                  yielding = true;
+                }
+              }
+            } else if (visitorCount > 0 && a.yieldCooldown <= 0) {
+              let bestSq = Infinity;
+              let bestYaw = a.yaw;
+              for (let v = 0; v < visitorCount; v++) {
+                const off = v * 3;
+                if (abs(visitorCoords[off + 2] - a.floor) > YIELD_FLOOR_TOL) continue;
+                const pdx = visitorCoords[off] - a.x;
+                const pdn = visitorCoords[off + 1] - a.north;
+                const pdSq = pdx * pdx + pdn * pdn;
+                if (pdSq <= YIELD_CONE_DIST_SQ && pdSq < bestSq) {
+                  const toVisitorYaw = pdSq > 1e-6 ? -atan2(pdx, pdn) : a.yaw;
+                  const relYaw = shortestAngleDiff(toVisitorYaw, a.yaw);
+                  if (pdSq <= YIELD_NEAR_DIST_SQ || abs(relYaw) <= YIELD_CONE_HALF_ANGLE) {
+                    bestSq = pdSq;
+                    bestYaw = toVisitorYaw;
                   }
                 }
               }
-            } else if (
-              hasPlayer &&
-              a.yieldCooldown <= 0 &&
-              abs(player.floor - a.floor) <= YIELD_FLOOR_TOL
-            ) {
-              const pdx = player.x - a.x;
-              const pdn = player.north - a.north;
-              const pdSq = pdx * pdx + pdn * pdn;
-              if (pdSq <= YIELD_CONE_DIST_SQ) {
-                const toPlayerYaw = pdSq > 1e-6 ? -atan2(pdx, pdn) : a.yaw;
-                const relYaw = shortestAngleDiff(toPlayerYaw, a.yaw);
-                if (pdSq <= YIELD_NEAR_DIST_SQ || abs(relYaw) <= YIELD_CONE_HALF_ANGLE) {
-                  a.yieldTimer = YIELD_DURATION;
-                  a.yieldYaw = toPlayerYaw;
-                  yielding = true;
-                }
+              if (bestSq < Infinity) {
+                a.yieldTimer = YIELD_DURATION;
+                a.yieldYaw = bestYaw;
+                yielding = true;
               }
             }
 
@@ -1253,25 +1323,38 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
                 : sin(time * 0.9 + a.stride) * 0.24;
               a.yaw += shortestAngleDiff(a.baseYaw + swayAngle, a.yaw) * idleYawLerp;
             }
-            let trackedPlayer = false;
-            if (hasPlayer && abs(player.floor - a.floor) <= 1.6) {
-              const pdx = player.x - a.x;
-              const pdn = player.north - a.north;
-              const pdSq = pdx * pdx + pdn * pdn;
-              if (pdSq >= 0.04 && pdSq <= 42.25) {
-                const relYaw = shortestAngleDiff(-atan2(pdx, pdn), a.yaw);
-                if (abs(relYaw) <= 1.57) {
-                  targetHeadYaw = clamp(relYaw, -0.65, 0.65);
-                  targetHeadPitch = clamp(
-                    atan2(player.floor - a.floor + 0.26, sqrt(pdSq)) + instrumentWaveNod,
-                    -0.25,
-                    0.32,
-                  );
-                  trackedPlayer = true;
+            let trackedVisitor = false;
+            if (visitorCount > 0) {
+              let bestSq = Infinity;
+              let bestRelYaw = 0;
+              let bestFloorDiff = 0;
+              for (let v = 0; v < visitorCount; v++) {
+                const off = v * 3;
+                const floorDiff = visitorCoords[off + 2] - a.floor;
+                if (abs(floorDiff) > 1.6) continue;
+                const pdx = visitorCoords[off] - a.x;
+                const pdn = visitorCoords[off + 1] - a.north;
+                const pdSq = pdx * pdx + pdn * pdn;
+                if (pdSq >= 0.04 && pdSq <= 42.25 && pdSq < bestSq) {
+                  const relYaw = shortestAngleDiff(-atan2(pdx, pdn), a.yaw);
+                  if (abs(relYaw) <= 1.57) {
+                    bestSq = pdSq;
+                    bestRelYaw = relYaw;
+                    bestFloorDiff = floorDiff;
+                  }
                 }
               }
+              if (bestSq < Infinity) {
+                targetHeadYaw = clamp(bestRelYaw, -0.65, 0.65);
+                targetHeadPitch = clamp(
+                  atan2(bestFloorDiff + 0.26, sqrt(bestSq)) + instrumentWaveNod,
+                  -0.25,
+                  0.32,
+                );
+                trackedVisitor = true;
+              }
             }
-            if (!trackedPlayer) {
+            if (!trackedVisitor) {
               if (dwellT > 0) {
                 targetHeadYaw = sin(dwellT * 2.2 + a.stride) * 0.38;
                 targetHeadPitch = sin(dwellT * 1.4 + a.stride) * 0.06 + instrumentWaveNod;
