@@ -982,6 +982,56 @@
   margin-left: 6px;
   vertical-align: middle;
 }
+.map-detail-quote-stepper {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-top: 4px;
+  border-top: 1px solid #534434;
+}
+.map-detail-quote-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.map-detail-quote-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #d8c3ad;
+}
+.map-detail-quote-counter {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #ffc174;
+  font-variant-numeric: tabular-nums;
+}
+.map-detail-quote-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.map-quote-btn {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--input-border);
+  background: #2f2737;
+  color: #ebdef4;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.map-quote-btn:hover {
+  background: #3c3148;
+  border-color: #ffc174;
+  color: #ffdc9e;
+}
 .map-detail-actions {
   display: flex;
   align-items: center;
@@ -1338,6 +1388,11 @@
 .journal-toggle input {
   accent-color: #f59e0b;
   margin: 0;
+}
+.journal-toggle-icon {
+  color: #ffc174;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .sidebar-scroll {
@@ -1772,6 +1827,13 @@ html[lang="ko"] .journal-item-title {
   .journal-toggle input[type="checkbox"] {
     width: 20px;
     height: 20px;
+  }
+  .map-quote-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-size: 13px;
   }
   .sidebar-items {
     gap: var(--touch-gap);

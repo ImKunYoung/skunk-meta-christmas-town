@@ -40,10 +40,10 @@ import {
   setLocale,
   t,
 } from '../src/i18n.js';
-import { districtOf } from '../src/journal.js';
+import { districtOf, RESIDENT_OTHER_DISTRICT_KEY } from '../src/journal.js';
 import { buildMapGeometry } from '../src/map-geometry.js';
 import { isMusicalPerformer, resolveNpcSoundCategory } from '../src/npc-performers.js';
-import { matchesAlebrijeSearch } from '../src/search.js';
+import { matchesAlebrijeSearch, matchesNpcSearch } from '../src/search.js';
 import { worldCounts } from './helpers/world-manifest.js';
 
 function createMockElement(tagName, { id = '', ns = null } = {}) {
@@ -321,6 +321,14 @@ function setupDistrictMapHarness({
   register('h3', 'map-detail-title');
   register('div', 'map-detail-meta');
   register('p', 'map-detail-extra');
+  const detailQuoteStepper = register('div', 'map-detail-quote-stepper');
+  detailQuoteStepper.hidden = true;
+  const detailQuoteTag = register('span', 'map-detail-quote-tag');
+  const detailQuoteCounter = register('span', 'map-detail-quote-counter');
+  const detailQuotePrev = register('button', 'map-detail-quote-prev');
+  const detailQuoteNext = register('button', 'map-detail-quote-next');
+  detailQuoteStepper.append(detailQuoteTag, detailQuoteCounter, detailQuotePrev, detailQuoteNext);
+  detailCard.append(detailQuoteStepper);
   register('button', 'map-detail-warp');
   const detailCopyLink = register('button', 'map-detail-copy-link');
   detailCopyLink.hidden = true;
@@ -365,6 +373,10 @@ function setupDistrictMapHarness({
   register('button', 'journal-view-npcs');
   register('button', 'journal-view-alebrijes');
   register('select', 'journal-district-filter');
+  const performersToggle = register('label', 'journal-performers-toggle');
+  performersToggle.hidden = true;
+  const performersOnlyInput = register('input', 'journal-performers-only');
+  performersToggle.append(performersOnlyInput);
   register('input', 'journal-undiscovered-only');
   register('div', 'journal-list');
   register('div', 'modal-visitors-list');
@@ -4008,6 +4020,233 @@ test('District Map clusters overlapping Street-tier resident pins, opens #map-pi
     );
   } finally {
     setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('matchesNpcSearch indexes all 6 musical instruments and EN/KO performer keywords without loading dialogue', () => {
+  registerNpcDialogue(null);
+  try {
+    const enriched = npcs.map((n) => {
+      const home = n.path?.[0] ?? [0, 0, n.floor ?? 0];
+      return {
+        ...n,
+        district: districtOf(home[0] ?? 0, home[1] ?? 0, n.floor ?? home[2] ?? 0),
+      };
+    });
+    const expectedCounts = [
+      ['guitar', 14],
+      ['maracas', 9],
+      ['violin', 7],
+      ['trumpet', 5],
+      ['accordion', 5],
+      ['singer', 4],
+      ['performer', 44],
+      ['바이올린', 7],
+      ['음악가', 44],
+    ];
+    for (const [query, expected] of expectedCounts) {
+      const matches = enriched.filter((npc) => matchesNpcSearch(npc, query));
+      assert.equal(
+        matches.length,
+        expected,
+        `expected matchesNpcSearch("${query}") to return ${expected} residents, got ${matches.length}`,
+      );
+    }
+  } finally {
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
+  }
+});
+
+test('Residents Performers filter, grouped district dropdown, and met resident quote stepper work end to end', async () => {
+  const metNpcs = new Set(['npc-hector']);
+  const loadCalls = [];
+  const pendingLoads = [];
+  const announcements = [];
+
+  registerNpcDialogue(null);
+  const harness = setupDistrictMapHarness({
+    metNpcs,
+    announcer: {
+      announce(msg, opts) {
+        announcements.push({ msg, opts });
+      },
+    },
+    loadNpcDialogue: (locale) => {
+      loadCalls.push(locale);
+      return new Promise((resolve) => {
+        pendingLoads.push({ locale, resolve });
+      });
+    },
+  });
+  const { map, byId } = harness;
+
+  try {
+    map.open({ tab: 'journal' });
+
+    const performersToggle = byId.get('journal-performers-toggle');
+    const performersCheckbox = byId.get('journal-performers-only');
+    const districtSelect = byId.get('journal-district-filter');
+    const undiscoveredCheckbox = byId.get('journal-undiscovered-only');
+    const searchInput = byId.get('map-search');
+
+    // Performers toggle is hidden on non-Residents subtabs
+    assert.equal(performersToggle.hidden, true, 'Performers toggle must be hidden on Landmarks');
+    byId.get('journal-view-events').dispatchEvent({ type: 'click' });
+    assert.equal(performersToggle.hidden, true, 'Performers toggle must be hidden on Events');
+    byId.get('journal-view-alebrijes').dispatchEvent({ type: 'click' });
+    assert.equal(performersToggle.hidden, true, 'Performers toggle must be hidden on Alebrijes');
+
+    // Switching to Residents reveals Performers toggle and populates compact grouped districts
+    byId.get('journal-view-npcs').dispatchEvent({ type: 'click' });
+    assert.equal(performersToggle.hidden, false, 'Performers toggle must show on Residents');
+
+    const optionValues = districtSelect.children.map((opt) => opt.value);
+    assert.ok(
+      optionValues.length <= 35,
+      `expected compact grouped district dropdown (<=35 options), got ${optionValues.length}`,
+    );
+    assert.ok(
+      optionValues.includes(RESIDENT_OTHER_DISTRICT_KEY),
+      'expected grouped fallback bucket in Residents district dropdown',
+    );
+
+    // Selecting Performers isolates exactly the 44 musical performers
+    performersCheckbox.checked = true;
+    performersCheckbox.dispatchEvent({ type: 'change' });
+    const performerRows = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    assert.equal(performerRows.length, 44, 'Performers toggle must show exactly 44 performers');
+
+    // Combines cleanly with Undiscovered (Héctor is met, so 43 remain)
+    undiscoveredCheckbox.checked = true;
+    undiscoveredCheckbox.dispatchEvent({ type: 'change' });
+    assert.equal(
+      byId.get('journal-list').querySelectorAll('.journal-item-btn').length,
+      43,
+      'Performers + Undiscovered must exclude met Héctor',
+    );
+
+    // Combines cleanly with search ("trumpet" -> 5 unmet trumpeters)
+    searchInput.value = 'trumpet';
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.equal(
+      byId.get('journal-list').querySelectorAll('.journal-item-btn').length,
+      5,
+      'Performers + Undiscovered + "trumpet" search must match 5 trumpeters',
+    );
+
+    // Reset filters and verify grouped district dropdown filters accurately
+    searchInput.value = '';
+    searchInput.dispatchEvent({ type: 'input' });
+    performersCheckbox.checked = false;
+    performersCheckbox.dispatchEvent({ type: 'change' });
+    undiscoveredCheckbox.checked = false;
+    undiscoveredCheckbox.dispatchEvent({ type: 'change' });
+
+    districtSelect.value = RESIDENT_OTHER_DISTRICT_KEY;
+    districtSelect.dispatchEvent({ type: 'change' });
+    const otherRows = byId.get('journal-list').querySelectorAll('.journal-item-btn');
+    assert.ok(otherRows.length > 0 && otherRows.length < npcs.length);
+
+    districtSelect.value = 'all';
+    districtSelect.dispatchEvent({ type: 'change' });
+
+    // Unmet resident: 0 dialogue fetches, quote stepper hidden
+    const stepper = byId.get('map-detail-quote-stepper');
+    const quoteTag = byId.get('map-detail-quote-tag');
+    const quoteCounter = byId.get('map-detail-quote-counter');
+    const quotePrev = byId.get('map-detail-quote-prev');
+    const quoteNext = byId.get('map-detail-quote-next');
+    const detailExtra = byId.get('map-detail-extra');
+
+    const unmetNpc = npcs.find((n) => n.id !== 'npc-hector');
+    const unmetRow = byId
+      .get('journal-list')
+      .querySelectorAll('.journal-item-btn')
+      .find((btn) =>
+        btn.querySelector('.journal-item-title')?.textContent?.startsWith(unmetNpc.name),
+      );
+    assert.ok(unmetRow);
+    unmetRow.dispatchEvent({ type: 'click' });
+    assert.equal(loadCalls.length, 0, 'unmet resident must not call loadNpcDialogue');
+    assert.equal(stepper.hidden, true, 'quote stepper must stay hidden for unmet resident');
+
+    // Met resident (Héctor): lazy-loads EN dialogue, reveals 1 / 7 quote stepper
+    const hectorRow = byId
+      .get('journal-list')
+      .querySelectorAll('.journal-item-btn')
+      .find((btn) => btn.querySelector('.journal-item-title')?.textContent?.startsWith('Héctor'));
+    assert.ok(hectorRow);
+    hectorRow.dispatchEvent({ type: 'click' });
+    assert.deepEqual(loadCalls, ['en']);
+    assert.equal(stepper.hidden, true, 'stepper stays hidden until dialogue chunk resolves');
+
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    pendingLoads[0].resolve(NPC_DIALOGUE_EN);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(stepper.hidden, false, 'stepper must appear once met resident dialogue loads');
+    assert.equal(quoteCounter.textContent, '1 / 7');
+    assert.equal(quoteTag.textContent, t('map.quoteTagCore'));
+    assert.ok(detailExtra.textContent.includes(NPC_DIALOGUE_EN['npc-hector'].lines[0]));
+
+    // Step forward through all 7 quotes, keeping focus on Next button and announcing politely
+    quoteNext.focus();
+    const expectedQuotes = [
+      [NPC_DIALOGUE_EN['npc-hector'].lines[1], '2 / 7', 'map.quoteTagCore'],
+      [NPC_DIALOGUE_EN['npc-hector'].lines[2], '3 / 7', 'map.quoteTagCore'],
+      [NPC_DIALOGUE_EN['npc-hector'].context.repeat, '4 / 7', 'map.quoteTagRepeat'],
+      [NPC_DIALOGUE_EN['npc-hector'].context.district, '5 / 7', 'map.quoteTagDistrict'],
+      [NPC_DIALOGUE_EN['npc-hector'].context.discovered, '6 / 7', 'map.quoteTagDiscovered'],
+      [NPC_DIALOGUE_EN['npc-hector'].context.alebrije, '7 / 7', 'map.quoteTagAlebrije'],
+      [NPC_DIALOGUE_EN['npc-hector'].lines[0], '1 / 7', 'map.quoteTagCore'],
+    ];
+    for (const [text, counter, tagKey] of expectedQuotes) {
+      quoteNext.dispatchEvent({ type: 'click' });
+      assert.ok(detailExtra.textContent.includes(text));
+      assert.equal(quoteCounter.textContent, counter);
+      assert.equal(quoteTag.textContent, t(tagKey));
+      assert.equal(
+        document.activeElement,
+        quoteNext,
+        'focus must stay on Next button across steps',
+      );
+      assert.equal(announcements.at(-1)?.opts?.dedupeKey, 'map-npc-quote');
+    }
+
+    // Step backward wraps from 1 / 7 to 7 / 7
+    quotePrev.focus();
+    quotePrev.dispatchEvent({ type: 'click' });
+    assert.equal(quoteCounter.textContent, '7 / 7');
+    assert.equal(quoteTag.textContent, t('map.quoteTagAlebrije'));
+    assert.equal(document.activeElement, quotePrev, 'focus must stay on Previous button');
+
+    // Locale switch to KO resets quote index safely, hides stepper while loading, and updates in place on resolve
+    setLocale('ko');
+    map.refreshLocale();
+    assert.deepEqual(loadCalls, ['en', 'ko']);
+    assert.equal(stepper.hidden, true, 'stepper must hide while KO dialogue chunk is loading');
+    assert.equal(
+      detailExtra.textContent.includes(NPC_DIALOGUE_EN['npc-hector'].context.alebrije),
+      false,
+      'stale EN quote must not remain visible after switching to KO',
+    );
+
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
+    pendingLoads[1].resolve(NPC_DIALOGUE_KO);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(stepper.hidden, false);
+    assert.equal(quoteCounter.textContent, t('map.quoteCounter', { index: 1, total: 7 }));
+    assert.equal(quoteTag.textContent, t('map.quoteTagCore'));
+    assert.ok(detailExtra.textContent.includes(NPC_DIALOGUE_KO['npc-hector'].lines[0]));
+  } finally {
+    setLocale('en');
+    registerNpcDialogue('en', NPC_DIALOGUE_EN);
+    registerNpcDialogue('ko', NPC_DIALOGUE_KO);
     harness.cleanup();
   }
 });

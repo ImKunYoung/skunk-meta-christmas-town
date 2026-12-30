@@ -5,7 +5,17 @@ import {
   localizeRegion,
   localizeSpot,
   localizeStation,
+  t,
 } from './i18n-core.js';
+import { isMusicalPerformer, resolveNpcSoundCategory } from './npc-performers.js';
+
+const PERFORMER_KEYWORDS = ['performer', 'musician', '음악가', '연주자'];
+const SINGER_KEYWORDS = ['vocals', '가수', '보컬'];
+
+function localizedMessageField(key, locale) {
+  const value = t(key, null, locale);
+  return value && value !== key ? value : '';
+}
 
 export function normalizeSearchQuery(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -66,14 +76,34 @@ export function matchesNpcSearch(npc, query) {
   if (!normalizeSearchQuery(query)) return true;
   const en = localizeNpc(npc, 'en');
   const ko = localizeNpc(npc, 'ko');
-  return matchesSearchFields(query, [
+  const soundCategory = resolveNpcSoundCategory(npc);
+  const fields = [
     npc?.name,
     en?.name,
     en?.role,
     ko?.name,
     ko?.role,
     ...districtSearchFields(npc?.district),
-  ]);
+  ];
+  if (soundCategory) {
+    const soundKey = `map.residentSound.${soundCategory}`;
+    fields.push(
+      soundCategory,
+      localizedMessageField(soundKey, 'en'),
+      localizedMessageField(soundKey, 'ko'),
+    );
+    if (soundCategory === 'singer') {
+      fields.push(...SINGER_KEYWORDS);
+    }
+  }
+  if (isMusicalPerformer(npc)) {
+    fields.push(
+      ...PERFORMER_KEYWORDS,
+      localizedMessageField('map.residentPerformerBadgeAria', 'en'),
+      localizedMessageField('map.residentPerformerBadgeAria', 'ko'),
+    );
+  }
+  return matchesSearchFields(query, fields);
 }
 
 export function matchesAlebrijeSearch(alebrije, query) {
