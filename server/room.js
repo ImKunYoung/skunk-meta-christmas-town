@@ -4613,17 +4613,117 @@ export function attachRoom(http, publicOrigin, options = {}) {
       send(socket, JSON.stringify({ type: 'chat_error', code, ...extra, message }));
     }
 
-    function sendRingRejected(socket, targetId, reason, retryAfterMs) {
-      const payload = { type: 'ring_rejected', targetId, reason };
+    function sendPeerAlertRejected(socket, type, targetId, reason, retryAfterMs) {
+      const payload = { type, targetId, reason };
       if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
       send(socket, JSON.stringify(payload));
     }
 
-    function sendFollowInviteRejected(socket, targetId, reason, retryAfterMs) {
-      const payload = { type: 'follow_invite_rejected', targetId, reason };
-      if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
-      send(socket, JSON.stringify(payload));
+    function handlePeerAlert(socket, peer, message, config) {
+      const {
+        type,
+        sentType,
+        rejectedType,
+        globalCooldownMs,
+        targetCooldownMs,
+        globalAtKey,
+        targetsAtKey,
+        checkSenderAvailable,
+        onBeforeDeliver,
+        extraSentFields,
+      } = config;
+      const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+      if (!targetId || targetId === peer.player.id) {
+        sendPeerAlertRejected(socket, rejectedType, targetId, 'invalid_target');
+        return;
+      }
+      if (checkSenderAvailable && !checkSenderAvailable(peer)) {
+        sendPeerAlertRejected(socket, rejectedType, targetId, 'sender_unavailable');
+        return;
+      }
+      const target = findPeerById(targetId);
+      if (!target || target.socket.readyState !== WebSocket.OPEN) {
+        sendPeerAlertRejected(socket, rejectedType, targetId, 'player_not_found');
+        return;
+      }
+      if (!isPeerAvailableTo(target.peer, peer.player.id) || peer.blockedIds.has(targetId)) {
+        sendPeerAlertRejected(socket, rejectedType, targetId, 'target_unavailable');
+        return;
+      }
+      const now = performance.now();
+      const targetsAt = peer[targetsAtKey];
+      const lastTargetAt = targetsAt.get(targetId) ?? -Infinity;
+      const targetRemaining = targetCooldownMs - (now - lastTargetAt);
+      const globalRemaining = globalCooldownMs - (now - peer[globalAtKey]);
+      const remaining = Math.max(targetRemaining, globalRemaining);
+      if (remaining > 0) {
+        sendPeerAlertRejected(socket, rejectedType, targetId, 'cooldown', Math.ceil(remaining));
+        return;
+      }
+      peer[globalAtKey] = now;
+      targetsAt.set(targetId, now);
+      if (targetsAt.size > MAX_RING_TARGET_TRACKED) {
+        for (const [trackedId, ts] of targetsAt) {
+          if (now - ts >= targetCooldownMs) targetsAt.delete(trackedId);
+        }
+      }
+      if (onBeforeDeliver) {
+        onBeforeDeliver(peer, target, now);
+      }
+      send(
+        target.socket,
+        JSON.stringify({
+          type,
+          fromId: peer.player.id,
+          fromName: peer.player.name,
+          fromColor: peer.player.color,
+          x: peer.player.x,
+          north: peer.player.north,
+          floor: peer.player.floor,
+        }),
+      );
+      send(
+        socket,
+        JSON.stringify({
+          type: sentType,
+          targetId: target.peer.player.id,
+          targetName: target.peer.player.name,
+          ...extraSentFields,
+        }),
+      );
     }
+
+    const ringAlertConfig = {
+      type: 'ring',
+      sentType: 'ring_sent',
+      rejectedType: 'ring_rejected',
+      globalCooldownMs: ringGlobalCooldownMs,
+      targetCooldownMs: ringTargetCooldownMs,
+      globalAtKey: 'ringGlobalAt',
+      targetsAtKey: 'ringTargetsAt',
+    };
+
+    const followInviteAlertConfig = {
+      type: 'follow_invite',
+      sentType: 'follow_invite_sent',
+      rejectedType: 'follow_invite_rejected',
+      globalCooldownMs: followInviteGlobalCooldownMs,
+      targetCooldownMs: followInviteTargetCooldownMs,
+      globalAtKey: 'followInviteGlobalAt',
+      targetsAtKey: 'followInviteTargetsAt',
+      checkSenderAvailable: isPeerInviteAvailable,
+      onBeforeDeliver(senderPeer, target, now) {
+        target.peer.receivedFollowInvitesAt.set(senderPeer.player.id, now);
+        if (target.peer.receivedFollowInvitesAt.size > MAX_RING_TARGET_TRACKED) {
+          for (const [trackedId, ts] of target.peer.receivedFollowInvitesAt) {
+            if (now - ts >= followInviteResponseTtlMs) {
+              target.peer.receivedFollowInvitesAt.delete(trackedId);
+            }
+          }
+        }
+      },
+      extraSentFields: { cooldownMs: followInviteTargetCooldownMs },
+    };
 
     function sendGatherRejected(socket, reason, retryAfterMs) {
       const payload = { type: 'gather_rejected', reason };
@@ -7736,123 +7836,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'ring') {
-        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
-        if (!targetId || targetId === peer.player.id) {
-          sendRingRejected(socket, targetId, 'invalid_target');
-          return;
-        }
-        const target = findPeerById(targetId);
-        if (!target || target.socket.readyState !== WebSocket.OPEN) {
-          sendRingRejected(socket, targetId, 'player_not_found');
-          return;
-        }
-        if (!isPeerAvailableTo(target.peer, peer.player.id) || peer.blockedIds.has(targetId)) {
-          sendRingRejected(socket, targetId, 'target_unavailable');
-          return;
-        }
-        const now = performance.now();
-        const lastTargetAt = peer.ringTargetsAt.get(targetId) ?? -Infinity;
-        const targetRemaining = ringTargetCooldownMs - (now - lastTargetAt);
-        const globalRemaining = ringGlobalCooldownMs - (now - peer.ringGlobalAt);
-        const remaining = Math.max(targetRemaining, globalRemaining);
-        if (remaining > 0) {
-          sendRingRejected(socket, targetId, 'cooldown', Math.ceil(remaining));
-          return;
-        }
-        peer.ringGlobalAt = now;
-        peer.ringTargetsAt.set(targetId, now);
-        if (peer.ringTargetsAt.size > MAX_RING_TARGET_TRACKED) {
-          for (const [trackedId, ts] of peer.ringTargetsAt) {
-            if (now - ts >= ringTargetCooldownMs) peer.ringTargetsAt.delete(trackedId);
-          }
-        }
-        send(
-          target.socket,
-          JSON.stringify({
-            type: 'ring',
-            fromId: peer.player.id,
-            fromName: peer.player.name,
-            fromColor: peer.player.color,
-            x: peer.player.x,
-            north: peer.player.north,
-            floor: peer.player.floor,
-          }),
-        );
-        send(
-          socket,
-          JSON.stringify({
-            type: 'ring_sent',
-            targetId: target.peer.player.id,
-            targetName: target.peer.player.name,
-          }),
-        );
+        handlePeerAlert(socket, peer, message, ringAlertConfig);
       }
       if (message.type === 'follow_invite') {
-        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
-        if (!targetId || targetId === peer.player.id) {
-          sendFollowInviteRejected(socket, targetId, 'invalid_target');
-          return;
-        }
-        if (!isPeerInviteAvailable(peer)) {
-          sendFollowInviteRejected(socket, targetId, 'sender_unavailable');
-          return;
-        }
-        const target = findPeerById(targetId);
-        if (!target || target.socket.readyState !== WebSocket.OPEN) {
-          sendFollowInviteRejected(socket, targetId, 'player_not_found');
-          return;
-        }
-        if (!isPeerAvailableTo(target.peer, peer.player.id) || peer.blockedIds.has(targetId)) {
-          sendFollowInviteRejected(socket, targetId, 'target_unavailable');
-          return;
-        }
-        const now = performance.now();
-        const lastTargetAt = peer.followInviteTargetsAt.get(targetId) ?? -Infinity;
-        const targetRemaining = followInviteTargetCooldownMs - (now - lastTargetAt);
-        const globalRemaining = followInviteGlobalCooldownMs - (now - peer.followInviteGlobalAt);
-        const remaining = Math.max(targetRemaining, globalRemaining);
-        if (remaining > 0) {
-          sendFollowInviteRejected(socket, targetId, 'cooldown', Math.ceil(remaining));
-          return;
-        }
-        peer.followInviteGlobalAt = now;
-        peer.followInviteTargetsAt.set(targetId, now);
-        if (peer.followInviteTargetsAt.size > MAX_RING_TARGET_TRACKED) {
-          for (const [trackedId, ts] of peer.followInviteTargetsAt) {
-            if (now - ts >= followInviteTargetCooldownMs) {
-              peer.followInviteTargetsAt.delete(trackedId);
-            }
-          }
-        }
-        target.peer.receivedFollowInvitesAt.set(peer.player.id, now);
-        if (target.peer.receivedFollowInvitesAt.size > MAX_RING_TARGET_TRACKED) {
-          for (const [trackedId, ts] of target.peer.receivedFollowInvitesAt) {
-            if (now - ts >= followInviteResponseTtlMs) {
-              target.peer.receivedFollowInvitesAt.delete(trackedId);
-            }
-          }
-        }
-        send(
-          target.socket,
-          JSON.stringify({
-            type: 'follow_invite',
-            fromId: peer.player.id,
-            fromName: peer.player.name,
-            fromColor: peer.player.color,
-            x: peer.player.x,
-            north: peer.player.north,
-            floor: peer.player.floor,
-          }),
-        );
-        send(
-          socket,
-          JSON.stringify({
-            type: 'follow_invite_sent',
-            targetId: target.peer.player.id,
-            targetName: target.peer.player.name,
-            cooldownMs: followInviteTargetCooldownMs,
-          }),
-        );
+        handlePeerAlert(socket, peer, message, followInviteAlertConfig);
       }
       if (message.type === 'follow_invite_response') {
         const fromId = typeof message.fromId === 'string' ? message.fromId.trim() : '';

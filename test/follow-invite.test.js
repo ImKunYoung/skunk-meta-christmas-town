@@ -208,6 +208,65 @@ test('server follow_invite delivers to target only for non-host visitors, enforc
   carol.ws.close();
 });
 
+test('ring and follow_invite keep independent cooldowns and enforce sender_unavailable between invalid_target and player_not_found', async (tc) => {
+  const { origin } = await startRoomServer(tc, {
+    ringGlobalCooldownMs: 400,
+    ringTargetCooldownMs: 800,
+    followInviteGlobalCooldownMs: 400,
+    followInviteTargetCooldownMs: 800,
+  });
+  const alice = await joinRoomClient(tc, origin, 'Marisol');
+  const bob = await joinRoomClient(tc, origin, 'Mateo');
+
+  // Sending a ring must not trigger follow_invite global or target cooldown
+  alice.send({ type: 'ring', targetId: bob.welcome.self.id });
+  const ringSent = await alice.nextPacket('ring_sent');
+  assert.equal(ringSent.targetId, bob.welcome.self.id);
+  assert.equal('cooldownMs' in ringSent, false);
+  await bob.nextPacket('ring');
+
+  alice.send({ type: 'follow_invite', targetId: bob.welcome.self.id });
+  const inviteSent = await alice.nextPacket('follow_invite_sent');
+  assert.equal(inviteSent.targetId, bob.welcome.self.id);
+  assert.equal(inviteSent.cooldownMs, 800);
+  await bob.nextPacket('follow_invite');
+
+  // Conversely, sending a follow_invite must not trigger ring global or target cooldown
+  bob.send({ type: 'follow_invite', targetId: alice.welcome.self.id });
+  await bob.nextPacket('follow_invite_sent');
+  await alice.nextPacket('follow_invite');
+
+  bob.send({ type: 'ring', targetId: alice.welcome.self.id });
+  await bob.nextPacket('ring_sent');
+  await alice.nextPacket('ring');
+
+  // Both cooldowns remain active independently for their own alert types
+  alice.send({ type: 'ring', targetId: bob.welcome.self.id });
+  assert.equal((await alice.nextPacket('ring_rejected')).reason, 'cooldown');
+  alice.send({ type: 'follow_invite', targetId: bob.welcome.self.id });
+  assert.equal((await alice.nextPacket('follow_invite_rejected')).reason, 'cooldown');
+
+  // For follow_invite, sender_unavailable runs after invalid_target and before player_not_found
+  alice.send({ type: 'quiet_mode', enabled: true });
+  await bob.nextPacket('quiet_mode');
+
+  alice.send({ type: 'follow_invite', targetId: alice.welcome.self.id });
+  assert.equal((await alice.nextPacket('follow_invite_rejected')).reason, 'invalid_target');
+
+  alice.send({ type: 'follow_invite', targetId: '   ' });
+  assert.equal((await alice.nextPacket('follow_invite_rejected')).reason, 'invalid_target');
+
+  alice.send({ type: 'follow_invite', targetId: 'missing-peer' });
+  assert.equal((await alice.nextPacket('follow_invite_rejected')).reason, 'sender_unavailable');
+
+  // Ring does not enforce sender_unavailable for Quiet/Busy senders
+  alice.send({ type: 'ring', targetId: 'missing-peer' });
+  assert.equal((await alice.nextPacket('ring_rejected')).reason, 'player_not_found');
+
+  alice.ws.close();
+  bob.ws.close();
+});
+
 test('createFollowInviteController handles opt-in Follow, Jump to, Decline, and sender going Busy/Quiet/offline before acceptance', () => {
   setLocale('en');
   const sentPackets = [];
