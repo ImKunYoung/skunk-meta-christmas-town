@@ -1678,3 +1678,262 @@ test('transcript drawer reconciles rows on peer mute/block sync and rebuilds loc
   assert.equal(drawerList.children.length, 1);
   assert.equal(drawerList.children[0].dataset.peerId, 'p1');
 });
+
+test('shouldIgnoreWorldWheelTarget excludes visible #voice-transcript-drawer and #voice-transcript-list', async () => {
+  const { shouldIgnoreWorldWheelTarget } = await import('../src/hud-session.js');
+
+  const drawerChild = {};
+  const listChild = {};
+  const outsideNode = {};
+  const voiceTranscriptDrawer = {
+    hidden: false,
+    contains: (target) =>
+      target === voiceTranscriptDrawer || target === drawerChild || target === listChild,
+  };
+  const voiceTranscriptList = {
+    hidden: false,
+    contains: (target) => target === voiceTranscriptList || target === listChild,
+  };
+
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(drawerChild, { voiceTranscriptDrawer, voiceTranscriptList }),
+    true,
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(listChild, { voiceTranscriptDrawer, voiceTranscriptList }),
+    true,
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(outsideNode, { voiceTranscriptDrawer, voiceTranscriptList }),
+    false,
+  );
+
+  // Hidden drawer must not block world wheel zoom
+  voiceTranscriptDrawer.hidden = true;
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(drawerChild, { voiceTranscriptDrawer, voiceTranscriptList }),
+    false,
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(listChild, { voiceTranscriptDrawer, voiceTranscriptList }),
+    false,
+  );
+});
+
+test('transcript drawer integrates with overlayManager for Escape dismissal, mutual exclusion, and focus restoration', async () => {
+  const { createHudOverlayManager } = await import('../src/hud-controls.js');
+
+  const doc = {
+    activeElement: null,
+    elements: new Set(),
+    contains(target) {
+      return Boolean(target && doc.elements.has(target));
+    },
+    createElement(tag) {
+      return makeNode(tag);
+    },
+  };
+  function makeNode(tagName = 'div', id = '') {
+    const node = createMockElement(tagName);
+    node.id = id;
+    node.disabled = false;
+    node.inert = false;
+    node.isConnected = true;
+    node.parentElement = null;
+    node.ownerDocument = doc;
+    node.contains = (target) => {
+      let cur = target;
+      while (cur) {
+        if (cur === node) return true;
+        cur = cur.parentElement ?? null;
+      }
+      return false;
+    };
+    node.focus = () => {
+      doc.activeElement = node;
+    };
+    const origAppend = node.append;
+    node.append = (...children) => {
+      for (const child of children) {
+        if (child) child.parentElement = node;
+      }
+      origAppend(...children);
+    };
+    doc.elements.add(node);
+    return node;
+  }
+
+  const canvas = makeNode('canvas', 'world');
+  const tray = makeNode('div', 'voice-captions-tray');
+  tray.hidden = true;
+  const list = makeNode('div', 'voice-captions-list');
+  const trayToggleBtn = makeNode('button', 'voice-captions-transcript-toggle');
+  tray.append(list, trayToggleBtn);
+  const drawer = makeNode('section', 'voice-transcript-drawer');
+  drawer.hidden = true;
+  const drawerCloseBtn = makeNode('button', 'voice-transcript-close');
+  const drawerList = makeNode('div', 'voice-transcript-list');
+  drawer.append(drawerCloseBtn, drawerList);
+  const pillBtn = makeNode('button', 'voice-transcript-pill');
+  pillBtn.hidden = false;
+
+  const otherModal = makeNode('div', 'other-modal');
+  let otherOpen = true;
+  const overlayManager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+  overlayManager.register('other-modal', {
+    element: otherModal,
+    isOpen: () => otherOpen,
+    open: () => {
+      otherOpen = true;
+    },
+    close: () => {
+      otherOpen = false;
+    },
+  });
+
+  const hud = createLiveCaptionsHudController({
+    tray,
+    list,
+    drawer,
+    drawerList,
+    drawerCloseBtn,
+    trayToggleBtn,
+    pillBtn,
+    getSelf: () => ({ id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    isEnabled: () => true,
+    isQuietMode: () => false,
+    doc,
+  });
+
+  overlayManager.register('voice-transcript-drawer', {
+    element: drawer,
+    trigger: trayToggleBtn,
+    triggers: [trayToggleBtn, pillBtn],
+    expandedTriggers: [trayToggleBtn, pillBtn],
+    fallbackTrigger: pillBtn,
+    isOpen: () => Boolean(!drawer.hidden && hud.isDrawerOpen()),
+    open: () => hud.setDrawerOpen(true),
+    close: () => hud.setDrawerOpen(false),
+  });
+
+  // Opening transcript drawer closes other overlays (mutual exclusion) and moves focus inside drawer
+  doc.activeElement = canvas;
+  overlayManager.open('voice-transcript-drawer', { opener: pillBtn });
+  assert.equal(otherOpen, false, 'Opening transcript drawer must close other open overlays');
+  assert.equal(drawer.hidden, false);
+  assert.equal(overlayManager.getOpenId(), 'voice-transcript-drawer');
+  assert.equal(doc.activeElement, drawerCloseBtn, 'Opening drawer must move focus inside drawer');
+
+  // Pressing Escape closes drawer and restores focus to opener
+  assert.equal(overlayManager.handleEscape(), true);
+  assert.equal(drawer.hidden, true);
+  assert.equal(overlayManager.hasOpenOverlay(), false);
+  assert.equal(doc.activeElement, pillBtn, 'Escape must restore focus to opener');
+});
+
+test('transcript action buttons have localized aria-label/title, 44px mobile touch targets, persistent triggers, and direct language error sync', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../src/live-captions-hud.css', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../src/live-captions-hud.js', import.meta.url), 'utf8');
+  const hudSession = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  // 1. Copy, Download, Clear, and tray toggle expose localized aria-label and title attributes
+  assert.match(
+    js,
+    /id="voice-transcript-copy"[^>]*aria-label="Copy"[^>]*data-i18n-aria-label="captions\.transcriptCopy"[^>]*title="Copy"[^>]*data-i18n-title="captions\.transcriptCopy"/,
+  );
+  assert.match(
+    js,
+    /id="voice-transcript-download"[^>]*aria-label="Download \.txt"[^>]*data-i18n-aria-label="captions\.transcriptDownload"[^>]*title="Download \.txt"[^>]*data-i18n-title="captions\.transcriptDownload"/,
+  );
+  assert.match(
+    js,
+    /id="voice-transcript-clear"[^>]*aria-label="Clear"[^>]*data-i18n-aria-label="captions\.transcriptClear"[^>]*title="Clear"[^>]*data-i18n-title="captions\.transcriptClear"/,
+  );
+  assert.match(
+    js,
+    /id="voice-captions-transcript-toggle"[^>]*aria-label="Open live captions transcript"[^>]*data-i18n-aria-label="captions\.transcriptOpenAria"/,
+  );
+
+  // 2. Narrow and coarse-pointer CSS enforces var(--touch-min) and keeps trigger visible during status notices & meeting slides
+  const mobileMatch = css.match(/@media\s*\(max-width:\s*640px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(mobileMatch, 'Expected @media (max-width: 640px) block');
+  assert.match(
+    mobileMatch[1],
+    /\.voice-transcript-action-btn,\s*\.voice-transcript-close-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/,
+  );
+
+  const coarseMatch = css.match(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(coarseMatch, 'Expected @media (pointer: coarse) block');
+  assert.match(coarseMatch[1], /\.voice-transcript-action-btn/);
+  assert.doesNotMatch(
+    coarseMatch[1],
+    /#hud:has\(#meeting-slide-reader:not\(\[hidden\]\)\)\s+#voice-captions-tray\s+\.voice-captions-tray-actions\s*\{\s*display:\s*none;/,
+    'Meeting slide reader must not hide .voice-captions-tray-actions on coarse-pointer devices',
+  );
+  assert.match(
+    css,
+    /\.voice-captions-list:empty\s*~\s*\.voice-captions-status\[hidden\]\s*~\s*\.voice-captions-tray-actions\s*\{\s*display:\s*none;/,
+    'Tray actions should only hide when both live list is empty and status bar is hidden',
+  );
+
+  // 3. hud-session.js registers voice-transcript-drawer with overlayManager, syncs language errors directly, and guards wheel events
+  assert.match(hudSession, /overlayManager\.register\('voice-transcript-drawer'/);
+  assert.match(
+    hudSession,
+    /function updateLiveCaptionsUI\(\)\s*\{[\s\S]*?liveCaptions\?\.syncLanguageSelect\(captionLanguage\);[\s\S]*?liveCaptions\?\.hud\.setLanguageError\(errorMsg\);/,
+  );
+  assert.match(hudSession, /voiceTranscriptDrawer\.contains\?\.\(event\.target\)/);
+
+  // 4. refreshLocale updates localized aria-label and title on action buttons
+  const doc = createMockDoc();
+  const drawerCopyBtn = createMockElement('button');
+  const drawerDownloadBtn = createMockElement('button');
+  const drawerClearBtn = createMockElement('button');
+  const drawerCloseBtn = createMockElement('button');
+  const trayToggleBtn = createMockElement('button');
+  const locale = 'ko';
+  const hud = createLiveCaptionsHudController({
+    tray: createMockElement('div'),
+    list: createMockElement('div'),
+    drawer: createMockElement('section'),
+    drawerList: createMockElement('div'),
+    drawerCopyBtn,
+    drawerDownloadBtn,
+    drawerClearBtn,
+    drawerCloseBtn,
+    trayToggleBtn,
+    getSelf: () => ({ id: 'self-1', name: 'Alex', x: 0, north: 0, floor: 0 }),
+    others: new Map(),
+    isEnabled: () => true,
+    t: (key) => (locale === 'ko' ? MESSAGES_KO_CAPTIONS[key] : MESSAGES_EN_CAPTIONS[key]) ?? key,
+    getLocale: () => locale,
+    doc,
+  });
+  hud.refreshLocale();
+  assert.equal(
+    drawerCopyBtn.getAttribute('aria-label'),
+    MESSAGES_KO_CAPTIONS['captions.transcriptCopy'],
+  );
+  assert.equal(
+    drawerCopyBtn.getAttribute('title'),
+    MESSAGES_KO_CAPTIONS['captions.transcriptCopy'],
+  );
+  assert.equal(
+    drawerDownloadBtn.getAttribute('aria-label'),
+    MESSAGES_KO_CAPTIONS['captions.transcriptDownload'],
+  );
+  assert.equal(
+    drawerClearBtn.getAttribute('aria-label'),
+    MESSAGES_KO_CAPTIONS['captions.transcriptClear'],
+  );
+  assert.equal(
+    trayToggleBtn.getAttribute('aria-label'),
+    MESSAGES_KO_CAPTIONS['captions.transcriptOpenAria'],
+  );
+});

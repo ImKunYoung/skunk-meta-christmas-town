@@ -1,6 +1,6 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
 import { copyTextToClipboard } from './diagnostics.js';
-import { setElementDisabled, setElementHidden } from './focus.js';
+import { focusElement, setElementDisabled, setElementHidden } from './focus.js';
 import { mountTemplateNodes } from './hud-template-mount.js';
 import {
   CAPTION_LANGUAGE_AUTO,
@@ -250,7 +250,7 @@ export function createLiveCaptionsHudController({
 
   function clearTrayRender({ candidates = [], fallback = onRestoreFocus } = {}) {
     setElementHidden(tray, true, { doc, candidates, fallback });
-    if (list && lastRenderKey !== '') {
+    if (list && (lastRenderKey !== '' || list.children?.length > 0)) {
       list.replaceChildren();
     }
     setElementHidden(statusBar, true, { doc, candidates, fallback });
@@ -709,7 +709,7 @@ export function createLiveCaptionsHudController({
 
     tray.hidden = false;
     if (visibleItems.length === 0) {
-      if (lastRenderKey !== '') {
+      if (lastRenderKey !== '' || list.children?.length > 0) {
         list.replaceChildren();
         lastRenderKey = '';
       }
@@ -898,6 +898,11 @@ export function createLiveCaptionsHudController({
     pendingAppends = [];
     pendingPrunes = 0;
     sync();
+    if (drawerOpen && drawer && !drawer.hidden && doc && !drawer.contains?.(doc.activeElement)) {
+      for (const candidate of getDrawerFocusCandidates()) {
+        if (focusElement(candidate, { doc })) break;
+      }
+    }
     return drawerOpen;
   }
 
@@ -921,7 +926,7 @@ export function createLiveCaptionsHudController({
       if (announcementKey !== lastCaptureAnnouncementKey) {
         noticeDismissed = false;
         lastCaptureAnnouncementKey = announcementKey;
-        if (Boolean(isEnabled()) && !isQuietMode()) {
+        if (isEnabled() && !isQuietMode()) {
           const msg = resolveCaptureStatusMessage(next);
           if (msg) announceLive(msg);
         }
@@ -932,7 +937,7 @@ export function createLiveCaptionsHudController({
       captureStatus = null;
       noticeDismissed = false;
       lastCaptureAnnouncementKey = '';
-      if (wasBroken && Boolean(isEnabled()) && !isQuietMode()) {
+      if (wasBroken && isEnabled() && !isQuietMode()) {
         announceLive(t('captions.recovered'));
       }
     } else if (captureStatus?.status !== 'unsupported' || !isEnabled()) {
@@ -1015,6 +1020,34 @@ export function createLiveCaptionsHudController({
     }
     if (drawerList) {
       drawerList.setAttribute('aria-label', t('captions.transcriptRegionAria'));
+    }
+    if (drawerCopyBtn) {
+      const label = t('captions.transcriptCopy');
+      drawerCopyBtn.setAttribute('aria-label', label);
+      drawerCopyBtn.setAttribute('title', label);
+    }
+    if (drawerDownloadBtn) {
+      const label = t('captions.transcriptDownload');
+      drawerDownloadBtn.setAttribute('aria-label', label);
+      drawerDownloadBtn.setAttribute('title', label);
+    }
+    if (drawerClearBtn) {
+      const label = t('captions.transcriptClear');
+      drawerClearBtn.setAttribute('aria-label', label);
+      drawerClearBtn.setAttribute('title', label);
+    }
+    if (drawerCloseBtn) {
+      const label = t('captions.transcriptCloseAria');
+      drawerCloseBtn.setAttribute('aria-label', label);
+      drawerCloseBtn.setAttribute('title', label);
+    }
+    if (trayToggleBtn) {
+      const label = t('captions.transcriptOpenAria');
+      trayToggleBtn.setAttribute('aria-label', label);
+      trayToggleBtn.setAttribute('title', label);
+    }
+    if (pillBtn) {
+      pillBtn.setAttribute('title', t('captions.transcriptOpenAria'));
     }
     lastRenderKey = '';
     lastInterimRenderKey = '';
@@ -1115,15 +1148,15 @@ const VOICE_TRANSCRIPT_DRAWER_HTML = `<section id="voice-transcript-drawer" clas
       </div>
     </div>
     <div class="voice-transcript-actions">
-      <button id="voice-transcript-copy" type="button" class="voice-transcript-action-btn" disabled>
+      <button id="voice-transcript-copy" type="button" class="voice-transcript-action-btn" aria-label="Copy" data-i18n-aria-label="captions.transcriptCopy" title="Copy" data-i18n-title="captions.transcriptCopy" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-copy"/></svg>
         <span data-i18n="captions.transcriptCopy">Copy</span>
       </button>
-      <button id="voice-transcript-download" type="button" class="voice-transcript-action-btn" disabled>
+      <button id="voice-transcript-download" type="button" class="voice-transcript-action-btn" aria-label="Download .txt" data-i18n-aria-label="captions.transcriptDownload" title="Download .txt" data-i18n-title="captions.transcriptDownload" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span data-i18n="captions.transcriptDownload">Download .txt</span>
       </button>
-      <button id="voice-transcript-clear" type="button" class="voice-transcript-action-btn" disabled>
+      <button id="voice-transcript-clear" type="button" class="voice-transcript-action-btn" aria-label="Clear" data-i18n-aria-label="captions.transcriptClear" title="Clear" data-i18n-title="captions.transcriptClear" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-2 0-1 12a2 2 0 0 1-2 1.8H9A2 2 0 0 1 7 19L6 7m3-3h6a1 1 0 0 1 1 1v2H8V5a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span data-i18n="captions.transcriptClear">Clear</span>
       </button>
@@ -1149,7 +1182,7 @@ const VOICE_TRANSCRIPT_DRAWER_HTML = `<section id="voice-transcript-drawer" clas
 </button>`;
 
 const VOICE_CAPTIONS_TRAY_ACTIONS_HTML = `<div class="voice-captions-tray-actions">
-  <button id="voice-captions-transcript-toggle" type="button" class="voice-captions-transcript-btn" aria-expanded="false" aria-controls="voice-transcript-drawer" title="Open live captions transcript" data-i18n-title="captions.transcriptOpenAria">
+  <button id="voice-captions-transcript-toggle" type="button" class="voice-captions-transcript-btn" aria-expanded="false" aria-controls="voice-transcript-drawer" aria-label="Open live captions transcript" data-i18n-aria-label="captions.transcriptOpenAria" title="Open live captions transcript" data-i18n-title="captions.transcriptOpenAria">
     <span data-i18n="captions.transcript">Transcript</span>
     <span id="voice-captions-transcript-count" class="voice-transcript-count" aria-hidden="true" hidden>0</span>
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-up"/></svg>
@@ -1206,6 +1239,9 @@ export function createLiveCaptionsSession({
   onReleaseFocus = null,
   onRestoreFocus = null,
   onMountDrawer = null,
+  onOpenDrawer = null,
+  onCloseDrawer = null,
+  onToggleDrawer = null,
   t,
   getLocale,
   localizeSpot,
@@ -1333,16 +1369,25 @@ export function createLiveCaptionsSession({
   });
 
   trayToggleBtn?.addEventListener?.('click', (event) => {
-    hud.setDrawerOpen(!hud.isDrawerOpen());
-    onReleaseFocus?.(event);
+    if (onToggleDrawer) {
+      onToggleDrawer({ opener: trayToggleBtn, event });
+    } else {
+      hud.setDrawerOpen(!hud.isDrawerOpen());
+    }
   });
   pillBtn?.addEventListener?.('click', (event) => {
-    hud.setDrawerOpen(true);
-    onReleaseFocus?.(event);
+    if (onOpenDrawer) {
+      onOpenDrawer({ opener: pillBtn, event });
+    } else {
+      hud.setDrawerOpen(true);
+    }
   });
   drawerCloseBtn?.addEventListener?.('click', (event) => {
-    hud.setDrawerOpen(false);
-    onReleaseFocus?.(event);
+    if (onCloseDrawer) {
+      onCloseDrawer({ event });
+    } else {
+      hud.setDrawerOpen(false);
+    }
   });
   drawerCopyBtn?.addEventListener?.('click', (event) => {
     void hud.copyTranscript();
@@ -1360,5 +1405,10 @@ export function createLiveCaptionsSession({
     onLanguageChange?.(drawerLanguageSelect.value);
   });
 
-  return { hud, capture, syncLanguageSelect };
+  return {
+    hud,
+    capture,
+    syncLanguageSelect,
+    elements: { drawer, drawerList, pillBtn, trayToggleBtn },
+  };
 }
