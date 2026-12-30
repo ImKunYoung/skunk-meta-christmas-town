@@ -3,7 +3,13 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import district from '../shared/district.json' with { type: 'json' };
-import { allTransitPlatforms, meetingScreens, overlays, spots } from '../shared/navigation.js';
+import {
+  allTransitPlatforms,
+  floorAt,
+  meetingScreens,
+  overlays,
+  spots,
+} from '../shared/navigation.js';
 import {
   deriveOverlayColliders,
   OVERLAY_COLLIDER_KINDS,
@@ -2057,4 +2063,621 @@ test('all seven runtime overlay builders have grounded supports with zero vertic
   }
   assert.equal(totalCheckedFlights, 27, 'expected all 27 trolley infill flights verified');
   assert.equal(totalCheckedLandings, 33, 'expected all 33 trolley infill landings verified');
+});
+
+const ALIGNMENT_TOLERANCE_M = 0.05;
+
+function sampleBatchedMeshWorldBoxes(group) {
+  const instanceMatrix = new THREE.Matrix4();
+  const vertex = new THREE.Vector3();
+  const boxes = [];
+
+  for (const mesh of group.children) {
+    if (!mesh.isBatchedMesh) continue;
+    const posAttr = mesh.geometry?.attributes?.position;
+    if (!posAttr) continue;
+    const matHex = mesh.material.color.getHex();
+    const isLantern = mesh.material.emissiveIntensity === 1.4;
+    const isTrim = !isLantern && mesh.material.emissive.getHex() === 0x3a2040;
+    const bucket = isLantern ? 'lantern' : isTrim ? 'trim' : matHex === 0x3b2854 ? 'stone' : 'iron';
+
+    // Cache local-space bounding box per geometryId inside this BatchedMesh
+    const localBoxByGeomId = new Map();
+    const getLocalBox = (geomId) => {
+      const cached = localBoxByGeomId.get(geomId);
+      if (cached) return cached;
+      const range = mesh.getGeometryRangeAt(geomId);
+      const localBox = new THREE.Box3();
+      const start = range.vertexStart;
+      const end = start + range.vertexCount;
+      for (let v = start; v < end; v++) {
+        vertex.fromBufferAttribute(posAttr, v);
+        localBox.expandByPoint(vertex);
+      }
+      localBoxByGeomId.set(geomId, localBox);
+      return localBox;
+    };
+
+    for (let i = 0; i < mesh.instanceCount; i++) {
+      const geomId = mesh.getGeometryIdAt(i);
+      const localBox = getLocalBox(geomId);
+      mesh.getMatrixAt(i, instanceMatrix);
+      const worldBox = localBox.clone().applyMatrix4(instanceMatrix);
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      worldBox.getCenter(center);
+      worldBox.getSize(size);
+      boxes.push({
+        bucket,
+        box: worldBox,
+        center,
+        size,
+        matrix: instanceMatrix.clone(),
+      });
+    }
+  }
+  return boxes;
+}
+
+function mergeAxisIntervals(intervals, eps = 1e-3) {
+  if (intervals.length <= 1) return intervals.map(([a, b]) => [a, b]);
+  const sorted = intervals
+    .map(([a, b]) => [Math.min(a, b), Math.max(a, b)])
+    .sort((a, b) => a[0] - b[0]);
+  const merged = [sorted[0].slice()];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = sorted[i];
+    if (curr[0] <= prev[1] + eps) {
+      if (curr[1] > prev[1]) prev[1] = curr[1];
+    } else {
+      merged.push(curr.slice());
+    }
+  }
+  return merged;
+}
+
+function subtractAxisIntervals(start, end, openings) {
+  if (openings.length === 0) return [[start, end]];
+  const merged = mergeAxisIntervals(openings, 1e-4);
+  const segments = [];
+  let cursor = start;
+  for (const [o0, o1] of merged) {
+    const c0 = Math.max(start, o0);
+    const c1 = Math.min(end, o1);
+    if (c1 <= c0) continue;
+    if (c0 - cursor > 0.05) segments.push([cursor, c0]);
+    cursor = Math.max(cursor, c1);
+  }
+  if (end - cursor > 0.05) segments.push([cursor, end]);
+  return segments;
+}
+
+test('all production overlays ground every pillar, plinth, pier, and deck within 0.05 m of shared/district.json floorAt', () => {
+  // First verify the combined production build produces non-empty world-space BatchedMesh bounds.
+  const fullScene = new THREE.Scene();
+  const fullBuilt = buildExpansionOverlays(fullScene, overlays);
+  const allBoxes = sampleBatchedMeshWorldBoxes(fullBuilt.group);
+  assert.equal(
+    allBoxes.length,
+    fullBuilt.getStats().totalInstances,
+    'every production BatchedMesh instance must have a finite world-space bounding box',
+  );
+  fullBuilt.dispose();
+
+  const checkedKinds = new Set();
+
+  for (const def of overlays) {
+    checkedKinds.add(def.kind);
+    const scene = new THREE.Scene();
+    const built = buildExpansionOverlays(scene, [def]);
+    const items = sampleBatchedMeshWorldBoxes(built.group);
+    built.dispose();
+
+    assert.ok(items.length > 0, `overlay ${def.id} (${def.kind}) produced zero BatchedMesh boxes`);
+
+    if (def.kind === 'lantern-pavilion') {
+      const supportFloor = floorAt(def.x, def.north, def.floor);
+      assert.ok(
+        supportFloor !== undefined,
+        `${def.id}: missing supporting floorAt at (${def.x}, ${def.north}, ${def.floor})`,
+      );
+      assert.ok(
+        Math.abs(def.floor - supportFloor) <= ALIGNMENT_TOLERANCE_M,
+        `${def.id}: authored floor ${def.floor} deviates from floorAt ${supportFloor}`,
+      );
+
+      // Upper corner pillars & plinths rest flush on supporting floor (def.floor).
+      const groundedStone = items.filter(
+        (it) => it.bucket === 'stone' && it.box.min.y >= def.floor - 0.1 && it.size.y >= 0.35,
+      );
+      assert.equal(
+        groundedStone.length,
+        8,
+        `${def.id}: expected 4 corner pillars + 4 plinths on deck floor`,
+      );
+      for (const part of groundedStone) {
+        const cornerFloor = floorAt(part.center.x, -part.center.z, def.floor) ?? supportFloor;
+        assert.ok(
+          Math.abs(part.box.min.y - cornerFloor) <= ALIGNMENT_TOLERANCE_M,
+          `${def.id}: pillar/plinth base y=${part.box.min.y.toFixed(3)} exceeds 0.05 m tolerance from floorAt=${cornerFloor.toFixed(3)}`,
+        );
+      }
+
+      // If pavilion overhangs lower ground (pierFloor < floor), verify under-piers descend from deck to pierFloor.
+      if (Number.isFinite(def.pierFloor) && def.pierFloor < def.floor) {
+        const underPiers = items.filter(
+          (it) => it.bucket === 'stone' && it.box.min.y < def.floor - 0.5,
+        );
+        assert.equal(underPiers.length, 4, `${def.id}: expected 4 under-deck piers`);
+        for (const pier of underPiers) {
+          assert.ok(
+            Math.abs(pier.box.min.y - def.pierFloor) <= ALIGNMENT_TOLERANCE_M,
+            `${def.id}: under-pier base ${pier.box.min.y.toFixed(3)} must reach pierFloor ${def.pierFloor}`,
+          );
+          assert.ok(
+            Math.abs(pier.box.max.y - supportFloor) <= ALIGNMENT_TOLERANCE_M,
+            `${def.id}: under-pier top ${pier.box.max.y.toFixed(3)} must contact deck floor ${supportFloor}`,
+          );
+        }
+      }
+    } else if (def.kind === 'cafe-terrace') {
+      // 4 corner pillars, 4 corner plinths, and 2 table pedestals must rest on floorAt within 0.05 m.
+      const stoneBases = items.filter((it) => it.bucket === 'stone');
+      assert.equal(
+        stoneBases.length,
+        10,
+        `${def.id}: expected 4 pillars + 4 plinths + 2 table pedestals`,
+      );
+      for (const part of stoneBases) {
+        const supportFloor = floorAt(part.center.x, -part.center.z, def.floor);
+        assert.ok(
+          supportFloor !== undefined,
+          `${def.id}: missing floorAt under stone support at (${part.center.x.toFixed(2)}, ${(-part.center.z).toFixed(2)})`,
+        );
+        assert.ok(
+          Math.abs(part.box.min.y - supportFloor) <= ALIGNMENT_TOLERANCE_M,
+          `${def.id}: stone base y=${part.box.min.y.toFixed(3)} deviates from floorAt=${supportFloor.toFixed(3)}`,
+        );
+      }
+    } else if (def.kind === 'plaza-kiosk') {
+      const supportFloor = floorAt(def.x, def.north, def.floor);
+      assert.ok(
+        supportFloor !== undefined,
+        `${def.id}: missing floorAt at (${def.x}, ${def.north})`,
+      );
+      const stoneParts = items.filter((it) => it.bucket === 'stone');
+      const counterBase = stoneParts.find((it) => it.size.x >= 2.0);
+      assert.ok(counterBase, `${def.id}: expected kiosk counter base`);
+      assert.ok(
+        Math.abs(counterBase.box.min.y - supportFloor) <= ALIGNMENT_TOLERANCE_M,
+        `${def.id}: counter base y=${counterBase.box.min.y.toFixed(3)} deviates from floorAt=${supportFloor.toFixed(3)}`,
+      );
+      const cornerCols = stoneParts.filter((it) => it !== counterBase);
+      assert.equal(cornerCols.length, 4, `${def.id}: expected 4 corner columns on counter`);
+      for (const col of cornerCols) {
+        assert.ok(
+          Math.abs(col.box.min.y - (counterBase.box.max.y - 0.05)) <= ALIGNMENT_TOLERANCE_M,
+          `${def.id}: corner column base y=${col.box.min.y.toFixed(3)} must seat on counter top ${counterBase.box.max.y.toFixed(3)}`,
+        );
+      }
+    } else if (def.kind === 'casa-hearth') {
+      const supportFloor = floorAt(def.x, def.north, def.floor);
+      assert.ok(
+        supportFloor !== undefined,
+        `${def.id}: missing floorAt at (${def.x}, ${def.north})`,
+      );
+      const stoneParts = items.filter((it) => it.bucket === 'stone');
+      assert.equal(
+        stoneParts.length,
+        6,
+        `${def.id}: expected plinth + 2 jambs + 2 chimney flue piers + ember grate`,
+      );
+      const baseY = (part) => part.box.min.y;
+      const floorGrounded = [];
+      const elevated = [];
+      for (const part of stoneParts) {
+        const localFloor = floorAt(part.center.x, -part.center.z, def.floor) ?? supportFloor;
+        if (baseY(part) - localFloor <= ALIGNMENT_TOLERANCE_M) {
+          floorGrounded.push(part);
+          assert.ok(
+            Math.abs(baseY(part) - localFloor) <= ALIGNMENT_TOLERANCE_M,
+            `${def.id}: hearth stone base y=${baseY(part).toFixed(3)} deviates from floorAt=${localFloor.toFixed(3)}`,
+          );
+        } else {
+          elevated.push(part);
+        }
+      }
+      assert.equal(
+        floorGrounded.length,
+        3,
+        `${def.id}: expected 3 floor-grounded stone pieces (plinth + 2 jambs)`,
+      );
+      assert.equal(elevated.length, 3, `${def.id}: expected 2 flue piers + ember grate`);
+      const emberGrate = elevated.filter((part) => part.size.y <= 0.1);
+      assert.equal(emberGrate.length, 1, `${def.id}: expected 1 ember grate`);
+      const plinth = floorGrounded.find(
+        (part) =>
+          part.box.min.x <= emberGrate[0].center.x &&
+          part.box.max.x >= emberGrate[0].center.x &&
+          part.box.min.z <= emberGrate[0].center.z &&
+          part.box.max.z >= emberGrate[0].center.z,
+      );
+      assert.ok(plinth, `${def.id}: expected an ember grate footprint over the plinth`);
+      const plinthTop = plinth.box.max.y;
+      assert.ok(
+        emberGrate[0].box.min.y <= plinthTop + ALIGNMENT_TOLERANCE_M &&
+          emberGrate[0].box.max.y >= plinthTop - ALIGNMENT_TOLERANCE_M,
+        `${def.id}: ember grate y=[${emberGrate[0].box.min.y.toFixed(3)}, ${emberGrate[0].box.max.y.toFixed(3)}] must seat on plinth top ${plinthTop.toFixed(3)}`,
+      );
+      const trimParts = items.filter((it) => it.bucket === 'trim');
+      const fluePiers = elevated.filter((part) => part.size.y > 0.1);
+      assert.equal(fluePiers.length, 2, `${def.id}: expected 2 chimney flue piers`);
+      for (const pier of fluePiers) {
+        const onMantel = trimParts.some(
+          (trim) => Math.abs(trim.box.max.y - pier.box.min.y) <= ALIGNMENT_TOLERANCE_M,
+        );
+        const intoCrown = trimParts.some(
+          (trim) => Math.abs(trim.box.min.y - pier.box.max.y) <= ALIGNMENT_TOLERANCE_M,
+        );
+        assert.ok(
+          onMantel,
+          `${def.id}: flue pier base y=${pier.box.min.y.toFixed(3)} must seat on the mantel`,
+        );
+        assert.ok(
+          intoCrown,
+          `${def.id}: flue pier top y=${pier.box.max.y.toFixed(3)} must meet the crown beam`,
+        );
+      }
+    } else if (def.kind === 'trolley-infill-station') {
+      const deckCx = (def.deck.x0 + def.deck.x1) * 0.5;
+      const deckCn = (def.deck.n0 + def.deck.n1) * 0.5;
+      const upperFloor = floorAt(deckCx, deckCn, def.floor);
+      assert.ok(upperFloor !== undefined, `${def.id}: missing floorAt on upper station deck`);
+
+      // Upper deck slab top must match upperFloor within 0.05 m.
+      const deckSlab = items.find(
+        (it) =>
+          it.bucket === 'stone' &&
+          Math.abs(it.center.x - deckCx) < 0.1 &&
+          Math.abs(-it.center.z - deckCn) < 0.1 &&
+          Math.abs(it.box.max.y - def.floor) < 0.1,
+      );
+      assert.ok(deckSlab, `${def.id}: missing platform deck slab`);
+      assert.ok(
+        Math.abs(deckSlab.box.max.y - upperFloor) <= ALIGNMENT_TOLERANCE_M,
+        `${def.id}: deck top ${deckSlab.box.max.y.toFixed(3)} deviates from floorAt ${upperFloor.toFixed(3)}`,
+      );
+
+      // Canopy pillars rest flush on the upper deck surface.
+      const canopyPillars = items.filter(
+        (it) =>
+          it.bucket === 'stone' &&
+          Math.abs(it.box.min.y - def.floor) <= 0.1 &&
+          it.size.y >= 3.0 &&
+          it.size.x < 1.0,
+      );
+      assert.equal(canopyPillars.length, 4, `${def.id}: expected 4 canopy pillars on upper deck`);
+      for (const pillar of canopyPillars) {
+        const localDeckFloor = floorAt(pillar.center.x, -pillar.center.z, def.floor) ?? upperFloor;
+        assert.ok(
+          Math.abs(pillar.box.min.y - localDeckFloor) <= ALIGNMENT_TOLERANCE_M,
+          `${def.id}: canopy pillar base y=${pillar.box.min.y.toFixed(3)} deviates from deck floorAt=${localDeckFloor.toFixed(3)}`,
+        );
+      }
+
+      // Viaduct and stair-tower piers extend down to the lower ground/canyon floor (not the upper deck).
+      const lowerSupport = Number.isFinite(def.pierFloor)
+        ? Math.min(def.groundFloor, def.pierFloor)
+        : def.groundFloor;
+      const deepPiers = items.filter(
+        (it) =>
+          it.bucket === 'stone' &&
+          it.box.min.y < def.groundFloor + 0.1 &&
+          it.size.y > 4.0 &&
+          it.size.x < 1.0 &&
+          it.size.z < 1.0,
+      );
+      const expectedPierCount = def.towerBounds ? 8 : 4;
+      assert.equal(
+        deepPiers.length,
+        expectedPierCount,
+        `${def.id}: expected ${expectedPierCount} viaduct/tower piers`,
+      );
+      for (const pier of deepPiers) {
+        assert.ok(
+          pier.box.min.y <= def.groundFloor + ALIGNMENT_TOLERANCE_M,
+          `${def.id}: pier base y=${pier.box.min.y.toFixed(3)} floats above groundFloor=${def.groundFloor}`,
+        );
+        assert.ok(
+          Math.abs(pier.box.min.y - lowerSupport) <= ALIGNMENT_TOLERANCE_M,
+          `${def.id}: pier base y=${pier.box.min.y.toFixed(3)} deviates from lower support=${lowerSupport}`,
+        );
+      }
+
+      // Landing slabs must match floorAt within 0.05 m.
+      for (const landing of def.landings ?? []) {
+        const lcx = (landing[0] + landing[1]) * 0.5;
+        const lcn = (landing[2] + landing[3]) * 0.5;
+        const ly = landing[4];
+        const lFloor = floorAt(lcx, lcn, ly);
+        assert.ok(
+          lFloor !== undefined && Math.abs(lFloor - ly) <= ALIGNMENT_TOLERANCE_M,
+          `${def.id}: landing at (${lcx.toFixed(1)}, ${lcn.toFixed(1)}, ${ly}) deviates from floorAt=${lFloor}`,
+        );
+      }
+    } else if (def.kind === 'terrace-bridge') {
+      const cx = (def.x0 + def.x1) * 0.5;
+      const cn = (def.n0 + def.n1) * 0.5;
+      const deckFloor = floorAt(cx, cn, def.floor);
+      assert.ok(deckFloor !== undefined, `${def.id}: missing floorAt at bridge center`);
+      const deckSlab = items.find(
+        (it) =>
+          it.bucket === 'iron' &&
+          Math.abs(it.center.x - cx) < 0.05 &&
+          Math.abs(-it.center.z - cn) < 0.05 &&
+          it.box.max.y <= def.floor + 0.05 &&
+          it.size.y >= 0.2,
+      );
+      assert.ok(deckSlab, `${def.id}: missing bridge deck slab`);
+      assert.ok(
+        Math.abs(deckSlab.box.max.y - deckFloor) <= ALIGNMENT_TOLERANCE_M,
+        `${def.id}: deck top ${deckSlab.box.max.y.toFixed(3)} deviates from floorAt ${deckFloor.toFixed(3)}`,
+      );
+    } else if (def.kind === 'station-stair') {
+      const midX = (def.x0 + def.x1) * 0.5;
+      const midN = (def.n0 + def.n1) * 0.5;
+      const startFloor =
+        def.axis === 'x' ? floorAt(def.x0, midN, def.z0) : floorAt(midX, def.n0, def.z0);
+      const endFloor =
+        def.axis === 'x' ? floorAt(def.x1, midN, def.z1) : floorAt(midX, def.n1, def.z1);
+      assert.ok(
+        startFloor !== undefined && Math.abs(startFloor - def.z0) <= ALIGNMENT_TOLERANCE_M,
+        `${def.id}: stair bottom z0=${def.z0} deviates from floorAt=${startFloor}`,
+      );
+      assert.ok(
+        endFloor !== undefined && Math.abs(endFloor - def.z1) <= ALIGNMENT_TOLERANCE_M,
+        `${def.id}: stair top z1=${def.z1} deviates from floorAt=${endFloor}`,
+      );
+      for (const land of def.landings ?? []) {
+        const lcx = (land.x0 + land.x1) * 0.5;
+        const lcn = (land.n0 + land.n1) * 0.5;
+        const lFloor = floorAt(lcx, lcn, land.floor);
+        assert.ok(
+          lFloor !== undefined && Math.abs(lFloor - land.floor) <= ALIGNMENT_TOLERANCE_M,
+          `${def.id}: landing at (${lcx}, ${lcn}) floor=${land.floor} deviates from floorAt=${lFloor}`,
+        );
+      }
+    }
+  }
+
+  assert.equal(checkedKinds.size, 7, 'expected all 7 production overlay kinds to be verified');
+});
+
+test('every terrace-bridge, station-stair, and trolley-infill-station railing spans exposed edges continuously and attaches flush', () => {
+  const bridges = overlays.filter((o) => o.kind === 'terrace-bridge');
+  assert.ok(bridges.length > 0, 'expected production terrace-bridge overlays');
+
+  // 1. Terrace bridges: verify continuous handrails, mid-rails, edge trim, and flush railing posts.
+  const ABUT_EPS = 0.08;
+  const FLOOR_EPS = 0.05;
+  const MIN_OVERLAP = 0.1;
+
+  const bridgeScene = new THREE.Scene();
+  // Pass all bridges together so T-junction openings are computed identically to production.
+  const bridgeBuilt = buildExpansionOverlays(bridgeScene, bridges);
+  const allItems = sampleBatchedMeshWorldBoxes(bridgeBuilt.group);
+  bridgeBuilt.dispose();
+
+  for (const def of bridges) {
+    // Filter instances belonging to this bridge's footprint & elevation band.
+    const minX = Math.min(def.x0, def.x1);
+    const maxX = Math.max(def.x0, def.x1);
+    const minN = Math.min(def.n0, def.n1);
+    const maxN = Math.max(def.n0, def.n1);
+    const dx = maxX - minX;
+    const dn = maxN - minN;
+    const alongX = dx >= dn;
+    const width = alongX ? dn : dx;
+    const halfW = width * 0.5 - 0.06;
+    const cx = (minX + maxX) * 0.5;
+    const cz = -(minN + maxN) * 0.5;
+    const spanMin = alongX ? minX : minN;
+    const spanMax = alongX ? maxX : maxN;
+
+    const openingsBySide = new Map([
+      [-1, []],
+      [1, []],
+    ]);
+    for (const other of bridges) {
+      if (other.id === def.id) continue;
+      if (Math.abs(other.floor - def.floor) > FLOOR_EPS) continue;
+      const oMinX = Math.min(other.x0, other.x1);
+      const oMaxX = Math.max(other.x0, other.x1);
+      const oMinN = Math.min(other.n0, other.n1);
+      const oMaxN = Math.max(other.n0, other.n1);
+      const oAlongX = oMaxX - oMinX >= oMaxN - oMinN;
+      if (oAlongX === alongX) continue;
+      if (alongX) {
+        const ov0 = Math.max(minX, oMinX);
+        const ov1 = Math.min(maxX, oMaxX);
+        if (ov1 - ov0 > MIN_OVERLAP) {
+          if (Math.abs(oMinN - maxN) <= ABUT_EPS) openingsBySide.get(-1).push([ov0, ov1]);
+          if (Math.abs(oMaxN - minN) <= ABUT_EPS) openingsBySide.get(1).push([ov0, ov1]);
+        }
+      } else {
+        const ov0 = Math.max(minN, oMinN);
+        const ov1 = Math.min(maxN, oMaxN);
+        if (ov1 - ov0 > MIN_OVERLAP) {
+          if (Math.abs(oMaxX - minX) <= ABUT_EPS) openingsBySide.get(-1).push([ov0, ov1]);
+          if (Math.abs(oMinX - maxX) <= ABUT_EPS) openingsBySide.get(1).push([ov0, ov1]);
+        }
+      }
+    }
+
+    const inBridgeBand = (it) =>
+      it.center.x >= minX - 0.15 &&
+      it.center.x <= maxX + 0.15 &&
+      -it.center.z >= minN - 0.15 &&
+      -it.center.z <= maxN + 0.15 &&
+      it.box.min.y >= def.floor - 0.35 &&
+      it.box.max.y <= def.floor + 1.6;
+
+    const localItems = allItems.filter(inBridgeBand);
+
+    for (const side of [-1, 1]) {
+      const expectedSegments = subtractAxisIntervals(spanMin, spanMax, openingsBySide.get(side));
+      const railPos = alongX ? cz + side * halfW : cx + side * halfW;
+
+      const handrails = localItems.filter(
+        (it) =>
+          it.bucket === 'trim' &&
+          Math.abs(it.center.y - (def.floor + 0.96)) < 0.05 &&
+          Math.abs((alongX ? it.center.z : it.center.x) - railPos) < 0.06,
+      );
+      const midrails = localItems.filter(
+        (it) =>
+          it.bucket === 'iron' &&
+          Math.abs(it.center.y - (def.floor + 0.5)) < 0.05 &&
+          Math.abs((alongX ? it.center.z : it.center.x) - railPos) < 0.06 &&
+          (alongX ? it.size.x : it.size.z) > 0.2,
+      );
+
+      for (const [label, rails] of [
+        ['handrail', handrails],
+        ['midrail', midrails],
+      ]) {
+        const covered = mergeAxisIntervals(
+          rails.map((r) => (alongX ? [r.box.min.x, r.box.max.x] : [-r.box.max.z, -r.box.min.z])),
+          0.02,
+        );
+        assert.equal(
+          covered.length,
+          expectedSegments.length,
+          `${def.id} side=${side} ${label}: expected ${expectedSegments.length} continuous segments, got ${covered.length}`,
+        );
+        for (let i = 0; i < expectedSegments.length; i++) {
+          assert.ok(
+            Math.abs(covered[i][0] - expectedSegments[i][0]) <= ALIGNMENT_TOLERANCE_M &&
+              Math.abs(covered[i][1] - expectedSegments[i][1]) <= ALIGNMENT_TOLERANCE_M,
+            `${def.id} side=${side} ${label} seg[${i}]: got [${covered[i].map((v) => v.toFixed(2)).join(', ')}], expected [${expectedSegments[i].map((v) => v.toFixed(2)).join(', ')}]`,
+          );
+        }
+      }
+
+      // Every railing post on this side must attach flush to deck top (def.floor) and reach the handrail.
+      const posts = localItems.filter(
+        (it) =>
+          it.bucket === 'iron' &&
+          it.size.y >= 0.95 &&
+          it.size.y <= 1.15 &&
+          Math.abs((alongX ? it.center.z : it.center.x) - railPos) < 0.06,
+      );
+      assert.ok(
+        posts.length >= 2,
+        `${def.id} side=${side}: expected at least 2 railing posts, got ${posts.length}`,
+      );
+      for (const post of posts) {
+        assert.ok(
+          Math.abs(post.box.min.y - def.floor) <= ALIGNMENT_TOLERANCE_M,
+          `${def.id} side=${side}: post base y=${post.box.min.y.toFixed(3)} not flush with deck floor=${def.floor}`,
+        );
+        assert.ok(
+          post.box.max.y >= def.floor + 0.96 - ALIGNMENT_TOLERANCE_M,
+          `${def.id} side=${side}: post top y=${post.box.max.y.toFixed(3)} fails to reach handrail`,
+        );
+      }
+    }
+  }
+
+  // 2. Station stairs: verify continuous twin sloped handrails, stringers, and flush posts.
+  const stairs = overlays.filter((o) => o.kind === 'station-stair');
+  assert.ok(stairs.length > 0, 'expected production station-stair overlays');
+  for (const def of stairs) {
+    const scene = new THREE.Scene();
+    const built = buildExpansionOverlays(scene, [def]);
+    const items = sampleBatchedMeshWorldBoxes(built.group);
+    built.dispose();
+
+    const alongX = def.axis === 'x';
+    const minY = Math.min(def.z0, def.z1);
+    const maxY = Math.max(def.z0, def.z1);
+    const run = alongX ? Math.abs(def.x1 - def.x0) : Math.abs(def.n1 - def.n0);
+
+    // 2 continuous sloped handrails spanning the full stair run and rise (excluding landing guardrails).
+    const handrails = items.filter(
+      (it) => it.bucket === 'trim' && (alongX ? it.size.x : it.size.z) >= run - 0.15,
+    );
+    assert.equal(handrails.length, 2, `${def.id}: expected 2 continuous sloped handrails`);
+    for (const hr of handrails) {
+      const span = alongX ? hr.size.x : hr.size.z;
+      assert.ok(
+        span >= run - 0.15,
+        `${def.id}: handrail horizontal span ${span.toFixed(2)} shorter than stair run ${run.toFixed(2)}`,
+      );
+      assert.ok(
+        hr.box.min.y <= minY + 0.98 && hr.box.max.y >= maxY + 0.88,
+        `${def.id}: handrail vertical envelope [${hr.box.min.y.toFixed(2)}, ${hr.box.max.y.toFixed(2)}] misses stair rise [${minY}, ${maxY}]`,
+      );
+    }
+
+    // Railing posts must sit flush on the stair slope line (z0 + t * rise) within 0.05 m.
+    const posts = items.filter(
+      (it) =>
+        it.bucket === 'iron' &&
+        Math.abs(it.size.y - 0.96) < 0.02 &&
+        it.size.x < 0.12 &&
+        it.size.z < 0.12,
+    );
+    assert.ok(posts.length >= 4, `${def.id}: expected >= 4 vertical stair railing posts`);
+    for (const post of posts) {
+      const t = alongX
+        ? (post.center.x - def.x0) / (def.x1 - def.x0)
+        : (-post.center.z - def.n0) / (def.n1 - def.n0);
+      const expectedBaseY = def.z0 + t * (def.z1 - def.z0);
+      assert.ok(
+        Math.abs(post.box.min.y - expectedBaseY) <= ALIGNMENT_TOLERANCE_M,
+        `${def.id}: stair post base y=${post.box.min.y.toFixed(3)} deviates from stair slope y=${expectedBaseY.toFixed(3)}`,
+      );
+    }
+  }
+
+  // 3. Trolley infill station switchback flights: verify paired continuous handrails on every flight.
+  const stations = overlays.filter((o) => o.kind === 'trolley-infill-station');
+  assert.ok(stations.length > 0, 'expected production trolley-infill-station overlays');
+  for (const def of stations) {
+    const scene = new THREE.Scene();
+    const built = buildExpansionOverlays(scene, [def]);
+    const items = sampleBatchedMeshWorldBoxes(built.group);
+    built.dispose();
+
+    const trimItems = items.filter((it) => it.bucket === 'trim');
+    for (const flight of def.flights ?? []) {
+      const [fx0, fx1, fn0, fn1, hStart, hEnd, axis] = flight;
+      const alongX = axis === 'x';
+      const fcx = (fx0 + fx1) * 0.5;
+      const fcn = (fn0 + fn1) * 0.5;
+      const fcy = (hStart + hEnd) * 0.5 - 0.16 + 0.92;
+      const run = alongX ? Math.abs(fx1 - fx0) : Math.abs(fn1 - fn0);
+      const matchingRails = trimItems.filter(
+        (it) =>
+          Math.abs(it.center.y - fcy) < 0.08 &&
+          (alongX
+            ? Math.abs(it.center.x - fcx) < 0.1 && -it.center.z >= fn0 && -it.center.z <= fn1
+            : Math.abs(-it.center.z - fcn) < 0.1 && it.center.x >= fx0 && it.center.x <= fx1),
+      );
+      assert.equal(
+        matchingRails.length,
+        2,
+        `${def.id}: flight [${flight.join(',')}] expected 2 continuous handrails, got ${matchingRails.length}`,
+      );
+      for (const rail of matchingRails) {
+        const span = alongX ? rail.size.x : rail.size.z;
+        assert.ok(
+          span >= run - 0.15,
+          `${def.id}: flight handrail span ${span.toFixed(2)} shorter than run ${run.toFixed(2)}`,
+        );
+      }
+    }
+  }
 });
