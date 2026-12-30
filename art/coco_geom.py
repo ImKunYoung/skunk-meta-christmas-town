@@ -801,12 +801,7 @@ def rail(mesh, x, y, end_x, end_y, z, end_z=None, lamp_color='aqua', sparse=Fals
                     mesh.spawn(mesh.archetypes.rail_post_runs[2][lamp_color], 'r2', (a, b, h), angle, (sx, 1.0, 1.0))
                     i += 2
                     continue
-            if abs(end_z - z) < 1e-4:
-                _spawn_rail_post(mesh, a, b, h, angle, lamp_color, i % 2 == 0)
-            else:
-                mesh.box(a, b, h + 0.48, 0.13, 0.13, 0.96, 'iron', angle)
-                if i % 2 == 0:
-                    mesh.box(a, b, h + 1.03, 0.14, 0.14, 0.14, lamp_color, angle)
+            _spawn_rail_post(mesh, a, b, h, angle, lamp_color, i % 2 == 0)
             i += 1
         return
     for i in range(count + 1):
@@ -901,13 +896,14 @@ def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
         py = a[1] + (b[1] - a[1]) * t
         pz = a[2] + (b[2] - a[2]) * t
         ang = atan2(b[1] - a[1], b[0] - a[0])
-        posts.append((px, py, pz, ang))
+        is_sloped = abs(b[2] - a[2]) > 0.10 * span
+        posts.append((px, py, pz, ang, is_sloped))
 
     def _can_batch_poly(start, run_len):
         if start + run_len > len(posts):
             return None
-        x0, y0, z0, ang0 = posts[start]
-        x1, y1, z1, _ = posts[start + run_len - 1]
+        x0, y0, z0, ang0, _ = posts[start]
+        x1, y1, z1, _, _ = posts[start + run_len - 1]
         if abs(z1 - z0) > 0.02:
             return None
         actual_step = sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2) / (run_len - 1)
@@ -916,7 +912,7 @@ def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
             return None
         c, s = cos(ang0), sin(ang0)
         for m in range(1, run_len):
-            xm, ym, zm, angm = posts[start + m]
+            xm, ym, zm, angm, _ = posts[start + m]
             if abs(zm - z0) > 0.02 or abs(angm - ang0) > 0.04:
                 return None
             ex = x0 + m * actual_step * c
@@ -927,21 +923,28 @@ def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
 
     k = 0
     while k < len(posts):
-        px, py, pz, ang = posts[k]
+        px, py, pz, ang, is_sloped = posts[k]
         if use_inst and k % 2 == 0:
-            sx8 = _can_batch_poly(k, 8)
-            if sx8 is not None:
-                mesh.spawn(mesh.archetypes.rail_post_runs[8][lamp_color], 'r8', (px, py, pz), ang, (sx8, 1.0, 1.0))
-                k += 8
-                continue
-            sx4 = _can_batch_poly(k, 4)
-            if sx4 is not None:
-                mesh.spawn(mesh.archetypes.rail_post_runs[4][lamp_color], 'r4', (px, py, pz), ang, (sx4, 1.0, 1.0))
-                k += 4
-                continue
-        mesh.box(px, py, pz + 0.48, 0.13, 0.13, 0.96, 'iron', ang)
-        if k % 2 == 0:
-            mesh.box(px, py, pz + 1.03, 0.14, 0.14, 0.14, lamp_color, ang)
+            for run_len, tag in ((8, 'r8'), (5, 'r5'), (4, 'r4'), (3, 'r3'), (2, 'r2')):
+                sx = _can_batch_poly(k, run_len)
+                if sx is not None:
+                    mesh.spawn(mesh.archetypes.rail_post_runs[run_len][lamp_color], tag, (px, py, pz), ang, (sx, 1.0, 1.0))
+                    k += run_len
+                    break
+            else:
+                if is_sloped:
+                    _spawn_rail_post(mesh, px, py, pz, ang, lamp_color, True)
+                else:
+                    mesh.box(px, py, pz + 0.48, 0.13, 0.13, 0.96, 'iron', ang)
+                    mesh.box(px, py, pz + 1.03, 0.14, 0.14, 0.14, lamp_color, ang)
+                k += 1
+            continue
+        if is_sloped and mesh.inst_col is not None and mesh.archetypes is not None:
+            _spawn_rail_post(mesh, px, py, pz, ang, lamp_color, k % 2 == 0)
+        else:
+            mesh.box(px, py, pz + 0.48, 0.13, 0.13, 0.96, 'iron', ang)
+            if k % 2 == 0:
+                mesh.box(px, py, pz + 1.03, 0.14, 0.14, 0.14, lamp_color, ang)
         k += 1
 
 
@@ -1196,7 +1199,7 @@ def cobbles(mesh, x0, x1, y0, y1, height, tile=0.72):
                      RNG.choice(FLOORS), RNG.uniform(-0.08, 0.08))
 
 
-def skull_baluster(mesh, x, y, floor, angle=0):
+def _add_skull_baluster_parts(mesh, x, y, floor, angle=0):
     point = frame(x, y, angle)
     mesh.drum(x, y, floor + 0.10, 0.23, 0.23, 0.18, 'basalt', 8, 0.94)
     mesh.drum(x, y, floor + 0.335, 0.165, 0.165, 0.33, 'slate', 8, 0.72)
@@ -1204,6 +1207,13 @@ def skull_baluster(mesh, x, y, floor, angle=0):
     mesh.gem(*point(0, 0, floor + 0.655), 0.19, 0.18, 0.201, 'stone', 8, 4)
     for side in (-1, 1):
         mesh.gem(*point(side * 0.073, -0.153, floor + 0.658), 0.047, 0.036, 0.06, 'navy', 6, 3)
+
+
+def skull_baluster(mesh, x, y, floor, angle=0):
+    if mesh.inst_col is not None and mesh.archetypes is not None:
+        mesh.spawn(mesh.archetypes.skull_baluster, 'sb', (x, y, floor), rot_z=angle)
+        return
+    _add_skull_baluster_parts(mesh, x, y, floor, angle)
 
 
 def stairs(mesh, x0, x1, y0, y1, low, high, axis, flip=False, suspended=False):
@@ -1583,6 +1593,39 @@ def build_flower_cluster_datablock(materials, count, base_size, seed):
     m = Mesh(f'Archetype | Flowers_{count}')
     local_rng = random.Random(seed)
     _add_flowers_parts(m, 0, 0, 0, base_size, count, rng=local_rng)
+    return m.to_datablock(materials)
+
+
+def build_bridge_petal_cluster_datablock(materials, width, length, count, seed, variant_idx=0):
+    m = Mesh(f'Archetype | BridgePetals_{variant_idx}')
+    local_rng = random.Random(seed)
+    hw, hl = width * 0.5, length * 0.5
+    for _ in range(count):
+        lx = local_rng.uniform(-hw, hw)
+        ly = local_rng.uniform(-hl, hl)
+        lz = local_rng.uniform(-0.01, 0.035)
+        petal(m, lx, ly, lz, local_rng.uniform(0.065, 0.175),
+              local_rng.random() * 2 * pi, local_rng.choice(PETALS))
+    return m.to_datablock(materials)
+
+
+def build_skull_baluster_datablock(materials):
+    m = Mesh('Archetype | SkullBaluster')
+    _add_skull_baluster_parts(m, 0, 0, 0, 0.0)
+    return m.to_datablock(materials)
+
+
+def build_checkered_floor_strip_datablock(materials, cols=8, rows=2, tile=2.0):
+    """Reusable 8x2 checkered marble floor strip (0.03m thick) for Grand Central Station."""
+    m = Mesh('Archetype | CheckeredFloorStrip')
+    half_x = (cols - 1) * tile * 0.5
+    half_y = (rows - 1) * tile * 0.5
+    for ix in range(cols):
+        for iy in range(rows):
+            tx = ix * tile - half_x
+            ty = iy * tile - half_y
+            m.box(tx, ty, 0.015, tile - 0.02, tile - 0.02, 0.03,
+                  'marble-w' if (ix + iy) % 2 == 0 else 'marble-b')
     return m.to_datablock(materials)
 
 
@@ -1977,11 +2020,20 @@ class Archetypes:
         }
         self.fountains = {acc: (2.1, build_fountain_datablock(materials, 2.1, acc)) for acc in ('aqua', 'amber', 'fuchsia')}
         self.planter = (1.3, build_planter_datablock(materials, 1.3))
+        self.skull_baluster = build_skull_baluster_datablock(materials)
+        self.checkered_floor_strip = build_checkered_floor_strip_datablock(materials)
         self.pergola_post = build_pergola_post_datablock(materials)
         self.pergolas = {
             ('neon-gold', 'amber'): (8.2, 3.6, build_pergola_datablock(materials, 8.2, 3.6, 'neon-gold', 'amber')),
             ('neon-gold', 'fuchsia'): (7.2, 5.2, build_pergola_datablock(materials, 7.2, 5.2, 'neon-gold', 'fuchsia')),
+            ('peach', 'amber'): (5.2, 3.2, build_pergola_datablock(materials, 5.2, 3.2, 'peach', 'amber')),
+            ('aqua', 'fuchsia'): (5.2, 3.2, build_pergola_datablock(materials, 5.2, 3.2, 'aqua', 'fuchsia')),
+            ('neon-gold', 'aqua'): (7.0, 4.2, build_pergola_datablock(materials, 7.0, 4.2, 'neon-gold', 'aqua')),
         }
+        self.bridge_petal_clusters = [
+            build_bridge_petal_cluster_datablock(materials, 2.7, 2.52, 96, 71001 + i, i)
+            for i in range(2)
+        ]
         self.flower_clusters = {
             6: (0.24, build_flower_cluster_datablock(materials, 6, 0.24, 61001)),
             12: (0.28, build_flower_cluster_datablock(materials, 12, 0.28, 61002)),

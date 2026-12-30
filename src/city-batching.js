@@ -763,6 +763,7 @@ export const FOG_DENSITY = Object.freeze({
   outdoorVista: 0.0015,
   cave: 0.011,
   tunnel: 0.0085,
+  gothicHall: 0.0068,
 });
 
 export function resolveMoodFogTarget({ mood = 'outdoor', player = null, cameraDir = null } = {}) {
@@ -771,6 +772,9 @@ export function resolveMoodFogTarget({ mood = 'outdoor', player = null, cameraDi
   }
   if (mood === 'tunnel') {
     return { density: FOG_DENSITY.tunnel, altitudeStrength: 0 };
+  }
+  if (mood === 'gothic_hall') {
+    return { density: FOG_DENSITY.gothicHall, altitudeStrength: 0 };
   }
   let clarity = 1;
   if (player) {
@@ -1255,4 +1259,87 @@ export function clearGothicCastleCorridor(city) {
     city.updateMatrixWorld(true);
   }
   return { trimmedRails, clearedSpires, splitRailTris };
+}
+
+export function applyMoodAtmosphereValues(
+  hemiLight,
+  personalLight,
+  bloomPass,
+  zoneFill = 0,
+  gothicBlend = 0,
+  baseBloom = null,
+) {
+  const g = Math.max(0, Math.min(1, gothicBlend));
+  const zf = Math.max(0, Math.min(1, zoneFill));
+  const k = 1 - g;
+  hemiLight.color.setRGB(0.545 + 0.345 * g, 0.349 + 0.19 * g, 0.914 - 0.659 * g);
+  hemiLight.groundColor.setRGB(
+    (0.21 + 0.105 * zf) * k + 0.42 * g,
+    (0.044 + 0.036 * zf) * k + 0.21 * g,
+    (0.18 + 0.082 * zf) * k + 0.09 * g,
+  );
+  hemiLight.intensity = 1.14 + 0.24 * zf + 0.18 * g;
+  personalLight.color.setRGB(1, 0.468 - 0.088 * g, 0.084 - 0.042 * g);
+  personalLight.distance = 16 + 12 * zf + 8 * g;
+  personalLight.decay = 1.85 - 0.4 * zf - 0.2 * g;
+  personalLight.intensity = 2.1 + 0.9 * zf + 1.1 * g;
+  if (bloomPass) {
+    const bs = baseBloom?.bloomStrength ?? baseBloom?.strength ?? 0.095;
+    const br = baseBloom?.bloomRadius ?? baseBloom?.radius ?? 0.16;
+    const bt = baseBloom?.bloomThreshold ?? baseBloom?.threshold ?? 1.6;
+    bloomPass.strength = bs + (0.24 - bs) * g;
+    bloomPass.radius = br + (0.28 - br) * g;
+    bloomPass.threshold = bt + (1.15 - bt) * g;
+  }
+}
+
+export function createMoodAtmosphereController({
+  scene,
+  hemiLight,
+  personalLight,
+  altitudeFogStrength,
+  updateAtmosphericFogUniforms,
+  sharedFogUniforms,
+}) {
+  const outdoorFog = new THREE.Color(0x251858);
+  const moodColors = {
+    cave: new THREE.Color(0x123d5c),
+    tunnel: new THREE.Color(0x3b194d),
+    gothic_hall: new THREE.Color(0x3a2114),
+  };
+  let zoneFill = 0;
+  let gothicMoodBlend = 0;
+
+  function computeZoneFill(player, targetMood) {
+    if (!player) return 0;
+    if (targetMood === 'cave' || targetMood === 'tunnel') return 1;
+    const f = player.floor;
+    return Number.isFinite(f) ? Math.min(1, Math.max(0, (-0.2 - f) / 3.4)) : 0;
+  }
+
+  return {
+    reset(bloomPass, graphics) {
+      zoneFill = 0;
+      gothicMoodBlend = 0;
+      applyMoodAtmosphereValues(hemiLight, personalLight, bloomPass, 0, 0, graphics);
+    },
+    step(targetMood, player, cameraDir, fogStep, bloomPass, graphics) {
+      const fogTarget = resolveMoodFogTarget({ mood: targetMood, player, cameraDir });
+      updateAtmosphericFogUniforms(sharedFogUniforms, targetMood, fogStep, null);
+      scene.fog.color.lerp(moodColors[targetMood] ?? outdoorFog, fogStep);
+      scene.fog.density += (fogTarget.density - scene.fog.density) * fogStep;
+      altitudeFogStrength.value +=
+        (fogTarget.altitudeStrength - altitudeFogStrength.value) * fogStep;
+      zoneFill += (computeZoneFill(player, targetMood) - zoneFill) * fogStep;
+      gothicMoodBlend += (+(targetMood === 'gothic_hall') - gothicMoodBlend) * fogStep;
+      applyMoodAtmosphereValues(
+        hemiLight,
+        personalLight,
+        bloomPass,
+        zoneFill,
+        gothicMoodBlend,
+        graphics,
+      );
+    },
+  };
 }

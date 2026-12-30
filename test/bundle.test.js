@@ -202,15 +202,15 @@ test('production build emits a pruned district JSON asset and excludes district.
       readFile(path.join(assetsDir, hudShellBundleName), 'utf8'),
       readFile(path.join(assetsDir, hudShellCssName), 'utf8'),
     ]);
-    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671, #655, #662, #667, #679, #682, #684, #689, #690, #692, #644, #669, #691, alebrije emote audio, #722, #726, chat inline Markdown, status auto-clear timer, meeting polls, per-zone privacy lock controls, proximity webcam lazy bridge/moderation, host megaphone/speaker spotlight controls, and persisted visitor profile role/bio/links sync).
+    // Budget includes features merged into hud-session after the lazy split (#612, #623, #664, #673, #674, #675, #678, #681, #683, #687, #671, #655, #662, #667, #679, #682, #684, #689, #690, #692, #644, #669, #691, alebrije emote audio, #722, #726, chat inline Markdown, status auto-clear timer, meeting polls, per-zone privacy lock controls, proximity webcam lazy bridge/moderation, host megaphone/speaker spotlight controls, persisted visitor profile role/bio/links sync, and chat link preview cards).
     const hudSessionBytes = Buffer.byteLength(hudSessionJs, 'utf8');
     assert.ok(
-      hudSessionBytes < 280_000,
-      `hud-session bundle (${hudSessionBytes} B) exceeds 280,000 B post-split budget`,
+      hudSessionBytes < 285_000,
+      `hud-session bundle (${hudSessionBytes} B) exceeds 285,000 B post-split budget`,
     );
     assert.ok(
-      hudSessionBytes <= Math.floor(280_000 * 0.9),
-      `hud-session bundle (${hudSessionBytes} B) must keep at least 10% free headroom below 280,000 B`,
+      hudSessionBytes <= Math.floor(285_000 * 0.9),
+      `hud-session bundle (${hudSessionBytes} B) must keep at least 10% free headroom below 285,000 B`,
     );
     assert.ok(
       Buffer.byteLength(hudShellJs, 'utf8') < 36_300,
