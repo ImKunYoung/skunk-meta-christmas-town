@@ -1530,6 +1530,11 @@
   color: #ffd89b;
   border: 1px solid #f5a6236b;
 }
+.chat-mention-group {
+  background: #f5a62333;
+  color: #ffd89b;
+  border: 1px solid #f5a62380;
+}
 .chat-md-strong,
 #chat-log strong.chat-md-strong {
   color: inherit;
