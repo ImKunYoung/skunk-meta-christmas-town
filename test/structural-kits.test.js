@@ -26,8 +26,8 @@ test('public/assets/ciudad.glb includes instanced structural archetypes for brid
     ['Archetype | ArchCol_bronze', 2], // 2 Lantern Sky-Bridge decorative arch legs
     ['Archetype | PierPlinth_wine', 40], // Marigold Bridge + flanking marigold aqueducts
     ['Archetype | PierPlinth_basalt', 100], // City & hillside stone aqueduct piers
-    ['Archetype | SkybridgeHangerPair', 77], // 11 sky-bridges x 7 vertical hanger stations
-    ['Archetype | SkybridgeRailSpan', 40], // 11 sky-bridges instanced side railing spans
+    ['Archetype | SkybridgeHangerPair', 70], // 10 sky-bridges x 7 vertical hanger stations
+    ['Archetype | SkybridgeRailSpan', 36], // 10 sky-bridges instanced side railing spans
   ];
 
   for (const [archetypeName, minInstances] of expectedMinimums) {

@@ -366,6 +366,7 @@ def build_nav_payload(layout):
         'alebrijes': _round_deep(layout.alebrijes),
         'meetingScreens': _round_deep(layout.meetingScreens),
         'overlays': _round_deep(layout.overlays),
+        'gothicModules': _round_deep(layout.gothicModules),
     }
 
 

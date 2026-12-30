@@ -1371,11 +1371,13 @@ export function createPrivateZoneHudController({
   const pollOptionMap = new Map();
   let previousPollOptionKeys = [];
   const boardItemNodeMap = new Map();
+  let previousBoardItemIds = [];
   const boardArrowVisualMap = new Map();
   let boardArrowsSvgEl = null;
 
   function clearBoardItemNodes() {
     boardItemNodeMap.clear();
+    previousBoardItemIds = [];
     boardArrowVisualMap.clear();
     boardArrowsSvgEl = null;
   }
@@ -2823,6 +2825,7 @@ export function createPrivateZoneHudController({
       selfId,
       activeTool,
       camera = MEETING_WHITEBOARD_DEFAULT_CAMERA,
+      suppressFocusRestore = false,
     },
   ) {
     if (!boardItemsLayerEl) return;
@@ -2846,18 +2849,32 @@ export function createPrivateZoneHudController({
 
     const activeEl = doc.activeElement ?? null;
     let focusedItemId = null;
-    let wasFocusedInEditor = false;
+    let focusedControl = null;
     if (activeEl) {
       for (const [id, entry] of boardItemNodeMap) {
+        if (entry.editorEl && activeEl === entry.editorEl) {
+          focusedItemId = id;
+          focusedControl = 'editor';
+          break;
+        }
+        if (entry.editBtn && activeEl === entry.editBtn) {
+          focusedItemId = id;
+          focusedControl = 'edit';
+          break;
+        }
+        if (entry.delBtn && activeEl === entry.delBtn) {
+          focusedItemId = id;
+          focusedControl = 'delete';
+          break;
+        }
         if (
+          entry.bodyBtn === activeEl ||
+          (typeof entry.bodyBtn?.contains === 'function' && entry.bodyBtn.contains(activeEl)) ||
           entry.el === activeEl ||
-          (typeof entry.el.contains === 'function' && entry.el.contains(activeEl)) ||
-          entry.editorEl === activeEl ||
-          entry.editBtn === activeEl ||
-          entry.delBtn === activeEl
+          (typeof entry.el.contains === 'function' && entry.el.contains(activeEl))
         ) {
           focusedItemId = id;
-          wasFocusedInEditor = Boolean(entry.editorEl && activeEl === entry.editorEl);
+          focusedControl = 'body';
           break;
         }
       }
@@ -2954,10 +2971,12 @@ export function createPrivateZoneHudController({
     }
 
     const nextVisibleIds = new Set();
+    const nextVisibleOrder = [];
     let editorToFocus = null;
     for (const item of items) {
       if (!isItemVisible(item)) continue;
       nextVisibleIds.add(item.id);
+      nextVisibleOrder.push(item.id);
       const isSelected = selectedId === item.id;
       const isEditing = editingId === item.id;
       const canDelete = !isLockedByOther && (item.authorId === selfId || canHostDelete);
@@ -2965,16 +2984,21 @@ export function createPrivateZoneHudController({
       let entry = boardItemNodeMap.get(item.id);
       if (!entry) {
         const el = doc.createElement('div');
-        el.setAttribute('tabindex', '0');
-        el.setAttribute('role', 'button');
+        el.setAttribute('role', 'group');
+        const bodyBtn = doc.createElement('button');
+        bodyBtn.type = 'button';
+        bodyBtn.className = 'meeting-board-item-body';
         const createdEntry = {
           el,
+          bodyBtn,
           authorEl: null,
           textEl: null,
           actionsEl: null,
           editBtn: null,
           delBtn: null,
           editorEl: null,
+          hasEditBtn: false,
+          hasDeleteBtn: false,
           zoneId: zone.id,
           item,
           cam,
@@ -2984,20 +3008,40 @@ export function createPrivateZoneHudController({
           canDelete,
           isDragging: false,
         };
-        el.addEventListener?.('dblclick', (ev) => {
+        el.addEventListener?.('keydown', (ev) => {
+          if (createdEntry.isEditing) return;
+          if (ev.key === 'Escape') {
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
+            onSelectBoardItem?.(null);
+          }
+        });
+        bodyBtn.addEventListener?.('click', (ev) => {
+          if (createdEntry.isEditing) return;
+          ev.stopPropagation?.();
+          onSelectBoardItem?.(createdEntry.item.id);
+        });
+        bodyBtn.addEventListener?.('dblclick', (ev) => {
           if (createdEntry.isEditing) return;
           ev.stopPropagation?.();
           if (createdEntry.isLockedByOther) return;
           onStartEditBoardItem?.(createdEntry.item.id);
         });
-        el.addEventListener?.('keydown', (ev) => {
+        bodyBtn.addEventListener?.('keydown', (ev) => {
           if (createdEntry.isEditing) return;
           if (ev.key === 'Escape') {
             ev.preventDefault?.();
+            ev.stopPropagation?.();
             onSelectBoardItem?.(null);
             return;
           }
-          if (ev.target && ev.target !== el) return;
+          if (ev.target && ev.target !== bodyBtn) return;
+          if (ev.key === ' ') {
+            ev.preventDefault?.();
+            ev.stopPropagation?.();
+            onSelectBoardItem?.(createdEntry.item.id);
+            return;
+          }
           if (createdEntry.isLockedByOther) return;
           if (ev.key === 'Enter' || ev.key === 'F2') {
             ev.preventDefault?.();
@@ -3030,7 +3074,7 @@ export function createPrivateZoneHudController({
             onNudgeBoardItem?.(createdEntry.zoneId, createdEntry.item.id, 0, step);
           }
         });
-        el.addEventListener?.('pointerdown', (ev) => {
+        bodyBtn.addEventListener?.('pointerdown', (ev) => {
           if (createdEntry.isEditing) return;
           if (ev.button !== undefined && ev.button !== 0) return;
           ev.stopPropagation?.();
@@ -3212,6 +3256,13 @@ export function createPrivateZoneHudController({
       if (el.getAttribute?.('aria-label') !== itemAriaLabel) {
         el.setAttribute('aria-label', itemAriaLabel);
       }
+      const pressedValue = String(isSelected);
+      if (entry.bodyBtn.getAttribute?.('aria-pressed') !== pressedValue) {
+        entry.bodyBtn.setAttribute('aria-pressed', pressedValue);
+      }
+      if (entry.bodyBtn.getAttribute?.('aria-label') !== itemAriaLabel) {
+        entry.bodyBtn.setAttribute('aria-label', itemAriaLabel);
+      }
 
       const desiredItemChildren = [];
       if (isEditing) {
@@ -3226,32 +3277,32 @@ export function createPrivateZoneHudController({
           editor.setAttribute('placeholder', translate('meeting.boardItemEditPlaceholder'));
           editor.setAttribute('aria-label', translate('meeting.boardItemEditPlaceholder'));
           let settled = false;
-          const commit = () => {
+          const commit = ({ restoreFocus = true } = {}) => {
             if (settled) return;
             settled = true;
-            onCommitEditBoardItem?.(entry.zoneId, entry.item.id, editor.value);
+            onCommitEditBoardItem?.(entry.zoneId, entry.item.id, editor.value, { restoreFocus });
           };
-          const cancel = () => {
+          const cancel = ({ restoreFocus = true } = {}) => {
             if (settled) return;
             settled = true;
-            onCancelEditBoardItem?.();
+            onCancelEditBoardItem?.({ restoreFocus });
           };
           editor.addEventListener?.('keydown', (ev) => {
             ev.stopPropagation?.();
             if (ev.key === 'Escape') {
               ev.preventDefault?.();
-              cancel();
+              cancel({ restoreFocus: true });
             } else if (ev.key === 'Enter' && !ev.shiftKey) {
               if (ev.isComposing || ev.keyCode === 229) return;
               ev.preventDefault?.();
-              commit();
+              commit({ restoreFocus: true });
             }
           });
           editor.addEventListener?.('pointerdown', (ev) => {
             ev.stopPropagation?.();
           });
           editor.addEventListener?.('blur', () => {
-            commit();
+            commit({ restoreFocus: false });
           });
           entry.editorEl = editor;
           editorToFocus = editor;
@@ -3259,7 +3310,11 @@ export function createPrivateZoneHudController({
         desiredItemChildren.push(entry.editorEl);
       } else {
         entry.editorEl = null;
-        if (item.type === 'sticky' && item.authorName) {
+        const hasAuthor = Boolean(item.type === 'sticky' && item.authorName);
+        if (el.dataset) {
+          el.dataset.hasAuthor = String(hasAuthor);
+        }
+        if (hasAuthor) {
           if (!entry.authorEl) {
             entry.authorEl = doc.createElement('span');
             entry.authorEl.className = 'meeting-board-item-author';
@@ -3271,7 +3326,7 @@ export function createPrivateZoneHudController({
           desiredItemChildren.push(entry.authorEl);
         }
         if (!entry.textEl) {
-          entry.textEl = doc.createElement('p');
+          entry.textEl = doc.createElement('span');
           entry.textEl.className = 'meeting-board-item-text';
         }
         if (item.type === 'text') {
@@ -3281,11 +3336,14 @@ export function createPrivateZoneHudController({
         if (entry.textEl.textContent !== nextText) {
           entry.textEl.textContent = nextText;
         }
-        desiredItemChildren.push(entry.textEl);
+        reconcileChildren(entry.bodyBtn, [entry.textEl], doc);
+        desiredItemChildren.push(entry.bodyBtn);
       }
 
       const showEdit = isSelected && !isLockedByOther && !isEditing;
       const showDelete = isSelected && canDelete;
+      entry.hasEditBtn = showEdit;
+      entry.hasDeleteBtn = showDelete;
       if (showEdit || showDelete) {
         if (!entry.actionsEl) {
           const actionsEl = doc.createElement('div');
@@ -3303,7 +3361,7 @@ export function createPrivateZoneHudController({
           if (!entry.editBtn) {
             const editBtn = doc.createElement('button');
             editBtn.type = 'button';
-            editBtn.className = 'meeting-board-item-action meeting-board-item-edit';
+            editBtn.className = 'meeting-board-item-action meeting-board-item-edit target-min';
             editBtn.textContent = '✎';
             editBtn.addEventListener?.('pointerdown', (ev) => {
               ev.stopPropagation?.();
@@ -3328,7 +3386,7 @@ export function createPrivateZoneHudController({
           if (!entry.delBtn) {
             const delBtn = doc.createElement('button');
             delBtn.type = 'button';
-            delBtn.className = 'meeting-board-item-action meeting-board-item-delete';
+            delBtn.className = 'meeting-board-item-action meeting-board-item-delete target-min';
             delBtn.textContent = '×';
             delBtn.addEventListener?.('pointerdown', (ev) => {
               ev.stopPropagation?.();
@@ -3364,21 +3422,45 @@ export function createPrivateZoneHudController({
 
     if (editorToFocus) {
       editorToFocus.focus?.();
-    } else if (focusedItemId) {
+    } else if (focusedItemId && !suppressFocusRestore) {
       const focusedEntry = boardItemNodeMap.get(focusedItemId);
-      if (focusedEntry && !focusedEntry.isEditing) {
-        const currentActive = doc.activeElement ?? null;
-        const stillFocusedInItem = Boolean(
-          currentActive &&
-            (currentActive === focusedEntry.el ||
-              (typeof focusedEntry.el.contains === 'function' &&
-                focusedEntry.el.contains(currentActive))),
-        );
-        if (!stillFocusedInItem || wasFocusedInEditor) {
-          focusedEntry.el.focus?.({ preventScroll: true });
+      if (focusedEntry) {
+        let target = null;
+        if (focusedEntry.isEditing) {
+          target = focusedEntry.editorEl;
+        } else if (focusedControl === 'edit' && focusedEntry.hasEditBtn && focusedEntry.editBtn) {
+          target = focusedEntry.editBtn;
+        } else if (
+          focusedControl === 'delete' &&
+          focusedEntry.hasDeleteBtn &&
+          focusedEntry.delBtn
+        ) {
+          target = focusedEntry.delBtn;
+        } else {
+          target = focusedEntry.bodyBtn;
+        }
+        if (target && doc.activeElement !== target) {
+          target.focus?.({ preventScroll: true });
+        }
+      } else {
+        const adjacentEntry =
+          findAdjacentEntry(previousBoardItemIds, focusedItemId, boardItemNodeMap) ??
+          boardItemNodeMap.values().next().value ??
+          null;
+        const fallbackTarget =
+          adjacentEntry?.bodyBtn ??
+          adjacentEntry?.editorEl ??
+          boardCanvasEl ??
+          boardAddCenterEl ??
+          boardToggleEl;
+        if (fallbackTarget && typeof fallbackTarget.focus === 'function') {
+          fallbackTarget.focus({ preventScroll: true });
+        } else {
+          focusWorld?.();
         }
       }
     }
+    previousBoardItemIds = nextVisibleOrder;
   }
 
   function renderBoardPages(zone, board, activePage, { isLockedByOther }) {
@@ -3581,7 +3663,7 @@ export function createPrivateZoneHudController({
     }
   }
 
-  function renderBoard(zone) {
+  function renderBoard(zone, { suppressFocusRestore = false } = {}) {
     const boardDoc = resolveDoc(
       boardBodyEl,
       boardCanvasEl,
@@ -3684,9 +3766,36 @@ export function createPrivateZoneHudController({
         boardPagesTabsEl.replaceChildren();
       }
       if (boardItemsLayerEl) {
+        const activeBoardEl = boardDoc?.activeElement ?? null;
+        const activeInItems = Boolean(
+          activeBoardEl &&
+            (boardItemsLayerEl === activeBoardEl ||
+              (typeof boardItemsLayerEl.contains === 'function' &&
+                boardItemsLayerEl.contains(activeBoardEl)) ||
+              Array.from(boardItemNodeMap.values()).some(
+                (entry) =>
+                  entry.el === activeBoardEl ||
+                  entry.bodyBtn === activeBoardEl ||
+                  entry.editorEl === activeBoardEl ||
+                  entry.editBtn === activeBoardEl ||
+                  entry.delBtn === activeBoardEl,
+              )),
+        );
         clearBoardItemNodes();
         if (typeof boardItemsLayerEl.replaceChildren === 'function') {
           boardItemsLayerEl.replaceChildren();
+        }
+        if (activeInItems) {
+          if (
+            boardToggleEl &&
+            typeof boardToggleEl.focus === 'function' &&
+            !boardToggleEl.disabled &&
+            !boardToggleEl.hidden
+          ) {
+            boardToggleEl.focus({ preventScroll: true });
+          } else {
+            focusWorld?.();
+          }
         }
       }
       if (boardCanvasEl) {
@@ -3914,6 +4023,7 @@ export function createPrivateZoneHudController({
         selfId,
         activeTool,
         camera,
+        suppressFocusRestore,
       });
     }
     if (boardMinimapCanvasEl && boardExpanded) {
@@ -5402,11 +5512,11 @@ export function createPrivateZoneHudController({
     return renderNotes(activeZone, { forceSync });
   }
 
-  function syncBoard(spotId = shell.getActiveZone()?.id) {
+  function syncBoard(spotId = shell.getActiveZone()?.id, options = undefined) {
     const activeZone = shell.getActiveZone();
     if (!activeZone) return null;
     if (spotId && spotId !== activeZone.id) return null;
-    return renderBoard(activeZone);
+    return renderBoard(activeZone, options);
   }
 
   function syncBoardPreview(spotId = shell.getActiveZone()?.id, { rect = null } = {}) {
@@ -8421,10 +8531,11 @@ export function createPrivateMeetingRuntime({
       editingBoardItemId = itemId;
       controller.syncBoard(activeZone.id);
     },
-    onCommitEditBoardItem: (spotId, itemId, rawText) => {
+    onCommitEditBoardItem: (spotId, itemId, rawText, { restoreFocus = true } = {}) => {
       editingBoardItemId = null;
+      const syncOptions = restoreFocus ? undefined : { suppressFocusRestore: true };
       if (!spotId || !itemId || isSlideLockedByOther(spotId)) {
-        controller.syncBoard(spotId);
+        controller.syncBoard(spotId, syncOptions);
         return;
       }
       const activePage = getActiveBoardPage(spotId);
@@ -8438,11 +8549,11 @@ export function createPrivateMeetingRuntime({
           patch: { text: nextText },
         });
       }
-      controller.syncBoard(spotId);
+      controller.syncBoard(spotId, syncOptions);
     },
-    onCancelEditBoardItem: () => {
+    onCancelEditBoardItem: ({ restoreFocus = true } = {}) => {
       editingBoardItemId = null;
-      controller.syncBoard();
+      controller.syncBoard(undefined, restoreFocus ? undefined : { suppressFocusRestore: true });
     },
     onMoveBoardItem: (spotId, itemId, patch) => {
       if (!spotId || !itemId || !patch || isSlideLockedByOther(spotId)) return;
