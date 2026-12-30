@@ -522,6 +522,7 @@ const DEFAULT_SPEAKER_REF_DIST = 1.5;
 const DERIVED_SPEAKER_RADIUS = 6.0;
 const DERIVED_SPEAKER_REF_DIST = 1.4;
 const DERIVED_SPEAKER_VOLUME = 0.85;
+export const DERIVED_SPEAKER_MIN_PRESENCE = 0.25;
 const SPEAKER_VERTICAL_WEIGHT = 2.0;
 export const AMBIENT_BED_GAIN = 0.24;
 
@@ -541,8 +542,10 @@ const SPOT_KIND_THEME = {
 
 const OVERLAY_KIND_THEME = {
   'cafe-terrace': 'cafe_bolero',
+  'casa-hearth': 'cafe_bolero',
   'lantern-pavilion': 'sky_carousel',
   'plaza-kiosk': 'plaza_fiesta',
+  'terrace-bridge': 'bridge_overture',
   'trolley-infill-station': 'station_promenade',
 };
 
@@ -968,7 +971,7 @@ export function mergeDistrictSpeakers(
       probe.north = spot.north;
       probe.floor = spot.floor;
       evaluateSpeakersInto(probe, explicit, evalState);
-      if (evalState.presence > 0) continue;
+      if (evalState.presence >= DERIVED_SPEAKER_MIN_PRESENCE) continue;
 
       const theme = resolveLandmarkTheme(spot.kind, false);
       if (!theme || THEME_INDEX[theme] === undefined) continue;
@@ -1007,6 +1010,15 @@ export function mergeDistrictSpeakers(
       ) {
         ox = (overlay.deck.x0 + overlay.deck.x1) * 0.5;
         onorth = (overlay.deck.n0 + overlay.deck.n1) * 0.5;
+      } else if (
+        (!Number.isFinite(ox) || !Number.isFinite(onorth)) &&
+        Number.isFinite(overlay.x0) &&
+        Number.isFinite(overlay.x1) &&
+        Number.isFinite(overlay.n0) &&
+        Number.isFinite(overlay.n1)
+      ) {
+        ox = (overlay.x0 + overlay.x1) * 0.5;
+        onorth = (overlay.n0 + overlay.n1) * 0.5;
       }
       if (!Number.isFinite(ox) || !Number.isFinite(onorth)) continue;
 
@@ -1014,7 +1026,7 @@ export function mergeDistrictSpeakers(
       probe.north = onorth;
       probe.floor = overlay.floor;
       evaluateSpeakersInto(probe, merged, evalState);
-      if (evalState.presence > 0) continue;
+      if (evalState.presence >= DERIVED_SPEAKER_MIN_PRESENCE) continue;
 
       const id = overlay.id ?? `overlay-${i}`;
       merged.push({
@@ -1046,7 +1058,7 @@ export function mergeDistrictSpeakers(
       probe.north = ev.north;
       probe.floor = ev.floor;
       evaluateSpeakersInto(probe, merged, evalState);
-      if (evalState.presence > 0) continue;
+      if (evalState.presence >= DERIVED_SPEAKER_MIN_PRESENCE) continue;
 
       const theme = resolveEventTheme(ev.effect);
       if (!theme || THEME_INDEX[theme] === undefined) continue;
