@@ -309,7 +309,10 @@ test('src/world.js wires twilight environment loading, intensity scaling, contex
   const worldSource = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
   assert.match(worldSource, /scene\.environmentIntensity\s*=\s*graphics\.environmentIntensity;/);
   assert.match(worldSource, /twilightEnv\.load\(\);/);
-  assert.match(worldSource, /webglcontextrestored[\s\S]*?twilightEnv\.reload\(\);/);
+  assert.match(
+    worldSource,
+    /(?:webglcontextrestored[\s\S]*?twilightEnv\.reload\(\);|function onContextRestored\(\)\s*\{[\s\S]*?twilightEnv\.reload\(\);)/,
+  );
   assert.match(worldSource, /dispose\(\)\s*\{[\s\S]*?twilightEnv\.dispose\(\);/);
 
   const envSource = readFileSync(new URL('../src/twilight-env.js', import.meta.url), 'utf8');
