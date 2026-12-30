@@ -395,6 +395,26 @@ test('shared/navigation-core.js indexes derived Gothic obstacles and walkable fl
   assert.equal(nav.canStand(-10, 20, 0), false, 'turret shaft must block ground-level entry');
   assert.equal(nav.floorAt(-10, 20, 7.2), 7.2);
   assert.equal(nav.canStand(-10, 20, 7.2), true, 'player must stand on turret observation deck');
+  assert.equal(
+    nav.canStand(-10, 20 + 2.8 * 0.96, 7.2),
+    false,
+    'turret north battlement at radius * 0.96 must block player',
+  );
+  assert.equal(
+    nav.canStand(-10, 22.1, 7.2),
+    true,
+    'turret deck inboard of visual battlements must be walkable',
+  );
+  const turretPostOffset = 2.8 * 0.86 * 0.7;
+  for (const sx of [-1, 1]) {
+    for (const sn of [-1, 1]) {
+      assert.equal(
+        nav.canStand(-10 + sx * turretPostOffset, 20 + sn * turretPostOffset, 7.2),
+        false,
+        `turret canopy post (${sx}, ${sn}) must block player`,
+      );
+    }
+  }
 
   // 6. Stand on elevated clock & astronomy tower deck (deckFloor = 10.8) while base blocks below
   assert.equal(nav.canStand(0, 36, 0), false, 'clock tower base must block ground-level entry');
@@ -410,6 +430,368 @@ test('shared/navigation-core.js indexes derived Gothic obstacles and walkable fl
   assert.equal(nav.floorAt(12, 18.5, 3.6), 3.6);
   assert.equal(nav.canStand(12, 18.5, 3.6), true, 'player must walk behind crenellated parapet');
   assert.equal(nav.canStand(12, 20.0, 3.6), false, 'crenellated parapet wall must block player');
+});
+
+test('tower observation decks support flush-docked staircase entry, aligned turret battlements/posts, rotations, and entrySide edge cases', () => {
+  const stepWalk = (nav, x0, n0, x1, n1, startFloor, label) => {
+    const dist = Math.hypot(x1 - x0, n1 - n0);
+    const steps = Math.max(1, Math.ceil(dist / 0.25));
+    let cx = x0;
+    let cn = n0;
+    let cf = startFloor;
+    for (let i = 1; i <= steps; i++) {
+      const nx = x0 + ((x1 - x0) * i) / steps;
+      const nn = n0 + ((n1 - n0) * i) / steps;
+      const nf = nav.moveFloor(cx, cn, nx, nn, cf);
+      assert.ok(
+        nf !== undefined,
+        `expected unobstructed flush traversal on "${label}" at (${nx.toFixed(2)}, ${nn.toFixed(2)}, floor=${cf.toFixed(2)})`,
+      );
+      cx = nx;
+      cn = nn;
+      cf = nf;
+    }
+    return cf;
+  };
+
+  // 1. Flush-docked staircases onto clock-astronomy-tower (outer south face at n = 32.8)
+  //    and conical-turret (outer south face at n = 17.2).
+  const flushNav = createNavigation({
+    walks: [],
+    quads: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+    gothicModules: [
+      {
+        id: 'clock-stair',
+        kind: 'gothic-staircase',
+        x: 0,
+        north: 27.6,
+        floor: 7.2,
+        width: 2.6,
+        run: 7.2,
+        rise: 3.6,
+        landingDepth: 1.6,
+      },
+      {
+        id: 'clock-tower',
+        kind: 'clock-astronomy-tower',
+        x: 0,
+        north: 36,
+        floor: 0,
+        width: 6.4,
+        shaftHeight: 10.8,
+        entrySide: 'south',
+      },
+      {
+        id: 'turret-stair',
+        kind: 'gothic-staircase',
+        x: -10,
+        north: 12.0,
+        floor: 3.6,
+        width: 2.4,
+        run: 7.2,
+        rise: 3.6,
+        landingDepth: 1.6,
+      },
+      {
+        id: 'turret-tower',
+        kind: 'conical-turret',
+        x: -10,
+        north: 20,
+        floor: 0,
+        radius: 2.8,
+        shaftHeight: 7.2,
+        entrySide: 'south',
+      },
+    ],
+  });
+
+  const clockFloor = stepWalk(flushNav, 0, 31.5, 0, 36.0, 10.8, 'clock-tower south flush entry');
+  assert.equal(clockFloor, 10.8);
+  assert.equal(flushNav.canStand(2.94, 33.5, 10.8), false, 'clock tower east parapet must block');
+  assert.equal(flushNav.canStand(-2.94, 33.5, 10.8), false, 'clock tower west parapet must block');
+  assert.equal(flushNav.canStand(0, 38.94, 10.8), false, 'clock tower north parapet must block');
+
+  const turretFloor = stepWalk(
+    flushNav,
+    -10,
+    16.0,
+    -10,
+    20.0,
+    7.2,
+    'conical-turret south flush entry',
+  );
+  assert.equal(turretFloor, 7.2);
+  const battlementR = 2.8 * 0.96;
+  assert.equal(
+    flushNav.canStand(-10, 20 + battlementR, 7.2),
+    false,
+    'turret north battlement must block',
+  );
+  assert.equal(
+    flushNav.canStand(-10 + battlementR, 20, 7.2),
+    false,
+    'turret east battlement must block',
+  );
+  assert.equal(
+    flushNav.canStand(-10 - battlementR, 20, 7.2),
+    false,
+    'turret west battlement must block',
+  );
+  const postCoord = 2.8 * 0.86 * 0.7;
+  for (const sx of [-1, 1]) {
+    for (const sn of [-1, 1]) {
+      assert.equal(
+        flushNav.canStand(-10 + sx * postCoord, 20 + sn * postCoord, 7.2),
+        false,
+        `turret canopy post (${sx}, ${sn}) must block`,
+      );
+    }
+  }
+
+  // 2. Alternate entrySide values (north, south, east, west) on both towers.
+  const sideConfigs = [
+    { side: 'south', dx: 0, dn: -1, stairYaw: 0 },
+    { side: 'north', dx: 0, dn: 1, stairYaw: Math.PI },
+    { side: 'east', dx: 1, dn: 0, stairYaw: Math.PI / 2 },
+    { side: 'west', dx: -1, dn: 0, stairYaw: -Math.PI / 2 },
+  ];
+  for (const { side, dx, dn, stairYaw } of sideConfigs) {
+    const outerHalfClock = 3.2;
+    const outerRTurret = 2.8;
+    const sideNav = createNavigation({
+      walks: [],
+      quads: [],
+      boxes: [],
+      obbs: [],
+      circles: [],
+      gothicModules: [
+        {
+          id: `clock-${side}`,
+          kind: 'clock-astronomy-tower',
+          x: 0,
+          north: 0,
+          floor: 0,
+          width: 6.4,
+          shaftHeight: 6.0,
+          entrySide: side,
+        },
+        {
+          id: `clock-stair-${side}`,
+          kind: 'gothic-staircase',
+          x: dx * (outerHalfClock + 4.4),
+          north: dn * (outerHalfClock + 4.4),
+          floor: 3.0,
+          yaw: stairYaw,
+          width: 2.4,
+          run: 6.0,
+          rise: 3.0,
+          landingDepth: 1.4,
+        },
+        {
+          id: `turret-${side}`,
+          kind: 'conical-turret',
+          x: 30,
+          north: 0,
+          floor: 0,
+          radius: outerRTurret,
+          shaftHeight: 6.0,
+          entrySide: side,
+        },
+        {
+          id: `turret-stair-${side}`,
+          kind: 'gothic-staircase',
+          x: 30 + dx * (outerRTurret + 4.4),
+          north: dn * (outerRTurret + 4.4),
+          floor: 3.0,
+          yaw: stairYaw,
+          width: 2.4,
+          run: 6.0,
+          rise: 3.0,
+          landingDepth: 1.4,
+        },
+      ],
+    });
+
+    stepWalk(
+      sideNav,
+      dx * (outerHalfClock + 1.0),
+      dn * (outerHalfClock + 1.0),
+      0,
+      0,
+      6.0,
+      `clock-tower ${side} entry`,
+    );
+    assert.equal(
+      sideNav.canStand(-dx * 2.94, -dn * 2.94, 6.0),
+      false,
+      `clock-tower opposite parapet must block for entrySide=${side}`,
+    );
+
+    stepWalk(
+      sideNav,
+      30 + dx * (outerRTurret + 1.0),
+      dn * (outerRTurret + 1.0),
+      30,
+      0,
+      6.0,
+      `conical-turret ${side} entry`,
+    );
+    assert.equal(
+      sideNav.canStand(30 - dx * (outerRTurret * 0.96), -dn * (outerRTurret * 0.96), 6.0),
+      false,
+      `conical-turret opposite battlement must block for entrySide=${side}`,
+    );
+  }
+
+  // 3. Non-zero yaw rotation (Math.PI / 4) transforms entry apron, parapets, and turret posts without axis swaps.
+  const rotYaw = Math.PI / 4;
+  const cosY = Math.cos(rotYaw);
+  const sinY = Math.sin(rotYaw);
+  const toWorld = (cx, cn, lx, ln) => [cx + lx * cosY - ln * sinY, cn + lx * sinY + ln * cosY];
+  const [rotClockStairX, rotClockStairN] = toWorld(0, 0, 0, -(3.2 + 4.4));
+  const [rotTurretStairX, rotTurretStairN] = toWorld(30, 0, 0, -(2.8 + 4.4));
+
+  const rotNav = createNavigation({
+    walks: [],
+    quads: [],
+    boxes: [],
+    obbs: [],
+    circles: [],
+    gothicModules: [
+      {
+        id: 'rot-clock',
+        kind: 'clock-astronomy-tower',
+        x: 0,
+        north: 0,
+        floor: 0,
+        yaw: rotYaw,
+        width: 6.4,
+        shaftHeight: 6.0,
+        entrySide: 'south',
+      },
+      {
+        id: 'rot-clock-stair',
+        kind: 'gothic-staircase',
+        x: rotClockStairX,
+        north: rotClockStairN,
+        floor: 3.0,
+        yaw: rotYaw,
+        width: 2.4,
+        run: 6.0,
+        rise: 3.0,
+        landingDepth: 1.4,
+      },
+      {
+        id: 'rot-turret',
+        kind: 'conical-turret',
+        x: 30,
+        north: 0,
+        floor: 0,
+        yaw: rotYaw,
+        radius: 2.8,
+        shaftHeight: 6.0,
+        entrySide: 'south',
+      },
+      {
+        id: 'rot-turret-stair',
+        kind: 'gothic-staircase',
+        x: rotTurretStairX,
+        north: rotTurretStairN,
+        floor: 3.0,
+        yaw: rotYaw,
+        width: 2.4,
+        run: 6.0,
+        rise: 3.0,
+        landingDepth: 1.4,
+      },
+    ],
+  });
+
+  const [rcStartX, rcStartN] = toWorld(0, 0, 0, -4.2);
+  stepWalk(rotNav, rcStartX, rcStartN, 0, 0, 6.0, 'rotated clock-tower flush entry');
+  const [rtStartX, rtStartN] = toWorld(30, 0, 0, -3.8);
+  stepWalk(rotNav, rtStartX, rtStartN, 30, 0, 6.0, 'rotated conical-turret flush entry');
+  for (const sx of [-1, 1]) {
+    for (const sn of [-1, 1]) {
+      const [px, pn] = toWorld(30, 0, sx * postCoord, sn * postCoord);
+      assert.equal(
+        rotNav.canStand(px, pn, 6.0),
+        false,
+        `rotated turret canopy post (${sx}, ${sn}) must block`,
+      );
+    }
+  }
+
+  // 4. Edge cases: entrySide 'none' / unrecognized closes all four parapets with no extended apron;
+  //    walkableDeck === false or radius < 1.8 skips deck, parapet, and post colliders.
+  for (const closedSide of ['none', 'diagonal']) {
+    const closedClock = deriveGothicColliders([
+      {
+        id: `closed-clock-${closedSide}`,
+        kind: 'clock-astronomy-tower',
+        x: 0,
+        north: 0,
+        width: 6.4,
+        shaftHeight: 6.0,
+        entrySide: closedSide,
+      },
+    ]);
+    assert.equal(closedClock.boxes.length, 5, '1 lower shaft + 4 closed parapets');
+    assert.deepEqual(closedClock.walks[0].slice(1, 5), [-2.68, 2.68, -2.68, 2.68]);
+
+    const closedTurret = deriveGothicColliders([
+      {
+        id: `closed-turret-${closedSide}`,
+        kind: 'conical-turret',
+        x: 0,
+        north: 0,
+        radius: 2.8,
+        shaftHeight: 6.0,
+        entrySide: closedSide,
+      },
+    ]);
+    assert.equal(closedTurret.boxes.length, 8, '4 closed parapets + 4 canopy posts');
+    const expectedInner = 2.8 * 0.96 - GOTHIC_CLEARANCE.PARAPET_THICKNESS * 0.5;
+    for (const bound of closedTurret.walks[0].slice(1, 5)) {
+      assert.ok(Math.abs(Math.abs(bound) - expectedInner) < 1e-6);
+    }
+  }
+
+  const nonWalkableTurret = deriveGothicColliders([
+    {
+      id: 'non-walkable-turret',
+      kind: 'conical-turret',
+      x: 0,
+      north: 0,
+      radius: 2.8,
+      shaftHeight: 6.0,
+      walkableDeck: false,
+    },
+  ]);
+  assert.equal(nonWalkableTurret.circles.length, 1);
+  assert.equal(nonWalkableTurret.walks.length, 0);
+  assert.equal(nonWalkableTurret.quads.length, 0);
+  assert.equal(nonWalkableTurret.boxes.length, 0);
+  assert.equal(nonWalkableTurret.obbs.length, 0);
+
+  const smallTurret = deriveGothicColliders([
+    {
+      id: 'small-turret',
+      kind: 'conical-turret',
+      x: 0,
+      north: 0,
+      radius: 1.5,
+      shaftHeight: 6.0,
+    },
+  ]);
+  assert.equal(smallTurret.circles.length, 1);
+  assert.equal(smallTurret.walks.length, 0);
+  assert.equal(smallTurret.quads.length, 0);
+  assert.equal(smallTurret.boxes.length, 0);
+  assert.equal(smallTurret.obbs.length, 0);
 });
 
 test('src/world.js lazily mounts gothic-castle-modules via createSingleFlightLoader with disposal and telemetry', () => {

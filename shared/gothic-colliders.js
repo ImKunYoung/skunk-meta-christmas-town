@@ -132,9 +132,16 @@ function deriveConicalTurret(def, out) {
   if (def.walkableDeck !== false && radius >= 1.8) {
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
-    const deckHalf = Math.max(1.0, radius * 0.72);
     const wallT = GOTHIC_CLEARANCE.PARAPET_THICKNESS;
+    const wallOffset = radius * 0.96;
+    const innerHalf = Math.max(1.0, wallOffset - wallT * 0.5);
+    const parapetHalfSpan = wallOffset + wallT * 0.5;
     const entrySide = def.entrySide ?? 'south';
+
+    const walkLx0 = entrySide === 'west' ? -radius : -innerHalf;
+    const walkLx1 = entrySide === 'east' ? radius : innerHalf;
+    const walkLn0 = entrySide === 'south' ? -radius : -innerHalf;
+    const walkLn1 = entrySide === 'north' ? radius : innerHalf;
 
     pushLocalWalkSurface(
       out.walks,
@@ -144,14 +151,13 @@ function deriveConicalTurret(def, out) {
       north,
       cosY,
       sinY,
-      -deckHalf,
-      deckHalf,
-      -deckHalf,
-      deckHalf,
+      walkLx0,
+      walkLx1,
+      walkLn0,
+      walkLn1,
       deckFloor,
     );
 
-    const wallOffset = deckHalf + wallT * 0.5;
     if (entrySide !== 'north') {
       pushLocalBox(
         out.boxes,
@@ -162,7 +168,7 @@ function deriveConicalTurret(def, out) {
         sinY,
         0,
         wallOffset,
-        deckHalf + wallT,
+        parapetHalfSpan,
         wallT * 0.5,
         deckFloor,
         deckFloor + parapetH,
@@ -178,7 +184,7 @@ function deriveConicalTurret(def, out) {
         sinY,
         0,
         -wallOffset,
-        deckHalf + wallT,
+        parapetHalfSpan,
         wallT * 0.5,
         deckFloor,
         deckFloor + parapetH,
@@ -195,7 +201,7 @@ function deriveConicalTurret(def, out) {
         wallOffset,
         0,
         wallT * 0.5,
-        deckHalf + wallT,
+        parapetHalfSpan,
         deckFloor,
         deckFloor + parapetH,
       );
@@ -211,10 +217,31 @@ function deriveConicalTurret(def, out) {
         -wallOffset,
         0,
         wallT * 0.5,
-        deckHalf + wallT,
+        parapetHalfSpan,
         deckFloor,
         deckFloor + parapetH,
       );
+    }
+
+    // Four iron canopy corner posts matching buildConicalTurret visual posts.
+    const postCoord = radius * 0.86 * 0.7;
+    for (const sx of [-1, 1]) {
+      for (const sn of [-1, 1]) {
+        pushLocalBox(
+          out.boxes,
+          out.obbs,
+          x,
+          north,
+          cosY,
+          sinY,
+          sx * postCoord,
+          sn * postCoord,
+          0.09,
+          0.09,
+          deckFloor,
+          deckFloor + 3.0,
+        );
+      }
     }
   }
 }
@@ -426,7 +453,13 @@ function deriveClockAstronomyTower(def, out) {
   // Solid lower tower body from ground floor up to deckFloor.
   pushLocalBox(out.boxes, out.obbs, x, north, cosY, sinY, 0, 0, halfW, halfW, floor, deckFloor);
 
-  // Elevated walkable astronomy observatory deck at deckFloor.
+  // Elevated walkable astronomy observatory deck at deckFloor, extending flush to
+  // the outer face on entrySide while staying bounded between flanking parapets.
+  const entrySide = def.entrySide ?? 'south';
+  const walkLx0 = entrySide === 'west' ? -halfW : -innerHalf;
+  const walkLx1 = entrySide === 'east' ? halfW : innerHalf;
+  const walkLn0 = entrySide === 'south' ? -halfW : -innerHalf;
+  const walkLn1 = entrySide === 'north' ? halfW : innerHalf;
   pushLocalWalkSurface(
     out.walks,
     out.quads,
@@ -435,15 +468,14 @@ function deriveClockAstronomyTower(def, out) {
     north,
     cosY,
     sinY,
-    -innerHalf,
-    innerHalf,
-    -innerHalf,
-    innerHalf,
+    walkLx0,
+    walkLx1,
+    walkLn0,
+    walkLn1,
     deckFloor,
   );
 
   // Perimeter parapet railings around the astronomy deck (leaving optional entrySide open).
-  const entrySide = def.entrySide ?? 'south';
   const railOffset = innerHalf + wallT * 0.5;
   if (entrySide !== 'north') {
     pushLocalBox(
