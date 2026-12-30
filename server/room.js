@@ -4601,23 +4601,36 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return isRoomHost(peer) || canModerateTargetId(peer, meetingPresenters[spotId]?.presenterId);
     }
 
-    function resolveAuthorizedMeetingSpot(
+    function resolveAuthorizedMeetingSpotWithReason(
       peer,
       requestedSpotId,
       { checkLock = true, allowHostBypass = false } = {},
     ) {
-      if (peer.riding) return null;
+      if (peer.riding) return { spot: null, reason: 'out_of_range', spotId: null };
       const spot = resolveNearbyMeetingSpot(peer.player, requestedSpotId);
-      if (!spot) return null;
-      if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) return null;
+      if (!spot) return { spot: null, reason: 'out_of_range', spotId: null };
+      if (!isPeerAdmittedToMeetingSpot(spot.id, peer.player.id)) {
+        return { spot: null, reason: 'locked', spotId: spot.id };
+      }
       if (
         checkLock &&
         isMeetingSpotLockedByOther(spot.id, peer.player.id) &&
         !(allowHostBypass && canBypassPresenterLock(peer, spot.id))
       ) {
-        return null;
+        return { spot: null, reason: 'locked', spotId: spot.id };
       }
-      return spot;
+      return { spot, reason: null, spotId: spot.id };
+    }
+
+    function resolveAuthorizedMeetingSpot(
+      peer,
+      requestedSpotId,
+      { checkLock = true, allowHostBypass = false } = {},
+    ) {
+      return resolveAuthorizedMeetingSpotWithReason(peer, requestedSpotId, {
+        checkLock,
+        allowHostBypass,
+      }).spot;
     }
 
     function authorizeMeetingDeckByToken(
@@ -5286,6 +5299,24 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function sendWhiteboardRejected(
+      socket,
+      spotId,
+      reason,
+      { rejectedAction = null, clientStrokeId = null } = {},
+    ) {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      const payload = {
+        type: 'meeting_whiteboard',
+        action: 'rejected',
+        spotId: typeof spotId === 'string' && spotId ? spotId : null,
+        reason,
+      };
+      if (rejectedAction) payload.rejectedAction = rejectedAction;
+      if (clientStrokeId) payload.clientStrokeId = clientStrokeId;
+      send(socket, JSON.stringify(payload));
+    }
+
     function handleMeetingWhiteboard(socket, peer, message) {
       const action = message.action;
       if (
@@ -5299,10 +5330,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
       ) {
         return;
       }
-      const spot = resolveAuthorizedMeetingSpot(peer, message.spotId, {
+      const clientStrokeId =
+        typeof message.clientStrokeId === 'string' && message.clientStrokeId.trim()
+          ? message.clientStrokeId.trim().slice(0, 64)
+          : null;
+      const requestedSpotId =
+        typeof message.spotId === 'string' && message.spotId.trim() ? message.spotId.trim() : null;
+      const auth = resolveAuthorizedMeetingSpotWithReason(peer, message.spotId, {
         allowHostBypass: action === 'clear',
       });
-      if (!spot) return;
+      if (!auth.spot) {
+        sendWhiteboardRejected(
+          socket,
+          auth.spotId ?? requestedSpotId,
+          auth.reason ?? 'out_of_range',
+          {
+            rejectedAction: action,
+            clientStrokeId,
+          },
+        );
+        return;
+      }
+      const { spot } = auth;
 
       const board = meetingWhiteboards[spot.id] ?? createEmptyMeetingWhiteboard();
       if (!Array.isArray(board.items)) board.items = [];
@@ -5310,8 +5359,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (action === 'stroke') {
         const validated = validateMeetingWhiteboardStroke(message.stroke);
-        if (!validated.ok) return;
-        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        if (!validated.ok) {
+          sendWhiteboardRejected(socket, spot.id, 'invalid', {
+            rejectedAction: 'stroke',
+            clientStrokeId,
+          });
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) {
+          sendWhiteboardRejected(socket, spot.id, 'rate_limited', {
+            rejectedAction: 'stroke',
+            clientStrokeId,
+          });
+          return;
+        }
         const nowMs = Date.now();
         const stroke = {
           id: randomUUID(),
@@ -5342,6 +5403,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           peer,
           {
             stroke,
+            ...(clientStrokeId ? { clientStrokeId } : {}),
             actorCanUndo: history.undo.length > 0,
             actorCanRedo: history.redo.length > 0,
           },
@@ -5352,8 +5414,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (action === 'item_add') {
         const validated = validateMeetingWhiteboardItem(message.item);
-        if (!validated.ok) return;
-        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        if (!validated.ok) {
+          sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_add' });
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) {
+          sendWhiteboardRejected(socket, spot.id, 'rate_limited', { rejectedAction: 'item_add' });
+          return;
+        }
         const nowMs = Date.now();
         const item = {
           id: randomUUID(),
@@ -5392,13 +5460,27 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (action === 'item_update') {
         const itemId = typeof message.itemId === 'string' ? message.itemId.trim() : '';
-        if (!itemId) return;
+        if (!itemId) {
+          sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_update' });
+          return;
+        }
         const idx = board.items.findIndex((entry) => entry.id === itemId);
-        if (idx === -1) return;
+        if (idx === -1) {
+          sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_update' });
+          return;
+        }
         const existing = board.items[idx];
         const validated = validateMeetingWhiteboardItemPatch(message.patch, existing);
-        if (!validated.ok) return;
-        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        if (!validated.ok) {
+          sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_update' });
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) {
+          sendWhiteboardRejected(socket, spot.id, 'rate_limited', {
+            rejectedAction: 'item_update',
+          });
+          return;
+        }
         const nowMs = Date.now();
         const before = serializeMeetingWhiteboardItem(existing);
         const updated = {
@@ -5435,12 +5517,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (action === 'item_delete') {
         const itemId = typeof message.itemId === 'string' ? message.itemId.trim() : '';
-        if (!itemId) return;
+        if (!itemId) {
+          sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_delete' });
+          return;
+        }
         const idx = board.items.findIndex((entry) => entry.id === itemId);
-        if (idx === -1) return;
+        if (idx === -1) {
+          sendWhiteboardRejected(socket, spot.id, 'invalid', { rejectedAction: 'item_delete' });
+          return;
+        }
         const existing = board.items[idx];
-        if (existing.authorId !== peer.player.id && !isRoomHost(peer)) return;
-        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        if (existing.authorId !== peer.player.id && !isRoomHost(peer)) {
+          sendWhiteboardRejected(socket, spot.id, 'locked', { rejectedAction: 'item_delete' });
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) {
+          sendWhiteboardRejected(socket, spot.id, 'rate_limited', {
+            rejectedAction: 'item_delete',
+          });
+          return;
+        }
         const nowMs = Date.now();
         const removed = serializeMeetingWhiteboardItem(existing);
         board.items.splice(idx, 1);
@@ -5658,7 +5754,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
       if (action === 'clear') {
         if (board.strokes.length === 0 && board.items.length === 0) return;
-        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) return;
+        if (!consumeToken(peer.rateLimits.meetingWhiteboard)) {
+          sendWhiteboardRejected(socket, spot.id, 'rate_limited', { rejectedAction: 'clear' });
+          return;
+        }
         const nowMs = Date.now();
         board.strokes = [];
         board.items = [];
