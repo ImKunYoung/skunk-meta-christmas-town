@@ -96,7 +96,10 @@
 .quick-jump-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+}
+.quick-jump-group-header {
+  margin-bottom: 2px;
 }
 .quick-jump-group-title {
   margin: 0;
@@ -107,17 +110,12 @@
   text-transform: uppercase;
   color: #ffc174;
 }
-.quick-jump-group-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
 .quick-jump-row {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 0;
+  padding: 0;
   border-radius: 10px;
   border: 1px solid #5344345c;
   background: #1b1326b8;
@@ -135,22 +133,26 @@
   border-color: #ffc174;
   box-shadow: 0 0 0 1px #ffc17455;
 }
-.quick-jump-item-body {
+.quick-jump-cell-primary {
   flex: 1;
   min-width: 0;
+  display: flex;
 }
-.quick-jump-row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
+.quick-jump-cell-secondary {
   flex: none;
+  display: flex;
+  align-items: center;
+  padding: 4px 10px 4px 0;
 }
 .quick-jump-primary-btn {
-  flex: none;
-  display: inline-flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 4px 2px;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -230,6 +232,7 @@
 }
 .quick-jump-secondary-btn {
   flex: none;
+  min-height: 28px;
   padding: 6px 10px;
   border-radius: 7px;
   border: 1px solid var(--control-border);
@@ -317,8 +320,11 @@
     padding: 12px;
     border-radius: 12px;
   }
-  .quick-jump-item-body {
+  .quick-jump-cell-primary {
     width: 100%;
+  }
+  .quick-jump-cell-secondary {
+    padding: 0;
   }
   .quick-jump-item-title-row {
     align-items: flex-start;
@@ -346,13 +352,9 @@
     text-overflow: clip;
   }
   .quick-jump-row-actions {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
     gap: 8px;
     width: 100%;
-  }
-  .quick-jump-row.has-secondary .quick-jump-row-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .quick-jump-primary-btn,
   .quick-jump-secondary-btn {
@@ -368,6 +370,8 @@
     justify-content: center;
   }
   .quick-jump-primary-btn {
+    justify-content: space-between;
+    text-align: left;
     border: 1px solid #c49556;
     background: #33223b;
   }

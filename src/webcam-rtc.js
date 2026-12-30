@@ -1,4 +1,8 @@
-import { WEBCAM_MAX_REMOTE_DESKTOP, WEBCAM_MAX_REMOTE_NARROW } from '../shared/webcam.js';
+import {
+  normalizeWebcamBlurMode,
+  WEBCAM_MAX_REMOTE_DESKTOP,
+  WEBCAM_MAX_REMOTE_NARROW,
+} from '../shared/webcam.js';
 import { computePeerVoiceRange } from './voice-range.js';
 import { getWebcamVideoProfile, openWebcamStream, stopWebcamStream } from './webcam.js';
 
@@ -40,7 +44,9 @@ export function createProximityWebcamController({
   sendRtcSignal = () => false,
   onStateChange = null,
   onError = null,
+  onBlurFallback = null,
   onTrackEnded = null,
+  loadBlurProcessor = null,
   mediaDevices = null,
   PeerConnection = null,
   win = typeof window !== 'undefined' ? window : null,
@@ -48,12 +54,17 @@ export function createProximityWebcamController({
 } = {}) {
   let enabled = false;
   let pending = false;
+  let rawStream = null;
   let localStream = null;
+  let blurProcessor = null;
+  let blurMode = 'off';
+  let preferredBlurMode = 'light';
   let selectedDeviceId = '';
   let lowBandwidth = false;
   let mirrored = true;
   let lastErrorReason = null;
   let generation = 0;
+  let blurGeneration = 0;
 
   // Map<peerId, { pc, sender, remoteStream, pendingIce, makingOffer, ignoreOffer, polite }>
   const peers = new Map();
@@ -97,10 +108,79 @@ export function createProximityWebcamController({
       selectedDeviceId,
       lowBandwidth,
       mirrored,
+      blurMode,
+      preferredBlurMode,
       errorReason: lastErrorReason,
       remoteStreams: getRemoteStreams(),
       peerCount: peers.size,
     };
+  }
+
+  async function resolveCreateBlurProcessor() {
+    if (typeof loadBlurProcessor === 'function') {
+      return loadBlurProcessor();
+    }
+    const mod = await import('./webcam-blur.js');
+    return mod.createWebcamBlurProcessor;
+  }
+
+  function stopBlurProcessorOnly() {
+    if (blurProcessor) {
+      blurProcessor.stop();
+      blurProcessor = null;
+    }
+  }
+
+  function syncLocalTrackToAllPeers() {
+    for (const entry of peers.values()) {
+      void syncLocalTrackToPeer(entry);
+    }
+  }
+
+  function handleRuntimeBlurFailure(reason, myGen, myBlurGen) {
+    if (myGen !== generation || myBlurGen !== blurGeneration) return;
+    stopBlurProcessorOnly();
+    blurMode = 'off';
+    if (enabled && rawStream) {
+      localStream = rawStream;
+      syncLocalTrackToAllPeers();
+    }
+    onBlurFallback?.(reason || 'blur_failed');
+    emitState();
+  }
+
+  async function createStartedBlurProcessor(stream, mode, myGen, myBlurGen) {
+    const createProcessor = await resolveCreateBlurProcessor();
+    if (myGen !== generation || myBlurGen !== blurGeneration) {
+      return { ok: false, reason: 'cancelled', processor: null, stream: null };
+    }
+    const processor = createProcessor({
+      rawStream: stream,
+      blurMode: mode,
+      lowBandwidth,
+      profile: getWebcamVideoProfile({ lowBandwidth }),
+      win,
+      onError: (reason) => handleRuntimeBlurFailure(reason, myGen, myBlurGen),
+    });
+    try {
+      const processedStream = await processor.start();
+      if (myGen !== generation || myBlurGen !== blurGeneration) {
+        processor.stop();
+        return { ok: false, reason: 'cancelled', processor: null, stream: null };
+      }
+      return { ok: true, reason: 'ok', processor, stream: processedStream };
+    } catch (err) {
+      processor.stop();
+      if (myGen !== generation || myBlurGen !== blurGeneration) {
+        return { ok: false, reason: 'cancelled', processor: null, stream: null };
+      }
+      return {
+        ok: false,
+        reason: err?.message || 'blur_init_failed',
+        processor: null,
+        stream: null,
+      };
+    }
   }
 
   async function applySenderParameters(sender) {
@@ -467,30 +547,56 @@ export function createProximityWebcamController({
       return { ok: false, reason: result.reason };
     }
 
-    const oldStream = localStream;
-    localStream = result.stream;
+    const nextRawStream = result.stream;
+    let nextLocalStream = nextRawStream;
+    let nextBlurProcessor = null;
+    let blurFallbackReason = null;
+    const myBlurGen = ++blurGeneration;
+
+    if (blurMode !== 'off') {
+      const blurRes = await createStartedBlurProcessor(nextRawStream, blurMode, myGen, myBlurGen);
+      if (myGen !== generation) {
+        blurRes.processor?.stop();
+        stopWebcamStream(nextRawStream);
+        return { ok: false, reason: 'cancelled' };
+      }
+      if (blurRes.ok && blurRes.stream) {
+        nextBlurProcessor = blurRes.processor;
+        nextLocalStream = blurRes.stream;
+      } else {
+        blurMode = 'off';
+        blurFallbackReason = blurRes.reason || 'blur_init_failed';
+      }
+    }
+
+    const oldRawStream = rawStream;
+    const oldBlurProcessor = blurProcessor;
+    rawStream = nextRawStream;
+    blurProcessor = nextBlurProcessor;
+    localStream = nextLocalStream;
     enabled = true;
     if (result.fellBack) {
       selectedDeviceId = '';
     } else if (deviceId !== undefined) {
       selectedDeviceId = deviceId;
     }
-    const activeTrack = localStream.getVideoTracks?.()[0];
+    const activeTrack = rawStream.getVideoTracks?.()[0];
     const actualDeviceId = activeTrack?.getSettings?.()?.deviceId;
     if (actualDeviceId && !selectedDeviceId) {
       selectedDeviceId = actualDeviceId;
     }
-    attachTrackEndedHandler(localStream, myGen);
+    attachTrackEndedHandler(rawStream, myGen);
 
-    if (oldStream && oldStream !== localStream) {
-      for (const entry of peers.values()) {
-        void syncLocalTrackToPeer(entry);
-      }
-      stopWebcamStream(oldStream);
-    } else {
-      for (const entry of peers.values()) {
-        void syncLocalTrackToPeer(entry);
-      }
+    syncLocalTrackToAllPeers();
+    if (oldBlurProcessor && oldBlurProcessor !== blurProcessor) {
+      oldBlurProcessor.stop();
+    }
+    if (oldRawStream && oldRawStream !== rawStream) {
+      stopWebcamStream(oldRawStream);
+    }
+
+    if (blurFallbackReason) {
+      onBlurFallback?.(blurFallbackReason);
     }
 
     sendCameraState(true);
@@ -501,13 +607,18 @@ export function createProximityWebcamController({
 
   function disable({ notifyServer = true } = {}) {
     generation += 1;
+    blurGeneration += 1;
     const wasEnabled = enabled || pending;
     enabled = false;
     pending = false;
-    if (localStream) {
+    stopBlurProcessorOnly();
+    if (rawStream) {
+      stopWebcamStream(rawStream);
+      rawStream = null;
+    } else if (localStream) {
       stopWebcamStream(localStream);
-      localStream = null;
     }
+    localStream = null;
     if (wasEnabled && notifyServer) {
       sendCameraState(false);
     }
@@ -575,6 +686,67 @@ export function createProximityWebcamController({
     return setMirrored(!mirrored);
   }
 
+  async function setBlurMode(nextMode) {
+    const normalized = normalizeWebcamBlurMode(nextMode);
+    if (normalized !== 'off') {
+      preferredBlurMode = normalized;
+    }
+    if (normalized === blurMode) {
+      return { ok: true, blurMode };
+    }
+    blurMode = normalized;
+    const myGen = generation;
+    const myBlurGen = ++blurGeneration;
+
+    if (!enabled || !rawStream) {
+      emitState();
+      return { ok: true, blurMode };
+    }
+
+    if (normalized === 'off') {
+      localStream = rawStream;
+      syncLocalTrackToAllPeers();
+      stopBlurProcessorOnly();
+      emitState();
+      return { ok: true, blurMode };
+    }
+
+    if (blurProcessor && !blurProcessor.stopped && blurProcessor.outputStream) {
+      blurProcessor.setBlurMode(normalized);
+      emitState();
+      return { ok: true, blurMode };
+    }
+
+    emitState();
+    const blurRes = await createStartedBlurProcessor(rawStream, normalized, myGen, myBlurGen);
+    if (myGen !== generation || myBlurGen !== blurGeneration) {
+      blurRes.processor?.stop();
+      return { ok: false, reason: 'cancelled', blurMode };
+    }
+    if (!blurRes.ok || !blurRes.stream) {
+      blurMode = 'off';
+      localStream = rawStream;
+      syncLocalTrackToAllPeers();
+      onBlurFallback?.(blurRes.reason || 'blur_init_failed');
+      emitState();
+      return { ok: false, reason: blurRes.reason || 'blur_init_failed', blurMode };
+    }
+    const oldProcessor = blurProcessor;
+    blurProcessor = blurRes.processor;
+    localStream = blurRes.stream;
+    syncLocalTrackToAllPeers();
+    if (oldProcessor && oldProcessor !== blurProcessor) {
+      oldProcessor.stop();
+    }
+    emitState();
+    return { ok: true, blurMode };
+  }
+
+  function toggleBlur() {
+    const next = blurMode === 'off' ? preferredBlurMode : 'off';
+    return setBlurMode(next);
+  }
+
   function handlePeerCameraState(peerId, isCameraOn) {
     if (!peerId) return;
     if (!isCameraOn) {
@@ -601,14 +773,19 @@ export function createProximityWebcamController({
 
   function reset({ notifyServer = false } = {}) {
     generation += 1;
+    blurGeneration += 1;
     const wasEnabled = enabled;
     enabled = false;
     pending = false;
     lastErrorReason = null;
-    if (localStream) {
+    stopBlurProcessorOnly();
+    if (rawStream) {
+      stopWebcamStream(rawStream);
+      rawStream = null;
+    } else if (localStream) {
       stopWebcamStream(localStream);
-      localStream = null;
     }
+    localStream = null;
     closeAllPeers({ emit: false });
     if (wasEnabled && notifyServer) {
       sendCameraState(false);
@@ -626,6 +803,9 @@ export function createProximityWebcamController({
     get localStream() {
       return localStream;
     },
+    get rawStream() {
+      return rawStream;
+    },
     get selectedDeviceId() {
       return selectedDeviceId;
     },
@@ -634,6 +814,12 @@ export function createProximityWebcamController({
     },
     get mirrored() {
       return mirrored;
+    },
+    get blurMode() {
+      return blurMode;
+    },
+    get preferredBlurMode() {
+      return preferredBlurMode;
     },
     getState,
     getRemoteStreams,
@@ -644,6 +830,8 @@ export function createProximityWebcamController({
     setLowBandwidth,
     setMirrored,
     toggleMirrored,
+    setBlurMode,
+    toggleBlur,
     reconcilePeers,
     handleSignal,
     handlePeerCameraState,

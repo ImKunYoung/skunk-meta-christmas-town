@@ -506,6 +506,8 @@ export function createHudSession(bridge) {
     setSavedCameraDeviceId,
     getSavedWebcamLowBandwidth,
     setSavedWebcamLowBandwidth,
+    getSavedWebcamBlur,
+    setSavedWebcamBlur,
     getArrivalJoinCameraOff,
     resetArrivalJoinCameraOff,
     refreshCameraDevices,
@@ -693,6 +695,7 @@ export function createHudSession(bridge) {
   let webcamSettingsStatus = null;
   let webcamSettingsRecovery = null;
   let webcamLowBandwidthInput = null;
+  let webcamBlurGroup = null;
   const micStatus = get('mic-status');
   const audioButton = get('audio-toggle');
   const audioLabel = get('audio-label');
@@ -1105,6 +1108,12 @@ export function createHudSession(bridge) {
     if (webcamLowBandwidthInput) {
       webcamLowBandwidthInput.checked = Boolean(getSavedWebcamLowBandwidth());
     }
+    if (webcamBlurGroup) {
+      const activeBlur = getSavedWebcamBlur?.() || 'off';
+      for (const btn of webcamBlurGroup.querySelectorAll?.('[data-blur-mode]') ?? []) {
+        btn.setAttribute('aria-pressed', String(btn.dataset?.blurMode === activeBlur));
+      }
+    }
   }
 
   function ensureWebcamRuntime() {
@@ -1126,6 +1135,7 @@ export function createHudSession(bridge) {
           webcamSettingsStatus,
           webcamSettingsRecovery,
           webcamLowBandwidthInput,
+          getWebcamBlurGroup: () => webcamBlurGroup,
           syncToggleButton,
           getSelf: () => self,
           others,
@@ -1137,6 +1147,8 @@ export function createHudSession(bridge) {
           isCamerasLockedForSelf: () => isRoomCamerasLockedForSelf(),
           getSavedCameraDeviceId,
           getSavedWebcamLowBandwidth,
+          getSavedWebcamBlur,
+          setSavedWebcamBlur,
           refreshCameraDevices,
           sendCameraState: (enabled) => {
             if (socket?.readyState !== WebSocket.OPEN) return false;
@@ -5349,6 +5361,8 @@ export function createHudSession(bridge) {
               setSavedCameraDeviceId,
               getSavedWebcamLowBandwidth,
               setSavedWebcamLowBandwidth,
+              getSavedWebcamBlur,
+              setSavedWebcamBlur,
               refreshCameraDevices,
               toggleCameraView,
               requestTeleport,
@@ -5376,6 +5390,7 @@ export function createHudSession(bridge) {
             webcamSettingsStatus = get('webcam-settings-status');
             webcamSettingsRecovery = get('webcam-settings-recovery');
             webcamLowBandwidthInput = get('webcam-low-bandwidth');
+            webcamBlurGroup = get('webcam-blur-group');
             renderSettingsWebcamUI();
             void refreshCameraDevices();
             overlayManager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true });

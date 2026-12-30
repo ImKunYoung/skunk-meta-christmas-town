@@ -108,6 +108,16 @@
   opacity: 0;
 }
 
+.webcam-bubble-actions {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .webcam-bubble-action {
   position: absolute;
   top: 5px;
@@ -130,6 +140,10 @@
     background 0.15s ease;
 }
 
+.webcam-bubble-actions .webcam-bubble-action {
+  position: static;
+}
+
 .webcam-bubble-action[hidden] {
   display: none;
 }
@@ -139,6 +153,18 @@
   color: #ffc640;
   border-color: #ffc640;
   background: rgba(45, 28, 62, 0.96);
+}
+
+.webcam-bubble-blur[aria-pressed="true"] {
+  color: #291800;
+  border-color: #ffc640;
+  background: #f5a623;
+}
+
+.webcam-bubble-blur[aria-pressed="true"]:hover {
+  color: #291800;
+  border-color: #ffddb4;
+  background: #ffc880;
 }
 
 .webcam-bubble-action-icon {
@@ -295,5 +321,22 @@
     width: 34px;
     height: 34px;
     font-size: 11px;
+  }
+}
+
+@media (pointer: coarse) {
+  .webcam-bubble-self {
+    width: 104px;
+    height: 104px;
+  }
+
+  .webcam-bubble-action {
+    width: var(--touch-min);
+    height: var(--touch-min);
+  }
+
+  .webcam-bubble-action-icon {
+    width: 18px;
+    height: 18px;
   }
 }

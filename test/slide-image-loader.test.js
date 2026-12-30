@@ -15,6 +15,7 @@ import {
 } from '../src/slide-image-loader.js';
 
 const CONSEJO = spots.find((s) => s.id === 'meeting-consejo');
+const MIRADOR = spots.find((s) => s.id === 'meeting-mirador');
 
 function createFakeImageFactory() {
   const images = [];
@@ -543,5 +544,244 @@ test('meeting slide image markup, CSS height reservation, and EN/KO i18n keys ar
     assert.ok(MESSAGES.en[key], `missing EN key ${key}`);
     assert.ok(MESSAGES.ko[key], `missing KO key ${key}`);
     assert.match(MESSAGES.ko[key], /[가-힣]/, `KO key ${key} must contain Hangul`);
+  }
+});
+
+test('setDecks with null sibling does not abort fetches, sibling setDeck preserves cached slides and HUD, and deck replacement revokes only unreferenced blobs', async () => {
+  setLocale('en');
+  const prevDoc = globalThis.document;
+  const recorder = createFakeCanvasRecorder();
+  globalThis.document = { createElement: recorder.createElement };
+
+  try {
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
+    const { images, createImage } = createFakeImageFactory();
+    const fetchCalls = [];
+    let abortedCount = 0;
+    let blobSeq = 0;
+    const createdBlobUrls = new Map();
+    const revokedBlobUrls = [];
+    const pendingFetches = new Map();
+
+    const loader = createSlideImageLoader({
+      createImage,
+      getSessionToken: () => 'tok-sync',
+      fetchFn: (url, init) => {
+        fetchCalls.push(url);
+        return new Promise((resolve, reject) => {
+          const signal = init?.signal;
+          const onAbort = () => {
+            abortedCount += 1;
+            reject(new DOMException('Aborted', 'AbortError'));
+          };
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
+          signal?.addEventListener('abort', onAbort, { once: true });
+          pendingFetches.set(url, () => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve({
+              ok: true,
+              status: 200,
+              async blob() {
+                return new Blob(['png'], { type: 'image/png' });
+              },
+            });
+          });
+        });
+      },
+      createObjectURL: () => {
+        blobSeq += 1;
+        const blobUrl = `blob:slide-${blobSeq}`;
+        return blobUrl;
+      },
+      revokeObjectURL: (url) => {
+        revokedBlobUrls.push(url);
+      },
+    });
+
+    const screens = createPresentationScreens(new THREE.Scene(), undefined, {
+      imageLoader: loader,
+    });
+
+    // Scenario A: setDecks() with populated Consejo and null Mirador sibling must not abort Consejo's fetch.
+    const urlA = '/api/rooms/main/meeting-spots/meeting-consejo/deck/deck-a/assets/a0';
+    screens.setDecks({
+      [CONSEJO.id]: {
+        id: 'deck-a',
+        title: 'Deck A',
+        slides: [{ kind: 'image', title: 'Slide A0', alt: 'Diagram A0', url: urlA }],
+      },
+      [MIRADOR.id]: null,
+    });
+
+    assert.equal(abortedCount, 0, 'null sibling in setDecks must not abort active fetch');
+    assert.equal(loader.size(), 1, 'active slide entry must remain cached after setDecks');
+    assert.equal(fetchCalls.length, 1);
+
+    pendingFetches.get(urlA)();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(images.length, 1);
+    images[0].onload();
+    const consejoCanvas = recorder.canvases[0];
+    assert.equal(consejoCanvas.drawImages.length, 1, 'Consejo screen should draw loaded image');
+
+    // Scenario B: Warm 10 slides on Consejo + mount HUD, then update sibling Mirador -> 0 revocations, 0 redundant fetches.
+    const tenSlides = Array.from({ length: 10 }, (_, i) => ({
+      kind: 'image',
+      title: `Slide ${i + 1}`,
+      alt: `Alt ${i + 1}`,
+      url: `/api/rooms/main/meeting-spots/meeting-consejo/deck/deck-10/assets/s-${i}`,
+    }));
+    screens.setDeck(CONSEJO.id, { id: 'deck-10', title: 'Ten Slides', slides: tenSlides }, 0);
+    // Replacing deck-a with deck-10 must immediately revoke deck-a's unreferenced blob URL.
+    assert.deepEqual(revokedBlobUrls, ['blob:slide-1']);
+
+    for (let i = 0; i < tenSlides.length; i += 1) {
+      screens.setSlide(CONSEJO.id, i);
+      const url = tenSlides[i].url;
+      pendingFetches.get(url)();
+      await new Promise((r) => setTimeout(r, 0));
+      const img = images[images.length - 1];
+      createdBlobUrls.set(url, img.src);
+      img.onload();
+    }
+    screens.setSlide(CONSEJO.id, 0);
+
+    const elements = new Map(
+      [
+        'meeting-slide-reader',
+        'meeting-slide-image-wrap',
+        'meeting-slide-image',
+        'meeting-slide-image-loading',
+        'meeting-slide-image-error',
+      ].map((id) => [id, makeEl(id)]),
+    );
+    const runtime = createPrivateMeetingRuntime({
+      mountSlideReader: () => elements.get('meeting-slide-reader'),
+      getElementById: (id) => elements.get(id) ?? null,
+      getActiveZone: () => CONSEJO,
+      getWorld: () => ({
+        getMeetingSlide: (spotId) => screens.getSlide(spotId),
+      }),
+      slideImageLoader: loader,
+    });
+    runtime.setActiveZone(CONSEJO);
+    assert.equal(elements.get('meeting-slide-image-wrap').dataset.imageState, 'loaded');
+    const consejoSlide0Blob = createdBlobUrls.get(tenSlides[0].url);
+    assert.equal(elements.get('meeting-slide-image').src, consejoSlide0Blob);
+
+    const fetchesBeforeSibling = fetchCalls.length;
+    const revocationsBeforeSibling = revokedBlobUrls.length;
+
+    // Sibling Mirador receives a new deck and then resets to null.
+    const sharedUrl = tenSlides[9].url;
+    const miradorUniqueUrl = '/api/rooms/main/meeting-spots/meeting-mirador/deck/m1/assets/u1';
+    screens.setDeck(MIRADOR.id, {
+      id: 'm1',
+      title: 'Mirador Deck',
+      slides: [
+        { kind: 'image', title: 'Mirador 1', alt: 'M1', url: miradorUniqueUrl },
+        { kind: 'image', title: 'Shared', alt: 'Shared', url: sharedUrl },
+      ],
+    });
+    assert.equal(
+      revokedBlobUrls.length - revocationsBeforeSibling,
+      0,
+      'sibling setDeck must not revoke Consejo cached blob URLs',
+    );
+    assert.equal(
+      elements.get('meeting-slide-image').src,
+      consejoSlide0Blob,
+      'HUD slide image must remain loaded after sibling update',
+    );
+
+    // Stepping through all 10 warmed slides on Consejo must trigger 0 redundant fetches.
+    const fetchesBeforeReplay = fetchCalls.length;
+    for (let i = 0; i < tenSlides.length; i += 1) {
+      screens.setSlide(CONSEJO.id, i);
+    }
+    assert.equal(
+      fetchCalls.length - fetchesBeforeReplay,
+      0,
+      'all 10 Consejo slides must remain cached with 0 redundant HTTP fetches',
+    );
+
+    // Scenario C: Replacing Consejo's deck revokes unique old blobs immediately while preserving sharedUrl referenced by Mirador.
+    screens.setDeck(CONSEJO.id, null);
+    for (let i = 0; i < 9; i += 1) {
+      assert.ok(
+        revokedBlobUrls.includes(createdBlobUrls.get(tenSlides[i].url)),
+        `unique Consejo slide ${i} blob should be revoked immediately`,
+      );
+    }
+    assert.ok(
+      !revokedBlobUrls.includes(createdBlobUrls.get(sharedUrl)),
+      'URL still referenced by Mirador must not be revoked',
+    );
+    assert.equal(
+      fetchesBeforeSibling,
+      11,
+      'expected 1 initial deck-a fetch + 10 deck-10 fetches before sibling update',
+    );
+
+    // Clearing Mirador releases both miradorUniqueUrl (aborted in-flight) and sharedUrl (revoked).
+    screens.setDeck(MIRADOR.id, null);
+    assert.ok(
+      revokedBlobUrls.includes(createdBlobUrls.get(sharedUrl)),
+      'shared URL must be revoked once last referencing screen clears',
+    );
+    assert.equal(loader.size(), 0);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('createPresentationScreens falls back safely with a minimal custom imageLoader lacking scope methods', async () => {
+  setLocale('en');
+  const prevDoc = globalThis.document;
+  const recorder = createFakeCanvasRecorder();
+  globalThis.document = { createElement: recorder.createElement };
+
+  try {
+    const { createPresentationScreens } = await import('../src/presentation-screens.js');
+    const invalidated = [];
+    const minimalLoader = {
+      load(url) {
+        return { url, src: url, status: 'idle', image: null, errorAt: null };
+      },
+      subscribe() {
+        return () => {};
+      },
+      invalidate(url) {
+        invalidated.push(url);
+        return true;
+      },
+    };
+
+    const screens = createPresentationScreens(new THREE.Scene(), undefined, {
+      imageLoader: minimalLoader,
+    });
+    const url1 = '/api/rooms/main/meeting-spots/meeting-consejo/deck/d1/assets/a1';
+    const url2 = '/api/rooms/main/meeting-spots/meeting-mirador/deck/d2/assets/a2';
+    screens.setDecks({
+      [CONSEJO.id]: {
+        id: 'd1',
+        title: 'D1',
+        slides: [{ kind: 'image', title: 'S1', alt: 'A1', url: url1 }],
+      },
+      [MIRADOR.id]: {
+        id: 'd2',
+        title: 'D2',
+        slides: [{ kind: 'image', title: 'S2', alt: 'A2', url: url2 }],
+      },
+    });
+    assert.deepEqual(invalidated, []);
+
+    screens.setDeck(MIRADOR.id, null);
+    assert.deepEqual(invalidated, [url2]);
+  } finally {
+    globalThis.document = prevDoc;
   }
 });
