@@ -38,7 +38,7 @@ const ATMOSPHERIC_FOG_FRAGMENT = /* glsl */ `
 #ifdef USE_FOG
   float fogHeightAbove = max( 0.0, vFogWorldY - uFogHeightBase );
   float fogHeightWeight = exp( -fogHeightAbove * uFogHeightFalloff );
-  float fogEffectiveDensity = uFogDensity * mix( 0.55, 1.0, fogHeightWeight );
+  float fogEffectiveDensity = uFogDensity * mix( 0.78, 1.0, fogHeightWeight );
   float fogFactor = 1.0 - exp( -fogEffectiveDensity * fogEffectiveDensity * vFogDepth * vFogDepth );
   float fogHorizonBlend = smoothstep( 45.0, 340.0, vFogDepth ) * ( 1.0 - 0.55 * fogHeightWeight );
   vec3 atmosFogColor = mix( uFogNearColor, uFogHorizonColor, clamp( fogHorizonBlend, 0.0, 1.0 ) );

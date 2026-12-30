@@ -823,8 +823,8 @@ export function resolveMoodFogTarget({ mood = 'outdoor', player = null, cameraDi
 export const ALTITUDE_FOG_CONFIG = Object.freeze({
   baseY: 14.0,
   topY: 62.0,
-  towerMinDensityScale: 0.46,
-  emissiveMinDensityScale: 0.34,
+  towerMinDensityScale: 0.56,
+  emissiveMinDensityScale: 0.44,
 });
 
 function smoothstep(edge0, edge1, x) {
@@ -914,8 +914,8 @@ export function applyAltitudeFogShader(material, { altitudeFogStrengthUniform } 
           'uniform float uFogDensity;\n  uniform float uAltitudeFogStrength;',
         )
         .replace(
-          'float fogEffectiveDensity = uFogDensity * mix( 0.55, 1.0, fogHeightWeight );',
-          `float cocoHeightT = smoothstep( ${baseY}, ${topY}, vFogWorldY );\n  float cocoDensityScale = mix( 1.0, ${minScale}, cocoHeightT * uAltitudeFogStrength );\n  float fogEffectiveDensity = uFogDensity * mix( 0.55, 1.0, fogHeightWeight ) * cocoDensityScale;`,
+          'float fogEffectiveDensity = uFogDensity * mix( 0.78, 1.0, fogHeightWeight );',
+          `float cocoHeightT = smoothstep( ${baseY}, ${topY}, vFogWorldY );\n  float cocoDensityScale = mix( 1.0, ${minScale}, cocoHeightT * uAltitudeFogStrength );\n  float fogEffectiveDensity = uFogDensity * mix( 0.78, 1.0, fogHeightWeight ) * cocoDensityScale;`,
         );
       return;
     }
@@ -1335,12 +1335,6 @@ export function createMoodAtmosphereController({
   updateAtmosphericFogUniforms,
   sharedFogUniforms,
 }) {
-  const outdoorFog = new THREE.Color(0x251858);
-  const moodColors = {
-    cave: new THREE.Color(0x123d5c),
-    tunnel: new THREE.Color(0x3b194d),
-    gothic_hall: new THREE.Color(0x3a2114),
-  };
   let zoneFill = 0;
   let gothicMoodBlend = 0;
 
@@ -1359,9 +1353,13 @@ export function createMoodAtmosphereController({
     },
     step(targetMood, player, cameraDir, fogStep, bloomPass, graphics) {
       const fogTarget = resolveMoodFogTarget({ mood: targetMood, player, cameraDir });
-      updateAtmosphericFogUniforms(sharedFogUniforms, targetMood, fogStep, null);
-      scene.fog.color.lerp(moodColors[targetMood] ?? outdoorFog, fogStep);
-      scene.fog.density += (fogTarget.density - scene.fog.density) * fogStep;
+      updateAtmosphericFogUniforms(
+        sharedFogUniforms,
+        targetMood,
+        fogStep,
+        scene.fog,
+        fogTarget.density,
+      );
       altitudeFogStrength.value +=
         (fogTarget.altitudeStrength - altitudeFogStrength.value) * fogStep;
       zoneFill += (computeZoneFill(player, targetMood) - zoneFill) * fogStep;

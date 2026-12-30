@@ -2,18 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import {
+  createAtmosphericFogUniforms,
+  updateAtmosphericFogUniforms,
+} from '../src/atmospheric-fog.js';
+import { applyAtmosphericFogShader } from '../src/atmospheric-fog-shader.js';
+import {
   ALTITUDE_FOG_CONFIG,
   applyAltitudeFogShader,
   applyAltitudeFogToCity,
   classifyFarLodBatch,
   computeAltitudeFogFactor,
   createCityFarLodController,
+  createMoodAtmosphereController,
   FOG_DENSITY,
   optimizeInstancingAsync,
   resolveMoodFogTarget,
 } from '../src/city-batching.js';
+import { applyPbrWorldSpaceShader } from '../src/city-pbr.js';
+import { buildExpansionOverlays } from '../src/expansion-overlays.js';
+import { applyFresnelRimShader } from '../src/fresnel-rim.js';
+import { buildGothicCastleModules } from '../src/gothic-castle-modules.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { expSmoothingFactor } from '../src/smoothing.js';
+import { firmament } from '../src/world.js';
 import { reconstructCiudadScene } from './helpers/ciudad-scene.js';
 
 test('resolveMoodFogTarget preserves cave and tunnel densities and modulates outdoor density smoothly by sightline', () => {
@@ -188,7 +199,11 @@ test('applyAltitudeFogShader chains existing onBeforeCompile hooks, handles Batc
   assert.ok(fakeShader.vertexShader.includes('#ifdef USE_BATCHING'));
   assert.ok(fakeShader.fragmentShader.includes('uAltitudeFogStrength'));
   assert.ok(fakeShader.fragmentShader.includes('smoothstep( 14.0, 62.0, vCocoFogWorldY )'));
-  assert.ok(fakeShader.fragmentShader.includes('mix( 1.0, 0.34,'));
+  assert.ok(
+    fakeShader.fragmentShader.includes(
+      `mix( 1.0, ${ALTITUDE_FOG_CONFIG.emissiveMinDensityScale.toFixed(2)},`,
+    ),
+  );
 
   // fog: false wayfinding/landmark materials must remain untouched
   const fogExempt = new THREE.MeshBasicMaterial({ color: '#ffc96f', fog: false });
@@ -273,4 +288,239 @@ test('low preset (720 m + far-tier LOD) avoids far-plane clipping of northern sk
     }
   }
   farLod.reset();
+});
+
+test('createMoodAtmosphereController pipes resolveMoodFogTarget sightline density into uFogDensity and scene.fog.density in lockstep', () => {
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2('#251858', FOG_DENSITY.outdoorStreet);
+  const hemiLight = new THREE.HemisphereLight('#c4a0f5', '#7e3b76', 1.14);
+  const personalLight = new THREE.PointLight('#ffb652', 2.1, 16, 1.85);
+  const altitudeFogStrength = { value: 1 };
+  const sharedFogUniforms = createAtmosphericFogUniforms('outdoor');
+
+  const controller = createMoodAtmosphereController({
+    scene,
+    hemiLight,
+    personalLight,
+    altitudeFogStrength,
+    updateAtmosphericFogUniforms,
+    sharedFogUniforms,
+  });
+
+  // Looking north from Plaza of Memories smoothly drops uFogDensity toward vista clarity (0.0015)
+  const plazaPlayer = { x: 0, north: 74.5, floor: 0.9 };
+  const northDir = { x: 0, y: 0.05, z: -0.998 };
+  const vistaTarget = resolveMoodFogTarget({
+    mood: 'outdoor',
+    player: plazaPlayer,
+    cameraDir: northDir,
+  });
+  for (let i = 0; i < 40; i++) {
+    controller.step('outdoor', plazaPlayer, northDir, 0.35, null, GRAPHICS_PRESETS.high);
+  }
+  assert.ok(
+    Math.abs(sharedFogUniforms.uFogDensity.value - vistaTarget.density) < 1e-5,
+    `expected uFogDensity to converge to vista ${vistaTarget.density}, got ${sharedFogUniforms.uFogDensity.value}`,
+  );
+  assert.ok(
+    Math.abs(sharedFogUniforms.uFogDensity.value - scene.fog.density) < 1e-12,
+    'uFogDensity and scene.fog.density must match in outdoor vista',
+  );
+  assert.ok(Math.abs(altitudeFogStrength.value - 1) < 1e-5);
+
+  // Side street looking south raises uFogDensity back toward street mist (0.0024)
+  const alleyPlayer = { x: 140, north: 120, floor: 0 };
+  const southDir = { x: 0, y: 0, z: 1 };
+  for (let i = 0; i < 40; i++) {
+    controller.step('outdoor', alleyPlayer, southDir, 0.35, null, GRAPHICS_PRESETS.high);
+  }
+  assert.ok(Math.abs(sharedFogUniforms.uFogDensity.value - FOG_DENSITY.outdoorStreet) < 1e-5);
+  assert.ok(Math.abs(sharedFogUniforms.uFogDensity.value - scene.fog.density) < 1e-12);
+
+  // Entering cave disables altitude attenuation and flattens height falloff
+  for (let i = 0; i < 40; i++) {
+    controller.step('cave', alleyPlayer, southDir, 0.35, null, GRAPHICS_PRESETS.high);
+  }
+  assert.ok(Math.abs(sharedFogUniforms.uFogDensity.value - FOG_DENSITY.cave) < 1e-5);
+  assert.ok(Math.abs(scene.fog.density - FOG_DENSITY.cave) < 1e-5);
+  assert.ok(Math.abs(altitudeFogStrength.value) < 1e-5);
+  assert.ok(Math.abs(sharedFogUniforms.uFogHeightFalloff.value) < 1e-5);
+});
+
+test('composed applyAtmosphericFogShader + applyAltitudeFogShader patches ciudad.glb, expansion overlays, and Gothic castle identically while keeping firmament excluded', async () => {
+  const sharedFogUniforms = createAtmosphericFogUniforms('outdoor');
+  const strengthUniform = { value: 1 };
+
+  // 1. Verify full shader hook chaining: PBR world-space -> atmospheric fog -> Fresnel rim -> altitude fog
+  const chainedMat = new THREE.MeshStandardMaterial({ color: 0x5a5d6e, roughness: 0.8 });
+  applyPbrWorldSpaceShader(chainedMat);
+  applyAtmosphericFogShader(chainedMat, sharedFogUniforms);
+  applyFresnelRimShader(chainedMat);
+  applyAltitudeFogShader(chainedMat, { altitudeFogStrengthUniform: strengthUniform });
+  const chainedKey = chainedMat.customProgramCacheKey();
+  assert.ok(chainedKey.includes('city-pbr-macro'));
+  assert.ok(chainedKey.includes('coco-atmospheric-fog-v1'));
+  assert.ok(chainedKey.includes('fresnel-rim:'));
+  assert.ok(chainedKey.endsWith('|city-alt-fog-tower'));
+
+  const compileComposed = (mat) => {
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    mat.onBeforeCompile(shader, null);
+    return shader;
+  };
+
+  const chainedShader = compileComposed(chainedMat);
+  assert.strictEqual(chainedShader.uniforms.uFogDensity, sharedFogUniforms.uFogDensity);
+  assert.strictEqual(chainedShader.uniforms.uAltitudeFogStrength, strengthUniform);
+  assert.match(
+    chainedShader.fragmentShader,
+    /float cocoDensityScale = mix\( 1\.0, 0\.56, cocoHeightT \* uAltitudeFogStrength \);/,
+  );
+  assert.match(
+    chainedShader.fragmentShader,
+    /float fogEffectiveDensity = uFogDensity \* mix\( 0\.78, 1\.0, fogHeightWeight \) \* cocoDensityScale;/,
+  );
+  chainedMat.dispose();
+
+  // 2. Verify ciudad.glb, expansion overlays, and Gothic castle modules all receive identical composed patching
+  const { city } = reconstructCiudadScene();
+  await optimizeInstancingAsync(city);
+  const cityPatch = applyAltitudeFogToCity(city, strengthUniform);
+  assert.ok(cityPatch.materialsPatched > 0);
+
+  const overlayScene = new THREE.Scene();
+  const overlays = buildExpansionOverlays(overlayScene, [
+    {
+      id: 'skyline-fog-overlay',
+      kind: 'station-stair',
+      bounds: [10, 14, 10, 16],
+      z0: 18,
+      z1: 24,
+      axis: 'y',
+      accent: '#ff968a',
+    },
+  ]);
+  const overlayPatch = applyAltitudeFogToCity(overlays.group, strengthUniform);
+  assert.ok(overlayPatch.materialsPatched > 0, 'expansion overlays must receive altitude fog');
+
+  const gothicScene = new THREE.Scene();
+  const gothic = buildGothicCastleModules(gothicScene, [
+    {
+      id: 'skyline-fog-turret',
+      kind: 'conical-turret',
+      x: 0,
+      north: 520,
+      floor: 36,
+      radius: 4.5,
+      shaftHeight: 28,
+      spireHeight: 16,
+    },
+    {
+      id: 'skyline-fog-glass',
+      kind: 'stained-glass-window',
+      x: 0,
+      north: 520,
+      floor: 48,
+      width: 3.6,
+      height: 6.4,
+    },
+  ]);
+  const gothicPatch = applyAltitudeFogToCity(gothic.group, strengthUniform);
+  assert.ok(gothicPatch.materialsPatched > 0, 'Gothic castle modules must receive altitude fog');
+  assert.ok(
+    gothicPatch.emissivePatched > 0,
+    'Gothic stained-glass materials must receive emissive altitude fog scale',
+  );
+
+  const assertComposedFogParity = (root, label) => {
+    const visited = new Set();
+    let checked = 0;
+    root.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (!mat || mat.fog === false || visited.has(mat)) continue;
+        visited.add(mat);
+        assert.equal(mat.userData?.atmosphericFogApplied, true, `${label} missing atmospheric fog`);
+        assert.equal(mat.userData?.altitudeFogShaderApplied, true, `${label} missing altitude fog`);
+        const expectedScale = (
+          mat.userData.altitudeFogEmissive
+            ? ALTITUDE_FOG_CONFIG.emissiveMinDensityScale
+            : ALTITUDE_FOG_CONFIG.towerMinDensityScale
+        ).toFixed(2);
+        const compiled = compileComposed(mat);
+        assert.strictEqual(compiled.uniforms.uAltitudeFogStrength, strengthUniform);
+        assert.ok(
+          compiled.fragmentShader.includes(
+            `float cocoDensityScale = mix( 1.0, ${expectedScale}, cocoHeightT * uAltitudeFogStrength );`,
+          ),
+          `${label} should fold cocoDensityScale (${expectedScale}) into composed shader`,
+        );
+        assert.ok(
+          compiled.fragmentShader.includes(
+            'float fogEffectiveDensity = uFogDensity * mix( 0.78, 1.0, fogHeightWeight ) * cocoDensityScale;',
+          ),
+          `${label} should share identical composed fogEffectiveDensity formula`,
+        );
+        checked++;
+      }
+    });
+    assert.ok(checked > 0, `${label} expected at least one patched material`);
+  };
+
+  assertComposedFogParity(city, 'ciudad.glb');
+  assertComposedFogParity(overlays.group, 'expansion-overlays');
+  assertComposedFogParity(gothic.group, 'gothic-castle-modules');
+
+  // 3. Verify composed attenuation stays < 50% for upper towers/glass at 450-650 m while keeping horizon depth
+  const composedFactor = (uFogDensity, worldY, distance, isEmissive) => {
+    const heightAbove = Math.max(0, worldY - -1.5);
+    const heightWeight = Math.exp(-heightAbove * 0.065);
+    const floorMix = 0.78 + (1 - 0.78) * heightWeight;
+    const t = Math.max(
+      0,
+      Math.min(
+        1,
+        (worldY - ALTITUDE_FOG_CONFIG.baseY) /
+          (ALTITUDE_FOG_CONFIG.topY - ALTITUDE_FOG_CONFIG.baseY),
+      ),
+    );
+    const smoothT = t * t * (3 - 2 * t);
+    const minScale = isEmissive
+      ? ALTITUDE_FOG_CONFIG.emissiveMinDensityScale
+      : ALTITUDE_FOG_CONFIG.towerMinDensityScale;
+    const cocoScale = 1 + (minScale - 1) * smoothT;
+    const eff = uFogDensity * floorMix * cocoScale;
+    return 1 - Math.exp(-((eff * distance) ** 2));
+  };
+  for (const distance of [450, 550, 650]) {
+    for (const density of [FOG_DENSITY.outdoorVista, FOG_DENSITY.outdoorStreet]) {
+      const towerFog = composedFactor(density, 65, distance, false);
+      const glassFog = composedFactor(density, 65, distance, true);
+      assert.ok(towerFog < 0.5, `tower fog at ${distance}m (d=${density}) must stay < 50%`);
+      assert.ok(glassFog < 0.5, `glass fog at ${distance}m (d=${density}) must stay < 50%`);
+      assert.ok(glassFog < towerFog, `glass must retain higher contrast than masonry`);
+    }
+    assert.ok(
+      composedFactor(FOG_DENSITY.outdoorVista, 65, distance, false) > 0.08,
+      `upper towers at ${distance}m should retain natural horizon depth (>8%)`,
+    );
+  }
+
+  // 4. Firmament (fog: false) remains excluded from both atmospheric and altitude fog
+  const sky = firmament();
+  const skyPatch = applyAltitudeFogToCity(sky, strengthUniform);
+  assert.equal(skyPatch.materialsPatched, 0);
+  assert.equal(sky.material.userData?.altitudeFogShaderApplied, undefined);
+  assert.equal(sky.material.userData?.atmosphericFogApplied, undefined);
+  sky.material.uniforms.noiseLut?.value?.dispose?.();
+  sky.geometry.dispose();
+  sky.material.dispose();
+
+  overlays.dispose();
+  gothic.dispose();
 });
