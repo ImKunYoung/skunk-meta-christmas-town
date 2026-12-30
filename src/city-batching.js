@@ -763,6 +763,7 @@ export const FOG_DENSITY = Object.freeze({
   outdoorVista: 0.0015,
   cave: 0.011,
   tunnel: 0.0085,
+  gothicHall: 0.0068,
 });
 
 export function resolveMoodFogTarget({ mood = 'outdoor', player = null, cameraDir = null } = {}) {
@@ -771,6 +772,9 @@ export function resolveMoodFogTarget({ mood = 'outdoor', player = null, cameraDi
   }
   if (mood === 'tunnel') {
     return { density: FOG_DENSITY.tunnel, altitudeStrength: 0 };
+  }
+  if (mood === 'gothic_hall') {
+    return { density: FOG_DENSITY.gothicHall, altitudeStrength: 0 };
   }
   let clarity = 1;
   if (player) {

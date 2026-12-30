@@ -1080,6 +1080,42 @@ export const BLOOM_CONFIG = Object.freeze({
   mipWeights: Object.freeze([1.0, 0.55, 0.18, 0.06, 0.015]),
 });
 
+export const GOTHIC_HALL_BLOOM_CONFIG = Object.freeze({
+  strength: 0.24,
+  radius: 0.28,
+  threshold: 1.15,
+});
+
+function applyMoodValues(hemiLight, personalLight, bloomPass, zoneFill = 0, gothicBlend = 0) {
+  const g = Math.max(0, Math.min(1, gothicBlend));
+  const zf = Math.max(0, Math.min(1, zoneFill));
+  const gr = 0.21 + 0.105 * zf;
+  const gg = 0.044 + 0.036 * zf;
+  const gb = 0.18 + 0.082 * zf;
+  hemiLight.color.setRGB(0.545 + 0.345 * g, 0.349 + 0.19 * g, 0.914 - 0.659 * g);
+  hemiLight.groundColor.setRGB(gr + (0.42 - gr) * g, gg + (0.21 - gg) * g, gb + (0.09 - gb) * g);
+  hemiLight.intensity = 1.14 + 0.24 * zf + 0.18 * g;
+  personalLight.color.setRGB(1, 0.468 - 0.088 * g, 0.084 - 0.042 * g);
+  personalLight.distance = 18 + 12 * zf + 8 * g;
+  personalLight.decay = 1.6 - 0.4 * zf - 0.2 * g;
+  personalLight.intensity = 3.2 + 0.9 * zf + 1.1 * g;
+  if (bloomPass) {
+    bloomPass.strength = 0.095 + 0.145 * g;
+    bloomPass.radius = 0.16 + 0.12 * g;
+    bloomPass.threshold = 1.6 - 0.45 * g;
+  }
+}
+
+export function applyMoodAtmosphere({
+  hemiLight,
+  personalLight,
+  bloomPass = null,
+  zoneFill = 0,
+  gothicBlend = 0,
+}) {
+  applyMoodValues(hemiLight, personalLight, bloomPass, zoneFill, gothicBlend);
+}
+
 export function computeZoneFillFactor(player, targetMood) {
   if (!player) return 0;
   if (targetMood === 'cave' || targetMood === 'tunnel') return 1;
@@ -1407,7 +1443,10 @@ export function createWorld(canvas, names, initialGraphics) {
   const ensureGothicCastle = createSingleFlightLoader(() =>
     import('./gothic-castle-modules.js').then((m) => {
       if (disposed) return null;
-      gothicCastle = m.buildGothicCastleModules(scene, gothicModuleDefs);
+      gothicCastle = m.buildGothicCastleRuntime(scene, gothicModuleDefs, {
+        pointScale: getPointScale(),
+        particleDensity: graphics.particleDensity,
+      });
       gothicCastle.updateLod(camera.position, graphics);
       return gothicCastle;
     }),
@@ -1437,6 +1476,7 @@ export function createWorld(canvas, names, initialGraphics) {
     fireflies.setDensity(d);
     fireworks.setDensity(graphics.particleDensity);
     fountainSparkles?.setDensity(d);
+    gothicCastle?.setCandleDensity(d);
     alebrijes?.setDensity(graphics.particleDensity);
     npcSystem?.setDensity(graphics.particleDensity);
   }
@@ -1451,19 +1491,22 @@ export function createWorld(canvas, names, initialGraphics) {
   }
 
   const outdoorFog = new THREE.Color('#251858');
-  const caveFog = new THREE.Color('#123d5c');
-  const tunnelFog = new THREE.Color('#3b194d');
+  const moodFogColors = {
+    cave: new THREE.Color('#123d5c'),
+    tunnel: new THREE.Color('#3b194d'),
+    gothic_hall: new THREE.Color('#3a2114'),
+  };
+  const moodFallbackDensity = { cave: 0.011, tunnel: 0.0085, gothic_hall: 0.0068 };
   let zoneFill = 0;
+  let gothicMoodBlend = 0;
   function syncZoneFill() {
-    hemiLight.groundColor.setRGB(
-      0.21 + 0.105 * zoneFill,
-      0.044 + 0.036 * zoneFill,
-      0.18 + 0.082 * zoneFill,
+    applyMoodValues(
+      hemiLight,
+      personalLight,
+      postProcessing?.bloomPass ?? null,
+      zoneFill,
+      gothicMoodBlend,
     );
-    hemiLight.intensity = 1.14 + 0.24 * zoneFill;
-    personalLight.distance = 18 + 12 * zoneFill;
-    personalLight.decay = 1.6 - 0.4 * zoneFill;
-    personalLight.intensity = 3.2 + 0.9 * zoneFill;
   }
   let targetMood = 'outdoor';
   let sitting = false;
@@ -1723,6 +1766,7 @@ export function createWorld(canvas, names, initialGraphics) {
     }
     npcSystem?.setScale(pointScale);
     alebrijes?.setScale(pointScale);
+    gothicCastle?.setCandleScale(pointScale);
   }
 
   resize();
@@ -1825,6 +1869,9 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     getGothicCastleStats() {
       return gothicCastle?.getStats() ?? null;
+    },
+    getGothicHallCandleStats() {
+      return gothicCastle?.getCandleStats() ?? null;
     },
     getRendererInfo() {
       return readWebglRendererInfo(renderer.getContext?.());
@@ -2321,6 +2368,7 @@ export function createWorld(canvas, names, initialGraphics) {
       eyeHeight = EYE_HEIGHT;
       targetMood = 'outdoor';
       zoneFill = 0;
+      gothicMoodBlend = 0;
       syncZoneFill();
       armDistance = 0;
       selfieOrbit = false;
@@ -2595,12 +2643,11 @@ export function createWorld(canvas, names, initialGraphics) {
 
       syncCameraMatrix();
       camera.getWorldDirection(sightingCamDir);
-      const moodColor =
-        targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
+      const moodColor = moodFogColors[targetMood] ?? outdoorFog;
       const fogTarget = resolveFogTarget
         ? resolveFogTarget({ mood: targetMood, player, cameraDir: sightingCamDir })
         : {
-            density: targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0015,
+            density: moodFallbackDensity[targetMood] ?? 0.0015,
             altitudeStrength: targetMood === 'outdoor' ? 1 : 0,
           };
       const fogStep = expSmoothingFactor(dt, 3.5);
@@ -2614,6 +2661,7 @@ export function createWorld(canvas, names, initialGraphics) {
       gothicCastle?.updateLod?.(camera.position, graphics);
 
       zoneFill += (computeZoneFillFactor(player, targetMood) - zoneFill) * fogStep;
+      gothicMoodBlend += ((targetMood === 'gothic_hall' ? 1 : 0) - gothicMoodBlend) * fogStep;
       syncZoneFill();
       syncCameraMatrix();
 
@@ -2624,6 +2672,7 @@ export function createWorld(canvas, names, initialGraphics) {
       fireworks.update(ambientDt);
       fountainSparkles?.update(ambientTime);
       fireflies.update(ambientTime);
+      gothicCastle?.updateCandles(ambientTime, { reducedMotion: reducedMotionActive });
       const nameplateBatch = npcSystem ?? characters.nameplateBatch;
       nameplateBatch?.beginNameplateFrame?.();
       try {
