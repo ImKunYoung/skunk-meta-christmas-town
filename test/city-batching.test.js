@@ -2226,12 +2226,12 @@ test('optimizeInstancingAsync wires emissive vColor shader for offline vertex-co
 
   // Single offline vertex-colored emissive material -> stays on its own material with emissive shader hook applied.
   const singleVColEmissive = new THREE.MeshStandardMaterial({
-    name: 'Coco | VCol_Emissive_Double_r80_m100',
+    name: 'Coco | VCol_Emissive_Double_r80_m0',
     color: 0xffffff,
     emissive: 0xffffff,
     emissiveIntensity: 1.12,
     roughness: 0.8,
-    metalness: 1,
+    metalness: 0,
     vertexColors: true,
     side: THREE.DoubleSide,
   });
@@ -2245,7 +2245,7 @@ test('optimizeInstancingAsync wires emissive vColor shader for offline vertex-co
     emissive: 0xffffff,
     emissiveIntensity: 2.7,
     roughness: 0.3,
-    metalness: 1,
+    metalness: 0,
     vertexColors: true,
     side: THREE.FrontSide,
   });
@@ -2256,7 +2256,7 @@ test('optimizeInstancingAsync wires emissive vColor shader for offline vertex-co
     emissive: 0xffffff,
     emissiveIntensity: 1.8,
     roughness: 0.3,
-    metalness: 1,
+    metalness: 0,
     vertexColors: true,
     side: THREE.FrontSide,
   });
@@ -2421,6 +2421,219 @@ test('combined static ciudad.glb BatchedMesh + runtime expansion overlays and be
     overlays.dispose();
     runtimeBenches.dispose();
   }
+});
+
+test('public/assets/ciudad.glb exports explicit glTF 2.0 metallicFactor values for dielectric and metal materials', () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const { gltf } = parseGlb(buf);
+  const metalNames = new Set(['Coco | iron', 'Coco | bronze', 'Coco | gold', 'Coco | verdigris']);
+  const seenMetals = new Set();
+
+  assert.ok((gltf.materials ?? []).length > 0, 'expected materials in ciudad.glb');
+  for (const matDef of gltf.materials) {
+    const pbr = matDef.pbrMetallicRoughness ?? {};
+    assert.equal(
+      'metalnessFactor' in pbr,
+      false,
+      `${matDef.name} must not use invalid glTF key metalnessFactor`,
+    );
+    assert.equal(
+      typeof pbr.metallicFactor,
+      'number',
+      `${matDef.name} must specify an explicit numeric metallicFactor`,
+    );
+
+    if (metalNames.has(matDef.name)) {
+      seenMetals.add(matDef.name);
+      assert.ok(
+        pbr.metallicFactor >= 0.7,
+        `expected metal material ${matDef.name} metallicFactor >= 0.7, got ${pbr.metallicFactor}`,
+      );
+    } else {
+      assert.ok(
+        !matDef.name?.endsWith('_m100'),
+        `dielectric material ${matDef.name} must not carry _m100 suffix`,
+      );
+      assert.ok(
+        pbr.metallicFactor <= 0.1,
+        `expected dielectric material ${matDef.name} metallicFactor <= 0.1, got ${pbr.metallicFactor}`,
+      );
+    }
+  }
+  assert.deepEqual(
+    [...seenMetals].sort(),
+    [...metalNames].sort(),
+    'expected all four metal palette materials in ciudad.glb',
+  );
+
+  // Verify test scene reconstruction parses metallicFactor accurately onto Three.js materials.
+  const { city } = reconstructCiudadScene();
+  const seenSceneMetals = new Set();
+  city.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mat = obj.material;
+    if (metalNames.has(mat.name)) {
+      seenSceneMetals.add(mat.name);
+      assert.ok(
+        mat.metalness >= 0.7,
+        `reconstructed metal ${mat.name} metalness must be >= 0.7, got ${mat.metalness}`,
+      );
+    } else {
+      assert.ok(
+        mat.metalness <= 0.1,
+        `reconstructed dielectric ${mat.name} metalness must be <= 0.1, got ${mat.metalness}`,
+      );
+    }
+  });
+  assert.deepEqual(
+    [...seenSceneMetals].sort(),
+    [...metalNames].sort(),
+    'expected all four metal materials in reconstructed ciudad scene',
+  );
+});
+
+test('optimizeCityGlbBuffer preserves metallicFactor: 0 and writes metallicFactor instead of metalnessFactor', async () => {
+  const encModule = await draco3d.createEncoderModule({});
+  const triA = await encodeTestDracoMesh(
+    encModule,
+    new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]),
+    null,
+    new Uint32Array([0, 1, 2]),
+  );
+  const triB = await encodeTestDracoMesh(
+    encModule,
+    new Float32Array([3, 0, 0, 5, 0, 0, 3, 2, 0]),
+    null,
+    new Uint32Array([0, 1, 2]),
+  );
+
+  const materials = [
+    {
+      name: 'Coco | plaster',
+      doubleSided: true,
+      pbrMetallicRoughness: {
+        baseColorFactor: [0.9, 0.7, 0.4, 1],
+        roughnessFactor: 0.8,
+        metallicFactor: 0,
+      },
+    },
+    {
+      name: 'Coco | terracotta',
+      doubleSided: true,
+      pbrMetallicRoughness: {
+        baseColorFactor: [0.8, 0.3, 0.2, 1],
+        roughnessFactor: 0.8,
+        metallicFactor: 0,
+      },
+    },
+    {
+      name: 'Coco | iron-a',
+      doubleSided: true,
+      pbrMetallicRoughness: {
+        baseColorFactor: [0.1, 0.2, 0.3, 1],
+        roughnessFactor: 0.48,
+        metallicFactor: 0.85,
+      },
+    },
+    {
+      name: 'Coco | iron-b',
+      doubleSided: true,
+      pbrMetallicRoughness: {
+        baseColorFactor: [0.2, 0.25, 0.35, 1],
+        roughnessFactor: 0.48,
+        metallicFactor: 0.85,
+      },
+    },
+  ];
+
+  const dielectricClass = classifyGltfMaterial(materials[0], 0);
+  const metalClass = classifyGltfMaterial(materials[2], 2);
+  assert.equal(dielectricClass.metalness, 0);
+  assert.equal(dielectricClass.hasExplicitMetalness, true);
+  assert.equal(metalClass.metalness, 0.85);
+  assert.equal(metalClass.hasExplicitMetalness, true);
+  assert.notEqual(dielectricClass.key, metalClass.key);
+
+  const input = buildSyntheticDracoGlb({
+    materials,
+    buffers: [triA.bytes, triB.bytes],
+    accessors: [
+      { componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [2, 2, 0] },
+      { componentType: 5123, count: 3, type: 'SCALAR' },
+      { componentType: 5126, count: 3, type: 'VEC3', min: [3, 0, 0], max: [5, 2, 0] },
+      { componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+    meshes: [
+      {
+        name: 'Archetype | MetallicTest',
+        primitives: [
+          {
+            attributes: { POSITION: 0 },
+            indices: 1,
+            material: 0,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: triA.dracoAttrs },
+            },
+          },
+          {
+            attributes: { POSITION: 2 },
+            indices: 3,
+            material: 1,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 1, attributes: triB.dracoAttrs },
+            },
+          },
+          {
+            attributes: { POSITION: 0 },
+            indices: 1,
+            material: 2,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: triA.dracoAttrs },
+            },
+          },
+          {
+            attributes: { POSITION: 2 },
+            indices: 3,
+            material: 3,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 1, attributes: triB.dracoAttrs },
+            },
+          },
+        ],
+      },
+    ],
+    nodes: [
+      { name: 'Node_1', mesh: 0, translation: [0, 0, 0] },
+      { name: 'Node_2', mesh: 0, translation: [20, 0, 0] },
+    ],
+    sceneNodes: [0, 1],
+  });
+
+  const pass1 = await optimizeCityGlbBuffer(input);
+  const { gltf } = parseGlb(pass1);
+  assert.equal(
+    gltf.materials.length,
+    2,
+    'expected 1 merged dielectric + 1 merged metallic material',
+  );
+
+  for (const mat of gltf.materials) {
+    assert.equal(
+      'metalnessFactor' in (mat.pbrMetallicRoughness ?? {}),
+      false,
+      `${mat.name} must not emit invalid metalnessFactor`,
+    );
+  }
+
+  const dielectricMat = gltf.materials.find((m) => m.name.endsWith('_m0'));
+  const metallicMat = gltf.materials.find((m) => m.name.endsWith('_m85'));
+  assert.ok(dielectricMat, 'expected merged dielectric material named *_m0');
+  assert.ok(metallicMat, 'expected merged metallic material named *_m85');
+  assert.equal(dielectricMat.pbrMetallicRoughness.metallicFactor, 0);
+  assert.equal(metallicMat.pbrMetallicRoughness.metallicFactor, 0.85);
+
+  const pass2 = await optimizeCityGlbBuffer(pass1);
+  assert.equal(Buffer.compare(pass1, pass2), 0, 'metallicFactor preservation must be idempotent');
 });
 
 test('optimizeInstancingAsync merges textured PBR materials sharing identical texture sets and isolates distinct texture sets', async () => {

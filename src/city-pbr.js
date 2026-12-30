@@ -47,6 +47,8 @@ const MATERIAL_NAME_PBR_FALLBACK = Object.freeze({
   'Coco | wood-dark': 'wood',
   'Coco | wood-floor': 'wood',
   'Coco | carpet': 'fabric',
+  'Coco | VCol_PBR_Front_r36_m0': 'paving',
+  'Coco | VCol_PBR_Front_r80_m0': 'masonry',
   'Coco | VCol_PBR_Front_r36_m100': 'paving',
   'Coco | VCol_PBR_Front_r80_m100': 'masonry',
 });

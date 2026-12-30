@@ -57,7 +57,7 @@ PALETTE_PBR_SET = {
     'bronze': 'metal',
 }
 
-# Rich Pixar Coco inspired palette: (hex_srgb, optional emission_strength, optional roughness)
+# Rich Pixar Coco inspired palette: (hex_srgb, optional emission_strength, optional roughness, optional metallic)
 PALETTE = {
     'basalt': (0x281f42,),
     'slate': (0x453864,),
@@ -94,10 +94,10 @@ PALETTE = {
     'ochre': (0xe37f38,),
     'lilac': (0xa36ed8,),
     'navy': (0x1c1638,),
-    'iron': (0x1f3346, 0.0, 0.48),
-    'verdigris': (0x2d6c78, 0.0, 0.55),
-    'gold': (0xf0a958, 0.24, 0.42),
-    'bronze': (0xa2594a, 0.0, 0.52),
+    'iron': (0x1f3346, 0.0, 0.48, 0.85),
+    'verdigris': (0x2d6c78, 0.0, 0.55, 0.75),
+    'gold': (0xf0a958, 0.24, 0.42, 0.95),
+    'bronze': (0xa2594a, 0.0, 0.52, 0.85),
     'ivory': (0xffe0b4,),
     'bone': (0xfff0cc,),
     'eye': (0x241836,),
@@ -215,7 +215,7 @@ def _load_pbr_image(set_name, channel, colorspace):
     return img
 
 
-def _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set):
+def _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set, metallic=0.0):
     tree = mat.node_tree
     nodes = tree.nodes
     links = tree.links
@@ -248,9 +248,13 @@ def _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set):
     links.new(sep.outputs['Green'], rough_mul.inputs[0])
     links.new(rough_mul.outputs['Value'], shader.inputs['Roughness'])
     if pbr_set == 'metal':
-        links.new(sep.outputs['Blue'], shader.inputs['Metallic'])
+        metal_mul = nodes.new('ShaderNodeMath')
+        metal_mul.operation = 'MULTIPLY'
+        metal_mul.inputs[1].default_value = metallic if metallic > 0.0 else 1.0
+        links.new(sep.outputs['Blue'], metal_mul.inputs[0])
+        links.new(metal_mul.outputs['Value'], shader.inputs['Metallic'])
     else:
-        shader.inputs['Metallic'].default_value = 0.0
+        shader.inputs['Metallic'].default_value = metallic
 
     # Expose shared PBR set identifier in glTF material.extras.pbrSet
     mat['pbrSet'] = pbr_set
@@ -262,15 +266,17 @@ def make_materials():
         hex_color = spec[0]
         emission = spec[1] if len(spec) > 1 else 0.0
         roughness = spec[2] if len(spec) > 2 else 0.80
+        metallic = spec[3] if len(spec) > 3 else 0.0
         mat = bpy.data.materials.get('Coco | ' + name) or bpy.data.materials.new('Coco | ' + name)
         col = rgb(hex_color)
         mat.diffuse_color = col
         shader = next(node for node in mat.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
         shader.inputs['Base Color'].default_value = col
         shader.inputs['Roughness'].default_value = roughness
+        shader.inputs['Metallic'].default_value = metallic
         pbr_set = PALETTE_PBR_SET.get(name)
         if pbr_set is not None:
-            _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set)
+            _bind_pbr_texture_set(mat, shader, col, roughness, pbr_set, metallic)
         if emission > 0:
             shader.inputs['Emission Color'].default_value = col
             shader.inputs['Emission Strength'].default_value = emission
