@@ -635,11 +635,20 @@ export function auditRuntimeBenchColliderParity({
   const mat = new THREE.Matrix4();
   const v = new THREE.Vector3();
   const center = new THREE.Vector3();
+  const localCenter = new THREE.Vector3();
+  if (benchMesh.geometry) {
+    if (!benchMesh.geometry.boundingBox) {
+      benchMesh.geometry.computeBoundingBox();
+    }
+    if (benchMesh.geometry.boundingBox && !benchMesh.geometry.boundingBox.isEmpty()) {
+      benchMesh.geometry.boundingBox.getCenter(localCenter);
+    }
+  }
 
   for (let i = 0; i < runtimeBenches.length; i += 1) {
     const b = runtimeBenches[i];
     benchMesh.getMatrixAt(i, mat);
-    center.set(0, 0, 0).applyMatrix4(mat);
+    center.copy(localCenter).applyMatrix4(mat);
     const meshX = center.x;
     const meshN = -center.z;
 
