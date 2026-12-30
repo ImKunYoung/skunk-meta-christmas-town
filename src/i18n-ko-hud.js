@@ -352,6 +352,7 @@ export const MESSAGES_KO_HUD = {
   'chat.editSave': '저장',
   'chat.editCancel': '취소',
   'chat.editedBadge': '(수정됨)',
+  'chat.editEmpty': '저장할 메시지를 입력해 주세요.',
   'chat.editWindowExpired': '메시지는 전송 후 15분 이내에만 수정할 수 있습니다.',
   'chat.editOffline': '메시지를 수정하려면 다시 연결해 주세요.',
   'chat.editRateLimited': '잠시 후에 다시 메시지를 수정해 주세요.',
