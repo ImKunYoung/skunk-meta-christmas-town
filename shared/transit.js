@@ -7,12 +7,33 @@ export const CABLE_CYCLE = 52.0; // seconds one-way + dwell
 export const TROLLEY_DECK_OFFSET_Y = 0.81;
 export const CABLE_CABIN_OFFSET_Y = -4.07;
 export const CABLE_PASSING_OFFSET = 1.8; // metres peak lateral separation at midpoint (u = 0.5)
+export const CABLE_ESTE_PASSING_OFFSETS = Object.freeze([-1.4, -5.0]); // biased +north / -x away from East Terrace 6 Casa (Hill_E162L5)
+export const CABLE_NORTE_DEPARTURE_LIFT = 2.75; // metres vertical lift at Crown Hub (u = 0) to clear Hillside Stair above 12.60 m
+export const CABLE_NORTE_DEPARTURE_SPAN = 0.04; // u span over which departure lift tapers smoothly to 0
 
-export function getCablePassingOffset(u, carIndex = 0) {
+export function getCablePassingOffset(u, carIndex = 0, lineId = null) {
   if (!Number.isFinite(u) || u <= 0 || u >= 1) return 0;
-  const side = carIndex === 0 ? 1 : -1;
   const s = Math.sin(Math.PI * u);
+  if (lineId === 'teleferico-este') {
+    const peak = carIndex === 0 ? CABLE_ESTE_PASSING_OFFSETS[0] : CABLE_ESTE_PASSING_OFFSETS[1];
+    return peak * s * s;
+  }
+  const side = carIndex === 0 ? 1 : -1;
   return side * CABLE_PASSING_OFFSET * s * s;
+}
+
+export function getCableVerticalOffset(u, lineId = null) {
+  if (
+    lineId !== 'teleferico-norte' ||
+    !Number.isFinite(u) ||
+    u < 0 ||
+    u >= CABLE_NORTE_DEPARTURE_SPAN
+  ) {
+    return 0;
+  }
+  return (
+    CABLE_NORTE_DEPARTURE_LIFT * 0.5 * (1 + Math.cos((Math.PI * u) / CABLE_NORTE_DEPARTURE_SPAN))
+  );
 }
 
 const DEFAULT_TROLLEY_SPECS = [
@@ -103,7 +124,13 @@ function evalCatmullRomAxis(x0, x1, x2, x3, dt0, dt1, dt2, t) {
   return c0 + c1 * t + c2 * tSq + c3 * tSq * t;
 }
 
-function createRouteSampler(rawPoints, closed, gridPadding = 0, lateralOffsetFn = null) {
+function createRouteSampler(
+  rawPoints,
+  closed,
+  gridPadding = 0,
+  lateralOffsetFn = null,
+  verticalOffsetFn = null,
+) {
   const n = rawPoints.length;
   const segCount = closed ? n : n - 1;
   const ghostP0 = [0, 0, 0];
@@ -230,6 +257,9 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0, lateralOffsetFn 
         }
       }
     }
+    if (verticalOffsetFn) {
+      out[2] += verticalOffsetFn(u);
+    }
     return out;
   }
 
@@ -238,7 +268,7 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0, lateralOffsetFn 
   }
 
   function getTangentAtInto(u, out) {
-    if (!lateralOffsetFn) {
+    if (!lateralOffsetFn && !verticalOffsetFn) {
       return getBaseTangentAtInto(u, out);
     }
     const delta = 0.0001;
@@ -514,8 +544,12 @@ function ensureVehicles() {
     ];
     for (let k = 0; k < 2; k++) {
       const id = `${line.id}-${k}`;
-      const sampler = createRouteSampler(line.points, false, gridPadding, (u) =>
-        getCablePassingOffset(u, k),
+      const sampler = createRouteSampler(
+        line.points,
+        false,
+        gridPadding,
+        (u) => getCablePassingOffset(u, k, line.id),
+        (u) => getCableVerticalOffset(u, line.id),
       );
       // Smoothstep peak derivative is 1.5 over the active 84% of each half-cycle.
       const maxSpeed = (sampler.length * 1.5) / (CABLE_CYCLE * 0.84);

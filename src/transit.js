@@ -650,12 +650,197 @@ export function buildGondolaTemplateGeometries() {
   ]);
 }
 
+export const CABLE_TRACK_Y_OFFSET = 0.03;
+const CABLE_TRACK_SEGMENTS = 200;
+const CABLE_TRACK_RADIUS = 0.055;
+const CABLE_TRACK_RADIAL_SEGMENTS = 6;
+
+class RouteSamplerCurve extends THREE.Curve {
+  constructor(sampler, yOffset = CABLE_TRACK_Y_OFFSET) {
+    super();
+    this.sampler = sampler;
+    this.yOffset = yOffset;
+    this._pt = [0, 0, 0];
+  }
+
+  getPoint(t, optionalTarget = new THREE.Vector3()) {
+    const u = THREE.MathUtils.clamp(t, 0, 1);
+    this.sampler.getPointAtInto(u, this._pt);
+    return optionalTarget.set(this._pt[0], this._pt[2] + this.yOffset, -this._pt[1]);
+  }
+
+  getPointAt(u, optionalTarget = new THREE.Vector3()) {
+    return this.getPoint(u, optionalTarget);
+  }
+}
+
+function buildCableLineTrackGeometry(cars) {
+  const tubeGeos = [];
+  for (const { meta } of cars) {
+    const curve = new RouteSamplerCurve(meta.sampler, CABLE_TRACK_Y_OFFSET);
+    tubeGeos.push(
+      new THREE.TubeGeometry(
+        curve,
+        CABLE_TRACK_SEGMENTS,
+        CABLE_TRACK_RADIUS,
+        CABLE_TRACK_RADIAL_SEGMENTS,
+        false,
+      ),
+    );
+  }
+  return mergeBucket(tubeGeos);
+}
+
+function buildSlopedRampBox(x0, north0, y0, x1, north1, y1, width, thickness) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dz = -(north1 - north0);
+  const length = Math.hypot(dx, dy, dz);
+  const horiz = Math.hypot(dx, dz) || 1;
+  const geom = new THREE.BoxGeometry(width, thickness, length);
+  const pitch = Math.atan2(dy, horiz);
+  const yaw = Math.atan2(dx, dz);
+  const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-pitch, yaw, 0, 'YXZ'));
+  const matrix = new THREE.Matrix4().compose(
+    new THREE.Vector3((x0 + x1) * 0.5, (y0 + y1) * 0.5 - thickness * 0.5, -(north0 + north1) * 0.5),
+    quat,
+    new THREE.Vector3(1, 1, 1),
+  );
+  geom.applyMatrix4(matrix);
+  return geom;
+}
+
+function getTerminalRampLayout(lineId, endKey, px, pNorth, deckY, dockedFloorY) {
+  if (lineId === 'teleferico-este' && endKey === 'start') {
+    // Crown Hub East-line boarding landing south of cabin, ramp descending east to Crown Overlook
+    return {
+      landingX: px,
+      landingNorth: pNorth - 2.35,
+      landingW: 3.2,
+      landingD: 1.8,
+      rampStart: [px + 1.5, pNorth - 2.35, dockedFloorY],
+      rampEnd: [px + 4.8, pNorth - 2.35, deckY],
+      rampWidth: 1.6,
+      baseY: deckY,
+    };
+  }
+  if (lineId === 'teleferico-norte' && endKey === 'start') {
+    // Crown Hub North-line upper boarding landing aligned with docked cabin, bridging to 12.60 m Hillside Stair landing
+    return {
+      landingX: px - 2.15,
+      landingNorth: pNorth - 1.6,
+      landingW: 1.8,
+      landingD: 2.4,
+      rampStart: [px - 2.15, pNorth - 0.4, dockedFloorY],
+      rampEnd: [px - 2.15, pNorth + 1.4, Math.max(deckY, dockedFloorY - 0.58)],
+      rampWidth: 1.6,
+      baseY: deckY,
+    };
+  }
+  if (lineId === 'teleferico-norte' && endKey === 'end') {
+    // Mirador de las Estrellas boarding landing north of cabin, ramp descending north onto summit plaza
+    return {
+      landingX: px,
+      landingNorth: pNorth + 2.35,
+      landingW: 3.6,
+      landingD: 1.8,
+      rampStart: [px, pNorth + 3.2, dockedFloorY],
+      rampEnd: [px, pNorth + 8.0, deckY],
+      rampWidth: 2.0,
+      baseY: deckY,
+    };
+  }
+  // Sala Mirador (and fallback for any future terminal): landing south of cabin, ramp descending south
+  return {
+    landingX: px,
+    landingNorth: pNorth - 2.35,
+    landingW: 3.6,
+    landingD: 1.8,
+    rampStart: [px, pNorth - 3.2, dockedFloorY],
+    rampEnd: [px, pNorth - 8.2, deckY],
+    rampWidth: 2.0,
+    baseY: deckY,
+  };
+}
+
+function buildCableBoardingPlatformsGeometry(lineEntries) {
+  const geos = [];
+  const terminals = [];
+  const pt = [0, 0, 0];
+  const slabThickness = 0.24;
+
+  for (const { line, cars } of lineEntries) {
+    const sampleCar = cars[0];
+    if (!sampleCar) continue;
+    for (const endKey of ['start', 'end']) {
+      const term = line[endKey];
+      if (!term?.platform) continue;
+      const [px, pNorth, deckY] = term.platform;
+      const u = endKey === 'start' ? 0 : 1;
+      sampleCar.meta.sampler.getPointAtInto(u, pt);
+      const dockedFloorY = pt[2] + CABLE_CABIN_OFFSET_Y;
+      const layout = getTerminalRampLayout(line.id, endKey, px, pNorth, deckY, dockedFloorY);
+
+      // 1. Boarding landing slab flush with docked cabin-floor height
+      const landingGeo = new THREE.BoxGeometry(layout.landingW, slabThickness, layout.landingD);
+      landingGeo.translate(
+        layout.landingX,
+        dockedFloorY - slabThickness * 0.5,
+        -layout.landingNorth,
+      );
+      geos.push(landingGeo);
+
+      // 2. Sloped access ramp connecting landing to deck/stair approach
+      geos.push(
+        buildSlopedRampBox(
+          layout.rampStart[0],
+          layout.rampStart[1],
+          layout.rampStart[2],
+          layout.rampEnd[0],
+          layout.rampEnd[1],
+          layout.rampEnd[2],
+          layout.rampWidth,
+          slabThickness,
+        ),
+      );
+
+      // 3-4. Two grounded support piers under opposite corners of the landing slab
+      const pierHeight = Math.max(0.2, dockedFloorY - slabThickness - layout.baseY);
+      const pierCenterY = layout.baseY + pierHeight * 0.5;
+      const dxOff = layout.landingW * 0.38;
+      for (const sx of [-dxOff, dxOff]) {
+        const pierGeo = new THREE.BoxGeometry(0.26, pierHeight, 0.26);
+        pierGeo.translate(layout.landingX + sx, pierCenterY, -layout.landingNorth);
+        geos.push(pierGeo);
+      }
+
+      terminals.push({
+        id: `${line.id}:${endKey}`,
+        lineId: line.id,
+        endKey,
+        platformY: deckY,
+        topY: dockedFloorY,
+        dockedFloorY,
+        stepGap: 0,
+        x: layout.landingX,
+        north: layout.landingNorth,
+      });
+    }
+  }
+
+  return {
+    geometry: geos.length > 0 ? mergeBucket(geos) : null,
+    terminals,
+  };
+}
+
 export function createTransitSystem(scene) {
   const trolleys = [];
   const cablecars = [];
   const trolleyInstancedMeshes = [];
   const gondolaSharedInstancedMeshes = [];
   const gondolaAccentInstancedMeshes = [];
+  const runtimeStaticMeshes = [];
   const ownedGeometries = [];
   const ownedMaterials = [];
   const trolleyStations = transit.trolley?.stations ?? [];
@@ -808,8 +993,24 @@ export function createTransitSystem(scene) {
       }
 
       let sharedIndex = 0;
+      const runtimeCableMat = makeMat(0x2a3a4a, 0, 0, 0.42, {
+        metalness: 0.82,
+        roughnessMap: metalPbr.roughnessMap,
+        bumpMap: metalPbr.bumpMap,
+        bumpScale: 0.015,
+      });
+      ownedMaterials.push(runtimeCableMat);
+
       for (let entryIndex = 0; entryIndex < lineEntries.length; entryIndex++) {
         const { line, cars } = lineEntries[entryIndex];
+        const lineTrackGeo = buildCableLineTrackGeometry(cars);
+        ownedGeometries.push(lineTrackGeo);
+        const lineTrackMesh = new THREE.Mesh(lineTrackGeo, runtimeCableMat);
+        lineTrackMesh.name = `cable-track-${line.id}`;
+        lineTrackMesh.userData = { kind: 'cable-track', lineId: line.id };
+        runtimeStaticMeshes.push(lineTrackMesh);
+        scene.add(lineTrackMesh);
+
         const lineCycleOffset = entryIndex / lineEntries.length;
         const accentHex = resolveCableCarAccentColor(line.color);
         const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
@@ -851,6 +1052,26 @@ export function createTransitSystem(scene) {
             pos: new THREE.Vector3(),
           });
         }
+      }
+
+      const boardingPlatforms = buildCableBoardingPlatformsGeometry(lineEntries);
+      if (boardingPlatforms.geometry) {
+        const runtimePlatformMat = makeMat(0x523b57, 0, 0, 0.58, {
+          metalness: 0.22,
+          roughnessMap: metalPbr.roughnessMap,
+          bumpMap: metalPbr.bumpMap,
+          bumpScale: 0.012,
+        });
+        ownedGeometries.push(boardingPlatforms.geometry);
+        ownedMaterials.push(runtimePlatformMat);
+        const boardingMesh = new THREE.Mesh(boardingPlatforms.geometry, runtimePlatformMat);
+        boardingMesh.name = 'cable-boarding-platforms';
+        boardingMesh.userData = {
+          kind: 'cable-boarding-platforms',
+          terminals: boardingPlatforms.terminals,
+        };
+        runtimeStaticMeshes.push(boardingMesh);
+        scene.add(boardingMesh);
       }
     }
   }
@@ -1287,6 +1508,9 @@ export function createTransitSystem(scene) {
       detach(im);
       im.dispose();
     }
+    for (const mesh of runtimeStaticMeshes) {
+      detach(mesh);
+    }
     for (const tr of trolleys) {
       detach(tr.mesh);
     }
@@ -1299,6 +1523,7 @@ export function createTransitSystem(scene) {
     trolleyInstancedMeshes.length = 0;
     gondolaSharedInstancedMeshes.length = 0;
     gondolaAccentInstancedMeshes.length = 0;
+    runtimeStaticMeshes.length = 0;
     trolleys.length = 0;
     cablecars.length = 0;
     ownedGeometries.length = 0;
