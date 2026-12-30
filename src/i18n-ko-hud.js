@@ -1767,13 +1767,18 @@ export const MESSAGES_KO_HUD = {
   'map.elevation': '고도 {value}m',
   'map.skyAltitude': '상공 고도 {value}m',
   'map.pickerHeading': '이 위치 {count}곳 · 고도순',
+  'map.pickerResidentsHeading': '이 위치 주민 {count}명 · 고도순',
   'map.pickerAria': '이 위치의 장소 선택',
   'map.pickerCloseAria': '장소 선택창 닫기',
   'map.pickerOpenedAnnounce':
     '겹치는 장소 {count}곳이 있습니다. 방향키로 선택하거나 Esc 키로 닫으세요.',
+  'map.pickerResidentsOpenedAnnounce':
+    '겹치는 주민 {count}명이 있습니다. 방향키로 선택하거나 Esc 키로 닫으세요.',
   'map.pickerClosedAnnounce': '장소 선택창을 닫았습니다.',
   'map.stackBadgeAriaSingular': '겹치는 장소 1곳 더 있음',
   'map.stackBadgeAriaPlural': '겹치는 장소 {count}곳 더 있음',
+  'map.residentStackBadgeAriaSingular': '겹치는 주민 1명 더 있음',
+  'map.residentStackBadgeAriaPlural': '겹치는 주민 {count}명 더 있음',
   'visitorCard.dialogAria': '{name} 방문자 작업',
   'visitorCard.closeAria': '방문자 작업 닫기',
   'visitorCard.openNameplateAria': '{name} 방문자 작업 열기',
