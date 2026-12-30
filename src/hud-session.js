@@ -6616,22 +6616,12 @@ export function createHudSession(bridge) {
     } else if (micState !== 'off') {
       showMic('off');
     }
-    const titleKey =
-      plan.reason === 'away' ? 'presence.autoMuteAwayTitle' : 'presence.autoMuteAfkTitle';
-    const detailKey =
-      plan.reason === 'away' ? 'presence.autoMuteAwayDetail' : 'presence.autoMuteAfkDetail';
-    const title = t(titleKey);
-    const detail = t(detailKey);
-    showToast(title, detail, {
-      iconId: 'icon-mic-muted',
-      key: 'presence-auto-mute',
-      scope: 'session',
-      announce: false,
-    });
-    announcer.announcePolite(`${title}. ${detail}`, {
-      dedupeKey: 'presence-auto-mute',
-      forceRepeat: true,
-    });
+    const isAway = plan.reason === 'away';
+    showToast(
+      t(isAway ? 'presence.autoMuteAwayTitle' : 'presence.autoMuteAfkTitle'),
+      t(isAway ? 'presence.autoMuteAwayDetail' : 'presence.autoMuteAfkDetail'),
+      { iconId: 'icon-mic-muted', scope: 'session' },
+    );
   }
 
   function sendPresenceStatus(
