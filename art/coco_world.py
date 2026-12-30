@@ -2338,7 +2338,7 @@ def populate_npcs_and_path_events(layout):
 
         # Meeting & Conference Centers (Casa del Consejo & Sala Mirador)
         ('npc-meeting-host', 'Arquitecto Luis', '도시계획 회의 진행자', '#5f27cd', 'fedora', 'briefcase',
-         [(151.8, 59.5, LOWER_CITY), (151.8, 63.0, LOWER_CITY)], LOWER_CITY, 0.4, 'meeting'),
+         [(151.8, 59.5, LOWER_CITY), (150.5, 63.0, LOWER_CITY)], LOWER_CITY, 0.4, 'meeting'),
         ('npc-meeting-member', 'Directora Ana', '축제 총감독', '#ff6b81', 'crown', 'clipboard',
          [(149.5, 64.0, LOWER_CITY)], LOWER_CITY, 0.0, 'meeting'),
         ('npc-sky-meeting-host', 'Maestro Víctor', '스카이 회의실 호스트', '#00cec9', 'tophat', 'briefcase',
