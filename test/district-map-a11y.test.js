@@ -1651,8 +1651,10 @@ test('District Map auto-pans viewBox when off-screen or overlay-obscured pins re
     elements.panEast.click();
     const shiftedVb = parseViewBox(elements.mapSvg);
     const scale = Math.min(600 / shiftedVb.w, 600 / shiftedVb.h);
-    const screenX = (-60 - shiftedVb.x) * scale;
-    const screenY = (-40 - shiftedVb.y) * scale;
+    const originX = (600 - shiftedVb.w * scale) / 2;
+    const originY = (600 - shiftedVb.h * scale) / 2;
+    const screenX = originX + (-60 - shiftedVb.x) * scale;
+    const screenY = originY + (-40 - shiftedVb.y) * scale;
     elements.detailCard.getBoundingClientRect = () => ({
       left: screenX - 30,
       top: screenY - 30,

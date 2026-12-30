@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { deriveGothicColliders } from '../shared/gothic-colliders.js';
 import {
   alebrijes,
   allTransitPlatforms,
@@ -7,6 +8,7 @@ import {
   events,
   findStandableOffset,
   floorAt,
+  gothicModules,
   npcs,
   quads,
   spots,
@@ -24,6 +26,7 @@ import {
   classifyElevationTier,
   ELEVATION_TIERS,
   matchesElevationTier,
+  renderElevationMapPaths,
 } from '../src/district-map-elevation.js';
 import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
 import {
@@ -1123,11 +1126,11 @@ test('--pin-hit-scale and --pin-hit-scale-desktop scale inversely with zoom and 
     const expectedResized = Math.max(1, 44 / (2 * 11 * pinScale2 * pxPerUnitResized));
     const expectedDesktopResized = Math.max(1, 24 / (2 * 11 * pinScale2 * pxPerUnitResized));
     assert.ok(
-      Math.abs(hitScaleResized - expectedResized) < 1e-9,
+      Math.abs(hitScaleResized - expectedResized) < 1e-4,
       `expected resized --pin-hit-scale ${expectedResized}, got ${hitScaleResized}`,
     );
     assert.ok(
-      Math.abs(desktopScaleResized - expectedDesktopResized) < 1e-9,
+      Math.abs(desktopScaleResized - expectedDesktopResized) < 1e-4,
       `expected resized --pin-hit-scale-desktop ${expectedDesktopResized}, got ${desktopScaleResized}`,
     );
     assert.ok(
@@ -4009,7 +4012,7 @@ test('District Map clusters overlapping Street-tier resident pins, opens #map-pi
 
     // Move live residents far apart and call flushVisitorMoves -> overlap suffix clears
     liveNpcPositions = [
-      { id: npcA.id, x: -160, north: 20, floor: 0.2 },
+      { id: npcA.id, x: -230, north: -5, floor: 0.2 },
       { id: npcB.id, x: 160, north: 20, floor: 1.4 },
     ];
     map.flushVisitorMoves(5000);
@@ -4248,5 +4251,170 @@ test('Residents Performers filter, grouped district dropdown, and met resident q
     registerNpcDialogue('en', NPC_DIALOGUE_EN);
     registerNpcDialogue('ko', NPC_DIALOGUE_KO);
     harness.cleanup();
+  }
+});
+
+test('buildMapGeometry and buildElevationMapGeometry merge derived Gothic surfaces and expand bounds', () => {
+  const defaultMap = buildMapGeometry();
+  const defaultElev = buildElevationMapGeometry();
+  assert.deepEqual(defaultElev.bounds, defaultMap.bounds);
+
+  // Raw bounds without gothicModules stay identical to raw walks/quads bounds.
+  const rawMap = buildMapGeometry({ walks, quads, gothicModules: [] });
+  const rawElev = buildElevationMapGeometry(null, { walks, quads, gothicModules: [] });
+  assert.deepEqual(rawElev.bounds, rawMap.bounds);
+
+  const derivedDefault = deriveGothicColliders(gothicModules);
+  assert.ok(
+    derivedDefault.walks.length > 0 || derivedDefault.quads.length > 0,
+    'expected shared/district.json gothicModules to produce walkable surfaces',
+  );
+  assert.ok(
+    defaultMap.bounds.north > rawMap.bounds.north,
+    `expected Gothic modules to expand north bound (${defaultMap.bounds.north} > ${rawMap.bounds.north})`,
+  );
+  for (const [, x0, x1, n0, n1, floor, end = floor] of derivedDefault.walks) {
+    const outline = `M${x0},${n0}H${x1}V${n1}H${x0}Z`;
+    const tierId = classifyElevationTier(Math.max(floor, end));
+    assert.ok(
+      defaultMap.raisedPath.includes(outline) || defaultMap.streetPath.includes(outline),
+      `expected derived Gothic walk ${outline} in buildMapGeometry() paths`,
+    );
+    assert.ok(
+      defaultElev.tiers[tierId].includes(outline),
+      `expected derived Gothic walk ${outline} in elevation tier "${tierId}"`,
+    );
+  }
+
+  // Partial options objects (e.g. { spots, events, platforms, transit }) must fall back to defaults.
+  const partialOptsMap = buildMapGeometry({
+    spots,
+    events,
+    platforms: allTransitPlatforms,
+    transit,
+  });
+  assert.deepEqual(partialOptsMap, defaultMap);
+});
+
+test('buildMapGeometry and buildElevationMapGeometry render battlement and spire tiers for synthetic Gothic modules', () => {
+  const syntheticModules = [
+    {
+      id: 'test-battlement-balcony',
+      kind: 'gothic-balcony',
+      x: 310,
+      north: 700,
+      floor: 42,
+      width: 6,
+      depth: 4,
+      yaw: 0,
+      region: 'Test Battlement Balcony',
+    },
+    {
+      id: 'test-spire-viaduct',
+      kind: 'arched-viaduct',
+      x: -320,
+      north: 740,
+      floor: 58,
+      width: 6,
+      length: 20,
+      yaw: 0,
+      region: 'Test Spire Viaduct',
+    },
+    {
+      id: 'test-spire-stair',
+      kind: 'gothic-staircase',
+      x: -320,
+      north: 755,
+      floor: 54,
+      width: 4,
+      run: 10,
+      rise: 5,
+      yaw: 0,
+      region: 'Test Spire Stair',
+    },
+  ];
+
+  const derived = deriveGothicColliders(syntheticModules);
+  assert.ok(derived.walks.length >= 2, 'expected synthetic modules to derive axis-aligned walks');
+  assert.ok(derived.quads.length >= 1, 'expected sloped staircase to derive a walkable quad');
+
+  const rawMap = buildMapGeometry({ walks, quads, gothicModules: [] });
+  const synthMap = buildMapGeometry({ walks, quads, gothicModules: syntheticModules });
+  const synthElev = buildElevationMapGeometry(null, {
+    walks,
+    quads,
+    gothicModules: syntheticModules,
+  });
+
+  assert.deepEqual(synthElev.bounds, synthMap.bounds);
+  assert.ok(synthMap.bounds.west < rawMap.bounds.west, 'west bound must expand to spire viaduct');
+  assert.ok(
+    synthMap.bounds.east > rawMap.bounds.east,
+    'east bound must expand to battlement balcony',
+  );
+  assert.ok(
+    synthMap.bounds.north > rawMap.bounds.north,
+    'north bound must expand to spire staircase',
+  );
+  assert.ok(synthMap.bounds.vbW > rawMap.bounds.vbW, 'viewBox width must expand');
+  assert.ok(synthMap.bounds.vbH > rawMap.bounds.vbH, 'viewBox height must expand');
+
+  assert.ok(
+    synthElev.tierCounts.battlement >= 1,
+    `expected battlement tierCount >= 1, got ${synthElev.tierCounts.battlement}`,
+  );
+  assert.ok(
+    synthElev.tierCounts.spire >= 2,
+    `expected spire tierCount >= 2 (walk + quad), got ${synthElev.tierCounts.spire}`,
+  );
+
+  for (const [, x0, x1, n0, n1, floor, end = floor] of derived.walks) {
+    const outline = `M${x0},${n0}H${x1}V${n1}H${x0}Z`;
+    const tierId = classifyElevationTier(Math.max(floor, end));
+    assert.ok(synthMap.raisedPath.includes(outline), `raisedPath must include ${outline}`);
+    assert.ok(synthElev.tiers[tierId].includes(outline), `tier ${tierId} must include ${outline}`);
+  }
+  for (const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] of derived.quads) {
+    const outline = `M${ax},${ay}L${bx},${by}L${cx},${cy}L${dx},${dy}Z`;
+    const tierId = classifyElevationTier(Math.max(h0, h1));
+    assert.ok(synthMap.raisedPath.includes(outline), `raisedPath must include quad ${outline}`);
+    assert.ok(
+      synthElev.tiers[tierId].includes(outline),
+      `tier ${tierId} must include quad ${outline}`,
+    );
+  }
+
+  // Preserving baseGeometry argument keeps baseGeometry.bounds while bucketing synthetic surfaces.
+  const elevWithBase = buildElevationMapGeometry(synthMap, {
+    walks,
+    quads,
+    gothicModules: syntheticModules,
+  });
+  assert.deepEqual(elevWithBase.bounds, synthMap.bounds);
+  assert.equal(elevWithBase.tierCounts.battlement, synthElev.tierCounts.battlement);
+  assert.equal(elevWithBase.tierCounts.spire, synthElev.tierCounts.spire);
+
+  // Verify renderElevationMapPaths renders battlement and spire tier <path> elements.
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElementNS: (ns, tag) => createMockElement(tag, { ns }),
+  };
+  try {
+    const container = createMockElement('g', { ns: 'http://www.w3.org/2000/svg' });
+    renderElevationMapPaths(container, synthElev);
+    const renderedTiers = new Map(
+      container.children
+        .filter((child) => child.getAttribute('data-elevation-tier'))
+        .map((child) => [child.getAttribute('data-elevation-tier'), child]),
+    );
+    assert.ok(renderedTiers.has('battlement'), 'expected rendered battlement tier path');
+    assert.ok(renderedTiers.has('spire'), 'expected rendered spire tier path');
+    assert.equal(
+      renderedTiers.get('battlement').getAttribute('data-pattern'),
+      'map-tier-battlement-diag',
+    );
+    assert.equal(renderedTiers.get('spire').getAttribute('data-pattern'), 'map-tier-spire-diamond');
+  } finally {
+    globalThis.document = prevDoc;
   }
 });

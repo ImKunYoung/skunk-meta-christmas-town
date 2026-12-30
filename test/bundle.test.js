@@ -538,10 +538,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'npc-dialogue-ko chunk must contain Korean NPC dialogue lines',
     );
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, webcam capture/preview, and deferred features; includes 20 feature-scoped locale dynamic import stubs in i18n-core.js).
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, npcs/transit/pathfinding/calavera, webcam capture/preview, gothic-colliders, and deferred features; includes 20 feature-scoped locale dynamic import stubs in i18n-core.js and shared chunk preload manifest entries).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 141_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 141,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, webcam, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 142_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 142,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, npcs, transit, webcam, or deferred modules may have merged back in`,
     );
     // Main render-blocking CSS must exclude lazy webcam bubble/preview styles and stay under 34,000 B.
     for (const deferredCssSelector of [
