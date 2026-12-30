@@ -100,6 +100,8 @@ export function createBackgroundAlertController({
     text = '',
     dm = false,
     hasSelfMention = false,
+    hasGroupMention = false,
+    groupMentionKind = null,
     quietMode = false,
     status = 'active',
     chatAlertsEnabled = true,
@@ -110,10 +112,17 @@ export function createBackgroundAlertController({
     syncDocumentTitle();
 
     const doNotDisturb = Boolean(quietMode) || status === 'busy';
-    if (!doNotDisturb && chatAlertsEnabled && (dm || hasSelfMention)) {
+    if (!doNotDisturb && chatAlertsEnabled && (dm || hasSelfMention || hasGroupMention)) {
       const senderKey = id || name || 'unknown';
-      const kind = dm ? 'dm' : 'mention';
-      const title = t(dm ? 'notify.dmTitle' : 'notify.mentionTitle', { name });
+      const kind = dm ? 'dm' : hasSelfMention ? 'mention' : 'group-mention';
+      const titleKey = dm
+        ? 'notify.dmTitle'
+        : hasSelfMention
+          ? 'notify.mentionTitle'
+          : groupMentionKind === 'nearby'
+            ? 'notify.groupMentionNearbyTitle'
+            : 'notify.groupMentionRoomTitle';
+      const title = t(titleKey, { name });
       dispatchNotification({
         title,
         body: text,
