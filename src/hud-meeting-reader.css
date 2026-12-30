@@ -1589,8 +1589,9 @@
 .meeting-board-canvas[data-tool="select"] {
   cursor: default;
 }
-.meeting-board-canvas:focus-visible {
-  outline: 2px solid #57f1db;
+.meeting-board-canvas:focus-visible,
+#meeting-board-canvas:focus-visible {
+  outline: 2px solid #ffcf87;
   outline-offset: -2px;
 }
 .meeting-board-items-layer {

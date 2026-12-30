@@ -835,10 +835,15 @@ export const MESSAGES_EN_HUD = {
   'meeting.boardClearConfirm': 'Confirm clear',
   'meeting.boardClearCancel': 'Cancel',
   'meeting.boardExportPng': 'Export PNG',
-  'meeting.boardCanvasAria': 'Shared meeting whiteboard canvas',
+  'meeting.boardCanvasAria':
+    'Shared meeting whiteboard canvas. Use Arrow keys to move cursor, Shift plus Arrows for fine steps, Home to center, Space or Enter to draw, and Escape to cancel.',
   'meeting.boardItemDeleteAria': 'Delete board item',
   'meeting.boardItemEditPlaceholder': 'Type note or label…',
-  'meeting.boardKeyboardHint': 'Enter to add · Arrows to nudge',
+  'meeting.boardKeyboardHint': 'Arrows to move · Space/Enter to draw · Esc to cancel',
+  'meeting.boardKeyboardStrokeStartedAnnounce':
+    'Drawing started. Use Arrow keys to draw, Space or Enter to finish, or Escape to cancel.',
+  'meeting.boardKeyboardStrokeCommittedAnnounce': 'Whiteboard stroke finished.',
+  'meeting.boardKeyboardStrokeCancelledAnnounce': 'Whiteboard stroke cancelled.',
   'meeting.boardLockedNotice': 'Presenter lock active ({name}). Board is read-only.',
   'meeting.boardLockedHostNotice':
     'Presenter lock active ({name}). Drawing is locked; as host you can unlock or clear.',
@@ -865,7 +870,8 @@ export const MESSAGES_EN_HUD = {
   'meeting.boardExportFailedToast': 'Could not export the whiteboard image.',
   'meeting.pointerToggle': 'Pointer',
   'meeting.pointerToggleAria': 'Toggle synced slide laser pointer',
-  'meeting.pointerEnabledAnnounce': 'Slide pointer enabled. Move across the slide to point.',
+  'meeting.pointerEnabledAnnounce':
+    'Slide pointer enabled. Move across the slide, or focus the slide and use Arrow keys, Shift plus Arrows for fine steps, Home to center, and Escape to hide.',
   'meeting.pointerDisabledAnnounce': 'Slide pointer disabled.',
   'meeting.pointerActiveAnnounce': '{name} is pointing on the slide.',
   'meeting.screenLabel': 'Screen',

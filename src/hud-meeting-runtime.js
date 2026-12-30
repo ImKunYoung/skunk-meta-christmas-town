@@ -58,6 +58,7 @@ import {
 } from './focus.js';
 import { getLocale, localizeSpot, t } from './i18n-core.js';
 import { setInlineStatusState } from './inline-status.js';
+import { createKeyboard2DSurfaceController } from './meeting-keyboard-surface.js';
 import { createMeetingScreenShareController } from './meeting-screen-share.js';
 import { createSlideImageLoader, sharedSlideImageLoader } from './slide-image-loader.js';
 import { DEFAULT_PRIVATE_VOICE_ZONES, DEFAULT_SPOTLIGHT_VOICE_ZONES } from './voice-range.js';
@@ -196,7 +197,62 @@ function resolveWhiteboardCanvasSize(canvas, { rect = null, dpr = null } = {}) {
   };
 }
 
-export function renderWhiteboardCanvas(canvas, strokes, { previewStroke = null, dpr = null } = {}) {
+function drawWhiteboardKeyboardCursor(ctx, cursor, width, height) {
+  if (!ctx || !cursor || typeof cursor !== 'object') return;
+  if (!Number.isFinite(cursor.x) || !Number.isFinite(cursor.y)) return;
+  const cx = Math.min(1, Math.max(0, cursor.x)) * width;
+  const cy = Math.min(1, Math.max(0, cursor.y)) * height;
+  const scale = Math.max(0.75, width / WHITEBOARD_BASE_WIDTH);
+  const radius = Math.round(9 * scale);
+  const arm = Math.round(14 * scale);
+  const isDrawing = Boolean(cursor.drawing);
+  const isEraser = cursor.tool === 'eraser';
+  const accentColor = isEraser ? '#ffffff' : cursor.color || MEETING_WHITEBOARD_DEFAULT_COLOR;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Outer dark contrast halo
+  ctx.strokeStyle = '#140d23';
+  ctx.lineWidth = Math.max(3, 4 * scale);
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner bright reticle ring
+  ctx.strokeStyle = isDrawing ? accentColor : '#ffcf87';
+  ctx.lineWidth = Math.max(1.5, 2 * scale);
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Crosshair ticks
+  ctx.beginPath();
+  ctx.moveTo(cx - arm, cy);
+  ctx.lineTo(cx - radius - 2, cy);
+  ctx.moveTo(cx + radius + 2, cy);
+  ctx.lineTo(cx + arm, cy);
+  ctx.moveTo(cx, cy - arm);
+  ctx.lineTo(cx, cy - radius - 2);
+  ctx.moveTo(cx, cy + radius + 2);
+  ctx.lineTo(cx, cy + arm);
+  ctx.stroke();
+
+  // Center dot (larger and accented while drawing)
+  ctx.fillStyle = isDrawing ? accentColor : '#ffcf87';
+  ctx.beginPath();
+  ctx.arc(cx, cy, isDrawing ? Math.max(3, 3.5 * scale) : Math.max(2, 2.2 * scale), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function renderWhiteboardCanvas(
+  canvas,
+  strokes,
+  { previewStroke = null, dpr = null, keyboardCursor = null } = {},
+) {
   if (!canvas || typeof canvas.getContext !== 'function') return false;
   const { targetWidth, targetHeight } = resolveWhiteboardCanvasSize(canvas, { dpr });
   if (canvas.width !== targetWidth) canvas.width = targetWidth;
@@ -211,6 +267,9 @@ export function renderWhiteboardCanvas(canvas, strokes, { previewStroke = null, 
   }
   if (previewStroke) {
     drawWhiteboardStroke(ctx, previewStroke, targetWidth, targetHeight);
+  }
+  if (keyboardCursor) {
+    drawWhiteboardKeyboardCursor(ctx, keyboardCursor, targetWidth, targetHeight);
   }
   return true;
 }
@@ -800,6 +859,7 @@ export function createPrivateZoneHudController({
   onMoveBoardItem = null,
   onDeleteBoardItem = null,
   onNudgeBoardItem = null,
+  getWhiteboardKeyboardCursor = null,
   getPointer = null,
   getScreenState = null,
   isLocalPointerEnabled = () => false,
@@ -2087,7 +2147,12 @@ export function createPrivateZoneHudController({
     return true;
   }
 
-  function renderBoardCanvas(zoneId, board, previewStroke = null, { rect = null } = {}) {
+  function renderBoardCanvas(
+    zoneId,
+    board,
+    previewStroke = null,
+    { rect = null, keyboardCursor = null } = {},
+  ) {
     if (!boardCanvasEl || typeof boardCanvasEl.getContext !== 'function') return false;
     const strokes = Array.isArray(board?.strokes) ? board.strokes : [];
     const pendingStrokes = zoneId ? (getWhiteboardPendingStrokes?.(zoneId) ?? []) : [];
@@ -2128,6 +2193,9 @@ export function createPrivateZoneHudController({
       if (previewStroke) {
         drawWhiteboardStroke(ctx, previewStroke, targetWidth, targetHeight);
       }
+      if (keyboardCursor) {
+        drawWhiteboardKeyboardCursor(ctx, keyboardCursor, targetWidth, targetHeight);
+      }
       return true;
     }
 
@@ -2140,6 +2208,9 @@ export function createPrivateZoneHudController({
     }
     if (previewStroke) {
       drawWhiteboardStroke(ctx, previewStroke, targetWidth, targetHeight);
+    }
+    if (keyboardCursor) {
+      drawWhiteboardKeyboardCursor(ctx, keyboardCursor, targetWidth, targetHeight);
     }
     return true;
   }
@@ -2757,7 +2828,10 @@ export function createPrivateZoneHudController({
 
     if (boardCanvasEl && boardExpanded) {
       const previewStroke = getWhiteboardPreview?.(zone.id) ?? null;
-      renderBoardCanvas(zone.id, board, previewStroke);
+      const keyboardCursor = isLockedByOther
+        ? null
+        : (getWhiteboardKeyboardCursor?.(zone.id) ?? null);
+      renderBoardCanvas(zone.id, board, previewStroke, { keyboardCursor });
     }
     if (boardItemsLayerEl && boardExpanded) {
       renderBoardItems(zone, board, {
@@ -4035,7 +4109,11 @@ export function createPrivateZoneHudController({
     if (!boardCanvasEl || !boardExpanded) return false;
     const board = getWhiteboard?.(activeZone.id) ?? createEmptyMeetingWhiteboard();
     const previewStroke = getWhiteboardPreview?.(activeZone.id) ?? null;
-    return renderBoardCanvas(activeZone.id, board, previewStroke, { rect });
+    const { isLockedByOther } = getPresenterLockState(activeZone);
+    const keyboardCursor = isLockedByOther
+      ? null
+      : (getWhiteboardKeyboardCursor?.(activeZone.id) ?? null);
+    return renderBoardCanvas(activeZone.id, board, previewStroke, { rect, keyboardCursor });
   }
 
   function syncPointer(spotId = shell.getActiveZone()?.id) {
@@ -5696,6 +5774,9 @@ export function createPrivateMeetingRuntime({
   let lastLocalPointerStaleResetAt = -Infinity;
   let pendingPointerFrameId = null;
   let pendingPointerSpotId = null;
+  let boardCanvasFocused = false;
+  let slidePointerSurface = null;
+  let boardKeyboardSurface = null;
 
   function getMeetingPresenter(spotId) {
     return spotId ? (meetingPresenters.get(spotId) ?? null) : null;
@@ -5837,6 +5918,7 @@ export function createPrivateMeetingRuntime({
     localPointerEnabled = false;
     lastPointerSentAt = -Infinity;
     lastLocalPointerStaleResetAt = -Infinity;
+    slidePointerSurface?.reset?.();
     cancelPendingPointerRender();
     const selfId = getSelf?.()?.id ?? null;
     if (spotId) {
@@ -6345,6 +6427,20 @@ export function createPrivateMeetingRuntime({
         patch,
       });
     },
+    getWhiteboardKeyboardCursor: (spotId) => {
+      if (!spotId || !boardCanvasEl || !boardKeyboardSurface) return null;
+      const doc = resolveDoc(boardCanvasEl, boardBodyEl);
+      const isFocused = boardCanvasFocused || doc?.activeElement === boardCanvasEl;
+      if (!isFocused || isSlideLockedByOther(spotId)) return null;
+      const pos = boardKeyboardSurface.getPosition();
+      return {
+        x: pos.x,
+        y: pos.y,
+        drawing: Boolean(activeBoardStroke && activeBoardStroke.spotId === spotId),
+        color: boardColor,
+        tool: boardTool,
+      };
+    },
     getPointer: getMeetingPointer,
     isLocalPointerEnabled: () => localPointerEnabled,
     isDeckUploadInFlight: () => deckUploadInFlight,
@@ -6781,6 +6877,75 @@ export function createPrivateMeetingRuntime({
       });
       slideBodyResizeObserver.observe(slideBodyEl);
     }
+    function updateLocalSlidePointer(spotId, rawX, rawY) {
+      const clampedX = Math.min(1, Math.max(0, rawX));
+      const clampedY = Math.min(1, Math.max(0, rawY));
+      const validated = validateMeetingPointerCoords({ x: clampedX, y: clampedY });
+      if (!validated.ok) return false;
+      const self = getSelf?.() ?? null;
+      const now = nowFn();
+      if (self?.id) {
+        meetingPointers.set(spotId, {
+          presenterId: self.id,
+          presenterName: self.name ?? '',
+          x: validated.x,
+          y: validated.y,
+          updatedAt: now,
+        });
+        if (now - lastLocalPointerStaleResetAt >= MEETING_POINTER_THROTTLE_MS) {
+          lastLocalPointerStaleResetAt = now;
+          schedulePointerStaleTimeout(spotId);
+        }
+        schedulePointerRender(spotId);
+      }
+      if (now - lastPointerSentAt >= MEETING_POINTER_THROTTLE_MS) {
+        lastPointerSentAt = now;
+        triggerMeetingPointerAction?.(spotId, {
+          action: 'move',
+          x: validated.x,
+          y: validated.y,
+        });
+      }
+      return true;
+    }
+
+    function isInteractiveDescendantTarget(target, container) {
+      if (!target || target === container) return false;
+      const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'BUTTON' ||
+        Boolean(target.isContentEditable)
+      );
+    }
+
+    slidePointerSurface = createKeyboard2DSurfaceController({
+      initialX: 0.5,
+      initialY: 0.5,
+      isEnabled: () => {
+        if (!localPointerEnabled) return false;
+        const activeZone = getActiveZone();
+        if (!activeZone || isSlideLockedByOther(activeZone.id)) {
+          disableLocalPointer({ emitHide: false, spotId: activeZone?.id ?? null });
+          return false;
+        }
+        return true;
+      },
+      allowActionKey: false,
+      allowEscapeKey: true,
+      onMove: ({ x, y }) => {
+        const activeZone = getActiveZone();
+        if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+        updateLocalSlidePointer(activeZone.id, x, y);
+      },
+      onEscape: () => {
+        const activeZone = getActiveZone();
+        disableLocalPointer({ emitHide: true, spotId: activeZone?.id ?? null, announce: true });
+      },
+    });
+
     slideBodyEl?.addEventListener('pointermove', (event) => {
       if (!localPointerEnabled) return;
       const activeZone = getActiveZone();
@@ -6794,32 +6959,13 @@ export function createPrivateMeetingRuntime({
       const rawY = (event.clientY - rect.top) / rect.height;
       const clampedX = Math.min(1, Math.max(0, rawX));
       const clampedY = Math.min(1, Math.max(0, rawY));
-      const validated = validateMeetingPointerCoords({ x: clampedX, y: clampedY });
-      if (!validated.ok) return;
-      const self = getSelf?.() ?? null;
-      const now = nowFn();
-      if (self?.id) {
-        meetingPointers.set(activeZone.id, {
-          presenterId: self.id,
-          presenterName: self.name ?? '',
-          x: validated.x,
-          y: validated.y,
-          updatedAt: now,
-        });
-        if (now - lastLocalPointerStaleResetAt >= MEETING_POINTER_THROTTLE_MS) {
-          lastLocalPointerStaleResetAt = now;
-          schedulePointerStaleTimeout(activeZone.id);
-        }
-        schedulePointerRender(activeZone.id);
-      }
-      if (now - lastPointerSentAt >= MEETING_POINTER_THROTTLE_MS) {
-        lastPointerSentAt = now;
-        triggerMeetingPointerAction?.(activeZone.id, {
-          action: 'move',
-          x: validated.x,
-          y: validated.y,
-        });
-      }
+      slidePointerSurface.setPosition(clampedX, clampedY);
+      updateLocalSlidePointer(activeZone.id, clampedX, clampedY);
+    });
+    slideBodyEl?.addEventListener('keydown', (event) => {
+      if (!localPointerEnabled) return;
+      if (isInteractiveDescendantTarget(event.target, slideBodyEl)) return;
+      slidePointerSurface.handleKeyDown(event);
     });
     slideBodyEl?.addEventListener('pointerleave', () => {
       if (!localPointerEnabled) return;
@@ -7277,14 +7423,128 @@ export function createPrivateMeetingRuntime({
       );
     });
 
-    boardCanvasEl?.addEventListener('keydown', (event) => {
+    boardKeyboardSurface = createKeyboard2DSurfaceController({
+      initialX: 0.5,
+      initialY: 0.5,
+      isEnabled: () => {
+        const activeZone = getActiveZone();
+        return Boolean(activeZone && !isSlideLockedByOther(activeZone.id));
+      },
+      allowActionKey: () => boardTool !== 'select',
+      allowEscapeKey: () => Boolean(activeBoardStroke),
+      onMove: ({ x, y }) => {
+        const activeZone = getActiveZone();
+        if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+        boardCanvasFocused = true;
+        if (activeBoardStroke && activeBoardStroke.spotId === activeZone.id) {
+          const pts = activeBoardStroke.stroke.points;
+          const prev = pts[pts.length - 1];
+          if (!prev || prev[0] !== x || prev[1] !== y) {
+            pts.push([x, y]);
+            if (pts.length > WHITEBOARD_PREVIEW_MAX_POINTS) {
+              activeBoardStroke.stroke.points = compactWhiteboardPreviewPoints(
+                pts,
+                WHITEBOARD_PREVIEW_MAX_POINTS,
+              );
+            }
+          }
+          scheduleBoardPreviewRender();
+        } else {
+          controller.syncBoardPreview(activeZone.id);
+        }
+      },
+      onAction: ({ x, y }) => {
+        const activeZone = getActiveZone();
+        if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
+        boardCanvasFocused = true;
+        if (boardTool === 'pen' || boardTool === 'eraser') {
+          if (activeBoardStroke) {
+            finishBoardStroke({ submit: true });
+            announcer?.announcePolite?.(translate('meeting.boardKeyboardStrokeCommittedAnnounce'), {
+              dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY,
+              forceRepeat: true,
+            });
+            return;
+          }
+          cancelBoardPreviewFrame();
+          const rawRect = boardCanvasEl?.getBoundingClientRect?.();
+          const rect =
+            rawRect && rawRect.width > 0 && rawRect.height > 0
+              ? {
+                  left: rawRect.left,
+                  top: rawRect.top,
+                  width: rawRect.width,
+                  height: rawRect.height,
+                }
+              : null;
+          const width =
+            boardTool === 'eraser'
+              ? MEETING_WHITEBOARD_DEFAULT_ERASER_WIDTH
+              : MEETING_WHITEBOARD_DEFAULT_PEN_WIDTH;
+          activeBoardStroke = {
+            spotId: activeZone.id,
+            pointerId: null,
+            source: 'keyboard',
+            rect,
+            stroke: {
+              tool: boardTool,
+              color: boardColor,
+              width,
+              points: [[x, y]],
+            },
+          };
+          controller.syncBoardPreview(activeZone.id, { rect });
+          announcer?.announcePolite?.(translate('meeting.boardKeyboardStrokeStartedAnnounce'), {
+            dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY,
+            forceRepeat: true,
+          });
+          return;
+        }
+        if (WHITEBOARD_ITEM_TOOL_SET.has(boardTool)) {
+          if (boardTool === 'arrow') {
+            addBoardItem(activeZone.id, 'arrow', {
+              x,
+              y,
+              x2: Math.min(1, x + MEETING_WHITEBOARD_ITEM_DEFAULTS.arrow.dx),
+              y2: y,
+            });
+          } else {
+            const defaults = MEETING_WHITEBOARD_ITEM_DEFAULTS[boardTool];
+            addBoardItem(activeZone.id, boardTool, {
+              x: x - defaults.w / 2,
+              y: y - defaults.h / 2,
+            });
+          }
+        }
+      },
+      onEscape: () => {
+        if (!activeBoardStroke) return;
+        finishBoardStroke({ submit: false });
+        announcer?.announcePolite?.(translate('meeting.boardKeyboardStrokeCancelledAnnounce'), {
+          dedupeKey: MEETING_WHITEBOARD_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+      },
+    });
+
+    boardCanvasEl?.addEventListener('focus', () => {
+      boardCanvasFocused = true;
       const activeZone = getActiveZone();
-      if (!activeZone || isSlideLockedByOther(activeZone.id)) return;
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault?.();
-        event.stopPropagation?.();
-        addBoardItemAtCenter();
+      if (activeZone) {
+        controller.syncBoardPreview(activeZone.id);
       }
+    });
+    boardCanvasEl?.addEventListener('blur', () => {
+      boardCanvasFocused = false;
+      const activeZone = getActiveZone();
+      if (activeBoardStroke?.source === 'keyboard') {
+        finishBoardStroke({ submit: false });
+      } else if (activeZone) {
+        controller.syncBoardPreview(activeZone.id);
+      }
+    });
+    boardCanvasEl?.addEventListener('keydown', (event) => {
+      boardKeyboardSurface.handleKeyDown(event);
     });
     boardBodyEl?.addEventListener('keydown', (event) => {
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -8809,6 +9069,9 @@ export function createPrivateMeetingRuntime({
     localPointerEnabled = false;
     lastPointerSentAt = -Infinity;
     lastLocalPointerStaleResetAt = -Infinity;
+    boardCanvasFocused = false;
+    slidePointerSurface?.reset?.();
+    boardKeyboardSurface?.reset?.();
     meetingPresenters.clear();
     meetingZoneLocks.clear();
     incomingZoneKnocks.clear();
