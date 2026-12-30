@@ -1763,6 +1763,99 @@ test('Meeting Notes flushes immediately on spot switch when online, restores off
   runtime.reset();
 });
 
+test('shared #meeting-lock-banner displays localized Notes lock copy while expanded and keeps Copy Markdown enabled', () => {
+  setLocale('en');
+  const { byId, getElementById } = createFakeMeetingDom();
+  const makeSimpleEl = (id, hidden = true) => ({
+    id,
+    hidden,
+    textContent: '',
+    dataset: {},
+    querySelector() {
+      return null;
+    },
+  });
+  byId.set('meeting-lock-banner', makeSimpleEl('meeting-lock-banner', true));
+  byId.set('meeting-lock-banner-text', makeSimpleEl('meeting-lock-banner-text', false));
+
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getSelf: () => ({
+      id: 'p-self',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    getActiveZone: () => consejo,
+    getWorld: () => ({
+      getMeetingSlide: (spotId) => ({
+        spotId,
+        index: 0,
+        total: 4,
+        title: 'Slide 1',
+        bullets: [],
+        footer: '1/4',
+      }),
+    }),
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+  runtime.applyPacket({
+    type: 'meeting_notes',
+    action: 'update',
+    spotId: consejo.id,
+    actorId: 'p-other',
+    actorName: 'Alma',
+    notes: {
+      title: 'Agenda',
+      body: '- Review',
+      revision: 1,
+      updatedById: 'p-other',
+      updatedByName: 'Alma',
+      updatedAt: Date.UTC(2026, 11, 27, 15, 0),
+    },
+  });
+
+  // Lock applied while collapsed -> shared banner remains hidden.
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: 'p-other',
+    presenterName: 'Alma',
+  });
+  assert.equal(byId.get('meeting-lock-banner').hidden, true);
+
+  // Expanding Notes shows shared lock banner with Alma and keeps Copy Markdown enabled.
+  byId.get('meeting-notes-toggle').click();
+  assert.equal(byId.get('meeting-lock-banner').hidden, false);
+  assert.equal(byId.get('meeting-lock-banner').dataset.tab, 'notes');
+  assert.equal(
+    byId.get('meeting-lock-banner-text').textContent,
+    t('meeting.notesLockedNotice', { name: 'Alma' }),
+  );
+  assert.equal(byId.get('meeting-notes-copy').disabled, false);
+  assert.equal(byId.get('meeting-notes-save').disabled, true);
+  assert.equal(byId.get('meeting-notes-clear').disabled, true);
+
+  // Releasing lock hides the shared banner and re-enables Notes inputs.
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: null,
+    presenterName: '',
+  });
+  assert.equal(byId.get('meeting-lock-banner').hidden, true);
+  assert.equal(byId.get('meeting-notes-title-input').disabled, false);
+  assert.equal(byId.get('meeting-notes-body-input').disabled, false);
+
+  runtime.reset();
+});
+
 test('Meeting Notes conflict banner supports Load latest recovery, Copy Markdown of local draft, zone re-entry persistence, presenter lock hiding, and Korean locale', async () => {
   setLocale('en');
   const consejo = spots.find((s) => s.id === 'meeting-consejo');

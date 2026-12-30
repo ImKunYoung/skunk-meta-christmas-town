@@ -655,6 +655,8 @@ export function createPrivateZoneHudController({
   spotlightLabelEl = null,
   voiceRangeHintEl = null,
   slideReaderEl = null,
+  lockBannerEl = null,
+  lockBannerTextEl = null,
   slideToggleEl = null,
   slideBodyEl = null,
   slideCounterEl = null,
@@ -703,6 +705,9 @@ export function createPrivateZoneHudController({
   pollToggleEl = null,
   pollBodyEl = null,
   pollSummaryEl = null,
+  pollEmptyEl = null,
+  pollEmptyTitleEl = null,
+  pollEmptyDetailEl = null,
   pollActiveEl = null,
   pollQuestionEl = null,
   pollStatusBadgeEl = null,
@@ -1017,6 +1022,50 @@ export function createPrivateZoneHudController({
     );
   }
 
+  function getActiveMeetingTab() {
+    if (slideExpanded) return 'slide';
+    if (timerExpanded) return 'timer';
+    if (pollExpanded) return 'poll';
+    if (notesExpanded) return 'notes';
+    if (boardExpanded) return 'board';
+    return null;
+  }
+
+  function renderLockBanner(zone = shell.getActiveZone()) {
+    if (!lockBannerEl) return;
+    const textTarget =
+      lockBannerTextEl ?? lockBannerEl.querySelector?.('#meeting-lock-banner-text') ?? lockBannerEl;
+    const activeTab = getActiveMeetingTab();
+    if (!zone || !activeTab) {
+      lockBannerEl.hidden = true;
+      if (textTarget) textTarget.textContent = '';
+      if (lockBannerEl.dataset) delete lockBannerEl.dataset.tab;
+      return;
+    }
+    const { lock, isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
+    if (!isLockedByOther) {
+      lockBannerEl.hidden = true;
+      if (textTarget) textTarget.textContent = '';
+      if (lockBannerEl.dataset) delete lockBannerEl.dataset.tab;
+      return;
+    }
+    let key = 'meeting.lockBannerSlides';
+    if (activeTab === 'timer') {
+      key = 'meeting.lockBannerTimer';
+    } else if (activeTab === 'poll') {
+      key = 'meeting.lockBannerPoll';
+    } else if (activeTab === 'notes') {
+      key = 'meeting.notesLockedNotice';
+    } else if (activeTab === 'board') {
+      key = canHostUnlock ? 'meeting.boardLockedHostNotice' : 'meeting.boardLockedNotice';
+    }
+    lockBannerEl.hidden = false;
+    if (lockBannerEl.dataset) lockBannerEl.dataset.tab = activeTab;
+    if (textTarget) {
+      textTarget.textContent = translate(key, { name: lock?.presenterName || '' });
+    }
+  }
+
   function syncMeetingDrawerState() {
     const targetHud = resolveHudEl();
     if (!targetHud) return;
@@ -1087,6 +1136,7 @@ export function createPrivateZoneHudController({
     syncDisclosurePanel(toggleEl, bodyEl, nextExpanded);
     syncTabRovingState();
     syncMeetingDrawerState();
+    renderLockBanner();
     return nextExpanded;
   }
 
@@ -1439,6 +1489,7 @@ export function createPrivateZoneHudController({
         pollSummaryEl.textContent = '';
         if (pollSummaryEl.dataset) delete pollSummaryEl.dataset.state;
       }
+      if (pollEmptyEl) pollEmptyEl.hidden = true;
       setElementHidden(pollActiveEl, true, {
         doc: pollDoc,
         candidates: [pollToggleEl],
@@ -1458,11 +1509,12 @@ export function createPrivateZoneHudController({
         pollPrivacyNoteEl.textContent = '';
       }
       clearPollOptions();
+      renderLockBanner(null);
       return null;
     }
 
     const poll = getPoll?.(zone.id) ?? null;
-    const { isLockedByOther } = getPresenterLockState(zone);
+    const { lock, isLockedByOther } = getPresenterLockState(zone);
     if ((poll && poll.status === 'open') || isLockedByOther) {
       pollComposerOpen = false;
     }
@@ -1485,6 +1537,7 @@ export function createPrivateZoneHudController({
 
     if (!poll || showForm) {
       if (showForm) {
+        if (pollEmptyEl) pollEmptyEl.hidden = true;
         if (pollFormEl) pollFormEl.hidden = false;
         setElementHidden(pollCancelEl, !showCancel, {
           doc: pollDoc,
@@ -1512,10 +1565,28 @@ export function createPrivateZoneHudController({
           candidates: [pollQuestionInput, pollToggleEl],
           fallback: focusWorld,
         });
+        if (pollEmptyEl) {
+          pollEmptyEl.hidden = false;
+          const emptyTitleTarget =
+            pollEmptyTitleEl ?? pollEmptyEl.querySelector?.('#meeting-poll-empty-title') ?? null;
+          const emptyDetailTarget =
+            pollEmptyDetailEl ?? pollEmptyEl.querySelector?.('#meeting-poll-empty-detail') ?? null;
+          if (emptyTitleTarget) {
+            emptyTitleTarget.textContent = translate('meeting.pollEmptyTitle');
+          }
+          if (emptyDetailTarget) {
+            emptyDetailTarget.textContent = lock?.presenterName
+              ? translate('meeting.pollEmptyDetail', { name: lock.presenterName })
+              : translate('meeting.pollEmptyDetailUnnamed');
+          }
+        }
       }
       if (!poll) clearPollOptions();
+      renderLockBanner(zone);
       return poll;
     }
+
+    if (pollEmptyEl) pollEmptyEl.hidden = true;
 
     const selfId = getSelfId?.() ?? null;
     const selfVotesSet = new Set(Array.isArray(poll.selfVotes) ? poll.selfVotes : []);
@@ -1770,6 +1841,7 @@ export function createPrivateZoneHudController({
       candidates: [pollNewEl, pollCloseEl, pollToggleEl],
       fallback: focusWorld,
     });
+    renderLockBanner(zone);
     return poll;
   }
 
@@ -1959,6 +2031,7 @@ export function createPrivateZoneHudController({
         candidates: [notesToggleEl],
         fallback: focusWorld,
       });
+      renderLockBanner(null);
       return null;
     }
 
@@ -2079,6 +2152,7 @@ export function createPrivateZoneHudController({
       fallback: focusWorld,
     });
     syncNotesActionButtons(notes, isLockedByOther);
+    renderLockBanner(zone);
     return notes;
   }
 
@@ -4033,6 +4107,7 @@ export function createPrivateZoneHudController({
     renderNotes(zone);
     renderBoard(zone);
     renderPointer(zone);
+    renderLockBanner(zone);
   }
 
   const shell = createVoiceZoneShellController({
@@ -4110,6 +4185,7 @@ export function createPrivateZoneHudController({
     renderBoard(activeZone);
     renderPointer(activeZone);
     renderScreen(activeZone);
+    renderLockBanner(activeZone);
     return true;
   }
 
@@ -4223,6 +4299,8 @@ export function createPrivateZoneHudController({
 
   function bindMeetingElements(elements = {}) {
     if (elements.slideReaderEl !== undefined) slideReaderEl = elements.slideReaderEl;
+    if (elements.lockBannerEl !== undefined) lockBannerEl = elements.lockBannerEl;
+    if (elements.lockBannerTextEl !== undefined) lockBannerTextEl = elements.lockBannerTextEl;
     if (elements.slideToggleEl !== undefined) slideToggleEl = elements.slideToggleEl;
     if (elements.slideBodyEl !== undefined) slideBodyEl = elements.slideBodyEl;
     if (elements.slideCounterEl !== undefined) slideCounterEl = elements.slideCounterEl;
@@ -4265,6 +4343,9 @@ export function createPrivateZoneHudController({
     if (elements.pollToggleEl !== undefined) pollToggleEl = elements.pollToggleEl;
     if (elements.pollBodyEl !== undefined) pollBodyEl = elements.pollBodyEl;
     if (elements.pollSummaryEl !== undefined) pollSummaryEl = elements.pollSummaryEl;
+    if (elements.pollEmptyEl !== undefined) pollEmptyEl = elements.pollEmptyEl;
+    if (elements.pollEmptyTitleEl !== undefined) pollEmptyTitleEl = elements.pollEmptyTitleEl;
+    if (elements.pollEmptyDetailEl !== undefined) pollEmptyDetailEl = elements.pollEmptyDetailEl;
     if (elements.pollActiveEl !== undefined) pollActiveEl = elements.pollActiveEl;
     if (elements.pollQuestionEl !== undefined) pollQuestionEl = elements.pollQuestionEl;
     if (elements.pollStatusBadgeEl !== undefined) pollStatusBadgeEl = elements.pollStatusBadgeEl;
@@ -6028,6 +6109,8 @@ export function createPrivateMeetingRuntime({
     applyStaticLocale?.(slideReaderEl);
   }
 
+  const lockBannerEl = getElementById('meeting-lock-banner');
+  const lockBannerTextEl = getElementById('meeting-lock-banner-text');
   const slideToggleEl = getElementById('meeting-slide-toggle');
   const slideBodyEl = getElementById('meeting-slide-body');
   const slideCounterEl = getElementById('meeting-slide-counter');
@@ -6105,6 +6188,9 @@ export function createPrivateMeetingRuntime({
   const pollToggleEl = getElementById('meeting-poll-toggle');
   const pollBodyEl = getElementById('meeting-poll-body');
   const pollSummaryEl = getElementById('meeting-poll-summary');
+  const pollEmptyEl = getElementById('meeting-poll-empty');
+  const pollEmptyTitleEl = getElementById('meeting-poll-empty-title');
+  const pollEmptyDetailEl = getElementById('meeting-poll-empty-detail');
   const pollActiveEl = getElementById('meeting-poll-active');
   const pollQuestionEl = getElementById('meeting-poll-question');
   const pollStatusBadgeEl = getElementById('meeting-poll-status-badge');
@@ -6235,6 +6321,8 @@ export function createPrivateMeetingRuntime({
   controller = createPrivateZoneHudController({
     hudEl: hudEl ?? getElementById('hud'),
     slideReaderEl,
+    lockBannerEl,
+    lockBannerTextEl,
     slideToggleEl,
     slideBodyEl,
     slideCounterEl,
@@ -6283,6 +6371,9 @@ export function createPrivateMeetingRuntime({
     pollToggleEl,
     pollBodyEl,
     pollSummaryEl,
+    pollEmptyEl,
+    pollEmptyTitleEl,
+    pollEmptyDetailEl,
     pollActiveEl,
     pollQuestionEl,
     pollStatusBadgeEl,
