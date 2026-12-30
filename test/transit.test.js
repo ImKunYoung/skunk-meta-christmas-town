@@ -2177,6 +2177,28 @@ test('trolley and gondola templates have zero floating parts, zero wheel embeddi
     'gondola rider floor float must be 0.00 m',
   );
 
+  // Coplanar separation: trolley deck-stripe bottom clears wood-deck bottom
+  const deckStripe = trolleyByName.get('deck-stripe');
+  assert.ok(
+    deckStripe.minY > woodDeck.minY + 0.005,
+    `trolley deck-stripe bottom (${deckStripe.minY}) must clear wood-deck bottom (${woodDeck.minY})`,
+  );
+
+  // Coplanar separation: gondola side walls butt against front/rear walls without corner overlap
+  const wallRear = gondolaByName.get('wall-rear');
+  const wallFront = gondolaByName.get('wall-front');
+  const wallLeft = gondolaByName.get('wall-left');
+  const wallRight = gondolaByName.get('wall-right');
+  for (const [label, sideWall] of [
+    ['wall-left', wallLeft],
+    ['wall-right', wallRight],
+  ]) {
+    assert.ok(
+      sideWall.minZ >= wallRear.maxZ - 1e-9 && sideWall.maxZ <= wallFront.minZ + 1e-9,
+      `gondola ${label} z-range [${sideWall.minZ}, ${sideWall.maxZ}] must butt against wall-rear/wall-front [${wallRear.maxZ}, ${wallFront.minZ}]`,
+    );
+  }
+
   // Suspension rod connects interior lantern (Y = -1.900) to cabin roof bottom (Y = -1.840)
   assert.ok(lanternRod, 'expected gondola lantern suspension rod');
   assert.ok(lanternRod.maxY >= cabinRoof.minY, 'lantern rod must reach cabin roof bottom (-1.840)');
