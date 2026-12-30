@@ -1,0 +1,321 @@
+/**
+ * Structured multi-angle visual audit coordinate manifest.
+ *
+ * Covers all 6 required scene categories with at least 2 distinct standable
+ * camera angles per viewpoint so headless Chromium audits catch regressions
+ * across landmarks, stairs, bridges/skywalks, hillside terraces, enterable
+ * interiors, and NPCs.
+ */
+
+export const VISUAL_AUDIT_CATEGORIES = Object.freeze([
+  'landmarks',
+  'stairs',
+  'bridges',
+  'terraces',
+  'interiors',
+  'npcs',
+]);
+
+const MIN_ANGLES_PER_VIEWPOINT = 2;
+const MIN_POSITION_SEPARATION_M = 0.5;
+const MIN_YAW_SEPARATION_RAD = 0.25;
+const MAX_FLOOR_DELTA_M = 0.25;
+
+function freezeViewpoint(viewpoint) {
+  return Object.freeze({
+    ...viewpoint,
+    angles: Object.freeze(viewpoint.angles.map((angle) => Object.freeze({ ...angle }))),
+  });
+}
+
+export const VISUAL_AUDIT_MANIFEST = Object.freeze(
+  [
+    {
+      id: 'plaza-ofrenda-landmark',
+      category: 'landmarks',
+      label: 'Plaza Ofrenda & Palacio de Recuerdos',
+      angles: [
+        {
+          id: 'west-oblique',
+          label: 'West plaza oblique view toward the ofrenda and belfry',
+          x: -7.5,
+          north: 82,
+          floor: 0.9,
+          yaw: -0.62,
+        },
+        {
+          id: 'north-plaza-front',
+          label: 'North plaza approach facing Palacio de Recuerdos',
+          x: 0,
+          north: 92,
+          floor: 0.9,
+          yaw: 0,
+        },
+      ],
+    },
+    {
+      id: 'estacion-central-stair',
+      category: 'stairs',
+      label: 'Estacion Central West Lower Stairway',
+      angles: [
+        {
+          id: 'uphill',
+          label: 'Base of stairway looking uphill along risers',
+          x: 105.9,
+          north: 102,
+          floor: 3.25,
+          yaw: 0,
+        },
+        {
+          id: 'downhill',
+          label: 'Upper landing looking downhill along stairway',
+          x: 105.9,
+          north: 108,
+          floor: 6.55,
+          yaw: Math.PI,
+        },
+      ],
+    },
+    {
+      id: 'west-terrace-skywalk',
+      category: 'bridges',
+      label: 'West Terrace Skywalk Bridge (bridge-west-y45-t3)',
+      angles: [
+        {
+          id: 'west-approach',
+          label: 'West abutment looking east across the skywalk deck',
+          x: -62.5,
+          north: 42.05,
+          floor: 7.2,
+          yaw: 1.5708,
+        },
+        {
+          id: 'east-approach',
+          label: 'East abutment looking west across the skywalk deck',
+          x: -37.5,
+          north: 42.05,
+          floor: 7.2,
+          yaw: -1.5708,
+        },
+      ],
+    },
+    {
+      id: 'hillside-lantern-terrace',
+      category: 'terraces',
+      label: 'Lantern Quarter Hillside Terrace',
+      angles: [
+        {
+          id: 'west-overlook',
+          label: 'West Lantern Quarter terrace looking across the hillside',
+          x: -12,
+          north: 132,
+          floor: 5.4,
+          yaw: 2.3562,
+        },
+        {
+          id: 'east-overlook',
+          label: 'East Lantern Quarter terrace looking across the hillside',
+          x: 12,
+          north: 132,
+          floor: 5.4,
+          yaw: -2.3562,
+        },
+      ],
+    },
+    {
+      id: 'casa-e4-hearth-interior',
+      category: 'interiors',
+      label: 'Casa E4 Enterable Hearth Interior',
+      angles: [
+        {
+          id: 'hearth-front',
+          label: 'Direct interior framing of the stone hearth and mantle',
+          x: 47.11,
+          north: 201.95,
+          floor: 12.6,
+          yaw: 0,
+        },
+        {
+          id: 'hearth-oblique',
+          label: 'Oblique interior framing of the hearth jambs and room walls',
+          x: 48.61,
+          north: 202.35,
+          floor: 12.6,
+          yaw: -0.5984,
+        },
+      ],
+    },
+    {
+      id: 'plaza-mariachi-npcs',
+      category: 'npcs',
+      label: 'Plaza Mariachi Ensemble NPCs',
+      angles: [
+        {
+          id: 'south-center',
+          label: 'South plaza center framing stationary mariachi NPCs and labels',
+          x: 0,
+          north: 64.5,
+          floor: 0.9,
+          yaw: 0,
+        },
+        {
+          id: 'east-flank',
+          label: 'East plaza flank framing mariachi NPCs from an oblique angle',
+          x: 6.5,
+          north: 67.5,
+          floor: 0.9,
+          yaw: 0.95,
+        },
+      ],
+    },
+  ].map(freezeViewpoint),
+);
+
+export function buildAngleQuery(angle) {
+  return `?x=${angle.x}&z=${angle.north}&floor=${angle.floor}&yaw=${angle.yaw}`;
+}
+
+export function flattenManifestAngles(manifest = VISUAL_AUDIT_MANIFEST) {
+  const flat = [];
+  for (const vp of manifest) {
+    for (const angle of vp.angles) {
+      flat.push({
+        name: `${vp.category}-${vp.id}-${angle.id}`,
+        viewpointId: vp.id,
+        viewpointLabel: vp.label,
+        category: vp.category,
+        angleId: angle.id,
+        angleLabel: angle.label,
+        x: angle.x,
+        north: angle.north,
+        floor: angle.floor,
+        yaw: angle.yaw,
+        query: buildAngleQuery(angle),
+      });
+    }
+  }
+  return flat;
+}
+
+function angularDistanceRad(a, b) {
+  const diff = Math.abs(((((a - b) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+  return diff;
+}
+
+export function validateVisualAuditManifest(
+  manifest = VISUAL_AUDIT_MANIFEST,
+  { floorAt, canStand, requiredCategories = VISUAL_AUDIT_CATEGORIES } = {},
+) {
+  const errors = [];
+  const categoryCounts = Object.fromEntries(requiredCategories.map((cat) => [cat, 0]));
+  const seenViewpoints = new Set();
+  const seenAngleKeys = new Set();
+  let angleCount = 0;
+
+  if (!Array.isArray(manifest) || manifest.length === 0) {
+    errors.push('Manifest must be a non-empty array of viewpoints');
+    return { valid: false, errors, categoryCounts, viewpointCount: 0, angleCount: 0 };
+  }
+
+  for (const vp of manifest) {
+    if (!vp || typeof vp !== 'object') {
+      errors.push('Manifest contains a non-object viewpoint entry');
+      continue;
+    }
+    if (typeof vp.id !== 'string' || vp.id.trim() === '') {
+      errors.push('Viewpoint is missing a non-empty string id');
+      continue;
+    }
+    if (seenViewpoints.has(vp.id)) {
+      errors.push(`Duplicate viewpoint id "${vp.id}"`);
+    }
+    seenViewpoints.add(vp.id);
+
+    if (!requiredCategories.includes(vp.category)) {
+      errors.push(`Viewpoint "${vp.id}" has unknown category "${vp.category}"`);
+    } else {
+      categoryCounts[vp.category] += 1;
+    }
+
+    if (!Array.isArray(vp.angles) || vp.angles.length < MIN_ANGLES_PER_VIEWPOINT) {
+      errors.push(
+        `Viewpoint "${vp.id}" must define at least ${MIN_ANGLES_PER_VIEWPOINT} camera angles`,
+      );
+      continue;
+    }
+
+    const validAngles = [];
+    for (const angle of vp.angles) {
+      angleCount += 1;
+      const key = `${vp.id}/${angle?.id}`;
+      if (!angle || typeof angle.id !== 'string' || angle.id.trim() === '') {
+        errors.push(`Viewpoint "${vp.id}" has an angle without a valid id`);
+        continue;
+      }
+      if (seenAngleKeys.has(key)) {
+        errors.push(`Duplicate angle id "${key}"`);
+      }
+      seenAngleKeys.add(key);
+
+      if (
+        !Number.isFinite(angle.x) ||
+        !Number.isFinite(angle.north) ||
+        !Number.isFinite(angle.floor) ||
+        !Number.isFinite(angle.yaw)
+      ) {
+        errors.push(`Angle "${key}" has non-finite coordinates or yaw`);
+        continue;
+      }
+
+      if (typeof floorAt === 'function' && typeof canStand === 'function') {
+        const resolvedFloor = floorAt(angle.x, angle.north, angle.floor);
+        if (resolvedFloor === undefined) {
+          errors.push(
+            `Angle "${key}" at (${angle.x}, ${angle.north}, floor=${angle.floor}) has no walkable floor`,
+          );
+        } else {
+          if (Math.abs(resolvedFloor - angle.floor) > MAX_FLOOR_DELTA_M) {
+            errors.push(
+              `Angle "${key}" floor=${angle.floor} drifts from walkable floor=${resolvedFloor.toFixed(3)}`,
+            );
+          }
+          if (!canStand(angle.x, angle.north, resolvedFloor)) {
+            errors.push(
+              `Angle "${key}" at (${angle.x}, ${angle.north}, floor=${resolvedFloor.toFixed(3)}) is blocked/unstandable`,
+            );
+          }
+        }
+      }
+
+      validAngles.push(angle);
+    }
+
+    for (let i = 0; i < validAngles.length; i += 1) {
+      for (let j = i + 1; j < validAngles.length; j += 1) {
+        const a = validAngles[i];
+        const b = validAngles[j];
+        const posDist = Math.hypot(a.x - b.x, a.north - b.north, a.floor - b.floor);
+        const yawDist = angularDistanceRad(a.yaw, b.yaw);
+        if (posDist < MIN_POSITION_SEPARATION_M && yawDist < MIN_YAW_SEPARATION_RAD) {
+          errors.push(
+            `Viewpoint "${vp.id}" angles "${a.id}" and "${b.id}" are not distinct (posDist=${posDist.toFixed(3)}m, yawDist=${yawDist.toFixed(3)}rad)`,
+          );
+        }
+      }
+    }
+  }
+
+  for (const cat of requiredCategories) {
+    if ((categoryCounts[cat] ?? 0) === 0) {
+      errors.push(`Missing required visual audit category "${cat}"`);
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    categoryCounts,
+    viewpointCount: manifest.length,
+    angleCount,
+  };
+}
