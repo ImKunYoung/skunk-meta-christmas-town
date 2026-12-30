@@ -14,7 +14,7 @@ import {
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
 import district from '../shared/district.json' with { type: 'json' };
-import { optimizeInstancingAsync } from '../src/city-batching.js';
+import { createCityFarLodController, optimizeInstancingAsync } from '../src/city-batching.js';
 import { buildExpansionOverlays, createRuntimeBenches } from '../src/expansion-overlays.js';
 import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { freezeStaticMatrices } from '../src/world.js';
@@ -1941,17 +1941,24 @@ test('isolating oversized primitives and scaling camera.far by preset cuts submi
     `expected >= 100,000 fewer triangles at Yaw 180, saved ${Math.round(yaw180Saved)}`,
   );
 
-  // Shorter camera.far on low preset culls additional distant batches from cross-city viewpoints.
-  function measureViewpoint({ batches, trisByBatch }, pos, look, far) {
+  // Low preset (720 m far plane + far-tier LOD culling) keeps northern skyline silhouettes intact
+  // while culling distant detail/town batches strictly below both high preset and the 550 m baseline.
+  const farLod = createCityFarLodController(isolatedCity);
+  function measureViewpoint({ batches, trisByBatch }, pos, look, far, preset = null) {
     const cam = new THREE.PerspectiveCamera(65, 16 / 9, 0.085, far);
     cam.position.set(...pos);
     cam.lookAt(...look);
     cam.updateMatrixWorld(true);
+    if (preset) {
+      farLod.update(cam.position, preset, { force: true });
+    } else {
+      farLod.reset();
+    }
     projScreenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projScreenMatrix);
     let vis = 0;
     for (const batch of batches) {
-      if (frustum.intersectsObject(batch)) vis += trisByBatch.get(batch);
+      if (batch.visible && frustum.intersectsObject(batch)) vis += trisByBatch.get(batch);
     }
     return vis;
   }
@@ -1961,16 +1968,30 @@ test('isolating oversized primitives and scaling camera.far by preset cuts submi
     [350, 10, -250],
     [-350, 10, -250],
     GRAPHICS_PRESETS.high.drawDistance,
+    'high',
+  );
+  const baseline550EastAlley = measureViewpoint(
+    isolated,
+    [350, 10, -250],
+    [-350, 10, -250],
+    550,
+    null,
   );
   const lowEastAlley = measureViewpoint(
     isolated,
     [350, 10, -250],
     [-350, 10, -250],
     GRAPHICS_PRESETS.low.drawDistance,
+    'low',
   );
+  farLod.reset();
   assert.ok(
     lowEastAlley < highEastAlley,
-    `expected low preset (far=${GRAPHICS_PRESETS.low.drawDistance}) to cull distant triangles vs high (far=${GRAPHICS_PRESETS.high.drawDistance}): low=${lowEastAlley}, high=${highEastAlley}`,
+    `expected low preset (far=${GRAPHICS_PRESETS.low.drawDistance} + far LOD) to cull distant triangles vs high (far=${GRAPHICS_PRESETS.high.drawDistance}): low=${lowEastAlley}, high=${highEastAlley}`,
+  );
+  assert.ok(
+    lowEastAlley <= baseline550EastAlley,
+    `expected low preset (far=${GRAPHICS_PRESETS.low.drawDistance} + far LOD) not to regress triangle budget vs 550m baseline: low=${lowEastAlley}, baseline550=${baseline550EastAlley}`,
   );
 });
 

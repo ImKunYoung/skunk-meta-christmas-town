@@ -304,6 +304,24 @@ export const NPC_EN = {
   'npc-station-ciudad-baja': {
     role: 'Lower City Station Attendant',
   },
+  'npc-station-mirador-velas': {
+    role: 'Candle Overlook Station Attendant',
+  },
+  'npc-station-terrazas-oeste': {
+    role: 'West Terraces Station Attendant',
+  },
+  'npc-casa-w2-hearth': {
+    role: 'West Terrace 2 Hearth Hostess',
+  },
+  'npc-casa-e2-hearth': {
+    role: 'East Terrace 2 Hearth Keeper',
+  },
+  'npc-casa-alebrijes-hearth': {
+    role: 'Alebrije Trail Hearth Hostess',
+  },
+  'npc-casa-panteon-hearth': {
+    role: 'Panteón Road Hearth Keeper',
+  },
 };
 
 export const EVENT_EN = {

@@ -1694,9 +1694,27 @@ export function createNavigation(initialDistrict = null, options = null) {
     return fallback;
   }
 
+  function getFloorBounds() {
+    if (!indexed || maxH < minH) {
+      return {
+        minH: 0,
+        maxH: -1,
+        minFloor: Infinity,
+        maxFloor: -Infinity,
+      };
+    }
+    return {
+      minH,
+      maxH,
+      minFloor: minH * LEVEL_SIZE,
+      maxFloor: (maxH + 1) * LEVEL_SIZE,
+    };
+  }
+
   return {
     setDistrict,
     getDistrictVersion: () => districtVersion,
+    getFloorBounds,
     isIndexed: () => indexed,
     regionAt,
     floorAt,
