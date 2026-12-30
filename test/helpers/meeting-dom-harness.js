@@ -274,6 +274,9 @@ export function createFakeMeetingElement(id = '', tag = 'div', options = {}) {
     width: 0,
     height: 0,
     children,
+    get childNodes() {
+      return children;
+    },
     parentNode: null,
     ownerDocument: doc,
     focused: false,
@@ -290,10 +293,45 @@ export function createFakeMeetingElement(id = '', tag = 'div', options = {}) {
     },
     appendChild(child) {
       if (child && typeof child === 'object') {
+        if (child.parentNode && typeof child.parentNode.removeChild === 'function') {
+          child.parentNode.removeChild(child);
+        }
         child.parentNode = el;
       }
       children.push(child);
       return child;
+    },
+    insertBefore(node, refNode) {
+      if (node && typeof node === 'object') {
+        if (node.parentNode && typeof node.parentNode.removeChild === 'function') {
+          node.parentNode.removeChild(node);
+        }
+        node.parentNode = el;
+      }
+      if (!refNode) {
+        children.push(node);
+        return node;
+      }
+      const idx = children.indexOf(refNode);
+      if (idx === -1) {
+        children.push(node);
+      } else {
+        children.splice(idx, 0, node);
+      }
+      return node;
+    },
+    removeChild(child) {
+      const idx = children.indexOf(child);
+      if (idx !== -1) {
+        children.splice(idx, 1);
+        if (child && typeof child === 'object') child.parentNode = null;
+      }
+      return child;
+    },
+    remove() {
+      if (el.parentNode && typeof el.parentNode.removeChild === 'function') {
+        el.parentNode.removeChild(el);
+      }
     },
     replaceChildren(...nodes) {
       for (const child of children) {

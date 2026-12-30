@@ -270,6 +270,7 @@ export const MESSAGES_EN_MEETING = {
   'meeting.boardFollowing': 'Following {name}',
   'meeting.boardFollowingGeneric': 'Following',
   'meeting.boardMinimapAria': 'Whiteboard minimap',
+  'meeting.boardItemEditAria': 'Edit board item',
   'meeting.boardItemDeleteAria': 'Delete board item',
   'meeting.boardItemEditPlaceholder': 'Type note or label…',
   'meeting.boardKeyboardHint':

@@ -510,3 +510,369 @@ test('client runtime supports keyboard authoring, inline edit, drag-move, arrow 
   assert.ok(bgCalls.some((c) => c[0] === 'fillText' && c[1] === 'Client'));
   assert.ok(bgCalls.some((c) => c[0] === 'fillText' && c[1] === 'Sync'));
 });
+
+test('keyed DOM reconciliation preserves unselected drag preview, first dblclick edit, arrow-key focus, floating Edit/Delete actions, IME composition, and localized aria-labels', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  const { doc, win, byId, getElementById } = createFakeMeetingDom({ preset: 'whiteboard-items' });
+
+  const sent = [];
+  let locale = 'en';
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById,
+    getActiveZone: () => consejo,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Mina',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    getIsRoomHost: () => false,
+    triggerMeetingWhiteboardAction: (spotId, payload) => {
+      sent.push({ spotId, ...payload });
+      return true;
+    },
+    spots,
+    t,
+    localizeSpot,
+    getLocaleFn: () => locale,
+  });
+
+  runtime.setActiveZone(consejo);
+  byId.get('meeting-board-toggle').click();
+
+  // Populate board with items of all 5 types (colleague's sticky, own text/rect/circle/arrow)
+  const initialItems = [
+    {
+      id: 'peer-sticky',
+      type: 'sticky',
+      x: 0.12,
+      y: 0.2,
+      w: 0.22,
+      h: 0.2,
+      color: '#fabc45',
+      text: 'Check audio levels',
+      authorId: 'peer-2',
+      authorName: 'Héctor',
+    },
+    {
+      id: 'own-text',
+      type: 'text',
+      x: 0.45,
+      y: 0.15,
+      w: 0.2,
+      h: 0.08,
+      color: '#e0e0fe',
+      text: 'Start here',
+      authorId: 'self-1',
+      authorName: 'Mina',
+    },
+    {
+      id: 'own-rect',
+      type: 'rect',
+      x: 0.5,
+      y: 0.45,
+      w: 0.18,
+      h: 0.16,
+      color: '#3ce8c9',
+      text: 'Main Plaza',
+      authorId: 'self-1',
+      authorName: 'Mina',
+    },
+    {
+      id: 'own-circle',
+      type: 'circle',
+      x: 0.72,
+      y: 0.45,
+      w: 0.16,
+      h: 0.16,
+      color: '#ffb4ab',
+      text: '',
+      authorId: 'self-1',
+      authorName: 'Mina',
+    },
+    {
+      id: 'own-arrow',
+      type: 'arrow',
+      x: 0.35,
+      y: 0.5,
+      x2: 0.5,
+      y2: 0.5,
+      color: '#3ce8c9',
+      text: 'Flow',
+      authorId: 'self-1',
+      authorName: 'Mina',
+    },
+  ];
+  runtime.applyPacket({
+    type: 'meeting_whiteboard',
+    action: 'sync',
+    spotId: consejo.id,
+    board: {
+      revision: 5,
+      strokes: [],
+      items: initialItems,
+    },
+  });
+
+  const itemsLayer = byId.get('meeting-board-items-layer');
+  const findItemEl = (id) => itemsLayer.children.find((el) => el.dataset?.itemId === id);
+
+  // 1. Localized English aria-labels
+  assert.equal(findItemEl('peer-sticky').getAttribute('aria-label'), 'Sticky: Check audio levels');
+  assert.equal(findItemEl('own-text').getAttribute('aria-label'), 'Text: Start here');
+  assert.equal(findItemEl('own-rect').getAttribute('aria-label'), 'Rect: Main Plaza');
+  assert.equal(findItemEl('own-circle').getAttribute('aria-label'), 'Circle');
+  assert.equal(findItemEl('own-arrow').getAttribute('aria-label'), 'Arrow: Flow');
+
+  // 2. Dragging an UNSELECTED sticky note preserves DOM node identity and updates live position on pointermove
+  const peerStickyEl = findItemEl('peer-sticky');
+  assert.equal(peerStickyEl.dataset.selected, 'false');
+  const origLeft = peerStickyEl.style.left;
+  peerStickyEl.dispatchEvent({
+    type: 'pointerdown',
+    button: 0,
+    clientX: 100,
+    clientY: 100,
+    stopPropagation() {},
+  });
+  assert.strictEqual(
+    findItemEl('peer-sticky'),
+    peerStickyEl,
+    'Selecting unselected item on pointerdown must keep the same DOM node',
+  );
+  assert.equal(peerStickyEl.dataset.selected, 'true');
+
+  win.dispatchEvent({ type: 'pointermove', clientX: 160, clientY: 130 });
+  assert.notEqual(
+    peerStickyEl.style.left,
+    origLeft,
+    'Dragging unselected item must update live DOM style.left on pointermove',
+  );
+  const midLeft = peerStickyEl.style.left;
+  win.dispatchEvent({ type: 'pointermove', clientX: 210, clientY: 155 });
+  assert.notEqual(
+    peerStickyEl.style.left,
+    midLeft,
+    'Subsequent pointermove must continue updating live DOM style.left',
+  );
+  assert.equal(sent.length, 0, 'pointermove must not emit item_update before pointerup');
+  win.dispatchEvent({ type: 'pointerup' });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'item_update');
+  assert.equal(sent[0].itemId, 'peer-sticky');
+
+  // 3. Colleague's selected item (canDelete === false) shows Edit button only, no Delete button
+  const peerActions = peerStickyEl.children.find(
+    (c) => c.className === 'meeting-board-item-actions',
+  );
+  assert.ok(peerActions, 'Expected floating action pill on selected unlocked item');
+  const peerEditBtn = peerActions.children.find((c) =>
+    c.className.includes('meeting-board-item-edit'),
+  );
+  const peerDelBtn = peerActions.children.find((c) =>
+    c.className.includes('meeting-board-item-delete'),
+  );
+  assert.ok(peerEditBtn, 'Expected Edit button on selected unlocked colleague item');
+  assert.equal(peerEditBtn.getAttribute('aria-label'), 'Edit board item');
+  assert.equal(peerDelBtn, undefined, 'Non-owner non-host must not see Delete button');
+
+  // Dragging an UNSELECTED arrow updates both handle and SVG line on pointermove
+  const arrowEl = findItemEl('own-arrow');
+  const svgEl = itemsLayer.children.find((el) => el.tagName === 'SVG');
+  const arrowLineEl = svgEl.children.find((el) => el.tagName === 'LINE');
+  const origArrowLeft = arrowEl.style.left;
+  const origLineX1 = arrowLineEl.getAttribute('x1');
+  arrowEl.dispatchEvent({
+    type: 'pointerdown',
+    button: 0,
+    clientX: 200,
+    clientY: 135,
+    stopPropagation() {},
+  });
+  assert.strictEqual(findItemEl('own-arrow'), arrowEl);
+  win.dispatchEvent({ type: 'pointermove', clientX: 248, clientY: 162 });
+  assert.notEqual(arrowEl.style.left, origArrowLeft, 'Arrow handle must move on pointermove');
+  assert.notEqual(
+    arrowLineEl.getAttribute('x1'),
+    origLineX1,
+    'Arrow SVG line must move on pointermove',
+  );
+  win.dispatchEvent({ type: 'pointerup' });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].itemId, 'own-arrow');
+
+  // 4. Double-clicking an UNSELECTED item opens inline textarea on the first double-click
+  const rectEl = findItemEl('own-rect');
+  assert.equal(rectEl.dataset.selected, 'false');
+  rectEl.dispatchEvent({
+    type: 'pointerdown',
+    button: 0,
+    clientX: 250,
+    clientY: 130,
+    stopPropagation() {},
+  });
+  win.dispatchEvent({ type: 'pointerup' });
+  assert.strictEqual(findItemEl('own-rect'), rectEl);
+  rectEl.dispatchEvent({ type: 'dblclick', stopPropagation() {} });
+  const rectEditor = rectEl.children.find((c) => c.tagName === 'TEXTAREA');
+  assert.ok(
+    rectEditor,
+    'Double-clicking unselected item must open inline textarea on the same node',
+  );
+  assert.equal(rectEditor.focused, true);
+
+  // 5. Korean/CJK IME Enter composition guard (isComposing and keyCode === 229)
+  rectEditor.value = '중앙 광장';
+  const sentBeforeIme = sent.length;
+  rectEditor.dispatchEvent({
+    type: 'keydown',
+    key: 'Enter',
+    shiftKey: false,
+    isComposing: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sent.length, sentBeforeIme, 'Enter with isComposing: true must not commit');
+  assert.ok(
+    rectEl.children.some((c) => c.tagName === 'TEXTAREA'),
+    'Editor must remain open when isComposing is true',
+  );
+
+  rectEditor.dispatchEvent({
+    type: 'keydown',
+    key: 'Enter',
+    shiftKey: false,
+    isComposing: false,
+    keyCode: 229,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sent.length, sentBeforeIme, 'Enter with keyCode === 229 must not commit');
+  assert.ok(
+    rectEl.children.some((c) => c.tagName === 'TEXTAREA'),
+    'Editor must remain open when keyCode === 229',
+  );
+
+  // Normal Enter commits and restores focus to the item element
+  rectEditor.dispatchEvent({
+    type: 'keydown',
+    key: 'Enter',
+    shiftKey: false,
+    isComposing: false,
+    keyCode: 13,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(sent.length, sentBeforeIme + 1);
+  assert.equal(sent[sent.length - 1].patch.text, '중앙 광장');
+  assert.strictEqual(doc.activeElement, rectEl, 'Focus should return to item after Enter commit');
+
+  // 6. Own selected item shows both Edit and Delete buttons in floating pill; clicking Edit opens editor
+  const rectActions = rectEl.children.find((c) => c.className === 'meeting-board-item-actions');
+  assert.ok(rectActions);
+  const rectEditBtn = rectActions.children.find((c) =>
+    c.className.includes('meeting-board-item-edit'),
+  );
+  const rectDelBtn = rectActions.children.find((c) =>
+    c.className.includes('meeting-board-item-delete'),
+  );
+  assert.ok(
+    rectEditBtn && rectDelBtn,
+    'Own selected item must display both Edit and Delete buttons',
+  );
+
+  // pointerdown on Edit button must stopPropagation and not start a drag
+  let stopped = false;
+  rectEditBtn.dispatchEvent({
+    type: 'pointerdown',
+    button: 0,
+    clientX: 250,
+    clientY: 130,
+    stopPropagation() {
+      stopped = true;
+    },
+  });
+  assert.equal(stopped, true, 'Edit button pointerdown must stop propagation');
+
+  // Clicking Edit opens the inline editor
+  rectEditBtn.click();
+  const editFromBtn = rectEl.children.find((c) => c.tagName === 'TEXTAREA');
+  assert.ok(editFromBtn, 'Activating floating Edit button must open inline editor');
+  // Pressing Escape cancels editing and returns focus to rectEl
+  editFromBtn.dispatchEvent({
+    type: 'keydown',
+    key: 'Escape',
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.strictEqual(doc.activeElement, rectEl);
+
+  // 7. Repeated arrow-key nudges keep document.activeElement on the same DOM node across syncs
+  let currentX = 0.5;
+  let currentY = 0.45;
+  for (const [key, dx, dy] of [
+    ['ArrowRight', 0.02, 0],
+    ['ArrowDown', 0, 0.02],
+    ['ArrowLeft', -0.02, 0],
+    ['ArrowUp', 0, -0.02],
+  ]) {
+    rectEl.dispatchEvent({
+      type: 'keydown',
+      key,
+      shiftKey: false,
+      target: rectEl,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    currentX = Math.round((currentX + dx) * 10_000) / 10_000;
+    currentY = Math.round((currentY + dy) * 10_000) / 10_000;
+    runtime.applyPacket({
+      type: 'meeting_whiteboard',
+      action: 'item_update',
+      spotId: consejo.id,
+      revision: 10,
+      actorId: 'self-1',
+      actorName: 'Mina',
+      item: {
+        ...initialItems[2],
+        x: currentX,
+        y: currentY,
+        text: '중앙 광장',
+      },
+    });
+    assert.strictEqual(findItemEl('own-rect'), rectEl, `Node must stay alive across ${key} nudge`);
+    assert.strictEqual(
+      doc.activeElement,
+      rectEl,
+      `document.activeElement must stay on item after ${key} nudge`,
+    );
+  }
+
+  // 8. Korean localization for item aria-labels and Edit button
+  locale = 'ko';
+  setLocale('ko');
+  runtime.refreshLocale();
+  assert.equal(findItemEl('peer-sticky').getAttribute('aria-label'), '스티키: Check audio levels');
+  assert.equal(findItemEl('own-text').getAttribute('aria-label'), '텍스트: Start here');
+  assert.equal(findItemEl('own-rect').getAttribute('aria-label'), '사각형: 중앙 광장');
+  assert.equal(findItemEl('own-circle').getAttribute('aria-label'), '원');
+  assert.equal(findItemEl('own-arrow').getAttribute('aria-label'), '화살표: Flow');
+  assert.equal(rectEditBtn.getAttribute('aria-label'), '보드 항목 편집');
+
+  // 9. Presenter lock hides both Edit and Delete buttons
+  runtime.applyPacket({
+    type: 'meeting_presenter',
+    spotId: consejo.id,
+    presenterId: 'peer-2',
+    presenterName: 'Héctor',
+  });
+  assert.equal(
+    rectEl.children.find((c) => c.className === 'meeting-board-item-actions'),
+    undefined,
+    'Locked items must not display floating Edit or Delete buttons',
+  );
+  setLocale('en');
+});
