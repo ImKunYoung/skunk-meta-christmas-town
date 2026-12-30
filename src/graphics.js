@@ -13,6 +13,7 @@ export const GRAPHICS_PRESETS = Object.freeze({
     particleDensity: 0.25,
     drawDistance: 550,
     environmentIntensity: 0.55,
+    anisotropy: 2,
   }),
   medium: Object.freeze({
     preset: 'medium',
@@ -21,6 +22,7 @@ export const GRAPHICS_PRESETS = Object.freeze({
     particleDensity: 0.5,
     drawDistance: 850,
     environmentIntensity: 0.8,
+    anisotropy: 4,
   }),
   high: Object.freeze({
     preset: 'high',
@@ -29,6 +31,7 @@ export const GRAPHICS_PRESETS = Object.freeze({
     particleDensity: 1.0,
     drawDistance: 1400,
     environmentIntensity: 1.0,
+    anisotropy: 8,
   }),
 });
 
@@ -60,6 +63,7 @@ export function resolveGraphicsSettings({ preset, bloom } = {}) {
     particleDensity: tier.particleDensity,
     drawDistance: tier.drawDistance,
     environmentIntensity: tier.environmentIntensity,
+    anisotropy: tier.anisotropy,
     bloom: parseGraphicsBloom(bloom, tier.preset),
   };
 }
