@@ -11,132 +11,10 @@ import {
 } from '../src/hud-meeting-runtime.js';
 import { createVoiceZoneShellController } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
+import { createFakeMeetingDom, createFakeMeetingElement } from './helpers/meeting-dom-harness.js';
 
 const root = new URL('../', import.meta.url);
 const rootDir = fileURLToPath(root);
-
-function createFakeEl(id = '', tag = 'div') {
-  const attrs = new Map();
-  const listeners = new Map();
-  const children = [];
-  const el = {
-    id,
-    tagName: tag.toUpperCase(),
-    hidden: false,
-    disabled: false,
-    textContent: '',
-    value: '',
-    className: '',
-    dataset: {},
-    style: {},
-    children,
-    ownerDocument: null,
-    setAttribute(name, value) {
-      attrs.set(name, String(value));
-    },
-    getAttribute(name) {
-      return attrs.get(name) ?? null;
-    },
-    removeAttribute(name) {
-      attrs.delete(name);
-    },
-    appendChild(child) {
-      children.push(child);
-      return child;
-    },
-    replaceChildren(...nodes) {
-      children.splice(0, children.length, ...nodes);
-    },
-    addEventListener(type, fn) {
-      const list = listeners.get(type) ?? [];
-      list.push(fn);
-      listeners.set(type, list);
-    },
-    dispatchEvent(event) {
-      const list = listeners.get(event.type) ?? [];
-      for (const fn of list) fn(event);
-    },
-    click() {
-      this.dispatchEvent({ type: 'click', preventDefault() {} });
-    },
-    querySelector() {
-      return null;
-    },
-    querySelectorAll() {
-      return [];
-    },
-    focus() {},
-  };
-  return el;
-}
-
-function createFakeMeetingDom() {
-  const byId = new Map();
-  const doc = {
-    createElement(tag) {
-      const el = createFakeEl('', tag);
-      el.ownerDocument = doc;
-      return el;
-    },
-    getElementById(id) {
-      return byId.get(id) ?? null;
-    },
-  };
-  const register = (id, tag = 'div') => {
-    const el = createFakeEl(id, tag);
-    el.ownerDocument = doc;
-    byId.set(id, el);
-    return el;
-  };
-
-  const ids = [
-    'meeting-slide-reader',
-    'meeting-slide-toggle',
-    'meeting-slide-body',
-    'meeting-slide-counter',
-    'meeting-slide-summary-title',
-    'meeting-slide-title',
-    'meeting-slide-subtitle',
-    'meeting-slide-bullets',
-    'meeting-slide-footer',
-    'meeting-slide-prev',
-    'meeting-slide-next',
-    'meeting-slide-presenter-badge',
-    'meeting-slide-lock-toggle',
-    'meeting-timer-toggle',
-    'meeting-timer-body',
-    'meeting-timer-display',
-    'meeting-timer-status',
-    'meeting-timer-start',
-    'meeting-timer-pause',
-    'meeting-timer-reset',
-    'meeting-timer-custom-min',
-    'meeting-timer-custom-sec',
-    'meeting-poll-toggle',
-    'meeting-poll-body',
-    'meeting-poll-summary',
-    'meeting-poll-active',
-    'meeting-poll-question',
-    'meeting-poll-status-badge',
-    'meeting-poll-meta',
-    'meeting-poll-options',
-    'meeting-poll-close',
-    'meeting-poll-clear',
-    'meeting-poll-new',
-    'meeting-poll-form',
-    'meeting-poll-question-input',
-    'meeting-poll-add-option',
-    'meeting-poll-cancel',
-    'meeting-poll-error',
-  ];
-  for (const id of ids) register(id);
-  byId.get('meeting-slide-reader').hidden = true;
-  byId.get('meeting-slide-body').hidden = true;
-  byId.get('meeting-timer-body').hidden = true;
-  byId.get('meeting-poll-body').hidden = true;
-
-  return { doc, byId, getElementById: (id) => byId.get(id) ?? null };
-}
 
 test('createVoiceZoneShellController tracks public, spotlight, and private zones synchronously without meeting runtime', () => {
   setLocale('en');
@@ -144,11 +22,11 @@ test('createVoiceZoneShellController tracks public, spotlight, and private zones
   const fiesta = spots.find((s) => s.id === 'fiesta-concert');
   assert.ok(consejo && fiesta);
 
-  const badgeEl = createFakeEl('private-zone-badge');
-  const labelEl = createFakeEl('private-zone-label');
-  const spotlightBadgeEl = createFakeEl('spotlight-zone-badge');
-  const spotlightLabelEl = createFakeEl('spotlight-zone-label');
-  const voiceRangeHintEl = createFakeEl('voice-range-hint');
+  const badgeEl = createFakeMeetingElement('private-zone-badge');
+  const labelEl = createFakeMeetingElement('private-zone-label');
+  const spotlightBadgeEl = createFakeMeetingElement('spotlight-zone-badge');
+  const spotlightLabelEl = createFakeMeetingElement('spotlight-zone-label');
+  const voiceRangeHintEl = createFakeMeetingElement('voice-range-hint');
 
   const announcements = [];
   const resetKeys = [];
@@ -303,7 +181,7 @@ test('createPrivateMeetingRuntime replays buffered welcome snapshot and live pac
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
 
-  const dom = createFakeMeetingDom();
+  const dom = createFakeMeetingDom({ preset: 'lazy-runtime' });
   const self = {
     id: 'self-1',
     name: 'Elena',

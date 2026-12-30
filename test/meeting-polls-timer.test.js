@@ -29,56 +29,8 @@ import {
 } from '../src/hud-meeting-runtime.js';
 import { shouldIgnoreWorldWheelTarget } from '../src/hud-session.js';
 import { localizeSpot, setLocale, t } from '../src/i18n.js';
-import { joinRoomClient, startRoomServer } from './helpers/room-ws-harness.js';
-
-async function teleportToSpot(client, spotId) {
-  client.send({ type: 'teleport', targetType: 'spot', spotId });
-  return client.nextPacket('teleport');
-}
-
-function createFakeElement(tag = 'div') {
-  const attrs = new Map();
-  const listeners = new Map();
-  const children = [];
-  const el = {
-    tagName: tag.toUpperCase(),
-    hidden: false,
-    disabled: false,
-    textContent: '',
-    value: '',
-    className: '',
-    dataset: {},
-    style: {},
-    children,
-    ownerDocument: null,
-    setAttribute(name, value) {
-      attrs.set(name, String(value));
-    },
-    getAttribute(name) {
-      return attrs.get(name) ?? null;
-    },
-    removeAttribute(name) {
-      attrs.delete(name);
-    },
-    appendChild(child) {
-      children.push(child);
-      return child;
-    },
-    replaceChildren(...nodes) {
-      children.splice(0, children.length, ...nodes);
-    },
-    addEventListener(type, fn) {
-      const list = listeners.get(type) ?? [];
-      list.push(fn);
-      listeners.set(type, list);
-    },
-    click() {
-      if (el.disabled) return;
-      for (const fn of listeners.get('click') ?? []) fn();
-    },
-  };
-  return el;
-}
+import { createFakeMeetingDom, createFakeMeetingElement } from './helpers/meeting-dom-harness.js';
+import { joinRoomClient, startRoomServer, teleportToSpot } from './helpers/room-ws-harness.js';
 
 test('shared/meeting helpers validate poll drafts, clamp timer bounds, and format clocks', () => {
   assert.equal(validatePollDraft({ question: '   ', options: ['A', 'B'] }).ok, false);
@@ -457,33 +409,33 @@ test('createPrivateZoneHudController renders polls, ticks countdown locally, chi
 
   const fakeDoc = {
     createElement(tag) {
-      const node = createFakeElement(tag);
+      const node = createFakeMeetingElement('', tag);
       node.ownerDocument = fakeDoc;
       return node;
     },
   };
 
-  const slideReaderEl = createFakeElement('div');
-  const timerToggleEl = createFakeElement('button');
-  const timerBodyEl = createFakeElement('div');
-  const timerDisplayEl = createFakeElement('span');
-  const timerStatusEl = createFakeElement('span');
-  const timerStartEl = createFakeElement('button');
-  const timerPauseEl = createFakeElement('button');
-  const timerResetEl = createFakeElement('button');
-  const pollToggleEl = createFakeElement('button');
-  const pollBodyEl = createFakeElement('div');
-  const pollSummaryEl = createFakeElement('span');
-  const pollActiveEl = createFakeElement('div');
-  const pollQuestionEl = createFakeElement('h3');
-  const pollStatusBadgeEl = createFakeElement('span');
-  const pollMetaEl = createFakeElement('p');
-  const pollOptionsEl = createFakeElement('div');
+  const slideReaderEl = createFakeMeetingElement('', 'div');
+  const timerToggleEl = createFakeMeetingElement('', 'button');
+  const timerBodyEl = createFakeMeetingElement('', 'div');
+  const timerDisplayEl = createFakeMeetingElement('', 'span');
+  const timerStatusEl = createFakeMeetingElement('', 'span');
+  const timerStartEl = createFakeMeetingElement('', 'button');
+  const timerPauseEl = createFakeMeetingElement('', 'button');
+  const timerResetEl = createFakeMeetingElement('', 'button');
+  const pollToggleEl = createFakeMeetingElement('', 'button');
+  const pollBodyEl = createFakeMeetingElement('', 'div');
+  const pollSummaryEl = createFakeMeetingElement('', 'span');
+  const pollActiveEl = createFakeMeetingElement('', 'div');
+  const pollQuestionEl = createFakeMeetingElement('', 'h3');
+  const pollStatusBadgeEl = createFakeMeetingElement('', 'span');
+  const pollMetaEl = createFakeMeetingElement('', 'p');
+  const pollOptionsEl = createFakeMeetingElement('', 'div');
   pollOptionsEl.ownerDocument = fakeDoc;
-  const pollCloseEl = createFakeElement('button');
-  const pollClearEl = createFakeElement('button');
-  const pollNewEl = createFakeElement('button');
-  const pollFormEl = createFakeElement('form');
+  const pollCloseEl = createFakeMeetingElement('', 'button');
+  const pollClearEl = createFakeMeetingElement('', 'button');
+  const pollNewEl = createFakeMeetingElement('', 'button');
+  const pollFormEl = createFakeMeetingElement('', 'form');
 
   const polls = new Map();
   const timers = new Map();
@@ -805,8 +757,8 @@ function createTrackedTimerElements() {
       counts.pause = 0;
       counts.reset = 0;
     },
-    timerToggleEl: createFakeElement('button'),
-    timerBodyEl: createFakeElement('div'),
+    timerToggleEl: createFakeMeetingElement('', 'button'),
+    timerBodyEl: createFakeMeetingElement('', 'div'),
     timerDisplayEl: trackElement('display'),
     timerStatusEl: trackElement('status'),
     timerStartEl: trackElement('start'),
@@ -1212,43 +1164,43 @@ test('createPrivateZoneHudController locks timer and poll management for non-pre
 
   const fakeDoc = {
     createElement(tag) {
-      const node = createFakeElement(tag);
+      const node = createFakeMeetingElement('', tag);
       node.ownerDocument = fakeDoc;
       return node;
     },
   };
 
-  const slideReaderEl = createFakeElement('div');
-  const slidePresenterBadgeEl = createFakeElement('span');
-  const slideLockToggleEl = createFakeElement('button');
-  const slidePrevEl = createFakeElement('button');
-  const slideNextEl = createFakeElement('button');
-  const timerToggleEl = createFakeElement('button');
-  const timerBodyEl = createFakeElement('div');
-  const timerDisplayEl = createFakeElement('span');
-  const timerStatusEl = createFakeElement('span');
-  const timerStartEl = createFakeElement('button');
-  const timerPauseEl = createFakeElement('button');
-  const timerResetEl = createFakeElement('button');
-  const timerCustomMinEl = createFakeElement('input');
-  const timerCustomSecEl = createFakeElement('input');
-  const preset1 = createFakeElement('button');
+  const slideReaderEl = createFakeMeetingElement('', 'div');
+  const slidePresenterBadgeEl = createFakeMeetingElement('', 'span');
+  const slideLockToggleEl = createFakeMeetingElement('', 'button');
+  const slidePrevEl = createFakeMeetingElement('', 'button');
+  const slideNextEl = createFakeMeetingElement('', 'button');
+  const timerToggleEl = createFakeMeetingElement('', 'button');
+  const timerBodyEl = createFakeMeetingElement('', 'div');
+  const timerDisplayEl = createFakeMeetingElement('', 'span');
+  const timerStatusEl = createFakeMeetingElement('', 'span');
+  const timerStartEl = createFakeMeetingElement('', 'button');
+  const timerPauseEl = createFakeMeetingElement('', 'button');
+  const timerResetEl = createFakeMeetingElement('', 'button');
+  const timerCustomMinEl = createFakeMeetingElement('', 'input');
+  const timerCustomSecEl = createFakeMeetingElement('', 'input');
+  const preset1 = createFakeMeetingElement('', 'button');
   preset1.dataset.timerPresetMs = '60000';
-  const preset5 = createFakeElement('button');
+  const preset5 = createFakeMeetingElement('', 'button');
   preset5.dataset.timerPresetMs = '300000';
-  const pollToggleEl = createFakeElement('button');
-  const pollBodyEl = createFakeElement('div');
-  const pollSummaryEl = createFakeElement('span');
-  const pollActiveEl = createFakeElement('div');
-  const pollQuestionEl = createFakeElement('h3');
-  const pollStatusBadgeEl = createFakeElement('span');
-  const pollMetaEl = createFakeElement('p');
-  const pollOptionsEl = createFakeElement('div');
+  const pollToggleEl = createFakeMeetingElement('', 'button');
+  const pollBodyEl = createFakeMeetingElement('', 'div');
+  const pollSummaryEl = createFakeMeetingElement('', 'span');
+  const pollActiveEl = createFakeMeetingElement('', 'div');
+  const pollQuestionEl = createFakeMeetingElement('', 'h3');
+  const pollStatusBadgeEl = createFakeMeetingElement('', 'span');
+  const pollMetaEl = createFakeMeetingElement('', 'p');
+  const pollOptionsEl = createFakeMeetingElement('', 'div');
   pollOptionsEl.ownerDocument = fakeDoc;
-  const pollCloseEl = createFakeElement('button');
-  const pollClearEl = createFakeElement('button');
-  const pollNewEl = createFakeElement('button');
-  const pollFormEl = createFakeElement('form');
+  const pollCloseEl = createFakeMeetingElement('', 'button');
+  const pollClearEl = createFakeMeetingElement('', 'button');
+  const pollNewEl = createFakeMeetingElement('', 'button');
+  const pollFormEl = createFakeMeetingElement('', 'form');
 
   const presenters = new Map();
   const polls = new Map();
@@ -1378,124 +1330,6 @@ test('createPrivateZoneHudController locks timer and poll management for non-pre
   assert.equal(pollFormEl.hidden, false);
 });
 
-function createRuntimeTestDom() {
-  const byId = new Map();
-  const state = { focusedEl: null };
-  const doc = {
-    createElement(tag) {
-      const node = createFakeElement(tag);
-      node.ownerDocument = doc;
-      return node;
-    },
-  };
-  const register = (id, tag = 'div') => {
-    const el = createFakeElement(tag);
-    el.id = id;
-    el.ownerDocument = doc;
-    const listeners = new Map();
-    el.addEventListener = (type, fn) => {
-      const list = listeners.get(type) ?? [];
-      list.push(fn);
-      listeners.set(type, list);
-    };
-    el.dispatchEvent = (event) => {
-      const list = listeners.get(event.type) ?? [];
-      for (const fn of list) fn(event);
-    };
-    el.click = () => {
-      if (el.disabled) return;
-      el.dispatchEvent({ type: 'click', preventDefault() {} });
-    };
-    el.focus = () => {
-      state.focusedEl = el;
-    };
-    el.querySelector = () => null;
-    el.querySelectorAll = () => [];
-    byId.set(id, el);
-    return el;
-  };
-
-  const ids = [
-    'meeting-slide-reader',
-    'meeting-slide-toggle',
-    'meeting-slide-body',
-    'meeting-slide-counter',
-    'meeting-slide-summary-title',
-    'meeting-slide-title',
-    'meeting-slide-subtitle',
-    'meeting-slide-bullets',
-    'meeting-slide-footer',
-    'meeting-slide-prev',
-    'meeting-slide-next',
-    'meeting-slide-presenter-badge',
-    'meeting-slide-lock-toggle',
-    'meeting-timer-toggle',
-    'meeting-timer-body',
-    'meeting-timer-display',
-    'meeting-timer-status',
-    'meeting-timer-start',
-    'meeting-timer-pause',
-    'meeting-timer-reset',
-    'meeting-timer-custom-min',
-    'meeting-timer-custom-sec',
-    'meeting-poll-toggle',
-    'meeting-poll-body',
-    'meeting-poll-summary',
-    'meeting-poll-active',
-    'meeting-poll-question',
-    'meeting-poll-status-badge',
-    'meeting-poll-meta',
-    'meeting-poll-options',
-    'meeting-poll-close',
-    'meeting-poll-clear',
-    'meeting-poll-new',
-    'meeting-poll-form',
-    'meeting-poll-question-input',
-    'meeting-poll-add-option',
-    'meeting-poll-cancel',
-    'meeting-poll-error',
-    'meeting-notes-toggle',
-    'meeting-notes-body',
-    'meeting-notes-summary',
-    'meeting-notes-meta',
-    'meeting-notes-save-state',
-    'meeting-notes-lock-notice',
-    'meeting-notes-title-input',
-    'meeting-notes-body-input',
-    'meeting-notes-save',
-    'meeting-notes-copy',
-    'meeting-notes-clear',
-  ];
-  for (const id of ids) register(id);
-
-  const optionInputs = [0, 1, 2, 3].map((idx) => {
-    const row = register(`meeting-poll-option-row-${idx}`, 'div');
-    const label = register(`meeting-poll-option-label-${idx}`, 'label');
-    const input = register(`meeting-poll-option-${idx}`, 'input');
-    const removeBtn = register(`meeting-poll-remove-${idx}`, 'button');
-    row.hidden = idx >= 2;
-    row.querySelector = (selector) => {
-      if (selector === 'label') return label;
-      if (selector === 'input') return input;
-      if (selector === 'button[data-remove-option]') return removeBtn;
-      return null;
-    };
-    return { row, label, input, removeBtn };
-  });
-
-  const pollFormEl = byId.get('meeting-poll-form');
-  pollFormEl.querySelectorAll = (selector) =>
-    selector === '.meeting-poll-option-row' ? optionInputs.map((o) => o.row) : [];
-  byId.get('meeting-poll-error').hidden = true;
-
-  return {
-    byId,
-    optionInputs,
-    state,
-    getElementById: (id) => byId.get(id) ?? null,
-  };
-}
-
 test('dispatchMeetingActionPacket returns send status, surfaces localized offline notices, and stays quiet when presenter-locked', () => {
   setLocale('en');
   const sentPackets = [];
@@ -1604,7 +1438,7 @@ test('createPrivateMeetingRuntime preserves poll drafts on offline submit and cl
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
 
-  const { byId, optionInputs, getElementById } = createRuntimeTestDom();
+  const { byId, optionInputs, getElementById } = createFakeMeetingDom({ preset: 'polls-timer' });
   const sentPackets = [];
   const toasts = [];
   const politeAnnouncements = [];
@@ -1702,7 +1536,7 @@ test('createPrivateMeetingRuntime switches Resume to Start on custom timer input
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
 
-  const { byId, getElementById } = createRuntimeTestDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'polls-timer' });
   const runtime = createPrivateMeetingRuntime({
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
@@ -1774,7 +1608,7 @@ test('createPrivateMeetingRuntime delivers Quiet Mode timer completion alerts fo
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
 
-  const { byId, getElementById } = createRuntimeTestDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'polls-timer' });
   let now = 1_000;
   let tickCallback = null;
   let quietMode = true;
@@ -1948,7 +1782,9 @@ test('createPrivateMeetingRuntime links poll validation errors via setFieldError
   const consejo = spots.find((s) => s.id === 'meeting-consejo');
   assert.ok(consejo);
 
-  const { byId, optionInputs, state, getElementById } = createRuntimeTestDom();
+  const { byId, optionInputs, state, getElementById } = createFakeMeetingDom({
+    preset: 'polls-timer',
+  });
   const assertiveAnnouncements = [];
   const resetKeys = [];
   const announcer = {
@@ -2118,7 +1954,7 @@ test('shouldIgnoreWorldWheelTarget guards visible #meeting-timer-body and #meeti
   );
 
   // createPrivateMeetingRuntime exposes getTimerBodyEl() and getPollBodyEl().
-  const { byId, getElementById } = createRuntimeTestDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'polls-timer' });
   const runtime = createPrivateMeetingRuntime({
     mountSlideReader: () => byId.get('meeting-slide-reader'),
     getElementById,
@@ -3037,7 +2873,7 @@ test('meeting poll HUD renders multi-select/anonymous UI, submits mode flags, re
   const fakeDoc = {
     activeElement: null,
     createElement(tag) {
-      const node = createFakeElement(tag);
+      const node = createFakeMeetingElement('', tag);
       node.ownerDocument = fakeDoc;
       return node;
     },
@@ -3191,7 +3027,7 @@ test('meeting poll form submit sends allowMultiple and anonymous flags and reset
   const elements = new Map();
   let formSubmitHandler = null;
   function makeFormEl(id, tag = 'div') {
-    const el = createFakeElement(tag);
+    const el = createFakeMeetingElement('', tag);
     el.id = id;
     const origAdd = el.addEventListener;
     el.addEventListener = (type, fn) => {
@@ -3218,7 +3054,7 @@ test('meeting poll form submit sends allowMultiple and anonymous flags and reset
 
   const optionInputs = [0, 1].map((idx) => {
     const input = makeFormEl(`meeting-poll-option-${idx}`, 'input');
-    const row = createFakeElement('div');
+    const row = createFakeMeetingElement('', 'div');
     row.className = 'meeting-poll-option-row';
     row.hidden = false;
     row.querySelector = (sel) => (sel === 'input' ? input : null);
@@ -3296,7 +3132,7 @@ test('MEETING_SLIDE_READER_HTML places #meeting-lock-banner between tabs and pan
 
 test('shared lock banner and Poll empty state synchronize across tabs, poll launch, unlock, and locale refresh', () => {
   setLocale('en');
-  const { byId, getElementById } = createRuntimeTestDom();
+  const { byId, getElementById } = createFakeMeetingDom({ preset: 'polls-timer' });
   const extraIds = [
     'meeting-lock-banner',
     'meeting-lock-banner-text',
