@@ -1555,6 +1555,64 @@
   color: #ffe0b2;
   text-decoration-color: #ffc880;
 }
+.chat-link-preview {
+  grid-column: 1 / -1;
+  display: block;
+  box-sizing: border-box;
+  margin-top: 2px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border-left: 3px solid #f59e0b;
+  background: #120b1c;
+  color: #eadef7;
+  text-decoration: none;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  transition: background-color 140ms ease;
+}
+.chat-link-preview:hover {
+  background: #1d142c;
+}
+.chat-link-preview:focus-visible {
+  background: #1d142c;
+  outline: 2px solid #ffcf87;
+  outline-offset: 1px;
+}
+.chat-link-preview-domain {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #d6c6e5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-link-preview-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #f4ecff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-link-preview-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #d8c3ad;
+}
 .chat-mention {
   display: inline-block;
   padding: 0 4px;
