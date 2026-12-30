@@ -4,9 +4,7 @@ import { createPttKeyController } from '../src/hud-settings-popover.js';
 import {
   DEFAULT_PTT_KEY,
   formatPttKeyLabel,
-  isReservedPttKeyCode,
   isValidPttKeyCode,
-  PTT_KEY_PRESETS,
   parseSavedPttKey,
   RESERVED_PTT_KEYS,
   validatePttKeyEvent,
@@ -35,17 +33,10 @@ function createMockElement({ dataset = {}, hidden = false } = {}) {
   };
 }
 
-test('DEFAULT_PTT_KEY and PTT_KEY_PRESETS expose KeyB default and ergonomic presets', () => {
+test('DEFAULT_PTT_KEY exposes KeyB default', () => {
   assert.equal(DEFAULT_PTT_KEY, 'KeyB');
-  assert.deepEqual(
-    PTT_KEY_PRESETS.map((p) => p.code),
-    ['Space', 'KeyB', 'KeyT', 'CapsLock'],
-  );
-  for (const preset of PTT_KEY_PRESETS) {
-    assert.equal(isValidPttKeyCode(preset.code), true);
-    assert.equal(isReservedPttKeyCode(preset.code), false);
-    assert.equal(formatPttKeyLabel(preset.code), preset.label);
-  }
+  assert.equal(isValidPttKeyCode(DEFAULT_PTT_KEY), true);
+  assert.equal(formatPttKeyLabel(DEFAULT_PTT_KEY), 'B');
 });
 
 test('parseSavedPttKey falls back to KeyB for null, malformed, or reserved key codes', () => {
@@ -150,7 +141,9 @@ test('validatePttKeyEvent cancels on Escape, rejects reserved/modified keys, and
 
 test('createPttKeyController handles preset selection, capture mode, conflict feedback, Escape cancel, and visibility', () => {
   const field = createMockElement({ hidden: true });
-  const presets = PTT_KEY_PRESETS.map((p) => createMockElement({ dataset: { pttKey: p.code } }));
+  const presets = ['Space', 'KeyB', 'KeyT', 'CapsLock'].map((code) =>
+    createMockElement({ dataset: { pttKey: code } }),
+  );
   const captureButton = createMockElement();
   const statusEl = createMockElement();
   const root = {

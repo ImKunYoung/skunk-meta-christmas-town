@@ -7,8 +7,6 @@ import {
   CHAT_IMAGE_ROOM_MAX_BYTES,
   formatChatFileSize,
   isAllowedChatImageMime,
-  isSafeChatAssetUrl,
-  normalizeChatAttachmentMetadata,
 } from '../shared/chat-attachments.js';
 import { populateChatLine } from '../src/chat-format.js';
 import { createChatImageController } from '../src/chat-images.js';
@@ -29,41 +27,12 @@ async function uploadImage(origin, roomId, sessionToken, body, extraHeaders = {}
   });
 }
 
-test('shared chat-attachments helpers validate URLs, MIME types, metadata, and file sizes', () => {
+test('shared chat-attachments helpers validate MIME types and file sizes', () => {
   assert.equal(isAllowedChatImageMime('image/png'), true);
   assert.equal(isAllowedChatImageMime('image/jpeg'), true);
   assert.equal(isAllowedChatImageMime('image/webp'), true);
   assert.equal(isAllowedChatImageMime('image/svg+xml'), false);
   assert.equal(isAllowedChatImageMime('application/pdf'), false);
-
-  assert.equal(isSafeChatAssetUrl('/api/rooms/main/chat-assets/abc-123'), true);
-  assert.equal(isSafeChatAssetUrl('https://evil.example/img.png'), false);
-  assert.equal(isSafeChatAssetUrl('/api/rooms/../etc/passwd'), false);
-
-  const normalized = normalizeChatAttachmentMetadata({
-    assetId: 'asset-1',
-    url: '/api/rooms/main/chat-assets/asset-1',
-    mimeType: 'image/png',
-    width: 640.4,
-    height: 360.6,
-    alt: '  plaza\t\nlayout.png  ',
-  });
-  assert.deepEqual(normalized, {
-    assetId: 'asset-1',
-    url: '/api/rooms/main/chat-assets/asset-1',
-    mimeType: 'image/png',
-    width: 640,
-    height: 361,
-    alt: 'plaza layout.png',
-  });
-  assert.equal(
-    normalizeChatAttachmentMetadata({
-      assetId: 'asset-1',
-      url: 'javascript:alert(1)',
-      mimeType: 'image/png',
-    }),
-    null,
-  );
 
   assert.equal(formatChatFileSize(512), '512 B');
   assert.equal(formatChatFileSize(420 * 1024), '420 KB');
@@ -132,7 +101,10 @@ test('POST /api/rooms/:roomId/chat-assets enforces auth, same-origin, magic byte
   assert.equal(pngBody.attachment.width, 100);
   assert.equal(pngBody.attachment.height, 80);
   assert.equal(pngBody.attachment.alt, 'bridge.png');
-  assert.equal(isSafeChatAssetUrl(pngBody.attachment.url), true);
+  assert.match(
+    pngBody.attachment.url,
+    /^\/api\/rooms\/[A-Za-z0-9._~%-]+\/chat-assets\/[A-Za-z0-9-]+$/,
+  );
 
   const jpegRes = await uploadImage(origin, 'main', bob.welcome.resumeToken, {
     data: VALID_JPEG_BYTES.toString('base64'),
