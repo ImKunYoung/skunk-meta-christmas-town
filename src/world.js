@@ -13,6 +13,7 @@ import {
   clipCameraSegment,
   floorAt,
   getFloorBounds,
+  gothicModules as gothicModuleDefs,
   meetingScreens as meetingScreenDefs,
   overlays as overlayDefs,
 } from '../shared/navigation.js';
@@ -287,7 +288,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
         replayBufferedState();
         return mod;
       }),
-    { fallback: null, onError },
+    { onError },
   );
 
   return {
@@ -876,7 +877,7 @@ export function createLazyPresentationScreens(scene, options = {}) {
         replayBufferedState();
         return instance;
       }),
-    { fallback: null, onError },
+    { onError },
   );
 
   function enqueueMutation(method, args) {
@@ -1345,15 +1346,13 @@ export function createWorld(canvas, names, initialGraphics) {
   function getVoiceRangeHaloState() {
     return voiceRangeHalo ? voiceRangeHalo.getState() : emptyVoiceRangeState();
   }
-  const ensureVoiceRangeHalo = createSingleFlightLoader(
-    () =>
-      import('./voice-range-halo.js').then(({ createVoiceRangeHalo }) => {
-        if (disposed) return null;
-        voiceRangeHalo = createVoiceRangeHalo();
-        uiScene.add(voiceRangeHalo.group);
-        return voiceRangeHalo;
-      }),
-    { fallback: null },
+  const ensureVoiceRangeHalo = createSingleFlightLoader(() =>
+    import('./voice-range-halo.js').then(({ createVoiceRangeHalo }) => {
+      if (disposed) return null;
+      voiceRangeHalo = createVoiceRangeHalo();
+      uiScene.add(voiceRangeHalo.group);
+      return voiceRangeHalo;
+    }),
   );
   function getPointScale() {
     return height * renderer.getPixelRatio() * 0.5;
@@ -1369,14 +1368,12 @@ export function createWorld(canvas, names, initialGraphics) {
     alebrijes.setDensity(graphics.particleDensity);
     return alebrijes;
   };
-  const ensureAlebrijes = createSingleFlightLoader(
-    () =>
-      import('./alebrijes.js').then(({ createSoaringAlebrijes: createFlock }) => {
-        if (disposed) return null;
-        createAlebrijesFlock = createFlock;
-        return mountAlebrijes(alebrijeDefs);
-      }),
-    { fallback: null },
+  const ensureAlebrijes = createSingleFlightLoader(() =>
+    import('./alebrijes.js').then(({ createSoaringAlebrijes: createFlock }) => {
+      if (disposed) return null;
+      createAlebrijesFlock = createFlock;
+      return mountAlebrijes(alebrijeDefs);
+    }),
   );
   let expansionOverlays = null;
   let expansionOverlaysModule = null;
@@ -1389,24 +1386,31 @@ export function createWorld(canvas, names, initialGraphics) {
     runtimeBenches = expansionOverlaysModule.createRuntimeBenches(scene, defs);
     return runtimeBenches;
   };
-  const ensureExpansionOverlays = createSingleFlightLoader(
-    () =>
-      import('./expansion-overlays.js').then((m) => {
-        if (disposed) return null;
-        expansionOverlaysModule = m;
-        const overlays = m.buildExpansionOverlays(scene, overlayDefs);
-        const disposeOverlays = overlays.dispose.bind(overlays);
-        overlays.dispose = () => {
-          runtimeBenches?.dispose();
-          runtimeBenches = null;
-          disposeOverlays();
-        };
-        expansionOverlays = overlays;
-        expansionOverlays.updateLod?.(camera.position, graphics);
-        mountRuntimeBenches(benchDefs);
-        return expansionOverlays;
-      }),
-    { fallback: null },
+  const ensureExpansionOverlays = createSingleFlightLoader(() =>
+    import('./expansion-overlays.js').then((m) => {
+      if (disposed) return null;
+      expansionOverlaysModule = m;
+      const overlays = m.buildExpansionOverlays(scene, overlayDefs);
+      const disposeOverlays = overlays.dispose.bind(overlays);
+      overlays.dispose = () => {
+        runtimeBenches?.dispose();
+        runtimeBenches = null;
+        disposeOverlays();
+      };
+      expansionOverlays = overlays;
+      expansionOverlays.updateLod?.(camera.position, graphics);
+      mountRuntimeBenches(benchDefs);
+      return expansionOverlays;
+    }),
+  );
+  let gothicCastle = null;
+  const ensureGothicCastle = createSingleFlightLoader(() =>
+    import('./gothic-castle-modules.js').then((m) => {
+      if (disposed) return null;
+      gothicCastle = m.buildGothicCastleModules(scene, gothicModuleDefs);
+      gothicCastle.updateLod(camera.position, graphics);
+      return gothicCastle;
+    }),
   );
   let fountainSparkles = null;
   let transitSystem = null;
@@ -1569,23 +1573,21 @@ export function createWorld(canvas, names, initialGraphics) {
     groundRing?.update({
       reducedMotion: groundRingState.reducedMotion,
     });
-  const ensureGroundRing = createSingleFlightLoader(
-    () =>
-      Promise.all([
-        import('./ground-ring.js'),
-        import('./click-to-move.js'),
-        import('./visitor-pick.js'),
-      ]).then(([{ createGroundRing }, { pickGroundPoint }, { pickVisitorFromRay }]) => {
-        if (disposed) return null;
-        if (!groundRing) {
-          groundRing = createGroundRing();
-          uiScene.add(groundRing.group);
-        }
-        pickGroundPointFn = pickGroundPoint;
-        pickVisitorFromRayFn = pickVisitorFromRay;
-        return groundRing;
-      }),
-    { fallback: null },
+  const ensureGroundRing = createSingleFlightLoader(() =>
+    Promise.all([
+      import('./ground-ring.js'),
+      import('./click-to-move.js'),
+      import('./visitor-pick.js'),
+    ]).then(([{ createGroundRing }, { pickGroundPoint }, { pickVisitorFromRay }]) => {
+      if (disposed) return null;
+      if (!groundRing) {
+        groundRing = createGroundRing();
+        uiScene.add(groundRing.group);
+      }
+      pickGroundPointFn = pickGroundPoint;
+      pickVisitorFromRayFn = pickVisitorFromRay;
+      return groundRing;
+    }),
   );
   let postProcessing = null;
   let disposed = false;
@@ -1803,10 +1805,26 @@ export function createWorld(canvas, names, initialGraphics) {
         if (!runtimeBenches && hasRuntimeBenches()) mountRuntimeBenches();
         return ov;
       };
-      if (expansionOverlays) return Promise.resolve(apply(expansionOverlays));
-      return defs?.length > 0 || hasRuntimeBenches()
-        ? ensureExpansionOverlays().then(apply)
-        : Promise.resolve(null);
+      return expansionOverlays
+        ? Promise.resolve(apply(expansionOverlays))
+        : defs?.length || hasRuntimeBenches()
+          ? ensureExpansionOverlays().then(apply)
+          : Promise.resolve(null);
+    },
+    syncGothicCastle(defs = gothicModuleDefs) {
+      const apply = (c) => {
+        c?.mount(defs);
+        c?.updateLod(camera.position, graphics);
+        return c;
+      };
+      return gothicCastle
+        ? Promise.resolve(apply(gothicCastle))
+        : defs?.length
+          ? ensureGothicCastle().then(apply)
+          : Promise.resolve(null);
+    },
+    getGothicCastleStats() {
+      return gothicCastle?.getStats() ?? null;
     },
     getRendererInfo() {
       return readWebglRendererInfo(renderer.getContext?.());
@@ -1831,6 +1849,7 @@ export function createWorld(canvas, names, initialGraphics) {
       }
       cityFarLod?.update(camera.position, graphics.preset, { force: true });
       expansionOverlays?.updateLod?.(camera.position, graphics);
+      gothicCastle?.updateLod?.(camera.position, graphics);
       if (!graphics.bloom) {
         disposePostProcessing();
       }
@@ -2069,9 +2088,8 @@ export function createWorld(canvas, names, initialGraphics) {
         ensureAlebrijes();
         screens.syncMounts(meetingScreenDefs);
         screens.refreshLocale();
-        if (overlayDefs.length > 0 || hasRuntimeBenches()) {
-          ensureExpansionOverlays();
-        }
+        if (overlayDefs.length || hasRuntimeBenches()) ensureExpansionOverlays();
+        if (gothicModuleDefs.length) ensureGothicCastle();
       }
       return districtSystems.init();
     },
@@ -2338,23 +2356,30 @@ export function createWorld(canvas, names, initialGraphics) {
 
       disposePostProcessing();
 
-      screens.dispose();
-      lanterns.dispose();
-      fireworks.dispose();
-      fireflies.dispose();
-      fountainSparkles?.dispose();
-      fountainSparkles = null;
-      districtSystems.dispose();
-      transitSystem = null;
-      npcSystem = null;
-      alebrijes?.dispose();
-      alebrijes = null;
-      createAlebrijesFlock = null;
-      expansionOverlays?.dispose();
-      expansionOverlays = null;
-      runtimeBenches?.dispose();
-      runtimeBenches = null;
-      expansionOverlaysModule = null;
+      for (const target of [
+        screens,
+        lanterns,
+        fireworks,
+        fireflies,
+        fountainSparkles,
+        districtSystems,
+        alebrijes,
+        expansionOverlays,
+        runtimeBenches,
+      ]) {
+        target?.dispose();
+      }
+      gothicCastle?.dispose();
+      fountainSparkles =
+        transitSystem =
+        npcSystem =
+        alebrijes =
+        createAlebrijesFlock =
+        expansionOverlays =
+        runtimeBenches =
+        expansionOverlaysModule =
+        gothicCastle =
+          null;
       if (voiceRangeHalo) {
         uiScene.remove(voiceRangeHalo.group);
         voiceRangeHalo.dispose();
@@ -2584,6 +2609,7 @@ export function createWorld(canvas, names, initialGraphics) {
         (fogTarget.altitudeStrength - altitudeFogStrength.value) * fogStep;
       cityFarLod?.update(camera.position, graphics.preset);
       expansionOverlays?.updateLod?.(camera.position, graphics);
+      gothicCastle?.updateLod?.(camera.position, graphics);
 
       zoneFill += (computeZoneFillFactor(player, targetMood) - zoneFill) * fogStep;
       syncZoneFill();

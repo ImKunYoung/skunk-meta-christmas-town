@@ -1,0 +1,1729 @@
+import * as THREE from 'three';
+import { applyAtmosphericFogShader } from './atmospheric-fog-shader.js';
+import { buildStaticBatchedMesh, geometryAttributeSignature } from './batched-mesh-utils.js';
+import { getCharacterPbrTextures } from './character-pbr-textures.js';
+import { GRAPHICS_PRESETS } from './graphics.js';
+
+export const GOTHIC_MODULE_KINDS = Object.freeze([
+  'conical-turret',
+  'pointed-archway',
+  'ribbed-corridor',
+  'crenellated-parapet',
+  'stained-glass-window',
+  'clock-astronomy-tower',
+  'gothic-staircase',
+  'gothic-balcony',
+]);
+
+const GOTHIC_CLEARANCE = {
+  MIN_ARCH_WIDTH: 2.2,
+  MIN_ARCH_HEIGHT: 3.0,
+  MIN_CORRIDOR_WIDTH: 2.4,
+  MIN_CORRIDOR_HEIGHT: 3.4,
+  MIN_STAIR_WIDTH: 1.8,
+  MIN_BALCONY_DEPTH: 1.8,
+  MIN_BALCONY_WIDTH: 2.0,
+  PARAPET_HEIGHT: 1.1,
+};
+
+export const GOTHIC_SPATIAL_CELL_SIZE = 120;
+export const GOTHIC_MAX_CHUNKS = 32;
+export const GOTHIC_MIN_CELL_INSTANCES = 12;
+export const GOTHIC_LOD_HYSTERESIS = 15;
+
+// Isolated Gothic district performance budgets (independent of town overlay caps).
+export const GOTHIC_TRIANGLE_CEILING = 35_000;
+export const GOTHIC_DRAW_CALL_CEILING = 32;
+export const GOTHIC_MATERIAL_CEILING = 4;
+
+const DEFAULT_GLASS_PRIMARY = 0xd9487b;
+const DEFAULT_GLASS_SECONDARY = 0x5c8cff;
+const DEFAULT_CLOCK_GLOW = 0xffd27d;
+
+function finiteOr(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function positiveOr(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function parseHexColor(value, fallback) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 0xffffff) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const match = trimmed.match(/^(?:#|0x)([0-9a-f]{6})$/i);
+    if (match) return Number.parseInt(match[1], 16);
+  }
+  return fallback;
+}
+
+function resolveGothicLodPreset(graphicsSettings) {
+  if (typeof graphicsSettings === 'string') {
+    return GRAPHICS_PRESETS[graphicsSettings] ?? GRAPHICS_PRESETS.high;
+  }
+  if (graphicsSettings && typeof graphicsSettings === 'object') {
+    if (
+      Number.isFinite(graphicsSettings.overlayLodDistance) &&
+      Number.isFinite(graphicsSettings.overlayCullDistance)
+    ) {
+      return graphicsSettings;
+    }
+    if (typeof graphicsSettings.preset === 'string') {
+      return GRAPHICS_PRESETS[graphicsSettings.preset] ?? GRAPHICS_PRESETS.high;
+    }
+  }
+  return GRAPHICS_PRESETS.high;
+}
+
+function createResourcePool(createValue) {
+  const pool = new Map();
+  return {
+    get(key, arg) {
+      let value = pool.get(key);
+      if (!value) {
+        value = createValue(arg, key);
+        pool.set(key, value);
+      }
+      return value;
+    },
+    size() {
+      return pool.size;
+    },
+    dispose() {
+      for (const value of pool.values()) {
+        value.dispose();
+      }
+      pool.clear();
+    },
+  };
+}
+
+function geometryTriangleCount(geometry) {
+  if (!geometry) return 0;
+  const index = geometry.getIndex();
+  if (index) return index.count / 3;
+  const pos = geometry.getAttribute('position');
+  return pos ? pos.count / 3 : 0;
+}
+
+const { bone: stonePbr, brushedMetal: ironPbr } = getCharacterPbrTextures();
+
+const GOTHIC_MATERIAL_PRESETS = {
+  'weathered-stone': {
+    color: 0x5a5d6e,
+    roughness: 0.84,
+    metalness: 0.04,
+    roughnessMap: stonePbr.roughnessMap,
+    bumpMap: stonePbr.bumpMap,
+    bumpScale: 0.025,
+  },
+  'dark-slate': {
+    color: 0x24293a,
+    roughness: 0.68,
+    metalness: 0.14,
+    roughnessMap: stonePbr.roughnessMap,
+    bumpMap: stonePbr.bumpMap,
+    bumpScale: 0.018,
+  },
+  'wrought-iron': {
+    color: 0x1b1e28,
+    roughness: 0.45,
+    metalness: 0.72,
+    roughnessMap: ironPbr.roughnessMap,
+    bumpMap: ironPbr.bumpMap,
+    bumpScale: 0.015,
+  },
+  'stained-glass': {
+    color: 0xffffff,
+    emissive: 0xffffff,
+    emissiveIntensity: 1.35,
+    roughness: 0.22,
+    metalness: 0.05,
+  },
+};
+
+const GOTHIC_EMISSIVE_MATERIALS = new Set(['stained-glass']);
+
+function applyGothicBatchedEmissiveShader(material) {
+  if (material.userData?.gothicBatchedEmissiveApplied) return material;
+  material.customProgramCacheKey = () => 'gothic-batched-emissive-vcolor';
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n#if defined( USE_BATCHING_COLOR ) || defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR )\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
+    );
+  };
+  material.userData = { ...material.userData, gothicBatchedEmissiveApplied: true };
+  return material;
+}
+
+// All shared geometries are indexed with matching (position, normal, uv)
+// attributes so instances sharing a material pool into a single BatchedMesh.
+const GOTHIC_GEOMETRY_FACTORIES = {
+  'unit-box': () => new THREE.BoxGeometry(1, 1, 1),
+  'oct-shaft': () => new THREE.CylinderGeometry(1, 1.04, 1, 8, 1),
+  'conical-spire': () => new THREE.ConeGeometry(1.18, 1, 8, 1),
+  'hex-pillar': () => new THREE.CylinderGeometry(0.18, 0.22, 1, 6, 1),
+  'spire-finial': () => new THREE.ConeGeometry(0.18, 0.7, 4, 1),
+  'clock-disc': () => new THREE.CylinderGeometry(0.5, 0.5, 0.08, 12, 1),
+  'rose-ring': () => new THREE.TorusGeometry(0.5, 0.055, 5, 10),
+  'lantern-orb': () => new THREE.SphereGeometry(0.18, 6, 4),
+};
+
+function getGothicMaterial(materials, key) {
+  return materials.get(key, GOTHIC_MATERIAL_PRESETS[key]);
+}
+
+function getGothicGeometry(geometries, key) {
+  return geometries.get(key, GOTHIC_GEOMETRY_FACTORIES[key]);
+}
+
+function createGothicCollector(boxGeo) {
+  const helper = new THREE.Object3D();
+  const instances = [];
+
+  const push = (
+    geometry,
+    material,
+    position,
+    { rotation = [0, 0, 0], scale = [1, 1, 1], color, order = 'XYZ' } = {},
+  ) => {
+    helper.position.set(position[0], position[1], position[2]);
+    helper.rotation.order = order;
+    helper.rotation.set(rotation[0], rotation[1], rotation[2]);
+    helper.scale.set(scale[0], scale[1], scale[2]);
+    helper.updateMatrix();
+    const inst = { geometry, material, matrix: helper.matrix.clone() };
+    if (color !== undefined && color !== null) inst.color = color;
+    instances.push(inst);
+  };
+
+  const pushBox = (position, scale, material, options) => {
+    push(boxGeo, material, position, { ...options, scale });
+  };
+
+  return { instances, push, pushBox };
+}
+
+function createLocalTransform(x, north, yaw) {
+  const z = -north;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  return {
+    z,
+    cosY,
+    sinY,
+    toWorldXZ(lx, ln) {
+      return [x + lx * cosY - ln * sinY, z - lx * sinY - ln * cosY];
+    },
+  };
+}
+
+function buildConicalTurret(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const radius = positiveOr(def.radius, 2.8);
+  const shaftHeight = positiveOr(def.shaftHeight, 8.0);
+  const spireHeight = positiveOr(def.spireHeight, 5.4);
+  const parapetH = positiveOr(def.parapetHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
+  const glassColor = parseHexColor(def.glassColor, DEFAULT_GLASS_PRIMARY);
+  const deckFloor = floor + shaftHeight;
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const shaftGeo = getGothicGeometry(geometries, 'oct-shaft');
+  const spireGeo = getGothicGeometry(geometries, 'conical-spire');
+  const finialGeo = getGothicGeometry(geometries, 'spire-finial');
+
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+  const ironMat = getGothicMaterial(materials, 'wrought-iron');
+  const glassMat = getGothicMaterial(materials, 'stained-glass');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  // Octagonal stone turret shaft & flared corbel crown.
+  collector.push(shaftGeo, stoneMat, [x, floor + shaftHeight * 0.5, z], {
+    rotation: [0, yaw, 0],
+    scale: [radius, shaftHeight, radius],
+  });
+  collector.push(shaftGeo, stoneMat, [x, deckFloor - 0.25, z], {
+    rotation: [0, yaw, 0],
+    scale: [radius * 1.12, 0.5, radius * 1.12],
+  });
+
+  // Glowing lancet slit windows on 4 cardinal faces of the turret shaft.
+  const slitH = Math.min(2.2, shaftHeight * 0.34);
+  const slitY = floor + shaftHeight * 0.56;
+  for (let i = 0; i < 4; i++) {
+    const a = yaw + (i * Math.PI) / 2;
+    const wx = x + Math.sin(a) * (radius * 1.01);
+    const wz = z + Math.cos(a) * (radius * 1.01);
+    collector.pushBox([wx, slitY, wz], [0.42, slitH, 0.14], glassMat, {
+      rotation: [0, a, 0],
+      color: glassColor,
+    });
+    collector.pushBox([wx, slitY, wz], [0.06, slitH, 0.18], ironMat, {
+      rotation: [0, a, 0],
+    });
+  }
+
+  // Crenellated battlements around the observation deck.
+  const merlonCount = 8;
+  const entrySide = def.entrySide ?? 'south';
+  const entryAngle =
+    entrySide === 'north'
+      ? Math.PI
+      : entrySide === 'east'
+        ? Math.PI / 2
+        : entrySide === 'west'
+          ? -Math.PI / 2
+          : 0;
+  for (let i = 0; i < merlonCount; i++) {
+    const localA = (i * Math.PI * 2) / merlonCount;
+    if (
+      def.walkableDeck !== false &&
+      Math.abs(Math.atan2(Math.sin(localA - entryAngle), Math.cos(localA - entryAngle))) < 0.45
+    ) {
+      continue;
+    }
+    const a = yaw + localA;
+    const mx = x + Math.sin(a) * (radius * 0.96);
+    const mz = z + Math.cos(a) * (radius * 0.96);
+    collector.pushBox([mx, deckFloor + parapetH * 0.5, mz], [0.68, parapetH, 0.38], stoneMat, {
+      rotation: [0, a, 0],
+    });
+    collector.pushBox([mx, deckFloor + parapetH + 0.08, mz], [0.74, 0.12, 0.42], slateMat, {
+      rotation: [0, a, 0],
+    });
+  }
+
+  // Elevated conical dark-slate roof canopy supported by slender iron corner posts when walkable.
+  const spireBaseY = def.walkableDeck !== false ? deckFloor + 3.0 : deckFloor + parapetH * 0.5;
+  if (def.walkableDeck !== false) {
+    const postOffset = radius * 0.86;
+    for (const [lx, ln] of [
+      [-postOffset * 0.7, -postOffset * 0.7],
+      [postOffset * 0.7, -postOffset * 0.7],
+      [postOffset * 0.7, postOffset * 0.7],
+      [-postOffset * 0.7, postOffset * 0.7],
+    ]) {
+      const [px, pz] = toWorldXZ(lx, ln);
+      collector.pushBox([px, deckFloor + 1.5, pz], [0.18, 3.0, 0.18], ironMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+  }
+  collector.push(spireGeo, slateMat, [x, spireBaseY + spireHeight * 0.5, z], {
+    rotation: [0, yaw, 0],
+    scale: [radius, spireHeight, radius],
+  });
+  collector.push(finialGeo, ironMat, [x, spireBaseY + spireHeight + 0.45, z], {
+    rotation: [0, yaw, 0],
+    scale: [1.1, 1.4, 1.1],
+  });
+
+  return {
+    id: def.id ?? 'conical-turret',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+}
+
+function buildPointedArchway(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const openingWidth = Math.max(GOTHIC_CLEARANCE.MIN_ARCH_WIDTH, positiveOr(def.openingWidth, 3.2));
+  const height = Math.max(GOTHIC_CLEARANCE.MIN_ARCH_HEIGHT, positiveOr(def.height, 4.8));
+  const depth = positiveOr(def.depth, 1.4);
+  const pierWidth = positiveOr(def.pierWidth, 0.72);
+  const glassColor = parseHexColor(def.glassColor, DEFAULT_GLASS_SECONDARY);
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const finialGeo = getGothicGeometry(geometries, 'spire-finial');
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+  const ironMat = getGothicMaterial(materials, 'wrought-iron');
+  const glassMat = getGothicMaterial(materials, 'stained-glass');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  const halfOpen = openingWidth * 0.5;
+  const pierOffset = halfOpen + pierWidth * 0.5;
+  const springY = floor + height * 0.64;
+  const springH = springY - floor;
+
+  // Flanking stone piers with molded plinths and capitals.
+  for (const side of [-1, 1]) {
+    const [px, pz] = toWorldXZ(side * pierOffset, 0);
+    collector.pushBox([px, floor + springH * 0.5, pz], [pierWidth, springH, depth], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    collector.pushBox([px, floor + 0.22, pz], [pierWidth + 0.2, 0.44, depth + 0.2], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    collector.pushBox([px, springY, pz], [pierWidth + 0.16, 0.22, depth + 0.16], slateMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+
+  // Pointed Gothic arch voussoir arms meeting at the central apex keystone.
+  const apexY = floor + height;
+  const archRise = apexY - springY;
+  const halfSpan = halfOpen + pierWidth * 0.2;
+  const armLen = Math.hypot(halfSpan, archRise);
+  const armAngle = Math.atan2(archRise, halfSpan);
+  for (const side of [-1, 1]) {
+    const midLx = side * (halfSpan * 0.5);
+    const midY = springY + archRise * 0.5;
+    const [ax, az] = toWorldXZ(midLx, 0);
+    collector.pushBox([ax, midY, az], [armLen, 0.42, depth * 0.92], stoneMat, {
+      rotation: [0, yaw, -side * armAngle],
+      order: 'YXZ',
+    });
+    // Dark-slate outer hood molding above the pointed arch.
+    collector.pushBox([ax, midY + 0.26, az], [armLen + 0.16, 0.14, depth + 0.12], slateMat, {
+      rotation: [0, yaw, -side * armAngle],
+      order: 'YXZ',
+    });
+  }
+
+  // Apex keystone, glowing medallion, and wrought-iron finial.
+  collector.pushBox([x, apexY + 0.12, z], [0.52, 0.56, depth + 0.12], stoneMat, {
+    rotation: [0, yaw, 0],
+  });
+  collector.pushBox([x, apexY - 0.12, z], [0.34, 0.34, depth + 0.16], glassMat, {
+    rotation: [0, yaw, Math.PI / 4],
+    order: 'YXZ',
+    color: glassColor,
+  });
+  collector.push(finialGeo, ironMat, [x, apexY + 0.72, z], {
+    rotation: [0, yaw, 0],
+    scale: [1.0, 1.1, 1.0],
+  });
+
+  // Walkable stone threshold slab matching derived walkable surface.
+  if (def.walkable !== false) {
+    const walkD = Math.max(depth, 2.4);
+    collector.pushBox([x, floor - 0.14, z], [openingWidth + pierWidth * 2, 0.28, walkD], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+
+  return {
+    id: def.id ?? 'pointed-archway',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+}
+
+function buildRibbedCorridor(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(GOTHIC_CLEARANCE.MIN_CORRIDOR_WIDTH, positiveOr(def.width, 4.4));
+  const length = positiveOr(def.length, 12.0);
+  const height = Math.max(GOTHIC_CLEARANCE.MIN_CORRIDOR_HEIGHT, positiveOr(def.height, 4.8));
+  const wallThickness = positiveOr(def.wallThickness, 0.48);
+  const glassColor = parseHexColor(def.glassColor, DEFAULT_GLASS_PRIMARY);
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const pillarGeo = getGothicGeometry(geometries, 'hex-pillar');
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+  const glassMat = getGothicMaterial(materials, 'stained-glass');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  const halfW = width * 0.5;
+  const halfL = length * 0.5;
+  const wallOffset = halfW + wallThickness * 0.5;
+  const springY = floor + height * 0.65;
+  const apexY = floor + height;
+
+  // Walkable stone corridor floor slab.
+  collector.pushBox([x, floor - 0.16, z], [width + wallThickness * 2, 0.32, length], stoneMat, {
+    rotation: [0, yaw, 0],
+  });
+
+  // Flanking lower parapet / side walls.
+  const wallH = def.openArcade ? GOTHIC_CLEARANCE.PARAPET_HEIGHT : springY - floor;
+  for (const side of [-1, 1]) {
+    const [wx, wz] = toWorldXZ(side * wallOffset, 0);
+    collector.pushBox([wx, floor + wallH * 0.5, wz], [wallThickness, wallH, length], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+
+  // Transverse pointed vault ribs, engaged columns, and clerestory glass panels per bay.
+  const bayCount = Math.max(2, Math.min(8, Math.round(length / 3.6)));
+  const ribRise = apexY - springY;
+  const ribLen = Math.hypot(halfW, ribRise);
+  const ribAngle = Math.atan2(ribRise, halfW);
+
+  for (let i = 0; i <= bayCount; i++) {
+    const ln = -halfL + (i / bayCount) * length;
+    for (const side of [-1, 1]) {
+      const [px, pz] = toWorldXZ(side * (halfW + wallThickness * 0.25), ln);
+      collector.push(pillarGeo, stoneMat, [px, floor + (springY - floor) * 0.5, pz], {
+        rotation: [0, yaw, 0],
+        scale: [1.1, springY - floor, 1.1],
+      });
+
+      const [rx, rz] = toWorldXZ(side * (halfW * 0.5), ln);
+      collector.pushBox([rx, springY + ribRise * 0.5, rz], [ribLen, 0.24, 0.28], stoneMat, {
+        rotation: [0, yaw, -side * ribAngle],
+        order: 'YXZ',
+      });
+    }
+
+    if (i < bayCount && !def.openArcade) {
+      const midLn = ln + length / (bayCount * 2);
+      for (const side of [-1, 1]) {
+        const [gx, gz] = toWorldXZ(side * wallOffset, midLn);
+        collector.pushBox([gx, floor + wallH * 0.65, gz], [0.14, 1.35, 0.9], glassMat, {
+          rotation: [0, yaw, 0],
+          color: glassColor,
+        });
+      }
+    }
+  }
+
+  // Longitudinal ridge rib & dark-slate pitched vault roof planes.
+  collector.pushBox([x, apexY, z], [0.3, 0.28, length], stoneMat, {
+    rotation: [0, yaw, 0],
+  });
+  for (const side of [-1, 1]) {
+    const [rx, rz] = toWorldXZ(side * (halfW * 0.54), 0);
+    collector.pushBox(
+      [rx, springY + ribRise * 0.5 + 0.16, rz],
+      [ribLen + 0.35, 0.16, length],
+      slateMat,
+      {
+        rotation: [0, yaw, -side * ribAngle],
+        order: 'YXZ',
+      },
+    );
+  }
+
+  return {
+    id: def.id ?? 'ribbed-corridor',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+}
+
+function buildCrenellatedParapet(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const length = positiveOr(def.length, 10.0);
+  const height = positiveOr(def.height, 1.45);
+  const thickness = positiveOr(def.thickness, 0.56);
+  const walkwayWidth = finiteOr(def.walkwayWidth, 0);
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  const baseH = height * 0.66;
+  const merlonH = height - baseH;
+
+  // Main breastwork wall.
+  collector.pushBox([x, floor + baseH * 0.5, z], [length, baseH, thickness], stoneMat, {
+    rotation: [0, yaw, 0],
+  });
+
+  // Alternating merlons with dark-slate coping stones.
+  const merlonCount = Math.max(2, Math.min(14, Math.floor(length / 1.35)));
+  const stride = length / merlonCount;
+  const merlonW = stride * 0.56;
+  for (let i = 0; i < merlonCount; i++) {
+    const lx = -length * 0.5 + (i + 0.5) * stride;
+    const [mx, mz] = toWorldXZ(lx, 0);
+    collector.pushBox(
+      [mx, floor + baseH + merlonH * 0.5, mz],
+      [merlonW, merlonH, thickness],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    collector.pushBox(
+      [mx, floor + height + 0.06, mz],
+      [merlonW + 0.08, 0.12, thickness + 0.08],
+      slateMat,
+      { rotation: [0, yaw, 0] },
+    );
+  }
+
+  // Optional walkable rampart walkway deck behind (-ln) the parapet.
+  if (walkwayWidth >= GOTHIC_CLEARANCE.MIN_STAIR_WIDTH) {
+    const midLn = -thickness * 0.5 - walkwayWidth * 0.5;
+    const [wx, wz] = toWorldXZ(0, midLn);
+    collector.pushBox([wx, floor - 0.16, wz], [length, 0.32, walkwayWidth], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+
+  return {
+    id: def.id ?? 'crenellated-parapet',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+}
+
+function buildStainedGlassWindow(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = positiveOr(def.width, 2.4);
+  const height = positiveOr(def.height, 4.2);
+  const thickness = positiveOr(def.thickness, 0.44);
+  const primaryColor = parseHexColor(def.glassColor, DEFAULT_GLASS_PRIMARY);
+  const secondaryColor = parseHexColor(def.secondaryColor, DEFAULT_GLASS_SECONDARY);
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const ringGeo = getGothicGeometry(geometries, 'rose-ring');
+  const discGeo = getGothicGeometry(geometries, 'clock-disc');
+
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const ironMat = getGothicMaterial(materials, 'wrought-iron');
+  const glassMat = getGothicMaterial(materials, 'stained-glass');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  const sillH = 0.42;
+  const jambW = 0.28;
+  const innerW = Math.max(0.8, width - jambW * 2);
+  const lancetH = Math.max(1.2, height - sillH - innerW * 0.55);
+
+  // Stone sill & flanking jambs.
+  collector.pushBox(
+    [x, floor + sillH * 0.5, z],
+    [width + 0.18, sillH, thickness + 0.12],
+    stoneMat,
+    {
+      rotation: [0, yaw, 0],
+    },
+  );
+  for (const side of [-1, 1]) {
+    const [jx, jz] = toWorldXZ(side * (width * 0.5 - jambW * 0.5), 0);
+    collector.pushBox([jx, floor + height * 0.5, jz], [jambW, height, thickness], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+
+  // Glowing twin lancet panes separated by a wrought-iron mullion.
+  const paneW = innerW * 0.46;
+  const paneY = floor + sillH + lancetH * 0.5;
+  for (const side of [-1, 1]) {
+    const [px, pz] = toWorldXZ(side * (innerW * 0.25), 0);
+    collector.pushBox([px, paneY, pz], [paneW, lancetH, thickness * 0.35], glassMat, {
+      rotation: [0, yaw, 0],
+      color: side < 0 ? primaryColor : secondaryColor,
+    });
+  }
+  collector.pushBox([x, paneY, z], [0.08, lancetH, thickness * 0.55], ironMat, {
+    rotation: [0, yaw, 0],
+  });
+  collector.pushBox(
+    [x, floor + sillH + lancetH * 0.5, z],
+    [innerW, 0.08, thickness * 0.55],
+    ironMat,
+    {
+      rotation: [0, yaw, 0],
+    },
+  );
+
+  // Upper rose window medallion + iron tracery ring.
+  const roseY = floor + sillH + lancetH + innerW * 0.26;
+  const roseScale = innerW * 0.42;
+  collector.push(discGeo, glassMat, [x, roseY, z], {
+    rotation: [Math.PI / 2, yaw, 0],
+    order: 'YXZ',
+    scale: [roseScale * 1.8, 1.4, roseScale * 1.8],
+    color: secondaryColor,
+  });
+  collector.push(ringGeo, ironMat, [x, roseY, z], {
+    rotation: [0, yaw, 0],
+    scale: [roseScale * 1.85, roseScale * 1.85, 1.2],
+  });
+
+  // Stone crown lintel framing the top of the window.
+  collector.pushBox(
+    [x, floor + height - 0.14, z],
+    [width + 0.16, 0.28, thickness + 0.1],
+    stoneMat,
+    {
+      rotation: [0, yaw, 0],
+    },
+  );
+
+  return {
+    id: def.id ?? 'stained-glass-window',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+}
+
+function buildClockAstronomyTower(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(4.4, positiveOr(def.width, 6.4));
+  const shaftHeight = positiveOr(def.shaftHeight, 12.0);
+  const parapetH = positiveOr(def.parapetHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
+  const wallT = positiveOr(def.wallThickness, 0.52);
+  const clockGlow = parseHexColor(def.clockColor, DEFAULT_CLOCK_GLOW);
+  const glassColor = parseHexColor(def.glassColor, DEFAULT_GLASS_SECONDARY);
+  const deckFloor = floor + shaftHeight;
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const discGeo = getGothicGeometry(geometries, 'clock-disc');
+  const ringGeo = getGothicGeometry(geometries, 'rose-ring');
+  const spireGeo = getGothicGeometry(geometries, 'conical-spire');
+  const finialGeo = getGothicGeometry(geometries, 'spire-finial');
+
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+  const ironMat = getGothicMaterial(materials, 'wrought-iron');
+  const glassMat = getGothicMaterial(materials, 'stained-glass');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+  const halfW = width * 0.5;
+
+  // Main square tower shaft + 4 corner Gothic buttress pilasters.
+  collector.pushBox([x, floor + shaftHeight * 0.5, z], [width, shaftHeight, width], stoneMat, {
+    rotation: [0, yaw, 0],
+  });
+  for (const sx of [-1, 1]) {
+    for (const sn of [-1, 1]) {
+      const [bx, bz] = toWorldXZ(sx * halfW, sn * halfW);
+      collector.pushBox(
+        [bx, floor + shaftHeight * 0.5, bz],
+        [0.76, shaftHeight + 0.2, 0.76],
+        stoneMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+    }
+  }
+
+  // Luminous clock faces on all 4 cardinal sides with wrought-iron bezels and clock hands.
+  const clockY = floor + shaftHeight * 0.74;
+  const clockScale = Math.min(2.6, width * 0.44);
+  for (let i = 0; i < 4; i++) {
+    const faceYaw = yaw + (i * Math.PI) / 2;
+    const fx = x + Math.sin(faceYaw) * (halfW + 0.06);
+    const fz = z + Math.cos(faceYaw) * (halfW + 0.06);
+    collector.push(discGeo, glassMat, [fx, clockY, fz], {
+      rotation: [Math.PI / 2, faceYaw, 0],
+      order: 'YXZ',
+      scale: [clockScale, 1, clockScale],
+      color: clockGlow,
+    });
+    collector.push(ringGeo, ironMat, [fx, clockY, fz], {
+      rotation: [0, faceYaw, 0],
+      scale: [clockScale, clockScale, 1.4],
+    });
+    // Hour & minute clock hands.
+    collector.pushBox(
+      [fx, clockY + clockScale * 0.14, fz],
+      [0.09, clockScale * 0.34, 0.16],
+      ironMat,
+      {
+        rotation: [0, faceYaw, 0],
+      },
+    );
+    collector.pushBox(
+      [fx, clockY + clockScale * 0.06, fz],
+      [clockScale * 0.28, 0.08, 0.16],
+      ironMat,
+      { rotation: [0, faceYaw, 0.45], order: 'YXZ' },
+    );
+  }
+
+  // Perimeter parapet railings around the elevated observatory deck.
+  const entrySide = def.entrySide ?? 'south';
+  const railOffset = halfW - wallT * 0.5;
+  const sides = [
+    ['north', 0, railOffset, width, wallT],
+    ['south', 0, -railOffset, width, wallT],
+    ['east', railOffset, 0, wallT, width],
+    ['west', -railOffset, 0, wallT, width],
+  ];
+  for (const [sideName, lx, ln, sw, sd] of sides) {
+    if (sideName === entrySide) continue;
+    const [rx, rz] = toWorldXZ(lx, ln);
+    collector.pushBox([rx, deckFloor + parapetH * 0.5, rz], [sw, parapetH, sd], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    collector.pushBox(
+      [rx, deckFloor + parapetH + 0.06, rz],
+      [sw + 0.08, 0.12, sd + 0.08],
+      slateMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+  }
+
+  // Open astronomy observatory canopy: 4 corner iron columns, armillary rings, and dark-slate spire.
+  const domeBaseY = deckFloor + 3.4;
+  for (const sx of [-1, 1]) {
+    for (const sn of [-1, 1]) {
+      const [px, pz] = toWorldXZ(sx * (halfW - 0.45), sn * (halfW - 0.45));
+      collector.pushBox([px, deckFloor + 1.7, pz], [0.24, 3.4, 0.24], ironMat, {
+        rotation: [0, yaw, 0],
+      });
+    }
+  }
+  const armillaryScale = width * 0.56;
+  collector.push(ringGeo, ironMat, [x, domeBaseY + 1.1, z], {
+    rotation: [0.35, yaw, 0.2],
+    order: 'YXZ',
+    scale: [armillaryScale, armillaryScale, 1.3],
+  });
+  collector.push(ringGeo, ironMat, [x, domeBaseY + 1.1, z], {
+    rotation: [-0.35, yaw + Math.PI / 2, 0.2],
+    order: 'YXZ',
+    scale: [armillaryScale * 0.86, armillaryScale * 0.86, 1.3],
+  });
+  collector.push(discGeo, glassMat, [x, domeBaseY + 1.1, z], {
+    rotation: [0, yaw, 0],
+    scale: [0.9, 4.0, 0.9],
+    color: glassColor,
+  });
+  collector.push(spireGeo, slateMat, [x, domeBaseY + 4.4, z], {
+    rotation: [0, yaw + Math.PI / 4, 0],
+    scale: [halfW * 0.85, 4.6, halfW * 0.85],
+  });
+  collector.push(finialGeo, ironMat, [x, domeBaseY + 7.1, z], {
+    rotation: [0, yaw, 0],
+    scale: [1.3, 1.8, 1.3],
+  });
+
+  return {
+    id: def.id ?? 'clock-astronomy-tower',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+}
+
+function buildGothicStaircase(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(GOTHIC_CLEARANCE.MIN_STAIR_WIDTH, positiveOr(def.width, 2.6));
+  const run = positiveOr(def.run, 7.2);
+  const rise = finiteOr(def.rise, 3.6);
+  const topFloor = floor + rise;
+  const landingDepth = Math.max(0, finiteOr(def.landingDepth, 1.6));
+  const railThickness = positiveOr(def.railThickness, 0.28);
+  const railHeight = positiveOr(def.railHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
+  const lanternColor = parseHexColor(def.glassColor, DEFAULT_CLOCK_GLOW);
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const orbGeo = getGothicGeometry(geometries, 'lantern-orb');
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+  const ironMat = getGothicMaterial(materials, 'wrought-iron');
+  const glassMat = getGothicMaterial(materials, 'stained-glass');
+
+  const { toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  const halfW = width * 0.5;
+  const halfRun = run * 0.5;
+  const steps = Math.max(6, Math.min(24, Math.round(run / 0.42)));
+  const treadRun = run / steps;
+  const treadThick = Math.max(0.14, Math.abs(rise) / steps + 0.08);
+
+  // Stepped weathered-stone treads rising from ln = -halfRun to ln = +halfRun.
+  for (let i = 0; i < steps; i++) {
+    const t = (i + 0.5) / steps;
+    const ln = -halfRun + t * run;
+    const sy = floor + t * rise - treadThick * 0.5;
+    const [tx, tz] = toWorldXZ(0, ln);
+    collector.pushBox([tx, sy, tz], [width, treadThick, treadRun + 0.05], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+
+  // Optional bottom and top landing slabs.
+  if (landingDepth > 0) {
+    const [bx, bz] = toWorldXZ(0, -halfRun - landingDepth * 0.5);
+    collector.pushBox(
+      [bx, floor - 0.16, bz],
+      [width + railThickness * 2, 0.32, landingDepth],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    const [tx, tz] = toWorldXZ(0, halfRun + landingDepth * 0.5);
+    collector.pushBox(
+      [tx, topFloor - 0.16, tz],
+      [width + railThickness * 2, 0.32, landingDepth],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+  }
+
+  // Twin sloped stone balustrades, wrought-iron handrails, and newel lanterns.
+  const slopeLen = Math.hypot(run, rise);
+  const pitch = Math.atan2(rise, run);
+  const midY = (floor + topFloor) * 0.5;
+  const railOffset = halfW + railThickness * 0.5;
+
+  for (const side of [-1, 1]) {
+    const [sx, sz] = toWorldXZ(side * railOffset, 0);
+    collector.pushBox(
+      [sx, midY + railHeight * 0.35, sz],
+      [railThickness, railHeight * 0.7, slopeLen],
+      stoneMat,
+      {
+        rotation: [pitch, yaw, 0],
+        order: 'YXZ',
+      },
+    );
+    collector.pushBox([sx, midY + railHeight, sz], [railThickness * 0.65, 0.1, slopeLen], ironMat, {
+      rotation: [pitch, yaw, 0],
+      order: 'YXZ',
+    });
+
+    // Bottom and top newel posts with glowing stained-glass lantern finials.
+    for (const [endLn, endY] of [
+      [-halfRun, floor],
+      [halfRun, topFloor],
+    ]) {
+      const [nx, nz] = toWorldXZ(side * railOffset, endLn);
+      collector.pushBox(
+        [nx, endY + railHeight * 0.55, nz],
+        [railThickness + 0.1, railHeight + 0.15, railThickness + 0.1],
+        slateMat,
+        {
+          rotation: [0, yaw, 0],
+        },
+      );
+      collector.push(orbGeo, glassMat, [nx, endY + railHeight + 0.32, nz], {
+        scale: [1, 1.25, 1],
+        color: lanternColor,
+      });
+    }
+  }
+
+  return {
+    id: def.id ?? 'gothic-staircase',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+}
+
+function buildGothicBalcony(def, { geometries, materials }) {
+  const x = finiteOr(def.x, 0);
+  const north = finiteOr(def.north, 0);
+  const floor = finiteOr(def.floor, 0);
+  const yaw = finiteOr(def.yaw, 0);
+  const width = Math.max(GOTHIC_CLEARANCE.MIN_BALCONY_WIDTH, positiveOr(def.width, 5.2));
+  const depth = Math.max(GOTHIC_CLEARANCE.MIN_BALCONY_DEPTH, positiveOr(def.depth, 2.8));
+  const railThickness = positiveOr(def.railThickness, 0.28);
+  const railHeight = positiveOr(def.railHeight, GOTHIC_CLEARANCE.PARAPET_HEIGHT);
+
+  const boxGeo = getGothicGeometry(geometries, 'unit-box');
+  const finialGeo = getGothicGeometry(geometries, 'spire-finial');
+  const stoneMat = getGothicMaterial(materials, 'weathered-stone');
+  const slateMat = getGothicMaterial(materials, 'dark-slate');
+  const ironMat = getGothicMaterial(materials, 'wrought-iron');
+
+  const { z, toWorldXZ } = createLocalTransform(x, north, yaw);
+  const collector = createGothicCollector(boxGeo);
+
+  const halfW = width * 0.5;
+  const halfD = depth * 0.5;
+
+  // Cantilevered stone deck slab + dark-slate trim + underside corbel brackets.
+  collector.pushBox(
+    [x, floor - 0.18, z],
+    [width + railThickness * 2, 0.36, depth + railThickness],
+    stoneMat,
+    { rotation: [0, yaw, 0] },
+  );
+  collector.pushBox(
+    [x, floor - 0.38, z],
+    [width + railThickness * 1.6, 0.12, depth + railThickness * 0.8],
+    slateMat,
+    { rotation: [0, yaw, 0] },
+  );
+
+  const corbelCount = Math.max(2, Math.min(6, Math.round(width / 1.6)));
+  for (let i = 0; i < corbelCount; i++) {
+    const t = corbelCount === 1 ? 0.5 : i / (corbelCount - 1);
+    const lx = -halfW + 0.35 + t * (width - 0.7);
+    const [cx, cz] = toWorldXZ(lx, 0);
+    collector.pushBox([cx, floor - 0.68, cz], [0.28, 0.52, depth * 0.72], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+  }
+
+  // Front (+ln) stone plinth + wrought-iron top rail and Gothic balusters.
+  const frontLn = halfD + railThickness * 0.5;
+  const [fx, fz] = toWorldXZ(0, frontLn);
+  collector.pushBox(
+    [fx, floor + 0.24, fz],
+    [width + railThickness * 2, 0.48, railThickness],
+    stoneMat,
+    {
+      rotation: [0, yaw, 0],
+    },
+  );
+  collector.pushBox(
+    [fx, floor + railHeight, fz],
+    [width + railThickness * 2, 0.09, railThickness * 0.75],
+    ironMat,
+    { rotation: [0, yaw, 0] },
+  );
+
+  const balusterCount = Math.max(3, Math.min(10, Math.round(width / 0.75)));
+  for (let i = 0; i < balusterCount; i++) {
+    const t = (i + 0.5) / balusterCount;
+    const lx = -halfW + t * width;
+    const [bx, bz] = toWorldXZ(lx, frontLn);
+    collector.pushBox(
+      [bx, floor + railHeight * 0.68, bz],
+      [0.07, railHeight * 0.58, 0.07],
+      ironMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+  }
+
+  // Side (-lx, +lx) stone plinths, iron top rails, and front corner finials.
+  for (const side of [-1, 1]) {
+    const sideLx = side * (halfW + railThickness * 0.5);
+    const [sx, sz] = toWorldXZ(sideLx, 0);
+    collector.pushBox([sx, floor + 0.24, sz], [railThickness, 0.48, depth], stoneMat, {
+      rotation: [0, yaw, 0],
+    });
+    collector.pushBox([sx, floor + railHeight, sz], [railThickness * 0.75, 0.09, depth], ironMat, {
+      rotation: [0, yaw, 0],
+    });
+
+    const [px, pz] = toWorldXZ(sideLx, frontLn);
+    collector.pushBox(
+      [px, floor + railHeight * 0.55, pz],
+      [railThickness + 0.08, railHeight + 0.1, railThickness + 0.08],
+      stoneMat,
+      {
+        rotation: [0, yaw, 0],
+      },
+    );
+    collector.push(finialGeo, ironMat, [px, floor + railHeight + 0.35, pz], {
+      rotation: [0, yaw, 0],
+      scale: [0.85, 0.85, 0.85],
+    });
+  }
+
+  return {
+    id: def.id ?? 'gothic-balcony',
+    instances: collector.instances,
+    instanceCount: collector.instances.length,
+  };
+}
+
+export function createGothicCastleRegistry() {
+  const builders = new Map([
+    ['conical-turret', buildConicalTurret],
+    ['pointed-archway', buildPointedArchway],
+    ['ribbed-corridor', buildRibbedCorridor],
+    ['crenellated-parapet', buildCrenellatedParapet],
+    ['stained-glass-window', buildStainedGlassWindow],
+    ['clock-astronomy-tower', buildClockAstronomyTower],
+    ['gothic-staircase', buildGothicStaircase],
+    ['gothic-balcony', buildGothicBalcony],
+  ]);
+
+  return {
+    register(kind, builder) {
+      if (typeof kind !== 'string' || !kind || typeof builder !== 'function') {
+        throw new TypeError(
+          'Gothic module registration requires a non-empty kind and builder function',
+        );
+      }
+      builders.set(kind, builder);
+    },
+    get(kind) {
+      return builders.get(kind) ?? null;
+    },
+    kinds() {
+      return Array.from(builders.keys());
+    },
+  };
+}
+
+export function buildGothicCastleModules(
+  scene,
+  moduleDefs = [],
+  registry = createGothicCastleRegistry(),
+  options = {},
+) {
+  const cellSize =
+    Number.isFinite(options?.cellSize) && options.cellSize > 0
+      ? options.cellSize
+      : GOTHIC_SPATIAL_CELL_SIZE;
+  const maxChunks =
+    Number.isFinite(options?.maxChunks) && options.maxChunks > 0
+      ? Math.trunc(options.maxChunks)
+      : GOTHIC_MAX_CHUNKS;
+  const minCellInstances =
+    Number.isFinite(options?.minCellInstances) && options.minCellInstances > 0
+      ? Math.trunc(options.minCellInstances)
+      : GOTHIC_MIN_CELL_INSTANCES;
+  const lodHysteresis =
+    Number.isFinite(options?.lodHysteresis) && options.lodHysteresis >= 0
+      ? options.lodHysteresis
+      : GOTHIC_LOD_HYSTERESIS;
+  const halfHysteresis = lodHysteresis * 0.5;
+
+  const geometries = createResourcePool((factory) => factory());
+  const materials = createResourcePool((optionsArg, key) => {
+    const material = new THREE.MeshStandardMaterial(optionsArg);
+    if (GOTHIC_EMISSIVE_MATERIALS.has(key)) {
+      applyGothicBatchedEmissiveShader(material);
+    }
+    return applyAtmosphericFogShader(material);
+  });
+
+  const group = new THREE.Group();
+  group.name = 'GothicCastleDistrict';
+  group.matrixAutoUpdate = false;
+
+  const builtIds = new Set();
+  const entries = [];
+  const rawCells = new Map();
+  const builtBuckets = new Map();
+  const spatialCells = [];
+  const directMeshes = [];
+
+  let drawCalls = 0;
+  let totalInstances = 0;
+  let totalTriangles = 0;
+  let visibleTriangles = 0;
+  let totalChunks = 0;
+  let nearChunks = 0;
+  let farChunks = 0;
+  let culledChunks = 0;
+
+  const tempColor = new THREE.Color();
+  const tempBox = new THREE.Box3();
+
+  function addInstanceToRawCells(inst, tier) {
+    if (!inst?.geometry || !inst?.material || !inst?.matrix) return 0;
+    const attrSig = geometryAttributeSignature(inst.geometry);
+    if (!attrSig) return 0;
+
+    if (!inst.geometry.boundingBox) inst.geometry.computeBoundingBox();
+    const geoBox = inst.geometry.boundingBox;
+    let cx;
+    let cz;
+    let hasBounds = false;
+    if (geoBox && !geoBox.isEmpty()) {
+      tempBox.copy(geoBox).applyMatrix4(inst.matrix);
+      cx = (tempBox.min.x + tempBox.max.x) * 0.5;
+      cz = (tempBox.min.z + tempBox.max.z) * 0.5;
+      hasBounds = true;
+    } else {
+      cx = inst.matrix.elements[12];
+      cz = inst.matrix.elements[14];
+    }
+
+    const gx = Math.floor(cx / cellSize);
+    const gz = Math.floor(cz / cellSize);
+    const cellKey = `${gx},${gz}`;
+    let rawCell = rawCells.get(cellKey);
+    if (!rawCell) {
+      rawCell = { gx, gz, totalInstances: 0, buckets: new Map() };
+      rawCells.set(cellKey, rawCell);
+    }
+
+    const subKey = `${tier}|${inst.material.uuid}|${attrSig}`;
+    let rawBucket = rawCell.buckets.get(subKey);
+    if (!rawBucket) {
+      rawBucket = {
+        tier,
+        material: inst.material,
+        attrSig,
+        geometries: [],
+        matrices: [],
+        colors: [],
+        hasColor: false,
+        triangles: 0,
+        bounds: new THREE.Box3().makeEmpty(),
+        revision: 0,
+      };
+      rawCell.buckets.set(subKey, rawBucket);
+    }
+
+    const tris = geometryTriangleCount(inst.geometry);
+    rawBucket.geometries.push(inst.geometry);
+    rawBucket.matrices.push(inst.matrix.clone());
+    rawBucket.triangles += tris;
+    if (inst.color !== undefined && inst.color !== null) {
+      rawBucket.hasColor = true;
+      rawBucket.colors.push(inst.color instanceof THREE.Color ? inst.color.clone() : inst.color);
+    } else {
+      rawBucket.colors.push(null);
+    }
+    if (hasBounds) {
+      rawBucket.bounds.union(tempBox);
+    }
+    rawBucket.revision += 1;
+    rawCell.totalInstances += 1;
+    return tris;
+  }
+
+  function computeSpatialCellKeys() {
+    let rawBucketCount = 0;
+    for (const rawCell of rawCells.values()) {
+      rawBucketCount += rawCell.buckets.size;
+    }
+
+    const cellKeyMap = new Map();
+    if (rawBucketCount <= maxChunks) {
+      for (const [key, rawCell] of rawCells) {
+        cellKeyMap.set(key, `${rawCell.gx},${rawCell.gz}`);
+      }
+      return cellKeyMap;
+    }
+
+    const coords = new Map();
+    for (const [key, rawCell] of rawCells) {
+      if (rawCell.totalInstances < minCellInstances) {
+        coords.set(key, {
+          kx: Math.floor(rawCell.gx / 2),
+          kz: Math.floor(rawCell.gz / 2),
+          level: 1,
+        });
+      } else {
+        coords.set(key, { kx: rawCell.gx, kz: rawCell.gz, level: 0 });
+      }
+    }
+
+    const formatCoordKey = (c) =>
+      c.level === 0 ? `${c.kx},${c.kz}` : `c${c.level}_${c.kx}_${c.kz}`;
+
+    const countMergedBuckets = () => {
+      const seen = new Set();
+      for (const [key, rawCell] of rawCells) {
+        const sKey = formatCoordKey(coords.get(key));
+        for (const subKey of rawCell.buckets.keys()) {
+          seen.add(`${sKey}|${subKey}`);
+        }
+      }
+      return seen.size;
+    };
+
+    let mergedCount = countMergedBuckets();
+    while (mergedCount > maxChunks) {
+      for (const c of coords.values()) {
+        c.kx = Math.floor(c.kx / 2);
+        c.kz = Math.floor(c.kz / 2);
+        c.level += 1;
+      }
+      const nextCount = countMergedBuckets();
+      if (nextCount >= mergedCount) break;
+      mergedCount = nextCount;
+    }
+
+    for (const [key, c] of coords) {
+      cellKeyMap.set(key, formatCoordKey(c));
+    }
+    return cellKeyMap;
+  }
+
+  function buildChunkMesh(spatialKey, tier, material, sourceBuckets) {
+    let totalCount = 0;
+    let hasColor = false;
+    let chunkTriangles = 0;
+    const combinedBounds = new THREE.Box3().makeEmpty();
+    for (let i = 0; i < sourceBuckets.length; i++) {
+      const rb = sourceBuckets[i];
+      totalCount += rb.matrices.length;
+      chunkTriangles += rb.triangles;
+      if (rb.hasColor) hasColor = true;
+      if (!rb.bounds.isEmpty()) combinedBounds.union(rb.bounds);
+    }
+    if (totalCount === 0) return null;
+
+    let geoList;
+    let matList;
+    let colList;
+    if (sourceBuckets.length === 1) {
+      geoList = sourceBuckets[0].geometries;
+      matList = sourceBuckets[0].matrices;
+      colList = sourceBuckets[0].colors;
+    } else {
+      geoList = new Array(totalCount);
+      matList = new Array(totalCount);
+      colList = hasColor ? new Array(totalCount) : null;
+      let offset = 0;
+      for (let i = 0; i < sourceBuckets.length; i++) {
+        const rb = sourceBuckets[i];
+        const len = rb.matrices.length;
+        for (let j = 0; j < len; j++) {
+          geoList[offset] = rb.geometries[j];
+          matList[offset] = rb.matrices[j];
+          if (colList) colList[offset] = rb.colors[j];
+          offset += 1;
+        }
+      }
+    }
+
+    const mesh = buildStaticBatchedMesh({
+      count: totalCount,
+      material,
+      name: `Gothic_${spatialKey}_${tier}`,
+      matrixAutoUpdate: false,
+      assignBoundingBox: true,
+      precomputedBounds: combinedBounds.isEmpty() ? null : combinedBounds,
+      scratchBox: tempBox,
+      getGeometry: (i) => geoList[i],
+      getMatrix: (i) => matList[i],
+      getColor: hasColor
+        ? (i) => {
+            const c = colList[i];
+            if (c instanceof THREE.Color) return c;
+            if (typeof c === 'number' && Number.isFinite(c)) return tempColor.setHex(c);
+            if (typeof c === 'string') return tempColor.set(c);
+            return tempColor.setHex(0xffffff);
+          }
+        : null,
+    });
+    return mesh ? { mesh, triangles: chunkTriangles } : null;
+  }
+
+  function directMeshTriangles() {
+    let tris = 0;
+    for (let i = 0; i < directMeshes.length; i++) {
+      const m = directMeshes[i];
+      if (!m?.geometry) continue;
+      const perInstance = geometryTriangleCount(m.geometry);
+      tris += m.isInstancedMesh ? perInstance * m.count : perInstance;
+    }
+    return tris;
+  }
+
+  function syncSpatialCells() {
+    const prevStates = new Map();
+    for (let i = 0; i < spatialCells.length; i++) {
+      prevStates.set(spatialCells[i].spatialKey, spatialCells[i].lodState);
+    }
+
+    const cellMap = new Map();
+    for (const built of builtBuckets.values()) {
+      if (!built.mesh) continue;
+      let cell = cellMap.get(built.spatialKey);
+      if (!cell) {
+        cell = {
+          spatialKey: built.spatialKey,
+          bounds: new THREE.Box3().makeEmpty(),
+          nearMeshes: [],
+          farMeshes: [],
+          nearTriangles: 0,
+          farTriangles: 0,
+        };
+        cellMap.set(built.spatialKey, cell);
+      }
+      if (built.mesh.boundingBox && !built.mesh.boundingBox.isEmpty()) {
+        cell.bounds.union(built.mesh.boundingBox);
+      }
+      if (built.tier === 'far') {
+        cell.farMeshes.push(built.mesh);
+        cell.farTriangles += built.triangles;
+      } else {
+        cell.nearMeshes.push(built.mesh);
+        cell.nearTriangles += built.triangles;
+      }
+    }
+
+    spatialCells.length = 0;
+    totalChunks = 0;
+    nearChunks = 0;
+    farChunks = 0;
+    culledChunks = 0;
+    visibleTriangles = directMeshTriangles();
+
+    for (const cell of cellMap.values()) {
+      const hasNear = cell.nearMeshes.length > 0;
+      const hasFar = cell.farMeshes.length > 0;
+      let cx = 0;
+      let cz = 0;
+      let radiusXZ = 0;
+      if (!cell.bounds.isEmpty()) {
+        cx = (cell.bounds.min.x + cell.bounds.max.x) * 0.5;
+        cz = (cell.bounds.min.z + cell.bounds.max.z) * 0.5;
+        const hx = (cell.bounds.max.x - cell.bounds.min.x) * 0.5;
+        const hz = (cell.bounds.max.z - cell.bounds.min.z) * 0.5;
+        radiusXZ = Math.hypot(hx, hz);
+      }
+
+      let lodState = prevStates.get(cell.spatialKey);
+      if (lodState === 'near' && !hasNear) lodState = hasFar ? 'far' : 'culled';
+      else if (lodState === 'far' && !hasFar) lodState = hasNear ? 'near' : 'culled';
+      else if (!lodState) lodState = hasNear ? 'near' : 'far';
+
+      const showNear = lodState === 'near';
+      const showFar = lodState === 'far';
+      for (let i = 0; i < cell.nearMeshes.length; i++) {
+        cell.nearMeshes[i].visible = showNear;
+      }
+      for (let i = 0; i < cell.farMeshes.length; i++) {
+        cell.farMeshes[i].visible = showFar;
+      }
+
+      const cellChunkCount = cell.nearMeshes.length + cell.farMeshes.length;
+      totalChunks += cellChunkCount;
+      if (lodState === 'near') {
+        nearChunks += cell.nearMeshes.length;
+        visibleTriangles += cell.nearTriangles;
+      } else if (lodState === 'far') {
+        farChunks += cell.farMeshes.length;
+        visibleTriangles += cell.farTriangles;
+      } else {
+        culledChunks += cellChunkCount;
+      }
+
+      spatialCells.push({
+        spatialKey: cell.spatialKey,
+        cx,
+        cz,
+        radiusXZ,
+        lodState,
+        hasNear,
+        hasFar,
+        nearMeshes: cell.nearMeshes,
+        farMeshes: cell.farMeshes,
+        nearTriangles: cell.nearTriangles,
+        farTriangles: cell.farTriangles,
+      });
+    }
+
+    drawCalls = nearChunks + farChunks + directMeshes.length;
+  }
+
+  function rebuildDirtyChunks() {
+    const cellKeyMap = computeSpatialCellKeys();
+    const desired = new Map();
+
+    for (const [rawKey, rawCell] of rawCells) {
+      const spatialKey = cellKeyMap.get(rawKey);
+      for (const [subKey, rawBucket] of rawCell.buckets) {
+        const fullKey = `${spatialKey}|${subKey}`;
+        let target = desired.get(fullKey);
+        if (!target) {
+          target = {
+            spatialKey,
+            tier: rawBucket.tier,
+            material: rawBucket.material,
+            attrSig: rawBucket.attrSig,
+            rawBuckets: [],
+            sigParts: [],
+          };
+          desired.set(fullKey, target);
+        }
+        target.rawBuckets.push(rawBucket);
+        target.sigParts.push(`${rawKey}:${rawBucket.revision}`);
+      }
+    }
+
+    for (const [fullKey, existing] of builtBuckets) {
+      if (!desired.has(fullKey)) {
+        if (existing.mesh) {
+          group.remove(existing.mesh);
+          existing.mesh.dispose();
+        }
+        builtBuckets.delete(fullKey);
+      }
+    }
+
+    for (const [fullKey, target] of desired) {
+      const signature = target.sigParts.join(',');
+      const existing = builtBuckets.get(fullKey);
+      if (existing && existing.signature === signature) {
+        continue;
+      }
+      if (existing?.mesh) {
+        group.remove(existing.mesh);
+        existing.mesh.dispose();
+      }
+      const builtChunk = buildChunkMesh(
+        target.spatialKey,
+        target.tier,
+        target.material,
+        target.rawBuckets,
+      );
+      if (builtChunk) {
+        group.add(builtChunk.mesh);
+        builtBuckets.set(fullKey, {
+          spatialKey: target.spatialKey,
+          tier: target.tier,
+          material: target.material,
+          attrSig: target.attrSig,
+          mesh: builtChunk.mesh,
+          triangles: builtChunk.triangles,
+          signature,
+        });
+      } else {
+        builtBuckets.delete(fullKey);
+      }
+    }
+
+    syncSpatialCells();
+  }
+
+  function updateLod(cameraPosition, graphicsSettings) {
+    if (!cameraPosition || spatialCells.length === 0) return;
+    const camX = cameraPosition.x;
+    const camZ = cameraPosition.z;
+    if (!Number.isFinite(camX) || !Number.isFinite(camZ)) return;
+
+    const lodPreset = resolveGothicLodPreset(graphicsSettings);
+    const cullDist = Number.isFinite(lodPreset.overlayCullDistance)
+      ? lodPreset.overlayCullDistance
+      : GRAPHICS_PRESETS.high.overlayCullDistance;
+    const rawLodDist = Number.isFinite(lodPreset.overlayLodDistance)
+      ? lodPreset.overlayLodDistance
+      : GRAPHICS_PRESETS.high.overlayLodDistance;
+    const lodDist = Math.min(rawLodDist, cullDist);
+
+    let nextNear = 0;
+    let nextFar = 0;
+    let nextCulled = 0;
+    let nextVisibleTris = directMeshTriangles();
+
+    for (let i = 0; i < spatialCells.length; i++) {
+      const cell = spatialCells[i];
+      const dx = cell.cx - camX;
+      const dz = cell.cz - camZ;
+      const distSq = dx * dx + dz * dz;
+      const r = cell.radiusXZ;
+      const toCull = cullDist + halfHysteresis + r;
+      const fromCull = cullDist - halfHysteresis + r;
+      const toCullSq = toCull > 0 ? toCull * toCull : 0;
+      const fromCullSq = fromCull > 0 ? fromCull * fromCull : 0;
+
+      let nextState = cell.lodState;
+      if (cell.hasNear && cell.hasFar) {
+        const nearToFar = lodDist + halfHysteresis + r;
+        const farToNear = lodDist - halfHysteresis + r;
+        const nearToFarSq = nearToFar > 0 ? nearToFar * nearToFar : 0;
+        const farToNearSq = farToNear > 0 ? farToNear * farToNear : 0;
+
+        if (nextState === 'near') {
+          if (distSq > toCullSq) nextState = 'culled';
+          else if (distSq > nearToFarSq) nextState = 'far';
+        } else if (nextState === 'far') {
+          if (distSq > toCullSq) nextState = 'culled';
+          else if (distSq < farToNearSq) nextState = 'near';
+        } else {
+          if (distSq < farToNearSq) nextState = 'near';
+          else if (distSq < fromCullSq) nextState = 'far';
+        }
+      } else if (cell.hasNear) {
+        if (nextState === 'near') {
+          if (distSq > toCullSq) nextState = 'culled';
+        } else if (distSq < fromCullSq) {
+          nextState = 'near';
+        }
+      } else if (cell.hasFar) {
+        if (nextState === 'far') {
+          if (distSq > toCullSq) nextState = 'culled';
+        } else if (distSq < fromCullSq) {
+          nextState = 'far';
+        }
+      }
+
+      if (nextState !== cell.lodState) {
+        cell.lodState = nextState;
+        const showNear = nextState === 'near';
+        const showFar = nextState === 'far';
+        for (let j = 0; j < cell.nearMeshes.length; j++) {
+          cell.nearMeshes[j].visible = showNear;
+        }
+        for (let j = 0; j < cell.farMeshes.length; j++) {
+          cell.farMeshes[j].visible = showFar;
+        }
+      }
+
+      if (nextState === 'near') {
+        nextNear += cell.nearMeshes.length;
+        nextVisibleTris += cell.nearTriangles;
+      } else if (nextState === 'far') {
+        nextFar += cell.farMeshes.length;
+        nextVisibleTris += cell.farTriangles;
+      } else {
+        nextCulled += cell.nearMeshes.length + cell.farMeshes.length;
+      }
+    }
+
+    nearChunks = nextNear;
+    farChunks = nextFar;
+    culledChunks = nextCulled;
+    visibleTriangles = nextVisibleTris;
+    drawCalls = nextNear + nextFar + directMeshes.length;
+  }
+
+  function mount(defs) {
+    if (!Array.isArray(defs) || defs.length === 0) return entries.length;
+    let addedAnyInstance = false;
+
+    for (const def of defs) {
+      if (!def || typeof def !== 'object') continue;
+      const id = def.id ?? `${def.kind ?? 'gothic'}-${entries.length}`;
+      if (builtIds.has(id)) continue;
+      const builder = registry.get(def.kind);
+      if (!builder) continue;
+      const built = builder(def, { geometries, materials });
+      if (!built) continue;
+      const hasInstances = Array.isArray(built.instances);
+      const hasFarInstances = Array.isArray(built.farInstances);
+      const hasMeshes = Array.isArray(built.meshes);
+      if (!hasInstances && !hasFarInstances && !hasMeshes) continue;
+
+      builtIds.add(id);
+      let addedInstances = 0;
+
+      if (hasInstances) {
+        for (const inst of built.instances) {
+          const tris = addInstanceToRawCells(inst, 'near');
+          if (tris > 0) {
+            addedInstances += 1;
+            totalTriangles += tris;
+            addedAnyInstance = true;
+          }
+        }
+      }
+
+      if (hasFarInstances) {
+        for (const inst of built.farInstances) {
+          const tris = addInstanceToRawCells(inst, 'far');
+          if (tris > 0) {
+            addedInstances += 1;
+            totalTriangles += tris;
+            addedAnyInstance = true;
+          }
+        }
+      }
+
+      if (hasMeshes) {
+        for (const mesh of built.meshes) {
+          group.add(mesh);
+          directMeshes.push(mesh);
+          const perInstance = geometryTriangleCount(mesh.geometry);
+          totalTriangles += mesh.isInstancedMesh ? perInstance * mesh.count : perInstance;
+        }
+        addedInstances += built.instanceCount ?? 0;
+      }
+
+      totalInstances += addedInstances;
+      entries.push({ id, kind: def.kind });
+    }
+
+    if (addedAnyInstance) {
+      rebuildDirtyChunks();
+    } else {
+      visibleTriangles =
+        directMeshTriangles() +
+        spatialCells.reduce(
+          (sum, c) =>
+            sum +
+            (c.lodState === 'near' ? c.nearTriangles : c.lodState === 'far' ? c.farTriangles : 0),
+          0,
+        );
+      drawCalls = nearChunks + farChunks + directMeshes.length;
+    }
+    return entries.length;
+  }
+
+  mount(moduleDefs);
+  scene.add(group);
+
+  return {
+    group,
+    mount,
+    updateLod,
+    getStats() {
+      return {
+        modules: entries.length,
+        drawCalls,
+        totalInstances,
+        triangles: totalTriangles,
+        visibleTriangles,
+        sharedGeometries: geometries.size(),
+        sharedMaterials: materials.size(),
+        chunks: totalChunks,
+        nearChunks,
+        farChunks,
+        culledChunks,
+      };
+    },
+    dispose() {
+      scene.remove(group);
+      for (const built of builtBuckets.values()) {
+        if (built.mesh) {
+          built.mesh.dispose();
+          group.remove(built.mesh);
+          built.mesh = null;
+        }
+      }
+      builtBuckets.clear();
+      rawCells.clear();
+      spatialCells.length = 0;
+      for (const mesh of directMeshes) {
+        mesh.dispose?.();
+        group.remove(mesh);
+      }
+      directMeshes.length = 0;
+      for (const child of [...group.children]) {
+        child.dispose?.();
+        group.remove(child);
+      }
+      geometries.dispose();
+      materials.dispose();
+      builtIds.clear();
+      entries.length = 0;
+      drawCalls = 0;
+      totalInstances = 0;
+      totalTriangles = 0;
+      visibleTriangles = 0;
+      totalChunks = 0;
+      nearChunks = 0;
+      farChunks = 0;
+      culledChunks = 0;
+    },
+  };
+}
