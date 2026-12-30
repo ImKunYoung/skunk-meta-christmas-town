@@ -1,0 +1,579 @@
+import { lookup as dnsLookup } from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
+import { isIP, isIPv4, isIPv6 } from 'node:net';
+import { formatPreviewDomain, normalizeLinkPreview } from '../shared/chat-link-preview.js';
+
+export const LINK_PREVIEW_MAX_REDIRECTS = 3;
+export const LINK_PREVIEW_TIMEOUT_MS = 3_000;
+export const LINK_PREVIEW_MAX_BODY_BYTES = 64 * 1024;
+export const LINK_PREVIEW_CACHE_MAX_ENTRIES = 256;
+export const LINK_PREVIEW_CACHE_TTL_MS = 15 * 60 * 1000;
+
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+const BLOCKED_HOSTNAMES = new Set([
+  'localhost',
+  'localhost.localdomain',
+  'metadata.google.internal',
+  'metadata.goog',
+  'metadata',
+]);
+const NAMED_HTML_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '–',
+  mdash: '—',
+  hellip: '…',
+  copy: '©',
+  reg: '®',
+  trade: '™',
+};
+
+function parseIpv4ToUint32(ip) {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  let value = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const octet = Number(parts[i]);
+    if (!Number.isInteger(octet) || octet < 0 || octet > 255) return null;
+    value = (value << 8) | octet;
+  }
+  return value >>> 0;
+}
+
+function isBlockedIpv4Uint32(value) {
+  const a = (value >>> 24) & 0xff;
+  const b = (value >>> 16) & 0xff;
+  const c = (value >>> 8) & 0xff;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8 RFC 1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC 1918
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24
+  if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 TEST-NET-1
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC 1918
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 TEST-NET-3
+  if (a >= 224) return true; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved/broadcast
+  return false;
+}
+
+function parseIpv6Groups(rawIp) {
+  const withoutZone = rawIp.split('%')[0].toLowerCase();
+  const doubleColonParts = withoutZone.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSide = (side) => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const out = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (token.includes('.')) {
+        if (i !== tokens.length - 1) return null;
+        const ipv4 = parseIpv4ToUint32(token);
+        if (ipv4 === null) return null;
+        out.push((ipv4 >>> 16) & 0xffff, ipv4 & 0xffff);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(token)) return null;
+        out.push(Number.parseInt(token, 16));
+      }
+    }
+    return out;
+  };
+
+  const left = parseSide(doubleColonParts[0]);
+  if (!left) return null;
+  if (doubleColonParts.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const right = parseSide(doubleColonParts[1]);
+  if (!right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+export function isBlockedIp(rawIp) {
+  if (typeof rawIp !== 'string') return true;
+  const ip = rawIp.trim();
+  if (!ip) return true;
+  if (isIPv4(ip)) {
+    const parsed = parseIpv4ToUint32(ip);
+    return parsed === null || isBlockedIpv4Uint32(parsed);
+  }
+  const bare = ip.split('%')[0];
+  if (!isIPv6(bare)) return true;
+  const groups = parseIpv6Groups(ip);
+  if (!groups) return true;
+
+  const isAllZero = groups.every((g) => g === 0);
+  if (isAllZero) return true; // ::/128 unspecified
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // ::1/128 loopback
+
+  // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::/96)
+  if (
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    (groups[5] === 0xffff || groups[5] === 0)
+  ) {
+    const embedded = ((groups[6] << 16) | groups[7]) >>> 0;
+    return isBlockedIpv4Uint32(embedded);
+  }
+
+  // NAT64 well-known prefix (64:ff9b::/96)
+  if (
+    groups[0] === 0x0064 &&
+    groups[1] === 0xff9b &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0
+  ) {
+    const embedded = ((groups[6] << 16) | groups[7]) >>> 0;
+    return isBlockedIpv4Uint32(embedded);
+  }
+
+  const g0 = groups[0];
+  if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((g0 & 0xffc0) === 0xfec0) return true; // fec0::/10 deprecated site-local
+  if ((g0 & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (g0 === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) return true; // 100::/64 discard
+  if (g0 === 0x2001 && groups[1] === 0x0db8) return true; // 2001:db8::/32 documentation
+  return false;
+}
+
+export function isBlockedHostname(rawHostname) {
+  if (typeof rawHostname !== 'string') return true;
+  const host = rawHostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
+  if (!host) return true;
+  if (BLOCKED_HOSTNAMES.has(host)) return true;
+  if (
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa')
+  ) {
+    return true;
+  }
+  if (isIP(host)) {
+    return isBlockedIp(host);
+  }
+  return false;
+}
+
+export function decodeHtmlEntities(input) {
+  if (typeof input !== 'string' || !input.includes('&')) return input ?? '';
+  return input.replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-zA-Z]{2,12});/g, (match, entity) => {
+    if (entity[0] === '#') {
+      const codePoint =
+        entity[1] === 'x' || entity[1] === 'X'
+          ? Number.parseInt(entity.slice(2), 16)
+          : Number.parseInt(entity.slice(1), 10);
+      if (
+        !Number.isInteger(codePoint) ||
+        codePoint <= 0 ||
+        codePoint > 0x10ffff ||
+        (codePoint >= 0xd800 && codePoint <= 0xdfff)
+      ) {
+        return match;
+      }
+      return String.fromCodePoint(codePoint);
+    }
+    return NAMED_HTML_ENTITIES[entity.toLowerCase()] ?? match;
+  });
+}
+
+function parseTagAttributes(tagText) {
+  const attrs = {};
+  const attrRe = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  for (let match = attrRe.exec(tagText); match; match = attrRe.exec(tagText)) {
+    const key = match[1].toLowerCase();
+    const rawVal = match[2] ?? match[3] ?? match[4] ?? '';
+    attrs[key] = decodeHtmlEntities(rawVal);
+  }
+  return attrs;
+}
+
+export function extractHtmlMetadata(html, finalUrl) {
+  if (typeof html !== 'string') return null;
+  let parsedUrl;
+  try {
+    parsedUrl = finalUrl instanceof URL ? finalUrl : new URL(finalUrl);
+  } catch {
+    return null;
+  }
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') return null;
+
+  const headEnd = html.search(/<\/head\s*>/i);
+  const headSlice = headEnd === -1 ? html : html.slice(0, headEnd + 7);
+
+  let ogTitle = '';
+  let twitterTitle = '';
+  let ogDescription = '';
+  let twitterDescription = '';
+  let metaDescription = '';
+  let ogSiteName = '';
+
+  const metaRe = /<meta\b[^>]*>/gi;
+  for (let match = metaRe.exec(headSlice); match; match = metaRe.exec(headSlice)) {
+    const attrs = parseTagAttributes(match[0]);
+    const content = typeof attrs.content === 'string' ? attrs.content.trim() : '';
+    if (!content) continue;
+    const prop = (attrs.property || '').trim().toLowerCase();
+    const name = (attrs.name || '').trim().toLowerCase();
+    const key = prop || name;
+    if (!key) continue;
+    if (key === 'og:title' && !ogTitle) ogTitle = content;
+    else if (key === 'twitter:title' && !twitterTitle) twitterTitle = content;
+    else if (key === 'og:description' && !ogDescription) ogDescription = content;
+    else if (key === 'twitter:description' && !twitterDescription) twitterDescription = content;
+    else if (key === 'description' && !metaDescription) metaDescription = content;
+    else if (key === 'og:site_name' && !ogSiteName) ogSiteName = content;
+  }
+
+  let htmlTitle = '';
+  const titleMatch = headSlice.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i);
+  if (titleMatch?.[1]) {
+    htmlTitle = decodeHtmlEntities(titleMatch[1]).trim();
+  }
+
+  const domain = formatPreviewDomain(parsedUrl.hostname);
+  const title = ogTitle || twitterTitle || htmlTitle || domain;
+  const description = ogDescription || twitterDescription || metaDescription || '';
+
+  return normalizeLinkPreview({
+    url: parsedUrl.href,
+    domain,
+    siteName: ogSiteName,
+    title,
+    description,
+  });
+}
+
+function isHtmlContentType(headerValue) {
+  if (typeof headerValue !== 'string') return false;
+  const mediaType = headerValue.split(';', 1)[0].trim().toLowerCase();
+  return mediaType === 'text/html' || mediaType === 'application/xhtml+xml';
+}
+
+export function createLinkPreviewService({
+  lookup = dnsLookup,
+  maxRedirects = LINK_PREVIEW_MAX_REDIRECTS,
+  timeoutMs = LINK_PREVIEW_TIMEOUT_MS,
+  maxBodyBytes = LINK_PREVIEW_MAX_BODY_BYTES,
+  maxCacheEntries = LINK_PREVIEW_CACHE_MAX_ENTRIES,
+  cacheTtlMs = LINK_PREVIEW_CACHE_TTL_MS,
+  now = () => Date.now(),
+  httpRequest = http.request,
+  httpsRequest = https.request,
+} = {}) {
+  const cache = new Map();
+  const inFlight = new Map();
+  const activeControllers = new Set();
+  let closed = false;
+
+  function getCached(url) {
+    const entry = cache.get(url);
+    if (!entry) return { hit: false, value: null };
+    if (entry.expiresAt <= now()) {
+      cache.delete(url);
+      return { hit: false, value: null };
+    }
+    cache.delete(url);
+    cache.set(url, entry);
+    return { hit: true, value: entry.value };
+  }
+
+  function setCached(url, value) {
+    if (maxCacheEntries <= 0) return;
+    if (cache.has(url)) {
+      cache.delete(url);
+    }
+    while (cache.size >= maxCacheEntries) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+    cache.set(url, { value, expiresAt: now() + cacheTtlMs });
+  }
+
+  async function resolveSafeTarget(urlObj, signal) {
+    const rawHost = urlObj.hostname;
+    const host = rawHost.replace(/^\[|\]$/g, '');
+    if (isBlockedHostname(host)) return null;
+    if (isIP(host)) {
+      return { address: host, family: isIPv6(host) ? 6 : 4 };
+    }
+    if (signal?.aborted) return null;
+    let addresses;
+    try {
+      addresses = await lookup(host, { all: true, verbatim: true });
+    } catch {
+      return null;
+    }
+    if (signal?.aborted || !Array.isArray(addresses) || addresses.length === 0) return null;
+    for (const addr of addresses) {
+      if (!addr?.address || isBlockedIp(addr.address)) {
+        return null;
+      }
+    }
+    const first = addresses[0];
+    return {
+      address: first.address,
+      family: first.family === 6 || isIPv6(first.address) ? 6 : 4,
+    };
+  }
+
+  function requestSingleHop(urlObj, resolvedTarget, deadlineMs, signal) {
+    return new Promise((resolve) => {
+      const remainingMs = deadlineMs - now();
+      if (remainingMs <= 0 || signal.aborted) {
+        resolve({ ok: false });
+        return;
+      }
+      const isHttps = urlObj.protocol === 'https:';
+      const requestFn = isHttps ? httpsRequest : httpRequest;
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve(result);
+      };
+
+      const reqOptions = {
+        protocol: urlObj.protocol,
+        hostname: urlObj.hostname,
+        port: urlObj.port || (isHttps ? 443 : 80),
+        path: `${urlObj.pathname}${urlObj.search}`,
+        method: 'GET',
+        headers: {
+          Host: urlObj.host,
+          'User-Agent': 'CocoLinkPreview/1.0 (+https://coco.local)',
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+          'Accept-Encoding': 'identity',
+        },
+        lookup(_hostname, opts, cb) {
+          const callback = typeof opts === 'function' ? opts : cb;
+          if (typeof opts === 'object' && opts?.all) {
+            callback(null, [{ address: resolvedTarget.address, family: resolvedTarget.family }]);
+          } else {
+            callback(null, resolvedTarget.address, resolvedTarget.family);
+          }
+        },
+        ...(isHttps ? { servername: urlObj.hostname.replace(/^\[|\]$/g, '') } : {}),
+      };
+
+      let req;
+      const onAbort = () => {
+        req?.destroy();
+        finish({ ok: false });
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      try {
+        req = requestFn(reqOptions, (res) => {
+          const status = res.statusCode ?? 0;
+          if (REDIRECT_STATUS_CODES.has(status)) {
+            const location = res.headers.location;
+            res.resume();
+            res.destroy();
+            if (typeof location === 'string' && location.trim()) {
+              finish({ ok: true, redirectLocation: location.trim() });
+            } else {
+              finish({ ok: false });
+            }
+            return;
+          }
+
+          if (status < 200 || status >= 300) {
+            res.resume();
+            res.destroy();
+            finish({ ok: false });
+            return;
+          }
+
+          if (!isHtmlContentType(res.headers['content-type'])) {
+            res.resume();
+            res.destroy();
+            finish({ ok: false });
+            return;
+          }
+
+          const chunks = [];
+          let totalBytes = 0;
+          let doneReading = false;
+
+          const finalizeBody = () => {
+            if (doneReading) return;
+            doneReading = true;
+            const html = Buffer.concat(chunks, totalBytes).toString('utf8');
+            res.destroy();
+            finish({ ok: true, html });
+          };
+
+          res.on('data', (chunk) => {
+            if (doneReading || signal.aborted) return;
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            const remaining = maxBodyBytes - totalBytes;
+            if (remaining <= 0) {
+              finalizeBody();
+              return;
+            }
+            if (buf.length > remaining) {
+              chunks.push(buf.subarray(0, remaining));
+              totalBytes += remaining;
+              finalizeBody();
+              return;
+            }
+            chunks.push(buf);
+            totalBytes += buf.length;
+            if (totalBytes >= maxBodyBytes || buf.includes('</head>') || buf.includes('</HEAD>')) {
+              finalizeBody();
+            }
+          });
+
+          res.on('end', finalizeBody);
+          res.on('error', () => finish({ ok: false }));
+        });
+      } catch {
+        finish({ ok: false });
+        return;
+      }
+
+      req.setTimeout(Math.max(1, remainingMs), () => {
+        req.destroy();
+        finish({ ok: false });
+      });
+      req.on('error', () => finish({ ok: false }));
+      req.end();
+    });
+  }
+
+  async function fetchPreviewUncached(initialUrl) {
+    let currentUrl;
+    try {
+      currentUrl = new URL(initialUrl);
+    } catch {
+      return null;
+    }
+    if (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') return null;
+
+    const controller = new AbortController();
+    activeControllers.add(controller);
+    const deadlineMs = now() + timeoutMs;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer.unref?.();
+
+    try {
+      for (let hop = 0; hop <= maxRedirects; hop += 1) {
+        if (closed || controller.signal.aborted || now() >= deadlineMs) return null;
+        if (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') return null;
+
+        const target = await resolveSafeTarget(currentUrl, controller.signal);
+        if (!target) return null;
+
+        const res = await requestSingleHop(currentUrl, target, deadlineMs, controller.signal);
+        if (!res.ok) return null;
+
+        if (res.redirectLocation) {
+          if (hop >= maxRedirects) return null;
+          try {
+            currentUrl = new URL(res.redirectLocation, currentUrl);
+          } catch {
+            return null;
+          }
+          continue;
+        }
+
+        return extractHtmlMetadata(res.html ?? '', currentUrl);
+      }
+      return null;
+    } finally {
+      clearTimeout(timer);
+      activeControllers.delete(controller);
+    }
+  }
+
+  async function resolve(rawUrl) {
+    if (closed || typeof rawUrl !== 'string' || !rawUrl) return null;
+    let normalizedUrl;
+    try {
+      const parsed = new URL(rawUrl);
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+        return null;
+      }
+      normalizedUrl = parsed.href;
+    } catch {
+      return null;
+    }
+
+    const cached = getCached(normalizedUrl);
+    if (cached.hit) return cached.value;
+
+    const existing = inFlight.get(normalizedUrl);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      const result = await fetchPreviewUncached(normalizedUrl);
+      if (!closed) {
+        setCached(normalizedUrl, result);
+      }
+      return result;
+    })();
+
+    inFlight.set(normalizedUrl, promise);
+    try {
+      return await promise;
+    } finally {
+      if (inFlight.get(normalizedUrl) === promise) {
+        inFlight.delete(normalizedUrl);
+      }
+    }
+  }
+
+  function hasCached(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl) return false;
+    try {
+      const normalized = new URL(rawUrl).href;
+      return getCached(normalized).hit;
+    } catch {
+      return false;
+    }
+  }
+
+  function close() {
+    closed = true;
+    for (const controller of activeControllers) {
+      controller.abort();
+    }
+    activeControllers.clear();
+    inFlight.clear();
+    cache.clear();
+  }
+
+  return {
+    resolve,
+    hasCached,
+    close,
+    get cacheSize() {
+      return cache.size;
+    },
+  };
+}
