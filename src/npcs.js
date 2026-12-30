@@ -123,8 +123,36 @@ function createNpcAssets() {
     marigold: [headGeo, petalMat, 0.03, -0.56, -0.1, 0.14, 0.14, 0.14],
     coffee: [torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32],
     briefcase: [boxGeo, woodMat, 0.06, -0.64, 0, 0.1, 0.28, 0.38],
-    clipboard: [boxGeo, paperMat, 0.04, -0.52, -0.1, 0.22, 0.28, 0.03],
+    clipboard: [boxGeo, paperMat, 0.04, -0.52, -0.05, 0.22, 0.28, 0.03],
   };
+
+  const hatNameplateY = {};
+  const tmpBox = new THREE.Box3();
+  for (const [hatName, pieces] of Object.entries(hatPieces)) {
+    let maxTopY = -Infinity;
+    for (const [
+      geo,
+      _mat,
+      x,
+      y,
+      z,
+      sx = 1,
+      sy = 1,
+      sz = 1,
+      _parent = null,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+    ] of pieces) {
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      tmpBox.copy(geo.boundingBox).applyMatrix4(makePieceMatrix(x, y, z, sx, sy, sz, rx, ry, rz));
+      if (tmpBox.max.y > maxTopY) maxTopY = tmpBox.max.y;
+    }
+    hatNameplateY[hatName] = max(
+      BASE_NAMEPLATE_Y,
+      HEAD_PIVOT_Y + maxTopY + NAMEPLATE_HAT_CLEARANCE,
+    );
+  }
 
   const basePieces = [
     [SLOT_BODY, torsoGeo, coatMat, 0, 1.02, 0, 1, 1, 0.74],
@@ -158,6 +186,7 @@ function createNpcAssets() {
     paperMat,
     coatMat,
     hatPieces,
+    hatNameplateY,
     armRProps,
     basePieces,
     dispose() {
@@ -177,6 +206,8 @@ const BLEND_THRESHOLD = 0.02;
 const MIN_BLEND_DURATION = 0.15;
 const MAX_BLEND_DURATION = 0.5;
 const HEAD_PIVOT_Y = 1.38;
+const BASE_NAMEPLATE_Y = 1.98;
+const NAMEPLATE_HAT_CLEARANCE = 0.1;
 const TALK_PAUSE_DURATION = 5.0;
 const ENSEMBLE_DIST_SQ = 12 * 12;
 const ENSEMBLE_FLOOR_TOL = 1.5;
@@ -354,8 +385,8 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
   // Animated legs & arms
   for (const s of [-1, 1]) {
     const legSlot = s < 0 ? SLOT_LEG_L : SLOT_LEG_R;
-    addPiece(legSlot, boxGeo, pantsMat, 0, -0.31, 0, 0.145, 0.62, 0.155);
-    addPiece(legSlot, boxGeo, shoeMat, 0, -0.68, -0.055, 0.175, 0.1, 0.26);
+    addPiece(legSlot, boxGeo, pantsMat, 0, -0.325, 0, 0.145, 0.65, 0.155);
+    addPiece(legSlot, boxGeo, shoeMat, 0, -0.69, -0.055, 0.175, 0.1, 0.26);
 
     const armSlot = s < 0 ? SLOT_ARM_L : SLOT_ARM_R;
     addPiece(armSlot, boxGeo, coatMat, s * 0.02, -0.22, 0, 0.12, 0.48, 0.135);
@@ -372,7 +403,7 @@ function buildNpcDescriptors(def, getBucketIndex, assets) {
     addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.11, 0.18, 0.045, vMat);
     addPiece(SLOT_BODY, boxGeo, goldMat, 0, 0.24, 0, 0.035, 0.24, 0.025, vMat);
     // Violin bow in right hand!
-    addPiece(SLOT_ARM_R, boxGeo, paperMat, -0.14, -0.46, -0.14, 0.48, 0.018, 0.018);
+    addPiece(SLOT_ARM_R, boxGeo, paperMat, -0.14, -0.46, -0.05, 0.48, 0.018, 0.018);
   } else if (prop === 'trumpet') {
     const trMat = makePieceMatrix(0.0, 1.4, -0.34, 1, 1, 1, PI / 2 - 0.18, 0, 0);
     addPiece(SLOT_BODY, torsoGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14, trMat);
@@ -456,6 +487,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       pieces,
       hasAccordion,
       hasInstrument: INSTRUMENT_PROPS.has(def.prop),
+      nameplateY: assets.hatNameplateY[def.hat] ?? BASE_NAMEPLATE_Y,
       coatColor: new THREE.Color(def.color),
       label,
       met: false,
@@ -1308,22 +1340,22 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
 
           if (talkT <= 0 && prop === 'guitar') {
             if (side > 0) {
-              armRx = -0.75 + sin(rPhase) * 0.22;
+              armRx = 0.75 + sin(rPhase) * 0.22;
             } else {
-              armRx = -0.95;
+              armRx = 0.95;
               armRz = 0.16;
             }
           } else if (talkT <= 0 && prop === 'violin') {
-            armRx = side > 0 ? -1.25 + sin(rPhase) * 0.36 : -1.15;
+            armRx = side > 0 ? 1.25 + sin(rPhase) * 0.36 : 1.15;
           } else if (talkT <= 0 && prop === 'trumpet') {
-            armRx = -1.52 + sin(rPhase * 0.5) * 0.08;
+            armRx = 1.52 + sin(rPhase * 0.5) * 0.08;
           } else if (talkT <= 0 && prop === 'accordion') {
-            armRx = -0.82;
+            armRx = 0.82;
             armRz = side * (0.2 + sin(rPhase * 0.5) * 0.12);
           } else if (talkT <= 0 && (prop === 'maracas' || sound === 'maracas')) {
-            armRx = -1.15 + sin(rPhase * 2 + side * 1.4) * 0.42;
+            armRx = 1.15 + sin(rPhase * 2 + side * 1.4) * 0.42;
           } else if (talkT <= 0 && sound === 'singer') {
-            armRx = -0.95 + sin(rPhase + side * 0.5) * 0.24 - a.phrasePulse * 0.28;
+            armRx = 0.95 + sin(rPhase + side * 0.5) * 0.24 + a.phrasePulse * 0.28;
             armRz = side * (0.28 + sin(rPhase * 0.5) * 0.1 + a.phrasePulse * 0.14);
           } else if (moving) {
             armRx = -sw * 0.42;
@@ -1331,7 +1363,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
             armRx = sin(time * 2.2 + a.stride) * 0.08;
           }
           if (a.waveTimer > 0 && side > 0 && !holdingInstrument) {
-            armRx = dt > 0 ? -2.35 + sin(time * 14) * 0.35 : -2.35;
+            armRx = dt > 0 ? 2.35 + sin(time * 14) * 0.35 : 2.35;
             armRz = side * 0.12;
           }
 
@@ -1354,7 +1386,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const labelVisible = projectNameplate(
           a.label,
           a.x,
-          a.floor + 1.98,
+          a.floor + a.nameplateY,
           -a.north,
           camera,
           frameW,

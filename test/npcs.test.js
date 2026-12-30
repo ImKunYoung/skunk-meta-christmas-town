@@ -1827,17 +1827,17 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
 
       if (prop === 'guitar') {
         assert.ok(
-          Math.abs(leftArm.x - -0.95) < 1e-3,
-          `moving guitarist left arm must hold neck (-0.95), got ${leftArm.x}`,
+          Math.abs(leftArm.x - 0.95) < 1e-3,
+          `moving guitarist left arm must hold neck (+0.95), got ${leftArm.x}`,
         );
         assert.ok(
-          rightArm.x <= -0.5 && rightArm.x >= -1.0,
-          `moving guitarist right arm must strum (-0.75 +/- 0.22), got ${rightArm.x}`,
+          rightArm.x >= 0.5 && rightArm.x <= 1.0,
+          `moving guitarist right arm must strum (+0.75 +/- 0.22), got ${rightArm.x}`,
         );
       } else if (prop === 'accordion') {
         assert.ok(
-          Math.abs(leftArm.x - -0.82) < 1e-3 && Math.abs(rightArm.x - -0.82) < 1e-3,
-          `moving accordionist arms must hold accordion (-0.82), got L=${leftArm.x} R=${rightArm.x}`,
+          Math.abs(leftArm.x - 0.82) < 1e-3 && Math.abs(rightArm.x - 0.82) < 1e-3,
+          `moving accordionist arms must hold accordion (+0.82), got L=${leftArm.x} R=${rightArm.x}`,
         );
         const expectedRz = 0.2 + Math.sin(npc.rhythmPhase * 0.5) * 0.12;
         assert.ok(
@@ -1846,12 +1846,12 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
         );
       } else if (prop === 'violin') {
         assert.ok(
-          Math.abs(leftArm.x - -1.15) < 1e-3,
-          `moving violinist left arm must hold violin neck (-1.15), got ${leftArm.x}`,
+          Math.abs(leftArm.x - 1.15) < 1e-3,
+          `moving violinist left arm must hold violin neck (+1.15), got ${leftArm.x}`,
         );
         assert.ok(
-          rightArm.x <= -0.85 && rightArm.x >= -1.65,
-          `moving violinist right arm must bow (-1.25 +/- 0.36), got ${rightArm.x}`,
+          rightArm.x >= 0.85 && rightArm.x <= 1.65,
+          `moving violinist right arm must bow (+1.25 +/- 0.36), got ${rightArm.x}`,
         );
       }
 
@@ -1862,17 +1862,17 @@ test('moving guitar, accordion, and violin musicians keep both arms posed for in
       const wavedRightArm = extractSlotEuler(npc, 4, rightArmPos);
       if (prop === 'guitar') {
         assert.ok(
-          wavedRightArm.x <= -0.5 && wavedRightArm.x >= -1.0,
+          wavedRightArm.x >= 0.5 && wavedRightArm.x <= 1.0,
           `non-talk waveTimer > 0 must keep moving guitar strumming right-arm pose, got ${wavedRightArm.x}`,
         );
       } else if (prop === 'accordion') {
         assert.ok(
-          Math.abs(wavedRightArm.x - -0.82) < 1e-3,
-          `non-talk waveTimer > 0 must keep moving accordionist right-arm pose (-0.82), got ${wavedRightArm.x}`,
+          Math.abs(wavedRightArm.x - 0.82) < 1e-3,
+          `non-talk waveTimer > 0 must keep moving accordionist right-arm pose (+0.82), got ${wavedRightArm.x}`,
         );
       } else if (prop === 'violin') {
         assert.ok(
-          wavedRightArm.x <= -0.85 && wavedRightArm.x >= -1.65,
+          wavedRightArm.x >= 0.85 && wavedRightArm.x <= 1.65,
           `non-talk waveTimer > 0 must keep moving violinist bowing right-arm pose, got ${wavedRightArm.x}`,
         );
       }
@@ -1975,8 +1975,8 @@ test('moving singer and marigold-prop maracas musicians animate rhythmic arm pos
       );
 
       if (npc.def.sound === 'singer') {
-        const expLeftRx = -0.95 + Math.sin(npc.rhythmPhase - 0.5) * 0.24 - npc.phrasePulse * 0.28;
-        const expRightRx = -0.95 + Math.sin(npc.rhythmPhase + 0.5) * 0.24 - npc.phrasePulse * 0.28;
+        const expLeftRx = 0.95 + Math.sin(npc.rhythmPhase - 0.5) * 0.24 + npc.phrasePulse * 0.28;
+        const expRightRx = 0.95 + Math.sin(npc.rhythmPhase + 0.5) * 0.24 + npc.phrasePulse * 0.28;
         const expRzMag = 0.28 + Math.sin(npc.rhythmPhase * 0.5) * 0.1 + npc.phrasePulse * 0.14;
         assert.ok(
           Math.abs(leftArm.x - expLeftRx) < 1e-3 && Math.abs(rightArm.x - expRightRx) < 1e-3,
@@ -1987,12 +1987,12 @@ test('moving singer and marigold-prop maracas musicians animate rhythmic arm pos
           `${label} arms must clear torso outward, got L=${leftArm.z} R=${rightArm.z} (expected +/-${expRzMag})`,
         );
         assert.ok(
-          rightArm.z >= 0.18 && rightArm.x < -0.5,
+          rightArm.z >= 0.18 && rightArm.x > 0.5,
           `${label} right arm must keep marigold prop raised and clear of torso, got rx=${rightArm.x} rz=${rightArm.z}`,
         );
       } else {
-        const expLeftRx = -1.15 + Math.sin(npc.rhythmPhase * 2 - 1.4) * 0.42;
-        const expRightRx = -1.15 + Math.sin(npc.rhythmPhase * 2 + 1.4) * 0.42;
+        const expLeftRx = 1.15 + Math.sin(npc.rhythmPhase * 2 - 1.4) * 0.42;
+        const expRightRx = 1.15 + Math.sin(npc.rhythmPhase * 2 + 1.4) * 0.42;
         assert.ok(
           Math.abs(leftArm.x - expLeftRx) < 1e-3 && Math.abs(rightArm.x - expRightRx) < 1e-3,
           `${label} arms must match maracas shaker pose, got L=${leftArm.x} (${expLeftRx}) R=${rightArm.x} (${expRightRx})`,
@@ -2005,11 +2005,11 @@ test('moving singer and marigold-prop maracas musicians animate rhythmic arm pos
       const wavedLeftArm = extractSlotEuler(npc, 3, leftArmPos);
       const wavedRightArm = extractSlotEuler(npc, 4, rightArmPos);
       assert.ok(
-        wavedLeftArm.x < -0.5,
+        wavedLeftArm.x > 0.5,
         `expected left arm to keep performance pose while waving for ${label}, got ${wavedLeftArm.x}`,
       );
       assert.ok(
-        wavedRightArm.x < -1.9 && Math.abs(wavedRightArm.z - 0.12) < 1e-3,
+        wavedRightArm.x > 1.9 && Math.abs(wavedRightArm.z - 0.12) < 1e-3,
         `expected waveTimer > 0 to override right arm for ${label}, got rx=${wavedRightArm.x} rz=${wavedRightArm.z}`,
       );
       npc.waveTimer = 0;
@@ -2652,7 +2652,7 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
         `talking ${prop} left arm must relax to idle sway during wave, got rx=${waveLeft.x} rz=${waveLeft.z}`,
       );
       assert.ok(
-        waveRight.x < -1.9,
+        waveRight.x > 1.9,
         `talking ${prop} right arm must keep waving while waveTimer > 0, got rx=${waveRight.x}`,
       );
 
@@ -2696,7 +2696,7 @@ test('musicians relax instrument arm poses and hold accordion bellows steady dur
       sys.update(tResume, 0, camera, 1280, 720);
       const resumeLeft = extractSlotTransform(npc, 3, leftArmPos).euler;
       assert.ok(
-        resumeLeft.x < -0.5,
+        resumeLeft.x > 0.5,
         `${prop} must resume instrument pose once talkTimer reaches 0, got left rx=${resumeLeft.x}`,
       );
       if (prop === 'accordion') {
@@ -2813,7 +2813,7 @@ test('singers (marigold and lantern) and marigold maracas percussionists relax p
         `talking ${label} left arm must relax to idle sway during wave, got rx=${waveLeft.x} rz=${waveLeft.z}`,
       );
       assert.ok(
-        waveRight.x < -1.9,
+        waveRight.x > 1.9,
         `talking ${label} right arm must keep waving while waveTimer > 0, got rx=${waveRight.x}`,
       );
 
@@ -2853,7 +2853,7 @@ test('singers (marigold and lantern) and marigold maracas percussionists relax p
       const resumeLeft = extractSlotEuler(npc, 3, leftArmPos);
       const resumeRight = extractSlotEuler(npc, 4, rightArmPos);
       assert.ok(
-        resumeLeft.x < -0.5 && resumeRight.x < -0.5,
+        resumeLeft.x > 0.5 && resumeRight.x > 0.5,
         `${label} must resume performance pose once talkTimer reaches 0, got L=${resumeLeft.x} R=${resumeRight.x}`,
       );
       if (npc.def.sound === 'singer') {
@@ -3696,10 +3696,10 @@ test('all five instrument props preserve right-arm instrument poses during non-t
 
       sys.update(0.3, 0.05, camera, 1280, 720);
       const rightArm = extractRightArmEuler(npc);
-      // Wave override would have set armRx around -2.35 (+/- 0.35); instrument poses stay above -1.7
+      // Wave override would have set armRx around +2.35 (+/- 0.35); instrument poses stay in [0.5, 1.8]
       assert.ok(
-        rightArm.x > -1.8,
-        `non-talk waveTimer > 0 must preserve ${prop} right-arm instrument pose (not wave -2.35), got rx=${rightArm.x}`,
+        rightArm.x > 0.5 && rightArm.x < 1.8,
+        `non-talk waveTimer > 0 must preserve ${prop} right-arm instrument pose (not wave +2.35), got rx=${rightArm.x}`,
       );
     }
   });
@@ -3791,13 +3791,13 @@ test('reduced-motion ticks (ambientDt === 0, interactionDt > 0) decay talk/wave 
     sys.talk(mover, mover.x + 2, mover.north + 1);
     assert.ok(mover.talkTimer > 0 && mover.waveTimer > 0);
 
-    // During active wave under Reduced Motion, right arm holds steady raised pose (-2.35, no sin oscillation)
+    // During active wave under Reduced Motion, right arm holds steady raised pose (+2.35, no sin oscillation)
     const dtReal = 1 / 60;
     sys.update(ambientTime, 0, camera, 1440, 900, null, dtReal);
     const waveArmRx = extractRightArmRx(mover);
     assert.ok(
-      Math.abs(waveArmRx - -2.35) < 1e-3,
-      `expected steady raised wave armRx=-2.35 under Reduced Motion, got ${waveArmRx}`,
+      Math.abs(waveArmRx - 2.35) < 1e-3,
+      `expected steady raised wave armRx=+2.35 under Reduced Motion, got ${waveArmRx}`,
     );
 
     // After 2.6s (156 frames total), waveTimer reaches 0 while talkTimer is still active
@@ -3808,7 +3808,7 @@ test('reduced-motion ticks (ambientDt === 0, interactionDt > 0) decay talk/wave 
     assert.ok(mover.talkTimer > 0, 'talkTimer should still be active at ~2.67s');
     const loweredArmRx = extractRightArmRx(mover);
     assert.ok(
-      loweredArmRx > -1.0,
+      loweredArmRx < 1.0,
       `right arm must lower after waveTimer expires, got rx=${loweredArmRx}`,
     );
 
@@ -4951,5 +4951,97 @@ test('NPCs place a grounded SLOT_ROOT contact-shadow disc at y = floor + 0.016 w
         `expected contact shadow at floor (${mover.floor}) + 0.016 without walk bob`,
       );
     }
+  });
+});
+
+test('NPC rig geometry anchors violin bow & clipboard to handR, grounds shoes with closed ankles, clears tophat below nameplate, and keeps npc-meeting-host clear of benches', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+    assert.ok(
+      batches.length > 0 && batches.length <= 28,
+      `expected <= 28 InstancedMeshes, got ${batches.length}`,
+    );
+
+    const agents = sys.getAgents();
+    const pieceBox = (piece) => {
+      const geo = batches[piece.bucketIndex].geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      return geo.boundingBox.clone().applyMatrix4(piece.localMatrix);
+    };
+    const boxGap = (a, b) => {
+      let d2 = 0;
+      for (const axis of ['x', 'y', 'z']) {
+        if (a.max[axis] < b.min[axis]) d2 += (b.min[axis] - a.max[axis]) ** 2;
+        else if (b.max[axis] < a.min[axis]) d2 += (a.min[axis] - b.max[axis]) ** 2;
+      }
+      return Math.sqrt(d2);
+    };
+
+    // 1. Hand-to-prop contact for violin bow and clipboard (SLOT_ARM_R = 4)
+    for (const prop of ['violin', 'clipboard', 'lantern', 'marigold', 'coffee', 'briefcase']) {
+      const agent = agents.find((a) => a.def.prop === prop);
+      assert.ok(agent, `expected NPC with prop ${prop}`);
+      const armRPieces = agent.pieces.filter((p) => p.slot === 4);
+      // armRPieces: [0] sleeve, [1] handR, [2] held prop
+      assert.ok(armRPieces.length >= 3, `expected sleeve, handR, and ${prop} on SLOT_ARM_R`);
+      const handBox = pieceBox(armRPieces[1]);
+      const propBox = pieceBox(armRPieces[2]);
+      const gap = boxGap(handBox, propBox);
+      assert.ok(
+        gap < 1e-4,
+        `expected ${prop} to contact handR without floating, got gap=${gap.toFixed(4)}m`,
+      );
+    }
+
+    // 2. Shoe grounding at Y = 0.000m (leg pivot = 0.74m) and ankle overlap (no gap)
+    const sample = agents[0];
+    const legLPieces = sample.pieces.filter((p) => p.slot === 1);
+    assert.equal(legLPieces.length, 2, 'expected leg and shoe on SLOT_LEG_L');
+    const legBox = pieceBox(legLPieces[0]);
+    const shoeBox = pieceBox(legLPieces[1]);
+    const shoeWorldBottom = 0.74 + shoeBox.min.y;
+    const shoeWorldTop = 0.74 + shoeBox.max.y;
+    const legWorldBottom = 0.74 + legBox.min.y;
+    assert.ok(
+      Math.abs(shoeWorldBottom) < 1e-4,
+      `expected shoe bottom grounded at Y=0.000m, got ${shoeWorldBottom.toFixed(4)}m`,
+    );
+    assert.ok(
+      legWorldBottom < shoeWorldTop,
+      `expected leg bottom (${legWorldBottom.toFixed(4)}m) to overlap shoe top (${shoeWorldTop.toFixed(4)}m)`,
+    );
+
+    // 3. Dynamic nameplateY clears tophat (2.072m) and keeps >= 1.98m for shorter hats
+    const tophatAgent = agents.find((a) => a.def.hat === 'tophat');
+    const crownAgent = agents.find((a) => a.def.hat === 'crown');
+    assert.ok(tophatAgent && crownAgent, 'expected tophat and crown NPCs');
+    const tophatHeadPieces = tophatAgent.pieces.filter((p) => p.slot === 6);
+    const tophatWorldMaxY = Math.max(...tophatHeadPieces.map((p) => 1.38 + pieceBox(p).max.y));
+    assert.ok(
+      tophatAgent.nameplateY > tophatWorldMaxY + 0.05,
+      `expected tophat nameplateY (${tophatAgent.nameplateY.toFixed(3)}m) to clear hat top (${tophatWorldMaxY.toFixed(3)}m)`,
+    );
+    assert.ok(
+      crownAgent.nameplateY >= 1.98,
+      `expected shorter hat nameplateY >= 1.98m, got ${crownAgent.nameplateY}`,
+    );
+
+    // 4. npc-meeting-host waypoint 1 is standable and clear of meeting-consejo-seat-0-0
+    const meetingHost = sys.getAgentById('npc-meeting-host');
+    assert.ok(meetingHost, 'expected npc-meeting-host');
+    const wp1 = meetingHost.def.path[1];
+    assert.ok(wp1, 'expected npc-meeting-host waypoint 1');
+    assert.equal(canStand(wp1[0], wp1[1], wp1[2]), true, 'expected waypoint 1 to be standable');
+    assert.equal(floorAt(wp1[0], wp1[1], wp1[2]), -3.6, 'expected waypoint 1 floorAt === -3.6');
+    const seatDist = Math.hypot(wp1[0] - 151.8, wp1[1] - 63.0);
+    assert.ok(
+      seatDist >= 1.0,
+      `expected npc-meeting-host waypoint 1 to clear meeting-consejo-seat-0-0 by >= 1.0m, got ${seatDist.toFixed(3)}m`,
+    );
   });
 });
