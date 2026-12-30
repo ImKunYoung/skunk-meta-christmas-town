@@ -7,6 +7,7 @@ import {
   localizeRegion as defaultLocalizeRegion,
   localizeSpot as defaultLocalizeSpot,
 } from './i18n-core.js';
+import { deriveSavedRoomChips } from './saved-rooms.js';
 import { matchesSearchFields, matchesSpotSearch, matchesVisitorSearch } from './search.js';
 import { createSearchFieldController } from './search-field.js';
 
@@ -50,7 +51,8 @@ export const QUICK_JUMP_MODAL_HTML = `<div id="quick-jump-modal" class="quick-ju
     <p id="quick-jump-empty" class="quick-jump-empty" role="status" hidden></p>
 
     <footer class="quick-jump-modal-footer">
-      <p data-i18n="quickJump.footerHint">Use ↑/↓, Home/End to navigate, Enter to jump, Esc to close.</p>
+      <p class="quick-jump-footer-desktop" data-i18n="quickJump.footerHint">Use ↑/↓, Home/End to navigate, Enter to jump, Esc to close.</p>
+      <p class="quick-jump-footer-touch" data-i18n="quickJump.footerHintTouch">Tap a result to jump or set a waypoint.</p>
     </footer>
   </div>
 </div>`;
@@ -79,6 +81,7 @@ export function createQuickJumpModal({
   wireFocusTrap,
   getSpots = () => defaultSpots,
   getVisitors = () => [],
+  getSavedRooms = () => [],
   getRooms = () => [],
   isPeerBlocked = () => false,
   isOnline = () => true,
@@ -148,10 +151,74 @@ export function createQuickJumpModal({
     return localizeRegion?.(rawDistrict)?.location || rawDistrict;
   }
 
+  function buildRoomItem(room, { saved = false } = {}) {
+    const roomName = room.name || room.id;
+    const isCurrent = Boolean(room.isCurrent);
+    const players = Number.isFinite(room.players) ? room.players : 0;
+    const capacity = Number.isFinite(room.capacity) ? room.capacity : null;
+    const isFull = capacity !== null && players >= capacity;
+    const occupancyText =
+      capacity !== null
+        ? t('quickJump.roomOccupancy', { players, capacity })
+        : t('quickJump.roomOccupancyOpen', { players });
+    const subtitle = room.topic ? `${occupancyText} · ${room.topic}` : occupancyText;
+    const badges = [];
+    if (saved) {
+      if (room.isFavorite) {
+        badges.push({ text: t('quickJump.roomStarred'), muted: false });
+      } else {
+        badges.push({ text: t('quickJump.roomRecent'), muted: true });
+      }
+    }
+    if (isCurrent) badges.push({ text: t('quickJump.roomCurrent'), muted: false });
+    if (saved && room.isIdle && !isCurrent) {
+      badges.push({ text: t('quickJump.roomIdle'), muted: true });
+    }
+    if (room.locked) badges.push({ text: t('quickJump.roomLocked'), muted: true });
+    if (room.hasPasscode) badges.push({ text: t('quickJump.roomPasscode'), muted: true });
+    if (isFull) badges.push({ text: t('quickJump.roomFull'), muted: true });
+
+    return {
+      key: `room:${room.id}`,
+      kind: 'room',
+      title: roomName,
+      subtitle,
+      badges,
+      primaryLabel: isCurrent ? t('quickJump.roomCurrent') : t('quickJump.actionSwitchRoom'),
+      primaryDisabled: isCurrent,
+      primaryDisabledTitle: '',
+      onPrimary: () => {
+        if (isCurrent) return;
+        onSelectRoom?.(room);
+      },
+      secondary: null,
+    };
+  }
+
   function buildSections() {
     const online = Boolean(isOnline?.());
     const quiet = Boolean(isQuietMode?.());
     const sections = [];
+
+    const rawSavedRooms = Array.isArray(getSavedRooms?.()) ? getSavedRooms() : [];
+    const savedRoomIds = new Set();
+    for (const room of rawSavedRooms) {
+      if (room?.id) savedRoomIds.add(room.id);
+    }
+    const savedRoomItems = rawSavedRooms
+      .filter((room) => {
+        if (!room?.id) return false;
+        const roomName = room.name || room.id;
+        return matchesSearchFields(query, [room.id, roomName, room.topic]);
+      })
+      .map((room) => buildRoomItem(room, { saved: true }));
+    if (savedRoomItems.length > 0) {
+      sections.push({
+        id: 'saved-rooms',
+        label: t('quickJump.sectionSavedRooms'),
+        items: savedRoomItems,
+      });
+    }
 
     const candidateSpots = getSpots?.();
     const rawSpots = Array.isArray(candidateSpots) ? candidateSpots : [];
@@ -286,43 +353,11 @@ export function createQuickJumpModal({
     const rawRooms = Array.isArray(getRooms?.()) ? getRooms() : [];
     const roomItems = rawRooms
       .filter((room) => {
-        if (!room?.id) return false;
+        if (!room?.id || savedRoomIds.has(room.id)) return false;
         const roomName = room.name || room.id;
         return matchesSearchFields(query, [room.id, roomName, room.topic]);
       })
-      .map((room) => {
-        const roomName = room.name || room.id;
-        const isCurrent = Boolean(room.isCurrent);
-        const players = Number.isFinite(room.players) ? room.players : 0;
-        const capacity = Number.isFinite(room.capacity) ? room.capacity : null;
-        const isFull = capacity !== null && players >= capacity;
-        const occupancyText =
-          capacity !== null
-            ? t('quickJump.roomOccupancy', { players, capacity })
-            : t('quickJump.roomOccupancyOpen', { players });
-        const subtitle = room.topic ? `${occupancyText} · ${room.topic}` : occupancyText;
-        const badges = [];
-        if (isCurrent) badges.push({ text: t('quickJump.roomCurrent'), muted: false });
-        if (room.locked) badges.push({ text: t('quickJump.roomLocked'), muted: true });
-        if (room.hasPasscode) badges.push({ text: t('quickJump.roomPasscode'), muted: true });
-        if (isFull) badges.push({ text: t('quickJump.roomFull'), muted: true });
-
-        return {
-          key: `room:${room.id}`,
-          kind: 'room',
-          title: roomName,
-          subtitle,
-          badges,
-          primaryLabel: isCurrent ? t('quickJump.roomCurrent') : t('quickJump.actionSwitchRoom'),
-          primaryDisabled: isCurrent,
-          primaryDisabledTitle: '',
-          onPrimary: () => {
-            if (isCurrent) return;
-            onSelectRoom?.(room);
-          },
-          secondary: null,
-        };
-      });
+      .map((room) => buildRoomItem(room, { saved: false }));
     if (roomItems.length > 0) {
       sections.push({
         id: 'rooms',
@@ -427,16 +462,44 @@ export function createQuickJumpModal({
 
         const rowEl = doc.createElement('div');
         rowEl.id = `quick-jump-opt-${index}`;
-        rowEl.className = 'quick-jump-row';
+        rowEl.className = item.secondary ? 'quick-jump-row has-secondary' : 'quick-jump-row';
         rowEl.setAttribute?.('role', 'row');
         rowEl.setAttribute?.('aria-selected', 'false');
         rowEl.dataset.quickJumpKey = item.key;
+        rowEl.dataset.quickJumpKind = item.kind;
 
         const primaryCell = doc.createElement('div');
-        primaryCell.className = 'quick-jump-cell quick-jump-cell-primary';
+        primaryCell.className = 'quick-jump-cell quick-jump-cell-primary quick-jump-item-body';
         primaryCell.setAttribute?.('role', 'gridcell');
         if (!item.secondary) {
           primaryCell.setAttribute?.('aria-colspan', '2');
+        }
+
+        const textCol = doc.createElement('div');
+        textCol.className = 'quick-jump-item-text';
+
+        const titleRow = doc.createElement('div');
+        titleRow.className = 'quick-jump-item-title-row';
+        titleRow.append(createTextNodeEl(doc, 'span', 'quick-jump-item-title', item.title));
+        if (item.badges.length > 0) {
+          const badgesEl = doc.createElement('span');
+          badgesEl.className = 'quick-jump-item-badges';
+          for (const badge of item.badges) {
+            badgesEl.append(
+              createTextNodeEl(
+                doc,
+                'span',
+                badge.muted ? 'quick-jump-badge quick-jump-badge-muted' : 'quick-jump-badge',
+                badge.text,
+              ),
+            );
+          }
+          titleRow.append(badgesEl);
+        }
+        textCol.append(titleRow);
+
+        if (item.subtitle) {
+          textCol.append(createTextNodeEl(doc, 'span', 'quick-jump-item-meta', item.subtitle));
         }
 
         const primaryBtn = doc.createElement('button');
@@ -447,29 +510,6 @@ export function createQuickJumpModal({
         if (item.primaryDisabledTitle) {
           primaryBtn.title = item.primaryDisabledTitle;
         }
-
-        const textCol = doc.createElement('span');
-        textCol.className = 'quick-jump-item-text';
-
-        const titleRow = doc.createElement('span');
-        titleRow.className = 'quick-jump-item-title-row';
-        titleRow.append(createTextNodeEl(doc, 'span', 'quick-jump-item-title', item.title));
-        for (const badge of item.badges) {
-          titleRow.append(
-            createTextNodeEl(
-              doc,
-              'span',
-              badge.muted ? 'quick-jump-badge quick-jump-badge-muted' : 'quick-jump-badge',
-              badge.text,
-            ),
-          );
-        }
-        textCol.append(titleRow);
-
-        if (item.subtitle) {
-          textCol.append(createTextNodeEl(doc, 'span', 'quick-jump-item-meta', item.subtitle));
-        }
-
         primaryBtn.append(
           textCol,
           createTextNodeEl(doc, 'span', 'quick-jump-primary-hint', item.primaryLabel),
@@ -487,18 +527,12 @@ export function createQuickJumpModal({
           }
         });
 
-        primaryBtn.addEventListener?.('click', () => {
+        primaryBtn.addEventListener?.('click', (event) => {
+          event?.stopPropagation?.();
           activeIndex = index;
           syncActiveSelection();
           if (!item.primaryDisabled) {
             item.onPrimary?.();
-          }
-        });
-
-        rowEl.addEventListener?.('pointerenter', () => {
-          if (activeIndex !== index) {
-            activeIndex = index;
-            syncActiveSelection();
           }
         });
 
@@ -508,7 +542,8 @@ export function createQuickJumpModal({
         let secBtn = null;
         if (item.secondary) {
           const secondaryCell = doc.createElement('div');
-          secondaryCell.className = 'quick-jump-cell quick-jump-cell-secondary';
+          secondaryCell.className =
+            'quick-jump-cell quick-jump-cell-secondary quick-jump-row-actions';
           secondaryCell.setAttribute?.('role', 'gridcell');
 
           secBtn = createTextNodeEl(
@@ -543,9 +578,25 @@ export function createQuickJumpModal({
               item.secondary.onClick?.();
             }
           });
+
           secondaryCell.append(secBtn);
           rowEl.append(secondaryCell);
         }
+
+        rowEl.addEventListener?.('click', () => {
+          activeIndex = index;
+          syncActiveSelection();
+          if (!item.primaryDisabled) {
+            item.onPrimary?.();
+          }
+        });
+
+        rowEl.addEventListener?.('pointerenter', () => {
+          if (activeIndex !== index) {
+            activeIndex = index;
+            syncActiveSelection();
+          }
+        });
 
         rowElements.push(rowEl);
         rowEntries.push({ row: rowEl, primaryBtn, secondaryBtn: secBtn });
@@ -582,6 +633,7 @@ export function createQuickJumpModal({
 
     if (event.key === 'Escape') {
       event.preventDefault?.();
+      event.stopPropagation?.();
       onClose?.('keyboard');
       return;
     }
@@ -725,6 +777,9 @@ export function createHudQuickJumpModal({
   getWayfinding,
   getRoomSummary,
   getActiveRoomId,
+  getSavedRooms = null,
+  getLocalOccupancy = null,
+  getRoomSettings = null,
   formatRoomName,
   districtOf,
   projectVisitorAvailability,
@@ -779,6 +834,26 @@ export function createHudQuickJumpModal({
         });
       }
       return list;
+    },
+    getSavedRooms: () => {
+      const saved = typeof getSavedRooms === 'function' ? getSavedRooms() : null;
+      const favoriteRooms = Array.isArray(saved?.favoriteRooms) ? saved.favoriteRooms : [];
+      const recentRooms = Array.isArray(saved?.recentRooms) ? saved.recentRooms : [];
+      if (favoriteRooms.length === 0 && recentRooms.length === 0) return [];
+      const activeRoomId = getActiveRoomId();
+      const { favoriteChips, recentChips } = deriveSavedRoomChips({
+        roomSummary: getRoomSummary(),
+        favoriteRooms,
+        recentRooms,
+        activeRoomId,
+        localOccupancy: typeof getLocalOccupancy === 'function' ? getLocalOccupancy() : null,
+        roomSettings: typeof getRoomSettings === 'function' ? getRoomSettings() : null,
+      });
+      return [...favoriteChips, ...recentChips].map((room) => ({
+        ...room,
+        name: formatRoomName(room.id),
+        isCurrent: room.id === activeRoomId,
+      }));
     },
     getRooms: () => {
       const activeRoomId = getActiveRoomId();

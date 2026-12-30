@@ -521,3 +521,89 @@ test('room switch and session reset paths cancel scheduled scroll, clear dirty f
     'expected returnToLanding() to call resetChatAndRosterState()',
   );
 });
+
+test('live group mentions trigger polite announcements, mention chimes, and background alerts while suppressing self, history, and mismatched channels', () => {
+  const h = createChatHarness({ chatHidden: false });
+  h.document.hidden = true;
+
+  // Remote live @everyone in room chat
+  h.sandbox.say({
+    id: 'p1',
+    name: 'Elena',
+    color: '#4ad8c8',
+    text: '@everyone Standup starts now!',
+    scope: 'room',
+    ts: 1_700_000_001_000,
+  });
+  assert.deepEqual(h.audioAlerts, ['mention']);
+  assert.deepEqual(h.announcements, ['chat.groupMentionRoomAnnounce:{"name":"Elena"}']);
+  assert.equal(h.bgChats.length, 1);
+  assert.equal(h.bgChats[0].hasGroupMention, true);
+  assert.equal(h.bgChats[0].groupMentionKind, 'everyone');
+
+  // Remote live @nearby in nearby chat
+  h.sandbox.say({
+    id: 'p2',
+    name: 'Mateo',
+    color: '#f6ba70',
+    text: '@nearby gather by the fountain',
+    scope: 'nearby',
+    ts: 1_700_000_002_000,
+  });
+  assert.deepEqual(h.audioAlerts, ['mention', 'mention']);
+  assert.equal(h.announcements[1], 'chat.groupMentionNearbyAnnounce:{"name":"Mateo"}');
+  assert.equal(h.bgChats[1].hasGroupMention, true);
+  assert.equal(h.bgChats[1].groupMentionKind, 'nearby');
+
+  // Mismatched channel (@nearby in room) does not trigger mention alert or announcement
+  h.sandbox.say({
+    id: 'p1',
+    name: 'Elena',
+    color: '#4ad8c8',
+    text: '@nearby in room channel',
+    scope: 'room',
+    ts: 1_700_000_003_000,
+  });
+  assert.equal(h.audioAlerts.length, 2);
+  assert.equal(h.announcements.length, 2);
+  assert.equal(h.bgChats[2].hasGroupMention, false);
+  assert.equal(h.bgChats[2].groupMentionKind, null);
+
+  // Self outgoing message and replayed history never fire chimes, announcements, or background alerts
+  h.sandbox.say({
+    id: 'self-1',
+    name: 'Alex',
+    color: '#ffffff',
+    text: '@everyone from self',
+    scope: 'room',
+    ts: 1_700_000_004_000,
+  });
+  h.sandbox.say(
+    {
+      id: 'p1',
+      name: 'Elena',
+      color: '#4ad8c8',
+      text: '@everyone from history',
+      scope: 'room',
+      ts: 1_700_000_005_000,
+    },
+    { fromHistory: true },
+  );
+  assert.equal(h.audioAlerts.length, 2);
+  assert.equal(h.announcements.length, 2);
+  assert.equal(h.bgChats.length, 3);
+
+  // Hidden chat fallback still triggers mention chime and records group mention metadata
+  h.sandbox.setChatOpen(false);
+  h.sandbox.say({
+    id: 'p2',
+    name: 'Mateo',
+    color: '#f6ba70',
+    text: '@here hidden drawer check',
+    scope: 'room',
+    ts: 1_700_000_006_000,
+  });
+  assert.equal(h.audioAlerts[2], 'mention');
+  assert.equal(h.bgChats[3].hasGroupMention, true);
+  assert.equal(h.bgChats[3].groupMentionKind, 'here');
+});

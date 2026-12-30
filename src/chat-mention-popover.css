@@ -54,6 +54,22 @@
   white-space: nowrap;
   font-weight: 600;
 }
+.chat-mention-option-group .chat-mention-dot {
+  background: #f5a623;
+}
+.chat-mention-option-group .chat-mention-name {
+  flex: none;
+  color: #ffd89b;
+}
+.chat-mention-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--dim);
+}
 .chat-mention-hint {
   flex: none;
   padding: 1px 5px;
