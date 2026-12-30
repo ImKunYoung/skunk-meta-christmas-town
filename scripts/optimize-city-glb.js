@@ -152,7 +152,7 @@ export function classifyGltfMaterial(matDef, matIndex) {
         : 'front';
 
   const roughness = pbr.roughnessFactor ?? 1;
-  const metalness = pbr.metalnessFactor ?? 1;
+  const metalness = pbr.metallicFactor ?? 1;
   const color = [baseColor[0] ?? 1, baseColor[1] ?? 1, baseColor[2] ?? 1];
 
   const hasTextures = Boolean(
@@ -225,7 +225,7 @@ export function classifyGltfMaterial(matDef, matIndex) {
     color,
     roughness,
     metalness,
-    hasExplicitMetalness: pbr.metalnessFactor !== undefined,
+    hasExplicitMetalness: pbr.metallicFactor !== undefined,
     isOfflineVertexColor: matDef.extras?.offlineVertexColor === true,
   };
 }
@@ -1238,7 +1238,7 @@ function createOfflineMergedMaterialDef(group) {
     roughnessFactor: group.roughness,
   };
   if (group.hasExplicitMetalness || group.metalness !== 1) {
-    pbrMetallicRoughness.metalnessFactor = group.metalness;
+    pbrMetallicRoughness.metallicFactor = group.metalness;
   }
 
   const extras = { offlineVertexColor: true };

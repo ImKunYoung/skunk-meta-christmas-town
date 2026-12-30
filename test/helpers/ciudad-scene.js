@@ -22,7 +22,7 @@ export function reconstructCiudadScene() {
       name: matDef.name || `mat_${i}`,
       color: new THREE.Color().setRGB(baseColor[0], baseColor[1], baseColor[2]),
       roughness: pbr.roughnessFactor ?? 1,
-      metalness: pbr.metalnessFactor ?? 1,
+      metalness: pbr.metallicFactor ?? 1,
       side: matDef.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
       transparent: matDef.alphaMode === 'BLEND',
       alphaTest: matDef.alphaMode === 'MASK' ? (matDef.alphaCutoff ?? 0.5) : 0,
