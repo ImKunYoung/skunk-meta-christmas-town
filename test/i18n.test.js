@@ -1022,6 +1022,54 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
     `Expected to validate at least 10 labeled static controls, checked ${checkedStaticControls}`,
   );
 
+  // 2b. Scan every <select> paired with an explicit <label for="..."> across index.html and HUD markup.
+  const labelsByFor = new Map();
+  for (const labelMatch of html.matchAll(/<label\b([^>]*)>([\s\S]*?)<\/label>/gi)) {
+    const [, labelAttrs, labelInner] = labelMatch;
+    const forId = labelAttrs.match(/\bfor="([^"]+)"/)?.[1];
+    if (forId) {
+      labelsByFor.set(forId, { attrs: labelAttrs, inner: labelInner });
+    }
+  }
+  let checkedLabeledSelects = 0;
+  for (const selectMatch of html.matchAll(/<select\b([^>]*)>/gi)) {
+    const selectAttrs = selectMatch[1];
+    const id = selectAttrs.match(/\bid="([^"]+)"/)?.[1];
+    if (!id || !labelsByFor.has(id)) continue;
+    checkedLabeledSelects += 1;
+
+    const label = labelsByFor.get(id);
+    const ariaKey = selectAttrs.match(/\bdata-i18n-aria-label="([^"]+)"/)?.[1];
+    const staticAria = selectAttrs.match(/\baria-label="([^"]+)"/)?.[1];
+    if (!ariaKey && staticAria === undefined) continue;
+
+    if (ariaKey && staticAria !== undefined) {
+      assert.equal(
+        staticAria,
+        MESSAGES.en[ariaKey],
+        `Static English aria-label on #${id} should match MESSAGES.en['${ariaKey}']`,
+      );
+    }
+
+    const localesToCheck = ariaKey ? ['en', 'ko'] : ['en'];
+    for (const locale of localesToCheck) {
+      const messages = MESSAGES[locale];
+      const visibleRaw = extractVisibleControlText(label.attrs, label.inner, messages);
+      const visibleNorm = normalizeLabelText(visibleRaw);
+      if (!visibleNorm) continue;
+      const ariaText = ariaKey ? messages[ariaKey] : staticAria;
+      const ariaNorm = normalizeLabelText(ariaText);
+      assert.ok(
+        ` ${ariaNorm} `.includes(` ${visibleNorm} `),
+        `SC 2.5.3 mismatch on <select> #${id} (${locale}): label "${visibleNorm}" not found as a standalone phrase in aria-label "${ariaNorm}" (${ariaKey ?? 'static aria-label'})`,
+      );
+    }
+  }
+  assert.ok(
+    checkedLabeledSelects >= 10,
+    `Expected to validate at least 10 labeled <select> controls, checked ${checkedLabeledSelects}`,
+  );
+
   // 3. Validate dynamically updated control pairs from src/main.js across EN and KO.
   const dynamicPairs = [
     {

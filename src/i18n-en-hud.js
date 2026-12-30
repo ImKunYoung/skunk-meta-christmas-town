@@ -26,7 +26,6 @@ export const MESSAGES_EN_HUD = {
   'presence.presetCoffee': 'Coffee break',
   'presence.presetListening': 'Listening',
   'presence.clearAfterLabel': 'Clear after',
-  'presence.clearAfterAria': 'Clear status after',
   'presence.clearNone': "Don't clear",
   'presence.clear30m': '30 minutes',
   'presence.clear1h': '1 hour',

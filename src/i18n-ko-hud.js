@@ -26,7 +26,6 @@ export const MESSAGES_KO_HUD = {
   'presence.presetCoffee': '커피 타임',
   'presence.presetListening': '듣는 중',
   'presence.clearAfterLabel': '자동 해제',
-  'presence.clearAfterAria': '상태 자동 해제 시간',
   'presence.clearNone': '유지',
   'presence.clear30m': '30분',
   'presence.clear1h': '1시간',

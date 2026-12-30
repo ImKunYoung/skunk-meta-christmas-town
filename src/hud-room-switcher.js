@@ -195,8 +195,6 @@ export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-p
             <select
               id="status-auto-clear"
               class="status-auto-clear-select target-min"
-              aria-label="Clear status after"
-              data-i18n-aria-label="presence.clearAfterAria"
             >
               <option value="none" data-i18n="presence.clearNone">Don't clear</option>
               <option value="30m" data-i18n="presence.clear30m">30 minutes</option>
