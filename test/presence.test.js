@@ -32,6 +32,7 @@ import {
   createPresenceCountdownController,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
   resolveOfflineReconnectPresence,
+  resolveOfflineReconnectProfile,
   resolvePresenceAutoMute,
   syncPresenceBadge,
   syncPresenceSummary,
@@ -1480,5 +1481,72 @@ test('resolveOfflineReconnectPresence preserves offline edits and expiries on re
   assert.match(
     hudSessionSrc,
     /if \(preservedOfflinePresence && socket\?\.readyState === WebSocket\.OPEN\)\s*\{\s*presenceDirtyOffline = false;\s*socket\.send\(/,
+  );
+});
+
+test('resolveOfflineReconnectProfile preserves offline profile edits and explicit clears on reconnect without overriding room switches', () => {
+  // 1. Offline profile edit preserved on reconnect
+  assert.deepEqual(
+    resolveOfflineReconnectProfile({
+      isReconnect: true,
+      isRoomSwitch: false,
+      profileDirtyOffline: true,
+      self: {
+        profile: {
+          role: 'Frontend Engineer',
+          bio: 'Building spatial audio.',
+          links: [{ label: 'Portfolio', url: 'https://marisol.dev' }],
+        },
+      },
+    }),
+    {
+      role: 'Frontend Engineer',
+      bio: 'Building spatial audio.',
+      links: [{ label: 'Portfolio', url: 'https://marisol.dev/' }],
+    },
+  );
+
+  // 2. Explicit clear to empty profile returns empty profile (not null) so reconnect pushes the clear
+  assert.deepEqual(
+    resolveOfflineReconnectProfile({
+      isReconnect: true,
+      isRoomSwitch: false,
+      profileDirtyOffline: true,
+      self: {
+        profile: { role: '', bio: '', links: [] },
+      },
+    }),
+    { role: '', bio: '', links: [] },
+  );
+
+  // 3. Room switch never overrides room-switch handling
+  assert.equal(
+    resolveOfflineReconnectProfile({
+      isReconnect: true,
+      isRoomSwitch: true,
+      profileDirtyOffline: true,
+      self: { profile: { role: 'Engineer', bio: '', links: [] } },
+    }),
+    null,
+  );
+
+  // 4. Clean reconnect (no offline edits) returns null so server snapshot applies
+  assert.equal(
+    resolveOfflineReconnectProfile({
+      isReconnect: true,
+      isRoomSwitch: false,
+      profileDirtyOffline: false,
+      self: { profile: { role: 'Engineer', bio: '', links: [] } },
+    }),
+    null,
+  );
+
+  // 5. Verify hud-session.js tracks profileDirtyOffline and re-sends profile on reconnect
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSessionSrc, /let profileDirtyOffline = false;/);
+  assert.match(hudSessionSrc, /const preservedOfflineProfile = resolveOfflineReconnectProfile\(\{/);
+  assert.match(
+    hudSessionSrc,
+    /if \(preservedOfflineProfile && socket\?\.readyState === WebSocket\.OPEN\)\s*\{\s*profileDirtyOffline = false;[\s\S]*?type: 'profile',/,
   );
 });

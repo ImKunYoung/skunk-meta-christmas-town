@@ -33,6 +33,31 @@ import { deriveSavedRoomChips } from './saved-rooms.js';
 
 export { createHudRosterUiController };
 
+export function validateProfileLinkRows(rows) {
+  const links = [];
+  const seenUrls = new Set();
+  for (let i = 0; i < rows.length; i += 1) {
+    const rawUrl = String(rows[i]?.url ?? '').trim();
+    const rawLabel = String(rows[i]?.label ?? '').trim();
+    if (!rawUrl) {
+      if (rawLabel) {
+        return { ok: false, errorKey: 'profile.missingLinkUrl', rowIndex: i };
+      }
+      continue;
+    }
+    const normalizedUrl = normalizeProfileLinkUrl(rawUrl);
+    if (!normalizedUrl) {
+      return { ok: false, errorKey: 'profile.invalidLinkUrl', rowIndex: i };
+    }
+    if (seenUrls.has(normalizedUrl)) {
+      return { ok: false, errorKey: 'profile.duplicateLinkUrl', rowIndex: i };
+    }
+    seenUrls.add(normalizedUrl);
+    links.push({ label: rawLabel, url: normalizedUrl });
+  }
+  return { ok: true, links };
+}
+
 export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-popover" role="group" aria-label="Room switcher" data-i18n-aria-label="room.hudPopoverAria">
   <div class="hud-room-popover-head">
     <div class="hud-room-popover-heading">
@@ -290,6 +315,7 @@ export const ROOM_SWITCHER_POPOVER_HTML = `<div class="hud-room-popover roster-p
         </div>
         <p id="profile-editor-error" class="profile-editor-error" hidden></p>
         <div class="profile-editor-actions">
+          <span id="profile-editor-status" class="profile-editor-status" hidden></span>
           <button id="profile-save-btn" type="submit" class="profile-save-btn target-min" data-i18n="profile.saveButton">Save profile</button>
         </div>
       </form>
@@ -2633,6 +2659,7 @@ export function createHudRoomPopoverController(bridge) {
     markLocalActivity,
     sendPresenceStatus,
     sendProfileUpdate = null,
+    clearProfileSaveState = null,
     announcePresenceStatus,
     announceProfileSaved = null,
     getSelf,
@@ -2683,6 +2710,8 @@ export function createHudRoomPopoverController(bridge) {
   const profileLinkLabel1 = get('profile-link-label-1');
   const profileLinkUrl1 = get('profile-link-url-1');
   const profileEditorError = get('profile-editor-error');
+  const profileEditorStatus = get('profile-editor-status');
+  const profileSaveBtn = get('profile-save-btn');
   const profileLinkRows = [
     { labelInput: profileLinkLabel0, urlInput: profileLinkUrl0 },
     { labelInput: profileLinkLabel1, urlInput: profileLinkUrl1 },
@@ -2911,15 +2940,45 @@ export function createHudRoomPopoverController(bridge) {
     profileBioCounter.textContent = `${profileBioInput.value.length} / ${PROFILE_BIO_MAX}`;
   }
 
+  const PROFILE_STATUS_KEYS = {
+    saved: 'profile.statusSaved',
+    pending: 'profile.statusPendingSync',
+    synced: 'profile.statusSynced',
+  };
+
+  function syncProfileSaveStatus(saveState) {
+    if (!profileEditorStatus) return;
+    const key = saveState ? PROFILE_STATUS_KEYS[saveState] : null;
+    setInlineStatusState({
+      statusEl: profileEditorStatus,
+      controls: profileSaveBtn,
+      message: key ? t(key) : '',
+      state: key ? saveState : '',
+      announce: false,
+    });
+  }
+
+  function clearStaleProfileSaveStatus() {
+    if (profileEditorStatus?.dataset?.state !== 'pending') {
+      clearProfileSaveState?.();
+      syncProfileSaveStatus(null);
+    }
+  }
+
   function clearProfileError() {
+    for (const { urlInput } of profileLinkRows) {
+      if (urlInput) {
+        setFieldErrorState({
+          input: urlInput,
+          errorEl: profileEditorError,
+          message: null,
+          announce: false,
+        });
+      }
+    }
     if (profileEditorError) {
       profileEditorError.textContent = '';
       profileEditorError.hidden = true;
-    }
-    for (const { urlInput } of profileLinkRows) {
-      if (urlInput) {
-        setFieldErrorState(urlInput, false, { errorId: profileEditorError?.id });
-      }
     }
   }
 
@@ -2952,14 +3011,25 @@ export function createHudRoomPopoverController(bridge) {
       }
     });
   }
+  profileRoleInput?.addEventListener('input', () => {
+    markLocalActivity();
+    clearStaleProfileSaveStatus();
+  });
   profileBioInput?.addEventListener('input', () => {
     markLocalActivity();
     updateProfileBioCounter();
+    clearStaleProfileSaveStatus();
   });
-  for (const { urlInput } of profileLinkRows) {
+  for (const { labelInput, urlInput } of profileLinkRows) {
+    labelInput?.addEventListener('input', () => {
+      markLocalActivity();
+      clearProfileError();
+      clearStaleProfileSaveStatus();
+    });
     urlInput?.addEventListener('input', () => {
       markLocalActivity();
       clearProfileError();
+      clearStaleProfileSaveStatus();
     });
   }
   profileEditorForm?.addEventListener('submit', (event) => {
@@ -2968,33 +3038,31 @@ export function createHudRoomPopoverController(bridge) {
     if (!self) return;
     markLocalActivity();
     clearProfileError();
-    const rawLinks = [];
-    for (const { labelInput, urlInput } of profileLinkRows) {
-      const rawUrl = urlInput?.value.trim() ?? '';
-      const rawLabel = labelInput?.value.trim() ?? '';
-      if (!rawUrl) continue;
-      const normalizedUrl = normalizeProfileLinkUrl(rawUrl);
-      if (!normalizedUrl) {
-        if (profileEditorError) {
-          profileEditorError.textContent = t('profile.invalidLinkUrl');
-          profileEditorError.hidden = false;
-        }
-        if (urlInput) {
-          setFieldErrorState(urlInput, true, { errorId: profileEditorError?.id });
-          urlInput.focus();
-        }
-        return;
-      }
-      rawLinks.push({ label: rawLabel, url: normalizedUrl });
+    const validation = validateProfileLinkRows(
+      profileLinkRows.map(({ labelInput, urlInput }) => ({
+        label: labelInput?.value ?? '',
+        url: urlInput?.value ?? '',
+      })),
+    );
+    if (!validation.ok) {
+      const offendingUrlInput = profileLinkRows[validation.rowIndex]?.urlInput ?? null;
+      setFieldErrorState({
+        input: offendingUrlInput,
+        errorEl: profileEditorError,
+        message: t(validation.errorKey),
+        announce: false,
+      });
+      offendingUrlInput?.focus();
+      return;
     }
     const nextProfile = normalizeVisitorProfile({
       role: profileRoleInput?.value ?? '',
       bio: profileBioInput?.value ?? '',
-      links: rawLinks,
+      links: validation.links,
     });
-    sendProfileUpdate?.(nextProfile);
-    updateProfileEditorControls(nextProfile, { force: true });
-    announceProfileSaved?.();
+    const saveState = sendProfileUpdate?.(nextProfile) ?? 'saved';
+    updateProfileEditorControls(nextProfile, { force: true, saveState });
+    announceProfileSaved?.(saveState);
   });
 
   const rosterUi = createHudRosterUiController({
@@ -3104,8 +3172,11 @@ export function createHudRoomPopoverController(bridge) {
     }
   }
 
-  function updateProfileEditorControls(rawProfile, { force = false } = {}) {
+  function updateProfileEditorControls(rawProfile, { force = false, saveState } = {}) {
     syncProfileLinkAriaLabels();
+    if (saveState !== undefined) {
+      syncProfileSaveStatus(saveState);
+    }
     if (
       !force &&
       profileEditorForm &&

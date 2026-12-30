@@ -8,6 +8,7 @@ import {
   normalizePresenceStatus,
   normalizeStatusExpiresAt,
 } from '../shared/presence.js';
+import { normalizeVisitorProfile } from '../shared/profile.js';
 
 export const PRESENCE_ANNOUNCE_DEDUPE_KEY = 'presence-status';
 
@@ -471,4 +472,14 @@ export function resolveOfflineReconnectPresence({
     statusExpiresAt,
     expired: false,
   };
+}
+
+export function resolveOfflineReconnectProfile({
+  isReconnect = false,
+  isRoomSwitch = false,
+  profileDirtyOffline = false,
+  self = null,
+} = {}) {
+  if (!isReconnect || isRoomSwitch || !profileDirtyOffline || !self) return null;
+  return normalizeVisitorProfile(self.profile);
 }

@@ -784,6 +784,9 @@ html[lang="ko"] .hud-room-note {
 .profile-textarea:focus-visible {
   outline-offset: 1px;
 }
+.profile-text-input[aria-invalid="true"] {
+  border-color: #ffb9a8;
+}
 .profile-link-row {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
@@ -801,10 +804,27 @@ html[lang="ko"] .hud-room-note {
 }
 .profile-editor-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding-top: 2px;
 }
+.profile-editor-status {
+  margin: 0;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #9be8c6;
+}
+.profile-editor-status[data-state="pending"] {
+  color: var(--gold);
+}
+.profile-editor-status[hidden] {
+  display: none;
+}
 .profile-save-btn {
+  flex: none;
+  margin-left: auto;
   min-height: var(--target-min);
   padding: 5px 12px;
   border-radius: 7px;

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Scene } from 'three';
 import { createCharacter, createCharacterSystem, SIT_BODY_DROP } from '../src/character.js';
+import { validateProfileLinkRows } from '../src/hud-room-switcher.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
@@ -826,8 +827,13 @@ test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides em
     assert.equal(firstLink.getAttribute('href'), 'https://maya.design/');
     assert.equal(firstLink.getAttribute('target'), '_blank');
     assert.equal(firstLink.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(firstLink.getAttribute('title'), 'https://maya.design/');
     assert.equal(firstLink.children[0].textContent, 'Portfolio');
+    assert.equal(firstLink.children[1].className, 'visitor-card-link-host');
+    assert.equal(firstLink.children[1].textContent, '· maya.design');
     assert.equal(secondLink.getAttribute('href'), 'https://github.com/maya');
+    assert.equal(secondLink.getAttribute('title'), 'https://github.com/maya');
+    assert.equal(secondLink.children[1].textContent, '· github.com');
 
     // Re-syncing identical profile returns false (no redundant layout/position work)
     const unchanged = updateVisitorCardProfile(
@@ -863,6 +869,8 @@ test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides em
       { blocked: true, t, doc: document, createVoiceIcon },
     );
     assert.equal(blockedChanged, true);
+    assert.equal(card.roleEl.hidden, true);
+    assert.equal(card.roleEl.textContent, '');
     assert.equal(card.bioEl.hidden, true);
     assert.equal(card.bioEl.textContent, '');
     assert.equal(card.linksEl.hidden, true);
@@ -879,6 +887,11 @@ test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides em
       'profile.linksLabel',
       'profile.saveButton',
       'profile.invalidLinkUrl',
+      'profile.missingLinkUrl',
+      'profile.duplicateLinkUrl',
+      'profile.statusSaved',
+      'profile.statusPendingSync',
+      'profile.statusSynced',
       'profile.savedAnnounce',
     ]) {
       assert.ok(MESSAGES_EN_HUD[key], `Missing EN key: ${key}`);
@@ -886,4 +899,59 @@ test('updateVisitorCardProfile renders role, bio, and safe HTTPS links, hides em
       assert.match(MESSAGES_KO_HUD[key], HANGUL, `Expected Korean copy for ${key}`);
     }
   });
+});
+
+test('visitor-card.css gives .visitor-card-link var(--touch-min) height on coarse pointers', () => {
+  const visitorCardCss = readFileSync(new URL('../src/visitor-card.css', import.meta.url), 'utf8');
+  const coarseBlock = visitorCardCss.match(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(coarseBlock, 'expected @media (pointer: coarse) block in src/visitor-card.css');
+  const coarseLinkRule = coarseBlock[1].match(/\.visitor-card-link\s*\{([^}]+)\}/);
+  assert.ok(coarseLinkRule, 'expected .visitor-card-link rule inside @media (pointer: coarse)');
+  assert.match(coarseLinkRule[1], /min-height:\s*var\(--touch-min\)/);
+});
+
+test('validateProfileLinkRows catches missing URLs for labels, invalid URLs, and duplicate normalized URLs', () => {
+  assert.deepEqual(
+    validateProfileLinkRows([
+      { label: '', url: '' },
+      { label: '   ', url: '   ' },
+    ]),
+    { ok: true, links: [] },
+  );
+
+  assert.deepEqual(
+    validateProfileLinkRows([
+      { label: 'Portfolio', url: 'https://marisol.dev' },
+      { label: 'GitHub', url: '' },
+    ]),
+    { ok: false, errorKey: 'profile.missingLinkUrl', rowIndex: 1 },
+  );
+
+  assert.deepEqual(validateProfileLinkRows([{ label: 'Blog', url: 'http://insecure.example' }]), {
+    ok: false,
+    errorKey: 'profile.invalidLinkUrl',
+    rowIndex: 0,
+  });
+
+  assert.deepEqual(
+    validateProfileLinkRows([
+      { label: 'Portfolio', url: 'https://marisol.dev' },
+      { label: 'Mirror', url: 'https://marisol.dev/' },
+    ]),
+    { ok: false, errorKey: 'profile.duplicateLinkUrl', rowIndex: 1 },
+  );
+
+  assert.deepEqual(
+    validateProfileLinkRows([
+      { label: 'Portfolio', url: 'https://marisol.dev' },
+      { label: 'GitHub', url: 'https://github.com/marisol' },
+    ]),
+    {
+      ok: true,
+      links: [
+        { label: 'Portfolio', url: 'https://marisol.dev/' },
+        { label: 'GitHub', url: 'https://github.com/marisol' },
+      ],
+    },
+  );
 });

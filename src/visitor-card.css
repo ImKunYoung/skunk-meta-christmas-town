@@ -124,6 +124,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.visitor-card-link-host {
+  color: var(--dim);
+  font-size: 10.5px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .visitor-card-link-icon {
   width: 12px;
   height: 12px;
@@ -222,5 +230,9 @@
   .visitor-card-close {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
+  }
+  .visitor-card-link {
+    min-height: var(--touch-min);
+    padding: 8px 12px;
   }
 }
