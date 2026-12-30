@@ -980,6 +980,7 @@ export const MESSAGES_KO_HUD = {
   'meeting.screenStoppedToast': '{name}님이 화면 공유를 중지했습니다.',
   'meeting.screenHostStoppedToast': '방 호스트가 화면 공유를 중지했습니다.',
   'meeting.screenStartedAnnounce': '{name}님이 화면 공유를 시작했습니다.',
+  'meeting.screenLocalStartedAnnounce': '화면 공유를 시작했습니다.',
   'meeting.screenStoppedAnnounce': '화면 공유가 종료되었습니다.',
   'toast.stoodUpTitle': '자리에서 일어났습니다',
   'toast.stoodUpDetail': '불빛의 도시 탐험을 계속해 보세요!',
