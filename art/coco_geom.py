@@ -158,8 +158,8 @@ LOWER_WALKS = [
     ('Plaza of Memories', -7, 7, 91.5, 95.5, 0.9),
     ('West Passage', -19, -14.5, 73, 87, 0.9),
     ('East Passage', 14.5, 19, 73, 87, 0.9),
-    ('West Stair', -25, -19, 77, 83, 2.7, 0.9, 'x'),
-    ('East Stair', 19, 25, 77, 83, 0.9, 2.7, 'x'),
+    ('West Stair', -25, -19, 77, 83, 2.775, 0.975, 'x'),
+    ('East Stair', 19, 25, 77, 83, 0.975, 2.775, 'x'),
     ('West Lookout', -36, -25, 75.5, 84.5, 2.7),
     ('East Lookout', 25, 36, 75.5, 84.5, 2.7),
     ('Belfry Walk', -31, -27, 84, 99, 2.7),
@@ -271,6 +271,8 @@ def make_materials():
         roughness = spec[2] if len(spec) > 2 else 0.80
         metallic = spec[3] if len(spec) > 3 else 0.0
         mat = bpy.data.materials.get('Coco | ' + name) or bpy.data.materials.new('Coco | ' + name)
+        if hasattr(mat, 'use_nodes') and not mat.use_nodes:
+            mat.use_nodes = True
         col = rgb(hex_color)
         mat.diffuse_color = col
         shader = next(node for node in mat.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
@@ -681,11 +683,28 @@ def frame(x, y, angle):
     return lambda u, v, z: (x + u * c - v * s, y + u * s + v * c, z)
 
 
-def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16):
+def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16, base=None):
     angles = [pi - i * pi / segs for i in range(segs + 1)]
     inner = [(x + rx * cos(t), spring + rz * sin(t)) for t in angles]
     outer = [(x + (rx + width) * cos(t), spring + (rz + width) * sin(t)) for t in angles]
     mesh.strip(point, inner, outer, depth, shade)
+    if base is not None and spring > base + 0.05:
+        p0 = point(0.0, 0.0, 0.0)
+        p1 = point(1.0, 0.0, 0.0)
+        angle = atan2(p1[1] - p0[1], p1[0] - p0[0])
+        leg_h = spring - base
+        use_inst = (
+            mesh.inst_col is not None
+            and mesh.archetypes is not None
+            and shade in mesh.archetypes.arch_columns
+        )
+        for side in (-1, 1):
+            u = x + side * (rx + width * 0.5)
+            lx, ly, lz = point(u, 0.0, base)
+            if use_inst:
+                mesh.spawn(mesh.archetypes.arch_columns[shade], 'ac', (lx, ly, lz), rot_z=angle, scale=(width, depth, leg_h))
+            else:
+                mesh.box(lx, ly, base + leg_h * 0.5, width, depth, leg_h, shade, angle)
 
 
 def fairy_strip(mesh, x0, y0, z0, x1, y1, z1, color='fuchsia', spacing=0.95, bulb_r=0.075):
@@ -712,8 +731,18 @@ def aqueduct(mesh, x, y, end_x, end_y, deck, base, width, spans, theme, glow_tri
     rx, rz = span * 0.43, (deck - spring) * 0.82
     for i in range(spans + 1):
         u = i * span
-        mesh.box(*point(u, 0, (spring + base) / 2), span * 0.17, width * 0.77, spring - base, body, angle)
+        pier_w = span * 0.17
+        pier_d = width * 0.77
+        pier_h = spring - base
+        mesh.box(*point(u, 0, (spring + base) / 2), pier_w, pier_d, pier_h, body, angle)
         mesh.box(*point(u, 0, spring - 0.24), span * 0.22, width * 0.86, 0.28, trim, angle)
+        if pier_h > 0.3:
+            plinth_h = min(1.2, max(0.35, pier_h * 0.16))
+            px, py, pz = point(u, 0, base)
+            if mesh.inst_col is not None and mesh.archetypes is not None and body in mesh.archetypes.pier_plinths:
+                mesh.spawn(mesh.archetypes.pier_plinths[body], 'plinth', (px, py, pz), rot_z=angle, scale=(pier_w, pier_d, plinth_h))
+            else:
+                mesh.box(px, py, base + plinth_h * 0.5, pier_w * 1.34, pier_d * 1.26, plinth_h, trim, angle)
     for i in range(spans):
         u = (i + 0.5) * span
         section = [(u - rx, spring)]
@@ -1224,9 +1253,48 @@ def stairs(mesh, x0, x1, y0, y1, low, high, axis, flip=False, suspended=False):
         thickness = 0.22 if suspended else 0.08
         mesh.box(x, y, h - thickness / 2, w + 0.012, d + 0.012, thickness, 'stone')
         if axis == 'y':
-            mesh.box(x, y - d / 2 + 0.038, h - 0.018, w - 0.12, 0.075, 0.04, 'gold')
+            mesh.box(x, y + (-1 if not flip else 1) * (d / 2 - 0.038), h - 0.018, w - 0.12, 0.075, 0.04, 'gold')
         else:
             mesh.box(x + (-1 if not flip else 1) * (w / 2 - 0.04), y, h - 0.018, 0.08, d - 0.12, 0.04, 'gold')
+    if suspended:
+        xmin, xmax = min(x0, x1), max(x0, x1)
+        ymin, ymax = min(y0, y1), max(y0, y1)
+        z_lo, z_hi = min(low, high), max(low, high)
+        start_z, end_z = (z_hi, z_lo) if flip else (z_lo, z_hi)
+        if axis == 'y':
+            run = ymax - ymin
+            if run > 0.05:
+                beams = (
+                    (xmin, 0.12, -0.30, -0.02),
+                    (xmax, 0.12, -0.30, -0.02),
+                    ((xmin + xmax) / 2, 0.16, -0.34, -0.06),
+                )
+                for bx, bw, bot_off, top_off in beams:
+                    pt = frame(bx, ymin, pi / 2)
+                    mesh.strip(
+                        pt,
+                        [(0, start_z + bot_off), (run, end_z + bot_off)],
+                        [(0, start_z + top_off), (run, end_z + top_off)],
+                        bw,
+                        'basalt',
+                    )
+        else:
+            run = xmax - xmin
+            if run > 0.05:
+                beams = (
+                    (ymin, 0.12, -0.30, -0.02),
+                    (ymax, 0.12, -0.30, -0.02),
+                    ((ymin + ymax) / 2, 0.16, -0.34, -0.06),
+                )
+                for by, bw, bot_off, top_off in beams:
+                    pt = frame(xmin, by, 0.0)
+                    mesh.strip(
+                        pt,
+                        [(0, start_z + bot_off), (run, end_z + bot_off)],
+                        [(0, start_z + top_off), (run, end_z + top_off)],
+                        bw,
+                        'basalt',
+                    )
 
 
 def mirrored(side, x0, x1):
@@ -1245,8 +1313,15 @@ def deck(mesh, name, x0, x1, y0, y1, h, pave=True):
 
 
 def stairway(mesh, name, x0, x1, y0, y1, h0, h1, axis):
-    mesh.layout.walks.append((name, x0, x1, y0, y1, h0, h1, axis))
-    stairs(mesh, x0, x1, y0, y1, min(h0, h1), max(h0, h1), axis, h0 > h1, suspended=True)
+    low, high = min(h0, h1), max(h0, h1)
+    count = max(2, round((high - low) / 0.15))
+    half_riser = 0.5 * (high - low) / count
+    span = abs(x1 - x0) if axis == 'x' else abs(y1 - y0)
+    slope = (high - low) / span if span > 1e-6 else 0.0
+    # Keep single-step landing drop (SWEEP_SPACING * slope + shift) strictly within SWEEP_RISE (0.14 m)
+    shift = min(half_riser, max(0.0, 0.13 - 0.16 * slope))
+    mesh.layout.walks.append((name, x0, x1, y0, y1, round(h0 + shift, 4), round(h1 + shift, 4), axis))
+    stairs(mesh, x0, x1, y0, y1, low, high, axis, h0 > h1, suspended=True)
 
 
 def switchbacks(mesh, name, side, x0, y0, run, base, rise, levels):
@@ -1547,6 +1622,72 @@ def build_rail_post_run_datablock(materials, count, lamp_color, spacing=_RAIL_RU
         m.box(u, 0, 0.48, 0.13, 0.13, 0.96, 'iron')
         if k % 2 == 0:
             m.box(u, 0, 1.03, 0.14, 0.14, 0.14, lamp_color)
+    return m.to_datablock(materials)
+
+
+def build_bridge_truss_datablock(materials):
+    """Unit-normalized underside bridge truss bay (x,y in [-0.5,0.5], z in [-1.0,0.0])."""
+    m = Mesh('Archetype | BridgeTruss')
+    for sy in (-0.45, 0.45):
+        m.box(0.0, sy, -0.06, 1.0, 0.08, 0.12, 'iron')
+        m.box(0.0, sy, -0.94, 1.0, 0.08, 0.12, 'iron')
+        for sx in (-0.46, 0.46):
+            m.box(sx, sy, -0.50, 0.08, 0.08, 0.76, 'iron')
+        m.sloped_beam((-0.44, sy, -0.90), (0.44, sy, -0.10), 0.035, -0.04, 0.08, 'bronze')
+        m.sloped_beam((-0.44, sy, -0.10), (0.44, sy, -0.90), 0.035, -0.04, 0.08, 'bronze')
+    m.box(0.0, 0.0, -0.94, 0.08, 0.82, 0.10, 'iron')
+    return m.to_datablock(materials)
+
+
+def build_bridge_bracket_datablock(materials):
+    """Unit-normalized cantilevered underside support bracket (x in [0,1], y in [-0.5,0.5], z in [-1,0])."""
+    m = Mesh('Archetype | BridgeBracket')
+    for sy in (-0.44, 0.44):
+        m.box(0.50, sy, -0.06, 1.0, 0.09, 0.12, 'iron')
+        m.box(0.06, sy, -0.56, 0.12, 0.09, 0.88, 'iron')
+        m.sloped_beam((0.08, sy, -0.92), (0.94, sy, -0.12), 0.045, -0.05, 0.10, 'bronze')
+    m.box(0.06, 0.0, -0.88, 0.10, 0.80, 0.12, 'iron')
+    return m.to_datablock(materials)
+
+
+def build_arch_column_datablock(materials, shade, trim='gold'):
+    """Unit-normalized grounded arch column (footprint 1x1, z in [0.0, 1.0])."""
+    m = Mesh(f'Archetype | ArchCol_{shade}')
+    m.box(0.0, 0.0, 0.04, 1.22, 1.22, 0.08, trim)
+    m.box(0.0, 0.0, 0.50, 1.0, 1.0, 0.84, shade)
+    m.box(0.0, 0.0, 0.96, 1.18, 1.18, 0.08, trim)
+    return m.to_datablock(materials)
+
+
+def build_pier_plinth_datablock(materials, body, trim):
+    """Unit-normalized widened aqueduct pier base plinth (z in [0.0, 1.0])."""
+    m = Mesh(f'Archetype | PierPlinth_{body}')
+    m.box(0.0, 0.0, 0.275, 1.34, 1.26, 0.55, body)
+    m.box(0.0, 0.0, 0.775, 1.18, 1.14, 0.45, trim)
+    return m.to_datablock(materials)
+
+
+def build_skybridge_hanger_pair_datablock(materials):
+    """Paired vertical sky-bridge hanger rods at v = +-1.35 (z in [0.0, 1.0])."""
+    m = Mesh('Archetype | SkybridgeHangerPair')
+    for sy in (-1.35, 1.35):
+        m.box(0.0, sy, 0.50, 0.14, 0.14, 1.0, 'iron')
+        m.box(0.0, sy, 0.03, 0.24, 0.24, 0.06, 'gold')
+        m.box(0.0, sy, 0.97, 0.24, 0.24, 0.06, 'gold')
+    return m.to_datablock(materials)
+
+
+def build_skybridge_rail_span_datablock(materials, span_len=20.0):
+    """Paired 20m high-altitude sky-bridge side railing span at v = +-1.62."""
+    m = Mesh('Archetype | SkybridgeRailSpan')
+    for sy in (-1.62, 1.62):
+        m.box(span_len * 0.5, sy, 0.93, span_len, 0.12, 0.12, 'bronze')
+        m.box(span_len * 0.5, sy, 0.54, span_len, 0.08, 0.08, 'verdigris')
+        for k in range(4):
+            u = (k + 0.5) * (span_len / 4.0)
+            m.box(u, sy, 0.48, 0.14, 0.14, 0.96, 'iron')
+            if k % 2 == 0:
+                m.box(u, sy, 1.03, 0.16, 0.16, 0.14, 'neon-gold')
     return m.to_datablock(materials)
 
 
@@ -2008,6 +2149,18 @@ class Archetypes:
             n: {c: build_rail_post_run_datablock(materials, n, c) for c in rail_colors}
             for n in (2, 3, 4, 5, 8)
         }
+        self.bridge_truss = build_bridge_truss_datablock(materials)
+        self.bridge_bracket = build_bridge_bracket_datablock(materials)
+        self.arch_columns = {
+            shade: build_arch_column_datablock(materials, shade, trim)
+            for shade, trim in (('iron', 'gold'), ('basalt', 'slate'), ('indigo', 'gold'), ('bronze', 'gold'))
+        }
+        self.pier_plinths = {
+            'wine': build_pier_plinth_datablock(materials, 'wine', 'ochre'),
+            'basalt': build_pier_plinth_datablock(materials, 'basalt', 'slate'),
+        }
+        self.skybridge_hanger_pair = build_skybridge_hanger_pair_datablock(materials)
+        self.skybridge_rail_span = build_skybridge_rail_span_datablock(materials, 20.0)
         self.fountains = {acc: (2.1, build_fountain_datablock(materials, 2.1, acc)) for acc in ('aqua', 'amber', 'fuchsia')}
         self.planter = (1.3, build_planter_datablock(materials, 1.3))
         self.skull_baluster = build_skull_baluster_datablock(materials)

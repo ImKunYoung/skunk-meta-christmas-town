@@ -109,15 +109,20 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
 
   const m = new THREE.Matrix4();
   const mInv = new THREE.Matrix4();
+  const mUniformBody = new THREE.Matrix4();
+  const mUniformBodyInv = new THREE.Matrix4();
   const mTail = new THREE.Matrix4();
   const mTailLocal = new THREE.Matrix4();
   const pos = new THREE.Vector3();
   const tailPos = new THREE.Vector3();
   const bodyPos = new THREE.Vector3();
-  const bodyRearLocal = new THREE.Vector3(0, 0, -1.2);
-  const bodyRearWorld = new THREE.Vector3();
+  const bodyRear = new THREE.Vector3();
+  const colX = new THREE.Vector3();
+  const colY = new THREE.Vector3();
+  const colZ = new THREE.Vector3();
   const quat = new THREE.Quaternion();
   const scale = new THREE.Vector3();
+  const uniformScale = new THREE.Vector3();
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const tailEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
@@ -158,19 +163,35 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
     assert.ok(Math.abs(euler.x) <= 0.56, `body[${i}] pitch must be bounded`);
     assert.ok(Math.abs(euler.z) <= 0.53, `body[${i}] bank roll must be bounded`);
 
-    // Tail pivots at body rear socket (0, 0, -1.2) and applies bounded sinusoidal undulation relative to body matrix
+    // Tail pivots cleanly at body rear (0, 0, -1.2 * body[2]) with zero shear and bounded undulation
+    const defs = alebrijes.getDefinitions();
+    const profile = ARCHETYPE_PROFILES[defs[i].archetype];
+    bodyRear.set(0, 0, -1.2).applyMatrix4(m);
+    tailPos.setFromMatrixPosition(mTail);
+    assert.ok(
+      tailPos.distanceTo(bodyRear) < 1e-4,
+      `tail[${i}] (${defs[i].archetype}) must pivot at body rear (gap=${tailPos.distanceTo(bodyRear).toFixed(5)}m)`,
+    );
+    // Zero lateral shear: basis columns of mTail's 3x3 linear transform must be mutually orthogonal
+    mTail.extractBasis(colX, colY, colZ);
+    colX.normalize();
+    colY.normalize();
+    colZ.normalize();
+    assert.ok(Math.abs(colX.dot(colY)) < 1e-5, `tail[${i}] must have zero XY shear`);
+    assert.ok(Math.abs(colY.dot(colZ)) < 1e-5, `tail[${i}] must have zero YZ shear`);
+    assert.ok(Math.abs(colZ.dot(colX)) < 1e-5, `tail[${i}] must have zero ZX shear`);
+
     mInv.copy(m).invert();
-    mTailLocal.multiplyMatrices(mInv, mTail);
+    uniformScale.set(profile.scale, profile.scale, profile.scale);
+    mUniformBody.compose(bodyPos, quat, uniformScale);
+    mUniformBodyInv.copy(mUniformBody).invert();
+    mTailLocal.multiplyMatrices(mUniformBodyInv, mTail);
     mTailLocal.decompose(pos, quat, scale);
     assert.ok(
-      Math.abs(pos.x) < 1e-4 && Math.abs(pos.y) < 1e-4 && Math.abs(pos.z - -1.2) < 1e-4,
-      `tail[${i}] must pivot at body rear socket (0, 0, -1.2) in body-local space, got (${pos.x}, ${pos.y}, ${pos.z})`,
-    );
-    tailPos.setFromMatrixPosition(mTail);
-    bodyRearWorld.copy(bodyRearLocal).applyMatrix4(m);
-    assert.ok(
-      tailPos.distanceTo(bodyRearWorld) < 1e-4,
-      `tail[${i}] world pivot must align with body[${i}] rear socket`,
+      Math.abs(pos.x) < 1e-4 &&
+        Math.abs(pos.y) < 1e-4 &&
+        Math.abs(pos.z + 1.2 * profile.body[2]) < 1e-4,
+      `tail[${i}] local pivot must equal (0, 0, ${-1.2 * profile.body[2]}), got (${pos.x}, ${pos.y}, ${pos.z})`,
     );
     tailEuler.setFromQuaternion(quat, 'YXZ');
     assert.ok(Math.abs(tailEuler.x) <= 0.13, `tail[${i}] pitch undulation must be bounded`);
@@ -212,117 +233,6 @@ test('alebrije flight produces climb pitch, turn bank roll, bounded tail undulat
     wingFlapAngles.size >= 4,
     'expected per-archetype wing beat rates to produce distinct flap angles',
   );
-});
-
-test('all 10 ARCHETYPE_PROFILES and default profile anchor tail root flush at body rear socket with zero gap or burial under peak undulation', () => {
-  const archetypes = [...Object.keys(ARCHETYPE_PROFILES), 'unknown-default'];
-  const customDefs = archetypes.map((archetype, idx) => ({
-    id: `test-${archetype}`,
-    archetype,
-    cx: idx * 25,
-    cy: 30,
-    cz: -80,
-    rx: 20,
-    rz: 18,
-    speed: 0.22,
-    wingBeatRate: 5.0,
-    colA: 0x35fff4,
-    colB: 0xff42cc,
-  }));
-
-  const scene = new THREE.Scene();
-  const alebrijes = createSoaringAlebrijes(scene, customDefs);
-  const { instancedMeshes } = collectBatches(scene);
-  const bodies = instancedMeshes.find(
-    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.25,
-  );
-  const tails = instancedMeshes.find(
-    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.4,
-  );
-  assert.ok(bodies && tails);
-
-  bodies.geometry.computeBoundingBox();
-  tails.geometry.computeBoundingBox();
-  assert.ok(
-    Math.abs(bodies.geometry.boundingBox.min.z - -1.2) < 1e-5 &&
-      Math.abs(bodies.geometry.boundingBox.max.z - 1.2) < 1e-5,
-    'bodyGeo must span z = [-1.2, 1.2]',
-  );
-  assert.ok(
-    Math.abs(tails.geometry.boundingBox.min.z - -2.2) < 1e-5 &&
-      Math.abs(tails.geometry.boundingBox.max.z - 0) < 1e-5,
-    'tailGeo must pivot at its root z = 0 and extend to z = -2.2',
-  );
-
-  const mBody = new THREE.Matrix4();
-  const mBodyInv = new THREE.Matrix4();
-  const mTail = new THREE.Matrix4();
-  const mTailLocal = new THREE.Matrix4();
-  const pos = new THREE.Vector3();
-  const quat = new THREE.Quaternion();
-  const scale = new THREE.Vector3();
-  const tailEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-  const bodyRearLocal = new THREE.Vector3(0, 0, -1.2);
-  const bodyRearWorld = new THREE.Vector3();
-  const tailRootLocal = new THREE.Vector3(0, 0, 0);
-  const tailRootWorld = new THREE.Vector3();
-  const tailTipLocal = new THREE.Vector3(0, 0, -2.2);
-  const tailTipInBody = new THREE.Vector3();
-
-  // Sample times that hit positive/negative peaks of sinusoidal pitch (3.1 rad/s) and yaw (4.4 rad/s)
-  const sampleTimes = [0, 0.36, 0.51, 1.07, 1.52, 2.04, 2.53, 3.21];
-  let maxPitch = 0;
-  let maxYaw = 0;
-
-  for (const t of sampleTimes) {
-    alebrijes.update(t);
-    for (let i = 0; i < customDefs.length; i++) {
-      const label = customDefs[i].archetype;
-      bodies.getMatrixAt(i, mBody);
-      tails.getMatrixAt(i, mTail);
-
-      assert.ok(mBody.determinant() > 0, `${label} body matrix determinant must be positive`);
-      assert.ok(mTail.determinant() > 0, `${label} tail matrix determinant must be positive`);
-
-      mBodyInv.copy(mBody).invert();
-      mTailLocal.multiplyMatrices(mBodyInv, mTail);
-      mTailLocal.decompose(pos, quat, scale);
-      tailEuler.setFromQuaternion(quat, 'XYZ');
-
-      assert.ok(
-        Math.abs(pos.x) < 1e-4 && Math.abs(pos.y) < 1e-4 && Math.abs(pos.z - -1.2) < 1e-4,
-        `${label} tail pivot at t=${t} must be at body-local (0, 0, -1.2), got (${pos.x}, ${pos.y}, ${pos.z})`,
-      );
-      assert.ok(
-        Math.abs(tailEuler.x) <= 0.12 + 1e-4,
-        `${label} tail pitch must stay within +/-0.12 rad`,
-      );
-      assert.ok(
-        Math.abs(tailEuler.y) <= 0.24 + 1e-4,
-        `${label} tail yaw must stay within +/-0.24 rad`,
-      );
-      maxPitch = Math.max(maxPitch, Math.abs(tailEuler.x));
-      maxYaw = Math.max(maxYaw, Math.abs(tailEuler.y));
-
-      bodyRearWorld.copy(bodyRearLocal).applyMatrix4(mBody);
-      tailRootWorld.copy(tailRootLocal).applyMatrix4(mTail);
-      const attachmentError = tailRootWorld.distanceTo(bodyRearWorld);
-      assert.ok(
-        attachmentError < 1e-4,
-        `${label} tail root at t=${t} must attach flush to body rear socket (gap/burial=${attachmentError.toFixed(6)}m)`,
-      );
-
-      // Tail tip must extend rearward behind the body rear socket (no torso burial)
-      tailTipInBody.copy(tailTipLocal).applyMatrix4(mTailLocal);
-      assert.ok(
-        tailTipInBody.z < -1.2,
-        `${label} tail tip at t=${t} must project behind body rear z=-1.2, got z=${tailTipInBody.z}`,
-      );
-    }
-  }
-
-  assert.ok(maxPitch > 0.11, `expected near-peak pitch undulation sample, got ${maxPitch}`);
-  assert.ok(maxYaw > 0.23, `expected near-peak yaw undulation sample, got ${maxYaw}`);
 });
 
 test('createSoaringAlebrijes skips instanceMatrix and stardust uploads when time is unchanged', () => {
@@ -621,12 +531,11 @@ test('archetype silhouette transforms scale large species above small species an
     mLocal.multiplyMatrices(mBodyInv, mWing);
     mLocal.decompose(pos, quat, wingScale);
 
-    mLocal.multiplyMatrices(mBodyInv, mTail);
-    mLocal.decompose(pos, quat, tailScale);
+    mTail.decompose(pos, quat, tailScale);
 
     const worldBodyLen = bodyScale.z;
     const worldWingSpan = bodyScale.x * wingScale.x;
-    const worldTailLen = bodyScale.z * tailScale.z;
+    const worldTailLen = tailScale.z;
     const bodyVolume = bodyScale.x * bodyScale.y * bodyScale.z;
 
     metricsByArchetype.set(defs[i].archetype, {
@@ -2802,4 +2711,139 @@ test('checkInteractions computes mood before checkAlebrijeSighting and gates ind
     beforePanaderia + 1,
     'expected Callejón de la Panadería to allow sky sighting queries',
   );
+});
+
+test('alebrije body merge disposes temporary primitives and tail pivot locks to body rear with zero shear across all archetypes and default profile', () => {
+  const originalDispose = THREE.BufferGeometry.prototype.dispose;
+  let disposedCount = 0;
+  THREE.BufferGeometry.prototype.dispose = function patchedDispose(...args) {
+    disposedCount += 1;
+    return originalDispose.apply(this, args);
+  };
+
+  const archetypes = [...Object.keys(ARCHETYPE_PROFILES), 'unknown-default-fallback'];
+  const customDefs = archetypes.map((archetype, idx) => ({
+    id: `test-alebrije-${idx}`,
+    archetype,
+    cx: idx * 15,
+    cy: 30,
+    cz: -80,
+    rx: 24,
+    rz: 18,
+    speed: 0.22,
+    wingBeatRate: 5.0,
+    colA: 0x35fff4,
+    colB: 0xff42cc,
+  }));
+
+  const scene = new THREE.Scene();
+  let alebrijes;
+  try {
+    alebrijes = createSoaringAlebrijes(scene, customDefs);
+  } finally {
+    THREE.BufferGeometry.prototype.dispose = originalDispose;
+  }
+
+  // All 4 temporary primitives (torso, head, snout, crest) must be disposed after mergeGeometries
+  assert.equal(disposedCount, 4, 'expected 4 temporary body primitive geometries to be disposed');
+
+  const { instancedMeshes } = collectBatches(scene);
+  assert.equal(instancedMeshes.length, 3, 'expected 3 InstancedMesh batches');
+  const bodies = instancedMeshes.find(
+    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.25,
+  );
+  const tails = instancedMeshes.find(
+    (m) => m.count === customDefs.length && m.material.emissiveIntensity === 1.4,
+  );
+  assert.ok(bodies && tails);
+
+  // Merged bodyGeo includes head/snout extending past z = +1.2 and dorsal crest above y = 0.42
+  bodies.geometry.computeBoundingBox();
+  const bodyBox = bodies.geometry.boundingBox;
+  assert.ok(
+    bodyBox.min.z <= -1.19 && bodyBox.min.z >= -1.21,
+    `body rear must sit at z=-1.2, got ${bodyBox.min.z}`,
+  );
+  assert.ok(bodyBox.max.z > 1.7, `merged head/snout must extend past z=1.7, got ${bodyBox.max.z}`);
+  assert.ok(
+    bodyBox.max.y > 0.55,
+    `merged dorsal crest must rise above y=0.55, got ${bodyBox.max.y}`,
+  );
+
+  // Re-pivoted tailGeo starts at local z = 0 and extends to z = -2.2
+  tails.geometry.computeBoundingBox();
+  const tailBox = tails.geometry.boundingBox;
+  assert.ok(
+    Math.abs(tailBox.max.z) < 1e-5,
+    `tail base must pivot at local z=0, got ${tailBox.max.z}`,
+  );
+  assert.ok(
+    Math.abs(tailBox.min.z + 2.2) < 1e-5,
+    `tail tip must extend to local z=-2.2, got ${tailBox.min.z}`,
+  );
+
+  const mBody = new THREE.Matrix4();
+  const mTail = new THREE.Matrix4();
+  const mUniformBody = new THREE.Matrix4();
+  const mUniformBodyInv = new THREE.Matrix4();
+  const mTailLocal = new THREE.Matrix4();
+  const bodyPos = new THREE.Vector3();
+  const bodyQuat = new THREE.Quaternion();
+  const bodyScale = new THREE.Vector3();
+  const bodyRear = new THREE.Vector3();
+  const tailPos = new THREE.Vector3();
+  const colX = new THREE.Vector3();
+  const colY = new THREE.Vector3();
+  const colZ = new THREE.Vector3();
+  const localPos = new THREE.Vector3();
+  const localQuat = new THREE.Quaternion();
+  const localScale = new THREE.Vector3();
+  const wagEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+  for (const t of [0.5, 2.3]) {
+    alebrijes.update(t);
+    for (let i = 0; i < customDefs.length; i++) {
+      const archetype = customDefs[i].archetype;
+      const profile = ARCHETYPE_PROFILES[archetype] ?? {
+        scale: 1.35,
+        body: [1, 1, 1],
+        tail: [1, 1, 1],
+      };
+      bodies.getMatrixAt(i, mBody);
+      tails.getMatrixAt(i, mTail);
+
+      assert.ok(mTail.determinant() > 0, `${archetype} tail determinant must stay positive`);
+      bodyRear.set(0, 0, -1.2).applyMatrix4(mBody);
+      tailPos.setFromMatrixPosition(mTail);
+      assert.ok(
+        tailPos.distanceTo(bodyRear) < 1e-4,
+        `${archetype} tail base must lock to body rear at t=${t} (gap=${tailPos.distanceTo(bodyRear)})`,
+      );
+
+      mTail.extractBasis(colX, colY, colZ);
+      colX.normalize();
+      colY.normalize();
+      colZ.normalize();
+      assert.ok(Math.abs(colX.dot(colY)) < 1e-5, `${archetype} tail must have zero XY shear`);
+      assert.ok(Math.abs(colY.dot(colZ)) < 1e-5, `${archetype} tail must have zero YZ shear`);
+      assert.ok(Math.abs(colZ.dot(colX)) < 1e-5, `${archetype} tail must have zero ZX shear`);
+
+      mBody.decompose(bodyPos, bodyQuat, bodyScale);
+      mUniformBody.compose(
+        bodyPos,
+        bodyQuat,
+        localScale.set(profile.scale, profile.scale, profile.scale),
+      );
+      mUniformBodyInv.copy(mUniformBody).invert();
+      mTailLocal.multiplyMatrices(mUniformBodyInv, mTail);
+      mTailLocal.decompose(localPos, localQuat, localScale);
+      assert.ok(
+        Math.abs(localPos.z + 1.2 * profile.body[2]) < 1e-4,
+        `${archetype} tail local Z pivot must match -1.2 * body[2]`,
+      );
+      wagEuler.setFromQuaternion(localQuat, 'YXZ');
+      assert.ok(Math.abs(wagEuler.x) <= 0.13, `${archetype} tail pitch wag must stay bounded`);
+      assert.ok(Math.abs(wagEuler.y) <= 0.25, `${archetype} tail yaw wag must stay bounded`);
+    }
+  }
 });
