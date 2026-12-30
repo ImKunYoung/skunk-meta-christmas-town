@@ -37,6 +37,7 @@ import {
   createSkyLanterns,
   createWonderlandFireflies,
 } from './particles.js';
+import { expSmoothingFactor } from './smoothing.js';
 import {
   applyObjectTextureFiltering,
   clampAnisotropy,
@@ -2280,7 +2281,7 @@ export function createWorld(canvas, names, initialGraphics) {
         screens.setViewer(player);
         const { x, north, floor } = player;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
-        eyeHeight += (goalEye - eyeHeight) * Math.min(1, dt * 7);
+        eyeHeight += (goalEye - eyeHeight) * expSmoothingFactor(dt, 7);
         const eye = floor + eyeHeight;
         const targetBlend = cameraMode === 'third-person' ? 1 : 0;
         cameraBlend += (targetBlend - cameraBlend) * (1 - Math.exp(-dt * 9));
@@ -2378,7 +2379,7 @@ export function createWorld(canvas, names, initialGraphics) {
           accentLight.position.copy(accentGoal);
           hadPlayer = true;
         } else {
-          accentLight.position.lerp(accentGoal, Math.min(1, dt * 3));
+          accentLight.position.lerp(accentGoal, expSmoothingFactor(dt, 3));
         }
       } else {
         hadPlayer = false;
@@ -2398,7 +2399,7 @@ export function createWorld(canvas, names, initialGraphics) {
       const moodColor =
         targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
       const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
-      const fogStep = Math.min(1, dt * 3.5);
+      const fogStep = expSmoothingFactor(dt, 3.5);
       scene.fog.color.lerp(moodColor, fogStep);
       scene.fog.density += (moodDensity - scene.fog.density) * fogStep;
       syncCameraMatrix();
