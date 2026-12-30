@@ -1617,6 +1617,7 @@ export function createHudSession(bridge) {
             applyStaticLocale,
             getSelf: () => self,
             getWorld: () => world,
+            isRiding: () => Boolean(riding),
             getPhotoMode: () => photoMode,
             setPhotoMode,
             getPhotoZoomFov: () => photoZoomFov,
@@ -3917,6 +3918,13 @@ export function createHudSession(bridge) {
     if (!reaction || !self || !Number.isFinite(self.x + self.north + reaction.x + reaction.north)) {
       return false;
     }
+    if (!riding) {
+      const listenerFloor = Number.isFinite(self.floor) ? self.floor : 0;
+      const regionName = regionAt(self.x, self.north, listenerFloor)?.[0] ?? place ?? '';
+      if (isEnclosedLocation({ regionName })) {
+        return false;
+      }
+    }
     const dx = reaction.x - self.x;
     const dn = reaction.north - self.north;
     const horiz = Math.hypot(dx, dn);
@@ -4292,6 +4300,7 @@ export function createHudSession(bridge) {
           x,
           north,
           floor,
+          enclosed: typeof riding !== 'undefined' && riding ? false : undefined,
           yaw: world.yaw,
           pitch: world.pitch,
           spottedIds: spottedAlebrijes,

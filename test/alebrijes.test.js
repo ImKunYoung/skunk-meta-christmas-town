@@ -1273,7 +1273,10 @@ test('60-second alebrije_swoop simulation reaches all alebrijes including easter
 
 test('querySighting uses orbit-aware overhead threshold from resolveAlebrijeGroundPoint waypoints while preserving explicit overheadDist overrides', () => {
   const scene = new THREE.Scene();
-  const alebrijes = createSoaringAlebrijes(scene);
+  const alebrijes = createSoaringAlebrijes(scene, district.alebrijes, {
+    regionAt: () => ['Plaza of Memories'],
+    clipSegment: () => 1,
+  });
   alebrijes.update(2.5);
 
   for (const al of district.alebrijes) {
@@ -1321,11 +1324,11 @@ test('querySighting with requireLook enforces camera cone checks and disables ov
   const targetDef = defs[0];
   const otherIds = new Set(defs.filter((d) => d.id !== targetDef.id).map((d) => d.id));
 
-  // Locate current world position of targetDef via ambient overhead query
+  // Locate current world position of targetDef via ambient overhead query from standable Plaza of Memories ground
   const ambient = alebrijes.querySighting({
     x: targetDef.cx,
-    north: -targetDef.cz,
-    floor: 0,
+    north: -targetDef.cz - 6,
+    floor: 0.9,
     spottedIds: otherIds,
   });
   assert.equal(ambient?.id, targetDef.id);
@@ -2067,7 +2070,11 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   const swoopCalls = [];
   const chimeCalls = [];
   const sandbox = {
-    self: { id: 'me', x: 0, north: 78, floor: 0 },
+    self: { id: 'me', x: 0, north: 78, floor: 0.9 },
+    riding: null,
+    place: 'Plaza of Memories',
+    regionAt,
+    isEnclosedLocation,
     world: { yaw: 0 },
     cocoAudio: {
       playAlebrijeSwoop: (pan, archetype, gainScale) =>
@@ -2232,6 +2239,108 @@ test('hud-session playAlebrijeEmoteAudio routes swoops and stardust bursts to pa
   assert.match(
     hudSrc,
     /const reaction = world\.triggerEmote\(packet\.id,\s*packet\.emote,\s*others\.get\(packet\.id\)\);\s*playAlebrijeEmoteAudio\(reaction,\s*true\);/,
+  );
+
+  // Enclosed listeners (caves, tunnels, gyms, shops, casas) stay silent for both local and remote reactions
+  const enclosedRegions = new Map();
+  for (const w of district.walks) {
+    if (isEnclosedLocation({ regionName: w[0] }) && !enclosedRegions.has(w[0])) {
+      enclosedRegions.set(w[0], {
+        x: (w[1] + w[2]) / 2,
+        north: (w[3] + w[4]) / 2,
+        floor: w[5],
+      });
+    }
+  }
+  assert.ok(
+    enclosedRegions.size >= 38,
+    `expected >= 38 enclosed walk regions, got ${enclosedRegions.size}`,
+  );
+  const swoopsBeforeIndoor = swoopCalls.length;
+  const chimesBeforeIndoor = chimeCalls.length;
+  for (const [name, pt] of enclosedRegions) {
+    sandbox.self = { id: 'me', x: pt.x, north: pt.north, floor: pt.floor };
+    sandbox.place = name;
+    sandbox.riding = null;
+    assert.equal(
+      playAlebrijeEmoteAudio(
+        {
+          id: 'alebrije-plaza-jaguar',
+          type: 'swoop',
+          archetype: 'jaguar',
+          x: pt.x + 5,
+          north: pt.north,
+        },
+        true,
+      ),
+      false,
+      `remote swoop audio must stay silent inside ${name}`,
+    );
+    assert.equal(
+      playAlebrijeEmoteAudio(
+        {
+          id: 'alebrije-plaza-jaguar',
+          type: 'stardust',
+          archetype: 'jaguar',
+          x: pt.x + 5,
+          north: pt.north,
+        },
+        false,
+      ),
+      false,
+      `local stardust audio must stay silent inside ${name}`,
+    );
+  }
+  assert.equal(swoopCalls.length, swoopsBeforeIndoor);
+  assert.equal(chimeCalls.length, chimesBeforeIndoor);
+
+  // Outdoor Callejón de la Panadería and open-air transit rides keep emote audio active
+  const panaderia = district.quads.find((q) => q[0] === 'Callejón de la Panadería');
+  assert.ok(panaderia);
+  sandbox.self = {
+    id: 'me',
+    x: (panaderia[1] + panaderia[3] + panaderia[5] + panaderia[7]) / 4,
+    north: (panaderia[2] + panaderia[4] + panaderia[6] + panaderia[8]) / 4,
+    floor: (panaderia[9] + panaderia[10]) / 2,
+  };
+  sandbox.place = 'Callejón de la Panadería';
+  sandbox.riding = null;
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-plaza-jaguar',
+        type: 'swoop',
+        archetype: 'jaguar',
+        x: sandbox.self.x + 10,
+        north: sandbox.self.north,
+      },
+      true,
+    ),
+    true,
+    'outdoor Callejón de la Panadería must still play emote audio',
+  );
+  // Open-air trolley riding above an enclosed shop must still play emote audio
+  const sampleEnclosed = enclosedRegions.values().next().value;
+  sandbox.self = {
+    id: 'me',
+    x: sampleEnclosed.x,
+    north: sampleEnclosed.north,
+    floor: sampleEnclosed.floor + 10,
+  };
+  sandbox.riding = { vehicle: 'trolley' };
+  assert.equal(
+    playAlebrijeEmoteAudio(
+      {
+        id: 'alebrije-plaza-jaguar',
+        type: 'stardust',
+        archetype: 'owl',
+        x: sandbox.self.x + 8,
+        north: sandbox.self.north,
+      },
+      true,
+    ),
+    true,
+    'transit rides must still play alebrije emote audio',
   );
 });
 
@@ -2846,4 +2955,290 @@ test('alebrije body merge disposes temporary primitives and tail pivot locks to 
       assert.ok(Math.abs(wagEuler.y) <= 0.25, `${archetype} tail yaw wag must stay bounded`);
     }
   }
+});
+
+test('querySighting and reactToEmote reject all 38 enclosed walk regions and 40 enclosed spots without consuming swoop slots or cooldowns', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  alebrijes.update(2.0);
+
+  const enclosedWalkRegions = new Map();
+  for (const w of district.walks) {
+    if (isEnclosedLocation({ regionName: w[0] }) && !enclosedWalkRegions.has(w[0])) {
+      enclosedWalkRegions.set(w[0], {
+        x: (w[1] + w[2]) / 2,
+        north: (w[3] + w[4]) / 2,
+        floor: w[5],
+      });
+    }
+  }
+  assert.ok(
+    enclosedWalkRegions.size >= 38,
+    `expected at least 38 enclosed walk regions, got ${enclosedWalkRegions.size}`,
+  );
+
+  const interiorRegionSet = new Set();
+  for (const pt of district.interiors) {
+    const [x, north, floor] = Array.isArray(pt) ? pt : [pt.x, pt.north, pt.floor];
+    const name = regionAt(x, north, floor)?.[0];
+    if (name && name !== 'Estación Central') interiorRegionSet.add(name);
+  }
+  const enclosedSpots = district.spots.filter((s) => {
+    const reg = regionAt(s.x, s.north, s.floor)?.[0] ?? '';
+    return (
+      interiorRegionSet.has(reg) || s.kind === 'cave' || s.kind === 'tunnel' || s.kind === 'fitness'
+    );
+  });
+  assert.equal(enclosedSpots.length, 40, 'expected 40 strictly enclosed/underground spots');
+
+  const uniforms = alebrijes.stardust.points.material.uniforms;
+  const getActiveSwoopCount = () =>
+    [
+      uniforms.uSwoop0Meta.value.x,
+      uniforms.uSwoop1Meta.value.x,
+      uniforms.uSwoop2Meta.value.x,
+      uniforms.uSwoop3Meta.value.x,
+    ].filter((idx) => idx >= 0).length;
+
+  for (const [name, pt] of enclosedWalkRegions) {
+    assert.equal(
+      alebrijes.querySighting({ x: pt.x, north: pt.north, floor: pt.floor, overheadDist: 200 }),
+      null,
+      `querySighting must return null inside enclosed walk region "${name}"`,
+    );
+    assert.equal(
+      alebrijes.reactToEmote('wave', pt.x, pt.north, pt.floor, { actorId: 'indoor-actor' }),
+      null,
+      `reactToEmote(wave) must return null inside enclosed walk region "${name}"`,
+    );
+    assert.equal(
+      alebrijes.reactToEmote('clap', pt.x, pt.north, pt.floor, { actorId: 'indoor-actor' }),
+      null,
+      `reactToEmote(clap) must return null inside enclosed walk region "${name}"`,
+    );
+  }
+
+  for (const spot of enclosedSpots) {
+    assert.equal(
+      alebrijes.querySighting({
+        x: spot.x,
+        north: spot.north,
+        floor: spot.floor,
+        overheadDist: 200,
+      }),
+      null,
+      `querySighting must return null inside enclosed spot "${spot.id}"`,
+    );
+    assert.equal(
+      alebrijes.reactToEmote('cheer', spot.x, spot.north, spot.floor, { actorId: 'indoor-actor' }),
+      null,
+      `reactToEmote(cheer) must return null inside enclosed spot "${spot.id}"`,
+    );
+  }
+
+  assert.equal(
+    getActiveSwoopCount(),
+    0,
+    'indoor emotes must not occupy any of the 4 shared MAX_SWOOP_SLOTS',
+  );
+
+  // Same actor immediately emoting outdoors must succeed (proving indoor emotes did not consume actor or alebrije cooldowns)
+  const plaza = district.alebrijes[0];
+  const outdoorReaction = alebrijes.reactToEmote('wave', plaza.cx, -plaza.cz - 6, 0.9, {
+    actorId: 'indoor-actor',
+  });
+  assert.equal(
+    outdoorReaction?.type,
+    'swoop',
+    'same actor emoting outdoors right after indoor emotes must still trigger a swoop',
+  );
+  assert.equal(getActiveSwoopCount(), 1);
+});
+
+test('querySighting enforces clipSegment line-of-sight occlusion, viewer doorway enclosure, and outdoor/transit parity', () => {
+  const twoDefs = [
+    {
+      id: 'al-near',
+      archetype: 'jaguar',
+      cx: 0,
+      cy: 24,
+      cz: -80,
+      rx: 0,
+      rz: 0,
+      speed: 0,
+      wingBeatRate: 4.5,
+      colA: 0x35fff4,
+      colB: 0xff42cc,
+    },
+    {
+      id: 'al-far',
+      archetype: 'owl',
+      cx: 0,
+      cy: 28,
+      cz: -100,
+      rx: 0,
+      rz: 0,
+      speed: 0,
+      wingBeatRate: 4.2,
+      colA: 0xc8ff35,
+      colB: 0x45f2ff,
+    },
+  ];
+  const scene = new THREE.Scene();
+  const clipCalls = [];
+  const alebrijes = createSoaringAlebrijes(scene, twoDefs, {
+    regionAt: (x) => (x < -10 ? ['Lantern Street Shop'] : ['Plaza of Memories']),
+    clipSegment: (x0, n0, y0, x1, n1, y1) => {
+      clipCalls.push({ x0, n0, y0, x1, n1, y1 });
+      // Block sightline to al-near (north = 80), leave al-far (north = 100) unobstructed
+      return Math.abs(n1 - 80) < 1 ? 0.35 : 1;
+    },
+  });
+  alebrijes.update(1.0);
+
+  // Closer alebrije is occluded by a wall/cliff -> skips al-near and returns unobstructed al-far
+  const unoccluded = alebrijes.querySighting({
+    x: 0,
+    north: 60,
+    floor: 0,
+    yaw: 0,
+    pitch: 0.55,
+    minCosAngle: 0.5,
+    requireLook: true,
+  });
+  assert.equal(
+    unoccluded?.id,
+    'al-far',
+    'occluded closer alebrije must be skipped for unobstructed farther target',
+  );
+  assert.equal(clipCalls.length, 2);
+
+  // Doorway selfie-orbit bypass prevention: camera outdoors (x = 0) while viewer is indoors (viewerX = -15)
+  clipCalls.length = 0;
+  const doorwayBlocked = alebrijes.querySighting({
+    x: 0,
+    north: 60,
+    floor: 0,
+    viewerX: -15,
+    viewerNorth: 60,
+    viewerFloor: 0,
+    yaw: 0,
+    pitch: 0.55,
+    minCosAngle: 0.5,
+    requireLook: true,
+  });
+  assert.equal(
+    doorwayBlocked,
+    null,
+    'indoor viewer must suppress sighting even when camera is offset outdoors',
+  );
+  assert.equal(
+    clipCalls.length,
+    0,
+    'enclosure check must short-circuit before running clipSegment',
+  );
+
+  // Explicit enclosed: false (open-air transit) allows sighting above enclosed regions while still running clipSegment
+  const transitSighting = alebrijes.querySighting({
+    x: -15,
+    north: 60,
+    floor: 12,
+    enclosed: false,
+    yaw: 0.35,
+    pitch: 0.3,
+    minCosAngle: 0.5,
+    requireLook: true,
+  });
+  assert.equal(transitSighting?.id, 'al-far');
+  assert.ok(clipCalls.length > 0, 'open-air transit sighting must still check line of sight');
+
+  // Real district outdoor Callejón de la Panadería continues to log unobstructed sightings
+  const realScene = new THREE.Scene();
+  const realAlebrijes = createSoaringAlebrijes(realScene);
+  realAlebrijes.update(2.0);
+  const plaza = district.alebrijes[0];
+  const plazaSighting = realAlebrijes.querySighting({
+    x: plaza.cx,
+    north: -plaza.cz - 6,
+    floor: 0.9,
+  });
+  assert.equal(
+    plazaSighting?.id,
+    plaza.id,
+    'outdoor Plaza of Memories must continue logging sightings',
+  );
+});
+
+test('world.js triggerLocalEmote and triggerEmote still return npcReaction indoors when alebrijes.reactToEmote returns null', async () => {
+  const vm = await import('node:vm');
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const localMatch = worldSrc.match(
+    /triggerLocalEmote\(emote, origin = null\)\s*\{[\s\S]*?\n {4}\},/,
+  );
+  const remoteMatch = worldSrc.match(
+    /triggerEmote\(id, emote, origin = null\)\s*\{[\s\S]*?\n {4}\},/,
+  );
+  assert.ok(localMatch, 'expected triggerLocalEmote in src/world.js');
+  assert.ok(remoteMatch, 'expected triggerEmote in src/world.js');
+
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  alebrijes.update(2.0);
+
+  const gymSpot = district.spots.find((s) => s.kind === 'fitness');
+  assert.ok(gymSpot, 'expected fitness gym spot in district.json');
+
+  const mockNpcReaction = {
+    id: 'npc-coach',
+    soundKind: 'coach',
+    x: gymSpot.x + 1,
+    north: gymSpot.north,
+    floor: gymSpot.floor,
+  };
+  let npcCalls = 0;
+  const sandbox = {
+    characters: { triggerLocalEmote: () => {}, triggerEmote: () => {} },
+    npcSystem: {
+      reactToEmote: () => {
+        npcCalls += 1;
+        return 1;
+      },
+      getLastEmoteReaction: () => mockNpcReaction,
+    },
+    alebrijes,
+    riding: false,
+    reducedMotionActive: false,
+    voiceRangeState: { reducedMotion: false },
+    Number,
+  };
+
+  const api = vm.runInNewContext(`({ ${localMatch[0]}\n${remoteMatch[0]} })`, sandbox);
+
+  const localRes = api.triggerLocalEmote('wave', {
+    id: 'local-1',
+    x: gymSpot.x,
+    north: gymSpot.north,
+    floor: gymSpot.floor,
+  });
+  assert.equal(localRes?.npcReaction, mockNpcReaction);
+  assert.equal(localRes?.type, undefined);
+  assert.equal(npcCalls, 1);
+
+  const remoteRes = api.triggerEmote('peer-2', 'cheer', {
+    x: gymSpot.x,
+    north: gymSpot.north,
+    floor: gymSpot.floor,
+  });
+  assert.equal(remoteRes?.npcReaction, mockNpcReaction);
+  assert.equal(remoteRes?.type, undefined);
+  assert.equal(npcCalls, 2);
+
+  const uniforms = alebrijes.stardust.points.material.uniforms;
+  const activeSwoops = [
+    uniforms.uSwoop0Meta.value.x,
+    uniforms.uSwoop1Meta.value.x,
+    uniforms.uSwoop2Meta.value.x,
+    uniforms.uSwoop3Meta.value.x,
+  ].filter((idx) => idx >= 0).length;
+  assert.equal(activeSwoops, 0, 'indoor world emotes must claim 0 alebrije swoop slots');
 });

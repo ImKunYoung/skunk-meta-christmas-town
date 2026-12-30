@@ -2040,6 +2040,7 @@ export function createWorld(canvas, names, initialGraphics) {
           alebrijes?.reactToEmote?.(emote, origin.x, origin.north, origin.floor, {
             actorId: origin.id ?? 'local',
             reducedMotion: reducedMotionActive || voiceRangeState.reducedMotion,
+            enclosed: riding ? false : undefined,
           }) ?? null;
         if (alebrijeReaction) {
           return npcReaction ? { ...alebrijeReaction, npcReaction } : alebrijeReaction;
