@@ -31,6 +31,7 @@ import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
 import {
+  ADDITIVE_FOG_FRAGMENT_GLSL,
   createFireworks,
   createFountainSparkles,
   createSkyLanterns,
@@ -1018,8 +1019,9 @@ export function driftingPetals() {
   geo.setAttribute('position', new THREE.BufferAttribute(points, 3));
   geo.setAttribute('seed', new THREE.BufferAttribute(seeds, 1));
   const material = new THREE.ShaderMaterial({
-    uniforms: { elapsed: { value: 0 } },
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { elapsed: { value: 0 } }]),
     vertexShader: `uniform float elapsed; attribute float seed; varying float tint, opacity;
+#include <fog_pars_vertex>
       void main() {
         vec3 p = position;
         p.x += sin(elapsed*.73+seed*32.4)*.45;
@@ -1033,17 +1035,23 @@ export function driftingPetals() {
           opacity = .36+sin(elapsed*.91+seed*27.)*.18;
         }
         tint = seed;
-        vec4 view = modelViewMatrix * vec4(p,1.);
-        gl_Position = projectionMatrix * view;
-        gl_PointSize = clamp(120. * (.52 + seed*.72) / -view.z, 1.2, 10.);
+        vec4 mvPosition = modelViewMatrix * vec4(p,1.);
+        gl_Position = projectionMatrix * mvPosition;
+        gl_PointSize = clamp(120. * (.52 + seed*.72) / max(0.001, -mvPosition.z), 1.2, 10.);
+        #include <fog_vertex>
       }`,
-    fragmentShader: `varying float tint, opacity; void main() {
-      float l = length(gl_PointCoord-.5);
-      vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
-      gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`,
+    fragmentShader: `varying float tint, opacity;
+#include <fog_pars_fragment>
+void main() {
+float l = length(gl_PointCoord-.5);
+if (l > 0.5) discard;
+vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
+${ADDITIVE_FOG_FRAGMENT_GLSL}
+gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`,
+    fog: true,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
