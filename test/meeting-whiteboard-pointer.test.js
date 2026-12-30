@@ -242,10 +242,14 @@ function createFakeMeetingDom() {
     'meeting-board-tool-eraser',
     'meeting-board-undo',
     'meeting-board-clear',
+    'meeting-board-clear-confirm',
+    'meeting-board-clear-confirm-btn',
+    'meeting-board-clear-cancel',
     'meeting-board-export',
     'meeting-board-status',
   ];
   for (const id of ids) register(id);
+  byId.get('meeting-board-clear-confirm').hidden = true;
   register('meeting-board-canvas', 'canvas');
 
   const swatches = MEETING_WHITEBOARD_COLORS.map((color) => {
@@ -753,10 +757,14 @@ test('client runtime handles whiteboard drawing, downsampling, undo, clear, expo
   assert.equal(doc.createdAnchors[0].download, 'meeting-board-meeting-consejo-page-1.png');
   assert.match(doc.createdAnchors[0].href, /^data:image\/png/);
 
-  // Undo & Clear buttons send actions
+  // Undo sends immediately; Clear opens inline confirmation before sending
   byId.get('meeting-board-undo').click();
   assert.equal(sentWhiteboard[1].action, 'undo');
   byId.get('meeting-board-clear').click();
+  assert.equal(sentWhiteboard.length, 2);
+  assert.equal(byId.get('meeting-board-clear-confirm').hidden, false);
+  byId.get('meeting-board-clear-confirm-btn').click();
+  assert.equal(byId.get('meeting-board-clear-confirm').hidden, true);
   assert.equal(sentWhiteboard[2].action, 'clear');
 
   // Switch to Slides tab, toggle Pointer on, verify 20Hz throttle and stale fade-out

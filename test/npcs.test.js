@@ -63,7 +63,7 @@ function makeSyntheticBlockedNpcs() {
   ];
 }
 
-test('createNpcSystem batches all 92 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
+test('createNpcSystem batches all 100 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer);
@@ -209,8 +209,8 @@ test('coat instanceColor stays synchronized with packed active instances across 
     camera.updateMatrixWorld();
     sys.update(0.1, 1 / 60, camera, 800, 800);
 
-    // Every NPC has 2 arm sleeves in the box coat bucket, so locate the bucket with capacity === 184
-    const sleeveBucket = colorBatches.find((im) => im.instanceColor.count === 92 * 2);
+    // Every NPC has 2 arm sleeves in the box coat bucket, so locate the bucket with capacity === npcs * 2
+    const sleeveBucket = colorBatches.find((im) => im.instanceColor.count === worldCounts.npcs * 2);
     assert.ok(sleeveBucket && sleeveBucket.count >= 2, 'expected active arm sleeves for npcA');
 
     // Find if npcA's color is present in active slots
@@ -4264,10 +4264,14 @@ test('getLastEmoteReaction returns nearest reacting NPC metadata while reactToEm
   });
 });
 
-test('all 57 moving NPCs pause ahead of a stationary player on their longest patrol segment with >= 1.2m clearance at 60 Hz', () => {
+test('all 59 moving NPCs pause ahead of a stationary player on their longest patrol segment with >= 1.2m clearance at 60 Hz', () => {
   withMockDom((dom) => {
     const movingDefs = district.npcs.filter((d) => d.path.length >= 2 && d.speed > 0.05);
-    assert.equal(movingDefs.length, 57, 'expected 57 moving NPCs in shared/district.json');
+    assert.equal(
+      movingDefs.length,
+      worldCounts.movingNpcs,
+      `expected ${worldCounts.movingNpcs} moving NPCs in shared/district.json`,
+    );
 
     const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
     camera.position.set(0, 10, 0);
@@ -4372,7 +4376,7 @@ test('all 57 moving NPCs pause ahead of a stationary player on their longest pat
       pausedCount += 1;
     }
 
-    assert.equal(pausedCount, 57);
+    assert.equal(pausedCount, worldCounts.movingNpcs);
     assert.ok(
       minClearance >= 1.2 - 1e-6,
       `expected minClearance >= 1.2m, got ${minClearance.toFixed(4)}m`,
@@ -4844,5 +4848,60 @@ test('localized musicSparks uGroupPulse isolates ensembles and solo musicians wi
     assert.equal(uGroupPulse[plazaGroup], 0, 'plaza ensemble must stay 0 when solo pulses');
     assert.equal(uGroupPulse[fiestaGroup], 0, 'fiesta ensemble must stay 0 when solo pulses');
     assert.equal(posAttr.version, versionAfterWarmup, '0 sparkPosAttr uploads when dt === 0');
+  });
+});
+
+test('all six newly populated hearth casas host a standable interior NPC and both outer trolley platforms trigger arrival reactions', () => {
+  const hearthCasaPairs = [
+    ['casa-w6-hearth', 'npc-casa-w6-hearth'],
+    ['casa-e6-hearth', 'npc-casa-e6-hearth'],
+    ['casa-linternas-hearth', 'npc-casa-linternas-hearth'],
+    ['casa-acantilado-n-hearth', 'npc-casa-acantilado-n-hearth'],
+    ['casa-arco-e-hearth', 'npc-casa-arco-e-hearth'],
+    ['casa-reloj-hearth', 'npc-casa-reloj-hearth'],
+  ];
+
+  for (const [spotId, npcId] of hearthCasaPairs) {
+    const spot = district.spots.find((s) => s.id === spotId);
+    const npc = district.npcs.find((n) => n.id === npcId);
+    assert.ok(spot, `expected spot ${spotId}`);
+    assert.ok(npc, `expected NPC ${npcId}`);
+    assert.equal(npc.path.length, 1, `${npcId} must be stationary`);
+    assert.equal(npc.speed, 0, `${npcId} must have speed 0`);
+    const [x, north, floor] = npc.path[0];
+    const dist = Math.hypot(x - spot.x, north - spot.north);
+    assert.ok(
+      dist >= 1.0 && dist <= 2.6,
+      `${npcId} must stand 1.0..2.6 m from ${spotId}, got ${dist.toFixed(2)} m`,
+    );
+    assert.equal(canStand(x, north, floor), true, `${npcId} must stand on a walkable coordinate`);
+    assert.ok(
+      Math.abs(floorAt(x, north, floor) - floor) <= 1e-4,
+      `${npcId} floorAt must match ${floor}`,
+    );
+  }
+
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer);
+
+    const outerStations = [
+      ['west-mirador', 'npc-station-mirador-oeste'],
+      ['lower-city', 'npc-station-ciudad-baja'],
+    ];
+
+    for (const [stationId, expectedNpcId] of outerStations) {
+      const station = district.transit.trolley.stations.find((s) => s.id === stationId);
+      assert.ok(station, `expected trolley station ${stationId}`);
+      const [px, pn, pf] = station.platform;
+      const reacted = sys.reactToTransitArrival('trolley', px, pn, pf);
+      assert.ok(reacted >= 1, `expected >= 1 NPC reaction at trolley:${stationId}, got ${reacted}`);
+      const conductor = sys.getAgents().find((a) => a.def.id === expectedNpcId);
+      assert.ok(conductor, `expected agent ${expectedNpcId}`);
+      assert.ok(
+        conductor.reactTimer > 0,
+        `expected ${expectedNpcId} to react on trolley arrival at ${stationId}`,
+      );
+    }
   });
 });

@@ -280,6 +280,30 @@ export const NPC_KO = {
   'npc-station-acantilado-nw': {
     role: '북서쪽 절벽역 역무원',
   },
+  'npc-casa-w6-hearth': {
+    role: '서쪽 6층 정상 화롯방 안주인',
+  },
+  'npc-casa-e6-hearth': {
+    role: '동쪽 6층 정상 별빛 화롯방 지킴이',
+  },
+  'npc-casa-linternas-hearth': {
+    role: '등불 길 화로 사랑방 안주인',
+  },
+  'npc-casa-acantilado-n-hearth': {
+    role: '북쪽 절벽 화롯방 지킴이',
+  },
+  'npc-casa-arco-e-hearth': {
+    role: '동쪽 별빛 아치 화로 성소 지킴이',
+  },
+  'npc-casa-reloj-hearth': {
+    role: '시계 골목 화롯방 기타리스트',
+  },
+  'npc-station-mirador-oeste': {
+    role: '서쪽 전망역 역무원',
+  },
+  'npc-station-ciudad-baja': {
+    role: '아래 도시역 역무원',
+  },
 };
 
 export const EVENT_KO_TITLE = {

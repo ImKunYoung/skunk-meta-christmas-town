@@ -1753,16 +1753,24 @@ test('District Map legend renders inline aria-hidden SVG swatches matching map p
   const swatchSvgs = Array.from(
     legendHtml.matchAll(/<svg\b[^>]*class="[^"]*\blegend-swatch\b[^"]*"[^>]*>/g),
   );
-  assert.equal(swatchSvgs.length, 11, 'expected 11 inline SVG legend swatches');
+  assert.equal(swatchSvgs.length, 13, 'expected 13 inline SVG legend swatches');
   for (const [tag] of swatchSvgs) {
     assert.match(tag, /\baria-hidden="true"/, `legend SVG swatch must be aria-hidden: ${tag}`);
   }
 
-  // Route swatches share the exact route classes and pattern attribute
-  assert.match(legendHtml, /<rect\b[^>]*class="walk-route"/);
+  // Route swatches share the exact route classes and pattern attributes
+  assert.match(legendHtml, /<rect\b[^>]*class="walk-route tier-street"/);
   assert.match(
     legendHtml,
-    /<rect\b[^>]*class="walk-route high-route"[^>]*data-pattern="map-skyway-hatch"/,
+    /<rect\b[^>]*class="walk-route tier-mid"[^>]*data-pattern="map-tier-mid-dots"/,
+  );
+  assert.match(
+    legendHtml,
+    /<rect\b[^>]*class="walk-route high-route tier-upper"[^>]*data-pattern="map-skyway-hatch"/,
+  );
+  assert.match(
+    legendHtml,
+    /<rect\b[^>]*class="walk-route tier-summit"[^>]*data-pattern="map-tier-summit-cross"/,
   );
   assert.match(legendHtml, /<line\b[^>]*class="transit-route"/);
   assert.match(legendHtml, /<line\b[^>]*class="cable-route"/);
@@ -1784,10 +1792,12 @@ test('District Map legend renders inline aria-hidden SVG swatches matching map p
     );
   }
 
-  // Distinct legend text labels for trolley stations, cable car terminals, and landmark discovery states
+  // Distinct legend text labels for four elevation tiers, transit, and landmark discovery states
   for (const key of [
-    'map.legendWalkways',
-    'map.legendSkyways',
+    'map.legendTierStreet',
+    'map.legendTierMid',
+    'map.legendTierUpper',
+    'map.legendTierSummit',
     'map.legendTrolley',
     'map.legendCableCar',
     'map.trolleyStation',

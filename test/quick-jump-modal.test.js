@@ -157,10 +157,12 @@ function createHarness(options = {}) {
   const clearBtn = createMockNode('button', { id: 'quick-jump-search-clear' });
   clearBtn.hidden = true;
   const resultsEl = createMockNode('div', { id: 'quick-jump-results' });
-  modal.append(backdrop, closeBtn, searchInput, clearBtn, resultsEl);
+  const emptyEl = createMockNode('p', { id: 'quick-jump-empty' });
+  emptyEl.hidden = true;
+  modal.append(backdrop, closeBtn, searchInput, clearBtn, resultsEl, emptyEl);
   container.append(modal);
 
-  for (const el of [modal, backdrop, closeBtn, searchInput, clearBtn, resultsEl]) {
+  for (const el of [modal, backdrop, closeBtn, searchInput, clearBtn, resultsEl, emptyEl]) {
     byId.set(el.id, el);
   }
 
@@ -187,7 +189,7 @@ function createHarness(options = {}) {
       focusTrapCalls.push({ el, opts });
     },
     announcer: {
-      announcePolite: (msg) => announcements.push(msg),
+      announcePolite: (msg, opts) => announcements.push({ msg, opts }),
     },
     t,
     ...options,
@@ -203,6 +205,7 @@ function createHarness(options = {}) {
     searchInput,
     clearBtn,
     resultsEl,
+    emptyEl,
     closedReasons,
     focusTrapCalls,
     announcements,
@@ -218,7 +221,16 @@ test('QUICK_JUMP_MODAL_HTML defines accessible dialog markup and mountQuickJumpM
   assert.ok(QUICK_JUMP_MODAL_HTML.includes('role="dialog"'));
   assert.ok(QUICK_JUMP_MODAL_HTML.includes('aria-modal="true"'));
   assert.ok(QUICK_JUMP_MODAL_HTML.includes('id="quick-jump-search"'));
-  assert.ok(QUICK_JUMP_MODAL_HTML.includes('role="listbox"'));
+  assert.ok(QUICK_JUMP_MODAL_HTML.includes('role="combobox"'));
+  assert.ok(QUICK_JUMP_MODAL_HTML.includes('aria-haspopup="grid"'));
+  assert.ok(QUICK_JUMP_MODAL_HTML.includes('aria-expanded="false"'));
+  assert.ok(QUICK_JUMP_MODAL_HTML.includes('role="grid"'));
+  assert.equal(QUICK_JUMP_MODAL_HTML.includes('role="listbox"'), false);
+  assert.ok(
+    QUICK_JUMP_MODAL_HTML.includes(
+      '<p id="quick-jump-empty" class="quick-jump-empty" role="status" hidden></p>',
+    ),
+  );
 
   const existing = createMockNode('div', { id: 'quick-jump-modal' });
   const doc = { getElementById: (id) => (id === 'quick-jump-modal' ? existing : null) };
@@ -451,9 +463,11 @@ test('createHudQuickJumpModal wires teleport, waypoint, follow, and room switche
   const searchInput = createMockNode('input', { id: 'quick-jump-search' });
   const clearBtn = createMockNode('button', { id: 'quick-jump-search-clear' });
   const resultsEl = createMockNode('div', { id: 'quick-jump-results' });
-  modal.append(backdrop, closeBtn, searchInput, clearBtn, resultsEl);
+  const emptyEl = createMockNode('p', { id: 'quick-jump-empty' });
+  emptyEl.hidden = true;
+  modal.append(backdrop, closeBtn, searchInput, clearBtn, resultsEl, emptyEl);
   container.append(modal);
-  for (const el of [modal, backdrop, closeBtn, searchInput, clearBtn, resultsEl]) {
+  for (const el of [modal, backdrop, closeBtn, searchInput, clearBtn, resultsEl, emptyEl]) {
     byId.set(el.id, el);
   }
 
@@ -555,9 +569,11 @@ function createHudHarness(options = {}) {
   const searchInput = createMockNode('input', { id: 'quick-jump-search' });
   const clearBtn = createMockNode('button', { id: 'quick-jump-search-clear' });
   const resultsEl = createMockNode('div', { id: 'quick-jump-results' });
-  modal.append(backdrop, closeBtn, searchInput, clearBtn, resultsEl);
+  const emptyEl = createMockNode('p', { id: 'quick-jump-empty' });
+  emptyEl.hidden = true;
+  modal.append(backdrop, closeBtn, searchInput, clearBtn, resultsEl, emptyEl);
   container.append(modal);
-  for (const el of [modal, backdrop, closeBtn, searchInput, clearBtn, resultsEl]) {
+  for (const el of [modal, backdrop, closeBtn, searchInput, clearBtn, resultsEl, emptyEl]) {
     byId.set(el.id, el);
   }
 
@@ -895,4 +911,252 @@ test('quick-jump preserves active selection on locale load, skips re-render if c
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(rejectCalls, 2);
+});
+
+test('quick-jump renders combobox grid roles, dynamic aria-expanded, visible-text primary names, and sr-only disabled reason', () => {
+  let online = false;
+  const h = createHarness({
+    getSpots: () => [
+      {
+        id: 'plaza',
+        name: 'Marigold Fountain',
+        district: 'Central Plaza',
+        x: 0,
+        north: 0,
+        floor: 0,
+      },
+    ],
+    getRooms: () => [
+      { id: 'music-hall', name: 'Music Hall', players: 2, capacity: 24, isCurrent: false },
+    ],
+    isOnline: () => online,
+    onSetSpotWaypoint: () => {},
+  });
+
+  h.open();
+  assert.equal(h.searchInput.getAttribute('aria-expanded'), 'true');
+  assert.equal(h.resultsEl.hidden, false);
+  assert.equal(h.emptyEl.hidden, true);
+
+  // Rowgroups, rowheaders, rows, and gridcells
+  const groups = h.resultsEl.findByClass('quick-jump-group');
+  assert.equal(groups.length, 2);
+  for (const group of groups) {
+    assert.equal(group.getAttribute('role'), 'rowgroup');
+    const headerRow = group.childNodes[0];
+    assert.equal(headerRow.getAttribute('role'), 'row');
+    const rowHeader = headerRow.childNodes[0];
+    assert.equal(rowHeader.getAttribute('role'), 'rowheader');
+    assert.equal(rowHeader.getAttribute('aria-colspan'), '2');
+  }
+
+  const rows = h.resultsEl.findByClass('quick-jump-row');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].getAttribute('role'), 'row');
+  assert.equal(rows[0].childNodes.length, 2);
+  assert.equal(rows[0].childNodes[0].getAttribute('role'), 'gridcell');
+  assert.equal(rows[0].childNodes[0].getAttribute('aria-colspan'), null);
+  assert.equal(rows[0].childNodes[1].getAttribute('role'), 'gridcell');
+
+  // Room row has no secondary action, so primary gridcell spans 2 columns
+  assert.equal(rows[1].getAttribute('role'), 'row');
+  assert.equal(rows[1].childNodes.length, 1);
+  assert.equal(rows[1].childNodes[0].getAttribute('role'), 'gridcell');
+  assert.equal(rows[1].childNodes[0].getAttribute('aria-colspan'), '2');
+
+  // Primary buttons must not override visible text with aria-label (SC 2.5.3)
+  const primaryBtns = h.resultsEl.findByClass('quick-jump-primary-btn');
+  assert.equal(primaryBtns.length, 2);
+  for (const btn of primaryBtns) {
+    assert.equal(btn.getAttribute('aria-label'), null);
+  }
+
+  // Disabled primary button appends .sr-only unavailable reason
+  assert.equal(primaryBtns[0].disabled, true);
+  const srOnlyNodes = primaryBtns[0].findByClass('sr-only');
+  assert.equal(srOnlyNodes.length, 1);
+  assert.ok(srOnlyNodes[0].textContent.includes(t('quickJump.offlineUnavailable')));
+
+  // Online removes .sr-only disabled reason
+  online = true;
+  h.ctrl.refresh();
+  const refreshedPrimaryBtns = h.resultsEl.findByClass('quick-jump-primary-btn');
+  assert.equal(refreshedPrimaryBtns[0].disabled, false);
+  assert.equal(refreshedPrimaryBtns[0].findByClass('sr-only').length, 0);
+
+  // Empty search hides grid, shows sibling status, sets aria-expanded="false", and clears activedescendant
+  h.searchInput.value = 'no-such-match-xyz';
+  h.searchInput.dispatch('input');
+  assert.equal(h.resultsEl.hidden, true);
+  assert.equal(h.emptyEl.hidden, false);
+  assert.equal(h.emptyEl.textContent, t('quickJump.emptySearch'));
+  assert.equal(h.searchInput.getAttribute('aria-expanded'), 'false');
+  assert.equal(h.searchInput.getAttribute('aria-activedescendant'), null);
+
+  // Restoring results shows grid and sets aria-expanded="true"
+  h.searchInput.value = '';
+  h.searchInput.dispatch('input');
+  assert.equal(h.resultsEl.hidden, false);
+  assert.equal(h.emptyEl.hidden, true);
+  assert.equal(h.searchInput.getAttribute('aria-expanded'), 'true');
+
+  // Closing sets aria-expanded="false"
+  h.ctrl.close();
+  assert.equal(h.searchInput.getAttribute('aria-expanded'), 'false');
+});
+
+test('quick-jump applies roving tabindex, syncs active row on button focus, and lets Tab+Enter activate focused buttons natively', () => {
+  const warped = [];
+  const waypoints = [];
+  const h = createHarness({
+    getSpots: () => [
+      { id: 'spot-1', name: 'First Spot', district: 'Central Plaza', x: 0, north: 0, floor: 0 },
+      { id: 'spot-2', name: 'Second Spot', district: 'Central Plaza', x: 1, north: 1, floor: 0 },
+    ],
+    getRooms: () => [{ id: 'main', name: 'Main Plaza', players: 1, capacity: 24, isCurrent: true }],
+    onWarpSpot: (spot) => warped.push(spot.id),
+    onSetSpotWaypoint: (spot) => waypoints.push(spot.id),
+  });
+
+  h.open();
+  const primaryBtns = h.resultsEl.findByClass('quick-jump-primary-btn');
+  const secondaryBtns = h.resultsEl.findByClass('quick-jump-secondary-btn');
+  assert.equal(primaryBtns.length, 3);
+  assert.equal(secondaryBtns.length, 2);
+
+  // Initially row 0 is active: its buttons have tabindex="0", all others "-1"
+  assert.equal(primaryBtns[0].getAttribute('tabindex'), '0');
+  assert.equal(secondaryBtns[0].getAttribute('tabindex'), '0');
+  assert.equal(primaryBtns[1].getAttribute('tabindex'), '-1');
+  assert.equal(secondaryBtns[1].getAttribute('tabindex'), '-1');
+  assert.equal(primaryBtns[2].getAttribute('tabindex'), '-1');
+
+  // ArrowDown moves roving tabindex to row 1
+  h.modal.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(primaryBtns[0].getAttribute('tabindex'), '-1');
+  assert.equal(secondaryBtns[0].getAttribute('tabindex'), '-1');
+  assert.equal(primaryBtns[1].getAttribute('tabindex'), '0');
+  assert.equal(secondaryBtns[1].getAttribute('tabindex'), '0');
+
+  // ArrowDown to row 2 (current room with disabled primary button) keeps disabled button tabindex="-1"
+  h.modal.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(primaryBtns[2].disabled, true);
+  assert.equal(primaryBtns[2].getAttribute('tabindex'), '-1');
+
+  // Focusing row 0 primary button syncs activeIndex and aria-activedescendant
+  primaryBtns[0].dispatch('focus');
+  assert.equal(h.ctrl.getActiveIndex(), 0);
+  assert.equal(h.searchInput.getAttribute('aria-activedescendant'), 'quick-jump-opt-0');
+  assert.equal(primaryBtns[0].getAttribute('tabindex'), '0');
+  assert.equal(primaryBtns[1].getAttribute('tabindex'), '-1');
+
+  // Focusing row 1 secondary button syncs activeIndex to 1
+  secondaryBtns[1].dispatch('focus');
+  assert.equal(h.ctrl.getActiveIndex(), 1);
+  assert.equal(h.searchInput.getAttribute('aria-activedescendant'), 'quick-jump-opt-1');
+
+  // Enter on a focused primary or secondary button is NOT intercepted by handleKeyDown
+  const primaryEnterEvent = h.modal.dispatch('keydown', { key: 'Enter', target: primaryBtns[0] });
+  assert.equal(primaryEnterEvent.defaultPrevented, false);
+  assert.deepEqual(warped, []);
+
+  const secondaryEnterEvent = h.modal.dispatch('keydown', {
+    key: 'Enter',
+    target: secondaryBtns[1],
+  });
+  assert.equal(secondaryEnterEvent.defaultPrevented, false);
+  assert.deepEqual(warped, []);
+
+  // Enter inside search input still activates activeIndex (row 1)
+  const searchEnterEvent = h.modal.dispatch('keydown', { key: 'Enter', target: h.searchInput });
+  assert.equal(searchEnterEvent.defaultPrevented, true);
+  assert.deepEqual(warped, ['spot-2']);
+});
+
+test('quick-jump announces debounced search status, clears on Escape/button, and cancels pending timers on close', () => {
+  const scheduled = [];
+  const clearedIds = [];
+  let nextTimerId = 1;
+
+  const h = createHarness({
+    getSpots: () => [
+      {
+        id: 'spot-1',
+        name: 'Marigold Fountain',
+        district: 'Central Plaza',
+        x: 0,
+        north: 0,
+        floor: 0,
+      },
+      { id: 'spot-2', name: 'Marigold Cafe', district: 'Market Quarter', x: 1, north: 1, floor: 0 },
+    ],
+    setTimer: (fn, ms) => {
+      const id = nextTimerId;
+      nextTimerId += 1;
+      scheduled.push({ id, fn, ms, canceled: false });
+      return id;
+    },
+    clearTimer: (id) => {
+      clearedIds.push(id);
+      const entry = scheduled.find((item) => item.id === id);
+      if (entry) entry.canceled = true;
+    },
+  });
+
+  h.open();
+  assert.equal(h.announcements.length, 0);
+
+  // Plural search results announced after debounce
+  h.searchInput.value = 'marigold';
+  h.searchInput.dispatch('input');
+  assert.equal(h.announcements.length, 0);
+  assert.equal(scheduled.length, 1);
+  scheduled[0].fn();
+  assert.equal(h.announcements.length, 1);
+  assert.equal(h.announcements[0].msg, t('quickJump.searchResultsPlural', { count: 2 }));
+  assert.equal(h.announcements[0].opts.dedupeKey, 'quick-jump-search');
+
+  // Singular search result announced after debounce
+  h.searchInput.value = 'fountain';
+  h.searchInput.dispatch('input');
+  scheduled.at(-1).fn();
+  assert.equal(h.announcements.at(-1).msg, t('quickJump.searchResultsSingular'));
+
+  // Empty search result announced after debounce
+  h.searchInput.value = 'zzz-missing';
+  h.searchInput.dispatch('input');
+  scheduled.at(-1).fn();
+  assert.equal(h.announcements.at(-1).msg, t('quickJump.emptySearch'));
+
+  // Clear button announces cleared count immediately and focuses search input
+  const focusBeforeClear = h.searchInput.focusCalls;
+  h.clearBtn.dispatch('click');
+  assert.equal(h.searchInput.value, '');
+  assert.equal(h.clearBtn.hidden, true);
+  assert.equal(h.searchInput.focusCalls, focusBeforeClear + 1);
+  assert.equal(h.announcements.at(-1).msg, t('quickJump.searchClearedPlural', { count: 2 }));
+
+  // Escape on non-empty search input clears query and stops propagation
+  h.searchInput.value = 'cafe';
+  h.searchInput.dispatch('input');
+  let stopped = false;
+  const escEvent = h.searchInput.dispatch('keydown', {
+    key: 'Escape',
+    stopPropagation() {
+      stopped = true;
+    },
+  });
+  assert.equal(escEvent.defaultPrevented, true);
+  assert.equal(stopped, true);
+  assert.equal(h.searchInput.value, '');
+  assert.equal(h.announcements.at(-1).msg, t('quickJump.searchClearedPlural', { count: 2 }));
+
+  // Closing cancels any pending debounced search announcement
+  h.searchInput.value = 'fountain';
+  h.searchInput.dispatch('input');
+  const pendingTimer = scheduled.at(-1);
+  assert.equal(pendingTimer.canceled, false);
+  h.ctrl.close();
+  assert.equal(pendingTimer.canceled, true);
+  assert.ok(clearedIds.includes(pendingTimer.id));
 });

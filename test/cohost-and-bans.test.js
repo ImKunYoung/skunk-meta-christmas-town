@@ -434,6 +434,7 @@ test('co-host respects host hierarchy across meeting presenter locks, screen sha
   };
 
   // --- 1. Primary host holds presenter lock, active screen share, and whiteboard stroke ---
+  host.send({ type: 'meeting_slide', action: 'claim', spotId });
   host.send({ type: 'meeting_screen', action: 'start', spotId });
   await Promise.all([
     host.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start'),
@@ -464,6 +465,7 @@ test('co-host respects host hierarchy across meeting presenter locks, screen sha
   // CoHostA cannot release host's presenter lock or stop host's screen share (explicit or implicit spotId)
   cohostA.send({ type: 'meeting_slide', action: 'release', spotId });
   cohostA.send({ type: 'meeting_slide', action: 'release' });
+  cohostA.send({ type: 'meeting_screen', action: 'stop', spotId });
   await assert.rejects(
     () =>
       host.nextPacket(
@@ -477,6 +479,7 @@ test('co-host respects host hierarchy across meeting presenter locks, screen sha
 
   // Host releases own lock and stops own screen share
   host.send({ type: 'meeting_slide', action: 'release', spotId });
+  host.send({ type: 'meeting_screen', action: 'stop', spotId });
   await Promise.all([
     host.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop'),
     cohostA.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === null),
@@ -485,6 +488,7 @@ test('co-host respects host hierarchy across meeting presenter locks, screen sha
   ]);
 
   // --- 2. Peer co-host (CoHostB) holds presenter lock, screen share, and whiteboard stroke ---
+  cohostB.send({ type: 'meeting_slide', action: 'claim', spotId });
   cohostB.send({ type: 'meeting_screen', action: 'start', spotId });
   await Promise.all([
     cohostB.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start'),
@@ -511,6 +515,7 @@ test('co-host respects host hierarchy across meeting presenter locks, screen sha
   assert.equal(peerDeckWsErr.error, 'presenter_locked');
 
   cohostA.send({ type: 'meeting_slide', action: 'release', spotId });
+  cohostA.send({ type: 'meeting_screen', action: 'stop', spotId });
   await assert.rejects(
     () =>
       cohostB.nextPacket(
@@ -531,6 +536,7 @@ test('co-host respects host hierarchy across meeting presenter locks, screen sha
   await cohostB.nextPacket((p) => p.type === 'meeting_deck' && p.action === 'reset');
 
   host.send({ type: 'meeting_slide', action: 'release', spotId });
+  host.send({ type: 'meeting_screen', action: 'stop', spotId });
   const [hostStopScreen, hostReleaseLock] = await Promise.all([
     cohostB.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop'),
     cohostB.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === null),
@@ -540,6 +546,7 @@ test('co-host respects host hierarchy across meeting presenter locks, screen sha
 
   // --- 3. Regular guest holds presenter lock, screen share, and whiteboard stroke ---
   guest.inbox.length = 0;
+  guest.send({ type: 'meeting_slide', action: 'claim', spotId });
   guest.send({ type: 'meeting_screen', action: 'start', spotId });
   await Promise.all([
     guest.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'start'),
@@ -560,8 +567,9 @@ test('co-host respects host hierarchy across meeting presenter locks, screen sha
   cohostA.send({ type: 'meeting_deck', action: 'reset', spotId });
   await guest.nextPacket((p) => p.type === 'meeting_deck' && p.action === 'reset');
 
-  // CoHostA CAN release guest's presenter lock and stop their linked screen share
+  // CoHostA CAN release guest's presenter lock and stop their screen share
   cohostA.send({ type: 'meeting_slide', action: 'release', spotId });
+  cohostA.send({ type: 'meeting_screen', action: 'stop', spotId });
   const [cohostStopScreen, cohostReleaseLock] = await Promise.all([
     guest.nextPacket((p) => p.type === 'meeting_screen' && p.action === 'stop'),
     guest.nextPacket((p) => p.type === 'meeting_presenter' && p.presenterId === null),

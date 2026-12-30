@@ -217,6 +217,14 @@
               <div id="arrival-camera-preview" class="camera-preview-frame" hidden>
                 <video id="arrival-camera-preview-video" class="camera-preview-video" autoplay muted playsinline aria-label="Local camera preview" data-i18n-aria-label="arrival.cameraPreviewAria"></video>
               </div>
+              <div class="webcam-blur-field">
+                <span id="arrival-camera-blur-label" class="webcam-blur-label" data-i18n="webcam.blurLabel">Background blur</span>
+                <div id="arrival-camera-blur" class="webcam-blur-segmented" role="group" aria-labelledby="arrival-camera-blur-label">
+                  <button type="button" class="webcam-blur-option" data-blur-mode="off" aria-pressed="true" data-i18n="webcam.blurOff">Off</button>
+                  <button type="button" class="webcam-blur-option" data-blur-mode="light" aria-pressed="false" data-i18n="webcam.blurLight">Light blur</button>
+                  <button type="button" class="webcam-blur-option" data-blur-mode="strong" aria-pressed="false" data-i18n="webcam.blurStrong">Strong blur</button>
+                </div>
+              </div>
               <p id="arrival-camera-test-status" class="audio-field-note" hidden></p>
               <p id="arrival-camera-recovery-note" class="audio-field-note entry-audio-recovery" hidden></p>
             </div>

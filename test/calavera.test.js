@@ -2139,7 +2139,7 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
       flushNameplateFrame();
     }
 
-    const totalVisible = 92 + 24 + 1;
+    const totalVisible = agents.length + 24 + 1;
     assert.equal(
       dom.getLayoutReads(),
       totalVisible * 2,
@@ -2148,7 +2148,7 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
     assert.equal(
       dom.getForcedReflows(),
       1,
-      'all 92 NPCs + 24 remote players + local avatar must share 1 forced synchronous layout',
+      `all ${agents.length} NPCs + 24 remote players + local avatar must share 1 forced synchronous layout`,
     );
 
     // Chat bubble visibility and transform stay synchronized on the same frame
@@ -2247,11 +2247,11 @@ test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions ac
       }
     };
 
-    // Onset frame: 92 NPCs + 24 remote players + 1 local avatar (2 reads each) + 25 chat bubbles (1 read each) in 1 shared reflow
+    // Onset frame: NPCs + 24 remote players + 1 local avatar (2 reads each) + 25 chat bubbles (1 read each) in 1 shared reflow
     dom.resetLayoutMetrics();
     runFrame(0.1);
 
-    const totalNameplates = 92 + 24 + 1;
+    const totalNameplates = agents.length + 24 + 1;
     const totalActiveChatBubbles = 24 + 1;
     assert.equal(
       dom.getLayoutReads(),
@@ -2261,7 +2261,7 @@ test('beginNameplateFrame batches concurrent chat bubbles and emoji reactions ac
     assert.equal(
       dom.getForcedReflows(),
       1,
-      'onset frame with 92 NPCs, 24 remote visitors, and local avatar with concurrent chat bubbles and reactions must share 1 forced reflow',
+      `onset frame with ${agents.length} NPCs, 24 remote visitors, and local avatar with concurrent chat bubbles and reactions must share 1 forced reflow`,
     );
 
     // Reactions must be visible and positioned strictly above their chat bubbles on onset
