@@ -123,7 +123,24 @@ test('shared fog uniforms smoothly interpolate across outdoor, cave, and tunnel 
   assert.ok(Math.abs(uniforms.uFogHeightFalloff.value - outdoor.uFogHeightFalloff.value) < 1e-5);
   assert.equal(uniforms.uFogNearColor.value.getHex(), outdoor.uFogNearColor.value.getHex());
   assert.equal(uniforms.uFogHorizonColor.value.getHex(), outdoor.uFogHorizonColor.value.getHex());
+  assert.ok(Math.abs(uniforms.uFogDensity.value - 0.0024) < 1e-5);
   assert.ok(Math.abs(sceneFog.density - 0.0024) < 1e-5);
+
+  // Optional densityOverride drives both uFogDensity and sceneFog.density in lockstep
+  updateAtmosphericFogUniforms(uniforms, 'outdoor', 0.5, sceneFog, 0.0015);
+  assert.ok(
+    uniforms.uFogDensity.value < 0.0024 && uniforms.uFogDensity.value > 0.0015,
+    'uFogDensity should smoothly interpolate toward vista densityOverride',
+  );
+  assert.ok(
+    Math.abs(uniforms.uFogDensity.value - sceneFog.density) < 1e-12,
+    'uFogDensity and scene.fog.density should track the exact same sightline override value',
+  );
+  for (let i = 0; i < 40; i++) {
+    updateAtmosphericFogUniforms(uniforms, 'outdoor', 0.35, sceneFog, 0.0015);
+  }
+  assert.ok(Math.abs(uniforms.uFogDensity.value - 0.0015) < 1e-5);
+  assert.ok(Math.abs(sceneFog.density - 0.0015) < 1e-5);
 });
 
 test('applyAtmosphericFogShader patches MeshStandardMaterial and MeshBasicMaterial, supports batching/instancing, is idempotent, and skips fog:false', () => {

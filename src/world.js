@@ -1464,40 +1464,64 @@ export function createWorld(canvas, names, initialGraphics) {
   let runtimeBenches = null;
   const hasRuntimeBenches = (defs = benchDefs) =>
     Array.isArray(defs) && defs.some((b) => b?.runtime);
+  let applyAltitudeFog = null;
   const mountRuntimeBenches = (defs = benchDefs) => {
     if (disposed || !expansionOverlaysModule) return null;
     runtimeBenches?.dispose();
     runtimeBenches = expansionOverlaysModule.createRuntimeBenches(scene, defs);
+    if (runtimeBenches?.mesh && applyAltitudeFog) {
+      applyAltitudeFog(runtimeBenches.mesh, altitudeFogStrength);
+    }
     return runtimeBenches;
   };
   const ensureExpansionOverlays = createSingleFlightLoader(() =>
-    import('./expansion-overlays.js').then((m) => {
-      if (disposed) return null;
-      expansionOverlaysModule = m;
-      const overlays = m.buildExpansionOverlays(scene, overlayDefs);
-      const disposeOverlays = overlays.dispose.bind(overlays);
-      overlays.dispose = () => {
-        runtimeBenches?.dispose();
-        runtimeBenches = null;
-        disposeOverlays();
-      };
-      expansionOverlays = overlays;
-      expansionOverlays.updateLod?.(camera.position, graphics);
-      mountRuntimeBenches(benchDefs);
-      return expansionOverlays;
-    }),
+    Promise.all([import('./expansion-overlays.js'), import('./city-batching.js')]).then(
+      ([m, { applyAltitudeFogToCity }]) => {
+        if (disposed) return null;
+        expansionOverlaysModule = m;
+        applyAltitudeFog = applyAltitudeFogToCity;
+        const overlays = m.buildExpansionOverlays(scene, overlayDefs);
+        applyAltitudeFogToCity(overlays.group, altitudeFogStrength);
+        const mountOverlays = overlays.mount.bind(overlays);
+        overlays.mount = (defs) => {
+          const count = mountOverlays(defs);
+          applyAltitudeFogToCity(overlays.group, altitudeFogStrength);
+          return count;
+        };
+        const disposeOverlays = overlays.dispose.bind(overlays);
+        overlays.dispose = () => {
+          runtimeBenches?.dispose();
+          runtimeBenches = null;
+          disposeOverlays();
+        };
+        expansionOverlays = overlays;
+        expansionOverlays.updateLod?.(camera.position, graphics);
+        mountRuntimeBenches(benchDefs);
+        return expansionOverlays;
+      },
+    ),
   );
   let gothicCastle = null;
   const ensureGothicCastle = createSingleFlightLoader(() =>
-    import('./gothic-castle-modules.js').then((m) => {
-      if (disposed) return null;
-      gothicCastle = m.buildGothicCastleRuntime(scene, gothicModuleDefs, {
-        pointScale: getPointScale(),
-        particleDensity: graphics.particleDensity,
-      });
-      gothicCastle.updateLod(camera.position, graphics);
-      return gothicCastle;
-    }),
+    Promise.all([import('./gothic-castle-modules.js'), import('./city-batching.js')]).then(
+      ([m, { applyAltitudeFogToCity }]) => {
+        if (disposed) return null;
+        applyAltitudeFog = applyAltitudeFogToCity;
+        gothicCastle = m.buildGothicCastleRuntime(scene, gothicModuleDefs, {
+          pointScale: getPointScale(),
+          particleDensity: graphics.particleDensity,
+        });
+        applyAltitudeFogToCity(gothicCastle.group, altitudeFogStrength);
+        const mountCastle = gothicCastle.mount.bind(gothicCastle);
+        gothicCastle.mount = (defs) => {
+          const count = mountCastle(defs);
+          applyAltitudeFogToCity(gothicCastle.group, altitudeFogStrength);
+          return count;
+        };
+        gothicCastle.updateLod(camera.position, graphics);
+        return gothicCastle;
+      },
+    ),
   );
   let fountainSparkles = null;
   let transitSystem = null;
