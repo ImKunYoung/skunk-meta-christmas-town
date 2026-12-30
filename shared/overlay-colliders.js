@@ -2,9 +2,17 @@
 // district.overlays and runtime: true benches. Shared by client and server
 // navigation (shared/navigation-core.js) with zero Three.js dependency.
 
-const BENCH_OBB_HALF_W = 0.86;
-const BENCH_OBB_HALF_D = 0.22;
-const BENCH_OBB_HEIGHT = 0.95;
+import {
+  CAFE_TERRACE_SPEC,
+  CASA_HEARTH_SPEC,
+  getLanternPavilionCornerXN,
+  LANTERN_PAVILION_SPEC,
+  localToWorldXN,
+  PLAZA_KIOSK_SPEC,
+  RUNTIME_BENCH_BOUNDS,
+  TROLLEY_INFILL_STATION_SPEC,
+  yawAxisXN,
+} from './overlay-specs.js';
 
 const AXIS_ALIGN_EPS = 1e-4;
 const DEDUPE_POS_EPS = 0.02;
@@ -27,15 +35,27 @@ function deriveLanternPavilion(def, out) {
   const x = Number.isFinite(def.x) ? def.x : 0;
   const north = Number.isFinite(def.north) ? def.north : 0;
   const floor = Number.isFinite(def.floor) ? def.floor : 0;
-  const radius = Number.isFinite(def.radius) && def.radius > 0 ? def.radius : 4.0;
+  const radius =
+    Number.isFinite(def.radius) && def.radius > 0
+      ? def.radius
+      : LANTERN_PAVILION_SPEC.defaultRadius;
 
-  for (let i = 0; i < 4; i++) {
-    const angle = (i * Math.PI) / 2 + Math.PI / 4;
-    const px = x + Math.cos(angle) * radius;
-    const pn = north - Math.sin(angle) * radius;
-    // Stone plinth (radius 0.65, height 0.4) + pillar shaft (radius 0.18, height 3.6)
-    out.circles.push([px, pn, 0.65, floor, floor + 0.4]);
-    out.circles.push([px, pn, 0.18, floor, floor + 3.6]);
+  for (let i = 0; i < LANTERN_PAVILION_SPEC.pillarCount; i++) {
+    const [px, pn] = getLanternPavilionCornerXN(x, north, radius, i);
+    out.circles.push([
+      px,
+      pn,
+      LANTERN_PAVILION_SPEC.plinthRadius,
+      floor,
+      floor + LANTERN_PAVILION_SPEC.plinthHeight,
+    ]);
+    out.circles.push([
+      px,
+      pn,
+      LANTERN_PAVILION_SPEC.pillarRadius,
+      floor,
+      floor + LANTERN_PAVILION_SPEC.pillarHeight,
+    ]);
   }
 }
 
@@ -44,19 +64,18 @@ function derivePlazaKiosk(def, out) {
   const north = Number.isFinite(def.north) ? def.north : 0;
   const floor = Number.isFinite(def.floor) ? def.floor : 0;
   const yaw = Number.isFinite(def.yaw) ? def.yaw : 0;
-  // Kiosk base: BoxGeometry(2.6, 1.1, 1.8) rotated by (0, yaw, 0) in Three.js.
-  // Local +X maps to (cos(yaw), sin(yaw)) in (x, north).
+  const [c, s] = yawAxisXN(yaw);
   pushRotatedBox(
     out.boxes,
     out.obbs,
     x,
     north,
-    1.3,
-    0.9,
-    Math.cos(yaw),
-    Math.sin(yaw),
+    PLAZA_KIOSK_SPEC.baseHalfW,
+    PLAZA_KIOSK_SPEC.baseHalfD,
+    c,
+    s,
     floor,
-    floor + 1.1,
+    floor + PLAZA_KIOSK_SPEC.baseHeight,
   );
 }
 
@@ -65,12 +84,10 @@ function deriveCafeTerrace(def, out) {
   const north = Number.isFinite(def.north) ? def.north : 0;
   const floor = Number.isFinite(def.floor) ? def.floor : 0;
   const yaw = Number.isFinite(def.yaw) ? def.yaw : 0;
-  const width = Number.isFinite(def.width) && def.width > 0 ? def.width : 4.8;
-  const depth = Number.isFinite(def.depth) && def.depth > 0 ? def.depth : 3.6;
-
-  const cosY = Math.cos(yaw);
-  const sinY = Math.sin(yaw);
-  const toWorld = (lx, lz) => [x + lx * cosY + lz * sinY, north + lx * sinY - lz * cosY];
+  const width =
+    Number.isFinite(def.width) && def.width > 0 ? def.width : CAFE_TERRACE_SPEC.defaultWidth;
+  const depth =
+    Number.isFinite(def.depth) && def.depth > 0 ? def.depth : CAFE_TERRACE_SPEC.defaultDepth;
 
   const hw = width * 0.5;
   const hd = depth * 0.5;
@@ -81,18 +98,33 @@ function deriveCafeTerrace(def, out) {
     [-hw, hd],
   ];
   for (let i = 0; i < corners.length; i++) {
-    const [cx, cn] = toWorld(corners[i][0], corners[i][1]);
-    // Plinth scaled (0.62, 0.9, 0.62) -> r = 0.65 * 0.62 = 0.403, h = 0.36
-    // Pillar scaled (0.85, 0.84, 0.85) -> r = 0.18 * 0.85 = 0.153, h = 3.02
-    out.circles.push([cx, cn, 0.403, floor, floor + 0.36]);
-    out.circles.push([cx, cn, 0.153, floor, floor + 3.02]);
+    const [cx, cn] = localToWorldXN(x, north, yaw, corners[i][0], corners[i][1]);
+    out.circles.push([
+      cx,
+      cn,
+      CAFE_TERRACE_SPEC.plinthRadius,
+      floor,
+      floor + CAFE_TERRACE_SPEC.plinthHeight,
+    ]);
+    out.circles.push([
+      cx,
+      cn,
+      CAFE_TERRACE_SPEC.pillarRadius,
+      floor,
+      floor + CAFE_TERRACE_SPEC.pillarColliderHeight,
+    ]);
   }
 
-  // Two bistro cafe tables (top radius 0.68, top surface at floor + 0.82)
   for (let i = 0; i < 2; i++) {
-    const offset = (i === 0 ? -1 : 1) * width * 0.24;
-    const [tx, tn] = toWorld(offset, 0);
-    out.circles.push([tx, tn, 0.68, floor, floor + 0.82]);
+    const offset = (i === 0 ? -1 : 1) * width * CAFE_TERRACE_SPEC.tableOffsetRatio;
+    const [tx, tn] = localToWorldXN(x, north, yaw, offset, 0);
+    out.circles.push([
+      tx,
+      tn,
+      CAFE_TERRACE_SPEC.tableRadius,
+      floor,
+      floor + CAFE_TERRACE_SPEC.tableColliderHeight,
+    ]);
   }
 }
 
@@ -101,14 +133,32 @@ function deriveCasaHearth(def, out) {
   const north = Number.isFinite(def.north) ? def.north : 0;
   const floor = Number.isFinite(def.floor) ? def.floor : 0;
   const yaw = Number.isFinite(def.yaw) ? def.yaw : 0;
-  const cosY = Math.cos(yaw);
-  const sinY = Math.sin(yaw);
+  const rotY = -yaw;
+  const [c, s] = yawAxisXN(rotY);
 
-  // Central stone hearth plinth: radius 0.65 * 1.15, height 0.4 * 1.2 at floor + 0.24.
-  out.circles.push([x, north, 0.7475, floor, floor + 0.48]);
-  // Two slender stone framing jambs: radius 0.18 * 0.68, height 3.6 * 0.4 at floor + 0.72.
-  for (const sx of [-0.62, 0.62]) {
-    out.circles.push([x + sx * cosY, north - sx * sinY, 0.1224, floor, floor + 1.44]);
+  // Central stone hearth plinth: rotated box matching the scaled elliptical plinth footprint.
+  pushRotatedBox(
+    out.boxes,
+    out.obbs,
+    x,
+    north,
+    CASA_HEARTH_SPEC.plinthHalfW,
+    CASA_HEARTH_SPEC.plinthHalfD,
+    c,
+    s,
+    floor,
+    floor + CASA_HEARTH_SPEC.plinthHeight,
+  );
+  // Two slender stone framing jambs flanking the hearth opening.
+  for (const sx of CASA_HEARTH_SPEC.jambOffsetsX) {
+    const [jx, jn] = localToWorldXN(x, north, rotY, sx, 0);
+    out.circles.push([
+      jx,
+      jn,
+      CASA_HEARTH_SPEC.jambRadius,
+      floor,
+      floor + CASA_HEARTH_SPEC.jambHeight,
+    ]);
   }
 }
 
@@ -124,9 +174,15 @@ function deriveTrolleyInfillStation(def, out) {
 
   const deckW = Math.max(1, x1 - x0);
   const deckD = Math.max(1, n1 - n0);
-  const canopyH = 3.6;
-  const insetX = Math.min(0.6, deckW * 0.12);
-  const insetN = Math.min(0.6, deckD * 0.12);
+  const canopyH = TROLLEY_INFILL_STATION_SPEC.canopyHeight;
+  const insetX = Math.min(
+    TROLLEY_INFILL_STATION_SPEC.maxInset,
+    deckW * TROLLEY_INFILL_STATION_SPEC.insetRatio,
+  );
+  const insetN = Math.min(
+    TROLLEY_INFILL_STATION_SPEC.maxInset,
+    deckD * TROLLEY_INFILL_STATION_SPEC.insetRatio,
+  );
   const px0 = x0 + insetX;
   const px1 = x1 - insetX;
   const pn0 = n0 + insetN;
@@ -134,21 +190,32 @@ function deriveTrolleyInfillStation(def, out) {
 
   for (const px of [px0, px1]) {
     for (const pn of [pn0, pn1]) {
-      // Canopy column (radiusScale 1.0 -> r = 0.18)
-      out.circles.push([px, pn, 0.18, floor, floor + canopyH]);
-      // Structural viaduct pier down to street level (radiusScale 1.6 -> r = 0.288)
-      if (floor - 0.4 > groundFloor) {
-        out.circles.push([px, pn, 0.288, groundFloor, floor - 0.4]);
+      out.circles.push([
+        px,
+        pn,
+        TROLLEY_INFILL_STATION_SPEC.canopyColumnRadius,
+        floor,
+        floor + canopyH,
+      ]);
+      const pierTop = floor - TROLLEY_INFILL_STATION_SPEC.pierTopOffset;
+      if (pierTop > groundFloor) {
+        out.circles.push([px, pn, TROLLEY_INFILL_STATION_SPEC.pierRadius, groundFloor, pierTop]);
       }
     }
   }
 
   if (Array.isArray(def.towerBounds) && def.towerBounds.length >= 4) {
     const [tx0, tx1, tn0, tn1] = def.towerBounds;
-    for (const tx of [tx0 + 0.16, tx1 - 0.16]) {
-      for (const tn of [tn0 + 0.16, tn1 - 0.16]) {
-        // Switchback stair tower corner pillars (radiusScale 1.0 -> r = 0.18)
-        out.circles.push([tx, tn, 0.18, groundFloor, floor + 0.9]);
+    const inset = TROLLEY_INFILL_STATION_SPEC.towerCornerInset;
+    for (const tx of [tx0 + inset, tx1 - inset]) {
+      for (const tn of [tn0 + inset, tn1 - inset]) {
+        out.circles.push([
+          tx,
+          tn,
+          TROLLEY_INFILL_STATION_SPEC.towerPillarRadius,
+          groundFloor,
+          floor + TROLLEY_INFILL_STATION_SPEC.towerPillarTopOffset,
+        ]);
       }
     }
   }
@@ -234,40 +301,33 @@ export function deriveRuntimeBenchColliders(benches = [], existingBoxes = [], ex
     if (!b?.runtime) continue;
     if (!Number.isFinite(b.x) || !Number.isFinite(b.north) || !Number.isFinite(b.floor)) continue;
 
-    // art/coco_geom.py facing_yaw(angle) = atan2(sin(angle), -cos(angle)) => angle = pi - yaw.
-    // Therefore cos(angle) = -cos(yaw) and sin(angle) = sin(yaw).
     const yaw = Number.isFinite(b.yaw) ? b.yaw : 0;
-    const c = -Math.cos(yaw);
-    const s = Math.sin(yaw);
-    const bottom = b.floor;
-    const top = b.floor + BENCH_OBB_HEIGHT;
+    const rotY = -yaw;
+    const [cx, cn] = localToWorldXN(
+      b.x,
+      b.north,
+      rotY,
+      RUNTIME_BENCH_BOUNDS.centerX,
+      RUNTIME_BENCH_BOUNDS.centerZ,
+    );
+    const [c, s] = yawAxisXN(rotY);
+    const halfW = RUNTIME_BENCH_BOUNDS.halfW;
+    const halfD = RUNTIME_BENCH_BOUNDS.halfD;
+    const bottom = b.floor + RUNTIME_BENCH_BOUNDS.minY;
+    const top = b.floor + RUNTIME_BENCH_BOUNDS.maxY;
 
     if (Math.abs(s) < AXIS_ALIGN_EPS) {
-      const box = [
-        b.x - BENCH_OBB_HALF_W,
-        b.x + BENCH_OBB_HALF_W,
-        b.north - BENCH_OBB_HALF_D,
-        b.north + BENCH_OBB_HALF_D,
-        bottom,
-        top,
-      ];
+      const box = [cx - halfW, cx + halfW, cn - halfD, cn + halfD, bottom, top];
       if (!hasMatchingBox(existingBoxes, box) && !hasMatchingBox(boxes, box)) {
         boxes.push(box);
       }
     } else if (Math.abs(c) < AXIS_ALIGN_EPS) {
-      const box = [
-        b.x - BENCH_OBB_HALF_D,
-        b.x + BENCH_OBB_HALF_D,
-        b.north - BENCH_OBB_HALF_W,
-        b.north + BENCH_OBB_HALF_W,
-        bottom,
-        top,
-      ];
+      const box = [cx - halfD, cx + halfD, cn - halfW, cn + halfW, bottom, top];
       if (!hasMatchingBox(existingBoxes, box) && !hasMatchingBox(boxes, box)) {
         boxes.push(box);
       }
     } else {
-      const obb = [b.x, b.north, BENCH_OBB_HALF_W, BENCH_OBB_HALF_D, c, s, bottom, top];
+      const obb = [cx, cn, halfW, halfD, c, s, bottom, top];
       if (!hasMatchingObb(existingObbs, obb) && !hasMatchingObb(obbs, obb)) {
         obbs.push(obb);
       }
