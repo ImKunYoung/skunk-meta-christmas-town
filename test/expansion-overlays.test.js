@@ -1170,8 +1170,13 @@ test('deriveOverlayColliders matches buildExpansionOverlays visual stone jamb co
     built.dispose();
 
     const derived = deriveOverlayColliders([def]);
-    assert.equal(derived.circles.length, 3, `expected 3 collider circles for ${def.id}`);
-    const colliderJambs = derived.circles.slice(1).map(([cx, cn]) => [cx, cn]);
+    assert.equal(
+      derived.boxes.length + derived.obbs.length,
+      1,
+      `expected 1 rotated plinth box/OBB for ${def.id}`,
+    );
+    assert.equal(derived.circles.length, 2, `expected 2 jamb collider circles for ${def.id}`);
+    const colliderJambs = derived.circles.map(([cx, cn]) => [cx, cn]);
 
     for (let k = 0; k < 2; k++) {
       const [vx, vn] = visualJambs[k];
