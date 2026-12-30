@@ -137,7 +137,7 @@ function extractBucketBounds(built) {
   for (const mesh of built.group.children) {
     if (!mesh.isBatchedMesh) continue;
     const matHex = mesh.material.color.getHex();
-    const isLantern = mesh.material.emissiveIntensity === 1.4;
+    const isLantern = mesh.material.emissiveIntensity === 1.25;
     const isTrim = !isLantern && mesh.material.emissive.getHex() === 0x3a2040;
     const bucketKind = isLantern
       ? 'lantern'

@@ -151,7 +151,7 @@ test('pickVisitorFromRay lowers vertical bounds by SIT_BODY_DROP when sitting', 
   };
 
   // Ray passing through upper standing head height (above seated height)
-  const highY = VISITOR_PICK_HEIGHT - SIT_BODY_DROP + 0.25;
+  const highY = VISITOR_PICK_HEIGHT - SIT_BODY_DROP * 0.5;
   const standingHit = pickVisitorFromRay({
     origin: { x: 0, y: highY, z: 0 },
     direction: { x: 0, y: 0, z: -1 },

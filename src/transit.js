@@ -531,8 +531,8 @@ export function createTransitSystem(scene) {
           bumpScale: 0.018,
         }),
         roof: makeMat(0x3a2648, 0, 0, 0.6),
-        winGlow: makeMat(0xffe19c, 0xffc14d, 2.3, 0.2),
-        lampGlow: makeMat(0xfff4c8, 0xffdb7a, 3.2, 0.2),
+        winGlow: makeMat(0xffe19c, 0xffc14d, 1.35, 0.2),
+        lampGlow: makeMat(0xfff4c8, 0xffdb7a, 2.1, 0.2),
         ivory: makeMat(0xfff0cc, 0, 0, 0.7),
         wood: makeMat(0x5d3028, 0, 0, 0.65, {
           map: woodPbr.map,
@@ -639,7 +639,7 @@ export function createTransitSystem(scene) {
           bumpMap: metalPbr.bumpMap,
           bumpScale: 0.01,
         }),
-        glow: makeMat(0xffe7a8, 0xffbf48, 2.4, 0.2),
+        glow: makeMat(0xffe7a8, 0xffbf48, 1.65, 0.2),
       };
       ownedMaterials.push(...Object.values(gondolaSharedMats));
       gondolaSharedInstancedMeshes.push(
