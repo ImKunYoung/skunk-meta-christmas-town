@@ -98,6 +98,8 @@ export function createGroundRing() {
     opacity: 0.95,
     side: THREE.DoubleSide,
     depthWrite: false,
+    toneMapped: false,
+    fog: false,
   });
   const chevronMesh = new THREE.Mesh(chevronGeo, chevronMat);
   chevronMesh.name = 'ground-destination-chevron';

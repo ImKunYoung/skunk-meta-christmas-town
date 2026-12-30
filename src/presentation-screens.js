@@ -397,7 +397,7 @@ export function createPresentationScreens(scene, mounts = meetingScreenDefs, opt
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       applySurfaceTextureFiltering(tex, anisotropy);
-      const mat = new THREE.MeshBasicMaterial({ map: tex });
+      const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false });
       const mesh = new THREE.Mesh(planeGeo, mat);
       mesh.position.set(mount.x, mount.y, -mount.north);
       scene.add(mesh);

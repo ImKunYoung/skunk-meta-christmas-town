@@ -10,6 +10,8 @@ export function createGroundLayer({ geometry, name, color, opacity, polygonOffse
     polygonOffset: true,
     polygonOffsetFactor: polygonOffset,
     polygonOffsetUnits: polygonOffset,
+    toneMapped: false,
+    fog: false,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = name;
